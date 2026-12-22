@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Compare WebP output size, CPU time, memory and fidelity across Kotsubu and wasm-image-optimization in local workerd.">
+<title>WebP benchmarks · Kotsubu</title>
+<style>
+/* REPORT_STYLE */
+</style>
+</head>
+<body>
+<main>
+<header>
+  <a class="brand" href="https://github.com/cp-20/kotsubu" aria-label="Kotsubu on GitHub">
+    <svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true" fill="currentColor">
+      <ellipse cx="7" cy="18" rx="5" ry="11"/><ellipse cx="21" cy="9" rx="5" ry="10" transform="rotate(48 21 9)"/>
+      <ellipse cx="21" cy="23" rx="5" ry="10" transform="rotate(-48 21 23)"/>
+    </svg>Kotsubu
+  </a>
+  <nav aria-label="Project">
+    <a href="https://github.com/cp-20/kotsubu/tree/main/bench">Method</a>
+    <a href="https://github.com/cp-20/kotsubu">GitHub</a>
+    <button type="button" id="csv">CSV <span aria-hidden="true">↓</span></button>
+  </nav>
+</header>
+<section id="overview" aria-labelledby="title">
+  <h1 id="title">WebP benchmarks</h1>
+  <p id="context"></p>
+  <div class="controls">
+    <label>Workload<select id="group">
+      <option value="all">All images</option>
+      <option value="jpeg">JPEG photos</option>
+      <option value="photo-png">PNG photos</option>
+      <option value="graphics">PNG graphics</option>
+      <option value="svg">SVG illustrations</option>
+      <option value="gif-short">GIF · 3–12 frames</option>
+      <option value="gif-long">GIF · 16–48 frames</option>
+    </select></label>
+    <label>Measure<select id="metric">
+      <option value="ratio">Output / input</option>
+      <option value="bytes">Output bytes</option>
+      <option value="cpu">Median CPU time</option>
+      <option value="p95">95th percentile CPU</option>
+      <option value="within">CPU within 10 ms</option>
+      <option value="batch">Batched CPU per image</option>
+      <option value="wall">Median latency</option>
+      <option value="throughput">Throughput</option>
+      <option value="ssim">RGB SSIM</option>
+    </select></label>
+    <label>Kotsubu output<select id="policy">
+      <option value="kotsubu">Convert to WebP</option>
+      <option value="keep">Smallest file</option>
+    </select></label>
+  </div>
+  <div class="sectionTitle">
+    <h2 id="measure"></h2>
+    <span id="direction"></span>
+  </div>
+  <p id="input" aria-live="polite"></p>
+  <div class="plot" id="plot" role="figure" aria-labelledby="measure"></div>
+  <p id="note"></p>
+</section>
+<section id="details" aria-labelledby="analysis">
+  <div class="sectionTitle">
+    <h2 id="analysis">At a glance</h2>
+    <div class="quality" role="group" aria-label="Quality for details">
+      <button type="button" data-q="90" aria-pressed="true">Q90</button>
+      <button type="button" data-q="95" aria-pressed="false">Q95</button>
+      <button type="button" data-q="100" aria-pressed="false">Q100</button>
+    </div>
+  </div>
+  <div id="numbers" aria-live="polite"></div>
+  <p id="checks"></p>
+  <details>
+    <summary>Inspect one input</summary>
+    <label>Image<select id="image"></select></label>
+    <p id="source"></p>
+    <div id="individual"></div>
+  </details>
+</section>
+<section id="footprint" aria-labelledby="memory">
+  <h2 id="memory">Memory and bundle size</h2>
+  <p>Peaks span all three qualities in the selected workload. Bundle sizes include a minified Worker.</p>
+  <div id="capacity"></div>
+  <p id="lite"></p>
+</section>
+<details id="method">
+  <summary>Measurement notes</summary>
+  <p id="machine"></p>
+  <p>Each input has the same target dimensions in every implementation. The output ratio is total output bytes divided by total input bytes. Values over 100% mean growth. Only successful conversions contribute to size, time and fidelity summaries. Playback differences remain visible in the results.</p>
+  <p>CPU time comes from the main thread of a local workerd process and includes request handling. Throughput uses the complete local request and response time with one request at a time. The 10 ms mark is a comparison point. Production CPU billing can differ.</p>
+  <p>RGB SSIM compares decoded frames against a Pillow Lanczos resize or CairoSVG raster, on black and white backgrounds. Frame scores are averaged per input. The score includes differences in decoding and downsampling, even for lossless WebP.</p>
+  <p>Linear memory is the peak sum of the latest Wasm memory capacities per module in a separate run. Process peak RSS includes the runtime, JavaScript and compiled code. Neither is a per-image allocation measurement.</p>
+  <p><a href="https://github.com/cp-20/kotsubu/blob/main/bench/README.md">Reproduce the measurements</a></p>
+</details>
+<footer><span id="release"></span><a href="https://www.npmjs.com/package/kotsubu">npm</a></footer>
+</main>
+<script type="application/json" id="dataset">__REPORT_DATA__</script>
+<script>
+"use strict";
+/* REPORT_STATISTICS */
+/* REPORT_APP */
+</script>
+</body>
+</html>

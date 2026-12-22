@@ -1,0 +1,79 @@
+/** Bytes or an unlocked stream of byte chunks. The caller owns the input. */
+export type ImageInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array>;
+
+export type ImageFormat = "png" | "jpeg" | "webp" | "gif" | "tiff" | "svg" | "bmp" | "avif" | "heic";
+export type OutputFormat = "webp" | "png" | "jpeg" | "baseline-jpeg" | "avif";
+export type ContentType<F extends ImageFormat> = F extends "svg" ? "image/svg+xml" : `image/${F}`;
+export interface ResizeOptions {
+    /** Fit inside this width without upscaling. Integer from 1 to 8192. */
+    width?: number;
+    /** Fit inside this height without upscaling. Integer from 1 to 8192. */
+    height?: number;
+}
+
+export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
+    /** Defaults to WebP. */
+    format?: F;
+    /** 1–100, default 90. WebP at 100 uses lossless encoding. PNG ignores quality. */
+    quality?: number;
+}
+export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {
+    /** Use "svg" to consider only vector output for an SVG source. */
+    format?: OutputFormat | "svg";
+}
+export interface Dimensions {
+    width: number;
+    height: number;
+    frames: number;
+}
+
+interface ImageBytes<F extends ImageFormat> {
+    /** A new allocation independent of the input and Wasm memory. */
+    data: Uint8Array<ArrayBuffer>;
+    format: F;
+    contentType: ContentType<F>;
+}
+
+export interface EncodedImage<F extends OutputFormat = OutputFormat>
+    extends ImageBytes<F extends "baseline-jpeg" ? "jpeg" : F>, Dimensions {
+    action: "encoded";
+}
+
+export interface OriginalImage<F extends ImageFormat = ImageFormat> extends ImageBytes<F> {
+    action: "original";
+}
+
+export interface CompactSvg extends ImageBytes<"svg"> {
+    action: "svg";
+}
+export type OptimizedImage = EncodedImage | OriginalImage | CompactSvg;
+
+export interface ImageMetadata<F extends ImageFormat = ImageFormat> extends Dimensions {
+    format: F;
+    contentType: ContentType<F>;
+    byteLength: number;
+    originalWidth: number;
+    originalHeight: number;
+}
+
+export type ErrorCode =
+    | "INVALID_INPUT" | "INVALID_OPTIONS" | "LIMIT_EXCEEDED" | "UNSUPPORTED_FORMAT"
+    | "UNSUPPORTED_CONVERSION" | "DECODE_FAILED" | "CODEC_ERROR";
+export class KotsubuError extends Error {
+    readonly code: ErrorCode;
+    constructor(code: ErrorCode, message: string, options?: ErrorOptions);
+}
+export const MAX_INPUT_BYTES: 8388608;
+
+/** Encode the requested format even when it increases the file size. */
+export function convert<F extends OutputFormat>(
+    input: ImageInput, options: ConvertOptions<F> & { format: F }
+): Promise<EncodedImage<F>>;
+export function convert(
+    input: ImageInput, options?: ConvertOptions<"webp">
+): Promise<EncodedImage<"webp">>;
+export function convert(input: ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
+/** Pick the smallest acceptable representation. The original wins ties and may exceed the bounds. */
+export function optimize(input: ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
+/** Inspect source and fitted dimensions. This can require a full decode and encode. */
+export function metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;

@@ -1,0 +1,19 @@
+--- a/gif.c
++++ b/gif.c
+@@ -18,1 +18,2 @@
+-#include "nsgif.h"
++#include "nsgif.h"
++#include "render.h"
+@@ -613,1 +614,11 @@
+-	uint32_t *restrict colour_table = gif->colour_table;
++	uint32_t *restrict colour_table = gif->colour_table;
++
++	if (!frame->info.interlaced && width && height &&
++			width <= LIVE_PIXELS / height &&
++			offset_x < gif->info.width && width <= gif->info.width - offset_x &&
++			offset_y < gif->info.height && height <= gif->info.height - offset_y &&
++			gif->rowspan >= gif->info.width &&
++			live_decode(data, gif->buf_len - (data - gif->buf), width, height,
++				gif->rowspan, transparency_index, colour_table,
++				frame_data + offset_y * gif->rowspan + offset_x))
++		return NSGIF_OK;

@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { convert, optimize, metadata, KotsubuError, MAX_INPUT_BYTES } from "kotsubu";
+import * as lite from "kotsubu/lite";
+import { movie, png, stream, svg } from "./inputs.mjs";
+
+const webp = x => assert.equal(Buffer.from(x.data).toString("ascii", 8, 12), "WEBP");
+const throwsCode = (fn, code) => assert.rejects(fn, e => e instanceof KotsubuError && e.code === code);
+const size = x => [x.width, x.height, x.frames];
+
+test("typed views respect offsets, options preserve aspect ratio, defaults use Q90 WebP", async () => {
+    const input = png(), boxed = Buffer.concat([Buffer.alloc(31), input, Buffer.alloc(33)]);
+    const bytes = boxed.subarray(31, 31 + input.length);
+    const a = await convert(bytes, { width: 20, height: 19 });
+    webp(a);
+    assert.deepEqual(size(a), [20,13,1]);
+    assert.equal(a.format,"webp");
+    assert.equal(a.contentType, "image/webp");
+    assert.equal(a.action, "encoded");
+    const b = await lite.convert(Uint8Array.from(input).buffer, { width:20, quality:90 });
+    assert.deepEqual(a, b);
+    assert.deepEqual(size(await convert(bytes, { width: 1000 })), [60,40,1]);
+    assert.deepEqual(size(await metadata(bytes, { height:10 })), [15,10,1]);
+    const info = await metadata(bytes);
+    assert.deepEqual(info, { format:"png", contentType:"image/png", byteLength:input.length,
+        width:60, height:40, originalWidth:60, originalHeight:40, frames:1 });
+    assert.deepEqual(bytes, input);
+});
+
+test("Q100 WebP is VP8L, including after a resize", async () => {
+    const r = await convert(png(), { height:10, quality:100 });
+    webp(r);
+    assert(Buffer.from(r.data).includes(Buffer.from("VP8L")));
+    assert.deepEqual(size(r), [15,10,1]);
+});
+
+test("optimize compares actual byte lengths and returns the original on a tie", async () => {
+    const source = png(512,400,true);
+    const out = await optimize(source, { width:64 });
+    assert.equal(out.action, "encoded");
+    assert.ok(out.data.byteLength < source.length);
+    assert.deepEqual(out,await convert(source,{width:64}));
+    const tiny = (await convert(png(4,4), { quality:100 })).data;
+    const encoded = await convert(tiny, {quality:100});
+    assert.equal(encoded.data.length, tiny.length);
+    const unchanged = await optimize(tiny,{quality:100});
+    assert.equal(unchanged.action,"original");
+    assert.deepEqual(unchanged.data,tiny);
+    assert.equal(unchanged.contentType,"image/webp");
+    assert.equal(unchanged.width,undefined);
+});
+
+test("output type describes the bytes, including a retained GIF and a compact SVG", async () => {
+    const gif=movie();
+    const raw=await convert(gif);
+    assert.deepEqual(size(raw),[2,2,3]);
+    assert.ok(Buffer.from(raw.data).includes(Buffer.from("ANIM")));
+    const kept=await optimize(gif);
+    assert.equal(kept.action,"original");
+    assert.equal(kept.contentType,"image/gif");
+    assert.deepEqual(kept.data,gif);
+    const small=await optimize(svg,{format:"svg"});
+    assert.equal(small.format,"svg");
+    assert.equal(small.action,"svg");
+    assert.ok(small.data.length < svg.length);
+    assert.equal(small.contentType,"image/svg+xml");
+    assert.deepEqual(size(await convert(svg,{width:24,height:24})),[24,16,1]);
+});
+
+test("animated images stay animated or raise an explicit conversion error",async()=>{
+    for(const format of ["png","webp","avif"]){
+        const output=await convert(movie(),{format});
+        assert.equal(output.frames,3);
+        assert.equal((await metadata(output.data)).frames,3);
+        if (format === "png") {
+            await throwsCode(()=>lite.convert(output.data),"UNSUPPORTED_FORMAT");
+            await throwsCode(()=>lite.optimize(output.data),"UNSUPPORTED_FORMAT");
+        }
+    }
+    await throwsCode(()=>convert(movie(),{format:"jpeg"}),"UNSUPPORTED_CONVERSION");
+    assert.equal((await optimize(movie(),{format:"jpeg"})).action,"original");
+});
+
+test("full and lite share the same raster conversions", async () => {
+    for (const format of ["jpeg", "baseline-jpeg", "png", "webp"]) {
+        const a=await convert(png(),{format});
+        const b=await lite.convert(png(),{format});
+        assert.deepEqual(a,b);
+        assert.equal(a.format,format==="baseline-jpeg"?"jpeg":format);
+        assert.deepEqual(size(await lite.metadata(a.data)),[60,40,1]);
+    }
+    const avif=await convert(png(),{format:"avif"});
+    assert.deepEqual(size(await convert(avif.data)),[60,40,1]);
+    await throwsCode(()=>lite.convert(avif.data),"UNSUPPORTED_FORMAT");
+    await throwsCode(()=>lite.convert(png(),{format:"avif"}),"UNSUPPORTED_FORMAT");
+    await throwsCode(()=>lite.convert(svg),"UNSUPPORTED_FORMAT");
+});
+
+test("options and invalid inputs fail before encoding",async()=>{
+    for (const opts of [{quality:0},{quality:101},{width:8193},{height:1.1},{width:"20"},
+        {quality:NaN},null,{format:"bmp"},{format:"svg"},{widht:3},{q:90}])
+        await throwsCode(()=>convert(png(),opts),"INVALID_OPTIONS");
+    await throwsCode(()=>optimize(png(),{format:"svg"}),"UNSUPPORTED_CONVERSION");
+    await throwsCode(()=>metadata(png(),{quality:88}),"INVALID_OPTIONS");
+    await throwsCode(()=>convert("https://example.org/"),"INVALID_INPUT");
+    await throwsCode(()=>convert(new Uint8Array()),"INVALID_INPUT");
+    await throwsCode(()=>optimize(new Uint8Array([1,2,3])),"UNSUPPORTED_FORMAT");
+    await throwsCode(()=>optimize(png().subarray(0,18)),"DECODE_FAILED");
+    assert.equal(MAX_INPUT_BYTES,8388608);
+    await throwsCode(()=>convert(new Uint8Array(MAX_INPUT_BYTES+1)),"LIMIT_EXCEEDED");
+    webp(await convert(png()));
+});
+
+test("a retained vector is never substituted for a failed mandatory raster conversion",async()=>{
+    const data=new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><script>alert(1)</script><path d="M0 0 H12 V10 Z"/></svg>');
+    const result = await optimize(data);
+    assert.notEqual(result.action, "original");
+    if (result.format === "svg") assert.doesNotMatch(new TextDecoder().decode(result.data), /<script/i);
+    webp(await convert(data));
+});
+
+test("concurrent calls and byte streams preserve independent results",async()=>{
+    const bytes=png(320,240,true);
+    const many=Array.from({length:12},(_,i)=>({width:36+i,height:40,quality:i%2?100:95}));
+    const ref=await Promise.all(many.map(p=>optimize(bytes,p)));
+    const actual=await Promise.all(many.map(p=>optimize(stream(bytes,4000),p)));
+    assert.deepEqual(actual,ref);
+    const slow=stream(bytes,1<<14);
+    assert.deepEqual(await convert(slow),await convert(bytes));
+    assert.equal(slow.locked,false);
+    assert.deepEqual(await metadata(stream(movie(),1)), await metadata(movie()));
+});
+
+test("slow PNG, JPEG and animated GIF streams match the buffered optimizer", async t => {
+    let now = 0;
+    t.mock.method(Date, "now", () => (now += 5));
+    const noisy = png(384, 320, true);
+    const jpeg = (await convert(noisy, { format: "baseline-jpeg", quality: 95 })).data;
+    const gif = movie();
+    // Hundreds of 255-byte comment blocks before the trailer span multiple reads.
+    const block = Buffer.alloc(256, 65);
+    block[0] = 255;
+    const commented = Buffer.concat([
+        gif.subarray(0, -1), Buffer.from([0x21, 0xfe]), ...Array(300).fill(block),
+        Buffer.from([0, 0x3b]),
+    ]);
+    for (const input of [noisy, jpeg, commented]) {
+        assert(input.byteLength > 32768);
+        for (const quality of [90, 100]) {
+            const bounds = { width: 96, height: 96, quality };
+            const expected = await optimize(input, bounds);
+            const slow = stream(input, 8192);
+            const actual = await optimize(slow, bounds);
+            assert.deepEqual(actual, expected);
+            assert.equal(actual.action, "encoded");
+            assert.equal(slow.locked, false);
+        }
+    }
+});
+
+test("oversized and invalid streams are cancelled, transport errors propagate",async()=>{
+    for(const [chunk,code] of [[new Uint8Array(MAX_INPUT_BYTES+1),"LIMIT_EXCEEDED"],[42,"INVALID_INPUT"]]){
+        let cancelled=false;
+        const s=new ReadableStream({pull(c){c.enqueue(chunk)},cancel(){cancelled=true}});
+        await throwsCode(()=>optimize(s), code);
+        assert(cancelled);
+        assert.equal(s.locked,false);
+    }
+    const broken=new ReadableStream({start(c){c.error(new Error("transport"));}});
+    await assert.rejects(convert(broken),/transport/);
+    assert(!broken.locked);
+});

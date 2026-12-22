@@ -1,0 +1,84 @@
+name: Build and test
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Run the full local workerd benchmark and upload the report
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: bench/requirements.txt
+      - name: Install system and project dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config zstd libcairo2
+          npm ci --ignore-scripts
+          python -m pip install -r bench/requirements.txt
+      - name: Install Emscripten, Rust and Lean
+        run: bash scripts/one-cpu.sh bash scripts/toolchain.sh
+      - name: Build WebAssembly from source
+        run: |
+          source build/tools/env.sh
+          npm run build
+      - name: Verify codecs, generated artifacts and proofs
+        run: |
+          source build/tools/env.sh
+          npm run test:native
+      - name: Check API, types and packed module Workers
+        run: npm run check
+      - name: Cross-check encoded frames with Pillow
+        run: npm run test:formats
+      - name: Check benchmark and reference report
+        run: npm run bench:check
+      - name: Check sample conversions in workerd
+        if: ${{ !inputs.benchmark }}
+        run: npm run bench -- --smoke
+      - name: Pack tested files
+        run: |
+          mkdir -p artifacts
+          npm pack --pack-destination artifacts
+          cd artifacts
+          sha256sum ./*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kotsubu-npm
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Collect the full benchmark
+        if: ${{ inputs.benchmark }}
+        run: npm run bench
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ inputs.benchmark }}
+        with:
+          name: kotsubu-benchmark
+          path: |
+            bench/local/run/verified.json
+            bench/local/run/index.html
+            bench/local/run/summary.csv
+          if-no-files-found: error

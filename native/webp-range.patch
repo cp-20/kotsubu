@@ -1,0 +1,29 @@
+--- a/src/utils/bit_writer_utils.c
++++ b/src/utils/bit_writer_utils.c
+@@ -108,18 +108,12 @@
+ 
+ int VP8PutBit(VP8BitWriter* const bw, int bit, int prob) {
+-  const int split = (bw->range * prob) >> 8;
+-  if (bit) {
+-    bw->value += split + 1;
+-    bw->range -= split + 1;
+-  } else {
+-    bw->range = split;
+-  }
+-  if (bw->range < 127) {   // emit 'shift' bits out and renormalize
+-    const int shift = kNorm[bw->range];
+-    bw->range = kNewRange[bw->range];
+-    bw->value <<= shift;
+-    bw->nb_bits += shift;
+-    if (bw->nb_bits > 0) Flush(bw);
+-  }
++  const int split = ((bw->range * prob) >> 8) + 1;
++  const unsigned range = bit ? bw->range + 1 - split : split;
++  // The interval width is in [1,255]. Renormalize with i32.clz.
++  const int shift = __builtin_clz(range) - 24;
++  bw->value = (bw->value + (bit ? split : 0)) << shift;
++  bw->range = (range << shift) - 1;
++  bw->nb_bits += shift;
++  if (bw->nb_bits > 0) Flush(bw);
+   return bit;
+ }

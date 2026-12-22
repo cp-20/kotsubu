@@ -1,0 +1,45 @@
+--- a/src/utils/palette.c
++++ b/src/utils/palette.c
+@@ -57,4 +57,6 @@
+ }
+ 
++#include "webp-palette.h"
++
+ static WEBP_INLINE void SwapColor(uint32_t* const col1, uint32_t* const col2) {
+   const uint32_t tmp = *col1;
+@@ -84,5 +86,5 @@
+   uint32_t i;
+   memcpy(sorted, palette, num_colors * sizeof(*sorted));
+-  qsort(sorted, num_colors, sizeof(*sorted), PaletteCompareColorsForQsort);
++  sort_palette(sorted, num_colors);
+   for (i = 0; i < num_colors; ++i) {
+     idx_map[SearchColorNoIdx(sorted, palette[i], num_colors)] = i;
+@@ -145,5 +147,5 @@
+       }
+     }
+-    qsort(palette, num_colors, sizeof(*palette), PaletteCompareColorsForQsort);
++    sort_palette(palette, num_colors);
+   }
+   return num_colors;
+@@ -188,5 +190,5 @@
+                                       int num_colors, uint32_t* const palette) {
+   uint32_t predict = 0x00000000;
+-  int i, k;
++  int i;
+   memcpy(palette, palette_sorted, num_colors * sizeof(*palette));
+   if (!PaletteHasNonMonotonousDeltas(palette_sorted, num_colors)) return;
+@@ -201,13 +203,5 @@
+   }
+   for (i = 0; i < num_colors; ++i) {
+-    int best_ix = i;
+-    uint32_t best_score = ~0U;
+-    for (k = i; k < num_colors; ++k) {
+-      const uint32_t cur_score = PaletteColorDistance(palette[k], predict);
+-      if (best_score > cur_score) {
+-        best_score = cur_score;
+-        best_ix = k;
+-      }
+-    }
++    const int best_ix = nearest_color(palette, i, num_colors, predict);
+     SwapColor(&palette[best_ix], &palette[i]);
+     predict = palette[i];

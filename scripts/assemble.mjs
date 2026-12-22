@@ -1,0 +1,40 @@
+import { strict as assert } from "node:assert";
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
+import { digest, files, heicSources, manifest, notices, wasm } from "./assets.mjs";
+
+const check = process.argv.includes("--check");
+if (readFileSync("build/manifest.json", "utf8") !== manifest())
+    throw new Error("Native files changed. Run npm run build before packing.");
+const entries = new Map();
+function include(source, target) {
+    assert(!entries.has("dist/" + target));
+    entries.set("dist/" + target, source);
+}
+for (const file of files("src")) {
+    assert(/\.(?:mjs|d\.mts)$/.test(file), "Unexpected source: " + file);
+    include(file, file.slice(4));
+}
+for (const name of wasm) {
+    const input = "build/wasm/" + name;
+    if (name.endsWith(".wasm")) assert(WebAssembly.validate(readFileSync(input)), "Invalid " + name);
+    include(input, "wasm/" + name);
+}
+for (const name of notices) include("build/wasm/" + name, name);
+for (const name of heicSources) include("build/native/heic/" + name, "relink/archives/" + name);
+for (const name of ["heic.cpp", "heic-deps.sh", "heic-link.sh"]) {
+    const path = "native/complete/" + name;
+    include(path, "relink/" + path);
+}
+include("docs/relink.md", "relink/README.md");
+if (!check) {
+    rmSync("dist", { recursive: true, force: true });
+    for (const [target, source] of entries) {
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(source, target);
+    }
+}
+assert.deepEqual(files("dist").sort(), [...entries.keys()].sort(), "Run npm run assemble to refresh dist/");
+for (const [target, source] of entries)
+    assert.equal(digest(target), digest(source), "Outdated file: " + target);
+console.error("Verified " + entries.size + " distribution files.");

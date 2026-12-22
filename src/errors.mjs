@@ -1,0 +1,23 @@
+export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
+
+export class KotsubuError extends Error {
+    constructor(code, message, options) {
+        super(message, options);
+        this.name = "KotsubuError";
+        this.code = code;
+    }
+}
+
+const statuses = new Map([
+    [400, ["INVALID_OPTIONS", "The codec rejected the requested options."]],
+    [409, ["UNSUPPORTED_CONVERSION", "This output cannot preserve the animation. Try WebP."]],
+    [413, ["LIMIT_EXCEEDED", "The image exceeds a codec limit. Try a smaller input or output size."]],
+    [415, ["UNSUPPORTED_FORMAT", "No supported representation of this image is available."]],
+    [422, ["DECODE_FAILED", "The decoder could not read this image."]],
+    [500, ["CODEC_ERROR", "The image codec failed."]],
+]);
+
+export function codecError({ status, cause }) {
+    const [code, message] = statuses.get(status) ?? statuses.get(500);
+    return new KotsubuError(code, message, cause ? { cause } : undefined);
+}

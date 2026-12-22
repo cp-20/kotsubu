@@ -1,0 +1,158 @@
+--- a/src/enc/backward_references_enc.c
++++ b/src/enc/backward_references_enc.c
+@@ -61,4 +61,21 @@
+ }
+ 
++#include <wasm_simd128.h>
++// Return the first differing pixel. No indirect call for short copies,
++// no over-read at the final partial vector.
++static WEBP_INLINE int PixelMismatch(const uint32_t* a, const uint32_t* b,
++                                      int n) {
++  int i = 0;
++  while (i + 4 <= n) {
++    const v128_t x = wasm_v128_load(a + i);
++    const v128_t y = wasm_v128_load(b + i);
++    const int bits = wasm_i32x4_bitmask(wasm_i32x4_ne(x, y));
++    if (bits != 0) return i + __builtin_ctz(bits);
++    i += 4;
++  }
++  while (i < n && a[i] == b[i]) ++i;
++  return i;
++}
++
+ // Returns the exact index where array1 and array2 are different. For an index
+ // inferior or equal to best_len_match, the return value just has to be strictly
+@@ -73,5 +90,5 @@
+   if (array1[best_len_match] != array2[best_len_match]) return 0;
+ 
+-  return VP8LVectorMismatch(array1, array2, max_limit);
++  return PixelMismatch(array1, array2, max_limit);
+ }
+ 
+@@ -256,4 +273,44 @@
+ }
+ 
++#if HASH_BITS != 18
++#error "VP8L compact heads require an 18-bit hash"
++#endif
++
++// For a small image (including predictor maps, palettes and alpha planes)
++// a 1 MiB fill dwarfs the actual input. Keep the full 18-bit hash and
++// original collision chains, with 16-bit positions and a presence bitmap.
++// No uninitialized positions are read, and each operation is bounded.
++static WEBP_INLINE int Previous(void* heads, uint32_t* present, uint32_t hash,
++                                int position) {
++  if (present == (void*)heads) {
++    // A small frame uses a compact table. Hold both the complete 18-bit
++    // hash and position+1. Full key comparison preserves collision chains.
++    uint32_t* const table = (uint32_t*)heads;
++    unsigned i = hash & 8191;
++    const uint32_t key = hash << 14;
++    // An odd stride visits every bucket. At most 4096 of 8192 buckets
++    // can be occupied by the pairs from this frame.
++    const unsigned step = (hash >> 12) | 1u;
++    while (table[i] && (table[i] & ~16383u) != key) {
++      i = (i + step) & 8191;
++    }
++    const int previous = (int)(table[i] & 16383u) - 1;
++    table[i] = key | (position + 1);
++    return previous;
++  } else if (present != NULL) {
++    uint16_t* const index = (uint16_t*)heads;
++    const uint32_t mask = 1u << (hash & 31);
++    const int previous = (present[hash >> 5] & mask) ? index[hash] : -1;
++    present[hash >> 5] |= mask;
++    index[hash] = (uint16_t)position;
++    return previous;
++  } else {
++    int32_t* const index = (int32_t*)heads;
++    const int previous = index[hash];
++    index[hash] = position;
++    return previous;
++  }
++}
++
+ int VP8LHashChainFill(VP8LHashChain* const p, int quality,
+                       const uint32_t* const argb, int xsize, int ysize,
+@@ -268,5 +325,7 @@
+   int argb_comp;
+   uint32_t base_position;
+-  int32_t* hash_to_first_index;
++  uint32_t bits[HASH_SIZE / 32];
++  uint32_t* const present = size <= 65536 ? bits : NULL;
++  void* hash_to_first_index;
+   // Temporarily use the p->offset_length as a hash chain.
+   int32_t* chain = (int32_t*)p->offset_length;
+@@ -280,6 +339,6 @@
+   }
+ 
+-  hash_to_first_index =
+-      (int32_t*)WebPSafeMalloc(HASH_SIZE, sizeof(*hash_to_first_index));
++  hash_to_first_index = size <= 4096 ? bits : WebPSafeMalloc(
++      HASH_SIZE, present != NULL ? sizeof(uint16_t) : sizeof(int32_t));
+   if (hash_to_first_index == NULL) {
+     return WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
+@@ -289,6 +348,9 @@
+   remaining_percent -= percent_range;
+ 
+-  // Set the int32_t array to -1.
+-  memset(hash_to_first_index, 0xff, HASH_SIZE * sizeof(*hash_to_first_index));
++  if (present != NULL) {
++    memset(bits, 0, sizeof(bits));
++  } else {
++    memset(hash_to_first_index, 0xff, HASH_SIZE * sizeof(int32_t));
++  }
+   // Fill the chain linking pixels with the same hash.
+   argb_comp = (argb[0] == argb[1]);
+@@ -323,6 +385,6 @@
+         tmp[1] = len--;
+         hash_code = GetPixPairHash64(tmp);
+-        chain[pos] = hash_to_first_index[hash_code];
+-        hash_to_first_index[hash_code] = pos++;
++        chain[pos] = Previous(hash_to_first_index, present, hash_code, pos);
++        ++pos;
+       }
+       argb_comp = 0;
+@@ -330,19 +392,20 @@
+       // Just move one pixel forward.
+       hash_code = GetPixPairHash64(argb + pos);
+-      chain[pos] = hash_to_first_index[hash_code];
+-      hash_to_first_index[hash_code] = pos++;
++      chain[pos] = Previous(hash_to_first_index, present, hash_code, pos);
++      ++pos;
+       argb_comp = argb_comp_next;
+     }
+ 
+-    if (!WebPReportProgress(
++    if (pic->progress_hook != NULL && !WebPReportProgress(
+             pic, percent_start + percent_range * pos / (size - 2), percent)) {
+-      WebPSafeFree(hash_to_first_index);
++      if (hash_to_first_index != bits) WebPSafeFree(hash_to_first_index);
+       return 0;
+     }
+   }
+   // Process the penultimate pixel.
+-  chain[pos] = hash_to_first_index[GetPixPairHash64(argb + pos)];
+-
+-  WebPSafeFree(hash_to_first_index);
++  chain[pos] = Previous(hash_to_first_index, present,
++                        GetPixPairHash64(argb + pos), pos);
++
++  if (hash_to_first_index != bits) WebPSafeFree(hash_to_first_index);
+ 
+   percent_start += percent_range;
+@@ -400,5 +463,5 @@
+       if (argb[pos + best_length] != best_argb) continue;
+ 
+-      curr_length = VP8LVectorMismatch(argb + pos, argb_start, max_len);
++      curr_length = PixelMismatch(argb + pos, argb_start, max_len);
+       if (best_length < curr_length) {
+         best_length = curr_length;
+@@ -439,5 +502,6 @@
+     }
+ 
+-    if (!WebPReportProgress(pic,
++    if (pic->progress_hook != NULL &&
++        !WebPReportProgress(pic,
+                             percent_start + percent_range *
+                                                 (size - 2 - base_position) /

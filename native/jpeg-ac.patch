@@ -1,0 +1,72 @@
+--- a/src/jdhuff.c
++++ b/src/jdhuff.c
+@@ -1,2 +1,3 @@
++/* Modifications Copyright (C) 2026 Kotsubu contributors. */
+ /*
+  * jdhuff.c
+@@ -30,4 +30,5 @@
+ #include "jpegapicomp.h"
+ #include "jstdhuff.c"
++#include "jpeg-ac.h"
+ 
+ 
+@@ -67,4 +68,6 @@
+   boolean dc_needed[D_MAX_BLOCKS_IN_MCU];
+   boolean ac_needed[D_MAX_BLOCKS_IN_MCU];
++  ac_table fast_ac[NUM_HUFF_TBLS];
++  const ac_entry *fast_tbls[D_MAX_BLOCKS_IN_MCU];
+ } huff_entropy_decoder;
+ 
+@@ -81,4 +84,5 @@
+   huff_entropy_ptr entropy = (huff_entropy_ptr)cinfo->entropy;
+   int ci, blkn, dctbl, actbl;
++  boolean built[NUM_HUFF_TBLS] = { FALSE };
+   d_derived_tbl **pdtbl;
+   jpeg_component_info *compptr;
+@@ -102,4 +106,8 @@
+     pdtbl = (d_derived_tbl **)(entropy->ac_derived_tbls) + actbl;
+     jpeg_make_d_derived_tbl(cinfo, FALSE, actbl, pdtbl);
++    if (!built[actbl] && !cinfo->restart_interval) {
++      build_ac_table(entropy->fast_ac[actbl], (*pdtbl)->pub);
++      built[actbl] = TRUE;
++    }
+     /* Initialize DC predictions to 0 */
+     entropy->saved.last_dc_val[ci] = 0;
+@@ -113,4 +121,5 @@
+     entropy->dc_cur_tbls[blkn] = entropy->dc_derived_tbls[compptr->dc_tbl_no];
+     entropy->ac_cur_tbls[blkn] = entropy->ac_derived_tbls[compptr->ac_tbl_no];
++    entropy->fast_tbls[blkn] = entropy->fast_ac[compptr->ac_tbl_no];
+     /* Decide whether we really care about the coefficient values */
+     if (compptr->component_needed) {
+@@ -680,4 +689,5 @@
+     d_derived_tbl *actbl = entropy->ac_cur_tbls[blkn];
+     register int s, k, r, l;
++    const ac_entry *fast = entropy->fast_tbls[blkn];
+ 
+     HUFF_DECODE_FAST(s, l, dctbl);
+@@ -702,4 +712,13 @@
+ 
+       for (k = 1; k < DCTSIZE2; k++) {
++        FILL_BIT_BUFFER_FAST
++        ac_entry v = fast[PEEK_BITS(AC_BITS)];
++        if (v != 0) {
++          DROP_BITS(v & 31);
++          k += (v >> 5) & 127;
++          if (v >> 16)
++            (*block)[jpeg_natural_order[k]] = (JCOEF)(v >> 16);
++          continue;
++        }
+         HUFF_DECODE_FAST(s, l, actbl);
+         r = s >> 4;
+@@ -721,4 +740,11 @@
+ 
+       for (k = 1; k < DCTSIZE2; k++) {
++        FILL_BIT_BUFFER_FAST
++        ac_entry v = fast[PEEK_BITS(AC_BITS)];
++        if (v != 0) {
++          DROP_BITS(v & 31);
++          k += (v >> 5) & 127;
++          continue;
++        }
+         HUFF_DECODE_FAST(s, l, actbl);
+         r = s >> 4;

@@ -1,0 +1,134 @@
+--- a/src/enc/frame_enc.c
++++ b/src/enc/frame_enc.c
+@@ -22,4 +22,5 @@
+ #include "src/enc/vp8i_enc.h"
+ #include "src/utils/bit_writer_utils.h"
++#include "src/utils/utils.h"
+ #include "src/webp/encode.h"
+ #include "src/webp/format_constants.h"  // RIFF constants
+@@ -102,5 +103,9 @@
+ static void ResetStats(VP8Encoder* const enc) {
+   VP8EncProba* const proba = &enc->proba;
+-  VP8CalculateLevelCosts(proba);
++  // Below method 3, without a target search, both passes select modes
++  // using distortion alone. Neither reads the rate-distortion tables.
++  if (enc->rd_opt_level != RD_OPT_NONE || enc->do_search) {
++    VP8CalculateLevelCosts(proba);
++  }
+   proba->nb_skip = 0;
+ }
+@@ -579,5 +584,5 @@
+ static uint64_t OneStatPass(VP8Encoder* const enc, VP8RDLevel rd_opt,
+                             int nb_mbs, int percent_delta,
+-                            PassStats* const s) {
++                            PassStats* const s, VP8ModeScore* saved) {
+   VP8EncIterator it;
+   uint64_t size = 0;
+@@ -589,14 +594,15 @@
+   SetLoopParams(enc, s->q);
+   do {
+-    VP8ModeScore info;
++    VP8ModeScore tmp;
++    VP8ModeScore* const info = saved == NULL ? &tmp : saved++;
+     VP8IteratorImport(&it, NULL);
+-    if (VP8Decimate(&it, &info, rd_opt)) {
++    if (VP8Decimate(&it, info, rd_opt)) {
+       // Just record the number of skips and act like skip_proba is not used.
+       ++enc->proba.nb_skip;
+     }
+-    RecordResiduals(&it, &info);
+-    size += info.R + info.H;
+-    size_p0 += info.H;
+-    distortion += info.D;
++    RecordResiduals(&it, info);
++    size += info->R + info->H;
++    size_p0 += info->H;
++    distortion += info->D;
+     if (percent_delta && !VP8IteratorProgress(&it, percent_delta)) {
+       return 0;
+@@ -617,5 +623,5 @@
+ }
+ 
+-static int StatLoop(VP8Encoder* const enc) {
++static int StatLoop(VP8Encoder* const enc, VP8ModeScore* saved) {
+   const int method = enc->method;
+   const int do_search = enc->do_search;
+@@ -648,5 +654,5 @@
+                              (enc->max_i4_header_bits == 0);
+     const uint64_t size_p0 =
+-        OneStatPass(enc, rd_opt, nb_mbs, percent_per_pass, &stats);
++        OneStatPass(enc, rd_opt, nb_mbs, percent_per_pass, &stats, saved);
+     if (size_p0 == 0) return 0;
+ #if (DEBUG_SEARCH > 0)
+@@ -673,5 +679,5 @@
+     FinalizeTokenProbas(&enc->proba);
+   }
+-  VP8CalculateLevelCosts(&enc->proba);  // finalize costs
++  if (enc->rd_opt_level != RD_OPT_NONE) VP8CalculateLevelCosts(&enc->proba);
+   return WebPReportProgress(enc->pic, final_percent, &enc->percent);
+ }
+@@ -747,18 +753,34 @@
+   if (!ok) return 0;
+ 
+-  StatLoop(enc);  // stats-collection loop
++  // Method 2 visits every block, tries both intra modes and does not
++  // depend on the updated probabilities. Reuse its quantized levels and
++  // mode/skip map. Reconstruction is unnecessary without filtering stats
++  // or pixel export. Keep this optional allocation under 224 KiB.
++  const int blocks = enc->mb_w * enc->mb_h;
++  VP8ModeScore* saved = NULL;
++  if (enc->method == 2 && !enc->do_search && enc->config->pass == 1 &&
++      !enc->config->show_compressed && enc->lf_stats == NULL &&
++      enc->pic->progress_hook == NULL && enc->pic->extra_info == NULL &&
++      enc->pic->stats == NULL && blocks <= 256) {
++    saved = (VP8ModeScore*)WebPSafeMalloc(blocks, sizeof(*saved));
++  }
++  StatLoop(enc, saved);  // stats-collection loop
+ 
+   VP8IteratorInit(enc, &it);
+   VP8InitFilter(&it);
+   do {
+-    VP8ModeScore info;
+-    const int dont_use_skip = !enc->proba.use_skip_proba;
+-    const VP8RDLevel rd_opt = enc->rd_opt_level;
+-
+-    VP8IteratorImport(&it, NULL);
+-    // Warning! order is important: first call VP8Decimate() and
+-    // *then* decide how to code the skip decision if there's one.
+-    if (!VP8Decimate(&it, &info, rd_opt) || dont_use_skip) {
+-      CodeResiduals(it.bw, &it, &info);
++    VP8ModeScore tmp;
++    const VP8ModeScore* info;
++    int skip;
++    if (saved != NULL) {
++      info = saved + it.y * enc->mb_w + it.x;
++      skip = it.mb->skip;
++    } else {
++      VP8IteratorImport(&it, NULL);
++      skip = VP8Decimate(&it, &tmp, enc->rd_opt_level);
++      info = &tmp;
++    }
++    if (!skip || !enc->proba.use_skip_proba) {
++      CodeResiduals(it.bw, &it, info);
+       if (it.bw->error) {
+         // enc->pic->error_code is set in PostLoopFinalize().
+@@ -769,11 +791,14 @@
+       ResetAfterSkip(&it);
+     }
+-    StoreSideInfo(&it);
+-    VP8StoreFilterStats(&it);
+-    VP8IteratorExport(&it);
+-    ok = VP8IteratorProgress(&it, 20);
+-    VP8IteratorSaveBoundary(&it);
++    if (saved == NULL) {
++      StoreSideInfo(&it);
++      VP8StoreFilterStats(&it);
++      VP8IteratorExport(&it);
++      ok = VP8IteratorProgress(&it, 20);
++      VP8IteratorSaveBoundary(&it);
++    }
+   } while (ok && VP8IteratorNext(&it));
+ 
++  WebPSafeFree(saved);
+   return PostLoopFinalize(&it, ok);
+ }

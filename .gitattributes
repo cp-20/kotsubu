@@ -1,0 +1,9 @@
+* text=auto eol=lf
+# Keep patch context lines and upstream legal texts byte for byte.
+*.patch -text whitespace=-blank-at-eol
+licenses/** -text whitespace=-blank-at-eof
+docs/summary.csv -text whitespace=cr-at-eol linguist-generated=true
+docs/index.html linguist-generated=true
+docs/comparison.svg linguist-generated=true
+bench/results/reference.json linguist-generated=true
+native/libnsgif/** linguist-vendored=true

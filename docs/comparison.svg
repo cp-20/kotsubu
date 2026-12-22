@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="296" viewBox="0 0 720 296" role="img" aria-labelledby="title desc">
+<title id="title">WebP size and CPU time for 48 images</title>
+<desc id="desc">Kotsubu and two versions of wasm-image-optimization in local workerd. Each column uses a common zero baseline. Lower values are better.</desc>
+<style>
+text{font:14px system-ui,sans-serif;fill:#253a33;font-variant-numeric:tabular-nums}
+.heading,.strong{font-weight:680}
+.heading{font-size:16px}
+.kotsubu,.strong{fill:#007657}
+.v215{fill:#a26625}
+.v208{fill:#6468a0}
+.rule{stroke:#e1e6e4}
+@media(prefers-color-scheme:dark){
+text{fill:#dde9e3}
+.kotsubu,.strong{fill:#5dd8ab}
+.v215{fill:#f2b56a}
+.v208{fill:#adb1f4}
+.rule{stroke:#36423d}
+}
+</style>
+<text class="heading" x="183" y="28" text-anchor="start">Output / input</text>
+<text class="heading" x="456" y="28" text-anchor="start">Median CPU</text>
+<text class="heading" x="12" y="28" text-anchor="start">WebP</text>
+<path class="rule" d="M12 41H708"/>
+<text class="heading" x="12" y="84" text-anchor="start">Q90</text>
+<text class="strong" x="88" y="61" text-anchor="start">Kotsubu</text>
+<rect x="183" y="50" height="12" width="63.1" class="kotsubu"/>
+<text class="strong" x="429" y="61" text-anchor="end">15.1%</text>
+<rect x="456" y="50" height="12" width="53.9" class="kotsubu"/>
+<text class="strong" x="702" y="61" text-anchor="end">8.7 ms</text>
+<text class="" x="88" y="83" text-anchor="start">v2.0.15</text>
+<rect x="183" y="72" height="12" width="82.3" class="v215"/>
+<text class="" x="429" y="83" text-anchor="end">19.7%</text>
+<rect x="456" y="72" height="12" width="153.9" class="v215"/>
+<text class="" x="702" y="83" text-anchor="end">24.9 ms</text>
+<text class="" x="88" y="105" text-anchor="start">v2.0.8</text>
+<rect x="183" y="94" height="12" width="82.3" class="v208"/>
+<text class="" x="429" y="105" text-anchor="end">19.7%</text>
+<rect x="456" y="94" height="12" width="170" class="v208"/>
+<text class="" x="702" y="105" text-anchor="end">27.5 ms</text>
+<path class="rule" d="M12 125H708"/>
+<text class="heading" x="12" y="168" text-anchor="start">Q95</text>
+<text class="strong" x="88" y="145" text-anchor="start">Kotsubu</text>
+<rect x="183" y="134" height="12" width="75.4" class="kotsubu"/>
+<text class="strong" x="429" y="145" text-anchor="end">18.0%</text>
+<rect x="456" y="134" height="12" width="54.4" class="kotsubu"/>
+<text class="strong" x="702" y="145" text-anchor="end">8.8 ms</text>
+<text class="" x="88" y="167" text-anchor="start">v2.0.15</text>
+<rect x="183" y="156" height="12" width="100.3" class="v215"/>
+<text class="" x="429" y="167" text-anchor="end">24.0%</text>
+<rect x="456" y="156" height="12" width="155.4" class="v215"/>
+<text class="" x="702" y="167" text-anchor="end">25.2 ms</text>
+<text class="" x="88" y="189" text-anchor="start">v2.0.8</text>
+<rect x="183" y="178" height="12" width="100.3" class="v208"/>
+<text class="" x="429" y="189" text-anchor="end">24.0%</text>
+<rect x="456" y="178" height="12" width="163.9" class="v208"/>
+<text class="" x="702" y="189" text-anchor="end">26.5 ms</text>
+<path class="rule" d="M12 209H708"/>
+<text class="heading" x="12" y="252" text-anchor="start">Q100</text>
+<text class="strong" x="88" y="229" text-anchor="start">Kotsubu</text>
+<rect x="183" y="218" height="12" width="154.3" class="kotsubu"/>
+<text class="strong" x="429" y="229" text-anchor="end">36.9%</text>
+<rect x="456" y="218" height="12" width="55.8" class="kotsubu"/>
+<text class="strong" x="702" y="229" text-anchor="end">9.0 ms</text>
+<text class="" x="88" y="251" text-anchor="start">v2.0.15</text>
+<rect x="183" y="240" height="12" width="170" class="v215"/>
+<text class="" x="429" y="251" text-anchor="end">40.7%</text>
+<rect x="456" y="240" height="12" width="93.3" class="v215"/>
+<text class="" x="702" y="251" text-anchor="end">15.1 ms</text>
+<text class="" x="88" y="273" text-anchor="start">v2.0.8</text>
+<rect x="183" y="262" height="12" width="169.5" class="v208"/>
+<text class="" x="429" y="273" text-anchor="end">40.5%</text>
+<rect x="456" y="262" height="12" width="109.1" class="v208"/>
+<text class="" x="702" y="273" text-anchor="end">17.7 ms</text>
+</svg>
