@@ -16,6 +16,11 @@ try {
     assert.equal(pack.name, "kotsubu");
     const expected = ["README.md", "README.ja.md", "LICENSE", "package.json", ...files("dist")].sort();
     assert.deepEqual(pack.files.map(f => f.path).sort(), expected);
+    for (const entry of pack.files) {
+        if (entry.path.startsWith("dist/"))
+            assert.equal(entry.mode, entry.path.endsWith(".sh") ? 0o755 : 0o644,
+                "Unexpected permissions in the archive: " + entry.path);
+    }
     console.log("npm archive: " + pack.size + " bytes, " + expected.length + " files");
     writeFileSync(join(cwd, "package.json"), '{"type":"module","private":true}');
     run("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + pack.filename]);

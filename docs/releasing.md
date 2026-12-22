@@ -8,7 +8,9 @@
    HEIC source archives.
 3. Run `npm pack --dry-run` and inspect the allowlisted files. Review the
    tarball and its integrity before publishing. The prepack hook checks
-   the native build manifest and byte-for-byte agreement with `dist/`.
+   the native build manifest, file permissions and byte-for-byte agreement
+   with `dist/`. Use the published tarball for GitHub Releases so both
+   channels have the same archive checksum.
 4. Tag the tested commit with `v` followed by the exact package version.
    Select that tag when starting the **Publish to npm** workflow. For
    example, run `gh workflow run release.yml --ref v0.1.0` for that tag.

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { digest, files, heicSources, manifest, notices, wasm } from "./assets.mjs";
 
@@ -7,6 +7,9 @@ const check = process.argv.includes("--check");
 if (readFileSync("build/manifest.json", "utf8") !== manifest())
     throw new Error("Native files changed. Run npm run build before packing.");
 const entries = new Map();
+// npm records mode bits. Downloads may come from a private build cache
+// and emcc can mark a Wasm data file executable. Only ship executable scripts.
+const mode = target => target.endsWith(".sh") ? 0o755 : 0o644;
 function include(source, target) {
     assert(!entries.has("dist/" + target));
     entries.set("dist/" + target, source);
@@ -32,9 +35,12 @@ if (!check) {
     for (const [target, source] of entries) {
         mkdirSync(dirname(target), { recursive: true });
         copyFileSync(source, target);
+        chmodSync(target, mode(target));
     }
 }
 assert.deepEqual(files("dist").sort(), [...entries.keys()].sort(), "Run npm run assemble to refresh dist/");
-for (const [target, source] of entries)
+for (const [target, source] of entries) {
     assert.equal(digest(target), digest(source), "Outdated file: " + target);
+    assert.equal(statSync(target).mode & 0o7777, mode(target), "Run npm run assemble to refresh " + target);
+}
 console.error("Verified " + entries.size + " distribution files.");
