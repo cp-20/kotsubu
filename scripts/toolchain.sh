@@ -12,7 +12,9 @@ lean=4.37.1
 lean_sha=dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo "Expected Linux x86_64" >&2; exit 1; }
 
-rustup toolchain install "$rust" --no-self-update --profile minimal --component rust-docs \
+# rustc embeds source locations for panic messages. An installation with
+# rust-src resolves some of them differently from the minimal toolchain.
+rustup toolchain install "$rust" --no-self-update --profile minimal --component rust-docs,rust-src \
     --target wasm32-unknown-emscripten,wasm32-unknown-unknown
 if [[ ! -d "$root/emsdk/.git" ]]; then
     git init -q "$root/emsdk"

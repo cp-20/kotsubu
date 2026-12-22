@@ -11,6 +11,10 @@ includes the compiled modules and has no runtime npm dependencies.
 npm install kotsubu
 ```
 
+For an offline install, download the compiled `.tgz` from
+[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)
+and pass the local file to `npm install`.
+
 ```js
 import { readFile, writeFile } from "node:fs/promises";
 import { convert } from "kotsubu/lite";

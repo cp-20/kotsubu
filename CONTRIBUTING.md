@@ -23,9 +23,11 @@ npm run check
 
 The [toolchain script](scripts/toolchain.sh) installs Emscripten 7.0.5
 and Lean 4.37.1 in `build/tools/`. It installs Rust 1.99.1, both
-`wasm32-unknown-emscripten` and `wasm32-unknown-unknown`, and Rust's
-license documentation through rustup. It leaves the default toolchain
-unchanged. Source `build/tools/env.sh` again in a new shell.
+`wasm32-unknown-emscripten` and `wasm32-unknown-unknown`, the standard
+library sources and Rust's license documentation through rustup. The
+presence of `rust-src` affects embedded panic locations. Install it before
+the first build to reproduce the release binaries. The script leaves the
+default toolchain unchanged. Source `build/tools/env.sh` again in a new shell.
 
 The dependency scripts download pinned archives, verify SHA-256 digests,
 apply patches and build single-threaded libraries under `build/native/`.

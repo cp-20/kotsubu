@@ -8,6 +8,8 @@ Kotsubuは、Cloudflare WorkersとNode.jsで画像を縮小・変換するライ
 npm install kotsubu
 ```
 
+オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
+
 ```js
 import { readFile, writeFile } from "node:fs/promises";
 import { convert } from "kotsubu/lite";
@@ -80,7 +82,7 @@ Workerでは、使わないコーデックもアップロード容量に含ま�
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
-## 48画像での測定結果
+## 48枚の画像での測定結果
 
 [![Kotsubuとwasm-image-optimizationの出力サイズとCPU時間の中央値](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 

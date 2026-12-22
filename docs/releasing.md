@@ -10,8 +10,9 @@
    tarball and its integrity before publishing. The prepack hook checks
    the native build manifest and byte-for-byte agreement with `dist/`.
 4. Tag the tested commit with `v` followed by the exact package version.
-   Select that tag when starting the **Publish to npm** workflow. The job
-   refuses branch refs and mismatched tags.
+   Select that tag when starting the **Publish to npm** workflow. For
+   example, run `gh workflow run release.yml --ref v0.1.0` for that tag.
+   The job refuses branch refs and mismatched tags.
 5. Check `npm view kotsubu@VERSION dist.integrity`, install that version in
    a fresh directory and run both the Node.js and Worker examples. Link the
    release notes, tarball, checksums and offline benchmark in the GitHub
@@ -22,8 +23,10 @@
 The initial publication needs an authorized npm maintainer. Subsequent
 releases can use [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 Configure a GitHub Actions trusted publisher on the npm package for owner
-`cp-20`, repository `kotsubu` and workflow `release.yml`. This is a registry
-setting. Adding the workflow file alone does not create the trust relationship.
+`cp-20`, repository `kotsubu` and workflow `release.yml`. Under **Allowed
+actions**, grant `npm publish` for this workflow. It does not need
+`npm dist-tag` access. The registry must have this configuration before
+the release job can authenticate.
 
 The publication workflow builds and tests the archive in a read-only job.
 Only the final job has permission to request an OIDC token. It downloads

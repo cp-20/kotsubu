@@ -96,6 +96,36 @@ test("full and lite share the same raster conversions", async () => {
     await throwsCode(()=>lite.convert(svg),"UNSUPPORTED_FORMAT");
 });
 
+test("WebP quality 1–100 respects bounds, frame counts and the original byte budget", async () => {
+    const photo = png(105, 67, true);
+    const sources = [
+        photo, png(1, 111), png(119, 1), movie(),
+        (await convert(photo, { format: "jpeg" })).data,
+        (await convert(photo, { quality: 100 })).data,
+    ];
+    for (const input of sources) {
+        const info = await metadata(input);
+        const copy = Uint8Array.from(input);
+        for (let quality = 1; quality <= 100; quality++) {
+            const width = 1 + (quality * 29) % 110;
+            const height = 1 + (quality * 13) % 110;
+            const options = { width, height, quality };
+            const [fixed, smallest, common] = await Promise.all([
+                convert(input, options), optimize(input, options), lite.convert(input, options),
+            ]);
+            assert.deepEqual(fixed, common);
+            assert(fixed.width > 0 && fixed.width <= Math.min(info.width, width));
+            assert(fixed.height > 0 && fixed.height <= Math.min(info.height, height));
+            assert.equal(fixed.frames, info.frames);
+            assert.equal(fixed.contentType, "image/webp");
+            const keep = copy.length <= fixed.data.length;
+            assert.equal(smallest.action, keep ? "original" : "encoded");
+            assert.deepEqual(smallest.data, keep ? copy : fixed.data);
+        }
+        assert.deepEqual(Uint8Array.from(input), copy);
+    }
+});
+
 test("options and invalid inputs fail before encoding",async()=>{
     for (const opts of [{quality:0},{quality:101},{width:8193},{height:1.1},{width:"20"},
         {quality:NaN},null,{format:"bmp"},{format:"svg"},{widht:3},{q:90}])
