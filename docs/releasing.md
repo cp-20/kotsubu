@@ -29,10 +29,17 @@ actions**, grant `npm publish` for this workflow. It does not need
 the release job can authenticate.
 
 The publication workflow builds and tests the archive in a read-only job.
-Only the final job has permission to request an OIDC token. It downloads
+Only the publish job has permission to request an OIDC token. It downloads
 the artifact from that run, checks the SHA-256 manifest and publishes the
 tarball with provenance. No long-lived npm token is required in the
 repository. Normal pushes and pull requests cannot publish a package.
+
+After npm accepts the upload, a separate read-only job waits for the exact
+version and the `latest` tag. It checks SHA-512 and downloads the published
+archive for a byte comparison. A temporary `0.0.0-stage` entry can be visible
+while a new package is processing. If verification times out, recheck the
+registry with `node scripts/verify-published.mjs` and the tested archive in
+`artifacts/`. Do not repeat the upload just because the registry is slow.
 
 ## Documentation
 
