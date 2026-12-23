@@ -1013,10 +1013,12 @@ average_rows(JpegReader *r, Image *img, int end)
 	r->pos = place_before(img->src, lanes.pos - lanes.over, lanes.filled - (place >> 3), r->interval && !behind && !(place & 7));
 	bits_start(b);
 	bits_fetch(b, img->src, &r->pos, img->len);
-	LOAD_BITS(b);
-	REFILL();
-	DROP(place & 7);
-	SAVE_BITS(b);
+	/* Only a part of the first byte is left. There may be no other one yet. */
+	if (place & 7) {
+		b->bits = (uint64_t) b->at[7] << 56 << (place & 7);
+		b->count = 8 - (place & 7);
+		b->at--;
+	}
 }
 
 /* Read a scan up to a row of its MCUs. */
