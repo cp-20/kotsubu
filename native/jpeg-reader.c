@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "geometry.h"
 #include "jpeg-bits.h"
+#include "jpeg-lanes.h"
 #include "jpeg-pixels.h"
 #include "planes.h"
 #include "vp8/encoder.h"
@@ -109,7 +110,8 @@ struct JpegReader {
 
 /* All readers share the tables, which are large but quick to build. */
 static Tables shared[4];
-static unsigned shared_by, table_sets;
+static Steps steps[2] __attribute__((aligned(16)));
+static unsigned shared_by, steps_by, table_sets;
 /* For the index behind a coefficient, where it is in its block, in bytes.
  * Others go to the place of the first coefficient, which is written last. */
 static uint8_t places[4][256];
@@ -322,22 +324,6 @@ sequential_row(JpegReader *r, int stop)
 	SAVE_BITS(b);
 	r->x = x;
 	return 0;
-}
-
-/* The next code of a block whose coefficients aren't needed, for those that
- * are not in the table */
-INLINE unsigned
-single_step(const Codes *c, uint64_t bits)
-{
-	const uint32_t next = bits >> 48;
-	int n = 1;
-	while (n <= 16 && next >= c->limit[n])
-		n++;
-	if (n > 16)
-		return 0;
-	const int symbol = c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
-	const int run = symbol >> 4, size = symbol & 15;
-	return (!size && run < 15 ? STEP_END : run + 1) << 6 | (n + size);
 }
 
 /* The difference of the next average, or FAILED. The rest of the block is
@@ -935,12 +921,112 @@ at_marker(JpegReader *r, const Image *img)
 	return left < 0 || left > 7 ? 415 : 0;
 }
 
+/* The place in the file that is n bytes of a scan's data in front of pos.
+ * marker: whether to go in front of a restart marker that is there. */
+static size_t
+place_before(const uint8_t *data, size_t pos, uint32_t n, int marker)
+{
+	while (n) {
+		pos--;
+		/* 0xff is data only with a zero behind it. */
+		n -= data[pos] == 0xff ? !data[pos + 1] : data[pos - 1] != 0xff;
+	}
+	return marker && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
+}
+
+/* Read many rows of averages, see jpeg-lanes.h. average_row() goes on where
+ * this stops: near the end of the input, and at everything that is wrong. */
+static void
+average_rows(JpegReader *r, Image *img, int end)
+{
+	enum { LEAST = 16384, LEAST_INTERVAL = 64 };
+	Bits *const b = &r->bits;
+	const int left = bits_left(b), bytes = (left + 7) >> 3;
+	if (left < 0 || b->over || img->len - r->pos < LEAST || (r->interval && r->interval * r->parts < LEAST_INTERVAL))
+		return;
+	lanes.parts = r->parts;
+	for (int i = 0; i < r->parts; i++) {
+		const Part *const p = &r->part[i];
+		lanes.dc[i] = &r->dc[p->slot_dc];
+		lanes.ac[i] = &r->ac[p->slot_ac];
+		lanes.steps[i] = &steps[p->slot];
+		if (steps_by != r->tables && (!i || p[-1].slot != p->slot))
+			steps_table(&steps[p->slot], lanes.dc[i], lanes.ac[i]);
+	}
+	steps_by = r->tables;
+	lanes_ready();
+
+	lanes_start(place_before(img->src, r->pos, bytes, 0), bytes * 8 - left, r->interval, r->restarts, img->len,
+		(r->scan_across * (r->scan_down - r->y) - r->x) * r->parts);
+	/* Whether there is nothing between the last restart marker and `place` */
+	int behind = r->interval && r->left == r->interval;
+	uint32_t place = bytes * 8 - left;
+	Span *span = lanes.span;
+	int spans = 0;
+	while (r->y < end) {
+		if (!spans) {
+			if (!lanes_next(img->src, img->len)) {
+				place = lanes.start;
+				break;
+			}
+			span = lanes.span;
+			spans = lanes.spans;
+			place = bit_of(*span->list);
+		}
+		if (r->interval) {
+			if (span->restart != !r->left)
+				break;
+			if (span->restart) {
+				r->left = r->interval;
+				r->restarts++;
+				for (int i = 0; i < r->components; i++)
+					r->component[i].last_dc = 0;
+				span->restart = 0;
+				behind = 1;
+			}
+		}
+		if (!r->x)
+			start_row(r);
+		int16_t changes[GROUP * MCU_BLOCKS + 8];
+		int n = span->left < GROUP ? span->left : GROUP;
+		if (n > r->scan_across - r->x)
+			n = r->scan_across - r->x;
+		if (r->interval && n > r->left)
+			n = r->left;
+		lanes_changes(span->list, n * r->parts, changes);
+		store_firsts(r, changes, r->x, n);
+		span->list += n * r->parts;
+		place = bit_of(*span->list);
+		behind = 0;
+		r->left -= n;
+		r->x += n;
+		if (r->x == r->scan_across) {
+			r->x = 0;
+			r->y++;
+			finish_row(r, img);
+		}
+		if (!(span->left -= n)) {
+			span++;
+			spans--;
+		}
+	}
+	r->pos = place_before(img->src, lanes.pos - lanes.over, lanes.filled - (place >> 3), r->interval && !behind && !(place & 7));
+	bits_start(b);
+	bits_fetch(b, img->src, &r->pos, img->len);
+	LOAD_BITS(b);
+	REFILL();
+	DROP(place & 7);
+	SAVE_BITS(b);
+}
+
 /* Read a scan up to a row of its MCUs. */
 static int
 read_scan(JpegReader *r, Image *img, int end)
 {
 	Bits *const b = &r->bits;
 	int status;
+	if (r->averages)
+		average_rows(r, img, end);
 	if (shared_by != r->tables)
 		build_tables(r);
 	while (r->y < end) {

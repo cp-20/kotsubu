@@ -91,8 +91,24 @@ slow_code(const Codes *c, uint64_t bits, int shift)
 	return 0;
 }
 
-/* The same for a code that is not in the DC table. That can also be a short
- * one with a size that doesn't exist, which returns 0, too. */
+/* The next code of a block whose coefficients aren't needed, for those that
+ * are not in the table */
+INLINE unsigned
+single_step(const Codes *c, uint64_t bits)
+{
+	const uint32_t next = bits >> 48;
+	int n = 1;
+	while (n <= 16 && next >= c->limit[n])
+		n++;
+	if (n > 16)
+		return 0;
+	const int symbol = c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
+	const int run = symbol >> 4, size = symbol & 15;
+	return (!size && run < 15 ? STEP_END : run + 1) << 6 | (n + size);
+}
+
+/* What the DC table would tell for a code that isn't in it. That can also be a
+ * short one with a size that doesn't exist, which returns 0, too. */
 INLINE unsigned
 long_dc(const Codes *c, uint64_t bits)
 {
