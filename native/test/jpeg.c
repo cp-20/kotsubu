@@ -192,6 +192,7 @@ static struct {
 	const uint8_t *file;
 	size_t size;
 	int exact;                     /* compare samples, not only coefficients */
+	int lossless;                  /* the result */
 	int known;                     /* `shortened` is set */
 	uint64_t shortened[4];
 	double *model[4];
@@ -202,13 +203,22 @@ static struct {
 
 static Error errors;
 
-/* The reader skips scans with the last bit of coefficients if that makes
- * little difference. Find out which coefficients have such a scan. */
+/* Lossy results may do without the scans which have the last bits, if the
+ * quantization steps are small. The transform keeps the sum of all squares, so
+ * the squared errors of samples have a mean of up to 2 in every block then.
+ * Find out which coefficients have such a scan. */
 static void
 find_shortened(void)
 {
 	const JpegReader *const r = view.reader;
 	const uint8_t *const p = view.file;
+	int squares[4] = { 0 };
+	for (int i = 0; i < view.want->components; i++)
+		for (int k = 1; k < 64; k++) {
+			const int step = smaller(view.want->component[i].quant[k], 1000), n = r->component[i].size;
+			if (k / 8 < n && k % 8 < n)
+				squares[i] += step * step;
+		}
 	for (size_t at = 2; r->progressive && at + 12 < view.size && p[at] == 0xff && p[at + 1] != 0xd9;) {
 		const uint8_t *const scan = p + at + 4;
 		if (p[at + 1] == 0xff) {
@@ -220,7 +230,7 @@ find_shortened(void)
 		if (!found)
 			continue;
 		for (int i = 0; i < r->components; i++)
-			if (scan[0] == 1 && scan[1] == r->component[i].id && scan[5] >> 4 == 1 && !last_bits_matter(r, &r->component[i]))
+			if (scan[0] == 1 && scan[1] == r->component[i].id && scan[5] >> 4 == 1 && !view.lossless && squares[i] <= 128)
 				for (int k = scan[3]; k && k <= scan[4] && k < 64; k++)
 					view.shortened[i] |= (uint64_t) 1 << zigzag[k];
 		at = skip_scan(p, at, view.size);
@@ -239,7 +249,7 @@ static void
 see_blocks(const void *component, const int16_t *row, int block)
 {
 	const Component *const c = component;
-	const int i = c - view.reader->component, y = view.rows[i], n = c->size, others = 8 / n;
+	const int i = c - view.reader->component, y = view.rows[i], n = c->size;
 	if (!view.known)
 		find_shortened();
 	if (block < 0 || block == c->across - 1)
@@ -250,11 +260,11 @@ see_blocks(const void *component, const int16_t *row, int block)
 	}
 	const int16_t *const start = block < 0 ? row : row - 64 * block;
 	for (int x = block < 0 ? 0 : block; x < (block < 0 ? c->across : block + 1); x++) {
-		const int16_t *const got = start + x / others * 8 * n + x % others * n;
+		const int16_t *const got = start + n * n * x;
 		const JCOEF *const want = view.want->component[i].blocks + 64 * (view.want->component[i].w * y + x);
 		for (int k = 0; k < 64; k++)
 			if (k / 8 < n && k % 8 < n)
-				view.wrong += got[k % 8 * 8 + k / 8] != coefficient(i, want, k);
+				view.wrong += got[k % 8 * n + k / 8] != coefficient(i, want, k);
 	}
 }
 
@@ -470,6 +480,7 @@ check(const char *name, const uint8_t *file, size_t size, int w, int h, enum Sta
 	view.file = file;
 	view.size = size;
 	view.exact = state != DAMAGED;
+	view.lossless = img.lossless || img.target == PNG_OUT;
 	view.wrong = 0;
 	const Result whole = convert(file, size, img, 0, 0);
 	files++;
@@ -725,6 +736,48 @@ make(enum Kind huge)
 	return f;
 }
 
+/* A quantization table can come as late as the first scan which uses it. Move
+ * one there, and leave another one in its place. */
+static void
+move_quantization(File *f)
+{
+	int table[256] = { 0 }, seen = 0;
+	size_t at = 2, start[4] = { 0 };
+	while (at + 12 < f->size && f->data[at + 1] != 0xd9) {
+		const uint8_t *const p = f->data + at + 4;
+		const int marker = f->data[at + 1], n = read16(f->data + at + 2) - 2;
+		for (int i = 0; marker == 0xdb && i < n; i += p[i] >> 4 ? 129 : 65)
+			start[p[i] & 3] = at + 4 + i;
+		for (int i = 0; marker >= 0xc0 && marker <= 0xc2 && i < p[5]; i++)
+			table[p[6 + 3 * i]] = p[8 + 3 * i];
+		if (marker == 0xda) {
+			int slot = -1;
+			for (int i = 0; i < p[0]; i++)
+				if (!(seen >> table[p[1 + 2 * i]] & 1))
+					slot = table[p[1 + 2 * i]];
+			if (seen && slot >= 0) {
+				const int wide = f->data[start[slot]] >> 4, size = wide ? 129 : 65, steps = some(2) ? 3 : 60;
+				f->data = realloc(f->data, f->size + size + 4);
+				uint8_t *const new = f->data + at, *const old = f->data + start[slot];
+				memmove(new + size + 4, new, f->size - at);
+				f->size += size + 4;
+				memcpy(new, (const uint8_t[]) { 0xff, 0xdb, 0, size + 2 }, 4);
+				memcpy(new + 4, old, size);
+				for (int i = 0; i < 64; i++) {
+					old[1 + i * (1 + wide)] = 0;
+					old[1 + wide + i * (1 + wide)] = 1 + some(steps);
+				}
+				return;
+			}
+			for (int i = 0; i < p[0]; i++)
+				seen |= 1 << table[p[1 + 2 * i]];
+		}
+		at += 4 + n;
+		if (marker == 0xda)
+			at = skip_scan(f->data, at, f->size);
+	}
+}
+
 /* Change a symbol in one of the tables of codes, often to one that does not
  * exist for the first coefficients. Or make one of the longest codes shorter,
  * which leaves no room for an unused code. */
@@ -797,6 +850,8 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 3000);
 	for (int i = 0; i < n; i++) {
 		File f = make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
+		if (!some(3))
+			move_quantization(&f);
 		if (i % 2)
 			damage(&f);
 		/* Often exactly the size of a reduced picture */

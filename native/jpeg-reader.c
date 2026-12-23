@@ -81,6 +81,7 @@ struct JpegReader {
 	int profile_parts, profile_seen;
 	size_t profile[256], profile_size[256];
 
+	int exact;                     /* no bits can be left out */
 	int started;                   /* the first scan */
 	int buffered;                  /* there are several scans */
 	/* The coefficients of large files with several scans don't fit in memory.
@@ -1294,24 +1295,27 @@ read_frame(JpegReader *r, int marker, const uint8_t *p, int n)
 	return 0;
 }
 
-/* Whether the last bits of a component's coefficients can be left out. About
- * a third of them is set. Each one changes samples by an eighth of its
- * quantization step on average, so the limit keeps the error below one level.
- * These scans are often the longest. */
+/* Whether a component needs the last bits of its coefficients. Without them,
+ * each one is wrong by a quantization step at most. The transform keeps the
+ * sum of all squares, so the squared errors of samples have a mean of up to
+ * this sum of squared steps / 64, which is 2, in every block. The scans with
+ * these bits are often the longest. A component keeps its quantization table
+ * from its first scan on, but it's not known before. */
 static int
 last_bits_matter(const JpegReader *r, const Component *c)
 {
 	enum { LIMIT = 128 };
-	if (!(r->quant_known >> c->table & 1))
-		return 1;
 	uint32_t squares = 0;
-	for (int i = 1; i < 64 && squares <= LIMIT; i++)
+	for (int i = 1; i < 64 && squares <= LIMIT; i++) {
+		const uint16_t step = c->quant[place(i) & 63];
 		if (places[c->scale][i + 1])
-			squares += (uint32_t) r->quant[c->table][i] * r->quant[c->table][i];
-	return squares > LIMIT;
+			squares += (uint32_t) step * step;
+	}
+	return r->exact || !c->seen || squares > LIMIT;
 }
 
-/* Find the scans of a complete progressive file that aren't needed. */
+/* Find the scans of a complete progressive file that aren't needed. This is
+ * the first one. */
 static void
 plan_scans(JpegReader *r, const uint8_t *data, size_t pos, size_t size)
 {
@@ -1502,6 +1506,7 @@ start(JpegReader *r, Image *img, int whole)
 	img->pad_y = padding(r->h, size);
 	r->across = divide_up(r->w, 8 * r->most_h);
 	r->down = divide_up(r->h, 8 * r->most_v);
+	r->exact = img->target == WEBP_OUT ? img->lossless : img->target != JPEG_OUT && img->target != BASELINE_OUT;
 	choose_sizes(r, img, size, planes);
 
 	/* Bound the memory for the coefficients. */
@@ -1560,8 +1565,6 @@ read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
 		if (status)
 			return status;
 		r->started = 1;
-		if (r->progressive && whole)
-			plan_scans(r, img->src, r->pos, img->len);
 	}
 	else if (!r->buffered)
 		return 415;
@@ -1609,6 +1612,8 @@ read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
 					.slot = slot, .dc = shared[slot].dc, .ac = shared[slot].ac, .skip = shared[slot].skip,
 					.to = places[c->scale], .last = last_index[c->scale] };
 	}
+	if (r->scans == 1 && r->progressive && whole)
+		plan_scans(r, img->src, r->pos, img->len);
 	/* first_row() knows only one more table for up to five other blocks. */
 	const int others = r->part->blocks;
 	r->mixed = others < r->parts && r->parts - others > 5;
