@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include "geometry.h"
 #include "jpeg-bits.h"
-#include "jpeg-lanes.h"
+#include "jpeg-coefficients.h"
 #include "jpeg-pixels.h"
 #include "planes.h"
 #include "vp8/encoder.h"
@@ -89,6 +89,7 @@ struct JpegReader {
 	/* The current scan */
 	int scanning, skipping;
 	int averages;                  /* only these are needed: use average_row() */
+	int lanes;                     /* use lane_rows() */
 	int mixed;                     /* it needs mixed_first_row() */
 	Part part[MOST_PARTS];
 	int parts;
@@ -110,8 +111,15 @@ struct JpegReader {
 
 /* All readers share the tables, which are large but quick to build. */
 static Tables shared[4];
-static Steps steps[2] __attribute__((aligned(16)));
-static unsigned shared_by, steps_by, table_sets;
+static unsigned shared_by, lanes_by, table_sets;
+/* The same for lane_rows() */
+static union {
+	struct {
+		uint64_t steps[4 * TABLE];
+		Few few;
+	};
+	uint64_t wide_steps[8 * TABLE];
+} lane_codes[2] __attribute__((aligned(16)));
 /* For the index behind a coefficient, where it is in its block, in bytes.
  * Others go to the place of the first coefficient, which is written last. */
 static uint8_t places[4][256];
@@ -146,7 +154,7 @@ jpeg_reader_new(void)
 			for (int i = 1; i < 64; i++) {
 				const int at = place(i);
 				if ((at & 7) >> scale == 0 && at >> 3 >> scale == 0)
-					places[scale][i + 1] = 2 * at;
+					places[scale][i + 1] = 2 * (at >> 3 << scale | (at & 7));
 			}
 	}
 	JpegReader *const r = calloc(1, sizeof(*r));
@@ -210,12 +218,10 @@ rows_before(const JpegReader *r, const Component *c)
 	return r->buffered ? r->y * (r->parts > 1 ? c->v : 1) - r->base * c->v : 0;
 }
 
-/* Blocks of less than 8 samples share their vectors with others. */
 INLINE int16_t *
 block_in(uint8_t *row, int scale, int x)
 {
-	const int others = (8 >> scale) - 1;
-	return (int16_t *) (row + ((x & ~others) << (2 * scale + 1)) + ((x & others) << (scale + 1)));
+	return (int16_t *) row + (x << (2 * scale));
 }
 
 INLINE int16_t *
@@ -934,26 +940,40 @@ place_before(const uint8_t *data, size_t pos, uint32_t n, int marker)
 	return marker && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
 }
 
-/* Read many rows of averages, see jpeg-lanes.h. average_row() goes on where
- * this stops: near the end of the input, and at everything that is wrong. */
+/* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
+ * on where this stops: near the end of the input, and at everything that is
+ * wrong. */
 static void
-average_rows(JpegReader *r, Image *img, int end)
+lane_rows(JpegReader *r, Image *img, int end)
 {
 	enum { LEAST = 16384, LEAST_INTERVAL = 64 };
 	Bits *const b = &r->bits;
 	const int left = bits_left(b), bytes = (left + 7) >> 3;
 	if (left < 0 || b->over || img->len - r->pos < LEAST || (r->interval && r->interval * r->parts < LEAST_INTERVAL))
 		return;
+	int scale = 0;
+	for (int i = 0; i < r->parts; i++)
+		scale |= r->part[i].c->scale;
+	/* Values take more time for all blocks. Without them, small blocks are read
+	 * once more, but only at their start. */
+	lanes.values = scale < 2 ? 0 : scale == 2 ? 32 : 64;
+	lanes.last = last_index[scale];
 	lanes.parts = r->parts;
 	for (int i = 0; i < r->parts; i++) {
 		const Part *const p = &r->part[i];
 		lanes.dc[i] = &r->dc[p->slot_dc];
 		lanes.ac[i] = &r->ac[p->slot_ac];
-		lanes.steps[i] = &steps[p->slot];
-		if (steps_by != r->tables && (!i || p[-1].slot != p->slot))
-			steps_table(&steps[p->slot], lanes.dc[i], lanes.ac[i]);
+		lanes.steps[i] = lane_codes[p->slot].steps;
+		if (lanes_by == r->tables || (i && p[-1].slot == p->slot))
+			continue;
+		if (lanes.values)
+			wide_steps(lane_codes[p->slot].wide_steps, lanes.dc[i], lanes.ac[i]);
+		else
+			narrow_steps(lane_codes[p->slot].steps, lanes.dc[i], lanes.ac[i]);
+		if (scale == 1)
+			few_table(&lane_codes[p->slot].few, lanes.dc[i], lanes.ac[i]);
 	}
-	steps_by = r->tables;
+	lanes_by = r->tables;
 	lanes_ready();
 
 	lanes_start(place_before(img->src, r->pos, bytes, 0), bytes * 8 - left, r->interval, r->restarts, img->len,
@@ -993,9 +1013,18 @@ average_rows(JpegReader *r, Image *img, int end)
 			n = r->scan_across - r->x;
 		if (r->interval && n > r->left)
 			n = r->left;
+		for (int i = 0; i < r->parts; i++) {
+			const Part *const p = &r->part[i];
+			int16_t *const out = block_at(p, r->x * p->step + p->x);
+			if (p->c->scale && lanes.values)
+				slots_to_row(span, i, n, p->c->scale, p->to, out, p->step);
+			else if (p->c->scale)
+				read_few(span->list + i, r->parts, n, &lane_codes[p->slot].few, lanes.dc[i], lanes.ac[i], (uint64_t *) out, p->step);
+		}
 		lanes_changes(span->list, n * r->parts, changes);
 		store_firsts(r, changes, r->x, n);
 		span->list += n * r->parts;
+		span->slots += n * r->parts * SLOT;
 		place = bit_of(*span->list);
 		behind = 0;
 		r->left -= n;
@@ -1027,8 +1056,8 @@ read_scan(JpegReader *r, Image *img, int end)
 {
 	Bits *const b = &r->bits;
 	int status;
-	if (r->averages)
-		average_rows(r, img, end);
+	if (r->lanes)
+		lane_rows(r, img, end);
 	if (shared_by != r->tables)
 		build_tables(r);
 	while (r->y < end) {
@@ -1561,6 +1590,9 @@ read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
 	r->averages = !r->progressive && !c->scale && !r->component[r->components - 1].scale &&
 		count == r->components && (count == 1 ||
 		(r->part[r->parts - 3].c == c && r->part[r->parts - 2].slot == 1 && r->part[r->parts - 1].slot == 1));
+	r->lanes = !r->progressive && count == r->components;
+	for (int i = 0; i < r->parts; i++)
+		r->lanes &= r->part[i].slot < 2;
 	r->scan_across = count > 1 ? r->across : c->across;
 	r->scan_down = count > 1 ? r->down : c->down;
 	r->x = r->y = r->restarts = r->ends = 0;

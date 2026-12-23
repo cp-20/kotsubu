@@ -11,9 +11,8 @@
  * this is closer to a reduction of the whole picture than averages of its
  * samples, and the other coefficients need not be decoded.
  *
- * The coefficients of 8 / n blocks lie side by side, so that a vector has n
- * of them from each. Their rows are the horizontal frequencies: the first
- * pass then needs no transposition. */
+ * The rows of a block are its horizontal frequencies: the first pass then needs
+ * no transposition. */
 
 /* Eight 16-bit values to samples in the lower half */
 INLINE vec
@@ -44,7 +43,10 @@ inverse_2(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, siz
 	const vec q1 = wasm_i32x4_splat((uint16_t) quant[8] | (uint32_t) quant[9] << 16);
 	const vec half = PAIR16(4, 0);
 	for (int x = 0; x < blocks; x += 4, in += 16) {
-		const vec a = wasm_i16x8_add(wasm_i16x8_mul(wasm_v128_load(in), q0), half), b = wasm_i16x8_mul(wasm_v128_load(in + 8), q1);
+		/* The first and the second rows of four blocks */
+		const vec even = wasm_i32x4_shuffle(wasm_v128_load(in), wasm_v128_load(in + 8), 0, 2, 4, 6);
+		const vec odd = wasm_i32x4_shuffle(wasm_v128_load(in), wasm_v128_load(in + 8), 1, 3, 5, 7);
+		const vec a = wasm_i16x8_add(wasm_i16x8_mul(even, q0), half), b = wasm_i16x8_mul(odd, q1);
 		const vec left = wasm_i16x8_add(a, b), right = wasm_i16x8_sub(a, b);
 		/* The average of both rows, and half of their difference */
 		const vec mean = wasm_i16x8_shuffle(left, wasm_i32x4_shl(right, 16), 0, 9, 2, 11, 4, 13, 6, 15);
@@ -81,15 +83,13 @@ pass_4(vec *v, int more)
 STEP void
 inverse_4(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
 {
-	vec q[4];
-	for (int i = 0; i < 4; i++) {
-		q[i] = wasm_v128_load64_zero(quant + 8 * i);
-		q[i] = low_halves(q[i], q[i]);
-	}
+	const vec q0 = low_halves(wasm_v128_load(quant), wasm_v128_load(quant + 8));
+	const vec q1 = low_halves(wasm_v128_load(quant + 16), wasm_v128_load(quant + 24));
 	for (int x = 0; x < blocks; x += 2, in += 32, out += 8) {
-		vec v[4];
-		for (int i = 0; i < 4; i++)
-			v[i] = wasm_i16x8_mul(wasm_v128_load(in + 8 * i), q[i]);
+		/* Two rows of each block */
+		const vec e = wasm_i16x8_mul(wasm_v128_load(in), q0), f = wasm_i16x8_mul(wasm_v128_load(in + 8), q1);
+		const vec g = wasm_i16x8_mul(wasm_v128_load(in + 16), q0), h = wasm_i16x8_mul(wasm_v128_load(in + 24), q1);
+		vec v[4] = { low_halves(e, g), high_halves(e, g), low_halves(f, h), high_halves(f, h) };
 		pass_4(v, 3);
 		/* Transpose both blocks. */
 		const vec a = zip_low16(v[0], v[1]), b = zip_low16(v[2], v[3]);
