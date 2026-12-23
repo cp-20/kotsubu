@@ -15,9 +15,9 @@ enum {
 	STEP_BYTES = 24, HEAD_BYTES = 289 + STEP_BYTES,
 	KEPT = 2 * HEAD_BYTES,
 	TOKEN_BITS = 11,
-	/* A block with so much output gets the table of tokens. Building it
-	 * takes as long as this did, so a short one can't cost much more. */
-	TOKENS_FROM = 2048,
+	/* A block gets the table of tokens after so much output. Those which
+	 * end earlier would not make up for it. */
+	TOKENS_FROM = 512,
 };
 
 /* Entries of both tables. The first six bits are how many bits a symbol has
