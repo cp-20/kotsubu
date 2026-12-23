@@ -244,9 +244,6 @@ lanes_fetch(const uint8_t *data, size_t size, uint32_t enough)
 /* V8 adds more instructions to what LLVM makes of C code here than there are
  * without them. All lanes have to go on side by side, too: the processor can't
  * wait for more than one of them. */
-#define GET "local.get "
-#define SET "local.set "
-#define TEE "local.tee "
 /* the word of a lane, with its next bit at AHEAD */
 #define LANE_WORD GET "%[x]\ni64.const %[place]\ni64.shr_u\ni32.wrap_i64\n" TEE "%[k]\ni32.const 3\ni32.shr_u\n" \
 	"i64.load 0:p2align=0\n" GET "%[k]\ni32.const 7\ni32.and\ni64.extend_i32_u\ni64.rotr\n" SET "%[w]\n"

@@ -42,6 +42,12 @@ kept(const void *p)
  * This computes a value where it is written. */
 #define IN_ORDER(x) __asm__ volatile("" : "+r"(x))
 
+/* The most critical steps are in assembly. There, the operands of an
+ * instruction are where V8 can use them without additional ones. */
+#define GET "local.get "
+#define SET "local.set "
+#define TEE "local.tee "
+
 /* Select bytes of one vector. A negative index selects zero. */
 #define pick8(a, ...) wasm_i8x16_swizzle(a, KEPT8(__VA_ARGS__))
 #define SPLAT8(x) KEPT8(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)

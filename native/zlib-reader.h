@@ -9,7 +9,7 @@ typedef struct ZlibReader ZlibReader;
 
 enum {
 	ZLIB_HISTORY = 32768,      /* how far back a match can start */
-	ZLIB_SLACK = 320,          /* writable bytes behind the stop */
+	ZLIB_SLACK = 336,          /* writable bytes behind the stop */
 };
 enum { ZLIB_MORE, ZLIB_FULL, ZLIB_END, ZLIB_ERROR };
 

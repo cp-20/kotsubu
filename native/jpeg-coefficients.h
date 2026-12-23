@@ -163,7 +163,7 @@ few_more(uint64_t *rest, int n, const Few *t, const Codes *dc, const Codes *ac)
 			const uint64_t u = w << (63 - AHEAD) << (c >> 8);
 			const int value = (~(int) ((int64_t) u >> 63) & ((1 << size) - 1)) - (int) (u >> 1 >> (63 - size));
 			static const uint8_t lane[32] = { 0, 32, 16, 0, 48 };
-			const uint64_t bits = !size | (at > 3) ? FEW_DONE : (c >> 8) + size;
+			const uint64_t bits = (!size | (at > 3)) ? FEW_DONE : (c >> 8) + size;
 			sum = (((sum & ~(uint64_t) 0xffff) + ((uint64_t) (uint16_t) value << lane[at])) & ~(uint64_t) 0xffff) | (at & 3) << AT_NEXT | bits;
 			FEW_DROP(w, bits);
 			FEW_LOOK(w, sum, t, FEW_NEXT);

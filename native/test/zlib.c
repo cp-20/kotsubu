@@ -1,9 +1,9 @@
 /* zlib-reader.c against zlib-ng */
 #include <zlib.h>
-#include "../zlib-reader.h"
+#include "../zlib-reader.c"
 #include "check.h"
 
-static long streams, complete;
+static long streams, complete, built;
 
 /* Data like that of pictures: samples close to their neighbors, repeated
  * rows, runs, noise. One kind needs codes of any length, and the last one has
@@ -31,17 +31,36 @@ fill(uint8_t *p, size_t n)
 		}
 }
 
-/* Compress with random settings, sometimes in pieces that end at bytes. */
+/* Compress with random settings, sometimes in pieces that end at bytes. If
+ * it's not valid, some matches start shortly before the data does. */
 static uint8_t *
-compress_some(const uint8_t *data, size_t n, size_t *size)
+compress_some(uint8_t *data, size_t n, int valid, size_t *size)
 {
 	static const int flush[] = { Z_NO_FLUSH, Z_SYNC_FLUSH, Z_FULL_FLUSH, Z_PARTIAL_FLUSH, Z_BLOCK };
 	z_stream s = { 0 };
-	deflateInit2(&s, some(10), Z_DEFLATED, 9 + some(7), 1 + some(9), some(5));
+	if (valid)
+		deflateInit2(&s, some(10), Z_DEFLATED, 9 + some(7), 1 + some(9), some(5));
+	else
+		deflateInit2(&s, 1 + some(9), Z_DEFLATED, -15, 1 + some(9), Z_DEFAULT_STRATEGY);
 	const size_t bound = deflateBound(&s, n) + 100000;
 	uint8_t *const out = malloc(bound);
 	s.next_out = out;
 	s.avail_out = bound;
+	if (!valid) {
+		uint8_t before[300];
+		for (int i = 0; i < 300; i++)
+			before[i] = some(256);
+		deflateSetDictionary(&s, before, 300);
+		/* Repeat bytes from there. Often, this is as far away as the
+		 * longest distance with the same code. */
+		const size_t length = 4 + some(300), back = some(2) ? 1 : 1 + some(300), most = (2 + some(2)) << some(14);
+		const size_t at = some(4) && most > back ? most - back : some(n);
+		for (size_t i = 0; i < length && at + i < n; i++)
+			data[at + i] = i < back ? before[300 - back + i] : data[i - back];
+		*s.next_out++ = 0x78;
+		*s.next_out++ = 0x9c;
+		s.avail_out -= 2;
+	}
 	for (size_t at = 0; at < n;) {
 		const size_t part = some(4) ? n - at : 1 + some(n - at);
 		s.next_in = (uint8_t *) data + at;
@@ -51,7 +70,9 @@ compress_some(const uint8_t *data, size_t n, size_t *size)
 	}
 	if (deflate(&s, Z_FINISH) != Z_STREAM_END)
 		fail("not enough room");
-	*size = s.total_out;
+	/* Raw data has no checksum. */
+	*size = s.next_out - out + (valid ? 0 : 4);
+	memset(s.next_out, 0, 4);
 	deflateEnd(&s);
 	return out;
 }
@@ -71,6 +92,44 @@ reference(const uint8_t *in, size_t n, uint8_t *out, size_t *size, size_t *left)
 	*left = s.avail_in;
 	inflateEnd(&s);
 	return status == Z_STREAM_END;
+}
+
+/* What the first bits of an index tell, from the tables that have all codes.
+ * They tell a symbol if its codeword is within these bits. */
+static uint64_t
+expected_token(unsigned index)
+{
+	const uint32_t first = tables.litlen[index & ((1 << MAIN_BITS) - 1)];
+	if (first & (SECOND | STOP))
+		return RARE;
+	const unsigned bits = first & 63;
+	if ((int32_t) first < 0) {
+		const unsigned a = first >> 8 & 255;
+		const uint32_t second = tables.litlen[index >> bits];
+		const unsigned both = bits + (second & 63);
+		return (int32_t) second < 0 && both <= TOKEN_BITS ? token(WORDS, both, 0, a | (second & 0xff00), 2) : token(WORDS, bits, 0, a, 1);
+	}
+	const unsigned extra = __builtin_popcount(first >> 13 & 31), length = (first >> 18) + (index >> (bits - extra) & (first >> 13 & 31));
+	const uint64_t rare = token(RARE, bits - extra, extra, first >> 18, 0);
+	if (bits >= TOKEN_BITS || length > TOKEN_BYTES)
+		return rare;
+	uint32_t second = tables.distance[index >> bits & ((1 << DISTANCE_BITS) - 1)];
+	unsigned before = 0;
+	if (second & SECOND) {
+		before = DISTANCE_BITS;
+		second = tables.distance[(second >> 16) + (index >> bits >> DISTANCE_BITS & ((1 << (second >> 8 & 31)) - 1))];
+	}
+	const unsigned more = second >> 28, all = bits + before + (second & 63) - more, distance = second >> 13 & 0x7fff;
+	return second & STOP || all > TOKEN_BITS || length > distance ? rare : token(0, all, more, distance, length);
+}
+
+static void
+check_tokens(void)
+{
+	built++;
+	for (unsigned i = 0; i < 1 << TOKEN_BITS; i++)
+		if (tokens[i] != expected_token(i))
+			fail("token %u: %016llx instead of %016llx", i, (unsigned long long) tokens[i], (unsigned long long) expected_token(i));
 }
 
 typedef struct {
@@ -124,7 +183,12 @@ decode(Decoder *d)
 	if (d->window && some(2) && d->next + 1 + d->window < stop)
 		stop = d->next + 1 + some(d->window);
 	const uint8_t *const start = d->next;
+	/* Use the tokens for small streams, too. */
+	if (some(2))
+		d->z->early = some(100);
 	d->status = zlib_read(d->z, d->buffer, &d->next, stop);
+	if (d->z == owner && d->z->state == CODES && d->z->tokens == BUILT && !some(10))
+		check_tokens();
 	if (d->status == ZLIB_FULL && d->next < stop)
 		fail("stops before the output is full");
 	const size_t n = d->next - start;
@@ -185,7 +249,7 @@ main(int argc, char **argv)
 		uint8_t *const data = malloc(size);
 		fill(data, size);
 		size_t length;
-		uint8_t *const stream = compress_some(data, size, &length);
+		uint8_t *const stream = compress_some(data, size, some(4), &length);
 		snprintf(name, sizeof(name), "stream %d with %zu of %zu bytes", i, length, size);
 		check(name, stream, length + some(2) * some(50), most);
 		snprintf(name, sizeof(name), "stream %d, truncated", i);
@@ -210,6 +274,6 @@ main(int argc, char **argv)
 		free(data);
 		free(stream);
 	}
-	printf("zlib: %ld runs, %ld of them complete\n", streams, complete);
+	printf("zlib: %ld runs, %ld of them complete, %ld tables of tokens\n", streams, complete, built);
 	return finish();
 }
