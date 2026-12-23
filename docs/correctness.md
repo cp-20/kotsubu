@@ -17,9 +17,19 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 `npm run test:native` checks the proofs and compares the C code with other
 decoders. `npm test` and `npm run test:formats` test the whole package.
 
+A computer can check a proof, but not whether it proves the right thing. What
+people have to read for that is in three files, and the proofs themselves are in
+others:
+
+| File | What it has |
+| --- | --- |
+| [Rules.lean](../native/proofs/Rules.lean) | The definitions of the rules, which also become the code |
+| [Claims.lean](../native/proofs/Claims.lean) | What is claimed about them, and what the code around them has to do |
+| [formulas.py](../native/test/formulas.py) | What the SIMD functions have to compute |
+
 ## Sizes
 
-[Geometry.lean](../native/Geometry.lean) defines which sources are accepted,
+[Rules.lean](../native/proofs/Rules.lean) defines which sources are accepted,
 how large a result is, how far a JPEG file is reduced while it is decoded, and
 where the JPEG writer keeps its data. The code in C and JavaScript is generated
 from these definitions. For every size of a source and every bounding box:
@@ -33,8 +43,8 @@ from these definitions. For every size of a source and every bounding box:
 
 ## Memory
 
-The common module can have 64 MiB of memory. [Memory.lean](../native/Memory.lean)
-proves in three steps that no request for memory fails:
+The common module can have 64 MiB of memory. There is a proof in three steps
+that no request for memory fails:
 
 1. **The allocator.** A plan tells how much a conversion requests in each of
    its parts. Then its blocks never reach further than the plan says,
@@ -67,10 +77,11 @@ whole isolate.
 
 The decoders and encoders work on up to 16 samples at once. They use
 approximations and change the order of steps where that is faster.
-[prove.py](../native/test/prove.py) has the plain formulas from the PNG
-specification, libjpeg and RFC 6386. It executes the compiled functions with
-unknown samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that
-every result equals its formula, whatever the samples are.
+[formulas.py](../native/test/formulas.py) has the plain formulas from the PNG
+specification, libjpeg and RFC 6386. [prove.py](../native/test/prove.py) executes
+the compiled functions with unknown samples, and the solver
+[z3](https://github.com/Z3Prover/z3) shows that every result equals its formula,
+whatever the samples are.
 
 | Format | What is proven |
 | --- | --- |

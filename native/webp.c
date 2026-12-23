@@ -6,7 +6,7 @@
 #include <wasm_simd128.h>
 #include "src/dsp/yuv.h"
 #include "src/enc/vp8li_enc.h"
-#include "complete/size-check.h"
+#include "geometry.h"
 #include "simd.h"
 #include "vp8/encoder.h"
 #include "vp8l.h"
@@ -414,7 +414,7 @@ enum {
 	FRAME = 8 + ANMF_CHUNK_SIZE,
 	HEADER = 12 + 8 + VP8X_CHUNK_SIZE + 8 + ANIM_CHUNK_SIZE,
 };
-_Static_assert(PROXY_ANMF_BYTES == FRAME, "check proxy_cannot_win");
+_Static_assert(FRAME_HEADER == FRAME, "check least_file");
 
 struct Movie {
 	Image *img;
@@ -706,7 +706,7 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 	const int stride = 4 * img->width, first = !m->frames;
 	/* Every frame which is not written yet adds at least a header and the
 	 * smallest payload. A repeated payload is copied in full. */
-	if (left && proxy_cannot_win(img->budget, first ? HEADER : m->out.size, m->waiting + left))
+	if (left && img->budget && least_file(first ? HEADER : m->out.size, m->waiting + left) >= (int) img->budget)
 		return 204;
 	int status = m->frames == MOST_FRAMES ? 413 : first ? begin(m) : 0;
 	if (status)

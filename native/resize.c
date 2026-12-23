@@ -736,8 +736,8 @@ allocate(Filter *f, int pad_x, int pad_y, enum Kernel kernel)
 Filter *
 resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int pad_x, int pad_y, enum Kernel kernel)
 {
-	/* According to Geometry.lean, this is true for all pictures that the
-	 * readers accept. So do not add other conditions here. The resizer
+	/* It's proven that this is true for all pictures that the readers accept,
+	 * see Sizes in Claims.lean. So do not add other conditions here. The resizer
 	 * needs memory for a few rows only, whatever the number of pixels. */
 	if (!resizable(w, h, out_w, out_h, orientation, pad_x, pad_y))
 		return NULL;

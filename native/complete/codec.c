@@ -124,8 +124,8 @@ jpeg_blocks(j_common_ptr c, jvirt_barray_ptr a, JDIMENSION row, JDIMENSION rows,
 }
 
 /* Choose where the coefficients go. They need more memory than the pixels, so
- * the first rows of MCUs get their own. The others replace pixels. Geometry.lean
- * proves that they never reach one which is still needed. */
+ * the first rows of MCUs get their own. The others replace pixels. It's proven
+ * that they never reach one which is still needed, see InPlace in Claims.lean. */
 static int
 place_blocks(JpegWriter *w, const Image *img, int unit)
 {

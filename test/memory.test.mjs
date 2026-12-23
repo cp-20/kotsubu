@@ -1,6 +1,7 @@
-// Memory.lean proves that the memory of the common module is enough for each
-// picture that is accepted. The proof is about malloc and about sums of what
-// the code requests. These tests compare both with the module.
+// It's proven that the memory of the common module is enough for each picture
+// that is accepted, see Memories in native/proofs/Claims.lean. The proof is about
+// malloc and about sums of what the code requests. These tests compare both with
+// the module.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -230,7 +231,7 @@ for (const [kind, w, h, options, ...numbers] of [
     for (const [i, megabytes] of numbers.entries()) {
         const conversion = [i === 0, input, options], pages = Math.ceil(megabytes * 1e6 / page);
         if (await works(pages, ...conversion) && !await works(pages - 4, ...conversion)) continue;
-        assert.fail(`It needs ${await least(...conversion)} MB instead of ${megabytes}. Compare the code with its plan in Memory.lean.`);
+        assert.fail(`It needs ${await least(...conversion)} MB instead of ${megabytes}. Compare the code with its plan in Rules.lean.`);
     }
 });
 

@@ -197,7 +197,7 @@ enum {
 /* The data is read in pieces, by one of the lanes each. It has a list with its
  * number at the start of each block. Bits are counted from the start of the
  * data in memory. */
-typedef struct Piece {
+typedef struct LanePiece {
 	uint64_t *list;
 	int n;                         /* the last block, which isn't complete */
 	uint32_t stop;                 /* the bit of the next restart marker, or the end */
@@ -208,8 +208,8 @@ typedef struct Piece {
 	int seen, other;               /* compared blocks of this and the next one */
 	int mark;                      /* the next restart marker */
 	int cuts, cut[PIECE_CUTS];     /* blocks behind restart markers */
-	struct Piece *before, *next;
-} Piece;
+	struct LanePiece *before, *next;
+} LanePiece;
 
 /* MCUs one behind the other. There is one more item behind them. */
 typedef struct {
@@ -235,7 +235,7 @@ static struct {
 	uint32_t start;                /* the bit where the next MCU starts */
 	int restart;                   /* there is a marker in front of it */
 	int density;                   /* bytes for 16 blocks */
-	Piece piece[MOST_PIECES];
+	LanePiece piece[MOST_PIECES];
 	int pieces;
 	int active;                    /* the lanes that have one, as bits */
 	int lost;                      /* those which can't go on */
@@ -243,7 +243,7 @@ static struct {
 	int spans;
 	uint32_t rounds, bytes;        /* what all of this took so far, and for how much */
 } lanes;
-static Piece *lane_piece[LANES];
+static LanePiece *lane_piece[LANES];
 /* The numbers now, before the last round, and at the start of a turn. Which
  * ones are too low, where the first block of an MCU belongs in the list, and
  * where there is no more room for it */
@@ -505,7 +505,7 @@ lanes_check(void)
 static void
 lane_goes_on(int i, uint64_t x)
 {
-	const Piece *const a = lane_piece[i];
+	const LanePiece *const a = lane_piece[i];
 	const uint32_t next = a->stop < a->limit ? a->stop : a->limit;
 	lane_x[i] = lane_was[i] = x;
 	lane_to[i] = (uint32_t) (uintptr_t) (a->list + a->n - (x & BLOCK_MASK));
@@ -516,14 +516,14 @@ lane_goes_on(int i, uint64_t x)
 static void
 lane_starts(int i, uint32_t bit, int part, uint32_t sum)
 {
-	Piece *const a = lane_piece[i];
+	LanePiece *const a = lane_piece[i];
 	a->list[a->n] = lane_at(bit, part, sum);
 	lane_goes_on(i, a->list[a->n]);
 }
 
 /* Start with a piece behind a marker, or at a guess. */
 static void
-lane_begins(int i, Piece *a)
+lane_begins(int i, LanePiece *a)
 {
 	lane_piece[i] = a;
 	lanes.active |= 1 << i;
@@ -558,7 +558,7 @@ lane_done(int i)
 		lane_to[i] = (uint32_t) (uintptr_t) lane_idle;
 		return;
 	}
-	Piece *const a = lane_piece[from], *const b = &lanes.piece[lanes.pieces++];
+	LanePiece *const a = lane_piece[from], *const b = &lanes.piece[lanes.pieces++];
 	uint32_t first = (bit_of(lane_x[from]) + rest / 2) & ~7u;
 	int sure = 0;
 	for (int k = a->mark; k < lanes.marks && lanes.mark[k] * 8 <= first + rest / 4; k++)
@@ -567,7 +567,7 @@ lane_done(int i)
 			sure = 1;
 			break;
 		}
-	*b = (Piece) { .list = list, .first = first, .limit = a->limit, .sure = sure, .cuts = sure, .met = -1, .before = a, .next = a->next };
+	*b = (LanePiece) { .list = list, .first = first, .limit = a->limit, .sure = sure, .cuts = sure, .met = -1, .before = a, .next = a->next };
 	if (a->next)
 		a->next->before = b;
 	a->next = b;
@@ -581,7 +581,7 @@ lane_done(int i)
 static void
 lane_marker(int i, uint32_t sum)
 {
-	Piece *const a = lane_piece[i];
+	LanePiece *const a = lane_piece[i];
 	if (a->mark == lanes.marks || a->cuts == PIECE_CUTS) {
 		lane_done(i);
 		return;
@@ -598,7 +598,7 @@ lane_marker(int i, uint32_t sum)
 static void
 lane_lost(int i, uint32_t bit, int at_marker)
 {
-	Piece *const a = lane_piece[i];
+	LanePiece *const a = lane_piece[i];
 	if (a->sure || a->found || bit + 64 > lanes.filled * 8) {
 		lane_done(i);
 		return;
@@ -616,7 +616,7 @@ lane_lost(int i, uint32_t bit, int at_marker)
 static void
 lane_meets(int i)
 {
-	Piece *const a = lane_piece[i], *const b = a->next;
+	LanePiece *const a = lane_piece[i], *const b = a->next;
 	if (!b) {
 		lane_done(i);
 		return;
@@ -656,7 +656,7 @@ lane_short(uint32_t bit, uint32_t stop)
 STEP void
 lane_event(int i)
 {
-	Piece *const a = lane_piece[i];
+	LanePiece *const a = lane_piece[i];
 	const uint64_t was = lane_was[i];
 	const int zero = (const uint64_t *) (uintptr_t) lane_to[i] - a->list, last = zero + (int) (lane_x[i] & BLOCK_MASK);
 	uint64_t x = lane_x[i] - (lane_x[i] & BLOCK_MASK) + lane_part[lane_x[i] & BLOCK_MASK];
@@ -735,8 +735,8 @@ lanes_join(void)
 {
 	const int parts = lanes.parts;
 	int first = 0, all = 0;
-	for (Piece *a = lanes.piece;; a = a->next) {
-		const Piece *const b = a->next;
+	for (LanePiece *a = lanes.piece;; a = a->next) {
+		const LanePiece *const b = a->next;
 		/* From the first block that both know, they are the same. */
 		const int skip = first > a->seen ? first - a->seen : 0, more = a->met >= 0 && a->met + skip <= b->n;
 		int last = more ? a->seen + skip : a->met >= 0 ? first : a->n, next = a->met + skip;
@@ -797,8 +797,8 @@ lanes_next(const uint8_t *data, size_t size)
 		each = most;
 	lanes.pieces = LANES;
 	for (int i = 0, mark = 0; i < LANES; i++) {
-		Piece *const a = &lanes.piece[i];
-		*a = (Piece) { .list = lane_lists[i], .met = -1, .first = i ? i * each * 8 : lanes.start, .sure = !i,
+		LanePiece *const a = &lanes.piece[i];
+		*a = (LanePiece) { .list = lane_lists[i], .met = -1, .first = i ? i * each * 8 : lanes.start, .sure = !i,
 			.before = i ? a - 1 : NULL, .next = i + 1 < LANES ? a + 1 : NULL, .limit = (i + 1) * each * 8 };
 		while (mark < lanes.marks && lanes.mark[mark] * 8 < a->first)
 			mark++;

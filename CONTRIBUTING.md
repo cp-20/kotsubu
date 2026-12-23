@@ -89,15 +89,14 @@ The first build compiles codecs and may take a while.
 - [Small Rust parsers](native/parsers/) draw simple SVG icons.
   [The general readers](native/complete/rare/) have a separate Wasm memory.
   AVIF and HEIC have separate modules too.
-- [Geometry.lean](native/Geometry.lean) has the rules for sizes, and
-  [Memory.lean](native/Memory.lean) proves that the memory is enough for them.
-  [Write.lean](native/Write.lean) generates the code for C and JavaScript from
-  the same definitions. [The size model](native/complete/Size.lean) generates
-  the JS candidate comparison and a C early-exit rule. [Another Lean
-  file](native/test/Offsets.lean) models the string table of the GIF decoder.
-- [prove.py](native/test/prove.py) proves with z3 what the
-  [SIMD functions](native/test/kernels.c) compute.
-  [symbolic.py](native/test/symbolic.py) executes their Wasm code for that.
+- [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
+  memory. [Write.lean](native/proofs/Write.lean) generates code for C and
+  JavaScript from them. [Claims.lean](native/proofs/Claims.lean) tells what is
+  proven about them. The other files next to it are the proofs.
+- [formulas.py](native/test/formulas.py) tells what the
+  [SIMD functions](native/test/kernels.c) have to compute.
+  [prove.py](native/test/prove.py) proves it with z3, for which
+  [symbolic.py](native/test/symbolic.py) executes their Wasm code.
 
 V8 compiles each Wasm function when it runs for the first time and optimizes
 it later on another thread. [native/simd.h](native/simd.h) explains the
@@ -116,15 +115,19 @@ jpeg_color` only checks the proofs for that function.
 samples miss a mistake that needs a rare combination of them.
 
 - For arithmetic, call the function from `kernels.c`, and write down in
-  `prove.py` what it has to compute, in the words of the specification. The
+  `formulas.py` what it has to compute, in the words of the specification. The
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples.
-- For a new size rule, add its definition and theorems to `Geometry.lean`.
-  Then write the generated files again, as `scripts/test-native.sh` does for
-  the comparison.
-- For code that requests more memory, change its plan in `Memory.lean`. The
+- For a new size rule, add its definition to `Rules.lean`, what it's good for to
+  `Claims.lean`, and the proof to one of the other files. Then write the
+  generated files again, as `native/proofs/check.sh` does for the comparison.
+- For code that requests more memory, change its plan in `Rules.lean`. The
   proof tells whether the sum still fits, and `test/memory.test.mjs` whether
   the plan is true.
+
+Computers check the proofs. They can't tell whether a claim says what it should.
+So a review of such a change has to read `Rules.lean`, `Claims.lean` and
+`formulas.py`, and compare them with the code and with the specification.
 
 ## Before opening a pull request
 

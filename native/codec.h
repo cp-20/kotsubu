@@ -20,7 +20,7 @@ typedef struct {
 	int bound_w, bound_h;
 	int source_w, source_h, frames;
 	int transpose, target, general, orientation;
-	/* After a lack of memory: use the ways for which Memory.lean proves
+	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
 	int careful;
 	size_t budget;
