@@ -60,11 +60,13 @@ BOUNDS = {}
 def most(value):
     """The largest unsigned value that a term can have, or a larger one"""
     if value.get_id() not in BOUNDS:
-        BOUNDS[value.get_id()] = value, min(bound(value), (1 << value.size()) - 1)
+        BOUNDS[value.get_id()] = value, min(exact_most(value), (1 << value.size()) - 1)
     return BOUNDS[value.get_id()][1]
 
 
-def bound(value):
+def exact_most(value):
+    """The same for the exact result of the last operation. If that doesn't fit
+    into the term, the term has something else: use most() for its value."""
     kind, parts = value.decl().kind(), value.children()
     if z3.is_bv_value(value):
         return constant(value)
@@ -90,12 +92,19 @@ def span(value):
     """The least and the largest signed value that a term can have, or a wider range"""
     if value.get_id() not in SPANS:
         half = 1 << value.size() - 1
-        low, high = around(value)
-        SPANS[value.get_id()] = value, (low, high) if -half <= low and high < half else (-half, half - 1)
+        SPANS[value.get_id()] = value, exact_span(value) if fits(value) else (-half, half - 1)
     return SPANS[value.get_id()][1]
 
 
-def around(value):
+def fits(value):
+    """Whether a term has the exact signed result of its last operation"""
+    low, high = exact_span(value)
+    return -1 << value.size() - 1 <= low and high < 1 << value.size() - 1
+
+
+def exact_span(value):
+    """The range of the exact result of the last operation. If that doesn't fit
+    into the term, the term has something else: use span() for its value."""
     kind, parts, half = value.decl().kind(), value.children(), 1 << value.size() - 1
     if z3.is_bv_value(value):
         return (value.as_signed_long(),) * 2
@@ -134,13 +143,12 @@ def extended(value, bits, signed=False):
     """A wider value. Sums and products that fit are taken apart."""
     value = term(value, 8)
     size, kind, parts = value.size(), value.decl().kind(), value.children()
-    low, high = around(value)
-    signed = signed and low < 0
+    signed = signed and span(value)[0] < 0
     if kind == z3.Z3_OP_ZERO_EXT:
         return extended(parts[0], bits)
-    if signed and kind == z3.Z3_OP_EXTRACT and parts[0].size() == bits and span(parts[0]) == (low, high):
+    if signed and kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0 and parts[0].size() == bits and fits(value):
         return parts[0]
-    if -1 << size - 1 <= low and high < 1 << size - 1 if signed else bound(value) < 1 << size:
+    if fits(value) if signed else exact_most(value) < 1 << size:
         if kind == z3.Z3_OP_BADD:
             return z3.Sum([extended(part, bits, signed) for part in parts])
         if kind == z3.Z3_OP_BMUL:
@@ -152,6 +160,7 @@ def extended(value, bits, signed=False):
 
 def byte(value, i):
     """The byte i of a term, from the smallest part that has it"""
+    assert 8 * i < value.size()
     kind, parts = value.decl().kind(), value.children()
     if z3.is_bv_value(value):
         return constant(value) >> 8 * i & 255
@@ -221,7 +230,12 @@ def clamp(value, bits, signed):
     if low <= least and largest <= high:
         return lowest(value, bits)
     limits = [z3.BitVecVal(limit, value.size()) for limit in (low, high)]
-    return lowest(z3.If(value < low, limits[0], z3.If(value > high, limits[1], value)), bits)
+    limited = z3.If(value < low, limits[0], z3.If(value > high, limits[1], value))
+    # The general rules don't see that these conditions limit the value.
+    SPANS[limited.get_id()] = limited, (low, high)
+    if not signed:
+        BOUNDS[limited.get_id()] = limited, high
+    return lowest(limited, bits)
 
 
 def add(a, b):
@@ -526,13 +540,13 @@ class Machine:
                 raise ValueError('the choice of bytes depends on the data')
             return [a[i] if i < 16 else 0 for i in values[1]]
         if name == 'splat':
-            return split(a, 8)[:size] * (16 // size)
+            return split(a, size) * (16 // size)
         if name.startswith('extract_lane'):
             value = lanes(a, bits)[lane[0]]
             return applied(lambda x: extended(x, 32, signed), bits, value) if bits < 32 else value
         if name == 'replace_lane':
             start = lane[0] * size
-            return a[:start] + split(values[1], 8)[:size] + a[start + size:]
+            return a[:start] + split(values[1], size) + a[start + size:]
         if name in SHIFT:
             return [part for i in range(0, 16, size) for part in self.shifted(name, a[i:i + size], values[1] % bits)]
         if name.startswith('narrow'):

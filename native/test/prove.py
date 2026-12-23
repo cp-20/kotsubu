@@ -7,9 +7,10 @@ The directory has the subjects of kernels.c as text, from wasm-dis. A proof is
 about the compiled code, for the sizes used here. Sizes only decide how often
 the same steps are repeated.
 
-Such a proof relies on symbolic.py. This also executes each function there
-with random samples and writes inputs and results to runs.json. replay.mjs
-then checks that a real engine gets the same.
+Such a proof relies on symbolic.py. So this also puts numbers into the formulas
+that it has found for the memory after a run, and writes them to runs.json.
+replay.mjs then checks that a real engine gets the same from these numbers.
+terms.py checks how symbolic.py rewrites formulas.
 """
 import json
 import multiprocessing
@@ -82,13 +83,65 @@ def impossible(goal):
     return answer == z3.unsat, solver.model() if answer == z3.sat else 'a case that z3 did not find'
 
 
-def executed(text, proof, kind=Machine):
+class Recorder(Machine):
+    """A run that remembers how it has started"""
+
+    def call(self, name, *arguments):
+        if self.local is None:
+            self.start = name[1:], arguments, dict(self.memory)
+        return super().call(name, *arguments)
+
+
+def variables_of(terms):
+    return {x.decl().name(): x for whole in terms for x in parts_of(whole)
+            if z3.is_const(x) and x.decl().kind() == z3.Z3_OP_UNINTERPRETED}
+
+
+def numbers(terms, values):
+    """What terms are for these values of variables"""
+    whole = z3.Concat(*terms, z3.BitVecVal(0, 8))
+    number = constant(z3.simplify(z3.substitute(whole, *values)))
+    size, result = whole.size(), []
+    for x in terms:
+        size -= x.size()
+        result.append(number >> size & (1 << x.size()) - 1)
+    return result
+
+
+def rehearse(machine, subject):
+    """Some numbers for the unknown samples of a run, and what is in memory
+    before and after it for these"""
+    name, arguments, before = machine.start
+    memory = [{address: term(join([part]), 8) for address, part in x.items() if address >= IN} for x in (before, machine.memory)]
+    path = z3.And(*machine.path)
+    variables = variables_of([*memory[0].values(), *memory[1].values(), path])
+    for i in range(4):
+        for _ in range(100):
+            values = [(x, z3.BitVecVal(random.choice((0, 1, (1 << x.size() - 1) - 1, 1 << x.size() - 1, -1)) if i < 2 else
+                                       random.getrandbits(x.size()), x.size())) for x in variables.values()]
+            if z3.is_true(z3.simplify(z3.substitute(path, *values))):
+                break
+        else:
+            solver = z3.Solver()
+            solver.add(path)
+            if solver.check() != z3.sat:
+                return
+            values = [(x, solver.model().eval(x, model_completion=True)) for x in variables.values()]
+        # What a run reads without a value from here is unknown, too.
+        named = {f'memory {address}': address for address in memory[1]}
+        found = [[named[x.decl().name()], constant(value)] for x, value in values if x.decl().name() in named]
+        yield values, {'subject': subject, 'name': name, 'arguments': arguments,
+                       'before': found + [[*x] for x in zip(memory[0], numbers(memory[0].values(), values))],
+                       'after': [[*x] for x in zip(memory[1], numbers(memory[1].values(), values))]}
+
+
+def executed(text, proof):
     """The machines after the runs of a proof so far, and its results"""
     _, _, f, case = proof
     module, machines = parse(text), []
 
     def execute(prepare):
-        for machine in run(module, f.__name__, prepare, kind):
+        for machine in run(module, f.__name__, prepare, Recorder):
             machines.append(machine)
             yield machine
 
@@ -97,9 +150,14 @@ def executed(text, proof, kind=Machine):
 
 def check(job):
     text, proof = job
-    start, count, before, proven = time.time(), 0, [], set()
+    random.seed(proof[0])
+    start, count, before, proven, runs, seen, samples = time.time(), 0, [], set(), [], 0, []
     machines, results = executed(text, proof)
     for result, formula in results:
+        if len(machines) > seen:
+            seen, rehearsals = len(machines), [*rehearse(machines[-1], proof[1])]
+            samples = [values for values, _ in rehearsals]
+            runs += [x for _, x in rehearsals]
         path = z3.And(*(machines[-1].path if machines else ()))
         # Prove more than necessary first: for any value of earlier results.
         some = [z3.substitute(x, *before) for x in (result, formula)]
@@ -109,47 +167,14 @@ def check(job):
             if done:
                 break
         else:
-            return f'{proof[0]}: result {count} is wrong for {example}'[:2000], False
+            return f'{proof[0]}: result {count} is wrong for {example}'[:2000], False, []
+        if any(not z3.is_true(z3.simplify(z3.substitute(result == formula, *values))) for values in samples):
+            return f'{proof[0]}: result {count} is not what the solver says', False, []
         proven.add(goal)
         if result.num_args():
             before.append((result, z3.FreshConst(result.sort())))
         count += 1
-    return f'{proof[0]}: {count} results, {time.time() - start:.1f} s', count > 0
-
-
-class Rehearsal(Machine):
-    """A run with random samples in a new memory, for replay.mjs"""
-    runs = []
-
-    def unknown(self, name, bits):
-        most = (1 << bits) - 1
-        extreme = 0, 1, most >> 1, (most >> 1) + 1, most
-        return z3.BitVecVal(random.choice(extreme) if self.extreme else random.getrandbits(bits), bits)
-
-    def untouched(self, address):
-        return 0
-
-    def data(self):
-        values = {address: term(join([part]), 8) for address, part in self.memory.items() if address >= IN}
-        return [[address, constant(z3.simplify(value))] for address, value in values.items()]
-
-    def call(self, name, *arguments):
-        if self.local:
-            return super().call(name, *arguments)
-        before = self.data()
-        super().call(name, *arguments)
-        self.runs.append({'subject': self.subject, 'name': name[1:], 'arguments': arguments, 'before': before, 'after': self.data()})
-
-
-def rehearse(texts, proofs):
-    random.seed(1)
-    for proof in proofs:
-        for i in range(4):
-            Rehearsal.subject, Rehearsal.extreme = proof[1], i < 2
-            machines, results = executed(texts[proof[1]], proof, Rehearsal)
-            while not machines:
-                next(results)
-    return Rehearsal.runs
+    return f'{proof[0]}: {count} results, {time.time() - start:.1f} s', count > 0 and bool(runs), runs
 
 
 def main():
@@ -159,13 +184,14 @@ def main():
     for _, subject, _, _ in proofs:
         with open(f'{directory}/{subject}.wat', encoding='latin-1') as file:
             texts[subject] = file.read()
-    with open(f'{directory}/runs.json', 'w') as file:
-        json.dump(rehearse(texts, proofs), file)
     with multiprocessing.Pool(len(os.sched_getaffinity(0))) as pool:
-        failed = not proofs
-        for line, fine in pool.imap_unordered(check, [(texts[proof[1]], proof) for proof in proofs], 1):
+        failed, runs = not proofs, []
+        for line, fine, found in pool.imap_unordered(check, [(texts[proof[1]], proof) for proof in proofs], 1):
             print(line, flush=True)
             failed |= not fine
+            runs += found
+    with open(f'{directory}/runs.json', 'w') as file:
+        json.dump(runs, file)
     sys.exit(failed)
 
 

@@ -1,5 +1,5 @@
 // replay.mjs DIRECTORY: repeat the runs that prove.py has written there with the
-// compiled functions in this engine. This checks symbolic.py.
+// compiled functions in this engine. This checks the formulas of symbolic.py.
 import { readFileSync } from 'node:fs';
 
 const [directory] = process.argv.slice(2);
@@ -15,7 +15,7 @@ for (const { subject, name, arguments: values, before, after } of runs) {
   exports[name](...values);
   for (const [address, value] of after) {
     if (memory[address] !== value) {
-      throw new Error(`${name}(${values}) stores ${memory[address]} at ${address}, but ${value} in symbolic.py`);
+      throw new Error(`${name}(${values}) stores ${memory[address]} at ${address}, but its formula is ${value}`);
     }
   }
 }

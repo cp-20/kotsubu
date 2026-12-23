@@ -12,5 +12,7 @@ for subject in PNG JPEG PLANES LOSSLESS LOSSY RESIZE; do
         --no-entry -sSTANDALONE_WASM -sWARN_ON_UNDEFINED_SYMBOLS=0 --profiling-funcs -o "$tmp/$subject.wasm"
     "$binaryen/wasm-dis" "$tmp/$subject.wasm" -o "$tmp/$subject.wat"
 done
-PYTHONDONTWRITEBYTECODE=1 python3 test/prove.py "$tmp" "$@"
+export PYTHONDONTWRITEBYTECODE=1
+[ $# -gt 0 ] || python3 test/terms.py
+python3 test/prove.py "$tmp" "$@"
 node test/replay.mjs "$tmp"
