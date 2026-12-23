@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { render } from "./report.mjs";
 import { summary } from "./summary.mjs";
 import { csv } from "./csv.mjs";
-import { aggregate } from "./stats.mjs";
+import { aggregate, summarize } from "./stats.mjs";
 import { groups, qualities } from "./schedule.mjs";
 import data from "./results/reference.json" with { type: "json" };
 
@@ -20,6 +20,35 @@ test("the offline report and CSV are generated from the release measurements", (
     const fake = structuredClone(data);
     fake.environment.cpu = "</script><p>test</p>";
     assert(!render(fake).includes(fake.environment.cpu));
+});
+
+test("both READMEs give the numbers of the release measurements", () => {
+    const stats = summarize(data, "all", 90);
+    const [ours, theirs] = ["kotsubu", "v215"].map(engine => {
+        const cpu = data.rows.filter(r => r.engine === engine && r.q === 90).flatMap(r => r.samples.map(s => s[0] / 1000));
+        const mean = cpu.reduce((sum, ms) => sum + ms, 0) / cpu.length;
+        return { share: stats[engine].ratio.toFixed(1), mean: mean.toFixed(1), fast: stats[engine].onTime, all: cpu.length };
+    });
+    const other = "wasm-image-optimization", version = data.environment.v215;
+    const mib = entry => (data.bundles[entry].bytes / 1024 ** 2).toFixed(2);
+    const wanted = {
+        "README.md": [
+            `At Q90, Kotsubu used ${ours.share}% of the source bytes, versus ${theirs.share}% for ${other} ${version}. ` +
+            `A conversion took ${ours.mean} ms of CPU on average, versus ${theirs.mean} ms. ` +
+            `${ours.fast === ours.all ? "All" : ours.fast + " of"} ${ours.all} requests finished within 10 ms of CPU, versus ${theirs.fast}.`,
+            `about **${mib("lite")} MiB** with \`kotsubu/lite\` and **${mib("kotsubu")} MiB** with \`kotsubu\``,
+        ],
+        "README.ja.md": [
+            `合計サイズはKotsubuで原本の${ours.share}%、${other} ${version}で${theirs.share}%になりました。` +
+            `CPU時間の平均はKotsubuが${ours.mean}ms、${other}が${theirs.mean}msです。` +
+            `10ms以内に終わったのは、Kotsubuが${ours.all}回中${ours.fast}回、${other}が${theirs.fast}回でした。`,
+            `\`kotsubu/lite\` が約${mib("lite")}MiB、\`kotsubu\` が約${mib("kotsubu")}MiB`,
+        ],
+    };
+    for (const [file, sentences] of Object.entries(wanted)) {
+        const text = readFileSync(file, "utf8").replace(/\s+/g, " ");
+        for (const sentence of sentences) assert(text.includes(sentence), file + " should say: " + sentence);
+    }
 });
 
 test("the report works offline with all workloads, policies, metrics and quality tabs", async () => {

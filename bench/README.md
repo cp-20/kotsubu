@@ -31,7 +31,7 @@ one image per group. Smoke results exercise the harness only.
 - `npm run bench:report -- --reference` rebuilds the published files
   from [the checked-in reference](results/reference.json).
 - `npm run bench:check` verifies the reference matrix, report generation,
-  all interactive selectors and byte accounting.
+  all interactive selectors, byte accounting and the numbers in the READMEs.
 - The manual **Build and test** workflow accepts a full benchmark run and
   uploads its report as an artifact. Avoid comparing absolute CPU times
   between dissimilar hosts.
@@ -148,6 +148,9 @@ cp bench/local/run/verified.json bench/results/reference.json
 npm run bench:report -- --reference
 npm run bench:check
 ```
+
+The check fails if the numbers in the two READMEs differ from the new ones.
+It prints the sentences that belong there.
 
 Do not commit `bench/fixtures/` or `bench/local/`. To experiment with a
 different corpus, keep the result private until you have reviewed its

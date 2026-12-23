@@ -36,6 +36,7 @@ or conversion fails. See [all error codes](../../docs/api.md#errors).
 
 The example uses `kotsubu/lite`. Switch the import to `kotsubu` for SVG or
 AVIF and run the size check again. Add authentication, request limits and
-caching appropriate to your deployment. Test your actual image sizes and
-animation lengths against your CPU budget. The [benchmark](https://cp-20.github.io/kotsubu/)
-includes long GIFs that exceed 10 ms even at thumbnail sizes.
+caching appropriate to your deployment. Large photos and long animations
+can exceed 10 ms of CPU even at thumbnail sizes, so test your actual images
+against your CPU budget. The [benchmark](https://cp-20.github.io/kotsubu/)
+shows how much time different kinds of images take.

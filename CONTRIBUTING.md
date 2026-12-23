@@ -59,7 +59,7 @@ npm run bench -- --smoke
 | `npm run check` | The preceding three checks |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean and z3. Rust readers and byte comparisons with checked-in generated code |
 | `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
-| `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions and CSV |
+| `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions, CSV and the numbers in both READMEs |
 | `npm run bench -- --smoke` | Short end-to-end run through every benchmark implementation and verifier |
 
 [See the benchmark guide](bench/README.md) for the full measurement
