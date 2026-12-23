@@ -25,7 +25,7 @@ console.log(image.width, image.height, image.frames);
 
 この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。`quality: 100` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
-`kotsubu/lite` と `kotsubu` は同じ3つの関数を提供します。SVGやAVIFも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**です。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。SVGやAVIFも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**です。
 
 ## 目的に合う関数を選ぶ
 
@@ -53,7 +53,10 @@ console.log(result.action, result.contentType, result.data.byteLength);
 Wranglerは `workerd` 向けのエントリーポイントを選び、コンパイル済みのWasmを読み込みます。Node.js互換フラグを有効にする必要はありません。
 
 ```ts
-import { convert } from "kotsubu/lite";
+import { convert, warmUp } from "kotsubu/lite";
+
+// 最初のリクエストが来る前に、コーデックのコンパイルを済ませる
+await warmUp();
 
 export default {
   async fetch(request: Request) {
@@ -78,17 +81,19 @@ export default {
 
 どちらもアニメーションGIFとアニメーションWebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.73MiB、`kotsubu` が約6.52MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.91MiB、`kotsubu` が約6.88MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
+
+規格どおりのファイルは、[仕様に書いた大きさ](docs/api.md#resource-bounds)までなら必ず変換できます。たとえばJPEGの写真は約5,000万画素までです。メモリが足りることと、SIMDの計算が形式の定義と一致することは、計算機で検査した証明で確かめています。[証明したことと、テストで確かめたこと](docs/correctness.md) (英語) に詳細があります。
 
 ## 48枚の画像での測定結果
 
 [![Kotsubuとwasm-image-optimizationの出力サイズとCPU時間の中央値](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-Q90のWebPに変換すると、合計サイズはKotsubuで原本の15.1%、wasm-image-optimization 2.0.15で19.7%になりました。CPU時間が10ms以内だったのは短いGIFで64回中64回、長いGIFで64回中8回です。KotsubuはWasmの確保量が少なく、プロセス全体のピークメモリは大きくなりました。通常版を1論理CPUで測定した結果です。
+Q90のWebPに変換すると、合計サイズはKotsubuで原本の15.4%、wasm-image-optimization 2.0.15で19.7%になりました。CPU時間の平均はKotsubuが2.8ms、wasm-image-optimizationが42.0msです。10ms以内に終わったのは、Kotsubuが384回中384回、wasm-image-optimizationが100回でした。Wasmの確保量はKotsubuのほうが少なく、プロセス全体のピークメモリは同程度でした。通常版を1論理CPUで測定した結果です。
 
-[ベンチマーク](https://cp-20.github.io/kotsubu/)では、Q90、Q95、Q100のファイルサイズ、CPU時間、スループット、メモリ使用量、画質を比較できます。公開写真と自動生成した図形・アニメーションを使って[手元で再測定](bench/README.md)できます。測定環境はローカルのworkerdです。Cloudflare本番で計上されるCPU時間とは異なる場合があります。
+[ベンチマーク](https://cp-20.github.io/kotsubu/)では、Q90、Q95、Q100のファイルサイズ、CPU時間、スループット、メモリ使用量、画質を比較できます。公開写真と自動生成した図形・アニメーションを使って[手元で再測定](bench/README.md)できます。測定環境はローカルのworkerdです。Cloudflare本番で計上されるCPU時間とは異なる場合があります。2026年12月に、Q90の変換をWorkers Freeで2度測定したところ、CPU時間は平均2.5msで、98%が10ms以内でした。
 
 ## ライセンス
 

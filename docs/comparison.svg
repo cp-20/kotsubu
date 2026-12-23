@@ -23,52 +23,52 @@ text{fill:#dde9e3}
 <path class="rule" d="M12 41H708"/>
 <text class="heading" x="12" y="84" text-anchor="start">Q90</text>
 <text class="strong" x="88" y="61" text-anchor="start">Kotsubu</text>
-<rect x="183" y="50" height="12" width="63.1" class="kotsubu"/>
-<text class="strong" x="429" y="61" text-anchor="end">15.1%</text>
-<rect x="456" y="50" height="12" width="53.9" class="kotsubu"/>
-<text class="strong" x="702" y="61" text-anchor="end">8.7 ms</text>
+<rect x="183" y="50" height="12" width="64.5" class="kotsubu"/>
+<text class="strong" x="429" y="61" text-anchor="end">15.4%</text>
+<rect x="456" y="50" height="12" width="24.4" class="kotsubu"/>
+<text class="strong" x="702" y="61" text-anchor="end">2.3 ms</text>
 <text class="" x="88" y="83" text-anchor="start">v2.0.15</text>
 <rect x="183" y="72" height="12" width="82.3" class="v215"/>
 <text class="" x="429" y="83" text-anchor="end">19.7%</text>
-<rect x="456" y="72" height="12" width="153.9" class="v215"/>
-<text class="" x="702" y="83" text-anchor="end">24.9 ms</text>
+<rect x="456" y="72" height="12" width="154.2" class="v215"/>
+<text class="" x="702" y="83" text-anchor="end">14.7 ms</text>
 <text class="" x="88" y="105" text-anchor="start">v2.0.8</text>
 <rect x="183" y="94" height="12" width="82.3" class="v208"/>
 <text class="" x="429" y="105" text-anchor="end">19.7%</text>
-<rect x="456" y="94" height="12" width="170" class="v208"/>
-<text class="" x="702" y="105" text-anchor="end">27.5 ms</text>
+<rect x="456" y="94" height="12" width="164" class="v208"/>
+<text class="" x="702" y="105" text-anchor="end">15.6 ms</text>
 <path class="rule" d="M12 125H708"/>
 <text class="heading" x="12" y="168" text-anchor="start">Q95</text>
 <text class="strong" x="88" y="145" text-anchor="start">Kotsubu</text>
-<rect x="183" y="134" height="12" width="75.4" class="kotsubu"/>
-<text class="strong" x="429" y="145" text-anchor="end">18.0%</text>
-<rect x="456" y="134" height="12" width="54.4" class="kotsubu"/>
-<text class="strong" x="702" y="145" text-anchor="end">8.8 ms</text>
+<rect x="183" y="134" height="12" width="77.6" class="kotsubu"/>
+<text class="strong" x="429" y="145" text-anchor="end">18.6%</text>
+<rect x="456" y="134" height="12" width="25.8" class="kotsubu"/>
+<text class="strong" x="702" y="145" text-anchor="end">2.5 ms</text>
 <text class="" x="88" y="167" text-anchor="start">v2.0.15</text>
 <rect x="183" y="156" height="12" width="100.3" class="v215"/>
 <text class="" x="429" y="167" text-anchor="end">24.0%</text>
-<rect x="456" y="156" height="12" width="155.4" class="v215"/>
-<text class="" x="702" y="167" text-anchor="end">25.2 ms</text>
+<rect x="456" y="156" height="12" width="155.9" class="v215"/>
+<text class="" x="702" y="167" text-anchor="end">14.8 ms</text>
 <text class="" x="88" y="189" text-anchor="start">v2.0.8</text>
 <rect x="183" y="178" height="12" width="100.3" class="v208"/>
 <text class="" x="429" y="189" text-anchor="end">24.0%</text>
-<rect x="456" y="178" height="12" width="163.9" class="v208"/>
-<text class="" x="702" y="189" text-anchor="end">26.5 ms</text>
+<rect x="456" y="178" height="12" width="170" class="v208"/>
+<text class="" x="702" y="189" text-anchor="end">16.2 ms</text>
 <path class="rule" d="M12 209H708"/>
 <text class="heading" x="12" y="252" text-anchor="start">Q100</text>
 <text class="strong" x="88" y="229" text-anchor="start">Kotsubu</text>
-<rect x="183" y="218" height="12" width="154.3" class="kotsubu"/>
-<text class="strong" x="429" y="229" text-anchor="end">36.9%</text>
-<rect x="456" y="218" height="12" width="55.8" class="kotsubu"/>
-<text class="strong" x="702" y="229" text-anchor="end">9.0 ms</text>
+<rect x="183" y="218" height="12" width="154.6" class="kotsubu"/>
+<text class="strong" x="429" y="229" text-anchor="end">37.0%</text>
+<rect x="456" y="218" height="12" width="28.1" class="kotsubu"/>
+<text class="strong" x="702" y="229" text-anchor="end">2.7 ms</text>
 <text class="" x="88" y="251" text-anchor="start">v2.0.15</text>
 <rect x="183" y="240" height="12" width="170" class="v215"/>
 <text class="" x="429" y="251" text-anchor="end">40.7%</text>
-<rect x="456" y="240" height="12" width="93.3" class="v215"/>
-<text class="" x="702" y="251" text-anchor="end">15.1 ms</text>
+<rect x="456" y="240" height="12" width="93.9" class="v215"/>
+<text class="" x="702" y="251" text-anchor="end">8.9 ms</text>
 <text class="" x="88" y="273" text-anchor="start">v2.0.8</text>
 <rect x="183" y="262" height="12" width="169.5" class="v208"/>
 <text class="" x="429" y="273" text-anchor="end">40.5%</text>
-<rect x="456" y="262" height="12" width="109.1" class="v208"/>
-<text class="" x="702" y="273" text-anchor="end">17.7 ms</text>
+<rect x="456" y="262" height="12" width="105.8" class="v208"/>
+<text class="" x="702" y="273" text-anchor="end">10.1 ms</text>
 </svg>

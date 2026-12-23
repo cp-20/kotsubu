@@ -69,7 +69,10 @@ export imports precompiled Wasm directly. No Node.js compatibility flag,
 network fetch for codecs or external image service is required.
 
 ```ts
-import { convert } from "kotsubu/lite";
+import { convert, warmUp } from "kotsubu/lite";
+
+// Compile the codecs before the first request has to wait for them.
+await warmUp();
 
 export default {
   async fetch(request: Request) {
@@ -99,30 +102,36 @@ Measure your traffic before relying on a per-request limit.
 Both entries support animated GIF and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker bundles about **1.73 MiB** with `kotsubu/lite`
-and **6.52 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker bundles about **1.91 MiB** with `kotsubu/lite`
+and **6.88 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
 See the [API reference](https://github.com/cp-20/kotsubu/blob/main/docs/api.md)
 for error codes, format details, stream behavior and resource limits.
 
+Every valid file up to the [documented sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
+converts, such as a JPEG photo with 50 million pixels. Computer-checked proofs
+show that the memory is enough, and that the SIMD code computes what the
+formats prescribe. [Read what is proven and what is tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
+
 ## Performance on 48 images
 
 [![Output size and median CPU for Kotsubu and wasm-image-optimization at Q90, Q95 and Q100](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-At Q90, Kotsubu used 15.1% of the source bytes, versus 19.7% for
-wasm-image-optimization 2.0.15. All 64 short GIF requests finished within
-10 ms of CPU. Only 8 of 64 long GIF requests did. Across workloads, Kotsubu
-used less Wasm linear memory and had a higher peak process RSS. These
-results are from the full entry point on one logical CPU.
+At Q90, Kotsubu used 15.4% of the source bytes, versus 19.7% for
+wasm-image-optimization 2.0.15. A conversion took 2.8 ms of CPU on average,
+versus 42.0 ms. All 384 requests finished within 10 ms of CPU, versus 100.
+Kotsubu used less Wasm linear memory. Both processes peaked at about the same
+RSS. These results are from the full entry point on one logical CPU.
 
 [Explore the benchmark](https://cp-20.github.io/kotsubu/) or
 [reproduce it locally](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 Compare output size, CPU time, throughput, memory and image fidelity at
 Q90, Q95 and Q100. The suite uses public photographs and generated graphics
 and animations. It runs in local workerd. Cloudflare production CPU billing
-can differ.
+can differ. Two runs of the Q90 conversions on Workers Free in December 2026
+took 2.5 ms of CPU on average, and 98% of the requests stayed within 10 ms.
 
 ## License
 
