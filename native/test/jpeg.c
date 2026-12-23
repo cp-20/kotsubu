@@ -1,0 +1,816 @@
+/* jpeg-reader.c against libjpeg-turbo: random files with every feature that
+ * the encoder has, some of them damaged, at once and as streams */
+#include "../jpeg-bits.h"
+#include "../jpeg-pixels.h"
+#include "../planes.h"
+#include "check.h"
+
+/* The reader hands its coefficients and samples to these functions. The test
+ * looks at both on the way. */
+static void see_blocks(const void *component, const int16_t *row, int block);
+static void see_row(const uint8_t *const samples[3], int n);
+static void see_pixels(const uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v, int n);
+static void see_interleaved(const uint8_t *out, const uint8_t *r, const uint8_t *g, const uint8_t *b, int n);
+static void see_ink(uint8_t *out, const uint8_t *black, int n, int colors, int blacks);
+static void see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end);
+#define inverse_1(in, quant, n, out) (see_blocks(c, in, -1), inverse_1(in, quant, n, out))
+#define inverse_2(in, quant, n, out, stride) (see_blocks(c, in, -1), inverse_2(in, quant, n, out, stride))
+#define inverse_4(in, quant, n, out, stride) (see_blocks(c, in, -1), inverse_4(in, quant, n, out, stride))
+#define inverse_8(in, quant, out, stride) (see_blocks(c, in, x), inverse_8(in, quant, out, stride))
+#define color_row(out, y, u, v, n) \
+	(see_row((const uint8_t *const[]) { y, u, v }, n), color_row(out, y, u, v, n), see_pixels(out, y, u, v, n))
+#define interleave_row(out, r, g, b, n) \
+	(see_row((const uint8_t *const[]) { r, g, b }, n), interleave_row(out, r, g, b, n), see_interleaved(out, r, g, b, n))
+#define ink_row(out, black, n, colors, blacks) see_ink(out, black, n, colors, blacks)
+#define plane_rows(p, rows, stride, first, end) (see_plane(p, rows, stride, first, end), plane_rows(p, rows, stride, first, end))
+#include "../jpeg-reader.c"
+#define JPEG_INTERNALS
+#include <jpeglib.h>
+#include <setjmp.h>
+
+/* ---- What the reader needs from codecs.c ---- */
+
+struct Filter {
+	int stride, rows;
+	uint8_t *pixels;
+};
+
+int
+exif_orientation(const uint8_t *p, size_t n)
+{
+	return n > 6 && p[6] >= 1 && p[6] <= 8 ? p[6] : 1;
+}
+
+void
+resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+{
+	(void) out;
+	for (int i = 0; i < count; i++)
+		memcpy(f->pixels + (size_t) f->rows++ * f->stride, rows + i * stride, f->stride);
+}
+
+int
+save_profile(Image *img, const uint8_t *profile, size_t size)
+{
+	(void) img;
+	(void) profile;
+	(void) size;
+	return 0;
+}
+
+int
+dimensions_limit(Image *img, int w, int h, int pixels)
+{
+	if (w > 8192 || h > 8192 || w * h > pixels)
+		return 413;
+	img->width = smaller(img->bound_w, w);
+	img->height = smaller(img->bound_h, h);
+	return 0;
+}
+
+int
+prepare(Image *img, int w, int h, int orientation, int alpha)
+{
+	(void) orientation;
+	(void) alpha;
+	img->frame = malloc((size_t) w * h * 4);
+	img->filter = malloc(sizeof(Filter));
+	*img->filter = (Filter) { 4 * w, 0, malloc((size_t) w * h * 4) };
+	img->size = h;
+	return 0;
+}
+
+int
+prepare_planes(Image *img, int orientation)
+{
+	if (orientation >= 5) {
+		const int w = img->width;
+		img->width = img->height;
+		img->height = w;
+	}
+	img->planes = malloc((size_t) vp8_stride(img->width) * vp8_rows(img->height) * 3 / 2);
+	return 0;
+}
+
+/* ---- libjpeg-turbo ---- */
+
+typedef struct {
+	struct jpeg_error_mgr manager;
+	jmp_buf stop;
+} Errors;
+
+/* The coefficients of a file, and what they mean */
+typedef struct {
+	int fine;                      /* no complaints */
+	int smoothed;                  /* some coefficients are missing or not exact */
+	int components;
+	J_COLOR_SPACE space;
+	int adobe;
+	struct {
+		int w, h;                  /* in blocks */
+		JCOEF *blocks;
+		uint16_t quant[64];
+	} component[4];
+} Reference;
+
+static void
+give_up(j_common_ptr c)
+{
+	longjmp(((Errors *) c->err)->stop, 1);
+}
+
+static void
+hear(j_common_ptr c, int level)
+{
+	if (level < 0)
+		give_up(c);
+}
+
+static void
+start_errors(Errors *e)
+{
+	jpeg_std_error(&e->manager);
+	e->manager.error_exit = give_up;
+	e->manager.emit_message = hear;
+}
+
+static void
+drop_reference(Reference *r)
+{
+	for (int i = 0; i < 4; i++)
+		free(r->component[i].blocks);
+	memset(r, 0, sizeof(*r));
+}
+
+static void
+read_reference(Reference *r, const uint8_t *file, size_t size)
+{
+	memset(r, 0, sizeof(*r));
+	Errors errors;
+	struct jpeg_decompress_struct c;
+	start_errors(&errors);
+	c.err = &errors.manager;
+	if (setjmp(errors.stop)) {
+		jpeg_destroy_decompress(&c);
+		return;
+	}
+	jpeg_create_decompress(&c);
+	jpeg_mem_src(&c, file, size);
+	jpeg_read_header(&c, TRUE);
+	if (c.data_precision != 8 || c.num_components > 4 || c.num_components == 2 || c.master->lossless)
+		give_up((j_common_ptr) &c);
+	jvirt_barray_ptr *const arrays = jpeg_read_coefficients(&c);
+	r->components = c.num_components;
+	r->space = c.jpeg_color_space;
+	r->adobe = c.saw_Adobe_marker;
+	for (int i = 0; i < r->components; i++) {
+		const jpeg_component_info *const info = &c.comp_info[i];
+		const int w = info->width_in_blocks, h = info->height_in_blocks;
+		r->component[i].w = w;
+		r->component[i].h = h;
+		r->component[i].blocks = malloc((size_t) w * h * sizeof(JBLOCK));
+		for (int y = 0; y < h; y++)
+			memcpy(r->component[i].blocks + 64 * w * y,
+				c.mem->access_virt_barray((j_common_ptr) &c, arrays[i], y, 1, FALSE)[0], w * sizeof(JBLOCK));
+		if (!info->quant_table)
+			give_up((j_common_ptr) &c);
+		for (int k = 0; k < 64; k++)
+			r->component[i].quant[k] = info->quant_table->quantval[k];
+		for (int k = 0; c.progressive_mode && k < 10; k++)
+			r->smoothed |= c.coef_bits[i][k] != 0;
+	}
+	jpeg_finish_decompress(&c);
+	r->fine = 1;
+	jpeg_destroy_decompress(&c);
+}
+
+/* ---- The look inside ---- */
+
+static struct {
+	const Reference *want;
+	const JpegReader *reader;
+	const uint8_t *file;
+	size_t size;
+	int exact;                     /* compare samples, not only coefficients */
+	int known;                     /* `shortened` is set */
+	uint64_t shortened[4];
+	double *model[4];
+	int rows[4];                   /* of blocks so far */
+	int y;                         /* the next row of the picture */
+	long wrong;
+} view;
+
+static Error errors;
+
+/* The reader skips scans with the last bit of coefficients if that makes
+ * little difference. Find out which coefficients have such a scan. */
+static void
+find_shortened(void)
+{
+	const JpegReader *const r = view.reader;
+	const uint8_t *const p = view.file;
+	for (size_t at = 2; r->progressive && at + 12 < view.size && p[at] == 0xff && p[at + 1] != 0xd9;) {
+		const uint8_t *const scan = p + at + 4;
+		if (p[at + 1] == 0xff) {
+			at++;
+			continue;
+		}
+		const int found = p[at + 1] == 0xda;
+		at += 2 + read16(p + at + 2);
+		if (!found)
+			continue;
+		for (int i = 0; i < r->components; i++)
+			if (scan[0] == 1 && scan[1] == r->component[i].id && scan[5] >> 4 == 1 && !last_bits_matter(r, &r->component[i]))
+				for (int k = scan[3]; k && k <= scan[4] && k < 64; k++)
+					view.shortened[i] |= (uint64_t) 1 << zigzag[k];
+		at = skip_scan(p, at, view.size);
+	}
+	view.known = 1;
+}
+
+static int
+coefficient(int component, const JCOEF *block, int k)
+{
+	return view.shortened[component] >> k & 1 ? block[k] / 2 * 2 : block[k];
+}
+
+/* The coefficients for a row of blocks, or for one block of it */
+static void
+see_blocks(const void *component, const int16_t *row, int block)
+{
+	const Component *const c = component;
+	const int i = c - view.reader->component, y = view.rows[i], n = c->size, others = 8 / n;
+	if (!view.known)
+		find_shortened();
+	if (block < 0 || block == c->across - 1)
+		view.rows[i]++;
+	if (y >= view.want->component[i].h) {
+		view.wrong++;
+		return;
+	}
+	const int16_t *const start = block < 0 ? row : row - 64 * block;
+	for (int x = block < 0 ? 0 : block; x < (block < 0 ? c->across : block + 1); x++) {
+		const int16_t *const got = start + x / others * 8 * n + x % others * n;
+		const JCOEF *const want = view.want->component[i].blocks + 64 * (view.want->component[i].w * y + x);
+		for (int k = 0; k < 64; k++)
+			if (k / 8 < n && k % 8 < n)
+				view.wrong += got[k % 8 * 8 + k / 8] != coefficient(i, want, k);
+	}
+}
+
+/* The samples of a component by the definition of the transform. Only the
+ * lowest frequencies count for a reduced picture. */
+static void
+build_model(int i)
+{
+	const Component *const c = &view.reader->component[i];
+	const int n = c->size, w = c->width, h = c->height, blocks = view.want->component[i].w;
+	double *const out = view.model[i] = malloc((size_t) w * h * sizeof(double));
+	double wave[8][8];
+	for (int k = 0; k < n; k++)
+		for (int x = 0; x < n; x++)
+			wave[k][x] = sqrt((k ? 2. : 1.) / n) * cos((2 * x + 1) * k * M_PI / (2 * n));
+	for (int top = 0; top < h; top += n)
+		for (int left = 0; left < w; left += n) {
+			const JCOEF *const block = view.want->component[i].blocks + 64 * (top / n * blocks + left / n);
+			double rows[8][8] = { 0 };
+			for (int v = 0; v < n; v++)
+				for (int x = 0; x < n; x++)
+					for (int u = 0; u < n; u++)
+						rows[v][x] += coefficient(i, block, 8 * v + u) * view.want->component[i].quant[8 * v + u] * wave[u][x];
+			for (int y = 0; y < n && top + y < h; y++)
+				for (int x = 0; x < n && left + x < w; x++) {
+					double sum = 0;
+					for (int v = 0; v < n; v++)
+						sum += rows[v][x] * wave[v][y];
+					out[(top + y) * w + left + x] = fmin(fmax(128 + sum * n / 8, 0), 255);
+				}
+		}
+}
+
+static double
+sample(int i, int x, int y)
+{
+	const Component *const c = &view.reader->component[i];
+	if (!view.model[i])
+		build_model(i);
+	x = x < 0 ? 0 : smaller(x, c->width - 1);
+	y = y < 0 ? 0 : smaller(y, c->height - 1);
+	return view.model[i][y * c->width + x];
+}
+
+static void
+compare_sample(int got, double want)
+{
+	view.wrong += add_error(&errors, got - want) > 1.2;
+}
+
+/* A row before it becomes pixels. Colors with half the samples are
+ * interpolated: three quarters come from the nearest one. */
+static void
+see_component(const uint8_t *samples, int i, int y, int n)
+{
+	const Component *const list = view.reader->component;
+	const int wide = list[i].h * list[i].size < list[0].h * list[0].size, tall = list[i].v * list[i].size < list[0].v * list[0].size;
+	for (int x = 0; view.exact && x < n; x++) {
+		const int u = x >> wide, v = y >> tall, next_u = u + wide * (x & 1 ? 1 : -1), next_v = v + tall * (y & 1 ? 1 : -1);
+		compare_sample(samples[x], (9 * sample(i, u, v) + 3 * sample(i, next_u, v) + 3 * sample(i, u, next_v) + sample(i, next_u, next_v)) / 16);
+	}
+}
+
+static void
+see_row(const uint8_t *const samples[3], int n)
+{
+	for (int i = 0; i < 3 && samples[i]; i++)
+		see_component(samples[i], i, view.y, n);
+	view.y++;
+}
+
+static int
+is_level(int got, int want)
+{
+	return got == (want < 0 ? 0 : smaller(want, 255));
+}
+
+/* They must be exactly those of libjpeg, which has these factors. */
+static void
+see_pixels(const uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v, int n)
+{
+	for (int x = 0; x < n; x++, out += 4) {
+		const int cb = u ? u[x] - 128 : 0, cr = u ? v[x] - 128 : 0;
+		view.wrong += !is_level(out[0], y[x] + ((116130 * cb + 32768) >> 16)) ||
+			!is_level(out[1], y[x] + ((-22554 * cb - 46802 * cr + 32768) >> 16)) ||
+			!is_level(out[2], y[x] + ((91881 * cr + 32768) >> 16)) || out[3] != 255;
+	}
+}
+
+static void
+see_interleaved(const uint8_t *out, const uint8_t *r, const uint8_t *g, const uint8_t *b, int n)
+{
+	view.wrong += view.want->fine && view.want->space != JCS_RGB && view.want->space != JCS_CMYK;
+	for (int x = 0; x < n; x++, out += 4)
+		view.wrong += out[0] != b[x] || out[1] != g[x] || out[2] != r[x] || out[3] != 255;
+}
+
+/* libjpeg turns YCCK into CMYK. In files from Adobe, 255 is no ink. */
+static void
+see_ink(uint8_t *out, const uint8_t *black, int n, int colors, int blacks)
+{
+	const int light = view.want->adobe, ycck = view.want->space == JCS_YCCK;
+	uint8_t *const before = malloc(4 * n);
+	memcpy(before, out, 4 * n);
+	(ink_row)(out, black, n, colors, blacks);
+	see_component(black, 3, view.y - 1, n);
+	for (int x = 0; view.want->fine && x < 4 * n; x++) {
+		const int color = ycck ? 255 - before[x] : before[x], k = light ? black[x / 4] : 255 - black[x / 4];
+		view.wrong += out[x] != (x % 4 == 3 ? 255 : ((light ? color : 255 - color) * k + 127) / 255);
+	}
+	free(before);
+}
+
+/* All rows which the plane still needs must be there. */
+static void
+see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end)
+{
+	int i = 0;
+	while (view.reader->component[i].plane != p)
+		i++;
+	view.wrong += plane_next(p) < first;
+	for (int y = plane_next(p); view.exact && y < end; y++)
+		for (int x = 0; x < view.reader->component[i].width; x++)
+			compare_sample(rows[(y - first) * stride + x], sample(i, x, y));
+}
+
+/* ---- One file ---- */
+
+/* Files with unusual features may be left to libjpeg. */
+enum State { USUAL, UNUSUAL, DAMAGED };
+
+typedef struct {
+	int status, incomplete;
+	int skipped;                   /* some scans, which can be damaged */
+	int bands;                     /* not all coefficients at once */
+	uint8_t *data;
+	size_t size;
+} Result;
+
+static long files, accepted, refused, by_planes, in_bands, sizes[9];
+
+/* memory: for coefficients, or 0 for the usual limit */
+static Result
+convert(const uint8_t *file, size_t size, Image img, int stream, size_t memory)
+{
+	JpegReader *const r = jpeg_reader_new();
+	if (memory)
+		r->memory = memory;
+	Result out = { .status = JPEG_MORE };
+	view.reader = r;
+	view.known = view.y = 0;
+	memset(view.rows, 0, sizeof(view.rows));
+	memset(view.shortened, 0, sizeof(view.shortened));
+	for (size_t have = 0; out.status == JPEG_MORE;) {
+		/* The data moves when more arrives, and nothing is behind it. */
+		const size_t left = size - have, more = stream && left ? 1 + some(smaller(left, 5000)) : left;
+		have += more;
+		free(img.src);
+		img.src = malloc(have);
+		memcpy(img.src, file, have);
+		img.len = have;
+		out.status = jpeg_reader_push(r, &img, have == size);
+	}
+	out.bands = r->copies != NULL;
+	in_bands += out.bands;
+	for (int i = 0; r->started && i < r->components; i++)
+		out.skipped |= r->progressive && !r->component[i].scale;
+	for (int i = 0; i < MOST_SCANS; i++)
+		out.skipped |= r->unused[i];
+	sizes[r->started ? r->component[0].size : 0]++;
+	if (img.planes) {
+		by_planes++;
+		out.data = img.planes;
+		out.size = (size_t) vp8_stride(img.width) * vp8_rows(img.height) * 3 / 2;
+		for (int i = 0; i < r->components; i++)
+			out.incomplete |= plane_next(r->component[i].plane) != r->component[i].height;
+	}
+	if (img.filter) {
+		out.data = img.filter->pixels;
+		out.size = (size_t) img.filter->stride * img.size;
+		out.incomplete = img.filter->rows != img.size;
+	}
+	for (int i = 0; i < 4; i++) {
+		free(view.model[i]);
+		view.model[i] = NULL;
+	}
+	free(img.filter);
+	free(img.frame);
+	free(img.src);
+	jpeg_reader_free(r);
+	return out;
+}
+
+/* Whether these bytes occur */
+static int
+has_long_marker(const uint8_t *p, size_t n)
+{
+	for (size_t i = 0; i + 2 < n; i++)
+		if (p[i] == 0xff && p[i + 1] == 0xff && !p[i + 2])
+			return 1;
+	return 0;
+}
+
+static void
+check(const char *name, const uint8_t *file, size_t size, int w, int h, enum State state)
+{
+	Reference want;
+	read_reference(&want, file, size);
+	/* Lossy WebP files get planes, all others pixels. */
+	const int kind = some(4);
+	const Image img = { .bound_w = w, .bound_h = h, .target = kind ? WEBP_OUT : PNG_OUT, .lossless = kind == 1 };
+	view.want = &want;
+	view.file = file;
+	view.size = size;
+	view.exact = state != DAMAGED;
+	view.wrong = 0;
+	const Result whole = convert(file, size, img, 0, 0);
+	files++;
+	accepted += !whole.status;
+	refused += whole.status == 415;
+	if (whole.status && state == USUAL)
+		fail("%s: left to libjpeg", name);
+	if (!whole.status && whole.incomplete)
+		fail("%s: rows are missing", name);
+	if (!whole.status && !want.fine && !whole.skipped)
+		fail("%s: libjpeg finds an error", name);
+	/* When libjpeg finds these bytes, it starts a block again, but keeps the
+	 * coefficients that it has written. */
+	if (!whole.status && want.fine && view.wrong && !has_long_marker(file, size))
+		fail("%s: %ld coefficients or samples are different", name, view.wrong);
+
+	/* A stream cannot know which scans to skip, so it can find more errors. It
+	 * needs all coefficients. */
+	view.exact = 0;
+	const Result parts = convert(file, size, img, 1, 0);
+	if (parts.status != whole.status && !((whole.skipped || whole.bands) && parts.status == 415))
+		fail("%s: status %d as a stream, not %d", name, parts.status, whole.status);
+	else if (!parts.status && (parts.size != whole.size || memcmp(parts.data, whole.data, whole.size)))
+		fail("%s: different as a stream", name);
+
+	const Result bands = convert(file, size, img, 0, 1 + some(some(2) ? 1 << 20 : 1 << 14));
+	/* Unfinished files are read as they are. */
+	if (bands.status == 422 ? whole.status != 415 : bands.status != whole.status && !(bands.bands && whole.status == 415))
+		fail("%s: status %d with less memory, not %d", name, bands.status, whole.status);
+	else if (!bands.status && !whole.status && (bands.size != whole.size || memcmp(bands.data, whole.data, whole.size)))
+		fail("%s: different with less memory", name);
+	free(whole.data);
+	free(parts.data);
+	free(bands.data);
+	drop_reference(&want);
+}
+
+/* ---- Files ---- */
+
+typedef struct {
+	uint8_t *data;
+	unsigned long size;
+	int w, h;
+	enum State state;
+} File;
+
+/* Send bits and frequencies in a random order. Returns the number of scans. */
+static int
+choose_scans(jpeg_scan_info scans[64], int components, enum State *state)
+{
+	jpeg_scan_info *s = scans;
+	const int low = some(3), together = components == 1 || some(2), unfinished = !some(12);
+	for (int i = 0; i < (together ? 1 : components); i++)
+		*s++ = (jpeg_scan_info) { together ? components : 1, { i, 1, 2, 3 }, 0, 0, 0, low };
+	int lows[4];
+	for (int i = 0; i < components; i++) {
+		lows[i] = some(4);
+		for (int first = 1, last; first < 64; first = last + 1) {
+			last = some(3) && s - scans < 20 ? first + (int) some(64 - first) : 63;
+			*s++ = (jpeg_scan_info) { 1, { i }, first, last, 0, lows[i] };
+		}
+	}
+	for (int bit = low; bit > 0; bit--)
+		*s++ = (jpeg_scan_info) { components, { 0, 1, 2, 3 }, 0, 0, bit, bit - 1 };
+	for (int i = 0; i < components; i++)
+		for (int bit = lows[i]; bit > unfinished; bit--) {
+			const int last = some(3) ? 63 : 1 + some(62);
+			*s++ = (jpeg_scan_info) { 1, { i }, 1, last, bit, bit - 1 };
+			if (last < 63)
+				*s++ = (jpeg_scan_info) { 1, { i }, last + 1, 63, bit, bit - 1 };
+		}
+	/* libjpeg smooths what is still inaccurate. */
+	if (unfinished)
+		*state = UNUSUAL;
+	return s - scans;
+}
+
+/* A random code for all symbols, with up to 16 bits for each. longest: the
+ * last ones get the longest codes. */
+static void
+choose_codes(JHUFF_TBL *t, int symbols, const uint8_t *symbol, int longest)
+{
+	int counts[17] = { 1 };
+	const int steep = longest || some(2);
+	for (int codes = 1; codes <= symbols;) {
+		int bits = steep && some(8) ? 15 : (int) some(16);
+		while (bits && !counts[bits])
+			bits--;
+		if (!counts[bits])
+			continue;
+		counts[bits]--;
+		counts[bits + 1] += 2;
+		codes++;
+	}
+	int last = 16;
+	while (!counts[last])
+		last--;
+	counts[last]--;                /* the one with only ones */
+	for (int i = 0; i <= 16; i++)
+		t->bits[i] = counts[i];
+	for (int i = 0; i < symbols; i++) {
+		const int k = longest ? i : (int) some(i + 1);
+		t->huffval[i] = t->huffval[k];
+		t->huffval[k] = symbol[i];
+	}
+}
+
+static void
+choose_tables(struct jpeg_compress_struct *c, int longest)
+{
+	/* The first four symbols aren't for samples of eight bits. */
+	uint8_t dc[16], ac[162] = { 0x00, 0xf0 };
+	for (int i = 0; i < 16; i++)
+		dc[i] = (i + 12) % 16;
+	for (int i = 0; i < 160; i++)
+		ac[2 + i] = i / 10 << 4 | (i % 10 + 1);
+	for (int i = 0; i < 2; i++) {
+		const int skip = longest || some(2) ? 0 : 4;
+		choose_codes(c->dc_huff_tbl_ptrs[i], 16 - skip, dc + skip, longest);
+		choose_codes(c->ac_huff_tbl_ptrs[i], 162, ac, 0);
+	}
+}
+
+enum Kind { NOISE, SLOPE, CHECKS, WAVES, DISTANT_BLOCKS, NEARLY_EMPTY, EMPTY_BELOW };
+
+static void
+draw(uint8_t *p, int w, int h, int channels, enum Kind kind)
+{
+	const double x_step = some(100) / 100., y_step = some(100) / 100.;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			for (int c = 0; c < channels; c++)
+				switch (kind) {
+				case NOISE: *p++ = some(256); break;
+				case SLOPE: *p++ = 3 * x + 2 * y + 60 * c; break;
+				case CHECKS: *p++ = (((x >> 3) + (y >> 2) + c) & 1) * 255; break;
+				case WAVES: *p++ = 128 + 100 * sin(x * x_step + c) * cos(y * y_step); break;
+				/* The averages of blocks are far apart. */
+				case DISTANT_BLOCKS: *p++ = (((x >> 3) * 7919 + (y >> 3) * 104729 + c) >> 2 & 1) * 245 + some(10); break;
+				case NEARLY_EMPTY: *p++ = some(500000) ? 100 : 0; break;
+				/* This makes a long code for the many empty blocks. */
+				case EMPTY_BELOW: *p++ = y < 200 ? some(256) : 100;
+				}
+}
+
+/* A random file, or a large one of the given kind. */
+static File
+make(enum Kind huge)
+{
+	/* One kind has the longest codes for the first coefficients. */
+	const int large = !some(6), channels = huge ? 1 : some(5) ? 3 : some(2) ? 4 : 1, longest = !some(20) && !huge;
+	File f = { .w = 1 + some(large ? 400 : 70), .h = 1 + some(large ? 300 : 70) };
+	if (huge) {
+		/* One code can end up to 32767 blocks. */
+		f.w += 2000;
+		f.h += 1000;
+	}
+	uint8_t *const pixels = malloc((size_t) f.w * f.h * channels);
+	draw(pixels, f.w, f.h, channels, huge ? huge : longest ? DISTANT_BLOCKS : some(5));
+	Errors errors;
+	struct jpeg_compress_struct c;
+	jpeg_scan_info scans[64];
+	start_errors(&errors);
+	c.err = &errors.manager;
+	if (setjmp(errors.stop)) {
+		fail("libjpeg cannot write a file");
+		exit(finish());
+	}
+	jpeg_create_compress(&c);
+	jpeg_mem_dest(&c, &f.data, &f.size);
+	c.image_width = f.w;
+	c.image_height = f.h;
+	c.input_components = channels;
+	c.in_color_space = channels == 4 ? JCS_CMYK : channels == 3 ? JCS_RGB : JCS_GRAYSCALE;
+	jpeg_set_defaults(&c);
+	jpeg_set_quality(&c, longest ? 100 : some(4) ? 40 + some(61) : 1 + some(100), some(2));
+	c.optimize_coding = !longest && some(2);
+	c.restart_interval = some(3) || huge ? 0 : 1 + some(30);
+	if (longest || (!c.optimize_coding && !some(3))) {
+		choose_tables(&c, longest);
+		f.state = UNUSUAL;
+	}
+	if (!some(12)) {
+		c.arith_code = TRUE;
+		f.state = UNUSUAL;
+	}
+	if (channels == 3 && !some(15))
+		jpeg_set_colorspace(&c, JCS_RGB);
+	else if (channels == 4) {
+		if (some(2))
+			jpeg_set_colorspace(&c, JCS_YCCK);
+		/* Without the marker it's ink instead of light. */
+		else
+			c.write_Adobe_marker = some(2);
+	}
+	else if (!some(8)) {
+		c.write_JFIF_header = FALSE;
+		c.write_Adobe_marker = some(2);
+	}
+	static const uint8_t factors[9][6] = {
+		{ 2, 2, 1, 1, 1, 1 }, { 2, 2, 1, 1, 1, 1 }, { 2, 1, 1, 1, 1, 1 }, { 1, 2, 1, 1, 1, 1 }, { 1, 1, 1, 1, 1, 1 },
+		{ 2, 2, 2, 1, 1, 2 }, { 2, 2, 1, 2, 1, 2 }, { 2, 1, 2, 1, 1, 1 }, { 4, 1, 1, 1, 1, 1 },
+	};
+	const int sampling = some(9);
+	/* Black has all samples, or as few as a color. An MCU has up to ten blocks. */
+	const int blocks = factors[sampling][2] * factors[sampling][3] + factors[sampling][4] * factors[sampling][5];
+	const int black = 2 * factors[sampling][0] * factors[sampling][1] + blocks > 10 || some(2);
+	for (int i = 0; i < channels; i++) {
+		const int k = i < 3 ? i : black;
+		c.comp_info[i].h_samp_factor = channels > 1 ? factors[sampling][2 * k] : 1 + (int) some(2);
+		c.comp_info[i].v_samp_factor = channels > 1 ? factors[sampling][2 * k + 1] : 1 + (int) some(2);
+	}
+	if (channels > 1 && sampling == 8)
+		f.state = UNUSUAL;
+	const int order = huge ? 0 : longest ? 4 : some(5);
+	if (order == 0)
+		jpeg_simple_progression(&c);
+	else if (order == 1) {
+		c.scan_info = scans;
+		c.num_scans = choose_scans(scans, channels, &f.state);
+	}
+	else if (order == 2 && channels > 1) {
+		/* Sequential, but not all components at once */
+		const int pair = some(2);
+		for (int i = 0; i < 3; i++)
+			scans[i] = (jpeg_scan_info) { 1, { i }, 0, 63, 0, 0 };
+		if (pair) {
+			scans[0] = (jpeg_scan_info) { 2, { 0, 1 }, 0, 63, 0, 0 };
+			scans[1] = scans[2];
+		}
+		c.num_scans = pair ? 2 : 3;
+		if (channels == 4)
+			scans[c.num_scans++] = (jpeg_scan_info) { 1, { 3 }, 0, 63, 0, 0 };
+		c.scan_info = scans;
+	}
+	jpeg_start_compress(&c, TRUE);
+	if (!some(4)) {
+		uint8_t exif[20] = "Exif\0\0";
+		exif[6] = some(10);
+		jpeg_write_marker(&c, JPEG_APP0 + 1, exif, sizeof(exif));
+	}
+	if (!some(6))
+		jpeg_write_icc_profile(&c, pixels, 1 + some(smaller(f.w * f.h, 300)));
+	if (!some(6))
+		jpeg_write_marker(&c, JPEG_COM, (const uint8_t *) "comment", 7);
+	while (c.next_scanline < c.image_height) {
+		JSAMPROW row = pixels + (size_t) c.next_scanline * f.w * channels;
+		jpeg_write_scanlines(&c, &row, 1);
+	}
+	jpeg_finish_compress(&c);
+	jpeg_destroy_compress(&c);
+	free(pixels);
+	return f;
+}
+
+/* Change a symbol in one of the tables of codes, often to one that does not
+ * exist for the first coefficients. Or make one of the longest codes shorter,
+ * which leaves no room for an unused code. */
+static void
+damage_table(File *f)
+{
+	size_t tables[16];
+	int n = 0;
+	for (size_t i = 2; i + 4 < f->size && f->data[i] == 0xff && n < 16; i += 2 + read16(f->data + i + 2))
+		if (f->data[i + 1] == 0xc4)
+			tables[n++] = i;
+	if (!n)
+		return;
+	const size_t at = tables[some(n)], from = at + 21, to = at + 2 + read16(f->data + at + 2);
+	if (from >= to || to > f->size)
+		return;
+	uint8_t *const counts = f->data + at + 4;
+	int last = 16;
+	while (last > 1 && !counts[last])
+		last--;
+	if (last > 1 && !some(3)) {
+		counts[last]--;
+		counts[last - 1]++;
+	}
+	else
+		f->data[from + some(to - from)] = some(3) ? 12 + some(4) : some(256);
+}
+
+static void
+damage(File *f)
+{
+	f->state = DAMAGED;
+	for (int i = 1 + some(3); i > 0; i--) {
+		const size_t at = some(f->size), n = 1 + some(8);
+		switch (some(7)) {
+		case 0:
+			f->data[at] ^= 1 << some(8);
+			break;
+		case 1:
+			f->data[at] = some(256);
+			break;
+		case 2:
+			f->size = 1 + at;
+			break;
+		case 3:
+			if (at + n < f->size) {
+				memmove(f->data + at, f->data + at + n, f->size - at - n);
+				f->size -= n;
+			}
+			break;
+		case 4:
+			f->data = realloc(f->data, f->size + 1);
+			memmove(f->data + at + 1, f->data + at, f->size - at);
+			f->data[at] = some(4) ? some(256) : 255;
+			f->size++;
+			break;
+		case 5:
+			/* The headers are at the start. */
+			f->data[some(smaller(f->size, 700))] = some(256);
+			break;
+		default:
+			damage_table(f);
+		}
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 3000);
+	for (int i = 0; i < n; i++) {
+		File f = make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
+		if (i % 2)
+			damage(&f);
+		/* Often exactly the size of a reduced picture */
+		const int eighths = 1 + some(8), w = some(5) ? (f.w * eighths + 7) / 8 : 1 + (int) some(f.w), h = some(5) ? (f.h * eighths + 7) / 8 : 1 + (int) some(f.h);
+		char name[100];
+		snprintf(name, sizeof(name), "round %d, %dx%d to %dx%d%s", i, f.w, f.h, w, h, f.state == DAMAGED ? ", damaged" : f.state == UNUSUAL ? ", unusual" : "");
+		check(name, f.data, f.size, w, h, f.state);
+		free(f.data);
+	}
+	if (root_mean_square(&errors) > 0.4)
+		fail("too many small errors");
+	printf("jpeg: %ld files, %ld accepted, %ld left to libjpeg, samples up to %.2f wrong (%.3f on average)\n",
+		files, accepted, refused, errors.most, root_mean_square(&errors));
+	printf("%ld with planes, %ld in bands; blocks with 1, 2, 4 and 8 samples: %ld %ld %ld %ld\n",
+		by_planes, in_bands, sizes[1], sizes[2], sizes[4], sizes[8]);
+	return finish();
+}

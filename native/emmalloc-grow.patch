@@ -1,0 +1,49 @@
+Use the free space at the end of the memory when it grows. emmalloc claims the
+whole size of a new block, even if only a part of that is missing. Also let the
+last block grow in its place instead of moving it.
+
+--- a/system/lib/emmalloc.c
++++ b/system/lib/emmalloc.c
+@@ -790,6 +790,16 @@
+     numBytesToClaim += alignment;
+   }
+   assert(numBytesToClaim > size); // 32-bit wraparound should not happen here, allocation size has been validated above!
++  if (listOfAllRegions && (uint8_t*)_sbrk64(0) == listOfAllRegions->endPtr) {
++    // Before the end is a sentinel, and before that the last region.
++    // claim_more_memory() extends it if it is free.
++    Region *last = prev_region(prev_region((Region*)listOfAllRegions->endPtr));
++    if (region_is_free(last) && last->size < numBytesToClaim) {
++      numBytesToClaim -= last->size;
++      // The new sentinel must not overlap the old one.
++      numBytesToClaim = MAX(numBytesToClaim, 2*sizeof(Region));
++    }
++  }
+   bool success = claim_more_memory(numBytesToClaim);
+   if (success) {
+     // Recurse back to itself to try again
+@@ -990,9 +1000,25 @@
+   return 0;
+ }
+ 
++// Let a region grow to this size if only free space follows it.
++static bool claim_behind(Region *region, size_t size) {
++  if (!listOfAllRegions || (uint8_t*)_sbrk64(0) != listOfAllRegions->endPtr) return false;
++  Region *end = prev_region((Region*)listOfAllRegions->endPtr);
++  Region *next = next_region(region);
++  size_t present = region->size;
++  if (next != end && region_is_free(next)) {
++    present += next->size;
++    next = next_region(next);
++  }
++  return next == end && present < size && claim_more_memory(MAX(size - present, 2*sizeof(Region)));
++}
++
+ static int acquire_and_attempt_region_resize(Region *region, size_t size) {
+   MALLOC_ACQUIRE();
+   int success = attempt_region_resize(region, size);
++  if (!success && claim_behind(region, size)) {
++    success = attempt_region_resize(region, size);
++  }
+   MALLOC_RELEASE();
+   return success;
+ }

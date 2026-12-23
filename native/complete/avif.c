@@ -7,6 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The most pixels. What the decoder needs depends on the file: photos take
+ * less than half as much memory as pictures with transparency, 12 bits, and
+ * colors at full size. Those always fit up to 1 << 20 pixels. A still result
+ * always fits, and an animation up to 512 x 512. */
+enum {
+	MOST_TO_READ = 4 << 20,
+	MOST_TO_WRITE = 1200000,     /* with complete blocks */
+};
+
 typedef struct {
 	avifDecoder *decoder;
 	uint8_t *pixels, *scratch;
@@ -15,11 +24,29 @@ typedef struct {
 	int angle, mirror, timestamp;
 } Reader;
 
+/* For JavaScript. If av_open() fails, width is the status instead. */
 typedef struct {
 	uint32_t width, height, frames, loops;
 	uint8_t *rgba;
 	uint32_t duration;
 } Frame;
+
+static int
+status_of(avifResult result)
+{
+	switch (result) {
+	case AVIF_RESULT_OK:
+		return 0;
+	case AVIF_RESULT_OUT_OF_MEMORY:
+		return 413;
+	case AVIF_RESULT_NOT_IMPLEMENTED:
+	case AVIF_RESULT_UNSUPPORTED_DEPTH:
+	case AVIF_RESULT_NO_CODEC_AVAILABLE:
+		return 415;
+	default:
+		return 422;
+	}
+}
 
 EMSCRIPTEN_KEEPALIVE
 void
@@ -34,36 +61,38 @@ av_close(Reader *r)
 	}
 }
 
-EMSCRIPTEN_KEEPALIVE
-Reader *
-av_open(const uint8_t *data, size_t size, Frame *frame)
+static int
+open_reader(Reader *r, const uint8_t *data, size_t size, Frame *frame)
 {
-	Reader *r = calloc(1, sizeof(*r));
-	if (!r)
-		return NULL;
 	avifDecoder *d = r->decoder = avifDecoderCreate();
 	if (!d)
-		goto fail;
+		return 413;
+	/* Refuse large pictures below, to tell them from damaged ones. */
 	d->maxThreads = 1;
-	d->imageSizeLimit = 4096u * 1024;
-	d->imageDimensionLimit = 8192;
-	d->imageCountLimit = 1000;
+	d->imageSizeLimit = 8192 * 8192;
+	d->imageDimensionLimit = d->imageCountLimit = 0;
 	d->ignoreExif = d->ignoreXMP = AVIF_TRUE;
-	if (avifDecoderSetIOMemory(d, data, size) != AVIF_RESULT_OK ||
-		avifDecoderParse(d) != AVIF_RESULT_OK)
-		goto fail;
+	/* Some programs leave out what is not needed to show the picture. */
+	d->strictFlags = AVIF_STRICT_DISABLED;
+	int status = status_of(avifDecoderSetIOMemory(d, data, size));
+	if (!status)
+		status = status_of(avifDecoderParse(d));
+	if (status)
+		return status;
 	avifImage *im = d->image;
-	if (!im || !im->width || !im->height || d->imageCount < 1 ||
-		im->width > 8192 || im->height > 8192 || im->width * im->height > d->imageSizeLimit ||
-		d->imageCount > (64u << 20) / (im->width * im->height) ||
-		d->repetitionCount >= 65535)
-		goto fail;
+	if (!im || !im->width || !im->height || d->imageCount < 1)
+		return 422;
+	if (im->width > 8192 || im->height > 8192 || im->width * im->height > MOST_TO_READ ||
+		d->imageCount > 1000 || d->imageCount > (64 << 20) / (int) (im->width * im->height))
+		return 413;
 	r->coded_w = im->width;
 	r->coded_h = im->height;
 	r->crop = (avifCropRect) { 0, 0, im->width, im->height };
+	/* Like in browsers, a damaged one has no effect. */
+	avifCropRect crop;
 	if ((im->transformFlags & AVIF_TRANSFORM_CLAP) &&
-		!avifCropRectFromCleanApertureBox(&r->crop, &im->clap, im->width, im->height, &d->diag))
-		goto fail;
+		avifCropRectFromCleanApertureBox(&crop, &im->clap, im->width, im->height, &d->diag))
+		r->crop = crop;
 	r->angle = (im->transformFlags & AVIF_TRANSFORM_IROT) ? im->irot.angle : 0;
 	r->mirror = (im->transformFlags & AVIF_TRANSFORM_IMIR) ? im->imir.axis : -1;
 	r->width = r->angle & 1 ? r->crop.height : r->crop.width;
@@ -71,16 +100,27 @@ av_open(const uint8_t *data, size_t size, Frame *frame)
 	if (r->angle || r->mirror >= 0 || im->width != r->width || im->height != r->height) {
 		r->scratch = malloc(im->width * im->height * 4);
 		if (!r->scratch)
-			goto fail;
+			return 413;
 	}
 	r->pixels = malloc(r->width * r->height * 4);
 	if (!r->pixels)
-		goto fail;
-	*frame = (Frame) { r->width, r->height, d->imageCount,
-		d->repetitionCount < 0 ? 0 : d->repetitionCount + 1, r->pixels, 0 };
-	return r;
-fail:
+		return 413;
+	/* No other format can play it more often. */
+	const int most = 65535, repeats = d->repetitionCount < most ? d->repetitionCount : most;
+	*frame = (Frame) { r->width, r->height, d->imageCount, repeats < 0 ? 0 : repeats + 1, r->pixels, 0 };
+	return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+Reader *
+av_open(const uint8_t *data, size_t size, Frame *frame)
+{
+	Reader *r = calloc(1, sizeof(*r));
+	const int status = r ? open_reader(r, data, size, frame) : 413;
+	if (!status)
+		return r;
 	av_close(r);
+	frame->width = status;
 	return NULL;
 }
 
@@ -107,8 +147,10 @@ int
 av_next(Reader *r, Frame *frame)
 {
 	avifDecoder *d = r->decoder;
-	if (avifDecoderNextImage(d) != AVIF_RESULT_OK ||
-		d->image->width != r->coded_w || d->image->height != r->coded_h)
+	int status = status_of(avifDecoderNextImage(d));
+	if (status)
+		return status;
+	if (d->image->width != r->coded_w || d->image->height != r->coded_h)
 		return 422;
 	avifRGBImage rgb;
 	avifRGBImageSetDefaults(&rgb, d->image);
@@ -116,16 +158,18 @@ av_next(Reader *r, Frame *frame)
 	rgb.format = AVIF_RGB_FORMAT_RGBA;
 	rgb.pixels = r->scratch ? r->scratch : r->pixels;
 	rgb.rowBytes = 4 * r->coded_w;
-	if (avifImageYUVToRGB(d->image, &rgb) != AVIF_RESULT_OK)
-		return 422;
+	if ((status = status_of(avifImageYUVToRGB(d->image, &rgb))))
+		return status;
 	if (r->scratch)
 		orient(r);
 	if (d->imageCount > 1) {
 		/* Rounding individual frame intervals accumulates drift. */
 		double t = round((d->imageTiming.pts + d->imageTiming.duration) * 1000.0);
-		if (!(t >= r->timestamp && t <= INT32_MAX && t - r->timestamp <= 0xffffff))
+		if (!(t >= r->timestamp && t <= INT32_MAX))
 			return 422;
-		frame->duration = (int) t - r->timestamp;
+		/* WebP cannot show a frame for more than four hours. */
+		const int duration = (int) t - r->timestamp;
+		frame->duration = duration < 0xffffff ? duration : 0xffffff;
 		r->timestamp = (int) t;
 	}
 	return 0;
@@ -135,6 +179,9 @@ typedef struct {
 	avifImage *image;
 	avifEncoder *encoder;
 	avifRWData data;
+	uint8_t *pixels;             /* of the next frame */
+	uint32_t left;               /* frames */
+	int single;
 } Writer;
 
 EMSCRIPTEN_KEEPALIVE
@@ -147,25 +194,37 @@ av_writer_close(Writer *s)
 		if (s->encoder)
 			avifEncoderDestroy(s->encoder);
 		avifRWDataFree(&s->data);
+		free(s->pixels);
 		free(s);
 	}
 }
 
+/* The encoder needs memory for whole blocks. */
+static uint32_t
+padded(uint32_t side)
+{
+	return (side + 63) & ~63;
+}
+
 EMSCRIPTEN_KEEPALIVE
 Writer *
-av_writer(uint32_t w, uint32_t h, int quality, uint32_t loops)
+av_writer(uint32_t w, uint32_t h, int quality, uint32_t frames, uint32_t loops)
 {
-	if (!w || !h || w > 8192 || h > 8192 || w * h > 2048 * 1024 || quality < 1 || quality > 100)
+	if (!w || !h || w > 8192 || h > 8192 || quality < 1 || quality > 100 || !frames || loops > 65536 ||
+		padded(w) * padded(h) > MOST_TO_WRITE)
 		return NULL;
 	Writer *s = calloc(1, sizeof(*s));
 	if (!s)
 		return NULL;
 	avifImage *im = s->image = avifImageCreate(w, h, 8, AVIF_PIXEL_FORMAT_YUV444);
 	avifEncoder *e = s->encoder = avifEncoderCreate();
-	if (!im || !e || loops > 65536) {
+	s->pixels = malloc(w * h * 4);
+	if (!im || !e || !s->pixels) {
 		av_writer_close(s);
 		return NULL;
 	}
+	s->left = frames;
+	s->single = frames == 1;
 	im->colorPrimaries = AVIF_COLOR_PRIMARIES_BT709;
 	im->transferCharacteristics = AVIF_TRANSFER_CHARACTERISTICS_SRGB;
 	im->yuvRange = AVIF_RANGE_FULL;
@@ -180,21 +239,34 @@ av_writer(uint32_t w, uint32_t h, int quality, uint32_t loops)
 	return s;
 }
 
+/* Where the RGBA pixels of the next frame go, or NULL after the last one */
+EMSCRIPTEN_KEEPALIVE
+uint8_t *
+av_pixels(const Writer *s)
+{
+	return s->pixels;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int
-av_push(Writer *s, uint8_t *pixels, uint32_t duration)
+av_push(Writer *s, uint32_t duration)
 {
+	if (!s->left)
+		return 500;
 	avifRGBImage rgb;
 	avifRGBImageSetDefaults(&rgb, s->image);
 	rgb.format = AVIF_RGB_FORMAT_RGBA;
-	rgb.pixels = pixels;
+	rgb.pixels = s->pixels;
 	rgb.rowBytes = s->image->width * 4;
-	/* The sequence API also accepts a single picture. At speed 9 this
-	 * selects libaom's realtime encoder, avoiding unused all-intra code. */
-	if (avifImageRGBToYUV(s->image, &rgb) != AVIF_RESULT_OK ||
-		avifEncoderAddImage(s->encoder, s->image, duration, AVIF_ADD_IMAGE_FLAG_NONE) != AVIF_RESULT_OK)
-		return 413;
-	return 0;
+	avifResult result = avifImageRGBToYUV(s->image, &rgb);
+	if (!--s->left) {
+		free(s->pixels);
+		s->pixels = NULL;
+	}
+	if (result == AVIF_RESULT_OK)
+		result = avifEncoderAddImage(s->encoder, s->image, duration,
+			s->single ? AVIF_ADD_IMAGE_FLAG_SINGLE : AVIF_ADD_IMAGE_FLAG_NONE);
+	return result == AVIF_RESULT_OK ? 0 : 413;
 }
 
 EMSCRIPTEN_KEEPALIVE

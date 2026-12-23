@@ -4,23 +4,22 @@ export const mime = {
     svg: "image/svg+xml",
 };
 
-// Check the XML prologue. Do not match SVG inside HTML, a comment,
-// or a processor instruction. The actual reader subsequently parses XML.
+// What can be in front of the first element: declarations, comments and a
+// document type, which may define entities. Do not match SVG inside of HTML,
+// of a comment or of a processing instruction. The actual reader parses XML.
+// There is only one way to match a text, so this takes linear time.
 const decoder = new TextDecoder();
+const quoted = `"[^"]*"|'[^']*'`, comment = "<!--(?:[^-]|-(?!->))*-->";
+const definitions = `\\[(?:${comment}|${quoted}|<(?!!--)|[^"'<\\]])*\\]`;
+const prologue = new RegExp(`\\s+|<\\?(?:[^?]|\\?(?!>))*\\?>|${comment}|` +
+    `<!DOCTYPE\\s+(?:[\\w.-]+:)?svg(?=[\\s>[])(?:[^"'[>]|${quoted})*(?:${definitions}\\s*)?>`, "y");
+const root = /<(?:[\w.-]+:)?svg(?=[\s/>])/y;
 function isSvg(data) {
-    let text = decoder.decode(data.subarray(0, 65536)).trimStart();
-    for (let i = 0; i < 256; ++i) {
-        if (/^<svg(?=[\s/>])/.test(text)) return true;
-        let end;
-        if (text.startsWith("<?")) end = "?>";
-        else if (text.startsWith("<!--")) end = "-->";
-        else if (/^<!DOCTYPE\s+svg[\s>]/.test(text)) end = ">";
-        else return false;
-        const at = text.indexOf(end);
-        if (at < 0) return false;
-        text = text.slice(at + end.length).trimStart();
-    }
-    return false;
+    const text = decoder.decode(data.subarray(0, 65536));
+    prologue.lastIndex = 0;
+    do root.lastIndex = prologue.lastIndex;
+    while (prologue.test(text));
+    return root.test(text);
 }
 
 export function identify(bytes) {

@@ -1,4 +1,4 @@
-use super::Image;
+use super::{Image, Refusal};
 use resvg::{tiny_skia, usvg};
 use std::str;
 use usvg::roxmltree::Document;
@@ -123,32 +123,41 @@ fn fit(w: f32, h: f32, x: u32, y: u32, scalable: bool) -> Option<(u32, u32)> {
 const VECTOR: u32 = 1;
 const METADATA: u32 = 2;
 
-pub fn read(bytes: &[u8], x: u32, y: u32, mode: u32) -> Option<Image> {
+pub fn read(bytes: &[u8], x: u32, y: u32, mode: u32) -> Result<Image, Refusal> {
     if bytes.len() > 1 << 20 {
-        return None;
+        return Err(Refusal::TooLarge);
     }
     let mut sanitizer = svg_hush::Filter::new();
     sanitizer.set_data_url_filter(svg_hush::data_url_filter::allow_standard_images);
     let mut sanitized = Vec::with_capacity(bytes.len());
-    sanitizer.filter(bytes, &mut sanitized).ok()?;
-    let xml = str::from_utf8(&sanitized).ok()?;
-    let clean = Document::parse(xml).ok()?;
+    let damaged = Refusal::Damaged;
+    sanitizer.filter(bytes, &mut sanitized).or(Err(damaged))?;
+    let mut xml = str::from_utf8(&sanitized).or(Err(damaged))?;
+    let mut clean = Document::parse(xml).or(Err(damaged))?;
+    // svg-hush only keeps elements from the namespace of SVG, but without
+    // their prefixes. So this becomes the default one if it was not before.
+    let named;
+    if clean.root_element().tag_name() == "svg".into() {
+        named = xml.replacen("<svg", &format!("<svg xmlns=\"{NS}\""), 1);
+        xml = &named;
+        clean = Document::parse(xml).or(Err(damaged))?;
+    }
     let root = clean.root_element();
     if !root.has_tag_name((NS, "svg")) {
-        return None;
+        return Err(damaged);
     }
-    let original = str::from_utf8(bytes).ok()?;
+    let original = str::from_utf8(bytes).or(Err(damaged))?;
     let safe = same_content(original, &clean);
     let text = clean.descendants().any(|n| n.has_tag_name((NS, "text")));
     let scalable = root.has_attribute("viewBox")
         && !root.has_attribute("width")
         && !root.has_attribute("height");
-    let vector = compact(xml, text)?;
+    let vector = compact(xml, text).ok_or(damaged)?;
     let mut image = Image::still(0, 0, Vec::new());
     image.safe_source = safe;
     image.vector = vector;
     if mode == VECTOR || (mode != METADATA && text && !can_draw_text(&clean)) {
-        return Some(image);
+        return Ok(image);
     }
     let options = usvg::Options {
         font_family: "Abel".into(),
@@ -162,7 +171,7 @@ pub fn read(bytes: &[u8], x: u32, y: u32, mode: u32) -> Option<Image> {
     };
     resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     let Ok(tree) = usvg::Tree::from_data(&image.vector, &options, &resolvers) else {
-        return Some(image);
+        return Ok(image);
     };
     let size = tree.size();
     image.original = (
@@ -170,14 +179,15 @@ pub fn read(bytes: &[u8], x: u32, y: u32, mode: u32) -> Option<Image> {
         size.height().round().max(1.) as u32,
     );
     let Some((w, h)) = fit(size.width(), size.height(), x, y, scalable) else {
-        return Some(image);
+        image.refusal = Refusal::TooLarge;
+        return Ok(image);
     };
     image.width = w;
     image.height = h;
     if mode == METADATA {
-        return Some(image);
+        return Ok(image);
     }
-    let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+    let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(Refusal::TooLarge)?;
     let scale = tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
     resvg::render(&tree, scale, &mut pixmap.as_mut());
     image.pixels = pixmap.take();
@@ -191,7 +201,7 @@ pub fn read(bytes: &[u8], x: u32, y: u32, mode: u32) -> Option<Image> {
             }
         }
     }
-    Some(image)
+    Ok(image)
 }
 
 #[cfg(test)]
@@ -215,6 +225,31 @@ mod tests {
         let im = read(relative, 0, 0, VECTOR).unwrap();
         assert!(!im.safe_source);
         assert!(!str::from_utf8(&im.vector).unwrap().contains("relative"));
+    }
+
+    #[test]
+    fn a_prefix_can_stand_for_the_namespace() {
+        let plain = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><g fill="#f00"><path d="M1 2 L9 9 V2 Z"/></g></svg>"##;
+        let other = plain.replace("<g", "<s:g").replace("</g", "</s:g").replace("<path", "<s:path")
+            .replace("<svg xmlns", "<s:svg xmlns:s").replace("</svg", "</s:svg");
+        let entity = format!("<!DOCTYPE svg [ <!ENTITY red \"#f00\"> ]>{}", plain.replace("#f00", "&red;"));
+        let expected = read(plain.as_bytes(), 60, 60, 0).ok().unwrap();
+        // A file with a document type is never returned as it is.
+        for (source, safe) in [(other, true), (entity, false)] {
+            let image = read(source.as_bytes(), 60, 60, 0).ok().unwrap();
+            assert!(image.safe_source == safe && image.pixels == expected.pixels);
+            assert_eq!(image.vector, expected.vector);
+        }
+    }
+
+    #[test]
+    fn large_pictures_and_damage_are_different() {
+        let large = br#"<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="2000"/>"#;
+        let im = read(large, 0, 0, 0).unwrap();
+        assert_eq!((im.width, im.refusal), (0, Refusal::TooLarge));
+        assert!(!im.vector.is_empty());
+        assert_eq!(read(b"<svg", 0, 0, 0).err(), Some(Refusal::Damaged));
+        assert_eq!(read(&vec![b' '; (1 << 20) + 1], 0, 0, 0).err(), Some(Refusal::TooLarge));
     }
 
     #[test]

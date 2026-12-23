@@ -42,10 +42,10 @@ start with an empty `build/native/` and `build/wasm/`.
 
 ```sh
 npm run check
-npm run test:native
 python3 -m venv build/bench-venv
 source build/bench-venv/bin/activate
 python -m pip install -r bench/requirements.txt
+npm run test:native
 npm run test:formats
 npm run bench:check
 npm run bench -- --smoke
@@ -53,11 +53,11 @@ npm run bench -- --smoke
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | API behavior, byte ownership, animation, errors, concurrency and input streams |
+| `npm test` | API behavior, byte ownership, animation, errors, concurrency, input streams and requests that end in the middle of a conversion. Valid files with unusual properties or of the largest sizes. Conversions with exactly the memory that the proofs assume |
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
-| `npm run test:native` | Rust row filters and readers, C differential tests, Lean models and byte comparisons with checked-in generated code |
+| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean and z3. Rust readers and byte comparisons with checked-in generated code |
 | `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
 | `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions and CSV |
 | `npm run bench -- --smoke` | Short end-to-end run through every benchmark implementation and verifier |
@@ -72,15 +72,59 @@ The first build compiles codecs and may take a while.
   Node.js resolves lazy file loaders. Workers statically import compiled
   Wasm through their own conditional exports.
 - [src/engine/](src/engine/) owns module lifetimes, codec selection, stream
-  buffering, animation writers and the smallest-file decision.
-- [native/](native/) contains C/C++ adapters, upstream patches and the
-  [Rust resizer](native/resize/). [The general readers](native/complete/rare/)
-  have a separate Wasm memory. AVIF and HEIC have separate modules too.
-- [The size model](native/complete/Size.lean) generates the JS candidate
-  comparison and a C early-exit rule. [The other Lean files](native/live/)
-  model fixed-point half scaling, offset handling and WebP bit writing.
-  These proofs address specific invariants. They do not certify the full
-  parsers, codecs, generated machine code or host runtime.
+  buffering, animation writers and the smallest-file decision. Codecs are
+  only available inside `use()` of [modules.mjs](src/engine/modules.mjs).
+  It notices when Cloudflare stopped a request there, which runs no
+  exception handler, and gives the next one a new instance.
+- [native/codecs.c](native/codecs.c) and [native/gif.c](native/gif.c) connect
+  readers, resizers and encoders. [The compact link step](native/compact.sh)
+  lists everything in the raster module.
+- Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c) and
+  [JPEG](native/jpeg-reader.c). They return 415 for files with unusual
+  features, which then go to libpng or libjpeg-turbo.
+- Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
+  and [JPEG without a detour to RGB](native/planes.c).
+- Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
+  colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
+- [Small Rust parsers](native/parsers/) draw simple SVG icons.
+  [The general readers](native/complete/rare/) have a separate Wasm memory.
+  AVIF and HEIC have separate modules too.
+- [Geometry.lean](native/Geometry.lean) has the rules for sizes, and
+  [Memory.lean](native/Memory.lean) proves that the memory is enough for them.
+  [Write.lean](native/Write.lean) generates the code for C and JavaScript from
+  the same definitions. [The size model](native/complete/Size.lean) generates
+  the JS candidate comparison and a C early-exit rule. [Another Lean
+  file](native/test/Offsets.lean) models the string table of the GIF decoder.
+- [prove.py](native/test/prove.py) proves with z3 what the
+  [SIMD functions](native/test/kernels.c) compute.
+  [symbolic.py](native/test/symbolic.py) executes their Wasm code for that.
+
+V8 compiles each Wasm function when it runs for the first time and optimizes
+it later on another thread. [native/simd.h](native/simd.h) explains the
+macros that keep functions small, constants in registers and instructions
+in order. Check changes to hot loops with a profile of optimized code. Small
+rewrites can cost or save 10%.
+
+To run one of the native checks, or more rounds of it, use for example
+`bash scripts/one-cpu.sh bash native/test/run.sh png 5000` with
+`BUILD_DIR="$PWD/build/native"`. In the same way, `native/test/prove.sh
+jpeg_color` only checks the proofs for that function.
+
+## Changes to proven code
+
+**A tricky optimization is welcome if a proof covers it.** Tests with random
+samples miss a mistake that needs a rare combination of them.
+
+- For arithmetic, call the function from `kernels.c`, and write down in
+  `prove.py` what it has to compute, in the words of the specification. The
+  formula should be plain. z3 has to do the rest. If it finds a wrong case,
+  the message has the samples.
+- For a new size rule, add its definition and theorems to `Geometry.lean`.
+  Then write the generated files again, as `scripts/test-native.sh` does for
+  the comparison.
+- For code that requests more memory, change its plan in `Memory.lean`. The
+  proof tells whether the sum still fits, and `test/memory.test.mjs` whether
+  the plan is true.
 
 ## Before opening a pull request
 

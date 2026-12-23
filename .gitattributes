@@ -1,9 +1,13 @@
 * text=auto eol=lf
 # Keep patch context lines and upstream legal texts byte for byte.
-*.patch -text whitespace=-blank-at-eol
+*.patch -text whitespace=-blank-at-eol,-blank-at-eof
 licenses/** -text whitespace=-blank-at-eof
+native/geometry.h linguist-generated=true
+native/vp8/tables.h linguist-generated=true
+src/engine/geometry.mjs linguist-generated=true
+src/engine/samples.mjs linguist-generated=true
+test/memory-plans.mjs linguist-generated=true
 docs/summary.csv -text whitespace=cr-at-eol linguist-generated=true
 docs/index.html linguist-generated=true
 docs/comparison.svg linguist-generated=true
 bench/results/reference.json linguist-generated=true
-native/libnsgif/** linguist-vendored=true

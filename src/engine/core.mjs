@@ -1,7 +1,5 @@
 const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4, "png-frame": 5 };
 const names = ["webp", "png", "jpeg", "jpeg", "rgba", "png"];
-// Result in codec.c is nine 32-bit words. Align the following input.
-const slots = 40;
 
 // Search effort does not change the VP8L pixels. Explicit quality below
 // 100 keeps the VP8 quality setting independent from the effort.
@@ -17,58 +15,56 @@ export function effort(bytes, kind, p) {
     return 1;
 }
 
-export function result(v, ptr, target, status) {
-    if (status === 416) return { status, orientation: v.HEAPU32[(ptr >>> 2) + 8] };
-    if (status) return { status };
-    const i = ptr >>> 2;
-    const h = v.HEAPU32, out = h[i], size = h[i + 1];
-    try {
-        if (!out || !size || out + size > v.HEAPU8.byteLength) return { status: 500 };
-        return {
-            data: v.HEAPU8.slice(out, out + size), kind: names[target],
-            width: h[i + 2], height: h[i + 3], originalWidth: h[i + 4], originalHeight: h[i + 5],
-            frames: h[i + 6], path: h[i + 7] ? "general" : "fast",
-        };
-    } finally {
-        if (out) v._free_output(out);
+// Read a Result of codec.c: words, then a list of the pieces of the file.
+export function result(v, at, target) {
+    const h = v.HEAPU32, i = at >>> 2;
+    const [status, width, height, originalWidth, originalHeight, frames, general, orientation, first, , size] =
+        h.subarray(i, i + 11);
+    if (status) return { status, orientation };
+    const data = new Uint8Array(size);
+    let offset = 0;
+    for (let piece = first >>> 2; piece; piece = h[piece] >>> 2) {
+        const start = h[piece + 1], length = h[piece + 2];
+        data.set(v.HEAPU8.subarray(start, start + length), offset);
+        offset += length;
     }
+    v._free_output();
+    return {
+        data, kind: names[target], width, height, originalWidth, originalHeight, frames,
+        path: general ? "general" : "fast",
+    };
 }
-
 
 export function convert(v, bytes, kind, p, budget = 0, raw) {
     const target = ids[p.format];
     if (target === undefined) return { status: 400 };
-    const ptr = v._malloc(slots + bytes.length);
+    const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
-    try {
-        v.HEAPU8.set(bytes, ptr + slots);
-        const status = v._proxy_convert(ptr + slots, bytes.length, p.width, p.height,
-            p.quality, effort(bytes, kind, p), target, raw?.width ?? 0, raw?.height ?? 0, budget, ptr,
-            raw?.orientation ?? 1, raw?.kernel ?? (raw?.frames > 1 ? 1 : 0));
-        return result(v, ptr, target, status);
-    } finally {
-        v._free(ptr);
-    }
+    v.HEAPU8.set(bytes, ptr);
+    // This frees the input.
+    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, effort(bytes, kind, p),
+        target, raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
+        raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
 }
 
 export function animation(v, reader, p) {
     if (p.format !== "webp") return { status: 409 };
     const { width, height, frames, loops } = reader;
     const s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
-        p.quality === 100 ? 1 : 2, reader.orientation ?? 1);
+        p.quality === 100 ? 1 : 2, reader.orientation ?? 1, p.careful);
     if (!s) return { status: 413 };
     const size = width * height * 4;
-    const ptr = v._malloc(slots + size);
+    const ptr = v._malloc(size);
     try {
         if (!ptr) return { status: 413 };
         for (let i = 0; i < frames; i++) {
             const frame = reader.next();
-            if (!frame || frame.data.length !== size) return { status: 422 };
-            v.HEAPU8.set(frame.data, ptr + slots);
-            const status = v._sequence_push(s, ptr + slots, size, frame.ms);
+            if (frame.data?.length !== size) return { status: frame.status || 422 };
+            v.HEAPU8.set(frame.data, ptr);
+            const status = v._sequence_push(s, ptr, size, frame.ms);
             if (status) return { status };
         }
-        return result(v, ptr, 0, v._sequence_output(s, ptr));
+        return result(v, v._sequence_output(s), 0);
     } finally {
         if (ptr) v._free(ptr);
         v._sequence_free(s);

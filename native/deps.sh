@@ -52,25 +52,13 @@ if [[ ! -f $prefix/lib/libz.a ]]; then (
     cmake --build out --target install
 ); fi
 
-fetch deflate-1.25.tar.gz https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.25.tar.gz d11473c1ad4c57d874695e8026865e38b47116bbcb872bfc622ec8f37a86017d
-# libdeflate's gzip option also supplies the PNG chunk CRC32 routine.
-if [[ ! -f $prefix/lib/libdeflate.a ]] ||
-    ! grep -q '^LIBDEFLATE_GZIP_SUPPORT:BOOL=ON$' libdeflate/out/CMakeCache.txt; then (
-    unpack libdeflate deflate-1.25.tar.gz
-    emcmake cmake -S . -B out "${cmake_args[@]}" -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DLIBDEFLATE_BUILD_SHARED_LIB=OFF \
-        -DLIBDEFLATE_COMPRESSION_SUPPORT=OFF -DLIBDEFLATE_GZIP_SUPPORT=ON \
-        -DLIBDEFLATE_BUILD_GZIP=OFF
-    cmake --build out --target install
-); fi
-
-
 fetch 3.1.3.tar.gz https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.1.3.tar.gz 3a13a5ba767dc8264bc40b185e41368a80d5d5f945944d1dbaa4b2fb0099f4e5
 fetch v1.6.59.tar.gz https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
 if [[ ! -f $prefix/lib/libjpeg.a ]]; then (
     unpack jpeg 3.1.3.tar.gz
+    # The default for BUILD is the date, which ends up in the module.
     emcmake cmake -S . -B out "${cmake_args[@]}" -DENABLE_SHARED=OFF \
-        -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF \
+        -DBUILD=release -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF \
         -DCMAKE_C_FLAGS="$CFLAGS -DNO_GETENV -DNO_PUTENV"
     cmake --build out --target install
 ); fi

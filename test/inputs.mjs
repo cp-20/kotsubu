@@ -6,7 +6,8 @@ function u32(n) {
     bytes.writeUInt32BE(n);
     return bytes;
 }
-function chunk(name, data = Buffer.alloc(0)) {
+// A part of a PNG file
+export function chunk(name, data = Buffer.alloc(0)) {
     const tagged = Buffer.concat([Buffer.from(name), data]);
     return Buffer.concat([u32(data.length), tagged, u32(crc32(tagged))]);
 }
@@ -22,6 +23,17 @@ export function png(w = 60, h = 40, noisy = false) {
         }
     }
     const header = Buffer.concat([u32(w), u32(h), Buffer.from([8, 6, 0, 0, 0])]);
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+        chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
+}
+
+const colorType = samples => [0, 4, 2, 6][samples - 1];
+
+// A PNG file with this many samples for a pixel, whose rows all have a filter.
+export function filtered(w, h, samples, filter) {
+    const line = 1 + w * samples, rows = Buffer.alloc(line * h);
+    for (let i = 0; i < rows.length; i++) rows[i] = i % line ? i * i >> 5 : filter;
+    const header = Buffer.concat([u32(w), u32(h), Buffer.from([8, colorType(samples), 0, 0, 0])]);
     return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
         chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
 }
@@ -50,5 +62,165 @@ export function stream(bytes, chunk = 211) {
         }
     });
 }
+
+/* ---- Containers ---- */
+
+// A TIFF file with its data from byte 8 on. All values are numbers with 32 bits.
+export function tiff(tags, data) {
+    const list = Object.entries(tags).map(([tag, value]) => [tag, [value].flat()]);
+    const start = 8 + data.length + (data.length & 1), directory = Buffer.alloc(6 + 12 * list.length), more = [];
+    directory.writeUInt16LE(list.length);
+    list.forEach(([tag, values], i) => {
+        const at = 2 + 12 * i;
+        directory.writeUInt16LE(tag, at);
+        directory.writeUInt16LE(4, at + 2);
+        directory.writeUInt32LE(values.length, at + 4);
+        directory.writeUInt32LE(values.length > 1 ? start + directory.length + 4 * more.length : values[0], at + 8);
+        if (values.length > 1) more.push(...values);
+    });
+    const head = Buffer.from([73, 73, 42, 0, 0, 0, 0, 0]);
+    head.writeUInt32LE(start, 4);
+    return Buffer.concat([head, data, Buffer.alloc(data.length & 1), directory, Buffer.from(Uint32Array.from(more).buffer)]);
+}
+
+function riff(name, data) {
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(data.length);
+    return Buffer.concat([Buffer.from(name), size, data, Buffer.alloc(data.length & 1)]);
+}
+// An animation of simple WebP files with w × h pixels. The canvas can be larger.
+export function animated(w, h, files, ms = 50, [across, down] = [w, h]) {
+    const u24 = n => Buffer.from([n, n >> 8, n >> 16]), sides = (w, h) => Buffer.concat([u24(w - 1), u24(h - 1)]);
+    return riff("RIFF", Buffer.concat([
+        Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([2, 0, 0, 0]), sides(across, down)])), riff("ANIM", Buffer.alloc(6)),
+        ...files.map(file => riff("ANMF", Buffer.concat([Buffer.alloc(6), sides(w, h), u24(ms), Buffer.alloc(1), file.subarray(12)]))),
+    ]));
+}
+
+// A PNG file with frames of the same size. Each delay is a fraction.
+export function apng(w, h, frames, delays, plays) {
+    const u16 = n => Buffer.from([n >> 8, n & 255]);
+    let next = 0;
+    const parts = frames.flatMap((pixels, i) => {
+        const rows = deflateSync(Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.concat([Buffer.alloc(1), pixels.subarray(4 * w * y, 4 * w * (y + 1))]))));
+        return [
+            chunk("fcTL", Buffer.concat([u32(next++), u32(w), u32(h), u32(0), u32(0), ...delays[i].map(u16), Buffer.alloc(2)])),
+            i ? chunk("fdAT", Buffer.concat([u32(next++), rows])) : chunk("IDAT", rows),
+        ];
+    });
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"),
+        chunk("IHDR", Buffer.concat([u32(w), u32(h), Buffer.from([8, 6, 0, 0, 0])])),
+        chunk("acTL", Buffer.concat([u32(frames.length), u32(plays)])), ...parts, chunk("IEND")]);
+}
+
+/* ---- Pictures of one color in very small files ---- */
+
+// A reader still needs the memory that depends on their size.
+
+function flatPng(w, h, interlaced, samples = 4) {
+    // The first column, the first row and the steps of each pass
+    const passes = interlaced ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+        : [[0, 0, 1, 1]];
+    const size = passes.reduce((sum, [x, y, dx, dy]) => {
+        const across = Math.ceil((w - x) / dx), down = Math.ceil((h - y) / dy);
+        return sum + (across > 0 && down > 0 ? (samples * across + 1) * down : 0);
+    }, 0);
+    const header = Buffer.concat([u32(w), u32(h), Buffer.from([8, colorType(samples), 0, 0, interlaced ? 1 : 0])]);
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+        chunk("IDAT", deflateSync(Buffer.alloc(size), { level: 1 })), chunk("IEND")]);
+}
+
+// Each scan has a zero for each block. A scan with one component leaves out
+// the blocks behind the picture. In a progressive file, it has some of the 63
+// frequencies.
+function flatJpeg(w, h, { progressive, sampling = [[2, 2], [1, 1], [1, 1]], some = 63 }) {
+    const segment = (marker, bytes) => Buffer.from([255, marker, bytes.length + 2 >> 8, bytes.length + 2 & 255, ...bytes]);
+    const most = [0, 1].map(i => Math.max(...sampling.map(x => x[i])));
+    const blocks = ([x, y]) => Math.ceil(Math.ceil(w * x / most[0]) / 8) * Math.ceil(Math.ceil(h * y / most[1]) / 8);
+    const all = Math.ceil(w / 8 / most[0]) * Math.ceil(h / 8 / most[1]) * sampling.reduce((sum, [x, y]) => sum + x * y, 0);
+    const scan = (list, first, last, bits) => [
+        segment(0xda, [list.length, ...list.flatMap(i => [i, 0]), first, last, 0]), Buffer.alloc(Math.ceil(bits / 8))];
+    const table = [1, ...Array(16).fill(0)];
+    return Buffer.concat([
+        Buffer.from([255, 0xd8]), segment(0xdb, [0, ...Array(64).fill(1)]),
+        segment(progressive ? 0xc2 : 0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, sampling.length, ...sampling.flatMap(([x, y], i) => [i, x << 4 | y, 0])]),
+        segment(0xc4, [0, ...table]), segment(0xc4, [16, ...table]),
+        ...progressive ? [scan([...sampling.keys()], 0, 0, all), ...sampling.flatMap((x, i) =>
+            Array.from({ length: 63 / some }, (_, k) => scan([i], k * some + 1, (k + 1) * some, blocks(x))))].flat()
+            : scan([...sampling.keys()], 0, 63, 2 * all),
+        Buffer.from([255, 0xd9]),
+    ]);
+}
+
+// Each LZW code stands for one pixel more than the one before. disposal tells
+// how to remove a frame: 1 keeps it, and 3 restores what was there before.
+function flatGif(w, h, frames, disposal = 1) {
+    const bytes = [];
+    let bits = 0, count = 0;
+    function put(code, width) {
+        bits |= code << count;
+        for (count += width; count >= 8; count -= 8, bits >>>= 8) bytes.push(bits & 255);
+    }
+    for (let left = w * h; left;) {
+        let width = 3;
+        put(4, 12 * (left < w * h) || width);
+        put(0, width);
+        left--;
+        for (let next = 6; left && next < 4096;) {
+            const length = Math.min(left, next - 4);
+            put(length === 1 ? 0 : length + 4, width);
+            left -= length;
+            if (++next === 1 << width && width < 12) width++;
+            if (!left) put(5, width);
+        }
+        if (!left && w * h === 1) put(5, width);
+    }
+    if (count) bytes.push(bits);
+    const blocks = [];
+    for (let i = 0; i < bytes.length; i += 255) blocks.push(Buffer.from([Math.min(255, bytes.length - i), ...bytes.slice(i, i + 255)]));
+    const frame = Buffer.concat([Buffer.from([33, 249, 4, disposal << 2, 5, 0, 0, 0, 44, 0, 0, 0, 0, w & 255, w >> 8, h & 255, h >> 8, 0, 2]),
+        ...blocks, Buffer.from([0])]);
+    return Buffer.concat([Buffer.from("GIF89a"), Buffer.from([w & 255, w >> 8, h & 255, h >> 8, 128, 0, 0, 9, 99, 200, 1, 2, 3]),
+        ...Array(frames).fill(frame), Buffer.from([59])]);
+}
+
+// Each frame covers more of the picture than the one before.
+export function growing(w, h, frames) {
+    const list = Array.from({ length: frames }, (_, i) => flatGif(Math.floor((w - 9) * (i + 1) / frames), Math.floor(h * (i + 1) / frames), 1));
+    const start = Buffer.from(list[0].subarray(0, 19));
+    start.set([w & 255, w >> 8, h & 255, h >> 8], 6);
+    return Buffer.concat([start, ...list.map(file => file.subarray(19, -1)), Buffer.from([59])]);
+}
+
+// A code with only one symbol takes no bits.
+function flatWebp(w, h) {
+    let bits = 0n, count = 0n;
+    const put = (value, width) => { bits |= BigInt(value) << count; count += BigInt(width); };
+    for (const [value, width] of [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 1 + 3], [0, 3]]) put(value, width);
+    for (const symbol of [90, 200, 40, 255]) { put(5, 3); put(symbol, 8); }
+    put(1, 4);
+    const data = Buffer.from(bits.toString(16).padStart(2 * Math.ceil(Number(count) / 8), "0"), "hex").reverse();
+    return riff("RIFF", Buffer.concat([Buffer.from("WEBP"), riff("VP8L", data)]));
+}
+
+// One strip with all of the data
+function flatTiff(w, h, data, { compression = 1, type = 1, samples = 1 }) {
+    return tiff({ 256: w, 257: h, 258: 8, 259: compression, 262: type, 273: 8, 277: samples, 278: h, 279: data.length }, data);
+}
+
+export const flat = {
+    png: (w, h) => flatPng(w, h, false), interlaced: (w, h) => flatPng(w, h, true), gray: (w, h) => flatPng(w, h, false, 1),
+    jpeg: (w, h) => flatJpeg(w, h, {}), progressive: (w, h) => flatJpeg(w, h, { progressive: true }),
+    // More samples for a color than for the brightness are very unusual, and so are 190 scans.
+    rare: (w, h) => flatJpeg(w, h, { progressive: true, sampling: [[1, 1], [2, 2], [1, 1]] }),
+    scans: (w, h) => flatJpeg(w, h, { progressive: true, some: 1 }),
+    tiff: (w, h) => flatTiff(w, h, Buffer.alloc(w * h, 77), {}),
+    // With other files inside
+    tiffJpeg: (w, h) => flatTiff(w, h, flatJpeg(w, h, { progressive: true, sampling: Array(4).fill([1, 1]) }),
+        { compression: 7, type: 5, samples: 4 }),
+    tiffWebp: (w, h) => flatTiff(w, h, flatWebp(w, h), { compression: 50001, type: 2, samples: 3 }),
+    gif: (w, h) => flatGif(w, h, 1), movie: flatGif,
+    webp: flatWebp, animated: (w, h, frames, ms) => animated(w, h, Array(frames).fill(flatWebp(w, h)), ms),
+};
 export const svg = new TextEncoder().encode(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20">  <rect width="30" height="20" fill="#ff0000" />  </svg>');

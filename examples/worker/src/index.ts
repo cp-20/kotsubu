@@ -1,4 +1,8 @@
-import { convert, KotsubuError } from "kotsubu/lite";
+import { convert, KotsubuError, warmUp } from "kotsubu/lite";
+
+// Compile the codecs while the Worker starts. This time does not count
+// towards the CPU limit of a request.
+await warmUp();
 
 // This example accepts uploaded image bytes. Put authentication and rate
 // limits in front of a public image endpoint.

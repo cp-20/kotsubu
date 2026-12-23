@@ -16,3 +16,4 @@ scipy==1.18.1
 tifffile==2026.12.12
 tinycss2==1.5.1
 webencodings==0.6.1
+z3-solver==5.5.0.0

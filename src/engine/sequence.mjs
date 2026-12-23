@@ -1,6 +1,7 @@
 // APNG and AVIF writers share a pull reader. Avoid an intermediate lossy
 // codec and keep at most the current and previous uncompressed canvases.
 import { convert } from "./core.mjs";
+import { mostFrameResults } from "./geometry.mjs";
 
 export function writeAvif(av, raw, quality) {
     return encodeAvif(av, raw, quality, 1, () => ({ data: raw.data, ms: 1 }));
@@ -9,19 +10,17 @@ export function writeAvif(av, raw, quality) {
 function encodeAvif(av, image, q, loops, next) {
     const { width, height, frames } = image;
     const n = width * height * 4;
-    const handle = av._av_writer(width, height, q, loops);
+    const handle = av._av_writer(width, height, q, frames, loops);
     if (!handle) return { status: 413 };
-    let ptr;
+    const ptr = av._malloc(8);
     try {
-        ptr = av._malloc(8 + n);
         if (!ptr) return { status: 413 };
         for (let i = 0; i < frames; i++) {
             const f = next();
-            if (!f?.data || f.data.length !== n) return { status: f?.status || 422 };
-            // libavif would turn a zero interval into a nonzero one.
-            if (!f.ms && frames > 1) return { status: 409 };
-            av.HEAPU8.set(f.data, ptr + 8);
-            const status = av._av_push(handle, ptr + 8, f.ms);
+            if (f.data?.length !== n) return { status: f.status || 422 };
+            // libavif shows every frame for at least a millisecond.
+            av.HEAPU8.set(f.data, av._av_pixels(handle));
+            const status = av._av_push(handle, f.ms);
             if (status) return { status };
         }
         const status = av._av_finish(handle, ptr);
@@ -30,21 +29,17 @@ function encodeAvif(av, image, q, loops, next) {
         return { ...image, data: av.HEAPU8.slice(out, out + len), kind: "avif", path: "general" };
     } finally {
         av._av_writer_close(handle);
-        if (ptr) av._free(ptr);
+        av._free(ptr);
     }
 }
 
 let crcTable;
 function chunk(type, data) {
-    if (!crcTable) {
-        crcTable = new Uint32Array(256);
-        for (let n = 0; n < 256; n++) {
-            let value = n;
-            for (let k = 0; k < 8; k++)
-                value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-            crcTable[n] = value;
-        }
-    }
+    crcTable ??= Uint32Array.from({ length: 256 }, (_, value) => {
+        for (let k = 0; k < 8; k++)
+            value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+        return value;
+    });
     const out = new Uint8Array(data.length + 12);
     const view = new DataView(out.buffer);
     view.setUint32(0, data.length);
@@ -90,7 +85,7 @@ function encodePng(v, image, loops, next) {
     let seq = 0, previous, size = 33 + 20 + 12;
     for (let i = 0; i < image.frames; ++i) {
         const f = next();
-        if (!f?.data) return { status: f?.status || 422 };
+        if (!f.data) return { status: f.status || 422 };
         const rect = tile(f.data, previous, image.width, image.height);
         previous = f.data;
         const { data, status } = convert(v, rect.data, "rgba",
@@ -105,11 +100,11 @@ function encodePng(v, image, loops, next) {
         ctl.setUint32(8, rect.height);
         ctl.setUint32(12, rect.x);
         ctl.setUint32(16, rect.y);
-        let a = f.ms, b = 1000;
-        while (b) [a, b] = [b, a % b];
-        if (f.ms / a > 65535) return { status: 409 };
-        ctl.setUint16(20, f.ms / a);
-        ctl.setUint16(22, 1000 / a);
+        // Both parts of the fraction have 16 bits.
+        let unit = 1000;
+        while (f.ms * unit > 65535 * 1000) unit /= 10;
+        ctl.setUint16(20, Math.round(f.ms * unit / 1000));
+        ctl.setUint16(22, unit);
         parts.push(chunk("fcTL", new Uint8Array(ctl.buffer)));
         size += 38;
         const view = new DataView(data.buffer, data.byteOffset, data.length);
@@ -145,7 +140,7 @@ export function encodeMovie(v, reader, p, av) {
     const pixels = { ...p, format: "rgba" };
     function resize() {
         const f = reader.next();
-        if (!f) return { status: 422 };
+        if (f.status) return f;
         const out = convert(v, f.data, "rgba", pixels, 0, reader);
         out.ms = f.ms;
         return out;
@@ -156,7 +151,7 @@ export function encodeMovie(v, reader, p, av) {
         width: initial.width, height: initial.height, frames: reader.frames,
         originalWidth: initial.originalWidth, originalHeight: initial.originalHeight,
     };
-    if (image.width * image.height * image.frames > 16 << 20) return { status: 413 };
+    if (image.width * image.height * image.frames > mostFrameResults) return { status: 413 };
     function next() {
         if (!initial) return resize();
         const f = initial;
@@ -177,17 +172,16 @@ export function nativeMovie(v, bytes, kind, p, av) {
     try {
         v.HEAPU8.set(bytes, ptr + 32);
         handle = open(ptr + 32, bytes.length, p.width, p.height, ptr);
-        if (!handle) return { status: 413 };
         const k = ptr >>> 2;
+        if (!handle) return { status: v.HEAPU32[k] };
         const [width, height, frames, loops] = v.HEAPU32.subarray(k, k + 4);
         let i = 0;
         return encodeMovie(v, {
             width, height, frames, loops, orientation: kind === "webp" ? v.HEAPU32[k + 6] : 1,
             next() {
                 const start = next(handle, i++, ptr + 16);
-                if (!start) return;
-                // GIF chooses a fixed-point area filter from the first
-                // frame. In WebP this word holds the elapsed time instead.
+                if (!start) return { status: v.HEAPU32[k + 4] };
+                // GIF chooses a fixed-point area filter from the first frame.
                 if (kind === "gif" && i === 1) this.kernel = v.HEAPU32[k + 5];
                 // convert() uses the same heap and can detach the view.
                 return { data: v.HEAPU8.slice(start, start + width * height * 4), ms: v.HEAPU32[k + 4] };

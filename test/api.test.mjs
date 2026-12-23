@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { convert, optimize, metadata, KotsubuError, MAX_INPUT_BYTES } from "kotsubu";
+import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { movie, png, stream, svg } from "./inputs.mjs";
 
@@ -124,6 +124,15 @@ test("WebP quality 1–100 respects bounds, frame counts and the original byte b
         }
         assert.deepEqual(Uint8Array.from(input), copy);
     }
+});
+
+test("warmUp can convert its pictures in both entries and does not change other results", async () => {
+    const run = () => Promise.all([png(), movie(), svg].map(input => optimize(input, { width: 24 })));
+    const before = await run();
+    assert.equal(await warmUp(), undefined);
+    assert.deepEqual(await run(), before);
+    const [during] = await Promise.all([run(), warmUp(), lite.warmUp()]);
+    assert.deepEqual(during, before);
 });
 
 test("options and invalid inputs fail before encoding",async()=>{

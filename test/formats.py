@@ -1,13 +1,36 @@
 """Cross-check the package against independently encoded files and decoders."""
 import json
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 from pillow_heif import register_heif_opener
 
 register_heif_opener()
+DURATIONS = [40, 60, 100, 80]
+
+
+def patches(picture, count):
+    """Parts of a picture appear and disappear at any row and column. WebP
+    has to extend those that start at an odd one."""
+    # These colors fit into a palette. And no average of up to nine ends in a
+    # half, which could be rounded either way.
+    picture = picture.point(lambda v: v & ~31)
+    rng = random.Random(7)
+    frames = [Image.new("RGBA", picture.size)]
+    for i in range(1, count):
+        frame = frames[-1].copy()
+        if i % 3:
+            x, y = rng.randrange(80), rng.randrange(48)
+            box = x, y, x + rng.randrange(12, 60), y + rng.randrange(8, 40)
+            frame.paste(ImageChops.offset(picture, 17 * i, 5 * i).crop(box), (x, y))
+        else:
+            frame.paste((0, 0, 0, 0), (x + 1, y + 2, x + 8, y + 7))
+        frames.append(frame)
+    return frames
+
 
 def generate(folder):
     cases = []
@@ -52,12 +75,17 @@ def generate(folder):
         ImageDraw.Draw(frame).rectangle((i * 20, 6, i * 20 + 20, 49), (50 * i, 40, 240, 255))
         frames.append(frame)
     for ext in ["png", "webp", "gif", "avif"]:
-        options = dict(save_all=True, append_images=frames[1:], loop=0, duration=[40, 60, 100, 80])
+        options = dict(save_all=True, append_images=frames[1:], loop=0, duration=DURATIONS)
         if ext == "gif":
             options.update(disposal=2)
         if ext == "avif":
             options.update(max_threads=1)
-        add("animated." + ext, frames[0], count=4, **options)
+        # Pillow shows what no frame of the WebP file covers in black.
+        add("animated." + ext, frames[0], count=4, simple=ext in ["png", "gif"], **options)
+    frames = patches(rgb, 16)
+    for ext, options in {"png": {}, "webp": {"lossless": True}, "gif": {"disposal": 2}}.items():
+        add("patches." + ext, frames[0], count=16, simple=True, save_all=True, append_images=frames[1:],
+            loop=0, duration=DURATIONS * 4, **options)
     (folder / "cases.json").write_text(json.dumps(cases))
     return cases
 
@@ -66,6 +94,10 @@ def visible(frame):
     rgba = frame.convert("RGBA")
     return tuple(Image.alpha_composite(Image.new("RGBA", rgba.size, bg), rgba).tobytes()
                  for bg in ["black", "white"])
+
+
+def alpha(frame):
+    return frame.convert("RGBA").getchannel("A").tobytes()
 
 
 def check(folder, item):
@@ -81,13 +113,18 @@ def check(folder, item):
                     output.seek(n)
                     output.load()
                     if count > 1:
-                        assert output.info["duration"] == [40, 60, 100, 80][n], (path.name, n, output.info)
+                        assert output.info["duration"] == DURATIONS[n % 4], (path.name, n, output.info)
                     if quality == 100:
                         expected.seek(n)
                         assert visible(output) == visible(expected), (path.name, n)
     if item["simple"]:
-        with Image.open(path) as source, Image.open(str(path) + "-full.webp") as output:
-            assert visible(output) == visible(source), path.name
+        with Image.open(path) as source, Image.open(str(path) + "-full.webp") as output, \
+                Image.open(str(path) + "-lossy.webp") as lossy:
+            for n in range(count):
+                for image in source, output, lossy:
+                    image.seek(n)
+                assert visible(output) == visible(source), (path.name, n)
+                assert alpha(lossy) == alpha(source), (path.name, n)
     if path.name.startswith("orientation-"):
         with Image.open(path) as source, Image.open(str(path) + "-100.webp") as out:
             ref = ImageOps.exif_transpose(source).convert("RGB").resize(size)

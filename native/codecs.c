@@ -1,11 +1,6 @@
 /* Single-threaded codec adapters for the compact Worker. Keep setjmp
  * inside the decoder's C frame. No longjmp may cross a Rust callback.
  */
-#ifdef __EMSCRIPTEN__
-#include <emscripten/emscripten.h>
-#else
-#define EMSCRIPTEN_KEEPALIVE
-#endif
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +8,7 @@
 #include <string.h>
 #define JPEG_INTERNALS
 #include <jpeglib.h>
+#include <jerror.h>
 #if LIBJPEG_TURBO_VERSION_NUMBER != 3001003
 #error "Review the libjpeg-turbo lossless mode interface"
 #endif
@@ -23,12 +19,10 @@
 #include <webp/encode.h>
 
 #include "codec.h"
-#ifdef PROXY_ICC_LIMIT
-#include <webp/mux.h>
-#endif
-#ifdef RESIZE_SIMD
-#include <wasm_simd128.h>
-#endif
+#include "jpeg-reader.h"
+#include "png-reader.h"
+#include "vp8/encoder.h"
+#include "webp-reader.h"
 
 /* Look for runs of the same color. Sample across the whole canvas, so
  * a transparent border alone doesn't classify a photograph as line art.
@@ -41,7 +35,7 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 	unsigned matches = 0;
 	/* A fixed stride samples just the row boundaries on 256x256 icons.
 	 * Jitter within each of 256 strata using a permutation of [0, 255].
-	 * count is capped at 12 MP. Even on wasm32 the products fit.
+	 * count is at most MOST_PIXELS. Even on wasm32 the products fit.
 	 */
 	size_t span = (count - 1) >> 8;
 	for (unsigned i = 0; i < 256; i++) {
@@ -94,114 +88,86 @@ palette_art(const uint8_t *bgra, size_t pixels)
 	return palette_count(bgra, (int) pixels, 1, 0, 32, 0) <= 32;
 }
 
-#ifdef PROXY_ICC_LIMIT
-static uint32_t
-icc_u32(const uint8_t *p)
-{
-	return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 |
-		(uint32_t) p[2] << 8 | p[3];
-}
-
-/* Keep the original colour space through resizing. A full-size decode in
- * the other engine is particularly costly for multi-megapixel images.
- * Limit this to a single small RGB display profile with a bounded tag
- * directory. The profile itself remains opaque to the resampler. */
-int
-keep_rgb_profile(Image *img, const uint8_t *p, size_t n)
-{
-	if (img->profile.size || n < 132 || n > PROXY_ICC_LIMIT || (n & 3) ||
-		icc_u32(p) != n || (p[8] != 2 && p[8] != 4) ||
-		memcmp(p + 12, "mntrRGB XYZ ", 12) || memcmp(p + 36, "acsp", 4))
-		return 415;
-
-	uint32_t count = icc_u32(p + 128);
-	if (!count || count > (n - 132) / 12)
-		return 415;
-	for (uint32_t i = 0; i < count; i++) {
-		uint32_t pos = icc_u32(p + 136 + i * 12);
-		uint32_t len = icc_u32(p + 140 + i * 12);
-		if ((pos & 3) || pos < 132 + count * 12 || pos > n ||
-			len < 8 || len > n - pos)
-			return 415;
-	}
-	WebPData profile = { p, n };
-	return WebPDataCopy(&profile, &img->profile) ? 0 : 413;
-}
-
-int
-add_rgb_profile(const WebPData *profile, WebPData *encoded)
-{
-	WebPMux *mux = WebPMuxCreate(encoded, 0);
-	if (!mux)
-		return 413;
-	WebPData output = { 0 };
-	WebPMuxError result = WebPMuxSetChunk(mux, "ICCP", profile, 0);
-	if (result == WEBP_MUX_OK)
-		result = WebPMuxAssemble(mux, &output);
-	WebPMuxDelete(mux);
-	if (result != WEBP_MUX_OK) {
-		WebPDataClear(&output);
-		return result == WEBP_MUX_MEMORY_ERROR ? 413 : 422;
-	}
-	WebPDataClear(encoded);
-	*encoded = output;
-	return 0;
-}
-#endif
-
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
-	if (w < 1 || h < 1 || w > 8192 || h > 8192 || w * h > pixels)
+	if (w < 1 || h < 1)
+		return 422;
+	if (!acceptable(w, h, pixels))
 		return 413;
 	/* Fit in display coordinates first. The resizer applies EXIF after
 	 * filtering, so the two bounds must be exchanged before filtering. */
-	int x = img->transpose ? img->bound_h : img->bound_w;
-	int y = img->transpose ? img->bound_w : img->bound_h;
-	if (x == 0 || x > w)
-		x = w;
-	if (y == 0 || y > h)
-		y = h;
+	const int x = bounded(w, img->transpose ? img->bound_h : img->bound_w);
+	const int y = bounded(h, img->transpose ? img->bound_w : img->bound_h);
 	img->source_w = img->transpose ? h : w;
 	img->source_h = img->transpose ? w : h;
-	img->width = x * h <= y * w ? x : w * y / h;
-	img->height = x * h <= y * w ? h * x / w : y;
-	if (!img->width)
-		img->width = 1;
-	if (!img->height)
-		img->height = 1;
+	img->width = fit_width(w, h, x, y);
+	img->height = fit_height(w, h, x, y);
 	img->resized = w != img->width || h != img->height;
-	/* The encoder's scratch buffers share one bounded Wasm memory. */
-	if (img->width * img->height > (img->lossless ? 2400000 : 6000000))
-		return 413;
-	return 0;
+	return img->width * img->height > (img->lossless ? MOST_LOSSLESS : MOST_RESULT) ? 413 : 0;
 }
 
 int
 dimensions(Image *img, int w, int h)
 {
-	return dimensions_limit(img, w, h, 12000000);
+	return dimensions_limit(img, w, h, MOST_PIXELS);
+}
+
+static void
+exchange_sides(Image *img)
+{
+	const int swap = img->width;
+	img->width = img->height;
+	img->height = swap;
+}
+
+int
+new_frame(Image *img)
+{
+	const size_t bytes = 4 * img->width * img->height;
+	img->frame = img->animated ? calloc(1, bytes) : malloc(bytes);
+	return img->frame ? 0 : 413;
+}
+
+void
+free_frame(Image *img)
+{
+	free(img->frame);
+	img->frame = NULL;
+}
+
+void
+free_source(Image *img)
+{
+	resize_free(img->filter);
+	free(img->scratch);
+	free(img->src);
+	img->filter = NULL;
+	img->scratch = img->src = NULL;
 }
 
 int
 prepare(Image *img, int w, int h, int orientation, int alpha)
 {
-	img->frame = calloc((size_t) img->width * img->height, 4);
-	if (!img->frame)
-		return 413;
 	if (w != img->width || h != img->height || orientation != 1 ||
 		img->pad_x || img->pad_y) {
 		img->filter = resize_new(w, h, img->width, img->height,
 			orientation, alpha, img->pad_x, img->pad_y, img->kernel);
 		if (!img->filter)
 			return 413;
-		if (orientation >= 5) {
-			int swap = img->width;
-			img->width = img->height;
-			img->height = swap;
-		}
+		if (orientation >= 5)
+			exchange_sides(img);
 	}
-	return 0;
+	return new_frame(img);
+}
+
+int
+prepare_planes(Image *img, int orientation)
+{
+	if (orientation >= 5)
+		exchange_sides(img);
+	img->planes = malloc(vp8_stride(img->width) * vp8_rows(img->height) * 3 / 2);
+	return img->planes ? 0 : 413;
 }
 
 typedef struct {
@@ -222,13 +188,27 @@ jpeg_fail(j_common_ptr cinfo)
 static void
 jpeg_message(j_common_ptr cinfo, int level)
 {
-	if (level < 0)
+	/* Without its profile, the picture is still good. */
+	if (level < 0 && cinfo->err->msg_code != JWRN_BOGUS_ICC)
 		jpeg_fail(cinfo);
 }
 
-#ifdef JPEG_SIMD
-void use_jpeg_simd(j_decompress_ptr c);
-#endif
+static int
+jpeg_status(const Jpeg *jpeg)
+{
+	switch (jpeg->errors.msg_code) {
+	case JERR_OUT_OF_MEMORY:
+		return 413;
+	case JERR_COMPONENT_COUNT:
+	case JERR_CONVERSION_NOTIMPL:
+	case JERR_EMPTY_IMAGE:       /* its height follows after the first scan */
+	case JERR_FRACT_SAMPLE_NOTIMPL:
+	case JERR_SOF_UNSUPPORTED:
+		return 415;
+	default:
+		return 422;
+	}
+}
 
 static void
 jpeg_begin(Image *img, Jpeg *jpeg)
@@ -247,12 +227,9 @@ static int
 jpeg_options(Image *img, Jpeg *jpeg)
 {
 	struct jpeg_decompress_struct *c = &jpeg->info;
-	/* Sequential JPEGs include common 4032x3024 camera images. Decode
-	 * scaled scanlines directly into the resize ring. Multi-scan files
-	 * can retain a whole image of coefficients before scaling. */
-	int pixels = 12 * 1024 * 1024;
-	if (jpeg_has_multiple_scans(c) && c->image_width * c->image_height > (2u << 20))
-		img->general = 1;
+	/* Decode scaled scanlines directly into the resize ring. Files with several
+	 * scans need memory for all coefficients. There is always enough of it up
+	 * to MOST_RARE_PIXELS, and often for more. */
 	int status;
 	if (c->data_precision < 2 || c->data_precision > 16)
 		return 415;
@@ -281,15 +258,13 @@ jpeg_options(Image *img, Jpeg *jpeg)
 	}
 
 	img->transpose = orientation >= 5;
-	status = dimensions_limit(img, c->image_width, c->image_height, pixels);
+	status = dimensions_limit(img, c->image_width, c->image_height, MOST_JPEG_PIXELS);
 	if (status)
 		return status;
 	/* Pick the smallest supported scaled IDCT which covers both axes.
 	 * This also handles odd dimensions and thumbnails just above 1/8.
 	 */
-	int sx = 8 * (img->width - 1) / c->image_width + 1;
-	int sy = 8 * (img->height - 1) / c->image_height + 1;
-	c->scale_num = sx > sy ? sx : sy;
+	c->scale_num = least_samples(c->image_width, c->image_height, img->width, img->height);
 	/* A half-scale IDCT on small, odd 4:2:0 images can misregister the
 	 * chroma at high-contrast edges. Keep full sampling in that case.
 	 */
@@ -313,9 +288,6 @@ static int
 jpeg_allocate(Image *img, Jpeg *jpeg)
 {
 	struct jpeg_decompress_struct *c = &jpeg->info;
-#ifdef JPEG_SIMD
-	use_jpeg_simd(c);
-#endif
 	/* libjpeg-turbo resets the scale to 1/1 in predictive mode. */
 	img->pad_x = c->scale_denom * c->output_width - c->scale_num * c->image_width;
 	img->pad_y = c->scale_denom * c->output_height - c->scale_num * c->image_height;
@@ -332,8 +304,6 @@ jpeg_allocate(Image *img, Jpeg *jpeg)
 	return 0;
 }
 
-/* 100 indicates a suspended decoder. Only the growing-input reader
- * can resume it. The contiguous source rejects a premature EOF. */
 static int
 jpeg_rows(Image *img, struct jpeg_decompress_struct *c)
 {
@@ -348,7 +318,7 @@ jpeg_rows(Image *img, struct jpeg_decompress_struct *c)
 		}
 		else
 		if (jpeg_read_scanlines(c, &row, 1) != 1)
-			return 100;
+			return 422;
 		if (cmyk) {
 			unsigned inv = c->saw_Adobe_marker ? 0 : 255;
 			for (unsigned i = 0; i < c->output_width; ++i) {
@@ -360,10 +330,10 @@ jpeg_rows(Image *img, struct jpeg_decompress_struct *c)
 				p[3] = 255;
 			}
 		}
-		if (img->filter && !resize_row(img->filter, row, img->frame))
-			return 422;
+		if (img->filter)
+			resize_rows(img->filter, row, 0, 1, img->frame);
 	}
-	return jpeg_finish_decompress(c) ? 0 : 100;
+	return jpeg_finish_decompress(c) ? 0 : 422;
 }
 
 static int
@@ -371,7 +341,7 @@ read_jpeg(Image *img, Jpeg *jpeg)
 {
 	struct jpeg_decompress_struct *c = &jpeg->info;
 	if (setjmp(jpeg->unwind))
-		return 422;
+		return jpeg_status(jpeg);
 	jpeg_begin(img, jpeg);
 	if (jpeg_read_header(c, TRUE) != JPEG_HEADER_OK)
 		return 422;
@@ -382,11 +352,8 @@ read_jpeg(Image *img, Jpeg *jpeg)
 		return 422;
 	if ((status = jpeg_allocate(img, jpeg)))
 		return status;
-	status = jpeg_rows(img, c);
-	return status == 100 ? 422 : status;
+	return jpeg_rows(img, c);
 }
-
-#include "complete/jpeg-progress.h"
 
 static void
 png_read_memory(png_structp png, png_bytep output, png_size_t n)
@@ -405,52 +372,21 @@ png_fail(png_structp png, png_const_charp message)
 	png_longjmp(png, 1);
 }
 
+/* The rows of an interlaced picture that are decoded at a time, out of all,
+ * and whether the header is complete */
+typedef struct {
+	int first, rows, all, strict;
+} Band;
+
+/* libpng only warns about damage after the last row. Like other programs,
+ * ignore more data than necessary. */
 static void
-png_warning_ignore(png_structp png, png_const_charp message)
+png_warn(png_structp png, png_const_charp message)
 {
+	const Band *const band = png_get_error_ptr(png);
+	if (band->strict && !strstr(message, "Extra compressed data") && !strstr(message, "Too many IDATs found"))
+		png_fail(png, message);
 }
-
-
-#ifdef RESIZE_SIMD
-/* Four adjacent BGRA pixels become two sums. Keep both axes wide
- * until the final rounding, matching the Q14 area filter exactly.
- */
-static inline v128_t
-sum_pairs(const uint8_t *p)
-{
-	v128_t a = wasm_v128_load(p);
-	return wasm_u16x8_extadd_pairwise_u8x16(wasm_i8x16_shuffle(a, a,
-		0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15));
-}
-
-static inline v128_t
-box_pair(const uint8_t *a, const uint8_t *b)
-{
-	v128_t sum = wasm_i16x8_add(sum_pairs(a), sum_pairs(b));
-	return wasm_u16x8_shr(wasm_i16x8_add(sum, wasm_i16x8_splat(2)), 2);
-}
-
-/* The write cursor never overtakes a source row, including the first
- * two rows. Opaque inputs need no alpha normalization. */
-static void
-opaque_half(uint8_t *pixels, int width, int height)
-{
-	uint8_t *dst = pixels;
-	for (int y = 0; y < height; y++) {
-		const uint8_t *a = pixels + 16 * y * width;
-		const uint8_t *b = a + 8 * width;
-		int x = 0;
-		for (; x + 4 <= width; x += 4, a += 32, b += 32, dst += 16) {
-			v128_t l = box_pair(a, b);
-			v128_t r = box_pair(a + 16, b + 16);
-			wasm_v128_store(dst, wasm_u8x16_narrow_i16x8(l, r));
-		}
-		for (; x < width; x++, a += 8, b += 8, dst += 4)
-			for (int c = 0; c < 4; c++)
-				dst[c] = (a[c] + a[c + 4] + b[c] + b[c + 4] + 2) >> 2;
-	}
-}
-#endif
 
 int
 from_pixels(Image *img, int w, int h, int orientation, int alpha)
@@ -462,47 +398,19 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 	}
 	if (!img->kernel && (has_runs(img->scratch, w * h, 75) || palette_art(img->scratch, w * h)))
 		img->kernel = KERNEL_AREA;
-#ifdef RESIZE_SIMD
-	if (img->kernel == KERNEL_AREA && !alpha && orientation == 1 &&
-		w == 2 * img->width && h == 2 * img->height) {
-		opaque_half(img->scratch, img->width, img->height);
-		img->frame = img->scratch;
-		img->scratch = NULL;
-		return 0;
-	}
-#endif
 	int status = prepare(img, w, h, orientation, alpha);
-	if (status)
-		return status;
-	if (orientation == 1)
-		return resize_frame(img->filter, img->scratch, img->frame, 0, h) ? 0 : 422;
-	for (int y = 0; y < h; y++)
-		if (!resize_row(img->filter, img->scratch + y * w * 4, img->frame))
-			return 422;
-	return 0;
+	if (!status)
+		resize_frame(img->filter, img->scratch, img->frame);
+	return status;
 }
 
-/* eXIf may follow IDAT. Check chunk bounds and the eXIf CRC before
- * decoding the first scanline, including for an APNG with a poster. */
+/* What png-reader.c leaves to libpng: interlaced files and those which need
+ * gamma correction. If there isn't enough memory for all pixels of an
+ * interlaced one, call this again until no rows are left. */
 static int
-png_orientation(const Image *img)
+read_png(Image *img, png_structp png, png_infop info, Band *band)
 {
-	for (size_t off = 8; off + 12 <= img->len;) {
-		const uint8_t *p = img->src + off;
-		uint32_t n = png_get_uint_32(p);
-		if (n > img->len - off - 12 || !memcmp(p + 4, "IEND", 4))
-			break;
-		if (!memcmp(p + 4, "eXIf", 4) && crc32(0, p + 4, n + 4) == png_get_uint_32(p + n + 8))
-			return exif_orientation(p + 8, n);
-		off += n + 12;
-	}
-	return 1;
-}
-
-static int
-read_png(Image *img, png_structp png, png_infop info)
-{
-	img->orientation = png_orientation(img);
+	const int found = png_orientation(img), orientation = found ? found : 1;
 	/* Standard libpng can silently ignore the APNG animation control
 	 * chunk. Delegate these files rather than returning the first frame.
 	 */
@@ -512,34 +420,39 @@ read_png(Image *img, png_structp png, png_infop info)
 		uint32_t len = png_get_uint_32(p);
 		if (len > img->len - pos - 12)
 			return 422;
-		if (!memcmp(p + 4, "acTL", 4))
+		if (!memcmp(p + 4, "acTL", 4)) {
+			img->orientation = orientation;
 			return 416;
+		}
 		if (!memcmp(p + 4, "IDAT", 4))
 			break;
 		pos += len + 12;
 	}
 	if (pos + 12 > img->len)
 		return 422;
+	band->strict = 0;
 	if (setjmp(png_jmpbuf(png)))
 		return 422;
 	png_set_read_fn(png, img, png_read_memory);
+	/* Skip everything else that is not necessary, like texts. */
+	png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_NEVER, NULL, -1);
+	png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_AS_DEFAULT, (png_const_bytep) "gAMA\0iCCP\0sRGB", 3);
 	png_set_chunk_malloc_max(png, 1024 * 1024);
-	png_set_chunk_cache_max(png, 32);
 	png_read_info(png, info);
 	int w = png_get_image_width(png, info);
 	int h = png_get_image_height(png, info);
-	int orientation = 1;
-	orientation = img->orientation;
-	img->transpose = orientation >= 5;
-	int status = dimensions_limit(img, w, h, 16 << 20);
-	if (status)
-		return status;
+	int status;
+	if (!band->rows) {
+		img->transpose = orientation >= 5;
+		if ((status = dimensions(img, w, h)))
+			return status;
+	}
 	png_charp name;
 	png_bytep profile;
 	png_uint_32 bytes;
 	int method;
 	if (png_get_iCCP(png, info, &name, &method, &profile, &bytes)) {
-		if ((status = save_profile(img, profile, bytes)))
+		if (!band->rows && (status = save_profile(img, profile, bytes)))
 			return status;
 	}
 	else {
@@ -549,11 +462,10 @@ read_png(Image *img, png_structp png, png_infop info)
 	}
 	int type = png_get_color_type(png, info);
 	int alpha = (type & PNG_COLOR_MASK_ALPHA) || png_get_valid(png, info, PNG_INFO_tRNS);
-	/* libpng can finish producing pixels before it checks the zlib
-	 * trailer. Treat failures in that final read as decoder errors too.
-	 * Keep its normal handling of optional metadata in png_read_info.
-	 */
-	png_set_benign_errors(png, 0);
+	/* Before, it warned about optional metadata. */
+	band->strict = 1;
+	/* An index behind the palette is black. */
+	png_set_check_for_invalid_index(png, 0);
 	/* libpng checks IEND with the ancillary CRC policy. */
 	png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
 	png_set_expand(png);
@@ -580,25 +492,63 @@ read_png(Image *img, png_structp png, png_infop info)
 		png_read_end(png, NULL);
 		return from_pixels(img, w, h, orientation, alpha);
 	}
-	status = prepare(img, w, h, orientation, alpha);
-	if (status)
-		return status;
-	/* Adam7 revisits rows. Preserve only those inputs that require it.
-	 */
-	if (img->filter && !(img->scratch = calloc(passes > 1 ? h : 1, w * 4)))
-		return 413;
-	for (int pass = 0; pass < passes; pass++)
-		for (int y = 0; y < h; y++) {
-			uint8_t *row = img->filter
-				? img->scratch + (passes > 1 ? y * w * 4 : 0)
-				: img->frame + y * w * 4;
-			png_read_row(png, row, NULL);
-			if (pass == passes - 1 && img->filter &&
-				!resize_row(img->filter, row, img->frame))
-				return 422;
-		}
-	png_read_end(png, NULL);
+	if (!band->rows) {
+		if ((status = prepare(img, w, h, orientation, alpha)))
+			return status;
+		/* Each pass adds to the rows of an interlaced picture, so they have to
+		 * wait. The next call needs some memory, too. */
+		void *const spare = malloc(1 << 20);
+		band->all = h;
+		band->rows = passes > 1 ? h : 1;
+		while (img->filter && !(img->scratch = malloc(band->rows * w * 4)) && band->rows)
+			band->rows /= 2;
+		free(spare);
+		if (!spare || !band->rows)
+			return 413;
+	}
+	if (!img->filter || passes == 1) {
+		for (int pass = 0; pass < passes; pass++)
+			for (int y = 0; y < h; y++) {
+				uint8_t *const row = img->filter ? img->scratch : img->frame + y * w * 4;
+				png_read_row(png, row, NULL);
+				if (img->filter)
+					resize_rows(img->filter, row, 0, 1, img->frame);
+			}
+		band->first = h;
+	}
+	else {
+		const int first = band->first, rows = h - first < band->rows ? h - first : band->rows;
+		for (int pass = 0; pass < passes; pass++)
+			for (int y = 0; y < (pass < passes - 1 ? h : first + rows); y++)
+				png_read_row(png, y < first || y >= first + rows ? NULL : img->scratch + (y - first) * w * 4, NULL);
+		resize_rows(img->filter, img->scratch, w * 4, rows, img->frame);
+		band->first = first + rows;
+	}
+	if (band->first == h)
+		png_read_end(png, NULL);
 	return 0;
+}
+
+typedef struct {
+	const Image *img;
+	uint32_t *next;              /* row of the frame */
+	uint32_t opaque;             /* bits to set */
+} WebpRows;
+
+static void
+take_webp(void *to, const uint8_t *rows, int stride, int count)
+{
+	WebpRows *const t = to;
+	const Image *const img = t->img;
+	if (img->filter) {
+		resize_rows(img->filter, rows, stride, count, img->frame);
+		return;
+	}
+	for (; count--; rows += stride, t->next += img->width) {
+		const uint32_t *const row = (const uint32_t *) rows;
+		for (int x = 0; x < img->width; x++)
+			t->next[x] = row[x] | t->opaque;
+	}
 }
 
 static int
@@ -610,12 +560,15 @@ read_webp(Image *img)
 	if (f.has_animation)
 		return 415;
 	int orientation = 1;
-	for (size_t pos = 12; pos + 8 <= img->len;) {
-		uint32_t length;
+	uint32_t length;
+	/* RIFF lengths and wasm32 words are little-endian. The file may go on
+	 * with something else. */
+	memcpy(&length, img->src + 4, 4);
+	const size_t end = length < img->len - 8 ? length + 8 : img->len;
+	for (size_t pos = 12; pos + 8 <= end;) {
 		const uint8_t *chunk = img->src + pos;
-		/* RIFF lengths and wasm32 words are little-endian. */
 		memcpy(&length, chunk + 4, 4);
-		if (length > img->len - pos - 8)
+		if (length > end - pos - 8)
 			return 422;
 		if (!memcmp(chunk, "EXIF", 4)) {
 			orientation = exif_orientation(chunk + 8, length);
@@ -629,23 +582,10 @@ read_webp(Image *img)
 	}
 	img->transpose = orientation >= 5;
 	int status = dimensions(img, f.width, f.height);
-	if (status)
-		return status;
-	status = prepare(img, f.width, f.height, orientation, f.has_alpha);
-	if (status)
-		return status;
-	int stride = f.width * 4;
-	size_t bytes = (size_t) stride * f.height;
-	if (img->filter && !(img->scratch = malloc(bytes)))
-		return 413;
-	uint8_t *pixels = img->filter ? img->scratch : img->frame;
-	if (!WebPDecodeBGRAInto(img->src, img->len, pixels, bytes, stride))
-		return 422;
-	if (img->filter)
-		for (int y = 0; y < f.height; y++)
-			if (!resize_row(img->filter, pixels + y * stride, img->frame))
-				return 422;
-	return 0;
+	if (!status)
+		status = prepare(img, f.width, f.height, orientation, f.has_alpha);
+	WebpRows to = { img, (uint32_t *) img->frame, f.has_alpha ? 0 : 0xff000000 };
+	return status ? status : webp_read(img->src, img->len, take_webp, &to);
 }
 
 int
@@ -657,42 +597,53 @@ decode_still(Image *img)
 			return 415;
 		img->width = img->height = img->size;
 		img->source_w = img->source_h = 36;
-		img->frame = malloc(4 * img->size * img->size);
-		if (!img->frame)
-			return 413;
-		int ok = stamp_svg(img->src, img->len, img->frame, img->size);
-		return ok ? 0 : 415;
+		const int status = new_frame(img);
+		if (status)
+			return status;
+		return stamp_svg(img->src, img->len, img->frame, img->size) ? 0 : 415;
 	}
 	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3)) {
+		const Image before = *img;
+		JpegReader *reader = jpeg_reader_new();
+		const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
+		jpeg_reader_free(reader);
+		if (status != 415)
+			return status;
+		resize_free(img->filter);
+		free_frame(img);
+		free(img->planes);
+		WebPDataClear(&img->profile);
+		*img = before;
+		img->general = 1;
 		Jpeg jpeg = { 0 };
 		int result = read_jpeg(img, &jpeg);
 		jpeg_destroy_decompress(&jpeg.info);
 		return result;
 	}
 	if (img->len >= 8 && !png_sig_cmp(img->src, 0, 8)) {
-		/* The compact decoder rejects unsupported features before it
-		 * coalesces IDAT in place. Retry only unmodified inputs. */
-		if (img->len >= 33 && png_get_uint_32(img->src + 16) <= 4096 &&
-			png_get_uint_32(img->src + 20) <= 4096) {
-			int status = proxy_png(img);
-			if (status != 415)
-				return status;
-			WebPDataClear(&img->profile);
-		}
+		PngReader *reader = png_reader_new();
+		const int status = reader ? png_reader_push(reader, img, 1) : 413;
+		png_reader_free(reader);
+		if (status != 415)
+			return status;
 		img->general = 1;
-		png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL,
-			png_fail, png_warning_ignore);
-		if (!png)
-			return 413;
-		png_infop info = png_create_info_struct(png);
-		/* The PNG read callback advances src/len. Encoding decisions
-		 * after a successful decode still inspect the file signature. */
-		uint8_t *src = img->src;
-		size_t len = img->len;
-		int result = info ? read_png(img, png, info) : 413;
-		img->src = src;
-		img->len = len;
-		png_destroy_read_struct(&png, &info, NULL);
+		int result;
+		Band band = { 0 };
+		do {
+			png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &band,
+				png_fail, png_warn);
+			if (!png)
+				return 413;
+			png_infop info = png_create_info_struct(png);
+			/* The PNG read callback advances src/len. Encoding decisions
+			 * after a successful decode still inspect the file signature. */
+			uint8_t *src = img->src;
+			size_t len = img->len;
+			result = info ? read_png(img, png, info, &band) : 413;
+			img->src = src;
+			img->len = len;
+			png_destroy_read_struct(&png, &info, NULL);
+		} while (!result && band.first < band.all);
 		return result;
 	}
 	if (img->len >= 12 && !memcmp(img->src, "RIFF", 4) &&
@@ -702,79 +653,19 @@ decode_still(Image *img)
 	return 415;
 }
 
-/* Decode directly to BGRA. On wasm32 this is libwebp's native ARGB word
- * layout. An exact VP8L encode can borrow the original canvas or a strided
- * subrectangle. For VP8, release a still frame after the YUV conversion.
- */
-int
-encode_rect(const WebPConfig *config, const uint8_t *bgra, int stride,
-	int w, int h, uint8_t **release, WebPData *out)
-{
-	WebPPicture pic;
-	WebPMemoryWriter writer;
-
-	if (!WebPPictureInit(&pic))
-		return 500;
-	pic.width = w;
-	pic.height = h;
-	pic.use_argb = config->lossless;
-	WebPMemoryWriterInit(&writer);
-	pic.writer = WebPMemoryWrite;
-	pic.custom_ptr = &writer;
-
-	int imported = 1;
-	int encoded;
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-	if (config->lossless && config->exact) {
-		pic.argb = (uint32_t *) bgra;
-		pic.argb_stride = stride / 4;
-	}
-	else
-#endif
-	{
-		imported = WebPPictureImportBGRA(&pic, bgra, stride);
-		if (release) {
-			free(*release);
-			*release = NULL;
-		}
-	}
-	encoded = imported && WebPEncode(config, &pic);
-	if (!encoded) {
-		int result = !imported || pic.error_code == VP8_ENC_ERROR_OUT_OF_MEMORY ||
-				pic.error_code == VP8_ENC_ERROR_BITSTREAM_OUT_OF_MEMORY
-			? 413 : 422;
-		WebPPictureFree(&pic);
-		WebPMemoryWriterClear(&writer);
-		return result;
-	}
-	WebPPictureFree(&pic);
-	out->bytes = writer.mem;
-	out->size = writer.size;
-	return 0;
-}
-
-
 void
-prepare_encoding(Image *img, WebPConfig *config, unsigned index)
+prepare_encoding(const Image *img, WebPConfig *config)
 {
 	/* Small palettes usually beat high-quality VP8 in both size and CPU.
 	 * Decide once per animation so colors cannot flicker between codecs.
 	 * A blank intro tells us too little about the following frames. */
-	if (!index && !config->lossless && config->quality >= 90 && img->src[0] != 0xff) {
-		unsigned limit = img->src[0] == '<' ? 255 : 64;
-		unsigned n = palette_count(img->frame, img->width, img->height,
-			img->width * 4, limit, 1);
-		if (n <= limit && (!img->animated || n > 1)) {
-			config->lossless = config->exact = 1;
-			config->method = 1;
-			config->quality = 20;
-		}
+	if (config->lossless || config->quality < 90 || img->type == 0xff)
+		return;
+	const unsigned limit = img->type == '<' ? 255 : 64;
+	const unsigned n = palette_count(img->frame, img->width, img->height, img->width * 4, limit, 1);
+	if (n <= limit && (!img->animated || n > 1)) {
+		config->lossless = config->exact = 1;
+		config->method = 1;
+		config->quality = 20;
 	}
-}
-
-EMSCRIPTEN_KEEPALIVE
-void
-free_output(void *data)
-{
-	WebPFree(data);
 }

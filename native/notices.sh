@@ -18,8 +18,6 @@ notice() {
     printf '%s\n' 'Third-party notices for Kotsubu.'
     notice 'libwebp and libsharpyuv (WebAssembly adaptations)' "$build/webp/COPYING"
     notice 'libwebp patents' "$build/webp/PATENTS"
-    notice 'libnsgif' "$here/libnsgif/COPYING"
-    notice 'libdeflate' "$build/libdeflate/COPYING"
     notice 'zlib-ng' "$build/zlib-ng/LICENSE.md"
     notice 'libpng' "$build/png/LICENSE"
     printf '%s\n' 'This software is based in part on the work of the Independent JPEG Group.'
@@ -30,8 +28,8 @@ notice() {
     notice 'Rust' "$rust/licenses/MIT.txt"
     notice 'Rust' "$rust/licenses/Apache-2.0.txt"
     notice 'LLVM exceptions' "$rust/licenses/LLVM-exception.txt"
-    cargo metadata --format-version=1 --manifest-path "$here/resize/Cargo.toml" \
-        --features emoji --locked --offline --filter-platform wasm32-unknown-emscripten |
+    cargo metadata --format-version=1 --manifest-path "$here/parsers/Cargo.toml" \
+        --locked --offline --filter-platform wasm32-unknown-emscripten |
         python3 -c '
 import json
 from pathlib import Path

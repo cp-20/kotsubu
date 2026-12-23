@@ -6,8 +6,16 @@ out=${OUT_DIR:-$here/dist-complete}
 prefix="$root/prefix"
 mkdir -p "$out"
 export EMCC_CORES=1 BINARYEN_CORES=1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Encode single pictures with the settings for a single key frame, and free
+# the encoder before the file is written. This replaces a file of the library.
+cp "$root/avif/src/codec_aom.c" "$tmp/"
+patch -s -f -F 0 "$tmp/codec_aom.c" < "$here/complete/avif-memory.patch"
 emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -L"$prefix/lib" \
-    "$here/complete/avif.c" -lavif -laom --no-entry \
+    -I"$root/avif/include" -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 \
+    "$here"/{memory,complete/avif}.c "$tmp/codec_aom.c" -lavif -laom --no-entry \
+    -Wl,--wrap=emscripten_resize_heap \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sDYNAMIC_EXECUTION=0 \
     -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
     -sMAXIMUM_MEMORY=67108864 -sSTACK_SIZE=2097152 -sABORTING_MALLOC=0 \

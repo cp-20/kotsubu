@@ -1,0 +1,17 @@
+/* WebP files from BGRA pixels. Our own VP8 encoder writes the lossy
+ * pictures, libwebp the lossless ones. */
+#pragma once
+#include "codec.h"
+#include "rect.h"
+
+/* An animation of img->frame, which starts with zeros. */
+typedef struct Movie Movie;
+Movie *movie_new(Image *img, const WebPConfig *config, uint32_t background);
+void movie_free(Movie *m);
+
+/* Add the canvas. Only the changed rectangle is stored. left is the number
+ * of frames from this one to the end, or zero if it is unknown. The result
+ * is 204 once the file cannot become smaller than img->budget. */
+int movie_add(Movie *m, unsigned duration, Rect changed, unsigned left);
+/* Zero loops are for ever. */
+int movie_finish(Movie *m, unsigned loops, Output *out);

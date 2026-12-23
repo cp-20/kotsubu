@@ -1,0 +1,262 @@
+// Memory.lean proves that the memory of the common module is enough for each
+// picture that is accepted. The proof is about malloc and about sums of what
+// the code requests. These tests compare both with the module.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { createAPI } from "../dist/api.mjs";
+import { instantiate } from "../dist/engine/modules.mjs";
+import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
+import * as plans from "./memory-plans.mjs";
+
+const page = 65536, whole = 64 << 20;
+const glue = readFileSync(new URL("../dist/wasm/raster.mjs", import.meta.url), "utf8");
+const wasm = readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url));
+
+// The number at a position, and what follows it
+function number(at) {
+    let value = 0, shift = 0, byte;
+    do {
+        byte = wasm[at++];
+        value += (byte & 127) * 2 ** shift;
+        shift += 7;
+    } while (byte & 128);
+    return [value, at];
+}
+
+// Where the module says how many pages its memory can have
+const [first, last] = (() => {
+    for (let at = 8; at < wasm.length;) {
+        const kind = wasm[at], [size, start] = number(at + 1);
+        if (kind === 5) {
+            const [, limit] = number(start + 2), [most, end] = number(limit);
+            assert.deepEqual([wasm[start], wasm[start + 1], most], [1, 1, whole / page]);
+            return [limit, end];
+        }
+        at = start + size;
+    }
+})();
+
+// The common module, but with less memory
+const smaller = new Map();
+async function limited(bytes) {
+    const pages = Math.ceil(bytes / page);
+    if (!smaller.has(pages)) {
+        const binary = Buffer.from(wasm);
+        for (let at = first, rest = pages; at < last; at++, rest >>= 7) binary[at] = rest & 127 | (at < last - 1 ? 128 : 0);
+        assert(glue.includes(String(whole)));
+        const text = glue.replaceAll(String(whole), String(pages * page));
+        const { default: create } = await import("data:text/javascript," + encodeURIComponent(text));
+        smaller.set(pages, [create, new WebAssembly.Module(binary)]);
+    }
+    return () => instantiate(...smaller.get(pages));
+}
+
+test("malloc uses gaps, and only fails if there is no room anywhere", async () => {
+    const limit = 4 << 20, v = await (await limited(limit))();
+    const base = v._malloc(1);
+    assert(base <= plans.firstAddress);
+    v._free(base);
+    // A block has a few bytes in front of it, and maybe some behind it which
+    // are too few for another one.
+    const extra = 32, blocks = [];
+    let seed = 1, refused = 0, reused = 0;
+    const random = n => (seed = seed * 48271 % 2147483647) % n;
+    for (let step = 0; step < 20000; step++) {
+        if (blocks.length && random(9) < 4) {
+            v._free(blocks.splice(random(blocks.length), 1)[0].at);
+            continue;
+        }
+        const size = 1 + random(random(4) ? 1 << 1 + random(18) : 400000), at = v._malloc(size);
+        // The gaps between the blocks, and what is behind the last one
+        const gaps = [...blocks, { at: limit }].map((next, i) => {
+            const start = i ? blocks[i - 1].at + blocks[i - 1].size : base;
+            return { start, room: next.at - start };
+        });
+        if (!at) {
+            refused++;
+            for (const { room } of gaps) assert(room < Math.max(size, 2064) + extra, `${size} bytes, a gap has ${room}`);
+            continue;
+        }
+        const index = gaps.findLastIndex(gap => gap.start <= at), { start, room } = gaps[index];
+        assert(at - start <= extra, `${at - start} bytes behind the start of a gap`);
+        assert(at + size <= start + room, "not enough room");
+        reused += index < blocks.length;
+        blocks.splice(index, 0, { at, size });
+    }
+    assert(refused > 1000 && reused > 1000, `${refused} refused, ${reused} in a gap`);
+    for (const block of blocks) v._free(block.at);
+    // All of the memory is one piece again.
+    assert(v._malloc(limit - base - 2 * extra));
+});
+
+const { max } = Math;
+// All of the picture is in one strip.
+const tiff = (n, w, h, outW, outH) => plans.readTiff(n, w, h, outW, outH, w, h);
+const readers = {
+    png: plans.readPng, interlaced: plans.readPng, gray: plans.readPng, noise: plans.readPng,
+    jpeg: plans.readJpeg, progressive: plans.readJpeg, grain: plans.readJpeg, rare: (...x) => max(plans.readJpeg(...x), plans.readRareJpeg(...x)),
+    webp: plans.readWebp, single: plans.readWebpFrame, gif: plans.readGif, tiff, tiffJpeg: tiff, tiffWebp: tiff,
+};
+const writers = {
+    webp: plans.writeWebp, png: plans.writePng,
+    jpeg: (w, h, bytes, quality) => plans.writeJpeg(w, h, quality < 90 ? 16 : 8, bytes),
+};
+const sources = {
+    ...flat, noise: (w, h) => png(w, h, true), single: (w, h) => flat.animated(w, h, 1), slides: (w, h) => flat.movie(w, h, 3),
+    restored: (w, h) => flat.movie(w, h, 3, 3), growing: (w, h) => growing(w, h, 6),
+    frames: (w, h) => flat.animated(w, h, 3), storm: (w, h) => animated(w, h, Array(3).fill(noise)),
+    grain: () => grain,
+};
+const frames = { webp: plans.webpMovie, png: plans.webpPictures };
+const slides = { webp: plans.gifMovie, png: plans.gifPictures };
+const animations = { slides, restored: slides, growing: slides, frames, storm: frames };
+
+const unlimited = createAPI({ core: async () => (await limited(whole))() });
+
+const noise = Buffer.from((await unlimited.convert(png(800, 800, true), { quality: 100 })).data);
+const grain = (await unlimited.convert(png(1000, 1000, true), { format: "jpeg" })).data;
+const pixels = async file => (await unlimited.convert(file, { format: "png" })).data;
+
+// Convert with exactly the memory of the plan. The first attempt may need more.
+async function check(kind, w, h, options) {
+    const { format = "webp", quality = 90 } = options, input = sources[kind](w, h);
+    const expected = await unlimited.convert(input, options), { width, height, data } = expected;
+    const sizes = [input.length, w, h, width, height];
+    // A file that is written in the simple way is larger if there is noise.
+    const output = format !== "jpeg" && ["noise", "grain"].includes(kind) ? plans.rawFile(width, height) : data.length;
+    const bytes = animations[kind] ? animations[kind][format](...sizes)
+        : max(readers[kind](...sizes), writers[format](width, height, output, quality));
+    assert(bytes <= whole, `${bytes} bytes`);
+    const instances = [], create = await limited(bytes);
+    const api = createAPI({ core: async () => (instances.push(await create()), instances.at(-1)) });
+    const result = await api.convert(input, options);
+    assert.deepEqual([result.width, result.height, result.frames], [width, height, expected.frames]);
+    // The normal way finds the same. The simple one has other bytes, but the
+    // same pixels if none are lost.
+    if (!instances.some(v => v._exhausted())) assert(Buffer.from(data).equals(result.data));
+    else if (quality === 100 && format === "webp") assert(Buffer.from(await pixels(result.data)).equals(await pixels(data)));
+    const used = Math.max(...instances.map(v => v.HEAPU8.length));
+    return { bytes, used, instances: instances.length };
+}
+
+// These are close to the limits, or have extreme proportions.
+for (const [kind, w, h, ...results] of [
+    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 }],
+    ["png", 4096, 4096, { width: 1024 }],
+    ["interlaced", 2300, 2100, { width: 2299 }, { width: 100, quality: 100 }],
+    ["noise", 1440, 1440, { quality: 100 }, { format: "png" }, { format: "jpeg", quality: 100 }, { format: "jpeg", quality: 60 }, {}],
+    ["noise", 8192, 200, { width: 8191 }, { height: 1 }],
+    ["noise", 200, 8192, { height: 8191, format: "png" }, { width: 1, quality: 100 }],
+    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }],
+    ["progressive", 6400, 8192, { width: 2100 }, { width: 2100, format: "png" }, { width: 1300, quality: 100 }],
+    ["grain", 1000, 1000, {}, { quality: 100 }, { format: "png" }],
+    ["rare", 1448, 1448, { width: 1440 }, { format: "jpeg" }],
+    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "jpeg" }],
+    ["single", 3000, 2000, { width: 2999, format: "png" }],
+    ["gif", 8192, 1464, { width: 5700 }],
+    ["gif", 1024, 1024, { width: 1023, format: "png" }],
+    ["tiff", 1448, 1448, { width: 1447 }],
+    ["tiffJpeg", 1448, 1448, { width: 1447 }, { width: 1447, format: "jpeg" }],
+    ["tiffWebp", 8192, 256, { width: 8191 }, { width: 128, format: "png" }],
+    ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }],
+    ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }],
+    ["growing", 1448, 1448, {}, { width: 1447, quality: 100 }],
+    ["frames", 1448, 1448, {}, { width: 1447 }, { width: 700, format: "png" }],
+    ["storm", 800, 800, {}, { width: 799 }, { quality: 100 }],
+]) {
+    for (const options of results) test(`${kind} with ${w} × ${h} pixels to ${JSON.stringify(options)}`, async t => {
+        const { bytes, used, instances } = await check(kind, w, h, options);
+        t.diagnostic(`plan ${(bytes / 1e6).toFixed(1)} MB, used ${(used / 1e6).toFixed(1)} MB, ${instances} instances`);
+    });
+}
+
+// The plans have room for the worst picture. These numbers are what some others
+// need, in MB: at all, and without a second attempt. They show a change which
+// requests more, even if there is still room for these pictures.
+async function works(pages, again, input, options) {
+    const instances = [], create = await limited(pages * page);
+    const api = createAPI({ core: async () => (instances.push(await create()), instances.at(-1)) });
+    return api.convert(input, options).then(() => again || !instances.some(v => v._exhausted()), () => false);
+}
+async function least(...conversion) {
+    let low = 20, high = whole / page;
+    while (low < high) {
+        const middle = low + high >> 1;
+        if (await works(middle, ...conversion)) high = middle;
+        else low = middle + 1;
+    }
+    return (low * page / 1e6).toFixed(2);
+}
+for (const [kind, w, h, options, ...numbers] of [
+    ["png", 3000, 2000, { width: 2000 }, 12.2, 26.1],
+    ["gray", 3000, 2000, { width: 1000 }, 4.1, 7.3],
+    ["interlaced", 500, 400, { width: 300 }, 1.6, 2.4],
+    ["noise", 1200, 1200, {}, 12.8, 17.3],
+    ["noise", 1200, 1200, { quality: 100 }, 12.8, 40.6],
+    ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.1, 13.3],
+    ["noise", 700, 700, { format: "png" }, 5.4, 5.4],
+    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.6, 5.6],
+    ["jpeg", 3000, 2000, { width: 2000 }, 5.9, 5.9],
+    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.4, 17.4],
+    ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.3, 15.1],
+    ["progressive", 3000, 2000, { width: 2000, format: "png" }, 16.9, 16.9],
+    ["progressive", 6000, 4000, { width: 1500 }, 7.9, 7.9],
+    ["grain", 1000, 1000, {}, 8.1, 9.2],
+    ["grain", 1000, 1000, { quality: 100 }, 11.1, 28.0],
+    ["rare", 1200, 1200, { width: 1000 }, 9.7, 9.7],
+    ["scans", 1200, 800, { width: 1000 }, 5.8, 5.8],
+    ["webp", 2000, 1500, { width: 1500 }, 16.8, 16.9],
+    ["single", 2000, 1500, { width: 1500 }, 21.7, 21.7],
+    ["gif", 2000, 1500, { width: 1500 }, 10.9, 17.7],
+    ["gif", 900, 900, { width: 700 }, 6.3, 6.3],
+    ["tiff", 1200, 1000, { width: 1100 }, 6.6, 10.7],
+    ["tiffJpeg", 1200, 1000, { width: 1100 }, 20.4, 20.4],
+    ["tiffWebp", 1200, 1000, { width: 1100 }, 13.9, 13.9],
+    ["slides", 1200, 1000, {}, 12.2, 12.2],
+    ["slides", 1200, 1000, { width: 1000, quality: 100 }, 14.2, 17.5],
+    ["slides", 1200, 1000, { width: 700, format: "png" }, 16.6, 16.6],
+    ["restored", 1200, 1000, { width: 1000 }, 9.6, 9.6],
+    ["restored", 1200, 1000, { width: 700, format: "png" }, 21.4, 21.4],
+    ["growing", 1200, 1000, {}, 21.3, 32.3],
+    ["frames", 1200, 1000, {}, 16.0, 16.0],
+    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 21.2, 21.2],
+    ["frames", 1200, 1000, { width: 700, format: "png" }, 12.4, 12.4],
+    ["storm", 800, 800, { width: 600 }, 20.1, 20.2],
+    ["storm", 800, 800, { quality: 100 }, 22.8, 36.2],
+    ["storm", 800, 800, { format: "png" }, 15.3, 15.3],
+]) test(`${kind} with ${w} × ${h} pixels to ${JSON.stringify(options)} needs ${numbers[0]} MB`, async () => {
+    const input = sources[kind](w, h);
+    for (const [i, megabytes] of numbers.entries()) {
+        const conversion = [i === 0, input, options], pages = Math.ceil(megabytes * 1e6 / page);
+        if (await works(pages, ...conversion) && !await works(pages - 4, ...conversion)) continue;
+        assert.fail(`It needs ${await least(...conversion)} MB instead of ${megabytes}. Compare the code with its plan in Memory.lean.`);
+    }
+});
+
+// Most memory is not set to zero before its use. Without this, a picture could
+// show parts of another one.
+test("a result does not depend on what was in the memory before", async () => {
+    const create = await limited(whole);
+    const used = createAPI({ async core() {
+        const v = await create(), size = 12 << 20, at = v._malloc(size);
+        v.HEAPU8.fill(0xa7, at, at + size);
+        v._free(at);
+        return v;
+    } });
+    // What the same conversion leaves is where the next one looks for the same.
+    const again = createAPI({ core: create });
+    const twice = { convert: (...x) => again.convert(...x).catch(() => {}).then(() => again.convert(...x)) };
+    const small = movie(), corner = [Buffer.from(small), flat.movie(60, 40, 2), animated(60, 40, [flat.webp(60, 40)].concat(flat.webp(60, 40)), 50, [77, 90])];
+    corner[0].set([9, 0, 7], 6);
+    corner[1].set([77, 0, 90], 6);
+    const files = [png(), png(200, 150, true), small, ...corner, growing(60, 40, 3), growing(200, 130, 3), svg,
+        ...[1, 2, 3, 4].flatMap(samples => [2, 3, 4].map(filter => filtered(90, 70, samples, filter))),
+        ...Object.keys(flat).map(name => flat[name](61, 43, 2)), ...["png", "jpeg", "gif", "webp"].map(name => flat[name](700, 600))];
+    for (const file of files) for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 90], ["jpeg", 80], ["baseline-jpeg", 95]])
+        for (const width of [33, 128]) {
+            const options = { format, quality, width, height: width };
+            const [a, ...others] = await Promise.all([unlimited, used, twice].map(api => api.convert(file, options).then(x => x.data, e => Buffer.from(e.code))));
+            for (const b of others) assert(Buffer.from(a).equals(b), `${JSON.stringify(options)} for ${Buffer.from(file.subarray(0, 40)).toString("hex")}`);
+        }
+});

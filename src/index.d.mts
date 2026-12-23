@@ -73,7 +73,17 @@ export function convert(
     input: ImageInput, options?: ConvertOptions<"webp">
 ): Promise<EncodedImage<"webp">>;
 export function convert(input: ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
-/** Pick the smallest acceptable representation. The original wins ties and may exceed the bounds. */
+/**
+ * Pick the smallest acceptable representation. The original wins ties and may
+ * exceed the bounds. It also comes back if it is too large to convert.
+ */
 export function optimize(input: ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
-/** Inspect source and fitted dimensions. This can require a full decode and encode. */
+/** Inspect source and fitted dimensions. This reads the whole file. */
 export function metadata(input: ImageInput, options?: ResizeOptions): Promise<ImageMetadata>;
+/**
+ * Convert a few built-in pictures so that later calls find compiled code.
+ * Call it once in the global scope of a Worker, where the time does not
+ * count towards the CPU limit of a request: `await warmUp();`
+ * It covers PNG, JPEG, GIF and simple SVG input with WebP output.
+ */
+export function warmUp(): Promise<void>;

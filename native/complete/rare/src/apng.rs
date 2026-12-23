@@ -1,4 +1,4 @@
-use super::Image;
+use super::{Image, Refusal};
 use png::{BlendOp, ColorType, DisposeOp, FrameControl};
 use std::io::Cursor;
 
@@ -14,26 +14,29 @@ pub struct Animation {
     remaining: u32,
 }
 
-pub fn open(bytes: Box<[u8]>) -> Option<Image> {
+pub fn open(bytes: Box<[u8]>) -> Result<Image, Refusal> {
     let mut decoder =
         png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: 16 << 20 });
     decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut stream = decoder.read_info().ok()?;
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut stream = decoder.read_info()?;
     let (width, height) = stream.info().size();
-    let ac = stream.info().animation_control?;
+    let ac = stream.info().animation_control.ok_or(Refusal::Damaged)?;
     let n = ac.num_frames;
+    if n == 0 {
+        return Err(Refusal::Damaged);
+    }
     if !super::bounded(width, height, 2 << 20)
-        || n == 0
         || n > 1000
         || n as u64 * width as u64 * height as u64 > 64 << 20
-        || ac.num_plays > 65535
     {
-        return None;
+        return Err(Refusal::TooLarge);
     }
-    let mut local = vec![0; stream.output_buffer_size()?];
+    let mut local = vec![0; stream.output_buffer_size().ok_or(Refusal::TooLarge)?];
     if stream.info().frame_control.is_none() {
         // The default image can be a separate poster outside the timeline.
-        stream.next_frame(&mut local).ok()?;
+        stream.next_frame(&mut local)?;
     }
     let decoder = Animation {
         stream,
@@ -46,9 +49,10 @@ pub fn open(bytes: Box<[u8]>) -> Option<Image> {
     };
     let mut image = Image::still(width, height, vec![0; (width * height * 4) as usize]);
     image.frames = n;
-    image.loops = ac.num_plays;
+    // No other format can play it more often.
+    image.loops = ac.num_plays.min(1 << 16);
     image.decoder = Some(Box::new(decoder));
-    Some(image)
+    Ok(image)
 }
 
 fn over(dst: &mut [u8], src: [u8; 4]) {
@@ -69,9 +73,10 @@ fn over(dst: &mut [u8], src: [u8; 4]) {
 }
 
 impl Animation {
-    pub fn next(&mut self, canvas: &mut [u8], width: u32, height: u32) -> Option<u32> {
+    /// Draw the next frame. Returns how long it is visible.
+    pub fn next(&mut self, canvas: &mut [u8], width: u32, height: u32) -> Result<u32, Refusal> {
         if self.remaining == 0 {
-            return None;
+            return Err(Refusal::Damaged);
         }
         if let Some(prev) = self.dispose.take() {
             match prev.dispose_op {
@@ -85,15 +90,16 @@ impl Animation {
                 }
             }
         }
-        let info = self.stream.next_frame(&mut self.local).ok()?;
-        let f = self.stream.info().frame_control?;
+        let info = self.stream.next_frame(&mut self.local)?;
+        let f = self.stream.info().frame_control.ok_or(Refusal::Damaged)?;
+        let inside = |start: u32, side: u32, all: u32| start.checked_add(side).is_some_and(|end| end <= all);
         if f.width != info.width
             || f.height != info.height
-            || f.x_offset.checked_add(f.width)? > width
-            || f.y_offset.checked_add(f.height)? > height
+            || !inside(f.x_offset, f.width, width)
+            || !inside(f.y_offset, f.height, height)
             || info.bit_depth != png::BitDepth::Eight
         {
-            return None;
+            return Err(Refusal::Damaged);
         }
         if f.dispose_op == DisposeOp::Previous {
             self.previous.clear();
@@ -110,7 +116,7 @@ impl Animation {
                     ColorType::GrayscaleAlpha => [pixel[0], pixel[0], pixel[0], pixel[1]],
                     ColorType::Rgb => [pixel[0], pixel[1], pixel[2], 255],
                     ColorType::Rgba => [pixel[0], pixel[1], pixel[2], pixel[3]],
-                    ColorType::Indexed => return None,
+                    ColorType::Indexed => return Err(Refusal::Damaged),
                 };
                 if f.blend_op == BlendOp::Source {
                     dst.copy_from_slice(&rgba);
@@ -122,14 +128,15 @@ impl Animation {
         self.dispose = Some(f);
         self.remaining -= 1;
         if self.remaining == 0 {
-            self.stream.finish().ok()?;
+            self.stream.finish()?;
         }
         let den = if f.delay_den == 0 { 100 } else { f.delay_den };
         self.elapsed += f.delay_num as f64 * 1000.0 / den as f64;
         let current = self.elapsed.round() as u64;
         let ms = current - self.timestamp;
         self.timestamp = current;
-        (ms <= 0xffffff).then_some(ms as u32)
+        // WebP cannot show a frame for more than four hours.
+        Ok(ms.min(0xffffff) as u32)
     }
 }
 

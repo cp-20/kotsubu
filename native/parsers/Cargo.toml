@@ -1,0 +1,21 @@
+[package]
+name = "parsers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+xmlparser = "=0.13.6"
+svgtypes = "=0.16.1"
+ab_glyph_rasterizer = "=0.1.10"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[profile.release.package."*"]
+opt-level = "z"

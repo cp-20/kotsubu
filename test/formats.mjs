@@ -27,6 +27,8 @@ for (const item of JSON.parse(readFileSync(join(root, "cases.json")))) {
         if (simple) {
             const original = await convert(bytes, { quality: 100 });
             writeFileSync(join(root, file + "-full.webp"), original.data);
+            const lossy = await convert(bytes, { quality: 80 });
+            writeFileSync(join(root, file + "-lossy.webp"), lossy.data);
         }
         if (frames > 1 || file === "rgba.png") {
             const alt = await convert(bytes, { ...p, quality: 100, format: "avif" });

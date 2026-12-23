@@ -8,8 +8,7 @@ function readFrames(v, reader, p, budget, av) {
     if (reader.frames > 1) return p.format === "webp"
         ? animation(v, reader, p) : encodeMovie(v, reader, p, av);
     const frame = reader.next();
-    if (!frame) return { status: 422 };
-    return convert(v, frame.data, "rgba", p, budget, reader);
+    return frame.status ? frame : convert(v, frame.data, "rgba", p, budget, reader);
 }
 
 export function auxiliary(v, ext, data, kind, p, budget, vectorOnly = false, av, orientation = 1) {
@@ -19,19 +18,20 @@ export function auxiliary(v, ext, data, kind, p, budget, vectorOnly = false, av,
     new Uint8Array(ext.memory.buffer, input, data.length).set(data);
     const mode = p.format === "json" ? 2 : Number(vectorOnly);
     const header = ext.open_image(input, data.length, type, p.width, p.height, mode);
-    if (!header) return { status: 422 };
+    if (header < 500) return { status: header };
     try {
-        const view = new Uint32Array(ext.memory.buffer, header, 11);
-        const [width, height, frames, loops, , , svg, length, safe, originalWidth, originalHeight] = view;
+        const view = new Uint32Array(ext.memory.buffer, header, 12);
+        const [width, height, frames, loops, , , svg, length, safe, originalWidth, originalHeight, status] = view;
         if (mode === 2) return width && height
-            ? { width, height, frames, originalWidth, originalHeight } : { status: 422 };
+            ? { width, height, frames, originalWidth, originalHeight } : { status };
         const vector = length ? new Uint8Array(ext.memory.buffer, svg, length).slice() : undefined;
-        let output = { status: 415 };
+        let output = { status };
         if (width && height && !vectorOnly) {
             output = readFrames(v, {
                 width, height, frames, loops, orientation,
                 next() {
-                    if (!ext.next_image(header)) return;
+                    const status = ext.next_image(header);
+                    if (status) return { status };
                     const info = new Uint32Array(ext.memory.buffer, header, 6);
                     return { data: new Uint8Array(ext.memory.buffer, info[4], width * height * 4), ms: info[5] };
                 },
@@ -54,14 +54,14 @@ export function readAvif(v, av, bytes, p, budget) {
     try {
         av.HEAPU8.set(bytes, ptr + 24);
         handle = av._av_open(ptr + 24, bytes.length, ptr);
-        if (!handle) return { status: 422 };
         const i = ptr >>> 2;
         const [width, height, frames, loops, pixels] = av.HEAPU32.subarray(i, i + 5);
+        if (!handle) return { status: width };
         return readFrames(v, {
             width, height, frames, loops,
             next() {
-                if (av._av_next(handle, ptr)) return;
-                return {
+                const status = av._av_next(handle, ptr);
+                return status ? { status } : {
                     data: av.HEAPU8.subarray(pixels, pixels + width * height * 4),
                     ms: av.HEAPU32[i + 5],
                 };
@@ -74,21 +74,16 @@ export function readAvif(v, av, bytes, p, budget) {
 }
 
 export function readHeic(v, lib, bytes, p, budget) {
-    const ptr = lib._malloc(20 + bytes.length);
+    const ptr = lib._malloc(16 + bytes.length);
     if (!ptr) return { status: 413 };
     try {
-        lib.HEAPU8.fill(0, ptr, ptr + 20);
-        lib.HEAPU8.set(bytes, ptr + 20);
-        const status = lib._heic_read(ptr + 20, bytes.length, ptr);
+        lib.HEAPU8.fill(0, ptr, ptr + 16);
+        lib.HEAPU8.set(bytes, ptr + 16);
+        const status = lib._heic_read(ptr + 16, bytes.length, ptr);
         if (status) return { status };
         const pos = ptr >>> 2;
-        const [, plane, stride, width, height] = lib.HEAPU32.subarray(pos, pos + 5);
-        const pixels = new Uint8Array(width * height * 4);
-        for (let i = 0; i < height; i++) {
-            const start = plane + stride * i;
-            pixels.set(lib.HEAPU8.subarray(start, start + 4 * width), i * width * 4);
-        }
-        return convert(v, pixels, "rgba", p, budget, { width, height });
+        const [, pixels, width, height] = lib.HEAPU32.subarray(pos, pos + 4);
+        return convert(v, lib.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p, budget, { width, height });
     } finally {
         lib._heic_release(ptr);
         lib._free(ptr);

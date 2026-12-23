@@ -1,19 +1,32 @@
 // The input is borrowed until heic_release. Read the post-transform
-// interleaved plane and its own stride, not the encoded grid dimensions.
+// interleaved plane, not the encoded grid dimensions.
 #include <emscripten.h>
 #include <libheif/heif.h>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 
 struct Decoded {
     heif_image* image;
-    const uint8_t* plane;
-    size_t stride;
+    const uint8_t* pixels;  // RGBA, without gaps between the rows
     uint32_t width, height;
 };
 constexpr unsigned max_pixels = 4u << 20;
 static bool fits(unsigned w, unsigned h) {
     return w && w <= 8192 && h && h <= 8192 && w * h <= max_pixels;
+}
+static int status_of(const heif_error& error) {
+    switch (error.code) {
+    case heif_error_Ok:
+        return 0;
+    case heif_error_Memory_allocation_error:
+        return 413;
+    case heif_error_Unsupported_feature:
+    case heif_error_Unsupported_filetype:
+        return 415;
+    default:
+        return error.subcode == heif_suberror_Security_limit_exceeded ? 413 : 422;
+    }
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE
@@ -25,22 +38,28 @@ int heic_read(const uint8_t* data, size_t size, Decoded* out) try {
     limits->max_image_size_pixels = max_pixels;
     limits->max_total_memory = 40u << 20;
     limits->max_memory_block_size = 20u << 20;
-    if (heif_context_read_from_memory_without_copy(ctxt.get(), data, size, nullptr).code)
-        return 422;
+    if (int status = status_of(heif_context_read_from_memory_without_copy(ctxt.get(), data, size, nullptr)))
+        return status;
     heif_image_handle* handle = nullptr;
-    if (heif_context_get_primary_image_handle(ctxt.get(), &handle).code) return 422;
+    if (int status = status_of(heif_context_get_primary_image_handle(ctxt.get(), &handle))) return status;
     std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> primary(
         handle, heif_image_handle_release);
     if (!fits(heif_image_handle_get_width(handle), heif_image_handle_get_height(handle)))
         return 413;
-    if (heif_decode_image(handle, &out->image, heif_colorspace_RGB,
-            heif_chroma_interleaved_RGBA, nullptr).code) return 422;
+    if (int status = status_of(heif_decode_image(handle, &out->image, heif_colorspace_RGB,
+            heif_chroma_interleaved_RGBA, nullptr))) return status;
     auto* img = out->image;
     out->width = heif_image_get_width(img, heif_channel_interleaved);
     out->height = heif_image_get_height(img, heif_channel_interleaved);
     if (!fits(out->width, out->height)) return 413;
-    out->plane = heif_image_get_plane_readonly2(img, heif_channel_interleaved, &out->stride);
-    return out->plane && out->stride >= out->width * 4 ? 0 : 422;
+    size_t stride;
+    uint8_t* plane = heif_image_get_plane2(img, heif_channel_interleaved, &stride);
+    const size_t row = 4 * out->width;
+    if (!plane || stride < row) return 422;
+    for (uint32_t y = 1; y < out->height; y++)
+        std::memmove(plane + y * row, plane + y * stride, row);
+    out->pixels = plane;
+    return 0;
 } catch (std::bad_alloc&) {
     return 413;
 } catch (...) {

@@ -1,0 +1,248 @@
+/* vp8/encoder.c against the decoder of libwebp. Each block is predicted from
+ * the ones before it, so any difference between both adds up over a picture.
+ * With fine quantizers that leaves the bounds here. */
+#include <webp/decode.h>
+#include "../vp8/encoder.c"
+#include "check.h"
+
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, KINDS };
+
+typedef struct {
+	int w, h, planar, opaque;
+	uint8_t *pixels, *alpha, *planes;
+} Source;
+
+static Error errors[2][2];         /* brightness and colors, with fine quantizers and all others */
+static long pictures;
+
+static uint8_t
+value_at(enum Kind kind, int x, int y, int channel, unsigned base)
+{
+	switch (kind) {
+	case FLAT: return base >> 8 * channel;
+	case SMOOTH: return 128 + 100 * sin((x + (channel + 1) * 0.3 * y) * (1 + (base & 7)) / 40 + channel);
+	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
+	case BLACK_AND_WHITE: return 255 * some(2);
+	default: return some(256);
+	}
+}
+
+static Source
+draw(void)
+{
+	Source p = { .planar = some(2), .opaque = some(2) };
+	const enum Kind kind = some(KINDS);
+	const unsigned base = some(1 << 24);
+	const int wide = !some(10);
+	p.w = 1 + some(wide ? 700 : 80);
+	p.h = 1 + some(80);
+	const int stride = vp8_stride(p.w), rows = vp8_rows(p.h);
+	if (p.planar) {
+		p.planes = malloc((size_t) stride * rows * 3 / 2);
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < stride; x++)
+				p.planes[y * stride + x] = 16 + value_at(kind, x, y, 0, base) * 219 / 255;
+		for (int i = 0; i < 2; i++)
+			for (int y = 0; y < rows / 2; y++)
+				for (int x = 0; x < stride / 2; x++)
+					p.planes[(stride * rows) + (i * rows / 2 + y) * stride / 2 + x] = 16 + value_at(kind, x, y, 1 + i, base) * 224 / 255;
+		return p;
+	}
+	p.pixels = malloc(4 * (size_t) p.w * p.h);
+	p.alpha = malloc((size_t) p.w * p.h);
+	for (int i = 0; i < p.w * p.h; i++) {
+		for (int c = 0; c < 3; c++)
+			p.pixels[4 * i + c] = value_at(kind, i % p.w, i / p.w, c, base);
+		p.alpha[i] = p.pixels[4 * i + 3] = p.opaque || i / p.w / 9 % 3 ? 255 : some(3) ? 0 : some(256);
+	}
+	return p;
+}
+
+static void
+drop(Source *p)
+{
+	free(p->pixels);
+	free(p->alpha);
+	free(p->planes);
+}
+
+/* Any error in the pixels of a hidden macroblock is fine. */
+static int
+hidden(const Source *p, int x, int y)
+{
+	if (!p->alpha)
+		return 0;
+	for (int v = y & ~15; v < smaller((y & ~15) + 16, p->h); v++)
+		for (int u = x & ~15; u < smaller((x & ~15) + 16, p->w); u++)
+			if (!p->alpha[v * p->w + u])
+				return 1;
+	return 0;
+}
+
+/* The mean of up to four pixels, which share a color */
+static double
+color_of(const Source *p, int x, int y, const double factor[3])
+{
+	double sum = 0;
+	for (int v = 0; v < 2; v++)
+		for (int u = 0; u < 2; u++) {
+			const uint8_t *const q = p->pixels + 4 * (smaller(2 * y + v, p->h - 1) * p->w + smaller(2 * x + u, p->w - 1));
+			for (int c = 0; c < 3; c++)
+				sum += q[c] * factor[c];
+		}
+	return 128 + sum / 4;
+}
+
+static void
+compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine)
+{
+	uint8_t *const file = calloc(1, size + 21);
+	memcpy(file, "RIFF\0\0\0\0WEBPVP8 ", 16);
+	const uint32_t whole = 12 + size + (size & 1), part = size;
+	memcpy(file + 4, &whole, 4);
+	memcpy(file + 16, &part, 4);
+	memcpy(file + 20, payload, size);
+	WebPDecoderConfig c;
+	WebPInitDecoderConfig(&c);
+	c.options.bypass_filtering = 1;    /* so that these are the pixels which predict others */
+	c.output.colorspace = MODE_YUV;
+	pictures++;
+	if (WebPDecode(file, whole + 8, &c) != VP8_STATUS_OK || c.output.width != p->w || c.output.height != p->h) {
+		fail("%s: not decodable", name);
+		free(file);
+		return;
+	}
+	/* Blue, green and red */
+	static const double luma[3] = { 25.064 / 256, 129.057 / 256, 65.738 / 256 };
+	static const double colors[2][3] = { { 112.439 / 256, -74.494 / 256, -37.945 / 256 }, { -18.285 / 256, -94.154 / 256, 112.439 / 256 } };
+	const WebPYUVABuffer *const got = &c.output.u.YUVA;
+	const int stride = vp8_stride(p->w), rows = vp8_rows(p->h);
+	double most = 0;
+	for (int y = 0; y < p->h; y++)
+		for (int x = 0; x < p->w; x++) {
+			if (hidden(p, x, y))
+				continue;
+			double want = 16;
+			if (p->planar)
+				want = p->planes[y * stride + x];
+			else
+				for (int c = 0; c < 3; c++)
+					want += p->pixels[4 * (y * p->w + x) + c] * luma[c];
+			most = fmax(most, add_error(&errors[0][!fine], got->y[y * got->y_stride + x] - want));
+		}
+	for (int i = 0; i < 2; i++)
+		for (int y = 0; y < (p->h + 1) / 2; y++)
+			for (int x = 0; x < (p->w + 1) / 2; x++) {
+				if (hidden(p, 2 * x, 2 * y))
+					continue;
+				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] : color_of(p, x, y, colors[i]);
+				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
+			}
+	if (fine && most > 9)
+		fail("%s: a sample is wrong by %.1f", name, most);
+	WebPFreeDecBuffer(&c.output);
+	free(file);
+}
+
+static int
+add(Vp8 *v, const Source *p)
+{
+	/* Nothing may depend on what is behind the rows. */
+	const int stride = p->w + some(9);
+	if (p->planar)
+		return vp8_add_planes(v, p->planes, p->w, p->h);
+	uint8_t *const pixels = malloc(4 * ((size_t) stride * (p->h - 1) + p->w));
+	for (int y = 0; y < p->h; y++)
+		memcpy(pixels + 4 * (size_t) y * stride, p->pixels + 4 * (size_t) y * p->w, 4 * p->w);
+	const int added = vp8_add(v, pixels, 4 * stride, p->w, p->h, p->opaque ? NULL : p->alpha);
+	free(pixels);
+	return added;
+}
+
+/* Pictures of the same queue share their probabilities, and nothing else. */
+static void
+check(int round)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, some(101));
+	const int fine = some(4);
+	if (fine)
+		t.step = some(6);
+	t.parts = some(3) ? 0 : 1 << some(4);
+	/* Large pictures are coded in several runs. */
+	if (some(2))
+		t.symbols = 3000;
+	Vp8 *const v = vp8_new(&t);
+	const int count = 1 + some(some(4) ? 3 : VP8_QUEUE);
+	for (int again = 0; again < 2; again++) {
+		Source list[VP8_QUEUE];
+		for (int i = 0; i < count; i++) {
+			list[i] = draw();
+			if (!add(v, &list[i]))
+				fail("round %d: out of memory", round);
+		}
+		if (vp8_count(v) != count || !vp8_flush(v))
+			fail("round %d: cannot code %d pictures", round, count);
+		for (int i = 0; i < count; i++) {
+			const size_t size = vp8_size(v, i);
+			uint8_t *const payload = malloc(size);
+			Output out = { 0 };
+			vp8_write(v, i, &out);
+			uint8_t *to = payload;
+			for (const Piece *p = out.first; p; to += p->size, p = p->next)
+				memcpy(to, p->data, p->size);
+			output_clear(&out);
+			char name[100];
+			snprintf(name, sizeof(name), "round %d, picture %d of %d, %dx%d%s, step %d", round, i, count, list[i].w, list[i].h,
+				list[i].planar ? ", planes" : list[i].opaque ? "" : ", alpha", t.step);
+			compare(name, &list[i], payload, size, fine);
+			free(payload);
+			drop(&list[i]);
+		}
+	}
+	vp8_free(v);
+}
+
+/* The format has 19 bits for the size of the modes. Even with the least likely
+ * ones, this is enough for 16231 macroblocks. Then the encoder has to notice. */
+static void
+check_modes(void)
+{
+	enum { W = 8192 };
+	Vp8Tuning t;
+	vp8_tuning(&t, 90);
+	Vp8 *const v = vp8_new(&t);
+	for (int i = 0; i < 4; i++)
+		v->large_score[i] = 1 << 28;
+	for (int above = 0; above < SUBMODES; above++)
+		for (int left = 0; left < SUBMODES; left++)
+			for (int mode = 0; mode < SUBMODES; mode++)
+				v->submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
+	for (int rows = 31; rows <= 45; rows += 14) {
+		const int h = 16 * rows, large = W / 16 * rows > 16231;
+		uint8_t *const pixels = malloc(4 * W * h);
+		for (int i = 0; i < 4 * W * h; i++)
+			pixels[i] = i % 4 == 3 ? 255 : 128;
+		if (!vp8_add(v, pixels, 4 * W, W, h, NULL))
+			fail("%d rows of macroblocks: out of memory", rows);
+		if (vp8_flush(v) == large)
+			fail("%d rows of macroblocks: %s", rows, large ? "their modes should need too many bits" : "they should fit");
+		printf("lossy: %zu bytes for the modes of %d macroblocks\n", part_size(v->frames[0].mode_part), W / 16 * rows);
+		free(pixels);
+	}
+	vp8_free(v);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 300);
+	for (int i = 0; i < n; i++)
+		check(i);
+	check_modes();
+	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
+		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
+	printf("with coarse quantizers %.1f (%.2f) and %.1f (%.2f)\n",
+		errors[0][1].most, root_mean_square(&errors[0][1]), errors[1][1].most, root_mean_square(&errors[1][1]));
+	return finish();
+}

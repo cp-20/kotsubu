@@ -9,7 +9,7 @@ import heicFactory from "./wasm/heic.mjs";
 import heic from "./wasm/heic.wasm";
 
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
-export const { convert, optimize, metadata } = createAPI({
+export const { convert, optimize, metadata, warmUp } = createAPI({
     core: () => instantiate(rasterFactory, raster),
     rare: () => new WebAssembly.Instance(rare).exports,
     avif: () => instantiate(avifFactory, avif),

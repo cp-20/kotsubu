@@ -4,33 +4,25 @@
 #include <stdint.h>
 #include <webp/encode.h>
 #include <webp/mux_types.h>
+#include "geometry.h"
+#include "output.h"
+#include "resize.h"
 
-#define PROXY_ICC_LIMIT 1024
-
-typedef struct Filter Filter;
 int exif_orientation(const uint8_t *bytes, size_t len);
-Filter *resize_new(size_t w, size_t h, size_t tw, size_t th,
-	int orientation, int alpha, size_t pad_x, size_t pad_y, int kernel);
-int resize_row(Filter *filter, const uint8_t *row, uint8_t *output);
-int resize_frame(Filter *filter, const uint8_t *pixels, uint8_t *output,
-	size_t top, size_t bottom);
-void resize_free(Filter *filter);
-
-enum Kernel {
-	KERNEL_LANCZOS,
-	KERNEL_AREA,
-	KERNEL_GRID,
-};
 
 typedef struct {
-	uint8_t *src;
+	uint8_t *src;                /* the file, which belongs to the picture */
 	size_t len;
+	int type;                    /* its first byte, or 0 for pixels */
 	int size;
 	int lossless;
 	int animated;
 	int bound_w, bound_h;
 	int source_w, source_h, frames;
 	int transpose, target, general, orientation;
+	/* After a lack of memory: use the ways for which Memory.lean proves
+	 * that there is enough. They are slower, or lead to larger files. */
+	int careful;
 	size_t budget;
 	int resized;
 	int width;
@@ -39,34 +31,37 @@ typedef struct {
 	unsigned pad_y;
 	enum Kernel kernel;
 	uint8_t *frame;
+	/* Instead of the frame: brightness, then both colors at half the size,
+	 * as vp8_add_planes() takes them */
+	uint8_t *planes;
 	uint8_t *scratch;
 	Filter *filter;
-#ifdef PROXY_ICC_LIMIT
 	WebPData profile;
-#endif
 } Image;
 
-#ifdef PROXY_ICC_LIMIT
-int keep_rgb_profile(Image *img, const uint8_t *p, size_t n);
-#endif
+/* Check the size of the source, and choose that of the result. */
 int dimensions_limit(Image *img, int w, int h, int pixels);
 int dimensions(Image *img, int w, int h);
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact);
 int palette_art(const uint8_t *bgra, size_t pixels);
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent);
 int prepare(Image *img, int w, int h, int orientation, int alpha);
+/* Allocate the frame for the result. Its content is undefined for a still. */
+int new_frame(Image *img);
+void free_frame(Image *img);
+/* Everything except for the frame or the planes, once these are complete */
+void free_source(Image *img);
+int prepare_planes(Image *img, int orientation);
 int from_pixels(Image *img, int w, int h, int orientation, int alpha);
-int proxy_png(Image *img);
-int encode_rect(const WebPConfig *config, const uint8_t *bgra, int stride,
-	int w, int h, uint8_t **release, WebPData *out);
-void prepare_encoding(Image *img, WebPConfig *config, unsigned index);
-int convert_gif(Image *img, WebPConfig *config, WebPData *out);
-enum Output { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT, PNG_FRAME };
+int encode_webp(const WebPConfig *config, Image *img, Output *out);
+void prepare_encoding(const Image *img, WebPConfig *config);
+int convert_gif(Image *img, WebPConfig *config, Output *out);
+enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT, PNG_FRAME };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */
-int encode_still(Image *img, WebPConfig *config, WebPData *out);
+int encode_still(Image *img, WebPConfig *config, Output *out);
 int decode_still(Image *img);
 int decode_tiff(Image *img);
-int add_rgb_profile(const WebPData *profile, WebPData *encoded);
+int add_rgb_profile(const WebPData *profile, int w, int h, Output *file);
 int save_profile(Image *img, const uint8_t *profile, size_t length);
-int decode_webp_animation(Image *img, WebPConfig *config, WebPData *out);
+int decode_webp_animation(Image *img, WebPConfig *config, Output *out);

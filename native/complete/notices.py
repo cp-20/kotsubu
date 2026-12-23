@@ -53,7 +53,7 @@ changes to the LGPL libraries is intended.""")
         add(name, "\n\n".join(f.read_text().strip() for f in files))
     text = "\n\n".join(sections)
     for name in ["libpng", "libjpeg-turbo", "libwebp and libsharpyuv (WebAssembly adaptations)",
-                 "zlib-ng", "libdeflate", "libnsgif", "Abel Regular", "TIFF 4.7.2", "libavif 1.4.2",
+                 "zlib-ng", "Abel Regular", "TIFF 4.7.2", "libavif 1.4.2",
                  "libaom 3.15.3", "libheif 1.23.7", "libde265 1.1.3"]:
         if f"----- {name} -----" not in text:
             raise ValueError("missing codec notice for " + name)

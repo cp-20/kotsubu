@@ -3,6 +3,7 @@ import { readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
 import { identify, mime } from "./engine/policy.mjs";
+import { samples } from "./engine/samples.mjs";
 
 const outputs = ["webp", "png", "jpeg", "baseline-jpeg", "avif"];
 const raster = new Set(["jpeg", "png", "gif", "webp", "tiff"]);
@@ -67,9 +68,20 @@ export function createAPI(factories) {
             return { action: "svg", data: result.data, format, contentType };
         return { action: "encoded", data: result.data, format, contentType, width, height, frames };
     }
+    // V8 compiles a Wasm function when it first runs. Do this for the common
+    // paths before a request has to pay for it.
+    async function warmUp() {
+        for (const [size, text] of samples) {
+            const bytes = Uint8Array.from(atob(text), c => c.charCodeAt(0));
+            if (lite && !raster.has(identify(bytes))) continue;
+            await run(bytes, { width: size, height: size }, "convert");
+            await run(bytes, { width: size, height: size }, "optimize");
+        }
+    }
     return {
         convert: (input, options) => run(input, options, "convert"),
         optimize: (input, options) => run(input, options, "optimize"),
         metadata: (input, options) => run(input, options, "metadata"),
+        warmUp,
     };
 }

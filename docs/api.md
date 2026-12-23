@@ -3,7 +3,7 @@
 [Quick start](../README.md) · [Worker example](../examples/worker) · [Performance](../bench/README.md)
 
 Both `kotsubu` and `kotsubu/lite` export `convert`, `optimize`, `metadata`,
-`KotsubuError` and `MAX_INPUT_BYTES`. They use the same raster codec.
+`warmUp`, `KotsubuError` and `MAX_INPUT_BYTES`. They use the same raster codec.
 Each entry manages its own instances, so import just one in a Worker.
 
 ## Choose a function
@@ -107,12 +107,13 @@ Narrow on `action` before reading dimensions.
 | `"original"` | Kotsubu copied the input, including any embedded metadata. |
 | `"svg"` | A compact SVG beat the original. The vector can keep its intrinsic dimensions. |
 
-An unsupported animation output can keep the original. A GIF encoder may
-stop early once the remaining frame headers alone make a smaller output
-impossible. This means a returned original need not have been fully decoded.
-Invalid or unsupported files can still raise errors. SVG with removed
-active content cannot win solely because its unfiltered source is shorter.
-If no acceptable SVG or raster fits the byte budget, the call fails.
+The original also comes back if it is [too large to
+convert](#resource-bounds), or if the requested format cannot hold its
+animation. A GIF encoder may stop early once the remaining frame headers
+alone make a smaller output impossible. So a returned original need not have
+been fully decoded. Damaged and unsupported files raise errors. SVG with
+removed active content cannot win solely because its unfiltered source is
+shorter. If no acceptable SVG or raster fits the byte budget, the call fails.
 
 ## metadata(input, bounds?)
 
@@ -128,10 +129,30 @@ const info = await metadata(input, { width: 96 });
 console.log(info.originalWidth, info.width, info.frames);
 ```
 
-This operation can decode, resize and encode a raster. It can hit the same
-resource limits as a conversion. If you plan to convert, use the dimensions
-that `convert` already returns. Do not use `metadata` as an inexpensive check
-on unbounded uploads.
+This reads the whole file, like a conversion to a tiny picture. So it also
+works if a raster result with these bounds would be too large. If you plan to
+convert, use the dimensions that `convert` already returns. Do not use
+`metadata` as an inexpensive check on unbounded uploads.
+
+## warmUp()
+
+Returns a `Promise<void>` after converting a few tiny built-in pictures. V8
+compiles each Wasm function when it runs for the first time. Without this
+call, the first requests of every new isolate pay for that. In a Worker,
+call it once in the global scope.
+
+```ts
+import { convert, warmUp } from "kotsubu/lite";
+
+await warmUp();
+```
+
+The global scope runs before the first request. Its time counts towards the
+[startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
+of a Worker, not towards the CPU limit of a request. That is one second, and
+a deployed Worker with the full entry started in less than 0.1 seconds. The
+pictures cover PNG, JPEG, GIF and, in the full entry, SVG input with WebP
+output. Other formats still compile on their first use.
 
 ## Formats
 
@@ -149,10 +170,11 @@ on unbounded uploads.
 | HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |
 
 WebP is the default animation target. PNG uses APNG for a sequence. The full
-entry can also encode AVIF sequences. If a target cannot preserve an
-animation, `convert` reports an error. Container timing is represented in
-milliseconds. For example, a zero-duration WebP frame cannot be preserved
-by the AVIF writer. JPEG output is progressive unless you request
+entry can also encode AVIF sequences. JPEG cannot hold an animation, so
+`convert` reports an error. Timing is kept in whole milliseconds. A frame
+lasts at most 4.6 hours, and at least one millisecond in AVIF. PNG stores
+delays above 65 seconds less precisely. WebP repeats an animation at most
+65,535 times. JPEG output is progressive unless you request
 `"baseline-jpeg"`. Both variants report `"jpeg"` and composite alpha on white.
 
 WebP at Q100 uses VP8L for every frame. At Q90–99, some low-color images use
@@ -160,7 +182,20 @@ VP8L too. Other images use VP8 with the requested quality. PNG ignores
 `quality`. JPEG at Q100 remains lossy. Decoding, orientation, color handling,
 8-bit normalization and resampling occur before encoding. A lossless encoder
 preserves its input pixels. It does not guarantee byte-for-byte reproduction
-of the source, original color profiles or hidden RGB beneath zero alpha.
+of the source or hidden RGB beneath zero alpha.
+
+RGB color profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
+attached to WebP, JPEG and PNG results, except in APNG. Kotsubu never applies
+a profile to the pixels. It ignores those of other formats.
+
+These kinds of files are not supported:
+
+- JPEG with two components, or without its height in the header.
+- TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
+  floating-point numbers of 16 or 64 bits or in tiles, with 16-bit CMYK, or
+  with ZSTD, LZMA, LERC or JBIG compression.
+- BMP from OS/2 2.x, or with RLE24, JPEG or PNG data.
+- HEIF with other codecs than HEVC and AV1.
 
 ### SVG
 
@@ -175,23 +210,56 @@ untrusted uploads.
 
 ### Resource bounds
 
-The following are ceilings. Decoders, scratch space, frame counts and the
-host's total memory budget can reduce the practical limit. A valid file can
-still fail if its decoded representation is too large.
+A file can have 8 MiB, and each side of an image 8192 pixels. The number of
+pixels, or the size of the canvas of an animation, decides what converts. Every
+valid file does up to the first number. Up to the second one, it depends on how
+much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
+[See how we know](correctness.md).
 
-| Resource | Limit or behavior |
+| Source | Always converts up to | Can convert up to |
+| --- | --- | --- |
+| JPEG | 52,428,800 | 52,428,800 |
+| JPEG of a [rare kind](#rare-jpeg-files) | 2,097,152 | 52,428,800 |
+| PNG | 12,000,000 | 16,777,216 |
+| WebP and GIF with a single frame | 12,000,000 | 12,000,000 |
+| Animated GIF | 2,097,152 | 12,000,000 |
+| Animated WebP | 2,097,152 | 6,000,000 |
+| APNG | 2,097,152 | 2,097,152 |
+| TIFF | 2,097,152 | 4,194,304 |
+| BMP | 4,194,304 | 4,194,304 |
+| AVIF and HEIC | 1,000,000 | 4,194,304 |
+| SVG | No guarantee | A result of 2,097,152 |
+
+- PNG files with more than 12,000,000 pixels need sides up to 4096 and a result
+  with sides up to 1024. They cannot be interlaced, rotated or need a gamma
+  correction.
+- The guarantee for TIFF is for strips or tiles with up to 2,097,152 pixels and
+  8 bytes for each of them. That for AVIF and HEIC is for sides up to 4096.
+- SVG files can have 1 MiB.
+
+A result has limits too. Use `width` and `height` to stay below them.
+
+| Result | Most pixels |
 | --- | --- |
-| Input | 8 MiB per call. The general SVG reader accepts up to 1 MiB. |
-| Raster dimensions | At most 8192 per side. Common paths cap the source at 12,000,000 pixels. |
-| WebP output | Up to 6,000,000 pixels, or 2,400,000 at Q100. |
-| AVIF and HEIC input | Up to 4,194,304 pixels per image. |
-| AVIF output, APNG canvas, general SVG render | Up to 2,097,152 pixels. |
-| Animation | Up to 1,000 frames, with additional input and output pixel budgets. |
+| WebP, JPEG, PNG | 6,000,000 |
+| WebP at Q100 | 2,400,000 |
+| AVIF | 1,200,000, with both sides rounded up to multiples of 64. An animation always converts up to 512 × 512. |
+
+An animation can have 1000 frames, with 67,108,864 pixels before and 16,777,216
+after resizing for all of them together. Its result can have 12 MiB.
 
 These limits protect individual processing paths. They are not a limit on
 RSS or a guarantee that several large conversions can run concurrently.
-An encoder can also produce a file larger than the input limit. Check the
-size before feeding an output back to the library.
+A large image can also take more CPU time than a Worker has. An encoder can
+produce a file larger than the input limit. Check the size before feeding an
+output back to the library.
+
+#### Rare JPEG files
+
+A JPEG file with several scans, such as a progressive one, is of a rare kind
+if it has arithmetic coding, lossless compression, 12 bits per sample, more
+than 128 scans or unusual sampling factors, like more samples for a color
+than for the brightness.
 
 ## Errors
 
@@ -219,6 +287,14 @@ Node.js loads modules from the installed package on demand. The JS wrapper
 is asynchronous. Image processing inside an instance is synchronous and
 uses one thread. For a busy Node.js process, consider a bounded worker-thread
 pool and measure its total memory.
+
+Cloudflare can stop a request that exceeds its CPU limit in the middle of a
+conversion. The isolate then serves other requests. Their conversions get a
+new instance, so they do not depend on what the stopped one left in memory.
+
+A conversion that runs out of memory starts again in a new instance, in a way
+that needs less of it. This only happens to large images that are hard to
+compress. It takes longer, and WebP files become larger.
 
 `optimize` can overlap partial decoding with a slow byte stream for some
 bounded JPEG, PNG and GIF to WebP conversions. It keeps the source until it

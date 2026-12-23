@@ -1,0 +1,103 @@
+# What is proven, and what is tested
+
+[API](api.md) · [Contributing](../CONTRIBUTING.md)
+
+A valid image of a supported kind should always convert to a correct picture,
+up to the [documented sizes](api.md#resource-bounds). Tests alone cannot show
+that, because there are too many possible images. So a computer checks proofs
+of the parts where a rare input could cause trouble. Tests cover the rest.
+
+| Question | Answer |
+| --- | --- |
+| Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
+| Is there enough memory for each accepted size? | [Proven for the common formats](#memory), with two assumptions that are tested |
+| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic), on the compiled code |
+| Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
+
+`npm run test:native` checks the proofs and compares the C code with other
+decoders. `npm test` and `npm run test:formats` test the whole package.
+
+## Sizes
+
+[Geometry.lean](../native/Geometry.lean) defines which sources are accepted,
+how large a result is, how far a JPEG file is reduced while it is decoded, and
+where the JPEG writer keeps its data. The code in C and JavaScript is generated
+from these definitions. For every size of a source and every bounding box:
+
+- The result fits into the box, is never larger than the source and has the
+  same proportions, up to a pixel.
+- The resizers accept whatever the readers pass on.
+- No step leaves the range of its integer type, whatever a file claims.
+- The JPEG writer reuses the memory of the pixels. It never overwrites one
+  that it still needs.
+
+## Memory
+
+The common module can have 64 MiB of memory. [Memory.lean](../native/Memory.lean)
+proves in three steps that no request for memory fails:
+
+1. **The allocator.** A plan tells how much a conversion requests in each of
+   its parts. Then its blocks never reach further than the plan says,
+   wherever malloc puts them.
+2. **The plans.** There is a formula for each kind of conversion, with the
+   size of the file, of the picture and of the result.
+3. **The sums.** No plan needs more than 64 MiB, for any size up to those in
+   the first column of [the table](api.md#resource-bounds).
+
+This relies on two assumptions, and [a test](../test/memory.test.mjs) checks
+both. malloc has to reuse gaps as described there. And the code must not
+request more than its plan. For this, conversions close to the limits run in a
+module that has exactly as much memory as the plan says. The test also knows
+how much some conversions need, so it notices code that requests more.
+
+Pictures that are hard to compress can need more than that at first. Then
+Kotsubu starts again in a new instance and writes the file in a simpler way.
+Such a WebP file is lossless and larger than usual.
+
+There are two limits for the size of a file. A result of an animation can have
+12 MiB. And the proof covers JPEG results up to 25,000,000 bytes. Random noise
+at the largest size and Q100 takes 19.4 million.
+
+The modules for AVIF, HEIC, APNG and BMP have no such proof. Their limits
+follow from measurements with files that need the most memory. The proof also
+says nothing about Cloudflare's limits for CPU time and for the memory of a
+whole isolate.
+
+## Arithmetic
+
+The decoders and encoders work on up to 16 samples at once. They use
+approximations and change the order of steps where that is faster.
+[prove.py](../native/test/prove.py) has the plain formulas from the PNG
+specification, libjpeg and RFC 6386. It executes the compiled functions with
+unknown samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that
+every result equals its formula, whatever the samples are.
+
+| Format | What is proven |
+| --- | --- |
+| PNG | All five filters, for RGB and RGBA |
+| JPEG | The inverse transform with all coefficients and quantization tables, the interpolation of reduced colors, the conversion to RGB, and black in CMYK files |
+| Lossy WebP | The prediction of blocks in all modes and sizes, both inverse transforms, and the conversion from the range of samples in JPEG, which is at most 0.502 away from the exact number |
+| Lossless WebP | The transforms in the simple way to write a file |
+| Resizing | The average of 2 × 2 pixels |
+
+These runs have a few pixels each, since more of them only repeat the same
+steps. The functions are compiled with the options of the package, but in
+modules of their own. To check the tool itself, [another
+test](../native/test/replay.mjs) repeats the runs with random samples in V8 and
+compares every byte.
+
+## Everything else
+
+There are no proofs for the parsers, the entropy coders, the libraries, the
+compilers and V8. These tests cover them:
+
+- [Checks of the C code](../native/test/) compare thousands of random files with
+  the results of exact models, libjpeg-turbo, libpng, zlib-ng and libwebp.
+  Sanitizers stop at any wrong access and at undefined behavior. Many of the
+  files are damaged.
+- [The whole module](../native/test/module.mjs) converts pictures of every size
+  up to 20 × 20 pixels, and animations, under the same sanitizers.
+- [Valid files with unusual properties](../test/valid.test.mjs) have to convert,
+  and so do files of the largest sizes.
+- [Another test](../test/formats.py) compares the pixels, transparency and
+  timing of files from other encoders with Pillow.

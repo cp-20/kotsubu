@@ -12,12 +12,8 @@ typedef struct {
 	int rows; /* fully decoded scanlines or fully encoded animation frames */
 	int ready;
 	WebPConfig config;
-	WebPData movie;
+	Output movie;
 } Flow;
 
-int push_png(Flow *f);
-void drop_png(void *state);
-int push_jpeg(Flow *f);
-void drop_jpeg(void *state);
 int push_gif(Flow *f);
 void drop_gif(void *state);

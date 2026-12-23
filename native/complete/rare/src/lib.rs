@@ -3,7 +3,75 @@
 mod apng;
 mod svg;
 
-use std::{io::Cursor, ptr};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    io::Cursor,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+/// Why there is no picture, as an HTTP status
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Refusal {
+    TooLarge = 413,
+    Unsupported = 415,
+    Damaged = 422,
+}
+
+impl From<image::ImageError> for Refusal {
+    fn from(error: image::ImageError) -> Self {
+        match error {
+            image::ImageError::Limits(_) => Self::TooLarge,
+            image::ImageError::Unsupported(_) => Self::Unsupported,
+            _ => Self::Damaged,
+        }
+    }
+}
+
+impl From<png::DecodingError> for Refusal {
+    fn from(error: png::DecodingError) -> Self {
+        match error {
+            png::DecodingError::LimitsExceeded => Self::TooLarge,
+            _ => Self::Damaged,
+        }
+    }
+}
+
+/// Remembers if there was not enough memory. Rust code traps then.
+struct Memory;
+
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+unsafe impl GlobalAlloc for Memory {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        noted(System.alloc(layout))
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        noted(System.alloc_zeroed(layout))
+    }
+    unsafe fn realloc(&self, old: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        noted(System.realloc(old, layout, size))
+    }
+    unsafe fn dealloc(&self, old: *mut u8, layout: Layout) {
+        System.dealloc(old, layout)
+    }
+}
+
+fn noted(new: *mut u8) -> *mut u8 {
+    if new.is_null() {
+        REFUSED.store(true, Relaxed);
+    }
+    new
+}
+
+#[global_allocator]
+static MEMORY: Memory = Memory;
+
+/// See memory.c for the other modules.
+#[no_mangle]
+pub extern "C" fn exhausted() -> bool {
+    REFUSED.load(Relaxed)
+}
 
 struct Image {
     width: u32,
@@ -14,6 +82,8 @@ struct Image {
     vector: Vec<u8>,
     safe_source: bool,
     original: (u32, u32),
+    /// Why there are no pixels, if a file still has other results
+    refusal: Refusal,
     decoder: Option<Box<apng::Animation>>,
 }
 
@@ -28,6 +98,7 @@ impl Image {
             vector: Vec::new(),
             safe_source: true,
             original: (width, height),
+            refusal: Refusal::Unsupported,
             decoder: None,
         }
     }
@@ -37,7 +108,7 @@ fn bounded(w: u32, h: u32, pixels: u32) -> bool {
     (1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= pixels
 }
 
-fn raster(bytes: &[u8], format: image::ImageFormat) -> Option<Image> {
+fn raster(bytes: &[u8], format: image::ImageFormat) -> Result<Image, Refusal> {
     use image::{ImageReader, Limits};
     let mut src = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
@@ -45,16 +116,16 @@ fn raster(bytes: &[u8], format: image::ImageFormat) -> Option<Image> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(20 << 20);
     src.limits(limits);
-    let mut decoder = src.into_decoder().ok()?;
+    let mut decoder = src.into_decoder()?;
     use image::ImageDecoder;
     let (w, h) = decoder.dimensions();
     if !bounded(w, h, 4 << 20) || decoder.total_bytes() > 20 << 20 {
-        return None;
+        return Err(Refusal::TooLarge);
     }
-    let orientation = decoder.orientation().ok()?;
-    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Some(Image::still(
+    Ok(Image::still(
         image.width(),
         image.height(),
         image.into_rgba8().into_raw(),
@@ -74,6 +145,8 @@ pub struct Header {
     safe_source: u32,
     original_width: u32,
     original_height: u32,
+    /// If the width is zero
+    status: u32,
 }
 
 // Only the fixed-width header is shared with JavaScript. All buffer
@@ -96,7 +169,8 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
 
 /// # Safety
 /// Input is the unique allocation returned by alloc(len). Ownership
-/// transfers even if the reader rejects the file.
+/// transfers even if the reader rejects the file. The result is a status
+/// then, which is smaller than any address of a Reader.
 #[no_mangle]
 pub unsafe extern "C" fn open_image(
     ptr: *mut u8,
@@ -111,10 +185,11 @@ pub unsafe extern "C" fn open_image(
         0 => svg::read(&bytes, x, y, mode),
         1 => raster(&bytes, image::ImageFormat::Bmp),
         2 => apng::open(bytes),
-        _ => None,
+        _ => Err(Refusal::Unsupported),
     };
-    let Some(image) = decoded else {
-        return ptr::null_mut();
+    let image = match decoded {
+        Ok(image) => image,
+        Err(refusal) => return ptr::without_provenance_mut(refusal as usize),
     };
     let header = Header {
         width: image.width,
@@ -128,23 +203,25 @@ pub unsafe extern "C" fn open_image(
         safe_source: u32::from(image.safe_source),
         original_width: image.original.0,
         original_height: image.original.1,
+        status: image.refusal as u32,
     };
     Box::into_raw(Box::new(Reader { header, image }))
 }
 
 /// # Safety
-/// A live, exclusively borrowed object returned by open_image.
+/// A live, exclusively borrowed object returned by open_image. Returns a
+/// status, or zero.
 #[no_mangle]
-pub unsafe extern "C" fn next_image(reader: *mut Reader) -> bool {
+pub unsafe extern "C" fn next_image(reader: *mut Reader) -> u32 {
     let r = &mut *reader;
     let img = &mut r.image;
     if let Some(ref mut apng) = img.decoder {
-        let Some(ms) = apng.next(&mut img.pixels, img.width, img.height) else {
-            return false;
-        };
-        r.header.ms = ms;
+        match apng.next(&mut img.pixels, img.width, img.height) {
+            Ok(ms) => r.header.ms = ms,
+            Err(refusal) => return refusal as u32,
+        }
     }
-    true
+    0
 }
 
 /// # Safety
@@ -164,8 +241,25 @@ mod tests {
             let input = alloc(n);
             assert!(!input.is_null());
             unsafe {
-                assert!(open_image(input, n, 99, 0, 0, 0).is_null());
+                assert_eq!(open_image(input, n, 99, 0, 0, 0).addr(), 415);
             }
         }
+    }
+    fn bitmap(w: i32, h: i32) -> Vec<u8> {
+        let mut b = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend(b"\x01\0\x18\0");
+        b.resize(54, 0);
+        b
+    }
+
+    #[test]
+    fn refusals_tell_limits_from_damage() {
+        let read = |b: &[u8]| raster(b, image::ImageFormat::Bmp).map(|_| ()).unwrap_err();
+        assert_eq!(read(&bitmap(4096, 1025)), Refusal::TooLarge);
+        assert_eq!(read(&bitmap(8193, 1)), Refusal::TooLarge);
+        assert_eq!(read(&bitmap(4, 4)), Refusal::Damaged);
+        assert_eq!(read(b"BM"), Refusal::Damaged);
     }
 }

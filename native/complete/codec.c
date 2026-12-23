@@ -2,22 +2,29 @@
  * readers and AVIF/HEIC codecs are independent WebAssembly modules. */
 #include "../codec.h"
 #include "flow.h"
+#include "../jpeg-reader.h"
+#include "../png-reader.h"
+#include "../shrink.h"
+#include "../webp.h"
+#include "../webp-reader.h"
 #include <emscripten/emscripten.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <jpeglib.h>
+#include <jerror.h>
 #include <png.h>
-#include <webp/demux.h>
-#include <webp/mux.h>
 
+/* The last conversion, until free_output(). The orientation is only for
+ * status 416. */
 typedef struct {
-	uint8_t *data;
-	size_t size;
+	int status;
 	int w, h, source_w, source_h, frames, general, orientation;
+	Output out;
 } Result;
-_Static_assert(sizeof(Result) == 36, "Update core.mjs when changing the wasm32 result ABI");
+_Static_assert(sizeof(Result) == 44, "Update core.mjs when changing the wasm32 result ABI");
+static Result last;
 
 static void
 swap_rb(uint8_t *pixels, size_t length)
@@ -33,20 +40,34 @@ int
 save_profile(Image *img, const uint8_t *p, size_t n)
 {
 	/* Only RGB profiles describe the decoded BGRA frame. Never attach
-	 * a gray or CMYK profile to an RGB result. Bound opaque metadata. */
-	if (n < 132 || n > 256 * 1024 || memcmp(p + 16, "RGB ", 4) ||
-		memcmp(p + 36, "acsp", 4) || png_get_uint_32(p) != n || img->profile.size)
+	 * a gray or CMYK profile to an RGB result. Bound opaque metadata.
+	 * libpng refuses to write a profile whose size does not fit. */
+	if (n < 132 || n > MOST_PROFILE || memcmp(p + 16, "RGB ", 4) ||
+		memcmp(p + 36, "acsp", 4) || png_get_uint_32(p) != n || (p[8] > 3 && n & 3) || img->profile.size)
 		return 0;
 	WebPData profile = { p, n };
 	return WebPDataCopy(&profile, &img->profile) ? 0 : 413;
 }
 
+/* The coefficients of a component. libjpeg asks its memory manager for them. */
+struct jvirt_barray_control {
+	size_t start;                /* in a row of MCUs, in bytes */
+	int across, down;            /* blocks in a row of MCUs */
+	JBLOCKROW row[2];
+};
+
 typedef struct {
 	struct jpeg_error_mgr err;
 	jmp_buf env;
 	struct jpeg_compress_struct c;
-	uint8_t *row, *buffer;
-	unsigned long size;
+	struct jpeg_destination_mgr to;
+	Output *out;
+	size_t room;                 /* of its last piece */
+	uint8_t *blocks[1024];       /* the coefficients of each row of MCUs */
+	int extra;                   /* the rows of these with their own memory */
+	struct jvirt_barray_control array[3];
+	int arrays;
+	uint8_t *row;
 } JpegWriter;
 
 static void
@@ -56,74 +77,130 @@ jpeg_error(j_common_ptr c)
 	longjmp(w->env, 1);
 }
 
+static void
+jpeg_open_piece(j_compress_ptr c)
+{
+	JpegWriter *w = (JpegWriter *) c->err;
+	w->to.next_output_byte = output_space(w->out, 1, &w->room);
+	if (!w->to.next_output_byte)
+		ERREXIT(c, JERR_OUT_OF_MEMORY);
+	w->to.free_in_buffer = w->room;
+}
+
+static boolean
+jpeg_next_piece(j_compress_ptr c)
+{
+	JpegWriter *w = (JpegWriter *) c->err;
+	output_used(w->out, w->room);
+	jpeg_open_piece(c);
+	return TRUE;
+}
+
+static void
+jpeg_close_piece(j_compress_ptr c)
+{
+	JpegWriter *w = (JpegWriter *) c->err;
+	output_used(w->out, w->room - w->to.free_in_buffer);
+}
+
+/* All coefficients of a row of MCUs follow each other. */
+static jvirt_barray_ptr
+jpeg_array(j_common_ptr c, int pool, boolean zero, JDIMENSION across, JDIMENSION rows, JDIMENSION down)
+{
+	JpegWriter *w = (JpegWriter *) c->err;
+	struct jvirt_barray_control *const a = &w->array[w->arrays], *const before = w->arrays++ ? a - 1 : NULL;
+	*a = (struct jvirt_barray_control) { .across = across, .down = down,
+		.start = before ? before->start + before->across * before->down * sizeof(JBLOCK) : 0 };
+	return a;
+}
+
+static JBLOCKARRAY
+jpeg_blocks(j_common_ptr c, jvirt_barray_ptr a, JDIMENSION row, JDIMENSION rows, boolean writable)
+{
+	const JpegWriter *w = (JpegWriter *) c->err;
+	a->row[0] = (JBLOCKROW) (w->blocks[row / a->down] + a->start);
+	a->row[1] = a->row[0] + a->across;
+	return a->row;
+}
+
+/* Choose where the coefficients go. They need more memory than the pixels, so
+ * the first rows of MCUs get their own. The others replace pixels. Geometry.lean
+ * proves that they never reach one which is still needed. */
+static int
+place_blocks(JpegWriter *w, const Image *img, int unit)
+{
+	const int row = coefficient_row(img->width, unit), extra = extra_rows(img->width, img->height, unit);
+	for (; w->extra < extra; w->extra++)
+		if (!(w->blocks[w->extra] = malloc(row)))
+			return 0;
+	for (int i = extra; i < mcu_rows(img->height, unit); i++)
+		w->blocks[i] = img->frame + (i - extra) * row;
+	return 1;
+}
+
 static int
 write_jpeg(Image *img, int q, JpegWriter *w)
 {
+	const int width = img->width, height = img->height;
+	/* The side of an MCU. The colors have half the size below quality 90. */
+	const int unit = q < 90 ? 16 : 8;
+	if (!place_blocks(w, img, unit))
+		return 413;
 	struct jpeg_compress_struct *c = &w->c;
 	c->err = jpeg_std_error(&w->err);
 	c->err->error_exit = jpeg_error;
 	if (setjmp(w->env))
-		return 422;
+		return c->err->msg_code == JERR_OUT_OF_MEMORY ? 413 : 500;
 	jpeg_create_compress(c);
-	jpeg_mem_dest(c, &w->buffer, &w->size);
-	c->image_width = img->width;
-	c->image_height = img->height;
+	w->to.init_destination = jpeg_open_piece;
+	w->to.empty_output_buffer = jpeg_next_piece;
+	w->to.term_destination = jpeg_close_piece;
+	c->dest = &w->to;
+	c->mem->request_virt_barray = jpeg_array;
+	c->mem->access_virt_barray = jpeg_blocks;
+	c->image_width = width;
+	c->image_height = height;
 	c->input_components = 3;
 	c->in_color_space = JCS_EXT_BGR;
 	jpeg_set_defaults(c);
 	jpeg_set_quality(c, q, TRUE);
-	if (q >= 90)
+	if (unit == 8)
 		c->comp_info[0].h_samp_factor = c->comp_info[0].v_samp_factor = 1;
 	if (img->target == JPEG_OUT)
 		jpeg_simple_progression(c);
 	c->optimize_coding = TRUE;
-	w->row = malloc(3 * img->width);
+	w->row = malloc(3 * width);
 	if (!w->row)
 		return 413;
 	jpeg_start_compress(c, TRUE);
 	if (img->profile.size)
 		jpeg_write_icc_profile(c, img->profile.bytes, img->profile.size);
 	while (c->next_scanline < c->image_height) {
-		const uint8_t *p = img->frame + c->next_scanline * 4 * img->width;
+		const uint8_t *p = img->frame + c->next_scanline * 4 * width;
 		/* JPEG has no alpha. Composite onto opaque white. */
-		for (int x = 0; x < img->width; x++, p += 4)
+		for (int x = 0; x < width; x++, p += 4)
 			for (int j = 0; j < 3; ++j)
 				w->row[3 * x + j] = 255 - ((255 - p[j]) * p[3] + 127) / 255;
-		if (jpeg_write_scanlines(c, &w->row, 1) != 1)
-			return 422;
+		jpeg_write_scanlines(c, &w->row, 1);
 	}
 	jpeg_finish_compress(c);
 	return 0;
 }
 
-typedef struct {
-	uint8_t *data;
-	size_t capacity, used;
-} PngWriter;
-
 static void
 append_png(png_structp png, png_bytep block, size_t size)
 {
-	PngWriter *w = png_get_io_ptr(png);
-	if (size > (12u << 20) - w->used)
-		png_error(png, "PNG too large");
-	if (w->used + size > w->capacity) {
-		w->capacity = (w->used + size) * 3 / 2 + 512;
-		uint8_t *more = realloc(w->data, w->capacity);
-		if (!more)
-			png_error(png, "PNG allocation failed");
-		w->data = more;
-	}
-	memcpy(w->data + w->used, block, size);
-	w->used += size;
+	if (!output_write(png_get_io_ptr(png), block, size))
+		png_error(png, "Out of memory");
 }
 
+/* libpng has no other reason to fail than a lack of memory. */
 static int
-write_png(Image *img, png_structp png, png_infop info, PngWriter *w)
+write_png(Image *img, png_structp png, png_infop info, Output *out)
 {
 	if (setjmp(png_jmpbuf(png)))
-		return 422;
-	png_set_write_fn(png, w, append_png, NULL);
+		return 413;
+	png_set_write_fn(png, out, append_png, NULL);
 	int opaque = img->target != PNG_FRAME;
 	for (int i = 3; opaque && i < img->width * img->height * 4; i += 4)
 		opaque = img->frame[i] == 255;
@@ -143,38 +220,36 @@ write_png(Image *img, png_structp png, png_infop info, PngWriter *w)
 }
 
 int
-encode_still(Image *img, WebPConfig *config, WebPData *out)
+encode_still(Image *img, WebPConfig *config, Output *out)
 {
+	free_source(img);
 	if (img->target == WEBP_OUT) {
-		prepare_encoding(img, config, 0);
-		return encode_rect(config, img->frame, img->width * 4,
-			img->width, img->height, &img->frame, out);
+		if (!img->planes)
+			prepare_encoding(img, config);
+		return encode_webp(config, img, out);
 	}
 	if (img->target == RGBA_OUT) {
-		out->size = img->width * img->height * 4;
-		swap_rb(img->frame, out->size);
-		out->bytes = img->frame;
+		const size_t size = 4 * img->width * img->height;
+		uint8_t *const pixels = img->frame;
+		swap_rb(pixels, size);
 		img->frame = NULL;
-		return 0;
+		return output_take(out, pixels, size) ? 0 : 413;
 	}
 	if (img->target == PNG_OUT || img->target == PNG_FRAME) {
-		PngWriter w = { 0 };
 		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
 		if (!png)
 			return 413;
 		png_infop info = png_create_info_struct(png);
-		int status = info ? write_png(img, png, info, &w) : 413;
+		const int status = info ? write_png(img, png, info, out) : 413;
 		png_destroy_write_struct(&png, &info);
-		out->bytes = w.data;
-		out->size = w.used;
 		return status;
 	}
-	JpegWriter w = { 0 };
-	int status = write_jpeg(img, (int) config->quality, &w);
+	JpegWriter w = { .out = out };
+	const int status = write_jpeg(img, (int) config->quality, &w);
 	jpeg_destroy_compress(&w.c);
 	free(w.row);
-	out->bytes = w.buffer;
-	out->size = w.size;
+	while (w.extra)
+		free(w.blocks[--w.extra]);
 	return status;
 }
 
@@ -193,87 +268,91 @@ configuration(WebPConfig *config, int quality, int effort, int lossless)
 	return 0;
 }
 
-static int
-finish(Image *img, WebPData *encoded, int status, Result *result)
+/* Free everything except for the result. */
+static const Result *
+finish(Image *img, Output *out, int status)
 {
-	resize_free(img->filter);
-	free(img->scratch);
-	free(img->frame);
+	free_source(img);
+	free_frame(img);
+	free(img->planes);
 	if (!status && img->profile.size && img->target == WEBP_OUT)
-		status = add_rgb_profile(&img->profile, encoded);
+		status = add_rgb_profile(&img->profile, img->width, img->height, out);
 	WebPDataClear(&img->profile);
-	if (!status && img->budget && encoded->size >= img->budget)
+	if (!status && img->budget && out->size >= img->budget)
 		status = 204;
 	if (status)
-		WebPDataClear(encoded);
-	*result = (Result) { (uint8_t *) encoded->bytes, encoded->size, img->width,
-		img->height, img->source_w, img->source_h, img->frames, img->general, img->orientation };
-	return status;
+		output_clear(out);
+	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
+		img->frames, img->general, img->orientation, *out };
+	return &last;
 }
 
-/* A decoded input pixel buffer is RGBA. A compressed input has rw=rh=0.
- * This function never borrows an input pointer beyond the call. */
 EMSCRIPTEN_KEEPALIVE
-int
-proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target,
-	int rw, int rh, size_t budget, Result *result, int orientation, int kernel)
+void
+free_output(void)
 {
-	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > PNG_FRAME)
+	output_clear(&last.out);
+}
+
+/* RGBA pixels in the place of a file */
+static int
+convert_pixels(Image *img, int w, int h, int orientation, int kernel, WebPConfig *config, Output *out)
+{
+	if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_GRID)
 		return 400;
-	if (!len || (!rw && len > (8u << 20)))
-		return 413;
-	Image img = { .src = data, .len = len, .size = x == y ? x : 0, .bound_w = x, .bound_h = y,
-		.frames = 1, .target = target, .budget = budget, .lossless = quality == 100 && target == WEBP_OUT };
-	WebPConfig config;
-	int status = configuration(&config, quality, effort, img.lossless);
+	img->kernel = kernel;
+	img->transpose = orientation >= 5;
+	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	WebPData out = { 0 };
-	if (!rw && len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6))) {
-		status = convert_gif(&img, &config, &out);
-		return finish(&img, &out, status, result);
-	}
-	if (rw) {
-		img.general = 1;
-		if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_GRID)
-			return 400;
-		img.kernel = kernel;
-		img.transpose = orientation >= 5;
-		status = dimensions(&img, rw, rh);
-		if (!status && len != (size_t) rw * rh * 4)
-			status = 422;
-		if (!status) {
-			img.scratch = malloc(len);
-			if (!img.scratch)
-				status = 413;
-			else {
-				memcpy(img.scratch, data, len);
-				swap_rb(img.scratch, len);
-				status = from_pixels(&img, rw, rh, orientation, 1);
-			}
-		}
-	}
-	else if (len >= 4 && ((data[0] == 'I' && data[1] == 'I') ||
-		(data[0] == 'M' && data[1] == 'M')))
-		status = decode_tiff(&img);
-	else {
-		status = decode_still(&img);
-		if (status == 415 && len >= 12 && !memcmp(data, "RIFF", 4) &&
-			!memcmp(data + 8, "WEBP", 4)) {
-			status = decode_webp_animation(&img, &config, &out);
-			return finish(&img, &out, status, result);
-		}
-	}
-	resize_free(img.filter);
-	img.filter = NULL;
-	free(img.scratch);
-	img.scratch = NULL;
-	if (!status)
-		status = encode_still(&img, &config, &out);
-	return finish(&img, &out, status, result);
+	if (img->len != (size_t) w * h * 4)
+		return 422;
+	img->scratch = img->src;
+	img->src = NULL;
+	swap_rb(img->scratch, img->len);
+	status = from_pixels(img, w, h, orientation, 1);
+	return status ? status : encode_still(img, config, out);
 }
 
-enum { FLOW_LIMIT = 8u << 20 };
+static int
+convert_file(Image *img, WebPConfig *config, Output *out)
+{
+	const uint8_t *const data = img->src;
+	const size_t len = img->len;
+	if (len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6)))
+		return convert_gif(img, config, out);
+	int status;
+	if (len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M')))
+		status = decode_tiff(img);
+	else
+		status = decode_still(img);
+	if (status == 415 && len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4))
+		return decode_webp_animation(img, config, out);
+	return status ? status : encode_still(img, config, out);
+}
+
+/* Convert a file, or pixels with these sides. The data comes from malloc()
+ * and is freed. If this fails because memory ran out, a careful attempt in
+ * another instance succeeds. */
+EMSCRIPTEN_KEEPALIVE
+const Result *
+proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target,
+	int rw, int rh, size_t budget, int orientation, int kernel, int careful)
+{
+	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0], .size = x == y ? x : 0,
+		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .budget = budget, .general = !!rw, .careful = careful,
+		.lossless = quality == 100 && target == WEBP_OUT };
+	WebPConfig config;
+	Output out = { 0 };
+	int status = configuration(&config, quality, effort, img.lossless);
+	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > PNG_FRAME)
+		status = 400;
+	if (!status && !rw && len > MOST_FILE)
+		status = 413;
+	if (!status)
+		status = rw ? convert_pixels(&img, rw, rh, orientation, kernel, &config, &out) : convert_file(&img, &config, &out);
+	return finish(&img, &out, status);
+}
 
 EMSCRIPTEN_KEEPALIVE
 Flow *
@@ -295,14 +374,14 @@ uint8_t *
 flow_reserve(Flow *f, size_t size)
 {
 	Image *img = &f->image;
-	if (size == 0 || size > FLOW_LIMIT - img->len)
+	if (size == 0 || size > MOST_FILE - img->len)
 		return NULL;
 	if (img->len + size > f->capacity) {
 		size_t next = f->capacity ? 2 * f->capacity : 16384;
 		if (next < img->len + size)
 			next = img->len + size;
-		if (next > FLOW_LIMIT)
-			next = FLOW_LIMIT;
+		if (next > MOST_FILE)
+			next = MOST_FILE;
 		uint8_t *src = realloc(img->src, next);
 		if (!src)
 			return NULL;
@@ -310,6 +389,28 @@ flow_reserve(Flow *f, size_t size)
 		f->capacity = next;
 	}
 	return img->src + img->len;
+}
+
+static int
+push_png(Flow *f)
+{
+	if (!f->decoder && !(f->decoder = png_reader_new()))
+		return 413;
+	const int status = png_reader_push(f->decoder, &f->image, 0);
+	f->rows = png_reader_rows(f->decoder);
+	f->ready = !status;
+	return status == PNG_MORE ? 0 : status;
+}
+
+static int
+push_jpeg(Flow *f)
+{
+	if (!f->decoder && !(f->decoder = jpeg_reader_new()))
+		return 413;
+	const int status = jpeg_reader_push(f->decoder, &f->image, 0);
+	f->rows = jpeg_reader_rows(f->decoder);
+	f->ready = !status;
+	return status == JPEG_MORE ? 0 : status;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -320,16 +421,17 @@ flow_push(Flow *f, size_t size)
 	if (!size || size > f->capacity - img->len)
 		return -1;
 	img->len += size;
-	/* Match jpeg_mem_src, which reads the primary image through its
-	 * first EOI. A gain map in an MPF JPEG can arrive in later reads. */
+	img->type = img->src[0];
+	/* JPEG and PNG files can go on after the end of the image, for example
+	 * with a gain map. */
 	if (f->ready)
-		return img->src[0] == 0xff ? f->rows : -1;
+		return img->type == 'G' ? -1 : f->rows;
 	if (img->len < 13)
 		return 0;
 	int status;
-	if (img->src[0] == 0x89)
+	if (img->type == 0x89)
 		status = push_png(f);
-	else if (img->src[0] == 0xff)
+	else if (img->type == 0xff)
 		status = push_jpeg(f);
 	else if (!memcmp(img->src, "GIF89a", 6) || !memcmp(img->src, "GIF87a", 6)) {
 		if (!f->decoder && configuration(&f->config, f->quality, img->lossless ? 1 : 2, img->lossless))
@@ -346,41 +448,37 @@ flow_release(Flow *f)
 {
 	if (!f->decoder)
 		return;
-	switch (f->image.src[0]) {
-	case 0x89: drop_png(f->decoder); break;
-	case 0xff: drop_jpeg(f->decoder); break;
+	switch (f->image.type) {
+	case 0x89: png_reader_free(f->decoder); break;
+	case 0xff: jpeg_reader_free(f->decoder); break;
 	case 'G': drop_gif(f->decoder); break;
 	}
 	f->decoder = NULL;
 }
 
 EMSCRIPTEN_KEEPALIVE
-int
-flow_finish(Flow *f, int effort, Result *result)
+const Result *
+flow_finish(Flow *f, int effort)
 {
-	if (!f->ready)
-		return 422;
-	flow_release(f);
 	Image *img = &f->image;
+	Output out = { 0 };
+	int status = f->ready ? 0 : 422;
+	flow_release(f);
 	img->budget = img->len;
-	WebPData encoded = f->movie;
-	WebPDataInit(&f->movie);
-	int status = 0;
-	if (!img->animated) {
-		resize_free(img->filter);
-		img->filter = NULL;
-		free(img->scratch);
-		img->scratch = NULL;
+	if (!status && img->animated) {
+		out = f->movie;
+		f->movie = (Output) { 0 };
+	}
+	else if (!status) {
 		status = configuration(&f->config, f->quality, effort, img->lossless);
 		if (!status)
-			status = encode_still(img, &f->config, &encoded);
+			status = encode_still(img, &f->config, &out);
 	}
-	status = finish(img, &encoded, status, result);
-	free(img->src);
+	finish(img, &out, status);
 	*img = (Image) { 0 };
 	f->capacity = 0;
 	f->ready = 0;
-	return status;
+	return &last;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -389,13 +487,11 @@ flow_drop(Flow *f)
 {
 	if (f) {
 		flow_release(f);
-		Image *img = &f->image;
-		resize_free(img->filter);
-		free(img->scratch);
-		free(img->frame);
-		free(img->src);
-		WebPDataClear(&img->profile);
-		WebPDataClear(&f->movie);
+		free_source(&f->image);
+		free_frame(&f->image);
+		free(f->image.planes);
+		WebPDataClear(&f->image.profile);
+		output_clear(&f->movie);
 		free(f);
 	}
 }
@@ -405,13 +501,13 @@ flow_drop(Flow *f)
 typedef struct {
 	Image img;
 	WebPConfig config;
-	WebPMux *mux;
+	Movie *movie;
 	int index;
-	size_t encoded;
+	unsigned loops;
 } Sequence;
 
 static int
-sequence_init(Sequence *s, int w, int h, int frames, int loops, uint32_t background, int orientation)
+sequence_init(Sequence *s, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
 {
 	Image *img = &s->img;
 	if (orientation < 1 || orientation > 8)
@@ -420,124 +516,122 @@ sequence_init(Sequence *s, int w, int h, int frames, int loops, uint32_t backgro
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	if (loops < 0 || loops > 65535 || frames < 1 || frames > 1000 ||
-		frames > (64u << 20) / (w * h) ||
-		frames > (16u << 20) / (img->width * img->height))
+	if (!acceptable_frames(frames, w, h, img->width, img->height))
 		return 413;
 	img->general = img->animated = 1;
 	img->frames = frames;
 	img->kernel = KERNEL_AREA;
 	if ((status = prepare(img, w, h, orientation, 1)))
 		return status;
-	s->mux = WebPMuxNew();
-	if (!s->mux)
-		return 413;
-	WebPMuxAnimParams params = { .bgcolor = background, .loop_count = loops };
-	if (WebPMuxSetAnimationParams(s->mux, &params) != WEBP_MUX_OK ||
-		WebPMuxSetCanvasSize(s->mux, img->width, img->height) != WEBP_MUX_OK)
-		return 422;
-	return 0;
+	s->loops = loops;
+	s->movie = movie_new(img, &s->config, background);
+	return s->movie ? 0 : 413;
 }
 
 static int
-sequence_add(Sequence *s, uint8_t *bgra, int duration)
+sequence_add(Sequence *s, const uint8_t *bgra, int duration)
 {
 	Image *img = &s->img;
 	if (s->index >= img->frames || duration < 0 || duration > 0xffffff)
 		return 422;
-	if (img->filter) {
-		int rows = img->transpose ? img->source_w : img->source_h;
-		if (!resize_frame(img->filter, bgra, img->frame, 0, rows))
-			return 422;
-	}
-	else
-		memcpy(img->frame, bgra, img->width * img->height * 4);
-	WebPMuxFrameInfo frame = { .duration = duration, .id = WEBP_CHUNK_ANMF,
-		.dispose_method = WEBP_MUX_DISPOSE_NONE, .blend_method = WEBP_MUX_NO_BLEND };
-	int status = encode_rect(&s->config, img->frame, img->width * 4,
-		img->width, img->height, NULL, &frame.bitstream);
-	if (status)
-		return status;
-	s->encoded += frame.bitstream.size;
-	if (s->encoded > (12u << 20))
-		status = 413;
-	else if (WebPMuxPushFrame(s->mux, &frame, 1) != WEBP_MUX_OK)
-		status = 422;
-	WebPDataClear(&frame.bitstream);
 	++s->index;
-	return status;
+	const Rect all = { 0, 0, img->width, img->height };
+	const Rect changed = img->filter ? resize_update(img->filter, bgra, img->frame)
+		: copy_update(bgra, img->width, all, img->frame);
+	return movie_add(s->movie, duration, changed, 0);
 }
 
 static int
-sequence_finish(Sequence *s, WebPData *out)
+sequence_finish(Sequence *s, Output *out)
 {
 	if (s->index != s->img.frames)
 		return 422;
-	return WebPMuxAssemble(s->mux, out) == WEBP_MUX_OK ? 0 : 422;
+	return movie_finish(s->movie, s->loops, out);
+}
+
+/* Read the size of an animated WebP file. */
+static int
+webp_size(const uint8_t *src, size_t len, WebPBitstreamFeatures *f)
+{
+	if (WebPGetFeatures(src, len, f) != VP8_STATUS_OK || !f->has_animation)
+		return 422;
+	return acceptable(f->width, f->height, MOST_CANVAS) ? 0 : 413;
 }
 
 static int
-webp_orientation(WebPAnimDecoder *d)
+webp_orientation(const Webp *a)
 {
 	WebPChunkIterator it;
-	if (!WebPDemuxGetChunk(WebPAnimDecoderGetDemuxer(d), "EXIF", 1, &it))
+	if (!WebPDemuxGetChunk(a->file, "EXIF", 1, &it))
 		return 1;
 	int orientation = exif_orientation(it.chunk.bytes, it.chunk.size);
 	WebPDemuxReleaseChunkIterator(&it);
 	return orientation;
 }
 
-int
-decode_webp_animation(Image *img, WebPConfig *config, WebPData *out)
+static int
+webp_profile(const Webp *a, Image *img)
 {
-	WebPData input = { img->src, img->len };
-	WebPBitstreamFeatures f;
-	if (WebPGetFeatures(img->src, img->len, &f) != VP8_STATUS_OK || !f.has_animation)
-		return 422;
-	if (img->target != WEBP_OUT)
-		return 409;
-	if (f.width > 8192 || f.height > 8192 || f.width * f.height > 6000000)
-		return 413;
-	WebPAnimDecoderOptions options;
-	if (!WebPAnimDecoderOptionsInit(&options))
-		return 500;
-	options.color_mode = MODE_BGRA;
-	WebPAnimDecoder *d = WebPAnimDecoderNew(&input, &options);
-	if (!d)
-		return 422;
-	WebPAnimInfo info;
-	Sequence s = { .img = *img, .config = *config };
-	int status = 422;
-	if (!WebPAnimDecoderGetInfo(d, &info))
-		goto done;
-	status = sequence_init(&s, info.canvas_width, info.canvas_height, info.frame_count,
-		info.loop_count, info.bgcolor, webp_orientation(d));
-	if (status)
-		goto done;
 	WebPChunkIterator it;
-	if (WebPDemuxGetChunk(WebPAnimDecoderGetDemuxer(d), "ICCP", 1, &it)) {
-		status = save_profile(&s.img, it.chunk.bytes, it.chunk.size);
-		WebPDemuxReleaseChunkIterator(&it);
-		if (status)
-			goto done;
+	if (!WebPDemuxGetChunk(a->file, "ICCP", 1, &it))
+		return 0;
+	const int status = save_profile(img, it.chunk.bytes, it.chunk.size);
+	WebPDemuxReleaseChunkIterator(&it);
+	return status;
+}
+
+/* An animation with only one frame is a still picture. */
+static int
+webp_still(Webp *a, Image *img)
+{
+	const int orientation = webp_orientation(a);
+	img->transpose = orientation >= 5;
+	img->general = 1;
+	int duration, status = dimensions(img, a->w, a->h);
+	if (!status)
+		status = webp_next(a, &duration);
+	if (status)
+		return status;
+	img->scratch = (uint8_t *) a->canvas;
+	a->canvas = NULL;
+	return from_pixels(img, a->w, a->h, orientation, 1);
+}
+
+static int
+webp_frames(Webp *a, Image *img, const WebPConfig *config, Output *out)
+{
+	Sequence s = { .img = *img, .config = *config };
+	int status = sequence_init(&s, a->w, a->h, a->frames, a->plays, a->background, webp_orientation(a));
+	for (int i = 0, duration; !status && i < a->frames; i++) {
+		status = webp_next(a, &duration);
+		if (!status)
+			status = sequence_add(&s, (const uint8_t *) a->canvas, duration);
 	}
-	int prev = 0, t;
-	while (WebPAnimDecoderHasMoreFrames(d)) {
-		uint8_t *pixels;
-		if (!WebPAnimDecoderGetNext(d, &pixels, &t) || t < prev) {
-			status = 422;
-			goto done;
-		}
-		if ((status = sequence_add(&s, pixels, t - prev)))
-			goto done;
-		prev = t;
-	}
-	status = sequence_finish(&s, out);
-done:
-	WebPAnimDecoderDelete(d);
-	WebPMuxDelete(s.mux);
+	if (!status)
+		status = sequence_finish(&s, out);
+	movie_free(s.movie);
 	*img = s.img;
 	return status;
+}
+
+int
+decode_webp_animation(Image *img, WebPConfig *config, Output *out)
+{
+	WebPBitstreamFeatures f;
+	int status = webp_size(img->src, img->len, &f);
+	if (status)
+		return status;
+	Webp a;
+	status = webp_open(&a, img->src, img->len, 0);
+	const int still = a.frames == 1;
+	if (!status && !still && img->target != WEBP_OUT)
+		status = 409;
+	if (!status)
+		status = webp_profile(&a, img);
+	if (!status)
+		status = still ? webp_still(&a, img) : webp_frames(&a, img, config, out);
+	webp_close(&a);
+	return status || !still ? status : encode_still(img, config, out);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -546,15 +640,15 @@ sequence_free(Sequence *s)
 {
 	if (!s)
 		return;
-	resize_free(s->img.filter);
-	free(s->img.frame);
-	WebPMuxDelete(s->mux);
+	free_source(&s->img);
+	free_frame(&s->img);
+	movie_free(s->movie);
 	free(s);
 }
 
 EMSCRIPTEN_KEEPALIVE
 Sequence *
-sequence_new(int w, int h, int n, int loops, int x, int y, int q, int effort, int orientation)
+sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int effort, int orientation, int careful)
 {
 	Sequence *s = calloc(1, sizeof(*s));
 	if (!s)
@@ -562,6 +656,7 @@ sequence_new(int w, int h, int n, int loops, int x, int y, int q, int effort, in
 	s->img.bound_w = x;
 	s->img.bound_h = y;
 	s->img.lossless = q == 100;
+	s->img.careful = careful;
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 ||
 		configuration(&s->config, q, effort, q == 100) ||
 		sequence_init(s, w, h, n, loops, 0, orientation)) {
@@ -582,71 +677,61 @@ sequence_push(Sequence *s, uint8_t *data, size_t size, int duration)
 }
 
 EMSCRIPTEN_KEEPALIVE
-int
-sequence_output(Sequence *s, Result *result)
+const Result *
+sequence_output(Sequence *s)
 {
-	WebPData out = { 0 };
-	int status = sequence_finish(s, &out);
-	if (status) {
-		WebPDataClear(&out);
-		return status;
-	}
-	Image *img = &s->img;
-	*result = (Result) { (uint8_t *) out.bytes, out.size, img->width, img->height,
-		img->source_w, img->source_h, img->frames, 1, 1 };
-	return 0;
+	const Image *img = &s->img;
+	Output out = { 0 };
+	const int status = sequence_finish(s, &out);
+	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, 1, out };
+	return &last;
 }
 
-/* Like gif_open/gif_next. Return the decoder's composited RGBA canvas.
- * libwebp reports timestamps at the end of each frame. */
+/* Like gif_open() and gif_next(): draw the frames on an RGBA canvas. */
 EMSCRIPTEN_KEEPALIVE
-WebPAnimDecoder *
+Webp *
 wp_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 {
 	WebPBitstreamFeatures f;
-	WebPData data = { src, len };
-	Image img = { .bound_w = x, .bound_h = y };
-	if (WebPGetFeatures(src, len, &f) != VP8_STATUS_OK || !f.has_animation ||
-		f.width > 8192 || f.height > 8192 || f.width * f.height > 6000000)
-		return NULL;
-	WebPAnimDecoder *d = WebPAnimDecoderNew(&data, NULL);
-	WebPAnimInfo info;
-	if (!d)
-		return NULL;
-	meta[6] = webp_orientation(d);
-	img.transpose = meta[6] >= 5;
-	if (dimensions(&img, f.width, f.height) ||
-		!WebPAnimDecoderGetInfo(d, &info) || info.canvas_width != f.width ||
-		info.canvas_height != f.height || !info.frame_count || info.frame_count > 1000 ||
-		info.frame_count > (64u << 20) / (f.width * f.height) ||
-		info.frame_count > (16u << 20) / (img.width * img.height)) {
-		WebPAnimDecoderDelete(d);
+	int status = webp_size(src, len, &f);
+	Webp *a = status ? NULL : malloc(sizeof(*a));
+	if (!a) {
+		meta[0] = status ? status : 413;
 		return NULL;
 	}
-	meta[0] = info.canvas_width;
-	meta[1] = info.canvas_height;
-	meta[2] = info.frame_count;
-	meta[3] = info.loop_count;
-	meta[5] = 0;
-	return d;
+	Image img = { .bound_w = x, .bound_h = y };
+	status = webp_open(a, src, len, 1);
+	if (!status) {
+		const int orientation = webp_orientation(a);
+		img.transpose = orientation >= 5;
+		status = dimensions(&img, a->w, a->h);
+		if (!status && !acceptable_frames(a->frames, a->w, a->h, img.width, img.height))
+			status = 413;
+		memcpy(meta, (const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, orientation }, 7 * sizeof(*meta));
+	}
+	if (status) {
+		meta[0] = status;
+		webp_close(a);
+		free(a);
+		return NULL;
+	}
+	return a;
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint8_t *
-wp_next(WebPAnimDecoder *d, unsigned index, uint32_t *time)
+const uint32_t *
+wp_next(Webp *a, unsigned index, uint32_t *time)
 {
-	uint8_t *pixels;
-	int end;
-	if (!WebPAnimDecoderGetNext(d, &pixels, &end) || end < 0 || (uint32_t) end < time[1])
-		return NULL;
-	time[0] = end - time[1];
-	time[1] = end;
-	return pixels;
+	int duration = 0;
+	const int status = index != (unsigned) a->index ? 500 : webp_next(a, &duration);
+	time[0] = status ? status : duration;
+	return status ? NULL : a->canvas;
 }
 
 EMSCRIPTEN_KEEPALIVE
 void
-wp_close(WebPAnimDecoder *d)
+wp_close(Webp *a)
 {
-	WebPAnimDecoderDelete(d);
+	webp_close(a);
+	free(a);
 }

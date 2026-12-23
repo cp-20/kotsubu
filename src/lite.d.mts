@@ -23,3 +23,10 @@ export function convert(input: Full.ImageInput, options?: ConvertOptions): Promi
 export function optimize(input: Full.ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
+/**
+ * Convert a few built-in pictures so that later calls find compiled code.
+ * Call it once in the global scope of a Worker, where the time does not
+ * count towards the CPU limit of a request: `await warmUp();`
+ * It covers PNG, JPEG and GIF input with WebP output.
+ */
+export function warmUp(): Promise<void>;

@@ -1,4 +1,4 @@
-import { convert, optimize, metadata, KotsubuError, type ErrorCode } from "kotsubu";
+import { convert, optimize, metadata, warmUp, KotsubuError, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 
 async function thumbnail(request: Request) {
@@ -21,6 +21,10 @@ async function thumbnail(request: Request) {
     }
     return new Response(preferred.data, { headers: { "Content-Type": preferred.contentType } });
 }
+
+const ready: Promise<void>[] = [warmUp(), lite.warmUp()];
+// @ts-expect-error The pictures are built in.
+await warmUp(new Uint8Array());
 
 const bytes = new Uint8Array();
 const dimensions = await metadata(bytes, { height: 32 });

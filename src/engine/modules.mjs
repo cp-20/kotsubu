@@ -1,6 +1,3 @@
-// Keep the common module warm. Instantiate uncommon codecs on demand
-// and let go of a large memory after use. Wasm linear memory never
-// shrinks while its instance is live.
 export function instantiate(create, wasm) {
     return create({
         instantiateWasm(imports, receive) {
@@ -13,54 +10,97 @@ export function instantiate(create, wasm) {
     });
 }
 
-function slot(create, maxBytes) {
-    let pending, active;
-    let held = false;
-    function clear() {
-        pending = active = undefined;
-    }
-    function bytes() {
-        return active?.HEAPU8?.byteLength ?? active?.memory?.buffer.byteLength ?? 0;
-    }
-    return {
-        async get() {
-            if (active) return active;
-            pending ??= Promise.resolve(create()).then(x => active = x);
-            try {
-                return await pending;
-            } catch (error) {
-                clear();
-                throw error;
-            }
-        },
-        bytes,
-        clear,
-        // A suspended stream still owns allocations. Avoid creating a
-        // second instance just because another request completed a trim.
-        hold() {
-            if (held) return false;
-            held = true;
-            return true;
-        },
-        release() { held = false; },
-        current(instance) { return active === instance; },
-        trim() {
-            if (active && !held && (!maxBytes || bytes() > maxBytes)) clear();
-        },
-    };
-}
+// Keep the common module warm, and let go of a large memory after use. Wasm
+// linear memory never shrinks while its instance is live.
+const limits = { core: 16 << 20, rare: 8 << 20 };
 
+// A stream without new data for this many milliseconds. Its request may
+// have ended without closing it, like when a client disconnects.
+const abandoned = 30000;
+
+// A Worker request that reaches its CPU limit ends at once, usually inside a
+// codec. No exception handler runs, and the isolate serves the next request
+// with the same instances. So `running` tells whether a codec has returned.
+// If it has not, its memory is in an unknown state, as after a trap.
 export function modules(factories) {
-    const slots = Object.entries(factories).map(([name, factory]) => [
-        name, slot(factory, name === "core" ? 16 << 20 : name === "rare" ? 8 << 20 : 0)
-    ]);
+    let active = {}, running = false, stream;
+
+    function reset() {
+        active = {};
+        running = false;
+        stream = undefined;
+    }
+    // Whether an instance ever needed more memory than it can have
+    function exhausted(instance) {
+        return !!(instance._exhausted ?? instance.exhausted)();
+    }
+    function small(name, instance) {
+        return bytes(instance) <= (limits[name] ?? 0) && !exhausted(instance);
+    }
+    // Keep an instance unless its memory has become large.
+    function trim(name) {
+        if (active[name] && !small(name, active[name])) delete active[name];
+    }
+    function run(work) {
+        running = true;
+        const value = work();
+        running = false;
+        return value;
+    }
+    function bytes(instance) {
+        return instance.HEAPU8?.byteLength ?? instance.memory.buffer.byteLength;
+    }
     return {
-        ...Object.fromEntries(slots),
-        done(failed) {
-            for (const [, value] of slots) {
-                if (failed) value.clear();
-                else value.trim();
+        has: name => name in factories,
+        // Call `work` with instances of these modules. It may not wait for
+        // anything, nor keep them.
+        async use(names, work) {
+            const found = {};
+            // Other requests can run while a module is loaded. But nobody
+            // waits for an instance from another request. That one would
+            // never be finished if its request reaches the limit before.
+            do {
+                if (running) reset();
+                for (const name of names) found[name] = active[name] ??= await factories[name]();
+            } while (running || names.some(name => active[name] !== found[name]));
+            return run(() => work(found));
+        },
+        // The modules which ran out of memory. Decoders report that in many
+        // ways, like a damaged file or a trap. Ask for it before done().
+        exhausted: () => Object.keys(active).filter(name => exhausted(active[name])),
+        trim,
+        done() {
+            if (running) reset();
+            Object.keys(active).forEach(trim);
+        },
+
+        // A stream takes an instance of the common module out of the pool, so
+        // that other conversions still begin with an empty memory. Only one
+        // stream at a time can have it.
+        async take() {
+            if (running) reset();
+            if (stream && Date.now() - stream.used < abandoned) return;
+            const taken = stream = { core: active.core, used: Date.now() };
+            delete active.core;
+            try {
+                taken.core ??= await factories.core();
+                return taken;
+            } catch {
+                if (stream === taken) stream = undefined;
             }
+        },
+        // Continue with it. Returns undefined if that isn't possible.
+        resume(taken, work) {
+            if (running || stream !== taken) return;
+            taken.used = Date.now();
+            return run(() => work(taken.core));
+        },
+        // Give it back after everything in it is freed.
+        release(taken) {
+            if (running) reset();
+            if (stream !== taken) return;
+            stream = undefined;
+            if (small("core", taken.core)) active.core ??= taken.core;
         },
     };
 }

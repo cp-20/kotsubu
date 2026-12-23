@@ -26,7 +26,7 @@ export function digest(path) {
 // Refuse stale outputs after a native edit, even if dist/ still exists.
 export function manifest() {
     const paths = [
-        "scripts/build-native.sh", ...files("native", ["target", "__pycache__"]),
+        "scripts/build-native.sh", ...files("native", ["target", "__pycache__", "test"]),
         ...[...wasm, ...notices].map(name => "build/wasm/" + name),
         ...heicSources.map(name => "build/native/heic/" + name),
     ];

@@ -1,0 +1,293 @@
+/* The writers of vp8l.c against the decoder of libwebp */
+#include <webp/decode.h>
+#include <webp/encode.h>
+#include "../vp8l.h"
+#include "check.h"
+
+static Vp8l *encoder;
+static Buffer out;
+static long colors, planes, raw_planes, filtered_planes, refused, plain;
+
+static void
+put32(uint8_t *p, uint32_t v)
+{
+	memcpy(p, &v, 4);
+}
+
+/* Append a chunk with its padding. Returns where the next one starts. */
+static uint8_t *
+chunk(uint8_t *p, const char *name, const uint8_t *data, size_t size)
+{
+	memcpy(p, name, 4);
+	put32(p + 4, size);
+	memcpy(p + 8, data, size);
+	p[8 + size] = 0;
+	return p + 8 + size + (size & 1);
+}
+
+static uint8_t *
+decode(uint8_t *file, const uint8_t *end, int w, int h)
+{
+	memcpy(file, "RIFF", 4);
+	put32(file + 4, end - file - 8);
+	memcpy(file + 8, "WEBP", 4);
+	int got_w, got_h;
+	uint8_t *const pixels = WebPDecodeBGRA(file, end - file, &got_w, &got_h);
+	if (pixels && (got_w != w || got_h != h)) {
+		WebPFree(pixels);
+		return NULL;
+	}
+	return pixels;
+}
+
+static void
+check_payload(const char *name, const uint8_t *data, size_t size, const uint32_t *pixels, int w, int h)
+{
+	int transparent = 0;
+	for (int i = 0; i < w * h; i++)
+		transparent |= pixels[i] >> 24 != 255;
+	uint8_t *const file = malloc(size + 32);
+	const uint8_t *const end = chunk(file + 12, "VP8L", data, size);
+	uint8_t *const back = decode(file, end, w, h);
+	WebPBitstreamFeatures features;
+	if (!back || memcmp(back, pixels, 4 * (size_t) w * h))
+		fail("%s: %s", name, back ? "different pixels" : "not decodable");
+	else if (WebPGetFeatures(file, end - file, &features) != VP8_STATUS_OK || features.has_alpha != transparent)
+		fail("%s: wrong alpha flag", name);
+	WebPFree(back);
+	free(file);
+}
+
+/* A copy without anything behind the last pixel, and a stride that can be
+ * larger than the width */
+static uint32_t *
+spread(const uint32_t *pixels, int w, int h, int *stride)
+{
+	*stride = w + some(5);
+	uint32_t *const in = malloc(4 * ((size_t) *stride * (h - 1) + w));
+	for (int y = 0; y < h; y++)
+		memcpy(in + (size_t) y * *stride, pixels + (size_t) y * w, 4 * w);
+	return in;
+}
+
+/* The simple way. There is always enough memory if a file has at most four
+ * bytes for each pixel. */
+static void
+check_plain(const char *name, const uint32_t *pixels, int w, int h)
+{
+	int stride;
+	uint32_t *const in = spread(pixels, w, h, &stride);
+	Plain p;
+	vp8l_plan_plain(&p, in, stride, w, h);
+	Output file = { 0 };
+	if (!vp8l_write_plain(&p, in, stride, w, h, &file) || file.size != p.size)
+		fail("%s: %zu bytes instead of %zu", name, file.size, p.size);
+	if (p.size > 4 * (size_t) w * h + 1000)
+		fail("%s: %zu bytes for %d pixels", name, p.size, w * h);
+	uint8_t *const data = malloc(file.size), *to = data;
+	for (const Piece *q = file.first; q; to += q->size, q = q->next)
+		memcpy(to, q->data, q->size);
+	check_payload(name, data, file.size, pixels, w, h);
+	plain++;
+	output_clear(&file);
+	free(data);
+	free(in);
+}
+
+static void
+check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
+{
+	int stride;
+	uint32_t *const in = spread(pixels, w, h, &stride);
+	uint32_t seen[257];
+	int count = 0;
+	for (int i = 0; i < w * h; i++) {
+		int k = 0;
+		while (k < count && seen[k] != pixels[i])
+			k++;
+		if (k == count && count < 257)
+			seen[count++] = pixels[i];
+	}
+	out.size = some(3);                /* the payload is appended */
+	const size_t before = out.size;
+	const int status = vp8l_colors(encoder, in, stride, w, h, search, &out);
+	free(in);
+	if (status != (count > 256 ? 415 : 0))
+		fail("%s: status %d for %d colors", name, status, count);
+	if (status) {
+		refused++;
+		return;
+	}
+	colors++;
+	check_payload(name, out.data + before, out.size - before, pixels, w, h);
+}
+
+/* An opaque lossy picture to go with an alpha plane */
+static uint8_t *
+background(int w, int h, size_t *size)
+{
+	uint8_t *const gray = calloc((size_t) w * h, 3), *file = NULL;
+	*size = WebPEncodeRGB(gray, w, h, 3 * w, 1, &file);
+	free(gray);
+	return file;
+}
+
+static void
+check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
+{
+	const size_t n = (size_t) w * h;
+	uint8_t *const in = malloc(n);
+	memcpy(in, plane, n);
+	out.size = some(3);
+	const size_t before = out.size;
+	const int status = vp8l_alpha(encoder, in, w, h, search, &out);
+	free(in);
+	if (status) {
+		fail("%s: status %d", name, status);
+		return;
+	}
+	const uint8_t *const data = out.data + before;
+	planes++;
+	raw_planes += !(data[0] & 3);
+	filtered_planes += data[0] >> 2 != 0;
+	if (out.size - before > n + 1)
+		fail("%s: larger than the plane", name);
+
+	size_t size;
+	uint8_t *const lossy = background(w, h, &size), *const file = malloc(64 + out.size + size);
+	uint8_t head[10] = { 16 };
+	head[4] = w - 1;
+	head[5] = (w - 1) >> 8;
+	head[7] = h - 1;
+	head[8] = (h - 1) >> 8;
+	uint8_t *end = chunk(file + 12, "VP8X", head, 10);
+	end = chunk(end, "ALPH", data, out.size - before);
+	memcpy(end, lossy + 12, size - 12);
+	uint8_t *const back = decode(file, end + size - 12, w, h);
+	size_t same = 0;
+	while (back && same < n && back[4 * same + 3] == plane[same])
+		same++;
+	if (same < n)
+		fail("%s: %s", name, back ? "different alpha" : "not decodable");
+	WebPFree(back);
+	WebPFree(lossy);
+	free(file);
+}
+
+/* Pictures with runs, repeated rows, gradients and noise */
+static void
+draw(uint32_t *pixels, int w, int h, int alpha)
+{
+	uint32_t palette[2000];
+	const int n = 1 + some(some(3) ? 6 : some(2) ? 300 : 2000), runs = some(12), repeated = some(100), opaque = some(3);
+	for (int i = 0; i < n; i++)
+		palette[i] = some(1 << 24) | (opaque ? 255 : some(256)) << 24;
+	const int gradient = alpha && !some(5), across = 1 + some(3), down = some(4);
+	uint32_t color = 0;
+	int left = 0;
+	for (int i = 0; i < w * h; i++) {
+		if (!left--) {
+			color = palette[some(n)];
+			left = runs ? some(runs * runs * runs) : 0;
+		}
+		pixels[i] = gradient ? (i % w * across + i / w * down + !some(50)) & 255 :
+			i >= w && (int) some(100) < repeated ? pixels[i - w] : color;
+	}
+}
+
+/* The number of uses grows like Fibonacci numbers, so that some codes would
+ * become too long. */
+static void
+check_long_codes(void)
+{
+	enum { W = 1000, H = 600 };
+	uint8_t *const plane = malloc(W * H);
+	int filled = 0, a = 1, b = 1;
+	for (int value = 0; filled < W * H; value++) {
+		const int n = value < 29 ? smaller(a, W * H - filled) : W * H - filled, next = a + b;
+		memset(plane + filled, value, n);
+		filled += n;
+		a = b;
+		b = next;
+	}
+	for (int i = W * H - 1; i > 0; i--) {
+		const int k = some(i + 1);
+		const uint8_t value = plane[i];
+		plane[i] = plane[k];
+		plane[k] = value;
+	}
+	check_alpha("long codes", plane, W, H, 1);
+	/* The same numbers as differences to the pixels next to them */
+	uint32_t *const pixels = malloc(4 * W * H);
+	for (int i = 0; i < W * H; i++) {
+		const int left = i % W ? pixels[i - 1] & 255 : 0, above = i >= W ? pixels[i - W] & 255 : 0;
+		const int near = i < W ? left : i % W ? (left + above) / 2 : above;
+		pixels[i] = 0xff000000 | ((near + plane[i]) & 255) * 0x10101;
+	}
+	check_plain("long codes in the simple way", pixels, W, H);
+	free(pixels);
+	free(plane);
+}
+
+/* Random numbers have the largest files, also in several pieces. */
+static void
+check_noise(void)
+{
+	enum { W = 317, H = 401 };
+	uint32_t *const pixels = malloc(4 * W * H);
+	for (int i = 0; i < W * H; i++)
+		pixels[i] = some(1 << 16) << 16 | some(1 << 16);
+	check_plain("noise", pixels, W, H);
+	free(pixels);
+}
+
+/* Repeat noise at about the longest distance that the encoder uses. */
+static void
+check_far_matches(void)
+{
+	enum { W = 700, H = 200, FAR = 1 << 17, PART = 60 };
+	uint32_t *const pixels = malloc(W * H * 4);
+	for (int i = 0; i < W * H; i++)
+		pixels[i] = 0xff000000;
+	/* The encoder forgets a position when many others follow. So there are
+	 * only equal pixels between two copies. */
+	for (int i = 0; i + 1 < W * H - FAR; i += 200)
+		for (int k = 0, distance = FAR - 140 + i / 200; k < PART; k++)
+			pixels[i + k] = pixels[i + distance + k] = 0xff000000 | some(250) * 0x10305;
+	check_colors("far matches", pixels, W, H, 1);
+	free(pixels);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 3000);
+	encoder = vp8l_new();
+	for (int i = 0; i < n; i++) {
+		const int large = !some(20), w = 1 + some(large ? 700 : 40), h = 1 + some(large ? 90 : 40);
+		const int alpha = some(2), search = some(2);
+		char name[100];
+		snprintf(name, sizeof(name), "picture %d, %dx%d, %s%s", i, w, h, alpha ? "alpha" : "colors", search ? ", search" : "");
+		uint32_t *const pixels = malloc((size_t) w * h * 4);
+		draw(pixels, w, h, alpha);
+		if (alpha) {
+			uint8_t *const plane = malloc((size_t) w * h);
+			for (int k = 0; k < w * h; k++)
+				plane[k] = pixels[k];
+			check_alpha(name, plane, w, h, search);
+			free(plane);
+		}
+		else
+			check_colors(name, pixels, w, h, search);
+		check_plain(name, pixels, w, h);
+		free(pixels);
+	}
+	check_long_codes();
+	check_noise();
+	check_far_matches();
+	vp8l_free(encoder);
+	free(out.data);
+	printf("lossless: %ld pictures, %ld with too many colors, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way\n",
+		colors, refused, planes, raw_planes, filtered_planes, plain);
+	return finish();
+}
