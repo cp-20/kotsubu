@@ -14,7 +14,7 @@ typedef struct {
 	int one;                   /* the sum of the weights of a new sample */
 	double first, step;        /* the center of the first new sample, and from there to the next */
 	double scale;              /* source samples per new one, but at least one */
-	int period;                /* new samples until the weights repeat */
+	int period, shift;         /* new samples until the weights repeat, and the source samples below them */
 } Lanczos;
 
 /* A new sample takes num / den of the source. The part `before` of the first
