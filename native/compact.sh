@@ -59,7 +59,7 @@ if [[ ${SANITIZE:-} ]]; then
 else
     # Binaryen would undo noinline for functions with a single caller. See simd.h.
     mode=(-O3 -flto -sMALLOC=none -sENVIRONMENT=web -sFILESYSTEM=0
-        -sSTACK_SIZE=524288 -sINITIAL_MEMORY=2424832 -sMAXIMUM_MEMORY=67108864
+        -sSTACK_SIZE=524288 -sINITIAL_MEMORY=1376256 -sMAXIMUM_MEMORY=67108864
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
 emcc "${mode[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \

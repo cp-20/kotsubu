@@ -42,6 +42,15 @@ typedef struct {
 	int kept, room;
 } Component;
 
+/* The tables that lane_rows() has for a pair of codes */
+typedef union {
+	struct {
+		uint64_t steps[4 * TABLE];
+		Few few;
+	};
+	uint64_t wide_steps[8 * TABLE];
+} LaneCodes;
+
 /* A block of an MCU in the current scan */
 typedef struct {
 	Component *c;
@@ -90,6 +99,8 @@ struct JpegReader {
 	int scanning, skipping;
 	int averages;                  /* only these are needed: use average_row() */
 	int lanes;                     /* use lane_rows() */
+	uint8_t *lane_memory;
+	int lane_loss;                 /* how much longer that took, see lanes_loss() */
 	int mixed;                     /* it needs mixed_first_row() */
 	Part part[MOST_PARTS];
 	int parts;
@@ -112,14 +123,6 @@ struct JpegReader {
 /* All readers share the tables, which are large but quick to build. */
 static Tables shared[4];
 static unsigned shared_by, lanes_by, table_sets;
-/* The same for lane_rows() */
-static union {
-	struct {
-		uint64_t steps[4 * TABLE];
-		Few few;
-	};
-	uint64_t wide_steps[8 * TABLE];
-} lane_codes[2] __attribute__((aligned(16)));
 /* For the index behind a coefficient, where it is in its block, in bytes.
  * Others go to the place of the first coefficient, which is written last. */
 static uint8_t places[4][256];
@@ -179,6 +182,7 @@ jpeg_reader_free(JpegReader *r)
 		free(r->component[i].samples);
 		plane_free(r->component[i].plane);
 	}
+	free(r->lane_memory);
 	free(r->pixels);
 	free(r->wide[0]);
 	free(r->sums);
@@ -940,38 +944,58 @@ place_before(const uint8_t *data, size_t pos, uint32_t n, int marker)
 	return marker && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
 }
 
+/* How much longer the lanes took for some blocks than the usual way would have,
+ * in eighths of a nanosecond. The numbers are from measurements of many files. */
+static int
+lanes_loss(int scale, int blocks, int bits)
+{
+	static const struct { int round, repeated, odd, bit, block; } time[4] = {
+		{ 192, 672, 0, 3, 64 }, { 264, 600, 0, 5, 40 }, { 276, 664, 61, 7, -11 }, { 304, 728, 26, 7, -128 },
+	};
+	return time[scale].round * lanes.rounds + time[scale].repeated * lanes.repeated + time[scale].odd * lanes.odd -
+		time[scale].bit * bits - time[scale].block * blocks;
+}
+
 /* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
  * on where this stops: near the end of the input, and at everything that is
  * wrong. */
 static void
 lane_rows(JpegReader *r, Image *img, int end)
 {
-	enum { LEAST = 16384, LEAST_INTERVAL = 64 };
+	enum { LEAST = 16384, LEAST_INTERVAL = 64, MOST_LOSS = 400000 };
 	Bits *const b = &r->bits;
 	const int left = bits_left(b), bytes = (left + 7) >> 3;
-	if (left < 0 || b->over || img->len - r->pos < LEAST || (r->interval && r->interval * r->parts < LEAST_INTERVAL))
+	if (img->careful || left < 0 || b->over || img->len - r->pos < LEAST || (r->interval && r->interval * r->parts < LEAST_INTERVAL))
 		return;
 	int scale = 0;
 	for (int i = 0; i < r->parts; i++)
-		scale |= r->part[i].c->scale;
+		scale = larger(scale, r->part[i].c->scale);
 	/* Values take more time for all blocks. Without them, small blocks are read
 	 * once more, but only at their start. */
 	lanes.values = scale < 2 ? 0 : scale == 2 ? 32 : 64;
 	lanes.last = last_index[scale];
 	lanes.parts = r->parts;
+	const size_t found = lanes_size();
+	if (!r->lane_memory && !(r->lane_memory = malloc(found + 2 * sizeof(LaneCodes) + SLOT))) {
+		r->lanes = 0;
+		return;
+	}
+	uint8_t *const memory = r->lane_memory + (-(uintptr_t) r->lane_memory & (SLOT - 1));
+	LaneCodes *const codes = (LaneCodes *) (memory + found);
+	lanes_place(memory);
 	for (int i = 0; i < r->parts; i++) {
 		const Part *const p = &r->part[i];
 		lanes.dc[i] = &r->dc[p->slot_dc];
 		lanes.ac[i] = &r->ac[p->slot_ac];
-		lanes.steps[i] = lane_codes[p->slot].steps;
+		lanes.steps[i] = codes[p->slot].steps;
 		if (lanes_by == r->tables || (i && p[-1].slot == p->slot))
 			continue;
 		if (lanes.values)
-			wide_steps(lane_codes[p->slot].wide_steps, lanes.dc[i], lanes.ac[i]);
+			wide_steps(codes[p->slot].wide_steps, lanes.dc[i], lanes.ac[i]);
 		else
-			narrow_steps(lane_codes[p->slot].steps, lanes.dc[i], lanes.ac[i]);
+			narrow_steps(codes[p->slot].steps, lanes.dc[i], lanes.ac[i]);
 		if (scale == 1)
-			few_table(&lane_codes[p->slot].few, lanes.dc[i], lanes.ac[i]);
+			few_table(&codes[p->slot].few, lanes.dc[i], lanes.ac[i]);
 	}
 	lanes_by = r->tables;
 	lanes_ready();
@@ -985,13 +1009,17 @@ lane_rows(JpegReader *r, Image *img, int end)
 	int spans = 0;
 	while (r->y < end) {
 		if (!spans) {
-			if (!lanes_next(img->src, img->len)) {
+			/* Data like noise takes longer this way. */
+			r->lanes = r->lane_loss < MOST_LOSS;
+			const int all = r->lanes ? lanes_next(img->src, img->len) : 0;
+			if (!all) {
 				place = lanes.start;
 				break;
 			}
 			span = lanes.span;
 			spans = lanes.spans;
 			place = bit_of(*span->list);
+			r->lane_loss = larger(0, r->lane_loss + lanes_loss(scale, all * r->parts, lanes.start - place));
 		}
 		if (r->interval) {
 			if (span->restart != !r->left)
@@ -1019,7 +1047,7 @@ lane_rows(JpegReader *r, Image *img, int end)
 			if (p->c->scale && lanes.values)
 				slots_to_row(span, i, n, p->c->scale, p->to, out, p->step);
 			else if (p->c->scale)
-				read_few(span->list + i, r->parts, n, &lane_codes[p->slot].few, lanes.dc[i], lanes.ac[i], (uint64_t *) out, p->step);
+				read_few(span->list + i, r->parts, n, &codes[p->slot].few, lanes.dc[i], lanes.ac[i], (uint64_t *) out, p->step);
 		}
 		lanes_changes(span->list, n * r->parts, changes);
 		store_firsts(r, changes, r->x, n);
@@ -1590,11 +1618,15 @@ read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
 	r->averages = !r->progressive && !c->scale && !r->component[r->components - 1].scale &&
 		count == r->components && (count == 1 ||
 		(r->part[r->parts - 3].c == c && r->part[r->parts - 2].slot == 1 && r->part[r->parts - 1].slot == 1));
-	r->lanes = !r->progressive && count == r->components;
-	for (int i = 0; i < r->parts; i++)
-		r->lanes &= r->part[i].slot < 2;
 	r->scan_across = count > 1 ? r->across : c->across;
 	r->scan_down = count > 1 ? r->down : c->down;
+	/* Lanes need large tables. They are no help if the blocks are so short that
+	 * it's easy to predict where they end. */
+	const int blocks = r->scan_across * r->scan_down * r->parts;
+	r->lanes = !r->progressive && count == r->components && blocks >= 4096 && (!whole || 2 * (img->len - r->pos) >= 7 * (size_t) blocks);
+	for (int i = 0; i < r->parts; i++)
+		r->lanes &= r->part[i].slot < 2;
+	r->lane_loss = 0;
 	r->x = r->y = r->restarts = r->ends = 0;
 	r->left = r->interval;
 	r->tables = ++table_sets;

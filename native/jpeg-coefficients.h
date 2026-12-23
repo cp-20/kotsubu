@@ -77,8 +77,8 @@ few_codes(uint64_t *out, uint64_t (*tails)[1 << FEW_BITS], const Codes *c, int s
 STEP void
 few_table(Few *t, const Codes *dc, const Codes *ac)
 {
-	/* The slots aren't in use if there is a table like this. */
-	uint64_t (*const tails)[1 << FEW_BITS] = (void *) lane_slots;
+	/* The lists have enough room, and aren't in use yet. */
+	uint64_t (*const tails)[1 << FEW_BITS] = (void *) *lane_lists;
 	for (int state = 3; state >= 0; state--) {
 		for (int left = 1; left < FEW_BITS; left++)
 			few_codes(tails[state] + (1 << left), tails, ac, state, left);
@@ -114,17 +114,6 @@ INLINE uint32_t
 few_open(uint64_t sum)
 {
 	return ((uint32_t) sum - FEW_DONE) >> 7 & 1;
-}
-
-/* The word of a lane, with the bit at this place in its lowest one */
-INLINE uint64_t
-lane_word(uint32_t place)
-{
-	uint64_t w;
-	uint32_t k;
-	__asm__(GET "%[p]\n" TEE "%[k]\ni32.const 3\ni32.shr_u\ni64.load 0:p2align=0\n" GET "%[k]\ni32.const 7\ni32.and\ni64.extend_i32_u\ni64.rotr\n" SET "%[w]\n"
-		: [w] "=r"(w), [k] "=&r"(k) : [p] "r"(place));
-	return w;
 }
 
 /* Go on with single codes of any length. place: where the last word was */
