@@ -42,13 +42,13 @@ typedef struct {
 /* In promises: the sides of the result, and the memory for it. The planes consist
  * of complete macroblocks. */
 #define SIDES(img) ((img)->width >= 1 && (img)->width <= MOST_SAMPLES && (img)->height >= 1 && (img)->height <= MOST_SAMPLES)
-#define FRAME(img) (SIDES(img) && RESULT_PIXELS(img) <= 1 << 26 && object((img)->frame, 4 * RESULT_PIXELS(img)))
+#define FRAME(img) (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && object((img)->frame, 4 * RESULT_PIXELS(img)))
 #define RESULT_PIXELS(img) PRODUCT((img)->width, (img)->height)
-#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) <= 3 << 25 && object((img)->planes, PLANES_BYTES(img)))
+#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) >= 1 && PLANES_BYTES(img) <= 3 << 25 && object((img)->planes, PLANES_BYTES(img)))
 #define PLANES_BYTES(img) (PRODUCT(((img)->height + 15) & ~15, ((img)->width + 15) & ~15) / 2 * 3)
 static inline uint32_t
 planes_bytes(const Image *img)
-PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned <= 3 << 25))
+PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned >= 1 && returned <= 3 << 25))
 {
 	return product((img->height + 15) & ~15, (img->width + 15) & ~15) / 2 * 3;
 }
