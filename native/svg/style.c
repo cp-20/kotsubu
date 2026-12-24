@@ -181,22 +181,12 @@ set_color(const Document *d, Range value, uint32_t current, uint32_t *color)
 	return 1;
 }
 
+/* A paint which isn't a link */
 static int
-set_paint(const Document *d, Range value, Paint *p)
+set_plain_paint(const Document *d, Range value, Paint *p)
 {
 	Paint found = { PAINT_NONE, PAINT_NONE, 0, 0 };
-	Text t = text_of(d, value);
-	Range name;
-	if (read_link(&t, &name)) {
-		skip_spaces(&t);
-		Paint other = found;
-		if (t.at < t.length && !set_paint(d, (Range) { t.at, t.length - t.at }, &other))
-			return 0;
-		found.kind = PAINT_LINK;
-		found.link = node_named(d, name);
-		found.other = other.kind;
-		found.color = other.color;
-	} else if (range_is(d, value, "context-fill")) {
+	if (range_is(d, value, "context-fill")) {
 		found.kind = PAINT_CONTEXT_FILL;
 	} else if (range_is(d, value, "context-stroke")) {
 		found.kind = PAINT_CONTEXT_STROKE;
@@ -206,6 +196,33 @@ set_paint(const Document *d, Range value, Paint *p)
 		found.kind = PAINT_COLOR;
 		if (!set_color(d, value, 0, &found.color))
 			return 0;
+	}
+	*p = found;
+	return 1;
+}
+
+/* A link can have another paint behind it, for when there is no such element.
+ * With more links between them nothing is drawn then. */
+static int
+set_paint(const Document *d, Range value, Paint *p)
+{
+	Paint found = { PAINT_NONE, PAINT_NONE, 0, 0 };
+	Text t = text_of(d, value), rest = t;
+	Range name, first = { 0, 0 };
+	int links = 0;
+	while (read_link(&rest, &name)) {
+		if (!links)
+			first = name;
+		links += links < 2;
+		skip_spaces(&rest);
+		t.at = rest.at;
+	}
+	if ((!links || t.at < t.length) && !set_plain_paint(d, (Range) { t.at, t.length - t.at }, &found))
+		return 0;
+	if (links) {
+		found.other = links == 1 ? found.kind : PAINT_LINK;
+		found.kind = PAINT_LINK;
+		found.link = node_named(d, first);
 	}
 	*p = found;
 	return 1;

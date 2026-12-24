@@ -7,6 +7,7 @@
 #include "../svg/picture.h"
 #include "../svg/svg.h"
 #include "check.h"
+#include <time.h>
 
 static double
 real(double low, double high)
@@ -1216,6 +1217,38 @@ same_places(void)
 	}
 }
 
+/* Large files in which something is repeated. They take a moment, don't use up
+ * the stack, and what is cleaned is a file again. */
+static void
+long_files(void)
+{
+	enum { PARTS = 5 };
+	static const struct {
+		const char *text;
+		int times;
+	} files[][PARTS] = {
+		{ { "<rect " EVERY " fill='", 1 }, { "url(#a) ", 130000 }, { "'/>", 1 } },
+	};
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		char *file = malloc(1 << 20);
+		char *to = file + sprintf(file, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>");
+		for (int k = 0; k < PARTS && files[i][k].text; k++)
+			for (int times = files[i][k].times; times > 0; times--)
+				to = stpcpy(to, files[i][k].text);
+		to = stpcpy(to, "</svg>");
+		const clock_t start = clock();
+		Drawing g, again = { 0 };
+		int status = open_drawing(&g, file, to - file, EDGE, EDGE, DRAW_PIXELS | DRAW_VECTOR);
+		const double seconds = (double) (clock() - start) / CLOCKS_PER_SEC;
+		if (g.vector)
+			status = open_drawing(&again, memcpy(malloc(g.length), g.vector, g.length), g.length, EDGE, EDGE, DRAW_VECTOR);
+		if (status || !again.safe || g.status || seconds > 10)
+			fail("%s%s…: %d %d, %g s, or something else when it is cleaned again", files[i][0].text, files[i][1].text, status, g.status, seconds);
+		close_drawing(&g);
+		close_drawing(&again);
+	}
+}
+
 /* Put several contents together, and damage them. */
 static void
 damages(void)
@@ -1261,6 +1294,7 @@ main(int argc, char **argv)
 	files();
 	cleaned();
 	same_places();
+	long_files();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();
