@@ -2,21 +2,20 @@
  * are modules of their own. */
 #include "../animation.h"
 #include "../areas.h"
+#include "../bytes.h"
 #include "../codec.h"
 #include "flow.h"
 #include "../jpeg-reader.h"
 #include "../jpeg-writer.h"
 #include "../png-reader.h"
+#include "../png-writer.h"
 #include "../shrink.h"
 #include "../svg/picture.h"
 #include "../svg/svg.h"
 #include "../webp.h"
 #include <emscripten/emscripten.h>
-#include <setjmp.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <png.h>
 
 /* The last conversion, until free_output() */
 typedef struct {
@@ -47,44 +46,12 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 {
 	/* Only RGB profiles describe the decoded BGRA frame. Never attach
 	 * a gray or CMYK profile to an RGB result. Bound opaque metadata.
-	 * libpng refuses to write a profile whose size does not fit. */
+	 * Readers refuse a profile whose size does not fit. */
 	if (n < 132 || n > MOST_PROFILE || memcmp(p + 16, "RGB ", 4) ||
-		memcmp(p + 36, "acsp", 4) || png_get_uint_32(p) != n || (p[8] > 3 && n & 3) || img->profile.size)
+		memcmp(p + 36, "acsp", 4) || big32(p) != n || (p[8] > 3 && n & 3) || img->profile.size)
 		return 0;
 	WebPData profile = { p, n };
 	return WebPDataCopy(&profile, &img->profile) ? 0 : 413;
-}
-
-static void
-append_png(png_structp png, png_bytep block, size_t size)
-{
-	if (!output_write(png_get_io_ptr(png), block, size))
-		png_error(png, "Out of memory");
-}
-
-/* libpng has no other reason to fail than a lack of memory. */
-static int
-write_png(Image *img, png_structp png, png_infop info, Output *out)
-{
-	if (setjmp(png_jmpbuf(png)))
-		return 413;
-	png_set_write_fn(png, out, append_png, NULL);
-	int opaque = img->target != PNG_FRAME;
-	for (int i = 3; opaque && i < img->width * img->height * 4; i += 4)
-		opaque = img->frame[i] == 255;
-	png_set_IHDR(png, info, img->width, img->height, 8,
-		opaque ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGB_ALPHA,
-		PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
-	if (img->profile.size)
-		png_set_iCCP(png, info, "ICC", 0, img->profile.bytes, img->profile.size);
-	png_write_info(png, info);
-	if (opaque)
-		png_set_filler(png, 0, PNG_FILLER_AFTER);
-	png_set_bgr(png);
-	for (int y = 0; y < img->height; y++)
-		png_write_row(png, img->frame + 4 * y * img->width);
-	png_write_end(png, NULL);
-	return 0;
 }
 
 int
@@ -104,13 +71,9 @@ encode_still(Image *img, WebPConfig *config, Output *out)
 		return output_take(out, pixels, size) ? 0 : 413;
 	}
 	if (img->target == PNG_OUT || img->target == PNG_FRAME) {
-		png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-		if (!png)
-			return 413;
-		png_infop info = png_create_info_struct(png);
-		const int status = info ? write_png(img, png, info, out) : 413;
-		png_destroy_write_struct(&png, &info);
-		return status;
+		const PngPicture p = { img->frame, img->width, img->height, img->profile.bytes, img->profile.size,
+			img->target == PNG_FRAME };
+		return png_write(&p, out) ? 0 : 413;
 	}
 	const JpegSettings settings = {
 		.width = img->width, .height = img->height, .quality = (int) config->quality,
