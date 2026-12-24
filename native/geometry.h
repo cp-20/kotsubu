@@ -58,7 +58,7 @@ fit_height(int w, int h, int x, int y)
 static inline int
 least_samples(int w, int h, int out_w, int out_h)
 {
-	return larger(8 * (out_w - 1) / w + 1, 8 * (out_h - 1) / h + 1);
+	return larger((8 * out_w - 1) / w + 1, (8 * out_h - 1) / h + 1);
 }
 
 static inline int

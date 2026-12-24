@@ -94,19 +94,24 @@ theorem less_than_a_pixel (a b : Nat) (ha : 1 ≤ a) (hb : 1 ≤ b) :
     omega
 
 /- Any number of samples from the least one on is enough. -/
+theorem own_sample (side out samples : Nat) (pos : 1 ≤ side) (some : 1 ≤ out)
+    (least : (8 * out - 1) / side + 1 ≤ samples) : 8 * out ≤ side * samples := by
+  have : 8 * out - 1 < side * samples :=
+    Nat.lt_of_lt_of_le (Nat.lt_mul_div_succ _ pos) (Nat.mul_le_mul_left side least)
+  omega
+
 theorem enough (side out samples : Nat) (pos : 1 ≤ side) (some : 1 ≤ out)
-    (least : 8 * (out - 1) / side + 1 ≤ samples) (most : samples ≤ 8) :
+    (least : (8 * out - 1) / side + 1 ≤ samples) (most : samples ≤ 8) :
     out ≤ reduced side samples ∧ reduced side samples ≤ side ∧ padding side samples ≤ 7 := by
   show out ≤ (side * samples + 7) / 8 ∧ (side * samples + 7) / 8 ≤ side ∧
     8 * ((side * samples + 7) / 8) - side * samples ≤ 7
   have : side * samples ≤ side * 8 := Nat.mul_le_mul_left side most
-  have : 8 * (out - 1) < side * samples :=
-    Nat.lt_of_lt_of_le (Nat.lt_mul_div_succ _ pos) (Nat.mul_le_mul_left side least)
+  have := own_sample side out samples pos some least
   omega
 
 theorem least_most (side out : Nat) (some : 1 ≤ out) (smaller : out ≤ side) :
-    8 * (out - 1) / side + 1 ≤ 8 := by
-  have : 8 * (out - 1) / side < 8 := Nat.div_lt_of_lt_mul (by omega)
+    (8 * out - 1) / side + 1 ≤ 8 := by
+  have : (8 * out - 1) / side < 8 := Nat.div_lt_of_lt_mul (by omega)
   omega
 
 theorem next_enough (least : Nat) (most : least ≤ 8) :
@@ -264,6 +269,13 @@ theorem resizes_reduced (r : Request) (pixels orientation samples : Nat) (ok : a
   rw [resizable_iff]
   omega
 
+theorem samples_own (r : Request) (pixels samples : Nat) (ok : acceptable r.w r.h pixels = 1)
+    (least : leastSamples r.w r.h r.outW r.outH ≤ samples) : 8 * r.outW ≤ r.w * samples ∧ 8 * r.outH ≤ r.h * samples := by
+  rw [acceptable_iff] at ok
+  have fit := fits r ok.1 ok.2.2.1
+  have both := Nat.max_le.mp least
+  exact ⟨own_sample r.w r.outW samples (by omega) (by omega) both.1, own_sample r.h r.outH samples (by omega) (by omega) both.2⟩
+
 theorem transform (least : Nat) (most : least ≤ 8) :
     least ≤ nextSamples least ∧ nextSamples least ∈ [1, 2, 4, 8] := by
   refine ⟨(next_enough least most).1, ?_⟩
@@ -279,6 +291,7 @@ theorem sizes : Sizes where
   resizes := resizes
   resizesReduced := resizes_reduced
   transform r _ ok := transform _ (samples_most r ok)
+  samples := samples_own
 
 theorem in_place : InPlace where
   cover h unit side ok := by

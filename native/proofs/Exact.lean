@@ -73,8 +73,8 @@ theorem fit_ok (w h x y : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h
 theorem samples_ok (w h outW outH : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
     (across : 1 ≤ outW ∧ outW ≤ 8192) (down : 1 ≤ outH ∧ outH ≤ 8192) :
     (leastSamples (int w) (int h) (int outW) (int outH)).ok := by
-  have a := Nat.div_le_self (8 * (outW - 1)) w
-  have b := Nat.div_le_self (8 * (outH - 1)) h
+  have a := Nat.div_le_self (8 * outW - 1) w
+  have b := Nat.div_le_self (8 * outH - 1) h
   steps leastSamples
   omega
 

@@ -75,9 +75,10 @@ def fitWidth (w h x y : α) : α := pick (x * h) (y * w) x (larger 1 (w * y / h)
 def fitHeight (w h x y : α) : α := pick (x * h) (y * w) (larger 1 (h * x / w)) y
 
 /- The blocks of a JPEG file have eight samples in each direction, of which
-   the decoder can compute fewer. This many are enough for the result. -/
+   the decoder can compute fewer. With this many, each new pixel has at least one
+   of its own. -/
 def leastSamples (w h outW outH : α) : α :=
-  larger (8 * (outW - 1) / w + 1) (8 * (outH - 1) / h + 1)
+  larger ((8 * outW - 1) / w + 1) ((8 * outH - 1) / h + 1)
 
 /-- The next number of samples that the JPEG reader has a transform for -/
 def nextSamples (least : α) : α := pick least 1 1 (pick least 2 2 (pick least 4 4 8))

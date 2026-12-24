@@ -87,7 +87,7 @@ structure Sizes : Prop where
     1 ≤ orientation → orientation ≤ 8 → resizable r.w r.h r.outW r.outH orientation 0 0 = 1
   /-- The same is true for a JPEG picture that was reduced while decoding, with any
       number of samples from the least one to 8: jpeg_scale() takes the next one
-      that the reader has a transform for, or 8. libjpeg can have all of them. -/
+      that the reader has a transform for, or 8. -/
   resizesReduced : ∀ (r : Request) (pixels orientation samples : Nat), acceptable r.w r.h pixels = 1 →
     1 ≤ orientation → orientation ≤ 8 → leastSamples r.w r.h r.outW r.outH ≤ samples → samples ≤ 8 →
     resizable (reduced r.w samples) (reduced r.h samples) r.outW r.outH orientation
@@ -96,6 +96,9 @@ structure Sizes : Prop where
   transform : ∀ (r : Request) (pixels : Nat), acceptable r.w r.h pixels = 1 →
     let least := leastSamples r.w r.h r.outW r.outH
     least ≤ nextSamples least ∧ nextSamples least ∈ [1, 2, 4, 8]
+  /-- With the least number, or more, no new pixel is smaller than a sample. -/
+  samples : ∀ (r : Request) (pixels samples : Nat), acceptable r.w r.h pixels = 1 →
+    leastSamples r.w r.h r.outW r.outH ≤ samples → 8 * r.outW ≤ r.w * samples ∧ 8 * r.outH ≤ r.h * samples
 
 /- ---- Numbers in C ---- -/
 
