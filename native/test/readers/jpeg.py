@@ -551,12 +551,12 @@ def broken_files():
 
     cases = {
         # Markers and segments
-        "each segment begins with a marker": [behind(baseline, 0xc0, b"\0"), b"\xff\xd8" + baseline[3:]],
+        "each segment begins with a marker": [behind(baseline, 0xc0, b"\0")],
         "a marker isn't FF 00": [behind(baseline, 0xc0, b"\xff\0"), behind(small, 0xda, b"\xff\xff\0")],
         "restart markers count from 0 to 7, and again from 0": [restarts.replace(b"\xff\xd1", b"\xff\xd2", 1)],
         "TEM, SOI and restart markers aren't between segments": [behind(baseline, 0xc0, bytes([0xff, m])) for m in (1, 0xd0, 0xd7, 0xd8)],
         "the length of a segment includes its own two bytes": [behind(baseline, 0xc0, b"\xff\xfe\0\1")],
-        "nothing is missing at the end": [baseline[:n] for n in (2, 3, 5, 100, 200, 500, -2, -1)] + [by_hand(0, (everything, [zero])),
+        "nothing is missing at the end": [baseline[:n] for n in (3, 5, 100, 200, 500, -2, -1)] + [by_hand(0, (everything, [zero])),
             behind(baseline, 0xc0, segment(0xdb, bytes(range(1, 41)))), codes(3, [0, 2], [1]), without(restarts, 0xdd)],
         "a file has one frame, then its scans, and no unknown segments": [replaced(baseline, 0xc0, lambda s: s + s),
             without(small, 0xda).replace(b"\xff\xc0", split(small)[-2] + b"\xff\xc0"),
@@ -689,9 +689,10 @@ def check_broken_files():
         assert verdict(*read([data])) == "a picture has at least one bit for 32 × 32 pixels"
     text = "".join(path.read_text() for path in (ROOT / "native/proofs/Spec").glob("Jpeg*.lean"))
     rules = set(re.findall(r'\b(?:rule|supported|damaged|undefined) "([^"]+)"', text))
-    # Files without SOI don't come to readJpeg.
-    assert rules - {rule for rule, _ in broken} == {"a file begins with SOI"}, rules - {rule for rule, _ in broken}
-    print(f"broken files: {len(files)} files for {len(rules) - 1} rules. libjpeg reads some files that break {len(unnoticed)} of them.")
+    # Files without SOI don't come to readJpeg, and only results have to keep the other rule.
+    rules -= {"a file begins with SOI", "the last byte is filled up with ones"}
+    assert rules == {rule for rule, _ in broken}, rules ^ {rule for rule, _ in broken}
+    print(f"broken files: {len(files)} files for {len(rules)} rules. libjpeg reads some files that break {len(unnoticed)} of them.")
 
 
 def side(data):

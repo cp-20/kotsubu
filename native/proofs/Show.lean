@@ -1,4 +1,4 @@
-import Spec.Read
+import Spec.Strict
 import Spec.Pieces
 
 /-! # What is in a file, as JSON
@@ -6,7 +6,12 @@ import Spec.Pieces
     lake exe show FILE...
 
 prints a line for each file. Tests compare it with what other programs read
-(native/test/readers). Exact fractions are texts like "255/2". -/
+(native/test/readers). Exact fractions are texts like "255/2".
+
+    lake exe show --strict FILE...
+
+prints {} for a WebP, PNG or JPEG file that keeps all rules of its format, as results have
+to, or else the first rule that it breaks. -/
 
 open Kotsubu.Spec
 
@@ -75,11 +80,24 @@ def showMovie (m : Movie) : Text :=
     ("plays", match m.plays with | some n => number n | none => ["null"]), ("orientation", number m.orientation),
     ("profile", match m.profile with | some p => bytes p.data | none => ["null"]), ("steps", list (m.steps.map showStep))]
 
-def main (names : List String) : IO Unit := do
+/-- Does a file keep all rules of its format? -/
+def strict (f : File) : Read Unit :=
+  match signature f with
+  | some .webp => Webp.strict f
+  | some .png => Png.strict f
+  | some .jpeg => Jpeg.strict f
+  | _ => .error (.undefined "other files than WebP, PNG and JPEG")
+
+def answer (show' : α → Text) : Read α → Text
+  | .ok found => show' found
+  | .error (.damaged rule) => object [("damaged", quoted rule)]
+  | .error (.unsupported kind) => object [("unsupported", quoted kind)]
+  | .error (.undefined kind) => object [("undefined", quoted kind)]
+
+def main (words : List String) : IO Unit := do
+  let (rules, names) := match words with
+    | "--strict" :: names => (true, names)
+    | names => (false, names)
   for name in names do
-    let text := match read (← IO.FS.readBinFile name) with
-      | .ok movie => showMovie movie
-      | .error (.damaged rule) => object [("damaged", quoted rule)]
-      | .error (.unsupported kind) => object [("unsupported", quoted kind)]
-      | .error (.undefined kind) => object [("undefined", quoted kind)]
-    IO.println (String.join text)
+    let file ← IO.FS.readBinFile name
+    IO.println (String.join (if rules then answer (fun () => object []) (strict file) else answer showMovie (read file)))

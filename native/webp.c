@@ -231,7 +231,8 @@ encode_lossy(int quality, Image *img, Output *out)
 /* ---- Lossless pictures ---- */
 
 /* libwebp writes a file in three parts. The first one has the headers, which
- * tell the size, and one byte. The last one is padding. */
+ * tell the size, and one byte. The last one is a byte of padding, which doesn't
+ * belong to the payload. */
 static int
 add_part(const uint8_t *data, size_t size, const WebPPicture *pic)
 {
@@ -244,7 +245,8 @@ add_part(const uint8_t *data, size_t size, const WebPPicture *pic)
 			return 0;
 		data += HEADERS;
 		size -= HEADERS;
-	}
+	} else if (size == 1)
+		return 1;
 	memcpy(out->data + out->size, data, size);
 	out->size += size;
 	return 1;
