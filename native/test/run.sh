@@ -5,7 +5,8 @@
 # what assembly does. There is C code for them which does the same, and these
 # checks run again with the assembly.
 #
-#   run.sh [NAME [ROUNDS]]
+#   run.sh [NAME [ROUNDS [SEED]]]
+#   COVERAGE='jpeg-reader.c jpeg-lanes.h' run.sh jpeg    the lines that it never reaches
 source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -25,7 +26,8 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     for file in ${sources[$name]}; do
         files+=("$file.c")
     done
-    for flags in '-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment' ${assembly[$name]:+-O3}; do
+    sanitizers='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment'
+    for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${assembly[$name]:+-O3}; do
         # shellcheck disable=SC2086
         emcc -std=gnu11 $flags -msimd128 -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" \
@@ -33,6 +35,13 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
             "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
             -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"
-        node "$tmp/$name.cjs" "${@:2:1}"
+        LLVM_PROFILE_FILE="$tmp/$name.raw" node "$tmp/$name.cjs" "${@:2:2}"
+        [[ ! ${COVERAGE:-} ]] || break
     done
+    if [[ ${COVERAGE:-} ]]; then
+        llvm=$(dirname "$(command -v emcc)")/../bin
+        "$llvm/llvm-profdata" merge -o "$tmp/$name.data" "$tmp/$name.raw"
+        # shellcheck disable=SC2086
+        "$llvm/llvm-cov" show "$tmp/$name.wasm" -instr-profile="$tmp/$name.data" --use-color=0 $COVERAGE | grep -E '^(/.*:$|  +[0-9]+\|  +0\|)'
+    fi
 done
