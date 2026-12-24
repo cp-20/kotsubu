@@ -328,13 +328,17 @@ test("SVG files can begin in many ways", async () => {
         `\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<!-- a > b --><!---->\n${type}>\n${drawing()}`,
         `${type} [\n\t<!-- ]> " -->\n\t<!ENTITY space "http://www.w3.org/2000/svg">\n\t<!ENTITY blue '#00f'> ] >${drawing("", "svg", "&space;", "&blue;")}`,
         `<?xml-stylesheet href="none.css"?>${drawing("\n")}`, drawing("", "s:svg"),
-    ]) assert.deepEqual(await render(text), expected, text);
+        // Long ones, up to the size that an SVG file can have
+        " ".repeat(99999) + drawing(), `<!--${"- ".repeat(500000)}-->${drawing()}`, "<!-- -->".repeat(9999) + drawing(),
+        `${type} [<!ENTITY a '${"]>".repeat(99999)}'>]>${drawing()}`,
+    ]) assert.deepEqual(await render(text), expected, text.slice(0, 200));
 });
 
 test("other text with an SVG element is not an SVG file", async () => {
     for (const text of [`<html>${drawing()}</html>`, `<!DOCTYPE html>${drawing()}`, `<!-- ${drawing()} -->`, `<?php ${drawing()} ?>`,
-        `<!DOCTYPE svg [ ${drawing()}`, `text ${drawing()}`, "<svgs/>", "<!DOCTYPE svg>"])
-        await assert.rejects(convert(new TextEncoder().encode(text)), code("UNSUPPORTED_FORMAT"), text);
+        `<!DOCTYPE svg [ ${drawing()}`, `text ${drawing()}`, "<svgs/>", "<!DOCTYPE svg>", `<!--${" ".repeat(99999)}${drawing()} -->`,
+        `${" ".repeat(99999)}text ${drawing()}`, "<!-".repeat(2000000), "<!DOCTYPE svg [" + "<".repeat(8000000)])
+        await assert.rejects(convert(new TextEncoder().encode(text)), code("UNSUPPORTED_FORMAT"), text.slice(0, 200));
 });
 
 /* ---- Refused files ---- */
