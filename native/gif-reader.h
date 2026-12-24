@@ -30,7 +30,8 @@ typedef enum {
 
 enum {
 	GIF_PALETTE = 256,
-	GIF_MORE = 257,            /* what lzw_decode() writes behind the last pixel */
+	/* What lzw_decode() needs in front of the first pixel and behind the last one */
+	GIF_FRONT = 288, GIF_MORE = 288,
 	GIF_BEHIND = 32,           /* bytes behind the last pixel of a canvas, which vectors read */
 	GIF_LARGEST = 1 << 30,     /* the most bytes of a file, which is more than the memory of a module */
 };
@@ -63,7 +64,7 @@ typedef struct {
 	uint32_t count;            /* of all pixels */
 	unsigned colors;           /* of the global palette */
 	uint32_t global[GIF_PALETTE];
-	uint8_t *indices;          /* the pixels of a frame as they are in the file */
+	uint8_t *indices;          /* the pixels of a frame as they are in the file, behind GIF_FRONT bytes */
 	/* With `reserved`, there are a row of the canvas without the last frame,
 	 * and the marks: which pixels of the canvas really differ from the frame
 	 * before, see marks.h. They have MARK_WORDS(width) words for each row, and
@@ -108,7 +109,7 @@ typedef struct {
 	(g)->position <= GIF_LARGEST + 256 && (g)->stale.start >= 0 && (g)->stale.start <= (g)->stale.end && (g)->stale.end <= (g)->height && \
 	((g)->reserved ? (g)->canvas_room == GIF_BYTES(g) + GIF_BEHIND : (g)->canvas_room == 0) && \
 	((g)->saved_room == 0 || ((g)->saved_room == GIF_BYTES(g) && (g)->canvas_room)))
-#define GIF(g) (object(g, sizeof(Gif)) && GIF_SIZES(g) && object((g)->indices, (g)->count + GIF_MORE))
+#define GIF(g) (object(g, sizeof(Gif)) && GIF_SIZES(g) && object((g)->indices, GIF_FRONT + (g)->count + GIF_MORE))
 #define GIF_NEEDS(g) needs(GIF(g) && GIF_STATE(g)) \
 	needs(growing((g)->line, (g)->reserved, 4 * (g)->width)) \
 	needs(growing((g)->marks, (g)->reserved, 2 * GIF_WORDS_OF(g) + 16)) \

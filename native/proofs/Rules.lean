@@ -358,7 +358,7 @@ def readWebp (n w h outW outH : α) : Stage α :=
 
 /-- What gif_new() needs: the reader, and a byte for each pixel of a frame, with more
     behind them for the longest string of the code -/
-def openGif (w h : α) : List (Blocks α) := [⟨1, 1500⟩, ⟨1, w * h + 257⟩]
+def openGif (w h : α) : List (Blocks α) := [⟨1, 1500⟩, ⟨1, w * h + 576⟩]
 
 /-- gif-reader.c. The pixels stay as they are in the file, with one byte for each. -/
 def readGif (n w h outW outH : α) : Stage α :=

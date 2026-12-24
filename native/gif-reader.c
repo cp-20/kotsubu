@@ -8,9 +8,9 @@
  * needs less time then. */
 static uint32_t palette[256] __attribute__((aligned(16)));
 
-#define GIF_VARIABLES , whole(palette), whole(&lzw)
+#define GIF_VARIABLES , whole(palette), whole(lzw_table), whole(lzw_flat)
 #include "gif-reader.h"
-_Static_assert(GIF_MORE == LZW_ROOM, "these are the same");
+_Static_assert(GIF_MORE == LZW_ROOM && GIF_FRONT == LZW_FRONT, "these are the same");
 
 enum {
 	COLORS = GIF_PALETTE,
@@ -89,7 +89,7 @@ gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 		static const uint8_t two[] = { 0, 0, 0, 255, 255, 255 };
 		read_colors(g->global, two, 2, rgba);
 	}
-	g->indices = malloc(count + LZW_ROOM);
+	g->indices = malloc(GIF_FRONT + count + GIF_MORE);
 	if (!g->indices) {
 		gif_free(g);
 		return NULL;
@@ -199,7 +199,7 @@ row_indices(const Gif *g, int y)
 PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && y >= 0 && y < g->height)
 	writes()
-	gives(returned.start >= 0 && returned.start <= returned.end && returned.end <= g->count && returned.end - returned.start <= g->header.rect.w)
+	gives(returned.start >= 0 && returned.start <= returned.end && returned.end <= GIF_FRONT + g->count && returned.end - returned.start <= g->header.rect.w)
 )
 {
 	const Rect r = g->header.rect;
@@ -209,7 +209,7 @@ PROMISE(
 	if (at >= g->written)
 		return (Span) { 0 };
 	const uint32_t left = g->written - at;
-	return (Span) { at, at + (left < (uint32_t) r.w ? left : (uint32_t) r.w) };
+	return (Span) { GIF_FRONT + at, GIF_FRONT + at + (left < (uint32_t) r.w ? left : (uint32_t) r.w) };
 }
 
 /* The color for byte i of eight indices */
@@ -589,7 +589,7 @@ static int
 read_indices(Gif *g, const uint8_t *data, int size)
 PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && size >= 0 && size <= GIF_LARGEST && object(data, size))
-	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), whole(&lzw))
+	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), whole(lzw_table), whole(lzw_flat))
 	gives(GIF_STATE(g))
 )
 {
@@ -743,7 +743,7 @@ PROMISE(needs(GIF(g) && GIF_STATE(g)) writes())
 		return 0;
 	for (uint32_t i = 0; i < g->written; i++)
 	COUNTS(i, g->written)
-		if (g->indices[i] >= colors)
+		if (g->indices[GIF_FRONT + i] >= colors)
 			return 1;
 	return 0;
 }
@@ -754,7 +754,7 @@ has_no_holes(const Gif *g)
 {
 	const uint32_t all = g->header.pixels;
 	const int transparent = g->header.control.transparent;
-	return g->written == all && !misses_colors(g) && (transparent < 0 || !memchr(g->indices, transparent, all));
+	return g->written == all && !misses_colors(g) && (transparent < 0 || !memchr(g->indices + GIF_FRONT, transparent, all));
 }
 
 /* Does the frame replace all of the canvas? */
@@ -992,7 +992,7 @@ gif_colors(const Gif *g)
 	unsigned n = 0;
 	for (uint32_t i = 0; i < g->written; i++)
 	COUNTS(i, g->written, whole(used))
-		used[g->indices[i]] = 1;
+		used[g->indices[GIF_FRONT + i]] = 1;
 	for (int i = 0; i < COLORS; i++)
 	COUNTS(i, COLORS, n)
 	{

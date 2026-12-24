@@ -26,7 +26,7 @@ const tested = {
     'bmp.c': 'read_row',
   }],
   gif: ['Animations of random frames, whose canvases are known', {
-    'gif-lzw.h': 'lzw_join lzw_decode',
+    'gif-lzw.h': 'lzw_join lzw_codes lzw_entries lzw_copy lzw_batches',
     'gif-reader.c': 'look_up look_up_group draw_colors copy_span clear_span clear_marks same_colors',
   }],
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
