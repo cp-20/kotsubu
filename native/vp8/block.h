@@ -2,6 +2,7 @@
  * in column order: byte 4 * x + y. The horizontal transform then works on
  * whole vectors, and the last column is the edge of the next block. */
 #pragma once
+#include "inverse.h"
 #include "symbols.h"
 
 /* The 13 neighbours of a block, counterclockwise: the left column from
@@ -107,41 +108,6 @@ forward(vec d0, vec d1, vec out[2])
 	vec p, q;
 	forward_pass(wasm_i16x8_shl(d0, 5), wasm_i16x8_shl(d1, 5), &p, &q);
 	forward_pass(zip_low32(p, q), zip_high32(p, q), &out[0], &out[1]);
-}
-
-/* The inverse transform of the format. Both products round down on their
- * own, so they cannot be merged. */
-INLINE void
-inverse_pass(vec p, vec q, vec bias, vec out[4])
-{
-	const vec first = PAIR16(1, 0), k1 = PAIR16(0, 20091), k2 = PAIR16(0, 17734);
-	const vec i0 = wasm_i32x4_add(wasm_i32x4_dot_i16x8(p, first), bias);
-	const vec i2 = wasm_i32x4_dot_i16x8(q, first);
-	const vec i1 = wasm_i32x4_shr(p, 16), i3 = wasm_i32x4_shr(q, 16);
-	const vec a = wasm_i32x4_add(i0, i2), b = wasm_i32x4_sub(i0, i2);
-	const vec m1 = wasm_i32x4_add(i1, wasm_i32x4_shr(wasm_i32x4_dot_i16x8(p, k1), 16));
-	const vec m3 = wasm_i32x4_add(i3, wasm_i32x4_shr(wasm_i32x4_dot_i16x8(q, k1), 16));
-	const vec n1 = wasm_i32x4_shr(wasm_i32x4_dot_i16x8(p, k2), 15);
-	const vec n3 = wasm_i32x4_shr(wasm_i32x4_dot_i16x8(q, k2), 15);
-	const vec c = wasm_i32x4_sub(n1, m3), d = wasm_i32x4_add(m1, n3);
-	out[0] = wasm_i32x4_add(a, d);
-	out[1] = wasm_i32x4_add(b, c);
-	out[2] = wasm_i32x4_sub(b, c);
-	out[3] = wasm_i32x4_sub(a, d);
-}
-
-/* p and q are dequantized coefficients in the order of forward(). */
-INLINE vec
-reconstruct(vec p, vec q, vec pred0, vec pred1)
-{
-	vec t[4];
-	inverse_pass(p, q, wasm_i32x4_splat(0), t);
-	const vec r01 = wasm_i16x8_narrow_i32x4(t[0], t[1]), r23 = wasm_i16x8_narrow_i32x4(t[2], t[3]);
-	inverse_pass(wasm_i32x4_shuffle(r01, r23, 0, 2, 4, 6), wasm_i32x4_shuffle(r01, r23, 1, 3, 5, 7),
-		SPLAT32(4), t);
-	const vec c01 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[0], t[1]), 3);
-	const vec c23 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[2], t[3]), 3);
-	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(c01, pred0), wasm_i16x8_add(c23, pred1));
 }
 
 typedef struct {

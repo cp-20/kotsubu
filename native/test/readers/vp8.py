@@ -6,7 +6,8 @@ and Kotsubu. For each of these files, the planes have to be those of ffmpeg's ow
 decoder, libwebp and libvpx, bit by bit, and Kotsubu has to convert it.
 
 The other files are at the limits of the format or damaged. The test prints which
-decoders show something else there than the definition, or refuse the file.
+decoders show something else there than the definition, or refuse the file. Kotsubu
+has to show the right colors of all valid ones.
 """
 import ctypes
 import ctypes.util
@@ -772,18 +773,47 @@ def unusual():
     yield "A sum with more than 16 bits before the last shift", ["ffmpeg", "libvpx", "libwebp"], alike("dc", u=[248, 100])
 
 
+def rare_frame(rng):
+    """A frame with any numbers for segments and the filter, or with segments that have none"""
+    f = random_frame(rng)
+    some = lambda most, count: [int(v) if rng.random() < 0.7 else None for v in rng.integers(-most, most + 1, count)]
+    f.segments = Segments([int(p) for p in rng.integers(1, 256, 3)], bool(rng.integers(3)), bool(rng.integers(2)),
+                          some(127, 4), some(63, 4))
+    f.level, f.deltas = int(rng.integers(64)), some(63, 8)
+    f.quantizer = [int(rng.integers(128)), *some(15, 5)]
+    return filled(f, seed=int(rng.integers(2 ** 32)), size=float(rng.choice([5, 20, 80, 400])))
+
+
+def strong_frame(rng):
+    """A macroblock with levels in two squares that lead to numbers of about 16 bits"""
+    f = filled(Frame(16, 16, [], quantizer=[127, *[None] * 5]), seed=int(rng.integers(2 ** 32)))
+    m = f.macroblocks[0]
+    for i in rng.choice(range(1, 25), 2, replace=False):
+        steps = steps_of(f, 0)[4 if i > 16 else 0:][:2]
+        m.levels[i] = random_square(rng, int(i <= 16 and m.y != "b"), steps, 40000, most=30000)
+    m.skip = False
+    return f
+
+
 def check_unusual():
     cases = list(unusual())
     files = [File(name, write(f), f.w, f.h) for name, _, f in cases]
-    results = others(files)
+    videos, results = definition(files), others(files)
     print("Valid frames that encoders don't write:")
-    for i, (f, video, result) in enumerate(zip(files, definition(files), convert([webp(f.vp8) for f in files], format="png"))):
+    for i, (f, video) in enumerate(zip(files, videos)):
         assert not isinstance(video, str), (f.name, video)
         different = [name for name, planes in results.items() if not same(planes_of(video), planes[i])]
         assert different == cases[i][1], (f.name, different)
-        shown = np.asarray(Image.open(io.BytesIO(result["data"])).convert("RGB"), float)
-        print(f"- {f.name}: other planes from {', '.join(different)}. "
-              f"The colors that Kotsubu makes are up to {abs(shown - colors(planes_of(video))).max():.0f} away.")
+        print(f"- {f.name}: other planes from {', '.join(different)}.")
+    print(f"The colors that Kotsubu makes of them are up to {converted(files, videos):.2f} away.")
+    rng = np.random.default_rng(6)
+    frames = [rare_frame(rng) for _ in range(100)] + [strong_frame(rng) for _ in range(400)]
+    files = [File(f"frame {i}", write(f), f.w, f.h) for i, f in enumerate(frames)]
+    valid = [(f, v) for f, v in zip(files, definition(files)) if v != "the numbers in the transforms fit into 16 bits"]
+    # The exact samples are an eighth of the last sums.
+    wide = sum(any(abs(s) > 2 ** 12 + 256 for p in pieces_of(v) for s in p["samples"]) for _, v in valid)
+    print(f"{len(valid)} random frames like these, {wide} of them with such sums: up to {converted(*zip(*valid)):.2f} away.")
+    assert wide > 50
 
 
 def damaged():
@@ -871,12 +901,10 @@ def check_changed():
     videos = definition(files)
     valid = [(f, video) for f, video in zip(files, videos) if not isinstance(video, str)]
     results = others([f for f, _ in valid])
-    agreed, wide, kept = Counter(), 0, []
+    agreed, wide = Counter(), 0
     for (f, video), *planes in zip(valid, *results.values()):
         agree = [name for name, p in zip(results, planes) if same(planes_of(video), p)]
         assert planes[-1] is not None, f"libwebp refuses {f.name}"
-        if "libwebp" in agree:
-            kept.append((f, video))
         if max(map(largest_sum, pieces_of(video))) >= 2 ** 15:
             wide += 1
         else:
@@ -884,7 +912,7 @@ def check_changed():
             agreed[" and ".join(agree)] += 1
     print(f"{len(files)} files with random changes, {len(valid)} of them still valid. These decoders show the planes of the "
           f"definition: {dict(agreed)}. {wide} more could have sums with more than 16 bits. The colors that Kotsubu makes are "
-          f"up to {converted(*zip(*kept)):.2f} away. The other files are damaged:")
+          f"up to {converted(*zip(*valid)):.2f} away. The other files are damaged:")
     check_refused(*zip(*((f, video) for f, video in zip(files, videos) if isinstance(video, str))))
 
 

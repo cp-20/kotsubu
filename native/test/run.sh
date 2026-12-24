@@ -21,8 +21,15 @@ declare -A sources=(
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
 names=(exif bmp svg resize planes shrink zlib png gif jpeg wide lossless lossy webp)
-cp "$BUILD_DIR/webp/src/dec/vp8l_dec.c" "$tmp/"
-patch -s -f -F 0 "$tmp/vp8l_dec.c" < webp-rows.patch
+patched() {
+    cp "$BUILD_DIR/webp/src/$1" "$tmp/"
+    for patch in "${@:2}"; do
+        patch -s -f -F 0 "$tmp/$(basename "$1")" < "webp-$patch.patch"
+    done
+}
+patched dec/vp8l_dec.c rows
+patched dec/vp8_dec.c segments
+patched dec/frame_dec.c level transform
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do
@@ -33,7 +40,7 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
         # shellcheck disable=SC2086
         emcc -std=gnu11 $flags -msimd128 -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
-            -I"$tmp" -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE \
+            -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE \
             "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
             -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"

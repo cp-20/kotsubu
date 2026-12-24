@@ -1,0 +1,44 @@
+/* The inverse transform of 4x4 blocks in VP8 (RFC 6386, 14.4), for the encoder
+ * and for the decoder in libwebp. test/formulas.py proves the compiled code. */
+#pragma once
+#include "../simd.h"
+
+/* One pass. p has pairs of the first two numbers for each lane, and q of the
+ * last two. Both products round down on their own, so they cannot be merged. */
+INLINE void
+inverse_pass(vec p, vec q, vec bias, vec out[4])
+{
+	const vec first = PAIR16(1, 0), k1 = PAIR16(0, 20091), k2 = PAIR16(0, 17734);
+	const vec i0 = wasm_i32x4_add(wasm_i32x4_dot_i16x8(p, first), bias);
+	const vec i2 = wasm_i32x4_dot_i16x8(q, first);
+	const vec i1 = wasm_i32x4_shr(p, 16), i3 = wasm_i32x4_shr(q, 16);
+	const vec a = wasm_i32x4_add(i0, i2), b = wasm_i32x4_sub(i0, i2);
+	const vec m1 = wasm_i32x4_add(i1, wasm_i32x4_shr(wasm_i32x4_dot_i16x8(p, k1), 16));
+	const vec m3 = wasm_i32x4_add(i3, wasm_i32x4_shr(wasm_i32x4_dot_i16x8(q, k1), 16));
+	const vec n1 = wasm_i32x4_shr(wasm_i32x4_dot_i16x8(p, k2), 15);
+	const vec n3 = wasm_i32x4_shr(wasm_i32x4_dot_i16x8(q, k2), 15);
+	const vec c = wasm_i32x4_sub(n1, m3), d = wasm_i32x4_add(m1, n3);
+	out[0] = wasm_i32x4_add(a, d);
+	out[1] = wasm_i32x4_add(b, c);
+	out[2] = wasm_i32x4_sub(b, c);
+	out[3] = wasm_i32x4_sub(a, d);
+}
+
+/* Add the transform of dequantized coefficients to predicted pixels. p has pairs
+ * of the rows 0 and 1, and q of the rows 2 and 3. The pixels are in column order.
+ *
+ * In valid files, the numbers between both passes have 16 bits. The last sums
+ * can have more. Then their pixel is 0 or 255, and it still is with the nearest
+ * number of 16 bits, which is what narrowing leaves. */
+INLINE vec
+reconstruct(vec p, vec q, vec pred0, vec pred1)
+{
+	vec t[4];
+	inverse_pass(p, q, wasm_i32x4_splat(0), t);
+	const vec r01 = wasm_i16x8_narrow_i32x4(t[0], t[1]), r23 = wasm_i16x8_narrow_i32x4(t[2], t[3]);
+	inverse_pass(wasm_i32x4_shuffle(r01, r23, 0, 2, 4, 6), wasm_i32x4_shuffle(r01, r23, 1, 3, 5, 7),
+		SPLAT32(4), t);
+	const vec c01 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[0], t[1]), 3);
+	const vec c23 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[2], t[3]), 3);
+	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(c01, pred0), wasm_i16x8_add(c23, pred1));
+}

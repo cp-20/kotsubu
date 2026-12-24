@@ -79,6 +79,8 @@ lossless_rests(const uint32_t *pixels, uint32_t *rests)
 
 #elif defined(LOSSY)
 #include "../vp8/encoder.c"
+#define BPS 32               /* as in libwebp's decoder */
+#include "../webp-transform.h"
 
 /* A block from the 13 pixels around it, in the order of Edge */
 PROVE
@@ -94,6 +96,15 @@ lossy_block(const int16_t *pairs, const uint8_t *prediction, uint8_t *out)
 	const vec p = wasm_v128_load(prediction);
 	wasm_v128_store(out, reconstruct(wasm_v128_load(pairs), wasm_v128_load(pairs + 8),
 		wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p)));
+}
+
+PROVE
+lossy_decoded(const int16_t *in, uint8_t *pixels, int constant)
+{
+	if (constant)
+		add_constant(in, pixels);
+	else
+		add_block(in, pixels);
 }
 
 PROVE

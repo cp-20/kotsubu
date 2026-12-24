@@ -30,6 +30,8 @@ patched enc/predictor_enc.c predict
 patched enc/backward_references_enc.c search chain
 patched utils/palette.c palette
 patched dec/vp8l_dec.c rows
+patched dec/vp8_dec.c segments
+patched dec/frame_dec.c level transform
 
 # The memory is limited, so do not claim more than necessary.
 emscripten=$(dirname "$(readlink -f "$(command -v emcc)")")

@@ -301,23 +301,39 @@ def inverse(x):
     return [a + d, b + c, b - c, a - d]
 
 
+def differences(rows):
+    """What the coefficients of a block add to its pixels. The numbers between the
+    passes are stored with 16 bits, and those of all valid files fit there."""
+    columns = [[short(x) for x in inverse([signed(x) for x in column])] for column in zip(*rows)]
+    return [[x >> 3 for x in inverse([row[0] + 4, *row[1:]])] for row in zip(*columns)]
+
+
 @proof('LOSSY')
 def lossy_block(execute):
     def prepare(m):
-        # Differences of pixels lead to less than 13 bits and a sign.
-        m.values = samples(m, 'c', IN, 16, 16, used=14)
-        m.prediction = samples(m, 'p', ABOVE, 16)
+        m.values, m.prediction = samples(m, 'c', IN, 16, 16), samples(m, 'p', ABOVE, 16)
         return IN, ABOVE, OUT
     any = signed(z3.BitVec('any', 16))
     yield any * 35468 >> 16, any * 17734 >> 15
     for m in execute(prepare):
         # Pairs of rows: 0 and 1, then 2 and 3
-        rows = [[z3.SignExt(16, m.values[8 * (y // 2) + 2 * x + y % 2]) for x in range(4)] for y in range(4)]
-        columns = [inverse([row[x] for row in rows]) for x in range(4)]
+        rows = differences([m.values[8 * (y // 2) + y % 2:][:8:2] for y in range(4)])
         out = m.read(OUT, 16)
-        for y in range(4):
-            values = inverse([columns[0][y] + 4, *(columns[x][y] for x in (1, 2, 3))])
-            yield from ((out[4 * x + y], pixel((v >> 3) + whole(m.prediction[4 * x + y]))) for x, v in enumerate(values))
+        yield from ((out[4 * x + y], pixel(rows[y][x] + whole(m.prediction[4 * x + y]))) for y in range(4) for x in range(4))
+
+
+@proof('LOSSY', (0,), (1,))
+def lossy_decoded(execute, constant):
+    """The same in libwebp's decoder, where rows of pixels are 32 bytes apart"""
+    def prepare(m):
+        m.write(IN, [z3.BitVecVal(0, 16)] * 16, 16)
+        m.values, m.pixels = samples(m, 'c', IN, 1 if constant else 16, 16), samples(m, 'p', OUT, 4 * 32)
+        return IN, OUT, constant
+    for m in execute(prepare):
+        values = m.values + [z3.BitVecVal(0, 16)] * (16 - len(m.values))
+        rows = differences([values[4 * y:][:4] for y in range(4)])
+        for i, (after, before) in enumerate(zip(m.read(OUT, 4 * 32), m.pixels)):
+            yield after, pixel(rows[i // 32][i % 32] + whole(before)) if i % 32 < 4 else before
 
 
 @proof('LOSSY')
