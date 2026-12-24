@@ -76,16 +76,18 @@ The first build compiles codecs and may take a while.
   readers, resizers and encoders. [The compact link step](native/compact.sh)
   lists everything in the raster module.
 - Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c),
-  [JPEG](native/jpeg-reader.c) and [BMP](native/bmp.c). Those for PNG and JPEG
-  return 415 for files with unusual features, which then go to libpng or
-  libjpeg-turbo. The latter uses [our own transform](native/jpeg-wide.c). The
-  frames of [animated PNG](native/apng.c) and [WebP](native/webp-reader.c)
-  files are drawn on [a canvas](native/animation.h), where [over.h](native/over.h)
-  mixes their colors.
+  [JPEG](native/jpeg-reader.c), [lossy WebP](native/vp8/decoder.c) and
+  [BMP](native/bmp.c). The one for JPEG returns 415 for files with unusual
+  features, which then go to libjpeg-turbo. That uses
+  [our own transform](native/jpeg-wide.c). The frames of
+  [animated PNG](native/apng.c) and [WebP](native/webp-reader.c) files are drawn
+  on [a canvas](native/animation.h), where [over.h](native/over.h) mixes their
+  colors.
 - Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
   and [JPEG without a detour to RGB](native/planes.c). Their weights come from
   [lanczos.c](native/lanczos.c) and [areas.c](native/areas.c).
-- Encoders: [JPEG](native/jpeg-writer.c), [lossy WebP](native/vp8/encoder.c),
+- Encoders: [JPEG](native/jpeg-writer.c), [PNG](native/png-writer.c) with
+  [its compression](native/deflate.c), [lossy WebP](native/vp8/encoder.c),
   [lossless WebP for few colors](native/vp8l.c) and patches for libwebp, which
   encodes the rest.
 - [The SVG renderer](native/svg/): [document.c](native/svg/document.c) reads a

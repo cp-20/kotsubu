@@ -18,7 +18,6 @@ notice() {
     notice 'libwebp and libsharpyuv (WebAssembly adaptations)' "$build/webp/COPYING"
     notice 'libwebp patents' "$build/webp/PATENTS"
     notice 'zlib-ng' "$build/zlib-ng/LICENSE.md"
-    notice 'libpng' "$build/png/LICENSE"
     printf '%s\n' 'This software is based in part on the work of the Independent JPEG Group.'
     notice 'libjpeg-turbo' "$build/jpeg/LICENSE.md"
     notice 'Independent JPEG Group' "$build/jpeg/README.ijg"

@@ -4,7 +4,7 @@
 #include "animation.h"
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include "checksums.h"
 #include "codec.h"
 #include "over.h"
 #include "png-chunks.h"
@@ -210,7 +210,7 @@ PROMISE(
 	uint8_t sum[4];
 	if (f->length < 4 || start > f->length - 4)
 		return;
-	put_big32(sum, crc32(0, f->data + start + 4, f->length - start - 4));
+	put_big32(sum, crc_of(0, f->data + start + 4, f->length - start - 4));
 	put(f, sum, 4);
 }
 

@@ -14,12 +14,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 # The files that each one needs. jpeg.c, lossy.c, vp8.c and zlib.c include their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
-        svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
+        svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
     [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos'
-    [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
-    [png-models]='checksums output'
-    [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer' [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [lossless]='vp8l output' [lossy]=output [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels' [vp8]='' [wide]=jpeg-wide
+    [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
+    [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
+    [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
+    [lossless]='vp8l output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
 names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide output jpeg-writer lossless lossy vp8 webp)

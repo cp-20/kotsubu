@@ -1,11 +1,11 @@
 #include "png-chunks.h"
-#include <zlib.h>
+#include "checksums.h"
 #include "exif.h"
 
 int
 chunk_matches(const uint8_t *chunk, size_t size)
 {
-	return crc32(0, chunk + 4, size - 8) == big32(chunk + size - 4);
+	return crc_of(0, chunk + 4, size - 8) == big32(chunk + size - 4);
 }
 
 int

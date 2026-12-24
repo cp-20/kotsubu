@@ -36,7 +36,7 @@ changes to the LGPL libraries is intended.""")
     ]:
         add(name, path.read_text())
     text = "\n\n".join(sections)
-    for name in ["libpng", "libjpeg-turbo", "libwebp and libsharpyuv (WebAssembly adaptations)",
+    for name in ["libjpeg-turbo", "libwebp and libsharpyuv (WebAssembly adaptations)",
                  "zlib-ng", "Abel Regular", "TIFF 4.7.2", "libavif 1.4.2",
                  "libaom 3.15.3", "libheif 1.23.7", "libde265 1.1.3"]:
         if f"----- {name} -----" not in text:
