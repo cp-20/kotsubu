@@ -33,8 +33,7 @@ typedef struct {
 			size_t at;           /* the next chunk */
 			uint32_t number;     /* of the next frame control or data */
 			uint32_t *before;    /* what was below a frame that goes away, or NULL */
-			double elapsed;      /* in ms */
-			uint64_t shown;
+			int64_t late;        /* the time shown so far is this much too short */
 		} png;
 	};
 } Animation;

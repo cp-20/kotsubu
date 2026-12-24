@@ -16,6 +16,9 @@ static const uint32_t kinds[KEPT] = { ICCP, GAMA, SRGB, PLTE, TRNS };
 enum { HEADER = 8 + EMPTY_CHUNK + 13, EMPTY_FILE = HEADER + EMPTY_CHUNK + EMPTY_CHUNK };
 /* What happens to a frame at its end */
 enum { KEEP, BACKGROUND, PREVIOUS };
+/* A millisecond has this many ticks. Even if each time is rounded to a tick, a
+ * million of them add up to an error of no more than 1/32 ms. */
+enum { TICKS = 1 << 24 };
 
 /* What a proof has to know about the file, and about the canvas with the
  * rectangle of the last frame */
@@ -25,6 +28,7 @@ enum { KEEP, BACKGROUND, PREVIOUS };
 #define CANVAS(a) ((a)->w >= 1 && (a)->w <= 8192 && (a)->h >= 1 && (a)->h <= 8192 && (a)->w * (a)->h <= MOST_RARE_PIXELS && \
 	object((a)->canvas, sizeof(uint32_t) * ((a)->w * (a)->h)) && FITS(a, (a)->last))
 #define BELOW(a) ((a)->png.before ? object((a)->png.before, sizeof(uint32_t) * ((a)->w * (a)->h)) : (a)->gone != PREVIOUS)
+#define ON_TIME(a) ((a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
 #define PROFILE(a) ((a)->profile.size <= MOST_PROFILE && \
 	((a)->profile.bytes == NULL || object((a)->profile.bytes, (a)->profile.size)))
 
@@ -358,7 +362,7 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
 	writes(*a, heap)
-	gives(a->size == size && a->png.before == NULL && PROFILE(a) && a->index == 0 && a->gone == KEEP)
+	gives(a->size == size && a->png.before == NULL && ON_TIME(a) && PROFILE(a) && a->index == 0 && a->gone == KEEP)
 	gives(returned || (size >= HEADER && a->size <= MOST_FILE && a->png.at <= size && a->png.front <= size && CANVAS(a)))
 )
 {
@@ -487,7 +491,7 @@ PROMISE(
 typedef struct {
 	Rect rect;
 	int still, gone, blend;
-	double ms;
+	int64_t ticks;               /* the time */
 } Frame;
 
 /* Find the control chunk of the next frame. */
@@ -497,7 +501,7 @@ PROMISE(
 	needs(SOURCE(a) && object(f, sizeof(Frame)) && a->w >= 1 && a->h >= 1)
 	writes(a->png.at, a->png.number, *f)
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
-	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1))
+	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
 )
 {
 	/* The still picture isn't a frame if its data is in front of this. */
@@ -527,7 +531,8 @@ PROMISE(
 	f->gone = p[24];
 	f->blend = p[25];
 	/* The unit is a part of a second. */
-	f->ms = time * 1000. / (unit ? unit : 100);
+	const int parts = unit ? unit : 100;
+	f->ticks = (2000LL * TICKS * time + parts) / (2 * parts);
 	return 1;
 }
 
@@ -546,11 +551,11 @@ PROMISE(needs(SOURCE(a)) writes(a->png.at) gives(a->png.at <= a->size))
 int
 apng_next(Animation *a, int *duration)
 PROMISE(
-	needs(SOURCE(a) && a->size >= HEADER && CANVAS(a) && BELOW(a) && object(duration, sizeof(*duration)) && heap_known)
-	writes(a->png.at, a->png.number, pointer(a->png.before), a->png.elapsed, a->png.shown, a->index, a->gone, a->last, *duration)
+	needs(SOURCE(a) && a->size >= HEADER && ON_TIME(a) && CANVAS(a) && BELOW(a) && object(duration, sizeof(*duration)) && heap_known)
+	writes(a->png.at, a->png.number, pointer(a->png.before), a->png.late, a->index, a->gone, a->last, *duration)
 	writes(whole(a->canvas), heap)
 	writes(a->png.before != NULL: whole(a->png.before))
-	gives(a->png.at <= a->size && FITS(a, a->last))
+	gives(a->png.at <= a->size && ON_TIME(a) && FITS(a, a->last))
 	gives(points(a->png.before, before(a->png.before)) || object(a->png.before, sizeof(uint32_t) * (a->w * a->h)))
 	gives(returned || a->png.before || a->gone != PREVIOUS)
 )
@@ -583,9 +588,9 @@ PROMISE(
 	a->gone = status ? KEEP : f.gone;
 	a->index++;
 	/* Don't add up what is lost by rounding. */
-	a->png.elapsed += f.ms;
-	const uint64_t now = a->png.elapsed + 0.5, ms = now - a->png.shown;
+	a->png.late += f.ticks;
+	const int64_t ms = (a->png.late + TICKS / 2) >> 24;
 	*duration = ms < 0xffffff ? ms : 0xffffff;
-	a->png.shown = now;
+	a->png.late -= ms * TICKS;
 	return status ? status : a->index < a->frames || read_end(a) ? 0 : 422;
 }
