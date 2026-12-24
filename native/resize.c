@@ -1,6 +1,7 @@
 #include "resize.h"
 #include <stdlib.h>
 #include <string.h>
+#include "areas.h"
 #include "geometry.h"
 #include "lanczos.h"
 #include "simd.h"
@@ -14,15 +15,11 @@
 
 enum {
 	LANCZOS_ONE = 1 << 14,
-	/* 16-bit sums can hold 257 opaque rows. add_clear_row needs some room. */
-	OPAQUE_ONE = 257, CLEAR_ONE = 254,
+	/* The largest sums of the weights for area averages. With these, those of
+	 * columns are exact. Sums of rows have 16 bits, which can hold 257 opaque
+	 * rows. add_clear_row needs some room. */
+	COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254,
 };
-
-typedef struct {
-	int src, dst;
-	int one;                   /* the sum of the weights of a new pixel */
-	int samples;               /* per new pixel, or zero for all */
-} Areas;
 
 struct Filter {
 	int w, h, out_w, out_h;
@@ -42,96 +39,13 @@ struct Filter {
 
 	uint8_t *held;             /* HALF: the first row of an incomplete pair */
 	int16_t *sums;             /* AREA: of rows */
-	int started, clear;        /* AREA: if there are sums, or any pixels which are not opaque */
+	int total;                 /* AREA: of their weights */
+	int clear;                 /* AREA: if there are any pixels which are not opaque */
 	int16_t *wide;             /* LANCZOS: a source row */
 	int16_t *kept;             /* LANCZOS: the last rows with reduced columns */
 	int first, room;           /* LANCZOS: the first of these, and how many fit */
 	size_t kept_stride;
 };
-
-/* ---- Weights ---- */
-
-/* The sum of the weights of the source pixels up to j, for new pixel i. A new
- * pixel is src units long, and a source pixel dst units. */
-static int
-area_share(const Areas *a, int i, int j)
-{
-	const int end = (j + 1) * a->dst - i * a->src;
-	const int covered = end < a->src ? end : a->src;
-	if (covered <= 0)
-		return 0;
-	if (!a->samples)
-		return (covered * a->one + a->src / 2) / a->src;
-	/* A sample on a boundary belongs to both sides. */
-	const int t = covered * a->samples, rest = t % a->src * 2;
-	return (2 * (t / a->src) + (rest > a->src ? 2 : rest == a->src)) * a->one / (2 * a->samples);
-}
-
-static int
-area_start(const Areas *a, int i)
-{
-	return i * a->src / a->dst;
-}
-
-static int
-area_end(const Areas *a, int i)
-{
-	return ((i + 1) * a->src + a->dst - 1) / a->dst;
-}
-
-/* The weights are exact if their sum may be large enough. */
-static Areas
-area_axis(int src, int dst, int grid, int most, int large)
-{
-	Areas axis = { .src = src, .dst = dst, .samples = grid && src > 2 * dst ? 2 : 0 };
-	const int exact = axis.samples ? 2 * axis.samples : src / common_divisor(src, dst);
-	axis.one = exact > most ? most : large ? most / exact * exact : exact;
-	return axis;
-}
-
-/* Write the weights of the source pixels of new pixel i, leaving out pairs
- * that have none. Returns the number of pairs. */
-static int
-area_pairs(const Areas *a, int i, Pair *out, int most)
-{
-	int pairs = 0, previous = 0, open = -1;
-	const int end = area_end(a, i);
-	for (int j = area_start(a, i); j < end; j++) {
-		const int sum = area_share(a, i, j), weight = sum - previous;
-		previous = sum;
-		if (!weight)
-			continue;
-		if (open < 0 || j > open + 1) {
-			open = j;
-			pairs++;
-			if (out)
-				out[pairs - 1] = (Pair) { .offset = j };
-		}
-		if (out)
-			out[pairs - 1].weight[j - open] = weight;
-	}
-	if (out)
-		for (int k = pairs; k < most; k++)
-			out[k] = (Pair) { .offset = out[0].offset };
-	return pairs;
-}
-
-/* A table like that from lanczos_table() */
-static int
-area_table(const Areas *a, Pair **out)
-{
-	int most = 0;
-	for (int i = 0; i < a->dst; i++) {
-		const int n = area_pairs(a, i, NULL, 0);
-		if (n > most)
-			most = n;
-	}
-	if (!(*out = calloc((a->dst + 3 & ~3) * most, sizeof(Pair))))
-		return 0;
-	for (int i = 0; i < a->dst; i++)
-		area_pairs(a, i, *out + i * most, most);
-	return most;
-}
 
 /* ---- Kernels ---- */
 
@@ -351,8 +265,8 @@ typedef void AddRows(const uint8_t *const *, const int16_t *, int16_t *, int, in
 static void
 add_group(Filter *f, AddRows *add, const uint8_t *const *rows, const int16_t *weights, int n)
 {
-	const int whole = f->w & ~3, rest = f->w & 3;
-	add(rows, weights, f->sums, whole, !f->started);
+	const int whole = f->w & ~3, rest = f->w & 3, start = !f->total;
+	add(rows, weights, f->sums, whole, start);
 	if (rest) {
 		uint32_t tails[4][4] = { 0 };
 		const uint8_t *ends[4] = { 0 };
@@ -360,9 +274,10 @@ add_group(Filter *f, AddRows *add, const uint8_t *const *rows, const int16_t *we
 			memcpy(tails[i], rows[i] + 4 * whole, 4 * rest);
 			ends[i] = (const uint8_t *) tails[i];
 		}
-		add(ends, weights, f->sums + 4 * whole, 4, !f->started);
+		add(ends, weights, f->sums + 4 * whole, 4, start);
 	}
-	f->started = 1;
+	for (int i = 0; i < n; i++)
+		f->total += weights[i];
 }
 
 enum { OPAQUE, HIDDEN, TRANSLUCENT };
@@ -400,10 +315,9 @@ add_window(Filter *f, const uint8_t *row, size_t stride, int n)
 {
 	const uint8_t *rows[4];
 	int16_t weights[4];
-	int count = 0, previous = area_share(&f->y, f->done, f->next - 1);
+	int count = 0;
 	for (int i = 0; i < n; i++, row += stride) {
-		const int share = area_share(&f->y, f->done, f->next + i), weight = share - previous;
-		previous = share;
+		const int weight = areas_weight(&f->y, f->done, f->next + i);
 		if (!weight)
 			continue;
 		rows[count] = row;
@@ -616,19 +530,19 @@ half_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out
 static void
 area_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 {
-	const int from = f->fed, all = from + count;
+	const int from = f->fed, all = from + count, sum = areas_sum(&f->x);
 	while (f->done < f->out_h && f->next < all) {
-		const int end = area_end(&f->y, f->done), last = end < all ? end : all;
+		const int end = areas_end(&f->y, f->done), last = end < all ? end : all;
 		add_window(f, rows + (f->next - from) * stride, stride, last - f->next);
 		f->next = last;
 		if (last < end)
 			break;
 		(f->clear ? finish_clear : finish_opaque)(f->sums, f->columns, f->column_pairs,
-			1.f / (f->y.one * f->x.one), 32768 * f->x.one, f->line, f->out_w);
+			1.f / (f->total * sum), 32768 * sum, f->line, f->out_w);
 		place(f, f->line, out);
-		f->started = f->clear = 0;
+		f->total = f->clear = 0;
 		/* The last row can also be part of the next one. */
-		f->next = area_start(&f->y, f->done);
+		f->next = areas_start(&f->y, f->done);
 	}
 	f->fed = all;
 }
@@ -704,11 +618,11 @@ allocate(Filter *f, int pad_x, int pad_y, enum Kernel kernel)
 		f->way = HALF;
 		return !!(f->held = malloc(4 * w));
 	}
-	if (kernel != KERNEL_LANCZOS) {
+	if (kernel == KERNEL_GRID || (kernel == KERNEL_AREA && areas_fit(h, out_h))) {
 		f->way = AREA;
-		f->x = area_axis(w, out_w, kernel == KERNEL_GRID, LANCZOS_ONE, 0);
-		f->y = area_axis(h, out_h, kernel == KERNEL_GRID, f->alpha ? CLEAR_ONE : OPAQUE_ONE, f->alpha);
-		f->column_pairs = area_table(&f->x, &f->columns);
+		f->x = areas_axis(w, out_w, kernel == KERNEL_GRID, COLUMNS_MOST);
+		f->y = areas_axis(h, out_h, kernel == KERNEL_GRID, f->alpha ? CLEAR_MOST : OPAQUE_MOST);
+		f->column_pairs = areas_table(&f->x, &f->columns);
 		/* Columns can use a pixel behind the last one, with the weight zero. */
 		f->sums = calloc((w + 3 & ~3) + 2, 4 * sizeof(*f->sums));
 	}

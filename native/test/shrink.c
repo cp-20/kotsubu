@@ -27,6 +27,8 @@ same_rect(Rect a, Rect b)
 static void
 compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, int h, int out_w, int out_h, int grid)
 {
+	/* An average of very many rows is replaced. */
+	grid |= h > 64 * out_h;
 	double *const across = malloc((size_t) w * out_w * sizeof(double)), *const down = malloc((size_t) h * out_h * sizeof(double));
 	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
 	for (int i = 0; i < out_w; i++)
@@ -36,20 +38,25 @@ compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, in
 	for (int i = 0; i < 4 * w * h; i++)
 		in[i] = src[i / 4] >> 8 * (i % 4) & 255;
 	double *const want = weigh(in, w, h, 4, across, out_w, down, out_h);
+	double *const rounding = grid ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+		: slack(in, w, h, 4, across, out_w, down, out_h, 0);
 	for (int i = 0; i < out_w * out_h; i++) {
-		const double *const e = want + 4 * i;
+		const double *const e = want + 4 * i, *const r = rounding + 4 * i;
 		if (!(canvas[i] >> 24) != !canvas[i])
 			fail("%s: a color without alpha", name);
 		for (int c = 0; c < 4 && e[3] >= 0.5; c++) {
 			const double value = canvas[i] >> 8 * c & 255, d = c < 3 ? value * e[3] / 255 - e[c] : value - e[3];
-			if (add_error(&error, d) > 2.5 + 0.3 * h / out_h)
-				fail("%s: channel %d is %.0f at %d,%d, not %.2f", name, c, value, i % out_w, i / out_w, c < 3 ? e[c] * 255 / e[3] : e[3]);
+			const double most = c < 3 ? 0.52 * e[3] / 255 + r[c] + 2 * r[3] : 0.52 + r[3];
+			if (add_error(&error, d) > most)
+				fail("%s: channel %d is %.0f at %d,%d, not %.2f (up to %.2f)", name, c, value, i % out_w, i / out_w,
+					c < 3 ? e[c] * 255 / e[3] : e[3], most);
 		}
 	}
 	free(across);
 	free(down);
 	free(in);
 	free(want);
+	free(rounding);
 }
 
 static void
@@ -70,10 +77,11 @@ check(int w, int h, int out_w, int out_h, int grid)
 			r.w = 1 + some(w - r.x);
 			r.h = 1 + some(h - r.y);
 		}
-		const int smooth = some(2), holes = some(4);
+		const int smooth = some(2), stripes = some(4), holes = some(4);
 		for (int y = r.y; y < r.y + r.h; y++)
 			for (int x = r.x; x < r.x + r.w; x++) {
-				const uint32_t color = smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16 : some(1 << 24);
+				const uint32_t color = smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16
+					: stripes ? y / stripes % 2 ? 0xffffff : 0 : some(1 << 24);
 				src[y * w + x] = holes && (int) some(4) < holes ? 0 : color | 0xff000000;
 			}
 		memcpy(before, canvas, size);
@@ -120,6 +128,13 @@ main(int argc, char **argv)
 			h = 1 + some(12);
 			out_w = 1 + some(w);
 			out_h = 1 + some(h);
+		}
+		else if (!some(6)) {
+			/* Many rows for each new one */
+			w = 1 + some(12);
+			h = 1 + some(3000);
+			out_w = 1 + some(w);
+			out_h = smaller(1 + some(40), h);
 		}
 		check(w, h, out_w, out_h, some(2));
 	}

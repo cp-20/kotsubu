@@ -1,23 +1,16 @@
 #include "shrink.h"
 #include <stdlib.h>
 #include <string.h>
+#include "areas.h"
 #include "simd.h"
 
-enum {
-	ROW_ONE = 128,             /* the sum of the weights of the rows */
-	COLUMN_ONE = 1 << 14,
-};
-
-/* Two adjacent source pixels, or rows, with their weights. The second one
- * may be behind the end, with the weight zero. */
-typedef struct {
-	int32_t offset;
-	int16_t weight[2];
-} Pair;
+/* The same as in resize.c. All pixels are opaque or zero. */
+enum { COLUMNS_MOST = 1 << 14, ROWS_MOST = 257 };
 
 struct Shrink {
 	int w, h, out_w, out_h;
 	int half;
+	int across;                /* the sum of the weights of the columns */
 	/* Each output row and column has the same number of pairs. */
 	int row_pairs, column_pairs;
 	Pair *rows, *columns;
@@ -166,35 +159,34 @@ half_row(const uint32_t *a, const uint32_t *b, uint32_t *dst, int x, int end, in
 
 /* ---- Other sizes ---- */
 
-/* Add two weighted rows. Opaque pixels are at most 255 * ROW_ONE. */
+/* Add two weighted rows. The sums need all 16 bits, but column() multiplies
+ * signed numbers. So they start at -32768. */
 static void
 add_rows(const uint32_t *a, const uint32_t *b, const int16_t weight[2], int16_t *sums, int n, int first)
 {
-	const vec wa = wasm_i16x8_splat(weight[0]), wb = wasm_i16x8_splat(weight[1]);
+	const vec wa = wasm_i16x8_splat(weight[0]), wb = wasm_i16x8_splat(weight[1]), start = SPLAT16(-32768);
 	for (int i = 0; i < n; i += 4) {
 		const vec pa = wasm_v128_load(a + i), pb = wasm_v128_load(b + i);
 		vec low = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa),
 			wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pb), wb));
 		vec high = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa),
 			wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pb), wb));
-		if (!first) {
-			low = wasm_i16x8_add(low, wasm_v128_load(sums + 4 * i));
-			high = wasm_i16x8_add(high, wasm_v128_load(sums + 4 * i + 8));
-		}
+		low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
+		high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
 		wasm_v128_store(sums + 4 * i, low);
 		wasm_v128_store(sums + 4 * i + 8, high);
 	}
 }
 
 typedef struct {
-	vec full, scale, round, low;
+	vec start, full, scale, round, low;
 } AreaConstants;
 
-/* One pixel as four integers. The sums have the factor ROW_ONE * COLUMN_ONE. */
+/* One pixel as four integers */
 INLINE vec
 column(const int16_t *sums, const Pair *p, int pairs, const AreaConstants *k)
 {
-	vec total = wasm_i32x4_const_splat(0);
+	vec total = k->start;
 	for (int i = 0; i < pairs; i++, p++) {
 		const vec both = wasm_v128_load((const char *) sums + p->offset);
 		const vec channels = zip_low16(both, wasm_i64x2_shuffle(both, both, 1, 1));
@@ -216,12 +208,14 @@ clean(vec pixels)
 	return wasm_v128_andnot(pixels, wasm_i32x4_eq(wasm_u32x4_shr(pixels, 24), zero));
 }
 
+/* across and down: the sums of the weights */
 static void
-area_row(const int16_t *sums, const Pair *p, int pairs, uint32_t *dst, int x, int end, int y, Changes *c)
+area_row(const int16_t *sums, const Pair *p, int pairs, int across, int down, uint32_t *dst, int x, int end, int y, Changes *c)
 {
 	const AreaConstants k = {
+		.start = wasm_i32x4_splat(32768 * across),
 		.full = SPLATF(255),
-		.scale = SPLATF(1.f / ROW_ONE / COLUMN_ONE),
+		.scale = wasm_f32x4_splat(1.f / (across * down)),
 		/* Adding this leaves the rounded number in the low bits. */
 		.round = SPLATF(3 << 22),
 		.low = SPLAT32(0xff),
@@ -250,53 +244,6 @@ area_row(const int16_t *sums, const Pair *p, int pairs, uint32_t *dst, int x, in
 	end_row(c, same, y);
 }
 
-/* The weights of the source pixels below each new one. They are rounded so
- * that their sum is exact. Returns the number of pairs, or 0. */
-static int
-make_pairs(Pair **out, int src, int dst, int grid, int one)
-{
-	const int samples = grid && src > 2 * dst ? 2 : 0;
-	int most = 0;
-	for (int pass = 0; pass < 2; pass++) {
-		for (int i = 0; i < dst; i++) {
-			const int left = i * src, right = left + src;
-			int pairs = 0, previous = 0, open = -1;
-			for (int j = left / dst; j * dst < right; j++) {
-				const int covered = ((j + 1) * dst < right ? (j + 1) * dst : right) - left;
-				int sum;
-				if (samples) {
-					/* A sample on a boundary belongs to both sides. */
-					const int t = covered * samples, rest = t % src * 2;
-					sum = (2 * (t / src) + (rest > src ? 2 : rest == src)) * one / (2 * samples);
-				}
-				else
-					sum = (covered * one + src / 2) / src;
-				const int weight = sum - previous;
-				previous = sum;
-				if (!weight)
-					continue;
-				if (open < 0 || j > open + 1) {
-					open = j;
-					pairs++;
-				}
-				if (pass) {
-					Pair *p = &(*out)[i * most + pairs - 1];
-					p->offset = open;
-					p->weight[j - open] = weight;
-				}
-			}
-			if (pass)
-				for (int k = pairs; k < most; k++)
-					(*out)[i * most + k] = (Pair) { .offset = (*out)[i * most].offset };
-			else if (pairs > most)
-				most = pairs;
-		}
-		if (!pass && !(*out = calloc(dst * most, sizeof(Pair))))
-			return 0;
-	}
-	return most;
-}
-
 Shrink *
 shrink_new(int w, int h, int out_w, int out_h, int grid)
 {
@@ -307,8 +254,11 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 		.half = w == 2 * out_w && h == 2 * out_h };
 	if (s->half)
 		return s;
-	s->row_pairs = make_pairs(&s->rows, h, out_h, grid, ROW_ONE);
-	s->column_pairs = make_pairs(&s->columns, w, out_w, grid, COLUMN_ONE);
+	grid |= !areas_fit(h, out_h);
+	const Areas x = areas_axis(w, out_w, grid, COLUMNS_MOST), y = areas_axis(h, out_h, grid, ROWS_MOST);
+	s->across = areas_sum(&x);
+	s->row_pairs = areas_table(&y, &s->rows);
+	s->column_pairs = areas_table(&x, &s->columns);
 	/* The last vectors of a row can pass its end. */
 	s->sums = calloc(4 * w + 32, sizeof(*s->sums));
 	if (!s->row_pairs || !s->column_pairs || !s->sums) {
@@ -350,14 +300,16 @@ shrink_update(Shrink *s, const uint8_t *src, Rect r, uint8_t *canvas)
 		}
 		const int from = s->columns[x0 * s->column_pairs].offset / 8 & ~3;
 		const int to = (x1 * w + out_w - 1) / out_w;
+		int down = 0;
 		for (int i = 0; i < s->row_pairs; i++) {
 			const Pair *p = &s->rows[y * s->row_pairs + i];
 			if (i && !p->weight[0] && !p->weight[1])
 				continue;
+			down += p->weight[0] + p->weight[1];
 			const uint32_t *row = pixels + p->offset * w + from;
 			add_rows(row, p->weight[1] ? row + w : row, p->weight, s->sums + 4 * from, to - from, !i);
 		}
-		area_row(s->sums, s->columns, s->column_pairs, out + y * out_w, x0, x1, y, &c);
+		area_row(s->sums, s->columns, s->column_pairs, s->across, down, out + y * out_w, x0, x1, y, &c);
 	}
 	return bounds(&c);
 }

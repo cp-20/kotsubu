@@ -7,7 +7,9 @@
 enum Kernel {
 	KERNEL_LANCZOS,
 	/* The average of the area below a new pixel. Positive weights do not
-	 * create rings of extra colors around line art. */
+	 * create rings of extra colors around line art. If there are more rows
+	 * for each new one than areas_fit() in areas.h allows, this is the same
+	 * as KERNEL_LANCZOS. */
 	KERNEL_AREA,
 	/* The same, but a reduction of more than two takes only two samples in
 	 * each direction. This limits the number of new colors at edges. */

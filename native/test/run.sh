@@ -15,7 +15,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
-    [exif]=exif [bmp]=bmp [resize]='resize lanczos' [planes]='planes lanczos' [shrink]=shrink
+    [exif]=exif [bmp]=bmp [resize]='resize areas lanczos' [planes]='planes lanczos' [shrink]='shrink areas lanczos'
     [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
     [lossless]='vp8l output' [lossy]=output [webp]=exif
 )

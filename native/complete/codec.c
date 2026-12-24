@@ -1,6 +1,7 @@
 /* Entry points of the module that both bundles share. The AVIF and HEIC codecs
  * are modules of their own. */
 #include "../animation.h"
+#include "../areas.h"
 #include "../codec.h"
 #include "flow.h"
 #include "../jpeg-reader.h"
@@ -530,7 +531,8 @@ sequence_init(Sequence *s, int w, int h, int frames, unsigned loops, uint32_t ba
 		return 413;
 	img->general = img->animated = 1;
 	img->frames = frames;
-	img->kernel = KERNEL_AREA;
+	/* The plan for animations has no memory for a Lanczos filter. */
+	img->kernel = areas_fit(h, img->height) ? KERNEL_AREA : KERNEL_GRID;
 	if ((status = prepare(img, w, h, orientation, 1)))
 		return status;
 	s->loops = loops;

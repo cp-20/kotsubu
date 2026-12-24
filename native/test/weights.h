@@ -75,3 +75,44 @@ weigh(const double *src, int w, int h, int channels, const double *x, int out_w,
 	free(rows);
 	return out;
 }
+
+/* How much rounding the weights may change these results. The definitions in
+ * native/proofs/Spec/Resize.lean have the same rules. A sum of the first
+ * Lanczos weights, however many, is wrong by at most half a unit of 1 / 2^14,
+ * so each step from one sample to the next one counts at most so much. An area
+ * average only has rounded weights for rows, for the first and the last one. */
+static inline double *
+slack(const double *src, int w, int h, int channels, const double *x, int out_w, const double *y, int out_h, int lanczos)
+{
+	double *const out = calloc((size_t) out_h * out_w * channels, sizeof(double));
+	for (int down = 0; down < 2; down++) {
+		if (!down && !lanczos)
+			continue;
+		/* Samples along the axis whose weights are rounded, and lines of them */
+		const int n = down ? h : w, lines = down ? w : h, to = down ? out_h : out_w;
+		const double *const along = down ? y : x, *const other = down ? x : y;
+		const int step = channels * (down ? w : 1), next = channels * (down ? 1 : w);
+		for (int i = 0; i < to; i++) {
+			int first = n, last = -1;
+			for (int j = 0; j < n; j++)
+				if (along[i * n + j] != 0) {
+					first = smaller(first, j);
+					last = j;
+				}
+			for (int line = 0; line < lines; line++)
+				for (int c = 0; c < channels; c++) {
+					const double *const p = src + line * next + c;
+					double steps = 0, low = p[first * step], high = low;
+					for (int j = first + 1; j <= last; j++) {
+						steps += fabs(p[j * step] - p[(j - 1) * step]);
+						low = fmin(low, p[j * step]);
+						high = fmax(high, p[j * step]);
+					}
+					const double most = lanczos ? steps / (1 << 14) : (high - low) / 190;
+					for (int k = 0; most > 0 && k < (down ? out_w : out_h); k++)
+						out[(down ? i * out_w + k : k * out_w + i) * channels + c] += fabs(other[k * lines + line]) * most;
+				}
+		}
+	}
+	return out;
+}

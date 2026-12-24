@@ -5,13 +5,14 @@
 
 /* How transparent the pixels are */
 enum Holes { OPAQUE, OPAQUE_AS_ALPHA, HOLES, ANY_ALPHA, ROWS_DIFFER, HOLES_COUNT };
-enum Colors { FLAT, SMOOTH, NOISE, COLORS_COUNT };
+enum Colors { FLAT, SMOOTH, NOISE, STRIPES, COLORS_COUNT };
 
 static uint32_t *
 picture(int w, int h, enum Holes holes, enum Colors colors)
 {
 	uint32_t *const p = malloc((size_t) w * h * 4);
 	const uint32_t flat = some(1 << 24) | (holes == ANY_ALPHA ? 6 + some(250) : 255) << 24;
+	const int wide = 1 + some(3), rows = some(2);
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
 			uint32_t *const out = p + y * w + x;
@@ -19,7 +20,8 @@ picture(int w, int h, enum Holes holes, enum Colors colors)
 				*out = flat;
 				continue;
 			}
-			*out = colors == NOISE ? some(1 << 24) : (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16;
+			*out = colors == NOISE ? some(1 << 24) : colors == STRIPES ? (rows ? y : x) / wide % 2 ? 0xffffff : 0
+				: (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16;
 			const enum Holes here = holes == ROWS_DIFFER ? y / 5 % 4 : holes;
 			if (here == HOLES)
 				*out = some(2) ? *out | 0xff000000 : 0;
@@ -62,9 +64,10 @@ axis(int from, int to, int pad, enum Kernel kernel)
 	return w;
 }
 
-/* Colors are multiplied by alpha before they are mixed. */
+/* Colors are multiplied by alpha before they are mixed. Also write how much
+ * rounding the weights may change this. */
 static double *
-exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pad_y, enum Kernel kernel)
+exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pad_y, enum Kernel kernel, double **rounding)
 {
 	double *const x = axis(w, out_w, pad_x, kernel), *const y = axis(h, out_h, pad_y, kernel);
 	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
@@ -74,6 +77,8 @@ exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pa
 			in[4 * i + c] = in[4 * i + 3] * (src[i] >> 8 * c & 255);
 	}
 	double *const out = weigh(in, w, h, 4, x, out_w, y, out_h);
+	*rounding = kernel == KERNEL_GRID ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+		: slack(in, w, h, 4, x, out_w, y, out_h, kernel == KERNEL_LANCZOS);
 	free(x);
 	free(y);
 	free(in);
@@ -135,23 +140,31 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 			left, top, right, bottom);
 	resize_free(f);
 
-	double *const want = exact(src, w, h, out_w, out_h, pad_x, pad_y, kernel);
+	/* An average of very many rows is replaced. */
+	if (kernel == KERNEL_AREA && h > 64 * out_h)
+		kernel = KERNEL_LANCZOS;
+	double *rounding, *const want = exact(src, w, h, out_w, out_h, pad_x, pad_y, kernel, &rounding);
 	const int same = w == out_w && h == out_h && !pad_x && !pad_y;
 	for (int y = 0; y < out_h; y++)
 		for (int x = 0; x < out_w; x++) {
 			const uint32_t p = out[place(orientation, x, y, out_w, out_h)];
-			const double *const e = want + 4 * (y * out_w + x), alpha = fmin(fmax(e[3], 0), 255);
+			const double *const e = want + 4 * (y * out_w + x), *const r = rounding + 4 * (y * out_w + x);
+			const double alpha = fmin(fmax(e[3], 0), 255);
+			/* Adding up translucent rows rounds each product. */
+			const double more = holes != OPAQUE && kernel != KERNEL_LANCZOS ? 0.51 : 0;
 			if (colors == FLAT ? p != *src : !(p >> 24) && p && !same)
 				fail("%s: %08x at %d,%d", name, p, x, y);
 			for (int c = 0; c < 4; c++) {
 				if (c < 3 && alpha < 2)
 					continue;
 				const double value = c == 3 ? alpha : fmin(fmax(e[c] / e[3], 0), 255), weight = c == 3 ? 1 : alpha / 255;
-				if (add_error(&errors[holes != OPAQUE], weight * ((p >> 8 * c & 255) - value)) > (holes == OPAQUE ? 0.6 : 1.2))
-					fail("%s: channel %d is %d at %d,%d, not %.2f", name, c, p >> 8 * c & 255, x, y, value);
+				const double most = 0.52 * weight + more + (c == 3 ? r[3] : r[c] / 255 + 2 * r[3]);
+				if (add_error(&errors[holes != OPAQUE], weight * ((p >> 8 * c & 255) - value)) > most)
+					fail("%s: channel %d is %d at %d,%d, not %.2f (up to %.2f)", name, c, p >> 8 * c & 255, x, y, value, most);
 			}
 		}
 	free(want);
+	free(rounding);
 	free(src);
 	free(out);
 	free(again);
@@ -165,7 +178,14 @@ main(int argc, char **argv)
 		const int most = i % 50 ? 60 : 300;
 		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;
 		const enum Kernel kernel = some(3);
-		switch (some(5)) {
+		if (i % 50 == 1) {
+			/* Many rows for each new one */
+			w = 1 + some(12);
+			h = 1 + some(6000);
+			out_w = 1 + some(w);
+			out_h = smaller(1 + some(40), h);
+		}
+		switch (i % 50 == 1 ? 5 : some(5)) {
 		case 0:
 			/* Halves have kernels of their own. */
 			w = 2 * out_w;
