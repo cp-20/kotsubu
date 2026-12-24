@@ -354,6 +354,9 @@ main(int argc, char **argv)
 	/* Hundreds of levels in a row that aren't new in scans of last bits */
 	for (int quality = 95; quality <= 100; quality++)
 		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
+	/* More than 2^16 tokens of a kind */
+	for (int progressive = 0; progressive < 2; progressive++)
+		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
 	/* All sizes up to some MCUs, and random ones */
 	for (int i = 0; i < count; i++) {
 		const int shape = some(40), quality = some(4) ? 1 + some(100) : 86 + some(15);

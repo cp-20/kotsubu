@@ -47,6 +47,18 @@ load_now(const void *p)
 #define NOW8(...) ({ static const int8_t t_[16] __attribute__((aligned(16))) = { __VA_ARGS__ }; load_now(t_); })
 #define SAME8(x) NOW8(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)
 
+INLINE int
+smaller(int a, int b)
+{
+	return a < b ? a : b;
+}
+
+INLINE int
+bit_length(unsigned n)
+{
+	return n ? 32 - __builtin_clz(n) : 0;
+}
+
 /* ---- From pixels to samples ----
  *
  * JFIF says what brightness and colors are. Samples are up to 0.52 from the
@@ -244,9 +256,7 @@ prepare_division(Division *d, const uint8_t *steps)
 	for (int i = 0; i < SQUARE; i++) {
 		const double whole = ACROSS[i / 8] * DOWN[i % 8] * steps[i % 8 * 8 + i / 8];
 		/* The largest factor that fits in 16 bits */
-		int more = 1;
-		while (more < 14 && 32768. * (2 << more) < 32767.5 * whole)
-			more++;
+		const int more = smaller(bit_length((unsigned) (32767.5 / 32768 * whole)) - 1, 14);
 		d->factor[i] = (int16_t) lrint(32768. * (1 << more) / whole);
 		d->shift[i] = (int16_t) (32768 >> more);
 	}
@@ -532,18 +542,6 @@ typedef struct {
 	int plain;                     /* bits after the code */
 } Meaning;
 enum { CODES = 4, NO_CODE = CODES };
-
-INLINE int
-smaller(int a, int b)
-{
-	return a < b ? a : b;
-}
-
-INLINE int
-bit_length(unsigned n)
-{
-	return n ? 32 - __builtin_clz(n) : 0;
-}
 
 /* ---- Scans ---- */
 
@@ -1240,40 +1238,25 @@ typedef struct {
 	uint8_t symbol[256];
 } Code;
 
-/* The symbols, those with the smallest counts first */
-static int
-sort_symbols(const uint32_t *counts, uint8_t *symbol)
-{
-	int n = 0;
-	for (int i = 0; i < 256; i++) {
-		if (!counts[i])
-			continue;
-		int at = n++;
-		for (; at && counts[symbol[at - 1]] > counts[i]; at--)
-			symbol[at] = symbol[at - 1];
-		symbol[at] = i;
-	}
-	return n;
-}
-
-/* Huffman's way: join the two rarest ones, until only one is left. count is
+/* Huffman's way: join the two rarest ones, until only one is left. The list is
  * sorted, and joined ones only get larger, so the rarest are always at the
- * start of one of both lists. Then find out how many codes have each length. */
+ * start of one of both lists. Then find out how many codes have each length.
+ * There are at least two symbols, with 256 * count + number each. */
 static void
-find_depths(const uint32_t *count, int n, uint32_t *depths)
+find_depths(const uint64_t *list, int n, uint32_t *depths)
 {
 	uint32_t joined[256];
-	int16_t above[2][257];
+	uint8_t above[2][257], depth[256];
 	int next[2] = { 0, 0 };
 	for (int i = 0; i < n - 1; i++) {
-		joined[i] = 0;
+		uint32_t sum = 0;
 		for (int j = 0; j < 2; j++) {
-			const int list = next[1] == i || (next[0] < n && count[next[0]] <= joined[next[1]]) ? 0 : 1;
-			joined[i] += list ? joined[next[1]] : count[next[0]];
-			above[list][next[list]++] = i;
+			const int from = next[1] < i && (next[0] == n || list[next[0]] >> 8 > joined[next[1]]);
+			sum += from ? joined[next[1]] : (uint32_t) (list[next[0]] >> 8);
+			above[from][next[from]++] = i;
 		}
+		joined[i] = sum;
 	}
-	uint8_t depth[256];
 	depth[n - 2] = 1;
 	for (int i = n - 3; i >= 0; i--)
 		depth[i] = depth[above[1][i]] + 1;
@@ -1283,22 +1266,25 @@ find_depths(const uint32_t *count, int n, uint32_t *depths)
 	}
 }
 
-/* The best code for these counts. Codes have at most 16 bits. None may only
- * have ones (T.81, K.2), so there is another symbol, which never occurs. */
+/* The best code for n symbols from list[1] on, with 256 * count + number each.
+ * Codes have at most 16 bits. None may only have ones (T.81, K.2), so the first
+ * symbol never occurs. */
 static void
-make_code(Code *c, const uint32_t *counts)
+make_code(Code *c, uint64_t *list, int n)
 {
-	uint8_t order[256];
-	uint32_t sorted[257], depths[MOST_DEPTH + 1] = { 0 };
-	const int n = c->symbols = sort_symbols(counts, order);
-	if (!n)
-		return;
-	sorted[0] = 0;
-	for (int i = 0; i < n; i++) {
-		sorted[i + 1] = counts[order[i]];
-		c->symbol[n - 1 - i] = order[i];
+	uint32_t depths[MOST_DEPTH + 1] = { 0 };
+	list[0] = 0;
+	for (int i = 2; i <= n; i++) {
+		const uint64_t now = list[i];
+		int at = i;
+		for (; list[at - 1] > now; at--)
+			list[at] = list[at - 1];
+		list[at] = now;
 	}
-	find_depths(sorted, n + 1, depths);
+	c->symbols = n;
+	for (int i = 0; i < n; i++)
+		c->symbol[i] = (uint8_t) list[n - i];
+	find_depths(list, n + 1, depths);
 	/* Shorten two codes, and make a shorter one longer for that (T.81, figure K.3). */
 	for (int i = MOST_DEPTH; i > LONGEST; i--)
 		while (depths[i]) {
@@ -1318,23 +1304,68 @@ make_code(Code *c, const uint32_t *counts)
 		c->count[i] = depths[i];
 }
 
-/* The bits for each kind of tokens: a code with room for the plain bits, and
- * then the number of bits in the lowest byte */
+/* The code of each symbol in turn: 256 * code + its length */
 static void
-find_bits(uint64_t *bits, const Code *codes, int type)
+number_codes(const Code *c, uint32_t *entries)
 {
-	uint32_t entries[CODES + 1][256] = { 0 };
-	for (int c = 0; c < CODES; c++) {
-		uint32_t code = 0;
-		int at = 0;
-		for (int length = 1; length <= LONGEST; length++, code <<= 1)
-			for (int i = 0; i < codes[c].count[length] && at < codes[c].symbols; i++)
-				entries[c][codes[c].symbol[at++]] = code++ << 8 | length;
+	uint32_t code = 0;
+	int at = 0;
+	for (int length = 1; length <= LONGEST; length++, code <<= 1)
+		for (int i = 0; i < c->count[length] && at < c->symbols; i++)
+			entries[c->symbol[at++]] = code++ << 8 | length;
+}
+
+/* Find the best codes for so many tokens of each kind, and then the bits for
+ * each kind that occurs: a code with room for the plain bits, and the number of
+ * all bits in the lowest byte. */
+static void
+make_codes(Code *codes, uint64_t *bits, const uint32_t *counts, int type)
+{
+	uint16_t kinds[KINDS];
+	Meaning meaning[KINDS];
+	int n = 0;
+	/* The rare ones first, so there is less to sort */
+	for (int from = KINDS - 16; from >= 0; from -= 16) {
+		vec zero[4];
+		for (int i = 0; i < 4; i++)
+			zero[i] = wasm_i32x4_eq(wasm_v128_load(counts + from + 4 * i), wasm_i64x2_const_splat(0));
+		const vec all = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(zero[0], zero[1]), wasm_i16x8_narrow_i32x4(zero[2], zero[3]));
+		for (unsigned some = wasm_i8x16_bitmask(all) ^ 0xffff; some;) {
+			const int highest = bit_length(some) - 1;
+			some ^= 1 << highest;
+			kinds[n] = from + highest;
+			meaning[n] = meaning_of(kinds[n], type);
+			n++;
+		}
 	}
-	for (int kind = 0; kind < KINDS; kind++) {
-		const Meaning m = meaning_of(kind, type);
-		const uint32_t e = entries[m.code][m.symbol];
-		bits[kind] = ((uint64_t) (e >> 8) << m.plain) << 8 | ((e & 255) + m.plain);
+	for (int c = 0; c <= NO_CODE; c++) {
+		/* For each symbol: how often it occurs, and then its code. Several kinds can
+		 * have the same one. */
+		uint32_t of[256];
+		uint64_t list[257];
+		int symbols = 0;
+		for (int i = 0; i < n; i++)
+			if (meaning[i].code == c)
+				of[meaning[i].symbol] = 0;
+		if (c != NO_CODE) {
+			for (int i = 0; i < n; i++)
+				if (meaning[i].code == c)
+					of[meaning[i].symbol] += counts[kinds[i]];
+			for (int i = 0; i < n; i++)
+				if (meaning[i].code == c && of[meaning[i].symbol]) {
+					list[++symbols] = (uint64_t) of[meaning[i].symbol] << 8 | meaning[i].symbol;
+					of[meaning[i].symbol] = 0;
+				}
+			if (!symbols)
+				continue;
+			make_code(&codes[c], list, symbols);
+			number_codes(&codes[c], of);
+		}
+		for (int i = 0; i < n; i++)
+			if (meaning[i].code == c) {
+				const uint32_t e = of[meaning[i].symbol];
+				bits[kinds[i]] = ((uint64_t) (e >> 8) << meaning[i].plain) << 8 | ((e & 255) + meaning[i].plain);
+			}
 	}
 }
 
@@ -2007,17 +2038,9 @@ write_again(Writer *w, Scan *s, BitWriter *bits, const uint64_t *codes)
 static int
 write_scan(Writer *w, Scan *s, int kept, Output *out)
 {
-	const int type = s->plan->type;
-	uint32_t counts[CODES + 1][256] = { 0 };
 	uint64_t bits[KINDS];
 	Code codes[CODES] = { 0 };
-	for (int kind = 0; kind < KINDS; kind++) {
-		const Meaning m = meaning_of(kind, type);
-		counts[m.code][m.symbol] += s->counts[kind];
-	}
-	for (int c = 0; c < CODES; c++)
-		make_code(&codes[c], counts[c]);
-	find_bits(bits, codes, type);
+	make_codes(codes, bits, s->counts, s->plan->type);
 	BitWriter writer = { .out = out };
 	return write_scan_header(out, s->plan, codes) &&
 		(kept ? write_kept(s, &writer, bits) : write_again(w, s, &writer, bits)) && end_bits(&writer);
