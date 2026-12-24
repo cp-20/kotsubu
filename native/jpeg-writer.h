@@ -9,7 +9,7 @@
 enum { WHOLE_COLORS = 90 };
 
 typedef struct {
-	int width, height;           /* 1 to 65535 */
+	int width, height;           /* 1 to 8192 */
 	int quality;                 /* 1 to 100 */
 	int progressive;
 	int careful;                 /* needs less memory, and more time */

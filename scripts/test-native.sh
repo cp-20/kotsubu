@@ -9,6 +9,7 @@ bash native/test/prove.sh
 SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh
 node native/test/module.mjs "$BUILD_DIR/sanitized/raster.mjs"
 node native/test/memory.mjs "$BUILD_DIR/sanitized/raster.mjs"
+node native/test/jpeg-transform.mjs
 python3 native/vp8/tables.py "$BUILD_DIR/webp/src" | cmp native/vp8/tables.h -
 bash native/proofs/check.sh
 echo "Native tests and generated Lean artifacts passed."
