@@ -110,9 +110,10 @@ files of any content, that
 - no signed integer overflows, and
 - each loop ends.
 
-[prove.py](../native/proofs/memory/prove.py) lists the functions. A proof looks at
-one function, and calls in it count as if they did anything that their own
-promise allows. The SIMD instructions, the libraries and the decoder for the
+Sizes have 32 bits in the proofs, as in WebAssembly, so a product that wraps
+around there can't hide. [prove.py](../native/proofs/memory/prove.py) proves all
+functions with a promise. A proof looks at one of them, and calls in it count
+as if they did anything that their own promise allows. The SIMD instructions, the libraries and the decoder for the
 frames of an animation are part of what the proofs trust: they have [simple
 models](../native/proofs/memory/).
 

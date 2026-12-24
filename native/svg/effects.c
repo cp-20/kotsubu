@@ -772,7 +772,7 @@ join_pixels(Canvas *to, const Canvas *top, const Canvas *under, int how, const f
 
 /* An integer close to v, also for numbers which are too large */
 static inline int
-whole(double v)
+near(double v)
 {
 	return v > -FAR ? v < FAR ? (int) round(v) : FAR : -FAR;
 }
@@ -790,7 +790,7 @@ shift_pixels(Canvas *to, const Canvas *from, const Canvas *map, double x, double
 			double v[2];
 			for (int k = 0; k < 2; k++)
 				v[k] = parts[k] == 3 ? alpha / 255. : alpha ? (p >> 8 * (2 - parts[k]) & 255) / (double) alpha : 0;
-			const int column = to->all.left + i + whole(x * (v[0] - 0.5)), line = row + whole(y * (v[1] - 0.5));
+			const int column = to->all.left + i + near(x * (v[0] - 0.5)), line = row + near(y * (v[1] - 0.5));
 			const int inside = column >= a.left && column < a.right && line >= a.top && line < a.bottom;
 			pixels[i] = inside ? *pixel_at(from, column, line) : 0;
 		}

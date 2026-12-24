@@ -34,11 +34,12 @@ cos(double x)
 	return nondet_double();
 }
 
+/* The headers of this computer declare it with 64 bits for the size. */
 int
-memcmp(const void *a, const void *b, size_t n)
+memcmp(const void *a, const void *b, __SIZE_TYPE__ n)
 {
 	const unsigned char *p = a, *q = b;
-	for (size_t i = 0; i < n; i++)
+	for (__SIZE_TYPE__ i = 0; i < n; i++)
 	COUNTS(i, n)
 		if (p[i] != q[i])
 			return p[i] - q[i];

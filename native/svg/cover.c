@@ -108,6 +108,7 @@ static void
 add_crisp(Cover *c, int x, int y, int x2, int y2, int sign)
 PROMISE(
 	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && x2 >= -FAR && x2 <= FAR && y2 <= FAR && y <= y2)
+	needs(sign == 1 || sign == -1)
 	writes(whole(c->cells))
 )
 {

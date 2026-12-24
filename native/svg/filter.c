@@ -48,9 +48,9 @@ typedef struct {
 
 /* ---- Steps ---- */
 
-/* An integer close to v, also for numbers which are too large */
+/* The next integer below v, also for numbers which are too large */
 static int
-whole(double v)
+floor_of(double v)
 {
 	return v > -FAR ? v < FAR ? (int) floor(v) : FAR : -FAR;
 }
@@ -62,7 +62,7 @@ touched(const Transform *m, const Box *b)
 	const Box p = move_box(m, b);
 	if (!(b->right > b->left && b->bottom > b->top))
 		return (Area) { 0, 0, 0, 0 };
-	return (Area) { whole(p.left + 1e-4), whole(p.top + 1e-4), whole(p.right - 1e-4) + 1, whole(p.bottom - 1e-4) + 1 };
+	return (Area) { floor_of(p.left + 1e-4), floor_of(p.top + 1e-4), floor_of(p.right - 1e-4) + 1, floor_of(p.bottom - 1e-4) + 1 };
 }
 
 /* Add a step. There is always at least one. */

@@ -123,9 +123,10 @@ samples miss a mistake that needs a rare combination of them.
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples.
 - For a function that reads untrusted data, write its `PROMISE` next to it and
-  a `LOOP` at each loop, and add it to the list in `proofs/memory/prove.py`. It
-  is easier to prove if indexes are limited at the few places where they come
-  from, than if they rely on something far away.
+  a `LOOP` at each loop. `proofs/memory/prove.py` finds it there, and
+  `prove.py --missing` lists the functions without a proof. It is easier to
+  prove if indexes are limited at the few places where they come from, than if
+  they rely on something far away.
 - For a new size rule, add its definition to `Rules.lean`, what it's good for to
   `Claims.lean`, and the proof to one of the other files. Then write the
   generated files again, as `native/proofs/check.sh` does for the comparison.

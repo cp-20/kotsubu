@@ -1,165 +1,204 @@
 #!/usr/bin/env python3
 """Prove with CBMC that functions keep their promises about memory.
 
-  prove.py [NAME...]    all of them, or only these functions
+  prove.py [NAME...]          all functions with a PROMISE, or only these
+  prove.py --file FILE...     those of these files, e.g. svg/path.c
+  prove.py --missing          functions that no proof reaches yet
+  prove.py --trace PROPERTY NAME
+                              how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
 
 Each function gets any arguments which it accepts according to its PROMISE in
-the source. The proof covers every read and write, integer overflows, and that
-its loops end. Calls count as if they did anything which their own promises
-allow. So the promises are the only thing that the proofs share.
+the source, and static variables have any value. The proof covers every read
+and write, integer overflows, and that its loops end. Calls of functions with
+a PROMISE count as if they did anything which that allows. Functions without
+one are part of the proofs of their callers. So the promises are the only
+thing that the proofs share.
 
 A promise that nothing can satisfy would make everything true. So the end of
-each function also has to be within reach.
+each function also has to be within reach. faults.c has faults that have to be
+found first.
+
+Loops need LOOP, unless the number of passes is a constant which CBMC finds.
+A comment right before a function, or before its PROMISE in a header, can have
+further options: "Proof: inline f g; unwind f.0:9; object-bits 12; values".
+"inline" takes the code of f instead of its promise. Calculations with vectors
+give any result, except with "values" (see wasm_simd128.h).
 """
-import argparse, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 NATIVE = HERE.parent.parent
 BUILD = pathlib.Path(os.environ.get("BUILD_DIR", NATIVE.parent / "build/native")).resolve()
-
-# File, function, and the functions whose promises stand for them. Other calls
-# are part of the proof. Loops need LOOP, unless the number of passes is a
-# constant that CBMC finds on its own, or one given here.
+WORK = BUILD / "memory"
 END = "the end is within reach"
-PROOFS = [
-    ("exif.c", "exif_orientation", []),
-    ("bmp.c", "read_field", []),
-    ("bmp.c", "read_table", []),
-    ("bmp.c", "read_bitmap", ["read_field", "read_table"]),
-    ("bmp.c", "read_row", []),
-    ("bmp.c", "read_runs", []),
-    ("bmp.c", "read_bitmap_pixels", ["read_row", "read_runs"]),
-    ("png-chunks.c", "chunk_matches", []),
-    ("png-chunks.c", "png_orientation", ["chunk_matches", "exif_orientation"]),
-    ("apng.c", "next_chunk", ["chunk_matches"]),
-    ("apng.c", "read_control", []),
-    ("apng.c", "read_start", ["next_chunk", "read_control"]),
-    ("apng.c", "data_size", ["next_chunk"]),
-    ("apng.c", "put", []),
-    ("apng.c", "end_chunk", ["put"]),
-    ("apng.c", "put_data", ["put"]),
-    ("apng.c", "still_file", ["put", "end_chunk", "put_data"]),
-    ("apng.c", "draw_frame", []),
-    ("apng.c", "remove_last", []),
-    ("apng.c", "save", []),
-    ("apng.c", "read_frame", ["next_chunk"]),
-    ("apng.c", "read_end", ["next_chunk"]),
-    ("apng.c", "apng_open", ["read_start", "png_orientation"]),
-    ("apng.c", "apng_next", ["read_frame", "data_size", "still_file", "remove_last", "save", "draw_frame", "read_end"]),
-    ("svg/values.c", "skip_spaces", []),
-    ("svg/values.c", "at_end", ["skip_spaces"]),
-    ("svg/values.c", "skip_word", []),
-    ("svg/values.c", "read_number", ["skip_spaces"]),
-    ("svg/values.c", "read_item", ["skip_spaces", "read_number"]),
-    ("svg/values.c", "read_flag", ["skip_spaces"]),
-    ("svg/values.c", "hex_color", []),
-    ("svg/values.c", "name_color", []),
-    ("svg/values.c", "read_color", ["skip_spaces", "skip_word", "read_number", "hex_color", "name_color"]),
-    ("svg/values.c", "turn", []),
-    ("svg/values.c", "combine", []),
-    ("svg/values.c", "read_transform", ["skip_spaces", "skip_word", "at_end", "read_item", "turn", "combine"]),
-    ("svg/path.c", "start_arc", ["turn"]),
-    ("svg/path.c", "continue_arc", []),
-    ("svg/path.c", "read_point", ["read_item"]),
-    ("svg/path.c", "path_step", ["skip_spaces", "read_item", "read_flag", "read_point", "start_arc", "continue_arc"]),
-    ("svg/cover.c", "row_of", []),
-    ("svg/cover.c", "add_part", []),
-    ("svg/cover.c", "clip_part", ["add_part"]),
-    ("svg/cover.c", "add_line", ["row_of", "add_part", "clip_part"]),
-    ("svg/cover.c", "cover_begin", []),
-    ("svg/cover.c", "cover_line", ["add_line"]),
-    ("svg/cover.c", "cover_close", ["cover_line"]),
-    ("svg/cover.c", "cover_move", ["cover_close"]),
-    ("svg/cover.c", "cover_quad", ["cover_line"]),
-    ("svg/cover.c", "cover_cubic", ["cover_line"]),
-]
+COMPILE = ["goto-cc", "-DCBMC", "-DNDEBUG", "-DHAVE_CONFIG_H", "-std=gnu11", "-include", HERE / "wasm32.h"] + [x for folder in
+    (HERE, NATIVE, BUILD / "prefix/include", BUILD / "avif/prefix/include", BUILD / "font", BUILD / "jpeg/src", BUILD / "jpeg/out", BUILD / "webp", BUILD / "webp/out") for x in ("-I", folder)]
+CHECKS = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
+    "--pointer-primitive-check", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula", "--sat-solver", "cadical"]
 
-def check_list():
-    """Every promise that a proof relies on needs a proof too."""
-    proven = {p[1] for p in PROOFS}
-    missing = {name for p in PROOFS for name in p[2]} - proven
-    if missing:
-        raise SystemExit(f"Promises without a proof: {', '.join(sorted(missing))}")
-    if len(proven) < len(PROOFS):
-        raise SystemExit("Two functions in the list have the same name.")
-
-def prototype(source, name):
-    """The types and names of the parameters"""
-    match = re.search(r"^(?:[\w *]+ \*?)?" + name + r"\((void|\w+ [^)]*)\)", source, re.M)
-    if not match:
-        raise SystemExit(f"{name} not found")
-    parameters = [" ".join(p.split()) for p in match[1].split(",")]
-    return [p for p in parameters if p != "void"]
-
-def harness(file, name):
-    files = [NATIVE / file, (NATIVE / file).with_suffix(".h")]
-    source = "".join(f.read_text() for f in files if f.exists())
-    declared, given = [], []
-    for p in prototype(source, name):
-        kind, variable, array = re.fullmatch(r"(.*?)(\w+)((?:\[[^\]]*\])*)", p).groups()
-        if array:
-            kind += "*"
-        declared.append(f"\t{kind.replace('const', '')} {variable};\n")
-        given.append(variable)
-    return f'#include "{NATIVE / file}"\nvoid harness(void)\n{{\n{"".join(declared)}\t{name}({", ".join(given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n'
-
-def prove(job, options):
-    file, name, promised, *unwind = job
-    unwind = [x for u in unwind for x in ("--unwindset", u)]
-    start = time.time()
-    folder = pathlib.Path(tempfile.mkdtemp(prefix=name + "."))
+def run(command, folder=None, limit=None, memory=None):
+    if memory:
+        command = ["prlimit", f"--as={memory << 30}"] + command
     try:
-        (folder / "harness.c").write_text(harness(file, name))
-        def run(*command):
-            try:
-                r = subprocess.run(["prlimit", f"--as={options.memory << 30}"] + [str(c) for c in command], cwd=folder, capture_output=True, text=True, timeout=options.limit)
-            except subprocess.TimeoutExpired:
-                return 1, "rror: it takes too long"
-            return r.returncode, r.stdout + r.stderr
-        code, text = run("goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-I", HERE, "-I", NATIVE, "-I", BUILD / "prefix/include", "--function", "harness", "harness.c", HERE / "library.c", "-o", "a.goto")
+        r = subprocess.run([str(c) for c in command], cwd=folder, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return 1, "error: it takes too long"
+    return r.returncode, r.stdout + r.stderr
+
+class Unit:
+    """A C file with everything that it includes: its functions, and which of them call which"""
+    def __init__(self, path):
+        self.path = path
+        self.functions, self.promises, self.calls, self.error = {}, {}, {}, None
+        WORK.mkdir(parents=True, exist_ok=True)
+        out = WORK / (re.sub(r"\W", "-", str(path.relative_to(NATIVE))) + ".goto")
+        code, text = run([*COMPILE, "-c", path, "-o", out])
         if code:
-            return name, False, text[-3000:], time.time() - start
-        replace = [x for p in promised for x in ("--replace-call-with-contract", p)]
-        code, text = run("goto-instrument", "--dfcc", "harness", "--enforce-contract", name, *replace, "--apply-loop-contracts", "a.goto", "b.goto")
-        if code:
-            return name, False, text[-3000:], time.time() - start
-        code, text = run("cbmc", "--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check",
-            "--undefined-shift-check", "--pointer-primitive-check", "--unwinding-assertions", *unwind,
-            "--slice-formula", "--object-bits", "10", "--sat-solver", "cadical", "b.goto")
-        failures = [l for l in text.splitlines() if l.endswith(": FAILURE")]
-        count = re.search(r"\*\* 1 of (\d+) failed", text)
-        good = code == 10 and count and len(failures) == 1 and END in failures[0]
-        if good:
-            text = f"{int(count[1]) - 1} checks"
+            self.error = "\n".join([l for l in text.splitlines() if "error" in l][:5]) or text[-500:]
+            return
+        code, text = run(["cbmc", "--show-symbol-table", "--json-ui", out])
+        table = next(x for x in json.loads(text) if "symbolTable" in x)["symbolTable"]
+        for name, symbol in table.items():
+            if "(" not in symbol.get("prettyType", "") or symbol["isType"]:
+                continue
+            place = pathlib.Path(symbol["location"].get("file", "")), int(symbol["location"].get("line", 0))
+            if name.startswith("contract::"):
+                self.promises[name[10:]] = place
+            elif symbol["prettyValue"] and place[0].is_relative_to(NATIVE) and (path.parent == HERE or not place[0].is_relative_to(HERE)):
+                self.functions[name] = *place, symbol["prettyType"]
+        code, text = run(["goto-instrument", "--call-graph", out])
+        for caller, callee in re.findall(r"^(\w+) -> (\w+)$", text, re.M):
+            self.calls.setdefault(caller, set()).add(callee)
+
+    def reached(self, name, inline=()):
+        """The promises that a proof uses, and the functions that it contains"""
+        used, inside, rest = set(), set(), [name]
+        while rest:
+            for callee in self.calls.get(rest.pop(), ()):
+                if callee == name or callee in self.promises and callee not in inline:
+                    used.add(callee)
+                elif callee not in inside:
+                    inside.add(callee)
+                    rest.append(callee)
+        return used, inside
+
+def options_of(unit, name):
+    """The comment with "Proof:" before a function or its promise"""
+    found = {}
+    for place in (unit.functions[name], unit.promises[name]):
+        lines = place[0].read_text().splitlines()[:place[1]]
+        blank = max([i for i, l in enumerate(lines) if not l.strip()], default=0)
+        match = re.search(r"Proof:(.*?)\*/", " ".join(l.strip().lstrip("*") for l in lines[blank:]))
+        for option in match[1].split(";") if match else []:
+            key, *values = option.split()
+            found.setdefault(key, []).extend(values)
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "values"}
+    if unknown:
+        raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
+    return found
+
+def parameters(kind):
+    """Split "int (const char *text, int n)" into types and names"""
+    inner, parts, depth = kind[kind.index("(") + 1:kind.rindex(")")], [""], 0
+    for c in inner:
+        depth += c in "([{"
+        depth -= c in ")]}"
+        if c == "," and not depth:
+            parts.append("")
         else:
-            lines = [l for l in text.splitlines() if (l in failures and END not in l) or "rror" in l]
-            text = "\n".join(lines[:30]) or (text[-2000:] if failures else "nothing reaches the end")
-        return name, good, text, time.time() - start
-    finally:
-        if options.keep:
-            print(folder)
-        else:
-            shutil.rmtree(folder)
+            parts[-1] += c
+    for p in parts:
+        if p.strip() not in ("", "void"):
+            p = re.sub(r"\bconst\b", "", p).strip()
+            yield p, (re.search(r"\(\*\s*(\w+)\)", p) or re.search(r"(\w+)$", p))[1]
+
+def prove(unit, name, options):
+    start = time.time()
+    extra = options_of(unit, name)
+    given = list(parameters(unit.functions[name][2]))
+    folder = WORK / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "harness.c").write_text(f'#include "{unit.path}"\nvoid harness(void)\n{{\n' + "".join(f"\t{p};\n" for p, _ in given)
+        + f'\t{name}({", ".join(n for _, n in given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n')
+    def failed(text):
+        return name, False, text, time.time() - start
+    code, text = run([*COMPILE, *(["-DVALUES"] if "values" in extra else []), "--function", "harness", "harness.c", HERE / "library.c", "-o", "a.goto"], folder)
+    if code:
+        return failed(text[-3000:])
+    used, _ = unit.reached(name, extra.get("inline", ()))
+    enforce = "--enforce-contract-rec" if name in used else "--enforce-contract"
+    code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in sorted(used - {name}) for x in ("--replace-call-with-contract", p)),
+        "--apply-loop-contracts", "a.goto", "b.goto"], folder, options.limit, options.memory)
+    if code:
+        return failed(text[-3000:])
+    command = ["cbmc", *CHECKS, "--object-bits", *extra.get("object-bits", ["10"]), *(x for u in extra.get("unwind", []) for x in ("--unwindset", u)), "b.goto"]
+    if options.trace:
+        code, text = run([*command, "--property", options.trace, "--trace", "--trace-show-function-calls"], folder, options.limit, options.memory)
+        hidden = re.compile(r"__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library")
+        return name, False, "\n".join([l for l in text.splitlines() if not hidden.search(l)][-options.lines:]), time.time() - start
+    # The same program needs no second proof.
+    key = hashlib.sha256((folder / "b.goto").read_bytes() + repr(command).encode()).hexdigest()
+    done = folder / "proven"
+    if done.exists() and done.read_text().startswith(key) and not options.again:
+        return name, True, done.read_text().split("\n")[1] + ", as before", time.time() - start
+    code, text = run(command, folder, options.limit, options.memory)
+    failures = [l for l in text.splitlines() if l.endswith(": FAILURE")]
+    count = re.search(r"\*\* 1 of (\d+) failed", text)
+    if code == 10 and count and len(failures) == 1 and END in failures[0]:
+        text = f"{int(count[1]) - 1} checks"
+        done.write_text(f"{key}\n{text}")
+        return name, True, text, time.time() - start
+    lines = [l for l in text.splitlines() if l in failures and END not in l or "rror" in l]
+    return failed("\n".join(lines[:options.lines]) or (text[-2000:] if failures else "nothing reaches the end"))
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
+    parser.add_argument("--file", action="append", default=[])
+    parser.add_argument("--missing", action="store_true")
+    parser.add_argument("--trace")
+    parser.add_argument("--again", action="store_true", help="also what is proven already")
     parser.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)))
-    parser.add_argument("--keep", action="store_true")
-    parser.add_argument("--limit", type=int, default=3600, help="seconds for each function")
+    parser.add_argument("--limit", type=int, default=1800, help="seconds for each function")
     parser.add_argument("--memory", type=int, default=6, help="GB for each function")
+    parser.add_argument("--lines", type=int, default=30, help="of what is wrong")
     options = parser.parse_args()
-    check_list()
-    jobs = [p for p in PROOFS if not options.names or p[1] in options.names]
-    missing = set(options.names) - {p[1] for p in PROOFS}
-    if missing:
-        raise SystemExit(f"No proof for {', '.join(sorted(missing))}")
-    failed = 0
+    paths = [p for folder in (".", "svg", "vp8", "complete") for p in sorted((NATIVE / folder).glob("*.c"))]
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-        for done in concurrent.futures.as_completed([pool.submit(prove, j, options) for j in jobs]):
+        test, *units = pool.map(Unit, [HERE / "faults.c", *paths])
+        jobs, inside = {}, set()
+        for unit in units:
+            for name in unit.promises.keys() & unit.functions.keys():
+                inside |= {(unit.functions[f][:2]) for f in unit.reached(name)[1] & unit.functions.keys()}
+                # A function of a header is proven once.
+                if name not in jobs or unit.path.stem == unit.functions[name][0].stem:
+                    if name in jobs and jobs[name].functions[name][:2] != unit.functions[name][:2]:
+                        raise SystemExit(f"Two functions have the name {name}.")
+                    jobs[name] = unit
+        if options.missing:
+            seen = set()
+            for unit in units:
+                names = [n for n, place in unit.functions.items() if n not in jobs and place[:2] not in inside | seen]
+                seen |= {unit.functions[n][:2] for n in names}
+                if unit.error or names:
+                    print(f"{unit.path.relative_to(NATIVE)}: {unit.error or ' '.join(sorted(names))}")
+            print(f"{len(jobs)} functions with a promise, {len(inside)} inside of them, {len(seen)} without a proof")
+            return
+        wrong = [f"{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error and u.promises]
+        chosen = {n: u for n, u in jobs.items() if not (options.names or options.file) or n in options.names
+            or u.functions[n][0].relative_to(NATIVE).as_posix() in options.file}
+        if missing := set(options.names) - chosen.keys():
+            raise SystemExit(f"No promise for {', '.join(sorted(missing))}" + "".join(f"\n{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error))
+        if not options.trace:
+            for name, good, text, _ in pool.map(lambda n: prove(test, n, options), sorted(test.functions)):
+                if good != name.startswith("good_"):
+                    raise SystemExit(f"The prover is wrong about {name} in faults.c: {text}")
+        failed = 0
+        for done in concurrent.futures.as_completed([pool.submit(prove, u, n, options) for n, u in chosen.items()]):
             name, good, text, seconds = done.result()
             print(f"{'proven' if good else 'FAILED'} {name}: {text if good else chr(10) + text} ({seconds:.0f} s)", flush=True)
             failed += not good
+    print(f"{len(chosen) - failed} of {len(chosen)} functions proven")
     sys.exit(failed > 0)
 
 main()
