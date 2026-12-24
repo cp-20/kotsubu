@@ -62,7 +62,7 @@ class Unit:
         code, text = run(["cbmc", "--show-symbol-table", "--json-ui", out])
         table = next(x for x in json.loads(text) if "symbolTable" in x)["symbolTable"]
         for name, symbol in table.items():
-            if "(" not in symbol.get("prettyType", "") or symbol["isType"]:
+            if symbol["type"].get("id") != "code" or symbol["isType"]:
                 continue
             place = pathlib.Path(symbol["location"].get("file", "")), int(symbol["location"].get("line", 0))
             if name.startswith("contract::"):
