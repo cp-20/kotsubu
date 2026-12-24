@@ -176,8 +176,8 @@ typedef struct JpegReader {
 #define READER_PLANES(r, img) (READER_PLANE(r, img, 0) && ((r)->components == 1 ? (r)->plane[1] == NULL && (r)->plane[2] == NULL : \
 	READER_PLANE(r, img, 1) && READER_PLANE(r, img, 2)))
 #define READER_PLANE(r, img, i) (PLANE((r)->plane[i]) && (r)->plane[i]->from == (r)->component[i].width && \
-	(r)->plane[i]->down.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= PLANES_BYTES(img) && \
-	within((img)->planes, (r)->plane[i]->out, (img)->planes + (PLANES_BYTES(img) - PLANE_ROOM((r)->plane[i]))))
+	(r)->plane[i]->down.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= 1 << 27 && \
+	PLANE_ROOM((r)->plane[i]) <= PLANES_BYTES(img) && within((img)->planes, (r)->plane[i]->out, (img)->planes + (PLANES_BYTES(img) - PLANE_ROOM((r)->plane[i]))))
 #define PLANE_ROOM(p) PRODUCT(ROUND_UP(PLANE_H(p), PLANE_BLOCK(p)), (p)->stride)
 #define READER_COLORS(r) ((r)->components == 1 ? (r)->wide == NULL && (r)->sums == NULL : \
 	(r)->components >= 3 && (r)->wide_stride >= 1 && (r)->wide_stride <= 1 << 15 && \
