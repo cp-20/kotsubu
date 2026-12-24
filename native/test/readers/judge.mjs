@@ -5,7 +5,8 @@
 //   - The weights are those that judge.c gets from the package's own code, for each kernel.
 //   - Results without losses show what the smaller pictures are. For others, the same conversion with
 //     quality 100 shows them.
-//   - judge.c also makes the planes of a lossy WebP file with the encoder's own code.
+//   - judge.c also makes the planes of a lossy WebP file with the encoder's own code, and judge-jpeg.c
+//     does the same for JPEG files.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -48,8 +49,8 @@ function reductions([w, h], [outW, outH], moving) {
     return kinds.map(([kernel, rows]) => list([Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14), weights(kernel, h, outH, rows)])]));
 }
 
-// The planes for which the levels of a frame stand
-function targets({ place: [left, top, w, h], lossy }, screen) {
+// The planes for which the levels of a frame stand. A JPEG file has a `quality`.
+function targets({ place: [left, top, w, h], lossy, quality }, screen) {
     if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
     const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h);
     for (let y = 0; y < h; y++)
@@ -58,11 +59,14 @@ function targets({ place: [left, top, w, h], lossy }, screen) {
             parts.HEAPU8.set([b, g, r, a], bgra + 4 * (w * y + x));
             parts.HEAPU8[alpha + w * y + x] = a;
         }
-    const [columns, rows] = [w + 15 & ~15, h + 15 & ~15], half = columns * rows / 4;
-    const at = parts._planes(bgra, alpha, w, h), all = Buffer.from(parts.HEAPU8.slice(at, at + 6 * half));
-    [at, bgra, alpha].forEach(block => parts._free(block));
-    return list([plane(all.subarray(0, 4 * half), columns, rows), plane(all.subarray(4 * half, 5 * half), columns / 2, rows / 2),
-        plane(all.subarray(5 * half), columns / 2, rows / 2)]);
+    const first = quality ? parts._jpeg_planes(bgra, w, h, quality) : parts._planes(bgra, alpha, w, h);
+    // Colors have half the size, except in JPEG files with a high quality. A side has whole squares.
+    const per = quality >= 90 ? 1 : 2, side = quality ? 8 : 16, whole = (n, unit) => Math.ceil(n / unit) * unit;
+    const sizes = [[whole(w, side), whole(h, side)], ...Array(2).fill([whole(w, 8 * per) / per, whole(h, 8 * per) / per])];
+    let at = first;
+    const all = list(sizes.map(([w, h]) => plane(Buffer.from(parts.HEAPU8.slice(at, at += w * h)), w, h)));
+    [first, bgra, alpha].forEach(block => parts._free(block));
+    return all;
 }
 
 // Everything between a source and its result, once for each kernel
@@ -70,7 +74,9 @@ async function between({ input, size, turned, options }, result) {
     const [w, h] = size;
     const goal = turned ? [result.height, result.width] : [result.width, result.height];
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
-    const from = input[0] === 82 ? webpFrames(input, w, h) : [], to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height) : [];
+    const from = input[0] === 82 ? webpFrames(input, w, h) : [];
+    const to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height)
+        : result.format === "jpeg" ? [{ place: [0, 0, result.width, result.height], lossy: true, quality: options.quality }] : [];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
     const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];
@@ -95,7 +101,9 @@ function describe() {
     const rules = { simple: kind === "gif", opaque: kind === "bmp", even: kind === "mixed" };
     const m = movie(random, kind === "bmp" || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
     if (kind !== "png") m.orientation = 1;
-    const options = { format: one(["webp", "webp", "png"]), quality: one([1 + some(100), 80, 90, 100]) };
+    const formats = ["webp", "webp", "png"];
+    if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
+    const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) };
     if (some(3)) options.width = 1 + some(60);
     if (!some(3)) options.height = 1 + some(60);
     return { kind, m, options, own: one([100, 1 + some(99)]) };
@@ -122,7 +130,8 @@ const mistakes = {
     "another orientation": [still + "|the size is right", job => job.kind === "png" && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
     "another quality": ["the steps are those of the quality", job => job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
-    "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format: job.options.format === "png" ? "webp" : "png" } })],
+    "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format:
+        { webp: "png", png: "webp", jpeg: "baseline-jpeg", "baseline-jpeg": "jpeg" }[job.options.format] } })],
 };
 
 /* ---- What the definition says ---- */

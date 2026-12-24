@@ -9,10 +9,10 @@ export function chance(seed) {
 }
 
 // Pixels with noise, few colors, slopes or a single color. Alpha can be the same everywhere, or change with
-// the place, or be anything. With `simple`, pixels are opaque or transparent, and have at most 255 colors.
+// the place, or be less for a few pixels, or be anything. With `simple`, pixels are opaque or transparent, and have at most 255 colors.
 export function pixels({ some, one }, w, h, { simple, opaque } = {}) {
     const color = () => [some(256), some(256), some(256)];
-    const kind = some(4), alpha = opaque ? 0 : some(simple ? 3 : 4), colors = Array.from({ length: 1 + some(80) }, color);
+    const kind = some(4), alpha = opaque ? 0 : some(simple ? 4 : 5), colors = Array.from({ length: 1 + some(80) }, color);
     const all = Buffer.alloc(4 * w * h), steps = [some(9) - 4, some(9) - 4, some(5) - 2], many = Array.from({ length: 255 }, color);
     let now = colors[0];
     for (let y = 0; y < h; y++)
@@ -20,7 +20,7 @@ export function pixels({ some, one }, w, h, { simple, opaque } = {}) {
             if (kind === 0) now = simple ? one(many) : color();
             if (kind === 1 && !some(5)) now = one(colors);
             if (kind === 2) now = simple ? many[steps[0] * x + steps[1] * y & 127] : steps.map((step, i) => colors[0][i] + step * x + steps[(i + 1) % 3] * y + some(2) & 255);
-            all.set([...now, [255, 255, x + y & 4 ? 255 : 0, some(256)][alpha]], 4 * (w * y + x));
+            all.set([...now, [255, 255, x + y & 4 ? 255 : 0, some(20) ? 255 : some(simple ? 1 : 256), some(256)][alpha]], 4 * (w * y + x));
         }
     return all;
 }
