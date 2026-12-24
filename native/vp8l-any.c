@@ -33,6 +33,7 @@ enum {
 	FAR = (1 << 20) - NEAR_CODES,
 	HEAD_ROOM = 64,
 	TRIAL = 4 * TILE,          /* rows to compare both ways */
+	SMALL = 1 << 16,           /* pixels: such a picture is written in both ways if none is clearly better */
 	CHUNK = 4096,              /* pixels, before there has to be more room for items */
 	MOST_TILES = (8192 / TILE) * (8192 / TILE),
 };
@@ -2374,7 +2375,8 @@ PROMISE(
 	const size_t photo = photo_bits(s), drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024 / l.all : 0;
 	/* A small cache is enough for a few colors. */
 	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
-	const int is_photo = drawing > 2 * photo || (drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3);
+	/* The estimate for a photo is too low if most tiles are calm. */
+	const int is_photo = photo > 800 && (drawing > 2 * photo || ((size_t) s->w * s->h > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3));
 	return (Choice) { top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3, is_photo, is_photo || drawing * 5 <= photo * 4 };
 }
 
@@ -2392,7 +2394,7 @@ PROMISE(
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (!c.is_clear && s->h <= 2 * TRIAL)
+	if (!c.is_clear && (s->h <= 2 * TRIAL || n <= SMALL))
 		return write_smaller(v, s, n, c.cache_bits, &c.is_photo, out);
 	if (!c.is_clear) {
 		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &c.is_photo, out);
