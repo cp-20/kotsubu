@@ -17,10 +17,13 @@
 
 enum {
 	COLUMNS_MOST = 1 << 14, ROWS_MOST = 254,
-	LIGHT_SHIFT = 5, TINT_SHIFT = 9, /* between both directions */
-	/* The weights of rows for the colors have this sum for each new row,
-	 * but each of them is rounded. */
-	TINT_SUM = 1 << 13,
+	LIGHT_SHIFT = 5, TINT_SHIFT = 11, /* between both directions */
+	/* The weights of rows for the colors of two new ones have this sum, but
+	 * each of them is rounded. This changes a color by at most
+	 * MOST_ROWS / 2 * 112 / TINT_SUM < 1/8, because rows have at most 112
+	 * more or less than gray. If a source row counts for only one new row,
+	 * it has up to half of the sum, which fits into 16 bits. */
+	TINT_SUM = 64000,
 	START = 16,                /* the least value of brightness and colors */
 };
 
@@ -601,8 +604,9 @@ typedef struct {
 typedef struct {
 	RowWeight list[MOST_ROWS];
 	int count;
+	int tint;                  /* the sum of the weights of a new row for the colors */
 } RowWeights;
-#define ROW_WEIGHTS(r) (object(r, sizeof(RowWeights)) && (r)->count >= 0 && (r)->count <= MOST_ROWS)
+#define ROW_WEIGHTS(r) (object(r, sizeof(RowWeights)) && (r)->count >= 0 && (r)->count <= MOST_ROWS && (r)->tint >= 1 && (r)->tint <= TINT_SUM / 2)
 
 /* Add the source rows of new row y, which is the first or the second one.
  * Those of the row before come first. */
@@ -610,7 +614,7 @@ static void
 add_new_row(const Areas *a, int y, int second, RowWeights *out)
 PROMISE(
 	needs(AXIS_OF(a) && y >= 0 && y < a->dst && (second == 0 || second == 1) && ROW_WEIGHTS(out))
-	writes(*out)
+	writes(out->count, bytes(out->list, sizeof(out->list)))
 	gives(out->count >= 0 && out->count <= MOST_ROWS)
 )
 {
@@ -618,7 +622,7 @@ PROMISE(
 	int sum = 0;
 	for (int row = window.start; row < window.end; row++)
 	LOOP(
-		writes(row, sum, *out)
+		writes(row, sum, out->count, bytes(out->list, sizeof(out->list)))
 		keeps(row >= window.start && row <= window.end && sum >= 0 && sum <= a->most && out->count >= 0 && out->count <= MOST_ROWS)
 		lessens(window.end - row)
 	)
@@ -643,25 +647,36 @@ weigh_line(const Areas *a, int line, RowWeights *r)
 PROMISE(
 	needs(AXIS_OF(a) && line >= 0 && line <= (a->dst - 1) / 2 && object(r, sizeof(*r)))
 	writes(*r)
-	gives(r->count >= 0 && r->count <= MOST_ROWS)
+	gives(r->count >= 0 && r->count <= MOST_ROWS && r->tint >= 1 && r->tint <= TINT_SUM / 2)
 )
 {
 	const int y = 2 * line;
 	r->count = 0;
+	r->tint = TINT_SUM / 2;
 	add_new_row(a, y, 0, r);
 	if (y + 1 < a->dst)
 		add_new_row(a, y + 1, 1, r);
-	else
+	else {
+		/* The source rows count twice. */
+		r->tint /= 2;
 		for (int i = 0; i < r->count; i++)
 		COUNTS(i, r->count, bytes(r->list, sizeof(r->list)))
 			r->list[i].weight[1] = r->list[i].weight[0];
+	}
 }
 
-static inline int
-nearest(int a, int b)
-PROMISE(needs(a >= 0 && a <= 1 << 21 && b >= 1 && b <= 1 << 21) writes() gives(returned >= 0 && returned <= a + 1))
+/* The weight of a source row for the colors. It is never limited. */
+static int
+tint_weight(RowWeight r, const int light[2], int sum)
+PROMISE(
+	needs(object(light, 2 * sizeof(int)) && light[0] >= 0 && light[0] <= 1 << 16 && light[1] >= 0 && light[1] <= 1 << 16)
+	needs(sum >= 1 && sum <= TINT_SUM / 2)
+	writes()
+	gives(returned >= 0 && returned <= INT16_MAX)
+)
 {
-	return (a + b / 2) / b;
+	const int a = larger(1, light[0]), b = larger(1, light[1]);
+	return between(0, (r.weight[0] * sum + a / 2) / a + (r.weight[1] * sum + b / 2) / b, INT16_MAX);
 }
 
 /* Pair the rows for sum_lines(). There is room for so many pairs. */
@@ -687,14 +702,13 @@ PROMISE(
 	for (int i = 0; i < count; i += 2)
 	LOOP(
 		writes(i, tints, bytes(out, sizeof(*out) * room))
-		keeps(i >= 0 && i % 2 == 0 && i <= count + 1 && tints >= 0 && tints <= i << 22)
+		keeps(i >= 0 && i % 2 == 0 && i <= count + 1 && tints >= 0 && tints <= i << 15)
 		lessens(count + 1 - i)
 	)
 	{
 		const RowWeight a = r->list[i], b = i + 1 < count ? r->list[i + 1] : (RowWeight) { .row = a.row };
 #define LIGHT(one, k) wasm_i32x4_splat((one).weight[k] | (one).weight[k] * 64 << 16)
-#define TINT(one, k) nearest((one).weight[k] * TINT_SUM, larger(1, light[k]))
-		const int tint[2] = { TINT(a, 0) + TINT(a, 1), TINT(b, 0) + TINT(b, 1) };
+		const int tint[2] = { tint_weight(a, light, r->tint), tint_weight(b, light, r->tint) };
 		tints += tint[0] + tint[1];
 		out[i / 2] = (RowPair) {
 			.light = { { LIGHT(a, 0), LIGHT(b, 0) }, { LIGHT(a, 1), LIGHT(b, 1) } },
