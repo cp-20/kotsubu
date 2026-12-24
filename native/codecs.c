@@ -21,6 +21,7 @@
 
 #include "bmp.h"
 #include "codec.h"
+#include "jpeg-data.h"
 #include "jpeg-reader.h"
 #include "png-chunks.h"
 #include "png-reader.h"
@@ -177,7 +178,8 @@ typedef struct {
 	struct jpeg_error_mgr errors;
 	jmp_buf unwind;
 	struct jpeg_decompress_struct info;
-	int orientation;
+	const uint8_t *file;
+	JpegData data;
 } Jpeg;
 
 static void
@@ -213,6 +215,23 @@ jpeg_status(const Jpeg *jpeg)
 	}
 }
 
+/* Look at a segment without a copy. libjpeg would keep one of each, and a file
+ * can have more than a million. */
+static boolean
+jpeg_segment(j_decompress_ptr c)
+{
+	Jpeg *const jpeg = (Jpeg *) c->err;
+	struct jpeg_source_mgr *const src = c->src;
+	const uint8_t *const p = src->next_input_byte;
+	const size_t left = src->bytes_in_buffer, n = left < 2 ? 0 : p[0] << 8 | p[1];
+	if (n < 2 || n > left)
+		jpeg_fail((j_common_ptr) c);
+	take_jpeg_data(&jpeg->data, c->unread_marker, jpeg->file, p + 2 - jpeg->file, n - 2);
+	src->next_input_byte += n;
+	src->bytes_in_buffer -= n;
+	return TRUE;
+}
+
 static void
 jpeg_begin(Image *img, Jpeg *jpeg)
 {
@@ -222,8 +241,9 @@ jpeg_begin(Image *img, Jpeg *jpeg)
 	c->err->emit_message = jpeg_message;
 	jpeg_create_decompress(c);
 	jpeg_mem_src(c, img->src, img->len);
-	jpeg_save_markers(c, JPEG_APP0 + 1, 65535);
-	jpeg_save_markers(c, JPEG_APP0 + 2, 65535);
+	jpeg->file = img->src;
+	jpeg_set_marker_processor(c, JPEG_APP0 + 1, jpeg_segment);
+	jpeg_set_marker_processor(c, JPEG_APP0 + 2, jpeg_segment);
 }
 
 static int
@@ -233,57 +253,27 @@ jpeg_options(Image *img, Jpeg *jpeg)
 	/* Decode scaled scanlines directly into the resize ring. Files with several
 	 * scans need memory for all coefficients. There is always enough of it up
 	 * to MOST_RARE_PIXELS, and often for more. */
-	int status;
 	if (c->data_precision < 2 || c->data_precision > 16)
 		return 415;
-	const int predictive = c->master->lossless;
-	const int extended = c->data_precision != 8 || predictive;
-	int cmyk = c->num_components == 4;
-	if (cmyk || extended)
-		img->general = 1;
-	JOCTET *icc = NULL;
-	unsigned len = 0;
-	if (jpeg_read_icc_profile(c, &icc, &len)) {
-		img->general = 1;
-		status = save_profile(img, icc, len);
-		free(icc);
-		if (status)
-			return status;
-	}
-	int orientation = 1;
-	int exif_seen = 0;
-	for (jpeg_saved_marker_ptr m = c->marker_list; m; m = m->next) {
-		if (!exif_seen && m->marker == JPEG_APP0 + 1 && m->data_length >= 6 &&
-			!memcmp(m->data, "Exif\0\0", 6)) {
-			orientation = exif_orientation(m->data, m->data_length);
-			exif_seen = 1;
-		}
-	}
-
-	img->transpose = orientation >= 5;
+	int status = keep_jpeg_profile(&jpeg->data, img);
+	if (status)
+		return status;
+	if (!jpeg->data.orientation)
+		jpeg->data.orientation = 1;
+	img->transpose = jpeg->data.orientation >= 5;
 	status = dimensions_limit(img, c->image_width, c->image_height, MOST_JPEG_PIXELS);
 	if (status)
 		return status;
-	/* Pick the smallest supported scaled IDCT which covers both axes.
-	 * This also handles odd dimensions and thumbnails just above 1/8.
-	 */
-	c->scale_num = least_samples(c->image_width, c->image_height, img->width, img->height);
-	/* A half-scale IDCT on small, odd 4:2:0 images can misregister the
-	 * chroma at high-contrast edges. Keep full sampling in that case.
-	 */
-	if (c->scale_num >= 4 && c->image_width * c->image_height <= 512 * 512 &&
-		((c->image_width | c->image_height) & 1))
-		c->scale_num = 8;
+	c->scale_num = jpeg_scale(c->image_width, c->image_height, img->width, img->height);
 	c->scale_denom = 8;
-	c->out_color_space = JCS_EXT_BGRA;
-	if (cmyk)
-		c->out_color_space = JCS_CMYK;
-	if (predictive) {
+	c->out_color_space = c->num_components == 4 ? JCS_CMYK : JCS_EXT_BGRA;
+	if (c->master->lossless) {
 		/* Lossless JPEG uses no DCT and cannot scale its scanlines. */
-		c->scale_denom = c->scale_num = 8;
+		c->scale_num = 8;
 		c->out_color_space = c->jpeg_color_space;
 	}
-	jpeg->orientation = orientation;
+	/* Show what the file says, even if it only has the averages of its blocks. */
+	c->do_block_smoothing = FALSE;
 	return 0;
 }
 
@@ -294,7 +284,7 @@ jpeg_allocate(Image *img, Jpeg *jpeg)
 	/* libjpeg-turbo resets the scale to 1/1 in predictive mode. */
 	img->pad_x = c->scale_denom * c->output_width - c->scale_num * c->image_width;
 	img->pad_y = c->scale_denom * c->output_height - c->scale_num * c->image_height;
-	int status = prepare(img, c->output_width, c->output_height, jpeg->orientation, 0);
+	int status = prepare(img, c->output_width, c->output_height, jpeg->data.orientation, 0);
 	if (status)
 		return status;
 	if (c->data_precision != 8 || c->master->lossless) {

@@ -78,10 +78,13 @@ The first build compiles codecs and may take a while.
 - Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c),
   [JPEG](native/jpeg-reader.c) and [BMP](native/bmp.c). Those for PNG and JPEG
   return 415 for files with unusual features, which then go to libpng or
-  libjpeg-turbo. The frames of [animated PNG](native/apng.c) and
-  [WebP](native/webp-reader.c) files are drawn on [a canvas](native/animation.h).
+  libjpeg-turbo. The latter uses [our own transform](native/jpeg-wide.c). The
+  frames of [animated PNG](native/apng.c) and [WebP](native/webp-reader.c)
+  files are drawn on [a canvas](native/animation.h), where [over.h](native/over.h)
+  mixes their colors.
 - Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
-  and [JPEG without a detour to RGB](native/planes.c).
+  and [JPEG without a detour to RGB](native/planes.c). Their weights come from
+  [lanczos.c](native/lanczos.c) and [areas.c](native/areas.c).
 - Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
   colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
 - [The SVG renderer](native/svg/): [document.c](native/svg/document.c) reads a

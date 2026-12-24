@@ -17,10 +17,10 @@ declare -A sources=(
         svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
     [exif]=exif [bmp]=bmp [resize]='resize areas lanczos' [planes]='planes lanczos' [shrink]='shrink areas lanczos'
     [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
-    [lossless]='vp8l output' [lossy]=output [webp]=exif
+    [lossless]='vp8l output' [lossy]=output [webp]=exif [wide]=jpeg-wide
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg resize planes shrink zlib png gif jpeg lossless lossy webp)
+names=(exif bmp svg resize planes shrink zlib png gif jpeg wide lossless lossy webp)
 cp "$BUILD_DIR/webp/src/dec/vp8l_dec.c" "$tmp/"
 patch -s -f -F 0 "$tmp/vp8l_dec.c" < webp-rows.patch
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
