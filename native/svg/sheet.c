@@ -427,14 +427,24 @@ give(const Document *d, Properties *p, int name, Range value, uint32_t weight)
 	int i = 0;
 	while (i < p->count && p->given[i].name != name)
 		i++;
-	/* A value that isn't valid never replaces a valid one. */
-	if (i == MOST_PROPERTIES ||
-		(i < p->count && (p->given[i].weight > weight ? is_valid(d, name, p->given[i].value) : !is_valid(d, name, value))))
+	if (i == MOST_PROPERTIES)
 		return;
-	p->count += i == p->count;
-	p->given[i].name = name;
-	p->given[i].value = value;
-	p->given[i].weight = weight;
+	/* A value that isn't valid never replaces a valid one. It can be long, so
+	 * it isn't checked for each of the others again. */
+	Property *old = &p->given[i];
+	int valid = 0;
+	if (i == p->count) {
+		p->count++;
+	} else if (old->weight > weight) {
+		old->valid = old->valid || is_valid(d, name, old->value);
+		if (old->valid)
+			return;
+	} else {
+		valid = is_valid(d, name, value);
+		if (!valid)
+			return;
+	}
+	*old = (Property) { value, weight, name, valid };
 }
 
 /* Set the parts of a font, like "italic bold 12px/1.5 sans-serif". */

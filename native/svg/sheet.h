@@ -29,12 +29,14 @@ typedef struct {
  * value stands for the initial one. */
 enum { MOST_PROPERTIES = 80 };
 typedef struct {
+	Range value;
+	uint32_t weight;
+	uint16_t name;
+	uint8_t valid;              /* if that is known already */
+} Property;
+typedef struct {
 	int count;
-	struct {
-		Range value;
-		uint32_t weight;
-		uint16_t name;
-	} given[MOST_PROPERTIES];
+	Property given[MOST_PROPERTIES];
 } Properties;
 
 /* Read all style sheets of a document. Returns whether there was enough memory.

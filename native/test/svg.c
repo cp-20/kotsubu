@@ -1228,6 +1228,7 @@ long_files(void)
 		int times;
 	} files[][PARTS] = {
 		{ { "<rect " EVERY " fill='", 1 }, { "url(#a) ", 130000 }, { "'/>", 1 } },
+		{ { "<rect " EVERY " style='stroke-dasharray:", 1 }, { "1 ", 60000 }, { "!important", 1 }, { ";stroke-dasharray:1", 10000 }, { "'/>", 1 } },
 	};
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		char *file = malloc(1 << 20);
