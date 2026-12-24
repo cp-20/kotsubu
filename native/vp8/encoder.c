@@ -1,130 +1,113 @@
 /* A VP8 key frame encoder for small pictures and animation frames. */
-#include "encoder.h"
 #include <math.h>
 #include <stdlib.h>
 #include "coder.h"
 #include "block.h"
 
-enum { MODE_DC, MODE_TM, MODE_V, MODE_H, SUBMODES = 10 };
-enum { QUEUE = VP8_QUEUE, MAX_PARTS = 8 };
+enum { MODE_DC, MODE_TM, MODE_V, MODE_H };
+enum { QUEUE = 32, MAX_PARTS = 8 };
 static const uint16_t large_cost[4] = { 663, 919, 872, 919 };
 static const uint16_t chroma_cost[4] = { 302, 984, 439, 642 };
 
-typedef struct Chunk {
-	struct Chunk *next;
-	size_t size;
-	uint8_t data[];
-} Chunk;
+/* ---- Variables which are only used during a call ---- */
 
-/* A list of blocks which are kept between batches. */
+/* How often each branch of the tree of coefficients is taken: a row with its 11
+ * nodes for each type, band and context */
 typedef struct {
-	Chunk *first, *current;
-	size_t used;
-} Pool;
+	uint32_t zero, one;
+} Tally;
+typedef Tally Branches[4 * 8 * 3][11];
+/* For each vector: 12 classes with more coefficients after them, 12 which
+ * end the block. The vectors of the start: 2 * context + nonempty. */
+typedef uint16_t Counts[BYTES][32];
+enum {
+	NODES = 4 * 8 * 3 * 11,
+	HEADER_ENTRIES = 9 * NODES + 128,
+	COLUMNS = 16384 / 16,        /* of macroblocks in the widest picture */
+};
+typedef struct {
+	uint16_t entry[HEADER_ENTRIES];
+	int n;
+} Header;
 
-/* The symbols of a macroblock row. */
-typedef struct {
-	Span *first, *last;
-	uint32_t symbols;
-} Row;
+static Counts counts __attribute__((aligned(16)));
+static Branches branches;
+static TokenProbs probs;
+static Header header;
+static int ready;                /* the tables are complete */
+
+#define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
+	whole(first_context), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
+#include "encoder.h"
+_Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && COLUMNS * 16 > VP8_SIDE, "these belong together");
+
+/* ---- The encoder ---- */
 
 typedef struct {
-	int width, height, rows, macroblocks, skipped;
-	int early;                   /* rows which are coded already */
-	Row *row, modes;
-	Partition *mode_part, *token_parts;
+	int width, height;
+	uint32_t rows, macroblocks, skipped;
+	uint32_t early;              /* rows which are coded already */
+	Place runs;                  /* an array with the coefficients of each row */
+	Run modes;
 } Frame;
 
-struct Vp8 {
-	Vp8Tuning tuning;
+/* What does not change after vp8_new() */
+typedef struct {
 	Matrix small, large, second, chroma;
-	int32_t submode_score[SUBMODES][SUBMODES][12] __attribute__((aligned(16)));
+	/* By the modes above and to the left. Four bits hold any mode. */
+	int32_t submode_score[16][16][12] __attribute__((aligned(16)));
 	int32_t large_score[4] __attribute__((aligned(16)));
 	int32_t chroma_score[4] __attribute__((aligned(16)));
-	int filter;
-	float penalty;
+	int penalty;                 /* of 4x4 modes */
+} Settings;
 
-	Pool tokens, modes;
+/* The edges of the row above */
+typedef struct {
+	uint8_t y[16 * COLUMNS], u[8 * COLUMNS], v[8 * COLUMNS], modes[4 * COLUMNS];
+	uint16_t set[COLUMNS];       /* blocks with coefficients */
+} Above;
+
+struct Vp8 {
+	Settings settings;
+	Vp8Tuning tuning;
+	int filter;
+
+	Output tokens, modes;        /* symbols */
 	size_t symbols;              /* tokens which are not coded yet */
 	Frame frames[QUEUE];
 	int count, coded, begun;
 
-	/* Edges of the row above, for the widest picture so far. */
-	uint8_t *lines;
-	int line_width;
-
-	/* Token partitions of every frame, then the partitions of modes. */
-	Partition *list;
-	int parts, list_size, list_capacity;
-	uint8_t *output;
+	/* The coefficients of all frames, then their modes */
+	Partition list[PARTITIONS];
+	int part_bits;               /* of the number of partitions for the coefficients of a frame */
+	int skip;                    /* the probability of a macroblock with coefficients */
 	/* The start of the mode partitions, the same for the whole batch. */
 	Coder prefix;
-	uint8_t head[2048];
+	uint8_t head[SINGLE_BYTES(HEADER_ENTRIES)];
 	size_t head_size;
-	uint8_t vectors[VECS][16] __attribute__((aligned(16)));
+	Vectors vectors __attribute__((aligned(16)));
+
+	Above above;                 /* vp8_new() doesn't clear this */
 };
-
-
-/* ---- Memory ---- */
-
-/* Return at least size contiguous bytes, aligned to 16. */
-static uint8_t *
-pool_reserve(Pool *p, size_t size)
-{
-	p->used = (p->used + 15) & ~(size_t) 15;
-	while (p->current) {
-		if (p->used + size <= p->current->size)
-			return p->current->data + p->used;
-		if (!p->current->next)
-			break;
-		p->current = p->current->next;
-		p->used = 0;
-	}
-	size_t bytes = size > 60000 ? size : 60000;
-	Chunk *c = malloc(sizeof(*c) + bytes);
-	if (!c)
-		return NULL;
-	c->next = NULL;
-	c->size = bytes;
-	if (p->current)
-		p->current->next = c;
-	else
-		p->first = c;
-	p->current = c;
-	p->used = 0;
-	return c->data;
-}
-
-static void
-pool_commit(Pool *p, const void *end)
-{
-	p->used = (const uint8_t *) end - p->current->data;
-}
-
-static void
-pool_reset(Pool *p)
-{
-	p->current = p->first;
-	p->used = 0;
-}
-
-static void
-pool_free(Pool *p)
-{
-	for (Chunk *c = p->first; c;) {
-		Chunk *next = c->next;
-		free(c);
-		c = next;
-	}
-	*p = (Pool) { 0 };
-}
+#ifdef CBMC
+const size_t vp8_bytes = sizeof(Vp8);
+#endif
+#define ENCODER(v) object(v, sizeof(Vp8))
 
 /* ---- Quantizers ---- */
 
 static int
-clamp_step(int x, int high)
+clamp(int x, int low, int high)
 {
-	return x < 0 ? 0 : x > high ? high : x;
+	return x < low ? low : x > high ? high : x;
+}
+
+/* From 0 to 2^24 */
+static int
+whole_number(float x)
+PROMISE(needs(1) writes() gives(returned >= 0 && returned <= 1 << 24))
+{
+	return x > 0 ? x < 1 << 24 ? (int) x : 1 << 24 : 0;
 }
 
 static vec
@@ -136,14 +119,18 @@ dc_then_ac(int dc, int ac)
 /* scale is the scale of the transform output, relative to the format. */
 static void
 set_matrix(Matrix *m, int dc, int ac, int scale, float dead_dc, float dead_ac)
+PROMISE(
+	needs(object(m, sizeof(Matrix)) && dc >= 4 && dc <= 1000 && ac >= 4 && ac <= 1000 && scale >= 1 && scale <= 4)
+	writes(*m)
+)
 {
 	m->step[0] = dc_then_ac(dc, ac);
 	m->step[1] = wasm_i16x8_splat(ac);
 	const int inverse_ac = (32768 + scale * ac / 2) / (scale * ac);
 	m->inverse[0] = dc_then_ac((32768 + scale * dc / 2) / (scale * dc), inverse_ac);
 	m->inverse[1] = wasm_i16x8_splat(inverse_ac);
-	const int offset = (int) (dead_ac * scale * ac + 0.5f);
-	m->dead[0] = dc_then_ac((int) (dead_dc * scale * dc + 0.5f), offset);
+	const int offset = whole_number(dead_ac * scale * ac + 0.5f);
+	m->dead[0] = dc_then_ac(whole_number(dead_dc * scale * dc + 0.5f), offset);
 	m->dead[1] = wasm_i16x8_splat(offset);
 }
 
@@ -158,7 +145,7 @@ void
 vp8_tuning(Vp8Tuning *t, int quality)
 {
 	*t = (Vp8Tuning) {
-		.step = clamp_step((int) (127 * (1 - quantizer_scale(quality))), 127),
+		.step = clamp((int) (127 * (1 - quantizer_scale(quality))), 0, 127),
 		.chroma_dc = -2,
 		.dead_dc = 0.125f, .dead_ac = 0.05f, .dead_chroma = 0.06f,
 		.filter = -1,
@@ -168,62 +155,108 @@ vp8_tuning(Vp8Tuning *t, int quality)
 	};
 }
 
+/* The scores of the 4x4 modes for two neighbours, from their costs in bits */
+static void
+submode_scores(int32_t score[12], const uint16_t cost[SUBMODES], float weight)
+PROMISE(
+	needs(object(score, 12 * sizeof(int32_t)) && object(cost, SUBMODES * sizeof(uint16_t)))
+	writes(whole(score))
+)
+{
+	for (int mode = 0; mode < SUBMODES; mode++)
+	COUNTS(mode, SUBMODES, whole(score))
+		score[mode] = whole_number(cost[mode] * weight / 256 + 0.5f) << 4 | mode;
+	score[10] = score[11] = 1 << 30;
+}
+
+static void
+set_scores(Settings *s, const Vp8Tuning *t)
+PROMISE(
+	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)))
+	writes(*s)
+)
+{
+	for (int above = 0; above < SUBMODES; above++)
+	COUNTS(above, SUBMODES, whole(s))
+		for (int left = 0; left < SUBMODES; left++)
+		COUNTS(left, SUBMODES, whole(s))
+			submode_scores(s->submode_score[above][left], submode_cost[above][left], t->submode_weight);
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(s))
+	{
+		s->large_score[i] = whole_number(large_cost[i] * t->mode_weight / 256);
+		s->chroma_score[i] = whole_number(chroma_cost[i] * t->chroma_weight / 256);
+	}
+}
+
 static void
 set_quantizers(Vp8 *v)
+PROMISE(
+	needs(ENCODER(v))
+	writes(v->settings, v->tuning, v->filter)
+)
 {
-	const Vp8Tuning *t = &v->tuning;
+	Vp8Tuning *const t = &v->tuning;
+	Settings *const s = &v->settings;
+	set_scores(s, t);
+	t->step = clamp(t->step, 0, 127);
+	t->chroma_dc = clamp(t->chroma_dc, -15, 15);
 	const int dc = vp8_dc_steps[t->step], ac = vp8_ac_steps[t->step];
-	set_matrix(&v->small, dc, ac, 4, t->dead_dc, t->dead_ac);
-	v->large = v->small;
-	v->large.inverse[0] = wasm_i16x8_replace_lane(v->large.inverse[0], 0, 0);
-	v->large.step[0] = wasm_i16x8_replace_lane(v->large.step[0], 0, 0);
+	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac);
+	s->large = s->small;
+	s->large.inverse[0] = wasm_i16x8_replace_lane(s->large.inverse[0], 0, 0);
+	s->large.step[0] = wasm_i16x8_replace_lane(s->large.step[0], 0, 0);
 	const int second_ac = ac * 155 / 100;
-	set_matrix(&v->second, 2 * dc, second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
-	set_matrix(&v->chroma, vp8_dc_steps[clamp_step(t->step + t->chroma_dc, 117)], ac, 4,
+	set_matrix(&s->second, 2 * dc, second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
+	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_dc, 0, 117)], ac, 4,
 		t->dead_chroma, t->dead_chroma);
-	for (int above = 0; above < SUBMODES; above++)
-		for (int left = 0; left < SUBMODES; left++) {
-			int32_t *s = v->submode_score[above][left];
-			for (int mode = 0; mode < SUBMODES; mode++)
-				s[mode] = (int) (submode_cost[above][left][mode] * t->submode_weight / 256 + 0.5f) << 4 | mode;
-			s[10] = s[11] = 1 << 30;
-		}
-	for (int i = 0; i < 4; i++) {
-		v->large_score[i] = large_cost[i] * t->mode_weight / 256;
-		v->chroma_score[i] = chroma_cost[i] * t->chroma_weight / 256;
-	}
-	v->penalty = t->split_penalty * ac * ac;
+	s->penalty = whole_number(t->split_penalty * ac * ac);
 	/* Level 60 of libwebp, for a single segment. */
 	const int level = (ac >> 2) * 300 / 256;
 	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
 }
 
+/* ---- Memory ---- */
+
+static void
+drop_bytes(Partition *p)
+PROMISE(needs(object(p, sizeof(Partition))) writes(pointer(p->bytes), heap))
+{
+	if (p->bytes)
+		free(piece_at(p->bytes));
+	p->bytes = NULL;
+}
+
+/* Forget all pictures. The memory for symbols stays. */
+static void
+empty_queue(Vp8 *v)
+PROMISE(needs(ENCODER(v)) writes(whole(v), heap))
+{
+	for (int i = 0; i < PARTITIONS; i++)
+	COUNTS(i, PARTITIONS, whole(v), heap)
+		drop_bytes(&v->list[i]);
+	output_rewind(&v->tokens);
+	output_rewind(&v->modes);
+	v->symbols = 0;
+	v->count = v->coded = v->begun = 0;
+}
+
 Vp8 *
 vp8_new(const Vp8Tuning *t)
 {
-	static int ready;
 	if (!ready) {
 		symbol_tables();
 		block_tables();
 		ready = 1;
 	}
-	Vp8 *v = aligned_alloc(16, (sizeof(Vp8) + 15) & ~(size_t) 15);
+	Vp8 *const v = aligned_alloc(16, sizeof(*v));
 	if (!v)
 		return NULL;
-	memset(v, 0, sizeof(*v));
+	/* add_picture() begins with the row above. */
+	memset(v, 0, offsetof(Vp8, above));
 	v->tuning = *t;
 	set_quantizers(v);
 	return v;
-}
-
-static void
-drop_output(Vp8 *v)
-{
-	for (int i = 0; i < v->list_size; i++)
-		free(v->list[i].block);
-	v->list_size = 0;
-	free(v->output);
-	v->output = NULL;
 }
 
 void
@@ -231,31 +264,20 @@ vp8_free(Vp8 *v)
 {
 	if (!v)
 		return;
-	pool_free(&v->tokens);
-	pool_free(&v->modes);
-	free(v->lines);
-	drop_output(v);
-	free(v->list);
+	empty_queue(v);
+	output_clear(&v->tokens);
+	output_clear(&v->modes);
 	free(v);
 }
 
 /* ---- Source pixels ---- */
 
-enum { MB = 16 };
-
+/* The source of a macroblock in blocks of 4x4 samples, and the same with 16
+ * bits for each of them */
 typedef struct {
-	const Vp8 *v;
-	uint32_t *tokens, *modes;
-	uint8_t *above_y, *above_u, *above_v, *above_modes;
-	uint16_t *above_set;
-	/* Left columns from bottom to top, then the corner. */
-	uint8_t left_y[24], left_u[16], left_v[16];
-	uint8_t left_modes[4];
-	unsigned left_set, any;            /* blocks with coefficients */
-	int last_column;
-	vec luma[16], chroma[8];           /* source blocks */
+	vec luma[16], chroma[8];
 	vec wide_luma[32], wide_chroma[16];
-} Macroblock;
+} Blocks;
 
 INLINE void
 columns_of(vec r0, vec r1, vec r2, vec r3, vec out[4])
@@ -281,32 +303,37 @@ weigh(vec br, vec ga, vec k_br, vec k_ga, int shift)
 }
 
 INLINE void
-widen_blocks(Macroblock *m)
+widen_blocks(Blocks *b)
 {
 	for (int i = 0; i < 16; i++) {
-		m->wide_luma[2 * i] = wasm_u16x8_extend_low_u8x16(m->luma[i]);
-		m->wide_luma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(m->luma[i]);
+		b->wide_luma[2 * i] = wasm_u16x8_extend_low_u8x16(b->luma[i]);
+		b->wide_luma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(b->luma[i]);
 	}
 	for (int i = 0; i < 8; i++) {
-		m->wide_chroma[2 * i] = wasm_u16x8_extend_low_u8x16(m->chroma[i]);
-		m->wide_chroma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(m->chroma[i]);
+		b->wide_chroma[2 * i] = wasm_u16x8_extend_low_u8x16(b->chroma[i]);
+		b->wide_chroma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(b->chroma[i]);
 	}
 }
 
 /* BT.601 with video range. Opaque alpha supplies the constant terms.
  * Chroma is the plain average of four pixels. */
 STEP void
-import_pixels(Macroblock *m, const uint8_t *p, int stride)
+import_pixels(Blocks *b, const uint8_t *p, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	writes(*b)
+)
 {
 	const vec even = SPLAT16(0xff);
 	const vec y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
 	const vec u_br = PAIR16(14392, -4857), u_ga = PAIR16(-9535, 16512);
 	const vec v_br = PAIR16(-2340, 14392), v_ga = PAIR16(-12052, 16512);
 	vec row[16], u[8], v[8];
-	for (int y = 0; y < 16; y += 2, p += 2 * stride) {
+	for (int y = 0; y < 16; y += 2) {
+		const uint8_t *const first = p + y * stride, *const second = first + stride;
 		vec br[4], ga[4], light[2][4];
 		for (int i = 0; i < 4; i++) {
-			const vec a = wasm_v128_load(p + 16 * i), b = wasm_v128_load(p + stride + 16 * i);
+			const vec a = wasm_v128_load(first + 16 * i), b = wasm_v128_load(second + 16 * i);
 			const vec a_br = wasm_v128_and(a, even), a_ga = wasm_u16x8_shr(a, 8);
 			const vec b_br = wasm_v128_and(b, even), b_ga = wasm_u16x8_shr(b, 8);
 			light[0][i] = weigh(a_br, a_ga, y_br, y_ga, 15);
@@ -323,46 +350,63 @@ import_pixels(Macroblock *m, const uint8_t *p, int stride)
 		v[y / 2] = wasm_i16x8_narrow_i32x4(weigh(br0, ga0, v_br, v_ga, 17), weigh(br1, ga1, v_br, v_ga, 17));
 	}
 	for (int y = 0; y < 4; y++)
-		columns_of(row[4 * y], row[4 * y + 1], row[4 * y + 2], row[4 * y + 3], m->luma + 4 * y);
+		columns_of(row[4 * y], row[4 * y + 1], row[4 * y + 2], row[4 * y + 3], b->luma + 4 * y);
 	for (int y = 0; y < 2; y++) {
 		vec c[4];
 		columns_of(wasm_u8x16_narrow_i16x8(u[4 * y], v[4 * y]), wasm_u8x16_narrow_i16x8(u[4 * y + 1], v[4 * y + 1]),
 			wasm_u8x16_narrow_i16x8(u[4 * y + 2], v[4 * y + 2]), wasm_u8x16_narrow_i16x8(u[4 * y + 3], v[4 * y + 3]), c);
-		m->chroma[2 * y] = c[0];
-		m->chroma[2 * y + 1] = c[1];
-		m->chroma[4 + 2 * y] = c[2];
-		m->chroma[4 + 2 * y + 1] = c[3];
+		b->chroma[2 * y] = c[0];
+		b->chroma[2 * y + 1] = c[1];
+		b->chroma[4 + 2 * y] = c[2];
+		b->chroma[4 + 2 * y + 1] = c[3];
 	}
-	widen_blocks(m);
+	widen_blocks(b);
 }
 
 /* The same for planes */
 STEP void
-import_planes(Macroblock *m, const uint8_t *y, const uint8_t *u, const uint8_t *v, int stride)
+import_planes(Blocks *b, const uint8_t *y, const uint8_t *u, const uint8_t *v, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(y, 15 * stride + 16))
+	needs(object(u, 7 * (stride / 2) + 8) && object(v, 7 * (stride / 2) + 8))
+	writes(*b)
+)
 {
-	for (int i = 0; i < 4; i++, y += 4 * stride)
-		columns_of(wasm_v128_load(y), wasm_v128_load(y + stride), wasm_v128_load(y + 2 * stride),
-			wasm_v128_load(y + 3 * stride), m->luma + 4 * i);
+	for (int i = 0; i < 4; i++) {
+		const uint8_t *const row = y + 4 * i * stride;
+		columns_of(wasm_v128_load(row), wasm_v128_load(row + stride), wasm_v128_load(row + 2 * stride),
+			wasm_v128_load(row + 3 * stride), b->luma + 4 * i);
+	}
 	for (int i = 0; i < 2; i++) {
 		vec row[4], c[4];
-		for (int k = 0; k < 4; k++, u += stride / 2, v += stride / 2)
-			row[k] = wasm_v128_load64_lane(v, wasm_v128_load64_zero(u), 1);
+		for (int k = 0; k < 4; k++) {
+			const int at = (4 * i + k) * (stride / 2);
+			row[k] = wasm_v128_load64_lane(v + at, wasm_v128_load64_zero(u + at), 1);
+		}
 		columns_of(row[0], row[1], row[2], row[3], c);
-		m->chroma[2 * i] = c[0];
-		m->chroma[2 * i + 1] = c[1];
-		m->chroma[4 + 2 * i] = c[2];
-		m->chroma[4 + 2 * i + 1] = c[3];
+		b->chroma[2 * i] = c[0];
+		b->chroma[2 * i + 1] = c[1];
+		b->chroma[4 + 2 * i] = c[2];
+		b->chroma[4 + 2 * i + 1] = c[3];
 	}
-	widen_blocks(m);
+	widen_blocks(b);
 }
 
 /* Copy a block, repeating the last row and column of the picture. */
 static void
 copy_edge_pixels(uint32_t out[256], const uint8_t *p, int stride, int w, int h)
+PROMISE(
+	needs(w >= 1 && w <= 16 && h >= 1 && h <= 16 && stride >= 0 && stride <= 1 << 16)
+	needs(object(out, 256 * sizeof(uint32_t)) && object(p, stride * (h - 1) + 4 * w))
+	writes(whole(out))
+)
 {
-	for (int y = 0; y < 16; y++) {
+	for (int y = 0; y < 16; y++)
+	COUNTS(y, 16, whole(out))
+	{
 		const uint32_t *row = (const uint32_t *) (p + (y < h ? y : h - 1) * stride);
 		for (int x = 0; x < 16; x++)
+		COUNTS(x, 16, whole(out))
 			out[16 * y + x] = row[x < w ? x : w - 1];
 	}
 }
@@ -371,24 +415,25 @@ copy_edge_pixels(uint32_t out[256], const uint8_t *p, int stride, int w, int h)
  * quarter, or in the block when a quarter has none. */
 STEP void
 fill_hidden(uint32_t pixels[256])
+PROMISE(needs(object(pixels, 256 * sizeof(uint32_t))) writes(whole(pixels)))
 {
 	const vec opaque = SPLAT32(-0x1000000);
 	const vec zero = wasm_i32x4_splat(0);
 	vec sum[4], total = zero;
-	int number[4], all = 0;
+	unsigned number[4], all = 0;
 	for (int q = 0; q < 4; q++) {
-		const uint32_t *p = pixels + (q & 1) * 8 + (q >> 1) * 128;
+		const uint32_t *const p = pixels + (q & 1) * 8 + (q >> 1) * 128;
 		vec s = zero, hidden = zero;
-		for (int y = 0; y < 8; y++, p += 16)
+		for (int y = 0; y < 8; y++)
 			for (int i = 0; i < 2; i++) {
-				const vec c = wasm_v128_load(p + 4 * i);
+				const vec c = wasm_v128_load(p + 16 * y + 4 * i);
 				const vec hide = wasm_i32x4_eq(wasm_v128_and(c, opaque), zero);
 				const vec seen = wasm_v128_andnot(c, hide);
 				s = wasm_i16x8_add(s, wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(seen), wasm_u16x8_extend_high_u8x16(seen)));
 				hidden = wasm_i32x4_add(hidden, hide);
 			}
 		sum[q] = wasm_i32x4_add(wasm_u32x4_extend_low_u16x8(s), wasm_u32x4_extend_high_u16x8(s));
-		number[q] = 64 + wasm_i32x4_extract_lane(hidden, 0) + wasm_i32x4_extract_lane(hidden, 1) +
+		number[q] = 64u + wasm_i32x4_extract_lane(hidden, 0) + wasm_i32x4_extract_lane(hidden, 1) +
 			wasm_i32x4_extract_lane(hidden, 2) + wasm_i32x4_extract_lane(hidden, 3);
 		total = wasm_i32x4_add(total, sum[q]);
 		all += number[q];
@@ -400,17 +445,122 @@ fill_hidden(uint32_t pixels[256])
 			wasm_f32x4_splat(scale)), wasm_f32x4_splat(0.5f)));
 		mean = wasm_i16x8_narrow_i32x4(mean, mean);
 		mean = wasm_v128_or(wasm_u8x16_narrow_i16x8(mean, mean), opaque);
-		uint32_t *p = pixels + (q & 1) * 8 + (q >> 1) * 128;
-		for (int y = 0; y < 8; y++, p += 16)
+		uint32_t *const p = pixels + (q & 1) * 8 + (q >> 1) * 128;
+		for (int y = 0; y < 8; y++)
 			for (int i = 0; i < 2; i++) {
-				const vec c = wasm_v128_load(p + 4 * i);
+				const vec c = wasm_v128_load(p + 16 * y + 4 * i);
 				const vec hide = wasm_i32x4_eq(wasm_v128_and(c, opaque), zero);
-				wasm_v128_store(p + 4 * i, wasm_v128_bitselect(mean, wasm_v128_or(c, opaque), hide));
+				wasm_v128_store(p + 16 * y + 4 * i, wasm_v128_bitselect(mean, wasm_v128_or(c, opaque), hide));
 			}
 	}
 }
 
-/* ---- Mode decisions ---- */
+/* 0: hidden, 1: partly visible, 2: opaque */
+static int
+visibility(const uint8_t *alpha, int width, int w, int h)
+PROMISE(
+	needs(w >= 1 && w <= 16 && h >= 1 && h <= 16 && width >= 1 && width <= VP8_SIDE && object(alpha, width * (h - 1) + w))
+	writes()
+	gives(returned >= 0 && returned <= 2)
+)
+{
+	const int last = width * (h - 1);
+	unsigned any = 0, all = 255;
+	if (w == 16) {
+		vec o = wasm_i32x4_splat(0), a = wasm_i32x4_splat(-1);
+		for (int at = 0; at <= last; at += width)
+		LOOP(writes(at, o, a) keeps(at >= 0 && at <= last + width) lessens(last + width - at))
+		{
+			const vec p = wasm_v128_load(alpha + at);
+			o = wasm_v128_or(o, p);
+			a = wasm_v128_and(a, p);
+		}
+		any = wasm_v128_any_true(o);
+		all = wasm_i8x16_bitmask(wasm_i8x16_eq(a, wasm_i32x4_splat(-1))) == 0xffff ? 255 : 0;
+	}
+	else
+		for (int at = 0; at <= last; at += width)
+		LOOP(writes(at, any, all) keeps(at >= 0 && at <= last + width) lessens(last + width - at))
+			for (int x = 0; x < w; x++)
+			COUNTS(x, w, any, all)
+			{
+				any |= alpha[at + x];
+				all &= alpha[at + x];
+			}
+	return all == 255 ? 2 : any != 0;
+}
+
+/* The source of a row of macroblocks: up to 16 rows of pixels, or complete
+ * planes */
+typedef struct {
+	const uint8_t *bgra, *alpha;
+	const uint8_t *y, *u, *v;
+	int stride, width, height;
+} Strip;
+#define STRIP(s) (object(s, sizeof(Strip)) && (s)->width >= 1 && (s)->width <= VP8_SIDE && (s)->height >= 1 && (s)->height <= 16 && \
+	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && ((s)->y ? \
+	(s)->stride % 16 == 0 && object((s)->y, 16 * (s)->stride) && object((s)->u, 4 * (s)->stride) && object((s)->v, 4 * (s)->stride) : \
+	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * ((s)->height - 1) + 4 * (s)->width) && \
+	((s)->alpha == NULL || object((s)->alpha, (s)->width * (s)->height))))
+
+/* Load the source of a macroblock. Returns whether any of it is visible. */
+static int
+import_macroblock(Blocks *b, const Strip *s, int column)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
+	writes(*b)
+)
+{
+	if (s->y) {
+		import_planes(b, s->y + 16 * column, s->u + 8 * column, s->v + 8 * column, s->stride);
+		return 1;
+	}
+	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
+	const uint8_t *const p = s->bgra + 64 * column;
+	const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;
+	if (visible == 1 || (visible && (w < 16 || h < 16))) {
+		uint32_t copy[256] __attribute__((aligned(16)));
+		copy_edge_pixels(copy, p, s->stride, w, h);
+		if (visible == 1)
+			fill_hidden(copy);
+		import_pixels(b, (const uint8_t *) copy, 64);
+	}
+	else if (visible)
+		import_pixels(b, p, s->stride);
+	return visible != 0;
+}
+
+/* ---- Macroblocks ---- */
+
+/* The edges of the macroblock to the left */
+typedef struct {
+	/* Columns from bottom to top, then the corner */
+	uint8_t y[24], u[16], v[16];
+	uint8_t modes[4];
+	unsigned set;                /* blocks with coefficients */
+} Left;
+
+typedef struct {
+	const Settings *settings;
+	uint32_t *tokens, *modes;    /* the next symbols */
+	uint8_t *above_y, *above_u, *above_v, *above_modes;
+	uint16_t *above_set;
+	Left left;
+	unsigned any;                /* does this one have coefficients? */
+	int last_column;
+	Blocks source;
+} Macroblock;
+
+/* What proofs have to know about its brightness: 16 pixels above and 4 to the
+ * right of them, and room for the symbols of this many blocks */
+#define BRIGHTNESS(m, blocks) (object(m, sizeof(Macroblock)) && object((m)->settings, sizeof(Settings)) && \
+	object((m)->above_y, (m)->last_column ? 16 : 20) && TOKENS(m, blocks))
+#define TOKENS(m, blocks) object((m)->tokens, sizeof(uint32_t) * ((blocks) * BLOCK_SYMBOLS + BLOCK_SLACK))
+/* What is written there */
+#define ADDS(m, blocks) within(before((m)->tokens), (m)->tokens, before((m)->tokens) + (blocks) * BLOCK_SYMBOLS)
+/* Four modes at once */
+#define SMALL(modes) ((((const uint32_t *) (modes))[0] & 0xf0f0f0f0) == 0)
+#define ALL_SMALL(modes) (SMALL(modes) && SMALL((modes) + 4) && SMALL((modes) + 8) && SMALL((modes) + 12))
 
 INLINE vec
 add_lanes4(vec a, vec b, vec c, vec d)
@@ -431,6 +581,7 @@ squares(vec s0, vec s1, vec p)
 /* Score the ten predictions of a block. The low four bits hold the mode. */
 INLINE unsigned
 best_submode(vec e, vec s0, vec s1, const int32_t score[12])
+PROMISE(needs(object(score, 12 * sizeof(int32_t))) writes())
 {
 	const Edge s = smooth_edge(e);
 	const vec lower = low_halves(s.two, s.three);
@@ -490,37 +641,58 @@ right_pixels(const Macroblock *m)
 	return m->last_column ? wasm_i8x16_splat(m->above_y[15]) : wasm_v128_load32_zero(m->above_y + 16);
 }
 
+/* Four modes, which are always valid indices of submode_score */
+INLINE void
+load_modes(uint8_t out[4], const uint8_t in[4])
+{
+	uint32_t four;
+	memcpy(&four, in, 4);
+	four &= 0x0f0f0f0f;
+	memcpy(out, &four, 4);
+}
+
 /* Choose the 4x4 modes from source pixels. At a high quality they are
- * close to the reconstruction, and the blocks do not wait for it. */
+ * close to the reconstruction, and the blocks do not wait for it. Returns
+ * whether their score is below the limit. */
 STEP int
-choose_submodes(Macroblock *m, uint8_t mode[16], int limit)
+choose_submodes(const Macroblock *m, uint8_t mode[16], unsigned limit)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)))
+	needs(object(m->above_y, m->last_column ? 16 : 20) && object(m->above_modes, 4) && object(mode, 16))
+	writes(whole(mode))
+	gives(!returned || ALL_SMALL(mode))
+)
 {
 	const vec right = right_pixels(m);
 	vec above = wasm_v128_load(m->above_y);
-	int total = 0;
-	const uint8_t *up = m->above_modes;
+	unsigned total = 0;
+	uint8_t top[4], side[4];
+	load_modes(top, m->above_modes);
+	load_modes(side, m->left.modes);
+	const uint8_t *up = top;
+	const int32_t (*const score)[16][12] = m->settings->submode_score;
 	for (int y = 0; y < 4; y++) {
-		const vec *s = m->luma + 4 * y, *w = m->wide_luma + 8 * y;
-		const vec left = wasm_v128_load64_zero(m->left_y + 12 - 4 * y);
+		const vec *s = m->source.luma + 4 * y, *w = m->source.wide_luma + 8 * y;
+		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
 		uint8_t *out = mode + 4 * y;
-		unsigned r = best_submode(EDGE_0(left, above), w[0], w[1], m->v->submode_score[up[0]][m->left_modes[y]]);
+		unsigned r = best_submode(EDGE_0(left, above), w[0], w[1], score[up[0]][side[y]]);
 		out[0] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_1(s[0], above), w[2], w[3], m->v->submode_score[up[1]][out[0]]);
+		r = best_submode(EDGE_1(s[0], above), w[2], w[3], score[up[1]][out[0]]);
 		out[1] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_2(s[1], above), w[4], w[5], m->v->submode_score[up[2]][out[1]]);
+		r = best_submode(EDGE_2(s[1], above), w[4], w[5], score[up[2]][out[1]]);
 		out[2] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_3(s[2], above, right), w[6], w[7], m->v->submode_score[up[3]][out[2]]);
+		r = best_submode(EDGE_3(s[2], above, right), w[6], w[7], score[up[3]][out[2]]);
 		out[3] = r & 15;
 		total += r >> 4;
 		if (total >= limit)
-			break;
+			return 0;
 		above = bottom_row(s);
 		up = out;
 	}
-	return total;
+	return 1;
 }
 
 /* Predictions of whole macroblocks, for a square of n * n blocks. */
@@ -530,28 +702,35 @@ typedef struct {
 	vec corner, dc;
 } Large;
 
-INLINE int
+INLINE unsigned
 sum16(vec x)
 {
 	x = wasm_i32x4_dot_i16x8(x, SPLAT16(1));
 	x = wasm_i32x4_add(x, swap_halves(x));
-	return wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
+	return (unsigned) wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
 }
 
 STEP void
 large_edges(Large *p, const uint8_t *above, const uint8_t *left, int n, int has_above, int has_left)
+PROMISE(
+	needs((n == 2 || n == 4) && object(p, sizeof(Large)) && object(above, 4 * n) && object(left, 4 * n + 1))
+	writes(*p)
+)
 {
 	const vec top = n == 4 ? wasm_v128_load(above) : wasm_v128_load64_zero(above);
 	const vec side = n == 4 ? wasm_v128_load(left) : wasm_v128_load64_zero(left);
-	for (int x = 0; x < n; x++) {
+	for (int x = 0; x < n; x++)
+	COUNTS(x, n, whole(p))
+	{
 		const vec four = wasm_v128_load32_zero(above + 4 * x);
 		p->column[2 * x] = pick8(four, 0, -1, 0, -1, 0, -1, 0, -1, 1, -1, 1, -1, 1, -1, 1, -1);
 		p->column[2 * x + 1] = pick8(four, 2, -1, 2, -1, 2, -1, 2, -1, 3, -1, 3, -1, 3, -1, 3, -1);
 	}
 	for (int y = 0; y < n; y++)
+	COUNTS(y, n, whole(p))
 		p->row[y] = pick8(wasm_v128_load32_zero(left + 4 * (n - 1 - y)), 3, -1, 2, -1, 1, -1, 0, -1, 3, -1, 2, -1, 1, -1, 0, -1);
 	p->corner = wasm_i16x8_splat(left[4 * n]);
-	int sum = 0, count = 0;
+	unsigned sum = 0, count = 0;
 	if (has_above) {
 		sum += sum16(wasm_u16x8_extadd_pairwise_u8x16(top));
 		count++;
@@ -560,7 +739,7 @@ large_edges(Large *p, const uint8_t *above, const uint8_t *left, int n, int has_
 		sum += sum16(wasm_u16x8_extadd_pairwise_u8x16(side));
 		count++;
 	}
-	const int size = 4 * n * count;
+	const unsigned size = 4 * n * count;
 	p->dc = wasm_i16x8_splat(count ? (sum + size / 2) / size : 128);
 }
 
@@ -580,11 +759,19 @@ square(vec a, vec b)
 /* Squared errors of the four modes. */
 STEP vec
 large_errors(const Large *p, const vec *source, int n)
+PROMISE(
+	needs((n == 2 || n == 4) && object(p, sizeof(Large)) && object(source, sizeof(vec) * 2 * n * n))
+	writes()
+)
 {
 	vec dc = wasm_i32x4_splat(0), tm = dc, ve = dc, he = dc;
-	for (int y = 0; y < n; y++) {
+	for (int y = 0; y < n; y++)
+	COUNTS(y, n, dc, tm, ve, he)
+	{
 		const vec lift = wasm_i16x8_sub(p->row[y], p->corner);
-		for (int i = 0; i < 2 * n; i++) {
+		for (int i = 0; i < 2 * n; i++)
+		COUNTS(i, 2 * n, dc, tm, ve, he)
+		{
 			const vec s = source[2 * n * y + i];
 			dc = wasm_i32x4_add(dc, square(s, p->dc));
 			tm = wasm_i32x4_add(tm, square(s, clamp_pixels(wasm_i16x8_add(p->column[i], lift))));
@@ -640,10 +827,10 @@ code_submode(Macroblock *m, vec e, const vec wide[2], int mode, int x, int y, un
 	const vec p0 = wasm_u16x8_extend_low_u8x16(p), p1 = wasm_u16x8_extend_high_u8x16(p);
 	vec c[2];
 	residual(wide[0], wide[1], p0, p1, c);
-	const unsigned above = *set >> x & 1, left = m->left_set >> y & 1;
-	const unsigned some = code_block(&m->tokens, &m->v->small, c, 3, above + left);
+	const unsigned above = *set >> x & 1, left = m->left.set >> y & 1;
+	const unsigned some = code_block(&m->tokens, &m->settings->small, c, 3, above + left);
 	*set = (*set & ~(1u << x)) | some << x;
-	m->left_set = (m->left_set & ~(1u << y)) | some << y;
+	m->left.set = (m->left.set & ~(1u << y)) | some << y;
 	m->any |= some;
 	return some ? reconstruct(c[0], c[1], p0, p1) : p;
 }
@@ -653,19 +840,24 @@ INLINE void
 put_sides(Macroblock *m, vec r0, vec r1, vec r2, vec r3)
 {
 	const vec a = zip_high32(r3, r2), b = zip_high32(r1, r0);
-	wasm_v128_store(m->left_y, pick8(high_halves(a, b), 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12));
+	wasm_v128_store(m->left.y, pick8(high_halves(a, b), 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12));
 }
 
 STEP void
 code_split(Macroblock *m, const uint8_t mode[16], unsigned *set)
+PROMISE(
+	needs(BRIGHTNESS(m, 16) && object(mode, 16) && ALL_SMALL(mode) && object(set, sizeof(*set)))
+	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_y, 16), *set)
+	gives(ADDS(m, 16))
+)
 {
 	const vec right = right_pixels(m);
 	vec above = wasm_v128_load(m->above_y);
 	const uint8_t corner = m->above_y[15];
 	vec side[4];
 	for (int y = 0; y < 4; y++, mode += 4) {
-		const vec *w = m->wide_luma + 8 * y;
-		const vec left = wasm_v128_load64_zero(m->left_y + 12 - 4 * y);
+		const vec *w = m->source.wide_luma + 8 * y;
+		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
 		vec r[4];
 		r[0] = code_submode(m, EDGE_0(left, above), w, mode[0], 0, y, set);
 		r[1] = code_submode(m, EDGE_1(r[0], above), w + 2, mode[1], 1, y, set);
@@ -675,7 +867,7 @@ code_split(Macroblock *m, const uint8_t mode[16], unsigned *set)
 		above = bottom_row(r);
 	}
 	put_sides(m, side[0], side[1], side[2], side[3]);
-	m->left_y[16] = corner;
+	m->left.y[16] = corner;
 	wasm_v128_store(m->above_y, above);
 }
 
@@ -683,6 +875,7 @@ code_split(Macroblock *m, const uint8_t mode[16], unsigned *set)
  * fractional bits. */
 static void
 second_forward(const int16_t in[16], int16_t out[16])
+PROMISE(needs(object(in, 32) && object(out, 32)) writes(whole(out)))
 {
 	int t[16];
 	for (int i = 0; i < 4; i++, in += 4) {
@@ -703,6 +896,7 @@ second_forward(const int16_t in[16], int16_t out[16])
 
 static void
 second_inverse(const int16_t in[16], int16_t out[16])
+PROMISE(needs(object(in, 32) && object(out, 32)) writes(whole(out)))
 {
 	int t[16];
 	for (int i = 0; i < 4; i++) {
@@ -724,21 +918,26 @@ second_inverse(const int16_t in[16], int16_t out[16])
 
 STEP void
 code_large(Macroblock *m, const Large *p, int mode, unsigned *set)
+PROMISE(
+	needs(BRIGHTNESS(m, 17) && object(p, sizeof(Large)) && object(set, sizeof(*set)))
+	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_y, 16), *set)
+	gives(ADDS(m, 17))
+)
 {
 	vec pred[32], c[16][2];
 	int16_t dc[16], wide[16];
 	large_prediction(p, mode, 4, pred);
 	for (int i = 0; i < 16; i++) {
-		residual(m->wide_luma[2 * i], m->wide_luma[2 * i + 1], pred[2 * i], pred[2 * i + 1], c[i]);
+		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], pred[2 * i], pred[2 * i + 1], c[i]);
 		dc[i] = wasm_i16x8_extract_lane(c[i][0], 0);
 	}
 	second_forward(dc, wide);
-	const Matrix *q = &m->v->second;
+	const Matrix *q = &m->settings->second;
 	vec w0 = wasm_v128_load(wide), w1 = wasm_v128_load(wide + 8);
 	const vec s0 = wasm_i16x8_shr(w0, 15), s1 = wasm_i16x8_shr(w1, 15);
 	const vec m0 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
 	const vec m1 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);
-	const unsigned context = (*set >> 8 & 1) + (m->left_set >> 8 & 1);
+	const unsigned context = (*set >> 8 & 1) + (m->left.set >> 8 & 1);
 	const unsigned some = put_block(&m->tokens, m0, m1, s0, s1, 0, 1, context);
 	m->any |= some;
 	w0 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), q->step[0]);
@@ -747,11 +946,11 @@ code_large(Macroblock *m, const Large *p, int mode, unsigned *set)
 	wasm_v128_store(wide + 8, w1);
 	second_inverse(wide, dc);
 
-	unsigned above = *set & 15, left = m->left_set & 15;
+	unsigned above = *set & 15, left = m->left.set & 15;
 	vec r[16];
 	for (int i = 0; i < 16; i++) {
 		const int x = i & 3, y = i >> 2;
-		const unsigned one = code_block(&m->tokens, &m->v->large, c[i], 0, (above >> x & 1) + (left >> y & 1));
+		const unsigned one = code_block(&m->tokens, &m->settings->large, c[i], 0, (above >> x & 1) + (left >> y & 1));
 		above = (above & ~(1u << x)) | one << x;
 		left = (left & ~(1u << y)) | one << y;
 		m->any |= one;
@@ -762,24 +961,30 @@ code_large(Macroblock *m, const Large *p, int mode, unsigned *set)
 		r[i] = reconstruct(c[i][0], c[i][1], pred[2 * i], pred[2 * i + 1]);
 	}
 	*set = (*set & ~0x10fu) | above | some << 8;
-	m->left_set = (m->left_set & ~0x10fu) | left | some << 8;
-	m->left_y[16] = m->above_y[15];
+	m->left.set = (m->left.set & ~0x10fu) | left | some << 8;
+	m->left.y[16] = m->above_y[15];
 	put_sides(m, r[3], r[7], r[11], r[15]);
 	wasm_v128_store(m->above_y, bottom_row(r + 12));
 }
 
-STEP int
+STEP void
 code_chroma(Macroblock *m, const Large p[2], int mode, unsigned *set)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && TOKENS(m, 8))
+	needs(object(m->above_u, 8) && object(m->above_v, 8) && object(p, 2 * sizeof(Large)) && object(set, sizeof(*set)))
+	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_u, 8), bytes(m->above_v, 8), *set)
+	gives(ADDS(m, 8))
+)
 {
 	for (int plane = 0; plane < 2; plane++) {
 		vec pred[8], r[4];
 		large_prediction(&p[plane], mode, 2, pred);
-		unsigned above = *set >> (4 + 2 * plane) & 3, left = m->left_set >> (4 + 2 * plane) & 3;
+		unsigned above = *set >> (4 + 2 * plane) & 3, left = m->left.set >> (4 + 2 * plane) & 3;
 		for (int i = 0; i < 4; i++) {
 			const int x = i & 1, y = i >> 1;
 			vec c[2];
-			residual(m->wide_chroma[8 * plane + 2 * i], m->wide_chroma[8 * plane + 2 * i + 1], pred[2 * i], pred[2 * i + 1], c);
-			const unsigned one = code_block(&m->tokens, &m->v->chroma, c, 2, (above >> x & 1) + (left >> y & 1));
+			residual(m->source.wide_chroma[8 * plane + 2 * i], m->source.wide_chroma[8 * plane + 2 * i + 1], pred[2 * i], pred[2 * i + 1], c);
+			const unsigned one = code_block(&m->tokens, &m->settings->chroma, c, 2, (above >> x & 1) + (left >> y & 1));
 			above = (above & ~(1u << x)) | one << x;
 			left = (left & ~(1u << y)) | one << y;
 			m->any |= one;
@@ -789,8 +994,8 @@ code_chroma(Macroblock *m, const Large p[2], int mode, unsigned *set)
 		}
 		const unsigned bits = 3u << (4 + 2 * plane);
 		*set = (*set & ~bits) | above << (4 + 2 * plane);
-		m->left_set = (m->left_set & ~bits) | left << (4 + 2 * plane);
-		uint8_t *top = plane ? m->above_v : m->above_u, *side = plane ? m->left_v : m->left_u;
+		m->left.set = (m->left.set & ~bits) | left << (4 + 2 * plane);
+		uint8_t *top = plane ? m->above_v : m->above_u, *side = plane ? m->left.v : m->left.u;
 		side[8] = top[7];
 		const vec sides = pick8(zip_high32(r[3], r[1]), 11, 10, 9, 8, 15, 14, 13, 12, 11, 10, 9, 8, 15, 14, 13, 12);
 		wasm_v128_store64_lane(side, sides, 0);
@@ -798,21 +1003,20 @@ code_chroma(Macroblock *m, const Large p[2], int mode, unsigned *set)
 		row = wasm_u8x16_narrow_i16x8(row, row);
 		wasm_v128_store64_lane(top, row, 0);
 	}
-	return 0;
 }
 
 static void
 fill_edges(Macroblock *m, const Large *y, const Large c[2])
 {
 	const int light = wasm_i16x8_extract_lane(y->dc, 0);
-	m->left_y[16] = m->above_y[15];
-	m->left_u[8] = m->above_u[7];
-	m->left_v[8] = m->above_v[7];
-	memset(m->left_y, light, 16);
+	m->left.y[16] = m->above_y[15];
+	m->left.u[8] = m->above_u[7];
+	m->left.v[8] = m->above_v[7];
+	memset(m->left.y, light, 16);
 	memset(m->above_y, light, 16);
-	memset(m->left_u, wasm_i16x8_extract_lane(c[0].dc, 0), 8);
+	memset(m->left.u, wasm_i16x8_extract_lane(c[0].dc, 0), 8);
 	memset(m->above_u, wasm_i16x8_extract_lane(c[0].dc, 0), 8);
-	memset(m->left_v, wasm_i16x8_extract_lane(c[1].dc, 0), 8);
+	memset(m->left.v, wasm_i16x8_extract_lane(c[1].dc, 0), 8);
 	memset(m->above_v, wasm_i16x8_extract_lane(c[1].dc, 0), 8);
 }
 
@@ -822,21 +1026,35 @@ fixed_symbol(int row)
 	return symbol_of(row_bits[row], row, VEC_FIXED);
 }
 
+enum {
+	/* Bounds for one macroblock. */
+	MB_SYMBOLS = 25 * BLOCK_SYMBOLS + BLOCK_SLACK,
+	MB_MODES = 19,
+};
+
 /* Returns whether the macroblock has no coefficients. */
 static int
 code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
+PROMISE(
+	needs(BRIGHTNESS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
+	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
+	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->any)
+	writes(whole(m->above_y), whole(m->above_u), whole(m->above_v), whole(m->above_modes), whole(m->above_set))
+	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
+	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
+)
 {
-	const Vp8 *v = m->v;
+	const Settings *const v = m->settings;
 	Large y, c[2];
-	large_edges(&y, m->above_y, m->left_y, 4, has_above, has_left);
-	large_edges(&c[0], m->above_u, m->left_u, 2, has_above, has_left);
-	large_edges(&c[1], m->above_v, m->left_v, 2, has_above, has_left);
+	large_edges(&y, m->above_y, m->left.y, 4, has_above, has_left);
+	large_edges(&c[0], m->above_u, m->left.u, 2, has_above, has_left);
+	large_edges(&c[1], m->above_v, m->left.v, 2, has_above, has_left);
 	if (!visible) {
 		fill_edges(m, &y, c);
 		memset(m->above_modes, 0, 4);
-		memset(m->left_modes, 0, 4);
+		memset(m->left.modes, 0, 4);
 		*m->above_set = 0;
-		m->left_set = 0;
+		m->left.set = 0;
 		*m->modes++ = fixed_symbol(ROW_SKIP + 1);
 		*m->modes++ = fixed_symbol(ROW_I16 + MODE_DC);
 		*m->modes++ = fixed_symbol(ROW_CHROMA + MODE_DC);
@@ -845,16 +1063,16 @@ code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 
 	int score;
 	uint8_t split[16];
-	int mode = best_of_four(large_errors(&y, m->wide_luma, 4), v->large_score, &score);
-	const int limit = score - (int) v->penalty;
-	const int divided = limit > 0 && choose_submodes(m, split, limit) < limit;
-	const vec errors = wasm_i32x4_add(large_errors(&c[0], m->wide_chroma, 2), large_errors(&c[1], m->wide_chroma + 8, 2));
+	int mode = best_of_four(large_errors(&y, m->source.wide_luma, 4), v->large_score, &score);
+	const int limit = (int) ((unsigned) score - v->penalty);
+	const int divided = limit > 0 && choose_submodes(m, split, limit);
+	const vec errors = wasm_i32x4_add(large_errors(&c[0], m->source.wide_chroma, 2), large_errors(&c[1], m->source.wide_chroma + 8, 2));
 	const int chroma = best_of_four(errors, v->chroma_score, &score);
 
 	uint32_t *const start = m->tokens;
 	m->any = 0;
 	unsigned set = *m->above_set;
-	const unsigned before = set & 256, side = m->left_set & 256;
+	const unsigned before = set & 256, side = m->left.set & 256;
 	if (divided)
 		code_split(m, split, &set);
 	else
@@ -864,7 +1082,7 @@ code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 	if (skip) {
 		m->tokens = start;
 		set = divided ? before : 0;
-		m->left_set = divided ? side : 0;
+		m->left.set = divided ? side : 0;
 	}
 	*m->above_set = set;
 
@@ -873,13 +1091,13 @@ code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 		*m->modes++ = fixed_symbol(ROW_I4);
 		const uint8_t *up = m->above_modes;
 		for (int i = 0; i < 16; i += 4) {
-			int left = m->left_modes[i / 4];
+			int left = m->left.modes[i / 4];
 			for (int x = 0; x < 4; x++) {
 				const int now = split[i + x];
-				*m->modes++ = symbol_of(row_bits[ROW_SUBMODE + now], ROW_SUBMODE + now, 10 * up[x] + left);
+				*m->modes++ = symbol_of(row_bits[ROW_SUBMODE + now], ROW_SUBMODE + now, SUBMODES * up[x] + left);
 				left = now;
 			}
-			m->left_modes[i / 4] = left;
+			m->left.modes[i / 4] = left;
 			up = split + i;
 		}
 		memcpy(m->above_modes, split + 12, 4);
@@ -887,42 +1105,65 @@ code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 	else {
 		*m->modes++ = fixed_symbol(ROW_I16 + mode);
 		memset(m->above_modes, mode, 4);
-		memset(m->left_modes, mode, 4);
+		memset(m->left.modes, mode, 4);
 	}
 	*m->modes++ = fixed_symbol(ROW_CHROMA + chroma);
 	return skip;
 }
 
-enum {
-	/* Bounds for one macroblock. */
-	MB_SYMBOLS = 25 * BLOCK_SYMBOLS + BLOCK_SLACK,
-	MB_MODES = 19,
-};
-
 /* ---- Statistics and headers ---- */
 
-typedef struct {
-	uint32_t zero, one;
-} Tally;
-
-/* For each vector: 12 classes with more coefficients after them, 12 which
- * end the block. The vectors of the start: 2 * context + nonempty. */
 enum { SAMPLES = 32000, SAMPLE = 64 };
-typedef uint16_t Counts[VECS][32];
 
-/* Count every step-th run of symbols, the next one at the given offset.
- * Returns the offset for the following frame. */
-STEP size_t
-count_symbols(const Frame *f, uint16_t *counts, int step, size_t at)
+/* The table has room for any symbol. */
+INLINE void
+count_symbol(uint32_t symbol)
+PROMISE(needs(1) writes(whole(counts)))
 {
-	for (int row = 0; row < f->rows; row++)
-		for (const Span *s = f->row[row].first; s; s = s->next) {
-			const size_t n = s->end - s->symbol;
-			for (; at < n; at += SAMPLE * step)
-				for (size_t i = at; i < n && i < at + SAMPLE; i++)
-					counts[(s->symbol[i] >> 19 & 0x1fe0) | (s->symbol[i] >> 9 & 31)]++;
-			at -= n;
+	counts[symbol >> 24][symbol >> 9 & 31]++;
+}
+
+/* Count SAMPLE symbols, then skip some, so that the next ones begin after this
+ * distance. Returns where to continue in the symbols which follow. */
+STEP size_t
+count_symbols(const uint32_t *symbol, size_t n, size_t distance, size_t at)
+PROMISE(
+	needs(n <= UINT32_MAX / sizeof(uint32_t) && object(symbol, sizeof(uint32_t) * n))
+	needs(distance >= 1 && distance <= 1 << 28)
+	writes(whole(counts))
+)
+{
+	for (; at < n; at += distance)
+	LOOP(writes(at, whole(counts)) lessens(n > at ? n - at : 0))
+		for (size_t i = at; i < n && i < at + SAMPLE; i++)
+		LOOP(writes(i, whole(counts)) keeps(i >= at && i <= n) lessens(n - i))
+			count_symbol(symbol[i]);
+	return at - n;
+}
+
+/* The same for the coefficients of a picture */
+static size_t
+count_picture(const Frame *f, size_t distance, size_t at)
+PROMISE(
+	needs(object(f, sizeof(Frame)) && distance >= 1 && distance <= 1 << 28)
+	writes(whole(counts))
+)
+{
+	for (uint32_t row = 0; row < f->rows; row++)
+	COUNTS(row, f->rows, at, whole(counts))
+	{
+		Run r = run_at(f->runs, row);
+		while (r.symbols)
+		LOOP(writes(r, at, whole(counts)) lessens(r.symbols))
+		{
+			uint32_t n;
+			const uint32_t *const symbol = next_symbols(&r, &n);
+			if (!symbol)
+				break;
+			at = count_symbols(symbol, n, distance, at);
+			skip_symbols(&r, n);
 		}
+	}
 	return at;
 }
 
@@ -932,82 +1173,137 @@ branch_cost(Tally t, int p)
 	return (int64_t) t.zero * vp8_bit_cost[p] + (int64_t) t.one * vp8_bit_cost[255 - p];
 }
 
-/* Fold the counts of symbols into counts for each node of the tree. */
-STEP void
-count_branches(const Counts counts, Tally out[4][8][3][11])
+INLINE int
+branch_row(int type, int band, int context)
 {
-	memset(out, 0, sizeof(Tally) * 4 * 8 * 3 * 11);
-	for (int type = 0; type < 4; type++) {
-		uint32_t sum[8][3][12] = { 0 };
-		for (int n = type == 0; n < 16; n++)
-			for (int context = 0; context < 3; context++) {
-				const uint16_t *c = counts[(16 * type + n) * 3 + context];
-				uint32_t *s = sum[bands[n]][context], more = 0, last = 0;
-				for (int class = 0; class < 12; class++) {
-					s[class] += c[class] + c[16 + class];
-					more += c[class];
-					last += c[16 + class];
-				}
-				if (n == 15)
-					continue;
-				Tally *next = &out[type][bands[n + 1]][1][0];
-				next->zero += c[17];
-				next->one += c[1];
-				next = &out[type][bands[n + 1]][2][0];
-				next->zero += last - c[17];
-				next->one += more - c[0] - c[1];
-			}
-		for (int band = 0; band < 8; band++)
-			for (int context = 0; context < 3; context++) {
-				const uint32_t *s = sum[band][context];
-				Tally *t = out[type][band][context];
-				const uint32_t from8 = s[8] + s[9] + s[10] + s[11], from5 = s[5] + s[6] + s[7] + from8;
-				const uint32_t from2 = s[2] + s[3] + s[4] + from5;
-				t[1] = (Tally) { s[0], s[1] + from2 };
-				t[2] = (Tally) { s[1], from2 };
-				t[3] = (Tally) { s[2] + s[3] + s[4], from5 };
-				t[4] = (Tally) { s[2], s[3] + s[4] };
-				t[5] = (Tally) { s[3], s[4] };
-				t[6] = (Tally) { s[5] + s[6] + s[7], from8 };
-				t[7] = (Tally) { s[5] + s[6], s[7] };
-				t[8] = (Tally) { s[8] + s[9], s[10] + s[11] };
-				t[9] = (Tally) { s[8], s[9] };
-				t[10] = (Tally) { s[10], s[11] };
-			}
-		for (int context = 0; context < 3; context++) {
-			const uint16_t *c = counts[VEC_START + 3 * type];
-			Tally *t = &out[type][type == 0][context][0];
-			t->zero += c[2 * context];
-			t->one += c[2 * context + 1];
-		}
+	return (8 * type + band) * 3 + context;
+}
+
+/* Add the counts of one vector to those of its band, and to the first node of
+ * the next position. */
+static void
+count_vector(int type, int n, int context, uint32_t sum[12])
+PROMISE(
+	needs(type >= 0 && type < 4 && n >= 0 && n < 16 && context >= 0 && context < 3 && object(sum, 12 * sizeof(uint32_t)))
+	writes(whole(sum), whole(branches))
+)
+{
+	const int row = (16 * type + n) * 3 + context;
+	uint32_t more = 0, last = 0;
+	for (int class = 0; class < 12; class++)
+	COUNTS(class, 12, more, last, whole(sum))
+	{
+		const uint32_t before_others = counts[row][class], at_end = counts[row][16 + class];
+		sum[class] += before_others + at_end;
+		more += before_others;
+		last += at_end;
+	}
+	if (n == 15)
+		return;
+	const int next = branch_row(type, bands[n + 1], 0);
+	branches[next + 1][0].zero += counts[row][17];
+	branches[next + 1][0].one += counts[row][1];
+	branches[next + 2][0].zero += last - counts[row][17];
+	branches[next + 2][0].one += more - counts[row][0] - counts[row][1];
+}
+
+/* The other nodes, from the counts of the classes */
+static void
+count_nodes(Tally t[11], const uint32_t s[12])
+PROMISE(
+	needs(object(t, 11 * sizeof(Tally)) && object(s, 12 * sizeof(uint32_t)))
+	writes(whole(t))
+)
+{
+	const uint32_t from8 = s[8] + s[9] + s[10] + s[11], from5 = s[5] + s[6] + s[7] + from8;
+	const uint32_t from2 = s[2] + s[3] + s[4] + from5;
+	t[1] = (Tally) { s[0], s[1] + from2 };
+	t[2] = (Tally) { s[1], from2 };
+	t[3] = (Tally) { s[2] + s[3] + s[4], from5 };
+	t[4] = (Tally) { s[2], s[3] + s[4] };
+	t[5] = (Tally) { s[3], s[4] };
+	t[6] = (Tally) { s[5] + s[6] + s[7], from8 };
+	t[7] = (Tally) { s[5] + s[6], s[7] };
+	t[8] = (Tally) { s[8] + s[9], s[10] + s[11] };
+	t[9] = (Tally) { s[8], s[9] };
+	t[10] = (Tally) { s[10], s[11] };
+}
+
+/* The first node of the first position, from the symbols that begin a block */
+static void
+count_starts(int type)
+PROMISE(needs(type >= 0 && type < 4) writes(whole(branches)))
+{
+	for (int context = 0; context < 3; context++)
+	COUNTS(context, 3, whole(branches))
+	{
+		const int row = branch_row(type, type == 0, context);
+		branches[row][0].zero += counts[VEC_START + 3 * type][2 * context];
+		branches[row][0].one += counts[VEC_START + 3 * type][2 * context + 1];
 	}
 }
 
-typedef struct {
-	uint16_t entry[1056 * 9 + 128];
-	int n;
-} Header;
+/* Fold the counts of the symbols of one type into counts for each node of the
+ * tree. */
+STEP void
+count_branches(int type)
+PROMISE(needs(type >= 0 && type < 4) writes(whole(branches)))
+{
+	uint32_t sum[8][3][12] = { 0 };
+	for (int n = type == 0; n < 16; n++)
+	COUNTS(n, 16, whole(sum), whole(branches))
+		for (int context = 0; context < 3; context++)
+		COUNTS(context, 3, whole(sum), whole(branches))
+			count_vector(type, n, context, sum[bands[n]][context]);
+	for (int band = 0; band < 8; band++)
+	COUNTS(band, 8, whole(branches))
+		for (int context = 0; context < 3; context++)
+		COUNTS(context, 3, whole(branches))
+			count_nodes(branches[branch_row(type, band, context)], sum[band][context]);
+	count_starts(type);
+}
+
+static void
+put_entry(Header *h, uint16_t entry)
+{
+	if (h->n >= 0 && h->n < HEADER_ENTRIES)
+		h->entry[h->n++] = entry;
+}
 
 static void
 put_bits(Header *h, unsigned value, int bits)
+PROMISE(
+	needs(object(h, sizeof(Header)) && bits >= 0 && bits <= 32)
+	writes(*h)
+)
 {
 	while (bits--)
-		h->entry[h->n++] = entry_of(128, value >> bits & 1);
+	LOOP(writes(bits, *h) keeps(bits >= 0 && bits <= 32) lessens(bits))
+		put_entry(h, entry_of(128, value >> bits & 1));
 }
 
 static void
 put_signed(Header *h, int value, int bits)
+PROMISE(
+	needs(object(h, sizeof(Header)) && bits >= 0 && bits <= 32)
+	writes(*h)
+)
 {
 	put_bits(h, value != 0, 1);
 	if (value) {
-		put_bits(h, value < 0 ? -value : value, bits);
+		put_bits(h, value < 0 ? 0u - value : value, bits);
 		put_bits(h, value < 0, 1);
 	}
 }
 
-/* Everything which precedes the modes is the same for the whole batch. */
-STEP void
-write_header(const Vp8 *v, Header *h, TokenProbs probs, Tally branch[4][8][3][11], int step, int frames, int skip)
+/* Everything which precedes the modes is the same for the whole batch. The
+ * sizes of the pictures follow later. */
+static void
+write_settings(const Vp8 *v, Header *h)
+PROMISE(
+	needs(ENCODER(v) && object(h, sizeof(Header)))
+	writes(*h)
+)
 {
 	const Vp8Tuning *t = &v->tuning;
 	put_bits(h, 0, 2);                    /* colour space, clamping */
@@ -1016,7 +1312,7 @@ write_header(const Vp8 *v, Header *h, TokenProbs probs, Tally branch[4][8][3][11
 	put_bits(h, v->filter, 6);
 	put_bits(h, 0, 3);                    /* sharpness */
 	put_bits(h, 0, 1);                    /* no filter deltas */
-	put_bits(h, __builtin_ctz(v->parts), 2);
+	put_bits(h, v->part_bits, 2);
 	put_bits(h, t->step, 7);
 	put_signed(h, 0, 4);
 	put_signed(h, 0, 4);
@@ -1024,373 +1320,530 @@ write_header(const Vp8 *v, Header *h, TokenProbs probs, Tally branch[4][8][3][11
 	put_signed(h, t->chroma_dc, 4);
 	put_signed(h, 0, 4);
 	put_bits(h, 0, 1);                    /* do not keep probabilities */
-	for (int type = 0; type < 4; type++)
-		for (int band = 0; band < 8; band++)
-			for (int context = 0; context < 3; context++)
-				for (int i = 0; i < 11; i++) {
-					const Tally c = branch[type][band][context][i];
-					const int update = vp8_update_probs[type][band][context][i];
-					int p = vp8_token_probs[type][band][context][i], use = 0;
-					const uint32_t total = c.zero + c.one;
-					if (total) {
-						/* The counts are samples below 2^16. */
-						const int next = c.one ? 255 - (int) (c.one * 255 / total) : 255;
-						/* Each picture of the batch repeats the updates. */
-						const int64_t gain = (branch_cost(c, p) - branch_cost(c, next)) * step;
-						const int price = frames * (vp8_bit_cost[255 - update] - vp8_bit_cost[update] + 8 * 256);
-						if (gain > price && next > 0) {
-							use = 1;
-							p = next;
-						}
-					}
-					h->entry[h->n++] = entry_of(update, use);
-					if (use)
-						put_bits(h, p, 8);
-					probs[type][band][context][i] = p;
-				}
-	put_bits(h, 1, 1);
-	put_bits(h, skip, 8);
 }
 
-/* ---- Pictures ---- */
-
-/* Continue a row in a new span with room for some more symbols. */
-static uint32_t *
-start_span(Pool *p, Row *r, int symbols)
+/* Choose the probabilities from the counts. Each picture of the batch repeats
+ * the updates, and the counts are samples: only one of step symbols. */
+STEP void
+write_probabilities(Header *h, TokenProbs probs, const Branches branches, int step, int pictures)
+PROMISE(
+	needs(object(h, sizeof(Header)) && object(probs, sizeof(TokenProbs)) && object(branches, sizeof(Branches)))
+	needs(step >= 1 && pictures >= 1 && pictures <= QUEUE)
+	writes(*h, whole(probs))
+)
 {
-	Span *s = (Span *) pool_reserve(p, sizeof(Span) + symbols * sizeof(uint32_t));
-	if (!s)
-		return NULL;
-	s->next = NULL;
-	if (r->last)
-		r->last->next = s;
-	else
-		r->first = s;
-	r->last = s;
-	return s->symbol;
-}
-
-static void
-end_span(Pool *p, Row *r, uint32_t *end)
-{
-	r->last->end = end;
-	r->symbols += end - r->last->symbol;
-	pool_commit(p, end);
-}
-
-static int
-prepare_lines(Vp8 *v, int columns)
-{
-	if (columns > v->line_width) {
-		free(v->lines);
-		v->lines = malloc(columns * (16 + 8 + 8 + 4 + 2) + 64);
-		if (!v->lines) {
-			v->line_width = 0;
-			return 0;
-		}
-		v->line_width = columns;
-	}
-	return 1;
-}
-
-/* 0: hidden, 1: partly visible, 2: opaque */
-static int
-visibility(const uint8_t *alpha, int width, int w, int h)
-{
-	unsigned any = 0, all = 255;
-	if (w == 16) {
-		vec o = wasm_i32x4_splat(0), a = wasm_i32x4_splat(-1);
-		for (int y = 0; y < h; y++, alpha += width) {
-			const vec p = wasm_v128_load(alpha);
-			o = wasm_v128_or(o, p);
-			a = wasm_v128_and(a, p);
-		}
-		any = wasm_v128_any_true(o);
-		all = wasm_i8x16_bitmask(wasm_i8x16_eq(a, wasm_i32x4_splat(-1))) == 0xffff ? 255 : 0;
-	}
-	else
-		for (int y = 0; y < h; y++, alpha += width)
-			for (int x = 0; x < w; x++) {
-				any |= alpha[x];
-				all &= alpha[x];
+	const Tally *const count = branches[0];
+	const uint8_t *const updates = vp8_update_probs[0][0][0], *const usual = vp8_token_probs[0][0][0];
+	uint8_t *const out = probs[0][0][0];
+	for (int i = 0; i < NODES; i++)
+	COUNTS(i, NODES, *h, whole(probs))
+	{
+		const Tally c = count[i];
+		const int update = updates[i];
+		int p = usual[i], use = 0;
+		const uint32_t total = c.zero + c.one;
+		if (total) {
+			const int next = c.one ? 255 - (int) (c.one * 255 / total & 255) : 255;
+			const int64_t gain = branch_cost(c, p) - branch_cost(c, next);
+			const int price = pictures * (vp8_bit_cost[255 - update] - vp8_bit_cost[update] + 8 * 256);
+			if (gain > price / step && next > 0) {
+				use = 1;
+				p = next;
 			}
-	return all == 255 ? 2 : any != 0;
+		}
+		put_entry(h, entry_of(update, use));
+		if (use)
+			put_bits(h, p, 8);
+		out[i] = p;
+	}
+}
+
+/* ---- Batches of pictures ---- */
+
+static int
+queued(const Vp8 *v)
+{
+	return clamp(v->count, 0, QUEUE);
+}
+
+static int
+part_bits(const Vp8 *v)
+{
+	return v->part_bits & 3;
+}
+
+/* The partition with the given part of the coefficients of a picture */
+static int
+token_part(const Vp8 *v, int picture, int part)
+{
+	return ((picture & (QUEUE - 1)) << part_bits(v)) + (part & (MAX_PARTS - 1));
+}
+
+static int
+mode_part(const Vp8 *v, int picture)
+{
+	return (queued(v) << part_bits(v)) + (picture & (QUEUE - 1));
 }
 
 /* Independent partitions advance together, so a small batch needs more of
- * them. Each costs about five bytes. */
+ * them. Each costs about five bytes. Returns the bits of their number. */
 static int
-choose_parts(const Vp8 *v, int frames, size_t symbols)
+choose_parts(const Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
+	writes()
+	gives(returned >= 0 && returned <= 3)
+)
 {
-	int rows = 1, parts = 1;
-	for (int i = 0; i < frames; i++)
+	uint32_t rows = 1;
+	int bits = 0;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, rows)
 		if (v->frames[i].rows > rows)
 			rows = v->frames[i].rows;
-	while (parts < MAX_PARTS && 2 * parts <= rows && 2 * parts * frames <= LANES &&
-		symbols > (size_t) 1000 * parts * frames)
-		parts *= 2;
-	return parts;
+	while (bits < 3 && 2u << bits <= rows && (2 << bits) * count <= LANES &&
+		v->symbols > (size_t) 1000 * count << bits)
+	LOOP(writes(bits) keeps(bits >= 0 && bits <= 3) lessens(3 - bits))
+		bits++;
+	return bits;
 }
 
-/* Choose the probabilities from the symbols so far, and lay out all
- * partitions. */
-static int
-begin_batch(Vp8 *v, int frames)
+/* Choose the probabilities from the symbols so far, and code what all
+ * pictures begin with. */
+static void
+begin_batch(Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
+	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header))
+)
 {
-	static Counts counts __attribute__((aligned(16)));
-	static Tally branch[4][8][3][11];
-	static TokenProbs probs;
-	static Header header;
-	int macroblocks = 0, skipped = 0;
-	size_t mode_symbols = 0, at = 0;
+	uint64_t macroblocks = 0, skipped = 0;
+	size_t at = 0;
 	const int step = 1 + (int) (v->symbols / SAMPLES);
 	memset(counts, 0, sizeof(counts));
-	for (int i = 0; i < frames; i++) {
-		const Frame *f = &v->frames[i];
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, macroblocks, skipped, at, whole(counts))
+	{
+		const Frame *const f = &v->frames[i];
 		macroblocks += f->macroblocks;
 		skipped += f->skipped;
-		mode_symbols += f->modes.symbols;
-		at = count_symbols(f, &counts[0][0], step, at);
+		at = count_picture(f, (size_t) SAMPLE * step, at);
 	}
-	count_branches(counts, branch);
-	const int skip = skipped ? 255 - skipped * 255 / macroblocks : 255;
-	mode_vecs[VEC_FIXED][7] = skip ? skip : 1;
-	v->parts = v->tuning.parts ? v->tuning.parts : choose_parts(v, frames, v->symbols);
+	memset(branches, 0, sizeof(branches));
+	for (int type = 0; type < 4; type++)
+	COUNTS(type, 4, whole(branches))
+		count_branches(type);
+	const int skip = skipped && macroblocks ? 255 - (int) (skipped * 255 / macroblocks & 255) : 255;
+	v->skip = skip ? skip : 1;
+	v->part_bits = v->tuning.parts > 0 ? __builtin_ctz(v->tuning.parts) & 3 : choose_parts(v, count);
 	header.n = 0;
-	write_header(v, &header, probs, branch, step, frames, mode_vecs[VEC_FIXED][7]);
+	write_settings(v, &header);
+	write_probabilities(&header, probs, branches, step, count);
+	put_bits(&header, 1, 1);
+	put_bits(&header, v->skip, 8);
 	token_vectors(v->vectors, probs);
-	/* The coder also writes one byte before the start of a partition. */
-	v->prefix = coder_start(v->head + 1);
-	code_single(&v->prefix, header.entry, header.n);
-	v->head_size = v->prefix.out - v->head;
-
-	drop_output(v);
-	const int count = frames * (v->parts + 1);
-	if (count > v->list_capacity) {
-		free(v->list);
-		v->list = malloc(count * sizeof(Partition));
-		v->list_capacity = v->list ? count : 0;
-		if (!v->list)
-			return 0;
-	}
-	/* A symbol rarely needs more than one byte. */
-	v->output = malloc(v->symbols + mode_symbols + count * (LANE_BYTES + 1) + frames * v->head_size);
-	if (!v->output)
-		return 0;
-	uint8_t *out = v->output;
-	Partition *p = v->list;
-	for (int i = 0; i < frames; i++) {
-		Frame *f = &v->frames[i];
-		f->token_parts = p;
-		for (int k = 0; k < v->parts; k++, p++) {
-			size_t symbols = 0;
-			for (int row = k; row < f->rows; row += v->parts)
-				symbols += f->row[row].symbols;
-			*p = (Partition) { .vectors = v->vectors, .start = out + 1, .coder = coder_start(out + 1) };
-			p->limit = out += symbols + LANE_BYTES + 1;
-		}
-	}
-	for (int i = 0; i < frames; i++, p++) {
-		Frame *f = &v->frames[i];
-		f->mode_part = p;
-		*p = (Partition) { .vectors = mode_vecs, .start = out + 1 };
-		p->limit = out += v->head_size + f->modes.symbols + LANE_BYTES + 1;
-	}
-	v->list_size = count;
+	v->head_size = code_single(&v->prefix, header.entry, clamp(header.n, 0, HEADER_ENTRIES), v->head);
 	v->begun = 1;
+}
+
+/* Begin a partition with room for this many bytes. */
+static int
+begin_partition(Partition *p, size_t room)
+PROMISE(needs(object(p, sizeof(Partition))) writes(*p, heap))
+{
+	*p = (Partition) { .bytes = new_piece(room), .coder = coder_start(), .next = -1 };
+	return p->bytes != NULL;
+}
+
+/* Begin the partitions with the coefficients of a picture. A symbol rarely
+ * needs more than one byte. */
+static int
+begin_tokens(Vp8 *v, int picture)
+PROMISE(
+	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
+	writes(whole(v), heap)
+)
+{
+	const Frame *const f = &v->frames[picture];
+	const int parts = 1 << part_bits(v);
+	size_t symbols[MAX_PARTS] = { 0 };
+	for (uint32_t row = 0; row < f->rows; row++)
+	COUNTS(row, f->rows, whole(symbols))
+		symbols[row & (parts - 1)] += run_at(f->runs, row).symbols;
+	for (int k = 0; k < parts; k++)
+	COUNTS(k, parts, whole(v), heap)
+		if (!begin_partition(&v->list[token_part(v, picture, k)], symbols[k] + LANE_BYTES + 1))
+			return 0;
 	return 1;
 }
 
+/* Hand the rows of a picture to its partitions in turn. */
 static void
-set_symbols(Partition *p, const Span *s)
+hand_over(Vp8 *v, int picture, uint32_t from, uint32_t to, int open)
+PROMISE(
+	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
+	writes(whole(v))
+)
 {
-	p->span = s;
-	p->symbol = s ? s->symbol : NULL;
+	const Place runs = v->frames[picture].runs;
+	const int bits = part_bits(v);
+	for (int k = 0; k < 1 << bits; k++)
+	COUNTS(k, 1 << bits, whole(v))
+	{
+		Partition *const p = &v->list[token_part(v, picture, k)];
+		const uint32_t first = from + k;
+		p->now = (Run) { 0 };
+		p->runs = runs;
+		p->at = first;
+		p->distance = 1 << bits;
+		p->left = to > first ? ((to - first - 1) >> bits) + 1 : 0;
+		p->open = open;
+	}
 }
 
-/* Hand the rows of a frame to its token partitions in turn. */
-static void
-assign_rows(const Vp8 *v, Frame *f, int from, int to, int open)
+/* Begin the partition with the modes of a picture. */
+static int
+begin_modes(Vp8 *v, int picture)
+PROMISE(
+	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
+	writes(whole(v), heap)
+)
 {
-	for (int k = 0; k < v->parts; k++) {
-		const Span *first = NULL;
-		for (int row = from + k; row < to; row += v->parts) {
-			if (!first)
-				first = f->row[row].first;
-			f->row[row].last->next = row + v->parts < to ? f->row[row + v->parts].first : NULL;
-		}
-		set_symbols(&f->token_parts[k], first);
-		f->token_parts[k].open = open;
-	}
+	const Run modes = v->frames[picture].modes;
+	const size_t head = v->head_size < sizeof(v->head) ? v->head_size : sizeof(v->head);
+	Piece *const bytes = new_piece(head + modes.symbols + LANE_BYTES + 1);
+	if (!bytes || bytes->room < head)
+		return 0;
+	copy_bytes(bytes->data, v->head, head);
+	bytes->size = head;
+	check_piece(bytes);
+	v->list[mode_part(v, picture)] = (Partition) { .now = modes, .modes = 1, .bytes = bytes, .coder = v->prefix, .next = -1 };
+	return 1;
 }
 
 /* Code the rows of a large picture which are complete. */
 static int
-code_early(Vp8 *v, int from, int to)
+code_early(Vp8 *v, uint32_t from, uint32_t to)
+PROMISE(
+	needs(ENCODER(v))
+	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
+)
 {
-	Frame *f = &v->frames[0];
-	if (!v->begun && !begin_batch(v, 1))
+	if (!v->begun) {
+		begin_batch(v, 1);
+		if (!begin_tokens(v, 0))
+			return 0;
+	}
+	hand_over(v, 0, from, to, 1);
+	if (!code_partitions(v->list, 1 << part_bits(v), v->symbols, v->vectors))
 		return 0;
-	assign_rows(v, f, from, to, 1);
-	if (!code_partitions(f->token_parts, v->parts))
-		return 0;
-	pool_reset(&v->tokens);
+	output_rewind(&v->tokens);
 	v->symbols = 0;
 	return 1;
 }
 
+/* ---- Pictures ---- */
+
 typedef struct {
 	const uint8_t *bgra, *alpha;
-	int stride;
 	const uint8_t *planes;       /* instead of the pixels */
-	int width, height;
+	int stride, width, height;
+	size_t bytes;                /* of the pixels, or of the brightness in the planes */
+	size_t alpha_bytes;
 } Picture;
 
-/* Load the source of a macroblock. Returns whether any of it is visible. */
+/* What a proof has to know about a picture */
+#define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && ((s)->planes ? \
+	(s)->bytes % 4 == 0 && (s)->bytes <= 1 << 30 && object((s)->planes, (s)->bytes / 2 * 3) : \
+	(s)->stride >= 4 * (s)->width && (s)->stride <= 1 << 16 && object((s)->bgra, (s)->bytes) && \
+	((s)->alpha == NULL || object((s)->alpha, (s)->alpha_bytes))))
+
+/* The symbols of a row of macroblocks */
+typedef struct {
+	Run tokens;
+	uint32_t modes, skipped;
+} Coded;
+
+enum {
+	/* The room for coefficients in a piece of memory, and the distance between
+	 * rows. Which of them are counted for the probabilities depends on where
+	 * a piece ends. */
+	TOKEN_BYTES = 59984, GAP = 16,
+};
+
+/* Code a macroblock below a row. Returns whether it has no coefficients. */
 static int
-import_macroblock(Macroblock *m, const Picture *s, int column, int row)
+code_below(Macroblock *m, Above *above, int column, int visible, int has_above)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25))
+	needs(object(m->modes, sizeof(uint32_t) * MB_MODES) && object(above, sizeof(Above)))
+	needs(column >= 0 && column < COLUMNS && (m->last_column || column < COLUMNS - 1))
+	writes(*m, whole(m->tokens), whole(m->modes), *above)
+	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
+	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
+)
 {
+	m->above_y = above->y + 16 * column;
+	m->above_u = above->u + 8 * column;
+	m->above_v = above->v + 8 * column;
+	m->above_modes = above->modes + 4 * column;
+	m->above_set = above->set + column;
+	return code_macroblock(m, visible, has_above, column > 0);
+}
+
+/* Where the symbols of the next macroblock go. Returns 0 if memory runs out. */
+static int
+find_room(Output *tokens, Output *modes, uint32_t **token, uint32_t **mode)
+PROMISE(
+	needs(object(tokens, sizeof(Output)) && object(modes, sizeof(Output)) && object(token, sizeof(*token)) && object(mode, sizeof(*mode)))
+	writes(*tokens, *modes, pointer(*token), pointer(*mode), heap)
+	gives(!returned || (object(*token, sizeof(uint32_t) * MB_SYMBOLS) && object(*mode, sizeof(uint32_t) * MB_MODES)))
+)
+{
+	size_t room;
+	*token = (uint32_t *) output_room(tokens, sizeof(uint32_t) * MB_SYMBOLS, TOKEN_BYTES, &room);
+	*mode = (uint32_t *) output_space(modes, sizeof(uint32_t) * MB_MODES, &room);
+	return *token && *mode;
+}
+
+/* Turn a macroblock of a row into symbols. m has the edges of the one to the
+ * left. Returns 0 if memory runs out. */
+static int
+code_column(Vp8 *v, Macroblock *m, const Strip *s, int column, int top, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && object(m, sizeof(Macroblock)))
+	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16 && object(r, sizeof(Coded)))
+	writes(v->tokens, v->modes, v->above, *m, *r, heap)
+)
+{
+	uint32_t *token, *mode;
+	if (!find_room(&v->tokens, &v->modes, &token, &mode))
+		return 0;
+	if (!column)
+		r->tokens.start = output_end(&v->tokens);
+	m->settings = &v->settings;
+	m->tokens = token;
+	m->modes = mode;
+	m->last_column = column == (s->width - 1) / 16;
+	const int visible = import_macroblock(&m->source, s, column);
+	r->skipped += code_below(m, &v->above, column, visible, !top);
+	const uint32_t symbols = m->tokens - token, mode_symbols = m->modes - mode;
+	output_used(&v->tokens, sizeof(*token) * symbols);
+	output_used(&v->modes, sizeof(*mode) * mode_symbols);
+	r->tokens.symbols += symbols;
+	r->modes += mode_symbols;
+	return 1;
+}
+
+/* Turn a row of macroblocks into symbols. */
+static int
+code_strip(Vp8 *v, const Strip *s, int top, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && STRIP(s) && object(r, sizeof(Coded)))
+	writes(v->tokens, v->modes, v->above, *r, heap)
+)
+{
+	Macroblock m;
+	memset(&m.left, 0, sizeof(m.left));
+	memset(m.left.y, 129, sizeof(m.left.y));
+	memset(m.left.u, 129, sizeof(m.left.u));
+	memset(m.left.v, 129, sizeof(m.left.v));
+	if (top)
+		m.left.y[16] = m.left.u[8] = m.left.v[8] = 127;
+	*r = (Coded) { 0 };
+	const int columns = (s->width + 15) / 16;
+	for (int column = 0; column < columns; column++)
+	COUNTS(column, columns, v->tokens, v->modes, v->above, m, *r, heap)
+		if (!code_column(v, &m, s, column, top, r))
+			return 0;
+	output_used(&v->tokens, (-output_end(&v->tokens).at & 15) + GAP);
+	return 1;
+}
+
+/* The source of a row of macroblocks. Returns 0 if the picture ends before it. */
+static int
+strip_of(const Picture *s, int row, Strip *out)
+{
+	const int height = s->height - 16 * row < 16 ? s->height - 16 * row : 16;
+	*out = (Strip) { .stride = s->planes ? vp8_stride(s->width) : s->stride, .width = s->width, .height = height };
+	const size_t at = (size_t) 16 * out->stride * row, alpha = (size_t) 16 * s->width * row;
+	if (height < 1 || at > s->bytes)
+		return 0;
+	const size_t left = s->bytes - at;
 	if (s->planes) {
-		const int stride = vp8_stride(s->width), rows = vp8_rows(s->height);
-		const uint8_t *const u = s->planes + stride * rows + 4 * row * stride + 8 * column;
-		import_planes(m, s->planes + 16 * row * stride + 16 * column, u, u + stride / 2 * (rows / 2), stride);
+		if (left < (size_t) 16 * out->stride)
+			return 0;
+		out->y = s->planes + at;
+		out->u = s->planes + s->bytes + at / 4;
+		out->v = out->u + s->bytes / 4;
 		return 1;
 	}
-	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16;
-	const int h = s->height - 16 * row < 16 ? s->height - 16 * row : 16;
-	const uint8_t *const p = s->bgra + 16 * row * s->stride + 64 * column;
-	const int visible = s->alpha ? visibility(s->alpha + 16 * row * s->width + 16 * column, s->width, w, h) : 2;
-	if (visible == 1 || (visible && (w < 16 || h < 16))) {
-		uint32_t copy[256] __attribute__((aligned(16)));
-		copy_edge_pixels(copy, p, s->stride, w, h);
-		if (visible == 1)
-			fill_hidden(copy);
-		import_pixels(m, (const uint8_t *) copy, 64);
+	if (left < (size_t) (out->stride * (out->height - 1) + 4 * out->width))
+		return 0;
+	out->bgra = s->bgra + at;
+	if (s->alpha) {
+		if (alpha > s->alpha_bytes || s->alpha_bytes - alpha < (size_t) (out->width * out->height))
+			return 0;
+		out->alpha = s->alpha + alpha;
 	}
-	else if (visible)
-		import_pixels(m, p, s->stride);
-	return visible != 0;
+	return 1;
+}
+
+/* Turn a row of macroblocks of a picture into symbols. */
+static int
+code_row(Vp8 *v, const Picture *s, int row, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s) && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
+	writes(v->tokens, v->modes, v->above, *r, heap)
+)
+{
+	Strip strip;
+	return strip_of(s, row, &strip) && code_strip(v, &strip, !row, r);
+}
+
+/* What is above the first row */
+static void
+clear_edges(Above *above, int columns)
+PROMISE(
+	needs(object(above, sizeof(Above)) && columns >= 1 && columns <= COLUMNS)
+	writes(*above)
+)
+{
+	memset(above->y, 127, 16 * columns);
+	memset(above->u, 127, 8 * columns);
+	memset(above->v, 127, 8 * columns);
+	memset(above->modes, 0, 4 * columns);
+	memset(above->set, 0, sizeof(uint16_t) * columns);
+}
+
+/* Room for the runs of all rows, which are still empty */
+static Run *
+add_runs(Output *o, int rows, Place *start)
+PROMISE(
+	needs(object(o, sizeof(Output)) && rows >= 1 && rows <= COLUMNS && object(start, sizeof(Place)))
+	writes(*o, *start, heap)
+	gives(returned == NULL || object(returned, sizeof(Run) * rows))
+)
+{
+	/* A multiple of the size of a pointer */
+	output_used(o, -output_end(o).at & 15);
+	const size_t size = sizeof(Run) * rows;
+	uint8_t *const p = output_add(o, size);
+	if (!p)
+		return NULL;
+	const Place end = output_end(o);
+	*start = (Place) { end.piece, end.at - size };
+	memset(p, 0, size);
+	return (Run *) p;
 }
 
 static int
 add_picture(Vp8 *v, const Picture *s)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s))
+	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
+)
 {
-	const int width = s->width, height = s->height;
-	if (v->coded) {
-		v->count = v->coded = v->begun = 0;
-		v->symbols = 0;
-		pool_reset(&v->tokens);
-		pool_reset(&v->modes);
-	}
-	if (v->count == QUEUE)
+	if (v->coded)
+		empty_queue(v);
+	const int number = v->count, columns = (s->width + 15) >> 4, rows = (s->height + 15) >> 4;
+	if (number < 0 || number >= QUEUE)
 		return 0;
-	const int columns = (width + 15) >> 4, rows_ = (height + 15) >> 4;
-	Frame *f = &v->frames[v->count];
-	*f = (Frame) { .width = width, .height = height, .rows = rows_ };
-	if (!prepare_lines(v, columns))
+	Frame f = { .width = s->width, .height = s->height, .rows = rows };
+	Run *const runs = add_runs(&v->modes, rows, &f.runs);
+	if (!runs)
 		return 0;
-	f->row = (Row *) pool_reserve(&v->modes, rows_ * sizeof(Row));
-	if (!f->row)
-		return 0;
-	memset(f->row, 0, rows_ * sizeof(Row));
-	pool_commit(&v->modes, f->row + rows_);
-
-	Macroblock m;
-	m.v = v;
-	uint8_t *line_y = v->lines, *line_u = line_y + 16 * columns, *line_v = line_u + 8 * columns;
-	uint8_t *line_modes = line_v + 8 * columns;
-	uint16_t *line_set = (uint16_t *) (line_modes + 4 * columns);
-	memset(line_y, 127, 32 * columns);
-	memset(line_modes, 0, 4 * columns);
-	memset(line_set, 0, 2 * columns);
-
-	for (int row = 0; row < rows_; row++) {
-		Row *const r = &f->row[row];
-		m.modes = start_span(&v->modes, &f->modes, columns * MB_MODES);
-		m.tokens = start_span(&v->tokens, r, MB_SYMBOLS);
-		if (!m.modes || !m.tokens)
+	f.modes.start = output_end(&v->modes);
+	clear_edges(&v->above, columns);
+	for (int row = 0; row < rows; row++)
+	COUNTS(row, rows, f.modes.symbols, f.macroblocks, f.skipped, f.early, whole(runs), whole(v), whole(counts), whole(branches), whole(probs),
+		whole(&header), whole(&lanes), heap)
+	{
+		Coded c;
+		if (!code_row(v, s, row, &c))
 			return 0;
-		memset(m.left_y, 129, sizeof(m.left_y));
-		memset(m.left_u, 129, sizeof(m.left_u));
-		memset(m.left_v, 129, sizeof(m.left_v));
-		if (!row)
-			m.left_y[16] = m.left_u[8] = m.left_v[8] = 127;
-		memset(m.left_modes, 0, 4);
-		m.left_set = 0;
-		for (int column = 0; column < columns; column++) {
-			if ((uint8_t *) (m.tokens + MB_SYMBOLS) > v->tokens.current->data + v->tokens.current->size) {
-				end_span(&v->tokens, r, m.tokens);
-				m.tokens = start_span(&v->tokens, r, MB_SYMBOLS);
-				if (!m.tokens)
-					return 0;
-			}
-			m.above_y = line_y + 16 * column;
-			m.above_u = line_u + 8 * column;
-			m.above_v = line_v + 8 * column;
-			m.above_modes = line_modes + 4 * column;
-			m.above_set = line_set + column;
-			m.last_column = column == columns - 1;
-			const int visible = import_macroblock(&m, s, column, row);
-			f->skipped += code_macroblock(&m, visible, row > 0, column > 0);
-		}
-		end_span(&v->tokens, r, m.tokens);
-		end_span(&v->modes, &f->modes, m.modes);
-		f->macroblocks += columns;
-		v->symbols += r->symbols;
-		if (v->symbols > (size_t) v->tuning.symbols && !v->count && (row + 1) % MAX_PARTS == 0 && row + 1 < rows_) {
-			if (!code_early(v, f->early, row + 1))
+		runs[row] = c.tokens;
+		f.modes.symbols += c.modes;
+		f.macroblocks += columns;
+		f.skipped += c.skipped;
+		v->symbols += c.tokens.symbols;
+		/* Code the rows of a large picture which are complete. */
+		if (v->symbols > (size_t) v->tuning.symbols && !number && (row + 1) % MAX_PARTS == 0 && row + 1 < rows) {
+			v->frames[0] = f;
+			if (!code_early(v, f.early, row + 1))
 				return 0;
-			f->early = row + 1;
+			f.early = row + 1;
 		}
 	}
-	v->count++;
+	v->frames[number] = f;
+	v->count = number + 1;
 	return 1;
 }
 
 int
 vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha)
 {
-	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = stride, .width = width, .height = height };
+	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = stride, .width = width, .height = height,
+		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
 	return add_picture(v, &s);
 }
 
 int
 vp8_add_planes(Vp8 *v, const uint8_t *planes, int width, int height)
 {
-	const Picture s = { .planes = planes, .width = width, .height = height };
+	const Picture s = { .planes = planes, .width = width, .height = height,
+		.bytes = (size_t) vp8_stride(width) * vp8_rows(height) };
 	return add_picture(v, &s);
 }
 
+/* The payload of a partition, without its unused first byte */
 static size_t
 part_size(const Partition *p)
+PROMISE(needs(object(p, sizeof(Partition))) writes())
 {
-	return p->coder.out - p->start;
+	const Piece *const bytes = piece_at(p->bytes);
+	return bytes && bytes->size ? bytes->size - 1 : 0;
+}
+
+/* Whether all partitions are small enough for the format */
+static int
+parts_fit(const Vp8 *v, int count)
+PROMISE(needs(ENCODER(v) && count >= 0 && count <= PARTITIONS) writes())
+{
+	const int modes = mode_part(v, 0);
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count)
+		if (part_size(&v->list[i]) >> (i < modes ? 24 : 19))
+			return 0;
+	return 1;
 }
 
 int
 vp8_flush(Vp8 *v)
 {
-	if (v->coded || !v->count)
+	const int count = queued(v);
+	if (v->coded || !count)
 		return 1;
-	if (!v->begun && !begin_batch(v, v->count))
-		return 0;
-	/* Tokens come first. They are longer and fill the lanes. */
-	for (int i = 0; i < v->count; i++) {
-		Frame *f = &v->frames[i];
-		assign_rows(v, f, f->early, f->rows, 0);
-		Partition *p = f->mode_part;
-		set_symbols(p, f->modes.first);
-		memcpy(p->start - 1, v->head, v->head_size);
-		p->coder = v->prefix;
-		p->coder.out = p->start - 1 + v->head_size;
-	}
+	/* The first picture can have begun early. */
+	const int begun = v->begun;
+	if (!begun)
+		begin_batch(v, count);
 	v->coded = 1;
-	if (!code_partitions(v->list, v->list_size))
-		return 0;
-	for (int i = 0; i < v->list_size; i++)
-		if (part_size(&v->list[i]) >> (&v->list[i] < v->frames[0].mode_part ? 24 : 19))
+	size_t symbols = v->symbols;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, symbols, whole(v), heap)
+	{
+		if (!(begun && !i) && !begin_tokens(v, i))
 			return 0;
-	return 1;
+		hand_over(v, i, v->frames[i].early, v->frames[i].rows, 0);
+		if (!begin_modes(v, i))
+			return 0;
+		symbols += v->frames[i].modes.symbols;
+	}
+	mode_vecs[VEC_FIXED][7] = v->skip;
+	/* Coefficients come first. They are longer and fill the lanes. */
+	const int parts = mode_part(v, 0) + count;
+	return code_partitions(v->list, parts, symbols, v->vectors) && parts_fit(v, parts);
 }
 
 int
@@ -1408,31 +1861,55 @@ vp8_symbols(const Vp8 *v)
 size_t
 vp8_size(const Vp8 *v, int index)
 {
-	const Frame *f = &v->frames[index];
-	size_t size = 10 + part_size(f->mode_part) + 3 * (v->parts - 1);
-	for (int k = 0; k < v->parts; k++)
-		size += part_size(&f->token_parts[k]);
+	const int parts = 1 << part_bits(v);
+	size_t size = 10 + part_size(&v->list[mode_part(v, index)]) + 3 * (parts - 1);
+	for (int k = 0; k < parts; k++)
+	COUNTS(k, parts, size)
+		size += part_size(&v->list[token_part(v, index, k)]);
 	return size;
+}
+
+/* Append a partition, and free it. */
+static int
+write_part_of(Partition *p, Output *out)
+PROMISE(
+	needs(object(p, sizeof(Partition)) && object(out, sizeof(Output)))
+	writes(whole(p), *out, heap)
+)
+{
+	const Piece *const bytes = piece_at(p->bytes);
+	const int done = bytes && bytes->size && output_write(out, bytes->data + 1, bytes->size - 1);
+	drop_bytes(p);
+	return done;
+}
+
+/* Append the size of a partition. */
+static int
+write_size(const Partition *p, Output *out)
+PROMISE(
+	needs(object(p, sizeof(Partition)) && object(out, sizeof(Output)))
+	writes(*out, heap)
+)
+{
+	const size_t n = part_size(p);
+	const uint8_t size[3] = { n, n >> 8, n >> 16 };
+	return output_write(out, size, sizeof(size));
 }
 
 int
 vp8_write(Vp8 *v, int index, Output *out)
 {
-	const Frame *f = &v->frames[index];
-	const uint32_t first = part_size(f->mode_part);
-	const uint32_t tag = 1 << 4 | first << 5;
+	const Frame *const f = &v->frames[index & (QUEUE - 1)];
+	const int parts = 1 << part_bits(v);
+	const uint32_t tag = 1 << 4 | (uint32_t) part_size(&v->list[mode_part(v, index)]) << 5;
 	const uint8_t head[10] = { tag, tag >> 8, tag >> 16, 0x9d, 0x01, 0x2a,
 		f->width, f->width >> 8, f->height, f->height >> 8 };
-	int done = output_write(out, head, 10) && output_write(out, f->mode_part->start, first);
-	for (int k = 0; done && k < v->parts - 1; k++) {
-		const size_t n = part_size(&f->token_parts[k]);
-		done = output_write(out, (const uint8_t[]) { n, n >> 8, n >> 16 }, 3);
-	}
-	for (int k = 0; done && k < v->parts; k++) {
-		Partition *const p = &f->token_parts[k];
-		done = output_write(out, p->start, part_size(p));
-		free(p->block);
-		p->block = NULL;
-	}
+	int done = output_write(out, head, sizeof(head)) && write_part_of(&v->list[mode_part(v, index)], out);
+	for (int k = 0; done && k < parts - 1; k++)
+	COUNTS(k, parts, done, *out, heap)
+		done = write_size(&v->list[token_part(v, index, k)], out);
+	for (int k = 0; done && k < parts; k++)
+	COUNTS(k, parts, done, whole(v), *out, heap)
+		done = write_part_of(&v->list[token_part(v, index, k)], out);
 	return done;
 }

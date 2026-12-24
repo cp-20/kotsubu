@@ -46,9 +46,10 @@ predict_tm(vec e)
 	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(base, top0), wasm_i16x8_add(base, top2));
 }
 
-/* Each directional mode copies averages. X marks the two exceptions. */
+/* Each directional mode copies averages. X marks the two exceptions. Four bits
+ * hold any mode, so there are 16 rows. */
 #define X -1
-static const int8_t from_two[10][16] = {
+static const int8_t from_two[16][16] = {
 	{ X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X },
 	{ X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X },
 	{ X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X }, /* VE */
@@ -60,7 +61,7 @@ static const int8_t from_two[10][16] = {
 	{ 4, 3, 2, 1, X, X, X, X, X, 4, 3, 2, X, X, X, X }, /* HD */
 	{ 3, 2, 1, 0, X, X, X, 0, 2, 1, 0, 0, X, X, 0, 0 }, /* HU */
 };
-static const int8_t from_three[10][16] = {
+static const int8_t from_three[16][16] = {
 	{ X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X },
 	{ X, X, X, X, X, X, X, X, X, X, X, X, X, X, X, X },
 	{ 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9 },
@@ -76,6 +77,7 @@ static const int8_t from_three[10][16] = {
 
 INLINE vec
 predict_mode(vec e, int mode)
+PROMISE(needs(mode >= 0 && mode < 16) writes())
 {
 	const Edge s = smooth_edge(e);
 	const vec two = wasm_i8x16_swizzle(s.two, wasm_v128_load(from_two[mode]));
@@ -118,6 +120,7 @@ typedef struct {
 #define ZIGZAG_PAIRED 0, 2, 1, 8, 3, 4, 6, 5, 10, 9, 11, 12, 7, 14, 13, 15
 /* and for plain rows, used by the second luma transform. */
 #define ZIGZAG_ROWS 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
+static const uint8_t scans[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };
 
 static const uint8_t vector_base[4][16] __attribute__((aligned(16))) = {
 #define N(t, n) 3 * (16 * t + n)
@@ -132,6 +135,7 @@ static uint8_t first_context[2][3][16];
 
 static void
 block_tables(void)
+PROMISE(needs(1) writes(whole(ending_row), whole(first_context)))
 {
 	memset(ending_row, 0, sizeof(ending_row));
 	for (int count = 1; count <= 16; count++)
@@ -142,7 +146,9 @@ block_tables(void)
 			first_context[first][context][first] = context;
 }
 
-/* The classes of the magnitudes from 7, 11, 19, 35 and 67. */
+/* The smallest magnitudes of the classes that continue with more bits */
+static const uint8_t class_base[16] = { [CLASS_EXTRA] = 7, 11, 19, 35, 67 };
+
 static __attribute__((noinline)) vec
 large_classes(vec bytes)
 {
@@ -153,29 +159,44 @@ large_classes(vec bytes)
 	return wasm_i8x16_sub(class, above);
 }
 
-/* Insert the symbols which complete large magnitudes. s is the symbol of
- * the coefficient at position first. Returns how many were added. */
+/* Bounds for the symbols of a block, and what the last store may touch. */
+enum { BLOCK_SYMBOLS = 1 + 16 * 5, BLOCK_SLACK = 32 };
+
+/* Insert the symbols which complete large magnitudes, at most four for each.
+ * s is the symbol of the coefficient at position first. Returns how many were
+ * added. */
 static __attribute__((noinline)) int
 complete_large(uint32_t *s, int first, vec bytes, vec m0, vec m1, int paired)
+PROMISE(
+	needs(first >= 0 && first <= 1 && paired >= 0 && paired <= 1 && object(s, sizeof(uint32_t) * (BLOCK_SYMBOLS - 1 + BLOCK_SLACK)))
+	writes(whole(s))
+	gives(returned >= 0 && returned <= 4 * 16)
+)
 {
-	static const uint8_t order[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };
-	static const uint8_t base[5] = { 7, 11, 19, 35, 67 };
 	uint16_t value[16];
 	uint32_t copy[16 + 16];
 	wasm_v128_store(value, m0);
 	wasm_v128_store(value + 8, m1);
-	for (int i = 0; i < 16; i += 4)
-		wasm_v128_store(copy + i, wasm_v128_load(s + i));
+	wasm_v128_store(copy, wasm_v128_load(s));
+	wasm_v128_store(copy + 4, wasm_v128_load(s + 4));
+	wasm_v128_store(copy + 8, wasm_v128_load(s + 8));
+	wasm_v128_store(copy + 12, wasm_v128_load(s + 12));
 	int added = 0;
-	for (unsigned set = wasm_i8x16_bitmask(wasm_u8x16_ge(bytes, SPLAT8(CLASS_EXTRA))); set; set &= set - 1) {
-		const int n = __builtin_ctz(set), at = n - first;
+	for (unsigned set = wasm_i8x16_bitmask(wasm_u8x16_ge(bytes, SPLAT8(CLASS_EXTRA))) >> first; set; set &= set - 1)
+	LOOP(
+		writes(set, added, whole(s))
+		keeps(set <= 0xffffu >> first && added >= 0 && added <= 4 * (set ? __builtin_ctz(set) : 16))
+		lessens(set)
+	)
+	{
+		const int at = __builtin_ctz(set);
 		const uint32_t prefix = copy[at];
-		const int row = prefix >> 8 & 255, class = ((row & 31) >> 1) - CLASS_EXTRA;
-		const unsigned rest = value[order[paired][n]] - base[class];
+		const unsigned row = prefix >> 8 & 255, kind = row >> 1 & 15, class = kind - CLASS_EXTRA;
+		const unsigned rest = value[scans[paired][at + first]] - class_base[kind];
 		uint32_t *out = s + at + 1 + added;
 		if (class < 4) {
-			const int bits = 2 + class;
-			*out++ = symbol_of(bits, ROW_BITS + (1 << bits) - 4 + rest, VEC_BITS + class);
+			const unsigned bits = 2 + class;
+			*out++ = symbol_of(bits, ROW_BITS + (1u << bits) - 4 + rest, VEC_BITS + class);
 		}
 		else {
 			*out++ = symbol_of(4, ROW_BITS + 12 + (rest >> 7), VEC_BITS + 4);
@@ -185,8 +206,10 @@ complete_large(uint32_t *s, int first, vec bytes, vec m0, vec m1, int paired)
 		const int ending = row >= ROW_FULL ? 2 : row >= ROW_LAST;
 		*out++ = symbol_of(ending < 2 ? 2 : 1, ROW_TAIL + 2 * ending + (row & 1), prefix >> 24);
 		added = (int) (out - s) - (at + 1);
-		for (int i = 0; i < 16; i += 4)
-			wasm_v128_store(out + i, wasm_v128_load(copy + at + 1 + i));
+		wasm_v128_store(out, wasm_v128_load(copy + at + 1));
+		wasm_v128_store(out + 4, wasm_v128_load(copy + at + 5));
+		wasm_v128_store(out + 8, wasm_v128_load(copy + at + 9));
+		wasm_v128_store(out + 12, wasm_v128_load(copy + at + 13));
 	}
 	return added;
 }
@@ -195,6 +218,12 @@ complete_large(uint32_t *s, int first, vec bytes, vec m0, vec m1, int paired)
  * the signs as masks. Returns whether any coefficient is nonzero. */
 INLINE unsigned
 put_block(uint32_t **out, vec m0, vec m1, vec s0, vec s1, int paired, int type, unsigned context)
+PROMISE(
+	needs(paired >= 0 && paired <= 1 && type >= 0 && type < 4 && context <= 2)
+	needs(object(out, sizeof(*out)) && object(*out, sizeof(uint32_t) * (BLOCK_SYMBOLS + BLOCK_SLACK)))
+	writes(pointer(*out), whole(*out))
+	gives(returned <= 1 && within(before(*out), *out, before(*out) + BLOCK_SYMBOLS))
+)
 {
 	const int first = type == 0;
 	const vec zero = wasm_i8x16_splat(0), most = SPLAT8(CLASS_EXTRA);
@@ -231,9 +260,6 @@ put_block(uint32_t **out, vec m0, vec m1, vec s0, vec s1, int paired, int type, 
 		*out += complete_large(s + 1, first, bytes, m0, m1, paired);
 	return some;
 }
-
-/* Bounds for the symbols of a block, and what the last store may touch. */
-enum { BLOCK_SYMBOLS = 1 + 16 * 5, BLOCK_SLACK = 32 };
 
 /* Quantize, emit and dequantize a block of transformed residuals. */
 INLINE unsigned

@@ -33,9 +33,10 @@ draw(void)
 	Source p = { .planar = some(2), .opaque = some(2) };
 	const enum Kind kind = some(KINDS);
 	const unsigned base = some(1 << 24);
-	const int wide = !some(10);
-	p.w = 1 + some(wide ? 700 : 80);
-	p.h = 1 + some(80);
+	/* Enough rows for several runs, or enough columns for a full block of memory */
+	const int shape = some(20);
+	p.w = 1 + some(shape < 2 ? 700 : 80);
+	p.h = 1 + some(shape == 2 ? 400 : 80);
 	const int stride = vp8_stride(p.w), rows = vp8_rows(p.h);
 	if (p.planar) {
 		p.planes = malloc((size_t) stride * rows * 3 / 2);
@@ -214,17 +215,17 @@ check_colors(void)
 		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255, 128 },
 	};
 	Error error[3] = { 0 };
-	Macroblock *const m = calloc(1, sizeof(Macroblock));
+	Blocks b;
 	for (int i = 0; i < 52 * 52 * 52; i++) {
 		uint8_t pixels[1024];
 		const int color[3] = { i % 52 * 5, i / 52 % 52 * 5, i / 52 / 52 * 5 };
 		for (int k = 0; k < 1024; k++)
 			pixels[k] = k % 4 == 3 ? 255 : color[k % 4];
-		import_pixels(m, pixels, 64);
+		import_pixels(&b, pixels, 64);
 		uint8_t got[3];
-		memcpy(got, (uint8_t *) m->luma + some(256), 1);
+		memcpy(got, (uint8_t *) b.luma + some(256), 1);
 		for (int c = 0; c < 2; c++)
-			memcpy(got + 1 + c, (uint8_t *) (m->chroma + 4 * c) + some(64), 1);
+			memcpy(got + 1 + c, (uint8_t *) (b.chroma + 4 * c) + some(64), 1);
 		for (int c = 0; c < 3; c++) {
 			double want = exact[c][3];
 			for (int k = 0; k < 3; k++)
@@ -233,7 +234,6 @@ check_colors(void)
 				fail("channel %d of the color %d %d %d is %d instead of %.3f", c, color[2], color[1], color[0], got[c], want);
 		}
 	}
-	free(m);
 	printf("lossy: errors of single colors up to %.3f, %.3f and %.3f\n", error[0].most, error[1].most, error[2].most);
 }
 
@@ -247,11 +247,11 @@ check_modes(void)
 	vp8_tuning(&t, 90);
 	Vp8 *const v = vp8_new(&t);
 	for (int i = 0; i < 4; i++)
-		v->large_score[i] = 1 << 28;
+		v->settings.large_score[i] = 1 << 28;
 	for (int above = 0; above < SUBMODES; above++)
 		for (int left = 0; left < SUBMODES; left++)
 			for (int mode = 0; mode < SUBMODES; mode++)
-				v->submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
+				v->settings.submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
 	for (int rows = 31; rows <= 45; rows += 14) {
 		const int h = 16 * rows, large = W / 16 * rows > 16231;
 		uint8_t *const pixels = malloc(4 * W * h);
@@ -261,7 +261,7 @@ check_modes(void)
 			fail("%d rows of macroblocks: out of memory", rows);
 		if (vp8_flush(v) == large)
 			fail("%d rows of macroblocks: %s", rows, large ? "their modes should need too many bits" : "they should fit");
-		printf("lossy: %zu bytes for the modes of %d macroblocks\n", part_size(v->frames[0].mode_part), W / 16 * rows);
+		printf("lossy: %zu bytes for the modes of %d macroblocks\n", part_size(&v->list[mode_part(v, 0)]), W / 16 * rows);
 		free(pixels);
 	}
 	vp8_free(v);

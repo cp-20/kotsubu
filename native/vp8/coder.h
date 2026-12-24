@@ -12,23 +12,21 @@
  * branch, and what 8 steps do to the code value. The second one writes the
  * bytes of one lane after the other. */
 #pragma once
-#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../output.h"
 #include "symbols.h"
 
-/* A run of symbols, stored right behind it. */
-typedef struct Span {
-	struct Span *next;
-	uint32_t *end;
-	uint32_t symbol[] __attribute__((aligned(16)));
-} Span;
+/* Symbols which follow each other in the pieces of an output */
+typedef struct {
+	Place start;
+	uint32_t symbols;
+} Run;
 
 /* The code value has `pending` bits, at least 16, which are not written
  * yet. The bit above them is a carry into the last byte. */
 typedef struct {
 	uint64_t low;
-	uint8_t *out;
 	unsigned pending;
 	unsigned range;              /* minus one */
 	unsigned scale;              /* of the last step, not applied to low yet */
@@ -36,31 +34,42 @@ typedef struct {
 
 enum { UNIT = 16 };              /* steps between two writes */
 
-typedef struct Partition {
-	const Span *span;
-	const uint32_t *symbol;
-	const uint8_t (*vectors)[16];
-	uint8_t *start, *limit;
-	uint8_t *block;              /* a larger buffer replaced the first */
-	struct Partition *next;      /* follows in the same lane */
+/* Runs of symbols, and the bytes which they become */
+typedef struct {
+	Run now;                     /* the rest of a run */
+	Place runs;                  /* an array with the following ones: */
+	uint32_t at, distance, left; /* the next one, how far it is to the one after it, and how many are left */
+	int modes;                   /* are these symbols modes, and not coefficients? */
+	/* The first byte is never used: it receives no carry. */
+	Piece *bytes;
 	Coder coder;
+	int next;                    /* follows in the same lane, -1 for none */
 	int open;                    /* more symbols will follow */
 	int held;                    /* entries of an incomplete unit */
 	uint16_t hold[UNIT];
 } Partition;
 
 enum {
+	PARTITIONS = 32 * 9,         /* of 32 pictures, with 8 of coefficients and one of modes */
 	LANES = 16,
 	UNITS = 16,
 	STEPS = UNIT * UNITS,
 	OVERRUN = 64,                /* the last symbols pass the end of a lane */
+	ROW = STEPS + OVERRUN,
 	OVERRUN_UNITS = OVERRUN / UNIT,
-	/* The room for the output of a block, a whole vector and the end. */
-	LANE_BYTES = STEPS * 7 / 8 + 32,
+	/* The room for the output of a block: up to 16 bytes for each unit, which
+	 * are stored in groups of 8. */
+	LANE_BYTES = 16 * UNITS + 8,
 	/* A zero with the highest probability hardly changes the range. It
 	 * may follow the end of a partition. */
 	FILLER = 0x00ff,
 };
+
+/* What a proof has to know about all partitions, and about probabilities */
+#define LIST(list) object(list, sizeof(Partition) * PARTITIONS)
+#define VECTORS(v) object(v, sizeof(Vectors))
+/* p is at most n bytes behind start. */
+#define UP_TO(p, start, n) (together(p, start) && moved(p, start) <= (n))
 
 /* What eight steps do to the code values: low = low * factor + sum. */
 typedef struct {
@@ -79,36 +88,46 @@ static struct {
 	vec entries[2][2][8], rest[2][4];
 	Pair pairs[2][2][4];
 	Half halves[1 + 2 * UNITS];  /* the first one is not used */
-	uint16_t entry[LANES][STEPS + OVERRUN];
+	uint16_t entry[LANES][ROW];
 
-	Partition *ahead[LANES];     /* the first pass codes this one */
-	Partition *part[LANES];      /* the second pass writes this one */
-	Partition *tail[LANES];      /* being expanded */
+	/* Numbers of partitions, -1 for none */
+	int ahead[LANES];            /* the first pass codes this one */
+	int part[LANES];             /* the second pass writes this one */
+	int tail[LANES];             /* being expanded */
 	int extra[LANES];            /* entries which passed the last block */
 	uint32_t ends[LANES];        /* units before which the lane switches */
 	uint16_t switches[UNITS + OVERRUN_UNITS]; /* the same by unit */
 } lanes __attribute__((aligned(16)));
 
-/* The value starts with a byte which is never used: it receives no carry. */
-static Coder
-coder_start(uint8_t *start)
+INLINE Partition *
+partition_at(Partition *list, int i)
 {
-	return (Coder) { .out = start - 1, .range = 254, .scale = 1, .pending = 16 };
+	return i >= 0 && i < PARTITIONS ? &list[i] : NULL;
 }
 
-static __attribute__((noinline)) void
-propagate_carry(uint8_t *p)
+static Coder
+coder_start(void)
 {
-	while (++*--p == 0)
+	return (Coder) { .range = 254, .scale = 1, .pending = 16 };
+}
+
+/* Add one to a number with n bytes. */
+static __attribute__((noinline)) void
+propagate_carry(uint8_t *data, size_t n)
+PROMISE(needs(object(data, n)) writes(whole(data)))
+{
+	while (n && ++data[--n] == 0)
+	LOOP(writes(n, whole(data)) keeps(n <= entered(n)) lessens(n))
 		;
 }
 
 /* Write all bytes except for the last 16 to 23 bits. They make a later
- * carry into the written bytes rare. */
-#define SPILL(out, low, pending, reverse) do { \
+ * carry into the written bytes rare. out is the end of data. */
+#define SPILL(data, out, low, pending, reverse) do { \
 	const uint64_t top_ = low << (63 - pending); \
 	if (__builtin_expect((int64_t) top_ < 0, 0)) \
-		propagate_carry(out); \
+		propagate_carry(data, out - data); \
+	remember(out, data); \
 	wasm_v128_store64_lane(out, wasm_i8x16_swizzle(wasm_i64x2_splat(top_ << 1), reverse), 0); \
 	out += (pending >> 3) - 2; \
 	pending = 16 | (pending & 7); \
@@ -117,37 +136,56 @@ propagate_carry(uint8_t *p)
 
 #define REVERSE64 KEPT8(7, 6, 5, 4, 3, 2, 1, 0, 7, 6, 5, 4, 3, 2, 1, 0)
 
-/* Code a single partition. */
-static __attribute__((noinline)) void
-code_single(Coder *c, const uint16_t *entry, int n)
+/* What code_single() needs for n entries, with a whole vector at the end */
+#define SINGLE_BYTES(n) ((size_t) 7 * (n) / 8 + 8)
+
+/* Code a single partition from its start. Returns how many bytes it has so
+ * far. Each entry costs at most seven bits, and the last ones stay in c. */
+static __attribute__((noinline)) size_t
+code_single(Coder *c, const uint16_t *entry, int n, uint8_t *data)
+PROMISE(
+	needs(n >= 0 && n <= 1 << 20 && object(c, sizeof(Coder)) && object(entry, sizeof(uint16_t) * n) && object(data, SINGLE_BYTES(n)))
+	writes(*c, whole(data))
+	gives(returned <= SINGLE_BYTES(n) - 8)
+)
 {
 	const vec reverse = REVERSE64;
-	unsigned range = c->range, scale = c->scale, pending = c->pending;
-	uint64_t low = c->low;
-	uint8_t *out = c->out;
-	for (int i = 0; i < n; i++) {
+	unsigned range = 254, scale = 1, pending = 16;
+	uint64_t low = 0;
+	uint8_t *out = data;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, range, scale, pending, low, out, whole(data))
+		keeps(i >= 0 && i <= n && scale >= 1 && scale <= 128 && pending >= 16 && pending <= 55 && UP_TO(out, data, SINGLE_BYTES(n)) &&
+			8 * moved(out, data) + pending <= 16 + 7 * i)
+		lessens(n - i)
+	)
+	{
 		const unsigned e = entry[i], one = e >> 8;
 		const unsigned part = ((range * e & 0xffff) >> 8) ^ one;
 		low = low * scale + ((range - part) & one);
 		pending += __builtin_ctz(scale);
 		if (pending > 55)
-			SPILL(out, low, pending, reverse);
-		scale = 1u << (__builtin_clz(part + 1) - 24);
+			SPILL(data, out, low, pending, reverse);
+		scale = 1u << ((__builtin_clz(part + 1) - 24) & 7);
 		range = (part + 1) * scale - 1;
 	}
-	SPILL(out, low, pending, reverse);
-	*c = (Coder) { low, out, pending, range, scale };
+	SPILL(data, out, low, pending, reverse);
+	*c = (Coder) { low, pending, range, scale };
+	return out - data;
 }
 
-/* Any value between low and low plus the range ends the partition. */
-static void
-coder_finish(Coder *c)
+/* Any value between low and low plus the range ends the partition. Returns
+ * how many bytes follow. */
+static int
+coder_finish(const Coder *c, uint8_t out[3])
 {
-	const uint32_t low = (uint32_t) c->low << (24 - c->pending);
-	c->out[0] = low >> 16;
-	c->out[1] = low >> 8;
-	c->out[2] = low;
-	c->out += c->pending > 16 ? 3 : 2;
+	const unsigned pending = 16 | (c->pending & 7);
+	const uint32_t low = (uint32_t) c->low << (24 - pending);
+	out[0] = low >> 16;
+	out[1] = low >> 8;
+	out[2] = low;
+	return pending > 16 ? 3 : 2;
 }
 
 /* ---- First pass ---- */
@@ -155,8 +193,11 @@ coder_finish(Coder *c)
 /* Transpose 8 entries of 8 lanes in two parts. */
 INLINE void
 prepare_entries(const uint16_t *in, int part, vec rest[4], vec out[8])
+PROMISE(
+	needs(object(in, sizeof(uint16_t) * (7 * ROW + 8)) && object(rest, 4 * sizeof(vec)) && object(out, 8 * sizeof(vec)))
+	writes(whole(rest), whole(out))
+)
 {
-	enum { ROW = STEPS + OVERRUN };
 	vec b0, b1, b2, b3;
 	if (part == 0) {
 		const vec a0 = wasm_v128_load(in), a1 = wasm_v128_load(in + ROW);
@@ -211,6 +252,10 @@ code_step(const Tables *t, vec e, vec *range, vec *scale)
 /* Combine the four pairs of four lanes. */
 INLINE void
 merge_pairs(const Pair p[4], int high, vec one, Half *out, int lane)
+PROMISE(
+	needs(object(p, 4 * sizeof(Pair)) && object(out, sizeof(Half)) && lane >= 0 && lane <= LANES - 4)
+	writes(whole(out))
+)
 {
 	const vec zero = wasm_i32x4_splat(0);
 #define ZIP(a, b) (high ? zip_high16(a, b) : zip_low16(a, b))
@@ -228,27 +273,86 @@ merge_pairs(const Pair p[4], int high, vec one, Half *out, int lane)
 
 /* The first pass continues with another partition in a lane. */
 static void
-set_lane(int k, Partition *p)
+set_lane(Partition *list, int k, int i)
 {
-	lanes.ahead[k] = p;
+	const Partition *const p = partition_at(list, i);
+	lanes.ahead[k] = i;
 	((uint16_t *) lanes.range)[k] = p ? p->coder.range : 254;
 	((uint16_t *) lanes.scale)[k] = p ? p->coder.scale : 1;
 }
 
 static __attribute__((noinline)) void
-switch_lanes(unsigned set)
+switch_lanes(Partition *list, unsigned set)
+PROMISE(
+	needs(LIST(list) && set <= 0xffff)
+	writes(whole(list), whole(&lanes))
+)
 {
-	for (; set; set &= set - 1) {
+	for (; set; set &= set - 1)
+	LOOP(writes(set, whole(list), whole(&lanes)) keeps(set <= 0xffff) lessens(set))
+	{
 		const int k = __builtin_ctz(set);
-		Partition *p = lanes.ahead[k];
-		p->coder.range = ((uint16_t *) lanes.range)[k];
-		p->coder.scale = ((uint16_t *) lanes.scale)[k];
-		set_lane(k, p->next);
+		Partition *const p = partition_at(list, lanes.ahead[k]);
+		if (p) {
+			p->coder.range = ((uint16_t *) lanes.range)[k];
+			p->coder.scale = ((uint16_t *) lanes.scale)[k];
+			set_lane(list, k, p->next);
+		}
+	}
+}
+
+/* The first pass over a unit
+ * Proof: unwind code_unit.0:3 code_unit.1:3 code_unit.2:3 code_unit.3:5 code_unit.4:3 code_unit.5:3 */
+INLINE void
+code_unit(const Tables *t, int unit, int wide)
+PROMISE(
+	needs(object(t, sizeof(Tables)) && wide >= 1 && wide <= 2)
+	writes(whole(&lanes))
+)
+{
+	/* Only if the compiler knows these limits, it puts the constant parts of
+	 * addresses into the instructions. */
+	const int u = unit & (UNITS - 1);
+	vec range[2], scale[2];
+	for (int v = 0; v < wide; v++) {
+		range[v] = lanes.range[v];
+		scale[v] = lanes.scale[v];
+	}
+	_Pragma("GCC unroll 2")
+	for (int half = 0; half < 2; half++) {
+		Pair (*now)[4] = lanes.pairs[half], (*last)[4] = lanes.pairs[!half];
+		const uint16_t *next = lanes.entry[0] + UNIT * u + 8 * half + 8;
+		/* A step waits for the one before. The other work fits in
+		 * between, and both vectors advance side by side. */
+		_Pragma("GCC unroll 4")
+		for (int i = 0; i < 4; i++) {
+			_Pragma("GCC unroll 2")
+			for (int v = 0; v < wide; v++) {
+				vec s;
+				const vec add = code_step(t, lanes.entries[half][v][2 * i], &range[v], &s);
+				now[v][i].factor = wasm_i16x8_mul(scale[v], s);
+				scale[v] = wasm_i16x8_mul(add, s);
+				IN_ORDER(scale[v]);
+			}
+			if (i < 2 * wide)
+				merge_pairs(last[i >> 1], i & 1, t->one, &lanes.halves[2 * u + half], 8 * (i >> 1) + 4 * (i & 1));
+			_Pragma("GCC unroll 2")
+			for (int v = 0; v < wide; v++) {
+				const vec sum = scale[v];
+				now[v][i].sum = wasm_i16x8_add(sum, code_step(t, lanes.entries[half][v][2 * i + 1], &range[v], &scale[v]));
+			}
+			if (i < 2 * wide)
+				prepare_entries(next + 8 * (i >> 1) * ROW, i & 1, lanes.rest[i >> 1], lanes.entries[!half][i >> 1]);
+		}
+	}
+	for (int v = 0; v < wide; v++) {
+		lanes.range[v] = range[v];
+		lanes.scale[v] = scale[v];
 	}
 }
 
 INLINE void
-code_ranges(int units, int wide)
+code_ranges(Partition *list, int units, int wide)
 {
 	const Tables t = {
 		KEPT8(0, -128, 64, 64, 32, 32, 32, 32, 16, 16, 16, 16, 16, 16, 16, 16),
@@ -258,130 +362,209 @@ code_ranges(int units, int wide)
 	_Pragma("GCC unroll 4")
 	for (int i = 0; i < 2 * wide; i++)
 		prepare_entries(lanes.entry[8 * (i >> 1)], i & 1, lanes.rest[i >> 1], lanes.entries[0][i >> 1]);
-	for (int u = 0; u < units; u++) {
+	for (int u = 0; u < units; u++)
+	COUNTS(u, units, whole(list), whole(&lanes))
+	{
 		if (lanes.switches[u])
-			switch_lanes(lanes.switches[u]);
-		vec range[2], scale[2];
-		for (int v = 0; v < wide; v++) {
-			range[v] = lanes.range[v];
-			scale[v] = lanes.scale[v];
-		}
-		_Pragma("GCC unroll 2")
-		for (int half = 0; half < 2; half++) {
-			Pair (*now)[4] = lanes.pairs[half], (*last)[4] = lanes.pairs[!half];
-			const uint16_t *next = lanes.entry[0] + UNIT * u + 8 * half + 8;
-			/* A step waits for the one before. The other work fits in
-			 * between, and both vectors advance side by side. */
-			_Pragma("GCC unroll 4")
-			for (int i = 0; i < 4; i++) {
-				_Pragma("GCC unroll 2")
-				for (int v = 0; v < wide; v++) {
-					vec s;
-					const vec add = code_step(&t, lanes.entries[half][v][2 * i], &range[v], &s);
-					now[v][i].factor = wasm_i16x8_mul(scale[v], s);
-					scale[v] = wasm_i16x8_mul(add, s);
-					IN_ORDER(scale[v]);
-				}
-				if (i < 2 * wide)
-					merge_pairs(last[i >> 1], i & 1, t.one, &lanes.halves[2 * u + half], 8 * (i >> 1) + 4 * (i & 1));
-				_Pragma("GCC unroll 2")
-				for (int v = 0; v < wide; v++) {
-					const vec sum = scale[v];
-					now[v][i].sum = wasm_i16x8_add(sum, code_step(&t, lanes.entries[half][v][2 * i + 1], &range[v], &scale[v]));
-				}
-				if (i < 2 * wide)
-					prepare_entries(next + 8 * (i >> 1) * (STEPS + OVERRUN), i & 1, lanes.rest[i >> 1], lanes.entries[!half][i >> 1]);
-			}
-		}
-		for (int v = 0; v < wide; v++) {
-			lanes.range[v] = range[v];
-			lanes.scale[v] = scale[v];
-		}
+			switch_lanes(list, lanes.switches[u]);
+		code_unit(&t, u, wide);
 	}
 	_Pragma("GCC unroll 4")
 	for (int i = 0; i < 2 * wide; i++)
 		merge_pairs(lanes.pairs[1][i >> 1], i & 1, t.one, &lanes.halves[2 * units], 8 * (i >> 1) + 4 * (i & 1));
 }
 
+/* Proof: unwind code_ranges.0:3 code_ranges.2:3 */
 STEP void
-code_ranges_8(int units)
+code_ranges_8(Partition *list, int units)
+PROMISE(
+	needs(LIST(list) && units >= 0 && units <= UNITS)
+	writes(whole(list), whole(&lanes))
+)
 {
-	code_ranges(units, 1);
+	code_ranges(list, units, 1);
 }
 
+/* Proof: unwind code_ranges.0:5 code_ranges.2:5 */
 STEP void
-code_ranges_16(int units)
+code_ranges_16(Partition *list, int units)
+PROMISE(
+	needs(LIST(list) && units >= 0 && units <= UNITS)
+	writes(whole(list), whole(&lanes))
+)
 {
-	code_ranges(units, 2);
+	code_ranges(list, units, 2);
 }
 
 /* ---- Second pass ---- */
 
-/* Apply half a unit which grows the output by any number of bits. */
-static __attribute__((noinline)) void
-advance_slowly(Coder *c, unsigned grown, uint64_t sum)
+/* Apply half a unit which grows the output by any number of bits. Returns the
+ * new size of the output. */
+static __attribute__((noinline)) size_t
+advance_slowly(Coder *c, uint8_t *data, size_t size, unsigned grown, uint64_t sum)
+PROMISE(
+	needs(object(c, sizeof(Coder)) && c->pending >= 16 && c->pending <= 23 && grown <= 64)
+	needs(size <= UINT32_MAX - 16 && object(data, size + 16))
+	writes(*c, whole(data))
+	gives(c->pending >= 16 && c->pending <= 23 && returned >= size && returned <= size + 8)
+)
 {
 	const vec reverse = REVERSE64;
-	do {
+	uint8_t *out = data + size;
+	for (;;)
+	LOOP(
+		writes(out, grown, sum, *c, whole(data))
+		keeps(c->pending >= 16 && c->pending <= 23 && grown <= 64 && together(out, data) && moved(out, data) >= size)
+		keeps(8 * (moved(out, data) - size) + c->pending + grown <= 23 + 64)
+		lessens(grown)
+	)
+	{
 		const unsigned now = grown < 63 - c->pending ? grown : 63 - c->pending;
 		grown -= now;
 		c->low = (c->low << now) + (sum >> grown);
 		sum &= ((uint64_t) 1 << grown) - 1;
 		c->pending += now;
-		SPILL(c->out, c->low, c->pending, reverse);
-	} while (grown);
+		SPILL(data, out, c->low, c->pending, reverse);
+		if (!grown)
+			break;
+	}
+	return out - data;
 }
 
-STEP void
-write_units(Coder *c, int k, int from, int to)
+/* The bits which a factor adds. In a proof it can be zero. */
+INLINE unsigned
+growth(uint64_t factor)
 {
+	return factor ? __builtin_ctzll(factor) : 64;
+}
+
+/* A proof takes any number for it, instead of a search through all lanes. */
+INLINE uint64_t
+number_at(const uint64_t *p)
+PROMISE(needs(object(p, sizeof(*p))) writes())
+{
+	return *p;
+}
+
+/* Append the output of some units of a lane to data, which has LANE_BYTES more
+ * than its size. Returns the new size. */
+STEP size_t
+write_units(Coder *c, uint8_t *data, size_t size, int k, int from, int to)
+PROMISE(
+	needs(object(c, sizeof(Coder)) && k >= 0 && k < LANES && from >= 0 && from <= to && to <= UNITS)
+	needs(size <= UINT32_MAX - LANE_BYTES && object(data, size + LANE_BYTES))
+	writes(*c, whole(data))
+	gives(returned >= size && returned <= size + 16 * (to - from))
+)
+{
+	enum { HALF = sizeof(Half) / sizeof(uint64_t) };
 	const vec reverse = REVERSE64;
 	uint64_t low = c->low;
-	unsigned pending = c->pending;
-	uint8_t *out = c->out;
-	const uint64_t *p = &lanes.halves[1 + 2 * from].sum[k];
-	enum { HALF = sizeof(Half) / 8 };
-	for (int n = to - from; n > 0; n--, p += 2 * HALF) {
-		const uint64_t f0 = p[LANES], f1 = p[HALF + LANES];
-		const unsigned g0 = __builtin_ctzll(f0), g1 = __builtin_ctzll(f1);
+	unsigned pending = 16 | (c->pending & 7);
+	uint8_t *out = data + size;
+	/* The sums of this lane, with its factors LANES further on */
+	const uint64_t *const sums = lanes.halves[0].sum + k, *p = sums + (1 + 2 * from) * HALF;
+	for (int n = to - from; n > 0; n--, p += 2 * HALF)
+	LOOP(
+		writes(n, p, low, pending, out, *c, whole(data))
+		keeps(n >= 0 && n <= to - from && pending >= 16 && pending <= 23 && p == sums + (1 + 2 * (to - n)) * HALF &&
+			moved(out, data) >= size && UP_TO(out, data, size + 16 * (to - from - n)))
+		lessens(n)
+	)
+	{
+		remember(p, sums);
+		const uint64_t f0 = number_at(p + LANES), f1 = number_at(p + HALF + LANES);
+		const unsigned g0 = growth(f0), g1 = growth(f1);
 		if (__builtin_expect(pending + g0 + g1 > 63, 0)) {
 			c->low = low;
-			c->out = out;
 			c->pending = pending;
-			advance_slowly(c, g0, p[0]);
-			advance_slowly(c, g1, p[HALF]);
+			size_t end = advance_slowly(c, data, out - data, g0, number_at(p));
+			end = advance_slowly(c, data, end, g1, number_at(p + HALF));
 			low = c->low;
 			pending = c->pending;
-			out = c->out;
+			out = data + end;
 			continue;
 		}
-		low = (low * f0 + p[0]) * f1 + p[HALF];
+		low = (low * f0 + number_at(p)) * f1 + number_at(p + HALF);
 		pending += g0 + g1;
-		SPILL(out, low, pending, reverse);
+		SPILL(data, out, low, pending, reverse);
 	}
 	c->low = low;
-	c->out = out;
 	c->pending = pending;
+	return out - data;
 }
 
-static void
-write_lane(int k)
+/* The bytes of a partition, with room for the output of a block. A bit rarely
+ * costs more than one bit of output, but can cost seven. */
+static Piece *
+bytes_of(Partition *p)
+PROMISE(
+	needs(object(p, sizeof(Partition)))
+	writes(pointer(p->bytes), heap)
+	gives(returned == NULL || (PIECE(returned) && returned->room - returned->size >= LANE_BYTES))
+)
 {
-	int from = 0;
-	Partition *p = lanes.part[k];
-	for (uint32_t ends = lanes.ends[k]; ends; ends &= ends - 1) {
+	Piece *const old = piece_at(p->bytes);
+	if (!old || old->room - old->size >= LANE_BYTES)
+		return old;
+	/* A large one grows by less, because memory is limited. */
+	const size_t room = old->room + (old->room < 1 << 17 ? old->room : old->room / 4) + LANE_BYTES;
+	Piece *const more = room > old->room ? new_piece(room) : NULL;
+	if (!more || room - old->size < LANE_BYTES)
+		return NULL;
+	copy_bytes(more->data, old->data, old->size);
+	more->size = old->size;
+	check_piece(more);
+	free(old);
+	p->bytes = more;
+	return more;
+}
+
+/* Write some units of a partition, maybe its last ones. Returns 0 if memory
+ * runs out. */
+static int
+write_partition(Partition *p, int k, int from, int to, int last)
+PROMISE(
+	needs(object(p, sizeof(Partition)) && k >= 0 && k < LANES && from >= 0 && from <= to && to <= UNITS)
+	writes(pointer(p->bytes), p->coder, heap)
+)
+{
+	Piece *const b = bytes_of(p);
+	if (!b)
+		return 0;
+	b->size = write_units(&p->coder, b->data, b->size, k, from, to);
+	if (last && !p->open)
+		b->size += coder_finish(&p->coder, b->data + b->size);
+	check_piece(b);
+	return 1;
+}
+
+/* Write all units of a lane, which can belong to several partitions. */
+static int
+write_lane(Partition *list, int k)
+PROMISE(
+	needs(LIST(list) && k >= 0 && k < LANES)
+	writes(whole(list), lanes.part[k], heap)
+)
+{
+	int from = 0, i = lanes.part[k];
+	for (uint32_t ends = lanes.ends[k] & ((1u << UNITS) - 1); ends; ends &= ends - 1)
+	LOOP(
+		writes(ends, from, i, whole(list), heap)
+		keeps(ends < 1u << UNITS && from >= 0 && from < UNITS && (ends >> from << from) == ends)
+		lessens(ends)
+	)
+	{
 		const int to = __builtin_ctz(ends);
-		if (to >= UNITS)
-			break;
-		write_units(&p->coder, k, from, to);
-		if (!p->open)
-			coder_finish(&p->coder);
-		p = p->next;
+		Partition *const p = partition_at(list, i);
+		if (!p || !write_partition(p, k, from, to, 1))
+			return 0;
+		i = p->next;
 		from = to;
 	}
-	if (p)
-		write_units(&p->coder, k, from, UNITS);
-	lanes.part[k] = p;
+	lanes.part[k] = i;
+	Partition *const p = partition_at(list, i);
+	return !p || write_partition(p, k, from, UNITS, 0);
 }
 
 /* ---- Symbols ---- */
@@ -392,158 +575,353 @@ entry_of(int probability, int bit)
 	return probability | (bit ? 0xff00 : 0);
 }
 
-/* Append coded bits until the lane is full. Returns NULL as the span when
- * the partition ends. */
-STEP uint16_t *
-expand(Partition *p, uint16_t *out, const uint16_t *limit)
+/* Append the bits of symbols to a lane until it is full. Returns how many
+ * symbols this takes. */
+STEP uint32_t
+expand(const uint32_t *first, uint32_t n, const Vectors vectors, uint16_t *entry, int *end)
+PROMISE(
+	needs(n > 0 && n <= UINT32_MAX / sizeof(uint32_t) && object(first, sizeof(uint32_t) * n) && VECTORS(vectors))
+	needs(object(entry, sizeof(uint16_t) * ROW) && object(end, sizeof(*end)) && *end >= 0 && *end < STEPS)
+	writes(whole(entry), *end)
+	gives(returned > 0 && returned <= n && *end >= 0 && *end < STEPS + 4 * 15 && (returned == n || *end >= STEPS))
+)
 {
-	const uint8_t *const vectors = (const uint8_t *) p->vectors;
-	const uint32_t *symbol = p->symbol;
-	for (;;) {
-		const uint32_t *end = p->span->end;
-		/* Two symbols. */
+	const uint32_t *symbol = first, *const last = first + n;
+	uint16_t *out = entry + *end;
+	/* This hides where the limit comes from. Otherwise the compiler would count
+	 * with an index instead of a pointer, which takes more instructions. */
+	const uint16_t *limit = entry + STEPS;
+	IN_ORDER(limit);
+	/* Two symbols. */
 #define EXPAND(two, at) do { \
-		const vec from = wasm_v128_load(vectors + ((two) >> (at + 20) & 0xff0)); \
+		const vec from = wasm_v128_load((const uint8_t *) vectors + ((two) >> (at + 20) & 0xff0)); \
 		wasm_v128_store(out, wasm_i8x16_swizzle(from, wasm_v128_load((const uint8_t *) rows + ((two) >> (at + 4) & 0xff0)))); \
 		out += (two) >> at & 15; \
 	} while (0)
-		for (; end - symbol >= 4 && out < limit; symbol += 4) {
-			uint64_t a, b;
-			memcpy(&a, symbol, 8);
-			memcpy(&b, symbol + 2, 8);
-			EXPAND(a, 0);
-			EXPAND(a, 32);
-			EXPAND(b, 0);
-			EXPAND(b, 32);
-		}
-		if (out >= limit)
-			break;
-		while (symbol < end) {
+	for (; last - symbol >= 4 && out < limit; symbol += 4)
+	LOOP(
+		writes(symbol, out, whole(entry))
+		keeps(UP_TO(symbol, first, sizeof(uint32_t) * n) && moved(symbol, first) % sizeof(uint32_t) == 0)
+		keeps(UP_TO(out, entry, sizeof(uint16_t) * (STEPS + 4 * 15 - 1)) && moved(out, entry) % sizeof(uint16_t) == 0)
+		keeps(moved(symbol, first) > 0 || moved(out, entry) < sizeof(uint16_t) * STEPS)
+		lessens(last - symbol)
+	)
+	{
+		remember(symbol, first);
+		remember(out, entry);
+		uint64_t a, b;
+		memcpy(&a, symbol, 8);
+		memcpy(&b, symbol + 2, 8);
+		EXPAND(a, 0);
+		EXPAND(a, 32);
+		EXPAND(b, 0);
+		EXPAND(b, 32);
+	}
+	if (out < limit)
+		while (symbol < last)
+		LOOP(
+			writes(symbol, out, whole(entry))
+			keeps(UP_TO(symbol, first, sizeof(uint32_t) * n) && moved(symbol, first) % sizeof(uint32_t) == 0)
+			keeps(together(out, entry) && moved(out, entry) % sizeof(uint16_t) == 0 &&
+				moved(out, entry) / sizeof(uint16_t) + 15 * (n - moved(symbol, first) / sizeof(uint32_t)) <= STEPS - 1 + 3 * 15)
+			lessens(last - symbol)
+		)
+		{
+			remember(symbol, first);
+			remember(out, entry);
 			const uint64_t s = *symbol++;
 			EXPAND(s, 0);
 		}
 #undef EXPAND
-		p->span = p->span->next;
-		if (!p->span)
-			break;
-		symbol = p->span->symbol;
+	*end = out - entry;
+	return symbol - first;
+}
+
+/* ---- Runs ---- */
+
+/* The run with this number in an array, or an empty one */
+static Run
+run_at(Place runs, uint32_t number)
+PROMISE(needs(1) writes())
+{
+	const Piece *const p = piece_at(runs.piece);
+	const size_t at = runs.at + number * sizeof(Run);
+	Run r = { 0 };
+	if (p && at <= p->size && p->size - at >= sizeof(r))
+		memcpy(&r, p->data + at, sizeof(r));
+	return r;
+}
+
+/* The next symbols of a run which are next to each other. Returns NULL if
+ * there are none. */
+static const uint32_t *
+next_symbols(Run *r, uint32_t *n)
+PROMISE(
+	needs(object(r, sizeof(Run)) && object(n, sizeof(*n)))
+	writes(*n, r->start)
+	gives(returned == NULL || (*n > 0 && *n <= r->symbols && *n <= UINT32_MAX / sizeof(uint32_t) && object(returned, sizeof(uint32_t) * *n)))
+)
+{
+	const Piece *p = piece_at(r->start.piece);
+	if (p && r->start.at >= p->size) {
+		r->start = (Place) { p->next, 0 };
+		p = piece_at(p->next);
 	}
-	p->symbol = symbol;
-	return out;
+	if (!p || r->start.at > p->size)
+		return NULL;
+	const uint32_t here = (p->size - r->start.at) / sizeof(uint32_t);
+	*n = here < r->symbols ? here : r->symbols;
+	return *n ? (const uint32_t *) (p->data + r->start.at) : NULL;
+}
+
+static void
+skip_symbols(Run *r, uint32_t n)
+{
+	r->start.at += n * sizeof(uint32_t);
+	r->symbols -= n;
 }
 
 /* ---- Scheduling ---- */
 
-/* Fill one lane for the next block, with several partitions if they are
- * short. */
-static Partition *
-fill_lane(int k, Partition *next, const Partition *end)
+/* Append the bits of a partition to a lane until it is full, or until the
+ * partition has no more symbols. Returns the new end of the lane. */
+static int
+take_symbols(Partition *p, const Vectors tokens, uint16_t *entry, int at)
+PROMISE(
+	needs(object(p, sizeof(Partition)) && VECTORS(tokens) && object(entry, sizeof(uint16_t) * ROW) && at >= 0 && at < STEPS)
+	writes(p->now, p->at, p->left, p->held, whole(entry))
+	gives(returned >= 0 && returned < STEPS + OVERRUN)
+)
 {
-	uint16_t *const base = lanes.entry[k], *const limit = base + STEPS;
-	if (lanes.extra[k])
-		memcpy(base, limit, 2 * OVERRUN);
-	uint16_t *out = base + lanes.extra[k];
-	Partition *p = lanes.tail[k];
-	while (p && out < limit) {
-		if (p->held) {
-			memcpy(out, p->hold, sizeof(p->hold));
-			out += p->held;
-			p->held = 0;
-		}
-		if (p->span)
-			out = expand(p, out, limit);
-		if (p->span)
-			break;
-		if (p->open) {
-			/* Such a partition is alone in its lane. */
-			p->held = (out - base) % UNIT;
-			out -= p->held;
-			memcpy(p->hold, out, sizeof(p->hold));
-		}
-		else
-			/* At least one entry: a lane switches once before a unit. */
-			do
-				*out++ = FILLER;
-			while ((out - base) % UNIT);
-		const int unit = (int) (out - base) / UNIT;
-		lanes.ends[k] |= 1u << unit;
-		lanes.switches[unit] |= 1 << k;
-		p = p->next = next < end ? next++ : NULL;
+	if (p->held) {
+		memcpy(entry + at, p->hold, sizeof(p->hold));
+		at += p->held & (UNIT - 1);
+		p->held = 0;
 	}
-	lanes.tail[k] = p;
-	lanes.extra[k] = out > limit ? (int) (out - limit) : 0;
-	for (; out < limit; out += 8)
-		wasm_v128_store(out, wasm_i16x8_splat(FILLER));
+	while (at < STEPS && (p->now.symbols || p->left))
+	LOOP(
+		writes(at, p->now, p->at, p->left, whole(entry))
+		keeps(at >= 0 && at < STEPS + 4 * 15)
+		lessens(p->left, p->now.symbols)
+	)
+	{
+		if (!p->now.symbols) {
+			p->now = run_at(p->runs, p->at);
+			p->at += p->distance;
+			p->left--;
+			continue;
+		}
+		uint32_t n;
+		const uint32_t *const symbol = next_symbols(&p->now, &n);
+		if (symbol)
+			skip_symbols(&p->now, expand(symbol, n, p->modes ? mode_vecs : tokens, entry, &at));
+		else
+			p->now.symbols = 0;
+	}
+	return at;
+}
+
+/* Begin the next block of a lane with the entries which passed the last one.
+ * Returns how many these are. */
+static int
+begin_lane(int k)
+PROMISE(
+	needs(k >= 0 && k < LANES)
+	writes(whole(&lanes))
+	gives(returned >= 0 && returned < OVERRUN)
+)
+{
+	const int extra = lanes.extra[k] & (OVERRUN - 1);
+	if (extra)
+		memcpy(lanes.entry[k], lanes.entry[k] + STEPS, sizeof(uint16_t) * OVERRUN);
+	return extra;
+}
+
+/* Complete a lane for this block. */
+static void
+end_lane(int k, int at)
+PROMISE(
+	needs(k >= 0 && k < LANES && at >= 0 && at < ROW)
+	writes(whole(&lanes))
+)
+{
+	const vec filler = wasm_i16x8_splat(FILLER);
+	lanes.extra[k] = at > STEPS ? at - STEPS : 0;
+	for (; at < STEPS; at += 8)
+	COUNTS(at, STEPS + 7, whole(&lanes))
+		wasm_v128_store(lanes.entry[k] + at, filler);
+}
+
+/* Complete the last unit of a partition without more symbols. Returns the end
+ * of the unit. */
+static int
+end_partition(Partition *p, uint16_t *entry, int at)
+PROMISE(
+	needs(object(p, sizeof(Partition)) && object(entry, sizeof(uint16_t) * ROW) && at >= 0 && at < STEPS)
+	writes(p->held, p->hold, whole(entry))
+	gives(returned >= 0 && returned <= STEPS)
+)
+{
+	if (p->open) {
+		/* Such a partition is alone in its lane. */
+		p->held = at % UNIT;
+		at -= p->held;
+		memcpy(p->hold, entry + at, sizeof(p->hold));
+		return at;
+	}
+	/* At least one entry: a lane switches once before a unit. */
+	const vec filler = wasm_i16x8_splat(FILLER);
+	wasm_v128_store(entry + at, filler);
+	wasm_v128_store(entry + at + 8, filler);
+	return at + UNIT - at % UNIT;
+}
+
+/* A lane switches to its next partition before this unit. */
+static void
+switch_before(int k, int unit)
+PROMISE(
+	needs(k >= 0 && k < LANES && unit >= 0 && unit <= UNITS)
+	writes(whole(&lanes))
+)
+{
+	lanes.ends[k] |= 1u << unit;
+	lanes.switches[unit] |= 1 << k;
+}
+
+/* Fill one lane for the next block, with several partitions if they are
+ * short. Returns the first partition for the other lanes. */
+static int
+fill_lane(Partition *list, int count, const Vectors tokens, int k, int next)
+PROMISE(
+	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS && k >= 0 && k < LANES && next >= 0 && next <= count)
+	writes(whole(list), whole(&lanes))
+	gives(returned >= next && returned <= count)
+)
+{
+	int at = begin_lane(k), i = lanes.tail[k];
+	while (at < STEPS && i >= 0 && i < PARTITIONS)
+	LOOP(
+		writes(at, i, next, whole(list), whole(&lanes))
+		keeps(at >= 0 && at < ROW && next >= entered(next) && next <= count)
+		lessens(count - next, i)
+	)
+	{
+		Partition *const p = &list[i];
+		at = take_symbols(p, tokens, lanes.entry[k], at);
+		if (at >= STEPS)
+			break;
+		at = end_partition(p, lanes.entry[k], at);
+		switch_before(k, at / UNIT);
+		i = p->next = next < count ? next++ : -1;
+	}
+	lanes.tail[k] = i;
+	end_lane(k, at);
 	return next;
 }
 
-/* Provide room for the output of a block. A bit rarely costs more than
- * one bit of output, but can cost seven. */
+/* Fill all lanes. Returns how many are in use, and the length of the longest. */
 static int
-partition_room(Partition *p)
+fill_lanes(Partition *list, int count, const Vectors tokens, int *next, int *units)
+PROMISE(
+	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS)
+	needs(object(next, sizeof(*next)) && *next >= 0 && *next <= count && object(units, sizeof(*units)))
+	writes(whole(list), whole(&lanes), *next, *units)
+	gives(returned >= 0 && returned <= LANES && *next >= 0 && *next <= count && *units >= 0 && *units <= UNITS)
+)
 {
-	uint8_t *out = p->coder.out;
-	if (p->limit - out >= LANE_BYTES)
-		return 1;
-	/* A large block grows by less, because memory is limited. */
-	const size_t used = out - p->start, old = p->limit - p->start;
-	const size_t size = old + (old < 1 << 17 ? old : old / 4) + LANE_BYTES;
-	uint8_t *more = realloc(p->block, size);
-	if (!more)
-		return 0;
-	if (!p->block)
-		memcpy(more, p->start, used);
-	p->block = p->start = more;
-	p->limit = more + size;
-	p->coder.out = more + used;
+	int used = 0;
+	*units = 0;
+	for (int k = 0; k < LANES; k++)
+	LOOP(
+		writes(k, used, *next, *units, whole(list), whole(&lanes))
+		keeps(k >= 0 && k <= LANES && used >= 0 && used <= k && *next >= 0 && *next <= count && *units >= 0 && *units <= UNITS)
+		lessens(LANES - k)
+	)
+	{
+		*next = fill_lane(list, count, tokens, k, *next);
+		if (lanes.part[k] < 0)
+			continue;
+		used = k + 1;
+		const int last = lanes.tail[k] >= 0 ? UNITS : 31 - __builtin_clz(lanes.ends[k] | 1);
+		if (last > *units)
+			*units = last < UNITS ? last : UNITS;
+	}
+	return used;
+}
+
+/* Code the entries of the lanes, and write the result. */
+static int
+code_lanes(Partition *list, int used, int units)
+PROMISE(
+	needs(LIST(list) && used >= 0 && used <= LANES && units >= 0 && units <= UNITS)
+	writes(whole(list), whole(&lanes), heap)
+)
+{
+	if (used > 8)
+		code_ranges_16(list, units);
+	else
+		code_ranges_8(list, units);
+	/* The longest lanes end here. After a full block the next one
+	 * begins with this. */
+	if (units < UNITS)
+		switch_lanes(list, lanes.switches[units]);
+	for (int k = 0; k < used; k++)
+	COUNTS(k, used, whole(list), whole(&lanes), heap)
+		if (!write_lane(list, k))
+			return 0;
+	for (int k = 0; k < LANES; k++)
+	COUNTS(k, LANES, whole(&lanes))
+		lanes.ends[k] >>= UNITS;
+	memcpy(lanes.switches, lanes.switches + UNITS, OVERRUN_UNITS * sizeof(lanes.switches[0]));
+	memset(lanes.switches + OVERRUN_UNITS, 0, sizeof(lanes.switches) - OVERRUN_UNITS * sizeof(lanes.switches[0]));
 	return 1;
 }
 
-/* Code all symbols of any number of partitions. Those with the most
- * symbols should come first. At most LANES of them can be open. */
-static int
-code_partitions(Partition *list, int count)
+static void
+start_lanes(Partition *list, int count)
+PROMISE(
+	needs(LIST(list) && count >= 0 && count <= PARTITIONS)
+	writes(whole(&lanes))
+)
 {
-	Partition *next = list, *const end = list + count;
 	memset(lanes.ends, 0, sizeof(lanes.ends));
 	memset(lanes.switches, 0, sizeof(lanes.switches));
-	for (int k = 0; k < LANES; k++) {
-		Partition *p = next < end ? next++ : NULL;
-		lanes.part[k] = lanes.tail[k] = p;
+	for (int k = 0; k < LANES; k++)
+	COUNTS(k, LANES, whole(&lanes))
+	{
+		const int i = k < count ? k : -1;
+		lanes.part[k] = lanes.tail[k] = i;
 		lanes.extra[k] = 0;
-		set_lane(k, p);
+		set_lane(list, k, i);
 	}
-	for (;;) {
-		int units = 0, used = 0;
-		for (int k = 0; k < LANES; k++) {
-			next = fill_lane(k, next, end);
-			if (!lanes.part[k])
-				continue;
-			if (!partition_room(lanes.part[k]))
-				return 0;
-			used = k + 1;
-			const int last = lanes.tail[k] ? UNITS : 31 - __builtin_clz(lanes.ends[k]);
-			if (last > units)
-				units = last;
-		}
+}
+
+/* Code all symbols of any number of partitions. Those with the most
+ * symbols should come first. At most LANES of them can be open. Returns 0 if
+ * memory runs out. */
+static int
+code_partitions(Partition *list, int count, size_t symbols, const Vectors tokens)
+PROMISE(
+	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS)
+	writes(whole(list), whole(&lanes), heap)
+)
+{
+	int next = count < LANES ? count : LANES;
+	start_lanes(list, count);
+	/* Each block takes a symbol or ends a partition, so there cannot be more. */
+	for (uint64_t most = (uint64_t) symbols + count + 1; most; most--)
+	LOOP(
+		writes(most, next, whole(list), whole(&lanes), heap)
+		keeps(next >= 0 && next <= count)
+		lessens(most)
+	)
+	{
+		int units;
+		const int used = fill_lanes(list, count, tokens, &next, &units);
 		if (!used)
 			return 1;
-		if (units > UNITS)
-			units = UNITS;
-		if (used > 8)
-			code_ranges_16(units);
-		else
-			code_ranges_8(units);
-		/* The longest lanes end here. After a full block the next one
-		 * begins with this. */
-		if (units < UNITS)
-			switch_lanes(lanes.switches[units]);
-		for (int k = 0; k < used; k++)
-			if (lanes.part[k])
-				write_lane(k);
-		for (int k = 0; k < LANES; k++)
-			lanes.ends[k] >>= UNITS;
-		memcpy(lanes.switches, lanes.switches + UNITS, OVERRUN_UNITS * sizeof(lanes.switches[0]));
-		memset(lanes.switches + OVERRUN_UNITS, 0, sizeof(lanes.switches) - OVERRUN_UNITS * sizeof(lanes.switches[0]));
+		if (!code_lanes(list, used, units))
+			return 0;
 	}
+	return 0;
 }
