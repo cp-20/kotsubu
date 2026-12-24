@@ -21,9 +21,10 @@ declare -A sources=(
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
     [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
+    [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide output jpeg-writer lossless predict lossy vp8 webp)
+names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff output jpeg-writer lossless predict lossy vp8 webp)
 patched() {
     cp "$BUILD_DIR/webp/src/$1" "$tmp/"
     for patch in "${@:2}"; do
@@ -42,7 +43,7 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
         emcc -std=gnu11 $flags -msimd128 -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
             -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE \
-            "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
+            "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
             -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"
         LLVM_PROFILE_FILE="$tmp/$name.raw" node "$tmp/$name.cjs" "${@:2:2}"

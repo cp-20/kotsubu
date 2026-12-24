@@ -1,0 +1,297 @@
+#include "tiff-pixels.h"
+#include <math.h>
+#include <string.h>
+#include "bytes.h"
+#include "simd.h"
+
+/* ---- Tables ---- */
+
+static void
+start_gray(TiffPixels *p)
+{
+	for (int i = 0; i < 256; i++)
+		p->palette[i] = 0xff000000 | (uint32_t) (p->inverted ? 255 - i : i) * 0x010101;
+}
+
+/* All red samples come first, then the green and the blue ones. They have 16 bits, but some
+ * programs only use eight of them. */
+static int
+start_palette(TiffPixels *p, const Tiff *t)
+{
+	const uint32_t count = 1u << t->bits;
+	if (t->palette.count < 3 * count)
+		return 422;
+	uint32_t most = 0;
+	for (uint32_t i = 0; i < 3 * count; i++) {
+		const uint32_t v = tiff_integer(t, &t->palette, i);
+		most = v > most ? v : most;
+	}
+	const int shift = most < 256 ? 0 : 8;
+	for (int i = 0; i < 256; i++)
+		p->palette[i] = 0xff000000;
+	for (uint32_t i = 0; i < count; i++)
+		for (int k = 0; k < 3; k++)
+			p->palette[i] |= (tiff_integer(t, &t->palette, k * count + i) >> shift & 255) << (16 - 8 * k);
+	return 0;
+}
+
+static int
+fixed(float v)
+{
+	return (int) (v * 65536 + 0.5);
+}
+
+static float
+between(float v, float low, float high)
+{
+	return v > low ? v < high ? v : high : low;
+}
+
+/* The tag says which samples are black and white, or how far the colors reach. */
+static int
+stretched(int v, float black, float white, float range)
+{
+	const float size = white != black ? white - black : 1;
+	return between((v - (int) black) * range / size, -4096, 4096);
+}
+
+/* Section 21 of TIFF 6.0 */
+static int
+start_ycc(TiffPixels *p, const Tiff *t)
+{
+	float luma[3] = { 0.299f, 0.587f, 0.114f }, limits[6] = { 0, 255, 128, 255, 128, 255 };
+	if (t->luma.count >= 3)
+		for (int i = 0; i < 3; i++)
+			luma[i] = tiff_real(t, &t->luma, i);
+	if (t->black_white.count >= 6)
+		for (int i = 0; i < 6; i++)
+			limits[i] = tiff_real(t, &t->black_white, i);
+	for (int i = 0; i < 6; i++)
+		if (!(limits[i] > -1e9f && limits[i] < 1e9f))
+			return 415;
+	if (luma[0] != luma[0] || luma[1] != luma[1] || luma[1] == 0 || luma[2] != luma[2])
+		return 415;
+	const float red = 2 - 2 * luma[0], blue = 2 - 2 * luma[2];
+	const int to_red = fixed(between(red, 0, 2)), to_blue = fixed(between(blue, 0, 2));
+	const int green_r = fixed(between(luma[0] * red / luma[1], 0, 2)), green_b = fixed(between(luma[2] * blue / luma[1], 0, 2));
+	for (int i = 0; i < 256; i++) {
+		const int cr = stretched(i - 128, limits[4] - 128, limits[5] - 128, 127);
+		const int cb = stretched(i - 128, limits[2] - 128, limits[3] - 128, 127);
+		p->brightness[i] = stretched(i, limits[0], limits[1], 255);
+		p->red[i] = (to_red * cr + 32768) >> 16;
+		p->blue[i] = (to_blue * cb + 32768) >> 16;
+		p->green_r[i] = -green_r * cr;
+		p->green_b[i] = -green_b * cb + 32768;
+	}
+	return 0;
+}
+
+/* Section 23 of TIFF 6.0. The white point is usually that of paper in the light of D50. */
+static int
+start_lab(TiffPixels *p, const Tiff *t)
+{
+	const float sum = 96.4250f + 100 + 82.4680f;
+	float x = 96.4250f / sum, y = 100 / sum;
+	if (t->white.count >= 2) {
+		x = tiff_real(t, &t->white, 0);
+		y = tiff_real(t, &t->white, 1);
+	}
+	if (!(x >= 0 && y > 0))
+		return 415;
+	p->white_x = x / y * 100;
+	p->white_z = (1 - x - y) / y * 100;
+	for (int i = 0; i <= 1500; i++)
+		p->curve[i] = (uint8_t) (255 * pow(i / 1500., 1 / 2.4) + 0.5);
+	return 0;
+}
+
+int
+tiff_pixels_start(TiffPixels *p, const Tiff *t)
+{
+	p->colors = t->colors;
+	p->inverted = t->inverted;
+	p->alpha = t->alpha;
+	p->step = t->planar ? tiff_used(t) : t->samples;
+	p->wide = t->colors == TIFF_LAB && t->bits == 16;
+	p->across = t->across_y;
+	p->down = t->down_y;
+	switch (t->colors) {
+	case TIFF_GRAY:
+		start_gray(p);
+		return 0;
+	case TIFF_PALETTE:
+		return start_palette(p, t);
+	case TIFF_YCC:
+		return start_ycc(p, t);
+	case TIFF_LAB:
+		return start_lab(p, t);
+	default:
+		return 0;
+	}
+}
+
+/* ---- Single pixels ---- */
+
+static uint8_t
+clamped(int v)
+{
+	return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+INLINE void
+put_pixel(uint8_t *out, unsigned r, unsigned g, unsigned b)
+{
+	const uint32_t v = 0xff000000 | r << 16 | g << 8 | b;
+	memcpy(out, &v, 4);
+}
+
+INLINE void
+ycc_pixel(const TiffPixels *p, uint8_t *out, int y, int cb, int cr)
+{
+	const int v = p->brightness[y];
+	put_pixel(out, clamped(v + p->red[cr]), clamped(v + ((p->green_b[cb] + p->green_r[cr]) >> 16)), clamped(v + p->blue[cb]));
+}
+
+/* The inverse of the cube root in CIE 1976 L*a*b* */
+static float
+cubed(float white, float v)
+{
+	return v < 0.2069f ? white * (v - 0.13793f) / 7.787f : white * v * v * v;
+}
+
+/* The luminance of a screen from 0 to 100 has a level from 1 to 100. */
+static uint8_t
+screen_level(const TiffPixels *p, float v)
+{
+	return p->curve[(int) ((between(v, 1, 100) - 1) / (99.f / 1500))];
+}
+
+/* L goes from 0 to 65535, and the others from -32768 to 32767. */
+static void
+lab_pixel(const TiffPixels *p, uint8_t *out, int l, int a, int b)
+{
+	const float L = l * 100.f / 65535;
+	float Y, root;
+	if (L < 8.856f) {
+		Y = L * 100 / 903.292f;
+		root = 7.787f * (Y / 100) + 16 / 116.f;
+	}
+	else {
+		root = (L + 16) / 116;
+		Y = 100 * root * root * root;
+	}
+	const float X = cubed(p->white_x, a / 256.f / 500 + root), Z = cubed(p->white_z, root - b / 256.f / 200);
+	put_pixel(out, screen_level(p, 3.2410f * X - 1.5374f * Y - 0.4986f * Z), screen_level(p, -0.9692f * X + 1.8760f * Y + 0.0416f * Z),
+		screen_level(p, 0.0556f * X - 0.2040f * Y + 1.0570f * Z));
+}
+
+/* ---- Rows ---- */
+
+static void
+rgb_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+{
+	const int step = p->step;
+	int x = 0;
+	if (step == 3) {
+		const vec order = KEPT8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1), opaque = wasm_i32x4_splat(0xff000000);
+		for (; x < count; x += 4)
+			wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + 3 * x), order), opaque));
+		return;
+	}
+	if (step == 4) {
+		const vec order = KEPT8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+		const vec opaque = wasm_i32x4_splat(p->alpha ? 0 : 0xff000000);
+		for (; x < count; x += 4)
+			wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + 4 * x), order), opaque));
+		return;
+	}
+	for (; x < count; x++, in += step) {
+		put_pixel(out + 4 * x, in[0], in[1], in[2]);
+		if (p->alpha)
+			out[4 * x + 3] = in[3];
+	}
+}
+
+/* Gray and palettes */
+static void
+table_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+{
+	const int step = p->step;
+	for (int x = 0; x < count; x++, in += step) {
+		memcpy(out + 4 * x, p->palette + in[0], 4);
+		if (p->alpha)
+			out[4 * x + 3] = in[1];
+	}
+}
+
+/* The light which two inks leave, like in JPEG files */
+static unsigned
+left_light(unsigned a, unsigned b)
+{
+	return ((255 - a) * (255 - b) + 127) / 255;
+}
+
+static void
+other_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+{
+	const int step = p->step, channels = p->colors == TIFF_CMYK ? 4 : 3;
+	for (int x = 0; x < count; x++, out += 4) {
+		if (p->wide) {
+			uint16_t v[3];
+			memcpy(v, in + 2 * (size_t) step * x, 6);
+			lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
+			if (p->alpha) {
+				uint16_t a;
+				memcpy(&a, in + 2 * ((size_t) step * x + 3), 2);
+				out[3] = (a + 128) / 257;
+			}
+			continue;
+		}
+		const uint8_t *const s = in + (size_t) step * x;
+		if (p->colors == TIFF_CMYK)
+			put_pixel(out, left_light(s[0], s[3]), left_light(s[1], s[3]), left_light(s[2], s[3]));
+		else if (p->colors == TIFF_YCC)
+			ycc_pixel(p, out, s[0], s[1], s[2]);
+		else
+			lab_pixel(p, out, s[0] * 257, (int8_t) s[1] * 256, (int8_t) s[2] * 256);
+		if (p->alpha)
+			out[3] = s[channels];
+	}
+}
+
+/* The colors of transparent pixels are multiplied by their alpha. Undo that. */
+static void
+separate_alpha(uint8_t *row, int count)
+{
+	for (int x = 0; x < count; x++, row += 4) {
+		const unsigned a = row[3];
+		if (a == 255 || !a)
+			continue;
+		for (int k = 0; k < 3; k++)
+			row[k] = row[k] >= a ? 255 : (row[k] * 255 + a / 2) / a;
+	}
+}
+
+void
+tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count)
+{
+	if (p->colors == TIFF_RGB)
+		rgb_row(p, samples, out, count);
+	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
+		table_row(p, samples, out, count);
+	else
+		other_row(p, samples, out, count);
+	if (p->alpha == TIFF_ASSOCIATED)
+		separate_alpha(out, count);
+}
+
+void
+tiff_shared_pixels(const TiffPixels *p, const uint8_t *units, int k, uint8_t *out, int count)
+{
+	const int across = p->across, colors = across * p->down;
+	units += k * across;
+	const int cb = colors - k * across;
+	for (int x = 0; x < count; x += across, units += colors + 2)
+		for (int i = 0; i < across; i++)
+			ycc_pixel(p, out + 4 * (x + i), units[i], units[cb], units[cb + 1]);
+}
