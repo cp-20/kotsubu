@@ -67,7 +67,8 @@ PROMISE(
 	return 1;
 }
 
-/* Read everything in front of the first frame. */
+/* Read everything in front of the first image data. All frames need it, also what
+ * stands behind the first frame control. */
 static int
 read_start(Animation *a, uint32_t *w, uint32_t *h)
 PROMISE(
@@ -77,6 +78,7 @@ PROMISE(
 )
 {
 	Chunk c;
+	size_t control = 0;
 	a->png.at = 8;
 	a->frames = 0;
 	if (!next_chunk(a, &c) || c.type != IHDR || c.n != 13)
@@ -85,8 +87,8 @@ PROMISE(
 	*h = big32(a->data + c.at + 4);
 	for (;;)
 	LOOP(
-		writes(c, a->png.at, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
-		keeps(a->png.at >= HEADER && a->png.at <= a->size)
+		writes(c, control, a->png.at, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
+		keeps(a->png.at >= HEADER && a->png.at <= a->size && control <= a->size)
 		lessens(a->size - a->png.at)
 	)
 	{
@@ -102,9 +104,11 @@ PROMISE(
 					return 0;
 				a->png.kept[i] = at;
 			}
-		/* The first frame can have the data of the still picture. */
-		if (c.type == FCTL || c.type == IDAT) {
-			a->png.at = at;
+		if (c.type == FCTL && !control)
+			control = at;
+		/* If there is no control, this is a still picture and not a frame. */
+		if (c.type == IDAT) {
+			a->png.at = control ? control : at;
 			return a->frames > 0;
 		}
 	}

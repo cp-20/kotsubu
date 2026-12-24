@@ -283,6 +283,19 @@ test("the largest results", async () => {
     }
 });
 
+test("all frames of a PNG file use the chunks behind the first frame control", async () => {
+    const palette = chunk("PLTE", Buffer.from(Array.from({ length: 48 }, (_, i) => i * 91 & 255))), alpha = chunk("tRNS", Buffer.from([0, 90, 255]));
+    const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(icc)]));
+    const file = apngOf(60, 40, { type: 3, chunks: [color, palette, alpha], frames: [1, 2, 3].map(i => ({ x: 0, y: 0, w: 60, h: 40, delay: 1, unit: 10, gone: 0, blend: 0,
+        rows: Buffer.from(Array.from({ length: 61 * 40 }, (_, k) => k % 61 ? (k * i >> 2) % 16 : 0)) })) });
+    const parts = [];
+    for (let at = 8, end; at < file.length; at = end) parts.push(file.subarray(at, end = at + 12 + file.readUInt32BE(at)));
+    const [header, control, ...rest] = parts, first = rest.findIndex(x => x.includes("fcTL"));
+    const moved = Buffer.concat([file.subarray(0, 8), header, rest[first], control, ...rest.slice(0, first), ...rest.slice(first + 1)]);
+    for (const options of [{ quality: 100 }, { format: "png" }]) await same(moved, file, options);
+    assert(Buffer.from((await convert(moved)).data).includes(icc));
+});
+
 test("an animation of opaque frames that leave a part of the canvas empty says that it has alpha", async () => {
     const frame = (x, w, color) => ({ x, y: 4, w, h: 9, delay: 1, unit: 10, gone: 0, blend: 0,
         rows: Buffer.alloc(9 * (3 * w + 1), Buffer.concat([Buffer.alloc(1), Buffer.alloc(3 * w, color)])) });
