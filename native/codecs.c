@@ -107,7 +107,7 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 	img->width = fit_width(w, h, x, y);
 	img->height = fit_height(w, h, x, y);
 	img->resized = w != img->width || h != img->height;
-	return img->width * img->height > (img->lossless ? MOST_LOSSLESS : MOST_RESULT) ? 413 : 0;
+	return acceptable(img->width, img->height, img->lossless ? MOST_LOSSLESS : MOST_RESULT) ? 0 : 413;
 }
 
 int
@@ -122,13 +122,14 @@ exchange_sides(Image *img)
 	const int swap = img->width;
 	img->width = img->height;
 	img->height = swap;
+	exchanged(img->width, img->height);
 }
 
 int
 new_frame(Image *img)
 {
-	const size_t bytes = 4 * img->width * img->height;
-	img->frame = img->animated ? calloc(1, bytes) : malloc(bytes);
+	const size_t size = picture_size(img->width, img->height);
+	img->frame = img->animated ? calloc(1, size) : malloc(size);
 	return img->frame ? 0 : 413;
 }
 
@@ -169,7 +170,7 @@ prepare_planes(Image *img, int orientation)
 {
 	if (orientation >= 5)
 		exchange_sides(img);
-	img->planes = malloc(vp8_stride(img->width) * vp8_rows(img->height) * 3 / 2);
+	img->planes = malloc(planes_bytes(img));
 	return img->planes ? 0 : 413;
 }
 

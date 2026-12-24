@@ -4,8 +4,10 @@
 #include <stdint.h>
 #include <webp/encode.h>
 #include <webp/mux_types.h>
+#include "contracts.h"
 #include "exif.h"
 #include "geometry.h"
+#include "lines.h"
 #include "output.h"
 #include "resize.h"
 
@@ -37,19 +39,62 @@ typedef struct {
 	WebPData profile;
 } Image;
 
+/* In promises: the sides of the result, and the memory for it. The planes consist
+ * of complete macroblocks. */
+#define SIDES(img) ((img)->width >= 1 && (img)->width <= MOST_SAMPLES && (img)->height >= 1 && (img)->height <= MOST_SAMPLES)
+#define FRAME(img) (SIDES(img) && RESULT_PIXELS(img) <= 1 << 26 && object((img)->frame, 4 * RESULT_PIXELS(img)))
+#define RESULT_PIXELS(img) PRODUCT((img)->width, (img)->height)
+#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) <= 3 << 25 && object((img)->planes, PLANES_BYTES(img)))
+#define PLANES_BYTES(img) (PRODUCT(((img)->height + 15) & ~15, ((img)->width + 15) & ~15) / 2 * 3)
+static inline uint32_t
+planes_bytes(const Image *img)
+PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned <= 3 << 25))
+{
+	return product((img->height + 15) & ~15, (img->width + 15) & ~15) / 2 * 3;
+}
+
+/* In promises: a filter whose result is this picture */
+#define FILTER_OF(img) (FILTER((img)->filter) && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img))
+#define ANY_FILTER(f) ((f) == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
+
 /* Check the size of the source, and choose that of the result. */
-int dimensions_limit(Image *img, int w, int h, int pixels);
+int dimensions_limit(Image *img, int w, int h, int pixels)
+PROMISE(
+	needs(object(img, sizeof(Image)))
+	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+);
 int dimensions(Image *img, int w, int h);
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact);
 int palette_art(const uint8_t *bgra, size_t pixels);
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent);
-int prepare(Image *img, int w, int h, int orientation, int alpha);
+/* Get the frame, and a filter if a picture with w x h pixels has to be reduced
+ * or turned. */
+int prepare(Image *img, int w, int h, int orientation, int alpha)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
+	gives(returned ? img->frame == NULL && ANY_FILTER(img->filter) :
+		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
+);
 /* Allocate the frame for the result. Its content is undefined for a still. */
-int new_frame(Image *img);
+int new_frame(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img))
+	writes(pointer(img->frame), heap)
+	gives(returned ? img->frame == NULL : FRAME(img))
+);
 void free_frame(Image *img);
 /* Everything except for the frame or the planes, once these are complete */
 void free_source(Image *img);
-int prepare_planes(Image *img, int orientation);
+int prepare_planes(Image *img, int orientation)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img))
+	writes(img->width, img->height, pointer(img->planes), heap)
+	gives(img->width == (orientation >= 5 ? before(img->height) : before(img->width)))
+	gives(img->height == (orientation >= 5 ? before(img->width) : before(img->height)))
+	gives(returned ? img->planes == NULL : PLANES(img))
+);
 int from_pixels(Image *img, int w, int h, int orientation, int alpha);
 int encode_webp(const WebPConfig *config, Image *img, Output *out);
 void prepare_encoding(const Image *img, WebPConfig *config);
@@ -64,4 +109,8 @@ int encode_still(Image *img, WebPConfig *config, Output *out);
 int decode_still(Image *img);
 int decode_tiff(Image *img);
 int add_rgb_profile(const WebPData *profile, int w, int h, Output *file);
-int save_profile(Image *img, const uint8_t *profile, size_t length);
+int save_profile(Image *img, const uint8_t *profile, size_t length)
+PROMISE(
+	needs(object(img, sizeof(Image)) && length <= 1 << 28 && object(profile, length))
+	writes(img->profile, heap)
+);
