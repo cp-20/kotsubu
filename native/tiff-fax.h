@@ -9,7 +9,10 @@ enum FaxKind {
 	FAX_GROUP3, FAX_GROUP3_2D, FAX_GROUP4,
 };
 
-enum { FAX_BITS = 13 };          /* the longest code of a run */
+enum {
+	FAX_BITS = 13,                 /* the longest code of a run */
+	FAX_STEP_BITS = 7,             /* and of a step in two dimensions */
+};
 
 typedef struct {
 	const uint8_t *in;
@@ -25,6 +28,8 @@ typedef struct {
 	/* The runs of white and black for the next bits: their length * 16 + the bits of the
 	 * code, or 0 if there is no such code */
 	uint16_t runs[2][1 << FAX_BITS];
+	/* What the next bits say in two dimensions: the step * 16 + the bits of its code, or 0 */
+	uint8_t steps[1 << FAX_STEP_BITS];
 } TiffFax;
 
 TiffFax *tiff_fax_new(enum FaxKind kind, int w);

@@ -11,6 +11,7 @@
 
 enum { SOF0 = 0xc0, SOF1, SOF3 = 0xc3, DHT = 0xc4, RST0 = 0xd0, SOI = 0xd8, EOI, SOS, DQT, DRI = 0xdd, APP0 = 0xe0, APP1, APP14 = 0xee, COM = 0xfe };
 enum { NO_TRANSFORM, FROM_YCC };
+enum { MOST_PART_PIXELS = 1 << 18 };
 
 /* ---- A file from its parts ---- */
 
@@ -43,14 +44,14 @@ put16(Writer *w, unsigned v)
 /* What the reader can only know from the TIFF file: how to turn the picture, and what
  * three components mean */
 static void
-put_start(Writer *w, const Tiff *t, int transform)
+put_start(Writer *w, const Tiff *t, int orientation, int transform)
 {
 	static const uint8_t exif[] = "Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0";
 	put_marker(w, SOI);
 	put_marker(w, APP1);
 	put16(w, 2 + sizeof(exif) - 1 + 8);
 	put(w, exif, sizeof(exif) - 1);
-	put(w, (const uint8_t[8]) { t->orientation }, 8);
+	put(w, (const uint8_t[8]) { orientation }, 8);
 	if (tiff_step(t) != 3)
 		return;
 	put_marker(w, APP14);
@@ -193,7 +194,7 @@ join_strips(const Tiff *t, uint8_t **file, size_t *file_size)
 	if (!w.out)
 		return 413;
 	*file = w.out;
-	put_start(&w, t, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
+	put_start(&w, t, t->orientation, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
 	size_t at = 0;
 	Segment s;
 	while (next_segment(t->file + t->tables.at, t->tables.count, &at, &s) && s.marker != EOI)
@@ -259,10 +260,18 @@ read_as_file(Image *img, uint8_t *file, size_t size)
 	return status;
 }
 
+/* Would a JPEG file with these samples have the same colors? */
+static int
+is_usual(const Tiff *t)
+{
+	return !t->planar && !t->alpha && !t->inverted && t->samples == t->channels &&
+		(t->colors == TIFF_GRAY || t->colors == TIFF_RGB || t->colors == TIFF_CMYK);
+}
+
 int
 tiff_jpeg_picture(Image *img, const Tiff *t)
 {
-	if (t->planar || t->alpha || t->inverted || t->samples != t->channels || (t->colors != TIFF_GRAY && t->colors != TIFF_RGB && t->colors != TIFF_CMYK))
+	if (!is_usual(t))
 		return 415;
 	uint8_t *file = NULL;
 	size_t size;
@@ -270,6 +279,47 @@ tiff_jpeg_picture(Image *img, const Tiff *t)
 	if (!status)
 		status = read_as_file(img, file, size);
 	free(file);
+	return status;
+}
+
+int
+tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels)
+{
+	const uint8_t *in;
+	size_t size, at = 0;
+	*pixels = NULL;
+	if (t->joined || !is_usual(t) || t->part_w * (size_t) t->part_h > MOST_PART_PIXELS || tiff_part(t, part, &in, &size) || size > MOST_FILE)
+		return 415;
+	Writer w = { malloc(START_ROOM + t->tables.count + size), 0, 0 };
+	if (!w.out)
+		return 413;
+	Segment s;
+	put_start(&w, t, 1, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
+	while (next_segment(t->file + t->tables.at, t->tables.count, &at, &s) && s.marker != EOI)
+		if (s.marker == DQT || s.marker == DHT)
+			put(&w, s.data, s.size);
+	/* The part can have application data, which would change its colors. */
+	Header h;
+	int status = read_header(&h, in, size, t->samples, NULL);
+	if (!status && (big16(h.frame.data + 7) != (unsigned) t->part_w || big16(h.frame.data + 5) < (unsigned) rows || big16(h.frame.data + 5) > (unsigned) t->part_h))
+		status = 415;
+	at = 0;
+	while (!status && next_segment(in, h.end, &at, &s))
+		if (s.marker < APP0 && s.marker != SOI)
+			put(&w, s.data, s.size);
+	if (!status) {
+		put(&w, in + h.end, size - h.end);
+		/* Lossy WebP files would only need the planes, but the resizer needs pixels here. */
+		Image one = { .src = w.out, .len = w.at, .type = 0xff, .lossless = img->lossless, .careful = img->careful,
+			.budget = img->budget, .target = img->target == WEBP_OUT && !img->lossless ? JPEG_OUT : img->target };
+		JpegReader *const reader = jpeg_reader_new();
+		status = reader ? jpeg_reader_push(reader, &one, 1) : 413;
+		jpeg_reader_free(reader);
+		if (status)
+			free_frame(&one);
+		*pixels = one.frame;
+	}
+	free(w.out);
 	return status;
 }
 
@@ -379,7 +429,7 @@ put_old_header(Writer *w, const Tiff *t)
 static int
 put_old_file(Writer *w, const Tiff *t, const Joined *j)
 {
-	put_start(w, t, tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
+	put_start(w, t, t->orientation, tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
 	size_t start = 0;
 	Header h = { 0 };
 	const uint8_t *header = w->out + w->at;

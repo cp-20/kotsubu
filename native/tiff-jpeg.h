@@ -11,6 +11,10 @@ int tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size);
 /* Read the whole picture. If the result is 415, nothing has changed, and it has to be read by parts. */
 int tiff_jpeg_picture(Image *img, const Tiff *t);
 
+/* Read a part that is not too large as a JPEG file. This is faster than libjpeg. pixels: it with
+ * all of its rows, which must be freed. Returns 415 if libjpeg has to read it. */
+int tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels);
+
 typedef struct TiffJpeg TiffJpeg;
 TiffJpeg *tiff_jpeg_new(const Tiff *t);
 void tiff_jpeg_free(TiffJpeg *j);

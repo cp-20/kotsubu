@@ -54,7 +54,8 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 		return 413;
 	img->width = w;
 	img->height = h;
-	img->resized = target;
+	/* A part of a JPEG picture has no limits for its size. */
+	img->resized = target && img->bound_w;
 	return 0;
 }
 
@@ -634,7 +635,7 @@ write_wide_tile(File *data, const Kind *k, const uint8_t *part, size_t size)
 	Kind one = *k;
 	one.w = k->tile_w;
 	one.h = one.strip_h = k->tile_h;
-	one.tile_w = one.wide = 0;
+	one.tile_w = one.wide = one.turned = 0;
 	File f = { 0 };
 	TIFF *t = open_file(&f, k->mode);
 	write_tags(t, &one);

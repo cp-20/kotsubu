@@ -22,11 +22,9 @@ static const uint16_t long_codes[13] = {
 	2056, 2060, 2061, 4114, 4115, 4116, 4117, 4118, 4119, 4124, 4125, 4126, 4127,
 };
 
-/* What the next seven bits say in two dimensions: the step and the bits of its code. The steps
- * up to 6 change the color near to the place where it changes above, from 3 pixels to the left
+/* The steps in two dimensions. Those up to 6 change the color near the place where it changes above, from 3 pixels to the left
  * to 3 to the right. */
 enum { RUNS = 7, PASS };
-enum { STEP_BITS = 7 };
 
 static unsigned
 two_dimensional(unsigned bits)
@@ -37,7 +35,7 @@ two_dimensional(unsigned bits)
 		{ 67, 6, 5 }, { 66, 6, 1 }, { 131, 7, 6 }, { 130, 7, 0 },
 	};
 	for (unsigned i = 0; i < sizeof(steps) / 3; i++)
-		if ((bits | 1 << STEP_BITS) >> (STEP_BITS - steps[i][1]) == steps[i][0])
+		if ((bits | 1 << FAX_STEP_BITS) >> (FAX_STEP_BITS - steps[i][1]) == steps[i][0])
 			return steps[i][2] << 4 | steps[i][1];
 	return 0;
 }
@@ -70,6 +68,8 @@ tiff_fax_new(enum FaxKind kind, int w)
 		tiff_fax_free(z);
 		return NULL;
 	}
+	for (unsigned i = 0; i < 1 << FAX_STEP_BITS; i++)
+		z->steps[i] = two_dimensional(i);
 	for (int color = 0; color < 2; color++) {
 		for (int i = 0; i < 64 + 27; i++)
 			add_code(z->runs[color], codes[color][i], i < 64 ? i : 64 * (i - 63));
@@ -186,7 +186,7 @@ read_steps(TiffFax *z)
 	int at = -1, next = 0;
 	while (at < w) {
 		const int from = at < 0 ? 0 : at, color = z->changes & 1;
-		const unsigned entry = two_dimensional(peek(z, STEP_BITS)), step = entry >> 4;
+		const unsigned entry = z->steps[peek(z, FAX_STEP_BITS)], step = entry >> 4;
 		if (!entry)
 			return -1 - from;
 		z->bit += entry & 15;

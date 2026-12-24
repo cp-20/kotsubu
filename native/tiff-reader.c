@@ -163,6 +163,27 @@ read_webp_part(Reader *r, uint32_t part, int rows)
 	return webp_read(data->in, &file.still, take_webp_rows, r);
 }
 
+/* A part whose rows are ready at once. Returns 415 if libjpeg has to read it. */
+static int
+read_jpeg_part(Reader *r, uint32_t part, int rows)
+{
+	const Tiff *const t = r->t;
+	const int left = t->w - r->x, w = t->part_w < left ? t->part_w : left;
+	uint8_t *pixels;
+	const int status = tiff_jpeg_part(r->img, t, part, rows, &pixels);
+	if (status)
+		return status;
+	for (int y = 0; y < rows; y += BATCH) {
+		const int n = rows - y < BATCH ? rows - y : BATCH;
+		for (int k = 0; k < n; k++)
+			memcpy(place(r, r->x, r->y + y + k), pixels + 4 * (size_t) (y + k) * t->part_w, 4 * (size_t) w);
+		if (t->columns == 1)
+			finish_rows(r, r->y + y + n);
+	}
+	free(pixels);
+	return 0;
+}
+
 static int
 read_part(Reader *r, int column, int row)
 {
@@ -174,6 +195,11 @@ read_part(Reader *r, int column, int row)
 	r->y = y;
 	if (t->compression == TIFF_WEBP)
 		return read_webp_part(r, part, left);
+	if (t->compression == TIFF_JPEG) {
+		const int status = read_jpeg_part(r, part, left);
+		if (status != 415)
+			return status;
+	}
 	for (int i = 0; i < r->plane_count; i++) {
 		const int status = tiff_rows_start(&r->planes[i], part + i * all, left);
 		r->chained[i] = 0;
