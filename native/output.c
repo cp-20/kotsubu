@@ -242,7 +242,7 @@ static int
 drop_first(Output *o)
 PROMISE(
 	needs(object(o, sizeof(Output)))
-	writes(o->first, heap)
+	writes(pointer(o->first), heap)
 	gives(!returned || heap_now < before(heap_now))
 )
 {
