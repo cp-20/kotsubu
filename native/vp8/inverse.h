@@ -1,5 +1,5 @@
 /* The inverse transform of 4x4 blocks in VP8 (RFC 6386, 14.4), for the encoder
- * and for the decoder in libwebp. test/formulas.py proves the compiled code. */
+ * and the decoder. test/formulas.py proves the compiled code. */
 #pragma once
 #include "../simd.h"
 

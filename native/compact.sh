@@ -31,8 +31,6 @@ patched enc/predictor_enc.c predict
 patched enc/backward_references_enc.c search chain
 patched utils/palette.c palette
 patched dec/vp8l_dec.c rows
-patched dec/vp8_dec.c segments
-patched dec/frame_dec.c level transform
 
 # The memory is limited, so do not claim more than necessary.
 emscripten=$(dirname "$(readlink -f "$(command -v emcc)")")
@@ -69,7 +67,7 @@ done
 emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
     "$here"/{apng,areas,bmp,codecs,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-file,webp-reader,zlib-reader}.c \
-    "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/encoder.c "$here"/complete/{codec,tiff,tiff-tags}.c "${webp[@]}" "${memory[@]}" \
+    "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/{codec,tiff,tiff-tags}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \

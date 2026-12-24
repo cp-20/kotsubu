@@ -686,9 +686,9 @@ def lossy_block(execute):
         yield from ((out[4 * x + y], pixel(rows[y][x] + whole(m.prediction[4 * x + y]))) for y in range(4) for x in range(4))
 
 
-@proof('LOSSY', (0,), (1,))
+@proof('DECODER', (0,), (1,))
 def lossy_decoded(execute, constant):
-    """The same in libwebp's decoder, where rows of pixels are 32 bytes apart"""
+    """The same in the decoder, where rows of pixels are 32 bytes apart"""
     def prepare(m):
         m.write(IN, [z3.BitVecVal(0, 16)] * 16, 16)
         m.values, m.pixels = samples(m, 'c', IN, 1 if constant else 16, 16), samples(m, 'p', OUT, 4 * 32)

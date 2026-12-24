@@ -1,7 +1,7 @@
 /* webp-reader.c and the patches for libwebp's decoder against the decoder as it
  * is: random lossless streams with every feature of the format, lossy pictures
- * with such streams for the transparency, lossy frames that no encoder writes,
- * and damaged files. The limits for the memory are much lower here, so that
+ * with such streams for the transparency, and damaged files. vp8.c has more kinds
+ * of lossy pictures. The limits for the memory are much lower here, so that
  * small pictures reach them. */
 #include <webp/decode.h>
 #include <webp/encode.h>
@@ -24,33 +24,12 @@ static unsigned window, added, groups_size;
 #define VP8LGetInfo our_info
 #define ReadHuffmanCodesHelper our_codes
 #define WebPGetDecoderVersion our_version
-#define VP8InitIoInternal our_io
-#define VP8New our_lossy_new
-#define VP8Status our_status
-#define VP8StatusMessage our_message
-#define VP8Delete our_lossy_delete
-#define VP8SetError our_error
-#define VP8CheckSignature our_lossy_signature
-#define VP8GetInfo our_lossy_info
-#define VP8GetHeaders our_lossy_headers
-#define VP8DecodeMB our_macroblock
-#define VP8InitScanline our_scanline
-#define VP8Decode our_lossy_image
-#define VP8Clear our_clear
-#define VP8InitDithering our_dithering
-#define VP8ProcessRow our_row
-#define VP8EnterCritical our_enter
-#define VP8ExitCritical our_exit
-#define VP8GetThreadMethod our_threads
-#define VP8InitFrame our_frame
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "vp8l_dec.c"
-#include "vp8_dec.c"
-#include "frame_dec.c"
 #include "../webp-reader.c"
 #pragma clang diagnostic pop
-#include "src/enc/vp8i_enc.h"
+#include "vp8.h"
 
 /* ---- What the reader needs from the other files ---- */
 
@@ -420,139 +399,6 @@ lossy(int w, int h, int most_groups)
 	return finish_file(data, to);
 }
 
-/* ---- Lossy frames that no encoder writes ---- */
-
-static int
-nearest(int v, int low, int high)
-{
-	return v < low ? low : v > high ? high : v;
-}
-
-/* A pass of the inverse transform (RFC 6386, 14.4) */
-static void
-exact_pass(const int in[4], int out[4])
-{
-	const int a = in[0] + in[2], b = in[0] - in[2];
-	const int c = (in[1] * 35468 >> 16) - in[3] - (in[3] * 20091 >> 16);
-	const int d = in[1] + (in[1] * 20091 >> 16) + (in[3] * 35468 >> 16);
-	const int sums[4] = { a + d, b + c, b - c, a - d };
-	memcpy(out, sums, sizeof(sums));
-}
-
-static long large_sums;
-
-/* The library gets this for the comparison. Its own one has 16 bits for the last
- * sums, but in valid frames only the numbers before them always fit there. */
-static void
-exact_transform(const int16_t *in, uint8_t *to, int two)
-{
-	for (int k = 0; k <= two; k++, in += 16, to += 4) {
-		int t[4][4], row[4];
-		for (int x = 0; x < 4; x++)
-			exact_pass((const int[]) { in[x], in[4 + x], in[8 + x], in[12 + x] }, t[x]);
-		for (int y = 0; y < 4; y++) {
-			for (int x = 0; x < 4; x++)
-				row[x] = nearest(t[x][y], -32768, 32767);
-			row[0] += 4;
-			exact_pass(row, row);
-			for (int x = 0; x < 4; x++) {
-				large_sums += row[x] != nearest(row[x], -32768, 32767);
-				to[BPS * y + x] = nearest(to[BPS * y + x] + (row[x] >> 3), 0, 255);
-			}
-		}
-	}
-}
-
-static long bare_segments, large_levels;
-
-/* A frame with random numbers in its header, and random bytes for the levels of
- * its macroblocks. The library is wrong about segments without numbers, and
- * about filters beyond 63. If the numbers are spelled out, the frame has the
- * same meaning without these. */
-static File
-rare(int w, int h, int spelled)
-{
-	const int blocks = (w + 15) / 16 * ((h + 15) / 16), filter = some(4) ? some(64) : 0;
-	const int segments = some(4) > 0, map = segments && some(4), numbers = some(2), absolute = numbers && some(2);
-	const int adjusted = some(2), skips = some(2), parts = some(4);
-	int chances[3];
-	VP8BitWriter b;
-	if (!VP8BitWriterInit(&b, 1000))
-		abort();
-	VP8PutBits(&b, segments, 3);
-	if (segments) {
-		VP8PutBits(&b, map << 1 | numbers | spelled, 2);
-		if (numbers || spelled)
-			VP8PutBits(&b, absolute, 1);
-		for (int i = 0; i < 8; i++) {
-			const int bits = i < 4 ? 7 : 6, base = i < 4 || absolute ? 0 : filter;
-			int change = numbers ? (int) some(2 << bits) - (1 << bits) : 0;
-			change += change == -(1 << bits);
-			if (i >= 4 && spelled)
-				change = nearest(base + change, 0, 63) - base;
-			large_levels += i >= 4 && base + change > 63;
-			if (numbers || spelled)
-				VP8PutSignedBits(&b, change, bits);
-		}
-		for (int i = 0; i < 3 * map; i++)
-			VP8PutBits(&b, 256 | (chances[i] = 1 + some(255)), 9);
-		bare_segments += !numbers && !spelled;
-	}
-	VP8PutBits(&b, some(4) == 0, 1);
-	VP8PutBits(&b, filter, 6);
-	VP8PutBits(&b, some(8), 3);
-	VP8PutBits(&b, 3 * adjusted, 1 + adjusted);
-	for (int i = 0; i < 8 * adjusted; i++)
-		VP8PutSignedBits(&b, some(127) - 63, 6);
-	VP8PutBits(&b, parts, 2);
-	VP8PutBits(&b, some(128), 7);
-	for (int i = 0; i < 5; i++)
-		VP8PutSignedBits(&b, some(31) - 15, 4);
-	VP8PutBits(&b, 0, 1);
-	/* The lower the chances for zeros are, the larger are the levels. */
-	const uint8_t *const updates = VP8CoeffsUpdateProba[0][0][0];
-	const int most = 1 + some(255);
-	for (int i = 0; i < 4 * 8 * 3 * 11; i++)
-		if (VP8PutBit(&b, some(2), updates[i]))
-			VP8PutBits(&b, 1 + some(most), 8);
-	VP8PutBits(&b, skips * (256 | 128), 1 + 8 * skips);
-	for (int i = 0; i < blocks; i++) {
-		if (map) {
-			const int s = some(4);
-			VP8PutBit(&b, s >> 1, chances[0]);
-			VP8PutBit(&b, s & 1, chances[1 + (s >> 1)]);
-		}
-		if (skips)
-			VP8PutBit(&b, some(4) == 0, 128);
-		/* The average of the neighbours, for the whole macroblock or 16 times */
-		if (VP8PutBit(&b, some(2), 145))
-			VP8PutBit(&b, VP8PutBit(&b, 0, 156), 163);
-		else
-			for (int k = 0; k < 16; k++)
-				VP8PutBit(&b, 0, 231);
-		const int color = some(4);
-		if (VP8PutBit(&b, color > 0, 142) && VP8PutBit(&b, color > 1, 114))
-			VP8PutBit(&b, color > 2, 183);
-	}
-	const uint8_t *const first = VP8BitWriterFinish(&b);
-	const int size = VP8BitWriterSize(&b);
-	bits = 0;
-	put(size << 5 | 1 << 4 | some(4) << 1, 24);
-	put(0x2a019d, 24);
-	put(w | some(4) << 14, 16);
-	put(h | some(4) << 14, 16);
-	for (int i = 0; i < size; i++)
-		put(first[i], 8);
-	VP8BitWriterWipeOut(&b);
-	for (int i = 1; i < 1 << parts; i++)
-		put(1000 * blocks, 24);
-	for (int i = 0; i < 1000 * blocks << parts; i++)
-		put(some(255), 8);
-	uint8_t *const data = malloc(bits / 8 + 32), *to = data + 12;
-	put_chunk(&to, "VP8 ", file, bits / 8);
-	return finish_file(data, to);
-}
-
 /* ---- The comparison ---- */
 
 typedef struct {
@@ -572,24 +418,22 @@ take(void *to, const uint8_t *rows, int stride, int count)
 		memcpy(t->pixels + (size_t) 4 * t->w * t->y, rows + (size_t) i * stride, 4 * t->w);
 }
 
-static long accepted, refused;
+static long accepted, refused, unclear;
 
-/* Read a file. The library gets one with the same meaning. */
 static void
-compare(File f, File same, const char *name, int whole)
+check(File f, const char *name, int whole)
 {
 	int w, h;
 	if (WebPGetInfo(f.data, f.size, &w, &h) && w <= 2048 && h <= 2048) {
 		const size_t size = (size_t) 4 * w * h;
 		uint8_t *const expected = malloc(size);
 		Taken t = { malloc(size), w, h, 0 };
-		const VP8DecIdct2 usual = VP8Transform;
-		VP8Transform = exact_transform;
-		const int good = !!WebPDecodeBGRAInto(same.data, same.size, expected, size, 4 * w);
-		VP8Transform = usual;
+		const int good = !!WebPDecodeBGRAInto(f.data, f.size, expected, size, 4 * w);
 		WebpFile about;
-		const int status = webp_file(&about, f.data, f.size) ? 422 : webp_read(f.data, &about.still, take, &t);
-		if (status != (good ? 0 : 422))
+		const int found = !webp_file(&about, f.data, f.size), status = found ? webp_read(f.data, &about.still, take, &t) : 422;
+		if (found && !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size))
+			unclear++;
+		else if (status != (good ? 0 : 422))
 			fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
 		else if (good && (t.y != h || memcmp(expected, t.pixels, size))) {
 			size_t at = 0;
@@ -606,12 +450,6 @@ compare(File f, File same, const char *name, int whole)
 	}
 	else if (whole)
 		fail("%s: no size", name);
-}
-
-static void
-check(File f, const char *name, int whole)
-{
-	compare(f, f, name, whole);
 }
 
 /* ---- Animations ---- */
@@ -807,7 +645,7 @@ main(int argc, char **argv)
 	added = window + 4096;
 	groups_size = 4 << 20;
 	check_over();
-	VP8DspInit();
+	use_exact_transforms();
 	File big = lossless(2048, 1100 + some(300), 400 + some(200));
 	check(big, "large", 1);
 	free(big.data);
@@ -834,20 +672,11 @@ main(int argc, char **argv)
 		free(f.data);
 		if (i % 2 == 0)
 			check_movie(1 + some(80), 1 + some(80), 1 + some(7));
-		const uint64_t before = seed;
-		f = rare(w % 64 + 1, h % 64 + 1, 0);
-		seed = before;
-		File same = rare(w % 64 + 1, h % 64 + 1, 1);
-		compare(f, same, "rare", 1);
-		free(f.data);
-		free(same.data);
 	}
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
-	printf("webp: %ld files read, %ld refused, %ld copies (%ld far), %ld files with too many groups\n",
-		accepted, refused, copies, far_copies, many_groups);
+	printf("webp: %ld files read, %ld refused, %ld unclear, %ld copies (%ld far), %ld files with too many groups\n",
+		accepted, refused, unclear, copies, far_copies, many_groups);
 	printf("transparency: %ld not compressed, %ld with one byte per pixel\n", plain_alpha, small_alpha);
-	printf("lossy: %ld frames with segments, but no numbers for them, %ld filters beyond 63, %ld sums beyond 16 bits\n",
-		bare_segments, large_levels, large_sums);
 	free(file);
 	return finish();
 }

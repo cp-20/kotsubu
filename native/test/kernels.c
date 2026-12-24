@@ -230,8 +230,6 @@ lossless_join(const uint8_t *in, int w, int h, int bits, uint8_t *out)
 
 #elif defined(LOSSY)
 #include "../vp8/encoder.c"
-#define BPS 32               /* as in libwebp's decoder */
-#include "../webp-transform.h"
 
 /* A block from the 13 pixels around it, in the order of Edge */
 PROVE void
@@ -247,15 +245,6 @@ lossy_block(const int16_t *pairs, const uint8_t *prediction, uint8_t *out)
 	const vec p = wasm_v128_load(prediction);
 	wasm_v128_store(out, reconstruct(wasm_v128_load(pairs), wasm_v128_load(pairs + 8),
 		wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p)));
-}
-
-PROVE void
-lossy_decoded(const int16_t *in, uint8_t *pixels, int constant)
-{
-	if (constant)
-		add_constant(in, pixels);
-	else
-		add_block(in, pixels);
 }
 
 PROVE void
@@ -420,6 +409,45 @@ PROVE void
 gif_copy(uint32_t *out, const uint32_t *row, int n)
 {
 	copy_row(out, row, n);
+}
+
+#elif defined(DECODER)
+#include <stddef.h>
+#include "../vp8/draw.h"
+#include "../vp8/smooth.h"
+
+/* A block of the decoder, with a distance of 1 between levels. They are zero again
+ * afterwards. */
+PROVE void
+lossy_decoded(int16_t *levels, const uint8_t *prediction, uint8_t *out, int one)
+{
+	const vec steps = wasm_i16x8_const_splat(1);
+	if (one)
+		spread_first(levels, 1);
+	else
+		transform_block(levels, steps, steps);
+	wasm_v128_store(out, change_block(wasm_v128_load(prediction), levels));
+}
+
+/* The brightness of a macroblock, or both colors, with a single prediction */
+PROVE void
+lossy_drawn(const Border *above, const Border *left, const Corner *corner, Blocks *out, int colors, int mode, int has_above, int has_left)
+{
+	(colors ? draw_colors : draw_large)(out, NULL, 0, mode, above, left, corner, has_above, has_left);
+}
+
+/* The edge between four lines and the next four, or the one behind these. What the
+ * code knows about it on the way makes the proof simpler. */
+PROVE void
+lossy_seam(vec *lines, const uint8_t *limits, vec *seen, int outer)
+{
+	const Smoothing s = { .outer = wasm_v128_load8_splat(limits), .inner = wasm_v128_load8_splat(limits),
+		.interior = wasm_v128_load8_splat(limits + 1), .rough = wasm_v128_load8_splat(limits + 2) };
+	const Seam e = look_at_seam(lines + (outer ? 0 : 4), &s, s.outer, outer);
+	seen[0] = e.used;
+	seen[1] = e.rough;
+	seen[2] = e.change;
+	smooth_lines(lines, outer, !outer, &s);
 }
 
 #elif defined(RESIZE)

@@ -11,17 +11,17 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# The files that each one needs. jpeg.c, lossy.c and zlib.c include their subject.
+# The files that each one needs. jpeg.c, lossy.c, vp8.c and zlib.c include their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
     [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos'
     [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
-    [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [lossless]='vp8l output' [lossy]=output [webp]='exif webp-file' [wide]=jpeg-wide
+    [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [lossless]='vp8l output' [lossy]=output [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels' [vp8]='' [wide]=jpeg-wide
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png gif jpeg wide output jpeg-writer lossless lossy webp)
+names=(exif bmp svg weights resize planes shrink zlib png gif jpeg wide output jpeg-writer lossless lossy vp8 webp)
 patched() {
     cp "$BUILD_DIR/webp/src/$1" "$tmp/"
     for patch in "${@:2}"; do
@@ -29,8 +29,6 @@ patched() {
     done
 }
 patched dec/vp8l_dec.c rows
-patched dec/vp8_dec.c segments
-patched dec/frame_dec.c level transform
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do
