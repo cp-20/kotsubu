@@ -399,7 +399,7 @@ def readNext (c : Coding) (d : Decoded) : Bits Decoded := do
   else return d.push c d.cache[s - (256 + 24)]!
 
 /-- Read until all pixels are there. Each step gives at least one, so w · h
-    `steps` are enough. -/
+    `steps` are enough (`readRest_full` in WebpMeaning.lean). -/
 def readRest (c : Coding) : (steps : Nat) → Decoded → Bits Decoded
   | 0, d => return d
   | steps + 1, d => do if d.pixels.size < c.w * c.h then readRest c steps (← readNext c d) else return d
@@ -468,7 +468,8 @@ def readTransform (w h type : Nat) : Bits (Transform × Nat) := do
 
 /-- optional-transform: all transforms in the order of the file, and the width of
     the picture that is left. Each type is used only once, so there are never more
-    than four, and five `steps` are enough. -/
+    than four, and five `steps` are enough (`readTransforms_enough` in
+    WebpMeaning.lean). -/
 def readTransforms (h : Nat) : (steps : Nat) → (used : List Nat) → (w : Nat) → Bits (List Transform × Nat)
   | 0, _, w => return ([], w)
   | steps + 1, used, w => do

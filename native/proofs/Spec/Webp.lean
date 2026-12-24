@@ -22,7 +22,8 @@ structure Chunk where
 def Chunk.is (name : String) (c : Chunk) : Bool := c.fourCC == ascii name
 
 /-- All chunks from byte i to the end. Each one takes at least 8 bytes, so
-    `steps` never runs out if it starts with the size of the file.
+    `steps` never runs out if it starts with the size of the file
+    (`readChunks_enough` in WebpMeaning.lean).
 
     The byte behind a chunk of an odd size should be 0, but no decoder looks at
     it. The demuxer of libwebp refuses files where it's missing. -/
