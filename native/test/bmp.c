@@ -101,7 +101,9 @@ write_bitmap(void)
 	const int runs = !old && (depth == 4 || depth == 8) && some(2), up = old || runs || some(2);
 	const int masks = (depth == 16 || depth == 32) && some(3) ? size == 40 && some(2) ? 6 : 3 : 0;
 	const int packing = runs ? depth == 8 ? 1 : 2 : masks;
-	const int count = depth > 8 ? 0 : old ? 1 << depth : 1 + (int) some(1 << depth);
+	/* Without a number in the header, a table that isn't complete ends where the
+	 * pixels start. */
+	const int count = depth > 8 ? 0 : some(3) ? 1 + (int) some(1 << depth) : 1 << depth, said = !old && some(2);
 	w = 1 + some(SIDE);
 	h = 1 + some(SIDE);
 	length = 0;
@@ -122,7 +124,7 @@ write_bitmap(void)
 		add(some(3) ? 0 : some(100000), 4);
 		add(some(5000), 4);
 		add(some(5000), 4);
-		add(depth <= 8 && count == 1 << depth && some(2) ? 0 : count, 4);
+		add(said ? count : 0, 4);
 		add(0, 4);
 	}
 	/* Red, green, blue and alpha. The sums of all bits fit into the pixel. */
@@ -151,8 +153,12 @@ write_bitmap(void)
 			shift[c] = left;
 		}
 		uint32_t fields[4];
-		for (int i = 0; i < 4; i++)
+		for (int i = 0; i < 4; i++) {
 			fields[i] = ((1u << bits[i]) - 1) << shift[i];
+			/* These bits don't exist. */
+			if (depth == 16 && !some(3))
+				fields[i] |= some(2) ? 0xff000000 : some(1 << 16) << 16;
+		}
 		for (int i = 0; i < (size > 40 ? 3 + (size > 52) : 3 + (masks == 6)); i++)
 			add(fields[i], 4);
 	}
@@ -166,8 +172,9 @@ write_bitmap(void)
 		if (!old)
 			add(some(256), 1);
 	}
-	for (int i = some(3) ? 0 : some(40); i; i--)
-		add(some(256), 1);
+	if (depth > 8 || said || count == 1 << depth)
+		for (int i = some(3) ? 0 : some(40); i; i--)
+			add(some(256), 1);
 	put32(10, length);
 
 	if (runs) {

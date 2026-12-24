@@ -102,7 +102,8 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 			return 422;
 		for (int i = 0; i < count; i++)
 		COUNTS(i, count, bytes(b->fields, sizeof(b->fields)))
-			if (!read_field(little32(data + at + 4 * i), &b->fields[i]))
+			/* Bits which a pixel doesn't have don't count. */
+			if (!read_field(little32(data + at + 4 * i) & (depth == 16 ? 0xffff : ~0u), &b->fields[i]))
 				return 422;
 		if (!b->fields[0].bits || !b->fields[1].bits || !b->fields[2].bits)
 			return 422;
@@ -111,8 +112,11 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 		b->fields[1] = (Field) { 5, 5 };
 		b->fields[2] = (Field) { 0, 5 };
 	} else if (depth <= 8) {
-		const uint32_t all = 1u << depth;
-		return read_table(b, data, length, at, colors && colors < all ? colors : all, old ? 3 : 4);
+		/* The table ends before the pixels, so it can be shorter than the header
+		 * says. */
+		const uint32_t all = 1u << depth, bytes = old ? 3 : 4, room = b->start > at ? (b->start - at) / bytes : 0;
+		const uint32_t count = colors && colors < all ? colors : all;
+		return room ? read_table(b, data, length, at, count < room ? count : room, bytes) : 422;
 	}
 	return 0;
 }
