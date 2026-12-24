@@ -351,10 +351,9 @@ structure Writes (outW outH bytes : Nat) (stage : Stage Nat) : Prop where
     AVIF and HEIC files need themselves. -/
 structure Memories : Prop where
   /- Still pictures. The result has any size that fits into a box, see `Request`. -/
-  /-- By png-reader.c, which reads all common kinds -/
   png : ∀ r : Request, r.Accepted Limit.png.accepted → Reads r.bytes r (readPng r.bytes r.w r.h r.outW r.outH)
-  /-- By libpng -/
-  rarePng : ∀ r : Request, r.Accepted Limit.png.always → Reads r.bytes r (readRarePng r.bytes r.w r.h r.outW r.outH)
+  interlacedPng : ∀ r : Request, r.Accepted Limit.png.always →
+    Reads r.bytes r (readInterlacedPng r.bytes r.w r.h r.outW r.outH)
   /-- By jpeg-reader.c -/
   jpeg : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readJpeg r.bytes r.w r.h r.outW r.outH)
   /-- By libjpeg-turbo, for a file with a single scan that isn't progressive -/
@@ -365,9 +364,8 @@ structure Memories : Prop where
   webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.outW r.outH)
   gif : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readGif r.bytes r.w r.h r.outW r.outH)
   bmp : ∀ r : Request, r.Accepted Limit.bmp.always → Reads r.bytes r (readBmp r.bytes r.w r.h r.outW r.outH)
-  /-- With one frame, by one of the two readers for PNG files -/
-  apng : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
-    Reads r.bytes r (readApng r.bytes r.w r.h r.outW r.outH reader)
+  /-- With one frame -/
+  apng : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (readApng r.bytes r.w r.h r.outW r.outH)
   /-- The strips or tiles of a TIFF file can be as large as its picture. The file needs one
       of the decoders. -/
   tiffRows : ∀ (r : Request) (stripW stripH : Nat), r.Accepted Limit.tiff.always →
@@ -381,16 +379,15 @@ structure Memories : Prop where
   /- Animations, which are written while they are read -/
   gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.outW r.outH)
   webpMovie : ∀ r : Request, r.Accepted Limit.webp.always → Reads r.bytes r (webpMovie r.bytes r.w r.h r.outW r.outH)
-  apngMovie : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
-    Reads r.bytes r (apngMovie r.bytes r.w r.h r.outW r.outH reader)
+  apngMovie : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (apngMovie r.bytes r.w r.h r.outW r.outH)
   pixelMovie : ∀ r : Request, r.Accepted mostRarePixels → Reads (4 * (r.w * r.h)) r (pixelMovie r.w r.h r.outW r.outH)
   /- Animations whose frames go to another module -/
   gifPictures : ∀ r : Request, r.Accepted Limit.gif.always →
     Reads r.bytes r (gifPictures r.bytes r.w r.h r.outW r.outH)
   webpPictures : ∀ r : Request, r.Accepted Limit.webp.always →
     Reads r.bytes r (webpPictures r.bytes r.w r.h r.outW r.outH)
-  apngPictures : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
-    Reads r.bytes r (apngPictures r.bytes r.w r.h r.outW r.outH reader)
+  apngPictures : ∀ r : Request, r.Accepted Limit.apng.always →
+    Reads r.bytes r (apngPictures r.bytes r.w r.h r.outW r.outH)
   /- Files of any accepted size. No file from the simple writers for WebP and PNG is larger
      than `rawFile`. -/
   writeWebp : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →

@@ -34,7 +34,7 @@ NOTHING = 1e-9
 HALF, ONE = 0.5 + NOTHING, 255 / 256 + NOTHING
 # Chromium multiplies colors with alpha, and rounds twice.
 ROUNDED = 1.6
-# With this gamma, our package has to change the colors. It leaves such files to libpng.
+# With this gamma, our package has to change the colors.
 LINEAR = "gAMA", struct.pack(">I", 100000)
 # A damaged header can ask for more memory than there is.
 Image.MAX_IMAGE_PIXELS = 10 ** 6
@@ -156,70 +156,6 @@ def described(got, case):
 
 
 # ---- Our package ----
-
-def reason(case):
-    """Why our package refuses a valid file or shows something else, if it does. When such a fault is gone, the test
-    says so, and its lines here have to go, too."""
-    chunks, _ = unpack(case.data)
-    types, first = [k for k, _ in chunks], dict(reversed(chunks))
-    kind, interlaced = first["IHDR"][9], first["IHDR"][12]
-    gama = int.from_bytes(first["gAMA"], "big") if len(first.get("gAMA", b"")) == 4 else 0
-    standard = first.get("sRGB") in (b"\0", b"\1", b"\2", b"\3")
-    # Our own reader leaves files with a gamma to libpng, and interlaced ones.
-    libpng = interlaced or decoding(gama) != 1 and not case.profile and not standard
-
-    if libpng and any(k[2].islower() for k in types):
-        return "libpng refuses unknown chunks with a small third letter"
-    if libpng and any(zlib_problem(stream, 0) for *_, stream in pictures(chunks)):
-        return "libpng and its zlib want a window that is large enough, and at most 30 codes for distances"
-    if libpng and any(more_than_rows(stream, first["IHDR"], w, h) for w, h, stream in pictures(chunks)):
-        return "libpng refuses more data than the rows need"
-    if libpng and kind == 3 and "tRNS" in first and len(first["tRNS"]) > 2 ** case.depth:
-        return "libpng doesn't expect more alpha values than indices"
-
-    if case.profile:
-        if interlaced and case.profile[12:16] in (b"link", b"abst"):
-            return "libpng drops profiles that aren't for a device"
-        return ""
-    if not libpng:
-        return ""
-    if decoding(gama) != 1 and standard:
-        return "it uses gAMA although there is sRGB"
-    if 99950000 <= gama < 2 ** 31:
-        return "png_set_gamma() divides a very large gAMA by 100000 once more"
-    if case.depth == 16 and 47728 <= gama <= 47847:
-        return "libpng doesn't ignore this gAMA for 16 bits"
-    # Its table has 2048 values. That is enough if the correction is a small one.
-    if case.depth == 16 and decoding(gama) != 1 and not 6000 <= gama <= 56500:
-        return "libpng doesn't use all of 16 bits with gAMA"
-    return ""
-
-
-def pictures(chunks):
-    """The size and compressed data of the still picture, or of all frames"""
-    types = [k for k, _ in chunks]
-    if "acTL" not in types[:types.index("IDAT")]:
-        return [[*struct.unpack(">II", chunks[0][1][:8]), b"".join(d for k, d in chunks if k == "IDAT")]]
-    found = []
-    for kind, data in chunks:
-        if kind == "fcTL":
-            found.append([*struct.unpack(">II", data[4:12]), b""])
-        elif kind in ("IDAT", "fdAT") and found:
-            found[-1][2] += data[4 * (kind == "fdAT"):]
-    return found
-
-
-def more_than_rows(stream, header, w, h):
-    """Is there more data in this stream than the rows of a picture need?"""
-    size = 0
-    for row, column, down, right in ADAM7 if header[12] else [(0, 0, 1, 1)]:
-        columns, rows = len(range(column, w, right)), len(range(row, h, down))
-        size += rows * (1 + (columns * SAMPLES[header[9]] * header[8] + 7) // 8) if columns else 0
-    try:
-        return len(zlib.decompressobj(-15).decompress(stream[2:])) > size
-    except zlib.error:
-        return False
-
 
 def usable(profile):
     """Our package keeps profiles for red, green and blue (`usable` in Contract.lean)."""
@@ -448,37 +384,31 @@ def rows_in_front(stream, file):
 def streams():
     cases = [c for c in [*stream_cases(), *damaged_streams(2000)] if len(c[2]) > 1 and c[2][0] == 0]
 
-    def files(*change):
-        """Each stream is the image data of a file. It starts with the filter of a row."""
-        return [pack([one_row(data), *change, ("IDAT", stream), ("IEND", b"")]) for _, stream, data, _ in cases]
-    # Our package reads the first ones with its own code, and the others with libpng.
-    own, others = files(), files(LINEAR)
-    ours, theirs = (convert(some, format="webp", quality=100) for some in (own, others))
-    for (name, stream, data, valid), case, other, first, second in zip(cases, in_groups(define, own, 50), others, ours, theirs):
+    # Each stream is the image data of a file. It starts with the filter of a row.
+    files = [pack([one_row(data), ("IDAT", stream), ("IEND", b"")]) for _, stream, data, _ in cases]
+    ours = convert(files, format="webp", quality=100)
+    for (name, stream, data, valid), case, file, result in zip(cases, in_groups(define, files, 50), files, ours):
         check(name, isinstance(case, Case) == valid, case if isinstance(case, str) else "should be damaged")
-        problems = {"zlib": zlib_problem(stream), "our reader": first.get("error"), "libpng": second.get("error")}
+        problems = {"zlib": zlib_problem(stream), "our package": result.get("error")}
         refused = [who for who, problem in problems.items() if problem]
-        # Our reader doesn't look at what follows the last row, right or wrong.
-        ignored = not valid and "our reader" not in refused and rows_in_front(stream, other)
-        if len(refused) + ignored != (0 if valid else 3):
+        # Our package doesn't look at what follows the last row, right or wrong.
+        ignored = not valid and "our package" not in refused and rows_in_front(stream, file)
+        if len(refused) + ignored != (0 if valid else 2):
             check(name, name != "random", f"refused by {refused}")
             print(f"  {name}: {'valid' if valid else case}; refused by {', '.join(refused)}")
         if isinstance(case, Case):
             rows = np.frombuffer(data, np.uint8)[:(case.w + 1) * case.h].reshape(case.h, case.w + 1, 1)
             pixels = rows[:, 1:].astype(int)
             check(name, abs(case.frames[0].light[..., :1] - pixels).max() < NOTHING, "other data")
-            check_ours(name, case, [first])
-            corrected = looks(pixels, 8, 0, exponent=decoding(100000))
-            check_ours(f"{name}, and gAMA", single("", unpack(other)[0], corrected, 8, decoding(100000)), [second])
+            check_ours(name, case, [result])
     print(f"  {len(cases)} streams, {sum(c[3] for c in cases)} of them are valid")
 
 
 def check_ours(name, case, results):
-    """Our package has to be right, except for its known faults. If one of these makes a difference, return it."""
+    """Our package has to be right."""
     what = next((w for r, format in zip(results, ("webp", "png")) if r and (w := result_of(r, case, format))), "")
-    why = reason(case)
-    check(name, bool(what) == bool(why), f"our package: {what or 'it is right now'}, and the reason: {why or 'unknown'}")
-    return f"{why}: {what}" if what else ""
+    check(name, not what, f"our package: {what}")
+    return what
 
 
 # ---- Decoders ----
@@ -887,8 +817,8 @@ def deep():
     for kind in 0, 2, 4, 6:
         add(f"type {kind}", kind)
         add(f"type {kind}, interlaced", kind, True)
-    # The last one is linear, and the others are at the limits of what `reason` says.
-    for n in 1000, 5500, 6000, 43181, 47848, 56500, 57000, 65000, 100000:
+    # The last one is linear, and most of the others are at the limits of those which count.
+    for n in 1000, 5500, 43181, 47848, 57000, 10000000, 100000:
         add(f"gAMA {n}", 0, exponent=decoding(n), extra=[gamma(n)])
     for case, r in zip(cases, convert([c.data for c in cases], format="png")):
         check_ours(case.name, case, [None, r])
@@ -1228,10 +1158,8 @@ def noise(count=1500, together=250):
                 ignored[case] += "our package" in accepted
                 continue
             what = result_of(r, case, "png")
-            why = what and reason(case)
-            # Most faults only change some pixels, which may not be there.
-            check("noise", not what or why, f"{what}: {data.hex()}")
-            seen["valid" + f", but our package: {why}" * bool(why)] += 1
+            check("noise", not what, f"{what}: {data.hex()}")
+            seen["valid"] += 1
     for what, n in seen.most_common():
         print(f"  {n} {what}")
     broken = "; ".join(f"{rule} ({n})" for rule, n in ignored.most_common() if n)

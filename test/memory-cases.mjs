@@ -22,7 +22,7 @@ function profileOf(size) {
     data.write("acsp", 36);
     return data;
 }
-// The largest one that is kept, and the largest one that libpng reads before its size is checked
+// The largest one that is kept, and one that is too large
 const profile = profileOf(256 << 10), huge = profileOf(1 << 20);
 
 // Insert chunks behind the header of a PNG file.
@@ -68,7 +68,7 @@ function rowBytes(w, h, bits, interlaced) {
     }, 0);
 }
 
-// Only libpng reads 16 bits with a gamma value.
+// Samples with 16 bits and a gamma value need the largest table.
 const rare = { depth: 16, chunks: [chunk("gAMA", Buffer.from([0, 1, 134, 160]))] };
 function deepPng(w, h, interlaced) {
     const big = n => [n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255];
@@ -181,12 +181,12 @@ const stills = {
     gray: [flat.gray, plans.readPng],
     noise: [(w, h) => png(w, h, true), plans.readPng],
     profilePng: [(w, h) => pngWith(png(w, h, true), iccp()), plans.readPng],
-    interlaced: [flat.interlaced, plans.readRarePng],
-    profileInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp()), plans.readRarePng],
+    interlaced: [flat.interlaced, plans.readInterlacedPng],
+    profileInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp()), plans.readInterlacedPng],
     hugePng: [(w, h) => pngWith(flat.png(w, h), iccp(huge)), plans.readPng],
-    hugeInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp(huge)), plans.readRarePng],
-    deep: [deepPng, plans.readRarePng],
-    deepInterlaced: [(w, h) => deepPng(w, h, true), plans.readRarePng],
+    hugeInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp(huge)), plans.readInterlacedPng],
+    deep: [deepPng, plans.readPng],
+    deepInterlaced: [(w, h) => deepPng(w, h, true), plans.readInterlacedPng],
     jpeg: [flat.jpeg, plans.readJpeg],
     progressive: [flat.progressive, plans.readJpeg],
     scans: [flat.scans, plans.readJpeg],
@@ -210,9 +210,9 @@ const stills = {
     single: [(w, h) => flat.animated(w, h, 1), plans.readWebp],
     gif: [flat.gif, plans.readGif],
     bmp: [bmp, plans.readBmp],
-    // libpng reads this one, so its only frame is a still picture.
-    onePng: [(w, h) => pngMovie(w, h, 1, { interlaced: 1 }), plans.readRarePng],
-    posterPng: [(w, h) => pngMovie(w, h, 1, { poster: true }), (...sizes) => plans.readApng(...sizes)[0]],
+    // The reader finds out itself that the only frame is the still picture.
+    onePng: [(w, h) => pngMovie(w, h, 1, { interlaced: 1 }), plans.readInterlacedPng],
+    posterPng: [(w, h) => pngMovie(w, h, 1, { poster: true }), plans.readApng],
     tiff: [flat.tiff, fromTiff(plans.readTiffRows, 0)],
     tiffPixar: [tiffs.tiffPixar, fromTiff(plans.readTiffRows, 2)],
     tiffWebp: [flat.tiffWebp, fromTiff(plans.readTiffRows, 3)],
@@ -231,7 +231,7 @@ const stills = {
     pixels: [(w, h) => Buffer.alloc(4 * w * h, 200), (n, ...sizes) => plans.readPixels(...sizes)],
 };
 const gifs = { webp: plans.gifMovie, png: plans.gifPictures }, webps = { webp: plans.webpMovie, png: plans.webpPictures };
-const pngs = i => ({ webp: (...sizes) => plans.apngMovie(...sizes)[i], png: (...sizes) => plans.apngPictures(...sizes)[i] });
+const pngs = { webp: plans.apngMovie, png: plans.apngPictures };
 const movies = {
     slides: [(w, h) => flat.movie(w, h, 3), gifs],
     restored: [(w, h) => flat.movie(w, h, 3, 3), gifs],
@@ -239,15 +239,15 @@ const movies = {
     frames: [(w, h) => flat.animated(w, h, 3), webps],
     chunks: [chunksWebp, webps],
     profileFrames: [(w, h) => webpWith(flat.animated(w, h, 3), w, h), webps],
-    pngMovie: [(w, h) => pngMovie(w, h, 3), pngs(0)],
-    profileMovie: [(w, h) => pngMovie(w, h, 3, { type: 2, chunks: [iccp()] }), pngs(0)],
+    pngMovie: [(w, h) => pngMovie(w, h, 3), pngs],
+    profileMovie: [(w, h) => pngMovie(w, h, 3, { type: 2, chunks: [iccp()] }), pngs],
     // A profile for gray isn't kept, so it is read again for each frame.
-    grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray)] }), pngs(0)],
-    deepMovie: [(w, h) => pngMovie(w, h, 2, rare), pngs(1)],
-    hugeMovie: [(w, h) => pngMovie(w, h, 2, { ...rare, chunks: [iccp(huge), ...rare.chunks] }), pngs(1)],
+    grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray)] }), pngs],
+    deepMovie: [(w, h) => pngMovie(w, h, 2, rare), pngs],
+    hugeMovie: [(w, h) => pngMovie(w, h, 2, { ...rare, chunks: [iccp(huge), ...rare.chunks] }), pngs],
     // There is a copy of the data for each frame.
-    fullMovie: [(w, h) => fullApng(w, h, { full: 1, type: 6 }), pngs(0)],
-    fullDeepMovie: [(w, h) => fullApng(w, h, { full: 1, depth: 16, chunks: [iccp(), ...rare.chunks] }), pngs(1)],
+    fullMovie: [(w, h) => fullApng(w, h, { full: 1, type: 6 }), pngs],
+    fullDeepMovie: [(w, h) => fullApng(w, h, { full: 1, depth: 16, chunks: [iccp(), ...rare.chunks] }), pngs],
     pixelMovie: [(w, h) => Buffer.alloc(4 * w * h, 200), { webp: (n, ...sizes) => plans.pixelMovie(...sizes) }],
 };
 
@@ -377,9 +377,9 @@ export const exact = [
     ["noise", 90, 70, { width: 60 }, 1.3, 1.5],
     ["profilePng", 900, 700, { width: 800 }, 6.5, 9.4],
     ["interlaced", 500, 400, { width: 300 }, 2.4, 2.4],
-    ["interlaced", 2000, 1500, { width: 1500 }, 16.8, 21.4],
+    ["interlaced", 2000, 1500, { width: 1500 }, 14.2, 21],
     ["deep", 1200, 1000, { width: 1100 }, 5.6, 10.6],
-    ["deepInterlaced", 1200, 1000, { width: 60 }, 6.3, 6.3],
+    ["deepInterlaced", 1200, 1000, { width: 60 }, 3.9, 3.9],
     ["jpeg", 3000, 2000, { width: 2000 }, 16, 6],
     ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.4, 17.4],
     ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.4, 15.1],
@@ -401,7 +401,7 @@ export const exact = [
     ["gif", 2000, 1500, { width: 1500 }, 11, 17.7],
     ["gif", 900, 900, { width: 700 }, 6.4, 6.4],
     ["bmp", 1200, 1000, { width: 1100 }, 10.1, 11.1],
-    ["onePng", 1200, 1000, { width: 1100 }, 10.3, 10.6],
+    ["onePng", 1200, 1000, { width: 1100 }, 7.8, 11.8],
     ["posterPng", 1200, 1000, { width: 1100 }, 15.7, 15.7],
     ["tiff", 1200, 1000, { width: 1100 }, 6.7, 10.7],
     ["tiffPixar", 1200, 1000, { width: 1100 }, 15.3, 15.3],

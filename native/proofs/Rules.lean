@@ -268,7 +268,8 @@ def pngReader (w : α) : List (Blocks α) :=
    ⟨4, 800⟩,                                                -- zlib_new()
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
-   ⟨1, 2 * (8 * w + 17)⟩]                                   -- lines
+   ⟨1, 2 * (8 * w + 17)⟩,                                   -- lines
+   ⟨1, 65536⟩]                                              -- levels, only for a gamma
 
 /-- png-reader.c. Small pictures stay as a whole for a while. Others go to the resizer in
     groups of eight rows, which never need more than that. Without a resizer, the pixels
@@ -278,21 +279,15 @@ def readPng (n w h outW outH : α) : Stage α :=
       [⟨1, 4 * (512 * 512) + 16⟩] ++                        -- pixels: start_rows()
       resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
-/-- What png-reader.c leaves to libpng, see read_png() in codecs.c: two rows with up to 8
-    bytes for each pixel, the state of zlib-ng, and tables for the gamma value -/
-def libpng (w : α) : List (Blocks α) :=
-  [⟨3, 1000⟩, ⟨2, 8 * w + 100⟩, ⟨1, 43000⟩, ⟨260, 1024⟩]
+/-- The ring of an interlaced picture, whose rows go on to a canvas: start_rows() -/
+def pngRing (w : α) : Blocks α := ⟨1, 8 * (4 * w + 16)⟩
 
-/-- The most bytes of a profile, whose size is only checked after libpng has read it -/
-def mostRareProfile := 2 ^ 20
-
-/-- An interlaced file is read several times if its rows need more memory than this. -/
-def bandBytes := 8 * 2 ^ 20
-
-def readRarePng (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩, ⟨1, 1500⟩] ++ profiles ++ libpng w ++ [⟨1, num mostRareProfile⟩] ++
-      resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
-    libpng w ++ [⟨1, num mostRareProfile⟩, ⟨1, num bandBytes⟩]⟩]⟩ -- scratch: read_png()
+/-- An interlaced PNG file. If there is a resizer, only the even rows have to wait on the
+    canvas. Small pictures and those without a resizer have all rows there. -/
+def readInterlacedPng (n w h outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w ++
+      [pngRing w, ⟨1, larger (4 * w * ((h + 1) / 2)) (4 * (512 * 512)) + 16⟩] ++ -- canvas: start_rows()
+      resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
 /-- Brightness and colors, in complete macroblocks: prepare_planes() -/
 def planes (outW outH : α) : α := 3 * ((outW + 15) * (outH + 15)) / 2
@@ -440,21 +435,19 @@ def readTiffStrips (n w h outW outH : α) (decoder : List (Blocks α)) : Stage �
 def apng (w h : α) : List (Blocks α) :=
   [⟨1, 2000⟩] ++ profiles ++ pngReader 1 ++ [⟨2, 4 * (w * h)⟩]
 
-/-- The readers for a frame of an animated PNG file, which needs only one of them. A
-    profile that isn't kept is read again for each frame: gray pictures have such ones. -/
-def pngReaders (w : α) : List (List (Blocks α)) :=
-  [⟨1, num mostProfile + 400⟩ :: pngReader w, ⟨1, num mostRareProfile⟩ :: libpng w]
-
 /-- A frame of an animated PNG file: a file for a still picture with the data of the
     frame, and its pixels. A profile that is kept was in the file for apng_open() instead.
     These two files together aren't larger than the whole one with 130 more bytes. For
-    still_file() alone, its promise in apng.c says this and is proven. -/
-def pngFrame (n w h : α) (reader : List (Blocks α)) : List (Blocks α) :=
-  [⟨1, n + 1000⟩] ++ reader ++ [⟨1, 4 * (w * h) + 16⟩]      -- still_file() and decode_still()
+    still_file() alone, its promise in apng.c says this and is proven.
+
+    A profile that isn't kept is read again for each frame: gray pictures have such ones. -/
+def pngFrame (n w h : α) : List (Blocks α) :=
+  [⟨1, n + 1000⟩, ⟨1, num mostProfile + 400⟩] ++ pngReader w ++ -- still_file() and decode_still()
+  [pngRing w, ⟨1, 4 * (w * h) + 16⟩]
 
 /-- An animated PNG file with a single frame: only_frame() in complete/codec.c -/
-def readApng (n w h outW outH : α) (reader : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ apng w h, pngFrame n w h reader⟩,
+def readApng (n w h outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ apng w h, pngFrame n w h⟩,
     ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩
 
 /- ---- Writing ---- -/
@@ -517,8 +510,8 @@ def webpMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ areas w h outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
     ⟨[], [⟨1, frame outW outH⟩]⟩]⟩
 
-def apngMovie (n w h outW outH : α) (reader : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ areas w h outW outH ++ movie outW outH, pngFrame n w h reader⟩,
+def apngMovie (n w h outW outH : α) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
     ⟨[], [⟨1, frame outW outH⟩]⟩]⟩
 
 /-- animation() in core.mjs, with frames from the module for AVIF -/
@@ -538,8 +531,8 @@ def gifPictures (n w h outW outH : α) : Stage α :=
 def webpPictures (n w h outW outH : α) : Stage α :=
   ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, 200⟩] ++ webp w h, lossless w h ++ lossy w⟩ :: eachPicture w h outW outH⟩
 
-def apngPictures (n w h outW outH : α) (reader : List (Blocks α)) : Stage α :=
-  ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, 200⟩] ++ apng w h, pngFrame n w h reader⟩ :: eachPicture w h outW outH⟩
+def apngPictures (n w h outW outH : α) : Stage α :=
+  ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, 200⟩] ++ apng w h, pngFrame n w h⟩ :: eachPicture w h outW outH⟩
 
 end
 

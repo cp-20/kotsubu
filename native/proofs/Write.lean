@@ -57,7 +57,7 @@ def header : String :=
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_TIFF_PIXELS = {mostTiffPixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n" ++
-  s!"\tBAND_BYTES = {bandBytes},\n\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
+  s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
@@ -158,14 +158,14 @@ def plans : String :=
   (enough left room (given "largest") (given "most")).code.text ++
   ";\n    return { leftNumber, leftBytes, largest, most, needs };\n}\n" ++
   file "readPng" (readPng n w h x y) ++
-  file "readRarePng" (readRarePng n w h x y) ++
+  file "readInterlacedPng" (readInterlacedPng n w h x y) ++
   file "readJpeg" (readJpeg n w h x y) ++
   file "readOneScan" (readOneScan n w h x y) ++
   file "readRareJpeg" (readRareJpeg n w h x y) ++
   file "readWebp" (readWebp n w h x y) ++
   file "readGif" (readGif n w h x y) ++
   file "readBmp" (readBmp n w h x y) ++
-  choices "readApng" ("n" :: sides) ((pngReaders w).map (readApng n w h x y)) ++
+  file "readApng" (readApng n w h x y) ++
   choices "readTiffRows" ("n" :: sides ++ ["stripW", "stripH"])
     ((tiffRows n stripW stripH).map (readTiffRows n w h x y)) ++
   choices "readTiffStrips" ("n" :: sides ++ ["stripW", "stripH"])
@@ -173,11 +173,11 @@ def plans : String :=
   plan "readPixels" sides (readPixels w h x y) ++
   file "gifMovie" (gifMovie n w h x y) ++
   file "webpMovie" (webpMovie n w h x y) ++
-  choices "apngMovie" ("n" :: sides) ((pngReaders w).map (apngMovie n w h x y)) ++
+  file "apngMovie" (apngMovie n w h x y) ++
   plan "pixelMovie" sides (pixelMovie w h x y) ++
   file "gifPictures" (gifPictures n w h x y) ++
   file "webpPictures" (webpPictures n w h x y) ++
-  choices "apngPictures" ("n" :: sides) ((pngReaders w).map (apngPictures n w h x y)) ++
+  file "apngPictures" (apngPictures n w h x y) ++
   exported "rawFile" ["outW", "outH"] (rawFile x y) ++
   writer "writeWebp" (writeWebp x y bytes) ++
   writer "writePng" (writePng x y bytes) ++

@@ -38,8 +38,8 @@ SHA-256 checks make the starting sources identifiable.
 The readers for GIF, PNG, JPEG, BMP and animations, the SVG renderer, the
 resizers, the VP8 encoder and an encoder for pictures with few colors are new
 code under Kotsubu's license.
-libpng and libjpeg-turbo read the files that these readers leave to them,
-such as interlaced PNG and JPEG with arithmetic coding.
+libjpeg-turbo reads the files that the reader for JPEG leaves to it, such as
+those with arithmetic coding, and libpng writes PNG files.
 
 ## HEIC
 

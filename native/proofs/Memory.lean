@@ -95,8 +95,8 @@ theorem alone_fits (parts : List (Part Nat)) : Stage.needs ⟨[], parts⟩ ≤ m
 
 /-- The numbers behind the names -/
 theorem limits_are : mostFile = 8388608 ∧ mostProfile = 262144 ∧ mostPixels = 12000000 ∧ mostRarePixels = 2097152 ∧
-    mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 25000000 ∧ mostRareProfile = 1048576 ∧
-    bandBytes = 8388608 ∧ mostMovie = 12582912 := by decide
+    mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 25000000 ∧
+    mostMovie = 12582912 := by decide
 
 /- ---- Tables of the resizers ---- -/
 
@@ -264,12 +264,10 @@ theorem scans_most (s : Sides w h pixels) : cost (severalScans w h) ≤ 8 * pixe
     omega
   omega
 
-/-- The readers for a frame of an animated PNG file -/
-theorem reader_most (width : w ≤ 8192) : ∀ reader ∈ pngReaders w, cost reader ≤ 1502768 := by
-  intro reader is
-  simp only [pngReaders, List.mem_cons, List.not_mem_nil, or_false] at is
-  rcases is with rfl | rfl <;>
-    simp only [pngReader, libpng, cost_cons, cost_nil, limits_are, literal, number, maximum] <;> omega
+/-- The reader for a frame of an animated PNG file, with a profile that isn't kept -/
+theorem reader_most (width : w ≤ 8192) : cost (⟨1, num mostProfile + 400⟩ :: pngReader w) ≤ 639000 := by
+  simp only [pngReader, cost_cons, cost_nil, limits_are, literal, number, maximum]
+  omega
 
 theorem rows_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) :
     ∀ decoder ∈ tiffRows n w h, cost decoder ≤ 36940000 := by
@@ -312,9 +310,9 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
   exact ⟨enough_facts ((alone_fits parts).mpr good.fits), rfl, good.room _ (Nat.le_refl _)⟩
 
 /-- Write a plan as sums. -/
-macro "sums" : tactic => `(tactic| simp only [readPng, readRarePng, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
+macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffStrips, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
-  gifPictures, webpPictures, eachPicture, profiles, pngReader, libpng, libtiff, apng, pngFrame, gif, webp, movie, pieces,
+  gifPictures, webpPictures, eachPicture, profiles, pngReader, libtiff, apng, pngFrame, gif, webp, movie, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
 
 section
@@ -327,9 +325,16 @@ theorem png_good (a : Accepted n w h outW outH pixels mostResult) :
   have := resizer_most a
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem rare_png_good (a : Accepted n w h outW outH pixels mostResult) :
-    Good n outW outH (readRarePng n w h outW outH) := by
+/-- The even rows are about half of the picture. -/
+theorem even_rows : 4 * w * ((h + 1) / 2) ≤ 2 * (w * h) + 2 * w := by
+  have := Nat.mul_le_mul_left (2 * w) (show 2 * ((h + 1) / 2) ≤ h + 1 by omega)
+  rwa [← Nat.mul_assoc, Nat.mul_right_comm 2 w 2, Nat.mul_add, Nat.mul_one, Nat.mul_assoc 2 w h] at this
+
+theorem interlaced_png_good (a : Accepted n w h outW outH mostPixels mostResult) :
+    Good n outW outH (readInterlacedPng n w h outW outH) := by
   have ⟨_, _⟩ := a.width
+  have area := a.area
+  have := even_rows (w := w) (h := h)
   have file := a.file
   have := resizer_most a
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
@@ -450,11 +455,10 @@ theorem tiff_strips_good (a : Accepted n w h outW outH mostRarePixels mostResult
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
 theorem apng_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    ∀ reader ∈ pngReaders w, Good n outW outH (readApng n w h outW outH reader) := by
-  intro reader is
+    Good n outW outH (readApng n w h outW outH) := by
   have file := a.file
   have area := a.area
-  have := reader_most a.width.2 reader is
+  have := reader_most a.width.2
   have := resizer_most a.smaller
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
@@ -481,13 +485,12 @@ theorem webp_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult)
     (repeat' split) <;> omega
 
 theorem apng_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    ∀ reader ∈ pngReaders w, Good n outW outH (apngMovie n w h outW outH reader) := by
-  intro reader is
+    Good n outW outH (apngMovie n w h outW outH) := by
   have file := a.file
   have area := a.area
   have := areas_most a
   have := areas_or_half a
-  have := reader_most a.width.2 reader is
+  have := reader_most a.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
     (repeat' split) <;> omega
@@ -524,14 +527,13 @@ theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResu
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 
 theorem apng_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
-    ∀ reader ∈ pngReaders w, Good n outW outH (apngPictures n w h outW outH reader) := by
-  intro reader is
+    Good n outW outH (apngPictures n w h outW outH) := by
   have ⟨_, _⟩ := a.width
   have := a.outWidth
   have file := a.file
   have area := a.area
   have := resizer_most a.smaller
-  have := reader_most a.width.2 reader is
+  have := reader_most a.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 
@@ -620,24 +622,24 @@ theorem tiff_sides (ok : acceptable stripW stripH mostRarePixels = 1) : Sides st
 
 theorem memories : Memories where
   png _ ok := (png_good (accepted ok)).reads
-  rarePng _ ok := (rare_png_good (accepted ok)).reads
+  interlacedPng _ ok := (interlaced_png_good (accepted ok)).reads
   jpeg _ ok := (jpeg_good (accepted ok)).reads
   oneScan _ ok := (one_scan_good (accepted ok)).reads
   rareJpeg _ ok := (rare_jpeg_good (accepted ok)).reads
   webp _ ok := (webp_good (accepted ok)).reads
   gif _ ok := (gif_good (accepted ok)).reads
   bmp _ ok := (bmp_good (accepted ok)).reads
-  apng _ ok reader is := (apng_good (accepted ok) reader is).reads
+  apng _ ok := (apng_good (accepted ok)).reads
   tiffRows _ _ _ ok strip decoder is := (tiff_rows_good (accepted ok) (tiff_sides strip) decoder is).reads
   tiffStrips _ _ _ ok strip decoder is := (tiff_strips_good (accepted ok) (tiff_sides strip) decoder is).reads
   pixels _ ok := (pixels_good (accepted ok)).reads
   gifMovie _ ok := (gif_movie_good (accepted ok)).reads
   webpMovie _ ok := (webp_movie_good (accepted ok)).reads
-  apngMovie _ ok reader is := (apng_movie_good (accepted ok) reader is).reads
+  apngMovie _ ok := (apng_movie_good (accepted ok)).reads
   pixelMovie _ ok := (pixel_movie_good (accepted ok)).reads
   gifPictures _ ok := (gif_pictures_good (accepted ok)).reads
   webpPictures _ ok := (webp_pictures_good (accepted ok)).reads
-  apngPictures _ ok reader is := (apng_pictures_good (accepted ok) reader is).reads
+  apngPictures _ ok := (apng_pictures_good (accepted ok)).reads
   writeWebp _ _ _ _ _ result small := write_webp result small
   writePng _ _ _ width _ result small := write_png width result small
   writeJpeg _ _ _ _ width height result ok small := write_jpeg width height result ok small

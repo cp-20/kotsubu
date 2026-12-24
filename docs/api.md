@@ -243,8 +243,7 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 | SVG | No guarantee | A result of 2,097,152 |
 
 - PNG files with more than 12,000,000 pixels need sides up to 4096 and a result
-  with sides up to 1024. They cannot be interlaced, rotated or need a gamma
-  correction.
+  with sides up to 1024. They cannot be interlaced or rotated.
 - The guarantee for TIFF is for up to 65,536 strips or tiles which don't share
   their data. Each one can have 2,097,152 pixels, sides up to 8192 and four
   samples per pixel. WebP data in a TIFF file has to have its bits in the usual

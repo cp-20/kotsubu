@@ -188,7 +188,7 @@ reference(const uint8_t *file, size_t size)
 
 /* ---- Comparison ---- */
 
-static long runs, accepted, left_to_libpng;
+static long runs, accepted;
 
 /* What may differ from libpng. The checksum behind the pixels or a profile
  * is not verified, so damage with a valid CRC can stay unnoticed there. */
@@ -197,7 +197,6 @@ enum Damage { INTACT, DAMAGED, DAMAGED_WITH_CRC, DAMAGED_PROFILE };
 typedef struct {
 	uint8_t *data;
 	size_t size;
-	int usual;                 /* nothing that is left to libpng */
 } File;
 
 /* Give a file to the reader, at once or in parts. */
@@ -220,7 +219,6 @@ decode(Image *img, const File *f, int stream)
 	png_reader_free(reader);
 	runs++;
 	accepted += !status;
-	left_to_libpng += status == 415;
 	return status == PNG_MORE ? 422 : status;
 }
 
@@ -239,13 +237,7 @@ compare(const char *name, const File *f, const Reference *r, int stream, int res
 {
 	Image img = { .resized = resized };
 	const int status = decode(&img, f, stream);
-	if (status == 415) {
-		if (!stream && (img.frame || img.scratch || img.filter || img.profile.size))
-			fail("%s: changed before it was left to libpng", name);
-		if (f->usual && !damage)
-			fail("%s: left to libpng", name);
-	}
-	else if (status != r->status) {
+	if (status != r->status) {
 		if (!damage)
 			fail("%s: status %d, libpng %d", name, status, r->status);
 	}
@@ -406,21 +398,31 @@ make(char *name, size_t room)
 	const int depth = type == 3 ? 1 << some(4) : type ? 8 << !some(wide ? 2 : 4) : 1 << some(5);
 	const int w = wide ? 8192 - some(9) : 1 + some(large ? 700 : 70), h = 1 + some(wide ? 6 : large ? 500 : 40);
 	const int bits = channels[type] * depth, step = (bits + 7) / 8, entries = type != 3 ? 0 : some(3) ? 1 << depth : 1 + some(1 << depth);
-	const int bytes = (w * bits + 7) / 8;
 	/* An index can be behind the palette. */
 	const int indices = entries && !some(4) ? 1 << depth : entries;
-	uint8_t *const pixels = draw(h, bytes, step, indices, depth), *const rows = filter_rows(pixels, h, bytes, step);
-	File f = { 0 };
+	/* Each pass of an interlaced file is a picture of its own. */
+	const int interlaced = !some(3);
+	uint8_t *pixels = NULL;
+	size_t count = 0;
+	File f = { 0 }, all = { 0 };
+	for (int i = interlaced ? 0 : 6; i < 7; i++) {
+		const int across = interlaced ? PNG_PASS_COLS(w, i) : w, down = interlaced ? PNG_PASS_ROWS(h, i) : h;
+		const int bytes = (across * bits + 7) / 8;
+		if (!across || !down)
+			continue;
+		free(pixels);
+		pixels = draw(down, bytes, step, indices, depth);
+		uint8_t *const rows = filter_rows(pixels, down, bytes, step);
+		put(&all, rows, down * (bytes + 1));
+		free(rows);
+		count = down * bytes / (channels[type] * (depth / 8 + !(depth / 8)));
+	}
 	put(&f, "\211PNG\r\n\032\n", 8);
-	/* Those with several passes are left to libpng. It's enough to say so in
-	 * the header, even if the rows don't fit. */
-	const int passes = !some(15);
-	uint8_t head[13] = { [8] = depth, [9] = type, [12] = passes };
+	uint8_t head[13] = { [8] = depth, [9] = type, [12] = interlaced };
 	png_save_uint_32(head, w);
 	png_save_uint_32(head + 4, h);
 	put_chunk(&f, "IHDR", head, 13);
 	const int profile = !some(8), extra = some(8);
-	f.usual = !passes;
 	if (profile)
 		put_profile(&f, !(type & 2));
 	/* The usual gamma, and one which takes a conversion */
@@ -447,10 +449,10 @@ make(char *name, size_t room)
 		put_chunk(&f, "tRNS", palette, 1 + some(entries));
 	}
 	else if ((type == 0 || type == 2) && !some(3))
-		put_key(&f, pixels, h * bytes / (channels[type] * (depth / 8 + !(depth / 8))), channels[type], depth);
-	uLongf size = compressBound(h * (bytes + 1));
+		put_key(&f, pixels, count, channels[type], depth);
+	uLongf size = compressBound(all.size);
 	uint8_t *const data = malloc(size);
-	compress2(data, &size, rows, h * (bytes + 1), some(10));
+	compress2(data, &size, all.data, all.size, some(10));
 	/* Any number of chunks, also empty and very short ones */
 	for (size_t at = 0, n; at < size; at += n) {
 		n = some(3) ? size - at : some(4) ? some(size - at + 1) : some(size - at < 5 ? size - at + 1 : 5);
@@ -461,9 +463,9 @@ make(char *name, size_t room)
 	put_chunk(&f, "IEND", NULL, 0);
 	if (!some(8))
 		put(&f, "trailing", 1 + some(8));
-	snprintf(name, room, "%dx%d, type %d, depth %d%s", w, h, type, depth, profile ? ", profile" : "");
+	snprintf(name, room, "%dx%d, type %d, depth %d%s%s", w, h, type, depth, interlaced ? ", interlaced" : "", profile ? ", profile" : "");
 	free(pixels);
-	free(rows);
+	free(all.data);
 	free(data);
 	return f;
 }
@@ -700,7 +702,7 @@ main(int argc, char **argv)
 		File f = make(name, sizeof(name));
 		check(name, &f, INTACT);
 		for (int k = 0; i % 3 == 0 && k < 3; k++) {
-			File g = { malloc(f.size), f.size, 0 };
+			File g = { malloc(f.size), f.size };
 			memcpy(g.data, f.data, f.size);
 			const size_t at = 8 + some(f.size - 8);
 			g.data[at] ^= 1 << some(8);
@@ -712,6 +714,6 @@ main(int argc, char **argv)
 		}
 		free(f.data);
 	}
-	printf("png: %ld runs, %ld accepted, %ld left to libpng\n", runs, accepted, left_to_libpng);
+	printf("png: %ld runs, %ld accepted\n", runs, accepted);
 	return finish();
 }
