@@ -11,9 +11,9 @@ import { folder, groups, pictures } from "./pictures.mjs";
 import { scope, settings } from "./settings.mjs";
 
 const stages = [
-    ["read", /^(svg\/|vp8\/(decoder|pixels|bools|draw|smooth|state|tokens)|vp8l-(codes|colors|picture|predict|reader|rows|symbols)|alpha-reader|webp-(reader|file)|png-(reader|chunks|pixels)|apng|tiff-|zlib-reader|jpeg-(?!writer)|gif|lzw|bmp|exif|complete\/)/],
-    ["reduce", /^(resize|areas|lanczos|shrink|planes|lines)/],
-    ["write", /^(vp8|webp|png-writer|jpeg-writer|deflate|checksums|output|over)/],
+    ["read", /^(svg\/|vp8\/(decoder|pixels|bools|draw|smooth|state|tokens)|vp8l-(codes|colors|picture|predict|reader|rows|symbols)|alpha-reader|webp-(reader|file)|png-(reader|chunks|pixels)|apng|tiff-|zlib-reader|jpeg-(?!writer)|gif(?!-planes)|lzw|bmp|exif|complete\/)/],
+    ["reduce", /^(resize|areas|lanczos|shrink|planes|gif-planes|marks|lines)/],
+    ["write", /^(vp8|webp|alpha-mask|png-writer|jpeg-writer|deflate|checksums|output|over)/],
     ["rest", /^(animation|bytes|careful|codecs?|contracts|geometry|lines|memory|profile|rect|simd)\./],
 ];
 
