@@ -51,6 +51,13 @@ exp(double x)
 	return nondet_double();
 }
 
+double
+exp2(double x)
+{
+	(void) x;
+	return nondet_double();
+}
+
 float
 sqrtf(float x)
 {

@@ -109,6 +109,12 @@ wasm_v128_load8_splat(const void *p)
 }
 
 static inline v128_t
+wasm_v128_load16_splat(const void *p)
+{
+	return LOADED(p, 2, ({ const int16_t x = ((const Loose16 *) p)->v; (v128_t) { .h = { x, x, x, x, x, x, x, x } }; }));
+}
+
+static inline v128_t
 wasm_v128_load64_zero(const void *p)
 {
 	return LOADED(p, 8, ((v128_t) { .l = { ((const Loose64 *) p)->v, 0 } }));
@@ -144,6 +150,12 @@ static inline void
 wasm_v128_store16_lane(void *p, v128_t v, int i)
 {
 	((Loose16 *) p)->v = v.h[i & 7];
+}
+
+static inline void
+wasm_v128_store8_lane(void *p, v128_t v, int i)
+{
+	*(uint8_t *) p = v.b[i & 15];
 }
 
 static inline v128_t
@@ -258,6 +270,15 @@ static inline v128_t
 wasm_i16x8_add_sat(v128_t a, v128_t b)
 {
 	return EACH(8, h, (int16_t) NEAREST(a.h[i] + b.h[i], INT16_MIN, INT16_MAX));
+}
+
+static inline v128_t
+wasm_u16x8_add_sat(v128_t a, v128_t b)
+{
+	return EACH(8, h, ({
+		const uint32_t v = (uint16_t) a.h[i] + (uint32_t) (uint16_t) b.h[i];
+		(int16_t) (uint16_t) (v < 65535 ? v : 65535);
+	}));
 }
 
 static inline v128_t
@@ -451,6 +472,12 @@ static inline v128_t
 wasm_f32x4_gt(v128_t a, v128_t b)
 {
 	return EXACT(4, w, a.f[i] > b.f[i] ? UINT32_MAX : 0);
+}
+
+static inline v128_t
+wasm_f32x4_lt(v128_t a, v128_t b)
+{
+	return EXACT(4, w, a.f[i] < b.f[i] ? UINT32_MAX : 0);
 }
 
 static inline v128_t
