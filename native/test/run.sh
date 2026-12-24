@@ -15,12 +15,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
-    [exif]=exif [bmp]=bmp [resize]='resize areas lanczos' [planes]='planes lanczos' [shrink]='shrink areas lanczos'
+    [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
+    [shrink]='shrink areas lanczos'
     [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
     [output]=output [lossless]='vp8l output' [lossy]=output [webp]='exif webp-file' [wide]=jpeg-wide
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg resize planes shrink zlib png gif jpeg wide output lossless lossy webp)
+names=(exif bmp svg weights resize planes shrink zlib png gif jpeg wide output lossless lossy webp)
 patched() {
     cp "$BUILD_DIR/webp/src/$1" "$tmp/"
     for patch in "${@:2}"; do

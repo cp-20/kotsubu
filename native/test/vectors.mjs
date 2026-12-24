@@ -43,11 +43,11 @@ const tested = {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
     'vp8/encoder.c': 'code_submode code_split code_large code_chroma fill_edges code_macroblock',
   }],
-  resize: ['The weights of the kernels in floating point', {
-    'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',
-  }],
   svg: ['The exact areas of random shapes', {
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
+  }],
+  weights: ['The kernels in floating point', {
+    'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',
   }],
   wide: ['The sums of cosines in ITU-T T.81', {
     'jpeg-wide.c': 'load store usual_samples',

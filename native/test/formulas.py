@@ -802,7 +802,8 @@ def lossy_errors(execute, n):
 
 @proof('LOSSY')
 def lossy_choice(execute):
-    """The first one of four modes with the smallest sum"""
+    """The first one of four modes with the smallest sum. The errors of 256 pixels
+    are below 2^24, and set_scores() makes even smaller prices from 16 bits."""
     def prepare(m):
         m.errors, m.prices = samples(m, 'error', IN, 4, 32, used=28), samples(m, 'price', ABOVE, 4, 32, used=28)
         return IN, ABOVE, OUT
@@ -1237,11 +1238,12 @@ def some_weights(count, total):
 
 @proof('RESIZE', *((clear, *case) for clear in (0, 1) for case in ((1, 0), (2, 0), (5, 0), (1, 1))))
 @relies('resize.c', 'COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254')
+@relies('test/weights.c', 'if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))')
 def resize_finish(execute, clear, each, points):
-    """Sums of columns, divided by all weights. These are not negative. Each sum
-    of rows is at most 255 times their weights if all of them were opaque. If a new
-    pixel only takes some points of the source, the code gets the sum of weights in
-    another way."""
+    """Sums of columns, divided by all weights. These are not negative, and have
+    the same sum for each new pixel. Each sum of rows is at most 255 times their
+    weights if all of them were opaque. If a new pixel only takes some points of the
+    source, the code gets the sum of weights in another way."""
     for n in (0, 4, 7) if each == 1 and not points else (4,):
         def prepare(m):
             m.table = pairs_of(m, each, padded(n), False)[:n]
@@ -1286,8 +1288,11 @@ def resize_widen(execute, alpha):
                 yield result, x * z3.ZeroExt(8, m.pixels[i | 3]) - TOP if alpha else x
 
 
+@relies('test/weights.c', 'if (all > 2 * ONE)')
 def lanczos_weights(m, count):
-    """Examples of weights, some of which are negative"""
+    """Weights as in the tables of lanczos.c, some of which are negative. Their
+    absolute values have a sum of at most 2^15, so no sum of products overflows.
+    The kernel itself leads to 1.59 * 2^14 at most, at any place."""
     def choose():
         total = random.randint(LANCZOS_ONE, 2 * LANCZOS_ONE)
         return {f'w{i}': random.choice((1, 1, -1)) * x for i, x in enumerate(some_weights(count, total))}
@@ -1297,10 +1302,9 @@ def lanczos_weights(m, count):
 
 @proof('RESIZE', *((alpha, each) for alpha in (0, 1) for each in (1, 2, 5)))
 def resize_columns(execute, alpha, each):
-    """Sums of columns with any weights, whose absolute values have a sum up to
-    twice as large as their own sum of 2^14. The results have 6 more bits than
-    colors, or a quarter of the products with alpha, for which the weights take
-    2^14 * 32768 away."""
+    """Sums of columns with weights whose own sum is 2^14. The results have 6
+    more bits than colors, or a quarter of the products with alpha, for which the
+    weights take 2^14 * 32768 away."""
     for n in (0, 2, 3) if each == 1 else (2,):
         def prepare(m):
             m.table = pairs_of(m, each, padded(n), True)[:n]
@@ -1480,6 +1484,7 @@ def shrink_add(execute, first):
 
 @proof('CANVAS', (1, 0, 8), (1, 4, 6), (1, 0, 1), (2, 0, 5), (5, 0, 5))
 @relies('shrink.c', 'COLUMNS_MOST = 1 << 14, ROWS_MOST = 257')
+@relies('test/weights.c', 'if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))')
 def shrink_finish(execute, each, x, end):
     """Like resize_finish(), for some pixels of a row"""
     y = 5

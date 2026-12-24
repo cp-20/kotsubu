@@ -114,7 +114,9 @@ result can be.
 These runs have a few pixels each, since more of them only repeat the same
 steps. A proof has to go each way at each branch, and it has to account for
 every byte that the code reads or writes. The functions are compiled with the
-options of the package, but in modules of their own.
+options of the package, but in modules of their own. The tables with the weights
+of the resizers come from floating point numbers, so [a
+test](../native/test/weights.c) compares them with the kernels.
 
 A mistake in the tool could hide one in the code. So there are checks for it:
 
