@@ -138,6 +138,32 @@ export function apngOf(w, h, { depth = 8, type = 6, interlaced = 0, frames, play
         chunk("acTL", Buffer.concat([u32(frames.length), u32(plays)])), ...chunks, ...parts, chunk("IEND")]);
 }
 
+/* ---- Files of 8 MiB, which is the most ---- */
+
+// This much noise fills nearly all of such a file, because it doesn't get smaller there.
+const mostNoise = 8340000;
+
+// Noise, and zeros behind it if there is more room
+export function noise(size, most = mostNoise) {
+    const data = Buffer.alloc(size);
+    for (let i = 0, seed = 1; i < Math.min(size, most); i++) data[i] = (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) >>> 24;
+    return data;
+}
+
+// An animated PNG file with three frames which go away again. Frame number `full` is noise,
+// with as many rows as there is room for. A chunk that nobody knows has the rest. Only the
+// upper halves of 16 bits are noise.
+export function fullApng(w, h, { full, type = 2, depth = 8, chunks }) {
+    const samples = w * (type === 6 ? 4 : 3), bytes = depth / 8, line = 1 + samples * bytes;
+    const frame = (h, rows) => ({ x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 2, blend: 0 });
+    const frames = Array(3).fill(frame(h, Buffer.alloc(line * h)));
+    const count = Math.min(h, Math.floor(mostNoise / samples)), rows = Buffer.alloc(line * count);
+    noise(samples * count).forEach((x, i) => rows[line * Math.floor(i / samples) + 1 + bytes * (i % samples)] = x);
+    frames[full] = frame(count, rows);
+    const file = apngOf(w, h, { type, depth, chunks, frames }), rest = Buffer.alloc(2 ** 23 - file.length - 12);
+    return Buffer.concat([file.subarray(0, 33), chunk("reSt", rest), file.subarray(33)]);
+}
+
 /* ---- Pictures of one color in very small files ---- */
 
 // A reader still needs the memory that depends on their size.

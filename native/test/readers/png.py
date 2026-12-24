@@ -187,8 +187,6 @@ def reason(case):
     if case.profile:
         if interlaced and case.profile[12:16] in (b"link", b"abst"):
             return "libpng drops profiles that aren't for a device"
-        if odd and len(case.frames) > 1 and case.profile[16:20] == b"GRAY":
-            return "only the first frame has the profile, which turns off gAMA"
         return ""
     if odd and libpng and first.get("sRGB") in (b"\0", b"\1", b"\2", b"\3"):
         return "it uses gAMA although there is sRGB"

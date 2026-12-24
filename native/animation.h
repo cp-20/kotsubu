@@ -15,7 +15,7 @@ typedef struct {
 	unsigned plays;              /* 0 is for ever. */
 	uint32_t background;
 	int orientation;
-	WebPData profile;            /* An APNG only has it after its first frame. */
+	WebPData profile;
 	uint32_t *canvas;            /* after the last frame, in BGRA or RGBA */
 	int index;                   /* of the next frame */
 	/* The private state: is the canvas RGBA, the area of the last frame, and
@@ -28,10 +28,11 @@ typedef struct {
 			int alone;           /* There is nothing around the last frame. */
 		} webp;
 		struct {
-			size_t kept[KEPT];   /* where some other chunks are */
+			size_t kept[KEPT];   /* where some other chunks are, in front of all data */
+			size_t front;        /* the size of these chunks */
 			size_t at;           /* the next chunk */
 			uint32_t number;     /* of the next frame control or data */
-			uint32_t *before;    /* what was below the last frame */
+			uint32_t *before;    /* what was below a frame that goes away, or NULL */
 			double elapsed;      /* in ms */
 			uint64_t shown;
 		} png;

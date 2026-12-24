@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { animated, apng, apngOf, chunk, flat, movie, png, riff, squares, tiff } from "./inputs.mjs";
+import { animated, apng, apngOf, chunk, flat, fullApng, movie, png, riff, squares, tiff } from "./inputs.mjs";
 
 // Two files give the same result.
 const same = async (file, other, options, name) => {
@@ -118,7 +118,8 @@ const segment = (marker, data) => Buffer.concat([Buffer.from([255, marker, data.
 const jpegOf = (file, ...segments) => Buffer.concat([file.subarray(0, 2), ...segments, file.subarray(2)]);
 const part = ([index, count, data]) => segment(0xe2, Buffer.concat([Buffer.from("ICC_PROFILE\0"), Buffer.from([index, count]), data]));
 const jpegWith = (...parts) => jpegOf(flat.jpeg(60, 40), ...parts.map(part));
-const icc = profile(132), odd = profile(133);
+const icc = profile(132), odd = profile(133), gray = Buffer.from(icc);
+gray.write("GRAY", 16);
 const stills = {
     "an animated WebP file with a single frame": flat.animated(60, 40, 1),
     ...Object.fromEntries([1, 7, 8, 9, 100].map(n => [`a WebP file with ${n} bytes behind it`, Buffer.concat([flat.webp(60, 40), Buffer.alloc(n, 65)])])),
@@ -347,13 +348,28 @@ test("an animation of opaque frames that leave a part of the canvas empty says t
     }
 });
 
-test("the color profile of a PNG file replaces its gamma value in all frames", async () => {
-    const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(icc)])), gamma = chunk("gAMA", Buffer.from([0, 0, 200, 0]));
-    const file = (...chunks) => apngOf(60, 40, { chunks, frames: [1, 2, 3].map(i => ({ x: 0, y: 0, w: 60, h: 40, delay: 1, unit: 10, gone: 0, blend: 0,
-        rows: Buffer.concat(Array.from({ length: 40 }, (_, y) => Buffer.concat([Buffer.alloc(1), pixels.subarray(240 * y, 240 * (y + 1)).map(x => x >> i | 1)]))) })) });
-    await same(file(gamma, color), file(color), { quality: 100 });
-    const [corrected, plain] = await Promise.all([file(gamma), file()].map(x => convert(x, { quality: 100 })));
-    assert(!Buffer.from(corrected.data).equals(plain.data));
+// A profile for gray isn't kept, but it counts for the frames nevertheless.
+for (const [name, type, samples, data] of [["the color profile", 6, 4, icc], ["a profile for gray", 4, 2, gray]])
+    test(`${name} of a PNG file replaces its gamma value in all frames`, async () => {
+        const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(data)])), gamma = chunk("gAMA", Buffer.from([0, 0, 200, 0]));
+        const line = 60 * samples;
+        const file = (...chunks) => apngOf(60, 40, { type, chunks, frames: [1, 2, 3].map(i => ({ x: 0, y: 0, w: 60, h: 40, delay: 1, unit: 10, gone: 0, blend: 0,
+            rows: Buffer.concat(Array.from({ length: 40 }, (_, y) => Buffer.concat([Buffer.alloc(1), pixels.subarray(line * y, line * (y + 1)).map(x => x >> i | 1)]))) })) });
+        await same(file(gamma, color), file(color), { quality: 100 });
+        const [corrected, plain] = await Promise.all([file(gamma), file()].map(x => convert(x, { quality: 100 })));
+        assert(!Buffer.from(corrected.data).equals(plain.data));
+    });
+
+// One frame has nearly all of the data, so its copy is nearly as large as the file.
+const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(profile(2 ** 18))]));
+const full = {
+    "": { full: 1, type: 6 },
+    " whose first frame is the largest": { full: 0, chunks: [color] },
+};
+for (const [name, options] of Object.entries(full)) test(`there is enough memory for an animated PNG file of 8 MiB${name}`, async () => {
+    const file = fullApng(1448, 1448, options);
+    assert.equal(file.length, 2 ** 23);
+    assert.deepEqual(await info((await convert(file, { width: 1447, quality: 100 })).data), [1447, 1447, 3]);
 });
 
 test("an animation has at most 12 MiB with its color profile", async () => {
