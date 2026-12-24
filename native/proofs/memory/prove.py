@@ -134,7 +134,9 @@ def prove(unit, name, options):
         "--apply-loop-contracts", "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
         return failed(text[-3000:])
-    command = ["cbmc", *CHECKS, "--object-bits", *extra.get("object-bits", ["10"]), *(x for u in extra.get("unwind", []) for x in ("--unwindset", u)), "b.goto"]
+    # goto-instrument renames the function whose promise it checks.
+    extra["unwind"] = [re.sub(rf"^{name}\.", f"{name}_wrapped_for_contract_checking.", u) for u in extra.get("unwind", [])]
+    command = ["cbmc", *CHECKS, "--object-bits", *extra.get("object-bits", ["10"]), *(x for u in extra["unwind"] for x in ("--unwindset", u)), "b.goto"]
     if options.trace:
         code, text = run([*command, "--property", options.trace, "--trace", "--trace-show-function-calls"], folder, options.limit, options.memory)
         hidden = re.compile(r"__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library")
