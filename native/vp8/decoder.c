@@ -7,21 +7,24 @@
 #include "tables.h"
 #include "tokens.h"
 
-/* Kinds of squares, in the order of the tables: those of a macroblock whose first
- * levels are in a square of their own, that square, colors, and all others */
+/* Kinds of blocks, in the order of the tables: those of a macroblock whose first
+ * levels are in a block of their own, that block, colors, and all others */
 enum { WITHOUT_FIRST, SECOND, COLOR, COMPLETE, KINDS };
 
-/* The squares of a macroblock: brightness, both colors, and the one for all first
- * levels. For a row or column of them, it only matters whether they are empty. */
-enum { FIRST_U = 16, FIRST_V = 20, FIRST_LEVELS = 24, SQUARES = 25, SIDE_SQUARES = 9 };
+/* Macroblocks have 16 blocks of brightness, four of each color, and may have one
+ * for all first levels. Of those on one side, the next macroblock has to know
+ * whether they are empty. */
+enum { FIRST_COLOR = 16, FIRST_V = 20, BLOCKS = 24, SIDE_BLOCKS = 9 };
 
-/* What the next macroblock below has to know */
+/* The prediction of a macroblock with one for each small block */
+enum { MODE_SMALL = 10 };
+
+/* What the macroblocks below and on the right have to know */
 typedef struct {
-	uint8_t y[16], u[8], v[8];   /* the last row, before the edges are smoothed */
+	Side samples;                /* before the edges are smoothed */
 	uint8_t modes[4];
-	uint8_t full[SIDE_SQUARES];
-	uint8_t smoothing;           /* 8 for smooth edges inside, 4 for small squares, and the segment */
-} Column;
+	uint8_t full[SIDE_BLOCKS];
+} Neighbour;
 
 typedef struct {
 	int segment, skipped;
@@ -34,17 +37,17 @@ typedef struct {
 	/* ---- The header ---- */
 	int has_map, has_skips, skip_chance;
 	uint8_t segment_chances[3];
-	int simple, smooth;
+	int simple;                  /* Only brightness is smoothed, in a simple way. */
 	uint16_t steps[4][KINDS][2]; /* for each segment: the first level, and the others */
-	Smoothing smoothing[4][2];   /* for each segment: large predictions, and small ones */
+	Smoothing smoothing[4][2];   /* for each segment: one prediction for all, and small ones */
 	Chances chances[KINDS][8];
 	Bools modes, parts[8];
 	int last_part;
 	/* ---- Macroblocks ---- */
-	Column *columns;
-	uint8_t left_modes[4], left_full[SIDE_SQUARES];
-	Canvas canvas;
-	int16_t levels[SQUARES][16];
+	Neighbour *above, left;      /* one more than there are columns */
+	Corner corner;
+	Changes changes;
+	Blocks blocks;
 	/* ---- Finished rows ---- */
 	uint8_t *y, *u, *v;
 	int stride, room, first, kept;
@@ -92,15 +95,16 @@ read_smoothing(Decoder *d, const Segments *s)
 	Bools *const b = &d->modes;
 	d->simple = next_bits(b, 1);
 	const int level = next_bits(b, 6), sharpness = next_bits(b, 3);
-	d->smooth = level > 0;
 	int changes[8] = { 0 };
 	if (next_bits(b, 1) && next_bits(b, 1))
 		for (int i = 0; i < 8; i++)
 			changes[i] = next_change(b, 6);
+	/* Without a level for the picture, those of its segments don't matter. */
+	const int most = level ? 63 : 0;
 	for (int i = 0; i < 4; i++) {
 		const int base = limited(s->level[i] + (s->used && s->absolute ? 0 : level), 63) + changes[0];
-		d->smoothing[i][0] = smoothing_of(limited(base, 63), sharpness);
-		d->smoothing[i][1] = smoothing_of(limited(base + changes[4], 63), sharpness);
+		d->smoothing[i][0] = smoothing_of(limited(base, most), sharpness, d->simple);
+		d->smoothing[i][1] = smoothing_of(limited(base + changes[4], most), sharpness, d->simple);
 	}
 }
 
@@ -182,173 +186,148 @@ read_header(Decoder *d, const uint8_t *data, size_t size, int w, int h)
 
 /* ---- Modes ---- */
 
-/* 11.2 to 11.4: the prediction of 4 x 4 samples */
+/* 11.2 to 11.4: the prediction of a small block. Its number is the place in the
+ * tables. */
 static int
 next_small_mode(Bools *b, const uint8_t *p)
 {
+	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
 	if (!next_bool(b, p[0]))
-		return MEAN;
+		return MODE_DC;
 	if (!next_bool(b, p[1]))
-		return SLOPE;
+		return MODE_TM;
 	if (!next_bool(b, p[2]))
-		return DOWN;
+		return MODE_V;
 	if (!next_bool(b, p[3]))
-		return !next_bool(b, p[4]) ? ACROSS : !next_bool(b, p[5]) ? RIGHT_DOWN : DOWN_RIGHT;
+		return !next_bool(b, p[4]) ? MODE_H : !next_bool(b, p[5]) ? RIGHT_DOWN : DOWN_RIGHT;
 	return !next_bool(b, p[6]) ? LEFT_DOWN : !next_bool(b, p[7]) ? DOWN_LEFT : !next_bool(b, p[8]) ? ACROSS_DOWN : ACROSS_UP;
 }
 
 /* 19.3 */
 static void
-read_modes(Decoder *d, Column *c, Modes *m)
+read_modes(Decoder *d, Neighbour *above, Modes *m)
 {
 	Bools *const b = &d->modes;
+	uint8_t *const up = above->modes, *const side = d->left.modes;
 	m->segment = 0;
 	if (d->has_map)
 		m->segment = next_bool(b, d->segment_chances[0]) ? 2 + next_bool(b, d->segment_chances[2]) : next_bool(b, d->segment_chances[1]);
 	m->skipped = d->has_skips && next_bool(b, d->skip_chance);
 	if (next_bool(b, 145)) {
-		m->brightness = next_bool(b, 156) ? next_bool(b, 128) ? SLOPE : ACROSS : next_bool(b, 163) ? DOWN : MEAN;
-		memset(c->modes, m->brightness, 4);
-		memset(d->left_modes, m->brightness, 4);
+		m->brightness = next_bool(b, 156) ? next_bool(b, 128) ? MODE_TM : MODE_H : next_bool(b, 163) ? MODE_V : MODE_DC;
+		memset(up, m->brightness, 4);
+		memset(side, m->brightness, 4);
 	}
 	else {
-		m->brightness = SMALL;
-		for (int i = 0; i < 16; i++) {
-			uint8_t *const above = &c->modes[i % 4], *const left = &d->left_modes[i / 4];
-			m->small[i] = *above = *left = next_small_mode(b, vp8_mode_probs[*above][*left]);
-		}
+		m->brightness = MODE_SMALL;
+		for (int i = 0; i < 16; i++)
+			m->small[i] = up[i % 4] = side[i / 4] = next_small_mode(b, vp8_mode_probs[up[i % 4]][side[i / 4]]);
 	}
-	m->color = !next_bool(b, 142) ? MEAN : !next_bool(b, 114) ? DOWN : next_bool(b, 183) ? SLOPE : ACROSS;
+	m->color = !next_bool(b, 142) ? MODE_DC : !next_bool(b, 114) ? MODE_V : next_bool(b, 183) ? MODE_TM : MODE_H;
 }
 
 /* ---- Levels ---- */
 
-/* 13.3. Notes for each square: 0 if it's empty, 1 if it has only its first level, 2
- * if there are others. Returns whether there are any levels. */
-static int
-read_levels(Decoder *d, Column *c, const Modes *m, Bools *b, uint8_t notes[SQUARES])
+/* A bit for each block, first those of brightness */
+typedef struct {
+	uint32_t many;               /* It has more than its first level. */
+	uint32_t one;                /* It only has that. */
+} Found;
+
+/* 13.3 */
+static Found
+read_levels(Decoder *d, Neighbour *above, const Modes *m, Bools *b)
 {
-	uint8_t *const above = c->full, *const left = d->left_full;
-	const int large = m->brightness != SMALL;
-	int any = 0;
-	memset(d->levels, 0, sizeof(d->levels));
+	static const uint8_t rows[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 }, pairs[16] = { ZIGZAG_PAIRED };
+	uint8_t *const up = above->full, *const side = d->left.full;
+	const int large = m->brightness != MODE_SMALL;
+	const uint16_t (*const steps)[2] = d->steps[m->segment];
+	Found found = { 0, 0 };
 	if (large) {
 		int16_t first[16] = { 0 };
-		const int end = next_square(b, d->chances[SECOND], 0, above[8] + left[8], d->steps[m->segment][SECOND], first);
-		above[8] = left[8] = end > 0;
-		inverse_second(first, d->levels[0]);
+		const int end = next_block(b, d->chances[SECOND], 0, up[8] + side[8], steps[SECOND], rows, first);
+		up[8] = side[8] = end > 0;
+		if (end)
+			second_transform(first, d->changes.y);
 	}
-	for (int i = 0; i < FIRST_LEVELS; i++) {
-		/* 4 x 4 squares, then 2 x 2 for each color */
-		const int color = i >= FIRST_U, x = color ? 4 + (i >= FIRST_V) * 2 + i % 2 : i % 4, y = color ? x - i % 2 + i / 2 % 2 : i / 4;
+	for (int i = 0; i < BLOCKS; i++) {
+		/* 4 x 4 blocks, then 2 x 2 for each color */
+		const int color = i >= FIRST_COLOR, x = color ? 4 + (i >= FIRST_V) * 2 + i % 2 : i % 4, y = color ? x - i % 2 + i / 2 % 2 : i / 4;
 		const int kind = color ? COLOR : large ? WITHOUT_FIRST : COMPLETE, from = kind == WITHOUT_FIRST;
-		const int end = next_square(b, d->chances[kind], from, above[x] + left[y], d->steps[m->segment][kind], d->levels[i]);
-		above[x] = left[y] = end > from;
-		notes[i] = end > 1 ? 2 : d->levels[i][0] != 0;
-		any |= notes[i];
+		int16_t *const levels = color ? d->changes.color[i - FIRST_COLOR] : d->changes.y[i];
+		const int end = next_block(b, d->chances[kind], from, up[x] + side[y], steps[kind], pairs, levels);
+		up[x] = side[y] = end > from;
+		found.many |= (uint32_t) (end > 1) << i;
+		found.one |= (uint32_t) (end <= 1 && levels[0]) << i;
 	}
-	return any;
+	return found;
 }
 
 /* ---- Macroblocks ---- */
 
+/* Draw a macroblock from its modes and changes. */
 static void
-add_square(const int16_t *levels, int note, uint8_t *to)
+draw(Decoder *d, int x, int y, const Modes *m, Found found)
 {
-	if (note == 2)
-		add_block(levels, to);
-	else if (note)
-		add_constant(levels, to);
-}
-
-/* Draw a macroblock on the canvas, where the samples around it already are. */
-static void
-draw_macroblock(Decoder *d, const Modes *m, int x, int y, const uint8_t notes[SQUARES])
-{
-	Canvas *const c = &d->canvas;
-	if (m->brightness == SMALL)
-		/* The four samples to the right of the row above are also those for the squares below. */
-		for (int i = 4; i < 16; i += 4)
-			memcpy(c->y + PLACE(16, i - 1), c->y + PLACE(16, -1), 4);
+	Neighbour *const above = &d->above[x];
+	const int luma = (1 << FIRST_COLOR) - 1, all = found.many | found.one;
+	Blocks *const b = &d->blocks;
+	Changes *const c = &d->changes;
+	if (all) {
+		transform_blocks(c->y, found.many & luma, found.one & luma);
+		transform_blocks(c->color, found.many >> FIRST_COLOR, found.one >> FIRST_COLOR);
+	}
+	if (m->brightness == MODE_SMALL)
+		draw_small(b, c, m->small, &above->samples, above[1].samples.y, &d->left.samples, &d->corner);
 	else
-		predict_large(c->y + PLACE(0, 0), 16, m->brightness, x > 0, y > 0);
-	for (int i = 0; i < 16; i++) {
-		uint8_t *const to = c->y + PLACE(i % 4 * 4, i / 4 * 4);
-		if (m->brightness == SMALL)
-			predict_small(to, m->small[i]);
-		add_square(d->levels[i], notes[i], to);
-	}
-	for (int i = 0; i < 2; i++) {
-		uint8_t *const plane = i ? c->v : c->u;
-		predict_large(plane + PLACE(0, 0), 8, m->color, x > 0, y > 0);
-		for (int k = 0; k < 4; k++)
-			add_square(d->levels[FIRST_U + 4 * i + k], notes[FIRST_U + 4 * i + k], plane + PLACE(k % 2 * 4, k / 2 * 4));
-	}
+		draw_large(b, c, all & luma, m->brightness, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
+	draw_colors(b, c, all >> FIRST_COLOR, m->color, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
+	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
 }
 
-/* Put the samples around macroblock (x, y) on the canvas (12.2 and 12.3). */
-static void
-place_edges(Decoder *d, int x, int y)
+/* Read macroblock x of row y, and put it into the picture. Returns 0 if data are
+ * missing. */
+static int
+next_macroblock(Decoder *d, Bools *b, int x, int y)
 {
-	Canvas *const c = &d->canvas;
-	uint8_t *const planes[3] = { c->y, c->u, c->v };
-	for (int i = 0; i < 3; i++) {
-		uint8_t *const p = planes[i];
-		const int size = i ? 8 : 16;
-		const uint8_t *const above = !i ? d->columns[x].y : i == 1 ? d->columns[x].u : d->columns[x].v;
-		/* Those on the left are 129 outside of the picture, and those above 127. The
-		 * corner is one of the latter in the first row. */
-		for (int k = -1; k < size; k++)
-			p[PLACE(-1, k)] = x ? p[PLACE(size - 1, k)] : k < 0 && !y ? 127 : 129;
-		if (y)
-			memcpy(p + PLACE(0, -1), above, size);
-		else
-			memset(p + PLACE(0, -1), 127, size);
+	Neighbour *const above = &d->above[x];
+	Modes m;
+	read_modes(d, above, &m);
+	Found found = { 0, 0 };
+	if (!m.skipped)
+		found = read_levels(d, above, &m, b);
+	else {
+		/* Without a block for the first levels, the last one still counts. */
+		const int count = m.brightness == MODE_SMALL ? SIDE_BLOCKS - 1 : SIDE_BLOCKS;
+		memset(above->full, 0, count);
+		memset(d->left.full, 0, count);
 	}
-	/* Behind the last column, its last sample is repeated. */
-	if (!y)
-		memset(c->y + PLACE(16, -1), 127, 4);
-	else if (x + 1 < d->across)
-		memcpy(c->y + PLACE(16, -1), d->columns[x + 1].y, 4);
-	else
-		memset(c->y + PLACE(16, -1), d->columns[x].y[15], 4);
-}
-
-/* Copy a finished macroblock from the canvas to its row. */
-static void
-keep_macroblock(Decoder *d, int x, int y)
-{
-	const Canvas *const c = &d->canvas;
-	Column *const column = &d->columns[x];
-	memcpy(column->y, c->y + PLACE(0, 15), 16);
-	memcpy(column->u, c->u + PLACE(0, 7), 8);
-	memcpy(column->v, c->v + PLACE(0, 7), 8);
-	const int row = 16 * y - d->first, half = d->stride / 2;
-	for (int i = 0; i < 16; i++)
-		memcpy(d->y + (size_t) (row + i) * d->stride + 16 * x, c->y + PLACE(0, i), 16);
-	for (int i = 0; i < 8; i++) {
-		memcpy(d->u + (size_t) (row / 2 + i) * half + 8 * x, c->u + PLACE(0, i), 8);
-		memcpy(d->v + (size_t) (row / 2 + i) * half + 8 * x, c->v + PLACE(0, i), 8);
-	}
+	if (b->missing)
+		return 0;
+	draw(d, x, y, &m, found);
+	const int small = m.brightness == MODE_SMALL, row = 16 * y - d->first, half = d->stride / 2;
+	const Smoothing *const s = &d->smoothing[m.segment][small];
+	const Seams seams = { s->level && x, s->level && y, s->level && (small || found.many | found.one) };
+	put_brightness(d->blocks.y, d->y + (size_t) row * d->stride + 16 * x, d->stride, s, seams);
+	const size_t place = (size_t) (row / 2) * half + 8 * x;
+	const Seams none = { 0, 0, 0 };
+	put_colors(d->blocks.color, d->u + place, d->v + place, half, s, d->simple ? none : seams);
+	return 1;
 }
 
 /* ---- Rows ---- */
 
+/* The samples and blocks outside of the picture: those above are 127, and those on
+ * the left 129. The corner is one of the latter, except in the first row. The last
+ * macroblock has nobody above it on the right, so the last sample goes on. */
 static void
-smooth_row(Decoder *d, int y)
+start_row(Decoder *d, int y)
 {
-	const int row = 16 * y - d->first, half = d->stride / 2;
-	for (int x = 0; x < d->across; x++) {
-		const int about = d->columns[x].smoothing, inside = about >> 3;
-		const Smoothing *const s = &d->smoothing[about & 3][about >> 2 & 1];
-		if (!s->level)
-			continue;
-		smooth_macroblock(d->y + (size_t) row * d->stride + 16 * x, d->stride, 16, s, d->simple, x > 0, y > 0, inside);
-		if (d->simple)
-			continue;
-		smooth_macroblock(d->u + (size_t) (row / 2) * half + 8 * x, half, 8, s, 0, x > 0, y > 0, inside);
-		smooth_macroblock(d->v + (size_t) (row / 2) * half + 8 * x, half, 8, s, 0, x > 0, y > 0, inside);
-	}
+	memset(&d->left, 0, sizeof(d->left));
+	memset(&d->left.samples, 129, sizeof(d->left.samples));
+	memset(&d->corner, y ? 129 : 127, sizeof(d->corner));
+	if (y)
+		memset(d->above[d->across].samples.y, d->above[d->across - 1].samples.y[15], 4);
 }
 
 /* Make room for row y of macroblocks. The next rows change the last eight before
@@ -368,36 +347,17 @@ make_room(Decoder *d, int y)
 static int
 read_rows(Decoder *d, int h, TakePlanes *take, void *to)
 {
+	for (int x = 0; x <= d->across; x++)
+		memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
 	for (int y = 0; y < d->down; y++) {
 		Bools *const b = &d->parts[y & d->last_part];
 		make_room(d, y);
-		memset(d->left_modes, MEAN, sizeof(d->left_modes));
-		memset(d->left_full, 0, sizeof(d->left_full));
-		for (int x = 0; x < d->across; x++) {
-			Column *const c = &d->columns[x];
-			Modes m;
-			uint8_t notes[SQUARES] = { 0 };
-			read_modes(d, c, &m);
-			int any = 0;
-			if (!m.skipped)
-				any = read_levels(d, c, &m, b, notes);
-			else {
-				/* Without a square for the first levels, the last one still counts. */
-				const int kept = m.brightness == SMALL ? 8 : 9;
-				memset(c->full, 0, kept);
-				memset(d->left_full, 0, kept);
-			}
-			if (b->missing)
+		start_row(d, y);
+		for (int x = 0; x < d->across; x++)
+			if (!next_macroblock(d, b, x, y))
 				return 422;
-			c->smoothing = m.segment | (m.brightness == SMALL) << 2 | (any || m.brightness == SMALL) << 3;
-			place_edges(d, x, y);
-			draw_macroblock(d, &m, x, y, notes);
-			keep_macroblock(d, x, y);
-		}
 		if (d->modes.missing)
 			return 422;
-		if (d->smooth)
-			smooth_row(d, y);
 		const int last = y + 1 == d->down, end = last ? h : 16 * y + 8;
 		if (!take(to, &(Vp8Rows) { d->y, d->u, d->v, d->stride, d->stride / 2, d->first, end }))
 			return 422;
@@ -408,9 +368,10 @@ read_rows(Decoder *d, int h, TakePlanes *take, void *to)
 int
 vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *take, void *to)
 {
-	Decoder *const d = calloc(1, sizeof(*d));
+	Decoder *const d = aligned_alloc(16, sizeof(*d));
 	if (!d)
 		return 413;
+	memset(d, 0, sizeof(*d));
 	d->across = (w + 15) / 16;
 	d->down = (h + 15) / 16;
 	d->kept = (kept + 15) / 16 * 16;
@@ -421,9 +382,9 @@ vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *t
 		d->stride = (16 * d->across + 63) / 64 * 64 + 64;
 		const int all = 16 * d->down, some = 2 * (d->kept + 32);
 		d->room = all < some ? all : some;
-		d->columns = calloc(d->across, sizeof(*d->columns));
+		d->above = calloc(d->across + 1, sizeof(*d->above));
 		d->y = malloc((size_t) d->room * d->stride / 2 * 3);
-		if (!d->columns || !d->y)
+		if (!d->above || !d->y)
 			status = 413;
 		else {
 			d->u = d->y + (size_t) d->room * d->stride;
@@ -431,7 +392,7 @@ vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *t
 			status = read_rows(d, h, take, to);
 		}
 	}
-	free(d->columns);
+	free(d->above);
 	free(d->y);
 	free(d);
 	return status;

@@ -1,117 +1,67 @@
 /* Draws a macroblock: predictions from the samples around it (RFC 6386, 12), and
- * what its frequencies add to them (14). */
+ * what its levels add to them (14). */
 #pragma once
 #include <stdint.h>
-#include <string.h>
-#include "../simd.h"
 #include "inverse.h"
+#include "predict.h"
 
-/* The predictions, in the order of the tables for 4 x 4 samples. Larger squares
- * only have the first four, and WHOLE stands for 16 small squares. */
-enum { MEAN, SLOPE, DOWN, ACROSS, RIGHT_DOWN, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP, SMALL };
-
-/* A macroblock is drawn in this place, below a row and next to a column of the
- * samples around it. */
-enum { LINE = 32 };
+/* The samples of a macroblock in blocks of 4x4, each of them in column order */
 typedef struct {
-	uint8_t y[17 * LINE], u[9 * LINE], v[9 * LINE];
-} Canvas;
+	vec y[16], color[8];         /* four of u, then four of v */
+} Blocks;
 
-/* The place of the sample at (x, y) in a plane */
-#define PLACE(x, y) (((y) + 1) * LINE + (x) + 1)
+/* What is added to these blocks: their levels at first, and then changes of the
+ * samples. All are zero again when the macroblock was drawn. */
+typedef struct {
+	int16_t y[16][16], color[8][16];
+} Changes;
 
-static int
-sample(int v)
+/* The samples next to a macroblock on one side: brightness, and eight of each
+ * color */
+typedef struct {
+	uint8_t y[16], color[16];
+} Side;
+
+/* The samples between both sides */
+typedef struct {
+	uint8_t y, u, v;
+} Corner;
+
+/* ---- Changes ---- */
+
+/* Turn the levels of a block into changes. */
+INLINE void
+transform_block(int16_t b[16])
 {
-	return v < 0 ? 0 : v > 255 ? 255 : v;
+	vec v[2];
+	differences(wasm_v128_load(b), wasm_v128_load(b + 8), v);
+	wasm_v128_store(b, v[0]);
+	wasm_v128_store(b + 8, v[1]);
 }
 
-/* ---- Predictions ---- */
-
-/* Each sample is the average of two or three neighbours on the edge, which goes
- * from the bottom on the left to the right above. Place 0 is the last sample on
- * the left again, places 1 to 4 are those on the left, 5 is the corner, 6 to 13
- * are those above, and 14 is the last one again. A number is the place in the
- * middle of three samples, or 16 more than the first one of two. */
-static const uint8_t vp8_directions[8][16] = {
-#define PAIR(place) (16 + (place))
-	{ 6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9 },
-	{ 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1 },
-	{ 5, 6, 7, 8, 4, 5, 6, 7, 3, 4, 5, 6, 2, 3, 4, 5 },
-	{ PAIR(5), PAIR(6), PAIR(7), PAIR(8), 5, 6, 7, 8, 4, PAIR(5), PAIR(6), PAIR(7), 3, 5, 6, 7 },
-	{ 7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13 },
-	{ PAIR(6), PAIR(7), PAIR(8), PAIR(9), 7, 8, 9, 10, PAIR(7), PAIR(8), PAIR(9), 11, 8, 9, 10, 12 },
-	{ PAIR(4), 5, 6, 7, PAIR(3), 4, PAIR(4), 5, PAIR(2), 3, PAIR(3), 4, PAIR(1), 2, PAIR(2), 3 },
-	{ PAIR(3), 3, PAIR(2), 2, PAIR(2), 2, PAIR(1), 1, PAIR(1), 1, PAIR(0), PAIR(0), PAIR(0), PAIR(0), PAIR(0), PAIR(0) },
-#undef PAIR
-};
-
-/* Continue the slopes of the edges: left + above - corner */
-static void
-predict_slope(uint8_t *to, int size)
+/* The same if only the first one isn't zero */
+INLINE void
+spread_first(int16_t b[16])
 {
-	const uint8_t *const above = to - LINE;
-	for (int y = 0; y < size; y++, to += LINE)
-		for (int x = 0; x < size; x++)
-			to[x] = sample(to[-1] + above[x] - above[-1]);
+	const vec v = wasm_i16x8_splat((b[0] + 4) >> 3);
+	wasm_v128_store(b, v);
+	wasm_v128_store(b + 8, v);
 }
 
-/* Predict 4 x 4 samples. */
-static void
-predict_small(uint8_t *to, int mode)
+/* The same for all blocks. There is a bit for each one, which is set in `many` if
+ * it has more than its first level, and in `one` if it only has that. */
+STEP void
+transform_blocks(int16_t (*blocks)[16], unsigned many, unsigned one)
 {
-	const uint8_t *const above = to - LINE;
-	if (mode == SLOPE) {
-		predict_slope(to, 4);
-		return;
-	}
-	if (mode == MEAN) {
-		int sum = 4;
-		for (int i = 0; i < 4; i++)
-			sum += above[i] + to[i * LINE - 1];
-		for (int y = 0; y < 4; y++)
-			memset(to + y * LINE, sum >> 3, 4);
-		return;
-	}
-	uint8_t edge[15];
-	for (int i = 0; i < 4; i++)
-		edge[4 - i] = to[i * LINE - 1];
-	edge[0] = edge[1];
-	memcpy(edge + 5, above - 1, 9);
-	edge[14] = edge[13];
-	for (int i = 0; i < 16; i++) {
-		const int place = vp8_directions[mode - DOWN][i];
-		const uint8_t *const e = edge + (place & 15);
-		to[i / 4 * LINE + i % 4] = place & 16 ? (e[0] + e[1] + 1) >> 1 : (e[-1] + 2 * e[0] + e[1] + 2) >> 2;
-	}
+	for (; many; many &= many - 1)
+		transform_block(blocks[__builtin_ctz(many)]);
+	for (; one; one &= one - 1)
+		spread_first(blocks[__builtin_ctz(one)]);
 }
 
-/* Predict 8 x 8 or 16 x 16 samples. Means leave out edges outside of the picture. */
+/* The inverse of the transform for the first level of each block (14.3) */
 static void
-predict_large(uint8_t *to, int size, int mode, int has_left, int has_above)
-{
-	const uint8_t *const above = to - LINE;
-	if (mode == SLOPE) {
-		predict_slope(to, size);
-		return;
-	}
-	int sum = 0, count = 0;
-	for (int i = 0; i < size; i++)
-		sum += (has_above ? above[i] : 0) + (has_left ? to[i * LINE - 1] : 0);
-	count = size * (has_above + has_left);
-	const int mean = count ? (sum + count / 2) / count : 128;
-	for (int y = 0; y < size; y++, to += LINE)
-		if (mode == DOWN)
-			memcpy(to, above, size);
-		else
-			memset(to, mode == MEAN ? mean : to[-1], size);
-}
-
-/* ---- Frequencies ---- */
-
-/* The inverse of the transform for the first level of each small square (14.3) */
-static void
-inverse_second(const int16_t in[16], int16_t *out)
+second_transform(const int16_t in[16], int16_t (*blocks)[16])
 {
 	int t[16];
 	for (int i = 0; i < 4; i++) {
@@ -123,47 +73,166 @@ inverse_second(const int16_t in[16], int16_t *out)
 	}
 	for (int i = 0; i < 16; i += 4) {
 		const int a = t[i] + t[i + 3] + 3, b = t[i + 1] + t[i + 2], c = t[i + 1] - t[i + 2], d = t[i] - t[i + 3] + 3;
-		out[16 * i] = (a + b) >> 3;
-		out[16 * (i + 1)] = (c + d) >> 3;
-		out[16 * (i + 2)] = (a - b) >> 3;
-		out[16 * (i + 3)] = (d - c) >> 3;
+		blocks[i][0] = (a + b) >> 3;
+		blocks[i + 1][0] = (c + d) >> 3;
+		blocks[i + 2][0] = (a - b) >> 3;
+		blocks[i + 3][0] = (d - c) >> 3;
 	}
 }
 
-/* 4 x 4 samples */
+/* Add changes to samples, and clear them. */
 INLINE vec
-load_block(const uint8_t *p)
+change_block(vec samples, int16_t block[16])
 {
-	const vec one = wasm_v128_load32_zero(p), two = wasm_v128_load32_lane(p + LINE, one, 1);
-	return wasm_v128_load32_lane(p + 3 * LINE, wasm_v128_load32_lane(p + 2 * LINE, two, 2), 3);
+	const vec a = wasm_v128_load(block), b = wasm_v128_load(block + 8), zero = wasm_i8x16_const_splat(0);
+	wasm_v128_store(block, zero);
+	wasm_v128_store(block + 8, zero);
+	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(samples), a),
+		wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(samples), b));
 }
+
+/* ---- Large predictions ---- */
+
+/* Each sample is above + left - corner, or one of these, or a mean. The first one
+ * goes to `above`. The others become a difference, which is in `more` if it's
+ * positive, and in `less` if it's negative. Each vector is a block. */
+typedef struct {
+	vec above[4];                /* for a column of blocks */
+	vec more[4], less[4];        /* for a row of them */
+} Prediction;
 
 INLINE void
-store_block(uint8_t *p, vec v)
+predict_large(Prediction *p, int mode, vec above, vec left, vec corner, vec mean)
 {
-	wasm_v128_store32_lane(p, v, 0);
-	wasm_v128_store32_lane(p + LINE, v, 1);
-	wasm_v128_store32_lane(p + 2 * LINE, v, 2);
-	wasm_v128_store32_lane(p + 3 * LINE, v, 3);
+	static const uint8_t used[4][4] = {
+		[MODE_DC] = { 0, 0, 0, 255 }, [MODE_TM] = { 255, 255, 255, 0 }, [MODE_V] = { 255, 0, 0, 0 }, [MODE_H] = { 0, 255, 0, 0 },
+	};
+	const uint8_t *const u = used[mode & 3];
+	above = wasm_v128_or(wasm_v128_and(above, wasm_v128_load8_splat(u)), wasm_v128_and(mean, wasm_v128_load8_splat(u + 3)));
+	left = wasm_v128_and(left, wasm_v128_load8_splat(u + 1));
+	corner = wasm_v128_and(corner, wasm_v128_load8_splat(u + 2));
+	const vec low = zip_low8(above, above), high = zip_high8(above, above);
+	p->above[0] = zip_low16(low, low);
+	p->above[1] = zip_high16(low, low);
+	p->above[2] = zip_low16(high, high);
+	p->above[3] = zip_high16(high, high);
+	const vec more = wasm_u8x16_sub_sat(left, corner), less = wasm_u8x16_sub_sat(corner, left);
+#define ROW(i) p->more[i] = wasm_i32x4_shuffle(more, more, i, i, i, i), p->less[i] = wasm_i32x4_shuffle(less, less, i, i, i, i)
+	ROW(0);
+	ROW(1);
+	ROW(2);
+	ROW(3);
+#undef ROW
 }
 
-/* Add what 16 frequencies stand for to predicted samples. */
-STEP void
-add_block(const int16_t *in, uint8_t *to)
+INLINE vec
+predicted(const Prediction *p, int x, int y)
 {
-	const vec turned = KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
-	const vec columns = wasm_i8x16_swizzle(load_block(to), turned);
-	const vec a = wasm_v128_load(in), b = wasm_v128_load(in + 8);
-	const vec sum = reconstruct(zip_low16(a, swap_halves(a)), zip_low16(b, swap_halves(b)),
-		wasm_u16x8_extend_low_u8x16(columns), wasm_u16x8_extend_high_u8x16(columns));
-	store_block(to, wasm_i8x16_swizzle(sum, turned));
+	return wasm_u8x16_sub_sat(wasm_u8x16_add_sat(p->above[x], p->more[y]), p->less[y]);
 }
 
-/* The same if only the first one isn't zero */
-STEP void
-add_constant(const int16_t *in, uint8_t *to)
+/* The sums of four samples next to each other, on both sides. Those outside of the
+ * picture don't count. */
+INLINE vec
+sum_sides(vec above, vec left, int has_above, int has_left)
 {
-	const vec rows = load_block(to), change = wasm_i16x8_splat((*in + 4) >> 3);
-	store_block(to, wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(rows), change),
-		wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(rows), change)));
+	const vec a = wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_and(above, wasm_i8x16_splat(-has_above)));
+	const vec b = wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_and(left, wasm_i8x16_splat(-has_left)));
+	return wasm_i32x4_dot_i16x8(wasm_i16x8_add(a, b), SPLAT16(1));
+}
+
+/* The mean for this sum, if there are 1 << shift samples on each side */
+static int
+mean_of(int sum, int sides, int shift)
+{
+	return sides ? (sum + (sides << shift >> 1)) >> (shift + sides - 1) : 128;
+}
+
+/* Draw the brightness with a single prediction. */
+STEP void
+draw_large(Blocks *to, Changes *c, int changed, int mode, const Side *above, const Side *left, const Corner *corner, int has_above, int has_left)
+{
+	const vec a = wasm_v128_load(above->y), b = wasm_v128_load(left->y);
+	vec sum = sum_sides(a, b, has_above, has_left);
+	sum = wasm_i32x4_add(sum, swap_halves(sum));
+	const int mean = mean_of(wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1), has_above + has_left, 4);
+	Prediction p;
+	predict_large(&p, mode, a, b, wasm_u8x16_splat(corner->y), wasm_u8x16_splat(mean));
+	for (int i = 0; i < 16; i++) {
+		const vec v = predicted(&p, i & 3, i >> 2);
+		to->y[i] = changed ? change_block(v, c->y[i]) : v;
+	}
+}
+
+/* Draw both colors. */
+STEP void
+draw_colors(Blocks *to, Changes *c, int changed, int mode, const Side *above, const Side *left, const Corner *corner, int has_above, int has_left)
+{
+	const vec a = wasm_v128_load(above->color), b = wasm_v128_load(left->color);
+	const vec half = sum_sides(a, b, has_above, has_left), sum = wasm_i32x4_add(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2));
+	const int sides = has_above + has_left;
+	const vec u = wasm_u8x16_splat(mean_of(wasm_i32x4_extract_lane(sum, 0), sides, 3));
+	const vec v = wasm_u8x16_splat(mean_of(wasm_i32x4_extract_lane(sum, 2), sides, 3));
+	Prediction p;
+	predict_large(&p, mode, a, b, low_halves(wasm_u8x16_splat(corner->u), wasm_u8x16_splat(corner->v)), low_halves(u, v));
+	for (int i = 0; i < 8; i++) {
+		/* Those of v are the last two columns and rows. */
+		const int first = i >> 2 << 1;
+		const vec block = predicted(&p, first + (i & 1), first + (i >> 1 & 1));
+		to->color[i] = changed ? change_block(block, c->color[i]) : block;
+	}
+}
+
+/* ---- Small predictions ---- */
+
+INLINE vec
+draw_block(vec edge, int mode, int16_t change[16])
+{
+	const vec p = mode == MODE_DC ? predict_dc(edge) : mode == MODE_TM ? predict_tm(edge) : predict_mode(edge, mode);
+	return change_block(p, change);
+}
+
+/* Draw the brightness with a prediction for each block. right has the next four
+ * samples of the row above. All rows of blocks use these. */
+STEP void
+draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Side *above, const uint8_t right[4], const Side *left, const Corner *corner)
+{
+	const vec behind = wasm_v128_load32_zero(right), side = wasm_v128_load(left->y);
+	const vec last = pick8(side, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+	vec top = wasm_v128_load(above->y);
+	/* The next five samples on the left, from the corner on */
+	vec next = wasm_i8x16_shuffle(wasm_u8x16_splat(corner->y), side, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
+	for (int y = 0; y < 4; y++) {
+		vec *const r = to->y + 4 * y;
+		int16_t (*const change)[16] = c->y + 4 * y;
+		const uint8_t *const m = modes + 4 * y;
+		const vec up = pick8(next, 4, 3, 2, 1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+		r[0] = draw_block(EDGE_0(up, top), m[0], change[0]);
+		r[1] = draw_block(EDGE_1(r[0], top), m[1], change[1]);
+		r[2] = draw_block(EDGE_2(r[1], top), m[2], change[2]);
+		r[3] = draw_block(EDGE_3(r[2], top, behind), m[3], change[3]);
+		top = bottom_row(r);
+		next = wasm_i8x16_shuffle(next, last, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19);
+	}
+}
+
+/* ---- The next macroblocks ---- */
+
+/* The last column of blocks below each other */
+INLINE vec
+last_column(vec a, vec b, vec c, vec d)
+{
+	return high_halves(zip_high32(a, b), zip_high32(c, d));
+}
+
+/* Keep the last rows and columns for the macroblocks below and on the right. */
+INLINE void
+keep_sides(const Blocks *b, Side *above, Side *left, Corner *corner)
+{
+	const vec *const y = b->y, *const c = b->color;
+	*corner = (Corner) { above->y[15], above->color[7], above->color[15] };
+	wasm_v128_store(above->y, bottom_row(y + 12));
+	wasm_v128_store(above->color, bottom_row((const vec[]) { c[2], c[3], c[6], c[7] }));
+	wasm_v128_store(left->y, last_column(y[3], y[7], y[11], y[15]));
+	wasm_v128_store(left->color, last_column(c[1], c[3], c[5], c[7]));
 }

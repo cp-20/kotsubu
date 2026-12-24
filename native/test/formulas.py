@@ -686,20 +686,6 @@ def lossy_block(execute):
         yield from ((out[4 * x + y], pixel(rows[y][x] + whole(m.prediction[4 * x + y]))) for y in range(4) for x in range(4))
 
 
-@proof('DECODER', (0,), (1,))
-def lossy_decoded(execute, constant):
-    """The same in the decoder, where rows of pixels are 32 bytes apart"""
-    def prepare(m):
-        m.write(IN, [z3.BitVecVal(0, 16)] * 16, 16)
-        m.values, m.pixels = samples(m, 'c', IN, 1 if constant else 16, 16), samples(m, 'p', OUT, 4 * 32)
-        return IN, OUT, constant
-    for m in execute(prepare):
-        values = m.values + [z3.BitVecVal(0, 16)] * (16 - len(m.values))
-        rows = differences([values[4 * y:][:4] for y in range(4)])
-        for i, (after, before) in enumerate(zip(m.read(OUT, 4 * 32), m.pixels)):
-            yield after, pixel(rows[i // 32][i % 32] + whole(before)) if i % 32 < 4 else before
-
-
 def average_pass(x):
     """One pass of the inverse transform for averages, section 14.3"""
     a, b, c, d = x[0] + x[3], x[1] + x[2], x[1] - x[2], x[0] - x[3]
@@ -739,6 +725,82 @@ def lossy_large(execute, color, mode, has_above, has_left):
                 yield whole(out[16 * block + place]), [average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode]
 
 
+@proof('DECODER', (0,), (1,))
+def lossy_decoded(execute, one):
+    """The same in the decoder, also if only the first coefficient isn't zero. They come in the
+    order of section 13."""
+    scan = 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
+    def prepare(m):
+        m.write(IN, [z3.BitVecVal(0, 16)] * 16, 16)
+        m.values, m.prediction = samples(m, 'c', IN, 1 if one else 16, 16), samples(m, 'p', ABOVE, 16)
+        return IN, ABOVE, OUT, one
+    for m in execute(prepare):
+        values = m.values + [z3.BitVecVal(0, 16)] * (16 - len(m.values))
+        rows = differences([[values[scan.index(4 * y + x)] for x in range(4)] for y in range(4)])
+        out = m.read(OUT, 16)
+        yield from ((out[4 * x + y], pixel(rows[y][x] + whole(m.prediction[4 * x + y]))) for y in range(4) for x in range(4))
+        yield from ((x, z3.BitVecVal(0, 8)) for x in m.read(IN, 32))
+
+
+@proof('DECODER', *((colors, mode, above, left) for colors in (0, 1) for mode in range(4) for above in (0, 1) for left in (0, 1)
+                    if mode == 0 or above and left))
+def lossy_drawn(execute, colors, mode, has_above, has_left):
+    """Section 12.2 again. Here, colors are 16 bytes behind brightness in each structure,
+    where v follows u. Its blocks are behind those of u."""
+    def prepare(m):
+        m.above, m.left = samples(m, 'above', IN, 32), samples(m, 'left', ABOVE, 32)
+        m.corner = samples(m, 'corner', MORE, 3)
+        return IN, ABOVE, MORE, OUT, colors, mode, has_above, has_left
+    size, n = (8, 2) if colors else (16, 4)
+    for m in execute(prepare):
+        for plane in (1, 2) if colors else (0,):
+            first = 8 + 8 * plane if plane else 0
+            above, left = ([*map(whole, x[first:][:size])] for x in (m.above, m.left))
+            corner, edges = whole(m.corner[plane]), above * has_above + left * has_left
+            average = z3.LShR(sum(edges) + len(edges) // 2, len(edges).bit_length() - 1) if edges else z3.BitVecVal(128, 32)
+            out = m.read(OUT + (64 * plane + 192 if plane else 0), size * size)
+            for y in range(size):
+                for x in range(size):
+                    block, place = y // 4 * n + x // 4, 4 * (x % 4) + y % 4
+                    yield out[16 * block + place], low8([average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode])
+
+
+@proof('DECODER', (0,), (1,))
+def lossy_seam(execute, outer):
+    """The loop filter, section 15. In 15.2, `rough` is hev(), with a threshold that is less by one.
+    The largest limit for the difference at the edge is 2 * 63 + 63 + 4."""
+    def prepare(m):
+        m.lines, (edge, *others) = samples(m, 'line', IN, 12 * 16), samples(m, 'limit', MORE, 3)
+        m.limits = [z3.If(z3.ULT(edge, 193), edge, 193), *others]
+        m.write(MORE, m.limits)
+        return IN, MORE, ABOVE, outer
+    c = lambda x: z3.If(x < -128, -128, z3.If(x > 127, 127, x))
+    magnitude = lambda x: z3.If(x < 0, -x, x)
+    first = 0 if outer else 4
+    for m in execute(prepare):
+        edge, interior, threshold = (z3.ZeroExt(8, x) for x in m.limits)
+        out, seen = m.read(IN, 12 * 16), m.read(ABOVE, 3 * 16)
+        yield from ((out[i], m.lines[i]) for i in range(12 * 16) if not first <= i // 16 < first + 8)
+        for lane in range(16):
+            old = [z3.SignExt(8, x ^ 128) for x in m.lines[16 * first + lane:][:8 * 16:16]]
+            p3, p2, p1, p0, q0, q1, q2, q3 = old
+            near = [magnitude(p1 - p0), magnitude(q1 - q0)]
+            others = [magnitude(p3 - p2), magnitude(p2 - p1), magnitude(q3 - q2), magnitude(q2 - q1)]
+            used, rough, change = seen[lane::16]
+            fine = z3.And(magnitude(p0 - q0) * 2 + (magnitude(p1 - q1) >> 1) <= edge, *(x <= interior for x in near + others))
+            hev = z3.Or(*(x >= threshold for x in near))
+            yield from ((x, z3.If(y, z3.BitVecVal(255, 8), z3.BitVecVal(0, 8))) for x, y in ((used, fine), (rough, hev)))
+            yield change, low8(c((c(p1 - q1) & (-1 if outer else z3.SignExt(8, rough))) + 3 * (q0 - p0))) & used
+            # The numbers for rough edges, and for the others. If one of them isn't 0, the other one is.
+            here, there = z3.SignExt(8, change & rough), z3.SignExt(8, change & ~rough)
+            a = here if outer else z3.SignExt(8, change)
+            down, up = c(a + 4) >> 3, c(a + 3) >> 3
+            parts = [27 * there + 63 >> 7, 18 * there + 63 >> 7, 9 * there + 63 >> 7] if outer else [0, (down + 1 >> 1) & ~z3.SignExt(8, rough), 0]
+            by = [0, parts[2], parts[1], up + parts[0], -down - parts[0], -parts[1], -parts[2], 0]
+            yield from ((x, low8(c(before + more)) ^ 128) for x, before, more in zip(out[16 * first + lane::16], old, by))
+
+
+# ---- Resizer ----
 def surroundings(m, name):
     """The 13 pixels around a block, in the order that the encoder uses"""
     m.left, m.above = samples(m, f'left{name}', IN, 4), samples(m, f'above{name}', IN, 8)

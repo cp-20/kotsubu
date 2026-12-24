@@ -56,12 +56,11 @@ next_change(Bools *b, int count)
 	return next_bits(b, 1) ? -value : value;
 }
 
-/* The chances for the tokens at a place in a square: by the size of the level
+/* The chances for the tokens at a place in a block: by the size of the level
  * before it, and then for each decision */
 typedef uint8_t Chances[3][11];
 
 static const uint8_t vp8_bands[17] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
-static const uint8_t vp8_zigzag[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
 
 /* A level above 4 */
 static int
@@ -84,10 +83,11 @@ next_large_level(Bools *b, const uint8_t *p)
 	return kinds[kind].least + extra;
 }
 
-/* Read the levels of a square from this place on, and multiply them with the
- * steps for the first one and the others. Returns the place where they end. */
+/* Read the levels of a block from this place on, and multiply them with the steps
+ * for the first one and the others. scan has their order in the block. Returns the
+ * place where they end. */
 static int
-next_square(Bools *b, const Chances *chances, int place, int before, const uint16_t steps[2], int16_t *out)
+next_block(Bools *b, const Chances *chances, int place, int before, const uint16_t steps[2], const uint8_t scan[16], int16_t *out)
 {
 	const uint8_t *p = chances[vp8_bands[place]][before];
 	while (place < 16) {
@@ -103,7 +103,7 @@ next_square(Bools *b, const Chances *chances, int place, int before, const uint1
 			level = next_bool(b, p[3]) ? next_large_level(b, p) : !next_bool(b, p[4]) ? 2 : 3 + next_bool(b, p[5]);
 		p = chances[vp8_bands[place + 1]][level > 1 ? 2 : 1];
 		const int sign = next_bool(b, 128);
-		out[vp8_zigzag[place]] = (sign ? -level : level) * steps[place > 0];
+		out[scan[place]] = (sign ? -level : level) * steps[place > 0];
 		place++;
 	}
 	return 16;
