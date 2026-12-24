@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Link raster.wasm: the codec adapters, the readers, the SVG renderer, the
-# resizers and the WebP encoders. With SANITIZE=1, make a version for native/test/module.mjs
-# which stops at wrong accesses and at undefined behavior in our files.
+# resizers and the WebP encoders. With SANITIZE=1, make a version for
+# native/test/module.mjs which stops at wrong accesses and at undefined
+# behavior in our files.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -14,7 +15,7 @@ export EMCC_CORES=${EMCC_CORES:-1} BINARYEN_CORES=${BINARYEN_CORES:-1}
 
 # libwebp decodes, and encodes stills losslessly if they have many colors. These
 # faster or smaller versions of its files replace those in the library.
-webp=(-DHAVE_CONFIG_H -I"$here" -I"$build/webp" -I"$build/webp/out" "$here/webp-trees.c")
+webp=(-DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -I"$here" -I"$build/webp" -I"$build/webp/out" "$here/webp-trees.c")
 patched() {
     local file name
     file="$tmp/$(basename "$1")"
@@ -45,20 +46,27 @@ python3 "$here/svg/font.py" "$build/src/Abel-Regular.ttf" "$build/src/Abel-OFL.t
 memory=("$tmp"/{emmalloc,sbrk}.o)
 if [[ ${SANITIZE:-} ]]; then
     memory=()
-    mode=(-O1 -g2 -fsanitize=address,undefined -fno-sanitize=alignment,function,vptr,pointer-overflow
-        -sENVIRONMENT=node -sSTACK_SIZE=8388608 -sINITIAL_MEMORY=1073741824 -sMAXIMUM_MEMORY=4294967296)
+    mode=(-O1 -g2 -fsanitize=address,undefined -fno-sanitize=alignment,function,vptr,pointer-overflow)
+    settings=(-sENVIRONMENT=node -sSTACK_SIZE=8388608 -sINITIAL_MEMORY=1073741824 -sMAXIMUM_MEMORY=4294967296)
 else
     # Binaryen would undo noinline for functions with a single caller. See simd.h.
-    mode=(-O3 -flto -sMALLOC=none -sENVIRONMENT=web -sFILESYSTEM=0
+    mode=(-O3 -flto)
+    settings=(-sMALLOC=none -sENVIRONMENT=web -sFILESYSTEM=0
         -sSTACK_SIZE=524288 -sINITIAL_MEMORY=1376256 -sMAXIMUM_MEMORY=67108864
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
-emcc "${mode[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
-    -I"$prefix/include" -I"$build/jpeg/src" -I"$build/font" -L"$prefix/lib" \
+# Most of the work for an SVG file is in the others.
+cold=()
+for name in sheet style draw ink filter marker text picture svg; do
+    emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG -msimd128 -I"$prefix/include" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
+    cold+=("$tmp/$name.o")
+done
+emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
+    -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
     "$here"/{apng,bmp,codecs,exif,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
-    "$here"/svg/*.c "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
+    "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
-    -Wl,--wrap=emscripten_resize_heap \
+    -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
     -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs"

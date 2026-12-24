@@ -1,9 +1,7 @@
 """Collect code and font acknowledgements outside the Worker entry graph."""
-import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 
 
 def write():
@@ -33,24 +31,10 @@ changes to the LGPL libraries is intended.""")
         ("libavif 1.4.2", avif / "avif/LICENSE"),
         ("libaom 3.15.3", avif / "aom/LICENSE"),
         ("libaom patents", avif / "aom/PATENTS"),
-        ("Abel Regular", build / "font/OFL.txt"),
+        ("Abel Regular", build / "src/Abel-OFL.txt"),
         *((name, em / name / "LICENSE.TXT") for name in ["compiler-rt", "libcxx", "libcxxabi", "libunwind"]),
     ]:
         add(name, path.read_text())
-    meta = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--locked", "--offline", "--format-version=1",
-        "--filter-platform", "wasm32-unknown-unknown", "--manifest-path", "complete/rare/Cargo.toml",
-    ]))
-    for package in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
-        if not package["source"]:
-            continue
-        directory = Path(package["manifest_path"]).parent
-        files = [f for f in sorted(directory.iterdir()) if f.is_file() and
-                 f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))]
-        if not files:
-            raise ValueError("missing license for " + package["name"])
-        name = f"{package['name']} {package['version']} ({package['license']})"
-        add(name, "\n\n".join(f.read_text().strip() for f in files))
     text = "\n\n".join(sections)
     for name in ["libpng", "libjpeg-turbo", "libwebp and libsharpyuv (WebAssembly adaptations)",
                  "zlib-ng", "Abel Regular", "TIFF 4.7.2", "libavif 1.4.2",

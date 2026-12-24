@@ -13,7 +13,6 @@ typedef struct {
 	uint8_t *src;                /* the file, which belongs to the picture */
 	size_t len;
 	int type;                    /* its first byte, or 0 for pixels */
-	int size;
 	int lossless;
 	int animated;
 	int bound_w, bound_h;

@@ -309,6 +309,7 @@ typedef struct Level {
 	double raised;              /* how much higher its baseline is */
 	int steps_up, steps_down;   /* the same, but depending on the size of letters */
 	int keeps_spaces;
+	int runs;                   /* how many there were when its last one began, or 0 */
 } Level;
 
 /* The next character, or -1 at the end */
@@ -433,20 +434,22 @@ add_words(Words *w, Level *level, const Node *n)
 {
 	Scene *s = w->scene;
 	Text t = text_of(s->document, (Range) { n->first, n->count });
-	int begun = 0;
 	for (int c; !s->status && (c = next_character(&t)) >= 0;) {
 		if (c == '\t' || c == '\n' || c == '\r')
 			c = ' ';
 		if (c == ' ' && !level->keeps_spaces && w->after_space)
 			continue;
 		Letter *letters = w->count < MOST_LETTERS ? more_of(w->letters, w->count, &w->most_letters, sizeof(Letter)) : NULL;
+		/* The rest of a text goes on with the same run, whatever was between
+		 * them, unless there are other letters. */
+		const int begun = level->runs && level->runs == w->runs_count;
 		if (!letters || (!begun && !begin_run(w, level))) {
 			w->letters = letters ? letters : w->letters;
 			fail(s, 413);
 			return;
 		}
 		w->letters = letters;
-		begun = 1;
+		level->runs = w->runs_count;
 		Letter l = { .stretch = 1, .run = (uint32_t) w->runs_count - 1, .glyph = (uint8_t) glyph_of(c) };
 		l.width = l.glyph == NO_GLYPH ? space_width(c) : glyph_width(l.glyph);
 		if (!(l.width > 0)) {
@@ -530,6 +533,7 @@ add_letters(Words *w, Level *level)
 			next.place = &place;
 			next.given = 0;
 			next.angle = 0;
+			next.runs = 0;
 			if (on_path)
 				next.path = i;
 			if (inside.shift.length)

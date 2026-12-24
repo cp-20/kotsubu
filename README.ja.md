@@ -25,7 +25,7 @@ console.log(image.width, image.height, image.frames);
 
 この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。`quality: 100` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。SVGやAVIFも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**です。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**です。
 
 ## 目的に合う関数を選ぶ
 
@@ -76,12 +76,12 @@ export default {
 
 | インポート | 読み込み | 書き出し |
 | --- | --- | --- |
-| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF | WebP、JPEG、PNG |
-| `kotsubu` | liteの対応形式とAPNG、SVG、BMP、AVIF、HEIC | liteの対応形式とAVIF、SVGの軽量化 |
+| `kotsubu/lite` | JPEG、PNG、APNG、GIF、WebP、TIFF、BMP、SVG | WebP、JPEG、PNG、軽量化したSVG |
+| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF |
 
-どちらもアニメーションGIFとアニメーションWebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
+どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.91MiB、`kotsubu` が約6.88MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.87MiB、`kotsubu` が約4.11MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 

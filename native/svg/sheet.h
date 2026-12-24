@@ -42,3 +42,5 @@ typedef struct {
 int open_sheet(Sheet *s, const Document *d);
 void close_sheet(Sheet *s);
 void find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p);
+/* Whether a property can have such a value. This one is in style.c. */
+int is_valid(const Document *d, int name, Range value);

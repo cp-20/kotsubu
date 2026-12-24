@@ -90,7 +90,6 @@ test("full and lite share the same raster conversions", async () => {
     assert.deepEqual(size(await convert(avif.data)),[60,40,1]);
     await throwsCode(()=>lite.convert(avif.data),"UNSUPPORTED_FORMAT");
     await throwsCode(()=>lite.convert(png(),{format:"avif"}),"UNSUPPORTED_FORMAT");
-    await throwsCode(()=>lite.convert(svg),"UNSUPPORTED_FORMAT");
 });
 
 test("WebP quality 1–100 respects bounds, frame counts and the original byte budget", async () => {

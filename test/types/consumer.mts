@@ -38,13 +38,13 @@ const maybePng: "png" = (await lite.convert(bytes, options)).format;
 await convert<"avif">(bytes);
 // @ts-expect-error Lite also requires an explicit format for non-default output.
 await lite.convert<"jpeg">(bytes, { width: 50 });
+const drawing = await lite.optimize(bytes, { format: "svg" });
+if (drawing.action === "svg") drawing.contentType satisfies "image/svg+xml";
 const err = new KotsubuError("LIMIT_EXCEEDED", "Too large");
 const code: ErrorCode = err.code;
 
 // @ts-expect-error Lite cannot encode AVIF.
 await lite.convert(bytes, { format: "avif" });
-// @ts-expect-error Lite cannot read SVG.
-await lite.optimize(bytes, { format: "svg" });
 // @ts-expect-error No arbitrary format strings.
 await convert(bytes, { format: "bmp" });
 // @ts-expect-error No URL fetching.

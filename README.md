@@ -34,7 +34,7 @@ Use `quality: 100` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
 Both `kotsubu/lite` and `kotsubu` export the same functions. The full entry
-adds formats such as SVG and AVIF. Both accept a `Uint8Array`, `ArrayBuffer`,
+adds AVIF and HEIC. Both accept a `Uint8Array`, `ArrayBuffer`,
 Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**.
 
 ## Choose the result you need
@@ -96,14 +96,14 @@ Measure your traffic before relying on a per-request limit.
 
 | Import | Reads | Writes |
 | --- | --- | --- |
-| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP | WebP, JPEG, PNG |
-| `kotsubu` | Everything in lite plus SVG, AVIF and HEIC | Everything in lite plus AVIF and vector-only SVG optimization |
+| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP, SVG | WebP, JPEG, PNG, compact SVG |
+| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF |
 
 Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker bundles about **1.91 MiB** with `kotsubu/lite`
-and **6.88 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker bundles about **1.87 MiB** with `kotsubu/lite`
+and **4.11 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.

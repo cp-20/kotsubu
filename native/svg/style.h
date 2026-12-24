@@ -73,15 +73,26 @@ extern const Style initial_style;
 /* Find out the style of an element inside of one with the style `parent`. */
 void find_style(const Sheet *s, const Document *d, uint32_t number, const Style *parent, Style *style);
 
-/* The node that a value like "url(#name)" links to, or 0 */
-uint32_t linked_node(const Document *d, Range value);
+/* One of the functions that `filter` can have, like blur(5px) */
+enum {
+	EFFECT_BLUR, EFFECT_SHADOW, EFFECT_TURN, EFFECT_BRIGHTNESS, EFFECT_CONTRAST, EFFECT_GRAY, EFFECT_INVERT, EFFECT_OPACITY,
+	EFFECT_SATURATE, EFFECT_SEPIA,
+};
+typedef struct {
+	int kind;
+	double values[3];           /* A shadow has two distances and a deviation. */
+	uint32_t color;             /* a pixel with straight alpha, for a shadow */
+} Effect;
+/* Returns whether there is a valid one. `s` is the style of the element. */
+int read_effect(Text *t, const Style *s, Effect *e);
+
 /* The name in such a value, at the start of a text. Returns whether there is
  * one. */
 int read_link(Text *t, Range *name);
 /* A number with a unit. `size` is the one of the font. */
 int read_length(Text *t, double size, Length *l);
 /* Set *which to the position of a value in such a list as "butt round square",
- * if it is there. */
-void choose(const Document *d, Range value, const char *words, uint8_t *which);
-/* A number or a percentage as a part of 1 */
-void read_part(const Document *d, Range value, double *part);
+ * if it is there. Returns whether it is. */
+int choose(const Document *d, Range value, const char *words, uint8_t *which);
+/* A number or a percentage as a part of 1. Returns whether it is valid. */
+int read_part(const Document *d, Range value, double *part);

@@ -2,14 +2,8 @@ import { CLEAN, DRAW, convert, convertSvg } from "./core.mjs";
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
-import { simpleVector } from "./vector.mjs";
+import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
-
-// Most icons have few elements and a color for each shape. The common module
-// draws them without a document. If it does, there is nothing else in them.
-function maybeIcon(bytes, p) {
-    return p.width === p.height && p.width > 0 && p.width <= 128 && bytes.length <= 32768 && bytes[0] === 60 && bytes[1] === 115;
-}
 
 export function createOptimizer(m) {
     // `needed` says what an SVG file becomes.
@@ -18,17 +12,8 @@ export function createOptimizer(m) {
         const use = (more, work) => m.use([...common, ...more], work);
         let output;
         if (kind === "svg") {
-            if (needed & DRAW && maybeIcon(bytes, p)) {
-                output = await use([], ({ core }) => convert(core, bytes, kind, p));
-                if (output.data && needed & CLEAN) {
-                    output.safe = true;
-                    output.vector = simpleVector(bytes);
-                }
-            }
-            if (!output?.data) {
-                output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
-                if (output.vector) output.vector = simpleVector(output.vector, true) ?? output.vector;
-            }
+            output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
+            if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
             output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p, budget));
         } else if (kind === "heic") {

@@ -2,9 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BUILD_DIR="$PWD/build/native" OUT_DIR="$PWD/build/wasm"
-export PROXY_FONT="$BUILD_DIR/font/Abel-Regular.ttf" CARGO_TARGET_DIR="$BUILD_DIR/test"
-test -e "$PROXY_FONT" || { echo "Run npm run build:wasm first." >&2; exit 2; }
-cargo test --quiet --locked --manifest-path native/complete/rare/Cargo.toml
+test -e "$BUILD_DIR/font/font.h" || { echo "Run npm run build:wasm first." >&2; exit 2; }
 bash native/test/run.sh
 bash native/test/prove.sh
 SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh

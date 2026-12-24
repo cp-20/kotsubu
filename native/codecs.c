@@ -24,7 +24,6 @@
 #include "jpeg-reader.h"
 #include "png-chunks.h"
 #include "png-reader.h"
-#include "svg/stamp.h"
 #include "vp8/encoder.h"
 #include "webp-reader.h"
 
@@ -660,16 +659,6 @@ read_bmp(Image *img)
 int
 decode_still(Image *img)
 {
-	if (img->len >= 5 && !memcmp(img->src, "<svg ", 5)) {
-		if (img->size < 1 || img->size > MOST_STAMP)
-			return 415;
-		img->width = img->height = img->size;
-		img->source_w = img->source_h = 36;
-		const int status = new_frame(img);
-		if (status)
-			return status;
-		return draw_stamp(img->src, img->len, (uint32_t *) img->frame, img->size);
-	}
 	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3)) {
 		const Image before = *img;
 		JpegReader *reader = jpeg_reader_new();

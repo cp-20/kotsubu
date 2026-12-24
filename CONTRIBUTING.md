@@ -6,7 +6,7 @@ same package layout used for distribution.
 
 ## Build
 
-Use Linux x86-64 with Bash, Git, rustup, Node.js 24, npm 11, Python 3.12
+Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12
 and ordinary C/C++ build tools. On Ubuntu 24.04 the additional packages are
 `build-essential cmake ninja-build pkg-config curl patch zstd python3-venv libcairo2`.
 The build needs several GiB of free space for toolchains and static libraries.
@@ -22,16 +22,12 @@ npm run check
 ```
 
 The [toolchain script](scripts/toolchain.sh) installs Emscripten 7.0.5,
-Lean 4.37.1 and CBMC 6.11.0 in `build/tools/`. It installs Rust 1.99.1 with
-the target `wasm32-unknown-unknown`, the standard library sources and
-Rust's license documentation through rustup. The
-presence of `rust-src` affects embedded panic locations. Install it before
-the first build to reproduce the release binaries. The script leaves the
-default toolchain unchanged. Source `build/tools/env.sh` again in a new shell.
+Lean 4.37.1 and CBMC 6.11.0 in `build/tools/`. Source `build/tools/env.sh`
+again in a new shell.
 
 The dependency scripts download pinned archives, verify SHA-256 digests,
 apply patches and build single-threaded libraries under `build/native/`.
-The link steps produce four Wasm modules and generated JS in `build/wasm/`.
+The link steps produce three Wasm modules and generated JS in `build/wasm/`.
 `npm run assemble` copies the runtime and the relevant source and license
 files into `dist/`. If you only change the JavaScript or declarations,
 `npm run assemble` reuses the existing Wasm. Rerun `npm run build` after
@@ -57,7 +53,7 @@ npm run bench -- --smoke
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
-| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Rust readers and byte comparisons with checked-in generated code |
+| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code |
 | `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
 | `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions, CSV and the numbers in both READMEs |
 | `npm run bench -- --smoke` | Short end-to-end run through every benchmark implementation and verifier |
@@ -88,9 +84,12 @@ The first build compiles codecs and may take a while.
   and [JPEG without a detour to RGB](native/planes.c).
 - Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
   colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
-- [The SVG code](native/svg/) draws simple icons without a document.
-  [The general reader](native/complete/rare/) has a separate Wasm memory.
-  AVIF and HEIC have separate modules too.
+- [The SVG renderer](native/svg/): [document.c](native/svg/document.c) reads a
+  file and drops what isn't harmless. It also writes the compact vector.
+  [draw.c](native/svg/draw.c) walks through the elements, and
+  [paint.c](native/svg/paint.c) fills the areas that [cover.c](native/svg/cover.c)
+  finds for each outline.
+- AVIF and HEIC have modules and memories of their own.
 - [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
   memory. [Write.lean](native/proofs/Write.lean) generates code for C and
   JavaScript from them. [Claims.lean](native/proofs/Claims.lean) tells what is

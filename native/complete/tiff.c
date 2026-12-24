@@ -6,6 +6,26 @@
 #include <string.h>
 #include <tiffio.h>
 
+/* libtiff calls these functions of libwebp for writing files, which nothing
+ * here does. The linker replaces them, or all of the encoder would be linked. */
+int
+__wrap_WebPEncode(const WebPConfig *config, WebPPicture *picture)
+{
+	return 0;
+}
+
+int
+__wrap_WebPPictureImportRGB(WebPPicture *picture, const uint8_t *rgb, int stride)
+{
+	return 0;
+}
+
+int
+__wrap_WebPPictureImportRGBA(WebPPicture *picture, const uint8_t *rgba, int stride)
+{
+	return 0;
+}
+
 typedef struct {
 	uint8_t *data;
 	size_t len, pos;

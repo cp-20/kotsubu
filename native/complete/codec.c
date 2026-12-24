@@ -349,7 +349,7 @@ const Result *
 proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target,
 	int rw, int rh, size_t budget, int orientation, int kernel, int careful)
 {
-	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0], .size = x == y ? x : 0,
+	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .budget = budget, .general = !!rw, .careful = careful,
 		.lossless = quality == 100 && target == WEBP_OUT };
 	WebPConfig config;
@@ -374,7 +374,7 @@ flow_new(int x, int y, int quality)
 	if (!f)
 		return NULL;
 	f->quality = quality;
-	f->image = (Image) { .size = x == y ? x : 0, .bound_w = x, .bound_h = y,
+	f->image = (Image) { .bound_w = x, .bound_h = y,
 		.frames = 1, .target = WEBP_OUT, .lossless = quality == 100 };
 	return f;
 }

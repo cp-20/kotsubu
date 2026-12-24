@@ -82,10 +82,14 @@ if [[ ! -f $prefix/lib/libwebp.a ]]; then (
     # probes before SSE2. Include SSE2 and SSE4.1 for wasm SIMD128.
     sed -i 's/defined(EMSCRIPTEN)/defined(__EMSCRIPTEN__)/' src/dsp/cpu.c
     sed -i '/if(EMSCRIPTEN AND /s/GREATER_EQUAL 2/GREATER_EQUAL 3/' cmake/cpu.cmake
+    # Decoding never scales a picture here, and only needs some orders of
+    # colors. One of them is for WebP data in TIFF files.
+    sed -i -e '/^UPSAMPLE_FUNC(UpsampleRgbLinePair_C/d' -e '/^#define UpsampleRgbLinePair_C/d' \
+        -e '/^UPSAMPLE_FUNC(UpsampleBgraLinePair_C/a UPSAMPLE_FUNC(UpsampleRgbLinePair_C, VP8YuvToRgb, 3)' src/dsp/upsampling.c
     emcmake cmake -S . -B out "${cmake_args[@]}" -DWEBP_ENABLE_SIMD=ON -DCMAKE_BUILD_TYPE=Release \
         -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
         -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
         -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF \
-        -DWEBP_USE_THREAD=OFF -DCMAKE_C_FLAGS="$CFLAGS -U__AVX2__ -DWEBP_DISABLE_STATS"
+        -DWEBP_USE_THREAD=OFF -DCMAKE_C_FLAGS="$CFLAGS -U__AVX2__ -DWEBP_DISABLE_STATS -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE"
     cmake --build out --target install
 ); fi

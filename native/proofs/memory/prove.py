@@ -72,21 +72,6 @@ PROOFS = [
     ("svg/cover.c", "cover_move", ["cover_close"]),
     ("svg/cover.c", "cover_quad", ["cover_line"]),
     ("svg/cover.c", "cover_cubic", ["cover_line"]),
-    ("svg/stamp.c", "skip_name", ["skip_word"]),
-    ("svg/stamp.c", "read_element", ["skip_name", "skip_spaces"]),
-    ("svg/stamp.c", "is", ["skip_word"]),
-    ("svg/stamp.c", "number", ["read_number", "at_end"]),
-    ("svg/stamp.c", "read_opacity", ["number"]),
-    ("svg/stamp.c", "read_paint", ["is", "read_color", "at_end", "read_opacity", "read_transform", "combine"]),
-    ("svg/stamp.c", "draw_box", ["cover_line", "cover_move", "cover_cubic"]),
-    ("svg/stamp.c", "draw_path", ["path_step", "cover_move", "cover_line", "cover_quad", "cover_cubic", "cover_close"]),
-    ("svg/stamp.c", "draw_shape", ["number", "draw_box", "draw_path"]),
-    ("svg/stamp.c", "fill_row", []),
-    ("svg/stamp.c", "fill", ["fill_row"]),
-    ("svg/stamp.c", "draw_element", ["read_opacity", "draw_shape", "cover_close", "fill", "cover_begin"]),
-    ("svg/stamp.c", "draw", ["at_end", "skip_word", "skip_spaces", "read_element", "read_paint", "is", "draw_element"]),
-    ("svg/stamp.c", "make_straight", []),
-    ("svg/stamp.c", "draw_stamp", ["cover_begin", "draw", "make_straight"]),
 ]
 
 def check_list():

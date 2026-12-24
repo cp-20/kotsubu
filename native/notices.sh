@@ -5,7 +5,6 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
 em=${EMSCRIPTEN_ROOT:-$(dirname "$(readlink -f "$(command -v emcc)")")}
-rust="$(rustc --print sysroot)/share/doc/rust"
 out=${1:?usage: notices.sh DIST}
 test -f "$out/raster.wasm"
 notice() {
@@ -25,13 +24,7 @@ notice() {
     notice 'Independent JPEG Group' "$build/jpeg/README.ijg"
     notice 'Emscripten' "$em/LICENSE"
     notice 'musl' "$em/system/lib/libc/musl/COPYRIGHT"
-    notice 'Rust' "$rust/licenses/MIT.txt"
-    notice 'Rust' "$rust/licenses/Apache-2.0.txt"
-    notice 'LLVM exceptions' "$rust/licenses/LLVM-exception.txt"
 } | python3 -c '
 import sys
 print("\n".join(line.rstrip() for line in sys.stdin).rstrip())
 ' > "$out/THIRD_PARTY.txt"
-# The toolchain supplies the standard library dependency acknowledgements
-# with rust-docs. Keep the file in distribution archives, not in the Worker.
-gzip -n -9 -c "$rust/COPYRIGHT-library.html" > "$out/COPYRIGHT-library.html.gz"

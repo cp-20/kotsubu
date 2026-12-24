@@ -159,9 +159,10 @@ typedef struct {
 } Filter;
 
 enum { FILTER_NONE, FILTER_READY, FILTER_BROKEN };
-/* Read what the style of an element says. It isn't drawn at all if its filter
- * is broken. Call close_filter() in any case. */
-int open_filter(Scene *s, Filter *f, const Place *here, const Box *object);
+/* Read what the style of an element says. All that it paints is in the box
+ * `drawn`. It isn't drawn at all if its filter is broken. Call close_filter()
+ * in any case. */
+int open_filter(Scene *s, Filter *f, const Place *here, const Box *object, const Box *drawn);
 void close_filter(Filter *f);
 /* Which pixels of the element are needed for those in an area of the result.
  * All of them are in the box `drawn`. */

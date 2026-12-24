@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export const wasm = ["raster.wasm", "avif.wasm", "heic.wasm",
     "raster.mjs", "avif.mjs", "heic.mjs"];
-export const notices = ["THIRD_PARTY.txt", "COPYRIGHT-library.html.gz"];
+export const notices = ["THIRD_PARTY.txt"];
 export const heicSources = ["libheif-1.23.7.tar.gz", "libde265-1.1.3.tar.gz"];
 
 export function files(dir, ignore = []) {
@@ -26,7 +26,7 @@ export function digest(path) {
 // Refuse stale outputs after a native edit, even if dist/ still exists.
 export function manifest() {
     const paths = [
-        "scripts/build-native.sh", ...files("native", ["target", "__pycache__", "test"]),
+        "scripts/build-native.sh", ...files("native", ["__pycache__", "test"]),
         ...[...wasm, ...notices].map(name => "build/wasm/" + name),
         ...heicSources.map(name => "build/native/heic/" + name),
     ];

@@ -1,0 +1,104 @@
+// SVG files are drawn, or cleaned so that nothing in them can run or load
+// something.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { convert, metadata, optimize, KotsubuError } from "kotsubu";
+import * as lite from "kotsubu/lite";
+import { flat, movie, png } from "./inputs.mjs";
+
+const code = expected => error => error instanceof KotsubuError && error.code === expected;
+const bytes = text => new TextEncoder().encode(text), text = result => new TextDecoder().decode(result.data);
+const file = (content, more = 'viewBox="0 0 80 32"') => bytes(`<svg xmlns="http://www.w3.org/2000/svg" ${more}>${content}</svg>`);
+const vector = input => optimize(input, { format: "svg" });
+
+test("a cleaned file keeps its text, but no scripts or links to other files", async () => {
+    const letters = file('<text y="16">A B</text>');
+    assert.equal((await vector(letters)).action, "original");
+    const blank = (await convert(file(""), { quality: 100 })).data;
+    assert.notDeepEqual((await convert(letters, { quality: 100 })).data, blank);
+    for (const content of [
+        '<script>noop()</script>', '<g onclick="noop()"/>', '<image href="https://example.invalid/noop"/>', '<image href="/noop"/>',
+        '<a href="javascript:noop()"><rect/></a>', '<use href="noop.svg#a"/>', '<rect style="fill:url(//noop)"/>', '<rect fill="url(noop#a)"/>',
+        '<style>@import "noop.css";</style>', '<style>rect { fill: url(noop) }</style>', '<foreignObject><iframe src="noop"/></foreignObject>',
+        '<image href="data:text/html,noop"/>', '<animate onbegin="noop()"/>', '<?noop?>', '<!-- noop -->',
+        '<rect xmlns:n="noop" n:a="noop"/>', '<n:noop xmlns:n="http://example.invalid/"/>',
+    ]) {
+        const result = await vector(file(content + "<path d='M1 2 9 9V2Z'/>"));
+        assert.equal(result.action, "svg", content);
+        assert.doesNotMatch(text(result), /noop/, content);
+        assert.match(text(result), /<path d="M1 2 9 9V2Z"\/>/);
+        // What has been cleaned stays as it is.
+        assert.equal((await vector(result.data)).action, "original", content);
+    }
+});
+
+test("a prefix or an entity can stand for something in an SVG file", async () => {
+    const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><g fill="red"><path d="M1 2 9 9V2Z"/><path d="M1 2h4"/></g></svg>';
+    const prefix = plain.replaceAll("</", "</s:").replaceAll(/<(?=\w)/g, "<s:").replace("xmlns", "xmlns:s");
+    const entity = `<!DOCTYPE svg [ <!ENTITY red "red"> ]>${plain.replace('"red"', '"&red;"')}`;
+    const expected = await convert(bytes(plain), { width: 60 });
+    assert.equal((await vector(bytes(plain))).action, "original");
+    for (const source of [prefix, entity]) {
+        assert.deepEqual(await convert(bytes(source), { width: 60 }), expected);
+        assert.equal(text(await vector(bytes(source))), plain);
+    }
+});
+
+test("SVG files that are too large differ from damaged ones", async () => {
+    const large = file("<g/>", 'width="3000" height="2000"');
+    await assert.rejects(convert(large), code("LIMIT_EXCEEDED"));
+    await assert.rejects(convert(file(" ".repeat(1 << 20))), code("LIMIT_EXCEEDED"));
+    assert.equal((await convert(large, { width: 300 })).width, 300);
+    assert.equal((await optimize(large)).action, "original");
+    for (const damaged of ["<svg ", '<svg xmlns="http://www.w3.org/2000/svg">', '<svg xmlns="http://www.w3.org/2000/svg"><g></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"/><g/>', '<svg xmlns="http://www.w3.org/2000/svg" a="1" a="2"/>'])
+        await assert.rejects(convert(bytes(damaged)), code("DECODE_FAILED"), damaged);
+});
+
+test("letters without a shape in the built-in font keep the vector", async () => {
+    const unknown = file('<text y="16">A 日本語</text>');
+    await assert.rejects(convert(unknown), code("UNSUPPORTED_FORMAT"));
+    assert.equal((await optimize(unknown)).action, "original");
+    const { width, height, originalWidth, originalHeight } = await metadata(unknown, { width: 40 });
+    assert.deepEqual([width, height, originalWidth, originalHeight], [40, 16, 80, 32]);
+    // They don't matter if nobody sees them.
+    await convert(file('<title>日本語</title><g display="none"><text>日本語</text></g>'));
+});
+
+test("spaces between parts of a text stay", async () => {
+    const spaced = file('<text y="16"><tspan>A</tspan> <tspan>B</tspan></text>'), result = await optimize(spaced, { format: "svg" });
+    assert.match(text(result), /A<\/tspan> <tspan>B/);
+    assert.notDeepEqual(await convert(spaced, { quality: 100 }), await convert(file('<text y="16"><tspan>A</tspan><tspan>B</tspan></text>'), { quality: 100 }));
+});
+
+test("pictures inside of SVG files are drawn", async () => {
+    const gray = color => file(`<rect x="10" y="4" width="48" height="24" fill="${color}"/>`);
+    const inside = (type, data, more = "") => file(`<image x="10" y="4" width="48" height="24" href="data:${type};base64,${Buffer.from(data).toString("base64")}"${more}/>`);
+    const near = async (a, b, most) => {
+        const [x, y] = await Promise.all([a, b].map(async s => (await convert(s, { format: "png" })).data));
+        assert.equal(x.length > 0, y.length > 0);
+        // Files with the same few colors have nearly the same size.
+        assert(Math.abs(x.length - y.length) <= most, `${x.length} ${y.length}`);
+    };
+    for (const [type, data] of [["image/png", flat.gray(48, 24)], ["image/jpeg", flat.jpeg(48, 24)], ["image/jpg", flat.progressive(96, 48)],
+        ["image/gif", flat.gif(48, 24)], ["image/webp", flat.webp(48, 24)]]) {
+        await near(inside(type, data), gray("#4d4d4d"), 60);
+        const kept = await vector(inside(type, data));
+        assert.equal(kept.action, "original", type);
+    }
+    // The first frame, a picture that is much larger than its place, and one
+    // that is damaged
+    await convert(inside("image/gif", movie()));
+    await convert(inside("image/png", png(1200, 600)));
+    assert.deepEqual(await convert(inside("image/png", png().subarray(0, 60))), await convert(file("")));
+});
+
+test("both entries draw SVG files in the same way", async () => {
+    const drawing = file('<defs><linearGradient id="a"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>' +
+        '<filter id="b"><feGaussianBlur stdDeviation="2"/></filter></defs>' +
+        '<g filter="url(#b)"><circle cx="16" cy="16" r="12" fill="url(#a)" stroke="lime" stroke-dasharray="4 2"/></g><text x="40" y="20">Kotsubu</text>');
+    for (const options of [{}, { quality: 100 }, { width: 40 }, { format: "jpeg" }])
+        assert.deepEqual(await lite.convert(drawing, options), await convert(drawing, options));
+    assert.deepEqual(await lite.optimize(drawing, { format: "svg" }), await optimize(drawing, { format: "svg" }));
+    assert.deepEqual(await lite.metadata(drawing), await metadata(drawing));
+});

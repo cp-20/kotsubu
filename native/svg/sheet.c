@@ -422,12 +422,14 @@ rule_matches(const Sheet *s, const Document *d, const Rule *r, uint32_t number)
 /* ---- Properties ---- */
 
 static void
-give(Properties *p, int name, Range value, uint32_t weight)
+give(const Document *d, Properties *p, int name, Range value, uint32_t weight)
 {
 	int i = 0;
 	while (i < p->count && p->given[i].name != name)
 		i++;
-	if (i == MOST_PROPERTIES || (i < p->count && p->given[i].weight > weight))
+	/* A value that isn't valid never replaces a valid one. */
+	if (i == MOST_PROPERTIES ||
+		(i < p->count && (p->given[i].weight > weight ? is_valid(d, name, p->given[i].value) : !is_valid(d, name, value))))
 		return;
 	p->count += i == p->count;
 	p->given[i].name = name;
@@ -485,10 +487,10 @@ give_font(const Document *d, Properties *p, Range value, uint32_t weight)
 	if (!family.length)
 		return;
 	for (int i = 0; i < 4; i++)
-		give(p, parts[i], found[i], weight);
-	give(p, A_FONT_KERNING, (Range) { 0 }, weight);
-	give(p, A_FONT_SIZE, size, weight);
-	give(p, A_FONT_FAMILY, family, weight);
+		give(d, p, parts[i], found[i], weight);
+	give(d, p, A_FONT_KERNING, (Range) { 0 }, weight);
+	give(d, p, A_FONT_SIZE, size, weight);
+	give(d, p, A_FONT_FAMILY, family, weight);
 }
 
 static void
@@ -511,13 +513,13 @@ give_declarations(const Document *d, Properties *p, Range declarations, uint32_t
 		const int known = attribute_named(lower, length);
 		const uint32_t w = weight | (important ? IMPORTANT : 0);
 		if (known == A_MARKER) {
-			give(p, A_MARKER_START, value, w);
-			give(p, A_MARKER_MID, value, w);
-			give(p, A_MARKER_END, value, w);
+			give(d, p, A_MARKER_START, value, w);
+			give(d, p, A_MARKER_MID, value, w);
+			give(d, p, A_MARKER_END, value, w);
 		} else if (known == A_FONT) {
 			give_font(d, p, value, w);
 		} else if (attribute_holds(known) & PROPERTY) {
-			give(p, known, value, w);
+			give(d, p, known, value, w);
 		}
 	}
 }
@@ -546,7 +548,7 @@ find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *
 				bits |= bit_of(d, (Range) { at, t.at - at });
 			}
 		else if (holds & PROPERTY && !(holds & SHEET) && a->value.length)
-			give(p, a->name, a->value, 0);
+			give(d, p, a->name, a->value, 0);
 	}
 	for (uint32_t i = 0; i < s->count && i < s->most_rules; i++) {
 		const Rule *r = &s->rules[i];

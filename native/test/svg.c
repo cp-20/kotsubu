@@ -1,9 +1,11 @@
 /* The parts that draw SVG files: numbers, colors, transforms, paths, areas and
- * whole icons. The references here follow the specifications, are slow, and
+ * whole files. The references here follow the specifications, are slow, and
  * share no code with them. */
 #include "../svg/cover.h"
+#include "../svg/document.h"
 #include "../svg/path.h"
-#include "../svg/stamp.h"
+#include "../svg/picture.h"
+#include "../svg/svg.h"
 #include "check.h"
 
 static double
@@ -197,8 +199,8 @@ colors_of_css(void)
 		fail("color %.*s: not read, %zu of %zu", (int) length, text, t.at, end);
 	else
 		for (int i = 0; i < 4; i++)
-			if (fabs(found[i] - fmin(fmax(c[i], 0), 255)) > (i < 3 ? off : 0) + 1e-5)
-				fail("color %.*s: %d is %d instead of %.2f", (int) length, text, i, found[i], c[i]);
+			if (fabs(found[i < 3 ? 2 - i : 3] - fmin(fmax(c[i], 0), 255)) > (i < 3 ? off : 0) + 1e-5)
+				fail("color %.*s: %d is %d instead of %.2f", (int) length, text, i, found[i < 3 ? 2 - i : 3], c[i]);
 	free((char *) t.data);
 	for (int i = 0; i < 9; i++) {
 		static const char *const wrong[] = { "", "#", "#ab", "#12345", "#1234567", "#123456789", "rgb(1,2)", "blu", "rgb 1,2,3" };
@@ -795,15 +797,58 @@ new_shape(Shape *s, const Transform *outer, int even_odd, double scale)
 	memcpy(s->text, text, length + 1);
 }
 
-/* Icons with random shapes: first each shape on its own, and then all of them
- * on top of each other */
+/* ---- Whole files ---- */
+
+/* Pictures inside of a file have a red left half and a blue right one. The real
+ * decoders have their own checks. */
+int
+decode_picture(uint8_t *file, size_t bytes, int across, int down, Picture *p)
+{
+	const int damaged = bytes < 33;
+	free(file);
+	if (damaged)
+		return 422;
+	const double scale = fmin(1, fmin((double) across / p->width, (double) down / p->height));
+	p->across = 1 + (int) ((p->width - 1) * scale);
+	p->down = 1 + (int) ((p->height - 1) * scale);
+	p->pixels = malloc(sizeof(uint32_t) * p->across * p->down);
+	for (int i = 0; i < p->across * p->down; i++)
+		p->pixels[i] = i % p->across < p->across / 2 ? 0xffff0000 : 0xff0000ff;
+	return 0;
+}
+
+static Drawing
+draw_file(int width, int height, int needed)
+{
+	char *data = malloc(length + !length);
+	memcpy(data, text, length);
+	Drawing g;
+	const int status = open_drawing(&g, data, length, width, height, needed);
+	if (status)
+		g.status = status;
+	return g;
+}
+
+enum { EDGE = 40 };
+
+/* A file with this content, drawn with 40 × 40 pixels */
+static Drawing
+draw_content(const char *content)
+{
+	length = 0;
+	add("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\">%s</svg>", content);
+	return draw_file(EDGE, EDGE, DRAW_PIXELS | DRAW_VECTOR);
+}
+
+/* Random shapes: first each of them on its own, and then all on top of each
+ * other */
 static void
 icons(void)
 {
 	static Shape shapes[4];
-	static uint32_t alone[4][MOST_STAMP * MOST_STAMP], pixels[MOST_STAMP * MOST_STAMP];
 	const int edge = 1 + some(some(8) ? 20 : 60), n = 1 + some(4), group = some(2), rule = group && some(2);
 	const Transform outer = group ? (Transform) { real(0.5, 1), real(-0.5, 0.5), real(-0.5, 0.5), real(0.5, 1), real(-5, 5), real(-5, 5) } : unchanged;
+	Drawing drawn[5];
 	for (int i = 0; i <= n; i++) {
 		if (i < n)
 			new_shape(&shapes[i], &outer, rule, edge / 36.);
@@ -816,13 +861,14 @@ icons(void)
 		for (int k = i < n ? i : 0; k <= smaller(i, n - 1); k++)
 			add("%s%s", shapes[k].text, PICK("", "\n"));
 		add("%s</svg>%s", group ? "</g>" : "", PICK("", "\n"));
-		const Text t = copied();
-		uint32_t *const to = i < n ? alone[i] : pixels;
-		const int status = draw_stamp((const uint8_t *) t.data, t.length, to, edge);
-		if (status)
-			fail("icon %.*s: %d", (int) length, text, status);
-		free((char *) t.data);
-		if (i == n || status)
+		drawn[i] = draw_file(edge, edge, DRAW_PIXELS);
+		if (drawn[i].status || drawn[i].width != edge || drawn[i].height != edge) {
+			fail("icon %.*s: %d", (int) length, text, drawn[i].status);
+			for (; i >= 0; i--)
+				close_drawing(&drawn[i]);
+			return;
+		}
+		if (i == n)
 			continue;
 		const Shape *s = &shapes[i];
 		for (int at = 0; at < edge * edge; at++) {
@@ -831,99 +877,332 @@ icons(void)
 				exact += area(s->p + from, s->ends[k] - from, at % edge, at / edge);
 			exact = fabs(exact);
 			exact = s->even_odd ? fabs(exact - 2 * floor(exact / 2 + 0.5)) : fmin(exact, 1);
-			const uint8_t *found = (const uint8_t *) &to[at];
+			const uint8_t *found = (const uint8_t *) &drawn[i].pixels[at];
 			/* Eight levels, and a tolerance for the curves */
 			if (fabs(found[3] - 255 * exact * s->opacity) > 255 * s->opacity * (0.5 / 8 + 0.06) + 1)
 				fail("icon %.*s of %d: %d %d has the opacity %d instead of %.2f", (int) length, text, edge, at % edge, at / edge,
 					found[3], 255 * exact * s->opacity);
+			/* Each rounding of a color that is multiplied with alpha, and the
+			 * one of alpha itself, moves it by up to half a unit. There is
+			 * only one of them for an opaque shape. */
 			for (int k = 0; k < 3; k++)
-				if (found[3] && abs(found[2 - k] - s->color[k]) > 128 / found[3] + 1)
+				if (found[3] && abs(found[2 - k] - s->color[k]) > (s->opacity < 1 ? 383 : 128) / found[3] + 1)
 					fail("icon %.*s: %d has the color %d instead of %d", (int) length, text, at, found[2 - k], s->color[k]);
 		}
 	}
 	for (int at = 0; at < edge * edge && !failures; at++) {
 		double c[4] = { 0, 0, 0, 0 };
 		for (int i = 0; i < n; i++) {
-			const uint8_t *top = (const uint8_t *) &alone[i][at];
+			const uint8_t *top = (const uint8_t *) &drawn[i].pixels[at];
 			const double a = top[3] / 255.;
 			for (int k = 0; k < 3; k++)
 				c[k] = c[k] * (1 - a) + shapes[i].color[2 - k] * a;
 			c[3] = c[3] * (1 - a) + a;
 		}
-		const uint8_t *found = (const uint8_t *) &pixels[at];
+		const uint8_t *found = (const uint8_t *) &drawn[n].pixels[at];
 		if (fabs(found[3] - 255 * c[3]) > 0.5 * n + 1e-6)
 			fail("icon %.*s: %d has the opacity %d instead of %g", (int) length, text, at, found[3], 255 * c[3]);
 		for (int k = 0; k < 3; k++)
 			if (found[3] && fabs(found[k] - c[k] / c[3]) > (n + 1) / c[3] + 1)
 				fail("icon %.*s: %d has the color %d instead of %g, opacity %d", (int) length, text, at, found[k], c[k] / c[3], found[3]);
 	}
-	/* Damage it. Nothing may be read or written elsewhere. */
-	for (int i = 0; i < 20; i++) {
-		const size_t was = length;
-		length = some(4) ? length : some(length);
-		Text t = copied();
-		length = was;
-		for (int k = some(4); k && t.length; k--)
-			((char *) t.data)[some(t.length)] = (char) (some(4) ? (uint8_t) text[some(length)] : some(256));
-		const int status = draw_stamp((const uint8_t *) t.data, t.length, pixels, edge);
-		if (status && status != 415)
-			fail("damaged: %d", status);
-		free((char *) t.data);
-	}
+	for (int i = 0; i <= n; i++)
+		close_drawing(&drawn[i]);
 }
 
+#define STOPS "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>"
+#define EVERY "width='40' height='40'"
+#define FILTER(content) "<filter id='a' filterUnits='userSpaceOnUse' x='0' y='0' width='40' height='40' color-interpolation-filters='sRGB'>" content "</filter>"
+/* The first bytes of a PNG file with 80 × 40 pixels, and of a JPEG file with the
+ * same size that has to be turned */
+#define PNG_FILE "iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAYAAABpYH0B"
+#define JPEG_FILE "/9j/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/wAARCAAoAFADASIAAhEBAxEB"
+
+/* The color of a pixel, 0xaarrggbb, and how much its parts can differ */
+static const struct {
+	const char *content;
+	int x, y;
+	uint32_t color;
+	int most;
+} known[] = {
+	/* Shapes. The area goes on behind the right border. */
+	{ "<path d='M20 10H60V20H20Z'/>", 39, 15, 0xff000000, 0 },
+	{ "<path d='M20 10H60V20H20Z'/>", 19, 15, 0, 0 },
+	{ "<path d='M-90 10H20V20H-90Z' fill='red'/>", 0, 15, 0xffff0000, 0 },
+	{ "<g opacity='.5'><rect " EVERY " fill='blue'/><rect " EVERY " fill='red'/></g>", 9, 9, 0x80ff0000, 1 },
+	{ "<rect " EVERY " fill='rgba(0, 128, 0, 0.5)'/>", 9, 9, 0x80008000, 1 },
+	{ "<rect " EVERY " fill='rgba(0%, 50%, 0%, 50%)'/>", 9, 9, 0x80008000, 1 },
+	/* Percentages next to numbers aren't valid if there are commas. */
+	{ "<rect " EVERY " fill='rgba(0, 50%, 0, 0.5)'/>", 9, 9, 0xff000000, 0 },
+	{ "<rect width='20' height='10' rx='15' fill='red'/>", 0, 0, 0, 0 },
+	{ "<svg width='10' height='10'><rect " EVERY "/></svg>", 20, 20, 0, 0 },
+	{ "<svg width='10' height='10' overflow='visible'><rect " EVERY "/></svg>", 20, 20, 0xff000000, 0 },
+	{ "<svg viewBox='0 0 4 4'><rect x='1' width='1' height='4' fill='red'/></svg>", 15, 15, 0xffff0000, 0 },
+	/* Lines. A dash without length still has caps. */
+	{ "<path d='M5 20H35' stroke='red' stroke-width='6' stroke-linecap='square' stroke-dasharray='0 10'/>", 5, 20, 0xffff0000, 0 },
+	{ "<path d='M5 20H35' stroke='red' stroke-width='6' stroke-linecap='square' stroke-dasharray='0 10'/>", 10, 20, 0, 0 },
+	{ "<path d='M5 20H35' stroke='red' stroke-width='6' stroke-linecap='square' stroke-dasharray='0 10'/>", 15, 20, 0xffff0000, 0 },
+	{ "<path d='M20 5V35' stroke='red' stroke-width='10' stroke-dasharray='5'/>", 20, 7, 0xffff0000, 0 },
+	{ "<path d='M20 5V35' stroke='red' stroke-width='10' stroke-dasharray='5'/>", 20, 12, 0, 0 },
+	{ "<path d='M-9 9L20 9L-9 9.01' stroke='red' stroke-width='8' stroke-miterlimit='99999'/>", 35, 9, 0xffff0000, 0 },
+	/* Clips, masks and links */
+	{ "<clipPath id='a'><rect width='20' height='40'/></clipPath><rect " EVERY " fill='blue' clip-path='url(#a)'/>", 9, 9, 0xff0000ff, 0 },
+	{ "<clipPath id='a'><rect width='20' height='40'/></clipPath><rect " EVERY " fill='blue' clip-path='url(#a)'/>", 29, 9, 0, 0 },
+	{ "<mask id='a'><rect " EVERY " fill='white' fill-opacity='.5'/></mask><rect " EVERY " fill='blue' mask='url(#a)'/>", 9, 9, 0x800000ff, 1 },
+	{ "<mask id='a'><rect " EVERY " fill='lime'/></mask><rect " EVERY " fill='blue' mask='url(#a)'/>", 9, 9, 0xb60000ff, 1 },
+	{ "<symbol id='a' viewBox='0 0 2 2'><rect width='1' height='2' fill='red'/></symbol><use href='#a' x='20' width='20' height='20'/>", 25, 9, 0xffff0000, 0 },
+	{ "<symbol id='a' viewBox='0 0 2 2'><rect width='1' height='2' fill='red'/></symbol><use href='#a' x='20' width='20' height='20'/>", 35, 9, 0, 0 },
+	/* Gradients and patterns, which take what they don't have from others */
+	{ "<linearGradient id='a'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>", 20, 9, 0xff7c0083, 1 },
+	{ "<linearGradient id='b'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='.5' spreadMethod='reflect'/><rect " EVERY " fill='url(#a)'/>", 39, 9, 0xfff90006, 2 },
+	{ "<radialGradient id='a' r='.5'>" STOPS "</radialGradient><rect " EVERY " fill='url(#a)'/>", 20, 20, 0xfff60009, 2 },
+	{ "<radialGradient id='a' r='.5'>" STOPS "</radialGradient><rect " EVERY " fill='url(#a)'/>", 0, 0, 0xff0000ff, 0 },
+	{ "<pattern id='a' width='10' height='10' patternUnits='userSpaceOnUse'><rect width='5' height='10' fill='red'/></pattern><rect " EVERY " fill='url(#a)'/>", 12, 22, 0xffff0000, 0 },
+	{ "<pattern id='a' width='10' height='10' patternUnits='userSpaceOnUse'><rect width='5' height='10' fill='red'/></pattern><rect " EVERY " fill='url(#a)'/>", 17, 22, 0, 0 },
+	/* All shapes can have markers. */
+	{ "<marker id='a' markerWidth='10' markerHeight='10' markerUnits='userSpaceOnUse'><rect width='9' height='9' fill='red'/></marker>"
+		"<rect x='5' y='5' width='20' height='20' fill='none' marker-start='url(#a)'/>", 9, 9, 0xffff0000, 0 },
+	{ "<marker id='a' orient='auto' markerWidth='10' markerHeight='10' markerUnits='userSpaceOnUse'><rect width='9' height='9' fill='red'/></marker>"
+		"<path d='M30 5V15' fill='none' marker-end='url(#a)'/>", 25, 20, 0xffff0000, 0 },
+	/* Style sheets */
+	{ "<style type='TEXT/CSS'>/* a */rect/**/{fill/**/:/**/lime/**/}</style><rect " EVERY " fill='red'/>", 9, 9, 0xff00ff00, 0 },
+	{ "<style>g > .b:first-child, #none { fill: blue } rect { fill: red }</style><g><rect class='a b' " EVERY "/></g>", 9, 9, 0xff0000ff, 0 },
+	{ "<style>rect { fill: blue !important }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
+	/* Filters. A color can stand in front of the lengths of a shadow.
+	 * Functions have no region: They change everything that they reach. */
+	{ "<rect width='10' height='10' filter='drop-shadow(red 20px 0)'/>", 25, 5, 0xffff0000, 0 },
+	{ "<rect width='10' height='10' filter='drop-shadow(1px 1px) drop-shadow(red 20px 0)'/>", 30, 10, 0xffff0000, 0 },
+	{ "<path d='M20 5V35' stroke='red' stroke-width='20' filter='invert(1)'/>", 11, 20, 0xff00ffff, 0 },
+	{ "<rect x='19' width='2' height='40' fill='red' filter='blur(4px)'/>", 12, 20, 0x0bff0000, 3 },
+	{ FILTER("<feColorMatrix type='luminanceToAlpha'/>") "<rect " EVERY " fill='lime' filter='url(#a)'/>", 9, 9, 0xb6000000, 1 },
+	{ FILTER("<feColorMatrix type='hueRotate' values='0'/>") "<rect " EVERY " fill='#123456' filter='url(#a)'/>", 9, 9, 0xff123456, 1 },
+	/* The matrix is turned by 180 degrees. */
+	{ FILTER("<feConvolveMatrix order='3' targetX='0' kernelMatrix='1 0 0 0 0 0 0 0 0'/>") "<rect x='10' y='10' width='10' height='10' fill='red' filter='url(#a)'/>", 8, 9, 0xffff0000, 0 },
+	{ FILTER("<feConvolveMatrix order='3' targetX='0' kernelMatrix='1 0 0 0 0 0 0 0 0'/>") "<rect x='10' y='10' width='10' height='10' fill='red' filter='url(#a)'/>", 7, 9, 0, 0 },
+	{ FILTER("<feConvolveMatrix order='3' targetX='0' kernelMatrix='1 0 0 0 0 0 0 0 0'/>") "<rect x='10' y='10' width='10' height='10' fill='red' filter='url(#a)'/>", 18, 9, 0, 0 },
+	/* The sum of these numbers is 0, so the divisor is 1. */
+	{ FILTER("<feConvolveMatrix order='3 1' kernelMatrix='.1 .2 -.3' preserveAlpha='true'/>") "<rect " EVERY " fill='white' filter='url(#a)'/>", 9, 9, 0xff000000, 1 },
+	{ "<filter id='b' filterUnits='userSpaceOnUse' x='10' y='0' width='9' height='40'><feFlood flood-color='red'/></filter><filter id='a' href='#b'/>"
+		"<rect " EVERY " filter='url(#a)'/>", 15, 9, 0xffff0000, 0 },
+	{ "<filter id='b' filterUnits='userSpaceOnUse' x='10' y='0' width='9' height='40'><feFlood flood-color='red'/></filter><filter id='a' href='#b'/>"
+		"<rect " EVERY " filter='url(#a)'/>", 25, 9, 0, 0 },
+	/* A slope of 2 for each pixel, and light from the side */
+	{ "<linearGradient id='b'><stop stop-opacity='0'/><stop offset='1'/></linearGradient>"
+		FILTER("<feDiffuseLighting surfaceScale='40' lighting-color='white'><feDistantLight azimuth='180' elevation='0'/></feDiffuseLighting>")
+		"<rect " EVERY " fill='url(#b)' filter='url(#a)'/>", 20, 20, 0xffe4e4e4, 4 },
+	/* Linear RGB, and back again */
+	{ "<filter id='a'><feOffset/></filter><rect " EVERY " fill='#204060' fill-opacity='.5' filter='url(#a)'/>", 9, 9, 0x80204060, 2 },
+	{ FILTER("<feGaussianBlur stdDeviation='4'/>") "<rect width='20' height='40' fill='red' filter='url(#a)'/>", 19, 20, 0x8cff0000, 4 },
+	/* The left half of a picture. The one of a turned file is upright. */
+	{ "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", 9, 20, 0xffff0000, 0 },
+	{ "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", 29, 20, 0xff0000ff, 0 },
+	{ "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", 9, 5, 0, 0 },
+	{ "<image " EVERY " preserveAspectRatio='xMinYMin slice' href='data:image/png;base64," PNG_FILE "'/>", 35, 5, 0xffff0000, 0 },
+	{ "<image " EVERY " href='data:image/jpeg;base64," JPEG_FILE "'/>", 15, 1, 0xffff0000, 0 },
+	{ "<image " EVERY " href='data:image/jpeg;base64," JPEG_FILE "'/>", 5, 20, 0, 0 },
+	/* The text is as high as its letters. */
+	{ "<text x='-10' y='40' font-size='80'>l</text>", 3, 30, 0, 0 },
+};
+
+/* Both have to look the same. */
+static const char *const same[][2] = {
+	{ "<rect width='20' height='10' rx='15'/>", "<rect width='20' height='10' rx='10' ry='5'/>" },
+	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke fill stroke'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
+	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke none'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
+	{ "<g paint-order='stroke'><circle cx='20' cy='20' r='9' stroke='red' paint-order='normal'/></g>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
+	{ "<text y='30' rotate='5mm'>AB</text>", "<text y='30'>AB</text>" },
+	{ "<text y='30'>A<textPath href='#none'>B</textPath>C</text>", "<text y='30'>AC</text>" },
+	{ "<text y='30'>&#x41;&#66;&amp;</text>", "<text y='30'>AB<![CDATA[&]]></text>" },
+	{ "<text y='30'>A<tspan text-rendering='optimizeSpeed'>B</tspan></text>", "<text y='30'>A<tspan>B</tspan></text>" },
+	{ "<text y='30'>  A \n  B  </text>", "<text y='30'>A B</text>" },
+	{ "<text y='30' xml:space='preserve'>A  B</text>", "<text y='30'>A&#xa0;&#xa0;B</text>" },
+	{ "<linearGradient id='b' x2='.5'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='foo'/><rect " EVERY " fill='url(#a)'/>",
+		"<linearGradient id='a' x2='.5'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>" },
+	/* Declarations that aren't valid don't count, wherever they are. */
+	{ "<rect " EVERY " style='fill: red; fill: color(display-p3 1 0 0)'/>", "<rect " EVERY " fill='red'/>" },
+	{ "<rect " EVERY " fill='red' style='fill: foo'/>", "<rect " EVERY " fill='red'/>" },
+	{ "<style>rect { fill: red; fill: foo !important } rect { fill: 1 }</style><rect " EVERY "/>", "<rect " EVERY " fill='red'/>" },
+	{ "<rect " EVERY " style='display: none; display: foo'/>", "<g/>" },
+	{ "<rect width='9' height='9' style='filter: drop-shadow(red 20px 0); filter: blur(-1px) blur(foo)'/>",
+		"<rect width='9' height='9' filter='drop-shadow(red 20px 0)'/>" },
+	{ "<rect width='9' height='9' style='transform: translate(9, 9); transform: foo(1)'/>", "<rect x='9' y='9' width='9' height='9'/>" },
+	{ "<text y='30' style='font: 20px a; font: bold; font-size: -; letter-spacing: 5px; letter-spacing: foo'>AB</text>",
+		"<text y='30' font-size='20' letter-spacing='5'>AB</text>" },
+	{ "<path d='M5 20H35' stroke='red' style='stroke-dasharray: 5; stroke-dasharray: 5 foo; stroke-width: 6; stroke-width: red'/>",
+		"<path d='M5 20H35' stroke='red' stroke-dasharray='5' stroke-width='6'/>" },
+	{ "<rect " EVERY " fill='url(#none) red'/>", "<rect " EVERY " fill='red'/>" },
+	{ "<path d='M5 5 10 20z20 20 0 0'/>", "<path d='M5 5 10 20z'/>" },
+	{ "<path d='m5,5l5,15h9.5.5v-5-5t3 3 6 6s1-2 3-4M1 1'/>", "<path d='M5 5L10 20H19.5H20V15V10Q20 10 23 13Q26 16 29 19C29 19 30 17 32 15'/>" },
+	/* An element can't be inside of itself. The rest of it is drawn. */
+	{ "<use href='#a'/><g id='a'><use href='#a'/><rect width='9' height='9'/></g>", "<rect width='9' height='9'/>" },
+	{ "<switch><g systemLanguage='xx'><rect " EVERY "/></g><g><rect width='9' height='9'/></g><rect " EVERY "/></switch>", "<rect width='9' height='9'/>" },
+	{ "<g visibility='hidden'><rect " EVERY "/><rect visibility='visible' width='9' height='9'/></g>", "<rect width='9' height='9'/>" },
+	{ "<text y='30'>A<![CDATA[B]]>&amp;</text>", "<text y='30'>AB&amp;</text>" },
+	{ "<image " EVERY " href='data:image/png;base64,iVBORw0KGgo='/>", "<g/>" },
+	{ "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", "<image " EVERY " href='data:image/png,"
+		"%89PNG%0D%0A%1A%0A%00%00%00%0DIHDR%00%00%00%50%00%00%00%28%08%06%00%00%00%69%60%7d%01'/>" },
+};
+
+/* What nobody can draw, but what doesn't end the program either */
+static const char *const strange[] = {
+	"<filter id='a'><feImage href='#r'/></filter><rect id='r' " EVERY " filter='url(#a)'/>",
+	"<pattern id='a' " EVERY "><rect " EVERY " fill='url(#a)'/></pattern><rect " EVERY " fill='url(#a)'/>",
+	"<mask id='a' mask='url(#a)'><rect " EVERY " mask='url(#a)'/></mask><rect " EVERY " mask='url(#a)'/>",
+	"<clipPath id='a' clip-path='url(#b)'><rect " EVERY "/></clipPath><clipPath id='b' clip-path='url(#a)'><use href='#c'/></clipPath><rect id='c' " EVERY " clip-path='url(#a)'/>",
+	"<marker id='a' markerWidth='9' markerHeight='9'><path d='M0 0H9' marker-start='url(#a)'/></marker><path d='M0 0H9' marker-start='url(#a)' stroke='red'/>",
+	"<linearGradient id='a' href='#b'/><linearGradient id='b' href='#a'/><rect " EVERY " fill='url(#a)'/>",
+	"<style>* { fill: url(#a) } *:first-child * > * + * { stroke: red }</style><path d='M1e30 1e30L-1e30 1e-30Z' transform='scale(1e30)'/>",
+	"<rect x='-1e300' width='2e300' height='1e300' stroke='red' stroke-width='1e200' stroke-dasharray='1e-300 1e-9'/>",
+	"<text font-size='1e30' x='1 2 3' dx='4,5' rotate='1 2 3' textLength='1e9' letter-spacing='1e20'>abc<tspan x='1e30'>de</tspan></text>",
+	"<path id='p' d='M0 20Q20 0 40 20'/><text letter-spacing='2'><textPath href='#p' startOffset='50%' text-anchor='middle'>abcdef</textPath></text>",
+	FILTER("<feTurbulence baseFrequency='.1' numOctaves='3' seed='4' stitchTiles='stitch'/><feDisplacementMap in='SourceGraphic' in2='SourceAlpha' scale='9' xChannelSelector='R' yChannelSelector='A'/>")
+		"<rect " EVERY " filter='url(#a)'/>",
+	FILTER("<feMorphology radius='3 4' result='b'/><feComposite in='b' in2='SourceGraphic' operator='arithmetic' k1='1' k2='2' k3='3' k4='-1'/><feTile/><feBlend in2='b' mode='multiply'/>")
+		"<circle cx='9' cy='9' r='5' filter='url(#a)'/>",
+	FILTER("<feSpecularLighting specularExponent='4' surfaceScale='9'><fePointLight x='9' y='9' z='9'/></feSpecularLighting><feMerge><feMergeNode/><feMergeNode in='SourceGraphic'/></feMerge>")
+		"<circle cx='9' cy='9' r='5' filter='url(#a) blur(2px) sepia(50%) hue-rotate(50deg)'/>",
+	FILTER("<feDiffuseLighting><feSpotLight x='9' z='9' pointsAtX='30' limitingConeAngle='30'/></feDiffuseLighting><feComponentTransfer><feFuncR type='table' tableValues='0 1 0'/>"
+		"<feFuncG type='gamma' exponent='2'/><feFuncB type='discrete' tableValues='1 0'/></feComponentTransfer>") "<circle cx='9' cy='9' r='5' filter='url(#a)'/>",
+	"<g style='isolation: isolate; mix-blend-mode: soft-light' opacity='.3'><ellipse cx='20' cy='20' rx='30' ry='2' transform='rotate(30 20 20) skewX(20)' transform-origin='center'/></g>",
+};
+
 static int
-draw_text(const char *body)
+differs(uint32_t a, uint32_t b, int most)
 {
-	static uint32_t pixels[64 * 64];
-	length = 0;
-	add("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\">%s</svg>", body);
-	return draw_stamp((const uint8_t *) text, length, pixels, 64);
+	for (int i = 0; i < 32; i += 8)
+		if (abs((int) (a >> i & 255) - (int) (b >> i & 255)) > most)
+			return 1;
+	return 0;
+}
+
+/* Whether two pixels would look different on some background. Their colors
+ * don't matter as much if they are transparent. */
+static int
+looks_different(uint32_t a, uint32_t b)
+{
+	const int first = a >> 24, second = b >> 24;
+	int differs = abs(first - second) > 2;
+	for (int i = 0; i < 24; i += 8)
+		differs |= abs((int) (a >> i & 255) * first - (int) (b >> i & 255) * second) > 2 * 255;
+	return differs;
 }
 
 static void
-refusals(void)
+files(void)
 {
-	static const char *const others[] = {
-		"<path d='M 0,0!'/>", "<path d='L1 2'/>", "<path/>", "<circle r='-1'/>", "<circle/>", "<circle r='1' cx='1px'/>",
-		"<path d='M0 0H10V10Z' fill='url(#a)'/>", "<text>abc</text>", "abc", "<image href='foo'/>", "<path style='stroke: red' d='M2,2H8'/>",
-		"<path d='M0 0L18 18Z' stroke='red'/>", "<path d='M0 0H10V10Z' fill='currentColor'/>", "<path d='M0 0H10V10Z' fill='#00ff0080'/>",
-		"<path d='M0 0H10V10Z' opacity='NaN'/>", "<path d='M0 0H10V10Z' opacity='50%'/>", "<path d='M0 0H10V10Z' transform='rotate(4'/>",
-		"<path d='M0 0H10V10Z' clip-path='url(#a)'/>", "<path d='M5 5L9 9'></g>", "<g opacity='0.2'><path d='M0 0H12V12Z'/></g>",
-		"<g", "<g><path d='M5 5L9 9'/>", "</svg>", "<path d='M1 1'><g/></path>", "<g fill='red' fill='red'/>", "<g fill='&#114;ed'/>",
-		"<g id='\x01'/>", "<g id='\xc3\xa9'/>", "<g id='<'/>", "<g id='a'fill='red'/>", "<g/ >", "<gg/>", "<g id=a/>", "<g><!-- --></g>",
-		"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>", "<rect width='-1' height='1'/>", "<circle cx='1' cy='1' r='1' x='1'/>",
-		"<g fill-rule='odd'/>", "<g clip-rule='odd'/>", "<g xml:space='default'/>",
-		"<g><g><g><g><g><g><g><g></g></g></g></g></g></g></g></g>",
-	};
-	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++)
-		if (draw_text(others[i]) != 415)
-			fail("accepted %s", others[i]);
-	static const char *const usual[] = {
-		"", "<g/>", "<path d=''/>", "<rect/>", "<circle r='0'/>", "<g><g><g><g><g><g><g></g></g></g></g></g></g></g>", "<path fill='none' d='M1 1L2 2 3 0'/>",
-	};
-	for (size_t i = 0; i < sizeof(usual) / sizeof(usual[0]); i++)
-		if (draw_text(usual[i]))
-			fail("refused %s", usual[i]);
-	uint32_t pixel;
-	static const char *const roots[] = {
-		"<svg viewBox='0 0 36 36'></svg>", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 72'></svg>", "<svg ", "",
-		"<g xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' width='9'/>",
-		"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>",
-	};
-	for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
-		if (draw_stamp((const uint8_t *) roots[i], strlen(roots[i]), &pixel, 1) != 415)
-			fail("accepted %s", roots[i]);
-	static const char root[] = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>";
-	if (draw_stamp((const uint8_t *) root, sizeof(root) - 1, &pixel, 1))
-		fail("sizes of icons");
+	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+		Drawing g = draw_content(known[i].content);
+		if (!g.pixels || differs(g.pixels[known[i].y * EDGE + known[i].x], known[i].color, known[i].most))
+			fail("%s: %d, %d %d is %08x instead of %08x", known[i].content, g.status, known[i].x, known[i].y,
+				g.pixels ? g.pixels[known[i].y * EDGE + known[i].x] : 0, known[i].color);
+		close_drawing(&g);
+	}
+	for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) {
+		Drawing a = draw_content(same[i][0]), b = draw_content(same[i][1]);
+		int most = 0;
+		for (int k = 0; a.pixels && b.pixels && k < EDGE * EDGE; k++)
+			while (differs(a.pixels[k], b.pixels[k], most))
+				most++;
+		if (!a.pixels || !b.pixels || most > 1)
+			fail("%s: %d %d, up to %d away from %s", same[i][0], a.status, b.status, most, same[i][1]);
+		close_drawing(&a);
+		close_drawing(&b);
+	}
+	for (size_t i = 0; i < sizeof(strange) / sizeof(strange[0]); i++) {
+		Drawing g = draw_content(strange[i]);
+		if (!g.pixels)
+			fail("%s: %d", strange[i], g.status);
+		close_drawing(&g);
+	}
+}
+
+/* Every name in the lists has to be found. */
+static void
+names(void)
+{
+#define X(name, text, ...) text,
+	static const char *const elements[] = { ELEMENTS(X) }, *const attributes[] = { ATTRIBUTES(X) };
+#undef X
+	for (size_t i = 0; i < sizeof(elements) / sizeof(elements[0]) + sizeof(attributes) / sizeof(attributes[0]); i++) {
+		const size_t k = i - sizeof(elements) / sizeof(elements[0]);
+		length = 0;
+		if (i < sizeof(elements) / sizeof(elements[0]))
+			add("<svg xmlns='http://www.w3.org/2000/svg'><g><%s/></g></svg>", elements[i]);
+		else
+			add("<svg xmlns='http://www.w3.org/2000/svg'><g><g %s='%s'/></g></svg>", attributes[k], strcmp(attributes[k], "href") ? "x" : "#x");
+		Document d;
+		if (open_document(&d, memcpy(malloc(length), text, length), length) || d.count != 4 ||
+			(k > i ? d.nodes[3].kind != E_WORDS + 1 + (int) i : !find_attribute(&d, &d.nodes[3], (int) k)))
+			fail("%.*s isn't found", (int) length, text);
+		close_document(&d);
+	}
+}
+
+/* A cleaned file looks like its source, and stays as it is if it's cleaned
+ * again. */
+static void
+check_vector(const Text *from, const Drawing *g, int edge)
+{
+	length = g->length;
+	if (length > sizeof(text))
+		return;
+	memcpy(text, g->vector, length);
+	Drawing again = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
+	if (!again.vector || again.length != length || memcmp(again.vector, text, length))
+		fail("%.*s: cleaned %.*s, and then %.*s", (int) from->length, from->data, (int) length, text, (int) again.length, again.vector);
+	else if (!again.safe || again.width != g->width || again.height != g->height || again.status != g->status)
+		fail("%.*s: %d, cleaned %.*s: %d", (int) from->length, from->data, g->status, (int) length, text, again.status);
+	for (int i = 0; g->pixels && again.pixels && i < smaller(g->width * g->height, again.width * again.height); i++)
+		if (looks_different(g->pixels[i], again.pixels[i])) {
+			fail("%.*s with %d pixels: cleaned %.*s looks different", (int) from->length, from->data, edge, (int) length, text);
+			break;
+		}
+	close_drawing(&again);
+}
+
+/* Put several contents together, and damage them. */
+static void
+damages(void)
+{
+	static char before[sizeof(text)];
+	static const char *const pieces[] = { "url(#a)", "<", ">", "/>", "</g>", "'", "\"", "&", "&lt;", "&#99999999;", "-", "1e9", "1e-9", ".", "%", "/*", "*/", "{", "}", ";",
+		"<g>", "<use href='#a'/>", " id='a'", " transform='scale(-1 2)'", "<!--", "-->", "<![CDATA[", "]]>", "0", "99999", "\xc3\xa9", "\xff", "inherit", "none", "@media",
+		"<text>", "<tspan>", "<svg>", "</svg>", " filter='url(#a)'", " mask='url(#a)'", " opacity='.5'", " style='fill:red'", "em", "rotate(", "z", "a1 1 0 0 1 2 3" };
+	const int all = sizeof(known) / sizeof(known[0]), pairs = sizeof(same) / sizeof(same[0]), others = sizeof(strange) / sizeof(strange[0]);
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>");
+	for (int i = 1 + some(3); i; i--) {
+		const int which = some(all + 2 * pairs + others);
+		const char *content = which < all ? known[which].content : which < all + 2 * pairs ? same[(which - all) / 2][(which - all) % 2] : strange[which - all - 2 * pairs];
+		add(some(4) ? "%s" : "<g opacity='.5'>%s</g>", content);
+	}
+	add("</svg>");
+	for (int i = some(6); i; i--) {
+		const size_t at = some(length), more = some(3) ? 0 : some(9);
+		const char *piece = pieces[some(sizeof(pieces) / sizeof(pieces[0]))];
+		const size_t n = some(6) ? strlen(piece) : 0, end = at + more < length ? at + more : length;
+		memcpy(before, text, length);
+		memcpy(text + at, piece, n);
+		memcpy(text + at + n, before + end, length - end);
+		length += n - (end - at);
+	}
+	const int edge = 1 + some(64);
+	const Text from = copied();
+	Drawing g = draw_file(edge, edge, DRAW_PIXELS | DRAW_VECTOR);
+	if (!g.vector != (g.status == 422) || (g.status && g.status != 415 && g.status != 413 && g.status != 422))
+		fail("damaged: %d %.*s", g.status, (int) length, text);
+	if (g.vector)
+		check_vector(&from, &g, edge);
+	free((char *) from.data);
+	close_drawing(&g);
 }
 
 int
 main(int argc, char **argv)
 {
 	const int count = rounds(argc, argv, 1000);
-	refusals();
+	names();
+	files();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();
@@ -933,6 +1212,7 @@ main(int argc, char **argv)
 			polygons();
 			opposites();
 			curves();
+			damages();
 		}
 		icons();
 	}

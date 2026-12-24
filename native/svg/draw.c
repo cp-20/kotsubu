@@ -845,7 +845,8 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	Filter filter = { 0 };
 	Transform rest = unchanged;
 	if (filtered) {
-		const int found = split_matrix(&here->matrix, &place.matrix, &rest) ? open_filter(s, &filter, &place, &size.object) : FILTER_BROKEN;
+		const int found = split_matrix(&here->matrix, &place.matrix, &rest) ? open_filter(s, &filter, &place, &size.object, &size.drawn) :
+			FILTER_BROKEN;
 		if (found == FILTER_BROKEN) {
 			close_filter(&filter);
 			return;

@@ -36,7 +36,7 @@ static int see_lanes(int found, uint32_t bit, int restart);
 /* ---- What the reader needs from codecs.c ---- */
 
 struct Filter {
-	int stride, rows;
+	int stride, height, rows;
 	uint8_t *pixels;
 };
 
@@ -80,8 +80,7 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	(void) alpha;
 	img->frame = malloc((size_t) w * h * 4);
 	img->filter = malloc(sizeof(Filter));
-	*img->filter = (Filter) { 4 * w, 0, malloc((size_t) w * h * 4) };
-	img->size = h;
+	*img->filter = (Filter) { .stride = 4 * w, .height = h, .pixels = malloc((size_t) w * h * 4) };
 	return 0;
 }
 
@@ -571,8 +570,8 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 	}
 	if (img.filter) {
 		out.data = img.filter->pixels;
-		out.size = (size_t) img.filter->stride * img.size;
-		out.incomplete = img.filter->rows != img.size;
+		out.size = (size_t) img.filter->stride * img.filter->height;
+		out.incomplete = img.filter->rows != img.filter->height;
 	}
 	for (int i = 0; i < 4; i++) {
 		free(view.model[i]);

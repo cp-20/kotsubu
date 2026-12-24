@@ -56,10 +56,10 @@ can be omitted. Raster images never grow in dimensions. An SVG with only a
 is no crop option.
 
 - `metadata` accepts only `width` and `height`.
-- `optimize` also accepts `format: "svg"` for SVG input in the full entry.
-  This limits the choice to vector representations.
-- The lite entry cannot read SVG, AVIF or HEIC or write AVIF.
-  Its TypeScript declarations narrow the output choices accordingly.
+- `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
+  to vector representations.
+- The lite entry cannot read AVIF or HEIC, or write AVIF. Its TypeScript
+  declarations narrow the choices accordingly.
 
 ## convert(input, options?)
 
@@ -80,11 +80,13 @@ subsequent calls.
 
 ## optimize(input, options?)
 
-Returns a `Promise<OptimizedImage>`. A successful result never contains more
-bytes than the input. Kotsubu compares the original, the specified encoding
-and, for SVG sources, a compact vector representation when available.
-It does not search all possible encoders or quality levels. The original
-wins ties when eligible.
+Returns a `Promise<OptimizedImage>` with the smallest of the original, the
+specified encoding and, for SVG sources, a compact vector. It does not search all
+possible encoders or quality levels. The original wins ties.
+
+The result never has more bytes than the input, with one exception. The original
+of an SVG file only counts if it has nothing that Kotsubu would remove, such as
+scripts. Without it, both others can be larger in rare cases.
 
 ```ts
 import { optimize, type ImageInput } from "kotsubu";
@@ -111,9 +113,7 @@ The original also comes back if it is [too large to
 convert](#resource-bounds), or if the requested format cannot hold its
 animation. A GIF encoder may stop early once the remaining frame headers
 alone make a smaller output impossible. So a returned original need not have
-been fully decoded. Damaged and unsupported files raise errors. SVG with
-removed active content cannot win solely because its unfiltered source is
-shorter. If no acceptable SVG or raster fits the byte budget, the call fails.
+been fully decoded. Damaged and unsupported files raise errors.
 
 ## metadata(input, bounds?)
 
@@ -151,8 +151,8 @@ The global scope runs before the first request. Its time counts towards the
 [startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
 of a Worker, not towards the CPU limit of a request. That is one second, and
 a deployed Worker with the full entry started in less than 0.1 seconds. The
-pictures cover PNG, JPEG, GIF and, in the full entry, SVG input with WebP
-output. Other formats still compile on their first use.
+pictures cover PNG, JPEG, GIF and SVG input with WebP output. Other formats still
+compile on their first use.
 
 ## Formats
 
@@ -165,7 +165,7 @@ output. Other formats still compile on their first use.
 | TIFF | Yes | Yes | Reads the first image directory only. |
 | APNG | Yes | Yes | Identified as `png`. Multiple frames stay animated. |
 | BMP | Yes | Yes | Decoded to an 8-bit pixel buffer. |
-| SVG | — | Yes | Static content only. See the limitations below. |
+| SVG | Yes | Yes | Static content only. [See what is drawn](#svg). |
 | AVIF | — | Yes | Still images and sequences within the decoder limits. |
 | HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |
 
@@ -199,12 +199,17 @@ These kinds of files are not supported:
 
 ### SVG
 
-The renderer supports a static subset. Simple shapes have a dedicated
-path. More complex documents use svg-hush and resvg, with an embedded Abel
-font and no system fonts or remote fetches. Text with unavailable glyphs
-can prevent rasterization. Scripts, interactive behavior, external styles
-and animations are outside the supported rendering contract. A kept or
-optimized SVG remains a document. **Never use Kotsubu as a sanitizer or
+Kotsubu draws the static parts of SVG 1.1 and some of SVG 2: shapes, text,
+gradients, patterns, clips, masks, markers, filters, style sheets, and PNG, JPEG,
+GIF and WebP files that are embedded as data URLs.
+
+- All text gets the same built-in font, Abel. If a visible text has a letter
+  that this font doesn't have, only the vector is available.
+- Nothing is loaded from other files, and nothing moves. Scripts, animations,
+  `foreignObject` and SVG files inside of SVG files are left out, also in an
+  optimized SVG.
+
+A kept or optimized SVG remains a document. **Never use Kotsubu as a sanitizer or
 insert returned markup into a page.** Prefer forced raster output for
 untrusted uploads.
 

@@ -2,7 +2,6 @@
 /build/
 /artifacts/
 node_modules/
-target/
 .wrangler/
 *.tgz
 __pycache__/

@@ -43,6 +43,7 @@ typedef struct {
 	int boxed;                  /* They are parts of the box around the element. */
 	double wide, high;          /* the length of 1 */
 	Box region;
+	Box drawn;                  /* what is there before the next filter, in user space */
 } Reader;
 
 /* ---- Steps ---- */
@@ -223,139 +224,55 @@ static const double sepia[9] = { 0.393, 0.769, 0.189, 0.349, 0.686, 0.168, 0.272
 
 /* ---- Functions like blur(5px) ---- */
 
-/* Read a length without a percentage. Returns whether there is one. */
-static int
-read_distance(const Reader *r, Text *t, double *v)
+/* Add the filter for a function. In contrast to elements, it has no region: It
+ * changes everything that is there, and that it reaches. */
+static void
+add_function(Reader *r, const Effect *e)
 {
-	Length l;
-	if (!read_length(t, r->place.style->all.size, &l) || l.relative)
-		return 0;
-	*v = l.value;
-	return 1;
-}
-
-/* Read a color if there is one. */
-static int
-read_shade(const Reader *r, Text *t, uint32_t *color)
-{
-	skip_spaces(t);
-	Text other = *t;
-	uint8_t c[4];
-	if (SKIP_WORD(t, "currentColor") || SKIP_WORD(t, "currentcolor")) {
-		*color = r->place.style->all.color;
-		return 1;
-	}
-	if (!read_color(&other, c))
-		return 0;
-	*color = c[0] | c[1] << 8 | c[2] << 16 | (uint32_t) c[3] << 24;
-	*t = other;
-	return 1;
-}
-
-/* Two or three lengths, with a color in front of them or behind them */
-static int
-read_shadow(const Reader *r, Text *t, double v[3], uint32_t *color)
-{
-	*color = r->place.style->all.color;
-	const int colored = read_shade(r, t, color);
-	int count = 0;
-	while (count < 3 && read_distance(r, t, &v[count]))
-		count++;
-	if (count < 2 || v[2] < 0)
-		return 0;
-	if (!colored)
-		read_shade(r, t, color);
-	return 1;
-}
-
-static int
-read_angle(Text *t, double *degrees)
-{
-	if (!read_number(t, degrees))
-		return 0;
-	if (SKIP_WORD(t, "deg"))
-		return 1;
-	if (SKIP_WORD(t, "grad"))
-		*degrees *= 0.9;
-	else if (SKIP_WORD(t, "rad"))
-		*degrees *= 180 / 3.14159265358979323846;
-	else if (SKIP_WORD(t, "turn"))
-		*degrees *= 360;
-	else
-		return *degrees == 0;
-	return 1;
-}
-
-/* Add the filter for a function. Returns whether it is a valid one. */
-static int
-add_function(Reader *r, Text *t)
-{
-	enum { BLUR, SHADOW, TURN, BRIGHTNESS, CONTRAST, GRAY, INVERT, OPACITY, SATURATE, SEPIA };
-	const int which = SKIP_WORD(t, "blur(") ? BLUR : SKIP_WORD(t, "drop-shadow(") ? SHADOW : SKIP_WORD(t, "hue-rotate(") ? TURN :
-		SKIP_WORD(t, "brightness(") ? BRIGHTNESS : SKIP_WORD(t, "contrast(") ? CONTRAST : SKIP_WORD(t, "grayscale(") ? GRAY :
-		SKIP_WORD(t, "invert(") ? INVERT : SKIP_WORD(t, "opacity(") ? OPACITY : SKIP_WORD(t, "saturate(") ? SATURATE :
-		SKIP_WORD(t, "sepia(") ? SEPIA : -1;
-	double v[3] = { which > TURN, 0, 0 };
-	uint32_t color = 0;
-	skip_spaces(t);
-	if (which < 0)
-		return 0;
-	if (which == SHADOW) {
-		if (!read_shadow(r, t, v, &color))
-			return 0;
-	} else if (next_of(t) != ')') {
-		if (which == BLUR ? !read_distance(r, t, v) : which == TURN ? !read_angle(t, v) : !read_number(t, v))
-			return 0;
-		if (which > TURN && skip(t, '%'))
-			v[0] /= 100;
-		if (which != TURN && !(v[0] >= 0))
-			return 0;
-	}
-	skip_spaces(t);
-	if (!skip(t, ')'))
-		return 0;
-	const Box *b = &r->filter->object;
-	const double w = b->right - b->left, h = b->bottom - b->top, more = which <= SHADOW ? 0.5 : 0.1;
-	if (!(w > 0 && h > 0) || !(fabs(v[0]) < 1e30 && fabs(v[1]) < 1e30 && v[2] < 1e30))
-		return 1;
-	const Box region = { b->left - w * more, b->top - h * more, b->right + w * more, b->bottom + h * more };
-	add_source(r, &region);
+	const double *v = e->values, part = fmin(v[0], 1), reach = 3 * (e->kind == EFFECT_BLUR ? v[0] : v[2]);
+	const Box b = r->drawn;
+	if (is_empty(&b))
+		return;
+	const Box wide = { b.left - reach, b.top - reach, b.right + reach, b.bottom + reach };
+	if (e->kind == EFFECT_BLUR)
+		r->drawn = wide;
+	else if (e->kind == EFFECT_SHADOW)
+		add_box(&r->drawn, &(Box) { wide.left + v[0], wide.top + v[1], wide.right + v[0], wide.bottom + v[1] });
+	add_source(r, &r->drawn);
 	float m[20];
 	memcpy(m, same_color, sizeof(m));
-	const double part = fmin(v[0], 1);
-	switch (which) {
-	case BLUR:
+	switch (e->kind) {
+	case EFFECT_BLUR:
 		add_blur(r, r->source, v[0], v[0], 0);
-		return 1;
-	case SHADOW:
-		add_shadow(r, r->source, v[2], v[2], v[0], v[1], color, 1, 0);
-		return 1;
-	case TURN:
+		return;
+	case EFFECT_SHADOW:
+		add_shadow(r, r->source, v[2], v[2], v[0], v[1], e->color, 1, 0);
+		return;
+	case EFFECT_TURN:
 		turn_colors(m, v[0]);
 		break;
-	case BRIGHTNESS:
+	case EFFECT_BRIGHTNESS:
 		scale_colors(m, v[0], 0);
 		break;
-	case CONTRAST:
+	case EFFECT_CONTRAST:
 		scale_colors(m, v[0], 0.5 - v[0] / 2);
 		break;
-	case GRAY:
+	case EFFECT_GRAY:
 		mix_colors(m, true_grays, 1 - part);
 		break;
-	case INVERT:
+	case EFFECT_INVERT:
 		scale_colors(m, 1 - 2 * part, part);
 		break;
-	case OPACITY:
+	case EFFECT_OPACITY:
 		m[18] = (float) part;
 		break;
-	case SATURATE:
+	case EFFECT_SATURATE:
 		mix_colors(m, grays, v[0]);
 		break;
 	default:
 		mix_colors(m, sepia, 1 - part);
 	}
 	add_color(r, r->source, m, 0);
-	return 1;
 }
 
 /* ---- Elements ---- */
@@ -745,6 +662,7 @@ add_filter(Reader *r, uint32_t number)
 	if (!i)
 		return 0;
 	style_of(s, number, &style);
+	r->drawn = region;
 	add_source(r, &region);
 	step_at(r->filter, r->source)->node = itself;
 	for (; i && !s->status; i = node_at(d, i)->next) {
@@ -762,7 +680,7 @@ add_filter(Reader *r, uint32_t number)
 }
 
 int
-open_filter(Scene *s, Filter *f, const Place *here, const Box *object)
+open_filter(Scene *s, Filter *f, const Place *here, const Box *object, const Box *drawn)
 {
 	const Document *d = s->document;
 	*f = (Filter) { .most = 4, .place = *here, .object = *object, .region = nowhere };
@@ -773,21 +691,24 @@ open_filter(Scene *s, Filter *f, const Place *here, const Box *object)
 	}
 	if (is_empty(object))
 		f->object = (Box) { 0, 0, 0, 0 };
-	Reader r = { .scene = s, .filter = f, .place = *here };
+	Reader r = { .scene = s, .filter = f, .place = *here, .drawn = *drawn };
 	Text t = text_of(d, here->style->filter);
 	int broken = 0, valid;
 	while (!at_end(&t)) {
 		Text other = t;
 		Range name;
+		Effect e;
 		if (read_link(&other, &name)) {
 			t = other;
 			valid = add_filter(&r, node_named(d, name));
 			broken |= !valid;
 			r.place = *here;
 		} else {
-			valid = add_function(&r, &t) ? 1 : -1;
+			valid = read_effect(&t, here->style, &e) ? 1 : -1;
+			if (valid > 0)
+				add_function(&r, &e);
 		}
-		/* A mistake or a circle makes the whole list invalid. */
+		/* A circle makes the whole list invalid. */
 		if (valid < 0) {
 			f->count = 0;
 			return FILTER_NONE;

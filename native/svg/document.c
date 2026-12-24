@@ -548,7 +548,7 @@ keep_attribute(Document *d, State *s, int kind, Range name, Range value)
 	if (holds & LINK && !is_inside(d, value, kind))
 		return;
 	if (holds & STYLE)
-		value = clean(d, s, value);
+		value = trimmed(d, clean(d, s, value));
 	if (holds & TARGET) {
 		const Text t = text_of(d, value);
 		const int target = attribute_named(t.data + t.at, t.length - t.at);
@@ -647,6 +647,10 @@ close_style(Document *d, State *s, const Open *o)
 	r = trimmed(d, clean(d, s, r));
 	d->nodes[first].first = r.at;
 	d->nodes[first].count = r.length;
+	if (!r.length && o->node < first) {
+		d->nodes[o->node].child = 0;
+		d->count = first;
+	}
 }
 
 static int

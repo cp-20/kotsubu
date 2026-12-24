@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Bootstrap the native toolchain in an ignored directory. rustup shares
-# its normal cache. No changes to the user's default Rust or shell startup.
+# Bootstrap the native toolchain in an ignored directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD/build/tools"
 mkdir -p "$root"
-rust=1.99.1
 emsdk=7f4280111b8477703938110161e480c85229f710
 em=7.0.5
 lean=4.37.1
@@ -14,10 +12,6 @@ cbmc=6.11.0
 cbmc_sha=b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo "Expected Linux x86_64" >&2; exit 1; }
 
-# rustc embeds source locations for panic messages. An installation with
-# rust-src resolves some of them differently from the minimal toolchain.
-rustup toolchain install "$rust" --no-self-update --profile minimal --component rust-docs,rust-src \
-    --target wasm32-unknown-unknown
 if [[ ! -d "$root/emsdk/.git" ]]; then
     git init -q "$root/emsdk"
 fi
@@ -43,7 +37,7 @@ if [[ ! -x "$root/cbmc-$cbmc/usr/bin/cbmc" ]]; then
     ar p "$root/cbmc.deb" data.tar.gz | tar -xz -C "$root/cbmc-$cbmc"
     rm "$root/cbmc.deb"
 fi
-printf 'export RUSTUP_TOOLCHAIN=%q EMSDK_QUIET=1\n' "$rust" > "$root/env.sh"
+printf 'export EMSDK_QUIET=1\n' > "$root/env.sh"
 printf 'source %q\n' "$root/emsdk/emsdk_env.sh" >> "$root/env.sh"
 printf 'export PATH=%q:%q:"$PATH"\n' "$root/lean-$lean-linux/bin" "$root/cbmc-$cbmc/usr/bin" >> "$root/env.sh"
 echo "Ready. Run: source build/tools/env.sh"

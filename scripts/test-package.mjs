@@ -51,7 +51,7 @@ try {
         const source = readFileSync("examples/worker/src/index.ts", "utf8");
         writeFileSync(join(cwd, "index.ts"), lite ? source : source.replace("kotsubu/lite", "kotsubu"));
         const build = bundle(cwd, "index.ts");
-        assert.equal(build.parts.length, lite ? 2 : 5);
+        assert.equal(build.parts.length, lite ? 2 : 4);
         assert(build.bytes < (lite ? 2 : 7) * 1024 ** 2, "Uncompressed Worker bundle grew too large");
         assert(build.gzip < (lite ? 1 : 3) * 1024 ** 2, "Compressed Worker bundle grew too large");
         assert(!readFileSync(build.modules[0].path, "utf8").includes("node:fs"));
@@ -62,9 +62,7 @@ try {
             for (const bytes of [png(320, 240), movie(), svg]) {
                 const response = await send(bytes);
                 const out = Buffer.from(await response.arrayBuffer());
-                const rejected = lite && bytes === svg;
-                assert.equal(response.status, rejected ? 415 : 200, out.toString("utf8", 0, 100));
-                if (rejected) continue;
+                assert.equal(response.status, 200, out.toString("utf8", 0, 100));
                 assert.equal(response.headers.get("content-type"), "image/webp");
                 assert.equal(out.toString("ascii", 8, 12), "WEBP");
                 if (bytes[0] === 71) assert(out.includes(Buffer.from("ANIM")));
