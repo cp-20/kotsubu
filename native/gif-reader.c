@@ -10,10 +10,21 @@ enum {
 	KEEP = 1, BACKGROUND = 2, PREVIOUS = 3,
 };
 
+/* What a graphic control extension says about the next image */
+typedef struct {
+	int transparent;           /* this color is, or -1 */
+	int disposal;
+	unsigned delay;            /* in units of 10 ms */
+} Control;
+
+/* Without such an extension */
+static const Control usual = { -1, KEEP, 10 };
+
 /* What precedes the data of a frame */
 typedef struct {
-	Rect rect;
-	int transparent, disposal, interlace;
+	Control control;
+	Rect rect;                 /* all zero if the frame has no pixels */
+	int interlace;
 	unsigned colors, bits;
 	const uint8_t *data;
 } Header;
@@ -30,13 +41,11 @@ struct Gif {
 	/* For gif_row(): the only frame, and how many pixels are there */
 	Header still;
 	size_t written;
-	/* The last frame, how to remove it, and the color it leaves. */
+	/* The last frame, and how to remove it */
 	Rect last;
 	int disposal;
-	uint32_t fill;
 	/* The next frame starts with an empty canvas. */
 	int empty;
-	uint32_t background;
 	unsigned colors;
 	uint32_t global[COLORS];
 	size_t position;           /* behind the last frame */
@@ -102,8 +111,6 @@ gif_new(const uint8_t *data, int rgba)
 	if (data[10] & 128) {
 		g->colors = 2 << (data[10] & 7);
 		read_colors(g->global, data + 13, g->colors, rgba);
-		if (data[11] < g->colors)
-			g->background = g->global[data[11]];
 		g->position += 3 * g->colors;
 	}
 	else {
@@ -169,13 +176,10 @@ copy_row(uint32_t *dst, const uint32_t *src, size_t n)
 }
 
 STEP void
-fill_rect(const Gif *g, Rect r, uint32_t color)
+clear_rect(const Gif *g, Rect r)
 {
-	for (int y = r.y; y < r.y + r.h; y++) {
-		uint32_t *row = g->canvas + y * g->width + r.x;
-		for (int x = 0; x < r.w; x++)
-			row[x] = color;
-	}
+	for (int y = r.y; y < r.y + r.h; y++)
+		memset(g->canvas + y * g->width + r.x, 0, 4 * r.w);
 }
 
 /* Interlaced data has every eighth row first, then more and more of those in
@@ -229,26 +233,28 @@ decode_indices(const uint8_t *src, const uint8_t *end, unsigned bits, uint8_t *o
 
 /* Read the header of the next frame, and its palette. */
 static int
-read_header(const Gif *g, const uint8_t *data, size_t size, Header *h, unsigned *delay)
+read_header(const Gif *g, const uint8_t *data, size_t size, Header *h)
 {
 	const uint8_t *p = data + g->position, *const end = data + size;
-	h->transparent = -1;
-	h->disposal = KEEP;
-	*delay = 10;
+	*h = (Header) { .control = usual };
 	while (end - p > 10 && *p == 0x21) {
 		if (p[1] == 0xf9) {
-			*delay = little(p + 4);
+			h->control.delay = little(p + 4);
 			if (p[3] & 1)
-				h->transparent = p[6];
-			h->disposal = disposal_of(p[3]);
+				h->control.transparent = p[6];
+			h->control.disposal = disposal_of(p[3]);
 		}
+		else if (p[1] < 0x80)
+			/* This block is a graphic, too. The control was for it, and
+			 * not for the next image. */
+			h->control = usual;
 		for (p += 2; p < end && *p; p += *p + 1)
 			;
 		p++;
 	}
 	if (end - p < 12 || *p != 0x2c)
 		return 422;
-	const Rect r = h->rect = (Rect) { little(p + 1), little(p + 3), little(p + 5), little(p + 7) };
+	const Rect r = { little(p + 1), little(p + 3), little(p + 5), little(p + 7) };
 	if (r.x + r.w > g->width || r.y + r.h > g->height)
 		return 422;
 	h->interlace = p[9] & 64;
@@ -263,9 +269,15 @@ read_header(const Gif *g, const uint8_t *data, size_t size, Header *h, unsigned 
 	}
 	else
 		memcpy(palette, g->global, sizeof(g->global));
-	h->bits = *p++;
-	h->data = p;
-	return r.w && r.h && (h->bits < 1 || h->bits >= LZW_BITS) ? 422 : 0;
+	h->data = p + 1;
+	if (rect_empty(r)) {
+		/* Such an image only takes its time. */
+		h->control.disposal = KEEP;
+		return 0;
+	}
+	h->rect = r;
+	h->bits = *p;
+	return h->bits < 1 || h->bits >= LZW_BITS ? 422 : 0;
 }
 
 /* Enough memory for the pixels of a frame */
@@ -295,34 +307,28 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 {
 	const uint8_t *const end = data + size;
 	Header header;
-	int status = read_header(g, data, size, &header, &frame->delay);
+	int status = read_header(g, data, size, &header);
 	if (status)
 		return status;
 	if (!g->canvas && !(g->canvas = calloc(g->width * g->height + 4, 4)))
 		return 413;
 	const Rect r = header.rect, last = g->last;
-	const int transparent = header.transparent, disposal = header.disposal, interlace = header.interlace;
+	const int transparent = header.control.transparent, disposal = header.control.disposal, interlace = header.interlace;
 	const unsigned colors = header.colors, bits = header.bits;
 	const uint8_t *p = header.data;
 	const size_t count = r.w * r.h, stride = g->width;
 
+	frame->delay = header.control.delay;
 	frame->canvas = (const uint8_t *) g->canvas;
 	frame->changed = g->disposal > KEEP ? rect_join(r, last) : r;
 
-	/* Below many frames is only one color. Then the palette has it in the
-	 * place of the transparent one, and each decoded pixel is final. */
-	int uniform = g->empty || (g->disposal == BACKGROUND && rect_contains(last, r));
-	const int straight = uniform && r.w == g->width && !interlace;
+	/* Many frames have nothing below them. Then each decoded pixel is final. */
+	const int alone = g->empty || (g->disposal == BACKGROUND && rect_contains(last, r));
+	const int straight = alone && r.w == g->width && !interlace;
 	const int narrow = !straight && count > DIRECT_PIXELS;
-	if (narrow)
-		uniform = 0;
-	const uint32_t under = uniform ? g->fill : 0;
 
 	if (transparent >= 0)
-		palette[transparent] = under;
-	/* A code can be larger than the palette. Its pixel is transparent. */
-	for (unsigned i = colors; under && i < COLORS; i++)
-		palette[i] = under;
+		palette[transparent] = 0;
 
 	uint32_t *const canvas = g->canvas + r.y * stride + r.x;
 	uint8_t *pixels = (uint8_t *) canvas;
@@ -337,8 +343,8 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 	const int replaced = !narrow && !save && rect_contains(r, last);
 	const uint32_t *base = g->canvas;
 	if (g->empty || g->disposal == BACKGROUND) {
-		if (!uniform || !replaced)
-			fill_rect(g, last, g->fill);
+		if (!alone || !replaced)
+			clear_rect(g, last);
 	}
 	else if (g->disposal == PREVIOUS) {
 		base = g->saved;
@@ -363,10 +369,10 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 		if (written < 0)
 			return 422;
 		/* The rest stays as it was. */
-		for (size_t i = written; i < count && !narrow; i++)
-			((uint32_t *) pixels)[i] = under;
+		if (!narrow)
+			memset(pixels + 4 * written, 0, 4 * (count - written));
 	}
-	const int copy = uniform || (transparent < 0 && (size_t) written == count && colors >> bits);
+	const int copy = alone || (transparent < 0 && (size_t) written == count && colors >> bits);
 	for (int i = 0; i < r.h && !straight; i++) {
 		const size_t at = (interlace ? interlaced(i, r.h) : i) * stride;
 		if (narrow) {
@@ -388,9 +394,7 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 		g->stale[0] = r.y;
 	if (r.y + r.h > g->stale[1])
 		g->stale[1] = r.y + r.h;
-	/* A frame with transparent pixels leaves transparent ones. */
-	g->fill = transparent >= 0 || disposal == PREVIOUS ? 0 : g->background;
-	g->empty = g->empty && disposal != KEEP && !g->fill;
+	g->empty = g->empty && disposal != KEEP;
 	g->last = r;
 	g->disposal = disposal;
 
@@ -406,12 +410,11 @@ int
 gif_read_rows(Gif *g, const uint8_t *data, size_t size)
 {
 	Header *const h = &g->still;
-	unsigned delay;
-	int status = read_header(g, data, size, h, &delay);
+	int status = read_header(g, data, size, h);
 	if (status)
 		return status;
-	if (h->transparent >= 0)
-		palette[h->transparent] = 0;
+	if (h->control.transparent >= 0)
+		palette[h->control.transparent] = 0;
 	memcpy(g->global, palette, sizeof(g->global));
 	const size_t count = h->rect.w * h->rect.h;
 	if (!count)

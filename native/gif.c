@@ -9,31 +9,6 @@
 #include "shrink.h"
 #include "webp.h"
 
-/* Some encoders insert a delay with no image pixels. Admit only a complete
- * hold with a graphics control extension, no local palette and just
- * clear + EOI. */
-static int
-gif_hold(const uint8_t *p, size_t n, size_t i)
-{
-	if (i < 9 || n - i < 13 || p[i - 9] != 0x21 || p[i - 8] != 0xf9 ||
-		p[i - 7] != 4 || p[i - 6] != 5 || p[i - 2] || p[i + 8])
-		return 0;
-
-	unsigned bits = p[i + 9];
-	if (bits < 2 || bits > 8)
-		return 0;
-	unsigned bytes = (2 * (bits + 1) + 7) / 8;
-	unsigned clear = 1u << bits;
-	unsigned codes = clear | ((clear + 1) << (bits + 1));
-	if (n - i < 12 + bytes || p[i + 10] != bytes || p[i + 11 + bytes])
-		return 0;
-	for (unsigned j = 0; j < bytes; j++)
-		if (p[i + 11 + j] != (uint8_t) (codes >> (8 * j)))
-			return 0;
-
-	return 1;
-}
-
 /* The reader never sees an incomplete frame. */
 typedef struct {
 	size_t pos, start;         /* of the current block */
@@ -83,9 +58,6 @@ scan_gif(Image *img, GifScan *s)
 			continue;
 		}
 		switch (p[i++]) {
-		case 0x3b: /* trailer */
-			s->trailer = 1;
-			return s->count ? 0 : 422;
 		case 0x21: /* extension */
 			if (i == n)
 				return 0;
@@ -94,11 +66,7 @@ scan_gif(Image *img, GifScan *s)
 		case 0x2c: { /* image descriptor */
 			if (n - i < 9)
 				return 0;
-			unsigned fw = little16(p + i + 4);
-			unsigned fh = little16(p + i + 6);
-			if ((!fw || !fh) && (!s->count || !gif_hold(p, n, i)))
-				return n - i < 15 ? 0 : 422;
-			if (little16(p + i) + fw > w || little16(p + i + 2) + fh > h)
+			if (little16(p + i) + little16(p + i + 4) > w || little16(p + i + 2) + little16(p + i + 6) > h)
 				return 422;
 			if (!acceptable_frames(s->count + 1, w, h, img->width, img->height))
 				return 413;
@@ -108,7 +76,10 @@ scan_gif(Image *img, GifScan *s)
 			break;
 		}
 		default:
-			return 422;
+			/* The trailer is 0x3b. Browsers also stop at any other byte,
+			 * and show the frames in front of it. */
+			s->trailer = 1;
+			return s->count ? 0 : 422;
 		}
 		s->block = p[s->pos];
 		s->start = s->pos;

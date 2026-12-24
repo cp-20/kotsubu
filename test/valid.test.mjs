@@ -118,8 +118,8 @@ const segment = (marker, data) => Buffer.concat([Buffer.from([255, marker, data.
 const jpegOf = (file, ...segments) => Buffer.concat([file.subarray(0, 2), ...segments, file.subarray(2)]);
 const part = ([index, count, data]) => segment(0xe2, Buffer.concat([Buffer.from("ICC_PROFILE\0"), Buffer.from([index, count]), data]));
 const jpegWith = (...parts) => jpegOf(flat.jpeg(60, 40), ...parts.map(part));
-const icc = profile(132), odd = profile(133), gray = Buffer.from(icc);
-gray.write("GRAY", 16);
+const icc = profile(132), odd = profile(133), forGray = Buffer.from(icc);
+forGray.write("GRAY", 16);
 const stills = {
     "an animated WebP file with a single frame": flat.animated(60, 40, 1),
     ...Object.fromEntries([1, 7, 8, 9, 100].map(n => [`a WebP file with ${n} bytes behind it`, Buffer.concat([flat.webp(60, 40), Buffer.alloc(n, 65)])])),
@@ -163,6 +163,48 @@ test("a PNG file whose animation has a single frame is a still picture", async (
     const file = Buffer.concat([still.subarray(0, at), chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0])), chunk("fcTL", frame), still.subarray(at)]);
     assert.deepEqual(await info(file), [2000, 1100, 1]);
     await same(file, still, { width: 500 });
+});
+
+/* ---- GIF ---- */
+
+// A file with 2 × 1 pixels, and images with a few of them. Each color has a number and a code with three bits.
+const [red, green, blue, gray] = [0, 1, 2, 3], palette = ["ff0000ff", "00ff00ff", "0000ffff", "090909ff"], none = "00000000";
+const gif = (blocks, end = "3b") => Buffer.from("474946383961" + "02000100810000" + palette.map(x => x.slice(0, 6)).join("") + blocks.join("") + end, "hex");
+const picture = (x, ...shown) => {
+    const codes = [4, ...shown, 5].reduce((bits, code, i) => bits | code << 3 * i, 0), data = Buffer.from([codes, codes >> 8]).toString("hex");
+    return `2c0${x}0000000${shown.length}00010000` + `0202${data}00`;
+};
+// An extension with the time and what happens to the image after it. The first color can be transparent.
+const control = (time, disposal, transparent = 0) => Buffer.from([0x21, 0xf9, 4, disposal << 2 | transparent, time, 0, 0, 0]).toString("hex");
+const empty = (x, y, w, h) => `2c0${x}000${y}000${w}000${h}0000` + "02012c00", text = "21010c" + "0000000008000800080801000454657874" + "00";
+const unusual = {
+    // The blocks, what the screens show, and their times
+    "an image that is removed": [[control(4, 2), picture(0, red, green), control(5, 1), picture(1, blue)],
+        [[palette[red], palette[green]], [none, palette[blue]]], [40, 50]],
+    "an empty image at the start": [[control(4, 1), empty(0, 0, 0, 0), control(5, 1), picture(0, red, blue)],
+        [[none, none], [palette[red], palette[blue]]], [40, 50]],
+    "empty images at the edges": [[picture(0, red, blue), control(6, 3), empty(2, 0, 0, 1), control(7, 2), empty(0, 1, 2, 0), picture(0, gray)],
+        [...Array(3).fill([palette[red], palette[blue]]), [palette[gray], palette[blue]]], [100, 60, 70, 100]],
+    "a text": [[picture(0, green, green), control(5, 2, 1), text, picture(0, red, blue)],
+        [[palette[green], palette[green]], [palette[red], palette[blue]]], [100, 100]],
+};
+for (const [name, [blocks, screens, times]] of Object.entries(unusual)) test(`a GIF file with ${name}`, async () => {
+    const file = gif(blocks), other = apng(2, 1, screens.map(x => Buffer.from(x.join(""), "hex")), times.map(ms => [ms, 1000]), 1);
+    assert.deepEqual(await info(file), [2, 1, screens.length]);
+    for (const format of ["png", "webp"]) await same(file, other, { format, quality: 100 });
+});
+
+test("a GIF file with only an empty image", async () => {
+    await same(gif([empty(1, 0, 1, 0)]), apng(2, 1, [Buffer.alloc(8)], [[1, 10]], 1), { format: "png" });
+});
+
+test("another byte between the blocks of a GIF file ends it, as in browsers", async () => {
+    const images = [picture(0, red, green), picture(0, blue)];
+    for (const end of ["00", "00" + images[0] + "3b", "ff"]) {
+        await same(gif(images, end), gif(images));
+        await same(gif(images.slice(1), end), gif(images.slice(1)));
+        await assert.rejects(convert(gif([], end)), code("DECODE_FAILED"));
+    }
 });
 
 /* ---- JPEG ---- */
@@ -387,7 +429,7 @@ test("an animation of opaque frames that leave a part of the canvas empty says t
 });
 
 // A profile for gray isn't kept, but it counts for the frames nevertheless.
-for (const [name, type, samples, data] of [["the color profile", 6, 4, icc], ["a profile for gray", 4, 2, gray]])
+for (const [name, type, samples, data] of [["the color profile", 6, 4, icc], ["a profile for gray", 4, 2, forGray]])
     test(`${name} of a PNG file replaces its gamma value in all frames`, async () => {
         const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(data)])), gamma = chunk("gAMA", Buffer.from([0, 0, 200, 0]));
         const line = 60 * samples;

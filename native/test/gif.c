@@ -108,7 +108,8 @@ compress(File *f, const uint8_t *p, size_t n, int size)
 		}
 		current = p[i];
 	}
-	put_code(&c, current, width);
+	if (n)
+		put_code(&c, current, width);
 	put_code(&c, clear + 1, width);
 	if (c.count)
 		put_code(&c, 0, 8 - c.count);
@@ -239,6 +240,13 @@ put_frame(File *f, int w, int h, const uint32_t *global, int global_depth)
 		at->w = 1 + some(w - at->x);
 		at->h = 1 + some(h - at->y);
 	}
+	if (!some(15)) {
+		/* An image without pixels can be anywhere on the screen. */
+		const int kind = some(3);
+		*at = (Rect) { some(w + 1), some(h + 1), 0, 0 };
+		if (kind)
+			*at = kind == 1 ? (Rect) { at->x, 0, 0, h } : (Rect) { 0, at->y, w, 0 };
+	}
 	const size_t n = (size_t) at->w * at->h;
 	const int own = !global || some(3) == 0, depth = own ? 1 + some(8) : global_depth;
 	const int key = some(1 << depth), control = frame.transparent || frame.delay || frame.disposal;
@@ -255,10 +263,16 @@ put_frame(File *f, int w, int h, const uint32_t *global, int global_depth)
 		put8(f, key);
 		put8(f, 0);
 	}
-	else {
+	else
 		/* The usual delay without this extension */
 		frame.delay = 10;
+	if (!control || !some(8))
 		put(f, "\x21\xfe\5hello\0", 9);
+	if (!some(12)) {
+		/* It was for another graphic, which has a label below 0x80. */
+		frame.transparent = frame.disposal = 0;
+		frame.delay = 10;
+		put(f, some(2) ? "\x21\1\5hello\0" : "\x21\x7f\5hello\0", 9);
 	}
 	put8(f, 0x2c);
 	put16(f, at->x);
@@ -293,7 +307,7 @@ order(uint32_t c, int rgba)
 
 /* invalid: the last frame has an impossible code. */
 static void
-check(const char *name, const File *f, const Frame *list, int count, int invalid, int w, int h, uint32_t background)
+check(const char *name, const File *f, const Frame *list, int count, int invalid, int w, int h)
 {
 	const int rgba = some(2);
 	uint32_t *const canvas = calloc((size_t) w * h, 4), *const before = malloc((size_t) w * h * 4), *const last = calloc((size_t) w * h, 4);
@@ -333,9 +347,8 @@ check(const char *name, const File *f, const Frame *list, int count, int invalid
 		if (frame->disposal == 3)
 			memcpy(canvas, before, (size_t) w * h * 4);
 		else if (frame->disposal == 2)
-			/* The background is only visible below frames without holes. */
 			for (int k = 0; k < at.w * at.h; k++)
-				canvas[(at.y + k / at.w) * w + at.x + k % at.w] = frame->transparent ? 0 : order(background, rgba);
+				canvas[(at.y + k / at.w) * w + at.x + k % at.w] = 0;
 	}
 	gif_free(g);
 	free(data);
@@ -344,9 +357,41 @@ check(const char *name, const File *f, const Frame *list, int count, int invalid
 	free(last);
 }
 
+/* The first frame can also come row by row, without a canvas. */
+static void
+check_rows(const char *name, const File *f, const Frame *frame, int w, int h)
+{
+	const int rgba = some(2);
+	const Rect at = frame->at;
+	Gif *const g = gif_new(f->data, rgba);
+	uint32_t *const row = malloc(4 * w), colors[256];
+	unsigned count = 0;
+	if (gif_read_rows(g, f->data, f->size))
+		fail("%s: no rows", name);
+	for (int i = 0; i < w * h; i++) {
+		const int x = i % w, y = i / w;
+		if (!x)
+			gif_row(g, y, (uint8_t *) row);
+		const uint32_t c = rect_contains(at, (Rect) { x, y, 1, 1 }) ? frame->pixels[(y - at.y) * at.w + x - at.x] : 0;
+		if (row[x] != order(c, rgba)) {
+			fail("%s: the pixel %d,%d of a row is different", name, x, y);
+			break;
+		}
+		unsigned k = 0;
+		while (k < count && colors[k] != c)
+			k++;
+		if (c && k == count)
+			colors[count++] = c;
+	}
+	if (gif_colors(g) != count)
+		fail("%s: %u colors instead of %u", name, gif_colors(g), count);
+	gif_free(g);
+	free(row);
+}
+
 /* Damage the codes of a frame. Those in front of it stay the same. */
 static void
-check_damaged(const char *name, const File *f, Frame *list, int count, int w, int h, uint32_t background)
+check_damaged(const char *name, const File *f, Frame *list, int count, int w, int h)
 {
 	Frame *const frame = &list[some(count)];
 	const size_t n = (size_t) frame->at.w * frame->at.h, room = f->size - frame->data;
@@ -355,10 +400,11 @@ check_damaged(const char *name, const File *f, Frame *list, int count, int w, in
 	uint8_t *const data = damaged.data + frame->data, *const indices = malloc(n);
 	for (int i = 1 + some(3); i > 0; i--)
 		data[some(smaller(room, some(2) ? 20 : 3000))] = some(256);
-	const long size = decompress(data, damaged.data + f->size, indices, n);
+	/* Without any pixels, the codes don't matter. */
+	const long size = n ? decompress(data, damaged.data + f->size, indices, n) : 0;
 	if (size >= 0)
 		set_pixels(frame, indices, size);
-	check(name, &damaged, list, frame - list + 1, size < 0, w, h, background);
+	check(name, &damaged, list, frame - list + 1, size < 0, w, h);
 	free(indices);
 	free(damaged.data);
 }
@@ -413,7 +459,8 @@ check_large_frames(void)
 	}
 	free(indices);
 	put8(&f, 0x3b);
-	check("large frames", &f, list, 2, 0, W, H, 0);
+	check("large frames", &f, list, 2, 0, W, H);
+	check_rows("a large frame", &f, &list[0], W, H);
 	for (int k = 0; k < 2; k++)
 		free(list[k].pixels);
 	free(f.data);
@@ -434,8 +481,8 @@ main(int argc, char **argv)
 		put16(&f, w);
 		put16(&f, h);
 		put8(&f, global << 7 | (depth - 1));
-		const int background = some(1 << depth);
-		put8(&f, background);
+		/* The background color doesn't matter. */
+		put8(&f, some(1 << depth));
 		put8(&f, 0);
 		if (global)
 			put_palette(&f, colors, depth);
@@ -446,11 +493,12 @@ main(int argc, char **argv)
 			list[k] = put_frame(&f, w, h, global ? colors : NULL, depth);
 		put8(&f, 0x3b);
 		snprintf(name, sizeof(name), "round %d, %dx%d", i, w, h);
-		check(name, &f, list, count, 0, w, h, global ? colors[background] : 0);
+		check(name, &f, list, count, 0, w, h);
+		check_rows(name, &f, &list[0], w, h);
 		for (int k = 0; k < 4; k++)
 			survive(&f, header, count);
 		strcat(name, ", damaged");
-		check_damaged(name, &f, list, count, w, h, global ? colors[background] : 0);
+		check_damaged(name, &f, list, count, w, h);
 		for (int k = 0; k < count; k++)
 			free(list[k].pixels);
 		free(f.data);

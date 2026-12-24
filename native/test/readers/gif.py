@@ -47,11 +47,6 @@ FFMPEG = {
     "text": "a control extension for a text counts for the next image",
     "empty": "an image without pixels covers the whole screen",
 }
-OURS = {
-    "background": "disposal 2 leaves the background color if the image has no transparent color",
-    "text": "a control extension for a text counts for the next image",
-    "empty": "images without pixels are refused, except for one kind",
-}
 
 # ---- Write files ----
 
@@ -592,7 +587,7 @@ def compare_written():
     print(f"the definition reads {len(cases)} files as they were written")
     compare("Pillow", PILLOW, cases, by_pillow)
     compare("ffmpeg", FFMPEG, cases, by_ffmpeg)
-    compare("our package", OURS, cases, by_ours)
+    compare("our package", {}, cases, by_ours)
 
 
 def compare_encoded():
@@ -631,13 +626,6 @@ def compare_broken():
         check(found == "nothing is missing at the end", f"the definition says {found!r} about the first {size} bytes", whole)
 
 
-def excused(case):
-    """May our package show something else in a valid file, because of its habits?"""
-    empty = any(step["place"] == [0, 0, 1, 1] and not step["pixels"].any() for step in case.steps)
-    solid = any(step["after"] == "clear" and step["pixels"][..., 3].all() for step in case.steps)
-    return empty or solid or re.search(rb"\x21[\x00-\x7f]", case.data)
-
-
 def compare_changed():
     """After random changes, a file is damaged, or our package still shows the right picture."""
     files = [changed(random_case().data) for _ in range(1500)]
@@ -645,11 +633,9 @@ def compare_changed():
     files = [data for data in files if len(data) < 10 or not data[7] and not data[9]]
     cases = defined(files)
     valid = [case for case in cases if isinstance(case, Case)]
-    rights = by_ours(valid)
-    for case, right in zip(valid, rights):
-        check(right or excused(case), "our package shows something else after a change", case.data)
-    print(f"{len(files)} files have random changes. {len(valid)} of them are valid, and our package shows {sum(rights)} of these "
-          "in the same way. How many do programs read?")
+    for case, right in zip(valid, by_ours(valid)):
+        check(right, "our package shows something else after a change", case.data)
+    print(f"{len(files)} files have random changes. {len(valid)} of them are valid, and our package shows them in the same way. How many do programs read?")
     show_readers([case if isinstance(case, str) else "valid" for case in cases], files)
 
 
