@@ -2,22 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "simd.h"
+#include "vp8l-codes.h"
 
 enum {
-	LITERALS = 256,
-	GREENS = LITERALS + 24,    /* and the prefixes of the lengths */
-	DISTANCES = 40,            /* the prefixes of the distances */
-	CODE_LENGTHS = 19,
-	LENGTH_MAX = 4096,
-	/* A token has nine bits for its symbol. Tables for tokens have an entry
-	 * for each value of them. */
-	SYMBOLS = 512,
-	/* The tree for a code has two nodes for each symbol. This is more, so that
-	 * a number can be limited quickly. */
-	NODES = 1024,
-	/* A prefix code takes less than this, with the bytes that spill() writes
-	 * behind it. */
-	CODE_ROOM = 512,
 	/* A color table with more than 16 entries has one byte per index. This
 	 * is smaller than several indices in a byte without a search. */
 	COLORS_MIN = 17,
@@ -92,567 +79,7 @@ PROMISE(
 	memcpy(to, from, n);
 }
 
-/* ---- Bits ---- */
-
-typedef struct {
-	uint8_t *out;
-	uint64_t bits;
-	unsigned used;
-} Bits;
-
-/* In promises: there is room for n bytes, with those behind the end, */
-#define BITS(b, n) (object(b, sizeof(Bits)) && object((b)->out, n) && (b)->used <= 24)
-/* and at most n bytes became complete. */
-#define WROTE(b, n) (within(before((b)->out), (b)->out, before((b)->out) + (n)) && (b)->used <= 7)
-/* In loops: since b wrote at `start`, it got at most n bits. */
-#define GOT(b, start, n) (together((b).out, start) && moved((b).out, start) <= (n) / 8 && \
-	8 * moved((b).out, start) + (b).used <= (n))
-
-/* At most 56 bits fit between two calls of spill. */
-INLINE void
-put(Bits *b, uint64_t x, unsigned n)
-{
-	b->bits |= x << b->used;
-	b->used += n;
-}
-
-/* Write the complete bytes, and up to seven more. */
-INLINE void
-spill(Bits *b)
-{
-	memcpy(b->out, &b->bits, 8);
-	b->out += b->used / 8;
-	b->bits >>= b->used & 56;
-	b->used &= 7;
-}
-
-/* ---- Prefix codes ---- */
-
-/* Move a[i] in front of the larger ones, in steps of `gap`. */
-INLINE void
-insert(uint64_t *a, int i, int gap)
-PROMISE(
-	needs(object(a, sizeof(*a) * ((size_t) i + 1)) && gap >= 1 && i >= gap && i < GREENS)
-	writes(whole(a))
-)
-{
-	const uint64_t x = a[i];
-	for (; i >= gap && a[i - gap] > x; i -= gap)
-	LOOP(
-		writes(i, whole(a))
-		keeps(i >= 0 && i <= entered(i))
-		lessens(i)
-	)
-		a[i] = a[i - gap];
-	a[i] = x;
-}
-
-static const uint8_t gaps[] = { 132, 57, 23, 10, 4, 1 };
-
-STEP void
-sort(uint64_t *a, int n)
-PROMISE(
-	needs(object(a, sizeof(*a) * n) && n >= 0 && n <= GREENS)
-	writes(whole(a))
-)
-{
-	for (int g = 0; g < 6; g++)
-	COUNTS(g, 6, whole(a))
-		for (int gap = gaps[g], i = gap; i < n; i++)
-		LOOP(
-			writes(i, whole(a))
-			keeps(i >= gap)
-			lessens(n - i)
-		)
-			insert(a, i, gap);
-}
-
-/* Take the lightest node without a parent, and give it this one. Leaves come
- * before other nodes of the same weight. */
-INLINE uint32_t
-take(const uint32_t *weight, uint16_t *parent, int n, int *leaf, int *node, int next)
-{
-	const int from = *leaf < n && (*node == next || weight[*leaf] <= weight[*node]) ? (*leaf)++ : (*node)++;
-	parent[from] = next;
-	return weight[from];
-}
-
-/* In promises: how many entries the tables for codes can have */
-#define TABLE_SIZE(size) ((size) == 32 || (size) == LITERALS || (size) == SYMBOLS)
-
-/* Find the lengths of the codes for two or more symbols, and the number of
- * codes with each length. Each key is the number of uses in the upper half,
- * and the symbol, which is below `size`. The keys get sorted. */
-STEP void
-make_lengths(uint64_t *keys, int n, int limit, uint8_t *lengths, int size, uint32_t *counts)
-PROMISE(
-	needs(TABLE_SIZE(size) && object(keys, sizeof(*keys) * n) && object(lengths, size) && object(counts, sizeof(*counts) * 16))
-	needs(n >= 2 && n <= GREENS && (limit == 7 || limit == 15))
-	writes(whole(keys), whole(lengths), whole(counts))
-)
-{
-	uint32_t weight[NODES];
-	uint16_t parent[NODES];
-	uint8_t depth[NODES];
-	const int root = 2 * n - 2;
-
-	sort(keys, n);
-	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(weight))
-		weight[i] = keys[i] >> 32;
-	/* Join the two lightest nodes. The new ones are in order as well. */
-	for (int next = n, leaf = 0, node = n; next <= root; next++)
-	LOOP(
-		writes(next, leaf, node, whole(weight), whole(parent))
-		keeps(next <= root + 1 && leaf >= 0 && leaf <= n && node >= n && node <= next && leaf + node == 2 * next - n)
-		lessens(root + 1 - next)
-	)
-	{
-		const uint32_t first = take(weight, parent, n, &leaf, &node, next);
-		weight[next] = first + take(weight, parent, n, &leaf, &node, next);
-	}
-	memset(counts, 0, sizeof(*counts) * 16);
-	depth[root] = 0;
-	for (int i = root - 1; i >= 0; i--)
-	LOOP(
-		writes(i, whole(depth), whole(counts))
-		keeps(i >= -1 && i < root)
-		lessens(i + 1)
-	)
-	{
-		depth[i] = depth[parent[i] % NODES] + 1;
-		if (i < n)
-			counts[depth[i] > limit ? limit : depth[i]]++;
-	}
-	/* Codes which were too long took too much space. Shorter ones give
-	 * some of theirs. There always is one with more than one bit then. */
-	uint32_t space = 0;
-	for (int i = 1; i <= limit; i++)
-	COUNTS(i, limit + 1, space)
-		space += counts[i] << (limit - i);
-	for (; space > 1u << limit; space--)
-	LOOP(
-		writes(space, whole(counts))
-		keeps(1)
-		lessens(space)
-	)
-	{
-		int i = limit - 1;
-		while (i > 1 && !counts[i])
-		LOOP(
-			writes(i)
-			keeps(i >= 1 && i < limit)
-			lessens(i)
-		)
-			i--;
-		counts[limit]--;
-		counts[i]--;
-		counts[i + 1] += 2;
-	}
-	/* The lightest symbols get the longest codes. */
-	uint32_t left = counts[limit];
-	for (int i = 0, length = limit; i < n; i++)
-	LOOP(
-		writes(i, length, left, whole(lengths))
-		keeps(i >= 0 && i <= n && length >= 1 && length <= limit)
-		lessens(n - i)
-	)
-	{
-		while (!left && length > 1)
-		LOOP(
-			writes(length, left)
-			keeps(length >= 1 && length <= limit)
-			lessens(length)
-		)
-			left = counts[--length];
-		left--;
-		lengths[keys[i] & (size - 1)] = length;
-	}
-}
-
-/* In promises: a table with this many codes, which have at most this many bits.
- * Each table of a promise needs another name for k. */
-#define CODES(k, codes, size, limit) every(k, SYMBOLS, k >= (size) || (codes)[k] >> 16 <= (limit))
-
-/* A code of this length, as put() needs it: its bits in the order of the
- * output, and the length from bit 16 */
-INLINE uint32_t
-ordered(uint32_t x, unsigned length)
-{
-	x <<= 16 - length;
-	x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
-	x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
-	x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
-	x = (x & 0x00ff) << 8 | x >> 8;
-	return x | length << 16;
-}
-
-/* Find the codes of these symbols from their lengths. */
-STEP void
-make_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
-PROMISE(
-	needs(TABLE_SIZE(size) && object(symbols, sizeof(*symbols) * n) && object(lengths, size) && object(counts, sizeof(*counts) * 16))
-	needs(object(codes, sizeof(*codes) * size) && CODES(k_, codes, size, limit))
-	needs(n >= 1 && n <= GREENS && (limit == 7 || limit == 15))
-	writes(bytes(codes, sizeof(*codes) * size))
-	gives(CODES(k_, codes, size, limit))
-)
-{
-	uint32_t next[16] = { 0 };
-	for (int i = 2; i < 16; i++)
-	COUNTS(i, 16, whole(next))
-		next[i] = (next[i - 1] + counts[i - 1]) << 1;
-	for (int i = 0; i < n; i++)
-	LOOP(
-		writes(i, whole(next), bytes(codes, sizeof(*codes) * size))
-		keeps(i >= 0 && i <= n && CODES(k_, codes, size, limit))
-		lessens(n - i)
-	)
-	{
-		const unsigned symbol = symbols[i] & (size - 1), length = lengths[symbol] & limit;
-		codes[symbol] = ordered(next[length]++, length);
-	}
-}
-
-/* The lengths in a row, as the symbols of the format: a length, 16 to repeat
- * the last one, 17 and 18 for zeros. */
-typedef struct {
-	uint8_t symbol[GREENS], extra[GREENS];
-	int n;
-} Runs;
-
-static void
-add_run(Runs *r, int symbol, int extra)
-{
-	r->symbol[r->n] = symbol;
-	r->extra[r->n++] = extra;
-}
-
-/* Add a length up to two times. */
-static void
-add_length(Runs *r, int length, int times)
-{
-	if (times > 0)
-		add_run(r, length, 0);
-	if (times > 1)
-		add_run(r, length, 0);
-}
-
-static void
-add_zeros(Runs *r, int n)
-PROMISE(
-	needs(object(r, sizeof(Runs)) && n >= 0 && n <= GREENS && r->n >= 0 && r->n <= GREENS - n)
-	writes(*r)
-	gives(r->n >= before(r->n) && r->n <= before(r->n) + n)
-)
-{
-	while (n > 10)
-	LOOP(
-		writes(n, *r)
-		keeps(n >= 0 && n <= entered(n) && r->n >= entered(r->n) && r->n <= entered(r->n) + entered(n) - n)
-		lessens(n)
-	)
-	{
-		const int part = n > 138 ? 138 : n;
-		add_run(r, 18, part - 11);
-		n -= part;
-	}
-	if (n > 2)
-		add_run(r, 17, n - 3);
-	else
-		add_length(r, 0, n);
-}
-
-static void
-add_lengths(Runs *r, const uint16_t *symbols, int n, const uint8_t *lengths)
-PROMISE(
-	needs(object(r, sizeof(Runs)) && object(symbols, sizeof(*symbols) * n) && object(lengths, SYMBOLS))
-	needs(r->n == 0 && n >= 1 && n <= GREENS)
-	writes(*r)
-	gives(r->n >= 0 && r->n <= GREENS)
-)
-{
-	int end = 0, last = 8;
-	for (int i = 0; i < n;)
-	LOOP(
-		writes(i, end, last, *r)
-		keeps(i >= 0 && i <= n && end >= 0 && end <= GREENS && r->n >= 0 && r->n <= end)
-		lessens(n - i)
-	)
-	{
-		const int first = symbols[i];
-		/* The symbols are in order, so they never end here. */
-		if (first < end || first >= GREENS)
-			break;
-		const int length = lengths[first];
-		int run = 1;
-		while (i + run < n && symbols[i + run] == first + run && first + run < GREENS && lengths[first + run] == length)
-		LOOP(
-			writes(run)
-			keeps(run >= 1 && run <= n - i && run <= GREENS - first)
-			lessens(n - run)
-		)
-			run++;
-		add_zeros(r, first - end);
-		end = first + run;
-		i += run;
-		if (length != last) {
-			add_run(r, length, 0);
-			run--;
-		}
-		last = length;
-		while (run > 2)
-		LOOP(
-			writes(run, *r)
-			keeps(run >= 0 && r->n >= 0 && r->n <= end - run)
-			lessens(run)
-		)
-		{
-			const int part = run > 6 ? 6 : run;
-			add_run(r, 16, part - 3);
-			run -= part;
-		}
-		add_length(r, length, run);
-	}
-}
-
-/* The order of the symbols in the file, and how many extra bits they have */
-static const uint8_t length_order[CODE_LENGTHS] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-static const uint8_t length_extra[32] = { [16] = 2, [17] = 3, [18] = 7 };
-
-STEP void
-write_lengths(Bits *b, const uint16_t *symbols, int n, const uint8_t *lengths)
-PROMISE(
-	needs(BITS(b, CODE_ROOM))
-	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, SYMBOLS) && n >= 1 && n <= GREENS)
-	writes(*b, whole(b->out))
-	gives(WROTE(b, CODE_ROOM - 8))
-)
-{
-	Runs r;
-	r.n = 0;
-	add_lengths(&r, symbols, n, lengths);
-
-	/* The lengths have a prefix code themselves. */
-	uint64_t keys[CODE_LENGTHS];
-	uint32_t uses[32] = { 0 }, codes[32] = { 0 };
-	uint16_t used[CODE_LENGTHS] = { 0 };
-	uint8_t bits[32] = { 0 };
-	uint32_t counts[16];
-	int m = 0, listed = CODE_LENGTHS;
-	for (int i = 0; i < r.n; i++)
-	COUNTS(i, r.n, whole(uses))
-		uses[r.symbol[i] & 31]++;
-	for (int i = 0; i < CODE_LENGTHS; i++)
-	LOOP(
-		writes(i, m, whole(used), whole(keys))
-		keeps(i >= 0 && i <= CODE_LENGTHS && m >= 0 && m <= i)
-		lessens(CODE_LENGTHS - i)
-	)
-		if (uses[i]) {
-			used[m] = i;
-			keys[m++] = (uint64_t) uses[i] << 32 | i;
-		}
-	if (m > 1) {
-		make_lengths(keys, m, 7, bits, 32, counts);
-		make_codes(used, m, bits, 7, counts, codes, 32);
-	}
-	else                               /* takes no bits */
-		bits[used[0] % 32] = 1;
-	while (listed > 4 && !bits[length_order[listed - 1]])
-	LOOP(
-		writes(listed)
-		keeps(listed >= 4 && listed <= CODE_LENGTHS)
-		lessens(listed)
-	)
-		listed--;
-	Bits t = *b;
-	put(&t, (listed - 4) << 1, 5);
-	for (int i = 0; i < listed; i++)
-	LOOP(
-		writes(i, t, whole(b->out))
-		keeps(i >= 0 && i <= listed && t.used <= 29 && GOT(t, b->out, 29 + 3 * (unsigned) i))
-		lessens(listed - i)
-	)
-	{
-		remember(t.out, b->out);
-		put(&t, bits[length_order[i]], 3);
-		spill(&t);
-	}
-	/* The number of runs, which are at least two. All other symbols are
-	 * not used. */
-	const unsigned more = r.n > 2 ? r.n - 2 : 0, wide = (31 - __builtin_clz(more | 1)) / 2;
-	put(&t, 1 | wide << 1, 4);
-	put(&t, more, 2 + 2 * wide);
-	for (int i = 0; i < r.n; i++)
-	LOOP(
-		writes(i, t, whole(b->out))
-		keeps(i >= 0 && i <= r.n && t.used <= 43 && GOT(t, b->out, 100 + 14 * (unsigned) i))
-		lessens(r.n - i)
-	)
-	{
-		const int symbol = r.symbol[i] & 31;
-		remember(t.out, b->out);
-		spill(&t);
-		put(&t, codes[symbol] & 0xffff, codes[symbol] >> 16);
-		put(&t, r.extra[i], length_extra[symbol]);
-	}
-	remember(t.out, b->out);
-	spill(&t);
-	*b = t;
-}
-
-/* The code for a zero, or for nothing */
-#define PUT_ZERO(b) put(b, 1, 4)
-/* In loops: how many of the first four bits are set */
-#define BITS_OF(x) (((x) & 1) + ((x) >> 1 & 1) + ((x) >> 2 & 1) + ((x) >> 3))
-
-/* The table for the codes of bytes has an entry for each of them. All others
- * are for tokens, with twice as many. (writes() accepts no "?".) */
-#define ENTRIES(symbols) (LITERALS << ((symbols) != LITERALS))
-_Static_assert(ENTRIES(LITERALS) == LITERALS && ENTRIES(GREENS) == SYMBOLS && ENTRIES(DISTANCES) == SYMBOLS, "");
-
-/* Write a prefix code for symbols with these numbers of uses, and return it
- * in codes. Those of the other symbols stay the same. */
-STEP void
-write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
-PROMISE(
-	needs(BITS(b, CODE_ROOM))
-	needs(object(uses, sizeof(*uses) * size) && size >= 4 && size <= GREENS && size % 4 == 0)
-	needs(object(codes, sizeof(*codes) * ENTRIES(size)) && CODES(k_, codes, ENTRIES(size), 15))
-	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * ENTRIES(size)))
-	gives(WROTE(b, CODE_ROOM - 8) && CODES(k_, codes, ENTRIES(size), 15))
-)
-{
-	const int entries = ENTRIES(size);
-	uint64_t keys[GREENS];
-	uint16_t symbols[GREENS];
-	uint8_t lengths[SYMBOLS];
-	uint32_t counts[16];
-	int n = 0;
-	for (int i = 0; i < size; i += 4)
-	LOOP(
-		writes(i, n, whole(keys), whole(symbols))
-		keeps(i >= 0 && i <= size && i % 4 == 0 && n >= 0 && n <= i)
-		lessens(size - i)
-	)
-	{
-		const vec zero = wasm_i32x4_const_splat(0);
-		unsigned some = wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_load(uses + i), zero));
-		for (; some; some &= some - 1)
-		LOOP(
-			writes(some, n, whole(keys), whole(symbols))
-			keeps(some < 16 && n >= 0 && n <= i + 4 - (int) BITS_OF(some))
-			lessens(some)
-		)
-		{
-			const int symbol = i + __builtin_ctz(some);
-			symbols[n] = symbol;
-			keys[n++] = (uint64_t) uses[symbol] << 32 | symbol;
-		}
-	}
-	if (!n) {
-		PUT_ZERO(b);
-		spill(b);
-		return;
-	}
-	if (n == 1 || (n == 2 && symbols[1] < LITERALS)) {
-		/* One symbol takes no bits. */
-		const int first = symbols[0], wide = first > 1;
-		put(b, 1 | (n - 1) << 1 | wide << 2, 3);
-		put(b, first, wide ? 8 : 1);
-		codes[first & (entries - 1)] = (n - 1) << 16;
-		if (n == 2) {
-			put(b, symbols[1], 8);
-			codes[symbols[1] & (entries - 1)] = 1 | 1 << 16;
-		}
-		spill(b);
-		return;
-	}
-	make_lengths(keys, n, 15, lengths, entries, counts);
-	make_codes(symbols, n, lengths, 15, counts, codes, entries);
-	write_lengths(b, symbols, n, lengths);
-}
-
 /* ---- Matches ---- */
-
-/* The bytes of a mask for n elements. Reading a run of them goes on behind
- * the last one. */
-#define MASK(n) ((n) / 8 + LENGTH_MAX / 8 + 16)
-
-/* Set a bit for each of n elements which equals the one d before it. The mask
- * is followed by zeros. */
-#define COMPARISON(name, type, EQUAL16) \
-STEP void \
-name(const type *p, size_t n, size_t d, uint8_t *mask) \
-PROMISE( \
-	needs(object(p, sizeof(type) * n) && object(mask, MASK(n)) && d >= 1 && d <= n && n <= VP8L_AREA) \
-	writes(whole(mask)) \
-) \
-{ \
-	const size_t begin = (d + 15) & ~(size_t) 15, end = n & ~(size_t) 15; \
-	memset(mask, 0, begin / 8); \
-	for (size_t i = begin; i < end; i += 16) \
-	LOOP( \
-		writes(i, whole(mask)) \
-		keeps(i % 16 == 0 && i >= begin && i <= VP8L_AREA + 16) \
-		lessens(VP8L_AREA + 16 - i) \
-	) \
-	{ \
-		const uint16_t bits = wasm_i8x16_bitmask(EQUAL16(p + i, p + i - d)); \
-		memcpy(mask + i / 8, &bits, 2); \
-	} \
-	memset(mask + (begin > end ? begin : end) / 8, 0, 10); \
-	for (size_t i = d; i < begin && i < n; i++) \
-	LOOP(writes(i, whole(mask)) keeps(i >= d && i <= n) lessens(n - i)) \
-		mask[i / 8] |= (p[i] == p[i - d]) << i % 8; \
-	for (size_t i = begin > end ? begin : end; i < n; i++) \
-	LOOP(writes(i, whole(mask)) keeps(i >= begin && i <= n + 16) lessens(n + 16 - i)) \
-		mask[i / 8] |= (p[i] == p[i - d]) << i % 8; \
-}
-
-#define EQUAL_BYTES(a, b) wasm_i8x16_eq(wasm_v128_load(a), wasm_v128_load(b))
-#define EQUAL4(a, b, i) wasm_i32x4_eq(wasm_v128_load((a) + (i)), wasm_v128_load((b) + (i)))
-#define EQUAL_PIXELS(a, b) wasm_i8x16_narrow_i16x8( \
-	wasm_i16x8_narrow_i32x4(EQUAL4(a, b, 0), EQUAL4(a, b, 4)), \
-	wasm_i16x8_narrow_i32x4(EQUAL4(a, b, 8), EQUAL4(a, b, 12)))
-
-COMPARISON(compare_bytes, uint8_t, EQUAL_BYTES)
-COMPARISON(compare_pixels, uint32_t, EQUAL_PIXELS)
-
-/* The number of bits which are set from bit i. There may be more if the
- * result is at least 57. */
-INLINE unsigned
-run_at(const uint8_t *mask, size_t i)
-{
-	uint64_t x;
-	memcpy(&x, mask + i / 8, 8);
-	x = ~(x >> i % 8);
-	return x ? __builtin_ctzll(x) : 64;
-}
-
-static __attribute__((noinline)) unsigned
-long_run(const uint8_t *mask, size_t i)
-PROMISE(
-	needs(object(mask, MASK(i)) && i < VP8L_AREA)
-	writes()
-	gives(returned <= LENGTH_MAX)
-)
-{
-	unsigned n = 0;
-	for (unsigned more = 64; more > 56 && n < LENGTH_MAX; n += more)
-	LOOP(
-		writes(n, more)
-		keeps(n <= LENGTH_MAX + 64 && more <= 64)
-		lessens(more > 56 ? LENGTH_MAX + 65 - n : 0)
-	)
-		more = run_at(mask, i + n);
-	return n < LENGTH_MAX ? n : LENGTH_MAX;
-}
-
-/* A token has its symbol in the first bits, then the number of the bits
- * after the code, and these: the rest of the length, and the distance. */
-enum { TOKEN_MORE = 9, TOKEN_BITS = 13 };
 
 typedef struct {
 	size_t tokens;
@@ -782,39 +209,7 @@ PROMISE(
 
 /* ---- Search ---- */
 
-/* The format has short codes for the distances to near pixels: 1 for the one
- * above, 2 for the left one, then the others by how far away they are. Rows
- * are for the lines above, columns for pixels from 8 to -7 to the left. */
-static const uint8_t near_codes[128] = {
-	96, 73, 55, 39, 23, 13, 5, 1, 255, 255, 255, 255, 255, 255, 255, 255,
-	101, 78, 58, 42, 26, 16, 8, 2, 0, 3, 9, 17, 27, 43, 59, 79,
-	102, 86, 62, 46, 32, 20, 10, 6, 4, 7, 11, 21, 33, 47, 63, 87,
-	105, 90, 70, 52, 37, 28, 18, 14, 12, 15, 19, 29, 38, 53, 71, 91,
-	110, 99, 82, 66, 48, 35, 30, 24, 22, 25, 31, 36, 49, 67, 83, 100,
-	115, 108, 94, 76, 64, 50, 44, 40, 34, 41, 45, 51, 65, 77, 95, 109,
-	118, 113, 103, 92, 80, 68, 60, 56, 54, 57, 61, 69, 81, 93, 104, 114,
-	119, 116, 111, 106, 97, 88, 84, 74, 72, 75, 85, 89, 98, 107, 112, 117,
-};
-enum {
-	NEAR_CODES = 120,
-	FARTHEST = 1 << 17,        /* so that the bits of a distance fit into its token */
-};
-
-static unsigned
-distance_code(size_t distance, size_t w)
-PROMISE(
-	needs(distance >= 1 && distance <= VP8L_AREA && w >= 1 && w <= 8192)
-	writes()
-	gives(returned >= 1)
-)
-{
-	const size_t y = distance / w, x = distance % w;
-	if (x <= 8 && y < 8)
-		return near_codes[16 * y + 8 - x] + 1;
-	if (x + 8 > w && y < 7)
-		return near_codes[16 * (y + 1) + 8 + w - x] + 1;
-	return distance + NEAR_CODES;
-}
+enum { FARTHEST = 1 << 17 };     /* so that the bits of a distance fit into its token */
 
 /* How many bytes from i equal those from j, which is before it: up to most.
  * It reads up to 15 bytes more. */
@@ -845,16 +240,6 @@ PROMISE(
 			break;
 	}
 	return n < most ? n : most;
-}
-
-/* The number of a prefix, then the count and the value of the bits after it */
-INLINE uint32_t
-prefix_token(unsigned x, unsigned first)
-{
-	if (--x < 2)
-		return first + x;
-	const unsigned bits = 30 - __builtin_clz(x);
-	return (first + 2 * bits + (x >> bits)) | bits << TOKEN_MORE | (x & ((1u << bits) - 1)) << TOKEN_BITS;
 }
 
 /* How many bytes are equal, and the code for their distance */
@@ -1016,21 +401,8 @@ PROMISE(
 	result->more = more;
 }
 
-/* Memory for a picture of n pixels, and this many tokens. */
-static int
+int
 make_tables(Vp8l *v, size_t n, size_t tokens)
-PROMISE(
-	needs(object(v, sizeof(Vp8l)) && n >= 1 && n <= VP8L_AREA && tokens >= 1 && tokens <= VP8L_AREA + 9)
-	needs(VP8L_TOKENS(v))
-	needs(VP8L_MASK(v, above))
-	needs(VP8L_MASK(v, left))
-	writes(pointer(v->tokens), v->tokens_room, pointer(v->above), pointer(v->left), v->mask_size, heap)
-	frees(v->tokens, v->above, v->left)
-	gives(VP8L_TOKENS_THEN(v))
-	gives(VP8L_MASK_THEN(v, above))
-	gives(VP8L_MASK_THEN(v, left))
-	gives(!returned || (v->tokens_room >= tokens && v->mask_size >= MASK(n)))
-)
 {
 	if (tokens > v->tokens_room) {
 		free(v->tokens);
@@ -1073,32 +445,8 @@ PROMISE(
 
 /* ---- Tokens ---- */
 
-/* The bits of all codes */
-static size_t
-count_bits(const uint32_t *uses, int n, const uint32_t *codes)
-PROMISE(
-	needs(object(uses, sizeof(*uses) * n) && object(codes, sizeof(*codes) * n) && n >= 0 && n <= GREENS)
-	writes()
-)
-{
-	size_t bits = 0;
-	for (int i = 0; i < n; i++)
-	COUNTS(i, n, bits)
-		bits += uses[i] * (codes[i] >> 16);
-	return bits;
-}
-
-/* The codes of the other channels, which are always zero */
-static void
-put_zeros(Bits *b)
-{
-	PUT_ZERO(b);
-	PUT_ZERO(b);
-	PUT_ZERO(b);
-}
-
-/* The same, and a code for two distances: 0 is the pixel above, and 1 the
- * left one. */
+/* Codes of only zeros for the other channels, and a code for two distances: 0
+ * is the pixel above, and 1 the left one. */
 static void
 put_near_codes(Bits *b)
 {
@@ -1184,7 +532,7 @@ PROMISE(
 }
 
 /* Write all tokens to a place with this much room, with codes for the
- * distances after a search. count_bits() made sure that they fit. But a proof
+ * distances after a search. The sum of their bits made sure that they fit. But a proof
  * can't know this, so each step only gets as many as fit in any case.
  * Returns 0 if some are left, which never happens. */
 static int
@@ -1354,9 +702,9 @@ PROMISE(
 	/* Compressed. Then no transform, no color cache and no groups of codes. */
 	Bits b = { head, 0, 0 };
 	put(&b, 1 | filter << 2, 8 + 3);
-	write_code(&b, p.uses, GREENS, codes);
+	const size_t bits = p.more + write_code(&b, p.uses, GREENS, codes);
 	put_near_codes(&b);
-	const size_t bits = p.more + count_bits(p.uses, GREENS, codes), start = b.out - head;
+	const size_t start = b.out - head;
 	const size_t size = start + (b.used + bits + 7) / 8, stored = n + 1;
 	if ((size < stored ? size : stored) > most)
 		return 0;
@@ -1758,6 +1106,45 @@ PROMISE(
 	return parse_pixels(v, pixels, n, p);
 }
 
+/* Move a[i] in front of the larger ones, in steps of `gap`. */
+INLINE void
+insert(uint64_t *a, int i, int gap)
+PROMISE(
+	needs(object(a, sizeof(*a) * ((size_t) i + 1)) && gap >= 1 && i >= gap && i < LITERALS)
+	writes(whole(a))
+)
+{
+	const uint64_t x = a[i];
+	for (; i >= gap && a[i - gap] > x; i -= gap)
+	LOOP(
+		writes(i, whole(a))
+		keeps(i >= 0 && i <= entered(i))
+		lessens(i)
+	)
+		a[i] = a[i - gap];
+	a[i] = x;
+}
+
+static const uint8_t gaps[] = { 57, 23, 10, 4, 1 };
+
+STEP void
+sort(uint64_t *a, int n)
+PROMISE(
+	needs(object(a, sizeof(*a) * n) && n >= 0 && n <= LITERALS)
+	writes(whole(a))
+)
+{
+	for (int g = 0; g < 5; g++)
+	COUNTS(g, 5, whole(a))
+		for (int gap = gaps[g], i = gap; i < n; i++)
+		LOOP(
+			writes(i, whole(a))
+			keeps(i >= gap)
+			lessens(n - i)
+		)
+			insert(a, i, gap);
+}
+
 /* Sort the colors of a picture, and find the rank of each one. Returns 255
  * if all of them are opaque. */
 static uint32_t
@@ -1852,12 +1239,10 @@ PROMISE(
 	write_colors(b, colors, count);
 	/* No other transform, no color cache and no groups of codes. */
 	put(b, 0, 3);
-	write_code(b, sorted_uses, GREENS, sorted_codes);
-	size_t size = count_bits(sorted_uses, GREENS, sorted_codes);
+	size_t size = write_code(b, sorted_uses, GREENS, sorted_codes);
 	if (distances) {
 		put_zeros(b);
-		write_code(b, distances, DISTANCES, distance_codes);
-		size += count_bits(distances, DISTANCES, distance_codes);
+		size += write_code(b, distances, DISTANCES, distance_codes);
 	}
 	else
 		put_near_codes(b);
@@ -2043,8 +1428,7 @@ vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 	size_t bits = 0;
 	memset(p->codes, 0, sizeof(p->codes));
 	for (int c = 0; c < 4; c++) {
-		write_code(&b, uses[c], LITERALS, p->codes[c]);
-		bits += count_bits(uses[c], LITERALS, p->codes[c]);
+		bits += write_code(&b, uses[c], LITERALS, p->codes[c]);
 	}
 	end_head(p, head, b, bits);
 	if (p->size > raw + VP8L_MORE) {

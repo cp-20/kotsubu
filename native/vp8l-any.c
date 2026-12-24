@@ -1,0 +1,1214 @@
+/* Lossless WebP pictures with any number of colors. There are two ways:
+ *
+ * - Drawings are written as they are: as copies of what came before, and with
+ *   a cache of the last colors.
+ * - Photos are predicted from the pixels on the left and above, in a way that
+ *   fits to each tile. What is left has small numbers, for which there are
+ *   several groups of prefix codes: by how much is left of a tile. Calm tiles
+ *   also have runs of zeros and the cache. */
+#include "vp8l.h"
+#include <stdlib.h>
+#include <string.h>
+#include "simd.h"
+#include "vp8l-codes.h"
+
+#define load(p) wasm_v128_load(p)
+#define store(p, x) wasm_v128_store(p, x)
+
+enum {
+	TILE_BITS = 4,
+	TILE = 1 << TILE_BITS,
+	MODES = 6,                 /* ways to predict */
+	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones */
+	/* Rows of a tile that tell how to write it: this one of so many */
+	SAMPLE = 5,
+	/* A copy has at least this many pixels: in a drawing, or of zeros */
+	LEAST_COPY = 2,
+	LEAST_RUN = 8,
+	PLACE_BITS = 14,           /* slots for places with the same four pixels */
+	WAYS = 2,                  /* places in a slot */
+	FAR = (1 << 20) - NEAR_CODES,
+	HEAD_ROOM = 64,
+	TRIAL = 4 * TILE,          /* rows to compare both ways */
+};
+
+/* ---- Tokens ---- */
+
+/* So many pixels, then a copy: its length - 1 from bit 20, and the code of
+ * its distance - 1. */
+typedef struct {
+	uint32_t pixels, copy;
+} Command;
+
+typedef struct {
+	uint32_t *values;          /* the pixels after all transforms */
+	/* For a pixel outside of copies: its green, or GREENS and its entry in
+	 * the cache */
+	uint16_t *symbols;
+	Command *commands;
+	size_t count;
+	uint32_t pixels;           /* since the last copy */
+	size_t more;               /* the bits after the codes */
+	uint32_t cache[1 << CACHE_BITS];
+	/* The numbers of uses: green, then red, blue and alpha */
+	uint32_t greens[ALPHABET], others[3][LITERALS], distances[DISTANCES];
+} Tokens;
+
+/* As the format defines it, for a cache with 2^(32 - shift) entries */
+enum { CACHE_SHIFT = 32 - CACHE_BITS };
+INLINE uint32_t cache_entry(uint32_t value, int shift) { return value * 0x1e35a7bdu >> shift; }
+
+INLINE void
+add_pixel(Tokens *t, size_t i, int shift)
+{
+	const uint32_t value = t->values[i], entry = cache_entry(value, shift);
+	const int known = t->cache[entry] == value;
+	const unsigned symbol = known ? GREENS + entry : value >> 8 & 255;
+	t->cache[entry] = value;
+	t->symbols[i] = symbol;
+	t->pixels++;
+	t->greens[symbol]++;
+	t->others[0][value >> 16 & 255] += !known;
+	t->others[1][value & 255] += !known;
+	t->others[2][value >> 24] += !known;
+}
+
+INLINE void
+add_copy(Tokens *t, unsigned length, unsigned code)
+{
+	const uint32_t a = prefix_token(length, LITERALS), b = prefix_token(code, 0);
+	t->commands[t->count++] = (Command) { t->pixels, (length - 1) << 20 | (code - 1) };
+	t->pixels = 0;
+	t->greens[a & (SYMBOLS - 1)]++;
+	t->distances[b & 63]++;
+	t->more += (a >> TOKEN_MORE & 15) + (code > 2 ? 30 - __builtin_clz(code - 1) : 0);
+}
+
+/* The entries of the tables for prefix codes: the bits of the code at the top,
+ * and their number in the lowest bits */
+INLINE uint64_t
+entry(uint32_t code)
+{
+	const unsigned length = code >> 16;
+	return length ? (uint64_t) (code & 0xffff) << (64 - length) | length : 0;
+}
+
+/* The last bits of the output are at the top, so that all variable shifts are
+ * to the right. */
+typedef struct {
+	uint8_t *out;
+	uint64_t bits;
+	uint64_t used;
+} Top;
+
+/* x >> n % 64. In C, the remainder would be one more operation. */
+INLINE uint64_t
+down(uint64_t x, uint64_t n)
+{
+#ifdef __wasm__
+	__asm__(GET "%0\n" GET "%1\ni64.shr_u\n" SET "%0\n" : "+r"(x) : "r"(n));
+	return x;
+#else
+	return x >> (n & 63);
+#endif
+}
+
+/* Add an entry to the local variables of a loop, or some which are joined:
+ * `sum` has their number of bits in the lowest six. */
+#define APPEND(entry, sum) (bits = down(bits, sum) | (entry), used += (sum) & 63)
+#define FLUSH() ({ const uint64_t x_ = down(bits, -used); memcpy(out, &x_, 8); out += used >> 3; used &= 7; })
+
+/* The entries for all tokens */
+typedef struct {
+	uint64_t greens[ALPHABET], others[3][LITERALS], distances[DISTANCES];
+	int transparent;           /* does alpha take any bits? */
+} Codes;
+
+/* Where write_tokens() goes on */
+typedef struct {
+	const Command *command, *end;
+	size_t pixels;             /* before this command */
+} Progress;
+
+/* Write the tokens for the pixels from i to end. The result is larger than the
+ * end if the last copy is. */
+STEP size_t
+write_tokens(Top *to, const Tokens *t, const Codes *c, Progress *progress, size_t i, size_t end)
+{
+	uint8_t *out = to->out;
+	uint64_t bits = to->bits, used = to->used;
+	size_t pixels = progress->pixels;
+	while (i < end) {
+		const size_t stop = pixels < end - i ? i + pixels : end;
+		pixels -= stop - i;
+		for (; i < stop; i++) {
+			const uint32_t value = t->values[i], symbol = t->symbols[i];
+			const uint64_t rest = (uint64_t) (symbol >= GREENS) - 1;
+			const uint64_t green = c->greens[symbol], red = c->others[0][value >> 16 & 255] & rest,
+				blue = c->others[1][value & 255] & rest;
+			APPEND(green, green);
+			APPEND(red, red);
+			APPEND(blue, blue);
+			FLUSH();
+			if (c->transparent) {
+				const uint64_t alpha = c->others[2][value >> 24] & rest;
+				APPEND(alpha, alpha);
+				FLUSH();
+			}
+		}
+		if (i == end)
+			break;
+		const uint32_t copy = progress->command->copy, length = (copy >> 20) + 1, code = (copy & 0xfffff) + 1;
+		const uint32_t a = prefix_token(length, LITERALS), b = prefix_token(code, 0);
+		const uint64_t first = c->greens[a & (SYMBOLS - 1)], second = c->distances[b & 63];
+		const uint64_t more = a >> TOKEN_MORE & 15, far = code > 2 ? 30 - __builtin_clz(code - 1) : 0;
+		APPEND(first, first);
+		APPEND((uint64_t) (a >> TOKEN_BITS) << (-more & 63), more);
+		APPEND(second, second);
+		FLUSH();
+		APPEND((uint64_t) (code - 1) << (-far & 63), far);
+		FLUSH();
+		i += length;
+		progress->command++;
+		pixels = progress->command < progress->end ? progress->command->pixels : SIZE_MAX;
+	}
+	progress->pixels = pixels;
+	*to = (Top) { out, bits, used };
+	return i;
+}
+
+/* ---- Predictions ---- */
+
+/* They are for four pixels, from the left ones, those above, and those between
+ * these two. All but the first two are as the format defines them. */
+INLINE vec
+average(vec a, vec b)
+{
+	return wasm_i8x16_sub(wasm_u8x16_avgr(a, b), wasm_v128_and(wasm_v128_xor(a, b), SPLAT8(1)));
+}
+
+INLINE vec halved(vec x) { return wasm_v128_and(wasm_u16x8_shr(x, 1), SPLAT8(127)); }
+
+/* left + above - between, limited to a byte */
+INLINE vec
+gradient(vec left, vec above, vec between)
+{
+	return wasm_u8x16_sub_sat(wasm_u8x16_add_sat(left, wasm_u8x16_sub_sat(above, between)), wasm_u8x16_sub_sat(between, above));
+}
+
+/* The average of both, and half of its distance from the one between them */
+INLINE vec
+half_gradient(vec both, vec between)
+{
+	return wasm_u8x16_sub_sat(wasm_u8x16_add_sat(both, halved(wasm_u8x16_sub_sat(both, between))),
+		halved(wasm_u8x16_sub_sat(between, both)));
+}
+
+INLINE vec difference(vec a, vec b) { return wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a)); }
+
+/* The left pixel if the one above is closer to that between them, otherwise
+ * the one above */
+INLINE vec
+nearer(vec left, vec above, vec between)
+{
+	const vec d = wasm_i16x8_sub(wasm_u16x8_extadd_pairwise_u8x16(difference(above, between)),
+		wasm_u16x8_extadd_pairwise_u8x16(difference(left, between)));
+	return wasm_v128_bitselect(left, above, wasm_i32x4_shr(wasm_i32x4_dot_i16x8(d, SPLAT16(1)), 31));
+}
+
+/* Subtract green from red and blue. */
+INLINE vec
+less_green(vec x)
+{
+	return wasm_i8x16_sub(x, pick8(x, 1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1));
+}
+
+INLINE vec rest(vec x, vec prediction) { return less_green(wasm_i8x16_sub(x, prediction)); }
+
+static const uint8_t mode_numbers[MODES] = { 1, 2, 7, 11, 12, 13 };    /* in the format */
+
+typedef struct {
+	const uint32_t *pixels;
+	int stride, w, h;
+	int across, down;          /* tiles */
+	uint8_t *modes, *groups;   /* of each tile */
+	uint16_t *energies;        /* what is left of 64 pixels */
+	uint8_t *flat;             /* how many of 64 pixels equal the left one or the one above */
+	int calm;                  /* is group 0 for calm tiles? */
+	int count;                 /* of groups */
+} Photo;
+
+/* The pixels of a tile, from its first row that has one above it. Those at an
+ * edge are in a copy with enough room. */
+enum { VIEW = TILE + 4 };
+typedef struct {
+	const uint32_t *p;
+	int stride, rows;
+} View;
+
+INLINE View
+view(const Photo *s, int tx, int ty, uint32_t *copy)
+{
+	const int x = tx * TILE, y = ty ? ty * TILE : 1, end = ty * TILE + TILE < s->h ? ty * TILE + TILE : s->h;
+	const uint32_t *const p = s->pixels + (size_t) y * s->stride + x;
+	if (x + TILE <= s->w && x + y > 1)
+		return (View) { p, s->stride, end - y };
+	const int cols = s->w - x < TILE ? s->w - x : TILE;
+	for (int row = 0; row <= end - y; row++) {
+		uint32_t *const to = copy + row * VIEW + 1;
+		const uint32_t *const from = p + (row - 1) * s->stride;
+		to[-1] = x ? from[-1] : 0;
+		for (int i = 0; i < TILE + 3; i++)
+			to[i] = from[i < cols ? i : cols - 1];
+	}
+	return (View) { copy + VIEW + 1, VIEW, end - y };
+}
+
+/* Each way has its own loop, so that V8 finds registers for its values. */
+#define TILE_LOOP(PREDICTION) \
+	for (int y = 0; y < rows; y++, p += step, to += room) { \
+		const uint32_t *const up = p - stride; \
+		for (int x = 0; x < TILE; x += 4) { \
+			const vec left = load(p + x - 1), above = load(up + x), between = load(up + x - 1); \
+			(void) left, (void) above, (void) between; \
+			store(to + x, rest(load(p + x), PREDICTION)); \
+		} \
+	}
+
+/* What is left of the rows of a tile, or of some of them */
+STEP void
+predict_tile(int mode, const uint32_t *p, int stride, int step, int rows, uint32_t *to, int room)
+{
+	switch (mode) {
+	case 0: TILE_LOOP(left); break;
+	case 1: TILE_LOOP(above); break;
+	case 2: TILE_LOOP(average(left, above)); break;
+	case 3: TILE_LOOP(nearer(left, above, between)); break;
+	case 4: TILE_LOOP(gradient(left, above, between)); break;
+	default: TILE_LOOP(half_gradient(average(left, above), between));
+	}
+}
+
+/* Large differences cost about the same, so they are limited. */
+INLINE vec
+limited(vec x)
+{
+	return wasm_u16x8_extadd_pairwise_u8x16(wasm_u8x16_min(wasm_i8x16_abs(x), SPLAT8(16)));
+}
+
+INLINE unsigned
+sum16(vec x)
+{
+	x = wasm_i32x4_dot_i16x8(x, SPLAT16(1));
+	x = wasm_i32x4_add(x, swap_halves(x));
+	return wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
+}
+
+/* Choose the prediction of each tile from some of its rows. */
+STEP void
+survey(Photo *s)
+{
+	uint32_t copy[(TILE + 1) * VIEW];
+	for (int ty = 0, k = 0; ty < s->down; ty++)
+		for (int tx = 0; tx < s->across; tx++, k++) {
+			const View v = view(s, tx, ty, copy);
+			const uint32_t *p = v.p;
+			vec a = wasm_i32x4_splat(0), b = a, c = a, d = a, e = a, f = a, equal = a;
+			int n = 0;
+			for (int y = 0; y < v.rows; y += SAMPLE, p += SAMPLE * v.stride, n++) {
+				const uint32_t *const up = p - v.stride;
+				for (int x = 0; x < TILE; x += 4) {
+					const vec now = load(p + x), left = load(p + x - 1), above = load(up + x), between = load(up + x - 1);
+					const vec both = average(left, above);
+					a = wasm_i16x8_add(a, limited(rest(now, left)));
+					b = wasm_i16x8_add(b, limited(rest(now, above)));
+					c = wasm_i16x8_add(c, limited(rest(now, both)));
+					d = wasm_i16x8_add(d, limited(rest(now, nearer(left, above, between))));
+					e = wasm_i16x8_add(e, limited(rest(now, gradient(left, above, between))));
+					f = wasm_i16x8_add(f, limited(rest(now, half_gradient(both, between))));
+					equal = wasm_i32x4_sub(equal, wasm_v128_or(wasm_i32x4_eq(now, left), wasm_i32x4_eq(now, above)));
+				}
+			}
+			unsigned least = sum16(f);
+			int mode = 5;
+			const unsigned sums[5] = { sum16(a), sum16(b), sum16(c), sum16(d), sum16(e) };
+			for (int i = 4; i >= 0; i--) {
+				mode = sums[i] < least ? i : mode;
+				least = sums[i] < least ? sums[i] : least;
+			}
+			s->modes[k] = mode;
+			s->energies[k] = n ? least * 4 / n : 0;
+			equal = wasm_i32x4_add(equal, swap_halves(equal));
+			s->flat[k] = n ? (wasm_i32x4_extract_lane(equal, 0) + wasm_i32x4_extract_lane(equal, 1)) * 4 / n : 0;
+		}
+}
+
+/* ---- Groups of tiles ---- */
+
+enum { KEYS = 128 };
+
+/* A number for an energy: its number of bits, and the next three */
+INLINE unsigned
+key_of(unsigned energy)
+{
+	const unsigned e = energy + 8, top = 31 - __builtin_clz(e), key = (top - 3) << 3 | (e >> (top - 3) & 7);
+	return key < KEYS ? key : KEYS - 1;
+}
+
+/* Tiles are calm if at least a quarter of their pixels equal a neighbor. They
+ * get group 0 if there are enough of them. All others are in groups with about
+ * the same number of tiles, by what is left of them. */
+static void
+classify(Photo *s)
+{
+	uint32_t uses[KEYS] = { 0 };
+	const unsigned tiles = s->across * s->down;
+	uint8_t group[KEYS];
+	unsigned calm = 0;
+	for (unsigned i = 0; i < tiles; i++) {
+		s->groups[i] = s->flat[i] < 16;
+		calm += !s->groups[i];
+	}
+	s->calm = calm * 16 > tiles;
+	if (!s->calm)
+		calm = 0;
+	for (unsigned i = 0; i < tiles; i++)
+		if (!s->calm || s->groups[i])
+			uses[key_of(s->energies[i])]++;
+	const unsigned noisy = tiles - calm, most = noisy < 32 * NOISY ? noisy / 32 + 1 : NOISY;
+	unsigned n = 0, sum = 0, done = 0;
+	for (unsigned i = 0; i < KEYS; i++) {
+		/* The next group begins when this one has its share. */
+		if (sum > done && (sum - done) * (most - n) >= noisy - done && n < most - 1) {
+			n++;
+			done = sum;
+		}
+		group[i] = s->calm + n;
+		sum += uses[i];
+	}
+	for (unsigned i = 0; i < tiles; i++)
+		s->groups[i] = !s->calm || s->groups[i] ? group[key_of(s->energies[i])] : 0;
+	s->count = s->calm + (noisy ? n + 1 : 0);
+	/* Without anything behind the last border, there is no last group. */
+	if (noisy && sum == done)
+		s->count--;
+}
+
+/* ---- Noisy tiles ---- */
+
+/* A joint entry for two values, one after the other */
+INLINE uint64_t
+join(uint64_t first, uint64_t second)
+{
+	return (first & ~(uint64_t) 63) >> (second & 63) | (second & ~(uint64_t) 63 | ((first & 63) + (second & 63)));
+}
+
+/* Entries for the values of a group. Those with small numbers have joint ones. */
+typedef struct {
+	uint64_t green[LITERALS], red[LITERALS], blue[LITERALS], alpha[LITERALS];
+	uint64_t last[LITERALS];       /* blue, with an alpha of zero */
+	uint64_t pair[32 * 32];        /* red and blue from -16 to 15, and this alpha */
+	uint64_t *all;                 /* the same from -8 to 7, and green from -16 to 15 */
+	int transparent;
+} Tables;
+enum { ALL = 32 * 16 * 16 };
+
+STEP void
+fill_tables(Tables *t)
+{
+	for (int i = 0; i < LITERALS; i++)
+		t->last[i] = join(t->blue[i], t->alpha[0]);
+	for (int r = 0; r < 32; r++)
+		for (int b = 0; b < 32; b++)
+			t->pair[r * 32 + b] = join(t->red[(r - 16) & 255], t->last[(b - 16) & 255]);
+	if (!t->all)
+		return;
+	for (int g = 0; g < 32; g++)
+		for (int r = 0; r < 16; r++) {
+			uint64_t *const to = t->all + (g * 16 + r) * 16;
+			const uint64_t green = t->green[(g - 16) & 255], *const pair = t->pair + (r + 8) * 32 + 8;
+			for (int b = 0; b < 16; b++)
+				to[b] = join(green, pair[b]);
+		}
+}
+
+#define AT(table, offset) (*(const uint64_t *) ((const uint8_t *) (table) + (offset)))
+
+/* Write the pixels from x to end of a row. */
+STEP void
+write_noisy(Top *to, const Tables *tables, const uint8_t *groups, const uint32_t *p, int x, int end)
+{
+	uint8_t *out = to->out;
+	uint64_t bits = to->bits, used = to->used;
+	while (x < end) {
+		const Tables *const t = tables + groups[x >> TILE_BITS];
+		const int border = (x | (TILE - 1)) + 1, stop = border < end ? border : end;
+		if (__builtin_expect(stop - x == TILE, 1)) {
+			const vec a = load(p + x), b = load(p + x + 4), c = load(p + x + 8), d = load(p + x + 12);
+			if (t->all) {
+				const vec more = SPLAT32(0x081008);
+				const vec ka = wasm_i8x16_add(a, more), kb = wasm_i8x16_add(b, more), kc = wasm_i8x16_add(c, more), kd = wasm_i8x16_add(d, more);
+				if (__builtin_expect(!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(ka, kb), wasm_v128_or(kc, kd)), SPLAT32(0xfff0e0f0))), 1)) {
+					const vec weights = PAIR16(1, 16);
+					const vec k0 = wasm_i16x8_narrow_i32x4(wasm_i32x4_dot_i16x8(ka, weights), wasm_i32x4_dot_i16x8(kb, weights));
+					const vec k1 = wasm_i16x8_narrow_i32x4(wasm_i32x4_dot_i16x8(kc, weights), wasm_i32x4_dot_i16x8(kd, weights));
+					const uint64_t *const all = t->all;
+					uint64_t k = wasm_i64x2_extract_lane(k0, 0);
+#define PIXEL(shift) ({ const uint64_t e_ = all[k >> (shift) & 0xffff]; APPEND(e_ & ~(uint64_t) 63, e_); FLUSH(); })
+#define FOUR() PIXEL(0); PIXEL(16); PIXEL(32); PIXEL(48)
+					FOUR();
+					k = wasm_i64x2_extract_lane(k0, 1);
+					FOUR();
+					k = wasm_i64x2_extract_lane(k1, 0);
+					FOUR();
+					k = wasm_i64x2_extract_lane(k1, 1);
+					FOUR();
+					x = stop;
+					continue;
+				}
+			}
+			else {
+				const vec more = SPLAT32(0x100010);
+				const vec ka = wasm_i8x16_add(a, more), kb = wasm_i8x16_add(b, more), kc = wasm_i8x16_add(c, more), kd = wasm_i8x16_add(d, more);
+				if (__builtin_expect(!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(ka, kb), wasm_v128_or(kc, kd)), SPLAT32(0xffe000e0))), 1)) {
+					/* Offsets of the pair in the lower half, and of green in the upper one */
+#define OFFSETS(k) wasm_v128_or(wasm_i32x4_dot_i16x8(pick8(k, 0, -1, 2, -1, 4, -1, 6, -1, 8, -1, 10, -1, 12, -1, 14, -1), PAIR16(8, 256)), wasm_i32x4_shl(wasm_v128_and(k, SPLAT32(0xff00)), 11))
+#define TWO(k, lane) ({ const uint64_t k_ = wasm_i64x2_extract_lane(k, lane); \
+	const uint64_t e0_ = AT(t->pair, k_ & 0xffff), g0_ = AT(t->green, k_ >> 16 & 0xffff), e1_ = AT(t->pair, k_ >> 32 & 0xffff), g1_ = AT(t->green, k_ >> 48); \
+	APPEND(g0_, g0_); APPEND(e0_, e0_); FLUSH(); APPEND(g1_, g1_); APPEND(e1_, e1_); FLUSH(); })
+					const vec oa = OFFSETS(ka), ob = OFFSETS(kb), oc = OFFSETS(kc), od = OFFSETS(kd);
+					TWO(oa, 0); TWO(oa, 1); TWO(ob, 0); TWO(ob, 1); TWO(oc, 0); TWO(oc, 1); TWO(od, 0); TWO(od, 1);
+					x = stop;
+					continue;
+				}
+			}
+		}
+		for (; x < stop; x++) {
+			const uint32_t value = p[x];
+			const uint64_t green = t->green[value >> 8 & 255], red = t->red[value >> 16 & 255], blue = t->blue[value & 255];
+			APPEND(green, green);
+			APPEND(red, red);
+			APPEND(blue, blue);
+			FLUSH();
+			if (t->transparent) {
+				const uint64_t alpha = t->alpha[value >> 24];
+				APPEND(alpha, alpha);
+				FLUSH();
+			}
+		}
+	}
+	*to = (Top) { out, bits, used };
+}
+
+typedef uint32_t Uses[4][GREENS];    /* green, red, blue and alpha */
+
+STEP void
+count_tile(const uint32_t *p, int n, int transparent, Uses uses)
+{
+	for (int i = 0; i < n; i++) {
+		const uint32_t value = p[i];
+		uses[0][value >> 8 & 255]++;
+		uses[1][value >> 16 & 255]++;
+		uses[2][value & 255]++;
+	}
+	if (transparent)
+		for (int i = 0; i < n; i++)
+			uses[3][p[i] >> 24]++;
+	else
+		uses[3][0] += n;
+}
+
+/* ---- Parts of the file ---- */
+
+static void
+write_size(Bits *b, int w, int h, int opaque)
+{
+	put(b, 0x2f, 8);
+	put(b, w - 1, 14);
+	put(b, h - 1, 14);
+	put(b, !opaque, 4);
+	spill(b);
+}
+
+/* An image with one value for each tile */
+static void
+write_image(Bits *b, const uint8_t *values, int n)
+{
+	uint32_t uses[GREENS] = { 0 }, codes[SYMBOLS] = { 0 };
+	put(b, 0, 1);              /* no cache */
+	for (int i = 0; i < n; i++)
+		uses[values[i]]++;
+	write_code(b, uses, GREENS, codes);
+	put_zeros(b);
+	PUT_ZERO(b);
+	spill(b);
+	for (int i = 0; i < n; i++) {
+		const uint32_t code = codes[values[i]];
+		put(b, code & 0xffff, code >> 16);
+		spill(b);
+	}
+}
+
+static void
+fill_entries(uint64_t *entries, const uint32_t *codes, int n)
+{
+	for (int i = 0; i < n; i++)
+		entries[i] = entry(codes[i]);
+}
+
+/* Write the codes for the tokens. The result is the number of all their bits. */
+static size_t
+write_token_codes(Bits *b, const Tokens *t, int greens, Codes *c)
+{
+	uint32_t codes[ENTRIES(ALPHABET)] = { 0 };
+	size_t bits = t->more + write_code(b, t->greens, greens, codes);
+	fill_entries(c->greens, codes, ALPHABET);
+	c->transparent = 0;
+	for (int i = 0; i < 3; i++) {
+		memset(codes, 0, sizeof(*codes) * LITERALS);
+		const size_t more = write_code(b, t->others[i], LITERALS, codes);
+		fill_entries(c->others[i], codes, LITERALS);
+		c->transparent = more > 0;       /* the last one is for alpha */
+		bits += more;
+	}
+	memset(codes, 0, sizeof(*codes) * LITERALS);
+	bits += write_code(b, t->distances, DISTANCES, codes);
+	fill_entries(c->distances, codes, DISTANCES);
+	return bits;
+}
+
+/* Write the codes for a noisy group. There are only uses for some rows, so
+ * every value gets a code. The result is about the number of all bits. */
+static size_t
+write_noisy_codes(Bits *b, Uses uses, int transparent, Tables *t)
+{
+	uint64_t *const entries[4] = { t->green, t->red, t->blue, t->alpha };
+	size_t bits = 0;
+	for (int i = 0; i < 4; i++) {
+		uint32_t codes[SYMBOLS] = { 0 };
+		if (i < 3 || transparent)
+			for (int k = 0; k < LITERALS; k++)
+				uses[i][k] = uses[i][k] * 4 + 1;
+		bits += write_code(b, uses[i], i ? LITERALS : GREENS, codes);
+		fill_entries(entries[i], codes, LITERALS);
+	}
+	PUT_ZERO(b);               /* no distances */
+	spill(b);
+	t->transparent = transparent;
+	return bits;
+}
+
+/* Room for the tokens of n pixels. Each copy has at least `least` of them. */
+static Tokens *
+tokens_new(Vp8l *v, size_t n, size_t least)
+{
+	if (!make_tables(v, n, n + 8))
+		return NULL;
+	Tokens *t = calloc(1, sizeof(Tokens));
+	if (!t)
+		return NULL;
+	t->values = v->tokens;
+	t->symbols = malloc(sizeof(*t->symbols) * n);
+	t->commands = t->symbols ? malloc(sizeof(*t->commands) * (n / least + 2)) : NULL;
+	if (!t->commands) {
+		free(t->symbols);
+		free(t);
+		return NULL;
+	}
+	return t;
+}
+
+static void
+tokens_free(Tokens *t)
+{
+	free(t->symbols);
+	free(t->commands);
+	free(t);
+}
+
+/* ---- Drawings ---- */
+
+/* Up to four equal pixels at a time. It reads three more than `most`. */
+INLINE unsigned
+equal_pixels(const uint32_t *a, const uint32_t *b, unsigned most)
+{
+	unsigned n = 0;
+	do {
+		const unsigned other = wasm_i32x4_bitmask(wasm_i32x4_ne(load(a + n), load(b + n)));
+		if (other) {
+			n += __builtin_ctz(other);
+			break;
+		}
+		n += 4;
+	} while (n < most);
+	return n < most ? n : most;
+}
+
+typedef struct {
+	unsigned length, code;
+	int gain;                  /* the bits that it saves */
+} Copy;
+
+/* A pixel takes about six bits, and a length these. */
+INLINE int
+gain_of(unsigned length, int distance_bits)
+{
+	return 6 * (int) length - 5 - (32 - __builtin_clz(length)) / 2 - distance_bits;
+}
+
+INLINE int32_t *
+places_of(int32_t *places, const uint32_t *p)
+{
+	const vec x = load(p);
+	const uint64_t hash = (uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu;
+	return places + (hash >> (64 - PLACE_BITS)) * WAYS;
+}
+
+INLINE void
+add_place(int32_t *slot, size_t i)
+{
+	for (int k = WAYS - 1; k > 0; k--)
+		slot[k] = slot[k - 1];
+	slot[0] = i;
+}
+
+INLINE unsigned
+run_of(const uint8_t *mask, size_t i)
+{
+	const unsigned n = run_at(mask, i);
+	return __builtin_expect(n > 56, 0) ? long_run(mask, i) : n;
+}
+
+/* The best copy for the pixels from i on: from the row above, the left pixel,
+ * or from the last places that began with the same four pixels. */
+INLINE Copy
+find_copy(const Vp8l *v, int32_t *places, const uint32_t *p, size_t i, size_t n, int w)
+{
+	const unsigned above = run_of(v->above, i), left = run_of(v->left, i);
+	Copy best = above >= left ? (Copy) { above, 1, 0 } : (Copy) { left, 2, 0 };
+	best.gain = best.length >= LEAST_COPY ? gain_of(best.length, 3) : 0;
+	if (best.length >= 32 || i + 8 > n)
+		return best;
+	int32_t *const slot = places_of(places, p + i);
+	const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
+	for (int k = 0; k < WAYS; k++) {
+		const size_t last = slot[k];
+		if (last < i && i - last <= FAR && wasm_i32x4_all_true(wasm_i32x4_eq(load(p + i), load(p + last)))) {
+			const unsigned length = most > 4 ? 4 + equal_pixels(p + i + 4, p + last + 4, most - 4) : 4;
+			const int gain = gain_of(length, 5 + 31 - __builtin_clz(i - last + NEAR_CODES));
+			if (gain > best.gain)
+				best = (Copy) { length, distance_code(i - last, w), gain };
+		}
+	}
+	add_place(slot, i);
+	return best;
+}
+
+/* The cache of a decoder also gets the pixels of copies. Those which equal the
+ * left one are in it already. */
+INLINE void
+see_copy(Tokens *t, const uint8_t *left, size_t i, size_t end, int shift)
+{
+	while (i < end) {
+		const unsigned same = run_at(left, i);
+		if (same) {
+			i += same;
+			continue;
+		}
+		const uint32_t value = t->values[i++];
+		t->cache[cache_entry(value, shift)] = value;
+	}
+}
+
+STEP void
+find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t n, int w, int shift)
+{
+	Copy c = find_copy(v, places, t->values, 0, n, w);
+	for (size_t i = 0; i < n;) {
+		if (c.gain > 0 && c.length < 16 && i + 1 < n) {
+			/* Is there a better one from the next pixel on? */
+			const Copy next = find_copy(v, places, t->values, i + 1, n, w);
+			if (next.gain > c.gain + 4) {
+				add_pixel(t, i++, shift);
+				c = next;
+				continue;
+			}
+		}
+		if (c.gain <= 0)
+			add_pixel(t, i++, shift);
+		else {
+			add_copy(t, c.length, c.code);
+			if (c.code != 2)
+				see_copy(t, v->left, i, i + c.length, shift);
+			i += c.length;
+		}
+		if (i < n)
+			c = find_copy(v, places, t->values, i, n, w);
+	}
+}
+
+/* The payload so far, and room for this many bytes more, or NULL */
+static uint8_t *
+reserve(Buffer *out, size_t start, size_t more)
+{
+	return buffer_reserve(out, more) ? out->data + start : NULL;
+}
+
+static int
+write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, int cache_bits, Buffer *out)
+{
+	const size_t n = (size_t) w * h;
+	int status = 413;
+	Tokens *const t = tokens_new(v, n, LEAST_COPY);
+	Codes *const c = malloc(sizeof(Codes));
+	int32_t *const places = malloc(sizeof(int32_t) * WAYS << PLACE_BITS);
+	if (!t || !c || !places || !buffer_reserve(out, HEAD_ROOM + WIDE_CODE_ROOM + 4 * CODE_ROOM))
+		goto done;
+	for (int y = 0; y < h; y++) {
+		const uint32_t *const p = pixels + (size_t) y * stride;
+		uint32_t *const to = t->values + (size_t) y * w;
+		int x = 0;
+		for (; x + 4 <= w; x += 4)
+			store(to + x, less_green(load(p + x)));
+		for (; x < w; x++)
+			to[x] = wasm_i32x4_extract_lane(less_green(wasm_v128_load32_zero(p + x)), 0);
+	}
+	compare_pixels(t->values, n, w, v->above);
+	compare_pixels(t->values, n, 1, v->left);
+	memset(places, 255, sizeof(int32_t) * WAYS << PLACE_BITS);
+	find_copies(v, t, places, n, w, 32 - cache_bits);
+
+	Bits b = { out->data + out->size, 0, 0 };
+	write_size(&b, w, h, opaque);
+	/* Subtract green, no other transform, a cache, and no groups of codes. */
+	put(&b, 1 | 2 << 1, 4);
+	put(&b, 1 | cache_bits << 1, 6);
+	spill(&b);
+	const size_t bits = write_token_codes(&b, t, GREENS + (1 << cache_bits), c), head = b.out - out->data - out->size, size = head + (b.used + bits + 7) / 8;
+	status = 415;
+	if (size > 4 * n + VP8L_MORE)
+		goto done;
+	status = 413;
+	if (!buffer_reserve(out, size + 16))
+		goto done;
+	Top to = { out->data + out->size + head, b.used ? b.bits << (64 - b.used) : 0, b.used };
+	Progress progress = { t->commands, t->commands + t->count, t->count ? t->commands->pixels : SIZE_MAX };
+	write_tokens(&to, t, c, &progress, 0, n);
+	out->size = to.out - out->data + (to.used > 0);
+	status = 0;
+done:
+	free(places);
+	free(c);
+	if (t)
+		tokens_free(t);
+	return status;
+}
+
+/* ---- Photos ---- */
+
+INLINE uint32_t
+rest_of(uint32_t x, uint32_t prediction)
+{
+	return wasm_i32x4_extract_lane(rest(wasm_i32x4_splat(x), wasm_i32x4_splat(prediction)), 0);
+}
+
+/* What is left of a row of tiles */
+STEP void
+predict_band(const Photo *s, int ty, uint32_t *to)
+{
+	uint32_t copy[(TILE + 1) * VIEW], tile[TILE * TILE];
+	const uint8_t *const modes = s->modes + ty * s->across;
+	for (int tx = 0; tx < s->across; tx++) {
+		const View v = view(s, tx, ty, copy);
+		uint32_t *const place = to + (ty ? 0 : s->w) + tx * TILE;
+		const int cols = s->w - tx * TILE;
+		if (cols >= TILE) {
+			predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, place, s->w);
+			continue;
+		}
+		predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, tile, TILE);
+		for (int y = 0; y < v.rows; y++)
+			for (int x = 0; x < cols; x++)
+				place[y * s->w + x] = tile[y * TILE + x];
+	}
+	/* The first row is predicted from the left, the first pixel of the others
+	 * from above. */
+	const int top = ty * TILE;
+	for (int y = 0; y < TILE && top + y < s->h; y++) {
+		const uint32_t *const p = s->pixels + (size_t) (top + y) * s->stride;
+		if (!(top + y))
+			for (int x = 1; x < s->w; x++)
+				to[x] = rest_of(p[x], p[x - 1]);
+		to[y * s->w] = rest_of(p[0], top + y ? p[-s->stride] : 0xff000000);
+	}
+}
+
+/* How many pixels there are from i to a run of at least LEAST_RUN equal ones,
+ * or 49 */
+INLINE unsigned
+until_run(const uint8_t *above, const uint8_t *left, size_t i)
+{
+	uint64_t a, b;
+	memcpy(&a, above + i / 8, 8);
+	memcpy(&b, left + i / 8, 8);
+	a >>= i % 8;
+	b >>= i % 8;
+	a &= a >> 1, b &= b >> 1;
+	a &= a >> 2, b &= b >> 2;
+	a &= a >> 4, b &= b >> 4;
+	_Static_assert(LEAST_RUN == 8, "");
+	return __builtin_ctzll(a | b | (uint64_t) 1 << 49);
+}
+
+/* Find the tokens for calm pixels from i to end: only runs that equal the row
+ * above or the left pixel. Others are rare in what is left. The result is
+ * larger than the end if the last run is. */
+STEP size_t
+find_runs(const Vp8l *v, Tokens *t, size_t i, size_t end)
+{
+	const uint8_t *const above = v->above, *const left = v->left;
+	while (i < end) {
+		const unsigned pixels = until_run(above, left, i);
+		const size_t stop = pixels < end - i ? i + pixels : end;
+		for (; i < stop; i++)
+			add_pixel(t, i, CACHE_SHIFT);
+		if (i == end || pixels == 49)
+			continue;
+		const unsigned a = run_of(above, i), b = run_of(left, i), length = a >= b ? a : b;
+		add_copy(t, length, a >= b ? 1 : 2);
+		if (a >= b)
+			see_copy(t, left, i, i + length, CACHE_SHIFT);
+		i += length;
+	}
+	return i;
+}
+
+/* The first tile behind x of the other kind, calm or noisy */
+INLINE int
+span_end(const Photo *s, const uint8_t *groups, int x)
+{
+	int tx = x >> TILE_BITS;
+	const int calm = !groups[tx];
+	while (tx < s->across && calm == !groups[tx])
+		tx++;
+	return tx * TILE < s->w ? tx * TILE : s->w;
+}
+
+STEP void
+find_photo_tokens(const Vp8l *v, const Photo *s, Tokens *t)
+{
+	size_t i = 0;
+	for (int y = 0; y < s->h; y++) {
+		const uint8_t *const groups = s->groups + (y >> TILE_BITS) * s->across;
+		const size_t row = (size_t) y * s->w;
+		while (i < row + s->w) {
+			const int x = i - row, end = span_end(s, groups, x);
+			if (groups[x >> TILE_BITS]) {
+				for (; i < row + end; i++)
+					t->cache[cache_entry(t->values[i], CACHE_SHIFT)] = t->values[i];
+			}
+			else
+				i = find_runs(v, t, i, row + end);
+		}
+	}
+}
+
+/* Count the values of the noisy tiles in some rows. */
+STEP void
+count_noisy(const Photo *s, int transparent, Uses *uses)
+{
+	uint32_t copy[(TILE + 1) * VIEW], tile[TILE * TILE];
+	for (int ty = 0, k = 0; ty < s->down; ty++)
+		for (int tx = 0; tx < s->across; tx++, k++)
+			if (s->groups[k] || !s->calm) {
+				const View v = view(s, tx, ty, copy);
+				const int rows = (v.rows + SAMPLE - 1) / SAMPLE;
+				predict_tile(s->modes[k], v.p, v.stride, SAMPLE * v.stride, rows, tile, TILE);
+				count_tile(tile, rows * TILE, transparent, uses[s->groups[k] - s->calm]);
+			}
+}
+
+/* Are nearly all values of a group small enough for its table of all? */
+static int
+is_small(Uses uses)
+{
+	uint32_t all = 0, green = 0, red = 0, blue = 0;
+	for (int i = 0; i < LITERALS; i++)
+		all += uses[0][i];
+	for (int i = -16; i < 16; i++)
+		green += uses[0][i & 255];
+	for (int i = -8; i < 8; i++)
+		red += uses[1][i & 255], blue += uses[2][i & 255];
+	return all > 1024 && (all - green) + (all - red) + (all - blue) < all / 128;
+}
+
+static int
+write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
+{
+	const int w = s->w, h = s->h, tiles = s->across * s->down, noisy = s->count - s->calm;
+	const size_t n = (size_t) w * h, start = out->size, most = 4 * n + VP8L_MORE;
+	int status = 413;
+	Tokens *t = NULL;
+	Codes *c = NULL;
+	uint32_t *band = NULL;
+	Uses *const uses = calloc(noisy + 1, sizeof(Uses));
+	Tables *const tables = calloc(noisy + 1, sizeof(Tables));
+	uint64_t *const all = malloc((noisy + 1) * ALL * sizeof(uint64_t));
+	if (!uses || !tables || !all)
+		goto done;
+	if (s->calm) {
+		t = tokens_new(v, n, LEAST_RUN);
+		c = malloc(sizeof(Codes));
+		if (!t || !c)
+			goto done;
+		for (int ty = 0; ty < s->down; ty++)
+			predict_band(s, ty, t->values + (size_t) ty * TILE * w);
+		compare_pixels(t->values, n, w, v->above);
+		compare_pixels(t->values, n, 1, v->left);
+		find_photo_tokens(v, s, t);
+	}
+	else if (!(band = malloc(sizeof(uint32_t) * TILE * w)))
+		goto done;
+	count_noisy(s, !opaque, uses);
+
+	if (!buffer_reserve(out, HEAD_ROOM + 2 * CODE_ROOM + 4 * tiles + WIDE_CODE_ROOM + 4 * CODE_ROOM * s->count))
+		goto done;
+	Bits b = { out->data + start, 0, 0 };
+	write_size(&b, w, h, opaque);
+	put(&b, 1 | 0 << 1 | (TILE_BITS - 2) << 3, 6);
+	spill(&b);
+	for (int i = 0; i < tiles; i++)
+		s->energies[i] = 0;
+	{
+		uint8_t *const numbers = (uint8_t *) s->energies;
+		for (int i = 0; i < tiles; i++)
+			numbers[i] = mode_numbers[s->modes[i]];
+		write_image(&b, numbers, tiles);
+	}
+	/* Subtract green, no other transform. */
+	put(&b, 1 | 2 << 1, 4);
+	if (s->calm)
+		put(&b, 1 | CACHE_BITS << 1, 5);
+	else
+		put(&b, 0, 1);
+	put(&b, s->count > 1, 1);
+	if (s->count > 1) {
+		put(&b, TILE_BITS - 2, 3);
+		spill(&b);
+		write_image(&b, s->groups, tiles);
+	}
+	size_t bits = s->calm ? write_token_codes(&b, t, ALPHABET, c) : 0;
+	for (int k = 0; k < noisy; k++) {
+		tables[k].all = is_small(uses[k]) ? all + k * ALL : NULL;
+		bits += write_noisy_codes(&b, uses[k], !opaque, tables + k);
+		fill_tables(tables + k);
+	}
+	size_t size = b.out - (out->data + start);
+	status = 415;
+	if (size + bits / 8 > most)
+		goto done;
+	status = 413;
+	if (!buffer_reserve(out, size + bits / 8 + bits / 256))
+		goto done;
+	Top to = { out->data + start + size, b.used ? b.bits << (64 - b.used) : 0, b.used };
+	Progress progress = { 0 };
+	if (s->calm)
+		progress = (Progress) { t->commands, t->commands + t->count, t->count ? t->commands->pixels : SIZE_MAX };
+	size_t i = 0;
+	for (int ty = 0; ty < s->down; ty++) {
+		const uint8_t *const groups = s->groups + ty * s->across;
+		const int rows = h - ty * TILE < TILE ? h - ty * TILE : TILE;
+		/* A pixel has at most 60 bits. */
+		size = to.out - (out->data + start);
+		out->size = start + size;
+		if (size > most) {
+			status = 415;
+			goto done;
+		}
+		if (!buffer_reserve(out, (size_t) rows * w * 8 + 64))
+			goto done;
+		to.out = out->data + start + size;
+		if (!s->calm)
+			predict_band(s, ty, band);
+		for (int y = 0; y < rows; y++) {
+			if (!s->calm) {
+				write_noisy(&to, tables, groups, band + (size_t) y * w, 0, w);
+				continue;
+			}
+			const size_t row = (size_t) (ty * TILE + y) * w;
+			while (i < row + w) {
+				const int x = i - row, end = span_end(s, groups, x);
+				if (groups[x >> TILE_BITS]) {
+					write_noisy(&to, tables - 1, groups, t->values + row, x, end);
+					i = row + end;
+				}
+				else
+					i = write_tokens(&to, t, c, &progress, i, row + end);
+			}
+		}
+	}
+	out->size = to.out - out->data + (to.used > 0);
+	status = out->size - start > most ? 415 : 0;
+done:
+	free(band);
+	free(all);
+	free(tables);
+	free(uses);
+	free(c);
+	if (t)
+		tokens_free(t);
+	if (status)
+		out->size = start;
+	return status;
+}
+
+/* ---- The choice ---- */
+
+static int
+is_opaque(const uint32_t *pixels, int stride, int w, int h)
+{
+	uint32_t all = UINT32_MAX;
+	for (int y = 0; y < h; y++) {
+		const uint32_t *const p = pixels + (size_t) y * stride;
+		vec some = wasm_i32x4_splat(-1);
+		int x = 0;
+		for (; x + 4 <= w; x += 4)
+			some = wasm_v128_and(some, load(p + x));
+		for (; x < w; x++)
+			all &= p[x];
+		some = wasm_v128_and(some, swap_halves(some));
+		all &= wasm_i32x4_extract_lane(some, 0) & wasm_i32x4_extract_lane(some, 1);
+		if (all >> 24 != 255)
+			return 0;
+	}
+	return 1;
+}
+
+/* Pixels of some rows which differ from the left one and the one above, and
+ * how many of them would be in a cache */
+typedef struct {
+	size_t all, fresh, known;
+} Look;
+
+STEP Look
+look_at(const uint32_t *pixels, int stride, int w, int h)
+{
+	uint32_t cache[1 << CACHE_BITS] = { 0 };
+	Look l = { 0 };
+	for (int y = 1; y < h; y += SAMPLE, l.all += w - 1) {
+		const uint32_t *const p = pixels + (size_t) y * stride;
+		for (int x = 1; x < w; x++)
+			if (p[x] != p[x - 1] && p[x] != p[x - stride]) {
+				const uint32_t place = cache_entry(p[x], CACHE_SHIFT);
+				l.known += cache[place] == p[x];
+				cache[place] = p[x];
+				l.fresh++;
+			}
+	}
+	return l;
+}
+
+/* About how many bits a photo takes for each 1024 pixels. 64 of them with an
+ * energy of e take 192 log2(1 + e / 96) bits. */
+static size_t
+photo_bits(const Photo *s)
+{
+	const size_t tiles = (size_t) s->across * s->down;
+	uint64_t sum = 0;
+	for (size_t i = 0; i < tiles; i++) {
+		const unsigned x = 256 + s->energies[i] * 8 / 3, top = 31 - __builtin_clz(x);
+		/* a logarithm in steps of 1/256, linear between powers of two */
+		sum += (top - 8) * 256 + ((x << 8 >> top) - 256);
+	}
+	return sum * 12 / tiles;
+}
+
+static int
+photo_new(Photo *s, const uint32_t *pixels, int stride, int w, int h)
+{
+	*s = (Photo) { .pixels = pixels, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE };
+	const size_t tiles = (size_t) s->across * s->down;
+	s->energies = malloc(5 * tiles);
+	if (!s->energies)
+		return 0;
+	s->modes = (uint8_t *) (s->energies + tiles);
+	s->groups = s->modes + tiles;
+	s->flat = s->groups + tiles;
+	survey(s);
+	return 1;
+}
+
+/* Write a picture in both ways, and keep the smaller one. */
+static int
+write_smaller(Vp8l *v, Photo *s, int opaque, int cache_bits, int *is_photo, Buffer *out)
+{
+	const size_t start = out->size;
+	const int first = write_drawing(v, s->pixels, s->stride, s->w, s->h, opaque, cache_bits, out);
+	const size_t middle = out->size;
+	classify(s);
+	const int second = write_photo(v, s, opaque, out);
+	*is_photo = !second && (first || out->size - middle < middle - start);
+	if (*is_photo)
+		memmove(out->data + start, out->data + middle, out->size - middle);
+	out->size = *is_photo ? start + (out->size - middle) : middle;
+	return first && second ? second : 0;
+}
+
+/* The same for some of the rows, to find out which way is better */
+static int
+try_both(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, int cache_bits, int *is_photo, Buffer *out)
+{
+	const size_t start = out->size;
+	uint32_t *const some = malloc(sizeof(uint32_t) * w * TRIAL);
+	Photo s = { 0 };
+	int status = 413;
+	if (some) {
+		for (int i = 0; i < TRIAL; i++) {
+			const int part = i / TILE, y = (h - TILE) * (2 * part + 1) / (2 * TRIAL / TILE) + i % TILE;
+			memcpy(some + (size_t) i * w, pixels + (size_t) y * stride, sizeof(uint32_t) * w);
+		}
+		if (photo_new(&s, some, w, w, TRIAL))
+			status = write_smaller(v, &s, opaque, cache_bits, is_photo, out);
+	}
+	free(s.energies);
+	free(some);
+	out->size = start;
+	return status;
+}
+
+int
+vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
+{
+	const int opaque = is_opaque(pixels, stride, w, h);
+	Photo s;
+	if (!photo_new(&s, pixels, stride, w, h))
+		return 413;
+	const Look l = look_at(pixels, stride, w, h);
+	const size_t photo = photo_bits(&s), drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024 / l.all : 0;
+	/* A small cache is enough for a few colors. */
+	const int top = 63 - __builtin_clzll(l.fresh * SAMPLE | 1), cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
+	int is_photo = drawing > 2 * photo || (drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3), status = 0;
+#ifdef LAB
+	extern int lab_way, lab_calm, lab_flat;
+	extern unsigned lab_raw, lab_predicted;
+	lab_raw = drawing, lab_predicted = photo;
+	if (lab_way)
+		is_photo = lab_way == 2;
+	else
+#endif
+	if (!is_photo && drawing * 5 > photo * 4) {
+		if (h <= 2 * TRIAL) {
+			status = write_smaller(v, &s, opaque, cache_bits, &is_photo, out);
+			free(s.energies);
+			return status;
+		}
+		status = try_both(v, pixels, stride, w, h, opaque, cache_bits, &is_photo, out);
+	}
+	if (!status || status == 415) {
+		classify(&s);
+		status = is_photo ? write_photo(v, &s, opaque, out)
+			: write_drawing(v, pixels, stride, w, h, opaque, cache_bits, out);
+	}
+	free(s.energies);
+	return status;
+}
