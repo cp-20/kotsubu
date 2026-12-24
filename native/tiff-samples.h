@@ -16,5 +16,5 @@ size_t tiff_line_bytes(const Tiff *t);
 const uint8_t *tiff_shared_samples(const Tiff *t, const uint8_t *raw, uint8_t *line, size_t bytes, size_t *at);
 
 /* PixarLog data has the differences of logarithms with 11 bits. */
-void tiff_pixar_table(const Tiff *t, uint8_t table[2048]);
-void tiff_pixar_samples(const Tiff *t, const uint8_t table[2048], const uint8_t *raw, uint8_t *line, size_t *at);
+void tiff_pixar_table(const Tiff *t, uint16_t table[2048]);
+void tiff_pixar_samples(const Tiff *t, const uint16_t table[2048], const uint8_t *raw, uint8_t *line, size_t *at);

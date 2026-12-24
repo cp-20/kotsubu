@@ -203,8 +203,8 @@ These kinds of files are not supported:
 - JPEG with two components, or without its height in the header.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
-  floating-point numbers of 16 or 64 bits or in tiles, with 16-bit CMYK, or
-  with ZSTD, LZMA, LERC or JBIG compression.
+  floating-point numbers of 16 or 64 bits, with 16-bit CMYK, or with ZSTD, LZMA,
+  LERC or JBIG compression.
 - BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
   or PNG data.
 - HEIF with other codecs than HEVC and AV1.
@@ -242,17 +242,18 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 | Animated GIF | 2,097,152 | 12,000,000 |
 | Animated WebP | 2,097,152 | 6,000,000 |
 | APNG | 2,097,152 | 2,097,152 |
-| TIFF | 2,097,152 | 4,194,304 |
+| TIFF | 2,097,152 | 16,777,216 |
 | BMP | 4,194,304 | 4,194,304 |
 | AVIF and HEIC | 1,000,000 | 4,194,304 |
 | SVG | No guarantee | A result of 2,097,152 |
 
-- PNG files with more than 12,000,000 pixels need sides up to 4096 and a result
-  with sides up to 1024. They cannot be interlaced or rotated.
+- PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
+  result with sides up to 1024. They cannot be rotated, and PNG files cannot be
+  interlaced.
 - The guarantee for TIFF is for up to 65,536 strips or tiles which don't share
-  their data. Each one can have 2,097,152 pixels, sides up to 8192 and four
-  samples per pixel. WebP data in a TIFF file has to have its bits in the usual
-  order.
+  their data. Each one can have 2,097,152 pixels, sides up to 8192 and 16 bytes
+  per pixel. It isn't for JPEG data with separate strips or tiles for each
+  sample.
 - The guarantee for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. If there is not enough, only

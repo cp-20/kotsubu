@@ -135,7 +135,41 @@ function tiffWith(file, tags, size, data) {
     return Buffer.concat([file.subarray(0, end), ...tags.map(tag => Buffer.from([...u16(tag), size === 4 ? 4 : 7, 0, ...u32(count), ...u32(at)])),
         Buffer.alloc(4), data]);
 }
+// LZW data for zeros, whose strings get longer with each code until the table is full
+function lzwZeros(size) {
+    const bytes = [];
+    let word = 0, used = 0, left = size, next = 0, width = 9;
+    function put(code) {
+        word = word << width | code;
+        for (used += width; used >= 8; used -= 8) bytes.push(word >> used - 8 & 255);
+        word &= (1 << used) - 1;
+    }
+    while (left > 0) {
+        if (!next || next > 4093) put(256), next = 257, width = 9;
+        // This code has next - 256 zeros, or as many as are left.
+        const count = min(left, next - 256);
+        put(count === 1 ? 0 : 256 + count);
+        left -= count;
+        if (++next + 1 >> width) width++;
+    }
+    put(257);
+    if (used) bytes.push(word << 8 - used & 255);
+    return Buffer.from(bytes);
+}
+
 const tiffs = {
+    // Four samples with floating point, together or with a strip for each of them
+    tiffLzw: (w, h) => strip(w, h, 5, lzwZeros(16 * w * h), { 258: 32, 339: 3 }),
+    tiffPlanes(w, h) {
+        const data = lzwZeros(4 * w * h), at = [0, 1, 2, 3].map(i => 8 + i * data.length);
+        return strip(w, h, 5, Buffer.concat(Array(4).fill(data)), { 258: 32, 273: at, 279: at.map(() => data.length), 284: 2, 339: 3 });
+    },
+    // All JPEG tiles are the same.
+    tiffPart(w, h) {
+        const data = flat.jpeg(512, 512), count = ceil(w / 512) * ceil(h / 512);
+        return tiff({ 256: w, 257: h, 258: 8, 259: 7, 262: 6, 277: 3, 322: 512, 323: 512,
+            ...count > 1 ? { 324: Array(count).fill(8), 325: Array(count).fill(data.length) } : { 324: 8, 325: data.length } }, data);
+    },
     tiffPixar: (w, h) => strip(w, h, 32909, deflateSync(Buffer.alloc(8 * w * h), { level: 1 }), { 258: 16 }),
     tiffTile: (w, h) => tile(w, h, 8, deflateSync(Buffer.alloc(tileBytes(w, h)), { level: 1 })),
     // Nobody knows 4000 of its tags, whose values are all the same megabyte.
@@ -153,7 +187,7 @@ const tiffs = {
     },
 };
 
-// Files full of noise, with up to 8 MiB. libtiff has a copy of their data because the bits of
+// Files full of noise, with up to 8 MiB. The reader has a copy of their data because the bits of
 // each byte are in the other order.
 const other = Array.from({ length: 256 }, (_, i) => parseInt(i.toString(2).padStart(8, "0").split("").reverse().join(""), 2));
 const reversed = (size, most) => deflateSync(noise(size, most)).map(x => other[x]), order = { 266: 2 };
@@ -172,7 +206,10 @@ const fullTiffs = {
 /* ---- Kinds ---- */
 
 const page = (w, h) => [w, h];
-const fromTiff = (plan, decoder, piece = page) => (n, w, h, outW, outH) => plan(n, w, h, outW, outH, ...piece(w, h))[decoder];
+// The plans for the decoders of TIFF files in their order, and the bytes of a pixel in the file. The
+// rows go to the resizer, or all pixels are there at once.
+const tiffRows = (decoder, depth) => (n, w, h, ...sizes) => plans.readTiffRows(n, w, h, ...sizes, w, h, depth)[decoder];
+const tiffWhole = (decoder, depth, piece = page) => (n, w, h, ...sizes) => plans.readTiffWhole(n, w, h, ...sizes, ...piece(w, h), depth)[decoder];
 // How to make a file, and the plan for reading it. Pictures of one color are in very small
 // files, but their readers still need all of the memory that depends on the size. There is a
 // file with a color profile for each reader that keeps it.
@@ -213,21 +250,27 @@ const stills = {
     // The reader finds out itself that the only frame is the still picture.
     onePng: [(w, h) => pngMovie(w, h, 1, { interlaced: 1 }), plans.readInterlacedPng],
     posterPng: [(w, h) => pngMovie(w, h, 1, { poster: true }), plans.readApng],
-    tiff: [flat.tiff, fromTiff(plans.readTiffRows, 0)],
-    tiffPixar: [tiffs.tiffPixar, fromTiff(plans.readTiffRows, 2)],
-    tiffWebp: [flat.tiffWebp, fromTiff(plans.readTiffRows, 3)],
-    tiffTile: [tiffs.tiffTile, fromTiff(plans.readTiffStrips, 0, tiles)],
-    tiffTags: [tiffs.tiffTags, fromTiff(plans.readTiffStrips, 0, tiles)],
-    tiffProfile: [(w, h) => tiffWith(flat.tiff(w, h), [34675], 1, profile), fromTiff(plans.readTiffRows, 0)],
-    tiffProfileTile: [(w, h) => tiffWith(tiffs.tiffTile(w, h), [34675], 1, profile), fromTiff(plans.readTiffStrips, 0, tiles)],
-    tiffRgb: [tiffs.tiffRgb, fromTiff(plans.readTiffRows, 1)],
-    tiffJpeg: [flat.tiffJpeg, fromTiff(plans.readTiffStrips, 1)],
-    tiffOld: [tiffs.tiffOld, fromTiff(plans.readTiffStrips, 1)],
-    tiffLuv: [tiffs.tiffLuv, fromTiff(plans.readTiffStrips, 3)],
-    fullStrip: [fullTiffs.fullStrip, fromTiff(plans.readTiffRows, 0)],
-    growingStrips: [fullTiffs.growingStrips, fromTiff(plans.readTiffRows, 0)],
-    fullTile: [fullTiffs.fullTile, fromTiff(plans.readTiffStrips, 0, tiles)],
-    fullPixar: [fullTiffs.fullPixar, fromTiff(plans.readTiffStrips, 2, tiles)],
+    tiff: [flat.tiff, tiffRows(0, 1)],
+    tiffPixar: [tiffs.tiffPixar, tiffRows(0, 8)],
+    tiffFax: [flat.tiffFax, tiffWhole(1, 1)],
+    tiffLzw: [tiffs.tiffLzw, tiffRows(1, 16)],
+    tiffPlanes: [tiffs.tiffPlanes, tiffWhole(0, 16)],
+    tiffWebp: [flat.tiffWebp, tiffRows(4, 3)],
+    tiffTile: [tiffs.tiffTile, tiffWhole(1, 8, tiles)],
+    tiffTags: [tiffs.tiffTags, tiffWhole(1, 8, tiles)],
+    tiffProfile: [(w, h) => tiffWith(flat.tiff(w, h), [34675], 1, profile), tiffRows(0, 1)],
+    tiffProfileTile: [(w, h) => tiffWith(tiffs.tiffTile(w, h), [34675], 1, profile), tiffWhole(1, 8, tiles)],
+    // One of them becomes a JPEG file, one has small tiles for jpeg-reader.c, and the others are for libjpeg.
+    tiffBaseline: [(w, h) => strip(w, h, 7, flat.jpeg(w, h), { 262: 6, 277: 3 }), plans.readTiffJpeg],
+    tiffPart: [tiffs.tiffPart, (n, w, h, ...sizes) => plans.readTiffWhole(n, w, h, ...sizes, 512, 512, 3)[3]],
+    tiffRgb: [tiffs.tiffRgb, tiffRows(3, 3)],
+    tiffJpeg: [flat.tiffJpeg, tiffWhole(4, 4)],
+    tiffOld: [tiffs.tiffOld, plans.readTiffJpeg],
+    tiffLuv: [tiffs.tiffLuv, tiffRows(0, 3)],
+    fullStrip: [fullTiffs.fullStrip, tiffRows(0, 4)],
+    growingStrips: [fullTiffs.growingStrips, tiffRows(0, 4)],
+    fullTile: [fullTiffs.fullTile, tiffWhole(1, 8, tiles)],
+    fullPixar: [fullTiffs.fullPixar, tiffWhole(1, 8, tiles)],
     pixels: [(w, h) => Buffer.alloc(4 * w * h, 200), (n, ...sizes) => plans.readPixels(...sizes)],
 };
 // Frames for AVIF files go to another module.
@@ -262,9 +305,8 @@ export async function addNoise(create, cases = [...large, ...exact, ["grain", 32
     stills.grain = [(w, h) => files[["grain", w, h]], plans.readJpeg];
     stills.lossy = [(w, h) => files[["lossy", w, h]], plans.readWebp];
     stills.lossless = [(w, h) => files[["lossless", w, h]], plans.readWebp];
-    // libtiff always has a copy of WebP data.
-    stills.fullWebp = [(w, h) => strip(w, h, 50001, files[["fullWebp", w, h]]), fromTiff(plans.readTiffRows, 3)];
-    stills.fullWebpTile = [(w, h) => tile(w, h, 50001, files[["fullWebpTile", w, h]], { 258: 8 }), fromTiff(plans.readTiffStrips, 4, tiles)];
+    stills.fullWebp = [(w, h) => strip(w, h, 50001, files[["fullWebp", w, h]]), tiffRows(4, 4)];
+    stills.fullWebpTile = [(w, h) => tile(w, h, 50001, files[["fullWebpTile", w, h]], { 258: 8 }), tiffWhole(5, 4, tiles)];
     movies.storm = [(w, h) => animated(w, h, Array(3).fill(files[["storm", w, h]])), webps];
     return [Object.keys(stills), Object.keys(movies)];
 }
@@ -349,6 +391,11 @@ export const large = [
     ["posterPng", 1448, 1448, { width: 1447 }],
     ["tiff", 1448, 1448, { width: 1447 }],
     ["tiffPixar", 1448, 1448, { width: 1447 }],
+    ["tiffFax", 1448, 1448, { width: 1447 }],
+    ["tiffLzw", 1448, 1448, { width: 1447 }],
+    ["tiffPlanes", 1448, 1448, { width: 1447 }],
+    ["tiffBaseline", 1448, 1448, { width: 1447 }, { width: 1447, format: "png" }],
+    ["tiffPart", 1448, 1448, { width: 1447 }],
     ["tiffWebp", 8192, 256, { width: 8191 }, { width: 128, format: "png" }],
     ["tiffTile", 1440, 1440, { width: 1439 }],
     ["tiffTags", 1440, 1440, { width: 1439 }],
@@ -420,14 +467,18 @@ export const exact = [
     ["bmp", 1200, 1000, { width: 1100 }, 10.1, 11.1],
     ["onePng", 1200, 1000, { width: 1100 }, 7.8, 11.8],
     ["posterPng", 1200, 1000, { width: 1100 }, 15.7, 15.7],
-    ["tiff", 1200, 1000, { width: 1100 }, 6.7, 10.7],
-    ["tiffPixar", 1200, 1000, { width: 1100 }, 15.3, 15.3],
-    ["tiffWebp", 1200, 1000, { width: 1100 }, 14, 14],
-    ["tiffTile", 1200, 1000, { width: 1100 }, 15.8, 15.8],
-    ["tiffJpeg", 1200, 1000, { width: 1100 }, 20.5, 20.5],
+    ["tiff", 1200, 1000, { width: 1100 }, 6.5, 10.5],
+    ["tiffPixar", 1200, 1000, { width: 1100 }, 5.6, 10.5],
+    ["tiffLzw", 1200, 1000, { width: 1100 }, 14.3, 14.3],
+    ["tiffPlanes", 1200, 1000, { width: 1100 }, 25.2, 25.2],
+    ["tiffBaseline", 1200, 1000, { width: 1100 }, 6.7, 2.9],
+    ["tiffPart", 1200, 1000, { width: 1100 }, 9.9, 10.9],
+    ["tiffWebp", 1200, 1000, { width: 1100 }, 10.3, 10.5],
+    ["tiffTile", 1200, 1000, { width: 1100 }, 10, 11],
+    ["tiffJpeg", 1200, 1000, { width: 1100 }, 15.6, 15.6],
     ["tiffRgb", 1200, 1000, { width: 1100 }, 12.7, 12.7],
-    ["tiffOld", 1200, 1000, { width: 1100 }, 10.1, 11.1],
-    ["tiffLuv", 1200, 1000, { width: 1100 }, 14.9, 14.9],
+    ["tiffOld", 1200, 1000, { width: 1100 }, 6.7, 2.9],
+    ["tiffLuv", 1200, 1000, { width: 1100 }, 5.5, 10.5],
     ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 10, 10],
     ["slides", 1200, 1000, {}, 27.9, 12.3],
     ["slides", 1200, 1000, { width: 1000, quality: 100 }, 33.1, 17.5],
@@ -444,5 +495,5 @@ export const exact = [
     ["pngMovie", 1200, 1000, { width: 1000 }, 31.7, 19.2],
     ["pngMovie", 1200, 1000, { format: "png" }, 33.1, 21.1],
     ["deepMovie", 1200, 1000, { quality: 100 }, 33.1, 25.4],
-    ["pixelMovie", 1200, 1000, { width: 1000 }, 24.3, 11.8],
+    ["pixelMovie", 1200, 1000, { width: 1000 }, 24.2, 11.6],
 ];

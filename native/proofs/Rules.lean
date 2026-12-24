@@ -40,10 +40,11 @@ def mostLossless := 2400000
     fail. -/
 def mostRarePixels := 2 * 2 ^ 20
 
-/-- PNG files may have more pixels if both sides and the result are small. -/
+/-- PNG and TIFF files may have more pixels if both sides and the result are small. -/
 def mostPngPixels := 16 * 2 ^ 20
-/-- TIFF files, and the canvas of a WebP animation, are in memory as a whole. -/
-def mostTiffPixels := 4 * 2 ^ 20
+/-- BMP files and some TIFF files are in memory as a whole, and so is the canvas of a WebP
+    animation. -/
+def mostWholePixels := 4 * 2 ^ 20
 def mostCanvas := 6000000
 
 /-- The most frames of an animation, and pixels in all of its canvases, before
@@ -68,8 +69,8 @@ def still : Limit := ⟨"WebP and GIF with a single frame", mostPixels, mostPixe
 def gif : Limit := ⟨"Animated GIF", mostRarePixels, mostPixels⟩
 def webp : Limit := ⟨"Animated WebP", mostRarePixels, mostCanvas⟩
 def apng : Limit := ⟨"APNG", mostRarePixels, mostRarePixels⟩
-def tiff : Limit := ⟨"TIFF", mostRarePixels, mostTiffPixels⟩
-def bmp : Limit := ⟨"BMP", mostTiffPixels, mostTiffPixels⟩
+def tiff : Limit := ⟨"TIFF", mostRarePixels, mostPngPixels⟩
+def bmp : Limit := ⟨"BMP", mostWholePixels, mostWholePixels⟩
 end Limit
 
 def limits : List Limit :=
@@ -376,50 +377,59 @@ def readPixels (w h outW outH : α) : Stage α :=
    each one can need a layer. So these limits allow more than the whole memory. If a request
    fails, the conversion ends with status 413. -/
 
-/-- libtiff has some structures of its own, the places and sizes of up to 65,536 strips
-    or tiles, and two copies of the tags that tiff_tags() leaves in the file. -/
-def libtiff : List (Blocks α) :=
-  [⟨200, 1000⟩, ⟨4, 524300⟩, ⟨6, num mostProfile + 100⟩]
+/- What tiff-reader.c needs besides the pixels of a TIFF file. The strips or tiles have
+   w × h pixels. `depth` is how many bytes each pixel has there at most, with at least one
+   for each sample. There can be five samples, which can have parts of their own. If the
+   file has its bits in the other order, a copy of each part has them in the right one. -/
 
-/- What decoders of libtiff have for a strip or tile of w × h pixels, which have at most
-   four samples. A file needs only one of them. If the file has its bits in the other
-   order, libtiff turns them in a copy of the strip. There is no room for that with WebP
-   data. -/
+/-- Rows before and after each step -/
+def tiffLines (w depth : α) : List (Blocks α) :=
+  [⟨5, 65536 + larger (depth * w) 65536 + 4 * w + 500⟩,     -- rows: tiff_rows_new()
+   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: start_rows()
+   ⟨1, 2 * (depth * w) + 64⟩,                               -- joined
+   ⟨1, 4 * w + 64⟩]                                         -- tile_row
 
-/-- Also LZW, and those which need less. A copy has a multiple of 1024 bytes, and only a
-    strip that is larger than all before gets a new one. The strips don't share their data,
-    so there are at most 128 copies, which are only larger than the file because each one
-    is filled up. The 200 blocks have room for that. -/
-def deflate (n : α) : List (Blocks α) := [⟨200, 1100⟩, ⟨1, n + 1024⟩, ⟨1, 43000⟩, ⟨3, 62000⟩]
-def pixarLog (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 8 * (w * h) + 16⟩, ⟨6, 56000⟩]
-def logLuv (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 4 * (w * h)⟩]
-/-- libtiff uses libwebp for them, also for lossy ones: VP8New(), and AllocateMemory() in
-    frame_dec.c -/
-def tiffWebp (n w h : α) : List (Blocks α) :=
-  [⟨1, n + 5000⟩, ⟨1, w * h⟩, ⟨4, 1000⟩] ++ lossless w h ++ [⟨1, 2500⟩, ⟨1, 2 * w + 100⟩, ⟨1, 130 * w + 5000⟩]
+def tiffCopy (n : α) : List (Blocks α) := [⟨4, 0⟩, ⟨1, n + 400⟩] -- turned: tiff_rows_new()
 
-/-- complete/tiff.c reads common strips row by row. libtiff's decoder for WebP has all of
-    their pixels nevertheless. -/
-def tiffRows (n w h : α) : List (List (Blocks α)) :=
-  [deflate n, libjpeg w ++ severalScans w h, pixarLog n w h, ⟨1, 4 * (w * h)⟩ :: tiffWebp n w h]
+/-- A file needs only one of these decoders. -/
+def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
+  let s := larger w h
+  let all := depth * (w * h) + 3000
+  -- The strings of a full LZW table can be anywhere in the last 8,390,656 bytes.
+  let most := 8661504 + 2 * larger (depth * w) 65536
+  [-- Deflate: zlib_new(). Fax data, logarithms and others need less.
+   tiffCopy n ++ [⟨10, 1200⟩, ⟨5, 40000⟩, ⟨10, 4 * w + 20⟩],
+   -- LZW: tiff_lzw_new()
+   tiffCopy n ++ [⟨1, 18000⟩, ⟨1, pick all most all most⟩],
+   -- JPEG data by jpeg-reader.c: tiff_jpeg_part()
+   [⟨5, 2000⟩, ⟨1, n + 200⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, 4 * (w * h)⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
+     ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, ⟨128, 31000⟩],
+   -- The same by libjpeg: tiff_jpeg_start(). Old files are joined before.
+   [⟨1, n + 134000⟩] ++ libjpeg w ++ severalScans w h,
+   -- WebP: read_webp_part()
+   tiffCopy n ++ [⟨1, 4 * w + 5000⟩] ++ lossless w h ++ lossy w]
 
-def readTiffRows (n w h outW outH : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ libtiff ++ profiles ++                 -- TIFFClientOpenExt()
-    resizer w h outW outH ++ [⟨1, frame outW outH⟩] ++      -- prepare()
-    [⟨1, 20 * w⟩] ++ decoder, []⟩]⟩                         -- scratch: scanlines()
+/-- LZW data where samples have their own parts, with a table and an output each -/
+def tiffPlanes (n w h depth : α) : List (Blocks α) :=
+  tiffCopy n ++ [⟨5, 18000⟩, ⟨4, 0⟩, ⟨1, depth * (w * h) + 3000⟩]
 
-/-- Tiles, other colors and planes: libtiff has the pixels of a strip or tile, with up to 2
-    bytes for each sample, and complete/tiff.c those of the whole picture. -/
-def tiffStrips (n w h : α) : List (List (Blocks α)) :=
-  [⟨1, 8 * (w * h)⟩ :: deflate n, ⟨1, 4 * (w * h)⟩ :: libjpeg w ++ severalScans w h,
-    ⟨1, 8 * (w * h)⟩ :: pixarLog n w h,
-    ⟨1, 4 * (w * h)⟩ :: logLuv n w h, ⟨1, 4 * (w * h)⟩ :: tiffWebp n w h]
+/-- Strips whose rows go to the resizer, a few at a time -/
+def readTiffRows (n w h outW outH depth : α) (decoder : List (Blocks α)) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩] ++            -- the Reader: read_picture()
+      resizer w h outW outH ++ [⟨1, frame outW outH + 64⟩, ⟨1, 32 * w + 64⟩], -- prepare(), and scratch: start_pixels()
+    tiffLines w depth ++ decoder⟩]⟩
 
-def readTiffStrips (n w h outW outH : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ libtiff ++ profiles ++                 -- TIFFClientOpenExt()
-      [⟨4, 262144⟩, ⟨1, 4 * (w * h)⟩],                      -- TIFFRGBAImageBegin(), and scratch: first_page()
-    decoder⟩,                                               -- TIFFRGBAImageGet()
-   ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩  -- from_pixels()
+/-- For tiles and rare colors, all pixels decide how to resize them. Tiles can be wider
+    than the picture. -/
+def readTiffWhole (n w h outW outH partW depth : α) (decoder : List (Blocks α)) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩, ⟨1, 4 * (w * h) + 64⟩], -- scratch: start_pixels()
+      tiffLines partW depth ++ decoder⟩,
+    ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩ -- from_pixels()
+
+/-- The strips of JPEG data are joined to a file for jpeg-reader.c. If they are of the old
+    kind, their pieces come from anywhere: tiff_join_old_jpeg(). -/
+def readTiffJpeg (n w h outW outH : α) : Stage α :=
+  ⟨[], ⟨[⟨1, n⟩, ⟨1, n + 134000⟩], [⟨1, n + 1⟩]⟩ :: (readJpeg 0 w h outW outH).parts⟩
 
 /-- apng_open(): the profile, which the reader for still pictures finds in a file with one
     pixel, the canvas, and what is below a frame that goes away -/
@@ -444,7 +454,7 @@ def readApng (n w h outW outH : α) : Stage α :=
 /- ---- Writing ---- -/
 
 /-- What reading leaves: the frame, and a profile -/
-def result (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH + 16⟩, ⟨1, num mostProfile⟩]
+def result (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH + 64⟩, ⟨1, num mostProfile⟩]
 
 /-- output.c adds pieces of this size. -/
 def pieces (bytes : α) : List (Blocks α) := [⟨bytes / 65536 + 2, 65556⟩]
@@ -477,7 +487,7 @@ def rowOfBlocks (outW : α) : α := 3 * ((outW + 15) / 8)
     them. The picture is in pixels or in planes. A piece of the file can end with 300 unused
     bytes, and the five segments of a profile don't share theirs, see add_reversed(). -/
 def writeJpeg (outW outH bytes : α) : Stage α :=
-  ⟨[⟨1, larger (frame outW outH + 16) (planes outW outH)⟩, ⟨1, num mostProfile⟩],
+  ⟨[⟨1, larger (frame outW outH + 64) (planes outW outH)⟩, ⟨1, num mostProfile⟩],
    [⟨[⟨1, 1000⟩, ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩, -- the Writer, and strip: new_writer()
       ⟨1, 64 * (rowOfBlocks outW + 32)⟩,                    -- levels
       ⟨1, 128 * (rowOfBlocks outW + 32)⟩,                   -- large

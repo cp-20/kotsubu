@@ -61,9 +61,12 @@ tiff_part(const Tiff *t, uint32_t part, const uint8_t **in, size_t *size)
 	const size_t most = t->size - at;
 	uint32_t n = part < t->sizes.count ? tiff_integer(t, &t->sizes, part) : 0;
 	const int alone = t->places.count == 1;
-	/* The size can be missing, and a few programs write a wrong one. */
-	if (!n && (alone || part >= t->sizes.count))
-		n = most;
+	/* The size can be missing, and a few programs write a wrong one. Then the data ends where
+	 * that of the next part begins, if this is behind it. */
+	if (!n && (alone || part >= t->sizes.count)) {
+		const uint32_t next = part + 1 < t->places.count ? tiff_integer(t, &t->places, part + 1) : 0;
+		n = next > at && next - at < most ? next - at : most;
+	}
 	if (!n || !at || (n > most && !alone && t->compression != TIFF_PLAIN))
 		return 422;
 	*in = t->file + at;
@@ -71,12 +74,13 @@ tiff_part(const Tiff *t, uint32_t part, const uint8_t **in, size_t *size)
 	return 0;
 }
 
-/* The most data that a part has */
+/* The most data that a part of this plane has */
 static size_t
-most_data(const Tiff *t)
+most_data(const Tiff *t, int plane)
 {
+	const uint32_t parts = (uint32_t) t->rows * t->columns;
 	size_t most = 0;
-	for (uint32_t i = 0; i < t->places.count; i++) {
+	for (uint32_t i = plane * parts; i < (plane + 1) * parts; i++) {
 		const uint8_t *in;
 		size_t size;
 		if (!tiff_part(t, i, &in, &size) && size > most)
@@ -86,13 +90,18 @@ most_data(const Tiff *t)
 }
 
 int
-tiff_rows_new(TiffRows *r, const Tiff *t, int most)
+tiff_rows_new(TiffRows *r, const Tiff *t, int plane, int most)
 {
 	*r = (TiffRows) { .t = t, .stride = tiff_row_bytes(t) };
 	const size_t all = r->stride * tiff_part_rows(t, 0), taken = r->stride * most;
 	int good = 1;
-	if (t->reversed && t->compression != TIFF_JPEG && t->compression != TIFF_OLD_JPEG)
-		good = !!(r->turned = malloc(most_data(t) + TIFF_SLACK));
+	if (t->reversed && t->compression != TIFF_JPEG && t->compression != TIFF_OLD_JPEG) {
+		r->most_data = most_data(t, plane);
+		/* Data without compression can go on up to the end of the file. */
+		if (t->compression == TIFF_PLAIN && r->most_data > all)
+			r->most_data = all;
+		good = !!(r->turned = malloc(r->most_data + TIFF_SLACK));
+	}
 	if (t->compression == TIFF_LZW)
 		return good && (r->lzw = tiff_lzw_new(all, taken)) ? 0 : 413;
 	size_t room = taken;

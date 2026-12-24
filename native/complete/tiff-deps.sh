@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reuse zlib, libjpeg and libwebp in the main module.
+# The tests compare native/tiff-reader.c with libtiff.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 build=${BUILD_DIR:-$here/build}

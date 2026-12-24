@@ -286,7 +286,7 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
  * 1.004. 1250 is white. Files with 16 bits or floating point have more precise colors, but what
  * they would become with eight bits is all that matters. */
 void
-tiff_pixar_table(const Tiff *t, uint8_t table[2048])
+tiff_pixar_table(const Tiff *t, uint16_t table[2048])
 {
 	const int linear = (int) (1 / log(1.004));
 	const double c = 1.0 / linear, b = exp(-c * 1250), rise = b * c * exp(1);
@@ -297,17 +297,18 @@ tiff_pixar_table(const Tiff *t, uint8_t table[2048])
 		else {
 			const double most = t->bits == 16 ? 65535 : 255, level = (double) v * most + 0.5;
 			const unsigned whole = level > most ? most : (unsigned) level;
-			table[i] = t->bits == 16 ? (whole + 128) / 257 : whole;
+			table[i] = t->bits == 16 && t->colors != TIFF_LAB ? (whole + 128) / 257 : whole;
 		}
 	}
 }
 
 void
-tiff_pixar_samples(const Tiff *t, const uint8_t table[2048], const uint8_t *raw, uint8_t *line, size_t *at)
+tiff_pixar_samples(const Tiff *t, const uint16_t table[2048], const uint8_t *raw, uint8_t *line, size_t *at)
 {
 	const int step = tiff_step(t), count = t->part_w * step;
+	const int wide = t->colors == TIFF_LAB && t->bits == 16;
 	/* The sums of the differences, behind the samples */
-	uint16_t *const words = (uint16_t *) (line + ((count + 15) & ~15));
+	uint16_t *const samples = (uint16_t *) line, *const words = samples + count;
 	const uint16_t *const last = words + count - step;
 	/* libtiff counts the pixels of tiles as if they were rows of the picture. But it can't
 	 * write tiles that are wider. */
@@ -317,6 +318,9 @@ tiff_pixar_samples(const Tiff *t, const uint8_t table[2048], const uint8_t *raw,
 		if (*at == length)
 			*at = 0;
 		words[i] = v + (*at < (size_t) step ? 0 : i < step ? last[i] : words[i - step]);
-		line[i] = table[words[i] & 2047];
+		if (wide)
+			samples[i] = table[words[i] & 2047];
+		else
+			line[i] = table[words[i] & 2047];
 	}
 }

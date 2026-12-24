@@ -929,7 +929,7 @@ main(int argc, char **argv)
 			damaged += here.status != 0;
 		else {
 			/* The library writes PixarLog data only right if it has the order of its own bytes. */
-			if (is_lossless(&k) || (k.compression == COMPRESSION_PIXARLOG && k.colors <= PHOTOMETRIC_RGB && k.mode[1] == 'l'))
+			if ((is_lossless(&k) && (k.compression != COMPRESSION_PIXARLOG || k.colors <= PHOTOMETRIC_RGB)) || (k.compression == COMPRESSION_PIXARLOG && k.colors <= PHOTOMETRIC_RGB && k.mode[1] == 'l'))
 				compare_plain(&k, &here, start);
 			if (!is_misread(&k)) {
 				Picture there = reference(&f);

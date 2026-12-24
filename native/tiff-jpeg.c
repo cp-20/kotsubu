@@ -180,17 +180,18 @@ join_strips(const Tiff *t, uint8_t **file, size_t *file_size)
 	const int components = t->samples;
 	if (t->columns > 1 || t->part_w != t->w || (uint32_t) t->rows > t->places.count)
 		return 415;
-	size_t room = START_ROOM + t->tables.count + 2 * (size_t) t->rows;
+	size_t used = t->tables.count;
 	for (int i = 0; i < t->rows; i++) {
 		const uint8_t *in;
 		size_t size;
 		if (tiff_part(t, i, &in, &size))
 			return 422;
-		room += size;
-		if (room > 2 * MOST_FILE)
+		used += size;
+		/* The sizes can be missing. */
+		if (used > t->size)
 			return 415;
 	}
-	Writer w = { malloc(room), 0, room };
+	Writer w = { malloc(START_ROOM + used + 2 * (size_t) t->rows), 0, 0 };
 	if (!w.out)
 		return 413;
 	*file = w.out;
@@ -271,7 +272,9 @@ is_usual(const Tiff *t)
 int
 tiff_jpeg_picture(Image *img, const Tiff *t)
 {
-	if (!is_usual(t))
+	if (t->joined && (is_usual(t) || (t->colors == TIFF_YCC && tiff_usual_ycc(t))))
+		return read_as_file(img, t->joined, t->joined_size);
+	if (t->joined || !is_usual(t))
 		return 415;
 	uint8_t *file = NULL;
 	size_t size;
@@ -288,7 +291,8 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 	const uint8_t *in;
 	size_t size, at = 0;
 	*pixels = NULL;
-	if (t->joined || !is_usual(t) || t->part_w * (size_t) t->part_h > MOST_PART_PIXELS || tiff_part(t, part, &in, &size) || size > MOST_FILE)
+	if (t->joined || !is_usual(t) || t->part_w * (size_t) t->part_h > MOST_PART_PIXELS || tiff_part(t, part, &in, &size) ||
+		size + t->tables.count > t->size)
 		return 415;
 	Writer w = { malloc(START_ROOM + t->tables.count + size), 0, 0 };
 	if (!w.out)
@@ -333,34 +337,46 @@ typedef struct {
 	size_t front;                  /* of the first part */
 } Joined;
 
+/* Find out how large they are together. The first part ends where a strip begins. */
 static int
-join_pieces(const Tiff *t, Joined *j)
+measure_pieces(const Tiff *t, Joined *j)
 {
-	const int strips = t->places.count;
 	const uint32_t at = t->stream.count ? tiff_integer(t, &t->stream, 0) : 0;
 	const uint32_t length = t->stream_size.count ? tiff_integer(t, &t->stream_size, 0) : 0;
 	if (at && at < t->size)
 		j->front = length && length < t->size - at ? length : t->size - at;
-	size_t room = j->front;
-	for (int i = 0; i < strips; i++) {
-		const uint8_t *in;
-		size_t size;
-		if (!tiff_part(t, i, &in, &size))
-			room += size;
-		if (room > 2 * MOST_FILE)
-			return 413;
-	}
-	if (!(j->data = malloc(room + 1)))
-		return 413;
-	memcpy(j->data, t->file + at, j->front);
-	j->size = j->front;
-	for (int i = 0; i < strips; i++) {
+	size_t strips = 0;
+	for (uint32_t i = 0; i < t->places.count; i++) {
 		const uint8_t *in;
 		size_t size;
 		if (tiff_part(t, i, &in, &size))
 			continue;
-		memcpy(j->data + j->size, in, size);
-		j->size += size;
+		const size_t start = in - t->file;
+		if (start >= at && start - at < j->front)
+			j->front = start - at;
+		strips += size;
+		if (strips > MOST_FILE)
+			return 413;
+	}
+	j->size = j->front + strips;
+	return j->size > MOST_FILE ? 413 : 0;
+}
+
+static int
+join_pieces(const Tiff *t, Joined *j)
+{
+	if (!(j->data = malloc(j->size + 1)))
+		return 413;
+	if (j->front)
+		memcpy(j->data, t->file + tiff_integer(t, &t->stream, 0), j->front);
+	size_t done = j->front;
+	for (uint32_t i = 0; i < t->places.count; i++) {
+		const uint8_t *in;
+		size_t size;
+		if (tiff_part(t, i, &in, &size))
+			continue;
+		memcpy(j->data + done, in, size);
+		done += size;
 	}
 	return 0;
 }
@@ -498,12 +514,15 @@ tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 	if (t->planar || t->columns > 1)
 		return 415;
 	Joined j = { 0 };
-	int status = join_pieces(t, &j);
+	int status = measure_pieces(t, &j);
+	if (status)
+		return status;
 	Writer w = { 0 };
-	if (!status) {
-		w.room = START_ROOM + TABLES_ROOM + 64 + j.size + 2 * (size_t) t->places.count;
-		status = (w.out = malloc(w.room)) ? put_old_file(&w, t, &j) : 413;
-	}
+	w.room = START_ROOM + TABLES_ROOM + 64 + j.size + 2 * (size_t) t->places.count;
+	w.out = malloc(w.room);
+	status = w.out ? join_pieces(t, &j) : 413;
+	if (!status)
+		status = put_old_file(&w, t, &j);
 	free(j.data);
 	if (status) {
 		free(w.out);

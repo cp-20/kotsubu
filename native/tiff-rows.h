@@ -17,7 +17,9 @@ typedef struct {
 	size_t left;                   /* of the part that weren't taken yet */
 	const uint8_t *in;
 	size_t size, at;               /* of the data, and what is used */
-	uint8_t *turned;               /* a copy of the data if the first pixel is in the lowest bit */
+	/* A copy of the data if the first pixel is in the lowest bit, and how much a part has */
+	uint8_t *turned;
+	size_t most_data;
 
 	uint8_t *rows;                 /* the buffer */
 	size_t row, out, end;          /* Deflate: the next row there, how much is complete, and the size */
@@ -34,8 +36,8 @@ size_t tiff_row_bytes(const Tiff *t);
 /* How many rows the strips or tiles have which start at y */
 int tiff_part_rows(const Tiff *t, int y);
 
-/* Get the memory for all parts, of which up to `most` rows are taken at a time. */
-int tiff_rows_new(TiffRows *r, const Tiff *t, int most);
+/* Get the memory for all parts of a plane, of which up to `most` rows are taken at a time. */
+int tiff_rows_new(TiffRows *r, const Tiff *t, int plane, int most);
 void tiff_rows_free(TiffRows *r);
 /* Where the data of a part is. Returns 422 if it isn't in the file. */
 int tiff_part(const Tiff *t, uint32_t part, const uint8_t **in, size_t *size);

@@ -104,11 +104,9 @@ function randomCases(rounds, seed) {
     const kinds = wanted.length ? wanted : [...stills, ...movies];
     return Array.from({ length: rounds }, (_, i) => {
         const kind = kinds[i % kinds.length], most = movies.includes(kind) ? 1 << 19 : 1 << 20, [leastW, leastH] = least[kind] ?? [1, 1];
-        // Sides of all magnitudes. Others are for the proportions. libtiff only reads a tile of
-        // this kind if it ends where the picture does.
-        const step = kind === "fullPixar" ? 16 : 1;
+        // Sides of all magnitudes. Others are for the proportions.
         let w, h;
-        do [w, h] = [0, 0].map(() => step * Math.ceil((1 + random(2 ** (1 + random(13)))) / step));
+        do [w, h] = [0, 0].map(() => 1 + random(2 ** (1 + random(13))));
         while (w * h > most || w * h < 16 || w < leastW || h < leastH);
         const formats = movies.includes(kind) ? ["webp", "png", ...kind === "pixelMovie" ? [] : ["avif"]] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba"];
         const format = formats[random(formats.length)];

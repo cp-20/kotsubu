@@ -55,7 +55,7 @@ def header : String :=
   s!"\nenum \{\n\tMOST_FILE = {mostFile},\n\tMOST_PROFILE = {mostProfile},\n" ++
   s!"\tMOST_PIXELS = {mostPixels},\n\tMOST_JPEG_PIXELS = {mostJpegPixels},\n" ++
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
-  s!"\tMOST_TIFF_PIXELS = {mostTiffPixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
+  s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n" ++
   s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n};\n" ++
@@ -140,7 +140,7 @@ def choices (name : String) (parameters : List String) (all : List (Stage Script
 
 def plans : String :=
   let n := given "n"; let w := given "w"; let h := given "h"; let x := given "outW"; let y := given "outH"
-  let bytes := given "bytes"; let stripW := given "stripW"; let stripH := given "stripH"
+  let bytes := given "bytes"; let partW := given "partW"; let partH := given "partH"; let depth := given "depth"
   let left := given "leftNumber"; let room := given "leftBytes"
   let sides := ["w", "h", "outW", "outH"]
   let file (f : String) := plan f ("n" :: sides)
@@ -163,10 +163,11 @@ def plans : String :=
   file "readGif" (readGif n w h x y) ++
   file "readBmp" (readBmp n w h x y) ++
   file "readApng" (readApng n w h x y) ++
-  choices "readTiffRows" ("n" :: sides ++ ["stripW", "stripH"])
-    ((tiffRows n stripW stripH).map (readTiffRows n w h x y)) ++
-  choices "readTiffStrips" ("n" :: sides ++ ["stripW", "stripH"])
-    ((tiffStrips n stripW stripH).map (readTiffStrips n w h x y)) ++
+  choices "readTiffRows" ("n" :: sides ++ ["partW", "partH", "depth"])
+    ((tiffDecoders n partW partH depth).map (readTiffRows n w h x y depth)) ++
+  choices "readTiffWhole" ("n" :: sides ++ ["partW", "partH", "depth"])
+    ((tiffPlanes n partW partH depth :: tiffDecoders n partW partH depth).map (readTiffWhole n w h x y partW depth)) ++
+  file "readTiffJpeg" (readTiffJpeg n w h x y) ++
   plan "readPixels" sides (readPixels w h x y) ++
   file "gifMovie" (gifMovie n w h x y) ++
   file "webpMovie" (webpMovie n w h x y) ++

@@ -289,6 +289,8 @@ export const flat = {
     rare: (w, h) => flatJpeg(w, h, { progressive: true, sampling: [[1, 1], [2, 2], [1, 1]] }),
     scans: (w, h) => flatJpeg(w, h, { progressive: true, some: 1 }),
     tiff: (w, h) => flatTiff(w, h, Buffer.alloc(w * h, 77), {}),
+    // White rows of group 4 have a bit each.
+    tiffFax: (w, h) => tiff({ 256: w, 257: h, 258: 1, 259: 4, 262: 0, 273: 8, 277: 1, 278: h, 279: Math.ceil(h / 8) }, Buffer.alloc(Math.ceil(h / 8), 255)),
     // With other files inside
     tiffJpeg: (w, h) => flatTiff(w, h, flatJpeg(w, h, { progressive: true, sampling: Array(4).fill([1, 1]) }),
         { compression: 7, type: 5, samples: 4 }),

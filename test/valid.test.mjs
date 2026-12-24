@@ -406,7 +406,8 @@ test("unsupported files are not called damaged or too large", async () => {
     for (const more of [
         { 258: 12, 262: 1, 277: 1 }, { 258: 32, 262: 1, 277: 1 }, { 258: 16, 262: 1, 277: 1, 339: 2 }, { 258: 16, 262: 1, 277: 1, 339: 3 },
         { 258: 16, 262: 5, 277: 4 }, { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
-    ]) await assert.rejects(convert(strip(data, more)), code("UNSUPPORTED_FORMAT"), JSON.stringify(more));
+    ]) for (const size of [{}, { 256: 9000, 257: 9000 }])
+        await assert.rejects(convert(strip(data, { ...more, ...size })), code("UNSUPPORTED_FORMAT"), JSON.stringify({ ...more, ...size }));
     await assert.rejects(convert(flatJpeg(60, 40, { sampling: [[3, 1], [2, 1], [1, 1]] })), code("UNSUPPORTED_FORMAT"));
 });
 
@@ -421,7 +422,7 @@ test("damaged files are not called unsupported or too large", async () => {
 // The last size that is accepted for each kind, and the first that is not
 for (const [name, w, h, frames] of [
     ["jpeg", 8192, 6400], ["progressive", 8192, 6400], ["png", 4096, 4096], ["interlaced", 4000, 3000],
-    ["webp", 4000, 3000], ["gif", 4000, 3000], ["tiff", 2048, 2048], ["animated", 3000, 2000, 2], ["movie", 4000, 3000, 2],
+    ["webp", 4000, 3000], ["gif", 4000, 3000], ["tiffFax", 4096, 4096], ["animated", 3000, 2000, 2], ["movie", 4000, 3000, 2],
 ]) test(`the largest ${name} file with ${w} pixels in a row`, async () => {
     const most = flat[name](w, h, frames), more = flat[name](w, h + 1, frames), bounds = { width: 100 };
     assert.deepEqual(await info(most), [w, h, frames ?? 1]);
@@ -445,12 +446,12 @@ test("large files of rare kinds convert if there is enough memory", async () => 
     assert.equal((await optimize(large, { width: 100 })).action, "original");
 });
 
-test("a PNG file with more than 12 million pixels needs a small result", async () => {
-    const file = flat.png(4000, 3001);
+for (const kind of ["png", "tiffFax"]) test(`a ${kind} file with more than 12 million pixels needs a small result`, async () => {
+    const file = flat[kind](4000, 3001);
     assert.deepEqual(await info(file), [4000, 3001, 1]);
     assert.equal((await convert(file, { width: 1024 })).width, 1024);
     await assert.rejects(convert(file, { width: 1025 }), code("LIMIT_EXCEEDED"));
-    assert.equal((await convert(flat.png(4000, 3000), { width: 1025 })).width, 1025);
+    assert.equal((await convert(flat[kind](4000, 3000), { width: 1025 })).width, 1025);
 });
 
 test("the largest results", async () => {

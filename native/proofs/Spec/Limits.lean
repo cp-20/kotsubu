@@ -39,7 +39,8 @@ def Kind.most (k : Kind) (moving : Bool) : Nat :=
   | .png => if moving then 2097152 else 16777216
   | .webp => if moving then 6000000 else 12000000
   | .gif => 12000000
-  | .bmp | .tiff | .avif | .heic => 4194304
+  | .tiff => 16777216
+  | .bmp | .avif | .heic => 4194304
   | .svg => 2097152
 
 /-- The bytes that a file can have -/

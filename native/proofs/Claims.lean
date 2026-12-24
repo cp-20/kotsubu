@@ -342,15 +342,19 @@ structure Memories : Prop where
   /-- With one frame -/
   apng : ∀ r : Request, r.Accepted Limit.apng.always → Reads r.bytes r (readApng r.bytes r.w r.h r.outW r.outH)
   /-- The strips or tiles of a TIFF file can be as large as its picture. The file needs one
-      of the decoders. -/
-  tiffRows : ∀ (r : Request) (stripW stripH : Nat), r.Accepted Limit.tiff.always →
-    acceptable stripW stripH Limit.tiff.always = 1 → ∀ decoder ∈ tiffRows r.bytes stripW stripH,
-    Reads r.bytes r (readTiffRows r.bytes r.w r.h r.outW r.outH decoder)
-  tiffStrips : ∀ (r : Request) (stripW stripH : Nat), r.Accepted Limit.tiff.always →
-    acceptable stripW stripH Limit.tiff.always = 1 → ∀ decoder ∈ tiffStrips r.bytes stripW stripH,
-    Reads r.bytes r (readTiffStrips r.bytes r.w r.h r.outW r.outH decoder)
+      of the decoders. Its pixels have up to 16 bytes, like four samples with floating
+      point. Nothing is claimed for JPEG data with a part for each sample. -/
+  tiffRows : ∀ (r : Request) (partH depth : Nat), r.Accepted Limit.tiff.always →
+    acceptable r.w partH Limit.tiff.always = 1 → depth ≤ 16 → ∀ decoder ∈ tiffDecoders r.bytes r.w partH depth,
+    Reads r.bytes r (readTiffRows r.bytes r.w r.h r.outW r.outH depth decoder)
+  tiffWhole : ∀ (r : Request) (partW partH depth : Nat), r.Accepted Limit.tiff.always →
+    acceptable partW partH Limit.tiff.always = 1 → depth ≤ 16 →
+    ∀ decoder ∈ tiffPlanes r.bytes partW partH depth :: tiffDecoders r.bytes partW partH depth,
+    Reads r.bytes r (readTiffWhole r.bytes r.w r.h r.outW r.outH partW depth decoder)
+  /-- Strips of JPEG data that become a file -/
+  tiffJpeg : ∀ r : Request, r.Accepted Limit.tiff.always → Reads r.bytes r (readTiffJpeg r.bytes r.w r.h r.outW r.outH)
   /-- Pixels from the modules for AVIF and HEIC files -/
-  pixels : ∀ r : Request, r.Accepted mostTiffPixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.outW r.outH)
+  pixels : ∀ r : Request, r.Accepted mostWholePixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.outW r.outH)
   /- Animations, which are written while they are read -/
   gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.outW r.outH)
   webpMovie : ∀ r : Request, r.Accepted Limit.webp.always → Reads r.bytes r (webpMovie r.bytes r.w r.h r.outW r.outH)

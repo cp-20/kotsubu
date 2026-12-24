@@ -11,7 +11,6 @@
 #include "webp-reader.h"
 
 enum {
-	CANVAS = 1 << 22,              /* Up to so many pixels, all of them decide about the kernel. */
 	BATCH = 8,                     /* rows of pixels at a time */
 	BATCH_BYTES = 65536,           /* or fewer, if they are long */
 	MOST_PARTS = 65536,
@@ -31,7 +30,7 @@ typedef struct {
 	uint8_t *joined;               /* planes: a row with all samples of a pixel */
 	uint8_t *tile_row;             /* a row of pixels which is wider than it may be */
 	TiffPixels pixels;
-	uint8_t pixar[2048];
+	uint16_t pixar[2048];
 
 	/* Where the pixels go: the whole picture, or the rows from `first` on */
 	uint8_t *out;
@@ -250,10 +249,15 @@ start_rows(Reader *r)
 	const int fitting = BATCH_BYTES / row, most = BATCH / t->down_y;
 	r->batch = fitting < 1 ? 1 : fitting < most ? fitting : most;
 	r->plane_count = t->planar ? tiff_used(t) : 1;
+	size_t turned = 0;
 	for (int i = 0; i < r->plane_count; i++) {
-		const int status = tiff_rows_new(&r->planes[i], t, r->batch);
+		const int status = tiff_rows_new(&r->planes[i], t, i, r->batch);
 		if (status)
 			return status;
+		/* This is only possible if they overlap, or if their sizes are missing. */
+		turned += r->planes[i].most_data;
+		if (turned > t->size)
+			return 413;
 	}
 	/* The samples can be there with their full width and as bytes. */
 	const int wide = t->bits > 16 ? 4 : 2, step = tiff_step(t);
@@ -291,7 +295,7 @@ start_pixels(Reader *r)
 	const Tiff *const t = r->t;
 	Image *const img = r->img;
 	size_t rows = t->h;
-	r->whole = (!img->resized && t->orientation == 1) || (is_mixed(t) && (size_t) t->w * t->h <= CANVAS);
+	r->whole = (!img->resized && t->orientation == 1) || (is_mixed(t) && t->w * t->h <= MOST_WHOLE_PIXELS);
 	if (!r->whole) {
 		if (is_drawn(t))
 			img->kernel = KERNEL_AREA;
@@ -334,7 +338,7 @@ read_picture(Image *img, Tiff *t)
 	if (r) {
 		r->t = t;
 		r->img = img;
-		if (!(status = tiff_pixels_start(&r->pixels, t)) && !(status = start_rows(r)) && !(status = start_pixels(r)))
+		if (!(status = tiff_pixels_start(&r->pixels, t)) && !(status = start_pixels(r)) && !(status = start_rows(r)))
 			status = read_parts(r);
 		for (int i = 0; i < r->plane_count; i++)
 			tiff_rows_free(&r->planes[i]);
@@ -358,7 +362,10 @@ decode_tiff(Image *img)
 		return status;
 	img->general = 1;
 	img->transpose = t.orientation >= 5;
-	if (dimensions_limit(img, t.w, t.h, MOST_TIFF_PIXELS))
+	if (dimensions_limit(img, t.w, t.h, MOST_PNG_PIXELS))
+		return 413;
+	/* The largest ones are only for small results, like PNG files. */
+	if (t.w * t.h > MOST_PIXELS && (t.orientation > 1 || larger(t.w, t.h) > 4096 || larger(img->width, img->height) > 1024))
 		return 413;
 	const uint64_t raw = (uint64_t) tiff_row_bytes(&t) * ((t.h + t.down_y - 1) / t.down_y) * t.columns * (t.planar ? tiff_used(&t) : 1);
 	if ((uint64_t) t.rows * t.columns > MOST_PARTS || raw > MOST_RAW)

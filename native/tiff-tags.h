@@ -54,7 +54,7 @@ typedef struct {
 	/* Old JPEG data: a whole stream, or its parts */
 	TiffValues stream, stream_size, restart, old_tables[3];
 	/* What was made from them */
-	const uint8_t *joined;
+	uint8_t *joined;
 	size_t joined_size;
 } Tiff;
 
