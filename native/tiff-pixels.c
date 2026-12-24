@@ -32,6 +32,9 @@ start_palette(TiffPixels *p, const Tiff *t)
 	for (uint32_t i = 0; i < count; i++)
 		for (int k = 0; k < 3; k++)
 			p->palette[i] |= (tiff_integer(t, &t->palette, k * count + i) >> shift & 255) << (16 - 8 * k);
+	for (int i = 0; i < 48; i++)
+		p->few[i] = p->palette[i % 16] >> i / 16 * 8;
+	p->colors_count = count;
 	return 0;
 }
 
@@ -212,7 +215,46 @@ rgb_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 	}
 }
 
-/* Gray and palettes */
+/* Each sample is put into all colors. */
+static void
+gray_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+{
+	const vec opaque = wasm_i32x4_splat(p->alpha ? 0 : 0xff000000), inverted = wasm_i32x4_splat(p->inverted ? 0xffffff : 0);
+	if (p->step == 1) {
+		for (int x = 0; x < count; x += 16) {
+			const vec v = wasm_v128_load(in + x), low = zip_low8(v, v), high = zip_high8(v, v);
+#define PUT(i, w) wasm_v128_store(out + 4 * x + (i), wasm_v128_or(wasm_v128_xor(w, inverted), opaque))
+			PUT(0, zip_low16(low, low));
+			PUT(16, zip_high16(low, low));
+			PUT(32, zip_low16(high, high));
+			PUT(48, zip_high16(high, high));
+#undef PUT
+		}
+		return;
+	}
+	const vec order = KEPT8(0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7);
+	for (int x = 0; x < count; x += 4)
+		wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_v128_xor(wasm_i8x16_swizzle(wasm_v128_load64_zero(in + 2 * x), order), inverted), opaque));
+}
+
+/* Up to 16 colors. The table has all blue values first, then the green and the red ones. */
+static void
+few_colors_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+{
+	const vec blue = wasm_v128_load(p->few), green = wasm_v128_load(p->few + 16), red = wasm_v128_load(p->few + 32);
+	const vec opaque = wasm_i8x16_splat(-1);
+	for (int x = 0; x < count; x += 16) {
+		const vec v = wasm_v128_load(in + x), g = wasm_i8x16_swizzle(green, v);
+		const vec b = wasm_i8x16_swizzle(blue, v), r = wasm_i8x16_swizzle(red, v);
+		const vec bg = zip_low8(b, g), ra = zip_low8(r, opaque), bg2 = zip_high8(b, g), ra2 = zip_high8(r, opaque);
+		wasm_v128_store(out + 4 * x, zip_low16(bg, ra));
+		wasm_v128_store(out + 4 * x + 16, zip_high16(bg, ra));
+		wasm_v128_store(out + 4 * x + 32, zip_low16(bg2, ra2));
+		wasm_v128_store(out + 4 * x + 48, zip_high16(bg2, ra2));
+	}
+}
+
+/* Gray and palettes with other samples */
 static void
 table_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 {
@@ -229,6 +271,25 @@ static unsigned
 left_light(unsigned a, unsigned b)
 {
 	return ((255 - a) * (255 - b) + 127) / 255;
+}
+
+/* Four inks, whose samples follow each other */
+static void
+cmyk_row(const uint8_t *in, uint8_t *out, int count)
+{
+	const vec order = KEPT8(2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1);
+	const vec black = KEPT8(3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+	const vec half = SPLAT16(128), opaque = wasm_i32x4_splat(0xff000000);
+	for (int x = 0; x < count; x += 4) {
+		const vec v = wasm_v128_not(wasm_v128_load(in + 4 * x));
+		const vec inks = wasm_i8x16_swizzle(v, order), k = wasm_i8x16_swizzle(v, black);
+		/* The nearest number to a / 255 */
+		vec a = wasm_i16x8_add(wasm_u16x8_extmul_low_u8x16(inks, k), half);
+		vec b = wasm_i16x8_add(wasm_u16x8_extmul_high_u8x16(inks, k), half);
+		a = wasm_u16x8_shr(wasm_i16x8_add(a, wasm_u16x8_shr(a, 8)), 8);
+		b = wasm_u16x8_shr(wasm_i16x8_add(b, wasm_u16x8_shr(b, 8)), 8);
+		wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_u8x16_narrow_i16x8(a, b), opaque));
+	}
 }
 
 static void
@@ -277,8 +338,14 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 {
 	if (p->colors == TIFF_RGB)
 		rgb_row(p, samples, out, count);
+	else if (p->colors == TIFF_GRAY && p->step <= 2)
+		gray_row(p, samples, out, count);
+	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->colors_count <= 16)
+		few_colors_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		table_row(p, samples, out, count);
+	else if (p->colors == TIFF_CMYK && p->step == 4)
+		cmyk_row(samples, out, count);
 	else
 		other_row(p, samples, out, count);
 	if (p->alpha == TIFF_ASSOCIATED)

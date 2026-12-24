@@ -11,6 +11,8 @@ struct TiffPixels {
 	int step, wide;                /* the samples of a pixel; wide: L*a*b* with 16 bits */
 	int across, down;              /* Y'CbCr: the pixels of a unit */
 	uint32_t palette[256];         /* TIFF_GRAY: with the samples of colors only */
+	int colors_count;              /* TIFF_PALETTE */
+	uint8_t few[48];               /* the first 16 colors: blue, green, red */
 	/* TIFF_YCC: what the samples add to the colors, those for green times 65536 */
 	int brightness[256], red[256], blue[256], green_r[256], green_b[256];
 	/* TIFF_LAB */

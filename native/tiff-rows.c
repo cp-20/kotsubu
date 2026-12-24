@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bytes.h"
+#include "simd.h"
 
 /* How much Deflate decompresses at a time */
 enum { WINDOW = 65536 };
@@ -245,13 +246,21 @@ packbits_rows(TiffRows *r, size_t n)
 		const size_t count = repeat + literal, some = count < n - x ? count : n - x;
 		if (r->size - at < (repeat ? 1 : some))
 			return NULL;
+		/* Whole vectors, if they can be read. Codes have up to 128 bytes. */
+		uint8_t *const out = r->rows + x;
 		if (repeat) {
-			memset(r->rows + x, r->in[at], some);
+			const vec v = wasm_i8x16_splat(r->in[at]);
+			for (size_t i = 0; i < some; i += 16)
+				wasm_v128_store(out + i, v);
 			repeat -= some;
 			at += !repeat;
 		}
 		else {
-			memcpy(r->rows + x, r->in + at, some);
+			if (r->size - at >= some + 16)
+				for (size_t i = 0; i < some; i += 16)
+					wasm_v128_store(out + i, wasm_v128_load(r->in + at + i));
+			else
+				memcpy(out, r->in + at, some);
 			literal -= some;
 			at += some;
 		}

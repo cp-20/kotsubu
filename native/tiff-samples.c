@@ -12,31 +12,123 @@ tiff_line_bytes(const Tiff *t)
 
 /* ---- Samples with less than eight bits ---- */
 
-/* Each row begins with a new byte. */
+/* Each row begins with a new byte. This writes whole vectors. */
 static void
 unpack(const uint8_t *in, uint8_t *out, int count, int bits, int scale)
 {
-	const int last = (1 << bits) - 1, each = 8 / bits;
-	for (int i = 0; i < count; i++)
-		out[i] = (in[i / each] >> (8 - bits - i % each * bits) & last) * scale;
+	const vec most = wasm_i8x16_splat((1 << bits) - 1), scales = wasm_i16x8_splat(scale);
+	if (bits == 1) {
+		const vec places = KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
+		const vec bit = KEPT8(-128, 64, 32, 16, 8, 4, 2, 1, -128, 64, 32, 16, 8, 4, 2, 1), set = wasm_i8x16_splat(scale);
+		for (int i = 0; i < count; i += 16) {
+			const vec v = wasm_i8x16_swizzle(wasm_v128_load16_splat(in + i / 8), places);
+			wasm_v128_store(out + i, wasm_v128_and(wasm_i8x16_eq(wasm_v128_and(v, bit), bit), set));
+		}
+		return;
+	}
+	const int each = 8 / bits;
+	for (int i = 0; i < count; i += 16) {
+		vec v = wasm_v128_load64_zero(in + i / each);
+		/* Two samples per byte, or first four of them */
+		if (bits == 2)
+			v = zip_low8(wasm_u16x8_shr(v, 4), v);
+		v = zip_low8(wasm_u16x8_shr(v, bits), v);
+		v = wasm_v128_and(v, most);
+		wasm_v128_store(out + i, wasm_i16x8_mul(v, scales));
+	}
 }
 
 /* ---- Horizontal differences ---- */
 
-/* The numbers at the same place of each pixel form a chain. */
+/* A vector whose bytes are k places later, behind zeros */
+#define LATER(v, k) wasm_i8x16_shuffle(wasm_i64x2_const_splat(0), v, 16 - (k), 17 - (k), 18 - (k), 19 - (k), 20 - (k), 21 - (k), \
+	22 - (k), 23 - (k), 24 - (k), 25 - (k), 26 - (k), 27 - (k), 28 - (k), 29 - (k), 30 - (k), 31 - (k))
+
+/* The numbers at the same place of each pixel form a chain. The usual pixels fit into a vector
+ * several times. The vectors can end behind the row. */
 static void
 add_bytes(const uint8_t *in, uint8_t *out, int count, int step)
 {
-	memcpy(out, in, step);
-	for (int i = step; i < count; i++)
-		out[i] = in[i] + out[i - step];
+	vec sum = wasm_i64x2_const_splat(0);
+	if (step == 1) {
+		const vec last = SPLAT8(15);
+		for (int i = 0; i < count; i += 16) {
+			vec v = wasm_v128_load(in + i);
+			v = wasm_i8x16_add(v, LATER(v, 1));
+			v = wasm_i8x16_add(v, LATER(v, 2));
+			v = wasm_i8x16_add(v, LATER(v, 4));
+			v = wasm_i8x16_add(v, LATER(v, 8));
+			v = wasm_i8x16_add(v, wasm_i8x16_swizzle(sum, last));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else if (step == 3) {
+		const vec last = KEPT8(9, 10, 11, 9, 10, 11, 9, 10, 11, 9, 10, 11, -1, -1, -1, -1);
+		for (int i = 0; i < count; i += 12) {
+			vec v = wasm_v128_load(in + i);
+			v = wasm_i8x16_add(v, LATER(v, 3));
+			v = wasm_i8x16_add(v, LATER(v, 6));
+			v = wasm_i8x16_add(v, wasm_i8x16_swizzle(sum, last));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else if (step == 4) {
+		for (int i = 0; i < count; i += 16) {
+			vec v = wasm_v128_load(in + i);
+			v = wasm_i8x16_add(v, LATER(v, 4));
+			v = wasm_i8x16_add(v, LATER(v, 8));
+			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(sum, sum, 3, 3, 3, 3));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else {
+		memcpy(out, in, step);
+		for (int i = step; i < count; i++)
+			out[i] = in[i] + out[i - step];
+	}
 }
 
+#define SWAP16 KEPT8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14)
+#define SAME KEPT8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+
+/* Also put the bytes of the words in order. */
 static void
-add_words(uint16_t *line, int count, int step)
+add_words(const uint8_t *in, uint16_t *out, int count, int step, int big)
 {
-	for (int i = step; i < count; i++)
-		line[i] += line[i - step];
+	const vec order = big ? SWAP16 : SAME;
+	vec sum = wasm_i64x2_const_splat(0);
+#define WORDS() wasm_i8x16_swizzle(wasm_v128_load(in + 2 * i), order)
+	if (step == 1) {
+		for (int i = 0; i < count; i += 8) {
+			vec v = WORDS();
+			v = wasm_i16x8_add(v, LATER(v, 2));
+			v = wasm_i16x8_add(v, LATER(v, 4));
+			v = wasm_i16x8_add(v, LATER(v, 8));
+			v = wasm_i16x8_add(v, wasm_i16x8_shuffle(sum, sum, 7, 7, 7, 7, 7, 7, 7, 7));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else if (step == 3) {
+		const vec last = KEPT8(6, 7, 8, 9, 10, 11, 6, 7, 8, 9, 10, 11, -1, -1, -1, -1);
+		for (int i = 0; i < count; i += 6) {
+			vec v = WORDS();
+			v = wasm_i16x8_add(v, LATER(v, 6));
+			v = wasm_i16x8_add(v, wasm_i8x16_swizzle(sum, last));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else if (step == 4) {
+		for (int i = 0; i < count; i += 8) {
+			vec v = WORDS();
+			v = wasm_i16x8_add(v, LATER(v, 8));
+			v = wasm_i16x8_add(v, wasm_i64x2_shuffle(sum, sum, 1, 1));
+			wasm_v128_store(out + i, sum = v);
+		}
+	}
+	else
+		for (int i = 0; i < count; i++)
+			out[i] = (big ? big16(in + 2 * i) : little16(in + 2 * i)) + (i < step ? 0 : out[i - step]);
+#undef WORDS
 }
 
 static void
@@ -56,19 +148,14 @@ narrowed(vec v)
 	return wasm_u16x8_shr(wasm_i16x8_sub(half, wasm_u16x8_shr(half, 8)), 8);
 }
 
-#define SWAP16 KEPT8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14)
-
+/* This reads and writes whole vectors, but never writes in front of what it reads. */
 static void
 narrow_words(const uint8_t *in, uint8_t *out, int count, int big)
 {
-	const vec order = big ? SWAP16 : KEPT8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-	int i = 0;
-	for (; i + 16 <= count; i += 16)
-		wasm_v128_store(out + i, wasm_u8x16_narrow_i16x8(narrowed(wasm_i8x16_swizzle(wasm_v128_load(in + 2 * i), order)),
-			narrowed(wasm_i8x16_swizzle(wasm_v128_load(in + 2 * i + 16), order))));
-	for (; i < count; i++) {
-		const unsigned v = big ? big16(in + 2 * i) : little16(in + 2 * i);
-		out[i] = (v + 128) / 257;
+	const vec order = big ? SWAP16 : SAME;
+	for (int i = 0; i < count; i += 16) {
+		const vec a = wasm_i8x16_swizzle(wasm_v128_load(in + 2 * i), order), b = wasm_i8x16_swizzle(wasm_v128_load(in + 2 * i + 16), order);
+		wasm_v128_store(out + i, wasm_u8x16_narrow_i16x8(narrowed(a), narrowed(b)));
 	}
 }
 
@@ -87,13 +174,23 @@ real_level(float v)
 	return !(v > 0) ? 0 : v >= 1 ? 255 : (uint8_t) (255 * v + 0.5f);
 }
 
+/* Everything below 0 and what isn't a number becomes 0. */
+INLINE vec
+real_levels(vec v)
+{
+	const vec one = SPLATF(1);
+	v = wasm_v128_and(v, wasm_f32x4_gt(v, wasm_i64x2_const_splat(0)));
+	v = wasm_v128_bitselect(v, one, wasm_f32x4_lt(v, one));
+	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_mul(v, SPLATF(255)), SPLATF(0.5f)));
+}
+
 static void
 narrow_reals(const uint32_t *in, uint8_t *out, int count)
 {
-	for (int i = 0; i < count; i++) {
-		float v;
-		memcpy(&v, in + i, 4);
-		out[i] = real_level(v);
+	for (int i = 0; i < count; i += 16) {
+		const vec a = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i)), real_levels(wasm_v128_load(in + i + 4)));
+		const vec b = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i + 8)), real_levels(wasm_v128_load(in + i + 12)));
+		wasm_v128_store(out + i, wasm_u8x16_narrow_i16x8(a, b));
 	}
 }
 
@@ -104,8 +201,15 @@ join_reals(const uint8_t *in, uint32_t *out, int count, int step)
 {
 	uint8_t *const line = (uint8_t *) out + 4 * (size_t) count;
 	add_bytes(in, line, 4 * count, step);
-	for (int i = 0; i < count; i++)
-		out[i] = (uint32_t) line[i] << 24 | line[count + i] << 16 | line[2 * count + i] << 8 | line[3 * count + i];
+	for (int i = 0; i < count; i += 16) {
+		const vec a = wasm_v128_load(line + i), b = wasm_v128_load(line + count + i);
+		const vec c = wasm_v128_load(line + 2 * count + i), d = wasm_v128_load(line + 3 * count + i);
+		const vec low = zip_low8(d, c), high = zip_low8(b, a), low2 = zip_high8(d, c), high2 = zip_high8(b, a);
+		wasm_v128_store(out + i, zip_low16(low, high));
+		wasm_v128_store(out + i + 4, zip_high16(low, high));
+		wasm_v128_store(out + i + 8, zip_low16(low2, high2));
+		wasm_v128_store(out + i + 12, zip_high16(low2, high2));
+	}
 }
 
 /* ---- All of them ---- */
@@ -156,9 +260,10 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 			return line;
 		}
 		uint16_t *const words = (uint16_t *) line;
-		order_words(raw, words, count, t->big);
-		if (predicted != 1)
-			add_words(words, count, step);
+		if (predicted == 1)
+			order_words(raw, words, count, t->big);
+		else
+			add_words(raw, words, count, step, t->big);
 		if (!wide)
 			narrow_words(line, line, count, 0);
 		return line;

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "codec.h"
+#include "simd.h"
 #include "tiff-jpeg.h"
 #include "tiff-pixels.h"
 #include "tiff-rows.h"
@@ -10,7 +11,7 @@
 #include "webp-reader.h"
 
 enum {
-	CANVAS = 512,                  /* Up to this size, all pixels decide about the kernel. */
+	CANVAS = 1 << 22,              /* Up to so many pixels, all of them decide about the kernel. */
 	BATCH = 8,                     /* rows of pixels at a time */
 	BATCH_BYTES = 65536,           /* or fewer, if they are long */
 	MOST_PARTS = 65536,
@@ -47,6 +48,29 @@ place(const Reader *r, int x, int y)
 	return r->out + 4 * ((size_t) (y - r->first) * r->t->w + x);
 }
 
+/* The samples of all planes for one pixel after the other. This can write three vectors behind them. */
+static void
+join_planes(Reader *r, const uint8_t *const found[])
+{
+	const int n = r->plane_count, w = r->t->part_w, bytes = r->pixels.wide ? 2 : 1;
+	uint8_t *const out = r->joined;
+	if (bytes == 1 && (n == 3 || n == 4)) {
+		const vec dense = KEPT8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1);
+		for (int x = 0; x < w; x += 16) {
+			const vec a = wasm_v128_load(found[0] + x), b = wasm_v128_load(found[1] + x), c = wasm_v128_load(found[2] + x);
+			const vec d = n == 4 ? wasm_v128_load(found[3] + x) : c;
+			const vec ab = zip_low8(a, b), cd = zip_low8(c, d), ab2 = zip_high8(a, b), cd2 = zip_high8(c, d);
+			const vec four[4] = { zip_low16(ab, cd), zip_high16(ab, cd), zip_low16(ab2, cd2), zip_high16(ab2, cd2) };
+			for (int i = 0; i < 4; i++)
+				wasm_v128_store(out + n * (x + 4 * i), n == 4 ? four[i] : wasm_i8x16_swizzle(four[i], dense));
+		}
+		return;
+	}
+	for (int i = 0; i < n; i++)
+		for (int x = 0; x < w; x++)
+			memcpy(out + bytes * ((size_t) x * n + i), found[i] + bytes * x, bytes);
+}
+
 /* The samples of a row as bytes, from the rows of its planes */
 static const uint8_t *
 row_samples(Reader *r, const uint8_t *const raw[], int k)
@@ -65,10 +89,7 @@ row_samples(Reader *r, const uint8_t *const raw[], int k)
 	}
 	if (!t->planar)
 		return found[0];
-	const int n = r->plane_count, bytes = r->pixels.wide ? 2 : 1;
-	for (int i = 0; i < n; i++)
-		for (int x = 0; x < t->part_w; x++)
-			memcpy(r->joined + bytes * ((size_t) x * n + i), found[i] + bytes * x, bytes);
+	join_planes(r, found);
 	return r->joined;
 }
 
@@ -228,7 +249,7 @@ is_drawn(const Tiff *t)
 	return t->colors == TIFF_PALETTE || t->bits < 8;
 }
 
-/* For small pictures of these kinds, all pixels decide about the kernel. */
+/* For these kinds, all pixels decide about the kernel if there is memory for them. */
 static int
 is_mixed(const Tiff *t)
 {
@@ -244,7 +265,7 @@ start_pixels(Reader *r)
 	const Tiff *const t = r->t;
 	Image *const img = r->img;
 	size_t rows = t->h;
-	r->whole = (!img->resized && t->orientation == 1) || (is_mixed(t) && t->w <= CANVAS && t->h <= CANVAS);
+	r->whole = (!img->resized && t->orientation == 1) || (is_mixed(t) && (size_t) t->w * t->h <= CANVAS);
 	if (!r->whole) {
 		if (is_drawn(t))
 			img->kernel = KERNEL_AREA;
