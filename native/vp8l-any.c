@@ -32,62 +32,13 @@ enum {
 	FAR = (1 << 20) - NEAR_CODES,
 	HEAD_ROOM = 64,
 	TRIAL = 4 * TILE,          /* rows to compare both ways */
+	CHUNK = 4096,              /* pixels, before there has to be more room for items */
 };
 
-/* ---- Tokens ---- */
+/* ---- Bits ---- */
 
-/* So many pixels, then a copy: its length - 1 from bit 20, and the code of
- * its distance - 1. */
-typedef struct {
-	uint32_t pixels, copy;
-} Command;
-
-typedef struct {
-	uint32_t *values;          /* the pixels after all transforms */
-	/* For a pixel outside of copies: its green, or GREENS and its entry in
-	 * the cache */
-	uint16_t *symbols;
-	Command *commands;
-	size_t count;
-	uint32_t pixels;           /* since the last copy */
-	size_t more;               /* the bits after the codes */
-	uint32_t cache[1 << CACHE_BITS];
-	/* The numbers of uses: green, then red, blue and alpha */
-	uint32_t greens[ALPHABET], others[3][LITERALS], distances[DISTANCES];
-} Tokens;
-
-/* As the format defines it, for a cache with 2^(32 - shift) entries */
-enum { CACHE_SHIFT = 32 - CACHE_BITS };
-INLINE uint32_t cache_entry(uint32_t value, int shift) { return value * 0x1e35a7bdu >> shift; }
-
-INLINE void
-add_pixel(Tokens *t, size_t i, int shift)
-{
-	const uint32_t value = t->values[i], entry = cache_entry(value, shift);
-	const int known = t->cache[entry] == value;
-	const unsigned symbol = known ? GREENS + entry : value >> 8 & 255;
-	t->cache[entry] = value;
-	t->symbols[i] = symbol;
-	t->pixels++;
-	t->greens[symbol]++;
-	t->others[0][value >> 16 & 255] += !known;
-	t->others[1][value & 255] += !known;
-	t->others[2][value >> 24] += !known;
-}
-
-INLINE void
-add_copy(Tokens *t, unsigned length, unsigned code)
-{
-	const uint32_t a = prefix_token(length, LITERALS), b = prefix_token(code, 0);
-	t->commands[t->count++] = (Command) { t->pixels, (length - 1) << 20 | (code - 1) };
-	t->pixels = 0;
-	t->greens[a & (SYMBOLS - 1)]++;
-	t->distances[b & 63]++;
-	t->more += (a >> TOKEN_MORE & 15) + (code > 2 ? 30 - __builtin_clz(code - 1) : 0);
-}
-
-/* The entries of the tables for prefix codes: the bits of the code at the top,
- * and their number in the lowest bits */
+/* The entries of the tables for writing have the bits of a code at the top,
+ * and their number in the lowest bits. */
 INLINE uint64_t
 entry(uint32_t code)
 {
@@ -103,70 +54,183 @@ typedef struct {
 	uint64_t used;
 } Top;
 
+/* So many bits can be added at once: there are up to 7 already, and the number
+ * of bits in the last entry must not reach them. */
+enum { MOST_BITS = 64 - 7 - 6 };
+
 INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 
-/* Add an entry to the local variables of a loop, or some which are joined:
- * `sum` has their number of bits in the lowest six. */
-#define APPEND(entry, sum) (bits = down(bits, sum) | (entry), used += (sum) & 63)
+/* Add an entry to the local variables of a loop. */
+#define APPEND(entry) (bits = down(bits, entry) | (entry), used += (entry) & 63)
 #define FLUSH() ({ const uint64_t x_ = __builtin_rotateleft64(bits, used); memcpy(out, &x_, 8); out += used >> 3; used &= 7; })
 
-/* The entries for all tokens */
-typedef struct {
-	uint64_t greens[ALPHABET], others[3][LITERALS], distances[DISTANCES];
-	int transparent;           /* does alpha take any bits? */
-} Codes;
+/* Offsets of entries have 16 bits, so a table with this many has all of them. */
+enum { TABLE = (1 << 16) / 8 + 1 };
+#define AT(table, offset) (*(const uint64_t *) ((const uint8_t *) (table) + (offset)))
 
-/* Where write_tokens() goes on */
-typedef struct {
-	const Command *command, *end;
-	size_t pixels;             /* before this command */
-} Progress;
+/* No entry has more than MOST_BITS, so its lowest byte only has their number,
+ * and that of a sum of four entries the number for all four. */
+#define LENGTHS(sum) ((sum) & 255)
+_Static_assert(4 * MOST_BITS < 256 && MOST_BITS <= 64 - 8, "");
 
-/* Write the tokens for the pixels from i to end. The result is larger than the
- * end if the last copy is. */
-STEP size_t
-write_tokens(Top *to, const Tokens *t, const Codes *c, Progress *progress, size_t i, size_t end)
+/* Append four entries, whose offsets are in `k`. Nearly always, they fit
+ * together. */
+#define FOUR(table, k) ({ \
+	const uint64_t k_ = (k), a_ = AT(table, k_ & 0xffff), b_ = AT(table, k_ >> 16 & 0xffff), c_ = AT(table, k_ >> 32 & 0xffff), d_ = AT(table, k_ >> 48); \
+	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
+	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
+		bits = down(down(down(down(bits, a_) | a_, b_) | b_, c_) | c_, d_) | d_; \
+		used += sum_; \
+		FLUSH(); \
+	} \
+	else { \
+		APPEND(a_); FLUSH(); APPEND(b_); FLUSH(); APPEND(c_); FLUSH(); APPEND(d_); FLUSH(); \
+	} \
+})
+
+/* ---- Tokens ---- */
+
+/* A token is a pixel or a copy. It has up to seven items, one after the other:
+ * symbols of the five prefix codes, or up to RAW_BITS bits as they are. They
+ * have one table for their entries. */
+enum {
+	RAW_BITS = 6,
+	REDS = ALPHABET,
+	BLUES = REDS + LITERALS,
+	ALPHAS = BLUES + LITERALS,
+	FARS = ALPHAS + LITERALS,  /* the prefixes of the distances */
+	RAW = FARS + DISTANCES,    /* 1 << n | the value of n bits */
+	ITEMS = RAW + (2 << RAW_BITS),
+	COUNTS = 1 << 12,
+	COPY_ITEMS = 7,
+	SLACK = 8,                 /* items that can be written or read behind the end */
+};
+_Static_assert(ITEMS <= COUNTS && COUNTS < TABLE, "");
+
+/* Eight times its number, which is the offset of its entry */
+typedef uint16_t Item;
+#define ITEM(number) ((number) * 8)
+
+typedef struct {
+	const uint32_t *values;    /* the pixels after all transforms */
+	Item *items;
+	size_t count, room;
+	int each;                  /* items of a pixel, without alpha if that is always the same */
+	int shift;                 /* 32 - the bits of the cache */
+	uint32_t cache[1 << CACHE_BITS];
+	uint32_t uses[COUNTS];     /* of each number */
+} Tokens;
+
+/* Make sure that there is room for more items. Returns 0 if memory runs out. */
+static int
+reserve_items(Tokens *t, size_t more)
+{
+	const size_t need = t->count + more + SLACK;
+	if (need <= t->room)
+		return 1;
+	const size_t room = need > t->room + t->room / 2 ? need : t->room + t->room / 2;
+	Item *const items = realloc(t->items, room * sizeof(Item));
+	if (!items)
+		return 0;
+	t->items = items;
+	t->room = room;
+	return 1;
+}
+
+/* As the format defines it, for a cache with 2^(32 - shift) entries */
+INLINE uint32_t cache_entry(uint32_t value, int shift) { return value * 0x1e35a7bdu >> shift; }
+
+/* The items of a new pixel: green, red, blue, alpha */
+INLINE uint64_t
+spread(uint32_t value)
+{
+	const vec x = wasm_u16x8_extend_low_u8x16(wasm_i32x4_splat(value)), first = wasm_i64x2_splat((uint64_t) REDS << 16 | (uint64_t) BLUES << 32 | (uint64_t) ALPHAS << 48);
+	return wasm_i64x2_extract_lane(wasm_i16x8_shl(wasm_i16x8_add(wasm_i16x8_shuffle(x, x, 1, 2, 0, 3, 4, 5, 6, 7), first), 3), 0);
+}
+
+/* Add the items of a pixel: its entry in the cache, or all of them. */
+INLINE Item *
+add_pixel(Item *to, uint32_t value, uint32_t *cache, int shift, int each)
+{
+	const uint32_t place = cache_entry(value, shift);
+	const int known = cache[place] == value;
+	const uint64_t items = known ? ITEM(GREENS + place) : spread(value);
+	cache[place] = value;
+	memcpy(to, &items, 8);
+	return to + (known ? 1 : each);
+}
+
+/* Add a length or the code of a distance: a prefix, and the bits after it. */
+INLINE Item *
+add_number(Item *to, unsigned x, unsigned first)
+{
+	if (--x < 2) {
+		*to++ = ITEM(first + x);
+		return to;
+	}
+	int bits = 30 - __builtin_clz(x);
+	*to++ = ITEM(first + 2 * bits + (x >> bits));
+	x &= (1u << bits) - 1;
+	for (; bits > RAW_BITS; bits -= RAW_BITS, x >>= RAW_BITS)
+		*to++ = ITEM(RAW + (1 << RAW_BITS) + (x & ((1 << RAW_BITS) - 1)));
+	if (bits)
+		*to++ = ITEM(RAW + (1 << bits) + x);
+	return to;
+}
+
+INLINE Item *
+add_copy(Item *to, unsigned length, unsigned code)
+{
+	return add_number(add_number(to, length, LITERALS), code, FARS);
+}
+
+/* The cache of a decoder also gets the pixels of copies. Those which equal the
+ * left one are in it already. */
+INLINE void
+see_copy(uint32_t *cache, int shift, const uint32_t *values, const uint8_t *left, size_t i, size_t end)
+{
+	while (i < end) {
+		const unsigned same = run_at(left, i);
+		if (same) {
+			i += same;
+			continue;
+		}
+		const uint32_t value = values[i++];
+		cache[cache_entry(value, shift)] = value;
+	}
+}
+
+STEP void
+count_items(const Item *items, size_t n, uint32_t *uses)
+{
+	for (; n >= 4; n -= 4, items += 4) {
+		uint64_t k;
+		memcpy(&k, items, 8);
+		uses[k >> 3 & (COUNTS - 1)]++;
+		uses[k >> 19 & (COUNTS - 1)]++;
+		uses[k >> 35 & (COUNTS - 1)]++;
+		uses[k >> 51 & (COUNTS - 1)]++;
+	}
+	for (; n > 0; n--)
+		uses[*items++ >> 3 & (COUNTS - 1)]++;
+}
+
+STEP void
+write_items(Top *to, const uint64_t *table, const Item *items, size_t n)
 {
 	uint8_t *out = to->out;
-	uint64_t bits = to->bits, used = to->used;
-	size_t pixels = progress->pixels;
-	while (i < end) {
-		const size_t stop = pixels < end - i ? i + pixels : end;
-		pixels -= stop - i;
-		for (; i < stop; i++) {
-			const uint32_t value = t->values[i], symbol = t->symbols[i];
-			const uint64_t rest = (uint64_t) (symbol >= GREENS) - 1;
-			const uint64_t green = c->greens[symbol], red = c->others[0][value >> 16 & 255] & rest,
-				blue = c->others[1][value & 255] & rest;
-			APPEND(green, green);
-			APPEND(red, red);
-			APPEND(blue, blue);
-			FLUSH();
-			if (c->transparent) {
-				const uint64_t alpha = c->others[2][value >> 24] & rest;
-				APPEND(alpha, alpha);
-				FLUSH();
-			}
-		}
-		if (i == end)
-			break;
-		const uint32_t copy = progress->command->copy, length = (copy >> 20) + 1, code = (copy & 0xfffff) + 1;
-		const uint32_t a = prefix_token(length, LITERALS), b = prefix_token(code, 0);
-		const uint64_t first = c->greens[a & (SYMBOLS - 1)], second = c->distances[b & 63];
-		const uint64_t more = a >> TOKEN_MORE & 15, far = code > 2 ? 30 - __builtin_clz(code - 1) : 0;
-		APPEND(first, first);
-		APPEND((uint64_t) (a >> TOKEN_BITS) << (-more & 63), more);
-		APPEND(second, second);
-		FLUSH();
-		APPEND((uint64_t) (code - 1) << (-far & 63), far);
-		FLUSH();
-		i += length;
-		progress->command++;
-		pixels = progress->command < progress->end ? progress->command->pixels : SIZE_MAX;
+	uint64_t bits = to->bits, used = to->used, k;
+	for (; n >= 4; n -= 4, items += 4) {
+		memcpy(&k, items, 8);
+		FOUR(table, k);
 	}
-	progress->pixels = pixels;
+	if (n) {
+		/* Those behind the end become items without any bits. */
+		const uint64_t some = ((uint64_t) 1 << 16 * n) - 1, nothing = ITEM(RAW + 1) * (uint64_t) 0x0001000100010001;
+		memcpy(&k, items, 8);
+		FOUR(table, (k & some) | (nothing & ~some));
+	}
 	*to = (Top) { out, bits, used };
-	return i;
 }
 
 /* ---- Predictions ---- */
@@ -418,21 +482,11 @@ join(uint64_t first, uint64_t second)
 typedef struct {
 	uint64_t green[LITERALS], red[LITERALS], blue[LITERALS], alpha[LITERALS];
 	uint64_t pair[32 * 32];        /* red and blue from -16 to 15 */
-	uint64_t *all;                 /* the same from -8 to 7, and green from -16 to 15 */
+	uint64_t *all;                 /* the same from -8 to 7, and green from -16 to 15: a TABLE */
 	int transparent;
 	int joined;                    /* are there joint entries? */
 } Tables;
-enum {
-	ALL = 32 * 16 * 16,
-	/* So many bits can be added at once: there are up to 7 already, and the
-	 * length of the last entry must not reach them. */
-	MOST_BITS = 64 - 7 - 6,
-};
-
-/* No joint entry has more than MOST_BITS, so its lowest byte only has the
- * length, and that of a sum of four entries the sum of their lengths. */
-#define LENGTHS(sum) ((sum) & 255)
-_Static_assert(4 * MOST_BITS < 256 && MOST_BITS <= 64 - 8, "");
+_Static_assert(32 * 16 * 16 < TABLE, "");
 
 STEP void
 fill_tables(Tables *t)
@@ -459,24 +513,7 @@ fill_tables(Tables *t)
 		}
 }
 
-#define AT(table, offset) (*(const uint64_t *) ((const uint8_t *) (table) + (offset)))
-
-/* Append the entries of four pixels, whose offsets in the table are in `k`. */
-#define FOUR(k) ({ \
-	const uint64_t k_ = (k), a_ = AT(all, k_ & 0xffff), b_ = AT(all, k_ >> 16 & 0xffff), c_ = AT(all, k_ >> 32 & 0xffff), d_ = AT(all, k_ >> 48); \
-	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
-	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
-		bits = down(down(down(down(bits, a_) | a_, b_) | b_, c_) | c_, d_) | d_; \
-		used += sum_; \
-		FLUSH(); \
-	} \
-	else { \
-		APPEND(a_, a_); FLUSH(); APPEND(b_, b_); FLUSH(); \
-		APPEND(c_, c_); FLUSH(); APPEND(d_, d_); FLUSH(); \
-	} \
-})
-
-/* The same for two pixels. Each has the offset for red and blue, then that for
+/* The same for two pixels. Each has the offset of its pair, then that of its
  * green. */
 #define TWO(k) ({ \
 	const uint64_t k_ = (k), a_ = AT(t->pair, k_ & 0xffff), b_ = AT(t->green, k_ >> 16 & 0xffff), c_ = AT(t->pair, k_ >> 32 & 0xffff), d_ = AT(t->green, k_ >> 48); \
@@ -487,8 +524,7 @@ fill_tables(Tables *t)
 		FLUSH(); \
 	} \
 	else { \
-		APPEND(b_, b_); APPEND(a_, a_); FLUSH(); \
-		APPEND(d_, d_); APPEND(c_, c_); FLUSH(); \
+		APPEND(b_); APPEND(a_); FLUSH(); APPEND(d_); APPEND(c_); FLUSH(); \
 	} \
 })
 
@@ -511,7 +547,7 @@ write_noisy(Top *to, const Tables *tables, const uint8_t *groups, const uint32_t
 					const vec k = wasm_i8x16_add(now, SPLAT32(0x081008));
 					if (__builtin_expect(none(wasm_v128_and(k, SPLAT32(0xfff0e0f0))), 1)) {
 						const vec offsets = wasm_i32x4_dot_i16x8(k, PAIR16(8, 128));
-						FOUR(wasm_i64x2_extract_lane(wasm_u16x8_narrow_i32x4(offsets, offsets), 0));
+						FOUR(all, wasm_i64x2_extract_lane(wasm_u16x8_narrow_i32x4(offsets, offsets), 0));
 						continue;
 					}
 				}
@@ -528,13 +564,13 @@ write_noisy(Top *to, const Tables *tables, const uint8_t *groups, const uint32_t
 		for (const int few = x + 4 < stop ? x + 4 : stop; x < few; x++) {
 			const uint32_t value = p[x];
 			const uint64_t green = t->green[value >> 8 & 255], red = t->red[value >> 16 & 255], blue = t->blue[value & 255];
-			APPEND(green, green);
-			APPEND(red, red);
-			APPEND(blue, blue);
+			APPEND(green);
+			APPEND(red);
+			APPEND(blue);
 			FLUSH();
 			if (t->transparent) {
 				const uint64_t alpha = t->alpha[value >> 24];
-				APPEND(alpha, alpha);
+				APPEND(alpha);
 				FLUSH();
 			}
 		}
@@ -598,24 +634,25 @@ fill_entries(uint64_t *entries, const uint32_t *codes, int n)
 		entries[i] = entry(codes[i]);
 }
 
-/* Write the codes for the tokens. The result is the number of all their bits. */
+/* Write the codes for the items, and fill their table. The result is the number
+ * of all their bits. */
 static size_t
-write_token_codes(Bits *b, const Tokens *t, int greens, Codes *c)
+write_item_codes(Bits *b, const uint32_t *uses, int greens, uint64_t *table)
 {
-	uint32_t codes[ENTRIES(ALPHABET)] = { 0 };
-	size_t bits = t->more + write_code(b, t->greens, greens, codes);
-	fill_entries(c->greens, codes, ALPHABET);
-	c->transparent = 0;
-	for (int i = 0; i < 3; i++) {
-		memset(codes, 0, sizeof(*codes) * LITERALS);
-		const size_t more = write_code(b, t->others[i], LITERALS, codes);
-		fill_entries(c->others[i], codes, LITERALS);
-		c->transparent = more > 0;       /* the last one is for alpha */
-		bits += more;
+	const int firsts[5] = { 0, REDS, BLUES, ALPHAS, FARS }, sizes[5] = { greens, LITERALS, LITERALS, LITERALS, DISTANCES };
+	size_t bits = 0;
+	for (int i = 0; i < 5; i++) {
+		uint32_t codes[ENTRIES(ALPHABET)];
+		memset(codes, 0, sizeof(*codes) * sizes[i]);
+		bits += write_code(b, uses + firsts[i], sizes[i], codes);
+		fill_entries(table + firsts[i], codes, sizes[i]);
 	}
-	memset(codes, 0, sizeof(*codes) * LITERALS);
-	bits += write_code(b, t->distances, DISTANCES, codes);
-	fill_entries(c->distances, codes, DISTANCES);
+	for (int n = 0; n <= RAW_BITS; n++)
+		for (int x = 0; x < 1 << n; x++) {
+			const int k = RAW + (1 << n) + x;
+			table[k] = entry(n << 16 | x);
+			bits += (size_t) uses[k] * n;
+		}
 	return bits;
 }
 
@@ -642,20 +679,19 @@ write_noisy_codes(Bits *b, Uses uses, int transparent, Tables *t)
 	return bits;
 }
 
-/* Room for the tokens of n pixels. Each copy has at least `least` of them. */
+/* The items of a picture, whose values and masks are in `v`. There is room for
+ * some at first. */
 static Tokens *
-tokens_new(Vp8l *v, size_t n, size_t least)
+tokens_new(Vp8l *v, size_t n, size_t some, int cache_bits)
 {
 	if (!make_tables(v, n, n + 8))
 		return NULL;
 	Tokens *t = calloc(1, sizeof(Tokens));
-	if (!t)
-		return NULL;
-	t->values = v->tokens;
-	t->symbols = malloc(sizeof(*t->symbols) * n);
-	t->commands = t->symbols ? malloc(sizeof(*t->commands) * (n / least + 2)) : NULL;
-	if (!t->commands) {
-		free(t->symbols);
+	if (t) {
+		t->values = v->tokens;
+		t->shift = 32 - cache_bits;
+	}
+	if (t && !reserve_items(t, some)) {
 		free(t);
 		return NULL;
 	}
@@ -665,8 +701,8 @@ tokens_new(Vp8l *v, size_t n, size_t least)
 static void
 tokens_free(Tokens *t)
 {
-	free(t->symbols);
-	free(t->commands);
+	if (t)
+		free(t->items);
 	free(t);
 }
 
@@ -748,47 +784,39 @@ find_copy(const Vp8l *v, int32_t *places, const uint32_t *p, size_t i, size_t n,
 	return best;
 }
 
-/* The cache of a decoder also gets the pixels of copies. Those which equal the
- * left one are in it already. */
-INLINE void
-see_copy(Tokens *t, const uint8_t *left, size_t i, size_t end, int shift)
+/* Find the tokens of a drawing for the pixels from i on, until `end` or the
+ * end of a copy behind it. The result is where the next ones begin. */
+STEP size_t
+find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t i, size_t end, size_t n, int w)
 {
+	const uint32_t *const values = t->values;
+	uint32_t *const cache = t->cache;
+	const int shift = t->shift, each = t->each;
+	Item *to = t->items + t->count;
+	Copy c = find_copy(v, places, values, i, n, w);
 	while (i < end) {
-		const unsigned same = run_at(left, i);
-		if (same) {
-			i += same;
-			continue;
-		}
-		const uint32_t value = t->values[i++];
-		t->cache[cache_entry(value, shift)] = value;
-	}
-}
-
-STEP void
-find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t n, int w, int shift)
-{
-	Copy c = find_copy(v, places, t->values, 0, n, w);
-	for (size_t i = 0; i < n;) {
 		if (c.gain > 0 && c.length < 16 && i + 1 < n) {
 			/* Is there a better one from the next pixel on? */
-			const Copy next = find_copy(v, places, t->values, i + 1, n, w);
+			const Copy next = find_copy(v, places, values, i + 1, n, w);
 			if (next.gain > c.gain + 4) {
-				add_pixel(t, i++, shift);
+				to = add_pixel(to, values[i++], cache, shift, each);
 				c = next;
 				continue;
 			}
 		}
 		if (c.gain <= 0)
-			add_pixel(t, i++, shift);
+			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
-			add_copy(t, c.length, c.code);
+			to = add_copy(to, c.length, c.code);
 			if (c.code != 2)
-				see_copy(t, v->left, i, i + c.length, shift);
+				see_copy(cache, shift, values, v->left, i, i + c.length);
 			i += c.length;
 		}
 		if (i < n)
-			c = find_copy(v, places, t->values, i, n, w);
+			c = find_copy(v, places, values, i, n, w);
 	}
+	t->count = to - t->items;
+	return i;
 }
 
 /* The result is whether all pixels are opaque. */
@@ -817,16 +845,25 @@ write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cac
 {
 	const size_t n = (size_t) w * h;
 	int status = 413;
-	Tokens *const t = tokens_new(v, n, LEAST_COPY);
-	Codes *const c = malloc(sizeof(Codes));
+	Tokens *const t = tokens_new(v, n, n / 4, cache_bits);
+	uint64_t *const table = malloc(sizeof(uint64_t) * TABLE);
 	int32_t *const places = malloc(sizeof(int32_t) * WAYS << PLACE_BITS);
-	if (!t || !c || !places || !buffer_reserve(out, HEAD_ROOM + WIDE_CODE_ROOM + 4 * CODE_ROOM))
+	if (!t || !table || !places || !buffer_reserve(out, HEAD_ROOM + WIDE_CODE_ROOM + 4 * CODE_ROOM))
 		goto done;
-	const int opaque = less_green_all(pixels, stride, w, h, t->values);
+	const int opaque = less_green_all(pixels, stride, w, h, v->tokens);
 	compare_pixels(t->values, n, w, v->above);
 	compare_pixels(t->values, n, 1, v->left);
 	memset(places, 255, sizeof(int32_t) * WAYS << PLACE_BITS);
-	find_copies(v, t, places, n, w, 32 - cache_bits);
+	t->each = 4 - opaque;
+	t->uses[ALPHAS + 255] = opaque;
+	for (size_t i = 0; i < n;) {
+		const size_t end = n - i < CHUNK ? n : i + CHUNK, start = t->count;
+		/* Every token has at most four items for each of its pixels. */
+		if (!reserve_items(t, 4 * (end - i) + COPY_ITEMS))
+			goto done;
+		i = find_copies(v, t, places, i, end, n, w);
+		count_items(t->items + start, t->count - start, t->uses);
+	}
 
 	Bits b = { out->data + out->size, 0, 0 };
 	write_size(&b, w, h, opaque);
@@ -834,7 +871,7 @@ write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cac
 	put(&b, 1 | 2 << 1, 4);
 	put(&b, 1 | cache_bits << 1, 6);
 	spill(&b);
-	const size_t bits = write_token_codes(&b, t, GREENS + (1 << cache_bits), c), head = b.out - out->data - out->size, size = head + (b.used + bits + 7) / 8;
+	const size_t bits = write_item_codes(&b, t->uses, GREENS + (1 << cache_bits), table), head = b.out - out->data - out->size, size = head + (b.used + bits + 7) / 8;
 	status = 415;
 	if (size > 4 * n + VP8L_MORE)
 		goto done;
@@ -842,15 +879,13 @@ write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cac
 	if (!buffer_reserve(out, size + 16))
 		goto done;
 	Top to = { out->data + out->size + head, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	Progress progress = { t->commands, t->commands + t->count, t->count ? t->commands->pixels : SIZE_MAX };
-	write_tokens(&to, t, c, &progress, 0, n);
+	write_items(&to, table, t->items, t->count);
 	out->size = to.out - out->data + (to.used > 0);
 	status = 0;
 done:
 	free(places);
-	free(c);
-	if (t)
-		tokens_free(t);
+	free(table);
+	tokens_free(t);
 	return status;
 }
 
@@ -921,20 +956,33 @@ STEP size_t
 find_runs(const Vp8l *v, Tokens *t, size_t i, size_t end)
 {
 	const uint8_t *const above = v->above, *const left = v->left;
+	const uint32_t *const values = t->values;
+	uint32_t *const cache = t->cache;
+	const int each = t->each;
+	Item *to = t->items + t->count;
 	while (i < end) {
 		const unsigned pixels = until_run(above, left, i);
 		const size_t stop = pixels < end - i ? i + pixels : end;
 		for (; i < stop; i++)
-			add_pixel(t, i, CACHE_SHIFT);
+			to = add_pixel(to, values[i], cache, 32 - CACHE_BITS, each);
 		if (i == end || pixels == 49)
 			continue;
 		const unsigned a = run_of(above, i), b = run_of(left, i), length = a >= b ? a : b;
-		add_copy(t, length, a >= b ? 1 : 2);
+		to = add_copy(to, length, a >= b ? 1 : 2);
 		if (a >= b)
-			see_copy(t, left, i, i + length, CACHE_SHIFT);
+			see_copy(cache, 32 - CACHE_BITS, values, left, i, i + length);
 		i += length;
 	}
+	t->count = to - t->items;
 	return i;
+}
+
+/* The cache of a decoder also gets the noisy pixels. */
+STEP void
+see_pixels(Tokens *t, size_t i, size_t end)
+{
+	for (; i < end; i++)
+		t->cache[cache_entry(t->values[i], 32 - CACHE_BITS)] = t->values[i];
 }
 
 /* The first tile behind x of the other kind, calm or noisy */
@@ -948,23 +996,34 @@ span_end(const Photo *s, const uint8_t *groups, int x)
 	return tx * TILE < s->w ? tx * TILE : s->w;
 }
 
-STEP void
+/* Find the tokens of all calm tiles. Those for the calm tiles next to each other
+ * in a row of pixels come behind two numbers: how many items there are, and
+ * how far the last run goes on behind these tiles. */
+static int
 find_photo_tokens(const Vp8l *v, const Photo *s, Tokens *t)
 {
 	size_t i = 0;
 	for (int y = 0; y < s->h; y++) {
 		const uint8_t *const groups = s->groups + (y >> TILE_BITS) * s->across;
 		const size_t row = (size_t) y * s->w;
+		if (!reserve_items(t, 4 * (size_t) s->w + s->across + 2 + COPY_ITEMS))
+			return 0;
 		while (i < row + s->w) {
 			const int x = i - row, end = span_end(s, groups, x);
 			if (groups[x >> TILE_BITS]) {
-				for (; i < row + end; i++)
-					t->cache[cache_entry(t->values[i], CACHE_SHIFT)] = t->values[i];
+				see_pixels(t, i, row + end);
+				i = row + end;
+				continue;
 			}
-			else
-				i = find_runs(v, t, i, row + end);
+			const size_t start = t->count;
+			t->count += 2;
+			i = find_runs(v, t, i, row + end);
+			t->items[start] = t->count - start - 2;
+			t->items[start + 1] = i - (row + end);
+			count_items(t->items + start + 2, t->count - start - 2, t->uses);
 		}
 	}
+	return 1;
 }
 
 /* Count the values of the noisy tiles in some rows. The result is how many
@@ -1011,28 +1070,30 @@ write_photo_as(Vp8l *v, const Photo *s, int opaque, Buffer *out)
 	const size_t n = (size_t) w * h, start = out->size, most = 4 * n + VP8L_MORE;
 	int status = 413;
 	Tokens *t = NULL;
-	Codes *c = NULL;
 	uint32_t *band = NULL;
 	Uses *const uses = calloc(noisy + 1, sizeof(Uses));
 	Tables *const tables = calloc(noisy + 1, sizeof(Tables));
-	uint64_t *const all = malloc((noisy + 1) * ALL * sizeof(uint64_t));
+	/* The first one is for the items of calm tiles. */
+	uint64_t *const all = malloc((noisy + 1) * TABLE * sizeof(uint64_t));
 	if (!uses || !tables || !all)
 		goto done;
 	if (s->calm) {
-		t = tokens_new(v, n, LEAST_RUN);
-		c = malloc(sizeof(Codes));
-		if (!t || !c)
+		t = tokens_new(v, n, n / 4, CACHE_BITS);
+		if (!t)
 			goto done;
-		int all = 1;
+		int all_opaque = 1;
 		for (int ty = 0; ty < s->down; ty++)
-			all &= predict_band(s, ty, t->values + (size_t) ty * TILE * w);
+			all_opaque &= predict_band(s, ty, v->tokens + (size_t) ty * TILE * w);
 		status = NOT_OPAQUE;
-		if (opaque && !all)
+		if (opaque && !all_opaque)
 			goto done;
 		status = 413;
 		compare_pixels(t->values, n, w, v->above);
 		compare_pixels(t->values, n, 1, v->left);
-		find_photo_tokens(v, s, t);
+		t->each = 4 - opaque;
+		t->uses[ALPHAS] = opaque;
+		if (!find_photo_tokens(v, s, t))
+			goto done;
 	}
 	else if (!(band = malloc(sizeof(uint32_t) * TILE * w)))
 		goto done;
@@ -1057,9 +1118,9 @@ write_photo_as(Vp8l *v, const Photo *s, int opaque, Buffer *out)
 		spill(&b);
 		write_image(&b, s->groups, NULL, tiles);
 	}
-	size_t bits = s->calm ? write_token_codes(&b, t, ALPHABET, c) : 0, size;
+	size_t bits = s->calm ? write_item_codes(&b, t->uses, ALPHABET, all) : 0, size;
 	for (int k = 0; k < noisy; k++) {
-		tables[k].all = is_small(uses[k]) ? all + k * ALL : NULL;
+		tables[k].all = is_small(uses[k]) ? all + (k + 1) * TABLE : NULL;
 		size = write_noisy_codes(&b, uses[k], !opaque, tables + k);
 		bits += size / PRIOR * weight / 256;
 		fill_tables(tables + k);
@@ -1073,9 +1134,7 @@ write_photo_as(Vp8l *v, const Photo *s, int opaque, Buffer *out)
 	if (!buffer_reserve(out, size + bits / 8 + bits / 256 + (size_t) TILE * w * 8 + 64))
 		goto done;
 	Top to = { out->data + start + size, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	Progress progress = { 0 };
-	if (s->calm)
-		progress = (Progress) { t->commands, t->commands + t->count, t->count ? t->commands->pixels : SIZE_MAX };
+	const Item *next = s->calm ? t->items : NULL;
 	size_t i = 0;
 	for (int ty = 0; ty < s->down; ty++) {
 		const uint8_t *const groups = s->groups + ty * s->across;
@@ -1106,8 +1165,11 @@ write_photo_as(Vp8l *v, const Photo *s, int opaque, Buffer *out)
 					write_noisy(&to, tables - 1, groups, t->values + row, x, end);
 					i = row + end;
 				}
-				else
-					i = write_tokens(&to, t, c, &progress, i, row + end);
+				else {
+					write_items(&to, all, next + 2, next[0]);
+					i = row + end + next[1];
+					next += 2 + next[0];
+				}
 			}
 		}
 	}
@@ -1118,9 +1180,7 @@ done:
 	free(all);
 	free(tables);
 	free(uses);
-	free(c);
-	if (t)
-		tokens_free(t);
+	tokens_free(t);
 	if (status)
 		out->size = start;
 	return status;
@@ -1152,7 +1212,7 @@ look_at(const uint32_t *pixels, int stride, int w, int h)
 		const uint32_t *const p = pixels + (size_t) y * stride, *const up = p - stride;
 		uint32_t left = p[0];
 		for (int x = 1; x < w; x++) {
-			const uint32_t now = p[x], place = cache_entry(now, CACHE_SHIFT);
+			const uint32_t now = p[x], place = cache_entry(now, 32 - CACHE_BITS);
 			const unsigned fresh = (now != left) & (now != up[x]);
 			l.fresh += fresh;
 			l.known += fresh & (cache[place] == now);
