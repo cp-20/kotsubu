@@ -1,5 +1,5 @@
-/* Reduces brightness and colors separately, for the lossy encoder. JPEG files
- * store both like WebP files do, so that nothing has to become RGB. */
+/* Reduces brightness and colors separately. JPEG files store both like lossy
+ * WebP files do, so nothing has to become RGB if a photo stays one. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,13 +15,18 @@ typedef struct {
 } Side;
 #define SIDE(s) ((s).after >= 1 && (s).after <= MOST_SAMPLES && (s).before >= 1 && (s).before <= MOST_SAMPLES && \
 	(s).samples >= 1 && (s).samples <= 64 && (s).per >= 1 && (s).per <= 64 && (s).from >= 1 && (s).from <= MOST_SAMPLES)
-/* Colors have half the size. */
-#define NEW_SAMPLES(side, color) ((color) ? ((side).after + 1) / 2 : (side).after)
+/* Colors can have half the size of the picture. */
+#define NEW_SAMPLES(side, half) ((half) ? ((side).after + 1) / 2 : (side).after)
+
+/* What the values of a result mean. The samples are those of JPEG files, which
+ * use all values of a byte. */
+enum Range { JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS };
 
 /* One of the three planes */
 typedef struct {
 	int from, w, h;            /* source columns, new columns and rows before exchanging both */
-	int color, flip, turn;     /* flip: the first row becomes the last one */
+	int half, flip, turn;      /* flip: the first row becomes the last one */
+	enum Range range;
 	int copy;                  /* no reduction */
 	Lanczos down;
 	Pair *rows;
@@ -44,7 +49,7 @@ typedef struct {
 	((p)->copy ? (p)->w == (p)->from && (p)->h == (p)->down.from : (p)->row_pairs >= 1 && (p)->vectors >= 1) && \
 	(p)->stride >= ROUND_UP(PLANE_W(p), PLANE_BLOCK(p)) && (p)->stride <= 1 << 14)
 #define ROUND_UP(n, multiple) (((n) + (multiple) - 1) & -(multiple))
-#define PLANE_BLOCK(p) ((p)->color ? 8 : 16)
+#define PLANE_BLOCK(p) ((p)->half ? 8 : 16)
 #define PLANE_W(p) ((p)->turn ? (p)->h : (p)->w)
 #define PLANE_H(p) ((p)->turn ? (p)->w : (p)->h)
 /* Its buffers belong to it. */
@@ -80,19 +85,18 @@ typedef struct {
 	object((p)->out, PRODUCT(ROUND_UP(PLANE_H(p), PLANE_BLOCK(p)), (p)->stride)))
 #define PLANE_OWNED(p) (OWNED((p)->rows) && OWNED((p)->offsets) && OWNED((p)->weights) && OWNED((p)->sums) && OWNED((p)->lines))
 
-/* The samples are those of JPEG files, and the results those of WebP files,
- * which have colors at half the size. The EXIF orientation applies to the
- * result. That goes to out, whose rows are stride bytes apart, and consists
- * of complete macroblocks: what is behind the picture repeats its edge.
- * Returns NULL if memory runs out. */
-Plane *plane_new(Side x, Side y, int orientation, int color, uint8_t *out, int stride)
+/* half: the result has a sample for 2 × 2 pixels. The EXIF orientation applies
+ * to it. It goes to out, whose rows are stride bytes apart, and consists of
+ * complete macroblocks of 16 × 16 pixels: what is behind the picture repeats
+ * its edge. Returns NULL if memory runs out. */
+Plane *plane_new(Side x, Side y, int orientation, int half, enum Range range, uint8_t *out, int stride)
 PROMISE(
 	needs(SIDE(x) && SIDE(y) && orientation >= 1 && orientation <= 8 && stride <= 1 << 14)
-	needs(stride >= ROUND_UP(NEW_SAMPLES((orientation >= 5 ? y : x), color), color ? 8 : 16))
+	needs(stride >= ROUND_UP(NEW_SAMPLES((orientation >= 5 ? y : x), half), half ? 8 : 16))
 	writes(heap)
 	gives(returned == NULL || (PLANE(returned) && returned->out == out && returned->stride == stride))
-	gives(returned == NULL || (returned->turn == (orientation >= 5) && !returned->color == !color &&
-		returned->w == NEW_SAMPLES(x, color) && returned->h == NEW_SAMPLES(y, color)))
+	gives(returned == NULL || (returned->turn == (orientation >= 5) && !returned->half == !half &&
+		returned->w == NEW_SAMPLES(x, half) && returned->h == NEW_SAMPLES(y, half)))
 	gives(returned == NULL || (returned->from == x.from && returned->down.from == y.from))
 	gives(returned == NULL || (heap_grew(PLANE_BYTES(returned)) && heap_peak(PLANE_BYTES(returned) + SPARE_BYTES(returned))))
 );

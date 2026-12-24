@@ -117,7 +117,7 @@ encode_still(Image *img, WebPConfig *config, Output *out)
 		.progressive = img->target == JPEG_OUT, .careful = img->careful,
 		.profile = img->profile.bytes, .profile_size = img->profile.size,
 	};
-	return jpeg_write(&settings, img->frame, out) ? 0 : 413;
+	return (img->planes ? jpeg_write_planes(&settings, img->planes, out) : jpeg_write(&settings, img->frame, out)) ? 0 : 413;
 }
 
 static int
@@ -216,7 +216,7 @@ proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, 
 {
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .budget = budget, .general = !!rw, .careful = careful,
-		.lossless = quality == 100 && target == WEBP_OUT };
+		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
 	WebPConfig config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, effort, img.lossless);

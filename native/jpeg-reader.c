@@ -1427,15 +1427,15 @@ choose_space(JpegReader *r)
 static void
 choose_sizes(JpegReader *r, const Image *img, int size, int planes)
 {
-	const int across = 8 * r->most_h, down = 8 * r->most_v;
+	const int across = 8 * r->most_h, down = 8 * r->most_v, half = !img->whole_colors;
 	for (int i = 0; i < r->components; i++) {
 		Component *const c = &r->component[i];
 		c->size = size;
 		if (i && planes) {
-			/* The result has half as many colors in each direction. */
+			/* At least one sample for each color of the result */
 			c->size = 1;
-			while (c->size < 8 && (divide_up(r->w * c->h * c->size, across) < (img->width + 1) / 2 ||
-				divide_up(r->h * c->v * c->size, down) < (img->height + 1) / 2))
+			while (c->size < 8 && (divide_up(r->w * c->h * c->size, across) < (img->width + half) >> half ||
+				divide_up(r->h * c->v * c->size, down) < (img->height + half) >> half))
 				c->size *= 2;
 		}
 		/* Decoding more frequencies of the colors is better than
@@ -1462,20 +1462,21 @@ start_planes(JpegReader *r, Image *img, int orientation)
 	int status = prepare_planes(img, orientation);
 	if (status)
 		return status;
-	const int stride = vp8_stride(img->width), rows = vp8_rows(img->height);
+	const int stride = vp8_stride(img->width), rows = vp8_rows(img->height), webp = img->target == WEBP_OUT;
 	uint8_t *out = img->planes;
 	for (int i = 0; i < r->components; i++) {
 		Component *const c = &r->component[i];
 		const Side x = { r->w, w, c->h * c->size, 8 * r->most_h, c->width }, y = { r->h, h, c->v * c->size, 8 * r->most_v, c->height };
-		c->plane = plane_new(x, y, orientation, i > 0, out, i ? stride / 2 : stride);
-		out += i ? stride / 2 * (rows / 2) : stride * rows;
+		const int half = i && !img->whole_colors;
+		c->plane = plane_new(x, y, orientation, half, !webp ? JPEG_RANGE : i ? WEBP_COLORS : WEBP_BRIGHTNESS, out, stride >> half);
+		out += (stride >> half) * (rows >> half);
 		if (!c->plane)
 			return 413;
 		/* With some more room than necessary, moving the rows is rare. */
 		c->room = 2 * (plane_window(c->plane) + c->v * c->size);
 	}
 	if (r->components == 1)
-		memset(out, 128, stride * rows / 2);
+		memset(out, 128, img->whole_colors ? 2 * stride * rows : stride * rows / 2);
 	return 0;
 }
 
@@ -1512,7 +1513,9 @@ start(JpegReader *r, Image *img, int whole)
 	img->transpose = orientation >= 5;
 	if ((status = dimensions_limit(img, r->w, r->h, MOST_JPEG_PIXELS)))
 		return status;
-	const int size = jpeg_scale(r->w, r->h, img->width, img->height), planes = img->target == WEBP_OUT && !img->lossless && r->space == YCC;
+	const int size = jpeg_scale(r->w, r->h, img->width, img->height);
+	/* Does a photo stay one? */
+	const int planes = r->space == YCC && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);
 	r->out_w = reduced(r->w, size);
 	r->out_h = reduced(r->h, size);
 	img->pad_x = padding(r->w, size);

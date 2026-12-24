@@ -11,7 +11,7 @@ samples(const Side *s, int pixels)
 	return (pixels * s->samples + s->per - 1) / s->per;
 }
 
-static Error errors[2];            /* brightness, colors */
+static Error errors[3];            /* for each range */
 static int windows;
 
 /* Pass the source rows in groups. Only those which are still necessary are
@@ -38,14 +38,14 @@ reduce(Plane *p, const uint8_t *src, int w, int h, const char *name)
 	}
 }
 
-/* The weights for each new sample along an axis. Colors have a new sample
- * for two pixels. flip: the result starts at the other end of the picture,
- * which can be in the middle of its last color. */
+/* The weights for each new sample along an axis. With half the size, there is a
+ * new sample for two pixels. flip: the result starts at the other end of the
+ * picture, which can be in the middle of its last sample. */
 static double *
-axis(const Side *s, int from, int to, int color, int flip)
+axis(const Side *s, int from, int to, int half, int flip)
 {
 	double *const w = malloc((size_t) from * to * sizeof(double));
-	const double extent = (double) s->before * s->samples / s->per, step = extent / s->after * (color ? 2 : 1);
+	const double extent = (double) s->before * s->samples / s->per, step = extent / s->after * (half ? 2 : 1);
 	for (int i = 0; i < to; i++) {
 		const double at = (i + 0.5) * step;
 		lanczos_weights(w + i * from, from, (flip ? extent - at : at) - 0.5, step);
@@ -53,18 +53,29 @@ axis(const Side *s, int from, int to, int color, int flip)
 	return w;
 }
 
+/* An exact sample in the range of the result */
+static double
+in_range(double sample, enum Range range)
+{
+	switch (range) {
+	case WEBP_BRIGHTNESS: return fmin(fmax(16 + sample * 219 / 255, 16), 235);
+	case WEBP_COLORS: return fmin(fmax(128 + (sample - 128) * 224 / 255, 0), 255);
+	default: return fmin(fmax(sample, 0), 255);
+	}
+}
+
 static void
-check(Side x, Side y, int color, int orientation)
+check(Side x, Side y, int half, enum Range range, int orientation)
 {
 	const enum Kind kind = some(KINDS);
 	const int w = samples(&x, x.before), h = samples(&y, y.before);
-	const int new_w = color ? (x.after + 1) / 2 : x.after, new_h = color ? (y.after + 1) / 2 : y.after;
+	const int new_w = half ? (x.after + 1) / 2 : x.after, new_h = half ? (y.after + 1) / 2 : y.after;
 	/* The result with its orientation, in complete macroblocks */
 	const int turned = orientation >= 5, out_w = turned ? new_h : new_w, out_h = turned ? new_w : new_h;
-	const int block = color ? 8 : 16, stride = (out_w + block - 1) / block * block, rows = (out_h + block - 1) / block * block;
+	const int block = half ? 8 : 16, stride = (out_w + block - 1) / block * block, rows = (out_h + block - 1) / block * block;
 	char name[200];
-	snprintf(name, sizeof(name), "%dx%d (%dx%d samples) to %dx%d, %s, orientation %d, kind %d",
-		x.before, y.before, w, h, x.after, y.after, color ? "color" : "brightness", orientation, kind);
+	snprintf(name, sizeof(name), "%dx%d (%dx%d samples) to %dx%d%s, range %d, orientation %d, kind %d",
+		x.before, y.before, w, h, x.after, y.after, half ? " with half the size" : "", range, orientation, kind);
 
 	uint8_t *const src = malloc((size_t) w * h), *const out = malloc((size_t) stride * rows);
 	double *const in = malloc((size_t) w * h * sizeof(double));
@@ -72,13 +83,13 @@ check(Side x, Side y, int color, int orientation)
 	for (int i = 0; i < w * h; i++)
 		in[i] = src[i] = kind == FLAT ? flat : kind == SMOOTH ? 3 * (i % w) + 2 * (i / w) : kind == NOISE ? some(256) : 255 * some(2);
 	memset(out, 77, (size_t) stride * rows);
-	Plane *const p = plane_new(x, y, orientation, color, out, stride);
+	Plane *const p = plane_new(x, y, orientation, half, range, out, stride);
 	reduce(p, src, w, h, name);
 	plane_free(p);
 
 	const int mirrored = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
 	const int upside_down = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
-	double *const across = axis(&x, w, new_w, color, mirrored), *const down = axis(&y, h, new_h, color, upside_down);
+	double *const across = axis(&x, w, new_w, half, mirrored), *const down = axis(&y, h, new_h, half, upside_down);
 	double *const want = weigh(in, w, h, 1, across, new_w, down, new_h);
 	for (int b = 0; b < rows; b++)
 		for (int a = 0; a < stride; a++) {
@@ -89,10 +100,9 @@ check(Side x, Side y, int color, int orientation)
 					fail("%s: wrong value %d behind the edge at %d,%d", name, value, a, b);
 				continue;
 			}
-			/* WebP uses a smaller range than JPEG. */
-			const double full = want[turned ? a * new_w + b : b * new_w + a];
-			const double e = color ? fmin(fmax(128 + (full - 128) * 224 / 255, 0), 255) : fmin(fmax(16 + full * 219 / 255, 16), 235);
-			if (add_error(&errors[color], value - e) > (kind == FLAT ? 0.51 : 0.6))
+			const double e = in_range(want[turned ? a * new_w + b : b * new_w + a], range);
+			/* Flat areas don't change, except for the range. */
+			if (add_error(&errors[range], value - e) > (kind != FLAT ? 0.6 : range == JPEG_RANGE ? 1e-6 : 0.51))
 				fail("%s: %d at %d,%d, not %.3f", name, value, a, b, e);
 		}
 	free(src);
@@ -103,13 +113,14 @@ check(Side x, Side y, int color, int orientation)
 	free(want);
 }
 
-/* The decoder leaves at least as many samples as the result has. */
+/* The decoder leaves at least as many samples as the result has, unless the file
+ * has less. */
 static void
-choose_samples(Side *s, int color)
+choose_samples(Side *s, int half)
 {
 	s->samples = 1;
 	s->per = 1 << some(5);
-	while (s->per > 1 && samples(s, s->before) < (color ? (s->after + 1) / 2 : s->after))
+	while (s->per > 1 && samples(s, s->before) < (half ? (s->after + 1) / 2 : s->after) && some(20))
 		s->per /= 2;
 	s->from = samples(s, s->before);
 	/* Only the ratio matters. */
@@ -122,7 +133,7 @@ main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 2500);
 	for (int i = 0; i < n; i++) {
-		const int most = i % 50 ? 60 : 300, color = some(2);
+		const int most = i % 50 ? 60 : 300, half = some(2);
 		Side x = { .before = 1 + some(most) }, y = { .before = 1 + some(most) };
 		x.after = 1 + some(x.before);
 		y.after = 1 + some(y.before);
@@ -136,11 +147,12 @@ main(int argc, char **argv)
 		case 2:
 			y.after = usual_height(x.before, y.before, x.after);
 		}
-		choose_samples(&x, color);
-		choose_samples(&y, color);
-		check(x, y, color, some(2) ? 1 : 1 + some(8));
+		choose_samples(&x, half);
+		choose_samples(&y, half);
+		check(x, y, half, some(3), some(2) ? 1 : 1 + some(8));
 	}
-	printf("planes: %d planes, %d of them reduced, errors up to %.2f (%.3f on average), and %.2f (%.3f) for colors\n", n, windows,
-		errors[0].most, root_mean_square(&errors[0]), errors[1].most, root_mean_square(&errors[1]));
+	printf("planes: %d planes, %d of them reduced, errors up to %.3f (%.3f on average) for JPEG files, and %.3f (%.3f) and %.3f (%.3f) for WebP files\n",
+		n, windows, errors[JPEG_RANGE].most, root_mean_square(&errors[JPEG_RANGE]), errors[WEBP_BRIGHTNESS].most,
+		root_mean_square(&errors[WEBP_BRIGHTNESS]), errors[WEBP_COLORS].most, root_mean_square(&errors[WEBP_COLORS]));
 	return finish();
 }

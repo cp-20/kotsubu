@@ -8,12 +8,9 @@
  * they also come first because the results are smaller then: source rows need
  * no copy, and only one new row at a time is kept. */
 
-enum {
-	ROWS_ONE = 1 << 14,
-	/* JPEG uses all values of a byte. WebP has 219 / 255 of that range for
-	 * brightness, above 16, and 224 / 255 for colors, around 128. */
-	LUMA_ONE = 14071, COLOR_ONE = 14392,
-};
+/* The sums of the weights. WebP files have 219 / 255 of the range of JPEG files
+ * for brightness, above 16, and 224 / 255 for colors, around 128. */
+enum { ONE = 1 << 14, LUMA_ONE = 14071, COLOR_ONE = 14392 };
 
 /* ---- Kernels ---- */
 
@@ -107,11 +104,14 @@ add_columns(const Plane *p, int vectors, uint8_t *out)
 {
 	const int16_t *const row = p->sums, *weights = p->weights;
 	const int32_t *const table = p->offsets, *start = table;
-	const int n = p->w, from = p->from, color = p->color;
+	const int n = p->w, from = p->from;
+	const enum Range range = p->range;
 	/* The lobes of the kernel can leave the range. Without that, flat white
 	 * and black areas stay flat. */
-	const vec least = color ? SPLAT16(0) : SPLAT16(16), most = color ? SPLAT16(255) : SPLAT16(235);
-	const vec more = color ? SPLAT32((128 << 20) - 128 * 64 * COLOR_ONE + (1 << 19)) : SPLAT32((16 << 20) + (1 << 19));
+	const vec least = range == WEBP_BRIGHTNESS ? SPLAT16(16) : SPLAT16(0), most = range == WEBP_BRIGHTNESS ? SPLAT16(235) : SPLAT16(255);
+	/* Sums have 20 more bits than samples. */
+	const vec more = range == JPEG_RANGE ? SPLAT32(1 << 19) : range == WEBP_BRIGHTNESS ? SPLAT32((16 << 20) + (1 << 19))
+		: SPLAT32((128 << 20) - 128 * 64 * COLOR_ONE + (1 << 19));
 #define COLUMN(i) sum_columns(row, from, table, n, start + (i), weights + 8 * (i) * vectors, vectors)
 #define FOUR(i) wasm_i32x4_shr(wasm_i32x4_add(add_neighbours(add_neighbours(COLUMN(i), COLUMN(i + 1)), \
 	add_neighbours(COLUMN(i + 2), COLUMN(i + 3))), more), 20)
@@ -168,7 +168,7 @@ FROM_SUMS(p, p->vectors >= 1, out)
 	add_columns(p, p->vectors, out);
 }
 
-/* Only change the range. */
+/* Only change the range to that of WebP files. */
 STEP void
 convert_row(const uint8_t *row, uint8_t *out, int n, int color)
 PROMISE(
@@ -243,13 +243,14 @@ PROMISE(
 
 /* ---- Planes ---- */
 
-/* A color sample is for two pixels. If their number is odd, the last one has
- * a half behind the picture. Opposite to the source, that is the first. */
+/* With half the size, a new sample is for two pixels. If their number is odd, the
+ * last one has a half behind the picture. Opposite to the source, that is the
+ * first. */
 static Lanczos
-side_axis(Side s, int color, int flip, int one)
+side_axis(Side s, int half, int flip, int one)
 {
-	return lanczos_axis(s.from, NEW_SAMPLES(s, color), (1 + color) * s.before * s.samples, s.per * s.after,
-		color && flip && s.after & 1 ? .5 : 0, one);
+	return lanczos_axis(s.from, NEW_SAMPLES(s, half), (1 + half) * s.before * s.samples, s.per * s.after,
+		half && flip && s.after & 1 ? .5 : 0, one);
 }
 
 /* The source rows below the next new one */
@@ -324,18 +325,18 @@ PROMISE(
 }
 
 Plane *
-plane_new(Side x, Side y, int orientation, int color, uint8_t *out, int stride)
+plane_new(Side x, Side y, int orientation, int half, enum Range range, uint8_t *out, int stride)
 {
 	Plane *const p = calloc(1, sizeof(*p));
 	if (!p)
 		return NULL;
 	/* Orientations 2, 3, 7 and 8 mirror rows, and 3, 4, 6 and 7 columns. */
 	const int flip = 0x18c >> orientation & 1;
-	color = !!color;
-	const Lanczos across = side_axis(x, color, flip, color ? COLOR_ONE : LUMA_ONE);
-	*p = (Plane) { .from = across.from, .w = across.to, .color = color, .flip = 0xd8 >> orientation & 1,
-		.turn = orientation >= 5, .out = out, .stride = stride };
-	p->down = side_axis(y, color, p->flip, ROWS_ONE);
+	half = !!half;
+	const Lanczos across = side_axis(x, half, flip, range == JPEG_RANGE ? ONE : range == WEBP_BRIGHTNESS ? LUMA_ONE : COLOR_ONE);
+	*p = (Plane) { .from = across.from, .w = across.to, .half = half, .flip = 0xd8 >> orientation & 1,
+		.turn = orientation >= 5, .range = range, .out = out, .stride = stride };
+	p->down = side_axis(y, half, p->flip, ONE);
 	p->h = p->down.to;
 	p->copy = !flip && across.step == 1 && p->down.step == 1 && !p->down.first && p->from == p->w && p->down.from == p->h;
 	Pair *rows = NULL;
@@ -419,7 +420,10 @@ PROMISE(
 	uint8_t *const out = p->turn ? p->lines + (to & 7) * padded : p->out + line_start(to, all_h, p->stride);
 	if (p->copy) {
 		(void) product(2, stride);
-		convert_row(rows, out, p->w, p->color);
+		if (p->range == JPEG_RANGE)
+			memcpy(out, rows, p->w);
+		else
+			convert_row(rows, out, p->w, p->range == WEBP_COLORS);
 	}
 	else {
 		sum_rows(rows, stride, p->rows + line_start(p->done, PADDED(p->h), p->row_pairs), pairs, p->sums, p->from);

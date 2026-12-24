@@ -80,6 +80,13 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	return 0;
 }
 
+static size_t
+size_of_planes(const Image *img)
+{
+	const size_t size = (size_t) vp8_stride(img->width) * vp8_rows(img->height);
+	return img->whole_colors ? 3 * size : 3 * size / 2;
+}
+
 int
 prepare_planes(Image *img, int orientation)
 {
@@ -88,7 +95,7 @@ prepare_planes(Image *img, int orientation)
 		img->width = img->height;
 		img->height = w;
 	}
-	img->planes = malloc((size_t) vp8_stride(img->width) * vp8_rows(img->height) * 3 / 2);
+	img->planes = malloc(size_of_planes(img));
 	return 0;
 }
 
@@ -560,7 +567,7 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 	if (img.planes) {
 		by_planes++;
 		out.data = img.planes;
-		out.size = (size_t) vp8_stride(img.width) * vp8_rows(img.height) * 3 / 2;
+		out.size = size_of_planes(&img);
 		for (int i = 0; i < r->components; i++)
 			out.incomplete |= plane_next(r->component[i].plane) != r->component[i].height;
 	}
@@ -598,9 +605,10 @@ check(const char *name, const File *f, int w, int h)
 	const enum State state = f->state;
 	Reference want;
 	read_reference(&want, file, size);
-	/* Lossy WebP files get planes, all others pixels. */
-	const int kind = some(4);
-	const Image img = { .bound_w = w, .bound_h = h, .target = kind ? WEBP_OUT : PNG_OUT, .lossless = kind == 1 };
+	/* Lossy WebP and JPEG files get planes, all others pixels. */
+	const int kind = some(6);
+	const Image img = { .bound_w = w, .bound_h = h, .target = kind == 0 ? PNG_OUT : kind < 4 ? WEBP_OUT : kind == 4 ? JPEG_OUT : BASELINE_OUT,
+		.lossless = kind == 1, .whole_colors = kind > 3 && some(2) };
 	view.want = &want;
 	view.file = file;
 	view.size = size;

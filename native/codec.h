@@ -31,9 +31,11 @@ typedef struct {
 	unsigned pad_y;
 	enum Kernel kernel;
 	uint8_t *frame;
-	/* Instead of the frame: brightness, then both colors at half the size,
-	 * as vp8_add_planes() takes them */
+	/* Instead of the frame: brightness, then both colors. Each plane has complete
+	 * blocks of 16 × 16 pixels, as vp8_add_planes() and jpeg_write_planes() take
+	 * them. Colors have half the size, except for JPEG files of high quality. */
 	uint8_t *planes;
+	int whole_colors;
 	uint8_t *scratch;
 	Filter *filter;
 	WebPData profile;
@@ -44,13 +46,13 @@ typedef struct {
 #define SIDES(img) ((img)->width >= 1 && (img)->width <= MOST_SAMPLES && (img)->height >= 1 && (img)->height <= MOST_SAMPLES)
 #define FRAME(img) (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && object((img)->frame, 4 * RESULT_PIXELS(img)))
 #define RESULT_PIXELS(img) PRODUCT((img)->width, (img)->height)
-#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) >= 1 && PLANES_BYTES(img) <= 3 << 25 && object((img)->planes, PLANES_BYTES(img)))
-#define PLANES_BYTES(img) (PRODUCT(((img)->height + 15) & ~15, ((img)->width + 15) & ~15) / 2 * 3)
+#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) >= 1 && PLANES_BYTES(img) <= 3 << 26 && object((img)->planes, PLANES_BYTES(img)))
+#define PLANES_BYTES(img) (PRODUCT(((img)->height + 15) & ~15, ((img)->width + 15) & ~15) / 2 * ((img)->whole_colors ? 6 : 3))
 static inline uint32_t
 planes_bytes(const Image *img)
-PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned >= 1 && returned <= 3 << 25))
+PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned >= 1 && returned <= 3 << 26))
 {
-	return product((img->height + 15) & ~15, (img->width + 15) & ~15) / 2 * 3;
+	return product((img->height + 15) & ~15, (img->width + 15) & ~15) / 2 * (img->whole_colors ? 6 : 3);
 }
 
 /* In promises: a filter whose result is this picture */
