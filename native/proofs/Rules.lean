@@ -157,9 +157,14 @@ def leastFile (written pictures : α) : α := written + num (frameHeader + least
    ran out, it starts again in a new instance, with the ways that need the least
    memory. -/
 
-/-- The most memory that a module can have, and an address behind its data and its
-    stack -/
+/-- The plans are about the common module. It can have this many bytes, in 1024 pages, see
+    MAXIMUM_MEMORY in compact.sh. They have the data of the program and the stack with
+    524,288 bytes, and then the heap with all blocks. Nothing else needs memory there. The
+    modules for AVIF and HEIC files have memories of their own, with other limits. -/
 def memory := 64 * 2 ^ 20
+
+/-- An address behind the data and the stack. test/memory.test.mjs compares it with the
+    module. -/
 def firstAddress := 1350000
 
 /-- Some blocks of up to the same size -/
@@ -304,15 +309,28 @@ def readJpeg (n w h outW outH : α) : Stage α :=
        ⟨128, 31000⟩]⟩,                                      -- one for each scan: copy_reader()
    ⟨[⟨1, frame outW outH⟩], []⟩]⟩                           -- planes_to_frame()
 
-/-- libjpeg-turbo, for the kinds that jpeg-reader.c doesn't know. If there are several
-    scans, it has all coefficients: up to four components with 2 bytes for each sample. -/
-def libjpeg (w h : α) : List (Blocks α) :=
-  [⟨20, 17000⟩, ⟨20, 34 * w + 1000⟩, ⟨4, 2 * ((w + 32) * (h + 32))⟩]
+/-- libjpeg-turbo, for the kinds that jpeg-reader.c doesn't know. A picture has up to four
+    components, and a sample 2 bytes if it has more than 8 bits. -/
+def libjpeg (w : α) : List (Blocks α) :=
+  [⟨20, 2000⟩, ⟨12, 22000⟩,                                 -- small objects: alloc_small() in jmemmgr.c
+   ⟨1, 726000⟩,                                             -- limits for 16 bits: prepare_range_limit_table()
+   ⟨4, 80 * (w + 64)⟩,                                      -- up to 40 rows: jinit_d_main_controller()
+   ⟨4, 8 * (w + 64)⟩,                                       -- 4 rows: jinit_upsampler()
+   ⟨8, 16 * (w + 64)⟩]                                      -- 4 rows of a lossless file: jinit_d_diff_controller()
 
-def readRareJpeg (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩, ⟨1, 31000⟩] ++ profiles ++ libjpeg w h ++
+/-- What it has besides if the file is progressive, or has several scans: all coefficients
+    or samples, and the places of their rows -/
+def severalScans (w h : α) : List (Blocks α) :=
+  [⟨4, 2 * ((w + 35) * (h + 32))⟩, ⟨4, 4 * h + 5200⟩]       -- realize_virt_arrays() in jmemmgr.c
+
+/-- read_jpeg() in codecs.c. The reader in jpeg-reader.c has given its memory back. -/
+def byLibjpeg (n w h outW outH : α) (scans : List (Blocks α)) : Stage α :=
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ libjpeg w ++ scans ++
       resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
     [⟨1, 12 * w⟩]⟩]⟩                                        -- scratch: jpeg_allocate()
+
+def readOneScan (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH []
+def readRareJpeg (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH (severalScans w h)
 
 /-- A lossless picture in a WebP file, by libwebp with webp-rows.patch -/
 def lossless (w h : α) : List (Blocks α) :=
@@ -321,7 +339,7 @@ def lossless (w h : α) : List (Blocks α) :=
    ⟨4, 60000⟩, ⟨20, 5000⟩,                                  -- their codes, and the color table
    ⟨3, 262144⟩, ⟨1, 10000⟩,                                 -- mapping, starts, places and slots: FindGroups()
    ⟨700, 0⟩, ⟨1, 4194304⟩,                                  -- the codes of all groups: ReadHuffmanCodesHelper()
-   ⟨1, 8192⟩, ⟨1, 10000⟩,                                   -- the color cache, and the lengths of codes
+   ⟨1, 8192⟩, ⟨1, 10000⟩, ⟨1, 5000⟩,                        -- the color cache, the lengths of codes, and sorted codes
    ⟨1, 4 * pick (w * h) 2101248 (w * h) 2101248 + 68 * w⟩]  -- pixels: AllocateInternalBuffers32b()
 
 /-- A lossy one. Its transparency can be coded like a lossless picture. -/
@@ -329,9 +347,9 @@ def lossy (w : α) : List (Blocks α) :=
   [⟨1, 2500⟩, ⟨1, 25 * w⟩, ⟨1, 100 * w⟩,                    -- VP8New(), levels and rows: read_lossy()
    ⟨1, 2 * w + 100⟩, ⟨1, 130 * w + 5000⟩]                   -- AllocateMemory() in frame_dec.c
 
-/-- An animated file can have a single frame, for which libwebp has some more blocks. -/
+/-- read_webp(). This is also for an animated file with a single frame. -/
 def readWebp (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩, ⟨10, 100⟩] ++ profiles ++                 -- WebPDemux()
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++
       resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
     [⟨1, 4 * w⟩] ++ lossless w h ++ lossy w⟩]⟩              -- row: read_part()
 
@@ -354,18 +372,27 @@ def readPixels (w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 4 * (w * h)⟩] ++                              -- convert() in core.mjs
     resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩  -- from_pixels()
 
+/- There is no plan for SVG files. A file has up to 2 ^ 20 bytes, and 5 * 2 ^ 20 with the text
+   of its entities (MOST_TEXT in native/svg/). A layer has up to 2 ^ 22 pixels with 4 bytes
+   each (MOST_LAYER). But up to 64 elements can be inside of each other (MOST_DEPTH), and
+   each one can need a layer. So these limits allow more than the whole memory. If a request
+   fails, the conversion ends with status 413. -/
+
 /-- libtiff has some structures of its own, the places and sizes of up to 65,536 strips
-    or tiles, and the tags that known_tags() leaves in the file. -/
+    or tiles, and two copies of the tags that tiff_tags() leaves in the file. -/
 def libtiff : List (Blocks α) :=
   [⟨200, 1000⟩, ⟨4, 524300⟩, ⟨6, num mostProfile + 100⟩]
 
 /- What decoders of libtiff have for a strip or tile of w × h pixels, which have at most
    four samples. A file needs only one of them. If the file has its bits in the other
-   order, libtiff turns them in a copy of the strip. The strips don't share their data, so
-   the copies aren't larger than the file. There is no room for that with WebP data. -/
+   order, libtiff turns them in a copy of the strip. There is no room for that with WebP
+   data. -/
 
-/-- Also LZW, and those which need less -/
-def deflate (n : α) : List (Blocks α) := [⟨200, 1100⟩, ⟨1, n⟩, ⟨1, 43000⟩, ⟨3, 62000⟩]
+/-- Also LZW, and those which need less. A copy has a multiple of 1024 bytes, and only a
+    strip that is larger than all before gets a new one. The strips don't share their data,
+    so there are at most 128 copies, which are only larger than the file because each one
+    is filled up. The 200 blocks have room for that. -/
+def deflate (n : α) : List (Blocks α) := [⟨200, 1100⟩, ⟨1, n + 1024⟩, ⟨1, 43000⟩, ⟨3, 62000⟩]
 def pixarLog (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 8 * (w * h) + 16⟩, ⟨6, 56000⟩]
 def logLuv (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 4 * (w * h)⟩]
 def tiffWebp (n w h : α) : List (Blocks α) :=
@@ -374,7 +401,7 @@ def tiffWebp (n w h : α) : List (Blocks α) :=
 /-- complete/tiff.c reads common strips row by row. libtiff's decoder for WebP has all of
     their pixels nevertheless. -/
 def tiffRows (n w h : α) : List (List (Blocks α)) :=
-  [deflate n, libjpeg w h, pixarLog n w h, ⟨1, 4 * (w * h)⟩ :: tiffWebp n w h]
+  [deflate n, libjpeg w ++ severalScans w h, pixarLog n w h, ⟨1, 4 * (w * h)⟩ :: tiffWebp n w h]
 
 def readTiffRows (n w h outW outH : α) (decoder : List (Blocks α)) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ libtiff ++ profiles ++                 -- TIFFClientOpenExt()
@@ -384,7 +411,8 @@ def readTiffRows (n w h outW outH : α) (decoder : List (Blocks α)) : Stage α 
 /-- Tiles, other colors and planes: libtiff has the pixels of a strip or tile, with up to 2
     bytes for each sample, and complete/tiff.c those of the whole picture. -/
 def tiffStrips (n w h : α) : List (List (Blocks α)) :=
-  [⟨1, 8 * (w * h)⟩ :: deflate n, ⟨1, 4 * (w * h)⟩ :: libjpeg w h, ⟨1, 8 * (w * h)⟩ :: pixarLog n w h,
+  [⟨1, 8 * (w * h)⟩ :: deflate n, ⟨1, 4 * (w * h)⟩ :: libjpeg w ++ severalScans w h,
+    ⟨1, 8 * (w * h)⟩ :: pixarLog n w h,
     ⟨1, 4 * (w * h)⟩ :: logLuv n w h, ⟨1, 4 * (w * h)⟩ :: tiffWebp n w h]
 
 def readTiffStrips (n w h outW outH : α) (decoder : List (Blocks α)) : Stage α :=
@@ -398,11 +426,15 @@ def readTiffStrips (n w h outW outH : α) (decoder : List (Blocks α)) : Stage �
 def apng (w h : α) : List (Blocks α) :=
   [⟨1, 2000⟩] ++ profiles ++ pngReader 1 ++ [⟨2, 4 * (w * h)⟩]
 
-/-- The readers for a frame of an animated PNG file, which needs only one of them -/
-def pngReaders (w : α) : List (List (Blocks α)) := [pngReader w, libpng w]
+/-- The readers for a frame of an animated PNG file, which needs only one of them. A
+    profile that isn't kept is read again for each frame: gray pictures have such ones. -/
+def pngReaders (w : α) : List (List (Blocks α)) :=
+  [⟨1, num mostProfile + 400⟩ :: pngReader w, ⟨1, num mostRareProfile⟩ :: libpng w]
 
-/-- A frame of an animated PNG file: a file for a still picture with the data of the frame
-    and without the profile, and its pixels -/
+/-- A frame of an animated PNG file: a file for a still picture with the data of the
+    frame, and its pixels. A profile that is kept was in the file for apng_open() instead.
+    These two files together aren't larger than the whole one with 130 more bytes. For
+    still_file() alone, its promise in apng.c says this and is proven. -/
 def pngFrame (n w h : α) (reader : List (Blocks α)) : List (Blocks α) :=
   [⟨1, n + 1000⟩] ++ reader ++ [⟨1, 4 * (w * h) + 16⟩]      -- still_file() and decode_still()
 
@@ -419,8 +451,9 @@ def result (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH + 16⟩
 /-- output.c adds pieces of this size. -/
 def pieces (bytes : α) : List (Blocks α) := [⟨bytes / 65536 + 2, 65556⟩]
 
-/-- No WebP file that is written in the simple way is larger, nor any PNG file. -/
-def rawFile (outW outH : α) : α := 5 * (outW * outH) + 100000
+/-- No WebP file that is written in the simple way is larger, nor any PNG file, both with a
+    color profile. -/
+def rawFile (outW outH : α) : α := 5 * (outW * outH) + 400000
 
 /-- The largest JPEG file that the plan has room for -/
 def mostJpegFile := 25000000
@@ -429,10 +462,11 @@ def mostJpegFile := 25000000
 def writeWebp (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++ [⟨1, num mostProfile + 100⟩], []⟩]⟩
 
-/-- zlib-ng and libpng, with some rows for its filters, and two copies of the profile -/
+/-- libpng with some rows for its filters, zlib-ng once for the profile and once for the
+    pixels, two copies of the profile, and pieces with the compressed one -/
 def writePng (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++
-    [⟨4, 9000⟩, ⟨6, 4 * outW + 100⟩, ⟨1, 350300⟩, ⟨2, num mostProfile + 100⟩], []⟩]⟩
+    [⟨4, 9000⟩, ⟨6, 4 * outW + 100⟩, ⟨2, 350300⟩, ⟨2, num mostProfile + 100⟩, ⟨40, 8300⟩], []⟩]⟩
 
 /-- write_jpeg(): some rows of coefficients, a row of pixels, and what libjpeg has -/
 def writeJpeg (outW outH unit bytes : α) : Stage α :=
@@ -460,9 +494,9 @@ def gif (w h : α) : List (Blocks α) :=
 def gifMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++ movie outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩
 
-/-- webp_open(): WebPDemux() has a block for each frame. -/
+/-- webp_open(): the profile and the canvas -/
 def webp (w h : α) : List (Blocks α) :=
-  [⟨1010, 100⟩, ⟨1, num mostProfile⟩, ⟨1, 4 * (w * h)⟩]
+  [⟨1, num mostProfile⟩, ⟨1, 4 * (w * h)⟩]
 
 /-- all_frames() in complete/codec.c: a frame is read, and then the encoder has a copy of
     the last canvas for a while. -/

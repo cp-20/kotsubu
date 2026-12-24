@@ -6,6 +6,7 @@
 #include <wasm_simd128.h>
 #include "src/dsp/yuv.h"
 #include "src/enc/vp8li_enc.h"
+#include "careful.h"
 #include "geometry.h"
 #include "simd.h"
 #include "vp8/encoder.h"
@@ -743,6 +744,9 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 		if (q.same == PICTURE)
 			save_recent(m, pixels, stride, r);
 	}
+	/* A careful attempt can do without the memory of the encoders. */
+	if (img->careful)
+		optional_requests(1);
 	status = m->config.lossless ? add_lossless(m, &q, pixels, stride) : add_lossy(m, &q, pixels, stride);
 	if (m->brief) {
 		free(m->before);
@@ -760,6 +764,7 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 			vp8l_trim(m->vp8l);
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
+		optional_requests(0);
 	}
 	return status;
 }

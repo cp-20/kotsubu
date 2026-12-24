@@ -1,0 +1,13 @@
+/* What the careful attempt needs from the code. It's the second one, for conversions that
+ * fail because there isn't enough memory, see attempt() in optimizer.mjs. */
+#pragma once
+
+/* The blocks that are requested between optional_requests(1) and optional_requests(0) are
+ * optional: the code goes on if there is no memory for them. All of them are free again at
+ * the end. The plans in proofs/Rules.lean don't have them, and native/test/memory.mjs has to
+ * know them. */
+#ifdef RECORD_REQUESTS
+void optional_requests(int now);
+#else
+#define optional_requests(now) ((void) 0)
+#endif

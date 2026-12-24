@@ -158,6 +158,7 @@ def plans : String :=
   file "readPng" (readPng n w h x y) ++
   file "readRarePng" (readRarePng n w h x y) ++
   file "readJpeg" (readJpeg n w h x y) ++
+  file "readOneScan" (readOneScan n w h x y) ++
   file "readRareJpeg" (readRareJpeg n w h x y) ++
   file "readWebp" (readWebp n w h x y) ++
   file "readGif" (readGif n w h x y) ++

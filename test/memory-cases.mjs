@@ -1,0 +1,431 @@
+// Conversions whose need for memory is compared with the plans in native/proofs/Rules.lean.
+// memory.test.mjs does this with the finished module, and native/test/memory.mjs sees each
+// request of a module with the address sanitizer.
+import { deflateSync } from "node:zlib";
+import { animation, convert } from "../src/engine/core.mjs";
+import { nativeMovie } from "../src/engine/sequence.mjs";
+import { animated, apngOf, chunk, flat, flatJpeg, fullApng, growing, noise, png, tiff } from "./inputs.mjs";
+import * as plans from "./memory-plans.mjs";
+
+const { ceil, floor, max, min } = Math;
+const u16 = n => [n & 255, n >> 8], u32 = n => [...u16(n & 65535), ...u16(n >>> 16)];
+
+/* ---- Files ---- */
+
+// A color profile without tags, but with data behind them that doesn't compress
+function profileOf(size) {
+    const data = Buffer.alloc(size);
+    for (let i = 132, seed = 1; i < size; i++) data[i] = (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) >>> 24;
+    data.writeUInt32BE(size);
+    data.set([4, 32], 8);
+    data.write("mntrRGB XYZ ", 12);
+    data.write("acsp", 36);
+    return data;
+}
+// The largest one that is kept, and the largest one that libpng reads before its size is checked
+const profile = profileOf(256 << 10), huge = profileOf(1 << 20);
+
+// Insert chunks behind the header of a PNG file.
+function pngWith(file, ...chunks) {
+    return Buffer.concat([file.subarray(0, 33), ...chunks, file.subarray(33)]);
+}
+const iccp = (data = profile) => chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(data)]));
+const gray = Buffer.from(profile);
+gray.write("GRAY", 16);
+
+// Insert segments at the start of a JPEG file: a profile, or a side that is up
+function jpegWith(file, ...segments) {
+    return Buffer.concat([file.subarray(0, 2), ...segments.map(([marker, data]) =>
+        Buffer.concat([Buffer.from([255, marker, data.length + 2 >> 8, data.length + 2 & 255]), data])), file.subarray(2)]);
+}
+const profileSegments = Array.from({ length: 5 }, (_, i) => [0xe2,
+    Buffer.concat([Buffer.from("ICC_PROFILE\0"), Buffer.from([i + 1, 5]), profile.subarray(i * 60000, (i + 1) * 60000)])]);
+const turned = [0xe1, Buffer.from([...Buffer.from("Exif\0\0II"), 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0])];
+
+// Insert the profile into a WebP file. A simple file gets the header which it needs then.
+function webpWith(file, w, h) {
+    const u24 = n => [n, n >> 8, n >> 16], part = (name, data) => Buffer.concat([Buffer.from(name), Buffer.from(u32(data.length)), data]);
+    const simple = file.toString("latin1", 12, 16) !== "VP8X", rest = file.subarray(simple ? 12 : 30);
+    const head = simple ? part("VP8X", Buffer.from([0, 0, 0, 0, ...u24(w - 1), ...u24(h - 1)])) : Buffer.from(file.subarray(12, 30));
+    head[8] |= 32;
+    return part("RIFF", Buffer.concat([Buffer.from("WEBP"), head, part("ICCP", profile), rest]));
+}
+
+// An animated WebP file with a million empty chunks that nobody knows
+function chunksWebp(w, h) {
+    const file = flat.animated(w, h, 3), junk = Buffer.alloc(4e6, "junk\0\0\0\0"), start = 44;
+    const all = Buffer.concat([file.subarray(0, start), junk, file.subarray(start), junk]);
+    all.writeUInt32LE(all.length - 8, 4);
+    return all;
+}
+
+// The bytes of all rows with their filters, in a PNG file with so many bits for each pixel
+function rowBytes(w, h, bits, interlaced) {
+    const passes = interlaced ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
+    return passes.reduce((sum, [x, y, dx, dy]) => {
+        const across = ceil((w - x) / dx), down = ceil((h - y) / dy);
+        return sum + (across > 0 && down > 0 ? (ceil(bits * across / 8) + 1) * down : 0);
+    }, 0);
+}
+
+// Only libpng reads 16 bits with a gamma value.
+const rare = { depth: 16, chunks: [chunk("gAMA", Buffer.from([0, 1, 134, 160]))] };
+function deepPng(w, h, interlaced) {
+    const big = n => [n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255];
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"),
+        chunk("IHDR", Buffer.from([...big(w), ...big(h), rare.depth, 6, 0, 0, interlaced ? 1 : 0])), ...rare.chunks,
+        chunk("IDAT", deflateSync(Buffer.alloc(rowBytes(w, h, 64, interlaced)), { level: 1 })), chunk("IEND")]);
+}
+
+// A bitmap whose rows are runs of the same color
+function bmp(w, h) {
+    const row = [];
+    for (let left = w; left; left -= min(left, 255)) row.push(min(left, 255), 1);
+    const data = Buffer.concat([...Array(h).fill(Buffer.from([...row, 0, 0])), Buffer.from([0, 1])]);
+    return Buffer.concat([Buffer.from("BM"), Buffer.from([...u32(62 + data.length), 0, 0, 0, 0, ...u32(62), ...u32(40), ...u32(w), ...u32(h),
+        1, 0, 8, 0, 1, 0, 0, 0, ...u32(data.length), ...Array(8).fill(0), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 99, 200, 0]), data]);
+}
+
+// An animated PNG file whose frames cover the picture and go away again. The still picture
+// can be another one.
+function pngMovie(w, h, count, { poster, ...more } = {}) {
+    const channels = [1, 0, 3, 1, 2, 0, 4][more.type ?? 6], rows = Buffer.alloc(rowBytes(w, h, (more.depth ?? 8) * channels, more.interlaced));
+    return apngOf(w, h, { ...more, poster: poster && rows, frames: Array(count).fill({ x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 2, blend: 0 }) });
+}
+
+// A lossless WebP file with a number of groups of codes, whose picture only uses the last one.
+// The places of the codes are in a picture with a pixel for each `block` pixels.
+function groups(w, h, count, bits) {
+    const bytes = [];
+    let word = 0, used = 0;
+    function put(value, width) {
+        for (let i = 0; i < width; i++) {
+            word |= (value >> i & 1) << used++;
+            if (used === 8) bytes.push(word), word = used = 0;
+        }
+    }
+    // A code with one symbol, or with two
+    const one = symbol => (put(5, 3), put(symbol, 8)), two = (a, b) => (put(7, 3), put(a, 8), put(b, 8));
+    for (const [value, width] of [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 1 + 3], [0, 1], [1, 1], [11, 4], [1, 1], [bits - 2, 3], [0, 1]])
+        put(value, width);
+    // The number of a group is in green and red. A code with a single symbol has no bits.
+    const last = count - 1, digits = [last & 255, last >> 8], blocks = ceil(w / 2 ** bits) * ceil(h / 2 ** bits);
+    for (const x of digits) x ? two(0, x) : one(0);
+    for (let i = 0; i < 3; i++) one(0);
+    for (let i = 0; i < blocks; i++) for (const x of digits) if (x) put(1, 1);
+    for (let i = 0; i < 5 * count; i++) one(i % 5 < 4 ? 77 : 0);
+    if (used) bytes.push(word);
+    if (bytes.length & 1) bytes.push(0);
+    return Buffer.concat([Buffer.from("RIFF"), Buffer.from(u32(12 + bytes.length)), Buffer.from("WEBPVP8L"), Buffer.from(u32(bytes.length)), Buffer.from(bytes)]);
+}
+
+// TIFF files with one strip, or with one tile that covers the picture
+const strip = (w, h, compression, data, more) =>
+    tiff({ 256: w, 257: h, 258: 8, 259: compression, 262: 2, 273: 8, 277: 4, 278: h, 279: data.length, ...more }, data);
+const tiles = (w, h) => [ceil(w / 16) * 16, ceil(h / 16) * 16], tileBytes = (w, h) => tiles(w, h).reduce((a, b) => 8 * a * b);
+function tile(w, h, compression, data, more) {
+    const [across, down] = tiles(w, h);
+    return tiff({ 256: w, 257: h, 258: 16, 259: compression, 262: 2, 277: 4, 322: across, 323: down, 324: 8, 325: data.length, ...more }, data);
+}
+// Insert tags behind the others of a TIFF file, which has no more data there. All of them
+// have the same numbers with 4 bytes each, or just bytes.
+function tiffWith(file, tags, size, data) {
+    const start = file.readUInt32LE(4), end = file.length - 4, at = file.length + 12 * tags.length, count = data.length / size;
+    file.writeUInt16LE(file.readUInt16LE(start) + tags.length, start);
+    return Buffer.concat([file.subarray(0, end), ...tags.map(tag => Buffer.from([...u16(tag), size === 4 ? 4 : 7, 0, ...u32(count), ...u32(at)])),
+        Buffer.alloc(4), data]);
+}
+const tiffs = {
+    tiffPixar: (w, h) => strip(w, h, 32909, deflateSync(Buffer.alloc(8 * w * h), { level: 1 }), { 258: 16 }),
+    tiffTile: (w, h) => tile(w, h, 8, deflateSync(Buffer.alloc(tileBytes(w, h)), { level: 1 })),
+    // Nobody knows 4000 of its tags, whose values are all the same megabyte.
+    tiffTags: (w, h) => tiffWith(tiffs.tiffTile(w, h), Array.from({ length: 4000 }, (_, i) => 40000 + i), 4, Buffer.alloc(1 << 20)),
+    tiffRgb: (w, h) => strip(w, h, 7, flatJpeg(w, h, { progressive: true, sampling: Array(3).fill([1, 1]) }), { 277: 3 }),
+    // The first way to store JPEG data, with its tables in another place than the strip
+    tiffOld(w, h) {
+        const file = flat.jpeg(w, h), scan = file.indexOf(Buffer.from([255, 0xda])), start = scan + 2 + file.readUInt16BE(scan + 2);
+        return strip(w, h, 6, file, { 262: 6, 273: 8 + start, 277: 3, 279: file.length - start, 513: 8, 514: start });
+    },
+    tiffLuv(w, h) {
+        const row = [];
+        for (let left = w; left; left -= min(left, 127)) row.push(...left > 1 ? [min(left, 127) + 126, 0] : [1, 0]);
+        return strip(w, h, 34676, Buffer.concat(Array(4 * h).fill(Buffer.from(row))), { 258: 16, 262: 32845, 277: 3 });
+    },
+};
+
+// Files full of noise, with up to 8 MiB. libtiff has a copy of their data because the bits of
+// each byte are in the other order.
+const other = Array.from({ length: 256 }, (_, i) => parseInt(i.toString(2).padStart(8, "0").split("").reverse().join(""), 2));
+const reversed = (size, most) => deflateSync(noise(size, most)).map(x => other[x]), order = { 266: 2 };
+const fullTiffs = {
+    fullStrip: (w, h) => strip(w, h, 8, reversed(4 * w * h), order),
+    fullTile: (w, h) => tile(w, h, 8, reversed(tileBytes(w, h)), order),
+    fullPixar: (w, h) => tile(w, h, 32909, reversed(tileBytes(w, h)), order),
+    // Each strip needs a larger copy than the one before.
+    growingStrips(w, h) {
+        const rows = 16, strips = Array.from({ length: ceil(h / rows) }, (_, i) => reversed(4 * w * min(rows, h - rows * i), 1024 * i));
+        let at = 8;
+        return strip(w, h, 8, Buffer.concat(strips), { ...order, 273: strips.map(data => (at += data.length) - data.length), 278: rows, 279: strips.map(data => data.length) });
+    },
+};
+
+/* ---- Kinds ---- */
+
+const page = (w, h) => [w, h];
+const fromTiff = (plan, decoder, piece = page) => (n, w, h, outW, outH) => plan(n, w, h, outW, outH, ...piece(w, h))[decoder];
+// How to make a file, and the plan for reading it. Pictures of one color are in very small
+// files, but their readers still need all of the memory that depends on the size. There is a
+// file with a color profile for each reader that keeps it.
+const stills = {
+    png: [flat.png, plans.readPng],
+    gray: [flat.gray, plans.readPng],
+    noise: [(w, h) => png(w, h, true), plans.readPng],
+    profilePng: [(w, h) => pngWith(png(w, h, true), iccp()), plans.readPng],
+    interlaced: [flat.interlaced, plans.readRarePng],
+    profileInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp()), plans.readRarePng],
+    hugePng: [(w, h) => pngWith(flat.png(w, h), iccp(huge)), plans.readPng],
+    hugeInterlaced: [(w, h) => pngWith(flat.interlaced(w, h), iccp(huge)), plans.readRarePng],
+    deep: [deepPng, plans.readRarePng],
+    deepInterlaced: [(w, h) => deepPng(w, h, true), plans.readRarePng],
+    jpeg: [flat.jpeg, plans.readJpeg],
+    progressive: [flat.progressive, plans.readJpeg],
+    scans: [flat.scans, plans.readJpeg],
+    turnedJpeg: [(w, h) => jpegWith(flat.progressive(w, h), turned), plans.readJpeg],
+    profileJpeg: [(w, h) => jpegWith(flat.jpeg(w, h), ...profileSegments), plans.readJpeg],
+    // The rest is for libjpeg-turbo. One of them has as many rows for each component as possible.
+    oneScan: [(w, h) => flatJpeg(w, h, { bits: 12, sampling: [[1, 4], [1, 2], [1, 2], [1, 2]] }), plans.readOneScan],
+    losslessJpeg: [(w, h) => flatJpeg(w, h, { lossless: true, bits: 16, sampling: [[1, 1]] }), plans.readOneScan],
+    losslessScans: [(w, h) => flatJpeg(w, h, { lossless: true, alone: true, bits: 16, sampling: Array(4).fill([1, 1]) }), plans.readRareJpeg],
+    deepJpeg: [(w, h) => flatJpeg(w, h, { progressive: true, bits: 12, sampling: Array(4).fill([1, 1]) }), plans.readRareJpeg],
+    // Another version of JFIF
+    oldJpeg: [(w, h) => jpegWith(flat.progressive(w, h), [0xe0, Buffer.from("JFIF\0\x02\0\0\0\x01\0\x01\0\0")]), plans.readRareJpeg],
+    // jpeg-reader.c gives up at the 129th scan if its buffer is too small for all coefficients.
+    manyScans: [flat.scans, (...sizes) => [plans.readJpeg(...sizes), plans.readRareJpeg(...sizes)].reduce((a, b) => a.most > b.most ? a : b)],
+    rare: [flat.rare, plans.readRareJpeg],
+    profileRare: [(w, h) => jpegWith(flat.rare(w, h), ...profileSegments), plans.readRareJpeg],
+    webp: [flat.webp, plans.readWebp],
+    profileWebp: [(w, h) => webpWith(flat.webp(w, h), w, h), plans.readWebp],
+    groups: [(w, h) => groups(w, h, 256, 4), plans.readWebp],
+    manyGroups: [(w, h) => groups(w, h, min(60000, floor(w * h / 4)), 2), plans.readWebp],
+    single: [(w, h) => flat.animated(w, h, 1), plans.readWebp],
+    gif: [flat.gif, plans.readGif],
+    bmp: [bmp, plans.readBmp],
+    // libpng reads this one, so its only frame is a still picture.
+    onePng: [(w, h) => pngMovie(w, h, 1, { interlaced: 1 }), plans.readRarePng],
+    posterPng: [(w, h) => pngMovie(w, h, 1, { poster: true }), (...sizes) => plans.readApng(...sizes)[0]],
+    tiff: [flat.tiff, fromTiff(plans.readTiffRows, 0)],
+    tiffPixar: [tiffs.tiffPixar, fromTiff(plans.readTiffRows, 2)],
+    tiffWebp: [flat.tiffWebp, fromTiff(plans.readTiffRows, 3)],
+    tiffTile: [tiffs.tiffTile, fromTiff(plans.readTiffStrips, 0, tiles)],
+    tiffTags: [tiffs.tiffTags, fromTiff(plans.readTiffStrips, 0, tiles)],
+    tiffProfile: [(w, h) => tiffWith(flat.tiff(w, h), [34675], 1, profile), fromTiff(plans.readTiffRows, 0)],
+    tiffProfileTile: [(w, h) => tiffWith(tiffs.tiffTile(w, h), [34675], 1, profile), fromTiff(plans.readTiffStrips, 0, tiles)],
+    tiffRgb: [tiffs.tiffRgb, fromTiff(plans.readTiffRows, 1)],
+    tiffJpeg: [flat.tiffJpeg, fromTiff(plans.readTiffStrips, 1)],
+    tiffOld: [tiffs.tiffOld, fromTiff(plans.readTiffStrips, 1)],
+    tiffLuv: [tiffs.tiffLuv, fromTiff(plans.readTiffStrips, 3)],
+    fullStrip: [fullTiffs.fullStrip, fromTiff(plans.readTiffRows, 0)],
+    growingStrips: [fullTiffs.growingStrips, fromTiff(plans.readTiffRows, 0)],
+    fullTile: [fullTiffs.fullTile, fromTiff(plans.readTiffStrips, 0, tiles)],
+    fullPixar: [fullTiffs.fullPixar, fromTiff(plans.readTiffStrips, 2, tiles)],
+    pixels: [(w, h) => Buffer.alloc(4 * w * h, 200), (n, ...sizes) => plans.readPixels(...sizes)],
+};
+const gifs = { webp: plans.gifMovie, png: plans.gifPictures }, webps = { webp: plans.webpMovie, png: plans.webpPictures };
+const pngs = i => ({ webp: (...sizes) => plans.apngMovie(...sizes)[i], png: (...sizes) => plans.apngPictures(...sizes)[i] });
+const movies = {
+    slides: [(w, h) => flat.movie(w, h, 3), gifs],
+    restored: [(w, h) => flat.movie(w, h, 3, 3), gifs],
+    growing: [(w, h) => growing(w, h, 6), gifs],
+    frames: [(w, h) => flat.animated(w, h, 3), webps],
+    chunks: [chunksWebp, webps],
+    profileFrames: [(w, h) => webpWith(flat.animated(w, h, 3), w, h), webps],
+    pngMovie: [(w, h) => pngMovie(w, h, 3), pngs(0)],
+    profileMovie: [(w, h) => pngMovie(w, h, 3, { type: 2, chunks: [iccp()] }), pngs(0)],
+    // A profile for gray isn't kept, so it is read again for each frame.
+    grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray)] }), pngs(0)],
+    deepMovie: [(w, h) => pngMovie(w, h, 2, rare), pngs(1)],
+    hugeMovie: [(w, h) => pngMovie(w, h, 2, { ...rare, chunks: [iccp(huge), ...rare.chunks] }), pngs(1)],
+    // There is a copy of the data for each frame.
+    fullMovie: [(w, h) => fullApng(w, h, { full: 1, type: 6 }), pngs(0)],
+    fullDeepMovie: [(w, h) => fullApng(w, h, { full: 1, depth: 16, chunks: [iccp(), ...rare.chunks] }), pngs(1)],
+    pixelMovie: [(w, h) => Buffer.alloc(4 * w * h, 200), { webp: (n, ...sizes) => plans.pixelMovie(...sizes) }],
+};
+
+// Files with noise come from the module itself. Each one needs a new instance.
+export async function addNoise(create, cases = [...large, ...exact, ["grain", 320, 240], ["lossy", 320, 240]]) {
+    const files = {}, make = async (w, h, options) => Buffer.from(run(await create(), "noise", png(w, h, true), w, h, options).data);
+    const kinds = { grain: { format: "jpeg" }, lossy: { quality: 80 }, lossless: { quality: 100 }, storm: { quality: 100 }, fullWebp: { quality: 100 }, fullWebpTile: { quality: 100 } };
+    for (const [kind, w, h] of cases)
+        if (kinds[kind]) files[[kind, w, h]] ??= await make(...kind === "fullWebpTile" ? tiles(w, h) : [w, h], kinds[kind]);
+    stills.grain = [(w, h) => files[["grain", w, h]], plans.readJpeg];
+    stills.lossy = [(w, h) => files[["lossy", w, h]], plans.readWebp];
+    stills.lossless = [(w, h) => files[["lossless", w, h]], plans.readWebp];
+    // libtiff always has a copy of WebP data.
+    stills.fullWebp = [(w, h) => strip(w, h, 50001, files[["fullWebp", w, h]]), fromTiff(plans.readTiffRows, 3)];
+    stills.fullWebpTile = [(w, h) => tile(w, h, 50001, files[["fullWebpTile", w, h]], { 258: 8 }), fromTiff(plans.readTiffStrips, 4, tiles)];
+    movies.storm = [(w, h) => animated(w, h, Array(3).fill(files[["storm", w, h]])), webps];
+    return [Object.keys(stills), Object.keys(movies)];
+}
+
+export const source = (kind, w, h) => (stills[kind] ?? movies[kind])[0](w, h);
+
+/* ---- Conversions ---- */
+
+// Convert a file with an instance of the common module.
+export function run(v, kind, file, w, h, options) {
+    const p = { width: 0, height: 0, format: "webp", quality: 90, ...options };
+    if (kind === "pixels") return convert(v, file, "rgba", p, 0, { width: w, height: h });
+    if (kind === "pixelMovie")
+        return animation(v, { width: w, height: h, frames: 3, loops: 0, next: () => ({ data: file.map(x => x += 9), ms: 50 }) }, p);
+    const type = { 0x89: "png", 0xff: "jpeg", 0x47: "gif" }[file[0]] ?? "other", result = convert(v, file, type, p);
+    return result.status === 409 ? nativeMovie(v, file, type, p) : result;
+}
+
+// The plans for this conversion: for an animation, or for reading and for writing a still
+export function plansFor(kind, n, w, h, options, { width, height, data }) {
+    const { format = "webp", quality = 90 } = options;
+    // They are about the picture before it is turned.
+    const [outW, outH] = kind === "turnedJpeg" ? [height, width] : [width, height];
+    if (movies[kind]) return [movies[kind][1][format](n, w, h, outW, outH)];
+    return [stills[kind][1](n, w, h, outW, outH), format === "webp" ? plans.writeWebp(width, height, data.length)
+        : format === "png" ? plans.writePng(width, height, data.length)
+        : format === "rgba" ? plans.writePixels(width, height)
+        : plans.writeJpeg(width, height, quality < 90 ? 16 : 8, data.length)];
+}
+
+/* ---- Cases ---- */
+
+// These are close to the limits, or have extreme proportions.
+export const large = [
+    ["png", 8192, 1464, { width: 5700 }, { width: 5700, format: "png" }, { width: 5000, format: "jpeg", quality: 80 }, { width: 1, height: 1 }],
+    ["png", 4096, 4096, { width: 1024 }],
+    ["noise", 1440, 1440, { quality: 100 }, { format: "png" }, { format: "jpeg", quality: 100 }, { format: "jpeg", quality: 60 }, {}],
+    ["noise", 8192, 200, { width: 8191 }, { height: 1 }],
+    ["noise", 200, 8192, { height: 8191, format: "png" }, { width: 1, quality: 100 }],
+    ["profilePng", 1300, 1300, { width: 1299, format: "png" }],
+    ["interlaced", 3464, 3464, { width: 2400 }, { width: 100, quality: 100 }],
+    ["profileInterlaced", 3464, 3464, { width: 2400 }],
+    ["hugeInterlaced", 3464, 3464, { width: 2400 }],
+    ["deep", 3464, 3464, { width: 2400 }],
+    ["deepInterlaced", 8192, 1464, { width: 5700, format: "png" }, { height: 1 }],
+    ["jpeg", 8192, 6400, { width: 2700 }, { width: 2700, format: "jpeg" }, { width: 360, height: 480 }],
+    ["progressive", 6400, 8192, { width: 2100 }, { width: 2100, format: "png" }, { width: 1300, quality: 100 }],
+    ["turnedJpeg", 8192, 1464, { width: 1000 }],
+    ["grain", 1000, 1000, {}, { quality: 100 }, { format: "png" }],
+    ["oneScan", 8192, 6400, { width: 2700 }],
+    ["oneScan", 8192, 732, { width: 8191 }],
+    ["losslessJpeg", 8192, 6400, { width: 2700 }],
+    ["losslessScans", 8192, 256, { width: 8191 }],
+    ["deepJpeg", 1448, 1448, { width: 1447 }],
+    ["oldJpeg", 1448, 1448, { width: 1447 }],
+    ["manyScans", 1448, 1448, { width: 1447 }],
+    ["rare", 1448, 1448, { width: 1440 }, { format: "jpeg" }],
+    ["profileRare", 1448, 1448, { width: 1440 }],
+    ["webp", 3464, 3464, { width: 2400 }, { width: 2400, format: "jpeg" }],
+    ["manyGroups", 2000, 2000, { width: 1999 }],
+    ["lossy", 1300, 1300, { width: 1299 }],
+    ["single", 3000, 2000, { width: 2999, format: "png" }],
+    ["gif", 8192, 1464, { width: 5700 }],
+    ["gif", 1024, 1024, { width: 1023, format: "png" }],
+    ["bmp", 2048, 2048, { width: 2047 }, { format: "jpeg" }],
+    ["onePng", 3464, 3464, { width: 2400 }],
+    ["posterPng", 1448, 1448, { width: 1447 }],
+    ["tiff", 1448, 1448, { width: 1447 }],
+    ["tiffPixar", 1448, 1448, { width: 1447 }],
+    ["tiffWebp", 8192, 256, { width: 8191 }, { width: 128, format: "png" }],
+    ["tiffTile", 1440, 1440, { width: 1439 }],
+    ["tiffTags", 1440, 1440, { width: 1439 }],
+    ["tiffProfile", 1448, 1448, { width: 1447 }],
+    ["tiffProfileTile", 1440, 1440, { width: 1439 }],
+    ["tiffJpeg", 1448, 1448, { width: 1447 }, { width: 1447, format: "jpeg" }],
+    ["tiffRgb", 1448, 1448, { width: 1447 }],
+    ["tiffOld", 1448, 1448, { width: 1447 }],
+    ["tiffLuv", 1448, 1448, { width: 1447 }],
+    ["fullStrip", 1448, 1448, { width: 1447 }],
+    ["growingStrips", 1448, 1448, { width: 1447 }],
+    ["fullTile", 1440, 1440, { width: 1439 }],
+    ["fullPixar", 1440, 1440, { width: 1439 }],
+    ["fullWebp", 1440, 1440, { width: 1439 }],
+    ["fullWebpTile", 1440, 1440, { width: 1439 }],
+    ["pixels", 2048, 2048, { width: 2047 }, { format: "rgba" }],
+    ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }],
+    ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }],
+    ["growing", 1448, 1448, {}, { width: 1447, quality: 100 }],
+    ["frames", 1448, 1448, {}, { width: 1447 }, { width: 700, format: "png" }],
+    ["chunks", 1448, 1448, { width: 1447, quality: 100 }],
+    ["profileFrames", 1448, 1448, { width: 1447, quality: 100 }],
+    ["storm", 800, 800, {}, { width: 799 }, { quality: 100 }],
+    ["pngMovie", 1448, 1448, { width: 1447 }, { quality: 100 }, { width: 1447, format: "png" }],
+    ["deepMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["hugeMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["profileMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["grayMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["fullMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["fullDeepMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["pixelMovie", 1448, 1448, { width: 1447, quality: 100 }],
+];
+
+// What some others need, in MB: with the least memory, and without an attempt to save some.
+export const exact = [
+    ["png", 3000, 2000, { width: 2000 }, 12.3, 26.2],
+    ["gray", 3000, 2000, { width: 1000 }, 4.2, 7.4],
+    ["noise", 1200, 1200, {}, 12.9, 17.2],
+    ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.6],
+    ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.2, 13.4],
+    ["noise", 700, 700, { format: "png" }, 5.5, 5.5],
+    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.6, 5.6],
+    ["noise", 90, 70, { width: 60 }, 1.3, 1.5],
+    ["profilePng", 900, 700, { width: 800 }, 6.5, 9.4],
+    ["interlaced", 500, 400, { width: 300 }, 2.4, 2.4],
+    ["interlaced", 2000, 1500, { width: 1500 }, 16.8, 21.4],
+    ["deep", 1200, 1000, { width: 1100 }, 5.6, 10.6],
+    ["deepInterlaced", 1200, 1000, { width: 60 }, 6.3, 6.3],
+    ["jpeg", 3000, 2000, { width: 2000 }, 16, 6],
+    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.4, 17.4],
+    ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.4, 15.1],
+    ["progressive", 3000, 2000, { width: 2000, format: "png" }, 17, 17],
+    ["progressive", 6000, 4000, { width: 1500 }, 9.6, 8],
+    ["scans", 1200, 800, { width: 1000 }, 5.8, 5.8],
+    ["turnedJpeg", 1200, 800, { width: 500 }, 5.2, 5.2],
+    ["profileJpeg", 1200, 800, { width: 1000 }, 5.7, 3.1],
+    ["grain", 1000, 1000, {}, 8.2, 9.4],
+    ["grain", 1000, 1000, { quality: 100 }, 11.2, 28],
+    ["rare", 1200, 1200, { width: 1000 }, 9.8, 9.8],
+    ["webp", 2000, 1500, { width: 1500 }, 16.8, 16.9],
+    ["profileWebp", 1200, 1000, { width: 1000 }, 10.2, 10.2],
+    ["groups", 16, 16, {}, 5.4, 5.4],
+    ["manyGroups", 1000, 900, { width: 800 }, 8.3, 8.3],
+    ["lossy", 1000, 900, { width: 800 }, 5.8, 10.9],
+    ["lossless", 1000, 900, { width: 800 }, 10.4, 11],
+    ["single", 2000, 1500, { width: 1500 }, 16.8, 16.9],
+    ["gif", 2000, 1500, { width: 1500 }, 11, 17.7],
+    ["gif", 900, 900, { width: 700 }, 6.4, 6.4],
+    ["bmp", 1200, 1000, { width: 1100 }, 10.1, 11.1],
+    ["onePng", 1200, 1000, { width: 1100 }, 10.3, 10.6],
+    ["posterPng", 1200, 1000, { width: 1100 }, 15.7, 15.7],
+    ["tiff", 1200, 1000, { width: 1100 }, 6.7, 10.7],
+    ["tiffPixar", 1200, 1000, { width: 1100 }, 15.3, 15.3],
+    ["tiffWebp", 1200, 1000, { width: 1100 }, 14, 14],
+    ["tiffTile", 1200, 1000, { width: 1100 }, 15.8, 15.8],
+    ["tiffJpeg", 1200, 1000, { width: 1100 }, 20.5, 20.5],
+    ["tiffRgb", 1200, 1000, { width: 1100 }, 12.7, 12.7],
+    ["tiffOld", 1200, 1000, { width: 1100 }, 10.1, 11.1],
+    ["tiffLuv", 1200, 1000, { width: 1100 }, 14.9, 14.9],
+    ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 10, 10],
+    ["slides", 1200, 1000, {}, 27.9, 12.3],
+    ["slides", 1200, 1000, { width: 1000, quality: 100 }, 33.1, 17.5],
+    ["slides", 1200, 1000, { width: 700, format: "png" }, 16.6, 16.6],
+    ["restored", 1200, 1000, { width: 1000 }, 31.2, 9.7],
+    ["restored", 1200, 1000, { width: 700, format: "png" }, 21.4, 21.4],
+    ["growing", 1200, 1000, {}, 42.2, 32.4],
+    ["frames", 1200, 1000, {}, 28.3, 16],
+    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 26.9, 21.2],
+    ["frames", 1200, 1000, { width: 700, format: "png" }, 12.4, 12.4],
+    ["storm", 800, 800, { width: 600 }, 29.6, 20],
+    ["storm", 800, 800, { quality: 100 }, 42.3, 35.6],
+    ["storm", 800, 800, { format: "png" }, 15.3, 15.3],
+    ["pngMovie", 1200, 1000, { width: 1000 }, 31.7, 19.2],
+    ["pngMovie", 1200, 1000, { format: "png" }, 16, 16],
+    ["deepMovie", 1200, 1000, { quality: 100 }, 33.1, 25.4],
+    ["pixelMovie", 1200, 1000, { width: 1000 }, 24.3, 11.8],
+];

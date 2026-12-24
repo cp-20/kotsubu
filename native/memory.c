@@ -2,6 +2,8 @@
  * like a damaged file, or abort. modules.mjs asks for it after a failure. */
 #include <emscripten/emscripten.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 static int refused;
 
@@ -21,4 +23,21 @@ int
 exhausted(void)
 {
 	return refused;
+}
+
+/* Libraries ask for variables of the environment. There are none here, and a
+ * list of them would take a part of the memory in each instance. */
+char *
+getenv(const char *name)
+{
+	return NULL;
+}
+
+/* The address behind the last block. test/memory.test.mjs compares it with the
+ * plans in proofs/Rules.lean. */
+EMSCRIPTEN_KEEPALIVE
+size_t
+heap_end(void)
+{
+	return (size_t) sbrk(0);
 }

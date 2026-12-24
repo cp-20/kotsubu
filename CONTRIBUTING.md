@@ -135,7 +135,8 @@ samples miss a mistake that needs a rare combination of them.
   generated files again, as `native/proofs/check.sh` does for the comparison.
 - For code that requests more memory, change its plan in `Rules.lean`. The
   proof tells whether the sum still fits, and `test/memory.test.mjs` whether
-  the plan is true.
+  the plan is true. `native/test/memory.mjs` tells which requests are not in the
+  plan, and which blocks counted at that moment.
 
 Computers check the proofs. They can't tell whether a claim says what it should.
 So a review of such a change has to read `Rules.lean`, `Claims.lean` and

@@ -1,6 +1,7 @@
 import Exact
+import Allocation
 
-/- What the proofs of the claims about memory will need -/
+/- Proofs that 64 MiB are enough for each plan -/
 namespace Kotsubu.Proofs
 open Rules Claims Number
 
@@ -64,5 +65,583 @@ theorem literal (n : Nat) : (@OfNat.ofNat Nat n ⟨num n⟩) = @OfNat.ofNat Nat 
 theorem number (n : Nat) : (num n : Nat) = n := (rfl)
 theorem maximum (a b : Nat) : larger a b = max a b := (rfl)
 theorem choice (a b x y : Nat) : pick a b x y = if a ≤ b then x else y := (rfl)
+
+/- ---- Sums ---- -/
+
+theorem cost_nil : cost ([] : List (Blocks Nat)) = 0 := (rfl)
+
+theorem cost_cons (n s : Nat) (rest : List (Blocks Nat)) : cost (⟨n, s⟩ :: rest) = n * s + 40 * n + cost rest := by
+  show n * s + bytesOf rest + 40 * (n + numberOf rest) = n * s + 40 * n + (bytesOf rest + 40 * numberOf rest)
+  omega
+
+theorem cost_append (a b : List (Blocks Nat)) : cost (a ++ b) = cost a + cost b := by
+  induction a with
+  | nil => exact (Nat.zero_add _).symm
+  | cons x a ih =>
+    rcases x with ⟨n, s⟩
+    rw [List.cons_append, cost_cons, cost_cons, ih]
+    omega
+
+theorem most_nil (before most : Nat) : mostFrom before [] ≤ most ↔ before ≤ most := Iff.rfl
+
+theorem most_cons (before most : Nat) (stay pass : List (Blocks Nat)) (rest : List (Part Nat)) :
+    mostFrom before (⟨stay, pass⟩ :: rest) ≤ most ↔
+    before + cost stay + cost pass ≤ most ∧ mostFrom (before + cost stay) rest ≤ most := Nat.max_le
+
+/-- A plan that starts in a new instance has all of the memory behind the data and the stack. -/
+theorem alone_fits (parts : List (Part Nat)) : Stage.needs ⟨[], parts⟩ ≤ memory ↔ mostFrom 0 parts ≤ 65758736 := by
+  show 1350000 + 128 + 0 + 0 * (Stage.largest ⟨[], parts⟩ + 56) + mostFrom 0 parts ≤ 67108864 ↔ _
+  omega
+
+/-- The numbers behind the names -/
+theorem limits_are : mostFile = 8388608 ∧ mostProfile = 262144 ∧ mostPixels = 12000000 ∧ mostRarePixels = 2097152 ∧
+    mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 25000000 ∧ mostRareProfile = 1048576 ∧
+    bandBytes = 8388608 := by decide
+
+/- ---- Tables of the resizers ---- -/
+
+theorem expand (a b k : Nat) : (a + 3) * (3 * b + k) = 3 * (a * b) + k * a + 9 * b + 3 * k := by
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a k]
+  omega
+
+/-- New pixels times the source rows below each of them -/
+theorem rows_below (a : Accepted n w h outW outH pixels most) : outW * (h / outH) ≤ w + max w h / outH := by
+  have pos := a.outHeight.1
+  have rest := Nat.lt_mul_div_succ (max w h) pos
+  have whole := Nat.mul_le_mul_left outW (Nat.mul_div_le h outH)
+  have across := a.across
+  have : outH * (outW * (h / outH)) < outH * (w + max w h / outH + 1) := by
+    rw [Nat.mul_left_comm] at whole
+    rw [Nat.mul_add, Nat.mul_add] at *
+    omega
+  exact Nat.le_of_lt_succ (Nat.lt_of_mul_lt_mul_left this)
+
+/-- What the tables need if there are at most k old samples for each new one -/
+theorem tables_most (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ k) (y : h / outH ≤ k)
+    (z : max w h / outH ≤ k) : cost (resizer w h outW outH) ≤ 3310832 + 624 * k := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := a.outWidth
+  have := a.outHeight
+  have := Nat.mul_div_le w outW
+  have := Nat.mul_div_le h outH
+  have := rows_below a
+  simp only [resizer, cost_cons, cost_nil, literal, expand]
+  omega
+
+/-- A strong reduction needs larger tables, but its result is small. -/
+theorem resizer_most (a : Accepted n w h outW outH pixels most) :
+    cost (resizer w h outW outH) ≤ 8422640 ∧
+    cost (resizer w h outW outH) + frame outW outH ≤ max (4 * most + 3949808) 8652016 := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := a.outWidth
+  have := a.outHeight
+  have result := a.result
+  have all := tables_most (k := 8192) a (Nat.le_trans (Nat.div_le_self ..) (by omega))
+    (Nat.le_trans (Nat.div_le_self ..) (by omega)) (Nat.le_trans (Nat.div_le_self ..) (by omega))
+  refine ⟨all, ?_⟩
+  simp only [frame, literal]
+  by_cases large : 8 ≤ outW ∧ 8 ≤ outH
+  · have := tables_most (k := 1024) a (Nat.le_trans (Nat.div_le_div_left large.1 (by decide)) (by omega))
+      (Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega))
+      (Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega))
+    omega
+  · have small : outW * outH ≤ 7 * 8192 := by
+      rcases Nat.lt_or_ge outW 8 with less | _
+      · exact Nat.mul_le_mul (by omega) (by omega)
+      · rw [Nat.mul_comm]
+        exact Nat.mul_le_mul (by omega) (by omega)
+    omega
+
+theorem areas_most (a : Accepted n w h outW outH pixels most) : cost (areas w h outW outH) ≤ 885408 := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := a.outWidth
+  have := a.outHeight
+  have := Nat.mul_div_le w outW
+  have := Nat.mul_div_le h outH
+  have := Nat.div_le_self w outW
+  have := Nat.div_le_self h outH
+  have (a b : Nat) : (a + 3) * (b + 2) = a * b + 2 * a + 3 * b + 6 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm a 2]
+    omega
+  simp only [areas, cost_cons, cost_nil, literal, this]
+  omega
+
+/-- The tables are smaller if the result isn't. -/
+theorem areas_or_half (a : Accepted n w h outW outH pixels most) :
+    cost (areas w h outW outH) ≤ 492240 ∨ 2 * (outW * outH) ≤ w * h := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outWidth
+  have ⟨_, _⟩ := a.outHeight
+  have across := Nat.mul_div_le w outW
+  have down := Nat.mul_div_le h outH
+  by_cases wide : 2 ≤ w / outW
+  · right
+    have := Nat.mul_le_mul_left outW wide
+    rw [← Nat.mul_assoc]
+    exact Nat.mul_le_mul (by omega) (by omega)
+  by_cases high : 2 ≤ h / outH
+  · right
+    have := Nat.mul_le_mul_left outH high
+    rw [Nat.mul_left_comm]
+    exact Nat.mul_le_mul (by omega) (by omega)
+  left
+  have (a b : Nat) : (a + 3) * (b + 2) = a * b + 2 * a + 3 * b + 6 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm a 2]
+    omega
+  simp only [areas, cost_cons, cost_nil, literal, this]
+  omega
+
+/-- The tables for brightness and colors -/
+theorem planes_tables (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ k) (y : h / outH ≤ k) :
+    cost (planeTables w h outW outH) ≤ 3052332 + 444 * outW + 240 * outH + 1368 * k := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := Nat.mul_div_le w outW
+  have := Nat.mul_div_le h outH
+  have rows (a b : Nat) : (a + 3) * (6 * b + 10) = 6 * (a * b) + 10 * a + 18 * b + 30 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 10]
+    omega
+  have weights (a b : Nat) : (a + 7) * (6 * b + 14) = 6 * (a * b) + 14 * a + 42 * b + 98 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 14]
+    omega
+  simp only [planeTables, cost_cons, cost_nil, literal, rows, weights]
+  omega
+
+/- ---- What decoders need ---- -/
+
+/-- What is known of a picture that is accepted, or of a strip or tile -/
+structure Sides (w h pixels : Nat) : Prop where
+  width : w ≤ 8192
+  height : h ≤ 8192
+  area : w * h ≤ pixels
+
+theorem Accepted.sides (a : Accepted n w h outW outH pixels most) : Sides w h pixels :=
+  ⟨a.width.2, a.height.2, a.area⟩
+
+theorem sides_most (s : Sides w h pixels) (k : Nat) : (w + k) * (h + k) ≤ pixels + 16384 * k + k * k := by
+  have ⟨_, _, area⟩ := s
+  have := Nat.mul_le_mul_right k (show w + h ≤ 16384 by omega)
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.mul_comm k h]
+  rw [Nat.add_mul] at this
+  omega
+
+theorem planes_most (a : Accepted n w h outW outH pixels mostResult) : planes outW outH ≤ 9375000 := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := a.outWidth
+  have := a.outHeight
+  have := blocks_most outH outW 15 (by omega) (by omega) (Nat.mul_comm outW outH ▸ a.result) (by decide)
+  simp only [planes, literal]
+  omega
+
+theorem lossless_most (s : Sides w h pixels) :
+    cost (lossless w h) ≤ 4 * min pixels 2101248 + 3 * ((pixels + 49161) / 4) + 5940988 := by
+  have ⟨_, _, area⟩ := s
+  have := sides_most s 3
+  simp only [lossless, cost_cons, cost_nil, literal, choice]
+  generalize (w + 3) * (h + 3) = more at *
+  generalize w * h = p at *
+  split <;> omega
+
+theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2113144 := by
+  simp only [lossy, cost_cons, cost_nil, literal]
+  omega
+
+theorem libjpeg_most (width : w ≤ 8192) : cost (libjpeg w) ≤ 4994840 := by
+  simp only [libjpeg, cost_cons, cost_nil, literal]
+  omega
+
+theorem scans_most (s : Sides w h pixels) : cost (severalScans w h) ≤ 8 * pixels + 4749512 := by
+  have height := s.height
+  have : (w + 35) * (h + 32) ≤ pixels + 16384 * 35 + 35 * 35 :=
+    Nat.le_trans (Nat.mul_le_mul_left _ (by omega)) (sides_most s 35)
+  have : cost (severalScans w h) = 8 * ((w + 35) * (h + 32)) + 16 * h + 21120 := by
+    simp only [severalScans, cost_cons, cost_nil, literal]
+    omega
+  omega
+
+/-- The readers for a frame of an animated PNG file -/
+theorem reader_most (width : w ≤ 8192) : ∀ reader ∈ pngReaders w, cost reader ≤ 1502768 := by
+  intro reader is
+  simp only [pngReaders, List.mem_cons, List.not_mem_nil, or_false] at is
+  rcases is with rfl | rfl <;>
+    simp only [pngReader, libpng, cost_cons, cost_nil, limits_are, literal, number, maximum] <;> omega
+
+theorem rows_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) :
+    ∀ decoder ∈ tiffRows n w h, cost decoder ≤ 36940000 := by
+  have ⟨width, _, area⟩ := s
+  have := lossless_most s
+  have := lossy_most width
+  have := libjpeg_most width
+  have := scans_most s
+  intro decoder is
+  simp only [limits_are] at *
+  simp only [tiffRows, List.mem_cons, List.not_mem_nil, or_false] at is
+  rcases is with rfl | rfl | rfl | rfl <;>
+    (try simp only [deflate, pixarLog, tiffWebp, cost_append, cost_cons, cost_nil, literal]) <;> omega
+
+theorem strips_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) :
+    ∀ decoder ∈ tiffStrips n w h, cost decoder ≤ 42740000 := by
+  have ⟨width, _, area⟩ := s
+  have := lossless_most s
+  have := lossy_most width
+  have := libjpeg_most width
+  have := scans_most s
+  intro decoder is
+  simp only [limits_are] at *
+  simp only [tiffStrips, List.mem_cons, List.not_mem_nil, or_false] at is
+  rcases is with rfl | rfl | rfl | rfl | rfl <;>
+    simp only [deflate, pixarLog, logLuv, tiffWebp, cost_append, cost_cons, cost_nil, literal] <;> omega
+
+/- ---- Reading ---- -/
+
+/-- The sum of a plan that starts in a new instance fits, and it isn't empty. -/
+structure Good (source outW outH : Nat) (stage : Stage Nat) : Prop where
+  alone : stage.left = []
+  fits : mostFrom 0 stage.parts ≤ 65758736
+  room : ∀ most, mostFrom 0 stage.parts ≤ most → source + frame outW outH ≤ most
+
+theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Reads source r stage := by
+  rcases stage with ⟨left, parts⟩
+  have none : left = [] := good.alone
+  subst none
+  exact ⟨enough_facts ((alone_fits parts).mpr good.fits), rfl, good.room _ (Nat.le_refl _)⟩
+
+/-- Write a plan as sums. -/
+macro "sums" : tactic => `(tactic| simp only [readPng, readRarePng, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
+  readPixels, readTiffRows, readTiffStrips, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
+  gifPictures, webpPictures, eachPicture, profiles, pngReader, libpng, libtiff, apng, pngFrame, gif, webp, movie, pieces,
+  rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
+
+section
+variable {n w h outW outH pixels : Nat}
+
+theorem png_good (a : Accepted n w h outW outH pixels mostResult) :
+    Good n outW outH (readPng n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := resizer_most a
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem rare_png_good (a : Accepted n w h outW outH pixels mostResult) :
+    Good n outW outH (readRarePng n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := resizer_most a
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+/-- The tables are only large for a small result. -/
+theorem jpeg_sizes (a : Accepted n w h outW outH pixels mostResult) :
+    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + cost (planeTables w h outW outH) ≤
+      34860000 ∧
+    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 52000000 := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have := a.outWidth
+  have := a.outHeight
+  have result := a.result
+  have := planes_most a
+  simp only [limits_are] at result
+  by_cases large : 64 ≤ outW ∧ 64 ≤ outH
+  · have across : w / outW ≤ 128 := Nat.le_trans (Nat.div_le_div_left large.1 (by decide)) (by omega)
+    have down : h / outH ≤ 128 := Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega)
+    have := tables_most a across down (Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega))
+    have := planes_tables a across down
+    have short : outW ≤ 2449 ∨ outH ≤ 2449 := by
+      rcases Nat.lt_or_ge outW 2450 with _ | wide
+      · exact .inl (by omega)
+      · refine .inr (Nat.le_of_not_lt fun high => ?_)
+        have := Nat.mul_le_mul wide high
+        omega
+    simp only [frame, literal]
+    omega
+  · have small : outW * outH ≤ 63 * 8192 ∧ (outW + 15) * (outH + 15) ≤ 78 * 8207 := by
+      rcases Nat.lt_or_ge outW 64 with less | _
+      · exact ⟨Nat.mul_le_mul (by omega) (by omega), Nat.mul_le_mul (by omega) (by omega)⟩
+      · rw [Nat.mul_comm, Nat.mul_comm (outW + 15)]
+        exact ⟨Nat.mul_le_mul (by omega) (by omega), Nat.mul_le_mul (by omega) (by omega)⟩
+    have : planes outW outH ≤ 960219 := by
+      simp only [planes, literal]
+      omega
+    have := planes_tables (k := 8192) a (Nat.le_trans (Nat.div_le_self ..) (by omega))
+      (Nat.le_trans (Nat.div_le_self ..) (by omega))
+    have := (resizer_most a).1
+    simp only [frame, literal]
+    omega
+
+theorem jpeg_good (a : Accepted n w h outW outH pixels mostResult) :
+    Good n outW outH (readJpeg n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have file := a.file
+  have := jpeg_sizes a
+  have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem one_scan_good (a : Accepted n w h outW outH pixels mostResult) :
+    Good n outW outH (readOneScan n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := resizer_most a
+  have := libjpeg_most a.width.2
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem rare_jpeg_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good n outW outH (readRareJpeg n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := resizer_most a.smaller
+  have := libjpeg_most a.width.2
+  have := scans_most a.sides
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem webp_good (a : Accepted n w h outW outH mostPixels mostResult) :
+    Good n outW outH (readWebp n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := resizer_most a
+  have := lossless_most a.sides
+  have := lossy_most a.width.2
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem gif_good (a : Accepted n w h outW outH mostPixels mostResult) :
+    Good n outW outH (readGif n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have area := a.area
+  have := resizer_most a
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice] at * <;> (repeat' split) <;> omega
+
+theorem bmp_good (a : Accepted n w h outW outH mostTiffPixels mostResult) :
+    Good n outW outH (readBmp n w h outW outH) := by
+  have file := a.file
+  have area := a.area
+  have := resizer_most a.smaller
+  simp only [show mostTiffPixels = 4194304 from rfl] at *
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem pixels_good (a : Accepted n w h outW outH mostTiffPixels mostResult) :
+    Good (4 * (w * h)) outW outH (readPixels w h outW outH) := by
+  have area := a.area
+  have := resizer_most a.smaller
+  simp only [show mostTiffPixels = 4194304 from rfl] at *
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem tiff_rows_good (a : Accepted n w h outW outH mostRarePixels mostResult) (s : Sides stripW stripH mostRarePixels) :
+    ∀ decoder ∈ tiffRows n stripW stripH, Good n outW outH (readTiffRows n w h outW outH decoder) := by
+  intro decoder is
+  have ⟨_, _⟩ := a.width
+  have file := a.file
+  have := rows_decoder file s decoder is
+  have := resizer_most a.smaller
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem tiff_strips_good (a : Accepted n w h outW outH mostRarePixels mostResult) (s : Sides stripW stripH mostRarePixels) :
+    ∀ decoder ∈ tiffStrips n stripW stripH, Good n outW outH (readTiffStrips n w h outW outH decoder) := by
+  intro decoder is
+  have file := a.file
+  have area := a.area
+  have := strips_decoder file s decoder is
+  have := resizer_most a.smaller
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+theorem apng_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    ∀ reader ∈ pngReaders w, Good n outW outH (readApng n w h outW outH reader) := by
+  intro reader is
+  have file := a.file
+  have area := a.area
+  have := reader_most a.width.2 reader is
+  have := resizer_most a.smaller
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+
+/- ---- Animations ---- -/
+
+theorem gif_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good n outW outH (gifMovie n w h outW outH) := by
+  have file := a.file
+  have area := a.area
+  have := areas_most a
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
+    (repeat' split) <;> omega
+
+theorem webp_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good n outW outH (webpMovie n w h outW outH) := by
+  have file := a.file
+  have area := a.area
+  have := areas_most a
+  have := lossless_most a.sides
+  have := lossy_most a.width.2
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
+    (repeat' split) <;> omega
+
+theorem apng_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    ∀ reader ∈ pngReaders w, Good n outW outH (apngMovie n w h outW outH reader) := by
+  intro reader is
+  have file := a.file
+  have area := a.area
+  have := areas_most a
+  have := areas_or_half a
+  have := reader_most a.width.2 reader is
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
+    (repeat' split) <;> omega
+
+theorem pixel_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good (4 * (w * h)) outW outH (pixelMovie w h outW outH) := by
+  have area := a.area
+  have := areas_most a
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
+    (repeat' split) <;> omega
+
+theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good n outW outH (gifPictures n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have := a.outWidth
+  have file := a.file
+  have area := a.area
+  have := resizer_most a.smaller
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
+    (repeat' split) <;> omega
+
+theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    Good n outW outH (webpPictures n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have := a.outWidth
+  have file := a.file
+  have area := a.area
+  have := resizer_most a.smaller
+  have := lossless_most a.sides
+  have := lossy_most a.width.2
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
+
+theorem apng_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    ∀ reader ∈ pngReaders w, Good n outW outH (apngPictures n w h outW outH reader) := by
+  intro reader is
+  have ⟨_, _⟩ := a.width
+  have := a.outWidth
+  have file := a.file
+  have area := a.area
+  have := resizer_most a.smaller
+  have := reader_most a.width.2 reader is
+  have result := a.smaller.result
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
+
+end
+
+/- ---- Writing ---- -/
+
+theorem largest_nil (most : Nat) : largestOf ([] : List (Blocks Nat)) ≤ most ↔ True := iff_true_intro (Nat.zero_le _)
+theorem largest_cons (n s : Nat) (rest : List (Blocks Nat)) (most : Nat) :
+    largestOf (⟨n, s⟩ :: rest) ≤ most ↔ s ≤ most ∧ largestOf rest ≤ most := Nat.max_le
+theorem largest_append (a b : List (Blocks Nat)) (most : Nat) :
+    largestOf (a ++ b) ≤ most ↔ largestOf a ≤ most ∧ largestOf b ≤ most := by
+  induction a with
+  | nil => simp only [List.nil_append, largest_nil, true_and]
+  | cons x a ih =>
+    rcases x with ⟨n, s⟩
+    rw [List.cons_append, largest_cons, largest_cons, ih, and_assoc]
+
+/-- The sum of a plan that starts behind the result of reading fits. -/
+theorem write_good {outW outH bytes large sum : Nat} {part : Part Nat}
+    (largest : largestOf (part.stay ++ part.pass) ≤ large) (most : cost part.stay + cost part.pass ≤ sum)
+    (fits : frame outW outH + 2 * large + sum ≤ 65496464) (room : bytes ≤ cost part.stay + cost part.pass) :
+    Writes outW outH bytes ⟨result outW outH, [part]⟩ := by
+  refine ⟨enough_facts ?_, ⟨Nat.le_refl 2, ?_⟩, ?_⟩
+  · have : Stage.largest ⟨result outW outH, [part]⟩ ≤ large := by
+      show largestOf (part.stay ++ part.pass ++ []) ≤ large
+      rwa [List.append_nil]
+    show 1350000 + 128 + (1 * (frame outW outH + 16) + (1 * 262144 + 0)) + 2 * (_ + 56) +
+      max (0 + cost part.stay + cost part.pass) (0 + cost part.stay) ≤ 67108864
+    omega
+  · show frame outW outH + 262144 ≤ 1 * (frame outW outH + 16) + (1 * 262144 + 0)
+    omega
+  · show bytes ≤ max (0 + cost part.stay + cost part.pass) (0 + cost part.stay)
+    omega
+
+theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
+    Writes outW outH bytes (writeWebp outW outH bytes) := by
+  refine write_good (large := 262244) (sum := 31000000) ?_ ?_ ?_ ?_ <;>
+    simp only [pieces, rawFile, largest_cons, largest_append, largest_nil, cost_append, cost_cons, cost_nil, frame,
+      limits_are, literal, number, and_true] at * <;> omega
+
+theorem write_png (width : aSide outW) (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
+    Writes outW outH bytes (writePng outW outH bytes) := by
+  have ⟨_, side⟩ := width
+  clear width
+  refine write_good (large := 350300) (sum := 33000000) ?_ ?_ ?_ ?_
+  · simp only [pieces, largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
+    omega
+  · simp only [pieces, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal, number] at *
+    omega
+  · simp only [frame, limits_are, literal] at *
+    omega
+  · simp only [pieces, cost_append, cost_cons, cost_nil, limits_are, literal, number]
+    omega
+
+theorem write_jpeg (width : aSide outW) (height : aSide outH) (result : outW * outH ≤ mostResult)
+    (ok : unit = 8 ∨ unit = 16) (small : bytes ≤ mostJpegFile) :
+    Writes outW outH bytes (writeJpeg outW outH unit bytes) := by
+  have ⟨_, _⟩ := width
+  have ⟨_, pos, most⟩ := row_ok outW unit width ok
+  have extra := extra_most outW outH unit pos
+  have all := coefficients_most outW outH unit width.2 height.2 result ok
+  have rows : mcuRows outH unit ≤ 1024 := (rows_ok outH unit height.2 ok).2
+  have few : extraRows outW outH unit ≤ mcuRows outH unit := by
+    show max (mcuRows outH unit) (4 * outW * outH / coefficientRow outW unit) -
+      4 * outW * outH / coefficientRow outW unit ≤ mcuRows outH unit
+    generalize 4 * outW * outH / coefficientRow outW unit = fits
+    omega
+  have row : coefficientRow outW unit ≤ 393216 := most
+  rw [Nat.mul_assoc] at extra
+  refine write_good (large := 393216)
+    (sum := extraRows outW outH unit * coefficientRow outW unit + 25991468) ?_ ?_ ?_ ?_ <;>
+    simp only [pieces, largest_cons, largest_append, largest_nil, cost_append, cost_cons, cost_nil, frame, limits_are,
+      literal, and_true] at * <;> omega
+
+theorem write_pixels (result : outW * outH ≤ mostResult) : Writes outW outH 0 (writePixels outW outH) := by
+  refine write_good (large := 100) (sum := 140) (by decide) (by decide) ?_ (Nat.zero_le _)
+  simp only [frame, limits_are, literal] at *
+  omega
+
+/- ---- The claims ---- -/
+
+theorem tiff_sides (ok : acceptable stripW stripH mostRarePixels = 1) : Sides stripW stripH mostRarePixels :=
+  have ⟨_, w, _, h, area⟩ := (acceptable_iff _ _ _).mp ok
+  ⟨w, h, area⟩
+
+theorem memories : Memories where
+  png _ ok := (png_good (accepted ok)).reads
+  rarePng _ ok := (rare_png_good (accepted ok)).reads
+  jpeg _ ok := (jpeg_good (accepted ok)).reads
+  oneScan _ ok := (one_scan_good (accepted ok)).reads
+  rareJpeg _ ok := (rare_jpeg_good (accepted ok)).reads
+  webp _ ok := (webp_good (accepted ok)).reads
+  gif _ ok := (gif_good (accepted ok)).reads
+  bmp _ ok := (bmp_good (accepted ok)).reads
+  apng _ ok reader is := (apng_good (accepted ok) reader is).reads
+  tiffRows _ _ _ ok strip decoder is := (tiff_rows_good (accepted ok) (tiff_sides strip) decoder is).reads
+  tiffStrips _ _ _ ok strip decoder is := (tiff_strips_good (accepted ok) (tiff_sides strip) decoder is).reads
+  pixels _ ok := (pixels_good (accepted ok)).reads
+  gifMovie _ ok := (gif_movie_good (accepted ok)).reads
+  webpMovie _ ok := (webp_movie_good (accepted ok)).reads
+  apngMovie _ ok reader is := (apng_movie_good (accepted ok) reader is).reads
+  pixelMovie _ ok := (pixel_movie_good (accepted ok)).reads
+  gifPictures _ ok := (gif_pictures_good (accepted ok)).reads
+  webpPictures _ ok := (webp_pictures_good (accepted ok)).reads
+  apngPictures _ ok reader is := (apng_pictures_good (accepted ok) reader is).reads
+  writeWebp _ _ _ _ _ result small := write_webp result small
+  writePng _ _ _ width _ result small := write_png width result small
+  writeJpeg _ _ _ _ width height result ok small := write_jpeg width height result ok small
+  writePixels _ _ _ _ result := write_pixels result
+  notAny := not_any
 
 end Kotsubu.Proofs

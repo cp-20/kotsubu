@@ -1,12 +1,13 @@
 import Others
 
-/- Everything in Claims.All is proven. Lean would accept a proof with a gap, but
+/- Everything in Claims.lean is proven. Lean would accept a proof with a gap, but
    tell its name here, together with the axioms that it uses. -/
 theorem Kotsubu.proven : Claims.All where
   sizes := Proofs.sizes
   exact := Proofs.exact
   inPlace := Proofs.in_place
   allocation := Proofs.allocation
+  memories := Proofs.memories
   smaller := Proofs.smaller
   dictionary := Proofs.dictionary
 

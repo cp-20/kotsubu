@@ -181,24 +181,29 @@ function flatPng(w, h, interlaced, samples = 4) {
         chunk("IDAT", deflateSync(Buffer.alloc(size), { level: 1 })), chunk("IEND")]);
 }
 
-// Each scan has a zero for each block. A scan with one component leaves out
-// the blocks behind the picture. In a progressive file, it has some of the 63
-// frequencies.
-function flatJpeg(w, h, { progressive, sampling = [[2, 2], [1, 1], [1, 1]], some = 63 }) {
+// Each scan has a zero for each block, or for each sample of a lossless file. A scan
+// with one component leaves out the blocks behind the picture. In a progressive file,
+// it has some of the 63 frequencies. In another file, there is one scan for all
+// components, or for each one alone.
+export function flatJpeg(w, h, { progressive, lossless, alone, bits = 8, sampling = [[2, 2], [1, 1], [1, 1]], some = 63 }) {
     const segment = (marker, bytes) => Buffer.from([255, marker, bytes.length + 2 >> 8, bytes.length + 2 & 255, ...bytes]);
     const most = [0, 1].map(i => Math.max(...sampling.map(x => x[i])));
-    const blocks = ([x, y]) => Math.ceil(Math.ceil(w * x / most[0]) / 8) * Math.ceil(Math.ceil(h * y / most[1]) / 8);
-    const all = Math.ceil(w / 8 / most[0]) * Math.ceil(h / 8 / most[1]) * sampling.reduce((sum, [x, y]) => sum + x * y, 0);
-    const scan = (list, first, last, bits) => [
-        segment(0xda, [list.length, ...list.flatMap(i => [i, 0]), first, last, 0]), Buffer.alloc(Math.ceil(bits / 8))];
+    const side = lossless ? 1 : 8, every = [...sampling.keys()];
+    const blocks = ([x, y]) => Math.ceil(Math.ceil(w * x / most[0]) / side) * Math.ceil(Math.ceil(h * y / most[1]) / side);
+    const all = Math.ceil(w / side / most[0]) * Math.ceil(h / side / most[1]) * sampling.reduce((sum, [x, y]) => sum + x * y, 0);
+    const scan = (list, first, last, count) => [
+        segment(0xda, [list.length, ...list.flatMap(i => [i, 0]), first, last, 0]), Buffer.alloc(Math.ceil(count / 8))];
+    // The end of a block takes a bit, too.
+    const complete = (list, count) => lossless ? scan(list, 1, 0, count) : scan(list, 0, 63, 2 * count);
     const table = [1, ...Array(16).fill(0)];
     return Buffer.concat([
         Buffer.from([255, 0xd8]), segment(0xdb, [0, ...Array(64).fill(1)]),
-        segment(progressive ? 0xc2 : 0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, sampling.length, ...sampling.flatMap(([x, y], i) => [i, x << 4 | y, 0])]),
+        segment(progressive ? 0xc2 : lossless ? 0xc3 : bits > 8 ? 0xc1 : 0xc0,
+            [bits, h >> 8, h & 255, w >> 8, w & 255, sampling.length, ...sampling.flatMap(([x, y], i) => [i, x << 4 | y, 0])]),
         segment(0xc4, [0, ...table]), segment(0xc4, [16, ...table]),
-        ...progressive ? [scan([...sampling.keys()], 0, 0, all), ...sampling.flatMap((x, i) =>
+        ...progressive ? [scan(every, 0, 0, all), ...sampling.flatMap((x, i) =>
             Array.from({ length: 63 / some }, (_, k) => scan([i], k * some + 1, (k + 1) * some, blocks(x))))].flat()
-            : scan([...sampling.keys()], 0, 63, 2 * all),
+            : alone ? sampling.flatMap((x, i) => complete([i], blocks(x))) : complete(every, all),
         Buffer.from([255, 0xd9]),
     ]);
 }
