@@ -104,7 +104,18 @@ few_table(Few *t, const Codes *dc, const Codes *ac)
 	memset(t->dc, NO_LENGTH, last - t->dc);
 }
 
-/* Take the bits of an entry from the word, and add it to the sum. */
+/* Take the bits of an entry from the word, and add it to the sum. The tests with
+ * sanitizers see what the C code does instead of the assembly. */
+#if __has_feature(address_sanitizer)
+#define FEW_DROP(word, bits) ((word) <<= (bits) & 63)
+#define FEW_LOOK(word, all, table, state) do { \
+	const uint64_t e_ = (table)->next[state(all)][(word) >> (AHEAD + 1 - FEW_BITS) & ((1 << FEW_BITS) - 1)]; \
+	(all) += e_; \
+	FEW_DROP(word, e_); \
+} while (0)
+#define FEW_FIRST(sum) 0
+#define FEW_NEXT(sum) ((sum) >> AT_NEXT & 3)
+#else
 #define FEW_DROP(word, bits) __asm__(GET "%[w]\n" GET "%[e]\ni64.shl\n" SET "%[w]\n" : [w] "+r"(word) : [e] "r"((uint64_t) (bits)))
 #define FEW_ENTRY(state) GET "%[w]\ni64.const %[down]\ni64.shr_u\ni64.const %[window]\ni64.and\ni32.wrap_i64\n" GET "%[t]\ni32.add\n" state \
 	"i64.load 0\n" SET "%[e]\n" GET "%[sum]\n" GET "%[e]\ni64.add\n" SET "%[sum]\n" GET "%[w]\n" GET "%[e]\ni64.shl\n" SET "%[w]\n"
@@ -112,6 +123,7 @@ few_table(Few *t, const Codes *dc, const Codes *ac)
 	[down] "i"(AHEAD + 1 - FEW_BITS - 3), [window] "i"(((1 << FEW_BITS) - 1) << 3), [states] "i"(3 << AT_NEXT), [up] "i"(FEW_BITS + 3 - AT_NEXT)); })
 #define FEW_FIRST ""
 #define FEW_NEXT GET "%[sum]\ni32.wrap_i64\ni32.const %[states]\ni32.and\ni32.const %[up]\ni32.shl\ni32.add\n"
+#endif
 
 /* Whether the coefficients of a block aren't complete, as one bit */
 INLINE uint32_t
