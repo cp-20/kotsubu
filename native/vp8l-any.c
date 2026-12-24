@@ -24,12 +24,12 @@ enum {
 	/* Every 5th row of a tile tells how to write it, and every 8th one which
 	 * values to expect. */
 	SURVEY_STEP = 5,
+	SAMPLE = 4,                /* a part of the rows of tiles tells which way is better */
 	COUNT_STEP = 8,
 	/* A copy has at least this many pixels: in a drawing, or of zeros */
 	LEAST_COPY = 2,
 	LEAST_RUN = 8,
-	PLACE_BITS = 14,           /* slots for places with the same four pixels */
-	WAYS = 2,                  /* places in a slot */
+	PLACE_BITS = 14,           /* of the numbers for four pixels */
 	FAR = (1 << 20) - NEAR_CODES,
 	HEAD_ROOM = 64,
 	TRIAL = 4 * TILE,          /* rows to compare both ways */
@@ -190,14 +190,15 @@ add_copy(Item *to, unsigned length, unsigned code)
 INLINE void
 see_copy(uint32_t *cache, int shift, const uint32_t *values, const uint8_t *left, size_t i, size_t end)
 {
-	while (i < end) {
-		const unsigned same = run_at(left, i);
-		if (same) {
-			i += same;
-			continue;
+	enum { STEP_BITS = 56 };
+	for (; i < end; i += STEP_BITS) {
+		uint64_t others;
+		memcpy(&others, left + i / 8, 8);
+		others = ~(others >> i % 8) & (((uint64_t) 1 << (end - i < STEP_BITS ? end - i : STEP_BITS)) - 1);
+		for (; others; others &= others - 1) {
+			const uint32_t value = values[i + __builtin_ctzll(others)];
+			cache[cache_entry(value, shift)] = value;
 		}
-		const uint32_t value = values[i++];
-		cache[cache_entry(value, shift)] = value;
 	}
 }
 
@@ -374,47 +375,57 @@ sum16(vec x)
 	return wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
 }
 
-/* Choose the prediction of each tile from some of its rows. */
+/* Choose the prediction for a row of tiles from some rows of their pixels. */
 STEP void
-survey(Photo *s)
+survey_row(Photo *s, int ty)
 {
 	uint32_t copy[(TILE + 1) * VIEW];
 	vec all = wasm_i32x4_splat(-1);
-	for (int ty = 0, k = 0; ty < s->down; ty++)
-		for (int tx = 0; tx < s->across; tx++, k++) {
-			const View v = view(s, tx, ty, copy);
-			const uint32_t *p = v.p;
-			vec a = wasm_i32x4_splat(0), b = a, c = a, d = a, e = a, f = a, equal = a;
-			int n = 0;
-			for (int y = 0; y < v.rows; y += SURVEY_STEP, p += SURVEY_STEP * v.stride, n++) {
-				const uint32_t *const up = p - v.stride;
-				vec last = load(p - 4), top = load(up - 4);
-				for (int x = 0; x < TILE; x += 4) {
-					const vec now = load(p + x), above = load(up + x), left = beside(last, now), between = beside(top, above);
-					const vec both = average(left, above);
-					last = now, top = above, all = wasm_v128_and(all, now);
-					a = wasm_i16x8_add(a, limited(rest(now, left)));
-					b = wasm_i16x8_add(b, limited(rest(now, above)));
-					c = wasm_i16x8_add(c, limited(rest(now, both)));
-					d = wasm_i16x8_add(d, limited(rest(now, nearer(left, above, between))));
-					e = wasm_i16x8_add(e, limited(rest(now, gradient(left, above, between))));
-					f = wasm_i16x8_add(f, limited(rest(now, half_gradient(both, between))));
-					equal = wasm_i32x4_sub(equal, wasm_v128_or(wasm_i32x4_eq(now, left), wasm_i32x4_eq(now, above)));
-				}
+	for (int tx = 0, k = ty * s->across; tx < s->across; tx++, k++) {
+		const View v = view(s, tx, ty, copy);
+		const uint32_t *p = v.p;
+		vec a = wasm_i32x4_splat(0), b = a, c = a, d = a, e = a, f = a, equal = a;
+		int n = 0;
+		for (int y = 0; y < v.rows; y += SURVEY_STEP, p += SURVEY_STEP * v.stride, n++) {
+			const uint32_t *const up = p - v.stride;
+			vec last = load(p - 4), top = load(up - 4);
+			for (int x = 0; x < TILE; x += 4) {
+				const vec now = load(p + x), above = load(up + x), left = beside(last, now), between = beside(top, above);
+				const vec both = average(left, above);
+				last = now, top = above, all = wasm_v128_and(all, now);
+				a = wasm_i16x8_add(a, limited(rest(now, left)));
+				b = wasm_i16x8_add(b, limited(rest(now, above)));
+				c = wasm_i16x8_add(c, limited(rest(now, both)));
+				d = wasm_i16x8_add(d, limited(rest(now, nearer(left, above, between))));
+				e = wasm_i16x8_add(e, limited(rest(now, gradient(left, above, between))));
+				f = wasm_i16x8_add(f, limited(rest(now, half_gradient(both, between))));
+				equal = wasm_i32x4_sub(equal, wasm_v128_or(wasm_i32x4_eq(now, left), wasm_i32x4_eq(now, above)));
 			}
-			unsigned least = sum16(f);
-			int mode = 5;
-			const unsigned sums[5] = { sum16(a), sum16(b), sum16(c), sum16(d), sum16(e) };
-			for (int i = 4; i >= 0; i--) {
-				mode = sums[i] < least ? i : mode;
-				least = sums[i] < least ? sums[i] : least;
-			}
-			s->modes[k] = mode;
-			s->energies[k] = n ? least * 4 / n : 0;
-			equal = wasm_i32x4_add(equal, swap_halves(equal));
-			s->flat[k] = n ? (wasm_i32x4_extract_lane(equal, 0) + wasm_i32x4_extract_lane(equal, 1)) * 4 / n : 0;
 		}
-	s->opaque = is_opaque(all) && s->pixels[0] >> 24 == 255;
+		unsigned least = sum16(f);
+		int mode = 5;
+		const unsigned sums[5] = { sum16(a), sum16(b), sum16(c), sum16(d), sum16(e) };
+		for (int i = 4; i >= 0; i--) {
+			mode = sums[i] < least ? i : mode;
+			least = sums[i] < least ? sums[i] : least;
+		}
+		s->modes[k] = mode;
+		s->energies[k] = n ? least * 4 / n : 0;
+		equal = wasm_i32x4_add(equal, swap_halves(equal));
+		s->flat[k] = n ? (wasm_i32x4_extract_lane(equal, 0) + wasm_i32x4_extract_lane(equal, 1)) * 4 / n : 0;
+	}
+	s->opaque &= is_opaque(all);
+}
+
+/* Every fourth row of tiles belongs to the first part, if there are many. */
+INLINE int is_first(const Photo *s, int ty) { return s->down <= 2 * SAMPLE || ty % SAMPLE == SAMPLE / 2; }
+
+static void
+survey(Photo *s, int first)
+{
+	for (int ty = 0; ty < s->down; ty++)
+		if (is_first(s, ty) == first)
+			survey_row(s, ty);
 }
 
 /* ---- Groups of tiles ---- */
@@ -726,7 +737,7 @@ equal_pixels(const uint32_t *a, const uint32_t *b, unsigned most)
 }
 
 typedef struct {
-	unsigned length, code;
+	unsigned length, distance;
 	int gain;                  /* the bits that it saves */
 } Copy;
 
@@ -737,20 +748,11 @@ gain_of(unsigned length, int distance_bits)
 	return 6 * (int) length - 5 - (32 - __builtin_clz(length)) / 2 - distance_bits;
 }
 
-INLINE int32_t *
-places_of(int32_t *places, const uint32_t *p)
+/* A number for four pixels */
+INLINE unsigned
+number_of(vec x)
 {
-	const vec x = load(p);
-	const uint64_t hash = (uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu;
-	return places + (hash >> (64 - PLACE_BITS)) * WAYS;
-}
-
-INLINE void
-add_place(int32_t *slot, size_t i)
-{
-	for (int k = WAYS - 1; k > 0; k--)
-		slot[k] = slot[k - 1];
-	slot[0] = i;
+	return ((uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu) >> (64 - PLACE_BITS);
 }
 
 INLINE unsigned
@@ -761,44 +763,43 @@ run_of(const uint8_t *mask, size_t i)
 }
 
 /* The best copy for the pixels from i on: from the row above, the left pixel,
- * or from the last places that began with the same four pixels. */
+ * or from the last place that began with the same four pixels. This one doesn't
+ * matter if it has the distance `known`. */
 INLINE Copy
-find_copy(const Vp8l *v, int32_t *places, const uint32_t *p, size_t i, size_t n, int w)
+find_copy(const Vp8l *v, uint32_t *places, const uint32_t *p, size_t i, size_t n, unsigned w, unsigned known)
 {
 	const unsigned above = run_of(v->above, i), left = run_of(v->left, i);
-	Copy best = above >= left ? (Copy) { above, 1, 0 } : (Copy) { left, 2, 0 };
+	Copy best = above >= left ? (Copy) { above, w, 0 } : (Copy) { left, 1, 0 };
 	best.gain = best.length >= LEAST_COPY ? gain_of(best.length, 3) : 0;
-	if (best.length >= 32 || i + 8 > n)
+	if (best.length >= 8 || i + 8 > n)
 		return best;
-	int32_t *const slot = places_of(places, p + i);
-	const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
-	for (int k = 0; k < WAYS; k++) {
-		const size_t last = slot[k];
-		if (last < i && i - last <= FAR && wasm_i32x4_all_true(wasm_i32x4_eq(load(p + i), load(p + last)))) {
-			const unsigned length = most > 4 ? 4 + equal_pixels(p + i + 4, p + last + 4, most - 4) : 4;
-			const int gain = gain_of(length, 5 + 31 - __builtin_clz(i - last + NEAR_CODES));
-			if (gain > best.gain)
-				best = (Copy) { length, distance_code(i - last, w), gain };
-		}
+	const vec now = load(p + i);
+	uint32_t *const place = places + number_of(now);
+	const unsigned distance = i - *place;
+	*place = i;
+	if (distance <= FAR && distance != known && wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - distance)))) {
+		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX, length = 4 + equal_pixels(p + i + 4, p + i + 4 - distance, most - 4);
+		const int gain = gain_of(length, 5 + 31 - __builtin_clz(distance + NEAR_CODES));
+		if (gain > best.gain)
+			best = (Copy) { length, distance, gain };
 	}
-	add_place(slot, i);
 	return best;
 }
 
 /* Find the tokens of a drawing for the pixels from i on, until `end` or the
  * end of a copy behind it. The result is where the next ones begin. */
 STEP size_t
-find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t i, size_t end, size_t n, int w)
+find_copies(const Vp8l *v, Tokens *t, uint32_t *places, size_t i, size_t end, size_t n, unsigned w)
 {
 	const uint32_t *const values = t->values;
 	uint32_t *const cache = t->cache;
 	const int shift = t->shift, each = t->each;
 	Item *to = t->items + t->count;
-	Copy c = find_copy(v, places, values, i, n, w);
+	Copy c = find_copy(v, places, values, i, n, w, 0);
 	while (i < end) {
 		if (c.gain > 0 && c.length < 16 && i + 1 < n) {
 			/* Is there a better one from the next pixel on? */
-			const Copy next = find_copy(v, places, values, i + 1, n, w);
+			const Copy next = find_copy(v, places, values, i + 1, n, w, c.distance);
 			if (next.gain > c.gain + 4) {
 				to = add_pixel(to, values[i++], cache, shift, each);
 				c = next;
@@ -808,13 +809,13 @@ find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t i, size_t end, siz
 		if (c.gain <= 0)
 			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
-			to = add_copy(to, c.length, c.code);
-			if (c.code != 2)
+			to = add_copy(to, c.length, c.distance == w ? 1 : c.distance == 1 ? 2 : distance_code(c.distance, w));
+			if (c.distance > 1)
 				see_copy(cache, shift, values, v->left, i, i + c.length);
 			i += c.length;
 		}
 		if (i < n)
-			c = find_copy(v, places, values, i, n, w);
+			c = find_copy(v, places, values, i, n, w, 0);
 	}
 	t->count = to - t->items;
 	return i;
@@ -848,13 +849,14 @@ write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cac
 	int status = 413;
 	Tokens *const t = tokens_new(v, n, n / 4, cache_bits);
 	uint64_t *const table = malloc(sizeof(uint64_t) * TABLE);
-	int32_t *const places = malloc(sizeof(int32_t) * WAYS << PLACE_BITS);
+	uint32_t *const places = malloc(sizeof(uint32_t) << PLACE_BITS);
 	if (!t || !table || !places || !buffer_reserve(out, HEAD_ROOM + WIDE_CODE_ROOM + 4 * CODE_ROOM))
 		goto done;
 	const int opaque = less_green_all(pixels, stride, w, h, v->tokens);
 	compare_pixels(t->values, n, w, v->above);
 	compare_pixels(t->values, n, 1, v->left);
-	memset(places, 255, sizeof(int32_t) * WAYS << PLACE_BITS);
+	/* These are too far away from every pixel. */
+	memset(places, 128, sizeof(uint32_t) << PLACE_BITS);
 	t->each = 4 - opaque;
 	t->uses[ALPHAS + 255] = opaque;
 	for (size_t i = 0; i < n;) {
@@ -1224,17 +1226,23 @@ look_at(const uint32_t *pixels, int stride, int w, int h)
 	return l;
 }
 
-/* About how many bits a photo takes for each 1024 pixels. 64 of them with an
+/* About how many bits a photo takes for each 1024 pixels, from the first part
+ * of the survey. 64 of them with an
  * energy of e take 192 log2(1 + e / 96) bits. */
 static size_t
 photo_bits(const Photo *s)
 {
-	const size_t tiles = (size_t) s->across * s->down;
+	size_t tiles = 0;
 	uint64_t sum = 0;
-	for (size_t i = 0; i < tiles; i++) {
-		const unsigned x = 256 + s->energies[i] * 8 / 3, top = 31 - __builtin_clz(x);
-		/* a logarithm in steps of 1/256, linear between powers of two */
-		sum += (top - 8) * 256 + ((x << 8 >> top) - 256);
+	for (int ty = 0; ty < s->down; ty++) {
+		if (!is_first(s, ty))
+			continue;
+		for (int tx = 0; tx < s->across; tx++) {
+			const unsigned x = 256 + s->energies[ty * s->across + tx] * 8 / 3, top = 31 - __builtin_clz(x);
+			/* a logarithm in steps of 1/256, linear between powers of two */
+			sum += (top - 8) * 256 + ((x << 8 >> top) - 256);
+		}
+		tiles += s->across;
 	}
 	return sum * 12 / tiles;
 }
@@ -1250,7 +1258,8 @@ photo_new(Photo *s, const uint32_t *pixels, int stride, int w, int h)
 	s->modes = (uint8_t *) (s->energies + tiles);
 	s->groups = s->modes + tiles;
 	s->flat = s->groups + tiles;
-	survey(s);
+	s->opaque = pixels[0] >> 24 == 255;
+	survey(s, 1);
 	return 1;
 }
 
@@ -1261,6 +1270,7 @@ write_smaller(Vp8l *v, Photo *s, int cache_bits, int *is_photo, Buffer *out)
 	const size_t start = out->size;
 	const int first = write_drawing(v, s->pixels, s->stride, s->w, s->h, cache_bits, out);
 	const size_t middle = out->size;
+	survey(s, 0);
 	classify(s);
 	const int second = write_photo(v, s, out);
 	*is_photo = !second && (first || out->size - middle < middle - start);
@@ -1303,14 +1313,6 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 	/* A small cache is enough for a few colors. */
 	const int top = 63 - __builtin_clzll(l.fresh * (h / LOOKS + 1) | 1), cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
 	int is_photo = drawing > 2 * photo || (drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3), status = 0;
-#ifdef LAB
-	extern int lab_way, lab_calm, lab_flat;
-	extern unsigned lab_raw, lab_predicted;
-	lab_raw = drawing, lab_predicted = photo;
-	if (lab_way)
-		is_photo = lab_way == 2;
-	else
-#endif
 	if (!is_photo && drawing * 5 > photo * 4) {
 		if (h <= 2 * TRIAL) {
 			status = write_smaller(v, &s, cache_bits, &is_photo, out);
@@ -1320,9 +1322,13 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 		status = try_both(v, pixels, stride, w, h, cache_bits, &is_photo, out);
 	}
 	if (!status || status == 415) {
-		classify(&s);
-		status = is_photo ? write_photo(v, &s, out)
-			: write_drawing(v, pixels, stride, w, h, cache_bits, out);
+		if (is_photo) {
+			survey(&s, 0);
+			classify(&s);
+			status = write_photo(v, &s, out);
+		}
+		else
+			status = write_drawing(v, pixels, stride, w, h, cache_bits, out);
 	}
 	free(s.energies);
 	return status;

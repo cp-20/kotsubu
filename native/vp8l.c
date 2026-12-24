@@ -278,7 +278,7 @@ PROMISE(
 	{
 		const int k = __builtin_ctz(hits);
 		const unsigned other = equal_bytes(plane, i, i - (k < 4 ? w : 2 * w) - near_dx[k], most);
-		if (other > m.length + 1) {
+		if (other > m.length + 2) {
 			m.length = other;
 			m.code = near_code[k];
 		}
@@ -313,9 +313,9 @@ PROMISE(
 	if (last < i && m.length < 8) {
 		const unsigned other = equal_bytes(plane, i, last, most);
 		/* A distance without a short code takes more bits. */
-		if (other > m.length + 1 && other > 2) {
+		if (other > m.length + 2) {
 			const unsigned far = distance_code(i - last, w);
-			if (far <= NEAR_CODES || (far <= FARTHEST && other > m.length + 2 && other > 5)) {
+			if (far <= NEAR_CODES || (far <= FARTHEST && other > m.length + 4 && other > 6)) {
 				m.length = other;
 				m.code = far;
 			}
@@ -324,7 +324,8 @@ PROMISE(
 	return m;
 }
 
-/* The places inside of a match, after its first one */
+/* The first places inside of a match. Those of a long one hardly ever begin
+ * another match. */
 INLINE void
 skip_match(int32_t *recent, const uint8_t *plane, size_t i, unsigned length, size_t n)
 PROMISE(
@@ -332,11 +333,13 @@ PROMISE(
 	writes(bytes(recent, sizeof(int32_t) * VP8L_PLACES))
 )
 {
-	for (size_t k = i + 1; k < i + length && k + 4 <= n; k++)
+	enum { SOME = 40 };
+	const size_t end = i + (length < SOME ? length : SOME);
+	for (size_t k = i + 1; k < end && k + 4 <= n; k++)
 	LOOP(
 		writes(k, bytes(recent, sizeof(int32_t) * VP8L_PLACES))
-		keeps(k > i && k <= i + LENGTH_MAX + 1)
-		lessens(i + LENGTH_MAX + 1 - k)
+		keeps(k > i && k <= i + SOME + 1)
+		lessens(i + SOME + 1 - k)
 	)
 		recent[slot_of(plane + k)] = k;
 }
