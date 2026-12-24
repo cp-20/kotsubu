@@ -292,6 +292,9 @@ main(int argc, char **argv)
 	static uint8_t profile[200000];
 	for (size_t i = 0; i < sizeof(profile); i++)
 		profile[i] = some(256);
+	/* Hundreds of levels in a row that aren't new in scans of last bits */
+	for (int quality = 95; quality <= 100; quality++)
+		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, 1);
 	/* All sizes up to some MCUs, and random ones */
 	for (int i = 0; i < count; i++) {
 		const int shape = some(40), quality = some(4) ? 1 + some(100) : 86 + some(15);
