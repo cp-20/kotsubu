@@ -2,6 +2,7 @@ import { CLEAN, DRAW, convert, convertSvg } from "./core.mjs";
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
+import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
 
@@ -19,7 +20,9 @@ export function createOptimizer(m) {
         } else if (kind === "heic") {
             output = await use(["heic"], ({ core, heic }) => readHeic(core, heic, bytes, p, budget));
         } else {
-            output = await use([], ({ core }) => convert(core, bytes, kind, p, budget));
+            // The readers of JPEG files want the start marker at once.
+            const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
+            output = await use([], ({ core }) => convert(core, file, kind, p, budget));
             if (output.status === 409 && (p.format === "avif" || p.format === "png"))
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }

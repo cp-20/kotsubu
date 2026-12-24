@@ -179,7 +179,9 @@ test("slow PNG, JPEG and animated GIF streams match the buffered optimizer", asy
         gif.subarray(0, -1), Buffer.from([0x21, 0xfe]), ...Array(300).fill(block),
         Buffer.from([0, 0x3b]),
     ]);
-    for (const input of [noisy, jpeg, commented]) {
+    // Our own reader wants the start of a JPEG file at once, and this one has more bytes in front.
+    const late = Buffer.concat([Buffer.alloc(9, 255), jpeg]);
+    for (const input of [noisy, jpeg, late, commented]) {
         assert(input.byteLength > 32768);
         for (const quality of [90, 100]) {
             const bounds = { width: 96, height: 96, quality };

@@ -262,6 +262,18 @@ test("a JPEG file can have harmless oddities", async () => {
     await same(Buffer.from(file).fill(0, end, end + 1), file, { format: "png" });
 });
 
+test("there can be more bytes FF in front of the start of a JPEG file, as of any marker", async () => {
+    const more = (n, file) => Buffer.concat([Buffer.alloc(n, 255), file]);
+    for (const file of [flat.jpeg(60, 40), flat.progressive(60, 40), flat.rare(60, 40)]) for (const n of [1, 1000]) {
+        await same(more(n, file), file, { width: 30 }, `${n} bytes`);
+        const { data, action } = await optimize(more(n, file));
+        assert.deepEqual([data, action], [(await convert(file)).data, "encoded"]);
+        assert.deepEqual({ ...await metadata(more(n, file)), byteLength: file.length }, await metadata(file));
+    }
+    for (const file of [Buffer.alloc(99, 255), more(9, Buffer.of(0xd8, 0)), more(9, Buffer.of(0xd9, 255)), flat.jpeg(60, 40).subarray(1)])
+        await assert.rejects(convert(file), code("UNSUPPORTED_FORMAT"));
+});
+
 test("metadata of a JPEG file", async () => {
     const turned = segment(0xe1, Buffer.from("457869660000" + "49492a0008000000" + "0100" + "1201" + "0300" + "01000000" + "06000000" + "00000000", "hex"));
     const xmp = segment(0xe1, Buffer.from("http://ns.adobe.com/xap/1.0/\0")), parts = [[2, 2, icc.subarray(90)], [1, 2, icc.subarray(0, 90)]].map(part);
@@ -362,6 +374,29 @@ test("other text with an SVG element is not an SVG file", async () => {
         `<!DOCTYPE svg [ ${drawing()}`, `text ${drawing()}`, "<svgs/>", "<!DOCTYPE svg>", `<!--${" ".repeat(99999)}${drawing()} -->`,
         `${" ".repeat(99999)}text ${drawing()}`, "<!-".repeat(2000000), "<!DOCTYPE svg [" + "<".repeat(8000000)])
         await assert.rejects(convert(new TextEncoder().encode(text)), code("UNSUPPORTED_FORMAT"), text.slice(0, 200));
+});
+
+/* ---- AVIF ---- */
+
+test("the first box of an AVIF file can be long, or have a size with 64 bits", async () => {
+    const file = Buffer.from((await convert(png(), { format: "avif", quality: 100 })).data);
+    const size = file.readUInt32BE(), brands = ["avif", "\0\0\0\0", "avif", "mif1"].map(x => Buffer.from(x, "latin1"));
+    assert.deepEqual([file.toString("latin1", 4, 8), size], ["ftyp", 32]);
+    const wide = Buffer.concat([Buffer.of(0, 0, 0, 1), Buffer.from("ftyp"), Buffer.of(0, 0, 0, 0, 0, 0, 0, 32), ...brands, file.subarray(32)]);
+    await same(wide, file, { format: "png" });
+
+    // Its own brand is the last one of many. All other places in the file move.
+    const others = 2000, long = Buffer.concat([file.subarray(0, 8), Buffer.from("mif1\0\0\0\0"), Buffer.from("none".repeat(others)), file.subarray(16)]);
+    long.writeUInt32BE(size + 4 * others);
+    const iloc = long.indexOf("iloc"), items = long.readUInt16BE(iloc + 10);
+    // Each item has a number, its file, the number of its parts, and one part with a place and a size.
+    assert.deepEqual([long.readUInt32BE(iloc + 4), long.readUInt16BE(iloc + 8)], [0, 0x4400]);
+    for (let i = 0, at = iloc + 12; i < items; i++, at += 14) {
+        assert.equal(long.readUInt16BE(at + 4), 1);
+        long.writeUInt32BE(long.readUInt32BE(at + 6) + 4 * others, at + 6);
+    }
+    await same(long, file, { format: "png" });
+    assert.equal((await metadata(long)).format, "avif");
 });
 
 /* ---- Refused files ---- */

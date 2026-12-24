@@ -54,12 +54,35 @@ function isSvg(bytes) {
     return false;
 }
 
+// Where a JPEG file starts: at FF D8, with another marker behind it. Every marker can have more
+// bytes FF in front of it (T.81, B.1.1.2). Other files have no such place, and -1 instead.
+export function jpegStart(bytes) {
+    let i = 0;
+    while (bytes[i] === 0xff) i++;
+    return i && bytes[i] === 0xd8 && bytes[i + 1] === 0xff ? i - 1 : -1;
+}
+
+// AVIF and HEIC files begin with a box that lists their brands: the major one, a version, and all
+// others (ISO/IEC 14496-12, 4.2 and 4.3). One of them says how the pictures are compressed.
+function brand(view) {
+    if (view.byteLength < 16 || view.getUint32(4) !== 0x66747970) return;
+    // The size of a box can also have 64 bits behind its type. 0 means that it's the last one.
+    const size = view.getUint32(0), start = size === 1 ? 16 : 8;
+    const end = Math.min(size === 1 ? Number(view.getBigUint64(8)) : size || Infinity, view.byteLength);
+    let kind;
+    for (let i = start; i + 4 <= end; i += 4) if (i !== start + 4) switch (view.getUint32(i)) {
+        case 0x61766966: case 0x61766973: return "avif"; // avif, avis
+        // heic, heix, hevc, hevx, and mif1, which an AVIF file can have, too
+        case 0x68656963: case 0x68656978: case 0x68657663: case 0x68657678: case 0x6d696631: kind = "heic";
+    }
+    return kind;
+}
+
 export function identify(bytes) {
     if (bytes.length < 2) return;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const first = view.getUint16(0);
-    if (first === 0x424d) return "bmp";
-    if (first === 0xffd8 && bytes[2] === 0xff) return "jpeg";
+    if (view.getUint16(0) === 0x424d) return "bmp";
+    if (jpegStart(bytes) >= 0) return "jpeg";
     if (bytes.length < 4) return;
     const head = view.getUint32(0);
     if (head === 0x89504e47 && bytes.length >= 8 && view.getUint32(4) === 0x0d0a1a0a) return "png";
@@ -67,18 +90,5 @@ export function identify(bytes) {
     if (head === 0x52494646 && bytes.length >= 12 && view.getUint32(8) === 0x57454250) return "webp";
     if (head === 0x49492a00 || head === 0x4d4d002a || head === 0x49492b00 || head === 0x4d4d002b)
         return "tiff";
-    if (bytes.length >= 16 && view.getUint32(4) === 0x66747970) {
-        const end = Math.min(head, bytes.length, 4096);
-        let heic = false;
-        // ftyp major brand, minor version, compatible brands. A generic
-        // mif1 major brand can also be used for AVIF.
-        for (let i = 8; i + 4 <= end; i += 4) {
-            if (i === 12) continue;
-            const brand = view.getUint32(i);
-            if (brand === 0x61766966 || brand === 0x61766973) return "avif";
-            if ([0x68656963, 0x68656978, 0x68657663, 0x68657678, 0x6d696631].includes(brand)) heic = true;
-        }
-        if (heic) return "heic";
-    }
-    if (isSvg(bytes)) return "svg";
+    return brand(view) ?? (isSvg(bytes) ? "svg" : undefined);
 }

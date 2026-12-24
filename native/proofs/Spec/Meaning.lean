@@ -780,7 +780,7 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
 
 /-- **What right levels mean for the samples.** The sum of the squared errors of
     a square is at most this: for each pattern, the largest error of its
-    strength, squared, times the squares of the pattern. These are 1/4 in sum
+    strength, squared, times the sum of the squares of the pattern itself. This sum is about 1 / 4
     for the small patterns of WebP, and 1 for those of JPEG. -/
 theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat → Rat} (complete : p.Complete)
     (right : p.right precision source = true) :

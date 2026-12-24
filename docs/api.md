@@ -178,11 +178,16 @@ delays above 65 seconds less precisely. WebP repeats an animation at most
 `"baseline-jpeg"`. Both variants report `"jpeg"` and composite alpha on white.
 
 WebP at Q100 uses VP8L for every frame. At Q90–99, some low-color images use
-VP8L too. Other images use VP8 with the requested quality. PNG ignores
+VP8L too. Other images use VP8 with the requested quality. If there is too little
+memory for that, a frame can also become VP8L at a lower quality. PNG ignores
 `quality`. JPEG at Q100 remains lossy. Decoding, orientation, color handling,
 8-bit normalization and resampling occur before encoding. A lossless encoder
 preserves its input pixels. It does not guarantee byte-for-byte reproduction
 of the source or hidden RGB beneath zero alpha.
+
+VP8, and JPEG below Q90, store one color for 2 × 2 pixels, next to the brightness of
+each one. Pixels in a WebP file count for it by their opacity. A WebP
+animation passes on its background color, but browsers ignore it.
 
 RGB color profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. Kotsubu never applies

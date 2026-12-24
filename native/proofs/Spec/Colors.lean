@@ -59,8 +59,10 @@ structure Shade where
   b : Span
   deriving Repr, DecidableEq, Inhabited
 
-/-- The color for brightness and differences. Decoders calculate with whole numbers. So the
-    level that they take is up to 0.54 from the exact value, and not only 1 / 2. -/
+/-- The color for brightness and differences. A decoder rounds these to whole numbers first,
+    and has whole coefficients. So the level that it takes is up to 0.54 from the exact color
+    of its whole numbers, and not only 1 / 2. This is so for all 2^24 of them, for our code
+    and libwebp's. -/
 def shaded (y cb cr : Span) : Shade :=
   -- There is more red for a larger cr, more blue for a larger cb, and less green for both.
   let least := (Ycc.mk y.low cb.low cr.low).light

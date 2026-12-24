@@ -58,13 +58,14 @@ def Photo.across (p : Photo) : Nat := (p.components.map (·.across)).foldl max 1
 def Photo.down (p : Photo) : Nat := (p.components.map (·.down)).foldl max 1
 
 /-- A lossy result may leave out the scans of a component which only add last
-    bits, if its steps are small enough. Without this bit, a level is one closer to
-    zero, or the same. So the strength of a wave changes by at most a step, and the
-    mean of the squared changes in a square of 8 × 8 samples is the sum of the
-    squared steps / 64 at most (T.81, A.3.3). This has to be at most 2. A single
-    sample can change by more, and rounding all of them to whole numbers comes on top
-    of that. With n × n samples for a square, only the n longest waves in each
-    direction count. -/
+    bits, if its steps are small enough: the sum of their squares is at most 128.
+
+    Without this bit, a level is one closer to zero, or the same. So the strength of a
+    wave changes by at most a step. The patterns of T.81, A.3.3, are at right angles to each
+    other, and the sum of the squares of each one is 1. So the squared changes of all 64
+    samples have a sum of up to 128, too, and a mean of up to 2. That is before a decoder rounds
+    them. A single sample can change by more, and so can the part of a square that is in the
+    picture. With n × n samples for a square, only the n longest waves in each direction count. -/
 def Component.fine (c : Component) (n : Nat) : Bool :=
   let waves := (List.range 64).filter fun k => k % 8 < n && k / 8 < n && c.refined[k]!
   (waves.map fun k => c.steps[k]! ^ 2).sum ≤ 2 * 64

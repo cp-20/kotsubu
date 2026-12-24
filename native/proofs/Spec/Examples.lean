@@ -225,7 +225,7 @@ def twoTimes (first second : Color) : List String :=
 def longRow (weight : Int) : Bool :=
   Reduction.right { kernel := .average, across := [⟨0, .replicate 8192 weight⟩], down := [⟨0, [254]⟩] }
     { samples := 8192, step := 8192, pixels := 1 } { samples := 1, step := 1, pixels := 1 }
--- With 1, a row of 16383 pixels could have a sample that counts twice as much as the others.
+-- These are as many pixels as a side can have. For fewer, 2^14 has room for more.
 #guard longRow 2 && !longRow 1
 -- Weights for rows that aren't there
 #guard weighted .average [0, 0, 128] (plain 1 2 (gray 8)) (gray 8) =

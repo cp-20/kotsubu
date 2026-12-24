@@ -9,15 +9,16 @@ lengths, each with a number for its strength. A file only has room for whole
 multiples of a step for each pattern: its *level*. The quality chooses these
 steps, and larger ones make smaller files.
 
-Rounding strengths to whole steps is the only loss. So this is what makes a
+Rounding strengths to whole steps is what saves bytes. So this is what makes a
 lossy result right: **no strength in the file is further from the exact one than a
 part of a step.** A JPEG level has to be the nearest one, up to the precision of a
 transform: some strength within 0.3 of the exact one has it as its nearest level. In
 WebP files, 2 / 3 of a step are allowed, because our encoder prefers smaller levels.
 
-So these rules say how much a picture can lose at most. They don't choose between two
-levels that are both near enough. Our encoder never takes the larger one, which needs
-more room in the file. Spec/Meaning.lean says what the distances mean for pixels. -/
+So these rules say how much a square of samples can lose at most. If two levels are both near
+enough, they don't say which one is better. A picture also loses something before that,
+when it becomes brightness and colors (Results.lean), and a decoder of WebP smooths the edges
+of squares. Spec/Meaning.lean says what the distances mean for samples. -/
 
 namespace Kotsubu.Spec
 
@@ -114,8 +115,8 @@ def filterOf (quality : Nat) : Nat :=
   let level := (stepsOf quality).waves / 4 * 300 / 256
   if level < 2 then 0 else min 63 level
 
-/-- Our encoder prefers the level closer to zero, which needs fewer bits, up to
-    2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
+/-- Our encoder often takes the smaller one of two levels, which needs fewer bits, if it's not
+    further away than 2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
     That makes a difference for large levels. Its transforms are precise to 0.6. -/
 def webpPrecision : Precision := fun step level => 2 / 3 * step + level.natAbs * step ^ 2 / 2 ^ 14 + 0.6
 
