@@ -33,7 +33,8 @@ def light (p : Light) : List Text := [p.r, p.g, p.b, p.a].map exact
 
 def showPhoto (p : Photo) : Text :=
   object [("w", number p.w), ("h", number p.h), ("bits", number p.bits),
-    ("space", quoted (reprStr p.space)), ("progressive", number p.progressive), ("scans", number p.scans),
+    ("space", quoted (reprStr p.space)), ("baseline", number p.baseline), ("progressive", number p.progressive),
+    ("scans", number p.scans),
     ("components", list (p.components.map fun c => object [
       ("across", number c.across), ("down", number c.down), ("steps", list (c.steps.toList.map number)),
       ("squares", list ([c.squares.w, c.squares.h].map number)),
