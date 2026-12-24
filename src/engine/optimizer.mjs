@@ -1,34 +1,33 @@
-import { convert } from "./core.mjs";
-import { readSvg, readAvif, writeAvif, readHeic } from "./render.mjs";
+import { CLEAN, DRAW, convert, convertSvg } from "./core.mjs";
+import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { simpleVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
 
+// Most icons have few elements and a color for each shape. The common module
+// draws them without a document. If it does, there is nothing else in them.
+function maybeIcon(bytes, p) {
+    return p.width === p.height && p.width > 0 && p.width <= 128 && bytes.length <= 32768 && bytes[0] === 60 && bytes[1] === 115;
+}
+
 export function createOptimizer(m) {
-    async function candidate(bytes, kind, p, budget, vectorOnly) {
-        const common = vectorOnly ? [] : p.format === "avif" ? ["core", "avif"] : ["core"];
+    // `needed` says what an SVG file becomes.
+    async function candidate(bytes, kind, p, budget, needed) {
+        const common = p.format === "avif" ? ["core", "avif"] : ["core"];
         const use = (more, work) => m.use([...common, ...more], work);
         let output;
         if (kind === "svg") {
-            if (!vectorOnly && p.width === p.height && p.width > 0 && p.width <= 128 &&
-                bytes.length <= 32768 && bytes[0] === 60 && bytes[1] === 115) {
-                // Keep a valid fast-render result even if it will not be
-                // selected; success also proves membership of the static subset.
+            if (needed & DRAW && maybeIcon(bytes, p)) {
                 output = await use([], ({ core }) => convert(core, bytes, kind, p));
-                if (output.data) {
+                if (output.data && needed & CLEAN) {
                     output.safe = true;
                     output.vector = simpleVector(bytes);
                 }
             }
             if (!output?.data) {
-                output = await use(["rare"], ({ core, rare }) =>
-                    readSvg(core, rare, bytes, p, budget, vectorOnly));
-                if (output.vector) {
-                    const shorter = simpleVector(output.vector, true);
-                    if (shorter) output.vector = shorter;
-                    if (vectorOnly) output = { data: output.vector, kind: "svg", path: "vector", safe: output.safe };
-                }
+                output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
+                if (output.vector) output.vector = simpleVector(output.vector, true) ?? output.vector;
             }
         } else if (kind === "avif") {
             output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p, budget));
@@ -43,8 +42,7 @@ export function createOptimizer(m) {
             // The encoder can need a lot of memory, and this module had enough.
             m.trim("core");
             const encoded = await m.use(["avif"], ({ avif }) => writeAvif(avif, output, p.quality));
-            if (!encoded.data && output.vector) return { ...encoded, vector: output.vector, safe: output.safe };
-            output = encoded;
+            output = { ...encoded, vector: output.vector, safe: output.safe };
         }
         return output;
     }
@@ -52,8 +50,7 @@ export function createOptimizer(m) {
     // The size of a result follows from that of the source. Convert to a tiny
     // one only to check the file and to count its frames.
     async function measure(bytes, kind, p) {
-        if (kind === "svg") return m.use(["rare"], ({ rare }) =>
-            readSvg(undefined, rare, bytes, { ...p, format: "json" }, 0));
+        if (kind === "svg") return m.use(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
         const result = await candidate(bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 }, 0);
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
@@ -81,7 +78,8 @@ export function createOptimizer(m) {
         const minimize = operation === "optimize";
         // Only the WebP animation writer may stop when the original wins.
         const budget = minimize && kind === "gif" && p.format === "webp" ? bytes.length : 0;
-        let result = await attempt(p => candidate(bytes, kind, p, budget, p.format === "svg"), p);
+        const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
+        let result = await attempt(p => candidate(bytes, kind, p, budget, needed), p);
         if (!minimize) return result;
 
         const original = { data: bytes, kind, path: "source" };
@@ -91,12 +89,11 @@ export function createOptimizer(m) {
             return result.status ? result : choose(original, result);
         }
         // A drawing that needs too much memory can still become a shorter one.
-        if (result.status === 413 && !result.vector) result = await attempt(p => candidate(bytes, kind, p, 0, true), p);
-        if (result.status && !result.vector) return result;
-        let best = original;
-        if (result.vector) best = choose(best, { data: result.vector, kind: "svg", path: "vector" });
-        if (result.data) best = choose(best, result);
-        // XML accepted for rasterization isn't necessarily safe to return.
-        return best === original && !result.safe ? { status: result.status === 413 ? 413 : 415 } : best;
+        if (result.status === 413 && !result.vector) result = await attempt(p => candidate(bytes, kind, p, 0, CLEAN), p);
+        const files = result.vector ? [{ data: result.vector, kind: "svg", path: "vector" }] : [];
+        if (result.data?.length) files.push(result);
+        // The source may hold scripts or links to other files.
+        if (result.safe) files.unshift(original);
+        return files.length ? files.reduce(choose) : result;
     };
 }

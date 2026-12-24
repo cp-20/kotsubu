@@ -162,12 +162,12 @@ linear_part(double v)
 	return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
 }
 
-/* A part of a color from 0 to 1 */
+/* Red, green or blue from 0 to 1 */
 static float
 color_part(uint32_t color, int i, int linear)
 {
-	const double v = (color >> 8 * i & 255) / 255.;
-	return (float) (linear && i < 3 ? linear_part(v) : v);
+	const double v = (color >> 8 * (2 - i) & 255) / 255.;
+	return (float) (linear ? linear_part(v) : v);
 }
 
 /* A picture on top of its own shadow */
@@ -177,7 +177,7 @@ add_shadow(Reader *r, int input, double blur_x, double blur_y, double x, double 
 	float m[20] = { 0 };
 	for (int i = 0; i < 3; i++)
 		m[5 * i + 4] = color_part(color, i, linear);
-	m[18] = (float) (color_part(color, 3, 0) * opacity);
+	m[18] = (float) ((color >> 24) / 255. * opacity);
 	add_blur(r, input, blur_x, blur_y, step_at(r->filter, input)->linear);
 	add_color(r, last_step(r), m, linear);
 	add_offset(r, last_step(r), x, y);
@@ -622,7 +622,7 @@ add_element(Reader *r, uint32_t number)
 		Step *e = add_step(r, kind, first, -1);
 		e->plain = 1;
 		for (int k = 0; k < 3; k++)
-			e->matrix[k] = color_part(style->light, k, linear);
+			e->matrix[k] = color_part(style->light, 2 - k, linear);
 		e->left = (int) i;
 		e->linear = linear;
 		break;
@@ -1058,10 +1058,15 @@ draw_linked(Scene *s, const Filter *f, Step *e)
 	outside.context = NULL;
 	outside.opacity = 1;
 	Style style;
+	outside.style = &style;
 	if (link) {
 		style_of(s, node_at(s->document, link)->parent, &style);
-		outside.style = &style;
 		draw_element(s, &t, link, &outside);
+	} else {
+		style_of(s, e->node, &style);
+		style.all.visible = 1;
+		outside.matrix = f->place.matrix;
+		draw_picture(s, &t, e->node, &outside, &e->region);
 	}
 }
 

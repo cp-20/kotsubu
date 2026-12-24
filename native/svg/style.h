@@ -13,7 +13,7 @@ enum { PAINT_NONE, PAINT_COLOR, PAINT_CURRENT, PAINT_CONTEXT_FILL, PAINT_CONTEXT
 typedef struct {
 	uint8_t kind;
 	uint8_t other;              /* the kind that replaces PAINT_LINK if there is no such element */
-	uint32_t color;             /* RGBA in the order of the bytes, for PAINT_COLOR */
+	uint32_t color;             /* a pixel with straight alpha, for PAINT_COLOR */
 	uint32_t link;              /* the number of a node */
 } Paint;
 

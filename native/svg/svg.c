@@ -41,7 +41,7 @@ fit_size(Drawing *g, double w, double h, int x, int y, int scalable)
 }
 
 static void
-draw_root(Scene *s, Drawing *g, int x, int y, int mode)
+draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 {
 	const Document *d = s->document;
 	const uint32_t root = node_at(d, 0)->child;
@@ -94,10 +94,14 @@ draw_root(Scene *s, Drawing *g, int x, int y, int mode)
 	g->original_height += !g->original_height;
 	g->status = 413;
 	const int scalable = has_view && !find_attribute(d, n, A_WIDTH) && !find_attribute(d, n, A_HEIGHT);
-	if (!fit_size(g, w, h, x, y, scalable) || mode == DRAW_SIZE)
+	if (!fit_size(g, w, h, x, y, scalable))
 		return;
+	if (!(needed & DRAW_PIXELS)) {
+		g->status = 0;
+		return;
+	}
 	Canvas canvas;
-	if (open_brush(&s->brush) && open_canvas(&canvas, (Area) { 0, 0, g->width, g->height })) {
+	if (open_brush(&s->brush, g->width, g->height) && open_canvas(&canvas, (Area) { 0, 0, g->width, g->height })) {
 		const Transform scale = { g->width / w, 0, 0, g->height / h, 0, 0 };
 		place.matrix = combine(&scale, &place.matrix);
 		Target t = { .canvas = &canvas };
@@ -112,13 +116,13 @@ draw_root(Scene *s, Drawing *g, int x, int y, int mode)
 			draw_group(s, &t, root, &place);
 			leave(s, root);
 		}
-		g->pixels = canvas.pixels;
-		make_straight(g->pixels, (size_t) g->width * (size_t) g->height);
-		if (s->status) {
-			g->status = s->status;
-			free(g->pixels);
-			g->pixels = NULL;
+		g->status = s->status;
+		if (!g->status) {
+			g->pixels = canvas.pixels;
+			canvas.pixels = NULL;
+			make_straight(g->pixels, (size_t) g->width * (size_t) g->height);
 		}
+		close_canvas(&canvas);
 	}
 	close_brush(&s->brush);
 	if (!g->pixels)
@@ -126,34 +130,32 @@ draw_root(Scene *s, Drawing *g, int x, int y, int mode)
 }
 
 int
-open_drawing(Drawing *g, char *text, size_t length, int x, int y, int mode)
+open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 {
 	*g = (Drawing) { 0 };
-	char *source = malloc(length ? length : 1);
+	/* The document changes the text. */
+	char *source = needed & DRAW_VECTOR ? malloc(length ? length : 1) : NULL;
 	if (source)
 		memcpy(source, text, length);
 	Document d;
-	Sheet sheet = { 0 };
 	int status = open_document(&d, text, length);
-	if (!status && !source)
-		status = 413;
-	if (!status) {
-		g->vector = write_document(&d, &g->length);
-		if (!g->vector)
-			status = 413;
-		else
+	if (!status && needed & DRAW_VECTOR) {
+		g->vector = source ? write_document(&d, &g->length) : NULL;
+		if (g->vector)
 			g->safe = g->length == length && !memcmp(g->vector, source, length);
+		else
+			status = 413;
 	}
 	free(source);
-	if (!status && mode != DRAW_VECTOR) {
-		g->status = 413;
+	if (!status && needed != DRAW_VECTOR) {
+		Sheet sheet = { 0 };
 		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .mark = 1, .work = MOST_WORK };
+		g->status = 413;
 		if (open_sheet(&sheet, &d) && s.busy)
-			draw_root(&s, g, x, y, mode);
+			draw_root(&s, g, x, y, needed);
 		free(s.busy);
+		close_picture(&s.picture);
 		close_sheet(&sheet);
-	} else {
-		g->status = 415;
 	}
 	close_document(&d);
 	return status;

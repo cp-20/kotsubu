@@ -190,17 +190,14 @@ static const struct {
 	{ "yellow", 255, 255, 0 }, { "yellowgreen", 154, 205, 50 },
 };
 
-static int
-hex_digit(int c)
-{
-	return is_digit(c) ? c - '0' : is_letter(c) && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
-}
+/* Where the parts of a color are, which begins with red in the text */
+static const uint8_t places[4] = { 2, 1, 0, 3 };
 
 static int
-hex_color(Text *t, uint8_t rgba[4])
+hex_color(Text *t, uint8_t bgra[4])
 PROMISE(
-	needs(TEXT(t) && object(rgba, 4))
-	writes(t->at, whole(rgba))
+	needs(TEXT(t) && object(bgra, 4))
+	writes(t->at, whole(bgra))
 	gives(MOVES_ON(t))
 )
 {
@@ -221,32 +218,32 @@ PROMISE(
 	if (count == 6)
 		digits = digits << 8 | 255;
 	for (int i = 0; i < 4; i++)
-	COUNTS(i, 4, whole(rgba))
-		rgba[i] = shorter ? (digits >> (12 - 4 * i) & 15) * 17 : digits >> (24 - 8 * i);
+	COUNTS(i, 4, whole(bgra))
+		bgra[places[i]] = shorter ? (digits >> (12 - 4 * i) & 15) * 17 : digits >> (24 - 8 * i);
 	return 1;
 }
 
 static int
-name_color(const char name[21], uint8_t rgba[4])
+name_color(const char name[21], uint8_t bgra[4])
 PROMISE(
-	needs(object(name, 21) && object(rgba, 4))
-	writes(whole(rgba))
+	needs(object(name, 21) && object(bgra, 4))
+	writes(whole(bgra))
 )
 {
 	int from = 0, to = COLORS;
 	while (from < to)
 	LOOP(
-		writes(from, to, whole(rgba))
+		writes(from, to, whole(bgra))
 		keeps(from >= 0 && from <= to && to <= COLORS)
 		lessens(to - from)
 	)
 	{
 		const int i = (from + to) / 2, order = memcmp(name, colors[i].name, 21);
 		if (!order) {
-			rgba[0] = colors[i].red;
-			rgba[1] = colors[i].green;
-			rgba[2] = colors[i].blue;
-			rgba[3] = 255;
+			bgra[0] = colors[i].blue;
+			bgra[1] = colors[i].green;
+			bgra[2] = colors[i].red;
+			bgra[3] = 255;
 			return 1;
 		}
 		if (order < 0)
@@ -265,11 +262,11 @@ level(double part)
 }
 
 int
-read_color(Text *t, uint8_t rgba[4])
+read_color(Text *t, uint8_t bgra[4])
 {
 	skip_spaces(t);
 	if (skip(t, '#'))
-		return hex_color(t, rgba);
+		return hex_color(t, bgra);
 	char name[21] = { 0 };
 	for (int i = 0; is_letter(next_of(t)); i++, t->at++)
 	LOOP(
@@ -284,8 +281,8 @@ read_color(Text *t, uint8_t rgba[4])
 	}
 	const int hsl = !memcmp(name, "hsl", 3) && (!name[3] || (name[3] == 'a' && !name[4]));
 	if (!hsl && (memcmp(name, "rgb", 3) || (name[3] && (name[3] != 'a' || name[4])))) {
-		memset(rgba, 0, 4);
-		return name_color(name, rgba) || !memcmp(name, "transparent", 12);
+		memset(bgra, 0, 4);
+		return name_color(name, bgra) || !memcmp(name, "transparent", 12);
 	}
 	if (!skip(t, '('))
 		return 0;
@@ -329,8 +326,8 @@ read_color(Text *t, uint8_t rgba[4])
 		}
 	}
 	for (int i = 0; i < 4; i++)
-	COUNTS(i, 4, whole(rgba))
-		rgba[i] = level(v[i]);
+	COUNTS(i, 4, whole(bgra))
+		bgra[places[i]] = level(v[i]);
 	return 1;
 }
 

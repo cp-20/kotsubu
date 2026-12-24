@@ -70,6 +70,7 @@ wasm_u32x4_splat(uint32_t x)
 }
 #define wasm_u32x4_const_splat(x) wasm_u32x4_splat(x)
 #define wasm_i32x4_splat(x) wasm_u32x4_splat((uint32_t) (x))
+#define wasm_i32x4_const_splat(x) wasm_i32x4_splat(x)
 
 static inline v128_t
 wasm_i16x8_splat(int16_t x)
@@ -109,6 +110,12 @@ static inline v128_t
 wasm_v128_and(v128_t a, v128_t b)
 {
 	return (v128_t) { .w = { a.w[0] & b.w[0], a.w[1] & b.w[1], a.w[2] & b.w[2], a.w[3] & b.w[3] } };
+}
+
+static inline v128_t
+wasm_v128_or(v128_t a, v128_t b)
+{
+	return (v128_t) { .w = { a.w[0] | b.w[0], a.w[1] | b.w[1], a.w[2] | b.w[2], a.w[3] | b.w[3] } };
 }
 
 static inline v128_t
@@ -243,6 +250,7 @@ wasm_i32x4_shuffle(v128_t a, v128_t b, int i, int k, int m, int n)
 
 #define wasm_i32x4_extract_lane(a, i) ((int32_t) (a).w[i])
 #define wasm_f32x4_extract_lane(a, i) ((a).f[i])
+#define wasm_u8x16_extract_lane(a, i) ((a).b[i])
 
 static inline v128_t
 wasm_f32x4_replace_lane(v128_t a, int i, float x)
@@ -255,6 +263,30 @@ static inline v128_t
 wasm_i32x4_min(v128_t a, v128_t b)
 {
 	return EACH(4, w, (int32_t) a.w[i] < (int32_t) b.w[i] ? a.w[i] : b.w[i]);
+}
+
+static inline v128_t
+wasm_u32x4_min(v128_t a, v128_t b)
+{
+	return EACH(4, w, a.w[i] < b.w[i] ? a.w[i] : b.w[i]);
+}
+
+static inline v128_t
+wasm_i32x4_sub(v128_t a, v128_t b)
+{
+	return EACH(4, w, a.w[i] - b.w[i]);
+}
+
+static inline v128_t
+wasm_i32x4_abs(v128_t a)
+{
+	return EACH(4, w, a.w[i] >> 31 ? -a.w[i] : a.w[i]);
+}
+
+static inline v128_t
+wasm_i32x4_shl(v128_t a, uint32_t n)
+{
+	return EACH(4, w, a.w[i] << (n & 31));
 }
 
 static inline v128_t
@@ -279,6 +311,24 @@ static inline v128_t
 wasm_f32x4_mul(v128_t a, v128_t b)
 {
 	return EACH(4, f, a.f[i] * b.f[i]);
+}
+
+static inline v128_t
+wasm_u32x4_shr(v128_t a, uint32_t n)
+{
+	return EACH(4, w, a.w[i] >> (n & 31));
+}
+
+static inline v128_t
+wasm_i32x4_eq(v128_t a, v128_t b)
+{
+	return EACH(4, w, a.w[i] == b.w[i] ? UINT32_MAX : 0);
+}
+
+static inline int
+wasm_i32x4_all_true(v128_t v)
+{
+	return v.w[0] && v.w[1] && v.w[2] && v.w[3];
 }
 
 static inline v128_t

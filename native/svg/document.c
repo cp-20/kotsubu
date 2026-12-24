@@ -865,7 +865,7 @@ open_document(Document *d, char *text, size_t length)
 {
 	uint32_t tags = 0, values = 0, entities = 0;
 	*d = (Document) { .text = text };
-	if (length > MOST_FILE)
+	if (length > MOST_SVG)
 		return TOO_LARGE;
 	if (!check_text(text, length, &tags, &values, &entities))
 		return DAMAGED;

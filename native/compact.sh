@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Link raster.wasm: the codec adapters, the readers, the resizers and the
-# WebP encoders. With SANITIZE=1, make a version for native/test/module.mjs
+# Link raster.wasm: the codec adapters, the readers, the SVG renderer, the
+# resizers and the WebP encoders. With SANITIZE=1, make a version for native/test/module.mjs
 # which stops at wrong accesses and at undefined behavior in our files.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,6 +38,10 @@ for file in "$tmp/emmalloc.c" "$emscripten/system/lib/libc/sbrk.c"; do
     emcc -O3 -DNDEBUG -fno-builtin -c "$file" -o "$tmp/$(basename "$file" .c).o"
 done
 
+# The font for texts in SVG files
+mkdir -p "$build/font"
+python3 "$here/svg/font.py" "$build/src/Abel-Regular.ttf" "$build/src/Abel-OFL.txt" "$build/font/font.h"
+
 memory=("$tmp"/{emmalloc,sbrk}.o)
 if [[ ${SANITIZE:-} ]]; then
     memory=()
@@ -50,9 +54,9 @@ else
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
 emcc "${mode[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
-    -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
+    -I"$prefix/include" -I"$build/jpeg/src" -I"$build/font" -L"$prefix/lib" \
     "$here"/{apng,bmp,codecs,exif,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
-    "$here"/svg/{cover,path,stamp,values}.c "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
+    "$here"/svg/*.c "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \

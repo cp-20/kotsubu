@@ -15,7 +15,7 @@ export function codec(name, factory) {
             compiled = undefined;
             throw error;
         }
-        return factory ? instantiate(factory, wasm) : new WebAssembly.Instance(wasm).exports;
+        return instantiate(factory, wasm);
     }
     return () => pending ??= load().finally(() => pending = undefined);
 }

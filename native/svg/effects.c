@@ -137,9 +137,10 @@ straight_parts(uint32_t pixel)
 static void
 mix_row(uint32_t *row, int count, const float m[20])
 {
+	/* The matrix begins with red, and a pixel with blue. */
 	v128_t columns[5];
 	for (int i = 0; i < 5; i++)
-		columns[i] = wasm_f32x4_make(m[i], m[i + 5], m[i + 10], m[i + 15]);
+		columns[i] = wasm_f32x4_make(m[i + 10], m[i + 5], m[i], m[i + 15]);
 	const uint32_t none = solid(columns[4]);
 	uint32_t last = 0, result = none;
 	for (int x = 0; x < count; x++) {
@@ -150,9 +151,9 @@ mix_row(uint32_t *row, int count, const float m[20])
 			if (pixel >> 24) {
 				const v128_t color = straight_parts(pixel);
 				v128_t sum = columns[4];
-				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[0], wasm_i32x4_shuffle(color, color, 0, 0, 0, 0)));
+				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[0], wasm_i32x4_shuffle(color, color, 2, 2, 2, 2)));
 				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[1], wasm_i32x4_shuffle(color, color, 1, 1, 1, 1)));
-				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[2], wasm_i32x4_shuffle(color, color, 2, 2, 2, 2)));
+				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[2], wasm_i32x4_shuffle(color, color, 0, 0, 0, 0)));
 				sum = wasm_f32x4_add(sum, wasm_f32x4_mul(columns[3], wasm_i32x4_shuffle(color, color, 3, 3, 3, 3)));
 				result = solid(sum);
 			}
@@ -197,7 +198,7 @@ map_row(uint32_t *row, int count, const float tables[4][256])
 			uint32_t parts[3];
 			for (int i = 0; i < 3; i++)
 				parts[i] = alpha ? ((pixel >> 8 * i & 255) * 255 + alpha / 2) / alpha : 0;
-			result = solid(wasm_f32x4_make(tables[0][parts[0] & 255], tables[1][parts[1] & 255], tables[2][parts[2] & 255], tables[3][alpha]));
+			result = solid(wasm_f32x4_make(tables[2][parts[0] & 255], tables[1][parts[1] & 255], tables[0][parts[2] & 255], tables[3][alpha]));
 			last = pixel;
 			known = 1;
 		}
@@ -788,7 +789,7 @@ shift_pixels(Canvas *to, const Canvas *from, const Canvas *map, double x, double
 			const uint32_t p = pixels[i], alpha = p >> 24;
 			double v[2];
 			for (int k = 0; k < 2; k++)
-				v[k] = parts[k] == 3 ? alpha / 255. : alpha ? (p >> 8 * parts[k] & 255) / (double) alpha : 0;
+				v[k] = parts[k] == 3 ? alpha / 255. : alpha ? (p >> 8 * (2 - parts[k]) & 255) / (double) alpha : 0;
 			const int column = to->all.left + i + whole(x * (v[0] - 0.5)), line = row + whole(y * (v[1] - 0.5));
 			const int inside = column >= a.left && column < a.right && line >= a.top && line < a.bottom;
 			pixels[i] = inside ? *pixel_at(from, column, line) : 0;
@@ -946,7 +947,7 @@ make_noise(Canvas *to, const Noise *n)
 			}
 			if (n->fractal)
 				sum = wasm_f32x4_mul(wasm_f32x4_add(sum, wasm_f32x4_const_splat(1)), wasm_f32x4_const_splat(0.5f));
-			pixels[x] = solid(sum);
+			pixels[x] = solid(wasm_i32x4_shuffle(sum, sum, 2, 1, 0, 3));
 		}
 	}
 }

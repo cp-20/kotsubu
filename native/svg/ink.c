@@ -266,7 +266,7 @@ open_pattern(Scene *s, uint32_t number, const Place *here, const Box *object, do
 	take_transform(s, &place, n, A_PATTERN_TRANSFORM, &m);
 	/* The tile gets about as many pixels as it covers. */
 	double across = w * scale_across(&m), down = h * scale_down(&m);
-	const double large = across * down / MOST_CANVAS;
+	const double large = across * down / MOST_LAYER;
 	if (large > 1) {
 		across /= sqrt(large);
 		down /= sqrt(large);

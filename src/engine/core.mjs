@@ -20,7 +20,10 @@ export function result(v, at, target) {
     const h = v.HEAPU32, i = at >>> 2;
     const [status, width, height, originalWidth, originalHeight, frames, general, first, , size] =
         h.subarray(i, i + 10);
-    if (status) return { status };
+    if (status) {
+        v._free_output();
+        return { status };
+    }
     const data = new Uint8Array(size);
     let offset = 0;
     for (let piece = first >>> 2; piece; piece = h[piece] >>> 2) {
@@ -45,6 +48,27 @@ export function convert(v, bytes, kind, p, budget = 0, raw) {
     return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, effort(bytes, kind, p),
         target, raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
         raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
+}
+
+// What to do with an SVG file. Its size is always known afterwards.
+export const DRAW = 1, CLEAN = 2;
+
+// The result has a `vector` too for CLEAN, even if drawing fails. It is `safe`
+// to use the source instead if both are the same.
+export function convertSvg(v, bytes, p, needed) {
+    const target = ids[p.format] ?? 0;
+    const ptr = v._malloc(bytes.length);
+    if (!ptr) return { status: 413 };
+    v.HEAPU8.set(bytes, ptr);
+    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, effort(bytes, "svg", p), target, needed);
+    const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
+    const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
+    const output = result(v, at, target);
+    if (clean) {
+        output.vector = clean;
+        output.safe = !!safe;
+    }
+    return output;
 }
 
 export function animation(v, reader, p) {

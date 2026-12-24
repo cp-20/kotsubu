@@ -5,7 +5,7 @@
 #include "../contracts.h"
 
 /* How long a file can be, and the text of a document that is made from it */
-enum { MOST_FILE = 1 << 20, MOST_TEXT = 5 << 20 };
+enum { MOST_SVG = 1 << 20, MOST_TEXT = 5 << 20 };
 
 /* Part of a file, and how much of it has been read */
 typedef struct {
@@ -55,10 +55,12 @@ PROMISE(
 	writes(t->at, *value)
 	gives(FINDS(t))
 );
-int read_color(Text *t, uint8_t rgba[4])
+/* The bytes of a pixel. All pixels here are BGRA, as encoders and decoders have
+ * them. */
+int read_color(Text *t, uint8_t bgra[4])
 PROMISE(
-	needs(TEXT(t) && object(rgba, 4))
-	writes(t->at, whole(rgba))
+	needs(TEXT(t) && object(bgra, 4))
+	writes(t->at, whole(bgra))
 	gives(MOVES_ON(t))
 );
 /* A list of transforms, up to the end of the text */
@@ -111,6 +113,13 @@ static inline int
 is_letter(int c)
 {
 	return (c | 32) >= 'a' && (c | 32) <= 'z';
+}
+
+/* The value of a hexadecimal digit, or -1 */
+static inline int
+hex_digit(int c)
+{
+	return is_digit(c) ? c - '0' : is_letter(c) && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
 }
 
 /* The next character, or -1 at the end */

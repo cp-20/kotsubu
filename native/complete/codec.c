@@ -1,11 +1,13 @@
-/* Shared raster codec entry point for both Kotsubu bundles. The general SVG
- * reader and the AVIF and HEIC codecs are independent WebAssembly modules. */
+/* Entry points of the module that both bundles share. The AVIF and HEIC codecs
+ * are modules of their own. */
 #include "../animation.h"
 #include "../codec.h"
 #include "flow.h"
 #include "../jpeg-reader.h"
 #include "../png-reader.h"
 #include "../shrink.h"
+#include "../svg/picture.h"
+#include "../svg/svg.h"
 #include "../webp.h"
 #include <emscripten/emscripten.h>
 #include <setjmp.h>
@@ -21,8 +23,13 @@ typedef struct {
 	int status;
 	int w, h, source_w, source_h, frames, general;
 	Output out;
+	/* Only for SVG files: the cleaned file, and whether it is the same as the
+	 * source */
+	char *vector;
+	size_t length;
+	int safe;
 } Result;
-_Static_assert(sizeof(Result) == 40, "Update core.mjs when changing the wasm32 result ABI");
+_Static_assert(sizeof(Result) == 52, "Update core.mjs when changing the wasm32 result ABI");
 static Result last;
 
 static void
@@ -282,7 +289,7 @@ finish(Image *img, Output *out, int status)
 	if (status)
 		output_clear(out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
-		img->frames, img->general, *out };
+		img->frames, img->general, .out = *out };
 	return &last;
 }
 
@@ -291,6 +298,8 @@ void
 free_output(void)
 {
 	output_clear(&last.out);
+	free(last.vector);
+	last.vector = NULL;
 }
 
 /* RGBA pixels in the place of a file */
@@ -669,8 +678,67 @@ sequence_output(Sequence *s)
 	const Image *img = &s->img;
 	Output out = { 0 };
 	const int status = sequence_finish(s, &out);
-	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, out };
+	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, .out = out };
 	return &last;
+}
+
+/* Convert an SVG file. `needed` is from svg.h. Without DRAW_PIXELS, there is no
+ * output but the size and the cleaned file. The data comes from malloc() and is
+ * freed. */
+EMSCRIPTEN_KEEPALIVE
+const Result *
+svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target, int needed)
+{
+	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = quality == 100 && target == WEBP_OUT };
+	WebPConfig config;
+	Output out = { 0 };
+	Drawing g;
+	int status = open_drawing(&g, (char *) data, len, x, y, needed);
+	if (!status && needed != DRAW_VECTOR)
+		status = g.status;
+	img.width = g.width;
+	img.height = g.height;
+	img.source_w = g.original_width;
+	img.source_h = g.original_height;
+	if (!status && needed & DRAW_PIXELS) {
+		img.frame = (uint8_t *) g.pixels;
+		g.pixels = NULL;
+		status = configuration(&config, quality, effort, img.lossless);
+		if (!status)
+			status = encode_still(&img, &config, &out);
+	}
+	finish(&img, &out, status);
+	last.vector = g.vector;
+	last.length = g.length;
+	last.safe = g.safe;
+	g.vector = NULL;
+	close_drawing(&g);
+	return &last;
+}
+
+/* A picture inside of an SVG file, see picture.h */
+int
+decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
+{
+	Image img = { .src = file, .len = length, .bound_w = across, .bound_h = down, .frames = 1, .target = RGBA_OUT };
+	int status = length && file[0] == 'G' ? read_first_frame(&img) : decode_still(&img);
+	if (status == 416) {
+		Animation a;
+		status = animation_open(&a, img.src, img.len, 0);
+		if (!status)
+			status = only_frame(&a, &img);
+		animation_close(&a);
+	}
+	free_source(&img);
+	WebPDataClear(&img.profile);
+	if (status) {
+		free_frame(&img);
+		return status;
+	}
+	p->pixels = (uint32_t *) img.frame;
+	p->across = img.width;
+	p->down = img.height;
+	return 0;
 }
 
 /* Like gif_open() and gif_next(): draw the frames on an RGBA canvas. */

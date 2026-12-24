@@ -12,7 +12,7 @@ export function instantiate(create, wasm) {
 
 // Keep the common module warm, and let go of a large memory after use. Wasm
 // linear memory never shrinks while its instance is live.
-const limits = { core: 16 << 20, rare: 8 << 20 };
+const limits = { core: 16 << 20 };
 
 // A stream without new data for this many milliseconds. Its request may
 // have ended without closing it, like when a client disconnects.
@@ -32,10 +32,10 @@ export function modules(factories) {
     }
     // Whether an instance ever needed more memory than it can have
     function exhausted(instance) {
-        return !!(instance._exhausted ?? instance.exhausted)();
+        return !!instance._exhausted();
     }
     function small(name, instance) {
-        return bytes(instance) <= (limits[name] ?? 0) && !exhausted(instance);
+        return instance.HEAPU8.byteLength <= (limits[name] ?? 0) && !exhausted(instance);
     }
     // Keep an instance unless its memory has become large.
     function trim(name) {
@@ -46,9 +46,6 @@ export function modules(factories) {
         const value = work();
         running = false;
         return value;
-    }
-    function bytes(instance) {
-        return instance.HEAPU8?.byteLength ?? instance.memory.buffer.byteLength;
     }
     return {
         has: name => name in factories,

@@ -8,7 +8,6 @@ import heicFactory from "./wasm/heic.mjs";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
 export const { convert, optimize, metadata, warmUp } = createAPI({
     core: codec("raster", rasterFactory),
-    rare: codec("rare"),
     avif: codec("avif", avifFactory),
     heic: codec("heic", heicFactory),
 });

@@ -11,33 +11,6 @@ function readFrames(v, reader, p, budget, av) {
     return frame.status ? frame : convert(v, frame.data, "rgba", p, budget, reader);
 }
 
-export function readSvg(v, ext, data, p, budget, vectorOnly = false) {
-    const input = ext.alloc(data.length);
-    if (!input) return { status: 413 };
-    new Uint8Array(ext.memory.buffer, input, data.length).set(data);
-    const mode = p.format === "json" ? 2 : Number(vectorOnly);
-    const header = ext.open_image(input, data.length, p.width, p.height, mode);
-    if (header < 500) return { status: header };
-    try {
-        const view = new Uint32Array(ext.memory.buffer, header, 9);
-        const [width, height, pixels, svg, length, safe, originalWidth, originalHeight, status] = view;
-        if (mode === 2) return width && height
-            ? { width, height, frames: 1, originalWidth, originalHeight } : { status };
-        const vector = length ? new Uint8Array(ext.memory.buffer, svg, length).slice() : undefined;
-        let output = { status };
-        if (width && height && !vectorOnly)
-            output = convert(v, new Uint8Array(ext.memory.buffer, pixels, width * height * 4), "rgba", p, budget,
-                { width, height });
-        if (vector) {
-            output.safe = !!safe;
-            output.vector = vector;
-        }
-        return output;
-    } finally {
-        ext.close_image(header);
-    }
-}
-
 export function readAvif(v, av, bytes, p, budget) {
     const ptr = av._malloc(24 + bytes.length);
     if (!ptr) return { status: 413 };

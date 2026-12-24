@@ -11,12 +11,12 @@ typedef struct {
 /* The pixels in one area of a picture. All places stay the same for all of
  * its canvases. */
 typedef struct {
-	uint32_t *pixels;           /* RGBA, multiplied with alpha */
+	uint32_t *pixels;           /* BGRA, multiplied with alpha */
 	Area all;                   /* where they are */
 	Area open;                  /* a part of it. Only these pixels change. */
 } Canvas;
 
-enum { MOST_CANVAS = 1 << 22 };    /* pixels */
+enum { MOST_LAYER = 1 << 22 };    /* pixels */
 
 static inline Area
 common_area(Area a, Area b)
@@ -109,11 +109,13 @@ typedef struct {
 
 /* Memory for painting. The cells are zero whenever it isn't in use. */
 typedef struct {
-	uint32_t *cells;            /* MOST_CELLS of them */
+	uint32_t *cells;
+	int count;                  /* of the cells, enough for a row of any canvas */
 	uint32_t *row;              /* MOST_SIDE pixels */
 } Brush;
 
-int open_brush(Brush *b);
+/* For canvases that are mostly not larger than this */
+int open_brush(Brush *b, int width, int height);
 void close_brush(Brush *b);
 
 /* What is painted: the inside of an outline, or a line along it */
@@ -138,8 +140,9 @@ void make_mask(Canvas *c, int linear);
 /* Between sRGB and linear RGB, for pixels which are multiplied with alpha */
 void make_linear(uint32_t *pixels, size_t count);
 void make_srgb(uint32_t *pixels, size_t count);
-/* Divide by alpha. */
+/* Divide or multiply by alpha. */
 void make_straight(uint32_t *pixels, size_t count);
+void make_multiplied(uint32_t *pixels, size_t count);
 
 /* Prepare the shades of a gradient. Offsets don't get smaller from stop to
  * stop. Returns how many there are. `shades` needs place for MOST_SHADES per

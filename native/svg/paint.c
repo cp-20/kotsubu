@@ -26,7 +26,7 @@ open_canvas(Canvas *c, Area all)
 		all = (Area) { 0, 0, 0, 0 };
 	const uint64_t size = (uint64_t) (all.right - all.left) * (uint64_t) (all.bottom - all.top);
 	*c = (Canvas) { .all = all, .open = all };
-	if (size <= MOST_CANVAS)
+	if (size <= MOST_LAYER)
 		c->pixels = calloc(size ? size : 1, sizeof(uint32_t));
 	return c->pixels != NULL;
 }
@@ -39,9 +39,12 @@ close_canvas(Canvas *c)
 }
 
 int
-open_brush(Brush *b)
+open_brush(Brush *b, int width, int height)
 {
-	b->cells = calloc(MOST_CELLS, sizeof(uint32_t));
+	b->count = limited((width + 2.) * height, MOST_CELLS);
+	if (b->count < MOST_SIDE + 2)
+		b->count = MOST_SIDE + 2;
+	b->cells = calloc((size_t) b->count, sizeof(uint32_t));
 	b->row = malloc(MOST_SIDE * sizeof(uint32_t));
 	return b->cells && b->row;
 }
@@ -91,44 +94,82 @@ add_run(uint32_t *to, const uint32_t *from, int count, uint32_t alpha)
 		to[x] = over(to[x], fade(from[x], alpha));
 }
 
-/* The value of a pixel as an alpha. A multiple of FULL is a complete turn of
- * the outline. */
-static inline uint32_t
-level(uint32_t sum, int even_odd)
+/* More steps for smooth edges wouldn't look better, and fewer colors make
+ * smaller files. */
+enum { LEVELS = 8 };
+
+/* The values of four pixels as alphas, in all of their bytes. A multiple of
+ * FULL is a complete turn of the outline. */
+static inline v128_t
+levels(v128_t values, int even_odd)
 {
-	uint32_t covered = sum >> 31 ? -sum : sum;
+	v128_t covered = wasm_i32x4_abs(values);
 	if (even_odd) {
-		covered &= 2 * FULL - 1;
-		covered = covered > FULL ? 2 * FULL - covered : covered;
+		covered = wasm_v128_and(covered, wasm_i32x4_const_splat(2 * FULL - 1));
+		covered = wasm_u32x4_min(covered, wasm_i32x4_sub(wasm_i32x4_const_splat(2 * FULL), covered));
 	}
-	return ((covered < FULL ? covered : FULL) * 255 + FULL / 2) / FULL;
+	covered = wasm_u32x4_min(covered, wasm_i32x4_const_splat(FULL));
+	_Static_assert(FULL / LEVELS == 1 << 14 && LEVELS == 1 << 3, "both are shifts");
+	const v128_t steps = wasm_u32x4_shr(wasm_i32x4_add(covered, wasm_i32x4_const_splat(1 << 13)), 14);
+	const v128_t alpha = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_sub(wasm_i32x4_shl(steps, 8), steps), wasm_i32x4_const_splat(1 << 2)), 3);
+	return wasm_i8x16_shuffle(alpha, alpha, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12);
 }
 
-/* Paint pixels where the outline covers them, and clear its cells. */
+/* A row that is painted from the left to the right */
+typedef struct {
+	v128_t sum;                 /* of all cells so far, in all lanes */
+	v128_t last;                /* the alpha of the last pixel, in all bytes. For a single color, the pixel */
+	uint32_t alpha;             /* of `last` */
+} Run;
+
+/* Paint the next four pixels where the outline covers them, and clear their
+ * cells. The pixels are those of `from`, or have a single color. */
 static inline void
-paint_row(uint32_t *to, const uint32_t *from, uint32_t *cells, int count, int even_odd)
+paint_four(Run *r, uint32_t *to, const uint32_t *from, v128_t color, uint32_t *cells, int even_odd)
 {
-	uint32_t sum = 0, alpha = 0;
-	int x = 0;
-	while (x < count) {
+	const v128_t none = wasm_i32x4_const_splat(0);
+	v128_t sums = wasm_v128_load(cells), pixels = r->last;
+	if (wasm_v128_any_true(sums)) {
+		wasm_v128_store(cells, none);
+		sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(none, sums, 0, 4, 5, 6));
+		sums = wasm_i32x4_add(sums, wasm_i32x4_shuffle(none, sums, 0, 1, 4, 5));
+		sums = wasm_i32x4_add(sums, r->sum);
+		r->sum = wasm_i32x4_shuffle(sums, sums, 3, 3, 3, 3);
+		pixels = levels(sums, even_odd);
+		if (!from)
+			pixels = fade_four(color, pixels);
+		r->last = wasm_i32x4_shuffle(pixels, pixels, 3, 3, 3, 3);
+		r->alpha = wasm_u8x16_extract_lane(pixels, 15);
+	} else if (!r->alpha) {
 		/* Most pixels are covered as much as the one on their left. */
-		int next = x;
-		while (next + 4 <= count && !wasm_v128_any_true(wasm_v128_load(cells + next)))
-			next += 4;
-		if (next > x) {
-			if (alpha)
-				add_run(to + x, from + x, next - x, alpha);
-			x = next;
-			continue;
-		}
-		if (cells[x]) {
-			sum += cells[x];
-			cells[x] = 0;
-			alpha = level(sum, even_odd);
-		}
-		if (alpha)
-			to[x] = over(to[x], fade(from[x], alpha));
-		x++;
+		return;
+	} else if (!from && r->alpha == 255) {
+		wasm_v128_store(to, pixels);
+		return;
+	}
+	if (from)
+		pixels = fade_four(wasm_v128_load(from), pixels);
+	wasm_v128_store(to, over_four(wasm_v128_load(to), pixels));
+}
+
+static inline void
+paint_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
+{
+	const v128_t four = wasm_i32x4_splat((int) color);
+	Run r = { wasm_i32x4_const_splat(0), wasm_i32x4_const_splat(0), 0 };
+	int x = 0;
+	for (; x + 4 <= count; x += 4)
+		paint_four(&r, to + x, from ? from + x : NULL, four, cells + x, even_odd);
+	if (x < count) {
+		uint32_t rest[3][4] = { 0 };
+		const size_t size = sizeof(uint32_t) * (size_t) (count - x);
+		memcpy(rest[0], to + x, size);
+		memcpy(rest[1], cells + x, size);
+		if (from)
+			memcpy(rest[2], from + x, size);
+		paint_four(&r, rest[0], from ? rest[2] : NULL, four, rest[1], even_odd);
+		memcpy(to + x, rest[0], size);
+		memset(cells + x, 0, size);
 	}
 }
 
@@ -438,10 +479,7 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 	const Area area = common_area(area_of(&box), c->open);
 	if (no_area(area) || (ink->kind == INK_COLOR && !ink->color))
 		return;
-	const int width = area.right - area.left, most = MOST_CELLS / (width + 2);
-	if (ink->kind == INK_COLOR)
-		for (int x = 0; x < width; x++)
-			b->row[x] = ink->color;
+	const int width = area.right - area.left, most = b->count / (width + 2);
 	for (int top = area.top, height; top < area.bottom; top += height) {
 		height = area.bottom - top < most ? area.bottom - top : most;
 		Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp };
@@ -456,6 +494,10 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 			uint32_t *cells = b->cells + y * (width + 2);
 			int from = cover.left, to = cover.right;
 			cells[width] = cells[width + 1] = 0;
+			if (ink->kind == INK_COLOR) {
+				paint_row(pixel_at(c, area.left + from, top + y), NULL, ink->color, cells + from, to - from, s->even_odd);
+				continue;
+			}
 			while (from + 4 <= to && !wasm_v128_any_true(wasm_v128_load(cells + from)))
 				from += 4;
 			/* Outlines are complete, except for what is on the right of the area. */
@@ -463,9 +505,8 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 				to -= 4;
 			if (from >= to)
 				continue;
-			if (ink->kind != INK_COLOR)
-				ink_row(ink, b->row + from, to - from, area.left + from, top + y);
-			paint_row(pixel_at(c, area.left + from, top + y), b->row + from, cells + from, to - from, s->even_odd);
+			ink_row(ink, b->row + from, to - from, area.left + from, top + y);
+			paint_row(pixel_at(c, area.left + from, top + y), b->row + from, 0, cells + from, to - from, s->even_odd);
 		}
 	}
 }
@@ -523,7 +564,7 @@ blend_part(int mode, float under, float top)
 static inline float
 brightness(const float c[3])
 {
-	return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+	return 0.11f * c[0] + 0.59f * c[1] + 0.3f * c[2];
 }
 
 static inline float
@@ -731,20 +772,50 @@ make_mask(Canvas *c, int linear)
 		make_linear(c->pixels, count);
 	for (size_t i = 0; i < count; i++) {
 		const uint32_t p = c->pixels[i];
-		c->pixels[i] = ((p & 255) * 54 + (p >> 8 & 255) * 183 + (p >> 16 & 255) * 19 + 128) / 256 << 24;
+		c->pixels[i] = ((p & 255) * 19 + (p >> 8 & 255) * 183 + (p >> 16 & 255) * 54 + 128) / 256 << 24;
 	}
+}
+
+/* A pixel divided by its alpha, which stays the same */
+static inline uint32_t
+divide(uint32_t pixel, uint32_t alpha)
+{
+	v128_t color = wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_i32x4_splat((int) pixel)));
+	color = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(color), wasm_f32x4_splat(255.f / (float) alpha));
+	color = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(color, wasm_f32x4_const_splat(0.5f)));
+	color = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(color, color), color);
+	return ((uint32_t) wasm_i32x4_extract_lane(color, 0) & 0xffffff) | alpha << 24;
 }
 
 void
 make_straight(uint32_t *pixels, size_t count)
 {
-	for (size_t i = 0; i < count; i++) {
-		const uint32_t p = pixels[i], alpha = p >> 24;
-		if (alpha == 255 || !alpha)
-			continue;
-		uint32_t straight = alpha << 24;
-		for (int k = 0; k < 3; k++)
-			straight |= ((p >> 8 * k & 255) * 255 + alpha / 2) / alpha << 8 * k;
-		pixels[i] = straight;
+	size_t i = 0;
+	while (i < count) {
+		/* Most pixels are opaque or empty. */
+		for (; i + 4 <= count; i += 4) {
+			const v128_t next = wasm_i32x4_add(wasm_v128_load(pixels + i), wasm_i32x4_const_splat(1 << 24));
+			if (wasm_v128_any_true(wasm_v128_and(next, wasm_i32x4_const_splat((int) (254u << 24)))))
+				break;
+		}
+		for (size_t end = i + 4 < count ? i + 4 : count; i < end; i++) {
+			const uint32_t alpha = pixels[i] >> 24;
+			if (alpha && alpha < 255)
+				pixels[i] = divide(pixels[i], alpha);
+		}
 	}
+}
+
+void
+make_multiplied(uint32_t *pixels, size_t count)
+{
+	const v128_t opaque = wasm_i32x4_const_splat((int) 0xff000000);
+	size_t i = 0;
+	for (; i + 4 <= count; i += 4) {
+		const v128_t p = wasm_v128_load(pixels + i);
+		const v128_t alpha = wasm_i8x16_shuffle(p, p, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+		wasm_v128_store(pixels + i, fade_four(wasm_v128_or(p, opaque), alpha));
+	}
+	for (; i < count; i++)
+		pixels[i] = fade(pixels[i] | 255u << 24, pixels[i] >> 24);
 }

@@ -6,19 +6,19 @@
 
 typedef struct {
 	int width, height;          /* of the pixels, or 0 if there are none */
-	uint32_t *pixels;           /* RGBA with straight alpha */
+	uint32_t *pixels;           /* BGRA with straight alpha */
 	char *vector;               /* the cleaned file */
 	size_t length;
 	int safe;                   /* It is the same as the file. */
 	int original_width, original_height;
-	int status;                 /* why there are no pixels */
+	int status;                 /* why there are no pixels, or no size */
 } Drawing;
 
-/* What is needed: the pixels, only the cleaned file, or only the size */
-enum { DRAW_PIXELS, DRAW_VECTOR, DRAW_SIZE };
+/* What is needed besides the size */
+enum { DRAW_PIXELS = 1, DRAW_VECTOR = 2 };
 
 /* Draw a file into a box. 0 stands for any width or height. Takes over `text`,
  * which malloc() has returned. Returns an HTTP status if there is no result at
  * all, or 0. Call close_drawing() in any case. */
-int open_drawing(Drawing *g, char *text, size_t length, int x, int y, int mode);
+int open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed);
 void close_drawing(Drawing *g);

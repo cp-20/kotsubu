@@ -55,6 +55,8 @@ int from_pixels(Image *img, int w, int h, int orientation, int alpha);
 int encode_webp(const WebPConfig *config, Image *img, Output *out);
 void prepare_encoding(const Image *img, WebPConfig *config);
 int convert_gif(Image *img, WebPConfig *config, Output *out);
+/* Read a GIF file like a still picture, even if there are more frames. */
+int read_first_frame(Image *img);
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT, PNG_FRAME };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */

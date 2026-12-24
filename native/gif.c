@@ -326,6 +326,17 @@ gif_close(GifSource *s)
 }
 
 int
+read_first_frame(Image *img)
+{
+	GifProgress d = { 0 };
+	int status = open_gif(img, &d.scan);
+	if (!status)
+		status = still_frame(img, &d);
+	close_gif(&d);
+	return status;
+}
+
+int
 convert_gif(Image *img, WebPConfig *config, Output *out)
 {
 	GifProgress d = { 0 };

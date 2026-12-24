@@ -2,6 +2,7 @@
 #pragma once
 #include <math.h>
 #include "paint.h"
+#include "picture.h"
 
 enum {
 	MOST_DEPTH = 64,            /* of elements inside of each other, also through links */
@@ -17,6 +18,8 @@ typedef struct {
 	int depth;                  /* of those */
 	int work;                   /* how much is left of MOST_WORK */
 	int status;                 /* an HTTP status, or 0 while everything goes well */
+	uint32_t shown;             /* the last element with a picture, */
+	Picture picture;            /* and this picture */
 } Scene;
 
 typedef struct Context Context;
@@ -139,6 +142,8 @@ void draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, cons
 void draw_markers(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, double width);
 void draw_text(Scene *s, Target *t, uint32_t number, const Place *here);
 void draw_image(Scene *s, Target *t, uint32_t number, const Place *here);
+/* Fit the picture that an element links to into a box, if there is one. */
+void draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box *view);
 
 /* ---- Filters ---- */
 

@@ -6,7 +6,8 @@ import { identify, mime } from "./engine/policy.mjs";
 import { samples } from "./engine/samples.mjs";
 
 const outputs = ["webp", "png", "jpeg", "baseline-jpeg", "avif"];
-const raster = new Set(["jpeg", "png", "gif", "webp", "tiff", "bmp"]);
+// AVIF and HEIC need modules that the lite entry doesn't have.
+const common = new Set(["jpeg", "png", "gif", "webp", "tiff", "bmp", "svg"]);
 
 function invalid(message) {
     throw new KotsubuError("INVALID_OPTIONS", message);
@@ -35,15 +36,15 @@ function options(input = {}, operation) {
 export function createAPI(factories) {
     const pool = modules(factories);
     const processImage = createOptimizer(pool);
-    const lite = !factories.rare;
+    const lite = !factories.avif;
     async function run(input, settings, operation) {
         const p = options(settings, operation);
-        if (lite && (p.format === "avif" || p.format === "svg"))
+        if (lite && p.format === "avif")
             throw new KotsubuError("UNSUPPORTED_FORMAT", "This output needs the full kotsubu entry point.");
         const { data, output } = await readInput(input, p, operation === "optimize" ? pool : undefined);
         const kind = identify(data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
-        if (lite && !raster.has(kind))
+        if (lite && !common.has(kind))
             throw new KotsubuError("UNSUPPORTED_FORMAT", "This input needs the full kotsubu entry point.");
         if (p.format === "svg" && kind !== "svg")
             throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");
@@ -73,7 +74,7 @@ export function createAPI(factories) {
     async function warmUp() {
         for (const [size, text] of samples) {
             const bytes = Uint8Array.from(atob(text), c => c.charCodeAt(0));
-            if (lite && !raster.has(identify(bytes))) continue;
+            if (lite && !common.has(identify(bytes))) continue;
             await run(bytes, { width: size, height: size }, "convert");
             await run(bytes, { width: size, height: size }, "optimize");
         }

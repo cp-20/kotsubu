@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const wasm = ["raster.wasm", "rare.wasm", "avif.wasm", "heic.wasm",
+export const wasm = ["raster.wasm", "avif.wasm", "heic.wasm",
     "raster.mjs", "avif.mjs", "heic.mjs"];
 export const notices = ["THIRD_PARTY.txt", "COPYRIGHT-library.html.gz"];
 export const heicSources = ["libheif-1.23.7.tar.gz", "libde265-1.1.3.tar.gz"];

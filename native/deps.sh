@@ -40,6 +40,11 @@ unpack() {
     cd "$dest"
 }
 
+# Text in SVG files is drawn with this font.
+fonts=https://raw.githubusercontent.com/google/fonts/9437b806936896fa1a8c812e561067a5f30f5933/ofl/abel
+fetch Abel-Regular.ttf $fonts/Abel-Regular.ttf 8809dcad25318225052f88333e208c5aad4adcb7b2c934c135735ec19aa410b4
+fetch Abel-OFL.txt $fonts/OFL.txt 4f4bc3806a1e55789c6ef75ca5fc628297b05292f74966474dc0d40324abc609
+
 # Emscripten lowers these SSE intrinsics to wasm SIMD, with no x86
 # runtime probing. See kleisauke/wasm-vips' cross-compilation recipes.
 fetch zlib-ng.tar.gz https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1

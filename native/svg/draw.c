@@ -761,11 +761,12 @@ context_box(Scene *s, const Context *c)
 	return size.object;
 }
 
-/* Whether an element is drawn with only one fill or line */
+/* Whether an element is drawn with only one fill or line, or as a picture */
 static int
 is_single(const Style *style, const Node *n)
 {
-	return is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE);
+	return n->kind == E_IMAGE ||
+		(is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE));
 }
 
 /* Take a transform apart: `straight` only scales and moves, and `rest` comes
