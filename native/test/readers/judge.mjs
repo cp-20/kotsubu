@@ -1,0 +1,173 @@
+// Are the results of the built package right? For random pictures and options, native/proofs/Judge.lean
+// looks at all claims of native/proofs/Spec/Results.lean: node judge.mjs [COUNT [SEED]]
+//
+// The definition asks for the pictures and weights between a source and its result. They come from here:
+//   - The weights are those that judge.c gets from the package's own code, for each kernel.
+//   - Results without losses show what the smaller pictures are. A conversion to PNG shows them for others.
+//   - judge.c also makes the planes of a lossy WebP file with the encoder's own code.
+//   - Frames with losses are in the source, and a conversion to PNG shows their pixels.
+// Nobody has to believe in them. If any of them make all claims true, the result is right.
+//
+// The definition also has to notice mistakes. So the result for another picture or for other options has
+// to be wrong for the first ones.
+import { execFile } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { convert } from "../../../dist/lite-node.mjs";
+import { bmpFile, chance, gifFile, movie, pngFile, readPng, webpFile, webpFrames } from "./sources.mjs";
+
+const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
+const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
+const parts = await (await import(join(folder, "parts.mjs"))).default();
+const random = chance(seed), { some, one } = random;
+
+/* ---- The pictures between ---- */
+
+const u32 = (...values) => Buffer.from(Int32Array.from(values).buffer);
+const list = all => Buffer.concat([u32(all.length), ...all]);
+const picture = ({ w, h, pixels }) => Buffer.concat([u32(w, h), pixels]);
+const plane = (data, w, h) => Buffer.concat([u32(w, h), data]);
+const shown = async (file, { width, height } = {}) => readPng(Buffer.from((await convert(file, { format: "png", width, height })).data));
+
+const kernels = { average: 0, lanczos: 1, two: 2 };
+function weights(kernel, from, to, most) {
+    const at = parts._weights(kernels[kernel], from, to, most), size = 4 * parts.HEAP32[at >> 2];
+    const all = Buffer.from(parts.HEAPU8.slice(at + 4, at + 4 + size));
+    parts._free(at);
+    return Buffer.concat([u32(to), all]);
+}
+
+// All weights that the package could have used for a smaller picture. For averages, there are different
+// ones for opaque pictures.
+function reductions([w, h], [outW, outH], moving) {
+    if (w === outW && h === outH || w < outW || h < outH) return [list([])];
+    const kinds = moving ? [["average", 257], ["average", 254], ["two", 257], ["two", 254]] : [["lanczos", 1 << 14], ["average", 257], ["average", 254]];
+    return kinds.map(([kernel, rows]) => list([Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14), weights(kernel, h, outH, rows)])]));
+}
+
+// The planes for which the levels of a frame stand
+function targets({ place: [left, top, w, h], lossy }, screen) {
+    if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
+    const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h);
+    for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+            const [r, g, b, a] = screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
+            parts.HEAPU8.set([b, g, r, a], bgra + 4 * (w * y + x));
+            parts.HEAPU8[alpha + w * y + x] = a;
+        }
+    const [columns, rows] = [w + 15 & ~15, h + 15 & ~15], half = columns * rows / 4;
+    const at = parts._planes(bgra, alpha, w, h), all = Buffer.from(parts.HEAPU8.slice(at, at + 6 * half));
+    [at, bgra, alpha].forEach(block => parts._free(block));
+    return list([plane(all.subarray(0, 4 * half), columns, rows), plane(all.subarray(4 * half, 5 * half), columns / 2, rows / 2),
+        plane(all.subarray(5 * half), columns / 2, rows / 2)]);
+}
+
+// Everything between a source and its result, once for each kernel
+async function between({ input, size, turned, options }, result) {
+    const [w, h] = size;
+    const goal = turned ? [result.height, result.width] : [result.width, result.height];
+    // Pixels of a file without losses are in the file, so nothing has to say what they are.
+    const from = input[0] === 82 ? webpFrames(input, w, h) : [], to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height) : [];
+    const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
+    const screens = to.some(frame => frame.lossy) ? await shown(input, options) : [];
+    const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];
+    return reductions(size, goal, result.frames > 1).map(all => Buffer.concat([u32(8, 0, 1), list(frames), all, ...last]));
+}
+
+/* ---- Random jobs ---- */
+
+// A file of some kind with this picture or animation
+const files = {
+    png: pngFile, gif: gifFile, bmp: bmpFile,
+    // One of our own
+    webp: async (m, quality) => Buffer.from((await convert(pngFile(m), { quality })).data),
+    // Frames with and without losses, in any place and with any alpha
+    mixed: async (m, quality) => webpFile({ ...m, frames: await Promise.all(m.frames.map(async (f, i) => {
+        const { data } = await convert(pngFile({ w: f.w, h: f.h, frames: [f] }), { quality: i % 3 ? quality : 100 });
+        return { ...f, file: Buffer.from(data) };
+    })) }),
+};
+function describe() {
+    const kind = one(["png", "png", "gif", "bmp", "webp", "mixed"]), side = some(8) ? 48 : 150;
+    const rules = { simple: kind === "gif", opaque: kind === "bmp", even: kind === "mixed" };
+    const m = movie(random, kind === "bmp" || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
+    if (kind !== "png") m.orientation = 1;
+    const options = { format: one(["webp", "webp", "png"]), quality: one([1 + some(100), 80, 90, 100]) };
+    if (some(3)) options.width = 1 + some(60);
+    if (!some(3)) options.height = 1 + some(60);
+    return { kind, m, options, own: one([100, 1 + some(99)]) };
+}
+async function complete({ kind, m, options, own }) {
+    const input = await files[kind](m, own);
+    return { input, size: [m.w, m.h], turned: m.orientation > 4, options, result: await convert(input, options) };
+}
+
+/* ---- Mistakes ---- */
+
+// Another job, whose result isn't right for the first one, and a claim that says so. There is none if the
+// first one has nothing to change.
+const still = "the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
+const painted = (job, change) => ({ ...job, m: { ...job.m, frames: job.m.frames.map(f => ({ ...f, pixels: change(Buffer.from(f.pixels)) })) } });
+const moving = (job, change) => job.m.frames.length > 1 && { ...job, m: { ...job.m, ...change(job.m) } };
+const mistakes = {
+    "darker colors": [still, job => job.options.quality >= 60 && painted(job, pixels => pixels.map((v, i) => i % 4 < 3 ? v >> 2 : v))],
+    "less alpha": [still, job => ["png", "webp"].includes(job.kind) && painted(job, pixels => pixels.map((v, i) => i % 4 < 3 ? v : v >> 1))],
+    "a longer time": ["each frame has its time", job => moving(job, ({ frames }) => ({ frames: frames.map((f, i) => i ? f : { ...f, delay: f.delay + f.unit }) }))],
+    "another number of repetitions": ["it plays as often", job => moving(job, ({ plays }) => ({ plays: plays + 1 }))],
+    "a missing frame": ["the number of frames is right", job => moving(job, ({ frames }) => ({ frames: frames.slice(1).map((f, i) => i ? f : { ...frames[0], ...f, ...["x", "y", "w", "h", "pixels"].reduce((all, key) => ({ ...all, [key]: frames[0][key] }), {}) }) }))],
+    "no profile": ["it keeps the color profile", job => job.m.profile && { ...job, m: { ...job.m, profile: undefined } }],
+    "another orientation": [still + "|the size is right", job => job.kind === "png" && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
+    "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
+    "another quality": ["the steps are those of the quality", job => job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
+    "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format: job.options.format === "png" ? "webp" : "png" } })],
+};
+
+/* ---- What the definition says ---- */
+
+rmSync(join(folder, "jobs"), { recursive: true, force: true });
+mkdirSync(join(folder, "jobs"));
+// The files for a job with a result, and with all evidence that anybody could have for it
+let next = 0;
+function write({ input, options: { format, quality, width = 0, height = 0 } }, result, ways) {
+    const name = join(folder, "jobs", String(next++));
+    writeFileSync(`${name}.source`, input);
+    writeFileSync(`${name}.result`, result.data);
+    ways.forEach((way, i) => writeFileSync(`${name}.${i}`, way));
+    writeFileSync(name, [`${name}.source`, `${name}.result`, ways.map((_, i) => `${name}.${i}`).join(" "), [format, quality, width, height].join(" "),
+        [result.format, result.contentType, result.width, result.height, result.frames].join(" ")].join("\n"));
+    return name;
+}
+
+const checks = [];               // the name of a job, its text, and what should be wrong with it
+for (let i = 0; i < count; i++) {
+    const job = describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${JSON.stringify(job.options)}`;
+    const ways = await between(done, result);
+    checks.push({ name: write(done, result, ways), text });
+    const [mistake, [claim, change]] = one(Object.entries(mistakes)), other = change(job, result);
+    if (!other) continue;
+    const wrong = await complete(other);
+    if (Buffer.from(wrong.result.data).equals(result.data)) continue;
+    checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });
+}
+
+const run = promisify(execFile), found = [], noticed = {};
+let at = 0, right = 0;
+await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || availableParallelism()) }, async () => {
+    while (at < checks.length) {
+        const some = checks.slice(at, at += 10);
+        const { stdout } = await run(program, some.map(({ name }) => name), { maxBuffer: 1 << 26 }).catch(error => error.stdout ? error : Promise.reject(error));
+        stdout.trim().split("\n").forEach((line, i) => {
+            const { name, text, mistake, claim } = some[i], answer = line.slice(name.length + 2);
+            if (mistake) {
+                noticed[mistake] = (noticed[mistake] ?? 0) + 1;
+                if (!new RegExp(claim).test(answer)) found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
+            } else if (answer === "right") right++;
+            else found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
+        });
+    }
+}));
+for (const line of found.slice(0, 40)) console.log(line);
+console.log(`${count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+process.exitCode = found.length ? 1 : 0;

@@ -2,10 +2,16 @@
 # Compare the definitions of file formats with other decoders, and with our results: run.sh [NAME...]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-(cd native/proofs && lake build show)
-[ $# -gt 0 ] || set -- results $(cd native/test/readers && ls *.py | grep -v common.py | sed 's/\.py$//')
+(cd native/proofs && lake build show judge)
+[ $# -gt 0 ] || set -- results judge $(cd native/test/readers && ls *.py | grep -v common.py | sed 's/\.py$//')
 for name in "$@"; do
     echo "== $name"
+    if [ "$name" = judge ]; then
+        mkdir -p build/readers/judge
+        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 native/test/readers/judge.c native/{areas,lanczos,output}.c \
+            -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
+            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
+    fi
     if [ -f "native/test/readers/$name.mjs" ]; then
         node "native/test/readers/$name.mjs"
     else

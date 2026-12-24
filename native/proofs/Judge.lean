@@ -8,12 +8,13 @@ A JOB is a file with five lines:
 
 1. the name of the source
 2. the name of the result
-3. the name of the file with the pictures between
+3. the names of files with the pictures between, one for each way that is possible
 4. FORMAT QUALITY WIDTH HEIGHT, with 0 for a side without a limit
 5. FORMAT TYPE WIDTH HEIGHT FRAMES, as `convert()` said it
 
-For each one, this prints the claims that are false. They say that this result doesn't
-follow from these pictures between. A test makes the files (native/test/judge). -/
+The result is right if one of these ways makes all claims true. Otherwise, this prints the
+false claims for the way that has the fewest. A test makes the files
+(native/test/readers/judge.mjs). -/
 
 open Kotsubu.Spec
 
@@ -86,6 +87,22 @@ def evidence (f : File) : Input Between := do
       if ← yes then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
     targets := ← several f (several f (plane f)) }
 
+/-- The pixels of a picture that has them without losses -/
+def pixels : Step → Option Picture
+  | { image := .pixels p, .. } => some (p.map Light.color)
+  | _ => none
+
+/-- What the files say themselves doesn't have to be in the evidence: frames of the source
+    with exact pixels, and the smaller pictures if all frames of the result have these -/
+def complete (b : Between) (source target : Movie) : Between :=
+  let own := source.steps.map pixels
+  let blank (w h : Nat) : Picture := .make w h fun _ _ => default
+  let shown := (target.steps.mapM pixels).map fun frames => screens target.steps frames (blank target.w target.h)
+  { b with
+    frames := if b.frames.isEmpty && own.any (·.isNone) then [] else
+      own.zipIdx.map fun (frame, i) => frame.getD (b.frames.getD i (blank 0 0))
+    reduced := if b.reduced.isEmpty then (shown.getD []).map .pixels else b.reduced }
+
 /- ---- Jobs ---- -/
 
 /-- Only files of the formats in Read.lean can be judged. -/
@@ -101,7 +118,8 @@ def numbers (texts : List String) : Read (List Nat) :=
     | some n => .ok n
     | none => .error (.damaged "sizes and qualities are numbers")
 
-def judge (source result between : File) (options answer : String) : Read (List String) := do
+/-- The false claims for the best way from this source to this result -/
+def judge (source result : File) (ways : List File) (options answer : String) : Read (List String) := do
   let words (line : String) := line.trimAscii.toString.splitOn " "
   let format :: rest := words options | .error (.damaged "a job has a format")
   let [quality, width, height] ← numbers rest | .error (.damaged "a job has a format and three numbers")
@@ -115,16 +133,24 @@ def judge (source result between : File) (options answer : String) : Read (List 
   rule "the options are allowed" job.valid
   let before ← job.source nobody
   let after ← ({ file := result } : Request).source nobody
-  let (b, rest) ← (evidence between).run 0
-  rule "everything in the evidence is used" (rest = between.size)
-  return ((claims nobody job before after b r).filter fun (_, holds) => !holds).map (·.1)
+  let mut best : Option (List String) := none
+  for way in ways do
+    let (b, rest) ← (evidence way).run 0
+    rule "everything in the evidence is used" (rest = way.size)
+    let wrong := ((claims nobody job before after (complete b before after) r).filter fun (_, holds) => !holds).map (·.1)
+    if wrong.isEmpty then return []
+    if best.all (wrong.length < ·.length) then best := some wrong
+  match best with
+  | some wrong => return wrong
+  | none => throw (.damaged "there is at least one way")
 
 def main (jobs : List String) : IO UInt32 := do
   let mut wrong := 0
   for job in jobs do
     let [source, result, between, options, answer] := (← IO.FS.readFile job).trimAscii.toString.splitOn "\n"
       | throw (IO.userError s!"{job} has not five lines")
-    match judge (← IO.FS.readBinFile source) (← IO.FS.readBinFile result) (← IO.FS.readBinFile between) options answer with
+    let ways ← (between.splitOn " ").mapM fun (name : String) => IO.FS.readBinFile name
+    match judge (← IO.FS.readBinFile source) (← IO.FS.readBinFile result) ways options answer with
     | .ok [] => IO.println s!"{job}: right"
     | .ok all => wrong := 1; IO.println s!"{job}: {"; ".intercalate all}"
     | .error fault => wrong := 1; IO.println s!"{job}: {reprStr fault}"
