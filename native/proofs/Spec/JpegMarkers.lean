@@ -37,6 +37,12 @@ def marker (f : File) (i : Nat) : Read (Nat × Nat) := do
   rule "a marker isn't FF 00" (code ≠ 0)
   return (code, next)
 
+/-- The place behind SOI, the marker in front of everything (B.2.1) -/
+def start (f : File) : Read Nat :=
+  match marker f 0 with
+  | .ok (0xd8, next) => return next
+  | _ => .error (.damaged "a file begins with SOI")
+
 /-- An entropy-coded segment, and the place of the marker behind it (B.1.1.5). A
     byte FF of the data has a byte 00 behind it, which says that this isn't a
     marker, and which isn't part of the data (F.1.2.3). -/

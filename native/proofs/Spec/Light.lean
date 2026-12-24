@@ -57,7 +57,12 @@ def Color.stands (c : Color) (p off : Light) : Bool :=
     its color, and one without alpha changes nothing.
 
     So a screen has 8 bits after each frame of an animation, as in browsers. What is lost
-    by rounding can add up if many translucent frames lie in front of each other. -/
+    by rounding can add up if many translucent frames lie in front of each other.
+
+    PNG (13.16) and RFC 9649 (2.7.1.1) would rather mix amounts of light, for which one has
+    to undo the encoding of the samples first: white with alpha 128 on black then becomes
+    188 and not 128. But browsers mix the samples as they are, and so does everything that
+    was made for them. -/
 def Color.over (p q : Color) : Color := if p.a = 0 then q else (p.light.over q.light).color
 
 #guard Color.over ⟨255, 255, 255, 3⟩ ⟨0, 0, 0, 0⟩ == ⟨255, 255, 255, 3⟩

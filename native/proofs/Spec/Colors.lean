@@ -50,7 +50,13 @@ def printed (inverted : Bool) (c m y k : Rat) : Light :=
 /-- Which samples of a row or column with n of them make sample i of a row that
     is `times` as long. Decoders may repeat samples. If there are twice as many,
     they may also make smooth steps: then a new sample has 3 / 4 of the nearest
-    old one, and 1 / 4 of the next one on its side. -/
+    old one, and 1 / 4 of the next one on its side.
+
+    So each sample is in the middle of the pixels that it stands for, also the last
+    one of a picture with an odd size: encoders take the mean of whole groups of
+    pixels, and repeat the pixels at the edge for the last ones. If one takes the
+    formula of JFIF (T.871, clause 9) literally, 3 samples for 5 pixels would be a
+    bit closer to each other. No encoder and no decoder does that. -/
 def enlarged (n times : Nat) (smooth : Bool) (i : Nat) : List (Nat × Rat) :=
   let near := i / times
   if smooth && times == 2 then

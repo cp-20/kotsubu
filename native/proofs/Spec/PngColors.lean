@@ -36,8 +36,9 @@ def transparent (h : Header) (trns : File) : Option (List Nat) :=
 
 /-- The color profile in an iCCP chunk (11.3.2.3), if nothing is wrong with it. A
     profile starts with its size, and also says what it is and which samples it is for
-    (ICC.1, 7.2). The checksum of the compressed data doesn't matter: neither libpng nor
-    our code looks at it, so browsers use such a profile. -/
+    (ICC.1, 7.2). Behind these 128 bytes, a table has 12 bytes for each part of it
+    (7.3). Nothing here looks at these parts. The checksum of the compressed data doesn't
+    matter: neither libpng nor our code looks at it, so browsers use such a profile. -/
 def profile (h : Header) (iccp : File) : Option File :=
   let found : Read File := do
     -- A name comes first, with a zero behind it.
@@ -47,6 +48,7 @@ def profile (h : Header) (iccp : File) : Option File :=
     let (profile, _) ← unchecked iccp (length + 2)
     rule "a profile starts with its size" ((← big profile 0 4) = profile.size)
     rule "a profile has the right signature" (hasAt profile 36 (ascii "acsp"))
+    rule "a profile has a table of its parts" (132 + 12 * (← big profile 128 4) ≤ profile.size)
     let gray := h.type = .gray ∨ h.type = .grayAlpha
     rule "a profile fits to the type of color" (hasAt profile 16 (ascii (if gray then "GRAY" else "RGB ")))
     return profile
@@ -58,16 +60,18 @@ def standard (srgb : File) : Bool := srgb.size = 1 && srgb.get! 0 ≤ 3
 /-- The decoding exponent for a gAMA chunk (11.3.2.2 and 13.13): 1 / (gamma · 2.2).
     2.2 is the exponent of a usual screen, and of the results.
 
-    Decoders may ignore this chunk. Like libpng, our code does so for absurd values, and
-    for those which would hardly change the picture: gamma is about 1 / 2.2 there, up to
-    5%. 0 is one of the absurd ones. -/
+    The chunk has gamma · 100000 as a whole number. Decoders may ignore it. Like libpng, our
+    code does so if gamma is below 0.01 or above 100, and also if it's so close to 1 / 2.2
+    that the picture would hardly change: from 0.95 / 2.2 to 1 / (0.95 · 2.2). -/
 def exponent (gama : File) : Option Rat :=
   match big gama 0 4 with
   | .error _ => none
   | .ok n =>
-    let gamma : Rat := n / 100000
-    if gama.size ≠ 4 ∨ gamma < 0.01 ∨ gamma > 100 ∨ (0.43182 ≤ gamma ∧ gamma ≤ 0.47847) then none
-    else some (1 / (gamma * 2.2))
+    if gama.size = 4 ∧ (1000 ≤ n ∧ n ≤ 43181 ∨ 47848 ≤ n ∧ n ≤ 10000000) then some (100000 / (n * 2.2))
+    else none
+
+-- The nearest whole numbers for these limits
+#guard [100000 * 0.95 / 2.2, 100000 / (0.95 * 2.2)].map (fun x : Rat => (x + 1 / 2).floor) == [43182, 47847]
 
 -- 1 / 2.2 is 45455 (11.3.2.2), and Apple's old screens had 1 / 1.8.
 #guard exponent ⟨#[0, 0, 0xb1, 0x8f]⟩ == none
@@ -75,7 +79,13 @@ def exponent (gama : File) : Option Rat :=
 
 /- ---- All together ---- -/
 
-/-- Everything that says what samples mean -/
+/-- Everything that says what samples mean.
+
+    Our code doesn't know the chunks cICP, mDCV and cLLI, so it doesn't promise the right
+    colors for HDR pictures, and also shows black as dark gray if a picture has a narrow
+    range like videos. If there is a profile, the samples stay as they are: programs that
+    show the result apply it. That is also so if it gets lost, because it's for gray
+    samples or too large. -/
 structure Look where
   header : Header
   palette : Array Color

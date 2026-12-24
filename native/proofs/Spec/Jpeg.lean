@@ -47,7 +47,6 @@ def readCodes (data : File) (i : Nat) (tables : Codes) : (most : Nat) → Read C
     let values ← (List.range counts.sum).mapM fun n => byte data (i + 17 + n)
     rule "a table has at most 256 codes" (counts.sum ≤ 256)
     rule "no code only has ones" ((codes 1 0 counts).all fun (bits, code) => code + 1 < 2 ^ bits)
-    rule "codes for first levels say how many bits there are" (number / 16 = 1 || values.all (· ≤ 15))
     readCodes data (i + 17 + counts.sum) ((number, { counts, values := values.toArray }) :: tables) most
 
 /- ---- The frame (B.2.2) ---- -/
@@ -84,15 +83,18 @@ structure Frame where
 def ceil (n d : Nat) : Nat := (n + d - 1) / d
 
 /-- SOF0, SOF1 and SOF2: the header of a baseline, an extended sequential or a
-    progressive frame. `coded` is the number of bytes in all of its scans. -/
-def readFrame (process coded : Nat) (data : File) : Read Frame := do
+    progressive frame. `coded` is the number of bytes in all of its scans, and
+    `lines` is what DNL says about the height. -/
+def readFrame (process coded : Nat) (lines : Option Nat) (data : File) : Read Frame := do
   let bits ← byte data 0
   let h ← big data 1 2
   let w ← big data 3 2
   let n ← byte data 5
   rule "samples have 8 bits, or 12 in files that aren't baseline" (bits = 8 || (bits = 12 && process ≠ 0))
   rule "a picture has a width" (0 < w)
-  supported "a height that only comes behind the first scan" (0 < h)
+  rule "the number of lines isn't 0" (lines.all (0 < ·))
+  supported "a height that only comes behind the first scan" (lines.all (· = h))
+  rule "a picture has a height" (0 < h)
   rule "a picture has components" (0 < n)
   supported "two components" (n ≠ 2)
   if 4 < n then .error (.undefined "more than four components")
@@ -126,7 +128,11 @@ def Frame.size (frame : Frame) (c : Channel) : Nat × Nat :=
 
 /- ---- Scans (B.2.3) ---- -/
 
-/-- Which bits of which levels a scan with n components has (Table B.3) -/
+/-- Which bits of which levels a scan with n components has (Table B.3).
+
+    Strictly, only the first scan of first levels can have several components (4.10).
+    But if a later one has them, its bits have the same order, and all decoders read
+    it. -/
 def readBand (frame : Frame) (n : Nat) (data : File) (i : Nat) : Read Band := do
   let first ← byte data i
   let last ← byte data (i + 1)
@@ -165,6 +171,8 @@ def Channel.start (c : Channel) (tables : Steps) (band : Band) (baseline : Bool)
 structure State where
   /-- The number of bytes in all scans, also in the next ones -/
   coded : Nat
+  /-- The height that comes behind the first scan -/
+  lines : Option Nat
   steps : Steps := []
   codes : Codes := []
   /-- The number of MCUs in a restart interval. 0 means that there are no intervals. -/
@@ -177,11 +185,16 @@ structure State where
 /-- The code with this number, if the scan needs it. Programs leave out those that
     it doesn't need, although T.81 wants them. Pictures of videos (Motion JPEG)
     also leave out the typical ones, which a sequential file may do if a decoder
-    has them (B.4). Ours has. -/
+    has them (B.4). Ours has.
+
+    A table itself may also have codes for 16 bits, which only lossless files need
+    (Table H.2). -/
 def State.code (s : State) (frame : Frame) (needed : Bool) (number : Nat) : Read Code :=
   if !needed then .ok {} else
   match (s.codes ++ if frame.progressive then [] else typical).lookup number with
-  | some code => .ok code
+  | some code => do
+    rule "codes for first levels say how many bits there are" (16 ≤ number || code.values.all (· ≤ 15))
+    return code
   | none => .error (.damaged "the codes of a scan come before it")
 
 /-- The components of a scan, whose header has a byte with Td and Ta for each -/
@@ -222,6 +235,13 @@ def State.scan (s : State) (frame : Frame) (data : File) (coded : List File) : R
 
 /- ---- All segments (B.2.1) ---- -/
 
+/-- DNL (B.2.5): the number of lines, if this segment is right behind the first scan.
+    A file with it may have 0 in the header of its frame, or even another number. -/
+def linesBehind (segments : List Segment) : Option Nat :=
+  match segments.dropWhile (·.marker ≠ 0xda) with
+  | _ :: s :: _ => if s.marker = 0xdc then (big s.data 0 2).toOption else none
+  | _ => none
+
 /-- What changes with a segment. Table B.1 has all markers. -/
 def State.next (s : State) (segment : Segment) : Read State := do
   let data := segment.data
@@ -233,41 +253,51 @@ def State.next (s : State) (segment : Segment) : Read State := do
     rule "the length of a restart interval has two bytes" (data.size = 2)
     return { s with interval := ← big data 0 2 }
   | 0xc0, none | 0xc1, none | 0xc2, none =>
-    return { s with frame := some (← readFrame (segment.marker - 0xc0) s.coded data) }
+    return { s with frame := some (← readFrame (segment.marker - 0xc0) s.coded s.lines data) }
   | 0xda, some frame => return { s with frame := some (← s.scan frame data segment.coded), scans := s.scans + 1 }
-  -- DNL (B.2.5) can say again how many lines there are, and could also change it.
-  | 0xdc, some frame => do
+  -- DNL. It's the same height as in the frame.
+  | 0xdc, some _ => do
     rule "the number of lines is right behind the first scan" (s.last = 0xda && s.scans = 1)
     rule "the number of lines has two bytes" (data.size = 2)
-    let lines ← big data 0 2
-    rule "the number of lines isn't 0" (0 < lines)
-    supported "a height that only comes behind the first scan" (lines = frame.h)
     return s
+  -- DAC (B.2.4.3) is about arithmetic coding, which other files may mention.
+  | 0xcc, _ => return s
   | marker, _ =>
     -- APPn and COM (B.2.4.5, B.2.4.6)
     if 0xe0 ≤ marker && marker ≤ 0xef || marker = 0xfe then return s
     else if marker = 0xc3 || marker = 0xcb then .error (.undefined "lossless JPEG")
-    else if marker = 0xc9 || marker = 0xca || marker = 0xcc then .error (.undefined "arithmetic coding")
+    else if marker = 0xc9 || marker = 0xca then .error (.undefined "arithmetic coding")
     else if [0xc5, 0xc6, 0xc7, 0xcd, 0xce, 0xcf, 0xde, 0xdf].contains marker then .error (.undefined "hierarchical JPEG")
     else .error (.damaged "a file has one frame, then its scans, and no unknown segments")
 
 /- ---- Segments of applications ---- -/
 
+/-- The segments in front of the first scan -/
+def front (segments : List Segment) : List Segment := segments.takeWhile (·.marker ≠ 0xda)
+
+/-- The segments in front of any scan. Those behind the last one don't matter. -/
+def inFront (segments : List Segment) : List Segment :=
+  ((segments.reverse.dropWhile (·.marker ≠ 0xda)).drop 1).reverse
+
 /-- The data of the segments APPn that begin with this name, and have at least so
-    many bytes. Only those in front of the first scan count. -/
+    many bytes -/
 def application (segments : List Segment) (n : Nat) (name : List Nat) (least : Nat) : List File :=
-  let front := segments.takeWhile (·.marker ≠ 0xda)
-  (front.filter fun s => s.marker = 0xe0 + n && hasAt s.data 0 name && least ≤ s.data.size).map (·.data)
+  (segments.filter fun s => s.marker = 0xe0 + n && hasAt s.data 0 name && least ≤ s.data.size).map (·.data)
 
 /-- What the components mean. T.81 leaves that to applications. Most programs have
     the rules of libjpeg (jdapimin.c, `default_decompress_parms`): a JFIF file with
-    colors has brightness and two differences of colors. Adobe's segment says
-    whether a file has these, and also that the amounts of ink are inverted.
-    Without them, three components are red, green and blue if they are named like
-    this. The version of JFIF doesn't matter: some old files have a wrong one. -/
+    colors has brightness and two differences of colors. Adobe's segment (T.872,
+    6.5.3) says whether a file has these, and also that the amounts of ink are
+    inverted. It may come between scans, too. Without them, three components are red,
+    green and blue if they are named like this.
+
+    Some files break the rules of these segments, and T.81 doesn't say what they mean
+    then. We do what libjpeg does: JFIF is right, if it's not true what Adobe's segment
+    says. Its last one counts, and any number but 0 is a transform. The version of JFIF
+    and its place don't matter. -/
 def space (segments : List Segment) (ids : List Nat) : Space :=
-  let jfif := !(application segments 0 (ascii "JFIF" ++ [0]) 14).isEmpty
-  let adobe := (application segments 14 (ascii "Adobe") 12).getLast?.map fun data => data.get! 11 != 0
+  let jfif := !(application (front segments) 0 (ascii "JFIF" ++ [0]) 14).isEmpty
+  let adobe := (application (inFront segments) 14 (ascii "Adobe" ++ [0]) 12).getLast?.map fun data => data.get! 11 != 0
   match ids.length, adobe with
   | 1, _ => .gray
   | 3, some transformed => if jfif || transformed then .ycc else .rgb
@@ -276,17 +306,20 @@ def space (segments : List Segment) (ids : List Nat) : Space :=
   | _, none => .cmyk false
 
 /-- How to turn the picture, from the first segment with Exif data (Exif 2.32,
-    4.7.2) -/
+    4.7.2). It also counts in a JFIF file, although T.871 has no turned pictures:
+    phones and cameras write such files. -/
 def orientation (segments : List Segment) : Nat :=
-  match application segments 1 (ascii "Exif" ++ [0, 0]) 6 with
+  match application (front segments) 1 (ascii "Exif" ++ [0, 0]) 6 with
   | data :: _ => exifOrientation (data.extract 6 data.size)
   | [] => 1
 
 /-- An ICC profile can be larger than a segment, so it can have several (ICC.1,
-    B.4). Each of them has the number of its part, and how many there are. If
-    something is wrong with them, the picture has no profile. -/
+    B.4). Each of them has the number of its part, and how many there are. Several
+    parts are all in front of the first scan (T.872, 6.5.2). If something is wrong
+    with them, the picture has no profile. -/
 def profile (segments : List Segment) : Option File := do
-  let parts := application segments 2 (ascii "ICC_PROFILE" ++ [0]) 14
+  let all (segments : List Segment) := application segments 2 (ascii "ICC_PROFILE" ++ [0]) 14
+  let parts := if (all (inFront segments)).length = 1 then all (inFront segments) else all (front segments)
   let count := parts.length
   guard (parts.all fun p => (p.get! 13).toNat = count)
   let ordered ← (List.range count).mapM fun i => parts.find? fun p => (p.get! 12).toNat = i + 1
@@ -298,7 +331,8 @@ def profile (segments : List Segment) : Option File := do
 
 def photo (segments : List Segment) : Read Photo := do
   let coded := (segments.flatMap fun s => s.coded.map (·.size)).sum
-  let s : State ← segments.foldlM (fun s segment => return { (← s.next segment) with last := segment.marker }) { coded }
+  let s : State ← segments.foldlM (fun s segment => return { (← s.next segment) with last := segment.marker })
+    { coded, lines := linesBehind segments }
   let some frame := s.frame | .error (.damaged "a file has a frame")
   -- Scans may be missing if they only make a progressive picture better.
   let components ← frame.channels.mapM fun c => do
@@ -322,8 +356,7 @@ namespace Kotsubu.Spec
 open Jpeg in
 /-- What is in a JPEG file, or which rule it breaks -/
 def readJpeg (f : File) : Read Movie := do
-  rule "a file begins with SOI" (hasAt f 0 [0xff, 0xd8])
-  let segments ← segments f 2 f.size
+  let segments ← segments f (← start f) f.size
   let photo ← photo segments
   return {
     kind := .jpeg, w := photo.w, h := photo.h

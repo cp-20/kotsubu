@@ -289,7 +289,11 @@ def codeOf (lengths : List Nat) : Read Code :=
 #guard [[], [0, 0], [1, 2], [1, 1, 1], [2, 2, 2], [1, 2, 3, 3, 3]].all fun lengths => (codeOf lengths).toOption = none
 
 /-- 3.7.2.1.1: one or two symbols, whose codes have one bit. Two equal ones are
-    allowed, and count as a single one. -/
+    allowed, and count as a single one.
+
+    Eight bits can also have the number of a symbol that doesn't exist: there are only
+    40 for distances. Such a code is wrong, even if no pixel needs it. Most decoders
+    don't notice. -/
 def readSimpleCode (size : Nat) : Bits Code := do
   let numSymbols := (← readBits 1) + 1
   let isFirst8Bits ← readBits 1

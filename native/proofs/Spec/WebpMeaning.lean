@@ -332,7 +332,7 @@ theorem readAnimationFrame_placed (lossy : LossyIsSound) (w h : Nat) (f : File) 
   unfold readAnimationFrame
   refine .bind (.anything _) fun x _ => .bind (.anything _) fun y _ => .bind (.anything _) fun _ _ => ?_
   refine .bind (.anything _) fun _ _ => .bind (.anything _) fun time _ => .bind (.anything _) fun flags _ => ?_
-  refine .bind (.rule _ _) fun _ inside => .bind (.anything _) fun chunks _ => ?_
+  refine .bind (.rule _ _) fun _ inside => .bind (.anything _) fun chunks _ => .bind (.anything _) fun _ _ => ?_
   refine .bind (readFrame_fits lossy chunks) fun (_, _, image) fits => .bind (.rule _ _) fun _ same => .pure ?_
   have inside := of_decide_eq_true inside
   have same := of_decide_eq_true same
@@ -396,7 +396,8 @@ end Webp
 theorem readWebp_sound (lossy : Webp.LossyIsSound) (f : File) : Gives (readWebp f) (·.sound = true) := by
   unfold readWebp
   refine .bind (.anything _) fun _ _ => .bind (.anything _) fun _ _ => .bind (.anything _) fun _ _ => ?_
-  exact .bind (.anything _) fun _ _ => .bind (.anything _) fun _ _ => Webp.readMovie_sound lossy _
+  refine .bind (.anything _) fun _ _ => .bind (.anything _) fun _ _ => ?_
+  exact .bind (.anything _) fun _ _ => Webp.readMovie_sound lossy _
 
 /-- info: 'Kotsubu.Spec.readWebp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms readWebp_sound

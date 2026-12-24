@@ -182,6 +182,8 @@ def reason(case):
     if kind == 3 and first.get("tRNS") == b"" and not libpng:
         return "it refuses an empty tRNS chunk"
 
+    if profiled and not interlaced and not has_table(first["iCCP"]):
+        return "it takes a profile that ends inside of its table"
     if case.profile:
         if interlaced and case.profile[12:16] in (b"link", b"abst"):
             return "libpng drops profiles that aren't for a device"
@@ -210,6 +212,12 @@ def has_size(iccp):
         return 0 < len(name) < 80 and stream[0] == 0 and int.from_bytes(profile[:4], "big") == len(profile) > 4
     except (zlib.error, IndexError):
         return False
+
+
+def has_table(iccp):
+    """Has this profile, which our own reader takes, the whole table of its parts?"""
+    profile = zlib.decompressobj().decompress(iccp.partition(b"\0")[2][1:])
+    return len(profile) <= 132 or 132 + 12 * int.from_bytes(profile[128:132], "big") <= len(profile)
 
 
 def pictures(chunks):
@@ -838,6 +846,11 @@ def colors():
         add(f"a profile and gAMA for type {kind}", kind, 8, [odd, iccp(fits)], profile=fits)
         add(f"a profile that doesn't fit to type {kind}", kind, 8, [iccp(other)])
         add(f"a profile that doesn't fit to type {kind}, and gAMA", kind, 8, [iccp(other), odd], exponent=decoding(100000))
+        if kind != 3:
+            # Without a palette, tRNS may be the first one.
+            for name, chunk, look in ("gAMA", odd, {"exponent": decoding(100000)}), ("sRGB", standard, {}), ("iCCP", iccp(fits), {"profile": fits}):
+                add(f"tRNS in front of {name} for type {kind}", kind, 8, [chunk], hidden=kind < 4,
+                    change=lambda parts, _: [parts[0], *sorted(parts[1:-2], key=lambda c: c[0] != "tRNS"), *parts[-2:]], **look)
     add("a profile and sRGB", 2, 8, [iccp(rgb), standard], profile=rgb)
     add("sRGB and a profile", 2, 8, [standard, iccp(rgb)], profile=rgb)
     for name, chunk in [
@@ -851,7 +864,9 @@ def colors():
         ("nothing but a name", ("iCCP", b"x" * 9)), ("a compression method 1 for a profile", iccp(rgb, method=1)),
         ("a profile without a signature", iccp(icc(signature=b"acsq"))),
         ("a profile that says it is larger", iccp(icc(more=1))), ("a profile that says it is smaller", iccp(icc(more=-1))),
-        ("half of a profile", iccp(rgb, change=lambda s: s[:len(s) // 2]))]:
+        ("half of a profile", iccp(rgb, change=lambda s: s[:len(s) // 2])),
+        ("a profile without a table", iccp(struct.pack(">I", 128) + rgb[4:128])),
+        ("a profile with a part of its table", iccp(struct.pack(">I", 140) + rgb[4:140]))]:
         add(name, 2, 8, [chunk])
         add(name + ", and gAMA", 2, 8, [chunk, odd], exponent=decoding(100000))
     for name, profile in ("a profile with version 4", icc(version=4)), ("a profile that links two devices", icc(kind=b"link")):

@@ -162,7 +162,9 @@ def from_ffmpeg(color, plane, movie):
 
 
 def animated(data):
-    return data[12:16] == b"VP8X" and data[20] & ANIMATION
+    """Does VP8X say so? Metadata and unknown chunks can be in front of it."""
+    flags = next((payload[0] for name, payload in chunks(data[12:]) if name == b"VP8X" and payload), 0)
+    return flags & ANIMATION
 
 
 def verdicts(files):
@@ -335,6 +337,8 @@ def extended_cases():
     yield "all metadata without flags", riff(head, profile, picture, exif(3), xmp), both, {}
     yield "metadata and unknown chunks in front", riff(
         vp8x(ICC | ALPHA | EXIF, 5, 3), UNKNOWN, exif(3), profile, UNKNOWN, xmp, picture, UNKNOWN), both, {}
+    yield "metadata and unknown chunks in front of VP8X", riff(
+        exif(3), UNKNOWN, xmp, vp8x(ICC | ALPHA | EXIF, 5, 3), profile, exif(6), picture), both, NOBODY | {"ffmpeg": "same"}
     gray, broken = icc(140, b"GRAY"), chunk(b"ICCP", b"profile")
     for name, first in (("for gray", gray), ("that is too short", broken)):
         yield f"a profile {name}", riff(vp8x(ICC | ALPHA, 5, 3), first, picture), still(p, profile=first[8:8 + first[4]]), {}
@@ -454,6 +458,7 @@ def damaged_containers():
     file = riff(picture)
     order = "the chunks are in the right order"
     yield "cut", file[:-3], MISSING, set()
+    yield "the largest size", file[:4] + b"\xff" * 4 + file[8:], "a RIFF file has at most 2^32 - 10 bytes", {"ours"}
     yield "a size that is too small", file[:4] + (len(file) - 12).to_bytes(4, "little") + file[8:], MISSING, {"ffmpeg"}
     yield "no chunk", riff(), "a file has a chunk", set()
     yield "3 more bytes", riff(picture, b"abc"), MISSING, DECODERS
@@ -496,6 +501,8 @@ def damaged_animations():
     yield "a frame outside", with_frame(2, 0, 5, 3, picture), "a frame is inside of the canvas", set()
     yield "a frame of the wrong size", with_frame(0, 0, 4, 3, picture), "a frame has the size of its picture", demuxer
     yield "a frame without a picture", with_frame(0, 0, 5, 3), one, set()
+    for name, more in (("a header", vp8x(ALPHA, 5, 3)), ("a profile", icc(140)), ("an animation", anim()), ("a frame", frame)):
+        yield f"{name} in a frame", with_frame(0, 0, 5, 3, more, picture), "a frame has nothing that belongs to the file", {"ours"}
     yield "a frame with two pictures", with_frame(0, 0, 5, 3, picture, picture), "only alpha is in front of a picture", {"ours"}
     yield "a short frame", riff(head, anim(), chunk(b"ANMF", bytes(14))), MISSING, set()
     yield "3 more bytes in a frame", with_frame(0, 0, 5, 3, picture, b"abc"), MISSING, {"ours"}
@@ -646,7 +653,7 @@ def huge(data):
 def known(data):
     """The reasons why libwebp or ffmpeg shows another picture than the definition, or none"""
     parts = chunks(data[12:8 + int.from_bytes(data[4:8], "little")])
-    head = parts[0][1] if parts[0][0] == b"VP8X" else bytes(10)
+    head = dict(reversed(parts)).get(b"VP8X", bytes(10))
     moving = animated(data)
     frames = [chunks(payload[16:]) for name, payload in parts if name == b"ANMF"] if moving else [parts]
     pictures = [part for frame in frames for part in frame]
@@ -656,6 +663,8 @@ def known(data):
         yield "the alpha hint decides"
     if any(name == b"ALPH" and payload[0] >> 5 for name, payload in pictures):
         yield "ALPH has bits that a decoder shall ignore"
+    if parts[0][0] not in (b"VP8X", b"VP8 ", b"VP8L"):
+        yield "another chunk in front of VP8X"
     if len(head) > 10:
         yield "VP8X is longer"
     for name, flag in ((b"EXIF", EXIF), (b"ICCP", ICC)):

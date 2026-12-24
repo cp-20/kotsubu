@@ -77,15 +77,18 @@ def join (chunks : List Chunk) (type : String) : File :=
 
 /- ---- Their order (5.6, table 7) ---- -/
 
-/-- A chunk never comes before one with a smaller number. The table also says that
-    eXIf comes before IDAT. But the extensions of PNG 1.2, which defined this chunk
-    before, also allow it at the end, and programs write it there. -/
-def rank (type : String) : Option Nat :=
+/-- A chunk never comes before one with a smaller number. Transparency comes behind
+    the palette. In a file without one, it only has to be in front of IDAT.
+
+    The table also says that eXIf comes before IDAT. But the extensions of PNG 1.2,
+    which defined this chunk before, also allow it at the end, and programs write it
+    there. -/
+def rank (palette : Bool) (type : String) : Option Nat :=
   match type with
   | "IHDR" => some 0
   | "gAMA" | "iCCP" | "sRGB" => some 1
   | "PLTE" => some 2
-  | "tRNS" => some 3
+  | "tRNS" => some (if palette then 3 else 1)
   | "IDAT" => some 4
   | "IEND" => some 5
   | _ => none
@@ -94,7 +97,7 @@ def rank (type : String) : Option Nat :=
     Apng.lean. -/
 def ordered (chunks : List Chunk) : Read Unit := do
   rule "IHDR is the first chunk" (chunks.head?.any (·.type == "IHDR"))
-  let ranks := chunks.filterMap (rank ·.type)
+  let ranks := chunks.filterMap fun c => rank (find chunks "PLTE").isSome c.type
   rule "the chunks are in the right order" ((ranks.zip ranks.tail).all fun (a, b) => a ≤ b)
   rule "no other chunk is there twice"
     (["IHDR", "gAMA", "iCCP", "sRGB", "PLTE", "tRNS", "eXIf", "acTL"].all fun type => chunks.countP (·.type == type) ≤ 1)

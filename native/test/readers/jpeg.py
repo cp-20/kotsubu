@@ -231,15 +231,19 @@ def rare(photo):
 # Libjpeg has these warnings for valid files, too.
 WARNINGS = "Warning: unknown JFIF", "Unknown Adobe", "Invalid SOS"
 # What our package does with some valid files
-LATE = "turns inks around if an Adobe segment comes behind the first one of several scans"
+NAMED = "takes any segment whose name starts with Adobe for the one with a transform"
 OVERFLOWN = "shows samples wrongly that are more than 4 * 256 from the middle, if its own reader reads them"
+LATE = "chooses the colors at the first scan, and so before it sees an Adobe segment behind this one"
+BEHIND = "takes an Adobe segment behind the last scan for whether the inks are inverted"
 # This is a valid file of an unsupported kind, so there should be an error.
 IGNORED = "ignores another height behind the first scan (DNL)"
+LOST = "drops a color profile between two scans"
+FILLED = "refuses a file with fill bytes in front of SOI"
 # How many files show it
-KNOWN = dict.fromkeys([LATE, OVERFLOWN, IGNORED], 0)
+KNOWN = dict.fromkeys([NAMED, OVERFLOWN, LATE, BEHIND, IGNORED, LOST, FILLED], 0)
 
 
-def known_difference(movie, theirs, ours):
+def known_difference(data, movie, theirs, ours):
     """Which one of them explains the result of our package? None if nothing has to be explained."""
     p, turn = photo(movie), movie["orientation"]
     assert all(w.startswith(WARNINGS) for w in theirs["warnings"]), theirs["warnings"]
@@ -248,6 +252,10 @@ def known_difference(movie, theirs, ours):
     if pixels_distance(p, samples(p), pixels, turn) <= MOST:
         return None
     if pixels_distance({**p, "space": p["space"].replace("false", "true")}, samples(p), pixels, turn) <= MOST:
+        return NAMED if re.search(b"Adobe[^\0]", data) else BEHIND
+    # Our own reader still looks behind the first scan for whether the inks are inverted. libjpeg doesn't.
+    late = {f"{theirs['space']} {str(bool(inverted)).lower()}" for inverted in (theirs["adobe"], space(p)[1])}
+    if min(pixels_distance({**p, "space": s}, samples(p), pixels, turn) for s in late) <= MOST:
         return LATE
     distance = pixels_distance(p, samples(p, 4), pixels, turn)
     assert distance <= MOST and not rare(p), distance
@@ -267,16 +275,19 @@ def check_valid(name, files, movies=None, ask_ffmpeg=lambda data: True):
         difference = levels_difference(p, theirs) if "components" in theirs else theirs
         assert not difference, (name, i, difference)
         kind, inverted = space(p)
-        assert kind == theirs["space"] and (kind not in ("cmyk", "ycck") or inverted == theirs["adobe"]), (name, i, p["space"])
+        # libjpeg chooses the colors at the first scan. So it doesn't see Adobe's segment behind it, which T.872 allows. It also
+        # takes other segments whose names begin with Adobe.
+        other = b"Adobe\0" in data[data.index(b"\xff\xda"):] or re.search(b"Adobe[^\0]", data)
+        assert other or kind == theirs["space"] and (kind not in ("cmyk", "ycck") or inverted == theirs["adobe"]), (name, i, p["space"])
         if planes:
             # It wants all codes that the header of a scan names, also if the scan doesn't need them.
             assert set(planes["faults"]) <= {"decode_sos: ac/dc index out of range"}, (name, i, planes["faults"])
             distance = planes_distance(p, planes)
             if distance is not None:
                 distances["ffmpeg"].append(distance)
-        if p["bits"] == 8 and largest(p) == [1, 1] and kind != "ycck" and theirs["complete"]:
+        if p["bits"] == 8 and largest(p) == [1, 1] and kind == theirs["space"] != "ycck" and theirs["complete"]:
             distances["Pillow"].append(farthest(np.stack(samples(p, 2)) - pillow(data, kind)))
-        reasons.append(known_difference(movie, theirs, ours))
+        reasons.append(known_difference(data, movie, theirs, ours))
         if reasons[-1]:
             KNOWN[reasons[-1]] += 1
     # When ffmpeg mixes inks, it rounds two samples, and then rounds down.
@@ -316,6 +327,7 @@ def odd_files():
     Image.fromarray(drawing(np.random.default_rng(5), 40, 24).astype("uint8")).save(usual, "jpeg")
     usual = split(usual.getvalue())
     comment, empty = segment(0xfe, b"text"), segment(0xfe)
+    inks = fixed_file(*fixed_picture([(1, 1)] * 4), 0, [([i], 0, 63, 0, 0) for i in range(4)])
 
     def merged(data, marker):
         """All tables in a single segment"""
@@ -352,8 +364,11 @@ def odd_files():
         ("4 × 2 pixels, and samples for 4 of them", fixed_file(*fixed_picture([(4, 1), (1, 1), (1, 1)], w=4, h=2), 0, SEQUENTIAL), False),
         ("another major version of JFIF", behind(baseline, 0xd8, put(9, 2)(JFIF)), False),
         ("an unknown transform in Adobe's segment", behind(baseline, 0xd8, adobe(9)), False),
-        ("an Adobe segment behind the first scan", behind(fixed_file(*fixed_picture([(1, 1)] * 4), 0, [([i], 0, 63, 0, 0) for i in range(4)]),
-            0xda, adobe(0)), True),
+        ("an Adobe segment behind the first scan", behind(inks, 0xda, adobe(0)), False),
+        ("an Adobe segment behind the last scan", behind(inks, 0xda, adobe(0), 3), True),
+        ("a segment with a similar name", behind(inks, 0xd8, segment(0xee, b"AdobeX" + bytes(6))), True),
+        ("arithmetic coding in a file without it", behind(baseline, 0xc0, segment(0xcc, b"\0\x10")), False),
+        ("codes for a lossless file that no scan needs", behind(extended, 0xd8, segment(0xc4, bytes([3, 1] + [0] * 15 + [16]))), False),
         ("all scans behind the first one are missing", fixed_file(color, steps, 2, PROGRESSIVE[:1]), False),
     ]
 
@@ -362,6 +377,10 @@ def check_odd_files():
     odd = odd_files()
     for (name, _, other), reason in zip(odd, check_valid("unusual files", [data for _, data, _ in odd])):
         assert bool(reason) == other, (name, reason)
+    # libjpeg doesn't accept fill bytes in front of the first marker, although all markers may have some (T.81, B.1.1.2).
+    filled = [b"\xff" * n + data for n, (_, data, _) in enumerate(odd[:3], 1)]
+    assert read(filled) == read([data for _, data, _ in odd[:3]])
+    KNOWN[FILLED] += sum(ours.get("error") == "UNSUPPORTED_FORMAT" for ours in convert(filled, format="png"))
 
 
 def check_spaces():
@@ -374,7 +393,7 @@ def check_spaces():
         picture = fixed_picture([(1, 1)] * count, names=names, w=8, h=8)
         data = fixed_file(*picture, 0, [(list(range(count)), 0, 63, 0, 0)])
         files += [behind(data, 0xd8, a + b if i % 2 else b + a) for i, (a, b) in enumerate(itertools.product(jfif, others))]
-        # Only segments in front of the first scan count.
+        # JFIF only counts in front of the first scan, and Adobe's segment in front of any scan.
         files.append(behind(fixed_file(*picture, 0, [([i], 0, 63, 0, 0) for i in range(count)]), 0xda, adobe(1) + JFIF))
     # ffmpeg can't find the end of an Adobe segment that is too short, and takes the names CMYK for such a segment.
     check_valid("files with JFIF and Adobe segments", files, ask_ffmpeg=lambda data: False)
@@ -402,12 +421,22 @@ def check_metadata():
         (icc(b"", [1], 1), 1, None)]
     files = [(behind(data, 0xd8, more), *expected) for more, *expected in cases]
     files.append((behind(data, 0xda, exif(6) + icc(profile, [1], 1)), 1, None))
+    # Between two scans, only a profile with a single part counts.
+    scans = fixed_file(*fixed_picture([(1, 1)] * 3), 0, [([i], 0, 63, 0, 0) for i in range(3)])
+    late = len(files)
+    files += [(behind(scans, 0xda, exif(6) + icc(profile, [1], 1)), 1, profile), (behind(scans, 0xda, icc(profile, [1, 2], 2)), 1, None),
+        (behind(behind(scans, 0xd8, icc(profile, [1], 2)), 0xda, icc(profile, [2], 2)), 1, None),
+        (behind(scans, 0xda, icc(profile, [1], 1), 2), 1, None)]
     names = [data for data, _, _ in files]
     movies = read(names)
     for i, ((_, orientation, wanted), movie, ours) in enumerate(zip(files, movies, convert(names, format="webp", quality=100))):
         found = bytes(movie["profile"]) if movie["profile"] else None
         with Image.open(io.BytesIO(ours["data"])) as im:
-            assert (movie["orientation"], found, im.info.get("icc_profile")) == (orientation, wanted, wanted), i
+            assert (movie["orientation"], found) == (orientation, wanted), i
+            if i == late and "icc_profile" not in im.info:
+                KNOWN[LOST] += 1
+            else:
+                assert im.info.get("icc_profile") == wanted, i
     check_valid("files with orientations and profiles", names, movies)
     # Our own results keep a profile, also if it needs more than one segment.
     for size in (len(profile), 200_000):
@@ -540,12 +569,14 @@ def broken_files():
         "codes are for first or for other levels, and have the numbers 0 to 3": [codes(0x20, [1], [0]), codes(0x14, [1], [0])],
         "a table has at most 256 codes": [codes(0, [0] * 8 + [255, 2], [0] * 257)],
         "no code only has ones": [codes(0, [2], [0, 1]), codes(0, [0, 4], [0, 1, 2, 3])],
-        "codes for first levels say how many bits there are": [codes(0, [1], [16])],
+        "codes for first levels say how many bits there are": [codes(0, [1], [16]), codes(0, [1, 1], [0, 16])],
         "the length of a restart interval has two bytes": [replaced(restarts, 0xdd, lambda s: segment(0xdd, data)) for data in (b"\0\1\0", b"\1")],
         # The frame
         "samples have 8 bits, or 12 in files that aren't baseline": [frame(4, 12), replaced(extended, 0xc1, put(4, 9))],
         "a picture has a width": [frame(7, 0, 0)],
-        "a height that only comes behind the first scan": [frame(5, 0, 0), behind(extended, 0xda, segment(0xdc, b"\0\x17"))],
+        "a height that only comes behind the first scan": [behind(replaced(extended, 0xc1, put(5, *h)), 0xda, segment(0xdc, lines))
+            for h, lines in ((b"\0\0", b"\0\x18"), (b"\0\x18", b"\0\x17"), (b"\0\x20", b"\0\x18"), (b"\xff\xff", b"\0\x18"))],
+        "a picture has a height": [frame(5, 0, 0)],
         "a picture has components": [frame(9, 0)],
         "a picture has at least one bit for 32 × 32 pixels": [by_hand(0, (everything, [zero, end]), w=2056)],
         "two components": [picture([(1, 1), (1, 1)], [([0, 1], 0, 63, 0, 0)])],
@@ -556,7 +587,7 @@ def broken_files():
         "sampling factors go from 1 to 4": [frame(11, 0x02), frame(11, 0x51)],
         "sampling factors that aren't divisors of the largest one": [picture([(3, 1), (2, 1), (1, 1)]), picture([(1, 2), (1, 1), (1, 3)])],
         "lossless JPEG": [frame(1, 0xc3)],
-        "arithmetic coding": [replaced(extended, 0xc1, put(1, 0xc9)), behind(baseline, 0xc0, segment(0xcc, b"\0\x10"))],
+        "arithmetic coding": [replaced(extended, 0xc1, put(1, 0xc9))],
         "hierarchical JPEG": [frame(1, 0xc5), behind(baseline, 0xdb, segment(0xde, split(baseline)[3][4:]))],
         # The headers of scans
         "a scan has one to four components": [replaced(baseline, 0xda, put(4, n)) for n in (0, 5)],
@@ -618,7 +649,7 @@ UNNOTICED = {
     "a marker isn't FF 00", "TEM, SOI and restart markers aren't between segments", "the length of a segment includes its own two bytes",
     "no step is 0", "samples have 8 bits, or 12 in files that aren't baseline", "a height that only comes behind the first scan",
     "two components", "sampling factors that aren't divisors of the largest one", "each component has its own identifier",
-    "arithmetic coding", "codes have the numbers 0 to 3, or 0 and 1 in baseline files",
+    "codes have the numbers 0 to 3, or 0 and 1 in baseline files",
     "each level has a first scan, and then one for each missing bit (G.1.1.1.2)", "a component has the same steps in all of its scans (B.2.2)",
     "baseline files have steps up to 255 (Table B.4)", "the number of lines is right behind the first scan",
     "the number of lines has two bytes", "the number of lines isn't 0", "each component has a scan",
@@ -629,8 +660,8 @@ UNNOTICED = {
     "there is nothing behind the last square of a restart interval", "a restart marker is between two restart intervals",
 }
 # Our package also ignores warnings about these. Some cameras write a few bytes too many, and some old files
-# don't say that a scan has all levels.
-TOLERATED = UNNOTICED | {"each segment begins with a marker", "a sequential scan has all bits of all levels"}
+# don't say that a scan has all levels. It reads arithmetic coding with libjpeg, and almost any bytes are such codes.
+TOLERATED = UNNOTICED | {"each segment begins with a marker", "a sequential scan has all bits of all levels", "arithmetic coding"}
 
 
 def verdict(movie):
@@ -647,11 +678,9 @@ def check_broken_files():
         if "error" not in theirs and not theirs["warnings"]:
             unnoticed.add(rule)
         assert "error" in ours or rule in TOLERATED, rule
-        if "unsupported" in movie and "error" not in ours:
-            assert rule == "a height that only comes behind the first scan", rule
+        if "unsupported" in movie and ours.get("error") not in common.REASONS:
+            assert rule == "a height that only comes behind the first scan", (rule, ours.get("error"))
             KNOWN[IGNORED] += 1
-        elif "unsupported" in movie:
-            assert ours["error"] in common.REASONS, (rule, ours["error"])
     assert unnoticed == UNNOTICED, unnoticed ^ UNNOTICED
     # The largest size needs gigabytes, if a program makes room for all squares. So only the definition gets it.
     color, steps = fixed_picture([(1, 1)] * 3)

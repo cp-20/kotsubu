@@ -7,9 +7,12 @@ PngChunks.lean says where to start. -/
 
 namespace Kotsubu.Spec
 
-/-- The orientation in an eXIf chunk (11.3.4.5). Its data shouldn't begin with "Exif"
-    and two zeros, as in JPEG files. But some programs write them, and our code skips
-    them. -/
+/-- The orientation in an eXIf chunk (11.3.4.5), which is for the whole canvas. Its data
+    shouldn't begin with "Exif" and two zeros, as in JPEG files. But some programs write
+    them, and our code skips them.
+
+    An editor may have turned the pixels without changing this chunk. Nobody can tell, so
+    browsers always believe it. -/
 def Png.orientation (exif : File) : Nat :=
   exifOrientation (if hasAt exif 0 (ascii "Exif" ++ [0, 0]) then exif.extract 6 exif.size else exif)
 
