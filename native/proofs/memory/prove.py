@@ -24,9 +24,11 @@ the other ones.
 A comment right before a function, or before its PROMISE in a header, can have
 further options: "Proof: inline f g; unwind f.0:9; object-bits 12; values".
 "inline" takes the code of f instead of its promise. Calculations with vectors
-give any result, except with "values" (see wasm_simd128.h). "trusted" takes the
-promise without a proof. It is for tiny functions with a fact that CBMC can't
-express, such as that all pointers in a list are valid. --missing names them.
+give any result, except with "values" (see wasm_simd128.h). "choose" is for
+functions that look something up in a large table (see contracts.h). "trusted"
+takes the promise without a proof. It is for tiny functions with a fact that
+CBMC can't express, such as that all pointers in a list are valid. --missing
+names them.
 """
 import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
@@ -57,7 +59,7 @@ class Unit:
     """A C file with everything that it includes: its functions, and which of them call which"""
     def __init__(self, path):
         self.path = path
-        self.functions, self.promises, self.calls, self.pointers, self.error = {}, {}, {}, set(), None
+        self.functions, self.promises, self.about, self.calls, self.pointers, self.error = {}, {}, {}, {}, set(), None
         out = WORK / (re.sub(r"\W", "-", str(path.relative_to(NATIVE))) + ".goto")
         code, text = run([*COMPILE, "-c", path, "-o", out])
         if code:
@@ -71,6 +73,9 @@ class Unit:
             place = pathlib.Path(symbol["location"].get("file", "")), int(symbol["location"].get("line", 0))
             if name.startswith("contract::"):
                 self.promises[name[10:]] = place
+                # The numbers from anything() in gives()
+                names = re.findall(r'"identifier": {"id": "(\w+)"}', json.dumps(symbol["type"]["namedSub"]["#spec_ensures"]))
+                self.about[name[10:]] = {n for n in names if n in table and table[n]["isExtern"] and table[n]["type"]["id"] == "signedbv"}
                 if any(kind.get("id") == "pointer" for kind in written(symbol["type"])):
                     self.pointers.add(name[10:])
             elif symbol["prettyValue"] and place[0].is_relative_to(NATIVE) and (path.parent == HERE or not place[0].is_relative_to(HERE)):
@@ -109,7 +114,7 @@ def options_of(unit, name):
         for option in match[1].split(";") if match else []:
             key, *values = option.split()
             found.setdefault(key, []).extend(values)
-    unknown = found.keys() - {"inline", "unwind", "object-bits", "values", "trusted"}
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "values", "choose", "trusted"}
     if unknown:
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
@@ -139,7 +144,9 @@ def prove(unit, name, options):
         + f'\t{name}({", ".join(n for _, n in given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n')
     def failed(text):
         return name, False, text, time.time() - start
-    code, text = run([*COMPILE, *(["-DVALUES"] if "values" in extra else []), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
+    if "choose" in extra and unit.about[name]:
+        return failed(f"gives() can't say something about {' '.join(unit.about[name])}, which has only one value in this proof")
+    code, text = run([*COMPILE, *(f"-D{x.upper()}" for x in ("values", "choose") if x in extra), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
     if code:
         return failed(text[-3000:])
     # goto-instrument would take loops without LOOP for faults. So they have to
@@ -168,9 +175,27 @@ def prove(unit, name, options):
         *loops, "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
         return failed(text[-3000:])
-    command = ["cbmc", *CHECKS, "--object-bits", extra.get("object-bits", ["10"])[-1], "b.goto"]
+    # stayed() needs __CPROVER_was_freed(). For the promise of a called
+    # function, goto-instrument checks that the block is in frees(). But it
+    # looks in the wrong list, which is always empty. So this check gets an
+    # empty body.
+    check = "__CPROVER_contracts_check_replace_ensures_was_freed_preconditions"
+    for step in ["--remove-function-body", check], ["--generate-function-body", check, "--generate-function-body-options", "nondet-return"]:
+        code, text = run(["goto-instrument", *step, "b.goto", "b.goto"], folder)
+        if code:
+            return failed(text[-3000:])
+    # This is much faster for files with large tables, which use anything().
+    tables = ["--arrays-uf-always"] if any(unit.about.values()) else []
+    command = ["cbmc", *CHECKS, *tables, "b.goto"]
+    def solve(*more):
+        # Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
+        for bits in extra.get("object-bits", ["8", "9", "10", "12"]):
+            code, text = run([*command, "--object-bits", bits, *more], folder, options.limit, options.memory)
+            if "too many addressed objects" not in text:
+                break
+        return code, text
     if options.trace:
-        code, text = run([*command, "--property", options.trace, "--trace", "--trace-show-function-calls"], folder, options.limit, options.memory)
+        code, text = solve("--property", options.trace, "--trace", "--trace-show-function-calls")
         hidden = re.compile(r"__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library")
         return name, False, "\n".join([l for l in text.splitlines() if not hidden.search(l)][-options.lines:]), time.time() - start
     # The same program needs no second proof.
@@ -178,7 +203,7 @@ def prove(unit, name, options):
     done = folder / "proven"
     if done.exists() and done.read_text().startswith(key) and not options.again:
         return name, True, done.read_text().split("\n")[1] + ", as before", time.time() - start
-    code, text = run(command, folder, options.limit, options.memory)
+    code, text = solve()
     failures = [l for l in text.splitlines() if l.endswith(": FAILURE")]
     count = re.search(r"\*\* 1 of (\d+) failed", text)
     if code == 10 and count and len(failures) == 1 and END in failures[0]:
@@ -201,7 +226,7 @@ def main():
     parser.add_argument("--lines", type=int, default=30, help="of what is wrong")
     options = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    paths = [p for folder in (".", "svg", "vp8", "complete") for p in sorted((NATIVE / folder).glob("*.c"))]
+    paths = [p for folder in (".", "svg", "vp8", "complete", "proofs/memory/patched") for p in sorted((NATIVE / folder).glob("*.c"))]
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for code, text in pool.map(lambda n: run([*COMPILE, "-c", HERE / f"library/{n}.c", "-o", LIBRARY[n]]), LIBRARY):
             if code:

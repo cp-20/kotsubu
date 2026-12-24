@@ -253,12 +253,189 @@ PROMISE(needs(n >= 0))
 	return sum;
 }
 
+/* It reads one more in the last pass. */
+int
+bad_walk(const int *p, int n)
+PROMISE(needs(n >= 0 && n <= 64 && object(p, sizeof(int) * n)))
+{
+	const int *const start = p;
+	int sum = 0;
+	for (; n > 0; n--)
+	LOOP(
+		writes(n, p, sum)
+		keeps(n >= 0 && n <= entered(n) && together(p, start) && moved(p, start) == sizeof(int) * (entered(n) - n))
+		lessens(n)
+	)
+	{
+		remember(p, start);
+		sum ^= p[1];
+		p++;
+	}
+	return sum;
+}
+
+int
+good_walk(const int *p, int n)
+PROMISE(needs(n >= 0 && n <= 64 && object(p, sizeof(int) * n)))
+{
+	const int *const start = p;
+	int sum = 0;
+	for (; n > 0; n--)
+	LOOP(
+		writes(n, p, sum)
+		keeps(n >= 0 && n <= entered(n) && together(p, start) && moved(p, start) == sizeof(int) * (entered(n) - n))
+		lessens(n)
+	)
+	{
+		remember(p, start);
+		sum ^= p[0];
+		p++;
+	}
+	return sum;
+}
+
+/* Any of them can be 4. */
+int
+bad_every(const int *p, int i)
+PROMISE(needs(object(p, 8 * sizeof(int)) && i >= 0 && i < 8 && every(k, 8, p[k] >= 0 && p[k] <= 4)))
+{
+	return table[p[i]];
+}
+
+int
+good_every(const int *p, int i)
+PROMISE(needs(object(p, 8 * sizeof(int)) && i >= 0 && i < 8 && every(k, 8, p[k] >= 0 && p[k] < 4)))
+{
+	return table[p[i]];
+}
+
 /* Nothing satisfies this. */
 int
 bad_needs(int n)
 PROMISE(needs(n > 1 && n < 1))
 {
 	return table[n];
+}
+
+anything(k);
+static int numbers[2000];
+#define SMALL whichever(k, 2000, numbers[k] < 4)
+
+/* Only one entry is wrong afterwards. */
+void
+bad_table(void)
+PROMISE(needs(SMALL) writes(whole(numbers)) gives(SMALL))
+{
+	numbers[1999] = 4;
+}
+
+void
+good_table(int i)
+PROMISE(needs(i >= 0 && i < 2000 && SMALL) writes(whole(numbers)) gives(SMALL))
+{
+	numbers[i] = 3;
+}
+
+/* Another number doesn't have to be small. */
+int
+bad_look_up(int i)
+PROMISE(needs(i >= 0 && i < 2000 && SMALL) gives(returned < 4))
+{
+	return numbers[i];
+}
+
+/* Proof: choose */
+int
+good_look_up(int i)
+PROMISE(needs(i >= 0 && i < 2000 && SMALL && choose(k, i)) gives(returned < 4))
+{
+	return numbers[i];
+}
+
+/* Not all of them are small after the second write. */
+int
+bad_table_user(int i)
+PROMISE(needs(i >= 0 && i < 2000 && SMALL) writes(whole(numbers)))
+{
+	good_table(i);
+	numbers[i] = 5;
+	return good_look_up(0);
+}
+
+/* This proves it for one number, but it says that it's true for all of them.
+ * Proof: choose */
+void
+bad_choice(int i)
+PROMISE(needs(i >= 0 && i < 2000 && choose(k, i)) writes(whole(numbers)) gives(SMALL))
+{
+	numbers[i] = 3;
+}
+
+/* A block that can be replaced by another one */
+#define NUMBERS(p, room) (object(p, sizeof(*p)) && object(room, sizeof(*room)) && \
+	growing(*p, *room, sizeof(int) * *room) && *room >= 0 && *room <= 4)
+
+/* It's still there if it is large enough. */
+int
+good_growth(int **p, int *room, int n)
+PROMISE(
+	needs(n >= 0 && n <= 4 && NUMBERS(p, room))
+	writes(pointer(*p), *room, heap)
+	frees(*p)
+	gives(renewed(*p, *room, sizeof(int) * *room) && *room >= 0 && *room <= 4 && (!returned || *room >= n))
+)
+{
+	if (n > *room) {
+		free(*p);
+		*p = malloc(sizeof(int) * n);
+		*room = *p ? n : 0;
+	}
+	return *room >= n;
+}
+
+/* It says that the block is still there. */
+int
+bad_growth(int **p, int *room)
+PROMISE(
+	needs(NUMBERS(p, room))
+	writes(pointer(*p), *room, heap)
+	frees(*p)
+	gives(renewed(*p, *room, sizeof(int) * *room) && *room >= 0 && *room <= 4)
+)
+{
+	free(*p);
+	return 1;
+}
+
+int
+good_growth_user(int **p, int *room)
+PROMISE(needs(NUMBERS(p, room)) writes(pointer(*p), *room, heap) frees(*p))
+{
+	return good_growth(p, room, 2) ? (*p)[1] : 0;
+}
+
+/* The old block may be gone. */
+int
+bad_growth_user(int **p, int *room)
+PROMISE(needs(NUMBERS(p, room)) writes(pointer(*p), *room, heap) frees(*p))
+{
+	const int *const old = *p;
+	good_growth(p, room, 2);
+	return old ? old[0] : 0;
+}
+
+/* The same block has the same numbers. And CBMC knows where p points to, or it
+ * would never end. */
+int
+good_old_block(int **p, int *room)
+PROMISE(needs(NUMBERS(p, room)) writes(pointer(*p), *room, heap; *p != NULL: whole(*p)) frees(*p) gives(returned == 1))
+{
+	const int *const old = *p;
+	const int size = *room;
+	if (old)
+		(*p)[0] = 1;
+	good_growth(p, room, 2);
+	return size && *room == size ? old[0] : 1;
 }
 
 int
@@ -310,6 +487,29 @@ PROMISE(gives(returned))
 	other_place(&a);
 	other_place(&b);
 	return a == b;
+}
+
+/* A structure as a whole doesn't need that for the pointers in it. */
+typedef struct {
+	const int *numbers;
+	int n;
+} Numbers;
+
+void
+some_numbers(Numbers *a)
+PROMISE(needs(object(a, sizeof(*a))) writes(*a))
+{
+	a->numbers = table;
+}
+
+int
+bad_numbers(void)
+PROMISE(gives(returned))
+{
+	Numbers a, b;
+	some_numbers(&a);
+	some_numbers(&b);
+	return a.numbers == b.numbers;
 }
 
 void

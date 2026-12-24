@@ -35,10 +35,41 @@
 #define heap heap_now, heap_most
 /* In needs(), for promises about them */
 #define heap_known (heap_now <= heap_most && heap_most < 1ull << 40)
-/* p is somewhere from low to high in the same object. */
-#define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
 /* p == to, and callers also know which object p points into. */
 #define points(p, to) __CPROVER_pointer_equals(p, to)
+#define missing(p) points(p, NULL)
+/* These words also tell CBMC where a pointer goes. Until then, and in each case
+ * without one of them, a pointer in a structure may go anywhere, even into the
+ * lists of what a function promised. Then proofs can take forever. So they come
+ * first: needs(object(p, n) && n < 9). A pointer that depends on something has
+ * a needs() or gives() of its own. */
+
+/* A block that grows if necessary. `room` says how large it is. With some, it
+ * has this many bytes, otherwise there is none. */
+#define growing(p, room, size) ((room) ? object(p, size) : missing(p))
+/* In gives(): p still points to the same block, and nobody freed that. */
+#define stayed(p) (__CPROVER_was_freed(before(p)) ? missing(p) && 0 : points(p, before(p)))
+/* The same for a block that another one can have replaced. If the room is the
+ * same, so is the block. (To CBMC, nothing at all counts as freed.) */
+#define renewed(p, room, size) ((room) && (room) == before(room) ? stayed(p) : growing(p, room, size))
+/* This is true for each i from 0 up to n, which has to be a constant. */
+#define every(i, n, ...) __CPROVER_forall { int i; (0 <= i && i < (n)) ==> (__VA_ARGS__) }
+/* The same for a large table. A proof only looks at one i. That can be any
+ * number, and it stays the same. What is proven for that one is true for all
+ * of them, so this may not be negated. anything(i) declares it before. */
+#define whichever(i, n, ...) (i < 0 || i >= (n) || (__VA_ARGS__))
+#define anything(i) extern int i
+/* For functions that look something up in such a table, in needs(): their own
+ * proof looks at i = x. That's enough, since their callers prove the rest of
+ * needs() for each i. It takes "Proof: choose" in the comment before the
+ * function, and gives() can't say something about i. */
+#ifdef CHOOSE
+#define choose(i, x) (i == (int) (x))
+#else
+#define choose(i, x) 1
+#endif
+/* p is somewhere from low to high in the same object. */
+#define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
 /* For pointers that move in a loop, in keeps(): p points into the same object
  * as `start`, this many bytes behind that. */
 #define moved(p, start) (__CPROVER_POINTER_OFFSET(p) - __CPROVER_POINTER_OFFSET(start))
@@ -50,6 +81,7 @@
 #define PROMISE(...)
 #define LOOP(...)
 #define remember(p, start) ((void) 0)
+#define anything(i) _Static_assert(1, "only for the proofs")
 #endif
 
 /* A loop that counts i up to a limit, and also writes to other places */

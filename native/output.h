@@ -84,7 +84,7 @@ uint8_t *output_space(Output *o, size_t least, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
 	writes(*o, *room, heap)
-	gives(returned == NULL || (*room >= least && object(returned, *room)))
+	gives(missing(returned) || (object(returned, *room) && *room >= least))
 );
 void output_used(Output *o, size_t n)
 PROMISE(
