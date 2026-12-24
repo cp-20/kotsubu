@@ -514,6 +514,7 @@ COMPARE(wasm_i16x8_ge, 8, h, a.h[i] >= b.h[i], -1)
 COMPARE(wasm_i16x8_le, 8, h, a.h[i] <= b.h[i], -1)
 COMPARE(wasm_i32x4_ne, 4, w, a.w[i] != b.w[i], UINT32_MAX)
 COMPARE(wasm_i32x4_lt, 4, w, (int32_t) a.w[i] < (int32_t) b.w[i], UINT32_MAX)
+COMPARE(wasm_u32x4_gt, 4, w, a.w[i] > b.w[i], UINT32_MAX)
 COMPARE(wasm_u32x4_ge, 4, w, a.w[i] >= b.w[i], UINT32_MAX)
 COMPARE(wasm_i64x2_eq, 2, l, a.l[i] == b.l[i], UINT64_MAX)
 COMPARE(wasm_f64x2_lt, 2, l, a.d[i] < b.d[i], UINT64_MAX)
@@ -573,9 +574,11 @@ wasm_u64x2_make(uint64_t a, uint64_t b)
 {
 	return (v128_t) { .l = { a, b } };
 }
+#define wasm_i64x2_const(a, b) wasm_u64x2_make((uint64_t) (a), (uint64_t) (b))
 #define wasm_i64x2_splat(x) wasm_u64x2_make((uint64_t) (x), (uint64_t) (x))
 #define wasm_i64x2_const_splat(x) wasm_i64x2_splat(x)
 #define wasm_i32x4_const(a, b, c, d) wasm_i32x4_make(a, b, c, d)
+#define wasm_i8x16_const(...) ({ const int8_t c_[16] = { __VA_ARGS__ }; EXACT(16, b, (uint8_t) c_[i]); })
 
 static inline v128_t
 wasm_f64x2_make(double a, double b)
@@ -586,6 +589,7 @@ wasm_f64x2_make(double a, double b)
 
 #define wasm_i16x8_extract_lane(a, i) ((a).h[i])
 #define wasm_u32x4_extract_lane(a, i) ((a).w[i])
+#define wasm_i64x2_extract_lane(a, i) ((int64_t) (a).l[i])
 #define wasm_f64x2_extract_lane(a, i) ((a).d[i])
 
 static inline v128_t
@@ -635,6 +639,18 @@ static inline v128_t
 wasm_i8x16_sub(v128_t a, v128_t b)
 {
 	return EACH(16, b, (uint8_t) (a.b[i] - b.b[i]));
+}
+
+static inline v128_t
+wasm_u16x8_sub_sat(v128_t a, v128_t b)
+{
+	return EACH(8, h, (int16_t) ((uint16_t) a.h[i] > (uint16_t) b.h[i] ? (uint16_t) a.h[i] - (uint16_t) b.h[i] : 0));
+}
+
+static inline v128_t
+wasm_i8x16_shl(v128_t a, uint32_t bits)
+{
+	return EACH(16, b, (uint8_t) (a.b[i] << (bits & 7)));
 }
 
 static inline v128_t

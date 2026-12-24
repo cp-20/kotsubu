@@ -40,8 +40,7 @@ typedef struct {
 	uint8_t distances[16];         /* by the highest bit of the distance - 1 */
 } Costs;
 
-struct Deflater {
-	uint8_t window[WINDOW + BEHIND];
+typedef struct {
 	/* Where the same bytes were seen last: one pixel, or four of them */
 	uint16_t one[1 << ONE_BITS], four[1 << LONG_BITS];
 	/* The last places of a series of two or four pixels, with 16 bits of their
@@ -49,8 +48,14 @@ struct Deflater {
 	uint16_t hashes[1 << SERIES_BITS][WAYS], places[1 << SERIES_BITS][WAYS];
 	/* What scan() saw last: a place, and 16 bits of the hash above it */
 	uint32_t marks[1 << MARK_BITS];
-	/* What it found in a row: the distances, and the places above them */
-	uint32_t found[WIDEST + 8];
+} Tables;
+
+struct Deflater {
+	uint8_t *window;               /* WINDOW + BEHIND bytes */
+	Tables *tables;
+	/* What scan() found in a row: the distances, and the places above them. There is
+	 * room for WIDEST + 8. */
+	uint32_t *found;
 	Costs costs;
 	size_t filled, at;             /* The window up to `at` was searched. */
 	size_t oldest;                 /* where the data in the window starts */
@@ -66,7 +71,6 @@ struct Deflater {
 	uint32_t adler;
 	Uses before;                   /* what to expect in a new block */
 	Block block;
-	Bits bits;
 };
 
 INLINE uint64_t
@@ -410,7 +414,7 @@ slots_of(const uint8_t *p, vec here, int unit)
 	const int rgb = unit == 3;
 	const uint64_t start = load64(p), rest = load64(p + (rgb ? 4 : 8)), four = (start * mix ^ rest) * mix;
 	/* Tiny differences repeat so often that only a longer series says much. */
-	const vec large = wasm_i8x16_gt(wasm_i8x16_abs(here), SPLAT8(1)) & (rgb ? wasm_i64x2_const(0xffffffffffff, 0) : wasm_i64x2_const(-1, 0));
+	const vec large = wasm_v128_and(wasm_i8x16_gt(wasm_i8x16_abs(here), SPLAT8(1)), rgb ? wasm_i64x2_const(0xffffffffffff, 0) : wasm_i64x2_const(-1, 0));
 	const uint64_t series = wasm_v128_any_true(large) ? (start << (rgb ? 16 : 0)) * mix : four ^ 0x5555;
 	return (Slots) { (start << (rgb ? 40 : 32)) * mix >> (64 - ONE_BITS), four >> (64 - LONG_BITS),
 		series >> (64 - SERIES_BITS), series >> (48 - SERIES_BITS) & 0xffff };
@@ -420,8 +424,8 @@ slots_of(const uint8_t *p, vec here, int unit)
 INLINE void
 remember_place(Deflater *d, const Slots *s, size_t at)
 {
-	uint16_t *const hashes = d->hashes[s->series], *const places = d->places[s->series];
-	d->one[s->one] = d->four[s->four] = at;
+	uint16_t *const hashes = d->tables->hashes[s->series], *const places = d->tables->places[s->series];
+	d->tables->one[s->one] = d->tables->four[s->four] = at;
 #define PUT_FIRST(x, all) wasm_i8x16_shuffle(wasm_i16x8_splat(x), all, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
 	wasm_v128_store(hashes, PUT_FIRST(s->hash, wasm_v128_load(hashes)));
 	wasm_v128_store(places, PUT_FIRST(at, wasm_v128_load(places)));
@@ -459,16 +463,16 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 				best = (Match) { along, unit, gains[along - 1] - distances[highest_bit(unit - 1)] };
 			if (above && gains[above - 1] - distances[highest_bit(up - 1)] > best.gain)
 				best = (Match) { above, up, gains[above - 1] - distances[highest_bit(up - 1)] };
-			size_t distance = (at - d->one[s.one]) & 0xffff;
+			size_t distance = (at - d->tables->one[s.one]) & 0xffff;
 			if (distance - 1 < reach)
 				best = better(best, p, here, distance, most, gains, distances);
-			uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(d->hashes[s.series]), wasm_i16x8_splat(s.hash))) & 0x5555;
+			uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(d->tables->hashes[s.series]), wasm_i16x8_splat(s.hash))) & 0x5555;
 			for (; hits; hits &= hits - 1) {
-				distance = (at - d->places[s.series][__builtin_ctz(hits) / 2]) & 0xffff;
+				distance = (at - d->tables->places[s.series][__builtin_ctz(hits) / 2]) & 0xffff;
 				if (distance - 1 < reach)
 					best = better(best, p, here, distance, most, gains, distances);
 			}
-			distance = (at - d->four[s.four]) & 0xffff;
+			distance = (at - d->tables->four[s.four]) & 0xffff;
 			if (best.length < VECTOR && distance - 1 < reach)
 				best = better(best, p, here, distance, most, gains, distances);
 			remember_place(d, &s, at);
@@ -545,7 +549,7 @@ INLINE size_t
 scan(Deflater *d, size_t at, size_t stop, const int unit)
 {
 	const uint8_t *p = d->window + at, *const last = d->window + stop;
-	uint8_t *const table = (uint8_t *) d->marks;
+	uint8_t *const table = (uint8_t *) d->tables->marks;
 	uint32_t *to = d->found;
 	const Pattern with = pattern_for(unit);
 	const vec zero = wasm_i32x4_const_splat(0), limit = wasm_i32x4_splat(HISTORY);
@@ -565,8 +569,8 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 		const vec size = wasm_i8x16_abs(a), sizes = wasm_u8x16_max(size, wasm_i8x16_abs(b));
 		const vec two = wasm_i32x4_eq(wasm_i8x16_gt(size, with.small), zero);
 		const vec three = wasm_i32x4_eq(wasm_i8x16_gt(sizes, with.tiny), zero);
-		const vec hash = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_mul(a, with.a), wasm_i32x4_mul(b & two, with.b)), wasm_i32x4_mul(c & three, with.c));
-		const vec slots = wasm_u32x4_shr(hash, 30 - MARK_BITS) & with.slots;
+		const vec hash = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_mul(a, with.a), wasm_i32x4_mul(wasm_v128_and(b, two), with.b)), wasm_i32x4_mul(wasm_v128_and(c, three), with.c));
+		const vec slots = wasm_v128_and(wasm_u32x4_shr(hash, 30 - MARK_BITS), with.slots);
 		const vec marks = wasm_i16x8_shuffle(places, wasm_i32x4_shl(hash, MARK_BITS), 0, 9, 2, 11, 4, 13, 6, 15);
 		vec old = zero;
 #define SWAP(lane, load) do { \
@@ -595,7 +599,7 @@ STEP size_t scan_4(Deflater *d, size_t at, size_t stop) { return scan(d, at, sto
 
 /* Take those of the listed matches which save something. */
 INLINE void
-choose(Deflater *d, size_t count, size_t stop, size_t end, const int unit)
+choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int unit)
 {
 	const uint8_t *const w = d->window;
 	const size_t start = d->at < d->row_at ? d->row_at : d->at, oldest = d->oldest;
@@ -623,22 +627,42 @@ choose(Deflater *d, size_t count, size_t stop, size_t end, const int unit)
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }
 
-STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) { choose(d, count, stop, end, 1); }
-STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) { choose(d, count, stop, end, 2); }
-STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) { choose(d, count, stop, end, 3); }
-STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) { choose(d, count, stop, end, 4); }
+STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 1); }
+STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 2); }
+STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 3); }
+STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 4); }
 
 /* ---- Interface ---- */
 
 Deflater *
 deflate_new(void)
 {
-	return malloc(sizeof(Deflater));
+	Deflater *const d = calloc(1, sizeof(Deflater));
+	if (!d)
+		return NULL;
+	d->window = malloc(WINDOW + BEHIND);
+	d->tables = malloc(sizeof(Tables));
+	d->found = malloc((WIDEST + 8) * sizeof(*d->found));
+	d->block.literals = malloc(LITERAL_ROOM + VECTOR);
+	d->block.list = malloc((SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence));
+	d->block.bits.packed = malloc(PACKED + SPARE);
+	if (d->window && d->tables && d->found && d->block.literals && d->block.list && d->block.bits.packed)
+		return d;
+	deflate_free(d);
+	return NULL;
 }
 
 void
 deflate_free(Deflater *d)
 {
+	if (!d)
+		return;
+	free(d->window);
+	free(d->tables);
+	free(d->found);
+	free(d->block.literals);
+	free(d->block.list);
+	free(d->block.bits.packed);
 	free(d);
 }
 
@@ -655,18 +679,14 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->adler = 1;
 	clear_block(&d->block);
 	/* No place is as old as this one. */
-	memset(d->one, 0, sizeof(d->one));
-	memset(d->four, 0, sizeof(d->four));
-	memset(d->hashes, 0, sizeof(d->hashes));
-	memset(d->places, 0, sizeof(d->places));
-	memset(d->marks, 0, sizeof(d->marks));
-	d->bits.bits = d->bits.count = 0;
-	d->bits.crc = crc;
-	d->bits.to = out;
+	memset(d->tables, 0, sizeof(Tables));
+	d->block.bits.bits = d->block.bits.count = 0;
+	d->block.bits.crc = crc;
+	d->block.bits.to = out;
 	/* The kind of compression, and a checksum for it */
-	d->bits.packed[0] = 0x78;
-	d->bits.packed[1] = 0x5e;
-	d->bits.size = 2;
+	d->block.bits.packed[0] = 0x78;
+	d->block.bits.packed[1] = 0x5e;
+	d->block.bits.size = 2;
 }
 
 /* The size of a block with matches is only an estimate while they are chosen. So the
@@ -675,9 +695,8 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 static int
 end_block(Deflater *d, int last)
 {
-	const Block *const b = &d->block;
-	const uint8_t *const from = !b->count ? b->literals : d->block_at >= (ptrdiff_t) d->oldest ? d->window + d->block_at : NULL;
-	if (!write_block(&d->block, from, b->count ? d->at - d->block_at : b->literal_count, last, &d->bits))
+	const int there = d->block_at >= (ptrdiff_t) d->oldest;
+	if (!write_block(&d->block, there ? d->window + d->block_at : NULL, there ? d->at - d->block_at : 0, last))
 		return 0;
 	d->repeated = 0;
 	d->block_at = d->at;
@@ -839,14 +858,14 @@ deflate_end(Deflater *d)
 {
 	if (!end_block(d, 1))
 		return 0;
-	if (d->bits.count)
-		put_bits(&d->bits, 0, 8 - d->bits.count);
-	put_bits(&d->bits, __builtin_bswap32(d->adler), 32);
-	return flush_bits(&d->bits);
+	if (d->block.bits.count)
+		add_bits(&d->block.bits, 0, 8 - d->block.bits.count);
+	add_bits(&d->block.bits, __builtin_bswap32(d->adler), 32);
+	return flush_bits(&d->block.bits);
 }
 
 uint32_t
 deflate_crc(const Deflater *d)
 {
-	return d->bits.crc;
+	return d->block.bits.crc;
 }

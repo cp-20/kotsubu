@@ -16,6 +16,13 @@
 
 enum { BACK = 8 };             /* vectors with these 32 words */
 
+/* Of polynomials, where 1 + 1 = 0 */
+INLINE vec
+sum(vec a, vec b)
+{
+	return wasm_v128_xor(a, b);
+}
+
 /* What the 32 words before add to the next four. v1 has the last four of them.
  * This is the sum of
  * - v4 to v8, for 16, 20, 24, 28 and 32 words before
@@ -25,27 +32,40 @@ enum { BACK = 8 };             /* vectors with these 32 words */
 INLINE vec
 from_before(vec v1, vec v2, vec v3, vec v4, vec v5, vec v6, vec v7, vec v8)
 {
-	const vec a = v6 ^ v7, b = v7 ^ v8, c = v2 ^ v5;
-	return v4 ^ v5 ^ v6 ^ b ^ wasm_i32x4_shuffle(v2 ^ v3 ^ v6 ^ v8, v1 ^ c ^ v7, 2, 3, 4, 5) ^
-		wasm_i32x4_shuffle(v3 ^ a, c ^ v6, 3, 4, 5, 6) ^ wasm_i32x4_shuffle(b, a, 1, 2, 3, 4);
+	const vec a = sum(v6, v7), b = sum(v7, v8), c = sum(v2, v5);
+	const vec whole = sum(sum(sum(v4, v5), v6), b);
+	const vec middle = wasm_i32x4_shuffle(sum(sum(sum(v2, v3), v6), v8), sum(sum(v1, c), v7), 2, 3, 4, 5);
+	const vec last = wasm_i32x4_shuffle(sum(v3, a), sum(c, v6), 3, 4, 5, 6);
+	return sum(sum(sum(whole, middle), last), wasm_i32x4_shuffle(b, a, 1, 2, 3, 4));
 }
 
 /* Take away everything except for the last BACK vectors, and return these.
  * count is a multiple of BACK, and at least twice as large. */
 STEP void
 fold(uint32_t crc, const uint8_t *data, size_t count, uint8_t *rest)
+PROMISE(
+	needs(count >= 2 * BACK && count % BACK == 0 && count <= 1 << 27 && object(data, 16 * count) && object(rest, 16 * BACK))
+	writes(whole(rest))
+)
 {
 	/* The newest one takes the place of the oldest one, so nothing has to
 	 * move. */
 	const vec zero = wasm_i32x4_const_splat(0);
 	/* What is 32 words before the data only arrives at its first word. */
 	vec v[BACK] = { zero, zero, zero, zero, zero, zero, zero, wasm_i32x4_make(crc, 0, 0, 0) };
-#define NEXT(i) (wasm_v128_load(data + 16 * (i)) ^ from_before(v[-(i) & 7], v[(1 - i) & 7], v[(2 - i) & 7], v[(3 - i) & 7], \
+#define NEXT(i) sum(wasm_v128_load(data + at + 16 * (i)), from_before(v[-(i) & 7], v[(1 - i) & 7], v[(2 - i) & 7], v[(3 - i) & 7], \
 	v[(4 - i) & 7], v[(5 - i) & 7], v[(6 - i) & 7], v[(7 - i) & 7]))
 #define TAKE(i) v[(7 - i) & 7] = NEXT(i);
 #define KEEP(i) wasm_v128_store(rest + 16 * (i), NEXT(i)); v[(7 - i) & 7] = zero;
 #define EACH(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7)
-	for (; count > BACK; count -= BACK, data += 16 * BACK) {
+	size_t at = 0;
+	const size_t last = 16 * (count - BACK);
+	for (; at < last; at += 16 * BACK)
+	LOOP(
+		writes(at, whole(v))
+		keeps(at <= last && at % (16 * BACK) == 0)
+		lessens(last - at)
+	) {
 		EACH(TAKE)
 	}
 	EACH(KEEP)
@@ -73,16 +93,17 @@ static const uint32_t later[8][16] = {
 
 static uint32_t
 add_bytes(uint32_t crc, const uint8_t *data, size_t n)
+PROMISE(needs(n <= INT32_MAX && object(data, n)) writes())
 {
 	size_t i = 0;
-	for (; i + 4 <= n; i += 4) {
+	for (; i + 4 <= n; i += 4) COUNTS(i, n, crc) {
 		uint32_t x;
 		memcpy(&x, data + i, 4);
 		x ^= crc;
 		crc = later[0][x & 15] ^ later[1][x >> 4 & 15] ^ later[2][x >> 8 & 15] ^ later[3][x >> 12 & 15] ^
 			later[4][x >> 16 & 15] ^ later[5][x >> 20 & 15] ^ later[6][x >> 24 & 15] ^ later[7][x >> 28];
 	}
-	for (; i < n; i++) {
+	for (; i < n; i++) COUNTS(i, n, crc) {
 		const uint32_t x = (crc ^ data[i]) << 24;
 		crc = crc >> 8 ^ later[6][x >> 24 & 15] ^ later[7][x >> 28];
 	}
@@ -126,7 +147,7 @@ INLINE uint32_t
 total(vec v)
 {
 	v = wasm_i32x4_add(v, swap_halves(v));
-	return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1);
+	return wasm_u32x4_extract_lane(v, 0) + wasm_u32x4_extract_lane(v, 1);
 }
 
 /* The two parts of the checksum are the sum of all bytes, and the sum of what
@@ -136,11 +157,16 @@ adler_of(uint32_t adler, const uint8_t *data, size_t n)
 {
 	uint32_t a = adler & 65535, b = adler >> 16;
 	size_t at = 0;
-	while (n - at >= sizeof(vec)) {
+	while (n - at >= sizeof(vec)) COUNTS(at, n, a, b) {
 		const size_t left = (n - at) / sizeof(vec), count = left < FULL ? left : FULL;
 		Columns c = { 0 };
 		size_t i = 0;
-		for (; i + 2 <= count; i += 2, at += 2 * sizeof(vec)) {
+		for (; i + 2 <= count; i += 2, at += 2 * sizeof(vec))
+		LOOP(
+			writes(i, at, c)
+			keeps(i <= count && at == entered(at) + i * sizeof(vec))
+			lessens(count - i)
+		) {
 			const vec second = wasm_v128_load(data + at + sizeof(vec)), first = wasm_v128_load(data + at);
 			add_row(&c, first);
 			add_row(&c, second);
@@ -157,7 +183,7 @@ adler_of(uint32_t adler, const uint8_t *data, size_t n)
 		a %= ADLER;
 		b %= ADLER;
 	}
-	for (; at < n; at++) {
+	for (; at < n; at++) COUNTS(at, n, a, b) {
 		a += data[at];
 		b += a;
 	}

@@ -50,7 +50,7 @@ start_chunk(Chunk *c, uint32_t type, Output *out)
 }
 
 static int
-end_chunk(const Chunk *c, Output *out)
+finish_chunk(const Chunk *c, Output *out)
 {
 	put_big32(c->start, out->size - c->before);
 	uint8_t *const end = output_add(out, 4);
@@ -67,7 +67,7 @@ write_chunk(uint32_t type, const uint8_t *data, size_t n, Output *out)
 	if (!start_chunk(&c, type, out) || !output_write(out, data, n))
 		return 0;
 	c.crc = crc_of(c.crc, data, n);
-	return end_chunk(&c, out);
+	return finish_chunk(&c, out);
 }
 
 /* ---- Which kind of file ---- */
@@ -87,7 +87,7 @@ all_opaque(const PngPicture *p, size_t pixels)
 	size_t i = 0;
 	for (; i + 16 <= pixels; i += 16) {
 		const uint8_t *const q = p->pixels + 4 * i;
-		const vec all = wasm_v128_load(q) & wasm_v128_load(q + 16) & wasm_v128_load(q + 32) & wasm_v128_load(q + 48);
+		const vec all = wasm_v128_and(wasm_v128_and(wasm_v128_load(q), wasm_v128_load(q + 16)), wasm_v128_and(wasm_v128_load(q + 32), wasm_v128_load(q + 48)));
 		if ((wasm_i8x16_bitmask(wasm_i8x16_eq(all, wasm_i32x4_const_splat(-1))) & 0x8888) != 0x8888)
 			return 0;
 	}
@@ -104,7 +104,7 @@ all_gray(const PngPicture *p, size_t pixels)
 	const vec colors = SPLAT32(0xffff);
 	for (; i + 4 <= pixels; i += 4) {
 		const vec v = wasm_v128_load(p->pixels + 4 * i);
-		if (wasm_v128_any_true((v ^ wasm_u32x4_shr(v, 8)) & colors))
+		if (wasm_v128_any_true(wasm_v128_and(wasm_v128_xor(v, wasm_u32x4_shr(v, 8)), colors)))
 			return 0;
 	}
 	for (; i < pixels; i++) {
@@ -116,7 +116,7 @@ all_gray(const PngPicture *p, size_t pixels)
 }
 
 static unsigned
-slot_of(uint32_t color)
+color_slot(uint32_t color)
 {
 	return color * 0x9e3779b1 >> 22;
 }
@@ -138,7 +138,7 @@ find_colors(Writer *w, size_t pixels)
 		if (color == before)
 			continue;
 		before = color;
-		unsigned slot = slot_of(color);
+		unsigned slot = color_slot(color);
 		while (used[slot] && w->key[slot] != color)
 			slot = (slot + 1) % SLOTS;
 		if (used[slot])
@@ -159,7 +159,7 @@ find_colors(Writer *w, size_t pixels)
 				sorted[n++] = w->colors[i];
 	memcpy(w->colors, sorted, sizeof(sorted));
 	for (int i = 0; i < w->count; i++) {
-		unsigned slot = slot_of(w->colors[i]);
+		unsigned slot = color_slot(w->colors[i]);
 		while (w->key[slot] != w->colors[i] || !used[slot])
 			slot = (slot + 1) % SLOTS;
 		w->index[slot] = i;
@@ -204,7 +204,7 @@ measure_rows(Writer *w)
 static unsigned
 index_of(const Writer *w, uint32_t color)
 {
-	unsigned slot = slot_of(color);
+	unsigned slot = color_slot(color);
 	while (w->key[slot] != color)
 		slot = (slot + 1) % SLOTS;
 	return w->index[slot];
@@ -221,8 +221,9 @@ find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
 		if (x + 16 <= width) {
 			const vec same = wasm_i32x4_splat(color);
 			const uint8_t *const p = row + 4 * x;
-			if (wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(p), same) & wasm_i32x4_eq(wasm_v128_load(p + 16), same) &
-				wasm_i32x4_eq(wasm_v128_load(p + 32), same) & wasm_i32x4_eq(wasm_v128_load(p + 48), same))) {
+			if (wasm_i32x4_all_true(wasm_v128_and(
+				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(p), same), wasm_i32x4_eq(wasm_v128_load(p + 16), same)),
+				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(p + 32), same), wasm_i32x4_eq(wasm_v128_load(p + 48), same))))) {
 				wasm_v128_store(to + x, wasm_i8x16_splat(index));
 				x += 16;
 				continue;
@@ -242,7 +243,7 @@ find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
 
 /* Several indices in each byte. The first one has the highest bits. */
 STEP void
-pack_indices(uint8_t *to, const uint8_t *from, int width, int depth)
+join_indices(uint8_t *to, const uint8_t *from, int width, int depth)
 {
 	const vec low = wasm_i16x8_const_splat(255), reversed = wasm_i8x16_const(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
 	for (int x = 0; x < width; x += 16, to += 2 * depth) {
@@ -252,10 +253,10 @@ pack_indices(uint8_t *to, const uint8_t *from, int width, int depth)
 			memcpy(to, &bits, 2);
 			continue;
 		}
-		v = (wasm_i16x8_shl(v, depth) | wasm_u16x8_shr(v, 8)) & low;
+		v = wasm_v128_and(wasm_v128_or(wasm_i16x8_shl(v, depth), wasm_u16x8_shr(v, 8)), low);
 		v = wasm_u8x16_narrow_i16x8(v, v);
 		if (depth == 2) {
-			v = (wasm_i16x8_shl(v, 4) | wasm_u16x8_shr(v, 8)) & low;
+			v = wasm_v128_and(wasm_v128_or(wasm_i16x8_shl(v, 4), wasm_u16x8_shr(v, 8)), low);
 			wasm_v128_store32_lane(to, wasm_u8x16_narrow_i16x8(v, v), 0);
 		}
 		else
@@ -269,9 +270,9 @@ enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
 /* Half of the sum, rounded down */
 INLINE vec
-average(vec a, vec b)
+half_sum(vec a, vec b)
 {
-	return wasm_i8x16_sub(wasm_u8x16_avgr(a, b), (a ^ b) & SPLAT8(1));
+	return wasm_i8x16_sub(wasm_u8x16_avgr(a, b), wasm_v128_and(wasm_v128_xor(a, b), SPLAT8(1)));
 }
 
 /* The one of the three which is the nearest to a + b - c, where c is the pixel
@@ -285,12 +286,12 @@ paeth(vec a, vec b, vec c)
 	const vec zero = wasm_i32x4_const_splat(0);
 	const vec a_up = wasm_u8x16_sub_sat(a, c), a_down = wasm_u8x16_sub_sat(c, a);
 	const vec b_up = wasm_u8x16_sub_sat(b, c), b_down = wasm_u8x16_sub_sat(c, b);
-	const vec for_a = b_up | b_down, for_b = a_up | a_down;
+	const vec for_a = wasm_v128_or(b_up, b_down), for_b = wasm_v128_or(a_up, a_down);
 	/* The smaller distance, or 0 for the same direction */
-	const vec least = wasm_u8x16_min(a_up, b_down) | wasm_u8x16_min(a_down, b_up);
+	const vec least = wasm_v128_or(wasm_u8x16_min(a_up, b_down), wasm_u8x16_min(a_down, b_up));
 	const vec more = wasm_u8x16_sub_sat(for_a, for_b), less = wasm_u8x16_sub_sat(for_b, for_a);
 	const vec best = wasm_v128_bitselect(a, b, wasm_i8x16_eq(more, zero));
-	return wasm_v128_bitselect(best, c, wasm_i8x16_eq(wasm_u8x16_sub_sat(least, more | less), zero));
+	return wasm_v128_bitselect(best, c, wasm_i8x16_eq(wasm_u8x16_sub_sat(least, wasm_v128_or(more, less)), zero));
 }
 
 INLINE vec
@@ -299,7 +300,7 @@ filtered(int filter, vec here, vec left, vec above, vec corner)
 	switch (filter) {
 	case SUB: return wasm_i8x16_sub(here, left);
 	case UP: return wasm_i8x16_sub(here, above);
-	case AVERAGE: return wasm_i8x16_sub(here, average(left, above));
+	case AVERAGE: return wasm_i8x16_sub(here, half_sum(left, above));
 	case PAETH: return wasm_i8x16_sub(here, paeth(left, above, corner));
 	default: return here;
 	}
@@ -346,7 +347,7 @@ FILTER_ROW(filter_average, AVERAGE)
 FILTER_ROW(filter_paeth, PAETH)
 
 static void
-filter_row(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order)
+write_filtered(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order)
 {
 	switch (filter) {
 	case SUB: filter_sub(row, above, to, width, unit, order); break;
@@ -394,7 +395,7 @@ plain_cost(const uint8_t *row, const uint8_t *above, int blocks)
 			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4), up = wasm_v128_load(above + 16 * k);
 			left_same[k] = wasm_i32x4_eq(here, left);
 			up_same[k] = wasm_i32x4_eq(here, up);
-			const vec known = wasm_i8x16_eq(here, left) | wasm_i8x16_eq(here, up);
+			const vec known = wasm_v128_or(wasm_i8x16_eq(here, left), wasm_i8x16_eq(here, up));
 			changed = wasm_i16x8_add(changed, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, known)));
 		}
 		left_bits = left_bits >> BLOCK | pixel_bits(left_same) << BLOCK;
@@ -422,7 +423,7 @@ best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost
 			const vec up = wasm_v128_load(above + 16 * k), corner = wasm_v128_load(above + 16 * k - 4);
 #define TRY(filter) do { \
 	const vec rest = filtered(filter, here, left, up, corner), size = wasm_i8x16_abs(rest); \
-	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_u16x8_shr(size, 4) & nibble)); \
+	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_v128_and(wasm_u16x8_shr(size, 4), nibble))); \
 	part[filter] = wasm_i16x8_add(part[filter], wasm_u16x8_extadd_pairwise_u8x16(cost)); \
 	counts[filter] = wasm_i16x8_add(counts[filter], wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, wasm_i8x16_eq(rest, zero)))); \
 	zeros[filter][k] = wasm_i32x4_eq(rest, zero); \
@@ -484,7 +485,7 @@ choose_filter(const uint8_t *row, const uint8_t *above, int width, int before)
 
 /* Write some rows into the window of the compressor. */
 static void
-write_rows(Writer *w, int y, int n, uint8_t *to)
+fill_rows(Writer *w, int y, int n, uint8_t *to)
 {
 	const int width = w->from.w;
 	const size_t stride = w->stride;
@@ -497,20 +498,20 @@ write_rows(Writer *w, int y, int n, uint8_t *to)
 			else {
 				find_indices(w, row, w->indices);
 				memset(w->indices + width, 0, sizeof(vec));
-				pack_indices(to + 1, w->indices, width, w->depth);
+				join_indices(to + 1, w->indices, width, w->depth);
 			}
 			continue;
 		}
 		const int filter = y || !w->filter ? w->filter : SUB;
 		to[0] = filter;
 		if (width >= 4)
-			filter_row(filter, row, row - stride, to + 1, width, w->unit, w->order);
+			write_filtered(filter, row, row - stride, to + 1, width, w->unit, w->order);
 		else {
 			uint8_t small[2][sizeof(vec)] = { 0 };
 			memcpy(small[0], row, 4 * width);
 			if (y)
 				memcpy(small[1], row - stride, 4 * width);
-			filter_row(filter, small[0], small[1], to + 1, 4, w->unit, w->order);
+			write_filtered(filter, small[0], small[1], to + 1, 4, w->unit, w->order);
 		}
 	}
 }
@@ -522,9 +523,10 @@ same_row(const uint8_t *row, const uint8_t *above, int width)
 	int x = 0;
 	for (; x + 16 <= width; x += 16) {
 		const uint8_t *const a = row + 4 * x, *const b = above + 4 * x;
-		if (wasm_v128_any_true((wasm_v128_load(a) ^ wasm_v128_load(b)) | (wasm_v128_load(a + 16) ^ wasm_v128_load(b + 16)) |
-			(wasm_v128_load(a + 32) ^ wasm_v128_load(b + 32)) | (wasm_v128_load(a + 48) ^ wasm_v128_load(b + 48))))
+#define OTHER(i) wasm_v128_xor(wasm_v128_load(a + 16 * (i)), wasm_v128_load(b + 16 * (i)))
+		if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(OTHER(0), OTHER(1)), wasm_v128_or(OTHER(2), OTHER(3)))))
 			return 0;
+#undef OTHER
 	}
 	for (; x < width; x++)
 		if (little32(row + 4 * x) != little32(above + 4 * x))
@@ -535,7 +537,7 @@ same_row(const uint8_t *row, const uint8_t *above, int width)
 enum { GROUP = 8 };                /* rows with the same filter */
 
 static int
-write_pixels(Writer *w, Chunk c)
+write_data(Writer *w, Chunk c)
 {
 	deflate_start(w->deflater, w->row + 1, w->unit, c.crc, w->out);
 	/* A few rows at once are in the fastest memory. */
@@ -558,14 +560,14 @@ write_pixels(Writer *w, Chunk c)
 			w->filter = choose_filter(middle, middle - stride, width, chosen < 0 ? -1 : w->filter);
 			chosen = y;
 		}
-		write_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
+		fill_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
 		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
 			return 0;
 	}
 	if (!deflate_end(w->deflater))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
-	return end_chunk(&c, w->out);
+	return finish_chunk(&c, w->out);
 }
 
 /* ---- The file ---- */
@@ -589,7 +591,7 @@ write_profile(Writer *w)
 	if (!deflate_end(w->deflater))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
-	return end_chunk(&c, w->out);
+	return finish_chunk(&c, w->out);
 }
 
 /* The start of the file */
@@ -627,7 +629,7 @@ write_file(Writer *w)
 	measure_rows(w);
 	Chunk c;
 	return write_header(w) && (w->kind != PALETTE || write_palette(w)) &&
-		start_chunk(&c, IDAT, w->out) && write_pixels(w, c) && write_chunk(IEND, NULL, 0, w->out);
+		start_chunk(&c, IDAT, w->out) && write_data(w, c) && write_chunk(IEND, NULL, 0, w->out);
 }
 
 int
@@ -699,7 +701,7 @@ start_movie(PngMovie *m)
 
 /* Where a frame is and how long it stays */
 static int
-write_frame(PngMovie *m, unsigned duration, Rect r)
+write_control(PngMovie *m, unsigned duration, Rect r)
 {
 	/* Both parts of the fraction have 16 bits. */
 	unsigned unit = 1000;
@@ -728,7 +730,7 @@ png_movie_add(PngMovie *m, unsigned duration, Rect r)
 		r = (Rect) { 0, 0, m->canvas.w, m->canvas.h };
 	else if (rect_empty(r))
 		r = (Rect) { 0, 0, 1, 1 };
-	if ((!m->frames && !start_movie(m)) || !write_frame(m, duration, r))
+	if ((!m->frames && !start_movie(m)) || !write_control(m, duration, r))
 		return 0;
 	w->from.pixels = m->canvas.pixels + r.y * w->stride + 4 * r.x;
 	w->from.w = r.w;
@@ -744,7 +746,7 @@ png_movie_add(PngMovie *m, unsigned duration, Rect r)
 			return 0;
 		c.crc = crc_of(c.crc, number, 4);
 	}
-	return write_pixels(w, c) && w->out->size <= w->most;
+	return write_data(w, c) && w->out->size <= w->most;
 }
 
 int
