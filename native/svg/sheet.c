@@ -472,13 +472,17 @@ PROMISE(needs(TREE(d)) writes() gives(returned == 0 || returned < number))
  * which comes first in front of an element is the last one inside of the node
  * beside it. */
 static uint32_t
-element_before(const Document *d, uint32_t number)
-PROMISE(needs(TREE(d)) writes() gives(returned == 0 || returned < number))
+element_before(const Document *d, uint32_t number, Work *left)
+PROMISE(
+	needs(TREE(d) && object(left, sizeof(Work)))
+	writes(*left)
+	gives(returned == 0 || returned < number)
+)
 {
 	const uint32_t parent = node_around(d, number);
 	uint32_t i = number ? number - 1 : 0;
-	while (i > parent)
-	LOOP(writes(i) keeps(i <= entered(i)) lessens(i))
+	while (i > parent && spend(left, PRICE_NODE))
+	LOOP(writes(i, *left) keeps(i <= entered(i)) lessens(i))
 	{
 		const Node *n = node_at(d, i);
 		if (n->parent != parent)
@@ -493,11 +497,11 @@ PROMISE(needs(TREE(d)) writes() gives(returned == 0 || returned < number))
 
 /* The next element behind this one with the same parent, or 0 */
 static uint32_t
-element_behind(const Document *d, uint32_t number)
-PROMISE(needs(TREE(d)) writes())
+element_behind(const Document *d, uint32_t number, Work *left)
+PROMISE(needs(TREE(d) && object(left, sizeof(Work))) writes(*left))
 {
-	for (uint32_t i = node_at(d, number)->next, last = number; i > last && i < d->count; i = node_at(d, i)->next)
-	LOOP(writes(i, last) keeps(1) lessens(UINT32_MAX - last))
+	for (uint32_t i = node_at(d, number)->next, last = number; i > last && i < d->count && spend(left, PRICE_NODE); i = node_at(d, i)->next)
+	LOOP(writes(i, last, *left) keeps(1) lessens(UINT32_MAX - last))
 	{
 		if (node_at(d, i)->kind > E_WORDS)
 			return i;
@@ -536,11 +540,14 @@ PROMISE(needs(TREE(d)) writes())
 }
 
 static int
-value_matches(const Document *d, Range value, Range asked, int test)
-PROMISE(needs(TREE(d)) writes())
+value_matches(const Document *d, Range value, Range asked, int test, Work *left)
+PROMISE(needs(TREE(d) && object(left, sizeof(Work))) writes(*left))
 {
 	const Text a = text_of(d, asked), v = text_of(d, value);
 	const size_t n = a.length - a.at, length = v.length - v.at;
+	/* Only this search can take longer than reading the value. */
+	if (!spend(left, test == CONTAINS && length >= n ? (length - n + 1) * (4 + n) : length))
+		return 0;
 	switch (test) {
 	case EXISTS:
 		return 1;
@@ -562,26 +569,27 @@ PROMISE(needs(TREE(d)) writes())
 }
 
 static int
-attribute_matches(const Document *d, const Part *p, const Node *n)
-PROMISE(needs(TREE(d) && object(p, sizeof(Part)) && NODE(d, n)) writes())
+attribute_matches(const Document *d, const Part *p, const Node *n, Work *left)
+PROMISE(needs(TREE(d) && object(p, sizeof(Part)) && NODE(d, n) && object(left, sizeof(Work))) writes(*left))
 {
+	spend(left, n->count);
 	if (p->which < A_OTHER) {
 		const Attribute *a = find_attribute(d, n, p->which);
-		return a && value_matches(d, a->value, p->value, p->test);
+		return a && value_matches(d, a->value, p->value, p->test, left);
 	}
 	for (uint32_t i = 0; i < n->count; i++)
 	COUNTS(i, n->count)
 	{
 		const Attribute *a = attribute_at(d, n, i);
 		if (a->name == A_OTHER && same_range(d, (Range) { a->value.at, a->prefix }, p->name))
-			return value_matches(d, (Range) { a->value.at + a->prefix, a->value.length - a->prefix }, p->value, p->test);
+			return value_matches(d, (Range) { a->value.at + a->prefix, a->value.length - a->prefix }, p->value, p->test, left);
 	}
 	return 0;
 }
 
 static int
-part_matches(const Document *d, const Part *p, uint32_t number)
-PROMISE(needs(TREE(d) && object(p, sizeof(Part))) writes())
+part_matches(const Document *d, const Part *p, uint32_t number, Work *left)
+PROMISE(needs(TREE(d) && object(p, sizeof(Part)) && object(left, sizeof(Work))) writes(*left))
 {
 	const Node *n = node_at(d, number);
 	switch (p->test) {
@@ -590,50 +598,52 @@ PROMISE(needs(TREE(d) && object(p, sizeof(Part))) writes())
 	case KIND:
 		return n->kind == p->which;
 	case FIRST_CHILD:
-		return !element_before(d, number);
+		return !element_before(d, number, left);
 	case LAST_CHILD:
-		return !element_behind(d, number);
+		return !element_behind(d, number, left);
 	case NEVER:
 		return 0;
 	default:
-		return attribute_matches(d, p, n);
+		return attribute_matches(d, p, n, left);
 	}
 }
 
 static int
-rule_matches(const Sheet *s, const Document *d, uint32_t rule, uint32_t number)
-PROMISE(needs(SHEET(s) && TREE(d) && rule < s->most_rules) writes())
+rule_matches(const Sheet *s, const Document *d, uint32_t rule, uint32_t number, Work *left)
+PROMISE(needs(SHEET(s) && TREE(d) && rule < s->most_rules && object(left, sizeof(Work))) writes(*left))
 {
 	const Rule *r = &s->rules[rule];
 	if (r->count > s->most_used || r->first > s->most_used - r->count)
 		return 0;
-	uint32_t left = r->count, element = number;
+	uint32_t rest = r->count, element = number;
 	/* After a failure, go on with an element further outside. The last choice
 	 * is the only one that matters, since all others were the closest ones. */
-	uint32_t again = 0, left_again = 0;
-	while (left)
+	uint32_t again = 0, rest_again = 0;
+	while (rest)
 	LOOP(
-		writes(left, element, again, left_again)
-		keeps(left <= r->count && left_again <= r->count && (!again || element <= again))
-		lessens(again ? again : element ? UINT32_MAX : 0, left)
+		writes(rest, element, again, rest_again, *left)
+		keeps(rest <= r->count && rest_again <= r->count && (!again || element <= again))
+		lessens(again ? again : element ? UINT32_MAX : 0, rest)
 	)
 	{
-		const Part *p = &s->parts[r->first + left - 1];
-		if (element && part_matches(d, p, element)) {
-			left--;
+		const Part *p = &s->parts[r->first + rest - 1];
+		if (!spend(left, PRICE_CONDITION))
+			return 0;
+		if (element && part_matches(d, p, element, left)) {
+			rest--;
 			if (p->joint == INSIDE || p->joint == CHILD)
 				element = node_around(d, element);
 			else if (p->joint == NEXT)
-				element = element_before(d, element);
+				element = element_before(d, element, left);
 			if (p->joint == INSIDE) {
 				again = element;
-				left_again = left;
+				rest_again = rest;
 			}
 		} else {
 			if (!again)
 				return 0;
 			again = element = node_around(d, again);
-			left = left_again;
+			rest = rest_again;
 		}
 	}
 	return 1;
@@ -795,19 +805,22 @@ ADDS_TO(d, p)
 /* Take the attributes of an element. Returns the bits of its id and classes,
  * and its own declarations. */
 static uint32_t
-give_attributes(const Document *d, Properties *p, const Node *n, Range *style)
+give_attributes(const Document *d, Properties *p, const Node *n, Range *style, Work *left)
 PROMISE(
 	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p) && NODE(d, n) && object(style, sizeof(Range)))
-	writes(*p, *style)
+	needs(object(left, sizeof(Work)))
+	writes(*p, *style, *left)
 	gives(PROPERTIES(p))
 )
 {
 	uint32_t bits = 0;
 	for (uint32_t i = 0; i < n->count; i++)
-	LOOP(writes(i, bits, *p, *style) keeps(i <= n->count && PROPERTIES(p)) lessens(n->count - i))
+	LOOP(writes(i, bits, *p, *style, *left) keeps(i <= n->count && PROPERTIES(p)) lessens(n->count - i))
 	{
 		const Attribute *a = attribute_at(d, n, i);
 		const int holds = attribute_holds(a->name);
+		if (!spend(left, PRICE_ATTRIBUTE + (uint64_t) PRICE_CHARACTER * a->value.length))
+			break;
 		if (a->name == A_STYLE)
 			*style = a->value;
 		else if (a->name == A_ID)
@@ -821,19 +834,20 @@ PROMISE(
 }
 
 void
-find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p)
+find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p, Work *left)
 {
 	const Node *n = node_at(d, number);
 	p->count = 0;
 	if (n->kind <= E_WORDS)
 		return;
 	Range style = { 0 };
-	const uint32_t bits = give_attributes(d, p, n, &style);
-	for (uint32_t i = 0; i < s->count && i < s->most_rules; i++)
-	LOOP(writes(i, *p) keeps(i <= s->most_rules && PROPERTIES(p)) lessens(s->most_rules - i))
+	const uint32_t bits = give_attributes(d, p, n, &style, left);
+	spend(left, (uint64_t) PRICE_RULE * s->count);
+	for (uint32_t i = 0; i < s->count && i < s->most_rules && *left; i++)
+	LOOP(writes(i, *p, *left) keeps(i <= s->most_rules && PROPERTIES(p)) lessens(s->most_rules - i))
 	{
 		const Rule *r = &s->rules[i];
-		if (!(r->hint & ~bits) && rule_matches(s, d, i, number))
+		if (!(r->hint & ~bits) && rule_matches(s, d, i, number, left) && spend(left, PRICE_ATTRIBUTE + (uint64_t) PRICE_CHARACTER * r->declarations.length))
 			give_declarations(d, p, r->declarations, r->weight);
 	}
 	give_declarations(d, p, style, OF_ELEMENT);

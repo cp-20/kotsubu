@@ -135,7 +135,7 @@ static void
 add_line(Cover *c, int x, int y, int x2, int y2)
 PROMISE(
 	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && y <= FAR && x2 >= -FAR && x2 <= FAR && y2 >= -FAR && y2 <= FAR)
-	writes(c->drawn.left, c->drawn.right, c->drawn.top, c->drawn.bottom, whole(c->cells))
+	writes(c->drawn.left, c->drawn.right, c->drawn.top, c->drawn.bottom, c->spent, whole(c->cells))
 	gives(INSIDE(c))
 )
 {
@@ -150,8 +150,11 @@ PROMISE(
 	}
 	const int edge = c->width * PLACES, bottom = least(y2, c->height * PLACES);
 	int at = most(y, 0);
-	if (at >= bottom)
+	if (at >= bottom) {
+		c->spent += PRICE_EDGE;
 		return;
+	}
+	c->spent += PRICE_EDGE + ((uint32_t) (bottom - at) * PRICE_ROW >> PLACE_BITS);
 	const int left = least(x, x2), right = most(x, x2);
 	c->drawn.left = least(c->drawn.left, most(left, 0) >> PLACE_BITS);
 	c->drawn.right = most(c->drawn.right, least((right >> PLACE_BITS) + 2, c->width));

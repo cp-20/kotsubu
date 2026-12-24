@@ -3,6 +3,7 @@
  * leaves a row or a column are rounded to such multiples too. */
 #pragma once
 #include "values.h"
+#include "work.h"
 
 enum {
 	PLACE_BITS = 8,
@@ -29,6 +30,7 @@ typedef struct {
 	uint32_t *cells;
 	int width, height;
 	int crisp;                  /* Pixels are covered if their middle is. */
+	Work spent, most;           /* what the edges cost so far, and when to stop */
 	Drawn drawn;
 } Cover;
 
@@ -41,7 +43,7 @@ typedef struct {
 #define INSIDE(c) ((c)->drawn.left >= 0 && (c)->drawn.right <= (c)->width && (c)->drawn.top >= 0 && (c)->drawn.bottom <= (c)->height && \
 	(c)->drawn.x >= -FAR && (c)->drawn.x <= FAR && (c)->drawn.y >= -FAR && (c)->drawn.y <= FAR)
 /* Everything that changes while an outline is drawn */
-#define COVER_STATE(c) (c)->drawn, whole((c)->cells)
+#define COVER_STATE(c) (c)->drawn, (c)->spent, whole((c)->cells)
 
 static inline uint32_t *
 row_of(const Cover *c, int row)
@@ -54,8 +56,8 @@ PROMISE(
 	return c->cells + row * (c->width + 2);
 }
 
-/* Begin an outline. All cells have to be zero. The first four members stay as
- * they are, and the rest gets new values. */
+/* Begin an outline. All cells have to be zero. Only `drawn` gets new
+ * values. */
 void cover_begin(Cover *c)
 PROMISE(needs(COVER(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 /* Back to the start of the subpath */

@@ -2,6 +2,7 @@
  * them. */
 #pragma once
 #include "document.h"
+#include "work.h"
 
 /* One condition of a selector */
 typedef struct {
@@ -69,10 +70,11 @@ PROMISE(
 	writes(*s, heap)
 	frees(s->rules, s->parts)
 );
-void find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p)
+/* This takes some of the work that is `left`. */
+void find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p, Work *left)
 PROMISE(
-	needs(SHEET(s) && DOCUMENT(d) && object(p, sizeof(Properties)))
-	writes(*p)
+	needs(SHEET(s) && DOCUMENT(d) && object(p, sizeof(Properties)) && object(left, sizeof(Work)))
+	writes(*p, *left)
 	gives(PROPERTIES(p))
 );
 /* Whether a property can have such a value. This one is in style.c. */

@@ -47,7 +47,7 @@ draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 	const uint32_t root = node_at(d, 0)->child;
 	const Node *n = node_at(d, root);
 	Style style;
-	find_style(s->sheet, d, root, &initial_style, &style);
+	style_inside(s, root, &initial_style, &style);
 	Box view;
 	const int has_view = find_view_box(s, n, &view);
 	int wide, high;
@@ -108,7 +108,7 @@ draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 		if (style.background && visible) {
 			Outline edge = { 0 };
 			outline_box(&edge, view.left, view.top, view.right - view.left, view.bottom - view.top, 0, 0);
-			paint(&canvas, &s->brush, &(Shape) { .outline = &edge, .place = place.matrix },
+			paint_shape(s, &canvas, &(Shape) { .outline = &edge, .place = place.matrix },
 				&(Ink) { .kind = INK_COLOR, .color = with_opacity(style.background, 1) });
 			close_outline(&edge);
 		}
@@ -153,6 +153,7 @@ open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 		g->status = 413;
 		if (open_sheet(&sheet, &d) && s.busy)
 			draw_root(&s, g, x, y, needed);
+		g->work = MOST_WORK - s.work;
 		free(s.busy);
 		close_picture(&s.picture);
 		close_sheet(&sheet);

@@ -319,6 +319,7 @@ PROMISE(
 			if (which != (i ? i < o->count - 1 ? 1 : 2 : 0) || (kind == PATH_CLOSE && which == 1) || kind == PATH_PART)
 				continue;
 			const double angle = m.follows ? angle_at(o, ends, i, first, closes) + (m.reversed && !i ? 180 : 0) : m.angle;
+			charge(s, PRICE_ELEMENT);
 			draw_marker(s, t, &m, &style, shape, c.to, angle);
 		}
 	}
@@ -328,7 +329,7 @@ PROMISE(
 void
 draw_markers(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, double width)
 {
-	Ends *ends = calloc((size_t) (o->count ? o->count : 1), sizeof(Ends));
+	Ends *ends = charge(s, (uint64_t) o->count * PRICE_STEP) ? calloc((size_t) (o->count ? o->count : 1), sizeof(Ends)) : NULL;
 	if (!ends) {
 		fail(s, 413);
 		return;

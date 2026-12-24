@@ -242,7 +242,7 @@ picture_for(Scene *s, uint32_t number)
 	const Attribute *a = find_attribute(s->document, node_at(s->document, number), A_HREF);
 	close_picture(&s->picture);
 	s->shown = number;
-	if (!a || !open_picture(&s->picture, text_of(s->document, a->value)))
+	if (!a || !charge(s, (uint64_t) a->value.length * PRICE_CHARACTER) || !open_picture(&s->picture, text_of(s->document, a->value)))
 		close_picture(&s->picture);
 	return s->picture.width ? &s->picture : NULL;
 }
@@ -260,7 +260,7 @@ useful_size(const Picture *p, double wide, double high, int *across, int *down)
 	*down = 1 + limited(ceil(h * scale - 1 / 256.) - 1, p->height - 1);
 }
 
-void
+APART void
 draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box *view)
 {
 	const Node *n = node_at(s->document, number);
@@ -297,7 +297,7 @@ draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box 
 			s->shown = 0;
 			p = picture_for(s, number);
 		}
-		const int status = p ? load_picture(p, across, down) : 422;
+		const int status = p ? charge(s, (uint64_t) p->width * (uint64_t) p->height * PRICE_LOADED) ? load_picture(p, across, down) : 413 : 422;
 		if (status == 413)
 			fail(s, 413);
 		if (status) {
@@ -317,7 +317,7 @@ draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box 
 	if (edge.failed)
 		fail(s, 413);
 	else if (invert(&place, &ink.place))
-		paint(t->canvas, &s->brush, &(Shape) { .outline = &edge, .place = here->matrix }, &ink);
+		paint_shape(s, t->canvas, &(Shape) { .outline = &edge, .place = here->matrix }, &ink);
 	close_outline(&edge);
 }
 

@@ -202,13 +202,12 @@ enter(Scene *s, uint32_t number)
 {
 	if (s->status || number >= s->document->count || s->busy[number] & s->mark)
 		return 0;
-	if (s->depth == MOST_DEPTH || s->work <= 0) {
+	if (s->depth == MOST_DEPTH || !charge(s, PRICE_ELEMENT)) {
 		fail(s, 413);
 		return 0;
 	}
 	s->busy[number] |= s->mark;
 	s->depth++;
-	s->work--;
 	return 1;
 }
 
@@ -220,7 +219,7 @@ leave(Scene *s, uint32_t number)
 }
 
 void
-style_in(const Scene *s, uint32_t outer, const Style *given, uint32_t number, Style *style)
+style_in(Scene *s, uint32_t outer, const Style *given, uint32_t number, Style *style)
 {
 	uint32_t between[MOST_OPEN];
 	int depth = 0;
@@ -230,15 +229,15 @@ style_in(const Scene *s, uint32_t outer, const Style *given, uint32_t number, St
 	Style parent = *given;
 	*style = parent;
 	while (depth)
-	LOOP(writes(depth, parent, *style) keeps(depth >= 0 && depth <= MOST_OPEN) lessens(depth))
+	LOOP(writes(depth, parent, *style, s->work, s->status) keeps(depth >= 0 && depth <= MOST_OPEN) lessens(depth))
 	{
-		find_style(s->sheet, s->document, between[--depth], &parent, style);
+		style_inside(s, between[--depth], &parent, style);
 		parent = *style;
 	}
 }
 
 void
-style_of(const Scene *s, uint32_t number, Style *style)
+style_of(Scene *s, uint32_t number, Style *style)
 {
 	style_in(s, 0, &initial_style, number, style);
 }
@@ -338,11 +337,11 @@ draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32
 	Canvas layer, shape = { 0 };
 	Outline edge = { 0 };
 	outline_box(&edge, box->left, box->top, box->right - box->left, box->bottom - box->top, 0, 0);
-	if (open_canvas(&layer, area) && open_canvas(&shape, area) && !edge.failed) {
+	if (open_layer(s, &layer, area) && open_layer(s, &shape, area) && !edge.failed) {
 		Target inner = { .canvas = &layer, .clip = t->clip };
 		draw_viewport(s, &inner, number, place);
 		const Ink black = { .kind = INK_COLOR, .color = 255u << 24 };
-		paint(&shape, &s->brush, &(Shape) { .outline = &edge, .place = *around }, &black);
+		paint_shape(s, &shape, &(Shape) { .outline = &edge, .place = *around }, &black);
 		clip_canvas(&layer, &shape);
 		add_canvas(t->canvas, &layer, 255, BLEND_NORMAL);
 	} else {
@@ -353,6 +352,14 @@ draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32
 	close_canvas(&layer);
 }
 
+int
+open_layer(Scene *s, Canvas *c, Area all)
+{
+	if (!open_canvas(c, all))
+		fail(s, 413);
+	return charge(s, PRICE_CANVAS + (uint64_t) c->count * PRICE_LAYER);
+}
+
 static void
 clear_canvas(Canvas *c)
 {
@@ -361,7 +368,7 @@ clear_canvas(Canvas *c)
 
 /* The space of a clip path. Returns whether there is one. */
 static int
-place_clip(const Scene *s, uint32_t clip, const Place *here, const Box *object, Style *style, Place *place)
+place_clip(Scene *s, uint32_t clip, const Place *here, const Box *object, Style *style, Place *place)
 {
 	style_of(s, clip, style);
 	*place = *here;
@@ -389,7 +396,7 @@ clip_layer(Scene *s, Canvas *layer, uint32_t clip, const Place *here, const Box 
 		return;
 	if (place_clip(s, clip, here, object, &style, &place)) {
 		Canvas shape;
-		if (open_canvas(&shape, layer->all)) {
+		if (open_layer(s, &shape, layer->all)) {
 			Target t = { .canvas = &shape, .clip = 1 };
 			draw_children(s, &t, clip, &place);
 			if (node_at(s->document, style.clip)->kind == E_CLIP_PATH)
@@ -440,9 +447,10 @@ mask_layer(Scene *s, Canvas *layer, uint32_t mask, const Place *here, const Box 
 			place.matrix = combine(&place.matrix, &m);
 		}
 		const Box moved = move_box(&here->matrix, &region);
-		if (open_canvas(&shape, common_area(area_of(&moved), layer->all))) {
+		if (open_layer(s, &shape, common_area(area_of(&moved), layer->all))) {
 			Target t = { .canvas = &shape };
 			draw_inside(s, &t, &here->matrix, &region, mask, &place);
+			charge(s, (uint64_t) shape.count * PRICE_FILTER);
 			if (!style.by_alpha)
 				make_mask(&shape, style.all.linear);
 			if (style.mask)
@@ -550,12 +558,12 @@ find_stroke(const Scene *s, const Place *p, Stroke *line, double *dashes)
 
 /* Adapt dashes to the length that the author gives for a path. */
 static void
-fit_dashes(const Scene *s, const Outline *o, const Node *n, double precision, Stroke *line, double *dashes)
+fit_dashes(Scene *s, const Outline *o, const Node *n, double precision, Stroke *line, double *dashes)
 {
 	double given;
 	if (!line->count || !find_number(s, n, A_PATH_LENGTH, &given) || given < 0)
 		return;
-	const double length = outline_length(o, precision);
+	const double length = outline_length(o, precision, &s->work);
 	if (given > 0) {
 		for (int i = 0; i < line->count; i++)
 			dashes[i] *= length / given;
@@ -578,19 +586,37 @@ has_markers(const Style *style, const Node *shape)
 	return shape && (style->all.markers[0] || style->all.markers[1] || style->all.markers[2]);
 }
 
+APART double
+find_reach(const Scene *s, const Place *p)
+{
+	double dashes[MOST_DASHES];
+	Stroke line;
+	return find_stroke(s, p, &line, dashes) ? stroke_reach(&line) : 0;
+}
+
+/* Paint the line along an outline. */
+static APART void
+paint_line(Scene *s, Canvas *c, const Outline *o, const Place *here, const Node *shape, const Ink *ink)
+{
+	double dashes[MOST_DASHES];
+	Stroke line;
+	if (!find_stroke(s, here, &line, dashes))
+		return;
+	if (shape)
+		fit_dashes(s, o, shape, 1 / fmax(scale_across(&here->matrix), scale_down(&here->matrix)), &line, dashes);
+	paint_shape(s, c, &(Shape) { .outline = o, .line = &line, .place = here->matrix, .crisp = here->style->all.crisp }, ink);
+}
+
 void
 draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, const Node *shape)
 {
 	const Style *style = here->style;
-	double dashes[MOST_DASHES];
-	Stroke line = { 0 };
-	const int lined = !t->clip && style->all.stroke.kind != PAINT_NONE && find_stroke(s, here, &line, dashes);
+	const double reach = !t->clip && style->all.stroke.kind != PAINT_NONE ? find_reach(s, here) : 0;
 	const double width = length_in(here, style->all.width, ALONG);
 	if (!t->canvas) {
 		Box box = outline_bounds(o, &here->matrix);
 		add_box(&t->object, &box);
-		if (lined && !is_empty(&box)) {
-			const double reach = stroke_reach(&line);
+		if (reach > 0 && !is_empty(&box)) {
 			const double x = reach * hypot(here->matrix.a, here->matrix.c), y = reach * hypot(here->matrix.b, here->matrix.d);
 			box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
 		}
@@ -604,30 +630,25 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 	Shape area = { .outline = o, .place = here->matrix, .crisp = style->all.crisp };
 	if (t->clip) {
 		area.even_odd = style->all.clip_even_odd;
-		paint(t->canvas, &s->brush, &area, &(Ink) { .kind = INK_COLOR, .color = 255u << 24 });
+		paint_shape(s, t->canvas, &area, &(Ink) { .kind = INK_COLOR, .color = 255u << 24 });
 		return;
 	}
 	for (int i = 0; i < 3; i++) {
 		Ink ink;
 		switch (style->all.order[i]) {
 		case ORDER_FILL:
-			area.line = NULL;
 			area.even_odd = style->all.fill_even_odd;
 			if (style->all.fill.kind != PAINT_NONE && object->right > object->left && object->bottom > object->top) {
 				if (open_ink(s, &style->all.fill, here, object, style->all.fill_opacity * here->opacity, &ink))
-					paint(t->canvas, &s->brush, &area, &ink);
+					paint_shape(s, t->canvas, &area, &ink);
 				close_ink(&ink);
 			}
 			break;
 		case ORDER_STROKE:
-			if (!lined)
+			if (!(reach > 0))
 				break;
-			if (shape)
-				fit_dashes(s, o, shape, 1 / fmax(scale_across(&here->matrix), scale_down(&here->matrix)), &line, dashes);
-			area.line = &line;
-			area.even_odd = 0;
 			if (open_ink(s, &style->all.stroke, here, object, style->all.stroke_opacity * here->opacity, &ink))
-				paint(t->canvas, &s->brush, &area, &ink);
+				paint_line(s, t->canvas, o, here, shape, &ink);
 			close_ink(&ink);
 			break;
 		default:
@@ -700,7 +721,7 @@ draw_use(Scene *s, Target *t, uint32_t number, const Place *here)
 	if (t->clip || !enter(s, link))
 		return;
 	Style style;
-	find_style(s->sheet, d, link, here->style, &style);
+	style_inside(s, link, here->style, &style);
 	/* As in SVG 1.1, a symbol has no transform of its own. */
 	const int moves = n->kind == E_SVG;
 	if (!style.hidden && !(moves && style.flat) && applies(s, n)) {
@@ -752,15 +773,12 @@ context_box(Scene *s, const Context *c)
 		return c->object;
 	/* This element is being drawn, so it needs other marks. */
 	const uint8_t mark = s->mark;
-	const int depth = s->depth;
 	Target size = { .object = nowhere, .drawn = nowhere };
 	Place alone = c->place;
 	alone.matrix = unchanged;
 	s->mark = 2;
-	s->depth = 0;
 	draw_content(s, &size, c->node, &alone);
 	s->mark = mark;
-	s->depth = depth;
 	return size.object;
 }
 
@@ -797,6 +815,8 @@ split_matrix(const Transform *m, Transform *straight, Transform *rest)
 static void
 add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t alpha, int mode)
 {
+	if (mode != BLEND_NORMAL)
+		charge(s, (uint64_t) layer->count * PRICE_BLEND);
 	if (!memcmp(m, &unchanged, sizeof(*m))) {
 		add_canvas(c, layer, alpha, mode);
 		return;
@@ -815,8 +835,8 @@ add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t
 		close_outline(&edge);
 		return;
 	}
-	if (open_canvas(&turned, common_area(area_of(&moved), c->open)) && !edge.failed) {
-		paint(&turned, &s->brush, &(Shape) { .outline = &edge, .place = all }, &ink);
+	if (open_layer(s, &turned, common_area(area_of(&moved), c->open)) && !edge.failed) {
+		paint_shape(s, &turned, &(Shape) { .outline = &edge, .place = all }, &ink);
 		add_canvas(c, &turned, alpha, mode);
 	} else {
 		fail(s, 413);
@@ -882,7 +902,7 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	if (visible && filter.count)
 		area = plan_filter(s, &filter, &size.drawn, area);
 	Canvas layer = { 0 };
-	if (visible && open_canvas(&layer, area)) {
+	if (visible && open_layer(s, &layer, area)) {
 		Target inner = { .canvas = &layer, .clip = t->clip };
 		if (!no_area(area))
 			draw_content(s, &inner, number, &place);
@@ -906,10 +926,11 @@ draw_element(Scene *s, Target *t, uint32_t number, const Place *outside)
 {
 	const Node *n = node_at(s->document, number);
 	const int kind = n->kind, simple = is_shape(kind) || kind == E_TEXT || kind == E_USE;
+	charge(s, PRICE_NODE);
 	if (!(simple || (!t->clip && (kind == E_G || kind == E_A || kind == E_SVG || kind == E_SWITCH || kind == E_IMAGE))) || !enter(s, number))
 		return;
 	Style style;
-	find_style(s->sheet, s->document, number, outside->style, &style);
+	style_inside(s, number, outside->style, &style);
 	if (!style.hidden && !style.flat && applies(s, n)) {
 		Place here = *outside;
 		here.style = &style;

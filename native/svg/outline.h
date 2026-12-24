@@ -166,8 +166,8 @@ PROMISE(
 	gives(WALKING(w) && WALKS_ON(w) && WALKED(w, returned))
 );
 
-double outline_length(const Outline *o, double precision)
-PROMISE(needs(OUTLINE(o)) writes());
+double outline_length(const Outline *o, double precision, Work *left)
+PROMISE(needs(OUTLINE(o) && object(left, sizeof(Work))) writes(*left));
 
 /* ---- Lines with a width ---- */
 

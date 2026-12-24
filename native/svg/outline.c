@@ -361,7 +361,7 @@ cover_outline(Cover *c, const Outline *o, const Transform *m)
 	Point p[3];
 	int step = 0, point = 0, kind;
 	cover_begin(c);
-	while ((kind = next_step(o, m, &step, &point, p)) >= 0)
+	while (c->spent < c->most && (kind = next_step(o, m, &step, &point, p)) >= 0)
 	LOOP(
 		writes(kind, step, point, whole(p), COVER_STATE(c))
 		keeps(ON(o, step, point) && INSIDE(c))
@@ -470,21 +470,22 @@ distance(Point a, Point b)
 }
 
 double
-outline_length(const Outline *o, double precision)
+outline_length(const Outline *o, double precision, Work *left)
 {
 	Walk w = { .outline = o, .precision = precision };
 	double length = 0;
-	for (;;)
-	LOOP(writes(WALK_STATE(&w), length) keeps(WALKING(&w)) lessens(WALK_LEFT(&w)))
+	while (spend(left, PRICE_STEP))
+	LOOP(writes(WALK_STATE(&w), length, *left) keeps(WALKING(&w)) lessens(WALK_LEFT(&w)))
 	{
 		const Point from = w.now;
 		Point to;
 		const int kind = walk(&w, &to);
 		if (kind == WALK_END)
-			return length;
+			break;
 		if (kind != WALK_MOVE)
 			length += distance(from, to);
 	}
+	return length;
 }
 
 /* ---- Lines with a width ---- */
@@ -790,6 +791,7 @@ PROMISE(
 	{
 		done += d->left;
 		const Point next = { from.x + done * way.x, from.y + done * way.y };
+		pen->cover->spent += PRICE_STEP;
 		if (d->drawing) {
 			continue_line(pen, now, next, curve);
 			end_line(pen, next, way);
@@ -865,6 +867,9 @@ PROMISE(
 		const Point from = w->now;
 		Point to;
 		const int kind = walk(w, &to);
+		pen->cover->spent += PRICE_STEP;
+		if (pen->cover->spent >= pen->cover->most)
+			return kind;
 		if (kind == WALK_END || kind == WALK_MOVE) {
 			if (d->drawing && !goes_on)
 				end_line(pen, from, way);
@@ -940,7 +945,8 @@ PROMISE(
 		const Point from = w->now;
 		Point to;
 		kind = walk(w, &to);
-		if (kind == WALK_END || kind == WALK_MOVE)
+		pen->cover->spent += PRICE_STEP;
+		if (kind == WALK_END || kind == WALK_MOVE || pen->cover->spent >= pen->cover->most)
 			break;
 		any = 1;
 		if (!back || kind != WALK_CLOSE)
@@ -990,13 +996,15 @@ cover_stroke(Cover *c, const Outline *o, const Stroke *s, const Transform *m)
 	for (int i = 0; i < s->count; i++)
 	COUNTS(i, s->count, sum)
 		sum += s->dashes[i];
-	if (sum > 0 && !(outline_length(o, 1 / scale) / sum * s->count < MOST_PIECES))
+	Work left = c->most > c->spent ? c->most - c->spent : 0;
+	if (sum > 0 && !(outline_length(o, 1 / scale, &left) / sum * s->count < MOST_PIECES))
 		sum = 0;
+	c->spent = c->most - left;
 	cover_begin(c);
 	Walk w = { .outline = o, .precision = 1 / scale };
 	Point to;
 	int kind = walk(&w, &to);
-	while (kind != WALK_END)
+	while (kind != WALK_END && c->spent < c->most)
 	LOOP(
 		writes(kind, WALK_STATE(&w), PEN_STATE(&pen), COVER_STATE(c))
 		keeps(INSIDE(c) && WALKING(&w) && WALKED(&w, kind))

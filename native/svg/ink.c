@@ -13,14 +13,15 @@ is_gradient(int kind)
 }
 
 const Node *
-next_owner(const Scene *s, const Node *n)
+next_owner(Scene *s, const Node *n)
 {
 	const Node *next = node_at(s->document, find_link(s, n));
+	charge(s, PRICE_LINK + (uint64_t) next->count * PRICE_NODE);
 	return (is_gradient(n->kind) && is_gradient(next->kind)) || ((n->kind == E_PATTERN || n->kind == E_FILTER) && next->kind == n->kind) ? next : NULL;
 }
 
 void
-take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v)
+take_unit(Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v)
 {
 	const int kind = n->kind;
 	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n))
@@ -29,7 +30,7 @@ take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int 
 }
 
 int
-take_word(const Scene *s, const Node *n, int name, const char *words, int missing)
+take_word(Scene *s, const Node *n, int name, const char *words, int missing)
 {
 	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n)) {
 		const int word = find_word_of(s, n, name, words, strlen(words), UINT8_MAX);
@@ -61,7 +62,7 @@ fill_ink(Ink *ink, uint32_t color, double opacity)
 /* Apply a transform to m. It turns around the origin that belongs to the same
  * element. */
 static void
-take_transform(const Scene *s, const Place *p, const Node *n, int name, Transform *m)
+take_transform(Scene *s, const Place *p, const Node *n, int name, Transform *m)
 {
 	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n)) {
 		Transform own, inverse;
@@ -82,7 +83,7 @@ take_transform(const Scene *s, const Place *p, const Node *n, int name, Transfor
 }
 
 static const Node *
-owner_of(const Scene *s, const Node *n, int name)
+owner_of(Scene *s, const Node *n, int name)
 {
 	const Node *now = n;
 	for (int i = 0; now && i < MOST_LINKS; i++, now = next_owner(s, now))
@@ -92,7 +93,7 @@ owner_of(const Scene *s, const Node *n, int name)
 }
 
 static int
-take_view_box(const Scene *s, const Node *n, Box *view)
+take_view_box(Scene *s, const Node *n, Box *view)
 {
 	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n))
 		if (find_view_box(s, n, view))
@@ -103,7 +104,7 @@ take_view_box(const Scene *s, const Node *n, Box *view)
 /* The same for elements inside of them: stops, or all of them if kind is 0.
  * Returns the number of the element which has some, or 0. */
 static uint32_t
-parent_of(const Scene *s, uint32_t number, int kind)
+parent_of(Scene *s, uint32_t number, int kind)
 {
 	const Document *d = s->document;
 	const int gradient = is_gradient(node_at(d, number)->kind);
@@ -111,7 +112,7 @@ parent_of(const Scene *s, uint32_t number, int kind)
 		const Node *n = node_at(d, number);
 		if (gradient ? !is_gradient(n->kind) : n->kind != E_PATTERN)
 			break;
-		for (uint32_t k = n->child; k; k = node_at(d, k)->next)
+		for (uint32_t k = n->child; k && charge(s, PRICE_NODE); k = node_at(d, k)->next)
 			if (kind ? node_at(d, k)->kind == kind : node_at(d, k)->kind != E_WORDS)
 				return number;
 		number = find_link(s, n);
@@ -119,7 +120,7 @@ parent_of(const Scene *s, uint32_t number, int kind)
 	return 0;
 }
 
-/* Read the stops of a gradient. Returns how many there are, or -1 if there
+/* Read the stops of a gradient. Returns how many there are, or 0 if there
  * isn't enough memory. */
 static int
 read_stops(Scene *s, uint32_t parent, Stop **stops)
@@ -128,17 +129,18 @@ read_stops(Scene *s, uint32_t parent, Stop **stops)
 	Style outer, style;
 	style_of(s, parent, &outer);
 	int count = 0;
-	for (uint32_t i = node_at(d, parent)->child; i; i = node_at(d, i)->next)
+	for (uint32_t i = node_at(d, parent)->child; i && charge(s, 2 * PRICE_NODE); i = node_at(d, i)->next)
 		count += node_at(d, i)->kind == E_STOP;
 	*stops = malloc(sizeof(Stop) * (size_t) (count ? count : 1));
 	if (!*stops)
-		return -1;
+		return 0;
 	int used = 0;
 	double last = 0;
-	for (uint32_t i = node_at(d, parent)->child; i && used < count; i = node_at(d, i)->next) {
+	for (uint32_t i = node_at(d, parent)->child; i && used < count && !s->status; i = node_at(d, i)->next) {
 		if (node_at(d, i)->kind != E_STOP)
 			continue;
-		find_style(s->sheet, d, i, &outer, &style);
+		charge(s, PRICE_STOP);
+		style_inside(s, i, &outer, &style);
 		const Attribute *a = find_attribute(d, node_at(d, i), A_OFFSET);
 		double offset = last;
 		if (a)
@@ -162,8 +164,9 @@ open_gradient(Scene *s, uint32_t number, const Place *here, const Box *object, d
 		return FALLBACK;
 	Stop *stops;
 	const int count = read_stops(s, parent, &stops);
-	if (count < 0) {
+	if (!count) {
 		fail(s, 413);
+		free(stops);
 		return 0;
 	}
 	Style style;
@@ -275,7 +278,7 @@ open_pattern(Scene *s, uint32_t number, const Place *here, const Box *object, do
 	const Area all = { 0, 0, columns > 0 ? columns : 1, rows > 0 ? rows : 1 };
 	const Transform moved = { w / all.right, 0, 0, h / all.bottom, x, y }, back = combine(&m, &moved);
 	Canvas tile = { 0 };
-	if (!invert(&back, &ink->place) || !open_canvas(&tile, all)) {
+	if (!invert(&back, &ink->place) || !open_layer(s, &tile, all)) {
 		close_canvas(&tile);
 		return 0;
 	}

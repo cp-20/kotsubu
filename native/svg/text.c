@@ -201,7 +201,7 @@ typedef struct {
 
 /* Returns whether there is a path for a textPath element. */
 static int
-open_rail(const Scene *s, uint32_t number, const Place *here, Rail *r)
+open_rail(Scene *s, uint32_t number, const Place *here, Rail *r)
 {
 	const Document *d = s->document;
 	const Node *n = node_at(d, number);
@@ -238,14 +238,14 @@ open_rail(const Scene *s, uint32_t number, const Place *here, Rail *r)
 	}
 	r->offset = l.value;
 	if (l.relative || given >= 0) {
-		const double length = outline_length(&r->outline, r->walk.precision);
+		const double length = outline_length(&r->outline, r->walk.precision, &s->work);
 		r->offset = l.relative ? l.value * length : l.value ? l.value * length / given : 0;
 	}
 	return 1;
 }
 
 static int
-has_rail(const Scene *s, uint32_t number, const Place *here)
+has_rail(Scene *s, uint32_t number, const Place *here)
 {
 	Rail r;
 	const int found = open_rail(s, number, here, &r);
@@ -262,18 +262,14 @@ find_on_rail(Scene *s, Rail *r, double distance, Point *at, Point *way)
 		return 0;
 	Walk *w = &r->walk;
 	if (distance < r->start) {
-		/* Letters can go back. This takes as long as a new element. */
-		s->work -= r->outline.count;
-		if (s->work < 0) {
-			s->work = 0;
-			fail(s, 413);
-			return 0;
-		}
+		/* Letters can go back. */
 		*w = (Walk) { .precision = w->precision };
 		r->start = r->length = 0;
 	}
 	w->outline = &r->outline;
 	while (!(r->length > 0) || distance > r->start + r->length) {
+		if (!charge(s, PRICE_STEP))
+			return 0;
 		const Point from = w->now;
 		Point to;
 		const int kind = walk(w, &to);
@@ -443,7 +439,8 @@ add_words(Words *w, Level *level, const Node *n)
 {
 	Scene *s = w->scene;
 	Text t = text_of(s->document, (Range) { n->first, n->count });
-	for (int c; !s->status && (c = next_character(&t)) >= 0;) {
+	const uint64_t price = PRICE_LETTER + (uint64_t) s->depth * PRICE_LEVEL;
+	for (int c; charge(s, price) && (c = next_character(&t)) >= 0;) {
 		if (c == '\t' || c == '\n' || c == '\r')
 			c = ' ';
 		if (c == ' ' && !level->keeps_spaces && w->after_space)
@@ -520,7 +517,7 @@ add_letters(Words *w, Level *level)
 	for (int i = 0; i < LINES; i++)
 		if (style->decoration >> i & 1)
 			level->lines[i] = level->node;
-	for (uint32_t i = n->child; i && !s->status; i = node_at(d, i)->next) {
+	for (uint32_t i = n->child; i && charge(s, PRICE_NODE); i = node_at(d, i)->next) {
 		const int kind = node_at(d, i)->kind;
 		if (kind == E_WORDS) {
 			/* Letters without a size are left out. */
@@ -532,7 +529,7 @@ add_letters(Words *w, Level *level)
 		if (!(kind == E_TSPAN || kind == E_A || (on_path && has_rail(s, i, w->here))) || !enter(s, i))
 			continue;
 		Style inside;
-		find_style(s->sheet, d, i, style, &inside);
+		style_inside(s, i, style, &inside);
 		if (!inside.hidden && !inside.flat && applies(s, node_at(d, i))) {
 			Place place = *level->place;
 			place.style = &inside;
@@ -882,10 +879,7 @@ draw_run(const Words *w, Target *t, const Run *run)
 	place.style = &style;
 	draw_line(w, t, run, LINE_OVER, style.all.visible);
 	draw_line(w, t, run, LINE_UNDER, style.all.visible);
-	Stroke line;
-	double dashes[MOST_DASHES];
-	const int lined = !t->clip && style.all.stroke.kind != PAINT_NONE && find_stroke(s, &place, &line, dashes);
-	const double reach = lined ? stroke_reach(&line) : 0, scale = run->size / FONT_UNITS;
+	const double reach = !t->clip && style.all.stroke.kind != PAINT_NONE ? find_reach(s, &place) : 0, scale = run->size / FONT_UNITS;
 	const Box glyph = {
 		FONT_LEFT * scale - reach, -FONT_TOP * scale - reach, FONT_RIGHT * scale + reach, -FONT_BOTTOM * scale + reach,
 	};

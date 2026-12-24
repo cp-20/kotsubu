@@ -1225,7 +1225,7 @@ shift_pixels(Canvas *to, const Canvas *from, const Canvas *map, double x, double
 /* ---- Noise ---- */
 
 /* The random numbers of the specification */
-enum { NOISE_SIZE = 256, NOISE_START = 4096, MOST_OCTAVES = 24 };
+enum { NOISE_SIZE = 256, NOISE_START = 4096 };
 
 typedef struct {
 	uint8_t order[NOISE_SIZE];

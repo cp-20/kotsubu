@@ -404,16 +404,16 @@ find_function(const Scene *s, const Node *n, float values[256])
 }
 
 static void
-find_functions(const Scene *s, const Node *n, float tables[4][256])
+find_functions(Scene *s, const Node *n, float tables[4][256])
 {
 	for (int i = 0; i < 4; i++)
 		for (int k = 0; k < 256; k++)
 			tables[i][k] = (float) k / 255;
-	for (uint32_t i = n->child; i; i = node_at(s->document, i)->next) {
+	for (uint32_t i = n->child; i && charge(s, PRICE_NODE); i = node_at(s->document, i)->next) {
 		const Node *child = node_at(s->document, i);
 		const int kind = child->kind;
 		const int part = kind == E_FE_FUNC_R ? 0 : kind == E_FE_FUNC_G ? 1 : kind == E_FE_FUNC_B ? 2 : kind == E_FE_FUNC_A ? 3 : -1;
-		if (part >= 0)
+		if (part >= 0 && charge(s, PRICE_FUNCTION))
 			find_function(s, child, tables[part]);
 	}
 }
@@ -463,6 +463,7 @@ add_element(Reader *r, uint32_t number)
 	const int linear = style->all.linear_filter, kind = n->kind;
 	const uint32_t flood = with_opacity(style->flood, style->flood_opacity);
 	r->last = last_step(r);
+	charge(s, PRICE_ELEMENT + (uint64_t) f->count * PRICE_NODE);
 	int first = -1, second = -1;
 	Box around = r->region;
 	double v[2] = { 0, 0 };
@@ -506,9 +507,10 @@ add_element(Reader *r, uint32_t number)
 	}
 	case E_FE_MERGE: {
 		int below = -1, all = 1;
-		for (uint32_t i = n->child; i; i = node_at(s->document, i)->next) {
+		for (uint32_t i = n->child; i && charge(s, PRICE_NODE); i = node_at(s->document, i)->next) {
 			if (node_at(s->document, i)->kind != E_FE_MERGE_NODE)
 				continue;
+			charge(s, PRICE_ELEMENT + (uint64_t) f->count * PRICE_NODE);
 			const int top = find_input(r, node_at(s->document, i), A_IN);
 			if (is_input(r, top))
 				all = 0;
@@ -667,21 +669,21 @@ add_filter(Reader *r, uint32_t number)
 	r->drawn = region;
 	add_source(r, &region);
 	step_at(r->filter, r->source)->node = itself;
-	for (; i && !s->status; i = node_at(d, i)->next) {
+	for (; i && charge(s, PRICE_NODE); i = node_at(d, i)->next) {
 		n = node_at(d, i);
 		if (!is_effect(n->kind))
 			continue;
 		if (n->kind == E_FE_IMAGE && is_busy(s, find_link(s, n)))
 			return -1;
 		Style own;
-		find_style(s->sheet, d, i, &style, &own);
+		style_inside(s, i, &style, &own);
 		r->place.style = &own;
 		add_element(r, i);
 	}
 	return 1;
 }
 
-int
+APART int
 open_filter(Scene *s, Filter *f, const Place *here, const Box *object, const Box *drawn)
 {
 	const Document *d = s->document;
@@ -758,10 +760,19 @@ reach_of(double v)
 	return limited(fabs(v) / 2, FAR) + 1;
 }
 
+/* Whether transparent pixels become visible because of their alpha */
+static APART int
+adds_alpha(Scene *s, const Step *e)
+{
+	float tables[4][256];
+	find_functions(s, node_at(s->document, e->node), tables);
+	return tables[3][0] > 0;
+}
+
 /* Where a step can leave something else than transparent pixels, if its inputs
  * have them in this area */
 static Area
-filled_area(const Scene *s, const Step *e, Area a)
+filled_area(Scene *s, const Step *e, Area a)
 {
 	switch (e->kind) {
 	case E_FE_OFFSET:
@@ -779,11 +790,8 @@ filled_area(const Scene *s, const Step *e, Area a)
 	case E_FE_MERGE:
 	case E_FE_BLEND:
 		return a;
-	case E_FE_COMPONENT_TRANSFER: {
-		float tables[4][256];
-		find_functions(s, node_at(s->document, e->node), tables);
-		return tables[3][0] > 0 ? e->limits : a;
-	}
+	case E_FE_COMPONENT_TRANSFER:
+		return adds_alpha(s, e) ? e->limits : a;
 	default:
 		return e->limits;
 	}
@@ -814,7 +822,7 @@ read_area(const Step *e, int which, const Step *from)
 	}
 }
 
-Area
+APART Area
 plan_filter(Scene *s, Filter *f, const Box *drawn, Area wanted)
 {
 	const Box moved = move_box(&f->place.matrix, drawn);
@@ -848,17 +856,18 @@ plan_filter(Scene *s, Filter *f, const Box *drawn, Area wanted)
 
 /* The pixels of an earlier step in linear RGB or sRGB */
 static const Canvas *
-picture_of(Step *e, int linear)
+picture_of(Scene *s, Step *e, int linear)
 {
 	if (e->linear == linear || e->black)
 		return &e->canvas;
 	if (e->other.pixels)
 		return &e->other;
 	const size_t count = (size_t) e->canvas.count;
+	charge(s, count * PRICE_FILTER);
 	Canvas *c = &e->canvas;
 	if (e->uses > 1) {
 		c = &e->other;
-		if (!open_canvas(c, e->canvas.all))
+		if (!open_layer(s, c, e->canvas.all))
 			return c;
 		memcpy(c->pixels, e->canvas.pixels, sizeof(uint32_t) * count);
 	} else {
@@ -961,7 +970,7 @@ find_noise(const Scene *s, const Filter *f, const Step *e, Noise *l)
 	find_number(s, n, A_SEED, &seed);
 	*l = (Noise) {
 		.left = m->e, .top = m->f, .across = v[0] / m->a, .down = v[1] / m->d,
-		.octaves = octaves < 0 ? 1 : limited(octaves + 0.5, 64), .seed = (int64_t) fmin(fmax(seed, INT32_MIN), INT32_MAX),
+		.octaves = octaves < 0 ? 1 : limited(octaves + 0.5, MOST_OCTAVES), .seed = (int64_t) fmin(fmax(seed, INT32_MIN), INT32_MAX),
 		.fractal = find_word(s, n, A_TYPE, "turbulence fractalNoise", 0),
 		.stitched = find_word(s, n, A_STITCH_TILES, "noStitch stitch", 0), .tile = e->cell,
 	};
@@ -992,6 +1001,61 @@ draw_linked(Scene *s, const Filter *f, Step *e)
 	}
 }
 
+static APART void
+run_functions(Scene *s, const Step *e, Canvas *to, const Canvas *from)
+{
+	float tables[4][256];
+	find_functions(s, node_at(s->document, e->node), tables);
+	map_pixels(to, from, tables);
+}
+
+static APART int
+run_weights(Scene *s, const Step *e, Canvas *to, const Canvas *from)
+{
+	Weights w;
+	if (find_weights(s, e, &w))
+		return sum_pixels(to, from, &w);
+	move_pixels(to, from, 0, 0);
+	return 1;
+}
+
+static APART int
+run_noise(Scene *s, const Filter *f, const Step *e, Canvas *to)
+{
+	Noise n;
+	find_noise(s, f, e, &n);
+	if (!charge(s, (uint64_t) to->count * (uint64_t) n.octaves * PRICE_OCTAVE))
+		return 0;
+	make_noise(to, &n);
+	return 1;
+}
+
+static APART int
+run_light(Scene *s, const Filter *f, const Step *e, Canvas *to, const Canvas *from)
+{
+	Light l;
+	find_light(s, f, e, &l);
+	return light_pixels(to, from, &l);
+}
+
+/* What it costs to compute the pixels of a step from those of its inputs */
+static uint64_t
+price_of(const Step *e, const Canvas *a, const Canvas *b)
+{
+	const uint64_t all = (uint64_t) e->canvas.count, read = (a ? (uint64_t) a->count : 0) + (b ? (uint64_t) b->count : 0);
+	switch (e->kind) {
+	case E_FE_CONVOLVE_MATRIX:
+		return (all + read) * PRICE_FILTER + all * (uint64_t) (e->width * e->height) * PRICE_WEIGHT;
+	case E_FE_TURBULENCE:
+		return all * PRICE_OCTAVE;
+	case E_FE_DIFFUSE_LIGHTING:
+	case E_FE_SPECULAR_LIGHTING:
+		return all * PRICE_LIGHT;
+	default:
+		return (all + read) * PRICE_FILTER;
+	}
+}
+
 /* Compute the pixels of a step. Returns whether there was enough memory. */
 static int
 run_step(Scene *s, Filter *f, Step *e)
@@ -1005,9 +1069,9 @@ run_step(Scene *s, Filter *f, Step *e)
 		first_linear = first->linear;
 	if (e->kind == E_FE_DISPLACEMENT_MAP)
 		second_linear = e->mode;
-	const Canvas *a = e->reads[0] >= 0 ? picture_of(first, first_linear) : NULL;
-	const Canvas *b = e->reads[1] >= 0 ? picture_of(second, second_linear) : NULL;
-	if (!to->pixels || (a && !a->pixels) || (b && !b->pixels))
+	const Canvas *a = e->reads[0] >= 0 ? picture_of(s, first, first_linear) : NULL;
+	const Canvas *b = e->reads[1] >= 0 ? picture_of(s, second, second_linear) : NULL;
+	if (!to->pixels || (a && !a->pixels) || (b && !b->pixels) || !charge(s, price_of(e, a, b)))
 		return 0;
 	switch (e->kind) {
 	case STEP_ALPHA:
@@ -1029,12 +1093,9 @@ run_step(Scene *s, Filter *f, Step *e)
 	case E_FE_COLOR_MATRIX:
 		mix_pixels(to, a, e->matrix);
 		return 1;
-	case E_FE_COMPONENT_TRANSFER: {
-		float tables[4][256];
-		find_functions(s, node_at(s->document, e->node), tables);
-		map_pixels(to, a, tables);
+	case E_FE_COMPONENT_TRANSFER:
+		run_functions(s, e, to, a);
 		return 1;
-	}
 	case E_FE_MERGE:
 	case E_FE_BLEND:
 		move_pixels(to, b, 0, 0);
@@ -1047,13 +1108,8 @@ run_step(Scene *s, Filter *f, Step *e)
 			return spread_pixels(to, a, (int) e->x, (int) e->y, e->mode);
 		move_pixels(to, a, 0, 0);
 		return 1;
-	case E_FE_CONVOLVE_MATRIX: {
-		Weights w;
-		if (find_weights(s, e, &w))
-			return sum_pixels(to, a, &w);
-		move_pixels(to, a, 0, 0);
-		return 1;
-	}
+	case E_FE_CONVOLVE_MATRIX:
+		return run_weights(s, e, to, a);
 	case E_FE_DISPLACEMENT_MAP: {
 		const Node *n = node_at(s->document, e->node);
 		const int parts[2] = { find_word(s, n, A_X_CHANNEL_SELECTOR, "R G B A", 3), find_word(s, n, A_Y_CHANNEL_SELECTOR, "R G B A", 3) };
@@ -1061,18 +1117,11 @@ run_step(Scene *s, Filter *f, Step *e)
 		shift_pixels(to, a, b, e->x, e->y, parts);
 		return 1;
 	}
-	case E_FE_TURBULENCE: {
-		Noise n;
-		find_noise(s, f, e, &n);
-		make_noise(to, &n);
-		return 1;
-	}
+	case E_FE_TURBULENCE:
+		return run_noise(s, f, e, to);
 	case E_FE_DIFFUSE_LIGHTING:
-	case E_FE_SPECULAR_LIGHTING: {
-		Light l;
-		find_light(s, f, e, &l);
-		return light_pixels(to, a, &l);
-	}
+	case E_FE_SPECULAR_LIGHTING:
+		return run_light(s, f, e, to, a);
 	case E_FE_IMAGE:
 		draw_linked(s, f, e);
 		return 1;
@@ -1082,7 +1131,7 @@ run_step(Scene *s, Filter *f, Step *e)
 	}
 }
 
-void
+APART void
 run_filter(Scene *s, Filter *f, Canvas *layer)
 {
 	f->steps[0].canvas = *layer;
@@ -1095,7 +1144,7 @@ run_filter(Scene *s, Filter *f, Canvas *layer)
 		if (!e->uses)
 			continue;
 		const int empty = no_area(e->area);
-		if (!open_canvas(&e->canvas, e->area) || (!empty && !run_step(s, f, e)))
+		if (!open_layer(s, &e->canvas, e->area) || (!empty && !run_step(s, f, e)))
 			fail(s, 413);
 		for (int k = 0; k < 2 && !empty; k++)
 			if (e->reads[k] >= 0 && !--step_at(f, e->reads[k])->uses)
@@ -1106,7 +1155,7 @@ run_filter(Scene *s, Filter *f, Canvas *layer)
 			s->busy[f->steps[i].node] &= (uint8_t) ~s->mark;
 	Step *last = &f->steps[f->count - 1];
 	if (last->canvas.pixels) {
-		*layer = *picture_of(last, 0);
+		*layer = *picture_of(s, last, 0);
 		last->canvas = (Canvas) { 0 };
 	}
 }

@@ -6,6 +6,7 @@
 #include "../svg/path.h"
 #include "../svg/picture.h"
 #include "../svg/svg.h"
+#include "../svg/work.h"
 #include "check.h"
 #include <time.h>
 
@@ -1152,6 +1153,58 @@ files(void)
 	}
 }
 
+/* What takes long has its price each time, so that no file can have as much of
+ * it as it likes. The content is repeated after what comes before it. */
+static void
+prices(void)
+{
+	enum { ALL = EDGE * EDGE, MANY = 20 };
+	static const struct {
+		const char *before, *content;
+		double least;
+	} costly[] = {
+		{ "", "<g/>", PRICE_ELEMENT },
+		{ "<defs><g id='a'><g/><g/><g/></g></defs>", "<use href='#a'/>", 5 * PRICE_ELEMENT },
+		{ "<g id='a'><desc/><desc/><desc/><desc/><desc/><desc/><desc/><desc/><desc/><desc/></g>", "<use href='#a'/>", 2 * PRICE_ELEMENT + 10 * PRICE_NODE },
+		{ "<style>g g g g{fill:red}</style>", "<g/>", PRICE_ELEMENT + PRICE_RULE + PRICE_CONDITION },
+		{ "<path id='a' d='M0 0L1 1L2 2L3 3L4 4L5 5L6 6L7 7L8 8'/>", "<use href='#a'/>", 2 * PRICE_ELEMENT + 34 * PRICE_CHARACTER + 9 * PRICE_EDGE + 16 * PRICE_ROW },
+		{ "", "<path fill='none' stroke='red' stroke-dasharray='.1' d='M0 9H40'/>", 400 * PRICE_STEP },
+		{ "", "<rect " EVERY "/>", ALL * PRICE_COLOR },
+		{ "<linearGradient id='a'>" STOPS "</linearGradient>", "<rect " EVERY " fill='url(#a)'/>", ALL * PRICE_LINEAR + 2 * PRICE_STOP },
+		{ "<radialGradient id='a'>" STOPS "</radialGradient>", "<rect " EVERY " fill='url(#a)'/>", ALL * PRICE_RADIAL + 2 * PRICE_STOP },
+		{ "<pattern id='a' width='1' height='1'><rect " EVERY "/></pattern>", "<rect " EVERY " fill='url(#a)'/>", ALL * (PRICE_SMOOTH + PRICE_LAYER + PRICE_COLOR) },
+		{ "", "<g opacity='.5'><rect " EVERY "/><rect " EVERY "/></g>", ALL * (PRICE_LAYER + 2 * PRICE_COLOR) },
+		{ "", "<g style='mix-blend-mode:hue'><rect " EVERY "/></g>", ALL * (PRICE_LAYER + PRICE_BLEND) },
+		{ "<mask id='a'><rect " EVERY "/></mask>", "<rect " EVERY " mask='url(#a)'/>", ALL * (2 * PRICE_LAYER + PRICE_FILTER) },
+		{ "<clipPath id='a'><circle r='40'/></clipPath>", "<rect " EVERY " clip-path='url(#a)'/>", ALL * 2 * PRICE_LAYER },
+		{ FILTER("<feGaussianBlur stdDeviation='3'/>"), "<rect " EVERY " filter='url(#a)'/>", ALL * PRICE_FILTER },
+		{ FILTER("<feMorphology radius='3'/>"), "<rect " EVERY " filter='url(#a)'/>", ALL * PRICE_FILTER },
+		{ FILTER("<feConvolveMatrix order='5' kernelMatrix='1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'/>"), "<rect " EVERY " filter='url(#a)'/>", ALL * 25 * PRICE_WEIGHT },
+		{ FILTER("<feTurbulence baseFrequency='.1' numOctaves='9'/>"), "<rect " EVERY " filter='url(#a)'/>", ALL * 9 * PRICE_OCTAVE },
+		{ FILTER("<feDiffuseLighting><feDistantLight/></feDiffuseLighting>"), "<rect " EVERY " filter='url(#a)'/>", ALL * PRICE_LIGHT },
+		{ FILTER("<feComponentTransfer><feFuncR type='gamma'/><feFuncR type='gamma'/></feComponentTransfer>"), "<rect " EVERY " filter='url(#a)'/>", 2 * PRICE_FUNCTION },
+		{ "", "<text y='9'>abcdefghi</text>", 9 * PRICE_LETTER },
+		{ "<path id='a' d='M0 0L1 1L2 2L3 3L4 4L5 5L6 6L7 7L8 8L99 99'/>", "<text><textPath href='#a'>ab</textPath></text>", 2 * PRICE_LETTER + 9 * PRICE_STEP },
+		{ "<marker id='a'/>", "<path marker-mid='url(#a)' d='M0 0L1 1L2 2L3 3L4 4'/>", 3 * PRICE_ELEMENT },
+		{ "", "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", 80 * 40 * PRICE_LOADED },
+	};
+	for (size_t i = 0; i < sizeof(costly) / sizeof(costly[0]); i++) {
+		uint64_t work[2];
+		for (int k = 0; k < 2; k++) {
+			length = 0;
+			add("<svg xmlns='http://www.w3.org/2000/svg' " EVERY ">%s", costly[i].before);
+			for (int n = 0; n < k * MANY; n++)
+				add("%s", costly[i].content);
+			add("</svg>");
+			Drawing g = draw_file(0, 0, DRAW_PIXELS);
+			work[k] = g.pixels ? g.work : 0;
+			close_drawing(&g);
+		}
+		if (!work[0] || work[1] < work[0] + MANY * costly[i].least || work[1] > MOST_WORK / 100)
+			fail("%s costs %.0f instead of %.0f", costly[i].content, ((double) work[1] - (double) work[0]) / MANY, costly[i].least);
+	}
+}
+
 /* A filter needs pixels that are far outside of the picture. So the layer of
  * its element is wider than any picture. */
 static void
@@ -1537,6 +1590,7 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 1000);
 	names();
 	files();
+	prices();
 	wide_layers();
 	cleaned();
 	same_places();

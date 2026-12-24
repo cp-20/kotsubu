@@ -772,10 +772,10 @@ PROMISE(
 }
 
 void
-find_style(const Sheet *sheet, const Document *d, uint32_t number, const Style *parent, Style *s)
+find_style(const Sheet *sheet, const Document *d, uint32_t number, const Style *parent, Style *s, Work *left)
 {
 	Properties p;
-	find_properties(sheet, d, number, &p);
+	find_properties(sheet, d, number, &p, left);
 	*s = initial_style;
 	s->all = parent->all;
 	const Node *n = node_at(d, number);

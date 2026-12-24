@@ -213,10 +213,12 @@ typedef struct {
 
 #define SHAPE(s) (object(s, sizeof(Shape)) && OUTLINE((s)->outline) && ((s)->line == NULL || STROKE((s)->line)))
 
-void paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
+/* This takes some of the work that is `left`. The shape isn't complete if there
+ * is nothing left after it. */
+void paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Work *left)
 PROMISE(
-	needs(CANVAS(c) && BRUSH(b) && SHAPE(s) && INK(ink))
-	writes(whole(b->cells), whole(b->row); CANVAS_STATE(c))
+	needs(CANVAS(c) && BRUSH(b) && SHAPE(s) && INK(ink) && object(left, sizeof(Work)))
+	writes(whole(b->cells), whole(b->row), *left; CANVAS_STATE(c))
 );
 
 /* Put a canvas on top of another one, as a whole. `mode` is one of BLEND_*. */

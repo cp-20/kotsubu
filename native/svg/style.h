@@ -72,11 +72,11 @@ extern const Style initial_style;
 
 /* Find out the style of an element inside of one with the style `parent`. Its
  * numbers of nodes and its ranges can be anything, so node_at() and text_of()
- * check them. */
-void find_style(const Sheet *s, const Document *d, uint32_t number, const Style *parent, Style *style)
+ * check them. It takes some of the work that is `left`. */
+void find_style(const Sheet *s, const Document *d, uint32_t number, const Style *parent, Style *style, Work *left)
 PROMISE(
-	needs(SHEET(s) && DOCUMENT(d) && object(parent, sizeof(Style)) && object(style, sizeof(Style)))
-	writes(*style)
+	needs(SHEET(s) && DOCUMENT(d) && object(parent, sizeof(Style)) && object(style, sizeof(Style)) && object(left, sizeof(Work)))
+	writes(*style, *left)
 );
 
 /* One of the functions that `filter` can have, like blur(5px) */

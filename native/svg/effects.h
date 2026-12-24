@@ -105,6 +105,7 @@ PROMISE(
 	writes(CANVAS_STATE(to))
 );
 
+enum { MOST_OCTAVES = 24 };
 typedef struct {
 	double left, top;           /* where the pattern begins, in pixels */
 	double across, down;        /* how often it changes per pixel */

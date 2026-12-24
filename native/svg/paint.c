@@ -323,7 +323,7 @@ make_shades(Shade *shades, const Stop *stops, int count, int linear, double opac
 	return used + 1;
 }
 
-/* The part of a gradient at a place, beginning the search at another part */
+/* The part of a gradient at a place. That is mostly part i or one close to it. */
 static inline int
 shade_at(const Ink *ink, double at, int i)
 PROMISE(
@@ -332,13 +332,27 @@ PROMISE(
 	gives(returned >= 0 && returned < ink->count)
 )
 {
-	while (i > 0 && at < ink->shades[i].start)
-	LOOP(writes(i) keeps(i >= 0 && i < ink->count) lessens(i))
-		i--;
-	while (i + 1 < ink->count && at >= ink->shades[i + 1].start)
-	LOOP(writes(i) keeps(i >= 0 && i < ink->count) lessens(ink->count - i))
-		i++;
-	return i;
+	for (int tries = 0; tries < 8; tries++)
+	LOOP(writes(tries, i) keeps(tries >= 0 && tries <= 8 && i >= 0 && i < ink->count) lessens(8 - tries))
+	{
+		if (i > 0 && at < ink->shades[i].start)
+			i--;
+		else if (i + 1 < ink->count && at >= ink->shades[i + 1].start)
+			i++;
+		else
+			return i;
+	}
+	int low = 0, high = ink->count - 1;
+	while (low < high)
+	LOOP(writes(low, high) keeps(low >= 0 && low <= high && high < ink->count) lessens(high - low))
+	{
+		const int middle = (low + high + 1) / 2;
+		if (at >= ink->shades[middle].start)
+			low = middle;
+		else
+			high = middle - 1;
+	}
+	return low;
 }
 
 /* A color with parts from 0 to 255 and straight alpha, as a pixel */
@@ -741,15 +755,34 @@ PROMISE(
 	paint_at(c, left + from, y, colors + from, 0, cells + from, to - from, even_odd);
 }
 
+/* What a pixel of this ink costs */
+static uint32_t
+price_of(const Ink *ink)
+{
+	if (ink->kind == INK_PICTURE)
+		return ink->smooth == SMOOTH_CUBIC ? PRICE_SMOOTH : PRICE_RADIAL;
+	if (ink->kind == INK_COLOR)
+		return PRICE_COLOR;
+	/* If it repeats, each pixel can be in another part. */
+	return (ink->kind == INK_LINEAR ? PRICE_LINEAR : PRICE_RADIAL) + (ink->spread != SPREAD_PAD ? PRICE_SPREAD : 0);
+}
+
+static uint64_t
+pixels_of(const Drawn *d)
+{
+	return d->left < d->right && d->top < d->bottom ? (uint64_t) (d->right - d->left) * (uint64_t) (d->bottom - d->top) : 0;
+}
+
 /* Paint what is in a part with not more cells than the brush has. */
 static void
-paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height)
+paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height, Work *work)
 PROMISE(
 	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && PLACED(c, left, top, width) && FITS(width, height, b->count))
-	writes(whole(b->cells), whole(b->row), whole(c->pixels))
+	needs(object(work, sizeof(Work)))
+	writes(whole(b->cells), whole(b->row), whole(c->pixels), *work)
 )
 {
-	Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp };
+	Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp, .most = *work };
 	Transform place = s->place;
 	place.e -= left;
 	place.f -= top;
@@ -757,6 +790,7 @@ PROMISE(
 		cover_stroke(&cover, s->outline, s->line, &place);
 	else
 		cover_outline(&cover, s->outline, &place);
+	spend(work, cover.spent + price_of(ink) * pixels_of(&cover.drawn));
 	for (int row = cover.drawn.top; row < cover.drawn.bottom; row++)
 	LOOP(
 		writes(row, whole(b->cells), whole(b->row), whole(c->pixels))
@@ -768,28 +802,28 @@ PROMISE(
 
 /* Paint what is in an area with at most MOST_SIDE columns. */
 static void
-paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area)
+paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area, Work *work)
 PROMISE(
-	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink))
+	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && object(work, sizeof(Work)))
 	needs(PART_OF(area, c->all) && area.left < area.right && area.right - area.left <= MOST_SIDE)
-	writes(whole(b->cells), whole(b->row), whole(c->pixels))
+	writes(whole(b->cells), whole(b->row), whole(c->pixels), *work)
 )
 {
 	const int width = area.right - area.left;
-	for (int top = area.top, rows; top < area.bottom; top += rows)
+	for (int top = area.top, rows; top < area.bottom && *work; top += rows)
 	LOOP(
-		writes(top, rows, whole(b->cells), whole(b->row), whole(c->pixels))
+		writes(top, rows, whole(b->cells), whole(b->row), whole(c->pixels), *work)
 		keeps(top >= area.top && top <= area.bottom)
 		lessens(area.bottom - top)
 	)
 	{
 		rows = rows_that_fit(b->count, width, area.bottom - top);
-		paint_band(c, b, s, ink, area.left, top, width, rows);
+		paint_band(c, b, s, ink, area.left, top, width, rows, work);
 	}
 }
 
 void
-paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
+paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Work *work)
 {
 	const Transform *m = &s->place;
 	Box box = outline_bounds(s->outline, m);
@@ -803,13 +837,13 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 	/* The layers of filters can be wider than any picture. */
 	for (int left = area.left; left < area.right; left += MOST_SIDE)
 	LOOP(
-		writes(left, whole(b->cells), whole(b->row), whole(c->pixels))
+		writes(left, whole(b->cells), whole(b->row), whole(c->pixels), *work)
 		keeps(left >= area.left && left < area.right + MOST_SIDE)
 		lessens(area.right + MOST_SIDE - left)
 	)
 	{
 		const int right = area.right - left < MOST_SIDE ? area.right : left + MOST_SIDE;
-		paint_area(c, b, s, ink, (Area) { left, area.top, right, area.bottom });
+		paint_area(c, b, s, ink, (Area) { left, area.top, right, area.bottom }, work);
 	}
 }
 

@@ -4,10 +4,12 @@
 #include "paint.h"
 #include "picture.h"
 
-enum {
-	MOST_DEPTH = 64,            /* of elements inside of each other, also through links */
-	MOST_WORK = 1 << 20,        /* How many elements can be drawn or measured. */
-};
+enum { MOST_DEPTH = 64 };       /* of elements inside of each other, also through links */
+
+/* Elements inside of each other are functions inside of each other, which share
+ * a small stack. So large arrays belong into functions that draw nothing else,
+ * and the compiler must not add those to the ones which do. */
+#define APART __attribute__((noinline))
 
 typedef struct {
 	const Document *document;
@@ -17,7 +19,7 @@ typedef struct {
 	/* The rest changes while something is drawn. */
 	uint8_t mark;               /* the bit of them that is used now */
 	int depth;                  /* of those */
-	int work;                   /* how much is left of MOST_WORK */
+	Work work;                  /* how much is left of MOST_WORK */
 	int status;                 /* an HTTP status, or 0 while everything goes well */
 	uint32_t shown;             /* the last element with a picture, */
 	Picture picture;            /* and this picture */
@@ -97,6 +99,15 @@ PROMISE(
 );
 void fail(Scene *s, int status)
 PROMISE(needs(object(s, sizeof(Scene))) writes(s->status));
+/* Pay for something, see work.h. Returns whether to go on. */
+static inline int
+charge(Scene *s, uint64_t price)
+PROMISE(needs(object(s, sizeof(Scene))) writes(s->work, s->status))
+{
+	if (!spend(&s->work, price))
+		fail(s, 413);
+	return !s->status;
+}
 
 /* Draw the children of an element, or an element with a style and a place of
  * its own, including its opacity, clip path, mask and filter. These promises
@@ -122,19 +133,30 @@ void draw_element(Scene *s, Target *t, uint32_t number, const Place *outside);
 void move_place(Place *p);
 /* Whether everything is available that an element requires */
 int applies(const Scene *s, const Node *n);
+/* The style of an element inside of one with the style `parent` */
+static inline void
+style_inside(Scene *s, uint32_t number, const Style *parent, Style *style)
+PROMISE(
+	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && object(parent, sizeof(Style)) && object(style, sizeof(Style)))
+	writes(*style, s->work, s->status)
+)
+{
+	find_style(s->sheet, s->document, number, parent, style, &s->work);
+	charge(s, 0);
+}
 /* The style of an element which isn't drawn itself, with what it inherits from
  * those around it */
-void style_of(const Scene *s, uint32_t number, Style *style)
+void style_of(Scene *s, uint32_t number, Style *style)
 PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && object(style, sizeof(Style)))
-	writes(*style)
+	writes(*style, s->work, s->status)
 );
 /* The style of an element inside of another one, or this one itself, whose
  * style is known */
-void style_in(const Scene *s, uint32_t outer, const Style *given, uint32_t number, Style *style)
+void style_in(Scene *s, uint32_t outer, const Style *given, uint32_t number, Style *style)
 PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && object(given, sizeof(Style)) && object(style, sizeof(Style)))
-	writes(*style)
+	writes(*style, s->work, s->status)
 );
 
 /* ---- Attributes ---- */
@@ -172,11 +194,11 @@ int find_transform(const Scene *s, const Node *n, int name, Transform *m);
 /* Gradients, patterns and filters can link to others, and take over what they
  * don't say themselves. This is the next one, or NULL. */
 enum { MOST_LINKS = 32 };
-const Node *next_owner(const Scene *s, const Node *n);
+const Node *next_owner(Scene *s, const Node *n);
 /* A length from the first of them that has a valid one. Coordinates of a
  * gradient are only from the same kind. */
-void take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v);
-int take_word(const Scene *s, const Node *n, int name, const char *words, int missing);
+void take_unit(Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v);
+int take_word(Scene *s, const Node *n, int name, const char *words, int missing);
 
 int find_view_box(const Scene *s, const Node *n, Box *box)
 PROMISE(needs(GIVEN(s, n) && object(box, sizeof(Box))) writes(*box));
@@ -200,6 +222,16 @@ scale_down(const Transform *m)
 
 /* ---- Paint ---- */
 
+/* An empty layer. Returns whether to go on. */
+int open_layer(Scene *s, Canvas *c, Area all);
+/* Paint a shape on it. */
+static inline void
+paint_shape(Scene *s, Canvas *c, const Shape *shape, const Ink *ink)
+{
+	paint(c, &s->brush, shape, ink, &s->work);
+	charge(s, 0);
+}
+
 /* Prepare the ink for an element with this box around its shapes. Returns
  * whether there is something to paint with. Free it with close_ink(). */
 int open_ink(Scene *s, const Paint *p, const Place *here, const Box *object, double opacity, Ink *ink);
@@ -218,6 +250,8 @@ int outline_shape(const Scene *s, const Node *n, const Place *p, Outline *o);
 /* The line of a style. `dashes` gets MOST_DASHES values. Returns whether it
  * can be seen. */
 int find_stroke(const Scene *s, const Place *p, Stroke *line, double *dashes);
+/* How far this line reaches away from an outline, or 0 if it can't be seen */
+double find_reach(const Scene *s, const Place *p);
 /* Paint or measure an outline with everything that its style says. */
 void draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, const Node *shape);
 void draw_markers(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, double width)
