@@ -76,9 +76,9 @@ export function pngFile({ w, h, frames, plays, profile, orientation = 1 }) {
         chunk("IDAT", deflateSync(rowsOf(frames[0]))), chunk("IEND")]);
 }
 
-// What a PNG file with 8 bits shows after each of its frames, as RGBA. Our own ones never restore anything.
+// What a PNG file with up to 8 bits shows after each of its frames, as RGBA. Our own ones never restore anything.
 export function readPng(file) {
-    const size = [file.readUInt32BE(16), file.readUInt32BE(20)], type = file[25], frames = [];
+    const size = [file.readUInt32BE(16), file.readUInt32BE(20)], depth = file[24], type = file[25], frames = [];
     let palette, clear = Buffer.alloc(0), frame = { place: [...size, 0, 0], blend: 0, data: [] };
     for (let at = 8; at < file.length; at += file.readUInt32BE(at) + 12) {
         const name = file.toString("latin1", at + 4, at + 8), data = file.subarray(at + 8, at + 8 + file.readUInt32BE(at));
@@ -90,26 +90,28 @@ export function readPng(file) {
             frame.data.push(name === "IDAT" ? data : data.subarray(4));
         }
     }
-    const samples = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], [w, h] = size;
+    const samples = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], [w, h] = size, most = (1 << depth) - 1, unit = Math.ceil(samples * depth / 8);
     // The pixel in a file as RGBA
     const pixel = {
-        0: ([gray]) => [gray, gray, gray, 255], 2: ([r, g, b]) => [r, g, b, 255], 4: ([gray, a]) => [gray, gray, gray, a], 6: all => all,
+        0: ([gray]) => [gray, gray, gray, most].map(v => v * 255 / most), 2: ([r, g, b]) => [r, g, b, 255], 4: ([gray, a]) => [gray, gray, gray, a], 6: all => all,
         3: ([i]) => [...palette.subarray(3 * i, 3 * i + 3), clear[i] ?? 255],
     }[type];
-    if (!pixel || file[24] !== 8) throw new Error("This reader only knows files with 8 bits.");
+    if (!pixel || depth > 8 || file[28]) throw new Error("This reader only knows files with up to 8 bits that aren't interlaced.");
     let screen = Buffer.alloc(4 * w * h);
     return frames.map(({ place: [columns, rows, left, top], blend, data }) => {
-        const all = inflateSync(Buffer.concat(data)), line = 1 + samples * columns;
+        const all = inflateSync(Buffer.concat(data)), line = 1 + Math.ceil(samples * depth * columns / 8);
         screen = Buffer.from(screen);
         for (let y = 0; y < rows; y++) {
             const filter = all[y * line];
             for (let i = y * line + 1; i < (y + 1) * line; i++) {
-                const first = i - y * line <= samples, a = first ? 0 : all[i - samples], b = y ? all[i - line] : 0, c = first || !y ? 0 : all[i - line - samples];
+                const first = i - y * line <= unit, a = first ? 0 : all[i - unit], b = y ? all[i - line] : 0, c = first || !y ? 0 : all[i - line - unit];
                 const [pa, pb, pc] = [b - c, a - c, a + b - 2 * c].map(Math.abs);
                 all[i] += [0, a, b, a + b >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
             }
             for (let x = 0; x < columns; x++) {
-                const at = y * line + 1 + samples * x, color = pixel([...all.subarray(at, at + samples)]);
+                const at = samples * depth * x, from = y * line + 1 + (at >> 3);
+                // Only pixels with a single sample share a byte.
+                const color = pixel(depth < 8 ? [all[from] >> 8 - depth - at % 8 & most] : [...all.subarray(from, from + samples)]);
                 if (blend && color[3] === 0) continue;
                 if (blend && color[3] !== 255) throw new Error("Our files don't mix colors.");
                 screen.set(color, 4 * ((top + y) * w + left + x));
