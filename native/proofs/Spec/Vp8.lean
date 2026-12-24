@@ -13,10 +13,11 @@ namespace Kotsubu.Spec.Vp8
 
 /- ---- Predictions and residues (14.5) ---- -/
 
-/-- A plane while it's decoded, and its squares so far -/
+/-- A plane while it's decoded, and what was predicted for its squares of 4 × 4
+    samples so far -/
 structure Canvas where
   plane : Samples
-  pieces : Array Piece
+  predictions : Array (Array Nat)
 
 /-- Add a residue to the prediction of n × n samples, and put the sum at (x, y) (14.5) -/
 def Canvas.draw (canvas : Canvas) (x y n : Nat) (prediction : Array Nat) (residue : Array Int) : Canvas :=
@@ -24,20 +25,13 @@ def Canvas.draw (canvas : Canvas) (x y n : Nat) (prediction : Array Nat) (residu
     plane := (List.range (n * n)).foldl (init := canvas.plane) fun plane i =>
       plane.set (x + i % n) (y + i / n) (clamp255 (prediction[i]! + residue[i]!)) }
 
-/-- Remember what this square is made of -/
-def Canvas.note (canvas : Canvas) (number x y side : Nat) (prediction : Array Nat) (terms : List Term) : Canvas :=
-  let prediction := prediction.map fun (v : Nat) => (v : Rat)
-  { canvas with pieces := canvas.pieces.push { plane := number, x, y, side, prediction, terms } }
+/-- Square i of n × n samples, whose squares of 4 × 4 are numbered row by row -/
+def square (samples : Array Nat) (n i : Nat) : Array Nat :=
+  Array.ofFn fun k : Fin 16 => samples[n * (4 * (i / (n / 4)) + k.val / 4) + 4 * (i % (n / 4)) + k.val % 4]!
 
-/-- The patterns of a square of 4 × 4 samples with the levels and steps of a block -/
-def Block.terms (block : Block) : List Term :=
-  (List.range 16).map fun k => { pattern := dctPatterns[k]!, step := block.step k, level := block.levels[k]! }
-
-/-- The same for a macroblock with Y2 -/
-def macroblockTerms (y2 : Block) (y : Array Block) : List Term :=
-  (List.range 256).map fun n =>
-    let (block, k) := if n < 16 then (y2, n) else (y[(n - 16) / 15]!, (n - 16) % 15 + 1)
-    { pattern := macroblockPatterns[n]!, step := block.step k, level := block.levels[k]! }
+/-- Remember a prediction of n × n samples -/
+def Canvas.note (canvas : Canvas) (n : Nat) (prediction : Array Nat) : Canvas :=
+  { canvas with predictions := canvas.predictions ++ (Array.range (n / 4 * (n / 4))).map (square prediction n) }
 
 /-- The brightness of the macroblock at (x, y) -/
 def drawY (steps : Steps) (mb : MbHeader) (residue : Residue) (x y : Nat) (canvas : Canvas) : Read Canvas :=
@@ -53,29 +47,22 @@ def drawY (steps : Steps) (mb : MbHeader) (residue : Residue) (x y : Nat) (canva
       let column := i.val % 16
       let row := i.val / 16
       squares[4 * (row / 4) + column / 4]![4 * (row % 4) + column % 4]!
-    return (canvas.draw x y 16 prediction all).note 0 x y 16 prediction (macroblockTerms y2 blocks)
+    return (canvas.draw x y 16 prediction all).note 16 prediction
   | none =>
     -- Each subblock is predicted from the ones before (12.3).
     (List.range 16).foldlM (init := canvas) fun canvas i => do
       let block := Block.of 0 residue.y[i]! steps.mean steps.waves
       let square ← inverseDct block.products
       let prediction := predictInMacroblock canvas.plane x y i mb.bModes[i]!
-      let left := x + 4 * (i % 4)
-      let top := y + 4 * (i / 4)
-      return (canvas.draw left top 4 prediction square).note 0 left top 4 prediction block.terms
+      return (canvas.draw (x + 4 * (i % 4)) (y + 4 * (i / 4)) 4 prediction square).note 4 prediction
 
-/-- The color with this number, 1 or 2, of the macroblock at (x, y) in its plane -/
-def drawColor (number : Nat) (steps : Steps) (mode : MbMode) (levels : Array Levels) (x y : Nat) (canvas : Canvas) :
-    Read Canvas :=
-  let whole := predict canvas.plane x y 8 mode
-  (List.range 4).foldlM (init := canvas) fun canvas i => do
+/-- One of the colors of the macroblock at (x, y) in its plane -/
+def drawColor (steps : Steps) (mode : MbMode) (levels : Array Levels) (x y : Nat) (canvas : Canvas) : Read Canvas :=
+  let prediction := predict canvas.plane x y 8 mode
+  (List.range 4).foldlM (init := canvas.note 8 prediction) fun canvas i => do
     let block := Block.of 0 levels[i]! steps.colorMean steps.colorWaves
-    let square ← inverseDct block.products
-    let left := 4 * (i % 2)
-    let top := 4 * (i / 2)
-    let prediction := Array.ofFn fun k : Fin 16 => whole[8 * (top + k.val / 4) + left + k.val % 4]!
-    return (canvas.draw (x + left) (y + top) 4 prediction square).note number (x + left) (y + top) 4 prediction
-      block.terms
+    let residue ← inverseDct block.products
+    return canvas.draw (x + 4 * (i % 2)) (y + 4 * (i / 2)) 4 (square prediction 8 i) residue
 
 /- ---- The frame ---- -/
 
@@ -90,7 +77,7 @@ structure Frame where
 /-- Decode a plane whose macroblocks have n × n samples, but don't smooth it -/
 def Frame.draw (frame : Frame) (n : Nat) (one : Steps → MbHeader → Residue → (x y : Nat) → Canvas → Read Canvas) :
     Read Canvas :=
-  let empty : Canvas := { plane := .make (frame.w * n) (frame.h * n) fun _ _ => 0, pieces := #[] }
+  let empty : Canvas := { plane := .make (frame.w * n) (frame.h * n) fun _ _ => 0, predictions := #[] }
   (List.range (frame.w * frame.h)).foldlM (init := empty) fun canvas i =>
     let mb := frame.mbs[i]!
     one (frame.header.steps mb.segment) mb frame.residues[i]! (n * (i % frame.w)) (n * (i / frame.w)) canvas
@@ -111,14 +98,18 @@ def Frame.finish (frame : Frame) (n w h : Nat) (plane : Samples) : Grid UInt8 :=
   let smooth := if simple && n = 8 then plane else filterPlane simple frame.header.sharpness n frame.w mbs plane
   .make w h fun x y => .ofNat (smooth.at x y)
 
-/-- The segments that macroblocks can be in -/
-def Header.segments (h : Header) : List Nat := if h.segmentation.probs.isSome then List.range 4 else [0]
-
-/-- The filter with the largest level of all macroblocks that this header allows -/
-def Header.smoothing (h : Header) : Smoothing where
-  simple := h.simpleFilter
-  level := (h.segments.flatMap fun s => [h.filterLevelOf s false, h.filterLevelOf s true]).foldl max 0
-  sharpness := h.sharpness
+/-- What the file says about macroblock i, with the predictions of all planes -/
+def Frame.macroblock (frame : Frame) (y u v : Array (Array Nat)) (i : Nat) : Macroblock :=
+  let mb := frame.mbs[i]!
+  let residue := frame.residues[i]!
+  let levels (first : Nat) (levels : Levels) : Array Int := (Block.of first levels 0 0).levels
+  let hasY2 := mb.yMode.isSome
+  { steps := frame.header.steps mb.segment
+    smoothing := (frame.filtered i).level
+    plain := mb.yMode = some .dc && mb.uvMode = .dc
+    predictions := y.extract (16 * i) (16 * i + 16) ++ u.extract (4 * i) (4 * i + 4) ++ v.extract (4 * i) (4 * i + 4)
+    levels := residue.y.map (levels (if hasY2 then 1 else 0)) ++ (residue.u ++ residue.v).map (levels 0)
+    second := if hasY2 then some (levels 0 (residue.y2.getD [])) else none }
 
 /-- Read all partitions. Macroblocks cover the whole picture, so the last ones can be
     outside of it in part (9.1). -/
@@ -140,8 +131,8 @@ def readVp8 (f : File) : Read Video := do
   let tag ← readTag f
   let frame ← readFrame f tag
   let y ← frame.draw 16 drawY
-  let u ← frame.draw 8 fun steps mb residue => drawColor 1 steps mb.uvMode residue.u
-  let v ← frame.draw 8 fun steps mb residue => drawColor 2 steps mb.uvMode residue.v
+  let u ← frame.draw 8 fun steps mb residue => drawColor steps mb.uvMode residue.u
+  let v ← frame.draw 8 fun steps mb residue => drawColor steps mb.uvMode residue.v
   let colorW := (tag.width + 1) / 2
   let colorH := (tag.height + 1) / 2
   return {
@@ -151,8 +142,9 @@ def readVp8 (f : File) : Read Video := do
     u := frame.finish 8 colorW colorH u.plane
     v := frame.finish 8 colorW colorH v.plane
     alpha := none
-    pieces := (y.pieces ++ u.pieces ++ v.pieces).toList
-    steps := frame.header.segments.map frame.header.steps
-    smoothing := frame.header.smoothing }
+    macroblocks := .make frame.w frame.h fun column row =>
+      frame.macroblock y.predictions u.predictions v.predictions (row * frame.w + column)
+    simple := frame.header.simpleFilter
+    sharpness := frame.header.sharpness }
 
 end Kotsubu.Spec

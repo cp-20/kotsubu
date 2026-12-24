@@ -34,10 +34,11 @@ def sine (x : Rat) : Rat :=
 
 def cosine (x : Rat) : Rat := sine (x + pi / 2)
 
-/-- eˣ: 1 + x + x² / 2! + ... for x / 256, multiplied by itself 8 times -/
+/-- eˣ: 2ⁿ · (1 + r + r² / 2! + ...) for r = x - n · ln 2, which is at most 0.35 -/
 def exponential (x : Rat) : Rat :=
-  let small := series 1 (fun k => x / 256 / k) 16
-  (List.range 8).foldl (fun e _ => short (e * e)) small
+  let half : Rat := 0.6931471805599453094172321214581765680755
+  let n := (x / half + 1 / 2).floor
+  short ((2 : Rat) ^ n * series 1 (fun k => (x - n * half) / k) 20)
 
 /-- ln x for x > 0: 2 (z + z³ / 3 + z⁵ / 5 + ...) for z = (x - 1) / (x + 1),
     after dividing by a power of two -/
@@ -55,7 +56,9 @@ def power (x y : Rat) : Rat := if x ≤ 0 then 0 else exponential (y * logarithm
 #guard distance (sine (-9 * pi / 2)) (-1) < 1 / 10 ^ 18
 #guard distance (cosine (pi / 3)) (1 / 2) < 1 / 10 ^ 18
 #guard distance (cosine (100 * pi)) 1 < 1 / 10 ^ 17
-#guard distance (exponential 1) 2.718281828459045235360 < 1 / 10 ^ 16
+#guard distance (exponential 1) 2.718281828459045235360 < 1 / 10 ^ 17
+#guard distance (exponential 10) 22026.465794806716516958 < 1 / 10 ^ 13
+#guard distance (exponential (-2048)) 0 < 1 / 10 ^ 18
 #guard distance (logarithm 10) 2.302585092994045684017 < 1 / 10 ^ 17
 #guard distance (power (1 / 9) (1 / 2)) (1 / 3) < 1 / 10 ^ 17
 #guard distance (power (1 / 255) 2.2) 0.000005077051900661759 < 1 / 10 ^ 17

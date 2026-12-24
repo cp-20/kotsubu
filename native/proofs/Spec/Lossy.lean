@@ -43,21 +43,19 @@ def strength (pattern square : Array Rat) : Rat := dot square pattern / dot patt
 
 /-- The samples which the file stands for, before a decoder rounds them -/
 def Piece.samples (p : Piece) : Array Rat :=
-  p.terms.foldl (fun sum t => sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))) p.prediction
+  p.terms.foldl (init := p.prediction) fun sum t =>
+    if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))
 
-/-- How precise a format's levels are: the distance from the exact strength, in
-    steps, and what rounding in the transforms may add, in units of strength.
-    The nearest level would be up to 1 / 2 away. -/
-structure Precision where
-  steps : Int → Rat
-  units : Rat
+/-- How far from the exact strength a level may be, in units of strength, for this
+    step and level. The nearest level would be up to step / 2 away. -/
+abbrev Precision := (step : Nat) → (level : Int) → Rat
 
 /-- Are all levels of this square right for these samples of the source? -/
 def Piece.right (p : Piece) (precision : Precision) (source : Nat → Nat → Rat) : Bool :=
   let square := Array.ofFn fun i : Fin (p.side * p.side) =>
     source (p.x + i % p.side) (p.y + i / p.side) - p.prediction[i.val]?.getD 0
   p.terms.all fun t =>
-    distance (strength t.pattern square) (t.level * t.step) ≤ precision.steps t.level * t.step + precision.units
+    distance (strength t.pattern square) (t.level * t.step) ≤ precision t.step t.level
 
 /- ---- WebP ---- -/
 
@@ -70,7 +68,7 @@ structure Steps where
   secondWaves : Nat
   colorMean : Nat
   colorWaves : Nat
-  deriving Repr, DecidableEq
+  deriving Repr, DecidableEq, Inhabited
 
 /-- RFC 6386, 14.1 -/
 def meanSteps : Array Nat := #[
@@ -111,8 +109,9 @@ def filterOf (quality : Nat) : Nat :=
   if level < 2 then 0 else min 63 level
 
 /-- Our encoder prefers the level closer to zero, which needs fewer bits, up to
-    2 / 3 of a step. Its division isn't exact for large levels. -/
-def webpPrecision : Precision := ⟨fun level => 2 / 3 + level.natAbs / 400, 0.6⟩
+    2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
+    That makes a difference for large levels. Its transforms are precise to 0.6. -/
+def webpPrecision : Precision := fun step level => 2 / 3 * step + level.natAbs * step ^ 2 / 2 ^ 14 + 0.6
 
 /- ---- JPEG ---- -/
 
@@ -133,19 +132,33 @@ def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
   (if color then colorTable else brightnessTable).map fun step => max 1 (min 255 ((step * percent + 50) / 100))
 
-/-- libjpeg takes the nearest level. -/
-def jpegPrecision : Precision := ⟨fun _ => 1 / 2, 0.3⟩
+/-- libjpeg takes the nearest level. Its transform is precise to 0.3. -/
+def jpegPrecision : Precision := fun step _ => step / 2 + 0.3
 
-/-- The patterns of T.81, A.3.3, for an 8 × 8 square. Pattern 8v + u has u half
-    waves from left to right, and v from top to bottom. -/
+/-- cos (k · π / 16). All but one of these are rounded to 64 bits. The one for 7 is
+    calculated from them, so that the waves below are exactly at right angles to each
+    other. It's as precise as the others. -/
+def sixteenth (k : Nat) : Rat :=
+  let table := cosineTable
+  let k := k % 32
+  let k := if k > 16 then 32 - k else k
+  if k > 8 then -table[16 - k]! else table[k]!
+where
+  cosineTable : Array Rat :=
+    let near := Array.ofFn fun k : Fin 7 => short (cosine (k * pi / 16))
+    near ++ #[near[1]! * (near[3]! - near[5]!) / (near[3]! + near[5]!), 0]
+
+#guard distance (sixteenth 7) (cosine (7 * pi / 16)) < 1 / 2 ^ 60
+
+/-- The value of wave k at this place in a row or column of a square, which is 16 long
+    (T.81, A.3.3). Wave k has k half waves, and wave 0 is constant. -/
+def wave (k place : Nat) : Rat := (if k = 0 then sixteenth 4 else sixteenth (k * place)) / 2
+
+/-- The patterns of T.81, A.3.3, for an 8 × 8 square. Pattern 8v + u has wave u from
+    left to right, and wave v from top to bottom. -/
 def cosines : Array (Array Rat) :=
-  let wave := Array.ofFn fun k : Fin 32 => short (cosine (k * pi / 16))
-  let first (u : Nat) (value : Rat) : Rat := if u = 0 then short (value * wave[4]!) else value
+  let waves := Array.ofFn fun k : Fin 8 => Array.ofFn fun i : Fin 8 => wave k (2 * i.val + 1)
   Array.ofFn fun k : Fin 64 => Array.ofFn fun i : Fin 64 =>
-    let u := k.val % 8
-    let v := k.val / 8
-    let x := i.val % 8
-    let y := i.val / 8
-    first u (first v (short (wave[(2 * x + 1) * u % 32]! * wave[(2 * y + 1) * v % 32]! / 4)))
+    waves[k.val % 8]![i.val % 8]! * waves[k.val / 8]![i.val / 8]!
 
 end Kotsubu.Spec

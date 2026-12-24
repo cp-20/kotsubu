@@ -1,4 +1,5 @@
 import Spec.Read
+import Spec.Pieces
 
 /-! # What is in a file, as JSON
 
@@ -37,26 +38,30 @@ def showPhoto (p : Photo) : Text :=
       ("across", number c.across), ("down", number c.down), ("steps", list (c.steps.toList.map number)),
       ("squares", list ([c.squares.w, c.squares.h].map number)),
       ("levels", list (c.squares.values.toList.map fun square => list (square.toList.map number))),
-      ("samples", list ((p.samples c 8 false false).values.toList.map fun
-        | some v => decimal v
-        | none => ["null"]))]))]
+      ("refined", list (c.refined.toList.map number)),
+      ("samples", list ((p.samples c 8 false).values.toList.map decimal))]))]
 
-def showVideo (v : Video) : Text :=
-  let steps (s : Steps) := list ([s.mean, s.waves, s.secondMean, s.secondWaves, s.colorMean, s.colorWaves].map number)
-  object [("w", number v.w), ("h", number v.h), ("y", bytes v.y.values), ("u", bytes v.u.values), ("v", bytes v.v.values),
-    ("alpha", match v.alpha with
-      | some a => bytes a.values
-      | none => ["null"]),
-    ("steps", list (v.steps.map steps)),
-    ("smoothing", list [number v.smoothing.simple, number v.smoothing.level, number v.smoothing.sharpness]),
-    ("pieces", list (v.pieces.map fun p => object [
+def showMacroblock (v : Video) (i : Nat) : Text :=
+  let m := v.macroblocks.values[i]!
+  let s := m.steps
+  object [("steps", list ([s.mean, s.waves, s.secondMean, s.secondWaves, s.colorMean, s.colorWaves].map number)),
+    ("smoothing", number m.smoothing), ("plain", number m.plain),
+    ("pieces", list ((m.pieces (i % v.macroblocks.w) (i / v.macroblocks.w)).map fun p => object [
       ("plane", number p.plane), ("x", number p.x), ("y", number p.y), ("side", number p.side),
       ("terms", list (p.terms.map fun t => list [number t.step, number t.level])),
       ("samples", list (p.samples.toList.map decimal))]))]
 
+def showVideo (v : Video) : Text :=
+  object [("w", number v.w), ("h", number v.h), ("y", bytes v.y.values), ("u", bytes v.u.values), ("v", bytes v.v.values),
+    ("alpha", match v.alpha with
+      | some a => bytes a.values
+      | none => ["null"]),
+    ("simple", number v.simple), ("sharpness", number v.sharpness),
+    ("macroblocks", list ((List.range v.macroblocks.values.size).map (showMacroblock v)))]
+
 def showStep (s : Step) : Text :=
   let (kind, content) : String × Text := match s.image with
-    | .pixels p tolerance => ("pixels", object [("w", number p.w), ("h", number p.h), ("tolerance", exact tolerance),
+    | .pixels p rounded => ("pixels", object [("w", number p.w), ("h", number p.h), ("rounded", number rounded),
         ("pixels", list (p.values.toList.flatMap light))])
     | .photo p => ("photo", showPhoto p)
     | .video v => ("video", showVideo v)
@@ -65,7 +70,7 @@ def showStep (s : Step) : Text :=
     ("time", exact s.time), (kind, content)]
 
 def showMovie (m : Movie) : Text :=
-  object [("w", number m.w), ("h", number m.h),
+  object [("w", number m.w), ("h", number m.h), ("sound", number m.sound), ("cover", number m.cover),
     ("plays", match m.plays with | some n => number n | none => ["null"]), ("orientation", number m.orientation),
     ("profile", match m.profile with | some p => bytes p.data | none => ["null"]), ("steps", list (m.steps.map showStep))]
 

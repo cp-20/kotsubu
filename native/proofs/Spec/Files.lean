@@ -3,7 +3,11 @@ import Spec.Lossy
 /-! # What is in a file
 
 Every format has a reader. It turns the bytes of a valid file into a `Movie`, or
-says what is wrong with them. A still picture is a movie with a single frame. -/
+says what is wrong with them. A still picture is a movie with a single frame.
+
+`Movie.sound` at the end says when a description is complete and fits together.
+It's true for all files, or the definition of a format has a fault. The promise
+in Contract.lean includes it, so such a fault can't make the promise weaker. -/
 
 namespace Kotsubu.Spec
 
@@ -20,6 +24,10 @@ structure Component where
   /-- The 64 levels of each square with a part of the picture (T.81, A.2.2),
       row by row -/
   squares : Grid (Array Int)
+  /-- In the same order as the steps: does the level of this pattern get its last
+      bit from a scan of its own? Progressive files have such scans at the end
+      (G.1.2.3, with Ss > 0, Ah = 1 and Al = 0). -/
+  refined : Array Bool := .replicate 64 false
 
 /-- What the planes of a JPEG picture mean -/
 inductive Space where
@@ -44,52 +52,41 @@ structure Photo where
 def Photo.across (p : Photo) : Nat := (p.components.map (·.across)).foldl max 1
 def Photo.down (p : Photo) : Nat := (p.components.map (·.down)).foldl max 1
 
-/-- Refinements at the end of a progressive file add the last bit of each level.
-    A lossy result may leave them out for a component whose steps are so small
-    that the mean of the squared changes is at most 2 in every square. Without
-    this bit, a level is one closer to zero, or the same. The first level is
-    always complete. With n × n samples for a square, only that many waves
-    count. -/
+/-- A lossy result may leave out the scans of a component which only add last
+    bits, if its steps are so small that the mean of the squared changes is at
+    most 2 in every square. Without this bit, a level is one closer to zero, or the
+    same. With n × n samples for a square, only the n longest waves in each
+    direction count. -/
 def Component.fine (c : Component) (n : Nat) : Bool :=
-  let waves := (List.range 64).filter fun k => k % 8 < n && k / 8 < n && k != 0
+  let waves := (List.range 64).filter fun k => k % 8 < n && k / 8 < n && c.refined[k]!
   (waves.map fun k => c.steps[k]! ^ 2).sum ≤ 2 * 64
 
 def withoutLastBit (level : Int) : Int := 2 * level.tdiv 2
 
-/-- What wave k adds to sample i, if a row or column of a square gets n samples:
-    1, 2, 4 or 8. Wave 0 is constant, and wave k has k half waves (T.81, A.3.3).
-    A decoder that needs fewer than 8 samples makes a reduced picture. Either it
-    only uses the n longest waves, and takes their values in the middle of each
-    sample's part. Or a sample is the mean of its part. -/
-def waveAt (n : Nat) (mean : Bool) (k i : Nat) : Rat :=
-  let value (n i : Nat) : Rat :=
-    cosine (if k = 0 then pi / 4 else ((2 * i + 1) * k % (4 * n) : Nat) * pi / (2 * n : Nat)) / 2
-  short <| if mean then total ((List.range (8 / n)).map fun j => value 8 (8 / n * i + j)) / (8 / n : Nat)
-    else if k < n then value n i else 0
+/-- The strengths of the 64 patterns in a square: levels times steps (T.81, A.3.4) -/
+def Component.strengths (c : Component) (coarse : Bool) (levels : Array Int) : Array Int :=
+  Array.ofFn fun k : Fin 64 =>
+    (if coarse && c.refined[k.val]! then withoutLastBit levels[k.val]! else levels[k.val]!) * c.steps[k.val]!
 
-/-- The samples of a component, with n × n for each square. For 8, this is T.81,
-    A.3.3. There is no right value for a square that can't come from a picture:
-    a sample is further from the middle than 4 times the largest number.
-    Programs differ there. An encoder makes no such squares if it takes the
-    nearest levels, and if no step is larger than the largest number. -/
-def Photo.samples (p : Photo) (c : Component) (n : Nat) (mean coarse : Bool) : Grid (Option Rat) :=
+/-- The samples of a component, from 0 to 255, with n × n for each square: 1, 2, 4
+    or 8. For 8, this is T.81, A.3.3 and A.3.1: the sum of all patterns, shifted
+    to the middle. What is outside of the range of samples becomes the nearest
+    number in it. A decoder that needs fewer samples only uses the n longest waves
+    in each direction, and takes their values in the middle of each sample. -/
+def Photo.samples (p : Photo) (c : Component) (n : Nat) (coarse : Bool) : Grid Rat :=
   let most := 2 ^ p.bits - 1
   let middle : Rat := 2 ^ (p.bits - 1)
-  let waves := Array.ofFn fun k : Fin 8 => Array.ofFn fun i : Fin n => waveAt n mean k i
+  let waves := Array.ofFn fun k : Fin n => Array.ofFn fun i : Fin n => wave k ((2 * i.val + 1) * (8 / n))
   let squares := c.squares.map fun levels =>
-    let strength (u v : Nat) : Rat :=
-      let level := levels[8 * v + u]!
-      (if coarse && u + v > 0 then withoutLastBit level else level) * c.steps[8 * v + u]!
-    let rows := Array.ofFn fun v : Fin 8 => Array.ofFn fun x : Fin n =>
-      total ((List.range 8).map fun u => strength u v * waves[u]![x]!)
-    let square := Array.ofFn fun i : Fin (n * n) =>
-      middle + total ((List.range 8).map fun v => rows[v]![i % n]! * waves[v]![i / n]!)
-    if square.all fun value => distance value middle ≤ 4 * most then some square else none
+    let strengths := c.strengths coarse levels
+    let rows := Array.ofFn fun v : Fin n => Array.ofFn fun x : Fin n =>
+      total ((List.range n).map fun u => strengths[8 * v.val + u]! * waves[u]![x.val]!)
+    Array.ofFn fun i : Fin (n * n) =>
+      middle + total ((List.range n).map fun v => rows[v]![i % n]! * waves[v]![i / n]!)
   -- Only samples with a part of the picture count (A.1.1).
   let w := (p.w * c.across * n + 8 * p.across - 1) / (8 * p.across)
   let h := (p.h * c.down * n + 8 * p.down - 1) / (8 * p.down)
-  .make w h fun x y => (squares.at (x / n) (y / n)).map fun square =>
-    clamp 0 most square[n * (y % n) + x % n]! * 255 / most
+  .make w h fun x y => clamp 0 most (squares.at (x / n) (y / n))[n * (y % n) + x % n]! * 255 / most
 
 /-- The color of a pixel, from one value of each component -/
 def Space.light (s : Space) (values : List Rat) : Light :=
@@ -115,23 +112,27 @@ structure Plane where
 def Space.pixels (s : Space) (w h : Nat) (planes : List Plane) : Grid Light :=
   .make w h fun x y => s.light (planes.map fun p => p.samples.sample p.right p.down p.smooth x y)
 
-/-- The squares of a JPEG picture. Each one is a middle gray and its patterns. -/
-def Photo.pieces (p : Photo) : List Piece :=
-  p.components.zipIdx.flatMap fun (c, plane) =>
-    (List.range c.squares.h).flatMap fun row => (List.range c.squares.w).map fun column =>
-      { plane, x := 8 * column, y := 8 * row, side := 8, prediction := .replicate 64 128
-        terms := (List.range 64).map fun k =>
-          { pattern := cosines[k]!, step := c.steps[k]!, level := (c.squares.at column row)[k]! } }
-
 /- ---- Lossy WebP ---- -/
 
-/-- How a decoder smoothes the edges of squares (RFC 6386, 15) -/
-structure Smoothing where
-  simple : Bool
-  /-- The largest strength of all macroblocks -/
-  level : Nat
-  sharpness : Nat
-  deriving Repr, DecidableEq
+/-- 16 × 16 samples of brightness, and 8 × 8 of each color. They have 24 squares of
+    4 × 4: first 16 of brightness, then 4 of U, and then 4 of V, always row by row.
+    All numbers in a square are row by row, too. -/
+structure Macroblock where
+  /-- The steps of its segment -/
+  steps : Steps
+  /-- How strong the filter for its edges is (RFC 6386, 9.6 and 15) -/
+  smoothing : Nat
+  /-- Are brightness and colors predicted as the mean of their neighbours (DC_PRED,
+      12.2)? -/
+  plain : Bool
+  /-- What the decoder expects for the samples of each square -/
+  predictions : Array (Array Nat)
+  /-- The 16 levels of each square -/
+  levels : Array (Array Int)
+  /-- The levels of the second transform. They stand for the first levels of the 16
+      squares of brightness, which are 0 then. -/
+  second : Option (Array Int)
+  deriving Inhabited
 
 /-- A key frame of VP8, with alpha from its own chunk -/
 structure Video where
@@ -143,11 +144,11 @@ structure Video where
   u : Grid UInt8
   v : Grid UInt8
   alpha : Option (Grid UInt8)
-  /-- The squares, before smoothing. They cover whole macroblocks. -/
-  pieces : List Piece
-  /-- Those of all segments -/
-  steps : List Steps
-  smoothing : Smoothing
+  /-- What the planes are made of. The last ones may be outside in part. -/
+  macroblocks : Grid Macroblock
+  /-- Does it use the simple filter, and how sharp is the filter (9.6)? -/
+  simple : Bool
+  sharpness : Nat
 
 /-- The pixels of planes in WebP's range, whose colors have half the size -/
 def videoLight (y u v : Grid Rat) (smooth : Bool) : Grid Light :=
@@ -166,9 +167,9 @@ def Video.light (v : Video) (smooth : Bool) : Grid Light :=
 
 /-- A picture as its file has it -/
 inductive Image where
-  /-- Pixels. Programs may show them with this tolerance. It's zero if there is
-      nothing to round. -/
-  | pixels (p : Grid Light) (tolerance : Rat)
+  /-- Pixels. If the file has them with 8 bits for each number, there is nothing to
+      round. Otherwise a program has to choose one of the two nearest levels. -/
+  | pixels (p : Grid Light) (rounded : Bool)
   | video (v : Video)
   | photo (p : Photo)
 
@@ -202,5 +203,68 @@ structure Movie where
   orientation : Nat := 1
   /-- An ICC profile -/
   profile : Option File := none
+  /-- Does the file also have a picture that isn't in the steps? An animated PNG file
+      can have one for programs that only show still pictures. -/
+  cover : Bool := false
+
+/- ---- Complete descriptions ---- -/
+
+/-- Is this an amount of light? Colors can't have more than alpha. -/
+def Light.sound (rounded : Bool) (p : Light) : Bool :=
+  let level (x : Rat) : Bool := x.den = 1 && 0 ≤ x && x ≤ 255
+  0 ≤ p.a && p.a ≤ 255 && [p.r, p.g, p.b].all (fun x => 0 ≤ x && x ≤ p.a) &&
+  -- 8 bits for alpha, and for colors before they are multiplied with it
+  (rounded || (level p.a && (p.a = 0 || [p.r, p.g, p.b].all fun x => level (x * 255 / p.a))))
+
+/-- There is exactly one square for each part of the picture, and in every square a
+    level for each pattern. Levels have the bits that T.81 gives them (F.1.2). The
+    steps of 8-bit files have 8 bits (B.2.4.1). -/
+def Photo.sound (p : Photo) : Bool :=
+  let sides (n size factor most : Nat) : Bool := n = (size * factor + 8 * most - 1) / (8 * most)
+  1 ≤ p.w && 1 ≤ p.h && (p.bits = 8 || p.bits = 12) &&
+  p.components.length = (match p.space with | .gray => 1 | .ycc | .rgb => 3 | .cmyk _ | .ycck _ => 4) &&
+  p.components.all fun c =>
+    1 ≤ c.across && c.across ≤ 4 && 1 ≤ c.down && c.down ≤ 4 && c.steps.size = 64 && c.refined.size = 64 &&
+    c.steps.all (fun step => 1 ≤ step && step < 2 ^ (if p.bits = 8 then 8 else 16)) &&
+    sides c.squares.w p.w c.across p.across && sides c.squares.h p.h c.down p.down &&
+    c.squares.values.all fun levels => levels.size = 64 && levels.all fun level => level.natAbs < 2 ^ (p.bits + 3)
+
+/-- There is exactly one macroblock for each part of the picture, with a prediction
+    for each sample and a level for each pattern. -/
+def Macroblock.sound (m : Macroblock) : Bool :=
+  let square (values : Array Int) : Bool := values.size = 16 && values.all fun level => level.natAbs < 2 ^ 12
+  let s := m.steps
+  [s.mean, s.waves, s.secondMean, s.secondWaves, s.colorMean, s.colorWaves].all (fun step => 1 ≤ step && step < 512) &&
+  m.smoothing ≤ 63 &&
+  m.predictions.size = 24 && m.predictions.all (fun values => values.size = 16 && values.all (· ≤ 255)) &&
+  m.levels.size = 24 && m.levels.all square &&
+  match m.second with
+  | some levels => square levels && (m.levels.toList.take 16).all (·[0]! = 0)
+  | none => true
+
+def Video.sound (v : Video) : Bool :=
+  let has (g : Grid UInt8) (w h : Nat) : Bool := g.w = w && g.h = h
+  let blocks := v.macroblocks
+  1 ≤ v.w && 1 ≤ v.h && has v.y v.w v.h && [v.u, v.v].all (has · ((v.w + 1) / 2) ((v.h + 1) / 2)) &&
+  v.alpha.all (has · v.w v.h) && blocks.w = (v.w + 15) / 16 && blocks.h = (v.h + 15) / 16 &&
+  blocks.values.all Macroblock.sound && v.sharpness ≤ 7
+
+/-- The size of a picture -/
+def Image.size : Image → Nat × Nat
+  | .pixels p _ => (p.w, p.h)
+  | .video v => (v.w, v.h)
+  | .photo p => (p.w, p.h)
+
+def Image.sound : Image → Bool
+  | .pixels p rounded => p.values.all (Light.sound rounded)
+  | .video v => v.sound
+  | .photo p => p.sound
+
+/-- Every picture lies inside of the screen, and has the size of its place. -/
+def Movie.sound (m : Movie) : Bool :=
+  1 ≤ m.w && 1 ≤ m.h && 1 ≤ m.steps.length && m.plays ≠ some 0 && 1 ≤ m.orientation && m.orientation ≤ 8 &&
+  m.steps.all fun s =>
+    1 ≤ s.place.w && 1 ≤ s.place.h && s.place.x + s.place.w ≤ m.w && s.place.y + s.place.h ≤ m.h &&
+    s.image.size = (s.place.w, s.place.h) && 0 ≤ s.time && s.image.sound
 
 end Kotsubu.Spec

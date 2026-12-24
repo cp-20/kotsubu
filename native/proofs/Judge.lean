@@ -41,13 +41,14 @@ def between' (f : File) : Input Between := do
   return {
     n := ← next f
     parts := ← several f do
-      return { n := ← next f, mean := (← next f) = 1, coarse := (← next f) = 1, smooth := (← next f) = 1, samples := ← plane f }
+      return { n := ← next f, coarse := (← next f) = 1, smooth := (← next f) = 1, samples := ← plane f }
     smooth := (← next f) = 1
-    screens := ← several f (picture f)
+    frames := ← several f (picture f)
     kernel := match ← next f with | 0 => .average | 1 => .lanczos | _ => .two
     reduced := ← several f do
       if (← next f) = 0 then return .pixels (← picture f) else return .planes (← plane f) (← plane f) (← plane f)
-    targets := ← several f (several f (plane f)) }
+    targets := ← several f (several f (plane f))
+    ends := (← several f (next f)).map Int.ofNat }
 
 def judge (source result between : File) (settings : String) : Read (List String) := do
   let [format, quality, width, height] := settings.trimAscii.toString.splitOn " "

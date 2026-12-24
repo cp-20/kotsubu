@@ -44,6 +44,28 @@ def Light.near (t : Rat) (p q : Light) : Bool :=
 /-- The same for all pixels of two pictures -/
 def near (t : Rat) (p q : Grid Light) : Bool := p.both (Light.near t) q
 
+/- ---- Pixels with 8 bits ---- -/
+
+/-- Does this pixel stand for that light? Alpha may be wrong by so many levels, and
+    the colors by so many, before they are multiplied with alpha. -/
+def Color.stands (alpha color : Rat) (c : Color) (p : Light) : Bool :=
+  distance c.a.toNat p.a ≤ alpha && (c.a = 0 ||
+    [(c.r, p.r), (c.g, p.g), (c.b, p.b)].all fun (level, x) => distance level.toNat (x * 255 / p.a) ≤ color)
+
+/-- A pixel in front of another one, with 8 bits again: every number is the nearest
+    one to the exact mixture, and the larger one of two. A pixel in front of itself
+    keeps its color, and nothing in front of it changes it if alpha is 0. So errors
+    can't add up over many frames. -/
+def Color.over (p q : Color) : Color :=
+  if p.a = 0 then q else
+    let mixed := p.light.over q.light
+    let level (x : Rat) : UInt8 := .ofNat (x + 1 / 2).floor.toNat
+    ⟨level (mixed.r * 255 / mixed.a), level (mixed.g * 255 / mixed.a), level (mixed.b * 255 / mixed.a), level mixed.a⟩
+
+#guard Color.over ⟨255, 255, 255, 3⟩ ⟨0, 0, 0, 0⟩ == ⟨255, 255, 255, 3⟩
+#guard Color.over ⟨0, 0, 0, 1⟩ ⟨0, 0, 0, 255⟩ == ⟨0, 0, 0, 255⟩
+#guard Color.over ⟨255, 0, 9, 128⟩ ⟨0, 255, 9, 128⟩ == ⟨170, 85, 9, 192⟩
+
 /- ---- Turned pictures ---- -/
 
 /-- The picture as it's meant to be seen, for an EXIF orientation from 1 to 8

@@ -263,16 +263,22 @@ theorem dot_along {a b : Array Rat} {n : Nat} (ha : a.size = n) (hb : b.size = n
 
 theorem add_terms (n : Nat) (terms : List Term) : ∀ sum : Array Rat, sum.size = n → (∀ t ∈ terms, t.pattern.size = n) →
     ∀ i, i < n →
-    (terms.foldl (fun sum t => sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))) sum)[i]! =
+    (terms.foldl (init := sum) fun sum t =>
+      if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step))))[i]! =
       sum[i]! + total (terms.map fun t => (t.level * t.step : Rat) * t.pattern[i]!) := by
   induction terms with
   | nil => intro sum _ _ i _; simp [total_nil, Rat.add_zero]
   | cons t rest ih =>
     intro sum size sizes i hi
     have first := sizes t (by simp)
-    rw [List.foldl_cons, ih _ (by simp [size, first]) (fun t ht => sizes t (by simp [ht])) i hi, List.map_cons, total_cons]
-    simp [getElem!_pos, size, first, hi]
-    grind
+    have later : ∀ t ∈ rest, t.pattern.size = n := fun t ht => sizes t (by simp [ht])
+    rw [List.foldl_cons, List.map_cons, total_cons]
+    split <;> rename_i zero
+    · rw [ih _ size later i hi, zero]
+      simp [Rat.zero_mul, Rat.zero_add]
+    · rw [ih _ (by simp [size, first]) later i hi]
+      simp [getElem!_pos, size, first, hi]
+      grind
 
 /-- All patterns of a square are at right angles to each other, and they can
     make every square. -/
@@ -295,7 +301,7 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
 theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat → Rat} (complete : p.Complete)
     (right : p.right precision source = true) :
     p.loss source ≤ total (p.terms.map fun t =>
-      (precision.steps t.level * t.step + precision.units) ^ 2 * dot t.pattern t.pattern) := by
+      precision t.step t.level ^ 2 * dot t.pattern t.pattern) := by
   let n := p.side * p.side
   let at' (t : Term) (i : Nat) : Rat := t.pattern[i]!
   let amount (t : Term) : Rat := t.level * t.step
@@ -355,7 +361,7 @@ theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat 
   rw [square t ht, rest t ht]
   generalize along n missing (at' t) = x at *
   generalize along n (at' t) (at' t) = q at *
-  generalize precision.steps t.level * t.step + precision.units = most at *
+  generalize precision t.step t.level = most at *
   have : (x - amount t * q) / q = x / q - amount t := by grind
   rw [this]
   refine Rat.mul_le_mul_of_nonneg_right ?_ positive
