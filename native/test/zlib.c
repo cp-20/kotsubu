@@ -99,13 +99,13 @@ reference(const uint8_t *in, size_t n, uint8_t *out, size_t *size, size_t *left)
 static uint64_t
 expected_token(unsigned index)
 {
-	const uint32_t first = tables.litlen[index & ((1 << MAIN_BITS) - 1)];
+	const uint32_t first = litlen_table[index & ((1 << MAIN_BITS) - 1)];
 	if (first & (SECOND | STOP))
 		return RARE;
 	const unsigned bits = first & 63;
 	if ((int32_t) first < 0) {
 		const unsigned a = first >> 8 & 255;
-		const uint32_t second = tables.litlen[index >> bits];
+		const uint32_t second = litlen_table[index >> bits];
 		const unsigned both = bits + (second & 63);
 		return (int32_t) second < 0 && both <= TOKEN_BITS ? token(WORDS, both, 0, a | (second & 0xff00), 2) : token(WORDS, bits, 0, a, 1);
 	}
@@ -113,11 +113,11 @@ expected_token(unsigned index)
 	const uint64_t rare = token(RARE, bits - extra, extra, first >> 18, 0);
 	if (bits >= TOKEN_BITS || length > TOKEN_BYTES)
 		return rare;
-	uint32_t second = tables.distance[index >> bits & ((1 << DISTANCE_BITS) - 1)];
+	uint32_t second = distance_table[index >> bits & ((1 << DISTANCE_BITS) - 1)];
 	unsigned before = 0;
 	if (second & SECOND) {
 		before = DISTANCE_BITS;
-		second = tables.distance[(second >> 16) + (index >> bits >> DISTANCE_BITS & ((1 << (second >> 8 & 31)) - 1))];
+		second = distance_table[(second >> 16) + (index >> bits >> DISTANCE_BITS & ((1 << (second >> 8 & 31)) - 1))];
 	}
 	const unsigned more = second >> 28, all = bits + before + (second & 63) - more, distance = second >> 13 & 0x7fff;
 	return second & STOP || all > TOKEN_BITS || length > distance ? rare : token(0, all, more, distance, length);
@@ -140,7 +140,8 @@ typedef struct {
 	uint8_t *out;
 	size_t most, done;
 	ZlibReader *z;
-	uint8_t *part, *buffer, *next, *stop;
+	uint8_t *part, *buffer;
+	size_t size, next, stop;       /* of the part, and in the buffer */
 	int status;
 } Decoder;
 
@@ -148,10 +149,9 @@ static Decoder
 decoder(const uint8_t *in, size_t n, size_t most, int parts, int window)
 {
 	const size_t room = window ? ZLIB_HISTORY + (size_t) window : most;
-	uint8_t *const buffer = malloc(room + ZLIB_SLACK);
 	return (Decoder) {
 		.in = in, .end = n, .parts = parts, .window = window, .out = malloc(most), .most = most,
-		.z = zlib_new(), .buffer = buffer, .next = buffer, .stop = buffer + room, .status = ZLIB_MORE,
+		.z = zlib_new(), .buffer = malloc(room + ZLIB_SLACK), .stop = room, .status = ZLIB_MORE,
 	};
 }
 
@@ -169,25 +169,25 @@ decode(Decoder *d)
 		free(d->part);
 		d->part = malloc(more);
 		memcpy(d->part, d->in + d->at, more);
-		zlib_input(d->z, d->part, more);
+		d->size = more;
 		d->at += more;
 	}
 	else if (d->status != ZLIB_FULL || !d->window)
 		return 0;
 	else if (d->next >= d->stop || !some(20)) {
-		const size_t have = d->next - d->buffer, kept = have < ZLIB_HISTORY ? have : ZLIB_HISTORY;
-		memmove(d->buffer, d->next - kept, kept);
-		d->next = d->buffer + kept;
+		const size_t kept = d->next < ZLIB_HISTORY ? d->next : ZLIB_HISTORY;
+		memmove(d->buffer, d->buffer + d->next - kept, kept);
+		d->next = kept;
 	}
-	uint8_t *stop = d->stop;
+	size_t stop = d->stop;
 	if (d->window && some(2) && d->next + 1 + d->window < stop)
 		stop = d->next + 1 + some(d->window);
-	const uint8_t *const start = d->next;
+	const size_t start = d->next;
 	/* Use the tokens for small streams, too. */
 	if (some(2))
 		d->z->early = some(100);
-	d->status = zlib_read(d->z, d->buffer, &d->next, stop);
-	if (d->z == owner && d->z->state == CODES && d->z->tokens == BUILT && !some(10))
+	d->status = zlib_read(d->z, d->part, d->size, d->buffer, &d->next, stop);
+	if (d->z == owner && d->z->state == CODES && has_tokens && !some(10))
 		check_tokens();
 	if (d->status == ZLIB_FULL && d->next < stop)
 		fail("stops before the output is full");
@@ -196,7 +196,7 @@ decode(Decoder *d)
 		d->status = ZLIB_ERROR;
 		return 0;
 	}
-	memcpy(d->out + d->done, start, n);
+	memcpy(d->out + d->done, d->buffer + start, n);
 	d->done += n;
 	return 1;
 }

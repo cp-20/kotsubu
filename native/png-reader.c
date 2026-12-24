@@ -40,7 +40,8 @@ struct PngReader {
 	vec order, opaque;             /* from samples to BGRA */
 	/* The decompressed bytes. Those before `row` are only history. */
 	ZlibReader *z;
-	uint8_t *window, *row, *out, *end;
+	uint8_t *window;
+	size_t row, out, end;
 	/* The canvas or a ring of rows, and what is above the first one */
 	uint8_t *pixels, *zeros;
 	size_t pixel_stride;
@@ -260,9 +261,9 @@ pixel_row(const PngReader *r, int y)
 STEP int
 finish_rows(PngReader *r, Image *img)
 {
-	while (r->y < r->h && (size_t) (r->out - r->row) >= r->stride) {
-		const uint8_t *const in = r->row + 1;
-		const int filter = r->row[0];
+	while (r->y < r->h && r->out - r->row >= r->stride) {
+		const uint8_t *const row = r->window + r->row, *const in = row + 1;
+		const int filter = row[0];
 		uint8_t *const out = pixel_row(r, r->y);
 		int rows = 1;
 		if (filter > PAETH)
@@ -271,7 +272,7 @@ finish_rows(PngReader *r, Image *img)
 			const uint8_t *const above = pixel_row(r, r->y - 1);
 			/* The second row must not go to the start of the ring yet. */
 			if (filter == PAETH && r->y + 1 < r->h && r->y % RING != RING - 1 &&
-				(size_t) (r->out - r->row) >= 2 * r->stride && r->row[r->stride] == PAETH) {
+				r->out - r->row >= 2 * r->stride && row[r->stride] == PAETH) {
 				paeth_rows(r, in, above, out, pixel_row(r, r->y + 1));
 				rows = 2;
 			}
@@ -304,13 +305,12 @@ read_pixels(PngReader *r, Image *img, const uint8_t *data, size_t size)
 	/* Like other programs, ignore more data than necessary. */
 	if (r->ended)
 		return 0;
-	zlib_input(r->z, data, size);
 	for (;;) {
 		/* Asking for one byte too many shows whether the stream ends. */
 		const size_t left = (r->h - r->y) * r->stride;
-		uint8_t *const stop = left < (size_t) (r->end - r->row) ? r->row + left + 1 : r->end;
-		const int result = zlib_read(r->z, r->window, &r->out, stop);
-		if (result == ZLIB_ERROR || (size_t) (r->out - r->row) > left)
+		const size_t stop = left < r->end - r->row ? r->row + left + 1 : r->end;
+		const int result = zlib_read(r->z, data, size, r->window, &r->out, stop);
+		if (result == ZLIB_ERROR || r->out - r->row > left)
 			return 422;
 		const int status = finish_rows(r, img);
 		if (status)
@@ -322,13 +322,10 @@ read_pixels(PngReader *r, Image *img, const uint8_t *data, size_t size)
 			return r->y == r->h ? 0 : 422;
 		}
 		/* Make room. Keep the history and the incomplete row. */
-		const uint8_t *from = r->out - ZLIB_HISTORY;
-		if (from > r->row)
-			from = r->row;
-		const size_t kept = r->out - from;
-		memmove(r->window, from, kept);
-		r->row -= from - r->window;
-		r->out = r->window + kept;
+		const size_t from = r->out - r->row > ZLIB_HISTORY ? r->row : r->out > ZLIB_HISTORY ? r->out - ZLIB_HISTORY : 0;
+		memmove(r->window, r->window + from, r->out - from);
+		r->row -= from;
+		r->out -= from;
 	}
 }
 
@@ -412,22 +409,23 @@ read_profile(PngReader *r, Image *img, const uint8_t *data, uint32_t n)
 	const uint8_t *const name_end = memchr(data, 0, n < 80 ? n : 80);
 	if (r->profiled || !name_end || name_end == data || name_end + 2 >= data + n || name_end[1])
 		return 0;
-	uint8_t start[4 + ZLIB_SLACK], *out = start, *profile = NULL;
+	uint8_t start[4 + ZLIB_SLACK], *profile = NULL;
 	ZlibReader *const z = zlib_new();
 	if (!z)
 		return 413;
 	int status = 0;
-	zlib_input(z, name_end + 2, data + n - name_end - 2);
+	const uint8_t *const part = name_end + 2;
+	const size_t part_size = data + n - part;
+	size_t had = 0;
 	/* It starts with its size. */
-	if (zlib_read(z, start, &out, start + 4) == ZLIB_FULL) {
-		const size_t size = big32(start), had = out - start;
+	if (zlib_read(z, part, part_size, start, &had, 4) == ZLIB_FULL) {
+		const size_t size = big32(start);
 		if (had <= size && size <= MOST_PROFILE) {
 			if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
 				status = 413;
 			else {
 				memcpy(profile, start, had);
-				out = profile + had;
-				if (zlib_read(z, profile, &out, profile + size + 1) == ZLIB_END && out == profile + size) {
+				if (zlib_read(z, part, part_size, profile, &had, size + 1) == ZLIB_END && had == size) {
 					r->profiled = 1;
 					/* The spaces for gray don't fit to the output. */
 					if (r->type & RGB)
@@ -477,8 +475,8 @@ begin(PngReader *r, Image *img)
 	const size_t size = r->h * r->stride, most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + WINDOW;
 	const size_t room = size < most ? size + 1 : most;
 	r->z = zlib_new();
-	r->window = r->row = r->out = malloc(room + ZLIB_SLACK);
-	r->end = r->window + room;
+	r->window = malloc(room + ZLIB_SLACK);
+	r->end = room;
 	r->zeros = calloc(1, 4 * r->w + SLACK);
 	if (!r->z || !r->window || !r->zeros)
 		return 413;
