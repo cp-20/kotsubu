@@ -672,22 +672,49 @@ run_token(int run)
 	return (uint32_t) size << (4 + MORE_PLAIN) | (run - (1 << size));
 }
 
+/* The tokens for a scan with everything of all levels which aren't large, and 0
+ * for these. There are no zeros in front of them. The number of an entry is the
+ * level modulo 256. */
+#define LEVEL_SIZE(n) ((n) < 2 ? 1 : (n) < 4 ? 2 : (n) < 8 ? 3 : (n) < 16 ? 4 : (n) < 32 ? 5 : (n) < 64 ? 6 : 7)
+#define LEVEL_TOKEN(n) (LEVEL_SIZE(n) << LESS_PLAIN | (n))
+#define LEVEL(i) ((i) < LARGE ? LEVEL_TOKEN(i) : (i) <= 256 - LARGE ? 0 : LEVEL_TOKEN(256 - (i)) ^ ((1 << LEVEL_SIZE(256 - (i))) - 1))
+#define LEVELS4(i) LEVEL(i), LEVEL((i) + 1), LEVEL((i) + 2), LEVEL((i) + 3)
+#define LEVELS16(i) LEVELS4(i), LEVELS4((i) + 4), LEVELS4((i) + 8), LEVELS4((i) + 12)
+#define LEVELS64(i) LEVELS16(i), LEVELS16((i) + 16), LEVELS16((i) + 32), LEVELS16((i) + 48)
+static const uint16_t LEVEL_TOKENS[256] = { LEVELS64(0), LEVELS64(64), LEVELS64(128), LEVELS64(192) };
+
+/* A level with more than 15 zeros in front of it, or with more bits */
+STEP uint16_t *
+put_rare_level(uint16_t *t, const Blocks *b, int at, int zeros, int set)
+{
+	for (; zeros > 15; zeros -= 16)
+		t = put(t, set | ZEROS, 0, 0, LESS_PLAIN);
+	const int level = b->levels[at];
+	return put_level(t, set | zeros << 4, 0, abs(level) < LARGE ? level : b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN);
+}
+
 /* The levels of a block for a scan with everything */
-static uint16_t *
+INLINE uint16_t *
 put_levels(uint16_t *t, const Blocks *b, int block, int set)
 {
 	uint64_t mask = b->masks[0][block];
 	const int8_t *const levels = b->levels + SQUARE * block;
 	int place = 1;
-	while (mask) {
+	for (;;) {
+		for (; mask; mask &= mask - 1) {
+			const int k = __builtin_ctzll(mask), zeros = k - place, token = LEVEL_TOKENS[(uint8_t) levels[k]];
+			if (zeros > 15 || !token)
+				break;
+			*t++ = token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN);
+			place = k + 1;
+		}
+		if (!mask)
+			break;
+		/* With this call inside of the loop above, V8 would keep all values on the stack. */
 		const int k = __builtin_ctzll(mask);
-		int zeros = k - place;
-		mask &= mask - 1;
+		t = put_rare_level(t, b, SQUARE * block + k, k - place, set);
 		place = k + 1;
-		for (; zeros > 15; zeros -= 16)
-			t = put(t, set | ZEROS, 0, 0, LESS_PLAIN);
-		const int level = abs(levels[k]) < LARGE ? levels[k] : b->large[SQUARE * block + PLACE[k]];
-		t = put_level(t, set | zeros << 4, 0, level, LESS_PLAIN);
+		mask &= mask - 1;
 	}
 	return place < SQUARE ? put(t, set, 0, 0, LESS_PLAIN) : t;
 }
