@@ -6,7 +6,7 @@
 
 static Vp8l *encoder;
 static Buffer out;
-static long colors, planes, raw_planes, filtered_planes, refused, plain;
+static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra;
 
 static void
 put32(uint8_t *p, uint32_t v)
@@ -71,7 +71,7 @@ spread(const uint32_t *pixels, int w, int h, int *stride)
 }
 
 /* The simple way. There is always enough memory if a file has at most four
- * bytes for each pixel. */
+ * bytes for each pixel, and some for the codes. */
 static void
 check_plain(const char *name, const uint32_t *pixels, int w, int h)
 {
@@ -82,8 +82,10 @@ check_plain(const char *name, const uint32_t *pixels, int w, int h)
 	Output file = { 0 };
 	if (!vp8l_write_plain(&p, in, stride, w, h, &file) || file.size != p.size)
 		fail("%s: %zu bytes instead of %zu", name, file.size, p.size);
-	if (p.size > 4 * (size_t) w * h + 1000)
+	const long extra = (long) p.size - 4L * w * h;
+	if (extra > VP8L_HEAD)
 		fail("%s: %zu bytes for %d pixels", name, p.size, w * h);
+	most_extra = extra > most_extra ? extra : most_extra;
 	uint8_t *const data = malloc(file.size), *to = data;
 	for (const Piece *q = file.first; q; to += q->size, q = q->next)
 		memcpy(to, q->data, q->size);
@@ -92,6 +94,16 @@ check_plain(const char *name, const uint32_t *pixels, int w, int h)
 	output_clear(&file);
 	free(data);
 	free(in);
+}
+
+/* The payload is appended to up to two other bytes. Returns how many. */
+static size_t
+start_output(void)
+{
+	out.size = 0;
+	if (!buffer_reserve(&out, 2))
+		fail("no memory");
+	return out.size = some(3);
 }
 
 static void
@@ -108,8 +120,7 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 		if (k == count && count < 257)
 			seen[count++] = pixels[i];
 	}
-	out.size = some(3);                /* the payload is appended */
-	const size_t before = out.size;
+	const size_t before = start_output();
 	const int status = vp8l_colors(encoder, in, stride, w, h, search, &out);
 	free(in);
 	if (status != (count > 256 ? 415 : 0))
@@ -138,8 +149,7 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 	const size_t n = (size_t) w * h;
 	uint8_t *const in = malloc(n);
 	memcpy(in, plane, n);
-	out.size = some(3);
-	const size_t before = out.size;
+	const size_t before = start_output();
 	const int status = vp8l_alpha(encoder, in, w, h, search, &out);
 	free(in);
 	if (status) {
@@ -229,15 +239,19 @@ check_long_codes(void)
 	free(plane);
 }
 
-/* Random numbers have the largest files, also in several pieces. */
+/* Random numbers have the largest files. The first picture has several pieces.
+ * In the small ones, the codes take more than they save. */
 static void
 check_noise(void)
 {
 	enum { W = 317, H = 401 };
 	uint32_t *const pixels = malloc(4 * W * H);
-	for (int i = 0; i < W * H; i++)
-		pixels[i] = some(1 << 16) << 16 | some(1 << 16);
-	check_plain("noise", pixels, W, H);
+	for (int k = 0; k < 300; k++) {
+		const int w = k ? 1 + some(40) : W, h = k ? 1 + some(40) : H;
+		for (int i = 0; i < w * h; i++)
+			pixels[i] = some(1 << 16) << 16 | some(1 << 16);
+		check_plain("noise", pixels, w, h);
+	}
 	free(pixels);
 }
 
@@ -287,7 +301,7 @@ main(int argc, char **argv)
 	check_far_matches();
 	vp8l_free(encoder);
 	free(out.data);
-	printf("lossless: %ld pictures, %ld with too many colors, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way\n",
-		colors, refused, planes, raw_planes, filtered_planes, plain);
+	printf("lossless: %ld pictures, %ld with too many colors, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
+		colors, refused, planes, raw_planes, filtered_planes, plain, most_extra);
 	return finish();
 }
