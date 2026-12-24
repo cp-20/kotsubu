@@ -20,8 +20,8 @@ def Photo.rare (p : Photo) : Bool :=
 /-- The most pixels in a source that every program for this contract can read.
 
     For TIFF, AVIF and HEIC, docs/api.md has limits which depend on how these files are made.
-    That isn't defined here, so nothing is sure about them. An SVG file can need any amount
-    of memory. -/
+    That isn't defined here, so nothing is sure about them, and only tests show that such files
+    convert. An SVG file can need any amount of memory. -/
 def Movie.sure (m : Movie) : Nat :=
   let moving := m.steps.length > 1
   match m.kind with
@@ -73,8 +73,10 @@ def Job.holds (job : Job) (w h frames : Nat) : Bool :=
 /-- The bytes that an animation can have -/
 def mostAnimation : Nat := 12 * 2 ^ 20
 
-/-- No frame of an animation needs more bytes than this, however little its pixels
-    compress. -/
+/-- The bytes that a frame of an animation can have. So a program needs a way to write any
+    pixels with at most so many bytes, however little they compress. It has to be a promise of
+    the encoder that nobody can check on its result. For AVIF, it's neither proven nor measured
+    yet that ours keeps it. -/
 def Format.most (f : Format) (w h : Nat) : Nat :=
   match f with
   | .webp => 4 * w * h + 128

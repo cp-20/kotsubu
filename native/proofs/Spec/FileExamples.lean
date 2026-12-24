@@ -90,6 +90,10 @@ def number (n : Nat) : List Nat := [n / 2 ^ 24 % 256, n / 2 ^ 16 % 256, n / 2 ^ 
 def chunk (type : String) (data : List Nat) : List Nat :=
   number data.length ++ ascii type ++ data ++ number (Png.crc (bytes (ascii type ++ data)))
 
+/-- Bytes with these bits, from the lowest one of each on -/
+def packed (bits : List Nat) : List Nat :=
+  (List.range ((bits.length + 7) / 8)).map fun i => ((List.range 8).map fun k => bits.getD (8 * i + k) 0 * 2 ^ k).sum
+
 /-- A zlib stream whose window has 2^(bits + 8) bytes: these bytes, and maybe a block that
     copies three of them from the first pixel on, 300 bytes behind -/
 def stream (data : List Nat) (again : Bool := false) (bits : Nat := 7) : List Nat :=
@@ -97,11 +101,22 @@ def stream (data : List Nat) (again : Bool := false) (bits : Nat := 7) : List Na
   let size := [data.length % 256, data.length / 256]
   -- The codes for length 3, for distances from 257 on with 43 more, and for the end
   let copy := [1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
-  let packed := (List.range ((copy.length + 7) / 8)).map fun i => ((List.range 8).map fun k => copy.getD (8 * i + k) 0 * 2 ^ k).sum
   let all := if again then data ++ (data.drop (data.length - 300)).take 3 else data
   number (head * 2 ^ 16 + (31 - head % 31) * 2 ^ 16) |>.take 2 |> fun head =>
-    head ++ [if again then 0 else 1] ++ size ++ size.map (255 - ·) ++ data ++ (if again then packed else []) ++
+    head ++ [if again then 0 else 1] ++ size ++ size.map (255 - ·) ++ data ++ (if again then packed copy else []) ++
       number (Deflate.adler32 (bytes all))
+
+/-- A zlib stream with the bytes 0, 1 and 2, whose block lists so many codes for distances,
+    although it needs none -/
+def unused (distances : Nat) : List Nat :=
+  let low (n count : Nat) : List Nat := (List.range count).map fun k => n / 2 ^ k % 2
+  let zeros (n : Nat) := 1 :: low (n - 11) 7
+  let bits := low 1 1 ++ low 2 2 ++ low 0 5 ++ low (distances - 1) 5 ++ low 12 4 ++
+    -- The length 2 has the code 0, and a row of zeros has the code 1.
+    (List.range 16).flatMap (fun k => low (if k = 2 || k = 15 then 1 else 0) 3) ++
+    -- 0, 1, 2 and the end have codes with two bits.
+    [0, 0, 0] ++ zeros 138 ++ zeros 115 ++ [0] ++ zeros distances ++ [0, 0, 0, 1, 1, 0, 1, 1]
+  [0x78, 0x9c] ++ packed bits ++ number (Deflate.adler32 (bytes [0, 1, 2]))
 
 /-- A gray picture, or one of another type, with 8 bits for each sample of its w pixels, in one row -/
 def gray (w : Nat) (data : List Nat) (others last : List Nat := []) (type : Nat := 0) : File :=
@@ -122,6 +137,9 @@ def check (file : File) : Option String :=
 -- A copy from 300 bytes behind needs a window with 512 bytes.
 def wide (bits : Nat) : File := gray 303 (stream (0 :: (List.range 300).map (· % 251)) (again := true) bits)
 #guard check (wide 1) = none && check (wide 0) = some "no distance is larger than the window"
+#guard check (gray 2 (unused 30)) = none
+#guard [31, 32].all fun count =>
+  check (gray 2 (unused count)) = some "there are not more codes for distances than have a meaning"
 
 /-- Two pixels with an index each -/
 def indexed (first second : Nat) (palette : List Nat) (others : List Nat := []) (depth : Nat := 8) : File :=

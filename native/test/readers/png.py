@@ -1144,8 +1144,9 @@ def rules():
     folder = Path(__file__).resolve().parents[2] / "proofs/Spec"
     definitions = "".join((folder / f"{f}.lean").read_text() for f in ("Deflate", "PngChunks", "PngColors", "PngPixels", "Apng"))
     texts = re.findall(r'(?:rule|damaged)\s+"([^"]+)"', definitions)
-    # Without a usable profile, a file is still valid. Only results have to keep the rule about the window.
-    for rule in {t for t in texts if "profile" not in t} - {"no distance is larger than the window"} - set(found):
+    # Without a usable profile, a file is still valid. And only results have to keep these two rules.
+    results = {"no distance is larger than the window", "there are not more codes for distances than have a meaning"}
+    for rule in {t for t in texts if "profile" not in t} - results - set(found):
         check(rule, False, "no file breaks this rule")
 
     files = [c[2] for c in cases]
