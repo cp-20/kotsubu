@@ -216,6 +216,18 @@ PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0) gives(returned || p[n] == ta
 	return 0;
 }
 
+/* The same is true for a loop. */
+int
+good_loop_promise(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0) gives(returned == n))
+{
+	int i = 0;
+	while (i < n)
+	LOOP(writes(i) keeps(i >= 0 && i <= n && (p[n] || 1)) lessens(n - i))
+		i++;
+	return i;
+}
+
 /* The code behind a promise is checked again. */
 int
 bad_read(const int *p, int n)

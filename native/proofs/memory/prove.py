@@ -42,8 +42,13 @@ WORK = BUILD / "memory"
 END = "the end is within reach"
 COMPILE = ["goto-cc", "-DCBMC", "-DNDEBUG", "-DHAVE_CONFIG_H", "-std=gnu11", "-include", HERE / "wasm32.h"] + [x for folder in
     (HERE, NATIVE, BUILD / "prefix/include", BUILD / "avif/prefix/include", BUILD / "font", BUILD / "jpeg/src", BUILD / "jpeg/out", BUILD / "webp", BUILD / "webp/out") for x in ("-I", folder)]
+# What has to be true about all code. goto-instrument adds this before the
+# promises. What they read and calculate themselves isn't checked: if something
+# isn't there, its value is unknown, so nobody can prove or learn anything from
+# it. These checks would take most of the time.
 CHECKS = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
-    "--pointer-primitive-check", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"]
+    "--pointer-primitive-check"]
+SOLVE = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"]
 
 # Options without a value, which the code can see as ANY_LOADS and so on
 SWITCHES = "values", "any-loads", "products", "choose"
@@ -174,7 +179,7 @@ def prove(unit, name, options):
         return failed(f"writes() needs pointer(p) for each pointer p: {', '.join(sorted(unit.pointers & used))}")
     # Only the promises of these functions count. Preparing their code too can
     # take minutes.
-    for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"]:
+    for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"], ["--add-library"], CHECKS:
         code, text = run(["goto-instrument", *step, "a.goto", "a.goto"], folder)
         if code:
             return failed(text[-3000:])
@@ -197,7 +202,7 @@ def prove(unit, name, options):
             return failed(text[-3000:])
     # This is much faster for files with large tables, which use anything().
     tables = ["--arrays-uf-always"] if any(unit.about.values()) else []
-    command = ["cbmc", *CHECKS, *tables, *(["--z3"] if "products" in extra else ["--sat-solver", "cadical"]), "b.goto"]
+    command = ["cbmc", *SOLVE, *tables, *(["--z3"] if "products" in extra else ["--sat-solver", "cadical"]), "b.goto"]
     def solve(*more):
         # Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
         for bits in extra.get("object-bits", ["8", "9", "10", "12"]):
