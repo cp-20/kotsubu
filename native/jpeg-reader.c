@@ -3476,7 +3476,7 @@ PROMISE(
 /* Read the data of the current scan, or pass it.
  * Proof: cases FOR_PLANES */
 static int
-read_data(JpegReader *r, Image *img)
+read_scan_data(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
 	needs(READER_INPUT(r) && r->pos <= img->len)
@@ -3531,7 +3531,7 @@ PROMISE(
 		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
 	)
 		if (r->scanning)
-			status = read_data(r, img);
+			status = read_scan_data(r, img);
 		else if ((status = read_segment(r, img)) == SCAN_STARTS)
 			status = next_scan(r, img);
 	return status;
