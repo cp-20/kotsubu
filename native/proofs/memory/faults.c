@@ -1,6 +1,8 @@
 /* prove.py has to find what is wrong in the functions whose names begin with
  * bad, before it proves anything else. The other ones are right. */
+#include <wasm_simd128.h>
 #include "contracts.h"
+#include "lines.h"
 
 static const int table[4] = { 1, 2, 3, 4 };
 static int state;
@@ -452,6 +454,80 @@ PROMISE(needs(n >= 0 && n <= 4 && object(p, 4 * sizeof(int))))
 	return n ? good_depth(p, n - 1) : p[3];
 }
 
+/* Without the option, a proof doesn't know what the name stands for. */
+uint32_t
+bad_product(uint32_t a, uint32_t b)
+PROMISE(needs(a < 4 && b < 4) gives(returned == PRODUCT(a, b)))
+{
+	return a * b;
+}
+
+/* Proof: products */
+uint32_t
+good_product(uint32_t a, uint32_t b)
+PROMISE(needs(a < 4 && b < 4) gives(returned == PRODUCT(a, b)))
+{
+	return a * b;
+}
+
+/* Proof: products */
+uint32_t
+bad_sum(uint32_t a, uint32_t b)
+PROMISE(needs(1) gives(returned == PRODUCT(a, b)))
+{
+	return a * b + (a == 1000 && b == 3);
+}
+
+#define LINES(p, lines, size) \
+	needs(lines >= 1 && lines <= 1 << 13 && size >= 1 && size <= 1 << 13 && PRODUCT(lines, size) <= 1 << 26) \
+	needs(object(p, sizeof(*p) * PRODUCT(lines, size)))
+
+/* One entry too far, but only in the last line */
+void
+bad_line(int *p, int lines, int size, int i)
+PROMISE(LINES(p, lines, size) needs(i >= 0 && i < lines) writes(whole(p)))
+{
+	p[line_start(i, lines, size) + size] = 0;
+}
+
+void
+good_line(int *p, int lines, int size, int i)
+PROMISE(LINES(p, lines, size) needs(i >= 0 && i < lines) writes(whole(p)))
+{
+	p[line_start(i, lines, size) + size - 1] = 0;
+}
+
+/* The same with the words of lines.h */
+int
+bad_walks(const int *p, int n)
+PROMISE(needs(n >= 0 && n <= 64 && object(p, sizeof(*p) * n)))
+{
+	int sum = 0;
+	WALKS(p);
+	for (; n > 0; n--, p++)
+	LOOP(writes(n, p, sum) keeps(n >= 0 && n <= entered(n) && WALKED(p, 4 * (entered(n) - n))) lessens(n))
+	{
+		AGAIN(p);
+		sum ^= p[1];
+	}
+	return sum;
+}
+
+int
+good_walks(const int *p, int n)
+PROMISE(needs(n >= 0 && n <= 64 && object(p, sizeof(*p) * n)))
+{
+	int sum = 0;
+	WALKS(p);
+	for (; n > 0; n--, p++)
+	LOOP(writes(n, p, sum) keeps(n >= 0 && n <= entered(n) && WALKED(p, 4 * (entered(n) - n))) lessens(n))
+	{
+		AGAIN(p);
+		sum ^= p[0];
+	}
+	return sum;
+}
+
 /* Each call can bring p to another place. */
 void
 some_place(const int **p)
@@ -531,4 +607,50 @@ PROMISE(gives(returned == 3))
 	next_place(&p);
 	next_place(&p);
 	return *p;
+}
+
+/* Any of the places can be behind the table. */
+int
+bad_entry(const int *places, int n)
+PROMISE(
+	needs(n >= 0 && n <= 8 && object(places, sizeof(*places) * 8))
+	needs(any_entry >= 8 || (uint32_t) places[any_entry] <= 4)
+)
+{
+	int sum = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, sum)
+		sum ^= any_of(places + i, table[places[i]]);
+	return sum;
+}
+
+int
+good_entry(const int *places, int n)
+PROMISE(
+	needs(n >= 0 && n <= 8 && object(places, sizeof(*places) * 8))
+	needs(any_entry >= 8 || (uint32_t) places[any_entry] < 4)
+)
+{
+	int sum = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, sum)
+		sum ^= any_of(places + i, table[places[i]]);
+	return sum;
+}
+
+/* The last byte is behind the object. */
+/* Proof: any-loads */
+int
+bad_load(const uint8_t *p)
+PROMISE(needs(object(p, 16)) writes())
+{
+	return wasm_i32x4_all_true(wasm_v128_load(p + 1));
+}
+
+/* Proof: any-loads */
+int
+good_load(const uint8_t *p)
+PROMISE(needs(object(p, 17)) writes())
+{
+	return wasm_i32x4_all_true(wasm_v128_load(p + 1));
 }

@@ -1,0 +1,189 @@
+/* Lines in memory: the rows of a picture, or the entries of a table which
+ * belong together. The functions tell the proofs about memory what they have
+ * to know. The compiler sees nothing but a multiplication. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "contracts.h"
+
+/* PRODUCT(lines, size) is how many entries so many lines have. Promises have
+ * to use it, because multiplying two variables takes the solver much too
+ * long. In most proofs it comes from an endless table with any numbers. What
+ * is true for each such table is also true for the one with the products. A
+ * proof with the option "products" knows the real ones. */
+#ifdef PRODUCTS
+#define PRODUCT(lines, size) ((uint32_t) (lines) * (uint32_t) (size))
+#elif defined(CBMC)
+static uint32_t products[__CPROVER_constant_infinity_uint];
+#define PRODUCT(lines, size) products[(uint64_t) (uint32_t) (lines) << 32 | (uint32_t) (size)]
+#endif
+
+#define HOLDS(product, lines, size, a, b) ((lines) > 1 << (a) || (size) > 1 << (b) || (product) <= 1u << ((a) + (b)))
+
+/* What is known about small numbers of lines */
+#define FEW(product, lines, size) (((lines) != 0 || (product) == 0) && ((lines) != 1 || (product) == (size)) && \
+	((lines) != 2 || (product) == 2 * (size)) && ((lines) != 4 || (product) == 4 * (size)) && ((lines) != 8 || (product) == 8 * (size)))
+
+/* Proof: products */
+static inline uint32_t
+product(uint32_t lines, uint32_t size)
+PROMISE(
+	needs(lines <= 1 << 15 && size <= 1 << 16)
+	writes()
+	gives(returned == PRODUCT(lines, size) && returned <= 1u << 31)
+	gives(HOLDS(returned, lines, size, 13, 10) && HOLDS(returned, lines, size, 13, 12) && HOLDS(returned, lines, size, 13, 13))
+	gives(HOLDS(returned, lines, size, 13, 16) && HOLDS(returned, lines, size, 14, 16))
+	gives(HOLDS(returned, lines, size, 15, 13) && HOLDS(returned, lines, size, 15, 15))
+	gives(FEW(returned, lines, size) && (lines == 0 || returned >= size))
+)
+{
+	return lines * size;
+}
+
+/* Facts for a proof. These functions do nothing. */
+
+/* Proof: products */
+static inline void
+adds_up(uint32_t a, uint32_t b, uint32_t all, uint32_t size)
+PROMISE(needs(a + b == all) writes() gives(PRODUCT(a, size) + PRODUCT(b, size) == PRODUCT(all, size)))
+{
+	(void) a, (void) b, (void) all, (void) size;
+}
+
+/* Proof: products */
+static inline void
+exchanged(uint32_t a, uint32_t b)
+PROMISE(needs(1) writes() gives(PRODUCT(a, b) == PRODUCT(b, a)))
+{
+	(void) a, (void) b;
+}
+
+/* n lines from line i on are inside of `all` lines. This is for loops which
+ * walk through lines: the next ones start where these end. Unless these are
+ * the last ones, another line follows. */
+static inline void
+inside(uint32_t i, uint32_t n, uint32_t all, uint32_t size)
+PROMISE(
+	needs(n <= all && i <= all - n && all <= 1 << 15 && size <= 1 << 16 && (all <= 1 << 14 || size <= 1 << 15))
+	writes()
+	gives(PRODUCT(n, size) <= PRODUCT(all, size) && PRODUCT(i, size) <= PRODUCT(all, size) - PRODUCT(n, size))
+	gives(FEW(PRODUCT(n, size), n, size) && (n == 0 || PRODUCT(n, size) >= size))
+	gives(PRODUCT(i + n, size) == PRODUCT(i, size) + PRODUCT(n, size))
+	gives(i + n == all || PRODUCT(i + n, size) <= PRODUCT(all, size) - size)
+)
+{
+	adds_up(i, n, i + n, size);
+	adds_up(i + n, all - i - n, all, size);
+	(void) product(i, size);
+	(void) product(n, size);
+	(void) product(all - i - n, size);
+}
+
+/* The first entry of n lines from line i on, if there are `all` lines */
+static inline uint32_t
+lines_start(uint32_t i, uint32_t n, uint32_t all, uint32_t size)
+PROMISE(
+	needs(n <= all && i <= all - n && all <= 1 << 15 && size <= 1 << 16 && (all <= 1 << 14 || size <= 1 << 15))
+	writes()
+	gives(PRODUCT(n, size) <= PRODUCT(all, size) && returned <= PRODUCT(all, size) - PRODUCT(n, size))
+	gives(FEW(PRODUCT(n, size), n, size) && (n == 0 || PRODUCT(n, size) >= size) && returned == PRODUCT(i, size))
+)
+{
+	inside(i, n, all, size);
+	return product(i, size);
+}
+
+/* The first entry of line i */
+static inline uint32_t
+line_start(uint32_t i, uint32_t all, uint32_t size)
+PROMISE(
+	needs(i < all && all <= 1 << 15 && size <= 1 << 16 && (all <= 1 << 14 || size <= 1 << 15))
+	writes()
+	gives(size <= PRODUCT(all, size) && returned <= PRODUCT(all, size) - size)
+	gives(returned == PRODUCT(i, size))
+)
+{
+	(void) product(1, size);
+	return lines_start(i, 1, all, size);
+}
+
+/* Where row i begins, if each one is `stride` behind the one before, but the
+ * last one can end sooner */
+static inline uint32_t
+row_offset(uint32_t i, uint32_t count, uint32_t stride)
+PROMISE(
+	needs(i < count && count <= 1 << 14 && stride <= 1 << 16)
+	writes()
+	gives(returned <= PRODUCT(count - 1, stride))
+	gives(i == count - 1 || (stride <= PRODUCT(count - 1, stride) && returned <= PRODUCT(count - 1, stride) - stride))
+	gives(returned == PRODUCT(i, stride) && (i > 0 || returned == 0))
+)
+{
+	const uint32_t rest = count - 1 - i;
+	adds_up(i, rest, count - 1, stride);
+	(void) product(rest, stride);
+	return product(i, stride);
+}
+
+/* The bytes of a picture with four for each pixel */
+/* Proof: products */
+static inline uint32_t
+picture_size(uint32_t w, uint32_t h)
+PROMISE(
+	needs(w <= 1 << 13 && h >= 1 && h <= 1 << 13)
+	writes()
+	gives(returned == 4 * PRODUCT(w, h) && returned == 4 * PRODUCT(h, w) && PRODUCT(w, h) <= 1 << 26)
+	gives(returned == PRODUCT(h - 1, 4 * w) + 4 * w && PRODUCT(h - 1, 4 * w) <= 1 << 28)
+)
+{
+	return 4 * w * h;
+}
+
+/* free() accepts it. */
+#define OWNED(p) ((p) == NULL || object(p, 1))
+/* For writes(), behind everything else and a semicolon: the object if there
+ * is one */
+#define IF_ANY(p) (p) != NULL: whole(p)
+
+/* The proof forgets which object a pointer points into when a loop moves it.
+ * But the loop can tell:
+ *
+ *	WALKS(p);
+ *	for (; n > 0; n--, p += 4)
+ *	LOOP(writes(n, p) keeps(n >= 0 && n <= entered(n) && WALKED(p, 4 * (entered(n) - n))) lessens(n))
+ *	{
+ *		AGAIN(p);
+ *		...
+ *
+ * WALKED says how many bytes it is behind the place where it began. */
+#ifdef CBMC
+#define WALKS(p) const __typeof__(p) p##_began = p
+#define WALKED(p, by) (together(p, p##_began) && moved(p, p##_began) == (by))
+#else
+#define WALKS(p) _Static_assert(sizeof(p), "")
+#endif
+#define AGAIN(p) remember(p, p##_began)
+
+/* A loop that uses a table relies on something about each entry. Promises say
+ * it about table[any_entry] only. This number never changes. But it can be any
+ * number, so what is proven about this entry is true for all of them. Such a
+ * condition has to read the entry only once, because the solver compares each
+ * pair of reads.
+ *
+ * any_of(p, x) is x, which reads something that depends on the entry p of a
+ * table, and changes nothing. If this isn't that entry, x gets any value in
+ * the proof, without a look at what it reads: that happens for another value
+ * of any_entry. */
+#ifdef CBMC
+static uint32_t any_entry;
+#define any_of(p, x) ({ __typeof__(x) any_; \
+	__CPROVER_assert(IS_ENTRY(p), "one of the values of any_entry is this entry"); \
+	if (__CPROVER_POINTER_OFFSET(p) == (uint64_t) any_entry * sizeof(*(p))) \
+		any_ = (x); \
+	any_; })
+#define IS_ENTRY(p) (__CPROVER_POINTER_OFFSET(p) % sizeof(*(p)) == 0)
+/* p is an entry of a table with so many of them, and n - 1 others follow it. */
+#define NEXT_ENTRIES(p, n, table, all) (within(table, p, (table) + ((all) - (n))) && IS_ENTRY(p))
+#else
+#define any_of(p, x) (x)
+#endif

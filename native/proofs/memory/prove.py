@@ -24,12 +24,14 @@ the other ones.
 A comment right before a function, or before its PROMISE in a header, can have
 further options: "Proof: inline f g; unwind f.0:9; object-bits 12; values".
 "inline" takes the code of f instead of its promise. Calculations with vectors
-give any result, except with "values" (see wasm_simd128.h). "choose" is for
-functions that look something up in a large table (see contracts.h). "trusted"
-takes the promise without a proof. It is for tiny functions with a fact that
-CBMC can't express, such as that all pointers in a list are valid, and as long as
-nobody has proven a promise that others need. --missing names them, and it also
-lists what only they contain.
+give any result, except with "values", and loads do so with "any-loads" (see
+wasm_simd128.h). "products" is for small facts about products (see lines.h),
+which z3 proves. This program is part of the Python package z3-solver. "choose"
+is for functions that look something up in a large table (see contracts.h).
+"trusted" takes the promise without a proof. It is for tiny functions with a
+fact that CBMC can't express, such as that all pointers in a list are valid, and
+as long as nobody has proven a promise that others need. --missing names them,
+and it also lists what only they contain.
 """
 import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
@@ -41,7 +43,10 @@ END = "the end is within reach"
 COMPILE = ["goto-cc", "-DCBMC", "-DNDEBUG", "-DHAVE_CONFIG_H", "-std=gnu11", "-include", HERE / "wasm32.h"] + [x for folder in
     (HERE, NATIVE, BUILD / "prefix/include", BUILD / "avif/prefix/include", BUILD / "font", BUILD / "jpeg/src", BUILD / "jpeg/out", BUILD / "webp", BUILD / "webp/out") for x in ("-I", folder)]
 CHECKS = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
-    "--pointer-primitive-check", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula", "--sat-solver", "cadical"]
+    "--pointer-primitive-check", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"]
+
+# Options without a value, which the code can see as ANY_LOADS and so on
+SWITCHES = "values", "any-loads", "products", "choose"
 
 # What the proofs assume about libraries. A file with the name of the unit has
 # no part in its own proofs.
@@ -115,7 +120,7 @@ def options_of(unit, name):
         for option in match[1].split(";") if match else []:
             key, *values = option.split()
             found.setdefault(key, []).extend(values)
-    unknown = found.keys() - {"inline", "unwind", "object-bits", "values", "choose", "trusted"}
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "trusted", *SWITCHES}
     if unknown:
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
@@ -147,7 +152,7 @@ def prove(unit, name, options):
         return name, False, text, time.time() - start
     if "choose" in extra and unit.about[name]:
         return failed(f"gives() can't say something about {' '.join(unit.about[name])}, which has only one value in this proof")
-    code, text = run([*COMPILE, *(f"-D{x.upper()}" for x in ("values", "choose") if x in extra), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
+    code, text = run([*COMPILE, *("-D" + x.upper().replace("-", "_") for x in SWITCHES if x in extra), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
     if code:
         return failed(text[-3000:])
     # goto-instrument would take loops without LOOP for faults. So they have to
@@ -187,7 +192,7 @@ def prove(unit, name, options):
             return failed(text[-3000:])
     # This is much faster for files with large tables, which use anything().
     tables = ["--arrays-uf-always"] if any(unit.about.values()) else []
-    command = ["cbmc", *CHECKS, *tables, "b.goto"]
+    command = ["cbmc", *CHECKS, *tables, *(["--z3"] if "products" in extra else ["--sat-solver", "cadical"]), "b.goto"]
     def solve(*more):
         # Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
         for bits in extra.get("object-bits", ["8", "9", "10", "12"]):

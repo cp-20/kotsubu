@@ -5,7 +5,9 @@
  * Results of calculations hardly ever matter for memory. So a proof takes any
  * vector for them, which makes it much faster. Only loads, stores, comparisons,
  * selections of bits, and parts of a vector are exact. "Proof: values" before a
- * function asks for exact calculations. */
+ * function asks for exact calculations. With "Proof: any-loads", loads give any
+ * vector, too, if the bytes can be read. That helps if there are many of them,
+ * because the solver compares the places of each two. */
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -32,10 +34,20 @@ typedef struct {
 	uint64_t v;
 } __attribute__((packed)) Loose64;
 
+#ifdef CBMC
+v128_t nondet_vector(void);
+#endif
+/* The value of a load of so many bytes from p */
+#ifdef ANY_LOADS
+#define LOADED(p, size, value) ({ __CPROVER_assert(__CPROVER_r_ok(p, size), "all bytes of a load can be read"); nondet_vector(); })
+#else
+#define LOADED(p, size, value) (value)
+#endif
+
 static inline v128_t
 wasm_v128_load(const void *p)
 {
-	return ((const Loose *) p)->v;
+	return LOADED(p, 16, ((const Loose *) p)->v);
 }
 
 /* One value for each of n parts, which can depend on i. A loop couldn't be
@@ -54,14 +66,13 @@ wasm_v128_load(const void *p)
 static inline v128_t
 wasm_u16x8_load8x8(const void *p)
 {
-	const uint64_t from = ((const Loose64 *) p)->v;
-	return EXACT(8, h, from >> 8 * i & 255);
+	return LOADED(p, 8, ({ const uint64_t from = ((const Loose64 *) p)->v; EXACT(8, h, from >> 8 * i & 255); }));
 }
 
 static inline v128_t
 wasm_v128_load32_zero(const void *p)
 {
-	return (v128_t) { .w = { ((const Loose32 *) p)->v, 0, 0, 0 } };
+	return LOADED(p, 4, ((v128_t) { .w = { ((const Loose32 *) p)->v, 0, 0, 0 } }));
 }
 
 static inline void
@@ -77,7 +88,6 @@ wasm_v128_any_true(v128_t v)
 }
 
 #if defined(CBMC) && !defined(VALUES)
-v128_t nondet_vector(void);
 #define EACH(n, part, value) nondet_vector()
 #else
 #define EACH EXACT
@@ -86,14 +96,13 @@ v128_t nondet_vector(void);
 static inline v128_t
 wasm_v128_load32_splat(const void *p)
 {
-	const uint32_t x = ((const Loose32 *) p)->v;
-	return (v128_t) { .w = { x, x, x, x } };
+	return LOADED(p, 4, ({ const uint32_t x = ((const Loose32 *) p)->v; (v128_t) { .w = { x, x, x, x } }; }));
 }
 
 static inline v128_t
 wasm_v128_load64_zero(const void *p)
 {
-	return (v128_t) { .l = { ((const Loose64 *) p)->v, 0 } };
+	return LOADED(p, 8, ((v128_t) { .l = { ((const Loose64 *) p)->v, 0 } }));
 }
 
 static inline v128_t
