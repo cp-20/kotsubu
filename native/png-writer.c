@@ -38,7 +38,7 @@ typedef struct {
 	uint8_t *indices;              /* a row with one of them in each byte, only for pictures */
 } Writer;
 
-enum { INDICES = WIDEST + sizeof(vec) };
+enum { INDICES = WIDEST + VECTOR };
 
 /* In promises: the pixels, */
 #define SIDES(p) ((p)->w >= 1 && (p)->w <= WIDEST && (p)->h >= 1 && (p)->h <= WIDEST)

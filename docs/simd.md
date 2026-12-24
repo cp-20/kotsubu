@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-278 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
-inputs, tests compare 116 with exact models, and 41 have neither.
+325 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
+inputs, tests compare 163 with exact models, and 41 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -46,6 +46,8 @@ which sanitizers can check.
 | [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `transform_across`, `transpose`, `levels_of`, `find_levels`, `mark_large`, `keep_large`, `reach`, `find_fourth`, `find_groups`, `list_groups`, `list_low_levels`, `are_ends`, `first_kinds`, `list_own`, `last_kinds`, `find_kinds`, `add_reversed`, `mean_kinds`, `store_pairs`, `mean_tokens` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
 | [vp8l.c](../native/vp8l.c): `write_code`, `match_near`, `index_row` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [vp8/block.h](../native/vp8/block.h): `put_block`, `large_classes`, `complete_large`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`, `begin_lane`, `end_lane`, `end_partition`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `code_submode`, `code_split`, `code_large`, `code_chroma`, `fill_edges`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
+| [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `same_bytes`, `extend_match`, `gains_of`, `better_match`, `same_before`, `limited`, `copy_literals`, `slots_of`, `remember_place`, `best_known`, `scan`<br>[png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `find_colors`, `measure_rows`, `find_indices`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `pixel_bits`, `sum_of`, `plain_cost`, `best_filter`, `same_row`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
+| [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `crc_of`, `add_row`, `total`, `adler_of`<br>[deflate.c](../native/deflate.c): `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_filtered`, `fill_rows` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row` | [svg.c](../native/test/svg.c) | The exact areas of random shapes |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_blocks`, `draw_block`, `draw_small`, `last_column`, `keep_sides`<br>[vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `turn`, `turn_block`, `rows_of_blocks`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large`, `level_tables` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | [webp.c](../native/test/webp.c) | The exact colors of the planes |

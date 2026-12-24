@@ -47,6 +47,18 @@ const tested = {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
     'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_submode code_split code_large code_chroma fill_edges code_macroblock',
   }],
+  'png-models': ['Plain models of these functions', {
+    'deflate-blocks.c': 'write_pairs',
+    'deflate.c': 'costs_around most_common costs_for same_bytes extend_match gains_of better_match same_before limited copy_literals slots_of remember_place '
+      + 'best_known scan',
+    'png-writer.c': 'all_opaque all_gray find_colors measure_rows find_indices pack_indexes half_sum paeth filtered filter_pixels write_filtered pixel_bits '
+      + 'sum_of plain_cost best_filter same_row copy_pixels filter_sub filter_up filter_average filter_paeth',
+  }],
+  'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
+    'checksums.c': 'sum from_before fold crc_of add_row total adler_of',
+    'deflate.c': 'search choose_matches',
+    'png-writer.c': 'fill_filtered fill_rows',
+  }],
   svg: ['The exact areas of random shapes', {
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
   }],
