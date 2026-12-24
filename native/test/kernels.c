@@ -197,6 +197,7 @@ planes_turn(const uint8_t *lines, uint8_t *out, int stride, int n)
 
 #elif defined(LOSSLESS)
 #include "../vp8l.c"
+#include "../vp8l-codes.c"
 
 /* What the simple writer stores for four pixels, two in a row */
 PROVE void

@@ -301,6 +301,52 @@ check_few_pixels(void)
 		check_colors("few pixels", pixels, w, h, some(2));
 		check_any("few pixels, any colors", pixels, w, h);
 	}
+	/* The first of them is in the empty cache already. */
+	memset(pixels, 0, sizeof(pixels));
+	for (int k = 1; k <= 32; k++) {
+		check_any("nothing at all", pixels, k, 1);
+		check_any("nothing at all", pixels, 1, k);
+	}
+}
+
+/* A number near zero. Large ones are rare, so they get long codes. */
+static int
+noise(int most)
+{
+	const int limit = !some(3) ? most : !some(200) ? 128 : most / 4, x = some(2 * limit + 1);
+	return x - limit;
+}
+
+/* Gradients with more or less noise in each part, so that the tiles of a photo
+ * are in several groups. Some parts have none, and some have it in alpha. */
+static void
+check_photos(int count)
+{
+	enum { MOST = 420, PART = 64 };
+	static const int amounts[] = { 0, 1, 3, 8, 30, 90 };
+	uint32_t *const pixels = malloc(MOST * MOST * sizeof(*pixels));
+	for (int i = 0; i < count; i++) {
+		const int w = 1 + some(MOST), h = 1 + some(MOST), kinds = 1 + some(6), first = some(6), alpha = some(3) ? 0 : amounts[some(6)];
+		const uint32_t base = some(1 << 24);
+		int most[(MOST / PART + 1) * (MOST / PART + 1)];
+		for (int k = 0; k < (int) (sizeof(most) / sizeof(*most)); k++)
+			most[k] = amounts[(first + some(kinds)) % 6];
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++) {
+				const int now = most[y / PART * (MOST / PART + 1) + x / PART], same = now ? noise(now) : 0;
+				uint32_t all = 0;
+				for (int c = 0; c < 4; c++) {
+					const int value = c == 3 ? 255 - (alpha == 90 ? (int) some(256) : abs(alpha ? noise(alpha) : 0))
+						: (int) (base >> 8 * c & 255) + (x * (c + 1) + y * (3 - c)) / 8 % 160 - 40 + same + (now ? noise(now / 3 + 1) : 0);
+					all |= (uint32_t) (value < 0 ? 0 : value > 255 ? 255 : value) << 8 * c;
+				}
+				pixels[y * w + x] = all;
+			}
+		char name[60];
+		snprintf(name, sizeof(name), "photo %d, %dx%d", i, w, h);
+		check_any(name, pixels, w, h);
+	}
+	free(pixels);
 }
 
 /* Repeat noise at about the longest distance that the encoder uses. */
@@ -349,6 +395,7 @@ main(int argc, char **argv)
 	check_noise();
 	check_few_pixels();
 	check_far_matches();
+	check_photos(n / 20 + 10);
 	vp8l_free(encoder);
 	free(out.data);
 	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",

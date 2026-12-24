@@ -40,7 +40,9 @@ const tested = {
       + 'reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed mean_kinds store_pairs mean_tokens',
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {
-    'vp8l.c': 'write_code match_near index_row',
+    'vp8l.c': 'match_near index_row',
+    'vp8l-codes.c': 'find_symbols',
+    'vp8l-any.c': 'survey_row spread none write_joined find_copy',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
     'vp8/block.h': 'put_block large_classes complete_large',
@@ -58,6 +60,11 @@ const tested = {
     'checksums.c': 'sum from_before fold crc_of add_row total adler_of',
     'deflate.c': 'search choose_matches',
     'png-writer.c': 'fill_filtered fill_rows',
+  }],
+  predict: ['Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files', {
+    'vp8l-any.c': 'average halved gradient half_gradient difference nearer less_green rest beside is_opaque '
+      + 'predict_left predict_above predict_average predict_nearer predict_gradient predict_half limited sum16 survey_tile '
+      + 'equal_pixels less_green_row less_green_all rest_of',
   }],
   svg: ['The exact areas of random shapes', {
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
@@ -86,15 +93,12 @@ const tested = {
 const others = [
   ['Any choice gives a valid file, only a larger or a smaller one.', {
     'vp8/encoder.c': 'choose_submodes',
-    'webp-palette.h': 'nearest_color',
+    'vp8l-any.c': 'number_of',
   }],
   ['Pixels of files whose colors are known, in [svg.c](../native/test/svg.c)', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row two_pixels three_times sum_across keep_row halve_rows double_rows '
       + 'weigh_rows spread_row sum_matrix sum_row join_four alphas_of join_pixel join_row join_sums corner mixed noise_at noise_pixel light_at',
     'svg/paint.c': 'add_over to_pixel color_at linear_row sample_picture next_change last_change clip_run divide make_straight make_multiplied',
-  }],
-  ['Conversions of whole pictures, whose pixels are compared after decoding', {
-    'webp-chain.patch': 'PixelMismatch',
   }],
 ];
 
