@@ -246,7 +246,7 @@ theorem lossless_most (s : Sides w h pixels) :
   generalize w * h = p at *
   split <;> omega
 
-theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2113144 := by
+theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2641226 := by
   simp only [lossy, cost_cons, cost_nil, literal]
   omega
 
@@ -272,7 +272,6 @@ theorem rows_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) :
     ∀ decoder ∈ tiffRows n w h, cost decoder ≤ 36940000 := by
   have ⟨width, _, area⟩ := s
   have := lossless_most s
-  have := lossy_most width
   have := libjpeg_most width
   have := scans_most s
   intro decoder is
@@ -285,7 +284,6 @@ theorem strips_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) :
     ∀ decoder ∈ tiffStrips n w h, cost decoder ≤ 42740000 := by
   have ⟨width, _, area⟩ := s
   have := lossless_most s
-  have := lossy_most width
   have := libjpeg_most width
   have := scans_most s
   intro decoder is

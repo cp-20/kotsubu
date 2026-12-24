@@ -340,8 +340,10 @@ def lossless (w h : α) : List (Blocks α) :=
 
 /-- A lossy one. Its transparency can be coded like a lossless picture. -/
 def lossy (w : α) : List (Blocks α) :=
-  [⟨1, 2500⟩, ⟨1, 25 * w⟩, ⟨1, 100 * w⟩,                    -- VP8New(), levels and rows: read_lossy()
-   ⟨1, 2 * w + 100⟩, ⟨1, 130 * w + 5000⟩]                   -- AllocateMemory() in frame_dec.c
+  [⟨1, 26 * w⟩, ⟨1, 100 * w⟩,                               -- levels and rows: read_lossy()
+   ⟨1, 5000⟩, ⟨1, 3 * w + 100⟩,                             -- the Decoder, and what is above: vp8_read()
+   ⟨1, 370688⟩,                                             -- tables for the levels
+   ⟨1, 145 * (w + 142)⟩]                                    -- 96 rows of each plane, and one more
 
 /-- read_webp(). This is also for an animated file with a single frame. -/
 def readWebp (n w h outW outH : α) : Stage α :=
@@ -391,8 +393,10 @@ def libtiff : List (Blocks α) :=
 def deflate (n : α) : List (Blocks α) := [⟨200, 1100⟩, ⟨1, n + 1024⟩, ⟨1, 43000⟩, ⟨3, 62000⟩]
 def pixarLog (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 8 * (w * h) + 16⟩, ⟨6, 56000⟩]
 def logLuv (n w h : α) : List (Blocks α) := deflate n ++ [⟨1, 4 * (w * h)⟩]
+/-- libtiff uses libwebp for them, also for lossy ones: VP8New(), and AllocateMemory() in
+    frame_dec.c -/
 def tiffWebp (n w h : α) : List (Blocks α) :=
-  [⟨1, n + 5000⟩, ⟨1, w * h⟩, ⟨4, 1000⟩] ++ lossless w h ++ lossy w
+  [⟨1, n + 5000⟩, ⟨1, w * h⟩, ⟨4, 1000⟩] ++ lossless w h ++ [⟨1, 2500⟩, ⟨1, 2 * w + 100⟩, ⟨1, 130 * w + 5000⟩]
 
 /-- complete/tiff.c reads common strips row by row. libtiff's decoder for WebP has all of
     their pixels nevertheless. -/
