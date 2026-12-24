@@ -51,6 +51,14 @@ counted_calloc(size_t count, size_t size)
 	return p;
 }
 
+/* The alignment only matters for speed. */
+static inline void *
+counted_aligned_alloc(size_t alignment, size_t size)
+{
+	(void) alignment;
+	return counted_malloc(size);
+}
+
 static inline void
 counted_free(void *p)
 {
@@ -73,5 +81,6 @@ counted_realloc(void *old, size_t size)
 }
 #define malloc(size) counted_malloc(size)
 #define calloc(count, size) counted_calloc(count, size)
+#define aligned_alloc(alignment, size) counted_aligned_alloc(alignment, size)
 #define free(p) counted_free(p)
 #define realloc(p, size) counted_realloc(p, size)

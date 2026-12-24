@@ -160,6 +160,60 @@ PROMISE(needs(n >= 0) gives(returned == n))
 	return i;
 }
 
+/* The parameter hides the variable with this name. */
+void
+good_hidden(int (*state)[2])
+PROMISE(needs(object(state, 4 * sizeof(int))) writes(whole(state)))
+{
+	state[1][1] = 0;
+}
+
+/* CBMC unwinds these loops by itself. */
+void
+bad_plain_loop(int *p)
+PROMISE(needs(object(p, 4 * sizeof(int))) writes(p[0]))
+{
+	for (int i = 0; i < 2; i++)
+		p[i] = 0;
+}
+
+void
+good_plain_loop(int *p)
+PROMISE(needs(object(p, 4 * sizeof(int))) writes(whole(p)))
+{
+	for (int i = 0; i < 4; i++)
+		p[i] = 0;
+}
+
+/* The first loop has no LOOP, and the other one does.
+ * Proof: unwind bad_mixed_loops.0:6 */
+int
+bad_mixed_loops(int n)
+PROMISE(needs(n >= 0))
+{
+	int i = 0, sum = 0;
+	for (int k = 0; k < 5; k++)
+		sum |= table[k];
+	while (i != n)
+	LOOP(writes(i) keeps(i >= 0 && i <= n) lessens(n - i))
+		i++;
+	return sum;
+}
+
+/* Proof: unwind good_mixed_loops.0:5 */
+int
+good_mixed_loops(int n)
+PROMISE(needs(n >= 0))
+{
+	int i = 0, sum = 0;
+	for (int k = 0; k < 4; k++)
+		sum |= table[k];
+	while (i != n)
+	LOOP(writes(i) keeps(i >= 0 && i <= n) lessens(n - i))
+		i++;
+	return sum;
+}
+
 /* Nothing satisfies this. */
 int
 bad_needs(int n)

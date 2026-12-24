@@ -3,6 +3,7 @@
 #include "contracts.h"
 
 double nondet_double(void);
+float nondet_float(void);
 uint64_t heap_now, heap_most;
 
 /* Their results don't matter for memory, only that they are numbers. */
@@ -26,6 +27,13 @@ hypot(double x, double y)
 	(void) x;
 	(void) y;
 	return nondet_double();
+}
+
+float
+cbrtf(float x)
+{
+	(void) x;
+	return nondet_float();
 }
 
 /* The headers of this computer declare it with 64 bits for the size. */

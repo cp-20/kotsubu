@@ -34,9 +34,17 @@
 #define heap_known (heap_now <= heap_most && heap_most < 1ull << 40)
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
+/* For pointers that move in a loop, in keeps(): p points into the same object
+ * as `start`, this many bytes behind that. */
+#define moved(p, start) (__CPROVER_POINTER_OFFSET(p) - __CPROVER_POINTER_OFFSET(start))
+#define together(p, start) __CPROVER_same_object(p, start)
+/* A statement which changes nothing, but it proves what keeps() has promised
+ * about p. Without it, CBMC considers all objects for each use of p. */
+#define remember(p, start) ((p) = (start) + ((p) - (start)))
 #else
 #define PROMISE(...)
 #define LOOP(...)
+#define remember(p, start) ((void) 0)
 #endif
 
 /* A loop that counts i up to a limit, and also writes to other places */

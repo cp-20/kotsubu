@@ -18,11 +18,15 @@ A promise that nothing can satisfy would make everything true. So the end of
 each function also has to be within reach. faults.c has faults that have to be
 found first.
 
-Loops need LOOP, unless the number of passes is a constant which CBMC finds.
+Loops need LOOP. CBMC unwinds loops with a constant number of passes by itself,
+but only if no other loop in the same proof has LOOP. The option "unwind" is for
+the other ones.
 A comment right before a function, or before its PROMISE in a header, can have
 further options: "Proof: inline f g; unwind f.0:9; object-bits 12; values".
 "inline" takes the code of f instead of its promise. Calculations with vectors
-give any result, except with "values" (see wasm_simd128.h).
+give any result, except with "values" (see wasm_simd128.h). "trusted" takes the
+promise without a proof. It is for tiny functions with a fact that CBMC can't
+express, such as that all pointers in a list are valid. --missing names them.
 """
 import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
@@ -68,7 +72,8 @@ class Unit:
             if name.startswith("contract::"):
                 self.promises[name[10:]] = place
             elif symbol["prettyValue"] and place[0].is_relative_to(NATIVE) and (path.parent == HERE or not place[0].is_relative_to(HERE)):
-                self.functions[name] = *place, symbol["prettyType"]
+                # A parameter x of f which hides a variable has the name f$$x there.
+                self.functions[name] = *place, symbol["prettyType"].replace(f"{name}$$", "")
         code, text = run(["goto-instrument", "--call-graph", out])
         for caller, callee in re.findall(r"^(\w+) -> (\w+)$", text, re.M):
             self.calls.setdefault(caller, set()).add(callee)
@@ -95,10 +100,16 @@ def options_of(unit, name):
         for option in match[1].split(";") if match else []:
             key, *values = option.split()
             found.setdefault(key, []).extend(values)
-    unknown = found.keys() - {"inline", "unwind", "object-bits", "values"}
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "values", "trusted"}
     if unknown:
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
+
+def has_loops(function):
+    """Whether any of its loops has LOOP"""
+    lines = function[0].read_text().splitlines()[function[1] - 1:]
+    end = lines.index("}") if "}" in lines else len(lines)
+    return any(re.search(r"\b(LOOP|COUNTS)\(", l) for l in lines[:end])
 
 def parameters(kind):
     """Split "int (const char *text, int n)" into types and names"""
@@ -128,7 +139,13 @@ def prove(unit, name, options):
     code, text = run([*COMPILE, *(["-DVALUES"] if "values" in extra else []), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
     if code:
         return failed(text[-3000:])
-    used, _ = unit.reached(name, extra.get("inline", ()))
+    # goto-instrument would take loops without LOOP for faults. So they have to
+    # be gone before it looks at the others.
+    if "unwind" in extra:
+        code, text = run(["goto-instrument", *(x for u in extra["unwind"] for x in ("--unwindset", u)), "--unwinding-assertions", "a.goto", "a.goto"], folder)
+        if code:
+            return failed(text[-3000:])
+    used, inside = unit.reached(name, extra.get("inline", ()))
     enforce = "--enforce-contract-rec" if name in used else "--enforce-contract"
     callees = sorted(used - {name})
     # Only the promises of these functions count. Preparing their code too can
@@ -137,13 +154,12 @@ def prove(unit, name, options):
         code, text = run(["goto-instrument", *step, "a.goto", "a.goto"], folder)
         if code:
             return failed(text[-3000:])
+    loops = ["--apply-loop-contracts"] if any(has_loops(unit.functions[f]) for f in inside & unit.functions.keys() | {name}) else []
     code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in callees for x in ("--replace-call-with-contract", p)),
-        "--apply-loop-contracts", "a.goto", "b.goto"], folder, options.limit, options.memory)
+        *loops, "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
         return failed(text[-3000:])
-    # goto-instrument renames the function whose promise it checks.
-    extra["unwind"] = [re.sub(rf"^{name}\.", f"{name}_wrapped_for_contract_checking.", u) for u in extra.get("unwind", [])]
-    command = ["cbmc", *CHECKS, "--object-bits", *extra.get("object-bits", ["10"]), *(x for u in extra["unwind"] for x in ("--unwindset", u)), "b.goto"]
+    command = ["cbmc", *CHECKS, "--object-bits", extra.get("object-bits", ["10"])[-1], "b.goto"]
     if options.trace:
         code, text = run([*command, "--property", options.trace, "--trace", "--trace-show-function-calls"], folder, options.limit, options.memory)
         hidden = re.compile(r"__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library")
@@ -161,7 +177,7 @@ def prove(unit, name, options):
         done.write_text(f"{key}\n{text}")
         return name, True, text, time.time() - start
     lines = [l for l in text.splitlines() if l in failures and END not in l or "rror" in l]
-    return failed("\n".join(lines[:options.lines]) or (text[-2000:] if failures else "nothing reaches the end"))
+    return failed("\n".join(lines[:options.lines]) or ("nothing reaches the end" if code == 0 else text[-2000:]))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -191,6 +207,7 @@ def main():
                     if name in jobs and jobs[name].functions[name][:2] != unit.functions[name][:2]:
                         raise SystemExit(f"Two functions have the name {name}.")
                     jobs[name] = unit
+        trusted = sorted(n for n, u in jobs.items() if "trusted" in options_of(u, n))
         if options.missing:
             seen = set()
             for unit in units:
@@ -199,12 +216,14 @@ def main():
                 if unit.error or names:
                     print(f"{unit.path.relative_to(NATIVE)}: {unit.error or ' '.join(sorted(names))}")
             print(f"{len(jobs)} functions with a promise, {len(inside)} inside of them, {len(seen)} without a proof")
+            print(f"{len(trusted)} promises are trusted: {' '.join(trusted)}")
             return
         wrong = [f"{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error and u.promises]
         chosen = {n: u for n, u in jobs.items() if not (options.names or options.file) or n in options.names
             or u.functions[n][0].relative_to(NATIVE).as_posix() in options.file}
         if missing := set(options.names) - chosen.keys():
             raise SystemExit(f"No promise for {', '.join(sorted(missing))}" + "".join(f"\n{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error))
+        chosen = {n: u for n, u in chosen.items() if n not in trusted}
         if not options.trace:
             faults = sorted(test.functions.keys() & test.promises.keys())
             if test.error or not faults:

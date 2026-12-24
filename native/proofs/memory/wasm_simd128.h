@@ -20,10 +20,17 @@ typedef union {
 	double d[2];
 } v128_t;
 
-/* The same at any address */
+/* The same at any address, and parts of it. The solver needs much longer for
+ * memcpy(). */
 typedef struct {
 	v128_t v;
 } __attribute__((packed)) Loose;
+typedef struct {
+	uint32_t v;
+} __attribute__((packed)) Loose32;
+typedef struct {
+	uint64_t v;
+} __attribute__((packed)) Loose64;
 
 static inline v128_t
 wasm_v128_load(const void *p)
@@ -31,24 +38,30 @@ wasm_v128_load(const void *p)
 	return ((const Loose *) p)->v;
 }
 
+/* One value for each of n parts, which can depend on i. A loop couldn't be
+ * called from other loops that have promises. */
+#define PART(i_, part, value) { enum { i = i_ }; r_.part[i] = value; }
+#define PARTS_2(part, value) PART(0, part, value) PART(1, part, value)
+#define PARTS_4(part, value) PARTS_2(part, value) PART(2, part, value) PART(3, part, value)
+#define PARTS_8(part, value) PARTS_4(part, value) \
+	PART(4, part, value) PART(5, part, value) PART(6, part, value) PART(7, part, value)
+#define PARTS_16(part, value) PARTS_8(part, value) \
+	PART(8, part, value) PART(9, part, value) PART(10, part, value) PART(11, part, value) \
+	PART(12, part, value) PART(13, part, value) PART(14, part, value) PART(15, part, value)
+#define EXACT(n, part, value) ({ v128_t r_; PARTS_##n(part, value) r_; })
+
 /* Eight bytes as larger numbers */
 static inline v128_t
 wasm_u16x8_load8x8(const void *p)
 {
-	uint8_t from[8];
-	memcpy(from, p, 8);
-	v128_t v;
-	for (int i = 0; i < 8; i++)
-		v.h[i] = from[i];
-	return v;
+	const uint64_t from = ((const Loose64 *) p)->v;
+	return EXACT(8, h, from >> 8 * i & 255);
 }
 
 static inline v128_t
 wasm_v128_load32_zero(const void *p)
 {
-	v128_t v = { .w = { 0, 0, 0, 0 } };
-	memcpy(&v, p, 4);
-	return v;
+	return (v128_t) { .w = { ((const Loose32 *) p)->v, 0, 0, 0 } };
 }
 
 static inline void
@@ -63,13 +76,6 @@ wasm_v128_any_true(v128_t v)
 	return (v.w[0] | v.w[1] | v.w[2] | v.w[3]) != 0;
 }
 
-/* One value for each of n parts */
-#define EXACT(n, part, value) ({ \
-	v128_t r_; \
-	for (int i = 0; i < n; i++) \
-		r_.part[i] = value; \
-	r_; \
-})
 #if defined(CBMC) && !defined(VALUES)
 v128_t nondet_vector(void);
 #define EACH(n, part, value) nondet_vector()
@@ -80,43 +86,40 @@ v128_t nondet_vector(void);
 static inline v128_t
 wasm_v128_load32_splat(const void *p)
 {
-	uint32_t x;
-	memcpy(&x, p, 4);
+	const uint32_t x = ((const Loose32 *) p)->v;
 	return (v128_t) { .w = { x, x, x, x } };
 }
 
 static inline v128_t
 wasm_v128_load64_zero(const void *p)
 {
-	v128_t v = { .l = { 0, 0 } };
-	memcpy(&v, p, 8);
-	return v;
+	return (v128_t) { .l = { ((const Loose64 *) p)->v, 0 } };
 }
 
 static inline v128_t
 wasm_v128_load32_lane(const void *p, v128_t v, int i)
 {
-	memcpy(&v.w[i & 3], p, 4);
+	v.w[i & 3] = ((const Loose32 *) p)->v;
 	return v;
 }
 
 static inline v128_t
 wasm_v128_load64_lane(const void *p, v128_t v, int i)
 {
-	memcpy(&v.l[i & 1], p, 8);
+	v.l[i & 1] = ((const Loose64 *) p)->v;
 	return v;
 }
 
 static inline void
 wasm_v128_store32_lane(void *p, v128_t v, int i)
 {
-	memcpy(p, &v.w[i & 3], 4);
+	((Loose32 *) p)->v = v.w[i & 3];
 }
 
 static inline void
 wasm_v128_store64_lane(void *p, v128_t v, int i)
 {
-	memcpy(p, &v.l[i & 1], 8);
+	((Loose64 *) p)->v = v.l[i & 1];
 }
 
 static inline v128_t
@@ -297,11 +300,9 @@ wasm_i8x16_shuffle_(v128_t a, v128_t b, const uint8_t from[16])
 static inline v128_t
 wasm_i32x4_shuffle(v128_t a, v128_t b, int i, int k, int m, int n)
 {
-	const int from[4] = { i, k, m, n };
-	v128_t v;
-	for (int j = 0; j < 4; j++)
-		v.w[j] = from[j] & 4 ? b.w[from[j] & 3] : a.w[from[j] & 3];
-	return v;
+#define FROM(i) ((i) & 4 ? b.w[(i) & 3] : a.w[(i) & 3])
+	return (v128_t) { .w = { FROM(i), FROM(k), FROM(m), FROM(n) } };
+#undef FROM
 }
 
 #define wasm_i32x4_extract_lane(a, i) ((int32_t) (a).w[i])
@@ -459,28 +460,24 @@ COMPARE(wasm_f64x2_lt, 2, l, a.d[i] < b.d[i], UINT64_MAX)
 static inline uint32_t
 wasm_i8x16_bitmask(v128_t v)
 {
-	uint32_t bits = 0;
-	for (int i = 0; i < 16; i++)
-		bits |= (uint32_t) (v.b[i] >> 7) << i;
-	return bits;
+#define BIT(i) (uint32_t) (v.b[i] >> 7) << i
+	return BIT(0) | BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7)
+		| BIT(8) | BIT(9) | BIT(10) | BIT(11) | BIT(12) | BIT(13) | BIT(14) | BIT(15);
+#undef BIT
 }
 
 static inline uint32_t
 wasm_i16x8_bitmask(v128_t v)
 {
-	uint32_t bits = 0;
-	for (int i = 0; i < 8; i++)
-		bits |= (uint32_t) (v.h[i] < 0) << i;
-	return bits;
+#define BIT(i) (uint32_t) (v.h[i] < 0) << i
+	return BIT(0) | BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7);
+#undef BIT
 }
 
 static inline uint32_t
 wasm_i32x4_bitmask(v128_t v)
 {
-	uint32_t bits = 0;
-	for (int i = 0; i < 4; i++)
-		bits |= v.w[i] >> 31 << i;
-	return bits;
+	return v.w[0] >> 31 | v.w[1] >> 31 << 1 | v.w[2] >> 31 << 2 | v.w[3] >> 31 << 3;
 }
 
 /* ---- Bits, and parts of vectors ---- */
