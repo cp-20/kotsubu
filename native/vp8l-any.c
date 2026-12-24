@@ -20,8 +20,10 @@ enum {
 	TILE = 1 << TILE_BITS,
 	MODES = 6,                 /* ways to predict */
 	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones */
-	/* Rows of a tile that tell how to write it: this one of so many */
-	SAMPLE = 5,
+	/* Every 5th row of a tile tells how to write it, and every 8th one which
+	 * values to expect. */
+	SURVEY_STEP = 5,
+	COUNT_STEP = 8,
 	/* A copy has at least this many pixels: in a drawing, or of zeros */
 	LEAST_COPY = 2,
 	LEAST_RUN = 8,
@@ -106,7 +108,7 @@ INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 /* Add an entry to the local variables of a loop, or some which are joined:
  * `sum` has their number of bits in the lowest six. */
 #define APPEND(entry, sum) (bits = down(bits, sum) | (entry), used += (sum) & 63)
-#define FLUSH() ({ const uint64_t x_ = down(bits, -used); memcpy(out, &x_, 8); out += used >> 3; used &= 7; })
+#define FLUSH() ({ const uint64_t x_ = __builtin_rotateleft64(bits, used); memcpy(out, &x_, 8); out += used >> 3; used &= 7; })
 
 /* The entries for all tokens */
 typedef struct {
@@ -177,7 +179,7 @@ average(vec a, vec b)
 	return wasm_i8x16_sub(wasm_u8x16_avgr(a, b), wasm_v128_and(wasm_v128_xor(a, b), SPLAT8(1)));
 }
 
-INLINE vec halved(vec x) { return wasm_v128_and(wasm_u16x8_shr(x, 1), SPLAT8(127)); }
+INLINE vec halved(vec x) { return wasm_i8x16_sub(x, wasm_u8x16_avgr(x, wasm_i32x4_splat(0))); }
 
 /* left + above - between, limited to a byte */
 INLINE vec
@@ -210,7 +212,8 @@ nearer(vec left, vec above, vec between)
 INLINE vec
 less_green(vec x)
 {
-	return wasm_i8x16_sub(x, pick8(x, 1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1));
+	const vec green = wasm_u16x8_shr(x, 8);
+	return wasm_i8x16_sub(x, wasm_i16x8_shuffle(green, green, 0, 0, 2, 2, 4, 4, 6, 6));
 }
 
 INLINE vec rest(vec x, vec prediction) { return less_green(wasm_i8x16_sub(x, prediction)); }
@@ -224,13 +227,15 @@ typedef struct {
 	uint8_t *modes, *groups;   /* of each tile */
 	uint16_t *energies;        /* what is left of 64 pixels */
 	uint8_t *flat;             /* how many of 64 pixels equal the left one or the one above */
+	int opaque;                /* are they, as far as we know? */
 	int calm;                  /* is group 0 for calm tiles? */
 	int count;                 /* of groups */
 } Photo;
 
-/* The pixels of a tile, from its first row that has one above it. Those at an
- * edge are in a copy with enough room. */
-enum { VIEW = TILE + 4 };
+/* The pixels of a tile, from its first row that has one above it. There are at
+ * least four on its left, of which only the last one counts. Tiles at an edge
+ * are in a copy with enough room. */
+enum { VIEW = 4 + TILE };
 typedef struct {
 	const uint32_t *p;
 	int stride, rows;
@@ -245,30 +250,39 @@ view(const Photo *s, int tx, int ty, uint32_t *copy)
 		return (View) { p, s->stride, end - y };
 	const int cols = s->w - x < TILE ? s->w - x : TILE;
 	for (int row = 0; row <= end - y; row++) {
-		uint32_t *const to = copy + row * VIEW + 1;
+		uint32_t *const to = copy + row * VIEW + 4;
 		const uint32_t *const from = p + (row - 1) * s->stride;
-		to[-1] = x ? from[-1] : 0;
-		for (int i = 0; i < TILE + 3; i++)
+		to[-1] = x ? from[-1] : from[0];
+		for (int i = 0; i < TILE; i++)
 			to[i] = from[i < cols ? i : cols - 1];
 	}
-	return (View) { copy + VIEW + 1, VIEW, end - y };
+	return (View) { copy + VIEW + 4, VIEW, end - y };
 }
 
+/* The pixels on the left of `b`, with `a` in front of it */
+INLINE vec beside(vec a, vec b) { return wasm_i32x4_shuffle(a, b, 3, 4, 5, 6); }
+
 /* Each way has its own loop, so that V8 finds registers for its values. */
+#define PREDICT(x, PREDICTION) ({ \
+	const vec now = load(p + (x)), above = load(p - stride + (x)), left = beside(last, now), between = beside(top, above); \
+	(void) left, (void) between; \
+	store(to + (x), rest(now, PREDICTION)); \
+	last = now, top = above, all = wasm_v128_and(all, now); \
+})
 #define TILE_LOOP(PREDICTION) \
-	for (int y = 0; y < rows; y++, p += step, to += room) { \
-		const uint32_t *const up = p - stride; \
-		for (int x = 0; x < TILE; x += 4) { \
-			const vec left = load(p + x - 1), above = load(up + x), between = load(up + x - 1); \
-			(void) left, (void) above, (void) between; \
-			store(to + x, rest(load(p + x), PREDICTION)); \
-		} \
+	for (; rows > 0; rows--, p += step, to += room) { \
+		vec last = load(p - 4), top = load(p - stride - 4); \
+		PREDICT(0, PREDICTION); PREDICT(4, PREDICTION); PREDICT(8, PREDICTION); PREDICT(12, PREDICTION); \
 	}
 
-/* What is left of the rows of a tile, or of some of them */
-STEP void
+INLINE int is_opaque(vec all) { return wasm_i8x16_bitmask(wasm_i32x4_eq(wasm_v128_or(all, SPLAT32(0xffffff)), wasm_i32x4_splat(-1))) == 0xffff; }
+
+/* What is left of the rows of a tile, or of some of them. The result is their
+ * alpha: whether all of them are opaque. */
+STEP int
 predict_tile(int mode, const uint32_t *p, int stride, int step, int rows, uint32_t *to, int room)
 {
+	vec all = wasm_i32x4_splat(-1);
 	switch (mode) {
 	case 0: TILE_LOOP(left); break;
 	case 1: TILE_LOOP(above); break;
@@ -277,6 +291,7 @@ predict_tile(int mode, const uint32_t *p, int stride, int step, int rows, uint32
 	case 4: TILE_LOOP(gradient(left, above, between)); break;
 	default: TILE_LOOP(half_gradient(average(left, above), between));
 	}
+	return is_opaque(all);
 }
 
 /* Large differences cost about the same, so they are limited. */
@@ -299,17 +314,20 @@ STEP void
 survey(Photo *s)
 {
 	uint32_t copy[(TILE + 1) * VIEW];
+	vec all = wasm_i32x4_splat(-1);
 	for (int ty = 0, k = 0; ty < s->down; ty++)
 		for (int tx = 0; tx < s->across; tx++, k++) {
 			const View v = view(s, tx, ty, copy);
 			const uint32_t *p = v.p;
 			vec a = wasm_i32x4_splat(0), b = a, c = a, d = a, e = a, f = a, equal = a;
 			int n = 0;
-			for (int y = 0; y < v.rows; y += SAMPLE, p += SAMPLE * v.stride, n++) {
+			for (int y = 0; y < v.rows; y += SURVEY_STEP, p += SURVEY_STEP * v.stride, n++) {
 				const uint32_t *const up = p - v.stride;
+				vec last = load(p - 4), top = load(up - 4);
 				for (int x = 0; x < TILE; x += 4) {
-					const vec now = load(p + x), left = load(p + x - 1), above = load(up + x), between = load(up + x - 1);
+					const vec now = load(p + x), above = load(up + x), left = beside(last, now), between = beside(top, above);
 					const vec both = average(left, above);
+					last = now, top = above, all = wasm_v128_and(all, now);
 					a = wasm_i16x8_add(a, limited(rest(now, left)));
 					b = wasm_i16x8_add(b, limited(rest(now, above)));
 					c = wasm_i16x8_add(c, limited(rest(now, both)));
@@ -331,6 +349,7 @@ survey(Photo *s)
 			equal = wasm_i32x4_add(equal, swap_halves(equal));
 			s->flat[k] = n ? (wasm_i32x4_extract_lane(equal, 0) + wasm_i32x4_extract_lane(equal, 1)) * 4 / n : 0;
 		}
+	s->opaque = is_opaque(all) && s->pixels[0] >> 24 == 255;
 }
 
 /* ---- Groups of tiles ---- */
@@ -356,7 +375,7 @@ classify(Photo *s)
 	uint8_t group[KEYS];
 	unsigned calm = 0;
 	for (unsigned i = 0; i < tiles; i++) {
-		s->groups[i] = s->flat[i] < 16;
+		s->groups[i] = s->flat[i] < 24;
 		calm += !s->groups[i];
 	}
 	s->calm = calm * 16 > tiles;
@@ -394,24 +413,41 @@ join(uint64_t first, uint64_t second)
 	return (first & ~length) >> (second & length) | (second & ~length) | ((first & length) + (second & length));
 }
 
-/* Entries for the values of a group. Those with small numbers have joint ones. */
+/* Entries for the values of a group. Those with small numbers have joint ones,
+ * which end with an alpha of zero. */
 typedef struct {
 	uint64_t green[LITERALS], red[LITERALS], blue[LITERALS], alpha[LITERALS];
-	uint64_t last[LITERALS];       /* blue, with an alpha of zero */
-	uint64_t pair[32 * 32];        /* red and blue from -16 to 15, and this alpha */
+	uint64_t pair[32 * 32];        /* red and blue from -16 to 15 */
 	uint64_t *all;                 /* the same from -8 to 7, and green from -16 to 15 */
 	int transparent;
+	int joined;                    /* are there joint entries? */
 } Tables;
-enum { ALL = 32 * 16 * 16 };
+enum {
+	ALL = 32 * 16 * 16,
+	/* So many bits can be added at once: there are up to 7 already, and the
+	 * length of the last entry must not reach them. */
+	MOST_BITS = 64 - 7 - 6,
+};
+
+/* No joint entry has more than MOST_BITS, so its lowest byte only has the
+ * length, and that of a sum of four entries the sum of their lengths. */
+#define LENGTHS(sum) ((sum) & 255)
+_Static_assert(4 * MOST_BITS < 256 && MOST_BITS <= 64 - 8, "");
 
 STEP void
 fill_tables(Tables *t)
 {
+	const uint64_t opaque = t->alpha[0];
+	/* Three codes have at most 45 bits. */
+	t->joined = (opaque & 63) <= MOST_BITS - 45;
+	if (!t->joined)
+		return;
+	uint64_t last[LITERALS];
 	for (int i = 0; i < LITERALS; i++)
-		t->last[i] = join(t->blue[i], t->alpha[0]);
+		last[i] = join(t->blue[i], opaque);
 	for (int r = 0; r < 32; r++)
 		for (int b = 0; b < 32; b++)
-			t->pair[r * 32 + b] = join(t->red[(r - 16) & 255], t->last[(b - 16) & 255]);
+			t->pair[r * 32 + b] = join(t->red[(r - 16) & 255], last[(b - 16) & 255]);
 	if (!t->all)
 		return;
 	for (int g = 0; g < 32; g++)
@@ -425,6 +461,39 @@ fill_tables(Tables *t)
 
 #define AT(table, offset) (*(const uint64_t *) ((const uint8_t *) (table) + (offset)))
 
+/* Append the entries of four pixels, whose offsets in the table are in `k`. */
+#define FOUR(k) ({ \
+	const uint64_t k_ = (k), a_ = AT(all, k_ & 0xffff), b_ = AT(all, k_ >> 16 & 0xffff), c_ = AT(all, k_ >> 32 & 0xffff), d_ = AT(all, k_ >> 48); \
+	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
+	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
+		bits = down(down(down(down(bits, a_) | a_, b_) | b_, c_) | c_, d_) | d_; \
+		used += sum_; \
+		FLUSH(); \
+	} \
+	else { \
+		APPEND(a_, a_); FLUSH(); APPEND(b_, b_); FLUSH(); \
+		APPEND(c_, c_); FLUSH(); APPEND(d_, d_); FLUSH(); \
+	} \
+})
+
+/* The same for two pixels. Each has the offset for red and blue, then that for
+ * green. */
+#define TWO(k) ({ \
+	const uint64_t k_ = (k), a_ = AT(t->pair, k_ & 0xffff), b_ = AT(t->green, k_ >> 16 & 0xffff), c_ = AT(t->pair, k_ >> 32 & 0xffff), d_ = AT(t->green, k_ >> 48); \
+	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
+	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
+		bits = down(down(down(down(bits, b_) | b_, a_) | a_, d_) | d_, c_) | c_; \
+		used += sum_; \
+		FLUSH(); \
+	} \
+	else { \
+		APPEND(b_, b_); APPEND(a_, a_); FLUSH(); \
+		APPEND(d_, d_); APPEND(c_, c_); FLUSH(); \
+	} \
+})
+
+INLINE int none(vec x) { return !wasm_v128_any_true(x); }
+
 /* Write the pixels from x to end of a row. */
 STEP void
 write_noisy(Top *to, const Tables *tables, const uint8_t *groups, const uint32_t *p, int x, int end)
@@ -434,47 +503,29 @@ write_noisy(Top *to, const Tables *tables, const uint8_t *groups, const uint32_t
 	while (x < end) {
 		const Tables *const t = tables + groups[x >> TILE_BITS];
 		const int border = (x | (TILE - 1)) + 1, stop = border < end ? border : end;
-		if (__builtin_expect(stop - x == TILE, 1)) {
-			const vec a = load(p + x), b = load(p + x + 4), c = load(p + x + 8), d = load(p + x + 12);
-			if (t->all) {
-				const vec more = SPLAT32(0x081008);
-				const vec ka = wasm_i8x16_add(a, more), kb = wasm_i8x16_add(b, more), kc = wasm_i8x16_add(c, more), kd = wasm_i8x16_add(d, more);
-				if (__builtin_expect(!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(ka, kb), wasm_v128_or(kc, kd)), SPLAT32(0xfff0e0f0))), 1)) {
-					const vec weights = PAIR16(1, 16);
-					const vec k0 = wasm_i16x8_narrow_i32x4(wasm_i32x4_dot_i16x8(ka, weights), wasm_i32x4_dot_i16x8(kb, weights));
-					const vec k1 = wasm_i16x8_narrow_i32x4(wasm_i32x4_dot_i16x8(kc, weights), wasm_i32x4_dot_i16x8(kd, weights));
-					const uint64_t *const all = t->all;
-					uint64_t k = wasm_i64x2_extract_lane(k0, 0);
-#define PIXEL(shift) ({ const uint64_t e_ = all[k >> (shift) & 0xffff]; APPEND(e_ & ~(uint64_t) 63, e_); FLUSH(); })
-#define FOUR() PIXEL(0); PIXEL(16); PIXEL(32); PIXEL(48)
-					FOUR();
-					k = wasm_i64x2_extract_lane(k0, 1);
-					FOUR();
-					k = wasm_i64x2_extract_lane(k1, 0);
-					FOUR();
-					k = wasm_i64x2_extract_lane(k1, 1);
-					FOUR();
-					x = stop;
-					continue;
+		const uint64_t *const all = t->all;
+		if (t->joined)
+			for (; x + 4 <= stop; x += 4) {
+				const vec now = load(p + x);
+				if (all) {
+					const vec k = wasm_i8x16_add(now, SPLAT32(0x081008));
+					if (__builtin_expect(none(wasm_v128_and(k, SPLAT32(0xfff0e0f0))), 1)) {
+						const vec offsets = wasm_i32x4_dot_i16x8(k, PAIR16(8, 128));
+						FOUR(wasm_i64x2_extract_lane(wasm_u16x8_narrow_i32x4(offsets, offsets), 0));
+						continue;
+					}
 				}
+				const vec k = wasm_i8x16_add(now, SPLAT32(0x100010));
+				if (__builtin_expect(!none(wasm_v128_and(k, SPLAT32(0xffe000e0))), 0))
+					break;
+				/* the pair in the lower half, green in the upper one */
+				const vec offsets = wasm_v128_or(wasm_i32x4_dot_i16x8(pick8(k, 0, -1, 2, -1, 4, -1, 6, -1, 8, -1, 10, -1, 12, -1, 14, -1), PAIR16(8, 256)),
+					wasm_i32x4_shl(wasm_v128_and(k, SPLAT32(0xff00)), 11));
+				TWO(wasm_i64x2_extract_lane(offsets, 0));
+				TWO(wasm_i64x2_extract_lane(offsets, 1));
 			}
-			else {
-				const vec more = SPLAT32(0x100010);
-				const vec ka = wasm_i8x16_add(a, more), kb = wasm_i8x16_add(b, more), kc = wasm_i8x16_add(c, more), kd = wasm_i8x16_add(d, more);
-				if (__builtin_expect(!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(ka, kb), wasm_v128_or(kc, kd)), SPLAT32(0xffe000e0))), 1)) {
-					/* Offsets of the pair in the lower half, and of green in the upper one */
-#define OFFSETS(k) wasm_v128_or(wasm_i32x4_dot_i16x8(pick8(k, 0, -1, 2, -1, 4, -1, 6, -1, 8, -1, 10, -1, 12, -1, 14, -1), PAIR16(8, 256)), wasm_i32x4_shl(wasm_v128_and(k, SPLAT32(0xff00)), 11))
-#define TWO(k, lane) ({ const uint64_t k_ = wasm_i64x2_extract_lane(k, lane); \
-	const uint64_t e0_ = AT(t->pair, k_ & 0xffff), g0_ = AT(t->green, k_ >> 16 & 0xffff), e1_ = AT(t->pair, k_ >> 32 & 0xffff), g1_ = AT(t->green, k_ >> 48); \
-	APPEND(g0_, g0_); APPEND(e0_, e0_); FLUSH(); APPEND(g1_, g1_); APPEND(e1_, e1_); FLUSH(); })
-					const vec oa = OFFSETS(ka), ob = OFFSETS(kb), oc = OFFSETS(kc), od = OFFSETS(kd);
-					TWO(oa, 0); TWO(oa, 1); TWO(ob, 0); TWO(ob, 1); TWO(oc, 0); TWO(oc, 1); TWO(od, 0); TWO(od, 1);
-					x = stop;
-					continue;
-				}
-			}
-		}
-		for (; x < stop; x++) {
+		/* One by one: a large value, or the edge of the picture */
+		for (const int few = x + 4 < stop ? x + 4 : stop; x < few; x++) {
 			const uint32_t value = p[x];
 			const uint64_t green = t->green[value >> 8 & 255], red = t->red[value >> 16 & 255], blue = t->blue[value & 255];
 			APPEND(green, green);
@@ -521,20 +572,20 @@ write_size(Bits *b, int w, int h, int opaque)
 	spill(b);
 }
 
-/* An image with one value for each tile */
+/* An image with one value for each tile, or its number in the format */
 static void
-write_image(Bits *b, const uint8_t *values, int n)
+write_image(Bits *b, const uint8_t *values, const uint8_t *numbers, int n)
 {
 	uint32_t uses[GREENS] = { 0 }, codes[SYMBOLS] = { 0 };
 	put(b, 0, 1);              /* no cache */
 	for (int i = 0; i < n; i++)
-		uses[values[i]]++;
+		uses[numbers ? numbers[values[i]] : values[i]]++;
 	write_code(b, uses, GREENS, codes);
 	put_zeros(b);
 	PUT_ZERO(b);
 	spill(b);
 	for (int i = 0; i < n; i++) {
-		const uint32_t code = codes[values[i]];
+		const uint32_t code = codes[numbers ? numbers[values[i]] : values[i]];
 		put(b, code & 0xffff, code >> 16);
 		spill(b);
 	}
@@ -569,7 +620,9 @@ write_token_codes(Bits *b, const Tokens *t, int greens, Codes *c)
 }
 
 /* Write the codes for a noisy group. There are only uses for some rows, so
- * every value gets a code. The result is about the number of all bits. */
+ * every value gets a code. The result is about PRIOR times the bits for these
+ * uses. */
+enum { PRIOR = 4 };
 static size_t
 write_noisy_codes(Bits *b, Uses uses, int transparent, Tables *t)
 {
@@ -579,7 +632,7 @@ write_noisy_codes(Bits *b, Uses uses, int transparent, Tables *t)
 		uint32_t codes[SYMBOLS] = { 0 };
 		if (i < 3 || transparent)
 			for (int k = 0; k < LITERALS; k++)
-				uses[i][k] = uses[i][k] * 4 + 1;
+				uses[i][k] = uses[i][k] * PRIOR + 1;
 		bits += write_code(b, uses[i], i ? LITERALS : GREENS, codes);
 		fill_entries(entries[i], codes, LITERALS);
 	}
@@ -738,8 +791,29 @@ find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t n, int w, int shif
 	}
 }
 
+/* The result is whether all pixels are opaque. */
+STEP int
+less_green_all(const uint32_t *pixels, int stride, int w, int h, uint32_t *to)
+{
+	vec all = wasm_i32x4_splat(-1);
+	for (int y = 0; y < h; y++, pixels += stride, to += w) {
+		int x = 0;
+		for (; x + 4 <= w; x += 4) {
+			const vec now = load(pixels + x);
+			all = wasm_v128_and(all, now);
+			store(to + x, less_green(now));
+		}
+		for (; x < w; x++) {
+			const vec now = wasm_v128_load32_splat(pixels + x);
+			all = wasm_v128_and(all, now);
+			to[x] = wasm_i32x4_extract_lane(less_green(now), 0);
+		}
+	}
+	return is_opaque(all);
+}
+
 static int
-write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, int cache_bits, Buffer *out)
+write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cache_bits, Buffer *out)
 {
 	const size_t n = (size_t) w * h;
 	int status = 413;
@@ -748,15 +822,7 @@ write_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opa
 	int32_t *const places = malloc(sizeof(int32_t) * WAYS << PLACE_BITS);
 	if (!t || !c || !places || !buffer_reserve(out, HEAD_ROOM + WIDE_CODE_ROOM + 4 * CODE_ROOM))
 		goto done;
-	for (int y = 0; y < h; y++) {
-		const uint32_t *const p = pixels + (size_t) y * stride;
-		uint32_t *const to = t->values + (size_t) y * w;
-		int x = 0;
-		for (; x + 4 <= w; x += 4)
-			store(to + x, less_green(load(p + x)));
-		for (; x < w; x++)
-			to[x] = wasm_i32x4_extract_lane(less_green(wasm_v128_load32_zero(p + x)), 0);
-	}
+	const int opaque = less_green_all(pixels, stride, w, h, t->values);
 	compare_pixels(t->values, n, w, v->above);
 	compare_pixels(t->values, n, 1, v->left);
 	memset(places, 255, sizeof(int32_t) * WAYS << PLACE_BITS);
@@ -796,10 +862,11 @@ rest_of(uint32_t x, uint32_t prediction)
 	return wasm_i32x4_extract_lane(rest(wasm_i32x4_splat(x), wasm_i32x4_splat(prediction)), 0);
 }
 
-/* What is left of a row of tiles */
-STEP void
+/* What is left of a row of tiles. The result is whether they are opaque. */
+STEP int
 predict_band(const Photo *s, int ty, uint32_t *to)
 {
+	int opaque = 1;
 	uint32_t copy[(TILE + 1) * VIEW], tile[TILE * TILE];
 	const uint8_t *const modes = s->modes + ty * s->across;
 	for (int tx = 0; tx < s->across; tx++) {
@@ -807,10 +874,10 @@ predict_band(const Photo *s, int ty, uint32_t *to)
 		uint32_t *const place = to + (ty ? 0 : s->w) + tx * TILE;
 		const int cols = s->w - tx * TILE;
 		if (cols >= TILE) {
-			predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, place, s->w);
+			opaque &= predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, place, s->w);
 			continue;
 		}
-		predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, tile, TILE);
+		opaque &= predict_tile(modes[tx], v.p, v.stride, v.stride, v.rows, tile, TILE);
 		for (int y = 0; y < v.rows; y++)
 			for (int x = 0; x < cols; x++)
 				place[y * s->w + x] = tile[y * TILE + x];
@@ -821,10 +888,13 @@ predict_band(const Photo *s, int ty, uint32_t *to)
 	for (int y = 0; y < TILE && top + y < s->h; y++) {
 		const uint32_t *const p = s->pixels + (size_t) (top + y) * s->stride;
 		if (!(top + y))
-			for (int x = 1; x < s->w; x++)
+			for (int x = 1; x < s->w; x++) {
 				to[x] = rest_of(p[x], p[x - 1]);
+				opaque &= p[x] >> 24 == 255;
+			}
 		to[y * s->w] = rest_of(p[0], top + y ? p[-s->stride] : 0xff000000);
 	}
+	return opaque;
 }
 
 /* How many pixels there are from i to a run of at least LEAST_RUN equal ones,
@@ -897,19 +967,24 @@ find_photo_tokens(const Vp8l *v, const Photo *s, Tokens *t)
 	}
 }
 
-/* Count the values of the noisy tiles in some rows. */
-STEP void
+/* Count the values of the noisy tiles in some rows. The result is how many
+ * pixels each of these stands for, times 256. */
+STEP unsigned
 count_noisy(const Photo *s, int transparent, Uses *uses)
 {
 	uint32_t copy[(TILE + 1) * VIEW], tile[TILE * TILE];
+	size_t all = 0, counted = 0;
 	for (int ty = 0, k = 0; ty < s->down; ty++)
 		for (int tx = 0; tx < s->across; tx++, k++)
 			if (s->groups[k] || !s->calm) {
 				const View v = view(s, tx, ty, copy);
-				const int rows = (v.rows + SAMPLE - 1) / SAMPLE;
-				predict_tile(s->modes[k], v.p, v.stride, SAMPLE * v.stride, rows, tile, TILE);
+				const int rows = (v.rows + COUNT_STEP - 1) / COUNT_STEP;
+				predict_tile(s->modes[k], v.p, v.stride, COUNT_STEP * v.stride, rows, tile, TILE);
 				count_tile(tile, rows * TILE, transparent, uses[s->groups[k] - s->calm]);
+				all += v.rows;
+				counted += rows;
 			}
+	return counted ? all * 256 / counted : 256;
 }
 
 /* Are nearly all values of a group small enough for its table of all? */
@@ -923,11 +998,14 @@ is_small(Uses uses)
 		green += uses[0][i & 255];
 	for (int i = -8; i < 8; i++)
 		red += uses[1][i & 255], blue += uses[2][i & 255];
-	return all > 1024 && (all - green) + (all - red) + (all - blue) < all / 128;
+	return all > 1024 && (all - green) + (all - red) + (all - blue) < all / 4;
 }
 
+enum { NOT_OPAQUE = 1 };
+
+/* Write a photo as if it were opaque, or not. */
 static int
-write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
+write_photo_as(Vp8l *v, const Photo *s, int opaque, Buffer *out)
 {
 	const int w = s->w, h = s->h, tiles = s->across * s->down, noisy = s->count - s->calm;
 	const size_t n = (size_t) w * h, start = out->size, most = 4 * n + VP8L_MORE;
@@ -945,15 +1023,20 @@ write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
 		c = malloc(sizeof(Codes));
 		if (!t || !c)
 			goto done;
+		int all = 1;
 		for (int ty = 0; ty < s->down; ty++)
-			predict_band(s, ty, t->values + (size_t) ty * TILE * w);
+			all &= predict_band(s, ty, t->values + (size_t) ty * TILE * w);
+		status = NOT_OPAQUE;
+		if (opaque && !all)
+			goto done;
+		status = 413;
 		compare_pixels(t->values, n, w, v->above);
 		compare_pixels(t->values, n, 1, v->left);
 		find_photo_tokens(v, s, t);
 	}
 	else if (!(band = malloc(sizeof(uint32_t) * TILE * w)))
 		goto done;
-	count_noisy(s, !opaque, uses);
+	const unsigned weight = count_noisy(s, !opaque, uses);
 
 	if (!buffer_reserve(out, HEAD_ROOM + 2 * CODE_ROOM + 4 * tiles + WIDE_CODE_ROOM + 4 * CODE_ROOM * s->count))
 		goto done;
@@ -961,14 +1044,7 @@ write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
 	write_size(&b, w, h, opaque);
 	put(&b, 1 | 0 << 1 | (TILE_BITS - 2) << 3, 6);
 	spill(&b);
-	for (int i = 0; i < tiles; i++)
-		s->energies[i] = 0;
-	{
-		uint8_t *const numbers = (uint8_t *) s->energies;
-		for (int i = 0; i < tiles; i++)
-			numbers[i] = mode_numbers[s->modes[i]];
-		write_image(&b, numbers, tiles);
-	}
+	write_image(&b, s->modes, mode_numbers, tiles);
 	/* Subtract green, no other transform. */
 	put(&b, 1 | 2 << 1, 4);
 	if (s->calm)
@@ -979,20 +1055,22 @@ write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
 	if (s->count > 1) {
 		put(&b, TILE_BITS - 2, 3);
 		spill(&b);
-		write_image(&b, s->groups, tiles);
+		write_image(&b, s->groups, NULL, tiles);
 	}
-	size_t bits = s->calm ? write_token_codes(&b, t, ALPHABET, c) : 0;
+	size_t bits = s->calm ? write_token_codes(&b, t, ALPHABET, c) : 0, size;
 	for (int k = 0; k < noisy; k++) {
 		tables[k].all = is_small(uses[k]) ? all + k * ALL : NULL;
-		bits += write_noisy_codes(&b, uses[k], !opaque, tables + k);
+		size = write_noisy_codes(&b, uses[k], !opaque, tables + k);
+		bits += size / PRIOR * weight / 256;
 		fill_tables(tables + k);
 	}
-	size_t size = b.out - (out->data + start);
+	size = b.out - (out->data + start);
 	status = 415;
 	if (size + bits / 8 > most)
 		goto done;
 	status = 413;
-	if (!buffer_reserve(out, size + bits / 8 + bits / 256))
+	/* Behind the expected size, there is enough room for each row of tiles. */
+	if (!buffer_reserve(out, size + bits / 8 + bits / 256 + (size_t) TILE * w * 8 + 64))
 		goto done;
 	Top to = { out->data + start + size, b.used ? b.bits << (64 - b.used) : 0, b.used };
 	Progress progress = { 0 };
@@ -1012,8 +1090,10 @@ write_photo(Vp8l *v, Photo *s, int opaque, Buffer *out)
 		if (!buffer_reserve(out, (size_t) rows * w * 8 + 64))
 			goto done;
 		to.out = out->data + start + size;
-		if (!s->calm)
-			predict_band(s, ty, band);
+		if (!s->calm && !predict_band(s, ty, band) && opaque) {
+			status = NOT_OPAQUE;
+			goto done;
+		}
 		for (int y = 0; y < rows; y++) {
 			if (!s->calm) {
 				write_noisy(&to, tables, groups, band + (size_t) y * w, 0, w);
@@ -1046,48 +1126,39 @@ done:
 	return status;
 }
 
-/* ---- The choice ---- */
-
+/* The sampled rows can lack the only pixels which are not opaque. */
 static int
-is_opaque(const uint32_t *pixels, int stride, int w, int h)
+write_photo(Vp8l *v, const Photo *s, Buffer *out)
 {
-	uint32_t all = UINT32_MAX;
-	for (int y = 0; y < h; y++) {
-		const uint32_t *const p = pixels + (size_t) y * stride;
-		vec some = wasm_i32x4_splat(-1);
-		int x = 0;
-		for (; x + 4 <= w; x += 4)
-			some = wasm_v128_and(some, load(p + x));
-		for (; x < w; x++)
-			all &= p[x];
-		some = wasm_v128_and(some, swap_halves(some));
-		all &= wasm_i32x4_extract_lane(some, 0) & wasm_i32x4_extract_lane(some, 1);
-		if (all >> 24 != 255)
-			return 0;
-	}
-	return 1;
+	const int status = write_photo_as(v, s, s->opaque, out);
+	return status == NOT_OPAQUE ? write_photo_as(v, s, 0, out) : status;
 }
+
+/* ---- The choice ---- */
 
 /* Pixels of some rows which differ from the left one and the one above, and
  * how many of them would be in a cache */
 typedef struct {
 	size_t all, fresh, known;
 } Look;
+enum { LOOKS = 64 };           /* rows, or a few more */
 
 STEP Look
 look_at(const uint32_t *pixels, int stride, int w, int h)
 {
 	uint32_t cache[1 << CACHE_BITS] = { 0 };
 	Look l = { 0 };
-	for (int y = 1; y < h; y += SAMPLE, l.all += w - 1) {
-		const uint32_t *const p = pixels + (size_t) y * stride;
-		for (int x = 1; x < w; x++)
-			if (p[x] != p[x - 1] && p[x] != p[x - stride]) {
-				const uint32_t place = cache_entry(p[x], CACHE_SHIFT);
-				l.known += cache[place] == p[x];
-				cache[place] = p[x];
-				l.fresh++;
-			}
+	for (int y = 1; y < h; y += h / LOOKS + 1, l.all += w - 1) {
+		const uint32_t *const p = pixels + (size_t) y * stride, *const up = p - stride;
+		uint32_t left = p[0];
+		for (int x = 1; x < w; x++) {
+			const uint32_t now = p[x], place = cache_entry(now, CACHE_SHIFT);
+			const unsigned fresh = (now != left) & (now != up[x]);
+			l.fresh += fresh;
+			l.known += fresh & (cache[place] == now);
+			cache[place] = now;
+			left = now;
+		}
 	}
 	return l;
 }
@@ -1124,13 +1195,13 @@ photo_new(Photo *s, const uint32_t *pixels, int stride, int w, int h)
 
 /* Write a picture in both ways, and keep the smaller one. */
 static int
-write_smaller(Vp8l *v, Photo *s, int opaque, int cache_bits, int *is_photo, Buffer *out)
+write_smaller(Vp8l *v, Photo *s, int cache_bits, int *is_photo, Buffer *out)
 {
 	const size_t start = out->size;
-	const int first = write_drawing(v, s->pixels, s->stride, s->w, s->h, opaque, cache_bits, out);
+	const int first = write_drawing(v, s->pixels, s->stride, s->w, s->h, cache_bits, out);
 	const size_t middle = out->size;
 	classify(s);
-	const int second = write_photo(v, s, opaque, out);
+	const int second = write_photo(v, s, out);
 	*is_photo = !second && (first || out->size - middle < middle - start);
 	if (*is_photo)
 		memmove(out->data + start, out->data + middle, out->size - middle);
@@ -1140,7 +1211,7 @@ write_smaller(Vp8l *v, Photo *s, int opaque, int cache_bits, int *is_photo, Buff
 
 /* The same for some of the rows, to find out which way is better */
 static int
-try_both(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, int cache_bits, int *is_photo, Buffer *out)
+try_both(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int cache_bits, int *is_photo, Buffer *out)
 {
 	const size_t start = out->size;
 	uint32_t *const some = malloc(sizeof(uint32_t) * w * TRIAL);
@@ -1152,7 +1223,7 @@ try_both(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, 
 			memcpy(some + (size_t) i * w, pixels + (size_t) y * stride, sizeof(uint32_t) * w);
 		}
 		if (photo_new(&s, some, w, w, TRIAL))
-			status = write_smaller(v, &s, opaque, cache_bits, is_photo, out);
+			status = write_smaller(v, &s, cache_bits, is_photo, out);
 	}
 	free(s.energies);
 	free(some);
@@ -1163,14 +1234,13 @@ try_both(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int opaque, 
 int
 vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 {
-	const int opaque = is_opaque(pixels, stride, w, h);
 	Photo s;
 	if (!photo_new(&s, pixels, stride, w, h))
 		return 413;
 	const Look l = look_at(pixels, stride, w, h);
 	const size_t photo = photo_bits(&s), drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024 / l.all : 0;
 	/* A small cache is enough for a few colors. */
-	const int top = 63 - __builtin_clzll(l.fresh * SAMPLE | 1), cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
+	const int top = 63 - __builtin_clzll(l.fresh * (h / LOOKS + 1) | 1), cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
 	int is_photo = drawing > 2 * photo || (drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3), status = 0;
 #ifdef LAB
 	extern int lab_way, lab_calm, lab_flat;
@@ -1182,16 +1252,16 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 #endif
 	if (!is_photo && drawing * 5 > photo * 4) {
 		if (h <= 2 * TRIAL) {
-			status = write_smaller(v, &s, opaque, cache_bits, &is_photo, out);
+			status = write_smaller(v, &s, cache_bits, &is_photo, out);
 			free(s.energies);
 			return status;
 		}
-		status = try_both(v, pixels, stride, w, h, opaque, cache_bits, &is_photo, out);
+		status = try_both(v, pixels, stride, w, h, cache_bits, &is_photo, out);
 	}
 	if (!status || status == 415) {
 		classify(&s);
-		status = is_photo ? write_photo(v, &s, opaque, out)
-			: write_drawing(v, pixels, stride, w, h, opaque, cache_bits, out);
+		status = is_photo ? write_photo(v, &s, out)
+			: write_drawing(v, pixels, stride, w, h, cache_bits, out);
 	}
 	free(s.energies);
 	return status;
