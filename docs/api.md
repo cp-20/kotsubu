@@ -256,7 +256,8 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 - The guarantee for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. If there is not enough, only
-  the vector is available.
+  the vector is available. The same is true for files that would take longer than
+  about five seconds to draw. Ordinary files need at most about 1 % of that.
 
 A result has limits too. Use `width` and `height` to stay below them.
 

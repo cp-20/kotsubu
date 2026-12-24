@@ -12,7 +12,7 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for the readers, the resizers and the lossy WebP encoder, on the compiled code. [A list](simd.md) has the rest |
-| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG and EXIF data, tested for the rest |
+| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG, EXIF data and SVG, tested for the rest |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -151,9 +151,16 @@ frames of an animation are part of what the proofs trust: they have [simple
 models](../native/proofs/memory/).
 
 This covers the readers for [BMP](../native/bmp.c), [animated
-PNG](../native/apng.c) and [EXIF data](../native/exif.c), and those parts of the
-[SVG renderer](../native/svg/) that read numbers and paths and compute areas. It
-is a statement about the C code, not about the compiled module.
+PNG](../native/apng.c) and [EXIF data](../native/exif.c), and the whole [SVG
+renderer](../native/svg/). Pictures inside of an SVG file go to the reader for
+their own format. It is a statement about the C code, not about the compiled
+module.
+
+An SVG file can ask for a lot of work with few bytes. So everything that draws
+has [a price](../native/svg/work.h), and a file whose sum gets too high is
+refused after a few seconds. [Tests](../test/svg-limits.test.mjs) do that with
+the released module, and also nest elements of all kinds as deep as possible:
+at least a third of the stack is still free then.
 
 ## Everything else
 
