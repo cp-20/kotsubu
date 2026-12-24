@@ -2,7 +2,6 @@
  * reference frames out of the common worker heap. */
 #include <avif/avif.h>
 #include <emscripten/emscripten.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +21,7 @@ typedef struct {
 	avifCropRect crop;
 	uint32_t width, height, coded_w, coded_h;
 	int angle, mirror;
-	double shown;                /* the time of all frames so far, in ms */
+	uint64_t shown;              /* the time of all frames so far, in ms */
 } Reader;
 
 /* For JavaScript. If av_open() fails, width is the status instead. */
@@ -163,10 +162,13 @@ av_next(Reader *r, Frame *frame)
 	if (r->scratch)
 		orient(r);
 	if (d->imageCount > 1) {
-		/* Rounding individual frame intervals accumulates drift. */
-		const double shown = round((d->imageTiming.pts + d->imageTiming.duration) * 1000.0), duration = shown - r->shown;
-		if (!(duration >= 0 && shown < 0x1p53))
+		/* The end of the frame in units of 1 / timescale seconds, and then the
+		 * nearest ms. Rounding individual frame intervals would add up. */
+		const avifImageTiming *const t = &d->imageTiming;
+		const uint64_t end = t->ptsInTimescales + t->durationInTimescales, second = t->timescale;
+		if (second > UINT32_MAX || end > 1ull << 53)
 			return 422;
+		const uint64_t shown = second ? (end * 1000 + second / 2) / second : 0, duration = shown - r->shown;
 		/* WebP cannot show a frame for more than four hours. */
 		frame->duration = duration < 0xffffff ? duration : 0xffffff;
 		r->shown = shown;

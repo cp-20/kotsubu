@@ -314,6 +314,10 @@ convert_pixels(Image *img, int w, int h, int orientation, int kernel, WebPConfig
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
+	/* Frames of animations have averages, or points if those can't be calculated,
+	 * like in WebP files. */
+	if (kernel == KERNEL_AREA && !areas_fit(h, img->height))
+		img->kernel = KERNEL_GRID;
 	if (img->len != (size_t) w * h * 4)
 		return 422;
 	img->scratch = img->src;

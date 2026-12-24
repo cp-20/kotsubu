@@ -75,6 +75,32 @@ for (const [name, [file, plays, delays]] of Object.entries(movies)) test(`conver
     }
 });
 
+// The sum of many delays has more digits than those of a number in JavaScript or C.
+test("frames of an AVIF file end at the right millisecond after thousands of years", async () => {
+    const dot = Buffer.alloc(4, 255), n = 722;
+    const { data } = await convert(apng(1, 1, Array.from({ length: n }, (_, i) => dot.map(x => x - i % 2)),
+        Array.from({ length: n }, (_, i) => [i < n - 1 ? 1 : 2, 10]), 0), { format: "avif" });
+    const file = Buffer.from(data), media = file.indexOf("mdhd"), times = file.indexOf("stts");
+    // All frames but the last one have 2^32 - 4 units of 1 / 11 s, and that one has 6.
+    assert.deepEqual([media + 24, times + 8, times + 12, times + 20].map(at => file.readUInt32BE(at)), [1000, 2, n - 1, 1]);
+    file.writeUInt32BE(11, media + 24);
+    file.writeUInt32BE(2 ** 32 - 4, times + 16);
+    file.writeUInt32BE(6, times + 24);
+    const [, delays] = timing((await convert(file)).data);
+    assert.deepEqual([delays.length, new Set(delays.slice(0, -1)), delays.at(-1)], [n, new Set([0xffffff]), 545]);
+});
+
+test("frames of an animation are reduced in the same way for all formats", async () => {
+    // More than 64 rows for each new one
+    const h = 130, frame = (from, to) => Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.from([y % 7 * 30, y >= from && y < to ? 255 : 0, y, 255])));
+    const file = apng(1, h, [frame(0, 0), frame(20, 45), frame(60, 65)], [[1, 10], [1, 10], [1, 10]], 0);
+    for (const height of [1, 2, 3]) {
+        const png = await convert(file, { format: "png", height });
+        assert.deepEqual([png.width, png.height, png.frames], [1, height, 3]);
+        await same(png.data, (await convert(file, { quality: 100, height })).data, { quality: 100 }, `${height} rows`);
+    }
+});
+
 /* ---- Stills ---- */
 
 // A color profile without tags. Some writers forget that its size should be a
