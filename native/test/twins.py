@@ -1,5 +1,6 @@
 """Prove that the assembly of the package does the same as the C code which the
-tests with sanitizers and the proofs about memory have instead.
+tests with sanitizers and the proofs about memory have instead. This is also for
+the few other places where they see something else than the package has.
 
     twins.py DIRECTORY
 
@@ -30,16 +31,16 @@ import re
 import sys
 import z3
 import prove
-from prove import LIMIT, Recorder, Refused, check_doubt, named, normal, numbers, proven, unseen, variables_of
+from prove import LIMIT, Recorder, Refused, by_name, check_doubt, named, normal, numbers, proven, unseen, variables_of
 from symbolic import Module, constant, join, run, split, term
 
 IN, OUT = 0x100000, 0x130000
-# Everything that is in assembly: the macro or function around it. Each one is
-# part of a function in twins.c.
-ASSEMBLY = {
-    'zlib-reader.c': {'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
-    'jpeg-lanes.h': {'lane_word', 'lanes_rounds'},
-    'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK'},
+# Everything that exists twice, or that is in assembly: the macro, or the function
+# around it. Each one is part of a function in twins.c.
+VERSIONS = {
+    'zlib-reader.c': {'COPY_ENTRIES', 'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
+    'jpeg-lanes.h': {'PLACES', 'lane_word', 'lanes_rounds'},
+    'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK', 'FEW_FIRST', 'FEW_NEXT'},
     'simd.h': {'IN_ORDER'},  # This has no instruction in it.
 }
 # Functions with ways that nothing goes here, because they are the same C code
@@ -307,7 +308,7 @@ def prove_pair(subject, name, prepare, case):
             count += len(statements)
             # A result that is wrong for a single input has to be refused.
             assembly.example(z3.BitVecVal(0, 32))
-            assembly.rehearsals = [(assembly.values(assembly.premises(), *(x for pair in statements for x in pair[1:3])), None, None)]
+            assembly.rehearsals = [(by_name(assembly.values(assembly.premises(), *(x for pair in statements for x in pair[1:3]))), None, None)]
             check_doubt(random.choice(statements), assembly)
             values = rehearsal(plain, assembly)
             runs += [recorded(plain, subject + '_C', values), recorded(assembly, subject, values)]
@@ -349,6 +350,17 @@ for fault, reason in enumerate((None, READS, READS, WRITES, WRITES, WRITES, RESU
 
 
 # ---- zlib-reader.c ----
+
+TABLES = ('tokens', 64, 11), ('litlen_table', 32, 11), ('distance_table', 32, 8), ('size_table', 32, 7)
+
+
+@pair('IN_ZLIB', *((table, bits) for table, (_, _, most) in enumerate(TABLES) for bits in range(most)))
+def twice(m, table, bits):
+    """The entries of a table a second time, behind the first ones"""
+    name, size, _ = TABLES[table]
+    m.write(start_of(m, name), [m.unknown(f'entry{i}', size) for i in range(1 << bits)], size)
+    return table, bits
+
 
 @pair('IN_ZLIB', (0,), (1,))
 def token_step(m, more):
@@ -423,9 +435,39 @@ def few_look(m, first):
 
 # ---- Everything ----
 
+def versions(text):
+    """The names of the macros and functions that exist twice in a source, or
+    that have assembly"""
+    lines, found = text.split('\n'), set()
+
+    def around(i):
+        while i and lines[i - 1].endswith('\\'):
+            i -= 1
+        while i and not re.match(r'#define \w|(?!PROMISE\b)\w+\(', lines[i]):
+            i -= 1
+        return re.match(r'(?:#define )?(\w+)', lines[i])[1]
+
+    for i, line in enumerate(lines):
+        if '__asm' in line or re.search(r'\basm\b *(volatile)?\b *\(', line):
+            found.add(around(i))
+        elif re.match(r'# *(el)?if.*(__has_feature|__SANITIZE_)', line):
+            # The names in front of #else, and those behind it
+            names, depth, end = [set()], 1, i + 1
+            while depth:
+                if depth == 1 and re.match(r'# *el', lines[end]):
+                    names.append(set())
+                elif name := re.match(r'#define (\w+)|(?!PROMISE\b)(\w+)\(', lines[end]):
+                    names[-1].add(name[1] or name[2])
+                depth += bool(re.match(r'# *if', lines[end])) - bool(re.match(r'# *endif', lines[end]))
+                end += 1
+            found |= len(names) > 1 and set.intersection(*names) or {around(i)}
+    return found
+
+
 def check_sources():
-    """All assembly has to be in ASSEMBLY. twins.c repeats a macro. And the
-    numbers of lanes have room only for the data in the first 4 MiB."""
+    """All places with two versions have to be in VERSIONS. twins.c repeats a
+    macro. And the numbers of lanes have room only for the data in the first
+    4 MiB."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     text = lambda name: open(os.path.join(root, name)).read()
     [macro] = re.findall(r'^#define DROP.*$', text('test/twins.c'), re.M)
@@ -434,21 +476,10 @@ def check_sources():
     # The other size there is for the sanitizers, which don't see the assembly.
     if min(map(int, re.findall(r'INITIAL_MEMORY=(\d+)', text('compact.sh')))) > 4 << 20:
         sys.exit('The static variables could be behind the first 4 MiB of the memory')
-    found = collections.defaultdict(set)
-    for path in glob.glob(f'{root}/**/*.[ch]', recursive=True):
-        file = os.path.relpath(path, root)
-        if file.startswith(('test/', 'proofs/', 'build/')):
-            continue
-        lines = text(file).split('\n')
-        for i, line in enumerate(lines):
-            if '__asm' in line or re.search(r'\basm\b *(volatile)?\b *\(', line):
-                while i and lines[i - 1].endswith('\\'):
-                    i -= 1
-                while i and not re.match(r'#define \w|\w+\(', lines[i]):
-                    i -= 1
-                found[file].add(re.match(r'(?:#define )?(\w+)', lines[i])[1])
-    if found != ASSEMBLY:
-        sys.exit(f'The assembly in the sources is not what twins.py knows: {dict(found)}')
+    files = [os.path.relpath(path, root) for path in glob.glob(f'{root}/**/*.[ch]', recursive=True)]
+    found = {file: names for file in files if not file.startswith(('test/', 'proofs/', 'build/')) if (names := versions(text(file)))}
+    if found != VERSIONS:
+        sys.exit(f'The sources have other places with two versions than twins.py knows: {found}')
 
 
 def check(subject, name, prepare, case):
@@ -471,19 +502,23 @@ def main():
         if isinstance(answer, int) != (reason is None) or reason and reason not in answer:
             sys.exit(f'{job[3]} should give "{reason or "no mistake"}", but the answer was {answer}')
     print(f'{len(FAULTS) - 1} mistakes in assembly are noticed.')
-    called, ways, all_runs, failed = set(), set(), [], False
+    ways, all_runs, failed, same = set(), [], False, collections.Counter()
     for job in PAIRS:
         answer, machines, runs = check(*job)
         all_runs += runs
-        print(f'{job[1]}{job[3]}: {answer} results are the same' if isinstance(answer, int) else f'{job[1]}{job[3]}: {answer}', flush=True)
-        failed |= not isinstance(answer, int)
+        if isinstance(answer, int):
+            same[job[1]] += answer
+        else:
+            print(f'{job[1]}{job[3]}: {answer}', flush=True)
+            failed = True
         for subject, machine in machines:
             places = prove.branches(prove.MODULES[subject])
-            called |= {(subject, x) for x in machine.called}
             ways |= {(subject, *places[item][:2], way) for item, way in machine.ways if item in places}
-    for function, way, condition in unseen(called, ways):
+    for name, count in same.items():
+        print(f'{name}: {count} results are the same')
+    for function, way in unseen(ways):
         if function not in PARTLY:
-            print(f'{function}: nothing goes where this is {way}: {condition}'[:300])
+            print(f'{function}: nothing goes where this is {way}'[:300])
             failed = True
     with open(f'{directory}/runs.json', 'w') as file:
         json.dump(all_runs, file)

@@ -138,7 +138,8 @@ define('i32x4.dot_i16x8_s', ['v128'] * 2, 'v128', lambda _, a, b: joined(
     for a0, b0, a1, b1 in zip(*(split(x, 16)[i::2] for i in (0, 1) for x in (a, b)))))
 define('i8x16.popcnt', ['v128'], 'v128', lambda _, v: joined(map(ones, split(v, 8))))
 define('i8x16.swizzle', ['v128', 'places'], 'v128', lambda _, v, places: joined(
-    split(v, 8)[place] if place < 16 else z3.BitVecVal(0, 8) for place in places))
+    z3.If(z3.ULT(place, 16), z3.Extract(7, 0, z3.LShR(v, 8 * wide(place, 128, False))), z3.BitVecVal(0, 8)) if z3.is_bv(place)
+    else split(v, 8)[place] if place < 16 else z3.BitVecVal(0, 8) for place in places))
 define('i8x16.shuffle', ['v128'] * 2, 'v128', lambda n, a, b: joined((split(a, 8) + split(b, 8))[i] for i in n),
        lambda: random.choice((lambda: random.choices(range(32), k=16), lambda: [*range(random.randrange(17), 32)][:16],
                               lambda: [4 * i + k for i in random.choices(range(8), k=4) for k in range(4)]))())
@@ -149,6 +150,40 @@ define('v128.andnot', ['v128'] * 2, 'v128', lambda _, a, b: a & ~b)
 define('v128.not', ['v128'], 'v128', lambda _, a: ~a)
 define('v128.bitselect', ['v128'] * 3, 'v128', lambda _, a, b, c: a & c | b & ~c)
 define('v128.any_true', ['v128'], 'i32', lambda _, a: number(a != 0))
+
+# Floats round to the nearest one, and z3 has the definitions of IEEE 754. The
+# bits of a result that is not a number are those of ALIAS, if its sign is 0.
+SINGLE, NEAREST = z3.Float32(), z3.RNE()
+ALIAS = 0x7fc00000
+as_float = lambda x: z3.fpBVToFP(x, SINGLE)
+as_bits = lambda x: z3.If(z3.fpIsNaN(x), z3.BitVecVal(ALIAS, 32), z3.fpToIEEEBV(x))
+for name, f in {'add': z3.fpAdd, 'sub': z3.fpSub, 'mul': z3.fpMul, 'div': z3.fpDiv}.items():
+    exact = lambda a, b, f=f: as_bits(f(NEAREST, as_float(a), as_float(b)))
+    define(f'f32x4.{name}', ['floats'] * 2, 'floats', lambda _, a, b, f=exact: joined(map(f, split(a, 32), split(b, 32))))
+    define(f'f32.{name}', ['f32'] * 2, 'f32', lambda _, a, b, f=exact: f(a, b))
+for name, f in {'pmin': lambda a, b: z3.If(z3.fpLT(b, a), b, a), 'pmax': lambda a, b: z3.If(z3.fpLT(a, b), b, a)}.items():
+    exact = lambda a, b, f=f: as_bits(f(as_float(a), as_float(b)))
+    define(f'f32x4.{name}', ['floats'] * 2, 'floats', lambda _, a, b, f=exact: joined(map(f, split(a, 32), split(b, 32))))
+for name, f in {'neg': z3.fpNeg, 'abs': z3.fpAbs, 'sqrt': lambda x: z3.fpSqrt(NEAREST, x)}.items():
+    define(f'f32x4.{name}', ['floats'], 'floats', lambda _, a, f=f: joined(as_bits(f(as_float(x))) for x in split(a, 32)))
+for name, f in {'eq': z3.fpEQ, 'ne': lambda a, b: z3.Not(z3.fpEQ(a, b)), 'lt': z3.fpLT, 'gt': z3.fpGT, 'le': z3.fpLEQ, 'ge': z3.fpGEQ}.items():
+    define(f'f32x4.{name}', ['floats'] * 2, 'v128', lambda _, a, b, f=f: joined(
+        z3.If(f(as_float(x), as_float(y)), z3.BitVecVal(-1, 32), z3.BitVecVal(0, 32)) for x, y in zip(split(a, 32), split(b, 32))))
+    define(f'f32.{name}', ['f32'] * 2, 'i32', lambda _, a, b, f=f: number(f(as_float(a), as_float(b))))
+for sign, f in (('_s', z3.fpSignedToFP), ('_u', z3.fpUnsignedToFP)):
+    define(f'f32x4.convert_i32x4{sign}', ['v128'], 'floats', lambda _, v, f=f: joined(z3.fpToIEEEBV(f(NEAREST, x, SINGLE)) for x in split(v, 32)))
+    define(f'f32.convert_i32{sign}', ['i32'], 'f32', lambda _, x, f=f: z3.fpToIEEEBV(f(NEAREST, x, SINGLE)))
+for sign in ('_s', '_u'):
+    # 160 bits are enough for all numbers.
+    exact = lambda x, sign=sign: z3.If(z3.fpIsNaN(x), z3.BitVecVal(0, 32), limited(z3.If(
+        z3.fpIsInf(x), z3.If(z3.fpIsNegative(x), z3.BitVecVal(-1 << 158, 160), z3.BitVecVal(1 << 158, 160)),
+        z3.fpToSBV(z3.RTZ(), x, z3.BitVecSort(160))), 32, sign == '_s'))
+    define(f'i32x4.trunc_sat_f32x4{sign}', ['floats'], 'v128', lambda _, v, f=exact: joined(f(as_float(x)) for x in split(v, 32)))
+    define(f'i32.trunc_sat_f32{sign}', ['f32'], 'i32', lambda _, x, f=exact: f(as_float(x)))
+define('i32.reinterpret_f32', ['f32'], 'i32', lambda _, x: x)
+define('f32x4.splat', ['f32'], 'floats', lambda _, x: joined([x] * 4))
+define('f32x4.extract_lane', ['floats'], 'f32', lambda n, v: split(v, 32)[n[0]], lane(4))
+define('f32x4.replace_lane', ['floats', 'f32'], 'floats', lambda n, v, x: joined(x if i == n[0] else y for i, y in enumerate(split(v, 32))), lane(4))
 
 for kind, bits in (('i32', 32), ('i64', 64)):
     for name, f in {'add': operator.add, 'sub': operator.sub, 'mul': operator.mul, 'and': operator.and_, 'or': operator.or_, 'xor': operator.xor,
@@ -173,8 +208,11 @@ define('i64.extend_i32_u', ['i32'], 'i64', lambda _, a: wide(a, 64, False))
 
 
 def loaded(n, bits):
-    """Numbers from the inputs, the first byte is the lowest one."""
-    return z3.Extract(8 * n[0] + bits - 1, 8 * n[0], MEMORY)
+    """Numbers from the inputs, the first byte is the lowest one. n starts with
+    their place, which can be a term."""
+    if isinstance(n[0], int):
+        return z3.Extract(8 * n[0] + bits - 1, 8 * n[0], MEMORY)
+    return z3.Extract(bits - 1, 0, z3.LShR(MEMORY, 8 * wide(n[0], MEMORY.size(), False)))
 
 
 MEMORY = z3.Concat(*(z3.BitVec(f'x{i}', 8) for i in reversed(range(INPUTS))))
@@ -195,6 +233,7 @@ for size in (8, 16, 32, 64):
 for size in (32, 64):
     define(f'v128.load{size}_zero', [], 'v128', lambda n, size=size: wide(loaded(n, size), 128, False), place)
 # What these store. For them, the kind of the result is its number of bits.
+define('f32.store', ['f32'], 32, lambda _, x: x)
 for kind, bits in SIZES.items():
     define(f'{kind}.store', [kind], bits, lambda _, x: x)
     for size in (8, 16, 32):
@@ -204,7 +243,7 @@ for size in (8, 16, 32, 64):
     define(f'v128.store{size}_lane', ['v128'], size, lambda n, v, size=size: split(v, size)[n[0]], lane(128 // size) if size else None)
 # The proofs also use these, which need no definition: they are part of every
 # program, or replay.mjs sees whether they do the right thing.
-KNOWN = {*INSTRUCTIONS, 'i32.const', 'i64.const', 'v128.const'}
+KNOWN = {*INSTRUCTIONS, 'i32.const', 'i64.const', 'f32.const', 'v128.const', 'f32.load'}
 
 
 # ---- Programs ----
@@ -220,15 +259,28 @@ def constant(kind):
     return f'({kind}.const {"i32x4 " if kind == "v128" else ""}{words})', z3.BitVecVal(value, bits)
 
 
+def some_float(kind):
+    """A constant, or a number from the inputs, in each lane if it's a vector"""
+    text = random.choice(('0', '-0', '1', '0.5', '255', '12582912', '-1.5', '1e-40', '3.4e38', f'{random.uniform(-9, 9):.4f}'))
+    text, value = f'(f32.const {text})', z3.simplify(z3.fpToIEEEBV(z3.FPVal(float(text), SINGLE)))
+    if random.random() < 0.5:
+        text, value = apply('f32.convert_i32_s', 0)
+    return (text, value) if kind == 'f32' else (f'(f32x4.splat {text})', joined([value] * 4))
+
+
 def expression(kind, depth):
     """A random expression as text, and what it is by definition"""
-    if not depth or random.random() < 0.15:
-        return constant(kind) if random.random() < 0.3 else apply(f'{kind}.load', 0)
-    if random.random() < 0.2:
+    if kind == 'v128' and depth > 0 and random.random() < 0.05:
+        kind = 'floats'  # Their bits are like all others.
+    if depth <= 0 or random.random() < 0.15:
+        return some_float(kind) if kind not in SIZES else constant(kind) if random.random() < 0.3 else apply(f'{kind}.load', 0)
+    names = [name for name, (_, gives, _, _) in INSTRUCTIONS.items() if gives == kind]
+    chains = [name for name in names if name.endswith(('.add', '.mul'))]
+    if chains and random.random() < 0.2:
         # A sum or product with three parts
-        name = random.choice([name for name, (_, gives, _, _) in INSTRUCTIONS.items() if gives == kind and name.endswith(('.add', '.mul'))])
+        name = random.choice(chains)
         return apply(name, depth, apply(name, depth))
-    return apply(random.choice([name for name, (_, gives, _, _) in INSTRUCTIONS.items() if gives == kind]), depth)
+    return apply(random.choice(names), depth)
 
 
 def apply(name, depth, first=None):
@@ -244,6 +296,11 @@ def apply(name, depth, first=None):
         elif kind == 'places':
             value = random.choice((lambda: random.choices(range(20), k=16), lambda: [3, 255] * 8, lambda: [*range(5, 16)] + [255] * 5))()
             text = f'(v128.const i8x16 {" ".join(map(str, value))})'
+            if depth > 1 and random.random() < 0.5:
+                # Places that depend on the inputs
+                text, value = expression('v128', 1)
+                bits = random.choice((1, 3, 7, 15, 20, 31))
+                text, value = f'(v128.and {text} (v128.const i8x16 {" ".join([str(bits)] * 16)}))', [x & bits for x in split(value, 8)]
         elif kind == 'divisor':
             value = random.choice((1, 2, 3, 5, 7, 10, 255, 256, 65535, (1 << 31) - 1))
             text = f'({name[:3]}.const {value})'
@@ -252,7 +309,17 @@ def apply(name, depth, first=None):
         texts.append(text)
         values.append(value)
     if '.load' in name:
-        plain, texts = [f'offset={numbers[0]}', *map(str, numbers[1:])], ['(local.get $0)', *texts]
+        start = '(local.get $0)'
+        if depth > 1 and random.random() < 0.5:
+            # An index that depends on the inputs, with some bits of a number
+            text, value = expression('i32', 1)
+            bits = random.choice((1, 3, 7, 6, 12, 28, 32, 56))
+            offset = random.randrange(INPUTS - 15 - bits)
+            start = f'(i32.add {start} (i32.and {text} (i32.const {bits})))'
+            text, numbers = f'offset={offset}', [offset + (value & bits), *numbers[1:]]
+        else:
+            text = f'offset={numbers[0]}'
+        plain, texts = [text, *map(str, numbers[1:])], [start, *texts]
     else:
         plain, texts = map(str, numbers), ['(local.get $1)', *texts] if '.store' in name else texts
     return f'({" ".join([name, *plain, *texts])})', f(numbers, *values)
@@ -265,10 +332,19 @@ def module_of(count):
         for i in range(count):
             text, value = apply(name, (1, 1, 2, 3)[i % 4])
             if '.store' not in name:
-                text = f'({INSTRUCTIONS[name][1]}.store (local.get $1) {text})'
+                kind = INSTRUCTIONS[name][1]
+                text = f'({"v128" if kind == "floats" else kind}.store (local.get $1) {text})'
             title = f'{name}.{i}'
             functions.append(f' (func ${title} (param $0 i32) (param $1 i32)\n  {text}\n )')
             results[title] = value
+    for kind in SIZES:
+        for i in range(count):
+            # An if that only sets variables, which symbolic.py can treat like a select
+            (a, x), (b, _), (c, _), (choice, condition) = (expression(kind, 1) for kind in (kind, kind, kind, 'i32'))
+            title, both = f'{kind}.if.{i}', f'(if (result {kind}) {choice} (then (local.set $a {a}) (local.tee $b {b})) (else (local.tee $a {c})))'
+            text = f'{kind}.store (local.get $1) ({kind}.xor ({kind}.xor {both} (local.get $a)) (local.get $b))'
+            functions.append(f' (func ${title} (param $0 i32) (param $1 i32) (local $a {kind}) (local $b {kind})\n  ({text})\n )')
+            results[title] = z3.If(condition != 0, x, z3.BitVecVal(0, x.size()))
     exports = [f' (export "{title}" (func ${title}))' for title in results]
     return '\n'.join(['(module', ' (global $__stack_pointer (mut i32) (i32.const 66560))', ' (memory $0 258 258)',
                       ' (export "memory" (memory $0))', *exports, *functions, ')', '']), results
@@ -277,8 +353,9 @@ def module_of(count):
 def checked(title):
     """Whether z3 has proven that a program does what its definition says, and
     some runs of it. If that was too hard, these runs are what was compared."""
-    from prove import Recorder, recorded, rehearse  # prove.py needs the list of instructions from this file.
+    from prove import Recorder, recorded, rehearse, variables_of  # prove.py needs the list of instructions from this file.
     def prepare(m):
+        m.joined = True
         m.write(IN, [z3.BitVec(f'x{i}', 8) for i in range(INPUTS)])
         return IN, OUT
     random.seed(title)
@@ -288,16 +365,27 @@ def checked(title):
     if machine.written != {*range(OUT, OUT + size // 8)}:
         return f'{title} stores {len(machine.written)} bytes instead of {size // 8}'
     [found] = machine.read(OUT, 1, size)
-    solver = z3.SolverFor('QF_BV')
+    signs = [x for name, x in variables_of(found).items() if name.startswith('sign')]
+    with_signs = lambda sign: z3.substitute(found, *((x, z3.BitVecVal(sign, 1)) for x in signs))
+    solver = z3.SolverFor('QF_BVFP' if any(name.startswith('f32') for name in machine.used) else 'QF_BV')
     solver.set('rlimit', 1_000_000)
-    solver.add(found != value)
+    solver.add(with_signs(0) != value)
     answer = solver.check()
     if answer == z3.sat:
         return f'{title} is not what its definition says: {found} for {solver.model()}'
     rehearse(machine)
+    # Engines choose the sign of what is not a number.
+    machine.rehearsals = [x for x in machine.rehearsals if z3.is_true(z3.simplify(z3.substitute(with_signs(0) == with_signs(1), *x[0].values())))]
     for values, _, _ in machine.rehearsals:
-        if not z3.is_true(z3.simplify(z3.substitute(found == value, *values))):
-            return f'{title} is not what its definition says for {values}'
+        values = values.values()
+        exact = z3.simplify(z3.substitute(value, *values))
+        # Known inputs take other ways through symbolic.py.
+        known = {x.decl().name(): number.as_long() for x, number in values}
+        [again] = run(PROGRAMS, title, lambda m: m.write(IN, [known.get(f'x{i}', 0) for i in range(INPUTS)]) or (IN, OUT))
+        for result in (z3.substitute(found, *values), *again.read(OUT, 1, size)):
+            signs = [(x, z3.BitVecVal(0, 1)) for name, x in variables_of(result).items() if name.startswith('sign')]
+            if not z3.simplify(z3.substitute(result, *signs)).eq(exact):
+                return f'{title} is not what its definition says for {values}'
     return answer == z3.unsat, [*recorded(machine, 'PROGRAMS')]
 
 

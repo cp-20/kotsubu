@@ -15,7 +15,8 @@ export PYTHONDONTWRITEBYTECODE=1
 # Like in compact.sh, the functions of the package stay apart. The map has the
 # places of static variables.
 compile() { # NAME FILE FLAGS...
-    emcc -std=gnu11 -O3 -DNDEBUG -msimd128 -I"$BUILD_DIR/prefix/include" -c "${@:2}" -o "$tmp/$1.o"
+    emcc -std=gnu11 -O3 -DNDEBUG -msimd128 -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" \
+        -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -c "${@:2}" -o "$tmp/$1.o"
     emcc -O3 "$tmp/$1.o" --no-entry -sSTANDALONE_WASM -sWARN_ON_UNDEFINED_SYMBOLS=0 --profiling-funcs \
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 "-Wl,-Map=$tmp/$1.map" -o "$tmp/$1.wasm"
     "$binaryen/wasm-dis" "$tmp/$1.wasm" -o "$tmp/$1.wat"
@@ -37,8 +38,9 @@ if [[ $# == 0 || $1 == twins ]]; then
     node test/replay.mjs "$tmp"
 fi
 if [[ $# == 0 || $1 != twins ]]; then
+    subjects=$(python3 test/prove.py --subjects "$@")
     compile FAULTS test/faults.c
-    for subject in PNG JPEG PLANES LOSSLESS LOSSY RESIZE; do
+    for subject in $subjects; do
         compile "$subject" test/kernels.c "-D$subject"
     done
     python3 test/prove.py "$tmp" "$@"

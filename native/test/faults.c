@@ -85,6 +85,69 @@ extension(const int32_t *in, int32_t *out, int fault)
 		*out = (in[0] & 127) + (in[1] & 127);
 }
 
+/* Each pair of numbers, up to 1024, times the cosine and the sine of an angle:
+ * their sum above 128, limited to eight bits */
+PROVE void
+turned(const int16_t *in, uint8_t *out, int fault)
+{
+	/* 1: one factor is wrong in the last digits. */
+	const vec factors = fault == 1 ? PAIR16(7568, 3131) : PAIR16(7568, 3135);
+	/* 2: this rounds down. */
+	const vec half = fault == 2 ? SPLAT32(0) : SPLAT32(1 << 12);
+	const vec sums = wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(wasm_v128_load(in), factors), half), 13);
+	vec x = wasm_i16x8_narrow_i32x4(sums, sums);
+	/* 3: only ten bits of the sum remain. */
+	if (fault == 3)
+		x = wasm_i16x8_shr(wasm_i16x8_shl(x, 6), 6);
+	x = wasm_i16x8_add(x, SPLAT16(128));
+	wasm_v128_store32_lane(out, wasm_u8x16_narrow_i16x8(x, x), 0);
+}
+
+/* One pixel from four, whose colors count as much as their alpha. Where that
+ * becomes zero, everything is zero. */
+PROVE void
+blended(const uint8_t *in, uint8_t *out, int fault)
+{
+	int sums[4] = { 0 };
+	for (int i = 0; i < 4; i++, in += 4) {
+		for (int c = 0; c < 3; c++)
+			sums[c] += in[c] * in[3];
+		sums[3] += 255 * in[3];
+	}
+	const vec f = wasm_f32x4_convert_i32x4(wasm_v128_load(sums));
+	/* 1: alpha is a bit too large. */
+	const vec part = fault == 1 ? SPLATF(1 / 1010.f) : SPLATF(1 / 1020.f);
+	/* 2: all colors are a bit too dark. */
+	const vec full = fault == 2 ? SPLATF(254.9f) : SPLATF(255);
+	const vec inverse = wasm_f32x4_div(full, wasm_i32x4_shuffle(f, f, 3, 3, 3, 3));
+	vec x = wasm_f32x4_mul(f, wasm_i32x4_shuffle(inverse, part, 0, 1, 2, 7));
+	x = wasm_f32x4_pmin(SPLATF(255), wasm_f32x4_pmax(wasm_i32x4_const(0, 0, 0, 0), x));
+	x = wasm_v128_and(wasm_f32x4_add(x, SPLATF(3 << 22)), SPLAT32(0xffff));
+	x = wasm_i16x8_narrow_i32x4(x, x);
+	x = wasm_u8x16_narrow_i16x8(x, x);
+	/* 3: pixels without alpha keep a color. */
+	if (fault != 3)
+		x = wasm_v128_andnot(x, wasm_i32x4_eq(wasm_u32x4_shr(x, 24), wasm_i32x4_const(0, 0, 0, 0)));
+	wasm_v128_store32_lane(out, x, 0);
+}
+
+/* The sum of two numbers, with 16 bits */
+PROVE void
+one_sum(const int16_t *in, int16_t *out)
+{
+	const vec x = wasm_v128_load32_zero(in);
+	wasm_v128_store16_lane(out, wasm_i16x8_add(x, wasm_i16x8_shuffle(x, x, 1, 0, 3, 2, 5, 4, 7, 6)), 0);
+}
+
+/* The sum of two numbers and 10000, with 16 bits. Both steps limit their result,
+ * and the second one moves the limits of the first one. */
+PROVE void
+limited_twice(const int16_t *a, const int16_t *b, int16_t *out)
+{
+	const vec sums = wasm_i16x8_add_sat(wasm_v128_load64_zero(a), wasm_v128_load64_zero(b));
+	wasm_v128_store64_lane(out, wasm_i16x8_add_sat(sums, SPLAT16(10000)), 0);
+}
+
 /* The larger one of two numbers */
 PROVE int
 larger(const int *in, int fault)

@@ -12,15 +12,58 @@ should be, or conditions that have to be true.
 Everything that a function writes needs a formula, or it is scratch(): it may
 write there, but nobody looks at it. It may read inputs and margins only. These
 are places behind the inputs which have to exist, whatever they contain.
+
+Some formulas are only right for inputs that a file can lead to. relies() says
+which code makes sure of that, and the proof fails when it changes.
 """
+import fractions
+import functools
+import itertools
+import operator
+import random
 import z3
+from reals import Assumption, Near, Real, Share, Weighted, check_opposite, cosine, root
+from symbolic import extended
 
 IN, ABOVE, MORE, OUT, LAST = 0x100000, 0x110000, 0x120000, 0x130000, 0x140000
+CLOSE = .5001  # How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
 PROOFS = []
-# Ways through the code that no proof goes: the function, a part of the
-# condition, and why nobody else goes there either
+# Ways through the code that no proof goes: the functions, the way and its
+# condition, where * is anything, and the reason. Whatever is behind them has no
+# proof either.
+PIXEL = 'A row has at least one pixel, and a pixel at least one byte.'
+WEIGHT = 'At least one source pixel is below a new one.'
+WHOLE = 'This only prepares numbers, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and png.c.'
+DAMAGED = 'There is no such filter. The file is damaged then, and nobody gets the pixels.'
+VECTORS = 'The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.'
+BEHIND = 'The compiler makes slower steps for a row that is copied to a place less than 16 bytes behind it. Nobody does that.'
 NEVER = [
-    ('large_edges', '(i32.const 3)', 'A macroblock has 2 or 4 blocks in a row.'),
+    ('direct_row chained_row sample_row table_row hide_key place_row join_indices is_opaque copy_alpha', 'True: (i32.le_s * (i32.const 0))', PIXEL),
+    ('paeth_rows sample_pixels half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
+    ('sample_row', 'False: (i32.gt_s (local.get *) (local.tee *))', PIXEL),
+    ('sample_row', 'True: (i32.ge_s (local.get *) (local.get *))', PIXEL),
+    ('sample_row', 'False: (i32.eqz (block *', 'Pixels with several bytes have an even number of them here.'),
+    ('table_row', 'True: (i32.gt_s * (i32.const 8))', 'Pixels with an index have up to 8 bits.'),
+    ('hide_key', 'True: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *', 'Samples and pixels are in different buffers.'),
+    ('decode_rows', 'True: (i32.gt_u * (i32.const 4))', DAMAGED),
+    ('complete_rows', '*(call $decode_rows *', DAMAGED),
+    ('reader read_image_header plan_image start_rows read_rows read_image_data png_rows png_alpha', '*', WHOLE),
+    ('resize_new resize_rows resize_frame resize_areas add_group area_pairs shrink_new shrink_update shrink_areas', '*', WHOLE),
+    ('row_kind', 'True: (i32.ge_u *', VECTORS),
+    ('copy_alpha', 'False: (i32.le_u (local.get *) (i32.const 16))', VECTORS),
+    ('copy_row', 'True: (i32.gt_u (i32.sub *) (i32.const -16))', BEHIND),
+    ('copy_row', 'False: (i32.lt_u (i32.sub * (block *', BEHIND),
+    ('copy_row', 'False: (local.tee * (i32.and * (i32.const 7)))', BEHIND),
+    ('join_indices', 'True: (i32.gt_u *', 'All rows are in the plane.'),
+    ('join_indices', 'False: (i32.le_u *', 'All rows are in the plane.'),
+    ('place_row', 'False: (i32.ne * (i32.const 1))', 'Rows whose pixels stay next to each other are copied at once.'),
+    ('average_canvas_row', 'True: (local.*', WEIGHT),
+    ('average_canvas_row', 'False: (i32.gt_s *', WEIGHT),
+    ('average_canvas_row', 'True: (i32.le_s *', PIXEL),
+    ('shrink_half', 'True: (i32.lt_s *', 'Rows have numbers from 0 on.'),
+    ('large_edges large_errors', '*', 'A macroblock has 2 or 4 blocks in a row.'),
+    ('lossy_visible', 'True: (i32.l?_s * (i32.const 0))', 'A macroblock has at least one pixel.'),
+    ('add_many_columns', 'False: *', 'Two other functions are for one or two vectors.'),
 ]
 
 
@@ -30,6 +73,18 @@ def proof(subject, *cases):
     conditions."""
     def add(f):
         PROOFS.extend((f'{f.__name__}{case or ""}'.replace(',)', ')'), subject, f, case) for case in cases or [()])
+        return f
+    return add
+
+
+RELIES = []
+
+
+def relies(file, text):
+    """A proof is only useful as long as a file of the package has this text,
+    whatever its spaces are."""
+    def add(f):
+        RELIES.append((f.__name__, file, text))
         return f
     return add
 
@@ -54,6 +109,12 @@ def signed(x):
     return z3.SignExt(32 - x.size(), x)
 
 
+def used_later(results):
+    """Results as the numbers that the code goes on with. So the solver sees that
+    later results depend on nothing else."""
+    return [extended(x, 32) for x in results]
+
+
 def pixel(x):
     """The nearest value of a sample"""
     return z3.Extract(7, 0, z3.If(x < 0, 0, z3.If(x > 255, 255, x)))
@@ -63,7 +124,29 @@ def low8(x):
     return z3.Extract(7, 0, x)
 
 
-# ---- PNG: https://www.w3.org/TR/png-3/#9Filters ----
+def chosen(index, values):
+    """An entry of a table. The last one belongs to all larger numbers, too."""
+    result = values[-1]
+    for i in range(len(values) - 1)[::-1]:
+        result = z3.If(index == i, values[i], result)
+    return result
+
+
+def parts(x):
+    """The bytes of a pixel, the lowest one first"""
+    return [z3.Extract(i + 7, i, x) for i in range(0, x.size(), 8)]
+
+
+# ---- PNG: https://www.w3.org/TR/png-3/ ----
+
+GRAY, RGB, PALETTE, GRAY_ALPHA, RGBA = 0, 2, 3, 4, 6
+CHANNELS = {GRAY: 1, RGB: 3, PALETTE: 1, GRAY_ALPHA: 2, RGBA: 4}
+DEPTHS = {GRAY: (1, 2, 4, 8, 16), RGB: (8, 16), PALETTE: (1, 2, 4, 8), GRAY_ALPHA: (8, 16), RGBA: (8, 16)}
+# Rows have so many bytes behind them which the reader may read and write
+PNG_SLACK = 16
+PNG_MORE = 100  # There can be more image data.
+PNG_HEADER, PNG_COLORS, PNG_ALPHAS = IN, IN + 0x100, IN + 0x800
+
 
 def paeth(a, b, c):
     a, b, c = whole(a), whole(b), whole(c)
@@ -72,56 +155,196 @@ def paeth(a, b, c):
     return z3.If(z3.And(pa <= pb, pa <= pc), a, z3.If(pb <= pc, b, c))
 
 
+NONE, SUB, UP, AVERAGE, PAETH = range(5)
 FILTERS = [
     lambda a, b, c: z3.BitVecVal(0, 32), lambda a, b, c: whole(a), lambda a, b, c: whole(b),
     lambda a, b, c: z3.LShR(whole(a) + whole(b), 1), paeth,
 ]
 
 
-def unfiltered(raw, above, step, filter, results):
-    """The filter of a row undone, in the order blue, green, red, alpha. The
-    results are the row itself, because each pixel depends on the one before."""
+def unfiltered(raw, above, line, step, filter):
+    """Section 9: the bytes of a row without their filter. Each one depends on
+    those before it. So line, which has the results, is also what they need."""
     zero = z3.BitVecVal(0, 8)
-    for i in range(len(raw) // step):
-        for c in range(4):
-            if c == 3 and step == 3:
-                yield z3.BitVecVal(255, 8)
-                continue
-            left, corner = (results[4 * i + c - 4], above[4 * i + c - 4]) if i else (zero, zero)
-            yield raw[i * step + (c if c == 3 else 2 - c)] + low8(FILTERS[filter](left, above[4 * i + c], corner))
+    for i, x in enumerate(raw):
+        left, corner = (line[i - step], above[i - step]) if i >= step else (zero, zero)
+        yield x + low8(FILTERS[filter](left, above[i], corner))
 
 
-# Rows have so many bytes behind them which the reader may read and write, see
-# SLACK in png-reader.c.
-PNG_SLACK = 16
+def png_pixel(type, depth, line, x, palette, hidden):
+    """Blue, green, red and alpha of a pixel, from the bytes of its row.
+    Section 13.12: of 16 bits, this uses the simple way and takes the upper
+    ones. Section 11.3.2.1: pixels with the samples in tRNS are transparent."""
+    if depth < 8:
+        # The first pixel is in the highest bits.
+        low = 8 - depth - x * depth % 8
+        samples = [z3.ZeroExt(8 - depth, z3.Extract(low + depth - 1, low, line[x * depth // 8]))]
+        # All other bits of a sample in tRNS are ignored.
+        same = [samples[0] == hidden[1] % 2 ** depth] if hidden and type == GRAY else []
+    else:
+        size, start = depth // 8, x * CHANNELS[type] * depth // 8
+        samples = [line[start + c * size] for c in range(CHANNELS[type])]
+        same = [line[start + c * size + size - 1 - k] == hidden[2 * c + 1 - k]
+                for c in range(CHANNELS[type]) for k in range(size)] if hidden and type != PALETTE else []
+    if type == PALETTE:
+        return parts(chosen(samples[0], palette))
+    if depth < 8:
+        samples = [samples[0] * (255 // (2 ** depth - 1))]
+    colors = samples[2::-1] if type & RGB else samples[:1] * 3
+    alpha = samples[-1] if type & GRAY_ALPHA else z3.If(z3.And(*same), z3.BitVecVal(0, 8), z3.BitVecVal(255, 8)) if same else z3.BitVecVal(255, 8)
+    return [*colors, alpha]
 
 
-@proof('PNG', *((step, filter) for step in (3, 4) for filter in range(5)))
-def png_row(execute, step, filter):
-    """A row of RGB or RGBA with eight bits"""
-    for w in range(10):
+def png_header(w, h, type, depth):
+    return [*w.to_bytes(4, 'big'), *h.to_bytes(4, 'big'), depth, type, 0, 0, 0]
+
+
+def png_cases():
+    """The type, the depth, the number of the first row, its filter and those of
+    the next ones, and special things. Filters only see bytes, so one type for
+    each number of bytes per pixel shows all of them."""
+    for type in DEPTHS:
+        for depth in DEPTHS[type]:
+            every = type in (RGB, RGBA) or (type, depth) in ((GRAY, 2), (GRAY, 16), (GRAY_ALPHA, 16))
+            yield from ((type, depth, 1, (filter,), '') for filter in (range(5) if every else ()))
+            yield from ((type, depth, 0, (filter,), '') for filter in ((UP, PAETH) if every else (NONE,)))
+            # The results of a row are what is above the next one.
+            yield type, depth, 1, (NONE, UP), ''
+            if not type & GRAY_ALPHA:
+                yield type, depth, 1, (NONE,), 'hidden'
+    for type in (RGB, RGBA):
+        # Two rows with the last filter are done at the same time.
+        yield from ((type, 8, 1, filters, '') for filters in ((PAETH, PAETH), (PAETH,) * 3, (UP, PAETH), (PAETH, UP)))
+        yield type, 8, 0, (PAETH, PAETH), ''
+    yield RGB, 8, 1, (PAETH, PAETH), 'hidden'
+    # The samples of rows with even numbers are at another place.
+    yield from ((type, depth, 0, (NONE,), 'hidden') for type, depth in ((GRAY, 8), (GRAY, 16), (RGB, 16)))
+    # The compiler has a loop for 16 and more hidden pixels with one byte. All of
+    # their ways are too many, so only three different samples are in these rows.
+    yield from ((GRAY, depth, 1, (NONE,), 'repeated') for depth in (8, 16))
+    # The next row isn't there yet, or no row is missing.
+    yield from ((RGB, 8, 1, filters, 'more') for filters in ((), (PAETH,)))
+    yield RGB, 8, 1, (), ''
+    # Through a ring of eight rows to the resizer, up to the last row. The last one
+    # of the ring has the same filter as the next one, or as the one before it, too.
+    yield RGB, 8, 504, (PAETH,) * 9, 'resized'
+    yield RGBA, 8, 504, (UP,) + (PAETH,) * 8, 'resized'
+    yield GRAY_ALPHA, 8, 504, (NONE,) * 9, 'resized'
+    # Less entries than an index can mean. Those without one are black.
+    yield from ((PALETTE, depth, 1, (NONE,), 'few') for depth in DEPTHS[PALETTE])
+
+
+def png_widths(type, depth, count, special):
+    """The code repeats its steps for 4 pixels, 2 pixels, 16 or 32 bytes or one
+    byte."""
+    if special == 'hidden' and depth == 8 and type == RGB:
+        return (1, 5) if count > 1 else (1, 2, 4, 5, 17)
+    if special or (type, depth) == (PALETTE, 8):
+        # Each hidden pixel has several ways through the code.
+        return (2,) if special == 'resized' else (16, 17) if special == 'repeated' else (1, 2)
+    if depth < 8:
+        return *range(1, 8 // depth + 2), 16 // depth + 1
+    if count > 1:
+        return 1, 2, 5
+    if depth == 8 and type in (RGB, RGBA):
+        return 1, 2, 3, 4, 5, 8, 9
+    return (1, 2, 3, 128 // CHANNELS[type] // depth + 1) + (28,) * (type == GRAY and depth == 16)
+
+
+def png_colors(m, type, depth, special, level):
+    """The palette of a file, and what is transparent. Returns how many entries
+    the palette has."""
+    m.palette, m.hidden = [], []
+    if type != PALETTE:
+        if special in ('hidden', 'repeated'):
+            m.hidden = [0xff, 0xf0 | level] if depth < 8 else samples(m, 'hidden', PNG_ALPHAS, 2 * CHANNELS[type])
+            m.write(PNG_ALPHAS, m.hidden)
+        return 0
+    entries = 2 ** depth if special != 'few' else 2 ** depth * 2 // 3
+    rgb = samples(m, 'palette', PNG_COLORS, 3 * entries)
+    # tRNS has the alphas of some entries, or of all.
+    m.hidden = samples(m, 'alpha', PNG_ALPHAS, entries - (special == 'few')) if special else []
+    alphas = m.hidden + [z3.BitVecVal(255, 8)] * (entries - len(m.hidden))
+    m.palette = [z3.Concat(alpha, *rgb[3 * i:3 * i + 3]) for i, alpha in enumerate(alphas)]
+    m.palette += [z3.BitVecVal(0xff000000, 32)] * (2 ** depth - entries)
+    return entries
+
+
+def stored(pixels, size, step):
+    """The bytes that the file has for a row of finished pixels. They begin with
+    red, pixels in memory with blue."""
+    return [pixels[4 * (k // step) + (2 - k % step) % 4] for k in range(size)]
+
+
+@proof('PNG', *png_cases())
+def png_rows(execute, type, depth, y, filters, special):
+    """Pixels from the header, the palette and the decompressed rows of a file"""
+    direct, channels = type in (RGB, RGBA) and depth == 8, CHANNELS[type]
+    step, count = max(channels * depth // 8, 1), len(filters)
+    resized, ring = OUT + 0x1000, special == 'resized'
+    for w in png_widths(type, depth, count, special):
+        stride, size = 4 * w + ring * PNG_SLACK, (w * channels * depth + 7) // 8
+        # The samples of rows with even numbers, and those with odd ones
+        line = lambda y: ABOVE + y % 2 * (size + 1 + PNG_SLACK)
+        # Hidden gray levels with few bits are numbers here, because the reader
+        # looks them up in the table.
+        for level in range(2 ** depth) if special == 'hidden' and type == GRAY and depth < 8 else (0,):
+            def prepare(m):
+                m.write(PNG_HEADER, png_header(w, 513 if ring else y + count + (special == 'more'), type, depth))
+                entries = png_colors(m, type, depth, special, level)
+                m.raw = []
+                for i, filter in enumerate(filters):
+                    m.write(MORE + i * (size + 1), [filter])
+                    m.raw.append(samples(m, f'raw{i}_', MORE + i * (size + 1) + 1, size))
+                    if special == 'repeated':
+                        m.raw[i] = [m.raw[i][x % (3 * step)] for x in range(size)]
+                        m.write(MORE + i * (size + 1) + 1, m.raw[i])
+                m.margin(MORE + count * (size + 1), PNG_SLACK)
+                # What is above the first row
+                m.above = [z3.BitVecVal(0, 8)] * size
+                if y and direct:
+                    m.above = stored(samples(m, 'above', OUT + ((y - 1) % 8 if ring else y - 1) * stride, 4 * w), size, step)
+                elif y:
+                    m.above = samples(m, 'above', line(y - 1), size)
+                if direct:
+                    # Behind a row, this is what the next ones contain so far.
+                    m.margin(OUT, (8 if ring else y + count) * stride + PNG_SLACK)
+                # What the reader asks for, and what it may leave behind rows
+                m.scratch(LAST, 0x4000)
+                for k in (0, 1) if not direct else ():
+                    # The row above the first one is only zeros. Of many rows, the last two remain.
+                    used = size if not ring and (y or not k) else 0
+                    m.scratch(line(k) + used, size - used + 1 + PNG_SLACK)
+                    m.margin(line(k) + size, 1 + PNG_SLACK)
+                m.scratch(*(OUT, 8 * stride) if ring else (OUT + (y + count) * stride, PNG_SLACK))
+                return PNG_HEADER, PNG_COLORS, entries, PNG_ALPHAS, len(m.hidden), y, MORE, count, ABOVE, OUT, resized if ring else 0
+            for m in execute(prepare):
+                yield m.returned, z3.BitVecVal(PNG_MORE, 32)
+                above = m.above
+                for i, filter in enumerate(filters):
+                    pixels = m.read(resized + i * 4 * w if ring else OUT + (y + i) * stride, 4 * w)
+                    if direct:
+                        row = stored(pixels, size, step)
+                    else:
+                        row = m.raw[i] if ring else m.read(line(y + i), size)
+                    yield from zip(row, unfiltered(m.raw[i], above, row, step, filter))
+                    for x in range(w):
+                        yield from zip(pixels[4 * x:4 * x + 4], png_pixel(type, depth, row, x, m.palette, m.hidden))
+                    above = row
+
+
+@proof('PNG', (RGB,), (RGBA,))
+def png_alpha(execute, type):
+    """Whether a pixel is not opaque"""
+    for w in range(1, 10):
         def prepare(m):
-            m.raw = samples(m, 'raw', IN, w * step, margin=PNG_SLACK)
-            m.above = samples(m, 'above', ABOVE, 4 * w, margin=PNG_SLACK)
-            m.scratch(OUT + 4 * w, PNG_SLACK)
-            return IN, ABOVE, OUT, w, step, filter
+            m.write(IN, png_header(w, 1, type, 8))
+            m.pixels = samples(m, 'x', OUT, 4 * w)
+            m.scratch(LAST, 0x4000)
+            return IN, OUT
         for m in execute(prepare):
-            out = m.read(OUT, 4 * w)
-            yield from zip(out, unfiltered(m.raw, m.above, step, filter, out))
-
-
-@proof('PNG', (3,), (4,))
-def png_two_rows(execute, step):
-    for w in range(6):
-        def prepare(m):
-            stride = 1 + w * step
-            m.rows = [samples(m, f'raw{i}_', IN + i * stride, w * step, margin=PNG_SLACK) for i in range(2)]
-            m.above = samples(m, 'above', ABOVE, 4 * w, margin=PNG_SLACK)
-            return IN, ABOVE, OUT, LAST, w, step
-        for m in execute(prepare):
-            first, second = m.read(OUT, 4 * w), m.read(LAST, 4 * w)
-            yield from zip(first, unfiltered(m.rows[0], m.above, step, 4, first))
-            yield from zip(second, unfiltered(m.rows[1], first, step, 4, second))
+            clear = z3.Or(*(alpha != 255 for alpha in m.pixels[3::4])) if type == RGBA else z3.BoolVal(False)
+            yield m.returned, z3.If(clear, z3.BitVecVal(1, 32), z3.BitVecVal(0, 32))
 
 
 # ---- JPEG: jdcolor.c, jdsample.c and jidctint.c of libjpeg ----
@@ -169,7 +392,21 @@ def jpeg_enlarge(execute, wide, far, below):
                 yield out[2 * i + 1], low8(3 * s + after + 7 >> 4 if far else 3 * s + after + 2 >> 2)
 
 
+@proof('JPEG')
+def jpeg_join(execute):
+    """Rows which are red, green and blue already"""
+    for n in (*range(19), 31, 32, 33):
+        def prepare(m):
+            m.planes = [samples(m, name, at, n, margin=15) for name, at in (('r', IN), ('g', ABOVE), ('b', MORE))]
+            return OUT, IN, ABOVE, MORE, n
+        for m in execute(prepare):
+            out = m.read(OUT, 4 * n)
+            for i, (r, g, b) in enumerate(zip(*m.planes)):
+                yield from zip(out[4 * i:4 * i + 4], (b, g, r, z3.BitVecVal(255, 8)))
+
+
 @proof('JPEG', (0, 0), (255, 255), (255, 0))
+@relies('jpeg-reader.c', 'ink_row(out, more[2], r->out_w, r->space == YCCK || !r->adobe ? 255 : 0, r->adobe ? 0 : 255)')
 def jpeg_ink(execute, colors, blacks):
     """Files from Adobe have the light that remains, others have ink. color_row()
     turns YCCK into RGB, which libjpeg inverts to get CMY."""
@@ -220,6 +457,60 @@ def jpeg_block(execute):
             yield from ((out[8 * y + x], pixel(result[y] + 128)) for y in range(8))
 
 
+def smaller_transform(n):
+    """T.81 section A.3.3, for the n x n lowest frequencies of a block and as
+    many samples: the factors of all frequencies (h, v) for each sample (y, x),
+    and the other way round."""
+    one = [[(cosine((2 * x + 1) * h, 2 * n) if h else root(fractions.Fraction(1, 2))) / 2 for h in range(n)] for x in range(n)]
+    rows = [[one[x][h] * one[y][v] for h in range(n) for v in range(n)] for y in range(n) for x in range(n)]
+    return rows, [[x * fractions.Fraction(8, n) ** 2 for x in column] for column in zip(*rows)]
+
+
+# How far samples can be from the middle. Rounding to steps of up to 255 moves
+# them away from 8 bits: by the largest sums of all errors, an encoder that
+# transforms exactly gets up to 144, 231, 557 and 1018 for these sizes. So the
+# code has a bit less room than such a file can need for size 4. In all other
+# files, the numbers may wrap, which leads to other samples and nothing else.
+FARTHEST = {1: 1023, 2: 1023, 4: 511, 8: 1023}
+
+
+def some_blocks(n, count):
+    """Coefficients and steps of blocks which are not too far from the middle"""
+    rows, inverse = smaller_transform(n)
+    chosen = {f'q{i}': random.choice((1, 2, 3, 10, 30, 80)) for i in range(64)}
+    for b in range(count):
+        for reach in (random.choice((20, 128, FARTHEST[n])), 20, 5):
+            block = [random.uniform(-reach, reach) for _ in range(n * n)]
+            steps = [chosen[f'q{8 * h + v}'] for h in range(n) for v in range(n)]
+            levels = [round(float(sum(x * y for x, y in zip(row, block))) / step) for row, step in zip(inverse, steps)]
+            if all(abs(sum(x * level * step for x, level, step in zip(row, levels, steps))) <= FARTHEST[n] for row in rows):
+                break
+        chosen.update((f'c{b * n * n + i}', level) for i, level in enumerate(levels))
+    return chosen
+
+
+@proof('JPEG', (1, CLOSE), (2, CLOSE), (4, .611), (8, .948))
+def jpeg_reduce(execute, n, error):
+    """A row of blocks that become n x n samples each. They have to be near the
+    numbers of the definition, not those which libjpeg calculates."""
+    rows, inverse = smaller_transform(n)
+    for blocks in range({1: 10, 2: 6, 4: 4, 8: 3}[n]):
+        stride = blocks * n + 8
+        def prepare(m):
+            levels, steps = samples(m, 'c', IN, blocks * n * n, 16, margin=32), samples(m, 'q', ABOVE, 64, 16)
+            m.blocks = [[signed(levels[(b * n + h) * n + v]) * whole(steps[8 * h + v]) for h in range(n) for v in range(n)]
+                        for b in range(blocks)]
+            m.assumptions = [Assumption(block, rows, inverse, FARTHEST[n]) for block in m.blocks]
+            m.choose = lambda: some_blocks(n, blocks)
+            for y in range(n):
+                m.scratch(OUT + y * stride + blocks * n, 8)
+            return IN, ABOVE, blocks, OUT, stride, n
+        for m in execute(prepare):
+            for y in range(n):
+                for x, result in enumerate(m.read(OUT + y * stride, blocks * n)):
+                    yield Near(result, Real(zip(rows[y * n + x % n], m.blocks[x // n]), 128), error)
+
+
 # ---- WebP: RFC 6386 and the specification of the lossless format ----
 
 @proof('PLANES', (0,), (1,))
@@ -252,6 +543,53 @@ def lossless_rests(execute):
             yield out[4 + c], plain[4 + c] - plain[c]
             yield out[8 + c], plain[8 + c] - plain[c]
             yield out[12 + c], plain[12 + c] - average(plain[8 + c], plain[4 + c])
+
+
+@proof('LOSSLESS', *((bytes, n, d) for bytes in (1, 4) for n, d in ((1, 1), (3, 2), (17, 1), (20, 20), (33, 32), (40, 5), (50, 17), (64, 16))))
+def lossless_mask(execute, bytes, n, d):
+    """A bit for each byte or pixel: whether it equals the one that is d before
+    it. Zeros follow, so that nobody finds a longer run."""
+    def prepare(m):
+        m.items = samples(m, 'x', IN, n, 8 * bytes)
+        return IN, n, d, OUT, bytes
+    for m in execute(prepare):
+        size = 2 * max((d + 15) // 16, n // 16) + 10
+        for i, eight in enumerate(m.read(OUT, size)):
+            bits = [m.items[k] == m.items[k - d] if d <= k < n else z3.BoolVal(False) for k in range(8 * i, 8 * i + 8)]
+            yield eight, z3.Concat(*(z3.If(bit, z3.BitVecVal(1, 1), z3.BitVecVal(0, 1)) for bit in reversed(bits)))
+
+
+@proof('LOSSLESS', (1, 5), (3, 16), (20, 17), (1, 40), (4, 48))
+def lossless_length(execute, distance, most):
+    """How many bytes equal those which are this far before them, up to most"""
+    def prepare(m):
+        # The code compares up to 15 bytes more, which must not matter.
+        m.bytes = samples(m, 'x', IN, distance + most + 15)
+        return IN, distance, 0, most
+    for m in execute(prepare):
+        length = z3.BitVecVal(most, 32)
+        for k in range(most)[::-1]:
+            length = z3.If(m.bytes[distance + k] != m.bytes[k], z3.BitVecVal(k, 32), length)
+        yield m.returned, length
+
+
+@proof('LOSSLESS', *((w, h, bits) for w, h in ((1, 3), (2, 2), (15, 2), (16, 1), (18, 2), (33, 1)) for bits in (1, 2, 4)),
+       (34, 1, 4), (49, 1, 2), (50, 1, 1))
+def lossless_join(execute, w, h, bits):
+    """Two neighbours in one byte, the left one in the lower bits. All of them have
+    so few bits. An odd row ends with a single one."""
+    half = (w + 1) // 2
+    def prepare(m):
+        m.items = [[z3.ZeroExt(8 - bits, m.unknown(f'x{y}_{x}', bits)) for x in range(w)] for y in range(h)]
+        m.write(IN, sum(m.items, []))
+        m.margin(IN + w * h, 32)
+        m.scratch(OUT + half * h, 32)
+        return IN, w, h, bits, OUT
+    for m in execute(prepare):
+        yield m.returned, z3.BitVecVal(half * h, 32)
+        for y, row in enumerate(m.items):
+            for x, result in enumerate(m.read(OUT + y * half, half)):
+                yield result, row[2 * x] | (row[2 * x + 1] << bits if 2 * x + 1 < w else 0)
 
 
 def subblock(mode, left, corner, above):
@@ -303,19 +641,6 @@ def subblock(mode, left, corner, above):
 MODES = ['DC', 'TM', 'VE', 'HE', 'RD', 'VR', 'LD', 'VL', 'HD', 'HU']
 
 
-@proof('LOSSY', *((mode,) for mode in MODES))
-def lossy_prediction(execute, mode):
-    def prepare(m):
-        m.left, m.above = samples(m, 'left', IN, 4), samples(m, 'above', IN, 8)
-        m.corner = m.unknown('corner', 8)
-        m.write(IN, [m.left[3], *m.left[::-1], m.corner, *m.above, m.above[7], m.above[7]])
-        return IN, OUT, MODES.index(mode)
-    for m in execute(prepare):
-        out = m.read(OUT, 16)
-        block = subblock(mode, [*map(whole, m.left)], whole(m.corner), [*map(whole, m.above)])
-        yield from ((out[4 * x + y], low8(block[y][x])) for y in range(4) for x in range(4))
-
-
 def inverse(x):
     """One pass of the inverse transform, section 14.4. There, one factor is
     35468 / 65536, which is too large for 16 bits and a sign."""
@@ -360,20 +685,22 @@ def lossy_decoded(execute, constant):
             yield after, pixel(rows[i // 32][i % 32] + whole(before)) if i % 32 < 4 else before
 
 
+def average_pass(x):
+    """One pass of the inverse transform for averages, section 14.3"""
+    a, b, c, d = x[0] + x[3], x[1] + x[2], x[1] - x[2], x[0] - x[3]
+    return [a + b, c + d, a - b, d - c]
+
+
 @proof('LOSSY')
 def lossy_second(execute):
-    """The inverse transform of the averages, section 14.3"""
-    def turn(x):
-        a, b, c, d = x[0] + x[3], x[1] + x[2], x[1] - x[2], x[0] - x[3]
-        return [a + b, c + d, a - b, d - c]
     def prepare(m):
         m.values = samples(m, 'c', IN, 16, 16)
         return IN, OUT
     for m in execute(prepare):
-        columns = [turn([signed(x) for x in m.values[i::4]]) for i in range(4)]
+        columns = [average_pass([signed(x) for x in m.values[i::4]]) for i in range(4)]
         out = m.read(OUT, 16, 16)
         for y in range(4):
-            row = turn([column[y] for column in columns])
+            row = average_pass([column[y] for column in columns])
             yield from ((out[4 * y + x], z3.Extract(15, 0, v + 3 >> 3)) for x, v in enumerate(row))
 
 
@@ -397,15 +724,882 @@ def lossy_large(execute, color, mode, has_above, has_left):
                 yield whole(out[16 * block + place]), [average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode]
 
 
-# ---- Resizer ----
+def surroundings(m, name):
+    """The 13 pixels around a block, in the order that the encoder uses"""
+    m.left, m.above = samples(m, f'left{name}', IN, 4), samples(m, f'above{name}', IN, 8)
+    m.corner = m.unknown(f'corner{name}', 8)
+    m.write(IN, [m.left[3], *m.left[::-1], m.corner, *m.above, m.above[7], m.above[7]])
+
+
+def predictions(m):
+    """All predictions from them, for the bytes of blocks"""
+    for mode in MODES:
+        block = subblock(mode, [*map(whole, m.left)], whole(m.corner), [*map(whole, m.above)])
+        yield [low8(block[i % 4][i // 4]) for i in range(16)]
+
+
+@proof('LOSSY', *((mode,) for mode in MODES))
+def lossy_prediction(execute, mode):
+    def prepare(m):
+        surroundings(m, '')
+        return IN, OUT, MODES.index(mode)
+    for m in execute(prepare):
+        yield from zip(m.read(OUT, 16), [*predictions(m)][MODES.index(mode)])
+
+
+def smaller(a, b):
+    return z3.If(a < b, a, b)
+
+
+def squares(a, b):
+    """The sum of squared differences between samples"""
+    return z3.Sum([(whole(x) - whole(y)) * (whole(x) - whole(y)) for x, y in zip(a, b)])
+
+
+@proof('LOSSY')
+def lossy_submode(execute):
+    """The mode with the smallest error, which also has a price for each one.
+    The four lowest bits of these numbers are the mode."""
+    def prepare(m):
+        surroundings(m, '')
+        m.source = samples(m, 's', ABOVE, 16)
+        m.prices = [z3.Concat(m.unknown(f'price{mode}', 24), z3.BitVecVal(mode, 4)) for mode in range(10)]
+        m.prices = [z3.ZeroExt(4, price) for price in m.prices]
+        m.write(MORE, [*m.prices, 1 << 30, 1 << 30], 32)
+        return IN, ABOVE, MORE, OUT
+    for m in execute(prepare):
+        blocks = [used_later(m.read(OUT + 16 * mode, 16)) for mode in range(10)]
+        for block, exact in zip(blocks, predictions(m)):
+            yield from zip(block, map(whole, exact))
+        costs = [(squares(m.source, block) << 4) + price for block, price in zip(blocks, m.prices)]
+        # The smallest one, in the order of the code: the solver finds it hard to see that others are the same.
+        a, b, c, d = (functools.reduce(smaller, costs[k::4]) for k in range(4))
+        yield m.returned, smaller(smaller(a, c), smaller(b, d))
+
+
+@proof('LOSSY', (2,), (4,))
+def lossy_errors(execute, n):
+    """The errors of the average, TrueMotion, and copies of the pixels above and
+    to the left"""
+    size = 4 * n
+    places = [(4 * (block // n) + i % 4, 4 * (block % n) + i // 4) for block in range(n * n) for i in range(16)]
+    def prepare(m):
+        m.above, m.left = samples(m, 'above', IN, size), samples(m, 'left', ABOVE, size + 1)
+        m.source = [m.unknown(f's{i}', 8) for i in range(size * size)]
+        m.write(MORE, [z3.ZeroExt(8, x) for x in m.source], 16)
+        return IN, ABOVE, MORE, OUT, LAST, n
+    for m in execute(prepare):
+        corner, *left = m.left[::-1]
+        average = z3.LShR(z3.Sum([*map(whole, m.above + left)]) + size, size.bit_length())
+        averages, motion = used_later(m.read(OUT, 8, 16)), used_later(m.read(OUT + 16, size * size, 16))
+        yield from ((x, average) for x in averages)
+        for (y, x), result in zip(places, motion):
+            yield result, whole(pixel(whole(left[y]) + whole(m.above[x]) - whole(corner)))
+        rows, columns = [left[y] for y, _ in places], [m.above[x] for _, x in places]
+        for result, prediction in zip(m.read(LAST, 4, 32), (averages[:1] * len(places), motion, columns, rows)):
+            yield result, squares(m.source, prediction)
+
+
+@proof('LOSSY')
+def lossy_choice(execute):
+    """The first one of four modes with the smallest sum"""
+    def prepare(m):
+        m.errors, m.prices = samples(m, 'error', IN, 4, 32, used=28), samples(m, 'price', ABOVE, 4, 32, used=28)
+        return IN, ABOVE, OUT
+    for m in execute(prepare):
+        sums = [*map(operator.add, m.errors, m.prices)]
+        least = functools.reduce(smaller, sums)
+        yield m.read(OUT, 1, 32)[0], least
+        first = z3.BitVecVal(3, 32)
+        for i in (2, 1, 0):
+            first = z3.If(sums[i] == least, z3.BitVecVal(i, 32), first)
+        yield m.returned, first
+
+
+def video(channel):
+    """How much of blue, green and red is in brightness, from 16 to 235, or in
+    the colors Cb and Cr, from 16 to 240 (BT.601), and what is added"""
+    light = [fractions.Fraction(x, 1000) for x in (114, 587, 299)]
+    if channel == 0:
+        return [x * 219 / 255 for x in light], 16
+    own = 0 if channel == 1 else 2
+    return [((i == own) - x) * 224 / (2 * (1 - light[own]) * 255) for i, x in enumerate(light)], 128
+
+
+@proof('LOSSY', (80, 0), (48, 1))
+@relies('vp8/encoder.c', 'const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;')
+@relies('webp.c', 'return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane) ? 0 : 413;')
+def lossy_import(execute, stride, planar):
+    """The blocks of a macroblock: those of brightness in rows, then half as many
+    in each direction for both colors. Their bytes are in columns. All pixels are
+    opaque, or they have been made so."""
+    def prepare(m):
+        if planar:
+            m.planes = [[samples(m, f'{name}{y}_', start + y * row, size) for y in range(size)]
+                        for name, start, row, size in (('y', IN, stride, 16), ('u', ABOVE, stride // 2, 8), ('v', MORE, stride // 2, 8))]
+            return IN, stride, OUT, ABOVE, MORE
+        m.rows = [samples(m, f'x{y}_', IN + y * stride, 64) for y in range(16)]
+        for y, row in enumerate(m.rows):
+            m.write(IN + y * stride, [z3.BitVecVal(255, 8) if i % 4 == 3 else x for i, x in enumerate(row)])
+        return IN, stride, OUT, 0, 0
+    for m in execute(prepare):
+        results = zip(m.read(OUT, 384), m.read(OUT + 384, 384, 16))
+        for plane, n in enumerate((4, 2, 2)):
+            for block, i in itertools.product(range(n * n), range(16)):
+                y, x = 4 * (block // n) + i % 4, 4 * (block % n) + i // 4
+                result, same = next(results)
+                # One color is for two by two pixels.
+                cells = [(y, x)] if plane == 0 else [(2 * y + i, 2 * x + k) for i in (0, 1) for k in (0, 1)]
+                factors, start = video(plane)
+                yield (result, m.planes[plane][y][x]) if planar else Near(result, Real([
+                    (factor / len(cells), whole(m.rows[row][4 * column + c])) for row, column in cells for c, factor in enumerate(factors)], start), .5081)
+                yield same, z3.ZeroExt(8, result)
+
+
+@proof('LOSSY')
+def lossy_hidden(execute):
+    """Pixels without any alpha get a color, and all others keep theirs. Which
+    color that is only matters for the size of the file."""
+    shares = itertools.cycle(((0, 0, 0, 0), (.3, 1, .3, 0), (1, .3, 0, 1), (1, 1, 1, 1)))
+    def choose():
+        """All pixels have alpha first. Then this has these shares of hidden ones in the quarters."""
+        share = next(shares)
+        alphas = [random.randint(1, 255) * (random.random() >= share[i // 128 * 2 + i % 16 // 8]) for i in range(256)]
+        return {f'x{i}': alpha << 24 | random.getrandbits(24) for i, alpha in enumerate(alphas)}
+    def prepare(m):
+        m.pixels, m.choose = samples(m, 'x', OUT, 256, 32), choose
+        m.joined = True  # The numbers of pixels only choose what a mean is made from.
+        return OUT,
+    opaque = lambda x: z3.Extract(31, 24, x) == 255
+    hidden = lambda x: z3.Extract(31, 24, x) == 0
+    same = lambda x, y: z3.Extract(23, 0, x) == z3.Extract(23, 0, y)
+    for m in execute(prepare):
+        out = m.read(OUT, 256, 32)
+        for start in range(0, 256, 16):  # A statement for each row is faster than one for each pixel.
+            row = zip(out[start:start + 16], m.pixels[start:start + 16])
+            yield z3.And(*(z3.And(opaque(result), z3.Or(hidden(x), same(result, x))) for result, x in row))
+
+
+@proof('LOSSY', *((16, h) for h in (1, 2, 16)), (1, 1), (5, 3), (8, 2), (15, 2))
+def lossy_visible(execute, w, h):
+    width = w + 5
+    def prepare(m):
+        m.alphas = [x for y in range(h) for x in samples(m, f'a{y}_', IN + y * width, w)]
+        return IN, width, w, h
+    for m in execute(prepare):
+        number = lambda n: z3.BitVecVal(n, 32)
+        yield m.returned, z3.If(z3.And(*(x == 255 for x in m.alphas)), number(2), z3.If(z3.Or(*(x != 0 for x in m.alphas)), number(1), number(0)))
+
+
+@proof('LOSSY', (0,), (1,))
+@relies('vp8/encoder.c', """
+    r[0] = code_submode(m, EDGE_0(left, above), w, mode[0], 0, y, set);
+    r[1] = code_submode(m, EDGE_1(r[0], above), w + 2, mode[1], 1, y, set);
+    r[2] = code_submode(m, EDGE_2(r[1], above), w + 4, mode[2], 2, y, set);
+    r[3] = code_submode(m, EDGE_3(r[2], above, right), w + 6, mode[3], 3, y, set);
+    side[y] = r[3];
+    above = bottom_row(r);""")
+def lossy_edges(execute, last):
+    """What is around each block of a macroblock, section 12.3, and what is
+    around the next macroblocks"""
+    def prepare(m):
+        m.line, m.left = samples(m, 'line', IN, 16 if last else 20), samples(m, 'left', ABOVE, 17)
+        m.blocks = samples(m, 'x', MORE, 256)
+        return IN, ABOVE, MORE, last, OUT, LAST
+    for m in execute(prepare):
+        *left, corner = m.left
+        frame = {(-1, -1): corner, **{(-1, x): value for x, value in enumerate(m.line)}, **{(15 - i, -1): value for i, value in enumerate(left)}}
+        frame |= {(4 * (block // 4) + i % 4, 4 * (block % 4) + i // 4): m.blocks[16 * block + i] for block in range(16) for i in range(16)}
+        # The pixels to the upper right are always above the whole macroblock.
+        # If there is no other one, they repeat its last pixel.
+        right = [m.line[15]] * 4 if last else m.line[16:]
+        for block in range(16):
+            top, start = 4 * (block // 4), 4 * (block % 4)
+            above = [frame[top - 1, start + i] for i in range(4)] + ([frame[top - 1, start + 4 + i] for i in range(4)] if start < 12 else right)
+            side = [frame[top + i, start - 1] for i in range(4)]
+            yield from zip(m.read(OUT + 16 * block, 16), [side[3], *side[::-1], frame[top - 1, start - 1], *above, above[7], above[7]])
+        yield from zip(m.read(IN, 16), [frame[15, x] for x in range(16)])
+        yield from zip(m.read(LAST, 16), [frame[15 - i, 15] for i in range(16)])
+
+
+def exact_transform():
+    """The inverse transform of section 14.4 with exact factors, which are
+    sqrt(2) * cos(pi / 8) and sqrt(2) * sin(pi / 8): those of all coefficients
+    for each pixel. Then the opposite."""
+    c, s = (root(2) * cosine(k, 8) for k in (1, 3))
+    one = [[1, c, 1, s], [1, s, -1, -c], [1, -s, -1, c], [1, -c, 1, -s]]
+    rows = [[one[y][v] * one[x][h] / 8 for v in range(4) for h in range(4)] for y in range(4) for x in range(4)]
+    inverse = [[x * 4 for x in column] for column in zip(*rows)]
+    check_opposite(rows, inverse)
+    return rows, inverse
+
+
+# How large the coefficients of a transform can be, with their two fractional bits
+FORWARD_MOST = 8162
+
+
+@proof('LOSSY')
+def lossy_forward(execute):
+    """What the inverse transform makes the difference between two blocks from.
+    Rows 0 and 1 are in pairs, and so are the other two."""
+    _, inverse = exact_transform()
+    def prepare(m):
+        m.source, m.prediction = samples(m, 's', IN, 16), samples(m, 'p', ABOVE, 16)
+        return IN, ABOVE, OUT
+    for m in execute(prepare):
+        out = m.read(OUT, 16, 16)
+        for v, h in itertools.product(range(4), range(4)):
+            row = inverse[4 * v + h]
+            exact = [(sign * 4 * row[4 * (i % 4) + i // 4], whole(block[i])) for sign, block in ((1, m.source), (-1, m.prediction)) for i in range(16)]
+            yield Near(out[8 * (v // 2) + 2 * h + v % 2], Real(exact), 2.08, -FORWARD_MOST, FORWARD_MOST)
+
+
+@proof('LOSSY')
+@relies('vp8/encoder.c', 'dc[i] = wasm_i16x8_extract_lane(c[i][0], 0);')
+def lossy_averages(execute):
+    """What the inverse transform of section 14.3 makes the averages from, and
+    without their fractional bits"""
+    one = [*zip(*(average_pass([int(i == k) for i in range(4)]) for k in range(4)))]
+    check_opposite(one, [[fractions.Fraction(x, 4) for x in column] for column in zip(*one)])
+    def prepare(m):
+        m.values = samples(m, 'c', IN, 16, 16)
+        m.assumed = [z3.And(-FORWARD_MOST <= signed(x), signed(x) <= FORWARD_MOST) for x in m.values]
+        return IN, OUT
+    for m in execute(prepare):
+        out = m.read(OUT, 16, 16)
+        for v, h in itertools.product(range(4), range(4)):
+            # The inverse divides by 8, and twice by 4 less than it is multiplied here.
+            total = z3.Sum([one[y][v] * one[x][h] * signed(m.values[4 * y + x]) for y in range(4) for x in range(4)])
+            yield signed(out[4 * v + h]), total + 4 >> 3
+
+
+# Section 14.1
+DC_STEPS = [
+    4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 25, 25, 26, 27, 28, 29,
+    30, 31, 32, 33, 34, 35, 36, 37, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58,
+    59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88,
+    89, 91, 93, 95, 96, 98, 100, 101, 102, 104, 106, 108, 110, 112, 114, 116, 118, 122, 124, 126, 128, 130, 132, 134, 136, 138,
+    140, 143, 145, 148, 151, 154, 157]
+AC_STEPS = [*range(4, 59), *range(60, 117, 2), *range(119, 174, 3), *range(177, 230, 4), 234, 239, 245, *range(249, 285, 5)]
+
+
+def level_of(size, inverse, zone):
+    """How many steps a coefficient of this size gets. The inverse of a step has
+    15 fractional bits."""
+    return (size - zone) * inverse + (1 << 14) >> 15
+
+
+@proof('LOSSY')
+@relies('vp8/encoder.c', """
+    const vec m0 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
+    const vec m1 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);""")
+@relies('vp8/encoder.c', """
+    w0 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), q->step[0]);
+    w1 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), q->step[1]);""")
+def lossy_quantize(execute):
+    """What remains of the coefficients of a block, for tables with any steps,
+    inverses and dead zones. lossy_steps() says what is in the real ones."""
+    def prepare(m):
+        # One more bit than FORWARD_MOST, for the averages
+        m.values = samples(m, 'c', OUT, 16, 16, used=15)
+        m.table = [[z3.ZeroExt(2, m.unknown(f'{name}{i}', 14)) for i in range(16)] for name in ('step', 'inverse', 'zone')]
+        m.write(ABOVE, sum(m.table, []), 16)
+        # Half of the examples only have small coefficients.
+        m.choose = lambda bits=random.choice((4, 15)): {f'c{i}': random.getrandbits(bits) for i in range(16)}
+        m.scratch(IN, 4 * (1 + 16 * 5) + 32)
+        for name in ('ending_row', 'first_context'):
+            m.scratch(m.module.variables[name].start, len(m.module.variables[name]))
+        # It adds symbols for large levels, and the proofs about memory show that it only writes there.
+        m.replaced['complete_large'] = lambda *_: m.unknown('added', 32)
+        return OUT, IN, ABOVE
+    for m in execute(prepare):
+        for value, step, inverse, zone, result in zip(m.values, *m.table, m.read(OUT, 16, 16)):
+            level = z3.Extract(15, 0, level_of(whole(z3.If(value < 0, -value, value)), whole(inverse), whole(zone)))
+            yield result, z3.If(value < 0, -level, level) * step
+
+
+def good_numbers(step, part, most):
+    """The inverse and the dead zone for a step, which is a part of it. With them,
+    every coefficient up to this size gets a level that the format has (section
+    13.2), and is at most half a step away from it, and the dead zone more where
+    that makes it smaller. Both numbers are rounded, which adds a bit."""
+    inverse, zone = (int(x + fractions.Fraction(1, 2)) for x in (fractions.Fraction(1 << 15, step), part * step))
+    limit = int(((part + fractions.Fraction(1, 2)) * step + fractions.Fraction(1, 2)) * 65536)
+    first = 0
+    while first <= most:
+        # The sizes from the first to the last one have the same level. If these two are near enough, all between them are.
+        level = level_of(first, inverse, zone)
+        last = min(zone + ((level + 1 << 15) - (1 << 14) - 1) // inverse, most)
+        for size in (first, last):
+            if not (0 <= level <= 2114 and level_of(size, inverse, zone) == level and abs(size - level * step) * 65536 <= limit + size * step):
+                raise ValueError(f'a coefficient of {size} gets the level {level} with a step of {step}')
+        first = last + 1
+    return inverse, zone
+
+
+@proof('LOSSY', *((first,) for first in range(0, 128, 16)))
+def lossy_steps(execute, first):
+    """The steps of section 14.1 for each quality, and good numbers for them. The
+    dead zones are 1/8 for averages, 1/20 for other coefficients of brightness,
+    and 6/100 for colors."""
+    eighth, twentieth, colors = fractions.Fraction(1, 8), fractions.Fraction(1, 20), fractions.Fraction(6, 100)
+    for index in range(first, first + 16):
+        def prepare(m):
+            m.scratch(LAST, 1 << 15)
+            costs = m.module.variables['submode_cost']  # They have nothing to do with steps.
+            m.write(costs.start, [0] * len(costs))
+            return LAST, index, OUT
+        dc, ac = DC_STEPS[index], AC_STEPS[index]
+        light = [(dc, eighth), (ac, twentieth)]
+        # Averages of averages have no fractional bits, others have two. The step for colors can be a bit smaller.
+        averages = [(2 * dc, eighth), (max(ac * 155 // 100, 8), eighth)]
+        blocks = [(light, 4), (light, 4), (averages, 1), ([(min(DC_STEPS[max(index - 2, 0)], 132), colors), (ac, colors)], 4)]
+        for m in execute(prepare):
+            for kind, (steps, scale) in enumerate(blocks):
+                rows = [(step, *good_numbers(scale * step, part, 2 * FORWARD_MOST if scale == 1 else FORWARD_MOST)) for step, part in steps]
+                if kind == 1:
+                    rows[0] = 0, 0, rows[0][2]  # code_large() has these averages elsewhere.
+                # The step of the average, and 15 times the other one. Then the inverses and the dead zones
+                for result, (first, others) in zip(m.read(OUT + 96 * kind, 3, 256), zip(*rows)):
+                    yield result, z3.BitVecVal(sum(x << 16 * i for i, x in enumerate([first] + [others] * 15)), 256)
+
+
+@proof('WEBP', (1, 1), (5, 3), (8, 1), (10, 1), (16, 2), (25, 1), (35, 1))
+def webp_opaque(execute, w, h):
+    stride = 4 * w + 8
+    def prepare(m):
+        m.rows = [samples(m, f'x{y}_', IN + y * stride, 4 * w) for y in range(h)]
+        return IN, stride, w, h
+    for m in execute(prepare):
+        opaque = z3.And(*(alpha == 255 for row in m.rows for alpha in row[3::4]))
+        yield m.returned, z3.If(opaque, z3.BitVecVal(1, 32), z3.BitVecVal(0, 32))
+
+
+@proof('WEBP', (1, 1), (5, 3), (8, 1), (10, 1), (16, 2), (35, 2))
+def webp_alpha(execute, w, h):
+    stride = 4 * w + 8
+    def prepare(m):
+        m.rows = [samples(m, f'x{y}_', IN + y * stride, 4 * w) for y in range(h)]
+        return IN, stride, w, h, OUT
+    for m in execute(prepare):
+        yield from zip(m.read(OUT, w * h), (alpha for row in m.rows for alpha in row[3::4]))
+
+
+# ---- GIF: https://www.w3.org/Graphics/GIF/spec-gif89a.txt ----
+
+@proof('GIF', *((n, same) for n in (0, 1, 2, 3, 4, 11, 16, 22, 35) for same in (0, 1)))
+def gif_blend(execute, n, same):
+    """Section 23: a pixel with the transparent index leaves what is below it. These
+    pixels are zero here, and all others are opaque. The row below can be the one
+    that changes."""
+    def prepare(m):
+        m.row, m.base = samples(m, 'x', IN, n, 32), samples(m, 'base', OUT if same else ABOVE, n, 32)
+        return OUT, OUT if same else ABOVE, IN, n
+    for m in execute(prepare):
+        yield from ((result, z3.If(x == 0, below, x)) for result, x, below in zip(m.read(OUT, n, 32), m.row, m.base))
+
+
+@proof('GIF', *((n,) for n in (0, 1, 4, 15, 16, 35)))
+def gif_copy(execute, n):
+    def prepare(m):
+        m.row = samples(m, 'x', IN, n, 32)
+        return OUT, IN, n
+    for m in execute(prepare):
+        yield from zip(m.read(OUT, n, 32), m.row)
+
+
+# ---- Resizer: resize.c ----
+#
+# A new pixel is a weighted mean of the pixels below it. Where these are
+# translucent, the weight of a color is also its alpha. Pixels without any alpha
+# have no color. Results are the nearest numbers, except that floats can be wrong
+# by some millionths, which only matters between two of them.
+
+TOP, OPAQUE_MOST, LANCZOS_ONE = 1 << 15, 257, 1 << 14
+
+
+def mean_color(out, alpha, colors, alphas, error=CLOSE):
+    """Statements about the three colors of a pixel: means whose weights are
+    alphas, all of them as Weighted. The first one is only about its alpha."""
+    yield alpha
+    for result, color in zip(out, colors):
+        yield Near(result, Real([(1, Share(255, color, alphas, 255))]), error, where=alpha)
+        yield z3.Or(out[3] != 0, result == 0)
+
+
+@proof('RESIZE', (0, 0, 'opaque', 'opaque', 'opaque'), (0, 1, 'opaque'), (1, 0, 'opaque', 'opaque'), (1, 1, 'hidden'), (1, 0, 'any'),
+       (1, 1, 'any', 'opaque'), (1, 0, 'hidden', 'any'))
+def resize_half(execute, clear, held, *groups):
+    """Each new pixel is the mean of two by two. Four of them make a group:
+    opaque, invisible, or neither of both. The first row can be a held one."""
+    n = 4 * len(groups)
+    def prepare(m):
+        rows = samples(m, 'a', IN, 8 * n), samples(m, 'b', ABOVE, 8 * n)
+        for start, row in zip((IN, ABOVE), rows):
+            for x in range(2 * n):
+                if groups[x // 8] != 'any':
+                    row[4 * x + 3] = z3.BitVecVal(255 if groups[x // 8] == 'opaque' else 0, 8)
+            m.write(start, row)
+        m.pixels = [[row[8 * i + 4 * k:][:4] for row in rows for k in (0, 1)] for i in range(n)]
+        for i, group in enumerate(groups):
+            if group == 'any':
+                alphas = [p[3] for pixel in m.pixels[4 * i:4 * i + 4] for p in pixel]
+                m.assumed += [z3.Or(*(a != 255 for a in alphas)), z3.Or(*(a != 0 for a in alphas))]
+        return *((ABOVE, IN, 0) if held else (IN, 0, ABOVE - IN)), OUT, n, clear
+    for m in execute(prepare):
+        for i, four in enumerate(m.pixels):
+            out = m.read(OUT + 4 * i, 4)
+            alphas = Weighted([(whole(p[3]), z3.BitVecVal(255, 32)) for p in four], 4 * 255)
+            alpha = Near(out[3], Real([(fractions.Fraction(1, 4 * 255), alphas)]), CLOSE)
+            if groups[i // 4] == 'any':
+                yield from mean_color(out, alpha, [Weighted([(whole(p[3]), whole(p[c])) for p in four], 4 * 255) for c in range(3)], alphas)
+                continue
+            yield alpha
+            for c in range(3):
+                yield Near(out[c], Real([(.25, whole(p[c])) for p in four]), CLOSE) if groups[i // 4] == 'opaque' else (out[c], z3.BitVecVal(0, 8))
+
+
+@proof('RESIZE', *((n, start) for n in (1, 2, 4) for start in (0, 1)))
+def resize_add(execute, n, start):
+    """Rows times weights, in sums of 16 bits from -32768 on. These don't
+    overflow as long as all weights of rows together are at most 257."""
+    for w in (0, 4, 8):
+        def prepare(m):
+            m.rows, m.weights = samples(m, 'x', IN, n * 4 * w), samples(m, 'w', ABOVE, n, 16)
+            m.sums = samples(m, 'sum', OUT, 4 * w, 16) if not start else [z3.BitVecVal(TOP, 16)] * (4 * w)
+            return IN, 4 * w, ABOVE, n, OUT, w, start
+        for m in execute(prepare):
+            for i, (result, before) in enumerate(zip(m.read(OUT, 4 * w, 16), m.sums)):
+                yield result, before + z3.Sum([weight * z3.ZeroExt(8, x) for weight, x in zip(m.weights, m.rows[i::4 * w])])
+
+
+@proof('RESIZE', *((least, start) for least in range(1, 255, 32) for start in (0, 1)))
+def resize_add_clear(execute, least, start):
+    """A row with colors times alpha, and alpha itself times 255, all divided by
+    255. One weight at a time. The errors are why the weights have a sum of 254
+    at most: with 254 rows, sums are up to 254 * 256.5 < 65536."""
+    for weight, w in [*((1, 8) for _ in range(least == 1)), *((weight, 4) for weight in range(least, min(least + 32, 255)))]:
+        def prepare(m):
+            m.row = samples(m, 'x', IN + 80, 4 * w)
+            m.write(ABOVE, [weight], 16)
+            m.sums = samples(m, 'sum', OUT, 4 * w, 16) if not start else [z3.BitVecVal(TOP, 16)] * (4 * w)
+            return IN, 80, ABOVE, OUT, w, start
+        for m in execute(prepare):
+            for i, (result, before) in enumerate(zip(m.read(OUT, 4 * w, 16), m.sums)):
+                alpha = whole(m.row[i | 3])
+                exact = Real([(fractions.Fraction(weight, 255), alpha * (255 if i % 4 == 3 else whole(m.row[i])))])
+                yield Near(result - before, exact, 1.5, high=65535)
+
 
 @proof('RESIZE')
-def resize_half(execute):
-    for n in (0, 4, 8, 12):
+def resize_kind(execute):
+    """Whether all pixels are opaque, some are zero, or others are neither"""
+    for w in range(10):
         def prepare(m):
-            m.rows = samples(m, 'a', IN, 8 * n), samples(m, 'b', ABOVE, 8 * n)
-            return IN, ABOVE, OUT, n
+            m.pixels = samples(m, 'x', IN, w, 32)
+            return IN, w
         for m in execute(prepare):
-            for i, result in enumerate(m.read(OUT, 4 * n)):
-                four = [whole(row[2 * i // 8 * 8 + i % 4 + k]) for row in m.rows for k in (0, 4)]
-                yield result, low8(z3.LShR(sum(four) + 2, 2))
+            opaque = [z3.UGE(x, 0xff000000) for x in m.pixels]
+            plain = [z3.Or(a, x == 0) for a, x in zip(opaque, m.pixels)]
+            yield m.returned, z3.If(z3.And(*opaque), z3.BitVecVal(0, 32), z3.If(z3.And(*plain), z3.BitVecVal(1, 32), z3.BitVecVal(2, 32)))
+
+
+def padded(n):
+    """The number of new pixels in a table"""
+    return (n + 3) // 4 * 4
+
+
+def pairs_of(m, each, n, negative):
+    """A table of weights at ABOVE. Each of n new pixels takes them in another
+    order, for other pixels of the source, which have 8 bytes. Returns the weights
+    and the numbers of these pixels for each new one."""
+    used = 16 if negative else 15
+    weights = [m.unknown(f'w{i}', used) for i in range(2 * each)]
+    stored = weights if negative else [z3.ZeroExt(1, x) for x in weights]
+    m.weights = [signed(x) if negative else whole(x) for x in weights]
+    table = []
+    for x in range(n):
+        order = [(2 * i + k + x) % (2 * each) for i in range(each) for k in (0, 1)]
+        places = [(3 * x + 2 * i) % (2 * each + 5) + k for i in range(each) for k in (0, 1)]
+        for i in range(each):
+            at = ABOVE + 8 * (x * each + i)
+            m.write(at, [8 * places[2 * i]], 32)
+            m.write(at + 4, [stored[k] for k in order[2 * i:2 * i + 2]], 16)
+        table.append([(m.weights[k], place) for k, place in zip(order, places)])
+    return table
+
+
+def some_weights(count, total):
+    """Random whole numbers with this sum"""
+    cuts = sorted(random.randint(0, total) for _ in range(count - 1))
+    return [b - a for a, b in zip([0, *cuts], [*cuts, total])]
+
+
+@proof('RESIZE', *((clear, *case) for clear in (0, 1) for case in ((1, 0), (2, 0), (5, 0), (1, 1))))
+@relies('resize.c', 'COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254')
+def resize_finish(execute, clear, each, points):
+    """Sums of columns, divided by all weights. These are not negative. Each sum
+    of rows is at most 255 times their weights if all of them were opaque. If a new
+    pixel only takes some points of the source, the code gets the sum of weights in
+    another way."""
+    for n in (0, 4, 7) if each == 1 and not points else (4,):
+        def prepare(m):
+            m.table = pairs_of(m, each, padded(n), False)[:n]
+            m.scratch(OUT + 4 * n, 4 * (-n % 4))
+            m.sums = [m.unknown(f'sum{i}', 16) for i in range(4 * (2 * each + 6))]
+            m.write(IN, [x ^ TOP for x in m.sums], 16)
+            m.down, m.across = m.unknown('down', 9), z3.Sum(m.weights)
+            m.down = z3.ZeroExt(23, m.down)
+            m.assumed = [m.down >= 1, m.down <= OPAQUE_MOST, m.across >= 1, m.across <= 1 << 14]
+            m.assumed += [whole(x) <= 255 * m.down for x in m.sums] if not clear else []
+            def choose():
+                down, total = random.randint(1, 257), random.randint(1, 1 << 14)
+                return {'down': down, **{f'w{i}': x for i, x in enumerate(some_weights(2 * each, total))},
+                        **{f'sum{i}': random.choice((0, 255 * down, random.randint(0, 255 * down))) for i in range(len(m.sums))}}
+            m.choose = choose
+            return IN, ABOVE, each, m.down, m.across, points, OUT, n, clear
+        for m in execute(prepare):
+            for x, places in enumerate(m.table):
+                out = m.read(OUT + 4 * x, 4)
+                sums = [Weighted([(weight, whole(m.sums[4 * at + c])) for weight, at in places], 1 << 14) for c in range(4)]
+                all = Weighted([(weight, m.down) for weight, _ in places], 1 << 14)
+                means = [Near(x, Real([(1, Share(1, total, all, 255))]), CLOSE) for x, total in zip(out, sums)]
+                if clear:
+                    yield from mean_color(out, means[3], sums[:3], sums[3])
+                else:
+                    yield from means[:3]
+                    yield out[3], z3.BitVecVal(255, 8)
+
+
+@proof('RESIZE', (0,), (1,))
+def resize_widen(execute, alpha):
+    """Colors with 16 bits, or colors times alpha minus 32768. An alpha itself
+    counts as 255 then."""
+    for w in range(10):
+        def prepare(m):
+            m.pixels = samples(m, 'x', IN, 4 * w)
+            m.scratch(OUT + 8 * w, 8 * (-w % 4))
+            return IN, OUT, w, alpha
+        for m in execute(prepare):
+            for i, (result, x) in enumerate(zip(m.read(OUT, 4 * w, 16), m.pixels)):
+                x = z3.BitVecVal(255, 16) if i % 4 == 3 else z3.ZeroExt(8, x)
+                yield result, x * z3.ZeroExt(8, m.pixels[i | 3]) - TOP if alpha else x
+
+
+def lanczos_weights(m, count):
+    """Examples of weights, some of which are negative"""
+    def choose():
+        total = random.randint(LANCZOS_ONE, 2 * LANCZOS_ONE)
+        return {f'w{i}': random.choice((1, 1, -1)) * x for i, x in enumerate(some_weights(count, total))}
+    m.choose = choose
+    m.assumed = [z3.Sum([z3.If(x < 0, -x, x) for x in m.weights]) <= 2 * LANCZOS_ONE]
+
+
+@proof('RESIZE', *((alpha, each) for alpha in (0, 1) for each in (1, 2, 5)))
+def resize_columns(execute, alpha, each):
+    """Sums of columns with any weights, whose absolute values have a sum up to
+    twice as large as their own sum of 2^14. The results have 6 more bits than
+    colors, or a quarter of the products with alpha, for which the weights take
+    2^14 * 32768 away."""
+    for n in (0, 2, 3) if each == 1 else (2,):
+        def prepare(m):
+            m.table = pairs_of(m, each, padded(n), True)[:n]
+            m.scratch(OUT + 8 * n, 8 * (n % 2))
+            m.pixels = samples(m, 'x', IN, 4 * (2 * each + 6), 16)
+            lanczos_weights(m, 2 * each)
+            return IN, ABOVE, each, OUT, n, alpha
+        for m in execute(prepare):
+            for x, places in enumerate(m.table):
+                for c, result in enumerate(m.read(OUT + 8 * x, 4, 16)):
+                    total = Weighted([(weight, signed(m.pixels[4 * at + c])) for weight, at in places], 2 * LANCZOS_ONE)
+                    exact = Real([(fractions.Fraction(1, 65536 if alpha else 256), total)], fractions.Fraction(TOP * LANCZOS_ONE, 65536) if alpha else 0)
+                    yield Near(result, exact, .5, low=-32768, high=32767)
+
+
+@proof('RESIZE', *((alpha, each) for alpha in (0, 1) for each in (1, 2, 3)))
+def resize_down(execute, alpha, each):
+    """Sums of rows from resize_columns(), for new pixels"""
+    for n in (0, 4, 7) if each == 1 else (4,):
+        def prepare(m):
+            pairs_of(m, each, 1, True)
+            m.rows = [samples(m, f'row{j}_', IN + 8 * j * padded(n), 4 * padded(n), 16) for j in range(2 * each)]
+            m.scratch(OUT + 4 * n, 4 * (-n % 4))
+            lanczos_weights(m, 2 * each)
+            return IN, ABOVE, each, OUT, n, alpha
+        for m in execute(prepare):
+            for x in range(n):
+                out = m.read(OUT + 4 * x, 4)
+                sums = [Weighted([(weight, signed(row[4 * x + c])) for weight, row in zip(m.weights, m.rows)], 2 * LANCZOS_ONE) for c in range(4)]
+                if alpha:
+                    yield from mean_color(out, Near(out[3], Real([(fractions.Fraction(1, 255 * 4096), sums[3])]), .501), sums[:3], sums[3])
+                else:
+                    yield from (Near(result, Real([(fractions.Fraction(1, 1 << 20), total)]), .5) for result, total in zip(out[:3], sums))
+                    yield out[3], z3.BitVecVal(255, 8)
+
+
+def surrounding(rect, changes):
+    """The smallest rectangle around all pixels which have changed. It is zero
+    if there are none. Each change has a column, a row and a condition."""
+    zero = z3.BitVecVal(0, 32)
+    def end(axis, last):
+        result = zero
+        for place in sorted(changes, key=lambda change: change[axis], reverse=not last):
+            result = z3.If(place[2], z3.BitVecVal(place[axis], 32), result)
+        return result
+    for axis in (0, 1):
+        yield rect[axis], end(axis, False)
+        yield rect[axis + 2], z3.If(z3.Or(*(x[2] for x in changes)), end(axis, True) - end(axis, False) + 1, zero)
+
+
+def oriented(orientation, x, y, w, h):
+    """Where the pixel in column x and row y belongs, for each value of the tag
+    Orientation in EXIF, and the size of the picture"""
+    left, up = w - 1 - x, h - 1 - y
+    return {1: (x, y), 2: (left, y), 3: (left, up), 4: (x, up), 5: (y, x), 6: (up, x), 7: (up, left), 8: (y, left)}[orientation], \
+        (h, w) if orientation >= 5 else (w, h)
+
+
+@proof('RESIZE', *((orientation, w, ()) for orientation in range(1, 9) for w in ((1, 2, 5, 8) if orientation == 1 else (1, 3))),
+       (2, 8, ()), (1, 3, (1, 0, 1, 1)), (6, 3, (0, 2, 3, 1)))
+def resize_place(execute, orientation, w, changed):
+    """A row goes to its place, and the smallest rectangle around all pixels
+    which have changed so far is noted."""
+    h, y = 3, 1
+    def prepare(m):
+        m.row, m.old = samples(m, 'x', IN, w, 32), samples(m, 'old', OUT, w * h, 32)
+        m.write(LAST, changed or [0] * 4, 32)
+        return IN, OUT, w, h, y, orientation, LAST
+    for m in execute(prepare):
+        out, places = m.read(OUT, w * h, 32), {}
+        for x, new in enumerate(m.row):
+            (column, row), (width, _) = oriented(orientation, x, y, w, h)
+            places[row * width + column] = new
+        for i, (result, old) in enumerate(zip(out, m.old)):
+            yield result, places.get(i, old)
+        # Two opposite corners stand for what has changed before.
+        corners = [(changed[0], changed[1]), (changed[0] + changed[2] - 1, changed[1] + changed[3] - 1)] if changed else []
+        yield from surrounding(m.read(LAST, 4, 32), [(i % width, i // width, m.old[i] != new) for i, new in places.items()] +
+                               [(*corner, z3.BoolVal(True)) for corner in corners])
+
+
+def share_of_area(i, j, source, new):
+    """How much of new sample i lies over source sample j"""
+    return fractions.Fraction(max(0, min((i + 1) * source, (j + 1) * new) - max(i * source, j * new)), source)
+
+
+@proof('RESIZE', (3, 3, 2, 2, 1, CLOSE), (5, 4, 3, 3, 1, CLOSE), (7, 2, 4, 1, 1, CLOSE), (4, 5, 1, 2, 6, CLOSE), (9, 3, 2, 2, 7, CLOSE),
+       (2, 131, 1, 3, 1, CLOSE), (1, 509, 1, 8, 1, 1.85))
+def resize_areas(execute, w, h, new_w, new_h, orientation, error):
+    """The mean of the area below each new pixel, with the tables of weights. If
+    a new row has more than 257 different places in the source, its weights are
+    rounded."""
+    def prepare(m):
+        m.pixels = samples(m, 'x', IN, 4 * w * h)
+        m.write(IN, [z3.BitVecVal(255, 8) if i % 4 == 3 else x for i, x in enumerate(m.pixels)])
+        m.scratch(LAST, 0x8000)
+        return IN, OUT, w, h, new_w, new_h, orientation
+    for m in execute(prepare):
+        yield m.returned, z3.BitVecVal(1, 32)
+        for y in range(new_h):
+            for x in range(new_w):
+                (column, row), (width, _) = oriented(orientation, x, y, new_w, new_h)
+                out = m.read(OUT + 4 * (row * width + column), 4)
+                across, down = ([(j, share) for j in range(source) if (share := share_of_area(i, j, source, new))]
+                                for i, source, new in ((x, w, new_w), (y, h, new_h)))
+                for c in range(3):
+                    yield Near(out[c], Real([(a * b, whole(m.pixels[4 * (k * w + j) + c])) for j, a in across for k, b in down]), error)
+                yield out[3], z3.BitVecVal(255, 8)
+
+
+# ---- Resizer for animations: shrink.c ----
+#
+# All pixels are opaque or zero here. So a sum of colors is never larger than the
+# one of alphas.
+
+def pixel_of(x):
+    """The four bytes of a pixel as one number"""
+    return z3.Concat(*reversed(x))
+
+
+@proof('CANVAS', (0, 0, 9, 1), (1, 0, 6, 2), (2, 1, 3, 2), (0, 1, 4, 1), (0, 0, 0, 0), (3, 1, 0, 2))
+def shrink_copy(execute, x, y, columns, rows):
+    w, h = 9, 3
+    def prepare(m):
+        m.new, m.old = samples(m, 'x', IN, w * h, 32), samples(m, 'old', OUT, w * h, 32)
+        return IN, OUT, w, x, y, columns, rows, LAST
+    for m in execute(prepare):
+        places = [k * w + i for k in range(y, y + rows) for i in range(x, x + columns)]
+        for i, result in enumerate(m.read(OUT, w * h, 32)):
+            yield result, m.new[i] if i in places else m.old[i]
+        yield from surrounding(m.read(LAST, 4, 32), [(i % w, i // w, m.new[i] != m.old[i]) for i in places])
+
+
+@proof('CANVAS', (0, 4), (4, 8), (0, 8), (0, 1), (0, 6), (4, 7))
+def shrink_half(execute, x, end):
+    """The mean color of the opaque ones of four pixels, and their share. Both
+    are the nearest numbers."""
+    w, y = 2 * end + 2, 7
+    def prepare(m):
+        m.seen, m.pixels = [], []
+        for name, start in (('a', IN), ('b', IN + 4 * w)):
+            seen = [m.unknown(f'seen_{name}{i}', 1) == 1 for i in range(2 * x, 2 * end)]
+            colors = [m.unknown(f'{name}{i}', 24) for i in range(2 * x, 2 * end)]
+            pixels = [z3.If(yes, z3.Concat(z3.BitVecVal(255, 8), color), z3.BitVecVal(0, 32)) for yes, color in zip(seen, colors)]
+            m.write(start + 8 * x, pixels, 32)
+            m.seen.append(seen)
+            m.pixels.append(pixels)
+        m.old = samples(m, 'old', OUT + 4 * x, end - x, 32)
+        return IN, w, OUT, x, end, y, LAST
+    for m in execute(prepare):
+        out = m.read(OUT + 4 * x, end - x, 32)
+        for i, result in enumerate(out):
+            four = [(row[2 * i + k], seen[2 * i + k]) for row, seen in zip(m.pixels, m.seen) for k in (0, 1)]
+            count = z3.Sum([z3.If(yes, z3.BitVecVal(1, 32), z3.BitVecVal(0, 32)) for _, yes in four])
+            *colors, alpha = map(whole, parts(result))
+            for c, color in enumerate(colors):
+                distance = count * color - z3.Sum([whole(parts(p)[c]) for p, _ in four])
+                yield z3.If(count == 0, color == 0, z3.And(-count <= 2 * distance, 2 * distance <= count))
+            distance = 4 * alpha - 255 * count
+            yield z3.And(-2 <= distance, distance <= 2)
+        yield from surrounding(m.read(LAST, 4, 32), [(x + i, y, a != b) for i, (a, b) in enumerate(zip(out, m.old))])
+
+
+@proof('CANVAS', (0,), (1,))
+def shrink_add(execute, first):
+    """The same sums as in resize_add(), of two rows"""
+    for n in (0, 4, 8):
+        def prepare(m):
+            m.rows = samples(m, 'a', IN, 4 * n), samples(m, 'b', ABOVE, 4 * n)
+            m.weights = samples(m, 'w', MORE, 2, 16)
+            m.sums = samples(m, 'sum', OUT, 4 * n, 16) if not first else [z3.BitVecVal(TOP, 16)] * (4 * n)
+            return IN, (ABOVE - IN) // 4, MORE, OUT, n, first
+        for m in execute(prepare):
+            for result, before, a, b in zip(m.read(OUT, 4 * n, 16), m.sums, *m.rows):
+                yield result, before + m.weights[0] * z3.ZeroExt(8, a) + m.weights[1] * z3.ZeroExt(8, b)
+
+
+@proof('CANVAS', (1, 0, 8), (1, 4, 6), (1, 0, 1), (2, 0, 5), (5, 0, 5))
+@relies('shrink.c', 'COLUMNS_MOST = 1 << 14, ROWS_MOST = 257')
+def shrink_finish(execute, each, x, end):
+    """Like resize_finish(), for some pixels of a row"""
+    y = 5
+    def prepare(m):
+        m.table = pairs_of(m, each, padded(end), False)
+        m.sums = [m.unknown(f'sum{i}', 16) for i in range(4 * (2 * each + 6))]
+        m.write(IN, [value ^ TOP for value in m.sums], 16)
+        m.old = samples(m, 'old', OUT + 4 * x, end - x, 32)
+        m.down, m.across = z3.ZeroExt(23, m.unknown('down', 9)), z3.Sum(m.weights)
+        m.assumed = [m.down >= 1, m.down <= OPAQUE_MOST, m.across >= 1, m.across <= 1 << 14]
+        m.assumed += [whole(value) <= (255 * m.down if i % 4 == 3 else whole(m.sums[i | 3])) for i, value in enumerate(m.sums)]
+        def choose():
+            down, total = random.randint(1, 257), random.randint(1, 1 << 14)
+            chosen = {'down': down, **{f'w{i}': value for i, value in enumerate(some_weights(2 * each, total))}}
+            for i in range(0, len(m.sums), 4):
+                alpha = random.choice((0, 255 * down, 255 * random.randint(0, down)))
+                chosen.update({f'sum{i + c}': random.choice((0, alpha, random.randint(0, alpha))) for c in range(3)}, **{f'sum{i + 3}': alpha})
+            return chosen
+        m.choose = choose
+        return IN, ABOVE, each, m.across, m.down, OUT, x, end, y, LAST
+    for m in execute(prepare):
+        for i in range(x, end):
+            out = m.read(OUT + 4 * i, 4)
+            sums = [Weighted([(weight, whole(m.sums[4 * at + c])) for weight, at in m.table[i]], 1 << 14) for c in range(4)]
+            all = Weighted([(weight, m.down) for weight, _ in m.table[i]], 1 << 14)
+            yield from mean_color(out, Near(out[3], Real([(1, Share(1, sums[3], all, 255))]), CLOSE), sums[:3], sums[3])
+        yield from surrounding(m.read(LAST, 4, 32), [(x + i, y, new != old) for i, (new, old) in enumerate(zip(m.read(OUT + 4 * x, end - x, 32), m.old))])
+
+
+@proof('CANVAS', (5, 3, 3, 2, 0, 0, 5, 3), (13, 4, 11, 3, 6, 1, 2, 1), (7, 5, 6, 2, 6, 4, 1, 1))
+def shrink_areas(execute, w, h, new_w, new_h, x, y, columns, rows):
+    """All new pixels which are at least partly above the changed rectangle, and
+    up to three more, which make their number a multiple of four."""
+    def prepare(m):
+        m.pixels = samples(m, 'x', IN, 4 * w * h, margin=16)
+        m.write(IN, [z3.BitVecVal(255, 8) if i % 4 == 3 else value for i, value in enumerate(m.pixels)])
+        m.old = samples(m, 'old', OUT, new_w * new_h, 32)
+        m.scratch(LAST + 16, 0x4000)
+        m.scratch(LAST, 0x4000)
+        return IN, OUT, w, h, new_w, new_h, x, y, columns, rows, MORE
+    touched = lambda i, source, new, start, count: any(share_of_area(i, j, source, new) for j in range(start, start + count))
+    first = next(i for i in range(new_w) if touched(i, w, new_w, x, columns)) // 4 * 4
+    places = [(i, k) for k in range(new_h) for i in range(first, new_w) if touched(k, h, new_h, y, rows) and
+              any(touched(more, w, new_w, x, columns) for more in range(i, new_w))]
+    for m in execute(prepare):
+        yield m.returned, z3.BitVecVal(1, 32)
+        whole_out = m.read(OUT, new_w * new_h, 32)
+        for i, k in [(i, k) for k in range(new_h) for i in range(new_w)]:
+            out = m.read(OUT + 4 * (k * new_w + i), 4)
+            if (i, k) not in places:
+                yield pixel_of(out), m.old[k * new_w + i]
+                continue
+            across, down = ([(j, share) for j in range(source) if (share := share_of_area(at, j, source, new))]
+                            for at, source, new in ((i, w, new_w), (k, h, new_h)))
+            for c in range(3):
+                yield Near(out[c], Real([(a * b, whole(m.pixels[4 * (row * w + j) + c])) for j, a in across for row, b in down]), CLOSE)
+            yield out[3], z3.BitVecVal(255, 8)
+        yield from surrounding(m.read(MORE, 4, 32), [(i, k, whole_out[k * new_w + i] != m.old[k * new_w + i]) for i, k in places])
+
+
+# ---- Resizer for planes: planes.c ----
+
+LUMA_ONE, COLOR_ONE = 14071, 14392
+
+
+@proof('PLANES', (1,), (2,), (3,))
+def planes_down(execute, each):
+    """Sums of rows with any weights, as in resize_columns(). They have six more
+    bits than samples."""
+    for n in (0, 16, 32, 5) if each == 1 else (16,):
+        stride = (n + 15) // 16 * 16 + 8
+        def prepare(m):
+            pairs_of(m, each, 1, True)
+            m.rows = [samples(m, f'row{j}_', IN + j * stride, n, margin=-n % 16) for j in range(2 * each)]
+            m.scratch(OUT + 2 * n, 2 * (-n % 16))
+            lanczos_weights(m, 2 * each)
+            return IN, stride, ABOVE, each, OUT, n
+        for m in execute(prepare):
+            for x, result in enumerate(m.read(OUT, n, 16)):
+                total = Weighted([(weight, whole(row[x])) for weight, row in zip(m.weights, m.rows)], 2 * LANCZOS_ONE)
+                yield Near(result, Real([(fractions.Fraction(1, 256), total)]), .5, low=-32768, high=32767)
+
+
+@proof('PLANES', *((vectors, color) for vectors in (1, 2, 3, 6) for color in (0, 1)))
+@relies('planes.c', 'LUMA_ONE = 14071, COLOR_ONE = 14392')
+def planes_across(execute, vectors, color):
+    """Sums of columns, in the range of video: brightness above 16, and colors
+    around 128, for which the weights have a sum of 14392."""
+    for n in (0, 13):
+        def prepare(m):
+            m.samples = samples(m, 'x', IN, 8 * vectors + 2 * n, 16)
+            m.scratch(OUT + n, -n % 8)
+            places = [(5 * i + 3) % (2 * n + 1) for i in range(n + -n % 8)]
+            m.write(ABOVE, [2 * place for place in places], 32)
+            weights = [m.unknown(f'w{i}', 16) for i in range(8 * vectors)]
+            m.weights = [*map(signed, weights)]
+            m.table = []
+            for i, place in enumerate(places):
+                # Another order for each column
+                order = [(i + k) % len(weights) for k in range(len(weights))]
+                m.write(MORE + 16 * vectors * i, [weights[k] for k in order], 16)
+                m.table.append([(m.weights[k], signed(m.samples[place + j])) for j, k in enumerate(order)])
+            m.margin(IN, 2 * len(m.samples))
+            lanczos_weights(m, len(weights))
+            return IN, ABOVE, MORE, vectors, OUT, n, color
+        for m in execute(prepare):
+            for products, result in zip(m.table, m.read(OUT, n)):
+                middle = 128 - fractions.Fraction(128 * 64 * COLOR_ONE, 1 << 20) if color else 16
+                exact = Real([(fractions.Fraction(1, 1 << 20), Weighted(products, 2 * LANCZOS_ONE))], middle)
+                yield Near(result, exact, .5, *((0, 255) if color else (16, 235)))
+
+
+@proof('PLANES')
+def planes_turn(execute):
+    """Eight rows become columns."""
+    for n in (8, 24):
+        stride = 11
+        def prepare(m):
+            m.lines = samples(m, 'x', IN, 8 * n)
+            return IN, OUT, stride, n
+        for m in execute(prepare):
+            for x in range(n):
+                yield from zip(m.read(OUT + x * stride, 8), m.lines[x::n])

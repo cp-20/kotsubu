@@ -14,12 +14,14 @@ import functools
 import math
 import operator
 import re
+import struct
 import z3
 
 TOKEN = re.compile(r';;[^\n]*|([()])|("(?:[^"\\]|\\.)*")|([^\s()";]+)')
 ESCAPE = re.compile(rb'\\([0-9a-f]{2}|.)', re.S)
 NAMED = {b't': b'\t', b'n': b'\n', b'r': b'\r'}
 STACK = 65536  # emcc's default
+MOST_ROUNDS = 1 << 18  # of all loops in one run
 
 
 def parse(text):
@@ -86,6 +88,14 @@ def exact_most(value):
         return math.prod(map(most, parts))
     if kind == z3.Z3_OP_BLSHR and z3.is_bv_value(parts[1]):
         return most(parts[0]) >> constant(parts[1])
+    if kind == z3.Z3_OP_BUDIV and constant(parts[1]):
+        return most(parts[0]) // constant(parts[1])
+    if kind == z3.Z3_OP_BSHL and z3.is_bv_value(parts[1]):
+        return most(parts[0]) << min(constant(parts[1]), value.size())
+    if kind == z3.Z3_OP_BAND:
+        return min(map(most, parts))
+    if kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0:
+        return most(parts[0])
     return None
 
 
@@ -121,6 +131,11 @@ def exact_span(value):
         return 0, most(value)
     if kind == z3.Z3_OP_SIGN_EXT:
         return span(parts[0])
+    if kind == z3.Z3_OP_CONCAT:
+        low, high = span(parts[0])
+        for part in parts[1:]:
+            low, high = low << part.size(), (high << part.size()) + most(part)
+        return low, high
     if kind == z3.Z3_OP_ITE:
         spans = [span(part) for part in parts[1:]]
         return min(low for low, _ in spans), max(high for _, high in spans)
@@ -130,16 +145,59 @@ def exact_span(value):
     if kind == z3.Z3_OP_BSUB:
         (low, high), *spans = map(span, parts)
         return low - sum(high for _, high in spans), high - sum(low for low, _ in spans)
+    if kind == z3.Z3_OP_BNEG:
+        low, high = span(parts[0])
+        return -high, -low
     if kind == z3.Z3_OP_BMUL:
         low, high = 1, 1
         for part in parts:
             ends = [x * y for x in (low, high) for y in span(part)]
             low, high = min(ends), max(ends)
-        return low, high
+        is_square = len(parts) == 2 and parts[0].eq(parts[1])
+        return max(low, 0) if is_square else low, high
+    if kind == z3.Z3_OP_BSHL and z3.is_bv_value(parts[1]):
+        return tuple(end << min(constant(parts[1]), value.size()) for end in span(parts[0]))
     if kind == z3.Z3_OP_BASHR and z3.is_bv_value(parts[1]):
         return tuple(end >> constant(parts[1]) for end in span(parts[0]))
+    if kind == z3.Z3_OP_BSDIV and 0 < (constant(parts[1]) or 0) < half:
+        return tuple(end // constant(parts[1]) if end >= 0 else -(-end // constant(parts[1])) for end in span(parts[0]))
     if kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0:
         return span(parts[0])
+    return None
+
+
+def settable(value):
+    """The bits that can be 1, or more"""
+    found = known_bits(value, settable, operator.or_)
+    return (1 << most(value).bit_length()) - 1 if found is None else found
+
+
+def always_set(value):
+    """The bits that are 1 whatever the inputs are, or fewer"""
+    return known_bits(value, always_set, operator.and_) or 0
+
+
+def known_bits(value, bits, either):
+    """Those of one kind, if the bits of the parts show them"""
+    kind, parts, all = value.decl().kind(), value.children(), (1 << value.size()) - 1
+    if z3.is_bv_value(value):
+        return constant(value)
+    if kind == z3.Z3_OP_ZERO_EXT:
+        return bits(parts[0])
+    if kind == z3.Z3_OP_CONCAT:
+        return functools.reduce(lambda high, part: high << part.size() | bits(part), parts, 0)
+    if kind == z3.Z3_OP_BAND:
+        return functools.reduce(operator.and_, map(bits, parts))
+    if kind == z3.Z3_OP_BOR:
+        return functools.reduce(operator.or_, map(bits, parts))
+    if kind == z3.Z3_OP_ITE:
+        return either(bits(parts[1]), bits(parts[2]))
+    if kind == z3.Z3_OP_EXTRACT:
+        return bits(parts[0]) >> value.params()[1] & all
+    if kind == z3.Z3_OP_BSHL and z3.is_bv_value(parts[1]):
+        return bits(parts[0]) << min(constant(parts[1]), value.size()) & all
+    if kind == z3.Z3_OP_BLSHR and z3.is_bv_value(parts[1]):
+        return bits(parts[0]) >> constant(parts[1])
     return None
 
 
@@ -149,6 +207,13 @@ def lowest(value, bits):
             and value.children()[-1].size() >= bits:
         value = value.children()[-1]
     return value if value.size() == bits else z3.Extract(bits - 1, 0, value)
+
+
+def sums_in(value):
+    """The sums in a term which are not a part of another one"""
+    if value.decl().kind() == z3.Z3_OP_BADD:
+        return [value]
+    return [x for part in value.children() for x in sums_in(part)]
 
 
 SPREAD = {z3.Z3_OP_BADD: operator.add, z3.Z3_OP_BMUL: operator.mul, z3.Z3_OP_BSUB: operator.sub}
@@ -161,8 +226,8 @@ def extended(value, bits, signed=False):
     signed = signed and span(value)[0] < 0
     if kind == z3.Z3_OP_ZERO_EXT:
         return extended(parts[0], bits)
-    if signed and kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0 and parts[0].size() == bits and fits(value, True):
-        return parts[0]
+    if kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0 and fits(value, signed):
+        return lowest(parts[0], bits) if parts[0].size() >= bits else extended(parts[0], bits, signed)
     if kind in SPREAD and fits(value, signed):
         return functools.reduce(SPREAD[kind], [extended(part, bits, signed) for part in parts])
     return (z3.SignExt if signed else z3.ZeroExt)(bits - size, value)
@@ -176,6 +241,9 @@ def byte(value, i):
         return constant(value) >> 8 * i & 255
     if kind == z3.Z3_OP_EXTRACT and value.params()[1] % 8 == 0:
         return byte(parts[0], i + value.params()[1] // 8)
+    if kind in (z3.Z3_OP_BSHL, z3.Z3_OP_BLSHR) and (count := constant(parts[1])) is not None and count % 8 == 0:
+        place = i + (count if kind == z3.Z3_OP_BLSHR else -count) // 8
+        return byte(parts[0], place) if 0 <= place < value.size() // 8 else 0
     if kind in (z3.Z3_OP_CONCAT, z3.Z3_OP_ZERO_EXT):
         low = 0
         for part in reversed(parts):
@@ -206,6 +274,12 @@ def run_of(parts):
     while count < len(parts) and same(parts[count], (whole, low + count)):
         count += 1
     return count
+
+
+def common_run(values):
+    """How many bytes come from the start of a single term in each value, or 1"""
+    [count, *others] = {1 if isinstance(parts[0], int) or parts[0][1] else run_of(parts) for parts in values}
+    return 1 if others else count
 
 
 def join(parts):
@@ -248,14 +322,46 @@ def clamp(value, bits, signed):
     return lowest(limited, bits)
 
 
+def one_of(value, end, a, b):
+    """The smaller or the larger one of two numbers with signs"""
+    # The general rules only know that it is one of them.
+    SPANS[value.get_id()] = value, tuple(map(end, span(a), span(b)))
+    return value
+
+
+def absolute(a):
+    """A number without its sign. Only the lowest one keeps it."""
+    result, (low, high) = z3.If(a < 0, -a, a), span(a)
+    if low > -1 << a.size() - 1:
+        # The general rules don't see that the condition limits the value.
+        SPANS[result.get_id()] = result, (max(low, 0), max(-low, high))
+        BOUNDS[result.get_id()] = result, max(-low, high)
+    return result
+
+
+def ordered(a, b):
+    """The same order for the same kinds of terms, so that equal results look
+    like that. Names don't matter: all pixels have to look the same."""
+    return sorted((a, b), key=lambda x: (z3.is_bv_value(x), x.decl().kind()))
+
+
 def add(a, b):
-    return b if constant(a) == 0 else a if constant(b) == 0 else a + b
+    a, b = ordered(a, b)
+    return a if constant(b) == 0 else a + b
+
+
+def subtract(a, b):
+    """With all bits of the sign, (a ^ b) - b is a or -a."""
+    if a.decl().kind() == z3.Z3_OP_BXOR and b.decl().kind() == z3.Z3_OP_BASHR and constant(b.arg(1)) == b.size() - 1:
+        others = [part for part in a.children() if not part.eq(b)]
+        if len(others) == a.num_args() - 1 == 1:
+            return z3.If(b.arg(0) < 0, -others[0], others[0])
+    return a - b
 
 
 def multiply(a, b):
-    if 0 in (constant(a), constant(b)):
-        return z3.BitVecVal(0, a.size())
-    return b if constant(a) == 1 else a if constant(b) == 1 else a * b
+    a, b = ordered(a, b)
+    return b if constant(b) == 0 else a if constant(b) == 1 else a * b
 
 
 def saturated(operation, signed):
@@ -277,17 +383,59 @@ def counted(value, first):
     return result
 
 
+def zero(parts, answer=True):
+    """Whether these bytes are zero, or else the opposite answer. The condition
+    is only about those that can be something else."""
+    parts = [part for part in parts if part != 0]
+    if not parts or any(isinstance(part, int) for part in parts):
+        return z3.BoolVal((not parts) == answer)
+    return join(parts) == 0 if answer else join(parts) != 0
+
+
+def equal(a, b, answer=True):
+    """Whether a == b, or else the opposite answer"""
+    if constant(b) == 0:
+        return zero(split(a, a.size() // 8), answer)
+    return a == b if answer else a != b
+
+
+def larger(a, b):
+    """a > b for numbers without a sign. Often, only the highest bytes matter."""
+    limit = constant(b) or 0
+    count, rest = divmod(limit.bit_length(), 8)
+    if count and rest == 0 and limit & limit + 1 == 0:
+        return zero(split(a, a.size() // 8)[count:], False)
+    return z3.UGT(a, b)
+
+
 def ones(value):
     """How many bits are set"""
     return z3.Sum([z3.ZeroExt(value.size() - 1, z3.Extract(i, i, value)) for i in range(value.size())])
 
 
-def flag(condition, bits):
-    return z3.If(condition, z3.BitVecVal(1, bits), z3.BitVecVal(0, bits))
+def flag(condition, bits, yes=1):
+    if z3.is_true(condition) or z3.is_false(condition):
+        return z3.BitVecVal(yes if z3.is_true(condition) else 0, bits)
+    return z3.If(condition, z3.BitVecVal(yes, bits), z3.BitVecVal(0, bits))
 
 
 def mask(condition, bits):
-    return z3.If(condition, z3.BitVecVal(-1, bits), z3.BitVecVal(0, bits))
+    return flag(condition, bits, -1)
+
+
+def truth(value):
+    """Whether a number is not zero. For flag(), this is its condition."""
+    if value.decl().kind() == z3.Z3_OP_ITE and constant(value.arg(2)) == 0 and constant(value.arg(1)):
+        return value.arg(0)
+    return value != 0
+
+
+def decided(value):
+    """Whether a number is not zero, if this is the same for all inputs. Otherwise None"""
+    if isinstance(value, int):
+        return value != 0
+    known = z3.simplify(truth(value))
+    return z3.is_true(known) if z3.is_true(known) or z3.is_false(known) else None
 
 
 def condition_of(part):
@@ -299,34 +447,140 @@ def condition_of(part):
     return None
 
 
+# ---- Floats ----
+#
+# A float is its 32 bits, like in memory and in vectors. What they mean is
+# known if a calculation has made them. z3 rounds like IEEE 754 says.
+
+SINGLE, NEAREST = z3.Float32(), z3.RNE()
+REALS = {}
+
+
+def real(bits):
+    """The number that these bits mean"""
+    if isinstance(bits, int):
+        return z3.simplify(z3.fpBVToFP(z3.BitVecVal(bits, 32), SINGLE))
+    if bits.get_id() not in REALS:
+        raise ValueError('nobody knows which float this is')
+    return REALS[bits.get_id()][1]
+
+
+def bits_of(x, inputs=()):
+    """The bits of what was calculated from these inputs. If it is not a number,
+    the specification leaves its sign open. No calculation here has others."""
+    if inputs and all(map(z3.is_fp_value, inputs)):
+        x = z3.simplify(x)
+        if not x.isNaN():
+            return constant(z3.simplify(z3.fpToIEEEBV(x)))
+    result = z3.fpToIEEEBV(x)
+    if inputs:
+        none = z3.Concat(z3.FreshConst(z3.BitVecSort(1), 'sign'), z3.BitVecVal(0x7fc00000, 31))
+        result = z3.If(z3.fpIsNaN(x), none, result)
+    REALS[result.get_id()] = result, x
+    return result
+
+
+def float_number(text):
+    """The bits of a constant"""
+    sign, text = (1 << 31 if text[0] == '-' else 0), text.lstrip('+-')
+    if text.startswith('nan'):
+        return sign | 0x7f800000 | (int(text[4:], 0) if ':' in text else 1 << 22)
+    return sign | struct.unpack('<I', struct.pack('<f', float.fromhex(text) if text.startswith('0x') else float(text)))[0]
+
+
+FLOATS = {
+    'add': lambda a, b: z3.fpAdd(NEAREST, a, b), 'sub': lambda a, b: z3.fpSub(NEAREST, a, b),
+    'mul': lambda a, b: z3.fpMul(NEAREST, a, b), 'div': lambda a, b: z3.fpDiv(NEAREST, a, b),
+    'sqrt': lambda a: z3.fpSqrt(NEAREST, a), 'neg': z3.fpNeg, 'abs': z3.fpAbs,
+    'pmin': lambda a, b: z3.If(z3.fpLT(b, a), b, a), 'pmax': lambda a, b: z3.If(z3.fpLT(a, b), b, a),
+}
+COMPARE_FLOATS = {'eq': z3.fpEQ, 'ne': z3.fpNEQ, 'lt': z3.fpLT, 'gt': z3.fpGT, 'le': z3.fpLEQ, 'ge': z3.fpGEQ}
+# The same for numbers, which is faster. A double has more than twice as many
+# bits as a float, so rounding once more changes nothing.
+FAST = {
+    'add': operator.add, 'sub': operator.sub, 'mul': operator.mul, 'div': operator.truediv, 'neg': operator.neg, 'abs': abs,
+    'pmin': lambda a, b: b if b < a else a, 'pmax': lambda a, b: b if a < b else a,
+}
+
+
+def number_of(bits):
+    return struct.unpack('<f', struct.pack('<I', bits))[0]
+
+
+def fast(name, *values):
+    """The bits of a result that is a finite number, or None"""
+    try:
+        if name.startswith('convert_i32'):
+            result = values[0] - (values[0] >> 31 << 32 if name[-1] == 's' else 0)
+        else:
+            result = FAST[name](*map(number_of, values))
+        bits = struct.unpack('<I', struct.pack('<f', result))[0]
+    except (KeyError, OverflowError, ZeroDivisionError):
+        return None
+    return bits if math.isfinite(number_of(bits)) else None
+
+
+def calculate(name, *values, vector):
+    """One float instruction, or one lane of it"""
+    if all(isinstance(value, int) for value in values) and (found := fast(name, *values)) is not None:
+        return found
+    if name.startswith('convert_i32'):
+        convert = z3.fpSignedToFP if name[-1] == 's' else z3.fpUnsignedToFP
+        result = convert(NEAREST, term(values[0], 32), SINGLE)
+        return constant(z3.simplify(z3.fpToIEEEBV(result))) if isinstance(values[0], int) else bits_of(result)
+    if name in COMPARE_FLOATS:
+        if all(isinstance(value, int) for value in values):
+            return getattr(operator, name)(*map(number_of, values)) * ((1 << 32) - 1 if vector else 1)
+        return (mask if vector else flag)(COMPARE_FLOATS[name](*map(real, values)), 32)
+    values = [*map(real, values)]
+    return bits_of(FLOATS[name](*values), values)
+
+
+def truncated(bits, signed):
+    """A float without its fraction, or the nearest number that an i32 can have.
+    What is not a number becomes zero."""
+    low, high = (-1 << 31, (1 << 31) - 1) if signed else (0, (1 << 32) - 1)
+    if isinstance(bits, int):
+        x = number_of(bits)
+        return 0 if math.isnan(x) else int(min(max(x, low), high)) & (1 << 32) - 1
+    x = real(bits)
+    result = (z3.fpToSBV if signed else z3.fpToUBV)(z3.RTZ(), x, z3.BitVecSort(32))
+    result = z3.If(z3.fpGEQ(x, z3.FPVal(high + 1, SINGLE)), z3.BitVecVal(high, 32), result)
+    result = z3.If(z3.fpLT(x, z3.FPVal(low, SINGLE)), z3.BitVecVal(low, 32), result)
+    return z3.If(z3.fpIsNaN(x), z3.BitVecVal(0, 32), result)
+
+
 COMPARE = {
-    'eq': lambda a, b: a == b, 'ne': lambda a, b: a != b,
-    'lt_s': lambda a, b: a < b, 'lt_u': z3.ULT, 'gt_s': lambda a, b: a > b, 'gt_u': z3.UGT,
+    'eq': equal, 'ne': lambda a, b: equal(a, b, False),
+    'lt_s': lambda a, b: a < b, 'lt_u': lambda a, b: larger(b, a), 'gt_s': lambda a, b: a > b, 'gt_u': larger,
     'le_s': lambda a, b: a <= b, 'le_u': z3.ULE, 'ge_s': lambda a, b: a >= b, 'ge_u': z3.UGE,
 }
 SHIFT = {'shl': lambda a, b: a << b, 'shr_s': lambda a, b: a >> b, 'shr_u': z3.LShR}
 BITWISE = {
-    'and': lambda a, b: a & b, 'or': lambda a, b: a | b, 'xor': lambda a, b: a ^ b,
+    **{name: lambda a, b, f=f: f(*ordered(a, b)) for name, f in (('and', operator.and_), ('or', operator.or_), ('xor', operator.xor))},
     'andnot': lambda a, b: a & ~b, 'not': lambda a: ~a, 'bitselect': lambda a, b, choice: a & choice | b & ~choice,
 }
-DIVISION = {'div_s': lambda a, b: a / b, 'div_u': z3.UDiv, 'rem_s': z3.SRem, 'rem_u': z3.URem}
+DIVISION = {
+    'div_s': lambda a, b: a if constant(b) == 1 else a / b, 'div_u': lambda a, b: a if constant(b) == 1 else z3.UDiv(a, b),
+    'rem_s': z3.SRem, 'rem_u': z3.URem,
+}
 NUMBERS = {
-    'add': add, 'sub': lambda a, b: a - b, 'mul': multiply, **DIVISION,
+    'add': add, 'sub': subtract, 'mul': multiply, **DIVISION,
     **{name: lambda a, b, shift=shift: shift(a, b & a.size() - 1) for name, shift in SHIFT.items()},
     **{name: lambda a, b, compare=compare: flag(compare(a, b), 32) for name, compare in COMPARE.items()},
-    'rotl': z3.RotateLeft, 'rotr': z3.RotateRight, 'eqz': lambda a: flag(a == 0, 32),
+    'rotl': z3.RotateLeft, 'rotr': z3.RotateRight, 'eqz': lambda a: flag(z3.Not(truth(a)), 32),
     'clz': lambda a: counted(a, False), 'ctz': lambda a: counted(a, True),
     'popcnt': ones,
 }
 LANES = {
-    'add': add, 'sub': lambda a, b: a - b, 'mul': multiply,
-    'min_s': lambda a, b: z3.If(a < b, a, b), 'max_s': lambda a, b: z3.If(a > b, a, b),
+    'add': add, 'sub': subtract, 'mul': multiply,
+    'min_s': lambda a, b: one_of(z3.If(a < b, a, b), min, a, b), 'max_s': lambda a, b: one_of(z3.If(a > b, a, b), max, a, b),
     'min_u': lambda a, b: z3.If(z3.ULT(a, b), a, b), 'max_u': lambda a, b: z3.If(z3.UGT(a, b), a, b),
-    'avgr_u': lambda a, b: lowest(z3.LShR(extended(a, 32) + extended(b, 32) + 1, 1), a.size()),
-    'q15mulr_sat_s': lambda a, b: clamp(extended(a, 32, True) * extended(b, 32, True) + 0x4000 >> 15, 16, True),
-    'add_sat_s': saturated(operator.add, True), 'add_sat_u': saturated(operator.add, False),
+    'avgr_u': lambda a, b: lowest(z3.LShR(add(extended(a, 32), extended(b, 32)) + 1, 1), a.size()),
+    'q15mulr_sat_s': lambda a, b: clamp(multiply(extended(a, 32, True), extended(b, 32, True)) + 0x4000 >> 15, 16, True),
+    'add_sat_s': saturated(add, True), 'add_sat_u': saturated(add, False),
     'sub_sat_s': saturated(operator.sub, True), 'sub_sat_u': saturated(operator.sub, False),
-    'neg': lambda a: -a, 'abs': lambda a: z3.If(a < 0, -a, a), 'popcnt': ones,
+    'neg': lambda a: -a, 'abs': absolute, 'popcnt': ones,
     **{name: lambda a, b, compare=compare: mask(compare(a, b), a.size()) for name, compare in COMPARE.items()},
 }
 
@@ -335,8 +589,9 @@ def applied(f, bits, *values):
     """f of values with the same number of bits, as a number if possible"""
     result = f(*(term(value, bits) for value in values))
     if all(isinstance(value, int) for value in values):
-        result = z3.simplify(result)
-    return result if constant(result) is None else constant(result)
+        return constant(z3.simplify(result))
+    low, high = span(result)
+    return low & (1 << result.size()) - 1 if low == high else result
 
 
 def lanes(vector, bits):
@@ -362,15 +617,19 @@ class Module:
     wasm-dis, and the map from the linker."""
 
     def __init__(self, text, map=''):
-        self.functions, self.globals, self.data = {}, {}, {}
+        self.functions, self.globals, self.data, self.table = {}, {}, {}, {}
         for item in parse(text)[2:]:
             if item[0] == 'func' and len(item) > 1 and isinstance(item[-1], list):
                 self.functions[item[1]] = item[2:]
             elif item[0] == 'global':
                 self.globals[item[1]] = number(item[3][1])
-            elif item[0] == 'data':
-                start = next(number(x[1]) for x in item if isinstance(x, list))
-                self.data.update(enumerate(item[-1], start))
+            elif item[0] in ('data', 'elem'):
+                [start] = [number(x[1]) for x in item if isinstance(x, list)]
+                if item[0] == 'data':
+                    self.data.update(enumerate(item[-1], start))
+                else:
+                    # The functions that pointers can mean
+                    self.table.update(enumerate((x for x in item[2:] if isinstance(x, str) and x[0] == '$'), start))
         # The static data comes first, then the stack, which grows down.
         end = self.globals.get('$__stack_pointer', STACK)
         self.stack = range(end - STACK, end)
@@ -383,20 +642,37 @@ class Module:
                 self.variables[match[1]] = place
 
 
+def only_calculates(item):
+    """Whether an instruction only changes variables, with all that is in it"""
+    name, *rest = item
+    return (name in ('then', 'else', 'select', 'drop', 'local.get', 'local.set', 'local.tee') or
+            re.fullmatch('[ivf]\\d+(x\\d+)?\\.(?!store)\\w+', name) is not None) and all(only_calculates(x) for x in rest if isinstance(x, list))
+
+
 class Machine:
     """One run. decisions says where to go at the first branches that depend on
-    the data, path collects their conditions, and open has what to try later.
+    the data, path collects their conditions, taken has them in a simple form,
+    and open has what to try later.
 
     It also remembers what a proof has to account for: the addresses which got
     something before the run (given), those which the code has read before it
-    has written there itself (wanted), and those where it has written."""
+    has written there itself (wanted), and those where it has written. A proof
+    can assume something about the inputs: conditions for z3 (assumed), and sums
+    for reals.py (assumptions). choose() then returns numbers for some of them.
+
+    replaced has what to call instead of some functions, for those whose results
+    have nothing to do with what is proven. If joined is true, both ways of an
+    if that only sets variables are one, as if it was a select. This is for
+    functions with many ways, but then the examples may miss some of them."""
 
     def __init__(self, module, decisions=()):
         self.module, self.functions, self.globals = module, module.functions, dict(module.globals)
-        self.decisions, self.path, self.open = list(decisions), [], []
+        self.decisions, self.path, self.taken, self.open = list(decisions), [], [], []
         self.memory, self.given, self.wanted, self.written = {}, set(), set(), set()
         self.margins, self.leftovers = set(), set()
-        self.ways, self.used, self.called = set(), set(), set()
+        self.assumed, self.assumptions, self.choose = [], [], None
+        self.replaced, self.is_real, self.joined = {}, True, False
+        self.ways, self.used, self.rounds = set(), set(), 0
         self.local = self.kinds = self.returned = None
 
     def unknown(self, name, bits):
@@ -442,15 +718,55 @@ class Machine:
     def place(self, address, offset):
         """Where an instruction reads or writes. This sum has more than 32 bits:
         a large one is outside of the memory."""
-        if not isinstance(address, int):
-            raise ValueError('the address depends on the data')
-        return address + offset
+        return address + offset if isinstance(address, int) else z3.ZeroExt(32, address) + offset
 
     def fetch(self, address, count):
         if not isinstance(address, int):
-            raise ValueError('the address depends on the data')
+            return self.look_up(address, count)
         self.wanted.update(i for i in range(address, address + count) if i not in self.written)
         return self.bytes_at(address, count)
+
+    def look_up(self, address, count):
+        """The content of a table. Its index depends on the data."""
+        start, index = 0, []
+        todo = [address]
+        while todo:
+            part = todo.pop()
+            if z3.is_bv_value(part):
+                start += constant(part)
+            elif part.decl().kind() in (z3.Z3_OP_BADD, z3.Z3_OP_ZERO_EXT) and fits(part, False):
+                todo += part.children()
+            else:
+                index.append(part)
+        bits, first = (1 << sum(map(most, index)).bit_length()) - 1, 0
+        if len(index) == 1:
+            first = always_set(index[0])
+            bits = settable(index[0]) & ~first
+        if bits.bit_count() > 8:
+            raise ValueError(f'the address depends on the data and can have {2 ** bits.bit_count()} values')
+        # All combinations of these bits, the largest one first
+        places = [bits]
+        while places[-1]:
+            places.append(places[-1] - 1 & bits)
+        solver = z3.SolverFor('QF_BVFP')
+        solver.add(self.condition())
+        if solver.check(*(address != start + first + place for place in places)) != z3.unsat:
+            raise ValueError('the address depends on the data and can have more values than expected')
+        value = None
+        for place in places:
+            at = range(start + first + place, start + first + place + count)
+            # Only ask about places where there is nothing to read.
+            if self.strange(at) - self.written and solver.check(address == at.start) == z3.unsat:
+                continue
+            found = term(join(self.fetch(at.start, count)), 8 * count)
+            # If it's none of the others, it's the first one.
+            value = found if value is None else z3.If(index[0] == first + place if len(index) == 1 else address == at.start, found, value)
+        # Without any place, nothing can lead here.
+        return [0] * count if value is None else split(value, count)
+
+    def strange(self, addresses):
+        """Those which are neither inputs nor constants"""
+        return set(addresses).difference(self.given, self.margins, self.module.constants)
 
     def put(self, address, parts):
         if not isinstance(address, int):
@@ -461,24 +777,49 @@ class Machine:
 
     # Control
 
+    def condition(self):
+        """What is true for all inputs that lead here. The first part is what a
+        proof assumes, the other one comes from branches."""
+        return z3.And(z3.And(*self.assumed), *self.path)
+
+    def excluded(self, condition):
+        """Whether this contradicts what a proof assumes, if that is easy to see"""
+        if not self.assumed:
+            return False
+        assumed = z3.And(*self.assumed)
+        solver = z3.SolverFor('QF_BVFP')
+        solver.set('rlimit', 100_000)
+        # If no value of a sum is possible, its parts don't matter.
+        solver.add(z3.substitute(z3.And(assumed, condition), *((x, z3.FreshConst(x.sort())) for x in sums_in(assumed))))
+        return solver.check() == z3.unsat
+
     def holds(self, condition):
         """Whether an i32 is not zero"""
         if isinstance(condition, int):
             return condition != 0
-        condition = z3.simplify(condition != 0)
-        if z3.is_true(condition) or z3.is_false(condition):
-            return z3.is_true(condition)
+        condition = truth(condition)
+        known = z3.simplify(condition)
+        if z3.is_true(known) or z3.is_false(known):
+            return z3.is_true(known)
+        opposite = z3.simplify(z3.Not(condition))
+        for before in self.taken:
+            if before.eq(known) or before.eq(opposite):  # the same question again
+                return before.eq(known)
         if len(self.path) == len(self.decisions):
             self.open.append([*self.decisions, False])
             self.decisions.append(True)
         choice = self.decisions[len(self.path)]
         self.path.append(condition if choice else z3.Not(condition))
+        self.taken.append(known if choice else opposite)
         return choice
 
     def call(self, name, *arguments):
         if name not in self.functions:
             raise ValueError(f'nobody knows what {name} does')
-        self.called.add(name)
+        if name[1:] in self.replaced:
+            self.is_real = False
+            result = self.replaced[name[1:]](*arguments)
+            return result if any(item[0] == 'result' for item in self.functions[name]) else None
         body, outer = self.functions[name], (self.local, self.kinds)
         self.local, self.kinds = {}, {}
         start = 0
@@ -534,6 +875,9 @@ class Machine:
         elif name == 'loop':
             label, body = self.body(item)
             while True:
+                self.rounds += 1
+                if self.rounds > MOST_ROUNDS:
+                    raise ValueError('a loop has no end')
                 try:
                     return self.block(body, None)
                 except Branch as branch:
@@ -542,7 +886,10 @@ class Machine:
         elif name == 'if':
             label, body = self.body(item)
             condition, *ways = body
-            choice = self.holds(self.value(condition))
+            condition = self.value(condition)
+            if self.joined and decided(condition) is None and all(map(only_calculates, ways)):
+                return self.join_ways(condition, ways, item)
+            choice = self.holds(condition)
             self.ways.add((id(item), choice))
             way = ways[0] if choice else ways[1] if len(ways) > 1 else ['else']
             return self.block(way[1:], label)
@@ -567,11 +914,16 @@ class Machine:
             raise Branch(Branch, self.value(rest[0]) if rest else None)
         elif name == 'call':
             return self.call(rest[0], *map(self.value, rest[1:]))
+        elif name == 'call_indirect':
+            *arguments, index = [self.value(x) for x in rest if isinstance(x, list) and x[0] != 'type']
+            if not isinstance(index, int) or index not in self.module.table:
+                raise ValueError('nobody knows which function a pointer means')
+            return self.call(self.module.table[index], *arguments)
         elif name == 'drop':
             self.value(rest[0])
         elif name == 'select':
             yes, no, condition = map(self.value, rest[-3:])
-            return self.selected(yes, no, condition, item)
+            return self.selected(yes, no, condition, self.kind_of(item))
         elif name == 'memory.copy':
             to, start, count = map(self.value, rest)
             self.put(to, self.fetch(start, count))
@@ -592,23 +944,41 @@ class Machine:
         if '.' not in name:
             return next(x[1] for x in (self.functions[rest[0]] if name == 'call' else rest) if x[0] == 'result')
         shape, operation = name.split('.')
-        if operation in COMPARE and 'x' not in shape or operation in ('eqz', 'any_true', 'all_true', 'bitmask'):
+        if (operation in COMPARE or operation in COMPARE_FLOATS) and 'x' not in shape or operation in ('eqz', 'any_true', 'all_true', 'bitmask'):
             return 'i32'
         if operation.startswith('extract_lane'):
             return {'i8x16': 'i32', 'i16x8': 'i32'}.get(shape, shape[:3])
         return 'v128' if 'x' in shape else shape
 
-    def selected(self, yes, no, condition, item):
-        """One of two values. Without a branch, there are fewer ways."""
-        if isinstance(condition, int):
-            return yes if condition else no
-        condition = z3.simplify(condition != 0)
-        if z3.is_true(condition) or z3.is_false(condition):
-            return yes if z3.is_true(condition) else no
+    def selected(self, yes, no, condition, kind):
+        """One of two values of this type. Without a branch, there are fewer ways."""
+        choice = True if isinstance(yes, int) and yes == no else decided(condition)
+        if choice is not None:
+            return yes if choice else no
+        condition = truth(condition)
         choose = lambda a, b, bits: z3.If(condition, term(a, bits), term(b, bits))
         if isinstance(yes, list):
             return [a if same(a, b) else (choose(join([a]), join([b]), 8), 0) for a, b in zip(yes, no)]
-        return choose(yes, no, int(self.kind_of(item)[1:]))
+        bits = int(kind[1:])
+        # The smaller one of a sum and its largest value is the sum.
+        different = term(yes, bits) != term(no, bits)
+        if self.excluded(z3.And(z3.Not(condition), different)):
+            return yes
+        if self.excluded(z3.And(condition, different)):
+            return no
+        return choose(yes, no, bits)
+
+    def join_ways(self, condition, ways, item):
+        """What an if leaves in variables, and its own value if it has one"""
+        before, results = self.local, []
+        for way in (ways[0], ways[1] if len(ways) > 1 else ['else']):
+            self.local = dict(before)
+            results.append((self.block(way[1:], None), self.local))
+        (yes, then), (no, otherwise) = results
+        self.local = {name: x if x is otherwise[name] else self.selected(x, otherwise[name], condition, self.kinds[name]) for name, x in then.items()}
+        self.ways.update((id(item), choice) for choice in (True, False))
+        has_value = any(x[0] == 'result' for x in item if isinstance(x, list))
+        return self.selected(yes, no, condition, self.kind_of(item)) if has_value else None
 
     # Numbers and vectors
 
@@ -616,7 +986,9 @@ class Machine:
         shape, operation = name.split('.')
         self.used.add(name)
         plain = [x for x in rest if isinstance(x, str)]
-        bits = int(re.match(r'[iv](\d+)', plain[0] if name == 'v128.const' else shape)[1])
+        bits = int(re.match(r'[ivf](\d+)', plain[0] if name == 'v128.const' else shape)[1])
+        if name == 'f32.const':
+            return float_number(plain[0])
         if operation == 'const':
             values = [number(x) & (1 << bits) - 1 for x in plain[name == 'v128.const':]]
             return [part for value in values for part in split(value, bits // 8)] if shape == 'v128' else values[0]
@@ -632,7 +1004,13 @@ class Machine:
                 return applied(lambda x: flag(x != 0, 32), 128, join(values[0]))
             return self.bitwise(operation, values)
         if 'x' in shape:
-            return self.simd(bits, operation, values, lane)
+            return self.simd(bits, operation, values, lane, shape)
+        if shape == 'f32':
+            return calculate(operation, *values, vector=False)
+        if operation.startswith('trunc_sat_f32'):
+            return truncated(values[0], operation[-1] == 's')
+        if operation == 'reinterpret_f32':
+            return values[0]
         if operation in BITWISE:
             return join(self.bitwise(operation, [split(value, bits // 8) for value in values]))
         if operation == 'wrap_i64':
@@ -669,14 +1047,16 @@ class Machine:
         parts = value if shape == 'v128' else split(value, bits // 8)
         self.put(address, parts[start:start + size // 8])
 
-    def simd(self, bits, name, values, lane):
+    def simd(self, bits, name, values, lane, shape):
         a, size, half, signed = values[0], bits // 8, bits // 2, name[-1] == 's'
+        if shape == 'f32x4' and not name.startswith(('splat', 'extract', 'replace')):
+            return [part for lane in zip(*(lanes(value, 32) for value in values)) for part in split(calculate(name, *lane, vector=True), 4)]
+        if name.startswith('trunc_sat_f32'):
+            return [part for value in lanes(a, 32) for part in split(truncated(value, signed), 4)]
         if name == 'shuffle':
             return [(values[0] + values[1])[i] for i in lane]
         if name == 'swizzle':
-            if not all(isinstance(i, int) for i in values[1]):
-                raise ValueError('the choice of bytes depends on the data')
-            return [a[i] if i < 16 else 0 for i in values[1]]
+            return [(a[i] if i < 16 else 0) if isinstance(i, int) else self.chosen(a, join([i])) for i in values[1]]
         if name == 'splat':
             return split(a, size) * (16 // size)
         if name == 'all_true':
@@ -708,10 +1088,21 @@ class Machine:
             return [part for x, y in zip(sums[::2], sums[1::2]) for part in split(applied(add, bits, x, y), size)]
         return each(LANES[name], bits, *values)
 
+    @staticmethod
+    def chosen(parts, index):
+        """One of 16 bytes, or zero if the index is larger"""
+        value = z3.BitVecVal(0, 8)
+        for i, part in enumerate(parts):
+            if i & ~settable(index) == 0:
+                value = z3.If(index == i, term(join([part]), 8), value)
+        return value, 0
+
     def shifted(self, name, parts, count):
-        """One lane. If it has several terms, a shift by whole bytes moves them."""
-        if count % 8 == 0 and (isinstance(parts[0], int) or run_of(parts) < len(parts)):
-            kept = parts[:len(parts) - count // 8] if name == 'shl' else parts[count // 8:]
+        """One lane. If it has several terms, or one that remains as a whole, a
+        shift by whole bytes moves them."""
+        kept = parts[:len(parts) - count // 8] if name == 'shl' else parts[count // 8:]
+        if count % 8 == 0 and (isinstance(parts[0], int) or run_of(parts) < len(parts) or
+                               z3.is_bv(whole := join(kept)) and whole.decl().kind() != z3.Z3_OP_EXTRACT):
             if name == 'shr_s':
                 return split(applied(lambda x: extended(x, 8 * len(parts), True), 8 * len(kept), join(kept)), len(parts)) \
                     if count else parts
@@ -721,21 +1112,28 @@ class Machine:
     def bitwise(self, name, values):
         """Byte by byte. Those that are kept or cleared stay what they are."""
         result = []
-        for parts in zip(*values):
+        while len(result) < len(values[0]):
+            rest = [value[len(result):] for value in values]
+            if name in ('and', 'or', 'xor') and condition_of(rest[1][0]) is None and (isinstance(rest[0][0], int) or condition_of(rest[0][0]) is not None):
+                rest.reverse()
+            parts = [value[0] for value in rest]
             choice = parts[-1]
             if name == 'and' and 0 in parts or name == 'andnot' and choice == 255:
                 result.append(0)
+            elif name == 'or' and 255 in parts:
+                result.append(255)
             elif name == 'and' and 255 in parts:
                 result.append(parts[parts[0] == 255])
             elif name in ('or', 'xor') and 0 in parts:
                 result.append(parts[parts[0] == 0])
             elif name == 'bitselect' and (choice in (0, 255) or same(parts[0], parts[1])):
                 result.append(parts[choice == 0])
-            elif name == 'bitselect' and condition_of(choice) is not None:
-                yes, no = (term(join([part]), 8) for part in parts[:2])
+            elif name in ('bitselect', 'and', 'andnot') and condition_of(choice) is not None:
+                yes, no = (term(join([part]), 8) for part in {'and': (parts[0], 0), 'andnot': (0, parts[0])}.get(name, parts[:2]))
                 result.append((z3.If(condition_of(choice), yes, no), 0))
             else:
-                result += split(applied(BITWISE[name], 8, *(join([part]) for part in parts)), 1)
+                count = common_run(rest)
+                result += split(applied(BITWISE[name], 8 * count, *(join(value[:count]) for value in rest)), count)
         return result
 
 

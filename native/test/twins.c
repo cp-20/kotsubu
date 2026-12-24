@@ -1,7 +1,8 @@
-/* The steps of the package that are in assembly, for twins.py. Compile each
- * subject twice: as it is, and with -DONLY_C. That gets the C code which the tests
- * with sanitizers and the proofs about memory have instead. It needs -O0, too:
- * otherwise the compiler removes loads that the C code has. */
+/* The steps of the package that are in assembly, and others which the tests with
+ * sanitizers and the proofs about memory don't see, for twins.py. Compile each
+ * subject twice: as it is, and with -DONLY_C. That gets the C code which they have
+ * instead. It needs -O0, too: otherwise the compiler removes loads that the C code
+ * has. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,6 +27,21 @@ PROVE void
 variables(void)
 {
 	KEEP(tokens);
+	KEEP(litlen_table);
+	KEEP(distance_table);
+	KEEP(size_table);
+}
+
+/* One more bit for a table */
+PROVE void
+twice(int table, int bits)
+{
+	switch (table) {
+	case 0: tokens_twice(bits); break;
+	case 1: litlen_twice(bits); break;
+	case 2: distance_twice(bits); break;
+	default: size_twice(bits);
+	}
 }
 
 /* As in read_tokens() */
@@ -53,18 +69,20 @@ token_step(State *s, int more)
 	s->at = at;
 }
 
-/* The loop around them, until there is some output */
+/* The loop around them, until there is some output. Both buffers begin where it
+ * starts. What it adds to that is the same C code in both versions. */
 PROVE int
-token_loop(State *s, const uint8_t *limit)
+token_loop(State *s, size_t limit)
 {
 	ZlibReader z;
-	z.in = s->in;
+	z.place = ZLIB_IN_PART;
+	z.at = 0;
 	z.used = s->at;
-	uint8_t *out = s->out;
-	const int ok = read_tokens(&z, limit, &out, s->out + 1);
-	s->in = z.in;
+	size_t done = 0;
+	const int ok = read_tokens(&z, s->in, limit, s->out, &done, 1);
+	s->in += z.at;
 	s->at = z.used;
-	s->out = out;
+	s->out += done;
 	return ok;
 }
 

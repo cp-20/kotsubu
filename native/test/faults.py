@@ -3,11 +3,14 @@ the reasons. This is the proof that it can tell right from wrong.
 
 The functions are in faults.c. Fault 0 is always the right code, which has to be
 accepted with the same formula. Some formulas are wrong instead."""
+import fractions
 import z3
-from formulas import ABOVE, IN, OUT, low8, samples, signed, whole
+from formulas import ABOVE, CLOSE, IN, OUT, low8, mean_color, samples, signed, whole
+from reals import Assumption, Near, Real, Weighted, cosine
 
 FAULTS = []
 WRONG, STRAY, SILENT = 'is wrong for', 'which is no input', 'nothing says what'
+FAR, LARGE = 'can be wrong by', 'may not fit'
 # Functions with a way that no proof goes
 UNSEEN = {'rare_size'}
 
@@ -75,6 +78,67 @@ def larger(execute, wrong):
     for m in execute(prepare):
         a, b = m.numbers
         yield m.returned, z3.If(a > b, a, b)
+
+
+@fault((0, None), (1, FAR), (2, FAR), (3, LARGE))
+def turned(execute, wrong):
+    """For reals.py"""
+    def prepare(m):
+        m.numbers = samples(m, 'x', IN, 8, 16, used=11)
+        return IN, OUT, wrong
+    for m in execute(prepare):
+        for i, result in enumerate(m.read(OUT, 4)):
+            a, b = m.numbers[2 * i:2 * i + 2]
+            yield Near(result, Real([(cosine(1, 8), a), (cosine(3, 8), b)], 128), .6)
+
+
+@fault((0, None), (1, FAR), (2, 'nothing is known about a quotient'), (3, WRONG), (4, 'some weights can be too large'),
+       (5, 'something can be divided by zero'), (6, 'the result can be from'), (7, 'the result has another quotient'))
+def blended(execute, wrong):
+    """Quotients of sums. From 4 on, the formula is wrong instead of the code. 7:
+    pixels without alpha have a color, as in 3, and one statement is about them,
+    too. But they have no quotient."""
+    def prepare(m):
+        m.pixels = [samples(m, f'x{i}_', IN + 4 * i, 4) for i in range(4)]
+        return IN, OUT, 3 if wrong == 7 else wrong
+    for m in execute(prepare):
+        out = m.read(OUT, 4)
+        alphas = Weighted([(whole(p[3]), z3.BitVecVal(255, 32)) for p in m.pixels], 4 * 255 - (wrong == 4))
+        alpha = Near(out[3], Real([(fractions.Fraction(1, 4 * 255), alphas)]), CLOSE, high=254 if wrong == 6 else 255)
+        for statement in mean_color(out, alpha, [Weighted([(whole(p[3]), whole(p[c])) for p in m.pixels], 4 * 255) for c in range(3)], alphas):
+            if wrong == 5 and isinstance(statement, Near):
+                statement.where = None
+            if wrong != 7 or isinstance(statement, Near):
+                yield statement
+        if wrong == 7:
+            yield Near(out[0], Real([], 128), 128)
+
+
+@fault((0, None), (1, LARGE), (2, 'an example is not what the proof assumes'), (3, 'nobody says which numbers are examples'))
+def sums_with_limits(execute, wrong):
+    """These numbers only fit because their sums and differences are small."""
+    def prepare(m):
+        a, b = m.numbers = samples(m, 'x', IN, 2, 16)
+        rows = [[1, 1], [1, -1]]
+        m.assumptions = [Assumption([a, b], rows, [[fractions.Fraction(x, 2) for x in row] for row in rows], 1 << (15 if wrong == 1 else 14))]
+        if wrong != 3:
+            m.choose = lambda: dict(zip(('x0', 'x1'), (12345, 6789) if wrong == 2 else (1234, 65536 - 5678)))
+        return IN, OUT
+    for m in execute(prepare):
+        a, b = m.numbers
+        yield Near(m.read(OUT, 1, 16)[0], Real([(1, a), (1, b)]), 0, -1 << 14, 1 << 14)
+sums_with_limits.__name__ = 'one_sum'
+
+
+@fault((0, None), (1, 'the result can be from'))
+def limited_twice(execute, large):
+    """The first limit only does nothing if both numbers are small."""
+    def prepare(m):
+        m.a, m.b = (samples(m, name, start, 4, 16, used=0 if large else 15) for name, start in (('a', IN), ('b', ABOVE)))
+        return IN, ABOVE, OUT
+    for m in execute(prepare):
+        for result, a, b in zip(m.read(OUT, 4, 16), m.a, m.b):
+            yield Near(result, Real([(1, a), (1, b)], 10000), 0, low=-32768, high=32767)
 
 
 @fault((1, STRAY))
