@@ -317,7 +317,7 @@ convert_gif(Image *img, WebPConfig *config, Output *out)
 		return status;
 	img->frames = d.scan.count;
 	img->animated = img->frames > 1;
-	if (img->animated && img->target != WEBP_OUT)
+	if (img->animated && img->target != WEBP_OUT && img->target != PNG_OUT)
 		return 409;
 	if (img->animated) {
 		status = add_frames(img, &d, config, d.scan.count);

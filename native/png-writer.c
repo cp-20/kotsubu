@@ -3,6 +3,7 @@
 #include <string.h>
 #include "checksums.h"
 #include "deflate.h"
+#include "geometry.h"
 #include "png-chunks.h"
 #include "simd.h"
 
@@ -10,8 +11,10 @@ enum { GRAY = 0, RGB = 2, PALETTE = 3, GRAY_ALPHA = 4, RGBA = 6 };
 enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
 
 typedef struct {
-	const PngPicture *from;
+	PngPicture from;
+	size_t stride;                 /* bytes from one row of pixels to the next */
 	Output *out;
+	size_t most;                   /* bytes in the file */
 	Deflater *deflater;
 	int kind, depth, unit;         /* bits in a channel or index, and bytes in a pixel */
 	size_t row;                    /* bytes in a row */
@@ -124,14 +127,14 @@ find_colors(Writer *w, size_t pixels)
 {
 	uint8_t used[SLOTS] = { 0 };
 	w->count = 0;
-	uint32_t before = ~pixel_at(w->from, 0);
+	uint32_t before = ~pixel_at(&w->from, 0);
 	for (size_t i = 0; i < pixels; i++) {
 		/* Skip what is the same as the pixels before. */
-		while (i && i + 4 <= pixels && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(w->from->pixels + 4 * i), wasm_v128_load(w->from->pixels + 4 * i - 4))))
+		while (i && i + 4 <= pixels && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(w->from.pixels + 4 * i), wasm_v128_load(w->from.pixels + 4 * i - 4))))
 			i += 4;
 		if (i == pixels)
 			break;
-		const uint32_t color = pixel_at(w->from, i);
+		const uint32_t color = pixel_at(&w->from, i);
 		if (color == before)
 			continue;
 		before = color;
@@ -167,23 +170,24 @@ find_colors(Writer *w, size_t pixels)
 static void
 choose_kind(Writer *w)
 {
-	const PngPicture *const p = w->from;
+	const PngPicture *const p = &w->from;
 	const size_t pixels = (size_t) p->w * p->h;
+	const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 12);
+	/* Gray files can't have a profile for RGB. */
+	const int opaque = all_opaque(p, pixels), gray = !p->profile_size && all_gray(p, pixels);
 	w->depth = 8;
-	w->count = 0;
-	if (p->channels)
-		w->kind = RGBA;
-	else {
-		const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 12);
-		/* Gray files can't have a profile for RGB. */
-		const int opaque = all_opaque(p, pixels), gray = !p->profile_size && all_gray(p, pixels);
-		if (few && (!gray || !opaque || w->count <= 16)) {
-			w->kind = PALETTE;
-			w->depth = w->count > 16 ? 8 : w->count > 4 ? 4 : w->count > 2 ? 2 : 1;
-		}
-		else
-			w->kind = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
+	if (few && (!gray || !opaque || w->count <= 16)) {
+		w->kind = PALETTE;
+		w->depth = w->count > 16 ? 8 : w->count > 4 ? 4 : w->count > 2 ? 2 : 1;
 	}
+	else
+		w->kind = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
+}
+
+/* What follows from the kind and the width */
+static void
+measure_rows(Writer *w)
+{
 	static const int8_t orders[][16] = {
 		[GRAY] = { 0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 		[GRAY_ALPHA] = { 0, 3, 4, 7, 8, 11, 12, 15, -1, -1, -1, -1, -1, -1, -1, -1 },
@@ -192,7 +196,7 @@ choose_kind(Writer *w)
 	};
 	w->order = wasm_v128_load(orders[w->kind]);
 	w->unit = w->kind == RGB ? 3 : w->kind == RGBA ? 4 : w->kind == GRAY_ALPHA ? 2 : 1;
-	w->row = w->depth == 8 ? (size_t) p->w * w->unit : ((size_t) p->w * w->depth + 7) / 8;
+	w->row = w->depth == 8 ? (size_t) w->from.w * w->unit : ((size_t) w->from.w * w->depth + 7) / 8;
 }
 
 /* ---- Palettes ---- */
@@ -210,7 +214,7 @@ index_of(const Writer *w, uint32_t color)
 STEP void
 find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
 {
-	const int width = w->from->w;
+	const int width = w->from.w;
 	uint32_t color = ~little32(row);
 	uint8_t index = 0;
 	for (int x = 0; x < width;) {
@@ -482,9 +486,9 @@ choose_filter(const uint8_t *row, const uint8_t *above, int width, int before)
 static void
 write_rows(Writer *w, int y, int n, uint8_t *to)
 {
-	const int width = w->from->w;
-	const size_t stride = 4 * (size_t) width;
-	const uint8_t *row = w->from->pixels + y * stride;
+	const int width = w->from.w;
+	const size_t stride = w->stride;
+	const uint8_t *row = w->from.pixels + y * stride;
 	for (; n; n--, y++, row += stride, to += w->row + 1) {
 		if (w->kind == PALETTE) {
 			to[0] = NONE;
@@ -503,9 +507,9 @@ write_rows(Writer *w, int y, int n, uint8_t *to)
 			filter_row(filter, row, row - stride, to + 1, width, w->unit, w->order);
 		else {
 			uint8_t small[2][sizeof(vec)] = { 0 };
-			memcpy(small[0], row, stride);
+			memcpy(small[0], row, 4 * width);
 			if (y)
-				memcpy(small[1], row - stride, stride);
+				memcpy(small[1], row - stride, 4 * width);
 			filter_row(filter, small[0], small[1], to + 1, 4, w->unit, w->order);
 		}
 	}
@@ -531,19 +535,16 @@ same_row(const uint8_t *row, const uint8_t *above, int width)
 enum { GROUP = 8 };                /* rows with the same filter */
 
 static int
-write_pixels(Writer *w)
+write_pixels(Writer *w, Chunk c)
 {
-	Chunk c;
-	if (!start_chunk(&c, IDAT, w->out))
-		return 0;
 	deflate_start(w->deflater, w->row + 1, w->unit, c.crc, w->out);
 	/* A few rows at once are in the fastest memory. */
 	const int usual = 16384 / (w->row + 1), step = usual > GROUP ? GROUP : usual > 1 ? usual : 1;
-	const int width = w->from->w, height = w->from->h;
-	const size_t stride = 4 * (size_t) width;
+	const int width = w->from.w, height = w->from.h;
+	const size_t stride = w->stride;
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n) {
-		const uint8_t *const row = w->from->pixels + y * stride;
+		const uint8_t *const row = w->from.pixels + y * stride;
 		if (y && same_row(row, row - stride, width)) {
 			n = 1;
 			if (!deflate_same_row(w->deflater, UP))
@@ -558,7 +559,7 @@ write_pixels(Writer *w)
 			chosen = y;
 		}
 		write_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
-		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? FILTERED : PLAIN))
+		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
 			return 0;
 	}
 	if (!deflate_end(w->deflater))
@@ -570,16 +571,6 @@ write_pixels(Writer *w)
 /* ---- The file ---- */
 
 static int
-write_header(const Writer *w)
-{
-	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
-	uint8_t data[13] = { [8] = w->depth, w->kind };
-	put_big32(data, w->from->w);
-	put_big32(data + 4, w->from->h);
-	return output_write(w->out, signature, 8) && write_chunk(IHDR, data, 13, w->out);
-}
-
-static int
 write_profile(Writer *w)
 {
 	Chunk c;
@@ -589,9 +580,9 @@ write_profile(Writer *w)
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
 	deflate_start(w->deflater, 1 << 30, 1, c.crc, w->out);
-	for (size_t i = 0, n; i < w->from->profile_size; i += n) {
-		n = w->from->profile_size - i < 1 << 14 ? w->from->profile_size - i : 1 << 14;
-		memcpy(deflate_room(w->deflater, n), w->from->profile + i, n);
+	for (size_t i = 0, n; i < w->from.profile_size; i += n) {
+		n = w->from.profile_size - i < 1 << 14 ? w->from.profile_size - i : 1 << 14;
+		memcpy(deflate_room(w->deflater, n), w->from.profile + i, n);
 		if (!deflate_push(w->deflater, n, PLAIN))
 			return 0;
 	}
@@ -599,6 +590,18 @@ write_profile(Writer *w)
 		return 0;
 	c.crc = deflate_crc(w->deflater);
 	return end_chunk(&c, w->out);
+}
+
+/* The start of the file */
+static int
+write_header(Writer *w)
+{
+	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	uint8_t data[13] = { [8] = w->depth, w->kind };
+	put_big32(data, w->from.w);
+	put_big32(data + 4, w->from.h);
+	return output_write(w->out, signature, 8) && write_chunk(IHDR, data, 13, w->out) &&
+		(!w->from.profile_size || write_profile(w));
 }
 
 static int
@@ -621,8 +624,10 @@ static int
 write_file(Writer *w)
 {
 	choose_kind(w);
-	return write_header(w) && (!w->from->profile_size || write_profile(w)) &&
-		(w->kind != PALETTE || write_palette(w)) && write_pixels(w) && write_chunk(IEND, NULL, 0, w->out);
+	measure_rows(w);
+	Chunk c;
+	return write_header(w) && (w->kind != PALETTE || write_palette(w)) &&
+		start_chunk(&c, IDAT, w->out) && write_pixels(w, c) && write_chunk(IEND, NULL, 0, w->out);
 }
 
 int
@@ -631,11 +636,126 @@ png_write(const PngPicture *p, Output *out)
 	Writer *const w = malloc(sizeof(Writer));
 	if (!w)
 		return 0;
-	w->from = p;
+	w->from = *p;
+	w->stride = 4 * (size_t) p->w;
 	w->out = out;
+	w->most = SIZE_MAX;
 	w->deflater = deflate_new();
 	const int good = w->deflater && write_file(w);
 	deflate_free(w->deflater);
 	free(w);
 	return good;
+}
+
+/* ---- Animations ---- */
+
+struct PngMovie {
+	Writer writer;
+	PngPicture canvas;
+	uint8_t *plan;                 /* the acTL chunk, whose numbers are known at the end */
+	int frames;
+	uint32_t number;               /* of the next chunk for a frame */
+};
+
+enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
+
+PngMovie *
+png_movie_new(const PngPicture *canvas, Output *out)
+{
+	PngMovie *const m = calloc(1, sizeof(PngMovie));
+	if (!m)
+		return NULL;
+	m->canvas = m->writer.from = *canvas;
+	m->writer.stride = 4 * (size_t) canvas->w;
+	m->writer.out = out;
+	m->writer.most = MOST_MOVIE - EMPTY_CHUNK;
+	return m;
+}
+
+void
+png_movie_trim(PngMovie *m)
+{
+	deflate_free(m->writer.deflater);
+	m->writer.deflater = NULL;
+}
+
+void
+png_movie_free(PngMovie *m)
+{
+	if (m)
+		png_movie_trim(m);
+	free(m);
+}
+
+/* All frames share the header, so they have to be of the same kind. */
+static int
+start_movie(PngMovie *m)
+{
+	Writer *const w = &m->writer;
+	w->kind = RGBA;
+	w->depth = 8;
+	return write_header(w) && (m->plan = output_add(w->out, PLAN));
+}
+
+/* Where a frame is and how long it stays */
+static int
+write_frame(PngMovie *m, unsigned duration, Rect r)
+{
+	/* Both parts of the fraction have 16 bits. */
+	unsigned unit = 1000;
+	while ((uint64_t) duration * unit > 65535 * 1000)
+		unit /= 10;
+	const unsigned time = ((uint64_t) duration * unit + 500) / 1000;
+	/* The last two bytes are zeros. The frame replaces all pixels of its rectangle,
+	 * also with transparent ones, and stays for the next one. */
+	uint8_t data[FRAME] = { [20] = time >> 8, time, unit >> 8, unit };
+	put_big32(data, m->number++);
+	put_big32(data + 4, r.w);
+	put_big32(data + 8, r.h);
+	put_big32(data + 12, r.x);
+	put_big32(data + 16, r.y);
+	return write_chunk(FCTL, data, FRAME, m->writer.out);
+}
+
+int
+png_movie_add(PngMovie *m, unsigned duration, Rect r)
+{
+	Writer *const w = &m->writer;
+	if (!w->deflater && !(w->deflater = deflate_new()))
+		return 0;
+	/* The first frame is the whole canvas. One that changes nothing still needs a pixel. */
+	if (!m->frames)
+		r = (Rect) { 0, 0, m->canvas.w, m->canvas.h };
+	else if (rect_empty(r))
+		r = (Rect) { 0, 0, 1, 1 };
+	if ((!m->frames && !start_movie(m)) || !write_frame(m, duration, r))
+		return 0;
+	w->from.pixels = m->canvas.pixels + r.y * w->stride + 4 * r.x;
+	w->from.w = r.w;
+	w->from.h = r.h;
+	measure_rows(w);
+	Chunk c;
+	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
+		return 0;
+	if (m->frames++) {
+		uint8_t number[4];
+		put_big32(number, m->number++);
+		if (!output_write(w->out, number, 4))
+			return 0;
+		c.crc = crc_of(c.crc, number, 4);
+	}
+	return write_pixels(w, c) && w->out->size <= w->most;
+}
+
+int
+png_movie_finish(PngMovie *m, unsigned loops)
+{
+	uint8_t *const p = m->plan;
+	put_big32(p, 8);
+	put_big32(p + 4, ACTL);
+	put_big32(p + 8, m->frames);
+	/* There are 31 bits for this number. */
+	put_big32(p + 12, loops < INT32_MAX ? loops : INT32_MAX);
+	put_big32(p + 16, crc_of(0, p + 4, 12));
+	return write_chunk(IEND, NULL, 0, m->writer.out);
 }

@@ -230,8 +230,10 @@ const stills = {
     fullPixar: [fullTiffs.fullPixar, fromTiff(plans.readTiffStrips, 2, tiles)],
     pixels: [(w, h) => Buffer.alloc(4 * w * h, 200), (n, ...sizes) => plans.readPixels(...sizes)],
 };
-const gifs = { webp: plans.gifMovie, png: plans.gifPictures }, webps = { webp: plans.webpMovie, png: plans.webpPictures };
-const pngs = { webp: plans.apngMovie, png: plans.apngPictures };
+// Frames for AVIF files go to another module.
+const writers = (movie, pictures) => ({ webp: movie, png: movie, avif: pictures });
+const gifs = writers(plans.gifMovie, plans.gifPictures), webps = writers(plans.webpMovie, plans.webpPictures);
+const pngs = writers(plans.apngMovie, plans.apngPictures);
 const movies = {
     slides: [(w, h) => flat.movie(w, h, 3), gifs],
     restored: [(w, h) => flat.movie(w, h, 3, 3), gifs],
@@ -248,7 +250,7 @@ const movies = {
     // There is a copy of the data for each frame.
     fullMovie: [(w, h) => fullApng(w, h, { full: 1, type: 6 }), pngs],
     fullDeepMovie: [(w, h) => fullApng(w, h, { full: 1, depth: 16, chunks: [iccp(), ...rare.chunks] }), pngs],
-    pixelMovie: [(w, h) => Buffer.alloc(4 * w * h, 200), { webp: (n, ...sizes) => plans.pixelMovie(...sizes) }],
+    pixelMovie: [(w, h) => Buffer.alloc(4 * w * h, 200), writers((n, ...sizes) => plans.pixelMovie(...sizes))],
 };
 
 // Files with noise come from the module itself. Each one needs a new instance.
@@ -271,6 +273,21 @@ export const source = (kind, w, h) => (stills[kind] ?? movies[kind])[0](w, h);
 
 /* ---- Conversions ---- */
 
+// In place of the module that writes AVIF files, which has a memory of its own
+const nowhere = {
+    HEAPU32: new Uint32Array(4),
+    _malloc: () => 8,
+    _free() {},
+    _av_writer(w, h) {
+        this.HEAPU8 = new Uint8Array(4 * w * h);
+        return 1;
+    },
+    _av_pixels: () => 0,
+    _av_push: () => 0,
+    _av_finish: () => 0,
+    _av_writer_close() {},
+};
+
 // Convert a file with an instance of the common module.
 export function run(v, kind, file, w, h, options) {
     const p = { width: 0, height: 0, format: "webp", quality: 90, ...options };
@@ -278,7 +295,7 @@ export function run(v, kind, file, w, h, options) {
     if (kind === "pixelMovie")
         return animation(v, { width: w, height: h, frames: 3, loops: 0, next: () => ({ data: file.map(x => x += 9), ms: 50 }) }, p);
     const type = { 0x89: "png", 0xff: "jpeg", 0x47: "gif" }[file[0]] ?? "other", result = convert(v, file, type, p);
-    return result.status === 409 ? nativeMovie(v, file, type, p) : result;
+    return result.status === 409 && p.format === "avif" ? nativeMovie(v, file, type, p, nowhere) : result;
 }
 
 // The plans for this conversion: for an animation, or for reading and for writing a still
@@ -348,21 +365,21 @@ export const large = [
     ["fullWebp", 1440, 1440, { width: 1439 }],
     ["fullWebpTile", 1440, 1440, { width: 1439 }],
     ["pixels", 2048, 2048, { width: 2047 }, { format: "rgba" }],
-    ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }],
-    ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }],
+    ["slides", 1448, 1448, {}, { width: 1447, quality: 100 }, { width: 700, format: "png" }, { width: 700, format: "avif" }],
+    ["restored", 1448, 1448, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
     ["growing", 1448, 1448, {}, { width: 1447, quality: 100 }],
-    ["frames", 1448, 1448, {}, { width: 1447 }, { width: 700, format: "png" }],
+    ["frames", 1448, 1448, {}, { width: 1447 }, { width: 700, format: "png" }, { width: 1447, format: "avif" }],
     ["chunks", 1448, 1448, { width: 1447, quality: 100 }],
     ["profileFrames", 1448, 1448, { width: 1447, quality: 100 }],
     ["storm", 800, 800, {}, { width: 799 }, { quality: 100 }],
-    ["pngMovie", 1448, 1448, { width: 1447 }, { quality: 100 }, { width: 1447, format: "png" }],
-    ["deepMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["pngMovie", 1448, 1448, { width: 1447 }, { quality: 100 }, { width: 1447, format: "png" }, { width: 1447, format: "avif" }],
+    ["deepMovie", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "avif" }],
     ["hugeMovie", 1448, 1448, { width: 1447, quality: 100 }],
     ["profileMovie", 1448, 1448, { width: 1447, quality: 100 }],
     ["grayMovie", 1448, 1448, { width: 1447, quality: 100 }],
     ["fullMovie", 1448, 1448, { width: 1447, quality: 100 }],
     ["fullDeepMovie", 1448, 1448, { width: 1447, quality: 100 }],
-    ["pixelMovie", 1448, 1448, { width: 1447, quality: 100 }],
+    ["pixelMovie", 1448, 1448, { width: 1447, quality: 100 }, { width: 1447, format: "png" }],
 ];
 
 // What some others need, in MB: with the least memory, and without an attempt to save some.
@@ -372,7 +389,7 @@ export const exact = [
     ["noise", 1200, 1200, {}, 12.8, 17.4],
     ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.6],
     ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.2, 13.4],
-    ["noise", 700, 700, { format: "png" }, 5.5, 5.5],
+    ["noise", 700, 700, { format: "png" }, 5.7, 5.7],
     ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.2, 7.6],
     ["noise", 90, 70, { width: 60 }, 1.3, 1.5],
     ["profilePng", 900, 700, { width: 800 }, 6.5, 9.4],
@@ -414,18 +431,18 @@ export const exact = [
     ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 10, 10],
     ["slides", 1200, 1000, {}, 27.9, 12.3],
     ["slides", 1200, 1000, { width: 1000, quality: 100 }, 33.1, 17.5],
-    ["slides", 1200, 1000, { width: 700, format: "png" }, 16.6, 16.6],
+    ["slides", 1200, 1000, { width: 700, format: "png" }, 25, 9.5],
     ["restored", 1200, 1000, { width: 1000 }, 31.2, 9.7],
-    ["restored", 1200, 1000, { width: 700, format: "png" }, 21.4, 21.4],
+    ["restored", 1200, 1000, { width: 700, format: "png" }, 29.8, 8.3],
     ["growing", 1200, 1000, {}, 42.2, 32.4],
     ["frames", 1200, 1000, {}, 28.3, 16],
     ["frames", 1200, 1000, { width: 1000, quality: 100 }, 26.9, 21.2],
-    ["frames", 1200, 1000, { width: 700, format: "png" }, 12.4, 12.4],
+    ["frames", 1200, 1000, { width: 700, format: "png" }, 25.2, 13.1],
     ["storm", 800, 800, { width: 600 }, 29.6, 20],
     ["storm", 800, 800, { quality: 100 }, 42.3, 35.6],
-    ["storm", 800, 800, { format: "png" }, 15.3, 15.3],
+    ["storm", 800, 800, { format: "png" }, 27.6, 20.8],
     ["pngMovie", 1200, 1000, { width: 1000 }, 31.7, 19.2],
-    ["pngMovie", 1200, 1000, { format: "png" }, 16, 16],
+    ["pngMovie", 1200, 1000, { format: "png" }, 33.1, 21.1],
     ["deepMovie", 1200, 1000, { quality: 100 }, 33.1, 25.4],
     ["pixelMovie", 1200, 1000, { width: 1000 }, 24.3, 11.8],
 ];

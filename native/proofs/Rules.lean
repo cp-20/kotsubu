@@ -460,11 +460,12 @@ def mostJpegFile := 38000000
 def writeWebp (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++ [⟨1, num mostProfile + 100⟩], []⟩]⟩
 
-/-- libpng with some rows for its filters, zlib-ng once for the profile and once for the
-    pixels, two copies of the profile, and pieces with the compressed one -/
+/-- deflate_new(): the window, the tables and a block -/
+def deflater : List (Blocks α) := [⟨1, 500000⟩]
+
+/-- png_write() has a palette and a row of indices, too. -/
 def writePng (outW outH bytes : α) : Stage α :=
-  ⟨result outW outH, [⟨pieces bytes ++
-    [⟨4, 9000⟩, ⟨6, 4 * outW + 100⟩, ⟨2, 350300⟩, ⟨2, num mostProfile + 100⟩, ⟨40, 8300⟩], []⟩]⟩
+  ⟨result outW outH, [⟨pieces bytes ++ [⟨1, 15000⟩] ++ deflater, []⟩]⟩
 
 /-- jpeg-writer.c has the levels of one row of MCUs. With colors at half the size, an MCU has
     16 pixels in each direction and 6 blocks. Otherwise it has 8 pixels and 3 blocks, so this
@@ -490,7 +491,8 @@ def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 1
 /- ---- Animations ---- -/
 
 /-- movie_new() and begin() in webp.c: the Movie, copies of recent pictures if they are
-    small, the state of the lossless encoder, and one place for the whole output -/
+    small, the state of the lossless encoder, and one place for the whole output. For a PNG
+    file, png_movie_new() needs less than that encoder. -/
 def movie (outW outH : α) : List (Blocks α) :=
   [⟨1, frame outW outH⟩, ⟨1, 18000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
    ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, 65556⟩]
@@ -500,34 +502,36 @@ def gif (w h : α) : List (Blocks α) :=
   [⟨2, 1500⟩, ⟨1, 4 * (w * h) + 16⟩, ⟨1, 4 * (w * h)⟩,
    ⟨1, pick (w * h) 1048576 (4 * (w * h)) (larger 4194304 (w * h))⟩]
 
+/-- Either movie_remember() has a copy of the last canvas for a while, or png_movie_add() its
+    tables. -/
+def eachFrame (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH⟩] ++ deflater
+
 /-- convert_gif(). The last canvas stays for the lossless encoder. -/
 def gifMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++ movie outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩
+  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
 
 /-- webp_open(): the profile and the canvas -/
 def webp (w h : α) : List (Blocks α) :=
   [⟨1, num mostProfile⟩, ⟨1, 4 * (w * h)⟩]
 
-/-- all_frames() in complete/codec.c: a frame is read, and then the encoder has a copy of
-    the last canvas for a while. -/
+/-- all_frames() in complete/codec.c: a frame is read, and then it is written. -/
 def webpMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ areas w h outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
-    ⟨[], [⟨1, frame outW outH⟩]⟩]⟩
+    ⟨[], eachFrame outW outH⟩]⟩
 
 def apngMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
-    ⟨[], [⟨1, frame outW outH⟩]⟩]⟩
+    ⟨[], eachFrame outW outH⟩]⟩
 
 /-- animation() in core.mjs, with frames from the module for AVIF -/
 def pixelMovie (w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 100000⟩] ++ areas w h outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h)⟩], []⟩,
-    ⟨[], [⟨1, frame outW outH⟩]⟩]⟩
+    ⟨[], eachFrame outW outH⟩]⟩
 
-/-- For writers in other modules, nativeMovie() in sequence.mjs converts a copy of each
-    canvas to pixels of the result, and these to a PNG file. -/
+/-- For the writer of AVIF files in another module, nativeMovie() in sequence.mjs converts a
+    copy of each canvas to pixels of the result. -/
 def eachPicture (w h outW outH : α) : List (Part α) :=
-  [⟨[], [⟨1, 4 * (w * h)⟩] ++ resizer w h outW outH ++ [⟨1, frame outW outH⟩, ⟨1, 100⟩]⟩,
-   ⟨[], [⟨1, frame outW outH⟩, ⟨4, 9000⟩, ⟨6, 4 * outW + 100⟩, ⟨1, 350300⟩] ++ pieces (rawFile outW outH)⟩]
+  [⟨[], [⟨1, 4 * (w * h)⟩] ++ resizer w h outW outH ++ [⟨1, frame outW outH⟩, ⟨1, 100⟩]⟩]
 
 def gifPictures (n w h outW outH : α) : Stage α :=
   ⟨[], ⟨[⟨1, n + 32⟩] ++ gif w h, []⟩ :: eachPicture w h outW outH⟩

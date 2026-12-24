@@ -383,7 +383,7 @@ structure Memories : Prop where
 /- ---- The size of an animation ---- -/
 
 /- An animation that has more than 12 MiB ends with status 413: see start_frame() in webp.c,
-   and encodePng() in sequence.mjs. The claims say when this can't happen, however little
+   and png_movie_add() in png-writer.c. The claims say when this can't happen, however little
    the frames compress. The bounds are those of `Format.most` in Spec/Limits.lean.
 
    movie_add() compares the frames of a careful attempt with largestFrame(), and writes
@@ -395,17 +395,16 @@ structure Memories : Prop where
     one of its chunk, the picture, and a byte that makes the size even -/
 def plainFrame (w h : Nat) : Nat := frameHeader + 8 + (4 * w * h + plainHead) + 1
 
-/-- The most that zlib-ng writes for this many bytes. It cuts them into blocks. Each one but
-    the last has at least 16,383 bytes, and is stored as it is if codes don't make it
-    smaller. That takes 5 bytes more. The stream has a header and a checksum. -/
-def stored (bytes : Nat) : Nat := bytes + 5 * (bytes / 16383 + 1) + 7
+/-- The most that deflate.c writes for this many bytes. It cuts them into blocks. Each one but
+    the last has at least 1000 bytes, and is stored as it is if codes don't make it smaller.
+    That takes up to 6 bytes more. The stream has a header and a checksum. -/
+def stored (bytes : Nat) : Nat := bytes + 6 * (bytes / 1000 + 1) + 6
 
 /-- A frame in an animated PNG file, whose rows have a byte in front of their pixels: a
-    chunk of 38 bytes that describes it, and others with up to 8192 bytes of the data, which
-    have 16 bytes more. test/memory.test.mjs compares both sizes with frames of noise. -/
-def storedFrame (w h : Nat) : Nat :=
-  let data := stored ((4 * w + 1) * h)
-  38 + data + 16 * (data / 8192 + 1)
+    chunk of 38 bytes that describes it, and one with the data, which has 16 bytes more.
+    native/test/png-writer.c and test/memory.test.mjs compare both sizes with frames of
+    noise. -/
+def storedFrame (w h : Nat) : Nat := 38 + stored ((4 * w + 1) * h) + 16
 
 /-- The bytes of all frames, whose sides are given -/
 def together (size : Nat → Nat → Nat) (frames : List (Nat × Nat)) : Nat := (frames.map fun (w, h) => size w h).sum

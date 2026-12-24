@@ -1,5 +1,5 @@
-const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4, "png-frame": 5 };
-const names = ["webp", "png", "jpeg", "jpeg", "rgba", "png"];
+const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4 };
+const names = ["webp", "png", "jpeg", "jpeg", "rgba"];
 
 // Search effort does not change the VP8L pixels. Explicit quality below
 // 100 keeps the VP8 quality setting independent from the effort.
@@ -72,10 +72,11 @@ export function convertSvg(v, bytes, p, needed) {
 }
 
 export function animation(v, reader, p) {
-    if (p.format !== "webp") return { status: 409 };
+    const target = ids[p.format];
+    if (target !== ids.webp && target !== ids.png) return { status: 409 };
     const { width, height, frames, loops } = reader;
     const s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
-        p.quality === 100 ? 1 : 2, reader.orientation ?? 1, p.careful);
+        p.quality === 100 ? 1 : 2, target, reader.orientation ?? 1, p.careful);
     if (!s) return { status: 413 };
     const size = width * height * 4;
     const ptr = v._malloc(size);
@@ -88,7 +89,7 @@ export function animation(v, reader, p) {
             const status = v._sequence_push(s, ptr, size, frame.ms);
             if (status) return { status };
         }
-        return result(v, v._sequence_output(s), 0);
+        return result(v, v._sequence_output(s), target);
     } finally {
         if (ptr) v._free(ptr);
         v._sequence_free(s);

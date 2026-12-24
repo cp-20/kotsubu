@@ -8,6 +8,7 @@
 #include "src/enc/vp8li_enc.h"
 #include "careful.h"
 #include "geometry.h"
+#include "png-writer.h"
 #include "simd.h"
 #include "vp8/encoder.h"
 #include "vp8l.h"
@@ -419,6 +420,7 @@ _Static_assert(PLAIN_HEAD == VP8L_MORE, "check largest_frame");
 
 struct Movie {
 	Image *img;
+	PngMovie *png;               /* for this format, only this and the output are used */
 	WebPConfig config;
 	uint32_t background;
 	uint32_t *before;            /* the last canvas, if the frames are lossless */
@@ -451,6 +453,8 @@ movie_new(Image *img, const WebPConfig *config, uint32_t background)
 	m->img = img;
 	m->config = *config;
 	m->background = background;
+	if (img->target == PNG_OUT)
+		return m;
 	/* The cache is optional. */
 	m->slots = SAVED / canvas < SLOTS ? SAVED / canvas : SLOTS;
 	if (m->slots && !(m->saved = malloc(canvas * m->slots)))
@@ -463,6 +467,7 @@ movie_free(Movie *m)
 {
 	if (!m)
 		return;
+	png_movie_free(m->png);
 	lossy_close(&m->lossy);
 	vp8l_free(m->vp8l);
 	free(m->coded.data);
@@ -693,6 +698,17 @@ add_lossy(Movie *m, const Queued *q, const uint8_t *pixels, int stride)
 	return status;
 }
 
+/* With one place for the whole output, all memory that a frame needs for a while is
+ * free again after it, in one piece. Next to a very large canvas, there is only room
+ * for shorter files. */
+static void
+make_room(Movie *m)
+{
+	size_t most = m->img->careful ? MOST_MOVIE : HEADER, room;
+	while (!output_space(&m->out, most, &room) && most > HEADER)
+		most /= 2;
+}
+
 static int
 begin(Movie *m)
 {
@@ -705,12 +721,7 @@ begin(Movie *m)
 		if ((!m->before && !m->brief) || !m->vp8l)
 			return 413;
 	}
-	/* With one place for the whole output, all memory that a frame needs for
-	 * a while is free again after it, in one piece. Next to a very large
-	 * canvas, there is only room for shorter files. */
-	size_t most = img->careful ? MOST_MOVIE : HEADER, room;
-	while (!output_space(&m->out, most, &room) && most > HEADER)
-		most /= 2;
+	make_room(m);
 	if (!(m->head = output_add(&m->out, HEADER)))
 		return 413;
 	put_file(m->head, HEADER);
@@ -732,10 +743,28 @@ movie_remember(Movie *m)
 	return m->before != NULL;
 }
 
+static int
+add_png(Movie *m, unsigned duration, Rect r)
+{
+	const Image *img = m->img;
+	if (!m->png) {
+		const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
+		make_room(m);
+		m->png = png_movie_new(&canvas, &m->out);
+	}
+	const int good = m->png && png_movie_add(m->png, duration, r);
+	/* Leave the memory for the next frame. */
+	if (good && img->careful)
+		png_movie_trim(m->png);
+	return good ? 0 : 413;
+}
+
 int
 movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 {
 	const Image *img = m->img;
+	if (img->target == PNG_OUT)
+		return add_png(m, duration, r);
 	const int stride = 4 * img->width, first = !m->frames;
 	/* Every frame which is not written yet adds at least a header and the
 	 * smallest payload. A repeated payload is copied in full. */
@@ -788,14 +817,16 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 int
 movie_finish(Movie *m, unsigned loops, Output *out)
 {
-	const int status = flush(m);
+	const int status = m->png ? png_movie_finish(m->png, loops) ? 0 : 413 : flush(m);
 	if (status)
 		return status;
-	put32(m->head + 4, m->out.size - 8);
-	/* There are 16 bits for this number. */
-	loops = loops < 65535 ? loops : 65535;
-	m->head[HEADER - 2] = loops;
-	m->head[HEADER - 1] = loops >> 8;
+	if (!m->png) {
+		put32(m->head + 4, m->out.size - 8);
+		/* There are 16 bits for this number. */
+		loops = loops < 65535 ? loops : 65535;
+		m->head[HEADER - 2] = loops;
+		m->head[HEADER - 1] = loops >> 8;
+	}
 	*out = m->out;
 	m->out = (Output) { 0 };
 	return 0;

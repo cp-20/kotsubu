@@ -4,7 +4,7 @@
 #include "codec.h"
 #include "rect.h"
 
-/* An animation of img->frame, which starts with zeros. */
+/* An animation of img->frame, which starts with zeros. It can also become a PNG file. */
 typedef struct Movie Movie;
 Movie *movie_new(Image *img, const WebPConfig *config, uint32_t background);
 void movie_free(Movie *m);

@@ -110,8 +110,8 @@ function randomCases(rounds, seed) {
         let w, h;
         do [w, h] = [0, 0].map(() => step * Math.ceil((1 + random(2 ** (1 + random(13)))) / step));
         while (w * h > most || w * h < 16 || w < leastW || h < leastH);
-        const formats = movies.includes(kind) ? ["webp", "webp", "png"] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba"];
-        const format = kind === "pixelMovie" ? "webp" : formats[random(formats.length)];
+        const formats = movies.includes(kind) ? ["webp", "png", ...kind === "pixelMovie" ? [] : ["avif"]] : ["webp", "webp", "png", "jpeg", "baseline-jpeg", "rgba"];
+        const format = formats[random(formats.length)];
         return [kind, w, h, { format, quality: [60, 90, 100][random(3)], width: random(3) && 1 + random(w), height: random(3) ? 0 : 1 + random(h) }];
     });
 }

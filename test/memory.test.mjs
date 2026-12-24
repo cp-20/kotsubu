@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
 import { animation } from "../src/engine/core.mjs";
-import { encodeMovie } from "../src/engine/sequence.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
@@ -131,7 +130,7 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     const smaller = await limited(needs), same = run(await smaller(), kind, file, w, h, careful);
     assert(!same.status, `status ${same.status}`);
     assert.deepEqual([same.width, same.height, same.frames], [found.width, found.height, found.frames]);
-    if (kind.startsWith("pixel")) return;
+    if (kind.startsWith("pixel") || options.format === "avif") return;
     // Both attempts together, and what the first one finds if it has enough memory
     const instances = [], api = createAPI({ core: async () => (instances.push(await smaller()), instances.at(-1)) });
     const [result, best] = [await api.convert(file, options), await unlimited.convert(file, options)];
@@ -178,11 +177,11 @@ test("no frame is larger than the proofs say", async () => {
         for (const kind of ["smooth", "hard"]) for (const alpha of [false, true]) {
             const frames = Array.from({ length: w * h < 300 ? 40 : 3 }, () => Uint8Array.from({ length: 4 * w * h },
                 (_, i) => i % 4 < 3 ? color[kind]() : alpha ? 1 + some(255) : 255));
-            for (const [format, quality, careful] of [["webp", 99, 1], ["webp", 100, 1], ["webp", 100, 0], ["png", 100, 0]]) {
+            for (const [format, quality, careful] of [["webp", 99, 1], ["webp", 100, 1], ["webp", 100, 0], ["png", 100, 1], ["png", 100, 0]]) {
                 let next = 0;
                 const reader = { width: w, height: h, frames: frames.length, loops: 0, next: () => ({ data: frames[next++].slice(), ms: 50 }) };
                 const webp = format === "webp", options = { format, quality, careful, width: 0, height: 0 };
-                const { status, data } = webp ? animation(v, reader, options) : encodeMovie(v, reader, options);
+                const { status, data } = animation(v, reader, options);
                 assert(!status, `status ${status}`);
                 const sizes = frameSizes(data, webp), most = webp ? 4 * w * h + 128 : Math.floor((4 * w + 1) * h * 1.01) + 256;
                 assert.equal(sizes.length, frames.length);

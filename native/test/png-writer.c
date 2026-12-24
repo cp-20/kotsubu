@@ -3,11 +3,12 @@
 #include <setjmp.h>
 #include <zlib.h>
 #include "../checksums.h"
+#include "../geometry.h"
 #include "../png-chunks.h"
 #include "../png-writer.h"
 #include "check.h"
 
-static long files, kinds[7], profiles, written, raw;
+static long files, kinds[7], profiles, written, raw, movies, frames;
 
 /* ---- Checksums ---- */
 
@@ -146,7 +147,7 @@ check_chunks(const uint8_t *data, size_t size, const PngPicture *p)
 			fail("%s: a wrong checksum", name);
 		if (chunk_type(c) == IHDR) {
 			bits = d[8] * channels[d[9]];
-			if (n != 25 || d[10] || d[11] || d[12] || (p->channels && bits != 32))
+			if (n != 25 || d[10] || d[11] || d[12])
 				fail("a wrong header");
 			kinds[d[9]]++;
 		}
@@ -166,15 +167,22 @@ check_chunks(const uint8_t *data, size_t size, const PngPicture *p)
 		fail("%zu bytes behind the last chunk", size - at);
 }
 
+static uint8_t *
+in_one_piece(const Output *out)
+{
+	uint8_t *const data = malloc(out->size), *to = data;
+	for (const Piece *q = out->first; q; to += q->size, q = q->next)
+		memcpy(to, q->data, q->size);
+	return data;
+}
+
 static void
 check(const PngPicture *p)
 {
 	Output out = { 0 };
 	if (!png_write(p, &out))
 		fail("no memory for %dx%d", p->w, p->h);
-	uint8_t *const data = malloc(out.size), *to = data;
-	for (const Piece *q = out.first; q; to += q->size, q = q->next)
-		memcpy(to, q->data, q->size);
+	uint8_t *const data = in_one_piece(&out);
 	check_chunks(data, out.size, p);
 	uint8_t *const back = read_file((File) { data, out.size, 0 }, p);
 	if (memcmp(back, p->pixels, (size_t) p->w * p->h * 4))
@@ -217,6 +225,8 @@ draw_pixel(int kind, int x, int y, uint32_t left, uint32_t above, const uint32_t
 	case 4: return (uint32_t) (x * 3 + y * 2) * 0x10101 | 255u << 24;
 	case 5: return palette[(x / 5 + y / 7) % colors] + (some(30) ? 0 : some(4));
 	case 6: return palette[(x % 11 * (y % 13)) % colors];
+	/* Noise with some copies, which hardly save anything */
+	case 7: return some(20) ? any_color() : some(2) ? above : left;
 	default: return some(200) ? above : any_color();
 	}
 }
@@ -246,14 +256,14 @@ check_picture(void)
 	const int colors = 1 + some(some(2) ? 256 : 20);
 	for (int i = 0; i < 256; i++)
 		palette[i] = any_color();
-	int kind = some(8);
+	int kind = some(9);
 	for (size_t i = 0; i < n; i++) {
 		if (!some(5000))
-			kind = some(8);          /* several in the same picture */
+			kind = some(9);          /* several in the same picture */
 		pixels[i] = draw_pixel(kind, i % w, i / w, i ? pixels[i - 1] : 0, i >= (size_t) w ? pixels[i - w] : 0, palette, colors);
 	}
 	restrict_colors(pixels, n, some(8));
-	PngPicture p = { .pixels = (uint8_t *) pixels, .w = w, .h = h, .channels = !some(6) };
+	PngPicture p = { .pixels = (uint8_t *) pixels, .w = w, .h = h };
 	uint8_t *profile = NULL;
 	if (!some(5)) {
 		/* libpng only reads one that looks right, and not if it gets very
@@ -274,15 +284,167 @@ check_picture(void)
 	free(pixels);
 }
 
+/* ---- Animations ---- */
+
+/* What a frame should be: the rectangle, the time and the canvas after it */
+typedef struct {
+	Rect rect;
+	unsigned duration;
+	uint32_t *canvas;
+} Expected;
+
+/* Undo the filters of 32-bit pixels, and put them on a canvas. */
+static void
+put_frame(const uint8_t *data, size_t size, Rect r, uint32_t *canvas, int w)
+{
+	const size_t row = 4 * (size_t) r.w + 1, all = row * r.h;
+	uint8_t *const bytes = calloc(1, all + row), *const rows = bytes + row;
+	z_stream z = { .next_in = (uint8_t *) data, .avail_in = size, .next_out = rows, .avail_out = all };
+	inflateInit(&z);
+	if (inflate(&z, Z_FINISH) != Z_STREAM_END || z.total_out != all || z.avail_in)
+		fail("a broken stream in a frame with %dx%d", r.w, r.h);
+	inflateEnd(&z);
+	for (int y = 0; y < r.h; y++) {
+		uint8_t *const here = rows + y * row + 1, *const above = here - row;
+		for (size_t i = 0; i + 1 < row; i++) {
+			const int a = i < 4 ? 0 : here[i - 4], b = above[i], c = i < 4 ? 0 : above[i - 4];
+			const int from_a = abs(b - c), from_b = abs(a - c), from_c = abs(a + b - 2 * c);
+			const int paeth = from_a <= from_b && from_a <= from_c ? a : from_b <= from_c ? b : c;
+			here[i] += (const int[]) { 0, a, b, (a + b) / 2, paeth }[here[-1] % 5];
+		}
+		for (int x = 0; x < r.w; x++) {
+			const uint8_t *const p = here + 4 * x;
+			canvas[(size_t) (r.y + y) * w + r.x + x] = p[2] | p[1] << 8 | p[0] << 16 | (uint32_t) p[3] << 24;
+		}
+	}
+	free(bytes);
+}
+
+static void
+check_movie_file(const uint8_t *data, size_t size, const PngPicture *p, const Expected *e, int n, unsigned loops)
+{
+	uint32_t *const canvas = calloc(p->w * p->h, 4), number = 0;
+	int frame = -1, place = 0;
+	Rect r = { 0 };
+	size_t at = 8, from = 0;
+	for (size_t length; (length = chunk_size(data, size, at)); at += length, place++) {
+		const uint8_t *const c = data + at, *const d = c + 8;
+		const uint32_t type = chunk_type(c);
+		if (big32(c + length - 4) != crc32(0, c + 4, length - 8))
+			fail("a wrong checksum in an animation");
+		if (place == 0 && (type != IHDR || big32(d) != (unsigned) p->w || big32(d + 4) != (unsigned) p->h || d[8] != 8 || d[9] != 6))
+			fail("a wrong header of an animation");
+		if (place == 1 && (type != ACTL || length != 20 || big32(d) != (unsigned) n || big32(d + 4) != (loops < 0x7fffffff ? loops : 0x7fffffff)))
+			fail("a wrong start of an animation");
+		if (type == FCTL) {
+			const Expected *const want = e + ++frame;
+			r = (Rect) { big32(d + 12), big32(d + 16), big32(d + 4), big32(d + 8) };
+			const Rect whole = { 0, 0, p->w, p->h }, one = { 0, 0, 1, 1 };
+			const Rect right = !frame ? whole : rect_empty(want->rect) ? one : want->rect;
+			if (frame >= n || length != 38 || big32(d) != number++ || memcmp(&r, &right, sizeof(r)) || d[24] || d[25])
+				fail("frame %d has a wrong header", frame);
+			const double time = 1000. * (d[20] << 8 | d[21]) / (d[22] << 8 | d[23]), unit = 1000. / (d[22] << 8 | d[23]);
+			if (time - want->duration > unit / 2 || want->duration - time > unit / 2 || (want->duration <= 65535 && time != want->duration))
+				fail("frame %d takes %.1f ms instead of %u", frame, time, want->duration);
+			from = at;
+		}
+		if (type == IDAT || type == FDAT) {
+			const int more = type == FDAT ? 4 : 0;
+			if (!frame != !more || (more && big32(d) != number++))
+				fail("wrong data for frame %d", frame);
+			put_frame(d + more, length - 12 - more, r, canvas, p->w);
+			if (memcmp(canvas, e[frame].canvas, (size_t) p->w * p->h * 4))
+				fail("frame %d has other pixels", frame);
+			const size_t most = ((size_t) r.w * 4 + 1) * r.h;
+			if (at + length - from > most + most / 100 + 256)
+				fail("frame %d has %zu bytes for %dx%d", frame, at + length - from, r.w, r.h);
+		}
+		if (type == IEND && length != 12)
+			fail("a wrong end");
+	}
+	if (at != size || frame + 1 != n || place != 3 + 2 * n)
+		fail("%d of %d frames, %zu bytes behind them", frame + 1, n, size - at);
+	free(canvas);
+}
+
+static void
+check_movie(void)
+{
+	const int w = 1 + some(some(3) ? 40 : 300), h = 1 + some(some(3) ? 40 : 200), n = 2 + some(6);
+	const unsigned loops = some(3) ? some(5) : some(2) ? 0x7fffffff : UINT32_MAX - some(3);
+	uint32_t *const canvas = calloc(w * h, 4), palette[256];
+	for (int i = 0; i < 256; i++)
+		palette[i] = any_color();
+	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = w, .h = h };
+	Expected all[8];
+	Output out = { 0 };
+	PngMovie *const m = png_movie_new(&p, &out);
+	if (!m)
+		fail("no memory for an animation");
+	for (int i = 0; i < n; i++) {
+		Rect r = { 0 };
+		if (some(5)) {
+			r.x = some(w), r.y = some(h);
+			r.w = 1 + some(w - r.x), r.h = 1 + some(h - r.y);
+		}
+		const int kind = some(9);
+		for (int y = r.y; y < r.y + r.h; y++)
+			for (int x = r.x; x < r.x + r.w; x++) {
+				uint32_t *const q = canvas + y * w + x;
+				*q = draw_pixel(kind, x, y, x ? q[-1] : 0, y ? q[-w] : 0, palette, 20);
+			}
+		all[i] = (Expected) { r, some(3) ? some(1000) : some(2) ? some(65536) : some(1 << 24), malloc(4 * w * h) };
+		memcpy(all[i].canvas, canvas, 4 * w * h);
+		if (!png_movie_add(m, all[i].duration, r))
+			fail("no memory for a frame");
+	}
+	if (!png_movie_finish(m, loops))
+		fail("no memory for the end");
+	png_movie_free(m);
+	uint8_t *const data = in_one_piece(&out);
+	check_movie_file(data, out.size, &p, all, n, loops);
+	movies++;
+	frames += n;
+	for (int i = 0; i < n; i++)
+		free(all[i].canvas);
+	free(data);
+	free(canvas);
+	output_clear(&out);
+}
+
+/* Files have a largest size, and the rest isn't calculated. */
+static void
+check_limit(void)
+{
+	enum { SIDE = 1024 };
+	uint32_t *const canvas = malloc(4 * SIDE * SIDE);
+	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = SIDE, .h = SIDE };
+	Output out = { 0 };
+	PngMovie *const m = png_movie_new(&p, &out);
+	int n = 0;
+	do
+		for (int i = 0; i < SIDE * SIDE; i++)
+			canvas[i] = any_color();
+	while (png_movie_add(m, 10, (Rect) { 0, 0, SIDE, SIDE }) && ++n < 9);
+	if (n != 2 || out.size > MOST_MOVIE + (1 << 18))
+		fail("%d frames with noise have %zu bytes", n, out.size);
+	png_movie_free(m);
+	output_clear(&out);
+	free(canvas);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
+	check_limit();
 	for (int i = 0; i < n; i++) {
 		check_checksums();
 		check_picture();
+		check_movie();
 	}
 	printf("png-writer: %ld files (%ld gray, %ld RGB, %ld palette, %ld gray with alpha, %ld RGBA, %ld with a profile), %.1f %% of the pixels\n",
 		files, kinds[0], kinds[2], kinds[3], kinds[4], kinds[6], profiles, 100. * written / raw);
+	printf("png-writer: %ld animations with %ld frames\n", movies, frames);
 	return finish();
 }

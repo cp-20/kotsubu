@@ -23,7 +23,7 @@ export function createOptimizer(m) {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
             output = await use([], ({ core }) => convert(core, file, kind, p, budget));
-            if (output.status === 409 && (p.format === "avif" || p.format === "png"))
+            if (output.status === 409 && p.format === "avif")
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
         if (output.kind === "rgba") {

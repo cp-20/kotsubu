@@ -70,9 +70,8 @@ encode_still(Image *img, WebPConfig *config, Output *out)
 		img->frame = NULL;
 		return output_take(out, pixels, size) ? 0 : 413;
 	}
-	if (img->target == PNG_OUT || img->target == PNG_FRAME) {
-		const PngPicture p = { img->frame, img->width, img->height, img->profile.bytes, img->profile.size,
-			img->target == PNG_FRAME };
+	if (img->target == PNG_OUT) {
+		const PngPicture p = { img->frame, img->width, img->height, img->profile.bytes, img->profile.size };
 		return png_write(&p, out) ? 0 : 413;
 	}
 	const JpegSettings settings = {
@@ -183,7 +182,7 @@ proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, 
 	WebPConfig config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, effort, img.lossless);
-	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > PNG_FRAME)
+	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > RGBA_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
 		status = 413;
@@ -452,7 +451,7 @@ convert_animation(Image *img, WebPConfig *config, Output *out)
 	Animation a;
 	int status = animation_open(&a, img->src, img->len, 0);
 	const int still = a.frames == 1;
-	if (!status && !still && img->target != WEBP_OUT)
+	if (!status && !still && img->target != WEBP_OUT && img->target != PNG_OUT)
 		status = 409;
 	if (!status)
 		status = still ? only_frame(&a, img) : all_frames(&a, img, config, out);
@@ -476,17 +475,18 @@ sequence_free(Sequence *s)
 
 EMSCRIPTEN_KEEPALIVE
 Sequence *
-sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int effort, int orientation, int careful)
+sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int effort, int target, int orientation, int careful)
 {
 	Sequence *s = calloc(1, sizeof(*s));
 	if (!s)
 		return NULL;
 	s->img.bound_w = x;
 	s->img.bound_h = y;
-	s->img.lossless = q == 100;
+	s->img.target = target;
+	s->img.lossless = q == 100 && target == WEBP_OUT;
 	s->img.careful = careful;
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 ||
-		configuration(&s->config, q, effort, q == 100) ||
+		configuration(&s->config, q, effort, s->img.lossless) ||
 		sequence_init(s, w, h, n, loops, 0, orientation)) {
 		sequence_free(s);
 		return NULL;

@@ -5,8 +5,8 @@ import { encodeMovie } from "./sequence.mjs";
 export { writeAvif } from "./sequence.mjs";
 
 function readFrames(v, reader, p, budget, av) {
-    if (reader.frames > 1) return p.format === "webp"
-        ? animation(v, reader, p) : encodeMovie(v, reader, p, av);
+    if (reader.frames > 1) return p.format === "avif"
+        ? encodeMovie(v, reader, p, av) : animation(v, reader, p);
     const frame = reader.next();
     return frame.status ? frame : convert(v, frame.data, "rgba", p, budget, reader);
 }

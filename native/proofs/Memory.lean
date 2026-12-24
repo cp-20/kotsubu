@@ -309,7 +309,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
 /-- Write a plan as sums. -/
 macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffStrips, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
-  gifPictures, webpPictures, eachPicture, profiles, pngReader, libtiff, apng, pngFrame, gif, webp, movie, pieces,
+  gifPictures, webpPictures, eachPicture, profiles, pngReader, libtiff, apng, pngFrame, gif, webp, movie, eachFrame, deflater, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
 
 section
@@ -578,18 +578,16 @@ theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawF
     simp only [pieces, rawFile, largest_cons, largest_append, largest_nil, cost_append, cost_cons, cost_nil, frame,
       limits_are, literal, number, and_true] at * <;> omega
 
-theorem write_png (width : aSide outW) (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
+theorem write_png (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
     Writes outW outH bytes (writePng outW outH bytes) := by
-  have ⟨_, side⟩ := width
-  clear width
-  refine write_good (large := 350300) (sum := 33000000) ?_ ?_ ?_ ?_
-  · simp only [pieces, largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
+  refine write_good (large := 500000) (sum := 32000000) ?_ ?_ ?_ ?_
+  · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, literal, and_true]
     omega
-  · simp only [pieces, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal, number] at *
+  · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal] at *
     omega
   · simp only [frame, limits_are, literal] at *
     omega
-  · simp only [pieces, cost_append, cost_cons, cost_nil, limits_are, literal, number]
+  · simp only [pieces, deflater, cost_append, cost_cons, cost_nil, literal]
     omega
 
 theorem cost_has {b : Blocks Nat} : ∀ {blocks : List (Blocks Nat)}, b ∈ blocks → b.number * b.size ≤ cost blocks
@@ -664,7 +662,7 @@ theorem memories : Memories where
   webpPictures _ ok := (webp_pictures_good (accepted ok)).reads
   apngPictures _ ok := (apng_pictures_good (accepted ok)).reads
   writeWebp _ _ _ _ _ result small := write_webp result small
-  writePng _ _ _ width _ result small := write_png width result small
+  writePng _ _ _ _ _ result small := write_png result small
   writeJpeg _ _ _ width height result small := write_jpeg width height result small
   writePixels _ _ _ _ result := write_pixels result
   notAny := not_any
