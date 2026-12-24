@@ -19,7 +19,8 @@ enum {
 	TILE_BITS = 4,
 	TILE = 1 << TILE_BITS,
 	MODES = 6,                 /* ways to predict */
-	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones */
+	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones, */
+	GROUP = 150,               /* and how many tiles are worth the codes of another one */
 	/* Every 5th row of a tile tells how to write it, and every 8th one which
 	 * values to expect. */
 	SURVEY_STEP = 5,
@@ -448,7 +449,7 @@ classify(Photo *s)
 	for (unsigned i = 0; i < tiles; i++)
 		if (!s->calm || s->groups[i])
 			uses[key_of(s->energies[i])]++;
-	const unsigned noisy = tiles - calm, most = noisy < 32 * NOISY ? noisy / 32 + 1 : NOISY;
+	const unsigned noisy = tiles - calm, most = noisy < GROUP * NOISY ? noisy / GROUP + 1 : NOISY;
 	unsigned n = 0, sum = 0, done = 0;
 	for (unsigned i = 0; i < KEYS; i++) {
 		/* The next group begins when this one has its share. */
@@ -1201,7 +1202,7 @@ write_photo(Vp8l *v, const Photo *s, Buffer *out)
 typedef struct {
 	size_t all, fresh, known;
 } Look;
-enum { LOOKS = 64 };           /* rows, or a few more */
+enum { LOOKS = 32 };           /* rows, or a few more */
 
 STEP Look
 look_at(const uint32_t *pixels, int stride, int w, int h)
