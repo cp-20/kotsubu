@@ -1781,7 +1781,7 @@ PROMISE(
 
 /* Sort the entries from list[1] to list[n], and put a 0 in front of them. */
 static void
-sort_symbols(uint64_t *list, int n)
+order_symbols(uint64_t *list, int n)
 PROMISE(
 	needs(n >= 1 && n <= 256 && object(list, 8 * 257))
 	writes(whole(list))
@@ -1831,7 +1831,7 @@ PROMISE(
 )
 {
 	uint32_t depths[MOST_DEPTH + 1] = { 0 };
-	sort_symbols(list, n);
+	order_symbols(list, n);
 	c->symbols = n;
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, ALL(c->symbol))
@@ -1997,20 +1997,25 @@ typedef struct {
 	unsigned count;                /* less than 8 */
 } BitWriter;
 
-/* Append n bytes in reverse order. A zero follows each byte with the value 255,
- * because these begin markers. */
+/* Append the last ones of these bytes in reverse order, as many as fit. A zero
+ * follows each byte with the value 255, because these begin markers. Returns
+ * how many bytes it took, or 0 if memory runs out. A piece of the output ends
+ * with less than 300 unused bytes, which the plan for the memory relies on. */
 static int
-add_bytes(Output *out, const uint8_t *bytes, int n)
+add_reversed(Output *out, const uint8_t *bytes, int all)
 PROMISE(
-	needs(object(out, sizeof(Output)) && n >= 0 && n <= ROOM && object(bytes, n))
+	needs(object(out, sizeof(Output)) && all >= 1 && all <= ROOM && object(bytes, all))
 	writes(*out, heap)
+	gives(returned >= 0 && returned <= all)
 )
 {
 	size_t room;
-	uint8_t *const p = output_space(out, 2 * n + 16, &room);
+	uint8_t *const p = output_space(out, 2 * smaller(all, 128) + 16, &room);
 	if (!p)
 		return 0;
+	const int n = room >= 2 * (size_t) all + 16 ? all : (int) (room / 2) - 8;
 	int i = 0, to = 0;
+	bytes += all - n;
 	while (i + 16 <= n)
 	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
 	{
@@ -2031,9 +2036,22 @@ PROMISE(
 			p[to++] = 0;
 	}
 	output_used(out, to);
-	return 1;
+	return n;
 }
 
+static int
+add_bytes(Output *out, const uint8_t *bytes, int n)
+PROMISE(
+	needs(object(out, sizeof(Output)) && n >= 0 && n <= ROOM && object(bytes, n))
+	writes(*out, heap)
+)
+{
+	for (int now; n; n -= now)
+	LOOP(writes(n, now, *out, heap) keeps(n >= 0 && n <= entered(n)) lessens(n))
+		if (!(now = add_reversed(out, bytes, n)))
+			return 0;
+	return 1;
+}
 
 INLINE uint8_t *
 append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
