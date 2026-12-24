@@ -50,6 +50,15 @@ const tested = {
   svg: ['The exact areas of random shapes', {
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
   }],
+  vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
+    'vp8/draw.h': 'transform_blocks draw_block draw_small last_column keep_sides',
+    'vp8/smooth.h': 'smoothing_of turn turn_block rows_of_blocks turn_half turn_brightness turn_colors load_columns store_columns smooth_vertical '
+      + 'put_brightness put_colors',
+    'vp8/tokens.h': 'stretched split put_answers place_of make_small make_large level_tables',
+  }],
+  webp: ['The exact colors of the planes', {
+    'vp8/pixels.c': 'sums spread levels put_pixels end_sums put_row',
+  }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',
   }],

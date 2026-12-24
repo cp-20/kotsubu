@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-237 functions of Kotsubu use SIMD instructions. 110 of them are proven for all
-inputs, tests compare 86 with exact models, and 41 have neither.
+278 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
+inputs, tests compare 116 with exact models, and 41 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -23,11 +23,13 @@ takes for granted about the inputs, and which code makes sure of that.
 | [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept` | most of them |
-| [vp8/block.h](../native/vp8/block.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `forward_pass`, `forward`, `code_block` | `lossy_prediction`, `lossy_submode`, `lossy_forward`, `lossy_quantize` |
-| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `bottom_row`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `put_sides` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward` |
-| [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `reconstruct` | `lossy_block`, `lossy_decoded` |
+| [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `code_block` | `lossy_forward`, `lossy_quantize` |
+| [vp8/draw.h](../native/vp8/draw.h): `transform_block`, `spread_first`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors` | `lossy_decoded`, `lossy_drawn` |
+| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `put_sides` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward` |
+| [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded` |
+| [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `bottom_row` | `lossy_prediction`, `lossy_submode`, `lossy_edges` |
+| [vp8/smooth.h](../native/vp8/smooth.h): `difference`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines` | `lossy_seam` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `compare_bytes`, `compare_pixels` | `lossless_length`, `lossless_join`, `lossless_mask` |
-| [webp-transform.h](../native/webp-transform.h): `load_block`, `store_block`, `add_block`, `add_constant` | `lossy_decoded` |
 | [webp.c](../native/webp.c): `is_opaque`, `copy_alpha` | `webp_opaque`, `webp_alpha` |
 
 ## Compared with exact models
@@ -45,6 +47,8 @@ which sanitizers can check.
 | [vp8l.c](../native/vp8l.c): `write_code`, `match_near`, `index_row` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [vp8/block.h](../native/vp8/block.h): `put_block`, `large_classes`, `complete_large`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`, `begin_lane`, `end_lane`, `end_partition`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `code_submode`, `code_split`, `code_large`, `code_chroma`, `fill_edges`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
 | [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row` | [svg.c](../native/test/svg.c) | The exact areas of random shapes |
+| [vp8/draw.h](../native/vp8/draw.h): `transform_blocks`, `draw_block`, `draw_small`, `last_column`, `keep_sides`<br>[vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `turn`, `turn_block`, `rows_of_blocks`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large`, `level_tables` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
+| [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | [webp.c](../native/test/webp.c) | The exact colors of the planes |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_tokens` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
