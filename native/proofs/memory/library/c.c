@@ -20,6 +20,14 @@ cos(double x)
 	return nondet_double();
 }
 
+double
+hypot(double x, double y)
+{
+	(void) x;
+	(void) y;
+	return nondet_double();
+}
+
 /* The headers of this computer declare it with 64 bits for the size. */
 int
 memcmp(const void *a, const void *b, __SIZE_TYPE__ n)
