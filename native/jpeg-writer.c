@@ -741,6 +741,7 @@ typedef struct {
 	uint16_t own[FRONT + ENTRIES + 16];
 	uint16_t last_bits[ENTRIES + 16];  /* see list_own() */
 	uint16_t is_own[CHUNK * 4];    /* a bit for each entry */
+	uint16_t string[CHUNK * 4 + 1];  /* the last bits of all entries, 16 in each number, from the highest bit on */
 	/* Ends of no block, or of more than one: 2^16 * blocks + number of the token */
 	uint32_t ends[CHUNK];
 	int end_count;
@@ -1046,6 +1047,7 @@ first_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint16_t *room,
 	24 - k, 25 - k, 26 - k, 27 - k, 28 - k, 29 - k, 30 - k, 31 - k)
 
 enum { IS_NEGATIVE = -128, IS_END = 64 };
+#define BACKWARDS KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)
 
 /* Find new levels and ends, and the bits of the 14 entries in front of each
  * of them. That of the last one is the lowest. Those of new levels and
@@ -1074,6 +1076,7 @@ list_own(List *l, int low)
 		const vec high = wasm_v128_or(wasm_v128_and(far, SPLAT8(IS_END - 1)), state);
 		const unsigned mine = ~wasm_i8x16_bitmask(wasm_i8x16_add(amount, SPLAT8(126))) & (n - i < 16 ? (1u << (n - i)) - 1 : 0xffff);
 		l->is_own[i / 16] = mine;
+		l->string[i / 16] = wasm_i8x16_bitmask(wasm_i16x8_shl(pick(amount, BACKWARDS), 7));
 		gaps |= !mine;
 		const vec a = wasm_v128_load64_zero(ORDERS[mine & 255]), b = wasm_i8x16_add(wasm_v128_load64_zero(ORDERS[mine >> 8]), SPLAT8(8));
 		wasm_v128_store(own, zip_low8(pick(place, a), wasm_i8x16_add(a, numbers)));
@@ -1155,35 +1158,33 @@ last_ends(List *l)
 }
 
 /* The last bits of these entries */
-static uint32_t *
-put_last_bits(uint32_t *t, const List *l, int from, int to, int low)
+INLINE uint32_t *
+put_last_bits(uint32_t *t, const List *l, int from, int to)
 {
-	while (from < to) {
-		const int now = smaller(to - from, MORE_PLAIN);
-		unsigned bits = 0;
-		for (int i = 0; i < now; i++)
-			bits = bits << 1 | (abs(l->level[from++]) >> low & 1);
-		*t++ = (uint32_t) (RAW | (now - 1) << 4) << MORE_PLAIN | bits;
+	for (int now; from < to; from += now) {
+		now = smaller(to - from, MORE_PLAIN);
+		const uint32_t next = (uint32_t) l->string[from / 16] << 16 | l->string[from / 16 + 1];
+		*t++ = (uint32_t) (RAW | (now - 1) << 4) << MORE_PLAIN | next << from % 16 >> (32 - now);
 	}
 	return t;
 }
 
 /* A new level, and everything between it and the entry before the first one */
 static uint32_t *
-put_new_level(uint32_t *t, const List *l, int from, int to, int low)
+put_new_level(uint32_t *t, const List *l, int from, int to)
 {
 	const uint8_t *const place = l->place + FRONT;
-	int zeros = 0;
-	for (int i = from; i <= to; i++) {
-		zeros += (uint8_t) (place[i] - place[i - 1] - 1);
-		for (; zeros > 15; zeros -= 16) {
+	int zeros = (uint8_t) (place[to] - place[from - 1] - (to - from + 1));
+	for (int i = from, passed = 0; zeros > 15; i++) {
+		passed += (uint8_t) (place[i] - place[i - 1] - 1);
+		for (; passed > 15; passed -= 16, zeros -= 16) {
 			*t++ = ZEROS << MORE_PLAIN;
-			t = put_last_bits(t, l, from, i, low);
+			t = put_last_bits(t, l, from, i);
 			from = i;
 		}
 	}
 	*t++ = (uint32_t) (zeros << 4 | 1) << MORE_PLAIN | (l->level[to] > 0);
-	return put_last_bits(t, l, from, to, low);
+	return put_last_bits(t, l, from, to);
 }
 
 /* The number of the entry for a token. *word and *before move on. */
@@ -1203,7 +1204,7 @@ entry_of(const List *l, int number, int *word, int *before)
 
 /* Copy the tokens to t, with those of odd entries. */
 STEP uint32_t *
-last_join(const List *l, int low, uint32_t *t)
+last_join(const List *l, uint32_t *t)
 {
 	int done = 0, end = 0, word = 0, before = 0;
 	FOR_ODD(i, l, l->own_count) {
@@ -1212,13 +1213,13 @@ last_join(const List *l, int low, uint32_t *t)
 		done = i + 1;
 		const int from = i ? entry_of(l, i - 1, &word, &before) + 1 : 0, to = entry_of(l, i, &word, &before);
 		if (l->level[to]) {
-			t = put_new_level(t, l, from, to, low);
+			t = put_new_level(t, l, from, to);
 			continue;
 		}
 		const int blocks = blocks_of(l, i, &end);
 		if (blocks)
 			*t++ = run_token(blocks);
-		t = put_last_bits(t, l, from, to, low);
+		t = put_last_bits(t, l, from, to);
 	}
 	memcpy(t, l->tokens + done, (l->own_count - done) * sizeof(*t));
 	return t + (l->own_count - done);
@@ -1240,7 +1241,7 @@ last_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint32_t *room, 
 	uint32_t *start = l->tokens, *t = start + l->own_count;
 	if (last_ends(l) | odd) {
 		start = room;
-		t = last_join(l, low, room);
+		t = last_join(l, room);
 	}
 	*tokens = start;
 	/* If there are last bits behind the last token, the run ends here. */
@@ -1248,7 +1249,7 @@ last_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint32_t *room, 
 	if (last >= 0 && !(l->is_own[last / 16] >> last % 16 & 1)) {
 		int word = 0, before = 0;
 		*t++ = run_token(s->run);
-		t = put_last_bits(t, l, l->own_count ? entry_of(l, l->own_count - 1, &word, &before) + 1 : 0, last + 1, low);
+		t = put_last_bits(t, l, l->own_count ? entry_of(l, l->own_count - 1, &word, &before) + 1 : 0, last + 1);
 		s->run = 0;
 	}
 	return (int) (t - start);
