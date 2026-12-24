@@ -133,10 +133,9 @@ def difference(p, q):
     return max(abs(d[..., :3]).max(), abs(d[..., :3] - d[..., 3:]).max())
 
 
-def levels(light, depth):
-    """The levels that our package chooses for this light: the upper byte of 16 bits, or else the nearest ones"""
-    exact = straight(light)
-    return np.floor(exact * 257 / 256 + 1e-6 if depth == 16 else exact + 0.5).astype(np.uint8)
+def levels(light):
+    """The levels that our package chooses for this light, which are the nearest ones"""
+    return np.floor(straight(light) + 0.5).astype(np.uint8)
 
 
 def over(top, below):

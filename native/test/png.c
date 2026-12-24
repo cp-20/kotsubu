@@ -147,7 +147,7 @@ reference(const uint8_t *file, size_t size)
 	png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
 	png_set_expand(png);
 	if (png_get_bit_depth(png, info) == 16)
-		png_set_strip_16(png);
+		png_set_scale_16(png);
 	if (!(type & PNG_COLOR_MASK_COLOR))
 		png_set_gray_to_rgb(png);
 	if (!r.alpha)
@@ -617,11 +617,52 @@ check_unusual_files(void)
 	expect("a frame, but no animation", end(CONTROL(RGB(8)), 0), 0, PLAIN(8));
 }
 
+/* All values of a 16-bit sample, each as the upper and the lower bytes of a pixel */
+static void
+check_all_samples(void)
+{
+	enum { ROW = 1 + 4 * 256 };
+	uint8_t *const rows = calloc(256, ROW);
+	for (int v = 0; v < 65536; v++) {
+		uint8_t *const p = rows + (v >> 8) * ROW + 1 + 4 * (v & 255);
+		p[0] = v >> 8;
+		p[1] = v;
+		p[2] = ~v >> 8;
+		p[3] = ~v;
+	}
+	File f = { 0 };
+	put(&f, "\211PNG\r\n\032\n", 8);
+	put_chunk(&f, "IHDR", "\0\0\1\0\0\0\1\0\20\4\0\0", 13);
+	uLongf size = compressBound(256 * ROW);
+	uint8_t *const data = malloc(size);
+	compress(data, &size, rows, 256 * ROW);
+	put_chunk(&f, "IDAT", data, size);
+	put_chunk(&f, "IEND", NULL, 0);
+	Image img = { 0 };
+	if (decode(&img, &f, 0))
+		fail("all samples: not accepted");
+	else
+		for (int v = 0; v < 65536; v++) {
+			const uint8_t *const p = img.frame + 4 * v;
+			/* The nearest level. No sample is in the middle between two of them. */
+			const int gray = (v + 128) / 257, alpha = (65535 - v + 128) / 257;
+			if (p[0] != gray || p[1] != gray || p[2] != gray || p[3] != alpha) {
+				fail("sample %d: %d %d, not %d %d", v, p[0], p[3], gray, alpha);
+				break;
+			}
+		}
+	release(&img);
+	free(f.data);
+	free(rows);
+	free(data);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 800);
 	check_unusual_files();
+	check_all_samples();
 	for (int i = 0; i < n; i++) {
 		char name[100], other[200];
 		File f = make(name, sizeof(name));

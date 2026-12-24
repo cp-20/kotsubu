@@ -529,7 +529,7 @@ read_png(Image *img, png_structp png, png_infop info, Band *band)
 	png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
 	png_set_expand(png);
 	if (png_get_bit_depth(png, info) == 16)
-		png_set_strip_16(png);
+		png_set_scale_16(png);
 	if (!(type & PNG_COLOR_MASK_COLOR))
 		png_set_gray_to_rgb(png);
 	if (!alpha)

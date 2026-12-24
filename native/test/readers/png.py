@@ -30,8 +30,8 @@ from pngcommon import *
 
 # The definition has fractions, and numbers have 53 bits here.
 NOTHING = 1e-9
-# Whoever has to choose between two levels takes one of the two nearest ones (`Image.shows` in Contract.lean).
-ONE = 255 / 256 + NOTHING
+# Our package takes the nearest level if a color is between two of them. Others take one of these two.
+HALF, ONE = 0.5 + NOTHING, 255 / 256 + NOTHING
 # Chromium multiplies colors with alpha, and rounds twice.
 ROUNDED = 1.6
 # With this gamma, our package has to change the colors. It leaves such files to libpng.
@@ -92,7 +92,7 @@ class Case:
         for f in self.frames:
             x, y, w, h = f.place
             before, screen = screen, screen.copy()
-            part, top = screen[y:y + h, x:x + w], levels(f.light, self.depth)
+            part, top = screen[y:y + h, x:x + w], levels(f.light)
             part[:] = over(top, part) if f.front else top
             screens.append(screen.copy())
             if f.after == "clear":
@@ -236,10 +236,10 @@ def result_of(r, case, format):
     screens, times, plays, profile = played
     screens = [upright(s, case.orientation) for s in screens]
     if len(case.frames) == 1:
-        return "another profile" if profile != usable(case.profile) else differ(screens, case, ONE if case.rounded else NOTHING)
+        return "another profile" if profile != usable(case.profile) else differ(screens, case, HALF)
     if profile != (usable(case.profile) if format == "webp" else None):
         return "another profile"
-    if any(abs(a - b) > 1e-6 + (format == "png") * half(b) for a, b in zip(times, times_of(case.frames))):
+    if any(abs(a - b) > 1e-6 + (format == "png") * half(b) + tie for a, b, tie in zip(times, times_of(case.frames), ties(case.frames))):
         return "other times"
     if plays != min(case.plays or 0, 2 ** (16 if format == "webp" else 31) - 1):
         return f"plays {plays}"
@@ -256,6 +256,14 @@ def times_of(frames):
     """Whole milliseconds, without adding up what is lost by rounding"""
     ends = [math.floor(sum((f.time for f in frames[:i + 1]), Fraction(1, 2))) for i in range(len(frames))]
     return [min(2 ** 24 - 1, b - a) for a, b in zip([0, *ends], ends)]
+
+
+def ties(frames):
+    """Whether each frame begins or ends almost in the middle between two milliseconds. The clock of our package has
+    parts of a millisecond, so it may take the other one."""
+    ends = [sum((f.time for f in frames[:i]), Fraction(0)) for i in range(len(frames) + 1)]
+    middle = [abs(end % 1 - Fraction(1, 2)) <= Fraction(1, 1000) for end in ends]
+    return [a or b for a, b in zip(middle, middle[1:])]
 
 
 def differ(screens, case, tolerance, mixed=False, opaque=False):
@@ -529,7 +537,8 @@ def by_pillow(case, played):
         return played
     screens, _, plays, _ = played
     # Pillow only keeps the upper byte of most samples with 16 bits.
-    d = differ(screens, case, ONE if case.rounded else NOTHING, case.mixed)
+    # Screens of an animation have whole levels here, too.
+    d = differ(screens, case, NOTHING if not case.rounded else 1 + NOTHING if len(case.frames) > 1 else ONE, case.mixed)
     return d or f"plays {plays}" * (len(case.frames) > 1 and plays != (case.plays or 0))
 
 

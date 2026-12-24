@@ -333,7 +333,6 @@ PROMISE(
 	}
 }
 
-/* Only the first byte of 16-bit samples counts. */
 STEP void
 sample_pixels(const PngReader *r, uint8_t *out)
 PROMISE(
@@ -353,6 +352,40 @@ PROMISE(
 	{
 		remember(in, line);
 		wasm_v128_store64_lane(out + x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in), order), opaque), 0);
+	}
+}
+
+/* The nearest levels for 16-bit samples: v / 257 rounded. With v = 257 * a + b, where
+ * a is the upper byte, this is one more than a if b > 128, and one less if b < -128.
+ * The upper half of all samples never has the former, and the other half never the latter. */
+INLINE vec
+nearest_levels(vec v)
+{
+	const vec rest = wasm_i16x8_sub(v, wasm_u16x8_shr(v, 8));
+	return wasm_u16x8_shr(wasm_i16x8_add(rest, wasm_i16x8_sub(wasm_i16x8_splat(127), wasm_i16x8_shr(v, 15))), 8);
+}
+
+/* Samples with 16 bits */
+STEP void
+deep_pixels(const PngReader *r, uint8_t *out)
+PROMISE(
+	needs(SAMPLED(r) && !r->entries && PNG_PIXELS(r) && A_ROW(r, out))
+	writes(whole(r->pixels))
+)
+{
+	const uint8_t *const line = samples(r, r->y), *in = line;
+	const int step = 2 * r->step, bytes = 4 * r->w;
+	const vec order = r->order, opaque = r->opaque;
+	for (int x = 0; x < bytes; x += 8, in += step)
+	LOOP(
+		writes(x, in, whole(out))
+		keeps(x >= 0 && x <= bytes + 4 && x % 8 == 0 && together(in, line) && moved(in, line) == PNG_STEPS(r, x / 4))
+		lessens(bytes + 4 - x)
+	)
+	{
+		remember(in, line);
+		const vec levels = nearest_levels(wasm_i8x16_swizzle(wasm_v128_load(in), order));
+		wasm_v128_store64_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(levels, levels), opaque), 0);
 	}
 }
 
@@ -444,6 +477,8 @@ PROMISE(
 		sample_row(r, in, filter);
 		if (r->entries)
 			table_row(r, out);
+		else if (r->depth == 16)
+			deep_pixels(r, out);
 		else
 			sample_pixels(r, out);
 	}
@@ -787,12 +822,13 @@ PROMISE(
 	r->direct = r->depth == 8 && r->type & RGB && r->type != PALETTE;
 	r->step = (bits + 7) / 8;
 	r->stride = 1 + (r->w * bits + 7) / 8;
-	/* The channels of each pixel for blue, green, red and alpha */
+	/* The channels of each pixel for blue, green, red and alpha. Samples with
+	 * two bytes begin with the upper one, but not the numbers here. */
 	const int color = r->type & RGB ? 1 : 0, bytes = r->depth == 16 ? 2 : 1;
 	int8_t order[16];
 	for (int i = 0; i < 16; i++) {
-		const int channel = i % 4 == 3 ? channels[r->type] - 1 : color * (2 - i % 4);
-		order[i] = i / 4 * r->step + channel * bytes;
+		const int at = i / bytes, channel = at % 4 == 3 ? channels[r->type] - 1 : color * (2 - at % 4);
+		order[i] = at / 4 * r->step + channel * bytes + (bytes > 1 && !(i & 1));
 	}
 	r->order = wasm_v128_load(order);
 	r->opaque = wasm_i32x4_splat(r->type == GRAY_ALPHA || r->type == RGBA ? 0 : 0xff000000);
