@@ -467,23 +467,15 @@ ink_row(const Ink *ink, uint32_t *row, int count, int x, int y)
 
 /* ---- Shapes ---- */
 
-void
-paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
+/* Paint what is in this area. It has at most MOST_SIDE columns. */
+static void
+paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area)
 {
-	const Transform *m = &s->place;
-	Box box = outline_bounds(s->outline, m);
-	if (s->line && !is_empty(&box)) {
-		const double reach = stroke_reach(s->line), x = reach * hypot(m->a, m->c), y = reach * hypot(m->b, m->d);
-		box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
-	}
-	const Area area = common_area(area_of(&box), c->open);
-	if (no_area(area) || (ink->kind == INK_COLOR && !ink->color))
-		return;
 	const int width = area.right - area.left, most = b->count / (width + 2);
 	for (int top = area.top, height; top < area.bottom; top += height) {
 		height = area.bottom - top < most ? area.bottom - top : most;
 		Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp };
-		Transform place = *m;
+		Transform place = s->place;
 		place.e -= area.left;
 		place.f -= top;
 		if (s->line)
@@ -508,6 +500,25 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 			ink_row(ink, b->row + from, to - from, area.left + from, top + y);
 			paint_row(pixel_at(c, area.left + from, top + y), b->row + from, 0, cells + from, to - from, s->even_odd);
 		}
+	}
+}
+
+void
+paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
+{
+	const Transform *m = &s->place;
+	Box box = outline_bounds(s->outline, m);
+	if (s->line && !is_empty(&box)) {
+		const double reach = stroke_reach(s->line), x = reach * hypot(m->a, m->c), y = reach * hypot(m->b, m->d);
+		box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
+	}
+	const Area area = common_area(area_of(&box), c->open);
+	if (no_area(area) || (ink->kind == INK_COLOR && !ink->color))
+		return;
+	/* The layers of filters can be wider than any picture. */
+	for (int left = area.left; left < area.right; left += MOST_SIDE) {
+		const int right = area.right - left < MOST_SIDE ? area.right : left + MOST_SIDE;
+		paint_area(c, b, s, ink, (Area) { left, area.top, right, area.bottom });
 	}
 }
 

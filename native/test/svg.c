@@ -1118,6 +1118,23 @@ files(void)
 	}
 }
 
+/* A filter needs pixels that are far outside of the picture. So the layer of
+ * its element is wider than any picture. */
+static void
+wide_layers(void)
+{
+	for (int height = 4; height; height /= 4)
+		for (int i = 0; i < 2; i++) {
+			length = 0;
+			add("<svg xmlns='http://www.w3.org/2000/svg' width='8192' height='%d'><linearGradient id='a'>" STOPS "</linearGradient>"
+				"<rect x='-9000' width='30000' height='4' fill='%s' filter='blur(500px)'/></svg>", height, i ? "url(#a)" : "red");
+			Drawing g = draw_file(0, 0, DRAW_PIXELS);
+			if (g.width != 8192 || g.height != height || !g.pixels || !g.pixels[0] || !g.pixels[8191])
+				fail("wide layer: %d, %d %d", g.status, g.width, g.height);
+			close_drawing(&g);
+		}
+}
+
 /* Every name in the lists has to be found. */
 static void
 names(void)
@@ -1481,6 +1498,7 @@ main(int argc, char **argv)
 	cleaned();
 	same_places();
 	long_files();
+	wide_layers();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();
