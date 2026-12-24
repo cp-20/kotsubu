@@ -459,6 +459,35 @@ other_color(File f, const uint8_t *expected, const uint8_t *found)
 	return i;
 }
 
+/* libwebp goes on behind the end of a chunk if its data aren't complete. It also refuses
+ * reserved bits in the header of the transparency, which readers must ignore (RFC 9649,
+ * 2.7.1.2). So it gets a copy that ends with the picture and doesn't have these bits. */
+static File
+for_library(File f, const WebpPicture *p)
+{
+	const size_t size = p->data.at + p->data.size;
+	const File copy = { malloc(size), size };
+	memcpy(copy.data, f.data, size);
+	memcpy(copy.data + 4, &(uint32_t) { size - 8 }, 4);
+	if (p->alpha.size)
+		copy.data[p->alpha.at] &= 0x1f;
+	return copy;
+}
+
+/* Does a chunk go on behind the end? We refuse such a file, but libwebp doesn't look at what
+ * is behind the picture. */
+static int
+incomplete(File f)
+{
+	uint32_t size;
+	for (size_t at = 12; at + 8 <= f.size; at += 8 + size + (size & 1)) {
+		memcpy(&size, f.data + at + 4, sizeof(size));
+		if (size > f.size - at - 8)
+			return 1;
+	}
+	return 0;
+}
+
 static void
 check(File f, const char *name, int whole)
 {
@@ -467,17 +496,18 @@ check(File f, const char *name, int whole)
 		const size_t size = (size_t) 4 * w * h;
 		uint8_t *const expected = malloc(size);
 		Taken t = { malloc(size), w, h, 0 };
-		const int good = !!WebPDecodeBGRAInto(f.data, f.size, expected, size, 4 * w);
 		WebpFile about;
 		const int found = !webp_file(&about, f.data, f.size), status = found ? webp_read(f.data, &about.still, take, &t) : 422;
-		if (found && !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size))
+		const File known = found ? for_library(f, &about.still) : f;
+		const int good = !!WebPDecodeBGRAInto(known.data, known.size, expected, size, 4 * w);
+		if (found ? !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size) : good && incomplete(f))
 			unclear++;
 		else if (status != (good ? 0 : 422))
 			fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
 		else if (good) {
 			size_t at = 0;
 			if (!about.still.lossless)
-				at = other_color(f, expected, t.pixels);
+				at = other_color(known, expected, t.pixels);
 			else
 				while (at < size / 4 && !memcmp(expected + 4 * at, t.pixels + 4 * at, 4))
 					at++;
@@ -488,6 +518,8 @@ check(File f, const char *name, int whole)
 			fail("%s, %d x %d: refused", name, w, h);
 		accepted += good;
 		refused += !good;
+		if (found)
+			free(known.data);
 		free(expected);
 		free(t.pixels);
 	}
@@ -530,7 +562,8 @@ check_planes(File f)
 	uint8_t *const planes = malloc(size), *const expected = malloc(size);
 	const int status = webp_read_planes(f.data, p, w, h, orientation, planes);
 	int found_w, found_h, y_stride, color_stride;
-	uint8_t *u, *v, *const y = WebPDecodeYUV(f.data, f.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
+	const File known = for_library(f, p);
+	uint8_t *u, *v, *const y = WebPDecodeYUV(known.data, known.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
 	if (status != (y ? 0 : 422))
 		fail("%d x %d: status %d for planes, but libwebp %s them", p->w, p->h, status, y ? "reads" : "refuses");
 	else if (y) {
@@ -542,6 +575,7 @@ check_planes(File f)
 		planes_read++;
 	}
 	WebPFree(y);
+	free(known.data);
 	free(planes);
 	free(expected);
 }
