@@ -21,11 +21,61 @@ cos(double x)
 	return nondet_double();
 }
 
+/* Only these limits of a root matter. */
+double
+sqrt(double x)
+{
+	const double root = nondet_double();
+	__CPROVER_assume(!(x >= 0) || (root >= 0 && (root <= 1e3 || x > 1e6) && (root <= 1e6 || x > 1e12)));
+	return root;
+}
+
 double
 hypot(double x, double y)
 {
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+pow(double x, double y)
+{
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+exp(double x)
+{
 	(void) x;
-	(void) y;
+	return nondet_double();
+}
+
+float
+sqrtf(float x)
+{
+	(void) x;
+	return nondet_float();
+}
+
+float
+powf(float x, float y)
+{
+	(void) x, (void) y;
+	return nondet_float();
+}
+
+double
+fmod(double x, double y)
+{
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+atan2(double y, double x)
+{
+	(void) y, (void) x;
 	return nondet_double();
 }
 

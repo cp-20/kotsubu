@@ -27,8 +27,9 @@ further options: "Proof: inline f g; unwind f.0:9; object-bits 12; values".
 give any result, except with "values" (see wasm_simd128.h). "choose" is for
 functions that look something up in a large table (see contracts.h). "trusted"
 takes the promise without a proof. It is for tiny functions with a fact that
-CBMC can't express, such as that all pointers in a list are valid. --missing
-names them.
+CBMC can't express, such as that all pointers in a list are valid, and as long as
+nobody has proven a promise that others need. --missing names them, and it also
+lists what only they contain.
 """
 import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
@@ -235,7 +236,8 @@ def main():
         jobs, inside = {}, set()
         for unit in units:
             for name in unit.promises.keys() & unit.functions.keys():
-                inside |= {(unit.functions[f][:2]) for f in unit.reached(name)[1] & unit.functions.keys()}
+                if "trusted" not in options_of(unit, name):
+                    inside |= {(unit.functions[f][:2]) for f in unit.reached(name)[1] & unit.functions.keys()}
                 # A function of a header is proven once.
                 if name not in jobs or unit.path.stem == unit.functions[name][0].stem:
                     if name in jobs and jobs[name].functions[name][:2] != unit.functions[name][:2]:
