@@ -890,7 +890,8 @@ def check_refused(files, rules):
 def check_damaged():
     rules, files = zip(*((rule, File(name, vp8, 48, 48)) for rule, name, vp8 in damaged()))
     assert definition(files) == list(rules)
-    text = "".join(path.read_text() for path in (ROOT / "native/proofs/Spec").glob("Vp8*.lean"))
+    # Vp8l.lean is about the lossless format.
+    text = "".join(path.read_text() for path in (ROOT / "native/proofs/Spec").glob("Vp8[.A-Z]*"))
     assert set(rules) == set(re.findall('rule "(.*?)"', text)), "there is a file for each rule"
     print("Files that break a rule:")
     check_refused(files, rules)
