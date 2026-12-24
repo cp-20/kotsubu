@@ -144,6 +144,7 @@ put_marked(uint32_t *dst, vec pixels, uint16_t *marks, int x)
 /* The last pixels of a row, up to `end` */
 static void
 put_last(uint32_t *row, vec pixels, uint16_t *marks, int x, int end)
+PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 {
 	uint32_t old[4] = { 0 }, new[4] = { 0 };
 	wasm_v128_store(new, pixels);
@@ -392,7 +393,7 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 		return NULL;
 	*s = (Shrink) { .w = w, .h = h, .out_w = out_w, .out_h = out_h,
 		.half = w == 2 * out_w && h == 2 * out_h };
-	s->marks = calloc(MARK_WORDS(out_w) * out_h + 1, sizeof(*s->marks));
+	s->marks = calloc(product(out_h, MARK_WORDS(out_w)) + 1, sizeof(*s->marks));
 	if (!s->marks) {
 		shrink_free(s);
 		return NULL;
@@ -428,29 +429,28 @@ shrink_free(Shrink *s)
 	free(s);
 }
 
-/* The samples of a side of `to` which are at least partly above those from
- * start to end of the side `from` */
-static Window
-samples_above(int start, int end, int from, int to)
-PROMISE(
-	needs(start >= 0 && start < end && end <= from && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
-	writes()
-	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= to)
-)
-{
-	/* These limits are never reached either. */
-	const int last = between(1, (end * to + from - 1) / from, to);
-	return (Window) { between(0, start * to / from, last - 1), last };
-}
-
 /* Reduce the parts of a new row which are above words with marks. */
 static void
-update_row(Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row)
+update_row(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row)
+PROMISE(
+	needs(SHRINK(s))
+	needs(SHRINK_SOURCE(s, pixels))
+	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
+	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(s->w) && object(marks, 2 * MARK_WORDS(MOST_SAMPLES)))
+	writes(whole(row), whole(s->marks); IF_ANY(s->sums))
+)
 {
 	const int w = s->w, h = s->h, out_w = s->out_w;
-	uint16_t *const changed = s->marks + y * MARK_WORDS(out_w);
+	uint16_t *const changed = s->marks + line_start(y, s->out_h, MARK_WORDS(out_w));
 	int done = 0;
-	for (Words r = marked_words(marks, words.start, words.end); r.start < r.end; r = marked_words(marks, r.end, words.end)) {
+	exchanged(w, h);
+	for (Words r = { .end = words.start }; (r = marked_words(marks, r.end, words.end)).start < r.end;)
+	LOOP(
+		writes(r, done, whole(row), whole(s->marks); IF_ANY(s->sums))
+		keeps(r.end >= 0 && r.end <= words.end && done >= 0 && done <= out_w && (done % 4 == 0 || done == out_w))
+		lessens(words.end - r.end)
+	)
+	{
 		const Window columns = samples_above(16 * r.start, between(0, 16 * r.end, w), w, out_w);
 		/* Whole vectors, and not those of the part before */
 		const int x = larger(columns.start & ~3, done), end = between(0, PADDED(columns.end), out_w);
@@ -466,7 +466,7 @@ update_row(Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Word
 }
 
 Rect
-shrink_update(Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint8_t *canvas)
+shrink_update(const Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint8_t *canvas)
 {
 	const uint32_t *const pixels = (const uint32_t *) src;
 	uint32_t *const out = (uint32_t *) canvas;
@@ -475,17 +475,24 @@ shrink_update(Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint
 		return (Rect) { 0 };
 	const Window rows = samples_above(r.y, r.y + r.h, h, out_h);
 	const Words words = words_of(r.x, r.x + r.w);
-	const int stride = MARK_WORDS(out_w);
-	uint16_t line[MARK_WORDS(MOST_SAMPLES)];
+	const int stride = MARK_WORDS(out_w), source = MARK_WORDS(w);
 	exchanged(w, h);
 	exchanged(out_w, out_h);
+	(void) product(1, source);
 	for (int y = rows.start; y < rows.end; y++)
+	COUNTS(y, rows.end, whole(canvas), whole(s->marks); IF_ANY(s->sums))
 	{
 		const Window below = samples_above(y, y + 1, out_h, h);
-		const int top = larger(below.start, r.y), bottom = between(0, below.end, r.y + r.h);
-		memset(s->marks + y * stride, 0, 2 * stride);
-		join_marks(marks + top * MARK_WORDS(w), MARK_WORDS(w), bottom - top, words, line);
+		const int top = larger(below.start, r.y), bottom = between(0, below.end, r.y + r.h), count = bottom - top;
+		memset(s->marks + line_start(y, out_h, stride), 0, 2 * stride);
+		if (count <= 0)
+			continue;
+		uint16_t line[MARK_WORDS(MOST_SAMPLES)];
+		const uint32_t from = lines_start(top, count, h, source);
+		adds_up(count - 1, 1, count, source);
+		join_marks(marks + from, source, count, words, line);
 		update_row(s, pixels, y, line, words, out + line_start(y, out_h, out_w));
 	}
+	inside(rows.end, out_h - rows.end, out_h, stride);
 	return marked_rect(s->marks, stride, (Rect) { 0, rows.start, out_w, rows.end - rows.start });
 }

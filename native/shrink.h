@@ -19,7 +19,7 @@ typedef struct {
 } Shrink;
 
 /* What the proofs have to know about it. Its buffers belong to it. */
-#define SHRINK(s) (object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && \
+#define SHRINK(s) (object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && SHRINK_MARKS(s) && \
 	((s)->half ? (s)->rows == NULL && (s)->columns == NULL && (s)->sums == NULL : \
 		SHRINK_ROWS(s) && SHRINK_COLUMNS(s) && SHRINK_SUMS(s)))
 #define SHRINK_SIZES(s) ((s)->out_w >= 1 && (s)->out_w <= (s)->w && (s)->w <= MOST_SAMPLES && \
@@ -29,16 +29,16 @@ typedef struct {
 #define SHRINK_COLUMNS(s) ((s)->column_pairs >= 1 && (s)->column_pairs <= MOST_PAIRS && \
 	PAIR_TABLE((s)->columns, (s)->out_w, (s)->column_pairs) && \
 	PLACED((s)->columns, ALL_PAIRS((s)->out_w, (s)->column_pairs), (s)->w, 8))
+#define SHRINK_WORDS(s) PRODUCT((s)->out_h, MARK_WORDS((s)->out_w))
+#define SHRINK_MARKS(s) (SHRINK_WORDS(s) <= 1 << 23 && object((s)->marks, 2 * SHRINK_WORDS(s) + 2))
 /* The last vectors of a row can pass its end. */
 #define SHRINK_SUMS(s) object((s)->sums, 8 * (s)->w + 64)
-#define SHRINK_OWNED(s) (OWNED((s)->rows) && OWNED((s)->columns) && OWNED((s)->sums))
+#define SHRINK_OWNED(s) (OWNED((s)->rows) && OWNED((s)->columns) && OWNED((s)->sums) && OWNED((s)->marks))
 /* The bytes of all its blocks */
-#define SHRINK_BYTES(s) (sizeof(Shrink) + ((s)->half ? 0 : \
+#define SHRINK_BYTES(s) (sizeof(Shrink) + 2 * SHRINK_WORDS(s) + 2 + ((s)->half ? 0 : \
 	TABLE_BYTES((s)->out_h, (s)->row_pairs) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + 8 * (s)->w + 64))
 /* Vectors also read 16 bytes behind the source. */
 #define SHRINK_SOURCE(s, src) (PRODUCT((s)->w, (s)->h) <= 1 << 26 && object(src, 4 * PRODUCT((s)->w, (s)->h) + 16))
-#define IN_CANVAS(r, width, height) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
-	(r).x <= (width) - (r).w && (r).y <= (height) - (r).h)
 
 /* For canvases with only opaque pixels and zeros, and 16 more bytes behind
  * them. Each new pixel is the average of the area below it. With grid, a
@@ -58,17 +58,18 @@ void shrink_free(Shrink *s)
 PROMISE(
 	needs(s == NULL || (object(s, sizeof(Shrink)) && SHRINK_OWNED(s)))
 	writes(heap)
-	frees(s != NULL: s, s->rows, s->columns, s->sums)
+	frees(s != NULL: s, s->rows, s->columns, s->sums, s->marks)
 );
 
 /* Update canvas for the pixels of src which changed: only those with marks in
  * this rectangle. Returns the rectangle that is different now, which is empty
  * if there is no difference. s->marks has the marks in its rows. */
-Rect shrink_update(Shrink *s, const uint8_t *src, Rect changed, const uint16_t *marks, uint8_t *canvas)
+Rect shrink_update(const Shrink *s, const uint8_t *src, Rect changed, const uint16_t *marks, uint8_t *canvas)
 PROMISE(
 	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
+	needs(PRODUCT(s->h, MARK_WORDS(s->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(s->h, MARK_WORDS(s->w))))
 	needs(PRODUCT(s->out_w, s->out_h) <= 1 << 26 && object(canvas, 4 * PRODUCT(s->out_w, s->out_h)))
-	writes(whole(canvas); IF_ANY(s->sums))
+	writes(whole(canvas), whole(s->marks); IF_ANY(s->sums))
 	gives(IN_CANVAS(returned, s->out_w, s->out_h))
 );
 /* The same without marks for a source of the same size, with any alpha. */

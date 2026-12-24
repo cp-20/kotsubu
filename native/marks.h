@@ -2,6 +2,9 @@
  * 16 pixels of a row. The first pixel has the lowest bit. */
 #pragma once
 #include <stdint.h>
+#include "contracts.h"
+#include "lanczos.h"
+#include "lines.h"
 #include "rect.h"
 
 /* The words of a row of w pixels */
@@ -22,17 +25,53 @@ words_of(int x, int end)
 /* The first words from `start` to `end` which are not zero, if there are any */
 static inline Words
 marked_words(const uint16_t *row, int start, int end)
+PROMISE(
+	needs(start >= 0 && start <= 1 << 16 && end >= 0 && end <= 1 << 16 && (start >= end || object(row, 2 * end)))
+	writes()
+	gives(returned.start >= start && returned.start <= returned.end && (returned.end <= end || returned.start == returned.end))
+)
 {
 	while (start < end && !row[start])
+	COUNTS(start, end)
 		start++;
-	Words r = { start, start };
-	while (r.end < end && row[r.end])
-		r.end++;
-	return r;
+	int behind = start;
+	while (behind < end && row[behind])
+	COUNTS(behind, end)
+		behind++;
+	return (Words) { start, behind };
 }
 
 /* Join these words of so many rows, which are `stride` words apart. */
-void join_marks(const uint16_t *marks, int stride, int rows, Words words, uint16_t *out);
+void join_marks(const uint16_t *marks, int stride, int rows, Words words, uint16_t *out)
+PROMISE(
+	needs(stride >= 0 && stride <= MARK_WORDS(MOST_SAMPLES) && rows >= 1 && rows <= MOST_SAMPLES)
+	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(MOST_SAMPLES))
+	needs(PRODUCT(rows - 1, stride) <= 1 << 23 && object(marks, 2 * (PRODUCT(rows - 1, stride) + words.end)) && object(out, 2 * words.end))
+	writes(bytes(out, 2 * words.end))
+);
 /* The smallest rectangle with all marks of a picture whose rows have this many
- * words. Only the words around r count. */
-Rect marked_rect(const uint16_t *marks, int stride, Rect r);
+ * words. There are none in the words around r which are not in r. */
+Rect marked_rect(const uint16_t *marks, int stride, Rect r)
+PROMISE(
+	needs(stride >= 1 && stride <= MARK_WORDS(MOST_SAMPLES) && r.x >= 0 && r.y >= 0 && r.w >= 0 && r.h >= 0)
+	needs(r.x <= 16 * stride - r.w && r.y <= MOST_SAMPLES - r.h && r.w <= 16 * stride && r.h <= MOST_SAMPLES)
+	needs(PRODUCT(r.y + r.h, stride) <= 1 << 23 && object(marks, 2 * PRODUCT(r.y + r.h, stride)))
+	writes()
+	gives(returned.x >= 0 && returned.y >= 0 && returned.w >= 0 && returned.h >= 0)
+	gives(returned.x <= r.x + r.w - returned.w && returned.y <= r.y + r.h - returned.h)
+);
+
+/* The samples of a side of `to` which are at least partly above those from
+ * start to end of the side `from` */
+static inline Window
+samples_above(int start, int end, int from, int to)
+PROMISE(
+	needs(start >= 0 && start < end && end <= from && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
+	writes()
+	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= to)
+)
+{
+	/* These limits are never reached either. */
+	const int last = between(1, (end * to + from - 1) / from, to);
+	return (Window) { between(0, start * to / from, last - 1), last };
+}
