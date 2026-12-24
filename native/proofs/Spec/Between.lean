@@ -184,7 +184,7 @@ def planeAxis (per : Nat) (mirrored : Bool) (samples : Nat) (extent : Rat) (out 
 
     Where only samples of one color count, an opaque one stays exactly the same. A translucent
     one can change a bit by rounding, but in the same way everywhere: for averages, this only
-    depends on the weights of the rows, whatever their order is. -/
+    depends on how much each row counts, whatever their order is. -/
 def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) : Bool :=
   match r with
   | none => small.both Color.same (turned orientation screen)
@@ -193,8 +193,9 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
     let off := r.off screen
     let both : Grid (Light × Light) := .make means.w means.h fun x y => (means.at x y, off.at x y)
     let flat := r.flat (screen.map fun c => if c.a = 0 then default else c)
-    let rows := r.down.toArray.map fun w => if r.kernel = .lanczos then [] else (w.values.filter (· ≠ 0)).mergeSort
-    let alike : Grid (Option (Color × List Int)) := .make flat.w flat.h fun x y =>
+    let rows := r.down.toArray.map fun w => if r.kernel = .lanczos then [] else
+      ((w.values.filter (· ≠ 0)).map fun (n : Int) => (n : Rat) / w.sum).mergeSort
+    let alike : Grid (Option (Color × List Rat)) := .make flat.w flat.h fun x y =>
       (flat.at x y).bind fun color => if color.a = 0 then none else some (color, rows[y]!)
     small.both (fun c (mean, off) => c.stands mean off) (turned orientation both) &&
     small.both (fun c color => color.all fun (color : Color) => color.a < 255 || c = color) (turned orientation flat) &&

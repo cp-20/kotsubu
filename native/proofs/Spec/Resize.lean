@@ -115,10 +115,10 @@ def inProportion (shares weights : List Rat) : Bool :=
     at least `each`. So only the two samples at its ends can count a bit too much, or too little.
 
     Lanczos has another weight for each sample. The first ones, however many, always have the
-    nearest sum to their part of the whole sum. So their errors never add up. What remains
-    is about 1 / 20 of a level for each sample that a pixel covers, if all their values are as
-    unfavourable as possible: up to 17 levels if one pixel covers a column of 8192 black and
-    white ones that were chosen for this. -/
+    nearest sum to their part of the whole sum. So their errors never add up: a mean changes by at
+    most 0.501 / w.sum times the sum of all steps from one sample to the next
+    (`Weights.lanczos_close` in Meaning.lean). If one pixel covers a column of 8192 black and
+    white ones that were chosen for this, it can be more than 20 levels. -/
 def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) (each : Nat := 1) : Bool :=
   let shares := (List.range a.samples).map (k.share a i)
   let weights := (List.range a.samples).map fun j => (w.at j : Rat)
@@ -179,18 +179,22 @@ def Reduction.means [Mean α] [Inhabited α] (r : Reduction) : Grid α → Grid 
     and almost all of them have a weight of at least 3. So alpha changes by less than 0.4 in
     the end, and stays as it is where all pixels have the same.
 
-    Rows without any light of a color for the new pixel have nothing to round. -/
+    Pixels without any light of a color have nothing to round, so they don't count. -/
 def Reduction.off (r : Reduction) (screen : Picture) : Grid Light :=
-  let across := r.across.toArray.map Weights.used
+  let across := r.across.toArray
   let down := r.down.toArray
   let opaque' := Array.ofFn fun row : Fin screen.h => (List.range screen.w).all fun x => (screen.at x row).a = 255
   let error (channel : Color → UInt8) (each : Rat) : Grid Rat :=
-    let light : Grid Bool := .make across.size screen.h fun x row => across[x]!.any fun j =>
-      (screen.at j row).a ≠ 0 && channel (screen.at j row) ≠ 0
+    let light (row j : Nat) : Bool := (screen.at j row).a ≠ 0 && channel (screen.at j row) ≠ 0
+    -- How much of a new pixel gets its light from rounded products in this row, or none if
+    -- there is no light
+    let rounded : Grid (Option Rat) := .make across.size screen.h fun x row =>
+      let lit := across[x]!.used.filter (light row)
+      if lit.isEmpty then none else if r.kernel = .lanczos || opaque'[row]! then some 0 else
+        some (total (lit.map fun j => (across[x]!.at j : Rat) / across[x]!.sum))
     .make across.size down.size fun x y =>
-      let rows := down[y]!.used.filter (light.at x ·)
-      let products := if r.kernel = .lanczos then 0 else (rows.filter fun row => !opaque'[row]!).length
-      if rows.isEmpty then 0 else 0.02 + each * products / down[y]!.sum
+      let rows := down[y]!.used.filterMap (rounded.at x ·)
+      if rows.isEmpty then 0 else 0.02 + each * total rows / down[y]!.sum
   let (red, green, blue, alpha) := (error (·.r) 1.5, error (·.g) 1.5, error (·.b) 1.5, error (·.a) 1)
   .make across.size down.size fun x y => ⟨red.at x y, green.at x y, blue.at x y, alpha.at x y⟩
 

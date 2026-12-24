@@ -141,14 +141,16 @@ def Trusted.kind (t : Trusted) (f : File) : Option Kind :=
   (signature f).or (if t.svg f then some .svg else none)
 
 /-- Can this drawing have w × h pixels in this box? It keeps its proportions, and both sides
-    are rounded down to whole pixels. A program can't calculate the exact scale. So it adds
-    10^-8 before that, or else a side of 100 could become 99. -/
+    are rounded down to whole pixels, but have at least one. A program can't calculate the exact
+    scale. So it adds 10^-8 before that, or else a side of 100 could become 99. The exact sides
+    can need up to twice as much, but always the same for both. -/
 def Drawing.fits (d : Drawing) (width height : Option Nat) (w h : Nat) : Bool :=
   let most := (width.map (· / d.w)).toList ++ (height.map (· / d.h)).toList
   let scale := (if d.scalable && !most.isEmpty then most else 1 :: most).min?.getD 1
-  [(w, d.w), (h, d.h)].all fun (n, side) =>
-    let whole (x : Rat) : Nat := max 1 x.floor.toNat
-    whole (side * scale) ≤ n && n ≤ whole (side * scale + 2 / 10 ^ 8)
+  let sides := [(w, d.w * scale), (h, d.h * scale)]
+  -- The least number that makes both sides long enough
+  let more : Rat := sides.foldl (fun most (n, side) => if n ≤ 1 then most else max most (n - side)) 0
+  0 < d.w && 0 < d.h && more ≤ 2 / 10 ^ 8 && sides.all fun (n, side) => n = max 1 (side + more).floor.toNat
 
 /-- The size before that, in whole pixels -/
 def Drawing.original (d : Drawing) : Nat × Nat :=
@@ -159,6 +161,9 @@ def Drawing.original (d : Drawing) : Nat × Nat :=
 #guard Drawing.fits ⟨300, 200, true⟩ (some 600) none 600 400 && Drawing.fits ⟨3, 2, true⟩ none none 3 2
 #guard Drawing.fits ⟨3, 2, true⟩ (some 100) (some 50) 75 50 && !Drawing.fits ⟨3, 2, true⟩ (some 100) (some 50) 100 66
 #guard !Drawing.fits ⟨2, 2, false⟩ none none 1 1 && !Drawing.fits ⟨2, 2, false⟩ none none 1 2
+-- Equal sides stay equal, also if they almost have another whole number.
+#guard [(1, 1), (2, 2), (1, 2)].map (fun (w, h) => Drawing.fits ⟨2 - 1 / 10 ^ 8, 2 - 1 / 10 ^ 8, false⟩ none none w h) = [true, true, false]
+#guard Drawing.fits ⟨101 - 1 / 10 ^ 9, 1 / 9, false⟩ none none 101 1 && !Drawing.fits ⟨0, 2, false⟩ none none 1 2
 #guard (Drawing.mk (100 + 1 / 2) (1 / 4) false).original = (101, 1)
 
 /-- What is in the file of a request. Whatever another program says, a file has the kind of

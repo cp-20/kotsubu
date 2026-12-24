@@ -212,14 +212,21 @@ def halfClear (hidden : UInt8) : Picture := column ((List.range 64).map fun y =>
 #guard [0, 255].all fun hidden =>
   let p := column ((List.range 64).map fun y => if y < 32 then gray 254 else gray hidden 0)
   weighted .average (pairs 3 3) p (gray 254 128) = [] && weighted .average (pairs 3 3) p (gray 252 128) ≠ []
--- Rounding can change a translucent color, but in the same way everywhere.
-def twoTimes (first second : Color) : List String :=
+-- Rounding can change a translucent color, but in the same way everywhere, whatever the unit of
+-- the weights is.
+def twoTimes (first second : Color) (weight : Int := 3) : List String :=
   let (p, q) := (plain 1 128 (gray 99 254), column [first, second])
   faults { png with height := some 2 } (picture p) (picture q)
     { frames [p] [q] with reductions := [{ kernel := .average, across := [⟨0, [2 ^ 14]⟩]
-                                           down := [⟨0, .replicate 64 3⟩, ⟨64, .replicate 64 3⟩] }] }
+                                           down := [⟨0, .replicate 64 3⟩, ⟨64, .replicate 64 weight⟩] }] }
 #guard twoTimes (gray 99 254) (gray 99 254) = [] && twoTimes (gray 98 254) (gray 98 254) = []
-#guard twoTimes (gray 98 254) (gray 100 254) = ["the result has weighted means of the pixels"]
+#guard [3, 4].all fun weight => twoTimes (gray 98 254) (gray 100 254) weight = ["the result has weighted means of the pixels"]
+-- Only pixels with some light have something to round. Here that's a white column of 64.
+def oneColumn (v : UInt8) : List String :=
+  let (p, q) := (.make 64 64 fun x _ => if x = 0 then gray 255 else default, pixel v 4)
+  faults { png with width := some 1 } (picture p) (picture q)
+    { frames [p] [q] with reductions := [{ kernel := .average, across := [⟨0, .replicate 64 256⟩], down := [⟨0, .replicate 64 3⟩] }] }
+#guard oneColumn 255 = [] && oneColumn 205 = ["the result has weighted means of the pixels"]
 
 /-- A row of 8192 pixels becomes a single one, and each of them has this weight. -/
 def longRow (weight : Int) : Bool :=
