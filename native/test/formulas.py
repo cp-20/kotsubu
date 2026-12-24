@@ -457,6 +457,13 @@ def short(x):
     return z3.If(x < -32768, z3.BitVecVal(-32768, 32), z3.If(x > 32767, z3.BitVecVal(32767, 32), x))
 
 
+def is_zero(machine, values):
+    """Whether this way through the code is only for zeros here"""
+    solver = z3.Solver()
+    solver.add(machine.condition(), z3.Or(*(x != 0 for x in values)))
+    return solver.check() == z3.unsat
+
+
 @proof('JPEG')
 def jpeg_block(execute):
     def prepare(m):
@@ -464,7 +471,14 @@ def jpeg_block(execute):
         return IN, ABOVE, OUT
     for m in execute(prepare):
         # Row h, column v: frequencies. This first adds up the horizontal ones.
-        values = [signed(c * q) for c, q in zip(m.coefficients, m.steps)]
+        values = [c * q for c, q in zip(m.coefficients, m.steps)]
+        # There is a shorter way if only the first 4 x 4 frequencies are used.
+        others = [i for i in range(64) if i % 8 > 3 or i > 31]
+        if is_zero(m, [values[i] for i in others]):
+            for i in others:
+                yield values[i], z3.BitVecVal(0, 16)
+                values[i] = z3.BitVecVal(0, 16)
+        values = [signed(x) for x in values]
         columns = [islow(values[v::8], 1 << 10, 11) for v in range(8)]
         out = m.read(OUT, 64)
         for x in range(8):
@@ -483,10 +497,10 @@ def smaller_transform(n):
 
 # How far samples can be from the middle. Rounding to steps of up to 255 moves
 # them away from 8 bits: by the largest sums of all errors, an encoder that
-# transforms exactly gets up to 144, 231, 557 and 1018 for these sizes. So the
-# code has a bit less room than such a file can need for size 4. In all other
-# files, the numbers may wrap, which leads to other samples and nothing else.
-FARTHEST = {1: 1023, 2: 1023, 4: 511, 8: 1023}
+# transforms exactly gets up to 144, 231, 557 and 1018 for these sizes. In all
+# other files, the numbers may wrap. inverse_row() finds them, and
+# native/test/jpeg.c tests that.
+FARTHEST = {1: 1023, 2: 1023, 4: 1023, 8: 1023}
 
 
 def some_blocks(n, count):
@@ -498,16 +512,20 @@ def some_blocks(n, count):
             block = [random.uniform(-reach, reach) for _ in range(n * n)]
             steps = [chosen[f'q{8 * h + v}'] for h in range(n) for v in range(n)]
             levels = [round(float(sum(x * y for x, y in zip(row, block))) / step) for row, step in zip(inverse, steps)]
+            if n == 8:
+                levels[-1] = levels[-1] or 1
             if all(abs(sum(x * level * step for x, level, step in zip(row, levels, steps))) <= FARTHEST[n] for row in rows):
                 break
         chosen.update((f'c{b * n * n + i}', level) for i, level in enumerate(levels))
     return chosen
 
 
-@proof('JPEG', (1, CLOSE), (2, CLOSE), (4, .611), (8, .948))
+@proof('JPEG', (1, CLOSE), (2, CLOSE), (4, .721), (8, .948))
 def jpeg_reduce(execute, n, error):
     """A row of blocks that become n x n samples each. They have to be near the
-    numbers of the definition, not those which libjpeg calculates."""
+    numbers of the definition, not those which libjpeg calculates. For n = 8, this
+    is about the longer way through the code. jpeg_block shows that the shorter one
+    has the same results."""
     rows, inverse = smaller_transform(n)
     for blocks in range({1: 10, 2: 6, 4: 4, 8: 3}[n]):
         stride = blocks * n + 8
@@ -517,6 +535,8 @@ def jpeg_reduce(execute, n, error):
                         for b in range(blocks)]
             m.assumptions = [Assumption(block, rows, inverse, FARTHEST[n]) for block in m.blocks]
             m.choose = lambda: some_blocks(n, blocks)
+            if n == 8:
+                m.assumed = [level != 0 for level in levels[63::64]]
             for y in range(n):
                 m.scratch(OUT + y * stride + blocks * n, 8)
             return IN, ABOVE, blocks, OUT, stride, n

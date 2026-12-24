@@ -17,7 +17,7 @@ static void see_plane(const Plane *p, const uint8_t *rows, size_t stride, int fi
 #define inverse_1(in, quant, n, out) (see_blocks(c, in, -1), inverse_1(in, quant, n, out))
 #define inverse_2(in, quant, n, out, stride) (see_blocks(c, in, -1), inverse_2(in, quant, n, out, stride))
 #define inverse_4(in, quant, n, out, stride) (see_blocks(c, in, -1), inverse_4(in, quant, n, out, stride))
-#define inverse_8(in, quant, out, stride) (see_blocks(c, in, x), inverse_8(in, quant, out, stride))
+#define inverse_8(in, quant, out, stride, most) (see_blocks(c, in, x), inverse_8(in, quant, out, stride, most))
 #define color_row(out, y, u, v, n) \
 	(see_row((const uint8_t *const[]) { y, u, v }, n), color_row(out, y, u, v, n), see_pixels(out, y, u, v, n))
 #define interleave_row(out, r, g, b, n) \
@@ -266,6 +266,8 @@ static void
 see_blocks(const void *component, const int16_t *row, int block)
 {
 	const Component *const c = component;
+	if (!view.reader)
+		return;
 	const int i = c - view.reader->component, y = view.rows[i], n = c->size;
 	if (!view.known)
 		find_shortened();
@@ -326,10 +328,11 @@ sample(int i, int x, int y)
 	return view.model[i][y * c->width + x];
 }
 
+/* Each sample is less than 1 away. A mean of several ones is rounded once more. */
 static void
-compare_sample(int got, double want)
+compare_sample(int got, double want, int mean)
 {
-	view.wrong += add_error(&errors, got - want) > 1.2;
+	view.wrong += add_error(&errors, got - want) >= (mean ? 1.5 : 1);
 }
 
 /* A row before it becomes pixels. Colors with half the samples are
@@ -341,7 +344,7 @@ see_component(const uint8_t *samples, int i, int y, int n)
 	const int wide = list[i].h * list[i].size < list[0].h * list[0].size, tall = list[i].v * list[i].size < list[0].v * list[0].size;
 	for (int x = 0; view.exact && x < n; x++) {
 		const int u = x >> wide, v = y >> tall, next_u = u + wide * (x & 1 ? 1 : -1), next_v = v + tall * (y & 1 ? 1 : -1);
-		compare_sample(samples[x], (9 * sample(i, u, v) + 3 * sample(i, next_u, v) + 3 * sample(i, u, next_v) + sample(i, next_u, next_v)) / 16);
+		compare_sample(samples[x], (9 * sample(i, u, v) + 3 * sample(i, next_u, v) + 3 * sample(i, u, next_v) + sample(i, next_u, next_v)) / 16, wide || tall);
 	}
 }
 
@@ -405,7 +408,7 @@ see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end
 	view.wrong += plane_next(p) < first;
 	for (int y = plane_next(p); view.exact && y < end; y++)
 		for (int x = 0; x < view.reader->component[i].width; x++)
-			compare_sample(rows[(y - first) * stride + x], sample(i, x, y));
+			compare_sample(rows[(y - first) * stride + x], sample(i, x, y), 0);
 }
 
 /* Read a block of the given part of an MCU, one code after the other. Returns
@@ -1128,6 +1131,116 @@ check_large_sums(void)
 	free(f.data);
 }
 
+/* ---- The transforms alone ---- */
+
+/* Wave u with n samples, at sample x */
+static double
+wave(int u, int x, int n)
+{
+	return u ? cos((2 * x + 1) * u * M_PI / (2 * n)) / 2 : sqrt(1. / 8);
+}
+
+/* A row of blocks with n x n samples. They have to be less than 1 from the exact
+ * ones, and the nearest ones in a block that has only a first level. */
+static void
+check_row(const char *name, const int16_t *levels, const uint16_t *steps, int n, int blocks)
+{
+	static double waves[4][8][8];
+	static Error errors[4];
+	const int scale = __builtin_ctz(n), stride = UP(blocks, 8);
+	Component c = { .scale = scale, .across = blocks, .stride = stride, .sample_stride = (size_t) stride * n + SLACK };
+	for (int i = 0; i < 64; i++) {
+		c.quant[i] = i % 8 < n && i / 8 < n ? steps[i / 8 * n + i % 8] : some(1 << 16);
+		waves[scale][i / 8][i % 8] = i / 8 < n && i % 8 < n ? wave(i / 8, i % 8, n) : 0;
+	}
+	const size_t size = ROW_BYTES(stride, scale);
+	int16_t *const row = aligned_alloc(16, size);
+	uint8_t *const out = malloc(c.sample_stride * n);
+	memset(row, 0, size);
+	memcpy(row, levels, sizeof(*levels) * n * n * blocks);
+	inverse_row(&c, (const uint8_t *) row, out);
+	for (int b = 0; b < blocks; b++, levels += n * n) {
+		double rows[8][8] = { 0 };
+		int flat = 1;
+		for (int i = 0; i < n * n; i++) {
+			flat &= !i || !levels[i];
+			for (int x = 0; x < n && levels[i]; x++)
+				rows[i % n][x] += (double) levels[i] * steps[i] * waves[scale][i / n][x];
+		}
+		for (int i = 0; i < n * n; i++) {
+			double v = 128;
+			for (int k = 0; k < n; k++)
+				v += rows[k][i % n] * waves[scale][k][i / n];
+			const int got = out[i / n * c.sample_stride + n * b + i % n];
+			const double d = add_error(&errors[scale], got - fmin(fmax(v, 0), 255));
+			if (flat ? d > 0.5001 : d >= 1)
+				fail("%s: sample %d of a block with %d x %d is %f away", name, i, n, n, d);
+		}
+	}
+	free(row);
+	free(out);
+	if (!strcmp(name, "all"))
+		printf("samples of transforms: up to %.3f, %.3f, %.3f and %.3f wrong\n", errors[0].most, errors[1].most, errors[2].most, errors[3].most);
+}
+
+/* Blocks from pictures, and with levels and steps which no picture has. Those next
+ * to what the usual transforms can do are the most difficult ones. */
+static void
+check_transforms(int count)
+{
+	enum { BLOCKS = 40 };
+	static int16_t levels[64 * 4096];
+	uint16_t steps[64];
+	/* First levels alone, with all strengths up to some that are far out of range */
+	for (int n = 1; n <= 8; n *= 2)
+		for (int step = 1; step < 1 << 16; step = step < 6 ? step + 1 : 7 * step) {
+			memset(levels, 0, sizeof(levels));
+			for (int i = 0; i < 64; i++)
+				steps[i] = step;
+			for (int i = 0; i < 4096; i++)
+				levels[n * n * i] = i - 2048;
+			for (int i = 0; i < 4096; i += 512)
+				check_row("a first level", levels + n * n * i, steps, n, 512);
+		}
+	for (int round = 0; round < count; round++) {
+		const int n = 1 << some(4), kind = some(4), wide = !some(4), low = some(2) ? smaller(n, 4) : n, blocks = 1 + some(BLOCKS);
+		for (int i = 0; i < 64; i++)
+			steps[i] = 1 + some(wide ? 65535 : some(2) ? 255 : 8);
+		for (int b = 0; b < blocks; b++) {
+			int16_t *const block = levels + n * n * b;
+			/* What remains of the largest sum of strengths */
+			int left = MOST_STRENGTH(n) * (n == 8 ? 1 + some(4) : 1) + some(3) - 1;
+			const int strongest = kind == 3 && some(2) ? some(2) ? 2 : 100 : 0;
+			for (int i = 0; i < n * n; i++) {
+				const int k = i * 27 % (n * n), step = steps[k], used = k % n < low && k / n < low && !strongest;
+				int level = 0;
+				if (kind == 0)
+					level = some(3) ? 0 : (int) some(2 * 300 / step + 2) - 300 / step;
+				else if (kind == 1)
+					level = (int) some(4095) - 2047;
+				else if (used && some(8)) {
+					/* The signs of a wave that adds up in some corner, or any */
+					level = smaller(left / step, 2047);
+					if (kind == 2)
+						level = some(level + 1);
+					left -= level * step;
+					level = some(2) ? -level : level;
+				}
+				block[k] = k % n < low && k / n < low ? level : 0;
+			}
+			/* A checkerboard as bright and as dark as possible, and more */
+			if (strongest)
+				for (int i = 0; i < n * n; i++) {
+					double sum = 0;
+					for (int k = 0; k < n * n; k++)
+						sum += ((k / n + k % n) & 1 ? 128 : -128) * wave(i / n, k % n, n) * wave(i % n, k / n, n);
+					block[i] = fmin(fmax(sum * 64 / (n * n) * strongest / 2 / steps[i], -2047), 2047);
+				}
+		}
+		check_row(round == count - 1 ? "all" : "a block", levels, steps, n, blocks);
+	}
+}
+
 /* Often exactly the size of a reduced picture, and sometimes much less */
 static int
 choose_side(int side, int eighths)
@@ -1139,6 +1252,7 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
+	check_transforms(20 * n);
 	check_large_sums();
 	for (int i = 0; i < n; i++) {
 		File f = make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);

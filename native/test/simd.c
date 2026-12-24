@@ -109,7 +109,7 @@ main(void)
 	TEST(f32x4_gt, wasm_f32x4_gt(p, q)); TEST(f32x4_lt, wasm_f32x4_lt(p, q)); TEST(f32x4_ne, wasm_f32x4_ne(p, q)); TEST(f32x4_ne same, wasm_f32x4_ne(p, p)); TEST(f64x2_lt, wasm_f64x2_lt(x, y));
 	TWO(i8x16_add); TWO(i8x16_sub); TWO(u8x16_add_sat); TWO(u8x16_sub_sat); TWO(i8x16_add_sat); TWO(i8x16_sub_sat); TWO(i16x8_add_sat); TWO(u16x8_sub_sat); SHIFT(i8x16_shl); TWO(u8x16_min); TWO(u8x16_max); TWO(u8x16_avgr); ONE(i8x16_abs); TWO(i8x16_swizzle);
 	TWO(u8x16_narrow_i16x8); TWO(i8x16_narrow_i16x8);
-	TWO(i16x8_add); TWO(i16x8_sub); TWO(i16x8_mul); TWO(i16x8_min); TWO(i16x8_max); TWO(u16x8_min); TWO(u16x8_add_sat); ONE(i16x8_abs); TWO(i16x8_q15mulr_sat);
+	TWO(i16x8_add); TWO(i16x8_sub); TWO(i16x8_mul); TWO(i16x8_min); TWO(i16x8_max); TWO(u16x8_min); TWO(u16x8_max); TWO(u16x8_add_sat); ONE(i16x8_abs); TWO(i16x8_q15mulr_sat);
 	/* Only what doesn't depend on the CPU */
 	TEST(i16x8_relaxed_q15mulr, wasm_i16x8_relaxed_q15mulr(a, wasm_v128_or(b, wasm_i16x8_splat(1))));
 	TEST(i8x16_relaxed_swizzle, wasm_i8x16_relaxed_swizzle(a, wasm_v128_and(b, wasm_i8x16_splat(-113))));
@@ -119,7 +119,7 @@ main(void)
 	TWO(u16x8_extmul_low_u8x16); TWO(u16x8_extmul_high_u8x16); ONE(u16x8_extend_low_u8x16); ONE(u16x8_extend_high_u8x16);
 	ONE(i16x8_extend_low_i8x16); ONE(i16x8_extend_high_i8x16); ONE(u16x8_extadd_pairwise_u8x16);
 	TWO(i16x8_narrow_i32x4); TWO(u16x8_narrow_i32x4);
-	TWO(i32x4_add); TWO(i32x4_sub); TWO(i32x4_mul); TWO(i32x4_min); TWO(i32x4_max); TWO(u32x4_min); ONE(i32x4_abs); TWO(i32x4_dot_i16x8);
+	TWO(i32x4_add); TWO(i32x4_sub); TWO(i32x4_mul); TWO(i32x4_min); TWO(i32x4_max); TWO(u32x4_min); TWO(u32x4_max); ONE(i32x4_abs); TWO(i32x4_dot_i16x8);
 	SHIFT(i32x4_shl); SHIFT(i32x4_shr); SHIFT(u32x4_shr);
 	ONE(i32x4_extend_low_i16x8); ONE(i32x4_extend_high_i16x8); ONE(u32x4_extend_low_u16x8); ONE(u32x4_extend_high_u16x8); ONE(u32x4_extadd_pairwise_u16x8);
 	TWO(i64x2_add); TWO(i64x2_sub); TWO(u64x2_extmul_low_u32x4); TWO(u64x2_extmul_high_u32x4);

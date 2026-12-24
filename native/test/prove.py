@@ -316,6 +316,9 @@ def examples_for(machine, variables, count):
         if len(found) == count:
             break
     if machine.assumptions and not found:
+        # Only the simple assumptions can show that it's impossible to get here.
+        if not inputs_for(machine.condition(), variables, 1):
+            return []
         raise Refused('no example leads here')
     return found or inputs_for(machine.condition(), variables, 1)
 

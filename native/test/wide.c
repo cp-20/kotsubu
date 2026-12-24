@@ -72,6 +72,25 @@ check_squares(int count)
 	printf("wide: %d squares, at most %.5f from the exact samples, %.5f for unusual ones\n", count, errors[0].most, errors[1].most);
 }
 
+/* Each first level alone gives the same sample everywhere, and the nearest one. */
+static void
+check_flat_squares(void)
+{
+	uint16_t out[64];
+	memset(levels, 0, sizeof(levels));
+	for (int n = 1; n <= 8; n *= 2)
+		for (int i = 0; i < 1 << 16; i++) {
+			const int level = i - (1 << 15), most = some(2) ? 255 : 4095;
+			levels[0] = level;
+			steps[0] = some(2) ? 1 + some(16) : 1 + some(65535);
+			wide_samples(levels, steps, n, n, most, out);
+			const double exact = fmin(fmax((most + 1) / 2 + (double) level * steps[0] / 8, 0), most);
+			for (int k = 0; k < n * n; k++)
+				if (out[k] != out[0] || fabs(out[k] - exact) > 0.5)
+					fail("sample %d of a flat square with %d x %d is %d instead of %f", k, n, n, out[k], exact);
+		}
+}
+
 /* The functions which libjpeg calls. A part without any data is gray. */
 static void
 check_library(void)
@@ -113,6 +132,7 @@ main(int argc, char **argv)
 {
 	const int count = rounds(argc, argv, 5000);
 	check_squares(count);
+	check_flat_squares();
 	for (int i = 0; i < count / 10; i++)
 		check_library();
 	return finish();

@@ -32,11 +32,12 @@ const tested = {
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
     'gif-planes.c': 'four_words load_words round_up add_light sum_lines unit_sums add_pairs scaled put_values reduce_columns light_of copy_block pair_rows',
   }],
-  jpeg: ['The coefficients that libjpeg-turbo reads', {
+  jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'copy_group bits_fetch',
     'jpeg-coefficients.h': 'few_entries read_slot read_slots',
     'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value clear_slots lanes_changes',
-    'jpeg-reader.c': 'skip_scan',
+    'jpeg-reader.c': 'skip_scan inverse_row',
+    'jpeg-pixels.h': 'too_strong',
     'jpeg-steps.h': 'fill_steps copy_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {

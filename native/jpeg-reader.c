@@ -16,6 +16,7 @@ static uint8_t bit_list[256][8];
 #include "jpeg-reader.h"
 #include <stdlib.h>
 #include "geometry.h"
+#include "jpeg-wide.h"
 #include "vp8/encoder.h"
 
 enum {
@@ -1221,6 +1222,41 @@ sample_row(const JpegReader *r, const Component *c, int y)
 	return sample_rows(r, c, y, 0);
 }
 
+/* Blocks which are too strong for the usual transforms. No picture has them, so this
+ * looks for them once more. */
+STEP void
+strong_row(const Component *c, const uint8_t *row, uint8_t *out)
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	needs((c->scale >= 0) & (c->scale <= 3) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
+	needs(c->sample_stride == SAMPLES_ACROSS(*c) + SLACK)
+	needs(object(row, ROW_BYTES(c->stride, c->scale)) && object(out, c->sample_stride << c->scale))
+	writes(whole(out))
+)
+{
+	const int n = 1 << c->scale;
+	uint16_t steps[64], square[64];
+	for (int i = 0; i < n * n; i++)
+	COUNTS(i, n * n, whole(steps))
+		steps[i] = c->quant[i / n * 8 + i % n];
+	for (int x = 0; x < c->across; x++)
+	COUNTS(x, c->across, whole(square), whole(out))
+	{
+		const int16_t *const levels = (const int16_t *) row + (x << (2 * c->scale));
+		uint64_t all = 0;
+		for (int i = 0; i < n * n; i++)
+		COUNTS(i, n * n, all)
+			all += (uint32_t) (levels[i] < 0 ? -levels[i] : levels[i]) * steps[i];
+		if (all <= MOST_STRENGTH(n))
+			continue;
+		wide_samples(levels, steps, n, n, 255, square);
+		/* Columns and rows are exchanged in both. */
+		for (int i = 0; i < n * n; i++)
+		COUNTS(i, n * n, whole(out))
+			out[i % n * c->sample_stride + n * x + i / n] = square[i];
+	}
+}
+
 /* The samples of a row of blocks */
 STEP void
 inverse_row(const Component *c, const uint8_t *row, uint8_t *out)
@@ -1233,21 +1269,33 @@ PROMISE(
 )
 {
 	const int16_t *const in = (const int16_t *) row;
+	int strong;
 	switch (c->scale) {
 	case 0:
+		strong = too_strong(in, c->quant, c->across, 1);
 		inverse_1(in, c->quant, c->across, out);
 		break;
 	case 1:
+		strong = too_strong(in, c->quant, c->across, 2);
 		inverse_2(in, c->quant, c->across, out, c->sample_stride);
 		break;
 	case 2:
-		inverse_4(in, c->quant, c->across, out, c->sample_stride);
+		strong = inverse_4(in, c->quant, c->across, out, c->sample_stride);
 		break;
 	default:
+		vec most = wasm_i64x2_const_splat(0);
+		/* inverse_8() needs steps with a sign. */
+		int negative = 0;
+		for (int i = 0; i < 64; i++)
+		COUNTS(i, 64, negative)
+			negative |= c->quant[i];
 		for (int x = 0; x < c->across; x++)
-		COUNTS(x, c->across, whole(out))
-			inverse_8(in + 64 * x, c->quant, out + 8 * x, c->sample_stride);
+		COUNTS(x, c->across, most, whole(out))
+			inverse_8(in + 64 * x, c->quant, out + 8 * x, c->sample_stride, &most);
+		strong = negative < 0 || wasm_v128_any_true(wasm_u32x4_gt(most, wasm_i32x4_const_splat(MOST_STRENGTH(8))));
 	}
+	if (strong)
+		strong_row(c, row, out);
 }
 
 /* Transform a row of MCUs of component i. at: where its samples belong */
@@ -2860,11 +2908,12 @@ PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 &&
 /* ---- Which scans are needed ---- */
 
 /* Whether component i needs the last bits of its coefficients. Without them,
- * each one is wrong by a quantization step at most. The transform keeps the
- * sum of all squares, so the squared errors of samples have a mean of up to
- * this sum of squared steps / 64, which is 2, in every block. The scans with
- * these bits are often the longest. A component keeps its quantization table
- * from its first scan on, but it's not known before. */
+ * each one is wrong by a quantization step at most. The squares of each wave of the
+ * transform have the sum 1, and all waves are at right angles. So the squared
+ * changes of all samples of a block have the same sum as those of its strengths:
+ * at most LIMIT, before samples are rounded. The scans with these bits are often
+ * the longest. A component keeps its quantization table from its first scan on, but
+ * it's not known before. */
 static int
 last_bits_matter(const JpegReader *r, int i)
 PROMISE(needs(object(r, sizeof(*r)) && i >= 0 && i < 4) writes())

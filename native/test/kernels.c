@@ -149,7 +149,8 @@ jpeg_enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int w
 PROVE void
 jpeg_block(const int16_t *in, const int16_t *quant, uint8_t *out)
 {
-	inverse_8(in, quant, out, 8);
+	vec most = wasm_i64x2_const_splat(0);
+	inverse_8(in, quant, out, 8, &most);
 }
 
 /* A row of blocks which become n x n samples each */
@@ -163,8 +164,10 @@ jpeg_reduce(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, i
 	else if (n == 4)
 		inverse_4(in, quant, blocks, out, stride);
 	else
-		for (int x = 0; x < blocks; x++)
-			inverse_8(in + 64 * x, quant, out + 8 * x, stride);
+		for (int x = 0; x < blocks; x++) {
+			vec most = wasm_i64x2_const_splat(0);
+			inverse_8(in + 64 * x, quant, out + 8 * x, stride, &most);
+		}
 }
 
 #elif defined(PLANES)

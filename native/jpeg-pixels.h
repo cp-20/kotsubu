@@ -25,19 +25,59 @@ enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
  * samples, and the other coefficients need not be decoded.
  *
  * The rows of a block are its horizontal frequencies: the first pass then needs
- * no transposition. */
+ * no transposition.
+ *
+ * The strength of a coefficient is its product with its step. These sums have few
+ * bits, so the strengths of a block may not be too large together. Those that come
+ * from a picture never are, but a file can have others. inverse_row() looks for them. */
 
-/* Eight 16-bit values to samples in the lower half */
-INLINE vec
-samples(vec v)
+/* Up to so much, everything has enough bits. Strengths which come from samples of
+ * eight bits are at most 1024 * n together, before they are rounded to steps: the
+ * squares of all 64 have the sum of those of the samples, 64 * 128 * 128. With
+ * 1 or 2 samples in a row, only the sum of all strengths has to fit into 16 bits. */
+#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 4096)
+
+/* Add up the strengths of a row, for two columns at a time. Steps have less than 16
+ * bits, see inverse_row(). Levels have at most 12 bits in valid files, so the sums
+ * fit. */
+#define WATCH(sum, levels, steps) (sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(wasm_i16x8_abs(levels), steps)))
+
+/* Whether some block with 1 or 2 x 2 coefficients can be too strong: with the
+ * largest levels of 8 coefficients next to each other. The steps have 8 in a row. */
+STEP int
+too_strong(const int16_t *in, const int16_t *quant, int blocks, int n)
+PROMISE(
+	needs((n == 1 || n == 2) && blocks >= 0 && blocks <= MOST_BLOCKS)
+	needs(object(in, sizeof(*in) * UP(blocks * n * n, 8)) && object(quant, 128))
+	writes()
+)
 {
-	return wasm_i8x16_add(wasm_i8x16_narrow_i16x8(v, v), SPLAT8(-128));
+	vec most = wasm_i64x2_const_splat(0);
+	const int all = blocks * n * n;
+	for (int i = 0; i < all; i += 8)
+	GROUPS(i, all, 8, most)
+		most = wasm_u16x8_max(most, wasm_i16x8_abs(wasm_v128_load(in + i)));
+	uint16_t levels[8];
+	wasm_v128_store(levels, most);
+	uint64_t sum = 0;
+	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, sum)
+		sum += (uint32_t) levels[i] * (uint16_t) quant[n == 1 ? 0 : (i >> 1 & 1) * 8 + (i & 1)];
+	return sum > MOST_STRENGTH(2);
+}
+
+/* Two rows of eight 16-bit values to samples */
+INLINE vec
+samples(vec a, vec b)
+{
+	return wasm_i8x16_add(wasm_i8x16_narrow_i16x8(a, b), SPLAT8(-128));
 }
 
 INLINE void
-store_half(uint8_t *p, vec v)
+store_rows(uint8_t *p, size_t stride, vec both)
 {
-	wasm_v128_store64_lane(p, v, 0);
+	wasm_v128_store64_lane(p, both, 0);
+	wasm_v128_store64_lane(p + stride, both, 1);
 }
 
 /* The averages are the first coefficients times 1/8. */
@@ -52,7 +92,10 @@ PROMISE(
 	const vec q = wasm_i16x8_splat(quant[0]), half = SPLAT16(4);
 	for (int x = 0; x < blocks; x += 8)
 	GROUPS(x, blocks, 8, whole(out))
-		store_half(out + x, samples(wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(wasm_v128_load(in + x), q), half), 3)));
+	{
+		const vec v = wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(wasm_v128_load(in + x), q), half), 3);
+		wasm_v128_store64_lane(out + x, samples(v, v), 0);
+	}
 }
 
 STEP void
@@ -77,8 +120,7 @@ PROMISE(
 		/* The average of both rows, and half of their difference */
 		const vec mean = wasm_i16x8_shuffle(left, wasm_i32x4_shl(right, 16), 0, 9, 2, 11, 4, 13, 6, 15);
 		const vec change = wasm_i16x8_shuffle(wasm_u32x4_shr(left, 16), right, 0, 9, 2, 11, 4, 13, 6, 15);
-		store_half(out + 2 * x, samples(wasm_i16x8_shr(wasm_i16x8_add(mean, change), 3)));
-		store_half(out + 2 * x + stride, samples(wasm_i16x8_shr(wasm_i16x8_sub(mean, change), 3)));
+		store_rows(out + 2 * x, stride, samples(wasm_i16x8_shr(wasm_i16x8_add(mean, change), 3), wasm_i16x8_shr(wasm_i16x8_sub(mean, change), 3)));
 	}
 }
 
@@ -96,7 +138,7 @@ enum { C1 = 10703, C3 = 4433 };
 INLINE void
 pass_4(vec *v, int more)
 {
-	const vec even = PAIR16(C1, C3), odd = PAIR16(C3, -C1), round = more ? SPLAT32(1 << 9) : SPLAT32(1 << 12);
+	const vec even = PAIR16(C1, C3), odd = PAIR16(C3, -C1), round = more ? SPLAT32(1 << 10) : SPLAT32(1 << 12);
 	const vec low = zip_low16(v[1], v[3]), high = zip_high16(v[1], v[3]);
 	const vec p = COMBINE(low, high, even, round, 13 - more), q = COMBINE(low, high, odd, round, 13 - more);
 	const vec a = wasm_i16x8_shl(wasm_i16x8_add(v[0], v[2]), more), b = wasm_i16x8_shl(wasm_i16x8_sub(v[0], v[2]), more);
@@ -106,7 +148,8 @@ pass_4(vec *v, int more)
 	v[3] = wasm_i16x8_sub(a, p);
 }
 
-STEP void
+/* Returns whether some blocks can be too strong. Then their samples are wrong. */
+STEP int
 inverse_4(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
 PROMISE(
 	needs(blocks >= 0 && blocks <= MOST_BLOCKS && stride <= LONGEST_ROW && object(quant, 128))
@@ -116,33 +159,54 @@ PROMISE(
 {
 	const vec q0 = low_halves(wasm_v128_load(quant), wasm_v128_load(quant + 8));
 	const vec q1 = low_halves(wasm_v128_load(quant + 16), wasm_v128_load(quant + 24));
+	vec most = wasm_i64x2_const_splat(0);
 	for (int x = 0; x < blocks; x += 2)
-	GROUPS(x, blocks, 2, whole(out))
+	GROUPS(x, blocks, 2, most, whole(out))
 	{
 		/* Two rows of each block */
 		const int16_t *const two = in + 16 * x;
-		const vec e = wasm_i16x8_mul(wasm_v128_load(two), q0), f = wasm_i16x8_mul(wasm_v128_load(two + 8), q1);
-		const vec g = wasm_i16x8_mul(wasm_v128_load(two + 16), q0), h = wasm_i16x8_mul(wasm_v128_load(two + 24), q1);
+		const vec i = wasm_v128_load(two), j = wasm_v128_load(two + 8), k = wasm_v128_load(two + 16), l = wasm_v128_load(two + 24);
+		/* The strengths of both blocks, with the larger one of each two levels */
+		vec sum = wasm_i32x4_dot_i16x8(wasm_i16x8_max(wasm_i16x8_abs(i), wasm_i16x8_abs(k)), q0);
+		sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(wasm_i16x8_max(wasm_i16x8_abs(j), wasm_i16x8_abs(l)), q1));
+		most = wasm_u32x4_max(most, sum);
+		const vec e = wasm_i16x8_mul(i, q0), f = wasm_i16x8_mul(j, q1), g = wasm_i16x8_mul(k, q0), h = wasm_i16x8_mul(l, q1);
 		vec v[4] = { low_halves(e, g), high_halves(e, g), low_halves(f, h), high_halves(f, h) };
-		pass_4(v, 3);
+		pass_4(v, 2);
 		/* Transpose both blocks. */
 		const vec a = zip_low16(v[0], v[1]), b = zip_low16(v[2], v[3]);
 		const vec c = zip_high16(v[0], v[1]), d = zip_high16(v[2], v[3]);
 		const vec a0 = zip_low32(a, b), a1 = zip_high32(a, b), b0 = zip_low32(c, d), b1 = zip_high32(c, d);
-		v[0] = wasm_i16x8_add(low_halves(a0, b0), SPLAT16(32));
+		v[0] = wasm_i16x8_add(low_halves(a0, b0), SPLAT16(16));
 		v[1] = high_halves(a0, b0);
 		v[2] = low_halves(a1, b1);
 		v[3] = high_halves(a1, b1);
 		pass_4(v, 0);
-		for (int i = 0; i < 4; i++)
-		COUNTS(i, 4, whole(out))
-			store_half(out + 4 * x + i * stride, samples(wasm_i16x8_shr(v[i], 6)));
+		store_rows(out + 4 * x, stride, samples(wasm_i16x8_shr(v[0], 5), wasm_i16x8_shr(v[1], 5)));
+		store_rows(out + 4 * x + 2 * stride, stride, samples(wasm_i16x8_shr(v[2], 5), wasm_i16x8_shr(v[3], 5)));
 	}
+	/* Waves 0 and 2 are at most 1 here, and waves 1 and 3 at most C1 / 8192 = 1.307.
+	 * The first two sums are for waves 0 and 2 in one direction, the others for 1 and
+	 * 3. So no number is more than four times as large as these together: */
+	const double bound = 1.3066 * ((double) wasm_u32x4_extract_lane(most, 0) + wasm_u32x4_extract_lane(most, 1)) +
+		1.7072 * ((double) wasm_u32x4_extract_lane(most, 2) + wasm_u32x4_extract_lane(most, 3));
+	return bound > 8180 || wasm_i16x8_bitmask(wasm_v128_or(q0, q1));
 }
 
 /* The usual transform by Loeffler, Ligtenberg and Moschytz, written as sums
  * of products: with the same constants and shifts, the result is the same as
  * from libjpeg if the passes are in the other order. */
+INLINE void
+finish_half(const vec *even, const vec *odd, vec *sums, int shift)
+{
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(sums))
+	{
+		sums[i] = wasm_i32x4_shr(wasm_i32x4_add(even[i], odd[i]), shift);
+		sums[7 - i] = wasm_i32x4_shr(wasm_i32x4_sub(even[i], odd[i]), shift);
+	}
+}
+
 INLINE void
 half_8(const vec *pairs, vec *sums, vec round, int shift)
 {
@@ -157,12 +221,19 @@ half_8(const vec *pairs, vec *sums, vec round, int shift)
 		wasm_i32x4_add(wasm_i32x4_dot_i16x8(pairs[2], PAIR16(6437, -11362)), wasm_i32x4_dot_i16x8(pairs[3], PAIR16(2261, 9633))),
 		wasm_i32x4_add(wasm_i32x4_dot_i16x8(pairs[2], PAIR16(2260, -6436)), wasm_i32x4_dot_i16x8(pairs[3], PAIR16(9633, -11363))),
 	};
-	for (int i = 0; i < 4; i++)
-	COUNTS(i, 4, whole(sums))
-	{
-		sums[i] = wasm_i32x4_shr(wasm_i32x4_add(even[i], odd[i]), shift);
-		sums[7 - i] = wasm_i32x4_shr(wasm_i32x4_sub(even[i], odd[i]), shift);
-	}
+	finish_half(even, odd, sums, shift);
+}
+
+/* The same if values 4 to 7 are zero. even: pairs of values 0 and 2, odd: of 1 and 3 */
+INLINE void
+half_low(vec even, vec odd, vec *sums, vec round, int shift)
+{
+	const vec a = wasm_i32x4_add(wasm_i32x4_dot_i16x8(even, PAIR16(8192, 0)), round);
+	const vec c = wasm_i32x4_dot_i16x8(even, PAIR16(0, 10703)), d = wasm_i32x4_dot_i16x8(even, PAIR16(0, 4433));
+	finish_half((const vec[]) { wasm_i32x4_add(a, c), wasm_i32x4_add(a, d), wasm_i32x4_sub(a, d), wasm_i32x4_sub(a, c) }, (const vec[]) {
+		wasm_i32x4_dot_i16x8(odd, PAIR16(11363, 9633)), wasm_i32x4_dot_i16x8(odd, PAIR16(9633, -2259)),
+		wasm_i32x4_dot_i16x8(odd, PAIR16(6437, -11362)), wasm_i32x4_dot_i16x8(odd, PAIR16(2260, -6436)),
+	}, sums, shift);
 }
 
 INLINE void
@@ -204,23 +275,65 @@ transpose_8(vec *v)
 	}
 }
 
+/* Half a sample, and the middle of all of them */
+#define FINAL_ROUND ((1 << 17) + (128 << 18))
+
+/* Both passes if only the first four coefficients of the first four rows aren't
+ * zero. Most blocks of a photo are like that. */
 INLINE void
-inverse_8(const int16_t *in, const int16_t *quant, uint8_t *out, size_t stride)
-PROMISE(
-	needs(object(in, 128) && object(quant, 128) && stride <= LONGEST_ROW && object(out, 7 * stride + 8))
-	writes(whole(out))
-)
+passes_low(vec *v)
 {
-	vec v[8];
+	vec a[8], b[8];
+	half_low(zip_low16(v[0], v[2]), zip_low16(v[1], v[3]), a, SPLAT32(1 << 10), 11);
+	/* Each row of the samples has four numbers. Bring those for the same pairs side
+	 * by side, then join the rows. */
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(v))
+		v[i] = pick8(wasm_i16x8_narrow_i32x4(a[2 * i], a[2 * i + 1]), 0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15);
+	half_low(wasm_i32x4_shuffle(v[0], v[1], 0, 2, 4, 6), wasm_i32x4_shuffle(v[0], v[1], 1, 3, 5, 7), a, SPLAT32(FINAL_ROUND), 18);
+	half_low(wasm_i32x4_shuffle(v[2], v[3], 0, 2, 4, 6), wasm_i32x4_shuffle(v[2], v[3], 1, 3, 5, 7), b, SPLAT32(FINAL_ROUND), 18);
 	for (int i = 0; i < 8; i++)
 	COUNTS(i, 8, whole(v))
-		v[i] = wasm_i16x8_mul(wasm_v128_load(in + 8 * i), wasm_v128_load(quant + 8 * i));
-	pass_8(v, SPLAT32(1 << 10), 11);
-	transpose_8(v);
-	pass_8(v, SPLAT32(1 << 17), 18);
-	for (int i = 0; i < 8; i++)
-	COUNTS(i, 8, whole(out))
-		store_half(out + i * stride, samples(v[i]));
+		v[i] = wasm_i16x8_narrow_i32x4(a[i], b[i]);
+}
+
+/* most: the largest sums of strengths so far, for pairs of columns. If they are
+ * larger than MOST_STRENGTH(8), the samples of some blocks are wrong. */
+INLINE void
+inverse_8(const int16_t *in, const int16_t *quant, uint8_t *out, size_t stride, vec *most)
+PROMISE(
+	needs(object(in, 128) && object(quant, 128) && stride <= LONGEST_ROW && object(out, 7 * stride + 8) && object(most, sizeof(*most)))
+	writes(whole(out), *most)
+)
+{
+	vec v[8], sum = wasm_i64x2_const_splat(0);
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, sum, whole(v))
+	{
+		const vec levels = wasm_v128_load(in + 8 * i), steps = wasm_v128_load(quant + 8 * i);
+		v[i] = wasm_i16x8_mul(levels, steps);
+		WATCH(sum, levels, steps);
+	}
+	const vec above = wasm_v128_or(wasm_v128_or(v[0], v[1]), wasm_v128_or(v[2], v[3]));
+	const vec below = wasm_v128_or(wasm_v128_or(wasm_v128_load(in + 32), wasm_v128_load(in + 40)), wasm_v128_or(wasm_v128_load(in + 48), wasm_v128_load(in + 56)));
+	if (!wasm_v128_any_true(wasm_v128_or(below, high_halves(above, above))))
+		passes_low(v);
+	else {
+		for (int i = 4; i < 8; i++)
+		LOOP(writes(i, sum, whole(v)) keeps(i >= 4 && i <= 8) lessens(8 - i))
+		{
+			const vec levels = wasm_v128_load(in + 8 * i), steps = wasm_v128_load(quant + 8 * i);
+			v[i] = wasm_i16x8_mul(levels, steps);
+			WATCH(sum, levels, steps);
+		}
+		pass_8(v, SPLAT32(1 << 10), 11);
+		transpose_8(v);
+		pass_8(v, SPLAT32(FINAL_ROUND), 18);
+	}
+	*most = wasm_u32x4_max(*most, sum);
+	for (int i = 0; i < 8; i += 2)
+	LOOP(writes(i, whole(out)) keeps(i >= 0 && i <= 8 && !(i & 1)) lessens(8 - i))
+		store_rows(out + i * stride, stride, wasm_u8x16_narrow_i16x8(v[i], v[i + 1]));
 }
 
 /* ---- Rows ----
@@ -243,7 +356,7 @@ enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int wide, 
 		{
 			const vec a = wasm_u16x8_load8x8(near + x), b = wasm_u16x8_load8x8(far + x);
 			const vec v = wasm_u16x8_shr(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(a, three), b), bias), 2);
-			store_half(out + x, wasm_u8x16_narrow_i16x8(v, v));
+			wasm_v128_store64_lane(out + x, wasm_u8x16_narrow_i16x8(v, v), 0);
 		}
 		return;
 	}
