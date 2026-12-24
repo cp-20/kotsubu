@@ -96,11 +96,10 @@ def some(chance):
 
 
 class Case:
-    """A file, the exact colors of its pixels (multiplied with alpha), which habits of other programs may matter, and
-    whether programs have to round the colors"""
+    """A file, the exact colors of its pixels (multiplied with alpha), and which habits of other programs may matter"""
 
-    def __init__(self, data, w, h, pixels, odd=(), rounded=False):
-        self.data, self.w, self.h, self.pixels, self.odd, self.rounded = data, w, h, pixels, set(odd), rounded
+    def __init__(self, data, w, h, pixels, odd=()):
+        self.data, self.w, self.h, self.pixels, self.odd = data, w, h, pixels, set(odd)
 
 
 def random_numbers(count, known):
@@ -242,7 +241,7 @@ def direct():
     for pixel in pixels:
         alpha = value(pixel, masks[3]) if masks[3] else 255
         found.append((*(value(pixel, mask) * alpha / 255 for mask in masks[:3]), alpha))
-    return Case(data, w, h, found, odd, any(mask.bit_count() not in (0, 8) for mask in masks))
+    return Case(data, w, h, found, odd)
 
 
 def chosen_cases():
@@ -270,11 +269,11 @@ def chosen_cases():
     yield Case(bmp(2, 1, 32, struct.pack("<II", 0x123456, 0xFF), 124, 3, (0xFF0000, 0xFF00, 0xFF, 0xFF000000)), 2, 1,
                [(0, 0, 0, 0)] * 2, ["no alpha"])
     yield Case(bmp(2, 1, 16, struct.pack("<HH", 0xFC00, 0x7C00), 56, 3, (0x7C00, 0x3E0, 0x1F, 0x8000)), 2, 1,
-               [(255, 0, 0, 255), (0, 0, 0, 0)], ["alpha with 16 bits"], True)
+               [(255, 0, 0, 255), (0, 0, 0, 0)], ["alpha with 16 bits"])
     # 4 bits for each color
     pixels = [0x123, 0xF0F, 0xFFF, 0]
     yield Case(bmp(4, 1, 16, struct.pack("<4H", *pixels), 40, 3, (0xF00, 0xF0, 0xF)), 4, 1,
-               [(17 * (p >> 8), 17 * (p >> 4 & 15), 17 * (p & 15), 255) for p in pixels], ["masks for Pillow", "4 bits"], True)
+               [(17 * (p >> 8), 17 * (p >> 4 & 15), 17 * (p & 15), 255) for p in pixels], ["masks for Pillow", "4 bits"])
 
 
 def encoded():
@@ -327,8 +326,6 @@ def broken():
     yield "nothing is missing at the end", bmp(4, 1, 8, bytes([0, 4, 1, 1, 1]), 40, 1, table=table, used=2)
     # These sizes mustn't take any memory.
     yield "nothing is missing at the end", bmp(2 ** 31 - 1, 2 ** 31 - 1, 1, pixels, table=table)
-    for w, h in [(2049, 2048), (2 ** 31 - 1, 2 ** 31 - 1)]:
-        yield "compressed BMP with more than 4194304 pixels", bmp(w, h, 8, bytes([0, 1]), 40, 1, table=table, used=2)
     for codes in [[1, 0], [2, 0, 0, 0, 1, 0]]:
         yield "the last row is complete", bmp(2, 2, 8, bytes(codes), 40, 1, table=table, used=2)
     for right, up in [(3, 0), (0, 3)]:
@@ -362,7 +359,7 @@ def defined(files):
         [step] = movie["steps"]
         check((step["place"], step["front"], step["after"], movie["plays"]) == ([0, 0, movie["w"], movie["h"]], False, "keep", 1),
               "a file isn't a still picture", data)
-        cases.append(Case(data, movie["w"], movie["h"], sum(common.pixels(step), []), (), step["pixels"]["rounded"]))
+        cases.append(Case(data, movie["w"], movie["h"], sum(common.pixels(step), [])))
     return cases
 
 
@@ -414,32 +411,38 @@ def check(holds, what, data=b""):
             print("WRONG:", what, data.hex() if len(data) < 400 else f"{len(data)} bytes")
 
 
-def distance(found, case):
-    """The largest difference of alpha, or of a color before it's multiplied with alpha. None is something else."""
+def distances(found, case):
+    """The largest differences of alpha, and of colors before they're multiplied with alpha: first where the exact value is a
+    whole number, and then where it isn't. None is something else."""
     if found is None or found.shape != (case.h, case.w, 4):
         return None
     exact, found = np.array(case.pixels, float).reshape(found.shape), found.astype(float)
     alpha = exact[..., 3:]
-    colors = exact[..., :3] * 255 / np.where(alpha > 0, alpha, 1)
+    exact = np.concatenate([exact[..., :3] * 255 / np.where(alpha > 0, alpha, 1), alpha], axis=-1)
+    far, whole = abs(found - exact), abs(exact - exact.round()) < 1e-6
     # Nobody sees the color of a transparent pixel.
-    return max(abs(found[..., 3:] - alpha).max(), (abs(found[..., :3] - colors) * (found[..., 3:] > 0)).max())
+    far[..., :3] *= found[..., 3:] > 0
+    return (far * whole).max(), (far * ~whole).max()
 
 
-def right(found, case):
-    """Are all numbers exact, or one of the two nearest ones if they have to be rounded? (Color.stands in the definitions)"""
-    far = distance(found, case)
-    return far is not None and far < (255 / 256 if case.rounded else 0) + 1e-6
+def right(found, case, most=1 - 1e-6):
+    """Are all numbers exact, or one of the two nearest ones if there are bits for more levels? Our package has to choose the
+    nearest one, which is at most 1 / 2 away."""
+    far = distances(found, case)
+    return far is not None and far[0] < 1e-6 and far[1] < most
 
 
-def compare(name, known, cases, read):
+NEAREST = 0.5 + 1e-6
+
+
+def compare(name, known, cases, read, most=1 - 1e-6):
     """Does a program show the same as the definition, if none of its habits matter? And does each of them matter?"""
-    usual, most = [case for case in cases if not case.odd & known.keys()], Counter()
+    usual, largest = [case for case in cases if not case.odd & known.keys()], 0
     for case, found in zip(usual, read([case.data for case in usual])):
-        far = distance(found, case)
-        check(right(found, case), f"{name} shows something else ({sorted(case.odd)}): {far}", case.data)
-        most[case.rounded] = max(most[case.rounded], far or 0)
-    print(f"{name} shows {len(usual)} files in the same way. The largest difference is {most[False]:.3f} with 8 bits, and "
-          f"{most[True]:.3f} with others.")
+        far = distances(found, case)
+        check(right(found, case, most), f"{name} shows something else ({sorted(case.odd)}): {far}", case.data)
+        largest = max(largest, far[1] if far else 0)
+    print(f"{name} shows {len(usual)} files in the same way. The largest difference to a color between two levels is {largest:.3f}.")
     for habit, what in known.items():
         few = [case for case in reversed(cases) if case.odd & known.keys() == {habit}][:4]
         differ = sum(not right(found, case) for case, found in zip(few, read([case.data for case in few])))
@@ -455,14 +458,13 @@ def compare_written():
         if isinstance(found, str):
             check(False, f"the definition says: {found}", case.data)
             continue
-        check((found.w, found.h, found.pixels, found.rounded) == (case.w, case.h, case.pixels, case.rounded),
-              "the definition gives other pixels", case.data)
+        check((found.w, found.h, found.pixels) == (case.w, case.h, case.pixels), "the definition gives other pixels", case.data)
         found.odd = case.odd
         cases.append(found)
     print(f"the definition reads {len(cases)} files as they were written")
     compare("Pillow", PILLOW, cases, lambda files: [pillow(data) for data in files])
     compare("ffmpeg", FFMPEG, cases, lambda files: in_groups(ffmpeg, files, 16))
-    compare("our package", {}, cases, ours)
+    compare("our package", {}, cases, ours, NEAREST)
 
 
 def compare_encoded():
@@ -472,7 +474,7 @@ def compare_encoded():
     for i, (data, case) in enumerate(zip(files, cases)):
         check(isinstance(case, Case), f"the definition says about a file of another program: {case}", data)
         for name, results in found.items():
-            holds = isinstance(case, Case) and right(results[i], case)
+            holds = isinstance(case, Case) and right(results[i], case, *[NEAREST] * (name == "our package"))
             check(holds or name in own[i], f"{name} shows something else in a file of another program", data)
     print(f"{len(files)} files of other programs show the same")
 
@@ -502,6 +504,19 @@ def compare_broken():
         check(damaged == (size < len(whole) - 3), f"the definition says {found} about the first {size} bytes", whole)
 
 
+def compare_refused():
+    """Does our package give the right reason for a file that it can't read?"""
+    rules, files = zip(*broken())
+    unsupported = [data for data, movie in zip(files, common.read(files)) if "unsupported" in movie]
+    for data, result in zip(unsupported, common.convert(unsupported)):
+        check(result.get("error") in common.REASONS, f"our package says {result.get('error')} about an unsupported kind", data)
+    # The definition has no limit for sizes. A compressed picture can be huge, because pixels without a code are black.
+    for w, h in [(2049, 2048), (8193, 1), (2 ** 31 - 1, 2 ** 31 - 1)]:
+        [result] = common.convert([bmp(w, h, 8, bytes([0, 1]), 40, 1, table=[BLACK[:3]] * 2, used=2)])
+        check(result.get("error") == "LIMIT_EXCEEDED", f"our package says {result.get('error')} about {w} x {h} pixels")
+    print(f"our package refuses {len(unsupported)} files of unsupported kinds, and pictures that are too large")
+
+
 def compare_changed():
     """After random changes, a file is damaged, or our package still shows the right picture."""
     files = [changed(random.choice([indexed, direct])().data) for _ in range(1500)]
@@ -511,10 +526,11 @@ def compare_changed():
     cases = defined(files)
     valid = [case for case in cases if isinstance(case, Case)]
     results = ours([case.data for case in valid])
-    for case, found in zip(valid, results):
-        check(right(found, case), f"our package shows something else after a change: {distance(found, case)}", case.data)
-    print(f"{len(files)} files have random changes. {len(valid)} of them are valid, and our package shows {sum(map(right, results, valid))} "
-          "of these in the same way. How many do programs read?")
+    same = [right(found, case, NEAREST) for case, found in zip(valid, results)]
+    for case, found, holds in zip(valid, results, same):
+        check(holds, f"our package shows something else after a change: {distances(found, case)}", case.data)
+    print(f"{len(files)} files have random changes. {len(valid)} of them are valid, and our package shows {sum(same)} of these in "
+          "the same way. How many do programs read?")
     show_readers([case if isinstance(case, str) else "valid" for case in cases], files)
 
 
@@ -523,6 +539,7 @@ def main():
     compare_written()
     compare_encoded()
     compare_broken()
+    compare_refused()
     compare_changed()
 
 

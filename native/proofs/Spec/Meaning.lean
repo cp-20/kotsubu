@@ -51,45 +51,14 @@ theorem fitted_proportions (w h : Nat) (width height : Option Nat) (hw : 1 ≤ w
   · exact .inl ⟨rfl, down _ w hw⟩
   · exact .inr ⟨rfl, down _ h hh⟩
 
-/- ---- In front of any background ---- -/
+/- ---- Differences and sums ---- -/
 
 theorem distance_le {a b t : Rat} : distance a b ≤ t ↔ a - b ≤ t ∧ b - a ≤ t := by
   unfold distance
   split <;> grind
 
-/-- A difference that changes evenly from a black to a white background is
-    never larger in between. -/
-theorem between {p q alpha beta background t : Rat} (low : 0 ≤ background) (high : background ≤ 255)
-    (black : distance (p + (1 - alpha / 255) * 0) (q + (1 - beta / 255) * 0) ≤ t)
-    (white : distance (p + (1 - alpha / 255) * 255) (q + (1 - beta / 255) * 255) ≤ t) :
-    distance (p + (1 - alpha / 255) * background) (q + (1 - beta / 255) * background) ≤ t := by
-  rw [distance_le] at *
-  rcases (Rat.le_total : alpha ≤ beta ∨ beta ≤ alpha) with less | more
-  · have a := Rat.mul_nonneg (a := beta - alpha) (b := background) (by grind) low
-    have b := Rat.mul_nonneg (a := beta - alpha) (b := 255 - background) (by grind) (by grind)
-    grind
-  · have a := Rat.mul_nonneg (a := alpha - beta) (b := background) (by grind) low
-    have b := Rat.mul_nonneg (a := alpha - beta) (b := 255 - background) (by grind) (by grind)
-    grind
-
-/-- If two pixels are near by the definition, which only looks at a black and a
-    white background, then they are near in front of every color. -/
-theorem near_everywhere {t : Rat} {p q : Light} (alike : p.near t q = true) {r g b : Rat}
-    (hr : 0 ≤ r ∧ r ≤ 255) (hg : 0 ≤ g ∧ g ≤ 255) (hb : 0 ≤ b ∧ b ≤ 255) :
-    let u := p.over (.solid r g b)
-    let v := q.over (.solid r g b)
-    distance u.r v.r ≤ t ∧ distance u.g v.g ≤ t ∧ distance u.b v.b ≤ t := by
-  simp only [Light.near, Light.over, Light.solid, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true]
-    at alike ⊢
-  obtain ⟨⟨⟨r0, g0⟩, b0⟩, ⟨r1, g1⟩, b1⟩ := alike
-  exact ⟨between hr.1 hr.2 (of_decide_eq_true r0) (of_decide_eq_true r1),
-    between hg.1 hg.2 (of_decide_eq_true g0) (of_decide_eq_true g1),
-    between hb.1 hb.2 (of_decide_eq_true b0) (of_decide_eq_true b1)⟩
-
-/- ---- Losses ---- -/
-
 section
-variable {α β : Type}
+variable {α : Type}
 
 theorem total_cons (a : Rat) (l : List Rat) : total (a :: l) = a + total l := by
   have shift (l : List Rat) : ∀ s : Rat, l.foldl (· + ·) s = s + l.foldl (· + ·) 0 := by
@@ -122,6 +91,302 @@ theorem total_zero (l : List α) : total (l.map fun _ => 0) = 0 := by
   induction l with
   | nil => rfl
   | cons a l ih => rw [List.map_cons, total_cons, ih]; grind
+
+end
+
+/- ---- In front of any background ---- -/
+
+/-- How bright one color of a pixel is in front of a background: the pixel adds x, and holds
+    back a part of what is behind it. -/
+def behind (x a background : Rat) : Rat := x + (1 - a / 255) * background
+
+/-- A sum of two products with numbers up to 255 -/
+theorem upper {high background t d : Rat} (h0 : 0 ≤ high) (h1 : high ≤ 255) (g0 : 0 ≤ background) (g1 : background ≤ 255)
+    (d0 : 0 ≤ d) (low : -d - 1 / 2 ≤ t) (up : t ≤ d + 1 / 2) :
+    high * (t + d) - t * background ≤ 255 * (2 * d + 1 / 2) := by
+  rcases (Rat.le_total : 0 ≤ t ∨ t ≤ 0) with positive | negative
+  · have a := Rat.mul_nonneg (a := 255 - high) (b := t + d) (by grind) (by grind)
+    have b := Rat.mul_nonneg positive g0
+    grind
+  · rcases (Rat.le_total : 0 ≤ t + d ∨ t + d ≤ 0) with more | less
+    · have a := Rat.mul_nonneg (a := 255 - high) (b := t + d) (by grind) more
+      have b := Rat.mul_nonneg (a := -t) (b := 255 - background) (by grind) (by grind)
+      grind
+    · have a := Rat.mul_nonneg (a := high) (b := -(t + d)) h0 (by grind)
+      have b := Rat.mul_nonneg (a := -t) (b := 255 - background) (by grind) (by grind)
+      grind
+
+theorem channel_near {x a v b e d low high background : Rat} 
+    (off : 0 ≤ e ∧ 0 ≤ d) (alpha : a - d - 1 / 2 ≤ b ∧ b ≤ a + d + 1 / 2) (level : 0 ≤ b ∧ b ≤ 255)
+    (low0 : 0 ≤ low) (low1 : low ≤ 255) (low2 : 255 * (x - e) ≤ low * (a + d))
+    (high0 : 0 ≤ high) (high1 : high ≤ 255) (high2 : high * (a - d) ≤ 255 * (x + e))
+    (color : low - 1 / 2 ≤ v ∧ v ≤ high + 1 / 2) (inside : 0 ≤ background ∧ background ≤ 255) :
+    distance (behind (v * b / 255) b background) (behind x a background) ≤ 1 + e + 2 * d := by
+  rw [distance_le]
+  unfold behind
+  have up := upper high0 high1 inside.1 inside.2 off.2 (t := b - a) (by grind) (by grind)
+  have down := upper low0 low1 inside.1 inside.2 off.2 (t := a - b) (by grind) (by grind)
+  have a1 := Rat.mul_nonneg (a := high + 1 / 2 - v) (b := b) (by grind) level.1
+  have a2 := Rat.mul_nonneg (a := v - low + 1 / 2) (b := b) (by grind) level.1
+  constructor <;> grind
+
+theorem clamp_inside (x : Rat) : 0 ≤ clamp 0 255 x ∧ clamp 0 255 x ≤ 255 := by
+  unfold clamp
+  constructor <;> grind
+
+theorem level_inside (v : UInt8) : (0 : Rat) ≤ v.toNat ∧ (v.toNat : Rat) ≤ 255 :=
+  ⟨Rat.natCast_nonneg, Rat.natCast_le_natCast.mpr (Nat.le_of_lt_succ v.toNat_lt)⟩
+
+/-- The same for a color of `Color.stands`, which it says about three of them. -/
+theorem stands_channel {x a e d background : Rat} {v b : UInt8} (light : 0 ≤ x ∧ x ≤ a ∧ a ≤ 255) (off : 0 ≤ e ∧ 0 ≤ d)
+    (alpha : clamp 0 255 (a - d) - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ clamp 0 255 (a + d) + 1 / 2)
+    (color : b = 0 ∨ (clamp 0 255 (255 * (x - e) / (a + d)) - 1 / 2 ≤ v.toNat ∧
+      (v.toNat : Rat) ≤ clamp 0 255 (if a ≤ d then 255 else 255 * (x + e) / (a - d)) + 1 / 2))
+    (inside : 0 ≤ background ∧ background ≤ 255) :
+    distance (behind (v.toNat * b.toNat / 255) b.toNat background) (behind x a background) ≤ 1 + e + 2 * d := by
+  have level := level_inside b
+  have alpha : a - d - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ a + d + 1 / 2 := by
+    unfold clamp at alpha
+    constructor <;> grind
+  rcases color with none | color
+  · subst none
+    have zero : ((0 : UInt8).toNat : Rat) = 0 := rfl
+    rw [zero] at alpha ⊢
+    rw [distance_le]
+    unfold behind
+    have a1 := Rat.mul_nonneg (a := a) (b := background) (by grind) inside.1
+    have a2 := Rat.mul_nonneg (a := a) (b := 255 - background) (by grind) (by grind)
+    constructor <;> grind
+  · by_cases empty : a + d = 0
+    · have : (b.toNat : Rat) = 0 := by
+        have : (b.toNat : Rat) < 1 := by grind
+        have : b.toNat < 1 := by exact_mod_cast this
+        have : b.toNat = 0 := by omega
+        simp [this]
+      have none : a = 0 ∧ x = 0 := by constructor <;> grind
+      rw [this, none.1, none.2, distance_le]
+      unfold behind
+      constructor <;> grind
+    · have some : 0 < a + d := by grind
+      refine channel_near off alpha level (clamp_inside _).1 (clamp_inside _).2 ?_ (clamp_inside _).1 (clamp_inside _).2 ?_ color inside
+      · have value : 255 * (x - e) / (a + d) * (a + d) = 255 * (x - e) := Rat.div_mul_cancel empty
+        have small : 255 * (x - e) / (a + d) ≤ 255 := by
+          refine Rat.le_of_mul_le_mul_right ?_ some
+          grind
+        have : 255 * (x - e) / (a + d) ≤ clamp 0 255 (255 * (x - e) / (a + d)) := by
+          unfold clamp
+          grind
+        have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt some)
+        grind
+      · split
+        · have := Rat.mul_nonneg (a := (clamp 0 255 (255 : Rat))) (b := d - a) (clamp_inside _).1 (by grind)
+          grind
+        · rename_i more
+          have positive : 0 < a - d := by grind
+          have value : 255 * (x + e) / (a - d) * (a - d) = 255 * (x + e) := Rat.div_mul_cancel (by grind)
+          have large : 0 ≤ 255 * (x + e) / (a - d) := by
+            refine Rat.le_of_mul_le_mul_right ?_ positive
+            grind
+          have : clamp 0 255 (255 * (x + e) / (a - d)) ≤ 255 * (x + e) / (a - d) := by
+            unfold clamp
+            grind
+          have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt positive)
+          grind
+
+/-- **A pixel that stands for a light looks like it in front of every background**, up to one
+    level and what `off` allows. -/
+theorem Color.stands_near {c : Color} {p off : Light} (sound : p.sound = true)
+    (positive : 0 ≤ off.r ∧ 0 ≤ off.g ∧ 0 ≤ off.b ∧ 0 ≤ off.a) (right : c.stands p off = true) {r g b : Rat}
+    (hr : 0 ≤ r ∧ r ≤ 255) (hg : 0 ≤ g ∧ g ≤ 255) (hb : 0 ≤ b ∧ b ≤ 255) :
+    let u := c.light.over (.solid r g b)
+    let v := p.over (.solid r g b)
+    distance u.r v.r ≤ 1 + off.r + 2 * off.a ∧ distance u.g v.g ≤ 1 + off.g + 2 * off.a ∧
+      distance u.b v.b ≤ 1 + off.b + 2 * off.a := by
+  simp only [Light.sound, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at sound
+  simp only [Color.stands, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at right
+  obtain ⟨⟨a0, a1⟩, ⟨r0, r1⟩, ⟨g0, g1⟩, b0, b1⟩ := sound
+  obtain ⟨alpha, colors⟩ := right
+  exact ⟨stands_channel ⟨r0, r1, a1⟩ ⟨positive.1, positive.2.2.2⟩ alpha (colors.imp_right (·.1.1)) hr,
+    stands_channel ⟨g0, g1, a1⟩ ⟨positive.2.1, positive.2.2.2⟩ alpha (colors.imp_right (·.1.2)) hg,
+    stands_channel ⟨b0, b1, a1⟩ ⟨positive.2.2.1, positive.2.2.2⟩ alpha (colors.imp_right (·.2)) hb⟩
+
+/- ---- Smaller pictures ---- -/
+
+/-- The sum of the first m values -/
+def upto (f : Nat → Rat) (m : Nat) : Rat := total ((List.range m).map f)
+
+theorem upto_succ (f : Nat → Rat) (m : Nat) : upto f (m + 1) = upto f m + f m := by
+  unfold upto
+  rw [List.range_succ, List.map_append, total_append, List.map_cons, List.map_nil, total_cons, total_nil, Rat.add_zero]
+
+/-- `sums` has them for each m from 1 on. -/
+theorem sums_range (f : Nat → Rat) (n : Nat) : sums ((List.range n).map f) = (List.range n).map fun m => upto f (m + 1) := by
+  have go (l : List Rat) : ∀ s, sums.go s l = (List.range l.length).map fun m => s + total (l.take (m + 1)) := by
+    induction l with
+    | nil => intro s; rfl
+    | cons a l ih =>
+      intro s
+      rw [sums.go, ih, List.length_cons, List.range_succ_eq_map, List.map_cons, List.map_map]
+      congr 1
+      · simp [total_cons, total_nil, Rat.add_zero]
+      · refine List.map_congr_left fun m _ => ?_
+        simp only [Function.comp_apply, List.take_succ_cons, total_cons]
+        grind
+  unfold sums
+  rw [go, List.length_map, List.length_range]
+  refine List.map_congr_left fun m inside => ?_
+  have := List.mem_range.mp inside
+  rw [Rat.zero_add, ← List.map_take, List.take_range, Nat.min_eq_left (by omega)]
+  rfl
+
+/-- Abel's summation: if values are multiplied with the steps of a sum, it's enough to know
+    the steps of the values, and the sum in between. -/
+theorem abel (v p : Nat → Rat) (n : Nat) :
+    upto (fun j => v j * (p (j + 1) - p j)) (n + 1) =
+      v n * p (n + 1) - v 0 * p 0 - upto (fun j => p (j + 1) * (v (j + 1) - v j)) n := by
+  induction n with
+  | zero => rw [upto_succ]; simp [upto, total_nil]; grind
+  | succ n ih => rw [upto_succ, ih, upto_succ]; grind
+
+/-- How much a row of values goes up and down -/
+def variation (v : Nat → Rat) (n : Nat) : Rat := upto (fun j => distance (v (j + 1)) (v j)) (n - 1)
+
+theorem upto_bounded {f g : Nat → Rat} {n : Nat} (h : ∀ j, j < n → distance (f j) 0 ≤ g j) : distance (upto f n) 0 ≤ upto g n := by
+  induction n with
+  | zero => simp only [upto, List.range_zero, List.map_nil, total_nil, distance]; grind
+  | succ n ih =>
+    have a := ih fun j hj => h j (by omega)
+    have b := h n (by omega)
+    rw [distance_le] at *
+    rw [upto_succ, upto_succ]
+    constructor <;> grind
+
+theorem distance_mul {a b c : Rat} (h : distance a 0 ≤ c) : distance (a * b) 0 ≤ c * distance b 0 := by
+  rw [distance_le] at *
+  unfold distance
+  split
+  · have x := Rat.mul_nonneg (a := c - a) (b := -b) (by grind) (by grind)
+    have y := Rat.mul_nonneg (a := c + a) (b := -b) (by grind) (by grind)
+    constructor <;> grind
+  · have x := Rat.mul_nonneg (a := c - a) (b := b) (by grind) (by grind)
+    have y := Rat.mul_nonneg (a := c + a) (b := b) (by grind) (by grind)
+    constructor <;> grind
+
+/-- If two sums of weights are always close to each other, and the same in the end, then so
+    are the sums of weighted values. -/
+theorem weighted_close {v a b : Nat → Rat} {n : Nat} {most : Rat} (close : ∀ m, m < n → distance (upto a (m + 1)) (upto b (m + 1)) ≤ most)
+    (same : upto a n = upto b n) :
+    distance (upto (fun j => v j * a j) n) (upto (fun j => v j * b j) n) ≤ most * variation v n := by
+  let p (m : Nat) : Rat := upto a m - upto b m
+  have steps (m : Nat) : upto (fun j => v j * a j) m - upto (fun j => v j * b j) m = upto (fun j => v j * (p (j + 1) - p j)) m := by
+    induction m with
+    | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
+    | succ m ih =>
+      rw [upto_succ, upto_succ, upto_succ, ← ih]
+      show _ = _ + v m * (upto a (m + 1) - upto b (m + 1) - (upto a m - upto b m))
+      rw [upto_succ, upto_succ]
+      grind
+  have zero : distance (upto (fun j => v j * (p (j + 1) - p j)) n) 0 ≤ most * variation v n := by
+    cases n with
+    | zero => simp [upto, total_nil, distance, variation]; grind
+    | succ n =>
+      rw [abel]
+      have last : p (n + 1) = 0 := by show upto a (n + 1) - upto b (n + 1) = 0; grind
+      have first : p 0 = 0 := by show upto a 0 - upto b 0 = 0; simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
+      have parts := upto_bounded (f := fun j => p (j + 1) * (v (j + 1) - v j)) (g := fun j => most * distance (v (j + 1)) (v j)) (n := n)
+        fun j hj => by
+          have near : distance (p (j + 1)) 0 ≤ most := by
+            have := close j (by omega)
+            rw [distance_le] at this ⊢
+            show upto a (j + 1) - upto b (j + 1) - 0 ≤ most ∧ 0 - (upto a (j + 1) - upto b (j + 1)) ≤ most
+            grind
+          have := distance_mul (b := v (j + 1) - v j) near
+          have same : distance (v (j + 1) - v j) 0 = distance (v (j + 1)) (v j) := by unfold distance; split <;> split <;> grind
+          rwa [same] at this
+      have : upto (fun j => most * distance (v (j + 1)) (v j)) n = most * variation v (n + 1) := total_mul ..
+      rw [this] at parts
+      rw [last, first]
+      rw [distance_le] at parts ⊢
+      grind
+  rw [← steps n] at zero
+  rw [distance_le] at zero ⊢
+  grind
+
+theorem sum_cast (l : List Int) : (l.sum : Rat) = total (l.map fun n : Int => (n : Rat)) := by
+  induction l with
+  | nil => rfl
+  | cons a l ih => rw [List.sum_cons, List.map_cons, total_cons, ← ih]; simp
+
+/-- All weights together are their sum. -/
+theorem Weights.at_sum (w : Weights) {n : Nat} (inside : w.first + w.values.length ≤ n) : upto (fun j => (w.at j : Rat)) n = w.sum := by
+  have before (m : Nat) (h : m ≤ w.first) : upto (fun j => (w.at j : Rat)) m = 0 := by
+    induction m with
+    | zero => rfl
+    | succ m ih =>
+      rw [upto_succ, ih (by omega)]
+      simp [Weights.at, show m < w.first by omega, Rat.add_zero]
+  have rest (m : Nat) : upto (fun j => (w.at j : Rat)) (w.first + m) = total ((w.values.take m).map fun n : Int => (n : Rat)) := by
+    induction m with
+    | zero => rw [before _ (by omega)]; rfl
+    | succ m ih =>
+      rw [← Nat.add_assoc, upto_succ, ih]
+      simp only [Weights.at, show ¬w.first + m < w.first by omega, ite_false, Nat.add_sub_cancel_left]
+      by_cases some : m < w.values.length
+      · rw [List.take_add_one, List.map_append, total_append]
+        simp [some, List.getD, total_cons, total_nil, Rat.add_zero]
+      · rw [List.take_of_length_le (show w.values.length ≤ m + 1 by omega), List.take_of_length_le (show w.values.length ≤ m by omega)]
+        simp [List.getD, some, Rat.add_zero]
+  have := rest (n - w.first)
+  rw [show w.first + (n - w.first) = n by omega, List.take_of_length_le (by omega)] at this
+  rw [this]
+  exact (sum_cast _).symm
+
+/-- **How far a mean with whole weights can be from the one with the exact kernel**, for the
+    samples of a row or a column: about half of what the samples go up and down, divided by
+    the sum of all weights. Flat areas have no error at all. -/
+theorem Weights.right_close {w : Weights} {k : Kernel} {a : Axis} {i least : Nat} (right : w.right k a i least = true) (some : 1 ≤ least)
+    (shares : 0 < upto (k.share a i) a.samples) (v : Nat → Rat) :
+    distance (upto (fun j => v j * w.at j) a.samples / w.sum)
+      (upto (fun j => v j * k.share a i j) a.samples / upto (k.share a i) a.samples) ≤ 0.501 / w.sum * variation v a.samples := by
+  simp only [Weights.right, Bool.and_eq_true, decide_eq_true_eq] at right
+  obtain ⟨⟨least, inside⟩, near⟩ := right
+  have positive : 0 < (w.sum : Rat) := by
+    have : (0 : Int) < w.sum := by omega
+    exact_mod_cast this
+  have zero : (w.sum : Rat) ≠ 0 := by grind
+  have none : upto (k.share a i) a.samples ≠ 0 := by grind
+  have whole := w.at_sum inside
+  have parts (f : Nat → Rat) (c : Rat) (m : Nat) : upto (fun j => f j / c) m = upto f m / c := by
+    induction m with
+    | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
+    | succ m ih => rw [upto_succ, upto_succ, ih]; grind
+  have close := weighted_close (v := v) (a := fun j => (w.at j : Rat) / w.sum) (b := fun j => k.share a i j / upto (k.share a i) a.samples)
+    (n := a.samples) (most := 0.501 / w.sum) (fun m hm => by
+      rw [parts, parts]
+      have rule : distance (upto (fun j => (w.at j : Rat)) (m + 1))
+          (w.sum * upto (k.share a i) (m + 1) / upto (k.share a i) a.samples) ≤ 0.501 := by
+        have := List.all_eq_true.mp near (upto (fun j => (w.at j : Rat)) (m + 1), upto (k.share a i) (m + 1)) (by
+          rw [sums_range, sums_range, List.zip_map']
+          exact List.mem_map.mpr ⟨m, List.mem_range.mpr hm, rfl⟩)
+        exact of_decide_eq_true this
+      rw [distance_le] at rule ⊢
+      constructor
+      · refine Rat.le_of_mul_le_mul_right ?_ positive
+        grind
+      · refine Rat.le_of_mul_le_mul_right ?_ positive
+        grind)
+    (by rw [parts, parts, whole]; grind)
+  have pull (f : Nat → Rat) (c : Rat) : upto (fun j => v j * (f j / c)) a.samples = upto (fun j => v j * f j) a.samples / c := by
+    rw [← parts]
+    congr 1
+    funext j
+    grind
+  rwa [pull, pull] at close
+
+/- ---- Losses ---- -/
+
+section
+variable {α β : Type}
 
 /-- The order of two sums makes no difference. -/
 theorem total_swap (l : List α) (k : List β) (f : α → β → Rat) :

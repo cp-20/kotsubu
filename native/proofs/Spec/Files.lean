@@ -55,10 +55,12 @@ def Photo.across (p : Photo) : Nat := (p.components.map (·.across)).foldl max 1
 def Photo.down (p : Photo) : Nat := (p.components.map (·.down)).foldl max 1
 
 /-- A lossy result may leave out the scans of a component which only add last
-    bits, if its steps are so small that the mean of the squared changes is at
-    most 2 in every square. Without this bit, a level is one closer to zero, or the
-    same. With n × n samples for a square, only the n longest waves in each
-    direction count. -/
+    bits, if its steps are small enough. Without this bit, a level is one closer to
+    zero, or the same. So the strength of a wave changes by at most a step, and the
+    mean of the squared changes in a square of 8 × 8 samples is at most the sum of
+    the squared steps / 64 (T.81, A.3.3). This has to be at most 2. It's the change
+    of the exact sums of waves. Rounding them to samples comes on top of that. With
+    n × n samples for a square, only the n longest waves in each direction count. -/
 def Component.fine (c : Component) (n : Nat) : Bool :=
   let waves := (List.range 64).filter fun k => k % 8 < n && k / 8 < n && c.refined[k]!
   (waves.map fun k => c.steps[k]! ^ 2).sum ≤ 2 * 64
@@ -167,11 +169,29 @@ def Video.light (v : Video) (smooth : Bool) : Grid Light :=
 
 /- ---- All formats ---- -/
 
+inductive Kind where
+  | png | jpeg | gif | bmp | webp | tiff | avif | heic | svg
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What Kotsubu calls it -/
+def Kind.name : Kind → String
+  | .png => "png"
+  | .jpeg => "jpeg"
+  | .gif => "gif"
+  | .bmp => "bmp"
+  | .webp => "webp"
+  | .tiff => "tiff"
+  | .avif => "avif"
+  | .heic => "heic"
+  | .svg => "svg"
+
+/-- Its media type -/
+def Kind.type (k : Kind) : String := "image/" ++ if k = .svg then "svg+xml" else k.name
+
 /-- A picture as its file has it -/
 inductive Image where
-  /-- Pixels. If the file has them with 8 bits for each number, there is nothing to
-      round. Otherwise a program has to choose one of the two nearest levels. -/
-  | pixels (p : Grid Light) (rounded : Bool)
+  /-- What each pixel looks like, exactly. Files can have more than 8 bits for a number. -/
+  | pixels (p : Grid Light)
   | video (v : Video)
   | photo (p : Photo)
 
@@ -196,6 +216,10 @@ structure Step where
 
 /-- Everything in a file that matters. The screen is transparent at first. -/
 structure Movie where
+  kind : Kind
+  /-- Does the file say that it's an animation? It can have a single frame all the same.
+      GIF files don't say anything about it. -/
+  animated : Bool := false
   w : Nat
   h : Nat
   steps : List Step
@@ -212,17 +236,14 @@ structure Movie where
 /- ---- Complete descriptions ---- -/
 
 /-- Is this an amount of light? Colors can't have more than alpha. -/
-def Light.sound (rounded : Bool) (p : Light) : Bool :=
-  let level (x : Rat) : Bool := x.den = 1 && 0 ≤ x && x ≤ 255
-  0 ≤ p.a && p.a ≤ 255 && [p.r, p.g, p.b].all (fun x => 0 ≤ x && x ≤ p.a) &&
-  -- 8 bits for alpha, and for colors before they are multiplied with it
-  (rounded || (level p.a && (p.a = 0 || [p.r, p.g, p.b].all fun x => level (x * 255 / p.a))))
+def Light.sound (p : Light) : Bool :=
+  0 ≤ p.a && p.a ≤ 255 && [p.r, p.g, p.b].all fun x => 0 ≤ x && x ≤ p.a
 
 /-- There is exactly one square for each part of the picture, and in every square a
-    level for each pattern. Levels have the bits that T.81 gives them (F.1.2). The
-    steps of baseline files have 8 bits (Table B.4). T.81 also wants this for other
-    files with 8 bits per sample (B.2.4.1), but libjpeg writes larger steps for
-    qualities below 24, and all decoders read them. -/
+    level for each pattern. A level has 11 bits with its sign, or 15 if samples have 12
+    (F.1.1.4 and Table F.1). The steps of baseline files have 8 bits (Table B.4). T.81
+    also wants this for other files with 8 bits per sample (B.2.4.1), but libjpeg writes
+    larger steps for qualities below 24, and all decoders read them. -/
 def Photo.sound (p : Photo) : Bool :=
   let sides (n size factor most : Nat) : Bool := n = (size * factor + 8 * most - 1) / (8 * most)
   1 ≤ p.w && 1 ≤ p.h && (p.bits = 8 || p.bits = 12) &&
@@ -231,7 +252,7 @@ def Photo.sound (p : Photo) : Bool :=
     1 ≤ c.across && c.across ≤ 4 && 1 ≤ c.down && c.down ≤ 4 && c.steps.size = 64 && c.refined.size = 64 &&
     c.steps.all (fun step => 1 ≤ step && step < 2 ^ (if p.baseline then 8 else 16)) &&
     sides c.squares.w p.w c.across p.across && sides c.squares.h p.h c.down p.down &&
-    c.squares.values.all fun levels => levels.size = 64 && levels.all fun level => level.natAbs < 2 ^ (p.bits + 3)
+    c.squares.values.all fun levels => levels.size = 64 && levels.all fun level => -2 ^ (p.bits + 2) ≤ level && level < 2 ^ (p.bits + 2)
 
 /-- There is exactly one macroblock for each part of the picture, with a prediction
     for each sample and a level for each pattern. -/
@@ -255,12 +276,12 @@ def Video.sound (v : Video) : Bool :=
 
 /-- The size of a picture -/
 def Image.size : Image → Nat × Nat
-  | .pixels p _ => (p.w, p.h)
+  | .pixels p => (p.w, p.h)
   | .video v => (v.w, v.h)
   | .photo p => (p.w, p.h)
 
 def Image.sound : Image → Bool
-  | .pixels p rounded => p.values.all (Light.sound rounded)
+  | .pixels p => p.values.all Light.sound
   | .video v => v.sound
   | .photo p => p.sound
 

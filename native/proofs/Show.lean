@@ -62,8 +62,7 @@ def showVideo (v : Video) : Text :=
 
 def showStep (s : Step) : Text :=
   let (kind, content) : String × Text := match s.image with
-    | .pixels p rounded => ("pixels", object [("w", number p.w), ("h", number p.h), ("rounded", number rounded),
-        ("pixels", list (p.values.toList.flatMap light))])
+    | .pixels p => ("pixels", object [("w", number p.w), ("h", number p.h), ("pixels", list (p.values.toList.flatMap light))])
     | .photo p => ("photo", showPhoto p)
     | .video v => ("video", showVideo v)
   object [("place", list ([s.place.x, s.place.y, s.place.w, s.place.h].map number)), ("front", number s.front),
@@ -71,7 +70,8 @@ def showStep (s : Step) : Text :=
     ("time", exact s.time), (kind, content)]
 
 def showMovie (m : Movie) : Text :=
-  object [("w", number m.w), ("h", number m.h), ("sound", number m.sound), ("cover", number m.cover),
+  object [("kind", quoted m.kind.name), ("animated", number m.animated), ("w", number m.w), ("h", number m.h),
+    ("sound", number m.sound), ("cover", number m.cover),
     ("plays", match m.plays with | some n => number n | none => ["null"]), ("orientation", number m.orientation),
     ("profile", match m.profile with | some p => bytes p.data | none => ["null"]), ("steps", list (m.steps.map showStep))]
 

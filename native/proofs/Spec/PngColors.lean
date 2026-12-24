@@ -123,9 +123,4 @@ def Look.light (l : Look) (amount : (v largest : Nat) → Rat) (samples : List N
   | .colorAlpha, [r, g, b, a] => (Light.solid (color r) (color g) (color b)).fade (alpha a)
   | _, _ => default
 
-/-- Does a program have to choose between two levels for a sample? Samples with up to 8
-    bits stand for whole levels without a gamma: 255 is a multiple of their largest
-    value. Those with 16 bits may lose their lower half, or be rounded (13.12). -/
-def Look.rounded (l : Look) : Bool := l.header.depth = 16 || l.exponent.isSome
-
 end Kotsubu.Spec.Png

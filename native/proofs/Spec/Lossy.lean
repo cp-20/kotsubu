@@ -10,9 +10,13 @@ multiples of a step for each pattern: its *level*. The quality chooses these
 steps, and larger ones make smaller files.
 
 Rounding strengths to whole steps is the only loss. So this is what makes a
-lossy result right: **no level is further from the exact strength than rounding
-needs.** Other levels would make the picture worse, or the file larger without
-any use. Spec/Meaning.lean says what this means for pixels. -/
+lossy result right: **no strength in the file is further from the exact one than a
+part of a step.** The nearest level would be up to half of a step away. JPEG has
+to have this one. In WebP files, 2 / 3 of a step are allowed, because our encoder
+prefers smaller levels. The rule only looks at the distance: it would also allow a
+larger level that is as far away. Our encoder never takes such a level, which needs
+more room in the file, but the picture has the same quality with it.
+Spec/Meaning.lean says what the distances mean for pixels. -/
 
 namespace Kotsubu.Spec
 
@@ -46,8 +50,9 @@ def Piece.samples (p : Piece) : Array Rat :=
   p.terms.foldl (init := p.prediction) fun sum t =>
     if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))
 
-/-- How far from the exact strength a level may be, in units of strength, for this
-    step and level. The nearest level would be up to step / 2 away. -/
+/-- How far from the exact strength a level may be, above or below, in units of
+    strength, for this step and level. The nearest level would be up to step / 2
+    away. -/
 abbrev Precision := (step : Nat) → (level : Int) → Rat
 
 /-- Are all levels of this square right for these samples of the source? -/

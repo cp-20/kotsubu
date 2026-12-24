@@ -326,7 +326,7 @@ def readJpeg (f : File) : Read Movie := do
   let segments ← segments f 2 f.size
   let photo ← photo segments
   return {
-    w := photo.w, h := photo.h
+    kind := .jpeg, w := photo.w, h := photo.h
     steps := [{ place := ⟨0, 0, photo.w, photo.h⟩, image := .photo photo }]
     orientation := orientation segments, profile := profile segments }
 

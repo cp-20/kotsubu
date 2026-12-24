@@ -62,7 +62,7 @@ def readFrame (chunks : List Chunk) : Read (Nat × Nat × Image) := do
     | _ => .error (.damaged "there is one picture, and alpha at most once")
   if picture.is "VP8L" then
     let p ← readVp8l picture.payload
-    return (p.w, p.h, .pixels (p.map Color.light) false)
+    return (p.w, p.h, .pixels (p.map Color.light))
   else
     rule "alpha doesn't stand alone" (picture.is "VP8 ")
     let v ← readVp8 picture.payload
@@ -121,7 +121,7 @@ def readMovie (chunks : List Chunk) : Read Movie := do
     rule "a file begins with VP8X or its picture" (first.is "VP8 " || first.is "VP8L")
     rule "the chunks are in the right order" (inOrder chunks)
     let (w, h, image) ← readFrame chunks
-    return { w, h, steps := [{ place := ⟨0, 0, w, h⟩, image }], orientation := orientation rest, profile := profile rest }
+    return { kind := .webp, w, h, steps := [{ place := ⟨0, 0, w, h⟩, image }], orientation := orientation rest, profile := profile rest }
   -- The flags for a profile, alpha and metadata only repeat what is in the file.
   -- If they are wrong, the chunks count. Reserved bits have no meaning, and new
   -- fields may follow behind the size of the canvas.
@@ -138,7 +138,9 @@ def readMovie (chunks : List Chunk) : Read Movie := do
     let (w, h, image) ← readFrame rest
     rule "a still picture fills the canvas" (w = canvasWidth ∧ h = canvasHeight)
     pure ([{ place := ⟨0, 0, w, h⟩, image }], some 1)
-  return { w := canvasWidth, h := canvasHeight, steps, plays, orientation := orientation rest, profile := profile rest }
+  return {
+    kind := .webp, animated, w := canvasWidth, h := canvasHeight, steps, plays
+    orientation := orientation rest, profile := profile rest }
 
 end Kotsubu.Spec.Webp
 

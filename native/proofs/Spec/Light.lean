@@ -2,9 +2,8 @@ import Spec.Numbers
 
 /-! # What pixels look like
 
-Two pictures are alike if nobody sees a difference of more than a few levels in
-front of any background. The definitions of right results need just this one
-measure: it includes the colors, alpha, and that hidden colors don't matter. -/
+Files have colors and alpha. What one sees is light: the pixel adds some, and holds back
+a part of what is behind it. -/
 
 namespace Kotsubu.Spec
 
@@ -33,34 +32,33 @@ def Light.over (p q : Light) : Light :=
   let open' := 1 - p.a / 255
   ⟨p.r + open' * q.r, p.g + open' * q.g, p.b + open' * q.b, p.a + open' * q.a⟩
 
-/-- Do they look the same up to t levels? The difference changes evenly from a
-    black to a white background, so it's enough to look at both ends. -/
-def Light.near (t : Rat) (p q : Light) : Bool :=
-  [solid 0 0 0, solid 255 255 255].all fun behind =>
-    let u := p.over behind
-    let v := q.over behind
-    distance u.r v.r ≤ t && distance u.g v.g ≤ t && distance u.b v.b ≤ t
-
-/-- The same for all pixels of two pictures -/
-def near (t : Rat) (p q : Grid Light) : Bool := p.both (Light.near t) q
-
 /- ---- Pixels with 8 bits ---- -/
 
-/-- Does this pixel stand for that light? Alpha may be wrong by so many levels, and
-    the colors by so many, before they are multiplied with alpha. -/
-def Color.stands (alpha color : Rat) (c : Color) (p : Light) : Bool :=
-  distance c.a.toNat p.a ≤ alpha && (c.a = 0 ||
-    [(c.r, p.r), (c.g, p.g), (c.b, p.b)].all fun (level, x) => distance level.toNat (x * 255 / p.a) ≤ color)
+/-- The pixel for this light. Every number is the nearest level: alpha, and the colors
+    as they are before they get multiplied with alpha. -/
+def Light.color (p : Light) : Color :=
+  let level (x : Rat) : UInt8 := nearest (x * 255 / p.a)
+  ⟨level p.r, level p.g, level p.b, nearest p.a⟩
 
-/-- A pixel in front of another one, with 8 bits again: every number is the nearest
-    one to the exact mixture, and the larger one of two. A pixel in front of itself
-    keeps its color, and nothing in front of it changes it if alpha is 0. So errors
-    can't add up over many frames. -/
-def Color.over (p q : Color) : Color :=
-  if p.a = 0 then q else
-    let mixed := p.light.over q.light
-    let level (x : Rat) : UInt8 := .ofNat (x + 1 / 2).floor.toNat
-    ⟨level (mixed.r * 255 / mixed.a), level (mixed.g * 255 / mixed.a), level (mixed.b * 255 / mixed.a), level mixed.a⟩
+#guard (Light.mk 0 (1 / 2) 1 1).color == ⟨0, 128, 255, 1⟩
+
+/-- Is this the pixel for a light which is almost p? Each number of p may be wrong by as
+    much as the one of `off`. Some sums are no light: they can have less than nothing, or
+    more than alpha. Then the nearest possible level counts. -/
+def Color.stands (c : Color) (p off : Light) : Bool :=
+  let within (level : UInt8) (low high : Rat) : Bool :=
+    clamp 0 255 low - 1 / 2 ≤ level.toNat && level.toNat ≤ clamp 0 255 high + 1 / 2
+  let color (level : UInt8) (x off' : Rat) : Bool :=
+    within level (255 * (x - off') / (p.a + off.a)) (if p.a ≤ off.a then 255 else 255 * (x + off') / (p.a - off.a))
+  within c.a (p.a - off.a) (p.a + off.a) &&
+  (c.a = 0 || (color c.r p.r off.r && color c.g p.g off.g && color c.b p.b off.b))
+
+/-- A pixel in front of another one, with 8 bits again. A pixel in front of itself keeps
+    its color, and one without alpha changes nothing.
+
+    So a screen has 8 bits after each frame of an animation, as in browsers. What is lost
+    by rounding can add up if many translucent frames lie in front of each other. -/
+def Color.over (p q : Color) : Color := if p.a = 0 then q else (p.light.over q.light).color
 
 #guard Color.over ⟨255, 255, 255, 3⟩ ⟨0, 0, 0, 0⟩ == ⟨255, 255, 255, 3⟩
 #guard Color.over ⟨0, 0, 0, 1⟩ ⟨0, 0, 0, 255⟩ == ⟨0, 0, 0, 255⟩

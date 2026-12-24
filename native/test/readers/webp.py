@@ -220,19 +220,19 @@ def shown(pixels):
     return [int(value) if value.denominator == 1 else str(value) for value in values]
 
 
-def film(w, h, *steps, plays=1, orientation=1, profile=None):
+def film(w, h, *steps, animated=True, plays=1, orientation=1, profile=None):
     """What the program has to print. A step has its place, pixels, front, after and time."""
-    return {"w": w, "h": h, "sound": True, "cover": False, "plays": plays, "orientation": orientation,
-            "profile": profile and list(profile), "steps": [
+    return {"kind": "webp", "w": w, "h": h, "sound": True, "cover": False, "animated": animated, "plays": plays,
+            "orientation": orientation, "profile": profile and list(profile), "steps": [
                 {"place": place, "front": front, "after": after, "time": time, "pixels": {
-                    "w": pixels.shape[1], "h": pixels.shape[0], "rounded": False, "pixels": shown(pixels)}}
+                    "w": pixels.shape[1], "h": pixels.shape[0], "pixels": shown(pixels)}}
                 for place, pixels, front, after, time in steps]}
 
 
 def still(pixels, **more):
     pixels = np.array(pixels, np.uint8)
     h, w = pixels.shape[:2]
-    return film(w, h, ([0, 0, w, h], pixels, False, "keep", 0), **more)
+    return film(w, h, ([0, 0, w, h], pixels, False, "keep", 0), animated=False, **more)
 
 
 def nearby():

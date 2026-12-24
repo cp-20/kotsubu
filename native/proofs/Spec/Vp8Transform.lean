@@ -14,7 +14,9 @@ namespace Kotsubu.Spec.Vp8
 
 /-- The steps of a segment (9.3, 9.6, 14.1, `dequant_init` in 20.4). A sum of indices
     can be behind both ends of the tables. Then the nearest entry counts. libvpx also
-    moves the index of a segment into the tables before it adds the differences. -/
+    moves the index of a segment into the tables before it adds the differences. The
+    code in 20.4 keeps the steps if the index is the same as before. That is only to
+    save time, and nothing is left from another picture here. -/
 def Header.steps (h : Header) (segment : Nat) : Steps :=
   let change := h.segmentation.quantizer[segment]!
   let base : Int := if h.segmentation.absolute then change else h.quant.yAc + change

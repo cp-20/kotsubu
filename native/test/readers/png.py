@@ -77,8 +77,6 @@ class Case:
     h: int
     frames: list
     depth: int = 8
-    # Does a program have to choose between two levels?
-    rounded: bool = False
     plays: int = 1
     orientation: int = 1
     profile: bytes = None
@@ -101,6 +99,11 @@ class Case:
                 part[:] = 0
             screen = before if f.after == "restore" else screen
         return screens
+
+    @property
+    def rounded(self):
+        """Is a color or alpha between two levels, so that a program has to choose one?"""
+        return any(not np.allclose(level := straight(f.light), level.round(), rtol=0, atol=1e-6) for f in self.frames)
 
     def moving(self):
         """Is it an animation, even if that has a single frame?"""
@@ -130,8 +133,8 @@ def define(files):
             light = np.array(numbers, float).reshape(p["h"], p["w"], 4)
             frames.append(Frame(tuple(step["place"]), light, step["front"], step["after"], Fraction(step["time"])))
         results.append(Case(
-            "", data, movie["w"], movie["h"], frames, data[24], movie["steps"][0]["pixels"]["rounded"], movie["plays"],
-            movie["orientation"], movie["profile"] and bytes(movie["profile"]), movie["cover"]))
+            "", data, movie["w"], movie["h"], frames, data[24], movie["plays"], movie["orientation"],
+            movie["profile"] and bytes(movie["profile"]), movie["cover"]))
     return results
 
 
@@ -139,7 +142,7 @@ def described(got, case):
     """What is wrong with the description of a file, or nothing"""
     if isinstance(got, str):
         return got
-    for name in "w", "h", "rounded", "plays", "orientation", "profile", "cover":
+    for name in "w", "h", "plays", "orientation", "profile", "cover":
         if getattr(got, name) != getattr(case, name):
             return f"another {name}: {getattr(got, name)}"
     if len(got.frames) != len(case.frames):
@@ -603,8 +606,8 @@ EVERYBODY = ["Pillow", "ffmpeg", "Chromium"]
 def single(name, chunks, picture, depth, exponent=1, behind=b"", readers=EVERYBODY, **options):
     """A file with a single picture"""
     h, w = picture.shape[:2]
-    return Case(name, pack(chunks) + behind, w, h, [Frame((0, 0, w, h), picture)], depth, depth == 16 or exponent != 1,
-                readers=[*readers], **options)
+    return Case(name, pack(chunks) + behind, w, h, [Frame((0, 0, w, h), picture)], depth, readers=[*readers],
+                **options)
 
 
 def samples_for(w, h, depth, kind):
@@ -948,8 +951,8 @@ def random_animation(kind, depth, soft=False, simple=False, count=None, still=No
         lost = [f for f in blended if depth == 16 or f.place == (0, 0, w, h) and f.after == "clear"]
         if depth >= 8 and not lost:
             readers.append("ffmpeg")
-    return Case(name, pack(change(chunks) if change else chunks), w, h, frames, depth, depth == 16 or exponent != 1,
-                plays or None, cover=not still, readers=readers, mixed=soft, **options)
+    return Case(name, pack(change(chunks) if change else chunks), w, h, frames, depth, plays or None,
+                cover=not still, readers=readers, mixed=soft, **options)
 
 
 def special_animations():

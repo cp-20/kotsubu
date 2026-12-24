@@ -30,6 +30,8 @@ def readPng (f : File) : Read Movie := do
     | some actl => animation look chunks actl
     | none => pure ([{ place := ⟨0, 0, header.w, header.h⟩, image := still }], some 1)
   return {
+    kind := .png
+    animated := animated.isSome
     w := header.w
     h := header.h
     steps

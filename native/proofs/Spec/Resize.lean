@@ -2,10 +2,13 @@ import Spec.Light
 
 /-! # Smaller pictures
 
-The size of a result, and its pixels: weighted means of the source. Kotsubu has
-three kernels, which are defined here with exact numbers. What the program
-computes may differ from that by a small tolerance, which this file defines,
-too. -/
+The size of a result, and its pixels. Each of them is a mean of pixels in the source, and
+a *kernel* says how much each one counts. Kotsubu has three kernels, which are defined
+here with exact numbers.
+
+A program calculates with whole numbers instead: the *weights*. This file says how close
+they have to be to the kernel, and how precise the sums with them. Spec/Meaning.lean says
+how far a mean can be from the exact one. -/
 
 namespace Kotsubu.Spec
 
@@ -60,14 +63,55 @@ def Kernel.share (k : Kernel) (a : Axis) (i j : Nat) : Rat :=
         -- A point between two samples takes half of both.
         if point < j ∨ j + 1 < point then 0 else if point = j ∨ point = j + 1 then 1 / 2 else 1)
 
-/-- The samples that count for pixel i, with their weights. In sum, these are
-    1. -/
-def Kernel.weights (k : Kernel) (a : Axis) (i : Nat) : List (Nat × Rat) :=
-  let shares := (List.range a.samples).filterMap fun j =>
-    let share := k.share a i j
-    if share = 0 then none else some (j, share)
-  let sum := total (shares.map Prod.snd)
-  shares.map fun (j, share) => (j, short (share / sum))
+/- ---- Weights ---- -/
+
+/-- How much some samples count for one new pixel in a row, or in a column: whole
+    numbers for sample `first` and the next ones. The others count nothing. -/
+structure Weights where
+  first : Nat
+  values : List Int
+  deriving Repr, Inhabited
+
+def Weights.sum (w : Weights) : Int := w.values.sum
+
+/-- The weight of sample j -/
+def Weights.at (w : Weights) (j : Nat) : Int := if j < w.first then 0 else w.values.getD (j - w.first) 0
+
+/-- The sum of the first value, of the first two, and so on -/
+def sums (values : List Rat) : List Rat :=
+  let rec go (sum : Rat) : List Rat → List Rat
+    | [] => []
+    | x :: others => (sum + x) :: go (sum + x) others
+  go 0 values
+
+#guard sums [1, 2, 3] == [1, 3, 6]
+
+/-- Are these weights as close to the kernel as whole numbers can be? The weights of the
+    first samples, however many, always have the nearest sum to their part of the whole
+    sum. So a flat area stays exactly as it is, and rounding only matters where samples
+    differ from their neighbours. `least` is a whole sum that is precise enough. -/
+def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) : Bool :=
+  let samples := List.range a.samples
+  let shares := samples.map (k.share a i)
+  least ≤ w.sum && w.first + w.values.length ≤ a.samples &&
+  ((sums (samples.map fun j => (w.at j : Rat))).zip (sums shares)).all fun (sum, part) =>
+    distance sum (w.sum * part / total shares) ≤ 0.501
+
+/-- How a program makes a picture smaller: the weights for each new column and row -/
+structure Reduction where
+  kernel : Kernel
+  across : List Weights := []
+  down : List Weights := []
+  deriving Repr
+
+/-- Averages have a small sum for rows, because all samples together have to fit into 16
+    bits. -/
+def Reduction.right (r : Reduction) (x y : Axis) : Bool :=
+  let all (weights : List Weights) (a : Axis) (least : Nat) : Bool :=
+    weights.length = a.pixels && weights.zipIdx.all fun (w, i) => w.right r.kernel a i least
+  all r.across x (2 ^ 13) && all r.down y (if r.kernel = .lanczos then 2 ^ 13 else 2 ^ 7)
+
+/- ---- Means ---- -/
 
 /-- Values that have weighted means -/
 class Mean (α : Type) where
@@ -79,56 +123,45 @@ instance : Mean Light := ⟨fun values =>
   let of (channel : Light → Rat) := total (values.map fun (v, weight) => channel v * weight)
   ⟨of (·.r), of (·.g), of (·.b), of (·.a)⟩⟩
 
-/-- The smaller picture: first new pixels in each row, then new rows of these.
-    The weights in both directions multiply, so the order makes no
-    difference. -/
-def reduce [Mean α] [Inhabited α] (k : Kernel) (x y : Axis) (g : Grid α) : Grid α :=
-  let across := Array.ofFn fun i : Fin x.pixels => k.weights x i
-  let down := Array.ofFn fun i : Fin y.pixels => k.weights y i
-  let rows : Grid α := .make x.pixels g.h fun i row => Mean.mean (across[i]!.map fun (j, w) => (g.at j row, w))
-  .make x.pixels y.pixels fun column i => Mean.mean (down[i]!.map fun (j, w) => (rows.at column j, w))
+/-- One new pixel for each column and row, from the samples that count for it: first new
+    pixels in each row, and then new rows of these -/
+def Reduction.apply [Inhabited α] (r : Reduction) (new : Weights → (sample : Nat → α) → α) (g : Grid α) : Grid α :=
+  let across := r.across.toArray
+  let down := r.down.toArray
+  let rows : Grid α := .make across.size g.h fun i row => new across[i]! (g.at · row)
+  .make across.size down.size fun column i => new down[i]! (rows.at column ·)
 
-/- ---- What rounding may change ---- -/
+/-- The exact means for these weights. Those in both directions multiply, so their order
+    makes no difference. -/
+def Reduction.means [Mean α] [Inhabited α] (r : Reduction) : Grid α → Grid α :=
+  r.apply fun w sample => Mean.mean (w.values.zipIdx w.first |>.map fun (weight, j) => (sample j, (weight : Rat) / w.sum))
 
-/-- How much rounded weights may change the sum of these samples. The program uses
-    whole multiples of 1 / 2^14 for Lanczos. It chooses them so that the sum of the
-    first ones, however many, is always next to the exact sum. So a flat area stays
-    flat, and each step from one sample to the next one counts at most so much. In
-    an average, only the first and the last sample can have a rounded weight. Together
-    they change it by at most 1 / 190 of the difference between the darkest and the
-    lightest sample, for up to 64 samples and a bit. -/
-def Kernel.change (k : Kernel) (weights : List (Nat × Rat)) (sample : Nat → Rat) : Rat :=
-  let values := weights.map fun (j, _) => sample j
-  match k with
-  | .lanczos => total (values.zipWith distance (values.drop 1)) / 2 ^ 14
-  | .average => (values.foldl max (values.headD 0) - values.foldl min (values.headD 0)) / 190
-  | .two => 0
+/-- Is this true for any of the samples that count for a pixel? -/
+def Reduction.any (r : Reduction) : Grid Bool → Grid Bool :=
+  r.apply fun w sample => w.values.zipIdx w.first |>.any fun (weight, j) => weight != 0 && sample j
 
-/-- How far the reduced samples of a program may be from the exact ones, before it
-    rounds these. The weights of an average for its columns are exact. -/
-def slack (k : Kernel) (x y : Axis) (g : Grid Rat) : Grid Rat :=
-  let across := Array.ofFn fun i : Fin x.pixels => k.weights x i
-  let down := Array.ofFn fun i : Fin y.pixels => k.weights y i
-  let rows : Grid Rat := .make x.pixels g.h fun i row =>
-    if k = .lanczos then k.change across[i]! (g.at · row) else 0
-  let columns : Grid Rat := .make g.w y.pixels fun column i => k.change down[i]! (g.at column)
-  .make x.pixels y.pixels fun i j =>
-    total (down[j]!.map fun (row, weight) => distance weight 0 * rows.at i row) +
-    total (across[i]!.map fun (column, weight) => distance weight 0 * columns.at column j)
+/-- How far the sums of a program may be from the exact means, for each new pixel. All of
+    them keep at least 1 / 64 of a level between both directions. That is less than 0.02 in
+    the end.
 
-/-- Is this the pixel for these exact sums? Lanczos has negative weights, so alpha
-    can leave the range from 0 to 255, and a color can get darker than black or
-    lighter than white. Then the nearest possible number counts. The program divides
-    the sums of the colors by the one of alpha, and rounds at the end. So colors are
-    less precise if there is little alpha, but they count less by the same
-    factor. For averages of translucent pixels, it also rounds each product of a color
-    and alpha. -/
-def Color.reduced (products : Rat) (c : Color) (sum slack : Light) : Bool :=
-  let alpha := clamp 0 255 sum.a
-  let color (level : UInt8) (x change : Rat) : Bool :=
-    let exact := if sum.a ≤ 0 then 0 else 255 * clamp 0 1 (x / sum.a)
-    (distance level.toNat exact - 0.52) * alpha / 255 ≤ products + change + 2 * slack.a
-  distance c.a.toNat alpha ≤ 0.52 + products + slack.a &&
-  (c.a = 0 || color c.r sum.r slack.r && color c.g sum.g slack.g && color c.b sum.b slack.b)
+    The sums of an average have 16 bits. So it has to round the product of a weight, a
+    color and alpha for each pixel in a row, if there is a translucent one or a hidden
+    color. Two roundings change a product by less than 1.5.
+
+    There is nothing to round if no sample has any light of a color, and for alpha if all
+    of them are transparent or all are opaque. -/
+def Reduction.off (r : Reduction) (screen : Picture) : Grid Light :=
+  let has (test : Color → Bool) : Grid Bool := r.any (screen.map test)
+  let (red, green, blue) := (has fun c => c.a != 0 && c.r != 0, has fun c => c.a != 0 && c.g != 0, has fun c => c.a != 0 && c.b != 0)
+  let (visible, clear) := (has (·.a != 0), has (·.a != 255))
+  let rounded := Array.ofFn fun row : Fin screen.h =>
+    (List.range screen.w).any fun x => (screen.at x row).a != 255 && screen.at x row != default
+  let products : Array Rat := r.down.toArray.map fun w =>
+    let rows := w.values.zipIdx w.first |>.filter fun (weight, row) => weight != 0 && rounded[row]!
+    if r.kernel = .lanczos then 0 else 1.5 * rows.length / w.sum
+  .make r.across.length r.down.length fun x y =>
+    let most := 0.02 + products[y]!
+    let off (some : Bool) : Rat := if some then most else 0
+    ⟨off (red.at x y), off (green.at x y), off (blue.at x y), off (visible.at x y && clear.at x y)⟩
 
 end Kotsubu.Spec

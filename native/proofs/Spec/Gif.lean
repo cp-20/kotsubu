@@ -129,11 +129,11 @@ def Frame.step (frame : Frame) (w h : Nat) (table : Array Light) (c : Control) :
   -- off, and some make the screen larger.
   rule "each image fits on the logical screen" (place.x + place.w ≤ w && place.y + place.h ≤ h)
   let indices ← lzw frame.bits frame.data (place.w * place.h)
-  -- An image without any pixels only takes time. The document allows it, and some
-  -- encoders write it. Here every step has a place, so a transparent pixel stands
-  -- for it. That changes nothing, either.
+  -- The document says nothing about images without any pixels. Some encoders write
+  -- them for a pause, and so they only take their time here. Every step has a place,
+  -- so a transparent pixel stands for them. That changes nothing, either.
   if indices.isEmpty then
-    return { place := ⟨0, 0, 1, 1⟩, image := .pixels (.make 1 1 fun _ _ => default) false, front := true, time }
+    return { place := ⟨0, 0, 1, 1⟩, image := .pixels (.make 1 1 fun _ _ => default), front := true, time }
   let colors := frame.colors.getD table
   -- Decoders disagree about other indices (22.a forbids them). Only the
   -- transparent one doesn't need a color.
@@ -142,7 +142,7 @@ def Frame.step (frame : Frame) (w h : Nat) (table : Array Light) (c : Control) :
   let pixels := .make place.w place.h fun x y =>
     let index := indices[rows.idxOf y * place.w + x]!
     if some index == c.transparent then default else colors[index]!
-  return { place, image := .pixels pixels false, front := true, after := c.after, time }
+  return { place, image := .pixels pixels, front := true, after := c.after, time }
 
 /-- What blocks show, one after the other. `c` is the graphic control extension
     that waits for a graphic: "at most one [...] may precede a graphic rendering
@@ -201,6 +201,6 @@ def readGif (f : File) : Read Movie := do
   let own := #[.solid 0 0 0, .solid 255 255 255] ++ .replicate 254 default
   let steps ← Gif.frames w h (table.getD own) none blocks
   rule "there is an image" (0 < steps.length)
-  return { w, h, steps, plays := Gif.plays blocks }
+  return { kind := .gif, w, h, steps, plays := Gif.plays blocks }
 
 end Kotsubu.Spec

@@ -123,6 +123,6 @@ def Look.image (l : Look) (w h : Nat) (compressed : File) : Read Image := do
       l.light amount <| (List.range type.samples).map fun k =>
         sample rows[(y - p.row) / p.down]! depth (column * type.samples + k)
     | none => default
-  return .pixels (.make w h pixel) l.rounded
+  return .pixels (.make w h pixel)
 
 end Kotsubu.Spec.Png

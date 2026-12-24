@@ -43,6 +43,11 @@ def convert(files, **options):
     return results
 
 
+# Why our package may refuse a file of an unsupported kind (`Request.Reason` in Contract.lean). If a file is damaged, it can
+# give any reason.
+REASONS = "UNSUPPORTED_FORMAT", "LIMIT_EXCEEDED"
+
+
 def pixels(step):
     """The pixels of a step as rows of (r, g, b, a), multiplied with alpha, from 0 to 255"""
     p = step["pixels"]

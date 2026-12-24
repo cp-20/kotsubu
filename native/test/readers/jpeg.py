@@ -650,6 +650,8 @@ def check_broken_files():
         if "unsupported" in movie and "error" not in ours:
             assert rule == "a height that only comes behind the first scan", rule
             KNOWN[IGNORED] += 1
+        elif "unsupported" in movie:
+            assert ours["error"] in common.REASONS, (rule, ours["error"])
     assert unnoticed == UNNOTICED, unnoticed ^ UNNOTICED
     # The largest size needs gigabytes, if a program makes room for all squares. So only the definition gets it.
     color, steps = fixed_picture([(1, 1)] * 3)
@@ -682,7 +684,7 @@ def check_changes(rng, count):
         if verdict(movie) and "error" not in theirs and not theirs["warnings"]:
             unnoticed[verdict(movie)] += 1
     assert set(unnoticed) <= UNNOTICED, set(unnoticed) - UNNOTICED
-    assert all("error" in ours for ours in convert([data for data, movie in zip(files, movies) if "unsupported" in movie]))
+    assert all(ours.get("error") in common.REASONS for ours in convert([data for data, movie in zip(files, movies) if "unsupported" in movie]))
     valid = [i for i, movie in enumerate(movies) if not verdict(movie)]
     print(f"changed files: {len(files)} files, {len(valid)} of them are still valid. libjpeg overlooks faults of {unnoticed.total()} others.")
     # ffmpeg only finds a restart marker if the unused bits in front of it are all the same.

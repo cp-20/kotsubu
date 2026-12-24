@@ -18,6 +18,9 @@ def clamp (low high x : Rat) : Rat := max low (min high x)
 
 def total (values : List Rat) : Rat := values.foldl (· + ·) 0
 
+/-- The nearest one of the levels from 0 to 255, and the larger one of two -/
+def nearest (x : Rat) : UInt8 := .ofNat (clamp 0 255 x + 1 / 2).floor.toNat
+
 def pi : Rat := 3.14159265358979323846264338327950288420
 
 /-- first + first · f(1) + first · f(1) · f(2) + ..., with n + 1 terms -/

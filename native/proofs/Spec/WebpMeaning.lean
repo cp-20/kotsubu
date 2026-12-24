@@ -222,8 +222,8 @@ end Vp8l
 
 /- ---- Complete pictures ---- -/
 
-/-- Lossless pictures have 8 bits for each number. -/
-theorem Color.light_sound (c : Color) : c.light.sound false = true := by
+/-- A pixel never has more light than alpha. -/
+theorem Color.light_sound (c : Color) : c.light.sound = true := by
   have level (x : UInt8) : (0 : Rat) ≤ x.toNat ∧ (x.toNat : Rat) ≤ 255 :=
     ⟨Rat.natCast_nonneg, Rat.natCast_le_natCast.mpr (Nat.le_of_lt_succ x.toNat_lt)⟩
   have a := level c.a
@@ -231,12 +231,7 @@ theorem Color.light_sound (c : Color) : c.light.sound false = true := by
     have low := Rat.mul_nonneg (level x).1 a.1
     have high := Rat.mul_le_mul_of_nonneg_right (level x).2 a.1
     constructor <;> grind
-  have back (x : UInt8) (h : (c.a.toNat : Rat) ≠ 0) : (x.toNat * c.a.toNat / 255 * 255 / c.a.toNat : Rat) = x.toNat := by
-    grind
-  by_cases h : (c.a.toNat : Rat) = 0
-  · simp [Light.sound, Color.light, h]
-    grind
-  · simp [Light.sound, Color.light, a, part, h, back, level]
+  simp [Light.sound, Color.light, a, part]
 
 theorem readVp8l_size (f : File) : Gives (readVp8l f) fun p => 1 ≤ p.w ∧ 1 ≤ p.h :=
   .bind (Vp8l.readImage_size f 0) fun _ h => .pure ⟨h.1, h.2.2.1⟩
@@ -308,7 +303,7 @@ theorem readFrame_fits (lossy : LossyIsSound) (chunks : List Chunk) :
   have rest (alpha : Option Chunk) (picture : Chunk) : Gives (do
       if picture.is "VP8L" then
         let p ← readVp8l picture.payload
-        return (p.w, p.h, .pixels (p.map Color.light) false)
+        return (p.w, p.h, .pixels (p.map Color.light))
       else
         rule "alpha doesn't stand alone" (picture.is "VP8 ")
         let v ← readVp8 picture.payload
@@ -371,7 +366,7 @@ theorem orientation_inside (chunks : List Chunk) : 1 ≤ orientation chunks ∧ 
 
 theorem readMovie_sound (lossy : LossyIsSound) (chunks : List Chunk) : Gives (readMovie chunks) (·.sound = true) := by
   have still {w h n : Nat} {image : Image} (fits : Fits w h image) (hn : 1 ≤ n ∧ n ≤ 8) (profile : Option File) :
-      ({ w, h, steps := [{ place := ⟨0, 0, w, h⟩, image }], orientation := n, profile } : Movie).sound = true :=
+      ({ kind := .webp, w, h, steps := [{ place := ⟨0, 0, w, h⟩, image }], orientation := n, profile } : Movie).sound = true :=
     Movie.sound_of_steps (by simp) (by simp) hn (by simp [Placed, fits])
   unfold readMovie
   split
@@ -385,10 +380,12 @@ theorem readMovie_sound (lossy : LossyIsSound) (chunks : List Chunk) : Gives (re
       split
       · refine .bind (readAnimation_placed lossy _ _ _) fun _ found => .pure ?_
         exact Movie.sound_of_steps found.1 found.2.1 (orientation_inside _) found.2.2
-      · refine .bind (readFrame_fits lossy _) fun (_, _, _) fits => .bind (.rule _ _) fun _ same => .pure ?_
+      · refine .bind (readFrame_fits lossy _) fun (_, _, image) fits => .bind (.rule _ _) fun _ same => ?_
         have ⟨w, h⟩ := of_decide_eq_true same
         subst w h
-        exact still fits (orientation_inside _) _
+        refine .bind (P := (· = _)) (.pure rfl) fun _ steps => .pure ?_
+        subst steps
+        exact Movie.sound_of_steps (by simp) (by simp) (orientation_inside _) (by simp [Placed, fits])
   · exact .error _ _
 
 end Webp

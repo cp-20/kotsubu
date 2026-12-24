@@ -457,7 +457,7 @@ def defined(files):
         check(movie["sound"] and not movie["cover"], "the description of a file isn't complete", data)
         for step in movie["steps"]:
             p = step["pixels"]
-            check(step.pop("front") and not p["rounded"], "a step isn't in front, or has to be rounded", data)
+            check(step.pop("front"), "a step isn't in front", data)
             step["pixels"] = np.array(p["pixels"], np.uint8).reshape(p["h"], p["w"], 4)
         cases.append(Case(data, movie["w"], movie["h"], movie["steps"], movie["plays"]))
     return cases

@@ -126,13 +126,6 @@ def Colors.light : Colors → (pixel : Nat) → Light
   | .channels r g b a, pixel =>
     (Light.solid (r.value pixel) (g.value pixel) (b.value pixel)).fade (if a.bits = 0 then 255 else a.value pixel)
 
-/-- Does a program have to round these colors? It has nothing to do for 8 bits. For
-    others, programs take the nearest number, round down, or repeat the bits. All of
-    these give one of the two nearest levels. -/
-def Colors.rounded : Colors → Bool
-  | .table _ => false
-  | .channels r g b a => [r, g, b, a].any fun c => c.bits ≠ 8 && c.bits ≠ 0
-
 /-- The color table behind the header. Each color has a byte for blue, green, red,
     and a reserved one (RGBQUAD), which a BITMAPCOREHEADER doesn't have (RGBTRIPLE).
 
@@ -250,9 +243,6 @@ def Header.runs (h : Header) (f : File) (colors : Colors) : (most : Nat) → (i 
     doesn't say what these show. They are transparent in browsers, have the first
     color of the table in Pillow and ffmpeg, and are black in our code. -/
 def Header.compressed (h : Header) (f : File) (colors : Colors) : Read (Grid Light) := do
-  -- So a few bytes are enough for any number of pixels, more than a computer can
-  -- hold. This is the largest number that Kotsubu reads (docs/api.md).
-  if 4194304 < h.w * h.h then .error (.undefined "compressed BMP with more than 4194304 pixels")
   let pixels ← h.runs f colors f.size h.start { pixels := .replicate (h.w * h.h) black }
   return .make h.w h.h fun x y => pixels[(h.h - 1 - y) * h.w + x]!
 
@@ -280,6 +270,6 @@ def readBmp (f : File) : Read Movie := do
   let h ← Bmp.header f
   let colors ← h.meaning f
   let pixels ← if h.compression = 1 || h.compression = 2 then h.compressed f colors else h.rows f colors
-  return { w := h.w, h := h.h, steps := [{ place := ⟨0, 0, h.w, h.h⟩, image := .pixels pixels colors.rounded }] }
+  return { kind := .bmp, w := h.w, h := h.h, steps := [{ place := ⟨0, 0, h.w, h.h⟩, image := .pixels pixels }] }
 
 end Kotsubu.Spec
