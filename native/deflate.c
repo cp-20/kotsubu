@@ -313,7 +313,7 @@ INLINE size_t
 add_match(Sequence *list, size_t count, size_t literals, size_t length, unsigned distance)
 PROMISE(
 	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + 4)
-	needs(length >= SHORTEST && length <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
+	needs(length >= SHORTEST && length <= DEFLATE_ROOM && distance >= 1 && distance <= 1 << 16)
 	writes(whole(list))
 	gives(returned > count && returned <= count + 130)
 	gives(length > 2 * LONGEST || returned <= count + 3)
@@ -340,6 +340,20 @@ PROMISE(
 	next.length = length - SHORTEST;
 	list[count++] = next;
 	return count;
+}
+
+/* What stays the same during a search */
+typedef struct {
+	const uint8_t *window;
+	uint8_t *literals;
+	Sequence *list;
+	size_t filled, row;
+} Search;
+
+INLINE Search
+search_in(const Deflater *d)
+{
+	return (Search) { d->window, d->block.literals, d->block.list, d->filled, d->row };
 }
 
 /* How far the results of a search are */
@@ -375,18 +389,18 @@ use_spare(Results *r, Sequence *list, size_t until)
 /* Add this match without the start of a pixel at its end. Returns 0 if it
  * is too short then. */
 INLINE int
-add_whole_pixels(Results *r, const Deflater *d, size_t at, size_t length, size_t distance, const int unit)
+add_whole_pixels(Results *r, const Search *d, size_t at, size_t length, size_t distance, const int unit)
 PROMISE(
-	needs(object(r, sizeof(Results)) && object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && BLOCK(&d->block))
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Search)) && object(d->window, WINDOW + BEHIND))
+	needs(object(d->literals, LITERAL_ROOM + VECTOR) && object(d->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
 	needs(d->filled <= WINDOW && d->row >= 1 && d->row <= DEFLATE_ROOM && unit >= 1 && unit <= 4)
 	needs(RESULTS(*r, d->filled) && r->count <= SEQUENCES && at >= r->done && at <= d->filled && length <= d->filled - at)
-	needs(d->filled - r->done <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
-	writes(*r, whole(d->block.literals), whole(d->block.list))
+	needs(d->filled - r->done <= DEFLATE_ROOM && distance >= 1 && distance <= 1 << 16)
+	writes(*r, whole(d->literals), whole(d->list))
 	gives(RESULTS(*r, d->filled) && r->count >= before(r->count) && r->literals >= before(r->literals))
 	gives(returned ? r->done >= at + SHORTEST && r->done <= at + length : r->done == before(r->done) && r->count == before(r->count))
 )
 {
-	const Block *const b = &d->block;
 	const size_t stop = at + length;
 	size_t line = r->line;
 	while (stop >= line + d->row)
@@ -395,10 +409,10 @@ PROMISE(
 	const unsigned rest = stop > line ? (stop - line - 1) % unit : 0;
 	if (length < rest + SHORTEST)
 		return 0;
-	use_spare(r, b->list, at);
+	use_spare(r, d->list, at);
 	const size_t n = at - r->done;
-	copy_literals(b->literals + r->literals, d->window + r->done, n);
-	r->count = add_match(b->list, r->count, r->run + n, length - rest, distance);
+	copy_literals(d->literals + r->literals, d->window + r->done, n);
+	r->count = add_match(d->list, r->count, r->run + n, length - rest, distance);
 	r->literals += n;
 	r->run = 0;
 	r->done = stop - rest;
@@ -466,21 +480,20 @@ PROMISE(
 
 /* The best match in the tables, if one of them saves more than `best`. Proof: any-loads */
 INLINE Match
-best_known(Match best, const Deflater *d, const Slots *s, size_t at, vec here, size_t most, const uint8_t *gains)
+best_known(Match best, const Tables *t, const uint8_t *window, size_t oldest, const Slots *s, size_t at, vec here, size_t most,
+	const uint8_t *gains, const uint8_t *distances)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && object(d->tables, sizeof(Tables)))
-	needs(d->oldest >= VECTOR && at >= d->oldest && at <= WINDOW && most <= WINDOW - at && object(s, sizeof(Slots)) && SLOTS_RIGHT(*s) && object(gains, VECTOR))
+	needs(object(window, WINDOW + BEHIND) && object(t, sizeof(Tables)) && object(distances, 16))
+	needs(oldest >= VECTOR && at >= oldest && at <= WINDOW && most <= WINDOW - at && object(s, sizeof(Slots)) && SLOTS_RIGHT(*s) && object(gains, VECTOR))
 	needs(best.distance >= 1 && best.distance <= HISTORY)
 	writes()
 	gives(returned.distance >= 1 && returned.distance <= HISTORY && (returned.distance <= at - VECTOR || returned.distance == best.distance))
 )
 {
-	const Tables *const t = d->tables;
-	const uint8_t *const distances = d->costs.distances;
-	const size_t reach = at - d->oldest < HISTORY ? at - d->oldest : HISTORY;
+	const size_t reach = at - oldest < HISTORY ? at - oldest : HISTORY;
 	size_t distance = (at - t->one[s->one]) & 0xffff;
 	if (distance - 1 < reach)
-		best = better_match(best, d->window, at, here, distance, most, gains, distances);
+		best = better_match(best, window, at, here, distance, most, gains, distances);
 	uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(t->hashes[s->series]), wasm_i16x8_splat(s->hash))) & 0x5555;
 	for (; hits; hits &= hits - 1)
 	LOOP(
@@ -490,11 +503,11 @@ PROMISE(
 	) {
 		distance = (at - t->places[s->series][__builtin_ctz(hits) / 2]) & 0xffff;
 		if (distance - 1 < reach)
-			best = better_match(best, d->window, at, here, distance, most, gains, distances);
+			best = better_match(best, window, at, here, distance, most, gains, distances);
 	}
 	distance = (at - t->four[s->four]) & 0xffff;
 	if (best.length < VECTOR && distance - 1 < reach)
-		best = better_match(best, d->window, at, here, distance, most, gains, distances);
+		best = better_match(best, window, at, here, distance, most, gains, distances);
 	return best;
 }
 
@@ -505,6 +518,8 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 	const uint8_t *const w = d->window;
 	const size_t row = d->row, oldest = d->oldest;
 	const uint8_t *const distances = d->costs.distances;
+	Tables *const t = d->tables;
+	const Search all = search_in(d);
 	Results r = results_of(d);
 	size_t at = d->at, start = d->row_at;
 	while (at < end && r.count < SEQUENCES)
@@ -534,8 +549,8 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 				best = (Match) { along, unit, gains[along - 1] - distances[highest_bit(unit - 1)] };
 			if (above && gains[above - 1] - distances[highest_bit(up - 1)] > best.gain)
 				best = (Match) { above, up, gains[above - 1] - distances[highest_bit(up - 1)] };
-			best = best_known(best, d, &s, at, here, most, gains);
-			remember_place(d->tables, &s, at);
+			best = best_known(best, t, w, oldest, &s, at, here, most, gains, distances);
+			remember_place(t, &s, at);
 			if (best.gain > 0) {
 				back = same_before(p, best.distance);
 				back = back < at - r.done ? back : at - r.done;
@@ -543,7 +558,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 			}
 		}
 		const size_t length = limited(p, best.length < most ? best.length : most, best.distance, unit);
-		if (best.gain > 0 && add_whole_pixels(&r, d, at - back, length + back, best.distance, unit)) {
+		if (best.gain > 0 && add_whole_pixels(&r, &all, at - back, length + back, best.distance, unit)) {
 			const size_t from = at;
 			if (r.done > at)
 				at = r.done;
@@ -553,7 +568,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 				const size_t place = at - unit * i;
 				if (place > from && place <= at) {
 					const Slots s = slots_of(w + place, wasm_v128_load(w + place), unit);
-					remember_place(d->tables, &s, place);
+					remember_place(t, &s, place);
 				}
 			}
 			continue;
@@ -706,6 +721,8 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 	const size_t start = d->at < d->row_at ? d->row_at : d->at, oldest = d->oldest;
 	const uint8_t *const distances = d->costs.distances;
 	const Costs costs = d->costs;
+	const uint32_t *const found = d->found;
+	const Search all = search_in(d);
 	Results r = results_of(d);
 	for (size_t i = 0; i < count && r.count < SEQUENCES; i++)
 	LOOP(
@@ -714,10 +731,10 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 		keeps(r.count >= d->block.count && r.literals >= d->block.literal_count)
 		lessens(count - i)
 	) {
-		const uint32_t next = found_at(d->found, i);
+		const uint32_t next = found_at(found, i);
 		const size_t place = start + ((next >> 16) - start & 0xffff), distance = next & 0xffff, most = end - place;
 		/* The last pixels of a group can be in the next row. They find themselves there. */
-		if (place < r.done || place >= stop || distance - 1 >= (place - oldest < HISTORY ? place - oldest : HISTORY))
+		if (place < r.done || place >= stop || distance - 1 >= place - oldest)
 			continue;
 		const uint8_t *const p = w + place;
 		const vec here = wasm_v128_load(p);
@@ -730,7 +747,7 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 		back = back < place - r.done ? back : place - r.done;
 		back = back < place - distance - oldest ? back : place - distance - oldest;
 		const size_t length = limited(p, best.length < most ? best.length : most, distance, unit);
-		add_whole_pixels(&r, d, place - back, length + back, distance, unit);
+		add_whole_pixels(&r, &all, place - back, length + back, distance, unit);
 	}
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }

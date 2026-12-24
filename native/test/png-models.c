@@ -221,7 +221,7 @@ check_tables(Deflater *d, Tables *mine)
 			bytes[i] = gains[i];
 		const size_t reach = at - d->oldest < HISTORY ? at - d->oldest : HISTORY, most = some(some(2) ? 20 : 400);
 		Match best = { 0, unit, 0 };
-		const Match found = best_known(best, d, &s, at, here, most, bytes);
+		const Match found = best_known(best, d->tables, d->window, d->oldest, &s, at, here, most, bytes, d->costs.distances);
 		size_t distance = (at - mine->one[s.one]) & 0xffff;
 		if (distance - 1 < reach)
 			best = plain_better(best, d, at, distance, most, gains);

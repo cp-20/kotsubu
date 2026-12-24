@@ -532,9 +532,16 @@ PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB 
 	vec sums[FILTERS] = { zero, zero, zero, zero, zero }, counts[FILTERS] = { zero, zero, zero, zero, zero };
 	uint32_t runs[FILTERS] = { 0 }, bits[FILTERS] = { 0 };
 	above += 4;
-	for (int i = 0; i < blocks; i++) COUNTS(i, blocks, whole(sums), whole(counts), whole(runs), whole(bits)) {
+	WALKS(above);
+	for (int i = 0; i < blocks; i++, above += 4 * BLOCK)
+	LOOP(
+		writes(i, above, whole(sums), whole(counts), whole(runs), whole(bits))
+		keeps(i >= 0 && i <= blocks && WALKED(above, 4 * BLOCK * i))
+		lessens(blocks - i)
+	) {
+		AGAIN(above);
 		vec zeros[FILTERS][4], part[FILTERS] = { zero, zero, zero, zero, zero };
-		const uint8_t *const over = above + 4 * BLOCK * i, *const row = over + stride;
+		const uint8_t *const over = above, *const row = over + stride;
 		for (int k = 0; k < 4; k++) COUNTS(k, 4, whole(zeros), whole(part), whole(counts)) {
 			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4);
 			const vec up = wasm_v128_load(over + 16 * k), corner = wasm_v128_load(over + 16 * k - 4);

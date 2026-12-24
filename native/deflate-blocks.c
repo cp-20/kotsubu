@@ -540,11 +540,12 @@ PROMISE(
 	return to;
 }
 
+/* The place is in bytes. */
 INLINE uint64_t
 pair_at(const uint64_t *pairs, unsigned place)
 PROMISE(needs(object(pairs, 8 * PAIRS)) writes())
 {
-	return pairs[place % PAIRS];
+	return *(const uint64_t *) ((const uint8_t *) pairs + (place & 8 * (PAIRS - 1)));
 }
 
 /* Write eight literals as four pairs, or return NULL if these are too long. Each 16 bits
@@ -557,7 +558,7 @@ PROMISE(
 	gives(*count <= 7 && (returned == NULL || within(to, returned, to + 7)))
 )
 {
-	const uint64_t code1 = pair_at(pairs, at >> 3), code2 = pair_at(pairs, at >> 19), code3 = pair_at(pairs, at >> 35), code4 = pair_at(pairs, at >> 51);
+	const uint64_t code1 = pair_at(pairs, at), code2 = pair_at(pairs, at >> 16), code3 = pair_at(pairs, at >> 32), code4 = pair_at(pairs, at >> 48);
 	const unsigned length1 = (unsigned) (code1 + code2), length2 = (unsigned) (code3 + code4);
 	if (length1 + length2 > MOST_BITS)
 		return NULL;
@@ -665,6 +666,7 @@ PROMISE(
 	const uint8_t *from = b->literals + p->literal;
 	const Sequence *s = b->list + p->sequence;
 	const Sequence *const end = b->list + b->count;
+	const uint8_t *const last = b->literals + b->literal_count;
 	uint64_t bits = o->bits;
 	unsigned count = o->count;
 	size_t run = p->run;
@@ -719,7 +721,7 @@ PROMISE(
 		to = append_match(to, s, c, &bits, &count);
 		s++;
 		/* All of these together are as many as there are. */
-		const size_t next = s < end ? s->literals : b->run, left = b->literals + b->literal_count - from;
+		const size_t next = s < end ? s->literals : b->run, left = last - from;
 		run = next < left ? next : left;
 	}
 	*p = (Progress) { from - b->literals, s - b->list, run };
