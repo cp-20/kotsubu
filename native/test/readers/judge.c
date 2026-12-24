@@ -7,50 +7,26 @@
 #include "../../vp8/encoder.c"
 #undef Pair
 #include "../../areas.h"
-#include "../../lanczos.h"
+#include "judge.h"
 
-/* The weights for each new sample, as proofs/Judge.lean reads them: the first old one, how
- * many there are, and one for each of them. The number of values is in front of all.
- * `kernel` is 0 for averages, 1 for Lanczos, and 2 for two points. */
-EMSCRIPTEN_KEEPALIVE int32_t *
+/* The weights for all new samples */
+EMSCRIPTEN_KEEPALIVE uint8_t *
 weights(int kernel, int from, int to, int most)
 {
 	Pair *table;
 	int pairs;
-	if (kernel == 1) {
+	if (kernel == LANCZOS) {
 		const Lanczos axis = lanczos_axis(from, to, 8 * from, 8 * to, 0, most);
 		pairs = lanczos_table(&axis, &table);
 	}
 	else {
-		const Areas axis = areas_axis(from, to, kernel == 2, most);
+		const Areas axis = areas_axis(from, to, kernel == TWO_POINTS, most);
 		pairs = areas_table(&axis, &table);
 	}
-	int32_t *const all = pairs ? calloc((size_t) to * (from + 2) + 1, sizeof(int32_t)) : NULL;
-	int32_t *const row = malloc(sizeof(int32_t) * (from + 1));
-	if (!all || !row)
-		abort();
-	int32_t *out = all + 1;
-	for (int i = 0; i < to; i++) {
-		int first = from, end = 0;
-		memset(row, 0, sizeof(int32_t) * (from + 1));
-		for (const Pair *p = table + i * pairs; p < table + (i + 1) * pairs; p++)
-			for (int k = 0; k < 2; k++) {
-				const int at = p->offset + k;
-				if (!p->weight[k])
-					continue;
-				row[at] += p->weight[k];
-				first = at < first ? at : first;
-				end = at >= end ? at + 1 : end;
-			}
-		*out++ = first;
-		*out++ = end - first;
-		for (int j = first; j < end; j++)
-			*out++ = row[j];
-	}
-	all[0] = out - all - 1;
-	free(row);
+	Block b = { 0 };
+	put_table(&b, table, pairs, from, to);
 	free(table);
-	return all;
+	return finish_block(&b);
 }
 
 /* The planes of a picture in complete macroblocks: brightness, then both colors */

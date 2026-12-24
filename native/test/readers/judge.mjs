@@ -7,6 +7,7 @@
 //     quality 100 shows them.
 //   - judge.c also makes the planes of a lossy WebP file with the encoder's own code, and judge-jpeg.c
 //     does the same for JPEG files.
+//   - judge-photo.c runs the reader for JPEG files and takes everything from there.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -17,6 +18,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import { bmpFile, chance, gifFile, movie, pngFile, readPng, webpFile, webpFrames } from "./sources.mjs";
 
@@ -33,13 +35,15 @@ const picture = ({ w, h, pixels }) => Buffer.concat([u32(w, h), pixels]);
 const plane = (data, w, h) => Buffer.concat([u32(w, h), data]);
 const shown = async file => readPng(Buffer.from((await convert(file, { format: "png" })).data));
 
-const kernels = { average: 0, lanczos: 1, two: 2 };
-function weights(kernel, from, to, most) {
-    const at = parts._weights(kernels[kernel], from, to, most), size = 4 * parts.HEAP32[at >> 2];
-    const all = Buffer.from(parts.HEAPU8.slice(at + 4, at + 4 + size));
+// A block from judge.h
+function take(at) {
+    if (!at) return;
+    const all = Buffer.from(parts.HEAPU8.slice(at + 4, at + 4 + parts.HEAP32[at >> 2]));
     parts._free(at);
-    return Buffer.concat([u32(to), all]);
+    return all;
 }
+const kernels = { average: 0, lanczos: 1, two: 2 };
+const weights = (kernel, from, to, most) => take(parts._weights(kernels[kernel], from, to, most));
 
 // All weights that the package could have used for a smaller picture. For averages, there are different
 // ones for opaque pictures.
@@ -69,6 +73,18 @@ function targets({ place: [left, top, w, h], lossy, quality }, screen) {
     return all;
 }
 
+// Everything between a photo and its result, if our own reader can read it. Photos that stay photos become
+// smaller planes, and others smaller pixels.
+function photo(input, { format, quality }, { width: w, height: h }, to) {
+    const file = parts._malloc(input.length);
+    parts.HEAPU8.set(input, file);
+    const all = take(parts._photo(file, input.length, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h));
+    parts._free(file);
+    if (!all) return [];
+    const last = all.readInt32LE(0) ? [] : [list(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) })))];
+    return [Buffer.concat([all.subarray(4), ...last])];
+}
+
 // Everything between a source and its result, once for each kernel
 async function between({ input, size, turned, options }, result) {
     const [w, h] = size;
@@ -77,6 +93,7 @@ async function between({ input, size, turned, options }, result) {
     const from = input[0] === 82 ? webpFrames(input, w, h) : [];
     const to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height)
         : result.format === "jpeg" ? [{ place: [0, 0, result.width, result.height], lossy: true, quality: options.quality }] : [];
+    if (input[0] === 255) return photo(input, options, result, to);
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
     const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];
@@ -90,23 +107,31 @@ const files = {
     png: pngFile, gif: gifFile, bmp: bmpFile,
     // One of our own
     webp: async (m, quality) => Buffer.from((await convert(pngFile(m), { quality })).data),
+    jpeg: async (m, quality) => Buffer.from((await convert(pngFile(m), { format: "jpeg", quality })).data),
+    // By another program with many options
+    photo: ({ w, h, frames: [{ pixels }], orientation }, { space, ...options }) => sharp(pixels, { raw: { width: w, height: h, channels: 4 } })
+        .removeAlpha().toColourspace(space).withMetadata({ orientation }).jpeg(options).toBuffer(),
     // Frames with and without losses, in any place and with any alpha
     mixed: async (m, quality) => webpFile({ ...m, frames: await Promise.all(m.frames.map(async (f, i) => {
         const { data } = await convert(pngFile({ w: f.w, h: f.h, frames: [f] }), { quality: i % 3 ? quality : 100 });
         return { ...f, file: Buffer.from(data) };
     })) }),
 };
+const encoding = () => ({
+    space: one(["srgb", "srgb", "srgb", "b-w", "cmyk"]), quality: 1 + some(100), progressive: !some(2), chromaSubsampling: one(["4:2:0", "4:4:4"]),
+    optimiseScans: !some(2), optimiseCoding: !!some(4), trellisQuantisation: !some(2), overshootDeringing: !some(2), quantisationTable: some(9),
+});
 function describe() {
-    const kind = one(["png", "png", "gif", "bmp", "webp", "mixed"]), side = some(8) ? 48 : 150;
-    const rules = { simple: kind === "gif", opaque: kind === "bmp", even: kind === "mixed" };
-    const m = movie(random, kind === "bmp" || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
-    if (kind !== "png") m.orientation = 1;
+    const kind = one(["png", "png", "gif", "bmp", "webp", "mixed", "jpeg", "photo", "photo"]), side = some(8) ? 48 : 150;
+    const rules = { simple: kind === "gif", opaque: ["bmp", "photo"].includes(kind), even: kind === "mixed" };
+    const m = movie(random, ["bmp", "jpeg", "photo"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
+    if (!["png", "photo"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
     const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) };
     if (some(3)) options.width = 1 + some(60);
     if (!some(3)) options.height = 1 + some(60);
-    return { kind, m, options, own: one([100, 1 + some(99)]) };
+    return { kind, m, options, own: kind === "photo" ? encoding() : one([100, 1 + some(99)]) };
 }
 async function complete({ kind, m, options, own }) {
     const input = await files[kind](m, own);
@@ -117,7 +142,7 @@ async function complete({ kind, m, options, own }) {
 
 // Another job, whose result isn't right for the first one, and a claim that says so. There is none if the
 // first one has nothing to change.
-const still = "the frames have the pixels of the file|the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
+const still = "each sample is right|the frames have the pixels of the file|the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
 const painted = (job, change) => ({ ...job, m: { ...job.m, frames: job.m.frames.map(f => ({ ...f, pixels: change(Buffer.from(f.pixels)) })) } });
 const moving = (job, change) => job.m.frames.length > 1 && { ...job, m: { ...job.m, ...change(job.m) } };
 const mistakes = {
@@ -127,7 +152,7 @@ const mistakes = {
     "another number of repetitions": ["it plays as often", job => moving(job, ({ plays }) => ({ plays: plays + 1 }))],
     "a missing frame": ["the number of frames is right", job => moving(job, ({ frames }) => ({ frames: frames.slice(1).map((f, i) => i ? f : { ...frames[0], ...f, ...["x", "y", "w", "h", "pixels"].reduce((all, key) => ({ ...all, [key]: frames[0][key] }), {}) }) }))],
     "no profile": ["it keeps the color profile", job => job.m.profile && { ...job, m: { ...job.m, profile: undefined } }],
-    "another orientation": [still + "|the size is right", job => job.kind === "png" && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
+    "another orientation": [still + "|the size is right", job => ["png", "photo"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
     "another quality": ["the steps are those of the quality", job => job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
     "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format:
