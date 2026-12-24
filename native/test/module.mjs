@@ -137,7 +137,7 @@ const passes = [[[0, 0, 1, 1]], [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0
 // Rows with a filter and the samples of each pixel, and the RGBA values which these are
 function pixels(w, h, { type, depth, table, interlaced }) {
     const samples = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], most = 2 ** depth - 1;
-    const level = value => depth === 16 ? value >> 8 : value * 255 / most;
+    const level = value => Math.round(value * 255 / most);
     const colors = new Uint8Array(4 * w * h), rows = [];
     for (const [left, top, right, down] of passes[interlaced]) for (let y = top; y < h; y += down) {
         const across = Math.ceil((w - left) / right);
