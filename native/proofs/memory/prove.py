@@ -130,7 +130,14 @@ def prove(unit, name, options):
         return failed(text[-3000:])
     used, _ = unit.reached(name, extra.get("inline", ()))
     enforce = "--enforce-contract-rec" if name in used else "--enforce-contract"
-    code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in sorted(used - {name}) for x in ("--replace-call-with-contract", p)),
+    callees = sorted(used - {name})
+    # Only the promises of these functions count. Preparing their code too can
+    # take minutes.
+    for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"]:
+        code, text = run(["goto-instrument", *step, "a.goto", "a.goto"], folder)
+        if code:
+            return failed(text[-3000:])
+    code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in callees for x in ("--replace-call-with-contract", p)),
         "--apply-loop-contracts", "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
         return failed(text[-3000:])
