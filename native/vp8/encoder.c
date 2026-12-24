@@ -566,10 +566,11 @@ PROMISE(
 typedef struct {
 	const uint8_t *bgra, *alpha;
 	const uint8_t *y, *u, *v;
+	const uint8_t *hidden;       /* for each macroblock, or NULL */
 	int stride, width, height;
 } Strip;
 #define STRIP(s) (object(s, sizeof(Strip)) && (s)->width >= 1 && (s)->width <= VP8_SIDE && (s)->height >= 1 && (s)->height <= 16 && \
-	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && ((s)->y ? \
+	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && ((s)->hidden == NULL || object((s)->hidden, ((s)->width + 15) >> 4)) && ((s)->y ? \
 	(s)->stride % 16 == 0 && object((s)->y, 16 * (s)->stride) && object((s)->u, 4 * (s)->stride) && object((s)->v, 4 * (s)->stride) : \
 	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * ((s)->height - 1) + 4 * (s)->width) && \
 	((s)->alpha == NULL || object((s)->alpha, (s)->width * (s)->height))))
@@ -582,6 +583,8 @@ PROMISE(
 	writes(*b)
 )
 {
+	if (s->hidden && s->hidden[column])
+		return 0;
 	if (s->y) {
 		import_planes(b, s->y + 16 * column, s->u + 8 * column, s->v + 8 * column, s->stride);
 		return 1;
@@ -1595,13 +1598,15 @@ PROMISE(
 typedef struct {
 	const uint8_t *bgra, *alpha;
 	const uint8_t *planes;       /* instead of the pixels */
+	const uint8_t *hidden;       /* for each macroblock, or NULL */
 	int stride, width, height;
 	size_t bytes;                /* of the pixels, or of the brightness in the planes */
 	size_t alpha_bytes;
 } Picture;
 
 /* What a proof has to know about a picture */
-#define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && ((s)->planes ? \
+#define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && \
+	((s)->hidden == NULL || object((s)->hidden, VP8_MACROBLOCKS((s)->width, (s)->height))) && ((s)->planes ? \
 	(s)->bytes % 4 == 0 && (s)->bytes <= 1 << 30 && object((s)->planes, (s)->bytes / 2 * 3) : \
 	(s)->stride >= 4 * (s)->width && (s)->stride <= 1 << 16 && object((s)->bgra, (s)->bytes) && \
 	((s)->alpha == NULL || object((s)->alpha, (s)->alpha_bytes))))
@@ -1718,6 +1723,8 @@ strip_of(const Picture *s, int row, Strip *out)
 	if (height < 1 || at > s->bytes)
 		return 0;
 	const size_t left = s->bytes - at;
+	if (s->hidden)
+		out->hidden = s->hidden + row * ((s->width + 15) >> 4);
 	if (s->planes) {
 		if (left < (size_t) 16 * out->stride)
 			return 0;
@@ -1833,6 +1840,14 @@ vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const ui
 {
 	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = stride, .width = width, .height = height,
 		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
+	return add_picture(v, &s);
+}
+
+int
+vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *hidden)
+{
+	const Picture s = { .bgra = bgra, .hidden = hidden, .stride = stride, .width = width, .height = height,
+		.bytes = (size_t) stride * (height - 1) + 4 * width };
 	return add_picture(v, &s);
 }
 

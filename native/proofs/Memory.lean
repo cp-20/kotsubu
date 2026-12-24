@@ -538,13 +538,18 @@ theorem apng_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
 
 /- ---- Animations ---- -/
 
-/-- A bit for each pixel needs less than a byte. -/
-theorem marks_most (width : 1 ≤ w) : (w + 15) / 16 * h ≤ w * h := Nat.mul_le_mul_right h (by omega)
+/-- A bit for each pixel, in words of 16 bits for each row -/
+theorem marks_most (w h : Nat) : 16 * ((w + 15) / 16 * h) ≤ w * h + 15 * h := by
+  rw [← Nat.mul_assoc, ← Nat.add_mul]
+  exact Nat.mul_le_mul_right h (by omega)
 
 theorem gif_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (gifMovie n w h outW outH) := by
   have ⟨_, _⟩ := a.width
-  have := marks_most (h := h) a.width.1
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
   have := areas_most a
@@ -585,7 +590,9 @@ theorem pixel_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult
 theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (gifPictures n w h outW outH) := by
   have ⟨_, _⟩ := a.width
-  have := marks_most (h := h) a.width.1
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
   have := a.outWidth
   have file := a.file
   have area := a.area

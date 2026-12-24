@@ -15,7 +15,7 @@ typedef struct {
 	const uint8_t *canvas;
 	/* Which of them really do, see marks.h: MARK_WORDS(width) words for each
 	 * row of the canvas. Those without any column of the rectangle are
-	 * unknown. */
+	 * unknown. At least one word follows the last row. */
 	const uint16_t *marks;
 } GifFrame;
 

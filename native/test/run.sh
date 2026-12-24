@@ -17,7 +17,7 @@ declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
     [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
-    [shrink]='shrink areas lanczos'
+    [shrink]='shrink areas lanczos marks'
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide

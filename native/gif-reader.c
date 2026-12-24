@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "gif-lzw.h"
 #include "marks.h"
+#include "simd.h"
 
 enum {
 	COLORS = 256,
@@ -238,6 +239,21 @@ blend(vec colors, vec base)
 	return wasm_v128_or(colors, below);
 }
 
+/* Store 16 pixels, and return their marks. */
+INLINE unsigned
+put_group(uint32_t *dst, vec a, vec b, vec c, vec d)
+{
+	const vec old3 = wasm_v128_load(dst + 12), old0 = wasm_v128_load(dst);
+	const vec old1 = wasm_v128_load(dst + 4), old2 = wasm_v128_load(dst + 8);
+	const vec low = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(a, old0), wasm_i32x4_eq(b, old1));
+	const vec high = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(c, old2), wasm_i32x4_eq(d, old3));
+	wasm_v128_store(dst + 12, d);
+	wasm_v128_store(dst, a);
+	wasm_v128_store(dst + 4, b);
+	wasm_v128_store(dst + 8, c);
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(low, high)) ^ 0xffff;
+}
+
 /* Draw groups of 16 pixels over a row of the canvas. base is the same row
  * without the last frame, or NULL if that stays. */
 INLINE void
@@ -267,9 +283,9 @@ draw(uint32_t *dst, const uint32_t *base, const uint8_t *index, int groups, uint
 			c2 = look_up(second, 0);
 			c3 = look_up(second, 4);
 		}
-		const vec old3 = wasm_v128_load(dst + 12), old0 = wasm_v128_load(dst);
-		const vec old1 = wasm_v128_load(dst + 4), old2 = wasm_v128_load(dst + 8);
 		if (in_place) {
+			const vec old3 = wasm_v128_load(dst + 12), old0 = wasm_v128_load(dst);
+			const vec old1 = wasm_v128_load(dst + 4), old2 = wasm_v128_load(dst + 8);
 			c0 = blend(c0, old0);
 			c1 = blend(c1, old1);
 			c2 = blend(c2, old2);
@@ -281,13 +297,7 @@ draw(uint32_t *dst, const uint32_t *base, const uint8_t *index, int groups, uint
 			c1 = blend(c1, wasm_v128_load(base + 4));
 			c2 = blend(c2, wasm_v128_load(base + 8));
 		}
-		const vec low = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(c0, old0), wasm_i32x4_eq(c1, old1));
-		const vec high = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(c2, old2), wasm_i32x4_eq(c3, old3));
-		wasm_v128_store(dst + 12, c3);
-		wasm_v128_store(dst, c0);
-		wasm_v128_store(dst + 4, c1);
-		wasm_v128_store(dst + 8, c2);
-		*marks = wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(low, high)) ^ 0xffff;
+		*marks = put_group(dst, c0, c1, c2, c3);
 	}
 }
 

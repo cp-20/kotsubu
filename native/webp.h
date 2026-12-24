@@ -13,9 +13,10 @@ void movie_free(Movie *m);
  * only until the end of movie_add(). Otherwise, one that stays is made without this.
  * Returns 0 if memory runs out. */
 int movie_remember(Movie *m);
-/* Add the canvas. Only the changed rectangle is stored. left is the number
+/* Add the canvas. Only the changed rectangle is stored. marks tells which of
+ * its pixels changed, see marks.h, or is NULL. A word follows the last one. left is the number
  * of frames from this one to the end, or zero if it is unknown. The result
  * is 204 once the file cannot become smaller than img->budget. */
-int movie_add(Movie *m, unsigned duration, Rect changed, unsigned left);
+int movie_add(Movie *m, unsigned duration, Rect changed, const uint16_t *marks, unsigned left);
 /* Zero loops are for ever. */
 int movie_finish(Movie *m, unsigned loops, Output *out);

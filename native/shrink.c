@@ -109,25 +109,48 @@ PROMISE(WRITES_ROW(dst, x, end, y, c) needs(object(src, 4 * end)))
 }
 
 Rect
-copy_update(const uint8_t *src, int w, Rect r, const uint16_t *marks, uint8_t *canvas)
+copy_update(const uint8_t *src, int w, Rect r, uint8_t *canvas)
 {
 	const uint32_t *const from = (const uint32_t *) src;
 	uint32_t *const to = (uint32_t *) canvas;
-	const int end = r.y + r.h, words = MARK_WORDS(w);
+	const int end = r.y + r.h;
 	Changes c = no_changes();
 	for (int y = r.y; y < end; y++)
 	LOOP(writes(y, c, whole(canvas)) keeps(y >= r.y && y <= end && CHANGES(&c, y)) lessens(end - y))
 	{
 		const uint32_t row = line_start(y, end, w);
-		if (!marks) {
-			copy_canvas_row(from + row, to + row, r.x, r.x + r.w, y, &c);
-			continue;
-		}
-		const uint16_t *const line = marks + y * words;
-		for (Run run = first_run(line, r.x >> 4, MARK_WORDS(r.x + r.w)); run.start < run.end; run = first_run(line, run.end, MARK_WORDS(r.x + r.w)))
-			copy_canvas_row(from + row, to + row, 16 * run.start, 16 * run.end < w ? 16 * run.end : w, y, &c);
+		copy_canvas_row(from + row, to + row, r.x, r.x + r.w, y, &c);
 	}
 	return bounds(&c, w, end);
+}
+
+/* ---- Marks ---- */
+
+/* The promise of a function which writes row y of a canvas from pixel x to
+ * `end`, and marks what changed. x is a multiple of four. */
+#define MARKS_ROW(dst, x, end, marks) \
+	needs((x) >= 0 && (x) % 4 == 0 && (x) <= (end) && (end) <= MOST_SAMPLES && object(dst, 4 * (end)) && object(marks, 2 * MARK_WORDS(end))) \
+	writes(whole(dst), whole(marks))
+
+/* Store four pixels from column x on. */
+INLINE void
+put_marked(uint32_t *dst, vec pixels, uint16_t *marks, int x)
+{
+	const vec equal = wasm_i32x4_eq(pixels, wasm_v128_load(dst));
+	wasm_v128_store(dst, pixels);
+	marks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15) << (x & 12);
+}
+
+/* The last pixels of a row, up to `end` */
+static void
+put_last(uint32_t *row, vec pixels, uint16_t *marks, int x, int end)
+{
+	uint32_t old[4] = { 0 }, new[4] = { 0 };
+	wasm_v128_store(new, pixels);
+	memset(new + (end - x), 0, 4 * (4 - (end - x)));
+	memcpy(old, row + x, 4 * (end - x));
+	put_marked(old, wasm_v128_load(new), marks, x);
+	memcpy(row + x, old, 4 * (end - x));
 }
 
 /* ---- Half size ---- */
@@ -161,8 +184,8 @@ half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
 
 /* From two rows of w pixels */
 static void
-halve_canvas_row(const uint32_t *rows, int w, uint32_t *dst, int x, int end, int y, Changes *c)
-PROMISE(WRITES_ROW(dst, x, end, y, c) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, 8 * w)))
+halve_canvas_row(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
+PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, 8 * w)))
 {
 	const HalfConstants k = {
 		.low = SPLAT16(0xff),
@@ -172,23 +195,15 @@ PROMISE(WRITES_ROW(dst, x, end, y, c) needs(w <= MOST_SAMPLES && 2 * end <= w &&
 		.quarter = SPLAT16(8192),
 	};
 	const uint32_t *const a = rows, *const b = rows + w;
-	const vec four = SPLAT32(4);
-	vec at = COLUMNS(x), same = wasm_i32x4_splat(-1);
 	for (; x + 4 <= end; x += 4)
-	COUNTS(x, end, at, same, c->first, c->last, whole(dst))
-	{
-		same = put(dst + x, half4(a + 2 * x, b + 2 * x, &k), at, same, c);
-		at = wasm_i32x4_add(at, four);
-	}
+	LOOP(writes(x, whole(dst), whole(marks)) keeps(x >= entered(x) && x % 4 == 0 && x <= end) lessens(end - x))
+		put_marked(dst + x, half4(a + 2 * x, b + 2 * x, &k), marks, x);
 	if (x < end) {
-		uint32_t top[8] = { 0 }, bottom[8] = { 0 }, old[4] = { 0 };
+		uint32_t top[8] = { 0 }, bottom[8] = { 0 };
 		memcpy(top, a + 2 * x, 8 * (end - x));
 		memcpy(bottom, b + 2 * x, 8 * (end - x));
-		memcpy(old, dst + x, 4 * (end - x));
-		same = put(old, half4(top, bottom, &k), at, same, c);
-		memcpy(dst + x, old, 4 * (end - x));
+		put_last(dst, half4(top, bottom, &k), marks, x, end);
 	}
-	end_row(c, same, y);
 }
 
 /* ---- Other sizes ---- */
@@ -276,9 +291,9 @@ clean(vec pixels)
 
 /* Reduce the columns of the sums, of rows whose weights have the sum `down`. */
 static void
-average_canvas_row(const Shrink *s, int down, uint32_t *dst, int x, int end, int y, Changes *c)
+average_canvas_row(const Shrink *s, int down, uint32_t *dst, int x, int end, uint16_t *marks)
 PROMISE(
-	WRITES_ROW(dst, x, end, y, c)
+	MARKS_ROW(dst, x, end, marks)
 	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_COLUMNS(s) && SHRINK_SUMS(s))
 	needs(end <= s->out_w && down >= 0 && down <= ROWS_MOST)
 )
@@ -295,17 +310,15 @@ PROMISE(
 		.round = SPLATF(3 << 22),
 		.low = SPLAT32(0xff),
 	};
-	const vec four = SPLAT32(4);
 	const Pair *pair = table;
-	vec at = COLUMNS(x), same = wasm_i32x4_splat(-1);
 	WALKS(pair);
 	if (x < end)
 		pair += line_start(x, columns, pairs);
 #define COLUMN canvas_column(sums, s->w, table, all, &pair, pairs, &k)
 	for (; x + 4 <= end; x += 4)
 	LOOP(
-		writes(x, at, same, pair, c->first, c->last, whole(dst))
-		keeps(x >= entered(x) && x <= end && WALKED(pair, sizeof(Pair) * PRODUCT(x, pairs)))
+		writes(x, pair, whole(dst), whole(marks))
+		keeps(x >= entered(x) && x % 4 == 0 && x <= end && WALKED(pair, sizeof(Pair) * PRODUCT(x, pairs)))
 		lessens(end - x)
 	)
 	{
@@ -313,11 +326,10 @@ PROMISE(
 		AGAIN(pair);
 		const vec v0 = COLUMN, v1 = COLUMN, v2 = COLUMN, v3 = COLUMN;
 		const vec low = wasm_i16x8_narrow_i32x4(v0, v1), high = wasm_i16x8_narrow_i32x4(v2, v3);
-		same = put(dst + x, clean(wasm_u8x16_narrow_i16x8(low, high)), at, same, c);
-		at = wasm_i32x4_add(at, four);
+		put_marked(dst + x, clean(wasm_u8x16_narrow_i16x8(low, high)), marks, x);
 	}
 	if (x < end) {
-		uint32_t new[4] = { 0 }, old[4] = { 0 };
+		uint32_t new[4] = { 0 };
 		for (int i = 0; i < end - x; i++)
 		LOOP(
 			writes(i, pair, whole(new))
@@ -330,12 +342,9 @@ PROMISE(
 			const vec v = COLUMN, half = wasm_i16x8_narrow_i32x4(v, v);
 			wasm_v128_store32_lane(new + i, wasm_u8x16_narrow_i16x8(half, half), 0);
 		}
-		memcpy(old, dst + x, 4 * (end - x));
-		same = put(old, clean(wasm_v128_load(new)), at, same, c);
-		memcpy(dst + x, old, 4 * (end - x));
+		put_last(dst, clean(wasm_v128_load(new)), marks, x, end);
 	}
 #undef COLUMN
-	end_row(c, same, y);
 }
 
 /* Add up the source rows below new row y, from one column to another. Returns
@@ -383,6 +392,11 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 		return NULL;
 	*s = (Shrink) { .w = w, .h = h, .out_w = out_w, .out_h = out_h,
 		.half = w == 2 * out_w && h == 2 * out_h };
+	s->marks = calloc(MARK_WORDS(out_w) * out_h + 1, sizeof(*s->marks));
+	if (!s->marks) {
+		shrink_free(s);
+		return NULL;
+	}
 	if (s->half)
 		return s;
 	grid |= !areas_fit(h, out_h);
@@ -410,6 +424,7 @@ shrink_free(Shrink *s)
 	free(s->rows);
 	free(s->columns);
 	free(s->sums);
+	free(s->marks);
 	free(s);
 }
 
@@ -428,15 +443,26 @@ PROMISE(
 	return (Window) { between(0, start * to / from, last - 1), last };
 }
 
-/* Join the marks of all source rows below a new one. */
+/* Reduce the parts of a new row which are above words with marks. */
 static void
-join_marks(const uint16_t *marks, int words, Window rows, int first, int end, uint16_t *out)
+update_row(Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row)
 {
-	for (int i = first; i < end; i++)
-		out[i] = marks[rows.start * words + i];
-	for (int y = rows.start + 1; y < rows.end; y++)
-		for (int i = first; i < end; i++)
-			out[i] |= marks[y * words + i];
+	const int w = s->w, h = s->h, out_w = s->out_w;
+	uint16_t *const changed = s->marks + y * MARK_WORDS(out_w);
+	int done = 0;
+	for (Words r = marked_words(marks, words.start, words.end); r.start < r.end; r = marked_words(marks, r.end, words.end)) {
+		const Window columns = samples_above(16 * r.start, between(0, 16 * r.end, w), w, out_w);
+		/* Whole vectors, and not those of the part before */
+		const int x = larger(columns.start & ~3, done), end = between(0, PADDED(columns.end), out_w);
+		if (x >= end)
+			continue;
+		const Window below = samples_above(x, end, out_w, w);
+		if (s->half)
+			halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, changed);
+		else
+			average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, changed);
+		done = end;
+	}
 }
 
 Rect
@@ -448,37 +474,18 @@ shrink_update(Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint
 	if (rect_empty(r))
 		return (Rect) { 0 };
 	const Window rows = samples_above(r.y, r.y + r.h, h, out_h);
-	const int first = r.x >> 4, last = MARK_WORDS(r.x + r.w);
-	uint16_t line[MOST_SAMPLES / 16];
-	Changes c = no_changes();
+	const Words words = words_of(r.x, r.x + r.w);
+	const int stride = MARK_WORDS(out_w);
+	uint16_t line[MARK_WORDS(MOST_SAMPLES)];
 	exchanged(w, h);
 	exchanged(out_w, out_h);
 	for (int y = rows.start; y < rows.end; y++)
-	LOOP(
-		writes(y, c, whole(canvas); IF_ANY(s->sums))
-		keeps(y >= rows.start && y <= rows.end && CHANGES(&c, y))
-		lessens(rows.end - y)
-	)
 	{
-		uint32_t *const row = out + line_start(y, out_h, out_w);
-		Window under = samples_above(y, y + 1, out_h, h);
-		if (under.start < r.y) under.start = r.y;
-		if (under.end > r.y + r.h) under.end = r.y + r.h;
-		join_marks(marks, MARK_WORDS(w), under, first, last, line);
-		int done = 0;
-		for (Run run = first_run(line, first, last); run.start < run.end; run = first_run(line, run.end, last)) {
-			/* The new pixels above the changed ones, and all source columns below them */
-			const Window columns = samples_above(16 * run.start, 16 * run.end < w ? 16 * run.end : w, w, out_w);
-			const int x = (columns.start & ~3) > done ? columns.start & ~3 : done, end = columns.end;
-			if (x >= end)
-				continue;
-			const Window below = samples_above(x, end, out_w, w);
-			if (s->half)
-				halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, y, &c);
-			else
-				average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, y, &c);
-			done = end;
-		}
+		const Window below = samples_above(y, y + 1, out_h, h);
+		const int top = larger(below.start, r.y), bottom = between(0, below.end, r.y + r.h);
+		memset(s->marks + y * stride, 0, 2 * stride);
+		join_marks(marks + top * MARK_WORDS(w), MARK_WORDS(w), bottom - top, words, line);
+		update_row(s, pixels, y, line, words, out + line_start(y, out_h, out_w));
 	}
-	return bounds(&c, out_w, out_h);
+	return marked_rect(s->marks, stride, (Rect) { 0, rows.start, out_w, rows.end - rows.start });
 }

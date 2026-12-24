@@ -164,7 +164,7 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 		if (status)
 			return status;
 		if (!d->movie) {
-			if ((status = new_frame(img)))
+			if (img->resized && (status = new_frame(img)))
 				return status;
 			if (!(d->movie = movie_new(img, config, 0)))
 				return 413;
@@ -172,9 +172,14 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 					gif_kernel(frame.canvas, w * h) == KERNEL_GRID)))
 				return 413;
 		}
+		/* Without a reduction, the result is the canvas itself. */
+		if (!d->shrink)
+			img->frame = (uint8_t *) frame.canvas;
 		const Rect changed = d->shrink ? shrink_update(d->shrink, frame.canvas, frame.changed, frame.marks, img->frame)
-			: copy_update(frame.canvas, w, frame.changed, frame.marks, img->frame);
-		status = movie_add(d->movie, frame.delay * 10, changed, left);
+			: marked_rect(frame.marks, MARK_WORDS(w), frame.changed);
+		status = movie_add(d->movie, frame.delay * 10, changed, d->shrink ? d->shrink->marks : frame.marks, left);
+		if (!d->shrink)
+			img->frame = NULL;
 		if (status)
 			return status;
 	}

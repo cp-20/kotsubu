@@ -4,6 +4,7 @@
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
+#include "marks.h"
 #include "rect.h"
 
 typedef struct {
@@ -14,6 +15,7 @@ typedef struct {
 	int row_pairs, column_pairs;
 	Pair *rows, *columns;
 	int16_t *sums;             /* a row of source pixels, 16 bits per channel */
+	uint16_t *marks;           /* of the new pixels, and one word more */
 } Shrink;
 
 /* What the proofs have to know about it. Its buffers belong to it. */
@@ -59,8 +61,9 @@ PROMISE(
 	frees(s != NULL: s, s->rows, s->columns, s->sums)
 );
 
-/* Update canvas for the pixels of src which changed. Returns the rectangle
- * that is different now. It is empty if there is no difference. */
+/* Update canvas for the pixels of src which changed: only those with marks in
+ * this rectangle. Returns the rectangle that is different now, which is empty
+ * if there is no difference. s->marks has the marks in its rows. */
 Rect shrink_update(Shrink *s, const uint8_t *src, Rect changed, const uint16_t *marks, uint8_t *canvas)
 PROMISE(
 	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
@@ -68,8 +71,8 @@ PROMISE(
 	writes(whole(canvas); IF_ANY(s->sums))
 	gives(IN_CANVAS(returned, s->out_w, s->out_h))
 );
-/* The same for a source of the same size, with any alpha. */
-Rect copy_update(const uint8_t *src, int w, Rect changed, const uint16_t *marks, uint8_t *canvas)
+/* The same without marks for a source of the same size, with any alpha. */
+Rect copy_update(const uint8_t *src, int w, Rect changed, uint8_t *canvas)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && IN_CANVAS(changed, w, MOST_SAMPLES) && PRODUCT(changed.y + changed.h, w) <= 1 << 26)
 	needs(object(src, 4 * PRODUCT(changed.y + changed.h, w)) && object(canvas, 4 * PRODUCT(changed.y + changed.h, w)))

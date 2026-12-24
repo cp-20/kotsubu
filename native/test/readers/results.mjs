@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { convert } from "../../../dist/lite-node.mjs";
-import { chance, movie, pngFile } from "./sources.mjs";
+import { chance, gifFile, movie, pngFile } from "./sources.mjs";
 
 const [count = 1500, first = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, show = build + "native/lake/bin/show", folder = build + "readers/results";
@@ -18,6 +18,11 @@ while (jobs.length < count) {
     const options = { format: one(["webp", "webp", "png", ...moving ? [] : ["jpeg", "baseline-jpeg"]]), quality: one([1 + some(100), 80, 90, 100]) };
     if (!some(3)) options.width = 1 + some(40);
     let input = pngFile(movie(random, moving ? 2 + some(5) : 1)), from = "png";
+    // GIF files have a way of their own.
+    if (moving && some(3)) {
+        from = "gif";
+        input = gifFile(movie(random, 2 + some(5), { simple: true }));
+    }
     // Results from photos and lossy pictures can be made in another way.
     if (!moving && some(2)) {
         from = one(["jpeg", "webp"]);

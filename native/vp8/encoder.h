@@ -38,6 +38,8 @@ extern const size_t vp8_bytes;
 #define VP8_BRIGHTNESS(width, height) ((size_t) (((width) + 15) & ~15) * (((height) + 15) & ~15))
 #define VP8_PLANES(width, height) (VP8_BRIGHTNESS(width, height) / 2 * 3)
 
+#define VP8_MACROBLOCKS(width, height) ((((width) + 15) >> 4) * (((height) + 15) >> 4))
+
 /* Any quality is allowed. */
 void vp8_tuning(Vp8Tuning *t, int quality)
 PROMISE(
@@ -66,6 +68,15 @@ PROMISE(
 	needs(VP8(v) && VP8_SIZES(width, height) && stride >= 4 * width && stride <= 1 << 16)
 	needs(object(bgra, (size_t) stride * (height - 1) + 4 * width))
 	needs(alpha == NULL || object(alpha, (size_t) width * height))
+	writes(whole(v), heap VP8_VARIABLES)
+);
+/* The same for an opaque picture. hidden has a byte for each macroblock, row by
+ * row: nobody sees the ones for which it isn't zero. */
+int vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *hidden)
+PROMISE(
+	needs(VP8(v) && VP8_SIZES(width, height) && stride >= 4 * width && stride <= 1 << 16)
+	needs(object(bgra, (size_t) stride * (height - 1) + 4 * width))
+	needs(object(hidden, VP8_MACROBLOCKS(width, height)))
 	writes(whole(v), heap VP8_VARIABLES)
 );
 /* The same for an opaque picture with separate brightness and colors. These

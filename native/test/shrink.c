@@ -35,6 +35,17 @@ mark(uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, int h)
 			marks[i / w * MARK_WORDS(w) + (i % w >> 4)] |= 1 << (i % w & 15);
 }
 
+/* Whether these are the marks of all pixels that differ, in these rows */
+static int
+marks_right(const uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, Rect rows)
+{
+	for (int y = rows.y; y < rows.y + rows.h; y++)
+		for (int x = 0; x < 16 * MARK_WORDS(w); x++)
+			if ((marks[y * MARK_WORDS(w) + (x >> 4)] >> (x & 15) & 1) != (x < w && a[y * w + x] != b[y * w + x]))
+				return 0;
+	return 1;
+}
+
 /* Colors only count where there is something. */
 static void
 compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, int h, int out_w, int out_h, int grid)
@@ -111,6 +122,8 @@ check(int w, int h, int out_w, int out_h, int grid)
 		const Rect changed = shrink_update(s, (const uint8_t *) src, r, marks, (uint8_t *) canvas);
 		if (!same_rect(changed, difference(canvas, before, out_w, out_h)))
 			fail("%s: wrong rectangle for the changes", name);
+		if (!marks_right(s->marks, canvas, before, out_w, changed))
+			fail("%s: wrong marks for the changes", name);
 		memset(whole, 0, size);
 		shrink_update(s, (const uint8_t *) src, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
 		if (memcmp(canvas, whole, size))
@@ -118,7 +131,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 		compare(name, canvas, src, w, h, out_w, out_h, grid);
 
 		memcpy(copied, copy, 4 * pixels);
-		const Rect other = copy_update((const uint8_t *) src, w, r, some(4) ? marks : NULL, (uint8_t *) copy);
+		const Rect other = copy_update((const uint8_t *) src, w, r, (uint8_t *) copy);
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
 	}

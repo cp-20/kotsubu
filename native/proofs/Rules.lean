@@ -522,9 +522,11 @@ def gif (w h : α) : List (Blocks α) :=
     tables. -/
 def eachFrame (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH⟩] ++ deflater
 
-/-- convert_gif(). The last canvas stays for the lossless encoder. -/
+/-- convert_gif(). shrink_new() has marks for the new pixels. The last canvas stays for the
+    lossless encoder. -/
 def gifMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
+  ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++
+    [⟨1, 2 * ((outW + 15) / 16 * outH) + 2⟩] ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
 
 /-- webp_open(): the profile and the canvas -/
 def webp (w h : α) : List (Blocks α) :=
