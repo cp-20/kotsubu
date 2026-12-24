@@ -135,8 +135,9 @@ structure Header where
 
 /-- `color_space` and `clamping_type` say that the colors are something else than
     YUV, which the RFC leaves to the future, and that no sample needs clamping
-    (9.2). Decoders ignore both and always clamp, so a file may have any values
-    there. `refresh_entropy_probs` is only for the next frames. -/
+    (9.2). The RFC's decoder doesn't support them, but ffmpeg, libvpx and libwebp
+    ignore both and always clamp, so a file may have any values there.
+    `refresh_entropy_probs` is only for the next frames. -/
 def frameHeader : Reader Header := do
   let _colorSpace ← flag
   let _clampingType ← flag

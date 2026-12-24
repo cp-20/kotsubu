@@ -7,7 +7,10 @@ The parts follow the RFC: Vp8Bits.lean has the arithmetic coder (7, 8),
 Vp8Header.lean the frame header (9, 19), Vp8Modes.lean the modes of macroblocks
 (10, 11), Vp8Tokens.lean the levels (13), Vp8Transform.lean the steps and the
 transforms (14), Vp8Predict.lean the predictions (12), and Vp8Filter.lean the
-filter (15). This file puts them together. -/
+filter (15). This file puts them together.
+
+The RFC says that a decoder in its section 20 defines the format, and not the
+text (1). So this decoder counts wherever the text leaves a question open. -/
 
 namespace Kotsubu.Spec.Vp8
 
