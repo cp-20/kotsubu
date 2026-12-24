@@ -398,16 +398,22 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 }
 
 /* libpng ignores what makes a file an animation, and would only read the first
- * picture. */
+ * picture. That is right if it's the only frame. */
 static int
 check_start(const Image *img)
 {
+	int elsewhere = 0;           /* Is there only one frame, but not this picture? */
 	for (size_t at = 8, n; (n = chunk_size(img->src, img->len, at)); at += n) {
 		const uint32_t type = chunk_type(img->src + at);
-		if (type == ACTL)
-			return 416;
-		if (type == IDAT)
-			return 0;
+		if (type == ACTL) {
+			if (n != 12 + 8 || png_get_uint_32(img->src + at + 8) != 1)
+				return 416;
+			elsewhere = 1;
+		}
+		else if (type == FCTL)
+			elsewhere = 0;
+		else if (type == IDAT)
+			return elsewhere ? 416 : 0;
 	}
 	return 422;
 }
@@ -524,6 +530,7 @@ typedef struct {
 	const Image *img;
 	uint32_t *next;              /* row of the frame */
 	uint32_t opaque;             /* bits to set */
+	uint32_t *all;               /* the bits which all pixels have, or NULL */
 	Rect part;                   /* where the picture is on the canvas */
 	uint32_t *row;               /* of the canvas, if that is larger */
 } WebpRows;
@@ -533,6 +540,13 @@ take_webp(void *to, const uint8_t *rows, int stride, int count)
 {
 	WebpRows *const t = to;
 	const Image *const img = t->img;
+	for (int y = 0; t->all && y < count; y++) {
+		const uint32_t *const row = (const uint32_t *) (rows + y * stride);
+		uint32_t all = *t->all;
+		for (int x = 0; x < t->part.w; x++)
+			all &= row[x];
+		*t->all = all;
+	}
 	if (img->filter) {
 		resize_rows(img->filter, rows, stride, count, img->frame);
 		return;
@@ -601,7 +615,8 @@ read_webp(Image *img)
 	int status = f.has_animation ? read_only_frame(img, &data, &part, &f.has_alpha) : 0;
 	if (status)
 		return status;
-	const int whole = part.w == f.width && part.h == f.height, alpha = f.has_alpha || !whole;
+	const int whole = part.w == f.width && part.h == f.height;
+	const int lossless = f.has_animation ? data.size > 4 && data.bytes[3] == 'L' : f.format == 2;
 	int orientation = 1;
 	uint32_t length;
 	/* RIFF lengths and wasm32 words are little-endian. The file may go on
@@ -621,13 +636,23 @@ read_webp(Image *img)
 		pos += 8 + length + (length & 1);
 	}
 	img->transpose = orientation >= 5;
-	status = dimensions(img, f.width, f.height);
-	if (!status)
-		status = prepare(img, f.width, f.height, orientation, alpha);
-	if (status)
+	if ((status = dimensions(img, f.width, f.height)))
 		return status;
-	WebpRows to = { .img = img, .next = (uint32_t *) img->frame, .opaque = alpha ? 0 : 0xff000000, .part = part };
-	return whole ? webp_read(data.bytes, data.size, take_webp, &to) : read_part(&to, data.bytes, data.size, f.width, f.height);
+	const Image before = *img;
+	for (int alpha = f.has_alpha || !whole;; alpha = 1) {
+		if ((status = prepare(img, f.width, f.height, orientation, alpha)))
+			return status;
+		uint32_t all = 0xff000000;
+		WebpRows to = { .img = img, .next = (uint32_t *) img->frame, .opaque = alpha ? 0 : 0xff000000,
+			.all = lossless && !alpha ? &all : NULL, .part = part };
+		status = whole ? webp_read(data.bytes, data.size, take_webp, &to) : read_part(&to, data.bytes, data.size, f.width, f.height);
+		/* A lossless picture says whether it has alpha, but that is only a hint. */
+		if (status || all >> 24 == 255)
+			return status;
+		resize_free(img->filter);
+		free_frame(img);
+		*img = before;
+	}
 }
 
 static int

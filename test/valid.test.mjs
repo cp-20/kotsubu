@@ -2,10 +2,16 @@
 // for the right reason.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deflateSync } from "node:zlib";
 import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { apng, chunk, flat, movie, png, tiff } from "./inputs.mjs";
+import { animated, apng, apngOf, chunk, flat, movie, png, riff, squares, tiff } from "./inputs.mjs";
 
+// Two files give the same result.
+const same = async (file, other, options) => {
+    const [a, b] = await Promise.all([file, other].map(x => convert(x, options)));
+    assert(Buffer.from(a.data).equals(b.data));
+};
 const code = expected => error => error instanceof KotsubuError && error.code === expected;
 const info = async data => {
     const { width, height, frames } = await metadata(data);
@@ -82,12 +88,10 @@ function profile(size) {
     data.set([0, 0, 246, 214, 0, 1, 0, 0, 0, 0, 211, 45], 68);
     return data;
 }
-function jpegWith(...parts) {
-    const file = flat.jpeg(60, 40);
-    return Buffer.concat([file.subarray(0, 2), ...parts.map(([index, count, data]) => Buffer.concat([
-        Buffer.from([255, 0xe2, data.length + 16 >> 8, data.length + 16 & 255]), Buffer.from("ICC_PROFILE\0"),
-        Buffer.from([index, count]), data])), file.subarray(2)]);
-}
+const segment = (marker, data) => Buffer.concat([Buffer.from([255, marker, data.length + 2 >> 8, data.length + 2 & 255]), data]);
+const jpegOf = (file, ...segments) => Buffer.concat([file.subarray(0, 2), ...segments, file.subarray(2)]);
+const part = ([index, count, data]) => segment(0xe2, Buffer.concat([Buffer.from("ICC_PROFILE\0"), Buffer.from([index, count]), data]));
+const jpegWith = (...parts) => jpegOf(flat.jpeg(60, 40), ...parts.map(part));
 const icc = profile(132), odd = profile(133);
 const stills = {
     "an animated WebP file with a single frame": flat.animated(60, 40, 1),
@@ -108,7 +112,63 @@ for (const [name, file] of Object.entries(stills)) test(`convert ${name}`, async
 test("a PNG file can have surplus data in its picture", async () => {
     const file = png(), end = file.length - 12;
     const more = Buffer.concat([file.subarray(0, end), chunk("IDAT", Buffer.alloc(300)), file.subarray(end)]);
-    assert.deepEqual((await convert(more, { width: 30 })).data, (await convert(file, { width: 30 })).data);
+    await same(more, file, { width: 30 });
+});
+
+test("a lossless WebP file with alpha may say that it has none", async () => {
+    // "This is a hint and SHOULD NOT impact decoding" (RFC 9649, 3.4)
+    const deny = file => {
+        const copy = Buffer.from(file);
+        for (let at = -1; (at = copy.indexOf("VP8L", at + 1)) >= 0;) copy[at + 12] &= ~16;
+        assert(copy.compare(file));
+        return copy;
+    };
+    const lossless = async file => Buffer.from((await convert(file, { quality: 100 })).data);
+    const one = await lossless(png()), two = await lossless(strip(colors));
+    for (const file of [one, animated(60, 40, [one]), animated(60, 40, [two, one, two])]) for (const options of [{ format: "png" }, { width: 30 }])
+        await same(deny(file), file, options);
+});
+
+test("a PNG file whose animation has a single frame is a still picture", async () => {
+    // An animation could have at most 2,097,152 pixels.
+    const still = flat.interlaced(2000, 1100), at = still.indexOf("IDAT") - 4;
+    const header = Buffer.from(still.subarray(16, 24)), frame = Buffer.concat([Buffer.alloc(4), header, Buffer.alloc(14)]);
+    const file = Buffer.concat([still.subarray(0, at), chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0])), chunk("fcTL", frame), still.subarray(at)]);
+    assert.deepEqual(await info(file), [2000, 1100, 1]);
+    await same(file, still, { width: 500 });
+});
+
+/* ---- JPEG ---- */
+
+// Libjpeg reads progressive files. The others need our own reader.
+const [sequential, progressive] = [0xc0, 0xc2];
+// The first level of each square, and which gray that is
+const row = shown => {
+    const line = Buffer.from(shown.flatMap(x => Array(24).fill(x))), w = 8 * shown.length;
+    return strip(Buffer.concat(Array(8).fill(line)), { 256: w, 257: 8, 278: 8 });
+};
+
+test("squares of a JPEG file can be much brighter than white", async () => {
+    await same(squares([2047, 0, -2047, 0, 60], { step: 255, marker: progressive }), row([255, 128, 0, 128, 255]), { format: "png" });
+});
+
+test("a progressive JPEG file can end after the averages of its squares", async () => {
+    await same(squares([-60, 0, 60, 20, -20], { marker: progressive }), row([68, 128, 188, 148, 108]), { format: "png" });
+});
+
+test("metadata of a JPEG file", async () => {
+    const turned = segment(0xe1, Buffer.from("457869660000" + "49492a0008000000" + "0100" + "1201" + "0300" + "01000000" + "06000000" + "00000000", "hex"));
+    const xmp = segment(0xe1, Buffer.from("http://ns.adobe.com/xap/1.0/\0")), parts = [[2, 2, icc.subarray(90)], [1, 2, icc.subarray(0, 90)]].map(part);
+    // For other programs. Memory for all of them would not be there.
+    const more = Buffer.from("ffe10002".repeat(2_000_000), "hex");
+    for (const marker of [sequential, progressive]) {
+        const file = jpegOf(squares([1, 2, 3], { marker }), xmp, parts[0], turned, parts[1]);
+        assert.deepEqual(await info(file), [8, 24, 1]);
+        const { data } = await convert(file);
+        assert.deepEqual(await info(data), [8, 24, 1]);
+        assert(Buffer.from(data).includes(icc));
+        await same(jpegOf(file, more), file);
+    }
 });
 
 /* ---- TIFF ---- */
@@ -221,4 +281,42 @@ test("the largest results", async () => {
         await assert.rejects(convert(source, { ...options, width: w + 64 }), code("LIMIT_EXCEEDED"));
         assert.equal((await optimize(source, { ...options, width: w + 64 })).action, "original");
     }
+});
+
+test("an animation of opaque frames that leave a part of the canvas empty says that it has alpha", async () => {
+    const frame = (x, w, color) => ({ x, y: 4, w, h: 9, delay: 1, unit: 10, gone: 0, blend: 0,
+        rows: Buffer.alloc(9 * (3 * w + 1), Buffer.concat([Buffer.alloc(1), Buffer.alloc(3 * w, color)])) });
+    const all = { ...frame(0, 60, 9), y: 0, h: 40, rows: Buffer.concat(Array(40).fill(Buffer.concat([Buffer.alloc(1), Buffer.alloc(180, 9)]))) };
+    const alpha = async (frames, quality) => (await convert(apngOf(60, 40, { type: 2, poster: all.rows, frames }), { quality })).data[20] >> 4 & 1;
+    for (const quality of [80, 100]) {
+        assert.equal(await alpha([frame(8, 20, 50), frame(20, 30, 90)], quality), 1);
+        assert.equal(await alpha([all, frame(20, 30, 90)], quality), 0);
+    }
+});
+
+test("the color profile of a PNG file replaces its gamma value in all frames", async () => {
+    const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(icc)])), gamma = chunk("gAMA", Buffer.from([0, 0, 200, 0]));
+    const file = (...chunks) => apngOf(60, 40, { chunks, frames: [1, 2, 3].map(i => ({ x: 0, y: 0, w: 60, h: 40, delay: 1, unit: 10, gone: 0, blend: 0,
+        rows: Buffer.concat(Array.from({ length: 40 }, (_, y) => Buffer.concat([Buffer.alloc(1), pixels.subarray(240 * y, 240 * (y + 1)).map(x => x >> i | 1)]))) })) });
+    await same(file(gamma, color), file(color), { quality: 100 });
+    const [corrected, plain] = await Promise.all([file(gamma), file()].map(x => convert(x, { quality: 100 })));
+    assert(!Buffer.from(corrected.data).equals(plain.data));
+});
+
+test("an animation has at most 12 MiB with its color profile", async () => {
+    const most = 12 << 20, bounds = { quality: 100 };
+    // Noise without loss needs much more space than the lossy frames of the source.
+    const [a, b] = await Promise.all([1, 2].map(async seed => {
+        const noise = Buffer.from(Uint32Array.from({ length: 192 * 256 }, () => seed = Math.imul(1664525, seed) + 1013904223).buffer);
+        return Buffer.from((await convert(strip(noise, { 256: 256, 257: 256, 278: 256 }))).data);
+    }));
+    const file = n => animated(256, 256, Array.from({ length: n }, (_, i) => i % 2 ? a : b));
+    const [two, four] = await Promise.all([2, 4].map(async n => (await convert(file(n), bounds)).data.length));
+    const longest = file(2 + 2 * Math.floor((most - two) / (four - two)));
+    const { data } = await convert(longest, bounds), color = profile(1 << 18);
+    assert(data.length <= most && data.length + color.length > most);
+    const more = Buffer.concat([longest.subarray(0, 30), riff("ICCP", color), longest.subarray(30)]);
+    more[20] |= 32;
+    more.writeUInt32LE(more.length - 8, 4);
+    await assert.rejects(convert(more, bounds), code("LIMIT_EXCEEDED"));
 });

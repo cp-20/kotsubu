@@ -522,7 +522,8 @@ static int
 start_frame(Movie *m, const Queued *q, size_t size, Payload *p)
 {
 	uint8_t head[FRAME];
-	if (m->out.size + FRAME + size > OUTPUT_LIMIT)
+	const size_t profile = m->img->profile.size;
+	if (m->out.size + FRAME + size + (profile ? chunk_size(profile) : 0) > OUTPUT_LIMIT)
 		return 413;
 	put_frame(head, q, size);
 	if (!output_write(&m->out, head, FRAME))
@@ -716,6 +717,10 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 	if (!rect_empty(r)) {
 		/* WebP stores offsets in units of two pixels. */
 		r = (Rect) { r.x & ~1, r.y & ~1, r.w + (r.x & 1), r.h + (r.y & 1) };
+		/* The canvas is transparent around the first frame. Some programs only
+		 * see that if the file says so. */
+		if (first && (r.w < img->width || r.h < img->height))
+			m->head[20] |= ALPHA_FLAG;
 		q.rect = r;
 		q.blend = !first && m->config.lossless && blend_delta(m, r);
 		pixels = (q.blend ? (const uint8_t *) m->before : img->frame) + r.y * stride + 4 * r.x;

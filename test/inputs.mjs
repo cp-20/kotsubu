@@ -83,7 +83,7 @@ export function tiff(tags, data) {
     return Buffer.concat([head, data, Buffer.alloc(data.length & 1), directory, Buffer.from(Uint32Array.from(more).buffer)]);
 }
 
-function riff(name, data) {
+export function riff(name, data) {
     const size = Buffer.alloc(4);
     size.writeUInt32LE(data.length);
     return Buffer.concat([Buffer.from(name), size, data, Buffer.alloc(data.length & 1)]);
@@ -174,6 +174,24 @@ function flatJpeg(w, h, { progressive, sampling = [[2, 2], [1, 1], [1, 1]], some
             Array.from({ length: 63 / some }, (_, k) => scan([i], k * some + 1, (k + 1) * some, blocks(x))))].flat()
             : scan([...sampling.keys()], 0, 63, 2 * all),
         Buffer.from([255, 0xd9]),
+    ]);
+}
+
+// A gray JPEG file with a row of squares. Each one has the same color everywhere,
+// because only its first level isn't zero.
+export function squares(levels, { step = 8, marker = 0xc0, sampling = 0x11 } = {}) {
+    const segment = (marker, bytes) => [255, marker, bytes.length + 2 >> 8, bytes.length + 2 & 255, ...bytes];
+    let bits = "", last = 0;
+    for (const level of levels) {
+        const d = level - last, n = 32 - Math.clz32(Math.abs(d));
+        bits += n.toString(2).padStart(4, "0") + (n ? (d < 0 ? d + (1 << n) - 1 : d).toString(2).padStart(n, "0") : "") + (marker === 0xc2 ? "" : "0");
+        last = level;
+    }
+    const data = bits.match(/.{1,8}/g).flatMap(x => { const byte = parseInt(x.padEnd(8, "1"), 2); return byte === 255 ? [255, 0] : [byte]; });
+    return Buffer.from([
+        255, 0xd8, ...segment(0xdb, [0, ...Array(64).fill(step)]), ...segment(marker, [8, 0, 8, levels.length >> 5, levels.length << 3 & 255, 1, 1, sampling, 0]),
+        ...segment(0xc4, [0, 0, 0, 0, 12, ...Array(12).fill(0), ...Array(12).keys()]), ...segment(0xc4, [16, 1, ...Array(16).fill(0)]),
+        ...segment(0xda, [1, 1, 0, 0, marker === 0xc2 ? 0 : 63, 0]), ...data, 255, 0xd9,
     ]);
 }
 

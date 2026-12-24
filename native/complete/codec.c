@@ -605,6 +605,8 @@ all_frames(Animation *a, Image *img, const WebPConfig *config, Output *out)
 	int status = sequence_init(&s, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
 	for (int i = 0, duration; !status && i < a->frames; i++) {
 		status = animation_next(a, &duration);
+		/* It counts for the size of the result, but still belongs to the animation. */
+		s.img.profile = a->profile;
 		if (!status)
 			status = sequence_add(&s, (const uint8_t *) a->canvas, duration);
 	}
