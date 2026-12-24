@@ -98,35 +98,6 @@ theorem resizable_ok (w h outW outH orientation padX padY : Nat) (hw : w < 2 ^ 3
   steps resizable
   omega
 
-theorem rows_ok (h unit : Nat) (hh : h ≤ 8192) (ok : unit = 8 ∨ unit = 16) :
-    (mcuRows (int h) (int unit)).ok ∧ (mcuRows (int h) (int unit)).value ≤ 1024 := by
-  constructor
-  · steps mcuRows
-    omega
-  · show (h + unit - 1) / unit ≤ 1024
-    rcases ok with rfl | rfl <;> omega
-
-theorem row_ok (w unit : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (ok : unit = 8 ∨ unit = 16) :
-    (coefficientRow (int w) (int unit)).ok ∧ 1 ≤ (coefficientRow (int w) (int unit)).value ∧
-    (coefficientRow (int w) (int unit)).value ≤ 393216 := by
-  constructor
-  · steps coefficientRow
-    omega
-  · show 1 ≤ (if unit ≤ 8 then 384 * ((w + 7) / 8) else 768 * ((w + 15) / 16)) ∧
-      (if unit ≤ 8 then 384 * ((w + 7) / 8) else 768 * ((w + 15) / 16)) ≤ 393216
-    split <;> omega
-
-theorem extra_ok (w h unit : Nat) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : h ≤ 8192) (ok : unit = 8 ∨ unit = 16) :
-    (extraRows (int w) (int h) (int unit)).ok := by
-  have a := rows_ok h unit hh ok
-  have b := row_ok w unit hw ok
-  have pixels : 4 * w * h ≤ 4 * 8192 * 8192 := Nat.mul_le_mul (by omega) hh
-  have fits := Nat.div_le_self (4 * w * h) (coefficientRow (int w) (int unit)).value
-  steps extraRows
-  simp only [a.1, b.1, true_and]
-  omega
-
-
 theorem least_file_ok (written pictures : Nat) (hw : written ≤ 2 ^ 30) (few : pictures ≤ mostFrames) :
     (leastFile (int written) (int pictures)).ok := by
   steps leastFile
@@ -150,9 +121,6 @@ theorem exact : Exact where
   reduced side samples hs small := ⟨(reduced_ok side samples hs.2 small).1, rfl⟩
   padding side samples hs small := ⟨(reduced_ok side samples hs.2 small).2, rfl⟩
   resizable w h x y o px py hw hh hx hy ho ha hb := ⟨resizable_ok w h x y o px py hw hh hx hy ho ha hb, rfl⟩
-  mcuRows h unit hh ok := ⟨(rows_ok h unit hh.2 ok).1, rfl⟩
-  coefficientRow w unit hw ok := ⟨(row_ok w unit hw ok).1, rfl⟩
-  extraRows w h unit hw hh ok := ⟨extra_ok w h unit hw hh.2 ok, rfl⟩
   leastFile written pictures hw few := ⟨least_file_ok written pictures hw few, rfl⟩
   largestFrame w h hw hh := ⟨largest_ok w h hw.2 hh.2, rfl⟩
 

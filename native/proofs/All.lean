@@ -5,7 +5,6 @@ import Others
 theorem Kotsubu.proven : Claims.All where
   sizes := Proofs.sizes
   exact := Proofs.exact
-  inPlace := Proofs.in_place
   allocation := Proofs.allocation
   memories := Proofs.memories
   movies := Proofs.movies

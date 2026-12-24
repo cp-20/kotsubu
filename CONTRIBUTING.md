@@ -85,8 +85,9 @@ The first build compiles codecs and may take a while.
 - Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
   and [JPEG without a detour to RGB](native/planes.c). Their weights come from
   [lanczos.c](native/lanczos.c) and [areas.c](native/areas.c).
-- Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
-  colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
+- Encoders: [JPEG](native/jpeg-writer.c), [lossy WebP](native/vp8/encoder.c),
+  [lossless WebP for few colors](native/vp8l.c) and patches for libwebp, which
+  encodes the rest.
 - [The SVG renderer](native/svg/): [document.c](native/svg/document.c) reads a
   file and drops what isn't harmless. It also writes the compact vector.
   [draw.c](native/svg/draw.c) walks through the elements, and

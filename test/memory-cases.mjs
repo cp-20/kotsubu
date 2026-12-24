@@ -290,7 +290,7 @@ export function plansFor(kind, n, w, h, options, { width, height, data }) {
     return [stills[kind][1](n, w, h, outW, outH), format === "webp" ? plans.writeWebp(width, height, data.length)
         : format === "png" ? plans.writePng(width, height, data.length)
         : format === "rgba" ? plans.writePixels(width, height)
-        : plans.writeJpeg(width, height, quality < 90 ? 16 : 8, data.length)];
+        : plans.writeJpeg(width, height, data.length)];
 }
 
 /* ---- Cases ---- */
@@ -373,7 +373,7 @@ export const exact = [
     ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.6],
     ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.2, 13.4],
     ["noise", 700, 700, { format: "png" }, 5.5, 5.5],
-    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.6, 5.6],
+    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.2, 7.6],
     ["noise", 90, 70, { width: 60 }, 1.3, 1.5],
     ["profilePng", 900, 700, { width: 800 }, 6.5, 9.4],
     ["interlaced", 500, 400, { width: 300 }, 2.4, 2.4],
@@ -381,7 +381,7 @@ export const exact = [
     ["deep", 1200, 1000, { width: 1100 }, 5.6, 10.6],
     ["deepInterlaced", 1200, 1000, { width: 60 }, 3.9, 3.9],
     ["jpeg", 3000, 2000, { width: 2000 }, 16, 6],
-    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.4, 17.4],
+    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 10, 10.3],
     ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.4, 15.1],
     ["progressive", 3000, 2000, { width: 2000, format: "png" }, 17, 17],
     ["progressive", 6000, 4000, { width: 1500 }, 9.6, 8],

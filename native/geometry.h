@@ -90,24 +90,6 @@ resizable(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pa
 }
 
 static inline int
-mcu_rows(int h, int unit)
-{
-	return (h + unit - 1) / unit;
-}
-
-static inline int
-coefficient_row(int w, int unit)
-{
-	return unit <= 8 ? 384 * ((w + 7) / 8) : 768 * ((w + 15) / 16);
-}
-
-static inline int
-extra_rows(int w, int h, int unit)
-{
-	return larger((h + unit - 1) / unit, 4 * w * h / (unit <= 8 ? 384 * ((w + 7) / 8) : 768 * ((w + 15) / 16))) - 4 * w * h / (unit <= 8 ? 384 * ((w + 7) / 8) : 768 * ((w + 15) / 16));
-}
-
-static inline int
 least_file(int written, int pictures)
 {
 	return written + 38 * pictures;

@@ -169,36 +169,11 @@ structure Exact : Prop where
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).ok ∧
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).value =
       Rules.resizable w h outW outH orientation padX padY
-  mcuRows : ∀ h unit, aSide h → unit = 8 ∨ unit = 16 →
-    (Rules.mcuRows (int h) (int unit)).ok ∧ (Rules.mcuRows (int h) (int unit)).value = Rules.mcuRows h unit
-  coefficientRow : ∀ w unit, aSide w → unit = 8 ∨ unit = 16 →
-    (Rules.coefficientRow (int w) (int unit)).ok ∧
-    (Rules.coefficientRow (int w) (int unit)).value = Rules.coefficientRow w unit
-  extraRows : ∀ w h unit, aSide w → aSide h → unit = 8 ∨ unit = 16 →
-    (Rules.extraRows (int w) (int h) (int unit)).ok ∧
-    (Rules.extraRows (int w) (int h) (int unit)).value = Rules.extraRows w h unit
   leastFile : ∀ written pictures, written ≤ 2 ^ 30 → pictures ≤ mostFrames →
     (Rules.leastFile (int written) (int pictures)).ok ∧
     (Rules.leastFile (int written) (int pictures)).value = Rules.leastFile written pictures
   largestFrame : ∀ w h, aSide w → aSide h →
     (Rules.largestFrame (int w) (int h)).ok ∧ (Rules.largestFrame (int w) (int h)).value = Rules.largestFrame w h
-
-/- ---- The JPEG writer ---- -/
-
-/- place_blocks() in complete/codec.c gives the first extraRows() rows of MCUs
-   memory of their own. The coefficients of row number `row` behind them start at
-   byte (row - extraRows) * coefficientRow of the pixels, which have 4 bytes each.
-   libjpeg asks for the coefficients of a row after it has read the pixels of all
-   rows up to the end of that one, and not before. The coefficients of three
-   components have 128 bytes for each block of 8 × 8 samples. -/
-
-structure InPlace : Prop where
-  /-- The rows of MCUs cover the picture. place_blocks() has room for 1024. -/
-  cover : ∀ h unit : Nat, aSide h → unit = 8 ∨ unit = 16 → h ≤ mcuRows h unit * unit ∧ mcuRows h unit ≤ 1024
-  /-- The coefficients of a row end before the first pixel that is still needed.
-      So they also stay inside of the memory for the pixels. -/
-  remain : ∀ w h unit row : Nat, 1 ≤ unit → extraRows w h unit ≤ row → row < mcuRows h unit →
-    (row - extraRows w h unit + 1) * coefficientRow w unit ≤ 4 * w * min h ((row + 1) * unit)
 
 /- ---- What malloc() does ---- -/
 
@@ -394,10 +369,10 @@ structure Memories : Prop where
     bytes ≤ rawFile outW outH → Writes outW outH bytes (writeWebp outW outH bytes)
   writePng : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
     bytes ≤ rawFile outW outH → Writes outW outH bytes (writePng outW outH bytes)
-  /-- Nothing limits the size of a JPEG file. The largest one that we have seen has 19.4
-      million bytes: noise at the largest size and the highest quality. -/
-  writeJpeg : ∀ outW outH unit bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
-    unit = 8 ∨ unit = 16 → bytes ≤ mostJpegFile → Writes outW outH bytes (writeJpeg outW outH unit bytes)
+  /-- Nobody has proven that no JPEG file is larger. The largest one that we have seen has
+      19.4 million bytes: noise at the largest size and the highest quality. -/
+  writeJpeg : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
+    bytes ≤ mostJpegFile → Writes outW outH bytes (writeJpeg outW outH bytes)
   /-- Pixels for the modules that write other formats -/
   writePixels : ∀ outW outH : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
     Writes outW outH 0 (writePixels outW outH)
@@ -525,7 +500,6 @@ structure Dictionary : Prop where
 structure All : Prop where
   sizes : Sizes
   exact : Exact
-  inPlace : InPlace
   allocation : Allocation
   memories : Memories
   movies : Movies

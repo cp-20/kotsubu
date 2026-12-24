@@ -33,16 +33,13 @@ others:
 ## Sizes
 
 [Rules.lean](../native/proofs/Rules.lean) defines which sources are accepted,
-how large a result is, how far a JPEG file is reduced while it is decoded, and
-where the JPEG writer keeps its data. The code in C and JavaScript is generated
-from these definitions. For every size of a source and every bounding box:
+how large a result is, and how far a JPEG file is reduced while it is decoded.
+The code in C and JavaScript is generated from these definitions. For every size of a source and every bounding box:
 
 - The result fits into the box, is never larger than the source and has the
   same proportions, up to a pixel.
 - The resizers accept whatever the readers pass on.
 - No step leaves the range of its integer type, whatever a file claims.
-- The JPEG writer reuses the memory of the pixels. It never overwrites one
-  that it still needs.
 
 ## Memory
 
@@ -81,8 +78,9 @@ than usual.
 
 There are two limits for the size of a result. An animation can have 12 MiB. The
 claims say how large its frames are at most, even if they are noise. And the
-plans have room for JPEG files up to 25,000,000 bytes. Random noise at the
-largest size and Q100 takes 19.4 million.
+plans have room for JPEG files up to 38,000,000 bytes. Random noise at the
+largest size and Q100 takes 19.4 million. Nobody has proven that no file is
+larger than the plan: such a conversion would end with status 413.
 
 There is no such proof for AVIF, HEIC and SVG files. The modules for AVIF and
 HEIC have memories of their own, with 64 and 48 MiB. Their limits follow from

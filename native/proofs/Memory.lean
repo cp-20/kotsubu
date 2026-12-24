@@ -95,7 +95,7 @@ theorem alone_fits (parts : List (Part Nat)) : Stage.needs ⟨[], parts⟩ ≤ m
 
 /-- The numbers behind the names -/
 theorem limits_are : mostFile = 8388608 ∧ mostProfile = 262144 ∧ mostPixels = 12000000 ∧ mostRarePixels = 2097152 ∧
-    mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 25000000 ∧
+    mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 38000000 ∧
     mostMovie = 12582912 := by decide
 
 /- ---- Tables of the resizers ---- -/
@@ -229,14 +229,13 @@ theorem sides_most (s : Sides w h pixels) (k : Nat) : (w + k) * (h + k) ≤ pixe
   rw [Nat.add_mul] at this
   omega
 
-theorem planes_most (a : Accepted n w h outW outH pixels mostResult) : planes outW outH ≤ 9375000 := by
+theorem planes_most (a : Accepted n w h outW outH pixels mostResult) : planes outW outH ≤ 18750000 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
   have := a.outHeight
   have := blocks_most outH outW 15 (by omega) (by omega) (Nat.mul_comm outW outH ▸ a.result) (by decide)
-  simp only [planes, literal]
-  omega
+  exact Nat.le_trans (Nat.mul_le_mul_left 3 this) (by decide)
 
 theorem lossless_most (s : Sides w h pixels) :
     cost (lossless w h) ≤ 4 * min pixels 2101248 + 3 * ((pixels + 49161) / 4) + 5940988 := by
@@ -369,7 +368,7 @@ theorem jpeg_sizes (a : Accepted n w h outW outH pixels mostResult) :
       · exact ⟨Nat.mul_le_mul (by omega) (by omega), Nat.mul_le_mul (by omega) (by omega)⟩
       · rw [Nat.mul_comm, Nat.mul_comm (outW + 15)]
         exact ⟨Nat.mul_le_mul (by omega) (by omega), Nat.mul_le_mul (by omega) (by omega)⟩
-    have : planes outW outH ≤ 960219 := by
+    have : planes outW outH ≤ 1920438 := by
       simp only [planes, literal]
       omega
     have := planes_tables (k := 8192) a (Nat.le_trans (Nat.div_le_self ..) (by omega))
@@ -552,22 +551,28 @@ theorem largest_append (a b : List (Blocks Nat)) (most : Nat) :
     rcases x with ⟨n, s⟩
     rw [List.cons_append, largest_cons, largest_cons, ih, and_assoc]
 
-/-- The sum of a plan that starts behind the result of reading fits. -/
-theorem write_good {outW outH bytes large sum : Nat} {part : Part Nat}
+/-- The sum of a plan that starts behind a picture and its profile fits. -/
+theorem write_behind {outW outH bytes picture large sum : Nat} {part : Part Nat} (all : frame outW outH ≤ picture)
     (largest : largestOf (part.stay ++ part.pass) ≤ large) (most : cost part.stay + cost part.pass ≤ sum)
-    (fits : frame outW outH + 2 * large + sum ≤ 65496464) (room : bytes ≤ cost part.stay + cost part.pass) :
-    Writes outW outH bytes ⟨result outW outH, [part]⟩ := by
+    (fits : picture + 2 * large + sum ≤ 65496480) (room : bytes ≤ cost part.stay + cost part.pass) :
+    Writes outW outH bytes ⟨[⟨1, picture⟩, ⟨1, mostProfile⟩], [part]⟩ := by
   refine ⟨enough_facts ?_, ⟨Nat.le_refl 2, ?_⟩, ?_⟩
-  · have : Stage.largest ⟨result outW outH, [part]⟩ ≤ large := by
+  · have : Stage.largest ⟨[⟨1, picture⟩, ⟨1, mostProfile⟩], [part]⟩ ≤ large := by
       show largestOf (part.stay ++ part.pass ++ []) ≤ large
       rwa [List.append_nil]
-    show 1350000 + 128 + (1 * (frame outW outH + 16) + (1 * 262144 + 0)) + 2 * (_ + 56) +
+    show 1350000 + 128 + (1 * picture + (1 * 262144 + 0)) + 2 * (_ + 56) +
       max (0 + cost part.stay + cost part.pass) (0 + cost part.stay) ≤ 67108864
     omega
-  · show frame outW outH + 262144 ≤ 1 * (frame outW outH + 16) + (1 * 262144 + 0)
+  · show frame outW outH + 262144 ≤ 1 * picture + (1 * 262144 + 0)
     omega
   · show bytes ≤ max (0 + cost part.stay + cost part.pass) (0 + cost part.stay)
     omega
+
+theorem write_good {outW outH bytes large sum : Nat} {part : Part Nat}
+    (largest : largestOf (part.stay ++ part.pass) ≤ large) (most : cost part.stay + cost part.pass ≤ sum)
+    (fits : frame outW outH + 2 * large + sum ≤ 65496464) (room : bytes ≤ cost part.stay + cost part.pass) :
+    Writes outW outH bytes ⟨result outW outH, [part]⟩ :=
+  write_behind (Nat.le_add_right _ 16) largest most (by omega) room
 
 theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
     Writes outW outH bytes (writeWebp outW outH bytes) := by
@@ -589,25 +594,45 @@ theorem write_png (width : aSide outW) (result : outW * outH ≤ mostResult) (sm
   · simp only [pieces, cost_append, cost_cons, cost_nil, limits_are, literal, number]
     omega
 
-theorem write_jpeg (width : aSide outW) (height : aSide outH) (result : outW * outH ≤ mostResult)
-    (ok : unit = 8 ∨ unit = 16) (small : bytes ≤ mostJpegFile) :
-    Writes outW outH bytes (writeJpeg outW outH unit bytes) := by
-  have ⟨_, _⟩ := width
-  have ⟨_, pos, most⟩ := row_ok outW unit width ok
-  have extra := extra_most outW outH unit pos
-  have all := coefficients_most outW outH unit width.2 height.2 result ok
-  have rows : mcuRows outH unit ≤ 1024 := (rows_ok outH unit height.2 ok).2
-  have few : extraRows outW outH unit ≤ mcuRows outH unit := by
-    show max (mcuRows outH unit) (4 * outW * outH / coefficientRow outW unit) -
-      4 * outW * outH / coefficientRow outW unit ≤ mcuRows outH unit
-    generalize 4 * outW * outH / coefficientRow outW unit = fits
+theorem cost_has {b : Blocks Nat} : ∀ {blocks : List (Blocks Nat)}, b ∈ blocks → b.number * b.size ≤ cost blocks
+  | ⟨n, s⟩ :: rest, mem => by
+    rw [cost_cons]
+    rcases List.mem_cons.mp mem with rfl | mem
+    · show n * s ≤ _
+      omega
+    · have := cost_has mem
+      omega
+
+theorem jpeg_picture (width : aSide outW) (height : aSide outH) (area : outW * outH ≤ mostResult) :
+    larger (frame outW outH + 16) (planes outW outH) ≤ 24000016 := by
+  have samples := blocks_most outH outW 15 height.2 width.2 (Nat.mul_comm outW outH ▸ area) (by decide)
+  have frames : frame outW outH ≤ 24000000 := Nat.le_trans (Nat.mul_le_mul_left 4 area) (by decide)
+  have planes : planes outW outH ≤ 24000000 := Nat.le_trans (Nat.mul_le_mul_left 3 samples) (by decide)
+  exact Nat.max_le.mpr ⟨by omega, by omega⟩
+
+theorem write_jpeg (width : aSide outW) (height : aSide outH) (area : outW * outH ≤ mostResult)
+    (small : bytes ≤ mostJpegFile) : Writes outW outH bytes (writeJpeg outW outH bytes) := by
+  have picture := jpeg_picture width height area
+  have all : frame outW outH ≤ larger (frame outW outH + 16) (planes outW outH) :=
+    Nat.le_trans (Nat.le_add_right _ 16) (Nat.le_max_left _ _)
+  have blocks : rowOfBlocks outW ≤ 3075 := by
+    have ⟨_, _⟩ := width
+    show 3 * ((outW + 15) / 8) ≤ 3075
     omega
-  have row : coefficientRow outW unit ≤ 393216 := most
-  rw [Nat.mul_assoc] at extra
-  refine write_good (large := 393216)
-    (sum := extraRows outW outH unit * coefficientRow outW unit + 25991468) ?_ ?_ ?_ ?_ <;>
-    simp only [pieces, largest_cons, largest_append, largest_nil, cost_append, cost_cons, cost_nil, frame, limits_are,
-      literal, and_true] at * <;> omega
+  have side := width.2
+  have file : bytes ≤ 38000000 := small
+  clear width height area small
+  unfold writeJpeg
+  generalize larger (frame outW outH + 16) (planes outW outH) = left at *
+  generalize rowOfBlocks outW = row at *
+  have room : bytes ≤ (bytes / 65000 + 8) * 65556 := by omega
+  refine write_behind (large := 397696) (sum := 40600000) all ?_ ?_ (by omega) ?_
+  · simp only [largest_cons, largest_append, largest_nil, literal, and_true]
+    omega
+  · simp only [cost_cons, cost_nil, literal]
+    omega
+  · refine Nat.le_trans (Nat.le_trans room (cost_has (b := ⟨bytes / 65000 + 8, 65556⟩) ?_)) (Nat.le_add_right _ _)
+    simp only [List.mem_cons, true_or, or_true]
 
 theorem write_pixels (result : outW * outH ≤ mostResult) : Writes outW outH 0 (writePixels outW outH) := by
   refine write_good (large := 100) (sum := 140) (by decide) (by decide) ?_ (Nat.zero_le _)
@@ -642,7 +667,7 @@ theorem memories : Memories where
   apngPictures _ ok := (apng_pictures_good (accepted ok)).reads
   writeWebp _ _ _ _ _ result small := write_webp result small
   writePng _ _ _ width _ result small := write_png width result small
-  writeJpeg _ _ _ _ width height result ok small := write_jpeg width height result ok small
+  writeJpeg _ _ _ width height result small := write_jpeg width height result small
   writePixels _ _ _ _ result := write_pixels result
   notAny := not_any
 

@@ -116,21 +116,6 @@ def resizable (w h outW outH orientation padX padY : α) : α :=
   all [(1, outW), (outW, w), (w, 8192), (1, outH), (outH, h), (h, 8192),
     (1, orientation), (orientation, 8), (0, padX), (padX, 7), (0, padY), (padY, 7)]
 
-/- The JPEG writer keeps the coefficients of the whole picture. Most rows of
-   MCUs replace pixels which it has read, instead of using more memory. An MCU
-   has unit × unit pixels: 8 with all colors, and 16 with colors at half the
-   size. -/
-
-def mcuRows (h unit : α) : α := (h + unit - 1) / unit
-
-/-- The bytes of the coefficients in a row of MCUs: 128 for each block -/
-def coefficientRow (w unit : α) : α := pick unit 8 (384 * ((w + 7) / 8)) (768 * ((w + 15) / 16))
-
-/-- The first rows need their own memory if there is less for the pixels than
-    for the coefficients. -/
-def extraRows (w h unit : α) : α :=
-  larger (mcuRows h unit) (4 * w * h / coefficientRow w unit) - 4 * w * h / coefficientRow w unit
-
 /- ---- The smaller file ---- -/
 
 /-- Whether a file is worth having instead of another one: it's smaller, and not
@@ -289,8 +274,9 @@ def readInterlacedPng (n w h outW outH : α) : Stage α :=
       [pngRing w, ⟨1, larger (4 * w * ((h + 1) / 2)) (4 * (512 * 512)) + 16⟩] ++ -- canvas: start_rows()
       resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
-/-- Brightness and colors, in complete macroblocks: prepare_planes() -/
-def planes (outW outH : α) : α := 3 * ((outW + 15) * (outH + 15)) / 2
+/-- Brightness and colors, in complete macroblocks: prepare_planes(). Colors have half the
+    size, except for JPEG files of high quality. -/
+def planes (outW outH : α) : α := 3 * ((outW + 15) * (outH + 15))
 
 /-- plane_new() for a component. The colors can have twice as many old rows for a new
     one. -/
@@ -303,8 +289,8 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
    ⟨3, 4 * ((outW + 7) * (6 * (w / outW) + 14))⟩,           -- weights
    ⟨3, 4 * w + 100⟩]                                        -- sums
 
-/-- jpeg-reader.c. For a lossy WebP file, the result is in planes, which become a frame at
-    the end. -/
+/-- jpeg-reader.c. For a lossy WebP or JPEG file, the result is in planes. For a WebP file
+    these can become a frame at the end. -/
 def readJpeg (n w h outW outH : α) : Stage α :=
   let s := larger w h
   ⟨[], [⟨[⟨1, n⟩, ⟨1, 31000⟩] ++ profiles ++                -- jpeg_reader_new()
@@ -463,7 +449,7 @@ def pieces (bytes : α) : List (Blocks α) := [⟨bytes / 65536 + 2, 65556⟩]
 def rawFile (outW outH : α) : α := 5 * (outW * outH) + 400000
 
 /-- The largest JPEG file that the plan has room for -/
-def mostJpegFile := 25000000
+def mostJpegFile := 38000000
 
 /-- vp8l_write_plain() has no memory of its own. add_rgb_profile() adds a piece. -/
 def writeWebp (outW outH bytes : α) : Stage α :=
@@ -475,10 +461,23 @@ def writePng (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++
     [⟨4, 9000⟩, ⟨6, 4 * outW + 100⟩, ⟨2, 350300⟩, ⟨2, num mostProfile + 100⟩, ⟨40, 8300⟩], []⟩]⟩
 
-/-- write_jpeg(): some rows of coefficients, a row of pixels, and what libjpeg has -/
-def writeJpeg (outW outH unit bytes : α) : Stage α :=
-  ⟨result outW outH, [⟨[⟨extraRows outW outH unit, coefficientRow outW unit⟩, -- place_blocks()
-    ⟨1, 3 * outW⟩, ⟨12, 17000⟩, ⟨8, 9 * outW + 1000⟩] ++ pieces bytes, []⟩]⟩
+/-- jpeg-writer.c has the levels of one row of MCUs. With colors at half the size, an MCU has
+    16 pixels in each direction and 6 blocks. Otherwise it has 8 pixels and 3 blocks, so this
+    is the most of both. -/
+def rowOfBlocks (outW : α) : α := 3 * ((outW + 15) / 8)
+
+/-- jpeg-writer.c in the careful attempt, which makes all tokens twice instead of keeping
+    them. The picture is in pixels or in planes. A piece of the file can end with 300 unused
+    bytes, and the five segments of a profile don't share theirs, see add_reversed(). -/
+def writeJpeg (outW outH bytes : α) : Stage α :=
+  ⟨[⟨1, larger (frame outW outH + 16) (planes outW outH)⟩, ⟨1, num mostProfile⟩],
+   [⟨[⟨1, 1000⟩, ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩, -- the Writer, and strip: new_writer()
+      ⟨1, 64 * (rowOfBlocks outW + 32)⟩,                    -- levels
+      ⟨1, 128 * (rowOfBlocks outW + 32)⟩,                   -- large
+      ⟨3, 8 * (rowOfBlocks outW + 1)⟩,                      -- masks
+      ⟨1, 2 * (rowOfBlocks outW + 8)⟩,                      -- means
+      ⟨1, 9568⟩, ⟨1, 23000⟩, ⟨1, 18700⟩,                    -- tokens, list and scan
+      ⟨bytes / 65000 + 8, 65556⟩], []⟩]⟩
 
 /-- RGBA pixels for another module: output_take() -/
 def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 100⟩], []⟩]⟩

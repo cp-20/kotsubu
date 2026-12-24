@@ -120,46 +120,6 @@ theorem next_enough (least : Nat) (most : least ≤ 8) :
     (if least ≤ 1 then 1 else if least ≤ 2 then 2 else if least ≤ 4 then 4 else 8) ≤ 8
   split <;> (try split) <;> (try split) <;> omega
 
-theorem rows_cover (h unit : Nat) (pos : 1 ≤ unit) : h ≤ mcuRows h unit * unit := by
-  have := Nat.lt_div_mul_add (a := h + unit - 1) pos
-  show h ≤ (h + unit - 1) / unit * unit
-  omega
-
-/- When the coefficients of a row of MCUs replace pixels, they end before the
-   first one which is still needed: the writer has read all rows of pixels up to
-   the next row of MCUs, or up to the end. -/
-theorem pixels_remain (w h unit row : Nat) (pos : 1 ≤ unit) (some : row < mcuRows h unit)
-    (own : extraRows w h unit ≤ row) :
-    (row - extraRows w h unit + 1) * coefficientRow w unit ≤ 4 * w * min h ((row + 1) * unit) := by
-  have cover := Nat.mul_le_mul_left (4 * w) (rows_cover h unit pos)
-  revert own
-  show max (mcuRows h unit) (4 * w * h / coefficientRow w unit) - 4 * w * h / coefficientRow w unit ≤ row → _
-  have : extraRows w h unit = max (mcuRows h unit) (4 * w * h / coefficientRow w unit) - 4 * w * h / coefficientRow w unit := rfl
-  rw [this]
-  clear this
-  have fit := Nat.div_mul_le_self (4 * w * h) (coefficientRow w unit)
-  generalize mcuRows h unit = rows at *
-  generalize coefficientRow w unit = c at *
-  generalize 4 * w * h / c = fits at *
-  intro own
-  -- At most this many rows are there in place of the pixels.
-  have inside : (row - (max rows fits - fits) + 1) * c ≤ fits * c := Nat.mul_le_mul_right c (by omega)
-  rw [Nat.min_def]
-  split
-  · omega
-  · rw [Nat.mul_left_comm (4 * w)] at cover ⊢
-    rcases Nat.le_total c (4 * w * unit) with less | more
-    · exact Nat.mul_le_mul (by omega) less
-    · -- The rows behind this one would need more memory than their pixels.
-      have rest := Nat.mul_le_mul_left (rows - (row + 1)) more
-      have all : rows * (4 * w * unit) = (rows - (row + 1)) * (4 * w * unit) + (row + 1) * (4 * w * unit) := by
-        rw [← Nat.add_mul]
-        congr 1
-        omega
-      have := Nat.mul_le_mul_right c (show row - (max rows fits - fits) + 1 + (rows - (row + 1)) ≤ fits by omega)
-      rw [Nat.add_mul] at this
-      omega
-
 theorem blocks_most (w h side : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) (area : w * h ≤ mostResult)
     (small : side ≤ 15) : (h + side) * (w + side) ≤ 6250000 := by
   have a := Nat.mul_le_mul hw small
@@ -168,41 +128,6 @@ theorem blocks_most (w h side : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) (area :
   rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.mul_comm h w, Nat.mul_comm h side, Nat.mul_comm side w]
   simp only [mostResult] at area
   omega
-
-theorem blocks_area (a b n : Nat) : (a / n * (b / n)) * (n * n) ≤ a * b := by
-  have := Nat.mul_le_mul (Nat.div_mul_le_self a n) (Nat.div_mul_le_self b n)
-  rwa [Nat.mul_mul_mul_comm] at this
-
-/- All coefficients of a result, wherever they are -/
-theorem coefficients_most (w h unit : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) (area : w * h ≤ mostResult)
-    (ok : unit = 8 ∨ unit = 16) : mcuRows h unit * coefficientRow w unit ≤ 37500000 := by
-  rcases ok with rfl | rfl
-  · have size := blocks_most w h 7 hw hh area (by decide)
-    have blocks := blocks_area (h + 7) (w + 7) 8
-    show (h + 7) / 8 * (384 * ((w + 7) / 8)) ≤ 37500000
-    rw [Nat.mul_left_comm _ 384]
-    omega
-  · have size := blocks_most w h 15 hw hh area (by decide)
-    have blocks := blocks_area (h + 15) (w + 15) 16
-    show (h + 15) / 16 * (768 * ((w + 15) / 16)) ≤ 37500000
-    rw [Nat.mul_left_comm _ 768]
-    omega
-
-/- Together with the pixels, the extra rows need at most one row more than all
-   coefficients. -/
-theorem extra_most (w h unit : Nat) (pos : 1 ≤ coefficientRow w unit) :
-    4 * w * h + extraRows w h unit * coefficientRow w unit ≤
-      max (4 * w * h) (mcuRows h unit * coefficientRow w unit + coefficientRow w unit) := by
-  show 4 * w * h + (max (mcuRows h unit) (4 * w * h / coefficientRow w unit) - 4 * w * h / coefficientRow w unit) * _ ≤ _
-  have fit := Nat.lt_div_mul_add (a := 4 * w * h) pos
-  generalize mcuRows h unit = rows
-  generalize coefficientRow w unit = c at *
-  generalize 4 * w * h / c = fits at *
-  rcases Nat.le_total rows fits with enough | few
-  · rw [Nat.max_eq_right enough, Nat.sub_self]
-    omega
-  · rw [Nat.max_eq_left few, Nat.sub_mul]
-    omega
 
 
 /- ---- The claims ---- -/
@@ -292,13 +217,5 @@ theorem sizes : Sizes where
   resizesReduced := resizes_reduced
   transform r _ ok := transform _ (samples_most r ok)
   samples := samples_own
-
-theorem in_place : InPlace where
-  cover h unit side ok := by
-    refine ⟨rows_cover h unit (by omega), ?_⟩
-    have := side.2
-    show (h + unit - 1) / unit ≤ 1024
-    rcases ok with rfl | rfl <;> omega
-  remain w h unit row pos own some := pixels_remain w h unit row pos some own
 
 end Kotsubu.Proofs
