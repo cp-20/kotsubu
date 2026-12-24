@@ -1,89 +1,37 @@
-#include "jpeg-reader.h"
-#include <stdlib.h>
-#include "geometry.h"
 #include "jpeg-bits.h"
 #include "jpeg-coefficients.h"
 #include "jpeg-pixels.h"
-#include "planes.h"
+
+/* All readers share the tables, which are large but quick to build. */
+static Tables shared[4];
+static unsigned shared_by, lanes_by, table_sets;
+/* Two more tables for the lanes. They are only there without values, in the
+ * memory for slots. */
+static Few *lane_few;
+/* The bits that are set in a byte */
+static uint8_t bit_list[256][8];
+
+/* In promises: all of these, for the header */
+#define JPEG_TABLES LANE_STATICS, pointer(lane_few), lanes_by, whole(shared), shared_by, table_sets, whole(bit_list)
+#include "jpeg-reader.h"
+#include <stdlib.h>
+#include "geometry.h"
 #include "vp8/encoder.h"
 
 enum {
-	/* Rows to pass to the resizer at a time */
-	RING = 8,
 	/* Kernels read and write this much behind a row. */
 	SLACK = 32,
-	MOST_PARTS = 10, MOST_SCANS = 128,
 	MOST_STRIDE = 1 << 14,         /* blocks in a row */
 	MOST_COEFFICIENTS = 4 << 20,   /* bytes in memory */
 };
 
-enum Space { YCC, RGB, CMYK, YCCK };
-
-typedef struct {
-	int id, h, v, table;           /* sampling factors, and which quantization */
-	int size;                      /* of a block in samples */
-	int scale;                     /* the binary logarithm of that */
-	int across, down;              /* blocks with a part of the picture */
-	int width, height;             /* samples with a part of the picture */
-	int stride;                    /* blocks from a row to the next */
-	/* The coefficients of the rows of MCUs from `base` on: where the first row
-	 * of blocks is, and the size of each one. In progressive files, they are
-	 * followed by which ones are not zero, except for the first of a block. */
-	size_t begin, row_bytes;
-	int16_t quant[64];
-	int8_t precision[64];          /* bits that are still missing, or -1 for all */
-	int seen;
-	/* Where the first row of its samples is, and the bytes from each to the
-	 * next. For pixels, that row is the one above the current MCUs. */
-	size_t sample_begin, sample_stride;
-	/* For lossy files: the samples are a window of `room` rows from the
-	 * whole plane, starting with row `kept`. */
-	Plane *plane;
-	int kept, room;
-} Component;
-
-/* A block of an MCU in the current scan */
-typedef struct {
-	uint8_t component, scale;
-	uint8_t step;                  /* blocks from an MCU to the next */
-	uint8_t x, y;                  /* its place in an MCU */
-	uint8_t blocks;                /* from this one to the next component */
-	uint8_t dc, ac;                /* which of the codes it has, */
-	uint8_t slot;                  /* and which of the shared tables */
-	int stride;                    /* see Component */
-	size_t row, row_bytes;         /* the current row of blocks */
-} Part;
-
 /* The bytes of the coefficients in a row of blocks */
 #define ROW_BYTES(stride, scale) ((size_t) (stride) << (2 * (scale) + 1))
 
-/* A scan, and how far it has been read */
-typedef struct {
-	int number;                    /* in the file, from 1 on */
-	Part part[MOST_PARTS];
-	int parts;
-	int first, last, high, low;    /* its coefficients and their bits */
-	uint32_t last_dc[4];           /* the sums of differences for each component */
-	int averages;                  /* only these are needed: use average_row() */
-	int mixed;                     /* it needs mixed_first_row() */
-	int lanes;                     /* use lane_rows() */
-	int lane_loss;                 /* how much longer that took, see lanes_loss() */
-	int across, down;              /* its MCUs */
-	int x, y;                      /* the next one */
-	int interval, left;            /* MCUs between restart markers or 0, and up to the next one */
-	int restarts;
-	unsigned ends;                 /* blocks without further coefficients */
-	unsigned tables;               /* which are the shared ones */
-	Bits bits;
-	const Codes *codes;            /* MOST_CODES */
-	uint8_t *coefficients;         /* of all components */
-	size_t room;                   /* so many bytes */
-} Scan;
-
-/* What is always true about it: each block of its MCUs is in the current row of
- * a component, which is in the memory for coefficients. The conditions are joined
- * with &, because the prover would look at all those in front of an && again for
- * each access behind it. */
+/* What is always true about a scan: each block of its MCUs is in the current row
+ * of a component, which is in the memory for coefficients. scan_fits() also looks
+ * at this. The conditions are joined with &, because all of them are always
+ * true. */
 #define PART(p, across, room, sets) ( \
 	((p).component < 4) & ((p).scale < 4) & ((p).step >= 1) & ((p).step <= 2) & ((p).x < (p).step) & \
 	((p).dc < AC) & ((p).ac >= AC) & ((p).ac < MOST_CODES) & ((p).slot < 4) & \
@@ -94,78 +42,14 @@ typedef struct {
 	(PART((s)->part[k], (s)->across, (s)->room, (s)->first) & ((s)->part[k].blocks >= 1) & ((s)->part[k].blocks + (k) <= (s)->parts)))
 #define SCAN_FITS(s) (((s)->parts >= 1) & ((s)->parts <= MOST_PARTS) & ((s)->across >= 1) & ((s)->across <= MOST_STRIDE) & \
 	((s)->first >= 0) & ((s)->first <= 63) & ((s)->last >= 0) & ((s)->last <= 63) & ((s)->low >= 0) & ((s)->low <= 13))
-#define SCAN(s) \
-	needs(object(s, sizeof(*(s)))) needs(SCAN_FITS(s)) needs(PART_FITS(s, 0)) needs(PART_FITS(s, 1)) needs(PART_FITS(s, 2)) \
-	needs(PART_FITS(s, 3)) needs(PART_FITS(s, 4)) needs(PART_FITS(s, 5)) needs(PART_FITS(s, 6)) needs(PART_FITS(s, 7)) \
-	needs(PART_FITS(s, 8)) needs(PART_FITS(s, 9))
+#define PARTS_FIT(s, clause) clause(PART_FITS(s, 0)) clause(PART_FITS(s, 1)) clause(PART_FITS(s, 2)) clause(PART_FITS(s, 3)) clause(PART_FITS(s, 4)) \
+	clause(PART_FITS(s, 5)) clause(PART_FITS(s, 6)) clause(PART_FITS(s, 7)) clause(PART_FITS(s, 8)) clause(PART_FITS(s, 9))
+#define SCAN(s) needs(object(s, sizeof(*(s)))) needs(SCAN_FITS(s)) PARTS_FIT(s, needs)
 /* The memory that it uses */
 #define SCAN_INPUT(s) needs(object((s)->bits.bytes, INPUT_ROOM) && object((s)->codes, MOST_CODES * sizeof(Codes)))
 #define SCAN_OUTPUT(s) needs(object((s)->coefficients, (s)->room))
 /* The sums of the first coefficients are apart from it while a row is read. */
 #define SUMS (4 * sizeof(uint32_t))
-
-/* The coefficients of large files with several scans don't fit in memory. Then
- * all scans are read side by side, for some rows at a time. */
-typedef struct {
-	Scan scan;
-	Codes codes[MOST_CODES];
-	size_t pos;
-	uint8_t bytes[INPUT_ROOM];
-} KeptScan;
-
-struct JpegReader {
-	size_t pos;                    /* the next segment, or data of a scan */
-	int w, h, components, progressive;
-	Component component[4];
-	enum Space space;
-	int most_h, most_v;
-	uint16_t quant[4][64];
-	int quant_known;
-	Codes codes[MOST_CODES];
-	int interval;                  /* MCUs between restart markers, or 0 */
-	int jfif, adobe, orientation;
-	/* The segments of a color profile */
-	int profile_parts, profile_seen;
-	size_t profile[256], profile_size[256];
-
-	int exact;                     /* no bits can be left out */
-	int started;                   /* the first scan */
-	int buffered;                  /* there are several scans */
-	size_t memory;                 /* for coefficients */
-	int band, base;                /* rows of MCUs in memory, and the first one */
-	KeptScan *kept;
-	int keeping, most_kept;        /* so many, and room for so many */
-	int across, down;              /* MCUs of the picture */
-	int out_w, out_h;
-	int behind;                    /* a row needs samples from the next MCU */
-	int scans;
-	uint8_t unused[MOST_SCANS];    /* progressive scans that change nothing */
-	size_t ends_at[MOST_SCANS];    /* the markers behind the scans, if they are known */
-
-	int scanning, skipping;        /* the current scan */
-	Scan scan;
-	uint8_t *input;                /* its bytes */
-	uint8_t *lane_memory;          /* see lanes_place() */
-	size_t lane_room;              /* so many bytes */
-	int row;                       /* the next row of MCUs to become pixels */
-	int rows;
-	uint8_t *samples;              /* of all components */
-	size_t sample_room;            /* so many bytes */
-	uint8_t *pixels;
-	size_t pixel_stride, frame_size;
-	uint8_t *wide;                 /* a row of each color at full width */
-	size_t wide_stride;
-	int16_t *sums;
-};
-
-/* All readers share the tables, which are large but quick to build. */
-static Tables shared[4];
-static unsigned shared_by, lanes_by, table_sets;
-/* Two more tables for the lanes, in their memory. They are only there without
- * values. */
-static Few *lane_few;
-/* The bits that are set in a byte */
-static uint8_t bit_list[256][8];
 
 static const uint8_t zigzag[64] = {
 	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
@@ -180,61 +64,6 @@ place(int index)
 	return (zigzag[index] & 7) << 3 | zigzag[index] >> 3;
 }
 
-JpegReader *
-jpeg_reader_new(void)
-{
-	if (!bit_list[2][0])
-		for (int i = 0; i < 256; i++)
-			for (int j = 0, n = 0; j < 8; j++)
-				if (i >> j & 1)
-					bit_list[i][n++] = j;
-	JpegReader *const r = calloc(1, sizeof(*r));
-	if (!r)
-		return NULL;
-	r->memory = MOST_COEFFICIENTS;
-	r->input = malloc(INPUT_ROOM);
-	if (!r->input) {
-		free(r);
-		return NULL;
-	}
-	return r;
-}
-
-void
-jpeg_reader_free(JpegReader *r)
-{
-	if (!r)
-		return;
-	for (int i = 0; i < 4; i++)
-		plane_free(r->component[i].plane);
-	free(r->scan.coefficients);
-	free(r->input);
-	free(r->kept);
-	free(r->lane_memory);
-	free(r->samples);
-	free(r->pixels);
-	free(r->wide);
-	free(r->sums);
-	free(r);
-}
-
-int
-jpeg_reader_rows(const JpegReader *r)
-{
-	return r->rows;
-}
-
-int
-jpeg_scale(int w, int h, int out_w, int out_h)
-{
-	const int least = least_samples(w, h, out_w, out_h);
-	/* The last samples of odd sizes are mixed with what is behind the
-	 * picture. That matters most for small ones. */
-	if (least >= 4 && w * h <= 512 * 512 && (w | h) & 1)
-		return 8;
-	return next_samples(least);
-}
-
 /* ---- Blocks ---- */
 
 /* Whether there is no room for all coefficients */
@@ -244,13 +73,13 @@ reads_bands(const JpegReader *r)
 	return r->buffered && r->band < r->down;
 }
 
-/* Where a row of blocks is in the memory for coefficients. That is always one
- * which exists. */
+/* Where row y of the blocks of a component is in the memory for coefficients,
+ * which has so many bytes. That is always one which exists. */
 INLINE size_t
-row_at(const JpegReader *r, const Component *c, int y)
+row_at(size_t room, size_t begin, size_t row_bytes, size_t y)
 {
-	const size_t at = c->begin + y * c->row_bytes;
-	return at <= r->scan.room - c->row_bytes ? at : 0;
+	const size_t at = begin + y * row_bytes;
+	return at <= room - row_bytes ? at : 0;
 }
 
 INLINE int16_t *
@@ -270,6 +99,68 @@ INLINE uint64_t *
 found_in(const Scan *s, const Part *p)
 {
 	return (uint64_t *) (row_of(s, p) + ROW_BYTES(p->stride, p->scale));
+}
+
+/* The addresses of the tables. If the number of a table isn't constant, a lookup
+ * is faster with an address from here: V8 can't take that apart, and add up its
+ * parts again each time. */
+static const struct { const uint16_t *dc, *skip; const uint32_t *ac; } table_of[4] = {
+	{ shared[0].dc, shared[0].skip, shared[0].ac }, { shared[1].dc, shared[1].skip, shared[1].ac },
+	{ shared[2].dc, shared[2].skip, shared[2].ac }, { shared[3].dc, shared[3].skip, shared[3].ac },
+};
+
+/* One part of all MCUs in a row: where its blocks are, and how to read them.
+ * Many blocks have only a few codes, so all of this is ready before the loop over
+ * them. With 32 bytes, an index of a list is only a shift. */
+typedef struct {
+	const uint16_t *dc, *skip;     /* see Tables */
+	const uint32_t *ac;
+	const uint8_t *to;             /* see places */
+	uint8_t unused;                /* coefficients at the end which don't matter */
+	uint8_t component, scale;
+	uint8_t dc_codes, ac_codes;    /* see Part */
+	uint32_t at;                   /* the first block in the memory for coefficients */
+	int shift;                     /* the next one is 1 << shift bytes behind it */
+} Blocks;
+_Static_assert(sizeof(Blocks) == 4 * sizeof(void *) + 16, "it takes longer to find one in a list");
+
+/* In promises: what is always true about it */
+#define IN_TABLES(p, kind) within(&shared[0].kind[0], p, &shared[3].kind[0])
+#define BLOCKS_FIT(s, b) ((b)->scale <= 3 && (b)->unused <= 63 && (b)->component < 4 && (b)->dc_codes < MOST_CODES && (b)->ac_codes < MOST_CODES && \
+	(b)->shift >= 0 && (b)->shift <= 8 && (b)->at <= (s)->room && \
+	BLOCK_BYTES((b)->scale) + ((uint32_t) ((s)->across - 1) << (b)->shift) <= (s)->room - (b)->at)
+#define BLOCKS(s, b) (BLOCKS_FIT(s, b) && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale)) && \
+	IN_TABLES((b)->dc, dc) && IN_TABLES((b)->skip, skip) && IN_TABLES((b)->ac, ac))
+
+/* for part k of a scan */
+INLINE void
+blocks_in(const Scan *s, int k, Blocks *b)
+PROMISE(
+	needs(object(s, sizeof(*s)) && SCAN_FITS(s) && k >= 0 && k < s->parts) needs(PART_FITS(s, k))
+	needs(object(b, sizeof(*b)))
+	writes(bytes(b, sizeof(*b)))
+	gives(BLOCKS(s, b))
+)
+{
+	const Part *const p = &s->part[k];
+	*b = (Blocks) {
+		.dc = table_of[p->slot].dc, .skip = table_of[p->slot].skip, .ac = table_of[p->slot].ac, .to = PLACES_OF(p->scale),
+		.at = p->row + (p->x << (2 * p->scale + 1)), .shift = 2 * p->scale + p->step,
+		.scale = p->scale, .unused = FOLLOWING(last_index[p->scale]), .component = p->component, .dc_codes = p->dc, .ac_codes = p->ac,
+	};
+}
+
+/* The one in MCU x */
+INLINE int16_t *
+scan_block(const Scan *s, const Blocks *b, int x)
+PROMISE(
+	needs(object(s, sizeof(*s)) && s->across >= 1 && s->across <= MOST_STRIDE && x >= 0 && x < s->across) SCAN_OUTPUT(s)
+	needs(object(b, sizeof(*b)) && BLOCKS_FIT(s, b))
+	writes()
+	gives(within(s->coefficients, (uint8_t *) returned, s->coefficients + (s->room - BLOCK_BYTES(b->scale))))
+)
+{
+	return (int16_t *) (s->coefficients + b->at + (x << b->shift));
 }
 
 /* Take a code from the AC table and store the coefficient. Returns how many
@@ -294,28 +185,59 @@ enum { FAILED = 1 << 16 };
 #define LOOKED(input, in, lookups) (within_loop(input, (in)->at, entered((in)->at)) && \
 	POSITION(input, (in)->at, (in)->count) >= POSITION(input, entered((in)->at), entered((in)->count)) - MOST_DROPPED * (lookups))
 #define PASSED_SINCE(left) (entered(left) - ((left) > 0 ? (left) : 0))
-/* and in a block */
-#define BLOCK_INPUT (MOST_LOOKUPS * MOST_DROPPED / 8 + 16)
-#define IN_BLOCK(input, in) \
-	needs(object(in, sizeof(*(in))) && within((input) + BLOCK_INPUT, (in)->at, (input) + INPUT_TOP)) \
+/* and in a function */
+#define LOOKS(input, in, lookups) \
+	needs(object(in, sizeof(*(in))) && within((input) + (lookups) * MOST_DROPPED / 8 + 8, (in)->at, (input) + INPUT_TOP)) \
+	writes(*(in)) \
 	gives(within(input, (in)->at, before((in)->at))) \
-	gives(POSITION(input, (in)->at, (in)->count) >= POSITION(input, before((in)->at), before((in)->count)) - MOST_LOOKUPS * MOST_DROPPED)
+	gives(POSITION(input, (in)->at, (in)->count) >= POSITION(input, before((in)->at), before((in)->count)) - (lookups) * MOST_DROPPED)
+/* What it needs to know about a block */
+#define FOR_BLOCK(b) \
+	needs(object(b, sizeof(*(b))) && (b)->scale <= 3 && (b)->unused <= 63 && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale))) \
+	needs(object((b)->ac, sizeof(*(b)->ac) << AC_BITS) && (b)->ac_codes < MOST_CODES)
+
+/* Read the first coefficient of the next block, and add it to the sum for this
+ * component. Returns 0 if something is wrong. */
+INLINE int
+first_coefficient(const Scan *s, Cursor *in, const Blocks *b, uint32_t *sums)
+PROMISE(
+	needs(object(s, sizeof(*s))) SCAN_INPUT(s)
+	LOOKS(s->bits.bytes, in, 1)
+	needs(object(b, sizeof(*b)) && object(b->dc, sizeof(*b->dc) << DC_BITS) && b->dc_codes < MOST_CODES && b->component < 4)
+	needs(object(sums, SUMS))
+	writes(whole(sums))
+)
+{
+	refill(in);
+	uint32_t e = look16(b->dc, DC_BITS, in);
+	int change = 0;
+	if (__builtin_expect(!e, 0)) {
+		if (!(e = slow_dc(&s->codes[b->dc_codes], in->bits)))
+			return 0;
+		/* The next codes may not fit behind such a long one. */
+		change = difference(e, in->bits);
+		drop(in, e);
+		refill(in);
+		e = 0;
+	}
+	sums[b->component] += change + difference(e, in->bits);
+	drop(in, e);
+	return 1;
+}
 
 /* Pass the other coefficients of a block, which aren't needed. left: how many
  * there are. Returns 0 if something is wrong. */
 INLINE int
-skip_rest(const uint8_t *input, Cursor *in, const uint16_t *skip, const Codes *ac, int left)
+skip_rest(const Scan *s, Cursor *in, const Blocks *b, int left)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && left >= 1 && left <= 63)
-	needs(within(input + left * MOST_DROPPED / 8 + 8, in->at, input + INPUT_TOP))
-	needs(object(skip, sizeof(*skip) << SKIP_BITS) && object(ac, sizeof(*ac)))
-	writes(*in)
-	gives(within(input, in->at, before(in->at)))
-	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - left * MOST_DROPPED)
+	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
+	LOOKS(s->bits.bytes, in, left)
+	needs(object(b, sizeof(*b)) && object(b->skip, sizeof(*b->skip) << SKIP_BITS) && b->ac_codes < MOST_CODES)
 )
 {
+	const uint16_t *const skip = b->skip;
 	for (;;)
-	LOOP(writes(left, *in) keeps(left >= 1 && left <= entered(left) && LOOKED(input, in, entered(left) - left)) lessens(left))
+	LOOP(writes(left, *in) keeps(left >= 1 && left <= entered(left) && LOOKED(s->bits.bytes, in, entered(left) - left)) lessens(left))
 	{
 		refill(in);
 		uint32_t e = look16(skip, SKIP_BITS, in);
@@ -332,9 +254,9 @@ PROMISE(
 			return 1;
 		/* It's a long code, or there are some of the next block. Go back, and take
 		 * only the first one. */
-		go_to(input, in, POSITION(input, in->at, in->count + e));
+		go_to(s->bits.bytes, in, POSITION(s->bits.bytes, in->at, in->count + e));
 		left += PASSED(e);
-		if (!(e = slow_code(ac, in->bits, 0)))
+		if (!(e = slow_code(&s->codes[b->ac_codes], in->bits, 0)))
 			return 0;
 		drop(in, e);
 		left += STEP_OF(e);
@@ -343,70 +265,60 @@ PROMISE(
 	}
 }
 
-/* Read the next block of a sequential scan, except for its first coefficient.
- * Returns how much that changes, or FAILED. */
+/* The coefficients of a block behind the first one. Returns how many are left
+ * for skip_rest(), or -1 if something is wrong. */
 INLINE int
-sequential_block(const uint8_t *input, Cursor *in, const Tables *t, const Codes *dc, const Codes *ac, int scale, int16_t *block)
+other_coefficients(const Scan *s, Cursor *in, const Blocks *b, int16_t *block)
 PROMISE(
-	needs(object(input, INPUT_ROOM))
-	IN_BLOCK(input, in)
-	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
-	needs(scale >= 0 && scale <= 3 && object(block, BLOCK_BYTES(scale)))
-	writes(*in, bytes(block, BLOCK_BYTES(scale)))
+	needs(object(s, sizeof(*s))) SCAN_INPUT(s)
+	LOOKS(s->bits.bytes, in, 63)
+	FOR_BLOCK(b)
+	needs(object(block, BLOCK_BYTES(b->scale)))
+	writes(bytes(block, BLOCK_BYTES(b->scale)))
+	gives(returned >= -1 && returned <= 63)
+	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - (63 - (returned > 0 ? returned : 0)) * MOST_DROPPED)
 )
 {
-	refill(in);
-	uint32_t e = look16(t->dc, DC_BITS, in);
-	int change = 0;
-	if (__builtin_expect(!e, 0)) {
-		if (!(e = slow_dc(dc, in->bits)))
-			return FAILED;
-		/* The next codes may not fit behind such a long one. */
-		change = difference(e, in->bits);
-		drop(in, e);
-		refill(in);
-		e = 0;
-	}
-	change += difference(e, in->bits);
-	drop(in, e);
-
-	const uint8_t *const to = PLACES_OF(scale);
-	const int unused = FOLLOWING(last_index[scale]);
+	const uint32_t *const table = b->ac;
+	const uint8_t *const to = b->to;
+	const int unused = b->unused;
+	uint32_t e;
 	int left = 63;
 	while (left > unused)
 	LOOP(
-		writes(left, e, *in, bytes(block, BLOCK_BYTES(scale)))
-		keeps(left > -BEYOND && left <= 63 && LOOKED(input, in, PASSED_SINCE(left)))
+		writes(left, e, *in, bytes(block, BLOCK_BYTES(b->scale)))
+		keeps(left > -BEYOND && left <= 63 && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
 		lessens(left)
 	)
 	{
-		/* Three codes from the table also fit behind a difference. */
+		/* Three codes from the table also fit behind a first coefficient. */
 		if (left < 63)
 			refill(in);
-		e = look32(t->ac, AC_BITS, in);
-		left = take(in, e, left, block, scale, to);
+		e = look32(table, AC_BITS, in);
+		left = take(in, e, left, block, b->scale, to);
 		if (left > unused) {
-			e = look32(t->ac, AC_BITS, in);
-			left = take(in, e, left, block, scale, to);
+			e = look32(table, AC_BITS, in);
+			left = take(in, e, left, block, b->scale, to);
 		}
 		if (left > unused) {
-			e = look32(t->ac, AC_BITS, in);
-			left = take(in, e, left, block, scale, to);
+			e = look32(table, AC_BITS, in);
+			left = take(in, e, left, block, b->scale, to);
 		}
 		if (!(e & 63)) {
 			left -= STEP_OF(e);
 			refill(in);
-			if (!(e = slow_code(ac, in->bits, 0)))
-				return FAILED;
-			left = take(in, e, left, block, scale, to);
+			if (!(e = slow_code(&s->codes[b->ac_codes], in->bits, 0)))
+				return -1;
+			left = take(in, e, left, block, b->scale, to);
 		}
 	}
 	if (left < 0 && left > STEP_SLOW)
-		return FAILED;
-	return left <= 0 || skip_rest(input, in, t->skip, ac, left) ? change : FAILED;
+		return -1;
+	return left > 0 ? left : 0;
 }
 
 /* In promises about MCUs */
+#define BLOCK_INPUT (MOST_LOOKUPS * MOST_DROPPED / 8 + 16)
 #define IN_MCU(s, in) \
 	SCAN(s) SCAN_INPUT(s) \
 	needs(object(in, sizeof(*(in)))) \
@@ -414,59 +326,43 @@ PROMISE(
 	gives(within(before((in)->at) - (MCU_BYTES - 16), (in)->at, before((in)->at)))
 /* and about loops over them. All that was read has to be in front of the end,
  * if there is more input. */
-#define IN_ROW(s, in) within_loop((s)->bits.bytes + ((s)->bits.over ? 0 : (s)->bits.end - 16), (in).at, (s)->bits.bytes + INPUT_TOP)
+#define ROW_INPUT(s, in) within_loop((s)->bits.bytes + ((s)->bits.over ? 0 : (s)->bits.end - 16), (in).at, (s)->bits.bytes + INPUT_TOP)
+#define IN_ROW(s, x, stop, in) ((x) >= entered(x) && (x) <= (stop) && ROW_INPUT(s, in) && ((x) > entered(x) || moved((in).at, entered((in).at)) == 0))
 #define ROW(s, stop) \
 	SCAN(s) SCAN_INPUT(s) SCAN_OUTPUT(s) \
 	needs(BITS(&(s)->bits)) \
 	needs((s)->x >= 0 && (s)->x <= (stop) && (stop) <= (s)->across) \
-	gives(BITS(&(s)->bits) && (s)->x >= before((s)->x) && (s)->x <= (stop))
+	gives(BITS(&(s)->bits) && (s)->x >= before((s)->x) && (s)->x <= (stop)) \
+	gives(returned || (s)->x > before((s)->x) || (s)->x == (stop) || before((s)->bits.at) < (s)->bits.floor)
 
-/* Block k of MCU x in the row. Returns 0 if something is wrong. */
+/* The next block of a sequential scan, which is in MCU x of the row. Returns 0
+ * if something is wrong. */
 INLINE int
-sequential_part(const Scan *s, Cursor *in, uint32_t *sums, int x, int k)
+sequential_block(const Scan *s, const Blocks *b, Cursor *in, uint32_t *sums, int x)
 PROMISE(
-	needs(object(s, sizeof(*s)))
-	needs((s->parts <= MOST_PARTS) & (k >= 0) & (k < s->parts) & (s->across <= MOST_STRIDE) & (x >= 0) & (x < s->across))
-	needs(PART_FITS(s, k))
-	SCAN_INPUT(s) SCAN_OUTPUT(s)
-	needs(object(sums, SUMS))
-	IN_BLOCK(s->bits.bytes, in)
+	needs(object(s, sizeof(*s)) && s->across >= 1 && s->across <= MOST_STRIDE && x >= 0 && x < s->across) SCAN_INPUT(s) SCAN_OUTPUT(s)
+	needs(object(b, sizeof(*b)) && BLOCKS(s, b)) needs(object(sums, SUMS))
+	needs(object(in, sizeof(*in)) && within(s->bits.bytes + BLOCK_INPUT, in->at, s->bits.bytes + INPUT_TOP))
 	writes(*in, whole(sums), whole(s->coefficients))
+	gives(within(s->bits.bytes, in->at, before(in->at)))
+	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
-	const Part *const p = &s->part[k];
-	int16_t *const block = block_in(row_of(s, p), p->scale, x * p->step + p->x);
-	const int change = sequential_block(s->bits.bytes, in, &shared[p->slot], &s->codes[p->dc], &s->codes[p->ac], p->scale, block);
-	if (change == FAILED)
+	if (!first_coefficient(s, in, b, sums))
 		return 0;
-	block[0] = sums[p->component] += change;
-	return 1;
-}
-
-INLINE int
-sequential_mcu(const Scan *s, Cursor *in, uint32_t *sums, int x)
-PROMISE(
-	IN_MCU(s, in)
-	SCAN_OUTPUT(s)
-	needs(object(sums, SUMS) && x >= 0 && x < s->across)
-	writes(*in, whole(sums), whole(s->coefficients))
-)
-{
-	for (int k = 0; k < s->parts; k++)
-	LOOP(
-		writes(k, *in, whole(sums), whole(s->coefficients))
-		keeps(k >= 0 && k <= s->parts && LOOKED(s->bits.bytes, in, k * MOST_LOOKUPS))
-		lessens(s->parts - k)
-	)
-		if (!sequential_part(s, in, sums, x, k))
-			return 0;
+	int16_t *const block = scan_block(s, b, x);
+	const int left = other_coefficients(s, in, b, block);
+	if (left < 0 || (left && !skip_rest(s, in, b, left)))
+		return 0;
+	block[0] = sums[b->component];
 	return 1;
 }
 
 /* What the rows of a scan with first coefficients write */
 #define FIRSTS(s) s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
 
-/* The next MCUs of a row in a sequential scan */
+/* The next MCUs of a row in a sequential scan
+ * Proof: unwind sequential_row.0:11 */
 STEP int
 sequential_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
@@ -475,15 +371,25 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	memcpy(sums, s->last_dc, sizeof(sums));
 	Cursor in = cursor_of(&s->bits);
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
+	Blocks blocks[MOST_PARTS];
+	const int parts = s->parts;
+	for (int k = 0; k < parts; k++)
+		blocks_in(s, k, &blocks[k]);
 	int x = s->x;
 	for (; x < stop && in.at >= floor; x++)
 	LOOP(
 		writes(x, in, whole(sums), whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
-		if (!sequential_mcu(s, &in, sums, x))
-			return 415;
+		for (int k = 0; k < parts; k++)
+		LOOP(
+			writes(k, in, whole(sums), whole(s->coefficients))
+			keeps(k >= 0 && k <= parts && LOOKED(s->bits.bytes, &in, k * MOST_LOOKUPS))
+			lessens(parts - k)
+		)
+			if (!sequential_block(s, &blocks[k], &in, sums, x))
+				return 415;
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
@@ -492,15 +398,18 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 
 FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
 
-/* The same as sequential_block() if only the first coefficient matters. Above
- * its lowest six bits, in->count has how many others are left. */
+/* How much the first coefficient of the next block differs, or FAILED. The
+ * others are skipped. Above its lowest six bits, in->count has how many of them
+ * are left. */
 INLINE int
 average(const uint8_t *input, Cursor *in, const Tables *t, const Codes *dc, const Codes *ac)
 PROMISE(
 	needs(object(input, INPUT_ROOM))
-	IN_BLOCK(input, in)
+	needs(object(in, sizeof(*in)) && within(input + BLOCK_INPUT, in->at, input + INPUT_TOP))
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
 	writes(*in)
+	gives(within(input, in->at, before(in->at)))
+	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
 	(void) input;
@@ -573,32 +482,65 @@ PROMISE(
 	const int last = (n - 1) * parts;
 	for (int at = 0; at <= last; at += parts)
 	LOOP(writes(at, sum, whole(changes)) keeps(at >= 0 && at <= last + parts) lessens(last - at))
+	{
+		int16_t *const group = changes + at;
 		for (int i = 0; i < blocks; i++)
 		COUNTS(i, blocks, sum, whole(changes))
-			changes[at + i] = sum += changes[at + i];
+			group[i] = sum += group[i];
+	}
 	return sum;
 }
 
-/* Store the first coefficients of n blocks in a row, from block x on. They are
- * `parts` apart in the list, and `step` in the row, which has `stride` blocks. */
+/* In promises: n blocks of a row from block x on, each `step` behind the one
+ * before, and where the first coefficient of such a block is */
+#define ROW_BLOCKS(row, stride, scale, x, step, n) \
+	needs((n) >= 1 && (n) <= GROUP && (step) >= 1 && (step) <= 2 && (scale) >= 0 && (scale) <= 3) \
+	needs((stride) >= 1 && (stride) <= MOST_STRIDE && (x) >= 0 && (x) < MOST_STRIDE && (x) + (((n) - 1) << ((step) > 1)) < (stride)) \
+	needs(object(row, ROW_BYTES(stride, scale))) \
+	writes(whole(row))
+#define FIRST_OF(i, scale, x, step) (((x) + ((i) << ((step) > 1))) << 2 * (scale))
+
+/* Store the first coefficients of these blocks. They are `parts` apart in the
+ * list. */
 INLINE void
 store_part(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n)
 PROMISE(
-	needs(n >= 1 && n <= GROUP && parts >= 1 && parts <= MOST_PARTS && step >= 1 && step <= 2 && scale >= 0 && scale <= 3)
-	needs(stride >= 1 && stride <= MOST_STRIDE && x >= 0 && x < MOST_STRIDE && x + (n - 1) * step < stride)
-	needs(object(from, sizeof(*from) * ((n - 1) * parts + 1)) && object(row, ROW_BYTES(stride, scale)))
-	writes(whole(row))
+	ROW_BLOCKS(row, stride, scale, x, step, n)
+	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
 )
 {
 	(void) stride;
-	if (!scale)
-		PLAIN_LOOP for (int i = 0; i < n; i++)
-		COUNTS(i, n, whole(row))
-			((int16_t *) row)[x + i * step] = from[i * parts];
-	else
-		PLAIN_LOOP for (int i = 0; i < n; i++)
-		COUNTS(i, n, whole(row))
-			*block_in(row, scale, x + i * step) = from[i * parts];
+	const int jump = step << 2 * scale;
+	int to = x << 2 * scale, at = 0;
+	PLAIN_LOOP for (int i = 0; i < n; i++, to += jump, at += parts)
+	LOOP(
+		writes(i, to, at, whole(row))
+		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step) && at == i * parts)
+		lessens(n - i)
+	)
+		((int16_t *) row)[to] = from[at];
+}
+
+/* The same for a component with only one block in each MCU. These are still
+ * differences, which are added to its sum. */
+INLINE uint32_t
+store_sums(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n, uint32_t sum)
+PROMISE(
+	ROW_BLOCKS(row, stride, scale, x, step, n)
+	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
+)
+{
+	(void) stride;
+	const int jump = step << 2 * scale;
+	int to = x << 2 * scale, at = 0;
+	PLAIN_LOOP for (int i = 0; i < n; i++, to += jump, at += parts)
+	LOOP(
+		writes(i, to, at, sum, whole(row))
+		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step) && at == i * parts)
+		lessens(n - i)
+	)
+		((int16_t *) row)[to] = sum += from[at];
+	return sum;
 }
 
 /* Add up the differences of n MCUs from x on. The sums are the first
@@ -615,20 +557,25 @@ PROMISE(
 	const int parts = s->parts;
 	for (int i = 0, blocks; i < parts; i += blocks)
 	LOOP(
-		writes(i, blocks, whole(sums), whole(changes))
+		writes(i, blocks, whole(sums), whole(changes), whole(s->coefficients))
 		keeps(i >= 0 && i <= parts)
 		lessens(parts - i)
 	)
 	{
-		uint32_t *const sum = &sums[s->part[i].component];
-		blocks = s->part[i].blocks;
-		*sum = add_up(changes + i, parts, blocks, n, *sum);
-	}
-	for (int i = 0; i < parts; i++)
-	COUNTS(i, parts, whole(s->coefficients))
-	{
 		const Part *const p = &s->part[i];
-		store_part(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, changes + i, parts, n);
+		uint32_t *const sum = &sums[p->component];
+		blocks = p->blocks;
+		if (blocks == 1) {
+			*sum = store_sums(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, changes + i, parts, n, *sum);
+			continue;
+		}
+		*sum = add_up(changes + i, parts, blocks, n, *sum);
+		for (int k = i; k < i + blocks; k++)
+		LOOP(writes(k, whole(s->coefficients)) keeps(k >= i && k <= i + blocks) lessens(i + blocks - k))
+		{
+			const Part *const q = &s->part[k];
+			store_part(row_of(s, q), q->stride, q->scale, x * q->step + q->x, q->step, changes + k, parts, n);
+		}
 	}
 }
 
@@ -687,7 +634,7 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	while (x < stop && in.at >= floor)
 	LOOP(
 		writes(x, in, whole(changes), whole(sums), whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 	{
@@ -696,7 +643,7 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 		while (n < most && in.at >= floor)
 		LOOP(
 			writes(n, in, whole(changes))
-			keeps(n >= 0 && n <= most && IN_ROW(s, in) && (n || in.at >= floor))
+			keeps(n >= 0 && n <= most && ROW_INPUT(s, in) && (n || in.at >= floor))
 			lessens(most - n)
 		)
 			if (!average_mcu(s, &in, changes + n++ * parts))
@@ -713,21 +660,20 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 /* The next first coefficient of a progressive scan, or FAILED. Large ones
  * are not in the table with values. */
 INLINE int
-first(const uint8_t *input, Cursor *in, const Tables *t, const Codes *codes, int low)
+first(const uint8_t *input, Cursor *in, const uint32_t *values, const uint16_t *table, const Codes *codes, int low)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && within(input + 16, in->at, input + INPUT_TOP))
-	needs(object(t, sizeof(*t)) && object(codes, sizeof(*codes)) && low >= 0 && low <= 13)
-	writes(*in)
-	gives(within(input, in->at, before(in->at)))
-	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - MOST_DROPPED)
+	needs(object(input, INPUT_ROOM))
+	LOOKS(input, in, 1)
+	needs(object(values, sizeof(*values) << AC_BITS) && IN_TABLES(table, dc) && object(codes, sizeof(*codes)))
+	needs(low >= 0 && low <= 13)
 )
 {
 	(void) input;
-	uint32_t e = look32(t->ac, AC_BITS, in);
+	uint32_t e = look32(values, AC_BITS, in);
 	int change = VALUE_OF(e);
 	if (__builtin_expect(STEP_OF(e) == STEP_SLOW, 0)) {
 		refill(in);
-		if (!(e = look16(t->dc, DC_BITS, in)) && !(e = slow_dc(codes, in->bits)))
+		if (!(e = look16(table, DC_BITS, in)) && !(e = slow_dc(codes, in->bits)))
 			return FAILED;
 		change = (int16_t) (difference(e, in->bits) * (1 << low));
 		drop(in, e);
@@ -740,7 +686,7 @@ PROMISE(
 
 /* In promises: an MCU of first coefficients. There is enough input for many. */
 #define IN_FIRSTS(s, in, out) \
-	SCAN(s) SCAN_INPUT(s) \
+	needs(object(s, sizeof(*(s))) && SCAN_FITS(s)) SCAN_INPUT(s) \
 	needs(object(in, sizeof(*(in)))) \
 	needs(within((s)->bits.bytes + MOST_PARTS * MOST_DROPPED / 8 + 17, (in)->at, (s)->bits.bytes + INPUT_TOP)) \
 	needs(object(out, sizeof(*(out)) * (s)->parts)) \
@@ -753,18 +699,21 @@ FITS(5 * AC_BITS, REFILLED);
 /* The differences in an MCU: some blocks of the first component, then up to
  * five which share their tables. Returns 0 if something is wrong. */
 INLINE int
-first_mcu(const Scan *s, Cursor *in, int16_t *out)
-PROMISE(IN_FIRSTS(s, in, out))
+first_mcu(const Scan *s, const Blocks *b, int lumas, Cursor *in, int16_t *out)
+PROMISE(
+	IN_FIRSTS(s, in, out)
+	needs(lumas >= 1 && lumas <= s->parts && object(b, 2 * sizeof(*b)) && b[0].dc_codes < MOST_CODES && b[1].dc_codes < MOST_CODES)
+	needs(IN_TABLES(b[1].dc, dc) && IN_TABLES(b[1].ac, ac))
+)
 {
 	const uint8_t *const input = s->bits.bytes;
-	const int parts = s->parts, lumas = s->part->blocks;
-	const Part *const luma = s->part, *const color = &s->part[parts - 1];
+	const int parts = s->parts;
 	/* This is enough for five codes from the tables. */
 	refill(in);
 	for (int i = 0; i < lumas; i++)
 	PARTS_READ(i, 0, lumas, input, in, 1, whole(out))
 	{
-		const int change = first(input, in, &shared[0], &s->codes[luma->dc], s->low);
+		const int change = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
 		if (change == FAILED)
 			return 0;
 		out[i] = change;
@@ -774,7 +723,7 @@ PROMISE(IN_FIRSTS(s, in, out))
 	for (int i = lumas; i < parts; i++)
 	PARTS_READ(i, lumas, parts, input, in, 1, whole(out))
 	{
-		const int change = first(input, in, &shared[color->slot], &s->codes[color->dc], s->low);
+		const int change = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
 		if (change == FAILED)
 			return 0;
 		out[i] = change;
@@ -785,14 +734,14 @@ PROMISE(IN_FIRSTS(s, in, out))
 /* The same for components with any tables */
 INLINE int
 mixed_first_mcu(const Scan *s, Cursor *in, int16_t *out)
-PROMISE(IN_FIRSTS(s, in, out))
+PROMISE(IN_FIRSTS(s, in, out) PARTS_FIT(s, needs))
 {
 	for (int i = 0; i < s->parts; i++)
 	PARTS_READ(i, 0, s->parts, s->bits.bytes, in, 1, whole(out))
 	{
 		const Part *const p = &s->part[i];
 		refill(in);
-		const int change = first(s->bits.bytes, in, &shared[p->slot], &s->codes[p->dc], s->low);
+		const int change = first(s->bits.bytes, in, table_of[p->slot].ac, table_of[p->slot].dc, &s->codes[p->dc], s->low);
 		if (change == FAILED)
 			return 0;
 		out[i] = change;
@@ -810,14 +759,17 @@ first_rows(Scan *s, int stop, int mixed)
 	int16_t changes[GROUP * MOST_PARTS];
 	uint32_t sums[4];
 	memcpy(sums, s->last_dc, sizeof(sums));
+	const int parts = s->parts, lumas = s->part->blocks;
+	Blocks b[2];
+	blocks_in(s, 0, &b[0]);
+	blocks_in(s, parts - 1, &b[1]);
 	Cursor in = cursor_of(&s->bits);
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
-	const int parts = s->parts;
 	int x = s->x;
 	while (x < stop && in.at >= floor)
 	LOOP(
 		writes(x, in, whole(changes), whole(sums), whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 	{
@@ -828,7 +780,7 @@ first_rows(Scan *s, int stop, int mixed)
 			keeps(i >= 0 && i <= n && LOOKED(s->bits.bytes, &in, i * parts))
 			lessens(n - i)
 		)
-			if (!(mixed ? mixed_first_mcu(s, &in, changes + i * parts) : first_mcu(s, &in, changes + i * parts)))
+			if (!(mixed ? mixed_first_mcu(s, &in, changes + i * parts) : first_mcu(s, b, lumas, &in, changes + i * parts)))
 				return 415;
 		store_firsts(s, sums, changes, x, n);
 		x += n;
@@ -853,24 +805,28 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	return first_rows(s, stop, 1);
 }
 
-/* Add bits to the first coefficients of n blocks in a row, from block x on.
- * They are `parts` apart, and `step` in the row, which has `stride` blocks. */
+/* Add bits to the first coefficients of these blocks. The one for each is
+ * `parts` behind that for the one before. */
 INLINE void
 add_bits(uint8_t *row, int stride, int scale, int x, int step, uint64_t bits, int parts, int low, int n)
 PROMISE(
-	needs(n >= 1 && n <= REFILLED && parts >= 1 && parts <= MOST_PARTS && step >= 1 && step <= 2 && scale >= 0 && scale <= 3 && low >= 0 && low <= 13)
-	needs(stride >= 1 && stride <= MOST_STRIDE && x >= 0 && x < MOST_STRIDE && x + (n - 1) * step < stride)
-	needs(object(row, ROW_BYTES(stride, scale)))
-	writes(whole(row))
+	ROW_BLOCKS(row, stride, scale, x, step, n)
+	needs(parts >= 1 && parts <= MOST_PARTS && low >= 0 && low <= 13)
 )
 {
 	(void) stride;
-	PLAIN_LOOP for (int i = 0; i < n; i++, bits <<= parts)
-	COUNTS(i, n, bits, whole(row))
-		*block_in(row, scale, x + i * step) |= (int) (bits >> 63) << low;
+	const int jump = step << 2 * scale;
+	int to = x << 2 * scale;
+	PLAIN_LOOP for (int i = 0; i < n; i++, to += jump, bits <<= parts)
+	LOOP(
+		writes(i, to, bits, whole(row))
+		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step))
+		lessens(n - i)
+	)
+		((int16_t *) row)[to] |= (int) (bits >> 63) << low;
 }
 
-/* Their next bit */
+/* The next bit of all first coefficients in n MCUs, from MCU x on */
 INLINE void
 first_bits(const Scan *s, uint64_t bits, int x, int n)
 PROMISE(
@@ -898,7 +854,7 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	while (x < stop && in.at >= floor)
 	LOOP(
 		writes(x, in, whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 	{
@@ -926,35 +882,31 @@ block_ends(Cursor *in, uint32_t e)
 	return n;
 }
 
-/* In promises: block x of a progressive scan of other coefficients. It is the
- * only one in its MCU, so there is more input than for the other blocks. */
-#define IN_PROGRESSIVE(s, in, x) \
-	SCAN(s) SCAN_INPUT(s) SCAN_OUTPUT(s) \
-	needs((s)->first && object(in, sizeof(*(in)))) \
-	needs((x) >= 0 && (x) < (s)->across && within((s)->bits.bytes + MCU_BYTES - 16, (in)->at, (s)->bits.bytes + INPUT_TOP)) \
+/* In promises: a block of a progressive scan of other coefficients. It is the
+ * only one in its MCU, so there is more input than for other blocks. */
+#define IN_PROGRESSIVE(s, b, in, ends, block) \
+	needs(object(s, sizeof(*(s))) && SCAN_FITS(s) && (s)->first) SCAN_INPUT(s) FOR_BLOCK(b) \
+	needs(object(in, sizeof(*(in))) && object(ends, sizeof(*(ends))) && object(block, BLOCK_BYTES((b)->scale))) \
+	writes(*(in), *(ends), bytes(block, BLOCK_BYTES((b)->scale)))
+#define IN_ONE_BLOCK(s, in) \
+	needs(within((s)->bits.bytes + MCU_BYTES - 16, (in)->at, (s)->bits.bytes + INPUT_TOP)) \
 	gives(within(before((in)->at) - (MCU_BYTES - 16), (in)->at, before((in)->at)))
 
-/* Read block x of a scan with the other coefficients, without their lowest
- * bits. ends: how many blocks behind it have none. Returns 0 if something is
- * wrong. */
-INLINE int
-rough_block(const Scan *s, Cursor *in, unsigned *ends, int x)
-PROMISE(
-	IN_PROGRESSIVE(s, in, x)
-	needs(object(ends, sizeof(*ends)))
-	writes(*in, *ends, whole(s->coefficients))
-)
+/* Read a block of a scan with the other coefficients, without their lowest bits.
+ * ends: how many blocks behind it have none. Returns the set of those which are
+ * not zero, or 1 if something is wrong. */
+INLINE uint64_t
+rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block)
+PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 {
-	const Part *const p = s->part;
-	const uint32_t *const table = shared[p->slot].ac;
-	const uint8_t *const to = PLACES_OF(p->scale);
+	const uint32_t *const table = b->ac;
 	const int unused = FOLLOWING(s->last);
-	int16_t *const block = block_in(row_of(s, p), p->scale, x), dc = *block;
+	const int16_t dc = *block;
 	uint64_t set = 0;
 	int left = FOLLOWING(s->first) + 1;
-	for (;;)
+	do
 	LOOP(
-		writes(left, set, *in, *ends, bytes(block, BLOCK_BYTES(p->scale)))
+		writes(left, set, *in, *ends, bytes(block, BLOCK_BYTES(b->scale)))
 		keeps(left >= 0 && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
 		lessens(left)
 	)
@@ -962,23 +914,18 @@ PROMISE(
 		refill(in);
 		uint32_t e = look32(table, AC_BITS, in);
 		if (STEP_OF(e) <= STEP_SLOW) {
-			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[p->ac], in->bits, s->low)))
-				return 0;
+			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[b->ac_codes], in->bits, s->low)))
+				return 1;
 			if (STEP_OF(e) == STEP_END) {
 				*ends = block_ends(in, e) - 1;
 				break;
 			}
 		}
-		left = take(in, e, left, block, p->scale, to);
+		left = take(in, e, left, block, b->scale, b->to);
 		set |= (uint64_t) (VALUE_OF(e) != 0) << (FOLLOWING(left) & 63);
-		if (left < unused)
-			return 0;
-		if (left == unused)
-			break;
-	}
+	} while (left > unused);
 	*block = dc;
-	found_in(s, p)[x] |= set;
-	return 1;
+	return left < unused ? 1 : set;
 }
 
 /* What the rows of the other coefficients write */
@@ -988,6 +935,9 @@ STEP int
 rough_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 {
+	Blocks b;
+	blocks_in(s, 0, &b);
+	uint64_t *const found = found_in(s, s->part);
 	Cursor in = cursor_of(&s->bits);
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
 	unsigned ends = s->ends;
@@ -995,7 +945,7 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	for (; x < stop; x++)
 	LOOP(
 		writes(x, in, ends, whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 	{
@@ -1007,8 +957,10 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 		}
 		if (in.at < floor)
 			break;
-		if (!rough_block(s, &in, &ends, x))
+		const uint64_t set = rough_block(s, &b, &in, &ends, scan_block(s, &b, x));
+		if (set == 1)
 			return 415;
+		found[x] |= set;
 	}
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;
@@ -1016,19 +968,24 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	return 0;
 }
 
+/* Where to find places by the index of a coefficient, if it's subtracted. The
+ * code for that is shorter than for FOLLOWING(index). */
+#define BY_INDEX(to) ((to) + FOLLOWING(0))
+
 /* Another bit for each coefficient in `set`, from the top of `next` */
 INLINE void
-refine(int16_t *block, int scale, uint64_t set, uint64_t next, int one)
+refine(int16_t *block, const Blocks *b, uint64_t set, uint64_t next, int one)
 PROMISE(
-	needs(scale >= 0 && scale <= 3 && object(block, BLOCK_BYTES(scale)) && one >= 1 && one <= 1 << 13)
-	writes(bytes(block, BLOCK_BYTES(scale)))
+	needs(object(b, sizeof(*b)) && b->scale <= 3 && within(PLACES_OF(b->scale), b->to, PLACES_OF(b->scale)))
+	needs(object(block, BLOCK_BYTES(b->scale)) && one >= 1 && one <= 1 << 13)
+	writes(bytes(block, BLOCK_BYTES(b->scale)))
 )
 {
-	const uint8_t *const to = PLACES_OF(scale);
+	const uint8_t *const to = BY_INDEX(b->to);
 	for (; set; set &= set - 1, next <<= 1)
-	LOOP(writes(set, next, bytes(block, BLOCK_BYTES(scale))) keeps(1) lessens(set))
+	LOOP(writes(set, next, bytes(block, BLOCK_BYTES(b->scale))) keeps(1) lessens(set))
 	{
-		int16_t *const p = (int16_t *) ((uint8_t *) block + to[FOLLOWING(__builtin_ctzll(set))]);
+		int16_t *const p = (int16_t *) ((uint8_t *) block + to[-__builtin_ctzll(set)]);
 		const int v = *p;
 		*p = v + (((v >> 31 | 1) * one) & -(int) (next >> 63));
 	}
@@ -1048,7 +1005,7 @@ PROMISE(needs(object(out, 64 + 8)) writes(whole(out)) gives(returned >= 0 && ret
 		lessens(set)
 	)
 	{
-		const uint64_t some = load64(bit_list[set & 255]) + i * 0x0101010101010101;
+		const uint64_t some = eight_bytes(bit_list[set & 255]) + i * 0x0101010101010101;
 		memcpy(out + n, &some, 8);
 		n += __builtin_popcount(set & 255);
 	}
@@ -1061,10 +1018,8 @@ FITS(MOST_CODE + 1 + 32, REFILLED);
 INLINE uint64_t
 take_bits(const uint8_t *input, Cursor *in, uint64_t known, int n)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && within(input + 32, in->at, input + INPUT_TOP))
-	writes(*in)
-	gives(within(input, in->at, before(in->at)))
-	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - 2 * MOST_DROPPED)
+	needs(object(input, INPUT_ROOM))
+	LOOKS(input, in, 2)
 )
 {
 	(void) input;
@@ -1085,21 +1040,18 @@ PROMISE(
  * *bits, and their number in *taken. Returns the set of the new ones, or 1 if
  * something is wrong. */
 INLINE uint64_t
-fine_codes(const Scan *s, Cursor *in, unsigned *ends, uint64_t known, int16_t *block, uint64_t *bits, int *taken)
+fine_codes(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block, uint64_t *bits, int *taken)
 PROMISE(
-	SCAN(s) SCAN_INPUT(s)
-	needs(s->first && object(in, sizeof(*in)))
+	IN_PROGRESSIVE(s, b, in, ends, block)
+	needs(object(bits, sizeof(*bits)) && object(taken, sizeof(*taken)) && *taken == 0)
+	writes(*bits, *taken)
 	needs(within(s->bits.bytes + 200 * MOST_DROPPED / 8, in->at, s->bits.bytes + INPUT_TOP))
-	needs(object(ends, sizeof(*ends)) && object(bits, sizeof(*bits)) && object(taken, sizeof(*taken)) && *taken == 0)
-	needs(object(block, BLOCK_BYTES(s->part->scale)))
-	writes(*in, *ends, *bits, *taken, bytes(block, BLOCK_BYTES(s->part->scale)))
 	gives(within(s->bits.bytes, in->at, before(in->at)) && *taken >= -128 && *taken <= 256)
 	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - 194 * MOST_DROPPED)
 )
 {
-	const Part *const p = s->part;
-	const uint32_t *const table = shared[p->slot].ac;
-	const uint8_t *const input = s->bits.bytes, *const to = PLACES_OF(p->scale);
+	const uint32_t *const table = b->ac;
+	const uint8_t *const input = s->bits.bytes, *const to = BY_INDEX(b->to);
 	const int first = s->first, last = s->last, one = 1 << s->low;
 	const uint64_t scan = ((uint64_t) 2 << last) - ((uint64_t) 1 << first);
 	uint8_t zeros[64 + 8];
@@ -1107,7 +1059,7 @@ PROMISE(
 	int listed = 0, passed = 0;
 	for (;;)
 	LOOP(
-		writes(new, listed, passed, *in, *ends, *bits, *taken, whole(zeros), bytes(block, BLOCK_BYTES(p->scale)))
+		writes(new, listed, passed, *in, *ends, *bits, *taken, whole(zeros), bytes(block, BLOCK_BYTES(b->scale)))
 		keeps(listed >= 0 && listed <= 64 && passed >= 0 && passed <= listed && LOOKED(input, in, 3 * passed))
 		keeps(*taken >= -128 && *taken <= 256)
 		lessens(64 - passed)
@@ -1116,7 +1068,7 @@ PROMISE(
 		refill(in);
 		uint32_t e = look32(table, AC_BITS, in);
 		if (STEP_OF(e) <= STEP_SLOW) {
-			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[p->ac], in->bits, s->low)))
+			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[b->ac_codes], in->bits, s->low)))
 				return 1;
 			if (STEP_OF(e) == STEP_END) {
 				*ends = block_ends(in, e);
@@ -1135,7 +1087,7 @@ PROMISE(
 		const int k = zeros[passed - 1], between = k - first - (passed - 1) - *taken;
 		*bits = take_bits(input, in, *bits, between);
 		*taken += between;
-		store(block, p->scale, to, FOLLOWING(k), VALUE_OF(e));
+		*(int16_t *) ((uint8_t *) block + to[-k]) = VALUE_OF(e);
 		new |= (uint64_t) (VALUE_OF(e) != 0) << (k & 63);
 		if (k >= last)
 			break;
@@ -1143,37 +1095,31 @@ PROMISE(
 	return new;
 }
 
-/* The next bit of the coefficients in block x. known: which of them are not
- * zero yet. ends: blocks without new ones, from this one on. Returns 0 if
- * something is wrong. */
-INLINE int
-fine_block(const Scan *s, Cursor *in, unsigned *ends, uint64_t known, int x)
-PROMISE(
-	IN_PROGRESSIVE(s, in, x)
-	needs(object(ends, sizeof(*ends)))
-	writes(*in, *ends, whole(s->coefficients))
-)
+/* The next bit of the coefficients in a block. known: which of them are not
+ * zero yet. ends: blocks without new ones, from this one on. Returns the set of
+ * the new ones, or 1 if something is wrong. */
+INLINE uint64_t
+fine_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block)
+PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 {
-	const Part *const p = s->part;
-	const uint64_t used = ((uint64_t) 2 << last_index[p->scale]) - 1;
-	int16_t *const block = block_in(row_of(s, p), p->scale, x), dc = *block;
+	const uint64_t used = ((uint64_t) 2 << FOLLOWING(b->unused)) - 1;
+	const int16_t dc = *block;
 	const int all = __builtin_popcountll(known);
-	uint64_t bits = 0;
+	uint64_t bits = 0, new = 0;
 	int taken = 0;
 	if (!*ends) {
-		const uint64_t new = fine_codes(s, in, ends, known, block, &bits, &taken);
+		new = fine_codes(s, b, in, ends, known, block, &bits, &taken);
 		if (new == 1)
-			return 0;
-		found_in(s, p)[x] |= new;
+			return 1;
 	}
 	if (all) {
 		refill(in);
 		bits = take_bits(s->bits.bytes, in, bits, all - taken);
-		refine(block, p->scale, known & used, bits << (64 - all), 1 << s->low);
+		refine(block, b, known & used, bits << (64 - all), 1 << s->low);
 	}
 	*ends -= *ends > 0;
 	*block = dc;
-	return 1;
+	return new;
 }
 
 /* The next bit of all coefficients of a progressive scan */
@@ -1181,24 +1127,30 @@ STEP int
 fine_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 {
+	Blocks b;
+	blocks_in(s, 0, &b);
+	uint64_t *const found = found_in(s, s->part);
 	Cursor in = cursor_of(&s->bits);
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
 	const uint64_t scan = ((uint64_t) 2 << s->last) - ((uint64_t) 1 << s->first);
-	uint64_t *const found = found_in(s, s->part);
 	unsigned ends = s->ends;
 	int x = s->x;
 	for (; x < stop && in.at >= floor; x++)
 	LOOP(
 		writes(x, in, ends, whole(s->coefficients))
-		keeps(x >= entered(x) && x <= stop && IN_ROW(s, in))
+		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 	{
-		const uint64_t known = found[x] & scan;
-		if (ends && !known)
+		const uint64_t all = found[x], known = all & scan;
+		if (ends && !known) {
 			ends--;
-		else if (!fine_block(s, &in, &ends, known, x))
+			continue;
+		}
+		const uint64_t new = fine_block(s, &b, &in, &ends, known, scan_block(s, &b, x));
+		if (new == 1)
 			return 415;
+		found[x] = all | new;
 	}
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;
@@ -1208,212 +1160,527 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 
 /* ---- Pixels ---- */
 
-/* Where some rows of samples are in memory, from row y of a component on. These
- * are always ones which exist. */
-INLINE uint8_t *
-sample_rows(const JpegReader *r, const Component *c, int y, int rows)
+/* What is always true for the sizes that start_picture() chooses. finish_until()
+ * looks at them once more, and the functions in front of it rely on that. */
+#define SIZES(r) ( \
+	((r)->components >= 1) & ((r)->components <= 4) & ((r)->components != 2) & ((r)->row >= 0) & ((r)->down <= MOST_SAMPLES) & \
+	((r)->out_w >= 1) & ((r)->out_w <= MOST_SAMPLES) & ((r)->out_h >= 1) & ((r)->out_h <= MOST_SAMPLES) & \
+	((r)->rows >= 0) & ((r)->rows <= MOST_SAMPLES))
+#define SIZES_OF(r, i) (((i) >= (r)->components) | COMPONENT(r, (r)->component[i]))
+/* A component: its rows of blocks are in the memory for coefficients, and those
+ * of samples in the other one. */
+#define COMPONENT(r, c) ( \
+	((c).scale >= 0) & ((c).scale <= 3) & ((c).h >= 1) & ((c).h <= 2) & ((c).v >= 1) & ((c).v <= 2) & \
+	((c).across >= 1) & ((c).across <= (c).stride) & ((c).stride <= MOST_STRIDE) & !((c).stride & 7) & ((c).down <= MOST_STRIDE) & \
+	(ROW_BYTES((c).stride, (c).scale & 3) <= (c).row_bytes) & ((c).row_bytes <= (r)->room) & \
+	((c).width >= 1) & ((uint32_t) (c).width <= SAMPLES_ACROSS(c)) & ((c).height >= 1) & ((c).height <= MOST_SAMPLES) & \
+	((c).sample_stride == SAMPLES_ACROSS(c) + SLACK) & ((c).sample_stride <= 1 << 15) & \
+	((c).sample_stride << ((c).scale & 3) <= (r)->sample_room))
+#define SAMPLES_ACROSS(c) ((uint32_t) (c).stride << ((c).scale & 3))
+/* For pixels, a row of samples has all columns, or enlarge() makes twice as many
+ * of it. There is also room for what the kernels read behind them. */
+#define COLUMNS_OF(r, i) (((i) >= (r)->components) | COLUMNS(r, (r)->component[i], (i) > 0))
+#define COLUMNS(r, c, color) ((((uint32_t) (r)->out_w <= SAMPLES_ACROSS(c)) | (DOUBLED(r, c) & (color))) & \
+	(!(color) | (((uint32_t) (c).width + 24 <= (r)->wide_stride) & (UP((uint32_t) (c).width, 8) << DOUBLED(r, c) <= (r)->wide_stride) & \
+		(UP((uint32_t) (r)->out_w, 16) <= (r)->wide_stride))))
+/* Whether it has fewer columns or rows than the first component */
+#define DOUBLED(r, c) (MCU_WIDTH(c) < MCU_WIDTH((r)->component[0]))
+#define TALL(r, c) (MCU_HEIGHT(c) < MCU_HEIGHT((r)->component[0]))
+/* Its samples across an MCU, and down */
+#define MCU_WIDTH(c) ((uint32_t) (c).h << ((c).scale & 3))
+#define MCU_HEIGHT(c) ((uint32_t) (c).v << ((c).scale & 3))
+
+INLINE int
+sizes_fit(const JpegReader *r)
 {
-	const size_t at = c->sample_begin + y * c->sample_stride;
-	return r->samples + (at <= r->sample_room - rows * c->sample_stride ? at : 0);
+	return SIZES(r) & SIZES_OF(r, 0) & SIZES_OF(r, 1) & SIZES_OF(r, 2) & SIZES_OF(r, 3);
 }
 
+INLINE int
+columns_fit(const JpegReader *r)
+{
+	return COLUMNS_OF(r, 0) & COLUMNS_OF(r, 1) & COLUMNS_OF(r, 2) & COLUMNS_OF(r, 3);
+}
+
+/* In promises */
+#define FOR_SIZES(r) needs(object(r, sizeof(*(r)))) needs(SIZES(r)) needs(SIZES_OF(r, 0)) needs(SIZES_OF(r, 1)) needs(SIZES_OF(r, 2)) needs(SIZES_OF(r, 3))
+#define FOR_COLUMNS(r) needs(COLUMNS_OF(r, 0)) needs(COLUMNS_OF(r, 1)) needs(COLUMNS_OF(r, 2)) needs(COLUMNS_OF(r, 3))
+
+/* Where some rows of samples are, from row y of a component on. These are always
+ * ones which exist. */
+INLINE uint8_t *
+sample_rows(const JpegReader *r, const Component *c, int y, int rows_shift)
+{
+	const size_t at = c->sample_begin + (size_t) y * c->sample_stride;
+	return r->samples + (at <= r->sample_room - (c->sample_stride << rows_shift) ? at : 0);
+}
+
+INLINE uint8_t *
+sample_row(const JpegReader *r, const Component *c, int y)
+{
+	return sample_rows(r, c, y, 0);
+}
+
+/* The samples of a row of blocks */
 STEP void
 inverse_row(const Component *c, const uint8_t *row, uint8_t *out)
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	needs((c->scale >= 0) & (c->scale <= 3) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
+	needs(c->sample_stride == SAMPLES_ACROSS(*c) + SLACK)
+	needs(object(row, ROW_BYTES(c->stride, c->scale)) && object(out, c->sample_stride << c->scale))
+	writes(whole(out))
+)
 {
 	const int16_t *const in = (const int16_t *) row;
-	switch (c->size) {
-	case 1:
+	switch (c->scale) {
+	case 0:
 		inverse_1(in, c->quant, c->across, out);
 		break;
-	case 2:
+	case 1:
 		inverse_2(in, c->quant, c->across, out, c->sample_stride);
 		break;
-	case 4:
+	case 2:
 		inverse_4(in, c->quant, c->across, out, c->sample_stride);
 		break;
 	default:
 		for (int x = 0; x < c->across; x++)
+		COUNTS(x, c->across, whole(out))
 			inverse_8(in + 64 * x, c->quant, out + 8 * x, c->sample_stride);
 	}
 }
 
-/* Transform the current row of MCUs of a component. first: where its samples
- * belong */
+/* Transform a row of MCUs of component i. at: where its samples belong */
 static void
-inverse_mcus(JpegReader *r, const Component *c, int first)
+inverse_mcus(const JpegReader *r, int i, int row, int at)
+PROMISE(
+	FOR_SIZES(r)
+	needs(READER_ROWS(r))
+	needs(i >= 0 && i < r->components && row >= 0 && row < r->down && at >= -MOST_SAMPLES && at <= MOST_SAMPLES)
+	writes(whole(r->samples))
+)
 {
-	const int above = r->buffered ? (r->row - r->base) * c->v : 0;
-	for (int y = 0; y < c->v && r->row * c->v + y < c->down; y++)
-		inverse_row(c, r->scan.coefficients + row_at(r, c, above + y), sample_rows(r, c, first + y * c->size, c->size));
+	const Component *const c = &r->component[i];
+	const size_t above = r->buffered ? ((size_t) row - r->base) * c->v : 0;
+	for (int y = 0; y < c->v && row * c->v + y < c->down; y++)
+	COUNTS(y, c->v, whole(r->samples))
+		inverse_row(c, r->coefficients + row_at(r->room, c->begin, c->row_bytes, above + y), sample_rows(r, c, at + (y << c->scale), c->scale));
 }
 
-/* Component i for row y of the picture, which is in the current row of MCUs */
-STEP const uint8_t *
-color_samples(JpegReader *r, int i, int y)
+/* Component i for row y of the picture, which is in the current row of MCUs.
+ * These are the samples as they are, or more of them in a row of r->wide.
+ * color_row() and the others read up to 16 at a time.
+ * Proof: any-loads */
+INLINE const uint8_t *
+color_samples(const JpegReader *r, int i, int y)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(i >= 1 && i < r->components && y >= 0 && y < MOST_SAMPLES && r->row < r->down)
+	writes(whole(r->wide), whole(r->sums))
+	gives(DOUBLED(r, r->component[i]) || TALL(r, r->component[i]) ?
+		within(r->wide, (uint8_t *) returned, r->wide + (WIDE_BYTES(r) - UP((uint32_t) r->out_w, 16))) :
+		within(r->samples, (uint8_t *) returned, r->samples + (r->sample_room - UP((uint32_t) r->out_w, 16))))
+)
 {
-	const Component *const luma = &r->component[0], *const c = &r->component[i];
-	const int doubled = c->h * c->size < luma->h * luma->size, tall = c->v * c->size < luma->v * luma->size;
-	const int above = r->row * c->v * c->size, at = (tall ? y >> 1 : y) - above;
-	const uint8_t *const near = sample_rows(r, c, at + 1, 1), *far = NULL;
+	const Component *const c = &r->component[i];
+	const int lines = c->v << c->scale, doubled = DOUBLED(r, *c), tall = TALL(r, *c);
+	const int above = r->row * lines, at = (tall ? y >> 1 : y) - above;
+	const uint8_t *const near = sample_row(r, c, at + 1), *far = NULL;
 	if (!doubled && !tall)
 		return near;
 	if (tall) {
 		const int next = at + (y & 1 ? 1 : -1), most = c->height - 1 - above;
-		far = sample_rows(r, c, (next < most ? next : most) + 1, 1);
+		far = sample_row(r, c, (next < most ? next : most) + 1);
 	}
 	uint8_t *const wide = r->wide + (i - 1) * r->wide_stride;
 	enlarge(wide, near, far, c->width, doubled, y & 1, r->sums);
 	return wide;
 }
 
-/* Turn the samples for row y of the picture into pixels. */
+/* Turn the samples for row y of the picture into pixels.
+ * Proof: any-loads */
 static void
-finish_pixels(JpegReader *r, int y, uint8_t *out)
+finish_pixels(const JpegReader *r, int y, uint8_t *out)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(y >= 0 && y < MOST_SAMPLES && r->row < r->down && object(out, 4 * r->out_w))
+	writes(whole(out); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums))
+)
 {
 	const Component *const luma = &r->component[0];
-	const uint8_t *const first = sample_rows(r, luma, y - r->row * luma->v * luma->size + 1, 1), *more[3] = { NULL };
-	for (int i = 1; i < r->components; i++)
-		more[i - 1] = color_samples(r, i, y);
-	if (r->space == YCC || r->space == YCCK)
-		color_row(out, first, more[0], more[1], r->out_w);
+	const uint8_t *const samples = sample_row(r, luma, y - r->row * (luma->v << luma->scale) + 1);
+	const uint8_t *const more = r->components > 1 ? color_samples(r, 1, y) : NULL, *const last = r->components > 1 ? color_samples(r, 2, y) : NULL;
+	if (r->space == YCC || r->space == YCCK || !more)
+		color_row(out, samples, more, last, r->out_w);
 	else
-		interleave_row(out, first, more[0], more[1], r->out_w);
+		interleave_row(out, samples, more, last, r->out_w);
 	/* Adobe's programs write how much light remains. */
-	if (more[2])
-		ink_row(out, more[2], r->out_w, r->space == YCCK || !r->adobe ? 255 : 0, r->adobe ? 0 : 255);
+	if (r->components > 3)
+		ink_row(out, color_samples(r, 3, y), r->out_w, r->space == YCCK || !r->adobe ? 255 : 0, r->adobe ? 0 : 255);
 }
+
+/* The rows of the picture up to `stop` become a part of the frame. */
+static void
+rows_to_frame(JpegReader *r, const Image *img, int stop)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(r->row < r->down && stop <= r->out_h)
+	needs(object(img, sizeof(*img)) && FRAME(img) && READER_FRAME(r, img))
+	writes(r->rows, whole(img->frame); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums))
+	gives(r->rows >= 0 && r->rows <= MOST_SAMPLES)
+)
+{
+	(void) picture_size(r->out_w, r->out_h);
+	for (; r->rows < stop; r->rows++)
+	LOOP(
+		writes(r->rows, whole(img->frame); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums))
+		keeps(r->rows >= 0 && r->rows <= MOST_SAMPLES)
+		lessens(stop - r->rows)
+	)
+		finish_pixels(r, r->rows, img->frame + row_offset(r->rows, r->out_h, 4 * r->out_w));
+}
+
+/* Turn the samples for the next n rows into pixels for the filter. */
+static void
+filter_pixels(const JpegReader *r, int n)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(r->row < r->down && n >= 1 && n <= RING && n <= MOST_SAMPLES - r->rows)
+	needs(r->pixel_stride == 4 * r->out_w && object(r->pixels, RING * r->pixel_stride))
+	writes(whole(r->pixels); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums))
+)
+{
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(r->pixels); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums))
+		finish_pixels(r, r->rows + i, r->pixels + i * r->pixel_stride);
+}
+
+/* These go through the filter. */
+static void
+filter_rows(const JpegReader *r, Image *img, int n)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(r->row < r->down && n >= 1 && n <= RING && n <= MOST_SAMPLES - r->rows)
+	needs(object(img, sizeof(*img)) && FRAME(img) && img->filter != NULL && READER_FILTER(r, img))
+	writes(whole(img->frame), whole(r->pixels); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums); FILTER_PARTS(1, img->filter))
+	gives(FILTER_STATE(img->filter))
+)
+{
+	filter_pixels(r, n);
+	/* A proof needs to know that this is where the last one of them starts. */
+	(void) line_start(n - 1, RING, r->pixel_stride);
+	(void) product(RING, r->pixel_stride);
+	resize_rows(img->filter, r->pixels, r->pixel_stride, n, img->frame);
+}
+
+/* The same for all rows up to `stop` */
+static void
+rows_to_filter(JpegReader *r, Image *img, int stop)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(r->row < r->down && stop <= r->out_h)
+	needs(object(img, sizeof(*img)) && FRAME(img) && img->filter != NULL && READER_FILTER(r, img))
+	writes(r->rows, whole(img->frame), whole(r->pixels); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums); FILTER_PARTS(1, img->filter))
+	gives(r->rows >= 0 && r->rows <= MOST_SAMPLES && FILTER_STATE(img->filter))
+)
+{
+	while (r->rows < stop)
+	LOOP(
+		writes(r->rows, whole(img->frame), whole(r->pixels); r->components > 1: whole(r->wide); r->components > 1: whole(r->sums);
+			FILTER_PARTS(1, img->filter))
+		keeps(r->rows >= 0 && r->rows <= MOST_SAMPLES && FILTER_STATE(img->filter))
+		lessens(stop - r->rows)
+	)
+	{
+		const int n = stop - r->rows < RING ? stop - r->rows : RING;
+		filter_rows(r, img, n);
+		r->rows += n;
+	}
+}
+
+/* The samples of component i in the current row of MCUs, for pixels. enlarge()
+ * also needs the row above them. */
+static void
+finish_samples(const JpegReader *r, int i)
+PROMISE(
+	FOR_SIZES(r)
+	needs(READER_ROWS(r))
+	needs(i >= 0 && i < r->components && r->row < r->down)
+	writes(whole(r->samples))
+)
+{
+	const Component *const c = &r->component[i];
+	uint8_t *const above = sample_row(r, c, 0);
+	if (r->row && r->behind)
+		memmove(above, sample_row(r, c, c->v << c->scale), c->sample_stride);
+	inverse_mcus(r, i, r->row, 1);
+	if (!r->row)
+		memmove(above, sample_row(r, c, 1), c->sample_stride);
+}
+
+/* In promises: what a row of MCUs changes in the memory for pixels */
+#define PICTURE_CHANGES(r, img) whole((r)->samples), whole((img)->frame); IF_ANY((r)->wide); IF_ANY((r)->sums); IF_ANY((r)->pixels); \
+	FILTER_PARTS(1, (img)->filter)
 
 /* Turn a row of MCUs into pixels. If colors are interpolated between rows,
  * the last one has to wait for the next MCUs. */
 static void
 finish_picture(JpegReader *r, Image *img)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(r->row < r->down)
+	needs(object(img, sizeof(*img)) && FRAME(img) && READER_PIXELS(r, img))
+	writes(r->rows, PICTURE_CHANGES(r, img))
+	gives(r->rows >= 0 && r->rows <= MOST_SAMPLES && (img->filter == NULL || FILTER_STATE(img->filter)))
+)
 {
-	for (int i = 0; i < r->components; i++) {
-		const Component *const c = &r->component[i];
-		uint8_t *const above = sample_rows(r, c, 0, 1);
-		if (r->row && r->behind)
-			memmove(above, sample_rows(r, c, c->v * c->size, 1), c->sample_stride);
-		inverse_mcus(r, c, 1);
-		if (!r->row)
-			memmove(above, sample_rows(r, c, 1, 1), c->sample_stride);
-	}
-
-	const int lines = r->component[0].v * r->component[0].size;
-	const int stop = r->row + 1 < r->down ? (r->row + 1) * lines - r->behind : r->out_h;
-	int kept = 0;
-	while (r->rows < stop) {
-		const int y = r->rows++;
-		const size_t at = y * r->pixel_stride;
-		if (!r->pixels) {
-			finish_pixels(r, y, img->frame + (at <= r->frame_size - r->pixel_stride ? at : 0));
-			continue;
-		}
-		finish_pixels(r, y, r->pixels + kept++ * r->pixel_stride);
-		if (kept == RING || r->rows == stop) {
-			resize_rows(img->filter, r->pixels, r->pixel_stride, kept, img->frame);
-			kept = 0;
-		}
-	}
-}
-
-/* Move the rows of samples which are still necessary to the start of the window. */
-static void
-move_samples(JpegReader *r, Component *c, int from)
-{
-	const int next = plane_next(c->plane), start = next < from ? next : from;
-	uint8_t *const first = sample_rows(r, c, 0, 0);
-	const size_t skip = (start - c->kept) * c->sample_stride, bytes = (from - start) * c->sample_stride;
-	const size_t room = r->samples + r->sample_room - first;
-	if (skip <= room && bytes <= room - skip)
-		memmove(first, first + skip, bytes);
-	c->kept = start;
-}
-
-/* Reduce the samples of a row of MCUs. */
-static void
-finish_planes(JpegReader *r)
-{
-	for (int i = 0; i < r->components; i++) {
-		Component *const c = &r->component[i];
-		const int lines = c->v * c->size, from = r->row * lines, to = from + lines < c->height ? from + lines : c->height;
-		if (from + lines > c->kept + c->room)
-			move_samples(r, c, from);
-		inverse_mcus(r, c, from - c->kept);
-		plane_rows(c->plane, sample_rows(r, c, 0, 0), c->sample_stride, c->kept, to);
-		if (!i)
-			r->rows = to;
-	}
-}
-
-STEP void
-finish_row(JpegReader *r, Image *img)
-{
-	if (img->planes)
-		finish_planes(r);
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components, whole(r->samples))
+		finish_samples(r, i);
+	const int stop = (r->row + 1) * (r->component[0].v << r->component[0].scale) - !!r->behind;
+	if (img->filter)
+		rows_to_filter(r, img, r->row + 1 < r->down && stop < r->out_h ? stop : r->out_h);
 	else
+		rows_to_frame(r, img, r->row + 1 < r->down && stop < r->out_h ? stop : r->out_h);
+}
+
+/* All rows of MCUs up to `stop` */
+static void
+finish_picture_rows(JpegReader *r, Image *img, int stop)
+PROMISE(
+	FOR_SIZES(r) FOR_COLUMNS(r)
+	needs(READER_ROWS(r)) needs(READER_COLORS(r))
+	needs(stop <= r->down)
+	needs(object(img, sizeof(*img)) && FRAME(img) && READER_PIXELS(r, img))
+	writes(FIELDS(r, row, rows), PICTURE_CHANGES(r, img))
+	gives(img->filter == NULL || FILTER_STATE(img->filter))
+)
+{
+	for (; r->row < stop; r->row++)
+	LOOP(
+		writes(FIELDS(r, row, rows), PICTURE_CHANGES(r, img))
+		keeps(r->row >= 0 && r->rows >= 0 && r->rows <= MOST_SAMPLES && (img->filter == NULL || FILTER_STATE(img->filter)))
+		lessens(stop - r->row)
+	)
 		finish_picture(r, img);
-	r->row++;
+}
+
+/* In promises: plane p is made of component i. */
+#define FOR_PLANE(r, i, p) \
+	FOR_SIZES(r) \
+	needs(READER_ROWS(r)) \
+	needs((i) >= 0 && (i) < 3 && (i) < (r)->components) \
+	needs(PLANE(p) && PLANE_OUT(p) && (p)->from == (r)->component[i].width && (p)->down.from == (r)->component[i].height) \
+	writes((r)->first_row[i], whole((r)->samples), whole((p)->out); PLANE_PARTS(1, p)) \
+	gives(PLANE_STATE(p))
+
+/* Reduce the samples of a component in a row of MCUs. */
+static void
+finish_plane(JpegReader *r, int i, Plane *p, int row)
+PROMISE(FOR_PLANE(r, i, p) needs(row >= 0 && row < r->down))
+{
+	const Component *const c = &r->component[i];
+	const int lines = c->v << c->scale, from = row * lines, to = from + lines < c->height ? from + lines : c->height;
+	const int next = plane_next(p), room = c->room;
+	int top = r->first_row[i];
+	/* None of this ever happens. */
+	if (room < lines || room >= 1 << 15 || top < 0 || top > next || top > from || from > c->height || from - top > room ||
+		c->sample_begin > r->sample_room || product(room + 1, c->sample_stride) > r->sample_room - c->sample_begin)
+		return;
+	uint8_t *const samples = r->samples + c->sample_begin;
+	if (from + lines - top > room) {
+		/* Move the rows which are still necessary to the start of the memory. */
+		const int gone = (next < from ? next : from) - top;
+		top += gone;
+		if (from + lines - top > room)
+			return;
+		memmove(samples, samples + lines_start(gone, from - top, room + 1, c->sample_stride), product(from - top, c->sample_stride));
+		r->first_row[i] = top;
+	}
+	inverse_mcus(r, i, row, from - top);
+	(void) lines_start(0, to - top + 1, room + 1, c->sample_stride);
+	plane_rows(p, samples, c->sample_stride, top, to);
+}
+
+/* The next rows of MCUs up to `stop` */
+static void
+finish_plane_rows(JpegReader *r, int i, Plane *p, int stop)
+PROMISE(FOR_PLANE(r, i, p) needs(stop <= r->down))
+{
+	for (int row = r->row; row < stop; row++)
+	LOOP(
+		writes(row, r->first_row[i], whole(r->samples), whole(p->out); PLANE_PARTS(1, p))
+		keeps(row >= 0 && PLANE_STATE(p))
+		lessens(stop - row)
+	)
+		finish_plane(r, i, p, row);
+}
+
+/* All of them, and count the rows that are complete. */
+static void
+finish_planes(JpegReader *r, const Image *img, int stop)
+PROMISE(
+	FOR_SIZES(r)
+	needs(READER_ROWS(r) && stop >= 0 && stop <= r->down)
+	needs(object(img, sizeof(*img)) && img->planes != NULL && PLANES(img)) needs(READER_PLANES(r, img))
+	writes(FIELDS(r, row, first_row), whole(r->samples), whole(img->planes); PLANE_PARTS(1, r->plane[0]); PLANE_PARTS(1, r->plane[1]); PLANE_PARTS(1, r->plane[2]))
+	gives(PLANES_STATE(r))
+)
+{
+	(void) img;
+	const Component *const luma = &r->component[0];
+	finish_plane_rows(r, 0, r->plane[0], stop);
+	if (r->components > 1) {
+		finish_plane_rows(r, 1, r->plane[1], stop);
+		finish_plane_rows(r, 2, r->plane[2], stop);
+	}
+	const int rows = stop * (luma->v << luma->scale);
+	r->rows = rows < luma->height ? rows : luma->height;
+	r->row = stop;
+}
+
+/* Turn the next rows of MCUs into rows of the result.
+ * Proof: cases FOR_PLANES */
+STEP void
+finish_until(JpegReader *r, Image *img, int stop)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)))
+	needs(READER_ROWS(r)) needs(READER_RESULT(r, img))
+	writes(RESULT_CHANGES(r, img))
+	gives(RESULT_STATE(r, img))
+)
+{
+	/* The sizes always fit. */
+	if (stop <= r->row || stop > r->down || !sizes_fit(r))
+		return;
+	if (img->planes)
+		finish_planes(r, img, stop);
+	else if (columns_fit(r))
+		finish_picture_rows(r, img, stop);
 }
 
 /* ---- Scans ---- */
 
+/* What is always true about where a scan is. read_scan() looks at it once more
+ * when it starts, together with SCAN_FITS and PART_FITS. */
+#define SCAN_PLACE(s) (((s)->x >= 0) & ((s)->x < (s)->across) & ((s)->y >= 0) & ((s)->down >= 1) & ((s)->down <= MOST_SAMPLES) & \
+	((s)->interval >= 0) & ((s)->interval < 1 << 16) & ((s)->left >= 0) & ((s)->left <= (s)->interval))
+#define IF_SO(...) gives(!returned || (__VA_ARGS__))
+
+/* Proof: unwind scan_fits.0:11 */
+INLINE int
+scan_fits(const Scan *s)
+PROMISE(
+	needs(object(s, sizeof(*s)))
+	writes()
+	IF_SO(SCAN_FITS(s)) IF_SO(SCAN_PLACE(s)) IF_SO(BITS(&s->bits)) PARTS_FIT(s, IF_SO)
+)
+{
+	if (!(SCAN_FITS(s) & SCAN_PLACE(s)) || !BITS(&s->bits))
+		return 0;
+	for (int i = 0; i < s->parts; i++)
+		if (!PART_FITS(s, i))
+			return 0;
+	return 1;
+}
+
+/* The tables for a slot: those of the first coefficients, of the others with
+ * their values, and without them */
+enum { NEEDS_DC = 1, NEEDS_AC = 2, NEEDS_SKIP = 4 };
+static void
+fill_tables(Tables *t, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high)
+PROMISE(
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
+	writes(whole(t))
+)
+{
+	if (needed & NEEDS_DC) {
+		dc_table(t->dc, dc);
+		/* A scan with nothing else has room for a table with values. */
+		if (progressive)
+			ac_table(t->ac, dc, low, 0, 0);
+	}
+	if (needed & NEEDS_AC)
+		ac_table(t->ac, ac, low, progressive, high);
+	if (needed & NEEDS_SKIP)
+		skip_table(t->skip, ac);
+}
+
 STEP void
 build_tables(const Scan *s, int progressive)
+PROMISE(
+	SCAN(s)
+	needs(object(s->codes, MOST_CODES * sizeof(Codes)))
+	writes(whole(shared), shared_by)
+)
 {
-	int done = 0;
-	for (int i = 0; i < s->parts; i++) {
+	uint8_t done[4] = { 0 };
+	for (int i = 0; i < s->parts; i++)
+	COUNTS(i, s->parts, whole(done), whole(shared))
+	{
 		const Part *const p = &s->part[i];
-		Tables *const t = &shared[p->slot];
-		const int most = 1 << p->slot, values = 16 << p->slot, skipping = 256 << p->slot, scale = p->scale;
-		if (!s->first && !s->high && !(done & most)) {
-			dc_table(t->dc, &s->codes[p->dc]);
-			/* A scan with nothing else has room for a table with values. */
-			if (progressive)
-				ac_table(t->ac, &s->codes[p->dc], s->low, 0, 0);
-			done |= most;
-		}
-		if (!s->last)
-			continue;
-		if ((scale || progressive) && !(done & values)) {
-			ac_table(t->ac, &s->codes[p->ac], s->low, progressive, s->high);
-			done |= values;
-		}
-		if (scale < 3 && !progressive && !(done & skipping)) {
-			skip_table(t->skip, &s->codes[p->ac]);
-			done |= skipping;
-		}
+		int needed = !s->first && !s->high ? NEEDS_DC : 0;
+		if (s->last)
+			needed |= (p->scale || progressive ? NEEDS_AC : 0) | (p->scale < 3 && !progressive ? NEEDS_SKIP : 0);
+		fill_tables(&shared[p->slot], &s->codes[p->dc], &s->codes[p->ac], needed & ~done[p->slot], progressive, s->low, s->high);
+		done[p->slot] |= needed;
 	}
 	shared_by = s->tables;
 }
 
 /* Prepare the next row of MCUs. */
 static void
-start_row(JpegReader *r)
+start_row(const JpegReader *r, Scan *s)
+PROMISE(
+	needs(object(r, sizeof(*r)))
+	SCAN(s) SCAN_OUTPUT(s)
+	writes(bytes(s->part, sizeof(s->part)), whole(s->coefficients))
+	PARTS_FIT(s, gives)
+)
 {
-	Scan *const s = &r->scan;
-	for (int i = 0; i < s->parts; i++) {
+	for (int i = 0; i < s->parts; i++)
+	LOOP(
+		writes(i, bytes(s->part, sizeof(s->part)), whole(s->coefficients))
+		keeps(i >= 0 && i <= s->parts) PARTS_FIT(s, keeps)
+		lessens(s->parts - i)
+	)
+	{
 		Part *const p = &s->part[i];
 		const Component *const c = &r->component[p->component];
 		/* The rows of blocks in memory which precede those of these MCUs */
-		const int above = r->buffered ? s->y * (s->parts > 1 ? c->v : 1) - r->base * c->v : 0;
-		p->row = row_at(r, c, above + p->y);
+		const size_t above = r->buffered ? (size_t) s->y * (s->parts > 1 ? c->v : 1) - (size_t) r->base * c->v : 0;
+		p->row = row_at(s->room, c->begin, p->row_bytes, above + p->y);
 		/* Only coefficients other than zero are stored. */
-		if (!p->x && c->seen == s->number && (c->scale || r->progressive))
-			memset(row_of(s, p), 0, c->row_bytes);
+		if (!p->x && c->seen == s->number && (p->scale || r->progressive))
+			memset(row_of(s, p), 0, p->row_bytes);
 	}
 }
 
-/* Check that the data ends here, so that a marker is next. */
+/* Check that the data ends here. Then the next byte is the second one of a
+ * marker. */
 static int
-at_marker(JpegReader *r, const Image *img)
+at_marker(Scan *s, const Image *img)
+PROMISE(
+	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
+	writes(s->pos, s->bits.at, s->bits.floor, s->bits.end, s->bits.over, whole(s->bits.bytes))
+	gives(BITS(&s->bits) && s->pos <= img->len && (returned || (s->pos >= 1 && s->pos < img->len)))
+)
 {
-	Bits *const b = &r->scan.bits;
+	Bits *const b = &s->bits;
 	if (!b->over)
-		bits_fetch(b, img->src, &r->pos, img->len);
+		bits_fetch(b, img->src, &s->pos, img->len);
 	if (!b->over)
 		return b->at >= b->floor ? 415 : JPEG_MORE;
 	const int left = bits_left(b);
-	return left < 0 || left > 7 ? 415 : 0;
+	return left < 0 || left > 7 || s->pos < 1 || s->pos >= img->len ? 415 : 0;
 }
 
 /* The place in the file that is n bytes of a scan's data in front of `end`.
@@ -1436,295 +1703,688 @@ PROMISE(needs(object(data, end)) writes() gives(returned <= end))
 /* How much longer the lanes took for some blocks than the usual way would have,
  * in eighths of a nanosecond. The numbers are from measurements of many files. */
 static int
-lanes_loss(int scale, int blocks, int bits)
+lanes_loss(int scale, uint32_t blocks, uint32_t bits)
+PROMISE(needs(scale >= 0 && scale <= 3) writes())
 {
-	static const struct { int round, repeated, odd, bit, block; } time[4] = {
+	static const struct { uint32_t round, repeated, odd, bit; int block; } time[4] = {
 		{ 192, 672, 0, 3, 64 }, { 264, 600, 0, 5, 40 }, { 276, 664, 61, 7, -11 }, { 304, 728, 26, 7, -128 },
 	};
 	return time[scale].round * lanes.rounds + time[scale].repeated * lanes.repeated + time[scale].odd * lanes.odd -
 		time[scale].bit * bits - time[scale].block * blocks;
 }
 
-/* Get the memory and the tables for the lanes ready. scale: of the largest
- * blocks in the scan. Returns 0 if there is not enough memory. */
-static int
-lanes_prepare(JpegReader *r, int scale)
+/* The memory that the lanes need for a scan. scale: of its largest blocks */
+INLINE void
+lanes_for(int scale)
 {
-	const Scan *const s = &r->scan;
 	/* Values take more time for all blocks. Without them, small blocks are read
 	 * once more, but only at their start. */
 	lanes.values = scale < 2 ? 0 : scale == 2 ? 32 : 64;
-	lanes.last = last_index[scale];
-	lanes.parts = s->parts;
-	lane_codes = s->codes;
-	const size_t found = lanes_size(), room = found + (lanes.values ? 0 : 2 * sizeof(Few)) + SLOT;
-	if (r->lane_room < room) {
-		free(r->lane_memory);
-		r->lane_memory = malloc(room);
-		r->lane_room = r->lane_memory ? room : 0;
-		lanes_by = 0;
-		if (!r->lane_memory)
-			return 0;
-	}
-	lanes_place(r->lane_memory + (-(uintptr_t) r->lane_memory & (SLOT - 1)));
-	lane_few = (Few *) ((uint8_t *) lane_lists + found);
-	for (int i = 0; i < s->parts; i++) {
+	lanes.room = list_start(LANES) + LIST_ROOM;
+}
+
+/* The bytes of the three blocks of memory that they need: for lists, for slots
+ * or for tables with the first few coefficients, and for steps. Each of these
+ * starts at a multiple of SLOT. */
+#define LANES_NEED(i) ((i) == 0 ? lanes.room * sizeof(uint64_t) : (i) == 2 ? sizeof(uint64_t) * 8 * TABLE << !!lanes.values : \
+	lanes.values ? (lanes.room + 2) * SLOT : 2 * sizeof(Few))
+INLINE size_t
+lanes_bytes(int i)
+{
+	return SLOT + LANES_NEED(i);
+}
+
+/* Give them the memory of a reader. Returns 0 if there isn't enough. */
+INLINE int
+lanes_place(const JpegReader *r)
+{
+	uint8_t *const lists = r->lane_memory[0], *const slots = r->lane_memory[1], *const steps = r->lane_memory[2];
+	if (!lists || !slots || !steps || r->lane_size[0] < lanes_bytes(0) || r->lane_size[1] < lanes_bytes(1) || r->lane_size[2] < lanes_bytes(2))
+		return 0;
+	lane_lists = (uint64_t *) (lists + to_slot(lists));
+	lane_slots = slots + to_slot(slots);
+	lane_few = (Few *) lane_slots;
+	lane_steps = (uint64_t *) (steps + to_slot(steps));
+	return 1;
+}
+
+INLINE int
+largest_scale(const Scan *s)
+PROMISE(needs(object(s, sizeof(*s))) writes() gives(returned >= 0 && returned <= 3))
+{
+	int scale = 0;
+	for (int i = 0; i < s->parts && i < MOST_PARTS; i++)
+	LOOP(writes(i, scale) keeps(i >= 0 && i <= MOST_PARTS && scale >= 0 && scale <= 3) lessens(MOST_PARTS - i))
+		scale = larger(scale, s->part[i].scale & 3);
+	return scale;
+}
+
+/* Whether this many bytes are enough for them, and what is between restart
+ * markers */
+INLINE int
+lanes_help(const Scan *s, const Image *img, size_t size)
+{
+	return !img->careful && size >= (size_t) lane_limits.bytes &&
+		(!s->interval || (uint32_t) s->interval * (uint32_t) s->parts >= (uint32_t) lane_limits.interval);
+}
+
+/* Fill the tables of the lanes. */
+static void
+lanes_tables(const Scan *s, int scale)
+PROMISE(
+	SCAN(s)
+	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
+	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), lanes_by)
+	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+)
+{
+	for (int i = 0; i < s->parts; i++)
+	COUNTS(i, s->parts, bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)),
+		whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+	{
 		const Part *const p = &s->part[i];
+		const Codes *const dc = &lane_codes[p->dc], *const ac = &lane_codes[p->ac];
 		lanes.dc[i] = p->dc;
 		lanes.ac[i] = p->ac;
 		lanes.tables[i] = p->slot;
 		if (lanes_by == s->tables || (i && p[-1].slot == p->slot))
 			continue;
 		if (lanes.values)
-			wide_steps(steps_of(i, 0), dc_of(i), ac_of(i));
+			wide_steps(steps_of(i, 0), dc, ac);
 		else
-			narrow_steps(steps_of(i, 0), dc_of(i), ac_of(i));
-		if (scale == 1)
-			few_table(&lane_few[p->slot & 1], dc_of(i), ac_of(i), lane_lists);
+			narrow_steps(steps_of(i, 0), dc, ac);
+		if (scale == 1 && !lanes.values)
+			few_table(&lane_few[p->slot & 1], dc, ac, lane_lists);
 	}
 	lanes_by = s->tables;
 	lanes_ready();
-	return 1;
+}
+
+/* Where the blocks of a part are in the next n MCUs of a row */
+INLINE int16_t *
+next_blocks(const Scan *s, int k, int n)
+PROMISE(
+	needs(object(s, sizeof(*s)) && SCAN_FITS(s) && k >= 0 && k < s->parts) needs(PART_FITS(s, k)) SCAN_OUTPUT(s)
+	needs(n >= 1 && n <= GROUP && s->x >= 0 && s->x < s->across && n <= s->across - s->x)
+	writes()
+	gives(within(s->coefficients, (uint8_t *) returned, s->coefficients + (s->room - BLOCKS_BYTES(n, s->part[k].step, s->part[k].scale))))
+)
+{
+	const Part *const p = &s->part[k];
+	(void) n;
+	return block_in(row_of(s, p), p->scale, s->x * p->step + p->x);
 }
 
 /* Store the next n MCUs of a row. from: where their numbers are in the lists */
-INLINE void
+static void
 mcus_to_row(Scan *s, uint32_t from, int n)
+PROMISE(
+	SCAN(s) SCAN_OUTPUT(s)
+	needs(n >= 1 && n <= GROUP && s->x >= 0 && s->x < s->across && n <= s->across - s->x)
+	needs(lanes.parts == s->parts && LANE_LISTS && LANE_CODES && from <= lanes.room - n * lanes.parts - 16)
+	needs(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few)))
+	writes(bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
+)
 {
-	int16_t changes[GROUP * MCU_BLOCKS + 7];
-	for (int i = 0; i < s->parts; i++) {
+	int16_t changes[GROUP * MOST_PARTS + 7];
+	for (int i = 0; i < s->parts; i++)
+	COUNTS(i, s->parts, whole(s->coefficients))
+	{
 		const Part *const p = &s->part[i];
-		int16_t *const out = block_in(row_of(s, p), p->scale, s->x * p->step + p->x);
 		if (p->scale && lanes.values)
-			slots_to_row(from + i, i, n, p->scale, out, p->step);
+			slots_to_row(from + i, i, n, p->scale, next_blocks(s, i, n), p->step);
 		else if (p->scale)
-			read_few(from + i, n, &lane_few[p->slot & 1], dc_of(i), ac_of(i), (uint64_t *) out, p->step);
+			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) next_blocks(s, i, n), p->step);
 	}
-	lanes_changes(from, n * s->parts, changes);
+	lanes_changes(from, n * lanes.parts, changes);
 	uint32_t sums[4];
 	memcpy(sums, s->last_dc, sizeof(sums));
 	store_firsts(s, sums, changes, s->x, n);
 	memcpy(s->last_dc, sums, sizeof(sums));
 }
 
-/* Go on in the usual way behind the MCUs that the lanes have found. place: the
- * bit of their data where they end. marker: whether a restart marker which is
- * there was not read yet. */
+/* Go on in the usual way behind the MCUs that the lanes have found. bit: where
+ * they end in the data. marker: whether a restart marker which is there was not
+ * read yet. */
 static void
-lanes_end(JpegReader *r, const Image *img, uint32_t place, int marker)
+lanes_end(Scan *s, const Image *img, uint32_t bit, int marker)
+PROMISE(
+	needs(object(s, sizeof(*s)) && object(s->bits.bytes, INPUT_ROOM))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && LANE_DATA(img->len))
+	writes(FIELDS(s, pos, bits.over), whole(s->bits.bytes))
+	gives(BITS(&s->bits) && s->pos <= img->len)
+)
 {
-	Bits *const b = &r->scan.bits;
-	r->pos = place_before(img->src, lanes.pos - lanes.over, lanes.filled - (place >> 3), marker && !(place & 7));
+	Bits *const b = &s->bits;
+	s->pos = place_before(img->src, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7));
 	bits_start(b);
-	bits_fetch(b, img->src, &r->pos, img->len);
+	bits_fetch(b, img->src, &s->pos, img->len);
 	/* Only a part of the first byte is left. There may be no other one yet. */
-	if (place & 7) {
-		b->bits = (uint64_t) b->bytes[b->at + 7] << 56 << (place & 7);
-		b->count = 8 - (place & 7);
+	if (bit & 7 && b->end < INPUT_ROOM) {
+		b->bits = (uint64_t) b->bytes[INPUT_TOP + 7] << 56 << (bit & 7);
+		b->count = 8 - (bit & 7);
 		b->at--;
 	}
 }
 
-/* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
- * on where this stops: near the end of the input, and at everything that is
- * wrong. */
-static void
-lane_rows(JpegReader *r, Image *img, int end)
+/* In promises: what reading a scan needs, and what it writes besides the
+ * coefficients */
+#define FOR_SCAN(r, s, img) \
+	needs(object(r, sizeof(*(r))) && object(s, sizeof(*(s))) && object(img, sizeof(*(img))) && object((img)->src, (img)->len)) \
+	SCAN_INPUT(s)
+#define SCAN_CHANGES(s) FIELDS(s, part, bits.over), whole((s)->bits.bytes)
+/* and what is true between two rows */
+#define SCAN_STATE(s, img, clause) clause(SCAN_PLACE(s)) clause((s)->pos <= (img)->len) clause(BITS(&(s)->bits)) PARTS_FIT(s, clause)
+#define UNLESS_WRONG(...) gives(returned == 415 || (__VA_ARGS__))
+
+/* Read MCUs of the current row up to `stop`, with the function for scans of this
+ * kind. */
+INLINE int
+read_mcus(Scan *s, int stop, int progressive)
+PROMISE(ROW(s, stop) writes(s->ends, FIRSTS(s)))
 {
-	Scan *const s = &r->scan;
-	Bits *const b = &s->bits;
-	const int left = bits_left(b), bytes = (left + 7) >> 3;
-	if (img->careful || left < 0 || b->over || img->len - r->pos < (size_t) lane_limits.bytes || (s->interval && s->interval * s->parts < lane_limits.interval))
-		return;
-	int scale = 0;
-	for (int i = 0; i < s->parts; i++)
-		scale = larger(scale, s->part[i].scale);
-	if (!lanes_prepare(r, scale)) {
-		s->lanes = 0;
-		return;
-	}
-	lanes_start(place_before(img->src, r->pos, bytes, 0), bytes * 8 - left, s->interval, s->restarts, img->len,
-		(s->across * (s->down - s->y) - s->x) * s->parts);
-	/* Whether there is nothing between the last restart marker and `place` */
-	int behind = s->interval && s->left == s->interval, at = 0;
-	uint32_t place = bytes * 8 - left;
-	while (s->y < end) {
-		if (at == lanes.spans) {
-			/* Data like noise takes longer this way. */
-			s->lanes = s->lane_loss < lane_limits.loss;
-			const int all = s->lanes ? lanes_next(img->src, img->len) : 0;
-			if (!all) {
-				place = lanes.start;
-				break;
-			}
-			at = 0;
-			place = bit_of(*number_at(lanes.span[0].list));
-			s->lane_loss = larger(0, s->lane_loss + lanes_loss(scale, all * s->parts, lanes.start - place));
-		}
-		Span *const span = &lanes.span[at];
-		if (s->interval) {
-			if (span->restart != !s->left)
-				break;
-			if (span->restart) {
-				s->left = s->interval;
-				s->restarts++;
-				memset(s->last_dc, 0, sizeof(s->last_dc));
-				span->restart = 0;
-				behind = 1;
-			}
-		}
-		if (!s->x)
-			start_row(r);
-		int n = span->left < GROUP ? span->left : GROUP;
-		if (n > s->across - s->x)
-			n = s->across - s->x;
-		if (s->interval && n > s->left)
-			n = s->left;
-		if (n < 1 || span->list > lanes.room - n * s->parts - 16)
-			break;
-		mcus_to_row(s, span->list, n);
-		span->list += n * s->parts;
-		place = bit_of(*number_at(span->list));
-		behind = 0;
-		s->left -= n;
-		s->x += n;
-		if (s->x == s->across) {
-			s->x = 0;
-			s->y++;
-			finish_row(r, img);
-		}
-		if (!(span->left -= n))
-			at++;
-	}
-	lanes_end(r, img, place, s->interval && !behind);
+	if (s->averages)
+		return average_row(s, stop);
+	if (!progressive)
+		return sequential_row(s, stop);
+	if (s->first)
+		return s->high ? fine_row(s, stop) : rough_row(s, stop);
+	return s->high ? first_bit_row(s, stop) : s->mixed ? mixed_first_row(s, stop) : first_row(s, stop);
 }
 
-/* Read a scan up to a row of its MCUs. */
+/* Read MCUs up to the end of a row of them. If there isn't enough input for
+ * that, the next call goes on where this one stops. */
 static int
-read_scan(JpegReader *r, Image *img, int end)
+read_scan_row(const JpegReader *r, Scan *s, const Image *img)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(SCAN_FITS(s) && s->y < s->down) SCAN_STATE(s, img, needs) SCAN_OUTPUT(s)
+	writes(SCAN_CHANGES(s), whole(s->coefficients))
+	SCAN_STATE(s, img, UNLESS_WRONG)
+	gives(returned == 415 || s->y == before(s->y) + !returned)
+)
 {
-	Scan *const s = &r->scan;
 	Bits *const b = &s->bits;
 	int status;
-	/* All rows can already be there when more of the input arrives. */
-	if (s->lanes && s->y < end)
-		lane_rows(r, img, end);
-	if (shared_by != s->tables)
-		build_tables(s, r->progressive);
-	while (s->y < end) {
+	for (;;)
+	LOOP(
+		writes(status, SCAN_CHANGES(s), whole(s->coefficients))
+		SCAN_STATE(s, img, keeps) keeps(s->y == entered(s->y))
+		lessens(s->across - s->x, s->interval && !s->left, b->at < b->floor)
+	)
+	{
 		if (s->interval && !s->left) {
-			if ((status = at_marker(r, img)))
+			if ((status = at_marker(s, img)))
 				return status;
-			if (img->src[r->pos] != 0xd0 + (s->restarts++ & 7))
+			if (img->src[s->pos] != 0xd0 + (s->restarts++ & 7))
 				return 415;
-			r->pos++;
+			s->pos++;
 			bits_start(b);
 			s->left = s->interval;
 			s->ends = 0;
 			memset(s->last_dc, 0, sizeof(s->last_dc));
 		}
 		if (!s->x)
-			start_row(r);
+			start_row(r, s);
 		const int x = s->x, row_left = s->across - x;
 		const int stop = x + (s->interval && s->left < row_left ? s->left : row_left);
-		status = s->averages ? average_row(s, stop) : !r->progressive ? sequential_row(s, stop) :
-			s->first ? s->high ? fine_row(s, stop) : rough_row(s, stop) :
-			s->high ? first_bit_row(s, stop) : s->mixed ? mixed_first_row(s, stop) : first_row(s, stop);
-		if (status)
-			return status;
-		s->left -= s->x - x;
-		if (s->x == s->across) {
-			s->x = 0;
-			s->y++;
-			if (!r->buffered)
-				finish_row(r, img);
-		}
-		else if (s->x < stop) {
+		if (read_mcus(s, stop, r->progressive))
+			return 415;
+		if (s->interval)
+			s->left -= s->x - x;
+		if (s->x == s->across)
+			break;
+		if (s->x < stop) {
 			if (b->over)
 				return 415;
-			bits_fetch(b, img->src, &r->pos, img->len);
+			bits_fetch(b, img->src, &s->pos, img->len);
 			if (b->at < b->floor)
 				return JPEG_MORE;
 		}
 	}
-	if (end < s->down)
-		return 0;
-	if ((status = at_marker(r, img)))
-		return status;
-	/* A marker for a restart isn't the end. */
-	return s->ends || (img->src[r->pos--] & 0xf8) == 0xd0 ? 415 : 0;
+	s->x = 0;
+	s->y++;
+	return 0;
 }
+
+/* Whether a scan can go on up to a row. Its coefficients go to those of the
+ * reader. */
+INLINE int
+scan_goes_on(const JpegReader *r, Scan *s, const Image *img, int end)
+{
+	s->coefficients = r->coefficients;
+	s->room = r->room;
+	return scan_fits(s) && s->pos <= img->len && end >= 0 && end <= s->down;
+}
+
+/* A marker follows the last MCU, but not one for a restart. */
+static int
+scan_ends(Scan *s, const Image *img)
+PROMISE(
+	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
+	writes(s->pos, s->bits.at, s->bits.floor, s->bits.end, s->bits.over, whole(s->bits.bytes))
+	gives(s->pos <= img->len)
+)
+{
+	const int status = at_marker(s, img);
+	if (status)
+		return status;
+	return s->ends || (img->src[s->pos--] & 0xf8) == 0xd0 ? 415 : 0;
+}
+
+/* Read one of several scans, up to row `end` of its MCUs. */
+static int
+read_scan(const JpegReader *r, Scan *s, const Image *img, int end)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(r->room >= 1 && object(r->coefficients, r->room))
+	writes(whole(shared), shared_by, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
+	gives(returned == 415 || s->pos <= img->len)
+)
+{
+	if (!scan_goes_on(r, s, img, end))
+		return 415;
+	if (shared_by != s->tables)
+		build_tables(s, r->progressive);
+	while (s->y < end)
+	LOOP(
+		writes(SCAN_CHANGES(s), whole(s->coefficients))
+		SCAN_STATE(s, img, keeps)
+		lessens(end - s->y)
+	)
+	{
+		const int status = read_scan_row(r, s, img);
+		if (status)
+			return status;
+	}
+	return end < s->down ? 0 : scan_ends(s, img);
+}
+
+/* Where the next MCU of the lanes is */
+typedef struct {
+	int span;                      /* one of lanes.span */
+	uint32_t bit;
+	int behind;                    /* there is nothing between the last restart marker and this */
+} LanePlace;
+
+/* In promises: what the lanes need for a scan, and what is true between two of
+ * their rows */
+#define LANES_READY(s) (lanes.parts == (s)->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && \
+	(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few))))
+#define LANES_STATE(a, img) ((a)->span >= 0 && (a)->span <= MOST_SPANS && lanes.spans >= 0 && lanes.spans <= MOST_SPANS && \
+	LANE_DATA((img)->len) && LANE_NUMBERS && lanes.most <= LANE_BYTES)
+
+/* and that they have the memory of a reader */
+#define LANES_PLACED(r) (LANES_IN(r, 0, lane_lists) && LANES_IN(r, 1, lane_slots) && LANES_IN(r, 2, lane_steps) && \
+	points(lane_few, (Few *) lane_slots) && lanes.room >= LEAST_NUMBERS && lanes.room <= MOST_NUMBERS)
+#define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
+	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
+
+/* Prepare them for the rest of a scan. Returns 0 if they don't help. */
+static int
+lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(READER_LANES(r)) needs(object(a, sizeof(*a)))
+	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs) needs(s->y < s->down)
+	writes(*a, s->lanes, LANE_STATICS, pointer(lane_few), lanes_by; LANE_MEMORY(r))
+	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANES_STATE(a, img)))
+)
+{
+	const int left = bits_left(&s->bits), unread = (left + 7) >> 3, scale = largest_scale(s);
+	if (left < 0 || s->bits.over || !lanes_help(s, img, img->len - s->pos))
+		return 0;
+	lanes_for(scale);
+	if (!lanes_place(r)) {
+		s->lanes = 0;
+		return 0;
+	}
+	lanes.last = last_index[scale];
+	lanes.parts = s->parts;
+	lane_codes = s->codes;
+	lanes_tables(s, scale);
+	lanes_start(place_before(img->src, s->pos, unread, 0), unread * 8 - left, s->interval, s->restarts, img->len,
+		(s->across * (s->down - s->y) - s->x) * s->parts);
+	*a = (LanePlace) { .bit = unread * 8 - left, .behind = s->interval && s->left == s->interval };
+	return 1;
+}
+
+/* Take over what the lanes have found, up to the end of a row. Returns 0 where
+ * the usual way has to go on. */
+static int
+lane_row(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
+	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_PLACE(s) && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
+	writes(*a, FIELDS(s, part, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
+	gives(LANES_STATE(a, img)) gives(SCAN_PLACE(s)) PARTS_FIT(s, gives)
+	gives(s->y == before(s->y) + !!returned)
+)
+{
+	for (;;)
+	LOOP(
+		writes(*a, FIELDS(s, part, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
+		keeps(LANES_STATE(a, img)) keeps(SCAN_PLACE(s)) PARTS_FIT(s, keeps) keeps(s->y == entered(s->y))
+		lessens(s->across - s->x)
+	)
+	{
+		if (a->span >= lanes.spans) {
+			/* Data like noise takes longer this way. */
+			s->lanes = s->lane_loss < lane_limits.loss;
+			const uint32_t all = s->lanes ? lanes_next(img->src, img->len) : 0;
+			if (!all) {
+				a->bit = lanes.start;
+				return 0;
+			}
+			a->span = 0;
+			a->bit = bit_of(*number_at(lanes.span[0].list));
+			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + lanes_loss(largest_scale(s), all * s->parts, lanes.start - a->bit)));
+		}
+		Span *const span = &lanes.span[a->span];
+		if (s->interval) {
+			if (span->restart != !s->left)
+				return 0;
+			if (span->restart) {
+				s->left = s->interval;
+				s->restarts++;
+				memset(s->last_dc, 0, sizeof(s->last_dc));
+				span->restart = 0;
+				a->behind = 1;
+			}
+		}
+		if (!s->x)
+			start_row(r, s);
+		int n = span->left < GROUP ? span->left : GROUP;
+		if (n > s->across - s->x)
+			n = s->across - s->x;
+		if (s->interval && n > s->left)
+			n = s->left;
+		if (n < 1 || span->list > lanes.room - n * lanes.parts - 16)
+			return 0;
+		mcus_to_row(s, span->list, n);
+		span->list += n * s->parts;
+		a->bit = bit_of(*number_at(span->list));
+		a->behind = 0;
+		if (s->interval)
+			s->left -= n;
+		if (!(span->left -= n))
+			a->span++;
+		s->x += n;
+		if (s->x == s->across)
+			break;
+	}
+	s->x = 0;
+	s->y++;
+	return 1;
+}
+
+/* In promises: what is true while the lanes are used, and what changes */
+#define LANES_CHANGE(r, s, img, a) *(a), FIELDS(s, part, lane_loss), LANES_NEXT, whole((r)->coefficients), RESULT_CHANGES(r, img); \
+	lanes.values: whole(lane_slots)
+#define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_PLACE(s)) PARTS_FIT(s, always)
+
+/* Take over all rows that they find. Each one becomes a part of the result at
+ * once.
+ * Proof: cases FOR_PLANES */
+static void
+lanes_follow(JpegReader *r, Scan *s, Image *img, LanePlace *a)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
+	needs(READER_ROWS(r)) needs(READER_RESULT(r, img))
+	SCAN(s) needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room) needs(LANES_READY(s))
+	LANES_WITH(s, img, a, needs)
+	writes(LANES_CHANGE(r, s, img, a))
+	LANES_WITH(s, img, a, gives) gives(RESULT_STATE(r, img))
+)
+{
+	while (s->y < s->down && lane_row(r, s, img, a))
+	LOOP(
+		writes(LANES_CHANGE(r, s, img, a))
+		LANES_WITH(s, img, a, keeps) keeps(RESULT_STATE(r, img))
+		lessens(s->down - s->y)
+	)
+		finish_until(r, img, s->y);
+}
+
+/* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
+ * on where this stops: near the end of the input, and at everything that is
+ * wrong.
+ * Proof: cases FOR_PLANES */
+static void
+lane_rows(JpegReader *r, Scan *s, Image *img)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
+	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
+	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && s->y < s->down)
+	writes(LANE_STATICS, pointer(lane_few), lanes_by, SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
+	SCAN_STATE(s, img, gives)
+	gives(RESULT_STATE(r, img))
+)
+{
+	LanePlace a;
+	if (!lanes_begin(r, s, img, &a))
+		return;
+	lanes_follow(r, s, img, &a);
+	lanes_end(s, img, a.bit, s->interval && !a.behind);
+}
+
+/* Read the rest of the only scan of a file in the usual way. Each row becomes a
+ * part of the result at once.
+ * Proof: cases FOR_PLANES */
+static int
+picture_rows(JpegReader *r, Scan *s, Image *img)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(READER_ROWS(r)) needs(READER_RESULT(r, img))
+	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
+	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room)
+	writes(SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img))
+	gives((returned == 415 || s->pos <= img->len) && RESULT_STATE(r, img))
+)
+{
+	while (s->y < s->down)
+	LOOP(
+		writes(SCAN_CHANGES(s), whole(s->coefficients), RESULT_CHANGES(r, img))
+		SCAN_STATE(s, img, keeps) keeps(RESULT_STATE(r, img))
+		lessens(s->down - s->y)
+	)
+	{
+		const int status = read_scan_row(r, s, img);
+		if (status)
+			return status;
+		finish_until(r, img, s->y);
+	}
+	return scan_ends(s, img);
+}
+
+/* Read the only scan of a file.
+ * Proof: cases FOR_PLANES */
+static int
+read_picture(JpegReader *r, Scan *s, Image *img)
+PROMISE(
+	FOR_SCAN(r, s, img)
+	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
+	writes(JPEG_TABLES)
+	writes(SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
+	gives((returned == 415 || s->pos <= img->len) && RESULT_STATE(r, img))
+)
+{
+	if (!scan_goes_on(r, s, img, s->down))
+		return 415;
+	/* All rows can already be there when more of the input arrives. */
+	if (s->lanes && s->y < s->down)
+		lane_rows(r, s, img);
+	if (shared_by != s->tables)
+		build_tables(s, r->progressive);
+	return picture_rows(r, s, img);
+}
+
+/* ---- Several scans ---- */
+
+/* In promises: a reader behind its first header, for the same picture */
+#define FOR_READER(r, img) \
+	needs(object(r, sizeof(*(r))) && (r)->components >= 1 && (r)->components <= 4) \
+	needs(object(img, sizeof(*(img))) && object((img)->src, (img)->len)) \
+	needs(READER_ROWS(r)) needs(READER_KEPT(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
 
 /* The last blocks can be behind the picture and in no scan. */
 static void
 clear_last(const JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && r->room >= 1 && object(r->coefficients, r->room))
+	writes(whole(r->coefficients))
+)
 {
-	for (int i = 0; i < r->components; i++) {
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components, whole(r->coefficients))
+	{
 		const Component *const c = &r->component[i];
 		for (int y = 0; y < c->v; y++)
-			memset(r->scan.coefficients + row_at(r, c, (r->down - 1 - r->base) * c->v + y), 0, c->row_bytes);
+		COUNTS(y, c->v, whole(r->coefficients))
+			if (c->row_bytes <= r->room)
+				memset(r->coefficients + row_at(r->room, c->begin, c->row_bytes, ((size_t) r->down - 1 - r->base) * c->v + y), 0, c->row_bytes);
 	}
+}
+
+static void
+copy_scan(Scan *to, const Scan *from)
+PROMISE(needs(object(to, sizeof(*to)) && object(from, sizeof(*from))) writes(*to))
+{
+	*to = *from;
 }
 
 /* Keep the current scan, which was just started, for later. */
 static int
 keep_scan(JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(READER_KEPT(r))
+	writes(r->keeping; IF_ANY(r->kept); IF_ANY(r->kept_codes))
+)
 {
-	if (!r->kept && !(r->kept = malloc(r->most_kept * sizeof(*r->kept))))
-		return 413;
-	if (r->keeping == r->most_kept)
+	const int i = r->keeping;
+	if (!r->kept || i < 0 || i >= r->most_kept)
 		return 415;
-	KeptScan *const k = &r->kept[r->keeping++];
-	k->scan = r->scan;
-	memcpy(k->codes, r->codes, sizeof(k->codes));
-	k->pos = r->pos;
+	copy_scan(&r->kept[i], r->scan);
+	memcpy(r->kept_codes + MOST_CODES * i, r->codes, MOST_CODES * sizeof(Codes));
+	r->keeping++;
 	return 0;
 }
 
-/* Read all scans that were kept, and turn their rows into pixels. */
+/* Go on with scan i of those, up to a row of the picture's MCUs. */
 static int
-read_bands(JpegReader *r, Image *img)
+read_kept(const JpegReader *r, const Image *img, int i, int stop)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
+	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
+	needs(r->kept != NULL && i >= 0 && i < r->most_kept && stop >= 0 && stop <= MOST_SAMPLES)
+	writes(whole(shared), shared_by, whole(r->coefficients), whole(r->kept), whole(r->kept_input))
+)
 {
-	uint8_t *const coefficients = r->scan.coefficients;
-	while (r->base < r->down) {
-		const int stop = r->base + r->band < r->down ? r->base + r->band : r->down;
-		if (stop == r->down)
-			clear_last(r);
-		for (int i = 0; i < r->keeping; i++) {
-			KeptScan *const k = &r->kept[i];
-			Scan *const s = &r->scan;
-			*s = k->scan;
-			s->bits.bytes = k->bytes;
-			s->codes = k->codes;
-			s->coefficients = coefficients;
-			r->pos = k->pos;
-			const int rows = stop * (s->parts > 1 ? 1 : r->component[s->part->component].v);
-			const int status = read_scan(r, img, stop < r->down && rows < s->down ? rows : s->down);
-			if (status)
-				return status == JPEG_MORE ? 415 : status;
-			k->scan = *s;
-			k->pos = r->pos;
-		}
-		while (r->row < stop)
-			finish_row(r, img);
-		r->base = stop;
+	Scan s;
+	copy_scan(&s, &r->kept[i]);
+	s.codes = r->kept_codes + MOST_CODES * i;
+	s.bits.bytes = r->kept_input + INPUT_ROOM * i;
+	const int v = r->component[s.part->component & 3].v, rows = s.parts > 1 || v != 2 ? stop : 2 * stop;
+	const int status = read_scan(r, &s, img, stop < r->down && rows < s.down ? rows : s.down);
+	copy_scan(&r->kept[i], &s);
+	return status;
+}
+
+/* Go on with all of them up to a row. */
+static int
+read_band(const JpegReader *r, const Image *img, int stop)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
+	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
+	needs(stop >= 0 && stop <= MOST_SAMPLES && r->keeping <= (r->kept ? r->most_kept : 0))
+	writes(whole(shared), shared_by, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+)
+{
+	for (int i = 0; i < r->keeping; i++)
+	LOOP(
+		writes(i, whole(shared), shared_by, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+		keeps(i >= 0)
+		lessens(r->keeping - i)
+	)
+	{
+		const int status = read_kept(r, img, i, stop);
+		if (status)
+			return status == JPEG_MORE ? 415 : status;
 	}
 	return 0;
 }
 
-/* The next marker behind the data of a scan, or the end if there is none. */
+/* What reading the kept scans changes */
+#define BAND_CHANGES(r, img) whole(shared), shared_by, whole((r)->coefficients), (r)->base, RESULT_CHANGES(r, img); \
+	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
+
+/* Read the next rows of all scans that were kept, and turn them into a part of the
+ * result.
+ * Proof: cases FOR_PLANES */
+static int
+next_band(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(r->keeping <= (r->kept ? r->most_kept : 0) && r->base >= 0 && r->base < r->down && r->down <= MOST_SAMPLES && r->band >= 1)
+	writes(BAND_CHANGES(r, img))
+	gives(r->base > before(r->base) && RESULT_STATE(r, img))
+)
+{
+	const int stop = r->band < r->down - r->base ? r->base + r->band : r->down;
+	if (stop == r->down)
+		clear_last(r);
+	const int status = read_band(r, img, stop);
+	if (!status)
+		finish_until(r, img, stop);
+	r->base = stop;
+	return status;
+}
+
+/* Read all of them.
+ * Proof: cases FOR_PLANES */
+static int
+read_bands(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	writes(BAND_CHANGES(r, img))
+	gives(RESULT_STATE(r, img))
+)
+{
+	if (r->keeping > (r->kept ? r->most_kept : 0) || r->base < 0 || r->band < 1 || r->down > MOST_SAMPLES)
+		return 415;
+	int status = 0;
+	while (!status && r->base < r->down)
+	LOOP(
+		writes(status, BAND_CHANGES(r, img))
+		keeps(r->base >= 0 && RESULT_STATE(r, img))
+		lessens(r->down - r->base)
+	)
+		status = next_band(r, img);
+	return status;
+}
+
+/* The next marker behind the data of a scan, or the end if there is none
+ * Proof: any-loads */
 STEP size_t
 skip_scan(const uint8_t *data, size_t pos, size_t size)
+PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos && returned <= size))
 {
-	while (pos < size) {
-		const vec ones = SPLAT8(-1);
-		while (size - pos > 64) {
+	const vec ones = SPLAT8(-1);
+	while (pos < size)
+	LOOP(writes(pos) keeps(pos >= entered(pos) && pos <= size) lessens(size - pos))
+	{
+		while (size - pos > 64)
+		LOOP(writes(pos) keeps(pos >= entered(pos) && pos < size) lessens(size - pos))
+		{
 			const vec a = wasm_i8x16_eq(wasm_v128_load(data + pos), ones), b = wasm_i8x16_eq(wasm_v128_load(data + pos + 16), ones);
 			const vec c = wasm_i8x16_eq(wasm_v128_load(data + pos + 32), ones), d = wasm_i8x16_eq(wasm_v128_load(data + pos + 48), ones);
 			if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)))) {
 				const uint64_t found = wasm_i8x16_bitmask(a) | wasm_i8x16_bitmask(b) << 16 |
 					(uint64_t) (wasm_i8x16_bitmask(c) | wasm_i8x16_bitmask(d) << 16) << 32;
-				pos += __builtin_ctzll(found);
+				pos += __builtin_ctzll(found | 1ull << 63);
 				break;
 			}
 			pos += 64;
@@ -1732,13 +2392,13 @@ skip_scan(const uint8_t *data, size_t pos, size_t size)
 		if (data[pos] != 0xff)
 			pos++;
 		else if (pos + 1 == size)
-			break;
+			return pos;
 		else if (data[pos + 1] && (data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff)
 			return pos;
 		else
 			pos += data[pos + 1] == 0xff ? 1 : 2;
 	}
-	return pos < size ? pos : size;
+	return pos;
 }
 
 /* ---- Segments ---- */
@@ -1749,64 +2409,103 @@ read16(const uint8_t *p)
 	return p[0] << 8 | p[1];
 }
 
+/* In promises: the contents of a segment */
+#define CONTENTS(p, n) ((n) >= 0 && (n) < 1 << 16 && object(p, n))
+
 static int
-read_quantization(JpegReader *r, const uint8_t *p, int n)
+read_quantization(JpegReader *r, const uint8_t *data, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && CONTENTS(data, n))
+	writes(bytes(r->quant, sizeof(r->quant)), r->quant_known)
+)
 {
-	while (n > 0) {
+	int at = 0;
+	while (at < n)
+	LOOP(writes(at, bytes(r->quant, sizeof(r->quant)), r->quant_known) keeps(at >= 0 && at <= n) lessens(n - at))
+	{
+		const uint8_t *const p = data + at;
 		const int slot = *p & 15, wide = *p >> 4, size = wide ? 129 : 65;
-		if (slot > 3 || wide > 1 || n < size)
+		if (slot > 3 || wide > 1 || n - at < size)
 			return 415;
 		for (int i = 0; i < 64; i++)
+		COUNTS(i, 64, bytes(r->quant, sizeof(r->quant)))
 			r->quant[slot][i] = wide ? read16(p + 1 + 2 * i) : p[1 + i];
 		r->quant_known |= 1 << slot;
-		p += size;
-		n -= size;
+		at += size;
 	}
 	return 0;
 }
 
+/* One of the tables of a segment. Returns how long it is, or 0 if it's invalid. */
 static int
-read_codes(JpegReader *r, const uint8_t *p, int n)
+read_code_table(Codes *codes, const uint8_t *data, int n)
+PROMISE(
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
+	writes(whole(codes))
+	gives(returned >= 0 && returned <= n)
+)
 {
-	while (n > 0) {
-		if (n < 17 || *p > 0x1f || (*p & 15) > 3)
-			return 415;
-		Codes *const c = &r->codes[(*p >> 4) * AC + (*p & 3)];
-		int count = 0;
-		for (int i = 1; i <= 16; i++)
-			count += c->counts[i] = p[i];
-		if (count > 256 || n < 17 + count)
-			return 415;
-		memcpy(c->symbols, p + 17, count);
-		if (!codes_ready(c))
-			return 415;
-		for (int i = 0; i < count; i++)
-			if (*p < 16 && c->symbols[i] > 15)
-				return 415;
-		p += 17 + count;
-		n -= 17 + count;
+	if (n < 17 || *data > 0x1f || (*data & 15) > 3)
+		return 0;
+	const int others = *data >> 4;
+	Codes *const c = &codes[others * AC + (*data & 3)];
+	int count = 0;
+	for (int i = 1; i <= 16; i++)
+	LOOP(writes(i, count, whole(codes)) keeps(i >= 1 && i <= 17 && count >= 0 && count < i << 8) lessens(17 - i))
+		count += c->counts[i] = data[i];
+	if (count > 256 || n - 17 < count)
+		return 0;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, whole(codes))
+	{
+		c->symbols[i] = data[17 + i];
+		/* The size of a first coefficient */
+		if (!others && c->symbols[i] > 15)
+			return 0;
 	}
+	return codes_ready(c) ? 17 + count : 0;
+}
+
+static int
+read_code_tables(Codes *codes, const uint8_t *data, int n)
+PROMISE(
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
+	writes(whole(codes))
+)
+{
+	for (int at = 0, size; at < n; at += size)
+	LOOP(writes(at, size, whole(codes)) keeps(at >= 0 && at <= n) lessens(n - at))
+		if (!(size = read_code_table(codes, data + at, n - at)))
+			return 415;
 	return 0;
 }
 
 static int
-read_frame(JpegReader *r, int marker, const uint8_t *p, int n)
+read_frame_header(JpegReader *r, int marker, const uint8_t *data, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && CONTENTS(data, n))
+	writes(!r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r))
+)
 {
-	if (r->components || n < 6 || p[0] != 8)
+	const int count = n < 6 ? 0 : data[5];
+	if (r->components || count < 1 || count == 2 || count > 4 || n != 6 + 3 * count || data[0] != 8)
 		return 415;
 	r->progressive = marker == 0xc2;
-	r->h = read16(p + 1);
-	r->w = read16(p + 3);
-	r->components = p[5];
-	if (!r->w || !r->h || r->components < 1 || r->components == 2 || r->components > 4 || n != 6 + 3 * r->components)
+	r->h = read16(data + 1);
+	r->w = read16(data + 3);
+	if (!r->w || !r->h)
 		return 415;
-	for (int i = 0; i < r->components; i++, p += 3) {
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, r->most_h, r->most_v, bytes(r->component, sizeof(r->component)))
+	{
 		Component *const c = &r->component[i];
-		c->id = p[6];
-		c->h = p[7] >> 4;
-		c->v = p[7] & 15;
-		c->table = p[8];
-		if (r->components == 1 && c->h && c->h <= 4 && c->v && c->v <= 4)
+		const uint8_t *const p = data + 6 + 3 * i;
+		c->id = p[0];
+		c->h = p[1] >> 4;
+		c->v = p[1] & 15;
+		c->table = p[2];
+		if (count == 1 && c->h && c->h <= 4 && c->v && c->v <= 4)
 			c->h = c->v = 1;
 		if (!i) {
 			r->most_h = c->h;
@@ -1815,101 +2514,474 @@ read_frame(JpegReader *r, int marker, const uint8_t *p, int n)
 		/* The first one, brightness, has all samples. */
 		if (c->h < 1 || c->v < 1 || r->most_h > 2 || r->most_v > 2 || c->h > r->most_h || c->v > r->most_v || c->table > 3)
 			return 415;
-		memset(c->precision, -1, 64);
+		memset(c->precision, -1, sizeof(c->precision));
 	}
+	r->components = count;
 	return 0;
 }
 
-/* Whether a component needs the last bits of its coefficients. Without them,
+/* Remember where a part of the color profile is in the file. */
+static void
+add_profile(JpegReader *r, int part, int parts, size_t at, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && part >= 0 && part < 256)
+	writes(FIELDS(r, profile_parts, profile_size))
+)
+{
+	/* The picture is still good if they don't fit together. */
+	if (!part || part > parts || (r->profile_parts && r->profile_parts != parts) || r->profile[part]) {
+		r->profile_parts = -1;
+		return;
+	}
+	r->profile_parts = parts;
+	r->profile[part] = at;
+	r->profile_size[part] = n;
+}
+
+/* Read the contents of a segment. at: where they are in the file */
+static int
+read_contents(JpegReader *r, int marker, const uint8_t *data, int n, size_t at)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
+	writes(SEGMENT_CHANGES(r); !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r))
+)
+{
+	switch (marker) {
+	case 0xc0:
+	case 0xc1:
+	case 0xc2:
+		return read_frame_header(r, marker, data, n);
+	case 0xc4:
+		return read_code_tables(r->codes, data, n);
+	case 0xdb:
+		return read_quantization(r, data, n);
+	case 0xdd:
+		if (n != 2)
+			return 415;
+		r->interval = read16(data);
+		return 0;
+	case 0xe0:
+		if (n < 14 || memcmp(data, "JFIF", 5))
+			return 0;
+		r->jfif = 1;
+		return data[5] == 1 ? 0 : 415;
+	case 0xe1:
+		if (!r->started && !r->orientation && n >= 6 && !memcmp(data, "Exif\0", 6))
+			r->orientation = exif_orientation(data, n);
+		return 0;
+	case 0xe2:
+		if (!r->started && n >= 14 && !memcmp(data, "ICC_PROFILE", 12))
+			add_profile(r, data[12], data[13], at + 14, n - 14);
+		return 0;
+	case 0xee:
+		if (n >= 12 && !memcmp(data, "Adobe", 5))
+			r->adobe = data[11] + 1;
+		return 0;
+	default:
+		/* Other application data and comments */
+		return marker < 0xe3 || (marker > 0xef && marker != 0xfe) ? 415 : 0;
+	}
+}
+
+/* Instead of a status: what comes next */
+enum { PICTURE_ENDS = -1, SCAN_STARTS = -2 };
+
+/* Read everything up to the next marker, or a whole segment, unless that is the
+ * header of a scan. */
+static int
+read_segment(JpegReader *r, const Image *img)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len)
+	writes(r->pos, SEGMENT_CHANGES(r); !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2))
+)
+{
+	const uint8_t *const file = img->src;
+	const size_t size = img->len;
+	while (size - r->pos > 1 && file[r->pos] == 0xff && file[r->pos + 1] == 0xff)
+	LOOP(writes(r->pos) keeps(r->pos >= entered(r->pos) && r->pos <= size) lessens(size - r->pos))
+		r->pos++;
+	const uint8_t *const p = file + r->pos;
+	const size_t left = size - r->pos;
+	if (left < 2)
+		return JPEG_MORE;
+	const int marker = p[1];
+	if (p[0] != 0xff)
+		return 415;
+	/* The first marker, and only that, is for the start. */
+	if ((marker == 0xd8) != !r->pos)
+		return 415;
+	if (!r->pos) {
+		r->pos = 2;
+		return 0;
+	}
+	if (marker == 0xd9)
+		return PICTURE_ENDS;
+	if (left < 4)
+		return JPEG_MORE;
+	const int n = read16(p + 2) - 2;
+	if (n < 0)
+		return 415;
+	if (left - 4 < (size_t) n)
+		return JPEG_MORE;
+	if (marker == 0xda)
+		return SCAN_STARTS;
+	const int status = read_contents(r, marker, p + 4, n, r->pos + 4);
+	r->pos += n + 4;
+	return status;
+}
+
+/* The bytes in the segment that is next, or -1 if it isn't complete */
+static int
+segment_size(const JpegReader *r, const Image *img)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
+	writes()
+	gives(returned >= -1 && returned < 1 << 16)
+	gives(returned < 0 || (r->pos <= img->len && img->len - r->pos >= 4 && img->len - r->pos - 4 >= (size_t) returned))
+)
+{
+	if (r->pos > img->len || img->len - r->pos < 4)
+		return -1;
+	const int n = read16(img->src + r->pos + 2) - 2;
+	return n >= 0 && (size_t) n <= img->len - r->pos - 4 ? n : -1;
+}
+
+/* ---- Headers of scans ---- */
+
+/* The coefficients of a scan */
+#define KIND(s) ((s)->first >= 0 && (s)->first <= (s)->last && (s)->last <= 63 && (s)->low >= 0 && (s)->low <= 13 && (s)->high >= 0 && (s)->high <= 14)
+
+/* Find out which ones it has, and check that this is possible. */
+static int
+scan_kind(const JpegReader *r, Scan *s, const uint8_t *p, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && CONTENTS(p, n))
+	writes(s->first, s->last, s->high, s->low)
+	gives(returned || (KIND(s) && n >= 6))
+)
+{
+	const int count = n ? p[0] : 0;
+	if (count < 1 || count > r->components || n != 4 + 2 * count)
+		return 415;
+	const uint8_t *const rest = p + 1 + 2 * count;
+	s->first = rest[0];
+	s->last = rest[1];
+	s->high = rest[2] >> 4;
+	s->low = rest[2] & 15;
+	if (!r->progressive) {
+		if (s->first || s->last != 63 || s->high || s->low)
+			return 415;
+	}
+	else if (s->first ? count > 1 || s->last < s->first || s->last > 63 : s->last)
+		return 415;
+	return s->low > 13 || (s->high && s->high != s->low + 1) ? 415 : 0;
+}
+
+/* Note that component k has these coefficients from now on. Returns 0 if that
+ * isn't possible after the scans before it. */
+static int
+add_bits_known(JpegReader *r, int k, const Scan *s)
+PROMISE(
+	needs(object(r, sizeof(*r)) && k >= 0 && k < 4 && object(s, sizeof(*s)) && KIND(s))
+	writes(SEEN(r, k))
+)
+{
+	Component *const c = &r->component[k];
+	if (s->first && c->precision[0] < 0)
+		return 0;
+	for (int j = s->first; j <= s->last; j++)
+	LOOP(writes(j, bytes(c->precision, sizeof(c->precision))) keeps(j >= 0 && j <= 64) lessens(64 - j))
+	{
+		const int known = c->precision[j];
+		if (s->high != (known < 0 ? 0 : known) || (!s->high && known >= 0))
+			return 0;
+		c->precision[j] = s->low;
+	}
+	if (c->seen)
+		return 1;
+	if (!(r->quant_known >> (c->table & 3) & 1))
+		return 0;
+	for (int j = 0; j < 64; j++)
+	COUNTS(j, 64, bytes(c->quant, sizeof(c->quant)))
+		c->quant[place(j) & 63] = r->quant[c->table & 3][j];
+	c->seen = s->number;
+	return 1;
+}
+
+/* Add the blocks of a component to the MCUs of a scan. id: which one it is.
+ * codes: which ones it has, as in the header. alone: whether there is no other
+ * component */
+static int
+add_component(JpegReader *r, Scan *s, int id, int codes, int slot, int alone)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(object(s, sizeof(*s)) && KIND(s) && s->parts >= 0 && s->parts <= MOST_PARTS && codes >= 0 && codes < 256)
+	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)))
+	gives(s->parts >= 0 && s->parts <= MOST_PARTS)
+)
+{
+	int k = 0;
+	while (k < r->components && r->component[k].id != id)
+	COUNTS(k, r->components)
+		k++;
+	if (k >= r->components)
+		return 415;
+	const Component *const c = &r->component[k];
+	const int dc = codes >> 4, ac = codes & 15;
+	/* The same one twice, or again in a sequential file */
+	if (c->seen == s->number || (c->seen && !r->progressive) || dc > 3 || ac > 3)
+		return 415;
+	if ((!s->first && !s->high && !r->codes[dc].known) || (s->last && !r->codes[AC + ac].known))
+		return 415;
+	if (!add_bits_known(r, k, s))
+		return 415;
+	s->last_dc[k] = 0;
+	const int h = alone ? 1 : c->h, v = alone ? 1 : c->v, first = s->parts;
+	if (h < 1 || h > 2 || v < 1 || v > 2 || first + h * v > MOST_PARTS)
+		return 415;
+	for (int i = 0; i < h * v; i++)
+	LOOP(
+		writes(i, s->parts, bytes(s->part, sizeof(s->part)))
+		keeps(i >= 0 && i <= h * v && s->parts == first + i)
+		lessens(h * v - i)
+	)
+		s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = i & (h - 1), .y = i >> (h - 1), .blocks = h * v - i,
+			.dc = dc, .ac = AC + ac, .slot = slot, .stride = c->stride, .row_bytes = c->row_bytes };
+	return 0;
+}
+
+/* Prepare the scan with this header. Its kind is known. */
+static int
+start_scan(JpegReader *r, const uint8_t *p, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
+	needs(KIND(r->scan) && CONTENTS(p, n))
+	writes(r->scans, ALL_SEEN(r), whole(r->scan), table_sets)
+	gives(returned || (r->scan->parts >= 0 && r->scan->parts <= MOST_PARTS))
+)
+{
+	Scan *const s = r->scan;
+	const int count = n ? p[0] : 0;
+	/* scan_kind() has checked this. */
+	if (count < 1 || count > 4 || n < 4 + 2 * count)
+		return 415;
+	s->number = ++r->scans;
+	s->parts = 0;
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)))
+		keeps(i >= 0 && i <= count && s->parts >= 0 && s->parts <= MOST_PARTS)
+		lessens(count - i)
+	)
+	{
+		/* Use the same tables as another component with the same codes. */
+		int slot = 0;
+		while (slot < i && p[2 + 2 * slot] != p[2 + 2 * i])
+		COUNTS(slot, i)
+			slot++;
+		const int status = add_component(r, s, p[1 + 2 * i], p[2 + 2 * i], slot, count == 1);
+		if (status)
+			return status;
+	}
+	/* first_row() knows only one more table for up to five other blocks. */
+	const int others = s->part->blocks;
+	int mixed = s->parts - others > 5;
+	for (int i = others; i < s->parts; i++)
+	LOOP(writes(i, mixed) keeps(i >= others) lessens(s->parts - i))
+		mixed |= s->part[i].slot != s->part[others].slot;
+	s->mixed = mixed;
+	const Component *const c = &r->component[s->part->component & 3];
+	s->averages = !r->progressive && !c->scale && !r->component[(r->components - 1) & 3].scale &&
+		count == r->components && (count == 1 || (s->parts >= 3 &&
+		s->part[s->parts - 3].component == s->part->component && s->part[s->parts - 2].slot == 1 && s->part[s->parts - 1].slot == 1));
+	s->across = count > 1 ? r->across : c->across;
+	s->down = count > 1 ? r->down : c->down;
+	s->lanes = s->lane_loss = 0;
+	s->x = s->y = 0;
+	s->restarts = s->ends = 0;
+	s->left = s->interval = r->interval;
+	s->tables = ++table_sets;
+	bits_start(&s->bits);
+	return 0;
+}
+
+/* Lanes need large tables. They are no help if the blocks are so short that it's
+ * easy to predict where they end. left: the bytes that follow, if that's the
+ * whole file */
+static int
+worth_lanes(const JpegReader *r, const Scan *s, size_t left, int whole)
+PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())
+{
+	const uint32_t blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
+	int lanes = !r->buffered && blocks >= (uint32_t) lane_limits.blocks && (!whole || 2 * left >= (size_t) lane_limits.short_blocks * blocks);
+	for (int i = 0; i < s->parts; i++)
+	COUNTS(i, s->parts, lanes)
+		lanes &= s->part[i].slot < 2;
+	return lanes;
+}
+
+/* ---- Which scans are needed ---- */
+
+/* Whether component i needs the last bits of its coefficients. Without them,
  * each one is wrong by a quantization step at most. The transform keeps the
  * sum of all squares, so the squared errors of samples have a mean of up to
  * this sum of squared steps / 64, which is 2, in every block. The scans with
  * these bits are often the longest. A component keeps its quantization table
  * from its first scan on, but it's not known before. */
 static int
-last_bits_matter(const JpegReader *r, const Component *c)
+last_bits_matter(const JpegReader *r, int i)
+PROMISE(needs(object(r, sizeof(*r)) && i >= 0 && i < 4) writes())
 {
 	enum { LIMIT = 128 };
+	const Component *const c = &r->component[i];
 	uint32_t squares = 0;
-	for (int i = 1; i < 64 && squares <= LIMIT; i++) {
-		const uint16_t step = c->quant[place(i) & 63];
-		if (PLACES_OF(c->scale)[FOLLOWING(i)])
+	for (int k = 1; k < 64 && squares <= LIMIT; k++)
+	COUNTS(k, 64, squares)
+	{
+		const uint16_t step = c->quant[place(k) & 63];
+		if (PLACES_OF(c->scale & 3)[FOLLOWING(k)])
 			squares += (uint32_t) step * step;
 	}
 	return r->exact || !c->seen || squares > LIMIT;
 }
 
-/* Find the scans of a complete progressive file that aren't needed. This is
- * the first one. */
-static void
-plan_scans(JpegReader *r, const uint8_t *data, size_t pos, size_t size)
+/* What the header of a scan says. component: which one it has, or -1 if there
+ * are several of them, or only first coefficients */
+typedef struct {
+	int component, first, last, high;
+} Planned;
+
+/* Find the scans of a complete progressive file, and where they end. at: the
+ * marker of the first one. Returns how many there are. */
+static int
+find_scans(JpegReader *r, Planned *scan, const uint8_t *file, size_t at, size_t size)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(scan, sizeof(*scan) * MOST_SCANS) && object(file, size) && at <= size)
+	writes(whole(scan), bytes(r->ends_at, sizeof(r->ends_at)))
+	gives(returned >= 0 && returned <= MOST_SCANS)
+)
 {
-	struct { int c, first, last, high; } scan[MOST_SCANS];
 	int n = 0;
-	while (pos + 12 < size && data[pos] == 0xff && data[pos + 1] != 0xd9 && n < MOST_SCANS) {
-		if (data[pos + 1] == 0xff) {
-			pos++;
+	while (n < MOST_SCANS && size - at > 12 && file[at] == 0xff && file[at + 1] != 0xd9)
+	LOOP(
+		writes(n, at, whole(scan), bytes(r->ends_at, sizeof(r->ends_at)))
+		keeps(n >= 0 && n <= MOST_SCANS && at <= size)
+		lessens(size - at)
+	)
+	{
+		const uint8_t *const p = file + at;
+		if (p[1] == 0xff) {
+			at++;
 			continue;
 		}
-		const uint8_t *const p = data + pos + 4;
-		const int found = data[pos + 1] == 0xda;
-		pos += 2 + read16(data + pos + 2);
-		if (!found)
+		const size_t length = 2 + read16(p + 2);
+		at = length < size - at ? at + length : size;
+		if (p[1] != 0xda)
 			continue;
-		scan[n].c = -1;
-		if (p[0] == 1 && p[3])
-			for (int i = 0; i < r->components; i++)
-				if (r->component[i].id == p[1])
-					scan[n].c = i;
-		scan[n].first = p[3];
-		scan[n].last = p[4] & 63;
-		scan[n].high = p[5] >> 4;
-		r->ends_at[n++] = pos = skip_scan(data, pos, size);
+		int component = -1;
+		for (int i = 0; i < r->components && p[4] == 1 && p[7]; i++)
+		COUNTS(i, r->components, component)
+			if (r->component[i].id == p[5])
+				component = i;
+		scan[n] = (Planned) { component, p[7], p[8] & 63, p[9] >> 4 };
+		r->ends_at[n++] = at = skip_scan(file, at, size);
 	}
+	return n;
+}
+
+/* Find those that aren't needed. */
+static void
+plan_scans(JpegReader *r, const uint8_t *file, size_t at, size_t size)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(file, size) && at <= size)
+	writes(FIELDS(r, most_kept, ends_at))
+)
+{
+	Planned scan[MOST_SCANS];
 	uint64_t needed[4];
 	int all_bits[4];
-	for (int i = 0; i < r->components; i++) {
-		needed[i] = ((uint64_t) 2 << last_index[r->component[i].scale]) - 2;
-		all_bits[i] = last_bits_matter(r, &r->component[i]);
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components, whole(needed), whole(all_bits))
+	{
+		needed[i] = ((uint64_t) 2 << last_index[r->component[i].scale & 3]) - 2;
+		all_bits[i] = last_bits_matter(r, i);
 	}
-	r->most_kept = n;
-	while (n-- > 0) {
-		const int c = scan[n].c;
-		if (c < 0 || scan[n].last < scan[n].first)
+	const int count = r->most_kept = find_scans(r, scan, file, at, size);
+	for (int n = count; n-- > 0;)
+	LOOP(writes(n, whole(needed), bytes(r->unused, sizeof(r->unused))) keeps(n >= 0 && n <= count) lessens(n))
+	{
+		const Planned *const s = &scan[n];
+		if (s->component < 0 || s->last < s->first)
 			continue;
-		const uint64_t set = ((uint64_t) 2 << scan[n].last) - ((uint64_t) 1 << scan[n].first);
-		if (!(set & needed[c]) || (scan[n].high == 1 && !all_bits[c]))
+		const int c = s->component & 3;
+		const uint64_t set = ((uint64_t) 2 << (s->last & 63)) - ((uint64_t) 1 << (s->first & 63));
+		if (!(set & needed[c]) || (s->high == 1 && !all_bits[c]))
 			r->unused[n] = 1;
 		/* Reading a refinement takes all that is known before. */
-		else if (scan[n].high)
+		else if (s->high)
 			needed[c] |= set;
 	}
 }
 
+/* Whether the result doesn't need the current scan */
 static int
-divide_up(int a, int b)
+is_unused(const JpegReader *r)
+PROMISE(needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan))) writes())
 {
-	return (a + b - 1) / b;
+	const Scan *const s = r->scan;
+	const int c = s->part->component & 3;
+	const unsigned k = r->scans - 1;
+	return s->first && (!r->component[c].scale || (s->high == 1 && !last_bits_matter(r, c)) || (k < MOST_SCANS && r->unused[k]));
 }
 
-static int
-read_profile(JpegReader *r, Image *img)
+/* ---- The first scan ---- */
+
+/* The size of the color profile, or 0 if there is none. Ignore one that is not
+ * complete, or too large for save_profile(). */
+static uint32_t
+profile_bytes(const JpegReader *r)
+PROMISE(needs(object(r, sizeof(*r))) writes() gives(returned <= MOST_PROFILE))
 {
-	/* Ignore one that is not complete, or too large for save_profile(). */
-	size_t size = 0;
-	for (int i = 1; i <= r->profile_parts; i++) {
-		if (!r->profile[i])
+	const int parts = r->profile_parts;
+	uint32_t size = 0;
+	if (parts > 255)
+		return 0;
+	for (int i = 1; i <= parts; i++)
+	LOOP(writes(i, size) keeps(i >= 1 && i <= 256 && size <= MOST_PROFILE) lessens(parts - i))
+	{
+		if (!r->profile[i] || r->profile_size[i] > MOST_PROFILE - size)
 			return 0;
 		size += r->profile_size[i];
 	}
-	if (!size || size > MOST_PROFILE)
+	return size;
+}
+
+static int
+join_profile(const JpegReader *r, Image *img)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
+	writes(img->profile, heap)
+)
+{
+	const uint32_t size = profile_bytes(r);
+	if (!size)
 		return 0;
-	uint8_t *const profile = malloc(size), *out = profile;
+	uint8_t *const profile = malloc(size);
 	if (!profile)
 		return 413;
-	for (int i = 1; i <= r->profile_parts; i++) {
-		memcpy(out, img->src + r->profile[i], r->profile_size[i]);
-		out += r->profile_size[i];
+	uint32_t done = 0;
+	for (int i = 1; done < size && i < 256; i++)
+	LOOP(writes(i, done, whole(profile)) keeps(i >= 1 && i <= 256 && done <= size) lessens(256 - i))
+	{
+		const size_t at = r->profile[i], n = r->profile_size[i];
+		/* read_segment() has seen all of it, so this doesn't happen. */
+		if (at > img->len || n > img->len - at || n > size - done)
+			break;
+		memcpy(profile + done, img->src + at, n);
+		done += n;
 	}
 	const int status = save_profile(img, profile, size);
 	free(profile);
@@ -1919,6 +2991,7 @@ read_profile(JpegReader *r, Image *img)
 /* What the components mean. Other values from Adobe's marker are unknown. */
 static int
 choose_space(JpegReader *r)
+PROMISE(needs(object(r, sizeof(*r))) writes(r->space))
 {
 	const Component *const c = r->component;
 	r->space = YCC;
@@ -1936,70 +3009,157 @@ choose_space(JpegReader *r)
 	return 0;
 }
 
-/* Choose the size of the blocks of each component. */
-static void
-choose_sizes(JpegReader *r, const Image *img, int size, int planes)
+/* What is always true for a frame that read_frame_header() and dimensions_limit()
+ * accept. start_picture() looks at it once more, and the functions below rely on
+ * it. */
+#define FACTORS(r) ( \
+	((r)->components >= 1) & ((r)->components <= 4) & ((r)->components != 2) & \
+	((r)->w >= 1) & ((r)->w <= MOST_SAMPLES) & ((r)->h >= 1) & ((r)->h <= MOST_SAMPLES) & \
+	((r)->most_h >= 1) & ((r)->most_h <= 2) & ((r)->most_v >= 1) & ((r)->most_v <= 2) & \
+	FACTORS_OF(r, 0) & FACTORS_OF(r, 1) & FACTORS_OF(r, 2) & FACTORS_OF(r, 3))
+#define FACTORS_OF(r, i) (((i) >= (r)->components) | \
+	(((r)->component[i].h >= 1) & ((r)->component[i].h <= (r)->most_h) & ((r)->component[i].v >= 1) & ((r)->component[i].v <= (r)->most_v)))
+
+/* A quotient, rounded up */
+static int
+divide_up(int a, int b)
+PROMISE(needs(a >= 0 && a <= 1 << 20 && b >= 1 && b <= 64) writes() gives(returned >= 0 && returned <= a))
 {
-	const int across = 8 * r->most_h, down = 8 * r->most_v, half = !img->whole_colors;
-	for (int i = 0; i < r->components; i++) {
-		Component *const c = &r->component[i];
-		c->size = size;
-		if (i && planes) {
-			/* At least one sample for each color of the result */
-			c->size = 1;
-			while (c->size < 8 && (divide_up(r->w * c->h * c->size, across) < (img->width + half) >> half ||
-				divide_up(r->h * c->v * c->size, down) < (img->height + half) >> half))
-				c->size *= 2;
-		}
-		/* Decoding more frequencies of the colors is better than
-		 * interpolating them. */
-		else if (size < 8 && 2 * c->h == r->most_h && 2 * c->v == r->most_v)
-			c->size = 2 * size;
-		c->scale = __builtin_ctz(c->size);
-		c->across = divide_up(r->w * c->h, across);
-		c->down = divide_up(r->h * c->v, down);
-		c->width = divide_up(r->w * c->h * c->size, across);
-		c->height = divide_up(r->h * c->v * c->size, down);
-		c->stride = (r->across * c->h + 7) & ~7;
-		c->row_bytes = ROW_BYTES(c->stride, c->scale) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
-		if (c->v * c->size < r->most_v * size)
-			r->behind = 1;
+	return (a + b - 1) / b;
+}
+
+/* Choose the size of the blocks of component i. size: of those of the first one.
+ * planes: whether the result has planes. What this gives isn't known in
+ * the proofs, see SIZES. */
+static void
+choose_size(JpegReader *r, int i, const Image *img, int size, int planes)
+PROMISE(
+	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
+	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= MOST_SAMPLES)
+	writes(FIELDS(&r->component[i], size, row_bytes), r->behind)
+)
+{
+	Component *const c = &r->component[i];
+	const int across = 8 * r->most_h, down = 8 * r->most_v, h = c->h, v = c->v, half = !img->whole_colors;
+	int samples = size;
+	if (i && planes) {
+		/* At least one sample for each color of the result */
+		samples = 1;
+		while (samples < 8 && (divide_up(r->w * h * samples, across) < (img->width + half) >> half ||
+			divide_up(r->h * v * samples, down) < (img->height + half) >> half))
+		LOOP(
+			writes(samples)
+			keeps(samples == 1 || samples == 2 || samples == 4 || samples == 8)
+			lessens(8 - samples)
+		)
+			samples *= 2;
 	}
+	/* Decoding more frequencies of the colors is better than interpolating
+	 * them. */
+	else if (size < 8 && 2 * h == r->most_h && 2 * v == r->most_v)
+		samples = 2 * size;
+	c->size = samples;
+	c->scale = __builtin_ctz(samples);
+	c->across = divide_up(r->w * h, across);
+	c->down = divide_up(r->h * v, down);
+	c->width = divide_up(r->w * h * samples, across);
+	c->height = divide_up(r->h * v * samples, down);
+	c->stride = (r->across * h + 7) & ~7;
+	c->row_bytes = ROW_BYTES(c->stride, c->scale) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
+	c->room = v * samples;
+	if (v * samples < r->most_v * size)
+		r->behind = 1;
+}
+
+/* Bound the memory for the coefficients. */
+static int
+choose_band(JpegReader *r, int whole)
+PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band))
+{
+	size_t row = 0;
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components, row)
+		row += r->component[i].v * r->component[i].row_bytes;
+	r->band = r->buffered ? r->down : 1;
+	if (r->buffered && r->down * row > r->memory) {
+		if (!whole)
+			return 415;
+		r->band = row < r->memory ? r->memory / row : 1;
+	}
+	return 0;
+}
+
+/* Reduce the samples of component i without turning them into pixels. at: where
+ * its plane starts. w, h: the sides of the result before its orientation */
+static int
+start_plane(JpegReader *r, const Image *img, int i, uint32_t at, int w, int h, int orientation)
+PROMISE(
+	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && i < 3)
+	needs(object(img, sizeof(*img)) && SIDES(img) && PLANES(img) && at <= PLANES_BYTES(img) && orientation >= 1 && orientation <= 8)
+	needs(orientation >= 5 ? img->width == h && img->height == w : img->width == w && img->height == h)
+	writes(pointer(r->plane[i]), r->component[i].room, heap)
+	gives(returned ? r->plane[i] == NULL : READER_PLANE(r, img, i))
+)
+{
+	Component *const c = &r->component[i];
+	const int half = i > 0 && !img->whole_colors, lines = c->v << (c->scale & 3);
+	const Side x = { r->w, w, c->h << (c->scale & 3), 8 * r->most_h, c->width }, y = { r->h, h, lines, 8 * r->most_v, c->height };
+	const int stride = vp8_stride(img->width) >> half, rows = vp8_rows(img->height) >> half;
+	const enum Range range = img->target != WEBP_OUT ? JPEG_RANGE : i ? WEBP_COLORS : WEBP_BRIGHTNESS;
+	r->plane[i] = NULL;
+	/* All of this is always true. */
+	if (!SIDE(x) || !SIDE(y) || product(rows, stride) > planes_bytes(img) - at)
+		return 415;
+	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, img->planes + at, stride);
+	if (!p)
+		return 413;
+	/* With some more room than necessary, moving the rows is rare. */
+	c->room = 2 * (plane_window(p) + lines);
+	return 0;
 }
 
 /* Reduce brightness and colors as they are. */
 static int
 start_planes(JpegReader *r, Image *img, int orientation)
+PROMISE(
+	needs(object(r, sizeof(*r)) && FACTORS(r) && object(img, sizeof(*img)) && SIDES(img) && orientation >= 1 && orientation <= 8)
+	needs(NO_PLANES(r))
+	writes(img->width, img->height, pointer(img->planes), PLANES_START(r),
+		r->component[0].room, r->component[1].room, r->component[2].room, heap)
+	gives(returned ? OWNED(img->planes) && ANY_PLANE(r->plane[0]) && ANY_PLANE(r->plane[1]) && ANY_PLANE(r->plane[2]) :
+		img->planes != NULL && PLANES(img) && READER_PLANES(r, img))
+)
 {
 	const int w = img->width, h = img->height;
 	int status = prepare_planes(img, orientation);
 	if (status)
 		return status;
-	const int stride = vp8_stride(img->width), rows = vp8_rows(img->height), webp = img->target == WEBP_OUT;
-	uint8_t *out = img->planes;
-	for (int i = 0; i < r->components; i++) {
-		Component *const c = &r->component[i];
-		const Side x = { r->w, w, c->h * c->size, 8 * r->most_h, c->width }, y = { r->h, h, c->v * c->size, 8 * r->most_v, c->height };
-		const int half = i && !img->whole_colors;
-		c->plane = plane_new(x, y, orientation, half, !webp ? JPEG_RANGE : i ? WEBP_COLORS : WEBP_BRIGHTNESS, out, stride >> half);
-		out += (stride >> half) * (rows >> half);
-		if (!c->plane)
-			return 413;
-		/* With some more room than necessary, moving the rows is rare. */
-		c->room = 2 * (plane_window(c->plane) + c->v * c->size);
+	/* Brightness, then both colors with so many bytes each */
+	const uint32_t all = planes_bytes(img), color = img->whole_colors ? all / 3 : all / 6;
+	if ((status = start_plane(r, img, 0, 0, w, h, orientation)))
+		return status;
+	if (r->components == 1) {
+		memset(img->planes + all - 2 * color, 128, 2 * color);
+		return 0;
 	}
-	if (r->components == 1)
-		memset(out, 128, img->whole_colors ? 2 * stride * rows : stride * rows / 2);
-	return 0;
+	status = start_plane(r, img, 1, all - 2 * color, w, h, orientation);
+	return status ? status : start_plane(r, img, 2, all - color, w, h, orientation);
 }
 
 /* Interpolate reduced colors, and turn the rows into pixels. */
 static int
 start_pixels(JpegReader *r, Image *img, int orientation)
+PROMISE(
+	needs(object(r, sizeof(*r)) && FACTORS(r) && r->out_w >= 1 && r->out_w <= MOST_SAMPLES && r->out_h >= 1 && r->out_h <= MOST_SAMPLES)
+	needs(object(img, sizeof(*img)) && SIDES(img) && RESULT_EMPTY(img) && NO_PIXELS(r))
+	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), PIXELS_START(r), heap)
+	gives(returned ? OWNED(r->wide) && OWNED(r->sums) && OWNED(r->pixels) && OWNED(img->frame) && ANY_FILTER(img->filter) :
+		FRAME(img) && READER_COLORS(r) && READER_PIXELS(r, img))
+)
 {
 	if (r->components > 1) {
 		r->wide_stride = 2 * r->out_w + 2 * SLACK;
-		r->wide = malloc((r->components - 1) * r->wide_stride);
+		r->wide = malloc(WIDE_BYTES(r));
 		r->sums = malloc(r->wide_stride * sizeof(*r->sums));
 		if (!r->wide || !r->sums)
 			return 413;
@@ -2007,24 +3167,66 @@ start_pixels(JpegReader *r, Image *img, int orientation)
 	const int status = prepare(img, r->out_w, r->out_h, orientation, 0);
 	if (status)
 		return status;
-	for (int i = 0; i < r->components; i++)
-		r->component[i].room = r->component[i].v * r->component[i].size;
 	r->pixel_stride = 4 * r->out_w;
-	r->frame_size = r->out_h * r->pixel_stride;
 	return img->filter && !(r->pixels = malloc(RING * r->pixel_stride)) ? 413 : 0;
 }
 
-/* Allocate what the first scan needs. */
+/* In promises: where the memory of a component is */
+#define PLACE_OF(r, i) FIELDS(&(r)->component[i], begin, sample_stride)
+#define ALL_PLACES(r) PLACE_OF(r, 0), PLACE_OF(r, 1), PLACE_OF(r, 2), PLACE_OF(r, 3)
+
+/* Get memory for the coefficients and the samples. */
 static int
-start(JpegReader *r, Image *img, int whole)
+allocate_rows(JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r))
+	writes(ALL_PLACES(r), ROWS_START(r), heap)
+	gives(returned ? OWNED(r->coefficients) && OWNED(r->samples) : READER_ROWS(r))
+)
+{
+	size_t room = 0, samples = 0;
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components, room, samples, ALL_PLACES(r))
+	{
+		Component *const c = &r->component[i];
+		c->begin = room;
+		room += (size_t) r->band * c->v * c->row_bytes;
+		c->sample_begin = samples;
+		c->sample_stride = (size_t) c->stride * c->size + SLACK;
+		samples += ((size_t) c->room + 1) * c->sample_stride;
+	}
+	r->room = room;
+	r->sample_room = samples;
+	r->coefficients = room ? malloc(room) : NULL;
+	r->samples = samples ? malloc(samples) : NULL;
+	return r->coefficients && r->samples ? 0 : 413;
+}
+
+/* In promises: the result at any time, */
+#define RESULT_OWNED(img) (OWNED((img)->frame) && OWNED((img)->planes) && ANY_FILTER((img)->filter))
+#define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->rows, (f)->line, (f)->held, (f)->sums, (f)->wide, (f)->kept
+
+/* Allocate what the first scan needs.
+ * Proof: unwind start.0:5 */
+static int
+start_picture(JpegReader *r, Image *img, int whole)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_EMPTY(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	writes(FIELDS(r, component, behind), FIELDS(r, coefficients, plane), PICTURE_BEGINS(img), heap)
+	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) :
+		r->components >= 1 && READER_ROWS(r) && NOTHING_KEPT(r) && NO_LANES(r) && READER_RESULT(r, img))
+)
 {
 	int status = choose_space(r);
-	if (status || (status = read_profile(r, img)))
+	if (status || (status = join_profile(r, img)))
 		return status;
-	const int orientation = r->orientation ? r->orientation : 1;
+	const int orientation = r->orientation >= 1 && r->orientation <= 8 ? r->orientation : 1;
 	img->transpose = orientation >= 5;
 	if ((status = dimensions_limit(img, r->w, r->h, MOST_JPEG_PIXELS)))
 		return status;
+	if (!FACTORS(r))
+		return 415;
 	const int size = jpeg_scale(r->w, r->h, img->width, img->height);
 	/* Does a photo stay one? */
 	const int planes = r->space == YCC && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);
@@ -2035,272 +3237,311 @@ start(JpegReader *r, Image *img, int whole)
 	r->across = divide_up(r->w, 8 * r->most_h);
 	r->down = divide_up(r->h, 8 * r->most_v);
 	r->exact = img->target == WEBP_OUT ? img->lossless : img->target != JPEG_OUT && img->target != BASELINE_OUT;
-	choose_sizes(r, img, size, planes);
-
-	/* Bound the memory for the coefficients. */
-	size_t row = 0;
 	for (int i = 0; i < r->components; i++)
-		row += r->component[i].v * r->component[i].row_bytes;
-	r->band = r->buffered ? r->down : 1;
-	if (r->buffered && r->down * row > r->memory) {
-		if (!whole)
-			return 415;
-		r->band = row < r->memory ? r->memory / row : 1;
-	}
-	if ((status = planes ? start_planes(r, img, orientation) : start_pixels(r, img, orientation)))
+		choose_size(r, i, img, size, planes);
+	if ((status = choose_band(r, whole)))
 		return status;
-	Scan *const s = &r->scan;
-	s->room = r->sample_room = 0;
-	for (int i = 0; i < r->components; i++) {
-		Component *const c = &r->component[i];
-		c->begin = s->room;
-		s->room += r->band * c->v * c->row_bytes;
-		c->sample_begin = r->sample_room;
-		c->sample_stride = c->stride * c->size + SLACK;
-		r->sample_room += (c->room + 1) * c->sample_stride;
-	}
-	s->coefficients = malloc(s->room);
-	r->samples = malloc(r->sample_room);
-	if (!s->coefficients || !r->samples)
-		return 413;
+	status = planes ? start_planes(r, img, orientation) : start_pixels(r, img, orientation);
+	if (status || (status = allocate_rows(r)))
+		return status;
 	if (r->band == r->down)
 		clear_last(r);
-	return 0;
+	/* This is always true. Without it, rows would be missing. */
+	return sizes_fit(r) && (planes || columns_fit(r)) ? 0 : 415;
 }
 
+/* Get memory to keep the scans of a large file. */
 static int
-read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
+start_kept(JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)))
+	writes(KEPT_START(r), heap)
+	gives(returned ? OWNED(r->kept) && OWNED(r->kept_codes) && OWNED(r->kept_input) : READER_KEPT(r))
+)
 {
-	const int count = n ? p[0] : 0;
-	if (!r->components || count < 1 || count > r->components || n != 4 + 2 * count)
+	const int n = r->most_kept;
+	r->kept = NULL;
+	r->kept_codes = NULL;
+	r->kept_input = NULL;
+	if (n < 1 || n > MOST_SCANS)
 		return 415;
-	Scan *const s = &r->scan;
-	const uint8_t *const rest = p + 1 + 2 * count;
-	s->first = rest[0];
-	s->last = rest[1];
-	s->high = rest[2] >> 4;
-	s->low = rest[2] & 15;
-	if (!r->progressive) {
-		if (s->first || s->last != 63 || s->high || s->low)
-			return 415;
-	}
-	else if (s->first ? count > 1 || s->last < s->first || s->last > 63 : s->last)
-		return 415;
-	if (s->low > 13 || (s->high && s->high != s->low + 1))
-		return 415;
-
-	if (!r->started) {
-		r->buffered = r->progressive || count < r->components;
-		r->most_kept = r->components;
-		const int status = start(r, img, whole);
-		if (status)
-			return status;
-		r->started = 1;
-	}
-	else if (!r->buffered)
-		return 415;
-
-	s->number = ++r->scans;
-	s->parts = 0;
-	for (int i = 0; i < count; i++) {
-		int k = 0;
-		while (k < r->components && r->component[k].id != p[1 + 2 * i])
-			k++;
-		if (k == r->components)
-			return 415;
-		Component *const c = &r->component[k];
-		const int dc = p[2 + 2 * i] >> 4, ac = p[2 + 2 * i] & 15;
-		/* The same one twice, or again in a sequential file */
-		if (c->seen == s->number || (c->seen && !r->progressive) || dc > 3 || ac > 3)
-			return 415;
-		if ((!s->first && !s->high && !r->codes[dc].known) || (s->last && !r->codes[AC + ac].known))
-			return 415;
-		if (s->first && c->precision[0] < 0)
-			return 415;
-		for (int j = s->first; j <= s->last; j++) {
-			if (s->high != (c->precision[j] < 0 ? 0 : c->precision[j]) || (!s->high && c->precision[j] >= 0))
-				return 415;
-			c->precision[j] = s->low;
-		}
-		if (!c->seen) {
-			if (!(r->quant_known >> c->table & 1))
-				return 415;
-			for (int j = 0; j < 64; j++)
-				c->quant[place(j) & 63] = r->quant[c->table][j];
-			c->seen = s->number;
-		}
-		s->last_dc[k] = 0;
-		/* Use the same tables as another component with the same codes. */
-		int slot = 0;
-		while (p[2 + 2 * slot] != p[2 + 2 * i])
-			slot++;
-		const int h = count > 1 ? c->h : 1, v = count > 1 ? c->v : 1;
-		if (s->parts + h * v > MOST_PARTS)
-			return 415;
-		for (int y = 0; y < v; y++)
-			for (int x = 0; x < h; x++)
-				s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = x, .y = y, .blocks = (v - y) * h - x,
-					.dc = dc, .ac = AC + ac, .slot = slot, .stride = c->stride, .row_bytes = c->row_bytes };
-	}
-	if (r->scans == 1 && r->progressive && whole)
-		plan_scans(r, img->src, r->pos, img->len);
-	/* first_row() knows only one more table for up to five other blocks. */
-	const int others = s->part->blocks;
-	s->mixed = others < s->parts && s->parts - others > 5;
-	for (int i = others; i < s->parts; i++)
-		s->mixed |= s->part[i].slot != s->part[others].slot;
-	const Component *const c = &r->component[s->part->component];
-	s->averages = !r->progressive && !c->scale && !r->component[r->components - 1].scale &&
-		count == r->components && (count == 1 ||
-		(s->part[s->parts - 3].component == s->part->component && s->part[s->parts - 2].slot == 1 && s->part[s->parts - 1].slot == 1));
-	s->across = count > 1 ? r->across : c->across;
-	s->down = count > 1 ? r->down : c->down;
-	/* Lanes need large tables. They are no help if the blocks are so short that
-	 * it's easy to predict where they end. */
-	const int blocks = s->across * s->down * s->parts;
-	s->lanes = !r->progressive && count == r->components && blocks >= lane_limits.blocks && (!whole || 2 * (img->len - r->pos) >= lane_limits.short_blocks * (size_t) blocks);
-	for (int i = 0; i < s->parts; i++)
-		s->lanes &= s->part[i].slot < 2;
-	s->lane_loss = 0;
-	s->x = s->y = s->restarts = s->ends = 0;
-	s->left = s->interval = r->interval;
-	s->codes = r->codes;
-	s->tables = ++table_sets;
-	s->bits.bytes = r->input;
-	bits_start(&s->bits);
-	r->skipping = s->first && (!c->scale || (s->high == 1 && !last_bits_matter(r, c)) ||
-		(r->scans <= MOST_SCANS && r->unused[r->scans - 1]));
-	r->scanning = 1;
-	return 0;
+	r->kept = malloc(n * sizeof(Scan));
+	r->kept_codes = malloc(n * MOST_CODES * sizeof(Codes));
+	r->kept_input = malloc(n * INPUT_ROOM);
+	return r->kept && r->kept_codes && r->kept_input ? 0 : 413;
 }
 
-/* Everything up to the next marker, or a whole segment. Returns -1 at the
- * end of the picture. */
-static int
-read_segment(JpegReader *r, Image *img, int whole)
+/* The data of the current scan is behind its header with n bytes. */
+INLINE void
+pass_header(JpegReader *r, int n)
 {
-	while (r->pos + 1 < img->len && img->src[r->pos] == 0xff && img->src[r->pos + 1] == 0xff)
-		r->pos++;
-	const uint8_t *const p = img->src + r->pos;
-	const size_t left = img->len - r->pos;
-	if (left < 2)
-		return JPEG_MORE;
-	const int marker = p[1];
-	if (p[0] != 0xff)
-		return 415;
-	/* The first marker, and only that, is for the start. */
-	if ((marker == 0xd8) != !r->pos)
-		return 415;
-	if (!r->pos) {
-		r->pos = 2;
-		return 0;
-	}
-	if (marker == 0xd9)
-		return -1;
-	if (left < 4)
-		return JPEG_MORE;
-	const int n = read16(p + 2) - 2;
-	if (n < 0)
-		return 415;
-	if (left < (size_t) n + 4)
-		return JPEG_MORE;
-	const uint8_t *const data = p + 4;
-	int status = 0;
-	switch (marker) {
-	case 0xc0:
-	case 0xc1:
-	case 0xc2:
-		status = read_frame(r, marker, data, n);
-		break;
-	case 0xc4:
-		status = read_codes(r, data, n);
-		break;
-	case 0xda:
-		status = read_scan_header(r, img, data, n, whole);
-		break;
-	case 0xdb:
-		status = read_quantization(r, data, n);
-		break;
-	case 0xdd:
-		if (n != 2)
-			return 415;
-		r->interval = read16(data);
-		break;
-	case 0xe0:
-		if (n >= 14 && !memcmp(data, "JFIF", 5)) {
-			r->jfif = 1;
-			if (data[5] != 1)
-				return 415;
-		}
-		break;
-	case 0xe1:
-		if (!r->started && !r->orientation && n >= 6 && !memcmp(data, "Exif\0", 6))
-			r->orientation = exif_orientation(data, n);
-		break;
-	case 0xe2:
-		if (!r->started && n >= 14 && !memcmp(data, "ICC_PROFILE", 12)) {
-			const int part = data[12], parts = data[13];
-			/* The picture is still good if they don't fit together. */
-			if (!part || part > parts || (r->profile_parts && r->profile_parts != parts) || r->profile[part])
-				r->profile_parts = -1;
-			else {
-				r->profile_parts = parts;
-				r->profile[part] = data + 14 - img->src;
-				r->profile_size[part] = n - 14;
-			}
-		}
-		break;
-	case 0xee:
-		if (n >= 12 && !memcmp(data, "Adobe", 5))
-			r->adobe = data[11] + 1;
-		break;
-	default:
-		/* Other application data and comments */
-		if (marker < 0xe3 || (marker > 0xef && marker != 0xfe))
-			return 415;
-	}
+	r->skipping = is_unused(r);
 	r->pos += n + 4;
+	r->scan->pos = r->pos;
+	r->scanning = 1;
+}
+
+/* In promises: what this changes besides the reader and the picture */
+#define START_TABLES table_sets, lanes_by, lanes.values, lanes.room
+
+/* The lanes have their own memory. It's only there if they can be used. */
+static void
+allocate_lanes(JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && NO_LANES(r))
+	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, lanes_by, heap)
+	gives(READER_LANES(r))
+)
+{
+	int all = 1;
+	lanes_for(largest_scale(r->scan));
+	for (int i = 0; i < 3; i++) {
+		r->lane_size[i] = lanes_bytes(i);
+		r->lane_memory[i] = malloc(r->lane_size[i]);
+		all &= r->lane_memory[i] != NULL;
+	}
+	if (!all)
+		for (int i = 0; i < 3; i++) {
+			free(r->lane_memory[i]);
+			r->lane_memory[i] = NULL;
+		}
+	r->scan->lanes = all;
+	lanes_by = 0;
+}
+
+/* Get ready for the first scan. */
+static int
+first_scan(JpegReader *r, Image *img, int whole)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap)
+	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
+)
+{
+	const int n = segment_size(r, img);
+	if (n < 1)
+		return 415;
+	const uint8_t *const p = img->src + r->pos + 4;
+	int status = scan_kind(r, r->scan, p, n);
+	if (status)
+		return status;
+	r->buffered = r->progressive || p[0] < r->components;
+	r->most_kept = r->components;
+	if ((status = start_picture(r, img, whole)) || (status = start_scan(r, p, n)))
+		return status;
+	r->scan->lanes = worth_lanes(r, r->scan, img->len - r->pos, whole);
+	if (r->scan->lanes && lanes_help(r->scan, img, whole ? img->len - r->pos : SIZE_MAX))
+		allocate_lanes(r);
+	if (r->progressive && whole)
+		plan_scans(r, img->src, r->pos, img->len);
+	pass_header(r, n);
+	return reads_bands(r) ? start_kept(r) : 0;
+}
+
+/* Free everything that is there since the first scan. */
+static void
+free_memory(JpegReader *r)
+PROMISE(
+	needs(object(r, sizeof(*r)) && READER_OWNED(r))
+	writes(heap)
+	frees(READER_MEMORY(r))
+)
+{
+	plane_free(r->plane[0]);
+	plane_free(r->plane[1]);
+	plane_free(r->plane[2]);
+	free(r->coefficients);
+	free(r->samples);
+	free(r->kept);
+	free(r->kept_codes);
+	free(r->kept_input);
+	for (int i = 0; i < 3; i++)
+		free(r->lane_memory[i]);
+	free(r->wide);
+	free(r->sums);
+	free(r->pixels);
+}
+
+/* After a failure, the reader and the picture are as empty as before. */
+static void
+empty_again(JpegReader *r, Image *img)
+PROMISE(
+	needs(object(r, sizeof(*r)) && READER_OWNED(r) && object(img, sizeof(*img)) && RESULT_OWNED(img))
+	writes(FIELDS(r, coefficients, lane_memory), RESULT_START(img), heap)
+	frees(img->frame, img->planes, READER_MEMORY(r); FILTER_MEMORY(img->filter))
+	gives(READER_EMPTY(r) && RESULT_EMPTY(img))
+)
+{
+	free_memory(r);
+	r->plane[0] = r->plane[1] = r->plane[2] = NULL;
+	r->lane_memory[0] = r->lane_memory[1] = r->lane_memory[2] = NULL;
+	r->coefficients = r->samples = r->kept_input = r->wide = r->pixels = NULL;
+	r->kept = NULL;
+	r->kept_codes = NULL;
+	r->sums = NULL;
+	resize_free(img->filter);
+	img->filter = NULL;
+	free(img->frame);
+	free(img->planes);
+	img->frame = img->planes = NULL;
+}
+
+/* Read everything up to the first scan, and get ready for it. */
+static int
+read_headers(JpegReader *r, Image *img, int whole)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && !r->started && READER_EMPTY(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	writes(READER_BEGINS(r, img), START_TABLES, heap)
+	gives(COMPONENTS(r) && !returned == !!r->started && (r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)))
+)
+{
+	int status = 0;
+	if (r->pos > img->len)
+		return 415;
+	while (!status)
+	LOOP(
+		writes(status, r->pos, SEGMENT_CHANGES(r), FIELDS(r, w, component))
+		keeps(COMPONENTS(r) && r->pos <= img->len)
+		lessens(!status, img->len - r->pos)
+	)
+		status = read_segment(r, img);
+	if (status != SCAN_STARTS)
+		return status == PICTURE_ENDS ? 415 : status;
+	if ((status = first_scan(r, img, whole)))
+		empty_again(r, img);
+	r->started = !status;
 	return status;
 }
 
+/* ---- All together ---- */
+
+/* Get ready for another scan. */
 static int
-read_all(JpegReader *r, Image *img, int whole)
+next_scan(JpegReader *r, const Image *img)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len))
+	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), table_sets)
+	gives(returned || (r->scanning == 1 && r->pos <= img->len && r->pos > before(r->pos)))
+)
 {
-	for (;;) {
-		int status;
-		if (r->scanning) {
-			const int later = reads_bands(r);
-			if (later && !r->skipping && (status = r->scans > MOST_SCANS ? 415 : keep_scan(r)))
-				return status;
-			if (later || r->skipping) {
-				const size_t end = r->scans <= MOST_SCANS ? r->ends_at[r->scans - 1] : 0;
-				r->pos = end ? end : skip_scan(img->src, r->pos, img->len);
-				status = r->pos + 1 >= img->len ? JPEG_MORE : 0;
-			}
-			else
-				status = read_scan(r, img, r->scan.down);
-			if (!status)
-				r->scanning = 0;
-		}
-		else
-			status = read_segment(r, img, whole);
-		if (status < 0)
-			break;
-		if (status)
-			return status == JPEG_MORE && whole ? 415 : status;
-	}
-	if (!r->started)
+	const int n = segment_size(r, img);
+	if (!r->buffered || n < 0)
 		return 415;
+	const uint8_t *const p = img->src + r->pos + 4;
+	int status = scan_kind(r, r->scan, p, n);
+	if (status || (status = start_scan(r, p, n)))
+		return status;
+	pass_header(r, n);
+	return 0;
+}
+
+/* Read the data of the current scan, or pass it.
+ * Proof: cases FOR_PLANES */
+static int
+read_data(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(READER_INPUT(r) && r->pos <= img->len)
+	writes(JPEG_TABLES)
+	writes(r->pos, r->scanning, r->keeping, whole(r->scan), whole(r->input), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
+	gives(RESULT_STATE(r, img))
+)
+{
+	const unsigned k = r->scans - 1;
+	const int later = reads_bands(r);
+	int status;
+	if (later && !r->skipping && (status = k < MOST_SCANS ? keep_scan(r) : 415))
+		return status;
+	if (later || r->skipping) {
+		const size_t end = k < MOST_SCANS ? r->ends_at[k] : 0;
+		r->pos = end >= r->pos && end <= img->len ? end : skip_scan(img->src, r->pos, img->len);
+		status = img->len - r->pos < 2 ? JPEG_MORE : 0;
+	}
+	else {
+		Scan *const s = r->scan;
+		s->codes = r->codes;
+		s->bits.bytes = r->input;
+		status = r->buffered ? read_scan(r, s, img, s->down) : read_picture(r, s, img);
+		/* The marker behind it is never in front of what was read before. */
+		if (s->pos > img->len || (!status && s->pos < r->pos))
+			return 415;
+		r->pos = s->pos;
+	}
+	if (!status)
+		r->scanning = 0;
+	return status;
+}
+
+/* Read up to the end of the picture, or as far as possible.
+ * Proof: cases FOR_PLANES */
+static int
+read_parts(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(READER_INPUT(r) && r->pos <= img->len)
+	writes(JPEG_TABLES)
+	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	gives(RESULT_STATE(r, img))
+)
+{
+	int status = 0;
+	while (!status)
+	LOOP(
+		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img))
+		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
+	)
+		if (r->scanning)
+			status = read_data(r, img);
+		else if ((status = read_segment(r, img)) == SCAN_STARTS)
+			status = next_scan(r, img);
+	return status;
+}
+
+/* Whether some bits of the lowest frequencies are missing. Such a picture isn't
+ * finished. libjpeg reads it if it's small enough for that. */
+static int
+is_inaccurate(const JpegReader *r)
+PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes())
+{
+	if ((int64_t) r->w * r->h > MOST_RARE_PIXELS)
+		return 0;
+	for (int i = 0; i < r->components; i++)
+	COUNTS(i, r->components)
+		for (int j = 0; j < 10; j++)
+		COUNTS(j, 10)
+			if (r->component[i].precision[j])
+				return 1;
+	return 0;
+}
+
+/* Read all scans.
+ * Proof: cases FOR_PLANES */
+static int
+read_scans(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(READER_INPUT(r))
+	writes(JPEG_TABLES)
+	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	gives(RESULT_STATE(r, img))
+)
+{
+	if (r->pos > img->len)
+		return 415;
+	const int status = read_parts(r, img);
+	if (status != PICTURE_ENDS)
+		return status;
 	if (reads_bands(r))
 		return read_bands(r, img);
 	if (r->buffered) {
-		/* libjpeg smooths what is still inaccurate, but not for large ones. */
-		for (int i = 0; i < r->components && r->w * r->h <= MOST_RARE_PIXELS; i++)
-			for (int j = 0; j < 10; j++)
-				if (r->component[i].precision[j])
-					return 415;
-		while (r->row < r->down)
-			finish_row(r, img);
+		if (is_inaccurate(r))
+			return 415;
+		finish_until(r, img, r->down);
 	}
 	return 0;
 }
@@ -2308,8 +3549,64 @@ read_all(JpegReader *r, Image *img, int whole)
 int
 jpeg_reader_push(JpegReader *r, Image *img, int whole)
 {
-	const int status = read_all(r, img, whole);
+	int status = r->started ? 0 : read_headers(r, img, whole);
+	if (!status)
+		status = read_scans(r, img);
+	if (status == JPEG_MORE && whole)
+		status = 415;
 	/* Everything else that is unusual comes before the first scan. This is
 	 * damage, and libjpeg would need a lot of memory to find it. */
 	return status == 415 && whole && reads_bands(r) && r->scans <= MOST_SCANS ? 422 : status;
+}
+
+int
+jpeg_reader_rows(const JpegReader *r)
+{
+	return r->rows;
+}
+
+JpegReader *
+jpeg_reader_new(void)
+{
+	if (!bit_list[2][0])
+		for (int i = 0; i < 256; i++)
+		COUNTS(i, 256, whole(bit_list))
+			for (int j = 0, n = 0; j < 8; j++)
+			LOOP(writes(j, n, whole(bit_list)) keeps(j >= 0 && j <= 8 && n >= 0 && n <= j) lessens(8 - j))
+				if (i >> j & 1)
+					bit_list[i][n++] = j;
+	JpegReader *const r = calloc(1, sizeof(*r));
+	if (!r)
+		return NULL;
+	r->memory = MOST_COEFFICIENTS;
+	r->scan = calloc(1, sizeof(Scan));
+	r->codes = calloc(MOST_CODES, sizeof(Codes));
+	r->input = malloc(INPUT_ROOM);
+	if (r->scan && r->codes && r->input)
+		return r;
+	jpeg_reader_free(r);
+	return NULL;
+}
+
+void
+jpeg_reader_free(JpegReader *r)
+{
+	if (!r)
+		return;
+	free_memory(r);
+	free(r->scan);
+	free(r->codes);
+	free(r->input);
+	free(r);
+}
+
+int
+jpeg_scale(int w, int h, int out_w, int out_h)
+{
+	const int least = least_samples(w, h, out_w, out_h);
+	/* The last samples of odd sizes are mixed with what is behind the
+	 * picture. That matters most for small ones. */
+	if (least >= 4 && w * h <= 512 * 512 && (w | h) & 1)
+		return 8;
+	return next_samples(least);
 }

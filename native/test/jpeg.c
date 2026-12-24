@@ -49,6 +49,14 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 		memcpy(f->line + (size_t) 4 * f->w * f->fed++, rows + i * stride, 4 * f->w);
 }
 
+void
+resize_free(Filter *f)
+{
+	if (f)
+		free(f->line);
+	free(f);
+}
+
 int
 save_profile(Image *img, const uint8_t *profile, size_t size)
 {
@@ -61,7 +69,7 @@ save_profile(Image *img, const uint8_t *profile, size_t size)
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
-	if (w > 8192 || h > 8192 || w * h > pixels)
+	if (w > MOST_SAMPLES || h > MOST_SAMPLES || w * h > pixels)
 		return 413;
 	img->width = smaller(img->bound_w, w);
 	img->height = smaller(img->bound_h, h);
@@ -71,9 +79,11 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 int
 prepare(Image *img, int w, int h, int orientation, int alpha)
 {
-	(void) orientation;
 	(void) alpha;
 	img->frame = malloc((size_t) w * h * 4);
+	/* Some pictures need no filter. */
+	if (w == img->width && h == img->height && orientation == 1 && some(2))
+		return 0;
 	img->filter = malloc(sizeof(Filter));
 	/* All pixels, instead of a new row */
 	*img->filter = (Filter) { .w = w, .h = h, .line = malloc((size_t) w * h * 4) };
@@ -390,7 +400,7 @@ static void
 see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end)
 {
 	int i = 0;
-	while (view.reader->component[i].plane != p)
+	while (view.reader->plane[i] != p)
 		i++;
 	view.wrong += plane_next(p) < first;
 	for (int y = plane_next(p); view.exact && y < end; y++)
@@ -571,12 +581,18 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 		out.data = img.planes;
 		out.size = size_of_planes(&img);
 		for (int i = 0; i < r->components; i++)
-			out.incomplete |= plane_next(r->component[i].plane) != r->component[i].height;
+			out.incomplete |= plane_next(r->plane[i]) != r->component[i].height;
 	}
 	if (img.filter) {
 		out.data = img.filter->line;
 		out.size = (size_t) img.filter->w * img.filter->h * 4;
 		out.incomplete = img.filter->fed != img.filter->h;
+	}
+	else if (img.frame) {
+		out.data = img.frame;
+		out.size = (size_t) img.width * img.height * 4;
+		out.incomplete = r->rows != img.height;
+		img.frame = NULL;
 	}
 	for (int i = 0; i < 4; i++) {
 		free(view.model[i]);
@@ -826,6 +842,12 @@ make(enum Kind huge)
 		/* One code can end up to 32767 blocks. */
 		f.w += 2000;
 		f.h += 1000;
+	}
+	else if (!some(12)) {
+		/* Some are as long as possible, but narrow. */
+		const int turned = some(2), side = 1 + some(20), length = MOST_SAMPLES - (some(2) ? some(500) : 0);
+		f.w = turned ? side : length;
+		f.h = turned ? length : side;
 	}
 	uint8_t *const pixels = malloc((size_t) f.w * f.h * channels);
 	draw(pixels, f.w, f.h, channels, huge ? huge : longest ? DISTANT_BLOCKS : some(5));
@@ -1106,6 +1128,13 @@ check_large_sums(void)
 	free(f.data);
 }
 
+/* Often exactly the size of a reduced picture, and sometimes much less */
+static int
+choose_side(int side, int eighths)
+{
+	return some(5) ? (side * eighths + 7) / 8 : 1 + (int) some(some(3) ? side : smaller(side, 12));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1119,8 +1148,7 @@ main(int argc, char **argv)
 			fill_markers(&f);
 		if (i % 2)
 			damage(&f);
-		/* Often exactly the size of a reduced picture */
-		const int eighths = 1 + some(8), w = some(5) ? (f.w * eighths + 7) / 8 : 1 + (int) some(f.w), h = some(5) ? (f.h * eighths + 7) / 8 : 1 + (int) some(f.h);
+		const int eighths = 1 + some(8), w = choose_side(f.w, eighths), h = choose_side(f.h, eighths);
 		char name[100];
 		snprintf(name, sizeof(name), "round %d, %dx%d to %dx%d%s", i, f.w, f.h, w, h, f.state == DAMAGED ? ", damaged" : f.state == UNUSUAL ? ", unusual" : "");
 		check(name, &f, w, h);

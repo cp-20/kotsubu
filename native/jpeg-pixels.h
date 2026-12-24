@@ -204,7 +204,7 @@ transpose_8(vec *v)
 	}
 }
 
-STEP void
+INLINE void
 inverse_8(const int16_t *in, const int16_t *quant, uint8_t *out, size_t stride)
 PROMISE(
 	needs(object(in, 128) && object(quant, 128) && stride <= LONGEST_ROW && object(out, 7 * stride + 8))

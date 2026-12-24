@@ -11,9 +11,10 @@
  * This only finds where blocks start, and their first coefficients. Everything
  * that is unusual or wrong is left to the reader of single codes.
  *
- * What the lanes find goes to one block of memory. Where to is always a number,
- * not an address. It depends on the data and on guesses, so it can be wrong.
- * Whatever uses such a number first limits it to the memory that there is. */
+ * What the lanes find goes to the memory that lanes_place() gives them. Where to
+ * is always a number, not an address. It depends on the data and on guesses, so
+ * it can be wrong. Whatever uses such a number first limits it to the memory
+ * that there is. */
 #pragma once
 #include "jpeg-steps.h"
 
@@ -98,10 +99,12 @@ static struct {
 	int values;                    /* bytes for the values of a block, or 0 if they aren't needed */
 	uint8_t last;                  /* the last coefficient that matters */
 	uint32_t room;                 /* numbers in all lists */
+	int interval;                  /* MCUs between restart markers, or 0 */
+	size_t first;                  /* where the data starts in the file */
+	/* This changes with the next MCUs. */
+	size_t pos;                    /* what follows the data in the file */
 	uint32_t filled;               /* bytes of the data */
-	size_t first, pos;             /* in the file: the first one, and what is next */
 	int over;                      /* the marker behind the data was found */
-	int interval;
 	uint32_t restarts;
 	uint32_t mark[MOST_MARKS + 1]; /* bytes in front of restart markers */
 	uint32_t marks;
@@ -113,11 +116,11 @@ static struct {
 	int pieces;
 	uint32_t active;               /* the lanes that have one, as bits */
 	uint32_t lost;                 /* those which can't go on */
-	Span span[MOST_SPANS];
-	int spans;
 	/* What the last MCUs took: rounds, those that had to be repeated, and
 	 * rounds of a lane with a value that is in no table */
 	uint32_t rounds, repeated, odd;
+	Span span[MOST_SPANS];
+	int spans;
 } lanes;
 static int lane_piece[LANES];
 /* The numbers now, before the last round, and at the start of a turn. Which
@@ -150,7 +153,7 @@ static uint8_t lane_part[64];
 /* The bytes of a group that stay if some of them are removed, in reverse order */
 static uint8_t lane_kept[256][8];
 /* The data ends at DATA_ROOM. Loading a word at any place needs some more. */
-static uint8_t lane_bytes[DATA_ROOM + 8] __attribute__((aligned(16)));
+static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 #define FIRST_PLACE (DATA_ROOM * 8u - 1 - AHEAD)
 #define PLACE_MASK (DATA_ROOM * 8u - 1)
 
@@ -167,7 +170,11 @@ static uint8_t lane_bytes[DATA_ROOM + 8] __attribute__((aligned(16)));
 #define LANE_FITS(i) (lane_to[i] <= lanes.room - LIST_ROOM)
 #define LANES_FIT (LANE_FITS(0) && LANE_FITS(1) && LANE_FITS(2) && LANE_FITS(3))
 #define LANE_NUMBERS (lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && lanes.density >= 1 && lanes.marks <= MOST_MARKS && \
-	lanes.filled <= DATA_ROOM - DATA_MARGIN && lanes.pieces >= 0)
+	lanes.filled <= DATA_ROOM - DATA_MARGIN)
+/* All variables above */
+#define LANE_STATICS whole(&lanes), whole(lane_piece), whole(lane_x), whole(lane_before), whole(lane_was), whole(lane_least), whole(lane_to), \
+	whole(lane_room), whole(lane_clean), whole(lane_log), pointer(lane_lists), pointer(lane_slots), pointer(lane_steps), pointer(lane_codes), \
+	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_kept), whole(lane_bytes)
 
 /* A loop over the lanes. It's as fast as without one. */
 #ifdef CBMC
@@ -201,21 +208,13 @@ list_start(int i)
 	return i * (lanes_blocks() + LIST_ROOM);
 }
 
-/* The bytes for lists, slots and tables, a multiple of SLOT, which is their
- * alignment */
+/* How much of some memory is in front of the first multiple of SLOT. Lists,
+ * slots and tables start there. */
 INLINE size_t
-lanes_size(void)
+to_slot(const uint8_t *memory)
+PROMISE(writes() gives(returned < SLOT))
 {
-	lanes.room = list_start(LANES) + LIST_ROOM;
-	return lanes.room * sizeof(uint64_t) + (lanes.values ? (lanes.room + 2) * SLOT : 0) + (sizeof(uint64_t) * 8 * TABLE << !!lanes.values);
-}
-
-INLINE void
-lanes_place(uint8_t *memory)
-{
-	lane_lists = (uint64_t *) memory;
-	lane_slots = memory + lanes.room * sizeof(uint64_t);
-	lane_steps = (uint64_t *) (lane_slots + (lanes.values ? (lanes.room + 2) * SLOT : 0));
+	return -(uintptr_t) memory & (SLOT - 1);
 }
 
 /* One of the numbers in the lists, and its slot. That is always one which
@@ -295,14 +294,14 @@ block_bit(const LanePiece *a, uint32_t n)
 INLINE uint64_t
 load_place(uint32_t place)
 {
-	return load64(lane_bytes + ((place & PLACE_MASK) >> 3));
+	return eight_bytes(lane_bytes + ((place & PLACE_MASK) >> 3));
 }
 
 /* At least 57 bits from this one on */
 INLINE uint64_t
 lane_bits(uint32_t bit)
 {
-	return ~load64(lane_bytes + ((DATA_ROOM - 8 - (bit >> 3)) & (DATA_ROOM - 1))) << (bit & 7);
+	return ~eight_bytes(lane_bytes + ((DATA_ROOM - 8 - (bit >> 3)) & (DATA_ROOM - 1))) << (bit & 7);
 }
 
 /* The bit in front of a restart marker, or the end of the data behind the last
@@ -322,24 +321,18 @@ cut_at(const LanePiece *a, uint32_t c)
 
 /* ---- The data ---- */
 
-/* Copy the last 16 of 17 bytes to the end of `out`, in reverse order and without
- * the zero behind each 0xff. Returns how many they become, or NONE if there is a
- * marker. */
+/* Copy 16 bytes to the end of `out` in reverse order, without the zero behind
+ * each 0xff. behind: which of them follow one, as bytes of ones. Returns how
+ * many are left, or NONE if there is a marker. */
 INLINE int
-fetch_group(uint8_t *out, const uint8_t *from)
+fetch_group(uint8_t *out, vec v, vec behind)
 PROMISE(
-	needs(object(out, 16) && object(from, 17))
+	needs(object(out, 16))
 	writes(bytes(out, 16))
 	gives(returned >= NONE && returned <= 16)
 )
 {
-	const vec ones = SPLAT8(-1), zero = wasm_i8x16_const_splat(0);
-	const vec v = wasm_v128_load(from + 1), behind = wasm_i8x16_eq(wasm_v128_load(from), ones), w = wasm_v128_xor(v, ones);
-	if (__builtin_expect(!wasm_v128_any_true(behind), 1)) {
-		wasm_v128_store(out, wasm_i8x16_swizzle(w, KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)));
-		return 16;
-	}
-	const vec none = wasm_i8x16_eq(v, zero);
+	const vec none = wasm_i8x16_eq(v, wasm_i8x16_const_splat(0)), w = wasm_v128_not(v);
 	if (wasm_v128_any_true(wasm_v128_andnot(behind, none)))
 		return NONE;
 	const unsigned gone = wasm_i8x16_bitmask(wasm_v128_and(behind, none));
@@ -360,6 +353,7 @@ PROMISE(
 )
 {
 	const uint32_t low = DATA_ROOM - enough;
+	const vec ones = SPLAT8(-1), reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 	uint32_t out = DATA_ROOM - lanes.filled;
 	size_t pos = lanes.pos;
 	while (!lanes.over && out >= low && pos < size)
@@ -377,7 +371,14 @@ PROMISE(
 				lessens(size - pos)
 			)
 			{
-				const int n = fetch_group(lane_bytes + out - 16, data + pos - 1);
+				const vec v = wasm_v128_load(data + pos), behind = wasm_i8x16_eq(wasm_v128_load(data + pos - 1), ones);
+				if (__builtin_expect(!wasm_v128_any_true(behind), 1)) {
+					out -= 16;
+					wasm_v128_store(lane_bytes + out, wasm_i8x16_swizzle(wasm_v128_xor(v, ones), reverse));
+					pos += 16;
+					continue;
+				}
+				const int n = fetch_group(lane_bytes + out - 16, v, behind);
 				if (n == NONE)
 					break;
 				out -= n;
@@ -400,7 +401,10 @@ PROMISE(
 		while (next < size && data[next] == 0xff)
 		COUNTS(next, size)
 			next++;
-		if (next == size)
+		/* CBMC can't handle a loop that ends right at a condition which leaves the
+		 * loop around it. */
+		const size_t left = size - next;
+		if (!left)
 			break;
 		if (!data[next])
 			lane_bytes[--out] = 0;
@@ -428,10 +432,10 @@ PROMISE(
 /* The word of a lane, with its next bit at AHEAD */
 INLINE uint64_t
 lane_word(uint32_t place)
-PROMISE(needs(place <= PLACE_MASK) writes())
+PROMISE(needs(place <= PLACE_MASK + 15) writes())
 {
 #if __has_feature(address_sanitizer)
-	return __builtin_rotateright64(load64(lane_bytes + (place >> 3)), place & 7);
+	return __builtin_rotateright64(eight_bytes(lane_bytes + (place >> 3)), place & 7);
 #else
 	uint64_t w;
 	uint32_t k;
@@ -626,24 +630,23 @@ PROMISE(FOR_TURN needs(lanes.values && round >= 0 && round < ROUNDS) gives(retur
 
 /* ---- Single codes ---- */
 
-/* A value of the block with this number, `at` bytes behind the start of its
- * slot. If it has more than eight bits, the number in the list tells that there
- * are such values. The first byte of the slot is how many. Then come their
- * coefficients, and what doesn't fit of the values. */
+/* A value of the block with this number. It belongs here in its slot. If it has
+ * more than eight bits, the number in the list tells that there are such values.
+ * The first byte of the slot is how many. Then come their coefficients, and what
+ * doesn't fit of the values. */
 INLINE void
-lane_value(uint32_t number, uint32_t at, int value)
+lane_value(uint8_t *at, uint32_t number, int value)
 {
-	uint8_t *const slot = slot_at(number);
-	at &= SLOT - 1;
-	slot[at] = value;
+	*at = value;
 	if (value == (int8_t) value)
 		return;
+	uint8_t *const slot = slot_at(number);
 	uint64_t *const item = number_at(number);
 	const int n = *item & PLAIN ? 0 : *slot;
 	*item &= ~(uint64_t) PLAIN;
 	*slot = n + 1;
 	if (n < MOST_LARGE) {
-		slot[1 + n] = SLOT - 1 - at;
+		slot[1 + n] = SLOT - 1 - (at - slot);
 		slot[1 + MOST_LARGE + n] = value >> 8;
 	}
 }
@@ -683,10 +686,11 @@ PROMISE(
 		if (STEP_OF(e) != STEP_END) {
 			x -= new_step(0, e & 63, -STEP_OF(e), 0);
 			if (to != (uint32_t) NONE && (x & LEFT_MASK) >= 63) {
-				const uint32_t number = to + BLOCK_OF(x), at = (x & LEFT_MASK) + 1;
-				lane_value(number, at, VALUE_OF(e));
+				const uint32_t number = to + BLOCK_OF(x);
+				uint8_t *const at = slot_at(number) + (x & LEFT_MASK) + 1;
+				lane_value(at, number, VALUE_OF(e));
 				/* A lookup can have left a size here. */
-				memset(slot_at(number) + at + 1, 0, (-STEP_OF(e) - 1) & 15);
+				memset(at + 1, 0, (-STEP_OF(e) - 1) & 15);
 			}
 		}
 		else
@@ -771,55 +775,58 @@ PROMISE(needs(object(x, 16 * sizeof(*x))) writes() gives(returned < 1 << 16))
 
 /* Read the value that lane i has passed on its way to x. It has left the size,
  * either where the value belongs or, if that was too far, in front of up to
- * eight zeros. */
+ * eight zeros. slot: where the last coefficient of the lane's first block is */
+#define ODD_SLOT(i) ((lane_to[i] + 1) * SLOT + 1)
 INLINE void
-odd_value(int i, uint64_t x)
+odd_value(uint32_t slot, int i, uint64_t x, uint32_t least)
 PROMISE(
-	needs(i >= 0 && i < LANES && lanes.values && LANE_LISTS && LANE_SLOTS)
+	needs(i >= 0 && i < LANES && lanes.values && LANES_FIT && LANE_LISTS && LANE_SLOTS && slot == ODD_SLOT(i))
 	writes(whole(lane_lists), whole(lane_slots))
 )
 {
-	const uint32_t number = lane_to[i] + BLOCK_OF(x), left = x & LEFT_MASK;
-	uint8_t *const at = slot_at(number) + left + 1;
+	uint8_t *const at = lane_slots + slot + (x & IN_SLOT);
 	/* Behind the coefficients that are needed, this can be anything. */
 	int size = *at & 15;
 	if (__builtin_expect(!size, 0)) {
-		const vec found = wasm_i8x16_ne(wasm_v128_load(at), wasm_i8x16_const_splat(0));
-		uint8_t *const from = at + __builtin_ctz(wasm_i8x16_bitmask(found) | 1 << 15);
+		const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_ne(wasm_v128_load(at), wasm_i8x16_const_splat(0)));
+		uint8_t *const from = at + (found ? __builtin_ctz(found) : 32);
 		size = *from & 15;
 		*from = 0;
 	}
-	if (left < (uint32_t) FOLLOWING(lanes.last & 63) + 63)
+	if ((x & LEFT_MASK) < least)
 		return;
-	const uint32_t place = ((uint32_t) (x >> AT_PLACE) + size) & PLACE_MASK;
-	const uint64_t w = lane_word(place) << (63 - AHEAD);
-	lane_value(number, left + 1, (~(int) ((int64_t) w >> 63) & ((1 << size) - 1)) - (int) (w >> 1 >> (63 - size)));
+	const uint64_t w = lane_word((uint32_t) (x >> AT_PLACE) + size) << (63 - AHEAD);
+	lane_value(at, lane_to[i] + BLOCK_OF(x), (~(int) ((int64_t) w >> 63) & ((1 << size) - 1)) - (int) (w >> 1 >> (63 - size)));
 }
 
 /* Read the values that are in no table. */
 STEP void
 lanes_odd_values(int rounds)
 PROMISE(
-	needs(rounds >= 0 && rounds <= ROUNDS && lanes.values && LANE_LISTS && LANE_SLOTS)
+	needs(rounds >= 0 && rounds <= ROUNDS && lanes.values && LANES_FIT && LANE_LISTS && LANE_SLOTS)
 	writes(lanes.odd, whole(lane_lists), whole(lane_slots))
 )
 {
-	for (int round = 0; round < rounds; round += 4)
+	const uint32_t least = FOLLOWING(lanes.last & 63) + 63;
+	for (int round = 0; round < rounds; round += 16)
 	LOOP(
 		writes(round, lanes.odd, whole(lane_lists), whole(lane_slots))
-		keeps(round >= 0 && round <= ROUNDS && !(round & 3))
+		keeps(round >= 0 && round <= ROUNDS && !(round & 15))
 		lessens(ROUNDS - round)
 	)
 	{
-		unsigned odd = not_plain(lane_log[round]);
-		if (rounds - round < 4)
-			odd &= (1u << (rounds - round) * LANES) - 1;
-		lanes.odd += __builtin_popcount(odd);
+		const uint64_t *const log = lane_log[round];
+		/* So many at once, because processors guess the end of each loop wrong. */
+		uint64_t odd = not_plain(log) | (uint64_t) not_plain(log + 16) << 16 |
+			(uint64_t) not_plain(log + 32) << 32 | (uint64_t) not_plain(log + 48) << 48;
+		if (rounds - round < 16)
+			odd &= (1ull << (rounds - round) * LANES) - 1;
+		lanes.odd += __builtin_popcountll(odd);
 		for (; odd; odd &= odd - 1)
-		LOOP(writes(odd, whole(lane_lists), whole(lane_slots)) keeps(odd < 1 << 16) lessens(odd))
+		LOOP(writes(odd, whole(lane_lists), whole(lane_slots)) keeps(1) lessens(odd))
 		{
-			const int k = __builtin_ctz(odd);
-			odd_value(k % LANES, lane_log[round + k / LANES][k % LANES]);
+			const int k = __builtin_ctzll(odd);
+			odd_value(ODD_SLOT(k % LANES), k % LANES, log[k], least);
 		}
 	}
 }
@@ -894,10 +901,13 @@ PROMISE(
 
 /* ---- Unusual cases ---- */
 
-/* In promises: what lanes change when they go on with their pieces, for the
- * functions below that do so for lane i */
-#define LANE_PIECES lanes.pieces, lanes.active, bytes(lanes.piece, sizeof(lanes.piece)), whole(lane_piece), whole(lane_x), whole(lane_was), \
-	whole(lane_least), whole(lane_to), whole(lane_clean), whole(lane_lists)
+/* In promises: what lanes change when they go on with their pieces, in a turn,
+ * and with the next MCUs, besides the slots */
+#define LANE_PIECES FIELDS(&lanes, piece, active), LANE_PLACES
+#define LANES_TURN FIELDS(&lanes, piece, odd), LANE_PLACES, whole(lane_before), whole(lane_log)
+#define LANES_NEXT FIELDS(&lanes, pos, spans), LANE_PLACES, whole(lane_before), whole(lane_log), whole(lane_bytes), whole(lane_room)
+#define LANE_PLACES whole(lane_piece), whole(lane_x), whole(lane_was), whole(lane_least), whole(lane_to), whole(lane_clean), whole(lane_lists)
+/* For the functions below that go on with lane i */
 #define FOR_LANE(i) \
 	needs((i) >= 0 && (i) < LANES && LANE_NUMBERS && LANE_LISTS && LANES_FIT) \
 	writes(LANE_PIECES) \
@@ -1179,7 +1189,7 @@ PROMISE(
 	needs(pos <= size && blocks >= 1)
 	writes(lanes.first, lanes.pos, lanes.start, lanes.interval, lanes.restarts, lanes.filled, lanes.over, lanes.marks, lanes.restart, lanes.spans,
 		lanes.density, lanes.most, whole(lane_kept))
-	gives(LANE_DATA(size) && lanes.filled == 0 && lanes.marks == 0 && lanes.density >= 1 && lanes.spans == 0)
+	gives(LANE_DATA(size) && lanes.filled == 0 && lanes.marks == 0 && lanes.density >= 1 && lanes.spans == 0 && lanes.most <= LANE_BYTES)
 )
 {
 	if (!lane_kept[0][0])
@@ -1330,8 +1340,7 @@ INLINE void
 lanes_split(uint32_t each)
 PROMISE(
 	needs(LANE_NUMBERS && LANE_LISTS && each <= LANE_BYTES)
-	writes(lanes.pieces, lanes.active, bytes(lanes.piece, sizeof(lanes.piece)), whole(lane_piece), whole(lane_x), whole(lane_was),
-		whole(lane_least), whole(lane_to), whole(lane_room), whole(lane_clean), whole(lane_lists))
+	writes(LANE_PIECES, whole(lane_room))
 	gives(LANE_NUMBERS && LANES_FIT)
 )
 {
@@ -1358,8 +1367,7 @@ PROMISE(
 		lane_room[i] = list_start(i) + lanes_list() - ROUNDS - 2;
 	}
 	memset(lane_to, 0, sizeof(lane_to));
-	for (int i = 0; i < LANES; i++)
-	LOOP(writes(i, LANE_PIECES) keeps(i >= 0 && i <= LANES && LANE_NUMBERS && LANES_FIT) lessens(LANES - i))
+	EACH_LANE(LANE_PIECES)
 		lane_begins(i, i);
 }
 
@@ -1368,7 +1376,7 @@ INLINE void
 lanes_turn(void)
 PROMISE(
 	needs(LANE_NUMBERS && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANES_FIT)
-	writes(LANE_PIECES, lanes.lost, lanes.odd, lanes.rounds, lanes.repeated, whole(lane_before), whole(lane_log); lanes.values: whole(lane_slots))
+	writes(LANES_TURN; lanes.values: whole(lane_slots))
 	gives(LANE_NUMBERS && LANES_FIT)
 )
 {
@@ -1407,9 +1415,7 @@ lanes_next(const uint8_t *data, size_t size)
 PROMISE(
 	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && lanes.most <= LANE_BYTES)
 	needs(LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES)
-	writes(LANE_PIECES, lanes.lost, lanes.odd, lanes.rounds, lanes.repeated, lanes.pos, lanes.filled, lanes.over, lanes.marks, lanes.restarts,
-		lanes.start, lanes.restart, lanes.density, lanes.most, lanes.spans, bytes(lanes.span, sizeof(lanes.span)), bytes(lanes.mark, sizeof(lanes.mark)),
-		whole(lane_bytes), whole(lane_before), whole(lane_log), whole(lane_room); lanes.values: whole(lane_slots))
+	writes(LANES_NEXT; lanes.values: whole(lane_slots))
 	gives(LANE_DATA(size) && LANE_NUMBERS && lanes.most <= LANE_BYTES && lanes.spans >= 0 && lanes.spans <= MOST_SPANS)
 )
 {
@@ -1427,8 +1433,7 @@ PROMISE(
 	lanes_split(each);
 	for (int turns = 0; lanes.active && turns < MOST_TURNS; turns++)
 	LOOP(
-		writes(turns, LANE_PIECES, lanes.lost, lanes.odd, lanes.rounds, lanes.repeated, whole(lane_before), whole(lane_log);
-			lanes.values: whole(lane_slots))
+		writes(turns, LANES_TURN; lanes.values: whole(lane_slots))
 		keeps(turns >= 0 && turns <= MOST_TURNS && LANE_NUMBERS && LANES_FIT)
 		lessens(MOST_TURNS - turns)
 	)

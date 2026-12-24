@@ -290,18 +290,19 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
    ⟨3, 4 * w + 100⟩]                                        -- sums
 
 /-- jpeg-reader.c. For a lossy WebP or JPEG file, the result is in planes. For a WebP file
-    these can become a frame at the end. -/
+    these can become a frame at the end. Only large files with several scans have kept scans.
+    Others can have up to 1256064 bytes in three blocks instead, see allocate_lanes(). -/
 def readJpeg (n w h outW outH : α) : Stage α :=
   let s := larger w h
-  ⟨[], [⟨[⟨1, n⟩, ⟨1, 31000⟩] ++ profiles ++                -- jpeg_reader_new()
-      [⟨1, 4 * (w + 40)⟩, ⟨1, 4 * (w + 40)⟩] ++             -- wide and sums: start_pixels()
+  ⟨[], [⟨[⟨1, n⟩, ⟨3, 4500⟩, ⟨1, 21504⟩] ++ profiles ++     -- jpeg_reader_new()
+      [⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩] ++             -- wide and sums: start_pixels()
       resizer w h outW outH ++                              -- prepare()
       [⟨1, larger (frame outW outH) (planes outW outH)⟩],   -- prepare() or prepare_planes()
     planeTables w h outW outH ++
-      [⟨1, 32 * (w + 8)⟩,                                   -- pixels: start_pixels()
-       ⟨8, 0⟩, ⟨1, 4194304⟩,                                -- coefficients and found of all components: start()
-       ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, -- samples: start()
-       ⟨128, 31000⟩]⟩,                                      -- one for each scan: copy_reader()
+      [⟨1, 32 * w⟩,                                         -- pixels: start_pixels()
+       ⟨1, 4194304⟩,                                        -- coefficients: allocate_rows()
+       ⟨1, 384 * (s + 96) + 8 * ((s / 8 + 35) * (s / 8 + 97))⟩, -- samples of all components: allocate_rows()
+       ⟨1, 128 * 384⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩]⟩, -- kept scans: start_kept()
    ⟨[⟨1, frame outW outH⟩], []⟩]⟩                           -- planes_to_frame()
 
 /-- libjpeg-turbo, for the kinds that jpeg-reader.c doesn't know. A picture has up to four

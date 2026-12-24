@@ -39,10 +39,11 @@ PROMISE(
 /* In promises: n blocks in a row, `step` apart, and the numbers in the lists for
  * the same part of n MCUs */
 enum { GROUP = 64 };                   /* the most at a time */
+#define BLOCKS_BYTES(n, step, scale) ((((n) - 1) * (step) + 1) * BLOCK_BYTES(scale))
 #define SOME_BLOCKS(out, n, step, scale) \
-	needs((n) >= 1 && (n) <= GROUP && (step) >= 1 && (step) <= 2 && object(out, (((n) - 1) * (step) + 1) * BLOCK_BYTES(scale)))
+	needs((n) >= 1 && (n) <= GROUP && (step) >= 1 && (step) <= 2 && object(out, BLOCKS_BYTES(n, step, scale)))
 #define SOME_NUMBERS(from, n) \
-	needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && LANE_LISTS && (from) <= lanes.room - ((n) - 1) * lanes.parts - 1)
+	needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && LANE_LISTS && (from) <= lanes.room - (n) * lanes.parts)
 
 /* ---- For 2 x 2 samples ----
  *
@@ -447,20 +448,25 @@ PROMISE(
 	writes(whole(out))
 )
 {
+	const uint8_t *const slots = lane_slots;
+	const uint64_t *const lists = lane_lists;
 	const uint32_t parts = lanes.parts;
-	for (int k = 0; k < n; k++)
-	COUNTS(k, n, whole(out))
+	uint32_t number = from, at = 0;
+	for (int k = 0; k < n; k++, number += parts, at += step << (2 * scale))
+	LOOP(
+		writes(k, number, at, whole(out))
+		keeps(k >= 0 && k <= n && number == from + k * parts && at == (uint32_t) (k * step) << (2 * scale))
+		lessens(n - k)
+	)
 	{
-		const uint32_t number = from + k * parts;
-		const uint8_t *const slot = lane_slots + (number + 1) * SLOT;
-		int16_t *const block = out + (k * step << (2 * scale));
+		const uint8_t *const slot = slots + (number + 1) * SLOT;
 		vec v[4];
 		for (int i = 0; i < 1 << scale >> 1; i++)
 		COUNTS(i, 1 << scale >> 1, whole(v))
 			v[i] = wasm_v128_load(slot + SLOT - 16 - 16 * i);
-		read_slot(v, block, scale);
-		if (__builtin_expect(!(lane_lists[number] & PLAIN), 0))
-			large_values(number, part, block, scale);
+		read_slot(v, out + at, scale);
+		if (__builtin_expect(!(lists[number] & PLAIN), 0))
+			large_values(number, part, out + at, scale);
 	}
 }
 

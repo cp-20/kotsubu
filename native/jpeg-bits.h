@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "contracts.h"
+#include "jpeg-types.h"
 #include "simd.h"
 
 /* ---- Codes ---- */
@@ -34,18 +35,6 @@ enum {
  * coefficients it passes, less one. More than what is left also ends a block. */
 #define PASSED(e) (((e) >> 6) + 1)
 enum { PASSED_ONE = 1 << 6 };
-
-typedef struct {
-	uint8_t counts[17], symbols[256];
-	/* For codes with n bits: where they end, as 16 bits, and what leads from
-	 * the code to its symbol, modulo 256 */
-	uint32_t limit[17], offset[17];
-	int known;
-} Codes;
-
-/* What a file can define at a time: four for first coefficients, then four for
- * the others */
-enum { MOST_CODES = 8, AC = 4 };
 
 typedef struct {
 	/* The first coefficients: how many bits to drop, the size from bit 6
@@ -374,23 +363,9 @@ enum {
 	MOST_LOOKUPS = 64, MOST_DROPPED = 63,
 	MCU_BYTES = 5120,
 	/* There is as much below the end, and what is left goes to the top. */
-	INPUT_ROOM = 21504,
 	INPUT_TOP = INPUT_ROOM - 16,
 };
 FITS(10 * MOST_LOOKUPS * MOST_DROPPED + 63, (MCU_BYTES - 16) * 8);
-
-/* The bytes of a scan without the zero behind each 0xff. They are in reverse
- * order, so the first of eight bytes that are loaded together comes out on
- * top. */
-typedef struct {
-	uint64_t bits;                 /* the next ones, from the top */
-	uint32_t count;                /* how many are valid, in the lowest six bits */
-	int at;                        /* where the next eight bytes are */
-	int floor;                     /* `at` may not be lower at the start of an MCU */
-	int end;                       /* the last byte */
-	int over;                      /* it is followed by a marker */
-	uint8_t *bytes;
-} Bits;
 
 /* In promises: where a reader can be. If more input follows, there is an MCU
  * between the floor and the end. */
@@ -424,7 +399,7 @@ keep_cursor(Bits *b, const Cursor *in)
 }
 
 INLINE uint64_t
-load64(const uint8_t *p)
+eight_bytes(const uint8_t *p)
 PROMISE(needs(object(p, 8)) writes())
 {
 	uint64_t v;
@@ -436,7 +411,7 @@ PROMISE(needs(object(p, 8)) writes())
 INLINE void
 refill(Cursor *in)
 {
-	in->bits |= load64(in->at) >> (in->count & 63);
+	in->bits |= eight_bytes(in->at) >> (in->count & 63);
 	in->at -= ~in->count >> 3 & 7;
 	in->count |= REFILLED;
 }
@@ -473,7 +448,7 @@ go_to(const uint8_t *bytes, Cursor *in, int position)
 {
 	const uint8_t *const p = bytes + (position >> 3);
 	const int more = position & 7;
-	*in = (Cursor) { .bits = (uint64_t) p[8] << 56 << (8 - more) | load64(p) >> more, .count = REFILLED + more, .at = p - 7 };
+	*in = (Cursor) { .bits = (uint64_t) p[8] << 56 << (8 - more) | eight_bytes(p) >> more, .count = REFILLED + more, .at = p - 7 };
 }
 
 STEP void
@@ -497,15 +472,15 @@ bits_left(const Bits *b)
 	return (b->at + 8 - b->end) * 8 + (int) (b->count & 63);
 }
 
-/* Copy 16 bytes in reverse order. Returns how many there are up to the first
- * 0xff, or 0 if none of them is one. */
+/* Copy 16 bytes in this order. Returns how many there are up to the first 0xff,
+ * or 0 if none of them is one. */
 INLINE int
-copy_reversed(uint8_t *out, const uint8_t *from)
+copy_group(uint8_t *out, const uint8_t *from, vec order, vec ones)
 PROMISE(needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(returned >= 0 && returned <= 16))
 {
 	const vec v = wasm_v128_load(from);
-	wasm_v128_store(out, wasm_i8x16_swizzle(v, KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)));
-	const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, SPLAT8(-1)));
+	wasm_v128_store(out, wasm_i8x16_swizzle(v, order));
+	const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, ones));
 	return found ? __builtin_ctz(found) + 1 : 0;
 }
 
@@ -516,7 +491,7 @@ PROMISE(
 	needs(object(b, sizeof(*b)) && BITS(b) && !b->over && object(b->bytes, INPUT_ROOM))
 	needs(object(pos, sizeof(*pos)) && object(data, size) && *pos <= size)
 	writes(*pos, b->at, b->floor, b->end, b->over, whole(b->bytes))
-	gives(BITS(b) && *pos >= before(*pos) && *pos <= size && (!b->over || *pos < size))
+	gives(BITS(b) && b->at == INPUT_TOP && *pos >= before(*pos) && *pos <= size && (!b->over || *pos < size))
 )
 {
 	/* Move what is left back to the top, with the bytes that were loaded but
@@ -525,6 +500,7 @@ PROMISE(
 	int out = b->end + INPUT_TOP - b->at, over = 0;
 	memmove(bytes + out, bytes + b->end, b->at + 16 - b->end);
 
+	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
 	size_t at = *pos;
 	while (!over && out >= MCU_BYTES + 16 && at < size)
 	LOOP(
@@ -534,7 +510,7 @@ PROMISE(
 	)
 	{
 		if (size - at > 16) {
-			const int found = copy_reversed(bytes + out - 16, data + at), n = found ? found : 16;
+			const int found = copy_group(bytes + out - 16, data + at, reverse, ones), n = found ? found : 16;
 			at += n;
 			out -= n;
 			if (!found)

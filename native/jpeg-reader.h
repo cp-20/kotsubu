@@ -2,24 +2,289 @@
  * sequential and progressive Huffman coding of samples with eight bits. */
 #pragma once
 #include "codec.h"
-
-typedef struct JpegReader JpegReader;
+#include "contracts.h"
+#include "jpeg-types.h"
+#include "planes.h"
 
 enum { JPEG_MORE = 100 };
 
-JpegReader *jpeg_reader_new(void);
-void jpeg_reader_free(JpegReader *r);
+/* ---- What a reader knows ---- */
+
+enum {
+	MOST_PARTS = 10, MOST_SCANS = 128,
+	RING = 8,                      /* rows to pass to the resizer at a time */
+};
+
+/* What changes together is side by side in these structures. So promises can
+ * name all of it at once, see FIELDS. */
+typedef struct {
+	int id, h, v, table;           /* sampling factors, and which quantization */
+	int size;                      /* of a block in samples */
+	int scale;                     /* the binary logarithm of that */
+	int across, down;              /* blocks with a part of the picture */
+	int width, height;             /* samples with a part of the picture */
+	int stride;                    /* blocks from a row to the next */
+	int room;                      /* for planes: rows of samples in memory */
+	/* The coefficients of the rows of MCUs from `base` on: the size of a row of
+	 * blocks, and where the first one is. In progressive files, each is
+	 * followed by which ones are not zero, except for the first of a block. */
+	size_t row_bytes, begin;
+	/* Where the first row of its samples is, and the bytes from each to the
+	 * next. For pixels, that row is the one above the current MCUs. */
+	size_t sample_begin, sample_stride;
+	int16_t quant[64];
+	int8_t precision[64];          /* bits that are still missing, or -1 for all */
+	unsigned seen;                 /* the first scan with it, or 0 */
+} Component;
+
+/* A block of an MCU in the current scan */
+typedef struct {
+	uint8_t component, scale;
+	uint8_t step;                  /* blocks from an MCU to the next */
+	uint8_t x, y;                  /* its place in an MCU */
+	uint8_t blocks;                /* from this one to the next component */
+	uint8_t dc, ac;                /* which of the codes it has, */
+	uint8_t slot;                  /* and which of the shared tables */
+	int stride;                    /* see Component */
+	size_t row, row_bytes;         /* the current row of blocks */
+} Part;
+
+/* A scan, and how far it has been read */
+typedef struct {
+	unsigned number;               /* in the file, from 1 on */
+	int parts;
+	int first, last, high, low;    /* its coefficients and their bits */
+	int averages;                  /* only these are needed: use average_row() */
+	int mixed;                     /* it needs mixed_first_row() */
+	int across, down;              /* its MCUs */
+	int interval;                  /* MCUs between restart markers, or 0 */
+	unsigned tables;               /* which are the shared ones */
+	/* The codes for it, and the memory for coefficients. Like that for its
+	 * bytes, they are only known while the scan is being read. */
+	const Codes *codes;            /* MOST_CODES */
+	uint8_t *coefficients;         /* of all components */
+	size_t room;                   /* so many bytes */
+
+	/* This changes with each row. */
+	Part part[MOST_PARTS];
+	uint32_t last_dc[4];           /* the sums of differences for each component */
+	int x, y;                      /* the next MCU */
+	int left;                      /* MCUs up to the next restart marker */
+	uint32_t restarts;
+	int lanes;                     /* use lane_rows() */
+	int lane_loss;                 /* how much longer that took, see lanes_loss() */
+	unsigned ends;                 /* blocks without further coefficients */
+	size_t pos;                    /* its next byte in the file */
+	Bits bits;
+} Scan;
+
+typedef struct JpegReader {
+	/* The frame */
+	int w, h, components, progressive;
+	int most_h, most_v;
+	Component component[4];
+
+	/* What start_picture() makes of it */
+	enum { YCC, RGB, CMYK, YCCK } space;
+	int exact;                     /* no bits can be left out */
+	int band;                      /* rows of MCUs in memory */
+	int across, down;              /* MCUs of the picture */
+	int out_w, out_h;
+	int behind;                    /* a row needs samples from the next MCU */
+	int started;                   /* the first scan */
+	int buffered;                  /* there are several scans */
+	int most_kept;                 /* room for so many, see below */
+	size_t memory;                 /* for coefficients */
+	uint8_t unused[MOST_SCANS];    /* progressive scans that change nothing */
+	size_t ends_at[MOST_SCANS];    /* the markers behind the scans, if they are known */
+
+	/* This changes with each segment and each scan. */
+	size_t pos;                    /* the next segment */
+	int quant_known;
+	uint16_t quant[4][64];
+	int interval;                  /* MCUs between restart markers, or 0 */
+	int jfif, adobe, orientation;
+	int profile_parts;             /* the segments of a color profile */
+	size_t profile[256], profile_size[256];
+	unsigned scans;
+	int scanning, skipping;        /* the current scan */
+	int keeping;                   /* so many are kept */
+	int base;                      /* the first row of MCUs in memory */
+
+	/* This changes with each row of the result. */
+	int row;                       /* the next row of MCUs to become a part of it */
+	int rows;                      /* so many are complete */
+	int first_row[3];              /* for planes: the first row of samples in memory */
+
+	/* The current scan */
+	Scan *scan;
+	Codes *codes;                  /* MOST_CODES */
+	uint8_t *input;                /* INPUT_ROOM */
+	/* All else is there from the first scan on, and stays where it is. */
+	uint8_t *coefficients;         /* of all components */
+	size_t room;                   /* so many bytes */
+	uint8_t *samples;              /* of all components */
+	size_t sample_room;            /* so many bytes */
+	uint8_t *wide;                 /* a row of each color at full width */
+	size_t wide_stride;
+	int16_t *sums;                 /* the same number of them */
+	uint8_t *pixels;               /* RING rows for the resizer */
+	size_t pixel_stride;
+	Plane *plane[3];               /* if the result has planes */
+	/* The coefficients of large files with several scans don't fit in memory.
+	 * Then all scans are read side by side, for some rows at a time. Each has
+	 * its own codes and input. */
+	Scan *kept;
+	Codes *kept_codes;
+	uint8_t *kept_input;
+	uint8_t *lane_memory[3];       /* see lanes_bytes() */
+	size_t lane_size[3];           /* so many bytes */
+} JpegReader;
+
+/* ---- In promises ----
+ *
+ * They only tell where the memory of a reader is, and how much there is. All
+ * other numbers above can be anything for the proofs. The functions look at them
+ * again before they rely on them. That takes next to no time, and it would be
+ * much harder to prove what start_picture() calculates for each file. */
+
+/* Between two calls of the functions below, for the same picture */
+#define READER(r, img) (object(r, sizeof(JpegReader)) && COMPONENTS(r) && READER_INPUT(r) && \
+	((r)->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)))
+#define READER_STARTED(r, img) ((r)->components >= 1 && READER_ROWS(r) && READER_KEPT(r) && READER_LANES(r) && READER_RESULT(r, img))
+#define COMPONENTS(r) ((r)->components >= 0 && (r)->components <= 4)
+#define READER_INPUT(r) (object((r)->scan, sizeof(Scan)) && object((r)->codes, MOST_CODES * sizeof(Codes)) && object((r)->input, INPUT_ROOM))
+#define READER_ROWS(r) ((r)->room >= 1 && object((r)->coefficients, (r)->room) && (r)->sample_room >= 1 && object((r)->samples, (r)->sample_room))
+/* Only some files need these. */
+#define READER_KEPT(r) ((r)->kept == NULL ? NOTHING_KEPT(r) : (r)->most_kept >= 1 && (r)->most_kept <= MOST_SCANS && \
+	object((r)->kept, sizeof(Scan) * (r)->most_kept) && object((r)->kept_codes, MOST_CODES * sizeof(Codes) * (r)->most_kept) && \
+	object((r)->kept_input, INPUT_ROOM * (r)->most_kept))
+#define READER_LANES(r) (LANE_BLOCK(r, 0) && LANE_BLOCK(r, 1) && LANE_BLOCK(r, 2))
+#define LANE_BLOCK(r, i) ((r)->lane_memory[i] == NULL || ((r)->lane_size[i] >= 1 && object((r)->lane_memory[i], (r)->lane_size[i])))
+
+/* What becomes of the samples: planes, or pixels, which go to the frame directly
+ * or through a filter. Functions that take both are proven for one kind after the
+ * other, see "cases" in prove.py. Then the condition is a number. */
+#ifdef FOR_PLANES
+#define HAS_PLANES(img) FOR_PLANES
+#else
+#define HAS_PLANES(img) ((img)->planes != NULL)
+#endif
+#define READER_RESULT(r, img) (HAS_PLANES(img) ? \
+	PLANES(img) && READER_PLANES(r, img) && NO_PIXELS(r) && (img)->frame == NULL && (img)->filter == NULL : \
+	(img)->planes == NULL && FRAME(img) && READER_COLORS(r) && NO_PLANES(r) && READER_PIXELS(r, img))
+#define READER_PLANES(r, img) (READER_PLANE(r, img, 0) && ((r)->components == 1 ? (r)->plane[1] == NULL && (r)->plane[2] == NULL : \
+	READER_PLANE(r, img, 1) && READER_PLANE(r, img, 2)))
+#define READER_PLANE(r, img, i) (PLANE((r)->plane[i]) && (r)->plane[i]->from == (r)->component[i].width && \
+	(r)->plane[i]->down.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= PLANES_BYTES(img) && \
+	within((img)->planes, (r)->plane[i]->out, (img)->planes + (PLANES_BYTES(img) - PLANE_ROOM((r)->plane[i]))))
+#define PLANE_ROOM(p) PRODUCT(ROUND_UP(PLANE_H(p), PLANE_BLOCK(p)), (p)->stride)
+#define READER_COLORS(r) ((r)->components == 1 ? (r)->wide == NULL && (r)->sums == NULL : \
+	(r)->components >= 3 && (r)->wide_stride >= 1 && (r)->wide_stride <= 1 << 15 && \
+	object((r)->wide, WIDE_BYTES(r)) && object((r)->sums, sizeof(int16_t) * (r)->wide_stride))
+/* A row for each color. (A product of two variables makes proofs very slow.) */
+#define WIDE_BYTES(r) ((r)->components > 3 ? 3 * (r)->wide_stride : 2 * (r)->wide_stride)
+#define READER_PIXELS(r, img) ((img)->filter == NULL ? READER_FRAME(r, img) : READER_FILTER(r, img))
+#define READER_FRAME(r, img) ((r)->pixels == NULL && (r)->out_w == (img)->width && (r)->out_h == (img)->height)
+#define READER_FILTER(r, img) (FILTER_OF(img) && (img)->filter->w == (r)->out_w && (r)->pixel_stride == 4 * (r)->out_w && \
+	object((r)->pixels, RING * (r)->pixel_stride))
+
+/* Before the first scan there is nothing of that yet. */
+#define READER_EMPTY(r) ((r)->coefficients == NULL && (r)->samples == NULL && NOTHING_KEPT(r) && NO_LANES(r) && NO_PIXELS(r) && NO_PLANES(r))
+#define NOTHING_KEPT(r) ((r)->kept == NULL && (r)->kept_codes == NULL && (r)->kept_input == NULL)
+#define NO_LANES(r) ((r)->lane_memory[0] == NULL && (r)->lane_memory[1] == NULL && (r)->lane_memory[2] == NULL)
+#define NO_PIXELS(r) ((r)->wide == NULL && (r)->sums == NULL && (r)->pixels == NULL)
+#define NO_PLANES(r) ((r)->plane[0] == NULL && (r)->plane[1] == NULL && (r)->plane[2] == NULL)
+#define RESULT_EMPTY(img) ((img)->frame == NULL && (img)->planes == NULL && (img)->filter == NULL)
+
+/* What changes before the first scan, while the header of the file is read, */
+#define READER_BEGINS(r, img) FIELDS(r, w, base), whole((r)->codes), whole((r)->scan), FIELDS(r, coefficients, lane_size), PICTURE_BEGINS(img)
+#define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, FIELDS(img, resized, pad_y), (img)->profile, RESULT_START(img)
+#define ROWS_START(r) FIELDS(r, coefficients, sample_room)
+#define PIXELS_START(r) FIELDS(r, wide, pixel_stride)
+#define PLANES_START(r) bytes((r)->plane, sizeof((r)->plane))
+#define KEPT_START(r) FIELDS(r, kept, kept_input)
+#define RESULT_START(img) pointer((img)->frame), pointer((img)->planes), pointer((img)->filter)
+/* and afterwards: the numbers of the reader, */
+#define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input)
+#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, profile_size), whole((r)->codes)
+#define ALL_SEEN(r) SEEN(r, 0), SEEN(r, 1), SEEN(r, 2), SEEN(r, 3)
+#define SEEN(r, i) FIELDS(&(r)->component[i], quant, seen)
+/* and its memory. A loop accepts only one place behind each condition. */
+#define MEMORY_CHANGES(r) IF_ANY((r)->coefficients); IF_ANY((r)->kept); IF_ANY((r)->kept_codes); IF_ANY((r)->kept_input); LANE_MEMORY(r)
+#define LANE_MEMORY(r) IF_ANY((r)->lane_memory[0]); IF_ANY((r)->lane_memory[1]); IF_ANY((r)->lane_memory[2])
+
+/* What a row of the result changes, */
+#define RESULT_CHANGES(r, img) FIELDS(r, row, first_row); IF_ANY((r)->samples); \
+	HAS_PLANES(img) && IF_ANY((img)->planes); PLANE_PARTS(HAS_PLANES(img), (r)->plane[0]); \
+	PLANE_PARTS(HAS_PLANES(img), (r)->plane[1]); PLANE_PARTS(HAS_PLANES(img), (r)->plane[2]); \
+	!HAS_PLANES(img) && IF_ANY((r)->wide); !HAS_PLANES(img) && IF_ANY((r)->sums); !HAS_PLANES(img) && IF_ANY((r)->pixels); \
+	!HAS_PLANES(img) && IF_ANY((img)->frame); FILTER_PARTS(!HAS_PLANES(img), (img)->filter)
+#define PLANE_PARTS(when, p) when && (p) != NULL: FIELDS(p, done, window); \
+	when && (p) != NULL && (p)->sums != NULL: whole((p)->sums); when && (p) != NULL && (p)->lines != NULL: whole((p)->lines)
+#define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
+	when && (f) != NULL && (f)->line != NULL: whole((f)->line); when && (f) != NULL && (f)->held != NULL: whole((f)->held); \
+	when && (f) != NULL && (f)->sums != NULL: whole((f)->sums); when && (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
+	when && (f) != NULL && (f)->kept != NULL: whole((f)->kept)
+/* and what is true again behind it */
+#define RESULT_STATE(r, img) (HAS_PLANES(img) ? PLANES_STATE(r) : (img)->filter == NULL || FILTER_STATE((img)->filter))
+#define PLANES_STATE(r) (PLANE_STATE((r)->plane[0]) && ((r)->components == 1 || (PLANE_STATE((r)->plane[1]) && PLANE_STATE((r)->plane[2]))))
+
+/* Its memory at any time */
+#define READER_OWNED(r) (OWNED((r)->coefficients) && OWNED((r)->samples) && OWNED((r)->kept) && OWNED((r)->kept_codes) && OWNED((r)->kept_input) && \
+	OWNED((r)->lane_memory[0]) && OWNED((r)->lane_memory[1]) && OWNED((r)->lane_memory[2]) && OWNED((r)->wide) && OWNED((r)->sums) && OWNED((r)->pixels) && \
+	ANY_PLANE((r)->plane[0]) && ANY_PLANE((r)->plane[1]) && ANY_PLANE((r)->plane[2]))
+#define ANY_PLANE(p) ((p) == NULL || (object(p, sizeof(Plane)) && PLANE_OWNED(p)))
+#define READER_MEMORY(r) (r)->coefficients, (r)->samples, (r)->kept, (r)->kept_codes, (r)->kept_input, \
+	(r)->lane_memory[0], (r)->lane_memory[1], (r)->lane_memory[2], (r)->wide, (r)->sums, (r)->pixels; PLANE_MEMORY((r)->plane[0]); PLANE_MEMORY((r)->plane[1]); PLANE_MEMORY((r)->plane[2])
+#define PLANE_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->offsets, (p)->weights, (p)->sums, (p)->lines
+
+/* All readers share some tables. Only jpeg-reader.c can see and change them. So
+ * only its own proofs need to know that they change. */
+#ifndef JPEG_TABLES
+#define JPEG_TABLES
+#endif
+
+/* ---- Functions ---- */
+
+JpegReader *jpeg_reader_new(void)
+PROMISE(
+	writes(JPEG_TABLES) writes(heap)
+	gives(returned == NULL || (object(returned, sizeof(JpegReader)) && COMPONENTS(returned) && !returned->started && READER_INPUT(returned) && READER_EMPTY(returned)))
+);
+void jpeg_reader_free(JpegReader *r)
+PROMISE(
+	needs(r == NULL || (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r)))
+	writes(heap)
+	frees(r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input,
+		r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels;
+		r != NULL && PLANE_MEMORY(r->plane[0]); r != NULL && PLANE_MEMORY(r->plane[1]); r != NULL && PLANE_MEMORY(r->plane[2]))
+);
 
 /* Continue with what was added to img->src since the last time. It has to
  * start with the first marker. whole: there won't be more. Returns 0 once
- * img->frame is complete, JPEG_MORE if it isn't, 413 if it is too large, or
+ * the result is complete, JPEG_MORE if it isn't, 413 if it is too large, or
  * 415 for everything that is left to libjpeg. That includes damaged files,
- * except for large ones with several scans. Those return 422. */
-int jpeg_reader_push(JpegReader *r, Image *img, int whole);
+ * except for large ones with several scans. Those return 422.
+ * Proof: cases FOR_PLANES */
+int jpeg_reader_push(JpegReader *r, Image *img, int whole)
+PROMISE(
+	needs(object(img, sizeof(Image)) && object(img->src, img->len) && READER(r, img))
+	writes(JPEG_TABLES)
+	writes(heap, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r); !r->started: READER_BEGINS(r, img))
+	gives(COMPONENTS(r))
+	gives(before(r->started) ? r->started && RESULT_STATE(r, img) : r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img))
+);
 
 /* How many rows are complete */
-int jpeg_reader_rows(const JpegReader *r);
+int jpeg_reader_rows(const JpegReader *r)
+PROMISE(needs(object(r, sizeof(JpegReader))) writes());
 
 /* The size at which to decode for a reduced picture: 1, 2, 4 or 8 samples
  * for a block of 8 */
-int jpeg_scale(int w, int h, int out_w, int out_h);
+int jpeg_scale(int w, int h, int out_w, int out_h)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
+	writes()
+	gives(returned == 1 || returned == 2 || returned == 4 || returned == 8)
+);
