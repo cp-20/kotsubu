@@ -2,8 +2,9 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <webp/demux.h>
+#include <webp/mux_types.h>
 #include "rect.h"
+#include "webp-file.h"
 
 enum { KEPT = 5 };
 
@@ -23,7 +24,7 @@ typedef struct {
 	Rect last;
 	union {
 		struct {
-			WebPDemuxer *file;
+			WebpFile file;
 			int alone;           /* There is nothing around the last frame. */
 		} webp;
 		struct {

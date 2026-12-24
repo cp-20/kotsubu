@@ -16,7 +16,6 @@
 #include <png.h>
 #include <zlib.h>
 #include <webp/decode.h>
-#include <webp/demux.h>
 #include <webp/encode.h>
 
 #include "bmp.h"
@@ -570,14 +569,14 @@ take_part(void *to, const uint8_t *rows, int stride, int count)
 }
 
 static int
-read_part(WebpRows *t, const uint8_t *data, size_t size, int w, int h)
+read_part(WebpRows *t, const WebpPicture *p, int w, int h)
 {
 	t->row = calloc(w, 4);
 	if (!t->row)
 		return 413;
 	for (int y = 0; y < t->part.y; y++)
 		take_webp(t, (const uint8_t *) t->row, 0, 1);
-	const int status = webp_read(data, size, take_part, t);
+	const int status = webp_read(t->img->src, p, take_part, t);
 	memset(t->row, 0, 4 * w);
 	for (int y = t->part.y + t->part.h; !status && y < h; y++)
 		take_webp(t, (const uint8_t *) t->row, 0, 1);
@@ -585,67 +584,34 @@ read_part(WebpRows *t, const uint8_t *data, size_t size, int w, int h)
 	return status;
 }
 
-/* An animation with a single frame is a still picture. */
-static int
-read_only_frame(const Image *img, WebPData *data, Rect *part, int *alpha)
-{
-	WebPDemuxer *const file = WebPDemux(&(WebPData) { img->src, img->len });
-	const int frames = file ? WebPDemuxGetI(file, WEBP_FF_FRAME_COUNT) : 0;
-	WebPIterator f;
-	int status = frames > 1 ? 416 : 422;
-	if (frames == 1 && WebPDemuxGetFrame(file, 1, &f)) {
-		*data = f.fragment;
-		*part = (Rect) { f.x_offset, f.y_offset, f.width, f.height };
-		*alpha = f.has_alpha;
-		status = 0;
-		WebPDemuxReleaseIterator(&f);
-	}
-	WebPDemuxDelete(file);
-	return status;
-}
-
 static int
 read_webp(Image *img)
 {
-	WebPBitstreamFeatures f;
-	if (WebPGetFeatures(img->src, img->len, &f) != VP8_STATUS_OK)
-		return 422;
-	WebPData data = { img->src, img->len };
-	Rect part = { 0, 0, f.width, f.height };
-	int status = f.has_animation ? read_only_frame(img, &data, &part, &f.has_alpha) : 0;
+	WebpFile f;
+	int status = webp_file(&f, img->src, img->len);
 	if (status)
 		return status;
-	const int whole = part.w == f.width && part.h == f.height;
-	const int lossless = f.has_animation ? data.size > 4 && data.bytes[3] == 'L' : f.format == 2;
-	int orientation = 1;
-	uint32_t length;
-	/* RIFF lengths and wasm32 words are little-endian. The file may go on
-	 * with something else. */
-	memcpy(&length, img->src + 4, 4);
-	const size_t end = length < img->len - 8 ? length + 8 : img->len;
-	for (size_t pos = 12; pos + 8 <= end;) {
-		const uint8_t *chunk = img->src + pos;
-		memcpy(&length, chunk + 4, 4);
-		if (length > end - pos - 8)
-			return 422;
-		if (!memcmp(chunk, "EXIF", 4)) {
-			orientation = exif_orientation(chunk + 8, length);
-		}
-		if (!memcmp(chunk, "ICCP", 4) && (status = save_profile(img, chunk + 8, length)))
-			return status;
-		pos += 8 + length + (length & 1);
-	}
+	if (f.frames > 1)
+		return 416;
+	/* An animation with a single frame is a still picture. */
+	WebpFrame only = { .place = { 0, 0, f.w, f.h }, .picture = f.still };
+	if (f.frames && (status = webp_frame(&f, img->src, &only)))
+		return status;
+	const int whole = only.place.w == f.w && only.place.h == f.h;
+	const int orientation = f.exif.at ? exif_orientation(img->src + f.exif.at, f.exif.size) : 1;
+	if (f.profile.at && (status = save_profile(img, img->src + f.profile.at, f.profile.size)))
+		return status;
 	img->transpose = orientation >= 5;
-	if ((status = dimensions(img, f.width, f.height)))
+	if ((status = dimensions(img, f.w, f.h)))
 		return status;
 	const Image before = *img;
-	for (int alpha = f.has_alpha || !whole;; alpha = 1) {
-		if ((status = prepare(img, f.width, f.height, orientation, alpha)))
+	for (int alpha = only.picture.translucent || !whole;; alpha = 1) {
+		if ((status = prepare(img, f.w, f.h, orientation, alpha)))
 			return status;
 		uint32_t all = 0xff000000;
 		WebpRows to = { .img = img, .next = (uint32_t *) img->frame, .opaque = alpha ? 0 : 0xff000000,
-			.all = lossless && !alpha ? &all : NULL, .part = part };
-		status = whole ? webp_read(data.bytes, data.size, take_webp, &to) : read_part(&to, data.bytes, data.size, f.width, f.height);
+			.all = only.picture.lossless && !alpha ? &all : NULL, .part = only.place };
+		status = whole ? webp_read(img->src, &only.picture, take_webp, &to) : read_part(&to, &only.picture, f.w, f.h);
 		/* A lossless picture says whether it has alpha, but that is only a hint. */
 		if (status || all >> 24 == 255)
 			return status;

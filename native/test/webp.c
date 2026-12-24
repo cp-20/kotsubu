@@ -5,6 +5,7 @@
  * small pictures reach them. */
 #include <webp/decode.h>
 #include <webp/encode.h>
+#include <webp/demux.h>
 #include "check.h"
 
 static unsigned window, added, groups_size;
@@ -586,7 +587,8 @@ compare(File f, File same, const char *name, int whole)
 		VP8Transform = exact_transform;
 		const int good = !!WebPDecodeBGRAInto(same.data, same.size, expected, size, 4 * w);
 		VP8Transform = usual;
-		const int status = webp_read(f.data, f.size, take, &t);
+		WebpFile about;
+		const int status = webp_file(&about, f.data, f.size) ? 422 : webp_read(f.data, &about.still, take, &t);
 		if (status != (good ? 0 : 422))
 			fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
 		else if (good && (t.y != h || memcmp(expected, t.pixels, size))) {

@@ -38,11 +38,11 @@ static VP8StatusCode
 open_alpha(Reader *r, const uint8_t *data, size_t size, int w, int h)
 {
 	ALPHDecoder *const a = &r->alpha;
-	/* The method, the filter, a hint, and two bits which must be zero */
+	/* The method, the filter, and four bits that don't matter */
 	const int head = size ? *data : 255;
 	a->method = head & 3;
 	a->filter = head >> 2 & 3;
-	if (a->method > ALPHA_LOSSLESS_COMPRESSION || head >> 5)
+	if (a->method > ALPHA_LOSSLESS_COMPRESSION)
 		return VP8_STATUS_BITSTREAM_ERROR;
 	a->width = w;
 	a->height = h;
@@ -108,7 +108,7 @@ put_lossless(const VP8Io *io, WebPDecParams *params)
 /* ---- Pictures ---- */
 
 static VP8StatusCode
-read_lossy(Reader *r, const WebPHeaderStructure *head, VP8Io *io)
+read_lossy(Reader *r, const uint8_t *file, Span alpha, VP8Io *io)
 {
 	VP8Decoder *const dec = VP8New();
 	if (!dec)
@@ -116,8 +116,8 @@ read_lossy(Reader *r, const WebPHeaderStructure *head, VP8Io *io)
 	VP8StatusCode status = VP8_STATUS_OK;
 	if (!VP8GetHeaders(dec, io))
 		status = dec->status;
-	else if (head->alpha_data)
-		status = open_alpha(r, head->alpha_data, head->alpha_data_size, io->width, io->height);
+	else if (alpha.at)
+		status = open_alpha(r, file + alpha.at, alpha.size, io->width, io->height);
 	if (status == VP8_STATUS_OK) {
 		r->stride = 4 * io->width;
 		r->rows = malloc((size_t) MOST_ROWS * r->stride);
@@ -155,23 +155,19 @@ read_lossless(Reader *r, VP8Io *io)
 }
 
 int
-webp_read(const uint8_t *data, size_t size, TakeRows *take, void *to)
+webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
 {
-	WebPHeaderStructure head = { .data = data, .data_size = size, .have_all_data = 1 };
-	VP8StatusCode status = WebPParseHeaders(&head);
-	if (status == VP8_STATUS_OK) {
-		Reader r = { .take = take, .to = to };
-		VP8Io io;
-		WebPResetDecParams(&r.params);
-		r.params.output = &r.buffer;
-		if (!WebPInitDecBuffer(&r.buffer) || !VP8InitIo(&io))
-			return 422;
-		r.buffer.colorspace = MODE_BGRA;
-		WebPInitCustomIo(&r.params, &io);
-		io.data = data + head.offset;
-		io.data_size = size - head.offset;
-		status = head.is_lossless ? read_lossless(&r, &io) : read_lossy(&r, &head, &io);
-	}
+	Reader r = { .take = take, .to = to };
+	VP8Io io;
+	WebPResetDecParams(&r.params);
+	r.params.output = &r.buffer;
+	if (!WebPInitDecBuffer(&r.buffer) || !VP8InitIo(&io))
+		return 422;
+	r.buffer.colorspace = MODE_BGRA;
+	WebPInitCustomIo(&r.params, &io);
+	io.data = file + p->data.at;
+	io.data_size = p->data.size;
+	const VP8StatusCode status = p->lossless ? read_lossless(&r, &io) : read_lossy(&r, file, p->alpha, &io);
 	return status == VP8_STATUS_OK ? 0 : status == VP8_STATUS_OUT_OF_MEMORY ? 413 : 422;
 }
 
@@ -180,29 +176,23 @@ webp_read(const uint8_t *data, size_t size, TakeRows *take, void *to)
 int
 webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 {
-	WebPDemuxer *const file = WebPDemux(&(WebPData) { data, size });
-	*a = (Animation) { .data = data, .size = size, .orientation = 1, .rgba = rgba, .webp.file = file };
-	if (!file || !(WebPDemuxGetI(file, WEBP_FF_FORMAT_FLAGS) & ANIMATION_FLAG))
+	*a = (Animation) { .data = data, .size = size, .orientation = 1, .rgba = rgba };
+	WebpFile *const f = &a->webp.file;
+	if (webp_file(f, data, size) || !f->frames)
 		return 422;
-	a->w = WebPDemuxGetI(file, WEBP_FF_CANVAS_WIDTH);
-	a->h = WebPDemuxGetI(file, WEBP_FF_CANVAS_HEIGHT);
-	a->frames = WebPDemuxGetI(file, WEBP_FF_FRAME_COUNT);
-	a->plays = WebPDemuxGetI(file, WEBP_FF_LOOP_COUNT);
-	a->background = WebPDemuxGetI(file, WEBP_FF_BACKGROUND_COLOR);
-	if (!a->frames)
-		return 422;
+	a->w = f->w;
+	a->h = f->h;
+	a->frames = f->frames;
+	a->plays = f->plays;
+	a->background = f->background;
 	if (!acceptable(a->w, a->h, MOST_CANVAS))
 		return 413;
-	WebPChunkIterator i;
-	if (WebPDemuxGetChunk(file, "EXIF", 1, &i)) {
-		a->orientation = exif_orientation(i.chunk.bytes, i.chunk.size);
-		WebPDemuxReleaseChunkIterator(&i);
-	}
-	if (WebPDemuxGetChunk(file, "ICCP", 1, &i)) {
+	if (f->exif.at)
+		a->orientation = exif_orientation(data + f->exif.at, f->exif.size);
+	if (f->profile.at) {
 		Image found = { 0 };
-		const int status = save_profile(&found, i.chunk.bytes, i.chunk.size);
+		const int status = save_profile(&found, data + f->profile.at, f->profile.size);
 		a->profile = found.profile;
-		WebPDemuxReleaseChunkIterator(&i);
 		if (status)
 			return status;
 	}
@@ -213,7 +203,6 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 void
 webp_close(Animation *a)
 {
-	WebPDemuxDelete(a->webp.file);
 	WebPDataClear(&a->profile);
 	free(a->canvas);
 	*a = (Animation) { 0 };
@@ -253,26 +242,22 @@ draw(void *to, const uint8_t *rows, int stride, int count)
 int
 webp_next(Animation *a, int *duration)
 {
-	WebPIterator f;
-	if (a->index >= a->frames || !WebPDemuxGetFrame(a->webp.file, a->index + 1, &f))
+	WebpFrame f;
+	if (a->index >= a->frames || webp_frame(&a->webp.file, a->data, &f))
 		return 422;
 	*duration = f.duration;
-	const Rect r = { f.x_offset, f.y_offset, f.width, f.height }, last = a->last;
-	const int blend = f.blend_method == WEBP_MUX_BLEND, full = r.w == a->w && r.h == a->h;
+	const Rect r = f.place, last = a->last;
+	const int full = r.w == a->w && r.h == a->h;
 	for (int y = 0; a->gone && y < last.h; y++)
 		memset(a->canvas + (size_t) (last.y + y) * a->w + last.x, 0, 4 * last.w);
-	/* The header of a lossless frame may be wrong about alpha. The format says
-	 * that this is only a hint. */
-	const int opaque = !f.has_alpha && f.fragment.size > 4 && f.fragment.bytes[3] != 'L';
 	/* Such a frame replaces the canvas, or is the only one on it. */
-	const int alone = a->index == 0 || (full && (opaque || !blend)) ||
+	const int alone = a->index == 0 || (full && ((!f.picture.lossless && !f.picture.translucent) || !f.blend)) ||
 		(a->gone && (a->webp.alone || (last.w == a->w && last.h == a->h)));
-	Drawing d = { a, r, r.y, blend && !alone };
-	const int status = webp_read(f.fragment.bytes, f.fragment.size, draw, &d);
+	Drawing d = { a, r, r.y, f.blend && !alone };
+	const int status = webp_read(a->data, &f.picture, draw, &d);
 	a->index++;
 	a->last = r;
-	a->gone = f.dispose_method == WEBP_MUX_DISPOSE_BACKGROUND;
+	a->gone = f.gone;
 	a->webp.alone = alone;
-	WebPDemuxReleaseIterator(&f);
 	return status;
 }

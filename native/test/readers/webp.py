@@ -274,7 +274,7 @@ def lengths():
     return riff(chunk(b"VP8L", bits.bytes())), still(np.array(pixels).reshape(h, w, 4))
 
 
-NOBODY = dict.fromkeys(("libwebp", "pillow", "ffmpeg", "ours"), "refused")
+NOBODY = dict.fromkeys(("libwebp", "pillow", "ffmpeg"), "refused")
 UNKNOWN = chunk(b"abcd", b"odd")
 BLACK = [*only(0), *only(0), *only(255), *only(0)]          # codes for red, blue, alpha and distances
 
@@ -290,7 +290,7 @@ def simple_cases():
     yield "padding that isn't zero", riff(picture, UNKNOWN[:-1] + b"x"), whole, {}
     yield "EXIF behind a simple file", riff(picture, exif(6)), still(p, orientation=6), {}
     yield "more bytes behind the last pixel", riff(lossless(p, more=b"12345")), whole, {}
-    yield "no alpha hint, but alpha", riff(lossless(p, 0)), whole, {"pillow": "other", "ours": "other"}
+    yield "no alpha hint, but alpha", riff(lossless(p, 0)), whole, {"pillow": "other"}
 
     # Codes and copies which programs rarely write. The first 3 bits say that there's no transform, no cache and one group.
     def green(*values):
@@ -317,7 +317,7 @@ def extended_cases():
     refused = {"pillow": "refused"}
     yield "extended", riff(head, picture), whole, {}
     yield "extended, without the flag for alpha", riff(vp8x(0, 5, 3), picture), whole, {}
-    yield "extended, no alpha hint", riff(head, lossless(p, 0)), whole, {"pillow": "other", "ours": "other"}
+    yield "extended, no alpha hint", riff(head, lossless(p, 0)), whole, {"pillow": "other"}
     yield "all flags without their chunks", riff(vp8x(ICC | ALPHA | EXIF | XMP, 5, 3), picture), whole, {}
     for bit in (1, 64, 128):
         yield f"reserved flag {bit}", riff(vp8x(ALPHA | bit, 5, 3), picture), whole, refused
@@ -340,12 +340,12 @@ def extended_cases():
         yield f"a profile {name}", riff(vp8x(ICC | ALPHA, 5, 3), first, picture), still(p, profile=first[8:8 + first[4]]), {}
     yield "two profiles", riff(vp8x(ICC | ALPHA, 5, 3), profile, icc(136), picture), still(p, profile=profile[8:]), {}
     yield "two profiles, and the first one is for gray", riff(vp8x(ICC | ALPHA, 5, 3), gray, profile, picture), still(
-        p, profile=gray[8:]), {"ours": "other"}
+        p, profile=gray[8:]), {}
     for n in range(1, 10):
         turned = exif(n, rng.choice([b"", b"Exif\0\0"]), rng.random() < 0.5)
         yield f"orientation {n}", riff(vp8x(ALPHA | EXIF, 5, 3), picture, turned), still(p, orientation=n if n < 9 else 1), {}
     yield "EXIF data that nobody can read", riff(vp8x(ALPHA | EXIF, 5, 3), picture, chunk(b"EXIF", b"II")), whole, {}
-    yield "two EXIF chunks", riff(vp8x(ALPHA | EXIF, 5, 3), picture, exif(3), exif(2)), still(p, orientation=3), {"ours": "other"}
+    yield "two EXIF chunks", riff(vp8x(ALPHA | EXIF, 5, 3), picture, exif(3), exif(2)), still(p, orientation=3), {}
 
 
 def random_frames(count):
@@ -369,7 +369,7 @@ def animated_cases():
     p, q, small = noise(5, 3), noise(5, 3), noise(3, 2)
     canvas = [0, 0, 5, 3]
     head = vp8x(ANIMATION | ALPHA, 5, 3)
-    refused = {"pillow": "refused", "ours": "refused"}
+    refused = {"pillow": "refused"}
     yield "one frame", riff(head, anim(), anmf(0, 0, 5, 3, 70, 0, lossless(p))), film(
         5, 3, (canvas, p, True, "keep", 70), plays=None), {}
     yield "one small frame", riff(head, anim(4), anmf(2, 0, 3, 2, 2 ** 24 - 1, 3, lossless(small))), film(
@@ -392,7 +392,7 @@ def animated_cases():
 
     yield "animation without the flag for alpha", riff(vp8x(ANIMATION, 5, 3), *two), result, {"pillow": "other"}
     yield "metadata of an animation without flags", riff(head, profile, *two, exif(2)), film(
-        5, 3, *both, orientation=2, profile=profile[8:]), {"ours": "other"}
+        5, 3, *both, orientation=2, profile=profile[8:]), {}
     for bit in (1, 64, 128):
         yield f"reserved flag {bit} of an animation", riff(vp8x(ANIMATION | ALPHA | bit, 5, 3), *two), result, refused
     yield "more bytes in VP8X of an animation", riff(vp8x(ANIMATION | ALPHA, 5, 3, b"more"), *two), result, refused
@@ -400,12 +400,12 @@ def animated_cases():
     yield "ALPH in front of a frame's lossless picture", with_second(chunk(b"ALPH", bytes(16)), lossless(q)), result, refused
     yield "EXIF inside of a frame", riff(
         vp8x(ANIMATION | ALPHA | EXIF, 5, 3), anim(1), first, anmf(0, 0, 5, 3, 40, 2, lossless(q), exif(3)), exif(2)), film(
-        5, 3, *both, orientation=2), {"ours": "other"}
+        5, 3, *both, orientation=2), {}
     blended = anmf(0, 0, 5, 3, 40, 0, lossless(q, 0))
     yield "a frame in front of others, without the alpha hint", riff(head, anim(1), first, blended), film(
         5, 3, both[0], (canvas, q, True, "keep", 40)), {"pillow": "other"}
     yield "a single frame without the alpha hint", riff(head, anim(1), blended), film(
-        5, 3, (canvas, q, True, "keep", 40)), {"ours": "other"}
+        5, 3, (canvas, q, True, "keep", 40)), {}
 
 
 # ---- Lossy pictures with alpha ----
@@ -458,8 +458,8 @@ def damaged_containers():
     yield "no chunk", riff(), "a file has a chunk", set()
     yield "3 more bytes", riff(picture, b"abc"), MISSING, DECODERS
     yield "no padding", riff(picture, UNKNOWN[:-1]), "a byte follows a chunk of an odd size", DECODERS
-    yield "unknown chunk in front", riff(UNKNOWN, picture), "a file begins with VP8X or its picture", {"ffmpeg"}
-    yield "ALPH in front of a simple file", riff(alpha, vp8), "a file begins with VP8X or its picture", {"ffmpeg"}
+    yield "unknown chunk in front", riff(UNKNOWN, picture), "a file begins with VP8X or its picture", {"ours", "ffmpeg"}
+    yield "ALPH in front of a simple file", riff(alpha, vp8), "a file begins with VP8X or its picture", {"ours", "ffmpeg"}
     yield "short VP8X", riff(head[:4] + (9).to_bytes(4, "little") + head[8:], picture), MISSING, {"ffmpeg"}
     yield "two VP8X", riff(head, head, picture), "only the first chunk is VP8X", {"libwebp", "ours"}
     yield "VP8X behind the picture", riff(picture, head), order, {"libwebp", "ours", "pillow"}
@@ -488,16 +488,17 @@ def damaged_animations():
     yield "two ANIM", riff(head, anim(), anim(), frame), "an animation has one ANIM chunk", demuxer
     yield "short ANIM", riff(head, chunk(b"ANIM", bytes(4)), frame), MISSING, set()
     yield "no frame", riff(head, anim()), "an animation has frames", set()
-    yield "ANIM behind a frame", riff(head, frame, anim()), order, set()
+    yield "ANIM behind a frame", riff(head, frame, anim()), order, {"ours"}
     yield "a profile behind ANIM", riff(head, anim(), icc(140), frame), order, demuxer
-    for name, content in (("a picture behind the frames", [frame, picture]), ("only a still picture", [picture])):
-        yield name, riff(head, anim(), *content), "the pictures of an animation are in its frames", {"ffmpeg"}
+    outside = "the pictures of an animation are in its frames"
+    yield "a picture behind the frames", riff(head, anim(), frame, picture), outside, {"ours", "ffmpeg"}
+    yield "only a still picture", riff(head, anim(), picture), outside, {"ffmpeg"}
     yield "a frame outside", with_frame(2, 0, 5, 3, picture), "a frame is inside of the canvas", set()
     yield "a frame of the wrong size", with_frame(0, 0, 4, 3, picture), "a frame has the size of its picture", demuxer
     yield "a frame without a picture", with_frame(0, 0, 5, 3), one, set()
-    yield "a frame with two pictures", with_frame(0, 0, 5, 3, picture, picture), "only alpha is in front of a picture", set()
+    yield "a frame with two pictures", with_frame(0, 0, 5, 3, picture, picture), "only alpha is in front of a picture", {"ours"}
     yield "a short frame", riff(head, anim(), chunk(b"ANMF", bytes(14))), MISSING, set()
-    yield "3 more bytes in a frame", with_frame(0, 0, 5, 3, picture, b"abc"), MISSING, set()
+    yield "3 more bytes in a frame", with_frame(0, 0, 5, 3, picture, b"abc"), MISSING, {"ours"}
 
 
 def damaged_alpha():
@@ -643,8 +644,7 @@ def huge(data):
 
 
 def known(data):
-    """The reasons why our package shows another picture than the definition, or none. This list should become empty.
-    libwebp and ffmpeg have some of these reasons too, and no others."""
+    """The reasons why libwebp or ffmpeg shows another picture than the definition, or none"""
     parts = chunks(data[12:8 + int.from_bytes(data[4:8], "little")])
     head = parts[0][1] if parts[0][0] == b"VP8X" else bytes(10)
     moving = animated(data)
@@ -703,7 +703,6 @@ def test_valid(problems, notes):
             problems.append((name, "the definition says", {key: value for key, value in movie.items() if want.get(key) != value}))
         elif unlike(verdict, others) or not set(others) <= set(verdict):
             problems.append((name, verdict))
-        notes["known differences of our package"] += verdict.get("ours") != "same"
     return len(cases)
 
 
@@ -752,7 +751,7 @@ def test_encoders(problems, notes):
 
 
 def test_changes(problems, notes):
-    """Files with random changes. Whoever doesn't show what the definition says needs a known reason."""
+    """Files with random changes. Our package has to show what the definition says. Others need a known reason not to."""
     p, alpha = noise(5, 3), chunk(b"ALPH", bytes([5]) + rng.randbytes(15))
     metadata = [icc(140), anim(3)]
     head = vp8x(ICC | ALPHA | EXIF, 5, 3)
@@ -771,7 +770,7 @@ def test_changes(problems, notes):
             notes[text, name] += found in ("same", "read")
         # Pillow has more reasons: the flag for alpha, and unknown chunks.
         strange = unlike({name: found for name, found in verdict.items() if name != "pillow"}, {})
-        if "steps" in movie and strange and not list(known(data)):
+        if "steps" in movie and strange and ("ours" in strange or not list(known(data))):
             problems.append(("no known reason", strange, data.hex()))
     return len(files)
 

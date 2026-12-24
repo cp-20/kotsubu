@@ -17,7 +17,7 @@ declare -A sources=(
         svg/sheet svg/style svg/svg svg/text svg/values exif png-chunks'
     [exif]=exif [bmp]=bmp [resize]='resize areas lanczos' [planes]='planes lanczos' [shrink]='shrink areas lanczos'
     [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
-    [lossless]='vp8l output' [lossy]=output [webp]=exif [wide]=jpeg-wide
+    [lossless]='vp8l output' [lossy]=output [webp]='exif webp-file' [wide]=jpeg-wide
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
 names=(exif bmp svg resize planes shrink zlib png gif jpeg wide lossless lossy webp)
