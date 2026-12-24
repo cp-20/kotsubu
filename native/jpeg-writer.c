@@ -1,6 +1,6 @@
-/* From pixels to a JPEG file (ITU-T T.81). Each row of MCUs becomes squares of
- * samples, then levels, and then tokens for each scan. The best codes for
- * them are only known at the end of the picture, so the tokens wait until
+/* From pixels or planes to a JPEG file (ITU-T T.81). Each row of MCUs becomes
+ * rows of samples, then levels, and then tokens for each scan. The best codes
+ * for them are only known at the end of the picture, so the tokens wait until
  * then. They take much less room than the levels. */
 #include "jpeg-writer.h"
 #include <math.h>
@@ -52,12 +52,6 @@ load_now(const void *p)
  * JFIF says what brightness and colors are. Samples are up to 0.52 from the
  * exact values, and the same pixels always become the same samples. Colors with
  * half the size are means of four pixels. */
-
-/* Rows of samples of each component */
-typedef struct {
-	uint8_t *samples[COMPONENTS];
-	size_t stride[COMPONENTS];
-} Rows;
 
 /* Is the alpha of all pixels 255, if this is their bitwise and? */
 INLINE int
@@ -1574,7 +1568,7 @@ write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE
 	}
 	if (!(p = begin_segment(out, set->progressive ? 0xc2 : 0xc0, 6 + 3 * COMPONENTS)))
 		return 0;
-	const int per = set->quality < 90 ? 2 : 1;
+	const int per = set->quality < WHOLE_COLORS ? 2 : 1;
 	const uint8_t frame[6 + 3 * COMPONENTS] = {
 		8, set->height >> 8, set->height, set->width >> 8, set->width, COMPONENTS, 1, per << 4 | per, 0, 2, 0x11, 1, 3, 0x11, 1,
 	};
@@ -1647,7 +1641,7 @@ choose_scans(const JpegSettings *s, const Plan **plan)
 		return *plan = EVERYTHING_AT_ONCE, SCANS(EVERYTHING_AT_ONCE);
 	if (s->width * s->height <= 100 * 100)
 		return *plan = SMALL, SCANS(SMALL);
-	if (s->quality < 90)
+	if (s->quality < WHOLE_COLORS)
 		return *plan = USUAL, SCANS(USUAL);
 	if (s->quality < 97)
 		return *plan = FINE, SCANS(FINE);
@@ -1656,14 +1650,16 @@ choose_scans(const JpegSettings *s, const Plan **plan)
 
 typedef struct {
 	const JpegSettings *set;
-	uint8_t *pixels;
+	uint8_t *pixels;               /* or NULL if there are planes */
+	const uint8_t *planes;
 	int per;                       /* pixels for a sample of a color, across and down */
 	int mcus, rows;                /* MCUs in a row, and rows of them */
 	int across, down;              /* blocks of brightness with a part of the picture */
 	uint8_t steps[2][SQUARE];
 	Division division[2];
-	uint8_t *strip;                /* the samples of a row of MCUs, if they come from pixels */
-	Rows rows_of;
+	uint8_t *strip;                /* the samples of a row of MCUs, which come from pixels */
+	/* The components in the strip or the planes */
+	size_t start[COMPONENTS], stride[COMPONENTS];
 	Blocks blocks;                 /* of a row of MCUs */
 	uint16_t *tokens;
 	List *list;
@@ -1683,9 +1679,8 @@ first_block(const Writer *w, int component)
 static int
 make_samples(const Writer *w, const uint8_t *p, size_t stride, uint8_t *const *to)
 {
-	const Rows *const r = &w->rows_of;
 	const int whole = w->set->width / 16, rest = w->set->width % 16, halved = w->per == 2;
-	int opaque = halved ? halved_rows(p, stride, whole, to[0], r->stride[0], to[1], to[2]) : whole_row(p, whole, to[0], to[1], to[2]);
+	int opaque = halved ? halved_rows(p, stride, whole, to[0], w->stride[0], to[1], to[2]) : whole_row(p, whole, to[0], to[1], to[2]);
 	if (!rest)
 		return opaque;
 	uint8_t edge[2][4 * 16];
@@ -1693,15 +1688,14 @@ make_samples(const Writer *w, const uint8_t *p, size_t stride, uint8_t *const *t
 		for (int x = 0; x < 16; x++)
 			memcpy(edge[i] + 4 * x, p + i * stride + 4 * (16 * whole + (x < rest ? x : rest - 1)), 4);
 	uint8_t *const y = to[0] + 16 * whole, *const cb = to[1] + 16 / w->per * whole, *const cr = to[2] + 16 / w->per * whole;
-	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y, r->stride[0], cb, cr) : whole_row(edge[0], 1, y, cb, cr)) & opaque;
+	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y, w->stride[0], cb, cr) : whole_row(edge[0], 1, y, cb, cr)) & opaque;
 }
 
-/* The samples for a row of MCUs. All rows of a component that belong to the
- * picture come from pixels, and the last one goes on. */
+/* From pixels to the samples for a row of MCUs. All rows of a component that
+ * belong to the picture come from pixels, and the last one goes on. */
 static void
-read_row(Writer *w, int row)
+fill_strip(const Writer *w, int row)
 {
-	const Rows *const r = &w->rows_of;
 	const int width = w->set->width, per = w->per, side = SIDE * per, first = side * row;
 	const int rows = smaller(w->set->height - first, side);
 	const size_t stride = 4 * (size_t) width;
@@ -1709,7 +1703,7 @@ read_row(Writer *w, int row)
 		uint8_t *const p = w->pixels + (first + y) * stride;
 		const int more = per == 2 && y + 1 < rows;
 		uint8_t *const to[COMPONENTS] = {
-			r->samples[0] + y * r->stride[0], r->samples[1] + y / per * r->stride[1], r->samples[2] + y / per * r->stride[2],
+			w->strip + y * w->stride[0], w->strip + w->start[1] + y / per * w->stride[1], w->strip + w->start[2] + y / per * w->stride[2],
 		};
 		if (!make_samples(w, p, more ? stride : 0, to)) {
 			put_on_white(p, more ? 2 * width : width);
@@ -1718,9 +1712,19 @@ read_row(Writer *w, int row)
 	}
 	for (int c = 0; c < COMPONENTS; c++) {
 		const int all = c ? SIDE : side, ready = c ? (rows + per - 1) / per : (rows + per - 1) / per * per;
+		uint8_t *const samples = w->strip + w->start[c];
 		for (int y = ready; y < all; y++)
-			memcpy(r->samples[c] + y * r->stride[c], r->samples[c] + (ready - 1) * r->stride[c], r->stride[c]);
+			memcpy(samples + y * w->stride[c], samples + (ready - 1) * w->stride[c], w->stride[c]);
 	}
+}
+
+/* The samples of a component for a row of MCUs */
+static const uint8_t *
+samples_of(const Writer *w, int row, int component)
+{
+	if (w->strip)
+		return w->strip + w->start[component];
+	return w->planes + w->start[component] + row * SIDE * (component ? 1 : w->per) * w->stride[component];
 }
 
 /* Rows of blocks of brightness in this row of MCUs which have a part of the picture */
@@ -1760,15 +1764,15 @@ row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stri
 }
 
 static void
-make_levels(Writer *w, int row)
+make_levels(const Writer *w, int row)
 {
-	const Rows *const r = &w->rows_of;
 	const Blocks *const b = &w->blocks;
-	read_row(w, row);
+	if (w->strip)
+		fill_strip(w, row);
 	for (int y = 0; y < rows_in(w, row); y++)
-		row_levels(b, y * w->per * w->mcus, w->across, r->samples[0] + SIDE * y * r->stride[0], r->stride[0], &w->division[0]);
+		row_levels(b, y * w->per * w->mcus, w->across, samples_of(w, row, 0) + SIDE * y * w->stride[0], w->stride[0], &w->division[0]);
 	for (int c = 1; c < COMPONENTS; c++)
-		row_levels(b, first_block(w, c), w->mcus, r->samples[c], r->stride[c], &w->division[1]);
+		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c), w->stride[c], &w->division[1]);
 	if (w->set->progressive && w->scan[1].plan->low == 2)
 		find_fourth(b, 0, first_block(w, 3));
 	fill_blocks(w, row);
@@ -2035,41 +2039,26 @@ drop_tokens(Writer *w)
 		output_clear(&w->scan[i].tokens);
 }
 
-static Writer *
-new_writer(const JpegSettings *s, uint8_t *pixels)
+/* Planes have complete blocks of 16 × 16 pixels, and pixels become samples 16
+ * columns at a time. */
+static void
+place_samples(Writer *w)
 {
-	Writer *const w = calloc(1, sizeof(*w));
-	if (!w)
-		return NULL;
-	w->set = s;
-	w->pixels = pixels;
-	w->per = s->quality < 90 ? 2 : 1;
-	const int side = SIDE * w->per;
-	w->mcus = (s->width + side - 1) / side;
-	w->rows = (s->height + side - 1) / side;
-	w->across = (s->width + SIDE - 1) / SIDE;
-	w->down = (s->height + SIDE - 1) / SIDE;
-	for (int i = 0; i < 2; i++) {
-		find_steps(w->steps[i], TABLES[i], s->quality);
-		prepare_division(&w->division[i], w->steps[i]);
-	}
-	/* Pixels become samples 16 columns at a time. */
-	const size_t blocks = first_block(w, 3), across = (s->width + 15) / 16 * 16, less = across / w->per;
-	w->strip = malloc(SIDE * (w->per * across + 2 * less));
-	w->rows_of = (Rows) { { w->strip, w->strip + side * across, w->strip + side * across + SIDE * less }, { across, less, less } };
-	w->blocks.levels = malloc(blocks * SQUARE + 16);
-	for (int i = 0; i < MASKS; i++)
-		w->blocks.masks[i] = malloc((blocks + 1) * sizeof(uint64_t));
-	w->blocks.means = malloc((blocks + 8) * sizeof(int16_t));
-	w->blocks.large = malloc(blocks * SQUARE * sizeof(int16_t));
-	w->tokens = malloc(CHUNK * MOST_TOKENS * sizeof(uint16_t));
-	w->list = malloc(sizeof(*w->list));
-	return w;
+	const int per = w->per;
+	const size_t across = (w->set->width + 15) & ~15, less = across / per;
+	const size_t rows = w->planes ? (w->set->height + 15) & ~15 : SIDE * per;
+	w->stride[0] = across;
+	w->stride[1] = w->stride[2] = less;
+	w->start[1] = across * rows;
+	w->start[2] = w->start[1] + less * (rows / per);
+	if (!w->planes)
+		w->strip = malloc(w->start[2] + less * SIDE);
 }
 
 static void
 drop_writer(Writer *w)
 {
+	drop_tokens(w);
 	free(w->strip);
 	free(w->blocks.levels);
 	for (int i = 0; i < MASKS; i++)
@@ -2079,6 +2068,42 @@ drop_writer(Writer *w)
 	free(w->tokens);
 	free(w->list);
 	free(w);
+}
+
+/* Returns NULL if memory runs out. */
+static Writer *
+new_writer(const JpegSettings *s, uint8_t *pixels, const uint8_t *planes)
+{
+	Writer *const w = calloc(1, sizeof(*w));
+	if (!w)
+		return NULL;
+	w->set = s;
+	w->pixels = pixels;
+	w->planes = planes;
+	w->per = s->quality < WHOLE_COLORS ? 2 : 1;
+	const int side = SIDE * w->per;
+	w->mcus = (s->width + side - 1) / side;
+	w->rows = (s->height + side - 1) / side;
+	w->across = (s->width + SIDE - 1) / SIDE;
+	w->down = (s->height + SIDE - 1) / SIDE;
+	for (int i = 0; i < 2; i++) {
+		find_steps(w->steps[i], TABLES[i], s->quality);
+		prepare_division(&w->division[i], w->steps[i]);
+	}
+	place_samples(w);
+	const size_t blocks = first_block(w, 3);
+	Blocks *const b = &w->blocks;
+	b->levels = malloc(blocks * SQUARE + 16);
+	for (int i = 0; i < MASKS; i++)
+		b->masks[i] = malloc((blocks + 1) * sizeof(uint64_t));
+	b->means = malloc((blocks + 8) * sizeof(int16_t));
+	b->large = malloc(blocks * SQUARE * sizeof(int16_t));
+	w->tokens = malloc(CHUNK * MOST_TOKENS * sizeof(uint16_t));
+	w->list = malloc(sizeof(*w->list));
+	if ((planes || w->strip) && b->levels && b->masks[0] && b->masks[1] && b->masks[2] && b->means && b->large && w->tokens && w->list)
+		return w;
+	drop_writer(w);
+	return NULL;
 }
 
 static int
@@ -2108,12 +2133,21 @@ write_file(Writer *w, Output *out)
 int
 jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out)
 {
-	Writer *const w = new_writer(s, pixels);
+	Writer *const w = new_writer(s, pixels, NULL);
 	if (!w)
 		return 0;
-	const Blocks *const b = &w->blocks;
-	const int fine = w->strip && b->levels && b->masks[0] && b->masks[1] && b->masks[2] && b->means && b->large && w->tokens && w->list && write_file(w, out);
-	drop_tokens(w);
+	const int fine = write_file(w, out);
+	drop_writer(w);
+	return fine;
+}
+
+int
+jpeg_write_planes(const JpegSettings *s, const uint8_t *planes, Output *out)
+{
+	Writer *const w = new_writer(s, NULL, planes);
+	if (!w)
+		return 0;
+	const int fine = write_file(w, out);
 	drop_writer(w);
 	return fine;
 }

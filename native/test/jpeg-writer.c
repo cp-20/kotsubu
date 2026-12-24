@@ -27,10 +27,18 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	}
 }
 
-static uint8_t *
+/* What a file is made of: pixels, or planes with complete blocks of 16 × 16 pixels */
+typedef struct {
+	size_t size;
+	uint8_t *data;
+	int is_planes;
+} Source;
+
+static Source
 draw(int w, int h, enum Kind kind, int opaque)
 {
-	uint8_t *const pixels = malloc((size_t) w * h * 4);
+	const size_t size = (size_t) w * h * 4;
+	uint8_t *const pixels = malloc(size);
 	const unsigned base = some(1 << 24);
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
@@ -39,7 +47,35 @@ draw(int w, int h, enum Kind kind, int opaque)
 				p[c] = value_at(kind, x, y, c, base);
 			p[3] = opaque || y / 9 % 3 ? 255 : some(3) ? 0 : some(256);
 		}
-	return pixels;
+	return (Source) { size, pixels, 0 };
+}
+
+/* The size of a plane, and where it starts */
+static size_t
+find_plane(const JpegSettings *s, int component, int *stride, int *rows)
+{
+	const int half = s->quality < 90, w = (s->width + 15) / 16 * 16, h = (s->height + 15) / 16 * 16;
+	*stride = component && half ? w / 2 : w;
+	*rows = component && half ? h / 2 : h;
+	return component ? w * h + (component - 1) * (size_t) *stride * *rows : 0;
+}
+
+/* The last column and row of the picture go on up to the end of the blocks. */
+static Source
+draw_planes(const JpegSettings *s, enum Kind kind)
+{
+	int stride, rows;
+	const size_t size = find_plane(s, 3, &stride, &rows);
+	uint8_t *const planes = malloc(size);
+	const unsigned base = some(1 << 24);
+	for (int c = 0; c < 3; c++) {
+		uint8_t *const plane = planes + find_plane(s, c, &stride, &rows);
+		const int per = c && s->quality < 90 ? 2 : 1, w = (s->width + per - 1) / per, h = (s->height + per - 1) / per;
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < stride; x++)
+				plane[y * stride + x] = y < h && x < w ? value_at(kind, x, y, c, base) : plane[smaller(y, h - 1) * stride + smaller(x, w - 1)];
+	}
+	return (Source) { size, planes, 1 };
 }
 
 /* ---- What the file should have ---- */
@@ -75,13 +111,21 @@ weigh(const int sum[3], const int weights[3], int middle, int shift)
 }
 
 static Plane
-make_plane(const uint8_t *pixels, int w, int h, int component, int halved, Error *e)
+make_plane(const JpegSettings *s, const Source *source, int component)
 {
-	const int per = halved && component ? 2 : 1;
+	const uint8_t *const pixels = source->data;
+	const int w = s->width, h = s->height, halved = s->quality < 90, per = halved && component ? 2 : 1;
+	Error *const e = &samples[per == 2];
 	static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
 	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per;
 	Plane p = { across, (rows + 7) / 8 * 8, NULL };
+	const size_t start = source->is_planes ? find_plane(s, component, &p.w, &p.h) : 0;
 	p.samples = malloc((size_t) p.w * p.h * sizeof(int));
+	if (source->is_planes) {
+		for (int i = 0; i < p.w * p.h; i++)
+			p.samples[i] = source->data[start + i];
+		return p;
+	}
 	for (int y = 0; y < p.h; y++)
 		for (int x = 0; x < p.w; x++) {
 			int sum[3] = { 0 };
@@ -201,7 +245,7 @@ frame_marker(const uint8_t *file)
 
 /* Returns what is wrong with a file, or NULL. */
 static const char *
-check_file(const uint8_t *file, size_t size, const JpegSettings *s, const uint8_t *pixels)
+check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source *source)
 {
 	static Errors errors;
 	struct jpeg_decompress_struct c;
@@ -237,7 +281,7 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const uint8_
 		uint16_t steps[2][64];
 		usual_steps(s->quality, steps);
 		for (int i = 0; i < 3 && !wrong; i++) {
-			planes[i] = make_plane(pixels, s->width, s->height, i, per == 2, &samples[i && per == 2]);
+			planes[i] = make_plane(s, source, i);
 			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);
@@ -262,16 +306,15 @@ joined(const Output *o)
 	return all;
 }
 
-/* The file for a copy of these pixels */
+/* The file for a copy of the source */
 static uint8_t *
-write_copy(const JpegSettings *s, const uint8_t *pixels, size_t *size)
+write_copy(const JpegSettings *s, const Source *source, size_t *size)
 {
-	const size_t n = (size_t) s->width * s->height * 4;
-	uint8_t *const copy = malloc(n);
-	memcpy(copy, pixels, n);
+	uint8_t *const copy = malloc(source->size);
+	memcpy(copy, source->data, source->size);
 	Output out = { 0 };
 	uint8_t *file = NULL;
-	if (jpeg_write(s, copy, &out)) {
+	if (source->is_planes ? jpeg_write_planes(s, copy, &out) : jpeg_write(s, copy, &out)) {
 		*size = out.size;
 		file = joined(&out);
 	}
@@ -281,25 +324,24 @@ write_copy(const JpegSettings *s, const uint8_t *pixels, size_t *size)
 }
 
 static void
-check(const JpegSettings *s, enum Kind kind, int opaque)
+check(const JpegSettings *s, enum Kind kind, Source source)
 {
-	uint8_t *const pixels = draw(s->width, s->height, kind, opaque);
 	size_t size = 0, other_size = 0;
-	uint8_t *const file = write_copy(s, pixels, &size);
-	const char *wrong = file ? check_file(file, size, s, pixels) : "no file";
+	uint8_t *const file = write_copy(s, &source, &size);
+	const char *wrong = file ? check_file(file, size, s, &source) : "no file";
 	/* With less memory, the file is the same. */
 	JpegSettings careful = *s;
 	careful.careful = !s->careful;
-	uint8_t *const other = write_copy(&careful, pixels, &other_size);
+	uint8_t *const other = write_copy(&careful, &source, &other_size);
 	if (!wrong && (!other || other_size != size || memcmp(other, file, size)))
 		wrong = "the file with less memory";
 	if (wrong)
 		fail("%d x %d, quality %d, %s, kind %d%s, profile %zu: %s", s->width, s->height, s->quality, s->progressive ? "progressive" : "baseline",
-			kind, opaque ? "" : " with alpha", s->profile_size, wrong);
+			kind, source.is_planes ? " as planes" : "", s->profile_size, wrong);
 	pictures++;
 	free(other);
 	free(file);
-	free(pixels);
+	free(source.data);
 }
 
 int
@@ -311,7 +353,7 @@ main(int argc, char **argv)
 		profile[i] = some(256);
 	/* Hundreds of levels in a row that aren't new in scans of last bits */
 	for (int quality = 95; quality <= 100; quality++)
-		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, 1);
+		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
 	/* All sizes up to some MCUs, and random ones */
 	for (int i = 0; i < count; i++) {
 		const int shape = some(40), quality = some(4) ? 1 + some(100) : 86 + some(15);
@@ -325,7 +367,11 @@ main(int argc, char **argv)
 			s.profile = profile;
 			s.profile_size = some(2) ? 1 + some(4000) : SIZES[some(5)];
 		}
-		check(&s, some(KINDS), some(3));
+		const enum Kind kind = some(KINDS);
+		if (i < 40 * 20 || some(3))
+			check(&s, kind, draw(s.width, s.height, kind, some(3)));
+		if (i < 40 * 20 || !some(3))
+			check(&s, kind, draw_planes(&s, kind));
 	}
 	printf("%ld pictures with %ld levels of more than 7 bits. Samples are up to %.3f from the exact ones, and colors with half the size %.3f.\n",
 		pictures, large_levels, samples[0].most, samples[1].most);

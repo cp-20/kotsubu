@@ -5,9 +5,12 @@
 #include <stdint.h>
 #include "output.h"
 
+/* From this quality on, colors have the full size, and below half of it. */
+enum { WHOLE_COLORS = 90 };
+
 typedef struct {
 	int width, height;           /* 1 to 65535 */
-	int quality;                 /* 1 to 100. Below 90, colors have half the size. */
+	int quality;                 /* 1 to 100 */
 	int progressive;
 	int careful;                 /* needs less memory, and more time */
 	const uint8_t *profile;      /* an ICC profile, or NULL */
@@ -18,3 +21,7 @@ typedef struct {
  * gaps. JPEG has no alpha, so the picture stands in front of white. The pixels
  * change on the way. Returns 0 if memory runs out. */
 int jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
+/* The same for the planes of a photo: brightness, then both colors. Each plane
+ * has complete blocks of 16 × 16 pixels, and repeats the last ones of the picture
+ * behind it. */
+int jpeg_write_planes(const JpegSettings *s, const uint8_t *planes, Output *out);
