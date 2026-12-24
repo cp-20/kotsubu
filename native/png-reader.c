@@ -443,7 +443,7 @@ PROMISE(
 /* The level of each sample, if colors between 0 and 1 have to get this power. Level k
  * begins at the sample whose power is in the middle between k - 1 and k. */
 static void
-find_levels(uint8_t *levels, int largest, double power)
+gamma_levels(uint8_t *levels, int largest, double power)
 PROMISE(
 	needs((largest == 255 || largest == 65535) && object(levels, largest + 1))
 	writes(whole(levels))
@@ -537,7 +537,7 @@ PROMISE(
 	if (!(r->levels = malloc(largest + 1)))
 		return 413;
 	/* Usual screens show samples with the power 2.2. */
-	find_levels(r->levels, largest, 100000 / (r->gamma * 2.2));
+	gamma_levels(r->levels, largest, 100000 / (r->gamma * 2.2));
 	for (int i = 0; i < r->entries; i++)
 	COUNTS(i, r->entries, bytes(r->table, sizeof(r->table)))
 		r->table[i] = corrected(r->levels, r->table[i]);

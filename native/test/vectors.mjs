@@ -36,7 +36,7 @@ const tested = {
     'jpeg-steps.h': 'fill_steps copy_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'load_now all_opaque whole_row add_neighbours halved_rows transform_down transform_across transpose levels_of find_levels mark_large keep_large '
+    'jpeg-writer.c': 'load_now all_ones whole_row add_neighbours halved_rows transform_down transform_across transpose levels_of find_levels mark_large keep_large '
       + 'reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed mean_kinds store_pairs mean_tokens',
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {

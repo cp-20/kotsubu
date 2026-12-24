@@ -108,11 +108,11 @@ rotate_right(uint64_t x, uint64_t n)
  * exact values, and the same pixels always become the same samples. Colors with
  * half the size are means of four pixels. */
 
-/* Is the alpha of all pixels 255, if this is their bitwise and? */
+/* Are all bits set? */
 INLINE int
-all_opaque(vec all)
+all_ones(vec v)
 {
-	return wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_or(all, wasm_i32x4_const_splat(0xffffff)), wasm_i32x4_const_splat(-1)));
+	return wasm_i32x4_all_true(wasm_i32x4_eq(v, wasm_i32x4_const_splat(-1)));
 }
 
 /* A row of 16 n pixels to samples. Returns whether all pixels were opaque.
@@ -129,7 +129,8 @@ PROMISE(
 )
 {
 	const vec zero = SPLAT8(0), order = KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
-	vec all = wasm_i64x2_const_splat(-1);
+	/* The alphas of 16 pixels, one in each byte */
+	vec all = wasm_i32x4_const_splat(-1);
 	WALKS(p);
 	for (int i = 0; i < 16 * n; i += 16, p += 64)
 	LOOP(
@@ -178,7 +179,7 @@ PROMISE(
 		IN_ORDER(out);
 		wasm_v128_store(y + i, out);
 	}
-	return all_opaque(all);
+	return all_ones(all);
 }
 
 /* Weights for blue and red, and for green and alpha, times 2^15. Those for
@@ -271,7 +272,7 @@ PROMISE(
 		wasm_v128_store64_lane(cb + i / 2, both, 0);
 		wasm_v128_store64_lane(cr + i / 2, both, 1);
 	}
-	return all_opaque(all);
+	return all_ones(wasm_v128_or(all, wasm_i32x4_const_splat(0xffffff)));
 }
 
 /* Put n pixels in front of white. The quotients are rounded to the nearest number. */

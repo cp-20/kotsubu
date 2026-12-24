@@ -45,13 +45,15 @@ draw(int w, int h, enum Kind kind, int opaque)
 {
 	const size_t size = (size_t) w * h * 4;
 	uint8_t *const pixels = malloc(size);
-	const unsigned base = some(1 << 24);
+	const unsigned base = some(1 << 24), first = some(3);
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
 			uint8_t *const p = pixels + ((size_t) y * w + x) * 4;
 			for (int c = 0; c < 3; c++)
 				p[c] = value_at(kind, x, y, c, base);
-			p[3] = opaque || y / 9 % 3 ? 255 : some(3) ? 0 : some(256);
+			/* Nine rows with any alpha, nine opaque ones, and nine with about one translucent pixel in each of them */
+			const int part = (y / 9 + first) % 3;
+			p[3] = opaque || part == 1 || (part == 2 && some(w)) ? 255 : some(3) ? 0 : some(256);
 		}
 	return (Source) { size, pixels, 0 };
 }
