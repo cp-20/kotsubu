@@ -2,11 +2,16 @@
  * The three colors may have any order. */
 #pragma once
 #include <stdint.h>
+#include "contracts.h"
 
 /* Every number of the result is the nearest one to the exact mixture. So a
  * color in front of itself stays the same, however many frames do that. */
 static inline uint32_t
 over(uint32_t top, uint32_t below)
+PROMISE(
+	needs(1)
+	writes()
+)
 {
 	const uint32_t alpha = top >> 24, behind = below >> 24, open = 255 - alpha, two = 0xff00ff;
 	if (alpha == 0 || behind == 0)
@@ -24,8 +29,7 @@ over(uint32_t top, uint32_t below)
 	 * the rounded reciprocal matters. */
 	const uint32_t rest = behind * open, sum = alpha * 255 + rest;
 	const double one = 1. / sum, half = sum / 2 + 0.5;
-	uint32_t pixel = (sum + 127) / 255 << 24;
-	for (int i = 0; i < 24; i += 8)
-		pixel |= (uint32_t) (((top >> i & 255) * alpha * 255 + (below >> i & 255) * rest + half) * one) << i;
-	return pixel;
+#define MIXED(shift) ((uint32_t) (((top >> shift & 255) * alpha * 255 + (below >> shift & 255) * rest + half) * one) << shift)
+	return (sum + 127) / 255 << 24 | MIXED(16) | MIXED(8) | MIXED(0);
+#undef MIXED
 }
