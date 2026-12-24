@@ -141,15 +141,10 @@ codes, they are read again when they are needed. Also hand out the rows.
    if (!ReadHuffmanCodesHelper(color_cache_bits, num_htree_groups,
                                num_htree_groups_max, mapping, dec,
                                huffman_tables, &htree_groups)) {
-@@ -477,11 +593,21 @@
+@@ -475,13 +591,24 @@
+     goto Error;
+   }
  
-   code_lengths =
-       (int*)WebPSafeCalloc((uint64_t)max_alphabet_size, sizeof(*code_lengths));
--  *htree_groups = VP8LHtreeGroupsNew(num_htree_groups);
--
--  if (*htree_groups == NULL || code_lengths == NULL ||
--      !VP8LHuffmanTablesAllocate(num_htree_groups * table_size,
--                                 huffman_tables)) {
 +  if (*htree_groups != NULL) {
 +    // Use the memory again.
 +    assert(huffman_tables->curr_segment == &huffman_tables->root);
@@ -164,11 +159,19 @@ codes, they are read again when they are needed. Also hand out the rows.
 +      goto Error;
 +    }
 +  }
++  // Behind the group, so its memory is there for the next one.
+   code_lengths =
+       (int*)WebPSafeCalloc((uint64_t)max_alphabet_size, sizeof(*code_lengths));
+-  *htree_groups = VP8LHtreeGroupsNew(num_htree_groups);
+-
+-  if (*htree_groups == NULL || code_lengths == NULL ||
+-      !VP8LHuffmanTablesAllocate(num_htree_groups * table_size,
+-                                 huffman_tables)) {
 +  if (code_lengths == NULL) {
      VP8LSetError(dec, VP8_STATUS_OUT_OF_MEMORY);
      goto Error;
    }
-@@ -780,11 +906,13 @@
+@@ -780,11 +907,13 @@
    return image[xsize * (y >> bits) + (x >> bits)];
  }
  
@@ -183,7 +186,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    return hdr->htree_groups + meta_index;
  }
  
-@@ -817,8 +945,15 @@
+@@ -817,8 +946,15 @@
  // Processes (transforms, scales & color-converts) the rows decoded after the
  // last call.
  static void ProcessRows(VP8LDecoder* const dec, int row) {
@@ -201,7 +204,7 @@ codes, they are read again when they are needed. Also hand out the rows.
  
    assert(row <= dec->io->crop_bottom);
    // We can't process more than NUM_ARGB_CACHE_ROWS at a time (that's the size
-@@ -833,7 +968,12 @@
+@@ -833,7 +969,12 @@
        // Nothing to output (this time).
      } else {
        const WebPDecBuffer* const output = dec->output;
@@ -215,7 +218,7 @@ codes, they are read again when they are needed. Also hand out the rows.
          const WebPRGBABuffer* const buf = &output->u.RGBA;
          uint8_t* const rgba =
              buf->rgba + (ptrdiff_t)dec->last_out_row * buf->stride;
-@@ -865,7 +1005,7 @@
+@@ -865,7 +1006,7 @@
  // transform (color indexing), and trivial non-green literals.
  static int Is8bOptimizable(const VP8LMetadata* const hdr) {
    int i;
@@ -224,7 +227,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    // When the Huffman tree contains only one symbol, we can skip the
    // call to ReadSymbol() for red/blue/alpha channels.
    for (i = 0; i < hdr->num_htree_groups; ++i) {
-@@ -906,15 +1046,16 @@
+@@ -906,15 +1047,16 @@
    if (last_row > first_row) {
      // Special method for paletted alpha data. We only process the cropped area.
      const int width = dec->io->width;
@@ -244,7 +247,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    }
    dec->last_row = dec->last_out_row = last_row;
  }
-@@ -1053,8 +1194,9 @@
+@@ -1053,8 +1195,9 @@
    const int last = width * last_row;  // Last pixel to decode
    const int len_code_limit = NUM_LITERAL_CODES + NUM_LENGTH_CODES;
    const int mask = hdr->huffman_mask;
@@ -255,7 +258,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    assert(pos <= end);
    assert(last_row <= height);
    assert(Is8bOptimizable(hdr));
-@@ -1063,13 +1205,13 @@
+@@ -1063,13 +1206,13 @@
      int code;
      // Only update when changing tile.
      if ((col & mask) == 0) {
@@ -271,7 +274,7 @@ codes, they are read again when they are needed. Also hand out the rows.
        ++pos;
        ++col;
        if (col >= width) {
-@@ -1088,7 +1230,7 @@
+@@ -1088,7 +1231,7 @@
        dist_code = GetCopyDistance(dist_symbol, br);
        dist = PlaneCodeToDistance(width, dist_code);
        if (pos >= dist && end - pos >= length) {
@@ -280,7 +283,7 @@ codes, they are read again when they are needed. Also hand out the rows.
        } else {
          ok = 0;
          goto End;
-@@ -1103,7 +1245,7 @@
+@@ -1103,7 +1246,7 @@
          }
        }
        if (pos < last && (col & mask)) {
@@ -289,7 +292,7 @@ codes, they are read again when they are needed. Also hand out the rows.
        }
      } else {  // Not reached
        ok = 0;
-@@ -1151,10 +1293,13 @@
+@@ -1151,10 +1294,13 @@
    int col = dec->last_pixel % width;
    VP8LBitReader* const br = &dec->br;
    VP8LMetadata* const hdr = &dec->hdr;
@@ -306,7 +309,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    const int len_code_limit = NUM_LITERAL_CODES + NUM_LENGTH_CODES;
    const int color_cache_limit = len_code_limit + hdr->color_cache_size;
    int next_sync_row = dec->incremental ? row : 1 << 24;
-@@ -1162,21 +1307,21 @@
+@@ -1162,21 +1308,21 @@
        (hdr->color_cache_size > 0) ? &hdr->color_cache : NULL;
    const int mask = hdr->huffman_mask;
    const HTreeGroup* htree_group =
@@ -331,7 +334,7 @@ codes, they are read again when they are needed. Also hand out the rows.
      }
      assert(htree_group != NULL);
      if (htree_group->is_trivial_code) {
-@@ -1231,7 +1376,8 @@
+@@ -1231,7 +1377,8 @@
        dist = PlaneCodeToDistance(width, dist_code);
  
        if (VP8LIsEndOfStream(br)) break;
@@ -341,7 +344,7 @@ codes, they are read again when they are needed. Also hand out the rows.
          goto Error;
        } else {
          CopyBlock32b(src, dist, length);
-@@ -1250,7 +1396,7 @@
+@@ -1250,7 +1397,7 @@
        // Because of the check done above (before 'src' was incremented by
        // 'length'), the following holds true.
        assert(src <= src_end);
@@ -350,7 +353,7 @@ codes, they are read again when they are needed. Also hand out the rows.
        if (color_cache != NULL) {
          while (last_cached < src) {
            VP8LColorCacheInsert(color_cache, *last_cached++);
-@@ -1289,7 +1435,7 @@
+@@ -1289,7 +1436,7 @@
        process_func(dec, row > last_row ? last_row : row);
      }
      dec->status = VP8_STATUS_OK;
@@ -359,7 +362,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    } else {
      // if not incremental, and we are past the end of buffer (eos=1), then this
      // is a real bitstream error.
-@@ -1301,6 +1447,37 @@
+@@ -1301,6 +1448,37 @@
    return VP8LSetError(dec, VP8_STATUS_BITSTREAM_ERROR);
  }
  
@@ -397,7 +400,7 @@ codes, they are read again when they are needed. Also hand out the rows.
  // -----------------------------------------------------------------------------
  // VP8LTransform
  
-@@ -1416,7 +1593,8 @@
+@@ -1416,7 +1594,8 @@
  // VP8LDecoder
  
  VP8LDecoder* VP8LNew(void) {
@@ -407,7 +410,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    if (dec == NULL) return NULL;
    dec->status = VP8_STATUS_OK;
    dec->state = READ_DIM;
-@@ -1432,6 +1610,7 @@
+@@ -1432,6 +1611,7 @@
    int i;
    if (dec == NULL) return;
    ClearMetadata(&dec->hdr);
@@ -415,7 +418,7 @@ codes, they are read again when they are needed. Also hand out the rows.
  
    WebPSafeFree(dec->pixels);
    dec->pixels = NULL;
-@@ -1553,8 +1732,15 @@
+@@ -1553,8 +1733,15 @@
  
  //------------------------------------------------------------------------------
  // Allocate internal buffers dec->pixels and dec->argb_cache.
@@ -432,7 +435,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    // Scratch buffer corresponding to top-prediction row for transforming the
    // first row in the row-blocks. Not needed for paletted alpha.
    const uint64_t cache_top_pixels = (uint16_t)final_width;
-@@ -1574,7 +1760,7 @@
+@@ -1574,7 +1761,7 @@
  }
  
  static int AllocateInternalBuffers8b(VP8LDecoder* const dec) {
@@ -441,7 +444,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    dec->argb_cache = NULL;    // for soundness
    dec->pixels = (uint32_t*)WebPSafeMalloc(total_num_pixels, sizeof(uint8_t));
    if (dec->pixels == NULL) {
-@@ -1589,7 +1775,8 @@
+@@ -1589,7 +1776,8 @@
  static void ExtractAlphaRows(VP8LDecoder* const dec, int last_row) {
    int cur_row = dec->last_row;
    int num_rows = last_row - cur_row;
@@ -451,7 +454,7 @@ codes, they are read again when they are needed. Also hand out the rows.
  
    assert(last_row <= dec->io->crop_bottom);
    while (num_rows > 0) {
-@@ -1597,15 +1784,15 @@
+@@ -1597,15 +1785,15 @@
          (num_rows > NUM_ARGB_CACHE_ROWS) ? NUM_ARGB_CACHE_ROWS : num_rows;
      // Extract alpha (which is stored in the green plane).
      ALPHDecoder* const alph_dec = (ALPHDecoder*)dec->io->opaque;
@@ -469,7 +472,7 @@ codes, they are read again when they are needed. Also hand out the rows.
      num_rows -= num_rows_to_process;
      in += num_rows_to_process * dec->width;
      cur_row += num_rows_to_process;
-@@ -1675,11 +1862,8 @@
+@@ -1675,11 +1863,8 @@
    if (!alph_dec->use_8b_decode) WebPInitAlphaProcessing();
  
    // Decode (with special row processing).
@@ -483,7 +486,7 @@ codes, they are read again when they are needed. Also hand out the rows.
  }
  
  //------------------------------------------------------------------------------
-@@ -1721,8 +1905,6 @@
+@@ -1721,8 +1906,6 @@
  
    if (dec == NULL) return 0;
  
@@ -492,7 +495,7 @@ codes, they are read again when they are needed. Also hand out the rows.
    assert(dec->hdr.num_htree_groups > 0);
  
    io = dec->io;
-@@ -1773,8 +1955,7 @@
+@@ -1773,8 +1956,7 @@
    }
  
    // Decode.

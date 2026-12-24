@@ -9,6 +9,10 @@ typedef struct Movie Movie;
 Movie *movie_new(Image *img, const WebPConfig *config, uint32_t background);
 void movie_free(Movie *m);
 
+/* Call this before the canvas changes. A careful attempt then has a copy of the last one
+ * only until the end of movie_add(). Otherwise, one that stays is made without this.
+ * Returns 0 if memory runs out. */
+int movie_remember(Movie *m);
 /* Add the canvas. Only the changed rectangle is stored. left is the number
  * of frames from this one to the end, or zero if it is unknown. The result
  * is 204 once the file cannot become smaller than img->budget. */

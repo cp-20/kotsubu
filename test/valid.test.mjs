@@ -402,6 +402,8 @@ const color = chunk("iCCP", Buffer.concat([Buffer.from("x\0\0"), deflateSync(pro
 const full = {
     "": { full: 1, type: 6 },
     " whose first frame is the largest": { full: 0, chunks: [color] },
+    " with a color profile": { full: 1, chunks: [color] },
+    " with 16 bits and a gamma value": { full: 1, depth: 16, chunks: [chunk("gAMA", Buffer.from([0, 0, 200, 0]))] },
 };
 for (const [name, options] of Object.entries(full)) test(`there is enough memory for an animated PNG file of 8 MiB${name}`, async () => {
     const file = fullApng(1448, 1448, options);

@@ -223,10 +223,10 @@ for (const [kind, w, h, options, ...numbers] of [
     ["restored", 1200, 1000, { width: 700, format: "png" }, 21.5, 21.5],
     ["growing", 1200, 1000, {}, 21.4, 32.4],
     ["frames", 1200, 1000, {}, 16.1, 16.1],
-    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 21.3, 21.3],
+    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 20.6, 21.3],
     ["frames", 1200, 1000, { width: 700, format: "png" }, 12.5, 12.5],
     ["storm", 800, 800, { width: 600 }, 20.2, 20.1],
-    ["storm", 800, 800, { quality: 100 }, 22.9, 35.7],
+    ["storm", 800, 800, { quality: 100 }, 22.7, 35.7],
     ["storm", 800, 800, { format: "png" }, 15.4, 15.4],
 ]) test(`${kind} with ${w} × ${h} pixels to ${JSON.stringify(options)} needs ${numbers[0]} MB`, async () => {
     const input = sources[kind](w, h);

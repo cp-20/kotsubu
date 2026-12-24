@@ -551,6 +551,8 @@ sequence_add(Sequence *s, const uint8_t *bgra, int duration)
 	if (s->index >= img->frames || duration < 0 || duration > 0xffffff)
 		return 422;
 	++s->index;
+	if (!movie_remember(s->movie))
+		return 413;
 	const Rect all = { 0, 0, img->width, img->height };
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, img->frame)
 		: copy_update(bgra, img->width, all, img->frame);

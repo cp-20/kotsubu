@@ -421,6 +421,7 @@ struct Movie {
 	WebPConfig config;
 	uint32_t background;
 	uint32_t *before;            /* the last canvas, if the frames are lossless */
+	int brief;                   /* movie_remember() makes this copy */
 	Vp8l *vp8l;
 	Buffer coded;                /* the chunk of a lossless frame */
 	Output out;
@@ -681,9 +682,10 @@ begin(Movie *m)
 	const Image *img = m->img;
 	prepare_encoding(img, &m->config);
 	if (m->config.lossless) {
-		m->before = calloc(img->width * img->height, 4);
+		if (!m->brief)
+			m->before = calloc(img->width * img->height, 4);
 		m->vp8l = vp8l_new();
-		if (!m->before || !m->vp8l)
+		if ((!m->before && !m->brief) || !m->vp8l)
 			return 413;
 	}
 	/* With one place for the whole output, all memory that a frame needs for
@@ -698,6 +700,19 @@ begin(Movie *m)
 	put_extended(m->head + 12, ANIMATION_FLAG, img->width, img->height);
 	put32(put_chunk(m->head + 12 + 8 + VP8X_CHUNK_SIZE, "ANIM", ANIM_CHUNK_SIZE), m->background);
 	return 0;
+}
+
+int
+movie_remember(Movie *m)
+{
+	const Image *img = m->img;
+	const size_t size = (size_t) 4 * img->width * img->height;
+	m->brief = img->careful;
+	if (!m->brief || !m->frames || !m->config.lossless)
+		return 1;
+	if ((m->before = malloc(size)))
+		memcpy(m->before, img->frame, size);
+	return m->before != NULL;
 }
 
 int
@@ -729,6 +744,10 @@ movie_add(Movie *m, unsigned duration, Rect r, unsigned left)
 			save_recent(m, pixels, stride, r);
 	}
 	status = m->config.lossless ? add_lossless(m, &q, pixels, stride) : add_lossy(m, &q, pixels, stride);
+	if (m->brief) {
+		free(m->before);
+		m->before = NULL;
+	}
 	for (int y = r.y; pixels && m->before && y < r.y + r.h; y++) {
 		const size_t at = y * img->width + r.x;
 		memcpy(m->before + at, (const uint32_t *) img->frame + at, 4 * r.w);
