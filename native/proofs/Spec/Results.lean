@@ -209,6 +209,23 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targe
   | .video v, want => alpha :: v.claims want keeps targets
   | .photo p, want => p.holds want targets
 
+/-- The brightness and colors of all pixels that a frame without losses paints, and what it
+    paints for them -/
+def Step.paints (s : Step) (now : Reduced) : List ((UInt8 × UInt8 × UInt8) × Color) :=
+  match s.image, now.cut s.place with
+  | .pixels p, .planes y u v => (List.range (p.w * p.h)).filterMap fun i =>
+    let (x, j) := (i % p.w, i / p.w)
+    let color := (p.at x j).color
+    if s.front && color.a = 0 then none else some ((y.at x j, u.at (x / 2) (j / 2), v.at (x / 2) (j / 2)), color)
+  | _, _ => []
+
+/-- Does the same key always have the same value? -/
+def alike [BEq α] [Hashable α] [BEq β] (pairs : List (α × β)) : Bool :=
+  let values : Std.HashMap α β := .ofList pairs
+  pairs.all fun (key, value) => values[key]? == some value
+
+#guard alike [(1, 'a'), (2, 'a'), (1, 'a')] && !alike [(1, 'a'), (2, 'a'), (1, 'b')]
+
 /-- The same for all steps -/
 def stepClaims (t : Trusted) (job : Job) : List Step → List Reduced → List (List (Grid UInt8)) → (last : Reduced) → Claims
   | [], [], targets, _ => [("there are planes for the frames only", targets.isEmpty)]
@@ -329,6 +346,10 @@ def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : 
     | [{ image := .photo p, .. }] => p.claims job.lossy b
     | _ => [("only photos have samples", b.parts.isEmpty)]) ++
   reductionClaims job source r.w r.h b ++
+  -- Often, several colors have the same brightness and colors. If frames without losses had
+  -- different ones of them, transparent pixels could give a texture to something flat.
+  [("the same brightness and colors always become the same color",
+      alike ((target.steps.zip b.reduced).flatMap fun (s, now) => s.paints now))] ++
   stepClaims t job target.steps b.reduced b.targets (.pixels (.make r.w r.h fun _ _ => default))
 
 end Kotsubu.Spec

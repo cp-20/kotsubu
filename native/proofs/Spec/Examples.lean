@@ -667,7 +667,7 @@ def Step.targets (s : Step) : List (Grid UInt8) := match s.image with | .video v
 
 /-- What is wrong with a frame that stands for planes -/
 def fromPlanes (planes : List (Grid UInt8)) (s : Step) : List String :=
-  names (stepClaims other (webp 99) [s] [.planes planes[0]! planes[1]! planes[2]!] [s.targets] (.pixels (halves 0 0)))
+  names (stepClaims other (webp 99) [s] [.planes planes[0]! planes[1]! planes[2]!] [Step.targets s] (.pixels (halves 0 0)))
 #guard fromPlanes (brightness 128 136) (lossyFrame 128 136) = []
 #guard fromPlanes (brightness 128 137) (lossyFrame 128 136) = ["its planes are the reduced ones"]
 -- A frame without losses has the colors of the planes, so it can only be used for few of them.
@@ -680,7 +680,7 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
   let all := [halves 130 130, source]
   let reduced (planes : List (Grid UInt8)) : Reduced := .planes planes[0]! planes[1]! planes[2]!
   faults job (movie (all.map frame)) (movie [lossyFrame 128 128, second])
-    { frames := all, reduced := [reduced (brightness 128 128), reduced now], targets := [brightness 128 128, second.targets] }
+    { frames := all, reduced := [reduced (brightness 128 128), reduced now], targets := [brightness 128 128, Step.targets second] }
 #guard filmed (lossyFrame 128 136 0) = [] && filmed (lossyFrame 128 136) = []
 #guard filmed (lossyFrame 128 136 0) (brightness 129 136) = ["the result has weighted means of the pixels",
   "what stays on the screen doesn't change in the source", "its planes are the reduced ones"]
@@ -694,6 +694,28 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
 #guard
   let nothing := frame (pixel 0 0) true
   filmed nothing (brightness 128 128) (halves 130 130) = [] && filmed nothing = ["what stays on the screen doesn't change in the source"]
+
+-- Gray 3 and gray 4 have the same brightness, 19. A frame could paint one of them, and a later
+-- one with every other pixel transparent the other one: a flat screen would get a pattern.
+#guard
+  let screen := plain 4 2 (gray 3)
+  let small := Reduced.planes (plain 4 2 19) (plain 2 1 128) (plain 2 1 128)
+  let twice (c : UInt8) :=
+    let second := frame (.make 4 2 fun x j => if (x + j) % 2 = 0 then gray 0 0 else gray c) true
+    faults (webp 99) (movie [frame screen, frame screen]) (movie [frame screen, second])
+      { frames := [screen, screen], reduced := [small, small] }
+  twice 3 = [] && twice 4 = ["the same brightness and colors always become the same color"]
+
+-- With Lanczos, the first pixel would be darker than black. It has the brightness of black.
+#guard
+  let wide := row [gray 0, gray 0, gray 255, gray 0]
+  let small := row [gray 0, gray 143, gray 87]
+  let reduced (first : UInt8) : Reduced :=
+    .planes (.make 3 1 fun x _ => [first, 139, 91][x]!) (plain 2 1 128) (plain 2 1 128)
+  let shown (first : UInt8) (black : Color) := faults { webp 99 with width := some 3 } (picture wide)
+    (picture (.make 3 1 fun x _ => if x = 0 then black else small.at x 0))
+    { frames := [wide], reductions := weights .lanczos wide small, reduced := [reduced first] }
+  shown 16 (gray 0) = [] && shown 14 (gray 0) = ["the result has weighted means of the pixels"]
 
 /-- Are these the brightness and the first color of a screen with 4 × 2 pixels? Its other color is 128. -/
 def video (screen : Picture) (y u : List UInt8) (r : Option Reduction := none) : Bool :=

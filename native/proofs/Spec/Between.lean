@@ -211,6 +211,8 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
 def reducesToVideo (r : Option Reduction) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
   let light := screen.map Color.light
   let means := turned orientation (match r with | some r => r.means light | none => light)
+  -- Lanczos has negative weights, too, but nothing is brighter than white or darker than black.
+  let means := means.map fun c => Light.solid (clamp 0 255 c.r) (clamp 0 255 c.g) (clamp 0 255 c.b)
   let flat := turned orientation (match r with | some r => r.flat screen | none => screen.map some)
   let right (per : Nat) (channel : Light → Rat) (plane : Grid UInt8) : Bool :=
     let group (x y : Nat) : List (Nat × Nat) := (List.range (per * per)).map fun i => (per * x + i % per, per * y + i / per)
