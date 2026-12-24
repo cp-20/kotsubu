@@ -55,7 +55,7 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 }
 
 int
-encode_still(Image *img, WebPConfig *config, Output *out)
+encode_still(Image *img, Settings *config, Output *out)
 {
 	free_source(img);
 	if (img->target == WEBP_OUT) {
@@ -83,18 +83,10 @@ encode_still(Image *img, WebPConfig *config, Output *out)
 }
 
 static int
-configuration(WebPConfig *config, int quality, int effort, int lossless)
+configuration(Settings *config, int quality, int lossless)
 {
-	if (quality < 1 || quality > 100 || effort < 0 || effort > 6)
-		return 400;
-	static const float search[] = { 1, 20, 30, 40, 50, 75, 100 };
-	if (!WebPConfigPreset(config, WEBP_PRESET_DEFAULT, lossless ? search[effort] : quality))
-		return 500;
-	config->method = effort;
-	config->lossless = config->exact = lossless;
-	if (lossless && effort == 0 && !WebPConfigLosslessPreset(config, 0))
-		return 500;
-	return 0;
+	*config = (Settings) { quality, lossless };
+	return quality < 1 || quality > 100 ? 400 : 0;
 }
 
 /* Free everything except for the result. */
@@ -127,7 +119,7 @@ free_output(void)
 
 /* RGBA pixels in the place of a file */
 static int
-convert_pixels(Image *img, int w, int h, int orientation, int kernel, WebPConfig *config, Output *out)
+convert_pixels(Image *img, int w, int h, int orientation, int kernel, Settings *config, Output *out)
 {
 	if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_GRID)
 		return 400;
@@ -149,10 +141,10 @@ convert_pixels(Image *img, int w, int h, int orientation, int kernel, WebPConfig
 	return status ? status : encode_still(img, config, out);
 }
 
-static int convert_animation(Image *img, WebPConfig *config, Output *out);
+static int convert_animation(Image *img, Settings *config, Output *out);
 
 static int
-convert_file(Image *img, WebPConfig *config, Output *out)
+convert_file(Image *img, Settings *config, Output *out)
 {
 	const uint8_t *const data = img->src;
 	const size_t len = img->len;
@@ -173,15 +165,15 @@ convert_file(Image *img, WebPConfig *config, Output *out)
  * another instance succeeds. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target,
+proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int target,
 	int rw, int rh, size_t budget, int orientation, int kernel, int careful)
 {
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .budget = budget, .general = !!rw, .careful = careful,
 		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
-	WebPConfig config;
+	Settings config;
 	Output out = { 0 };
-	int status = configuration(&config, quality, effort, img.lossless);
+	int status = configuration(&config, quality, img.lossless);
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > RGBA_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
@@ -271,7 +263,7 @@ flow_push(Flow *f, size_t size)
 	else if (img->type == 0xff)
 		status = push_jpeg(f);
 	else if (!memcmp(img->src, "GIF89a", 6) || !memcmp(img->src, "GIF87a", 6)) {
-		if (!f->decoder && configuration(&f->config, f->quality, img->lossless ? 1 : 2, img->lossless))
+		if (!f->decoder && configuration(&f->config, f->quality, img->lossless))
 			return -1;
 		status = push_gif(f);
 	}
@@ -295,7 +287,7 @@ flow_release(Flow *f)
 
 EMSCRIPTEN_KEEPALIVE
 const Result *
-flow_finish(Flow *f, int effort)
+flow_finish(Flow *f)
 {
 	Image *img = &f->image;
 	Output out = { 0 };
@@ -307,7 +299,7 @@ flow_finish(Flow *f, int effort)
 		f->movie = (Output) { 0 };
 	}
 	else if (!status) {
-		status = configuration(&f->config, f->quality, effort, img->lossless);
+		status = configuration(&f->config, f->quality, img->lossless);
 		if (!status)
 			status = encode_still(img, &f->config, &out);
 	}
@@ -337,7 +329,7 @@ flow_drop(Flow *f)
  * of composed canvases and never queue the uncompressed animation. */
 typedef struct {
 	Image img;
-	WebPConfig config;
+	Settings config;
 	Movie *movie;
 	int index;
 	unsigned loops;
@@ -427,7 +419,7 @@ only_frame(Animation *a, Image *img)
 }
 
 static int
-all_frames(Animation *a, Image *img, const WebPConfig *config, Output *out)
+all_frames(Animation *a, Image *img, const Settings *config, Output *out)
 {
 	Sequence s = { .img = *img, .config = *config };
 	int status = sequence_init(&s, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
@@ -446,7 +438,7 @@ all_frames(Animation *a, Image *img, const WebPConfig *config, Output *out)
 }
 
 static int
-convert_animation(Image *img, WebPConfig *config, Output *out)
+convert_animation(Image *img, Settings *config, Output *out)
 {
 	Animation a;
 	int status = animation_open(&a, img->src, img->len, 0);
@@ -475,7 +467,7 @@ sequence_free(Sequence *s)
 
 EMSCRIPTEN_KEEPALIVE
 Sequence *
-sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int effort, int target, int orientation, int careful)
+sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int target, int orientation, int careful)
 {
 	Sequence *s = calloc(1, sizeof(*s));
 	if (!s)
@@ -486,7 +478,7 @@ sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int effor
 	s->img.lossless = q == 100 && target == WEBP_OUT;
 	s->img.careful = careful;
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 ||
-		configuration(&s->config, q, effort, s->img.lossless) ||
+		configuration(&s->config, q, s->img.lossless) ||
 		sequence_init(s, w, h, n, loops, 0, orientation)) {
 		sequence_free(s);
 		return NULL;
@@ -520,10 +512,10 @@ sequence_output(Sequence *s)
  * freed. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, int target, int needed)
+svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int target, int needed)
 {
 	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = quality == 100 && target == WEBP_OUT };
-	WebPConfig config;
+	Settings config;
 	Output out = { 0 };
 	Drawing g;
 	int status = open_drawing(&g, (char *) data, len, x, y, needed);
@@ -536,7 +528,7 @@ svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int effort, in
 	if (!status && needed & DRAW_PIXELS) {
 		img.frame = (uint8_t *) g.pixels;
 		g.pixels = NULL;
-		status = configuration(&config, quality, effort, img.lossless);
+		status = configuration(&config, quality, img.lossless);
 		if (!status)
 			status = encode_still(&img, &config, &out);
 	}

@@ -2,7 +2,6 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <webp/encode.h>
 #include <webp/mux_types.h>
 #include "contracts.h"
 #include "exif.h"
@@ -59,6 +58,13 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 #define FILTER_OF(img) (FILTER((img)->filter) && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img))
 #define ANY_FILTER(f) ((f) == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
 
+/* How to write a result. prepare_encoding() can choose the lossless way as well
+ * if that is likely to take fewer bytes. */
+typedef struct {
+	int quality;                 /* 1 to 100 */
+	int lossless;                /* only for WebP: exactly the same pixels */
+} Settings;
+
 /* Check the size of the source, and choose that of the result. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
 PROMISE(
@@ -113,15 +119,15 @@ PROMISE(
 		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
 		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
 );
-int encode_webp(const WebPConfig *config, Image *img, Output *out);
-void prepare_encoding(const Image *img, WebPConfig *config);
-int convert_gif(Image *img, WebPConfig *config, Output *out);
+int encode_webp(const Settings *config, Image *img, Output *out);
+void prepare_encoding(const Image *img, Settings *config);
+int convert_gif(Image *img, Settings *config, Output *out);
 /* Read a GIF file like a still picture, even if there are more frames. */
 int read_first_frame(Image *img);
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */
-int encode_still(Image *img, WebPConfig *config, Output *out);
+int encode_still(Image *img, Settings *config, Output *out);
 /* 416 means that it is an animation. */
 int decode_still(Image *img);
 int decode_tiff(Image *img);

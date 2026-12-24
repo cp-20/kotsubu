@@ -15,7 +15,7 @@ notice() {
 
 {
     printf '%s\n' 'Third-party notices for Kotsubu.'
-    notice 'libwebp and libsharpyuv (WebAssembly adaptations)' "$build/webp/COPYING"
+    notice 'libwebp (WebAssembly adaptations)' "$build/webp/COPYING"
     notice 'libwebp patents' "$build/webp/PATENTS"
     notice 'zlib-ng' "$build/zlib-ng/LICENSE.md"
     printf '%s\n' 'This software is based in part on the work of the Independent JPEG Group.'

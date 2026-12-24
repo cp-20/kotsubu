@@ -265,7 +265,7 @@ def main():
     parser.add_argument("--lines", type=int, default=30, help="of what is wrong")
     options = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    paths = [p for folder in (".", "svg", "vp8", "complete", "proofs/memory/patched") for p in sorted((NATIVE / folder).glob("*.c"))]
+    paths = [p for folder in (".", "svg", "vp8", "complete") for p in sorted((NATIVE / folder).glob("*.c"))]
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         for code, text in pool.map(lambda n: run([*COMPILE, "-c", HERE / f"library/{n}.c", "-o", LIBRARY[n]]), LIBRARY):
             if code:

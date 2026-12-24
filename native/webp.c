@@ -5,7 +5,7 @@
 #include <string.h>
 #include <wasm_simd128.h>
 #include "src/dsp/yuv.h"
-#include "src/enc/vp8li_enc.h"
+#include "src/webp/format_constants.h"
 #include "careful.h"
 #include "geometry.h"
 #include "png-writer.h"
@@ -234,7 +234,7 @@ encode_lossy(int quality, Image *img, Output *out)
 /* Append a chunk with its header and padding. After a failure, all memory for
  * the encoder is free again. */
 static int
-add_picture(Vp8l *v, const WebPConfig *config, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
+add_picture(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
 {
 	const size_t start = out->size, head = start + 8;
 	if (!buffer_reserve(out, 8))
@@ -286,7 +286,7 @@ planes_to_frame(Image *img)
 }
 
 static int
-encode_lossless(const WebPConfig *config, const Image *img, Output *out)
+encode_lossless(const Image *img, Output *out)
 {
 	const int w = img->width, h = img->height;
 	Vp8l *v = vp8l_new();
@@ -294,7 +294,7 @@ encode_lossless(const WebPConfig *config, const Image *img, Output *out)
 	int status = 413;
 	if (v && buffer_reserve(&file, 12)) {
 		file.size = 12;
-		status = add_picture(v, config, img->frame, 4 * w, w, h, 1, &file);
+		status = add_picture(v, img->frame, 4 * w, w, h, 1, &file);
 	}
 	vp8l_free(v);
 	if (status) {
@@ -306,10 +306,10 @@ encode_lossless(const WebPConfig *config, const Image *img, Output *out)
 }
 
 int
-encode_webp(const WebPConfig *config, Image *img, Output *out)
+encode_webp(const Settings *config, Image *img, Output *out)
 {
-	const int status = img->careful ? 413 : config->lossless ? encode_lossless(config, img, out)
-		: encode_lossy((int) config->quality, img, out);
+	const int status = img->careful ? 413 : config->lossless ? encode_lossless(img, out)
+		: encode_lossy(config->quality, img, out);
 	if (status != 413 || (img->planes && !planes_to_frame(img)) || !img->frame)
 		return status;
 	/* A few pictures take too many bits, or more memory than there is. The
@@ -374,7 +374,7 @@ _Static_assert(PLAIN_HEAD == VP8L_MORE, "check largest_frame");
 struct Movie {
 	Image *img;
 	PngMovie *png;               /* for this format, only this and the output are used */
-	WebPConfig config;
+	Settings config;
 	uint32_t background;
 	uint32_t *before;            /* the last canvas, if the frames are lossless */
 	int brief;                   /* movie_remember() makes this copy */
@@ -397,7 +397,7 @@ struct Movie {
 };
 
 Movie *
-movie_new(Image *img, const WebPConfig *config, uint32_t background)
+movie_new(Image *img, const Settings *config, uint32_t background)
 {
 	const int canvas = 4 * img->width * img->height;
 	Movie *m = calloc(1, sizeof(*m));
@@ -607,7 +607,7 @@ add_lossless(Movie *m, const Queued *q, const uint8_t *pixels, int stride)
 {
 	m->coded.size = 0;
 	const int w = q->rect.w, h = q->rect.h;
-	if (q->same == PICTURE && (add_picture(m->vp8l, &m->config, pixels, stride, w, h, 0, &m->coded) ||
+	if (q->same == PICTURE && (add_picture(m->vp8l, pixels, stride, w, h, 0, &m->coded) ||
 			too_large(q, m->coded.size))) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };

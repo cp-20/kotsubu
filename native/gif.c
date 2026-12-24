@@ -161,7 +161,7 @@ still_frame(Image *img, GifProgress *d)
 /* Add all complete frames. all is the number of frames in the file, or zero
  * if it is not known yet. */
 static int
-add_frames(Image *img, GifProgress *d, const WebPConfig *config, unsigned all)
+add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 {
 	const int w = img->source_w, h = img->source_h;
 	while (d->index < d->scan.count) {
@@ -309,7 +309,7 @@ read_first_frame(Image *img)
 }
 
 int
-convert_gif(Image *img, WebPConfig *config, Output *out)
+convert_gif(Image *img, Settings *config, Output *out)
 {
 	GifProgress d = { 0 };
 	int status = open_gif(img, &d.scan);

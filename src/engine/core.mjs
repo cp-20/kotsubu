@@ -1,20 +1,6 @@
 const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4 };
 const names = ["webp", "png", "jpeg", "jpeg", "rgba"];
 
-// Search effort does not change the VP8L pixels. Explicit quality below
-// 100 keeps the VP8 quality setting independent from the effort.
-export function effort(bytes, kind, p) {
-    if (p.quality !== 100) return 2;
-    if (kind === "jpeg" && p.width >= 128) return 0;
-    if (kind === "png" && bytes.length >= 26 && bytes[25] === 2) {
-        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const w = view.getUint32(16), h = view.getUint32(20);
-        if (Math.min(p.width || w, Math.max(w, h)) >= 128 && bytes.length * 4 >= w * h * 3)
-            return 0;
-    }
-    return 1;
-}
-
 // Read a Result of codec.c: words, then a list of the pieces of the file.
 export function result(v, at, target) {
     const h = v.HEAPU32, i = at >>> 2;
@@ -45,8 +31,8 @@ export function convert(v, bytes, kind, p, budget = 0, raw) {
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
     // This frees the input.
-    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, effort(bytes, kind, p),
-        target, raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
+    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target,
+         raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
         raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
 }
 
@@ -60,7 +46,7 @@ export function convertSvg(v, bytes, p, needed) {
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
-    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, effort(bytes, "svg", p), target, needed);
+    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target, needed);
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
     const output = result(v, at, target);
@@ -76,7 +62,7 @@ export function animation(v, reader, p) {
     if (target !== ids.webp && target !== ids.png) return { status: 409 };
     const { width, height, frames, loops } = reader;
     const s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
-        p.quality === 100 ? 1 : 2, target, reader.orientation ?? 1, p.careful);
+        target, reader.orientation ?? 1, p.careful);
     if (!s) return { status: 413 };
     const size = width * height * 4;
     const ptr = v._malloc(size);

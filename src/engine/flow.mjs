@@ -1,4 +1,4 @@
-import { effort, result } from "./core.mjs";
+import { result } from "./core.mjs";
 import { choose } from "./choose.mjs";
 
 // At most one request in this isolate can decode while it receives data.
@@ -36,7 +36,7 @@ export async function beginFlow(pool, kind, p) {
     function finish(bytes) {
         if (done || total !== bytes.length) return;
         done = true;
-        const out = run(v => result(v, v._flow_finish(handle, effort(bytes, kind, p)), 0));
+        const out = run(v => result(v, v._flow_finish(handle), 0));
         const original = { data: bytes, kind, path: "source" };
         if (out?.status === 204) return original;
         if (out?.data) return choose(original, out);

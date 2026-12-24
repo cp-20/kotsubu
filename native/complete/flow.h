@@ -11,7 +11,7 @@ typedef struct {
 	int quality;
 	int rows; /* fully decoded scanlines or fully encoded animation frames */
 	int ready;
-	WebPConfig config;
+	Settings config;
 	Output movie;
 } Flow;
 

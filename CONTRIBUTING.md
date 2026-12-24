@@ -87,9 +87,9 @@ The first build compiles codecs and may take a while.
   and [JPEG without a detour to RGB](native/planes.c). Their weights come from
   [lanczos.c](native/lanczos.c) and [areas.c](native/areas.c).
 - Encoders: [JPEG](native/jpeg-writer.c), [PNG](native/png-writer.c) with
-  [its compression](native/deflate.c), [lossy WebP](native/vp8/encoder.c),
-  [lossless WebP for few colors](native/vp8l.c) and patches for libwebp, which
-  encodes the rest.
+  [its compression](native/deflate.c), [lossy WebP](native/vp8/encoder.c), and
+  lossless WebP [for few colors](native/vp8l.c) and
+  [for any number of them](native/vp8l-any.c).
 - [The SVG renderer](native/svg/): [document.c](native/svg/document.c) reads a
   file and drops what isn't harmless. It also writes the compact vector.
   [draw.c](native/svg/draw.c) walks through the elements, and

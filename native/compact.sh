@@ -14,9 +14,9 @@ tmp=$(mktemp -d "$build/worker.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export EMCC_CORES=${EMCC_CORES:-1} BINARYEN_CORES=${BINARYEN_CORES:-1}
 
-# libwebp decodes, and encodes stills losslessly if they have many colors. These
-# faster or smaller versions of its files replace those in the library.
-webp=(-DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -I"$here" -I"$build/webp" -I"$build/webp/out" "$here/webp-trees.c")
+# libwebp only decodes. These faster or smaller versions of its files replace
+# those in the library.
+webp=(-DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -I"$here" -I"$build/webp" -I"$build/webp/out")
 patched() {
     local file name
     file="$tmp/$(basename "$1")"
@@ -26,10 +26,6 @@ patched() {
     done
     webp+=("$file")
 }
-patched enc/vp8l_enc.c pack
-patched enc/predictor_enc.c predict
-patched enc/backward_references_enc.c search chain
-patched utils/palette.c palette
 patched dec/vp8l_dec.c rows
 
 # The memory is limited, so do not claim more than necessary.
@@ -68,7 +64,7 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
     "$here"/{apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,vp8l,vp8l-any,vp8l-codes,webp,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/{codec,tiff,tiff-tags}.c "${webp[@]}" "${memory[@]}" \
-    -ltiff -ljpeg -lz -lwebp -lsharpyuv \
+    -ltiff -ljpeg -lz -lwebp \
     -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \

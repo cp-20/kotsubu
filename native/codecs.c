@@ -14,7 +14,6 @@
 #endif
 #include "complete/jpeg.h"
 #include <webp/decode.h>
-#include <webp/encode.h>
 
 #include "bmp.h"
 #include "codec.h"
@@ -553,7 +552,7 @@ decode_still(Image *img)
 }
 
 void
-prepare_encoding(const Image *img, WebPConfig *config)
+prepare_encoding(const Image *img, Settings *config)
 {
 	/* Small palettes usually beat high-quality VP8 in both size and CPU.
 	 * Decide once per animation so colors cannot flicker between codecs.
@@ -562,9 +561,6 @@ prepare_encoding(const Image *img, WebPConfig *config)
 		return;
 	const unsigned limit = img->type == '<' ? 255 : 64;
 	const unsigned n = palette_count(img->frame, img->width, img->height, img->width * 4, limit, 1);
-	if (n <= limit && (!img->animated || n > 1)) {
-		config->lossless = config->exact = 1;
-		config->method = 1;
-		config->quality = 20;
-	}
+	if (n <= limit && (!img->animated || n > 1))
+		config->lossless = 1;
 }

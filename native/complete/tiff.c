@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <tiffio.h>
+#include <webp/encode.h>
 #include "tiff-tags.h"
 
 /* libtiff calls these functions of libwebp for writing files, which nothing

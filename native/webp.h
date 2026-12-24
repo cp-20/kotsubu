@@ -6,7 +6,7 @@
 
 /* An animation of img->frame, which starts with zeros. It can also become a PNG file. */
 typedef struct Movie Movie;
-Movie *movie_new(Image *img, const WebPConfig *config, uint32_t background);
+Movie *movie_new(Image *img, const Settings *config, uint32_t background);
 void movie_free(Movie *m);
 
 /* Call this before the canvas changes. A careful attempt then has a copy of the last one
