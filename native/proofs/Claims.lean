@@ -180,6 +180,8 @@ structure Exact : Prop where
   leastFile : ∀ written pictures, written ≤ 2 ^ 30 → pictures ≤ mostFrames →
     (Rules.leastFile (int written) (int pictures)).ok ∧
     (Rules.leastFile (int written) (int pictures)).value = Rules.leastFile written pictures
+  largestFrame : ∀ w h, aSide w → aSide h →
+    (Rules.largestFrame (int w) (int h)).ok ∧ (Rules.largestFrame (int w) (int h)).value = Rules.largestFrame w h
 
 /- ---- The JPEG writer ---- -/
 
@@ -406,6 +408,54 @@ structure Memories : Prop where
       have a place. -/
   notAny : ¬ Enough ⟨[], [⟨[⟨1, memory⟩], []⟩]⟩
 
+/- ---- The size of an animation ---- -/
+
+/- An animation that has more than 12 MiB ends with status 413: see start_frame() in webp.c,
+   and encodePng() in sequence.mjs. The claims say when this can't happen, however little
+   the frames compress. The bounds are those of `Format.most` in Spec/Limits.lean.
+
+   movie_add() compares the frames of a careful attempt with largestFrame(), and writes
+   those that are larger in the simple way. In the first attempt, some lossy frames wait
+   together for their encoder, and their size is only known when their pixels are gone. If
+   the file gets too large with them, start_frame() asks for the careful attempt. -/
+
+/-- A frame of w × h pixels that is written in the simple way: the header of the frame, the
+    one of its chunk, the picture, and a byte that makes the size even -/
+def plainFrame (w h : Nat) : Nat := frameHeader + 8 + (4 * w * h + plainHead) + 1
+
+/-- The most that zlib-ng writes for this many bytes. It cuts them into blocks. Each one but
+    the last has at least 16,383 bytes, and is stored as it is if codes don't make it
+    smaller. That takes 5 bytes more. The stream has a header and a checksum. -/
+def stored (bytes : Nat) : Nat := bytes + 5 * (bytes / 16383 + 1) + 7
+
+/-- A frame in an animated PNG file, whose rows have a byte in front of their pixels: a
+    chunk of 38 bytes that describes it, and others with up to 8192 bytes of the data, which
+    have 16 bytes more. test/memory.test.mjs compares both sizes with frames of noise. -/
+def storedFrame (w h : Nat) : Nat :=
+  let data := stored ((4 * w + 1) * h)
+  38 + data + 16 * (data / 8192 + 1)
+
+/-- The bytes of all frames, whose sides are given -/
+def together (size : Nat → Nat → Nat) (frames : List (Nat × Nat)) : Nat := (frames.map fun (w, h) => size w h).sum
+
+structure Movies : Prop where
+  webpFrame : ∀ w h : Nat, plainFrame w h ≤ largestFrame w h
+  /-- There is always room for a WebP file with this many pixels in all of its frames, see
+      docs/api.md. -/
+  enough : ∀ frames w h : Nat, frames ≤ mostFrames → frames * (w * h) ≤ 3000000 →
+    frames * largestFrame w h + mostProfile + 1024 ≤ mostMovie
+  pngFrame : ∀ w h : Nat, storedFrame w h ≤ (4 * w + 1) * h * 101 / 100 + 256
+  /-- The frames of an animation have parts of its canvas. The whole file fits if there is
+      room for as many pictures of the whole canvas, the color profile and 1024 bytes more. A
+      WebP file has 44 bytes in front of the first frame, and a chunk with the profile. -/
+  webp : ∀ (frames : List (Nat × Nat)) (w h profile : Nat), (∀ f ∈ frames, f.1 ≤ w ∧ f.2 ≤ h) →
+    frames.length * largestFrame w h + profile + 1024 ≤ mostMovie →
+    44 + together largestFrame frames + (8 + profile + 1) ≤ mostMovie
+  /-- A PNG file has 65 bytes besides the frames, and no profile. -/
+  png : ∀ (frames : List (Nat × Nat)) (w h : Nat), (∀ f ∈ frames, f.1 ≤ w ∧ f.2 ≤ h) →
+    frames.length * ((4 * w + 1) * h * 101 / 100 + 256) + 1024 ≤ mostMovie →
+    65 + together storedFrame frames ≤ mostMovie
+
 /- ---- The smaller file ---- -/
 
 /- optimize() has the original file, and gets others one after the other that could
@@ -481,6 +531,7 @@ structure All : Prop where
   inPlace : InPlace
   allocation : Allocation
   memories : Memories
+  movies : Movies
   smaller : Smaller
   dictionary : Dictionary
 

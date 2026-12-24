@@ -57,7 +57,8 @@ def header : String :=
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_TIFF_PIXELS = {mostTiffPixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n" ++
-  s!"\tBAND_BYTES = {bandBytes},\n\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n};\n" ++
+  s!"\tBAND_BYTES = {bandBytes},\n\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
+  s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
   function "acceptable_frames" ["frames", "w", "h", "out_w", "out_h"] (acceptableFrames (name "frames") w h outW outH) ++
@@ -73,7 +74,8 @@ def header : String :=
   function "mcu_rows" ["h", "unit"] (mcuRows h unit) ++
   function "coefficient_row" ["w", "unit"] (coefficientRow w unit) ++
   function "extra_rows" ["w", "h", "unit"] (extraRows w h unit) ++
-  function "least_file" ["written", "pictures"] (leastFile (name "written") (name "pictures"))
+  function "least_file" ["written", "pictures"] (leastFile (name "written") (name "pictures")) ++
+  function "largest_frame" ["w", "h"] (largestFrame w h)
 
 /- ---- JavaScript ---- -/
 

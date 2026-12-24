@@ -8,6 +8,7 @@ theorem Kotsubu.proven : Claims.All where
   inPlace := Proofs.in_place
   allocation := Proofs.allocation
   memories := Proofs.memories
+  movies := Proofs.movies
   smaller := Proofs.smaller
   dictionary := Proofs.dictionary
 

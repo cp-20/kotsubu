@@ -4,8 +4,15 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "careful.h"
 
 static int refused;
+
+void
+need_care(void)
+{
+	refused = 1;
+}
 
 /* The linker replaces emscripten_resize_heap() with this. */
 int __real_emscripten_resize_heap(size_t size);

@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
+import { animation } from "../src/engine/core.mjs";
+import { encodeMovie } from "../src/engine/sequence.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
@@ -143,6 +145,44 @@ for (const [kind, w, h, options, ...megabytes] of exact) test(`${name(kind, w, h
     }
     assert(peaks.every((peak, i) => Math.abs(peak - megabytes[i]) < 0.15),
         `It needs ${peaks.map(peak => peak.toFixed(2))} MB instead of ${megabytes}. Compare the code with its plan in Rules.lean.`);
+});
+
+/* ---- The size of an animation ---- */
+
+// The bytes of each frame, with its header
+function frameSizes(file, webp) {
+    const view = new DataView(file.buffer, file.byteOffset, file.length), sizes = [];
+    for (let at = webp ? 12 : 8, size; at < file.length; at += size) {
+        size = view.getUint32(at + 4 * webp, webp);
+        size += webp ? 8 + size % 2 : 12;
+        const name = String.fromCharCode(...file.subarray(at + 4 * !webp, at + 4 * !webp + 4));
+        if (name === "ANMF" || name === "fcTL") sizes.push(size);
+        if (name === "IDAT" || name === "fdAT") sizes[sizes.length - 1] += size;
+    }
+    return sizes;
+}
+
+// See Movies in native/proofs/Claims.lean. Lossy frames of the first attempt can be larger.
+test("no frame is larger than the proofs say", async () => {
+    const v = await create();
+    let seed = 1;
+    const some = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+    const color = { smooth: () => some(256), hard: () => 255 * some(2) };
+    for (const [w, h] of [[1, 1], [2, 2], [3, 3], [5, 5], [8, 8], [16, 16], [17, 17], [17, 170], [100, 100], [200, 150], [1, 2968], [2968, 1]])
+        for (const kind of ["smooth", "hard"]) for (const alpha of [false, true]) {
+            const frames = Array.from({ length: w * h < 300 ? 40 : 3 }, () => Uint8Array.from({ length: 4 * w * h },
+                (_, i) => i % 4 < 3 ? color[kind]() : alpha ? 1 + some(255) : 255));
+            for (const [format, quality, careful] of [["webp", 99, 1], ["webp", 100, 1], ["webp", 100, 0], ["png", 100, 0]]) {
+                let next = 0;
+                const reader = { width: w, height: h, frames: frames.length, loops: 0, next: () => ({ data: frames[next++].slice(), ms: 50 }) };
+                const webp = format === "webp", options = { format, quality, careful, width: 0, height: 0 };
+                const { status, data } = webp ? animation(v, reader, options) : encodeMovie(v, reader, options);
+                assert(!status, `status ${status}`);
+                const sizes = frameSizes(data, webp), most = webp ? 4 * w * h + 128 : Math.floor((4 * w + 1) * h * 1.01) + 256;
+                assert.equal(sizes.length, frames.length);
+                assert(max(...sizes) <= most, `${max(...sizes)} bytes for ${w} × ${h} pixels, ${JSON.stringify(options)}`);
+            }
+        }
 });
 
 // Growing takes time.

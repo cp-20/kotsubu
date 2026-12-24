@@ -96,7 +96,7 @@ theorem alone_fits (parts : List (Part Nat)) : Stage.needs ⟨[], parts⟩ ≤ m
 /-- The numbers behind the names -/
 theorem limits_are : mostFile = 8388608 ∧ mostProfile = 262144 ∧ mostPixels = 12000000 ∧ mostRarePixels = 2097152 ∧
     mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 25000000 ∧ mostRareProfile = 1048576 ∧
-    bandBytes = 8388608 := by decide
+    bandBytes = 8388608 ∧ mostMovie = 12582912 := by decide
 
 /- ---- Tables of the resizers ---- -/
 

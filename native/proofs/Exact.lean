@@ -133,6 +133,11 @@ theorem least_file_ok (written pictures : Nat) (hw : written ≤ 2 ^ 30) (few : 
   simp only [num, frameHeader, leastFrame, mostFrames] at *
   omega
 
+theorem largest_ok (w h : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) : (largestFrame (int w) (int h)).ok := by
+  have pixels : 4 * w * h ≤ 4 * 8192 * 8192 := Nat.mul_le_mul (by omega) hh
+  steps largestFrame
+  omega
+
 /- The values are the same by definition. -/
 theorem exact : Exact where
   acceptable w h pixels hw hh hp := ⟨acceptable_ok w h pixels hw hh hp, rfl⟩
@@ -149,5 +154,6 @@ theorem exact : Exact where
   coefficientRow w unit hw ok := ⟨(row_ok w unit hw ok).1, rfl⟩
   extraRows w h unit hw hh ok := ⟨extra_ok w h unit hw hh.2 ok, rfl⟩
   leastFile written pictures hw few := ⟨least_file_ok written pictures hw few, rfl⟩
+  largestFrame w h hw hh := ⟨largest_ok w h hw.2 hh.2, rfl⟩
 
 end Kotsubu.Proofs

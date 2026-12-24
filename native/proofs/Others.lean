@@ -1,9 +1,53 @@
 import Memory
 
-/- Proofs of the claims about the smaller file, and about the dictionary of a GIF
-   file -/
+/- Proofs of the claims about the size of an animation, about the smaller file, and
+   about the dictionary of a GIF file -/
 namespace Kotsubu.Proofs
 open Rules Claims Number
+
+/- ---- The size of an animation ---- -/
+
+theorem together_le (size : Nat → Nat → Nat) (most : Nat) (frames : List (Nat × Nat))
+    (each : ∀ f ∈ frames, size f.1 f.2 ≤ most) : together size frames ≤ frames.length * most := by
+  induction frames with
+  | nil => simp [together]
+  | cons f rest ih =>
+    have own := each f (List.mem_cons_self ..)
+    have others := ih fun g member => each g (List.mem_cons_of_mem _ member)
+    simp only [together, List.map_cons, List.sum_cons, List.length_cons, Nat.add_mul, Nat.one_mul] at *
+    omega
+
+theorem png_frame (w h : Nat) : storedFrame w h ≤ (4 * w + 1) * h * 101 / 100 + 256 := by
+  simp only [storedFrame, stored]
+  generalize (4 * w + 1) * h = bytes
+  omega
+
+theorem movies : Movies where
+  webpFrame w h := by
+    show 24 + 8 + (4 * w * h + plainHead) + 1 ≤ 4 * w * h + 128
+    simp only [plainHead]
+    omega
+  enough frames w h few pixels := by
+    show frames * (4 * w * h + 128) + 262144 + 1024 ≤ 12582912
+    have same : frames * (4 * w * h) = 4 * (frames * (w * h)) := by
+      rw [Nat.mul_assoc, Nat.mul_left_comm]
+    rw [Nat.mul_add, same]
+    simp only [mostFrames] at few
+    omega
+  pngFrame := png_frame
+  webp frames w h profile inside small := by
+    have most := together_le largestFrame (largestFrame w h) frames fun f member => by
+      have pixels := Nat.mul_le_mul (Nat.mul_le_mul_left 4 (inside f member).1) (inside f member).2
+      show 4 * f.1 * f.2 + 128 ≤ 4 * w * h + 128
+      omega
+    omega
+  png frames w h inside small := by
+    have most := together_le storedFrame ((4 * w + 1) * h * 101 / 100 + 256) frames fun f member => by
+      have own := png_frame f.1 f.2
+      have pixels : (4 * f.1 + 1) * f.2 ≤ (4 * w + 1) * h :=
+        Nat.mul_le_mul (by have := (inside f member).1; omega) (inside f member).2
+      omega
+    omega
 
 /- ---- The smaller file ---- -/
 

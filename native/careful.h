@@ -2,6 +2,9 @@
  * fail because there isn't enough memory, see attempt() in optimizer.mjs. */
 #pragma once
 
+/* This attempt fails for another reason, but a careful one can work. */
+void need_care(void);
+
 /* The blocks that are requested between optional_requests(1) and optional_requests(0) are
  * optional: the code goes on if there is no memory for them. All of them are free again at
  * the end. The plans in proofs/Rules.lean don't have them, and native/test/memory.mjs has to

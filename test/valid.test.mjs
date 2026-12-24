@@ -411,6 +411,19 @@ for (const [name, options] of Object.entries(full)) test(`there is enough memory
     assert.deepEqual(await info((await convert(file, { width: 1447, quality: 100 })).data), [1447, 1447, 3]);
 });
 
+test("an animation has room for all of its frames even if they are noise", async () => {
+    // Lossy pictures with a single row need more bytes than their pixels.
+    const width = 2968, frames = 800;
+    let seed = 1;
+    const some = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) >>> 21;
+    const noise = Array.from({ length: 10 }, () => Buffer.from(Array.from({ length: width }, some).flatMap(x =>
+        [255 * (x & 1), 255 * (x >> 1 & 1), 255 * (x >> 2 & 1), x >> 3 || 1])));
+    const file = apng(width, 1, Array.from({ length: frames }, (_, i) => noise[i % 10]), Array(frames).fill([1, 10]), 0);
+    const { data } = await convert(file, { quality: 99 });
+    assert(data.length <= frames * (4 * width + 128) + 1024, `${data.length} bytes`);
+    assert.deepEqual(await info(data), [width, 1, frames]);
+});
+
 test("an animation has at most 12 MiB with its color profile", async () => {
     const most = 12 << 20, bounds = { quality: 100 };
     // Noise without loss needs much more space than the lossy frames of the source.

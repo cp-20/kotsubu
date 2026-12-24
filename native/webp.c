@@ -12,9 +12,6 @@
 #include "vp8/encoder.h"
 #include "vp8l.h"
 
-/* For animations, see docs/api.md */
-enum { OUTPUT_LIMIT = 12u << 20 };
-
 static void
 put24(uint8_t *p, unsigned x)
 {
@@ -416,6 +413,7 @@ enum {
 	HEADER = 12 + 8 + VP8X_CHUNK_SIZE + 8 + ANIM_CHUNK_SIZE,
 };
 _Static_assert(FRAME_HEADER == FRAME, "check least_file");
+_Static_assert(PLAIN_HEAD == VP8L_MORE, "check largest_frame");
 
 struct Movie {
 	Image *img;
@@ -429,6 +427,7 @@ struct Movie {
 	uint8_t *head;               /* its first bytes */
 	Payload payloads[MOST_FRAMES];
 	int frames;                  /* written or queued */
+	size_t most;                 /* the sum of largest_frame() for those that are written */
 	Lossy lossy;                 /* opened when it is needed */
 	Queued queue[VP8_QUEUE];
 	int waiting;
@@ -524,9 +523,15 @@ static int
 start_frame(Movie *m, const Queued *q, size_t size, Payload *p)
 {
 	uint8_t head[FRAME];
-	const size_t profile = m->img->profile.size;
-	if (m->out.size + FRAME + size + (profile ? chunk_size(profile) : 0) > OUTPUT_LIMIT)
+	const size_t profile = m->img->profile.size ? chunk_size(m->img->profile.size) : 0;
+	m->most += largest_frame(q->rect.w, q->rect.h);
+	if (m->out.size + FRAME + size + profile > MOST_MOVIE) {
+		/* Frames that waited for the encoder can be larger than largest_frame(). Those
+		 * of a careful attempt can't. */
+		if (HEADER + m->most + profile <= MOST_MOVIE)
+			need_care();
 		return 413;
+	}
 	put_frame(head, q, size);
 	if (!output_write(&m->out, head, FRAME))
 		return 413;
@@ -630,11 +635,20 @@ add_plain(Movie *m, const Queued *q, const uint8_t *pixels, int stride)
 	return 0;
 }
 
+/* Whether the simple way needs less than these chunks. This happens with noise. */
+static int
+too_large(const Queued *q, size_t size)
+{
+	return FRAME + size > (size_t) largest_frame(q->rect.w, q->rect.h);
+}
+
 static int
 add_lossless(Movie *m, const Queued *q, const uint8_t *pixels, int stride)
 {
 	m->coded.size = 0;
-	if (q->same == PICTURE && add_picture(m->vp8l, &m->config, pixels, stride, q->rect.w, q->rect.h, 0, &m->coded)) {
+	const int w = q->rect.w, h = q->rect.h;
+	if (q->same == PICTURE && (add_picture(m->vp8l, &m->config, pixels, stride, w, h, 0, &m->coded) ||
+			too_large(q, m->coded.size))) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
 		return add_plain(m, q, pixels, stride);
@@ -661,7 +675,7 @@ add_lossy(Movie *m, const Queued *q, const uint8_t *pixels, int stride)
 		if (!status)
 			status = lossy_alpha(&m->lossy, q->rect.w, q->rect.h, 0);
 		/* This one can need too much memory. Its pixels are still there. */
-		if (alone && (status || !vp8_flush(m->lossy.vp8))) {
+		if (alone && (status || !vp8_flush(m->lossy.vp8) || too_large(q, lossy_size(&m->lossy, 0)))) {
 			lossy_close(&m->lossy);
 			return add_plain(m, q, pixels, stride);
 		}
@@ -692,7 +706,7 @@ begin(Movie *m)
 	/* With one place for the whole output, all memory that a frame needs for
 	 * a while is free again after it, in one piece. Next to a very large
 	 * canvas, there is only room for shorter files. */
-	size_t most = img->careful ? OUTPUT_LIMIT : HEADER, room;
+	size_t most = img->careful ? MOST_MOVIE : HEADER, room;
 	while (!output_space(&m->out, most, &room) && most > HEADER)
 		most /= 2;
 	if (!(m->head = output_add(&m->out, HEADER)))

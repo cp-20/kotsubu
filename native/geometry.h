@@ -17,6 +17,8 @@ enum {
 	BAND_BYTES = 8388608,
 	FRAME_HEADER = 24,
 	LEAST_FRAME = 14,
+	MOST_MOVIE = 12582912,
+	PLAIN_HEAD = 33,
 };
 
 static inline int
@@ -110,4 +112,10 @@ static inline int
 least_file(int written, int pictures)
 {
 	return written + 38 * pictures;
+}
+
+static inline int
+largest_frame(int w, int h)
+{
+	return 4 * w * h + 128;
 }

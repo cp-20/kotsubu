@@ -145,6 +145,19 @@ def leastFrame := 14
 /-- The least size of a file, if this much is written and some pictures follow -/
 def leastFile (written pictures : α) : α := written + num (frameHeader + leastFrame) * pictures
 
+/- ---- The largest file ---- -/
+
+/-- The most bytes of an animation -/
+def mostMovie := 12 * 2 ^ 20
+
+/-- The simple way in vp8l.c stores any picture in four bytes for each pixel and this many
+    more. vp8l_plan_plain() promises this, and its promise is proven. -/
+def plainHead := 33
+
+/-- The largest frame of an animated WebP file. movie_add() writes a picture in the simple
+    way if the encoders need more. -/
+def largestFrame (w h : α) : α := 4 * w * h + 128
+
 /- ---- Plans for the memory ---- -/
 
 /- A plan lists the blocks that the code requests, for a file of n bytes, a picture of
@@ -479,11 +492,10 @@ def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 1
 /- ---- Animations ---- -/
 
 /-- movie_new() and begin() in webp.c: the Movie, copies of recent pictures if they are
-    small, the state of the lossless encoder, and one place for the whole output, whose
-    limit is OUTPUT_LIMIT -/
+    small, the state of the lossless encoder, and one place for the whole output -/
 def movie (outW outH : α) : List (Blocks α) :=
   [⟨1, frame outW outH⟩, ⟨1, 18000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
-   ⟨1, 26000⟩, ⟨1, 12583000⟩, ⟨1, 65556⟩]
+   ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, 65556⟩]
 
 /-- gif_new() and gif_reserve(): the canvas, a copy of it, and the pixels of a frame -/
 def gif (w h : α) : List (Blocks α) :=
