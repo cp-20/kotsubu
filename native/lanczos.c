@@ -5,7 +5,13 @@
 int
 common_divisor(int a, int b)
 {
-	while (b) {
+	while (b)
+	LOOP(
+		writes(a, b)
+		keeps(b >= 0 && ((a == entered(a) && b == entered(b)) || (a <= entered(b) && b < a)))
+		lessens(b)
+	)
+	{
 		const int rest = a % b;
 		a = b;
 		b = rest;
@@ -53,37 +59,32 @@ lanczos_axis(int from, int to, int num, int den, double before, int one)
 		.scale = step > 1 ? step : 1, .period = den / divisor, .shift = num / divisor };
 }
 
-static double
-center(const Lanczos *a, int i)
-{
-	return a->first + i * a->step;
-}
-
-int
-lanczos_start(const Lanczos *a, int i)
-{
-	const double start = __builtin_ceil(center(a, i) - 3 * a->scale);
-	return start > 0 ? start : 0;
-}
-
-int
-lanczos_end(const Lanczos *a, int i)
-{
-	const int end = (int) __builtin_floor(center(a, i) + 3 * a->scale) + 1;
-	return end < a->from ? end : a->from;
-}
-
 enum { VALUES = 128 };              /* of the kernel, which are kept at a time */
+
+/* A table which gets the weights of new sample i */
+#define TABLE_OF(a, i, table, pairs) \
+	needs(object(a, sizeof(*(a))) && AXIS(*(a)) && (i) >= 0 && (i) < (a)->to && (pairs) >= 1 && (pairs) <= MOST_PAIRS) \
+	needs(PAIR_TABLE(table, (a)->to, pairs))
 
 /* Write the kernel's values from x on for n samples, which is an even number.
  * They are step apart, and zero from end on. Returns their sum. */
 STEP double
 kernel_values(double x, double step, double end, int n, double *out)
+PROMISE(
+	needs(n >= 0 && n <= VALUES && n % 2 == 0 && object(out, VALUES * sizeof(*out)))
+	writes(whole(out))
+)
 {
 	const Constants constants = lanczos_constants();
 	const vec next = wasm_f64x2_splat(2 * step), behind = wasm_f64x2_splat(end);
 	vec at = wasm_f64x2_make(x, x + step), sum = wasm_f64x2_splat(0);
-	for (int i = 0; i < n; i += 2, at = wasm_f64x2_add(at, next)) {
+	for (int i = 0; i < n; i += 2, at = wasm_f64x2_add(at, next))
+	LOOP(
+		writes(i, at, sum, whole(out))
+		keeps(i >= 0 && i <= n && i % 2 == 0)
+		lessens(n - i)
+	)
+	{
 		const vec values = wasm_v128_and(lanczos(at, &constants), wasm_f64x2_lt(at, behind));
 		wasm_v128_store(out + i, values);
 		sum = wasm_f64x2_add(sum, values);
@@ -91,27 +92,51 @@ kernel_values(double x, double step, double end, int n, double *out)
 	return wasm_f64x2_extract_lane(sum, 0) + wasm_f64x2_extract_lane(sum, 1);
 }
 
-/* Write the weights for new sample i, whose entry in the table is out. The
- * work does not depend on the number of its samples: mispredicted branches
- * would take longer than the few additional values. */
-STEP void
-weigh_samples(const Lanczos *a, int i, Pair *out, int pairs)
+/* Copy the weights of new sample `before` for sample i, if the whole kernel is
+ * inside of the picture for both. */
+static int
+repeat_weights(const Lanczos *a, int i, int start, Pair *table, int pairs)
+PROMISE(TABLE_OF(a, i, table, pairs) writes(whole(table)))
 {
-	const int start = lanczos_start(a, i), end = lanczos_end(a, i), n = end - start;
-	const Pair *const before = out - a->period * pairs;
-	if (i >= a->period && start > a->shift && end < a->from && before->offset == start - a->shift) {
-		/* The whole kernel is inside of the picture, also for that one. */
-		for (int k = 0; k < pairs; k++) {
-			out[k] = before[k];
-			out[k].offset += a->shift;
-		}
+	if (i < a->period || start <= a->shift)
+		return 0;
+	const Pair *const before = table + line_start(i - a->period, PADDED(a->to), pairs);
+	Pair *const out = table + line_start(i, PADDED(a->to), pairs);
+	if (before->offset != start - a->shift)
+		return 0;
+	/* Two pairs at a time */
+	const vec shift = wasm_i32x4_make(a->shift, 0, a->shift, 0);
+	int k = 0;
+	for (; k + 2 <= pairs; k += 2)
+	COUNTS(k, pairs, whole(table))
+		wasm_v128_store(out + k, wasm_i32x4_add(wasm_v128_load(before + k), shift));
+	if (k < pairs)
+		wasm_v128_store64_lane(out + k, wasm_i32x4_add(wasm_v128_load64_zero(before + k), shift), 0);
+	return 1;
+}
+
+/* Write the weights for new sample i into the table. The work does not depend
+ * on the number of its samples: mispredicted branches would take longer than
+ * the few additional values. */
+STEP void
+weigh_samples(const Lanczos *a, int i, Pair *table, int pairs)
+PROMISE(TABLE_OF(a, i, table, pairs) writes(whole(table)))
+{
+	const Window window = lanczos_window(a, i, pairs);
+	const int start = window.start, end = window.end, n = end - start;
+	if (end < a->from && repeat_weights(a, i, start, table, pairs))
 		return;
-	}
+	Pair *const out = table + line_start(i, PADDED(a->to), pairs);
 	double values[VALUES];
 	const double step = 1 / a->scale, x = (start - center(a, i)) * step, behind = x + (n - .5) * step;
 	const int all = 2 * pairs + 3 & ~3;
 	double total = 0;
 	for (int j = 0; j < all; j += VALUES)
+	LOOP(
+		writes(j, total, whole(values))
+		keeps(j >= 0 && j % VALUES == 0 && j < all + VALUES)
+		lessens(all - j)
+	)
 		total += kernel_values(x + j * step, step, behind, all - j < VALUES ? all - j : VALUES, values);
 	/* The rounded sums are exact, so flat areas keep their color. Adding this
 	 * number rounds to an integer, which the lowest bits show. */
@@ -119,11 +144,19 @@ weigh_samples(const Lanczos *a, int i, Pair *out, int pairs)
 	const vec zero = wasm_i32x4_const_splat(0), four = wasm_i32x4_splat(4);
 	const vec first = wasm_i32x4_splat(start), count = wasm_i32x4_splat(n);
 	vec sum = zero, previous = rounding, offsets = wasm_i32x4_make(0, 2, 0, 0);
-	for (int j = 0; j < all; j += 4, offsets = wasm_i32x4_add(offsets, four)) {
+	for (int j = 0; j < all; j += 4, offsets = wasm_i32x4_add(offsets, four))
+	LOOP(
+		writes(j, offsets, sum, previous, whole(values), whole(table))
+		keeps(j >= 0 && j % 4 == 0 && j <= all)
+		lessens(all - j)
+	)
+	{
 		if (all > VALUES && j % VALUES == 0)
 			kernel_values(x + j * step, step, behind, all - j < VALUES ? all - j : VALUES, values);
 		vec changes[2];
-		for (int half = 0; half < 2; half++) {
+		for (int half = 0; half < 2; half++)
+		COUNTS(half, 2, sum, previous, whole(changes))
+		{
 			const vec v = wasm_v128_load(values + j % VALUES + 2 * half);
 			const vec sums = wasm_f64x2_add(sum, wasm_f64x2_add(v, low_halves(zero, v)));
 			const vec rounded = wasm_f64x2_add(wasm_f64x2_mul(sums, factor), rounding);
@@ -148,17 +181,40 @@ lanczos_table(const Lanczos *a, Pair **out)
 	/* The largest number of samples for a new one */
 	const vec radius = wasm_f64x2_splat(3 * a->scale), from = wasm_f64x2_splat(a->from), one = wasm_f64x2_splat(1);
 	vec most = wasm_f64x2_splat(0);
-	for (int i = 0; i < a->to; i += 2) {
+	for (int i = 0; i < a->to; i += 2)
+	COUNTS(i, a->to + 1, most)
+	{
 		const vec at = wasm_f64x2_make(center(a, i), center(a, i + 1 < a->to ? i + 1 : i));
 		const vec start = wasm_f64x2_pmax(wasm_f64x2_ceil(wasm_f64x2_sub(at, radius)), wasm_f64x2_splat(0));
 		const vec end = wasm_f64x2_pmin(wasm_f64x2_add(wasm_f64x2_floor(wasm_f64x2_add(at, radius)), one), from);
 		most = wasm_f64x2_pmax(most, wasm_f64x2_sub(end, start));
 	}
 	most = wasm_f64x2_pmax(most, high_halves(most, most));
-	const int pairs = ((int) wasm_f64x2_extract_lane(most, 0) + 1) / 2;
-	if (!(*out = calloc(((a->to + 3) & ~3) * pairs, sizeof(Pair))))
+	const Window all = limited_window(0, wasm_f64x2_extract_lane(most, 0), a->from, a->from);
+	const int pairs = (all.end + 1) / 2;
+	Pair *const table = calloc(product(PADDED(a->to), pairs), sizeof(Pair));
+	*out = table;
+	if (!table)
 		return 0;
 	for (int i = 0; i < a->to; i++)
-		weigh_samples(a, i, *out + i * pairs, pairs);
+	COUNTS(i, a->to, whole(table))
+		weigh_samples(a, i, table, pairs);
 	return pairs;
+}
+
+void
+place_pairs(Pair *table, int all, int from, int size)
+{
+	const uint32_t last = (from - 1) * size;
+	for (int i = 0; i < all; i++)
+	LOOP(
+		writes(i, whole(table))
+		keeps(i >= 0 && i <= all && PLACED(table, i, from, size))
+		lessens(all - i)
+	)
+	{
+		/* None is behind the last sample. This is what makes sure of it. */
+		const uint32_t offset = (uint32_t) table[i].offset * size;
+		table[i].offset = offset < last ? offset : last;
+	}
 }

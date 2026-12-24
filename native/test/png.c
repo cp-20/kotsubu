@@ -7,10 +7,6 @@
 
 /* ---- What the reader needs from codecs.c ---- */
 
-struct Filter {
-	int stride, rows;
-};
-
 int
 exif_orientation(const uint8_t *p, size_t n)
 {
@@ -21,7 +17,7 @@ void
 resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 {
 	for (int i = 0; i < count; i++)
-		memcpy(out + f->rows++ * f->stride, rows + i * stride, f->stride);
+		memcpy(out + 4 * f->fed++ * f->w, rows + i * stride, 4 * f->w);
 }
 
 int
@@ -54,7 +50,7 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	transparent = alpha;
 	img->frame = malloc((size_t) w * h * 4);
 	img->filter = malloc(sizeof(Filter));
-	*img->filter = (Filter) { 4 * w, 0 };
+	*img->filter = (Filter) { .w = w };
 	return 0;
 }
 

@@ -111,6 +111,7 @@ choose_samples(Side *s, int color)
 	s->per = 1 << some(5);
 	while (s->per > 1 && samples(s, s->before) < (color ? (s->after + 1) / 2 : s->after))
 		s->per /= 2;
+	s->from = samples(s, s->before);
 	/* Only the ratio matters. */
 	s->samples *= 3;
 	s->per *= 3;

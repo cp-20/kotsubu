@@ -1466,7 +1466,7 @@ start_planes(JpegReader *r, Image *img, int orientation)
 	uint8_t *out = img->planes;
 	for (int i = 0; i < r->components; i++) {
 		Component *const c = &r->component[i];
-		const Side x = { r->w, w, c->h * c->size, 8 * r->most_h }, y = { r->h, h, c->v * c->size, 8 * r->most_v };
+		const Side x = { r->w, w, c->h * c->size, 8 * r->most_h, c->width }, y = { r->h, h, c->v * c->size, 8 * r->most_v, c->height };
 		c->plane = plane_new(x, y, orientation, i > 0, out, i ? stride / 2 : stride);
 		out += i ? stride / 2 * (rows / 2) : stride * rows;
 		if (!c->plane)

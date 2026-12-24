@@ -35,11 +35,6 @@ static int see_lanes(int found, uint32_t bit, int restart);
 
 /* ---- What the reader needs from codecs.c ---- */
 
-struct Filter {
-	int stride, height, rows;
-	uint8_t *pixels;
-};
-
 int
 exif_orientation(const uint8_t *p, size_t n)
 {
@@ -51,7 +46,7 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 {
 	(void) out;
 	for (int i = 0; i < count; i++)
-		memcpy(f->pixels + (size_t) f->rows++ * f->stride, rows + i * stride, f->stride);
+		memcpy(f->line + (size_t) 4 * f->w * f->fed++, rows + i * stride, 4 * f->w);
 }
 
 int
@@ -80,7 +75,8 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	(void) alpha;
 	img->frame = malloc((size_t) w * h * 4);
 	img->filter = malloc(sizeof(Filter));
-	*img->filter = (Filter) { .stride = 4 * w, .height = h, .pixels = malloc((size_t) w * h * 4) };
+	/* All pixels, instead of a new row */
+	*img->filter = (Filter) { .w = w, .h = h, .line = malloc((size_t) w * h * 4) };
 	return 0;
 }
 
@@ -569,9 +565,9 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 			out.incomplete |= plane_next(r->component[i].plane) != r->component[i].height;
 	}
 	if (img.filter) {
-		out.data = img.filter->pixels;
-		out.size = (size_t) img.filter->stride * img.filter->height;
-		out.incomplete = img.filter->rows != img.filter->height;
+		out.data = img.filter->line;
+		out.size = (size_t) img.filter->w * img.filter->h * 4;
+		out.incomplete = img.filter->fed != img.filter->h;
 	}
 	for (int i = 0; i < 4; i++) {
 		free(view.model[i]);
