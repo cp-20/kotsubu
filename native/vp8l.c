@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "simd.h"
-#include "vp8l-codes.h"
+#include "vp8l-writer.h"
 
 enum {
 	/* A color table with more than 16 entries has one byte per index. This

@@ -1,4 +1,4 @@
-#include "vp8l-codes.h"
+#include "vp8l-writer.h"
 
 enum {
 	CODE_LENGTHS = 19,
@@ -22,7 +22,7 @@ size_of(uint32_t uses)
 }
 
 /* In promises: such a table has one of these sizes. */
-#define ROOM(room) ((room) == 32 || (room) == WIDE_SYMBOLS)
+#define IS_TABLE(room) ((room) == 32 || (room) == WIDE_SYMBOLS)
 
 /* Put the symbols in order by their uses. If there are many, those which
  * differ by less than a sixteenth stay as they are: this is enough for a code,
@@ -30,7 +30,7 @@ size_of(uint32_t uses)
 STEP void
 sort_uses(const uint32_t *uses, int n, uint16_t *order, int room)
 PROMISE(
-	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
+	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
 	writes(whole(order))
 )
@@ -86,7 +86,7 @@ PROMISE(
 STEP void
 count_lengths(const uint16_t *order, int n, const uint32_t *uses, int room, int limit, uint32_t *counts)
 PROMISE(
-	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
+	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
 	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
 	writes(whole(counts))
@@ -189,7 +189,7 @@ PROMISE(
 STEP size_t
 make_lengths(const uint32_t *uses, int n, int room, int limit, uint8_t *lengths, uint32_t *counts)
 PROMISE(
-	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(lengths, room))
+	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(lengths, room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
 	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
 	writes(whole(lengths), whole(counts))

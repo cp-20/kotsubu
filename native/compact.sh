@@ -62,7 +62,7 @@ for name in sheet style draw ink filter marker text picture svg; do
 done
 emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
-    "$here"/{apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,vp8l,vp8l-any,vp8l-codes,webp,webp-file,webp-reader,zlib-reader}.c \
+    "$here"/{apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,vp8l,vp8l-any,vp8l-writer,webp,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/{codec,tiff,tiff-tags}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lz -lwebp \
     -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \

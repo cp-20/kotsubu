@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "simd.h"
-#include "vp8l-codes.h"
+#include "vp8l-writer.h"
 
 #define load(p) wasm_v128_load(p)
 #define store(p, x) wasm_v128_store(p, x)

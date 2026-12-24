@@ -41,7 +41,7 @@ const tested = {
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
-    'vp8l-codes.c': 'find_symbols',
+    'vp8l-writer.c': 'find_symbols',
     'vp8l-any.c': 'survey_row spread none write_joined find_copy',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
