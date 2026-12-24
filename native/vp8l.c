@@ -274,8 +274,20 @@ PROMISE(
  * Each table of a promise needs another name for k. */
 #define CODES(k, codes, size, limit) every(k, SYMBOLS, k >= (size) || (codes)[k] >> 16 <= (limit))
 
-/* A code has its bits in the order of the output, and its length from bit
- * 16. */
+/* A code of this length, as put() needs it: its bits in the order of the
+ * output, and the length from bit 16 */
+INLINE uint32_t
+ordered(uint32_t x, unsigned length)
+{
+	x <<= 16 - length;
+	x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
+	x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
+	x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
+	x = (x & 0x00ff) << 8 | x >> 8;
+	return x | length << 16;
+}
+
+/* Find the codes of these symbols from their lengths. */
 STEP void
 make_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
 PROMISE(
@@ -298,12 +310,7 @@ PROMISE(
 	)
 	{
 		const unsigned symbol = symbols[i] & (size - 1), length = lengths[symbol] & limit;
-		uint32_t x = next[length]++ << (16 - length);
-		x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
-		x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
-		x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
-		x = (x & 0x00ff) << 8 | x >> 8;
-		codes[symbol] = x | length << 16;
+		codes[symbol] = ordered(next[length]++, length);
 	}
 }
 
@@ -1962,7 +1969,50 @@ PROMISE(
 	return opaque;
 }
 
-/* Proof: unwind vp8l_plan_plain.0:5 */
+/* The bits that write_flat_code() writes, for green or another channel */
+#define FLAT_BITS(green) ((green) ? 53 : 42)
+
+/* The same as write_code() for bytes that all have a code with 8 bits. This has
+ * the shortest description: the code for their lengths has a single symbol,
+ * which takes no bits. */
+static void
+write_flat_code(Bits *b, int green, uint32_t *codes)
+PROMISE(
+	needs(BITS(b, 16) && object(codes, sizeof(*codes) * LITERALS))
+	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * LITERALS))
+	gives(WROTE(b, 9) && 8 * moved(b->out, before(b->out)) + b->used == before(b->used) + FLAT_BITS(green))
+	gives(CODES(k_, codes, LITERALS, 8))
+)
+{
+	spill(b);
+	/* Of the lengths in length_order, the twelfth is for the symbol 8. */
+	put(b, (12 - 4) << 1, 5);
+	put(b, (uint64_t) 1 << 33, 36);
+	/* The green channel has more symbols, but only these are used. */
+	put(b, green ? 1 | 3 << 1 | (LITERALS - 2) << 4 : 0, green ? 12 : 1);
+	spill(b);
+	for (int i = 0; i < LITERALS; i++)
+	LOOP(
+		writes(i, bytes(codes, sizeof(*codes) * LITERALS))
+		keeps(i >= 0 && i <= LITERALS && CODES(k_, codes, i, 8))
+		lessens(LITERALS - i)
+	)
+		codes[i] = ordered(i, 8);
+}
+
+/* The head ends behind these bits, and so many follow for the pixels. */
+INLINE void
+end_head(Plain *p, const uint8_t *head, Bits b, size_t pixels)
+{
+	PUT_ZERO(&b);
+	spill(&b);
+	p->start = b.out - head;
+	p->bits = b.bits;
+	p->used = b.used;
+	p->size = p->start + (b.used + pixels + 7) / 8;
+}
+
+/* Proof: unwind vp8l_plan_plain.0:5; unwind vp8l_plan_plain.1:5 */
 void
 vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 {
@@ -1970,7 +2020,7 @@ vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 	uint32_t uses[4][LITERALS] = { { 0 } };
 	const uint32_t opaque = count_rows(pixels, VP8L_REACH(stride, w, h), stride, w, uses);
 
-	uint8_t head[VP8L_HEAD] = { 0 };
+	uint8_t head[sizeof(p->head)] = { 0 };
 	Bits b = { head, 0, 0 };
 	put(&b, 0x2f, 8);
 	put(&b, w - 1, 14);
@@ -1988,21 +2038,23 @@ vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 	spill(&b);
 	/* No other transform, no color cache and no groups of codes */
 	put(&b, 0, 3);
+	const Bits before_codes = b;
+	const size_t raw = 4 * ((size_t) w * h);
 	size_t bits = 0;
 	memset(p->codes, 0, sizeof(p->codes));
 	for (int c = 0; c < 4; c++) {
 		write_code(&b, uses[c], LITERALS, p->codes[c]);
 		bits += count_bits(uses[c], LITERALS, p->codes[c]);
 	}
-	PUT_ZERO(&b);
-	spill(&b);
+	end_head(p, head, b, bits);
+	if (p->size > raw + VP8L_MORE) {
+		/* The codes for noise take more space than they save. */
+		b = before_codes;
+		for (int c = 0; c < 4; c++)
+			write_flat_code(&b, !c, p->codes[c]);
+		end_head(p, head, b, 8 * raw);
+	}
 	p->alpha = opaque != 255;
-	p->start = b.out - head;
-	p->bits = b.bits;
-	p->used = b.used;
-	/* The best code for bytes never takes more than 8 bits on average. But a
-	 * proof can't know this. vp8l_write_plain() fails for a wrong size. */
-	p->size = bits <= 32 * ((size_t) w * h) ? p->start + (b.used + bits + 7) / 8 : 0;
 	memcpy(p->head, head, sizeof(head));
 }
 

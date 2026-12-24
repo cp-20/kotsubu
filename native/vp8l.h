@@ -139,14 +139,14 @@ PROMISE(
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
 );
 
-/* What the simple way writes for a picture: at most four bytes per pixel, and
- * what comes before the first one. */
-enum { VP8L_HEAD = 2048 };       /* more than that */
+/* What the simple way writes for a picture. It has at most four bytes per
+ * pixel, and VP8L_MORE more. */
+enum { VP8L_MORE = 33 };
 typedef struct {
 	size_t size;                 /* of the payload */
 	int alpha;                   /* are there transparent pixels? */
 	uint32_t codes[4][256];      /* the prefix codes of the channels */
-	uint8_t head[VP8L_HEAD];     /* the payload up to the first pixel */
+	uint8_t head[2048];          /* the payload up to the first pixel */
 	size_t start;                /* its complete bytes, then further bits */
 	uint64_t bits;
 	unsigned used;
@@ -160,7 +160,7 @@ void vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 PROMISE(
 	needs(object(p, sizeof(Plain)) && VP8L_PICTURE(pixels, stride, w, h))
 	writes(*p)
-	gives(PLAIN(p) && p->size <= 4 * ((size_t) w * h) + VP8L_HEAD)
+	gives(PLAIN(p) && p->size <= 4 * ((size_t) w * h) + VP8L_MORE)
 );
 /* Append the payload, which has exactly the size from the plan for the same
  * pixels. Returns 0 if memory runs out. */

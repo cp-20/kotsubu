@@ -70,8 +70,7 @@ spread(const uint32_t *pixels, int w, int h, int *stride)
 	return in;
 }
 
-/* The simple way. There is always enough memory if a file has at most four
- * bytes for each pixel, and some for the codes. */
+/* The simple way. The plans for the memory need its bound. */
 static void
 check_plain(const char *name, const uint32_t *pixels, int w, int h)
 {
@@ -83,7 +82,7 @@ check_plain(const char *name, const uint32_t *pixels, int w, int h)
 	if (!vp8l_write_plain(&p, in, stride, w, h, &file) || file.size != p.size)
 		fail("%s: %zu bytes instead of %zu", name, file.size, p.size);
 	const long extra = (long) p.size - 4L * w * h;
-	if (extra > VP8L_HEAD)
+	if (extra > VP8L_MORE)
 		fail("%s: %zu bytes for %d pixels", name, p.size, w * h);
 	most_extra = extra > most_extra ? extra : most_extra;
 	uint8_t *const data = malloc(file.size), *to = data;
@@ -252,6 +251,8 @@ check_noise(void)
 			pixels[i] = some(1 << 16) << 16 | some(1 << 16);
 		check_plain("noise", pixels, w, h);
 	}
+	if (most_extra != VP8L_MORE)
+		fail("noise needs %ld bytes more than its pixels instead of %d", most_extra, VP8L_MORE);
 	free(pixels);
 }
 
