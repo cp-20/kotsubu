@@ -67,7 +67,7 @@ typedef struct Filter {
  * follows them may be read with the weight zero. */
 #define KEPT_ROWS(f) (3 * (f)->row_pairs)
 #define KEPT_PIXELS(f) PRODUCT(5 * (f)->row_pairs, PADDED((f)->out_w))
-#define FILTER_KEPT(f) (KEPT_PIXELS(f) <= 1 << 28 && object((f)->kept, 8 * KEPT_PIXELS(f)))
+#define FILTER_KEPT(f) (KEPT_PIXELS(f) >= 1 && KEPT_PIXELS(f) <= 1 << 28 && object((f)->kept, 8 * KEPT_PIXELS(f)))
 
 #define FILTER_SIDES(f) ((f)->out_w >= 1 && (f)->out_w <= (f)->w && (f)->w <= MOST_SAMPLES && \
 	(f)->out_h >= 1 && (f)->out_h <= (f)->h && (f)->h <= MOST_SAMPLES && (f)->orientation >= 1 && (f)->orientation <= 8)

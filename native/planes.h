@@ -53,9 +53,10 @@ typedef struct {
 		PAIR_TABLE((p)->rows, (p)->h, (p)->row_pairs) && PLANE_COLUMNS(p) && object((p)->sums, 2 * PLANE_SUMS(p))))
 #define PLANE_LINES(p) object((p)->lines, 8 * ROUND_UP((p)->w, 8))
 #define PLANE_SUMS(p) (ROUND_UP((p)->from, 16) + 8 * (p)->vectors)
-#define PLANE_COLUMNS(p) (object((p)->offsets, 4 * ROUND_UP((p)->w, 8)) && PRODUCT(ROUND_UP((p)->w, 8), (p)->vectors) <= 1 << 23 && \
-	object((p)->weights, 16 * PRODUCT(ROUND_UP((p)->w, 8), (p)->vectors)) && \
+#define PLANE_COLUMNS(p) (object((p)->offsets, 4 * ROUND_UP((p)->w, 8)) && \
+	PLANE_VECTORS(p) >= 1 && PLANE_VECTORS(p) <= 1 << 23 && object((p)->weights, 16 * PLANE_VECTORS(p)) && \
 	PLACED_BYTES((p)->offsets, ROUND_UP((p)->w, 8), (p)->from))
+#define PLANE_VECTORS(p) PRODUCT(ROUND_UP((p)->w, 8), (p)->vectors)
 /* The offsets in bytes of all new columns are inside of a row. */
 #define PLACED_BYTES(offsets, all, from) \
 	(any_entry >= (all) || (uint32_t) (offsets)[any_entry] <= 2 * ((from) - 1))
