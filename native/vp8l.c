@@ -1287,7 +1287,14 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 	/* The table and the codes of a small picture can take more than they save. */
 	if ((b.out - head) + (b.used + size + 7) / 8 > 4 * n + VP8L_MORE)
 		return 415;
-	return append_tokens(v, &p, size, codes, search ? distance_codes : NULL, head, b, out) ? 0 : 413;
+	const size_t start = out->size;
+	if (!append_tokens(v, &p, size, codes, search ? distance_codes : NULL, head, b, out))
+		return 413;
+	/* It is as large as planned, but a proof can't know this. */
+	if (out->size - start <= 4 * n + VP8L_MORE)
+		return 0;
+	out->size = start;
+	return 415;
 }
 
 /* ---- Any picture, in a simple way ---- */

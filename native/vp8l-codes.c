@@ -7,68 +7,122 @@ enum {
 	WIDEST = 15,
 	/* Numbers of uses differ by their number of bits, and the next four. */
 	SIZES = 32 << 4,
+	/* Tables with an entry for each symbol of a code have room for every
+	 * index of eleven bits. */
+	MANY = ENTRIES(ALPHABET),
 };
 
 /* ---- The lengths of codes ---- */
 
+/* The symbols of a code have numbers, in their order in the file. Everything
+ * about them is in tables for these numbers. */
+
 INLINE unsigned
 size_of(uint32_t uses)
 {
-	const int zeros = __builtin_clz(uses);
+	const int zeros = __builtin_clz(uses | 1);
 	return (31 - zeros) << 4 | (uses << zeros >> 27 & 15);
 }
+
+/* In promises: such a table has one of these sizes. */
+#define ROOM(room) ((room) == 32 || (room) == MANY)
 
 /* Put the symbols in order by their uses. If there are many, those which
  * differ by less than a sixteenth stay as they are: this is enough for a code,
  * and much faster. */
 STEP void
-sort(const uint16_t *symbols, int n, const uint32_t *uses, uint16_t *order)
+sort_uses(const uint32_t *uses, int n, uint16_t *order, int room)
+PROMISE(
+	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
+	needs(n >= 2 && n <= room && n <= ALPHABET)
+	writes(whole(order))
+)
 {
 	if (n <= 24) {
-		for (int i = 0; i < n; i++) {
-			const unsigned symbol = symbols[i];
+		for (int i = 0; i < n; i++)
+		COUNTS(i, n, whole(order))
+		{
+			const uint32_t now = uses[i];
 			int k = i;
-			for (; k > 0 && uses[order[k - 1]] > uses[symbol]; k--)
+			for (; k > 0 && uses[order[k - 1] & (room - 1)] > now; k--)
+			LOOP(
+				writes(k, whole(order))
+				keeps(k >= 0 && k <= i)
+				lessens(k)
+			)
 				order[k] = order[k - 1];
-			order[k] = symbol;
+			order[k] = i;
 		}
 		return;
 	}
 	uint16_t place[SIZES] = { 0 };
 	unsigned most = 0;
-	for (int i = 0; i < n; i++) {
-		const unsigned size = size_of(uses[symbols[i]]);
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, most, whole(place))
+		keeps(i >= 0 && i <= n && most < SIZES)
+		lessens(n - i)
+	)
+	{
+		const unsigned size = size_of(uses[i]);
 		place[size]++;
 		most = size > most ? size : most;
 	}
-	for (unsigned size = 0, next = 0; size <= most; size++) {
+	for (unsigned size = 0, next = 0; size <= most; size++)
+	LOOP(
+		writes(size, next, whole(place))
+		keeps(size <= most + 1)
+		lessens(most + 1 - size)
+	)
+	{
 		const unsigned here = place[size];
 		place[size] = next;
 		next += here;
 	}
 	for (int i = 0; i < n; i++)
-		order[place[size_of(uses[symbols[i]])]++ % 2048] = symbols[i];
+	COUNTS(i, n, whole(place), whole(order))
+		order[place[size_of(uses[i])]++ & (room - 1)] = i;
 }
 
 /* Build the tree of the best code for two or more symbols, and count how many
  * codes there are with each length up to the limit. */
 STEP void
-count_lengths(const uint16_t *order, int n, const uint32_t *uses, int limit, uint32_t *counts)
+count_lengths(const uint16_t *order, int n, const uint32_t *uses, int room, int limit, uint32_t *counts)
+PROMISE(
+	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
+	needs(n >= 2 && n <= room && n <= ALPHABET)
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
+	writes(whole(counts))
+)
 {
-	uint32_t leaves[ALPHABET + 1], nodes[ALPHABET + 1];
+	/* In a proof, all leaves can be used up before the nodes are. */
+	uint32_t leaves[2 * ALPHABET], nodes[ALPHABET + 1];
 	uint16_t parent[ALPHABET + 1];
-	uint8_t depth[ALPHABET + 1];
-	uint32_t inner[WIDEST + 2] = { 0 };
+	uint8_t depth[MANY];
+	uint32_t inner[WIDEST + 1] = { 0 };
 	const int root = n - 2;
 
 	for (int i = 0; i < n; i++)
-		leaves[i] = uses[order[i]];
+	COUNTS(i, n, whole(leaves))
+		leaves[i] = uses[order[i] & (room - 1)];
 	leaves[n] = nodes[0] = UINT32_MAX;
 	/* Join the two lightest leaves or nodes. The new nodes are in order as
 	 * well. An end which is heavier than everything saves a check. */
-	for (int next = 0, leaf = 0, node = 0; next <= root; next++) {
+	for (int next = 0, leaf = 0, node = 0; next <= root; next++)
+	LOOP(
+		writes(next, leaf, node, whole(nodes), whole(parent))
+		keeps(next >= 0 && next <= root + 1 && leaf >= 0 && leaf <= 2 * n && node >= 0 && node <= next && leaf + node == 2 * next && nodes[next] == UINT32_MAX)
+		lessens(root + 1 - next)
+	)
+	{
 		uint32_t sum = 0;
-		for (int i = 0; i < 2; i++) {
+		for (int i = 0; i < 2; i++)
+		LOOP(
+			writes(i, sum, leaf, node, whole(parent))
+			keeps(i >= 0 && i <= 2 && leaf >= 0 && leaf <= 2 * n && node >= 0 && node <= next && leaf + node == 2 * next + i)
+			lessens(2 - i)
+		)
+		{
 			const uint32_t a = leaves[leaf], b = nodes[node];
 			const int is_node = b < a;
 			sum += is_node ? b : a;
@@ -81,15 +135,27 @@ count_lengths(const uint16_t *order, int n, const uint32_t *uses, int limit, uin
 	}
 	depth[root] = 0;
 	inner[0] = 1;
-	for (int i = root - 1; i >= 0; i--) {
-		const int d = depth[parent[i]] + 1;
+	for (int i = root - 1; i >= 0; i--)
+	LOOP(
+		writes(i, whole(depth), whole(inner))
+		keeps(i >= -1 && i < root)
+		lessens(i + 1)
+	)
+	{
+		const int d = depth[parent[i] % MANY] + 1;
 		depth[i] = d < limit ? d : limit;
 		inner[depth[i]]++;
 	}
 	/* Each node has two children. */
 	uint32_t left = n;
 	counts[0] = 0;
-	for (int i = 1; i < limit; i++) {
+	for (int i = 1; i < limit; i++)
+	LOOP(
+		writes(i, left, whole(counts))
+		keeps(i >= 1 && i <= limit)
+		lessens(limit - i)
+	)
+	{
 		counts[i] = 2 * inner[i - 1] - inner[i];
 		left -= counts[i];
 	}
@@ -98,10 +164,22 @@ count_lengths(const uint16_t *order, int n, const uint32_t *uses, int limit, uin
 	 * some of theirs. There always is one with more than one bit then. */
 	uint32_t space = 0;
 	for (int i = 1; i <= limit; i++)
+	COUNTS(i, limit + 1, space)
 		space += counts[i] << (limit - i);
-	for (; space > 1u << limit; space--) {
+	for (; space > 1u << limit; space--)
+	LOOP(
+		writes(space, whole(counts))
+		keeps(1)
+		lessens(space)
+	)
+	{
 		int i = limit - 1;
 		while (i > 1 && !counts[i])
+		LOOP(
+			writes(i)
+			keeps(i >= 1 && i < limit)
+			lessens(i)
+		)
 			i--;
 		counts[limit]--;
 		counts[i]--;
@@ -109,29 +187,71 @@ count_lengths(const uint16_t *order, int n, const uint32_t *uses, int limit, uin
 	}
 }
 
-/* Find the codes of these symbols, and their lengths. The result is the number
- * of bits for all uses. */
+/* Find the lengths of the codes for two or more symbols, and the number of
+ * codes with each length. The result is the number of bits for all uses. */
 STEP size_t
-make_codes(const uint16_t *symbols, int n, const uint32_t *uses, int limit, uint8_t *lengths, uint32_t *codes)
+make_lengths(const uint32_t *uses, int n, int room, int limit, uint8_t *lengths, uint32_t *counts)
+PROMISE(
+	needs(ROOM(room) && object(uses, sizeof(*uses) * room) && object(lengths, room))
+	needs(n >= 2 && n <= room && n <= ALPHABET)
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
+	writes(whole(lengths), whole(counts))
+)
 {
-	uint16_t order[ALPHABET];
-	uint32_t counts[WIDEST + 1], next[WIDEST + 1] = { 0 };
+	uint16_t order[MANY];
 	size_t bits = 0;
-	sort(symbols, n, uses, order);
-	count_lengths(order, n, uses, limit, counts);
+	sort_uses(uses, n, order, room);
+	count_lengths(order, n, uses, room, limit, counts);
 	/* The lightest symbols get the longest codes. */
-	for (int length = limit, i = 0; length > 0; length--)
-		for (const int end = i + counts[length]; i < end; i++) {
-			lengths[order[i]] = length;
-			bits += (size_t) uses[order[i]] * length;
+	unsigned i = 0;
+	for (int length = limit; length > 0; length--)
+	LOOP(
+		writes(length, i, bits, whole(lengths))
+		keeps(length >= 0 && length <= limit && i <= n)
+		lessens(length)
+	)
+		for (const unsigned end = counts[length] < n - i ? i + counts[length] : n; i < end; i++)
+		LOOP(
+			writes(i, bits, whole(lengths))
+			keeps(i <= end)
+			lessens(end - i)
+		)
+		{
+			const unsigned k = order[i] & (room - 1);
+			lengths[k] = length;
+			bits += (size_t) uses[k] * length;
 		}
-	for (int i = 2; i <= limit; i++)
-		next[i] = (next[i - 1] + counts[i - 1]) << 1;
-	for (int i = 0; i < n; i++) {
-		const unsigned length = lengths[symbols[i]];
-		codes[symbols[i]] = ordered(next[length]++, length);
-	}
 	return bits;
+}
+
+/* In promises: how many entries the tables for codes can have */
+#define TABLE_SIZE(size) ((size) == 32 || (size) == LITERALS || (size) == SYMBOLS || (size) == MANY)
+
+/* Find the codes of these symbols from their lengths. */
+STEP void
+make_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
+PROMISE(
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(TABLE_SIZE(size) && object(codes, sizeof(*codes) * size) && CODES(k_, codes, size, limit))
+	needs(n >= 1 && n <= ALPHABET && (limit == 7 || limit == WIDEST))
+	writes(bytes(codes, sizeof(*codes) * size))
+	gives(CODES(k_, codes, size, limit))
+)
+{
+	uint32_t next[WIDEST + 1] = { 0 };
+	for (int i = 2; i <= limit; i++)
+	COUNTS(i, limit + 1, whole(next))
+		next[i] = (next[i - 1] + counts[i - 1]) << 1;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, whole(next), bytes(codes, sizeof(*codes) * size))
+		keeps(i >= 0 && i <= n && CODES(k_, codes, size, limit))
+		lessens(n - i)
+	)
+	{
+		const unsigned length = lengths[i] & limit;
+		codes[symbols[i] & (size - 1)] = ordered(next[length]++, length);
+	}
 }
 
 /* ---- Codes in the file ---- */
@@ -162,8 +282,19 @@ add_length(Runs *r, int length, int times)
 
 static void
 add_zeros(Runs *r, int n)
+PROMISE(
+	needs(object(r, sizeof(Runs)) && n >= 0 && n <= ALPHABET && r->n >= 0 && r->n <= ALPHABET - n)
+	writes(*r)
+	gives(r->n >= before(r->n) && r->n <= before(r->n) + n)
+)
 {
-	while (n > 10) {
+	while (n > 10)
+	LOOP(
+		writes(n, *r)
+		keeps(n >= 0 && n <= entered(n) && r->n >= entered(r->n) && r->n <= entered(r->n) + entered(n) - n)
+		lessens(n)
+	)
+	{
 		const int part = n > 138 ? 138 : n;
 		add_run(r, 18, part - 11);
 		n -= part;
@@ -175,17 +306,34 @@ add_zeros(Runs *r, int n)
 }
 
 static void
-add_lengths(Runs *r, const uint16_t *symbols, int n, const uint8_t *lengths)
+add_lengths(Runs *r, const uint16_t *symbols, int n, const uint8_t *lengths, int size)
+PROMISE(
+	needs(object(r, sizeof(Runs)) && object(symbols, sizeof(*symbols) * n) && object(lengths, n))
+	needs(r->n == 0 && n >= 1 && n <= size && size <= ALPHABET)
+	writes(*r)
+	gives(r->n >= 0 && r->n <= size)
+)
 {
 	int end = 0, last = 8;
-	for (int i = 0; i < n;) {
+	for (int i = 0; i < n;)
+	LOOP(
+		writes(i, end, last, *r)
+		keeps(i >= 0 && i <= n && end >= 0 && end <= size && r->n >= 0 && r->n <= end)
+		lessens(n - i)
+	)
+	{
 		const int first = symbols[i];
 		/* The symbols are in order, so they never end here. */
-		if (first < end || first >= ALPHABET)
+		if (first < end || first >= size)
 			break;
-		const int length = lengths[first];
+		const int length = lengths[i];
 		int run = 1;
-		while (i + run < n && symbols[i + run] == first + run && first + run < ALPHABET && lengths[first + run] == length)
+		while (i + run < n && symbols[i + run] == first + run && first + run < size && lengths[i + run] == length)
+		LOOP(
+			writes(run)
+			keeps(run >= 1 && run <= n - i && run <= size - first)
+			lessens(n - run)
+		)
 			run++;
 		add_zeros(r, first - end);
 		end = first + run;
@@ -195,7 +343,13 @@ add_lengths(Runs *r, const uint16_t *symbols, int n, const uint8_t *lengths)
 			run--;
 		}
 		last = length;
-		while (run > 2) {
+		while (run > 2)
+		LOOP(
+			writes(run, *r)
+			keeps(run >= 0 && r->n >= 0 && r->n <= end - run)
+			lessens(run)
+		)
+		{
 			const int part = run > 6 ? 6 : run;
 			add_run(r, 16, part - 3);
 			run -= part;
@@ -209,31 +363,62 @@ static const uint8_t length_order[CODE_LENGTHS] = { 17, 18, 0, 1, 2, 3, 4, 5, 16
 static const uint8_t length_extra[32] = { [16] = 2, [17] = 3, [18] = 7 };
 
 STEP void
-write_lengths(Bits *b, const uint16_t *symbols, int n, const uint8_t *lengths)
+write_lengths(Bits *b, const uint16_t *symbols, int n, const uint8_t *lengths, int size)
+PROMISE(
+	needs(BITS(b, ROOM_OF(size)) && size <= ALPHABET)
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && n >= 1 && n <= size)
+	writes(*b, whole(b->out))
+	gives(WROTE(b, ROOM_OF(size) - 8))
+)
 {
 	Runs r;
 	r.n = 0;
-	add_lengths(&r, symbols, n, lengths);
+	add_lengths(&r, symbols, n, lengths, size);
 
 	/* The lengths have a prefix code themselves. */
-	uint32_t uses[32] = { 0 }, codes[32] = { 0 };
-	uint16_t used[CODE_LENGTHS] = { 0 };
-	uint8_t bits[32] = { 0 };
+	uint32_t uses[32] = { 0 }, codes[32] = { 0 }, some[32], counts[WIDEST + 1];
+	uint16_t used[32];
+	uint8_t bits[32] = { 0 }, few[32];
 	int m = 0, listed = CODE_LENGTHS;
 	for (int i = 0; i < r.n; i++)
+	COUNTS(i, r.n, whole(uses))
 		uses[r.symbol[i] & 31]++;
 	for (int i = 0; i < CODE_LENGTHS; i++)
-		if (uses[i])
-			used[m++] = i;
-	if (m > 1)
-		make_codes(used, m, uses, 7, bits, codes);
+	LOOP(
+		writes(i, m, whole(used), whole(some))
+		keeps(i >= 0 && i <= CODE_LENGTHS && m >= 0 && m <= i)
+		lessens(CODE_LENGTHS - i)
+	)
+		if (uses[i]) {
+			used[m] = i;
+			some[m++] = uses[i];
+		}
+	if (m > 1) {
+		make_lengths(some, m, 32, 7, few, counts);
+		make_codes(used, m, few, 7, counts, codes, 32);
+		for (int i = 0; i < m; i++)
+		COUNTS(i, m, whole(bits))
+			bits[used[i] % 32] = few[i];
+	}
 	else                               /* takes no bits */
 		bits[used[0] % 32] = 1;
 	while (listed > 4 && !bits[length_order[listed - 1]])
+	LOOP(
+		writes(listed)
+		keeps(listed >= 4 && listed <= CODE_LENGTHS)
+		lessens(listed)
+	)
 		listed--;
 	Bits t = *b;
 	put(&t, (listed - 4) << 1, 5);
-	for (int i = 0; i < listed; i++) {
+	for (int i = 0; i < listed; i++)
+	LOOP(
+		writes(i, t, whole(b->out))
+		keeps(i >= 0 && i <= listed && t.used <= 29 && GOT(t, b->out, 29 + 3 * (unsigned) i))
+		lessens(listed - i)
+	)
+	{
+		remember(t.out, b->out);
 		put(&t, bits[length_order[i]], 3);
 		spill(&t);
 	}
@@ -242,26 +427,53 @@ write_lengths(Bits *b, const uint16_t *symbols, int n, const uint8_t *lengths)
 	const unsigned more = r.n > 2 ? r.n - 2 : 0, wide = (31 - __builtin_clz(more | 1)) / 2;
 	put(&t, 1 | wide << 1, 4);
 	put(&t, more, 2 + 2 * wide);
-	for (int i = 0; i < r.n; i++) {
+	for (int i = 0; i < r.n; i++)
+	LOOP(
+		writes(i, t, whole(b->out))
+		keeps(i >= 0 && i <= r.n && t.used <= 45 && GOT(t, b->out, 102 + 14 * (unsigned) i))
+		lessens(r.n - i)
+	)
+	{
 		const int symbol = r.symbol[i] & 31;
+		remember(t.out, b->out);
 		spill(&t);
 		put(&t, codes[symbol] & 0xffff, codes[symbol] >> 16);
 		put(&t, r.extra[i], length_extra[symbol]);
 	}
+	remember(t.out, b->out);
 	spill(&t);
 	*b = t;
 }
 
-/* The symbols that are used, in order. Returns how many there are. */
+/* In loops: how many of the first four bits are set */
+#define BITS_OF(x) (((x) & 1) + ((x) >> 1 & 1) + ((x) >> 2 & 1) + ((x) >> 3))
+
+/* The symbols that are used, in order, and their uses. Returns how many there
+ * are. */
 INLINE int
-find_symbols(const uint32_t *uses, int size, uint16_t *symbols)
+find_symbols(const uint32_t *uses, int size, uint16_t *symbols, uint32_t *some)
 {
 	int n = 0;
-	for (int i = 0; i < size; i += 4) {
+	for (int i = 0; i < size; i += 4)
+	LOOP(
+		writes(i, n, whole(symbols), whole(some))
+		keeps(i >= 0 && i <= size && i % 4 == 0 && n >= 0 && n <= i)
+		lessens(size - i)
+	)
+	{
 		const vec zero = wasm_i32x4_const_splat(0);
-		unsigned some = wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_load(uses + i), zero));
-		for (; some; some &= some - 1)
-			symbols[n++] = i + __builtin_ctz(some);
+		unsigned hits = wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_load(uses + i), zero));
+		for (; hits; hits &= hits - 1)
+		LOOP(
+			writes(hits, n, whole(symbols), whole(some))
+			keeps(hits < 16 && n >= 0 && n <= i + 4 - (int) BITS_OF(hits))
+			lessens(hits)
+		)
+		{
+			const int symbol = i + __builtin_ctz(hits);
+			symbols[n] = symbol;
+			some[n++] = uses[symbol];
+		}
 	}
 	return n;
 }
@@ -269,9 +481,11 @@ find_symbols(const uint32_t *uses, int size, uint16_t *symbols)
 size_t
 write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
 {
-	uint16_t symbols[ALPHABET + 1];
-	uint8_t lengths[ALPHABET];
-	int n = find_symbols(uses, size, symbols);
+	const int entries = ENTRIES(size);
+	uint16_t symbols[MANY];
+	uint32_t some[MANY], counts[WIDEST + 1];
+	uint8_t lengths[MANY];
+	int n = find_symbols(uses, size, symbols, some);
 	if (!n) {
 		PUT_ZERO(b);
 		spill(b);
@@ -282,23 +496,26 @@ write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
 		const unsigned first = symbols[0], wide = first > 1;
 		put(b, 1 | (n - 1) << 1 | wide << 2, 3);
 		put(b, first, wide ? 8 : 1);
-		codes[first] = (n - 1) << 16;
+		codes[first & (entries - 1)] = (n - 1) << 16;
 		if (n == 2) {
 			put(b, symbols[1], 8);
-			codes[symbols[1]] = 1 | 1 << 16;
+			codes[symbols[1] & (entries - 1)] = 1 | 1 << 16;
 		}
 		spill(b);
-		return n == 2 ? (size_t) uses[first] + uses[symbols[1]] : 0;
+		return n == 2 ? (size_t) some[0] + some[1] : 0;
 	}
 	if (n == 1) {
 		/* This way is only for bytes. Another symbol without any use makes
 		 * a code of the other kind. */
 		symbols[1] = symbols[0];
+		some[1] = some[0];
 		symbols[0] = 0;
+		some[0] = 0;
 		n = 2;
 	}
-	const size_t bits = make_codes(symbols, n, uses, WIDEST, lengths, codes);
-	write_lengths(b, symbols, n, lengths);
+	const size_t bits = make_lengths(some, n, MANY, WIDEST, lengths, counts);
+	make_codes(symbols, n, lengths, WIDEST, counts, codes, entries);
+	write_lengths(b, symbols, n, lengths, size);
 	return bits;
 }
 

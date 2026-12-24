@@ -96,11 +96,22 @@ put_zeros(Bits *b)
 _Static_assert(ENTRIES(LITERALS) == LITERALS && ENTRIES(GREENS) == SYMBOLS && ENTRIES(DISTANCES) == SYMBOLS &&
 	ENTRIES(ALPHABET) >= ALPHABET, "");
 
+/* In promises: the sizes of codes, and the room for one. Codes with a color cache need
+ * more of it. */
+#define CODE_SIZE(size) ((size) >= 4 && (size) <= ALPHABET && (size) % 4 == 0)
+#define ROOM_OF(size) ((size) <= GREENS ? CODE_ROOM : WIDE_CODE_ROOM)
+
 /* Write a prefix code for symbols with these numbers of uses, and return it
  * in codes: the bits in the order of the output, and their number from bit 16.
  * Those of the other symbols stay the same. The result is the number of bits
  * for all uses. */
-size_t write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes);
+size_t write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+PROMISE(
+	needs(CODE_SIZE(size) && BITS(b, ROOM_OF(size)) && object(uses, sizeof(*uses) * size))
+	needs(object(codes, sizeof(*codes) * ENTRIES(size)) && CODES(k_, codes, ENTRIES(size), 15))
+	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * ENTRIES(size)))
+	gives(WROTE(b, ROOM_OF(size) - 8) && CODES(k_, codes, ENTRIES(size), 15))
+);
 
 /* ---- Copies ---- */
 
@@ -125,7 +136,7 @@ unsigned distance_code(size_t distance, size_t w)
 PROMISE(
 	needs(distance >= 1 && distance <= VP8L_AREA && w >= 1 && w <= 8192)
 	writes()
-	gives(returned >= 1)
+	gives(returned >= 1 && returned <= distance + NEAR_CODES)
 );
 
 /* ---- Masks of equal pixels ---- */

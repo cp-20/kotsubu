@@ -137,7 +137,7 @@ main(void)
 	TEST(u8x16_splat, wasm_u8x16_splat((uint8_t) n));
 	TEST(i8x16_const, wasm_v128_xor(wasm_i8x16_const(1, -2, 3, INT8_MIN, 5, 6, -7, 8, 9, 10, 11, 12, 13, -14, 15, 127), a));
 	TEST(i64x2_const, wasm_v128_xor(wasm_i64x2_const(1, -2), wasm_i64x2_splat(wasm_i64x2_extract_lane(a, 1))));
-	TEST(u64x2_make, wasm_u64x2_make(n, (uint64_t) n << 33)); TEST(i64x2_splat, wasm_i64x2_splat(-(int64_t) n));
+	TEST(u64x2_make, wasm_u64x2_make(n, (uint64_t) n << 33)); TEST(i64x2_splat, wasm_i64x2_splat(-(int64_t) n)); TEST(i64x2_extract_lane, wasm_i64x2_splat(wasm_i64x2_extract_lane(b, 0)));
 	TEST(splat, wasm_v128_xor(wasm_i32x4_splat((int32_t) n), wasm_v128_xor(wasm_i16x8_splat((int16_t) n), wasm_i8x16_splat((int8_t) (n >> 9)))));
 	TEST(f32x4_make, same_nan(wasm_f32x4_make(wasm_f32x4_extract_lane(p, 0), 2, wasm_f32x4_extract_lane(q, 3), -1)));
 	TEST(f64x2_make, same_nan2(wasm_f64x2_make(wasm_f64x2_extract_lane(x, 1), wasm_f64x2_extract_lane(y, 0))));

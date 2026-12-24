@@ -113,6 +113,10 @@ PROMISE(
 #define VP8L_PICTURE(pixels, stride, w, h) (object(pixels, sizeof(uint32_t) * VP8L_REACH(stride, w, h)) && \
 	VP8L_SIDES(w, h) && (stride) >= (w) && (stride) <= 8192)
 
+/* No picture takes more than this: what the simple way writes at most. */
+enum { VP8L_MORE = 33 };
+#define VP8L_FITS(out, w, h) ((out)->size - before((out)->size) <= 4 * ((size_t) (w) * (h)) + VP8L_MORE)
+
 /* These append the payload of a chunk. The result is an HTTP status, or 0.
  * With search, they take more time for smaller files. */
 /* An alpha plane. It has other values afterwards. */
@@ -137,14 +141,24 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned || VP8L_FITS(out, w, h))
 );
 
 /* The same for any number of colors */
-int vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out);
+int vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	needs(VP8L_PICTURE(pixels, stride, w, h))
+	writes(heap, VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned || VP8L_FITS(out, w, h))
+);
 
 /* What the simple way writes for a picture. It has at most four bytes per
  * pixel, and VP8L_MORE more. */
-enum { VP8L_MORE = 33 };
 typedef struct {
 	size_t size;                 /* of the payload */
 	int alpha;                   /* are there transparent pixels? */
