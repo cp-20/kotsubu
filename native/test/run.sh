@@ -22,9 +22,10 @@ declare -A sources=(
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
     [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
+    [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff output jpeg-writer lossless predict lossy vp8 webp)
+names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp)
 patched() {
     cp "$BUILD_DIR/webp/src/$1" "$tmp/"
     for patch in "${@:2}"; do
