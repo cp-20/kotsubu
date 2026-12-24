@@ -1,13 +1,182 @@
 /* Decode a PNG file, at once or as it arrives. */
 #pragma once
 #include "codec.h"
-
-typedef struct PngReader PngReader;
+#include "contracts.h"
+#include "simd.h"
+#include "zlib-reader.h"
 
 enum { PNG_MORE = 100 };
+enum {
+	PNG_SLACK = 16,                /* The kernels read and write this much behind a row. */
+	PNG_PART = 65536,              /* how much to decompress at a time, besides the history */
+	PNG_ROWS = 8,                  /* rows to pass to the resizer at a time without a canvas */
+};
 
-PngReader *png_reader_new(void);
-void png_reader_free(PngReader *r);
+/* In the order of what happens, because the promises name parts of it */
+typedef struct {
+	size_t pos, fed;               /* the current chunk, and how much of its data was read */
+	int over;                      /* There is no more image data. */
+
+	/* What the chunks in front of the image data say: */
+	int w, h, depth, type;
+	int alpha;
+	int profiled;                  /* there was a color profile, whether it's of use or not */
+	int gamma, known;              /* a gamma other than sRGB's, and a chunk that has precedence over it */
+	int moving, framed;            /* an animation with one frame, and a frame before the image data */
+	int keyed;                     /* pixels with these samples are transparent */
+	uint8_t key[8];                /* up to 6 bytes, and zeros */
+	int entries;                   /* in the table of BGRA pixels, for a palette or few grays */
+	uint32_t table[256];
+
+	/* What this means for the rows: */
+	int orientation;
+	int direct;                    /* 8-bit RGB or RGBA */
+	int step;                      /* bytes per pixel, at least 1 */
+	size_t stride;                 /* a row with its filter type */
+	vec order, opaque;             /* from samples to BGRA */
+	int ring;                      /* whether the resizer takes them as they arrive */
+
+	/* The decompressed bytes. Those before `row` are only history. */
+	ZlibReader *z;
+	uint8_t *window;
+	size_t end;
+	/* The canvas or a ring of rows, where the last of them is, and what is
+	 * above the first one. The canvas can become the frame of the picture. */
+	uint8_t *pixels, *zeros;
+	size_t pixel_stride, last;
+	uint8_t *lines;                /* the samples of two rows, unless direct */
+
+	/* The next row, what is decompressed, and the bytes of all rows from this
+	 * one on */
+	unsigned y;
+	size_t row, out, left;
+} PngReader;
+
+/* ---- In promises ---- */
+
+/* The bytes of n pixels, for each of the possible steps. In this way it isn't a
+ * product of two variables, which would take the proofs very long. */
+#define PNG_STEPS(r, n) ((r)->step == 1 ? (n) : (r)->step == 2 ? 2 * (n) : (r)->step == 3 ? 3 * (n) : \
+	(r)->step == 4 ? 4 * (n) : (r)->step == 6 ? 6 * (n) : 8 * (n))
+/* The size of a row, as it is from the first image data on: with a byte for
+ * the filter in front of it. Pixels with less than a byte are looked up. */
+#define PNG_ROW(r) ((r)->w >= 1 && (r)->w <= 8192 && (r)->entries >= 0 && (r)->entries <= 256 && ( \
+	(r)->direct ? (r)->depth == 8 && ((r)->step == 3 || (r)->step == 4) && (r)->stride == 1 + (size_t) PNG_STEPS(r, (r)->w) : \
+	(r)->entries ? (r)->step == 1 && (PNG_BITS(r) || (r)->depth == 8) && \
+		(r)->stride == 1 + (size_t) (((r)->depth == 1 ? (r)->w : (r)->depth == 2 ? 2 * (r)->w : (r)->depth == 4 ? 4 * (r)->w : 8 * (r)->w) + 7) / 8 : \
+	((r)->step == 1 || (r)->step == 2 || (r)->step == 4 || (r)->step == 6 || (r)->step == 8) && (r)->stride == 1 + (size_t) PNG_STEPS(r, (r)->w)))
+#define PNG_BITS(r) ((r)->depth == 1 || (r)->depth == 2 || (r)->depth == 4)
+/* A key has the size of a pixel. */
+#define PNG_KEY(r) (!(r)->keyed || (!(r)->entries && (r)->step <= 6))
+#define PNG_PIXELS(r) ((r)->last <= 1 << 28 && object((r)->pixels, (r)->last + 4 * (r)->w + PNG_SLACK))
+
+/* Before the first image data there is nothing but what the chunks say. The
+ * first one has the sides, the type (gray, RGB, palette, gray with alpha or
+ * RGBA) and the depth. Only few grays and palettes need a table. */
+#define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && PNG_INFO(r))
+#define NO_ROWS(r) (points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL))
+#define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && ((r)->pos == 8 ? !(r)->entries && !(r)->keyed : PNG_HEADER(r)))
+#define PNG_HEADER(r) ((r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
+	(r)->type == 0 ? PNG_BITS(r) ? (r)->entries == 1 << (r)->depth && !(r)->keyed : PNG_BYTES(r) : \
+	(r)->type == 2 ? PNG_BYTES(r) : \
+	(r)->type == 3 ? (PNG_BITS(r) || (r)->depth == 8) && (r)->entries >= 0 && (r)->entries <= 1 << (r)->depth && !(r)->keyed : \
+	((r)->type == 4 || (r)->type == 6) && (r)->alpha && !(r)->keyed && PNG_BYTES(r)))
+#define PNG_BYTES(r) (((r)->depth == 8 || (r)->depth == 16) && !(r)->entries)
+
+/* From then on there are the decompressed bytes and the rows. These are lists of
+ * conditions for needs(), gives() or keeps(), which only count when `when` is
+ * true. A pointer that depends on something needs a condition of its own, as
+ * contracts.h explains. */
+#define PNG_STARTED(needs, r, when) \
+	needs(!(when) || PNG_ROW(r)) \
+	needs(!(when) || PNG_KEY(r)) \
+	needs(!(when) || ZLIB_READER((r)->z)) \
+	needs(!(when) || ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK))) \
+	needs(!(when) || PNG_FILLED(r)) \
+	needs(!(when) || PNG_LINES(r)) \
+	needs(!(when) || (r)->pixels == NULL || PNG_PIXELS(r))
+/* The window has the row that is still incomplete, and either everything
+ * behind that or the history and room for more. */
+#define PNG_WINDOW(r) ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK) && PNG_FILLED(r))
+#define PNG_FILLED(r) ((r)->row <= (r)->out && (r)->out <= (r)->end + ZLIB_OVER && \
+	(r)->left <= 1 << 30 && (r)->out - (r)->row <= (r)->left + ZLIB_OVER && \
+	(((r)->end >= (r)->stride + PNG_PART && (r)->end >= ZLIB_HISTORY + PNG_PART) || (r)->row + (r)->left <= (r)->end))
+#define PNG_LINES(r) (object((r)->zeros, 4 * (r)->w + PNG_SLACK) && \
+	((r)->direct ? (r)->lines == NULL : object((r)->lines, 2 * ((r)->stride + PNG_SLACK))))
+/* What each part of the image data changes, unless `lines` is NULL also that, and
+ * what is true again behind it */
+#define PNG_CHANGES(r) bytes(&(r)->y, sizeof(PngReader) - offsetof(PngReader, y)), ZLIB_CHANGES((r)->z), whole((r)->window), whole((r)->pixels)
+#define PNG_STATE(needs, r, when) \
+	needs(!(when) || PNG_FILLED(r)) \
+	needs(!(when) || ZLIB_STATE((r)->z))
+
+/* What becomes of the rows: the canvas has all of them. Otherwise, the frame
+ * exists already, and a filter which takes the rows in the ring. */
+#define PNG_RESULT(needs, r, img, when) \
+	needs(!(when) || (PNG_PLACES(r) && (img)->scratch == NULL)) \
+	needs(!(when) || ((r)->ring ? FRAME(img) : SIDES(img) && (img)->frame == NULL && (img)->filter == NULL)) \
+	PNG_FILTER(needs, (img)->filter, (when) && (r)->ring) \
+	needs(!(when) || !(r)->ring || ((img)->filter->w == (r)->w && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img)))
+#define PNG_FILTER(needs, f, when) \
+	needs(!(when) || (object(f, sizeof(Filter)) && FILTER_SIZES(f))) \
+	needs(!(when) || FILTER_BUFFERS(f)) \
+	needs(!(when) || FILTER_STATE(f))
+#define PNG_PLACES(r) ((r)->ring ? (r)->pixel_stride == 4 * (r)->w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride) : \
+	(r)->h >= 1 && (r)->h <= 8192 && (r)->last == PRODUCT((r)->h - 1, 4 * (r)->w))
+#define IMAGE_EMPTY(img) ((img)->scratch == NULL && (img)->frame == NULL && (img)->filter == NULL)
+
+/* A finished canvas is the frame, or it is in img->scratch while the frame has
+ * other sides. */
+#define PNG_FINISHED(gives, r, img, status, when) \
+	gives(!(when) || (img)->scratch != NULL || (!(status) && points((img)->filter, NULL) && SIDES(img) && \
+		RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && 4 * RESULT_PIXELS(img) <= (r)->last + 4 * (r)->w)) \
+	gives(!(when) || (img)->scratch == NULL || ANY_FILTER((img)->filter)) \
+	gives(!(when) || (img)->scratch == NULL || ((status) ? points((img)->frame, NULL) : FRAME(img)))
+
+/* No image data has arrived before a call of png_reader_push(). Its proof looks
+ * at both cases one after the other, and then this is just 1 or 0. */
+#ifdef PNG_FIRST
+#define PNG_WAS_FIRST PNG_FIRST
+#else
+#define PNG_FIRST (r->z == NULL)
+#define PNG_WAS_FIRST (before(r->z) == NULL)
+#endif
+
+/* Its memory at any time */
+#define PNG_OWNED(r) (((r)->z == NULL || (object((r)->z, sizeof(ZlibReader)) && object((r)->z->kept, ZLIB_KEPT + ZLIB_STEP))) && \
+	OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels))
+
+/* What each step changes: the chunks in front of the image data, */
+#define PNG_INFO_CHANGES(r, img) PNG_PART_OF(r, w, orientation), (img)->profile
+#define PNG_PART_OF(r, first, next) bytes(&(r)->first, offsetof(PngReader, next) - offsetof(PngReader, first))
+/* the decision about the rows, */
+#define PNG_PLAN(r, img) PNG_PART_OF(r, orientation, z), \
+	(img)->transpose, (img)->source_w, (img)->source_h, (img)->resized, (img)->width, (img)->height
+/* the memory for them, */
+#define PNG_BEGINS(r) bytes(&(r)->z, sizeof(PngReader) - offsetof(PngReader, z))
+/* the frame from a complete canvas, */
+#define PNG_ENDS(r, img) pointer((r)->pixels), pointer((img)->scratch), pointer((img)->frame), pointer((img)->filter), \
+	(img)->width, (img)->height, (img)->kernel
+/* and the resizer, if there is one. A list with more than 64 places, which
+ * includes all from macros, would make the proofs very slow. */
+#define PNG_FILTER_CHANGES(f) (f) != NULL: bytes(&(f)->fed, offsetof(Filter, update) - offsetof(Filter, fed)), (f)->changed; \
+	(f) != NULL && (f)->line != NULL: whole((f)->line); (f) != NULL && (f)->held != NULL: whole((f)->held); \
+	(f) != NULL && (f)->sums != NULL: whole((f)->sums); (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
+	(f) != NULL && (f)->kept != NULL: whole((f)->kept)
+
+/* ---- Functions ---- */
+
+PngReader *png_reader_new(void)
+PROMISE(
+	writes(heap)
+	gives(returned == NULL || (object(returned, sizeof(PngReader)) && PNG_NOTHING(returned)))
+);
+void png_reader_free(PngReader *r)
+PROMISE(
+	needs(r == NULL || (object(r, sizeof(PngReader)) && PNG_OWNED(r)))
+	writes(heap; r != NULL: pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels))
+	frees(r != NULL: r, r->window, r->zeros, r->lines, r->pixels; r != NULL && r->z != NULL: r->z, r->z->kept)
+);
 
 /* Continue with what was added to img->src since the last time. It has to
  * start with the signature. whole: there won't be more. Returns 0 once
@@ -16,8 +185,37 @@ void png_reader_free(PngReader *r);
  * - 415 for features which are left to libpng. img is unchanged then, unless
  *   whole is 0.
  * - 416 for an animation
- * - 422 if it is damaged. */
-int png_reader_push(PngReader *r, Image *img, int whole);
+ * - 422 if it is damaged.
+ * This is the last call then, unless it is PNG_MORE.
+ *
+ * Proof: cases PNG_FIRST */
+int png_reader_push(PngReader *r, Image *img, int whole)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && r->pos <= 1 << 28)
+	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(PNG_FIRST ? PNG_NOTHING(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
+	PNG_STARTED(needs, r, !PNG_FIRST)
+	PNG_RESULT(needs, r, img, !PNG_FIRST)
+	writes(r->pos, r->fed, r->over, heap;
+		PNG_FIRST: PNG_INFO_CHANGES(r, img), PNG_PLAN(r, img), PNG_BEGINS(r);
+		PNG_FIRST || !r->ring: PNG_ENDS(r, img);
+		!PNG_FIRST: PNG_CHANGES(r); IF_ANY(r->lines); IF_ANY(img->frame); PNG_FILTER_CHANGES(img->filter))
+	gives(r->pos <= 1 << 28)
+	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))
+	/* Once there was image data, and until the canvas is finished, it can go on. */
+	PNG_STARTED(gives, r, PNG_WAS_FIRST && r->z != NULL)
+	PNG_RESULT(gives, r, img, PNG_WAS_FIRST && r->z != NULL && r->pixels != NULL)
+	PNG_STATE(gives, r, !PNG_WAS_FIRST)
+	gives(PNG_WAS_FIRST || !r->ring || FILTER_STATE(img->filter))
+	gives(PNG_WAS_FIRST || r->ring || (r->pixels ? points(r->pixels, before(r->pixels)) && IMAGE_EMPTY(img) && SIDES(img) : points(r->pixels, NULL)))
+	gives(r->z == NULL || r->pixels != NULL || returned != PNG_MORE)
+	PNG_FINISHED(gives, r, img, returned, r->z != NULL && r->pixels == NULL)
+	gives(PNG_WAS_FIRST || r->pixels != NULL || img->scratch == NULL || points(img->scratch, before(r->pixels)))
+	gives(PNG_WAS_FIRST || r->pixels != NULL || img->scratch != NULL || points(img->frame, before(r->pixels)))
+	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch == NULL || object(img->scratch, 1))
+	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch != NULL || FRAME(img))
+);
 
 /* How many rows are complete */
-int png_reader_rows(const PngReader *r);
+int png_reader_rows(const PngReader *r)
+PROMISE(needs(object(r, sizeof(PngReader))) writes());

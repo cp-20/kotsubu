@@ -54,6 +54,12 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 	return 0;
 }
 
+void
+resize_free(Filter *f)
+{
+	free(f);
+}
+
 int
 from_pixels(Image *img, int w, int h, int orientation, int alpha)
 {
@@ -603,12 +609,12 @@ check_unusual_files(void)
 		expect("more alpha values than indices", end(with(FOUR(colors), "tRNS", alphas, n), 0), 0, end(with(FOUR(colors), "tRNS", alphas, 4), 0));
 
 	static const uint8_t one[8] = { [3] = 1 }, two[8] = { [3] = 2 }, frame[26] = { [7] = W, [11] = H };
-#define FRAME(f) with(f, "fcTL", frame, 26)
-	expect("the picture is the only frame", end(FRAME(with(RGB(8), "acTL", one, 8)), 0), 0, PLAIN(8));
-	expect("a frame in front of acTL", end(with(FRAME(RGB(8)), "acTL", one, 8), 0), 0, PLAIN(8));
+#define CONTROL(f) with(f, "fcTL", frame, 26)
+	expect("the picture is the only frame", end(CONTROL(with(RGB(8), "acTL", one, 8)), 0), 0, PLAIN(8));
+	expect("a frame in front of acTL", end(with(CONTROL(RGB(8)), "acTL", one, 8), 0), 0, PLAIN(8));
 	expect("the only frame isn't the picture", end(with(RGB(8), "acTL", one, 8), 0), 416, PLAIN(8));
-	expect("two frames", end(FRAME(with(RGB(8), "acTL", two, 8)), 0), 416, PLAIN(8));
-	expect("a frame, but no animation", end(FRAME(RGB(8)), 0), 0, PLAIN(8));
+	expect("two frames", end(CONTROL(with(RGB(8), "acTL", two, 8)), 0), 416, PLAIN(8));
+	expect("a frame, but no animation", end(CONTROL(RGB(8)), 0), 0, PLAIN(8));
 }
 
 int
