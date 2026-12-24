@@ -432,6 +432,13 @@ class Machine:
                 self.memory[i] = self.untouched(i)
         return [self.memory[i] for i in range(address, address + count)]
 
+    def place(self, address, offset):
+        """Where an instruction reads or writes. This sum has more than 32 bits:
+        a large one is outside of the memory."""
+        if not isinstance(address, int):
+            raise ValueError('the address depends on the data')
+        return address + offset
+
     def fetch(self, address, count):
         if not isinstance(address, int):
             raise ValueError('the address depends on the data')
@@ -610,9 +617,9 @@ class Machine:
         lane = [number(x) for x in plain if '=' not in x]
         values = [self.value(x) for x in rest if isinstance(x, list)]
         if 'load' in operation:
-            return self.load(shape, bits, operation, values[0] + offset, values[1:], lane)
+            return self.load(shape, bits, operation, self.place(values[0], offset), values[1:], lane)
         if 'store' in operation:
-            return self.store(shape, bits, operation, values[0] + offset, values[1], lane)
+            return self.store(shape, bits, operation, self.place(values[0], offset), values[1], lane)
         if shape == 'v128':
             if operation == 'any_true':
                 return applied(lambda x: flag(x != 0, 32), 128, join(values[0]))

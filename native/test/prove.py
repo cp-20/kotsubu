@@ -22,6 +22,8 @@ What makes this trustworthy:
 - The numbers from the formulas for some inputs go to runs.json. replay.mjs then
   checks that a real engine gets the same, and changes nothing else in memory.
 - terms.py and instructions.py check how symbolic.py treats each instruction.
+
+twins.py uses this file, too, to compare assembly with C code.
 """
 import json
 import multiprocessing
@@ -40,7 +42,7 @@ LIMIT = 100_000_000  # steps of z3 for each question: a minute or so, 6 times wh
 SHORT_LIMIT = 3_000_000  # when the answer should be easy
 
 CALCULATIONS = {z3.Z3_OP_BADD, z3.Z3_OP_BSUB, z3.Z3_OP_BMUL, z3.Z3_OP_BASHR, z3.Z3_OP_BLSHR}
-NORMAL = {}
+NORMAL, VARIABLES = {}, {}
 
 
 class Refused(Exception):
@@ -74,20 +76,25 @@ def parts_of(term, enter=lambda part: True):
 
 
 def variables_of(*terms):
-    return {x.decl().name(): x for whole in terms for x in parts_of(whole)
-            if z3.is_const(x) and x.decl().kind() == z3.Z3_OP_UNINTERPRETED}
+    found = {}
+    for whole in terms:
+        if whole.get_id() not in VARIABLES:
+            VARIABLES[whole.get_id()] = whole, {x.decl().name(): x for x in parts_of(whole)
+                                                if z3.is_const(x) and x.decl().kind() == z3.Z3_OP_UNINTERPRETED}
+        found.update(VARIABLES[whole.get_id()][1])
+    return found
 
 
 def numbers(terms, values):
     """What terms are for these values of variables"""
-    if not terms:
-        return []
-    whole = z3.Concat(*terms, z3.BitVecVal(0, 8))
-    number = constant(z3.simplify(z3.substitute(whole, *values)))
-    size, result = whole.size(), []
-    for x in terms:
-        size -= x.size()
-        result.append(number >> size & (1 << x.size()) - 1)
+    result = []
+    for start in range(0, len(terms), 100):
+        some = terms[start:start + 100]
+        whole = z3.Concat(*some, z3.BitVecVal(0, 8))
+        number, size = constant(z3.simplify(z3.substitute(whole, *values))), whole.size()
+        for x in some:
+            size -= x.size()
+            result.append(number >> size & (1 << x.size()) - 1)
     return result
 
 
@@ -382,9 +389,9 @@ def check(number):
     replay.mjs, and the functions and the ways that it has seen"""
     name, subject, f, case = JOBS[number]
     random.seed(name)
-    for cache in (NORMAL, BOUNDS, SPANS):
+    for cache in (NORMAL, VARIABLES, BOUNDS, SPANS):
         cache.clear()
-    module, start = MODULES[subject], time.time()
+    module, start = MODULES[subject], time.process_time()
     try:
         proof, groups = prove(module, f, case)
         machines = [machine for group in groups for machine in group]
@@ -394,7 +401,7 @@ def check(number):
         return number, False, f'{name}: {reason}'[:2000], [], set(), set()
     places = branches(module)
     ways = {(subject, *places[item][:2], way) for machine in machines for item, way in machine.ways if item in places}
-    return number, True, (len(proof), time.time() - start), runs, {(subject, x) for machine in machines for x in machine.called}, ways
+    return number, True, (len(proof), time.process_time() - start), runs, {(subject, x) for machine in machines for x in machine.called}, ways
 
 
 def unseen(called, ways):

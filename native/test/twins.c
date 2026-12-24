@@ -1,0 +1,167 @@
+/* The steps of the package that are in assembly, for twins.py. Compile each
+ * subject twice: as it is, and with -DONLY_C. That gets the C code which the tests
+ * with sanitizers and the proofs about memory have instead. It needs -O0, too:
+ * otherwise the compiler removes loads that the C code has. */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wasm_simd128.h>
+#ifdef ONLY_C
+#undef __has_feature
+#define __has_feature(x) 1
+#endif
+#define PROVE __attribute__((used, visibility("default")))
+/* Both versions need the same static variables at the same places. So these can't
+ * be removed or taken apart: somebody else could use their addresses. */
+#define KEEP(x) __asm__ volatile("" : : "r"(x))
+/* The linker lists their places only if one of them isn't zero. */
+PROVE int listed = 1;
+
+#if defined(IN_ZLIB)
+#include "../zlib-reader.c"
+
+PROVE void
+variables(void)
+{
+	KEEP(tokens);
+}
+
+/* As in read_tokens() */
+#define DROP(n) (bits >>= (n) & 63, have -= (n))
+
+typedef struct { uint64_t bits, have, entry; const uint8_t *in; uint8_t *out; uint32_t at; } State;
+
+/* One token, with new bits for the next one or without */
+PROVE void
+token_step(State *s, int more)
+{
+	uint64_t bits = s->bits, have = s->have, entry;
+	const uint8_t *in = s->in;
+	uint8_t *out = s->out;
+	uint32_t at;
+	LOOK_AT_TOKEN();
+	if (more)
+		FILL();
+	PUT_TOKEN();
+	s->bits = bits;
+	s->have = have;
+	s->entry = entry;
+	s->in = in;
+	s->out = out;
+	s->at = at;
+}
+
+/* The loop around them, until there is some output */
+PROVE int
+token_loop(State *s, const uint8_t *limit)
+{
+	ZlibReader z;
+	z.in = s->in;
+	z.used = s->at;
+	uint8_t *out = s->out;
+	const int ok = read_tokens(&z, limit, &out, s->out + 1);
+	s->in = z.in;
+	s->at = z.used;
+	s->out = out;
+	return ok;
+}
+
+#elif defined(IN_LANES)
+#include "../jpeg-lanes.h"
+
+PROVE void
+variables(void)
+{
+	KEEP(lane_bytes);
+	KEEP(lane_x);
+	KEEP(lane_before);
+	KEEP(lane_log);
+	KEEP(lane_to);
+	KEEP(lane_slot);
+	KEEP(lane_tables);
+	KEEP(lane_masks);
+}
+
+PROVE int
+turn(int round, int wide)
+{
+#ifdef ONLY_C
+	return lanes_rounds(round, wide);
+#else
+	return wide ? wide_turn(round) : narrow_turn(round);
+#endif
+}
+
+PROVE void
+word(uint32_t place, uint64_t *out)
+{
+	*out = lane_word(place);
+}
+
+#elif defined(IN_COEFFICIENTS)
+#include "../jpeg-coefficients.h"
+
+PROVE void
+few_drop(uint64_t *state)
+{
+	uint64_t w = state[0];
+	FEW_DROP(w, state[1]);
+	state[0] = w;
+}
+
+PROVE void
+few_look(uint64_t *state, const Few *t, int first)
+{
+	uint64_t w = state[0], sum = state[1];
+	if (first)
+		FEW_LOOK(w, sum, t, FEW_FIRST);
+	else
+		FEW_LOOK(w, sum, t, FEW_NEXT);
+	state[0] = w;
+	state[1] = sum;
+}
+
+#elif defined(MISTAKES)
+/* With ONLY_C, this ignores the fault. Otherwise it's a mistake that is easy to
+ * make in assembly. twins.py has to notice each of them. */
+#ifdef ONLY_C
+#define FAULT(i) 0
+#else
+#define FAULT(i) (fault == (i))
+#endif
+
+static uint32_t calls;
+
+PROVE void
+variables(void)
+{
+	KEEP(&calls);
+}
+
+PROVE int
+mistake(uint64_t *state, uint8_t *out, const uint32_t *table, int fault)
+{
+	const uint64_t x = *state;
+	const uint32_t at = x >> 3 & (FAULT(1) ? 511 : 255), e = FAULT(2) ? *(const volatile uint64_t *) (table + at) : table[at];
+	const uint64_t y = x ^ e;
+	if (FAULT(3))
+		wasm_v128_store(out + (e & 15), wasm_u64x2_make(y, 0));
+	else if (FAULT(4)) {
+		/* The two can overlap. */
+		*(volatile uint32_t *) (out + (e >> 4 & 15)) = e;
+		memcpy(out + (e & 15), &y, 8);
+	}
+	else
+		memcpy(out + (e & 15), &y, 8);
+	if (!FAULT(4) && !FAULT(5))
+		*(volatile uint32_t *) (out + (e >> 4 & 15) + FAULT(6)) = e;
+	*state = x >> (e >> 8 & (FAULT(7) ? 31 : 63));
+	if (FAULT(8))
+		calls++;
+	if (FAULT(9) && x == 123456789)
+		return 1;
+	return x & 64 ? (e >> 14 & 31) + FAULT(10) : e >> 14 & 31;
+}
+#endif
