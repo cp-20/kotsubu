@@ -1,5 +1,6 @@
 /* gif-reader.c: animations from random frames, whose canvases are known */
 #include "../gif-reader.h"
+#include "../marks.h"
 #include "check.h"
 
 typedef struct {
@@ -305,6 +306,27 @@ order(uint32_t c, int rgba)
 	return rgba ? (c & 0xff00ff00) | (c >> 16 & 255) | (c & 255) << 16 : c;
 }
 
+/* The rectangle and the marks tell what is different now. */
+static void
+check_changes(const char *name, int frame, const GifFrame *got, const uint32_t *now, const uint32_t *last, int w, int h)
+{
+	const Rect r = got->changed;
+	const int words = MARK_WORDS(w);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < 16 * words; x++) {
+			const int differs = x < w && now[y * w + x] != last[y * w + x];
+			if (rect_contains(r, (Rect) { x, y, 1, 1 }) ? 0 : differs) {
+				fail("%s: frame %d changes %d,%d outside of its rectangle", name, frame, x, y);
+				return;
+			}
+			const int known = y >= r.y && y < r.y + r.h && r.w > 0 && x / 16 >= r.x / 16 && x / 16 <= (r.x + r.w - 1) / 16;
+			if (known && (got->marks[y * words + x / 16] >> x % 16 & 1) != differs) {
+				fail("%s: frame %d has a wrong mark for %d,%d", name, frame, x, y);
+				return;
+			}
+		}
+}
+
 /* invalid: the last frame has an impossible code. */
 static void
 check(const char *name, const File *f, const Frame *list, int count, int invalid, int w, int h)
@@ -338,11 +360,7 @@ check(const char *name, const File *f, const Frame *list, int count, int invalid
 			fail("%s: frame %d is different", name, i);
 		if ((int) got.delay != frame->delay)
 			fail("%s: frame %d has the delay %u, not %d", name, i, got.delay, frame->delay);
-		for (int k = 0; k < w * h; k++)
-			if (canvas[k] != last[k] && !rect_contains(got.changed, (Rect) { k % w, k / w, 1, 1 })) {
-				fail("%s: frame %d changes %d,%d outside of its rectangle", name, i, k % w, k / w);
-				break;
-			}
+		check_changes(name, i, &got, canvas, last, w, h);
 		memcpy(last, canvas, (size_t) w * h * 4);
 		if (frame->disposal == 3)
 			memcpy(canvas, before, (size_t) w * h * 4);

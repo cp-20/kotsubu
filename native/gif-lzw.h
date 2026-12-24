@@ -1,10 +1,10 @@
-/* GIF LZW, decoded directly to pixels.
+/* GIF LZW, decoded to color indices.
  *
  * Each code adds a string to the table: the string of the code before it,
  * and the first pixel of its own. These pixels follow each other in the
  * output. So an entry is the address where it starts there, and it ends
  * with the pixel where the next entry starts. The entries of the single
- * colors point to the palette. */
+ * colors point to a table of all colors. */
 #pragma once
 #include <stddef.h>
 #include <string.h>
@@ -17,8 +17,9 @@ enum {
 	 * takes as long as several copies. So the first vectors are copied
 	 * for every string. Nine of ten do not need more. */
 	LZW_SHORT = 32,
-	/* What a batch of short strings can write, and the pixel behind it. */
-	LZW_ROOM = LZW_SHORT * LZW_BATCH + 4,
+	/* What a batch of short strings can write, and the pixel behind it. The
+	 * output needs so many bytes more than pixels. */
+	LZW_ROOM = LZW_SHORT * LZW_BATCH + 1,
 	LZW_FLAT = 4096,
 };
 
@@ -30,8 +31,8 @@ static struct {
 	 * starts. The other codes follow them. */
 	uintptr_t string[(1 << LZW_BITS) + (1 << (LZW_BITS - 1)) + 1];
 	uintptr_t unused[LZW_BATCH];
-	const uint8_t *colors;      /* the entries of the colors are for these */
-	unsigned bits;
+	uint8_t colors[256 + LZW_SHORT];
+	unsigned bits;              /* the entries of the colors are for this size */
 	uint8_t flat[LZW_FLAT + 255 + 16];
 } lzw __attribute__((aligned(16)));
 
@@ -74,33 +75,37 @@ lzw_align(unsigned bit, unsigned w)
 	}
 }
 
+/* The strings of the single colors */
+static void
+lzw_begin(unsigned bits)
+{
+	if (lzw.bits == bits)
+		return;
+	lzw.bits = bits;
+	for (unsigned c = 0; c < 256; c++)
+		lzw.colors[c] = c;
+	for (unsigned c = 0; c < 1u << bits; c++)
+		lzw.string[2 * c] = lzw.string[2 * c + 1] = (uintptr_t) (lzw.colors + (c & 255));
+}
+
 /* Entries by their index in bytes on wasm32. */
 #define LZW_STRING(scaled) (*(const uintptr_t *) ((const char *) lzw.string + (scaled) * (sizeof(uintptr_t) / 4)))
 #define LZW_COPY(i) wasm_v128_store(out + (i), wasm_v128_load((const void *) (from_ + (i))))
 
-/* unit is the size of a pixel, 4, or 1 for a slower but smaller decoder. The
- * colors have this size as well, and LZW_SHORT more bytes behind them.
- * Returns the number of pixels, which is less than expected if the data ends
- * before, or -1 if a code is invalid. */
-INLINE long
-lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, const uint8_t *colors,
-	uint8_t *pixels, size_t count, const unsigned unit)
+/* pixels has LZW_ROOM more bytes. Returns the number of pixels, which is less
+ * than expected if the data ends before, or -1 if a code is invalid. */
+STEP long
+lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, uint8_t *pixels, size_t count)
 {
 	enum { FULL = 1 << LZW_BITS };
 	const unsigned clear = 1u << bits;
-	uint8_t *out = pixels, *const end = pixels + count * unit;
+	uint8_t *out = pixels, *const end = pixels + count;
 	/* The next entry is n. A code can use it already, if it repeats the
 	 * string before it. */
 	unsigned n = clear + 1, w = bits + 1;
 	unsigned bit = 0, size = 0;
 
-	if (lzw.bits != bits || lzw.colors != colors) {
-		for (unsigned c = 0; c < clear; c++)
-			lzw.string[2 * c] = lzw.string[2 * c + 1] = (uintptr_t) (colors + (c & 255) * unit);
-		lzw.bits = bits;
-		lzw.colors = colors;
-	}
-
+	lzw_begin(bits);
 	while (out < end) {
 		if (size * 8 < bit + LZW_BATCH * w) {
 			size = lzw_join(&src, src_end, bit / 8, size);
@@ -111,8 +116,7 @@ lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, const uint
 		unsigned batches = (size * 8 - bit) / (LZW_BATCH * w);
 		if (!full && batches > ((1u << w) - n) / LZW_BATCH)
 			batches = ((1u << w) - n) / LZW_BATCH;
-		if (unit == 4 && batches && end - out >= LZW_ROOM) {
-			const uint8_t *const last = end - LZW_ROOM;
+		if (batches) {
 			const uint8_t *p = lzw.flat + bit / 8;
 			uintptr_t *entry = full ? lzw.unused : lzw.string + clear + n + 1;
 			const unsigned step = full ? 0 : LZW_BATCH;
@@ -146,8 +150,9 @@ lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, const uint
 } while (0)
 			EXTRACT();
 			do {
-				if (wasm_v128_any_true(special) || out > last)
+				if (wasm_v128_any_true(special) || out >= end)
 					break;
+
 				wasm_v128_store(lzw.batch, index);
 				/* The next codes are ready before they are needed. So the
 				 * length of a string is known early, and a wrong
@@ -161,14 +166,16 @@ lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, const uint
 #define CODE(k) do { \
 	entry[k] = (uintptr_t) out; \
 	const unsigned c_ = lzw.batch[k]; \
-	const uintptr_t from_ = LZW_STRING(c_); \
-	unsigned bytes_ = LZW_STRING(c_ + 4) - from_ + unit; \
+	const uintptr_t to_ = LZW_STRING(c_ + 4), from_ = LZW_STRING(c_); \
+	unsigned bytes_ = to_ - from_ + 1; \
 	IN_ORDER(bytes_); \
+	vec second_ = wasm_v128_load((const void *) (from_ + 16)); \
+	IN_ORDER(second_); \
 	const vec start_ = wasm_v128_load((const void *) from_); \
+	wasm_v128_store(out + 16, second_); \
 	wasm_v128_store(out, start_); \
-	LZW_COPY(16); \
 	if (__builtin_expect(bytes_ > LZW_SHORT, 0)) { \
-		if ((ptrdiff_t) bytes_ > last - out) { \
+		if ((ptrdiff_t) bytes_ > end - out) { \
 			done += k; \
 			goto partial; \
 		} \
@@ -181,7 +188,7 @@ lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, const uint
 		} \
 	} \
 	out += bytes_; \
-	wasm_v128_store32_lane(out, start_, 0); \
+	wasm_v128_store8_lane(out, start_, 0); \
 } while (0)
 				CODE(0);
 				CODE(1);
@@ -208,7 +215,7 @@ partial:
 		}
 
 		/* A few codes with all checks. */
-		for (unsigned i = 0; i < LZW_BATCH && bit + w <= size * 8; i++) {
+		for (unsigned i = 0; i < LZW_BATCH && bit + w <= size * 8 && out < end; i++) {
 			uint32_t word;
 			memcpy(&word, lzw.flat + bit / 8, 4);
 			const unsigned code = word >> bit % 8 & ((1u << w) - 1);
@@ -219,7 +226,7 @@ partial:
 				continue;
 			}
 			if (code == clear + 1)
-				return (out - pixels) / unit;
+				return out - pixels;
 			if (code > n)
 				return -1;
 			const unsigned width = w;
@@ -230,14 +237,9 @@ partial:
 			}
 			const uintptr_t *string = lzw.string + code + (code < clear ? code : clear);
 			const uint8_t *from = (const uint8_t *) string[0];
-			for (size_t more = string[1] - string[0] + unit; more && out < end; more -= unit) {
-				memcpy(out, from, unit);
-				out += unit;
-				from += unit;
-			}
-			if (out == end)
-				break;
-			memcpy(out, (const uint8_t *) string[0], unit);
+			for (size_t more = string[1] - string[0] + 1; more && out < end; more--)
+				*out++ = *from++;
+			*out = *(const uint8_t *) string[0];
 			/* The next batch starts here. */
 			if (w != width)
 				break;
@@ -245,7 +247,7 @@ partial:
 		if (size * 8 < bit + w && (src >= src_end || !*src))
 			break;
 	}
-	return (out - pixels) / unit;
+	return out < end ? out - pixels : (ptrdiff_t) count;
 }
 #undef LZW_COPY
 #undef LZW_STRING

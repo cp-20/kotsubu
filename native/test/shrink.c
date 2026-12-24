@@ -1,5 +1,6 @@
 /* shrink.c: updates of a part against complete ones, and both against exact
  * averages */
+#include "../marks.h"
 #include "../shrink.h"
 #include "weights.h"
 
@@ -21,6 +22,17 @@ static int
 same_rect(Rect a, Rect b)
 {
 	return rect_empty(a) ? rect_empty(b) : a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/* The marks of the pixels that differ. Some others may be marked, too. */
+static void
+mark(uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, int h)
+{
+	const int more = some(3);
+	memset(marks, 0, 2 * MARK_WORDS(w) * h);
+	for (int i = 0; i < w * h; i++)
+		if (a[i] != b[i] || (more == 1 && !some(50)) || (more == 2 && some(3)))
+			marks[i / w * MARK_WORDS(w) + (i % w >> 4)] |= 1 << (i % w & 15);
 }
 
 /* Colors only count where there is something. */
@@ -68,6 +80,9 @@ check(int w, int h, int out_w, int out_h, int grid)
 	/* Kernels read up to 16 bytes behind the source. */
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
 	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
+	uint32_t *const last = malloc(4 * pixels);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h);
+	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
 	/* The limits for memory in Rules.lean rely on this. */
 	if (s->column_pairs > w / out_w + 2 || s->row_pairs > h / out_h + 2)
@@ -80,25 +95,30 @@ check(int w, int h, int out_w, int out_h, int grid)
 			r.w = 1 + some(w - r.x);
 			r.h = 1 + some(h - r.y);
 		}
+		memcpy(last, src, 4 * pixels);
+		const int few = some(3);
 		const int smooth = some(2), stripes = some(4), holes = some(4);
 		for (int y = r.y; y < r.y + r.h; y++)
 			for (int x = r.x; x < r.x + r.w; x++) {
 				const uint32_t color = smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16
 					: stripes ? y / stripes % 2 ? 0xffffff : 0 : some(1 << 24);
+				if (few && some(200))
+					continue;
 				src[y * w + x] = holes && (int) some(4) < holes ? 0 : color | 0xff000000;
 			}
+		mark(marks, src, last, w, h);
 		memcpy(before, canvas, size);
-		const Rect changed = shrink_update(s, (const uint8_t *) src, r, (uint8_t *) canvas);
+		const Rect changed = shrink_update(s, (const uint8_t *) src, r, marks, (uint8_t *) canvas);
 		if (!same_rect(changed, difference(canvas, before, out_w, out_h)))
 			fail("%s: wrong rectangle for the changes", name);
 		memset(whole, 0, size);
-		shrink_update(s, (const uint8_t *) src, (Rect) { 0, 0, w, h }, (uint8_t *) whole);
+		shrink_update(s, (const uint8_t *) src, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
 		if (memcmp(canvas, whole, size))
 			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
 		compare(name, canvas, src, w, h, out_w, out_h, grid);
 
 		memcpy(copied, copy, 4 * pixels);
-		const Rect other = copy_update((const uint8_t *) src, w, r, (uint8_t *) copy);
+		const Rect other = copy_update((const uint8_t *) src, w, r, some(4) ? marks : NULL, (uint8_t *) copy);
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
 	}
@@ -106,6 +126,9 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(src);
 	free(copy);
 	free(copied);
+	free(last);
+	free(marks);
+	free(all);
 	free(canvas);
 	free(before);
 	free(whole);

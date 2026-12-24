@@ -13,6 +13,10 @@ typedef struct {
 	/* Four bytes per pixel, all zero or opaque, and 16 bytes behind the last
 	 * one. Only valid until the next frame. */
 	const uint8_t *canvas;
+	/* Which of them really do, see marks.h: MARK_WORDS(width) words for each
+	 * row of the canvas. Those without any column of the rectangle are
+	 * unknown. */
+	const uint16_t *marks;
 } GifFrame;
 
 /* The number of plays in this application extension, 0 for ever, or -1 if
@@ -34,7 +38,7 @@ int gif_reserve(Gif *g, int restores);
  * be complete. Returns an HTTP status, or 0. */
 int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame);
 /* The same for the first frame, but without a canvas: gif_row() writes its
- * rows. This takes a quarter of the memory. */
+ * rows, before any other file is read. This takes a sixth of the memory. */
 int gif_read_rows(Gif *g, const uint8_t *data, size_t size);
 /* The most colors that the canvas can have */
 unsigned gif_colors(const Gif *g);

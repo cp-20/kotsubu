@@ -1,14 +1,18 @@
 #include "gif-reader.h"
 #include <stdlib.h>
 #include "gif-lzw.h"
+#include "marks.h"
 
 enum {
 	COLORS = 256,
-	/* Larger frames are decoded to color indices first, which take less
-	 * memory, but one more step. */
-	DIRECT_PIXELS = 1 << 20,
 	KEEP = 1, BACKGROUND = 2, PREVIOUS = 3,
+	GROUP = 16,                /* pixels with one word of marks */
 };
+
+/* Columns or rows */
+typedef struct {
+	int start, end;
+} Span;
 
 /* What a graphic control extension says about the next image */
 typedef struct {
@@ -32,29 +36,30 @@ typedef struct {
 struct Gif {
 	int width, height;
 	int rgba;
+	uint8_t *indices;          /* the pixels of a frame as they are in the file */
+	uint16_t *marks;
 	uint32_t *canvas;
+	/* A row of the canvas without the last frame */
+	uint32_t *line;
 	/* The canvas before the last frame, if the next one starts from there.
 	 * It is only allocated for a frame which needs it. The two can differ
-	 * in the rows from stale[0] to stale[1]. */
+	 * in the rows of `stale`. */
 	uint32_t *saved;
-	int stale[2];
-	/* For gif_row(): the only frame, and how many pixels are there */
-	Header still;
-	size_t written;
+	Span stale;
 	/* The last frame, and how to remove it */
-	Rect last;
+	Header header;
 	int disposal;
-	/* The next frame starts with an empty canvas. */
+	size_t written;            /* its pixels in the file */
+	/* The canvas is empty without it. */
 	int empty;
 	unsigned colors;
 	uint32_t global[COLORS];
 	size_t position;           /* behind the last frame */
-	uint8_t *pixels;
-	size_t room;
 };
 
-/* The decoder reads 32 bytes from the first one of a string. */
-static uint32_t palette[COLORS + 7] __attribute__((aligned(16)));
+/* For the last frame that was read. A transparent color is zero. Its place
+ * is constant, because look_up() needs less time then. */
+static uint32_t palette[COLORS] __attribute__((aligned(16)));
 
 static unsigned
 little(const uint8_t *p)
@@ -99,14 +104,14 @@ read_colors(uint32_t *colors, const uint8_t *rgb, unsigned count, int rgba)
 Gif *
 gif_new(const uint8_t *data, int rgba)
 {
-	Gif *g = calloc(1, sizeof(*g));
+	Gif *const g = calloc(1, sizeof(*g));
 	if (!g)
 		return NULL;
-	g->width = little(data + 6);
-	g->height = little(data + 8);
+	const int w = little(data + 6), h = little(data + 8);
+	g->width = w;
+	g->height = h;
 	g->rgba = rgba;
 	g->empty = 1;
-	g->stale[1] = g->height;
 	g->position = 13;
 	if (data[10] & 128) {
 		g->colors = 2 << (data[10] & 7);
@@ -118,6 +123,11 @@ gif_new(const uint8_t *data, int rgba)
 		g->colors = 2;
 		read_colors(g->global, two, 2, rgba);
 	}
+	g->indices = malloc(w * h + LZW_ROOM);
+	if (!g->indices) {
+		gif_free(g);
+		return NULL;
+	}
 	return g;
 }
 
@@ -126,110 +136,220 @@ gif_free(Gif *g)
 {
 	if (!g)
 		return;
+	free(g->indices);
+	free(g->marks);
 	free(g->canvas);
+	free(g->line);
 	free(g->saved);
-	free(g->pixels);
 	free(g);
 }
 
-/* dst = src, but base where src is transparent. All its other pixels are
- * opaque, so not zero. */
-STEP void
-blend_row(uint32_t *dst, const uint32_t *base, const uint32_t *src, size_t n)
+static int
+reserve_canvas(Gif *g)
 {
-	if (n < 4) {
-		for (size_t i = 0; i < n; i++)
-			dst[i] = src[i] ? src[i] : base[i];
-		return;
-	}
-	const vec zero = wasm_i32x4_const_splat(0);
-#define FOUR(i) do { \
-	const vec s_ = wasm_v128_load(src + (i)), b_ = wasm_v128_load(base + (i)); \
-	wasm_v128_store(dst + (i), wasm_v128_or(s_, wasm_v128_and(b_, wasm_i32x4_eq(s_, zero)))); \
-} while (0)
-	size_t i = 0;
-	for (; i + 16 <= n; i += 16) {
-		FOUR(i);
-		FOUR(i + 4);
-		FOUR(i + 8);
-		FOUR(i + 12);
-	}
-	for (; i + 4 <= n; i += 4)
-		FOUR(i);
-	/* These pixels stay the same when they are blended again. */
-	if (i < n)
-		FOUR(n - 4);
-#undef FOUR
+	/* Vectors read behind the last pixel. */
+	g->canvas = calloc(g->width * g->height + 4, 4);
+	g->line = malloc(4 * g->width);
+	g->marks = malloc(2 * MARK_WORDS(g->width) * g->height + sizeof(vec));
+	return g->canvas && g->line && g->marks ? 0 : 413;
 }
 
-STEP void
-copy_row(uint32_t *dst, const uint32_t *src, size_t n)
+static int
+reserve_saved(Gif *g)
 {
-	for (; n >= 16; n -= 16, dst += 16, src += 16) {
-		wasm_v128_store(dst, wasm_v128_load(src));
-		wasm_v128_store(dst + 4, wasm_v128_load(src + 4));
-		wasm_v128_store(dst + 8, wasm_v128_load(src + 8));
-		wasm_v128_store(dst + 12, wasm_v128_load(src + 12));
-	}
-	while (n--)
-		*dst++ = *src++;
+	g->saved = malloc(4 * g->width * g->height);
+	g->stale = (Span) { 0, g->height };
+	return g->saved ? 0 : 413;
 }
 
-STEP void
-clear_rect(const Gif *g, Rect r)
+int
+gif_reserve(Gif *g, int restores)
 {
-	for (int y = r.y; y < r.y + r.h; y++)
-		memset(g->canvas + y * g->width + r.x, 0, 4 * r.w);
+	const int status = reserve_canvas(g);
+	return status || !restores ? status : reserve_saved(g);
 }
+
+/* ---- Rows ---- */
 
 /* Interlaced data has every eighth row first, then more and more of those in
- * between. */
-static const uint8_t pass_start[] = { 0, 4, 2, 1 }, pass_step[] = { 8, 8, 4, 2 };
-
-static unsigned
-pass_rows(int pass, unsigned height)
+ * between. This is where to find a row of the picture. */
+static int
+data_row(int y, int height, int interlace)
 {
-	return (height + pass_step[pass] - 1 - pass_start[pass]) / pass_step[pass];
+	static const uint8_t start[] = { 0, 4, 2, 1 }, step[] = { 8, 8, 4, 2 };
+	int before = 0;
+	for (int pass = 0; interlace && pass < 4; pass++) {
+		if (y % step[pass] == start[pass])
+			return before + y / step[pass];
+		before += (height + step[pass] - 1 - start[pass]) / step[pass];
+	}
+	return y;
 }
 
-/* The row of the picture for a row of the data */
-static unsigned
-interlaced(unsigned i, unsigned height)
+/* The pixels of the frame in row y of the canvas, and how many there are in
+ * the file */
+static const uint8_t *
+indices_of(const Gif *g, int y, int *count)
 {
-	for (int pass = 0;; pass++) {
-		const unsigned rows = pass_rows(pass, height);
-		if (i < rows)
-			return pass_start[pass] + i * pass_step[pass];
-		i -= rows;
+	const Rect r = g->header.rect;
+	*count = 0;
+	if (y < r.y || y >= r.y + r.h)
+		return g->indices;
+	const size_t at = data_row(y - r.y, r.h, g->header.interlace) * r.w;
+	if (at >= g->written)
+		return g->indices;
+	const size_t left = g->written - at;
+	*count = left < (size_t) r.w ? (int) left : r.w;
+	return g->indices + at;
+}
+
+/* The color for byte i of eight indices */
+#define COLOR(indices, i) ((const char *) palette + (((i) ? (indices) >> (8 * (i) - 2) : (indices) << 2) & 0x3fc))
+
+/* Four pixels from these bytes on */
+INLINE vec
+look_up(uint64_t indices, const int i)
+{
+	vec colors = wasm_v128_load32_zero(COLOR(indices, i));
+	colors = wasm_v128_load32_lane(COLOR(indices, i + 1), colors, 1);
+	colors = wasm_v128_load32_lane(COLOR(indices, i + 2), colors, 2);
+	return wasm_v128_load32_lane(COLOR(indices, i + 3), colors, 3);
+}
+
+/* 16 pixels */
+INLINE void
+look_up_group(uint32_t *out, const uint8_t *index)
+{
+	uint64_t first, second;
+	memcpy(&first, index, 8);
+	memcpy(&second, index + 8, 8);
+	wasm_v128_store(out, look_up(first, 0));
+	wasm_v128_store(out + 4, look_up(first, 4));
+	wasm_v128_store(out + 8, look_up(second, 0));
+	wasm_v128_store(out + 12, look_up(second, 4));
+}
+
+/* Transparent colors show the pixels below them. */
+INLINE vec
+blend(vec colors, vec base)
+{
+	vec below = wasm_v128_and(base, wasm_i32x4_eq(colors, wasm_i32x4_const_splat(0)));
+	IN_ORDER(below);
+	return wasm_v128_or(colors, below);
+}
+
+/* Draw groups of 16 pixels over a row of the canvas. base is the same row
+ * without the last frame, or NULL if that stays. */
+INLINE void
+draw(uint32_t *dst, const uint32_t *base, const uint8_t *index, int groups, uint16_t *marks, int transparent, const int in_place)
+{
+	const vec hidden = wasm_i8x16_splat(transparent);
+	/* No bits at all if there is no transparent color. */
+	const int all = transparent >= 0 ? 0xffff : 0x10000;
+	for (; groups > 0; groups--, dst += GROUP, base += GROUP, index += GROUP, marks++) {
+		const vec indices = wasm_v128_load(index);
+		const int nothing = (int) wasm_i8x16_bitmask(wasm_i8x16_eq(indices, hidden)) == all;
+		if (nothing && in_place) {
+			*marks = 0;
+			continue;
+		}
+		vec c0, c1, c2, c3;
+		if (nothing)
+			c0 = c1 = c2 = c3 = wasm_i32x4_const_splat(0);
+		else if (wasm_i8x16_bitmask(wasm_i8x16_eq(indices, wasm_i8x16_splat(*index))) == 0xffff)
+			c0 = c1 = c2 = c3 = wasm_i32x4_splat(palette[*index]);
+		else {
+			uint64_t first, second;
+			memcpy(&first, index, 8);
+			memcpy(&second, index + 8, 8);
+			c0 = look_up(first, 0);
+			c1 = look_up(first, 4);
+			c2 = look_up(second, 0);
+			c3 = look_up(second, 4);
+		}
+		const vec old3 = wasm_v128_load(dst + 12), old0 = wasm_v128_load(dst);
+		const vec old1 = wasm_v128_load(dst + 4), old2 = wasm_v128_load(dst + 8);
+		if (in_place) {
+			c0 = blend(c0, old0);
+			c1 = blend(c1, old1);
+			c2 = blend(c2, old2);
+			c3 = blend(c3, old3);
+		}
+		else {
+			c3 = blend(c3, wasm_v128_load(base + 12));
+			c0 = blend(c0, wasm_v128_load(base));
+			c1 = blend(c1, wasm_v128_load(base + 4));
+			c2 = blend(c2, wasm_v128_load(base + 8));
+		}
+		const vec low = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(c0, old0), wasm_i32x4_eq(c1, old1));
+		const vec high = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(c2, old2), wasm_i32x4_eq(c3, old3));
+		wasm_v128_store(dst + 12, c3);
+		wasm_v128_store(dst, c0);
+		wasm_v128_store(dst + 4, c1);
+		wasm_v128_store(dst + 8, c2);
+		*marks = wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(low, high)) ^ 0xffff;
 	}
 }
 
-/* The opposite */
-static unsigned
-data_row(unsigned y, unsigned height)
+STEP void
+draw_groups(uint32_t *dst, const uint8_t *index, int groups, uint16_t *marks, int transparent)
 {
-	unsigned before = 0;
-	for (int pass = 0;; pass++) {
-		if (y % pass_step[pass] == pass_start[pass])
-			return before + y / pass_step[pass];
-		before += pass_rows(pass, height);
+	draw(dst, dst, index, groups, marks, transparent, 1);
+}
+
+STEP void
+draw_groups_over(uint32_t *dst, const uint32_t *base, const uint8_t *index, int groups, uint16_t *marks, int transparent)
+{
+	draw(dst, base, index, groups, marks, transparent, 0);
+}
+
+STEP void
+restore_groups(uint32_t *dst, const uint32_t *base, int groups, uint16_t *marks)
+{
+	for (; groups > 0; groups--, dst += GROUP, base += GROUP, marks++) {
+		const vec b3 = wasm_v128_load(base + 12), b0 = wasm_v128_load(base);
+		const vec b1 = wasm_v128_load(base + 4), b2 = wasm_v128_load(base + 8);
+		*marks = put_group(dst, b0, b1, b2, b3);
 	}
 }
 
-static __attribute__((noinline)) long
-decode_direct(const uint8_t *src, const uint8_t *end, unsigned bits, uint8_t *out, size_t count)
+/* The same for any pixels of a row, from column x to `end`. Without an index
+ * for each, they are not part of the frame. */
+static void
+draw_pixels(uint32_t *row, const uint32_t *base, const uint8_t *index, int x, int end, uint16_t *marks)
 {
-	return lzw_decode(src, end, bits, (const uint8_t *) palette, out, count, 4);
+	while (x < end) {
+		const int word = x / GROUP, next = end < (word + 1) * GROUP ? end : (word + 1) * GROUP;
+		unsigned changed = 0;
+		for (unsigned bit = 1u << x % GROUP; x < next; x++, bit += bit) {
+			const uint32_t color = index ? palette[*index++] : 0, new = color ? color : base[x];
+			changed |= new != row[x] ? bit : 0;
+			row[x] = new;
+		}
+		marks[word] |= changed;
+	}
 }
 
-static __attribute__((noinline)) long
-decode_indices(const uint8_t *src, const uint8_t *end, unsigned bits, uint8_t *out, size_t count)
+static void
+draw_part(uint32_t *row, const uint32_t *base, const uint8_t *index, Span columns, uint16_t *marks, int transparent)
 {
-	static uint8_t identity[COLORS];
-	for (unsigned i = 0; i < COLORS; i++)
-		identity[i] = i;
-	return lzw_decode(src, end, bits, identity, out, count, 1);
+	const int x = columns.start, end = columns.end, first = (x + GROUP - 1) / GROUP, groups = end / GROUP - first;
+	if (groups <= 0) {
+		draw_pixels(row, base, index, x, end, marks);
+		return;
+	}
+	const int start = GROUP * first, stop = GROUP * (first + groups);
+	draw_pixels(row, base, index, x, start, marks);
+	if (!index)
+		restore_groups(row + start, base + start, groups, marks + first);
+	else if (row == base)
+		draw_groups(row + start, index + start - x, groups, marks + first, transparent);
+	else
+		draw_groups_over(row + start, base + start, index + start - x, groups, marks + first, transparent);
+	draw_pixels(row, base, index ? index + stop - x : NULL, stop, end, marks);
 }
+
+/* ---- Frames ---- */
 
 /* Read the header of the next frame, and its palette. */
 static int
@@ -269,6 +389,8 @@ read_header(const Gif *g, const uint8_t *data, size_t size, Header *h)
 	}
 	else
 		memcpy(palette, g->global, sizeof(g->global));
+	if (h->control.transparent >= 0)
+		palette[h->control.transparent] = 0;
 	h->data = p + 1;
 	if (rect_empty(r)) {
 		/* Such an image only takes its time. */
@@ -280,152 +402,148 @@ read_header(const Gif *g, const uint8_t *data, size_t size, Header *h)
 	return h->bits < 1 || h->bits >= LZW_BITS ? 422 : 0;
 }
 
-/* Enough memory for the pixels of a frame */
+/* Read the next frame without its place on the canvas. */
 static int
-reserve_pixels(Gif *g, size_t need)
-{
-	if (need <= g->room)
-		return 0;
-	free(g->pixels);
-	g->pixels = malloc(need);
-	g->room = g->pixels ? need : 0;
-	return g->pixels ? 0 : 413;
-}
-
-int
-gif_reserve(Gif *g, int restores)
-{
-	const size_t n = g->width * g->height, direct = 4 * (n < DIRECT_PIXELS ? n : DIRECT_PIXELS);
-	g->canvas = calloc(n + 4, 4);
-	if (restores)
-		g->saved = malloc(4 * n);
-	return g->canvas && (g->saved || !restores) ? reserve_pixels(g, n > direct ? n : direct) : 413;
-}
-
-int
-gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
+read_indices(Gif *g, const uint8_t *data, size_t size)
 {
 	const uint8_t *const end = data + size;
-	Header header;
-	int status = read_header(g, data, size, &header);
+	const int status = read_header(g, data, size, &g->header);
 	if (status)
 		return status;
-	if (!g->canvas && !(g->canvas = calloc(g->width * g->height + 4, 4)))
-		return 413;
-	const Rect r = header.rect, last = g->last;
-	const int transparent = header.control.transparent, disposal = header.control.disposal, interlace = header.interlace;
-	const unsigned colors = header.colors, bits = header.bits;
-	const uint8_t *p = header.data;
-	const size_t count = r.w * r.h, stride = g->width;
-
-	frame->delay = header.control.delay;
-	frame->canvas = (const uint8_t *) g->canvas;
-	frame->changed = g->disposal > KEEP ? rect_join(r, last) : r;
-
-	/* Many frames have nothing below them. Then each decoded pixel is final. */
-	const int alone = g->empty || (g->disposal == BACKGROUND && rect_contains(last, r));
-	const int straight = alone && r.w == g->width && !interlace;
-	const int narrow = !straight && count > DIRECT_PIXELS;
-
-	if (transparent >= 0)
-		palette[transparent] = 0;
-
-	uint32_t *const canvas = g->canvas + r.y * stride + r.x;
-	uint8_t *pixels = (uint8_t *) canvas;
-	if (!straight && count) {
-		if ((status = reserve_pixels(g, narrow ? count : count * 4)))
-			return status;
-		pixels = g->pixels;
-	}
-
-	/* Remove the last frame, unless the new one replaces all of it. */
-	const int save = !g->empty && disposal == PREVIOUS && g->disposal != PREVIOUS;
-	const int replaced = !narrow && !save && rect_contains(r, last);
-	const uint32_t *base = g->canvas;
-	if (g->empty || g->disposal == BACKGROUND) {
-		if (!alone || !replaced)
-			clear_rect(g, last);
-	}
-	else if (g->disposal == PREVIOUS) {
-		base = g->saved;
-		if (!replaced)
-			for (int y = last.y; y < last.y + last.h; y++)
-				copy_row(g->canvas + y * stride + last.x, base + y * stride + last.x, last.w);
-		g->stale[0] = g->stale[1] = 0;
-	}
-	if (save) {
-		if (!g->saved && !(g->saved = malloc(g->height * stride * 4)))
-			return 413;
-		for (int y = g->stale[0]; y < g->stale[1]; y++)
-			copy_row(g->saved + y * stride, g->canvas + y * stride, stride);
-		g->stale[0] = g->stale[1] = 0;
-	}
-	base += r.y * stride + r.x;
-
-	long written = 0;
-	if (count) {
-		written = narrow ? decode_indices(p, end, bits, pixels, count) :
-			decode_direct(p, end, bits, pixels, count);
-		if (written < 0)
-			return 422;
-		/* The rest stays as it was. */
-		if (!narrow)
-			memset(pixels + 4 * written, 0, 4 * (count - written));
-	}
-	const int copy = alone || (transparent < 0 && (size_t) written == count && colors >> bits);
-	for (int i = 0; i < r.h && !straight; i++) {
-		const size_t at = (interlace ? interlaced(i, r.h) : i) * stride;
-		if (narrow) {
-			const uint8_t *row = pixels + i * r.w;
-			for (int x = 0; x < r.w && i * r.w + x < written; x++)
-				canvas[at + x] = palette[row[x]] ? palette[row[x]] : base[at + x];
-			continue;
-		}
-		const uint32_t *row = (const uint32_t *) pixels + i * r.w;
-		if (copy)
-			copy_row(canvas + at, row, r.w);
-		else
-			blend_row(canvas + at, base + at, row, r.w);
-	}
-
-	if (g->stale[0] >= g->stale[1])
-		g->stale[0] = g->stale[1] = r.y;
-	if (r.y < g->stale[0])
-		g->stale[0] = r.y;
-	if (r.y + r.h > g->stale[1])
-		g->stale[1] = r.y + r.h;
-	g->empty = g->empty && disposal != KEEP;
-	g->last = r;
-	g->disposal = disposal;
-
+	const Header *const h = &g->header;
+	const size_t count = h->rect.w * h->rect.h;
+	const long written = count ? lzw_decode(h->data, end, h->bits, g->indices, count) : 0;
+	if (written < 0)
+		return 422;
+	g->written = written;
+	const uint8_t *p = h->data;
 	while (p < end && *p)
 		p += *p + 1;
 	g->position = p + 1 - data;
 	return 0;
 }
 
-/* ---- Large stills ---- */
+static void
+copy_pixels(uint32_t *dst, const uint32_t *src, int n)
+{
+	for (; n >= 4; n -= 4, dst += 4, src += 4)
+		wasm_v128_store(dst, wasm_v128_load(src));
+	for (; n > 0; n--)
+		*dst++ = *src++;
+}
+
+static void
+clear_pixels(uint32_t *dst, int n)
+{
+	vec zero = wasm_i32x4_const_splat(0);
+	for (; n >= 4; n -= 4, dst += 4) {
+		IN_ORDER(zero);
+		wasm_v128_store(dst, zero);
+	}
+	for (; n > 0; n--)
+		*dst++ = 0;
+}
+
+/* The words of a row for these columns. What follows them can become zero,
+ * too. */
+static void
+clear_marks(uint16_t *row, Span columns)
+{
+	vec zero = wasm_i32x4_const_splat(0);
+	for (int i = columns.start / GROUP; i * GROUP < columns.end; i += 8) {
+		/* The compiler would make a slow call of this loop. */
+		IN_ORDER(zero);
+		wasm_v128_store(row + i, zero);
+	}
+}
+
+/* Copy the canvas without the last frame, for a frame which will be replaced
+ * by it. */
+static int
+save_canvas(Gif *g, Rect last)
+{
+	const int w = g->width;
+	if (!g->saved && reserve_saved(g))
+		return 413;
+	copy_pixels(g->saved + g->stale.start * w, g->canvas + g->stale.start * w, (g->stale.end - g->stale.start) * w);
+	if (g->disposal == BACKGROUND)
+		for (int y = last.y; y < last.y + last.h; y++)
+			clear_pixels(g->saved + y * w + last.x, last.w);
+	g->stale = (Span) { 0 };
+	return 0;
+}
+
+/* A row of the canvas without the last frame, at least in these columns,
+ * which contain it */
+static const uint32_t *
+base_row(const Gif *g, int y, Rect last, Span columns)
+{
+	const uint32_t *const row = g->canvas + y * g->width;
+	if (g->disposal == PREVIOUS)
+		return g->saved + y * g->width;
+	if (g->disposal != BACKGROUND || y < last.y || y >= last.y + last.h)
+		return row;
+	const int behind = last.x + last.w;
+	copy_pixels(g->line + columns.start, row + columns.start, last.x - columns.start);
+	clear_pixels(g->line + last.x, last.w);
+	copy_pixels(g->line + behind, row + behind, columns.end - behind);
+	return g->line;
+}
+
+int
+gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
+{
+	const Rect last = g->header.rect;
+	int status = read_indices(g, data, size);
+	if (!status && !g->canvas)
+		status = reserve_canvas(g);
+	if (status)
+		return status;
+	const Rect r = g->header.rect, all = g->disposal > KEEP ? rect_join(r, last) : r;
+	const Control control = g->header.control;
+	/* There is nothing to restore. */
+	const int disposal = g->empty && control.disposal == PREVIOUS ? BACKGROUND : control.disposal;
+	if (disposal == PREVIOUS && g->disposal != PREVIOUS && (status = save_canvas(g, last)))
+		return status;
+
+	const Span columns = { all.x, all.x + all.w };
+	const int words = MARK_WORDS(g->width);
+	for (int y = all.y; y < all.y + all.h; y++) {
+		uint32_t *const row = g->canvas + y * g->width;
+		uint16_t *const marks = g->marks + y * words;
+		const uint32_t *const base = base_row(g, y, last, columns);
+		int count;
+		const uint8_t *const index = indices_of(g, y, &count);
+		clear_marks(marks, columns);
+		const Span drawn = { count ? r.x : columns.start, count ? r.x + count : columns.start };
+		if (base != row) {
+			draw_part(row, base, NULL, (Span) { columns.start, drawn.start }, marks, 0);
+			draw_part(row, base, NULL, (Span) { drawn.end, columns.end }, marks, 0);
+		}
+		draw_part(row, base, index, drawn, marks, control.transparent);
+	}
+
+	/* What differs from the saved canvas now */
+	if (g->disposal == PREVIOUS)
+		g->stale = (Span) { 0 };
+	if (g->stale.start >= g->stale.end)
+		g->stale.start = g->stale.end = r.y;
+	if (r.y < g->stale.start)
+		g->stale.start = r.y;
+	if (r.y + r.h > g->stale.end)
+		g->stale.end = r.y + r.h;
+	g->empty = g->empty && disposal != KEEP;
+	g->disposal = disposal;
+	*frame = (GifFrame) { control.delay, all, (const uint8_t *) g->canvas, g->marks };
+	return 0;
+}
+
+/* ---- Stills ---- */
 
 int
 gif_read_rows(Gif *g, const uint8_t *data, size_t size)
 {
-	Header *const h = &g->still;
-	int status = read_header(g, data, size, h);
-	if (status)
-		return status;
-	if (h->control.transparent >= 0)
-		palette[h->control.transparent] = 0;
-	memcpy(g->global, palette, sizeof(g->global));
-	const size_t count = h->rect.w * h->rect.h;
-	if (!count)
-		return 0;
-	if ((status = reserve_pixels(g, count)))
-		return status;
-	const long written = decode_indices(h->data, data + size, h->bits, g->pixels, count);
-	if (written < 0)
-		return 422;
-	g->written = written;
-	return 0;
+	return read_indices(g, data, size);
 }
 
 unsigned
@@ -434,11 +552,11 @@ gif_colors(const Gif *g)
 	uint8_t used[COLORS] = { 0 };
 	unsigned n = 0;
 	for (size_t i = 0; i < g->written; i++)
-		used[g->pixels[i]] = 1;
+		used[g->indices[i]] = 1;
 	for (int i = 0; i < COLORS; i++) {
-		int first = used[i] && g->global[i];
+		int first = used[i] && palette[i];
 		for (int j = 0; j < i && first; j++)
-			first = !used[j] || g->global[j] != g->global[i];
+			first = !used[j] || palette[j] != palette[i];
 		n += first;
 	}
 	return n;
@@ -447,14 +565,16 @@ gif_colors(const Gif *g)
 void
 gif_row(const Gif *g, int y, uint8_t *row)
 {
-	const Header *const h = &g->still;
-	const Rect r = h->rect;
-	uint32_t *const out = (uint32_t *) row;
-	memset(row, 0, 4 * g->width);
-	if (y < r.y || y >= r.y + r.h)
-		return;
-	const size_t start = (size_t) (h->interlace ? data_row(y - r.y, r.h) : y - r.y) * r.w;
-	const size_t left = start < g->written ? g->written - start : 0;
-	for (size_t x = 0; x < (size_t) r.w && x < left; x++)
-		out[r.x + x] = g->global[g->pixels[start + x]];
+	uint32_t *out = (uint32_t *) row;
+	int count;
+	const uint8_t *index = indices_of(g, y, &count);
+	const int x = count ? g->header.rect.x : 0, end = x + count;
+	/* Transparent colors are zero, and so is the canvas below them. */
+	clear_pixels(out, x);
+	clear_pixels(out + end, g->width - end);
+	out += x;
+	for (; count >= GROUP; count -= GROUP, out += GROUP, index += GROUP)
+		look_up_group(out, index);
+	for (; count > 0; count--)
+		*out++ = palette[*index++];
 }

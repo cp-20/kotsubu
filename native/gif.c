@@ -126,34 +126,27 @@ next_frame(Image *img, GifProgress *d, GifFrame *frame)
 static int
 still_frame(Image *img, GifProgress *d)
 {
-	/* A canvas for more pixels would need too much memory. */
-	enum { CANVAS = 1 << 20 };
-	const int w = img->source_w, h = img->source_h, rows = w * h > CANVAS;
-	GifFrame frame;
+	enum { ROWS = 16 };
+	const int w = img->source_w, h = img->source_h;
 	if (!(d->gif = gif_new(img->src, 0)))
 		return 413;
-	int status = rows ? gif_read_rows(d->gif, img->src, img->len) : gif_read(d->gif, img->src, img->len, &frame);
+	int status = gif_read_rows(d->gif, img->src, img->len);
 	if (status)
 		return status;
-	if (rows ? gif_colors(d->gif) <= 32 : palette_art(frame.canvas, w * h))
+	if (gif_colors(d->gif) <= 32)
 		img->kernel = KERNEL_AREA;
 	status = prepare(img, w, h, 1, 1);
 	if (status)
 		return status;
-	if (!rows) {
-		if (img->filter)
-			resize_frame(img->filter, frame.canvas, img->frame);
-		else
-			memcpy(img->frame, frame.canvas, w * h * 4);
-		return 0;
-	}
-	if (img->filter && !(img->scratch = malloc(4 * w)))
+	if (img->filter && !(img->scratch = malloc(ROWS * 4 * w)))
 		return 413;
-	for (int y = 0; y < h; y++) {
-		uint8_t *const row = img->filter ? img->scratch : img->frame + 4 * w * y;
-		gif_row(d->gif, y, row);
+	for (int y = 0; y < h;) {
+		const int first = y, end = h - y < ROWS ? h : y + ROWS;
+		uint8_t *const rows = img->filter ? img->scratch : img->frame + 4 * w * y;
+		for (; y < end; y++)
+			gif_row(d->gif, y, rows + 4 * w * (y - first));
 		if (img->filter)
-			resize_rows(img->filter, row, 0, 1, img->frame);
+			resize_rows(img->filter, rows, 4 * w, end - first, img->frame);
 	}
 	return 0;
 }
@@ -179,8 +172,8 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 					gif_kernel(frame.canvas, w * h) == KERNEL_GRID)))
 				return 413;
 		}
-		const Rect changed = d->shrink ? shrink_update(d->shrink, frame.canvas, frame.changed, img->frame)
-			: copy_update(frame.canvas, w, frame.changed, img->frame);
+		const Rect changed = d->shrink ? shrink_update(d->shrink, frame.canvas, frame.changed, frame.marks, img->frame)
+			: copy_update(frame.canvas, w, frame.changed, frame.marks, img->frame);
 		status = movie_add(d->movie, frame.delay * 10, changed, left);
 		if (status)
 			return status;

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "areas.h"
 #include "geometry.h"
+#include "marks.h"
 #include "simd.h"
 
 /* The same as in resize.c. All pixels are opaque or zero. */
@@ -108,17 +109,23 @@ PROMISE(WRITES_ROW(dst, x, end, y, c) needs(object(src, 4 * end)))
 }
 
 Rect
-copy_update(const uint8_t *src, int w, Rect r, uint8_t *canvas)
+copy_update(const uint8_t *src, int w, Rect r, const uint16_t *marks, uint8_t *canvas)
 {
 	const uint32_t *const from = (const uint32_t *) src;
 	uint32_t *const to = (uint32_t *) canvas;
-	const int end = r.y + r.h;
+	const int end = r.y + r.h, words = MARK_WORDS(w);
 	Changes c = no_changes();
 	for (int y = r.y; y < end; y++)
 	LOOP(writes(y, c, whole(canvas)) keeps(y >= r.y && y <= end && CHANGES(&c, y)) lessens(end - y))
 	{
 		const uint32_t row = line_start(y, end, w);
-		copy_canvas_row(from + row, to + row, r.x, r.x + r.w, y, &c);
+		if (!marks) {
+			copy_canvas_row(from + row, to + row, r.x, r.x + r.w, y, &c);
+			continue;
+		}
+		const uint16_t *const line = marks + y * words;
+		for (Run run = first_run(line, r.x >> 4, MARK_WORDS(r.x + r.w)); run.start < run.end; run = first_run(line, run.end, MARK_WORDS(r.x + r.w)))
+			copy_canvas_row(from + row, to + row, 16 * run.start, 16 * run.end < w ? 16 * run.end : w, y, &c);
 	}
 	return bounds(&c, w, end);
 }
@@ -421,18 +428,28 @@ PROMISE(
 	return (Window) { between(0, start * to / from, last - 1), last };
 }
 
+/* Join the marks of all source rows below a new one. */
+static void
+join_marks(const uint16_t *marks, int words, Window rows, int first, int end, uint16_t *out)
+{
+	for (int i = first; i < end; i++)
+		out[i] = marks[rows.start * words + i];
+	for (int y = rows.start + 1; y < rows.end; y++)
+		for (int i = first; i < end; i++)
+			out[i] |= marks[y * words + i];
+}
+
 Rect
-shrink_update(Shrink *s, const uint8_t *src, Rect r, uint8_t *canvas)
+shrink_update(Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint8_t *canvas)
 {
 	const uint32_t *const pixels = (const uint32_t *) src;
 	uint32_t *const out = (uint32_t *) canvas;
 	const int w = s->w, h = s->h, out_w = s->out_w, out_h = s->out_h;
 	if (rect_empty(r))
 		return (Rect) { 0 };
-	/* The new pixels above the changed ones, and all source columns below them */
-	const Window columns = samples_above(r.x, r.x + r.w, w, out_w), rows = samples_above(r.y, r.y + r.h, h, out_h);
-	const int x = columns.start & ~3, end = columns.end;
-	const Window below = samples_above(x, end, out_w, w);
+	const Window rows = samples_above(r.y, r.y + r.h, h, out_h);
+	const int first = r.x >> 4, last = MARK_WORDS(r.x + r.w);
+	uint16_t line[MOST_SAMPLES / 16];
 	Changes c = no_changes();
 	exchanged(w, h);
 	exchanged(out_w, out_h);
@@ -444,10 +461,24 @@ shrink_update(Shrink *s, const uint8_t *src, Rect r, uint8_t *canvas)
 	)
 	{
 		uint32_t *const row = out + line_start(y, out_h, out_w);
-		if (s->half)
-			halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, y, &c);
-		else
-			average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, y, &c);
+		Window under = samples_above(y, y + 1, out_h, h);
+		if (under.start < r.y) under.start = r.y;
+		if (under.end > r.y + r.h) under.end = r.y + r.h;
+		join_marks(marks, MARK_WORDS(w), under, first, last, line);
+		int done = 0;
+		for (Run run = first_run(line, first, last); run.start < run.end; run = first_run(line, run.end, last)) {
+			/* The new pixels above the changed ones, and all source columns below them */
+			const Window columns = samples_above(16 * run.start, 16 * run.end < w ? 16 * run.end : w, w, out_w);
+			const int x = (columns.start & ~3) > done ? columns.start & ~3 : done, end = columns.end;
+			if (x >= end)
+				continue;
+			const Window below = samples_above(x, end, out_w, w);
+			if (s->half)
+				halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, y, &c);
+			else
+				average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, y, &c);
+			done = end;
+		}
 	}
 	return bounds(&c, out_w, out_h);
 }

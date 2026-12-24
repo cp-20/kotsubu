@@ -372,7 +372,7 @@ sequence_add(Sequence *s, const uint8_t *bgra, int duration)
 		return 413;
 	const Rect all = { 0, 0, img->width, img->height };
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, img->frame)
-		: copy_update(bgra, img->width, all, img->frame);
+		: copy_update(bgra, img->width, all, NULL, img->frame);
 	return movie_add(s->movie, duration, changed, 0);
 }
 

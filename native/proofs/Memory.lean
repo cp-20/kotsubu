@@ -329,7 +329,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
 /-- Write a plan as sums. -/
 macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffWhole, readTiffJpeg, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
-  gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, gif, webp, movie, eachFrame, deflater, pieces,
+  gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, movie, eachFrame, deflater, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
 
 section
@@ -477,7 +477,7 @@ theorem gif_good (a : Accepted n w h outW outH mostPixels mostResult) :
   have file := a.file
   have area := a.area
   have := resizer_most a
-  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice] at * <;> (repeat' split) <;> omega
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
 theorem bmp_good (a : Accepted n w h outW outH mostWholePixels mostResult) :
     Good n outW outH (readBmp n w h outW outH) := by
@@ -538,8 +538,13 @@ theorem apng_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
 
 /- ---- Animations ---- -/
 
+/-- A bit for each pixel needs less than a byte. -/
+theorem marks_most (width : 1 ≤ w) : (w + 15) / 16 * h ≤ w * h := Nat.mul_le_mul_right h (by omega)
+
 theorem gif_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (gifMovie n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have := marks_most (h := h) a.width.1
   have file := a.file
   have area := a.area
   have := areas_most a
@@ -580,13 +585,13 @@ theorem pixel_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult
 theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (gifPictures n w h outW outH) := by
   have ⟨_, _⟩ := a.width
+  have := marks_most (h := h) a.width.1
   have := a.outWidth
   have file := a.file
   have area := a.area
   have := resizer_most a.smaller
   have result := a.smaller.result
-  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [choice, frame, literal] at * <;>
-    (repeat' split) <;> omega
+  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 
 theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (webpPictures n w h outW outH) := by

@@ -356,14 +356,15 @@ def readWebp (n w h outW outH : α) : Stage α :=
       resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
     [⟨1, 4 * w⟩] ++ lossless w h ++ lossy w⟩]⟩              -- row: read_part()
 
-/-- gif-reader.c. Large ones stay as they are in the file, with one byte for each
-    pixel. -/
+/-- What gif_new() needs: the reader, and a byte for each pixel of a frame, with more
+    behind them for the longest string of the code -/
+def openGif (w h : α) : List (Blocks α) := [⟨1, 1500⟩, ⟨1, w * h + 257⟩]
+
+/-- gif-reader.c. The pixels stay as they are in the file, with one byte for each. -/
 def readGif (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩, ⟨1, 1500⟩,                                -- gif_new()
-      ⟨1, pick (w * h) 1048576 (4 * (w * h) + 16) 0⟩,       -- canvas: gif_read()
-      ⟨1, pick (w * h) 1048576 (4 * (w * h)) (w * h)⟩] ++   -- pixels: reserve_pixels()
+  ⟨[], [⟨[⟨1, n⟩] ++ openGif w h ++
       resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
-    [⟨1, 4 * w⟩]⟩]⟩                                         -- scratch: still_frame()
+    [⟨1, 64 * w⟩]⟩]⟩                                        -- scratch: still_frame()
 
 /-- read_bmp() -/
 def readBmp (n w h outW outH : α) : Stage α :=
@@ -512,10 +513,10 @@ def movie (outW outH : α) : List (Blocks α) :=
   [⟨1, frame outW outH⟩, ⟨1, 18000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
    ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, 65556⟩]
 
-/-- gif_new() and gif_reserve(): the canvas, a copy of it, and the pixels of a frame -/
+/-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
+    and a copy of the canvas -/
 def gif (w h : α) : List (Blocks α) :=
-  [⟨2, 1500⟩, ⟨1, 4 * (w * h) + 16⟩, ⟨1, 4 * (w * h)⟩,
-   ⟨1, pick (w * h) 1048576 (4 * (w * h)) (larger 4194304 (w * h))⟩]
+  openGif w h ++ [⟨1, 4 * (w * h) + 16⟩, ⟨1, 4 * w⟩, ⟨1, 2 * ((w + 15) / 16 * h) + 16⟩, ⟨1, 4 * (w * h)⟩]
 
 /-- Either movie_remember() has a copy of the last canvas for a while, or png_movie_add() its
     tables. -/
