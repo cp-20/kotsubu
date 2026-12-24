@@ -486,7 +486,7 @@ PROMISE(
  * the left 129. The corner is one of the latter, except in the first row. The last
  * macroblock has nobody above it on the right, so the last sample goes on. */
 static void
-start_row(Vp8Reader *d)
+set_outside(Vp8Reader *d)
 PROMISE(needs(READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above)))
 {
 	memset(&d->left, 0, sizeof(d->left));
@@ -527,7 +527,7 @@ vp8_more(Vp8Reader *d)
 	Bools *const part = &d->parts[d->next & d->last_part], b = *part;
 	b.data = d->modes.data;
 	move_rows(d);
-	start_row(d);
+	set_outside(d);
 	for (int x = 0; x < d->across; x++)
 	LOOP(
 		writes(x, READING(&b), CHANGED_MACROBLOCK(d))
