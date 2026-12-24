@@ -3077,10 +3077,10 @@ PROMISE(
 	const int across = 8 * r->most_h, down = 8 * r->most_v, h = c->h, v = c->v, half = !img->whole_colors;
 	int samples = size;
 	if (i && planes) {
-		/* At least one sample for each color of the result */
+		/* At least one sample for each color of the result. If the last one is
+		 * only a part of a sample, it doesn't count as a whole one. */
 		samples = 1;
-		while (samples < 8 && (divide_up(r->w * h * samples, across) < (img->width + half) >> half ||
-			divide_up(r->h * v * samples, down) < (img->height + half) >> half))
+		while (samples < 8 && (r->w * h * samples << half < img->width * across || r->h * v * samples << half < img->height * down))
 		LOOP(
 			writes(samples)
 			keeps(samples == 1 || samples == 2 || samples == 4 || samples == 8)
