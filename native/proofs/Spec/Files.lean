@@ -220,14 +220,16 @@ def Light.sound (rounded : Bool) (p : Light) : Bool :=
 
 /-- There is exactly one square for each part of the picture, and in every square a
     level for each pattern. Levels have the bits that T.81 gives them (F.1.2). The
-    steps of 8-bit files have 8 bits (B.2.4.1). -/
+    steps of baseline files have 8 bits (Table B.4). T.81 also wants this for other
+    files with 8 bits per sample (B.2.4.1), but libjpeg writes larger steps for
+    qualities below 24, and all decoders read them. -/
 def Photo.sound (p : Photo) : Bool :=
   let sides (n size factor most : Nat) : Bool := n = (size * factor + 8 * most - 1) / (8 * most)
   1 ≤ p.w && 1 ≤ p.h && (p.bits = 8 || p.bits = 12) &&
   p.components.length = (match p.space with | .gray => 1 | .ycc | .rgb => 3 | .cmyk _ | .ycck _ => 4) &&
   p.components.all fun c =>
     1 ≤ c.across && c.across ≤ 4 && 1 ≤ c.down && c.down ≤ 4 && c.steps.size = 64 && c.refined.size = 64 &&
-    c.steps.all (fun step => 1 ≤ step && step < 2 ^ (if p.bits = 8 then 8 else 16)) &&
+    c.steps.all (fun step => 1 ≤ step && step < 2 ^ (if p.baseline then 8 else 16)) &&
     sides c.squares.w p.w c.across p.across && sides c.squares.h p.h c.down p.down &&
     c.squares.values.all fun levels => levels.size = 64 && levels.all fun level => level.natAbs < 2 ^ (p.bits + 3)
 
