@@ -286,12 +286,6 @@ lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, c
 		import_pixels(out, pixels, stride);
 }
 
-PROVE void
-lossy_hidden(uint32_t *pixels)
-{
-	fill_hidden(pixels);
-}
-
 PROVE int
 lossy_visible(const uint8_t *alpha, int width, int w, int h)
 {

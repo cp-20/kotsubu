@@ -67,31 +67,30 @@ drop(Source *p)
 	free(p->planes);
 }
 
-/* Any error in the pixels of a hidden macroblock is fine. */
+/* How much a pixel counts for the color that it shares with others. Nobody sees
+ * one that is zero. */
 static int
-hidden(const Source *p, int x, int y)
+share_of(int alpha)
 {
-	if (!p->alpha)
-		return 0;
-	for (int v = y & ~15; v < smaller((y & ~15) + 16, p->h); v++)
-		for (int u = x & ~15; u < smaller((x & ~15) + 16, p->w); u++)
-			if (!p->alpha[v * p->w + u])
-				return 1;
-	return 0;
+	return (alpha + 7) / 8;
 }
 
-/* The mean of up to four pixels, which share a color */
+/* The mean of up to four pixels, which share a color, or a negative number if
+ * none of them is visible */
 static double
 color_of(const Source *p, int x, int y, const double factor[3])
 {
 	double sum = 0;
+	int all = 0;
 	for (int v = 0; v < 2; v++)
 		for (int u = 0; u < 2; u++) {
-			const uint8_t *const q = p->pixels + 4 * (smaller(2 * y + v, p->h - 1) * p->w + smaller(2 * x + u, p->w - 1));
+			const int at = smaller(2 * y + v, p->h - 1) * p->w + smaller(2 * x + u, p->w - 1);
+			const int share = p->opaque ? 32 : share_of(p->alpha[at]);
 			for (int c = 0; c < 3; c++)
-				sum += q[c] * factor[c];
+				sum += share * p->pixels[4 * at + c] * factor[c];
+			all += share;
 		}
-	return 128 + sum / 4;
+	return all ? 128 + sum / all : -1;
 }
 
 static void
@@ -121,7 +120,7 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	double most = 0;
 	for (int y = 0; y < p->h; y++)
 		for (int x = 0; x < p->w; x++) {
-			if (hidden(p, x, y))
+			if (!p->planar && !p->opaque && !p->alpha[y * p->w + x])
 				continue;
 			double want = 16;
 			if (p->planar)
@@ -134,9 +133,9 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	for (int i = 0; i < 2; i++)
 		for (int y = 0; y < (p->h + 1) / 2; y++)
 			for (int x = 0; x < (p->w + 1) / 2; x++) {
-				if (hidden(p, 2 * x, 2 * y))
-					continue;
 				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] : color_of(p, x, y, colors[i]);
+				if (want < 0)
+					continue;
 				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
 			}
 	if (fine && most > 9)
@@ -237,6 +236,73 @@ check_colors(void)
 	printf("lossy: errors of single colors up to %.3f, %.3f and %.3f\n", error[0].most, error[1].most, error[2].most);
 }
 
+/* The same for macroblocks with transparent parts. Wherever four pixels are
+ * opaque, their color has to be the same as in an opaque macroblock. */
+static void
+check_shares(int count)
+{
+	static const double luma[4] = { 0.114 * 219 / 255, 0.587 * 219 / 255, 0.299 * 219 / 255, 16 };
+	static const double color[2][3] = {        /* for blue, green and red */
+		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255 },
+		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255 },
+	};
+	Error error[2] = { 0 };
+	for (int round = 0; round < count; round++) {
+		uint8_t alpha[256];
+		uint32_t all[256];
+		const int kind = some(4), mask = kind == 3 ? 7 : 255, base = some(1 << 24), flat = some(3) ? 0 : 1;
+		for (int i = 0; i < 256; i++) {
+			alpha[i] = some(1 + kind) == 0 ? some(3) ? 255 : 0 : some(256) & mask;
+			if (kind == 0 && i % 16 / 8 + i / 128 * 2 == round % 4)
+				alpha[i] = 0;
+			all[i] = (uint32_t) alpha[i] << 24 | (flat ? base : some(1 << 24));
+		}
+		alpha[some(256)] |= 1;
+		for (int i = 0; i < 256; i++)
+			all[i] = (all[i] & 0xffffff) | (uint32_t) alpha[i] << 24;
+		Blocks b, plain;
+		import_clear(&b, (const uint8_t *) all, 64);
+		uint32_t opaque[256];
+		for (int i = 0; i < 256; i++)
+			opaque[i] = all[i] | 0xff000000;
+		import_pixels(&plain, (const uint8_t *) opaque, 64);
+		for (int y = 0; y < 16; y++)
+			for (int x = 0; x < 16; x++) {
+				const uint8_t *const p = (const uint8_t *) (all + 16 * y + x);
+				const int at = 16 * (y / 4 * 4 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.luma)[at];
+				if (got < 16 || got > 235)
+					fail("brightness of %d", got);
+				if (((uint16_t *) b.wide_luma)[at] != got)
+					fail("a sample is %d, and also %d", got, ((uint16_t *) b.wide_luma)[at]);
+				if (p[3] && got != ((uint8_t *) plain.luma)[at])
+					fail("a transparent pixel has a brightness of %d instead of %d", got, ((uint8_t *) plain.luma)[at]);
+				if (p[3] && add_error(&error[0], got - luma[3] - p[0] * luma[0] - p[1] * luma[1] - p[2] * luma[2]) > 0.51)
+					fail("wrong brightness");
+			}
+		for (int c = 0; c < 2; c++)
+			for (int y = 0; y < 8; y++)
+				for (int x = 0; x < 8; x++) {
+					const int at = 64 * c + 16 * (y / 4 * 2 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.chroma)[at];
+					double sum = 0;
+					int shares = 0, visible = 0;
+					for (int k = 0; k < 4; k++) {
+						const uint8_t *const p = (const uint8_t *) (all + 16 * (2 * y + k / 2) + 2 * x + k % 2);
+						for (int i = 0; i < 3; i++)
+							sum += share_of(p[3]) * p[i] * color[c][i];
+						shares += share_of(p[3]);
+						visible += p[3] == 255;
+					}
+					if (got < 16 || got > 240 || ((uint16_t *) b.wide_chroma)[at] != got)
+						fail("a color of %d, and also %d", got, ((uint16_t *) b.wide_chroma)[at]);
+					if (visible == 4 && got != ((uint8_t *) plain.chroma)[at])
+						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
+					if (shares && add_error(&error[1], got - 128 - sum / shares) > 0.51)
+						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
+				}
+	}
+	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
+}
+
 /* The format has 19 bits for the size of the modes. Even with the least likely
  * ones, this is enough for 16231 macroblocks. Then the encoder has to notice. */
 static void
@@ -274,6 +340,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++)
 		check(i);
 	check_colors();
+	check_shares(10 * n);
 	check_modes();
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));

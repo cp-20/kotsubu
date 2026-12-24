@@ -315,6 +315,24 @@ widen_blocks(Blocks *b)
 	}
 }
 
+/* The blocks of a macroblock from its rows. Those for colors have eight bytes
+ * for each of them. */
+INLINE void
+store_blocks(Blocks *b, const vec row[16], const vec color[8])
+{
+	for (int y = 0; y < 16; y += 4)
+		columns_of(row[y], row[y + 1], row[y + 2], row[y + 3], b->luma + y);
+	for (int y = 0; y < 2; y++) {
+		vec c[4];
+		columns_of(color[4 * y], color[4 * y + 1], color[4 * y + 2], color[4 * y + 3], c);
+		b->chroma[2 * y] = c[0];
+		b->chroma[2 * y + 1] = c[1];
+		b->chroma[4 + 2 * y] = c[2];
+		b->chroma[4 + 2 * y + 1] = c[3];
+	}
+	widen_blocks(b);
+}
+
 /* BT.601 with video range. Opaque alpha supplies the constant terms.
  * Chroma is the plain average of four pixels. */
 STEP void
@@ -328,7 +346,7 @@ PROMISE(
 	const vec y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
 	const vec u_br = PAIR16(14392, -4857), u_ga = PAIR16(-9535, 16512);
 	const vec v_br = PAIR16(-2340, 14392), v_ga = PAIR16(-12052, 16512);
-	vec row[16], u[8], v[8];
+	vec row[16], color[8];
 	for (int y = 0; y < 16; y += 2) {
 		const uint8_t *const first = p + y * stride, *const second = first + stride;
 		vec br[4], ga[4], light[2][4];
@@ -346,21 +364,11 @@ PROMISE(
 				wasm_i16x8_narrow_i32x4(light[i][2], light[i][3]));
 		const vec br0 = add_neighbours(br[0], br[1]), br1 = add_neighbours(br[2], br[3]);
 		const vec ga0 = add_neighbours(ga[0], ga[1]), ga1 = add_neighbours(ga[2], ga[3]);
-		u[y / 2] = wasm_i16x8_narrow_i32x4(weigh(br0, ga0, u_br, u_ga, 17), weigh(br1, ga1, u_br, u_ga, 17));
-		v[y / 2] = wasm_i16x8_narrow_i32x4(weigh(br0, ga0, v_br, v_ga, 17), weigh(br1, ga1, v_br, v_ga, 17));
+		color[y / 2] = wasm_u8x16_narrow_i16x8(
+			wasm_i16x8_narrow_i32x4(weigh(br0, ga0, u_br, u_ga, 17), weigh(br1, ga1, u_br, u_ga, 17)),
+			wasm_i16x8_narrow_i32x4(weigh(br0, ga0, v_br, v_ga, 17), weigh(br1, ga1, v_br, v_ga, 17)));
 	}
-	for (int y = 0; y < 4; y++)
-		columns_of(row[4 * y], row[4 * y + 1], row[4 * y + 2], row[4 * y + 3], b->luma + 4 * y);
-	for (int y = 0; y < 2; y++) {
-		vec c[4];
-		columns_of(wasm_u8x16_narrow_i16x8(u[4 * y], v[4 * y]), wasm_u8x16_narrow_i16x8(u[4 * y + 1], v[4 * y + 1]),
-			wasm_u8x16_narrow_i16x8(u[4 * y + 2], v[4 * y + 2]), wasm_u8x16_narrow_i16x8(u[4 * y + 3], v[4 * y + 3]), c);
-		b->chroma[2 * y] = c[0];
-		b->chroma[2 * y + 1] = c[1];
-		b->chroma[4 + 2 * y] = c[2];
-		b->chroma[4 + 2 * y + 1] = c[3];
-	}
-	widen_blocks(b);
+	store_blocks(b, row, color);
 }
 
 /* The same for planes */
@@ -411,48 +419,112 @@ PROMISE(
 	}
 }
 
-/* Hidden pixels take the mean colour of the visible ones in their 8x8
- * quarter, or in the block when a quarter has none. */
-STEP void
-fill_hidden(uint32_t pixels[256])
-PROMISE(needs(object(pixels, 256 * sizeof(uint32_t))) writes(whole(pixels)))
+INLINE vec
+sum_quarters(vec top, vec bottom)
 {
-	const vec opaque = SPLAT32(-0x1000000);
-	const vec zero = wasm_i32x4_splat(0);
-	vec sum[4], total = zero;
-	unsigned number[4], all = 0;
-	for (int q = 0; q < 4; q++) {
-		const uint32_t *const p = pixels + (q & 1) * 8 + (q >> 1) * 128;
-		vec s = zero, hidden = zero;
-		for (int y = 0; y < 8; y++)
-			for (int i = 0; i < 2; i++) {
-				const vec c = wasm_v128_load(p + 16 * y + 4 * i);
-				const vec hide = wasm_i32x4_eq(wasm_v128_and(c, opaque), zero);
-				const vec seen = wasm_v128_andnot(c, hide);
-				s = wasm_i16x8_add(s, wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(seen), wasm_u16x8_extend_high_u8x16(seen)));
-				hidden = wasm_i32x4_add(hidden, hide);
+	const vec a = wasm_u32x4_extadd_pairwise_u16x8(top), b = wasm_u32x4_extadd_pairwise_u16x8(bottom);
+	return wasm_i32x4_add(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
+}
+
+INLINE vec
+sum_lanes(vec x)
+{
+	x = wasm_i32x4_add(x, wasm_i32x4_shuffle(x, x, 2, 3, 0, 1));
+	return wasm_i32x4_add(x, wasm_i32x4_shuffle(x, x, 1, 0, 3, 2));
+}
+
+/* sum / number for each quarter, or for all of them where there is no number */
+INLINE vec
+quarter_means(vec sum, vec number)
+{
+	const vec none = wasm_i32x4_eq(number, wasm_i32x4_splat(0));
+	const vec s = wasm_v128_bitselect(sum_lanes(sum), sum, none), n = wasm_v128_bitselect(sum_lanes(number), number, none);
+	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_div(wasm_f32x4_convert_i32x4(s), wasm_f32x4_convert_i32x4(n)),
+		wasm_f32x4_splat(.5f)));
+}
+
+/* The same for a macroblock with transparent parts. The color of 2x2 pixels is
+ * their average, where each counts by its opacity in 32 steps. Whatever nobody
+ * sees takes the mean of its quarter, or of the macroblock if a quarter is
+ * hidden. */
+STEP void
+import_clear(Blocks *b, const uint8_t *p, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	writes(*b)
+)
+{
+	const vec even = SPLAT16(0xff), opaque = PAIR16(0, 255), up = PAIR16(0, 7), zero = wasm_i32x4_splat(0);
+	const vec y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
+	const vec u_br = PAIR16(14392, -4857), u_g = PAIR16(-9535, 0);
+	const vec v_br = PAIR16(-2340, 14392), v_g = PAIR16(-12052, 0);
+	const vec middle = SPLAT32(4 * 255 * 16512), four = SPLATF(4.f * 255);
+	vec row[16], color[8];
+	for (int y = 0; y < 16; y += 2) {
+		vec br[4], ga[4], light[2][4];
+		for (int i = 0; i < 4; i++) {
+			br[i] = ga[i] = zero;
+			for (int k = 0; k < 2; k++) {
+				const vec c = wasm_v128_load(p + (y + k) * stride + 16 * i);
+				const vec c_br = wasm_v128_and(c, even), c_ga = wasm_u16x8_shr(c, 8);
+				const vec share = wasm_u32x4_shr(wasm_i16x8_add(c_ga, up), 19);
+				const vec shares = wasm_v128_or(share, wasm_i32x4_shl(share, 16)), c_g1 = wasm_v128_or(c_ga, opaque);
+				light[k][i] = wasm_v128_andnot(weigh(c_br, c_g1, y_br, y_ga, 15), wasm_i32x4_eq(share, zero));
+				br[i] = wasm_i16x8_add(br[i], wasm_i16x8_mul(c_br, shares));
+				ga[i] = wasm_i16x8_add(ga[i], wasm_i16x8_mul(c_g1, shares));
 			}
-		sum[q] = wasm_i32x4_add(wasm_u32x4_extend_low_u16x8(s), wasm_u32x4_extend_high_u16x8(s));
-		number[q] = 64u + wasm_i32x4_extract_lane(hidden, 0) + wasm_i32x4_extract_lane(hidden, 1) +
-			wasm_i32x4_extract_lane(hidden, 2) + wasm_i32x4_extract_lane(hidden, 3);
-		total = wasm_i32x4_add(total, sum[q]);
-		all += number[q];
+		}
+		for (int k = 0; k < 2; k++)
+			row[y + k] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[k][0], light[k][1]),
+				wasm_i16x8_narrow_i32x4(light[k][2], light[k][3]));
+		vec u[2], v[2];
+		for (int i = 0; i < 2; i++) {
+			const vec s_br = add_neighbours(br[2 * i], br[2 * i + 1]), s_ga = add_neighbours(ga[2 * i], ga[2 * i + 1]);
+			const vec all = wasm_u32x4_shr(s_ga, 16);                /* 255 for each step */
+			const vec scale = wasm_f32x4_div(four, wasm_f32x4_convert_i32x4(all));
+			const vec start = wasm_v128_andnot(middle, wasm_i32x4_eq(all, zero));
+			const vec su = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, u_br), wasm_i32x4_dot_i16x8(s_ga, u_g));
+			const vec sv = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, v_br), wasm_i32x4_dot_i16x8(s_ga, v_g));
+			u[i] = wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(su), scale)), start), 17);
+			v[i] = wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(sv), scale)), start), 17);
+		}
+		color[y / 2] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(u[0], u[1]), wasm_i16x8_narrow_i32x4(v[0], v[1]));
 	}
-	for (int q = 0; q < 4; q++) {
-		const vec s = number[q] ? sum[q] : total;
-		const float scale = 1.f / (number[q] ? number[q] : all);
-		vec mean = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(s),
-			wasm_f32x4_splat(scale)), wasm_f32x4_splat(0.5f)));
-		mean = wasm_i16x8_narrow_i32x4(mean, mean);
-		mean = wasm_v128_or(wasm_u8x16_narrow_i16x8(mean, mean), opaque);
-		uint32_t *const p = pixels + (q & 1) * 8 + (q >> 1) * 128;
-		for (int y = 0; y < 8; y++)
-			for (int i = 0; i < 2; i++) {
-				const vec c = wasm_v128_load(p + 16 * y + 4 * i);
-				const vec hide = wasm_i32x4_eq(wasm_v128_and(c, opaque), zero);
-				wasm_v128_store(p + 16 * y + 4 * i, wasm_v128_bitselect(mean, wasm_v128_or(c, opaque), hide));
-			}
+	/* Nothing visible is zero in the range of videos. */
+	vec light[2] = { zero, zero }, dark[2] = { zero, zero }, colors[2] = { zero, zero }, without[2] = { zero, zero };
+	vec no_light[16], no_color[8];
+	for (int y = 0; y < 16; y++) {
+		no_light[y] = wasm_i8x16_eq(row[y], zero);
+		light[y / 8] = wasm_i16x8_add(light[y / 8], wasm_u16x8_extadd_pairwise_u8x16(row[y]));
+		dark[y / 8] = wasm_i8x16_sub(dark[y / 8], no_light[y]);
 	}
+	for (int y = 0; y < 8; y++) {
+		no_color[y] = wasm_i8x16_eq(color[y], zero);
+		colors[y / 4] = wasm_i16x8_add(colors[y / 4], wasm_u16x8_extadd_pairwise_u8x16(color[y]));
+		without[y / 4] = wasm_i8x16_sub(without[y / 4], no_color[y]);
+	}
+	const vec lights = quarter_means(sum_quarters(light[0], light[1]), wasm_i32x4_sub(wasm_i32x4_splat(64),
+		sum_quarters(wasm_u16x8_extadd_pairwise_u8x16(dark[0]), wasm_u16x8_extadd_pairwise_u8x16(dark[1]))));
+	const vec c0 = wasm_u32x4_extadd_pairwise_u16x8(colors[0]), c1 = wasm_u32x4_extadd_pairwise_u16x8(colors[1]);
+	const vec w0 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(without[0]));
+	const vec w1 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(without[1]));
+	const vec number = wasm_i32x4_sub(wasm_i32x4_splat(16), low_halves(w0, w1));
+	const vec us = quarter_means(low_halves(c0, c1), number), vs = quarter_means(high_halves(c0, c1), number);
+	/* One byte for each: brightness, U, V */
+	const vec bytes = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(lights, lights), wasm_i16x8_narrow_i32x4(us, vs));
+	for (int y = 0; y < 16; y += 8) {
+		const vec fill = y ? wasm_i8x16_shuffle(bytes, bytes, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3) :
+			wasm_i8x16_shuffle(bytes, bytes, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
+		for (int i = 0; i < 8; i++)
+			row[y + i] = wasm_v128_or(row[y + i], wasm_v128_and(fill, no_light[y + i]));
+	}
+	for (int y = 0; y < 8; y += 4) {
+		const vec fill = y ? wasm_i8x16_shuffle(bytes, bytes, 10, 10, 10, 10, 11, 11, 11, 11, 14, 14, 14, 14, 15, 15, 15, 15) :
+			wasm_i8x16_shuffle(bytes, bytes, 8, 8, 8, 8, 9, 9, 9, 9, 12, 12, 12, 12, 13, 13, 13, 13);
+		for (int i = 0; i < 4; i++)
+			color[y + i] = wasm_v128_or(color[y + i], wasm_v128_and(fill, no_color[y + i]));
+	}
+	store_blocks(b, row, color);
 }
 
 /* 0: hidden, 1: partly visible, 2: opaque */
@@ -518,15 +590,16 @@ PROMISE(
 	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
 	const uint8_t *const p = s->bgra + 64 * column;
 	const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;
-	if (visible == 1 || (visible && (w < 16 || h < 16))) {
-		uint32_t copy[256] __attribute__((aligned(16)));
+	const int complete = w == 16 && h == 16;
+	uint32_t copy[256] __attribute__((aligned(16)));
+	if (visible && !complete)
 		copy_edge_pixels(copy, p, s->stride, w, h);
-		if (visible == 1)
-			fill_hidden(copy);
-		import_pixels(b, (const uint8_t *) copy, 64);
-	}
+	const uint8_t *const from = complete ? p : (const uint8_t *) copy;
+	const int stride = complete ? s->stride : 64;
+	if (visible == 1)
+		import_clear(b, from, stride);
 	else if (visible)
-		import_pixels(b, p, s->stride);
+		import_pixels(b, from, stride);
 	return visible != 0;
 }
 

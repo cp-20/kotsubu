@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-202 functions of Kotsubu use SIMD instructions. 107 of them are proven for all
-inputs, tests compare 54 with exact models, and 41 have neither.
+206 functions of Kotsubu use SIMD instructions. 107 of them are proven for all
+inputs, tests compare 58 with exact models, and 41 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -24,7 +24,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept` | most of them |
 | [vp8/block.h](../native/vp8/block.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `forward_pass`, `forward`, `code_block` | `lossy_prediction`, `lossy_submode`, `lossy_forward`, `lossy_quantize` |
-| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `import_pixels`, `import_planes`, `fill_hidden`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `bottom_row`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `put_sides` | `lossy_steps`, `lossy_import`, `lossy_hidden`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward` |
+| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `bottom_row`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `put_sides` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward` |
 | [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `reconstruct` | `lossy_block`, `lossy_decoded` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `compare_bytes`, `compare_pixels` | `lossless_length`, `lossless_join`, `lossless_mask` |
 | [webp-transform.h](../native/webp-transform.h): `load_block`, `store_block`, `add_block`, `add_constant` | `lossy_decoded` |
@@ -42,7 +42,7 @@ which sanitizers can check.
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_join`, `lzw_decode` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `few_codes`, `read_slots`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `not_plain`, `lanes_odd_values`, `lanes_clear`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_steps`, `copy_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads |
 | [vp8l.c](../native/vp8l.c): `write_code`, `match_near`, `index_row` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
-| [vp8/block.h](../native/vp8/block.h): `put_block`, `large_classes`, `complete_large`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`, `begin_lane`, `end_lane`, `end_partition`<br>[vp8/encoder.c](../native/vp8/encoder.c): `code_submode`, `code_split`, `code_large`, `code_chroma`, `fill_edges`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from |
+| [vp8/block.h](../native/vp8/block.h): `put_block`, `large_classes`, `complete_large`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`, `begin_lane`, `end_lane`, `end_partition`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `code_submode`, `code_split`, `code_large`, `code_chroma`, `fill_edges`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
 | [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row` | [svg.c](../native/test/svg.c) | The exact areas of random shapes |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |

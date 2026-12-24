@@ -857,30 +857,6 @@ def lossy_import(execute, stride, planar):
                 yield same, z3.ZeroExt(8, result)
 
 
-@proof('LOSSY')
-def lossy_hidden(execute):
-    """Pixels without any alpha get a color, and all others keep theirs. Which
-    color that is only matters for the size of the file."""
-    shares = itertools.cycle(((0, 0, 0, 0), (.3, 1, .3, 0), (1, .3, 0, 1), (1, 1, 1, 1)))
-    def choose():
-        """All pixels have alpha first. Then this has these shares of hidden ones in the quarters."""
-        share = next(shares)
-        alphas = [random.randint(1, 255) * (random.random() >= share[i // 128 * 2 + i % 16 // 8]) for i in range(256)]
-        return {f'x{i}': alpha << 24 | random.getrandbits(24) for i, alpha in enumerate(alphas)}
-    def prepare(m):
-        m.pixels, m.choose = samples(m, 'x', OUT, 256, 32), choose
-        m.joined = True  # The numbers of pixels only choose what a mean is made from.
-        return OUT,
-    opaque = lambda x: z3.Extract(31, 24, x) == 255
-    hidden = lambda x: z3.Extract(31, 24, x) == 0
-    same = lambda x, y: z3.Extract(23, 0, x) == z3.Extract(23, 0, y)
-    for m in execute(prepare):
-        out = m.read(OUT, 256, 32)
-        for start in range(0, 256, 16):  # A statement for each row is faster than one for each pixel.
-            row = zip(out[start:start + 16], m.pixels[start:start + 16])
-            yield z3.And(*(z3.And(opaque(result), z3.Or(hidden(x), same(result, x))) for result, x in row))
-
-
 @proof('LOSSY', *((16, h) for h in (1, 2, 16)), (1, 1), (5, 3), (8, 2), (15, 2))
 def lossy_visible(execute, w, h):
     width = w + 5
