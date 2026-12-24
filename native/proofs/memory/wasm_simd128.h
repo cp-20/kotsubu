@@ -28,6 +28,9 @@ typedef struct {
 	v128_t v;
 } __attribute__((packed)) Loose;
 typedef struct {
+	int16_t v;
+} __attribute__((packed)) Loose16;
+typedef struct {
 	uint32_t v;
 } __attribute__((packed)) Loose32;
 typedef struct {
@@ -129,6 +132,12 @@ static inline void
 wasm_v128_store64_lane(void *p, v128_t v, int i)
 {
 	((Loose64 *) p)->v = v.l[i & 1];
+}
+
+static inline void
+wasm_v128_store16_lane(void *p, v128_t v, int i)
+{
+	((Loose16 *) p)->v = v.h[i & 7];
 }
 
 static inline v128_t
@@ -460,6 +469,7 @@ name(v128_t a, v128_t b) \
 COMPARE(wasm_i8x16_eq, 16, b, a.b[i] == b.b[i], 255)
 COMPARE(wasm_i8x16_ne, 16, b, a.b[i] != b.b[i], 255)
 COMPARE(wasm_i8x16_gt, 16, b, (int8_t) a.b[i] > (int8_t) b.b[i], 255)
+COMPARE(wasm_i8x16_lt, 16, b, (int8_t) a.b[i] < (int8_t) b.b[i], 255)
 COMPARE(wasm_u8x16_gt, 16, b, a.b[i] > b.b[i], 255)
 COMPARE(wasm_u8x16_ge, 16, b, a.b[i] >= b.b[i], 255)
 COMPARE(wasm_i16x8_eq, 8, h, a.h[i] == b.h[i], -1)
@@ -469,6 +479,7 @@ COMPARE(wasm_i16x8_le, 8, h, a.h[i] <= b.h[i], -1)
 COMPARE(wasm_i32x4_ne, 4, w, a.w[i] != b.w[i], UINT32_MAX)
 COMPARE(wasm_i32x4_lt, 4, w, (int32_t) a.w[i] < (int32_t) b.w[i], UINT32_MAX)
 COMPARE(wasm_u32x4_ge, 4, w, a.w[i] >= b.w[i], UINT32_MAX)
+COMPARE(wasm_i64x2_eq, 2, l, a.l[i] == b.l[i], UINT64_MAX)
 COMPARE(wasm_f64x2_lt, 2, l, a.d[i] < b.d[i], UINT64_MAX)
 
 /* The highest bit of each part */
@@ -493,6 +504,12 @@ static inline uint32_t
 wasm_i32x4_bitmask(v128_t v)
 {
 	return v.w[0] >> 31 | v.w[1] >> 31 << 1 | v.w[2] >> 31 << 2 | v.w[3] >> 31 << 3;
+}
+
+static inline uint32_t
+wasm_i64x2_bitmask(v128_t v)
+{
+	return (uint32_t) (v.l[0] >> 63 | v.l[1] >> 63 << 1);
 }
 
 /* ---- Bits, and parts of vectors ---- */
@@ -521,6 +538,7 @@ wasm_u64x2_make(uint64_t a, uint64_t b)
 	return (v128_t) { .l = { a, b } };
 }
 #define wasm_i64x2_splat(x) wasm_u64x2_make((uint64_t) (x), (uint64_t) (x))
+#define wasm_i64x2_const_splat(x) wasm_i64x2_splat(x)
 #define wasm_i32x4_const(a, b, c, d) wasm_i32x4_make(a, b, c, d)
 
 static inline v128_t
@@ -558,6 +576,21 @@ static inline v128_t
 wasm_i8x16_swizzle(v128_t a, v128_t from)
 {
 	return EACH(16, b, from.b[i] < 16 ? a.b[from.b[i] & 15] : 0);
+}
+
+/* ---- Relaxed operations ----
+ *
+ * Some of their results depend on the CPU. Our files don't use those: of
+ * -32768 * -32768, of places from 16 to 127, of masks whose lanes have
+ * different bits, and of numbers above 127 in b for sums of products. */
+#define wasm_i16x8_relaxed_q15mulr(a, b) wasm_i16x8_q15mulr_sat(a, b)
+#define wasm_i8x16_relaxed_swizzle(a, from) wasm_i8x16_swizzle(a, from)
+#define wasm_i16x8_relaxed_laneselect(a, b, mask) wasm_v128_bitselect(a, b, mask)
+
+static inline v128_t
+wasm_i16x8_relaxed_dot_i8x16_i7x16(v128_t a, v128_t b)
+{
+	return EACH(8, h, (int16_t) ((int8_t) a.b[2 * i] * b.b[2 * i] + (int8_t) a.b[2 * i + 1] * b.b[2 * i + 1]));
 }
 
 /* ---- Calculations ---- */

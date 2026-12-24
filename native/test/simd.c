@@ -104,12 +104,17 @@ main(void)
 	TWO(v128_and); TWO(v128_or); TWO(v128_xor); TWO(v128_andnot); ONE(v128_not);
 	TEST(v128_bitselect, wasm_v128_bitselect(a, b, c));
 	NUMBER(v128_any_true); NUMBER(i32x4_all_true); NUMBER(i8x16_bitmask); NUMBER(i16x8_bitmask); NUMBER(i32x4_bitmask);
-	TWO(i8x16_eq); TWO(i8x16_ne); TWO(i8x16_gt); TWO(u8x16_gt); TWO(u8x16_ge); TWO(i16x8_eq); TWO(i16x8_gt); TWO(i16x8_ge); TWO(i16x8_le);
+	TWO(i8x16_eq); TWO(i8x16_ne); TWO(i8x16_gt); TWO(i8x16_lt); TWO(i64x2_eq); NUMBER(i64x2_bitmask); TWO(u8x16_gt); TWO(u8x16_ge); TWO(i16x8_eq); TWO(i16x8_gt); TWO(i16x8_ge); TWO(i16x8_le);
 	TWO(i32x4_eq); TWO(i32x4_ne); TWO(i32x4_lt); TWO(u32x4_ge);
 	TEST(f32x4_gt, wasm_f32x4_gt(p, q)); TEST(f32x4_ne, wasm_f32x4_ne(p, q)); TEST(f32x4_ne same, wasm_f32x4_ne(p, p)); TEST(f64x2_lt, wasm_f64x2_lt(x, y));
 	TWO(i8x16_add); TWO(i8x16_sub); TWO(u8x16_add_sat); TWO(u8x16_min); TWO(u8x16_max); TWO(u8x16_avgr); ONE(i8x16_abs); TWO(i8x16_swizzle);
 	TWO(u8x16_narrow_i16x8); TWO(i8x16_narrow_i16x8);
 	TWO(i16x8_add); TWO(i16x8_sub); TWO(i16x8_mul); TWO(i16x8_min); TWO(i16x8_max); TWO(u16x8_min); ONE(i16x8_abs); TWO(i16x8_q15mulr_sat);
+	/* Only what doesn't depend on the CPU */
+	TEST(i16x8_relaxed_q15mulr, wasm_i16x8_relaxed_q15mulr(a, wasm_v128_or(b, wasm_i16x8_splat(1))));
+	TEST(i8x16_relaxed_swizzle, wasm_i8x16_relaxed_swizzle(a, wasm_v128_and(b, wasm_i8x16_splat(-113))));
+	TEST(i16x8_relaxed_laneselect, wasm_i16x8_relaxed_laneselect(a, b, wasm_i16x8_gt(b, c)));
+	TEST(i16x8_relaxed_dot_i8x16_i7x16, wasm_i16x8_relaxed_dot_i8x16_i7x16(a, wasm_v128_and(b, wasm_i8x16_splat(127))));
 	SHIFT(i16x8_shl); SHIFT(i16x8_shr); SHIFT(u16x8_shr);
 	TWO(u16x8_extmul_low_u8x16); TWO(u16x8_extmul_high_u8x16); ONE(u16x8_extend_low_u8x16); ONE(u16x8_extend_high_u8x16);
 	ONE(i16x8_extend_low_i8x16); ONE(i16x8_extend_high_i8x16); ONE(u16x8_extadd_pairwise_u8x16);
@@ -149,6 +154,7 @@ main(void)
 	MEMORY(load32_splat, r = wasm_v128_load32_splat(m + at));
 	MEMORY(load32_lane, r = wasm_v128_load32_lane(m + at, r, 2));
 	MEMORY(load64_lane, r = wasm_v128_load64_lane(m + at, r, 1));
+	MEMORY(store16_lane, wasm_v128_store16_lane(m + at, c, 5));
 	MEMORY(store32_lane, wasm_v128_store32_lane(m + at, c, 3));
 	MEMORY(store64_lane, wasm_v128_store64_lane(m + at, c, 1));
 	return 0;
