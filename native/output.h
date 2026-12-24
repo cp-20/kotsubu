@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "contracts.h"
 
 /* core.mjs reads the first three. */
 typedef struct Piece {
@@ -24,21 +25,128 @@ typedef struct {
 	size_t at;
 } Place;
 
-/* All of these return NULL or 0 if memory runs out. */
+/* All of these return NULL or 0 if memory runs out. An output starts with
+ * zeros. What they return stays valid until output_clear(). */
 
 /* Append n bytes next to each other, for the caller to write. */
-uint8_t *output_add(Output *o, size_t n);
-int output_write(Output *o, const void *data, size_t n);
+uint8_t *output_add(Output *o, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o, heap)
+	gives(returned == NULL || object(returned, n))
+);
+int output_write(Output *o, const void *data, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(data, n))
+	writes(*o, heap)
+);
 /* Append a copy of n bytes which it already has. */
-int output_copy(Output *o, Place from, size_t n);
+int output_copy(Output *o, Place from, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o, heap)
+);
 /* Append data from malloc(), which now belongs to the output. */
-int output_take(Output *o, void *data, size_t n);
+int output_take(Output *o, void *data, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(data, n) && __CPROVER_is_freeable(data))
+	writes(*o, heap)
+	frees(data)
+);
 /* Replace the first bytes of the first piece. The caller writes the new ones. */
-uint8_t *output_replace(Output *o, size_t old, size_t n);
-void output_clear(Output *o);
-Place output_end(const Output *o);
+uint8_t *output_replace(Output *o, size_t old, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o, heap)
+	gives(returned == NULL || object(returned, n))
+);
+/* The first n bytes, or NULL if they do not follow each other. */
+const uint8_t *output_start(const Output *o, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes()
+	gives(returned == NULL || object(returned, n))
+);
+void output_clear(Output *o)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o, heap)
+);
+Place output_end(const Output *o)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes()
+);
 
 /* For writers that do not know how much comes next: the room at the end, and
  * then how much of it was used. */
-uint8_t *output_space(Output *o, size_t least, size_t *room);
-void output_used(Output *o, size_t n);
+uint8_t *output_space(Output *o, size_t least, size_t *room)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
+	writes(*o, *room, heap)
+	gives(returned == NULL || (*room >= least && object(returned, *room)))
+);
+void output_used(Output *o, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o)
+);
+
+/* ---- For temporary data ---- */
+
+/* The same as output_space(), but the usual room of a new piece is another one. */
+uint8_t *output_room(Output *o, size_t least, size_t usual, size_t *room)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
+	writes(*o, *room, heap)
+	gives(returned == NULL || (*room >= least && object(returned, *room)))
+);
+/* Begin again, and use the same pieces. Until then, they stay behind the last one. */
+void output_rewind(Output *o)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o)
+);
+
+/* What a proof has to know about a piece */
+#define PIECE(p) (object(p, sizeof(Piece)) && (p)->size <= (p)->room && object((p)->data, (p)->room))
+
+/* Follow a pointer to a piece. All of them come from new_piece(), and stay
+ * where they are until somebody frees them and forgets the pointer. CBMC has no
+ * way to say this for a list of any length, so its proofs rely on it here, and
+ * in block_of(). They take each result for a piece of its own.
+ * Proof: trusted */
+static inline Piece *
+piece_at(const Piece *p)
+PROMISE(
+	needs(1)
+	writes()
+	gives(returned == NULL || PIECE(returned))
+	gives(returned == NULL || heap_now >= sizeof(Piece))
+)
+{
+	return (Piece *) p;
+}
+
+/* Everything that changes a piece calls this afterwards. It does nothing, but
+ * proofs check here that PIECE() is still true. */
+static inline void
+check_piece(const Piece *p)
+PROMISE(needs(PIECE(p)) writes())
+{
+	(void) p;
+}
+
+/* An empty piece, for which free() is enough */
+Piece *new_piece(size_t room)
+PROMISE(
+	needs(1)
+	writes(heap)
+	gives(returned == NULL || (PIECE(returned) && returned->room == room && returned->size == 0))
+);
+/* Copies next to calls that return new memory would take the prover very long. */
+void copy_bytes(uint8_t *to, const uint8_t *from, size_t n)
+PROMISE(
+	needs(object(to, n) && object(from, n))
+	writes(whole(to))
+);
