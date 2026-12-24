@@ -304,21 +304,44 @@ close_sheet(Sheet *s)
 
 /* ---- Matching ---- */
 
-/* The element in front of this one or behind it, or 0 */
+/* The node around this one. Its number is always smaller. */
 static uint32_t
-element_beside(const Document *d, uint32_t number, int forward)
+node_around(const Document *d, uint32_t number)
 {
-	uint32_t i = forward ? node_at(d, number)->next : node_at(d, node_at(d, number)->parent)->child, last = 0;
-	while (i && (forward || i < number)) {
+	const uint32_t parent = node_at(d, number)->parent;
+	return parent < number ? parent : 0;
+}
+
+/* The next element in front of this one with the same parent, or 0. The node
+ * which comes first in front of an element is the last one inside of the node
+ * beside it. */
+static uint32_t
+element_before(const Document *d, uint32_t number)
+{
+	const uint32_t parent = node_around(d, number);
+	uint32_t i = number ? number - 1 : 0;
+	while (i > parent) {
 		const Node *n = node_at(d, i);
-		if (n->kind > E_WORDS) {
-			last = i;
-			if (forward)
-				break;
-		}
-		i = n->next > i ? n->next : 0;
+		if (n->parent != parent)
+			i = node_around(d, i);
+		else if (n->kind > E_WORDS)
+			return i;
+		else
+			i--;
 	}
-	return last;
+	return 0;
+}
+
+/* The next element behind this one with the same parent, or 0 */
+static uint32_t
+element_behind(const Document *d, uint32_t number)
+{
+	for (uint32_t i = node_at(d, number)->next, last = number; i > last && i < d->count; i = node_at(d, i)->next) {
+		if (node_at(d, i)->kind > E_WORDS)
+			return i;
+		last = i;
+	}
+	return 0;
 }
 
 static int
@@ -368,9 +391,9 @@ part_matches(const Document *d, const Part *p, uint32_t number)
 	case KIND:
 		return n->kind == p->which;
 	case FIRST_CHILD:
-		return !element_beside(d, number, 0);
+		return !element_before(d, number);
 	case LAST_CHILD:
-		return !element_beside(d, number, 1);
+		return !element_behind(d, number);
 	case NEVER:
 		return 0;
 	default:
@@ -404,7 +427,7 @@ rule_matches(const Sheet *s, const Document *d, const Rule *r, uint32_t number)
 			if (p->joint == INSIDE || p->joint == CHILD)
 				element = node_at(d, element)->parent;
 			else if (p->joint == NEXT)
-				element = element_beside(d, element, 0);
+				element = element_before(d, element);
 			if (p->joint == INSIDE) {
 				again = element;
 				left_again = left;

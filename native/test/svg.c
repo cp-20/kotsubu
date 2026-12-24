@@ -1230,6 +1230,7 @@ long_files(void)
 		{ { "<rect " EVERY " fill='", 1 }, { "url(#a) ", 130000 }, { "'/>", 1 } },
 		{ { "<rect " EVERY " style='stroke-dasharray:", 1 }, { "1 ", 60000 }, { "!important", 1 }, { ";stroke-dasharray:1", 10000 }, { "'/>", 1 } },
 		{ { "<g data-", 1 }, { "a", (1 << 16) - 5 }, { "='b'/>", 1 } },
+		{ { "<style>g + g, g:first-child { fill: red }</style><g>", 1 }, { "<g/>", 60000 }, { "</g>", 1 } },
 	};
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		char *file = malloc(1 << 20);
@@ -1249,6 +1250,189 @@ long_files(void)
 		close_drawing(&g);
 		close_drawing(&again);
 	}
+}
+
+/* An element of a random file. They are in the order of the text. */
+typedef struct {
+	int parent;
+	const char *kind, *class, *id, *data;
+} Element;
+
+/* One condition of a selector: a sign for what it asks for, and what is between
+ * it and the one in front of it. They are about the same element if this is
+ * nothing. */
+typedef struct {
+	char joint, sign;
+	const char *name, *value;
+} Condition;
+
+/* The next element with the same parent, forward or back, or -1 */
+static int
+beside(const Element *e, int count, int number, int way)
+{
+	int i = number + way;
+	while (i >= 0 && i < count && e[i].parent != e[number].parent)
+		i += way;
+	return i < count ? i : -1;
+}
+
+static int
+compares(const char *value, char sign, const char *asked)
+{
+	const size_t n = strlen(asked), all = strlen(value);
+	switch (sign) {
+	case '=':
+		return !strcmp(value, asked);
+	case '^':
+		return !strncmp(value, asked, n);
+	case '$':
+		return all >= n && !strcmp(value + all - n, asked);
+	case '*':
+		return strstr(value, asked) != NULL;
+	case '|':
+		return !strncmp(value, asked, n) && (!value[n] || value[n] == '-');
+	default:
+		for (const char *at = value; (at = strstr(at, asked)); at++)
+			if ((at == value || at[-1] == ' ') && (!at[n] || at[n] == ' '))
+				return 1;
+		return 0;
+	}
+}
+
+static int
+holds(const Element *e, int count, int number, const Condition *c)
+{
+	const char *value = !strcmp(c->name, "class") ? e[number].class : !strcmp(c->name, "id") ? e[number].id : e[number].data;
+	switch (c->sign) {
+	case '<':
+		return !strcmp(c->name, "*") || !strcmp(c->name, e[number].kind);
+	case ':':
+		return beside(e, count, number, c->name[0] == 'f' ? -1 : 1) < 0;
+	case '?':
+		return value != NULL;
+	default:
+		return value && compares(value, c->sign == '#' ? '=' : c->sign, c->value);
+	}
+}
+
+/* Whether these conditions are met, the last of them by this element */
+static int
+matches(const Element *e, int count, int number, const Condition *c, int n)
+{
+	if (number < 0 || !holds(e, count, number, &c[n - 1]))
+		return 0;
+	if (n == 1)
+		return 1;
+	switch (c[n - 1].joint) {
+	case '>':
+		return matches(e, count, e[number].parent, c, n - 1);
+	case '+':
+		return matches(e, count, beside(e, count, number, -1), c, n - 1);
+	case ' ':
+		for (int i = e[number].parent; i >= 0; i = e[i].parent)
+			if (matches(e, count, i, c, n - 1))
+				return 1;
+		return 0;
+	default:
+		return matches(e, count, number, c, n - 1);
+	}
+}
+
+/* Add a random condition to the text. Returns how much it weighs. */
+static int
+add_condition(Condition *c, int first)
+{
+	const char joint = first ? ' ' : PICK("", " ", " ", ">", "+")[0];
+	/* The kind of an element comes in front of its other conditions. */
+	const char sign = joint && some(3) ? '<' : PICK(".", ".", "#", ":", "?", "=", "~", "|", "^", "$", "*")[0];
+	*c = (Condition) { joint, sign, "class", PICK("a", "b", "ab") };
+	if (!first && joint)
+		add("%s%c%s", joint == ' ' ? "" : PICK("", " "), joint, joint == ' ' ? "" : PICK("", " "));
+	switch (sign) {
+	case '<':
+		c->name = PICK("g", "rect", "svg", "*");
+		add("%s", c->name);
+		return strcmp(c->name, "*") ? 1 : 0;
+	case '#':
+		c->name = "id";
+		c->value = PICK("a", "b", "c");
+		add("#%s", c->value);
+		return 10000;
+	case '.':
+		add(".%s", c->value);
+		return 100;
+	case ':':
+		c->name = PICK("first-child", "last-child");
+		add(":%s", c->name);
+		return 100;
+	case '?':
+		c->name = PICK("class", "id", "data-a");
+		add("[%s]", c->name);
+		return 100;
+	default:
+		c->name = PICK("class", "id", "data-a");
+		if (sign != '~')
+			c->value = PICK("a", "b", "a b", "a-b");
+		add("[%s%.*s='%s']", c->name, sign != '=', &sign, c->value);
+		return 100;
+	}
+}
+
+/* Random style sheets: which rule sets the color of each element */
+static void
+selectors(void)
+{
+	enum { MOST = EDGE, RULES = 6, LONGEST = 6 };
+	Element e[MOST] = { { -1, "svg", NULL, NULL, NULL }, { 0, "style", NULL, NULL, NULL } };
+	Condition c[RULES][LONGEST];
+	int sizes[RULES], weights[RULES] = { 0 }, colors[MOST];
+	const int count = 3 + some(MOST - 2), rules = 1 + some(RULES);
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><style>");
+	for (int k = 0; k < rules; k++) {
+		sizes[k] = 1 + some(LONGEST);
+		for (int i = 0; i < sizes[k]; i++)
+			weights[k] += add_condition(&c[k][i], !i);
+		add("{fill:#%02x00ff}", k + 1);
+	}
+	add("</style>");
+	int open = 0;
+	for (int i = 2; i < count; i++) {
+		for (; open && !some(3); open = e[open].parent)
+			add("</g>");
+		e[i] = (Element) { open, some(2) && i < count - 1 ? "g" : "rect", some(3) ? PICK("a", "b", "a b", "ab a") : NULL,
+			some(3) ? PICK("a", "b", "c") : NULL, some(3) ? PICK("a", "a b", "a-b") : NULL };
+		add("%s<%s", PICK("", " ", "x", "<!-- -->"), e[i].kind);
+		if (e[i].class)
+			add(" class='%s'", e[i].class);
+		if (e[i].id)
+			add(" id='%s'", e[i].id);
+		if (e[i].data)
+			add(" data-a='%s'", e[i].data);
+		if (e[i].kind[0] == 'g') {
+			add(">");
+			open = i;
+		} else {
+			add(" x='%d' width='1' height='1'/>", i);
+		}
+	}
+	for (; open; open = e[open].parent)
+		add("</g>");
+	add("</svg>");
+	Drawing g = draw_file(EDGE, EDGE, DRAW_PIXELS);
+	for (int i = 0; i < count; i++) {
+		int best = -1;
+		for (int k = 0; k < rules; k++)
+			if (matches(e, count, i, c[k], sizes[k]) && (best < 0 || weights[k] >= weights[best]))
+				best = k;
+		colors[i] = best >= 0 ? best + 1 : i ? colors[e[i].parent] : 0;
+		const uint32_t expected = colors[i] ? 0xff0000ff | (uint32_t) colors[i] << 16 : 0xff000000;
+		if (e[i].kind[0] == 'r' && (!g.pixels || g.pixels[i] != expected)) {
+			fail("element %d of %.*s has the color %08x instead of %08x", i, (int) length, text, g.pixels ? g.pixels[i] : 0, expected);
+			break;
+		}
+	}
+	close_drawing(&g);
 }
 
 /* Put several contents together, and damage them. */
@@ -1307,6 +1491,7 @@ main(int argc, char **argv)
 			opposites();
 			curves();
 			damages();
+			selectors();
 		}
 		icons();
 	}
