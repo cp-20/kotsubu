@@ -1,5 +1,4 @@
 # Other decoders, encoders and a solver for the tests in Python. Nothing of this runs inside of Kotsubu.
-imageio==2.39.0
 numpy==2.5.5
 pillow==13.0.0
 pillow-heif==1.9.0

@@ -8,9 +8,9 @@
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
-import { bySharp, check, defined, each, ffmpegStills, finish, light, oursMoving, reason } from "./programs.mjs";
+import { bySharp, check, defined, each, ffmpegStills, finish, light, lights, near, oursMoving, profileOf, reason, turned, usable } from "./programs.mjs";
 import { decoded } from "./libwebp.mjs";
-import { many, movie as randomMovie, parts, pixels, pngFile } from "./sources.mjs";
+import { many, movie as randomMovie, pixels, pngFile } from "./sources.mjs";
 import { anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
     randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, writeStream } from "./writers/webp.mjs";
 
@@ -32,20 +32,7 @@ async function byFfmpeg(files) {
     return colors.map((pixels, i) => pixels && files[i].includes("VP8 ") ? pixels.map((v, j) => j % 4 === 3 ? planes[i][j >> 2] : v) : pixels);
 }
 
-const profileOf = file => sharp(file, { animated: true }).metadata().then(({ icc }) => icc ?? null, () => null);
-
 /* ---- Comparisons ---- */
-
-// The colors multiplied with alpha, as in the definitions. If only alpha counts, all colors are black.
-const lights = (pixels, black) => parts([...pixels], 4).map(([r, g, b, a]) => black ? [0, 0, 0, a] : [r * a / 255, g * a / 255, b * a / 255, a]);
-
-// Do two screens look the same in front of black, and in front of white?
-function near(a, b, tolerance = 1e-6) {
-    return a.length === b.length && a.every((p, i) => {
-        const [r, g, blue, alpha] = p.map((v, j) => b[i][j] - v);
-        return [r, g, blue].every(v => Math.abs(v) <= tolerance && Math.abs(v - alpha) <= tolerance);
-    });
-}
 
 const lossyIn = movie => movie.steps.some(step => step.video);
 
@@ -65,22 +52,6 @@ function screensOf(movie) {
     }
     return screens;
 }
-
-// A screen as it's meant to be seen
-function turned(screen, w, h, orientation) {
-    if (orientation < 2) return screen;
-    const swap = orientation > 4, [across, down] = swap ? [h, w] : [w, h];
-    return many(w * h, i => {
-        const x = i % across, y = Math.floor(i / across), [left, top] = swap ? [y, x] : [x, y];
-        return screen[([2, 3, 7, 8].includes(orientation) ? w - 1 - left : left) + w * ([3, 4, 6, 7].includes(orientation) ? h - 1 - top : top)];
-    });
-}
-
-// Our package only keeps profiles for RGB. Contract.lean says which ones.
-const usable = profile => {
-    const p = Buffer.from(profile ?? []);
-    return p.length >= 132 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " && p.toString("latin1", 36, 40) === "acsp" ? p : null;
-};
 
 // Does a program show this movie, whose screens are these?
 function judge(name, found, movie, screens) {

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
-import { parts, readPng } from "./sources.mjs";
+import { many, parts, readPng } from "./sources.mjs";
 
 const show = new URL("../../../build/native/lake/bin/show", import.meta.url).pathname;
 
@@ -47,7 +47,7 @@ export async function defined(files) {
 export const reason = movie => movie.damaged ?? movie.unsupported ?? movie.undefined;
 
 // Exact numbers can be texts like "255/2".
-const exact = n => typeof n === "number" ? n : n.split("/").reduce((a, b) => a / b);
+export const exact = n => typeof n === "number" ? n : n.split("/").reduce((a, b) => a / b);
 
 // The pixels of a step as red, green, blue and alpha from 0 to 255, where colors are multiplied with alpha
 export const light = step => parts(step.pixels.pixels.map(exact), 4);
@@ -59,8 +59,11 @@ const asked = (files, run) => each(files, file => run(file).catch(error => {
     return { error: error.code };
 }));
 
-// Each file without losses: { w, h, pixels }, or { error } with its code
-export const ours = (files, options) => asked(files, async file => readPng(Buffer.from((await convert(file, { format: "png", ...options })).data))[0]);
+// A PNG file for each file, or { error } with its code
+export const oursAsPng = (files, options) => asked(files, async file => Buffer.from((await convert(file, { format: "png", ...options })).data));
+
+// The same as pixels: { w, h, pixels }, or { error }
+export const ours = async (files, options) => (await oursAsPng(files, options)).map(file => file.error ? file : readPng(file)[0]);
 
 // The same for all pictures of an animation, as a WebP file that sharp reads: { w, h, screens, times, plays, frames, file }.
 // `frames` is what the package says.
@@ -84,26 +87,38 @@ const run = (options, input) => new Promise((resolve, reject) => {
     process.on("error", reject).on("close", code => resolve(code ? null : text));
 });
 
+// Pixels with samples up to `most` as red, green, blue and alpha from 0 to 255. Samples with 16 bits become fractions.
+function colored(data, count, n, most) {
+    const value = i => (most > 255 ? data.readUInt16BE(2 * i) : data[i]) * 255 / most;
+    return many(count, i => {
+        const [r, g, b] = [0, 1, 2].map(j => value(n * i + (n > 2 && j)));
+        return [r, g, b, n % 2 ? 255 : value(n * (i + 1) - 1)];
+    }).flat();
+}
+
 // The sizes and the pixels of images with the simple header of PAM, one behind the other
 function readPam(file) {
     const pictures = [];
     for (let at = 0; at < file.length;) {
         const start = file.indexOf("ENDHDR\n", at) + 7, header = file.toString("latin1", at, start);
-        const [w, h, depth] = ["WIDTH", "HEIGHT", "DEPTH"].map(name => Number(header.match(`${name} (\\d+)`)?.[1]));
-        at = start + w * h * depth;
+        const [w, h, n, most] = ["WIDTH", "HEIGHT", "DEPTH", "MAXVAL"].map(name => Number(header.match(`${name} (\\d+)`)?.[1]));
+        at = start + w * h * n * (most > 255 ? 2 : 1);
         if (start < 7 || !(at <= file.length)) return null;
-        pictures.push({ w, h, pixels: file.subarray(start, at) });
+        const data = file.subarray(start, at);
+        pictures.push({ w, h, pixels: n === 4 && most === 255 ? data : colored(data, w * h, n, most) });
     }
     return pictures.length ? pictures : null;
 }
 
 // All pictures of each file as RGBA, or null for an error. It takes long to start ffmpeg, so it reads many files
-// at once. If that fails, it reads each half on its own. With `strict`, every message is an error.
-export async function ffmpeg(files, demuxer, strict = false) {
+// at once. If that fails, it reads each half on its own. With `strict`, every message is an error. `keep` says which files
+// keep their own kind of samples, so that nothing gets lost.
+export async function ffmpeg(files, demuxer, strict = false, keep = () => false) {
     const read = async some => {
         const found = await named(some, async names => {
-            const text = await run([...names.flatMap(name => ["-f", demuxer, "-i", name]),
-                ...names.flatMap((name, i) => ["-map", `${i}:v`, "-fps_mode", "passthrough", "-c:v", "pam", "-pix_fmt", "rgba", "-f", "image2pipe", `${name}.pam`])]);
+            // Some frames of animations don't last, so their times are only numbers here.
+            const text = await run([...names.flatMap(name => ["-f", demuxer, "-i", name]), ...names.flatMap((name, i) =>
+                ["-map", `${i}:v`, "-vf", "setpts=N", "-fps_mode", "passthrough", "-c:v", "pam", ...keep(some[i]) ? [] : ["-pix_fmt", "rgba"], "-f", "image2pipe", `${name}.pam`])]);
             return text === null || strict && text ? null : names.map(name => readPam(readFileSync(`${name}.pam`)));
         });
         const half = some.length >> 1;
@@ -137,15 +152,19 @@ export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pip
 
 /* ---- sharp ---- */
 
-// What a file shows after each of its frames, as RGBA. The times are in milliseconds.
+// What a file shows after each of its frames, as RGBA. The times are in milliseconds. Only still pictures have 16 bits.
 async function screens(file) {
-    const image = sharp(file, { animated: true }), { pages = 1, delay = [], loop } = await image.metadata();
-    const { data, info: { width: w, height } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true }), h = height / pages;
-    return { w, h, screens: Array.from({ length: pages }, (_, i) => data.subarray(4 * w * h * i, 4 * w * h * (i + 1))), times: delay, plays: loop };
+    const image = sharp(file, { animated: true }).ensureAlpha(), { pages = 1, delay = [], loop, depth, space } = await image.metadata(), deep = depth === "ushort";
+    const { data, info: { width: w, height, channels } } = await (deep ? image.toColourspace(space).raw({ depth }) : image.raw()).toBuffer({ resolveWithObject: true }), h = height / pages;
+    const pixels = deep ? colored(data.swap16(), w * h, channels, 65535) : data;
+    return { w, h, screens: many(pages, i => pixels.slice(4 * w * h * i, 4 * w * h * (i + 1))), times: delay, plays: loop };
 }
 
 // This for each file, or null for an error
 export const bySharp = files => each(files, file => screens(file).catch(() => null));
+
+// The color profile of a file, or null
+export const profileOf = file => sharp(file, { animated: true }).metadata().then(({ icc }) => icc ?? null, () => null);
 
 // Files are the same if they have the same visible pixels.
 export function alike(a, b) {
@@ -193,6 +212,33 @@ export function right(found, picture, most = 1 - 1e-6) {
     const far = distances(found, picture);
     return !!far && far.whole < 1e-6 && far.between < most;
 }
+
+// The colors multiplied with alpha, as in the definitions. If only alpha counts, all colors are black.
+export const lights = (pixels, black) => parts([...pixels], 4).map(([r, g, b, a]) => black ? [0, 0, 0, a] : [r * a / 255, g * a / 255, b * a / 255, a]);
+
+// Do two screens look the same in front of black, and in front of white?
+export function near(a, b, tolerance = 1e-6) {
+    return a.length === b.length && a.every((p, i) => {
+        const [r, g, blue, alpha] = p.map((v, j) => b[i][j] - v);
+        return [r, g, blue].every(v => Math.abs(v) <= tolerance && Math.abs(v - alpha) <= tolerance);
+    });
+}
+
+// A screen as it's meant to be seen
+export function turned(screen, w, h, orientation) {
+    if (orientation < 2) return screen;
+    const swap = orientation > 4, [across, down] = swap ? [h, w] : [w, h];
+    return many(w * h, i => {
+        const x = i % across, y = Math.floor(i / across), [left, top] = swap ? [y, x] : [x, y];
+        return screen[([2, 3, 7, 8].includes(orientation) ? w - 1 - left : left) + w * ([3, 4, 6, 7].includes(orientation) ? h - 1 - top : top)];
+    });
+}
+
+// Our package only keeps profiles for RGB. Contract.lean says which ones.
+export const usable = profile => {
+    const p = Buffer.from(profile ?? []);
+    return p.length >= 132 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " && p.toString("latin1", 36, 40) === "acsp" ? p : null;
+};
 
 // How many files of each kind there are, and how many of them each program reads
 export function table(kinds, readers) {
