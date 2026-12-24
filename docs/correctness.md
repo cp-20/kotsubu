@@ -10,7 +10,7 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 | Question | Answer |
 | --- | --- |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
-| Is there enough memory for each accepted size? | [Proven for the common formats](#memory), with two assumptions that are tested |
+| Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic), on the compiled code |
 | Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG and EXIF data, tested for the rest |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
@@ -26,6 +26,7 @@ others:
 | --- | --- |
 | [Rules.lean](../native/proofs/Rules.lean) | The definitions of the rules, which also become the code |
 | [Claims.lean](../native/proofs/Claims.lean) | What is claimed about them, and what the code around them has to do |
+| [Allocator.lean](../native/proofs/Allocator.lean) | What malloc does, as a program |
 | [formulas.py](../native/test/formulas.py) | What the SIMD functions have to compute |
 | [contracts.h](../native/contracts.h) | The words for promises about memory, which stand next to the functions |
 
@@ -45,35 +46,49 @@ from these definitions. For every size of a source and every bounding box:
 
 ## Memory
 
-The common module can have 64 MiB of memory. There is a proof in three steps
-that no request for memory fails:
+The common module can have 64 MiB of memory. These 67,108,864 bytes are for the
+data of the program, its stack, and every block that the code gets from malloc,
+with a copy of the file and the result. If a conversion can't have a block that
+it needs, it ends with `LIMIT_EXCEEDED`. A proof in three steps says that this
+never happens for sources up to the first column of
+[the table](api.md#resource-bounds), whatever the size and the format of the
+result:
 
-1. **The allocator.** A plan tells how much a conversion requests in each of
-   its parts. Then its blocks never reach further than the plan says,
-   wherever malloc puts them.
-2. **The plans.** There is a formula for each kind of conversion, with the
-   size of the file, of the picture and of the result.
-3. **The sums.** No plan needs more than 64 MiB, for any size up to those in
-   the first column of [the table](api.md#resource-bounds).
+1. **The allocator.** [Allocator.lean](../native/proofs/Allocator.lean) has
+   malloc, free and realloc as a program. In any order of calls, the heap only
+   gets as large as the sum of what counts. A block counts until it and all
+   newer ones are free, with 40 bytes more than requested.
+2. **The plans.** For each kind of conversion there is a list of all blocks
+   that the code can't do without. Their sizes follow from those of the file,
+   of the picture and of the result.
+3. **The sums.** No plan needs more than 64 MiB, for any of these sizes.
 
-This relies on two assumptions, and [a test](../test/memory.test.mjs) checks
-both. malloc has to reuse gaps as described there. And the code must not
-request more than its plan. For this, conversions close to the limits run in a
-module that has exactly as much memory as the plan says. The test also knows
-how much some conversions need, so it notices code that requests more.
+This relies on two assumptions, and tests check both:
 
-Pictures that are hard to compress can need more than that at first. Then
-Kotsubu starts again in a new instance and writes the file in a simpler way.
-Such a WebP file is lossless and larger than usual.
+- The real malloc works like the program. [One test](../test/memory.test.mjs)
+  makes thousands of random calls in both and compares each address. It also
+  compares where the heap starts.
+- The code doesn't request more than its plan. [Another
+  one](../native/test/memory.mjs) compares each request of random conversions
+  with it. And large conversions run in a module that has exactly as much memory
+  as the plan says.
 
-There are two limits for the size of a file. A result of an animation can have
-12 MiB. And the proof covers JPEG results up to 25,000,000 bytes. Random noise
-at the largest size and Q100 takes 19.4 million.
+A conversion can need more than there is at first, because the fastest way
+takes more memory, or because its picture is hard to compress. Then Kotsubu
+starts again in a new instance, and takes the ways that need the least. The
+plans are for this second attempt. Such a WebP file can be lossless, and larger
+than usual.
 
-The modules for AVIF and HEIC and the readers for APNG and BMP have no such
-proof. Their limits follow from measurements with files that need the most memory. The proof also
-says nothing about Cloudflare's limits for CPU time and for the memory of a
-whole isolate.
+There are two limits for the size of a result. An animation can have 12 MiB. The
+claims say how large its frames are at most, even if they are noise. And the
+plans have room for JPEG files up to 25,000,000 bytes. Random noise at the
+largest size and Q100 takes 19.4 million.
+
+There is no such proof for AVIF, HEIC and SVG files. The modules for AVIF and
+HEIC have memories of their own, with 64 and 48 MiB. Their limits follow from
+measurements with files that need the most memory. A drawing can need any amount,
+because each layer and each filter has its own pixels. The proof also says nothing
+about Cloudflare's limits for CPU time and for the memory of a whole isolate.
 
 ## Arithmetic
 

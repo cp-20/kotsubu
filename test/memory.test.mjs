@@ -57,6 +57,12 @@ async function limited(bytes) {
     return () => instantiate(...smaller.get(pages));
 }
 
+test("the documentation has the limits of the plans", () => {
+    const text = readFileSync(new URL("../docs/api.md", import.meta.url), "utf8").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+    const row = (kind, ...numbers) => `| ${[kind, ...numbers.map(n => n.toLocaleString("en-US"))].join(" | ")} |`;
+    for (const [kind, { always, accepted }] of Object.entries(plans.limits)) assert(text.includes(row(kind, always, accepted)), kind);
+});
+
 test("the heap starts where the plans assume", async () => {
     const v = await (await limited(whole))(), start = v._heap_end() - 48;
     assert(start <= plans.firstAddress && start % 16 === 0, `The heap starts at ${start}.`);

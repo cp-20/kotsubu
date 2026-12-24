@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { animated, apng, apngOf, chunk, flat, fullApng, movie, png, riff, squares, tiff } from "./inputs.mjs";
+import { animated, apng, apngOf, chunk, flat, flatJpeg, fullApng, movie, png, riff, squares, tiff } from "./inputs.mjs";
 
 // Two files give the same result.
 const same = async (file, other, options, name) => {
@@ -303,6 +303,7 @@ test("unsupported files are not called damaged or too large", async () => {
         { 258: 12, 262: 1, 277: 1 }, { 258: 32, 262: 1, 277: 1 }, { 258: 16, 262: 1, 277: 1, 339: 2 }, { 258: 16, 262: 1, 277: 1, 339: 3 },
         { 258: 16, 262: 5, 277: 4 }, { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
     ]) await assert.rejects(convert(strip(data, more)), code("UNSUPPORTED_FORMAT"), JSON.stringify(more));
+    await assert.rejects(convert(flatJpeg(60, 40, { sampling: [[3, 1], [2, 1], [1, 1]] })), code("UNSUPPORTED_FORMAT"));
 });
 
 test("damaged files are not called unsupported or too large", async () => {

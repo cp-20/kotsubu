@@ -219,7 +219,7 @@ A file can have 8 MiB, and each side of an image 8192 pixels. The number of
 pixels, or the size of the canvas of an animation, decides what converts. Every
 valid file does up to the first number. Up to the second one, it depends on how
 much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
-[See how we know](correctness.md).
+[See how we know](correctness.md#memory), and what the limit of 64 MiB is about.
 
 | Source | Always converts up to | Can convert up to |
 | --- | --- | --- |
@@ -238,9 +238,14 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 - PNG files with more than 12,000,000 pixels need sides up to 4096 and a result
   with sides up to 1024. They cannot be interlaced, rotated or need a gamma
   correction.
-- The guarantee for TIFF is for strips or tiles with up to 2,097,152 pixels and
-  8 bytes for each of them. That for AVIF and HEIC is for sides up to 4096.
-- SVG files can have 1 MiB.
+- The guarantee for TIFF is for up to 65,536 strips or tiles which don't share
+  their data. Each one can have 2,097,152 pixels, sides up to 8192 and four
+  samples per pixel. WebP data in a TIFF file has to have its bits in the usual
+  order.
+- The guarantee for AVIF and HEIC is for sides up to 4096.
+- SVG files can have 1 MiB. Each group with an effect and each filter needs as much
+  memory as the part of the picture that it covers. If there is not enough, only
+  the vector is available.
 
 A result has limits too. Use `width` and `height` to stay below them.
 
@@ -251,7 +256,8 @@ A result has limits too. Use `width` and `height` to stay below them.
 | AVIF | 1,200,000, with both sides rounded up to multiples of 64. An animation always converts up to 512 × 512. |
 
 An animation can have 1000 frames, with 67,108,864 pixels before and 16,777,216
-after resizing for all of them together. Its result can have 12 MiB.
+after resizing for all of them together. Its result can have 12 MiB. That is
+always enough for a WebP file with 3,000,000 pixels in all of its frames together.
 
 These limits protect individual processing paths. They are not a limit on
 RSS or a guarantee that several large conversions can run concurrently.
@@ -261,10 +267,15 @@ output back to the library.
 
 #### Rare JPEG files
 
-A JPEG file with several scans, such as a progressive one, is of a rare kind
+A progressive JPEG file, or another one with several scans, is of a rare kind
 if it has arithmetic coding, lossless compression, 12 bits per sample, more
 than 128 scans or unusual sampling factors, like more samples for a color
-than for the brightness.
+than for the brightness. The same is true if its headers have harmless
+mistakes, like an unknown version of JFIF.
+
+Each sampling factor has to divide the largest one in its direction. Files with
+factors like 3, 2 and 1 raise `UNSUPPORTED_FORMAT`. libjpeg-turbo can't read them
+either.
 
 ## Errors
 
