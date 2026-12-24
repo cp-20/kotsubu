@@ -113,7 +113,9 @@ The original also comes back if it is [too large to
 convert](#resource-bounds), or if the requested format cannot hold its
 animation. A GIF encoder may stop early once the remaining frame headers
 alone make a smaller output impossible. So a returned original need not have
-been fully decoded. Damaged and unsupported files raise errors.
+been fully decoded. Other damaged and unsupported files raise errors, but such a file
+also comes back if Kotsubu first sees that it is too large, or that it looks like an
+animation.
 
 ## metadata(input, bounds?)
 
@@ -186,8 +188,11 @@ preserves its input pixels. It does not guarantee byte-for-byte reproduction
 of the source or hidden RGB beneath zero alpha.
 
 VP8, and JPEG below Q90, store one color for 2 × 2 pixels, next to the brightness of
-each one. Pixels in a WebP file count for it by their opacity. A WebP
-animation passes on its background color, but browsers ignore it.
+each one. Pixels in a WebP file count for it by their opacity.
+
+A WebP file can name a background color for its animation. Kotsubu passes it on, but
+this is no promise: animations start with a transparent canvas, as in browsers,
+which ignore this color.
 
 RGB color profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. Kotsubu never applies
