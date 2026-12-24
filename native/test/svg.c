@@ -1026,6 +1026,7 @@ static const char *const same[][2] = {
 	{ "<rect width='9' height='9' style='filter: drop-shadow(red 20px 0); filter: blur(-1px) blur(foo)'/>",
 		"<rect width='9' height='9' filter='drop-shadow(red 20px 0)'/>" },
 	{ "<rect width='9' height='9' style='transform: translate(9, 9); transform: foo(1)'/>", "<rect x='9' y='9' width='9' height='9'/>" },
+	{ "<g transform-origin='20 20'><rect width='9' height='9' transform='rotate(90)' transform-origin='inherit'/></g>", "<rect x='31' width='9' height='9'/>" },
 	{ "<text y='30' style='font: 20px a; font: bold; font-size: -; letter-spacing: 5px; letter-spacing: foo'>AB</text>",
 		"<text y='30' font-size='20' letter-spacing='5'>AB</text>" },
 	{ "<path d='M5 20H35' stroke='red' style='stroke-dasharray: 5; stroke-dasharray: 5 foo; stroke-width: 6; stroke-width: red'/>",

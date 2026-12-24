@@ -607,6 +607,8 @@ set_property(const Document *d, int name, Range v, const Style *from, Style *s)
 	case A_TRANSFORM:
 		SET(transform, set_transform(d, v, s));
 	case A_TRANSFORM_ORIGIN:
+		if (from)
+			memcpy(s->origin, from->origin, sizeof(s->origin));
 		SET(has_origin, set_origin(d, v, size, s));
 	default:
 		return 1;
