@@ -111,7 +111,8 @@ inductive Code where
 
 /- ---- What other programs decide ---- -/
 
-/-- The size that an SVG file asks for, in pixels. Both sides are positive. -/
+/-- The size that an SVG file asks for, in pixels, as a program has it after reading the
+    numbers. Both sides are positive. -/
 structure Drawing where
   w : Rat
   h : Rat

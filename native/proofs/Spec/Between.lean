@@ -232,11 +232,12 @@ def ranged (source result : Kind) (color : Bool) (v : Rat) : Rat :=
   -- There is nothing brighter than white, or darker than black.
   if result = .webp && source != .webp && !color then clamp 16 235 same else clamp 0 255 same
 
-/-- The same as `reduces` for a plane of a photo. All sums keep at least 1 / 64 of a level
-    between both directions, and their coefficients have 14 bits. So the last step changes
-    from 1 / 2 to 0.52 at most. What is flat stays flat. -/
+/-- The same as `reduces` for a plane of a photo. Between both directions, the sums are
+    rounded down to 1 / 64 of a level. The positive weights of a new value add up to 1.29 times
+    their whole sum, or less. So the last step changes from 1 / 2 to 0.525 at most. What is
+    flat stays flat. -/
 def reducesPlane (r : Reduction) (range : Rat → Rat) (orientation : Nat) (samples : Grid Rat) (small : Grid UInt8) : Bool :=
-  small.both (fun value mean => distance value.toNat (range mean) ≤ 0.52) (turned orientation (r.means samples)) &&
+  small.both (fun value mean => distance value.toNat (range mean) ≤ 0.525) (turned orientation (r.means samples)) &&
   small.calm (turned orientation (r.flat samples))
 
 /-- Are there enough samples for so many pixels? A photo without a reduction keeps all of
