@@ -57,7 +57,7 @@ class Unit:
     """A C file with everything that it includes: its functions, and which of them call which"""
     def __init__(self, path):
         self.path = path
-        self.functions, self.promises, self.calls, self.error = {}, {}, {}, None
+        self.functions, self.promises, self.calls, self.pointers, self.error = {}, {}, {}, set(), None
         out = WORK / (re.sub(r"\W", "-", str(path.relative_to(NATIVE))) + ".goto")
         code, text = run([*COMPILE, "-c", path, "-o", out])
         if code:
@@ -71,6 +71,8 @@ class Unit:
             place = pathlib.Path(symbol["location"].get("file", "")), int(symbol["location"].get("line", 0))
             if name.startswith("contract::"):
                 self.promises[name[10:]] = place
+                if any(kind.get("id") == "pointer" for kind in written(symbol["type"])):
+                    self.pointers.add(name[10:])
             elif symbol["prettyValue"] and place[0].is_relative_to(NATIVE) and (path.parent == HERE or not place[0].is_relative_to(HERE)):
                 # A parameter x of f which hides a variable has the name f$$x there.
                 self.functions[name] = *place, symbol["prettyType"].replace(f"{name}$$", "")
@@ -90,6 +92,13 @@ class Unit:
                     rest.append(callee)
         return used, inside
 
+def written(promise):
+    """The types of what a promise writes"""
+    for target in promise["namedSub"].get("#spec_assigns", {}).get("sub", []):
+        target = target["sub"][1]
+        for t in target["sub"][1]["sub"] if target["id"] == "conditional_target_group" else [target]:
+            yield t["namedSub"]["type"]
+
 def options_of(unit, name):
     """The comment with "Proof:" before a function or its promise"""
     found = {}
@@ -105,11 +114,24 @@ def options_of(unit, name):
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
 
+def loop_macros():
+    """LOOP, and all macros that contain it"""
+    macros = {}
+    for p in NATIVE.rglob("*.[ch]"):
+        for m in re.finditer(r"^#define (\w+)((?:.*\\\n)*.*)", p.read_text(), re.M):
+            macros[m[1]] = macros.get(m[1], "") + m[2]
+    found = {"LOOP"}
+    while new := {name for name, code in macros.items() if name not in found and found & set(re.findall(r"\w+", code))}:
+        found |= new
+    return found
+
+LOOPS = loop_macros()
+
 def has_loops(function):
     """Whether any of its loops has LOOP"""
     lines = function[0].read_text().splitlines()[function[1] - 1:]
     end = lines.index("}") if "}" in lines else len(lines)
-    return any(re.search(r"\b(LOOP|COUNTS)\(", l) for l in lines[:end])
+    return any(LOOPS & set(re.findall(r"\w+", l)) for l in lines[:end])
 
 def parameters(kind):
     """Split "int (const char *text, int n)" into types and names"""
@@ -148,6 +170,9 @@ def prove(unit, name, options):
     used, inside = unit.reached(name, extra.get("inline", ()))
     enforce = "--enforce-contract-rec" if name in used else "--enforce-contract"
     callees = sorted(used - {name})
+    if unit.pointers & used:
+        # CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
+        return failed(f"writes() needs pointer(p) for each pointer p: {', '.join(sorted(unit.pointers & used))}")
     # Only the promises of these functions count. Preparing their code too can
     # take minutes.
     for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"]:
@@ -230,7 +255,7 @@ def main():
                 raise SystemExit(f"faults.c: {test.error or 'nothing is there'}")
             quick = argparse.Namespace(**{**vars(options), "limit": 30})
             for name, good, text, _ in pool.map(lambda n: prove(test, n, quick), faults):
-                if good != name.startswith("good_"):
+                if good == name.startswith("bad_"):
                     raise SystemExit(f"The prover is wrong about {name} in faults.c: {text}")
         failed = 0
         for done in concurrent.futures.as_completed([pool.submit(prove, u, n, options) for n, u in chosen.items()]):

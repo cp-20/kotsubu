@@ -160,6 +160,19 @@ PROMISE(needs(n >= 0) gives(returned == n))
 	return i;
 }
 
+/* LOOP can be a part of another macro. */
+#define COUNTS_DOWN(n) LOOP(writes(n) keeps(n >= 0) lessens(n))
+
+int
+good_loop_in_macro(int n)
+PROMISE(needs(n >= 0) gives(returned == 0))
+{
+	while (n)
+	COUNTS_DOWN(n)
+		n--;
+	return n;
+}
+
 /* The parameter hides the variable with this name. */
 void
 good_hidden(int (*state)[2])
@@ -234,4 +247,62 @@ good_depth(const int *p, int n)
 PROMISE(needs(n >= 0 && n <= 4 && object(p, 4 * sizeof(int))))
 {
 	return n ? good_depth(p, n - 1) : p[3];
+}
+
+/* Each call can bring p to another place. */
+void
+some_place(const int **p)
+PROMISE(needs(object(p, sizeof(*p))) writes(*p))
+{
+	*p = table;
+}
+
+void
+other_place(const int **p)
+PROMISE(needs(object(p, sizeof(*p))) writes(pointer(*p)))
+{
+	*p = table;
+}
+
+/* The first one lacks pointer(). Without that, CBMC believes that both places
+ * are the same. */
+int
+bad_pointer(void)
+PROMISE(gives(returned))
+{
+	const int *a, *b;
+	some_place(&a);
+	some_place(&b);
+	return a == b;
+}
+
+int
+bad_places(void)
+PROMISE(gives(returned))
+{
+	const int *a, *b;
+	other_place(&a);
+	other_place(&b);
+	return a == b;
+}
+
+void
+next_place(const int **p)
+PROMISE(
+	needs(object(p, sizeof(*p)) && within(&table[0], *p, &table[3]))
+	writes(pointer(*p))
+	gives(points(*p, before(*p) + 1))
+)
+{
+	++*p;
+}
+
+int
+good_places(void)
+PROMISE(gives(returned == 3))
+{
+	const int *p = table;
+	next_place(&p);
+	next_place(&p);
+	return *p;
 }

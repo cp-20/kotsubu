@@ -357,7 +357,7 @@ static void
 remove_last(Animation *a)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && CANVAS(a) && BELOW(a))
-	writes(whole(a->canvas), a->gone, a->png.before, heap)
+	writes(whole(a->canvas), a->gone, pointer(a->png.before), heap)
 	frees(a->png.before)
 	gives(a->gone == KEEP && a->png.before == NULL)
 )
@@ -478,7 +478,7 @@ int
 apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && CANVAS(a) && BELOW(a) && object(duration, sizeof(*duration)))
-	writes(a->png.at, a->png.number, a->png.before, a->png.elapsed, a->png.shown, a->profile, a->index, a->gone, a->last, *duration)
+	writes(a->png.at, a->png.number, pointer(a->png.before), a->png.elapsed, a->png.shown, a->profile, a->index, a->gone, a->last, *duration)
 	writes(whole(a->canvas), heap)
 	frees(a->png.before)
 	gives(a->png.at <= a->size && FITS(a, a->last))

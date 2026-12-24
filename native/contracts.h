@@ -27,6 +27,9 @@
 /* All bytes of the object that p points into, or this many from there on */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
+/* A pointer that changes. With only its name in writes(), it would have the
+ * same value after each call of the function in a proof. */
+#define pointer(p) bytes(&(p), sizeof(p))
 /* In writes(): it calls malloc() or free(). heap_now is how many bytes all of
  * its blocks have, and heap_most the most that they ever had. */
 #define heap heap_now, heap_most
@@ -34,6 +37,8 @@
 #define heap_known (heap_now <= heap_most && heap_most < 1ull << 40)
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
+/* p == to, and callers also know which object p points into. */
+#define points(p, to) __CPROVER_pointer_equals(p, to)
 /* For pointers that move in a loop, in keeps(): p points into the same object
  * as `start`, this many bytes behind that. */
 #define moved(p, start) (__CPROVER_POINTER_OFFSET(p) - __CPROVER_POINTER_OFFSET(start))
