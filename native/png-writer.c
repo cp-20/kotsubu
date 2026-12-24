@@ -174,7 +174,7 @@ choose_kind(Writer *w)
 	if (p->channels)
 		w->kind = RGBA;
 	else {
-		const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 4);
+		const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 12);
 		/* Gray files can't have a profile for RGB. */
 		const int opaque = all_opaque(p, pixels), gray = !p->profile_size && all_gray(p, pixels);
 		if (few && (!gray || !opaque || w->count <= 16)) {

@@ -83,18 +83,39 @@ distance_bits(int symbol)
 	return symbol < 4 ? 0 : symbol / 2 - 1;
 }
 
+enum { COUNT_SHIFT = 9, FEW = 48 };
+
+/* Sort numbers of uses, which have the symbol in their lowest bits. These are in order
+ * already. */
 static void
 sort(uint32_t *a, int n)
 {
-	static const int gaps[] = { 57, 23, 10, 4, 1 };
-	for (int g = 0; g < 5; g++)
-		for (int gap = gaps[g], i = gap; i < n; i++) {
+	uint32_t other[SYMBOLS + 2], most = 0;
+	if (n < FEW) {
+		for (int i = 1; i < n; i++) {
 			const uint32_t x = a[i];
 			int j = i;
-			for (; j >= gap && a[j - gap] > x; j -= gap)
-				a[j] = a[j - gap];
+			for (; j && a[j - 1] > x; j--)
+				a[j] = a[j - 1];
 			a[j] = x;
 		}
+		return;
+	}
+	for (int i = 0; i < n; i++)
+		most |= a[i];
+	for (int shift = COUNT_SHIFT; most >> shift; shift += 8) {
+		uint16_t start[256] = { 0 };
+		for (int i = 0; i < n; i++)
+			start[a[i] >> shift & 255]++;
+		for (int i = 0, sum = 0; i < 256; i++) {
+			const int here = start[i];
+			start[i] = sum;
+			sum += here;
+		}
+		for (int i = 0; i < n; i++)
+			other[start[a[i] >> shift & 255]++] = a[i];
+		memcpy(a, other, n * sizeof(*a));
+	}
 }
 
 /* Find the lengths of the best prefix code. Symbols without a use get none,
@@ -110,13 +131,13 @@ make_lengths(const uint32_t *uses, int count, int limit, uint8_t *lengths)
 	memset(lengths, 0, count);
 	for (int i = 0; i < count; i++)
 		if (uses[i])
-			key[n++] = uses[i] << 9 | i;
+			key[n++] = uses[i] << COUNT_SHIFT | i;
 	for (int i = 0; n < 2; i++)
 		if (!uses[i])
-			key[n++] = 1 << 9 | i;
+			key[n++] = 1 << COUNT_SHIFT | i;
 	sort(key, n);
 	for (int i = 0; i < n; i++)
-		weight[i] = key[i] >> 9;
+		weight[i] = key[i] >> COUNT_SHIFT;
 	/* Join the two lightest nodes. The new ones are in order as well. */
 	const int root = 2 * n - 2;
 	for (int next = n, leaf = 0, node = n; next <= root; next++) {
@@ -149,7 +170,7 @@ make_lengths(const uint32_t *uses, int count, int limit, uint8_t *lengths)
 	}
 	for (int length = limit, i = 0; length; length--)
 		for (int k = of_length[length]; k; k--)
-			lengths[key[i++] & 511] = length;
+			lengths[key[i++] & ((1 << COUNT_SHIFT) - 1)] = length;
 }
 
 /* The bits of each code, in the order of the output */
@@ -299,33 +320,32 @@ count_literals(uint32_t *uses, const uint8_t *p, uint32_t weight)
 	uses[x >> 56] += weight;
 }
 
-STEP void
-count_all(uint32_t *uses, const uint8_t *p, size_t n)
+enum { MANY = 4096, SAMPLE = 4 };
+
+/* How many groups of eight bytes there are for each one that counts */
+static int
+step_for(size_t n, int most)
 {
-	for (; n >= 8; n -= 8, p += 8)
-		count_literals(uses, p, 1);
-	for (; n; n--)
-		uses[*p++]++;
+	return n < MANY ? 1 : most;
 }
 
-enum { SAMPLE = 4 };
-
-STEP void
-count_some(uint32_t *uses, const uint8_t *p, size_t n)
+void
+count_bytes(uint32_t *uses, const uint8_t *p, size_t n, int most)
 {
-	for (; n >= 8 * SAMPLE; n -= 8 * SAMPLE, p += 8 * SAMPLE)
-		count_literals(uses, p, SAMPLE);
+	const size_t step = step_for(n, most), group = 8 * step;
+	for (; n >= group; n -= group, p += group)
+		count_literals(uses, p, step);
 	for (; n; n--)
 		uses[*p++]++;
 }
 
 void
-count_uses(Block *b, int all)
+count_uses(Block *b)
 {
 	Uses *const u = &b->uses;
 	const size_t n = b->literal_count - b->counted;
-	(all ? count_all : count_some)(u->literals, b->literals + b->counted, n);
-	b->sampled |= !all;
+	count_bytes(u->literals, b->literals + b->counted, n, SAMPLE);
+	b->sampled |= step_for(n, SAMPLE) > 1;
 	b->counted = b->literal_count;
 	for (size_t i = b->listed; i < b->count; i++) {
 		u->lengths[b->list[i].length]++;
@@ -348,15 +368,99 @@ block_size(const uint32_t *symbols, const uint32_t *distances, const Lengths *l)
 	return size;
 }
 
+/* Most literals in photos are small differences. The code of two such literals, for each
+ * pair of them: the bits of both at the top, and the sum of their lengths below. */
+enum { NEAR = 32, PAIRS = 4 * NEAR * NEAR, LONG_RUN = 32 };
+
+/* So many bits can follow after up to seven others. See CODE. */
+enum { MOST_BITS = 58 - 7 };
+
+STEP void
+make_pairs(uint64_t *pairs, const uint64_t *literals)
+{
+	uint64_t codes[2 * NEAR], lengths[2 * NEAR];
+	for (int i = 0; i < 2 * NEAR; i++) {
+		const uint64_t code = literals[(i - NEAR) & 255];
+		codes[i] = code & ~(uint64_t) 63;
+		lengths[i] = code & 63;
+	}
+	for (int second = 0; second < 2 * NEAR; second++, pairs += 2 * NEAR) {
+		const uint64_t code = codes[second] | lengths[second];
+		for (int first = 0; first < 2 * NEAR; first++)
+			pairs[first] = (codes[first] >> lengths[second] | code) + lengths[first];
+	}
+}
+
 /* How far write_some() came */
 typedef struct {
 	size_t literal, sequence;
 	size_t run;                    /* literals until the next match */
 } Progress;
 
+/* Write four literals. Their codes are joined first, so only one step of four depends
+ * on what came before. */
+INLINE uint8_t *
+write_four(uint8_t *to, const uint8_t *from, const uint64_t *literals, uint64_t *bits, unsigned *count)
+{
+	uint32_t x;
+	memcpy(&x, from, 4);
+	const uint64_t code1 = literals[x & 255], code2 = literals[x >> 8 & 255], code3 = literals[x >> 16 & 255], code4 = literals[x >> 24];
+	const unsigned length = (unsigned) (code1 + code2) + (unsigned) (code3 + code4);
+	if (length <= MOST_BITS) {
+		uint64_t all = code1 >> (code2 & 63) | code2;
+		all = all >> (code3 & 63) | code3;
+		all = all >> (code4 & 63) | code4;
+		*bits = *bits >> length | all;
+		*count += length;
+		WRITE_BITS(to, *bits, *count);
+	}
+	else
+		for (int i = 0; i < 4; i++) {
+			ADD_CODE(*bits, *count, literals[from[i]]);
+			WRITE_BITS(to, *bits, *count);
+		}
+	return to;
+}
+
+/* Write groups of eight literals until fewer are left or the buffer is full. Returns how
+ * many it wrote. */
+STEP size_t
+write_pairs(const uint8_t *from, size_t n, const Codes *c, const uint64_t *pairs, Bits *o)
+{
+	const vec middle = SPLAT8(NEAR), outside = SPLAT8((int8_t) ~(2 * NEAR - 1)), low = SPLAT16(255);
+	const uint8_t *const start = from, *const last = from + n - 8, *const full = o->packed + PACKED;
+	uint8_t *to = o->packed + o->size;
+	uint64_t bits = o->bits;
+	unsigned count = o->count;
+	for (; from <= last && to < full; from += 8) {
+		const vec v = wasm_i8x16_add(wasm_v128_load64_zero(from), middle);
+		if (!wasm_i64x2_extract_lane(v & outside, 0)) {
+			/* The second one of a pair selects 64 entries, and the first one an entry of 8 bytes. */
+			const uint64_t at = wasm_i64x2_extract_lane(wasm_i16x8_shl(v & low, 3) | wasm_i16x8_shl(wasm_v128_andnot(v, low), 1), 0);
+#define PAIR(i) *(const uint64_t *) ((const uint8_t *) pairs + (at >> 16 * (i) & 0xffff))
+			const uint64_t code1 = PAIR(0), code2 = PAIR(1), code3 = PAIR(2), code4 = PAIR(3);
+#undef PAIR
+			const unsigned length1 = (unsigned) (code1 + code2), length2 = (unsigned) (code3 + code4);
+			if (length1 + length2 <= MOST_BITS) {
+				const uint64_t first = code1 >> (code2 & 63) | code2, second = code3 >> (code4 & 63) | code4;
+				bits = bits >> (length1 + length2) | first >> length2 | second;
+				count += length1 + length2;
+				WRITE_BITS(to, bits, count);
+				continue;
+			}
+		}
+		to = write_four(to, from, c->literals, &bits, &count);
+		to = write_four(to, from + 4, c->literals, &bits, &count);
+	}
+	o->size = to - o->packed;
+	o->bits = bits;
+	o->count = count;
+	return from - start;
+}
+
 /* Write literals and matches until the buffer is full, or everything is done. */
 STEP void
-write_some(const Block *b, const Codes *c, Progress *p, Bits *o)
+write_some(const Block *b, const Codes *c, const uint64_t *pairs, Progress *p, Bits *o)
 {
 	uint8_t *to = o->packed + o->size;
 	const uint8_t *const full = o->packed + PACKED;
@@ -367,14 +471,19 @@ write_some(const Block *b, const Codes *c, Progress *p, Bits *o)
 	unsigned count = o->count;
 	size_t run = p->run;
 	for (;;) {
-		for (; run >= 3 && to < full; run -= 3, from += 3) {
-			uint32_t x;
-			memcpy(&x, from, 4);
-			ADD_CODE(bits, count, c->literals[x & 255]);
-			ADD_CODE(bits, count, c->literals[x >> 8 & 255]);
-			ADD_CODE(bits, count, c->literals[x >> 16 & 255]);
-			WRITE_BITS(to, bits, count);
+		if (pairs && run >= LONG_RUN) {
+			o->size = to - o->packed;
+			o->bits = bits;
+			o->count = count;
+			const size_t n = write_pairs(from, run, c, pairs, o);
+			to = o->packed + o->size;
+			bits = o->bits;
+			count = o->count;
+			from += n;
+			run -= n;
 		}
+		for (; run >= 4 && to < full; run -= 4, from += 4)
+			to = write_four(to, from, c->literals, &bits, &count);
 		if (to >= full)
 			break;
 		for (; run; run--) {
@@ -401,8 +510,17 @@ write_sequences(const Block *b, const Lengths *l, Bits *to)
 {
 	Codes codes;
 	make_entries(&codes, l);
+	uint64_t pairs[PAIRS];
+	uint32_t near = 0, all = 0;
+	for (int i = 0; i < LITERALS; i++) {
+		all += b->uses.literals[i];
+		near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
+	}
+	const int many = b->literal_count > 4 * PAIRS && all - near < all / 8;
+	if (many)
+		make_pairs(pairs, codes.literals);
 	Progress p = { .run = b->count ? b->list[0].literals : b->run };
-	while (write_some(b, &codes, &p, to), p.sequence < b->count || p.run)
+	while (write_some(b, &codes, many ? pairs : NULL, &p, to), p.sequence < b->count || p.run)
 		if (!flush_bits(to))
 			return 0;
 	put_bits(to, codes.stop >> (64 - (codes.stop & 63)), codes.stop & 63);
@@ -428,7 +546,7 @@ write_block(Block *b, int last, Bits *to)
 	uint32_t symbols[SYMBOLS];
 	Lengths fixed, best;
 	Header header;
-	count_uses(b, 1);
+	count_uses(b);
 	/* Those which were not among the counted ones may exist as well. */
 	for (int i = 0; i < LITERALS; i++)
 		symbols[i] = b->uses.literals[i] + (b->sampled && !b->uses.literals[i]);

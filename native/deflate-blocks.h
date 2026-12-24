@@ -62,9 +62,12 @@ int flush_bits(Bits *b);
 
 void clear_block(Block *b);
 
-/* Count what was found since the last time: every literal, or every fourth
- * group of them. */
-void count_uses(Block *b, int all);
+/* Count bytes. If there are many, this takes one of `step` groups of them, and each one
+ * stands for so many. */
+void count_bytes(uint32_t *uses, const uint8_t *p, size_t n, int step);
+
+/* Count what was found since the last time. */
+void count_uses(Block *b);
 
 /* Write everything that was found, in the shortest kind of block. Returns 0 if
  * there is no memory. */
