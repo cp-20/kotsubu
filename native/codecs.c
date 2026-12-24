@@ -32,20 +32,13 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 	if (count < 2)
 		return 0;
 	unsigned matches = 0;
-	/* A fixed stride samples just the row boundaries on 256x256 icons.
-	 * Jitter within each of 256 strata using a permutation of [0, 255].
-	 */
-	const size_t span = (count - 1) >> 8, rest = (count - 1) & 255;
-	for (unsigned i = 0; i < 256; i++)
-	COUNTS(i, 256, matches)
+	for (unsigned i = 0; i < RUN_PLACES; i++)
+	COUNTS(i, RUN_PLACES, matches)
 	{
-		/* (count - 1) * i >> 8, but these products fit for all pictures. */
-		size_t bin = span * i + (rest * i >> 8);
-		size_t within = span * ((i * 159 + 73) & 255) >> 8;
-		const uint8_t *at = pixels + 4 * (bin + within);
+		const uint8_t *at = pixels + 4 * run_place(count, i);
 		matches += !memcmp(at, at + 4, 4);
 	}
-	return matches * 100 >= percent * 256;
+	return matches * 100 >= percent * RUN_PLACES;
 }
 
 /* Count up to limit + 1 (at most 256) colors. Most photos exit within

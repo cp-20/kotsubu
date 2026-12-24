@@ -696,35 +696,72 @@ flush(Movie *m)
 	return status;
 }
 
-/* Match all BGRA samples, including hidden colors. Identical rectangles
+/* What a frame shows: one area of BGRA pixels, or one for the brightness and
+ * two for the colors */
+typedef struct {
+	const uint8_t *p;
+	int stride, width, rows;     /* in bytes */
+} Area;
+typedef struct {
+	Area areas[3];
+	int count;
+	const uint8_t *hidden;       /* nobody sees these macroblocks, or NULL */
+} Shown;
+
+static Shown
+shown_pixels(const uint8_t *pixels, int stride, Rect r)
+{
+	return (Shown) { .areas = { { pixels, stride, 4 * r.w, r.h } }, .count = 1 };
+}
+
+static Shown
+shown_planes(const Vp8Planes *p, Rect r)
+{
+	const int at = r.y * p->stride + r.x, color = r.y / 2 * (p->stride / 2) + r.x / 2, w = (r.w + 1) / 2, h = (r.h + 1) / 2;
+	return (Shown) { .areas = { { p->y + at, p->stride, r.w, r.h }, { p->u + color, p->stride / 2, w, h },
+		{ p->v + color, p->stride / 2, w, h } }, .count = 3 };
+}
+
+/* Returns the end of the same bytes in copy, or NULL if something differs. */
+static const uint8_t *
+find_same(const uint8_t *copy, const Shown *s)
+{
+	for (int i = 0; i < s->count; i++) {
+		const Area *const a = &s->areas[i];
+		for (int y = 0; y < a->rows; y++, copy += a->width)
+			if (memcmp(copy, a->p + y * a->stride, a->width))
+				return NULL;
+	}
+	return copy;
+}
+
+/* Match all samples, including hidden colors. Identical rectangles
  * can reuse a payload at different offsets or with different delays. */
 static int
-find_recent(const Movie *m, const uint8_t *pixels, int stride, Rect r)
+find_recent(const Movie *m, const Shown *s, Rect r)
 {
-	const int width = 4 * r.w, slot = slot_bytes(m->img);
+	const int slot = slot_bytes(m->img);
 	for (int i = 0; i < m->slots; ++i) {
 		if (m->recent[i].w != r.w || m->recent[i].h != r.h)
 			continue;
-		const uint8_t *copy = m->saved + i * slot;
-		if (m->hidden && memcmp(copy + r.h * width, m->hidden, macroblocks(r.w, r.h)))
-			continue;
-		int row = 0;
-		while (row < r.h && !memcmp(copy + row * width, pixels + row * stride, width))
-			row++;
-		if (row == r.h)
+		const uint8_t *const end = find_same(m->saved + i * slot, s);
+		if (end && (!m->hidden || !memcmp(end, m->hidden, macroblocks(r.w, r.h))))
 			return m->recent[i].frame;
 	}
 	return PICTURE;
 }
 
 static void
-save_recent(Movie *m, const uint8_t *pixels, int stride, Rect r)
+save_recent(Movie *m, const Shown *s, Rect r)
 {
 	if (!m->slots)
 		return;
 	uint8_t *copy = m->saved + m->next * slot_bytes(m->img);
-	for (int y = 0; y < r.h; y++, copy += 4 * r.w)
-		memcpy(copy, pixels + y * stride, 4 * r.w);
+	for (int i = 0; i < s->count; i++) {
+		const Area *const a = &s->areas[i];
+		for (int y = 0; y < a->rows; y++, copy += a->width)
+			memcpy(copy, a->p + y * a->stride, a->width);
+	}
 	if (m->hidden)
 		memcpy(copy, m->hidden, macroblocks(r.w, r.h));
 	else
@@ -785,28 +822,47 @@ visible_area(const Movie *m, Rect r)
 	return 256 * visible;
 }
 
+/* Queue a picture for the lossy encoder. */
 static int
-add_lossy(Movie *m, const Queued *q, const uint8_t *pixels, int stride, int hides)
+queue_picture(Movie *m, const Queued *q, const Shown *s)
+{
+	const Area *const a = s->areas;
+	const int w = q->rect.w, h = q->rect.h;
+	int status = m->lossy.vp8 ? 0 : lossy_open(&m->lossy, (int) m->config.quality);
+	if (status)
+		return status;
+	if (s->count == 1)
+		status = lossy_add(&m->lossy, a->p, a->stride, w, h, s->hidden);
+	else {
+		m->lossy.opaque = 1;
+		m->lossy.hidden = s->hidden;
+		if (!vp8_add_visible_planes(m->lossy.vp8, &(Vp8Planes) { a[0].p, a[1].p, a[2].p, a[0].stride }, w, h, s->hidden))
+			status = 413;
+	}
+	return status ? status : lossy_alpha(&m->lossy, w, h, 0);
+}
+
+static int
+add_lossy(Movie *m, const Queued *q, const Shown *s)
 {
 	/* The memory for a large picture is only bounded at the start of the
 	 * queue. Smaller ones together stay below a similar limit. */
 	enum { SYMBOLS = 1 << 19 };
-	const size_t area = q->same != PICTURE ? 0 : hides ? visible_area(m, q->rect) : q->rect.w * q->rect.h;
+	const size_t area = q->same != PICTURE ? 0 : s->hidden ? visible_area(m, q->rect) : q->rect.w * q->rect.h;
 	const int alone = area > SYMBOLS || m->img->careful;
 	int status = 0;
 	if (alone || m->waiting == VP8_QUEUE || (m->lossy.count && vp8_symbols(m->lossy.vp8) + area > SYMBOLS))
 		status = flush(m);
 	if (!status && area) {
-		if (!m->lossy.vp8)
-			status = lossy_open(&m->lossy, (int) m->config.quality);
-		if (!status)
-			status = lossy_add(&m->lossy, pixels, stride, q->rect.w, q->rect.h, hides ? m->hidden : NULL);
-		if (!status)
-			status = lossy_alpha(&m->lossy, q->rect.w, q->rect.h, 0);
+		status = queue_picture(m, q, s);
 		/* This one can need too much memory. Its pixels are still there. */
 		if (alone && (status || !vp8_flush(m->lossy.vp8) || too_large(q, lossy_size(&m->lossy, 0)))) {
 			lossy_close(&m->lossy);
-			return add_plain(m, q, pixels, stride);
+			if (s->count == 1)
+				return add_plain(m, q, s->areas->p, s->areas->stride);
+			/* There are only planes. A careful attempt has the pixels. */
+			need_care();
+			return 413;
 		}
 	}
 	if (status)
@@ -881,21 +937,62 @@ add_png(Movie *m, unsigned duration, Rect r)
 	return good ? 0 : 413;
 }
 
+/* Prepare for one more frame. */
+static int
+next_frame(Movie *m, unsigned left)
+{
+	const Image *img = m->img;
+	const int first = !m->frames;
+	/* Every frame which is not written yet adds at least a header and the
+	 * smallest payload. A repeated payload is copied in full. */
+	if (left && img->budget && least_file(first ? HEADER : m->out.size, m->waiting + left) >= (int) img->budget)
+		return 204;
+	return m->frames == MOST_FRAMES ? 413 : first ? begin(m) : 0;
+}
+
+int
+movie_add_planes(Movie *m, unsigned duration, Rect r, const Vp8Planes *planes, const uint16_t *marks, unsigned left)
+{
+	const Image *img = m->img;
+	const int first = !m->frames;
+	int status = next_frame(m, left);
+	if (status)
+		return status;
+	Queued q = { .rect = { 0, 0, 1, 1 }, .duration = duration, .blend = 1, .same = HOLD };
+	Shown s = { .count = 0 };
+	if (!rect_empty(r)) {
+		/* Whole pairs, because they share their colors */
+		const int x = r.x & ~1, y = r.y & ~1;
+		r = (Rect) { x, y, between(1, (r.x + r.w - x + 1) & ~1, img->width - x), between(1, (r.y + r.h - y + 1) & ~1, img->height - y) };
+		q.rect = r;
+		q.blend = !first && (m->hidden || (m->hidden = calloc(macroblocks(img->width, img->height), 1))) &&
+			find_unchanged(m, r, marks) >= LEAST_HIDDEN;
+		if (!q.blend && m->hidden)
+			memset(m->hidden, 0, macroblocks(r.w, r.h));
+		s = shown_planes(planes, r);
+		s.hidden = q.blend ? m->hidden : NULL;
+		q.same = find_recent(m, &s, r);
+		if (q.same == PICTURE)
+			save_recent(m, &s, r);
+	}
+	status = add_lossy(m, &q, &s);
+	if (s.hidden)
+		memset(m->hidden, 0, macroblocks(r.w, r.h));
+	m->frames++;
+	return status;
+}
+
 int
 movie_add(Movie *m, unsigned duration, Rect r, const uint16_t *marks, unsigned left)
 {
 	const Image *img = m->img;
 	if (img->target == PNG_OUT)
 		return add_png(m, duration, r);
-		const int first = !m->frames;
-	int stride = 4 * img->width;
-	/* Every frame which is not written yet adds at least a header and the
-	 * smallest payload. A repeated payload is copied in full. */
-	if (left && img->budget && least_file(first ? HEADER : m->out.size, m->waiting + left) >= (int) img->budget)
-		return 204;
-	int status = m->frames == MOST_FRAMES ? 413 : first ? begin(m) : 0;
+	const int first = !m->frames;
+	int stride = 4 * img->width, status = next_frame(m, left);
 	if (status)
 		return status;
+	Shown s = { .count = 0 };
 	Queued q = { .rect = { 0, 0, 1, 1 }, .duration = duration, .blend = 1, .same = HOLD };
 	const uint8_t *pixels = NULL;
 	if (!rect_empty(r)) {
@@ -911,17 +1008,19 @@ movie_add(Movie *m, unsigned duration, Rect r, const uint16_t *marks, unsigned l
 		/* A careful attempt has no memory for this. */
 		if (marks && !first && !m->config.lossless && !img->careful)
 			q.blend = keep_unchanged(m, r, marks, &pixels, &stride);
-		q.same = find_recent(m, pixels, stride, r);
+		s = shown_pixels(pixels, stride, r);
+		if (q.blend && !m->config.lossless && pixels != (const uint8_t *) m->visible)
+			s.hidden = m->hidden;
+		q.same = find_recent(m, &s, r);
 		if (q.same == PICTURE)
-			save_recent(m, pixels, stride, r);
+			save_recent(m, &s, r);
 	}
 	/* A careful attempt can do without the memory of the encoders. */
 	if (img->careful)
 		optional_requests(1);
-	const int hides = q.blend && pixels != (const uint8_t *) m->visible;
-	status = m->config.lossless ? add_lossless(m, &q, pixels, stride) : add_lossy(m, &q, pixels, stride, hides);
+	status = m->config.lossless ? add_lossless(m, &q, pixels, stride) : add_lossy(m, &q, &s);
 	/* No other frame has these macroblocks. */
-	if (hides && pixels && m->hidden)
+	if (s.hidden)
 		memset(m->hidden, 0, macroblocks(r.w, r.h));
 	if (m->brief) {
 		free(m->before);

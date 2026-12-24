@@ -5,6 +5,7 @@
 #include "codec.h"
 #include <emscripten/emscripten.h>
 #include "complete/flow.h"
+#include "gif-planes.h"
 #include "gif-reader.h"
 #include "shrink.h"
 #include "webp.h"
@@ -91,10 +92,23 @@ scan_gif(Image *img, GifScan *s)
 
 /* Choose once from the composited first frame. Every output format must
  * resize the same input with the same kernel throughout the animation. */
+enum { RUNS = 40 };
 static enum Kernel
 gif_kernel(const uint8_t *canvas, size_t pixels)
 {
-	return has_runs(canvas, pixels, 40) ? KERNEL_GRID : KERNEL_AREA;
+	return has_runs(canvas, pixels, RUNS) ? KERNEL_GRID : KERNEL_AREA;
+}
+
+/* The same for a canvas of indices */
+static int
+indices_have_runs(const GifFrame *f, size_t count)
+{
+	unsigned matches = 0;
+	for (unsigned i = 0; count > 1 && i < RUN_PLACES; i++) {
+		const uint8_t *const at = f->canvas + run_place(count, i);
+		matches += f->bgra[at[0]] == f->bgra[at[1]];
+	}
+	return matches * 100 >= RUNS * RUN_PLACES;
 }
 
 typedef struct {
@@ -102,6 +116,8 @@ typedef struct {
 	Gif *gif;
 	unsigned index;            /* of the next frame */
 	Shrink *shrink;
+	Planes *planes;            /* instead of it, while all frames are opaque */
+	int pixels;                /* don't try this */
 	Movie *movie;
 } GifProgress;
 
@@ -110,13 +126,14 @@ close_gif(GifProgress *d)
 {
 	gif_free(d->gif);
 	shrink_free(d->shrink);
+	planes_free(d->planes);
 	movie_free(d->movie);
 }
 
 static int
 next_frame(Image *img, GifProgress *d, GifFrame *frame)
 {
-	if (!d->gif && (!(d->gif = gif_new(img->src, 0)) || (img->careful && gif_reserve(d->gif, d->scan.restores))))
+	if (!d->gif && (!(d->gif = gif_new(img->src, d->pixels ? GIF_BGRA : GIF_VIDEO)) || (img->careful && gif_reserve(d->gif, d->scan.restores))))
 		return 413;
 	d->index++;
 	return gif_read(d->gif, img->src, img->len, frame);
@@ -128,7 +145,7 @@ still_frame(Image *img, GifProgress *d)
 {
 	enum { ROWS = 16 };
 	const int w = img->source_w, h = img->source_h;
-	if (!(d->gif = gif_new(img->src, 0)))
+	if (!(d->gif = gif_new(img->src, GIF_BGRA)))
 		return 413;
 	int status = gif_read_rows(d->gif, img->src, img->len);
 	if (status)
@@ -151,26 +168,52 @@ still_frame(Image *img, GifProgress *d)
 	return 0;
 }
 
+/* The first frame decides what all of them need. */
+static int
+begin_movie(Image *img, GifProgress *d, const WebPConfig *config, const GifFrame *first)
+{
+	const int w = img->source_w, h = img->source_h;
+	if (first->kind != GIF_COLORS) {
+		if (!(d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(first, w * h))))
+			return 413;
+	}
+	else if (img->resized) {
+		const int status = new_frame(img);
+		if (status)
+			return status;
+		if (!(d->shrink = shrink_new(w, h, img->width, img->height, gif_kernel(first->canvas, w * h) == KERNEL_GRID)))
+			return 413;
+	}
+	d->movie = movie_new(img, config, 0);
+	return d->movie ? 0 : 413;
+}
+
+static int
+add_planes(GifProgress *d, const GifFrame *frame, unsigned left)
+{
+	const Rect changed = planes_update(d->planes, frame->canvas, frame->kind == GIF_INDICES ? frame->words : NULL, frame->changed, frame->marks);
+	const Vp8Planes canvas = planes_view(d->planes);
+	return movie_add_planes(d->movie, frame->delay * 10, changed, &canvas, planes_marks(d->planes), left);
+}
+
 /* Add all complete frames. all is the number of frames in the file, or zero
  * if it is not known yet. */
 static int
 add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 {
-	const int w = img->source_w, h = img->source_h;
+	const int w = img->source_w;
 	while (d->index < d->scan.count) {
 		const unsigned left = all ? all - d->index : 0;
 		GifFrame frame;
 		int status = next_frame(img, d, &frame);
 		if (status)
 			return status;
-		if (!d->movie) {
-			if (img->resized && (status = new_frame(img)))
+		if (!d->movie && (status = begin_movie(img, d, config, &frame)))
+			return status;
+		if (d->planes) {
+			if ((status = add_planes(d, &frame, left)))
 				return status;
-			if (!(d->movie = movie_new(img, config, 0)))
-				return 413;
-			if (img->resized && !(d->shrink = shrink_new(w, h, img->width, img->height,
-					gif_kernel(frame.canvas, w * h) == KERNEL_GRID)))
-				return 413;
+			continue;
 		}
 		/* Without a reduction, the result is the canvas itself. */
 		if (!d->shrink)
@@ -184,6 +227,13 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 			return status;
 	}
 	return 0;
+}
+
+/* Whether frames can be lossless, or have to be possible with little memory */
+static int
+needs_pixels(const Image *img, const WebPConfig *config)
+{
+	return img->careful || config->lossless || config->quality >= 90;
 }
 
 void
@@ -216,6 +266,7 @@ push_gif(Flow *f)
 	img->frames = s->count;
 	img->animated = s->count > 1;
 	if (img->animated) {
+		d->pixels = needs_pixels(img, &f->config);
 		/* Total length and frame count are unknown until EOF. Never
 		 * prune based on a Content-Length hint or a partial prefix. */
 		status = add_frames(img, d, &f->config, 0);
@@ -259,7 +310,7 @@ gif_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 	GifSource *s = malloc(sizeof(*s));
 	if (!s)
 		return NULL;
-	*s = (GifSource) { src, len, img.source_w * img.source_h, gif_new(src, 1), 0 };
+	*s = (GifSource) { src, len, img.source_w * img.source_h, gif_new(src, GIF_RGBA), 0 };
 	if (!s->gif || gif_reserve(s->gif, scan.restores)) {
 		gif_free(s->gif);
 		free(s);
@@ -318,7 +369,14 @@ convert_gif(Image *img, Settings *config, Output *out)
 	if (img->animated && img->target != WEBP_OUT && img->target != PNG_OUT)
 		return 409;
 	if (img->animated) {
+		d.pixels = needs_pixels(img, config);
 		status = add_frames(img, &d, config, d.scan.count);
+		if (status == GIF_OTHER && !d.pixels) {
+			/* A later frame has transparent pixels. */
+			close_gif(&d);
+			d = (GifProgress) { .scan = d.scan, .pixels = 1 };
+			status = add_frames(img, &d, config, d.scan.count);
+		}
 		if (!status)
 			status = movie_finish(d.movie, d.scan.plays, out);
 	}

@@ -144,13 +144,39 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	free(file);
 }
 
+static uint8_t *
+copy_plane(const uint8_t *p, int stride, int w, int h, int distance)
+{
+	uint8_t *const out = malloc((size_t) distance * (h - 1) + w);
+	for (int y = 0; y < h; y++)
+		memcpy(out + (size_t) y * distance, p + (size_t) y * stride, w);
+	return out;
+}
+
+/* Nothing is there behind the last column and row of these planes. */
+static int
+add_exact_planes(Vp8 *v, const Source *p)
+{
+	const int from = vp8_stride(p->w), stride = from + 16 * some(3), w = (p->w + 1) / 2, h = (p->h + 1) / 2;
+	const uint8_t *const colors = p->planes + from * vp8_rows(p->h);
+	uint8_t *const y = copy_plane(p->planes, from, p->w, p->h, stride), *const a = copy_plane(colors, from / 2, w, h, stride / 2);
+	uint8_t *const b = copy_plane(colors + from * vp8_rows(p->h) / 4, from / 2, w, h, stride / 2);
+	const int added = vp8_add_visible_planes(v, &(Vp8Planes) { y, a, b, stride }, p->w, p->h, NULL);
+	free(y);
+	free(a);
+	free(b);
+	return added;
+}
+
 static int
 add(Vp8 *v, const Source *p)
 {
 	/* Nothing may depend on what is behind the rows. */
 	const int stride = p->w + some(9);
-	if (p->planar)
+	if (p->planar && some(2))
 		return vp8_add_planes(v, p->planes, p->w, p->h);
+	if (p->planar)
+		return add_exact_planes(v, p);
 	uint8_t *const pixels = malloc(4 * ((size_t) stride * (p->h - 1) + p->w));
 	for (int y = 0; y < p->h; y++)
 		memcpy(pixels + 4 * (size_t) y * stride, p->pixels + 4 * (size_t) y * p->w, 4 * p->w);

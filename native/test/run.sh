@@ -18,7 +18,7 @@ declare -A sources=(
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
     [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos marks'
-    [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
+    [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
     [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]=''
@@ -28,7 +28,7 @@ declare -A sources=(
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
+names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do

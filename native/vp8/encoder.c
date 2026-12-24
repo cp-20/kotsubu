@@ -418,6 +418,26 @@ PROMISE(
 	}
 }
 
+/* The same for a plane: `side` rows and columns of it, with this distance in
+ * `out` */
+static void
+copy_edge_values(uint8_t *out, int side, const uint8_t *p, int stride, int w, int h)
+PROMISE(
+	needs((side == 8 || side == 16) && w >= 1 && w <= side && h >= 1 && h <= side && stride >= 0 && stride <= 1 << 16)
+	needs(object(out, side * side) && object(p, stride * (h - 1) + w))
+	writes(whole(out))
+)
+{
+	for (int y = 0; y < side; y++)
+	COUNTS(y, side, whole(out))
+	{
+		const uint8_t *const row = p + (y < h ? y : h - 1) * stride;
+		for (int x = 0; x < side; x++)
+		COUNTS(x, side, whole(out))
+			out[side * y + x] = row[x < w ? x : w - 1];
+	}
+}
+
 INLINE vec
 sum_quarters(vec top, vec bottom)
 {
@@ -561,17 +581,20 @@ PROMISE(
 	return all == 255 ? 2 : any != 0;
 }
 
-/* The source of a row of macroblocks: up to 16 rows of pixels, or complete
- * planes */
+/* The source of a row of macroblocks: up to 16 rows of pixels, or planes */
 typedef struct {
 	const uint8_t *bgra, *alpha;
 	const uint8_t *y, *u, *v;
 	const uint8_t *hidden;       /* for each macroblock, or NULL */
+	int complete;                /* the planes have all values of the last macroblock */
 	int stride, width, height;
 } Strip;
+#define STRIP_PLANES(s, rows, columns) ((s)->stride % 16 == 0 && object((s)->y, (s)->stride * ((rows) - 1) + (columns)) && \
+	object((s)->u, VP8_COLORS((s)->stride, columns, rows)) && object((s)->v, VP8_COLORS((s)->stride, columns, rows)))
 #define STRIP(s) (object(s, sizeof(Strip)) && (s)->width >= 1 && (s)->width <= VP8_SIDE && (s)->height >= 1 && (s)->height <= 16 && \
 	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && ((s)->hidden == NULL || object((s)->hidden, ((s)->width + 15) >> 4)) && ((s)->y ? \
-	(s)->stride % 16 == 0 && object((s)->y, 16 * (s)->stride) && object((s)->u, 4 * (s)->stride) && object((s)->v, 4 * (s)->stride) : \
+	((s)->complete ? (s)->stride >= (((s)->width + 15) & ~15) && STRIP_PLANES(s, 16, ((s)->width + 15) & ~15) : \
+		STRIP_PLANES(s, (s)->height, (s)->width)) : \
 	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * ((s)->height - 1) + 4 * (s)->width) && \
 	((s)->alpha == NULL || object((s)->alpha, (s)->width * (s)->height))))
 
@@ -585,11 +608,20 @@ PROMISE(
 {
 	if (s->hidden && s->hidden[column])
 		return 0;
+	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
 	if (s->y) {
-		import_planes(b, s->y + 16 * column, s->u + 8 * column, s->v + 8 * column, s->stride);
+		const uint8_t *const y = s->y + 16 * column, *const u = s->u + 8 * column, *const v = s->v + 8 * column;
+		if (s->complete || (w == 16 && h == 16)) {
+			import_planes(b, y, u, v, s->stride);
+			return 1;
+		}
+		uint8_t bright[256] __attribute__((aligned(16))), first[64], second[64];
+		copy_edge_values(bright, 16, y, s->stride, w, h);
+		copy_edge_values(first, 8, u, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
+		copy_edge_values(second, 8, v, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
+		import_planes(b, bright, first, second, 16);
 		return 1;
 	}
-	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
 	const uint8_t *const p = s->bgra + 64 * column;
 	const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;
 	const int complete = w == 16 && h == 16;
@@ -1597,18 +1629,21 @@ PROMISE(
 
 typedef struct {
 	const uint8_t *bgra, *alpha;
-	const uint8_t *planes;       /* instead of the pixels */
+	const uint8_t *y, *u, *v;    /* instead of the pixels */
+	int complete;                /* the planes consist of whole macroblocks */
 	const uint8_t *hidden;       /* for each macroblock, or NULL */
 	int stride, width, height;
-	size_t bytes;                /* of the pixels, or of the brightness in the planes */
+	size_t bytes;                /* of the pixels, or of the brightness */
+	size_t colors;               /* of U, and of V */
 	size_t alpha_bytes;
 } Picture;
 
 /* What a proof has to know about a picture */
 #define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && \
-	((s)->hidden == NULL || object((s)->hidden, VP8_MACROBLOCKS((s)->width, (s)->height))) && ((s)->planes ? \
-	(s)->bytes % 4 == 0 && (s)->bytes <= 1 << 30 && object((s)->planes, (s)->bytes / 2 * 3) : \
-	(s)->stride >= 4 * (s)->width && (s)->stride <= 1 << 16 && object((s)->bgra, (s)->bytes) && \
+	((s)->hidden == NULL || object((s)->hidden, VP8_MACROBLOCKS((s)->width, (s)->height))) && (s)->stride <= 1 << 16 && ((s)->y ? \
+	(s)->stride % 16 == 0 && (s)->stride >= ((s)->complete ? ((s)->width + 15) & ~15 : (s)->width) && (s)->bytes <= 1 << 30 && \
+	object((s)->y, (s)->bytes) && object((s)->u, (s)->colors) && object((s)->v, (s)->colors) : \
+	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->bytes) && \
 	((s)->alpha == NULL || object((s)->alpha, (s)->alpha_bytes))))
 
 /* The symbols of a row of macroblocks */
@@ -1718,19 +1753,20 @@ static int
 strip_of(const Picture *s, int row, Strip *out)
 {
 	const int height = s->height - 16 * row < 16 ? s->height - 16 * row : 16;
-	*out = (Strip) { .stride = s->planes ? vp8_stride(s->width) : s->stride, .width = s->width, .height = height };
+	*out = (Strip) { .complete = s->complete, .stride = s->stride, .width = s->width, .height = height };
 	const size_t at = (size_t) 16 * out->stride * row, alpha = (size_t) 16 * s->width * row;
 	if (height < 1 || at > s->bytes)
 		return 0;
 	const size_t left = s->bytes - at;
 	if (s->hidden)
 		out->hidden = s->hidden + row * ((s->width + 15) >> 4);
-	if (s->planes) {
-		if (left < (size_t) 16 * out->stride)
+	if (s->y) {
+		const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : height;
+		if (left < (size_t) (s->stride * (h - 1) + w) || at / 4 > s->colors || s->colors - at / 4 < VP8_COLORS(s->stride, w, h))
 			return 0;
-		out->y = s->planes + at;
-		out->u = s->planes + s->bytes + at / 4;
-		out->v = out->u + s->bytes / 4;
+		out->y = s->y + at;
+		out->u = s->u + at / 4;
+		out->v = s->v + at / 4;
 		return 1;
 	}
 	if (left < (size_t) (out->stride * (out->height - 1) + 4 * out->width))
@@ -1854,8 +1890,17 @@ vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, 
 int
 vp8_add_planes(Vp8 *v, const uint8_t *planes, int width, int height)
 {
-	const Picture s = { .planes = planes, .width = width, .height = height,
-		.bytes = (size_t) vp8_stride(width) * vp8_rows(height) };
+	const size_t bytes = (size_t) vp8_stride(width) * vp8_rows(height);
+	const Picture s = { .y = planes, .u = planes + bytes, .v = planes + bytes + bytes / 4, .complete = 1,
+		.stride = vp8_stride(width), .width = width, .height = height, .bytes = bytes, .colors = bytes / 4 };
+	return add_picture(v, &s);
+}
+
+int
+vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const uint8_t *hidden)
+{
+	const Picture s = { .y = p->y, .u = p->u, .v = p->v, .hidden = hidden, .stride = p->stride, .width = width, .height = height,
+		.bytes = (size_t) p->stride * (height - 1) + width, .colors = VP8_COLORS(p->stride, width, height) };
 	return add_picture(v, &s);
 }
 

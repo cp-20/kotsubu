@@ -75,6 +75,17 @@ PROMISE(
 );
 int dimensions(Image *img, int w, int h);
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact);
+/* The places which has_runs() compares with the pixel behind them */
+enum { RUN_PLACES = 256 };
+static inline size_t
+run_place(size_t count, unsigned i)
+{
+	/* A fixed stride samples just the row boundaries on 256x256 icons.
+	 * Jitter within each of 256 strata using a permutation of [0, 255]. */
+	const size_t span = (count - 1) >> 8, rest = (count - 1) & 255;
+	/* (count - 1) * i >> 8, but these products fit for all pictures. */
+	return span * i + (rest * i >> 8) + (span * ((i * 159 + 73) & 255) >> 8);
+}
 int palette_art(const uint8_t *bgra, size_t pixels)
 PROMISE(needs(pixels <= 1 << 26 && object(bgra, 4 * pixels)) writes());
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent)

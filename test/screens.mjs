@@ -1,7 +1,11 @@
 // Random animations, and what their screens show
 import { inflateSync } from "node:zlib";
 
-export const random = seed => n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+export const random = seed => {
+    // The first numbers must not be similar for similar seeds.
+    seed = Math.imul(seed ^ 0x5bd1e995, 0x9e3779b1);
+    return n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+};
 
 const u16 = n => [n & 255, n >> 8];
 const order = (h, interlaced) => interlaced ? [[0, 8], [4, 8], [2, 4], [1, 2]].flatMap(([y, step]) =>
@@ -24,12 +28,13 @@ function codes(indices) {
 // A GIF file. Each frame has a place, a number for the color of each pixel, and the number of its transparent
 // color, or none. gone tells what happens to it: 1 keeps it, 2 clears its place, 3 shows again what was there.
 export function gifOf(w, h, colors, frames) {
-    const table = [...colors.flat(), ...Array(768).fill(0)].slice(0, 768);
-    return Buffer.from([...Buffer.from("GIF89a"), ...u16(w), ...u16(h), 0xf7, 0, 0, ...table,
+    const table = list => [...list.flat(), ...Array(768).fill(0)].slice(0, 768);
+    return Buffer.from([...Buffer.from("GIF89a"), ...u16(w), ...u16(h), 0xf7, 0, 0, ...table(colors),
         ...frames.flatMap(f => {
             const rows = order(f.h, f.interlaced).flatMap(y => [...f.indices.slice(y * f.w, (y + 1) * f.w)]);
             return [0x21, 0xf9, 4, f.gone << 2 | (f.none !== undefined), ...u16(f.delay), f.none ?? 0, 0,
-                0x2c, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), f.interlaced ? 0x40 : 0, 8, ...codes(rows), 0];
+                0x2c, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), (f.interlaced ? 0x40 : 0) | (f.colors ? 0x87 : 0),
+                ...f.colors ? table(f.colors) : [], 8, ...codes(rows), 0];
         }), 0x3b]);
 }
 
@@ -39,7 +44,7 @@ export function gifScreens(w, h, colors, frames) {
     return frames.map(f => {
         const before = Buffer.from(screen);
         f.indices.forEach((index, i) => {
-            if (index !== f.none) screen.set([...colors[index], 255], 4 * ((f.y + Math.floor(i / f.w)) * w + f.x + i % f.w));
+            if (index !== f.none) screen.set([...(f.colors ?? colors)[index], 255], 4 * ((f.y + Math.floor(i / f.w)) * w + f.x + i % f.w));
         });
         const shown = Buffer.from(screen);
         if (f.gone === 2) for (let y = f.y; y < f.y + f.h; y++) screen.fill(0, 4 * (y * w + f.x), 4 * (y * w + f.x + f.w));
@@ -111,22 +116,26 @@ export function pngScreens(file) {
 }
 
 // A random animation in which some parts stay the same: its size, colors and frames
-export function randomGif(some, { opaque = some(2), most = 90 } = {}) {
+export function randomGif(some, { opaque = some(3), most = 90 } = {}) {
     const w = 1 + some(most), h = 1 + some(most), count = 2 + some(6);
-    const colors = Array.from({ length: 2 + some(30) }, () => [some(256), some(256), some(256)]);
-    const none = opaque ? undefined : 0, frames = [], shared = { none, interlaced: !some(3) };
+    const length = 2 + some(30), palette = () => Array.from({ length }, () => [some(256), some(256), some(256)]);
+    // Most files have one palette for all frames.
+    const colors = palette(), own = some(4) ? 0 : 1 + some(3), interlaced = !some(3), frames = [];
+    // 0: transparent pixels, 1: none at all, 2: they keep those of an opaque screen
+    const shared = () => ({ none: opaque === 1 || (opaque && !frames.length) ? undefined : 0, interlaced,
+        colors: own && !some(own) ? palette() : undefined });
     const now = new Uint8Array(w * h);
     while (frames.length < count) {
-        const gone = opaque ? 1 : 1 + some(3), delay = some(30);
+        const gone = opaque && some(20) ? 1 + 2 * !some(8) : 1 + some(3), delay = some(30);
         if (frames.length && some(2)) {
             // The whole screen again, but with some small changes
-            const indices = opaque ? Uint8Array.from(now) : new Uint8Array(w * h);
+            const indices = opaque === 1 ? Uint8Array.from(now) : new Uint8Array(w * h);
             for (let n = 1 + some(4); n; n--) {
                 const x = some(w), y = some(h), right = Math.min(w, x + 1 + some(6)), color = some(colors.length);
                 for (let row = y; row < Math.min(h, y + 1 + some(3)); row++) indices.fill(color, row * w + x, row * w + right);
             }
-            if (opaque) now.set(indices);
-            frames.push({ x: 0, y: 0, w, h, indices, gone, delay, ...shared });
+            if (opaque === 1) now.set(indices);
+            frames.push({ x: 0, y: 0, w, h, indices, gone, delay, ...shared() });
             continue;
         }
         const first = !frames.length && (opaque || some(2));
@@ -137,7 +146,7 @@ export function randomGif(some, { opaque = some(2), most = 90 } = {}) {
         const indices = Uint8Array.from({ length: fw * fh }, (_, i) => noise && !some(noise) ? some(colors.length)
             : squares[((Math.floor((i % fw) / side) * 7 + Math.floor(i / fw / side) * 3)) % squares.length]);
         indices.forEach((index, i) => now[(y + Math.floor(i / fw)) * w + x + i % fw] = index);
-        frames.push({ x, y, w: fw, h: fh, indices, gone, delay, ...shared });
+        frames.push({ x, y, w: fw, h: fh, indices, gone, delay, ...shared() });
     }
     return { w, h, colors, frames };
 }

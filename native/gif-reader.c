@@ -1,5 +1,6 @@
 #include "gif-reader.h"
 #include <stdlib.h>
+#include <string.h>
 #include "gif-lzw.h"
 #include "marks.h"
 #include "simd.h"
@@ -31,21 +32,24 @@ typedef struct {
 	Rect rect;                 /* all zero if the frame has no pixels */
 	int interlace;
 	unsigned colors, bits;
+	uint32_t hidden;           /* the entry of the palette for the transparent color */
 	const uint8_t *data;
 } Header;
 
 struct Gif {
 	int width, height;
-	int rgba;
+	GifPixels pixels;
+	GifCanvas kind;
+	int size;                  /* the bytes of a pixel */
 	uint8_t *indices;          /* the pixels of a frame as they are in the file */
 	uint16_t *marks;
-	uint32_t *canvas;
+	uint8_t *canvas;
 	/* A row of the canvas without the last frame */
-	uint32_t *line;
+	uint8_t *line;
 	/* The canvas before the last frame, if the next one starts from there.
 	 * It is only allocated for a frame which needs it. The two can differ
 	 * in the rows of `stale`. */
-	uint32_t *saved;
+	uint8_t *saved;
 	Span stale;
 	/* The last frame, and how to remove it */
 	Header header;
@@ -53,12 +57,16 @@ struct Gif {
 	size_t written;            /* its pixels in the file */
 	/* The canvas is empty without it. */
 	int empty;
-	unsigned colors;
+	int replaced;              /* the last frame has a new palette for all of the canvas */
+	/* The palette of a canvas with indices, and its words */
+	uint32_t known[COLORS], words[COLORS];
+	unsigned colors;           /* of the global palette */
 	uint32_t global[COLORS];
 	size_t position;           /* behind the last frame */
 };
 
-/* For the last frame that was read. A transparent color is zero. Its place
+/* For the last frame that was read, as BGRA or as words if the canvas has
+ * these. A transparent color is zero. Its place
  * is constant, because look_up() needs less time then. */
 static uint32_t palette[COLORS] __attribute__((aligned(16)));
 
@@ -103,15 +111,17 @@ read_colors(uint32_t *colors, const uint8_t *rgb, unsigned count, int rgba)
 }
 
 Gif *
-gif_new(const uint8_t *data, int rgba)
+gif_new(const uint8_t *data, GifPixels pixels)
 {
+	const int rgba = pixels == GIF_RGBA;
 	Gif *const g = calloc(1, sizeof(*g));
 	if (!g)
 		return NULL;
 	const int w = little(data + 6), h = little(data + 8);
 	g->width = w;
 	g->height = h;
-	g->rgba = rgba;
+	g->pixels = pixels;
+	g->size = 4;
 	g->empty = 1;
 	g->position = 13;
 	if (data[10] & 128) {
@@ -149,8 +159,8 @@ static int
 reserve_canvas(Gif *g)
 {
 	/* Vectors read behind the last pixel. */
-	g->canvas = calloc(g->width * g->height + 4, 4);
-	g->line = malloc(4 * g->width);
+	g->canvas = calloc(1, g->size * g->width * g->height + 16);
+	g->line = malloc(g->size * g->width);
 	g->marks = malloc(2 * MARK_WORDS(g->width) * g->height + sizeof(vec));
 	return g->canvas && g->line && g->marks ? 0 : 413;
 }
@@ -158,7 +168,7 @@ reserve_canvas(Gif *g)
 static int
 reserve_saved(Gif *g)
 {
-	g->saved = malloc(4 * g->width * g->height);
+	g->saved = malloc(g->size * g->width * g->height);
 	g->stale = (Span) { 0, g->height };
 	return g->saved ? 0 : 413;
 }
@@ -359,6 +369,50 @@ draw_part(uint32_t *row, const uint32_t *base, const uint8_t *index, Span column
 	draw_pixels(row, base, index ? index + stop - x : NULL, stop, end, marks);
 }
 
+/* ---- Rows of bytes ---- */
+
+/* Like draw(), for a canvas with an index for each pixel */
+STEP void
+draw_indices(uint8_t *dst, const uint8_t *base, const uint8_t *index, int groups, uint16_t *marks, int transparent)
+{
+	const vec color = wasm_i8x16_splat(transparent), any = wasm_i8x16_splat(transparent >= 0 ? -1 : 0);
+	for (; groups > 0; groups--, dst += GROUP, base += GROUP, index += GROUP, marks++) {
+		const vec indices = wasm_v128_load(index), hidden = wasm_v128_and(wasm_i8x16_eq(indices, color), any);
+		const vec new = wasm_v128_or(wasm_v128_andnot(indices, hidden), wasm_v128_and(wasm_v128_load(base), hidden));
+		*marks = wasm_i8x16_bitmask(wasm_i8x16_eq(new, wasm_v128_load(dst))) ^ 0xffff;
+		wasm_v128_store(dst, new);
+	}
+}
+
+static void
+draw_single_indices(uint8_t *row, const uint8_t *base, const uint8_t *index, int x, int end, uint16_t *marks, int transparent)
+{
+	for (; x < end; x++, index++) {
+		const uint8_t new = *index == transparent ? base[x] : *index;
+		marks[x / GROUP] |= (new != row[x]) << x % GROUP;
+		row[x] = new;
+	}
+}
+
+/* Without an index for each pixel, the row becomes the one below. */
+static void
+draw_part_indices(uint8_t *row, const uint8_t *base, const uint8_t *index, Span columns, uint16_t *marks, int transparent)
+{
+	const int x = columns.start, end = columns.end, first = (x + GROUP - 1) / GROUP, groups = end / GROUP - first;
+	if (!index) {
+		index = base + x;
+		transparent = -1;
+	}
+	if (groups <= 0) {
+		draw_single_indices(row, base, index, x, end, marks, transparent);
+		return;
+	}
+	const int start = GROUP * first, stop = GROUP * (first + groups);
+	draw_single_indices(row, base, index, x, start, marks, transparent);
+	draw_indices(row + start, base + start, index + start - x, groups, marks + first, transparent);
+	draw_single_indices(row, base, index + stop - x, stop, end, marks, transparent);
+}
+
 /* ---- Frames ---- */
 
 /* Read the header of the next frame, and its palette. */
@@ -394,13 +448,15 @@ read_header(const Gif *g, const uint8_t *data, size_t size, Header *h)
 		h->colors = 2 << (p[-1] & 7);
 		if ((size_t) (end - p) < 3 * h->colors + 2)
 			return 422;
-		read_colors(palette, p, h->colors, g->rgba);
+		read_colors(palette, p, h->colors, g->pixels == GIF_RGBA);
 		p += 3 * h->colors;
 	}
 	else
 		memcpy(palette, g->global, sizeof(g->global));
-	if (h->control.transparent >= 0)
+	if (h->control.transparent >= 0) {
+		h->hidden = palette[h->control.transparent];
 		palette[h->control.transparent] = 0;
+	}
 	h->data = p + 1;
 	if (rect_empty(r)) {
 		/* Such an image only takes its time. */
@@ -434,19 +490,19 @@ read_indices(Gif *g, const uint8_t *data, size_t size)
 }
 
 static void
-copy_pixels(uint32_t *dst, const uint32_t *src, int n)
+copy_bytes(uint8_t *dst, const uint8_t *src, int n)
 {
-	for (; n >= 4; n -= 4, dst += 4, src += 4)
+	for (; n >= 16; n -= 16, dst += 16, src += 16)
 		wasm_v128_store(dst, wasm_v128_load(src));
 	for (; n > 0; n--)
 		*dst++ = *src++;
 }
 
 static void
-clear_pixels(uint32_t *dst, int n)
+clear_bytes(uint8_t *dst, int n)
 {
 	vec zero = wasm_i32x4_const_splat(0);
-	for (; n >= 4; n -= 4, dst += 4) {
+	for (; n >= 16; n -= 16, dst += 16) {
 		IN_ORDER(zero);
 		wasm_v128_store(dst, zero);
 	}
@@ -467,37 +523,202 @@ clear_marks(uint16_t *row, Span columns)
 	}
 }
 
+static void
+mark_all(const Gif *g)
+{
+	const int words = MARK_WORDS(g->width), rest = g->width % GROUP;
+	memset(g->marks, 0xff, 2 * words * g->height);
+	for (int y = 0; rest && y < g->height; y++)
+		g->marks[(y + 1) * words - 1] = (1 << rest) - 1;
+}
+
 /* Copy the canvas without the last frame, for a frame which will be replaced
  * by it. */
 static int
 save_canvas(Gif *g, Rect last)
 {
-	const int w = g->width;
+	const int row = g->size * g->width;
 	if (!g->saved && reserve_saved(g))
 		return 413;
-	copy_pixels(g->saved + g->stale.start * w, g->canvas + g->stale.start * w, (g->stale.end - g->stale.start) * w);
+	copy_bytes(g->saved + g->stale.start * row, g->canvas + g->stale.start * row, (g->stale.end - g->stale.start) * row);
 	if (g->disposal == BACKGROUND)
 		for (int y = last.y; y < last.y + last.h; y++)
-			clear_pixels(g->saved + y * w + last.x, last.w);
+			clear_bytes(g->saved + y * row + g->size * last.x, g->size * last.w);
 	g->stale = (Span) { 0 };
 	return 0;
 }
 
 /* A row of the canvas without the last frame, at least in these columns,
  * which contain it */
-static const uint32_t *
+static const uint8_t *
 base_row(const Gif *g, int y, Rect last, Span columns)
 {
-	const uint32_t *const row = g->canvas + y * g->width;
+	const int size = g->size, at = y * size * g->width;
 	if (g->disposal == PREVIOUS)
-		return g->saved + y * g->width;
+		return g->saved + at;
 	if (g->disposal != BACKGROUND || y < last.y || y >= last.y + last.h)
-		return row;
+		return g->canvas + at;
 	const int behind = last.x + last.w;
-	copy_pixels(g->line + columns.start, row + columns.start, last.x - columns.start);
-	clear_pixels(g->line + last.x, last.w);
-	copy_pixels(g->line + behind, row + behind, columns.end - behind);
+	copy_bytes(g->line + size * columns.start, g->canvas + at + size * columns.start, size * (last.x - columns.start));
+	clear_bytes(g->line + size * last.x, size * last.w);
+	copy_bytes(g->line + size * behind, g->canvas + at + size * behind, size * (columns.end - behind));
 	return g->line;
+}
+
+/* ---- Colors of video ---- */
+
+/* BT.601, with 219 steps for the brightness and 224 for the others */
+#define BRIGHT(x) (16 * (x) * 219 / 255)
+#define TINT(x) (4 * (x) * 224 / 255)
+
+uint32_t
+video_color(uint32_t bgra)
+{
+	const float r = bgra >> 16 & 255, g = bgra >> 8 & 255, b = bgra & 255;
+	const float light = 0.299f * r + 0.587f * g + 0.114f * b;
+	const unsigned y = BRIGHT(light) + 0.5f;
+	const unsigned u = 4 * 112 + TINT(b - light) / 1.772f + 0.5f, v = 4 * 112 + TINT(r - light) / 1.402f + 0.5f;
+	return y >> 6 << 26 | u << 16 | (y & 63) << 10 | v;
+}
+
+/* Whether a frame has an index behind its palette */
+static int
+misses_colors(const Gif *g)
+{
+	const unsigned colors = g->header.colors;
+	if (1u << g->header.bits <= colors)
+		return 0;
+	for (size_t i = 0; i < g->written; i++)
+		if (g->indices[i] >= colors)
+			return 1;
+	return 0;
+}
+
+/* Are all pixels of the frame opaque? */
+static int
+has_no_holes(const Gif *g)
+{
+	const size_t all = g->header.rect.w * g->header.rect.h;
+	const int transparent = g->header.control.transparent;
+	return g->written == all && !misses_colors(g) && (transparent < 0 || !memchr(g->indices, transparent, all));
+}
+
+/* Does the frame replace all of the canvas? */
+static int
+covers_all(const Gif *g)
+{
+	return g->header.rect.w == g->width && g->header.rect.h == g->height && has_no_holes(g);
+}
+
+/* Take the palette of the frame for a canvas of indices. */
+static void
+set_colors(Gif *g)
+{
+	const int transparent = g->header.control.transparent;
+	memcpy(g->known, palette, sizeof(palette));
+	if (transparent >= 0)
+		g->known[transparent] = g->header.hidden;
+	for (int i = 0; i < COLORS; i++)
+		g->words[i] = video_color(g->known[i]);
+}
+
+static int
+same_colors(const Gif *g)
+{
+	const int transparent = g->header.control.transparent;
+	for (int i = 0; i < COLORS; i += 4) {
+		vec equal = wasm_i32x4_eq(wasm_v128_load(palette + i), wasm_v128_load(g->known + i));
+		if (transparent >> 2 == i >> 2)
+			equal = wasm_v128_or(equal, wasm_i32x4_eq(wasm_v128_load(palette + i), wasm_i32x4_const_splat(0)));
+		if (!wasm_i32x4_all_true(equal))
+			return 0;
+	}
+	return 1;
+}
+
+/* The words for a picture of indices. Returns NULL if memory runs out. */
+static uint8_t *
+words_for(const Gif *g, const uint8_t *indices)
+{
+	const int count = g->width * g->height;
+	uint32_t *const out = malloc(4 * count + 32);
+	for (int i = 0; out && i < count; i++)
+		out[i] = g->words[indices[i]];
+	return (uint8_t *) out;
+}
+
+/* From now on, the canvas has a word for each pixel instead of an index. */
+static int
+use_words(Gif *g)
+{
+	uint8_t *const canvas = words_for(g, g->canvas), *const saved = g->saved ? words_for(g, g->saved) : NULL;
+	free(g->canvas);
+	free(g->line);
+	g->canvas = canvas;
+	g->line = malloc(4 * g->width);
+	if (g->saved) {
+		free(g->saved);
+		g->saved = saved;
+		if (!saved)
+			return 413;
+	}
+	g->size = 4;
+	g->kind = GIF_WORDS;
+	return g->canvas && g->line ? 0 : 413;
+}
+
+/* Prepare the canvas and the palette for the next frame of an opaque
+ * animation. */
+static int
+prepare_video(Gif *g, Rect last)
+{
+	const Control control = g->header.control;
+	g->replaced = 0;
+	if (!g->canvas) {
+		if (!covers_all(g)) {
+			g->pixels = GIF_BGRA;
+			return 0;
+		}
+		g->kind = GIF_INDICES;
+		g->size = 1;
+		set_colors(g);
+		g->replaced = 1;
+		return 0;
+	}
+	/* The pixels of the last frame become transparent, unless this one
+	 * replaces them for ever. */
+	if (g->disposal == BACKGROUND && !rect_empty(last) &&
+		(control.disposal == PREVIOUS || !rect_contains(g->header.rect, last) || !has_no_holes(g)))
+		return GIF_OTHER;
+	if (g->kind == GIF_INDICES) {
+		if (same_colors(g) && !misses_colors(g))
+			return 0;
+		if (control.disposal != PREVIOUS && covers_all(g)) {
+			set_colors(g);
+			g->replaced = 1;
+			return 0;
+		}
+		const int status = use_words(g);
+		if (status)
+			return status;
+	}
+	for (int i = 0; i < COLORS; i++)
+		palette[i] = palette[i] ? video_color(palette[i]) : 0;
+	return 0;
+}
+
+/* ---- Canvases ---- */
+
+/* Draw the pixels of a row, over the canvas without the last frame. */
+static void
+draw_row(const Gif *g, int y, const uint8_t *base, const uint8_t *index, Span columns, uint16_t *marks)
+{
+	uint8_t *const row = g->canvas + y * g->size * g->width;
+	const int transparent = g->header.control.transparent;
+	if (g->kind == GIF_INDICES)
+		draw_part_indices(row, base, index, columns, marks, transparent);
+	else
+		draw_part((uint32_t *) row, (const uint32_t *) base, index, columns, marks, index ? transparent : 0);
 }
 
 int
@@ -505,6 +726,8 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 {
 	const Rect last = g->header.rect;
 	int status = read_indices(g, data, size);
+	if (!status && g->pixels == GIF_VIDEO)
+		status = prepare_video(g, last);
 	if (!status && !g->canvas)
 		status = reserve_canvas(g);
 	if (status)
@@ -519,19 +742,22 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 	const Span columns = { all.x, all.x + all.w };
 	const int words = MARK_WORDS(g->width);
 	for (int y = all.y; y < all.y + all.h; y++) {
-		uint32_t *const row = g->canvas + y * g->width;
 		uint16_t *const marks = g->marks + y * words;
-		const uint32_t *const base = base_row(g, y, last, columns);
+		const uint8_t *const base = base_row(g, y, last, columns);
 		int count;
 		const uint8_t *const index = indices_of(g, y, &count);
 		clear_marks(marks, columns);
 		const Span drawn = { count ? r.x : columns.start, count ? r.x + count : columns.start };
-		if (base != row) {
-			draw_part(row, base, NULL, (Span) { columns.start, drawn.start }, marks, 0);
-			draw_part(row, base, NULL, (Span) { drawn.end, columns.end }, marks, 0);
+		if (g->disposal > KEEP) {
+			draw_row(g, y, base, NULL, (Span) { columns.start, drawn.start }, marks);
+			draw_row(g, y, base, NULL, (Span) { drawn.end, columns.end }, marks);
 		}
-		draw_part(row, base, index, drawn, marks, control.transparent);
+		draw_row(g, y, base, index, drawn, marks);
 	}
+
+	/* The same indices are other colors now. */
+	if (g->replaced)
+		mark_all(g);
 
 	/* What differs from the saved canvas now */
 	if (g->disposal == PREVIOUS)
@@ -544,7 +770,7 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 		g->stale.end = r.y + r.h;
 	g->empty = g->empty && disposal != KEEP;
 	g->disposal = disposal;
-	*frame = (GifFrame) { control.delay, all, (const uint8_t *) g->canvas, g->marks };
+	*frame = (GifFrame) { control.delay, all, g->kind, g->canvas, g->words, g->known, g->marks };
 	return 0;
 }
 
@@ -580,8 +806,8 @@ gif_row(const Gif *g, int y, uint8_t *row)
 	const uint8_t *index = indices_of(g, y, &count);
 	const int x = count ? g->header.rect.x : 0, end = x + count;
 	/* Transparent colors are zero, and so is the canvas below them. */
-	clear_pixels(out, x);
-	clear_pixels(out + end, g->width - end);
+	clear_bytes(row, 4 * x);
+	clear_bytes(row + 4 * end, 4 * (g->width - end));
 	out += x;
 	for (; count >= GROUP; count -= GROUP, out += GROUP, index += GROUP)
 		look_up_group(out, index);

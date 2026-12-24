@@ -79,6 +79,22 @@ PROMISE(
 	needs(object(hidden, VP8_MACROBLOCKS(width, height)))
 	writes(whole(v), heap VP8_VARIABLES)
 );
+/* Brightness, and colors with half the stride and half as many rows. The last
+ * of these stand for a single column or row if the size is odd. */
+typedef struct {
+	const uint8_t *y, *u, *v;
+	int stride;
+} Vp8Planes;
+#define VP8_COLORS(stride, width, height) ((size_t) (stride) / 2 * (((height) - 1) >> 1) + (((width) + 1) >> 1))
+/* The same for such planes. hidden can be NULL. */
+int vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const uint8_t *hidden)
+PROMISE(
+	needs(VP8(v) && VP8_SIZES(width, height) && object(p, sizeof(*p)) && p->stride % 16 == 0 && p->stride >= width && p->stride <= 1 << 16)
+	needs(object(p->y, (size_t) p->stride * (height - 1) + width))
+	needs(object(p->u, VP8_COLORS(p->stride, width, height)) && object(p->v, VP8_COLORS(p->stride, width, height)))
+	needs(hidden == NULL || object(hidden, VP8_MACROBLOCKS(width, height)))
+	writes(whole(v), heap VP8_VARIABLES)
+);
 /* The same for an opaque picture with separate brightness and colors. These
  * planes consist of complete macroblocks, and follow each other: brightness,
  * then U and V with half the stride and half as many rows. */
