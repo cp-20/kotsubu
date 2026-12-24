@@ -3,10 +3,12 @@
 #pragma once
 #include "codec.h"
 #include "contracts.h"
+#include "jpeg-data.h"
 #include "jpeg-types.h"
 #include "planes.h"
 
-enum { JPEG_MORE = 100 };
+/* Instead of a status: more of the file is necessary, or this reader can't read it */
+enum { JPEG_MORE = 100, JPEG_RARE = 101 };
 
 /* ---- What a reader knows ---- */
 
@@ -93,6 +95,7 @@ typedef struct JpegReader {
 	int behind;                    /* a row needs samples from the next MCU */
 	int started;                   /* the first scan */
 	int buffered;                  /* there are several scans */
+	int looked_ahead;              /* look_ahead() has seen all of them */
 	int most_kept;                 /* room for so many, see below */
 	size_t memory;                 /* for coefficients */
 	uint8_t unused[MOST_SCANS];    /* progressive scans that change nothing */
@@ -103,10 +106,14 @@ typedef struct JpegReader {
 	int quant_known;
 	uint16_t quant[4][64];
 	int interval;                  /* MCUs between restart markers, or 0 */
-	int jfif, adobe, orientation;
-	int profile_parts;             /* the segments of a color profile */
-	size_t profile[256], profile_size[256];
+	int jfif;
+	int adobe;                     /* the transform of its programs, and 1 */
+	JpegData data;                 /* the orientation and the color profile */
+	int late_adobe;                /* the same behind the first scan */
+	unsigned late_profiles;
 	unsigned scans;
+	int behind_scan;               /* the last segment was one */
+	size_t first_data;             /* of the first scan */
 	int scanning, skipping;        /* the current scan */
 	int keeping;                   /* so many are kept */
 	int base;                      /* the first row of MCUs in memory */
@@ -207,7 +214,7 @@ typedef struct JpegReader {
 #define RESULT_START(img) pointer((img)->frame), pointer((img)->planes), pointer((img)->filter)
 /* and afterwards: the numbers of the reader, */
 #define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input)
-#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, profile_size), whole((r)->codes)
+#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, late_profiles), whole((r)->codes)
 #define ALL_SEEN(r) SEEN(r, 0), SEEN(r, 1), SEEN(r, 2), SEEN(r, 3)
 #define SEEN(r, i) FIELDS(&(r)->component[i], quant, seen)
 /* and its memory. A loop accepts only one place behind each condition. */
@@ -263,9 +270,10 @@ PROMISE(
 
 /* Continue with what was added to img->src since the last time. It has to
  * start with the first marker. whole: there won't be more. Returns 0 once
- * the result is complete, JPEG_MORE if it isn't, 413 if it is too large, or
- * 415 for everything that is left to libjpeg. That includes damaged files,
- * except for large ones with several scans. Those return 422.
+ * the result is complete, JPEG_MORE if it isn't, 413 if it is too large, 415 for
+ * files of a kind that nobody reads here, and 422 if something is wrong. For
+ * JPEG_RARE, read a whole file with this. If it was one, it is of a rare kind.
+ * Before the end of the file, a status only says that this can't go on.
  * Proof: cases FOR_PLANES */
 int jpeg_reader_push(JpegReader *r, Image *img, int whole)
 PROMISE(

@@ -283,8 +283,7 @@ output back to the library.
 A progressive JPEG file, or another one with several scans, is of a rare kind
 if it has arithmetic coding, lossless compression, 12 bits per sample, more
 than 128 scans or unusual sampling factors, like more samples for a color
-than for the brightness. The same is true if its headers have harmless
-mistakes, like an unknown version of JFIF.
+than for the brightness.
 
 Each sampling factor has to divide the largest one in its direction. Files with
 factors like 3, 2 and 1 raise `UNSUPPORTED_FORMAT`. libjpeg-turbo can't read them
