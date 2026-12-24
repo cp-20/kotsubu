@@ -191,10 +191,12 @@ a profile to the pixels. It ignores those of other formats.
 These kinds of files are not supported:
 
 - JPEG with two components, or without its height in the header.
+- GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
   floating-point numbers of 16 or 64 bits or in tiles, with 16-bit CMYK, or
   with ZSTD, LZMA, LERC or JBIG compression.
-- BMP from OS/2 2.x, or with RLE24, JPEG or PNG data.
+- BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
+  or PNG data.
 - HEIF with other codecs than HEVC and AV1.
 
 ### SVG

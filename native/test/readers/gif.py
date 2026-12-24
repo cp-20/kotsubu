@@ -383,7 +383,8 @@ def broken():
     one = lambda data=good, x=0, w=2, bits=2: image(x, 0, w, 1, data, bits)
     simple = lambda *blocks, **options: gif(2, 1, *blocks, table=table, **options)
 
-    yield "the version is 87a or 89a", simple(one(), version=b"GIF88a")
+    # The kind of a file comes from its first bytes.
+    yield "TIFF, AVIF, HEIC and SVG files", simple(one(), version=b"GIF88a")
     for w, h in [(0, 0), (0, 1), (2, 0)]:
         yield "the logical screen has a width and a height", gif(w, h, image(0, 0, w, h, b"" if w * h == 0 else good), table=table)
     yield "each block is an image, an extension or the trailer", simple(one(), b"\0")
@@ -405,8 +406,8 @@ def broken():
     yield "there is an index for each pixel", simple(one(lzw([0], 2, end=False)))
     yield "there is an index for each pixel", simple(one(b""))
     yield "there is an index for each pixel", gif(65535, 65535, image(0, 0, 65535, 65535, good), table=table)
-    yield "there is an image", simple()
-    yield "there is an image", simple(control(), TEXT)
+    yield "GIF without an image", simple()
+    yield "GIF without an image", simple(control(), TEXT)
     yield "nothing is missing at the end", simple(one(), end=b"")
 
 

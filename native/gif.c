@@ -77,9 +77,10 @@ scan_gif(Image *img, GifScan *s)
 		}
 		default:
 			/* The trailer is 0x3b. Browsers also stop at any other byte,
-			 * and show the frames in front of it. */
+			 * and show the frames in front of it. A file without a frame
+			 * can be valid, but there is nothing to show. */
 			s->trailer = 1;
-			return s->count ? 0 : 422;
+			return s->count ? 0 : p[i - 1] == 0x3b ? 415 : 422;
 		}
 		s->block = p[s->pos];
 		s->start = s->pos;

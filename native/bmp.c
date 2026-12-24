@@ -111,7 +111,8 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 	b->w = w;
 	b->h = h;
 	const int depth = b->depth;
-	if (packing > ALPHA_MASKS || packing == JPEG || packing == PNG)
+	/* Only Windows CE has 2 bits for each pixel. */
+	if (packing > ALPHA_MASKS || packing == JPEG || packing == PNG || (depth == 2 && packing == RGB))
 		return 415;
 	if (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32)
 		return 422;

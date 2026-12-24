@@ -265,6 +265,9 @@ def chosen_cases():
     # More indices than the row has left
     yield Case(bmp(2, 2, 8, bytes([0, 4, 1, 2, 3, 3, 0, 0, 2, 1, 0, 1]), 40, 1, table=colors[:4], used=4), 2, 2,
                [c[1], c[1], c[1], c[2]], ["long", "long absolute mode"])
+    # The picture ends if a delta goes behind its top.
+    yield Case(bmp(2, 2, 8, bytes([2, 1, 0, 2, 0, 3, 2, 2, 0, 1]), 40, 1, table=colors[:4], used=4), 2, 2,
+               [BLACK, BLACK, c[1], c[1]], ["holes"])
     # Masks for alpha
     yield Case(bmp(2, 1, 32, struct.pack("<II", 0x123456, 0xFF), 124, 3, (0xFF0000, 0xFF00, 0xFF, 0xFF000000)), 2, 1,
                [(0, 0, 0, 0)] * 2, ["no alpha"])
@@ -309,7 +312,8 @@ def broken():
         yield "there is one plane", bmp(1, 1, 24, pixels, planes=planes)
     for w, h in [(0, 1), (1, 0), (-1, 1)]:
         yield "the picture has a width and a height", bmp(w, h, 24, pixels)
-    for bits, compression in [(0, 0), (2, 0), (5, 0), (64, 0), (4, 1), (8, 2), (8, 3), (24, 3), (24, 7)]:
+    yield "BMP from Windows CE with 2 bits for each pixel", bmp(1, 1, 2, pixels, table=table)
+    for bits, compression in [(0, 0), (5, 0), (2, 3), (64, 0), (4, 1), (8, 2), (8, 3), (24, 3), (24, 7)]:
         yield "the compression allows this number of bits", bmp(1, 1, bits, pixels, compression=compression, masks=[1, 2, 4], table=table)
     yield "the compression allows this number of bits", bmp(1, 1, 16, pixels, 12)
     for bits, compression in [(8, 1), (4, 2)]:
@@ -328,8 +332,7 @@ def broken():
     yield "nothing is missing at the end", bmp(2 ** 31 - 1, 2 ** 31 - 1, 1, pixels, table=table)
     for codes in [[1, 0], [2, 0, 0, 0, 1, 0]]:
         yield "the last row is complete", bmp(2, 2, 8, bytes(codes), 40, 1, table=table, used=2)
-    for right, up in [(3, 0), (0, 3)]:
-        yield "a delta stays inside of the picture", bmp(2, 2, 8, bytes([0, 2, right, up, 0, 1]), 40, 1, table=table, used=2)
+    yield "a delta stays inside of its row", bmp(2, 2, 8, bytes([0, 2, 3, 0, 0, 1]), 40, 1, table=table, used=2)
 
 
 def changed(data):
