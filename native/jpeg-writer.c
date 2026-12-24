@@ -725,7 +725,7 @@ find_bits(uint32_t *bits, const Code *codes, int type)
 
 typedef struct {
 	Output *out;
-	uint64_t bits;                 /* the lowest `count` ones aren't written yet */
+	uint64_t bits;                 /* the highest `count` ones aren't written yet, and the others are 0 */
 	unsigned count;                /* less than 8 */
 } BitWriter;
 
@@ -766,41 +766,46 @@ enum { AT_ONCE = 1024, ROOM = 3 * AT_ONCE + 16 };
 INLINE uint8_t *
 append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
 {
-	w->bits = w->bits << n | bits;
-	w->count += n;
-	const uint64_t all = w->bits << (-w->count & 63);
-	memcpy(p - 8, &all, 8);
-	p -= w->count >> 3;
-	w->count &= 7;
-	return p;
+	/* V8 has a single instruction for a rotation, and two for a shift. */
+	const unsigned all = w->count + n;
+	w->bits |= __builtin_rotateright64(bits, all);
+	memcpy(p - 8, &w->bits, 8);
+	w->bits <<= all & 56;
+	w->count = all & 7;
+	return p - (all >> 3);
 }
+
+/* The bits of token i in t, and how many there are in the lowest byte of e */
+#define TOKEN(i) const uint32_t e##i = bits[t##i >> plain & ((1 << (16 - plain)) - 1)], v##i = e##i >> 8 | (t##i & ((1 << plain) - 1))
 
 /* The bits of n tokens, at most AT_ONCE. Returns where they start. */
 INLINE uint8_t *
 pack(BitWriter *writer, const uint16_t *tokens, int n, const uint32_t *bits, uint8_t *p, int plain)
 {
 	BitWriter w = *writer;
-#define ENTRY(i) const uint32_t e##i = bits[plain == PLAIN ? ((const uint8_t *) tokens)[2 * i + 1] : tokens[i] >> plain], \
-	v##i = e##i >> 8 | (plain == PLAIN ? ((const uint8_t *) tokens)[2 * i] : tokens[i] & ((1 << plain) - 1))
 	for (; n >= 4; n -= 4, tokens += 4) {
-		ENTRY(3);
-		ENTRY(2);
-		ENTRY(1);
-		ENTRY(0);
-		const uint64_t a = (uint64_t) v0 << (e1 & 63) | v1, b = (uint64_t) v2 << (e3 & 63) | v3;
+		uint64_t four;
+		memcpy(&four, tokens, 8);
+		IN_ORDER(four);
+		const uint32_t t0 = (uint32_t) four, t1 = t0 >> 16, t2 = four >> 32, t3 = t2 >> 16;
+		TOKEN(0);
+		TOKEN(1);
+		TOKEN(2);
+		TOKEN(3);
+		const uint64_t a = __builtin_rotateleft64(v0, e1) | v1, b = __builtin_rotateleft64(v2, e3) | v3;
 		const unsigned size_a = (e0 + e1) & 255, size_b = (e2 + e3) & 255;
 		/* Two tokens have at most 48 bits. */
 		if (size_a + size_b > 56) {
 			p = append_bits(&w, p, a, size_a);
 			p = append_bits(&w, p, b, size_b);
 		} else
-			p = append_bits(&w, p, a << (size_b & 63) | b, size_a + size_b);
+			p = append_bits(&w, p, __builtin_rotateleft64(a, size_b) | b, size_a + size_b);
 	}
 	for (; n; n--, tokens++) {
-		ENTRY(0);
+		const uint32_t t0 = *tokens;
+		TOKEN(0);
 		p = append_bits(&w, p, v0, e0 & 255);
 	}
-#undef ENTRY
 	*writer = w;
 	return p;
 }
@@ -834,7 +839,7 @@ write_tokens(BitWriter *w, const uint16_t *tokens, int n, const uint32_t *bits, 
 static int
 end_bits(BitWriter *w)
 {
-	const uint8_t last = (uint8_t) (w->bits << (8 - w->count) | 255 >> w->count);
+	const uint8_t last = (uint8_t) (w->bits >> 56 | 255 >> w->count);
 	return !w->count || add_bytes(w->out, &last + 1, 1);
 }
 
