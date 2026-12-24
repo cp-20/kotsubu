@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <tiffio.h>
+#include "tiff-tags.h"
 
 /* libtiff calls these functions of libwebp for writing files, which nothing
  * here does. The linker replaces them, or all of the encoder would be linked. */
@@ -208,6 +209,8 @@ first_page(Image *img, TIFF *t)
 int
 decode_tiff(Image *img)
 {
+	if (!tiff_tags(img->src, img->len))
+		return 413;
 	Input in = { img->src, img->len, 0 };
 	TIFFOpenOptions *opts = TIFFOpenOptionsAlloc();
 	if (!opts)

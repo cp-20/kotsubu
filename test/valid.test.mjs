@@ -235,6 +235,43 @@ for (const [name, file] of Object.entries(files)) test(`read a TIFF file with ${
     assert.deepEqual((await lite.convert(file, { format: "png" })).data, expected.data);
 });
 
+// The same kind of file with values of any type, [tag, type, values], with both orders of
+// bytes, and with the larger numbers of BigTIFF files. Its data starts at byte 16.
+const [BYTE, SHORT, LONG, UNDEFINED] = [1, 3, 4, 7];
+function tiffOf(tags, data, big, large) {
+    const number = (n, size) => {
+        const all = Buffer.alloc(8);
+        all[big ? "writeBigUInt64BE" : "writeBigUInt64LE"](BigInt(n));
+        return big ? all.subarray(8 - size) : all.subarray(0, size);
+    };
+    const wide = large ? 8 : 4, start = 16 + data.length, more = [];
+    let free = start + (large ? 8 : 2) + tags.length * (4 + 2 * wide) + wide;
+    const list = tags.map(([tag, type, values]) => {
+        const all = Buffer.concat([...values].map(n => number(n, { [SHORT]: 2, [LONG]: 4 }[type] ?? 1)));
+        const place = all.length > wide ? number(free, wide) : Buffer.concat([all, Buffer.alloc(wide - all.length)]);
+        if (all.length > wide) more.push(all), free += all.length;
+        return Buffer.concat([number(tag, 2), number(type, 2), number(values.length, wide), place]);
+    });
+    const head = Buffer.concat([Buffer.from(big ? "MM" : "II"), number(large ? 43 : 42, 2), ...large ? [number(8, 2), number(0, 2)] : [], number(start, wide), Buffer.alloc(8)]);
+    return Buffer.concat([head.subarray(0, 16), data, number(tags.length, large ? 8 : 2), ...list, Buffer.alloc(wide), ...more]);
+}
+
+test("a TIFF file can have tags that the picture doesn't need", async () => {
+    const picture = [[256, SHORT, [60]], [257, SHORT, [40]], [258, SHORT, [8, 8, 8]], [259, SHORT, [1]], [262, SHORT, [2]],
+        [273, LONG, [0, 1].map(i => 16 + 3600 * i)], [277, SHORT, [3]], [278, SHORT, [20]], [279, LONG, [3600, 3600]]];
+    const color = [34675, UNDEFINED, icc], much = [34675, UNDEFINED, Buffer.concat([icc, Buffer.alloc(300000)])];
+    // Copyright, a tag that nobody knows, another width, and other places of the strips
+    const needless = [[33432, BYTE, Buffer.alloc(99, 65)], [50000, LONG, Array(9).fill(7)], [256, SHORT, [30]], [273, LONG, [20, 20]]];
+    for (const big of [false, true]) for (const large of [false, true]) {
+        const file = (...tags) => tiffOf([...picture, ...tags], colors, big, large);
+        await same(file(), strip(colors), { format: "png" });
+        await same(file(...needless, ...needless), file(), { format: "png" });
+        await same(file(much), file());
+        await same(file(...needless, color, color), file(color));
+        assert(Buffer.from((await convert(file(...needless, color))).data).includes(icc));
+    }
+});
+
 /* ---- SVG ---- */
 
 const drawing = (more = "", name = "svg", space = "http://www.w3.org/2000/svg", color = "#00f") =>
