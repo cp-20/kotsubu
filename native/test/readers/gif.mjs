@@ -4,14 +4,10 @@
 // These programs and our package have to show the same as the definition. Other files break a single rule, or
 // have random changes.
 import { alike, bySharp, check, defined, each, encoded, ffmpeg, finish, oursMoving, reason, table } from "./programs.mjs";
-import { chance } from "./sources.mjs";
+import { chance, many } from "./sources.mjs";
 import sharp from "sharp";
 
-const { some, one } = chance(89);
-const often = percent => some(1000) < 10 * percent;
-const between = (from, to) => from + some(to - from + 1);
-const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
-const noise = n => Buffer.from(many(n, () => some(256)));
+const { some, one, between, often, noise } = chance(89);
 
 // What programs do in their own way. Their screens only count for files without any of this. Each habit has to
 // matter for some file, or it doesn't belong here.

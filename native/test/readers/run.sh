@@ -14,6 +14,12 @@ for name in "$@"; do
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
             -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
     fi
+    # The decoder of libwebp, which has its own reader for containers. sharp uses the one of the demuxer.
+    if [ "$name" = webp ]; then
+        mkdir -p build/readers/webp
+        emcc -O2 "${BUILD_DIR:-native/build}/prefix/lib/libwebp.a" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node \
+            -sEXPORTED_FUNCTIONS=_malloc,_free,_WebPDecodeRGBA,_WebPFree -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/webp/libwebp.mjs
+    fi
     if [ -f "native/test/readers/$name.mjs" ]; then
         node "native/test/readers/$name.mjs"
     else

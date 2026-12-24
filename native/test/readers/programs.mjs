@@ -1,9 +1,10 @@
 // What programs say about image files, to compare them: the definitions in native/proofs/Spec, the built
 // package, ffmpeg, and sharp (libvips with libnsgif, libwebp, libpng, ...)
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import { readPng } from "./sources.mjs";
@@ -39,10 +40,10 @@ export async function each(list, run) {
 
 // What the definitions say about each file: a movie, or why there is none (native/proofs/Show.lean)
 export async function defined(files) {
-    const found = [];
-    for (const some of parts(files, 200))
-        found.push(...await named(some, names => execFileSync(show, names, { encoding: "utf8", maxBuffer: 1 << 29 }).trim().split("\n").map(line => JSON.parse(line))));
-    return found;
+    return (await each(parts(files, 50), some => named(some, async names => {
+        const { stdout } = await promisify(execFile)(show, names, { encoding: "utf8", maxBuffer: 1 << 29 });
+        return stdout.trim().split("\n").map(line => JSON.parse(line));
+    }))).flat();
 }
 export const reason = movie => movie.damaged ?? movie.unsupported ?? movie.undefined;
 
@@ -62,11 +63,11 @@ const asked = (files, run) => each(files, file => run(file).catch(error => {
 // Each file without losses: { w, h, pixels }, or { error } with its code
 export const ours = (files, options) => asked(files, async file => readPng(Buffer.from((await convert(file, { format: "png", ...options })).data))[0]);
 
-// The same for all pictures of an animation, as a WebP file that sharp reads: { w, h, screens, times, plays, frames }.
+// The same for all pictures of an animation, as a WebP file that sharp reads: { w, h, screens, times, plays, frames, file }.
 // `frames` is what the package says.
 export const oursMoving = files => asked(files, async file => {
     const { data, frames } = await convert(file, { format: "webp", quality: 100 });
-    return { ...await screens(Buffer.from(data)), frames };
+    return { ...await screens(Buffer.from(data)), frames, file: Buffer.from(data) };
 });
 
 // Why our package may refuse a file of an unsupported kind (`Request.Reason` in Contract.lean). If a file is
@@ -110,6 +111,20 @@ export async function ffmpeg(files, demuxer, strict = false) {
         return found ?? (half ? [...await read(some.slice(0, half)), ...await read(some.slice(half))] : [null]);
     };
     return (await each(parts(files, 16), read)).flat();
+}
+
+// The same for files which only have one picture, all of them with a single process: only the pixels, or null for an error.
+// ffmpeg numbers its pictures like the files. But if it finds a fault after it has a picture, for example in its
+// alpha, it writes that picture anyway, with the number behind the last good one. So there are two more files in front of
+// each file: a good one, and one that nobody can read, whose number catches such pictures.
+export async function ffmpegStills(files, good, codec, { filter = "null", layout = "rgba" } = {}) {
+    if (!files.length) return [];
+    return named(files.flatMap(file => [good, Buffer.from("none"), file]), async names => {
+        const folder = dirname(names[0]), start = ["-f", "image2", "-framerate", "1", "-start_number", "0"];
+        await run([...start, "-c:v", codec, "-i", join(folder, "%d"), "-noautoscale", "-fps_mode", "passthrough", "-vf", filter, "-pix_fmt", layout,
+            "-c:v", "rawvideo", "-f", "image2", "-frame_pts", "1", join(folder, "%d.raw")]);
+        return files.map((_, i) => `${names[3 * i + 2]}.raw`).map(name => existsSync(name) ? readFileSync(name) : null);
+    });
 }
 
 // A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.

@@ -4,13 +4,9 @@
 // of ffmpeg and our package have to show the same as the definition. Other files break a single rule, or
 // have random changes.
 import { check, defined, distances, each, encoded, ffmpeg, finish, light, nearest, ours, reason, reasons, right, table } from "./programs.mjs";
-import { chance } from "./sources.mjs";
+import { chance, many } from "./sources.mjs";
 
-const { some, one } = chance(89);
-const often = percent => some(100) < percent;
-const between = (from, to) => from + some(to - from + 1);
-const many = (n, make) => Array.from({ length: n }, make);
-const noise = n => Buffer.from(many(n, () => some(256)));
+const { some, one, often, between, noise } = chance(89);
 
 // What ffmpeg does in its own way. Its pictures only count for files without any of this. Each habit has to
 // matter for some file, or it doesn't belong here.
@@ -75,7 +71,7 @@ function numbers(count, known) {
 // Codes of "Bitmap Compression", and the index of each pixel, from the lowest row to the highest one. Some have no code.
 function codes(w, h, bits, known, odd) {
     const data = [], found = Array(w * h).fill(null), simple = often(40);
-    const pack = values => bits === 8 ? values : many(values.length >> 1, (_, i) => values[2 * i] << 4 | values[2 * i + 1]);
+    const pack = values => bits === 8 ? values : many(values.length >> 1, i => values[2 * i] << 4 | values[2 * i + 1]);
     for (let x = 0, y = 0; y < h;) {
         const left = w - x, last = y === h - 1;
         if (!left || !simple && often(5)) {
@@ -97,7 +93,7 @@ function codes(w, h, bits, known, odd) {
                 data.push(0, count, ...stored, ...Array(stored.length % 2).fill(0));
             } else {
                 data.push(count, ...pack(values));
-                values = many(count, (_, i) => values[i % values.length]);
+                values = many(count, i => values[i % values.length]);
             }
             if (count > left) odd.add("long");
             values.slice(0, left).forEach((value, i) => { found[y * w + x + i] = value; });
@@ -124,7 +120,7 @@ function indexed() {
         used = often(80) ? count : 0;
         if (!used) odd.add("short table");
     } else if (size > 12 && often(30)) used = one([most, most + 5, 2 ** 32 - 1]);
-    const known = many(count, (_, i) => i);
+    const known = many(count, i => i);
     if (count < most && often(10)) {
         odd.add("index");
         known.push(between(count, most - 1));
@@ -133,7 +129,7 @@ function indexed() {
     let pixels, found;
     if (compression) {
         [pixels, found] = codes(w, h, bits, known, odd);
-        found = many(w * h, (_, i) => found[(h - 1 - Math.floor(i / w)) * w + i % w]);
+        found = many(w * h, i => found[(h - 1 - Math.floor(i / w)) * w + i % w]);
     } else {
         found = numbers(w * h, known);
         pixels = rows(w, h, bits, found, down, often(80));
@@ -154,9 +150,9 @@ function randomMasks(bits, four) {
         const masks = one(usual[bits]);
         return [...masks, four && often(50) ? (2 ** bits - 1 ^ masks[0] ^ masks[1] ^ masks[2]) >>> 0 : 0];
     }
-    const cuts = many(bits + 1, (_, i) => i);
+    const cuts = many(bits + 1, i => i);
     while (cuts.length > 5) cuts.splice(some(cuts.length), 1);
-    const masks = many(4, (_, i) => 2 ** cuts[i + 1] - 2 ** cuts[i]).map(mask => [some(1000), mask]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
+    const masks = many(4, i => 2 ** cuts[i + 1] - 2 ** cuts[i]).map(mask => [some(1000), mask]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
     return [...masks.slice(0, 3), four && often(70) ? masks[3] : 0];
 }
 
@@ -187,7 +183,7 @@ function direct() {
 
 // Files for features that are rare
 function chosen() {
-    const colors = many(16, (_, i) => [17 * i, 0, 255 - 17 * i]), c = colors.map(color => [...color, 255]), all = many(16, (_, i) => i), four = { size: 40, compression: 1, colors: colors.slice(0, 4), used: 4 };
+    const colors = many(16, i => [17 * i, 0, 255 - 17 * i]), c = colors.map(color => [...color, 255]), all = many(16, i => i), four = { size: 40, compression: 1, colors: colors.slice(0, 4), used: 4 };
     const file = (w, h, data, pixels, ...odd) => ({ w, h, data, pixels, odd: new Set(odd) });
     const run = (w, h, bytes, more) => bmp(w, h, 8, Buffer.from(bytes), { ...four, ...more });
     return [
@@ -310,7 +306,7 @@ async function compareBroken() {
     table(kinds, { ffmpeg: await each(files, async file => (await byFfmpeg([file], true))[0]), "our package": own });
 
     // Each part of a file ends too early, if there is more missing than the 3 bytes that fill up the last row.
-    const whole = bmp(5, 3, 8, rows(5, 3, 8, many(15, (_, i) => i)), { colors: many(256, (_, i) => [i, i, i]) }), sizes = many(whole.length - 2, (_, i) => i + 2);
+    const whole = bmp(5, 3, 8, rows(5, 3, 8, many(15, i => i)), { colors: many(256, i => [i, i, i]) }), sizes = many(whole.length - 2, i => i + 2);
     (await defined(sizes.map(size => whole.subarray(0, size)))).forEach((movie, i) =>
         check((reason(movie) === "nothing is missing at the end") === sizes[i] < whole.length - 3, `the definition says ${reason(movie)} about the first ${sizes[i]} bytes`, whole));
 

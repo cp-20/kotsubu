@@ -2,24 +2,29 @@
 import { deflateSync, inflateSync } from "node:zlib";
 import { apngOf, chunk, riff } from "../../../test/inputs.mjs";
 
-// Random numbers below n, and random members of a list
+export const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+
+// Random numbers below n or between two others, random members of a list, something that happens so often, and random bytes
 export function chance(seed) {
     const some = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
-    return { some, one: list => list[some(list.length)] };
+    return {
+        some, one: list => list[some(list.length)], between: (from, to) => from + some(to - from + 1), often: percent => some(1000) < 10 * percent,
+        noise: n => Buffer.from(many(n, () => some(256))),
+    };
 }
 
 // Pixels with noise, few colors, slopes or a single color. Alpha can be the same everywhere, or change with
 // the place, or be less for a few pixels, or be anything. With `simple`, pixels are opaque or transparent, and have at most 255 colors.
 export function pixels({ some, one }, w, h, { simple, opaque } = {}) {
     const color = () => [some(256), some(256), some(256)];
-    const kind = some(4), alpha = opaque ? 0 : some(simple ? 4 : 5), colors = Array.from({ length: 1 + some(80) }, color);
-    const all = Buffer.alloc(4 * w * h), steps = [some(9) - 4, some(9) - 4, some(5) - 2], many = Array.from({ length: 255 }, color);
+    const kind = some(4), alpha = opaque ? 0 : some(simple ? 4 : 5), colors = many(1 + some(80), color);
+    const all = Buffer.alloc(4 * w * h), steps = [some(9) - 4, some(9) - 4, some(5) - 2], palette = many(255, color);
     let now = colors[0];
     for (let y = 0; y < h; y++)
         for (let x = 0; x < w; x++) {
-            if (kind === 0) now = simple ? one(many) : color();
+            if (kind === 0) now = simple ? one(palette) : color();
             if (kind === 1 && !some(5)) now = one(colors);
-            if (kind === 2) now = simple ? many[steps[0] * x + steps[1] * y & 127] : steps.map((step, i) => colors[0][i] + step * x + steps[(i + 1) % 3] * y + some(2) & 255);
+            if (kind === 2) now = simple ? palette[steps[0] * x + steps[1] * y & 127] : steps.map((step, i) => colors[0][i] + step * x + steps[(i + 1) % 3] * y + some(2) & 255);
             all.set([...now, [255, 255, x + y & 4 ? 255 : 0, some(20) ? 255 : some(simple ? 1 : 256), some(256)][alpha]], 4 * (w * y + x));
         }
     return all;
