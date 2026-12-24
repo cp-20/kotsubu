@@ -41,47 +41,44 @@ def Ycc.full (c : Ycc) : Ycc :=
 
 /- ---- What a decoder may do ---- -/
 
-/-- A number that a decoder knows up to rounding: anything from `low` to `high` -/
-structure Span where
-  low : Rat
-  high : Rat
-  deriving Repr, DecidableEq, Inhabited
+/-- The whole numbers that a decoder can have instead of this one: the nearest one, and others
+    that are up to `more` farther away than 1 / 2. In the middle between two whole numbers, both
+    are the nearest one. -/
+def near (x : Rat) (more : Rat := 0) : List Int :=
+  let first := (x - 1 / 2 - more).ceil
+  (List.range ((x + 1 / 2 + more).floor + 1 - first).toNat).map fun (i : Nat) => first + i
 
-/-- The nearest whole number. In the middle between two of them, both are possible. -/
-def Span.whole (s : Span) : Span := ⟨(s.low - 1 / 2).ceil, (s.high + 1 / 2).floor⟩
+#guard [100, 100.25, 100.5, 100.75].map (near ·) == [[100], [100], [100, 101], [101]] && near 100.47 0.04 == [100, 101]
 
-#guard [100, 100.25, 100.5, 100.75].map (fun x => (Span.mk x x).whole) == [⟨100, 100⟩, ⟨100, 100⟩, ⟨100, 101⟩, ⟨101, 101⟩]
+/-- All ways to take one member of each list -/
+def choices : List (List α) → List (List α)
+  | [] => [[]]
+  | values :: others => values.flatMap fun value => (choices others).map (value :: ·)
 
-/-- A color up to rounding -/
+#guard choices [[1, 2], [3], [4, 5]] == [[1, 3, 4], [1, 3, 5], [2, 3, 4], [2, 3, 5]]
+
+/-- The levels that a pixel can have for each of its colors -/
 structure Shade where
-  r : Span
-  g : Span
-  b : Span
+  r : List Int
+  g : List Int
+  b : List Int
   deriving Repr, DecidableEq, Inhabited
 
-/-- The color for brightness and differences. A decoder rounds these to whole numbers first,
-    and has whole coefficients. So the level that it takes is up to 0.54 from the exact color
-    of its whole numbers, and not only 1 / 2. This is so for all 2^24 of them, for our code
-    and libwebp's. -/
-def shaded (y cb cr : Span) : Shade :=
-  -- There is more red for a larger cr, more blue for a larger cb, and less green for both.
-  let least := (Ycc.mk y.low cb.low cr.low).light
-  let most := (Ycc.mk y.high cb.high cr.high).light
-  let green (y : Rat) (cb cr : Rat) := (Ycc.mk y cb cr).light.g
-  let wide (low high : Rat) : Span := ⟨low - 0.04, high + 0.04⟩
-  ⟨wide least.r most.r, wide (green y.low cb.high cr.high) (green y.high cb.low cr.low), wide least.b most.b⟩
+/-- The color for brightness and differences that are whole numbers in a decoder. It also has
+    whole coefficients, so the level that it takes is up to 0.54 from the exact color, and not
+    only 1 / 2. This is so for all 2^24 of these numbers, for our code and libwebp's. -/
+def Ycc.shade (c : Ycc) : Shade := ⟨near c.light.r 0.04, near c.light.g 0.04, near c.light.b 0.04⟩
 
 /-- Inks for printing: each one holds back light, and black holds back all
     colors. Adobe's programs store what remains, and not the amount of ink. -/
-def printed (inverted : Bool) (c m y k : Span) : Shade :=
-  let rest (ink : Span) : Span := if inverted then ink else ⟨255 - ink.high, 255 - ink.low⟩
-  let color (ink : Span) : Span := ⟨(rest ink).low * (rest k).low / 255, (rest ink).high * (rest k).high / 255⟩
+def printed (inverted : Bool) (c m y k : List Int) : Shade :=
+  let rest (ink : Int) : Rat := if inverted then ink else 255 - ink
+  let color (inks : List Int) := inks.flatMap fun ink => k.flatMap fun black => near (rest ink * rest black / 255)
   ⟨color c, color m, color y⟩
 
-/-- Has a pixel this color? Each number is the nearest level. -/
+/-- Has a pixel one of these colors? -/
 def Color.shows (c : Color) (s : Shade) : Bool :=
-  [(c.r, s.r), (c.g, s.g), (c.b, s.b)].all fun (level, span) =>
-    span.low - 1 / 2 ≤ level.toNat && level.toNat ≤ span.high + 1 / 2
+  [(c.r, s.r), (c.g, s.g), (c.b, s.b)].all fun (level, levels) => levels.contains (level.toNat : Int)
 
 /- ---- Samples for several pixels ---- -/
 

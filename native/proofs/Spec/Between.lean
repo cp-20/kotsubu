@@ -91,17 +91,17 @@ def Component.flat (c : Component) (n : Nat) (coarse : Bool) : Grid (Option Int)
     if (List.range 64).all fun k => k = 0 || n ≤ k % 8 || n ≤ k / 8 || strengths[k]! = 0 then some strengths[0]! else none
 
 /-- Did a decoder make these samples as T.81 says? Each one is a whole number next to the exact
-    one, and the nearest one in a flat square. Two flat squares side by side only have different
-    samples if they have different levels.
-
-    A square with waves can be a level off everywhere, also where all exact samples are white. -/
+    one, and the nearest one in a flat square. So where the exact one is whole, like that of
+    everything that is as bright as possible, there is no other choice. Two flat squares side by side
+    only have different samples if they have different levels. -/
 def Photo.reads (p : Photo) (c : Component) (part : Part) : Bool :=
   let exact := p.samples c part.n part.coarse
   let squares := c.flat part.n part.coarse
   let flat : Grid (Option Int) := .make exact.w exact.h fun x y => squares.at (x / part.n) (y / part.n)
   part.samples.w = exact.w && part.samples.h = exact.h && part.samples.values.all (· < 2 ^ p.bits) &&
   everywhere exact.w exact.h (fun x y =>
-    distance (part.samples.at x y) (exact.at x y / p.unit) ≤ if (flat.at x y).isSome then 0.501 else 1) &&
+    let error := distance (part.samples.at x y) (exact.at x y / p.unit)
+    if (flat.at x y).isSome then error ≤ 0.501 else error < 1) &&
   part.samples.calm flat
 
 /-- Did it read all planes of a photo? -/
@@ -119,22 +119,25 @@ def Photo.claims (p : Photo) (lossy : Bool) (b : Between) : Claims :=
       p.across * b.n % (c.across * part.n) = 0 && c.across * part.n ≤ p.across * b.n &&
       p.down * b.n % (c.down * part.n) = 0 && c.down * part.n ≤ p.down * b.n)]
 
-/-- What a decoder has for each pixel of a photo: a number from each plane -/
-def Photo.numbers (p : Photo) (b : Between) : Grid (List Span) :=
+/-- What a decoder can have for each pixel of a photo: a number from each plane -/
+def Photo.numbers (p : Photo) (b : Between) : Grid (List (List Int)) :=
   sampled ((p.w * b.n + 7) / 8) ((p.h * b.n + 7) / 8) <| (p.components.zip b.parts).map fun (c, part) =>
     { samples := part.samples.map fun (sample : Nat) => (sample : Rat), smooth := part.smooth
       right := p.across * b.n / (c.across * part.n), down := p.down * b.n / (c.down * part.n) }
 
-/-- Did a decoder make these pixels from such numbers? Alpha is exact. Where nothing had to be
-    rounded, equal numbers side by side have the same color, so nothing flat gets a texture. -/
-def Picture.develops (frame : Picture) (numbers : Grid (List Span)) (alpha : Option (Grid UInt8)) (shade : List Span → Shade) : Bool :=
+/-- Did a decoder make these pixels from such numbers? Alpha is exact. Each color comes from one
+    number of each plane. Where there is no choice between them, equal ones side by side have
+    the same color, so nothing flat gets a texture. -/
+def Picture.develops (frame : Picture) (numbers : Grid (List (List Int))) (alpha : Option (Grid UInt8)) (shade : List Int → Shade) : Bool :=
   let alphaAt (x y : Nat) : UInt8 := match alpha with | some alpha => alpha.at x y | none => 255
-  let flat : Grid (Option (List Span)) := .make frame.w frame.h fun x y =>
-    if alphaAt x y ≠ 0 && (numbers.at x y).all (fun n => n.low = n.high) then some (numbers.at x y) else none
+  let flat : Grid (Option (List Int)) := .make frame.w frame.h fun x y =>
+    match choices (numbers.at x y) with
+    | [only] => if alphaAt x y = 0 then none else some only
+    | _ => none
   (frame.w, frame.h) = (numbers.w, numbers.h) &&
   everywhere frame.w frame.h (fun x y =>
     let c := frame.at x y
-    c.a = alphaAt x y && (c.a = 0 || c.shows (shade (numbers.at x y)))) &&
+    c.a = alphaAt x y && (c.a = 0 || (choices (numbers.at x y)).any fun taken => c.shows (shade taken))) &&
   (frame.map fun c => (c.r, c.g, c.b)).calm flat
 
 /-- Are these the pixels of a picture? If a file has more than 8 bits for a number, it's the

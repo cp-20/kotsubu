@@ -410,6 +410,9 @@ def developed (p : Photo) (n : Nat) (values : Grid Nat) : List String :=
 #guard developed (grayPhoto (component 0 255 129)) 8 (plain 8 8 0) = ["each sample is right"]
 #guard developed (grayPhoto (component 0 255 257) 8 8 12) 8 (plain 8 8 4095) = []
 #guard developed (grayPhoto (component 0 255 257) 8 8 12) 8 (plain 8 8 0) = ["each sample is right"]
+def shining : Photo := grayPhoto (let c := component 0 12 85; { c with squares := c.squares.map (·.set! 1 1) })
+#guard developed shining 8 (plain 8 8 255) = []
+#guard developed shining 8 (.make 8 8 fun x _ => 254 + x % 2) = ["each sample is right"]
 
 -- A square without any wave has none in the result, either, and no color comes from nowhere.
 def smooth : Photo := grayPhoto (component 0 1 0)
@@ -434,6 +437,19 @@ def deepPhoto (space : Space) (samples : List Nat) (color : Color) : List String
 -- Inks become whole levels before anything else: half of a color with half of the black is 63.2, or 63.8.
 #guard deepPhoto (.cmyk false) [2048, 2048, 2048, 2048] (gray 63) = []
 #guard deepPhoto (.cmyk false) [2048, 2048, 2048, 2048] (gray 64) = ["the frames have the pixels of the file"]
+
+/-- A color between two samples: the difference for blue is 128.5 in the last pixel but one. A decoder
+    has 128 or 129 there, which makes blue 128, or 129.8. -/
+def step (blue : UInt8) : List String :=
+  let part (across : Nat) (levels : List Int) : Component :=
+    { across, down := 1, steps := .replicate 64 1
+      squares := .make levels.length 1 fun x _ => (Array.replicate 64 0).set! 0 levels[x]! }
+  let photo : Photo := { w := 17, h := 1, space := .ycc, components := [part 2 [0, 0, 0], part 1 [0, 16], part 1 [0, 0]] }
+  let q : Picture := .make 17 1 fun x _ => ⟨128, 128, if x < 15 then 128 else if x = 15 then blue else 130, 255⟩
+  faults png (still (.photo photo) .jpeg) (picture q) { frames [q] [q] with parts :=
+    [{ samples := plain 17 1 128 }, { samples := .make 9 1 fun x _ => if x < 8 then 128 else 130 }, { samples := plain 9 1 128 }] }
+#guard [128, 130].all fun blue => step blue = []
+#guard [129, 131].all fun blue => step blue = ["the frames have the pixels of the file"]
 
 -- One pixel of a square doesn't look like the mean of all of them.
 #guard developed (grayPhoto (component 1 1 640) 1 1) 8 (plain 1 1 239) = []

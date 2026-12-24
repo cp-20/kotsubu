@@ -104,19 +104,18 @@ def Photo.level (p : Photo) (sample : Rat) (color : Bool := false) : Rat :=
 
 /-- The color of a pixel, from the sample of each component. If inks have 12 bits, each one
     becomes one of 256 levels before anything else. -/
-def Photo.shade (p : Photo) (samples : List Span) : Shade :=
-  let level (s : Span) (color : Bool := false) : Span := ⟨p.level s.low color, p.level s.high color⟩
-  let ink (s : Span) : Span := (level s).whole
+def Photo.shade (p : Photo) (samples : List Int) : Shade :=
+  let level (sample : Int) := near (p.level sample)
+  let color (y cb cr : Int) := (Ycc.mk (p.level y) (p.level cb true) (p.level cr true)).shade
   match p.space, samples with
   | .gray, [y] => ⟨level y, level y, level y⟩
-  | .ycc, [y, cb, cr] => shaded (level y) (level cb true) (level cr true)
+  | .ycc, [y, cb, cr] => color y cb cr
   | .rgb, [r, g, b] => ⟨level r, level g, level b⟩
-  | .cmyk inverted, [c, m, y, k] => printed inverted (ink c) (ink m) (ink y) (ink k)
+  | .cmyk inverted, [c, m, y, k] => printed inverted (level c) (level m) (level y) (level k)
   | .ycck inverted, [y, cb, cr, k] =>
     -- The first three make a color with whole numbers, before the black ink comes.
-    let color := shaded (level y) (level cb true) (level cr true)
-    let rest (s : Span) : Span := Span.whole ⟨255 - s.high, 255 - s.low⟩
-    printed inverted (rest color.r) (rest color.g) (rest color.b) (ink k)
+    let inks (levels : List Int) := levels.map fun level => 255 - level
+    printed inverted (inks (color y cb cr).r) (inks (color y cb cr).g) (inks (color y cb cr).b) (level k)
   | _, _ => default
 
 /-- A plane with a value for every pixel. If a component has fewer samples, each
@@ -127,12 +126,10 @@ structure Plane where
   down : Nat := 1
   smooth : Bool := false
 
-/-- What a decoder has for each pixel before it makes a color: a number from each plane. If
-    it comes from several samples, it's rounded to a whole one. -/
-def sampled (w h : Nat) (planes : List Plane) : Grid (List Span) :=
-  .make w h fun x y => planes.map fun p =>
-    let value := p.samples.sample p.right p.down p.smooth x y
-    Span.whole ⟨value, value⟩
+/-- What a decoder can have for each pixel before it makes a color: a whole number from each
+    plane. If it comes from several samples, this can be one of two. -/
+def sampled (w h : Nat) (planes : List Plane) : Grid (List (List Int)) :=
+  .make w h fun x y => planes.map fun p => near (p.samples.sample p.right p.down p.smooth x y)
 
 /- ---- Lossy WebP ---- -/
 
@@ -173,16 +170,13 @@ structure Video where
   sharpness : Nat
 
 /-- The numbers for each pixel from planes whose colors have half the size -/
-def videoSamples (y u v : Grid UInt8) (smooth : Bool) : Grid (List Span) :=
+def videoSamples (y u v : Grid UInt8) (smooth : Bool) : Grid (List (List Int)) :=
   sampled y.w y.h [{ samples := y.exact }, { samples := u.exact, right := 2, down := 2, smooth },
     { samples := v.exact, right := 2, down := 2, smooth }]
 
 /-- The color of such a pixel, in WebP's range -/
-def videoShade : List Span → Shade
-  | [y, u, v] =>
-    let least := (Ycc.mk y.low u.low v.low).full
-    let most := (Ycc.mk y.high u.high v.high).full
-    shaded ⟨least.y, most.y⟩ ⟨least.cb, most.cb⟩ ⟨least.cr, most.cr⟩
+def videoShade : List Int → Shade
+  | [y, u, v] => (Ycc.mk y u v).full.shade
   | _ => default
 
 /-- A pixel with less alpha -/
