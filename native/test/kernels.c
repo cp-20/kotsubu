@@ -132,6 +132,6 @@ lossy_large(const uint8_t *above, const uint8_t *left, uint8_t *out, int n, int 
 PROVE
 resize_half(const uint8_t *a, const uint8_t *b, uint8_t *out, int n)
 {
-	half_opaque(a, b, out, n);
+	half_opaque(b, a, 0, out, n);
 }
 #endif
