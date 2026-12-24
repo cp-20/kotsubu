@@ -1,6 +1,6 @@
 --- a/src/enc/vp8l_enc.c
 +++ b/src/enc/vp8l_enc.c
-@@ -679,24 +679,26 @@
+@@ -679,24 +679,7 @@
    }
  }
  
@@ -22,30 +22,11 @@
 -  const int symbol = code->codes[code_index];
 -  VP8LPutBits(bw, (bits << depth) | symbol, depth + n_bits);
 -}
-+// Combine a token's complete payload before touching the bit writer. A
-+// literal holds four <= 15-bit codes. A copy has two such codes and up
-+// to 10 + 18 extra bits. The encoder clears unused one-symbol trees.
-+static WEBP_INLINE uint64_t PairCode(const HuffmanTreeCode* c, int i, int j,
-+                                     int* len) {
-+  int lo = c[0].code_lengths[i];
-+  *len = lo + c[1].code_lengths[j];
-+  return c[0].codes[i] | ((uint32_t)c[1].codes[j] << lo);
-+}
-+
-+static WEBP_INLINE uint64_t RunCode(const HuffmanTreeCode* c, int n, int base,
-+                                    int* len) {
-+  int index, extra, bits;
-+  VP8LPrefixEncode(n, &index, &extra, &bits);
-+  int depth = c->code_lengths[base + index];
-+  *len = depth + extra;
-+  return c->codes[base + index] | ((uint64_t)bits << depth);
-+}
-+
 +#include "webp-pack.h"
  
  static int StoreImageToBitMask(VP8LBitWriter* const bw, int width,
                                 int histo_bits,
-@@ -713,6 +715,7 @@
+@@ -713,6 +696,7 @@
    int tile_y = y & tile_mask;
    int histogram_ix = (histogram_symbols[0] >> 8) & 0xffff;
    const HuffmanTreeCode* codes = huffman_codes + 5 * histogram_ix;
@@ -53,34 +34,22 @@
    VP8LRefsCursor c = VP8LRefsCursorInit(refs);
    while (VP8LRefsCursorOk(&c)) {
      const PixOrCopy* const v = c.cur_pos;
-@@ -725,31 +728,29 @@
+@@ -725,31 +709,10 @@
                       0xffff;
        codes = huffman_codes + 5 * histogram_ix;
      }
-+    uint64_t vbits;
-+    int n;
-     if (PixOrCopyIsLiteral(v)) {
+-    if (PixOrCopyIsLiteral(v)) {
 -      static const uint8_t order[] = { 1, 2, 0, 3 };
 -      int k;
 -      for (k = 0; k < 4; ++k) {
 -        const int code = PixOrCopyLiteral(v, order[k]);
 -        WriteHuffmanCode(bw, codes + k, code);
 -      }
-+      int ngr, nba;
-+      const uint64_t gr = PairCode(codes, PixOrCopyLiteral(v, 1),
-+                                   PixOrCopyLiteral(v, 2), &ngr);
-+      const uint64_t ba = PairCode(codes + 2, PixOrCopyLiteral(v, 0),
-+                                   PixOrCopyLiteral(v, 3), &nba);
-+      vbits = gr | (ba << ngr);
-+      n = ngr + nba;
-     } else if (PixOrCopyIsCacheIdx(v)) {
+-    } else if (PixOrCopyIsCacheIdx(v)) {
 -      const int code = PixOrCopyCacheIdx(v);
 -      const int literal_ix = 256 + NUM_LENGTH_CODES + code;
 -      WriteHuffmanCode(bw, codes, literal_ix);
-+      const int pos = 256 + NUM_LENGTH_CODES + PixOrCopyCacheIdx(v);
-+      vbits = codes->codes[pos];
-+      n = codes->code_lengths[pos];
-     } else {
+-    } else {
 -      int bits, n_bits;
 -      int code;
 -
@@ -94,18 +63,14 @@
 -      VP8LPrefixEncode(distance, &code, &n_bits, &bits);
 -      WriteHuffmanCode(bw, codes + 4, code);
 -      VP8LPutBits(bw, bits, n_bits);
-+      int nl, nd;
-+      const uint64_t len = RunCode(codes, v->len, 256, &nl);
-+      const uint64_t dist = RunCode(codes + 4, PixOrCopyDistance(v), 0, &nd);
-+      vbits = len | (dist << nl);
-+      n = nl + nd;
-+    }
-+    if (!put_token(bw, &writer, vbits, n)) {
++    unsigned len;
++    const uint64_t token = token_bits(codes, v, &len);
++    if (!put_token(bw, &writer, token, len)) {
 +      return WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
      }
      x += PixOrCopyLength(v);
      while (x >= width) {
-@@ -758,6 +759,9 @@
+@@ -758,6 +721,9 @@
      }
      VP8LRefsCursorNext(&c);
    }
