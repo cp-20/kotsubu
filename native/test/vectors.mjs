@@ -66,8 +66,17 @@ const tested = {
       + 'predict_left predict_above predict_average predict_nearer predict_gradient predict_half limited sum16 survey_tile '
       + 'equal_pixels less_green_row less_green_all rest_of',
   }],
+  samples: ['The exact samples and colors, calculated one after the other', {
+    'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
+    'tiff-samples.c': 'unpack sum_bytes sum_words narrowed narrow_words real_levels narrow_reals join_reals',
+  }],
   svg: ['The exact areas of random shapes', {
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
+  }],
+  tiff: ['The pixels that were written with libtiff', {
+    'tiff-lzw.c': 'next_codes entries_of copy_rest put_string read_batches',
+    'tiff-reader.c': 'join_vectors',
+    'tiff-rows.c': 'packbits_rows',
   }],
   vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
     'vp8/draw.h': 'transform_blocks draw_block draw_small last_column keep_sides',

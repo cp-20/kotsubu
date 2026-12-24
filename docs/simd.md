@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-352 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
-inputs, tests compare 191 with exact models, and 40 have neither.
+371 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
+inputs, tests compare 210 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -50,7 +50,9 @@ which sanitizers can check.
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `same_bytes`, `extend_match`, `gains_of`, `better_match`, `same_before`, `limited`, `copy_literals`, `slots_of`, `remember_place`, `best_known`, `scan`<br>[png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `find_colors`, `measure_rows`, `find_indices`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `pixel_bits`, `sum_of`, `plain_cost`, `best_filter`, `same_row`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `crc_of`, `add_row`, `total`, `adler_of`<br>[deflate.c](../native/deflate.c): `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_filtered`, `fill_rows` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [vp8l-any.c](../native/vp8l-any.c): `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | [predict.c](../native/test/predict.c) | Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files |
+| [tiff-pixels.c](../native/tiff-pixels.c): `rgb_row`, `gray_row`, `few_colors_row`, `cmyk_row`<br>[tiff-samples.c](../native/tiff-samples.c): `unpack`, `sum_bytes`, `sum_words`, `narrowed`, `narrow_words`, `real_levels`, `narrow_reals`, `join_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
 | [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row` | [svg.c](../native/test/svg.c) | The exact areas of random shapes |
+| [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `copy_rest`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_blocks`, `draw_block`, `draw_small`, `last_column`, `keep_sides`<br>[vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `turn`, `turn_block`, `rows_of_blocks`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large`, `level_tables` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | [webp.c](../native/test/webp.c) | The exact colors of the planes |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
