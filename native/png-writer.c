@@ -7,7 +7,7 @@
 #include "simd.h"
 
 enum { GRAY = 0, RGB = 2, PALETTE = 3, GRAY_ALPHA = 4, RGBA = 6 };
-enum { COLORS = 256, SLOTS = 1024, ROW = 8192 * 4, AHEAD = 32 };
+enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
 
 typedef struct {
 	const PngPicture *from;
@@ -15,12 +15,14 @@ typedef struct {
 	Deflater *deflater;
 	int kind, depth, unit;         /* bits in a channel or index, and bytes in a pixel */
 	size_t row;                    /* bytes in a row */
+	vec order;                     /* which bytes of four pixels the file has */
+	int filter;
 	/* The colors, and where to find them */
 	int count;
 	uint32_t colors[COLORS], key[SLOTS];
 	uint8_t index[SLOTS];
-	/* The last two rows without a filter, behind a pixel of zeros */
-	uint8_t rows[2][AHEAD + ROW + AHEAD];
+	/* A row with one index in each byte */
+	uint8_t indices[WIDEST + 2 * sizeof(vec)];
 } Writer;
 
 /* ---- Chunks ---- */
@@ -70,7 +72,44 @@ write_chunk(uint32_t type, const uint8_t *data, size_t n, Output *out)
 static uint32_t
 pixel_at(const PngPicture *p, size_t i)
 {
-	return little32(p->pixels + 4 * i);
+	uint32_t color;
+	memcpy(&color, p->pixels + 4 * i, 4);
+	return color;
+}
+
+/* Do all pixels have these bits, or none of them? */
+STEP int
+all_opaque(const PngPicture *p, size_t pixels)
+{
+	size_t i = 0;
+	for (; i + 16 <= pixels; i += 16) {
+		const uint8_t *const q = p->pixels + 4 * i;
+		const vec all = wasm_v128_load(q) & wasm_v128_load(q + 16) & wasm_v128_load(q + 32) & wasm_v128_load(q + 48);
+		if ((wasm_i8x16_bitmask(wasm_i8x16_eq(all, wasm_i32x4_const_splat(-1))) & 0x8888) != 0x8888)
+			return 0;
+	}
+	for (; i < pixels; i++)
+		if (pixel_at(p, i) >> 24 != 255)
+			return 0;
+	return 1;
+}
+
+STEP int
+all_gray(const PngPicture *p, size_t pixels)
+{
+	size_t i = 0;
+	const vec colors = SPLAT32(0xffff);
+	for (; i + 4 <= pixels; i += 4) {
+		const vec v = wasm_v128_load(p->pixels + 4 * i);
+		if (wasm_v128_any_true((v ^ wasm_u32x4_shr(v, 8)) & colors))
+			return 0;
+	}
+	for (; i < pixels; i++) {
+		const uint32_t color = pixel_at(p, i);
+		if ((color ^ color >> 8) & 0xffff)
+			return 0;
+	}
+	return 1;
 }
 
 static unsigned
@@ -80,14 +119,18 @@ slot_of(uint32_t color)
 }
 
 /* Collect the colors, unless there are too many. */
-static int
+STEP int
 find_colors(Writer *w, size_t pixels)
 {
-	w->count = 0;
-	memset(w->index, 0, SLOTS);
 	uint8_t used[SLOTS] = { 0 };
+	w->count = 0;
 	uint32_t before = ~pixel_at(w->from, 0);
 	for (size_t i = 0; i < pixels; i++) {
+		/* Skip what is the same as the pixels before. */
+		while (i && i + 4 <= pixels && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(w->from->pixels + 4 * i), wasm_v128_load(w->from->pixels + 4 * i - 4))))
+			i += 4;
+		if (i == pixels)
+			break;
 		const uint32_t color = pixel_at(w->from, i);
 		if (color == before)
 			continue;
@@ -124,31 +167,35 @@ find_colors(Writer *w, size_t pixels)
 static void
 choose_kind(Writer *w)
 {
-	const size_t pixels = (size_t) w->from->w * w->from->h;
-	/* Gray files can't have a profile for RGB. */
-	uint32_t opaque = ~0u, colored = w->from->profile_size != 0;
-	for (size_t i = 0; i < pixels; i++) {
-		const uint32_t color = pixel_at(w->from, i);
-		opaque &= color;
-		colored |= (color ^ color >> 8) & 0xffff;
-	}
-	opaque = opaque >> 24 == 255;
+	const PngPicture *const p = w->from;
+	const size_t pixels = (size_t) p->w * p->h;
 	w->depth = 8;
 	w->count = 0;
-	if (w->from->channels)
+	if (p->channels)
 		w->kind = RGBA;
-	else if (find_colors(w, pixels) && w->count <= (int) (pixels / 4)) {
-		w->kind = colored || !opaque || w->count <= 16 ? PALETTE : GRAY;
-		if (w->kind == PALETTE)
+	else {
+		const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 4);
+		/* Gray files can't have a profile for RGB. */
+		const int opaque = all_opaque(p, pixels), gray = !p->profile_size && all_gray(p, pixels);
+		if (few && (!gray || !opaque || w->count <= 16)) {
+			w->kind = PALETTE;
 			w->depth = w->count > 16 ? 8 : w->count > 4 ? 4 : w->count > 2 ? 2 : 1;
+		}
+		else
+			w->kind = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
 	}
-	else
-		w->kind = colored ? opaque ? RGB : RGBA : opaque ? GRAY : GRAY_ALPHA;
+	static const int8_t orders[][16] = {
+		[GRAY] = { 0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+		[GRAY_ALPHA] = { 0, 3, 4, 7, 8, 11, 12, 15, -1, -1, -1, -1, -1, -1, -1, -1 },
+		[RGB] = { 2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1 },
+		[RGBA] = { 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15 },
+	};
+	w->order = wasm_v128_load(orders[w->kind]);
 	w->unit = w->kind == RGB ? 3 : w->kind == RGBA ? 4 : w->kind == GRAY_ALPHA ? 2 : 1;
-	w->row = w->depth == 8 ? (size_t) w->from->w * w->unit : ((size_t) w->from->w * w->depth + 7) / 8;
+	w->row = w->depth == 8 ? (size_t) p->w * w->unit : ((size_t) p->w * w->depth + 7) / 8;
 }
 
-/* ---- Rows ---- */
+/* ---- Palettes ---- */
 
 static unsigned
 index_of(const Writer *w, uint32_t color)
@@ -159,95 +206,237 @@ index_of(const Writer *w, uint32_t color)
 	return w->index[slot];
 }
 
-/* Convert a row to what the file has. */
-static void
-convert_row(const Writer *w, int y, uint8_t *to)
+/* The number of each color in a row */
+STEP void
+find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
 {
-	const uint8_t *p = w->from->pixels + (size_t) y * w->from->w * 4;
-	if (w->kind == PALETTE)
-		memset(to, 0, w->row);
-	for (int x = 0; x < w->from->w; x++, p += 4)
-		switch (w->kind) {
-		case GRAY:
-			to[x] = p[0];
-			break;
-		case GRAY_ALPHA:
-			to[2 * x] = p[0];
-			to[2 * x + 1] = p[3];
-			break;
-		case PALETTE:
-			to[x * w->depth / 8] |= index_of(w, little32(p)) << (8 - w->depth - x * w->depth % 8);
-			break;
-		default:
-			to[w->unit * x] = p[2];
-			to[w->unit * x + 1] = p[1];
-			to[w->unit * x + 2] = p[0];
-			if (w->kind == RGBA)
-				to[4 * x + 3] = p[3];
+	const int width = w->from->w;
+	uint32_t color = ~little32(row);
+	uint8_t index = 0;
+	for (int x = 0; x < width;) {
+		if (x + 16 <= width) {
+			const vec same = wasm_i32x4_splat(color);
+			const uint8_t *const p = row + 4 * x;
+			if (wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(p), same) & wasm_i32x4_eq(wasm_v128_load(p + 16), same) &
+				wasm_i32x4_eq(wasm_v128_load(p + 32), same) & wasm_i32x4_eq(wasm_v128_load(p + 48), same))) {
+				wasm_v128_store(to + x, wasm_i8x16_splat(index));
+				x += 16;
+				continue;
+			}
 		}
+		for (const int end = x + 16 < width ? x + 16 : width; x < end; x++) {
+			uint32_t next;
+			memcpy(&next, row + 4 * x, 4);
+			if (next != color) {
+				color = next;
+				index = index_of(w, color);
+			}
+			to[x] = index;
+		}
+	}
 }
+
+/* Several indices in each byte. The first one has the highest bits. */
+STEP void
+pack_indices(uint8_t *to, const uint8_t *from, int width, int depth)
+{
+	const vec low = wasm_i16x8_const_splat(255), reversed = wasm_i8x16_const(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
+	for (int x = 0; x < width; x += 16, to += 2 * depth) {
+		vec v = wasm_v128_load(from + x);
+		if (depth == 1) {
+			const uint16_t bits = wasm_i8x16_bitmask(wasm_i8x16_shl(wasm_i8x16_swizzle(v, reversed), 7));
+			memcpy(to, &bits, 2);
+			continue;
+		}
+		v = (wasm_i16x8_shl(v, depth) | wasm_u16x8_shr(v, 8)) & low;
+		v = wasm_u8x16_narrow_i16x8(v, v);
+		if (depth == 2) {
+			v = (wasm_i16x8_shl(v, 4) | wasm_u16x8_shr(v, 8)) & low;
+			wasm_v128_store32_lane(to, wasm_u8x16_narrow_i16x8(v, v), 0);
+		}
+		else
+			wasm_v128_store64_lane(to, v, 0);
+	}
+}
+
+/* ---- Filters ---- */
 
 enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
-static uint8_t
-paeth(int a, int b, int c)
+/* Half of the sum, rounded down */
+INLINE vec
+average(vec a, vec b)
 {
-	const int p = a + b - c, x = abs(p - a), y = abs(p - b), z = abs(p - c);
-	return x <= y && x <= z ? a : y <= z ? b : c;
+	return wasm_i8x16_sub(wasm_u8x16_avgr(a, b), (a ^ b) & SPLAT8(1));
 }
 
-static void
-filter_row(int filter, uint8_t *to, const uint8_t *row, const uint8_t *above, size_t n, int unit)
+/* The one of the three which is the nearest to a + b - c, where c is the pixel
+ * between the others. The first one wins if there are several.
+ * The distances for a and b are |b - c| and |a - c|. The one for c is their sum
+ * if both have the same direction, so it can't be the smallest one, or the
+ * difference between them. */
+INLINE vec
+paeth(vec a, vec b, vec c)
 {
-	for (size_t i = 0; i < n; i++) {
-		const int a = row[(ptrdiff_t) i - unit], b = above[i], c = above[(ptrdiff_t) i - unit];
-		to[i] = row[i] - (filter == NONE ? 0 : filter == SUB ? a : filter == UP ? b : filter == AVERAGE ? (a + b) / 2 : paeth(a, b, c));
+	const vec zero = wasm_i32x4_const_splat(0);
+	const vec a_up = wasm_u8x16_sub_sat(a, c), a_down = wasm_u8x16_sub_sat(c, a);
+	const vec b_up = wasm_u8x16_sub_sat(b, c), b_down = wasm_u8x16_sub_sat(c, b);
+	const vec for_a = b_up | b_down, for_b = a_up | a_down;
+	/* The smaller distance, or 0 for the same direction */
+	const vec least = wasm_u8x16_min(a_up, b_down) | wasm_u8x16_min(a_down, b_up);
+	const vec more = wasm_u8x16_sub_sat(for_a, for_b), less = wasm_u8x16_sub_sat(for_b, for_a);
+	const vec best = wasm_v128_bitselect(a, b, wasm_i8x16_eq(more, zero));
+	return wasm_v128_bitselect(best, c, wasm_i8x16_eq(wasm_u8x16_sub_sat(least, more | less), zero));
+}
+
+INLINE vec
+filtered(int filter, vec here, vec left, vec above, vec corner)
+{
+	switch (filter) {
+	case SUB: return wasm_i8x16_sub(here, left);
+	case UP: return wasm_i8x16_sub(here, above);
+	case AVERAGE: return wasm_i8x16_sub(here, average(left, above));
+	case PAETH: return wasm_i8x16_sub(here, paeth(left, above, corner));
+	default: return here;
 	}
 }
 
-/* About how many bits it takes, in sixteenths */
-static size_t
-cost_of(const uint8_t *row, size_t n)
-{
-	static const uint8_t few[16] = { 0, 16, 25, 32, 37, 41, 45, 48, 51, 53, 55, 57, 59, 61, 63, 64 };
-	size_t sum = 0;
-	for (size_t i = 0; i < n; i++) {
-		const int x = abs((int8_t) row[i]);
-		sum += x < 16 ? few[x] : 64 + few[x >> 4];
-	}
-	return sum;
-}
+/* Four pixels, and those to their left. The last ones of the vector before are
+ * among these. */
+#define LEFT_OF(before, here) wasm_i32x4_shuffle(before, here, 3, 4, 5, 6)
 
-static void
-write_rows(Writer *w, int y, uint8_t *to)
+/* Write a row of at least four pixels. It writes up to a vector behind the end. */
+INLINE void
+filter_pixels(const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order, const int filter)
 {
-	uint8_t *const row = w->rows[y & 1] + AHEAD, *const above = w->rows[~y & 1] + AHEAD;
-	convert_row(w, y, row);
-	to[0] = NONE;
-	memcpy(to + 1, row, w->row);
-	if (w->kind == PALETTE)
+	vec left = wasm_i32x4_const_splat(0), corner = left;
+	const uint8_t *const last = row + 4 * (width - 4);
+	for (;; row += sizeof(vec), above += sizeof(vec), to += 4 * unit) {
+		const vec here = wasm_v128_load(row), up = filter == SUB || filter == NONE ? left : wasm_v128_load(above);
+		wasm_v128_store(to, wasm_i8x16_swizzle(filtered(filter, here, LEFT_OF(left, here), up, LEFT_OF(corner, up)), order));
+		left = here;
+		corner = up;
+		if (row + sizeof(vec) > last)
+			break;
+	}
+	/* The rest, together with some which are there already */
+	const int again = (row + sizeof(vec) - last) / 4;
+	if (again == 4)
 		return;
-	size_t least = SIZE_MAX;
-	int best = 0;
-	for (int filter = SUB; filter < FILTERS; filter++) {
-		filter_row(filter, to + 1, row, above, w->row, w->unit);
-		const size_t cost = cost_of(to + 1, w->row);
-		if (cost < least) {
-			least = cost;
-			best = filter;
+	row = last;
+	above += sizeof(vec) - 4 * again;
+	to += 4 * unit - again * unit;
+	const vec up = wasm_v128_load(above);
+	wasm_v128_store(to, wasm_i8x16_swizzle(filtered(filter, wasm_v128_load(row), wasm_v128_load(row - 4), up, wasm_v128_load(above - 4)), order));
+}
+
+#define FILTER_ROW(name, filter) STEP void \
+name(const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order) \
+{ \
+	filter_pixels(row, above, to, width, unit, order, filter); \
+}
+FILTER_ROW(copy_row, NONE)
+FILTER_ROW(filter_sub, SUB)
+FILTER_ROW(filter_up, UP)
+FILTER_ROW(filter_average, AVERAGE)
+FILTER_ROW(filter_paeth, PAETH)
+
+static void
+filter_row(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order)
+{
+	switch (filter) {
+	case SUB: filter_sub(row, above, to, width, unit, order); break;
+	case UP: filter_up(row, above, to, width, unit, order); break;
+	case AVERAGE: filter_average(row, above, to, width, unit, order); break;
+	case PAETH: filter_paeth(row, above, to, width, unit, order); break;
+	default: copy_row(row, above, to, width, unit, order);
+	}
+}
+
+/* ---- The choice of a filter ---- */
+
+/* Try all filters for this row. Returns the best one, or NONE if it's better to
+ * look for the same pixels somewhere before. */
+STEP int
+choose_filter(const uint8_t *row, const uint8_t *above, int width)
+{
+	/* log2(1 + x) in eighths of a bit, for 0 to 15, and what the higher bits add */
+	const vec small = KEPT8(0, 8, 13, 16, 19, 21, 22, 24, 25, 27, 28, 29, 30, 30, 31, 32);
+	const vec large = KEPT8(0, 5, 11, 14, 17, 19, 21, 23, 24, 24, 24, 24, 24, 24, 24, 24);
+	const vec nibble = SPLAT8(15), one = SPLAT8(1), zero = wasm_i32x4_const_splat(0);
+	vec sums[FILTERS] = { zero, zero, zero, zero, zero }, changes = zero;
+	/* The sums have 16 bits. */
+	const int blocks = (width - 1) / 4, step = 4 * (1 + blocks / 512);
+	int count = 0;
+	for (int x = 1; x + 4 <= width; x += step, count++) {
+		const vec here = wasm_v128_load(row + 4 * x), left = wasm_v128_load(row + 4 * x - 4);
+		const vec up = wasm_v128_load(above + 4 * x), corner = wasm_v128_load(above + 4 * x - 4);
+#define TRY(filter) do { \
+	const vec size = wasm_i8x16_abs(filtered(filter, here, left, up, corner)); \
+	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_u16x8_shr(size, 4) & nibble)); \
+	sums[filter] = wasm_i16x8_add(sums[filter], wasm_u16x8_extadd_pairwise_u8x16(cost)); \
+} while (0)
+		TRY(SUB);
+		TRY(UP);
+		TRY(AVERAGE);
+		TRY(PAETH);
+		const vec same = wasm_i8x16_eq(here, left) | wasm_i8x16_eq(here, up);
+		changes = wasm_i16x8_add(changes, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, same)));
+	}
+	uint32_t least = UINT32_MAX;
+	int best = NONE;
+	for (int i = SUB; i < FILTERS; i++) {
+		uint32_t lanes[4], sum;
+		wasm_v128_store(lanes, wasm_u32x4_extadd_pairwise_u16x8(sums[i]));
+		sum = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+		if (sum < least) {
+			least = sum;
+			best = i;
 		}
 	}
-	/* Pixels which are the same as a neighbour */
-	size_t same = 0;
-	for (int x = 0; x < w->from->w; x++) {
-		const uint8_t *const p = row + (ptrdiff_t) x * w->unit;
-		same += !memcmp(p, p - w->unit, w->unit) || !memcmp(p, above + (ptrdiff_t) x * w->unit, w->unit);
-	}
-	if (same > (size_t) w->from->w / 2)
-		best = NONE;
-	to[0] = best;
-	filter_row(best, to + 1, row, above, w->row, w->unit);
+	uint32_t lanes[4];
+	wasm_v128_store(lanes, wasm_u32x4_extadd_pairwise_u16x8(changes));
+	const uint32_t changed = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+	/* Many of the bytes are new, but they are near to what the filter expects. */
+	return least < changed * 16 + (uint64_t) changed * changed * 32 / (16 * count + 1) ? best : NONE;
 }
+
+/* ---- Rows ---- */
+
+/* Write some rows into the window of the compressor. */
+static void
+write_rows(Writer *w, int y, int n, uint8_t *to)
+{
+	const int width = w->from->w;
+	const size_t stride = 4 * (size_t) width;
+	const uint8_t *row = w->from->pixels + y * stride;
+	for (; n; n--, y++, row += stride, to += w->row + 1) {
+		if (w->kind == PALETTE) {
+			to[0] = NONE;
+			if (w->depth == 8)
+				find_indices(w, row, to + 1);
+			else {
+				find_indices(w, row, w->indices);
+				memset(w->indices + width, 0, sizeof(vec));
+				pack_indices(to + 1, w->indices, width, w->depth);
+			}
+			continue;
+		}
+		const int filter = y || !w->filter ? w->filter : SUB;
+		to[0] = filter;
+		if (width >= 4)
+			filter_row(filter, row, row - stride, to + 1, width, w->unit, w->order);
+		else {
+			uint8_t small[2][sizeof(vec)] = { 0 };
+			memcpy(small[0], row, stride);
+			if (y)
+				memcpy(small[1], row - stride, stride);
+			filter_row(filter, small[0], small[1], to + 1, 4, w->unit, w->order);
+		}
+	}
+}
+
+enum { GROUP = 8 };            /* rows with the same filter */
 
 static int
 write_pixels(Writer *w)
@@ -256,15 +445,23 @@ write_pixels(Writer *w)
 	if (!start_chunk(&c, IDAT, w->out))
 		return 0;
 	deflate_start(w->deflater, w->row + 1, w->unit, c.crc);
-	memset(w->rows, 0, sizeof(w->rows));
 	/* A few rows at once are in the fastest memory. */
 	const int usual = 16384 / (w->row + 1), step = usual > 1 ? usual : 1;
-	for (int y = 0; y < w->from->h;) {
-		const int n = w->from->h - y < step ? w->from->h - y : step;
-		uint8_t *to = deflate_room(w->deflater, n * (w->row + 1));
-		for (const int end = y + n; y < end; y++, to += w->row + 1)
-			write_rows(w, y, to);
-		if (!deflate_push(w->deflater, n * (w->row + 1), w->out))
+	const size_t stride = 4 * (size_t) w->from->w;
+	w->filter = NONE;
+	for (int y = 0, n; y < w->from->h; y += n) {
+		n = w->from->h - y < step ? w->from->h - y : step;
+		if (w->kind != PALETTE) {
+			const int group = GROUP - y % GROUP;
+			n = n < group ? n : group;
+			if (group == GROUP && y + 1 < w->from->h) {
+				const int middle = y + GROUP / 2 < w->from->h ? y + GROUP / 2 : w->from->h - 1;
+				const uint8_t *const row = w->from->pixels + middle * stride;
+				w->filter = choose_filter(row, row - stride, w->from->w);
+			}
+		}
+		write_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
+		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? ZEROS : EVERYTHING, w->out))
 			return 0;
 	}
 	if (!deflate_end(w->deflater, w->out))
@@ -298,7 +495,7 @@ write_profile(Writer *w)
 	for (size_t i = 0, n; i < w->from->profile_size; i += n) {
 		n = w->from->profile_size - i < 1 << 14 ? w->from->profile_size - i : 1 << 14;
 		memcpy(deflate_room(w->deflater, n), w->from->profile + i, n);
-		if (!deflate_push(w->deflater, n, w->out))
+		if (!deflate_push(w->deflater, n, EVERYTHING, w->out))
 			return 0;
 	}
 	if (!deflate_end(w->deflater, w->out))

@@ -241,7 +241,8 @@ check_picture(void)
 	PngPicture p = { .pixels = (uint8_t *) pixels, .w = w, .h = h, .channels = !some(6) };
 	uint8_t *profile = NULL;
 	if (!some(5)) {
-		/* libpng only reads one that looks right. */
+		/* libpng only reads one that looks right, and not if it gets very
+		 * small. */
 		p.profile_size = 200 + 4 * some(some(4) ? 300 : 40000);
 		p.profile = profile = calloc(1, p.profile_size);
 		put_big32(profile, p.profile_size);
@@ -251,7 +252,7 @@ check_picture(void)
 		memcpy(profile + 68, "\0\0\xf6\xd6\0\1\0\0\0\0\xd3\x2d", 12);
 		const int noise = some(2);
 		for (size_t i = 132; i < p.profile_size; i++)
-			profile[i] = noise ? some(256) : i / 7;
+			profile[i] = noise || i < 200 ? some(256) : i / 7;
 	}
 	check(&p);
 	free(profile);
