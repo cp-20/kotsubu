@@ -238,9 +238,8 @@ BEHIND = "takes an Adobe segment behind the last scan for whether the inks are i
 # This is a valid file of an unsupported kind, so there should be an error.
 IGNORED = "ignores another height behind the first scan (DNL)"
 LOST = "drops a color profile between two scans"
-FILLED = "refuses a file with fill bytes in front of SOI"
 # How many files show it
-KNOWN = dict.fromkeys([NAMED, OVERFLOWN, LATE, BEHIND, IGNORED, LOST, FILLED], 0)
+KNOWN = dict.fromkeys([NAMED, OVERFLOWN, LATE, BEHIND, IGNORED, LOST], 0)
 
 
 def known_difference(data, movie, theirs, ours):
@@ -377,10 +376,10 @@ def check_odd_files():
     odd = odd_files()
     for (name, _, other), reason in zip(odd, check_valid("unusual files", [data for _, data, _ in odd])):
         assert bool(reason) == other, (name, reason)
-    # libjpeg doesn't accept fill bytes in front of the first marker, although all markers may have some (T.81, B.1.1.2).
-    filled = [b"\xff" * n + data for n, (_, data, _) in enumerate(odd[:3], 1)]
-    assert read(filled) == read([data for _, data, _ in odd[:3]])
-    KNOWN[FILLED] += sum(ours.get("error") == "UNSUPPORTED_FORMAT" for ours in convert(filled, format="png"))
+    # All markers may have some fill bytes in front of them (T.81, B.1.1.2). libjpeg refuses those of the first one.
+    plain = [data for _, data, _ in odd[:3]]
+    filled = [b"\xff" * n + data for n, data in enumerate(plain, 1)]
+    assert read(filled) == read(plain) and convert(filled, format="png") == convert(plain, format="png")
 
 
 def check_spaces():
@@ -689,8 +688,9 @@ def check_broken_files():
         assert verdict(*read([data])) == "a picture has at least one bit for 32 × 32 pixels"
     text = "".join(path.read_text() for path in (ROOT / "native/proofs/Spec").glob("Jpeg*.lean"))
     rules = set(re.findall(r'\b(?:rule|supported|damaged|undefined) "([^"]+)"', text))
-    # Files without SOI don't come to readJpeg, and only results have to keep the other rule.
-    rules -= {"a file begins with SOI", "the last byte is filled up with ones"}
+    # Files without SOI don't come to readJpeg, and only results have to keep the other rules.
+    rules -= {"a file begins with SOI", "the last byte is filled up with ones",
+        "the names of the components are 1, 2 and 3 (T.871, 10)", "a finished picture has all bits of all levels"}
     assert rules == {rule for rule, _ in broken}, rules ^ {rule for rule, _ in broken}
     print(f"broken files: {len(files)} files for {len(rules)} rules. libjpeg reads some files that break {len(unnoticed)} of them.")
 
