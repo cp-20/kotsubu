@@ -51,6 +51,9 @@ fetch zlib-ng.tar.gz https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.
 if [[ ! -f $prefix/lib/libz.a ]]; then (
     unpack zlib-ng zlib-ng.tar.gz
     sed -i 's/BASEARCH_X86_FOUND/& OR BASEARCH_WASM32_FOUND/g' CMakeLists.txt
+    # Above 256 KB, a checksum would take 64 KB from malloc(), and write to them
+    # even if it didn't get any. The code for less is also faster.
+    sed -i '/define CHORBA_LARGE_THRESHOLD/s/(.*/SIZE_MAX/' crc32.h
     emcmake cmake -S . -B out "${cmake_args[@]}" -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_TESTING=OFF -DWITH_RUNTIME_CPU_DETECTION=OFF -DZLIB_COMPAT=ON \
         -DCMAKE_C_FLAGS="$CFLAGS -msse4.2 -mssse3"

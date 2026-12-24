@@ -25,14 +25,14 @@ function number(at) {
     return [value, at];
 }
 
-// Where the module says how many pages its memory can have
-const [first, last] = (() => {
+// Where the module says how many pages its memory has at first (in one byte), and can have
+const [initial, first, last] = (() => {
     for (let at = 8; at < wasm.length;) {
         const kind = wasm[at], [size, start] = number(at + 1);
         if (kind === 5) {
             const [, limit] = number(start + 2), [most, end] = number(limit);
-            assert.deepEqual([wasm[start], wasm[start + 1], most], [1, 1, whole / page]);
-            return [limit, end];
+            assert.deepEqual([wasm[start], wasm[start + 1], limit, most], [1, 1, start + 3, whole / page]);
+            return [start + 2, limit, end];
         }
         at = start + size;
     }
@@ -44,6 +44,7 @@ async function limited(bytes) {
     const pages = Math.ceil(bytes / page);
     if (!smaller.has(pages)) {
         const binary = Buffer.from(wasm);
+        binary[initial] = Math.min(binary[initial], pages);
         for (let at = first, rest = pages; at < last; at++, rest >>= 7) binary[at] = rest & 127 | (at < last - 1 ? 128 : 0);
         assert(glue.includes(String(whole)));
         const text = glue.replaceAll(String(whole), String(pages * page));
@@ -232,6 +233,27 @@ for (const [kind, w, h, options, ...numbers] of [
         const conversion = [i === 0, input, options], pages = Math.ceil(megabytes * 1e6 / page);
         if (await works(pages, ...conversion) && !await works(pages - 4, ...conversion)) continue;
         assert.fail(`It needs ${await least(...conversion)} MB instead of ${megabytes}. Compare the code with its plan in Rules.lean.`);
+    }
+});
+
+// A library that doesn't check whether it got its memory writes to address 0,
+// and WebAssembly doesn't stop that. Without this, a picture could be damaged.
+test("a conversion fails if there is not enough memory, at any moment", async () => {
+    const create = await limited(whole), fewest = Math.ceil((await create())._malloc(1) / page);
+    for (const [kind, w, h, options] of [["noise", 400, 400, {}], ["png", 700, 500, { width: 600 }], ["interlaced", 400, 300, { width: 200 }],
+        ["jpeg", 700, 500, { width: 600 }], ["rare", 400, 400, {}], ["webp", 700, 500, { width: 600 }], ["gif", 700, 500, {}], ["tiffJpeg", 300, 300, {}]]) {
+        const input = kind === "noise" ? png(w, h, true) : flat[kind](w, h), lossless = { ...options, quality: 100 };
+        const right = await pixels((await unlimited.convert(input, lossless)).data);
+        let refused = 0;
+        for (let pages = fewest, enough = 0; enough < 3; pages++) {
+            const api = createAPI({ core: await limited(pages * page) }), text = `${kind} with ${pages} pages`;
+            const result = await api.convert(input, lossless).catch(error => error);
+            if (result.data) assert(Buffer.from(await pixels(result.data)).equals(right), text);
+            else assert.deepEqual([result.code, result.cause], ["LIMIT_EXCEEDED", undefined], text);
+            enough = result.data ? enough + 1 : 0;
+            refused += !result.data;
+        }
+        assert(refused, kind);
     }
 });
 

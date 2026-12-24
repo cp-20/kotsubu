@@ -32,8 +32,8 @@ memory, and [one for libavif](../native/complete/avif-memory.patch) selects an
 encoder mode that needs less of it. The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.py). The native build also adjusts SIMD
-detection and the HEIC build. Pinned archives and SHA-256 checks make the
-starting sources identifiable.
+detection, the checksums of zlib-ng and the HEIC build. Pinned archives and
+SHA-256 checks make the starting sources identifiable.
 
 The readers for GIF, PNG, JPEG, BMP and animations, the SVG renderer, the
 resizers, the VP8 encoder and an encoder for pictures with few colors are new
