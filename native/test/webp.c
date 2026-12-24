@@ -449,7 +449,71 @@ check(File f, const char *name, int whole)
 
 static long movies, blended;
 
-/* A file with frames anywhere on the canvas, against the player of libwebp */
+/* A pixel in front of another one, with fractions until the end */
+static uint32_t
+mix(uint32_t top, uint32_t below)
+{
+	const double front = (top >> 24) / 255., behind = (below >> 24) / 255. * (1 - front), all = front + behind;
+	if (!(top >> 24))
+		return below;
+	/* Halves become larger. All other fractions are further from the middle. */
+	const double half = 0.5 + 1e-7;
+	uint32_t pixel = (uint32_t) (255 * all + half) << 24;
+	for (int i = 0; i < 24; i += 8)
+		pixel |= (uint32_t) (((top >> i & 255) * front + (below >> i & 255) * behind) / all + half) << i;
+	return pixel;
+}
+
+static void
+check_over(void)
+{
+	for (uint32_t front = 0; front < 256; front++)
+		for (uint32_t behind = 0; behind < 256; behind++)
+			for (int i = 0; i < 40; i++) {
+				const uint32_t top = front << 24 | some(1 << 24), below = behind << 24 | some(1 << 24);
+				if (over(top, below) != mix(top, below))
+					fail("%08x over %08x is %08x instead of %08x", top, below, over(top, below), mix(top, below));
+				const uint32_t same = behind << 24 | (top & 0xffffff);
+				if ((over(top, same) ^ top) & 0xffffff && front | behind)
+					fail("%08x changes its color in front of itself", top);
+			}
+}
+
+typedef struct {
+	int x, y, w, h, gone, alone;
+	int alpha; /* Does its header say that it has alpha? */
+	uint32_t *pixels;
+} Frame;
+
+/* Nobody sees the color of a transparent pixel. */
+static int
+alike(uint32_t p, uint32_t q)
+{
+	return p == q || !((p | q) >> 24);
+}
+
+/* The canvas after the next frame. Some pixels may be different in the player of
+ * libwebp: it rounds mixed colors in another way, and believes a header that says
+ * there is no alpha, although this is only a hint. */
+static void
+show(uint32_t *canvas, uint8_t *other, int w, const Frame *last, const Frame *f)
+{
+	for (int i = 0; last && last->gone && i < last->w * last->h; i++) {
+		const int at = (last->y + i / last->w) * w + last->x + i % last->w;
+		canvas[at] = other[at] = 0;
+	}
+	for (int i = 0; i < f->w * f->h; i++) {
+		const int at = (f->y + i / f->w) * w + f->x + i % f->w;
+		const uint32_t p = f->pixels[i], below = canvas[at];
+		canvas[at] = f->alone ? p : mix(p, below);
+		if (f->alone || p >> 24 == 255)
+			other[at] = 0;
+		else if (p >> 24 || !f->alpha)
+			other[at] = 1;
+	}
+}
+
+/* A file with frames anywhere on the canvas */
 static void
 check_movie(int w, int h, int count)
 {
@@ -469,6 +533,8 @@ check_movie(int w, int h, int count)
 		put_chunk(&to, "ICCP", colors, profile);
 	put_chunk(&to, "ANIM", loops, 6);
 	size_t size = to - data;
+	const int rgba = some(2);
+	Frame frames[8];
 	for (int i = 0; i < count; i++) {
 		const int all = some(3) == 0;
 		const int x = all ? 0 : some(w) / 2 * 2, y = all ? 0 : some(h) / 2 * 2;
@@ -490,6 +556,12 @@ check_movie(int w, int h, int count)
 		to[23] = some(4);
 		blended += !(to[23] & 2);
 		memcpy(to + 24, f.data + from, part);
+		int ignored;
+		WebPBitstreamFeatures about;
+		if (WebPGetFeatures(f.data, f.size, &about) != VP8_STATUS_OK)
+			abort();
+		frames[i] = (Frame) { x, y, fw, fh, to[23] & 1, to[23] >> 1 & 1, about.has_alpha,
+			(uint32_t *) (rgba ? WebPDecodeRGBA : WebPDecodeBGRA)(f.data, f.size, &ignored, &ignored) };
 		size += 24 + part;
 		free(f.data);
 	}
@@ -503,7 +575,6 @@ check_movie(int w, int h, int count)
 	WebPAnimDecoderOptions options;
 	if (!WebPAnimDecoderOptionsInit(&options))
 		abort();
-	const int rgba = some(2);
 	options.color_mode = rgba ? MODE_RGBA : MODE_BGRA;
 	WebPAnimDecoder *const d = WebPAnimDecoderNew(&(WebPData) { file.data, file.size }, &options);
 	WebPAnimInfo info;
@@ -517,6 +588,8 @@ check_movie(int w, int h, int count)
 		a.orientation != (orientation ? orientation : 1) || (int) a.profile.size != profile ||
 		(profile && memcmp(a.profile.bytes, colors, profile)))
 		fail("animation, %d x %d: other properties", w, h);
+	uint32_t *const canvas = calloc((size_t) w * h, 4);
+	uint8_t *const other = calloc(w, h);
 	for (int i = 0, end, time = 0; i <= count; i++) {
 		uint8_t *expected;
 		int duration;
@@ -530,11 +603,23 @@ check_movie(int w, int h, int count)
 		time += duration;
 		if (time != end)
 			fail("animation, %d x %d: frame %d ends at %d instead of %d", w, h, i, time, end);
-		if (memcmp(expected, a.canvas, (size_t) 4 * w * h)) {
-			fail("animation, %d x %d: other pixels in frame %d", w, h, i);
+		show(canvas, other, w, i ? &frames[i - 1] : NULL, &frames[i]);
+		int others = 0, first = 0;
+		for (int k = 0; k < w * h; k++) {
+			const uint32_t pixel = a.canvas[k], player = ((uint32_t *) expected)[k];
+			if (!alike(pixel, canvas[k]) || (!other[k] && !alike(pixel, player)))
+				first = others++ ? first : k;
+		}
+		if (others) {
+			fail("animation, %d x %d: %d other pixels in frame %d, first at %d, %d: %08x instead of %08x (libwebp: %08x)",
+				w, h, others, i, first % w, first / w, a.canvas[first], canvas[first], ((uint32_t *) expected)[first]);
 			break;
 		}
 	}
+	for (int i = 0; i < count; i++)
+		WebPFree(frames[i].pixels);
+	free(canvas);
+	free(other);
 	movies++;
 	webp_close(&a);
 	WebPAnimDecoderDelete(d);
@@ -552,6 +637,7 @@ main(int argc, char **argv)
 	kept = 1 << 20;
 	added = kept + 4096;
 	groups_size = 4 << 20;
+	check_over();
 	File big = lossless(2048, 1100 + some(300), 400 + some(200));
 	check(big, "large", 1);
 	free(big.data);

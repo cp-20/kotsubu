@@ -203,6 +203,40 @@ check(int round)
 	vp8_free(v);
 }
 
+/* Brightness and both colors of a macroblock with a single color are the nearest
+ * numbers to the exact ones, but for a tiny part of a level. */
+static void
+check_colors(void)
+{
+	static const double exact[3][4] = {        /* for blue, green and red */
+		{ 0.114 * 219 / 255, 0.587 * 219 / 255, 0.299 * 219 / 255, 16 },
+		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255, 128 },
+		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255, 128 },
+	};
+	Error error[3] = { 0 };
+	Macroblock *const m = calloc(1, sizeof(Macroblock));
+	for (int i = 0; i < 52 * 52 * 52; i++) {
+		uint8_t pixels[1024];
+		const int color[3] = { i % 52 * 5, i / 52 % 52 * 5, i / 52 / 52 * 5 };
+		for (int k = 0; k < 1024; k++)
+			pixels[k] = k % 4 == 3 ? 255 : color[k % 4];
+		import_pixels(m, pixels, 64);
+		uint8_t got[3];
+		memcpy(got, (uint8_t *) m->luma + some(256), 1);
+		for (int c = 0; c < 2; c++)
+			memcpy(got + 1 + c, (uint8_t *) (m->chroma + 4 * c) + some(64), 1);
+		for (int c = 0; c < 3; c++) {
+			double want = exact[c][3];
+			for (int k = 0; k < 3; k++)
+				want += color[k] * exact[c][k];
+			if (add_error(&error[c], got[c] - want) > 0.51)
+				fail("channel %d of the color %d %d %d is %d instead of %.3f", c, color[2], color[1], color[0], got[c], want);
+		}
+	}
+	free(m);
+	printf("lossy: errors of single colors up to %.3f, %.3f and %.3f\n", error[0].most, error[1].most, error[2].most);
+}
+
 /* The format has 19 bits for the size of the modes. Even with the least likely
  * ones, this is enough for 16231 macroblocks. Then the encoder has to notice. */
 static void
@@ -239,6 +273,7 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 300);
 	for (int i = 0; i < n; i++)
 		check(i);
+	check_colors();
 	check_modes();
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));

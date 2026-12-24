@@ -155,7 +155,7 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 			if (colors == FLAT ? p != *src : !(p >> 24) && p && !same)
 				fail("%s: %08x at %d,%d", name, p, x, y);
 			for (int c = 0; c < 4; c++) {
-				if (c < 3 && alpha < 2)
+				if (c < 3 && !(p >> 24))
 					continue;
 				const double value = c == 3 ? alpha : fmin(fmax(e[c] / e[3], 0), 255), weight = c == 3 ? 1 : alpha / 255;
 				const double most = 0.52 * weight + more + (c == 3 ? r[3] : r[c] / 255 + 2 * r[3]);

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <zlib.h>
 #include "codec.h"
+#include "over.h"
 #include "png-chunks.h"
 
 /* Chunks which every frame needs. The profile is only needed once. */
@@ -316,20 +317,6 @@ PROMISE(
 /* The rows of a rectangle in the canvas. `at` is the first pixel of each one. */
 #define ROWS(a, r, at) (int at = (r).y * (a)->w + (r).x, rows = (r).h, last = (a)->w * (a)->h - (r).w; rows > 0 && at <= last; \
 	rows--, at += (a)->w)
-
-/* A pixel over another one, both with straight alpha */
-static uint32_t
-over(uint32_t top, uint32_t below)
-{
-	const uint32_t alpha = top >> 24, rest = (below >> 24) * (255 - alpha), sum = alpha * 255 + rest;
-	if (!alpha)
-		return below;
-	uint32_t pixel = (sum + 127) / 255 << 24;
-	for (int i = 0; i < 3; i++)
-	COUNTS(i, 3, pixel)
-		pixel |= ((top >> 8 * i & 255) * alpha * 255 + (below >> 8 * i & 255) * rest + sum / 2) / sum << 8 * i;
-	return pixel;
-}
 
 static void
 draw_frame(const Animation *a, const uint32_t *in, Rect r, int blend)

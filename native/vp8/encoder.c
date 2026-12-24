@@ -299,9 +299,9 @@ STEP void
 import_pixels(Macroblock *m, const uint8_t *p, int stride)
 {
 	const vec even = SPLAT16(0xff);
-	const vec y_br = PAIR16(3210, 8420), y_ga = PAIR16(16529, 2120);
-	const vec u_br = PAIR16(14400, -4860), u_ga = PAIR16(-9540, 16512);
-	const vec v_br = PAIR16(-2342, 14400), v_ga = PAIR16(-12058, 16512);
+	const vec y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
+	const vec u_br = PAIR16(14392, -4857), u_ga = PAIR16(-9535, 16512);
+	const vec v_br = PAIR16(-2340, 14392), v_ga = PAIR16(-12052, 16512);
 	vec row[16], u[8], v[8];
 	for (int y = 0; y < 16; y += 2, p += 2 * stride) {
 		vec br[4], ga[4], light[2][4];

@@ -6,6 +6,7 @@
 #include <string.h>
 #include "animation.h"
 #include "codec.h"
+#include "over.h"
 #include "src/dec/alphai_dec.h"
 #include "src/dec/vp8i_dec.h"
 #include "src/dec/vp8li_dec.h"
@@ -218,21 +219,6 @@ webp_close(Animation *a)
 	*a = (Animation) { 0 };
 }
 
-/* A pixel over another one. This rounds like libwebp, so that every program
- * shows the same colors. */
-static uint32_t
-over(uint32_t top, uint32_t below)
-{
-	const uint32_t alpha = top >> 24;
-	if (alpha == 0)
-		return below;
-	const uint32_t rest = (below >> 24) * (256 - alpha) >> 8, sum = alpha + rest, scale = (1u << 24) / sum;
-	uint32_t pixel = sum << 24;
-	for (int i = 0; i < 24; i += 8)
-		pixel |= ((top >> i & 255) * alpha + (below >> i & 255) * rest) * scale >> 24 << i;
-	return pixel;
-}
-
 typedef struct {
 	const Animation *a;
 	Rect rect;
@@ -251,11 +237,15 @@ draw(void *to, const uint8_t *rows, int stride, int count)
 		/* Where the last frame disappeared there is nothing to blend with. */
 		const int clear = a->gone && d->y >= last.y && d->y < last.y + last.h;
 		const int from = clear ? last.x - r.x : 0, end = clear ? from + last.w : 0;
+		uint32_t all = ~0u;
+		for (int x = 0; x < r.w; x++)
+			all &= in[x];
+		const int blend = d->blend && all >> 24 != 255;
 		for (int x = 0; x < r.w; x++) {
 			uint32_t p = in[x];
 			if (a->rgba)
 				p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
-			out[x] = d->blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
+			out[x] = blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
 		}
 	}
 }
@@ -271,8 +261,11 @@ webp_next(Animation *a, int *duration)
 	const int blend = f.blend_method == WEBP_MUX_BLEND, full = r.w == a->w && r.h == a->h;
 	for (int y = 0; a->gone && y < last.h; y++)
 		memset(a->canvas + (size_t) (last.y + y) * a->w + last.x, 0, 4 * last.w);
+	/* The header of a lossless frame may be wrong about alpha. The format says
+	 * that this is only a hint. */
+	const int opaque = !f.has_alpha && f.fragment.size > 4 && f.fragment.bytes[3] != 'L';
 	/* Such a frame replaces the canvas, or is the only one on it. */
-	const int alone = a->index == 0 || (full && (!f.has_alpha || !blend)) ||
+	const int alone = a->index == 0 || (full && (opaque || !blend)) ||
 		(a->gone && (a->webp.alone || (last.w == a->w && last.h == a->h)));
 	Drawing d = { a, r, r.y, blend && !alone };
 	const int status = webp_read(f.fragment.bytes, f.fragment.size, draw, &d);
