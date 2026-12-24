@@ -44,11 +44,10 @@ fill(Bools *b)
 		b->value += (2 * (uint64_t) *b->at++ + 1 - (1 << 8)) << (__builtin_ctzll(b->value) - 8);
 }
 
-/* Read a bool. The chance for a zero is chance / 256. */
+/* Read a bool when there are bits. The chance for a zero is chance / 256. */
 INLINE int
-bool_of(Bools *b, int chance)
+any_bool(Bools *b, int chance)
 {
-	fill(b);
 	const uint32_t split = 1 + ((b->range - 1) * chance >> 8);
 	const uint64_t least = (uint64_t) split << 56;
 	const int bit = b->value >= least;
@@ -60,13 +59,55 @@ bool_of(Bools *b, int chance)
 	return bit;
 }
 
-/* The same, but it also notices when data are missing. */
-static int
-next_bool(Bools *b, int chance)
+/* The same with a branch, for bools which are easy to guess */
+INLINE int
+guess_bool(Bools *b, int chance)
+{
+	const uint32_t split = 1 + ((b->range - 1) * chance >> 8);
+	const uint64_t least = (uint64_t) split << 56;
+	const int bit = b->value >= least;
+	if (bit) {
+		b->range -= split;
+		b->value -= least;
+	}
+	else
+		b->range = split;
+	const int moves = __builtin_clz(b->range) - 24;
+	b->range <<= moves;
+	b->value <<= moves;
+	return bit;
+}
+
+/* Get more bits before. */
+INLINE int
+bool_of(Bools *b, int chance)
+{
+	fill(b);
+	return any_bool(b, chance);
+}
+
+/* Four more bytes are there for sure. */
+INLINE int
+sure_bool(Bools *b, int chance)
+{
+	if (!(uint32_t) b->value)
+		add_bits(b);
+	return guess_bool(b, chance);
+}
+
+/* It also notices when data are missing. */
+INLINE int
+checked_bool(Bools *b, int chance)
 {
 	fill(b);
 	b->missing |= !(b->value << 8);
-	return bool_of(b, chance);
+	return any_bool(b, chance);
+}
+
+STEP int
+next_bool(Bools *b, int chance)
+{
+	return checked_bool(b, chance);
 }
 
 static int

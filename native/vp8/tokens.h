@@ -47,16 +47,16 @@ next_block(Bools *b, const Chances *chances, int place, int before, int16_t *lev
 {
 	const uint8_t *p = chances[vp8_bands[place]][before];
 	while (place < 16) {
-		if (!next_bool(b, p[0]))
+		if (!checked_bool(b, p[0]))
 			return place;
-		while (!next_bool(b, p[1])) {
+		while (!checked_bool(b, p[1])) {
 			if (++place == 16)
 				return 16;
 			p = chances[vp8_bands[place]][0];
 		}
-		const int level = next_bool(b, p[2]) ? large_level(b, p, next_bool) : 1;
+		const int level = checked_bool(b, p[2]) ? large_level(b, p, checked_bool) : 1;
 		p = chances[vp8_bands[place + 1]][level > 1 ? 2 : 1];
-		levels[place++] = next_bool(b, 128) ? -level : level;
+		levels[place++] = checked_bool(b, 128) ? -level : level;
 	}
 	return 16;
 }

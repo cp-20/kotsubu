@@ -154,7 +154,7 @@ open_parts(Decoder *d, const uint8_t *data, size_t size)
 }
 
 /* 9.1 and 19.2. Returns 0 if something is wrong. */
-static int
+STEP int
 read_header(Decoder *d, const uint8_t *data, size_t size, int w, int h)
 {
 	if (size < 10)
@@ -187,44 +187,66 @@ read_header(Decoder *d, const uint8_t *data, size_t size, int w, int h)
 
 /* ---- Modes ---- */
 
+/* If this many bytes are left, there are enough for the modes of a macroblock: they
+ * are up to 151 bools, which move the bits by up to 7 places each. */
+enum { ENOUGH_FOR_MODES = 160 };
+
+typedef int NextBool(Bools *b, int chance);
+
 /* 11.2 to 11.4: the prediction of a small block. Its number is the place in the
  * tables. */
-static int
-next_small_mode(Bools *b, const uint8_t *p)
+INLINE int
+next_small_mode(Bools *b, const uint8_t *p, NextBool *next)
 {
 	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
-	if (!next_bool(b, p[0]))
+	if (!next(b, p[0]))
 		return MODE_DC;
-	if (!next_bool(b, p[1]))
+	if (!next(b, p[1]))
 		return MODE_TM;
-	if (!next_bool(b, p[2]))
+	if (!next(b, p[2]))
 		return MODE_V;
-	if (!next_bool(b, p[3]))
-		return !next_bool(b, p[4]) ? MODE_H : !next_bool(b, p[5]) ? RIGHT_DOWN : DOWN_RIGHT;
-	return !next_bool(b, p[6]) ? LEFT_DOWN : !next_bool(b, p[7]) ? DOWN_LEFT : !next_bool(b, p[8]) ? ACROSS_DOWN : ACROSS_UP;
+	if (!next(b, p[3]))
+		return !next(b, p[4]) ? MODE_H : !next(b, p[5]) ? RIGHT_DOWN : DOWN_RIGHT;
+	return !next(b, p[6]) ? LEFT_DOWN : !next(b, p[7]) ? DOWN_LEFT : !next(b, p[8]) ? ACROSS_DOWN : ACROSS_UP;
 }
 
 /* 19.3 */
-static void
-read_modes(Decoder *d, Neighbour *above, Modes *m)
+INLINE void
+modes_of(Decoder *d, uint8_t up[4], uint8_t side[4], Modes *m, NextBool *next)
 {
-	Bools *const b = &d->modes;
-	uint8_t *const up = above->modes, *const side = d->left.modes;
+	Bools bools = d->modes, *const b = &bools;
 	m->segment = 0;
 	if (d->has_map)
-		m->segment = next_bool(b, d->segment_chances[0]) ? 2 + next_bool(b, d->segment_chances[2]) : next_bool(b, d->segment_chances[1]);
-	m->skipped = d->has_skips && next_bool(b, d->skip_chance);
-	if (next_bool(b, 145)) {
-		m->brightness = next_bool(b, 156) ? next_bool(b, 128) ? MODE_TM : MODE_H : next_bool(b, 163) ? MODE_V : MODE_DC;
+		m->segment = next(b, d->segment_chances[0]) ? 2 + next(b, d->segment_chances[2]) : next(b, d->segment_chances[1]);
+	m->skipped = d->has_skips && next(b, d->skip_chance);
+	if (next(b, 145)) {
+		m->brightness = next(b, 156) ? next(b, 128) ? MODE_TM : MODE_H : next(b, 163) ? MODE_V : MODE_DC;
 		memset(up, m->brightness, 4);
 		memset(side, m->brightness, 4);
 	}
 	else {
 		m->brightness = MODE_SMALL;
-		for (int i = 0; i < 16; i++)
-			m->small[i] = up[i % 4] = side[i / 4] = next_small_mode(b, vp8_mode_probs[up[i % 4]][side[i / 4]]);
+		for (int y = 0; y < 4; y++) {
+			int left = side[y];
+			for (int x = 0; x < 4; x++)
+				m->small[4 * y + x] = up[x] = left = next_small_mode(b, vp8_mode_probs[up[x]][left], next);
+			side[y] = left;
+		}
 	}
-	m->color = !next_bool(b, 142) ? MODE_DC : !next_bool(b, 114) ? MODE_V : next_bool(b, 183) ? MODE_TM : MODE_H;
+	m->color = !next(b, 142) ? MODE_DC : !next(b, 114) ? MODE_V : next(b, 183) ? MODE_TM : MODE_H;
+	d->modes = bools;
+}
+
+STEP void
+read_modes(Decoder *d, uint8_t up[4], uint8_t side[4], Modes *m)
+{
+	modes_of(d, up, side, m, sure_bool);
+}
+
+STEP void
+read_last_modes(Decoder *d, uint8_t up[4], uint8_t side[4], Modes *m)
+{
+	modes_of(d, up, side, m, next_bool);
 }
 
 /* ---- Levels ---- */
@@ -285,7 +307,7 @@ next_macroblock(Decoder *d, Bools *b, int x, int y)
 {
 	Neighbour *const above = &d->above[x];
 	Modes m;
-	read_modes(d, above, &m);
+	(d->modes.end - d->modes.at >= ENOUGH_FOR_MODES ? read_modes : read_last_modes)(d, above->modes, d->left.modes, &m);
 	Found found = 0;
 	const int small = m.brightness == MODE_SMALL;
 	if (!m.skipped)
