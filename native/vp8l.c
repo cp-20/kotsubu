@@ -1281,6 +1281,9 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
 	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, search ? distances : NULL, codes, distance_codes);
+	/* The table and the codes of a small picture can take more than they save. */
+	if ((b.out - head) + (b.used + size + 7) / 8 > 4 * n + VP8L_MORE)
+		return 415;
 	return append_tokens(v, &p, size, codes, search ? distance_codes : NULL, head, b, out) ? 0 : 413;
 }
 

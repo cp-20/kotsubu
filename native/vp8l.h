@@ -127,7 +127,7 @@ PROMISE(
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
 );
 /* The stride is in pixels. The result is 415 if there are more than 256
- * colors. */
+ * colors, or if this isn't smaller than what the simple way may write. */
 int vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
@@ -139,8 +139,7 @@ PROMISE(
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
 );
 
-/* The same for any number of colors. The result is 415 if this isn't smaller
- * than what the simple way may write. */
+/* The same for any number of colors */
 int vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out);
 
 /* What the simple way writes for a picture. It has at most four bytes per

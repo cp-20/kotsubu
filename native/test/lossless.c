@@ -1,4 +1,4 @@
-/* The writers of vp8l.c against the decoder of libwebp */
+/* The writers of lossless pictures against the decoder of libwebp */
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include "../vp8l.h"
@@ -6,7 +6,7 @@
 
 static Vp8l *encoder;
 static Buffer out;
-static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra;
+static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger;
 
 static void
 put32(uint8_t *p, uint32_t v)
@@ -105,6 +105,34 @@ start_output(void)
 	return out.size = some(3);
 }
 
+/* No way may write more than the simple one. */
+static void
+check_size(const char *name, size_t size, int w, int h)
+{
+	if (size > 4 * (size_t) w * h + VP8L_MORE)
+		fail("%s: %zu bytes for %d pixels", name, size, w * h);
+}
+
+/* The way for any number of colors */
+static void
+check_any(const char *name, const uint32_t *pixels, int w, int h)
+{
+	int stride;
+	uint32_t *const in = spread(pixels, w, h, &stride);
+	const size_t before = start_output();
+	const int status = vp8l_any(encoder, in, stride, w, h, &out);
+	free(in);
+	if (status) {
+		if (status != 415 || out.size != before)
+			fail("%s: status %d, and %zu bytes", name, status, out.size - before);
+		larger++;
+		return;
+	}
+	any++;
+	check_size(name, out.size - before, w, h);
+	check_payload(name, out.data + before, out.size - before, pixels, w, h);
+}
+
 static void
 check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 {
@@ -122,13 +150,15 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 	const size_t before = start_output();
 	const int status = vp8l_colors(encoder, in, stride, w, h, search, &out);
 	free(in);
-	if (status != (count > 256 ? 415 : 0))
+	/* A few small pictures would be larger than in the simple way. */
+	if (status != (count > 256 ? 415 : 0) && (status != 415 || w * h > 1024))
 		fail("%s: status %d for %d colors", name, status, count);
 	if (status) {
 		refused++;
 		return;
 	}
 	colors++;
+	check_size(name, out.size - before, w, h);
 	check_payload(name, out.data + before, out.size - before, pixels, w, h);
 }
 
@@ -256,6 +286,23 @@ check_noise(void)
 	free(pixels);
 }
 
+/* The tables of a small picture with many colors can take more than its pixels.
+ * Then the simple way has to be used. */
+static void
+check_few_pixels(void)
+{
+	uint32_t pixels[32 * 32], palette[256];
+	for (int k = 0; k < 2000; k++) {
+		const int w = 1 + some(32), h = 1 + some(32), n = 1 + some(256), opaque = some(2);
+		for (int i = 0; i < n; i++)
+			palette[i] = some(1 << 24) | (opaque ? 255 : some(256)) << 24;
+		for (int i = 0; i < w * h; i++)
+			pixels[i] = palette[some(n)];
+		check_colors("few pixels", pixels, w, h, some(2));
+		check_any("few pixels, any colors", pixels, w, h);
+	}
+}
+
 /* Repeat noise at about the longest distance that the encoder uses. */
 static void
 check_far_matches(void)
@@ -294,15 +341,17 @@ main(int argc, char **argv)
 		}
 		else
 			check_colors(name, pixels, w, h, search);
+		check_any(name, pixels, w, h);
 		check_plain(name, pixels, w, h);
 		free(pixels);
 	}
 	check_long_codes();
 	check_noise();
+	check_few_pixels();
 	check_far_matches();
 	vp8l_free(encoder);
 	free(out.data);
-	printf("lossless: %ld pictures, %ld with too many colors, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
-		colors, refused, planes, raw_planes, filtered_planes, plain, most_extra);
+	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
+		colors, refused, any, larger, planes, raw_planes, filtered_planes, plain, most_extra);
 	return finish();
 }

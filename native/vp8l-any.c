@@ -101,17 +101,7 @@ typedef struct {
 	uint64_t used;
 } Top;
 
-/* x >> n % 64. In C, the remainder would be one more operation. */
-INLINE uint64_t
-down(uint64_t x, uint64_t n)
-{
-#ifdef __wasm__
-	__asm__(GET "%0\n" GET "%1\ni64.shr_u\n" SET "%0\n" : "+r"(x) : "r"(n));
-	return x;
-#else
-	return x >> (n & 63);
-#endif
-}
+INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 
 /* Add an entry to the local variables of a loop, or some which are joined:
  * `sum` has their number of bits in the lowest six. */
@@ -400,7 +390,8 @@ classify(Photo *s)
 INLINE uint64_t
 join(uint64_t first, uint64_t second)
 {
-	return (first & ~(uint64_t) 63) >> (second & 63) | (second & ~(uint64_t) 63 | ((first & 63) + (second & 63)));
+	const uint64_t length = 63;
+	return (first & ~length) >> (second & length) | (second & ~length) | ((first & length) + (second & length));
 }
 
 /* Entries for the values of a group. Those with small numbers have joint ones. */
@@ -745,13 +736,6 @@ find_copies(const Vp8l *v, Tokens *t, int32_t *places, size_t n, int w, int shif
 		if (i < n)
 			c = find_copy(v, places, t->values, i, n, w);
 	}
-}
-
-/* The payload so far, and room for this many bytes more, or NULL */
-static uint8_t *
-reserve(Buffer *out, size_t start, size_t more)
-{
-	return buffer_reserve(out, more) ? out->data + start : NULL;
 }
 
 static int

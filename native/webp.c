@@ -231,54 +231,8 @@ encode_lossy(int quality, Image *img, Output *out)
 
 /* ---- Lossless pictures ---- */
 
-/* libwebp writes a file in three parts. The first one has the headers, which
- * tell the size, and one byte. The last one is a byte of padding, which doesn't
- * belong to the payload. */
-static int
-add_part(const uint8_t *data, size_t size, const WebPPicture *pic)
-{
-	enum { HEADERS = 12 + 8 };
-	Buffer *const out = pic->custom_ptr;
-	if (size > HEADERS && !memcmp(data, "RIFF", 4)) {
-		uint32_t payload;
-		memcpy(&payload, data + HEADERS - 4, 4);
-		if (!buffer_reserve(out, payload + 1))
-			return 0;
-		data += HEADERS;
-		size -= HEADERS;
-	} else if (size == 1)
-		return 1;
-	memcpy(out->data + out->size, data, size);
-	out->size += size;
-	return 1;
-}
-
-/* BGRA is libwebp's native layout on wasm32. An exact encode can borrow the
- * original canvas or a rectangle of it. */
-static int
-encode_any(const WebPConfig *config, const uint8_t *bgra, int stride, int w, int h, Buffer *out)
-{
-	const size_t start = out->size;
-	WebPPicture pic;
-	if (!WebPPictureInit(&pic))
-		return 500;
-	pic.width = w;
-	pic.height = h;
-	pic.use_argb = 1;
-	pic.argb = (uint32_t *) bgra;
-	pic.argb_stride = stride / 4;
-	pic.writer = add_part;
-	pic.custom_ptr = out;
-	/* WebPEncode would also link libwebp's lossy encoder. */
-	const int encoded = VP8LEncodeImage(config, &pic);
-	WebPPictureFree(&pic);
-	if (!encoded)
-		out->size = start;
-	return encoded ? 0 : 413;
-}
-
-/* Append a chunk with its header and padding. At most 256 colors have an own
- * coder. After a failure, all memory for these coders is free again. */
+/* Append a chunk with its header and padding. After a failure, all memory for
+ * the encoder is free again. */
 static int
 add_picture(Vp8l *v, const WebPConfig *config, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
 {
@@ -286,20 +240,19 @@ add_picture(Vp8l *v, const WebPConfig *config, const uint8_t *bgra, int stride, 
 	if (!buffer_reserve(out, 8))
 		return 413;
 	out->size = head;
-	int status = config->method > 1 ? 415
-		: vp8l_colors(v, (const uint32_t *) bgra, stride / 4, w, h, search, out);
-	if (status) {
-		vp8l_trim(v);
-		status = encode_any(config, bgra, stride, w, h, out);
-	}
+	const uint32_t *const pixels = (const uint32_t *) bgra;
+	int status = vp8l_colors(v, pixels, stride / 4, w, h, search, out);
+	if (status == 415)
+		status = vp8l_any(v, pixels, stride / 4, w, h, out);
 	const size_t payload = out->size - head;
-	if (!status && !buffer_reserve(out, payload & 1))
-		status = 413;
-	if (!status) {
-		put_chunk(out->data + start, "VP8L", payload);
-		out->size = start + chunk_size(payload);
+	if (status || !buffer_reserve(out, payload & 1)) {
+		vp8l_trim(v);
+		out->size = start;
+		return 413;
 	}
-	return status;
+	put_chunk(out->data + start, "VP8L", payload);
+	out->size = start + chunk_size(payload);
+	return 0;
 }
 
 /* The same if there is not enough memory for these coders. This only needs

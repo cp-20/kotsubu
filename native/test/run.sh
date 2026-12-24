@@ -20,7 +20,7 @@ declare -A sources=(
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
-    [lossless]='vp8l output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
+    [lossless]='vp8l vp8l-any vp8l-codes output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
 names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide output jpeg-writer lossless lossy vp8 webp)
