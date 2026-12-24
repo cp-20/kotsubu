@@ -25,8 +25,8 @@ import common
 # Broken files can have huge sizes.
 warnings.simplefilter("error", Image.DecompressionBombWarning)
 
-# What programs do in their own way. Their results only count for files without
-# it. Each habit has to matter for some file, or it doesn't belong here.
+# What other programs do in their own way. Their results only count for files
+# without it. Each habit has to matter for some file, or it doesn't belong here.
 PILLOW = {
     "masks for Pillow": "only the most usual masks are known",
     "alpha with 16 bits": "an alpha mask doesn't count",
@@ -52,11 +52,6 @@ FFMPEG = {
     "index": "colors behind the table are transparent",
     "holes": "pixels without a code have the first color",
     "long": "indices behind the end of a row are an error, or belong to the next one",
-}
-OURS = {
-    "short table": "there is an error if the file ends before a complete table does",
-    "short core table": "the same for a BITMAPCOREHEADER",
-    "wide mask": "a mask of 16-bit pixels for bits that they don't have still counts",
 }
 
 # ---- Write files ----
@@ -172,8 +167,8 @@ def indexed():
     table = [tuple(random.randbytes(3)) for _ in range(count)]
     if count < most:
         used = count if size > 12 and some(0.8) else 0
-        if not used:
-            odd.add("short table" if size > 12 else "short core table")
+        if not used and size > 12:
+            odd.add("short table")
     elif size > 12 and some(0.3):
         used = random.choice([most, most + 5, 2 ** 32 - 1])
         odd |= {"many colors"} if used > 256 else set()
@@ -228,7 +223,7 @@ def direct():
         masks = random_masks(bits, four)
         given = masks[:4 if four else 3]
         if four and not masks[3] and bits == 16 and some(0.3):
-            odd.add("wide mask")
+            # Pixels don't have these bits.
             given = (*masks[:3], 0xFF000000)
         odd |= {"alpha with 16 bits"} if masks[3] and bits == 16 else set()
         odd |= {"masks for ffmpeg", "masks for Pillow"} if masks[:3] not in USUAL[bits] else set()
@@ -254,10 +249,10 @@ def chosen_cases():
     """Files for features that are rare"""
     # 4 × 4 pixels with 16 colors, and the pixels start right behind these
     colors, indices = [(17 * i, 0, 255 - 17 * i) for i in range(16)], list(range(16))
-    for size, habit in [(12, "short core table"), (40, "short table")]:
-        yield Case(bmp(4, 4, 8, rows(4, 4, 8, indices), size, table=colors), 4, 4, [(*colors[i], 255) for i in indices], [habit])
+    for size, odd in [(12, []), (40, ["short table"])]:
+        yield Case(bmp(4, 4, 8, rows(4, 4, 8, indices), size, table=colors), 4, 4, [(*colors[i], 255) for i in indices], odd)
     yield Case(bmp(8, 1, 4, rows(8, 1, 4, [0, 1, 2, 3] * 2), 12, table=colors[:3]), 8, 1,
-               [(*color, 255) for color in [*colors[:3], (0, 0, 0)] * 2], ["index", "index behind a short table", "short core table"])
+               [(*color, 255) for color in [*colors[:3], (0, 0, 0)] * 2], ["index", "index behind a short table"])
     # Two colors, and room for 4 bytes for each of them
     yield Case(bmp(2, 1, 1, rows(2, 1, 1, [0, 1]), 12, table=colors[:2], gap=bytes(2)), 2, 1,
                [(*color, 255) for color in colors[:2]], ["small core table"])
@@ -467,7 +462,7 @@ def compare_written():
     print(f"the definition reads {len(cases)} files as they were written")
     compare("Pillow", PILLOW, cases, lambda files: [pillow(data) for data in files])
     compare("ffmpeg", FFMPEG, cases, lambda files: in_groups(ffmpeg, files, 16))
-    compare("our package", OURS, cases, ours)
+    compare("our package", {}, cases, ours)
 
 
 def compare_encoded():
@@ -507,17 +502,6 @@ def compare_broken():
         check(damaged == (size < len(whole) - 3), f"the definition says {found} about the first {size} bytes", whole)
 
 
-def excused(data):
-    """May our package show something else in a valid file, because of its habits?"""
-    start, size = struct.unpack_from("<II", data, 10)
-    if size == 12:
-        return data[24] <= 8 and (start - 26) // 3 < 1 << data[24]
-    bits, compression, used = struct.unpack_from("<HI12xI", data, 28)
-    if bits <= 8:
-        return (start - 14 - size) // 4 < min(used or 256, 1 << bits)
-    return bits == 16 and compression in (3, 6) and any(data[at] or data[at + 1] for at in range(56, min(start, 70), 4))
-
-
 def compare_changed():
     """After random changes, a file is damaged, or our package still shows the right picture."""
     files = [changed(random.choice([indexed, direct])().data) for _ in range(1500)]
@@ -528,7 +512,7 @@ def compare_changed():
     valid = [case for case in cases if isinstance(case, Case)]
     results = ours([case.data for case in valid])
     for case, found in zip(valid, results):
-        check(right(found, case) or excused(case.data), f"our package shows something else after a change: {distance(found, case)}", case.data)
+        check(right(found, case), f"our package shows something else after a change: {distance(found, case)}", case.data)
     print(f"{len(files)} files have random changes. {len(valid)} of them are valid, and our package shows {sum(map(right, results, valid))} "
           "of these in the same way. How many do programs read?")
     show_readers([case if isinstance(case, str) else "valid" for case in cases], files)

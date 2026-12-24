@@ -166,9 +166,6 @@ def reason(case):
     profiled = "iCCP" in first and has_size(first["iCCP"])
     libpng = interlaced or odd and not profiled
 
-    front = types[:types.index("IDAT")]
-    if "acTL" in front and "fcTL" in front and {"acTL", "PLTE", "tRNS", "gAMA", "iCCP"} & set(front[front.index("fcTL"):]):
-        return "it doesn't look for chunks between fcTL and IDAT"
     if "eXIf" not in types and b"eXIf" in behind:
         return "it takes EXIF data from behind the end"
     if libpng and any(k[2].islower() for k in types):
