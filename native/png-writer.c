@@ -9,6 +9,14 @@
 
 enum { GRAY = 0, RGB = 2, PALETTE = 3, GRAY_ALPHA = 4, RGBA = 6 };
 enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
+enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
+
+/* The colors, and where to find them */
+typedef struct {
+	int count;
+	uint32_t colors[COLORS], key[SLOTS];
+	uint8_t index[SLOTS];
+} Palette;
 
 typedef struct {
 	PngPicture from;
@@ -16,17 +24,30 @@ typedef struct {
 	Output *out;
 	size_t most;                   /* bytes in the file */
 	Deflater *deflater;
+	Palette *palette;              /* only for pictures */
 	int kind, depth, unit;         /* bits in a channel or index, and bytes in a pixel */
 	size_t row;                    /* bytes in a row */
 	vec order;                     /* which bytes of four pixels the file has */
 	int filter;
-	/* The colors, and where to find them */
-	int count;
-	uint32_t colors[COLORS], key[SLOTS];
-	uint8_t index[SLOTS];
-	/* A row with one index in each byte */
-	uint8_t indices[WIDEST + 2 * sizeof(vec)];
+	uint8_t *indices;              /* a row with one of them in each byte, only for pictures */
 } Writer;
+
+enum { INDICES = WIDEST + sizeof(vec) };
+
+/* In promises: the pixels, */
+#define SIDES(p) ((p)->w >= 1 && (p)->w <= WIDEST && (p)->h >= 1 && (p)->h <= WIDEST)
+#define ROWS_OF(p, stride) object((p)->pixels, PRODUCT((p)->h - 1, stride) + 4 * (p)->w)
+#define SOURCE(w) (SIDES(&(w)->from) && (w)->stride >= 4 * (size_t) (w)->from.w && (w)->stride <= 4 * WIDEST && \
+	PRODUCT((w)->from.h - 1, (uint32_t) (w)->stride) <= 1 << 28 && ROWS_OF(&(w)->from, (uint32_t) (w)->stride))
+/* what the file has, */
+#define KIND(w) ((w)->kind == PALETTE ? (w)->depth == 1 || (w)->depth == 2 || (w)->depth == 4 || (w)->depth == 8 : \
+	(w)->depth == 8 && ((w)->kind == GRAY || (w)->kind == RGB || (w)->kind == GRAY_ALPHA || (w)->kind == RGBA))
+#define MEASURED(w) (KIND(w) && (w)->unit == ((w)->kind == RGB ? 3 : (w)->kind == RGBA ? 4 : (w)->kind == GRAY_ALPHA ? 2 : 1) && \
+	(w)->row == ((w)->depth == 8 ? (size_t) (w)->from.w * (w)->unit : ((size_t) (w)->from.w * (w)->depth + 7) / 8))
+/* and where it goes */
+#define TARGET(w) (object((w)->out, sizeof(Output)) && object((w)->deflater, sizeof(Deflater)) && BUFFERS((w)->deflater))
+#define COLORS_OF(w) ((w)->kind != PALETTE || object((w)->palette, sizeof(Palette))) && ((w)->kind != PALETTE || object((w)->indices, INDICES))
+#define NEW_DATA(w) (w)->filter, *(w)->out, heap, ALL_OF((w)->deflater)
 
 /* ---- Chunks ---- */
 
@@ -39,6 +60,11 @@ typedef struct {
 /* The length and the type. The length is still unknown. */
 static int
 start_chunk(Chunk *c, uint32_t type, Output *out)
+PROMISE(
+	needs(object(c, sizeof(Chunk)) && object(out, sizeof(Output)))
+	writes(pointer(c->start), c->before, c->crc, *out, heap)
+	gives(!returned || object(c->start, 8))
+)
 {
 	c->start = output_add(out, 8);
 	if (!c->start)
@@ -51,6 +77,10 @@ start_chunk(Chunk *c, uint32_t type, Output *out)
 
 static int
 finish_chunk(const Chunk *c, Output *out)
+PROMISE(
+	needs(object(c, sizeof(Chunk)) && object(c->start, 8) && object(out, sizeof(Output)))
+	writes(bytes(c->start, 8), *out, heap)
+)
 {
 	put_big32(c->start, out->size - c->before);
 	uint8_t *const end = output_add(out, 4);
@@ -62,6 +92,10 @@ finish_chunk(const Chunk *c, Output *out)
 
 static int
 write_chunk(uint32_t type, const uint8_t *data, size_t n, Output *out)
+PROMISE(
+	needs(n <= INT32_MAX && object(data, n) && object(out, sizeof(Output)))
+	writes(*out, heap)
+)
 {
 	Chunk c;
 	if (!start_chunk(&c, type, out) || !output_write(out, data, n))
@@ -72,43 +106,49 @@ write_chunk(uint32_t type, const uint8_t *data, size_t n, Output *out)
 
 /* ---- Which kind of file ---- */
 
-static uint32_t
-pixel_at(const PngPicture *p, size_t i)
+INLINE uint32_t
+pixel_at(const uint8_t *pixels, size_t i)
 {
 	uint32_t color;
-	memcpy(&color, p->pixels + 4 * i, 4);
+	memcpy(&color, pixels + 4 * i, 4);
 	return color;
 }
 
+#define PIXELS(pixels, n) (n >= 1 && n <= WIDEST * WIDEST && object(pixels, 4 * n))
+
 /* Do all pixels have these bits, or none of them? */
 STEP int
-all_opaque(const PngPicture *p, size_t pixels)
+all_opaque(const uint8_t *pixels, size_t n)
+PROMISE(needs(PIXELS(pixels, n)) writes())
 {
 	size_t i = 0;
-	for (; i + 16 <= pixels; i += 16) {
-		const uint8_t *const q = p->pixels + 4 * i;
+	for (; i + 16 <= n; i += 16)
+	LOOP(writes(i) keeps(i <= n) lessens(n - i)) {
+		const uint8_t *const q = pixels + 4 * i;
 		const vec all = wasm_v128_and(wasm_v128_and(wasm_v128_load(q), wasm_v128_load(q + 16)), wasm_v128_and(wasm_v128_load(q + 32), wasm_v128_load(q + 48)));
 		if ((wasm_i8x16_bitmask(wasm_i8x16_eq(all, wasm_i32x4_const_splat(-1))) & 0x8888) != 0x8888)
 			return 0;
 	}
-	for (; i < pixels; i++)
-		if (pixel_at(p, i) >> 24 != 255)
+	for (; i < n; i++) COUNTS(i, n)
+		if (pixel_at(pixels, i) >> 24 != 255)
 			return 0;
 	return 1;
 }
 
 STEP int
-all_gray(const PngPicture *p, size_t pixels)
+all_gray(const uint8_t *pixels, size_t n)
+PROMISE(needs(PIXELS(pixels, n)) writes())
 {
 	size_t i = 0;
 	const vec colors = SPLAT32(0xffff);
-	for (; i + 4 <= pixels; i += 4) {
-		const vec v = wasm_v128_load(p->pixels + 4 * i);
+	for (; i + 4 <= n; i += 4)
+	LOOP(writes(i) keeps(i <= n) lessens(n - i)) {
+		const vec v = wasm_v128_load(pixels + 4 * i);
 		if (wasm_v128_any_true(wasm_v128_and(wasm_v128_xor(v, wasm_u32x4_shr(v, 8)), colors)))
 			return 0;
 	}
-	for (; i < pixels; i++) {
-		const uint32_t color = pixel_at(p, i);
+	for (; i < n; i++) COUNTS(i, n) {
+		const uint32_t color = pixel_at(pixels, i);
 		if ((color ^ color >> 8) & 0xffff)
 			return 0;
 	}
@@ -121,64 +161,95 @@ color_slot(uint32_t color)
 	return color * 0x9e3779b1 >> 22;
 }
 
+/* The place of a color, or the one for it if it isn't there. Some are always free. */
+static unsigned
+find_slot(const uint32_t *key, const uint8_t *used, uint32_t color)
+PROMISE(
+	needs(object(key, 4 * SLOTS) && object(used, SLOTS))
+	writes()
+	gives(returned < SLOTS)
+)
+{
+	unsigned slot = color_slot(color);
+	for (int left = SLOTS; left && used[slot] && key[slot] != color; left--)
+	LOOP(writes(left, slot) keeps(left >= 0 && slot < SLOTS) lessens(left))
+		slot = (slot + 1) % SLOTS;
+	return slot;
+}
+
+/* The colors which are not opaque come first, because only these need a tRNS chunk. */
+static void
+png_sort_colors(uint32_t *colors, int count)
+PROMISE(needs(count >= 0 && count <= COLORS && object(colors, 4 * COLORS)) writes(bytes(colors, 4 * COLORS)))
+{
+	uint32_t opaque[COLORS];
+	int n = 0, clear = 0;
+	for (int i = 0; i < count; i++)
+	LOOP(writes(i, n, clear, whole(opaque), bytes(colors, 4 * COLORS)) keeps(i >= 0 && i <= count && n >= 0 && clear >= 0 && n + clear == i) lessens(count - i))
+		if (colors[i] >> 24 == 255)
+			opaque[n++] = colors[i];
+		else
+			colors[clear++] = colors[i];
+	memcpy(colors + clear, opaque, 4 * n);
+}
+
 /* Collect the colors, unless there are too many. */
 STEP int
-find_colors(Writer *w, size_t pixels)
+find_colors(Palette *p, const uint8_t *pixels, size_t n)
+PROMISE(
+	needs(object(p, sizeof(Palette)) && PIXELS(pixels, n))
+	writes(whole(p))
+	gives(p->count >= 0 && p->count <= COLORS)
+)
 {
 	uint8_t used[SLOTS] = { 0 };
-	w->count = 0;
-	uint32_t before = ~pixel_at(&w->from, 0);
-	for (size_t i = 0; i < pixels; i++) {
+	p->count = 0;
+	uint32_t previous = ~pixel_at(pixels, 0);
+	for (size_t i = 0; i < n; i++)
+	LOOP(writes(i, previous, whole(used), whole(p)) keeps(i <= n && p->count >= 0 && p->count <= COLORS) lessens(n - i)) {
 		/* Skip what is the same as the pixels before. */
-		while (i && i + 4 <= pixels && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(w->from.pixels + 4 * i), wasm_v128_load(w->from.pixels + 4 * i - 4))))
+		while (i && i + 4 <= n && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(pixels + 4 * i), wasm_v128_load(pixels + 4 * i - 4))))
+		LOOP(writes(i) keeps(i >= entered(i) && i <= n) lessens(n - i))
 			i += 4;
-		if (i == pixels)
+		if (i == n)
 			break;
-		const uint32_t color = pixel_at(&w->from, i);
-		if (color == before)
+		const uint32_t color = pixel_at(pixels, i);
+		if (color == previous)
 			continue;
-		before = color;
-		unsigned slot = color_slot(color);
-		while (used[slot] && w->key[slot] != color)
-			slot = (slot + 1) % SLOTS;
+		previous = color;
+		const unsigned slot = find_slot(p->key, used, color);
 		if (used[slot])
 			continue;
-		if (w->count == COLORS)
+		if (p->count == COLORS)
 			return 0;
 		used[slot] = 1;
-		w->key[slot] = color;
-		w->colors[w->count++] = color;
+		p->key[slot] = color;
+		p->colors[p->count++] = color;
 	}
-	/* The colors which are not opaque come first, because only these need
-	 * a tRNS chunk. */
-	uint32_t sorted[COLORS];
-	int n = 0;
-	for (int opaque = 0; opaque < 2; opaque++)
-		for (int i = 0; i < w->count; i++)
-			if ((w->colors[i] >> 24 == 255) == opaque)
-				sorted[n++] = w->colors[i];
-	memcpy(w->colors, sorted, sizeof(sorted));
-	for (int i = 0; i < w->count; i++) {
-		unsigned slot = color_slot(w->colors[i]);
-		while (w->key[slot] != w->colors[i] || !used[slot])
-			slot = (slot + 1) % SLOTS;
-		w->index[slot] = i;
-	}
+	png_sort_colors(p->colors, p->count);
+	for (int i = 0; i < p->count; i++)
+	LOOP(writes(i, bytes(p->index, sizeof(p->index))) keeps(i >= 0 && i <= p->count) lessens(p->count - i))
+		p->index[find_slot(p->key, used, p->colors[i])] = i;
 	return 1;
 }
 
 static void
 choose_kind(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
+	writes(w->kind, w->depth, whole(w->palette))
+	gives(KIND(w) && w->palette->count >= 0 && w->palette->count <= COLORS)
+)
 {
-	const PngPicture *const p = &w->from;
-	const size_t pixels = (size_t) p->w * p->h;
-	const int few = find_colors(w, pixels) && w->count <= (int) (pixels / 12);
+	const uint8_t *const p = w->from.pixels;
+	const size_t pixels = picture_size(w->from.w, w->from.h) / 4;
+	const int few = find_colors(w->palette, p, pixels) && w->palette->count <= (int) (pixels / 12), count = w->palette->count;
 	/* Gray files can't have a profile for RGB. */
-	const int opaque = all_opaque(p, pixels), gray = !p->profile_size && all_gray(p, pixels);
+	const int opaque = all_opaque(p, pixels), gray = !w->from.profile_size && all_gray(p, pixels);
 	w->depth = 8;
-	if (few && (!gray || !opaque || w->count <= 16)) {
+	if (few && (!gray || !opaque || count <= 16)) {
 		w->kind = PALETTE;
-		w->depth = w->count > 16 ? 8 : w->count > 4 ? 4 : w->count > 2 ? 2 : 1;
+		w->depth = count > 16 ? 8 : count > 4 ? 4 : count > 2 ? 2 : 1;
 	}
 	else
 		w->kind = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
@@ -187,6 +258,11 @@ choose_kind(Writer *w)
 /* What follows from the kind and the width */
 static void
 measure_rows(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && KIND(w) && w->from.w >= 1 && w->from.w <= WIDEST)
+	writes(w->order, w->unit, w->row)
+	gives(MEASURED(w))
+)
 {
 	static const int8_t orders[][16] = {
 		[GRAY] = { 0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
@@ -201,40 +277,46 @@ measure_rows(Writer *w)
 
 /* ---- Palettes ---- */
 
-static unsigned
-index_of(const Writer *w, uint32_t color)
+static uint8_t
+index_of(const Palette *p, uint32_t color)
+PROMISE(needs(object(p, sizeof(Palette))) writes())
 {
 	unsigned slot = color_slot(color);
-	while (w->key[slot] != color)
+	for (int left = SLOTS; left && p->key[slot] != color; left--)
+	LOOP(writes(left, slot) keeps(left >= 0 && slot < SLOTS) lessens(left))
 		slot = (slot + 1) % SLOTS;
-	return w->index[slot];
+	return p->index[slot];
 }
 
 /* The number of each color in a row */
 STEP void
-find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
+find_indices(const Palette *p, const uint8_t *row, uint8_t *to, int width)
+PROMISE(
+	needs(width >= 1 && width <= WIDEST && object(p, sizeof(Palette)) && object(row, 4 * width) && object(to, width))
+	writes(whole(to))
+)
 {
-	const int width = w->from.w;
 	uint32_t color = ~little32(row);
 	uint8_t index = 0;
-	for (int x = 0; x < width;) {
+	for (int x = 0; x < width;)
+	LOOP(writes(x, color, index, whole(to)) keeps(x >= 0 && x <= width) lessens(width - x)) {
 		if (x + 16 <= width) {
 			const vec same = wasm_i32x4_splat(color);
-			const uint8_t *const p = row + 4 * x;
+			const uint8_t *const q = row + 4 * x;
 			if (wasm_i32x4_all_true(wasm_v128_and(
-				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(p), same), wasm_i32x4_eq(wasm_v128_load(p + 16), same)),
-				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(p + 32), same), wasm_i32x4_eq(wasm_v128_load(p + 48), same))))) {
+				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(q), same), wasm_i32x4_eq(wasm_v128_load(q + 16), same)),
+				wasm_v128_and(wasm_i32x4_eq(wasm_v128_load(q + 32), same), wasm_i32x4_eq(wasm_v128_load(q + 48), same))))) {
 				wasm_v128_store(to + x, wasm_i8x16_splat(index));
 				x += 16;
 				continue;
 			}
 		}
-		for (const int end = x + 16 < width ? x + 16 : width; x < end; x++) {
-			uint32_t next;
-			memcpy(&next, row + 4 * x, 4);
+		const int end = x + 16 < width ? x + 16 : width;
+		for (; x < end; x++) COUNTS(x, end, color, index, whole(to)) {
+			const uint32_t next = pixel_at(row, x);
 			if (next != color) {
 				color = next;
-				index = index_of(w, color);
+				index = index_of(p, color);
 			}
 			to[x] = index;
 		}
@@ -243,10 +325,17 @@ find_indices(const Writer *w, const uint8_t *row, uint8_t *to)
 
 /* Several indices in each byte. The first one has the highest bits. */
 STEP void
-join_indices(uint8_t *to, const uint8_t *from, int width, int depth)
+pack_indexes(uint8_t *out, const uint8_t *from, int width, int depth)
+PROMISE(
+	needs(width >= 1 && width <= WIDEST && (depth == 1 || depth == 2 || depth == 4))
+	needs(object(from, width + 15) && object(out, (width + 15) / 16 * 2 * depth))
+	writes(whole(out))
+)
 {
 	const vec low = wasm_i16x8_const_splat(255), reversed = wasm_i8x16_const(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
-	for (int x = 0; x < width; x += 16, to += 2 * depth) {
+	for (int x = 0; x < width; x += 16)
+	LOOP(writes(x, whole(out)) keeps(x >= 0 && x < width + 16 && x % 16 == 0) lessens(width + 16 - x)) {
+		uint8_t *const to = out + x / 8 * depth;
 		vec v = wasm_v128_load(from + x);
 		if (depth == 1) {
 			const uint16_t bits = wasm_i8x16_bitmask(wasm_i8x16_shl(wasm_i8x16_swizzle(v, reversed), 7));
@@ -265,8 +354,6 @@ join_indices(uint8_t *to, const uint8_t *from, int width, int depth)
 }
 
 /* ---- Filters ---- */
-
-enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
 /* Half of the sum, rounded down */
 INLINE vec
@@ -310,13 +397,30 @@ filtered(int filter, vec here, vec left, vec above, vec corner)
  * among these. */
 #define LEFT_OF(before, here) wasm_i32x4_shuffle(before, here, 3, 4, 5, 6)
 
-/* Write a row of at least four pixels. It writes up to a vector behind the end. */
+/* Write a row of at least four pixels, which has `stride` bytes more than the one above it.
+ * It writes up to a vector behind the end. */
+#define FILTER_NEEDS \
+	needs(width >= 4 && width <= WIDEST && unit >= 1 && unit <= 4 && stride <= 4 * WIDEST) \
+	needs(object(above, stride + 4 * width) && object(to, width * unit + sizeof(vec))) \
+	writes(whole(to))
 INLINE void
-filter_pixels(const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order, const int filter)
+filter_pixels(const uint8_t *above, size_t stride, uint8_t *to, int width, int unit, vec order, const int filter)
 {
 	vec left = wasm_i32x4_const_splat(0), corner = left;
-	const uint8_t *const last = row + 4 * (width - 4);
-	for (;; row += sizeof(vec), above += sizeof(vec), to += 4 * unit) {
+	const uint8_t *const first = above, *row = above + stride, *const last = row + 4 * (width - 4);
+	uint8_t *const out = to;
+	(void) first, (void) out;
+	for (;; row += sizeof(vec), above += sizeof(vec), to += 4 * unit)
+	LOOP(
+		writes(row, above, to, left, corner, whole(to))
+		keeps(together(above, first) && moved(above, first) <= 4 * (width - 4) && moved(above, first) % 16 == 0)
+		keeps(together(row, first) && moved(row, first) == stride + moved(above, first))
+		keeps(together(to, out) && 4 * moved(to, out) == unit * moved(above, first))
+		lessens(4 * width - moved(above, first))
+	) {
+		remember(row, first);
+		remember(above, first);
+		remember(to, out);
 		const vec here = wasm_v128_load(row), up = filter == SUB || filter == NONE ? left : wasm_v128_load(above);
 		wasm_v128_store(to, wasm_i8x16_swizzle(filtered(filter, here, LEFT_OF(left, here), up, LEFT_OF(corner, up)), order));
 		left = here;
@@ -336,25 +440,27 @@ filter_pixels(const uint8_t *row, const uint8_t *above, uint8_t *to, int width, 
 }
 
 #define FILTER_ROW(name, filter) STEP void \
-name(const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order) \
+name(const uint8_t *above, size_t stride, uint8_t *to, int width, int unit, vec order) \
+PROMISE(FILTER_NEEDS) \
 { \
-	filter_pixels(row, above, to, width, unit, order, filter); \
+	filter_pixels(above, stride, to, width, unit, order, filter); \
 }
-FILTER_ROW(copy_row, NONE)
+FILTER_ROW(copy_pixels, NONE)
 FILTER_ROW(filter_sub, SUB)
 FILTER_ROW(filter_up, UP)
 FILTER_ROW(filter_average, AVERAGE)
 FILTER_ROW(filter_paeth, PAETH)
 
 static void
-write_filtered(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to, int width, int unit, vec order)
+write_filtered(int filter, const uint8_t *above, size_t stride, uint8_t *to, int width, int unit, vec order)
+PROMISE(FILTER_NEEDS)
 {
 	switch (filter) {
-	case SUB: filter_sub(row, above, to, width, unit, order); break;
-	case UP: filter_up(row, above, to, width, unit, order); break;
-	case AVERAGE: filter_average(row, above, to, width, unit, order); break;
-	case PAETH: filter_paeth(row, above, to, width, unit, order); break;
-	default: copy_row(row, above, to, width, unit, order);
+	case SUB: filter_sub(above, stride, to, width, unit, order); break;
+	case UP: filter_up(above, stride, to, width, unit, order); break;
+	case AVERAGE: filter_average(above, stride, to, width, unit, order); break;
+	case PAETH: filter_paeth(above, stride, to, width, unit, order); break;
+	default: copy_pixels(above, stride, to, width, unit, order);
 	}
 }
 
@@ -366,6 +472,11 @@ write_filtered(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to
  * of a bit. The numbers were fitted to the real sizes of many pictures. */
 
 enum { BLOCK = 16 };               /* pixels */
+
+/* They look at so many blocks behind the first pixel of a row, which has `stride` bytes
+ * more than the one above it. */
+#define BLOCKS_NEEDS needs(blocks >= 1 && blocks <= WIDEST / BLOCK && stride <= 4 * WIDEST && object(above, stride + 4 * (BLOCK * blocks + 1)))
+#define BLOCKS PROMISE(BLOCKS_NEEDS writes())
 
 /* One bit for each pixel of a block, from four masks */
 INLINE uint32_t
@@ -384,15 +495,18 @@ sum_of(vec sums)
 /* The row as it is. New bytes are literals. Each pixel that doesn't continue a
  * repetition or a copy of the row above needs a match. */
 STEP uint32_t
-plain_cost(const uint8_t *row, const uint8_t *above, int blocks)
+plain_cost(const uint8_t *above, size_t stride, int blocks)
+BLOCKS
 {
 	const vec one = SPLAT8(1);
 	vec changed = wasm_i32x4_const_splat(0);
 	uint32_t matches = 0, left_bits = 0, up_bits = 0;
-	for (int i = 0; i < blocks; i++, row += 4 * BLOCK, above += 4 * BLOCK) {
+	above += 4;
+	for (int i = 0; i < blocks; i++) COUNTS(i, blocks, changed, matches, left_bits, up_bits) {
 		vec left_same[4], up_same[4];
-		for (int k = 0; k < 4; k++) {
-			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4), up = wasm_v128_load(above + 16 * k);
+		const uint8_t *const over = above + 4 * BLOCK * i, *const row = over + stride;
+		for (int k = 0; k < 4; k++) COUNTS(k, 4, changed, whole(left_same), whole(up_same)) {
+			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4), up = wasm_v128_load(over + 16 * k);
 			left_same[k] = wasm_i32x4_eq(here, left);
 			up_same[k] = wasm_i32x4_eq(here, up);
 			const vec known = wasm_v128_or(wasm_i8x16_eq(here, left), wasm_i8x16_eq(here, up));
@@ -408,7 +522,8 @@ plain_cost(const uint8_t *row, const uint8_t *above, int blocks)
 
 /* The row with the best filter, which it returns */
 STEP int
-best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost)
+best_filter(const uint8_t *above, size_t stride, int blocks, uint32_t *cost)
+PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB && returned < FILTERS))
 {
 	/* log2(1 + x) in eighths of a bit, for 0 to 15, and what the higher bits add */
 	const vec small = KEPT8(0, 8, 13, 16, 19, 21, 22, 24, 25, 27, 28, 29, 30, 30, 31, 32);
@@ -416,11 +531,13 @@ best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost
 	const vec nibble = SPLAT8(15), zero = wasm_i32x4_const_splat(0), one = SPLAT8(1);
 	vec sums[FILTERS] = { zero, zero, zero, zero, zero }, counts[FILTERS] = { zero, zero, zero, zero, zero };
 	uint32_t runs[FILTERS] = { 0 }, bits[FILTERS] = { 0 };
-	for (int i = 0; i < blocks; i++, row += 4 * BLOCK, above += 4 * BLOCK) {
+	above += 4;
+	for (int i = 0; i < blocks; i++) COUNTS(i, blocks, whole(sums), whole(counts), whole(runs), whole(bits)) {
 		vec zeros[FILTERS][4], part[FILTERS] = { zero, zero, zero, zero, zero };
-		for (int k = 0; k < 4; k++) {
+		const uint8_t *const over = above + 4 * BLOCK * i, *const row = over + stride;
+		for (int k = 0; k < 4; k++) COUNTS(k, 4, whole(zeros), whole(part), whole(counts)) {
 			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4);
-			const vec up = wasm_v128_load(above + 16 * k), corner = wasm_v128_load(above + 16 * k - 4);
+			const vec up = wasm_v128_load(over + 16 * k), corner = wasm_v128_load(over + 16 * k - 4);
 #define TRY(filter) do { \
 	const vec rest = filtered(filter, here, left, up, corner), size = wasm_i8x16_abs(rest); \
 	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_v128_and(wasm_u16x8_shr(size, 4), nibble))); \
@@ -434,7 +551,7 @@ best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost
 			TRY(PAETH);
 		}
 		/* Where a pixel without a difference is followed by one with some */
-		for (int j = SUB; j < FILTERS; j++) {
+		for (int j = SUB; j < FILTERS; j++) COUNTS(j, FILTERS, whole(sums), whole(runs), whole(bits)) {
 			sums[j] = wasm_i32x4_add(sums[j], wasm_u32x4_extadd_pairwise_u16x8(part[j]));
 			bits[j] = bits[j] >> BLOCK | pixel_bits(zeros[j]) << BLOCK;
 			runs[j] += __builtin_popcount((~bits[j] & bits[j] << 1) >> BLOCK);
@@ -443,7 +560,8 @@ best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost
 	int best = SUB;
 	*cost = UINT32_MAX;
 	uint32_t least = UINT32_MAX;
-	for (int j = SUB; j < FILTERS; j++) {
+	for (int j = SUB; j < FILTERS; j++)
+	LOOP(writes(j, best, least, *cost) keeps(j >= SUB && j <= FILTERS && best >= SUB && best < FILTERS) lessens(FILTERS - j)) {
 		const uint32_t all = 978 + 116 * runs[j] + sum_of(sums[j]) + 30 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(counts[j]));
 		if (sum_of(sums[j]) < least) {
 			*cost = all;
@@ -454,149 +572,221 @@ best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost
 	return best;
 }
 
-/* Which filter is the best one for rows like this one? */
+/* Which filter is the best one for rows like the one below this? */
 static int
-choose_filter(const uint8_t *row, const uint8_t *above, int width, int before)
+choose_filter(const uint8_t *above, size_t stride, int width, int previous)
+PROMISE(
+	needs(width >= 1 && width <= WIDEST && stride <= 4 * WIDEST && object(above, stride + 4 * width))
+	writes()
+	gives(returned >= NONE && returned < FILTERS)
+)
 {
 	uint8_t small[2][4 * (BLOCK + 1)];
 	if (width <= BLOCK) {
 		/* Repeat the last pixel. */
-		memcpy(small[0], row, 4 * width);
-		memcpy(small[1], above, 4 * width);
-		for (int i = 4 * width; i < 4 * (BLOCK + 1); i++) {
+		memcpy(small[0], above, 4 * width);
+		memcpy(small[1], above + stride, 4 * width);
+		for (int i = 4 * width; i < 4 * (BLOCK + 1); i++) COUNTS(i, 4 * (BLOCK + 1), whole(small)) {
 			small[0][i] = small[0][i - 4];
 			small[1][i] = small[1][i - 4];
 		}
-		row = small[0];
-		above = small[1];
+		above = small[0];
+		stride = sizeof(small[0]);
 		width = BLOCK + 1;
 	}
 	const int blocks = (width - 1) / BLOCK;
-	const uint32_t plain = plain_cost(row + 4, above + 4, blocks);
+	const uint32_t plain = plain_cost(above, stride, blocks);
 	if (plain < 800)
 		return NONE;
 	uint32_t cost;
-	const int best = best_filter(row + 4, above + 4, blocks, &cost);
+	const int best = best_filter(above, stride, blocks, &cost);
 	/* Every change of the way costs something as well. */
-	return cost < plain / 16 * (before < 0 ? 16 : before ? 19 : 13) ? best : NONE;
+	return cost < plain / 16 * (previous < 0 ? 16 : previous ? 19 : 13) ? best : NONE;
 }
 
 /* ---- Rows ---- */
 
+enum { GROUP = 8 };                /* rows with the same filter */
+
+/* The row above another one of the picture. That is `stride` bytes further. */
+INLINE const uint8_t *
+row_above(const Writer *w, int y)
+{
+	return w->from.pixels + row_offset(y - 1, w->from.h, w->stride);
+}
+
+STEP void
+fill_filtered(const Writer *w, int y, int filter, uint8_t *to)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->unit >= 1 && w->unit <= 4 && y >= 0 && y < w->from.h)
+	needs(filter >= NONE && filter < FILTERS && object(to, w->from.w * w->unit + sizeof(vec)))
+	writes(whole(to))
+)
+{
+	const int width = w->from.w;
+	/* Nothing looks above the first row. */
+	const uint8_t *const above = y ? row_above(w, y) : w->from.pixels;
+	const size_t stride = y ? w->stride : 0;
+	if (width >= 4) {
+		write_filtered(filter, above, stride, to, width, w->unit, w->order);
+		return;
+	}
+	uint8_t small[2 * sizeof(vec)] = { 0 };
+	if (y)
+		memcpy(small, above, 4 * width);
+	memcpy(small + sizeof(vec), above + stride, 4 * width);
+	uint8_t result[2 * sizeof(vec)];
+	write_filtered(filter, small, sizeof(vec), result, 4, w->unit, w->order);
+	memcpy(to, result, width * w->unit);
+}
+
 /* Write some rows into the window of the compressor. */
 static void
 fill_rows(Writer *w, int y, int n, uint8_t *to)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(n >= 1 && n <= GROUP && y >= 0 && y < w->from.h && n <= w->from.h - y && w->filter >= NONE && w->filter < FILTERS)
+	needs(object(to, n * (w->row + 1) + sizeof(vec)))
+	writes(whole(to))
+	writes(w->kind == PALETTE: whole(w->indices))
+)
 {
 	const int width = w->from.w;
-	const size_t stride = w->stride;
-	const uint8_t *row = w->from.pixels + y * stride;
-	for (; n; n--, y++, row += stride, to += w->row + 1) {
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, whole(to); w->kind == PALETTE: whole(w->indices)) keeps(i >= 0 && i <= n) lessens(n - i)) {
+		uint8_t *const at = to + i * (w->row + 1);
 		if (w->kind == PALETTE) {
-			to[0] = NONE;
+			const uint8_t *const row = w->from.pixels + row_offset(y + i, w->from.h, w->stride);
+			at[0] = NONE;
 			if (w->depth == 8)
-				find_indices(w, row, to + 1);
+				find_indices(w->palette, row, at + 1, width);
 			else {
-				find_indices(w, row, w->indices);
+				find_indices(w->palette, row, w->indices, width);
 				memset(w->indices + width, 0, sizeof(vec));
-				join_indices(to + 1, w->indices, width, w->depth);
+				pack_indexes(at + 1, w->indices, width, w->depth);
 			}
 			continue;
 		}
-		const int filter = y || !w->filter ? w->filter : SUB;
-		to[0] = filter;
-		if (width >= 4)
-			write_filtered(filter, row, row - stride, to + 1, width, w->unit, w->order);
-		else {
-			uint8_t small[2][sizeof(vec)] = { 0 };
-			memcpy(small[0], row, 4 * width);
-			if (y)
-				memcpy(small[1], row - stride, 4 * width);
-			write_filtered(filter, small[0], small[1], to + 1, 4, w->unit, w->order);
-		}
+		at[0] = y + i || !w->filter ? w->filter : SUB;
+		fill_filtered(w, y + i, at[0], at + 1);
 	}
 }
 
-/* Is this row the same as the one above? */
+/* Is the row below this one the same? */
 STEP int
-same_row(const uint8_t *row, const uint8_t *above, int width)
+same_row(const uint8_t *above, size_t stride, int width)
+PROMISE(
+	needs(width >= 1 && width <= WIDEST && stride <= 4 * WIDEST && object(above, stride + 4 * width))
+	writes()
+)
 {
+	const uint8_t *const row = above + stride;
 	int x = 0;
-	for (; x + 16 <= width; x += 16) {
+	for (; x + 16 <= width; x += 16)
+	LOOP(writes(x) keeps(x >= 0 && x <= width) lessens(width - x)) {
 		const uint8_t *const a = row + 4 * x, *const b = above + 4 * x;
 #define OTHER(i) wasm_v128_xor(wasm_v128_load(a + 16 * (i)), wasm_v128_load(b + 16 * (i)))
 		if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(OTHER(0), OTHER(1)), wasm_v128_or(OTHER(2), OTHER(3)))))
 			return 0;
 #undef OTHER
 	}
-	for (; x < width; x++)
-		if (little32(row + 4 * x) != little32(above + 4 * x))
+	for (; x < width; x++) COUNTS(x, width)
+		if (pixel_at(row, x) != pixel_at(above, x))
 			return 0;
 	return 1;
 }
 
-enum { GROUP = 8 };                /* rows with the same filter */
+/* A few rows at once are in the fastest memory. */
+enum { FAST = 16384 };
 
 static int
 write_data(Writer *w, Chunk c)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w) && object(c.start, 8))
+	writes(NEW_DATA(w), bytes(c.start, 8))
+	writes(w->kind == PALETTE: whole(w->indices))
+	gives(SAME_BUFFERS(w->deflater))
+)
 {
-	deflate_start(w->deflater, w->row + 1, w->unit, c.crc, w->out);
-	/* A few rows at once are in the fastest memory. */
-	const int usual = 16384 / (w->row + 1), step = usual > GROUP ? GROUP : usual > 1 ? usual : 1;
+	Deflater *const d = w->deflater;
+	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h;
-	const size_t stride = w->stride;
+	deflate_start(d, line, w->unit, c.crc, w->out);
 	w->filter = NONE;
-	for (int y = 0, chosen = -GROUP, n; y < height; y += n) {
-		const uint8_t *const row = w->from.pixels + y * stride;
-		if (y && same_row(row, row - stride, width)) {
+	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
+	LOOP(
+		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices))
+		keeps(y >= 0 && y <= height && chosen >= -GROUP && chosen <= y && w->filter >= NONE && w->filter < FILTERS)
+		keeps(READY(d) && FITS(d))
+		lessens(height - y)
+	) {
+		if (y && same_row(row_above(w, y), stride, width)) {
 			n = 1;
-			if (!deflate_same_row(w->deflater, UP))
+			if (!deflate_same_row(d, UP))
 				return 0;
 			continue;
 		}
-		for (n = 1; n < step && y + n < height && !same_row(row + n * stride, row + (n - 1) * stride, width);)
+		for (n = 1; n < GROUP && (n + 1) * line <= FAST && y + n < height && !same_row(row_above(w, y + n), stride, width);)
+		LOOP(writes(n) keeps(n >= 1 && n <= GROUP && n <= height - y && (n == 1 || n * line <= FAST)) lessens(GROUP - n))
 			n++;
 		if (w->kind != PALETTE && y - chosen >= GROUP && y + n / 2) {
-			const uint8_t *const middle = row + n / 2 * stride;
-			w->filter = choose_filter(middle, middle - stride, width, chosen < 0 ? -1 : w->filter);
+			w->filter = choose_filter(row_above(w, y + n / 2), stride, width, chosen < 0 ? -1 : w->filter);
 			chosen = y;
 		}
-		fill_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
-		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
+		fill_rows(w, y, n, deflate_room(d, n * line));
+		if (!deflate_push(d, n * line, w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
 			return 0;
 	}
-	if (!deflate_end(w->deflater))
+	if (!deflate_end(d))
 		return 0;
-	c.crc = deflate_crc(w->deflater);
+	c.crc = deflate_crc(d);
 	return finish_chunk(&c, w->out);
 }
 
 /* ---- The file ---- */
 
+#define PROFILE_OF(p) ((p)->profile_size <= INT32_MAX && growing((p)->profile, (p)->profile_size, (p)->profile_size))
+
 static int
 write_profile(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && TARGET(w) && w->from.profile_size >= 1 && w->from.profile_size <= INT32_MAX)
+	needs(object(w->from.profile, w->from.profile_size))
+	writes(*w->out, heap, ALL_OF(w->deflater))
+	gives(SAME_BUFFERS(w->deflater))
+)
 {
 	Chunk c;
+	Deflater *const d = w->deflater;
 	/* A name, and the kind of compression */
 	static const uint8_t start[5] = "ICC\0";
 	if (!start_chunk(&c, ICCP, w->out) || !output_write(w->out, start, 5))
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
-	deflate_start(w->deflater, DEFLATE_ROOM, 1, c.crc, w->out);
-	for (size_t i = 0, n; i < w->from.profile_size; i += n) {
-		n = w->from.profile_size - i < DEFLATE_ROOM ? w->from.profile_size - i : DEFLATE_ROOM;
-		memcpy(deflate_room(w->deflater, n), w->from.profile + i, n);
-		if (!deflate_push(w->deflater, n, PLAIN))
+	deflate_start(d, DEFLATE_ROOM, 1, c.crc, w->out);
+	const size_t size = w->from.profile_size;
+	for (size_t i = 0, n; i < size; i += n)
+	LOOP(writes(i, n, *w->out, NEW_ROWS(d)) keeps(i <= size && READY(d) && FITS(d)) lessens(size - i)) {
+		n = size - i < DEFLATE_ROOM ? size - i : DEFLATE_ROOM;
+		memcpy(deflate_room(d, n), w->from.profile + i, n);
+		if (!deflate_push(d, n, PLAIN))
 			return 0;
 	}
-	if (!deflate_end(w->deflater))
+	if (!deflate_end(d))
 		return 0;
-	c.crc = deflate_crc(w->deflater);
+	c.crc = deflate_crc(d);
 	return finish_chunk(&c, w->out);
 }
 
 /* The start of the file */
 static int
 write_header(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && TARGET(w) && PROFILE_OF(&w->from))
+	writes(*w->out, heap, ALL_OF(w->deflater))
+	gives(SAME_BUFFERS(w->deflater))
+)
 {
 	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
 	uint8_t data[13] = { [8] = w->depth, w->kind };
@@ -607,45 +797,54 @@ write_header(Writer *w)
 }
 
 static int
-write_palette(const Writer *w)
+write_palette(const Palette *p, Output *out)
+PROMISE(
+	needs(object(p, sizeof(Palette)) && p->count >= 0 && p->count <= COLORS && object(out, sizeof(Output)))
+	writes(*out, heap)
+)
 {
 	uint8_t colors[3 * COLORS], alpha[COLORS];
 	int clear = 0;
-	for (int i = 0; i < w->count; i++) {
-		const uint32_t color = w->colors[i];
+	for (int i = 0; i < p->count; i++)
+	LOOP(writes(i, clear, whole(colors), whole(alpha)) keeps(i >= 0 && i <= p->count && clear >= 0 && clear <= i) lessens(p->count - i)) {
+		const uint32_t color = p->colors[i];
 		colors[3 * i] = color >> 16;
 		colors[3 * i + 1] = color >> 8;
 		colors[3 * i + 2] = color;
 		if (color >> 24 != 255)
 			alpha[clear++] = color >> 24;
 	}
-	return write_chunk(PLTE, colors, 3 * w->count, w->out) && (!clear || write_chunk(TRNS, alpha, clear, w->out));
+	return write_chunk(PLTE, colors, 3 * p->count, out) && (!clear || write_chunk(TRNS, alpha, clear, out));
 }
 
 static int
 write_file(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
+	needs(object(w->indices, INDICES) && TARGET(w) && PROFILE_OF(&w->from))
+	writes(w->kind, w->depth, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
+	gives(SAME_BUFFERS(w->deflater))
+)
 {
 	choose_kind(w);
 	measure_rows(w);
 	Chunk c;
-	return write_header(w) && (w->kind != PALETTE || write_palette(w)) &&
-		start_chunk(&c, IDAT, w->out) && write_data(w, c) && write_chunk(IEND, NULL, 0, w->out);
+	return write_header(w) && (w->kind != PALETTE || write_palette(w->palette, w->out)) &&
+		start_chunk(&c, IDAT, w->out) && write_data(w, c) && write_chunk(IEND, (const uint8_t *) "", 0, w->out);
 }
 
 int
 png_write(const PngPicture *p, Output *out)
 {
-	Writer *const w = malloc(sizeof(Writer));
-	if (!w)
-		return 0;
-	w->from = *p;
-	w->stride = 4 * (size_t) p->w;
-	w->out = out;
-	w->most = SIZE_MAX;
-	w->deflater = deflate_new();
-	const int good = w->deflater && write_file(w);
-	deflate_free(w->deflater);
-	free(w);
+	Writer w = { .from = *p, .stride = 4 * (size_t) p->w, .out = out, .most = SIZE_MAX };
+	w.palette = malloc(sizeof(Palette));
+	w.indices = malloc(INDICES);
+	w.deflater = deflate_new();
+	(void) picture_size(p->w, p->h);
+	const int good = w.palette && w.indices && w.deflater && write_file(&w);
+	deflate_free(w.deflater);
+	free(w.palette);
+	free(w.indices);
 	return good;
 }
 
@@ -655,14 +854,23 @@ struct PngMovie {
 	Writer writer;
 	PngPicture canvas;
 	uint8_t *plan;                 /* the acTL chunk, whose numbers are known at the end */
-	int frames;
+	unsigned frames;
 	uint32_t number;               /* of the next chunk for a frame */
 };
 
 enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 
+/* In promises: what stays the same about an animation */
+#define MOVIE(m) (SIDES(&(m)->canvas) && object((m)->canvas.pixels, 4 * PRODUCT((m)->canvas.h, (m)->canvas.w)) && \
+	(m)->writer.stride == 4 * (size_t) (m)->canvas.w && object((m)->writer.out, sizeof(Output)))
+
 PngMovie *
 png_movie_new(const PngPicture *canvas, Output *out)
+PROMISE(
+	needs(object(canvas, sizeof(PngPicture)) && object(out, sizeof(Output)))
+	writes(heap)
+	gives(returned == NULL || object(returned, sizeof(PngMovie)))
+)
 {
 	PngMovie *const m = calloc(1, sizeof(PngMovie));
 	if (!m)
@@ -676,6 +884,15 @@ png_movie_new(const PngPicture *canvas, Output *out)
 
 void
 png_movie_trim(PngMovie *m)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && (m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater))))
+	needs(m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
+	writes(pointer(m->writer.deflater), heap)
+	frees(m->writer.deflater)
+	frees(m->writer.deflater != NULL: m->writer.deflater->window, m->writer.deflater->tables, m->writer.deflater->found,
+		m->writer.deflater->block.literals, m->writer.deflater->block.list, m->writer.deflater->block.bits.packed)
+	gives(m->writer.deflater == NULL)
+)
 {
 	deflate_free(m->writer.deflater);
 	m->writer.deflater = NULL;
@@ -683,6 +900,15 @@ png_movie_trim(PngMovie *m)
 
 void
 png_movie_free(PngMovie *m)
+PROMISE(
+	needs(m == NULL || (object(m, sizeof(PngMovie)) && (m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater)))))
+	needs(m == NULL || m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
+	writes(heap)
+	writes(m != NULL: pointer(m->writer.deflater))
+	frees(m)
+	frees(m != NULL && m->writer.deflater != NULL: m->writer.deflater, m->writer.deflater->window, m->writer.deflater->tables, m->writer.deflater->found,
+		m->writer.deflater->block.literals, m->writer.deflater->block.list, m->writer.deflater->block.bits.packed)
+)
 {
 	if (m)
 		png_movie_trim(m);
@@ -692,6 +918,13 @@ png_movie_free(PngMovie *m)
 /* All frames share the header, so they have to be of the same kind. */
 static int
 start_movie(PngMovie *m)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && TARGET(&m->writer) && PROFILE_OF(&m->writer.from))
+	writes(m->writer.kind, m->writer.depth, pointer(m->plan), *m->writer.out, heap, ALL_OF(m->writer.deflater))
+	gives(SAME_BUFFERS(m->writer.deflater))
+	gives(!returned || object(m->plan, PLAN))
+	gives(!returned || (m->writer.kind == RGBA && m->writer.depth == 8))
+)
 {
 	Writer *const w = &m->writer;
 	w->kind = RGBA;
@@ -702,10 +935,15 @@ start_movie(PngMovie *m)
 /* Where a frame is and how long it stays */
 static int
 write_control(PngMovie *m, unsigned duration, Rect r)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && object(m->writer.out, sizeof(Output)))
+	writes(m->number, *m->writer.out, heap)
+)
 {
 	/* Both parts of the fraction have 16 bits. */
 	unsigned unit = 1000;
 	while ((uint64_t) duration * unit > 65535 * 1000)
+	LOOP(writes(unit) keeps(unit <= 1000) lessens(unit))
 		unit /= 10;
 	const unsigned time = ((uint64_t) duration * unit + 500) / 1000;
 	/* The last two bytes are zeros. The frame replaces all pixels of its rectangle,
@@ -721,6 +959,21 @@ write_control(PngMovie *m, unsigned duration, Rect r)
 
 int
 png_movie_add(PngMovie *m, unsigned duration, Rect r)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && (m->frames == 0 || KIND(&m->writer)) && m->writer.kind != PALETTE)
+	needs(m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater)))
+	needs(m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
+	needs(PROFILE_OF(&m->writer.from) && (m->writer.from.w == m->canvas.w || m->frames))
+	needs(r.w <= 0 || r.h <= 0 || (r.x >= 0 && r.y >= 0 && r.x < m->canvas.w && r.y < m->canvas.h && r.w <= m->canvas.w - r.x && r.h <= m->canvas.h - r.y))
+	writes(whole(m), *m->writer.out, heap)
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->window))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->tables))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->found))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.literals))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.list))
+	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.bits.packed))
+)
 {
 	Writer *const w = &m->writer;
 	if (!w->deflater && !(w->deflater = deflate_new()))
@@ -732,7 +985,12 @@ png_movie_add(PngMovie *m, unsigned duration, Rect r)
 		r = (Rect) { 0, 0, 1, 1 };
 	if ((!m->frames && !start_movie(m)) || !write_control(m, duration, r))
 		return 0;
-	w->from.pixels = m->canvas.pixels + r.y * w->stride + 4 * r.x;
+	/* The last row ends before the canvas does. */
+	const uint32_t rows = m->canvas.h, first = line_start(r.y, rows, w->stride);
+	inside(r.y, r.h - 1, rows, w->stride);
+	inside(rows - 1, 1, rows, w->stride);
+	(void) picture_size(m->canvas.w, rows);
+	w->from.pixels = m->canvas.pixels + first + 4 * r.x;
 	w->from.w = r.w;
 	w->from.h = r.h;
 	measure_rows(w);
@@ -751,13 +1009,20 @@ png_movie_add(PngMovie *m, unsigned duration, Rect r)
 
 int
 png_movie_finish(PngMovie *m, unsigned loops)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && object(m->writer.out, sizeof(Output)) && (m->plan == NULL || object(m->plan, PLAN)))
+	writes(*m->writer.out, heap)
+	writes(m->plan != NULL: whole(m->plan))
+)
 {
 	uint8_t *const p = m->plan;
+	if (!p)
+		return 0;
 	put_big32(p, 8);
 	put_big32(p + 4, ACTL);
 	put_big32(p + 8, m->frames);
 	/* There are 31 bits for this number. */
 	put_big32(p + 12, loops < INT32_MAX ? loops : INT32_MAX);
 	put_big32(p + 16, crc_of(0, p + 4, 12));
-	return write_chunk(IEND, NULL, 0, m->writer.out);
+	return write_chunk(IEND, (const uint8_t *) "", 0, m->writer.out);
 }

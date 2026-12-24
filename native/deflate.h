@@ -2,6 +2,7 @@
  * https://www.rfc-editor.org/rfc/rfc1950 and rfc1951. */
 #pragma once
 #include "deflate-blocks.h"
+#include "lines.h"
 #include "simd.h"
 
 /* The largest n for deflate_room(): the longest row of a picture */
@@ -74,6 +75,8 @@ typedef struct {
 
 /* In promises: the blocks of memory, */
 #define DEFLATER(d) (object((d)->window, WINDOW + BEHIND) && object((d)->tables, sizeof(Tables)) && object((d)->found, 4 * FOUND))
+#define BUFFERS(d) (DEFLATER(d) && object((d)->block.literals, LITERAL_ROOM + VECTOR) && \
+	object((d)->block.list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object((d)->block.bits.packed, PACKED + SPARE))
 /* and what is true about the places in the window. All that isn't searched yet could
  * become literals. */
 #define PLACED(d) ((d)->oldest >= VECTOR && (d)->oldest <= BEGIN && (d)->at >= BEGIN && (d)->at <= (d)->filled && (d)->filled <= WINDOW && \
@@ -84,6 +87,19 @@ typedef struct {
 #define NEW_RESULTS(d) (d)->block.literal_count, (d)->block.count, (d)->block.run, whole((d)->block.literals), whole((d)->block.list)
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
 	(d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
+#define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
+	(d)->begun, (d)->copied, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
+	(d)->block.bits.crc, pointer((d)->block.bits.to)
+#define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->adler, \
+	(d)->costs, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
+/* For callers that do a lot with it: everything changes, but the buffers stay where they
+ * are. */
+#define ALL_OF(d) whole(d), whole((d)->window), whole((d)->tables), whole((d)->found), \
+	whole((d)->block.literals), whole((d)->block.list), whole((d)->block.bits.packed)
+#define SAME(p) points(p, before(p))
+#define SAME_BUFFERS(d) (SAME((d)->window) && SAME((d)->tables) && SAME((d)->found) && \
+	SAME((d)->block.literals) && SAME((d)->block.list) && SAME((d)->block.bits.packed))
 /* Between two calls */
 #define READY(d) (PLACED(d) && (d)->at == (d)->filled)
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
@@ -93,24 +109,27 @@ typedef struct {
 /* Returns NULL if there is no memory. */
 Deflater *deflate_new(void)
 PROMISE(
-	needs(heap_known)
+	needs(1)
 	writes(heap)
 	gives(returned == NULL || object(returned, sizeof(Deflater)))
-	gives(returned == NULL || DEFLATER(returned))
-	gives(returned == NULL || (object(returned->block.literals, LITERAL_ROOM + VECTOR) &&
-		object(returned->block.list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(returned->block.bits.packed, PACKED + SPARE)))
+	gives(returned == NULL || BUFFERS(returned))
 );
-void deflate_free(Deflater *d);
+void deflate_free(Deflater *d)
+PROMISE(
+	needs(d == NULL || object(d, sizeof(Deflater)))
+	needs(d == NULL || (OWNED(d->window) && OWNED(d->tables) && OWNED(d->found)))
+	needs(d == NULL || (OWNED(d->block.literals) && OWNED(d->block.list) && OWNED(d->block.bits.packed)))
+	writes(heap)
+	frees(d != NULL: d, d->window, d->tables, d->found, d->block.literals, d->block.list, d->block.bits.packed)
+);
 
 /* Begin with new data. It has rows of this many bytes, which are one byte and
  * then pixels of `unit` bytes. The CRC goes on from there. */
 void deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && object(d->block.bits.packed, PACKED + SPARE) && object(out, sizeof(Output)))
+	needs(object(d, sizeof(Deflater)) && BUFFERS(d) && object(out, sizeof(Output)))
 	needs(unit >= 1 && unit <= 4 && row > (size_t) unit && row <= DEFLATE_ROOM)
-	writes(d->filled, d->at, d->row_at, d->oldest, d->block_at, d->row, d->up, d->unit, d->first_end, d->begun, d->copied, d->repeated, d->adler)
-	writes(d->block.literal_count, d->block.count, d->block.run, d->block.counted, d->block.listed, d->block.sampled, d->block.uses)
-	writes(whole(d->tables), NEW_BITS(&d->block.bits), d->block.bits.crc, pointer(d->block.bits.to))
+	writes(NEW_START(d))
 	gives(points(d->block.bits.to, out))
 	gives(READY(d) && FITS(d) && d->row == row && d->unit == unit)
 );
@@ -127,8 +146,7 @@ PROMISE(
 int deflate_push(Deflater *d, size_t n, enum Rows kind)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= DEFLATE_ROOM && d->filled + n <= WINDOW)
-	writes(d->filled, d->at, d->row_at, d->up, d->first_end, d->begun, d->kind, d->copied, d->adler, d->costs)
-	writes(NEW_BLOCK(d), whole(d->tables), whole(d->found), whole(d->window))
+	writes(NEW_ROWS(d))
 	gives(!returned || (READY(d) && FITS(d)))
 );
 
@@ -136,9 +154,9 @@ PROMISE(
  * same as in the row before. Returns 0 if there is no memory. */
 int deflate_same_row(Deflater *d, uint8_t first)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && d->up <= 1 << 30)
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d))
 	writes(d->filled, d->at, d->row_at, d->oldest, d->up, d->adler, NEW_BLOCK(d), whole(d->window))
-	gives(!returned || (READY(d) && FITS(d) && d->up == before(d->up) + d->row))
+	gives(!returned || (READY(d) && FITS(d)))
 );
 
 /* Write the rest. Returns 0 if there is no memory. */

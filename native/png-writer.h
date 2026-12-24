@@ -1,5 +1,6 @@
 /* Write PNG files. See https://www.w3.org/TR/png-3/ */
 #pragma once
+#include "lines.h"
 #include "output.h"
 #include "rect.h"
 
@@ -10,8 +11,15 @@ typedef struct {
 	size_t profile_size;
 } PngPicture;
 
-/* Returns 0 if there is not enough memory. */
-int png_write(const PngPicture *p, Output *out);
+/* Returns 0 if there is not enough memory. No side is longer than 8192. */
+int png_write(const PngPicture *p, Output *out)
+PROMISE(
+	needs(object(p, sizeof(PngPicture)) && p->w >= 1 && p->w <= 1 << 13 && p->h >= 1 && p->h <= 1 << 13)
+	needs(object(p->pixels, 4 * PRODUCT(p->h, p->w)))
+	needs(p->profile_size <= INT32_MAX && growing(p->profile, p->profile_size, p->profile_size))
+	needs(object(out, sizeof(Output)))
+	writes(*out, heap)
+);
 
 /* Animations. The pixels are those of the canvas, which has to stay where it is, but
  * changes between the frames. */

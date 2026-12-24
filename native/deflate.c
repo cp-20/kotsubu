@@ -442,7 +442,7 @@ PROMISE(needs(object(p, VECTOR)) writes() gives(SLOTS_RIGHT(returned)))
 	const int rgb = unit == 3;
 	const uint64_t start = load64(p), rest = load64(p + (rgb ? 4 : 8)), four = (start * mix ^ rest) * mix;
 	/* Tiny differences repeat so often that only a longer series says much. */
-	const vec large = wasm_v128_and(wasm_i8x16_gt(wasm_i8x16_abs(here), SPLAT8(1)), rgb ? wasm_i64x2_const(0xffffffffffff, 0) : wasm_i64x2_const(-1, 0));
+	const vec large = wasm_v128_and(wasm_u8x16_sub_sat(wasm_i8x16_abs(here), SPLAT8(1)), rgb ? wasm_i64x2_const(0xffffffffffff, 0) : wasm_i64x2_const(-1, 0));
 	const uint64_t series = wasm_v128_any_true(large) ? (start << (rgb ? 16 : 0)) * mix : four ^ 0x5555;
 	return (Slots) { (start << (rgb ? 40 : 32)) * mix >> (64 - ONE_BITS), four >> (64 - LONG_BITS),
 		series >> (64 - SERIES_BITS), series >> (48 - SERIES_BITS) & 0xffff };
@@ -656,8 +656,8 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 			c = wasm_i8x16_swizzle(c, with.order);
 		}
 		const vec size = wasm_i8x16_abs(a), sizes = wasm_u8x16_max(size, wasm_i8x16_abs(b));
-		const vec two = wasm_i32x4_eq(wasm_i8x16_gt(size, with.small), zero);
-		const vec three = wasm_i32x4_eq(wasm_i8x16_gt(sizes, with.tiny), zero);
+		const vec two = wasm_i32x4_eq(wasm_u8x16_sub_sat(size, with.small), zero);
+		const vec three = wasm_i32x4_eq(wasm_u8x16_sub_sat(sizes, with.tiny), zero);
 		const vec hash = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_mul(a, with.a), wasm_i32x4_mul(wasm_v128_and(b, two), with.b)), wasm_i32x4_mul(wasm_v128_and(c, three), with.c));
 		const vec slots = wasm_v128_and(wasm_u32x4_shr(hash, 30 - MARK_BITS), with.slots);
 		const vec marks = wasm_i16x8_shuffle(places, wasm_i32x4_shl(hash, MARK_BITS), 0, 9, 2, 11, 4, 13, 6, 15);
@@ -986,7 +986,9 @@ deflate_same_row(Deflater *d, uint8_t first)
 		b->run += row - done;
 	}
 	d->at = d->row_at = d->filled;
-	d->up += row;
+	/* It can't be used anymore if it is too far away. */
+	if (d->up <= HISTORY)
+		d->up += row;
 	return 1;
 }
 
