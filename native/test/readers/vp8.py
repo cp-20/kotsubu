@@ -553,6 +553,8 @@ def definition(files):
     with ThreadPoolExecutor(CPUS) as pool:
         parts = list(pool.map(lambda k: read([webp(f.vp8) for f in files[k::CPUS]]), range(CPUS)))
     movies = [parts[i % CPUS][i // CPUS] for i in range(len(files))]
+    # Movie.sound in Files.lean: is the description complete, and does everything in it fit together?
+    assert not (incomplete := [f.name for f, movie in zip(files, movies) if "steps" in movie and not movie["sound"]]), incomplete
     return [movie["steps"][0]["video"] if "steps" in movie else movie["damaged"] for movie in movies]
 
 
@@ -562,6 +564,10 @@ def planes_of(video):
     w, h = video["w"], video["h"]
     cw, ch = halves(w, h)
     return [np.array(video[name], np.uint8).reshape(shape) for name, shape in [("y", (h, w)), ("u", (ch, cw)), ("v", (ch, cw))]]
+
+
+def pieces_of(video):
+    return [p for m in video["macroblocks"] for p in m["pieces"]]
 
 
 def others(files, together=25):
@@ -648,7 +654,7 @@ def own_settings(quality):
     mean, waves = MEAN_STEPS[place], WAVE_STEPS[place]
     level = waves // 4 * 300 // 256
     return ([mean, waves, 2 * mean, max(8, waves * 155 // 100), MEAN_STEPS[min(117, max(0, place - 2))], waves],
-            [False, 0 if level < 2 else min(63, level), 0])
+            0 if level < 2 else min(63, level))
 
 
 def check_own():
@@ -661,8 +667,9 @@ def check_own():
         files += [of_webp(f"{quality}", r["data"]) for r in convert(pictures, format="webp", quality=quality)]
     videos = check_valid("of Kotsubu", files)
     for f, video in zip(files, videos):
-        steps, smoothing = own_settings(int(f.name))
-        assert video["steps"] == [steps] and video["smoothing"] == smoothing, (f.name, video["steps"], video["smoothing"])
+        assert (video["simple"], video["sharpness"]) == (False, 0)
+        for m in video["macroblocks"]:
+            assert (m["steps"], m["smoothing"]) == own_settings(int(f.name)), (f.name, m["steps"], m["smoothing"])
 
 
 # ---- Frames of the writer ----
@@ -676,31 +683,27 @@ def level_of(f, segment, subblocks):
     return min(63, max(0, level)) if f.level else 0
 
 
-def terms_of(f):
-    """The steps and levels of all pieces: first those of Y, and then those of both colors"""
-    y, u, v = [], [], []
-    for m in f.macroblocks:
-        mean, waves, second_mean, second_waves, color_mean, color_waves = steps_of(f, m.segment)
+def terms_of(f, m):
+    """The steps and levels of all pieces of a macroblock: first those of Y, and then those of both colors"""
+    mean, waves, second_mean, second_waves, *color_steps = steps_of(f, m.segment)
 
-        def square(levels, first, steps):
-            rows = [0] * 16
-            for place, level in zip(ZIGZAG[first:], levels):
-                rows[place] = level
-            return [[steps[k > 0], level] for k, level in enumerate(rows)]
-        if m.y == "b":
-            y += [square(levels, 0, (mean, waves)) for levels in m.levels[1:17]]
-        else:
-            squares = [square(levels, 1, (mean, waves))[1:] for levels in m.levels[1:17]]
-            y.append(sum(squares, square(m.levels[0], 0, (second_mean, second_waves))))
-        u += [square(levels, 0, (color_mean, color_waves)) for levels in m.levels[17:21]]
-        v += [square(levels, 0, (color_mean, color_waves)) for levels in m.levels[21:]]
-    return y + u + v
+    def square(levels, first, steps):
+        rows = [0] * 16
+        for place, level in zip(ZIGZAG[first:], levels):
+            rows[place] = level
+        return [[steps[k > 0], level] for k, level in enumerate(rows)]
+    if m.y == "b":
+        y = [square(levels, 0, (mean, waves)) for levels in m.levels[1:17]]
+    else:
+        squares = [square(levels, 1, (mean, waves))[1:] for levels in m.levels[1:17]]
+        y = [sum(squares, square(m.levels[0], 0, (second_mean, second_waves)))]
+    return y + [square(levels, 0, color_steps) for levels in m.levels[17:]]
 
 
 def unfiltered(f, video):
     """The exact samples of all pieces, put together to planes of whole macroblocks"""
     planes = [np.full((side * f.rows, side * f.columns), np.nan) for side in (16, 8, 8)]
-    for p in video["pieces"]:
+    for p in pieces_of(video):
         x, y, n = p["x"], p["y"], p["side"]
         place = planes[p["plane"]][y:y + n, x:x + n]
         assert place.shape == (n, n) and np.isnan(place).all(), "each place has one piece"
@@ -726,16 +729,17 @@ def check_random():
     videos = check_valid("of the writer", [File(f"frame {i}", write(f), f.w, f.h) for i, f in enumerate(frames)])
     farthest = 0
     for f, video in zip(frames, videos):
-        segments = range(4) if f.segments and f.segments.probs is not None else [0]
-        level = max(level_of(f, segment, subblocks) for segment in segments for subblocks in (False, True))
-        assert video["steps"] == [steps_of(f, segment) for segment in segments]
-        assert video["smoothing"] == [bool(f.simple), level, f.sharpness]
-        assert [p["terms"] for p in video["pieces"]] == terms_of(f)
+        assert (video["simple"], video["sharpness"]) == (bool(f.simple), f.sharpness)
+        for m, found in zip(f.macroblocks, video["macroblocks"], strict=True):
+            assert found["steps"] == steps_of(f, m.segment)
+            assert found["smoothing"] == level_of(f, m.segment, m.y == "b")
+            assert found["plain"] == (m.y == m.color == "dc")
+            assert [p["terms"] for p in found["pieces"]] == terms_of(f, m)
         # Level 0 turns off the filter for the same macroblocks.
         decoded = libwebp(write(replace(f, w=16 * f.columns, h=16 * f.rows, level=0)))
         farthest = max(farthest, *(abs(np.clip(a, 0, 255) - b).max() for a, b in zip(unfiltered(f, video), decoded)))
-    print(f"Their steps, levels and smoothing are what was written. A prediction and its patterns, without rounding, are "
-          f"up to {farthest:.3f} away from a decoder's sample before the filter.")
+    print(f"The steps, levels and smoothing of each macroblock are what was written. A prediction and its patterns, "
+          f"without rounding, are up to {farthest:.3f} away from a decoder's sample before the filter.")
     assert farthest <= 2
 
 
@@ -873,7 +877,7 @@ def check_changed():
         assert planes[-1] is not None, f"libwebp refuses {f.name}"
         if "libwebp" in agree:
             kept.append((f, video))
-        if max(map(largest_sum, video["pieces"])) >= 2 ** 15:
+        if max(map(largest_sum, pieces_of(video))) >= 2 ** 15:
             wide += 1
         else:
             assert agree, f"no decoder shows the planes of {f.name}"
