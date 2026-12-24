@@ -1,4 +1,5 @@
 #include "png-reader.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "bytes.h"
@@ -32,19 +33,20 @@ static void
 free_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_OWNED(r))
-	writes(pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels), heap)
-	frees(r->window, r->zeros, r->lines, r->pixels; r->z != NULL: r->z, r->z->kept)
+	writes(pointer(r->levels), pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels), heap)
+	frees(r->levels, r->window, r->zeros, r->lines, r->pixels; r->z != NULL: r->z, r->z->kept)
 	gives(NO_ROWS(r))
 )
 {
 	if (r->z)
 		zlib_free(r->z);
+	free(r->levels);
 	free(r->window);
 	free(r->zeros);
 	free(r->lines);
 	free(r->pixels);
 	r->z = NULL;
-	r->window = r->zeros = r->lines = r->pixels = NULL;
+	r->levels = r->window = r->zeros = r->lines = r->pixels = NULL;
 }
 
 void
@@ -266,6 +268,34 @@ PROMISE(
 	}
 }
 
+/* The same for pixels with 3 to 8 bytes, all of which are done together */
+INLINE void
+predict_pixels(const PngReader *r, const uint8_t *in, int filter)
+PROMISE(
+	needs(SAMPLED(r) && r->step >= 3 && object(in, r->stride + SLACK))
+	writes(whole(r->lines))
+)
+{
+	const uint8_t *const above = samples(r, r->y - 1);
+	uint8_t *const out = samples(r, r->y);
+	const int step = r->step, n = r->stride - 1;
+	vec left = wasm_i32x4_splat(0), corner = left;
+	for (int x = 0; x < n; x += step)
+	LOOP(
+		writes(x, left, corner, whole(out))
+		keeps(x >= 0 && x < n + step)
+		lessens(n + step - x)
+	)
+	{
+		const vec up = wasm_u16x8_load8x8(above + x);
+		const vec guess = filter == PAETH ? paeth(left, up, corner) :
+			filter == AVERAGE ? wasm_u16x8_shr(wasm_i16x8_add(left, up), 1) : left;
+		left = wasm_i8x16_add(wasm_u16x8_load8x8(in + x), guess);
+		corner = up;
+		wasm_v128_store64_lane(out + x, wasm_u8x16_narrow_i16x8(left, left), 0);
+	}
+}
+
 /* Undo the filter of a row of any samples. */
 STEP void
 sample_row(const PngReader *r, const uint8_t *in, int filter)
@@ -287,6 +317,14 @@ PROMISE(
 			lessens(n + 16 - x)
 		)
 			wasm_v128_store(out + x, wasm_i8x16_add(wasm_v128_load(in + x), wasm_v128_load(above + x)));
+	else if (r->step > 2) {
+		if (filter == SUB)
+			predict_pixels(r, in, SUB);
+		else if (filter == AVERAGE)
+			predict_pixels(r, in, AVERAGE);
+		else
+			predict_pixels(r, in, PAETH);
+	}
 	else if (filter == SUB)
 		predict(r, in, SUB);
 	else if (filter == AVERAGE)
@@ -389,6 +427,114 @@ PROMISE(
 	}
 }
 
+/* ---- Gamma values ---- */
+
+/* The level of each sample, if colors between 0 and 1 have to get this power. Level k
+ * begins at the sample whose power is in the middle between k - 1 and k. */
+static void
+find_levels(uint8_t *levels, int largest, double power)
+PROMISE(
+	needs((largest == 255 || largest == 65535) && object(levels, largest + 1))
+	writes(whole(levels))
+)
+{
+	int v = 1;
+	levels[0] = 0;
+	for (int k = 1; k <= 256; k++)
+	LOOP(
+		writes(k, v, whole(levels))
+		keeps(k >= 1 && k <= 257 && v >= 1 && v <= largest + 1)
+		lessens(257 - k)
+	)
+	{
+		const double end = k <= 255 ? largest * pow((k - 0.5) / 255, 1 / power) : largest + 1;
+		for (; v <= largest && v < end; v++)
+		LOOP(
+			writes(v, whole(levels))
+			keeps(v >= 1 && v <= largest + 1)
+			lessens(largest + 1 - v)
+		)
+			levels[v] = k - 1;
+	}
+}
+
+/* The colors of a pixel with 8 bits for each sample */
+INLINE uint32_t
+corrected(const uint8_t *levels, uint32_t p)
+{
+	return (p & 0xff000000) | levels[p >> 16 & 255] << 16 | levels[p >> 8 & 255] << 8 | levels[p & 255];
+}
+
+/* Correct a row of pixels. */
+STEP void
+correct_row(const PngReader *r, uint8_t *row)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->depth <= 8 && PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, row))
+	writes(whole(r->pixels))
+)
+{
+	const uint8_t *const levels = r->levels;
+	const int bytes = 4 * r->w;
+	for (int x = 0; x < bytes; x += 4)
+	LOOP(
+		writes(x, whole(row))
+		keeps(x >= 0 && x <= bytes && x % 4 == 0)
+		lessens(bytes - x)
+	)
+	{
+		uint32_t p;
+		memcpy(&p, row + x, 4);
+		p = corrected(levels, p);
+		memcpy(row + x, &p, 4);
+	}
+}
+
+/* Samples with 16 bits. deep_pixels() has made the pixels, whose alpha is right. */
+STEP void
+correct_deep_row(const PngReader *r, uint8_t *out)
+PROMISE(
+	needs(SAMPLED(r) && !r->entries && r->depth == 16)
+	needs(PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, out))
+	writes(whole(r->pixels))
+)
+{
+	const uint8_t *const levels = r->levels, *const in = samples(r, r->y);
+	const int step = r->step, bytes = 4 * r->w, next = r->type & RGB ? 2 : 0;
+	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
+	LOOP(
+		writes(x, at, whole(out))
+		keeps(x >= 0 && x <= bytes && x % 4 == 0 && at == PNG_STEPS(r, x / 4))
+		lessens(bytes - x)
+	)
+	{
+		out[x] = levels[big16(in + at + 2 * next)];
+		out[x + 1] = levels[big16(in + at + next)];
+		out[x + 2] = levels[big16(in + at)];
+	}
+}
+
+/* Get the table for this picture, and correct the colors in the other one. */
+static int
+start_levels(PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->levels == NULL && r->gamma >= 1000)
+	writes(pointer(r->levels), bytes(r->table, sizeof(r->table)), heap)
+	gives(returned ? points(r->levels, NULL) : object(r->levels, PNG_LEVEL_COUNT(r)))
+)
+{
+	const int largest = r->depth == 16 ? 65535 : 255;
+	if (!(r->levels = malloc(largest + 1)))
+		return 413;
+	/* Usual screens show samples with the power 2.2. */
+	find_levels(r->levels, largest, 100000 / (r->gamma * 2.2));
+	for (int i = 0; i < r->entries; i++)
+	COUNTS(i, r->entries, bytes(r->table, sizeof(r->table)))
+		r->table[i] = corrected(r->levels, r->table[i]);
+	return 0;
+}
+
+/* ---- Rows ---- */
+
 /* n of the 8 bytes at p */
 INLINE uint64_t
 first_bytes(const uint8_t *p, int n)
@@ -449,7 +595,7 @@ pixel_row(const PngReader *r, unsigned y)
 STEP int
 decode_rows(const PngReader *r)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	writes(whole(r->pixels); IF_ANY(r->lines))
 	gives(returned >= 0 && returned <= 2)
@@ -477,10 +623,16 @@ PROMISE(
 		sample_row(r, in, filter);
 		if (r->entries)
 			table_row(r, out);
-		else if (r->depth == 16)
+		else if (r->depth == 16) {
 			deep_pixels(r, out);
-		else
+			if (r->levels)
+				correct_deep_row(r, out);
+		}
+		else {
 			sample_pixels(r, out);
+			if (r->levels)
+				correct_row(r, out);
+		}
 	}
 	if (r->keyed) {
 		hide_key(r, out);
@@ -494,7 +646,7 @@ PROMISE(
 static int
 complete_rows(PngReader *r)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	writes(r->row, r->left, r->y, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && r->left <= before(r->left))
 	gives(returned == 422 || (returned == RING_FULL && r->ring && r->left < before(r->left)) ||
@@ -579,7 +731,7 @@ PROMISE(
 /* ---- Chunks in front of the image data ---- */
 
 /* In promises: a reader in front of the first one, and behind it */
-#define NO_COLORS(r) (!(r)->entries && !(r)->keyed)
+#define NO_COLORS(r) (!(r)->entries && !(r)->keyed && !(r)->gamma)
 #define INFO(r) (object(r, sizeof(PngReader)) && (r)->pos > 8 && PNG_HEADER(r))
 
 static int
@@ -675,12 +827,12 @@ PROMISE(
 	r->alpha = 1;
 }
 
-/* Does this gamma change the colors? Like libpng, ignore those which differ
+/* Zero, or a gamma that changes the colors. Like libpng, ignore those which differ
  * by up to 5% from 1 / 2.2, and absurd ones. */
 static int
-changes_colors(uint32_t gamma)
+useful_gamma(uint32_t gamma)
 {
-	return (gamma >= 1000 && gamma < 43182) || (gamma > 47847 && gamma <= 10000000);
+	return (gamma >= 1000 && gamma < 43182) || (gamma > 47847 && gamma <= 10000000) ? gamma : 0;
 }
 
 /* The start of a profile says which samples it is for. A table follows, with
@@ -758,7 +910,7 @@ PROMISE(
 	else if (type == SRGB)
 		r->known |= n == 1 && data[0] <= 3;
 	else if (type == GAMA && n == 4)
-		r->gamma = changes_colors(big32(data));
+		r->gamma = useful_gamma(big32(data));
 	else if (type == ACTL) {
 		/* The only frame can be this picture. */
 		if (n != 8 || big32(data) != 1)
@@ -819,7 +971,8 @@ PROMISE(
 {
 	static const uint8_t channels[7] = { 1, 0, 3, 1, 2, 0, 4 };
 	const int bits = channels[r->type] * r->depth;
-	r->direct = r->depth == 8 && r->type & RGB && r->type != PALETTE;
+	/* These rows become the ones above others, so their colors can't change. */
+	r->direct = r->depth == 8 && r->type & RGB && r->type != PALETTE && !r->gamma;
 	r->step = (bits + 7) / 8;
 	r->stride = 1 + (r->w * bits + 7) / 8;
 	/* The channels of each pixel for blue, green, red and alpha. Samples with
@@ -839,6 +992,7 @@ static int
 start_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && r->h >= 1 && r->h <= 8192 && r->row == 0 && r->out == 0)
+	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
 	writes(PNG_BEGINS(r), heap)
 	gives(r->row == 0 && r->out == 0 && (!returned || NO_ROWS(r)))
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
@@ -860,6 +1014,8 @@ PROMISE(
 		size = picture_size(r->w, r->h) + SLACK;
 		r->last = size - SLACK - r->pixel_stride;
 	}
+	if (r->gamma && start_levels(r))
+		return 413;
 	r->z = zlib_new();
 	r->window = malloc(r->end + ZLIB_SLACK);
 	r->zeros = calloc(1, 4 * r->w + SLACK);
@@ -881,14 +1037,15 @@ PROMISE(
 	writes(PNG_PLAN(r, img))
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->ring || img->width != r->w || img->height != r->h || r->orientation > 1)))
+	gives(!r->gamma || r->gamma >= 1000)
 )
 {
 	if (r->type == PALETTE && !r->entries)
 		return 422;
 	if (r->moving && !r->framed)
 		return 416;
-	if (r->gamma && !r->known)
-		return 415;
+	if (r->known)
+		r->gamma = 0;
 	r->orientation = png_orientation(img->src, img->len);
 	const int orientation = r->orientation ? r->orientation : 1;
 	img->transpose = orientation >= 5;

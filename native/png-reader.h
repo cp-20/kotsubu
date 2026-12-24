@@ -21,7 +21,7 @@ typedef struct {
 	int w, h, depth, type;
 	int alpha;
 	int profiled;                  /* there was a color profile, whether it's of use or not */
-	int gamma, known;              /* a gamma other than sRGB's, and a chunk that has precedence over it */
+	int gamma, known;              /* a gamma other than sRGB's, or 0, and a chunk that has precedence over it */
 	int moving, framed;            /* an animation with one frame, and a frame before the image data */
 	int keyed;                     /* pixels with these samples are transparent */
 	uint8_t key[8];                /* up to 6 bytes, and zeros */
@@ -37,6 +37,7 @@ typedef struct {
 	int ring;                      /* whether the resizer takes them as they arrive */
 
 	/* The decompressed bytes. Those before `row` are only history. */
+	uint8_t *levels;               /* of all samples, for a gamma */
 	ZlibReader *z;
 	uint8_t *window;
 	size_t end;
@@ -64,9 +65,13 @@ typedef struct {
 	(r)->direct ? (r)->depth == 8 && ((r)->step == 3 || (r)->step == 4) && (r)->stride == 1 + (size_t) PNG_STEPS(r, (r)->w) : \
 	(r)->entries ? (r)->step == 1 && (PNG_BITS(r) || (r)->depth == 8) && \
 		(r)->stride == 1 + (size_t) (((r)->depth == 1 ? (r)->w : (r)->depth == 2 ? 2 * (r)->w : (r)->depth == 4 ? 4 * (r)->w : 8 * (r)->w) + 7) / 8 : \
-	((r)->step == 1 || (r)->step == 2 || (r)->step == 4 || (r)->step == 6 || (r)->step == 8) && (r)->stride == 1 + (size_t) PNG_STEPS(r, (r)->w)))
+	((r)->depth == 8 ? (r)->step >= 1 && (r)->step <= 4 : (r)->depth == 16 && ((r)->type & 2 ? (r)->step == 6 || (r)->step == 8 : (r)->step == 2 || (r)->step == 4)) && \
+		(r)->stride == 1 + (size_t) PNG_STEPS(r, (r)->w)))
 #define PNG_BITS(r) ((r)->depth == 1 || (r)->depth == 2 || (r)->depth == 4)
 /* A key has the size of a pixel. */
+/* The table for a gamma has a level for each sample. */
+#define PNG_LEVELS(r) ((r)->levels == NULL || object((r)->levels, PNG_LEVEL_COUNT(r)))
+#define PNG_LEVEL_COUNT(r) ((r)->depth == 16 ? 65536 : 256)
 #define PNG_KEY(r) (!(r)->keyed || (!(r)->entries && (r)->step <= 6))
 #define PNG_PIXELS(r) ((r)->last <= 1 << 28 && object((r)->pixels, (r)->last + 4 * (r)->w + PNG_SLACK))
 
@@ -74,9 +79,9 @@ typedef struct {
  * first one has the sides, the type (gray, RGB, palette, gray with alpha or
  * RGBA) and the depth. Only few grays and palettes need a table. */
 #define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && PNG_INFO(r))
-#define NO_ROWS(r) (points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL))
-#define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && ((r)->pos == 8 ? !(r)->entries && !(r)->keyed : PNG_HEADER(r)))
-#define PNG_HEADER(r) ((r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
+#define NO_ROWS(r) (points((r)->levels, NULL) && points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL))
+#define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && ((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
+#define PNG_HEADER(r) ((!(r)->gamma || (r)->gamma >= 1000) && (r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
 	(r)->type == 0 ? PNG_BITS(r) ? (r)->entries == 1 << (r)->depth && !(r)->keyed : PNG_BYTES(r) : \
 	(r)->type == 2 ? PNG_BYTES(r) : \
 	(r)->type == 3 ? (PNG_BITS(r) || (r)->depth == 8) && (r)->entries >= 0 && (r)->entries <= 1 << (r)->depth && !(r)->keyed : \
@@ -90,6 +95,7 @@ typedef struct {
 #define PNG_STARTED(needs, r, when) \
 	needs(!(when) || PNG_ROW(r)) \
 	needs(!(when) || PNG_KEY(r)) \
+	needs(!(when) || PNG_LEVELS(r)) \
 	needs(!(when) || ZLIB_READER((r)->z)) \
 	needs(!(when) || ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK))) \
 	needs(!(when) || PNG_FILLED(r)) \
@@ -144,16 +150,16 @@ typedef struct {
 
 /* Its memory at any time */
 #define PNG_OWNED(r) (((r)->z == NULL || (object((r)->z, sizeof(ZlibReader)) && object((r)->z->kept, ZLIB_KEPT + ZLIB_STEP))) && \
-	OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels))
+	OWNED((r)->levels) && OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels))
 
 /* What each step changes: the chunks in front of the image data, */
 #define PNG_INFO_CHANGES(r, img) PNG_PART_OF(r, w, orientation), (img)->profile
 #define PNG_PART_OF(r, first, next) bytes(&(r)->first, offsetof(PngReader, next) - offsetof(PngReader, first))
 /* the decision about the rows, */
-#define PNG_PLAN(r, img) PNG_PART_OF(r, orientation, z), \
+#define PNG_PLAN(r, img) (r)->gamma, PNG_PART_OF(r, orientation, levels), \
 	(img)->transpose, (img)->source_w, (img)->source_h, (img)->resized, (img)->width, (img)->height
 /* the memory for them, */
-#define PNG_BEGINS(r) bytes(&(r)->z, sizeof(PngReader) - offsetof(PngReader, z))
+#define PNG_BEGINS(r) bytes(&(r)->levels, sizeof(PngReader) - offsetof(PngReader, levels)), bytes((r)->table, sizeof((r)->table))
 /* the frame from a complete canvas, */
 #define PNG_ENDS(r, img) pointer((r)->pixels), pointer((img)->scratch), pointer((img)->frame), pointer((img)->filter), \
 	(img)->width, (img)->height, (img)->kernel
@@ -174,8 +180,8 @@ PROMISE(
 void png_reader_free(PngReader *r)
 PROMISE(
 	needs(r == NULL || (object(r, sizeof(PngReader)) && PNG_OWNED(r)))
-	writes(heap; r != NULL: pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels))
-	frees(r != NULL: r, r->window, r->zeros, r->lines, r->pixels; r != NULL && r->z != NULL: r->z, r->z->kept)
+	writes(heap; r != NULL: pointer(r->levels), pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels))
+	frees(r != NULL: r, r->levels, r->window, r->zeros, r->lines, r->pixels; r != NULL && r->z != NULL: r->z, r->z->kept)
 );
 
 /* Continue with what was added to img->src since the last time. It has to

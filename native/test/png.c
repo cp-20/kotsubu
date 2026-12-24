@@ -1,5 +1,6 @@
 /* png-reader.c against libpng: random files with every type of pixel, some
  * of them damaged, at once and as streams */
+#include <math.h>
 #include <png.h>
 #include <zlib.h>
 #include "../png-reader.h"
@@ -110,7 +111,21 @@ ignore(png_structp png, png_const_charp message)
 	(void) message;
 }
 
-/* The settings of read_png() in codecs.c */
+/* The nearest levels for all samples with 16 bits, if there is this gamma value */
+static const uint8_t *
+levels_for(uint32_t gamma)
+{
+	static uint8_t levels[65536];
+	static uint32_t last = -1;
+	for (int v = 0; gamma != last && v < 65536; v++)
+		levels[v] = 255 * (gamma ? powl(v / 65535.L, 100000 / (gamma * 2.2L)) : v / 65535.L) + 0.5L;
+	last = gamma;
+	return levels;
+}
+
+/* The pixels as libpng reads them, with 16 bits. We choose the levels, because libpng uses
+ * small tables for a gamma value, and isn't sure whether to use it if there is an sRGB
+ * chunk. */
 static Reference
 reference(const uint8_t *file, size_t size)
 {
@@ -118,9 +133,9 @@ reference(const uint8_t *file, size_t size)
 	Input in = { file, size };
 	png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, stop, ignore);
 	png_infop info = png_create_info_struct(png);
-	uint8_t *volatile pixels = NULL;
+	uint8_t *volatile kept = NULL;
 	if (setjmp(png_jmpbuf(png))) {
-		free(pixels);
+		free(kept);
 		png_destroy_read_struct(&png, &info, NULL);
 		return r;
 	}
@@ -135,32 +150,37 @@ reference(const uint8_t *file, size_t size)
 	png_bytep profile;
 	png_uint_32 length;
 	int method;
-	double gamma;
+	png_fixed_point gamma = 0;
 	if (png_get_iCCP(png, info, &name, &method, &profile, &length))
 		r.profile = memcmp(profile + 16, "RGB ", 4) ? 0 : length;
-	else if (png_get_gAMA(png, info, &gamma) && gamma > 0)
-		png_set_gamma(png, 2.2, gamma);
+	else if (!png_get_sRGB(png, info, &method))
+		png_get_gAMA_fixed(png, info, &gamma);
+	if (gamma < 1000 || (gamma > 43181 && gamma < 47848) || gamma > 10000000)
+		gamma = 0;
 	const int type = png_get_color_type(png, info);
 	r.alpha = (type & PNG_COLOR_MASK_ALPHA) || png_get_valid(png, info, PNG_INFO_tRNS);
 	png_set_benign_errors(png, 0);
 	png_set_check_for_invalid_index(png, 0);
 	png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
-	png_set_expand(png);
-	if (png_get_bit_depth(png, info) == 16)
-		png_set_scale_16(png);
+	png_set_expand_16(png);
 	if (!(type & PNG_COLOR_MASK_COLOR))
 		png_set_gray_to_rgb(png);
 	if (!r.alpha)
-		png_set_add_alpha(png, 255, PNG_FILLER_AFTER);
+		png_set_add_alpha(png, 65535, PNG_FILLER_AFTER);
 	png_set_bgr(png);
 	const int passes = png_set_interlace_handling(png);
 	png_read_update_info(png, info);
-	pixels = calloc(r.h, 4 * r.w);
+	uint8_t *const pixels = kept = calloc(r.h, 8 * r.w);
 	for (int i = 0; i < passes; i++)
 		for (int y = 0; y < r.h; y++)
-			png_read_row(png, pixels + (size_t) y * 4 * r.w, NULL);
+			png_read_row(png, pixels + (size_t) y * 8 * r.w, NULL);
 	png_read_end(png, NULL);
 	png_destroy_read_struct(&png, &info, NULL);
+	const uint8_t *const levels = levels_for(gamma);
+	for (int i = 0; i < 4 * r.w * r.h; i++) {
+		const int v = pixels[2 * i] << 8 | pixels[2 * i + 1];
+		pixels[i] = i % 4 == 3 ? (v + 128) / 257 : levels[v];
+	}
 	r.pixels = pixels;
 	r.status = 0;
 	return r;
@@ -277,9 +297,8 @@ put_chunk(File *f, const char *name, const void *data, size_t n)
 	put(f, word, 4);
 }
 
-/* Returns whether the profile has room for the table of its parts. If not, it
- * doesn't count. */
-static int
+/* Some profiles have no room for the table of their parts, so they don't count. */
+static void
 put_profile(File *f, int gray)
 {
 	const int n = 300 + 4 * some(some(4) ? 300 : 30000), most = (n - 132) / 12, parts = some(4) ? some(most + 1) : most + some(2);
@@ -302,7 +321,6 @@ put_profile(File *f, int gray)
 	put_chunk(f, "iCCP", data, 5 + size);
 	free(profile);
 	free(data);
-	return parts <= most;
 }
 
 /* The bytes of all rows without filters. indices: how many a palette may use */
@@ -402,12 +420,16 @@ make(char *name, size_t room)
 	png_save_uint_32(head + 4, h);
 	put_chunk(&f, "IHDR", head, 13);
 	const int profile = !some(8), extra = some(8);
-	f.usual = ((profile && put_profile(&f, !(type & 2))) || extra != 1) && !passes;
+	f.usual = !passes;
+	if (profile)
+		put_profile(&f, !(type & 2));
 	/* The usual gamma, and one which takes a conversion */
 	if (extra == 0)
 		put_chunk(&f, "gAMA", "\0\0\xb1\x8f", 4);
-	else if (extra == 1)
-		put_chunk(&f, "gAMA", "\0\1\x86\xa0", 4);
+	else if (extra == 1) {
+		static const uint8_t gammas[4][4] = { { 0, 1, 0x86, 0xa0 }, { 0, 0, 0x4e, 0x20 }, { 0, 0, 3, 0xe8 }, { 0, 0x98, 0x96, 0x80 } };
+		put_chunk(&f, "gAMA", gammas[some(4)], 4);
+	}
 	else if (extra == 2)
 		put_chunk(&f, "sRGB", "\0", 1);
 	else if (extra == 3)
@@ -520,6 +542,14 @@ expect(const char *name, File f, int status, File other)
 	free(other.data);
 }
 
+/* The same picture with other colors, which the comparison with libpng knows */
+static void
+expect_correction(const char *name, File f)
+{
+	check(name, &f, INTACT);
+	free(f.data);
+}
+
 static File
 with(File f, const char *name, const void *data, size_t n)
 {
@@ -558,31 +588,33 @@ check_unusual_files(void)
 	for (int more = 1; more < 100000; more *= 7)
 		expect("more data than the rows need", end(RGB(8), more), 0, PLAIN(8));
 
-	/* A gamma counts if nothing else says what the samples mean, and then
-	 * libpng has to correct the colors. */
-	static const struct { uint32_t gamma; int status; } gammas[] = {
-		{ 0, 0 }, { 999, 0 }, { 1000, 415 }, { 43181, 415 }, { 43182, 0 }, { 47728, 0 }, { 47847, 0 }, { 47848, 415 },
-		{ 10000000, 415 }, { 10000001, 0 }, { 0xffffffff, 0 },
+	/* A gamma counts if nothing else says what the samples mean. */
+	static const struct { uint32_t gamma; int counts; } gammas[] = {
+		{ 0, 0 }, { 999, 0 }, { 1000, 1 }, { 43181, 1 }, { 43182, 0 }, { 47728, 0 }, { 47847, 0 }, { 47848, 1 },
+		{ 10000000, 1 }, { 10000001, 0 }, { 0xffffffff, 0 },
 	};
 	for (size_t i = 0; i < sizeof(gammas) / sizeof(*gammas); i++)
 		for (int depth = 8; depth <= 16; depth *= 2)
-			expect("a gamma", end(with_gamma(RGB(depth), gammas[i].gamma), 0), gammas[i].status, PLAIN(depth));
+			if (gammas[i].counts)
+				expect_correction("a gamma", end(with_gamma(RGB(depth), gammas[i].gamma), 0));
+			else
+				expect("a gamma without a use", end(with_gamma(RGB(depth), gammas[i].gamma), 0), 0, PLAIN(depth));
 #define ODD(f) with_gamma(f, 100000)
 	expect("sRGB and a gamma", end(with(ODD(RGB(8)), "sRGB", "\3", 1), 0), 0, PLAIN(8));
 	expect("a gamma and sRGB", end(ODD(with(RGB(8), "sRGB", "", 1)), 0), 0, PLAIN(8));
-	expect("sRGB with a wrong number", end(ODD(with(RGB(8), "sRGB", "\4", 1)), 0), 415, PLAIN(8));
-	expect("sRGB with two bytes", end(ODD(with(RGB(8), "sRGB", "\0", 2)), 0), 415, PLAIN(8));
+	expect_correction("sRGB with a wrong number", end(ODD(with(RGB(8), "sRGB", "\4", 1)), 0));
+	expect_correction("sRGB with two bytes", end(ODD(with(RGB(8), "sRGB", "\0", 2)), 0));
 
 #define PROFILED end(with_profile(RGB(8), "RGB ", "acsp", 0, 0), 0)
 	expect("a profile and a gamma", end(with_profile(ODD(RGB(8)), "RGB ", "acsp", 0, 0), 0), 0, PROFILED);
 	expect("a gray profile and a gamma", end(ODD(with_profile(start(0, 8), "GRAY", "acsp", 0, 0)), 0), 0, end(start(0, 8), 0));
 	expect("a profile for other samples", end(with_profile(start(0, 8), "RGB ", "acsp", 0, 0), 0), 0, end(start(0, 8), 0));
-	expect("a profile for other samples and a gamma", end(ODD(with_profile(start(0, 8), "RGB ", "acsp", 0, 0)), 0), 415, end(start(0, 8), 0));
-	expect("a gray profile for colors and a gamma", end(ODD(with_profile(RGB(8), "GRAY", "acsp", 0, 0)), 0), 415, PLAIN(8));
-	expect("a profile without its signature and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "nope", 0, 0)), 0), 415, PLAIN(8));
+	expect_correction("a profile for other samples and a gamma", end(ODD(with_profile(start(0, 8), "RGB ", "acsp", 0, 0)), 0));
+	expect_correction("a gray profile for colors and a gamma", end(ODD(with_profile(RGB(8), "GRAY", "acsp", 0, 0)), 0));
+	expect_correction("a profile without its signature and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "nope", 0, 0)), 0));
 	expect("a profile with one part", end(with_profile(RGB(8), "RGB ", "acsp", 1, 0), 0), 0, PROFILED);
 	expect("a profile without room for its parts", end(with_profile(RGB(8), "RGB ", "acsp", 2, 0), 0), 0, PLAIN(8));
-	expect("a profile without room for its parts and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "acsp", 2, 0)), 0), 415, PLAIN(8));
+	expect_correction("a profile without room for its parts and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "acsp", 2, 0)), 0));
 	expect("a profile without a checksum", end(with_profile(RGB(8), "RGB ", "acsp", 0, 4), 0), 0, PROFILED);
 	expect("half of a profile", end(with_profile(RGB(8), "RGB ", "acsp", 0, 14), 0), 0, PLAIN(8));
 
@@ -594,7 +626,7 @@ check_unusual_files(void)
 	/* Without a palette, the order of these chunks doesn't matter. */
 #define KEYED(f) with(f, "tRNS", "\0\x25\0\x4a\0\x6f", 6)
 	expect("a transparent color in front of sRGB", end(with(KEYED(RGB(8)), "sRGB", "", 1), 0), 0, end(KEYED(RGB(8)), 0));
-	expect("a transparent color in front of a gamma", end(ODD(KEYED(RGB(8))), 0), 415, PLAIN(8));
+	expect_correction("a transparent color in front of a gamma", end(ODD(KEYED(RGB(8))), 0));
 	expect("a transparent color in front of a profile", end(with_profile(KEYED(RGB(8)), "RGB ", "acsp", 0, 0), 0), 0,
 		end(KEYED(with_profile(RGB(8), "RGB ", "acsp", 0, 0)), 0));
 
