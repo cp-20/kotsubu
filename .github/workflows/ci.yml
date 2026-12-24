@@ -39,7 +39,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config zstd libcairo2
           npm ci --ignore-scripts
           python -m pip install -r bench/requirements.txt
-      - name: Install Emscripten, Rust and Lean
+      - name: Install Emscripten, Rust, Lean and CBMC
         run: bash scripts/one-cpu.sh bash scripts/toolchain.sh
       - name: Build WebAssembly from source
         run: |

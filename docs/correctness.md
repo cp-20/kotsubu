@@ -12,13 +12,14 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common formats](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic), on the compiled code |
+| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for EXIF data and simple SVG icons, tested for the rest |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
 decoders. `npm test` and `npm run test:formats` test the whole package.
 
 A computer can check a proof, but not whether it proves the right thing. What
-people have to read for that is in three files, and the proofs themselves are in
+people have to read for that is in these files, and the proofs themselves are in
 others:
 
 | File | What it has |
@@ -26,6 +27,7 @@ others:
 | [Rules.lean](../native/proofs/Rules.lean) | The definitions of the rules, which also become the code |
 | [Claims.lean](../native/proofs/Claims.lean) | What is claimed about them, and what the code around them has to do |
 | [formulas.py](../native/test/formulas.py) | What the SIMD functions have to compute |
+| [contracts.h](../native/contracts.h) | The words for promises about memory, which stand next to the functions |
 
 ## Sizes
 
@@ -97,9 +99,29 @@ modules of their own. To check the tool itself, [another
 test](../native/test/replay.mjs) repeats the runs with random samples in V8 and
 compares every byte.
 
+## Memory safety
+
+A function that reads a file has a `PROMISE` in the source: which arguments it
+accepts, what it writes to, and what is true afterwards. The model checker
+[CBMC](https://github.com/diffblue/cbmc) proves for all such arguments, so for
+files of any content, that
+
+- every read and write stays within its data,
+- no signed integer overflows, and
+- each loop ends.
+
+[prove.py](../native/proofs/memory/prove.py) lists the functions. A proof looks at
+one function, and calls in it count as if they did anything that their own
+promise allows. The SIMD instructions and the C library are part of what the
+proofs trust: they have [simple models](../native/proofs/memory/).
+
+This covers the [EXIF data](../native/exif.c) and [simple SVG
+icons](../native/svg/). It is a statement about the C code, not about the
+compiled module.
+
 ## Everything else
 
-There are no proofs for the parsers, the entropy coders, the libraries, the
+There are no other proofs for the parsers, the entropy coders, the libraries, the
 compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with

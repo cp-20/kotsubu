@@ -1,0 +1,158 @@
+/* Read the values of attributes in SVG files. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "../contracts.h"
+
+enum { MOST_TEXT = 1 << 20 };
+
+/* Part of a file, and how much of it has been read */
+typedef struct {
+	const char *data;
+	size_t at, length;
+} Text;
+
+/* What a proof has to know about a text */
+#define TEXT(t) (object(t, sizeof(Text)) && (t)->length <= MOST_TEXT && (t)->at <= (t)->length && object((t)->data, (t)->length))
+#define MOVES_ON(t) ((t)->at >= before((t)->at) && (t)->at <= (t)->length)
+/* It also takes at least one character if it returns 1. */
+#define FINDS(t) (MOVES_ON(t) && (!returned || (t)->at > before((t)->at)))
+/* The same in a loop, and how much is left to read */
+#define READING(t) ((t)->at >= entered((t)->at) && (t)->at <= (t)->length)
+#define REST(t) ((t)->length - (t)->at)
+
+typedef struct {
+	double x, y;
+} Point;
+
+/* A place (x, y) becomes (a x + c y + e, b x + d y + f). */
+typedef struct {
+	double a, b, c, d, e, f;
+} Transform;
+
+static const Transform unchanged = { 1, 0, 0, 1, 0, 0 };
+
+/* All of these return whether there was such a value. They skip spaces in
+ * front of it. */
+int read_number(Text *t, double *value)
+PROMISE(
+	needs(TEXT(t) && object(value, sizeof(double)))
+	writes(t->at, *value)
+	gives(FINDS(t))
+);
+/* A number with what separates it from the next one */
+int read_item(Text *t, double *value)
+PROMISE(
+	needs(TEXT(t) && object(value, sizeof(double)))
+	writes(t->at, *value)
+	gives(FINDS(t))
+);
+/* 0 or 1, also without a separator */
+int read_flag(Text *t, int *value)
+PROMISE(
+	needs(TEXT(t) && object(value, sizeof(int)))
+	writes(t->at, *value)
+	gives(FINDS(t))
+);
+int read_color(Text *t, uint8_t rgba[4])
+PROMISE(
+	needs(TEXT(t) && object(rgba, 4))
+	writes(t->at, whole(rgba))
+	gives(MOVES_ON(t))
+);
+/* A list of transforms, up to the end of the text */
+int read_transform(Text *t, Transform *m)
+PROMISE(
+	needs(TEXT(t) && object(m, sizeof(Transform)))
+	writes(t->at, *m)
+	gives(MOVES_ON(t))
+);
+
+/* Apply `inner` before `outer`. */
+Transform combine(const Transform *outer, const Transform *inner)
+PROMISE(
+	needs(object(outer, sizeof(Transform)) && object(inner, sizeof(Transform)))
+	writes()
+);
+static inline Point
+apply(const Transform *m, Point p)
+{
+	return (Point) { m->a * p.x + m->c * p.y + m->e, m->b * p.x + m->d * p.y + m->f };
+}
+
+/* Exact for multiples of 90 degrees */
+void turn(double degrees, double *sine, double *cosine)
+PROMISE(
+	needs(object(sine, sizeof(double)) && object(cosine, sizeof(double)))
+	writes(*sine, *cosine)
+);
+
+/* An integer from 0 to high, also from numbers which are not finite */
+static inline int
+limited(double v, int high)
+{
+	return v > 0 ? v < high ? (int) v : high : 0;
+}
+
+static inline int
+is_space(int c)
+{
+	return c == ' ' || (c >= '\t' && c <= '\r' && c != '\v' && c != '\f');
+}
+
+static inline int
+is_digit(int c)
+{
+	return c >= '0' && c <= '9';
+}
+
+static inline int
+is_letter(int c)
+{
+	return (c | 32) >= 'a' && (c | 32) <= 'z';
+}
+
+/* The next character, or -1 at the end */
+static inline int
+next_of(const Text *t)
+{
+	return t->at < t->length ? (uint8_t) t->data[t->at] : -1;
+}
+
+static inline void
+skip_spaces(Text *t)
+PROMISE(needs(TEXT(t)) writes(t->at) gives(MOVES_ON(t)))
+{
+	while (is_space(next_of(t)))
+	LOOP(writes(t->at) keeps(READING(t)) lessens(REST(t)))
+		t->at++;
+}
+
+/* Skip this character if it is the next one. */
+static inline int
+skip(Text *t, int c)
+{
+	const int found = next_of(t) == c;
+	t->at += found;
+	return found;
+}
+
+/* Whether there are only spaces left. Skips them. */
+int at_end(Text *t)
+PROMISE(needs(TEXT(t)) writes(t->at) gives(MOVES_ON(t)));
+
+/* Skip these characters if the text goes on with them. */
+int skip_word(Text *t, const char *word, size_t n)
+PROMISE(
+	needs(TEXT(t) && n <= 64 && object(word, n))
+	writes(t->at)
+	gives(MOVES_ON(t))
+);
+#define SKIP_WORD(t, word) skip_word(t, word, sizeof(word) - 1)
+
+/* For tables of names */
+typedef struct {
+	char text[15];
+	uint8_t length : 4;
+} Word;
+#define WORD(s) { s, sizeof(s) - 1 }

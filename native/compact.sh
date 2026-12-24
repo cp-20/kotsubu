@@ -11,19 +11,6 @@ mkdir -p "$out"
 tmp=$(mktemp -d "$build/worker.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export EMCC_CORES=${EMCC_CORES:-1} BINARYEN_CORES=${BINARYEN_CORES:-1}
-export CARGO_TARGET_DIR="$build/rust"
-# Source locations for Rust panics survive stripping. Keep the host's
-# Cargo cache, toolchain and checkout paths out of the distributed Wasm.
-# Cargo's unit separator also works when the build path contains spaces.
-rustflags=(
-    -Ctarget-feature=+simd128
-    "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo-home"
-    "--remap-path-prefix=$(rustc --print sysroot)=rust-sysroot"
-    "--remap-path-prefix=$here=worker"
-)
-export CARGO_ENCODED_RUSTFLAGS
-CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${rustflags[*]}")
-cargo build --locked --release --target wasm32-unknown-emscripten --manifest-path "$here/parsers/Cargo.toml"
 
 # libwebp decodes, and encodes stills losslessly if they have many colors. These
 # faster or smaller versions of its files replace those in the library.
@@ -64,9 +51,8 @@ else
 fi
 emcc "${mode[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
-    "$here"/{codecs,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
-    "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
-    "$build/rust/wasm32-unknown-emscripten/release/libparsers.a" \
+    "$here"/{codecs,exif,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
+    "$here"/svg/{cover,path,stamp,values}.c "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \

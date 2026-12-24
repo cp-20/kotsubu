@@ -1,5 +1,5 @@
 /* Single-threaded codec adapters for the compact Worker. Keep setjmp
- * inside the decoder's C frame. No longjmp may cross a Rust callback.
+ * inside the decoder's C frame.
  */
 #include <setjmp.h>
 #include <stdint.h>
@@ -21,6 +21,7 @@
 #include "codec.h"
 #include "jpeg-reader.h"
 #include "png-reader.h"
+#include "svg/stamp.h"
 #include "vp8/encoder.h"
 #include "webp-reader.h"
 
@@ -592,15 +593,14 @@ int
 decode_still(Image *img)
 {
 	if (img->len >= 5 && !memcmp(img->src, "<svg ", 5)) {
-		extern int stamp_svg(const uint8_t *, size_t, uint8_t *, unsigned);
-		if (img->size < 1 || img->size > 128 || img->len > 32768)
+		if (img->size < 1 || img->size > MOST_STAMP)
 			return 415;
 		img->width = img->height = img->size;
 		img->source_w = img->source_h = 36;
 		const int status = new_frame(img);
 		if (status)
 			return status;
-		return stamp_svg(img->src, img->len, img->frame, img->size) ? 0 : 415;
+		return draw_stamp(img->src, img->len, (uint32_t *) img->frame, img->size);
 	}
 	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3)) {
 		const Image before = *img;

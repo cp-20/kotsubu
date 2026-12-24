@@ -1,0 +1,246 @@
+#include "cover.h"
+#include <math.h>
+
+static inline int
+least(int a, int b)
+{
+	return a < b ? a : b;
+}
+
+static inline int
+most(int a, int b)
+{
+	return a > b ? a : b;
+}
+
+static inline int
+between(int low, int v, int high)
+{
+	return least(most(low, v), high);
+}
+
+/* The closest multiple of 1 / PLACES. Also for numbers which are not finite. */
+static inline int
+place(double v)
+{
+	v = floor(v * PLACES + 0.5);
+	return v > -FAR ? v < FAR ? (int) v : FAR : -FAR;
+}
+
+static inline uint32_t *
+row_of(const Cover *c, int row)
+PROMISE(
+	needs(COVER(c) && row >= 0 && row < c->height)
+	writes()
+	gives(within(c->cells, returned, c->cells + LAST_ROW(c)))
+)
+{
+	return c->cells + row * (c->width + 2);
+}
+
+/* Add the part of a line within one row: from x to end, height places down. */
+static inline void
+add_part(uint32_t *row, int edge, int x, int end, int height, int sign)
+PROMISE(
+	needs(edge >= 0 && edge <= MOST_SIDE * PLACES && edge % PLACES == 0 && object(row, sizeof(uint32_t) * (edge / PLACES + 2)))
+	needs(x >= 0 && x <= edge && end >= 0 && end <= edge && height >= 0 && height <= PLACES && (sign == 1 || sign == -1))
+	writes(bytes(row, sizeof(uint32_t) * (edge / PLACES + 2)))
+)
+{
+	(void) edge;
+	/* It only matters how much of it is in which column. */
+	const int from = least(x, end), to = most(x, end);
+	int i = from >> PLACE_BITS;
+	const int last = to > from ? (to - 1) >> PLACE_BITS : i;
+	int enters = from - i * PLACES, done = 0;
+	if (i < last) {
+		/* How far down it is, in 65536ths */
+		const uint32_t slope = ((uint32_t) height << 16) / (uint32_t) (to - from);
+		uint32_t down = 1 << 15;
+		for (; i < last; i++)
+		LOOP(
+			writes(i, down, done, enters, bytes(row, sizeof(uint32_t) * (edge / PLACES + 2)))
+			keeps(i >= 0 && i <= last && enters >= 0 && enters < PLACES && done >= 0 && done <= 65535)
+			lessens(last - i)
+		)
+		{
+			down += slope * (uint32_t) (PLACES - enters);
+			const int part = (int) (down >> 16) - done;
+			/* Twice the area on its left */
+			const int beside = part * (enters + PLACES);
+			row[i] += (uint32_t) (sign * (part * 2 * PLACES - beside));
+			row[i + 1] += (uint32_t) (sign * beside);
+			done += part;
+			enters = 0;
+		}
+	}
+	const int part = height - done, beside = part * (enters + to - last * PLACES);
+	row[last] += (uint32_t) (sign * (part * 2 * PLACES - beside));
+	row[last + 1] += (uint32_t) (sign * beside);
+}
+
+/* The same for a line which leaves the picture. It covers everything on its
+ * right, so the part on the left of the picture is moved to the edge. */
+static void
+clip_part(uint32_t *row, int edge, int x, int end, int height, int sign)
+PROMISE(
+	needs(edge >= 0 && edge <= MOST_SIDE * PLACES && edge % PLACES == 0 && object(row, sizeof(uint32_t) * (edge / PLACES + 2)))
+	needs(x >= -FAR && x <= FAR && end >= -FAR && end <= FAR && height >= 0 && height <= PLACES && (sign == 1 || sign == -1))
+	writes(bytes(row, sizeof(uint32_t) * (edge / PLACES + 2)))
+)
+{
+	const int first = between(0, x, edge), second = between(0, end, edge);
+	int above = 0, below = 0;
+	if (first != second) {
+		const double slope = (double) height / (end - x);
+		above = limited(slope * (first - x) + 0.5, height);
+		below = limited(slope * (end - second) + 0.5, height - above);
+	}
+	if (!first)
+		add_part(row, edge, 0, 0, above, sign);
+	if (!second)
+		add_part(row, edge, 0, 0, below, sign);
+	add_part(row, edge, first, second, height - above - below, sign);
+}
+
+static void
+add_line(Cover *c, int x, int y, int x2, int y2)
+PROMISE(
+	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && y <= FAR && x2 >= -FAR && x2 <= FAR && y2 >= -FAR && y2 <= FAR)
+	writes(c->left, c->right, c->top, c->bottom, whole(c->cells))
+	gives(INSIDE(c))
+)
+{
+	int sign = 1;
+	if (y > y2) {
+		const int left = x, top = y;
+		x = x2;
+		y = y2;
+		x2 = left;
+		y2 = top;
+		sign = -1;
+	}
+	const int edge = c->width * PLACES, bottom = least(y2, c->height * PLACES);
+	int at = most(y, 0);
+	if (at >= bottom)
+		return;
+	const int left = least(x, x2), right = most(x, x2);
+	c->left = least(c->left, most(left, 0) >> PLACE_BITS);
+	c->right = most(c->right, least((right >> PLACE_BITS) + 2, c->width));
+	c->top = least(c->top, at >> PLACE_BITS);
+	c->bottom = most(c->bottom, ((bottom - 1) >> PLACE_BITS) + 1);
+	/* This only matters because the outline doesn't end before the edge. */
+	if (left >= edge)
+		return;
+	const int inside = left >= 0 && right <= edge;
+	/* How far to the right it goes per place downwards, in 2^24ths of a place */
+	int64_t slope = 0;
+	if (y < 0 || (at | (PLACES - 1)) < y2 - 1)
+		slope = (int64_t) (x2 - x) * (1 << 24) / (y2 - y);
+	uint64_t exact = (uint64_t) x * (1 << 24) + (1 << 23) + (uint64_t) slope * (uint64_t) (at - y);
+	int now = y < 0 ? between(left, (int) ((int64_t) exact >> 24), right) : x;
+	while (at < bottom)
+	LOOP(
+		writes(at, now, exact, whole(c->cells))
+		keeps(at >= 0 && at <= bottom && now >= left && now <= right)
+		lessens(bottom - at)
+	)
+	{
+		const int row = at >> PLACE_BITS, end = least((row + 1) * PLACES, bottom);
+		exact += (uint64_t) slope * (uint64_t) (end - at);
+		const int next = end < y2 ? between(left, (int) ((int64_t) exact >> 24), right) : x2;
+		uint32_t *cells = row_of(c, row);
+		if (inside)
+			add_part(cells, edge, now, next, end - at, sign);
+		else
+			clip_part(cells, edge, now, next, end - at, sign);
+		now = next;
+		at = end;
+	}
+}
+
+void
+cover_begin(Cover *c)
+{
+	c->left = c->width;
+	c->top = c->height;
+	c->right = c->bottom = c->x = c->y = 0;
+	c->start = c->now = (Point) { 0, 0 };
+}
+
+void
+cover_line(Cover *c, Point to)
+{
+	const int x = place(to.x), y = place(to.y);
+	add_line(c, c->x, c->y, x, y);
+	c->now = to;
+	c->x = x;
+	c->y = y;
+}
+
+void
+cover_close(Cover *c)
+{
+	cover_line(c, c->start);
+}
+
+void
+cover_move(Cover *c, Point to)
+{
+	cover_close(c);
+	c->start = c->now = to;
+	c->x = place(to.x);
+	c->y = place(to.y);
+}
+
+/* The number of lines for a curve, from the fourth power of it */
+static int
+lines(double v)
+{
+	return v < 1e12 ? 1 + (int) sqrt(sqrt(v)) : 1000;
+}
+
+/* A curve differs from n lines by at most its second derivative / (8 n^2).
+ * Allow for 1/32 of a pixel. */
+void
+cover_quad(Cover *c, Point control, Point to)
+{
+	const Point o = c->now;
+	const double bx = 2 * (control.x - o.x), by = 2 * (control.y - o.y);
+	const double ax = to.x - o.x - bx, ay = to.y - o.y - by;
+	const int n = lines((ax * ax + ay * ay) * (8 * 8));
+	for (int i = 1; i < n; i++)
+	LOOP(
+		writes(i, COVER_STATE(c))
+		keeps(i >= 1 && i <= n && INSIDE(c))
+		lessens(n - i)
+	)
+	{
+		const double t = (double) i / n;
+		cover_line(c, (Point) { (ax * t + bx) * t + o.x, (ay * t + by) * t + o.y });
+	}
+	cover_line(c, to);
+}
+
+void
+cover_cubic(Cover *c, Point control, Point other, Point to)
+{
+	const Point o = c->now;
+	const double cx = 3 * (control.x - o.x), cy = 3 * (control.y - o.y);
+	const double bx = 3 * (other.x - control.x) - cx, by = 3 * (other.y - control.y) - cy;
+	const double ax = to.x - o.x - cx - bx, ay = to.y - o.y - cy - by;
+	/* The second derivative is largest at one of the ends. */
+	const double start = bx * bx + by * by, end = (3 * ax + bx) * (3 * ax + bx) + (3 * ay + by) * (3 * ay + by);
+	const int n = lines((start > end ? start : end) * (8 * 8));
+	for (int i = 1; i < n; i++)
+	LOOP(
+		writes(i, COVER_STATE(c))
+		keeps(i >= 1 && i <= n && INSIDE(c))
+		lessens(n - i)
+	)
+	{
+		const double t = (double) i / n;
+		cover_line(c, (Point) { ((ax * t + bx) * t + cx) * t + o.x, ((ay * t + by) * t + cy) * t + o.y });
+	}
+	cover_line(c, to);
+}

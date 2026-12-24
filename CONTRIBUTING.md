@@ -21,10 +21,10 @@ npm run build
 npm run check
 ```
 
-The [toolchain script](scripts/toolchain.sh) installs Emscripten 7.0.5
-and Lean 4.37.1 in `build/tools/`. It installs Rust 1.99.1, both
-`wasm32-unknown-emscripten` and `wasm32-unknown-unknown`, the standard
-library sources and Rust's license documentation through rustup. The
+The [toolchain script](scripts/toolchain.sh) installs Emscripten 7.0.5,
+Lean 4.37.1 and CBMC 6.11.0 in `build/tools/`. It installs Rust 1.99.1 with
+the target `wasm32-unknown-unknown`, the standard library sources and
+Rust's license documentation through rustup. The
 presence of `rust-src` affects embedded panic locations. Install it before
 the first build to reproduce the release binaries. The script leaves the
 default toolchain unchanged. Source `build/tools/env.sh` again in a new shell.
@@ -57,7 +57,7 @@ npm run bench -- --smoke
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
-| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean and z3. Rust readers and byte comparisons with checked-in generated code |
+| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Rust readers and byte comparisons with checked-in generated code |
 | `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
 | `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions, CSV and the numbers in both READMEs |
 | `npm run bench -- --smoke` | Short end-to-end run through every benchmark implementation and verifier |
@@ -86,7 +86,7 @@ The first build compiles codecs and may take a while.
   and [JPEG without a detour to RGB](native/planes.c).
 - Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
   colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
-- [Small Rust parsers](native/parsers/) draw simple SVG icons.
+- [The SVG code](native/svg/) draws simple icons without a document.
   [The general readers](native/complete/rare/) have a separate Wasm memory.
   AVIF and HEIC have separate modules too.
 - [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
@@ -97,6 +97,9 @@ The first build compiles codecs and may take a while.
   [SIMD functions](native/test/kernels.c) have to compute.
   [prove.py](native/test/prove.py) proves it with z3, for which
   [symbolic.py](native/test/symbolic.py) executes their Wasm code.
+- [contracts.h](native/contracts.h) has the words for what a function promises
+  about memory. [prove.py](native/proofs/memory/prove.py) proves the promises
+  with CBMC.
 
 V8 compiles each Wasm function when it runs for the first time and optimizes
 it later on another thread. [native/simd.h](native/simd.h) explains the
@@ -118,6 +121,10 @@ samples miss a mistake that needs a rare combination of them.
   `formulas.py` what it has to compute, in the words of the specification. The
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples.
+- For a function that reads untrusted data, write its `PROMISE` next to it and
+  a `LOOP` at each loop, and add it to the list in `proofs/memory/prove.py`. It
+  is easier to prove if indexes are limited at the few places where they come
+  from, than if they rely on something far away.
 - For a new size rule, add its definition to `Rules.lean`, what it's good for to
   `Claims.lean`, and the proof to one of the other files. Then write the
   generated files again, as `native/proofs/check.sh` does for the comparison.

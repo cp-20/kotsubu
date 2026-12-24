@@ -15,7 +15,6 @@ This software is based in part on the work of the Independent JPEG Group.
 | --- | --- | --- |
 | `raster.wasm`, both entries | libwebp and libsharpyuv 1.6.0, libjpeg-turbo 3.1.3 | [Pinned archives](../native/deps.sh), [WebP copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS), [JPEG licenses](../licenses/libjpeg-turbo/LICENSE.md) and [IJG README](../licenses/libjpeg-turbo/README.ijg) |
 | `raster.wasm` | libpng 1.6.59, zlib-ng 2.3.3, libtiff 4.7.2 | [Core build](../native/deps.sh) and [TIFF build](../native/complete/tiff-deps.sh) |
-| `raster.wasm` | Rust crates for simple SVG input | [Rust lockfile](../native/parsers/Cargo.lock) |
 | `rare.wasm`, full entry | resvg, svg-hush, image, png, their dependencies and Abel Regular | [Locked crates](../native/complete/rare/Cargo.lock), [font and SIL Open Font License download](../native/complete/rare-build.sh) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources and changes](../native/complete/heic-deps.sh), [relinking instructions](relink.md) |

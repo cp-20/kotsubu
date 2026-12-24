@@ -4,11 +4,10 @@
 #include <stdint.h>
 #include <webp/encode.h>
 #include <webp/mux_types.h>
+#include "exif.h"
 #include "geometry.h"
 #include "output.h"
 #include "resize.h"
-
-int exif_orientation(const uint8_t *bytes, size_t len);
 
 typedef struct {
 	uint8_t *src;                /* the file, which belongs to the picture */

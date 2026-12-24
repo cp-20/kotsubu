@@ -28,22 +28,6 @@ notice() {
     notice 'Rust' "$rust/licenses/MIT.txt"
     notice 'Rust' "$rust/licenses/Apache-2.0.txt"
     notice 'LLVM exceptions' "$rust/licenses/LLVM-exception.txt"
-    cargo metadata --format-version=1 --manifest-path "$here/parsers/Cargo.toml" \
-        --locked --offline --filter-platform wasm32-unknown-emscripten |
-        python3 -c '
-import json
-from pathlib import Path
-import sys
-for pkg in json.load(sys.stdin)["packages"]:
-    if pkg["source"] is None:
-        continue
-    folder = Path(pkg["manifest_path"]).parent
-    path = folder / ("LICENSE-MIT" if "MIT" in pkg["license"] else "LICENSE")
-    print("\n-----", pkg["name"], pkg["version"], "-----\n")
-    print(path.read_text())
-    if (folder / "NOTICE").is_file():
-        print((folder / "NOTICE").read_text())
-'
 } | python3 -c '
 import sys
 print("\n".join(line.rstrip() for line in sys.stdin).rstrip())
