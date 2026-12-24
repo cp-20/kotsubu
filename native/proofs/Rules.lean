@@ -341,7 +341,7 @@ def lossless (w h : α) : List (Blocks α) :=
 /-- A lossy one. Its transparency can be coded like a lossless picture. -/
 def lossy (w : α) : List (Blocks α) :=
   [⟨1, 26 * w⟩, ⟨1, 100 * w⟩,                               -- levels and rows: read_lossy()
-   ⟨1, 5000⟩, ⟨1, 3 * w + 100⟩,                             -- the Decoder, and what is above: vp8_read()
+   ⟨1, 3 * w + 100⟩,                                        -- what is above: vp8_open()
    ⟨1, 370688⟩,                                             -- tables for the levels
    ⟨1, 145 * (w + 142)⟩]                                    -- 96 rows of each plane, and one more
 
