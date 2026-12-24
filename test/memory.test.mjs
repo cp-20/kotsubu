@@ -93,12 +93,13 @@ test("malloc uses gaps, and only fails if there is no room anywhere", async () =
 });
 
 const { max } = Math;
-// All of the picture is in one strip.
-const tiff = (n, w, h, outW, outH) => plans.readTiff(n, w, h, outW, outH, w, h);
+// All of the picture is in one strip. Each decoder of libtiff has its own plan.
+const tiff = (plan, decoder) => (n, w, h, outW, outH) => plan(n, w, h, outW, outH, w, h)[decoder];
 const readers = {
     png: plans.readPng, interlaced: plans.readPng, gray: plans.readPng, noise: plans.readPng,
-    jpeg: plans.readJpeg, progressive: plans.readJpeg, grain: plans.readJpeg, rare: (...x) => max(plans.readJpeg(...x), plans.readRareJpeg(...x)),
-    webp: plans.readWebp, single: plans.readWebpFrame, gif: plans.readGif, tiff, tiffJpeg: tiff, tiffWebp: tiff,
+    jpeg: plans.readJpeg, progressive: plans.readJpeg, grain: plans.readJpeg, rare: plans.readRareJpeg,
+    webp: plans.readWebp, single: plans.readWebp, gif: plans.readGif,
+    tiff: tiff(plans.readTiffRows, 0), tiffJpeg: tiff(plans.readTiffStrips, 1), tiffWebp: tiff(plans.readTiffRows, 3),
 };
 const writers = {
     webp: plans.writeWebp, png: plans.writePng,
@@ -127,8 +128,8 @@ async function check(kind, w, h, options) {
     const sizes = [input.length, w, h, width, height];
     // A file that is written in the simple way is larger if there is noise.
     const output = format !== "jpeg" && ["noise", "grain"].includes(kind) ? plans.rawFile(width, height) : data.length;
-    const bytes = animations[kind] ? animations[kind][format](...sizes)
-        : max(readers[kind](...sizes), writers[format](width, height, output, quality));
+    const bytes = animations[kind] ? animations[kind][format](...sizes).needs
+        : max(readers[kind](...sizes).needs, writers[format](width, height, output, quality).needs);
     assert(bytes <= whole, `${bytes} bytes`);
     const instances = [], create = await limited(bytes);
     const api = createAPI({ core: async () => (instances.push(await create()), instances.at(-1)) });
@@ -191,42 +192,42 @@ async function least(...conversion) {
     return (low * page / 1e6).toFixed(2);
 }
 for (const [kind, w, h, options, ...numbers] of [
-    ["png", 3000, 2000, { width: 2000 }, 12.2, 26.1],
-    ["gray", 3000, 2000, { width: 1000 }, 4.1, 7.3],
-    ["interlaced", 500, 400, { width: 300 }, 1.6, 2.4],
-    ["noise", 1200, 1200, {}, 12.8, 17.3],
-    ["noise", 1200, 1200, { quality: 100 }, 12.8, 40.6],
-    ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.1, 13.3],
-    ["noise", 700, 700, { format: "png" }, 5.4, 5.4],
-    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.6, 5.6],
-    ["jpeg", 3000, 2000, { width: 2000 }, 5.9, 5.9],
-    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.4, 17.4],
-    ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.3, 15.1],
-    ["progressive", 3000, 2000, { width: 2000, format: "png" }, 16.9, 16.9],
-    ["progressive", 6000, 4000, { width: 1500 }, 7.9, 7.9],
-    ["grain", 1000, 1000, {}, 8.1, 9.2],
-    ["grain", 1000, 1000, { quality: 100 }, 11.1, 28.0],
-    ["rare", 1200, 1200, { width: 1000 }, 9.7, 9.7],
-    ["scans", 1200, 800, { width: 1000 }, 5.8, 5.8],
-    ["webp", 2000, 1500, { width: 1500 }, 16.8, 16.9],
-    ["single", 2000, 1500, { width: 1500 }, 21.7, 21.7],
-    ["gif", 2000, 1500, { width: 1500 }, 10.9, 17.7],
-    ["gif", 900, 900, { width: 700 }, 6.3, 6.3],
-    ["tiff", 1200, 1000, { width: 1100 }, 6.6, 10.7],
-    ["tiffJpeg", 1200, 1000, { width: 1100 }, 20.4, 20.4],
-    ["tiffWebp", 1200, 1000, { width: 1100 }, 13.9, 13.9],
-    ["slides", 1200, 1000, {}, 12.2, 12.2],
-    ["slides", 1200, 1000, { width: 1000, quality: 100 }, 14.2, 17.5],
-    ["slides", 1200, 1000, { width: 700, format: "png" }, 16.6, 16.6],
-    ["restored", 1200, 1000, { width: 1000 }, 9.6, 9.6],
-    ["restored", 1200, 1000, { width: 700, format: "png" }, 21.4, 21.4],
-    ["growing", 1200, 1000, {}, 21.3, 32.3],
-    ["frames", 1200, 1000, {}, 16.0, 16.0],
-    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 21.2, 21.2],
-    ["frames", 1200, 1000, { width: 700, format: "png" }, 12.4, 12.4],
-    ["storm", 800, 800, { width: 600 }, 20.1, 20.2],
-    ["storm", 800, 800, { quality: 100 }, 22.8, 36.2],
-    ["storm", 800, 800, { format: "png" }, 15.3, 15.3],
+    ["png", 3000, 2000, { width: 2000 }, 12.4, 26.2],
+    ["gray", 3000, 2000, { width: 1000 }, 4.2, 7.5],
+    ["interlaced", 500, 400, { width: 300 }, 1.7, 2.5],
+    ["noise", 1200, 1200, {}, 12.9, 17.4],
+    ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.7],
+    ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.2, 13.4],
+    ["noise", 700, 700, { format: "png" }, 5.6, 5.6],
+    ["noise", 700, 700, { format: "jpeg", quality: 100 }, 5.7, 5.7],
+    ["jpeg", 3000, 2000, { width: 2000 }, 6.1, 6.1],
+    ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 17.5, 17.5],
+    ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 7.5, 15.2],
+    ["progressive", 3000, 2000, { width: 2000, format: "png" }, 17.0, 17.0],
+    ["progressive", 6000, 4000, { width: 1500 }, 8.0, 8.0],
+    ["grain", 1000, 1000, {}, 8.2, 9.4],
+    ["grain", 1000, 1000, { quality: 100 }, 11.3, 28.1],
+    ["rare", 1200, 1200, { width: 1000 }, 9.9, 9.9],
+    ["scans", 1200, 800, { width: 1000 }, 5.9, 5.9],
+    ["webp", 2000, 1500, { width: 1500 }, 16.9, 17.0],
+    ["single", 2000, 1500, { width: 1500 }, 16.9, 17.0],
+    ["gif", 2000, 1500, { width: 1500 }, 11.1, 17.8],
+    ["gif", 900, 900, { width: 700 }, 6.5, 6.5],
+    ["tiff", 1200, 1000, { width: 1100 }, 6.7, 10.8],
+    ["tiffJpeg", 1200, 1000, { width: 1100 }, 20.6, 20.6],
+    ["tiffWebp", 1200, 1000, { width: 1100 }, 14.1, 14.1],
+    ["slides", 1200, 1000, {}, 12.4, 12.4],
+    ["slides", 1200, 1000, { width: 1000, quality: 100 }, 14.3, 17.6],
+    ["slides", 1200, 1000, { width: 700, format: "png" }, 16.7, 16.7],
+    ["restored", 1200, 1000, { width: 1000 }, 9.7, 9.7],
+    ["restored", 1200, 1000, { width: 700, format: "png" }, 21.5, 21.5],
+    ["growing", 1200, 1000, {}, 21.4, 32.4],
+    ["frames", 1200, 1000, {}, 16.1, 16.1],
+    ["frames", 1200, 1000, { width: 1000, quality: 100 }, 21.3, 21.3],
+    ["frames", 1200, 1000, { width: 700, format: "png" }, 12.5, 12.5],
+    ["storm", 800, 800, { width: 600 }, 20.2, 20.1],
+    ["storm", 800, 800, { quality: 100 }, 22.9, 35.7],
+    ["storm", 800, 800, { format: "png" }, 15.4, 15.4],
 ]) test(`${kind} with ${w} × ${h} pixels to ${JSON.stringify(options)} needs ${numbers[0]} MB`, async () => {
     const input = sources[kind](w, h);
     for (const [i, megabytes] of numbers.entries()) {

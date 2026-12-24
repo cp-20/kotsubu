@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export LEAN_PATH="${BUILD_DIR:-$PWD/../../build/native}/lean"
 mkdir -p "$LEAN_PATH"
-for name in Rules Claims Sizes Exact Memory Others All; do
+for name in Rules Allocator Claims Sizes Exact Memory Others All; do
     lean -j"${JOBS:-1}" -o "$LEAN_PATH/$name.olean" "$name.lean"
 done
 cd ../..

@@ -1,4 +1,5 @@
 import Rules
+import Allocator
 
 /- What is proven about the rules.
 
@@ -10,7 +11,7 @@ import Rules
    Each group of claims starts with what the code has to do for them to be of any
    use, and which tests check that. -/
 namespace Kotsubu.Claims
-open Rules Number
+open Rules Number Allocator
 
 /- ---- Natural numbers ---- -/
 
@@ -45,7 +46,7 @@ def Request.outH (r : Request) : Nat := fitHeight r.w r.h (bounded r.w r.x) (bou
 
 /-- What passes all checks: files of up to 8 MiB with pictures of up to `pixels`
     pixels, whose result has up to 6 million. dimensions_limit() checks the
-    pixels, and limits.mjs the files. -/
+    pixels, and input.mjs the files. -/
 structure Request.Accepted (r : Request) (pixels : Nat) : Prop where
   file : r.bytes ≤ mostFile
   picture : acceptable r.w r.h pixels = 1
@@ -197,146 +198,210 @@ structure InPlace : Prop where
   remain : ∀ w h unit row : Nat, 1 ≤ unit → extraRows w h unit ≤ row → row < mcuRows h unit →
     (row - extraRows w h unit + 1) * coefficientRow w unit ≤ 4 * w * min h ((row + 1) * unit)
 
-/- ---- The allocator ---- -/
+/- ---- What malloc() does ---- -/
 
-/- malloc has to work like this: it knows the free memory between the blocks. It
-   puts a new block at the start of such a gap, or behind the last block, and the
-   memory grows if necessary. It fails only if no gap has enough room, and the
-   memory can't grow as far as necessary. A test in memory.test.mjs makes 20,000
-   random requests and checks each of these points. -/
+/- Allocator.lean has the algorithms of malloc(), free() and realloc() as programs.
+   test/memory.test.mjs makes the same random calls there and in raster.wasm, and
+   compares all addresses and failures. What follows is about these programs. -/
 
-/-- A block in use, and the free memory in front of it -/
-structure Block where
-  gap : Nat
-  size : Nat
-  /-- It will be free at the end of a part of the conversion. -/
-  temporary : Bool
+/-- A call of the code -/
+inductive Call
+  /-- malloc() or calloc() -/
+  | request (bytes : Nat)
+  /-- memalign(), for an address that is a multiple of 16 -/
+  | aligned (bytes : Nat)
+  | free (address : Nat)
+  | reallocate (address bytes : Nat)
 
-/-- The blocks in the order of their addresses -/
-abbrev Memory := List Block
+/-- The answer, which is the address of a block or none, and the heap afterwards -/
+def Call.run (h : Heap) : Call → Option Nat × Heap
+  | .request bytes => h.request 8 bytes
+  | .aligned bytes => h.request 16 bytes
+  | .free address => (none, h.free address)
+  | .reallocate address bytes => h.reallocate address bytes
 
-/-- How far they reach, from the start of the first gap -/
-def reach : Memory → Nat
-  | [] => 0
-  | b :: rest => b.gap + b.size + reach rest
+/-- How much the code asks for -/
+def Call.bytes : Call → Nat
+  | .request bytes | .aligned bytes | .reallocate _ bytes => bytes
+  | .free _ => 0
 
-/-- The sum of their sizes -/
-def used : Memory → Nat
-  | [] => 0
-  | b :: rest => b.size + used rest
+/-- A moment of a conversion: the heap, and the blocks that count, with the newest one
+    first -/
+structure Moment where
+  heap : Heap
+  counted : List Block
 
-/-- A new block goes to the start of any gap where it fits, or directly behind the
-    last one. -/
-inductive Adds (size : Nat) (temporary : Bool) : Memory → Memory → Prop
-  | behind : Adds size temporary [] [⟨0, size, temporary⟩]
-  | inside {b : Block} {rest : Memory} (room : size ≤ b.gap) :
-      Adds size temporary (b :: rest) (⟨0, size, temporary⟩ :: { b with gap := b.gap - size } :: rest)
-  | later {b : Block} {rest after : Memory} : Adds size temporary rest after →
-      Adds size temporary (b :: rest) (b :: after)
+/-- Each block counts with 40 bytes more than the code asked for. -/
+def Moment.sum (m : Moment) : Nat := (m.counted.map fun block => block.bytes + 40).sum
 
-/-- When a block is free again, its memory belongs to the next gap. Behind the last
-    block, there are no gaps. -/
-inductive Frees : Memory → Memory → Prop
-  | last {b : Block} : Frees [b] []
-  | inner {b next : Block} {rest : Memory} :
-      Frees (b :: next :: rest) ({ next with gap := b.gap + b.size + next.gap } :: rest)
-  | later {b : Block} {rest after : Memory} : Frees rest after → Frees (b :: rest) (b :: after)
+/-- A call that gets memory adds a block. It counts until it is free and all newer ones
+    are free as well. So a large block which is free again still counts as long as a
+    small one from later is in use, because the memory in front of that one could be
+    lost. realloc() is a new block, and the old one is free. -/
+def Moment.next (m : Moment) (call : Call) : Moment :=
+  let (answer, heap) := call.run m.heap
+  let counted := if answer.isSome then ⟨m.heap.next, call.bytes⟩ :: m.counted else m.counted
+  ⟨heap, counted.dropWhile fun block => heap.blocks.all (·.number ≠ block.number)⟩
 
-/-- malloc only looks at the size of a small block for the sum of a few of them,
-    so a gap of this size may be the smallest that it always finds. -/
-def smallest := 2064
+def Moment.after (m : Moment) (calls : List Call) : Moment := calls.foldl Moment.next m
 
-/-- Whether malloc can fail, if blocks can be in this many bytes of memory -/
-def CanFail (limit size : Nat) (m : Memory) : Prop :=
-  (∀ b ∈ m, b.gap < max size smallest) ∧ limit < reach m + size
+/-- The largest sum from this moment until all of these calls are done -/
+def Moment.peak (m : Moment) : List Call → Nat
+  | [] => m.sum
+  | call :: rest => max m.sum ((m.next call).peak rest)
 
-/- ---- Reading ---- -/
+/-- A new instance of the module. Its heap starts behind the data and the stack, at a
+    multiple of 16, and can grow up to the 64 MiB. memory.test.mjs makes sure that
+    firstAddress isn't in front of the real start. -/
+def New (m : Moment) : Prop :=
+  ∃ first, first % 16 = 0 ∧ first ≤ firstAddress ∧ m = ⟨fresh first memory, []⟩
 
-/-- What can happen while a file is read and resized. A conversion has several
-    parts. In each one, blocks can be requested that stay until later parts. After
-    those come temporary ones, which are free at the end of the part. The numbers
-    count the bytes of all requests, of the first kind in all parts, and of the
-    second kind in this part. They also count blocks that are free by now. -/
-inductive Reading : Nat → Nat → Memory → Prop
-  | start : Reading 0 0 []
-  | keep {kept size m after} : Reading kept 0 m → Adds size false m after → Reading (kept + size) 0 after
-  | borrow {kept borrowed size m after} : Reading kept borrowed m → Adds size true m after →
-      Reading kept (borrowed + size) after
-  | free {kept borrowed m after} : Reading kept borrowed m → Frees m after → Reading kept borrowed after
-  | next {kept borrowed m} : Reading kept borrowed m → (∀ b ∈ m, b.temporary = false) → Reading kept 0 m
+/-- The parts of a heap, and the address of each one -/
+def placed : Nat → List Region → List (Nat × Region)
+  | _, [] => []
+  | address, r :: rest => (address, r) :: placed (address + r.size) rest
 
-/-- Whether these sums agree with a plan: there is a part so that the blocks which
-    stay are not more than those of all parts up to this one, and the temporary
-    ones not more than its own. -/
-def Within (kept borrowed : Nat) (plan : List (Part Nat)) : Prop :=
-  ∃ earlier part later, plan = earlier ++ part :: later ∧
-    kept ≤ (earlier.map Part.kept).sum + part.kept ∧ borrowed ≤ part.borrowed
-
-/-- The memory of the module is enough for each conversion that follows the plan,
-    wherever malloc puts the blocks: if the sums including the next request agree
-    with the plan, that request can't fail. -/
-def Enough (plan : List (Part Nat)) : Prop :=
-  ∀ kept borrowed size m, Reading kept borrowed m →
-    (borrowed = 0 ∧ Within (kept + size) 0 plan) ∨ Within kept (borrowed + size) plan →
-    ¬ CanFail (memory - start) size m
-
-/- ---- Writing ---- -/
-
-/-- What can happen while a file is written, with the sum of all requests. Nothing
-    is free again before the end, or at least that doesn't help. In the beginning,
-    some blocks are left, and there can be gaps in front of them. -/
-inductive Writing (left : Memory) : Nat → Memory → Prop
-  | start : Writing left 0 left
-  | add {sum size t m after} : Writing left sum m → Adds size t m after → Writing left (sum + size) after
-
-/-- The memory of the module is enough for each file that is written like this. The
-    plans include the memory in front of the first block. -/
-def EnoughToWrite (plan : Writer Nat) : Prop :=
-  ∀ left sum size m, Writing left sum m →
-    left.length ≤ plan.blocks → start + used left ≤ plan.kept → sum + size ≤ plan.written → size ≤ plan.largest →
-    ¬ CanFail (memory - start) size m
+/-- The memory of blocks, whatever the code requests and frees in a new instance -/
+structure Allocation : Prop where
+  /-- A block gets its own part of the heap, behind the four bytes for its size. So no
+      two blocks overlap. -/
+  own : ∀ (start : Moment) (calls : List Call) (call : Call) (address : Nat), New start →
+    let before := (start.after calls).heap
+    let after := (call.run before).2
+    (call.run before).1 = some address → address % 8 = 0 ∧
+      ∃ part, (address - 4, part) ∈ placed after.first after.regions ∧ part.block = some ⟨before.next, call.bytes⟩
+  /-- The parts are large enough for the blocks, and for the sizes at both ends. -/
+  room : ∀ (start : Moment) (calls : List Call), New start → ∀ part ∈ (start.after calls).heap.regions, ∀ block,
+    part.block = some block → block.bytes + 8 ≤ part.size
+  /-- The heap never goes past the end of the memory. -/
+  inside : ∀ (start : Moment) (calls : List Call), New start → (start.after calls).heap.finish ≤ memory
+  /-- Nothing needs more than what counts: the heap is never larger than the largest sum
+      up to now, and 100 bytes. -/
+  cost : ∀ (start : Moment) (calls : List Call), New start →
+    (start.after calls).heap.finish ≤ start.heap.first + 100 + start.peak calls
+  /-- What is over doesn't matter any more. If all blocks are free that the code requested
+      since a moment, then not more counts than at that moment, however large they were
+      and wherever they had their place. -/
+  over : ∀ (start : Moment) (earlier later : List Call), New start →
+    let before := start.after earlier
+    let now := before.after later
+    (∀ block ∈ now.heap.blocks, block.number < before.heap.next) → now.sum ≤ before.sum
 
 /- ---- 64 MiB are enough ---- -/
 
-/- The code must not request more than the plans tell. Conversions in
-   memory.test.mjs have exactly as much memory as the plan says. If the normal way
-   to write a file needs more, a new instance starts again with the simple way,
-   which the plans describe. -/
+/- The module has 64 MiB for its data, its stack and all blocks. If the code doesn't get a
+   block that it can't do without, the conversion ends with status 413. The claims say for
+   which files this never happens.
 
-/-- For each kind of file, the largest pictures for which the memory is always
-    enough. api.md promises these. -/
+   A conversion has up to two attempts. The first one takes the fastest way. If a request
+   fails there, attempt() in optimizer.mjs starts the careful attempt in a new instance,
+   which takes the ways with the least memory. The plans in Rules.lean are for that one.
+   They list all blocks that it can't do without.
+
+   Other blocks are optional: the code asks for them, and goes on without them if there is
+   no memory. In the careful attempt, these are only the encoders that try to make a frame
+   of an animation smaller, add_lossless() and add_lossy() in webp.c. Their blocks are free
+   again before the next one that is in the plan, so `Allocation.over` says that they can't
+   take its memory away. Everything else that is optional belongs to the first attempt, like
+   the lanes and the copies of the reader in jpeg-reader.c, or the lossless and the lossy
+   encoder for a still picture.
+
+   Lean can't see whether the C code requests what a plan says. native/test/memory.mjs
+   counts the blocks of careful conversions in the same way as `Moment.next`, and compares
+   the sum with the plan at each request. test/memory.test.mjs runs conversions in a module
+   which has only as much memory as the plan says. -/
+
+/-- A moment when a stage can start. Anything can have happened in this instance, but only
+    blocks are left that the plan knows. What comes now counts from zero. -/
+def Starts (stage : Stage Nat) (m : Moment) : Prop :=
+  (∃ start calls, New start ∧ m = ⟨(start.after calls).heap, []⟩) ∧
+  m.heap.blocks.length ≤ numberOf stage.left ∧ (m.heap.blocks.map Block.bytes).sum ≤ bytesOf stage.left
+
+/-- The memory is enough for a stage: whatever the code did since it started, a request
+    gets its memory if the plan has room for it. This means that the sum with this request
+    isn't larger than the most that counts in the plan, and that the plan has a block of
+    this size or a larger one. -/
+def Enough (stage : Stage Nat) : Prop :=
+  ∀ (start : Moment) (calls : List Call) (bytes : Nat), Starts stage start →
+    let now := start.after calls
+    now.sum + bytes + 40 ≤ stage.most → bytes ≤ stage.largest →
+    (now.heap.request 8 bytes).1 ≠ none ∧ ∀ address, (now.heap.reallocate address bytes).1 ≠ none
+
+/-- The memory is enough for reading a file and resizing its picture. This starts in a new
+    instance. The plan isn't empty: it has room for the file and the result at least. -/
+structure Reads (source : Nat) (r : Request) (stage : Stage Nat) : Prop where
+  enough : Enough stage
+  alone : stage.left = []
+  room : source + frame r.outW r.outH ≤ stage.most
+
+/-- The memory is enough for writing a file with this many bytes. The plan has the result
+    and a color profile, which are left from reading, and room for the file. -/
+structure Writes (outW outH bytes : Nat) (stage : Stage Nat) : Prop where
+  enough : Enough stage
+  left : 2 ≤ numberOf stage.left ∧ frame outW outH + mostProfile ≤ bytesOf stage.left
+  room : bytes ≤ stage.most
+
+/-- For which files, results and formats the memory is always enough. The limits are those
+    of the first column of the table in docs/api.md. For files with more pixels, up to the
+    second column, nothing is claimed: they can end with status 413. The same is true for
+    all SVG files, whose layers can need any amount of memory, and for what the modules for
+    AVIF and HEIC files need themselves. -/
 structure Memories : Prop where
-  png : ∀ r : Request, r.Accepted mostPngPixels → Enough (readPng r.bytes r.w r.h r.outW r.outH)
+  /- Still pictures. The result has any size that fits into a box, see `Request`. -/
+  /-- By png-reader.c, which reads all common kinds -/
+  png : ∀ r : Request, r.Accepted Limit.png.accepted → Reads r.bytes r (readPng r.bytes r.w r.h r.outW r.outH)
+  /-- By libpng -/
+  rarePng : ∀ r : Request, r.Accepted Limit.png.always → Reads r.bytes r (readRarePng r.bytes r.w r.h r.outW r.outH)
   /-- By jpeg-reader.c -/
-  jpeg : ∀ r : Request, r.Accepted mostJpegPixels → Enough (readJpeg r.bytes r.w r.h r.outW r.outH)
-  /-- By libjpeg-turbo, which reads all kinds that the other reader doesn't know.
-      The plan has nothing for the coefficients of larger pictures with several
-      scans, so those can fail. -/
-  rareJpeg : ∀ r : Request, r.Accepted mostJpegPixels → Enough (readRareJpeg r.bytes r.w r.h r.outW r.outH)
-  webp : ∀ r : Request, r.Accepted mostPixels → Enough (readWebp r.bytes r.w r.h r.outW r.outH)
-  webpFrame : ∀ r : Request, r.Accepted mostCanvas → Enough (readWebpFrame r.bytes r.w r.h r.outW r.outH)
-  gif : ∀ r : Request, r.Accepted mostPixels → Enough (readGif r.bytes r.w r.h r.outW r.outH)
-  /-- The strips or tiles are not larger than allowed for a picture. -/
-  tiff : ∀ (r : Request) (stripW stripH : Nat), r.Accepted mostRarePixels →
-    stripW ≤ 8192 → stripH ≤ 8192 → stripW * stripH ≤ mostRarePixels →
-    Enough (readTiff r.bytes r.w r.h r.outW r.outH stripW stripH)
-  /-- Pictures that another module has decoded -/
-  pixels : ∀ r : Request, r.Accepted (4 * 2 ^ 20) → Enough (readPixels r.w r.h r.outW r.outH)
-  /-- Animations -/
-  gifMovie : ∀ r : Request, r.Accepted mostRarePixels → Enough (gifMovie r.bytes r.w r.h r.outW r.outH)
-  webpMovie : ∀ r : Request, r.Accepted mostRarePixels → Enough (webpMovie r.bytes r.w r.h r.outW r.outH)
-  pixelMovie : ∀ r : Request, r.Accepted mostRarePixels → Enough (pixelMovie r.w r.h r.outW r.outH)
-  gifPictures : ∀ r : Request, r.Accepted mostRarePixels → Enough (gifPictures r.bytes r.w r.h r.outW r.outH)
-  webpPictures : ∀ r : Request, r.Accepted mostRarePixels → Enough (webpPictures r.bytes r.w r.h r.outW r.outH)
-  /-- Files of any accepted size, up to what the simple way writes -/
-  writeWebp : ∀ outW outH bytes : Nat, outW * outH ≤ mostResult → bytes ≤ rawFile outW outH →
-    EnoughToWrite (writeWebp outW outH bytes)
-  writePng : ∀ outW outH bytes : Nat, outW * outH ≤ mostResult → bytes ≤ rawFile outW outH →
-    EnoughToWrite (writePng outW outH bytes)
-  /-- Nothing limits the size of a JPEG file. The largest one that we have seen has
-      19.4 million bytes: noise at the largest size and the highest quality. -/
+  jpeg : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readJpeg r.bytes r.w r.h r.outW r.outH)
+  /-- By libjpeg-turbo -/
+  rareJpeg : ∀ r : Request, r.Accepted Limit.rareJpeg.always →
+    Reads r.bytes r (readRareJpeg r.bytes r.w r.h r.outW r.outH)
+  webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.outW r.outH)
+  gif : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readGif r.bytes r.w r.h r.outW r.outH)
+  bmp : ∀ r : Request, r.Accepted Limit.bmp.always → Reads r.bytes r (readBmp r.bytes r.w r.h r.outW r.outH)
+  /-- With one frame, by one of the two readers for PNG files -/
+  apng : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
+    Reads r.bytes r (readApng r.bytes r.w r.h r.outW r.outH reader)
+  /-- The strips or tiles of a TIFF file can be as large as its picture. The file needs one
+      of the decoders. -/
+  tiffRows : ∀ (r : Request) (stripW stripH : Nat), r.Accepted Limit.tiff.always →
+    acceptable stripW stripH Limit.tiff.always = 1 → ∀ decoder ∈ tiffRows r.bytes stripW stripH,
+    Reads r.bytes r (readTiffRows r.bytes r.w r.h r.outW r.outH decoder)
+  tiffStrips : ∀ (r : Request) (stripW stripH : Nat), r.Accepted Limit.tiff.always →
+    acceptable stripW stripH Limit.tiff.always = 1 → ∀ decoder ∈ tiffStrips r.bytes stripW stripH,
+    Reads r.bytes r (readTiffStrips r.bytes r.w r.h r.outW r.outH decoder)
+  /-- Pixels from the modules for AVIF and HEIC files -/
+  pixels : ∀ r : Request, r.Accepted mostTiffPixels → Reads (4 * (r.w * r.h)) r (readPixels r.w r.h r.outW r.outH)
+  /- Animations, which are written while they are read -/
+  gifMovie : ∀ r : Request, r.Accepted Limit.gif.always → Reads r.bytes r (gifMovie r.bytes r.w r.h r.outW r.outH)
+  webpMovie : ∀ r : Request, r.Accepted Limit.webp.always → Reads r.bytes r (webpMovie r.bytes r.w r.h r.outW r.outH)
+  apngMovie : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
+    Reads r.bytes r (apngMovie r.bytes r.w r.h r.outW r.outH reader)
+  pixelMovie : ∀ r : Request, r.Accepted mostRarePixels → Reads (4 * (r.w * r.h)) r (pixelMovie r.w r.h r.outW r.outH)
+  /- Animations whose frames go to another module -/
+  gifPictures : ∀ r : Request, r.Accepted Limit.gif.always →
+    Reads r.bytes r (gifPictures r.bytes r.w r.h r.outW r.outH)
+  webpPictures : ∀ r : Request, r.Accepted Limit.webp.always →
+    Reads r.bytes r (webpPictures r.bytes r.w r.h r.outW r.outH)
+  apngPictures : ∀ r : Request, r.Accepted Limit.apng.always → ∀ reader ∈ pngReaders r.w,
+    Reads r.bytes r (apngPictures r.bytes r.w r.h r.outW r.outH reader)
+  /- Files of any accepted size. No file from the simple writers for WebP and PNG is larger
+     than `rawFile`. -/
+  writeWebp : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
+    bytes ≤ rawFile outW outH → Writes outW outH bytes (writeWebp outW outH bytes)
+  writePng : ∀ outW outH bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
+    bytes ≤ rawFile outW outH → Writes outW outH bytes (writePng outW outH bytes)
+  /-- Nothing limits the size of a JPEG file. The largest one that we have seen has 19.4
+      million bytes: noise at the largest size and the highest quality. -/
   writeJpeg : ∀ outW outH unit bytes : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
-    unit = 8 ∨ unit = 16 → bytes ≤ mostJpeg → EnoughToWrite (writeJpeg outW outH unit bytes)
+    unit = 8 ∨ unit = 16 → bytes ≤ mostJpegFile → Writes outW outH bytes (writeJpeg outW outH unit bytes)
+  /-- Pixels for the modules that write other formats -/
+  writePixels : ∀ outW outH : Nat, aSide outW → aSide outH → outW * outH ≤ mostResult →
+    Writes outW outH 0 (writePixels outW outH)
+  /-- `Enough` isn't true for any plan. A block that is as large as the whole memory can't
+      have a place. -/
+  notAny : ¬ Enough ⟨[], [⟨[⟨1, memory⟩], []⟩]⟩
 
 /- ---- The smaller file ---- -/
 
@@ -406,12 +471,12 @@ structure Dictionary : Prop where
 
 /- ---- All of them ---- -/
 
-/-- Everything that is claimed. All.lean proves it. -/
+/-- Everything that is proven, see All.lean. `Allocation` and `Memories` are not among it
+    yet. -/
 structure All : Prop where
   sizes : Sizes
   exact : Exact
   inPlace : InPlace
-  memories : Memories
   smaller : Smaller
   dictionary : Dictionary
 
