@@ -53,18 +53,31 @@ def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light �
     group.isEmpty || distance value.toNat mean ≤ 0.52) groups &&
   plane.calm (groups.map fun group => if group.isEmpty then none else some group)
 
-/-- A group without pixels that count. Nobody sees its color, but a decoder with smooth steps mixes it
-    into the pixels next to it. So this color has to lie between two others that count: those
-    in the same 8 × 8 pixels, or in the same macroblock if there are none so close. -/
-def blends (plane : Grid UInt8) (groups : Grid (List Wanted)) : Bool :=
+/-- Can this pair be the rounded result of a single mixture of the others?
+    The convex hull of the others must meet the closed square of radius 1/2 around the pair.
+    A line separating them would face one of four ways, according to the signs of its normal.
+    In each case reflect the axes, move the corresponding corner to zero and double the units.
+    The hull has to reach the lower left quadrant. Either a point is there, or a segment from
+    (a,b) on the left to (c,d) below crosses the vertical axis at or below zero. -/
+def together (others : List (Int × Int)) (pair : Int × Int) : Bool :=
+  let reaches (s t : Int) : Bool :=
+    let points := others.map fun (u,v) => (2 * s * (u - pair.1) - 1, 2 * t * (v - pair.2) - 1)
+    points.any fun (a,b) => a < 0 && (b < 0 || points.any fun (c,d) => d < 0 && b * c ≤ a * d)
+  reaches 1 1 && reaches 1 (-1) && reaches (-1) 1 && reaches (-1) (-1)
+
+/-- Smooth decoding mixes a hidden group's chroma into its neighbours. Choose both components
+    together from groups that count in the same 8 × 8 pixels, or else the same macroblock. -/
+def blends (cb cr : Grid UInt8) (groups : Grid (List Wanted)) : Bool :=
   let count : Grid Bool := groups.map (!·.isEmpty)
-  -- The values that count in the square with `side` × `side` of them around this one
-  let near (side x y : Nat) : List UInt8 := (List.range (side * side)).filterMap fun i =>
+  let pair (x y : Nat) : Int × Int := ((cb.at x y).toNat, (cr.at x y).toNat)
+  let near (side x y : Nat) := (List.range (side * side)).filterMap fun i =>
     let (x, y) := (x / side * side + i % side, y / side * side + i / side)
-    if count.at x y then some (plane.at x y) else none
-  everywhere plane.w plane.h fun x y =>
-    let others := if (near 4 x y).isEmpty then near 8 x y else near 4 x y
-    count.at x y || others.isEmpty || (others.any (· ≤ plane.at x y) && others.any (plane.at x y ≤ ·))
+    if count.at x y then some (pair x y) else none
+  everywhere cb.w cb.h fun x y =>
+    if count.at x y then true else
+    let close := near 4 x y
+    let others := if close.isEmpty then near 8 x y else close
+    others.isEmpty || together others (pair x y)
 
 /-- Are all levels of a square right for this plane of the source, which has all of its values? -/
 def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
@@ -101,7 +114,7 @@ def Video.claims (v : Video) (want : Reduced) (keeps : Nat → Nat → Bool) (ta
        | [y, cb, cr] =>
          let colors := groups pixels 2
          stands y (groups pixels 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
-         blends cb colors && blends cr colors
+         blends cb cr colors
        | _ => false)
    | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [16, 8, 8]),
    ("each level is right", (List.range v.macroblocks.h).all fun row => (List.range v.macroblocks.w).all fun column =>

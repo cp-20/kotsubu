@@ -588,13 +588,17 @@ def corner (hidden : UInt8) : List String :=
 #guard corner 128 = [] && corner 240 = ["its planes stand for the pixels"]
 
 /-- 2 × 2 pixels share a color. The first two groups here are red and blue, and nobody sees the others. -/
-def mixed (near far : UInt8) : Bool :=
+def mixed (near far : UInt8 × UInt8) : Bool :=
   let p : Picture := .make 16 16 fun x y =>
     if y < 2 && x < 4 then (if x < 2 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩) else default
-  let cb : Grid UInt8 := .make 8 8 fun x y => if y = 0 && x < 2 then (if x = 0 then 90 else 240) else if x < 4 && y < 4 then near else far
+  let uv : Grid (UInt8 × UInt8) := .make 8 8 fun x y =>
+    if y = 0 && x < 2 then (if x = 0 then (90,240) else (240,110)) else if x < 4 && y < 4 then near else far
+  let (cb, cr) := (uv.map Prod.fst, uv.map Prod.snd)
   let colors := groups (seen p) 2
-  stands cb colors (·.ycc.video.cb) && blends cb colors
-#guard mixed 90 240 && mixed 165 165 && !mixed 89 165 && !mixed 165 241
+  stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) && blends cb cr colors
+#guard mixed (90,240) (240,110) && mixed (165,175) (165,175)
+#guard !mixed (89,240) (165,175) && !mixed (165,175) (241,110)
+#guard !mixed (240,240) (165,175) && !mixed (165,175) (90,110)
 
 /-- Two macroblocks. The left one is transparent, or not. Its neighbour uses its colors for
     pixels at the edge, so they matter in any case. -/
