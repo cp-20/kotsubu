@@ -69,6 +69,6 @@ void count_bytes(uint32_t *uses, const uint8_t *p, size_t n, int step);
 /* Count what was found since the last time. */
 void count_uses(Block *b);
 
-/* Write everything that was found, in the shortest kind of block. Returns 0 if
- * there is no memory. */
-int write_block(Block *b, int last, Bits *to);
+/* Write everything that was found, in the shortest kind of block. `from` is the data for
+ * which it stands, or NULL if that is gone. Returns 0 if there is no memory. */
+int write_block(Block *b, const uint8_t *from, size_t n, int last, Bits *to);

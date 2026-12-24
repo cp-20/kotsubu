@@ -54,6 +54,7 @@ struct Deflater {
 	Costs costs;
 	size_t filled, at;             /* The window up to `at` was searched. */
 	size_t oldest;                 /* where the data in the window starts */
+	ptrdiff_t block_at;            /* where that of the block starts, even if this has left the window */
 	size_t row, row_at;            /* bytes in a row, and where this one starts */
 	size_t up;                     /* the distance to the pixels above */
 	size_t first_end;              /* of the first row, until it is done */
@@ -644,7 +645,7 @@ deflate_free(Deflater *d)
 void
 deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 {
-	d->filled = d->at = d->row_at = d->oldest = BEGIN;
+	d->filled = d->at = d->row_at = d->oldest = d->block_at = BEGIN;
 	d->row = d->up = row;
 	d->unit = unit;
 	d->first_end = BEGIN + row;
@@ -668,12 +669,18 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->bits.size = 2;
 }
 
+/* The size of a block with matches is only an estimate while they are chosen. So the
+ * window helps if they turn out to be longer than the data. It always has the last
+ * 32 KB. */
 static int
 end_block(Deflater *d, int last)
 {
-	d->repeated = 0;
-	if (!write_block(&d->block, last, &d->bits))
+	const Block *const b = &d->block;
+	const uint8_t *const from = !b->count ? b->literals : d->block_at >= (ptrdiff_t) d->oldest ? d->window + d->block_at : NULL;
+	if (!write_block(&d->block, from, b->count ? d->at - d->block_at : b->literal_count, last, &d->bits))
 		return 0;
+	d->repeated = 0;
+	d->block_at = d->at;
 	expect(d, &d->block.uses);
 	clear_block(&d->block);
 	return 1;
@@ -686,6 +693,7 @@ deflate_room(Deflater *d, size_t n)
 		memmove(d->window + VECTOR, d->window + VECTOR + MOVE, d->filled - MOVE - VECTOR);
 		d->filled -= MOVE;
 		d->at -= MOVE;
+		d->block_at -= MOVE;
 		d->row_at -= MOVE;
 		d->oldest = VECTOR;
 	}
@@ -829,7 +837,7 @@ deflate_same_row(Deflater *d, uint8_t first)
 int
 deflate_end(Deflater *d)
 {
-	if (!write_block(&d->block, 1, &d->bits))
+	if (!end_block(d, 1))
 		return 0;
 	if (d->bits.count)
 		put_bits(&d->bits, 0, 8 - d->bits.count);

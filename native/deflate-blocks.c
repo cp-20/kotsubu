@@ -527,21 +527,30 @@ write_sequences(const Block *b, const Lengths *l, Bits *to)
 	return 1;
 }
 
-/* The bytes as they are */
+/* The bytes as they are, in blocks with up to so many of them */
+enum { MOST_STORED = 65535 };
+
 static int
-write_stored(const Block *b, Bits *to)
+write_stored(const uint8_t *from, size_t n, int last, Bits *to)
 {
-	if (to->count)
-		put_bits(to, 0, 8 - to->count);
-	put_bits(to, b->literal_count | ~b->literal_count << 16, 32);
-	if (!flush_bits(to))
-		return 0;
-	to->crc = crc_of(to->crc, b->literals, b->literal_count);
-	return output_write(to->to, b->literals, b->literal_count);
+	for (size_t part; ; from += part, n -= part) {
+		part = n < MOST_STORED ? n : MOST_STORED;
+		put_bits(to, last && part == n, 3);
+		if (to->count)
+			put_bits(to, 0, 8 - to->count);
+		put_bits(to, part | ~(uint32_t) part << 16, 32);
+		if (!flush_bits(to))
+			return 0;
+		to->crc = crc_of(to->crc, from, part);
+		if (!output_write(to->to, from, part))
+			return 0;
+		if (part == n)
+			return 1;
+	}
 }
 
 int
-write_block(Block *b, int last, Bits *to)
+write_block(Block *b, const uint8_t *from, size_t n, int last, Bits *to)
 {
 	uint32_t symbols[SYMBOLS];
 	Lengths fixed, best;
@@ -564,12 +573,10 @@ write_block(Block *b, int last, Bits *to)
 	make_lengths(b->uses.distances, DISTANCES, LIMIT, best.distances);
 	make_header(&header, &best);
 	const size_t usual = block_size(symbols, b->uses.distances, &fixed), smallest = header.size + block_size(symbols, b->uses.distances, &best);
-	const size_t stored = b->count ? SIZE_MAX : 8 * b->literal_count + 32 + 7;
+	const size_t stored = from ? 8 * n + (n / MOST_STORED + 1) * (3 + 7 + 32) : SIZE_MAX;
 	int good;
-	if (stored < usual && stored < smallest) {
-		put_bits(to, last, 3);
-		good = write_stored(b, to);
-	}
+	if (stored < usual && stored < smallest)
+		good = write_stored(from, n, last, to);
 	else if (usual <= smallest) {
 		put_bits(to, last | 1 << 1, 3);
 		good = write_sequences(b, &fixed, to);
