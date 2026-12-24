@@ -4,30 +4,10 @@
 #include <stdint.h>
 #include <string.h>
 #include "inverse.h"
-#include "levels.h"
 #include "predict.h"
-
-/* The samples of a macroblock in blocks of 4x4, each of them in column order */
-typedef struct {
-	vec y[16], color[8];         /* four of u, then four of v */
-} Blocks;
-
-/* The samples next to a macroblock on one side: brightness, and eight of each
- * color */
-typedef struct {
-	uint8_t y[16], color[16];
-} Side;
-
-/* The samples between both sides */
-typedef struct {
-	uint8_t y, u, v;
-} Corner;
+#include "state.h"
 
 /* ---- Changes ---- */
-
-/* How large the steps between two levels are: for the first one of a block, and
- * for all others */
-typedef uint16_t Steps[2];
 
 /* Turn the levels of a block into changes. `first` has the steps for eight of
  * them, and `others` those for the rest. */
@@ -55,19 +35,30 @@ spread_first(int16_t b[16], int step)
 /* The same for all blocks */
 STEP void
 transform_blocks(int16_t (*blocks)[16], Found found, const Steps steps)
+PROMISE(
+	needs(found >> 32 == 0 && object(blocks, found >> 16 ? 512 : 256) && object(steps, sizeof(Steps)))
+	writes(found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256))
+)
 {
 	const vec others = wasm_i16x8_splat(steps[1]), first = wasm_i16x8_replace_lane(others, 0, steps[0]);
 	const Found ones = found & (~0ull / 3 * ONE), many = found & (~0ull / 3 * MANY);
 	for (Found left = many; left; left &= left - 1)
+	LOOP(writes(left; found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256)) keeps((left & ~many) == 0) lessens(left))
 		transform_block(blocks[__builtin_ctzll(left) / 2], first, others);
 	for (Found left = ones; left; left &= left - 1)
+	LOOP(writes(left; found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256)) keeps((left & ~ones) == 0) lessens(left))
 		spread_first(blocks[__builtin_ctzll(left) / 2], steps[0]);
 }
 
-/* The inverse of the transform for the first level of each block (14.3). The
- * levels are zero afterwards. Returns ONE for each block that gets something. */
+/* The inverse of the transform for the first level of each block of brightness
+ * (14.3). The levels are zero afterwards. Returns ONE for each block that gets something. */
 static Found
 second_transform(int16_t levels[16], const Steps steps, int16_t (*blocks)[16])
+PROMISE(
+	needs(object(levels, 32) && object(steps, sizeof(Steps)) && object(blocks, 512))
+	writes(bytes(levels, 32), bytes(blocks, 512))
+	gives(returned >> 32 == 0)
+)
 {
 	static const uint8_t rows[16] = { ZIGZAG_ROWS };
 	int16_t in[16];
@@ -158,19 +149,24 @@ sum_sides(vec above, vec left, int has_above, int has_left)
 
 /* The mean for this sum, if there are 1 << shift samples on each side */
 static int
-mean_of(int sum, int sides, int shift)
+mean_of(uint32_t sum, int sides, int shift)
 {
 	return sides ? (sum + (sides << shift >> 1)) >> (shift + sides - 1) : 128;
 }
 
 /* Draw the brightness with a single prediction. */
 STEP void
-draw_large(Blocks *to, Changes *c, int changed, int mode, const Side *above, const Side *left, const Corner *corner, int has_above, int has_left)
+draw_large(Blocks *to, Changes *c, int changed, int mode, const Border *above, const Border *left, const Corner *corner, int has_above, int has_left)
+PROMISE(
+	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
+	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
+	writes(*to, *c)
+)
 {
 	const vec a = wasm_v128_load(above->y), b = wasm_v128_load(left->y);
 	vec sum = sum_sides(a, b, has_above, has_left);
 	sum = wasm_i32x4_add(sum, swap_halves(sum));
-	const int mean = mean_of(wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1), has_above + has_left, 4);
+	const int mean = mean_of(wasm_u32x4_extract_lane(sum, 0) + wasm_u32x4_extract_lane(sum, 1), has_above + has_left, 4);
 	Prediction p;
 	predict_large(&p, mode, a, b, wasm_u8x16_splat(corner->y), wasm_u8x16_splat(mean));
 	for (int i = 0; i < 16; i++) {
@@ -181,13 +177,18 @@ draw_large(Blocks *to, Changes *c, int changed, int mode, const Side *above, con
 
 /* Draw both colors. */
 STEP void
-draw_colors(Blocks *to, Changes *c, int changed, int mode, const Side *above, const Side *left, const Corner *corner, int has_above, int has_left)
+draw_colors(Blocks *to, Changes *c, int changed, int mode, const Border *above, const Border *left, const Corner *corner, int has_above, int has_left)
+PROMISE(
+	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
+	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
+	writes(*to, *c)
+)
 {
 	const vec a = wasm_v128_load(above->color), b = wasm_v128_load(left->color);
 	const vec half = sum_sides(a, b, has_above, has_left), sum = wasm_i32x4_add(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2));
 	const int sides = has_above + has_left;
-	const vec u = wasm_u8x16_splat(mean_of(wasm_i32x4_extract_lane(sum, 0), sides, 3));
-	const vec v = wasm_u8x16_splat(mean_of(wasm_i32x4_extract_lane(sum, 2), sides, 3));
+	const vec u = wasm_u8x16_splat(mean_of(wasm_u32x4_extract_lane(sum, 0), sides, 3));
+	const vec v = wasm_u8x16_splat(mean_of(wasm_u32x4_extract_lane(sum, 2), sides, 3));
 	Prediction p;
 	predict_large(&p, mode, a, b, low_halves(wasm_u8x16_splat(corner->u), wasm_u8x16_splat(corner->v)), low_halves(u, v));
 	for (int i = 0; i < 8; i++) {
@@ -207,10 +208,17 @@ draw_block(vec edge, int mode, int16_t change[16])
 	return change_block(p, change);
 }
 
+#define SMALL_MODES(modes) every(i, 16, (modes)[i] < 16)
+
 /* Draw the brightness with a prediction for each block. right has the next four
  * samples of the row above. All rows of blocks use these. */
 STEP void
-draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Side *above, const uint8_t right[4], const Side *left, const Corner *corner)
+draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Border *above, const uint8_t right[4], const Border *left, const Corner *corner)
+PROMISE(
+	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
+	needs(object(corner, sizeof(Corner)) && object(modes, 16) && SMALL_MODES(modes) && object(right, 4))
+	writes(*to, *c)
+)
 {
 	const vec behind = wasm_v128_load32_zero(right), side = wasm_v128_load(left->y);
 	const vec last = pick8(side, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
@@ -242,7 +250,11 @@ last_column(vec a, vec b, vec c, vec d)
 
 /* Keep the last rows and columns for the macroblocks below and on the right. */
 INLINE void
-keep_sides(const Blocks *b, Side *above, Side *left, Corner *corner)
+keep_sides(const Blocks *b, Border *above, Border *left, Corner *corner)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && object(above, sizeof(Border)) && object(left, sizeof(Border)) && object(corner, sizeof(Corner)))
+	writes(*above, *left, *corner)
+)
 {
 	const vec *const y = b->y, *const c = b->color;
 	*corner = (Corner) { above->y[15], above->color[7], above->color[15] };

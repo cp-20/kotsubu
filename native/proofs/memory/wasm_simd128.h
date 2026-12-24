@@ -103,6 +103,12 @@ wasm_v128_load32_splat(const void *p)
 }
 
 static inline v128_t
+wasm_v128_load8_splat(const void *p)
+{
+	return LOADED(p, 1, ({ const uint8_t x = *(const uint8_t *) p; EXACT(16, b, x); }));
+}
+
+static inline v128_t
 wasm_v128_load64_zero(const void *p)
 {
 	return LOADED(p, 8, ((v128_t) { .l = { ((const Loose64 *) p)->v, 0 } }));
@@ -155,6 +161,7 @@ wasm_i16x8_splat(int16_t x)
 	return (v128_t) { .h = { x, x, x, x, x, x, x, x } };
 }
 #define wasm_i16x8_const_splat(x) wasm_i16x8_splat(x)
+#define wasm_i16x8_const(...) ((v128_t) { .h = { __VA_ARGS__ } })
 
 static inline v128_t
 wasm_i8x16_splat(int8_t x)
@@ -163,6 +170,7 @@ wasm_i8x16_splat(int8_t x)
 }
 
 #define wasm_i8x16_const_splat(x) wasm_i8x16_splat(x)
+#define wasm_u8x16_splat(x) wasm_i8x16_splat((int8_t) (x))
 
 static inline v128_t
 wasm_i32x4_make(int32_t a, int32_t b, int32_t c, int32_t d)
@@ -223,6 +231,33 @@ static inline v128_t
 wasm_u8x16_add_sat(v128_t a, v128_t b)
 {
 	return EACH(16, b, (uint8_t) (a.b[i] + b.b[i] < 255 ? a.b[i] + b.b[i] : 255));
+}
+
+static inline v128_t
+wasm_u8x16_sub_sat(v128_t a, v128_t b)
+{
+	return EACH(16, b, a.b[i] > b.b[i] ? a.b[i] - b.b[i] : 0);
+}
+
+/* The nearest number with a sign */
+#define NEAREST(x, least, most) ({ const int x_ = (x); x_ < (least) ? (least) : x_ > (most) ? (most) : x_; })
+
+static inline v128_t
+wasm_i8x16_add_sat(v128_t a, v128_t b)
+{
+	return EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] + (int8_t) b.b[i], INT8_MIN, INT8_MAX));
+}
+
+static inline v128_t
+wasm_i8x16_sub_sat(v128_t a, v128_t b)
+{
+	return EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] - (int8_t) b.b[i], INT8_MIN, INT8_MAX));
+}
+
+static inline v128_t
+wasm_i16x8_add_sat(v128_t a, v128_t b)
+{
+	return EACH(8, h, (int16_t) NEAREST(a.h[i] + b.h[i], INT16_MIN, INT16_MAX));
 }
 
 static inline v128_t
@@ -473,6 +508,7 @@ COMPARE(wasm_i8x16_lt, 16, b, (int8_t) a.b[i] < (int8_t) b.b[i], 255)
 COMPARE(wasm_u8x16_gt, 16, b, a.b[i] > b.b[i], 255)
 COMPARE(wasm_u8x16_ge, 16, b, a.b[i] >= b.b[i], 255)
 COMPARE(wasm_i16x8_eq, 8, h, a.h[i] == b.h[i], -1)
+COMPARE(wasm_i16x8_ne, 8, h, a.h[i] != b.h[i], -1)
 COMPARE(wasm_i16x8_gt, 8, h, a.h[i] > b.h[i], -1)
 COMPARE(wasm_i16x8_ge, 8, h, a.h[i] >= b.h[i], -1)
 COMPARE(wasm_i16x8_le, 8, h, a.h[i] <= b.h[i], -1)

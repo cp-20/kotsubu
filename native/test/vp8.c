@@ -228,13 +228,10 @@ library(File f, Planes *p, const char **message)
 	return is_clear(f.data, f.size) ? good : -1;
 }
 
-static long stopped;
-
 /* Rows that a reader may still see have to stay as they are. */
 static int
-take(void *to, const Vp8Rows *rows)
+take(Planes *p, const Vp8Rows *rows)
 {
-	Planes *const p = to;
 	const int half = (p->w + 1) / 2, last = rows->end == p->h, start = nearest(p->end - p->kept, 0, p->h);
 	if (rows->first & 1 || rows->first > start || rows->end <= p->end || rows->end > p->h || (!last && rows->end & 1)) {
 		fail("rows %d to %d after %d of %d, with %d kept", rows->first, rows->end, p->end, p->h, p->kept);
@@ -249,7 +246,7 @@ take(void *to, const Vp8Rows *rows)
 	}
 	for (int y = start / 2; y < (rows->end + 1) / 2; y++)
 		for (int k = 0; k < 2; k++) {
-			const uint8_t *const from = (k ? rows->v : rows->u) + (size_t) (y - rows->first / 2) * rows->color_stride;
+			const uint8_t *const from = rows->y + (k ? rows->v : rows->u) + (size_t) (y - rows->first / 2) * rows->color_stride;
 			uint8_t *const kept = (k ? p->v : p->u) + (size_t) y * half;
 			if (y >= p->end / 2)
 				memcpy(kept, from, half);
@@ -257,7 +254,7 @@ take(void *to, const Vp8Rows *rows)
 				fail("row %d of a color changed", y);
 		}
 	p->end = rows->end;
-	return !stopped;
+	return 1;
 }
 
 static long accepted, refused, unclear;
@@ -282,7 +279,13 @@ compare(File f, File same, const char *name, int whole)
 	for (int quick = 0; quick < 2; quick++) {
 		few_bytes = quick ? 0 : SIZE_MAX;
 		found.end = 0;
-		const int status = vp8_read(data, f.size, w, h, found.kept, take, &found);
+		Vp8Reader d;
+		int status = vp8_open(&d, data, f.size, w, h, found.kept);
+		if (!status) {
+			while (!status && found.end < h)
+				status = vp8_more(&d) && take(&found, &d.rows) ? 0 : 422;
+			vp8_close(&d);
+		}
 		if (good < 0)
 			continue;
 		if (status != (good ? 0 : 422))
@@ -345,14 +348,6 @@ main(int argc, char **argv)
 		damage(same, "strange and damaged");
 		free(same.data);
 	}
-	/* The reader can stop. */
-	File f = usual(40, 40);
-	Planes p = new_planes(40, 40);
-	stopped = 1;
-	if (vp8_read(f.data, f.size, 40, 40, 0, take, &p) != 422 || p.end >= 40)
-		fail("a reader can't stop");
-	free(p.y);
-	free(f.data);
 	printf("vp8: %ld frames read, %ld refused, %ld that the library doesn't understand, %ld with several partitions\n",
 		accepted, refused, unclear, many_parts);
 	printf("%ld with segments, but no numbers for them, %ld filters beyond 63, %ld simple ones, %ld sharp ones, %ld sums beyond 16 bits\n",

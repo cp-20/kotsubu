@@ -25,8 +25,9 @@ static const uint16_t vp8_ac_steps[128] = {
 	245, 249, 254, 259, 264, 269, 274, 279, 284,
 };
 
-/* Probabilities of the 4x4 mode tree given the modes above and to the left. */
-static const uint8_t vp8_mode_probs[10][10][9] = {
+/* Probabilities of the 4x4 mode tree given the modes above and to the left. Four bits
+ * hold any mode, so there is room for 16. */
+static const uint8_t vp8_mode_probs[16][16][9] = {
 	{
 		{ 231, 120, 48, 89, 115, 113, 120, 152, 112 },
 		{ 152, 179, 64, 126, 170, 118, 46, 70, 95 },

@@ -3,14 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "../simd.h"
-
-/* What it does with a macroblock. Each number is there for 16 samples. */
-typedef struct {
-	vec outer, inner;            /* Larger differences at the edges of a macroblock, or inside of it, belong to the picture. */
-	vec interior;                /* So do larger ones between two neighbours on the same side. */
-	vec rough;                   /* With such a difference next to the edge, only the two samples at the edge change. */
-	int level;                   /* 0 to 63. Nothing changes for 0. */
-} Smoothing;
+#include "state.h"
 
 /* 15.2 to 15.4, for key frames. The simple filter does the same as the other one
  * for edges that are always rough, and has no limit on the same side. */
@@ -100,9 +93,9 @@ smooth_outer(vec p[8], const Smoothing *s)
 	const vec low1 = wasm_i16x8_add(low, round), high1 = wasm_i16x8_add(high, round);
 	const vec low2 = wasm_i16x8_add(low1, low), high2 = wasm_i16x8_add(high1, high);
 	const vec low3 = wasm_i16x8_add(low2, low), high3 = wasm_i16x8_add(high2, high);
-#define PARTS(low, high) wasm_i8x16_narrow_i16x8(wasm_i16x8_shr(low, 7), wasm_i16x8_shr(high, 7))
-	const vec first = PARTS(low1, high1), second = PARTS(low2, high2), third = PARTS(low3, high3);
-#undef PARTS
+#define SHARES(low, high) wasm_i8x16_narrow_i16x8(wasm_i16x8_shr(low, 7), wasm_i16x8_shr(high, 7))
+	const vec first = SHARES(low1, high1), second = SHARES(low2, high2), third = SHARES(low3, high3);
+#undef SHARES
 	p[1] = wasm_v128_xor(wasm_i8x16_add_sat(wasm_v128_xor(p[1], sign), first), sign);
 	p[2] = wasm_v128_xor(wasm_i8x16_add_sat(e.p1, second), sign);
 	p[3] = wasm_v128_xor(wasm_i8x16_add_sat(e.p0, wasm_i8x16_add(third, up)), sign);
@@ -111,11 +104,18 @@ smooth_outer(vec p[8], const Smoothing *s)
 	p[6] = wasm_v128_xor(wasm_i8x16_sub_sat(wasm_v128_xor(p[6], sign), first), sign);
 }
 
+#define LINES(inner) (8 + 4 * (inner))
+
 /* The lines are 16 rows or columns of samples. The first four are from the
  * macroblock before this one. Smooth the edge behind them if `outer` is set, and
  * then `inner` edges, which are four lines apart. */
+/* Proof: unwind smooth_lines.0:4 */
 STEP void
 smooth_lines(vec *lines, int outer, int inner, const Smoothing *s)
+PROMISE(
+	needs(inner >= 0 && inner <= 3 && object(lines, sizeof(vec) * LINES(inner)) && object(s, sizeof(*s)))
+	writes(bytes(lines, sizeof(vec) * LINES(inner)))
+)
 {
 	if (outer)
 		smooth_outer(lines, s);
@@ -210,10 +210,17 @@ turn_colors(vec v[8])
 
 /* ---- Rows of the picture ---- */
 
-/* Four columns of the picture with eight rows from a on, and eight from b on */
+/* In promises: four columns of a plane with eight rows from `place` on, and eight more
+ * `apart` from there */
+#define COLUMNS_SIZE(place, apart, stride) ((place) + (apart) + 7 * (stride) + 4)
+#define COLUMNS(plane, place, apart, stride) ((stride) >= 16 && (stride) <= 1 << 15 && (place) <= 1u << 30 && \
+	(apart) <= 1u << 30 && object(plane, COLUMNS_SIZE(place, apart, stride)))
+
 INLINE void
-load_columns(vec out[4], const uint8_t *a, const uint8_t *b, int stride)
+load_columns(vec out[4], const uint8_t *plane, uint32_t place, uint32_t apart, int stride)
+PROMISE(needs(COLUMNS(plane, place, apart, stride) && object(out, 4 * sizeof(vec))) writes(bytes(out, 4 * sizeof(vec))))
 {
+	const uint8_t *const a = plane + place, *const b = a + apart;
 	vec v[4];
 	for (int i = 0; i < 4; i++) {
 		const uint8_t *const p = (i < 2 ? a : b) + (i & 1) * 4 * stride;
@@ -227,8 +234,13 @@ load_columns(vec out[4], const uint8_t *a, const uint8_t *b, int stride)
 }
 
 INLINE void
-store_columns(const vec in[4], uint8_t *a, uint8_t *b, int stride)
+store_columns(const vec in[4], uint8_t *plane, uint32_t place, uint32_t apart, int stride)
+PROMISE(
+	needs(COLUMNS(plane, place, apart, stride) && object(in, 4 * sizeof(vec)))
+	writes(bytes(plane, COLUMNS_SIZE(place, apart, stride)))
+)
 {
+	uint8_t *const a = plane + place, *const b = a + apart;
 	vec v[4];
 	turn(in[0], in[1], in[2], in[3], v);
 	for (int i = 0; i < 4; i++) {
@@ -249,9 +261,10 @@ typedef struct {
 
 /* Smooth the vertical edges of n columns of blocks, and make rows of samples behind
  * the first four lines. There are four blocks in each column. The picture has the
- * macroblock before this one in front of a and b, with eight rows each. */
+ * macroblock before this one in front of `place` with eight rows, and eight more
+ * `apart` from there. */
 INLINE void
-smooth_vertical(const vec *blocks, vec *lines, int n, uint8_t *a, uint8_t *b, int stride, const Smoothing *s, Seams at)
+smooth_vertical(const vec *blocks, vec *lines, int n, uint8_t *plane, uint32_t place, uint32_t apart, int stride, const Smoothing *s, Seams at)
 {
 	vec *const rows = lines + 4;
 	vec first[4] = { blocks[0], blocks[n], blocks[2 * n], blocks[3 * n] };
@@ -260,10 +273,10 @@ smooth_vertical(const vec *blocks, vec *lines, int n, uint8_t *a, uint8_t *b, in
 		for (int x = 1; at.inside && x < n; x++)
 			turn(blocks[x], blocks[n + x], blocks[2 * n + x], blocks[3 * n + x], rows + 4 * x);
 		if (at.left)
-			load_columns(lines, a - 4, b - 4, stride);
+			load_columns(lines, plane, place - 4, apart, stride);
 		smooth_lines(lines, at.left, at.inside ? n - 1 : 0, s);
 		if (at.left)
-			store_columns(lines, a - 4, b - 4, stride);
+			store_columns(lines, plane, place - 4, apart, stride);
 		if (at.inside) {
 			if (n == 4)
 				turn_brightness(rows);
@@ -282,35 +295,53 @@ smooth_vertical(const vec *blocks, vec *lines, int n, uint8_t *a, uint8_t *b, in
 			rows_of_blocks(first[y], blocks[2 * y + 1], first[2 + y], blocks[2 * y + 5], rows + 4 * y);
 }
 
+/* What has to be there next to a macroblock */
+#define PLACE_OF(place, stride, at) ((stride) >= 16 && (stride) <= 1 << 15 && (place) <= 1u << 30 && \
+	(!(at).left || (place) >= 4) && (!(at).above || (place) >= 4 * (uint32_t) (stride)))
+
 /* Smooth the edges of a macroblock, and those next to it in the picture. Then put
- * its brightness there. */
+ * its brightness there. Proof: any-loads */
 STEP void
-put_brightness(const vec blocks[16], uint8_t *to, int stride, const Smoothing *s, Seams at)
+put_brightness(const vec blocks[16], uint8_t *plane, uint32_t place, int stride, const Smoothing *s, Seams at)
+PROMISE(
+	needs(PLACE_OF(place, stride, at) && object(blocks, 16 * sizeof(vec)) && object(s, sizeof(*s)) && object(plane, place + 15 * stride + 16))
+	writes(bytes(plane, place + 15 * stride + 16))
+)
 {
 	vec lines[4 + 16];
-	smooth_vertical(blocks, lines, 4, to, to + 8 * stride, stride, s, at);
-	uint8_t *row = to - 4 * stride;
+	smooth_vertical(blocks, lines, 4, plane, place, 8 * stride, stride, s, at);
+	uint8_t *const to = plane + place;
 	for (int i = 0; at.above && i < 4; i++)
-		lines[i] = wasm_v128_load(row + i * stride);
+		lines[i] = wasm_v128_load(to - (4 - i) * stride);
 	smooth_lines(lines, at.above, at.inside ? 3 : 0, s);
 	for (int i = 1; at.above && i < 4; i++)
-		wasm_v128_store(row + i * stride, lines[i]);
-	for (int i = 4; i < 20; i++, to += stride)
-		wasm_v128_store(to, lines[i]);
+		wasm_v128_store(to - (4 - i) * stride, lines[i]);
+	for (int i = 0; i < 16; i++)
+		wasm_v128_store(to + i * stride, lines[4 + i]);
 }
 
-/* The same for both colors */
+/* The same for both colors. The plane of v begins `apart` behind the one of u.
+ * Proof: any-loads */
 STEP void
-put_colors(const vec blocks[8], uint8_t *u, uint8_t *v, int stride, const Smoothing *s, Seams at)
+put_colors(const vec blocks[8], uint8_t *plane, uint32_t place, uint32_t apart, int stride, const Smoothing *s, Seams at)
+PROMISE(
+	needs(PLACE_OF(place, stride, at) && apart <= 1u << 30 && object(blocks, 8 * sizeof(vec)) && object(s, sizeof(*s)))
+	needs(object(plane, place + apart + 7 * stride + 8))
+	writes(bytes(plane, place + apart + 7 * stride + 8))
+)
 {
 	vec lines[4 + 8];
-	smooth_vertical(blocks, lines, 2, u, v, stride, s, at);
-	uint8_t *a = u - 4 * stride, *b = v - 4 * stride;
+	smooth_vertical(blocks, lines, 2, plane, place, apart, stride, s, at);
+	uint8_t *const u = plane + place, *const v = u + apart;
 	for (int i = 0; at.above && i < 4; i++)
-		lines[i] = wasm_v128_load64_lane(b + i * stride, wasm_v128_load64_zero(a + i * stride), 1);
-	smooth_lines(lines, at.above, at.inside, s);
-	for (int i = at.above ? 1 : 4; i < 12; i++) {
-		wasm_v128_store64_lane(a + i * stride, lines[i], 0);
-		wasm_v128_store64_lane(b + i * stride, lines[i], 1);
+		lines[i] = wasm_v128_load64_lane(v - (4 - i) * stride, wasm_v128_load64_zero(u - (4 - i) * stride), 1);
+	smooth_lines(lines, at.above, at.inside != 0, s);
+	for (int i = 1; at.above && i < 4; i++) {
+		wasm_v128_store64_lane(u - (4 - i) * stride, lines[i], 0);
+		wasm_v128_store64_lane(v - (4 - i) * stride, lines[i], 1);
+	}
+	for (int i = 0; i < 8; i++) {
+		wasm_v128_store64_lane(u + i * stride, lines[4 + i], 0);
+		wasm_v128_store64_lane(v + i * stride, lines[4 + i], 1);
 	}
 }

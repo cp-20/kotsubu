@@ -7,11 +7,18 @@
  * one behind both. So first there are sums of 3 / 4 and 1 / 4 of two rows, and then
  * the same with their neighbours. Nothing is rounded before the colors are RGB. */
 
+/* The colors of a row begin here in the planes: the nearest ones, and those of the
+ * row next to them. */
+typedef struct {
+	uint32_t near, far;
+} Colors;
+
 /* The sums for eight samples from here on, times 4 */
 INLINE vec
-sums(const uint8_t *near, const uint8_t *far)
+sums(const uint8_t *planes, Colors rows, uint32_t at)
 {
-	return wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_load8x8(near), SPLAT16(3)), wasm_u16x8_load8x8(far));
+	const uint8_t *const near = planes + rows.near, *const far = planes + rows.far;
+	return wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_load8x8(near + at), SPLAT16(3)), wasm_u16x8_load8x8(far + at));
 }
 
 /* Eight of these sums and what is on both sides of them: the last one of `before`,
@@ -43,6 +50,10 @@ levels(vec a, vec b)
  * 255 / 224 for red and blue, and for green what is left of the others. */
 INLINE void
 put_pixels(const uint8_t *light, const Sums *blue, const Sums *red, vec alpha, uint8_t *out)
+PROMISE(
+	needs(object(light, 16) && object(blue, sizeof(Sums)) && object(red, sizeof(Sums)) && object(out, 64))
+	writes(bytes(out, 64))
+)
 {
 	const vec y = wasm_v128_load(light), zero = wasm_i8x16_const_splat(0);
 	vec u[2], v[2], b[2], g[2], r[2];
@@ -69,43 +80,55 @@ put_pixels(const uint8_t *light, const Sums *blue, const Sums *red, vec alpha, u
  * and `behind`. The last one goes on. */
 static void
 end_sums(Sums *s, int left)
+PROMISE(needs(object(s, sizeof(Sums)) && left >= 1 && left <= 8) writes(*s))
 {
 	int16_t v[16];
 	wasm_v128_store(v, s->here);
 	wasm_v128_store(v + 8, s->behind);
 	for (int i = left; i < 16; i++)
+	COUNTS(i, 16, bytes(v, sizeof(v)))
 		v[i] = v[left - 1];
 	s->here = wasm_v128_load(v);
 	s->behind = wasm_v128_load(v + 8);
 }
 
-/* A row of w pixels. The rows of colors are the nearest one and the next one. */
+/* A row of w pixels */
 STEP void
-put_row(const uint8_t *light, const uint8_t *const blue[2], const uint8_t *const red[2], const uint8_t *alpha, int w, uint8_t *out)
+put_row(const uint8_t *planes, uint32_t light, Colors blue, Colors red, const uint8_t *alpha, int w, uint8_t *out)
+PROMISE(
+	needs(w >= 1 && w <= 1 << 14 && light <= 1u << 30 && red.near <= 1u << 30 && red.far <= 1u << 30)
+	needs(light + w <= blue.near && blue.near <= red.near && blue.far <= red.far)
+	needs(object(planes, (red.near < red.far ? red.far : red.near) + (w + 1) / 2 + 16))
+	needs(alpha == NULL || object(alpha, w))
+	needs(object(out, 4 * w))
+	writes(bytes(out, 4 * w))
+)
 {
 	const vec opaque = wasm_i8x16_const_splat(-1);
 	Sums u, v;
-	u.here = sums(blue[0], blue[1]);
-	v.here = sums(red[0], red[1]);
+	u.here = sums(planes, blue, 0);
+	v.here = sums(planes, red, 0);
 	/* The first sample goes on. */
 	u.before = wasm_i16x8_shuffle(u.here, u.here, 0, 0, 0, 0, 0, 0, 0, 0);
 	v.before = wasm_i16x8_shuffle(v.here, v.here, 0, 0, 0, 0, 0, 0, 0, 0);
-	for (int x = 0; x < w; x += 16) {
-		const int i = x / 2 + 8, left = (w + 1) / 2 - x / 2;
-		u.behind = sums(blue[0] + i, blue[1] + i);
-		v.behind = sums(red[0] + i, red[1] + i);
+	for (int x = 0; x < w; x += 16)
+	LOOP(writes(x, u, v, bytes(out, 4 * w)) keeps(x >= 0 && x % 16 == 0 && x < w + 16) lessens(w + 16 - x))
+	{
+		const int left = (w + 1) / 2 - x / 2;
+		u.behind = sums(planes, blue, x / 2 + 8);
+		v.behind = sums(planes, red, x / 2 + 8);
 		if (left < 9) {
 			end_sums(&u, left);
 			end_sums(&v, left);
 		}
 		if (w - x >= 16)
-			put_pixels(light + x, &u, &v, alpha ? wasm_v128_load(alpha + x) : opaque, out + 4 * x);
+			put_pixels(planes + light + x, &u, &v, alpha ? wasm_v128_load(alpha + x) : opaque, out + 4 * x);
 		else {
 			uint8_t last[64], a[16];
 			memset(a, 255, 16);
 			if (alpha)
 				memcpy(a, alpha + x, w - x);
-			put_pixels(light + x, &u, &v, wasm_v128_load(a), last);
+			put_pixels(planes + light + x, &u, &v, wasm_v128_load(a), last);
 			memcpy(out + 4 * x, last, 4 * (size_t) (w - x));
 		}
 		u.before = u.here;
@@ -115,15 +138,32 @@ put_row(const uint8_t *light, const uint8_t *const blue[2], const uint8_t *const
 	}
 }
 
+/* The colors for row y of the picture in one of the planes. `last` is the last row
+ * there. If there is no other row, the nearest one counts twice. */
+static Colors
+colors_of(const Vp8Rows *rows, uint32_t plane, int y, int last)
+PROMISE(
+	needs(object(rows, sizeof(*rows)) && VP8_ROWS(rows) && (plane == rows->u || plane == rows->v))
+	needs(y >= rows->first && y / 2 <= last && last <= 1 << 13 && y / 2 - rows->first / 2 < rows->room / 2)
+	needs(y % 2 == 0 || y / 2 == last || y / 2 + 1 - rows->first / 2 < rows->room / 2)
+	needs(rows->first == 0 || y >= rows->first + 2)
+	writes()
+	gives(returned.near >= plane && returned.near <= plane + rows->u / 4 - rows->color_stride)
+	gives(returned.far >= plane && returned.far <= plane + rows->u / 4 - rows->color_stride)
+)
+{
+	const int first = rows->first / 2, next = y / 2 + (y & 1 ? 1 : -1), far = next < 0 || next > last ? y / 2 : next;
+	half_planes(rows->room, rows->stride);
+	const uint32_t near = line_start(y / 2 - first, rows->room / 2, rows->color_stride);
+	return (Colors) { plane + near, plane + line_start(far - first, rows->room / 2, rows->color_stride) };
+}
+
 void
 vp8_pixels(const Vp8Rows *rows, int w, int h, int y, int count, const uint8_t *alpha, uint8_t *out, int stride)
 {
-	for (; count--; y++, out += stride, alpha += alpha ? w : 0) {
-		/* Rows in the middle of nothing get the last one twice. */
-		const int next = y / 2 + (y & 1 ? 1 : -1), last = (h + 1) / 2 - 1;
-		const int64_t near = (int64_t) (y / 2 - rows->first / 2) * rows->color_stride;
-		const int64_t far = next < 0 || next > last ? near : near + (next - y / 2) * rows->color_stride;
-		put_row(rows->y + (int64_t) (y - rows->first) * rows->stride, (const uint8_t *const[]) { rows->u + near, rows->u + far },
-			(const uint8_t *const[]) { rows->v + near, rows->v + far }, alpha, w, out);
-	}
+	const int last = (h + 1) / 2 - 1;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, bytes(out, stride * count))
+		put_row(rows->y, line_start(y + i - rows->first, rows->room, rows->stride), colors_of(rows, rows->u, y + i, last),
+			colors_of(rows, rows->v, y + i, last), alpha ? alpha + w * i : NULL, w, out + stride * i);
 }

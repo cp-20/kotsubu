@@ -84,3 +84,8 @@ counted_realloc(void *old, size_t size)
 #define aligned_alloc(alignment, size) counted_aligned_alloc(alignment, size)
 #define free(p) counted_free(p)
 #define realloc(p, size) counted_realloc(p, size)
+
+/* Clang has these, but CBMC doesn't: the zeros behind the last 1 or before the first
+ * one, and another number if there is none. */
+#define __builtin_ctzg(x, none) ((x) ? __builtin_ctzll(x) : (none))
+#define __builtin_clzg(x, none) ((x) ? __builtin_clz(x) : (none))

@@ -36,12 +36,12 @@ def lines(values, shape, depth=1):
     return [line for part in parts for line in [indent + "{", *lines(part, shape[1:], depth + 1), indent + "},"]]
 
 
-def table(kind, name, shape, file, source, comment=None):
+def table(kind, name, shape, file, source, comment=None, room=None):
     values = numbers(file, source)
     if len(values) != math.prod(shape):
         raise ValueError(f"{source} has {len(values)} numbers")
     start = [f"/* {comment} */"] if comment else []
-    declaration = f"static const {kind} {name}{''.join(f'[{n}]' for n in shape)} = {{"
+    declaration = f"static const {kind} {name}{''.join(f'[{n}]' for n in room or shape)} = {{"
     return "\n".join([*start, declaration, *lines(values, shape), "};"])
 
 
@@ -50,7 +50,7 @@ print("\n\n".join([
     table("uint8_t", "vp8_dc_steps", [128], "enc/quant_enc.c", "kDcTable"),
     table("uint16_t", "vp8_ac_steps", [128], "enc/quant_enc.c", "kAcTable"),
     table("uint8_t", "vp8_mode_probs", [10, 10, 9], "enc/tree_enc.c", "kBModesProba",
-          "Probabilities of the 4x4 mode tree given the modes above and to the left."),
+          "Probabilities of the 4x4 mode tree given the modes above and to the left. Four bits\n * hold any mode, so there is room for 16.", [16, 16, 9]),
     table("uint8_t", "vp8_token_probs", [4, 8, 3, 11], "enc/tree_enc.c", "VP8CoeffsProba0"),
     table("uint8_t", "vp8_update_probs", [4, 8, 3, 11], "enc/tree_enc.c", "VP8CoeffsUpdateProba"),
     table("uint16_t", "vp8_bit_cost", [256], "dsp/cost.c", "VP8EntropyCost",

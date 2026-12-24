@@ -27,7 +27,7 @@ typedef struct {
 	void *to;
 	uint8_t *rows;
 	int stride;
-	int w, h, y;                 /* the size of a lossy picture, and its next row */
+	int w, y;                    /* the width of a lossy picture, and its next row */
 	/* Transparency of lossy pictures */
 	ALPHDecoder alpha;
 	const uint8_t *plain;        /* the next row if it isn't compressed */
@@ -84,15 +84,30 @@ read_alpha(Reader *r, int y, int count)
 
 /* ---- Rows ---- */
 
+/* Decode the next rows of a lossy picture. Returns how many new rows of pixels they
+ * make behind the first y, or 0 if the data are damaged. */
 static int
-put_lossy(void *to, const Vp8Rows *rows)
+more_pixels(Vp8Reader *d, int y)
+PROMISE(
+	needs(READER(d) && d->next < d->down && d->kept >= 1 && y == (d->next ? d->rows.end - 1 : 0))
+	writes(CHANGED_READER(d))
+	gives(returned >= 0 && returned <= MOST_ROWS)
+	gives(!returned || (READER_STATE(d) && HEADER_DONE(d) && d->next == before(d->next) + 1 && y + returned == READY_ROWS(&d->rows, d->h)))
+	gives(!returned || d->rows.first == 0 || y >= d->rows.first + VP8_PIXELS_KEEP)
+)
 {
-	Reader *const r = to;
-	const int count = vp8_ready(rows, r->h) - r->y;
+	return vp8_more(d) ? vp8_ready(&d->rows, d->h) - y : 0;
+}
+
+/* Pass on the next rows of a lossy picture. Returns 0 if the data are damaged. */
+static int
+put_lossy(Reader *r, Vp8Reader *d)
+{
+	const int count = more_pixels(d, r->y);
 	const uint8_t *alpha = NULL;
-	if (r->levels && !(alpha = read_alpha(r, r->y, count)))
+	if (!count || (r->levels && !(alpha = read_alpha(r, r->y, count))))
 		return 0;
-	vp8_pixels(rows, r->w, r->h, r->y, count, alpha, r->rows, r->stride);
+	vp8_pixels(&d->rows, r->w, d->h, r->y, count, alpha, r->rows, r->stride);
 	r->take(r->to, r->rows, r->stride, count);
 	r->y += count;
 	return 1;
@@ -114,10 +129,15 @@ read_lossy(Reader *r, const uint8_t *file, const WebpPicture *p)
 	VP8StatusCode status = p->alpha.at ? open_alpha(r, file + p->alpha.at, p->alpha.size, p->w, p->h) : VP8_STATUS_OK;
 	if (status == VP8_STATUS_OK) {
 		r->w = p->w;
-		r->h = p->h;
 		r->stride = 4 * p->w;
 		r->rows = malloc((size_t) MOST_ROWS * r->stride);
-		const int found = r->rows ? vp8_read(file + p->data.at, p->data.size, p->w, p->h, VP8_PIXELS_KEEP, put_lossy, r) : 413;
+		Vp8Reader d;
+		int found = r->rows ? vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, VP8_PIXELS_KEEP) : 413;
+		if (!found) {
+			while (!found && r->y < p->h)
+				found = put_lossy(r, &d) ? 0 : 422;
+			vp8_close(&d);
+		}
 		status = !found ? VP8_STATUS_OK : found == 413 ? VP8_STATUS_OUT_OF_MEMORY : VP8_STATUS_BITSTREAM_ERROR;
 	}
 	VP8LDelete(r->alpha.vp8l_dec);
@@ -163,37 +183,134 @@ webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
 
 /* ---- Planes ---- */
 
-static int
-put_planes(void *to, const Vp8Rows *rows)
+/* In promises: a plane whose next row needs none that aren't there any more. It knows
+ * so many. */
+#define WAITS(p, known) (PLANE_STATE(p) && ((known) == 0 || (known) < (p)->window.end))
+#define COLOR_ROWS(n) (((n) + 1) / 2)
+
+/* Reduce the next rows of one plane, which begins here. */
+static void
+put_plane(Plane *p, const uint8_t *rows, int stride, int room, int first, int end)
+PROMISE(
+	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->down.from)
+	needs(room >= 1 && room <= 1 << 14 && end - first <= room && stride >= p->from + 15 && stride <= 1 << 15)
+	needs(PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + stride))
+	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
+	gives(WAITS(p, end))
+)
 {
-	Plane *const *const planes = to;
-	const int first = rows->first / 2, end = (rows->end + 1) / 2;
-	plane_rows(planes[0], rows->y, rows->stride, rows->first, rows->end);
-	plane_rows(planes[1], rows->u, rows->color_stride, first, end);
-	plane_rows(planes[2], rows->v, rows->color_stride, first, end);
-	return 1;
+	/* One more row can be read. */
+	inside(0, end - first, room, stride);
+	adds_up(end - first, 1, end - first + 1, stride);
+	(void) product(1, stride);
+	plane_rows(p, rows, stride, first, end);
+}
+
+/* The rows that a new one can need at once */
+static int
+most_rows(const Plane *light, const Plane *blue, const Plane *red)
+PROMISE(
+	needs(object(light, sizeof(Plane)) && PLANE_SIZES(light) && object(blue, sizeof(Plane)) && PLANE_SIZES(blue))
+	needs(object(red, sizeof(Plane)) && PLANE_SIZES(red))
+	writes()
+	gives(returned >= PLANE_WINDOW(light) && returned >= 2 * PLANE_WINDOW(blue) && returned >= 2 * PLANE_WINDOW(red))
+)
+{
+	const int a = plane_window(light), b = plane_window(blue), c = plane_window(red), color = 2 * (b > c ? b : c);
+	return a > color ? a : color;
+}
+
+#define SIZE_OF(p, w, h) ((p)->from == (w) && (p)->down.from == (h))
+#define CHANGED_PLANE(p) p->done, p->window, whole(p->out)
+#define IF_BUFFERS(p) IF_ANY(p->sums); IF_ANY(p->lines)
+
+/* Reduce the next rows of a color. */
+static void
+put_color(const Vp8Rows *rows, uint32_t from, Plane *p)
+PROMISE(
+	needs(object(rows, sizeof(*rows)) && VP8_ROWS(rows) && (from == rows->u || from == rows->v))
+	needs(PLANE(p) && PLANE_OUT(p) && rows->first / 2 <= p->window.start && COLOR_ROWS(rows->end) <= p->down.from && rows->color_stride >= p->from + 15)
+	writes(CHANGED_PLANE(p); IF_BUFFERS(p))
+	gives(WAITS(p, COLOR_ROWS(rows->end)))
+)
+{
+	half_planes(rows->room, rows->stride);
+	put_plane(p, rows->y + from, rows->color_stride, rows->room / 2, rows->first / 2, COLOR_ROWS(rows->end));
+}
+
+/* In promises: the planes of a picture, and what the next rows change */
+#define THREE_PLANES(light, blue, red, w, h) (PLANE(light) && PLANE_OUT(light) && SIZE_OF(light, w, h) && \
+	PLANE(blue) && PLANE_OUT(blue) && SIZE_OF(blue, COLOR_ROWS(w), COLOR_ROWS(h)) && \
+	PLANE(red) && PLANE_OUT(red) && SIZE_OF(red, COLOR_ROWS(w), COLOR_ROWS(h)))
+#define THREE_WAIT(light, blue, red, rows) \
+	(WAITS(light, (rows)->end) && WAITS(blue, COLOR_ROWS((rows)->end)) && WAITS(red, COLOR_ROWS((rows)->end)))
+#define ALL_CHANGED(light, blue, red) CHANGED_PLANE(light), CHANGED_PLANE(blue), CHANGED_PLANE(red); \
+	IF_BUFFERS(light); IF_BUFFERS(blue); IF_BUFFERS(red)
+/* The decoder keeps the rows that they still need. */
+#define KEEPS_FOR(d, light, blue, red) (16 * (d)->kept >= (PLANE_WINDOW(light) < (d)->h ? PLANE_WINDOW(light) : (d)->h) && \
+	16 * (d)->kept >= (2 * PLANE_WINDOW(blue) < (d)->h ? 2 * PLANE_WINDOW(blue) : (d)->h) && \
+	16 * (d)->kept >= (2 * PLANE_WINDOW(red) < (d)->h ? 2 * PLANE_WINDOW(red) : (d)->h))
+
+/* Decode the next rows, and put them into the planes. The result is 0 or 422. */
+static int
+next_planes(Vp8Reader *d, int w, Plane *light, Plane *blue, Plane *red)
+PROMISE(
+	needs(READER(d) && d->next < d->down && w >= 1 && d->across == (w + 15) / 16)
+	needs(THREE_PLANES(light, blue, red, w, d->h) && THREE_WAIT(light, blue, red, &d->rows) && KEEPS_FOR(d, light, blue, red))
+	writes(CHANGED_READER(d), ALL_CHANGED(light, blue, red))
+	gives(returned == 0 || returned == 422)
+	gives(returned || (READER_STATE(d) && HEADER_DONE(d) && d->next == before(d->next) + 1 && THREE_WAIT(light, blue, red, &d->rows)))
+)
+{
+	(void) w;
+	if (!vp8_more(d))
+		return 422;
+	const Vp8Rows *const rows = &d->rows;
+	put_plane(light, rows->y, rows->stride, rows->room, rows->first, rows->end);
+	put_color(rows, rows->u, blue);
+	put_color(rows, rows->v, red);
+	return 0;
+}
+
+/* Read a picture whose rows go to these planes. */
+static int
+read_planes(const uint8_t *file, const WebpPicture *p, Plane *light, Plane *blue, Plane *red)
+PROMISE(
+	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && object(file, p->data.at + p->data.size))
+	needs(THREE_PLANES(light, blue, red, p->w, p->h))
+	writes(heap, ALL_CHANGED(light, blue, red))
+)
+{
+	Vp8Reader d;
+	int status = vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, most_rows(light, blue, red));
+	if (status)
+		return status;
+	while (!status && d.next < d.down)
+	LOOP(
+		writes(status, CHANGED_READER(&d), ALL_CHANGED(light, blue, red))
+		keeps(status || (READER_STATE(&d) && HEADER_DONE(&d) && THREE_WAIT(light, blue, red, &d.rows)))
+		lessens(status ? 0 : d.down + 1 - d.next)
+	)
+		status = next_planes(&d, p->w, light, blue, red);
+	vp8_close(&d);
+	return status;
 }
 
 int
 webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, uint8_t *out)
 {
-	const int stride = vp8_stride(orientation >= 5 ? h : w), rows = vp8_rows(orientation >= 5 ? w : h);
-	Plane *planes[3] = { NULL };
-	int status = 0, kept = 0;
-	for (int i = 0; i < 3 && !status; i++) {
-		const int per = i ? 2 : 1;
-		const Side x = { p->w, w, 1, per, (p->w + per - 1) / per }, y = { p->h, h, 1, per, (p->h + per - 1) / per };
-		planes[i] = plane_new(x, y, orientation, i > 0, JPEG_RANGE, out, stride / per);
-		out += (size_t) (stride / per) * (rows / per);
-		if (!planes[i])
-			status = 413;
-		else if (kept < per * plane_window(planes[i]))
-			kept = per * plane_window(planes[i]);
-	}
-	if (!status)
-		status = vp8_read(file + p->data.at, p->data.size, p->w, p->h, kept, put_planes, planes);
-	for (int i = 0; i < 3; i++)
-		plane_free(planes[i]);
+	const int turned = orientation >= 5, stride = vp8_stride(turned ? h : w), rows = vp8_rows(turned ? w : h);
+	const uint32_t size = product(rows, stride);
+	half_planes(rows, stride);
+	const Side x = { p->w, w, 1, 1, p->w }, y = { p->h, h, 1, 1, p->h };
+	const Side color_x = { p->w, w, 1, 2, COLOR_ROWS(p->w) }, color_y = { p->h, h, 1, 2, COLOR_ROWS(p->h) };
+	Plane *const light = plane_new(x, y, orientation, 0, JPEG_RANGE, out, stride);
+	Plane *const blue = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, out + size, stride / 2);
+	Plane *const red = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, out + size + size / 4, stride / 2);
+	const int status = light && blue && red ? read_planes(file, p, light, blue, red) : 413;
+	plane_free(light);
+	plane_free(blue);
+	plane_free(red);
 	return status;
 }
 
