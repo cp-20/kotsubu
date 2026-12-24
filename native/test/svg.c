@@ -1161,6 +1161,27 @@ check_vector(const Text *from, const Drawing *g, int edge)
 	close_drawing(&again);
 }
 
+/* What is left of a file when it is cleaned */
+static void
+cleaned(void)
+{
+	static const char *const files[][2] = {
+		/* The text of an entity stays as it is after its use in a style sheet. */
+		{ "<!DOCTYPE svg [<!ENTITY e '/*a*/b'>]><svg xmlns='http://www.w3.org/2000/svg'><style>&e;</style><text>&e;</text></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>b</style><text>/*a*/b</text></svg>" },
+		{ "<!DOCTYPE svg [<!ENTITY e \"<g fill='/*a*/red'/>\">]><svg xmlns='http://www.w3.org/2000/svg'>&e;&e;<g data-a='&e;'/></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><g fill=\"red\"/><g fill=\"red\"/><g data-a=\"&lt;g fill='/*a*/red'/>\"/></svg>" },
+	};
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		length = 0;
+		add("%s", files[i][0]);
+		Drawing g = draw_file(EDGE, EDGE, DRAW_VECTOR);
+		if (!g.vector || g.length != strlen(files[i][1]) || memcmp(g.vector, files[i][1], g.length))
+			fail("%s: %d, cleaned %.*s instead of %s", files[i][0], g.status, (int) g.length, g.vector ? g.vector : "", files[i][1]);
+		close_drawing(&g);
+	}
+}
+
 /* Put several contents together, and damage them. */
 static void
 damages(void)
@@ -1204,6 +1225,7 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 1000);
 	names();
 	files();
+	cleaned();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();

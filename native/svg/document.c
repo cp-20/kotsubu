@@ -95,6 +95,7 @@ typedef struct {
 	int depth, seen;            /* whether there was a root */
 	uint32_t at, end;           /* of the part that is read now */
 	uint32_t work;              /* how much text entities have stood for */
+	uint32_t file;              /* how much of the text is the file itself */
 	int bindings, entities, raw;
 	Open open[MOST_OPEN];
 	struct {
@@ -349,10 +350,15 @@ drop_comments(Document *d, Range r)
 		d->text[to++] = d->text[from++];
 	}
 	r.length = to - r.at;
-	/* An entity can be used again. */
-	while (to < end)
-		d->text[to++] = ' ';
 	return r;
+}
+
+/* Put a copy of a text behind the others. */
+static void
+add_copy(Document *d, State *s, Range r)
+{
+	for (uint32_t i = 0; i < r.length; i++)
+		put(d, s, d->text[r.at + i]);
 }
 
 /* Leave out what isn't harmless from a style sheet, or from a value with the
@@ -360,6 +366,12 @@ drop_comments(Document *d, Range r)
 static Range
 clean(Document *d, State *s, Range r)
 {
+	/* The text of an entity can be used again, so it has to stay as it is. */
+	if (s->entities && r.at < s->file) {
+		const uint32_t copy = d->length;
+		add_copy(d, s, r);
+		r = (Range) { copy, d->length - copy };
+	}
 	r = drop_comments(d, r);
 	const uint32_t end = r.at + r.length, at = d->length;
 	uint32_t i = r.at;
@@ -562,10 +574,8 @@ keep_attribute(Document *d, State *s, int kind, Range name, Range value)
 	if (known == A_OTHER) {
 		/* The name and the value belong together. */
 		const uint32_t at = d->length;
-		for (uint32_t i = 0; i < name.length; i++)
-			put(d, s, d->text[name.at + i]);
-		for (uint32_t i = 0; i < value.length; i++)
-			put(d, s, d->text[value.at + i]);
+		add_copy(d, s, name);
+		add_copy(d, s, value);
 		value = (Range) { at, d->length - at };
 	}
 	d->attributes[d->given++] = (Attribute) { value, known, known == A_OTHER ? name.length : 0 };
@@ -890,6 +900,7 @@ open_document(Document *d, char *text, size_t length)
 	if (longer && d->nodes && d->attributes && s) {
 		d->nodes[0] = (Node) { 0 };
 		d->count = 1;
+		s->file = length;
 		const uint32_t start = length >= 3 && !memcmp(d->text, "\xef\xbb\xbf", 3) ? 3 : 0;
 		if (read_content(d, s, (Range) { start, d->length - start }, 0) && !s->seen)
 			fail(s, DAMAGED);
