@@ -50,7 +50,23 @@ typedef struct {
 	int *samples;
 } Plane;
 
-/* Like the writer: weights with 15 bits, and rounded once */
+/* Like the writer: a * b / 2^15, rounded */
+static int
+times(int a, int b)
+{
+	return (a * b + 16384) >> 15;
+}
+
+/* All samples of a pixel */
+static int
+color(const int sum[3], int component)
+{
+	const int b = sum[0] << 7, g = sum[1] << 7, r = sum[2] << 7;
+	const int y = g + times(r - g, 9798) + times(b - g, 3735);
+	return component == 0 ? (y + 64) >> 7 : smaller((times(component == 1 ? b - y : r - y, component == 1 ? 18492 : 23372) + 16448) >> 7, 255);
+}
+
+/* Those of some pixels: weights with 15 bits, and rounded once */
 static int
 weigh(const int sum[3], const int weights[3], int middle, int shift)
 {
@@ -59,8 +75,9 @@ weigh(const int sum[3], const int weights[3], int middle, int shift)
 }
 
 static Plane
-make_plane(const uint8_t *pixels, int w, int h, int component, int per, Error *e)
+make_plane(const uint8_t *pixels, int w, int h, int component, int halved, Error *e)
 {
+	const int per = halved && component ? 2 : 1;
 	static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
 	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per;
 	Plane p = { across, (rows + 7) / 8 * 8, NULL };
@@ -74,8 +91,8 @@ make_plane(const uint8_t *pixels, int w, int h, int component, int per, Error *e
 				for (int c = 0; c < 3; c++)
 					sum[c] += lround((at[c] * at[3] + 255. * (255 - at[3])) / 255);
 			}
-			const int all = per * per, middle = component ? 128 * all * 32768 + 16320 * all : 16384;
-			const int got = weigh(sum, WEIGHTS[component], middle, half ? 17 : 15);
+			const int all = per * per, middle = component ? 255 * 16512 * all : 255 * 64;
+			const int got = halved ? weigh(sum, WEIGHTS[component], middle, half ? 17 : 15) : color(sum, component);
 			const double b = (double) sum[0] / all, g = (double) sum[1] / all, r = (double) sum[2] / all;
 			const double bright = 0.299 * r + 0.587 * g + 0.114 * b;
 			const double exact = component == 0 ? bright : component == 1 ? 128 + (b - bright) / 1.772 : 128 + (r - bright) / 1.402;
@@ -220,7 +237,7 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const uint8_
 		uint16_t steps[2][64];
 		usual_steps(s->quality, steps);
 		for (int i = 0; i < 3 && !wrong; i++) {
-			planes[i] = make_plane(pixels, s->width, s->height, i, i ? per : 1, &samples[i && per == 2]);
+			planes[i] = make_plane(pixels, s->width, s->height, i, per == 2, &samples[i && per == 2]);
 			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);

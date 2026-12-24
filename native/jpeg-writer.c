@@ -23,36 +23,41 @@ enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3 };
 /* The blocks in a row of MCUs: brightness row by row, then both colors */
 enum { MASKS = 3, LARGE = 124 };
 typedef struct {
-	/* 64 for each block: samples, row by row. Then levels, in the order of the
-	 * file. The first one, the mean, isn't among them. Of those which are LARGE
-	 * or more, only the sign and the two lowest bits are right here. */
+	/* 64 for each block, in the order of the file. The first one, the mean, isn't
+	 * among them. Of those which are LARGE or more, only the sign and the two
+	 * lowest bits are right here. */
 	int8_t *levels;
 	uint64_t *masks[MASKS];        /* which levels are at least 1, 2 and 4 */
 	int16_t *means;
 	int16_t *large;                /* 64 exact levels, only for blocks with such a large one */
 } Blocks;
 
+/* Load a vector here, and not earlier. LLVM would load all constants and tables
+ * at the start of a loop, and V8 would put them on the stack. */
+INLINE vec
+load_now(const void *p)
+{
+	typedef vec Unaligned __attribute__((aligned(1)));
+	return *(const volatile Unaligned *) p;
+}
+
+/* Constants which are loaded where they are used */
+#define NOW16(...) ({ static const int16_t t_[8] __attribute__((aligned(16))) = { __VA_ARGS__ }; load_now(t_); })
+#define SAME16(x) NOW16(x, x, x, x, x, x, x, x)
+#define NOW8(...) ({ static const int8_t t_[16] __attribute__((aligned(16))) = { __VA_ARGS__ }; load_now(t_); })
+#define SAME8(x) NOW8(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)
+
 /* ---- From pixels to samples ----
  *
- * JFIF says what brightness and colors are. All numbers here are 128 less. The
- * weights are times 2^15. Those for brightness have the sum 2^15, and those for
- * a color 0. Opaque pixels have alpha 255. Its weight rounds the sum, and for
- * brightness it also subtracts 128: -255 * 2^14 = -128 * 2^15 + 2^14.
- *
- * Samples are up to 0.51 from the exact values. Colors with half the size are
- * means of four pixels. */
+ * JFIF says what brightness and colors are. Samples are up to 0.52 from the
+ * exact values, and the same pixels always become the same samples. Colors with
+ * half the size are means of four pixels. */
 
-#define BRIGHT_BLUE_RED PAIR16(3735, 9798)
-#define BRIGHT_GREEN PAIR16(19235, -16384)
-#define BLUE_BLUE_RED PAIR16(16384, -5529)
-#define BLUE_GREEN PAIR16(-10855, 64)
-#define RED_BLUE_RED PAIR16(-2664, 16384)
-#define RED_GREEN PAIR16(-13720, 64)
-#define LOW_BYTES SPLAT16(255)
-
-/* Weigh four pixels, or sums of pixels. blue_red and green_alpha are pairs of 16 bits. */
-#define WEIGH(blue_red, green_alpha, name, shift) wasm_i32x4_shr(wasm_i32x4_add( \
-	wasm_i32x4_dot_i16x8(blue_red, name##_BLUE_RED), wasm_i32x4_dot_i16x8(green_alpha, name##_GREEN)), shift)
+/* Rows of samples of each component */
+typedef struct {
+	uint8_t *samples[COMPONENTS];
+	size_t stride[COMPONENTS];
+} Rows;
 
 /* Is the alpha of all pixels 255, if this is their bitwise and? */
 INLINE int
@@ -61,30 +66,75 @@ all_opaque(vec all)
 	return wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_or(all, wasm_i32x4_const_splat(0xffffff)), wasm_i32x4_const_splat(-1)));
 }
 
-/* Two rows of pixels to two rows of n squares of each component. Returns
- * whether all pixels were opaque. */
-STEP int
-whole_rows(const uint8_t *p, size_t stride, int n, int8_t *y, int8_t *cb, int8_t *cr)
+/* A row of 16 n pixels to samples. Returns whether all pixels were opaque.
+ *
+ * Numbers with 16 bits are times 2^7, and weights times 2^15. Brightness is
+ * g + 0.299 (r - g) + 0.114 (b - g), and the colors follow from its difference
+ * to b and r. The largest error of all 2^24 pixels is 0.5121. */
+RELAXED STEP int
+whole_row(const uint8_t *p, int n, uint8_t *y, uint8_t *cb, uint8_t *cr)
 {
-	vec all = wasm_i32x4_const_splat(-1);
-	for (int i = 0; i < n; i++) {
-		vec bright[2], blue[2], red[2];
-		for (int row = 0; row < 2; row++) {
-			const uint8_t *const at = p + 32 * i + row * stride;
-			const vec b = wasm_v128_load(at + 16), a = wasm_v128_load(at);
-			all = wasm_v128_and(all, wasm_v128_and(a, b));
-			const vec even_a = wasm_v128_and(a, LOW_BYTES), odd_a = wasm_u16x8_shr(a, 8);
-			const vec even_b = wasm_v128_and(b, LOW_BYTES), odd_b = wasm_u16x8_shr(b, 8);
-			bright[row] = wasm_i16x8_narrow_i32x4(WEIGH(even_a, odd_a, BRIGHT, 15), WEIGH(even_b, odd_b, BRIGHT, 15));
-			blue[row] = wasm_i16x8_narrow_i32x4(WEIGH(even_a, odd_a, BLUE, 15), WEIGH(even_b, odd_b, BLUE, 15));
-			red[row] = wasm_i16x8_narrow_i32x4(WEIGH(even_a, odd_a, RED, 15), WEIGH(even_b, odd_b, RED, 15));
-		}
-		wasm_v128_store(y + SQUARE * i, wasm_i8x16_narrow_i16x8(bright[0], bright[1]));
-		wasm_v128_store(cb + SQUARE * i, wasm_i8x16_narrow_i16x8(blue[0], blue[1]));
-		wasm_v128_store(cr + SQUARE * i, wasm_i8x16_narrow_i16x8(red[0], red[1]));
+	const vec zero = SPLAT8(0), order = KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+	vec all = wasm_i64x2_const_splat(-1);
+	for (int i = 0; i < 16 * n; i += 16, p += 64) {
+		const vec a = pick(wasm_v128_load(p), order), b = pick(wasm_v128_load(p + 16), order);
+		const vec c = pick(wasm_v128_load(p + 32), order), d = pick(wasm_v128_load(p + 48), order);
+		const vec low = zip_low32(a, b), high = zip_high32(a, b), next_low = zip_low32(c, d), next_high = zip_high32(c, d);
+		all = wasm_v128_and(all, high_halves(high, next_high));
+		vec b0 = low_halves(low, next_low), g0 = high_halves(low, next_low), r0 = low_halves(high, next_high);
+		vec b1 = wasm_u16x8_shr(zip_high8(zero, b0), 1), g1 = wasm_u16x8_shr(zip_high8(zero, g0), 1), r1 = wasm_u16x8_shr(zip_high8(zero, r0), 1);
+		b0 = wasm_u16x8_shr(zip_low8(zero, b0), 1);
+		g0 = wasm_u16x8_shr(zip_low8(zero, g0), 1);
+		r0 = wasm_u16x8_shr(zip_low8(zero, r0), 1);
+		vec weight = SAME16(9798);
+		vec y0 = wasm_i16x8_add(g0, times(wasm_i16x8_sub(r0, g0), weight)), y1 = wasm_i16x8_add(g1, times(wasm_i16x8_sub(r1, g1), weight));
+		IN_ORDER(y0);
+		IN_ORDER(y1);
+		weight = SAME16(3735);
+		y0 = wasm_i16x8_add(y0, times(wasm_i16x8_sub(b0, g0), weight));
+		y1 = wasm_i16x8_add(y1, times(wasm_i16x8_sub(b1, g1), weight));
+		IN_ORDER(y0);
+		IN_ORDER(y1);
+		/* 128.5 * 2^7 */
+		const vec middle = SAME16(16448);
+		weight = SAME16(18492);
+		b0 = wasm_u16x8_shr(wasm_i16x8_add(times(wasm_i16x8_sub(b0, y0), weight), middle), 7);
+		b1 = wasm_u16x8_shr(wasm_i16x8_add(times(wasm_i16x8_sub(b1, y1), weight), middle), 7);
+		vec out = wasm_u8x16_narrow_i16x8(b0, b1);
+		IN_ORDER(out);
+		wasm_v128_store(cb + i, out);
+		weight = SAME16(23372);
+		r0 = wasm_u16x8_shr(wasm_i16x8_add(times(wasm_i16x8_sub(r0, y0), weight), middle), 7);
+		r1 = wasm_u16x8_shr(wasm_i16x8_add(times(wasm_i16x8_sub(r1, y1), weight), middle), 7);
+		out = wasm_u8x16_narrow_i16x8(r0, r1);
+		IN_ORDER(out);
+		wasm_v128_store(cr + i, out);
+		const vec half = SAME16(64);
+		y0 = wasm_u16x8_shr(wasm_i16x8_add(y0, half), 7);
+		y1 = wasm_u16x8_shr(wasm_i16x8_add(y1, half), 7);
+		out = wasm_u8x16_narrow_i16x8(y0, y1);
+		IN_ORDER(out);
+		wasm_v128_store(y + i, out);
 	}
 	return all_opaque(all);
 }
+
+/* Weights for blue and red, and for green and alpha, times 2^15. Those for
+ * brightness have the sum 2^15, and those for a color 0. Opaque pixels have
+ * alpha 255. Its weight rounds the sum, and for colors it also adds 128:
+ * 255 * 16512 = 128.4961 * 2^15. */
+#define TWO16(a, b) NOW16(a, b, a, b, a, b, a, b)
+#define BRIGHT_EVEN TWO16(3735, 9798)
+#define BRIGHT_ODD TWO16(19235, 64)
+#define BLUE_EVEN TWO16(16384, -5529)
+#define BLUE_ODD TWO16(-10855, 16512)
+#define RED_EVEN TWO16(-2664, 16384)
+#define RED_ODD TWO16(-13720, 16512)
+
+/* The sum of the products with these weights for each pixel. The even bytes are
+ * blue and red, and the odd ones green and alpha. */
+#define WEIGHED(even, odd, even_weights, odd_weights, shift) \
+	wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(even, even_weights), wasm_i32x4_dot_i16x8(odd, odd_weights)), shift)
 
 /* The sums of two neighbours, for the lanes of 32 bits in two vectors */
 INLINE vec
@@ -93,35 +143,57 @@ add_neighbours(vec a, vec b)
 	return wasm_i16x8_add(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
 }
 
-/* The same for n MCUs of 16 x 16 pixels, whose colors have half the size: two
- * rows of 2n squares of brightness, and one row of n squares of each color */
+/* The same for two rows, whose colors become one row with half the size */
 STEP int
-halved_rows(const uint8_t *p, size_t stride, int n, int8_t *y, int8_t *cb, int8_t *cr)
+halved_rows(const uint8_t *p, size_t stride, int n, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
 {
-	vec all = wasm_i32x4_const_splat(-1), blue = all, red = all;
-	for (int i = 0; i < 2 * n; i++) {
-		const uint8_t *const at = p + 32 * i, *const below = at + stride;
-		const vec b = wasm_v128_load(at + 16), a = wasm_v128_load(at);
-		const vec d = wasm_v128_load(below + 16), c = wasm_v128_load(below);
-		all = wasm_v128_and(wasm_v128_and(all, wasm_v128_and(a, b)), wasm_v128_and(c, d));
-		const vec even_a = wasm_v128_and(a, LOW_BYTES), odd_a = wasm_u16x8_shr(a, 8);
-		const vec even_c = wasm_v128_and(c, LOW_BYTES), odd_c = wasm_u16x8_shr(c, 8);
-		const vec y0 = WEIGH(even_a, odd_a, BRIGHT, 15), y2 = WEIGH(even_c, odd_c, BRIGHT, 15);
-		const vec even_ac = wasm_i16x8_add(even_a, even_c), odd_ac = wasm_i16x8_add(odd_a, odd_c);
-		const vec even_b = wasm_v128_and(b, LOW_BYTES), odd_b = wasm_u16x8_shr(b, 8);
-		const vec even_d = wasm_v128_and(d, LOW_BYTES), odd_d = wasm_u16x8_shr(d, 8);
-		const vec y1 = WEIGH(even_b, odd_b, BRIGHT, 15), y3 = WEIGH(even_d, odd_d, BRIGHT, 15);
-		wasm_v128_store(y + SQUARE * i, wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(y0, y1), wasm_i16x8_narrow_i32x4(y2, y3)));
-		const vec even = add_neighbours(even_ac, wasm_i16x8_add(even_b, even_d));
-		const vec odd = add_neighbours(odd_ac, wasm_i16x8_add(odd_b, odd_d));
-		const vec now_blue = WEIGH(even, odd, BLUE, 17), now_red = WEIGH(even, odd, RED, 17);
-		if (i & 1) {
-			const vec both = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(blue, now_blue), wasm_i16x8_narrow_i32x4(red, now_red));
-			wasm_v128_store64_lane(cb + SQUARE * (i >> 1), both, 0);
-			wasm_v128_store64_lane(cr + SQUARE * (i >> 1), both, 1);
+	const vec low_bytes = SAME16(255), bright_even = BRIGHT_EVEN, bright_odd = BRIGHT_ODD;
+	vec all = wasm_i32x4_const_splat(-1);
+	for (int i = 0; i < 16 * n; i += 16, p += 64) {
+		vec bright[2][2], blue[2], red[2];
+#pragma clang loop unroll(full)
+		for (int j = 0; j < 2; j++) {
+			vec even[2], odd[2];
+#pragma clang loop unroll(full)
+			for (int k = 0; k < 2; k++) {
+				vec v = wasm_v128_load(p + 32 * j + 16 * k);
+				IN_ORDER(v);
+				all = wasm_v128_and(all, v);
+				IN_ORDER(all);
+				even[k] = wasm_v128_and(v, low_bytes);
+				odd[k] = wasm_u16x8_shr(v, 8);
+				vec sum = WEIGHED(even[k], odd[k], bright_even, bright_odd, 15);
+				IN_ORDER(sum);
+				bright[0][j] = k ? wasm_i16x8_narrow_i32x4(bright[0][j], sum) : sum;
+				IN_ORDER(bright[0][j]);
+			}
+#pragma clang loop unroll(full)
+			for (int k = 0; k < 2; k++) {
+				vec v = wasm_v128_load(p + stride + 32 * j + 16 * k);
+				IN_ORDER(v);
+				all = wasm_v128_and(all, v);
+				IN_ORDER(all);
+				const vec now_even = wasm_v128_and(v, low_bytes), now_odd = wasm_u16x8_shr(v, 8);
+				even[k] = wasm_i16x8_add(even[k], now_even);
+				odd[k] = wasm_i16x8_add(odd[k], now_odd);
+				vec sum = WEIGHED(now_even, now_odd, bright_even, bright_odd, 15);
+				IN_ORDER(sum);
+				bright[1][j] = k ? wasm_i16x8_narrow_i32x4(bright[1][j], sum) : sum;
+				IN_ORDER(bright[1][j]);
+			}
+			vec four_even = add_neighbours(even[0], even[1]), four_odd = add_neighbours(odd[0], odd[1]);
+			IN_ORDER(four_even);
+			IN_ORDER(four_odd);
+			blue[j] = WEIGHED(four_even, four_odd, BLUE_EVEN, BLUE_ODD, 17);
+			IN_ORDER(blue[j]);
+			red[j] = WEIGHED(four_even, four_odd, RED_EVEN, RED_ODD, 17);
+			IN_ORDER(red[j]);
 		}
-		blue = now_blue;
-		red = now_red;
+		wasm_v128_store(y + i, wasm_u8x16_narrow_i16x8(bright[0][0], bright[0][1]));
+		wasm_v128_store(y + y_stride + i, wasm_u8x16_narrow_i16x8(bright[1][0], bright[1][1]));
+		const vec both = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(blue[0], blue[1]), wasm_i16x8_narrow_i32x4(red[0], red[1]));
+		wasm_v128_store64_lane(cb + i / 2, both, 0);
+		wasm_v128_store64_lane(cr + i / 2, both, 1);
 	}
 	return all_opaque(all);
 }
@@ -186,9 +258,8 @@ prepare_division(Division *d, const uint8_t *steps)
 	}
 }
 
-#define TIMES(v, c) times(v, SPLAT16(c))
-
-/* Eight waves down for all columns */
+/* Eight waves down for all columns. Samples are from 0 to 255 here, and x[0]
+ * loses their middle. */
 RELAXED INLINE void
 transform_down(vec *x)
 {
@@ -198,67 +269,217 @@ transform_down(vec *x)
 	const vec d2 = wasm_i16x8_shl(wasm_i16x8_sub(x[2], x[5]), 5), d3 = wasm_i16x8_shl(wasm_i16x8_sub(x[3], x[4]), 5);
 	const vec a0 = wasm_i16x8_add(s0, s3), a1 = wasm_i16x8_add(s1, s2);
 	const vec t0 = wasm_i16x8_shl(wasm_i16x8_sub(s0, s3), 4), t1 = wasm_i16x8_shl(wasm_i16x8_sub(s1, s2), 4);
-	const vec a = TIMES(wasm_i16x8_sub(d0, TIMES(d3, TANGENT_3)), RATIO), b = TIMES(wasm_i16x8_add(d3, TIMES(d0, TANGENT_3)), RATIO);
-	const vec e = wasm_i16x8_add(d2, TIMES(d1, TANGENT_1)), f = wasm_i16x8_sub(d1, TIMES(d2, TANGENT_1));
-	const vec p = wasm_i16x8_add(a, e), r = wasm_i16x8_add(b, f);
-	x[0] = wasm_i16x8_shl(wasm_i16x8_add(a0, a1), 4);
-	x[1] = TIMES(wasm_i16x8_add(p, r), 16384);
-	x[2] = wasm_i16x8_add(t0, TIMES(t1, TANGENT_2));
-	x[3] = TIMES(wasm_i16x8_sub(a, e), 24576);
+	const vec half = SAME16(16384);
+	x[0] = wasm_i16x8_sub(wasm_i16x8_shl(wasm_i16x8_add(a0, a1), 4), half);
+	IN_ORDER(x[0]);
 	x[4] = wasm_i16x8_shl(wasm_i16x8_sub(a0, a1), 4);
-	x[5] = TIMES(wasm_i16x8_sub(b, f), 24576);
-	x[6] = wasm_i16x8_sub(TIMES(t0, TANGENT_2), t1);
-	x[7] = TIMES(wasm_i16x8_sub(p, r), 16384);
+	IN_ORDER(x[4]);
+	const vec tangent_2 = SAME16(TANGENT_2);
+	x[2] = wasm_i16x8_add(t0, times(t1, tangent_2));
+	IN_ORDER(x[2]);
+	x[6] = wasm_i16x8_sub(times(t0, tangent_2), t1);
+	IN_ORDER(x[6]);
+	const vec tangent_3 = SAME16(TANGENT_3);
+	vec a = wasm_i16x8_sub(d0, times(d3, tangent_3)), b = wasm_i16x8_add(d3, times(d0, tangent_3));
+	IN_ORDER(a);
+	IN_ORDER(b);
+	const vec ratio = SAME16(RATIO);
+	a = times(a, ratio);
+	b = times(b, ratio);
+	IN_ORDER(a);
+	IN_ORDER(b);
+	const vec tangent_1 = SAME16(TANGENT_1);
+	vec e = wasm_i16x8_add(d2, times(d1, tangent_1)), f = wasm_i16x8_sub(d1, times(d2, tangent_1));
+	IN_ORDER(e);
+	IN_ORDER(f);
+	const vec p = wasm_i16x8_add(a, e), r = wasm_i16x8_add(b, f);
+	x[1] = times(wasm_i16x8_add(p, r), half);
+	x[7] = times(wasm_i16x8_sub(p, r), half);
+	IN_ORDER(x[1]);
+	IN_ORDER(x[7]);
+	const vec more = SAME16(24576);
+	x[3] = times(wasm_i16x8_sub(a, e), more);
+	x[5] = times(wasm_i16x8_sub(b, f), more);
+	IN_ORDER(x[3]);
+	IN_ORDER(x[5]);
 }
 
-/* The same across, after a transposition */
+/* A strength divided by its step */
+#define DIVIDED(v, d, j) times(times(v, load_now((d)->factor + SIDE * (j))), load_now((d)->shift + SIDE * (j)))
+
+/* The same across, after a transposition, and the division by the steps */
 RELAXED INLINE void
-transform_across(vec *x)
+transform_across(vec *x, const Division *d)
 {
-	const vec s0 = TIMES(wasm_i16x8_add(x[0], x[7]), 8192), s1 = TIMES(wasm_i16x8_add(x[1], x[6]), 8192);
-	const vec s2 = TIMES(wasm_i16x8_add(x[2], x[5]), 8192), s3 = TIMES(wasm_i16x8_add(x[3], x[4]), 8192);
+	const vec quarter = SAME16(8192);
+	const vec s0 = times(wasm_i16x8_add(x[0], x[7]), quarter), s1 = times(wasm_i16x8_add(x[1], x[6]), quarter);
+	const vec s2 = times(wasm_i16x8_add(x[2], x[5]), quarter), s3 = times(wasm_i16x8_add(x[3], x[4]), quarter);
 	const vec d0 = wasm_i16x8_sub(x[0], x[7]), d1 = wasm_i16x8_sub(x[1], x[6]);
 	const vec d2 = wasm_i16x8_sub(x[2], x[5]), d3 = wasm_i16x8_sub(x[3], x[4]);
 	const vec a0 = wasm_i16x8_add(s0, s3), a1 = wasm_i16x8_add(s1, s2);
 	const vec t0 = wasm_i16x8_sub(s0, s3), t1 = wasm_i16x8_sub(s1, s2);
-	x[0] = wasm_i16x8_add(a0, a1);
-	x[4] = wasm_i16x8_sub(a0, a1);
-	x[2] = wasm_i16x8_add(t0, TIMES(t1, TANGENT_2));
-	x[6] = wasm_i16x8_sub(TIMES(t0, TANGENT_2), t1);
-	x[1] = wasm_i16x8_add(wasm_i16x8_add(TIMES(d0, WAVE_1), TIMES(d1, WAVE_3)), wasm_i16x8_add(TIMES(d2, WAVE_5), TIMES(d3, WAVE_7)));
-	x[3] = wasm_i16x8_sub(wasm_i16x8_sub(TIMES(d0, WAVE_3), TIMES(d1, WAVE_7)), wasm_i16x8_add(TIMES(d2, WAVE_1), TIMES(d3, WAVE_5)));
-	x[5] = wasm_i16x8_add(wasm_i16x8_sub(TIMES(d0, WAVE_5), TIMES(d1, WAVE_1)), wasm_i16x8_add(TIMES(d2, WAVE_7), TIMES(d3, WAVE_3)));
-	x[7] = wasm_i16x8_add(wasm_i16x8_sub(TIMES(d0, WAVE_7), TIMES(d1, WAVE_5)), wasm_i16x8_sub(TIMES(d2, WAVE_3), TIMES(d3, WAVE_1)));
+	x[0] = DIVIDED(wasm_i16x8_add(a0, a1), d, 0);
+	IN_ORDER(x[0]);
+	x[4] = DIVIDED(wasm_i16x8_sub(a0, a1), d, 4);
+	IN_ORDER(x[4]);
+	const vec tangent_2 = SAME16(TANGENT_2);
+	vec x2 = wasm_i16x8_add(t0, times(t1, tangent_2)), x6 = wasm_i16x8_sub(times(t0, tangent_2), t1);
+	IN_ORDER(x2);
+	IN_ORDER(x6);
+	x[2] = DIVIDED(x2, d, 2);
+	IN_ORDER(x[2]);
+	x[6] = DIVIDED(x6, d, 6);
+	IN_ORDER(x[6]);
+	/* All products with a constant follow each other, so it's loaded only once. */
+	vec x1, x3, x5, x7, wave = SAME16(WAVE_3);
+	x1 = times(d1, wave);
+	x3 = times(d0, wave);
+	x5 = times(d3, wave);
+	x7 = times(d2, wave);
+	IN_ORDER(x7);
+	wave = SAME16(WAVE_1);
+	x1 = wasm_i16x8_add(x1, times(d0, wave));
+	x3 = wasm_i16x8_sub(x3, times(d2, wave));
+	x5 = wasm_i16x8_sub(x5, times(d1, wave));
+	x7 = wasm_i16x8_sub(x7, times(d3, wave));
+	IN_ORDER(x7);
+	wave = SAME16(WAVE_5);
+	x1 = wasm_i16x8_add(x1, times(d2, wave));
+	x3 = wasm_i16x8_sub(x3, times(d3, wave));
+	x5 = wasm_i16x8_add(x5, times(d0, wave));
+	x7 = wasm_i16x8_sub(x7, times(d1, wave));
+	IN_ORDER(x7);
+	wave = SAME16(WAVE_7);
+	x1 = wasm_i16x8_add(x1, times(d3, wave));
+	x3 = wasm_i16x8_sub(x3, times(d1, wave));
+	x5 = wasm_i16x8_add(x5, times(d2, wave));
+	x7 = wasm_i16x8_add(x7, times(d0, wave));
+	IN_ORDER(x7);
+	x[1] = DIVIDED(x1, d, 1);
+	IN_ORDER(x[1]);
+	x[3] = DIVIDED(x3, d, 3);
+	IN_ORDER(x[3]);
+	x[5] = DIVIDED(x5, d, 5);
+	IN_ORDER(x[5]);
+	x[7] = DIVIDED(x7, d, 7);
+	IN_ORDER(x[7]);
 }
 
 INLINE void
 transpose(vec *v)
 {
 	vec a[8], b[8];
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 4; i++) {
 		a[2 * i] = zip_low16(v[2 * i], v[2 * i + 1]);
 		a[2 * i + 1] = zip_high16(v[2 * i], v[2 * i + 1]);
+		IN_ORDER(a[2 * i]);
+		IN_ORDER(a[2 * i + 1]);
 	}
-	for (int i = 0; i < 2; i++) {
-		b[4 * i] = zip_low32(a[4 * i], a[4 * i + 2]);
-		b[4 * i + 1] = zip_high32(a[4 * i], a[4 * i + 2]);
-		b[4 * i + 2] = zip_low32(a[4 * i + 1], a[4 * i + 3]);
-		b[4 * i + 3] = zip_high32(a[4 * i + 1], a[4 * i + 3]);
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 4; i++) {
+		const int j = (i & 2) << 1 | (i & 1);
+		b[2 * i] = zip_low32(a[j], a[j + 2]);
+		b[2 * i + 1] = zip_high32(a[j], a[j + 2]);
+		IN_ORDER(b[2 * i]);
+		IN_ORDER(b[2 * i + 1]);
 	}
+#pragma clang loop unroll(full)
 	for (int i = 0; i < 4; i++) {
 		v[2 * i] = low_halves(b[i], b[i + 4]);
 		v[2 * i + 1] = high_halves(b[i], b[i + 4]);
+		IN_ORDER(v[2 * i]);
+		IN_ORDER(v[2 * i + 1]);
 	}
+}
+
+/* The levels of a block with 16 bits: x[wave across][wave down] */
+RELAXED INLINE void
+levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
+{
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_u16x8_load8x8(samples + stride * j);
+	transform_down(x);
+	transpose(x);
+	transform_across(x, d);
 }
 
 /* The levels which come from one of four vectors, with 16 places each. The first
  * level is the mean, and becomes 0. */
 #define FROM(v, place) ((place) && (place) >> 4 == (v) ? (place) & 15 : -1)
-#define PLACES(v, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) KEPT8( \
+#define PLACES(v, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) NOW8( \
 	FROM(v, a), FROM(v, b), FROM(v, c), FROM(v, d), FROM(v, e), FROM(v, f), FROM(v, g), FROM(v, h), \
 	FROM(v, i), FROM(v, j), FROM(v, k), FROM(v, l), FROM(v, m), FROM(v, n), FROM(v, o), FROM(v, p))
 #define ALL_PLACES(v, ...) PLACES(v, __VA_ARGS__)
 #define PART(v, order) pick(by_place[v], ALL_PLACES(v, order))
+
+/* Store a quarter of the levels, and note which ones are at least 1 and 2. */
+#define STORE_PART(j, sorted) do { \
+	vec part = sorted; \
+	IN_ORDER(part); \
+	wasm_v128_store(levels + 16 * (j), part); \
+	part = wasm_i8x16_abs(part); \
+	most = wasm_u8x16_max(most, part); \
+	IN_ORDER(most); \
+	one[(j) / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, to_one)) << 16 * ((j) & 1); \
+	two[(j) / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, to_two)) << 16 * ((j) & 1); \
+} while (0)
+
+/* The levels of n blocks, at most 32. Returns a bit for each block with a large
+ * one, that of the last block is the lowest. */
+RELAXED STEP uint32_t
+find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
+{
+	int8_t *levels = b->levels + SQUARE * from;
+	uint64_t *ones = b->masks[0] + from, *twos = b->masks[1] + from;
+	int16_t *means = b->means + from;
+	uint32_t large = 0;
+	for (; n; n--, samples += SIDE, levels += SQUARE, ones++, twos++, means++) {
+		vec x[SIDE], most = wasm_i64x2_const_splat(0);
+		uint32_t one[2] = { 0 }, two[2] = { 0 };
+		levels_of(x, samples, stride, d);
+		wasm_v128_store16_lane(means, x[0], 0);
+		vec by_place[4] = {
+			wasm_i8x16_narrow_i16x8(x[0], x[1]), wasm_i8x16_narrow_i16x8(x[2], x[3]),
+			wasm_i8x16_narrow_i16x8(x[4], x[5]), wasm_i8x16_narrow_i16x8(x[6], x[7]),
+		};
+		IN_ORDER(by_place[0]);
+		IN_ORDER(by_place[1]);
+		IN_ORDER(by_place[2]);
+		IN_ORDER(by_place[3]);
+		const vec to_one = SAME8(127), to_two = SAME8(126);
+		STORE_PART(0, wasm_v128_or(wasm_v128_or(PART(0, ORDER_0), PART(1, ORDER_0)), PART(2, ORDER_0)));
+		STORE_PART(1, wasm_v128_or(wasm_v128_or(PART(0, ORDER_1), PART(1, ORDER_1)), wasm_v128_or(PART(2, ORDER_1), PART(3, ORDER_1))));
+		STORE_PART(2, wasm_v128_or(wasm_v128_or(PART(0, ORDER_2), PART(1, ORDER_2)), wasm_v128_or(PART(2, ORDER_2), PART(3, ORDER_2))));
+		STORE_PART(3, wasm_v128_or(wasm_v128_or(PART(1, ORDER_3), PART(2, ORDER_3)), PART(3, ORDER_3)));
+		*ones = one[0] | (uint64_t) one[1] << 32;
+		*twos = two[0] | (uint64_t) two[1] << 32;
+		const uint32_t found = wasm_i8x16_bitmask(wasm_i8x16_add(most, SAME8(128 - LARGE)));
+		large = 2 * large + ((found + 0xffff) >> 16);
+	}
+	return large;
+}
+
+/* Levels with more than 7 bits lost some of them on their way to bytes. Find
+ * them again. */
+RELAXED STEP void
+keep_large(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
+{
+	int8_t *const levels = b->levels + SQUARE * i;
+	int16_t *const exact = b->large + SQUARE * i;
+	vec x[SIDE];
+	levels_of(x, samples, stride, d);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(exact + SIDE * j, x[j]);
+	for (int from = 0; from < SQUARE; from += 16) {
+		const vec size = wasm_i8x16_abs(wasm_v128_load(levels + from));
+		for (unsigned left = wasm_i8x16_bitmask(wasm_i8x16_add(size, SAME8(128 - LARGE))); left; left &= left - 1) {
+			const int k = from + __builtin_ctz(left), level = exact[PLACE[k]], amount = LARGE | (abs(level) & 3);
+			levels[k] = level < 0 ? -amount : amount;
+		}
+	}
+}
 
 /* A bit for each of 64 bytes which is at least 128 after this addition */
 INLINE uint64_t
@@ -267,62 +488,6 @@ reach(const vec *v, vec more)
 	const uint32_t low = wasm_i8x16_bitmask(wasm_i8x16_add(v[0], more)) | (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(v[1], more)) << 16;
 	const uint32_t high = wasm_i8x16_bitmask(wasm_i8x16_add(v[2], more)) | (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(v[3], more)) << 16;
 	return low | (uint64_t) high << 32;
-}
-
-/* Levels with more than 7 bits lost some of them on their way to bytes. */
-STEP void
-mark_large(int8_t *levels, const int16_t *exact)
-{
-	for (int from = 0; from < SQUARE; from += 16) {
-		const vec size = wasm_i8x16_abs(wasm_v128_load(levels + from));
-		for (unsigned left = wasm_i8x16_bitmask(wasm_i8x16_add(size, SPLAT8(128 - LARGE))); left; left &= left - 1) {
-			const int k = from + __builtin_ctz(left), level = exact[PLACE[k]], amount = LARGE | (abs(level) & 3);
-			levels[k] = level < 0 ? -amount : amount;
-		}
-	}
-}
-
-/* The levels of n blocks from their samples, in the same place */
-RELAXED STEP void
-find_levels(const Blocks *b, int from, int n, const Division *d)
-{
-	int8_t *const all = b->levels;
-	uint64_t *const ones = b->masks[0], *const twos = b->masks[1];
-	for (int i = from; i < from + n; i++) {
-		int8_t *const block = all + SQUARE * i;
-		vec x[8];
-		for (int j = 7; j >= 0; j--)
-			x[j] = wasm_i16x8_load8x8(block + 8 * j);
-		transform_down(x);
-		transpose(x);
-		transform_across(x);
-		for (int j = 7; j >= 0; j--)
-			x[j] = times(times(x[j], wasm_v128_load(d->factor + 8 * j)), wasm_v128_load(d->shift + 8 * j));
-		wasm_v128_store16_lane(b->means + i, x[0], 0);
-		const vec by_place[4] = {
-			wasm_i8x16_narrow_i16x8(x[0], x[1]), wasm_i8x16_narrow_i16x8(x[2], x[3]),
-			wasm_i8x16_narrow_i16x8(x[4], x[5]), wasm_i8x16_narrow_i16x8(x[6], x[7]),
-		};
-		const vec sorted[4] = {
-			wasm_v128_or(wasm_v128_or(PART(0, ORDER_0), PART(1, ORDER_0)), PART(2, ORDER_0)),
-			wasm_v128_or(wasm_v128_or(PART(0, ORDER_1), PART(1, ORDER_1)), wasm_v128_or(PART(2, ORDER_1), PART(3, ORDER_1))),
-			wasm_v128_or(wasm_v128_or(PART(0, ORDER_2), PART(1, ORDER_2)), wasm_v128_or(PART(2, ORDER_2), PART(3, ORDER_2))),
-			wasm_v128_or(wasm_v128_or(PART(1, ORDER_3), PART(2, ORDER_3)), PART(3, ORDER_3)),
-		};
-		vec size[4];
-		for (int j = 3; j >= 0; j--) {
-			wasm_v128_store(block + 16 * j, sorted[j]);
-			size[j] = wasm_i8x16_abs(sorted[j]);
-		}
-		twos[i] = reach(size, SPLAT8(126));
-		ones[i] = reach(size, SPLAT8(127));
-		const vec most = wasm_u8x16_max(wasm_u8x16_max(size[0], size[1]), wasm_u8x16_max(size[2], size[3]));
-		if (__builtin_expect(wasm_i8x16_bitmask(wasm_i8x16_add(most, SPLAT8(128 - LARGE))), 0)) {
-			for (int j = 7; j >= 0; j--)
-				wasm_v128_store(b->large + SQUARE * i + 8 * j, x[j]);
-			mark_large(block, b->large + SQUARE * i);
-		}
-	}
 }
 
 /* Only the finest pictures have scans without the last two bits. */
@@ -349,9 +514,9 @@ find_fourth(const Blocks *b, int from, int n)
  * are larger by 16 or 256. */
 enum {
 	KINDS = 512,
-	/* So many bits of a token are plain. Those for last bits have 32 bits, and all
-	 * others 16. The second one is for scans with everything. */
-	PLAIN = 8, LESS_PLAIN = 7, MORE_PLAIN = 16,
+	/* So many bits of a token are plain, in scans of means, of first bits, of last
+	 * bits and of everything. Those for last bits have 32 bits, and all others 16. */
+	MEAN_PLAIN = 11, PLAIN = 8, MORE_PLAIN = 16, LESS_PLAIN = 7,
 	ZEROS = 0xf0,                  /* 16 zeros */
 	RAW = 15,                      /* + 16 * (number of bits - 1): bits without a code */
 	MEAN = 11,                     /* + 16 * bits of the change of a mean, in a scan with everything */
@@ -410,12 +575,12 @@ meaning_of(int kind, int type)
 {
 	const int set = kind >> 8, high = kind >> 4 & 15, low = kind & 15;
 	const int plain = type == EVERYTHING ? LESS_PLAIN : type == LAST ? MORE_PLAIN : PLAIN;
+	if (type == MEANS)
+		return (Meaning) { high & 1, low, low };
 	if (type == LAST && set)
 		return (Meaning) { 2, 0, low };
 	if (low == RAW)
 		return (Meaning) { NO_CODE, 0, smaller(high + 1, plain) };
-	if (type == MEANS)
-		return (Meaning) { high & 1, low, smaller(low, plain) };
 	if (type == EVERYTHING && low == MEAN)
 		return (Meaning) { set, high, smaller(high, plain) };
 	if (!low)
@@ -445,6 +610,12 @@ count(uint32_t *counts, const uint16_t *t, int n, int plain)
 	}
 	for (; n; n--)
 		counts[*t++ >> plain]++;
+}
+
+STEP void
+count_means(uint32_t *counts, const uint16_t *t, int n)
+{
+	count(counts, t, n, MEAN_PLAIN);
 }
 
 STEP void
@@ -1278,6 +1449,12 @@ pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint
 }
 
 STEP uint8_t *
+pack_means(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
+{
+	return pack(w, tokens, n, bits, end, MEAN_PLAIN);
+}
+
+STEP uint8_t *
 pack_everything(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
 {
 	return pack(w, tokens, n, bits, end, LESS_PLAIN);
@@ -1302,6 +1479,7 @@ write_tokens(BitWriter *w, const uint8_t *tokens, int n, const uint64_t *bits, i
 	for (int now; n; n -= now, tokens += now * token_size(type)) {
 		now = smaller(n, AT_ONCE);
 		const uint8_t *const p = type == EVERYTHING ? pack_everything(w, tokens, now, bits, end)
+			: type == MEANS ? pack_means(w, tokens, now, bits, end)
 			: type == LAST ? pack_last(w, tokens, now, bits, end) : pack_tokens(w, tokens, now, bits, end);
 		if (!add_bytes(w->out, end, (int) (end - p)))
 			return 0;
@@ -1484,6 +1662,8 @@ typedef struct {
 	int across, down;              /* blocks of brightness with a part of the picture */
 	uint8_t steps[2][SQUARE];
 	Division division[2];
+	uint8_t *strip;                /* the samples of a row of MCUs, if they come from pixels */
+	Rows rows_of;
 	Blocks blocks;                 /* of a row of MCUs */
 	uint16_t *tokens;
 	List *list;
@@ -1498,71 +1678,49 @@ first_block(const Writer *w, int component)
 	return component ? (w->per * w->per + component - 1) * w->mcus : 0;
 }
 
+/* One or two rows of pixels to samples. The last 16 columns may be incomplete.
+ * Then the last one goes on. */
 static int
-make_samples(const uint8_t *p, size_t stride, int n, int per, int8_t *samples[COMPONENTS])
+make_samples(const Writer *w, const uint8_t *p, size_t stride, uint8_t *const *to)
 {
-	return per == 2 ? halved_rows(p, stride, n, samples[0], samples[1], samples[2])
-		: whole_rows(p, stride, n, samples[0], samples[1], samples[2]);
-}
-
-/* Two rows of pixels to samples. The last MCU may be incomplete. Then the last
- * column goes on. */
-static int
-make_rows(const Writer *w, const uint8_t *p, size_t stride, int8_t *const start[COMPONENTS])
-{
-	const int side = SIDE * w->per, whole = w->set->width / side, rest = w->set->width % side;
-	int8_t *samples[COMPONENTS] = { start[0], start[1], start[2] };
-	int opaque = make_samples(p, stride, whole, w->per, samples);
+	const Rows *const r = &w->rows_of;
+	const int whole = w->set->width / 16, rest = w->set->width % 16, halved = w->per == 2;
+	int opaque = halved ? halved_rows(p, stride, whole, to[0], r->stride[0], to[1], to[2]) : whole_row(p, whole, to[0], to[1], to[2]);
 	if (!rest)
 		return opaque;
-	uint8_t edge[2][4 * 2 * SIDE];
-	for (int i = 0; i < 2; i++)
-		for (int x = 0; x < side; x++)
-			memcpy(edge[i] + 4 * x, p + i * stride + 4 * (side * whole + (x < rest ? x : rest - 1)), 4);
-	samples[0] += SQUARE * w->per * whole;
-	samples[1] += SQUARE * whole;
-	samples[2] += SQUARE * whole;
-	return make_samples(edge[0], sizeof(edge[0]), 1, w->per, samples) & opaque;
-}
-
-/* The last row of n squares goes on from this one on. */
-static void
-repeat_row(int8_t *samples, int n, int row)
-{
-	for (int i = 0; i < n; i++)
-		for (int j = row; j < SIDE; j++)
-			memcpy(samples + SQUARE * i + SIDE * j, samples + SQUARE * i + SIDE * (row - 1), SIDE);
+	uint8_t edge[2][4 * 16];
+	for (int i = 0; i < w->per; i++)
+		for (int x = 0; x < 16; x++)
+			memcpy(edge[i] + 4 * x, p + i * stride + 4 * (16 * whole + (x < rest ? x : rest - 1)), 4);
+	uint8_t *const y = to[0] + 16 * whole, *const cb = to[1] + 16 / w->per * whole, *const cr = to[2] + 16 / w->per * whole;
+	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y, r->stride[0], cb, cr) : whole_row(edge[0], 1, y, cb, cr)) & opaque;
 }
 
 /* The samples for a row of MCUs. All rows of a component that belong to the
- * picture come from pixels. */
+ * picture come from pixels, and the last one goes on. */
 static void
 read_row(Writer *w, int row)
 {
-	const int width = w->set->width, side = SIDE * w->per, first = side * row;
+	const Rows *const r = &w->rows_of;
+	const int width = w->set->width, per = w->per, side = SIDE * per, first = side * row;
 	const int rows = smaller(w->set->height - first, side);
 	const size_t stride = 4 * (size_t) width;
-	int8_t *const all = w->blocks.levels;
-	for (int y = 0; y < rows; y += 2) {
+	for (int y = 0; y < rows; y += per) {
 		uint8_t *const p = w->pixels + (first + y) * stride;
-		const int more = y + 1 < rows;
-		int8_t *const samples[COMPONENTS] = {
-			all + SQUARE * w->per * w->mcus * (y / SIDE) + SIDE * (y % SIDE),
-			all + SQUARE * first_block(w, 1) + SIDE * (y / w->per),
-			all + SQUARE * first_block(w, 2) + SIDE * (y / w->per),
+		const int more = per == 2 && y + 1 < rows;
+		uint8_t *const to[COMPONENTS] = {
+			r->samples[0] + y * r->stride[0], r->samples[1] + y / per * r->stride[1], r->samples[2] + y / per * r->stride[2],
 		};
-		if (!make_rows(w, p, more ? stride : 0, samples)) {
+		if (!make_samples(w, p, more ? stride : 0, to)) {
 			put_on_white(p, more ? 2 * width : width);
-			make_rows(w, p, more ? stride : 0, samples);
+			make_samples(w, p, more ? stride : 0, to);
 		}
 	}
-	/* There is always an even number of rows now. */
-	const int ready = (rows + 1) / 2 * 2;
-	for (int y = 0; y < w->per; y++)
-		if (ready > SIDE * y && ready < SIDE * (y + 1))
-			repeat_row(all + SQUARE * w->per * w->mcus * y, w->per * w->mcus, ready - SIDE * y);
-	if (ready / w->per < SIDE)
-		repeat_row(all + SQUARE * first_block(w, 1), 2 * w->mcus, ready / w->per);
+	for (int c = 0; c < COMPONENTS; c++) {
+		const int all = c ? SIDE : side, ready = c ? (rows + per - 1) / per : (rows + per - 1) / per * per;
+		for (int y = ready; y < all; y++)
+			memcpy(r->samples[c] + y * r->stride[c], r->samples[c] + (ready - 1) * r->stride[c], r->stride[c]);
+	}
 }
 
 /* Rows of blocks of brightness in this row of MCUs which have a part of the picture */
@@ -1587,53 +1745,132 @@ fill_blocks(const Writer *w, int row)
 		}
 }
 
+/* The levels of a row of n blocks */
+static void
+row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
+{
+	for (int at = 0; at < n; at += CHUNK) {
+		const int now = smaller(n - at, CHUNK);
+		uint32_t large = find_levels(b, from + at, now, samples + SIDE * at, stride, d);
+		for (; large; large &= large - 1) {
+			const int i = at + now - 1 - __builtin_ctz(large);
+			keep_large(b, from + i, samples + SIDE * i, stride, d);
+		}
+	}
+}
+
 static void
 make_levels(Writer *w, int row)
 {
+	const Rows *const r = &w->rows_of;
+	const Blocks *const b = &w->blocks;
 	read_row(w, row);
-	const int bright = first_block(w, 1), colors = 2 * w->mcus;
-	find_levels(&w->blocks, 0, bright, &w->division[0]);
-	find_levels(&w->blocks, bright, colors, &w->division[1]);
+	for (int y = 0; y < rows_in(w, row); y++)
+		row_levels(b, y * w->per * w->mcus, w->across, r->samples[0] + SIDE * y * r->stride[0], r->stride[0], &w->division[0]);
+	for (int c = 1; c < COMPONENTS; c++)
+		row_levels(b, first_block(w, c), w->mcus, r->samples[c], r->stride[c], &w->division[1]);
 	if (w->set->progressive && w->scan[1].plan->low == 2)
-		find_fourth(&w->blocks, 0, bright + colors);
+		find_fourth(b, 0, first_block(w, 3));
 	fill_blocks(w, row);
 }
 
 /* ---- The tokens of a row ---- */
 
-/* A scan with all components, for n MCUs. The blocks of an MCU follow each
- * other in this order: brightness row by row, then both colors. Returns the
- * number of tokens. */
-INLINE int
-mcu_tokens(const Writer *w, Scan *s, int from, int n, int plain)
+/* The tokens for 8 changes of means: 2^11 * bits of the change + its bits */
+typedef struct {
+	vec nibble, low, middle, high, ones, more_ones;
+} MeanTables;
+RELAXED INLINE vec
+mean_kinds(vec change, const MeanTables *k)
+{
+	const vec amount = wasm_i16x8_abs(change);
+	const vec size = wasm_u8x16_max(pick(k->high, wasm_u16x8_shr(amount, 8)), wasm_u8x16_max(
+		pick(k->low, wasm_v128_and(amount, k->nibble)), pick(k->middle, wasm_v128_and(wasm_u16x8_shr(amount, 4), k->nibble))));
+	/* Negative ones are written as one less (T.81, F.1.2.1). */
+	const vec more = wasm_v128_and(wasm_i16x8_shr(change, 15), wasm_v128_or(pick(k->ones, size), wasm_i16x8_shl(pick(k->more_ones, size), 8)));
+	return wasm_i16x8_add(wasm_i16x8_shl(size, MEAN_PLAIN), wasm_i16x8_add(change, more));
+}
+
+/* Store four times a pair of tokens from each vector. */
+INLINE void
+store_pairs(uint16_t *t, vec a, vec b, vec c)
+{
+	const vec low = zip_low32(a, b), high = zip_high32(a, b), c_low = zip_low32(c, c), c_high = zip_high32(c, c);
+	wasm_v128_store(t, low_halves(low, c_low));
+	wasm_v128_store(t + 6, high_halves(low, c_low));
+	wasm_v128_store(t + 12, low_halves(high, c_high));
+	wasm_v128_store(t + 18, high_halves(high, c_high));
+}
+
+/* Lanes 0, 2, 4 and 6 of a, and the others of b */
+#define even_odd(a, b) wasm_i16x8_shuffle(a, b, 0, 9, 2, 11, 4, 13, 6, 15)
+
+/* The means of n MCUs. The blocks of an MCU follow each other in this order:
+ * brightness row by row, then both colors. Each one is written as the change
+ * from the block of its component before it. 24 tokens are made at once, and
+ * the ones behind the end don't matter. Returns the number of tokens. */
+RELAXED STEP int
+mean_tokens(const Writer *w, Scan *s, int from, int n)
+{
+	const MeanTables k = {
+		SPLAT16(15), KEPT8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4), KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8),
+		KEPT8(0, 9, 10, 10, 11, 11, 11, 11, 0, 0, 0, 0, 0, 0, 0, 0),
+		KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, 0, 0, 0, 0), KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 0, 0, 0, 0),
+	};
+	const vec set = wasm_i16x8_const_splat(-32768);
+	const int16_t *y = w->blocks.means + w->per * from, *cb = w->blocks.means + first_block(w, 1) + from, *cr = cb + w->mcus;
+	uint16_t *t = w->tokens;
+	int *const before = s->before;
+	if (w->per == 2) {
+		const int16_t *below = y + 2 * w->mcus;
+		vec last = wasm_i16x8_splat(before[0]), last_colors = wasm_i32x4_splat((before[1] & 0xffff) | before[2] * 65536);
+		for (int i = 0; i < n; i += 4) {
+			const vec upper = wasm_v128_load(y + 2 * i), lower = wasm_v128_load(below + 2 * i);
+			const vec colors = zip_low16(wasm_v128_load64_zero(cb + i), wasm_v128_load64_zero(cr + i));
+			const vec upper_before = even_odd(wasm_u32x4_shr(wasm_i32x4_shuffle(last, lower, 3, 4, 5, 6), 16), wasm_i32x4_shl(upper, 16));
+			const vec lower_before = even_odd(wasm_u32x4_shr(upper, 16), wasm_i32x4_shl(lower, 16));
+			const vec colors_before = wasm_i32x4_shuffle(last_colors, colors, 3, 4, 5, 6);
+			store_pairs(t + 6 * i, mean_kinds(wasm_i16x8_sub(upper, upper_before), &k), mean_kinds(wasm_i16x8_sub(lower, lower_before), &k),
+				wasm_v128_or(mean_kinds(wasm_i16x8_sub(colors, colors_before), &k), set));
+			last = lower;
+			last_colors = colors;
+		}
+		y = below + n;
+	} else {
+		vec last = wasm_i16x8_splat(before[0]), last_blue = wasm_i16x8_splat(before[1]), last_red = wasm_i16x8_splat(before[2]);
+#define CHANGE(now, last) wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14))
+		for (int i = 0; i < n; i += 8) {
+			const vec bright = wasm_v128_load(y + i), blue = wasm_v128_load(cb + i), red = wasm_v128_load(cr + i);
+			const vec a = mean_kinds(CHANGE(bright, last), &k), b = wasm_v128_or(mean_kinds(CHANGE(blue, last_blue), &k), set);
+			const vec c = wasm_v128_or(mean_kinds(CHANGE(red, last_red), &k), set);
+			store_pairs(t + 3 * i, even_odd(a, wasm_i32x4_shl(b, 16)), even_odd(c, a), even_odd(wasm_u32x4_shr(b, 16), c));
+			last = bright;
+			last_blue = blue;
+			last_red = red;
+		}
+	}
+	before[0] = y[n - 1];
+	before[1] = cb[n - 1];
+	before[2] = cr[n - 1];
+	return n * (w->per * w->per + 2);
+}
+
+/* Means and levels of n MCUs, in the same order */
+STEP int
+all_tokens(const Writer *w, Scan *s, int from, int n)
 {
 	const Blocks *const b = &w->blocks;
 	const int per = w->per, bright = per * per;
 	uint16_t *t = w->tokens;
 	for (int mcu = from; mcu < from + n; mcu++)
 		for (int i = 0; i < bright + 2; i++) {
-			const int component = i < bright ? 0 : 1 + i - bright, set = component > 0;
+			const int component = i < bright ? 0 : 1 + i - bright, set = (component > 0) << 8;
 			const int block = i < bright ? i / per * per * w->mcus + per * mcu + i % per : (i * w->mcus) + mcu;
 			const int mean = b->means[block], change = mean - s->before[component];
 			s->before[component] = mean;
-			if (plain == PLAIN)
-				t = put_level(t, set << 4, 0, change, plain);
-			else
-				t = put_levels(put_level(t, set << 8 | MEAN, 4, change, plain), b, block, set << 8);
+			t = put_levels(put_level(t, set | MEAN, 4, change, LESS_PLAIN), b, block, set);
 		}
 	return (int) (t - w->tokens);
-}
-
-STEP int
-mean_tokens(const Writer *w, Scan *s, int from, int n)
-{
-	return mcu_tokens(w, s, from, n, PLAIN);
-}
-
-STEP int
-all_tokens(const Writer *w, Scan *s, int from, int n)
-{
-	return mcu_tokens(w, s, from, n, LESS_PLAIN);
 }
 
 /* Where tokens go: they are always counted first. Then they either wait, or
@@ -1650,7 +1887,9 @@ use_tokens(Scan *s, const void *tokens, int n, const Goal *g)
 	const int type = s->plan->type;
 	if (g->bits)
 		return write_tokens(g->bits, tokens, n, g->codes, type);
-	if (type == LAST)
+	if (type == MEANS)
+		count_means(s->counts, tokens, n);
+	else if (type == LAST)
 		count_last(s->counts, tokens, n);
 	else if (type == EVERYTHING)
 		count_everything(s->counts, tokens, n);
@@ -1678,7 +1917,8 @@ end_run(const Writer *w, Scan *s, const Goal *g)
 static int
 scan_together(const Writer *w, Scan *s, const Goal *g)
 {
-	const int chunk = CHUNK / (w->per * w->per + 2);
+	/* Both kinds of tokens for this many MCUs fit into w->tokens. */
+	const int chunk = s->plan->type == MEANS ? 512 : CHUNK / (w->per * w->per + 2);
 	for (int at = 0; at < w->mcus; at += chunk) {
 		const int n = smaller(w->mcus - at, chunk);
 		if (!use_tokens(s, w->tokens, s->plan->type == MEANS ? mean_tokens(w, s, at, n) : all_tokens(w, s, at, n), g))
@@ -1813,11 +2053,14 @@ new_writer(const JpegSettings *s, uint8_t *pixels)
 		find_steps(w->steps[i], TABLES[i], s->quality);
 		prepare_division(&w->division[i], w->steps[i]);
 	}
-	const size_t blocks = first_block(w, 3);
+	/* Pixels become samples 16 columns at a time. */
+	const size_t blocks = first_block(w, 3), across = (s->width + 15) / 16 * 16, less = across / w->per;
+	w->strip = malloc(SIDE * (w->per * across + 2 * less));
+	w->rows_of = (Rows) { { w->strip, w->strip + side * across, w->strip + side * across + SIDE * less }, { across, less, less } };
 	w->blocks.levels = malloc(blocks * SQUARE + 16);
 	for (int i = 0; i < MASKS; i++)
 		w->blocks.masks[i] = malloc((blocks + 1) * sizeof(uint64_t));
-	w->blocks.means = malloc(blocks * sizeof(int16_t));
+	w->blocks.means = malloc((blocks + 8) * sizeof(int16_t));
 	w->blocks.large = malloc(blocks * SQUARE * sizeof(int16_t));
 	w->tokens = malloc(CHUNK * MOST_TOKENS * sizeof(uint16_t));
 	w->list = malloc(sizeof(*w->list));
@@ -1827,6 +2070,7 @@ new_writer(const JpegSettings *s, uint8_t *pixels)
 static void
 drop_writer(Writer *w)
 {
+	free(w->strip);
 	free(w->blocks.levels);
 	for (int i = 0; i < MASKS; i++)
 		free(w->blocks.masks[i]);
@@ -1868,7 +2112,7 @@ jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out)
 	if (!w)
 		return 0;
 	const Blocks *const b = &w->blocks;
-	const int fine = b->levels && b->masks[0] && b->masks[1] && b->masks[2] && b->means && b->large && w->tokens && w->list && write_file(w, out);
+	const int fine = w->strip && b->levels && b->masks[0] && b->masks[1] && b->masks[2] && b->means && b->large && w->tokens && w->list && write_file(w, out);
 	drop_tokens(w);
 	drop_writer(w);
 	return fine;
