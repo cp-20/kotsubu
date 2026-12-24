@@ -70,8 +70,14 @@ typedef struct {
 
 extern const Style initial_style;
 
-/* Find out the style of an element inside of one with the style `parent`. */
-void find_style(const Sheet *s, const Document *d, uint32_t number, const Style *parent, Style *style);
+/* Find out the style of an element inside of one with the style `parent`. Its
+ * numbers of nodes and its ranges can be anything, so node_at() and text_of()
+ * check them. */
+void find_style(const Sheet *s, const Document *d, uint32_t number, const Style *parent, Style *style)
+PROMISE(
+	needs(SHEET(s) && DOCUMENT(d) && object(parent, sizeof(Style)) && object(style, sizeof(Style)))
+	writes(*style)
+);
 
 /* One of the functions that `filter` can have, like blur(5px) */
 enum {
@@ -84,15 +90,41 @@ typedef struct {
 	uint32_t color;             /* a pixel with straight alpha, for a shadow */
 } Effect;
 /* Returns whether there is a valid one. `s` is the style of the element. */
-int read_effect(Text *t, const Style *s, Effect *e);
+int read_effect(Text *t, const Style *s, Effect *e)
+PROMISE(
+	needs(TEXT(t) && object(s, sizeof(Style)) && object(e, sizeof(Effect)))
+	writes(t->at, *e)
+	gives(FINDS(t))
+	gives(!returned || (e->kind >= EFFECT_BLUR && e->kind <= EFFECT_SEPIA))
+);
 
 /* The name in such a value, at the start of a text. Returns whether there is
  * one. */
-int read_link(Text *t, Range *name);
+int read_link(Text *t, Range *name)
+PROMISE(
+	needs(TEXT(t) && object(name, sizeof(Range)))
+	writes(t->at, *name)
+	gives(FINDS(t))
+);
 /* A number with a unit. `size` is the one of the font. */
-int read_length(Text *t, double size, Length *l);
+int read_length(Text *t, double size, Length *l)
+PROMISE(
+	needs(TEXT(t) && object(l, sizeof(Length)))
+	writes(t->at, *l)
+	gives(FINDS(t))
+);
 /* Set *which to the position of a value in such a list as "butt round square",
- * if it is there. Returns whether it is. */
-int choose(const Document *d, Range value, const char *words, uint8_t *which);
+ * if it is there. Returns whether it is. The list has n characters. */
+int choose_from(const Document *d, Range value, const char *words, size_t n, uint8_t *which)
+PROMISE(
+	needs(TREE(d) && n <= 512 && object(words, n) && object(which, 1))
+	writes(*which)
+);
+/* The same for a list which is a string or an array */
+#define choose(d, value, words, which) choose_from(d, value, words, sizeof(words) - 1, which)
 /* A number or a percentage as a part of 1. Returns whether it is valid. */
-int read_part(const Document *d, Range value, double *part);
+int read_part(const Document *d, Range value, double *part)
+PROMISE(
+	needs(TREE(d) && object(part, sizeof(double)))
+	writes(*part)
+);

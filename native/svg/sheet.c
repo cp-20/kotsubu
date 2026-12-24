@@ -11,20 +11,30 @@ enum { SAME, FIRST, INSIDE, CHILD, NEXT };
 /* Declarations win against each other in this order. */
 enum { ONE_KIND = 1, ONE_CLASS = 1 << 10, ONE_ID = 1 << 20, OF_ELEMENT = 1 << 30, IMPORTANT = 1u << 31 };
 
+/* What a proof has to know about a text in the document, and what changes when
+ * rules are read */
+#define PART_OF(d, t) (within((d)->text, (t).data, (d)->text) && (t).at <= (t).length && (t).length <= (d)->length)
+#define PARTS_STATE(s) (s)->used; (s)->parts != NULL: whole((s)->parts)
+#define SHEET_STATE(s) (s)->count, PARTS_STATE(s); (s)->rules != NULL: whole((s)->rules)
+
 /* ---- Syntax ---- */
 
 /* Skip a character, a string, or a pair of brackets with everything in it. */
 static void
 skip_token(Text *t)
+PROMISE(needs(TEXT(t)) writes(t->at) gives(MOVES_ON(t) && (t->at > before(t->at) || t->at == t->length)))
 {
 	int depth = 0;
-	do {
+	do
+	LOOP(writes(t->at, depth) keeps(READING(t) && depth >= 0 && depth <= t->at - entered(t->at)) lessens(REST(t)))
+	{
 		const int c = next_of(t);
 		if (c < 0)
 			return;
 		t->at++;
 		if (c == '"' || c == '\'') {
 			while (next_of(t) >= 0 && next_of(t) != c)
+			LOOP(writes(t->at) keeps(READING(t)) lessens(REST(t)))
 				t->at++;
 			t->at += t->at < t->length;
 		} else if (c == '(' || c == '[' || c == '{') {
@@ -35,21 +45,54 @@ skip_token(Text *t)
 	} while (depth > 0);
 }
 
+/* The rest of a name, or all of it */
 static Range
 read_word(Text *t)
+PROMISE(
+	needs(TEXT(t))
+	writes(t->at)
+	gives(MOVES_ON(t) && returned.at == before(t->at) && returned.length == t->at - returned.at)
+)
 {
 	const size_t at = t->at;
 	for (int c = next_of(t); is_letter(c) || is_digit(c) || c == '-' || c == '_' || c >= 128; c = next_of(t))
+	LOOP(writes(t->at, c) keeps(READING(t) && (c < 0 || t->at < t->length)) lessens(REST(t)))
 		t->at++;
 	return (Range) { at, t->at - at };
 }
 
+Range
+next_term(Text *t)
+{
+	skip_spaces(t);
+	const size_t at = t->at;
+	while (next_of(t) >= 0 && !is_space(next_of(t)))
+	LOOP(writes(t->at) keeps(READING(t)) lessens(REST(t)))
+		t->at++;
+	return (Range) { at, t->at - at };
+}
+
+/* Skip these small letters if the text goes on with them, small or large. */
+static int
+skip_letters(Text *t, const char *word, size_t n)
+PROMISE(needs(TEXT(t) && n <= 16 && object(word, n)) writes(t->at) gives(MOVES_ON(t)))
+{
+	for (size_t i = 0; i < n; i++, t->at++)
+	LOOP(writes(i, t->at) keeps(i <= n && READING(t)) lessens(n - i))
+		if (next_of(t) < 0 || (next_of(t) | 32) != word[i])
+			return 0;
+	return 1;
+}
+#define SKIP_LETTERS(t, word) skip_letters(t, word, sizeof(word) - 1)
+
 /* The rest of a text without spaces at both ends */
 static Range
 rest_of(Text t)
+PROMISE(needs(t.at <= t.length && t.length <= MOST_TEXT && object(t.data, t.length)) writes())
 {
 	skip_spaces(&t);
 	while (t.length > t.at && is_space(t.data[t.length - 1]))
+	LOOP(writes(t.length) keeps(t.length >= t.at && t.length <= entered(t.length)) lessens(t.length))
 		t.length--;
 	return (Range) { t.at, t.length - t.at };
 }
@@ -58,8 +101,14 @@ rest_of(Text t)
  * is empty if it isn't valid. */
 static int
 read_declaration(Text *t, Range *name, Range *value, int *important)
+PROMISE(
+	needs(TEXT(t) && object(name, sizeof(Range)) && object(value, sizeof(Range)) && object(important, sizeof(int)))
+	writes(t->at, *name, *value, *important)
+	gives(FINDS(t))
+)
 {
 	while (skip_spaces(t), skip(t, ';'))
+	LOOP(writes(t->at) keeps(READING(t)) lessens(REST(t)))
 		;
 	if (next_of(t) < 0)
 		return 0;
@@ -69,7 +118,13 @@ read_declaration(Text *t, Range *name, Range *value, int *important)
 		name->length = 0;
 	const size_t from = t->at;
 	size_t mark = 0;
-	while (next_of(t) >= 0 && next_of(t) != ';') {
+	while (next_of(t) >= 0 && next_of(t) != ';')
+	LOOP(
+		writes(t->at, mark)
+		keeps(READING(t) && (mark == 0 || (mark >= from && mark < t->at)))
+		lessens(REST(t))
+	)
+	{
 		if (next_of(t) == '!')
 			mark = t->at;
 		skip_token(t);
@@ -79,10 +134,7 @@ read_declaration(Text *t, Range *name, Range *value, int *important)
 	if (mark) {
 		Text word = { t->data, mark + 1, t->at };
 		skip_spaces(&word);
-		static const char expected[] = "important";
-		*important = 1;
-		for (int i = 0; i < 9; i++, word.at += word.at < word.length)
-			*important &= (next_of(&word) | 32) == expected[i];
+		*important = SKIP_LETTERS(&word, "important");
 		v.length = mark;
 	}
 	*value = rest_of(v);
@@ -93,25 +145,88 @@ read_declaration(Text *t, Range *name, Range *value, int *important)
 
 /* One of 32 bits for a class or an id */
 static uint32_t
-bit_of(const Document *d, Range r)
+bit_of_name(const Document *d, Range r)
+PROMISE(needs(TREE(d)) writes())
 {
+	const Text t = text_of(d, r);
 	uint32_t hash = 0;
-	for (Text t = text_of(d, r); t.at < t.length; t.at++)
-		hash = (hash + (uint8_t) t.data[t.at]) * 0x9e3779b1;
+	for (size_t i = t.at; i < t.length; i++)
+	COUNTS(i, t.length, hash)
+		hash = (hash + (uint8_t) t.data[i]) * 0x9e3779b1;
 	return 1u << (hash >> 27);
 }
 
+/* The bits of all words in a value */
+static uint32_t
+bits_of_names(const Document *d, Range value)
+PROMISE(needs(TREE(d)) writes())
+{
+	Text t = text_of(d, value);
+	Range term;
+	uint32_t bits = 0;
+	while (term = next_term(&t), term.length)
+	LOOP(writes(t.at, term, bits) keeps(READING(&t)) lessens(REST(&t)))
+		bits |= bit_of_name(d, term);
+	return bits;
+}
+
 static void
-add_part(Sheet *s, Part p)
+add_condition(Sheet *s, Part p)
+PROMISE(needs(SHEET(s)) writes(PARTS_STATE(s)))
 {
 	if (s->used < s->most_used)
 		s->parts[s->used] = p;
 	s->used++;
 }
 
+/* The signs for EQUALS and those behind it. All others have a "=" too. */
+static const char signs[] = "=~|^$*";
+
+/* Read how to compare a value. Returns 0 if there is no such sign. */
+static int
+read_sign(Text *t)
+PROMISE(needs(TEXT(t)) writes(t->at) gives(MOVES_ON(t)))
+{
+	const int c = next_of(t);
+	size_t i = 0;
+	while (i < sizeof(signs) - 1 && signs[i] != c)
+	COUNTS(i, sizeof(signs) - 1)
+		i++;
+	if (i == sizeof(signs) - 1)
+		return 0;
+	t->at++;
+	return !i || skip(t, '=') ? EQUALS + i : 0;
+}
+
+/* Read a name, or a text in quotes. */
+static int
+read_asked(Text *t, Range *value)
+PROMISE(
+	needs(TEXT(t) && object(value, sizeof(Range)))
+	writes(t->at, *value)
+	gives(MOVES_ON(t))
+)
+{
+	skip_spaces(t);
+	const int c = next_of(t);
+	if (c != '"' && c != '\'') {
+		*value = read_word(t);
+		return 1;
+	}
+	const size_t at = t->at;
+	skip_token(t);
+	*value = (Range) { at + 1, t->at - at - 2 };
+	return t->at - at >= 2;
+}
+
 /* What is in the brackets of [name="value"] */
 static int
 read_condition(const Document *d, Text *t, Part *p)
+PROMISE(
+	needs(TREE(d) && object(t, sizeof(Text)) && PART_OF(d, *t) && object(p, sizeof(Part)))
+	writes(t->at, *p)
+	gives(MOVES_ON(t))
+)
 {
 	skip_spaces(t);
 	p->name = read_word(t);
@@ -122,154 +237,191 @@ read_condition(const Document *d, Text *t, Part *p)
 	skip_spaces(t);
 	if (skip(t, ']'))
 		return 1;
-	static const char signs[] = "=~|^$*";
-	const char *sign = next_of(t) > 0 ? strchr(signs, next_of(t)) : NULL;
-	if (!sign)
+	p->test = read_sign(t);
+	if (!p->test || !read_asked(t, &p->value))
 		return 0;
-	p->test = EQUALS + (sign - signs);
-	t->at++;
-	if (p->test != EQUALS && !skip(t, '='))
-		return 0;
-	skip_spaces(t);
-	const int quote = next_of(t);
-	if (quote == '"' || quote == '\'') {
-		const size_t at = t->at;
-		skip_token(t);
-		if (t->at - at < 2)
-			return 0;
-		p->value = (Range) { at + 1, t->at - at - 2 };
-	} else {
-		p->value = read_word(t);
-	}
 	skip_spaces(t);
 	return skip(t, ']');
+}
+
+/* An element which isn't drawn alone, or one in a state */
+static int
+read_state(const Document *d, Text *t)
+PROMISE(
+	needs(TREE(d) && object(t, sizeof(Text)) && PART_OF(d, *t))
+	writes(t->at)
+	gives(MOVES_ON(t))
+)
+{
+	skip(t, ':');
+	const Range word = read_word(t);
+	if (next_of(t) == '(')
+		skip_token(t);
+	return range_is(d, word, "first-child") ? FIRST_CHILD : range_is(d, word, "last-child") ? LAST_CHILD : NEVER;
+}
+
+/* Read one condition of a selector. Returns its weight, or 0 if it isn't
+ * valid. */
+static uint32_t
+read_test(const Document *d, Text *t, Part *p)
+PROMISE(
+	needs(TREE(d) && object(t, sizeof(Text)) && PART_OF(d, *t) && object(p, sizeof(Part)))
+	writes(t->at, *p)
+	gives(FINDS(t))
+)
+{
+	const int c = next_of(t);
+	if (is_letter(c)) {
+		/* Only in front of the other conditions */
+		if (p->joint == SAME)
+			return 0;
+		const size_t at = t->at++;
+		read_word(t);
+		p->test = KIND;
+		p->which = element_named(text_of(d, (Range) { at, t->at - at }));
+		return ONE_KIND;
+	}
+	if (c != '#' && c != '.' && c != '[' && c != ':')
+		return 0;
+	t->at++;
+	if (c == '[')
+		return read_condition(d, t, p) ? ONE_CLASS : 0;
+	if (c == ':') {
+		p->test = read_state(d, t);
+		return ONE_CLASS;
+	}
+	p->test = c == '#' ? EQUALS : HAS_WORD;
+	p->which = c == '#' ? A_ID : A_CLASS;
+	p->value = read_word(t);
+	return c == '#' ? ONE_ID : ONE_CLASS;
 }
 
 /* Read one selector up to a comma or the end. Returns its weight, or 0 if it
  * isn't valid. */
 static uint32_t
 read_selector(Sheet *s, const Document *d, Text *t, uint32_t *hint)
+PROMISE(
+	needs(SHEET(s) && TREE(d) && object(t, sizeof(Text)) && PART_OF(d, *t) && object(hint, sizeof(*hint)))
+	writes(t->at, *hint, PARTS_STATE(s))
+	gives(MOVES_ON(t))
+)
 {
-	uint32_t ids = 0, classes = 0, kinds = 0;
+	uint32_t weight = 0;
 	int joint = FIRST;
 	*hint = 0;
 	skip_spaces(t);
-	for (;;) {
+	for (;;)
+	LOOP(writes(t->at, joint, weight, *hint, PARTS_STATE(s)) keeps(READING(t)) lessens(REST(t)))
+	{
 		Part p = { .joint = joint };
-		const int c = next_of(t);
-		if (is_letter(c) || c == '*') {
-			/* Only in front of the other conditions */
-			if (joint == SAME)
+		if (joint == SAME || !skip(t, '*')) {
+			const uint32_t one = read_test(d, t, &p);
+			if (!one)
 				return 0;
-			if (!skip(t, '*')) {
-				p.test = KIND;
-				p.which = element_named(text_of(d, read_word(t)));
-				kinds++;
-			}
-		} else if (skip(t, '#')) {
-			p.test = EQUALS;
-			p.which = A_ID;
-			p.value = read_word(t);
-			ids++;
-		} else if (skip(t, '.')) {
-			p.test = HAS_WORD;
-			p.which = A_CLASS;
-			p.value = read_word(t);
-			classes++;
-		} else if (skip(t, '[')) {
-			if (!read_condition(d, t, &p))
-				return 0;
-			classes++;
-		} else if (skip(t, ':')) {
-			/* An element which isn't drawn alone, or one in a state */
-			skip(t, ':');
-			const Range word = read_word(t);
-			p.test = range_is(d, word, "first-child") ? FIRST_CHILD : range_is(d, word, "last-child") ? LAST_CHILD : NEVER;
-			if (next_of(t) == '(')
-				skip_token(t);
-			classes++;
-		} else {
+			/* There can be up to 1023 of each. */
+			if ((weight / one & 1023) < 1023)
+				weight += one;
+		}
+		if ((p.which == A_ID || p.which == A_CLASS) && (p.test == EQUALS || p.test == HAS_WORD) && !p.value.length)
 			return 0;
-		}
-		if (p.which == A_ID || p.which == A_CLASS) {
-			if ((p.test == EQUALS || p.test == HAS_WORD) && !p.value.length)
-				return 0;
-		}
 		if (joint != SAME)
 			*hint = 0;
 		if ((p.test == EQUALS && p.which == A_ID) || (p.test == HAS_WORD && p.which == A_CLASS))
-			*hint |= bit_of(d, p.value);
-		add_part(s, p);
+			*hint |= bit_of_name(d, p.value);
+		add_condition(s, p);
 		/* What the next part is about */
 		const size_t at = t->at;
 		skip_spaces(t);
 		joint = t->at > at ? INSIDE : SAME;
 		if (next_of(t) < 0 || next_of(t) == ',')
-			break;
+			return weight + 1;
 		if (skip(t, '>'))
 			joint = CHILD;
 		else if (skip(t, '+'))
 			joint = NEXT;
 		skip_spaces(t);
 	}
-	const uint32_t most = 1023;
-	return (ids < most ? ids : most) * ONE_ID + (classes < most ? classes : most) * ONE_CLASS + (kinds < most ? kinds : most) * ONE_KIND + 1;
+}
+
+/* Add a rule for each selector in a list, or none of them if one isn't valid. */
+static void
+add_rules(Sheet *s, const Document *d, Text selectors, Range declarations)
+PROMISE(
+	needs(SHEET(s) && TREE(d) && PART_OF(d, selectors))
+	writes(SHEET_STATE(s))
+)
+{
+	const uint32_t count = s->count;
+	do
+	LOOP(writes(selectors.at, SHEET_STATE(s)) keeps(READING(&selectors)) lessens(REST(&selectors)))
+	{
+		Rule r = { .first = s->used, .declarations = declarations };
+		r.weight = read_selector(s, d, &selectors, &r.hint);
+		r.count = s->used - r.first;
+		if (!r.weight) {
+			s->count = count;
+			return;
+		}
+		if (s->count < s->most_rules)
+			s->rules[s->count] = r;
+		s->count++;
+	} while (skip(&selectors, ','));
 }
 
 static void
 read_rules(Sheet *s, const Document *d, Text t)
+PROMISE(
+	needs(SHEET(s) && TREE(d) && PART_OF(d, t))
+	writes(SHEET_STATE(s))
+)
 {
-	while (skip_spaces(&t), next_of(&t) >= 0) {
+	while (skip_spaces(&t), next_of(&t) >= 0)
+	LOOP(writes(t.at, SHEET_STATE(s)) keeps(READING(&t)) lessens(REST(&t)))
+	{
 		const int at_rule = next_of(&t) == '@';
 		Text selectors = { t.data, t.at, t.at };
 		while (next_of(&t) >= 0 && next_of(&t) != '{' && !(at_rule && next_of(&t) == ';'))
+		LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
 			skip_token(&t);
 		selectors.length = t.at;
-		Text block = { t.data, t.at + 1, t.at + 1 };
+		const size_t from = t.at + 1;
 		if (next_of(&t) < 0)
 			return;
 		skip_token(&t);
 		if (at_rule)
 			continue;
-		block.length = t.at - (t.at > block.at && t.data[t.at - 1] == '}');
-		/* All rules of a list are left out if one isn't valid. */
-		const uint32_t before = s->count;
-		do {
-			Rule r = { .first = s->used, .declarations = { block.at, block.length - block.at } };
-			r.weight = read_selector(s, d, &selectors, &r.hint);
-			r.count = s->used - r.first;
-			if (!r.weight) {
-				s->count = before;
-				break;
-			}
-			if (s->count < s->most_rules)
-				s->rules[s->count] = r;
-			s->count++;
-		} while (skip(&selectors, ','));
+		const size_t to = t.at - (t.at > from && t.data[t.at - 1] == '}');
+		add_rules(s, d, selectors, (Range) { from, to - from });
 	}
+}
+
+/* Whether a style element has rules, and they are for pictures */
+static int
+is_used(const Document *d, const Node *n)
+PROMISE(needs(TREE(d) && NODE(d, n)) writes())
+{
+	const Attribute *type = find_attribute(d, n, A_TYPE), *media = find_attribute(d, n, A_MEDIA);
+	if (type && type->value.length) {
+		Text t = text_of(d, type->value);
+		if (!SKIP_LETTERS(&t, "text/css") || !at_end(&t))
+			return 0;
+	}
+	return !media || !media->value.length || range_is(d, media->value, "all") || range_is(d, media->value, "screen");
 }
 
 static void
 read_sheets(Sheet *s, const Document *d)
+PROMISE(
+	needs(SHEET(s) && TREE(d))
+	writes(SHEET_STATE(s))
+)
 {
 	s->count = s->used = 0;
-	for (uint32_t i = 1; i < d->count; i++) {
+	for (uint32_t i = 1; i < d->count; i++)
+	COUNTS(i, d->count, SHEET_STATE(s))
+	{
 		const Node *n = node_at(d, i);
-		if (n->kind != E_STYLE || !n->child)
-			continue;
-		const Attribute *type = find_attribute(d, n, A_TYPE), *media = find_attribute(d, n, A_MEDIA);
-		if (type && type->value.length) {
-			/* In small or large letters */
-			Text t = text_of(d, type->value);
-			const char *word = "text/css";
-			while (*word && next_of(&t) >= 0 && (next_of(&t) | 32) == (*word | 32)) {
-				word++;
-				t.at++;
-			}
-			if (*word || !at_end(&t))
-				continue;
-		}
-		if (media && media->value.length && !range_is(d, media->value, "all") && !range_is(d, media->value, "screen"))
+		if (n->kind != E_STYLE || !n->child || !is_used(d, n))
 			continue;
 		const Node *words = node_at(d, n->child);
 		read_rules(s, d, text_of(d, (Range) { words->first, words->count }));
@@ -284,6 +436,9 @@ open_sheet(Sheet *s, const Document *d)
 	read_sheets(s, d);
 	if (!s->count)
 		return 1;
+	/* There is never more than one for each character. */
+	if (s->count > MOST_TEXT || s->used > MOST_TEXT)
+		return 0;
 	s->rules = malloc(sizeof(Rule) * s->count);
 	s->parts = malloc(sizeof(Part) * s->used);
 	if (!s->rules || !s->parts)
@@ -307,6 +462,7 @@ close_sheet(Sheet *s)
 /* The node around this one. Its number is always smaller. */
 static uint32_t
 node_around(const Document *d, uint32_t number)
+PROMISE(needs(TREE(d)) writes() gives(returned == 0 || returned < number))
 {
 	const uint32_t parent = node_at(d, number)->parent;
 	return parent < number ? parent : 0;
@@ -317,10 +473,13 @@ node_around(const Document *d, uint32_t number)
  * beside it. */
 static uint32_t
 element_before(const Document *d, uint32_t number)
+PROMISE(needs(TREE(d)) writes() gives(returned == 0 || returned < number))
 {
 	const uint32_t parent = node_around(d, number);
 	uint32_t i = number ? number - 1 : 0;
-	while (i > parent) {
+	while (i > parent)
+	LOOP(writes(i) keeps(i <= entered(i)) lessens(i))
+	{
 		const Node *n = node_at(d, i);
 		if (n->parent != parent)
 			i = node_around(d, i);
@@ -335,8 +494,11 @@ element_before(const Document *d, uint32_t number)
 /* The next element behind this one with the same parent, or 0 */
 static uint32_t
 element_behind(const Document *d, uint32_t number)
+PROMISE(needs(TREE(d)) writes())
 {
-	for (uint32_t i = node_at(d, number)->next, last = number; i > last && i < d->count; i = node_at(d, i)->next) {
+	for (uint32_t i = node_at(d, number)->next, last = number; i > last && i < d->count; i = node_at(d, i)->next)
+	LOOP(writes(i, last) keeps(1) lessens(UINT32_MAX - last))
+	{
 		if (node_at(d, i)->kind > E_WORDS)
 			return i;
 		last = i;
@@ -344,45 +506,82 @@ element_behind(const Document *d, uint32_t number)
 	return 0;
 }
 
+/* Whether this text is somewhere in a value, */
 static int
-value_matches(const Document *d, Range value, Range asked, int test)
+contains(const Document *d, Range value, Range asked)
+PROMISE(needs(TREE(d)) writes())
 {
 	const Text a = text_of(d, asked);
 	Text v = text_of(d, value);
+	const size_t n = a.length - a.at;
+	for (; n && v.length - v.at >= n; v.at++)
+	LOOP(writes(v.at) keeps(READING(&v)) lessens(REST(&v)))
+		if (!memcmp(v.data + v.at, a.data + a.at, n))
+			return 1;
+	return 0;
+}
+
+/* or is one of its words */
+static int
+has_term(const Document *d, Range value, Range asked)
+PROMISE(needs(TREE(d)) writes())
+{
+	Text v = text_of(d, value);
+	Range term;
+	while (term = next_term(&v), term.length)
+	LOOP(writes(v.at, term) keeps(READING(&v)) lessens(REST(&v)))
+		if (same_range(d, term, asked))
+			return 1;
+	return 0;
+}
+
+static int
+value_matches(const Document *d, Range value, Range asked, int test)
+PROMISE(needs(TREE(d)) writes())
+{
+	const Text a = text_of(d, asked), v = text_of(d, value);
 	const size_t n = a.length - a.at, length = v.length - v.at;
-	const char *word = a.data + a.at;
 	switch (test) {
 	case EXISTS:
 		return 1;
 	case EQUALS:
-		return length == n && !memcmp(v.data + v.at, word, n);
-	case STARTS:
-		return n && length >= n && !memcmp(v.data + v.at, word, n);
-	case ENDS:
-		return n && length >= n && !memcmp(v.data + v.length - n, word, n);
-	case HAS_LANGUAGE:
-		return length >= n && !memcmp(v.data + v.at, word, n) && (length == n || v.data[v.at + n] == '-');
-	case CONTAINS:
-		for (; n && v.length - v.at >= n; v.at++)
-			if (!memcmp(v.data + v.at, word, n))
-				return 1;
-		return 0;
+		return same_range(d, value, asked);
 	case HAS_WORD:
-		while (skip_spaces(&v), v.at < v.length) {
-			const size_t from = v.at;
-			while (v.at < v.length && !is_space(v.data[v.at]))
-				v.at++;
-			if (v.at - from == n && !memcmp(v.data + from, word, n))
-				return 1;
-		}
-		return 0;
+		return has_term(d, value, asked);
+	case HAS_LANGUAGE:
+		return length >= n && same_range(d, (Range) { v.at, n }, asked) && (length == n || v.data[v.at + n] == '-');
+	case STARTS:
+		return n && length >= n && same_range(d, (Range) { v.at, n }, asked);
+	case ENDS:
+		return n && length >= n && same_range(d, (Range) { v.length - n, n }, asked);
+	case CONTAINS:
+		return contains(d, value, asked);
 	default:
 		return 0;
 	}
 }
 
 static int
+attribute_matches(const Document *d, const Part *p, const Node *n)
+PROMISE(needs(TREE(d) && object(p, sizeof(Part)) && NODE(d, n)) writes())
+{
+	if (p->which < A_OTHER) {
+		const Attribute *a = find_attribute(d, n, p->which);
+		return a && value_matches(d, a->value, p->value, p->test);
+	}
+	for (uint32_t i = 0; i < n->count; i++)
+	COUNTS(i, n->count)
+	{
+		const Attribute *a = attribute_at(d, n, i);
+		if (a->name == A_OTHER && same_range(d, (Range) { a->value.at, a->prefix }, p->name))
+			return value_matches(d, (Range) { a->value.at + a->prefix, a->value.length - a->prefix }, p->value, p->test);
+	}
+	return 0;
+}
+
+static int
 part_matches(const Document *d, const Part *p, uint32_t number)
+PROMISE(needs(TREE(d) && object(p, sizeof(Part))) writes())
 {
 	const Node *n = node_at(d, number);
 	switch (p->test) {
@@ -397,35 +596,33 @@ part_matches(const Document *d, const Part *p, uint32_t number)
 	case NEVER:
 		return 0;
 	default:
-		break;
+		return attribute_matches(d, p, n);
 	}
-	if (p->which < A_OTHER) {
-		const Attribute *a = find_attribute(d, n, p->which);
-		return a && value_matches(d, a->value, p->value, p->test);
-	}
-	for (uint32_t i = 0; i < n->count; i++) {
-		const Attribute *a = attribute_at(d, n, i);
-		if (a->name == A_OTHER && same_range(d, (Range) { a->value.at, a->prefix }, p->name))
-			return value_matches(d, (Range) { a->value.at + a->prefix, a->value.length - a->prefix }, p->value, p->test);
-	}
-	return 0;
 }
 
 static int
-rule_matches(const Sheet *s, const Document *d, const Rule *r, uint32_t number)
+rule_matches(const Sheet *s, const Document *d, uint32_t rule, uint32_t number)
+PROMISE(needs(SHEET(s) && TREE(d) && rule < s->most_rules) writes())
 {
-	if (r->count > s->used || r->first > s->used - r->count)
+	const Rule *r = &s->rules[rule];
+	if (r->count > s->most_used || r->first > s->most_used - r->count)
 		return 0;
 	uint32_t left = r->count, element = number;
 	/* After a failure, go on with an element further outside. The last choice
 	 * is the only one that matters, since all others were the closest ones. */
 	uint32_t again = 0, left_again = 0;
-	while (left) {
+	while (left)
+	LOOP(
+		writes(left, element, again, left_again)
+		keeps(left <= r->count && left_again <= r->count && (!again || element <= again))
+		lessens(again ? again : element ? UINT32_MAX : 0, left)
+	)
+	{
 		const Part *p = &s->parts[r->first + left - 1];
 		if (element && part_matches(d, p, element)) {
 			left--;
 			if (p->joint == INSIDE || p->joint == CHILD)
-				element = node_at(d, element)->parent;
+				element = node_around(d, element);
 			else if (p->joint == NEXT)
 				element = element_before(d, element);
 			if (p->joint == INSIDE) {
@@ -435,7 +632,7 @@ rule_matches(const Sheet *s, const Document *d, const Rule *r, uint32_t number)
 		} else {
 			if (!again)
 				return 0;
-			again = element = node_at(d, again)->parent;
+			again = element = node_around(d, again);
 			left = left_again;
 		}
 	}
@@ -444,11 +641,20 @@ rule_matches(const Sheet *s, const Document *d, const Rule *r, uint32_t number)
 
 /* ---- Properties ---- */
 
+/* What these functions have in common */
+#define ADDS_TO(d, p) PROMISE( \
+	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p)) \
+	writes(*p) \
+	gives(PROPERTIES(p)) \
+)
+
 static void
 give(const Document *d, Properties *p, int name, Range value, uint32_t weight)
+ADDS_TO(d, p)
 {
 	int i = 0;
 	while (i < p->count && p->given[i].name != name)
+	COUNTS(i, p->count)
 		i++;
 	if (i == MOST_PROPERTIES)
 		return;
@@ -470,81 +676,110 @@ give(const Document *d, Properties *p, int name, Range value, uint32_t weight)
 	*old = (Property) { value, weight, name, valid };
 }
 
+/* What `font` sets: all of these properties */
+enum { FONT_STYLE, FONT_VARIANT, FONT_WEIGHT, FONT_STRETCH, FONT_KERNING, FONT_SIZE, FONT_FAMILY, FONT_PARTS };
+static const uint16_t font_parts[FONT_PARTS] = {
+	A_FONT_STYLE, A_FONT_VARIANT, A_FONT_WEIGHT, A_FONT_STRETCH, A_FONT_KERNING, A_FONT_SIZE, A_FONT_FAMILY,
+};
+/* The words that can come in front of the size */
+static const struct {
+	char text[16];
+	uint8_t length, part;
+} font_words[] = {
+#define X(text, part) { text, sizeof(text) - 1, part }
+	X("small-caps", FONT_VARIANT), X("italic", FONT_STYLE), X("oblique", FONT_STYLE), X("bold", FONT_WEIGHT),
+	X("bolder", FONT_WEIGHT), X("lighter", FONT_WEIGHT), X("ultra-condensed", FONT_STRETCH),
+	X("extra-condensed", FONT_STRETCH), X("condensed", FONT_STRETCH), X("semi-condensed", FONT_STRETCH),
+	X("semi-expanded", FONT_STRETCH), X("expanded", FONT_STRETCH), X("extra-expanded", FONT_STRETCH),
+	X("ultra-expanded", FONT_STRETCH),
+#undef X
+};
+
+/* Which part of a font a word is. Everything unknown is the size. */
+static int
+font_part(const Document *d, Range word)
+PROMISE(needs(TREE(d)) writes() gives(returned >= 0 && returned < FONT_PARTS))
+{
+	const size_t count = sizeof(font_words) / sizeof(font_words[0]);
+	for (size_t i = 0; i < count; i++)
+	COUNTS(i, count)
+		if (range_has(d, word, font_words[i].text, font_words[i].length))
+			return font_words[i].part;
+	/* Weights are numbers without a unit. */
+	const Text t = text_of(d, word);
+	return t.length - t.at == 3 && is_digit(t.data[t.at]) && t.data[t.at + 1] == '0' && t.data[t.at + 2] == '0' ? FONT_WEIGHT : FONT_SIZE;
+}
+
 /* Set the parts of a font, like "italic bold 12px/1.5 sans-serif". */
 static void
 give_font(const Document *d, Properties *p, Range value, uint32_t weight)
+ADDS_TO(d, p)
 {
-	static const struct {
-		char name[16];
-		int property;
-	} words[] = {
-		{ "small-caps", A_FONT_VARIANT }, { "italic", A_FONT_STYLE }, { "oblique", A_FONT_STYLE }, { "bold", A_FONT_WEIGHT },
-		{ "bolder", A_FONT_WEIGHT }, { "lighter", A_FONT_WEIGHT }, { "ultra-condensed", A_FONT_STRETCH },
-		{ "extra-condensed", A_FONT_STRETCH }, { "condensed", A_FONT_STRETCH }, { "semi-condensed", A_FONT_STRETCH },
-		{ "semi-expanded", A_FONT_STRETCH }, { "expanded", A_FONT_STRETCH }, { "extra-expanded", A_FONT_STRETCH },
-		{ "ultra-expanded", A_FONT_STRETCH },
-	};
-	static const uint16_t parts[] = { A_FONT_STYLE, A_FONT_VARIANT, A_FONT_WEIGHT, A_FONT_STRETCH, A_FONT_KERNING, A_FONT_SIZE, A_FONT_FAMILY };
 	Text t = text_of(d, value);
-	Range found[4] = { 0 }, size = { 0 };
-	while (!size.length) {
+	Range found[FONT_PARTS] = { 0 };
+	while (!found[FONT_SIZE].length)
+	LOOP(writes(t.at, whole(found)) keeps(READING(&t)) lessens(REST(&t)))
+	{
 		skip_spaces(&t);
 		const size_t at = t.at;
 		while (next_of(&t) >= 0 && !is_space(next_of(&t)) && next_of(&t) != '/')
+		LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
 			t.at++;
 		const Range word = { at, t.at - at };
 		if (!word.length)
 			return;
-		int property = A_FONT_SIZE;
-		if (range_is(d, word, "normal"))
-			continue;
-		for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
-			if (range_is(d, word, words[i].name))
-				property = words[i].property;
-		/* Weights are numbers without a unit. */
-		if (word.length == 3 && is_digit(t.data[at]) && t.data[at + 1] == '0' && t.data[at + 2] == '0')
-			property = A_FONT_WEIGHT;
-		if (property == A_FONT_SIZE)
-			size = word;
-		for (int i = 0; i < 4; i++)
-			if (parts[i] == property)
-				found[i] = word;
+		if (!range_is(d, word, "normal"))
+			found[font_part(d, word)] = word;
 	}
+	/* The height of the lines doesn't matter. */
 	skip_spaces(&t);
-	if (skip(&t, '/')) {
-		skip_spaces(&t);
-		while (next_of(&t) >= 0 && !is_space(next_of(&t)))
-			t.at++;
-	}
-	const Range family = rest_of(t);
-	if (!family.length)
+	if (skip(&t, '/'))
+		next_term(&t);
+	found[FONT_FAMILY] = rest_of(t);
+	if (!found[FONT_FAMILY].length)
 		return;
-	for (int i = 0; i < 4; i++)
-		give(d, p, parts[i], found[i], weight);
-	give(d, p, A_FONT_KERNING, (Range) { 0 }, weight);
-	give(d, p, A_FONT_SIZE, size, weight);
-	give(d, p, A_FONT_FAMILY, family, weight);
+	for (int i = 0; i < FONT_PARTS; i++)
+	LOOP(writes(i, *p) keeps(i >= 0 && i <= FONT_PARTS && PROPERTIES(p)) lessens(FONT_PARTS - i))
+		give(d, p, font_parts[i], found[i], weight);
+}
+
+/* The property with this name, in small or large letters, or -1 */
+static int
+property_named(const Document *d, Range name)
+PROMISE(needs(TREE(d)) writes())
+{
+	const Text t = text_of(d, name);
+	const size_t length = t.length - t.at;
+	char lower[32];
+	if (length > sizeof(lower))
+		return -1;
+	for (size_t i = 0; i < length; i++)
+	COUNTS(i, length, whole(lower))
+	{
+		const char c = t.data[t.at + i];
+		lower[i] = c >= 'A' && c <= 'Z' ? c | 32 : c;
+	}
+	return attribute_named(lower, length);
 }
 
 static void
 give_declarations(const Document *d, Properties *p, Range declarations, uint32_t weight)
+ADDS_TO(d, p)
 {
 	Text t = text_of(d, declarations);
 	Range name, value;
 	int important;
-	while (read_declaration(&t, &name, &value, &important)) {
-		/* Names can have upper case letters here. */
-		char lower[32];
-		const Text n = text_of(d, name);
-		const size_t length = n.length - n.at;
-		if (!length || length > sizeof(lower) || !value.length)
-			continue;
-		for (size_t i = 0; i < length; i++) {
-			const char c = n.data[n.at + i];
-			lower[i] = c >= 'A' && c <= 'Z' ? c | 32 : c;
-		}
-		const int known = attribute_named(lower, length);
+	while (read_declaration(&t, &name, &value, &important))
+	LOOP(
+		writes(t.at, name, value, important, *p)
+		keeps(READING(&t) && PROPERTIES(p))
+		lessens(REST(&t))
+	)
+	{
+		const int known = property_named(d, name);
 		const uint32_t w = weight | (important ? IMPORTANT : 0);
+		if (!value.length)
+			continue;
 		if (known == A_MARKER) {
 			give(d, p, A_MARKER_START, value, w);
 			give(d, p, A_MARKER_MID, value, w);
@@ -557,6 +792,34 @@ give_declarations(const Document *d, Properties *p, Range declarations, uint32_t
 	}
 }
 
+/* Take the attributes of an element. Returns the bits of its id and classes,
+ * and its own declarations. */
+static uint32_t
+give_attributes(const Document *d, Properties *p, const Node *n, Range *style)
+PROMISE(
+	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p) && NODE(d, n) && object(style, sizeof(Range)))
+	writes(*p, *style)
+	gives(PROPERTIES(p))
+)
+{
+	uint32_t bits = 0;
+	for (uint32_t i = 0; i < n->count; i++)
+	LOOP(writes(i, bits, *p, *style) keeps(i <= n->count && PROPERTIES(p)) lessens(n->count - i))
+	{
+		const Attribute *a = attribute_at(d, n, i);
+		const int holds = attribute_holds(a->name);
+		if (a->name == A_STYLE)
+			*style = a->value;
+		else if (a->name == A_ID)
+			bits |= bit_of_name(d, a->value);
+		else if (a->name == A_CLASS)
+			bits |= bits_of_names(d, a->value);
+		else if (holds & PROPERTY && !(holds & SHEET) && a->value.length)
+			give(d, p, a->name, a->value, 0);
+	}
+	return bits;
+}
+
 void
 find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *p)
 {
@@ -564,30 +827,14 @@ find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *
 	p->count = 0;
 	if (n->kind <= E_WORDS)
 		return;
-	uint32_t bits = 0;
-	const Attribute *style = NULL;
-	for (uint32_t i = 0; i < n->count; i++) {
-		const Attribute *a = attribute_at(d, n, i);
-		const int holds = attribute_holds(a->name);
-		if (a->name == A_STYLE)
-			style = a;
-		else if (a->name == A_ID)
-			bits |= bit_of(d, a->value);
-		else if (a->name == A_CLASS)
-			for (Text t = text_of(d, a->value); skip_spaces(&t), t.at < t.length;) {
-				const size_t at = t.at;
-				while (t.at < t.length && !is_space(t.data[t.at]))
-					t.at++;
-				bits |= bit_of(d, (Range) { at, t.at - at });
-			}
-		else if (holds & PROPERTY && !(holds & SHEET) && a->value.length)
-			give(d, p, a->name, a->value, 0);
-	}
-	for (uint32_t i = 0; i < s->count && i < s->most_rules; i++) {
+	Range style = { 0 };
+	const uint32_t bits = give_attributes(d, p, n, &style);
+	for (uint32_t i = 0; i < s->count && i < s->most_rules; i++)
+	LOOP(writes(i, *p) keeps(i <= s->most_rules && PROPERTIES(p)) lessens(s->most_rules - i))
+	{
 		const Rule *r = &s->rules[i];
-		if (!(r->hint & ~bits) && rule_matches(s, d, r, number))
+		if (!(r->hint & ~bits) && rule_matches(s, d, i, number))
 			give_declarations(d, p, r->declarations, r->weight);
 	}
-	if (style)
-		give_declarations(d, p, style->value, OF_ELEMENT);
+	give_declarations(d, p, style, OF_ELEMENT);
 }

@@ -51,7 +51,7 @@ find_word(const Scene *s, const Node *n, int name, const char *words, int missin
 	const Attribute *a = find_attribute(s->document, n, name);
 	uint8_t which = (uint8_t) missing;
 	if (a)
-		choose(s->document, a->value, words, &which);
+		choose_from(s->document, a->value, words, strlen(words), &which);
 	return which;
 }
 

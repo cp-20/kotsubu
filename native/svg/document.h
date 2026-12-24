@@ -52,28 +52,56 @@ typedef struct {
 	uint32_t slots;             /* of the table, a power of two */
 } Document;
 
-/* What a proof has to know about a document */
-#define DOCUMENT(d) (object(d, sizeof(Document)) && \
+/* What a proof has to know about a document while it is read: Its arrays stay
+ * where they are. What is in them can be anything, so node_at(), attribute_at()
+ * and text_of() check that. */
+#define TREE(d) (object(d, sizeof(Document)) && ARRAYS(d))
+#define ARRAYS(d) ( \
 	(d)->most_text >= 1 && (d)->most_text <= MOST_TEXT && object((d)->text, (d)->most_text) && \
 	(d)->most_nodes >= 1 && (d)->most_nodes <= MOST_TEXT && object((d)->nodes, sizeof(Node) * (d)->most_nodes) && \
 	(d)->most_given >= 1 && (d)->most_given <= MOST_TEXT && object((d)->attributes, sizeof(Attribute) * (d)->most_given) && \
 	COUNTED(d))
 #define COUNTED(d) ((d)->length <= (d)->most_text && (d)->count >= 1 && (d)->count <= (d)->most_nodes && (d)->given <= (d)->most_given)
+/* A complete one also has the table of names. */
+#define DOCUMENT(d) (TREE(d) && TABLE(d))
+#define TABLE(d) ((d)->slots >= 1 && (d)->slots <= 4 * MOST_TEXT && object((d)->names, sizeof(uint32_t) * (d)->slots))
+/* These point to a node and to an attribute of it. */
+#define NODE(d, n) within((d)->nodes, n, (d)->nodes + (d)->count - 1)
+#define ATTRIBUTE(d, a) within((d)->attributes, a, (d)->attributes + (d)->most_given - 1)
+/* Nothing, or a block that free() accepts */
+#define BLOCK(p) ((p) == NULL || object(p, 0))
 
 /* Read a file. Takes over `text`, which malloc() has returned. Returns an HTTP
  * status, or 0. Call close_document() in any case. */
-int open_document(Document *d, char *text, size_t length);
-void close_document(Document *d);
+int open_document(Document *d, char *text, size_t length)
+PROMISE(
+	needs(object(d, sizeof(Document)) && object(text, length))
+	writes(*d, heap)
+	frees(text)
+	gives(returned ? !d->text && !d->nodes && !d->attributes && !d->names : ARRAYS(d) && TABLE(d))
+);
+void close_document(Document *d)
+PROMISE(
+	needs(object(d, sizeof(Document)) && BLOCK(d->text) && BLOCK(d->nodes) && BLOCK(d->attributes) && BLOCK(d->names))
+	writes(*d, heap)
+	frees(d->text, d->nodes, d->attributes, d->names)
+	gives(!d->text && !d->nodes && !d->attributes && !d->names)
+);
 /* The document as a file again, without needless spaces. Free it with free(). */
-char *write_document(const Document *d, size_t *length);
+char *write_document(const Document *d, size_t *length)
+PROMISE(
+	needs(TREE(d) && object(length, sizeof(*length)))
+	writes(*length, heap)
+	gives(returned == NULL || object(returned, *length))
+);
 
 /* A node with this number. It is the document if there is no such node. */
 static inline const Node *
 node_at(const Document *d, uint32_t number)
 PROMISE(
-	needs(DOCUMENT(d))
+	needs(TREE(d))
 	writes()
-	gives(within(d->nodes, returned, d->nodes + d->count - 1))
+	gives(NODE(d, returned))
 )
 {
 	return &d->nodes[number < d->count ? number : 0];
@@ -83,7 +111,7 @@ PROMISE(
 static inline Text
 text_of(const Document *d, Range r)
 PROMISE(
-	needs(DOCUMENT(d))
+	needs(TREE(d))
 	writes()
 	gives(returned.at <= returned.length && returned.length <= d->length && within(d->text, returned.data, d->text))
 )
@@ -92,33 +120,59 @@ PROMISE(
 	return (Text) { d->text, inside ? r.at : 0, inside ? r.at + r.length : 0 };
 }
 
+/* An attribute of a node. It is any other one if there are fewer. */
 static inline const Attribute *
 attribute_at(const Document *d, const Node *n, uint32_t i)
+PROMISE(
+	needs(TREE(d) && NODE(d, n))
+	writes()
+	gives(ATTRIBUTE(d, returned))
+)
 {
 	return &d->attributes[n->first < d->given && i < d->given - n->first ? n->first + i : 0];
 }
 
+/* Whether a part of the text is this one */
 static inline int
-range_is(const Document *d, Range r, const char *word)
+range_has(const Document *d, Range r, const char *word, size_t n)
+PROMISE(needs(TREE(d) && n <= 64 && object(word, n)) writes())
 {
 	const Text t = text_of(d, r);
-	const size_t n = strlen(word);
 	return t.length - t.at == n && !memcmp(t.data + t.at, word, n);
 }
+#define range_is(d, r, word) range_has(d, r, "" word, sizeof("" word) - 1)
 
 static inline int
 same_range(const Document *d, Range a, Range b)
+PROMISE(needs(TREE(d)) writes())
 {
 	const Text t = text_of(d, a), u = text_of(d, b);
 	return t.length - t.at == u.length - u.at && !memcmp(t.data + t.at, u.data + u.at, t.length - t.at);
 }
 
 /* The value of an attribute, or NULL */
-const Attribute *find_attribute(const Document *d, const Node *node, int name);
+const Attribute *find_attribute(const Document *d, const Node *node, int name)
+PROMISE(
+	needs(TREE(d) && NODE(d, node))
+	writes()
+	gives(returned == NULL || ATTRIBUTE(d, returned))
+);
 /* The number of an attribute, or -1 */
-int attribute_named(const char *name, size_t length);
-int attribute_holds(int name);
+int attribute_named(const char *name, size_t length)
+PROMISE(
+	needs(length <= MOST_TEXT && object(name, length))
+	writes()
+	gives(returned >= -1 && returned < A_OTHER)
+);
+int attribute_holds(int name)
+PROMISE(needs(1) writes());
 /* The kind of an element, or E_WORDS if there is none with this name */
-int element_named(Text name);
+int element_named(Text name)
+PROMISE(
+	needs(name.at <= name.length && name.length <= MOST_TEXT && object(name.data, name.length))
+	writes()
+	gives(returned >= E_WORDS && returned < KINDS)
+);
 /* The first node with this id, or 0 */
-uint32_t node_named(const Document *d, Range id);
+uint32_t node_named(const Document *d, Range id)
+PROMISE(needs(DOCUMENT(d)) writes());
