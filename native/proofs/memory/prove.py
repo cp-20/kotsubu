@@ -197,7 +197,11 @@ def main():
         if missing := set(options.names) - chosen.keys():
             raise SystemExit(f"No promise for {', '.join(sorted(missing))}" + "".join(f"\n{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error))
         if not options.trace:
-            for name, good, text, _ in pool.map(lambda n: prove(test, n, options), sorted(test.functions)):
+            faults = sorted(test.functions.keys() & test.promises.keys())
+            if test.error or not faults:
+                raise SystemExit(f"faults.c: {test.error or 'nothing is there'}")
+            quick = argparse.Namespace(**{**vars(options), "limit": 30})
+            for name, good, text, _ in pool.map(lambda n: prove(test, n, quick), faults):
                 if good != name.startswith("good_"):
                     raise SystemExit(f"The prover is wrong about {name} in faults.c: {text}")
         failed = 0

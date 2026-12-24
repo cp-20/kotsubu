@@ -30,6 +30,8 @@
 /* In writes(): it calls malloc() or free(). heap_now is how many bytes all of
  * its blocks have, and heap_most the most that they ever had. */
 #define heap heap_now, heap_most
+/* In needs(), for promises about them */
+#define heap_known (heap_now <= heap_most && heap_most < 1ull << 40)
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
 #else
