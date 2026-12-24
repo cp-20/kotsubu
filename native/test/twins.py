@@ -39,7 +39,7 @@ IN, OUT = 0x100000, 0x130000
 # around it. Each one is part of a function in twins.c.
 VERSIONS = {
     'zlib-reader.c': {'COPY_ENTRIES', 'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
-    'jpeg-lanes.h': {'PLACES', 'lane_word', 'lanes_rounds'},
+    'jpeg-lanes.h': {'lane_word', 'lanes_rounds'},
     'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK', 'FEW_FIRST', 'FEW_NEXT'},
     'simd.h': {'IN_ORDER'},  # This has no instruction in it.
 }
@@ -48,6 +48,10 @@ PARTLY = {'read_tokens': 'what happens with rare tokens'}
 PAIRS, FAULTS = [], []
 NEAR = 64  # bytes. Loads with this distance can have bytes in common.
 FIRST = 1024  # No object has a lower address, see --global-base of the linker.
+
+
+def summands(x):
+    return [y for child in x.children() for y in summands(child)] if z3.is_app_of(x, z3.Z3_OP_BADD) else [x]
 
 
 class Place:
@@ -71,17 +75,21 @@ class Twin(Recorder):
         self.inside = set()
         # What is certain about the numbers in static variables
         self.contents = {}
+        # What the assembly loads from these static variables, if the C code
+        # calculates it instead: functions of the distance from their start
+        self.tables = {}
         # Inputs that are pointers. The code writes only with these,
         self.pointers = set()
+        # or with these, which are the numbers of places behind other pointers,
+        self.numbers_of_places = set()
         # and reads something with these that can overlap.
         self.streams = set()
+        # Inputs that point to other memory than static variables, too
+        self.elsewhere = set()
         # Whether what it writes with one of them can't overlap with what it
         # writes with others, or with what it reads. Otherwise, both versions
         # have to do everything in the same order.
         self.apart = False
-        # Variables and pointers whose numbers are so much larger here than in
-        # the C code
-        self.larger, self.shift = set(), 0
         if plain:
             self.places = [Place(place.address, place.time, place.bytes) for place in plain.places]
             self.known = [*plain.known, *plain.path]
@@ -133,7 +141,10 @@ class Twin(Recorder):
     def static(self, address):
         """The name of a static variable if a part of the sum is an address in
         it, and how far this is from its start"""
-        parts = [x.as_long() for x in z3.simplify(address).children() if z3.is_bv_value(x)]
+        if variables_of(address).keys() & (self.pointers | self.streams | self.elsewhere):
+            return None, 0
+        # The simple form isn't always a sum: 32 + (x & 15) becomes joined bits.
+        parts = [x.as_long() for x in (*z3.simplify(address).children(), *summands(address)) if z3.is_bv_value(x)]
         return next(((name, x - place.start) for name, place in self.module.variables.items() for x in parts if x in place), (None, 0))
 
     # ---- What the code does ----
@@ -154,6 +165,9 @@ class Twin(Recorder):
             place = self.module.variables[name]
             self.known.append(z3.ULE(address - place.start, z3.BitVecVal(len(place) - count, 32)))
         place, start = self.find(address)
+        if self.plain and name in self.tables and not place.bytes:
+            index = z3.simplify(address - self.module.variables[name].start)
+            place.bytes.update(enumerate(self.tables[name](index, count)))
         missing = [i for i in range(start, start + count) if i not in place.bytes]
         if missing and self.plain and not self.misses_nothing(address, count, name):
             raise Refused('the assembly reads something else than the C code')
@@ -176,7 +190,7 @@ class Twin(Recorder):
     def put(self, address, parts):
         if isinstance(address, int):
             return super().put(address, parts)
-        names = [name for name in variables_of(normal(address)) if name in self.pointers]
+        names = [name for name in variables_of(normal(address)) if name in self.pointers | self.numbers_of_places]
         if len(names) != 1:
             raise Refused('it writes to something unknown')
         self.stores.append((names[0], address, parts))
@@ -210,25 +224,24 @@ def results(machine):
 
 def compare(plain, assembly):
     """The statements that prove that two runs do the same"""
-    shifted = lambda name, value: value + assembly.shift if name in assembly.larger else value
     module = assembly.module
-    where = lambda address: next((name for name, place in module.variables.items() if address in place), None)
     if plain.returned is not None:
         yield term(assembly.returned, 32), term(plain.returned, 32)
     (places, stores), (other_places, other_stores) = results(plain), results(assembly)
-    strange = (plain.written ^ assembly.written).difference(module.stack)
+    own = [place for name, place in module.variables.items() if name not in plain.module.variables]
+    strange = (plain.written ^ assembly.written).difference(module.stack, *own)
     if strange:
         raise Refused(f'only one version writes to {named(module, strange)}')
     for i, value in places.items():
-        yield other_places[i], shifted(where(i), value)
+        yield other_places[i], value
     if [*map(len, stores.values())] != [len(other_stores[name]) for name in stores] or stores.keys() != other_stores.keys():
         raise Refused('the assembly writes more or less often than the C code')
     for key, pairs in stores.items():
-        for (name, address, value), (_, other_address, other_value) in zip(pairs, other_stores[key]):
+        for (_, address, value), (_, other_address, other_value) in zip(pairs, other_stores[key]):
             if value.size() != other_value.size():
                 raise Refused('the assembly writes more or less at once than the C code')
             yield other_address, address
-            yield other_value, shifted(name, value)
+            yield other_value, value
     # What they read. A static variable is always there.
     strange = (plain.wanted ^ assembly.wanted).difference(module.stack, *module.variables.values())
     if strange:
@@ -244,6 +257,7 @@ def rehearsal(plain, assembly):
     module, rules, others = assembly.module, [assembly.premises()], collections.defaultdict(list)
     cells = itertools.count(0x104000 + random.randrange(16), NEAR)
     rules += [z3.BitVec(name, 32) == 0x110100 + 0x4000 * i for i, name in enumerate(sorted(assembly.pointers | assembly.streams))]
+    rules += [z3.BitVec(name, 32) == 0x10 + 0x80 * i for i, name in enumerate(sorted(assembly.numbers_of_places))]
     for place in assembly.places:
         start, size = place.address + min(place.bytes), len(place.bytes)
         name, _ = assembly.static(place.address)
@@ -292,8 +306,11 @@ def prove_pair(subject, name, prepare, case):
     """Returns how many statements there are, what both versions have done, and
     their runs."""
     modules = [prove.MODULES[subject + version] for version in ('_C', '')]
-    if modules[0].variables != modules[1].variables:
-        raise Refused(f'other static variables: {dict(modules[0].variables.items() ^ modules[1].variables.items())}')
+    # The assembly can have some of its own. They move those of the compiler's
+    # library, which nothing in here uses.
+    moved = {name: place for name, place in modules[0].variables.items() if modules[1].variables.get(name) != place and not name.startswith('__')}
+    if moved:
+        raise Refused(f'the static variables of the C code are somewhere else in the assembly: {moved}')
     count, machines, runs = 0, [], []
     for plain in run(modules[0], name, lambda m: prepare(m, *case), Twin):
         machines.append((subject + '_C', plain))
@@ -384,16 +401,10 @@ def token_loop(m):
 
 # ---- jpeg-lanes.h ----
 
-def shift_of(m):
-    """The numbers of lanes have a place in the data. For the C code it starts
-    where the data does, and for the assembly at address 0, see PLACES."""
-    return start_of(m, 'lane_bytes') << 3 if m.plain else 0
-
-
 @pair('IN_LANES')
 def word(m):
     m.inside = {'lane_bytes'}
-    return m.unknown('place', 32) + shift_of(m), OUT
+    return m.unknown('place', 32), OUT
 
 
 @pair('IN_LANES', *((round, wide) for wide in (0, 1) for round in (47, 46)))
@@ -403,18 +414,37 @@ def turn(m, round, wide):
 
     The order of what different lanes do is not the same in both versions. That
     makes no difference, because each lane writes to its own place, which
-    nothing in here reads: lanes_place() gives it room for 64 blocks more than it
-    may find, and a block's number is less than 64. Only idle lanes share a
-    place, see lane_done(). They all write the same there."""
-    m.shift = shift_of(m) << 39
-    m.larger = {'lane_x', 'lane_before', 'lane_log', *(f'to{i}' for i in range(4))}
-    numbers = [m.unknown(f'x{i}', 64) for i in range(4)]
-    m.write(start_of(m, 'lane_x'), [x + m.shift for x in numbers], 64)
-    m.write(start_of(m, 'lane_to'), [pointer(m, f'to{i}') for i in range(4)], 32)
-    m.write(start_of(m, 'lane_slot'), [pointer(m, f'slot{i}') for i in range(4)], 32)
+    nothing in here reads: a turn starts only if there is room for all that it
+    can find in front of the list of the next lane, see lane_room. Only idle
+    lanes share a place, see lane_rests(). They all write the same there."""
+    m.write(start_of(m, 'lane_x'), [m.unknown(f'x{i}', 64) for i in range(4)], 64)
+    m.numbers_of_places = {f'to{i}' for i in range(4)}
+    m.write(start_of(m, 'lane_to'), [m.unknown(f'to{i}', 32) for i in range(4)], 32)
+    # The memory of all lanes
+    m.streams = {'lists', 'slots'}
+    for name in m.streams:
+        m.write(start_of(m, 'lane_' + name), [m.unknown(name, 32)], 32)
+    steps = m.unknown('steps', 32)
+    m.write(start_of(m, 'lane_steps'), [steps], 32)
+    m.elsewhere = {'steps'}
     m.inside = {'lane_bytes'}
     # They have only the bits of ROOM, PLAIN and LEFT_MASK, see lanes_ready().
     m.contents = {'lane_masks': lambda x: x & ~(127 << 32 | 1 << 15 | 127) == 0}
+
+    def addresses(index, count):
+        """What lanes_ready() puts into lane_tables: steps_of() for the kind and
+        for 1, which the C code calls itself. check_sources() looks at that."""
+        if count != 8 or not m.surely(index & 7, z3.BitVecVal(0, 32)):
+            raise Refused('it reads parts of an address')
+        byte = lambda address: z3.ZeroExt(24, term(join(m.fetch(address, 1)), 8))
+        number, kind = z3.LShR(index, 3) & 63, z3.LShR(index, 9) & 3
+        part = byte(start_of(m, 'lane_part') + number)
+        [tables] = m.read(start_of(m, 'part_tables'), 1, 32)
+        first = (byte(start_of(m, 'lanes') + tables + (part & 15)) & 1) * 4
+        table = lambda kind: steps + ((first + kind) << 12 + wide) * 8
+        return split(z3.Concat(table(1), table(kind)), 8)
+
+    m.tables = {'lane_tables': addresses}
     m.apart = True
     return round, wide
 
@@ -466,16 +496,17 @@ def versions(text):
 
 def check_sources():
     """All places with two versions have to be in VERSIONS. twins.c repeats a
-    macro. And the numbers of lanes have room only for the data in the first
-    4 MiB."""
+    macro. And turn() relies on what is in the tables of the lanes."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     text = lambda name: open(os.path.join(root, name)).read()
     [macro] = re.findall(r'^#define DROP.*$', text('test/twins.c'), re.M)
     if macro not in text('zlib-reader.c').split('\n'):
         sys.exit('zlib-reader.c has another DROP than twins.c')
-    # The other size there is for the sanitizers, which don't see the assembly.
-    if min(map(int, re.findall(r'INITIAL_MEMORY=(\d+)', text('compact.sh')))) > 4 << 20:
-        sys.exit('The static variables could be behind the first 4 MiB of the memory')
+    for line in ('return lane_steps + ENTRIES(((lanes.tables[part & 15] & 1) * 4 + kind) * TABLE);',
+                 'lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };',
+                 'const int part = lane_part[n] = n % lanes.parts;'):
+        if line not in text('jpeg-lanes.h'):
+            sys.exit(f'jpeg-lanes.h has to have this for turn(): {line}')
     files = [os.path.relpath(path, root) for path in glob.glob(f'{root}/**/*.[ch]', recursive=True)]
     found = {file: names for file in files if not file.startswith(('test/', 'proofs/', 'build/')) if (names := versions(text(file)))}
     if found != VERSIONS:

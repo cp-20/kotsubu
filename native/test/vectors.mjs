@@ -29,9 +29,9 @@ const tested = {
     'gif-lzw.h': 'lzw_join lzw_decode',
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads', {
-    'jpeg-bits.h': 'bits_fetch',
-    'jpeg-coefficients.h': 'fill_few few_codes read_slots',
-    'jpeg-lanes.h': 'lanes_fetch not_plain lanes_odd_values lanes_clear lanes_changes',
+    'jpeg-bits.h': 'copy_group bits_fetch',
+    'jpeg-coefficients.h': 'few_entries read_slot read_slots',
+    'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value clear_slots lanes_changes',
     'jpeg-reader.c': 'skip_scan',
     'jpeg-steps.h': 'fill_steps copy_steps',
   }],

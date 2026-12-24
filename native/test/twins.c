@@ -87,17 +87,25 @@ token_loop(State *s, size_t limit)
 }
 
 #elif defined(IN_LANES)
+#include <stddef.h>
 #include "../jpeg-lanes.h"
+
+/* Where twins.py finds the tables of the parts */
+PROVE const uint32_t part_tables = offsetof(__typeof__(lanes), tables);
 
 PROVE void
 variables(void)
 {
+	KEEP(&lanes);
 	KEEP(lane_bytes);
+	KEEP(lane_part);
 	KEEP(lane_x);
 	KEEP(lane_before);
 	KEEP(lane_log);
 	KEEP(lane_to);
-	KEEP(lane_slot);
+	KEEP(&lane_lists);
+	KEEP(&lane_slots);
+	KEEP(&lane_steps);
 	KEEP(lane_tables);
 	KEEP(lane_masks);
 }
@@ -105,6 +113,7 @@ variables(void)
 PROVE int
 turn(int round, int wide)
 {
+	lanes.values = wide;
 #ifdef ONLY_C
 	return lanes_rounds(round, wide);
 #else

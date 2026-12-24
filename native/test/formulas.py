@@ -421,7 +421,7 @@ def jpeg_join(execute):
 
 
 @proof('JPEG', (0, 0), (255, 255), (255, 0))
-@relies('jpeg-reader.c', 'ink_row(out, more[2], r->out_w, r->space == YCCK || !r->adobe ? 255 : 0, r->adobe ? 0 : 255)')
+@relies('jpeg-reader.c', 'ink_row(out, color_samples(r, 3, y), r->out_w, r->space == YCCK || !r->adobe ? 255 : 0, r->adobe ? 0 : 255)')
 def jpeg_ink(execute, colors, blacks):
     """Files from Adobe have the light that remains, others have ink. color_row()
     turns YCCK into RGB, which libjpeg inverts to get CMY."""
