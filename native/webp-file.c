@@ -71,6 +71,14 @@ PROMISE(
 	return p->w && p->h ? 0 : 422;
 }
 
+/* Has this chunk its place in the order of RFC 9649, 2.7? Metadata and unknown ones can be anywhere, also in front of VP8X. */
+static int
+has_place(uint32_t name)
+{
+	return name == EXTENDED || name == PROFILE || name == ANIMATION || name == FRAME || name == ALPHA || name == LOSSY ||
+		name == LOSSLESS;
+}
+
 int
 webp_file(WebpFile *f, const uint8_t *data, size_t size)
 {
@@ -81,14 +89,21 @@ webp_file(WebpFile *f, const uint8_t *data, size_t size)
 	/* The file may go on with something else. */
 	const uint32_t end = length < size - 8 ? length + 8 : size;
 	uint32_t at = 12;
-	Chunk c;
-	if (end < at || webp_chunk(data, &at, end, &c) <= 0)
-		return 422;
-	const int extended = c.name == EXTENDED;
+	Chunk c = { 0 };
 	int animated = 0, controlled = 0, more;
-	if (!extended)
-		at = 12;
-	else {
+	if (end < at)
+		return 422;
+	do
+	LOOP(
+		writes(at, c, more)
+		keeps(at <= end)
+		lessens(end - at)
+	)
+		if ((more = webp_chunk(data, &at, end, &c)) <= 0)
+			return 422;
+	while (!has_place(c.name));
+	const int extended = c.name == EXTENDED;
+	if (extended) {
 		/* More fields may follow. */
 		if (c.data.size < 10)
 			return 422;
@@ -98,6 +113,7 @@ webp_file(WebpFile *f, const uint8_t *data, size_t size)
 		f->h = 1 + little24(d + 7);
 	}
 	f->end = end;
+	at = 12;
 	for (uint32_t start = at; (more = webp_chunk(data, &at, end, &c)) > 0; start = at)
 	LOOP(
 		writes(at, start, c, more, controlled, *f)
