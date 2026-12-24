@@ -67,7 +67,7 @@ for name in sheet style draw ink filter marker text picture svg; do
 done
 emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
-    "$here"/{apng,areas,bmp,codecs,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-file,webp-reader,zlib-reader}.c \
+    "$here"/{apng,areas,bmp,codecs,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/encoder.c "$here"/complete/{codec,tiff,tiff-tags}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \

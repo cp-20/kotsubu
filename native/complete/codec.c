@@ -5,6 +5,7 @@
 #include "../codec.h"
 #include "flow.h"
 #include "../jpeg-reader.h"
+#include "../jpeg-writer.h"
 #include "../png-reader.h"
 #include "../shrink.h"
 #include "../svg/picture.h"
@@ -15,8 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <jpeglib.h>
-#include <jerror.h>
 #include <png.h>
 
 /* The last conversion, until free_output() */
@@ -54,144 +53,6 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 		return 0;
 	WebPData profile = { p, n };
 	return WebPDataCopy(&profile, &img->profile) ? 0 : 413;
-}
-
-/* The coefficients of a component. libjpeg asks its memory manager for them. */
-struct jvirt_barray_control {
-	size_t start;                /* in a row of MCUs, in bytes */
-	int across, down;            /* blocks in a row of MCUs */
-	JBLOCKROW row[2];
-};
-
-typedef struct {
-	struct jpeg_error_mgr err;
-	jmp_buf env;
-	struct jpeg_compress_struct c;
-	struct jpeg_destination_mgr to;
-	Output *out;
-	size_t room;                 /* of its last piece */
-	uint8_t *blocks[1024];       /* the coefficients of each row of MCUs */
-	int extra;                   /* the rows of these with their own memory */
-	struct jvirt_barray_control array[3];
-	int arrays;
-	uint8_t *row;
-} JpegWriter;
-
-static void
-jpeg_error(j_common_ptr c)
-{
-	JpegWriter *w = (JpegWriter *) c->err;
-	longjmp(w->env, 1);
-}
-
-static void
-jpeg_open_piece(j_compress_ptr c)
-{
-	JpegWriter *w = (JpegWriter *) c->err;
-	w->to.next_output_byte = output_space(w->out, 1, &w->room);
-	if (!w->to.next_output_byte)
-		ERREXIT(c, JERR_OUT_OF_MEMORY);
-	w->to.free_in_buffer = w->room;
-}
-
-static boolean
-jpeg_next_piece(j_compress_ptr c)
-{
-	JpegWriter *w = (JpegWriter *) c->err;
-	output_used(w->out, w->room);
-	jpeg_open_piece(c);
-	return TRUE;
-}
-
-static void
-jpeg_close_piece(j_compress_ptr c)
-{
-	JpegWriter *w = (JpegWriter *) c->err;
-	output_used(w->out, w->room - w->to.free_in_buffer);
-}
-
-/* All coefficients of a row of MCUs follow each other. */
-static jvirt_barray_ptr
-jpeg_array(j_common_ptr c, int pool, boolean zero, JDIMENSION across, JDIMENSION rows, JDIMENSION down)
-{
-	JpegWriter *w = (JpegWriter *) c->err;
-	struct jvirt_barray_control *const a = &w->array[w->arrays], *const before = w->arrays++ ? a - 1 : NULL;
-	*a = (struct jvirt_barray_control) { .across = across, .down = down,
-		.start = before ? before->start + before->across * before->down * sizeof(JBLOCK) : 0 };
-	return a;
-}
-
-static JBLOCKARRAY
-jpeg_blocks(j_common_ptr c, jvirt_barray_ptr a, JDIMENSION row, JDIMENSION rows, boolean writable)
-{
-	const JpegWriter *w = (JpegWriter *) c->err;
-	a->row[0] = (JBLOCKROW) (w->blocks[row / a->down] + a->start);
-	a->row[1] = a->row[0] + a->across;
-	return a->row;
-}
-
-/* Choose where the coefficients go. They need more memory than the pixels, so
- * the first rows of MCUs get their own. The others replace pixels. It's proven
- * that they never reach one which is still needed, see InPlace in Claims.lean. */
-static int
-place_blocks(JpegWriter *w, const Image *img, int unit)
-{
-	const int row = coefficient_row(img->width, unit), extra = extra_rows(img->width, img->height, unit);
-	for (; w->extra < extra; w->extra++)
-		if (!(w->blocks[w->extra] = malloc(row)))
-			return 0;
-	for (int i = extra; i < mcu_rows(img->height, unit); i++)
-		w->blocks[i] = img->frame + (i - extra) * row;
-	return 1;
-}
-
-static int
-write_jpeg(Image *img, int q, JpegWriter *w)
-{
-	const int width = img->width, height = img->height;
-	/* The side of an MCU. The colors have half the size below quality 90. */
-	const int unit = q < 90 ? 16 : 8;
-	if (!place_blocks(w, img, unit))
-		return 413;
-	struct jpeg_compress_struct *c = &w->c;
-	c->err = jpeg_std_error(&w->err);
-	c->err->error_exit = jpeg_error;
-	if (setjmp(w->env))
-		return c->err->msg_code == JERR_OUT_OF_MEMORY ? 413 : 500;
-	jpeg_create_compress(c);
-	w->to.init_destination = jpeg_open_piece;
-	w->to.empty_output_buffer = jpeg_next_piece;
-	w->to.term_destination = jpeg_close_piece;
-	c->dest = &w->to;
-	c->mem->request_virt_barray = jpeg_array;
-	c->mem->access_virt_barray = jpeg_blocks;
-	c->image_width = width;
-	c->image_height = height;
-	c->input_components = 3;
-	c->in_color_space = JCS_EXT_BGR;
-	jpeg_set_defaults(c);
-	jpeg_set_quality(c, q, TRUE);
-	if (unit == 8)
-		c->comp_info[0].h_samp_factor = c->comp_info[0].v_samp_factor = 1;
-	if (img->target == JPEG_OUT)
-		jpeg_simple_progression(c);
-	c->optimize_coding = TRUE;
-	w->row = malloc(3 * width);
-	if (!w->row)
-		return 413;
-	jpeg_start_compress(c, TRUE);
-	if (img->profile.size)
-		jpeg_write_icc_profile(c, img->profile.bytes, img->profile.size);
-	while (c->next_scanline < c->image_height) {
-		const uint8_t *p = img->frame + c->next_scanline * 4 * width;
-		/* JPEG has no alpha. Composite onto opaque white. */
-		for (int x = 0; x < width; x++, p += 4)
-			for (int j = 0; j < 3; ++j)
-				w->row[3 * x + j] = 255 - ((255 - p[j]) * p[3] + 127) / 255;
-		jpeg_write_scanlines(c, &w->row, 1);
-	}
-	jpeg_finish_compress(c);
-	return 0;
 }
 
 static void
@@ -251,13 +112,12 @@ encode_still(Image *img, WebPConfig *config, Output *out)
 		png_destroy_write_struct(&png, &info);
 		return status;
 	}
-	JpegWriter w = { .out = out };
-	const int status = write_jpeg(img, (int) config->quality, &w);
-	jpeg_destroy_compress(&w.c);
-	free(w.row);
-	while (w.extra)
-		free(w.blocks[--w.extra]);
-	return status;
+	const JpegSettings settings = {
+		.width = img->width, .height = img->height, .quality = (int) config->quality,
+		.progressive = img->target == JPEG_OUT, .careful = img->careful,
+		.profile = img->profile.bytes, .profile_size = img->profile.size,
+	};
+	return jpeg_write(&settings, img->frame, out) ? 0 : 413;
 }
 
 static int
