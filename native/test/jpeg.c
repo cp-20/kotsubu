@@ -985,11 +985,11 @@ fill_markers(File *f)
 	memcpy(new, p, n);
 	for (size_t at = n, rest = 0; at < f->size; at++) {
 		/* Not in the segments, which can have any bytes, but between them */
-		if (!rest && p[at] == 0xff && p[at + 1]) {
+		if (!rest && at + 1 < f->size && p[at] == 0xff && p[at + 1]) {
 			for (int more = some(3) ? 0 : 1 + some(3); more > 0; more--)
 				new[n++] = 0xff;
 			new[n++] = p[at++];
-			if (p[at] < 0xd0 || p[at] > 0xd9)
+			if (at + 2 < f->size && (p[at] < 0xd0 || p[at] > 0xd9))
 				rest = read16(p + at + 1);
 		}
 		else if (rest)
