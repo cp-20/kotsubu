@@ -445,8 +445,8 @@ def deepPhoto (space : Space) (samples : List Nat) (color : Color) : List String
 #guard deepPhoto (.cmyk false) [2048, 2048, 2048, 2048] (gray 63) = []
 #guard deepPhoto (.cmyk false) [2048, 2048, 2048, 2048] (gray 64) = ["the frames have the pixels of the file"]
 
-/-- A color between two samples: the difference for blue is 128.5 in the last pixel but one. A decoder
-    has 128 or 129 there, which makes blue 128, or 129.8. -/
+/-- A color between two samples: the difference for blue is 128.5 in the last pixel but one, which
+    makes blue 128.9. A decoder that rounds it has 128 or 129 there, which makes blue 128, or 129.8. -/
 def step (blue : UInt8) : List String :=
   let part (across : Nat) (levels : List Int) : Component :=
     { across, down := 1, steps := .replicate 64 1
@@ -455,8 +455,16 @@ def step (blue : UInt8) : List String :=
   let q : Picture := .make 17 1 fun x _ => ⟨128, 128, if x < 15 then 128 else if x = 15 then blue else 130, 255⟩
   faults png (still (.photo photo) .jpeg) (picture q) { frames [q] [q] with parts :=
     [{ samples := plain 17 1 128 }, { samples := .make 9 1 fun x _ => if x < 8 then 128 else 130 }, { samples := plain 9 1 128 }] }
-#guard [128, 130].all fun blue => step blue = []
-#guard [129, 131].all fun blue => step blue = ["the frames have the pixels of the file"]
+#guard [128, 129, 130].all fun blue => step blue = []
+#guard [127, 131].all fun blue => step blue = ["the frames have the pixels of the file"]
+
+-- Only Cr is halfway between samples. Rounding it either way cannot change blue.
+#guard
+  let ok (a b : Color) := (column [a, b]).develops (plain 1 2 [100, 128.75, 128.5]) none videoShade
+  let exact : Color := ⟨99, 97, 99, 255⟩
+  let up : Color := ⟨99, 97, 100, 255⟩
+  let down : Color := ⟨98, 97, 100, 255⟩
+  ok exact exact && ok up down && !ok exact up
 
 -- One pixel of a square doesn't look like the mean of all of them.
 #guard developed (grayPhoto (component 1 1 640) 1 1) 8 (plain 1 1 239) = []

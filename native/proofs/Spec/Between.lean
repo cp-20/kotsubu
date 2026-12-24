@@ -119,26 +119,38 @@ def Photo.claims (p : Photo) (lossy : Bool) (b : Between) : Claims :=
       p.across * b.n % (c.across * part.n) = 0 && c.across * part.n ≤ p.across * b.n &&
       p.down * b.n % (c.down * part.n) = 0 && c.down * part.n ≤ p.down * b.n)]
 
-/-- What a decoder can have for each pixel of a photo: a number from each plane -/
-def Photo.numbers (p : Photo) (b : Between) : Grid (List (List Int)) :=
+/-- The numbers for each pixel of a photo, one from each plane -/
+def Photo.numbers (p : Photo) (b : Between) : Grid (List Rat) :=
   sampled ((p.w * b.n + 7) / 8) ((p.h * b.n + 7) / 8) <| (p.components.zip b.parts).map fun (c, part) =>
     { samples := part.samples.map fun (sample : Nat) => (sample : Rat), smooth := part.smooth
       right := p.across * b.n / (c.across * part.n), down := p.down * b.n / (c.down * part.n) }
 
-/-- Did a decoder make these pixels from such numbers? Alpha is exact. Each color comes from one
-    number of each plane. Where there is no choice between them, equal ones side by side have
-    the same color, so nothing flat gets a texture. -/
-def Picture.develops (frame : Picture) (numbers : Grid (List (List Int))) (alpha : Option (Grid UInt8)) (shade : List Int → Shade) : Bool :=
+/-- A decoder can use the mixtures as they are or round them to whole numbers. Equal inputs
+    side by side give the same color unless there is a tie and both colors can come from
+    whole numbers. Alpha is exact. -/
+def Picture.develops (frame : Picture) (numbers : Grid (List Rat)) (alpha : Option (Grid UInt8)) (shade : List Rat → Shade) : Bool :=
   let alphaAt (x y : Nat) : UInt8 := match alpha with | some alpha => alpha.at x y | none => 255
-  let flat : Grid (Option (List Int)) := .make frame.w frame.h fun x y =>
-    match choices (numbers.at x y) with
-    | [only] => if alphaAt x y = 0 then none else some only
-    | _ => none
+  let whole (x : Rat) : List Rat := (near x).map fun (n : Int) => (n : Rat)
+  let flat : Grid (Option (List Rat)) := .make frame.w frame.h fun x y =>
+    if alphaAt x y = 0 then none else some (numbers.at x y)
+  let checked : Grid (Bool × Option (UInt8 × UInt8 × UInt8)) := .make frame.w frame.h fun x y =>
+    let (c, exact) := (frame.at x y, numbers.at x y)
+    let options := choices (exact.map whole)
+    let rounded := options.any fun taken => c.shows (shade taken)
+    let right := c.a = alphaAt x y && (c.a = 0 || rounded || c.shows (shade exact))
+    -- Give the same comparison value to all colors allowed by rounding a tie.
+    (right, if options.length > 1 && rounded then none else some (c.r, c.g, c.b))
   (frame.w, frame.h) = (numbers.w, numbers.h) &&
-  everywhere frame.w frame.h (fun x y =>
-    let c := frame.at x y
-    c.a = alphaAt x y && (c.a = 0 || (choices (numbers.at x y)).any fun taken => c.shows (shade taken))) &&
-  (frame.map fun c => (c.r, c.g, c.b)).calm flat
+  checked.values.all (·.1) && (checked.map (·.2)).calm flat
+
+-- The second column is between two samples. With their mixture, its blue is 99.3. With the next whole
+-- number, it's 99.8. So both 99 and 100 are right, but not one of them below the other.
+#guard
+  let shows (blue : List UInt8) : Bool :=
+    let frame : Picture := .make 4 2 fun x y => ⟨98, if x = 0 then 98 else 97, [98, blue[y]!, 102, 104][x]!, 255⟩
+    let u : Grid UInt8 := .make 2 1 fun x _ => if x = 0 then 128 else 131
+    frame.develops (videoSamples (.make 4 2 fun _ _ => 100) u (.make 2 1 fun _ _ => 128) true) none videoShade
+  shows [99, 99] && shows [100, 100] && !shows [99, 100] && !shows [98, 98] && !shows [101, 101]
 
 /-- Are these the pixels of a picture? If a file has more than 8 bits for a number, it's the
     nearest level. -/

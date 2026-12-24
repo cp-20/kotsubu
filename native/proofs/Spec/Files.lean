@@ -104,9 +104,9 @@ def Photo.level (p : Photo) (sample : Rat) (color : Bool := false) : Rat :=
 
 /-- The color of a pixel, from the sample of each component. If inks have 12 bits, each one
     becomes one of 256 levels before anything else. -/
-def Photo.shade (p : Photo) (samples : List Int) : Shade :=
-  let level (sample : Int) := near (p.level sample)
-  let color (y cb cr : Int) := (Ycc.mk (p.level y) (p.level cb true) (p.level cr true)).shade
+def Photo.shade (p : Photo) (samples : List Rat) : Shade :=
+  let level (sample : Rat) := near (p.level sample)
+  let color (y cb cr : Rat) := (Ycc.mk (p.level y) (p.level cb true) (p.level cr true)).shade
   match p.space, samples with
   | .gray, [y] => ⟨level y, level y, level y⟩
   | .ycc, [y, cb, cr] => color y cb cr
@@ -126,10 +126,9 @@ structure Plane where
   down : Nat := 1
   smooth : Bool := false
 
-/-- What a decoder can have for each pixel before it makes a color: a whole number from each
-    plane. If it comes from several samples, this can be one of two. -/
-def sampled (w h : Nat) (planes : List Plane) : Grid (List (List Int)) :=
-  .make w h fun x y => planes.map fun p => near (p.samples.sample p.right p.down p.smooth x y)
+/-- The numbers for each pixel, one from each plane. Between samples they are mixtures. -/
+def sampled (w h : Nat) (planes : List Plane) : Grid (List Rat) :=
+  .make w h fun x y => planes.map fun p => p.samples.sample p.right p.down p.smooth x y
 
 /- ---- Lossy WebP ---- -/
 
@@ -170,12 +169,12 @@ structure Video where
   sharpness : Nat
 
 /-- The numbers for each pixel from planes whose colors have half the size -/
-def videoSamples (y u v : Grid UInt8) (smooth : Bool) : Grid (List (List Int)) :=
+def videoSamples (y u v : Grid UInt8) (smooth : Bool) : Grid (List Rat) :=
   sampled y.w y.h [{ samples := y.exact }, { samples := u.exact, right := 2, down := 2, smooth },
     { samples := v.exact, right := 2, down := 2, smooth }]
 
 /-- The color of such a pixel, in WebP's range -/
-def videoShade : List Int → Shade
+def videoShade : List Rat → Shade
   | [y, u, v] => (Ycc.mk y u v).full.shade
   | _ => default
 

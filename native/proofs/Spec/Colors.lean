@@ -64,9 +64,10 @@ structure Shade where
   b : List Int
   deriving Repr, DecidableEq, Inhabited
 
-/-- The color for brightness and differences that are whole numbers in a decoder. It also has
-    whole coefficients, so the level that it takes is up to 0.54 from the exact color, and not
-    only 1 / 2. This is so for all 2^24 of these numbers, for our code and libwebp's. -/
+/-- The color for the brightness and differences that a decoder has. Its coefficients are whole
+    numbers, so the level that it takes is up to 0.54 from the exact color, and not only 1 / 2.
+    This is so for all 2^24 whole brightnesses and differences, for our code and libwebp's, and
+    for all of their mixtures in our decoder for lossy WebP files. -/
 def Ycc.shade (c : Ycc) : Shade := ⟨near c.light.r 0.04, near c.light.g 0.04, near c.light.b 0.04⟩
 
 /-- Inks for printing: each one holds back light, and black holds back all
