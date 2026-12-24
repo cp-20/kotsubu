@@ -1,6 +1,6 @@
 # Lean checks everything here with `lake build`. Nothing is downloaded.
 name = "proofs"
-defaultTargets = ["Spec", "show"]
+defaultTargets = ["Spec", "show", "judge"]
 buildDir = "../../build/native/lake"
 
 [[lean_lib]]
@@ -11,3 +11,8 @@ globs = ["Spec.+"]
 [[lean_exe]]
 name = "show"
 root = "Show"
+
+# A program that checks results with the definition of right ones
+[[lean_exe]]
+name = "judge"
+root = "Judge"
