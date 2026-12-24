@@ -32,7 +32,7 @@ structure Part where
   smooth : Bool := true
 
 /-- A picture in the size of the result: pixels, or brightness and colors as the format of
-    the result has them. Only a still picture has such planes. -/
+    the result has them -/
 inductive Reduced where
   | pixels (p : Picture)
   | planes (y u v : Grid UInt8)
@@ -201,6 +201,30 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
     small.both (fun c color => color.all fun (color : Color) => color.a < 255 || c = color) (turned orientation flat) &&
     small.calm (turned orientation alike)
 
+/-- The same for the brightness and colors of a video, if a program calculates them from an opaque
+    screen at once. A color stands for 2 × 2 new pixels, and behind the edges the last ones go on.
+
+    With whole pixels between, a value can be almost 1 from the exact one, because it's rounded
+    twice. So this is enough here, too. Where all pixels have one color, it's the nearest value,
+    but the numbers for this color can be rounded to 1 / 4 of a level before. What is flat stays
+    flat. -/
+def reducesToVideo (r : Option Reduction) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
+  let light := screen.map Color.light
+  let means := turned orientation (match r with | some r => r.means light | none => light)
+  let flat := turned orientation (match r with | some r => r.flat screen | none => screen.map some)
+  let right (per : Nat) (channel : Light → Rat) (plane : Grid UInt8) : Bool :=
+    let group (x y : Nat) : List (Nat × Nat) := (List.range (per * per)).map fun i => (per * x + i % per, per * y + i / per)
+    let one : Grid (Option Color) := .make plane.w plane.h fun x y =>
+      let first := flat.nearest (per * x) (per * y)
+      if (group x y).all fun (i, j) => flat.nearest i j == first then first else none
+    (plane.w, plane.h) = ((means.w + per - 1) / per, (means.h + per - 1) / per) &&
+    everywhere plane.w plane.h (fun x y =>
+      let exact := total ((group x y).map fun (i, j) => channel (means.nearest i j)) / (per * per : Nat)
+      let error := distance (plane.at x y).toNat exact
+      if (one.at x y).isSome then error ≤ 0.63 else error < 1) &&
+    plane.calm one
+  screen.values.all (·.a = 255) && right 1 (·.ycc.video.y) y && right 2 (·.ycc.video.cb) u && right 2 (·.ycc.video.cr) v
+
 /-- A plane of a photo, on a scale up to 255, and how many of its columns and rows belong to the
     picture. The last ones may only have a part of it. -/
 structure Original where
@@ -275,7 +299,7 @@ def planeClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) (y 
       reducesPlane r (ranged source.kind job.format.kind (i > 0)) o plane.samples small)]
 
 /-- Do the reduced pictures come from the pixels of all frames? -/
-def pixelClaims (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
+def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
   let o := source.orientation
   -- The size of the result before it gets turned
   let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
@@ -297,15 +321,17 @@ def pixelClaims (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
    (kernel, b.reductions.all fun r => r.kernel.fits source shown rows),
    (weights, if extent = ((columns, rows) : Rat × Rat) then b.reductions.isEmpty else
       b.reductions.length = 1 && b.reductions.all (·.right x y)),
+   ("only lossy WebP files have brightness and colors at once", (job.lossy && job.format = .webp) ||
+      b.reduced.all fun small => match small with | .pixels _ => true | .planes .. => false),
    (mean, b.reduced.length = shown.length && (shown.zip b.reduced).all fun (screen, small) =>
       match small with
       | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? o screen p
-      | .planes .. => false)]
+      | .planes y u v => y.w = outW && y.h = outH && reducesToVideo b.reductions.head? o screen y u v)]
 
 /-- Do all reduced pictures belong to what the file shows? -/
 def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
   match b.frames, b.reduced with
   | [], [.planes y u v] => planeClaims job source outW outH b y u v
-  | _, _ => pixelClaims source outW outH b
+  | _, _ => pixelClaims job source outW outH b
 
 end Kotsubu.Spec

@@ -662,18 +662,65 @@ def moved (second : Step) (left : UInt8 := 130) : List String :=
 #guard moved (lossyFrame 128 136 0 tinted) = ["each level is right"]
 #guard moved (lossyFrame 128 136 0 { flat 99 128 128 128 with plain := false }) = ["each level is right"]
 
-/-- What is wrong with a frame that stands for planes, which only photos have -/
+/-- The planes for which the levels of an example stand -/
+def Step.targets (s : Step) : List (Grid UInt8) := match s.image with | .video v => [v.y, v.u, v.v] | _ => []
+
+/-- What is wrong with a frame that stands for planes -/
 def fromPlanes (planes : List (Grid UInt8)) (s : Step) : List String :=
-  let targets := match s.image with | .video v => [v.y, v.u, v.v] | _ => []
-  names (stepClaims other (webp 99) [s] [.planes planes[0]! planes[1]! planes[2]!] [targets] (.pixels (halves 0 0)))
+  names (stepClaims other (webp 99) [s] [.planes planes[0]! planes[1]! planes[2]!] [s.targets] (.pixels (halves 0 0)))
 #guard fromPlanes (brightness 128 136) (lossyFrame 128 136) = []
 #guard fromPlanes (brightness 128 137) (lossyFrame 128 136) = ["its planes are the reduced ones"]
 -- A frame without losses has the colors of the planes, so it can only be used for few of them.
 #guard fromPlanes (brightness 128 136) (frame (halves 130 140)) = []
 #guard fromPlanes (brightness 128 136) (frame (halves 130 142)) = ["a lossless result has the colors of the planes"]
--- Other pictures have pixels between both files.
-#guard faults (webp 99) (picture (halves 130 140)) (movie [lossyFrame 128 136])
-    { frames := [halves 130 140], reduced := [.planes (plain 32 16 128) (plain 16 8 128) (plain 16 8 128)] } ≠ []
+
+/-- An opaque animation that becomes brightness and colors at once. Its second frame should only change
+    the right half. -/
+def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (source : Picture := halves 130 140) (job : Job := webp 99) : List String :=
+  let all := [halves 130 130, source]
+  let reduced (planes : List (Grid UInt8)) : Reduced := .planes planes[0]! planes[1]! planes[2]!
+  faults job (movie (all.map frame)) (movie [lossyFrame 128 128, second])
+    { frames := all, reduced := [reduced (brightness 128 128), reduced now], targets := [brightness 128 128, second.targets] }
+#guard filmed (lossyFrame 128 136 0) = [] && filmed (lossyFrame 128 136) = []
+#guard filmed (lossyFrame 128 136 0) (brightness 129 136) = ["the result has weighted means of the pixels",
+  "what stays on the screen doesn't change in the source", "its planes are the reduced ones"]
+-- Every screen has to be opaque.
+#guard filmed (lossyFrame 128 136) (source := .make 32 16 fun x _ => if x = 0 then gray 130 254 else gray (if x < 16 then 130 else 140)) =
+  ["the result has weighted means of the pixels"]
+-- A frame without losses can keep a part, too, and one transparent pixel is enough if nothing changes.
+#guard
+  let kept (c : Color) := filmed (frame (.make 32 16 fun x _ => if x < 16 then gray 0 0 else c) true)
+  kept (gray 140) = [] && kept (gray 142) = ["a lossless result has the colors of the planes"]
+#guard
+  let nothing := frame (pixel 0 0) true
+  filmed nothing (brightness 128 128) (halves 130 130) = [] && filmed nothing = ["what stays on the screen doesn't change in the source"]
+
+/-- Are these the brightness and the first color of a screen with 4 × 2 pixels? Its other color is 128. -/
+def video (screen : Picture) (y u : List UInt8) (r : Option Reduction := none) : Bool :=
+  reducesToVideo r 1 screen (.make (y.length / 2) 2 fun x j => y[y.length / 2 * j + x]!) (.make u.length 1 fun x _ => u[x]!) (plain u.length 1 128)
+-- This gray has a brightness of 127.65, so it can't become 127.
+#guard video (plain 4 2 (gray 130)) (.replicate 8 128) [128, 128] && !video (plain 4 2 (gray 130)) (.replicate 8 127) [128, 128]
+-- This one has 147.4. A program with 147.5 for it can have 148, but then for all of its pixels.
+#guard [147, 148].all fun y => video (plain 4 2 (gray 153)) (.replicate 8 y) [128, 128]
+#guard !video (plain 4 2 (gray 153)) [147, 147, 147, 147, 147, 147, 147, 148] [128, 128]
+-- A bit more blue is 129.3 for the first color.
+#guard video (plain 4 2 ⟨128, 128, 131, 255⟩) (.replicate 8 126) [129, 129]
+#guard [[130, 130], [128, 129]].all fun u => !video (plain 4 2 ⟨128, 128, 131, 255⟩) (.replicate 8 126) u
+
+/-- The first two columns are white and black, so they have a mean of 125.5. The others are gray. -/
+def narrowed (y : List UInt8) (kernel : Kernel := .average) : Bool :=
+  let p : Picture := .make 4 4 fun x _ => gray (if x = 0 then 255 else if x = 1 then 0 else 130)
+  (weights kernel p (plain 2 2 (gray 0))).any fun r => video p y [128] r
+#guard narrowed [125, 128, 125, 128] && narrowed [126, 128, 126, 128] && !narrowed [124, 128, 124, 128] && !narrowed [127, 128, 127, 128]
+#guard !narrowed [125, 127, 125, 127] && !narrowed [125, 128, 125, 127]
+
+-- Two columns share a color, so a part of the planes starts with the first one of them.
+def odd : Reduced := .planes (plain 5 3 128) (plain 3 2 128) (plain 3 2 128)
+#guard [⟨0, 0, 5, 3⟩, ⟨2, 0, 3, 3⟩, ⟨0, 2, 1, 1⟩].all odd.aligned && [⟨1, 0, 4, 3⟩, ⟨0, 1, 5, 2⟩].all (!odd.aligned ·)
+-- A pixel changes if only its color does.
+#guard
+  let other : Reduced := .planes (plain 5 3 128) (.make 3 2 fun x y => if x = 1 && y = 1 then 129 else 128) (plain 3 2 128)
+  odd.same other 1 2 && odd.same other 2 1 && !odd.same other 2 2 && !odd.same other 3 2 && odd.same other 4 2
 
 /- ---- JPEG ---- -/
 

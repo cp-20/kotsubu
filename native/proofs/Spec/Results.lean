@@ -144,17 +144,27 @@ def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Cla
 /-- A part of a plane or picture -/
 def Grid.cut [Inhabited α] (g : Grid α) (r : Rect) : Grid α := .make r.w r.h fun x y => g.at (r.x + x) (r.y + y)
 
-/-- A part of a reduced picture. Planes stay whole, because they are only there for still
-    pictures, which have a single frame for everything. -/
+/-- A part of a reduced picture. In a smaller part of planes, a color stands for 2 × 2 pixels. -/
 def Reduced.cut (p : Reduced) (r : Rect) : Reduced :=
   match p with
   | .pixels p => .pixels (p.cut r)
-  | .planes .. => p
+  | .planes y cb cr =>
+    let half : Rect := ⟨r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2⟩
+    if (r.w, r.h) = (y.w, y.h) then p else .planes (y.cut r) (cb.cut half) (cr.cut half)
+
+/-- Does this part begin with whole colors? If it ends in the middle of one, the other pixels of
+    this color stay on the screen, so it's the same as before. -/
+def Reduced.aligned (p : Reduced) (r : Rect) : Bool :=
+  match p with
+  | .pixels _ => true
+  | .planes .. => r.x % 2 = 0 && r.y % 2 = 0
 
 /-- Is this pixel the same in both pictures? -/
 def Reduced.same (p q : Reduced) (x y : Nat) : Bool :=
   match p, q with
   | .pixels p, .pixels q => (p.at x y).same (q.at x y)
+  | .planes light cb cr, .planes light' cb' cr' => light.at x y = light'.at x y &&
+    cb.at (x / 2) (y / 2) = cb'.at (x / 2) (y / 2) && cr.at (x / 2) (y / 2) = cr'.at (x / 2) (y / 2)
   | _, _ => false
 
 /-- The alpha of a pixel. Planes are opaque. -/
@@ -180,7 +190,8 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targe
   let keeps (x y : Nat) : Bool := s.front && s.image.alpha x y = 0
   let others (right : Nat → Nat → Bool) : Bool := everywhere place.w place.h fun x y => keeps x y || right x y
   let (w, h) := match now with | .pixels p => (p.w, p.h) | .planes y .. => (y.w, y.h)
-  [("what stays on the screen doesn't change in the source", everywhere w h fun x y =>
+  [("a frame begins with whole colors", now.aligned place),
+   ("what stays on the screen doesn't change in the source", everywhere w h fun x y =>
       (place.has x y && !keeps (x - place.x) (y - place.y)) || last.same now x y),
    ("a frame hides what it changes", others fun x y => !s.front || s.image.alpha x y = 255)] ++
   let alpha := ("a lossy result keeps alpha", others fun x y => s.image.alpha x y = want.alpha x y)
@@ -192,8 +203,9 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targe
     else [none, ("a lossless result has exactly the reduced pixels", others fun x y => p.at x y = (want.at x y).light)]
   | .pixels p, .planes y u v =>
     let pixels : Picture := p.map Light.color
+    let shown : Grid UInt8 := .make place.w place.h fun x y => if keeps x y then 0 else 255
     [none, ("a lossless result has the colors of the planes",
-      p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) Option.none videoShade)]
+      p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) shown videoShade)]
   | .video v, want => alpha :: v.claims want keeps targets
   | .photo p, want => p.holds want targets
 
