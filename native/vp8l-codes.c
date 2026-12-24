@@ -2,14 +2,11 @@
 
 enum {
 	CODE_LENGTHS = 19,
-	/* The table of a prefix code with all its symbols, and this many bits at
-	 * most: 7 for the code of the lengths, 15 for all others */
+	/* A code has at most this many bits. In the code for the lengths of
+	 * another one, there are at most 7. */
 	WIDEST = 15,
 	/* Numbers of uses differ by their number of bits, and the next four. */
 	SIZES = 32 << 4,
-	/* Tables with an entry for each symbol of a code have room for every
-	 * index of eleven bits. */
-	MANY = ENTRIES(ALPHABET),
 };
 
 /* ---- The lengths of codes ---- */
@@ -25,7 +22,7 @@ size_of(uint32_t uses)
 }
 
 /* In promises: such a table has one of these sizes. */
-#define ROOM(room) ((room) == 32 || (room) == MANY)
+#define ROOM(room) ((room) == 32 || (room) == WIDE_SYMBOLS)
 
 /* Put the symbols in order by their uses. If there are many, those which
  * differ by less than a sixteenth stay as they are: this is enough for a code,
@@ -98,7 +95,7 @@ PROMISE(
 	/* In a proof, all leaves can be used up before the nodes are. */
 	uint32_t leaves[2 * ALPHABET], nodes[ALPHABET + 1];
 	uint16_t parent[ALPHABET + 1];
-	uint8_t depth[MANY];
+	uint8_t depth[WIDE_SYMBOLS];
 	uint32_t inner[WIDEST + 1] = { 0 };
 	const int root = n - 2;
 
@@ -142,7 +139,7 @@ PROMISE(
 		lessens(i + 1)
 	)
 	{
-		const int d = depth[parent[i] % MANY] + 1;
+		const int d = depth[parent[i] % WIDE_SYMBOLS] + 1;
 		depth[i] = d < limit ? d : limit;
 		inner[depth[i]]++;
 	}
@@ -198,7 +195,7 @@ PROMISE(
 	writes(whole(lengths), whole(counts))
 )
 {
-	uint16_t order[MANY];
+	uint16_t order[WIDE_SYMBOLS];
 	size_t bits = 0;
 	sort_uses(uses, n, order, room);
 	count_lengths(order, n, uses, room, limit, counts);
@@ -224,19 +221,8 @@ PROMISE(
 	return bits;
 }
 
-/* In promises: how many entries the tables for codes can have */
-#define TABLE_SIZE(size) ((size) == 32 || (size) == LITERALS || (size) == SYMBOLS || (size) == MANY)
-
-/* Find the codes of these symbols from their lengths. */
-STEP void
-make_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
-PROMISE(
-	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
-	needs(TABLE_SIZE(size) && object(codes, sizeof(*codes) * size) && CODES(k_, codes, size, limit))
-	needs(n >= 1 && n <= ALPHABET && (limit == 7 || limit == WIDEST))
-	writes(bytes(codes, sizeof(*codes) * size))
-	gives(CODES(k_, codes, size, limit))
-)
+INLINE void
+number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
 {
 	uint32_t next[WIDEST + 1] = { 0 };
 	for (int i = 2; i <= limit; i++)
@@ -245,13 +231,65 @@ PROMISE(
 	for (int i = 0; i < n; i++)
 	LOOP(
 		writes(i, whole(next), bytes(codes, sizeof(*codes) * size))
-		keeps(i >= 0 && i <= n && CODES(k_, codes, size, limit))
+		keeps(i >= 0 && i <= n && (size > SYMBOLS || CODES(k_, codes, size, limit)))
 		lessens(n - i)
 	)
 	{
 		const unsigned length = lengths[i] & limit;
 		codes[symbols[i] & (size - 1)] = ordered(next[length]++, length);
 	}
+}
+
+/* Find the codes of these symbols from their lengths. There is a function for
+ * each size of a table, because a proof about all of them takes too much
+ * memory. */
+STEP void
+make_byte_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+PROMISE(
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(codes, sizeof(*codes) * LITERALS) && CODES(k_, codes, LITERALS, WIDEST) && n >= 1 && n <= LITERALS)
+	writes(bytes(codes, sizeof(*codes) * LITERALS))
+	gives(CODES(k_, codes, LITERALS, WIDEST))
+)
+{
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS);
+}
+
+STEP void
+make_token_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+PROMISE(
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, WIDEST) && n >= 1 && n <= GREENS)
+	writes(bytes(codes, sizeof(*codes) * SYMBOLS))
+	gives(CODES(k_, codes, SYMBOLS, WIDEST))
+)
+{
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, SYMBOLS);
+}
+
+/* The same for the code of the lengths */
+STEP void
+make_length_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+PROMISE(
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(codes, sizeof(*codes) * 32) && CODES(k_, codes, 32, 7) && n >= 1 && n <= CODE_LENGTHS)
+	writes(bytes(codes, sizeof(*codes) * 32))
+	gives(CODES(k_, codes, 32, 7))
+)
+{
+	number_codes(symbols, n, lengths, 7, counts, codes, 32);
+}
+
+/* The same with a color cache */
+STEP void
+make_wide_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+PROMISE(
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS) && n >= 1 && n <= ALPHABET)
+	writes(bytes(codes, sizeof(*codes) * WIDE_SYMBOLS))
+)
+{
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, WIDE_SYMBOLS);
 }
 
 /* ---- Codes in the file ---- */
@@ -362,6 +400,9 @@ PROMISE(
 static const uint8_t length_order[CODE_LENGTHS] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const uint8_t length_extra[32] = { [16] = 2, [17] = 3, [18] = 7 };
 
+/* In promises: codes with a color cache need more room. */
+#define ROOM_OF(size) ((size) <= GREENS ? CODE_ROOM : WIDE_CODE_ROOM)
+
 STEP void
 write_lengths(Bits *b, const uint16_t *symbols, int n, const uint8_t *lengths, int size)
 PROMISE(
@@ -395,7 +436,7 @@ PROMISE(
 		}
 	if (m > 1) {
 		make_lengths(some, m, 32, 7, few, counts);
-		make_codes(used, m, few, 7, counts, codes, 32);
+		make_length_codes(used, m, few, counts, codes);
 		for (int i = 0; i < m; i++)
 		COUNTS(i, m, whole(bits))
 			bits[used[i] % 32] = few[i];
@@ -478,13 +519,12 @@ find_symbols(const uint32_t *uses, int size, uint16_t *symbols, uint32_t *some)
 	return n;
 }
 
-size_t
-write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+INLINE size_t
+write_any_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes, int entries)
 {
-	const int entries = ENTRIES(size);
-	uint16_t symbols[MANY];
-	uint32_t some[MANY], counts[WIDEST + 1];
-	uint8_t lengths[MANY];
+	uint16_t symbols[WIDE_SYMBOLS];
+	uint32_t some[WIDE_SYMBOLS], counts[WIDEST + 1];
+	uint8_t lengths[WIDE_SYMBOLS];
 	int n = find_symbols(uses, size, symbols, some);
 	if (!n) {
 		PUT_ZERO(b);
@@ -513,10 +553,33 @@ write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
 		some[0] = 0;
 		n = 2;
 	}
-	const size_t bits = make_lengths(some, n, MANY, WIDEST, lengths, counts);
-	make_codes(symbols, n, lengths, WIDEST, counts, codes, entries);
+	const size_t bits = make_lengths(some, n, WIDE_SYMBOLS, WIDEST, lengths, counts);
+	if (entries == LITERALS)
+		make_byte_codes(symbols, n, lengths, counts, codes);
+	else if (entries == SYMBOLS)
+		make_token_codes(symbols, n, lengths, counts, codes);
+	else
+		make_wide_codes(symbols, n, lengths, counts, codes);
 	write_lengths(b, symbols, n, lengths, size);
 	return bits;
+}
+
+size_t
+write_byte_code(Bits *b, const uint32_t *uses, uint32_t *codes)
+{
+	return write_any_code(b, uses, LITERALS, codes, LITERALS);
+}
+
+size_t
+write_token_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+{
+	return write_any_code(b, uses, size, codes, SYMBOLS);
+}
+
+size_t
+write_wide_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+{
+	return write_any_code(b, uses, size, codes, WIDE_SYMBOLS);
 }
 
 /* ---- Copies ---- */

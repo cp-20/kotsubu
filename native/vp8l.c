@@ -705,7 +705,7 @@ PROMISE(
 	/* Compressed. Then no transform, no color cache and no groups of codes. */
 	Bits b = { head, 0, 0 };
 	put(&b, 1 | filter << 2, 8 + 3);
-	const size_t bits = p.more + write_code(&b, p.uses, GREENS, codes);
+	const size_t bits = p.more + write_token_code(&b, p.uses, GREENS, codes);
 	put_near_codes(&b);
 	const size_t start = b.out - head;
 	const size_t size = start + (b.used + bits + 7) / 8, stored = n + 1;
@@ -821,7 +821,7 @@ PROMISE(
 			uses[c][(x - last) & 255]++;
 			last = x;
 		}
-		write_code(b, uses[c], LITERALS, codes[c]);
+		write_byte_code(b, uses[c], codes[c]);
 	}
 }
 
@@ -1242,10 +1242,10 @@ PROMISE(
 	write_colors(b, colors, count);
 	/* No other transform, no color cache and no groups of codes. */
 	put(b, 0, 3);
-	size_t size = write_code(b, sorted_uses, GREENS, sorted_codes);
+	size_t size = write_token_code(b, sorted_uses, GREENS, sorted_codes);
 	if (distances) {
 		put_zeros(b);
-		size += write_code(b, distances, DISTANCES, distance_codes);
+		size += write_token_code(b, distances, DISTANCES, distance_codes);
 	}
 	else
 		put_near_codes(b);
@@ -1324,8 +1324,6 @@ less_near(const uint32_t *p, int stride, int x, int y)
 	return subtract(less_green(*p), near);
 }
 
-_Static_assert(sizeof(((Plain *) 0)->codes[0]) == sizeof(uint32_t) * ENTRIES(LITERALS), "write_code() needs a table of this size");
-
 /* Count the values of a row. It begins with this pixel. */
 INLINE void
 count_row(const uint32_t *pixels, size_t at, int stride, int w, uint32_t uses[4][LITERALS], uint32_t *opaque)
@@ -1370,7 +1368,7 @@ PROMISE(
 /* The bits that write_flat_code() writes, for green or another channel */
 #define FLAT_BITS(green) ((green) ? 53 : 42)
 
-/* The same as write_code() for bytes that all have a code with 8 bits. This has
+/* The same as write_byte_code() for bytes that all have a code with 8 bits. This has
  * the shortest description: the code for their lengths has a single symbol,
  * which takes no bits. */
 static void
@@ -1441,7 +1439,7 @@ vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 	size_t bits = 0;
 	memset(p->codes, 0, sizeof(p->codes));
 	for (int c = 0; c < 4; c++) {
-		bits += write_code(&b, uses[c], LITERALS, p->codes[c]);
+		bits += write_byte_code(&b, uses[c], p->codes[c]);
 	}
 	end_head(p, head, b, bits);
 	if (p->size > raw + VP8L_MORE) {

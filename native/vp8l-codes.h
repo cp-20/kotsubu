@@ -19,6 +19,7 @@ enum {
 	 * for each value of them, and those with a color cache four times as
 	 * many. */
 	SYMBOLS = 512,
+	WIDE_SYMBOLS = 2048,
 	/* A prefix code takes less than this, with the bytes that spill() writes
 	 * behind it: without and with a color cache. */
 	CODE_ROOM = 512,
@@ -90,27 +91,32 @@ put_zeros(Bits *b)
 	PUT_ZERO(b);
 }
 
-/* The table for the codes of bytes has an entry for each of them. All others
- * are for tokens. (writes() accepts no "?".) */
-#define ENTRIES(symbols) (LITERALS << ((symbols) != LITERALS) << 2 * ((symbols) > SYMBOLS))
-_Static_assert(ENTRIES(LITERALS) == LITERALS && ENTRIES(GREENS) == SYMBOLS && ENTRIES(DISTANCES) == SYMBOLS &&
-	ENTRIES(ALPHABET) >= ALPHABET, "");
-
-/* In promises: the sizes of codes, and the room for one. Codes with a color cache need
- * more of it. */
-#define CODE_SIZE(size) ((size) >= 4 && (size) <= ALPHABET && (size) % 4 == 0)
-#define ROOM_OF(size) ((size) <= GREENS ? CODE_ROOM : WIDE_CODE_ROOM)
-
 /* Write a prefix code for symbols with these numbers of uses, and return it
  * in codes: the bits in the order of the output, and their number from bit 16.
  * Those of the other symbols stay the same. The result is the number of bits
- * for all uses. */
-size_t write_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+ * for all uses. This one is for bytes. */
+size_t write_byte_code(Bits *b, const uint32_t *uses, uint32_t *codes)
 PROMISE(
-	needs(CODE_SIZE(size) && BITS(b, ROOM_OF(size)) && object(uses, sizeof(*uses) * size))
-	needs(object(codes, sizeof(*codes) * ENTRIES(size)) && CODES(k_, codes, ENTRIES(size), 15))
-	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * ENTRIES(size)))
-	gives(WROTE(b, ROOM_OF(size) - 8) && CODES(k_, codes, ENTRIES(size), 15))
+	needs(BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * LITERALS))
+	needs(object(codes, sizeof(*codes) * LITERALS) && CODES(k_, codes, LITERALS, 15))
+	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * LITERALS))
+	gives(WROTE(b, CODE_ROOM - 8) && CODES(k_, codes, LITERALS, 15))
+);
+/* For green or distances */
+size_t write_token_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+PROMISE(
+	needs(size >= 4 && size <= GREENS && size % 4 == 0 && BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * size))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
+	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * SYMBOLS))
+	gives(WROTE(b, CODE_ROOM - 8) && CODES(k_, codes, SYMBOLS, 15))
+);
+/* For green with a color cache */
+size_t write_wide_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
+PROMISE(
+	needs(size > GREENS && size <= ALPHABET && size % 4 == 0 && BITS(b, WIDE_CODE_ROOM) && object(uses, sizeof(*uses) * ALPHABET))
+	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS))
+	writes(*b, whole(b->out), whole(codes))
+	gives(WROTE(b, WIDE_CODE_ROOM - 8))
 );
 
 /* ---- Copies ---- */

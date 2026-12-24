@@ -69,10 +69,10 @@ typedef struct {
 #define VP8L_ALL(v) *(v); (v)->tokens != NULL: whole((v)->tokens); (v)->scratch != NULL: whole((v)->scratch); \
 	(v)->above != NULL: whole((v)->above); (v)->left != NULL: whole((v)->left)
 /* In gives(), if a block can have been replaced */
-#define VP8L_TOKENS_THEN(v) (renewed((v)->tokens, (v)->tokens_room, sizeof(uint32_t) * (v)->tokens_room) && \
+#define VP8L_TOKENS_THEN(v) (replaced((v)->tokens, (v)->tokens_room, sizeof(uint32_t) * (v)->tokens_room) && \
 	(v)->tokens_room <= VP8L_AREA + 9)
-#define VP8L_SCRATCH_THEN(v) (renewed((v)->scratch, (v)->scratch_room, (v)->scratch_room) && (v)->scratch_room <= 4 * VP8L_AREA)
-#define VP8L_MASK_THEN(v, mask) (renewed((v)->mask, (v)->mask_size, (v)->mask_size) && (v)->mask_size <= VP8L_AREA)
+#define VP8L_SCRATCH_THEN(v) (replaced((v)->scratch, (v)->scratch_room, (v)->scratch_room) && (v)->scratch_room <= 4 * VP8L_AREA)
+#define VP8L_MASK_THEN(v, mask) (replaced((v)->mask, (v)->mask_size, (v)->mask_size) && (v)->mask_size <= VP8L_AREA)
 #define VP8L_GIVES(v) gives(VP8L_COUNT(v)) gives(VP8L_TOKENS_THEN(v)) gives(VP8L_SCRATCH_THEN(v)) \
 	gives(VP8L_MASK_THEN(v, above)) gives(VP8L_MASK_THEN(v, left))
 #define VP8L_EMPTY(v) (missing((v)->tokens) && missing((v)->scratch) && missing((v)->above) && missing((v)->left) && \

@@ -60,6 +60,9 @@
 /* The same for a block that another one can have replaced. If the room is the
  * same, so is the block. (To CBMC, nothing at all counts as freed.) */
 #define renewed(p, room, size) ((room) && (room) == before(room) ? stayed(p) : growing(p, room, size))
+/* The same without anything about the room of a new block, for functions that
+ * can free a block and later get one of the same size. */
+#define replaced(p, room, size) (__CPROVER_was_freed(before(p)) ? growing(p, room, size) : (room) == before(room) && points(p, before(p)))
 /* This is true for each i from 0 up to n, which has to be a constant. */
 #define every(i, n, ...) __CPROVER_forall { int i; (0 <= i && i < (n)) ==> (__VA_ARGS__) }
 /* The same for a large table. A proof only looks at one i. That can be any
