@@ -7,7 +7,11 @@
 #include <jpeglib.h>
 #include <setjmp.h>
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, KINDS };
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, KINDS, EACH_WAVE };
+
+/* The writer in other-cpu.c */
+int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
+int other_jpeg_write_planes(const JpegSettings *s, const uint8_t *planes, Output *out);
 
 static long pictures, large_levels;
 static Error samples[2], strengths[2];     /* for colors with the full size, and with half of it */
@@ -23,6 +27,8 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case SPARSE: return some(300) ? base >> 8 * channel : some(256);
 	/* The largest strengths that are possible */
 	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
+	/* All of them, block by block */
+	case EACH_WAVE: return value_at(WAVES, x, y, channel, (x >> 3 & 7) | (y >> 3 & 7) << 3) ^ (base & 1 ? 255 : 0);
 	default: return some(256);
 	}
 }
@@ -306,15 +312,16 @@ joined(const Output *o)
 	return all;
 }
 
-/* The file for a copy of the source */
+/* The file for a copy of the source, maybe by the writer in other-cpu.c */
 static uint8_t *
-write_copy(const JpegSettings *s, const Source *source, size_t *size)
+write_copy(const JpegSettings *s, const Source *source, int other, size_t *size)
 {
 	uint8_t *const copy = malloc(source->size);
 	memcpy(copy, source->data, source->size);
 	Output out = { 0 };
 	uint8_t *file = NULL;
-	if (source->is_planes ? jpeg_write_planes(s, copy, &out) : jpeg_write(s, copy, &out)) {
+	if (source->is_planes ? (other ? other_jpeg_write_planes : jpeg_write_planes)(s, copy, &out)
+			: (other ? other_jpeg_write : jpeg_write)(s, copy, &out)) {
 		*size = out.size;
 		file = joined(&out);
 	}
@@ -327,14 +334,18 @@ static void
 check(const JpegSettings *s, enum Kind kind, Source source)
 {
 	size_t size = 0, other_size = 0;
-	uint8_t *const file = write_copy(s, &source, &size);
+	uint8_t *const file = write_copy(s, &source, 0, &size);
 	const char *wrong = file ? check_file(file, size, s, &source) : "no file";
 	/* With less memory, the file is the same. */
 	JpegSettings careful = *s;
 	careful.careful = !s->careful;
-	uint8_t *const other = write_copy(&careful, &source, &other_size);
+	uint8_t *other = write_copy(&careful, &source, 0, &other_size);
 	if (!wrong && (!other || other_size != size || memcmp(other, file, size)))
 		wrong = "the file with less memory";
+	free(other);
+	other = write_copy(s, &source, 1, &other_size);
+	if (!wrong && (!other || other_size != size || memcmp(other, file, size)))
+		wrong = "the file of another CPU";
 	if (wrong)
 		fail("%d x %d, quality %d, %s, kind %d%s, profile %zu: %s", s->width, s->height, s->quality, s->progressive ? "progressive" : "baseline",
 			kind, source.is_planes ? " as planes" : "", s->profile_size, wrong);
@@ -354,6 +365,12 @@ main(int argc, char **argv)
 	/* Hundreds of levels in a row that aren't new in scans of last bits */
 	for (int quality = 95; quality <= 100; quality++)
 		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
+	/* The strongest waves, with the largest numbers that the transform can have */
+	for (int i = 0; i < 32; i++) {
+		static const uint8_t QUALITIES[] = { 1, 50, 89, 90, 95, 98, 99, 100 };
+		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .progressive = i & 1 };
+		check(&s, EACH_WAVE, i & 2 ? draw_planes(&s, EACH_WAVE) : draw(s.width, s.height, EACH_WAVE, 1));
+	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));

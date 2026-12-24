@@ -15,12 +15,16 @@ enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SID
  * operations without "relaxed" in their names. The difference is that some
  * results depend on the CPU: those of -32768 * -32768, of places from 16 to
  * 127, of masks with different bits in a lane, and of second factors above 127
- * in sums of products of bytes. Only the last ones occur here, where nobody
- * uses their result. */
+ * in sums of products of bytes. A file never depends on these: each use either
+ * has other inputs, or drops the result. test/other-cpu.c returns nonsense for
+ * them, and still has to write the same files. */
 #define RELAXED __attribute__((target("relaxed-simd")))
-/* a * b / 2^15, rounded to the nearest number */
+/* a * b / 2^15, rounded to the nearest number. b is a positive constant, or a
+ * number from prepare_division(), which are all positive. So it's never -32768. */
 #define times(a, b) wasm_i16x8_relaxed_q15mulr(a, b)
-/* The bytes of a at these places, or 0 for negative ones */
+/* The bytes of a at these places, or 0 for negative ones. The places are
+ * constants, those in ORDERS, or numbers that say at their use why they are
+ * less than 16. */
 #define pick(a, places) wasm_i8x16_relaxed_swizzle(a, places)
 
 /* The blocks in a row of MCUs: brightness row by row, then both colors */
@@ -336,7 +340,8 @@ PROMISE(
 	COUNTS(i, SQUARE, *d)
 	{
 		const double whole = ACROSS[i / 8] * DOWN[i % 8] * steps[i % 8 * 8 + i / 8];
-		/* The largest factor that fits in 16 bits. The quotient is at least 24. */
+		/* The largest factor that fits in 16 bits. The quotient is at least 24, so
+		 * the shift is at most 2048. */
 		const int more = smaller(bit_length((unsigned) (32767.5 / 32768 * whole) | 1) - 1, 14);
 		d->factor[i] = (int16_t) lrint(32768. * (1 << more) / whole);
 		d->shift[i] = (int16_t) (32768 >> more);
@@ -1244,6 +1249,7 @@ PROMISE(
 		vec amount = exact;
 		if (low)
 			amount = wasm_v128_and(wasm_u16x8_shr(exact, low), wasm_i8x16_splat(127 >> low));
+		/* Places are half a byte, and then sizes up to 8. */
 		const vec size = wasm_u8x16_max(pick(KEPT8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4), wasm_v128_and(amount, nibble)),
 			pick(KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8), wasm_v128_and(wasm_u16x8_shr(amount, 4), nibble)));
 		const vec used = pick(KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, -1, -1, -1, -1), size);
@@ -1439,6 +1445,7 @@ PROMISE(
 		l->is_own[i / 16] = mine;
 		l->string[i / 16] = wasm_i8x16_bitmask(wasm_i16x8_shl(pick(amount, BACKWARDS), 7));
 		gaps |= !mine;
+		/* Places from 0 to 7, and from 8 to 15 */
 		const vec a = wasm_v128_load64_zero(ORDERS[mine & 255]), b = wasm_i8x16_add(wasm_v128_load64_zero(ORDERS[mine >> 8]), SPLAT8(8));
 		wasm_v128_store(own + count, zip_low8(pick(place, a), wasm_i8x16_add(a, numbers)));
 		wasm_v128_store(last_bits + count, zip_low8(pick(near, a), pick(high, a)));
@@ -1497,12 +1504,16 @@ PROMISE(
 		/* Steps to the next place, and to the next entry. The latter is 1 + the number of last bits. */
 		const vec steps = wasm_i8x16_sub(now, before), used = wasm_u16x8_shr(steps, 8);
 		/* 16 * (places - entries) + entries. A new level follows the end of the
-		 * blocks before it, so both numbers are less than 64 for it. */
+		 * blocks before it, so both numbers are less than 64 for it. They can be
+		 * larger for an end, where nobody uses this result. */
 		const vec kind = wasm_i16x8_relaxed_dot_i8x16_i7x16(KEPT8(16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15), steps);
 		const vec negative = wasm_i16x8_shr(bits, 15), end = wasm_i16x8_shr(wasm_i16x8_shl(bits, 1), 15);
+		/* If `used` is more than 15, the token is odd, and put_new_level() makes it
+		 * from the list. */
 		const vec all = wasm_v128_or(pick(KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, -1, -1, -1, -1), used),
 			wasm_i16x8_shl(pick(KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 15, 31, 63, 127), used), 8));
-		/* A positive level has the bit 1 in front of the last bits. The one of the
+		/* Both masks are copies of a sign, so all bits of a lane are the same.
+		 * A positive level has the bit 1 in front of the last bits. The one of the
 		 * entry before it is there already. */
 		const vec plain = wasm_v128_and(bits, wasm_i16x8_relaxed_laneselect(wasm_u16x8_shr(all, 1), all, wasm_v128_or(negative, end)));
 		const vec kinds = wasm_i16x8_shl(wasm_i16x8_relaxed_laneselect(wasm_i16x8_add(used, SPLAT16(END - 1)), kind, end), MORE_KIND - 16);
@@ -2659,6 +2670,9 @@ typedef struct {
 RELAXED INLINE vec
 mean_kinds(vec change, const MeanTables *k)
 {
+	/* The means of 8 bits have at most 11 bits, and so has a change. So the
+	 * places are at most 15, and then sizes up to 11. Only lanes behind the end
+	 * can have larger numbers, and nobody uses their tokens. */
 	const vec amount = wasm_i16x8_abs(change);
 	const vec size = wasm_u8x16_max(pick(k->high, wasm_u16x8_shr(amount, 8)), wasm_u8x16_max(
 		pick(k->low, wasm_v128_and(amount, k->nibble)), pick(k->middle, wasm_v128_and(wasm_u16x8_shr(amount, 4), k->nibble))));
