@@ -1,13 +1,34 @@
 #include "marks.h"
+#include "simd.h"
+
+INLINE vec
+join_vectors(const uint16_t *marks, int stride, int rows)
+{
+	vec v = wasm_v128_load(marks);
+	for (int y = 1; y < rows; y++)
+		v = wasm_v128_or(v, wasm_v128_load(marks + y * stride));
+	return v;
+}
 
 void
 join_marks(const uint16_t *marks, int stride, int rows, Words words, uint16_t *out)
 {
-	for (int i = words.start; i < words.end; i++)
-		out[i] = marks[i];
-	for (int y = 1; y < rows; y++)
-		for (int i = words.start; i < words.end; i++)
-			out[i] |= marks[y * stride + i];
+	enum { EIGHT = 8 };
+	int i = words.start;
+	const int last = words.end - EIGHT;
+	for (; i < last; i += EIGHT)
+		wasm_v128_store(out + i, join_vectors(marks + i, stride, rows));
+	if (last >= words.start) {
+		/* Some of these can be known already. */
+		wasm_v128_store(out + last, join_vectors(marks + last, stride, rows));
+		return;
+	}
+	for (; i < words.end; i++) {
+		unsigned all = 0;
+		for (int y = 0; y < rows; y++)
+			all |= marks[y * stride + i];
+		out[i] = all;
+	}
 }
 
 static int

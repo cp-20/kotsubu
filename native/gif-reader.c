@@ -378,6 +378,10 @@ draw_indices(uint8_t *dst, const uint8_t *base, const uint8_t *index, int groups
 	const vec color = wasm_i8x16_splat(transparent), any = wasm_i8x16_splat(transparent >= 0 ? -1 : 0);
 	for (; groups > 0; groups--, dst += GROUP, base += GROUP, index += GROUP, marks++) {
 		const vec indices = wasm_v128_load(index), hidden = wasm_v128_and(wasm_i8x16_eq(indices, color), any);
+		if (base == dst && wasm_i8x16_all_true(hidden)) {
+			*marks = 0;
+			continue;
+		}
 		const vec new = wasm_v128_or(wasm_v128_andnot(indices, hidden), wasm_v128_and(wasm_v128_load(base), hidden));
 		*marks = wasm_i8x16_bitmask(wasm_i8x16_eq(new, wasm_v128_load(dst))) ^ 0xffff;
 		wasm_v128_store(dst, new);

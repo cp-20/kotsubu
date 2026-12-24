@@ -1088,19 +1088,39 @@ PROMISE(
 	}
 }
 
-static void
-fill_edges(Macroblock *m, const Large *y, const Large c[2])
+/* The mean of the 4 * n pixels above and to the left, if they are there */
+INLINE int
+edge_mean(const uint8_t *above, const uint8_t *left, int n, int has_above, int has_left)
 {
-	const int light = wasm_i16x8_extract_lane(y->dc, 0);
+	unsigned sum = 0;
+	if (has_above)
+		sum += sum16(wasm_u16x8_extadd_pairwise_u8x16(n == 4 ? wasm_v128_load(above) : wasm_v128_load64_zero(above)));
+	if (has_left)
+		sum += sum16(wasm_u16x8_extadd_pairwise_u8x16(n == 4 ? wasm_v128_load(left) : wasm_v128_load64_zero(left)));
+	const int shift = (n == 4 ? 3 : 2) + has_above + has_left;
+	return has_above | has_left ? (sum + (1u << (shift - 1))) >> shift : 128;
+}
+
+/* The pixels of a macroblock that nobody sees are the mean of those around it. */
+static void
+fill_edges(Macroblock *m, int has_above, int has_left)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->above_y, 16) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
+	writes(m->left, bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8))
+)
+{
+	const int y = edge_mean(m->above_y, m->left.y, 4, has_above, has_left);
+	const int u = edge_mean(m->above_u, m->left.u, 2, has_above, has_left), v = edge_mean(m->above_v, m->left.v, 2, has_above, has_left);
 	m->left.y[16] = m->above_y[15];
 	m->left.u[8] = m->above_u[7];
 	m->left.v[8] = m->above_v[7];
-	memset(m->left.y, light, 16);
-	memset(m->above_y, light, 16);
-	memset(m->left.u, wasm_i16x8_extract_lane(c[0].dc, 0), 8);
-	memset(m->above_u, wasm_i16x8_extract_lane(c[0].dc, 0), 8);
-	memset(m->left.v, wasm_i16x8_extract_lane(c[1].dc, 0), 8);
-	memset(m->above_v, wasm_i16x8_extract_lane(c[1].dc, 0), 8);
+	memset(m->left.y, y, 16);
+	memset(m->above_y, y, 16);
+	memset(m->left.u, u, 8);
+	memset(m->above_u, u, 8);
+	memset(m->left.v, v, 8);
+	memset(m->above_v, v, 8);
 }
 
 INLINE uint32_t
@@ -1127,13 +1147,8 @@ PROMISE(
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
 )
 {
-	const Settings *const v = m->settings;
-	Large y, c[2];
-	large_edges(&y, m->above_y, m->left.y, 4, has_above, has_left);
-	large_edges(&c[0], m->above_u, m->left.u, 2, has_above, has_left);
-	large_edges(&c[1], m->above_v, m->left.v, 2, has_above, has_left);
 	if (!visible) {
-		fill_edges(m, &y, c);
+		fill_edges(m, has_above, has_left);
 		memset(m->above_modes, 0, 4);
 		memset(m->left.modes, 0, 4);
 		*m->above_set = 0;
@@ -1144,6 +1159,11 @@ PROMISE(
 		return 1;
 	}
 
+	const Settings *const v = m->settings;
+	Large y, c[2];
+	large_edges(&y, m->above_y, m->left.y, 4, has_above, has_left);
+	large_edges(&c[0], m->above_u, m->left.u, 2, has_above, has_left);
+	large_edges(&c[1], m->above_v, m->left.v, 2, has_above, has_left);
 	int score;
 	uint8_t split[16];
 	int mode = best_of_four(large_errors(&y, m->source.wide_luma, 4), v->large_score, &score);
