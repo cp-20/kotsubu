@@ -55,14 +55,16 @@ def averages(execute, wrong):
             yield result, low8(z3.LShR(sum(map(whole, m.samples[4 * i:4 * i + 4])) + 2, 2))
 
 
-@fault((0, None), (1, WRONG), (2, WRONG))
+@fault((0, None), (1, WRONG), (2, WRONG), (3, WRONG))
 def extension(execute, wrong):
     def prepare(m):
-        m.numbers = samples(m, 'x', IN, 2, 32)
+        m.numbers = samples(m, 'x', IN, 3, 32)
         return IN, OUT, wrong
     for m in execute(prepare):
-        a, b = m.numbers
-        yield m.read(OUT, 1, 32)[0], a if wrong == 1 else (a & 127) + (b & 127)
+        a, b, c = m.numbers
+        product = signed(low8(a)) * signed(low8(b)) * signed(low8(c))
+        # z3 makes one node of these three factors.
+        yield m.read(OUT, 1, 32)[0], a if wrong == 1 else z3.simplify(product) if wrong == 3 else (a & 127) + (b & 127)
 
 
 @fault((0, None), (1, WRONG), (2, WRONG))

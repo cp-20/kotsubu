@@ -63,13 +63,14 @@ BOUNDS = {}
 def most(value):
     """The largest unsigned value that a term can have, or a larger one"""
     if value.get_id() not in BOUNDS:
-        BOUNDS[value.get_id()] = value, min(exact_most(value), (1 << value.size()) - 1)
+        exact, limit = exact_most(value), (1 << value.size()) - 1
+        BOUNDS[value.get_id()] = value, limit if exact is None else min(exact, limit)
     return BOUNDS[value.get_id()][1]
 
 
 def exact_most(value):
-    """The same for the exact result of the last operation. If that doesn't fit
-    into the term, the term has something else: use most() for its value."""
+    """The same for the exact result of the last operation, which can be too
+    large for the term. None if there is no rule for this operation."""
     kind, parts = value.decl().kind(), value.children()
     if z3.is_bv_value(value):
         return constant(value)
@@ -85,7 +86,7 @@ def exact_most(value):
         return math.prod(map(most, parts))
     if kind == z3.Z3_OP_BLSHR and z3.is_bv_value(parts[1]):
         return most(parts[0]) >> constant(parts[1])
-    return (1 << value.size()) - 1
+    return None
 
 
 SPANS = {}
@@ -95,19 +96,24 @@ def span(value):
     """The least and the largest signed value that a term can have, or a wider range"""
     if value.get_id() not in SPANS:
         half = 1 << value.size() - 1
-        SPANS[value.get_id()] = value, exact_span(value) if fits(value) else (-half, half - 1)
+        SPANS[value.get_id()] = value, exact_span(value) if fits(value, True) else (-half, half - 1)
     return SPANS[value.get_id()][1]
 
 
-def fits(value):
-    """Whether a term has the exact signed result of its last operation"""
-    low, high = exact_span(value)
-    return -1 << value.size() - 1 <= low and high < 1 << value.size() - 1
+def fits(value, signed):
+    """Whether a term certainly has the exact result of its last operation, as a
+    number with a sign or without one"""
+    size = value.size()
+    if signed:
+        exact = exact_span(value)
+        return exact is not None and -1 << size - 1 <= exact[0] and exact[1] < 1 << size - 1
+    exact = exact_most(value)
+    return exact is not None and exact < 1 << size
 
 
 def exact_span(value):
-    """The range of the exact result of the last operation. If that doesn't fit
-    into the term, the term has something else: use span() for its value."""
+    """The range of the exact result of the last operation, which can be too
+    large for the term. None if there is no rule for this operation."""
     kind, parts, half = value.decl().kind(), value.children(), 1 << value.size() - 1
     if z3.is_bv_value(value):
         return (value.as_signed_long(),) * 2
@@ -122,16 +128,19 @@ def exact_span(value):
         spans = [span(part) for part in parts]
         return sum(low for low, _ in spans), sum(high for _, high in spans)
     if kind == z3.Z3_OP_BSUB:
-        (low, high), (low2, high2) = map(span, parts)
-        return low - high2, high - low2
-    if kind == z3.Z3_OP_BMUL and len(parts) == 2:
-        ends = [x * y for x in span(parts[0]) for y in span(parts[1])]
-        return min(ends), max(ends)
+        (low, high), *spans = map(span, parts)
+        return low - sum(high for _, high in spans), high - sum(low for low, _ in spans)
+    if kind == z3.Z3_OP_BMUL:
+        low, high = 1, 1
+        for part in parts:
+            ends = [x * y for x in (low, high) for y in span(part)]
+            low, high = min(ends), max(ends)
+        return low, high
     if kind == z3.Z3_OP_BASHR and z3.is_bv_value(parts[1]):
         return tuple(end >> constant(parts[1]) for end in span(parts[0]))
     if kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0:
         return span(parts[0])
-    return -half, half - 1
+    return None
 
 
 def lowest(value, bits):
@@ -142,22 +151,20 @@ def lowest(value, bits):
     return value if value.size() == bits else z3.Extract(bits - 1, 0, value)
 
 
+SPREAD = {z3.Z3_OP_BADD: operator.add, z3.Z3_OP_BMUL: operator.mul, z3.Z3_OP_BSUB: operator.sub}
+
+
 def extended(value, bits, signed=False):
-    """A wider value. Sums and products that fit are taken apart."""
+    """A wider value. Sums and products that certainly fit are taken apart."""
     value = term(value, 8)
     size, kind, parts = value.size(), value.decl().kind(), value.children()
     signed = signed and span(value)[0] < 0
     if kind == z3.Z3_OP_ZERO_EXT:
         return extended(parts[0], bits)
-    if signed and kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0 and parts[0].size() == bits and fits(value):
+    if signed and kind == z3.Z3_OP_EXTRACT and value.params()[1] == 0 and parts[0].size() == bits and fits(value, True):
         return parts[0]
-    if fits(value) if signed else exact_most(value) < 1 << size:
-        if kind == z3.Z3_OP_BADD:
-            return z3.Sum([extended(part, bits, signed) for part in parts])
-        if kind == z3.Z3_OP_BMUL:
-            return z3.Product([extended(part, bits, signed) for part in parts])
-        if kind == z3.Z3_OP_BSUB and signed:
-            return extended(parts[0], bits, True) - extended(parts[1], bits, True)
+    if kind in SPREAD and fits(value, signed):
+        return functools.reduce(SPREAD[kind], [extended(part, bits, signed) for part in parts])
     return (z3.SignExt if signed else z3.ZeroExt)(bits - size, value)
 
 

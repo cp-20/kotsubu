@@ -70,8 +70,8 @@ averages(const uint8_t *in, uint8_t *out, int fault)
 	wasm_v128_store32_lane(out, wasm_u8x16_narrow_i16x8(sums, sums), 0);
 }
 
-/* A number with a sign, with more bits. 1 and 2 are statements that a former
- * version of symbolic.py has accepted. */
+/* A number with a sign, with more bits. The others are statements that former
+ * versions of symbolic.py would have accepted. */
 PROVE void
 extension(const int32_t *in, int32_t *out, int fault)
 {
@@ -79,6 +79,8 @@ extension(const int32_t *in, int32_t *out, int fault)
 		*out = (int8_t) *in;
 	else if (fault == 2)
 		*out = (int8_t) ((in[0] & 127) + (in[1] & 127));
+	else if (fault == 3)
+		*out = (int8_t) ((int8_t) in[0] * (int8_t) in[1] * (int8_t) in[2]);
 	else
 		*out = (in[0] & 127) + (in[1] & 127);
 }

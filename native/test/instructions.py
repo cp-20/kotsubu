@@ -224,14 +224,21 @@ def expression(kind, depth):
     """A random expression as text, and what it is by definition"""
     if not depth or random.random() < 0.15:
         return constant(kind) if random.random() < 0.3 else apply(f'{kind}.load', 0)
+    if random.random() < 0.2:
+        # A sum or product with three parts
+        name = random.choice([name for name, (_, gives, _, _) in INSTRUCTIONS.items() if gives == kind and name.endswith(('.add', '.mul'))])
+        return apply(name, depth, apply(name, depth))
     return apply(random.choice([name for name, (_, gives, _, _) in INSTRUCTIONS.items() if gives == kind]), depth)
 
 
-def apply(name, depth):
+def apply(name, depth, first=None):
+    """An instruction with random operands, or with this one as the first"""
     takes, gives, choose, f = INSTRUCTIONS[name]
     numbers, texts, values = choose(), [], []
     for kind in takes:
-        if kind == 'count':
+        if first and not texts:
+            text, value = first
+        elif kind == 'count':
             n = random.choice((*range(8), 8, 16, 24, 32, 15, 31, 64, random.randrange(256)))
             text, value = f'(i32.const {n})', n
         elif kind == 'places':
