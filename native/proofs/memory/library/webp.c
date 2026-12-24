@@ -8,9 +8,3 @@ WebPMalloc(size_t size)
 {
 	return malloc(size);
 }
-
-void
-WebPFree(void *p)
-{
-	free(p);
-}
