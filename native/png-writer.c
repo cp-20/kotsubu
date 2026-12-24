@@ -581,9 +581,9 @@ write_profile(Writer *w)
 	if (!start_chunk(&c, ICCP, w->out) || !output_write(w->out, start, 5))
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
-	deflate_start(w->deflater, 1 << 30, 1, c.crc, w->out);
+	deflate_start(w->deflater, DEFLATE_ROOM, 1, c.crc, w->out);
 	for (size_t i = 0, n; i < w->from.profile_size; i += n) {
-		n = w->from.profile_size - i < 1 << 14 ? w->from.profile_size - i : 1 << 14;
+		n = w->from.profile_size - i < DEFLATE_ROOM ? w->from.profile_size - i : DEFLATE_ROOM;
 		memcpy(deflate_room(w->deflater, n), w->from.profile + i, n);
 		if (!deflate_push(w->deflater, n, PLAIN))
 			return 0;

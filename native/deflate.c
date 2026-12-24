@@ -2,75 +2,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include "checksums.h"
-#include "deflate-blocks.h"
-#include "simd.h"
-
 
 enum {
-	/* How far back matches can start */
-	HISTORY = 1 << 15,
-	/* The data begins here. So the search never has to check whether it looks
-	 * at something before the window. */
-	BEGIN = HISTORY + VECTOR,
-	/* The search also looks at so many bytes behind the end. */
-	BEHIND = 2 * VECTOR,
-	/* The window moves by so much. The tables have the low 16 bits of places
-	 * in it, so they stay right. */
-	MOVE = 1 << 16,
-	WINDOW = BEGIN + MOVE + DEFLATE_ROOM,
-	/* The sizes of the tables */
-	ONE_BITS = 12, SERIES_BITS = 10, LONG_BITS = 12, MARK_BITS = 13,
-	WAYS = 8,
-	WIDEST = DEFLATE_ROOM - 1,     /* pixels in a row */
 	REMEMBERED = 3,                /* pixels at the end of a match */
 	/* What is expected in a new block counts as much as so many symbols. */
 	EXPECTED = 2048,
 	/* A block with less than this is not worth an end of its own. */
 	LEAST_BLOCK = 1000,
-};
-
-/* About how many bits everything takes. Literals count in quarters of a bit,
- * matches in halves. */
-typedef struct {
-	/* Literals by their distance to one of two values which have short codes.
-	 * The last entry is for all others. */
-	vec first, second;             /* these values */
-	vec by_first, by_second;
-	vec lengths;                   /* for matches of 1 to 16 bytes */
-	uint8_t distances[16];         /* by the highest bit of the distance - 1 */
-} Costs;
-
-typedef struct {
-	/* Where the same bytes were seen last: one pixel, or four of them */
-	uint16_t one[1 << ONE_BITS], four[1 << LONG_BITS];
-	/* The last places of a series of two or four pixels, with 16 bits of their
-	 * hashes. The newest one is the first. */
-	uint16_t hashes[1 << SERIES_BITS][WAYS], places[1 << SERIES_BITS][WAYS];
-	/* What scan() saw last: a place, and 16 bits of the hash above it */
-	uint32_t marks[1 << MARK_BITS];
-} Tables;
-
-struct Deflater {
-	uint8_t *window;               /* WINDOW + BEHIND bytes */
-	Tables *tables;
-	/* What scan() found in a row: the distances, and the places above them. There is
-	 * room for WIDEST + 8. */
-	uint32_t *found;
-	Costs costs;
-	size_t filled, at;             /* The window up to `at` was searched. */
-	size_t oldest;                 /* where the data in the window starts */
-	ptrdiff_t block_at;            /* where that of the block starts, even if this has left the window */
-	size_t row, row_at;            /* bytes in a row, and where this one starts */
-	size_t up;                     /* the distance to the pixels above */
-	size_t first_end;              /* of the first row, until it is done */
-	int unit;                      /* bytes in a pixel */
-	int begun;
-	enum Rows kind;                /* of the last rows */
-	int copied;                    /* A good part of the last rows was a copy. */
-	int repeated;                  /* The last match is a whole row that was there before. */
-	uint32_t adler;
-	Uses before;                   /* what to expect in a new block */
-	Block block;
+	USES = sizeof(Uses) / 4,
 };
 
 INLINE uint64_t
@@ -90,12 +29,12 @@ highest_bit(uint32_t x)
 
 /* ---- Costs ---- */
 
-/* 4 * log2(x) for x > 0, rounded */
+/* 4 * log2(x), rounded. 0 counts as 1. */
 INLINE int
 log_of(uint32_t x)
 {
 	static const uint8_t more[17] = { 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4 };
-	const int zeros = __builtin_clz(x);
+	const int zeros = __builtin_clz(x | 1);
 	return 4 * (31 - zeros) + more[(x << zeros >> 27 & 15) + (x << zeros >> 26 & 1)];
 }
 
@@ -108,9 +47,13 @@ between(int least, int x, int most)
 /* The costs of literals with this distance to a common value, up or down */
 static vec
 costs_around(const uint32_t *literals, int value, int all, int usual)
+PROMISE(
+	needs(object(literals, 4 * LITERALS) && value >= 0 && value < LITERALS && all >= 0 && all <= 256)
+	writes()
+)
 {
 	uint8_t cost[16];
-	for (int i = 0; i < 15; i++) {
+	for (int i = 0; i < 15; i++) COUNTS(i, 15, whole(cost)) {
 		const uint32_t n = literals[(value + i) & 255] + literals[(value - i) & 255];
 		cost[i] = between(4, all + 4 - log_of(n + 1), 44);
 	}
@@ -120,24 +63,31 @@ costs_around(const uint32_t *literals, int value, int all, int usual)
 
 /* Use the numbers of the last block until there are more of this one. */
 static void
-expect(Deflater *d, const Uses *u)
+expect(Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater))) writes(d->before))
 {
-	const uint32_t *const from = (const uint32_t *) u;
+	const uint32_t *const from = (const uint32_t *) &d->block.uses;
 	uint32_t *const to = (uint32_t *) &d->before, all = 1;
-	for (int i = 0; i < 2 * LITERALS; i++)
+	for (int i = 0; i < 2 * LITERALS; i++) COUNTS(i, 2 * LITERALS, all)
 		all += from[i];
-	for (size_t i = 0; i < sizeof(Uses) / 4; i++)
-		to[i] = (uint64_t) from[i] * (16 * EXPECTED) / all + 1 + (i >= 2 * LITERALS);
+	for (size_t i = 0; i < USES; i++) COUNTS(i, USES, d->before)
+		to[i] = (uint64_t) from[i] * (16 * EXPECTED) / (all + !all) + 1 + (i >= 2 * LITERALS);
 }
 
 /* The most common literal, except for one. Also tells how many literals there are, and
  * how many different ones. */
 INLINE int
 most_common(const uint32_t *literals, int except, uint32_t *all, uint32_t *kinds)
+PROMISE(
+	needs(object(literals, 4 * LITERALS) && object(all, 4) && object(kinds, 4))
+	writes(*all, *kinds)
+	gives(returned >= 0 && returned < LITERALS)
+)
 {
 	const vec zero = wasm_i32x4_const_splat(0), hidden = wasm_i32x4_splat(except);
 	vec numbers = wasm_i32x4_const(0, 1, 2, 3), best = zero, name = zero, sum = zero, used = zero;
-	for (int i = 0; i < LITERALS; i += 4) {
+	for (int i = 0; i < LITERALS; i += 4)
+	LOOP(writes(i, numbers, best, name, sum, used) keeps(i >= 0 && i <= LITERALS && i % 4 == 0) lessens(LITERALS - i)) {
 		const vec n = wasm_v128_load(literals + i), seen = wasm_v128_andnot(n, wasm_i32x4_eq(numbers, hidden)), more = wasm_u32x4_gt(seen, best);
 		best = wasm_v128_bitselect(seen, best, more);
 		name = wasm_v128_bitselect(numbers, name, more);
@@ -151,60 +101,55 @@ most_common(const uint32_t *literals, int except, uint32_t *all, uint32_t *kinds
 	wasm_v128_store(sums, sum);
 	wasm_v128_store(uses, used);
 	int top = 0;
-	for (int i = 1; i < 4; i++)
+	for (int i = 1; i < 4; i++) LOOP(writes(i, top) keeps(i >= 1 && i <= 4 && top >= 0 && top < 4) lessens(4 - i))
 		if (counts[i] > counts[top])
 			top = i;
 	*all = sums[0] + sums[1] + sums[2] + sums[3];
 	*kinds = uses[0] + uses[1] + uses[2] + uses[3];
-	return names[top];
+	return names[top] % LITERALS;
 }
 
-/* Estimate how many bits literals and matches take in these new rows. */
-STEP void
-set_costs(Deflater *d, const uint8_t *rows, size_t n, int other)
+/* What to expect of literals and matches in rows that are not like those before, from the
+ * numbers of their bytes */
+static void
+expect_rows(Uses *u, const uint32_t *new, uint32_t sum)
+PROMISE(needs(object(u, sizeof(Uses)) && object(new, 4 * LITERALS)) writes(*u))
 {
-	Uses assumed;
-	uint32_t new[LITERALS] = { 0 }, *const from = d->before.literals, sum = 1;
-	const int filtered = d->kind == FILTERED;
-	if (filtered || other) {
-		count_bytes(new, rows, n, 8);
-		for (int i = 0; i < LITERALS; i++)
-			sum += new[i];
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, *u) {
+		u->literals[i] = (uint64_t) new[i] * (16 * EXPECTED) / (sum + !sum) + 1;
+		u->lengths[i] = i < 14 ? 9 : 1;
 	}
-	/* What was in the last block says little about other rows. After a filter,
-	 * it can even mislead: matches look cheap as long as there are many. */
-	if (other || (filtered && !d->block.literal_count)) {
-		for (int i = 0; i < LITERALS; i++) {
-			from[i] = (uint64_t) new[i] * (16 * EXPECTED) / sum + 1;
-			d->before.lengths[i] = i < 14 ? 9 : 1;
-		}
-		for (int i = 0; i < DISTANCES; i++)
-			d->before.distances[i] = 3;
-	}
-	/* What to expect as long as little is known */
-	const uint32_t *const now = (const uint32_t *) &d->block.uses, *const before = (const uint32_t *) &d->before;
-	for (size_t i = 0; i < sizeof(Uses) / 4; i++)
-		((uint32_t *) &assumed)[i] = 16 * now[i] + before[i];
-	if (filtered) {
-		/* As many literals as there are, but half of them like these rows */
-		uint64_t usual = 0;
-		for (int i = 0; i < LITERALS; i++)
-			usual += assumed.literals[i];
-		for (int i = 0; i < LITERALS; i++)
-			assumed.literals[i] = (assumed.literals[i] + new[i] * usual / sum) / 2;
-	}
-	const Uses *const u = &assumed;
+	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, *u)
+		u->distances[i] = 3;
+}
+
+/* As many literals as there are, but half of them like the new rows */
+static void
+expect_new(uint32_t *literals, const uint32_t *new, uint32_t sum)
+PROMISE(needs(object(literals, 4 * LITERALS) && object(new, 4 * LITERALS)) writes(bytes(literals, 4 * LITERALS)))
+{
+	uint64_t usual = 0;
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, usual)
+		usual += literals[i];
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, bytes(literals, 4 * LITERALS))
+		literals[i] = (literals[i] + new[i] * usual / (sum + !sum)) / 2;
+}
+
+/* Estimate how many bits everything takes if there is so much of it. */
+static void
+costs_for(Costs *c, const Uses *u)
+PROMISE(needs(object(c, sizeof(Costs)) && object(u, sizeof(Uses))) writes(*c))
+{
 	uint32_t matches = 0, literals, classes[16] = { 0 }, kinds;
 	const int first = most_common(u->literals, -1, &literals, &kinds), second = most_common(u->literals, first, &literals, &kinds);
-	for (int i = 0; i < DISTANCES; i++) {
+	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, matches, whole(classes)) {
 		matches += u->distances[i];
 		classes[i / 2] += u->distances[i];
 	}
-	Costs *const c = &d->costs;
 	const int all = log_of(literals + matches + 1);
 	/* What the others take on average */
 	uint32_t rare = literals;
-	for (int i = -14; i < 15; i++) {
+	for (int i = -14; i < 15; i++) COUNTS(i, 15, rare, kinds) {
 		const uint32_t a = u->literals[(first + i) & 255], b = u->literals[(second + i) & 255];
 		const int twice = abs((int8_t) (second + i - first)) < 15;
 		rare -= a + (twice ? 0 : b);
@@ -216,13 +161,42 @@ set_costs(Deflater *d, const uint8_t *rows, size_t n, int other)
 	c->by_first = costs_around(u->literals, first, all, usual);
 	c->by_second = costs_around(u->literals, second, all, usual);
 	uint8_t lengths[16];
-	for (int i = 0; i < 16; i++) {
+	for (int i = 0; i < 16; i++) COUNTS(i, 16, whole(lengths), *c) {
 		/* Neighbours tell about the ones which are rare by chance. */
 		const uint32_t n = i < 2 ? 0 : 2 * u->lengths[i - 2] + u->lengths[i - 1] + (i > 2 ? u->lengths[i - 3] : 0);
 		lengths[i] = i < 2 ? 255 : between(4, all - log_of(n / 4 + 1), 44) / 2;
 		c->distances[i] = (between(4, log_of(matches + 8) - log_of(classes[i] + 1) + 4, 32) + (i > 1 ? 4 * (i - 1) : 0)) / 2;
 	}
 	c->lengths = wasm_v128_load(lengths);
+}
+
+/* The same for these new rows. */
+STEP void
+set_costs(Deflater *d, const uint8_t *rows, size_t n, int other)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && n <= DEFLATE_ROOM && object(rows, n))
+	writes(d->costs, d->before)
+)
+{
+	Uses assumed;
+	uint32_t new[LITERALS] = { 0 }, sum = 1;
+	const int filtered = d->kind == FILTERED;
+	if (filtered || other) {
+		count_bytes(new, rows, n, 8);
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, sum)
+			sum += new[i];
+	}
+	/* What was in the last block says little about other rows. After a filter,
+	 * it can even mislead: matches look cheap as long as there are many. */
+	if (other || (filtered && !d->block.literal_count))
+		expect_rows(&d->before, new, sum);
+	/* What to expect as long as little is known */
+	const uint32_t *const now = (const uint32_t *) &d->block.uses, *const before = (const uint32_t *) &d->before;
+	for (size_t i = 0; i < USES; i++) COUNTS(i, USES, whole(&assumed))
+		((uint32_t *) &assumed)[i] = 16 * now[i] + before[i];
+	if (filtered)
+		expect_new(assumed.literals, new, sum);
+	costs_for(&d->costs, &assumed);
 }
 
 /* ---- Matches ---- */
@@ -234,10 +208,19 @@ same_bytes(vec here, const uint8_t *p)
 	return __builtin_ctz(~wasm_i8x16_bitmask(wasm_i8x16_eq(here, wasm_v128_load(p))));
 }
 
+/* How many bytes at this place are the same as those before by the distance, if the first
+ * n are. Proof: any-loads */
 INLINE size_t
-extend(const uint8_t *p, size_t distance, size_t n, size_t most)
+extend_match(const uint8_t *window, size_t at, size_t distance, size_t n, size_t most)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance <= at && most <= WINDOW - at)
+	writes()
+	gives(returned <= most)
+)
 {
-	for (; n < most; n += VECTOR) {
+	const uint8_t *const p = window + at;
+	for (; n < most; n += VECTOR)
+	LOOP(writes(n) lessens(n < most ? most - n : 0)) {
 		const unsigned same = same_bytes(wasm_v128_load(p + n), p + n - distance);
 		if (same < VECTOR) {
 			n += same;
@@ -269,17 +252,24 @@ typedef struct {
 } Match;
 
 /* The match with this distance, if it saves more than the best one so far. The
- * others follow each other from the nearest to the farthest. */
+ * others follow each other from the nearest to the farthest. Proof: any-loads */
 INLINE Match
-better(Match best, const uint8_t *p, vec here, size_t distance, size_t most, const uint8_t *gains, const uint8_t *distances)
+better_match(Match best, const uint8_t *window, size_t at, vec here, size_t distance, size_t most, const uint8_t *gains, const uint8_t *distances)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance >= 1 && distance <= at && distance <= 1 << 16 && most <= WINDOW - at)
+	needs(object(gains, VECTOR) && object(distances, 16))
+	writes()
+	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) || returned.distance == distance)
+)
 {
+	const uint8_t *const p = window + at;
 	size_t length = same_bytes(here, p - distance);
 	if (length < SHORTEST)
 		return best;
 	int gain = gains[length - 1] - distances[highest_bit(distance - 1)];
 	if (length == VECTOR) {
 		/* What follows is worth at least half a bit for each byte. */
-		length = extend(p, distance, VECTOR, most);
+		length = extend_match(window, at, distance, VECTOR, most);
 		gain += (length - VECTOR) / 2 - 2 * highest_bit(length / VECTOR);
 	}
 	return gain > best.gain ? (Match) { length, distance, gain } : best;
@@ -289,7 +279,8 @@ better(Match best, const uint8_t *p, vec here, size_t distance, size_t most, con
 INLINE size_t
 same_before(const uint8_t *p, size_t distance)
 {
-	return __builtin_clzll((load64(p - 8) ^ load64(p - 8 - distance)) | 1) >> 3;
+	const vec different = wasm_v128_xor(wasm_v128_load64_zero(p - 8), wasm_v128_load64_zero(p - 8 - distance));
+	return __builtin_clzll(wasm_i64x2_extract_lane(different, 0) | 1) >> 3;
 }
 
 /* A long match needs several sequences, and each of them has all bits of the
@@ -303,60 +294,79 @@ limited(const uint8_t *p, size_t length, size_t distance, int unit)
 
 /* ---- Results ---- */
 
-/* Add literals from the window. */
-INLINE uint8_t *
+/* Copy bytes in steps of a vector. */
+INLINE void
 copy_literals(uint8_t *to, const uint8_t *from, size_t n)
+PROMISE(
+	needs(n <= DEFLATE_ROOM && object(to, n + VECTOR - 1) && object(from, n + VECTOR - 1))
+	writes(whole(to))
+)
 {
 	for (size_t i = 0; i < n; i += VECTOR)
+	LOOP(writes(i, whole(to)) keeps(i % VECTOR == 0 && i < n + VECTOR) lessens(n + VECTOR - i))
 		wasm_v128_store(to + i, wasm_v128_load(from + i));
-	return to + n;
 }
 
-/* Add a match. The symbols and the other bits are the same as in the output
- * already. */
-INLINE Sequence *
-add_match(Sequence *to, size_t literals, size_t length, unsigned distance)
+/* Add a match to the list, and return how many this has then. The symbols and the other
+ * bits are the same as in the output already. */
+INLINE size_t
+add_match(Sequence *list, size_t count, size_t literals, size_t length, unsigned distance)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + 4)
+	needs(length >= SHORTEST && length <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
+	writes(whole(list))
+	gives(returned > count && returned <= count + 130)
+	gives(length > 2 * LONGEST || returned <= count + 3)
+)
 {
 	const uint32_t x = distance - 1, zeros = __builtin_clz(x | 1), top = x << zeros;
-	const Sequence whole = { 0, LONGEST - SHORTEST, x < 2 ? x : 2 * (31 - zeros) + (top >> 30 & 1), x < 2 ? 0 : top << 2 };
-	Sequence next = whole;
+	const Sequence whole_one = { 0, LONGEST - SHORTEST, x < 2 ? x : 2 * (31 - zeros) + (top >> 30 & 1), x < 2 ? 0 : top << 2 };
+	Sequence next = whole_one;
 	next.literals = literals;
-	while (length > LONGEST) {
+	while (length > LONGEST)
+	LOOP(
+		writes(length, count, next, whole(list))
+		keeps(length >= SHORTEST && count >= entered(count) && count <= SEQUENCES + 4 + 129)
+		keeps(length <= entered(length) && 255 * (count - entered(count)) <= entered(length) - length)
+		lessens(length)
+	) {
 		/* The last one can't have only one or two bytes. */
 		const size_t now = length < LONGEST + SHORTEST ? length - SHORTEST : LONGEST;
 		next.length = now - SHORTEST;
 		length -= now;
-		*to++ = next;
-		next = whole;
+		list[count++] = next;
+		next = whole_one;
 	}
 	next.length = length - SHORTEST;
-	*to++ = next;
-	return to;
+	list[count++] = next;
+	return count;
 }
 
-/* Where the results of a search go */
+/* How far the results of a search are */
 typedef struct {
-	Sequence *to;
-	uint8_t *literals;
+	size_t count, literals;        /* in the block */
 	size_t run;                    /* literals since the last match */
 	size_t done;                   /* The window up to here is in the results. */
 	size_t line;                   /* where the row starts in which that is */
 	unsigned spare;                /* The last match could have so many more bytes. */
 } Results;
 
+/* In promises: up to `end`, everything could still become literals. */
+#define RESULTS(r, end) ((r).count <= SEQUENCES + MORE_SEQUENCES && (r).run <= (r).literals && (r).line <= (r).done && (r).done <= (end) && \
+	(r).literals <= LITERAL_ROOM - ((end) - (r).done) && (r).spare <= 3 && ((r).spare == 0 || (r).count > 0))
+
 INLINE Results
-results_of(Deflater *d)
+results_of(const Deflater *d)
 {
-	Block *const b = &d->block;
-	return (Results) { b->list + b->count, b->literals + b->literal_count, b->run, d->at, d->row_at, 0 };
+	return (Results) { d->block.count, d->block.literal_count, d->block.run, d->at, d->row_at, 0 };
 }
 
 /* Give the last match what it could have as well, if all of that is there. */
 INLINE void
-use_spare(Results *r, size_t until)
+use_spare(Results *r, Sequence *list, size_t until)
 {
-	if (r->spare && r->done + r->spare <= until && r->to[-1].length + r->spare <= LONGEST - SHORTEST) {
-		r->to[-1].length += r->spare;
+	if (r->spare && r->done + r->spare <= until && list[r->count - 1].length + r->spare <= LONGEST - SHORTEST) {
+		list[r->count - 1].length += r->spare;
 		r->done += r->spare;
 	}
 	r->spare = 0;
@@ -366,17 +376,30 @@ use_spare(Results *r, size_t until)
  * is too short then. */
 INLINE int
 add_whole_pixels(Results *r, const Deflater *d, size_t at, size_t length, size_t distance, const int unit)
+PROMISE(
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && BLOCK(&d->block))
+	needs(d->filled <= WINDOW && d->row >= 1 && d->row <= DEFLATE_ROOM && unit >= 1 && unit <= 4)
+	needs(RESULTS(*r, d->filled) && r->count <= SEQUENCES && at >= r->done && at <= d->filled && length <= d->filled - at)
+	needs(d->filled - r->done <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
+	writes(*r, whole(d->block.literals), whole(d->block.list))
+	gives(RESULTS(*r, d->filled) && r->count >= before(r->count) && r->literals >= before(r->literals))
+	gives(returned ? r->done >= at + SHORTEST && r->done <= at + length : r->done == before(r->done) && r->count == before(r->count))
+)
 {
+	const Block *const b = &d->block;
 	const size_t stop = at + length;
 	size_t line = r->line;
 	while (stop >= line + d->row)
+	LOOP(writes(line) keeps(line <= stop) lessens(stop - line))
 		line += d->row;
 	const unsigned rest = stop > line ? (stop - line - 1) % unit : 0;
 	if (length < rest + SHORTEST)
 		return 0;
-	use_spare(r, at);
-	r->literals = copy_literals(r->literals, d->window + r->done, at - r->done);
-	r->to = add_match(r->to, r->run + (at - r->done), length - rest, distance);
+	use_spare(r, b->list, at);
+	const size_t n = at - r->done;
+	copy_literals(b->literals + r->literals, d->window + r->done, n);
+	r->count = add_match(b->list, r->count, r->run + n, length - rest, distance);
+	r->literals += n;
 	r->run = 0;
 	r->done = stop - rest;
 	r->line = line;
@@ -388,15 +411,18 @@ INLINE void
 end_results(Results *r, Deflater *d, size_t at)
 {
 	Block *const b = &d->block;
-	use_spare(r, at);
-	copy_literals(r->literals, d->window + r->done, at - r->done);
-	b->literal_count = r->literals + (at - r->done) - b->literals;
-	b->run = r->run + (at - r->done);
-	b->count = r->to - b->list;
-	while (at >= r->line + d->row)
-		r->line += d->row;
+	use_spare(r, b->list, at);
+	const size_t n = at - r->done;
+	copy_literals(b->literals + r->literals, d->window + r->done, n);
+	b->literal_count = r->literals + n;
+	b->run = r->run + n;
+	b->count = r->count;
+	size_t line = r->line;
+	while (at >= line + d->row)
+	LOOP(writes(line) keeps(line <= at) lessens(at - line))
+		line += d->row;
 	d->at = at;
-	d->row_at = r->line;
+	d->row_at = line;
 }
 
 /* ---- Thorough search ---- */
@@ -407,8 +433,10 @@ typedef struct {
 	uint32_t one, four, series, hash;
 } Slots;
 
+#define SLOTS_RIGHT(s) ((s).one < 1 << ONE_BITS && (s).four < 1 << LONG_BITS && (s).series < 1 << SERIES_BITS && (s).hash <= 0xffff)
 INLINE Slots
 slots_of(const uint8_t *p, vec here, int unit)
+PROMISE(needs(object(p, VECTOR)) writes() gives(SLOTS_RIGHT(returned)))
 {
 	const uint64_t mix = 0x9e3779b97f4a7c15;
 	const int rgb = unit == 3;
@@ -422,14 +450,52 @@ slots_of(const uint8_t *p, vec here, int unit)
 
 /* Remember that these pixels are here. */
 INLINE void
-remember_place(Deflater *d, const Slots *s, size_t at)
+remember_place(Tables *t, const Slots *s, size_t at)
+PROMISE(
+	needs(object(t, sizeof(Tables)) && object(s, sizeof(Slots)) && SLOTS_RIGHT(*s))
+	writes(whole(t))
+)
 {
-	uint16_t *const hashes = d->tables->hashes[s->series], *const places = d->tables->places[s->series];
-	d->tables->one[s->one] = d->tables->four[s->four] = at;
+	uint16_t *const hashes = t->hashes[s->series], *const places = t->places[s->series];
+	t->one[s->one] = t->four[s->four] = at;
 #define PUT_FIRST(x, all) wasm_i8x16_shuffle(wasm_i16x8_splat(x), all, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
 	wasm_v128_store(hashes, PUT_FIRST(s->hash, wasm_v128_load(hashes)));
 	wasm_v128_store(places, PUT_FIRST(at, wasm_v128_load(places)));
 #undef PUT_FIRST
+}
+
+/* The best match in the tables, if one of them saves more than `best`. Proof: any-loads */
+INLINE Match
+best_known(Match best, const Deflater *d, const Slots *s, size_t at, vec here, size_t most, const uint8_t *gains)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && object(d->tables, sizeof(Tables)))
+	needs(d->oldest >= VECTOR && at >= d->oldest && at <= WINDOW && most <= WINDOW - at && object(s, sizeof(Slots)) && SLOTS_RIGHT(*s) && object(gains, VECTOR))
+	needs(best.distance >= 1 && best.distance <= HISTORY)
+	writes()
+	gives(returned.distance >= 1 && returned.distance <= HISTORY && (returned.distance <= at - VECTOR || returned.distance == best.distance))
+)
+{
+	const Tables *const t = d->tables;
+	const uint8_t *const distances = d->costs.distances;
+	const size_t reach = at - d->oldest < HISTORY ? at - d->oldest : HISTORY;
+	size_t distance = (at - t->one[s->one]) & 0xffff;
+	if (distance - 1 < reach)
+		best = better_match(best, d->window, at, here, distance, most, gains, distances);
+	uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(t->hashes[s->series]), wasm_i16x8_splat(s->hash))) & 0x5555;
+	for (; hits; hits &= hits - 1)
+	LOOP(
+		writes(hits, distance, best)
+		keeps(hits <= 0xffff && best.distance >= 1 && best.distance <= HISTORY && (best.distance <= at - VECTOR || best.distance == entered(best.distance)))
+		lessens(hits)
+	) {
+		distance = (at - t->places[s->series][__builtin_ctz(hits) / 2]) & 0xffff;
+		if (distance - 1 < reach)
+			best = better_match(best, d->window, at, here, distance, most, gains, distances);
+	}
+	distance = (at - t->four[s->four]) & 0xffff;
+	if (best.length < VECTOR && distance - 1 < reach)
+		best = better_match(best, d->window, at, here, distance, most, gains, distances);
+	return best;
 }
 
 /* Find what is a copy of something before, up to `end`. */
@@ -439,10 +505,16 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 	const uint8_t *const w = d->window;
 	const size_t row = d->row, oldest = d->oldest;
 	const uint8_t *const distances = d->costs.distances;
-	const Sequence *const full = d->block.list + SEQUENCES;
 	Results r = results_of(d);
 	size_t at = d->at, start = d->row_at;
-	while (at < end && r.to < full) {
+	while (at < end && r.count < SEQUENCES)
+	LOOP(
+		writes(at, start, r, whole(d->tables), whole(d->block.literals), whole(d->block.list))
+		keeps(RESULTS(r, d->filled) && at >= r.done && at <= WINDOW + 4 && start <= at && r.done >= d->at && r.done <= end)
+		keeps(r.count >= d->block.count && r.literals >= d->block.literal_count)
+		keeps(at > d->at || (at == d->at && r.done == at && r.count == d->block.count))
+		lessens(2 * WINDOW + 4 - at - r.done)
+	) {
 		const uint8_t *const p = w + at;
 		const vec here = wasm_v128_load(p);
 		const unsigned along = same_bytes(here, p - unit), above = same_bytes(here, p - up);
@@ -450,32 +522,20 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		Match best = { 0, unit, 0 };
 		size_t back = 0;
 		if (along == VECTOR || above == VECTOR) {
-			const size_t a = along == VECTOR ? extend(p, unit, VECTOR, most) : along;
-			const size_t b = above == VECTOR ? extend(p, up, VECTOR, most) : above;
+			const size_t a = along == VECTOR ? extend_match(w, at, unit, VECTOR, most) : along;
+			const size_t b = above == VECTOR ? extend_match(w, at, up, VECTOR, most) : above;
 			best = b <= a || a >= LONGEST ? (Match) { a, unit, 1 } : (Match) { b, up, 1 };
 		}
 		else {
 			const Slots s = slots_of(p, here, unit);
 			uint8_t gains[VECTOR];
 			wasm_v128_store(gains, gains_of(&d->costs, here));
-			const size_t reach = at - oldest < HISTORY ? at - oldest : HISTORY;
 			if (along)
 				best = (Match) { along, unit, gains[along - 1] - distances[highest_bit(unit - 1)] };
 			if (above && gains[above - 1] - distances[highest_bit(up - 1)] > best.gain)
 				best = (Match) { above, up, gains[above - 1] - distances[highest_bit(up - 1)] };
-			size_t distance = (at - d->tables->one[s.one]) & 0xffff;
-			if (distance - 1 < reach)
-				best = better(best, p, here, distance, most, gains, distances);
-			uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(d->tables->hashes[s.series]), wasm_i16x8_splat(s.hash))) & 0x5555;
-			for (; hits; hits &= hits - 1) {
-				distance = (at - d->tables->places[s.series][__builtin_ctz(hits) / 2]) & 0xffff;
-				if (distance - 1 < reach)
-					best = better(best, p, here, distance, most, gains, distances);
-			}
-			distance = (at - d->tables->four[s.four]) & 0xffff;
-			if (best.length < VECTOR && distance - 1 < reach)
-				best = better(best, p, here, distance, most, gains, distances);
-			remember_place(d, &s, at);
+			best = best_known(best, d, &s, at, here, most, gains);
+			remember_place(d->tables, &s, at);
 			if (best.gain > 0) {
 				back = same_before(p, best.distance);
 				back = back < at - r.done ? back : at - r.done;
@@ -485,13 +545,15 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		const size_t length = limited(p, best.length < most ? best.length : most, best.distance, unit);
 		if (best.gain > 0 && add_whole_pixels(&r, d, at - back, length + back, best.distance, unit)) {
 			const size_t from = at;
-			at = r.done;
+			if (r.done > at)
+				at = r.done;
 			start = r.line;
-			for (int i = REMEMBERED; i && best.distance != (size_t) unit; i--) {
+			for (int i = REMEMBERED; i && best.distance != (size_t) unit; i--)
+			LOOP(writes(i, whole(d->tables)) keeps(i >= 0 && i <= REMEMBERED) lessens(i)) {
 				const size_t place = at - unit * i;
 				if (place > from && place <= at) {
 					const Slots s = slots_of(w + place, wasm_v128_load(w + place), unit);
-					remember_place(d, &s, place);
+					remember_place(d->tables, &s, place);
 				}
 			}
 			continue;
@@ -501,13 +563,32 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		if (at >= start + row)
 			start += row;
 	}
-	end_results(&r, d, at);
+	end_results(&r, d, at < end ? at : end);
 }
 
-STEP void search_1(Deflater *d, size_t end, unsigned up) { search(d, end, up, 1); }
-STEP void search_2(Deflater *d, size_t end, unsigned up) { search(d, end, up, 2); }
-STEP void search_3(Deflater *d, size_t end, unsigned up) { search(d, end, up, 3); }
-STEP void search_4(Deflater *d, size_t end, unsigned up) { search(d, end, up, 4); }
+/* What a search needs, and what it does. It always gets further. */
+#define SEARCHED(d) d->at, d->row_at, NEW_RESULTS(d)
+#define SEARCH_NEEDS(d, end) \
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && BLOCK(&d->block) && PLACED(d)) \
+	needs((end) > d->at && (end) <= d->filled && d->filled - d->at <= DEFLATE_ROOM)
+#define SEARCH_GIVES(d) \
+	gives(PLACED(d) && d->at > before(d->at)) \
+	gives(d->block.count <= SEQUENCES + MORE_SEQUENCES && d->block.count >= before(d->block.count) && \
+		d->block.literal_count >= before(d->block.literal_count) && d->block.run <= d->block.literal_count)
+#define SEARCH PROMISE( \
+	SEARCH_NEEDS(d, end) \
+	needs(up >= 1 && up <= HISTORY && d->block.count < SEQUENCES) \
+	writes(SEARCHED(d), whole(d->tables)) \
+	SEARCH_GIVES(d) \
+)
+/* Proof: any-loads */
+STEP void search_1(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 1); }
+/* Proof: any-loads */
+STEP void search_2(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 2); }
+/* Proof: any-loads */
+STEP void search_3(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 3); }
+/* Proof: any-loads */
+STEP void search_4(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 4); }
 
 /* ---- Fast search for photos ---- */
 
@@ -548,7 +629,7 @@ static const uint8_t together[16][16] __attribute__((aligned(16))) = {
 INLINE size_t
 scan(Deflater *d, size_t at, size_t stop, const int unit)
 {
-	const uint8_t *p = d->window + at, *const last = d->window + stop;
+	const uint8_t *const first = d->window + at, *p = first, *const last = d->window + stop;
 	uint8_t *const table = (uint8_t *) d->tables->marks;
 	uint32_t *to = d->found;
 	const Pattern with = pattern_for(unit);
@@ -557,7 +638,15 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 	vec next_places = wasm_i32x4_splat(4 * unit);
 	IN_ORDER(next_places);
 	vec places = wasm_i32x4_add(wasm_i32x4_splat(at), wasm_i32x4_make(0, unit, 2 * unit, 3 * unit));
-	for (; p < last; p += 4 * unit, places = wasm_i32x4_add(places, next_places)) {
+	for (; p < last; p += 4 * unit, places = wasm_i32x4_add(places, next_places))
+	LOOP(
+		writes(p, places, to, whole(d->tables), whole(d->found))
+		keeps(together(p, first) && moved(p, first) < stop - at + 4 * unit && moved(p, first) % (4 * unit) == 0)
+		keeps(together(to, d->found) && moved(to, d->found) % 4 == 0 && moved(to, d->found) * unit <= 4 * moved(p, first))
+		lessens(stop - at + 4 * unit - moved(p, first))
+	) {
+		remember(p, first);
+		remember(to, d->found);
 		vec c = wasm_v128_load(p + 2 * lane);
 		IN_ORDER(c);
 		vec b = wasm_v128_load(p + lane), a = wasm_v128_load(p);
@@ -592,10 +681,22 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 	return to - d->found;
 }
 
-STEP size_t scan_1(Deflater *d, size_t at, size_t stop) { return scan(d, at, stop, 1); }
-STEP size_t scan_2(Deflater *d, size_t at, size_t stop) { return scan(d, at, stop, 2); }
-STEP size_t scan_3(Deflater *d, size_t at, size_t stop) { return scan(d, at, stop, 3); }
-STEP size_t scan_4(Deflater *d, size_t at, size_t stop) { return scan(d, at, stop, 4); }
+#define SCAN PROMISE( \
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && at <= stop && stop <= WINDOW && stop - at < DEFLATE_ROOM) \
+	writes(whole(d->tables), whole(d->found)) \
+	gives(returned < FOUND) \
+)
+STEP size_t scan_1(Deflater *d, size_t at, size_t stop) SCAN { return scan(d, at, stop, 1); }
+STEP size_t scan_2(Deflater *d, size_t at, size_t stop) SCAN { return scan(d, at, stop, 2); }
+STEP size_t scan_3(Deflater *d, size_t at, size_t stop) SCAN { return scan(d, at, stop, 3); }
+STEP size_t scan_4(Deflater *d, size_t at, size_t stop) SCAN { return scan(d, at, stop, 4); }
+
+INLINE uint32_t
+found_at(const uint32_t *found, size_t i)
+PROMISE(needs(object(found, 4 * FOUND) && i < FOUND) writes())
+{
+	return found[i];
+}
 
 /* Take those of the listed matches which save something. */
 INLINE void
@@ -606,16 +707,23 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 	const uint8_t *const distances = d->costs.distances;
 	const Costs costs = d->costs;
 	Results r = results_of(d);
-	for (const uint32_t *next = d->found, *const last = next + count; next < last; next++) {
-		const size_t place = start + ((*next >> 16) - start & 0xffff), distance = *next & 0xffff, most = end - place;
+	for (size_t i = 0; i < count && r.count < SEQUENCES; i++)
+	LOOP(
+		writes(i, r, whole(d->block.literals), whole(d->block.list))
+		keeps(i <= count && RESULTS(r, d->filled) && r.done >= d->at && r.done <= end)
+		keeps(r.count >= d->block.count && r.literals >= d->block.literal_count)
+		lessens(count - i)
+	) {
+		const uint32_t next = found_at(d->found, i);
+		const size_t place = start + ((next >> 16) - start & 0xffff), distance = next & 0xffff, most = end - place;
 		/* The last pixels of a group can be in the next row. They find themselves there. */
-		if (place < r.done || place >= stop || distance - 1 >= place - oldest)
+		if (place < r.done || place >= stop || distance - 1 >= (place - oldest < HISTORY ? place - oldest : HISTORY))
 			continue;
 		const uint8_t *const p = w + place;
 		const vec here = wasm_v128_load(p);
 		uint8_t gains[VECTOR];
 		wasm_v128_store(gains, gains_of(&costs, here));
-		const Match best = better((Match) { 0, unit, 0 }, p, here, distance, most, gains, distances);
+		const Match best = better_match((Match) { 0, unit, 0 }, w, place, here, distance, most, gains, distances);
 		if (!best.length)
 			continue;
 		size_t back = same_before(p, distance);
@@ -627,10 +735,20 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }
 
-STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 1); }
-STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 2); }
-STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 3); }
-STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) { choose_matches(d, count, stop, end, 4); }
+#define CHOOSE PROMISE( \
+	SEARCH_NEEDS(d, end) \
+	needs(stop > d->at && stop <= end && count < FOUND && d->block.count < SEQUENCES) \
+	writes(SEARCHED(d)) \
+	SEARCH_GIVES(d) \
+)
+/* Proof: any-loads */
+STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 1); }
+/* Proof: any-loads */
+STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 2); }
+/* Proof: any-loads */
+STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 3); }
+/* Proof: any-loads */
+STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 4); }
 
 /* ---- Interface ---- */
 
@@ -642,7 +760,7 @@ deflate_new(void)
 		return NULL;
 	d->window = malloc(WINDOW + BEHIND);
 	d->tables = malloc(sizeof(Tables));
-	d->found = malloc((WIDEST + 8) * sizeof(*d->found));
+	d->found = malloc(4 * FOUND);
 	d->block.literals = malloc(LITERAL_ROOM + VECTOR);
 	d->block.list = malloc((SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence));
 	d->block.bits.packed = malloc(PACKED + SPARE);
@@ -694,13 +812,19 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
  * 32 KB. */
 static int
 end_block(Deflater *d, int last)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && (last == 0 || last == 1))
+	writes(d->block.literal_count, d->block.count, d->block.run, d->block.uses, d->block.sampled, d->block.counted, d->block.listed)
+	writes(d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
+	gives(!returned || (PLACED(d) && FITS(d) && d->block.count == 0 && d->block.literal_count == 0))
+)
 {
-	const int there = d->block_at >= (ptrdiff_t) d->oldest;
+	const int there = d->block_at >= d->oldest;
 	if (!write_block(&d->block, there ? d->window + d->block_at : NULL, there ? d->at - d->block_at : 0, last))
 		return 0;
 	d->repeated = 0;
 	d->block_at = d->at;
-	expect(d, &d->block.uses);
+	expect(d);
 	clear_block(&d->block);
 	return 1;
 }
@@ -712,7 +836,7 @@ deflate_room(Deflater *d, size_t n)
 		memmove(d->window + VECTOR, d->window + VECTOR + MOVE, d->filled - MOVE - VECTOR);
 		d->filled -= MOVE;
 		d->at -= MOVE;
-		d->block_at -= MOVE;
+		d->block_at = d->block_at < MOVE ? 0 : d->block_at - MOVE;
 		d->row_at -= MOVE;
 		d->oldest = VECTOR;
 	}
@@ -722,6 +846,12 @@ deflate_room(Deflater *d, size_t n)
 /* Search in one row of a photo. */
 static int
 search_photo(Deflater *d, size_t end)
+PROMISE(
+	SEARCH_NEEDS(d, end)
+	needs(BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)))
+	writes(d->at, d->row_at, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at)))
+)
 {
 	const int unit = d->unit;
 	const size_t stop = d->row_at + d->row < end ? d->row_at + d->row : end, at = d->at + (d->at == d->row_at);
@@ -739,6 +869,7 @@ search_photo(Deflater *d, size_t end)
 
 static void
 search_part(Deflater *d, size_t end, unsigned up)
+SEARCH
 {
 	switch (d->unit) {
 	case 1: search_1(d, end, up); break;
@@ -765,15 +896,21 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 	if (!d->begun) {
 		/* The first pixel has nothing before it. */
 		const size_t start = n < 1 + (size_t) d->unit ? n : 1 + (size_t) d->unit;
-		copy_literals(d->block.literals, d->window + d->at, start);
-		d->block.literal_count = d->block.run = start;
+		copy_literals(d->block.literals + d->block.literal_count, d->window + d->at, start);
+		d->block.literal_count += start;
+		d->block.run += start;
 		d->at += start;
-		if (start == d->row)
+		if (d->at - d->row_at >= d->row)
 			d->row_at += d->row;
 		d->begun = 1;
 	}
 	size_t literals = d->block.literal_count, new_ones = 0;
-	while (d->at < end) {
+	while (d->at < end)
+	LOOP(
+		writes(literals, new_ones, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+		keeps(PLACED(d) && FITS(d) && d->filled - d->at <= DEFLATE_ROOM)
+		lessens(end - d->at)
+	) {
 		if (d->block.count >= SEQUENCES) {
 			new_ones += d->block.literal_count - literals;
 			literals = 0;
@@ -829,7 +966,7 @@ deflate_same_row(Deflater *d, uint8_t first)
 		done = length;
 		if (more)
 			length += b->list[--b->count].length + SHORTEST;
-		b->count = add_match(b->list + b->count, more ? b->list[b->count].literals : b->run, length, row) - b->list;
+		b->count = add_match(b->list, b->count, more ? b->list[b->count].literals : b->run, length, row);
 		b->run = 0;
 		d->repeated = 1;
 	}
@@ -840,7 +977,7 @@ deflate_same_row(Deflater *d, uint8_t first)
 		b->run += done;
 	}
 	if (row - done >= SHORTEST) {
-		b->count = add_match(b->list + b->count, b->run, row - done, unit) - b->list;
+		b->count = add_match(b->list, b->count, b->run, row - done, unit);
 		b->run = 0;
 	}
 	else {
