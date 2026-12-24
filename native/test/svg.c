@@ -1182,6 +1182,40 @@ cleaned(void)
 	}
 }
 
+/* Ids that were made to have the same place in the table of names. All of them
+ * are found, or the file is refused: Each one is compared with those in front
+ * of it, which would take too long for thousands. */
+static void
+same_places(void)
+{
+	enum { MOST = 256 };
+	for (int count = MOST; count <= MOST + 1; count++) {
+		length = 0;
+		add("<svg xmlns='http://www.w3.org/2000/svg'>");
+		for (int i = 0, found = 0; found < count; i++) {
+			char id[12];
+			sprintf(id, "%x", i);
+			/* The same as in slot_of(), for at most 1024 places */
+			uint32_t hash = 0;
+			for (const char *c = id; *c; c++)
+				hash = (hash ^ (uint8_t) *c) * 0x01000193;
+			if ((hash ^ hash >> 15) & 1023)
+				continue;
+			add("<g id='%s'/>", id);
+			found++;
+		}
+		add("</svg>");
+		Document d;
+		const int status = open_document(&d, (char *) copied().data, length);
+		if (status != (count > MOST ? 413 : 0))
+			fail("%d ids with the same place: %d", count, status);
+		for (uint32_t i = 2; !status && i < d.count; i++)
+			if (node_named(&d, find_attribute(&d, node_at(&d, i), A_ID)->value) != i)
+				fail("the id of node %d of %d isn't found", (int) i, count);
+		close_document(&d);
+	}
+}
+
 /* Put several contents together, and damage them. */
 static void
 damages(void)
@@ -1226,6 +1260,7 @@ main(int argc, char **argv)
 	names();
 	files();
 	cleaned();
+	same_places();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();

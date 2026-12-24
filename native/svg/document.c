@@ -794,6 +794,11 @@ read_content(Document *d, State *s, Range r, int nested)
 	return !s->status;
 }
 
+/* How many places of the table an id can take: the first one, or one of those
+ * behind it if they are in use. Only ids that were made to have the same one
+ * need more, and then the file is refused. */
+enum { MOST_TRIES = 256 };
+
 static uint32_t
 slot_of(const Document *d, Range id)
 {
@@ -809,7 +814,7 @@ node_named(const Document *d, Range id)
 	if (!id.length)
 		return 0;
 	uint32_t slot = slot_of(d, id);
-	for (uint32_t i = 0; i < d->slots && d->names[slot]; i++) {
+	for (int i = 0; i < MOST_TRIES && d->names[slot]; i++) {
 		const uint32_t number = d->names[slot];
 		const Attribute *a = find_attribute(d, node_at(d, number), A_ID);
 		if (a && same_range(d, a->value, id))
@@ -819,7 +824,8 @@ node_named(const Document *d, Range id)
 	return 0;
 }
 
-/* Make the table for node_named(). At most half of it is in use. */
+/* Make the table for node_named(). At most half of it is in use. Returns
+ * whether there was enough room for all ids. */
 static int
 find_names(Document *d)
 {
@@ -837,8 +843,10 @@ find_names(Document *d)
 		if (!a || !a->value.length || node_named(d, a->value))
 			continue;
 		uint32_t slot = slot_of(d, a->value);
-		for (uint32_t k = 0; k < d->slots && d->names[slot]; k++)
+		for (int k = 1; k < MOST_TRIES && d->names[slot]; k++)
 			slot = (slot + 1) & (d->slots - 1);
+		if (d->names[slot])
+			return 0;
 		d->names[slot] = i;
 	}
 	return 1;
