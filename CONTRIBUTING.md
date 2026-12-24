@@ -100,7 +100,9 @@ The first build compiles codecs and may take a while.
 - [formulas.py](native/test/formulas.py) tells what the
   [SIMD functions](native/test/kernels.c) have to compute.
   [prove.py](native/test/prove.py) proves it with z3, for which
-  [symbolic.py](native/test/symbolic.py) executes their Wasm code.
+  [symbolic.py](native/test/symbolic.py) executes their Wasm code. A new function
+  with SIMD needs such a proof, or a place in the lists of
+  [vectors.mjs](native/test/vectors.mjs), which writes [a table](docs/simd.md).
 - [contracts.h](native/contracts.h) has the words for what a function promises
   about memory. [prove.py](native/proofs/memory/prove.py) proves the promises
   with CBMC.

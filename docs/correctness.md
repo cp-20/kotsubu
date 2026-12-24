@@ -11,7 +11,7 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 | --- | --- |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
-| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic), on the compiled code |
+| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for the readers, the resizers and the lossy WebP encoder, on the compiled code. [A list](simd.md) has the rest |
 | Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG and EXIF data, tested for the rest |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
 
@@ -95,24 +95,42 @@ about Cloudflare's limits for CPU time and for the memory of a whole isolate.
 The decoders and encoders work on up to 16 samples at once. They use
 approximations and change the order of steps where that is faster.
 [formulas.py](../native/test/formulas.py) has the plain formulas from the PNG
-specification, libjpeg and RFC 6386. [prove.py](../native/test/prove.py) executes
-the compiled functions with unknown samples, and the solver
-[z3](https://github.com/Z3Prover/z3) shows that every result equals its formula,
-whatever the samples are.
+specification, libjpeg, RFC 6386 and the definition of an average.
+[prove.py](../native/test/prove.py) executes the compiled functions with unknown
+samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that every
+result equals its formula, whatever the samples are. Where a definition has real
+numbers, [reals.py](../native/test/reals.py) proves how far away from them a
+result can be.
 
 | Format | What is proven |
 | --- | --- |
-| PNG | All five filters, for RGB and RGBA |
-| JPEG | The inverse transform with all coefficients and quantization tables, the interpolation of reduced colors, the conversion to RGB, and black in CMYK files |
-| Lossy WebP | The prediction of blocks in all modes and sizes, both inverse transforms, and the conversion from the range of samples in JPEG, which is at most 0.502 away from the exact number |
-| Lossless WebP | The transforms in the simple way to write a file |
-| Resizing | The average of 2 × 2 pixels |
+| PNG | Whole rows of every kind of pixel: the five filters, palettes, hidden colors, and the conversion to 8 bits |
+| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are at most 0.95 away from the exact sum of cosines, unless it is far outside of what a sample can be. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files |
+| Lossy WebP | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The prediction of blocks in all modes and sizes, and the errors that decide between them. The transforms in both directions. The quantization, which moves no coefficient by more than half a step and the dead zone |
+| Lossless WebP | The transforms in the simple way to write a file, the search for equal pixels, and indices that share a byte |
+| GIF | Transparent pixels above other ones |
+| Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
 
 These runs have a few pixels each, since more of them only repeat the same
-steps. The functions are compiled with the options of the package, but in
-modules of their own. To check the tool itself, [another
-test](../native/test/replay.mjs) repeats the runs with random samples in V8 and
-compares every byte.
+steps. A proof has to go each way at each branch, and it has to account for
+every byte that the code reads or writes. The functions are compiled with the
+options of the package, but in modules of their own.
+
+A mistake in the tool could hide one in the code. So there are checks for it:
+
+- It has to refuse [wrong code and wrong formulas](../native/test/faults.py).
+- [One test](../native/test/instructions.py) compares its idea of each
+  instruction with plain definitions, and [another one](../native/test/terms.py)
+  does that for each way to simplify a term.
+- [V8 repeats the runs](../native/test/replay.mjs) with random samples, and
+  every byte has to be the same.
+
+Parts of the loops that read the codes of PNG and JPEG files are in assembly. The
+sanitizers and the proofs about memory only see the C code next to it, and
+[twins.py](../native/test/twins.py) proves that both do the same.
+
+[A list of all functions with SIMD](simd.md) tells which ones have such a proof,
+which ones are only tested, and how. It has to be complete.
 
 ## Memory safety
 
