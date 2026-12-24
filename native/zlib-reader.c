@@ -135,6 +135,15 @@ zlib_free(ZlibReader *z)
 	free(z);
 }
 
+void
+zlib_restart(ZlibReader *z)
+{
+	if (owner == z)
+		owner = NULL;
+	memset(&z->at, 0, sizeof(ZlibReader) - offsetof(ZlibReader, at));
+	z->waits = 1;
+}
+
 /* ---- Tables ---- */
 
 #define L(base, extra) ((uint32_t) (extra) | ((1u << (extra)) - 1) << 13 | (uint32_t) (base) << 18)

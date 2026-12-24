@@ -82,6 +82,16 @@ PROMISE(
 	gives(heap_now == before(heap_now) - sizeof(ZlibReader) - ZLIB_KEPT - ZLIB_STEP)
 );
 
+/* Start with another stream. */
+void zlib_restart(ZlibReader *z)
+PROMISE(
+	needs(object(z, sizeof(ZlibReader)))
+	needs(ZLIB_TABLES_RIGHT)
+	writes(ZLIB_TABLES)
+	writes(bytes(&z->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)))
+	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z) && z->waits)
+);
+
 /* Read a part of the stream, and append to the first *done bytes of the
  * buffer, until it reaches the stop or passes it, or the input ends. The next
  * call has to have the same part, unless this returns ZLIB_MORE. Then it has
