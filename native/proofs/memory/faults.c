@@ -173,6 +173,17 @@ PROMISE(needs(n >= 0) gives(returned == 0))
 	return n;
 }
 
+/* It ends, and nothing else matters. */
+int
+good_countdown(unsigned n)
+PROMISE(needs(1))
+{
+	while (n)
+	LOOP(writes(n) lessens(n))
+		n--;
+	return n;
+}
+
 /* This loop is in library/c.c. */
 int
 bad_comparison(const char *p, int n)

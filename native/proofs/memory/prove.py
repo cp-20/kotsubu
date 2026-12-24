@@ -161,8 +161,9 @@ def prove(unit, name, options):
         if code:
             return failed(text[-3000:])
     # The program itself knows whether any loop in it has LOOP, also one that
-    # comes from a macro or from library/.
-    loops = ["--apply-loop-contracts"] if b"#spec_loop_invariant" in (folder / "a.goto").read_bytes() else []
+    # comes from a macro or from library/. That has lessens(), and maybe keeps().
+    program = (folder / "a.goto").read_bytes()
+    loops = ["--apply-loop-contracts"] if b"#spec_decreases" in program or b"#spec_loop_invariant" in program else []
     code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in callees for x in ("--replace-call-with-contract", p)),
         *loops, "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
