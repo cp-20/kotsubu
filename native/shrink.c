@@ -2,20 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "areas.h"
+#include "geometry.h"
 #include "simd.h"
 
 /* The same as in resize.c. All pixels are opaque or zero. */
 enum { COLUMNS_MOST = 1 << 14, ROWS_MOST = 257 };
-
-struct Shrink {
-	int w, h, out_w, out_h;
-	int half;
-	int across;                /* the sum of the weights of the columns */
-	/* Each output row and column has the same number of pairs. */
-	int row_pairs, column_pairs;
-	Pair *rows, *columns;
-	int16_t *sums;             /* a row of source pixels, 16 bits per channel */
-};
 
 /* ---- Changed pixels ---- */
 
@@ -23,6 +14,15 @@ typedef struct {
 	vec first, last;           /* columns */
 	int top, bottom;
 } Changes;
+/* None of the changed rows is behind this one. */
+#define CHANGES(c, end) ((c)->top == -1 || ((c)->top >= 0 && (c)->top < (c)->bottom && (c)->bottom <= (end)))
+/* The promise of a function which writes row y of a canvas from pixel x to
+ * `end` */
+#define WRITES_ROW(dst, x, end, y, c) \
+	needs((x) >= 0 && (x) <= (end) && (end) <= MOST_SAMPLES && object(dst, 4 * (end)) && (y) >= 0 && (y) < MOST_SAMPLES) \
+	needs(object(c, sizeof(*(c))) && CHANGES(c, y)) \
+	writes(whole(dst), *(c)) \
+	gives(CHANGES(c, (y) + 1))
 
 static Changes
 no_changes(void)
@@ -51,22 +51,34 @@ end_row(Changes *c, vec same, int y)
 	c->bottom = y + 1;
 }
 
+/* The rectangle of all changes in a canvas of this size */
 static Rect
-bounds(const Changes *c)
+bounds(const Changes *c, int w, int h)
+PROMISE(
+	needs(object(c, sizeof(*c)) && w >= 1 && w <= MOST_SAMPLES && h >= 0 && h <= MOST_SAMPLES && CHANGES(c, h))
+	writes()
+	gives(IN_CANVAS(returned, w, h))
+)
 {
+	(void) h;                  /* only for the promise */
 	if (c->top < 0)
 		return (Rect) { 0 };
 	uint32_t first[4], last[4];
 	wasm_v128_store(first, c->first);
 	wasm_v128_store(last, c->last);
 	uint32_t x0 = first[0], x1 = last[0];
-	for (int i = 1; i < 4; i++) {
+	for (int i = 1; i < 4; i++)
+	COUNTS(i, 4, x0, x1)
+	{
 		if (first[i] < x0)
 			x0 = first[i];
 		if (last[i] > x1)
 			x1 = last[i];
 	}
-	return (Rect) { x0, c->top, x1 + 1 - x0, c->bottom - c->top };
+	/* They are inside of the canvas anyway. But the proofs don't look at the
+	 * numbers in vectors. */
+	const int right = x1 < (uint32_t) w ? x1 + 1 : w, left = x0 < (uint32_t) right ? x0 : right - 1;
+	return (Rect) { left, c->top, right - left, c->bottom - c->top };
 }
 
 #define COLUMNS(x) wasm_i32x4_add(wasm_i32x4_splat(x), wasm_i32x4_const(0, 1, 2, 3))
@@ -74,11 +86,14 @@ bounds(const Changes *c)
 /* ---- Same size ---- */
 
 static void
-copy_row(const uint32_t *src, uint32_t *dst, int x, int end, int y, Changes *c)
+copy_canvas_row(const uint32_t *src, uint32_t *dst, int x, int end, int y, Changes *c)
+PROMISE(WRITES_ROW(dst, x, end, y, c) needs(object(src, 4 * end)))
 {
 	const vec four = wasm_i32x4_const_splat(4);
 	vec at = COLUMNS(x), same = wasm_i32x4_splat(-1);
-	for (; x + 4 <= end; x += 4) {
+	for (; x + 4 <= end; x += 4)
+	COUNTS(x, end, at, same, c->first, c->last, whole(dst))
+	{
 		same = put(dst + x, wasm_v128_load(src + x), at, same, c);
 		at = wasm_i32x4_add(at, four);
 	}
@@ -95,10 +110,17 @@ copy_row(const uint32_t *src, uint32_t *dst, int x, int end, int y, Changes *c)
 Rect
 copy_update(const uint8_t *src, int w, Rect r, uint8_t *canvas)
 {
+	const uint32_t *const from = (const uint32_t *) src;
+	uint32_t *const to = (uint32_t *) canvas;
+	const int end = r.y + r.h;
 	Changes c = no_changes();
-	for (int y = r.y; y < r.y + r.h; y++)
-		copy_row((const uint32_t *) src + y * w, (uint32_t *) canvas + y * w, r.x, r.x + r.w, y, &c);
-	return bounds(&c);
+	for (int y = r.y; y < end; y++)
+	LOOP(writes(y, c, whole(canvas)) keeps(y >= r.y && y <= end && CHANGES(&c, y)) lessens(end - y))
+	{
+		const uint32_t row = line_start(y, end, w);
+		copy_canvas_row(from + row, to + row, r.x, r.x + r.w, y, &c);
+	}
+	return bounds(&c, w, end);
 }
 
 /* ---- Half size ---- */
@@ -130,8 +152,10 @@ half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
 	return wasm_v128_or(even, wasm_i16x8_shl(odd, 8));
 }
 
+/* From two rows of w pixels */
 static void
-half_row(const uint32_t *a, const uint32_t *b, uint32_t *dst, int x, int end, int y, Changes *c)
+halve_canvas_row(const uint32_t *rows, int w, uint32_t *dst, int x, int end, int y, Changes *c)
+PROMISE(WRITES_ROW(dst, x, end, y, c) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, 8 * w)))
 {
 	const HalfConstants k = {
 		.low = SPLAT16(0xff),
@@ -140,9 +164,12 @@ half_row(const uint32_t *a, const uint32_t *b, uint32_t *dst, int x, int end, in
 		.table = KEPT16(8192, 10923, 16384, 32767, 0, 0, 0, 0),
 		.quarter = SPLAT16(8192),
 	};
+	const uint32_t *const a = rows, *const b = rows + w;
 	const vec four = SPLAT32(4);
 	vec at = COLUMNS(x), same = wasm_i32x4_splat(-1);
-	for (; x + 4 <= end; x += 4) {
+	for (; x + 4 <= end; x += 4)
+	COUNTS(x, end, at, same, c->first, c->last, whole(dst))
+	{
 		same = put(dst + x, half4(a + 2 * x, b + 2 * x, &k), at, same, c);
 		at = wasm_i32x4_add(at, four);
 	}
@@ -159,13 +186,26 @@ half_row(const uint32_t *a, const uint32_t *b, uint32_t *dst, int x, int end, in
 
 /* ---- Other sizes ---- */
 
-/* Add two weighted rows. The sums need all 16 bits, but column() multiplies
- * signed numbers. So they start at -32768. */
+/* Add n pixels of two weighted rows, of which the second one begins `next`
+ * pixels behind the first one. The sums need all 16 bits, but canvas_column()
+ * multiplies signed numbers. So they start at -32768. */
 static void
-add_rows(const uint32_t *a, const uint32_t *b, const int16_t weight[2], int16_t *sums, int n, int first)
+add_canvas_rows(const uint32_t *a, int next, const int16_t weight[2], int16_t *sums, int n, int first)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && next >= 0 && next <= MOST_SAMPLES && object(a, 4 * (next + PADDED(n))))
+	needs(object(weight, 2 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	writes(bytes(sums, 8 * PADDED(n)))
+)
 {
+	const uint32_t *const b = a + next;
 	const vec wa = wasm_i16x8_splat(weight[0]), wb = wasm_i16x8_splat(weight[1]), start = SPLAT16(-32768);
-	for (int i = 0; i < n; i += 4) {
+	for (int i = 0; i < n; i += 4)
+	LOOP(
+		writes(i, bytes(sums, 8 * PADDED(n)))
+		keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
+		lessens(PADDED(n) - i)
+	)
+	{
 		const vec pa = wasm_v128_load(a + i), pb = wasm_v128_load(b + i);
 		vec low = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa),
 			wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pb), wb));
@@ -182,16 +222,35 @@ typedef struct {
 	vec start, full, scale, round, low;
 } AreaConstants;
 
-/* One pixel as four integers */
+/* One pixel as four integers, from the sums for a row of w pixels. Its pairs
+ * are the next ones at *at, in a table with `all` of them. */
 INLINE vec
-column(const int16_t *sums, const Pair *p, int pairs, const AreaConstants *k)
+canvas_column(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
+	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all) && object(k, sizeof(*k)))
+	writes(pointer(*at))
+	gives(points(*at, before(*at) + pairs))
+)
 {
+	const Pair *p = *at;
 	vec total = k->start;
-	for (int i = 0; i < pairs; i++, p++) {
-		const vec both = wasm_v128_load((const char *) sums + p->offset);
+	(void) w, (void) table, (void) all; /* only for the promise */
+	WALKS(p);
+	for (int i = 0; i < pairs; i++, p++)
+	LOOP(
+		writes(i, p, total)
+		keeps(i >= 0 && i <= pairs && WALKED(p, sizeof(Pair) * i))
+		lessens(pairs - i)
+	)
+	{
+		AGAIN(p);
+		const vec both = any_of(p, wasm_v128_load((const char *) sums + p->offset));
 		const vec channels = zip_low16(both, wasm_i64x2_shuffle(both, both, 1, 1));
 		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, wasm_v128_load32_splat(p->weight)));
 	}
+	*at = p;
 	/* The colors are divided by the share of opaque pixels. Without any, the
 	 * product is not a number, and its low byte is zero. */
 	const vec f = wasm_f32x4_convert_i32x4(total);
@@ -208,10 +267,19 @@ clean(vec pixels)
 	return wasm_v128_andnot(pixels, wasm_i32x4_eq(wasm_u32x4_shr(pixels, 24), zero));
 }
 
-/* across and down: the sums of the weights */
+/* Reduce the columns of the sums, of rows whose weights have the sum `down`. */
 static void
-area_row(const int16_t *sums, const Pair *p, int pairs, int across, int down, uint32_t *dst, int x, int end, int y, Changes *c)
+average_canvas_row(const Shrink *s, int down, uint32_t *dst, int x, int end, int y, Changes *c)
+PROMISE(
+	WRITES_ROW(dst, x, end, y, c)
+	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_COLUMNS(s) && SHRINK_SUMS(s))
+	needs(end <= s->out_w && down >= 0 && down <= ROWS_MOST)
+)
 {
+	const int16_t *const sums = s->sums;
+	const Pair *const table = s->columns;
+	const int pairs = s->column_pairs, columns = PADDED(s->out_w), across = s->across;
+	const uint32_t all = product(columns, pairs);
 	const AreaConstants k = {
 		.start = wasm_i32x4_splat(32768 * across),
 		.full = SPLATF(255),
@@ -221,19 +289,38 @@ area_row(const int16_t *sums, const Pair *p, int pairs, int across, int down, ui
 		.low = SPLAT32(0xff),
 	};
 	const vec four = SPLAT32(4);
+	const Pair *pair = table;
 	vec at = COLUMNS(x), same = wasm_i32x4_splat(-1);
-	p += x * pairs;
-#define COLUMN(i) column(sums, p + (i) * pairs, pairs, &k)
-	for (; x + 4 <= end; x += 4, p += 4 * pairs) {
-		const vec low = wasm_i16x8_narrow_i32x4(COLUMN(0), COLUMN(1));
-		const vec high = wasm_i16x8_narrow_i32x4(COLUMN(2), COLUMN(3));
+	WALKS(pair);
+	if (x < end)
+		pair += line_start(x, columns, pairs);
+#define COLUMN canvas_column(sums, s->w, table, all, &pair, pairs, &k)
+	for (; x + 4 <= end; x += 4)
+	LOOP(
+		writes(x, at, same, pair, c->first, c->last, whole(dst))
+		keeps(x >= entered(x) && x <= end && WALKED(pair, sizeof(Pair) * PRODUCT(x, pairs)))
+		lessens(end - x)
+	)
+	{
+		inside(x, 4, columns, pairs);
+		AGAIN(pair);
+		const vec v0 = COLUMN, v1 = COLUMN, v2 = COLUMN, v3 = COLUMN;
+		const vec low = wasm_i16x8_narrow_i32x4(v0, v1), high = wasm_i16x8_narrow_i32x4(v2, v3);
 		same = put(dst + x, clean(wasm_u8x16_narrow_i16x8(low, high)), at, same, c);
 		at = wasm_i32x4_add(at, four);
 	}
 	if (x < end) {
 		uint32_t new[4] = { 0 }, old[4] = { 0 };
-		for (int i = 0; i < end - x; i++) {
-			const vec v = COLUMN(i), half = wasm_i16x8_narrow_i32x4(v, v);
+		for (int i = 0; i < end - x; i++)
+		LOOP(
+			writes(i, pair, whole(new))
+			keeps(i >= 0 && i <= end - x && WALKED(pair, sizeof(Pair) * PRODUCT(x + i, pairs)))
+			lessens(end - x - i)
+		)
+		{
+			inside(x + i, 1, columns, pairs);
+			AGAIN(pair);
+			const vec v = COLUMN, half = wasm_i16x8_narrow_i32x4(v, v);
 			wasm_v128_store32_lane(new + i, wasm_u8x16_narrow_i16x8(half, half), 0);
 		}
 		memcpy(old, dst + x, 4 * (end - x));
@@ -244,10 +331,47 @@ area_row(const int16_t *sums, const Pair *p, int pairs, int across, int down, ui
 	end_row(c, same, y);
 }
 
+/* Add up the source rows below new row y, from one column to another. Returns
+ * the sum of their weights. */
+static int
+sum_canvas_rows(const Shrink *s, const uint32_t *pixels, int y, int from, int to)
+PROMISE(
+	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_ROWS(s) && SHRINK_SUMS(s) && SHRINK_SOURCE(s, pixels))
+	needs(y >= 0 && y < s->out_h && from >= 0 && from % 4 == 0 && from < to && to <= s->w)
+	writes(whole(s->sums))
+	gives(returned >= 0 && returned <= ROWS_MOST)
+)
+{
+	const int w = s->w, h = s->h;
+	const Pair *const rows = s->rows + line_start(y, PADDED(s->out_h), s->row_pairs);
+	int down = 0;
+	exchanged(w, h);
+	for (int i = 0; i < s->row_pairs; i++)
+	LOOP(
+		writes(i, down, whole(s->sums))
+		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST)
+		lessens(s->row_pairs - i)
+	)
+	{
+		const Pair *const p = rows + i;
+		if (i && !p->weight[0] && !p->weight[1])
+			continue;
+		/* None of these limits is ever reached. The safety of memory relies
+		 * on them, because nothing is proven about the rows in the table. */
+		const int row = between(0, p->offset, h - 1), two = p->weight[1] && row + 1 < h;
+		down = between(0, down + p->weight[0] + p->weight[1], ROWS_MOST);
+		add_canvas_rows(pixels + lines_start(row, 1 + two, h, w) + from, two ? w : 0, p->weight, s->sums + 4 * from, to - from, !i);
+	}
+	return down;
+}
+
 Shrink *
 shrink_new(int w, int h, int out_w, int out_h, int grid)
 {
-	Shrink *s = calloc(1, sizeof(*s));
+	/* This is true for all canvases that the reader accepts, as in resize_new(). */
+	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
+		return NULL;
+	Shrink *const s = calloc(1, sizeof(*s));
 	if (!s)
 		return NULL;
 	*s = (Shrink) { .w = w, .h = h, .out_w = out_w, .out_h = out_h,
@@ -256,17 +380,18 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 		return s;
 	grid |= !areas_fit(h, out_h);
 	const Areas x = areas_axis(w, out_w, grid, COLUMNS_MOST), y = areas_axis(h, out_h, grid, ROWS_MOST);
+	Pair *rows, *columns;
 	s->across = areas_sum(&x);
-	s->row_pairs = areas_table(&y, &s->rows);
-	s->column_pairs = areas_table(&x, &s->columns);
-	/* The last vectors of a row can pass its end. */
+	s->row_pairs = areas_table(&y, &rows);
+	s->rows = rows;
+	s->column_pairs = areas_table(&x, &columns);
+	s->columns = columns;
 	s->sums = calloc(4 * w + 32, sizeof(*s->sums));
-	if (!s->row_pairs || !s->column_pairs || !s->sums) {
+	if (!s->rows || !s->columns || !s->sums) {
 		shrink_free(s);
 		return NULL;
 	}
-	for (int i = 0; i < s->out_w * s->column_pairs; i++)
-		s->columns[i].offset *= 4 * sizeof(*s->sums);
+	place_pairs(columns, product(PADDED(out_w), s->column_pairs), w, 4 * sizeof(*s->sums));
 	return s;
 }
 
@@ -281,35 +406,48 @@ shrink_free(Shrink *s)
 	free(s);
 }
 
+/* The samples of a side of `to` which are at least partly above those from
+ * start to end of the side `from` */
+static Window
+samples_above(int start, int end, int from, int to)
+PROMISE(
+	needs(start >= 0 && start < end && end <= from && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
+	writes()
+	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= to)
+)
+{
+	/* These limits are never reached either. */
+	const int last = between(1, (end * to + from - 1) / from, to);
+	return (Window) { between(0, start * to / from, last - 1), last };
+}
+
 Rect
 shrink_update(Shrink *s, const uint8_t *src, Rect r, uint8_t *canvas)
 {
 	const uint32_t *const pixels = (const uint32_t *) src;
 	uint32_t *const out = (uint32_t *) canvas;
-	const int w = s->w, out_w = s->out_w;
-	Changes c = no_changes();
+	const int w = s->w, h = s->h, out_w = s->out_w, out_h = s->out_h;
 	if (rect_empty(r))
-		return bounds(&c);
-	/* All new pixels which are at least partly above the changed ones. */
-	const int x0 = r.x * out_w / w & ~3, x1 = ((r.x + r.w) * out_w + w - 1) / w;
-	const int y0 = r.y * s->out_h / s->h, y1 = ((r.y + r.h) * s->out_h + s->h - 1) / s->h;
-	for (int y = y0; y < y1; y++) {
-		if (s->half) {
-			half_row(pixels + 2 * y * w, pixels + (2 * y + 1) * w, out + y * out_w, x0, x1, y, &c);
-			continue;
-		}
-		const int from = s->columns[x0 * s->column_pairs].offset / 8 & ~3;
-		const int to = (x1 * w + out_w - 1) / out_w;
-		int down = 0;
-		for (int i = 0; i < s->row_pairs; i++) {
-			const Pair *p = &s->rows[y * s->row_pairs + i];
-			if (i && !p->weight[0] && !p->weight[1])
-				continue;
-			down += p->weight[0] + p->weight[1];
-			const uint32_t *row = pixels + p->offset * w + from;
-			add_rows(row, p->weight[1] ? row + w : row, p->weight, s->sums + 4 * from, to - from, !i);
-		}
-		area_row(s->sums, s->columns, s->column_pairs, s->across, down, out + y * out_w, x0, x1, y, &c);
+		return (Rect) { 0 };
+	/* The new pixels above the changed ones, and all source columns below them */
+	const Window columns = samples_above(r.x, r.x + r.w, w, out_w), rows = samples_above(r.y, r.y + r.h, h, out_h);
+	const int x = columns.start & ~3, end = columns.end;
+	const Window below = samples_above(x, end, out_w, w);
+	Changes c = no_changes();
+	exchanged(w, h);
+	exchanged(out_w, out_h);
+	for (int y = rows.start; y < rows.end; y++)
+	LOOP(
+		writes(y, c, whole(canvas); IF_ANY(s->sums))
+		keeps(y >= rows.start && y <= rows.end && CHANGES(&c, y))
+		lessens(rows.end - y)
+	)
+	{
+		uint32_t *const row = out + line_start(y, out_h, out_w);
+		if (s->half)
+			halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, y, &c);
+		else
+			average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, y, &c);
 	}
-	return bounds(&c);
+	return bounds(&c, out_w, out_h);
 }
