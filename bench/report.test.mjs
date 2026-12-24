@@ -94,5 +94,5 @@ test("dots don't cover each other, and the ticks of an axis are round", () => {
 
 test("every file of the native code belongs to a stage", () => {
     const stage = stageOf();
-    for (const [name, wanted] of Object.entries({ png_reader_push: "read", resize_rows: "reduce", vp8_add: "write", emmalloc_memalign: "rest" })) assert.equal(stage(name), wanted, name);
+    for (const [name, wanted] of Object.entries({ png_reader_push: "read", vp8_more: "read", put_pixels: "read", resize_rows: "reduce", vp8_add: "write", emmalloc_memalign: "rest" })) assert.equal(stage(name), wanted, name);
 });
