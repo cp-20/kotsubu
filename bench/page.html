@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="CPU time of image conversions on Cloudflare Workers for hundreds of public pictures, compared with other packages.">
+<title>Benchmark · Kotsubu</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<main>
+<header>
+  <a class="brand" href="https://github.com/cp-20/kotsubu">
+    <svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true" fill="currentColor" style="width:29px"><ellipse cx="7" cy="18" rx="5" ry="11"/><ellipse cx="21" cy="9" rx="5" ry="10" transform="rotate(48 21 9)"/><ellipse cx="21" cy="23" rx="5" ry="10" transform="rotate(-48 21 23)"/></svg>Kotsubu
+  </a>
+  <nav><a href="https://github.com/cp-20/kotsubu/tree/main/bench">Method</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><button type="button" id="csv">CSV <span aria-hidden="true">↓</span></button></nav>
+</header>
+<section>
+  <h1>How long does a picture take?</h1>
+  <p class="lead" id="lead"></p>
+  <ul class="facts" id="facts"></ul>
+</section>
+<section>
+  <h2 id="spread-title"></h2>
+  <p id="size"></p>
+  <figure><div class="legend" id="legend"></div><div class="rows" id="spread"></div><figcaption id="spread-note"></figcaption></figure>
+</section>
+<section>
+  <h2>Larger sources take longer</h2>
+  <p>Every pixel and every byte of a source has to be read, even for a small result.</p>
+  <figure><div class="panels" id="shape"></div><figcaption>Our milliseconds upwards, both axes are logarithmic. The pixels of an animation are those of all frames.</figcaption></figure>
+  <div id="estimate-part">
+    <h3 class="next">Estimate your picture</h3>
+    <div class="controls" id="estimate"></div>
+    <p class="answer" id="answer" aria-live="polite"></p>
+    <div class="scroll" id="models"></div>
+  </div>
+</section>
+<section id="stages-part">
+  <h2>Where the time goes</h2>
+  <figure><div class="legend" id="stages-legend"></div><div class="stack" id="stages"></div></figure>
+</section>
+<section id="settings-part">
+  <h2>What a larger or better result costs</h2>
+  <figure><div class="scroll" id="settings"></div><figcaption id="settings-note"></figcaption></figure>
+</section>
+<section>
+  <h2>How this was measured</h2>
+  <p id="method"></p>
+  <details><summary>All pictures with their times and credits</summary><div class="scroll" id="all"></div></details>
+</section>
+<footer><span id="release"></span><a href="https://www.npmjs.com/package/kotsubu">npm</a></footer>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script type="module">/* APP */</script>
+</body>
+</html>

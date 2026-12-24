@@ -81,19 +81,19 @@ export default {
 
 どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.87MiB、`kotsubu` が約4.11MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.84MiB、`kotsubu` が約4.07MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
 規格どおりのファイルは、[仕様に書いた大きさ](docs/api.md#resource-bounds)までなら必ず変換できます。たとえばJPEGの写真は約5,000万画素までです。メモリが足りることと、SIMDの計算が形式の定義と一致することは、計算機で検査した証明で確かめています。[証明したことと、テストで確かめたこと](docs/correctness.md) (英語) に詳細があります。
 
-## 48枚の画像での測定結果
+## 性能
 
-[![Kotsubuとwasm-image-optimizationの出力サイズとCPU時間の中央値](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
+[![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-Q90のWebPに変換すると、合計サイズはKotsubuで原本の15.4%、wasm-image-optimization 2.0.15で19.7%になりました。CPU時間の平均はKotsubuが2.8ms、wasm-image-optimizationが42.0msです。10ms以内に終わったのは、Kotsubuが384回中384回、wasm-image-optimizationが100回でした。Wasmの確保量はKotsubuのほうが少なく、プロセス全体のピークメモリは同程度でした。通常版を1論理CPUで測定した結果です。
+点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときのCPU時間です。約80万画素の写真のCPU時間は、ローカルのworkerdで4.5ms、wasm-image-optimization 2.0.15では49msです。10ms以内に収まるのは、この写真の98%、スクリーンショットの95%、SVGの図形の98%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えることがあります。
 
-[ベンチマーク](https://cp-20.github.io/kotsubu/)では、Q90、Q95、Q100のファイルサイズ、CPU時間、スループット、メモリ使用量、画質を比較できます。公開写真と自動生成した図形・アニメーションを使って[手元で再測定](bench/README.md)できます。測定環境はローカルのworkerdです。Cloudflare本番で計上されるCPU時間とは異なる場合があります。2026年12月に、Q90の変換をWorkers Freeで2度測定したところ、CPU時間は平均2.5msで、98%が10ms以内でした。
+[ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間を、サイズ、画質、メモリ使用量と一緒に見られます。手元の画像にかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 
 ## ライセンス
 

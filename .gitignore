@@ -11,6 +11,5 @@ __pycache__/
 .dev.vars
 .DS_Store
 /bench/local/
-/bench/fixtures/
 /coverage/
 *.log

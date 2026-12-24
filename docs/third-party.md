@@ -51,7 +51,8 @@ The lite entry omits the HEIC runtime module.
 
 ## Development and benchmark data
 
-Benchmark-only npm and Python packages do not run inside Kotsubu.
-The [workload guide](../bench/README.md) documents photograph credits and
-the generation procedure. The repository stores measurements and scripts.
-No benchmark images are distributed with the npm package.
+Packages that only the tests and the benchmark use do not run inside Kotsubu.
+The benchmark downloads public pictures. [Its list](../bench/pictures.json)
+names the author and the license of each one, and so does the
+[published page](https://cp-20.github.io/kotsubu/). Neither the repository nor
+the npm package has the pictures themselves.

@@ -1,37 +1,126 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { checkData } from "./stats.mjs";
-import { csv } from "./csv.mjs";
-import { summary } from "./summary.mjs";
+// node bench/report.mjs [--smoke | --every=N | --reference]: a page with the time of every picture
+//
+// It shows bench/local/run/results.json. With --reference it's the published page, which is
+// docs/index.html from bench/results/reference.json, and docs/comparison.svg for the READMEs.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { overview } from "./overview.mjs";
+import { groups, page, pictures } from "./pictures.mjs";
+import { scope } from "./settings.mjs";
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
-const embed = name => read(name).replace(/^import .* from "\.\/stats\.mjs";\n+/m, "").replace(/^export /gm, "").trimEnd();
-export function render(data) {
-    checkData(data);
-    const stats = embed("stats.mjs").split("function checkData(")[0].trimEnd();
-    return read("report.html")
-        .replace("/* REPORT_STYLE */", () => read("report.css").trimEnd())
-        .replace("/* REPORT_STATISTICS */", () => stats + "\n" + embed("csv.mjs"))
-        .replace("/* REPORT_APP */", () => read("report-app.mjs").trimEnd())
-        .replace("__REPORT_DATA__", () => JSON.stringify(data).replaceAll("<", "\\u003c"));
+const json = name => existsSync(new URL(name, import.meta.url)) ? JSON.parse(read(name)) : undefined;
+const round = (n, digits = 2) => +n.toFixed(digits);
+const sum = values => values.reduce((a, b) => a + b, 0);
+
+export const limit = 10; // Milliseconds of CPU for each request on the free plan of Cloudflare Workers
+export const quantile = (values, q) => {
+    const s = [...values].sort((a, b) => a - b), at = q * (s.length - 1), i = Math.floor(at);
+    return s.length ? s[i] + (at - i) * ((s[i + 1] ?? s[i]) - s[i]) : null;
+};
+export const median = values => quantile(values, .5);
+
+/** A fixed time and those for each megapixel and megabyte, by the least squares of the relative errors.
+    A part that would be negative is left out. Four of five rows are at most `off` away. */
+export function fit(rows) {
+    const solve = parts => {
+        const n = parts.length, a = parts.map(p => [...parts.map(q => sum(rows.map(([y, x]) => x[p] * x[q] / y ** 2))), sum(rows.map(([y, x]) => x[p] / y))]);
+        for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) if (k !== i) { const f = a[k][i] / a[i][i]; a[k] = a[k].map((v, j) => v - f * a[i][j]); }
+        const c = a.map((row, i) => row[n] / row[i]), least = Math.min(...c);
+        return least < 0 ? solve(parts.filter((_, i) => c[i] !== least)) : [0, 1, 2].map(p => c[parts.indexOf(p)] ?? 0);
+    };
+    const c = solve([0, 1, 2]), off = rows.map(([y, x]) => Math.abs(sum(x.map((v, i) => v * c[i])) / y - 1));
+    return { fixed: round(c[0]), pixels: round(c[1]), bytes: round(c[2]), off: round(quantile(off, .8), 3) };
 }
 
-export function save(data, directory) {
-    const path = fileURLToPath(new URL(directory + "/", import.meta.url));
-    mkdirSync(path, { recursive: true });
-    writeFileSync(path + "index.html", render(data));
-    writeFileSync(path + "summary.csv", csv(data));
-    writeFileSync(path + "comparison.svg", summary(data));
-    console.log("Wrote " + directory + "/index.html and summary.csv");
+const credit = text => text.replace(/^.*licenses\/(by|by-sa)\/([\d.]+).*$/, (_, kind, version) => `CC ${kind.toUpperCase()} ${version}`).replace(/^.*publicdomain\/zero.*$/, "CC0 1.0");
+
+/** What the page shows. The times are those on Cloudflare as soon as cloud.json says how much longer it takes. */
+export function prepare(run, cloud, stages) {
+    const engines = ["kotsubu", "other"], factor = cloud?.factor ?? 1, main = run.results[run.settings[0].id];
+    const list = pictures.filter(p => main[p.id]).map(p => ({
+        id: p.id, group: p.group, title: p.title, author: p.author, license: credit(p.license), page: page(p),
+        kind: p.kind, width: p.width, height: p.height, frames: p.frames ?? 1, bytes: p.bytes ?? run.sizes[p.id], cloud: cloud?.times[p.id],
+        // [milliseconds, bytes, similarity, what differs], or why there is no result
+        results: Object.fromEntries(engines.filter(e => main[p.id][e]).map(e => [e, Array.isArray(main[p.id][e]) ? [round(main[p.id][e][0] * factor), ...main[p.id][e].slice(1)] : main[p.id][e]])),
+    }));
+    const done = (p, e) => Array.isArray(p.results[e]);
+
+    // For everybody the same pictures: those that all of them convert
+    const compared = groups.map(({ id, name, note }) => {
+        const both = list.filter(p => p.group === id && engines.every(e => done(p, e))), of = measure => Object.fromEntries(engines.map(e => [e, measure(both.map(p => p.results[e]), e)]));
+        return both.length && { id, name, note, ms: of(all => round(median(all.map(r => r[0])))), fast: of(all => round(all.filter(r => r[0] <= limit).length / all.length, 3)), bytes: of(all => Math.round(sum(all.map(r => r[1])) / all.length)),
+            difference: of(all => round(1 - median(all.map(r => r[2]).filter(v => v != null)), 4)), memory: of((_, e) => run.engines[e].memory[id]) };
+    }).filter(Boolean);
+
+    const kinds = { jpeg: ["JPEG photo", "photos", "large"], png: ["PNG screenshot", "screens"], webp: ["WebP photo", "photos-webp"], lossless: ["WebP without loss", "screens-webp"], avif: ["AVIF photo", "photos-avif"] };
+    const models = Object.fromEntries(Object.entries(kinds).map(([kind, [name, ...ids]]) => {
+        const rows = list.filter(p => ids.includes(p.group) && done(p, "kotsubu")).map(p => [p.results.kotsubu[0], [1, p.width * p.height / 1e6, p.bytes / 1e6]]);
+        return [kind, rows.length > 20 && { name, ...fit(rows) }];
+    }).filter(([, model]) => model));
+
+    // The time of other sizes, qualities and formats, for the pictures that all of them can be made from
+    const time = (s, id) => run.results[s.id]?.[id]?.kotsubu, every = Object.keys(main).filter(id => run.settings.every(s => Array.isArray(time(s, id))));
+    const names = { webp: "WebP", jpeg: "JPEG", png: "PNG", avif: "AVIF" }, widths = [...new Set(run.settings.map(s => s.width))].sort((a, b) => a - b);
+    const settings = every.length > 8 ? {
+        widths, count: every.length,
+        rows: [...new Set(run.settings.map(s => `${s.format}-${s.quality}`))].map(kind => {
+            const [format, quality] = kind.split("-");
+            return { name: names[format] + (format === "png" ? "" : quality === "100" ? " without loss" : ` at quality ${quality}`), values: widths.map(width => {
+                const s = run.settings.find(s => s.id === `${kind}-${width}`);
+                return s ? round(factor * median(every.map(id => time(s, id)[0]))) : null;
+            }) };
+        }),
+    } : undefined;
+
+    return {
+        limit, date: run.date, machine: run.machine, lite: run.lite, groups: compared, pictures: list, models, settings,
+        empty: round(factor * median(Object.values(run.empty))),
+        // The profiler doesn't see what a request costs without a conversion.
+        stages: stages && compared.map(({ id, name, ms }) => {
+            const all = ms.kotsubu, empty = Math.min(all, run.empty[id] * factor), { rest, ...own } = Object.fromEntries(Object.entries(stages[id]).map(([k, share]) => [k, round(share * (all - empty) / all, 3)]));
+            return { name, ms: all, ...own, rest: round(rest + empty / all, 3) };
+        }),
+        cloud: cloud && { factor, low: cloud.low, high: cloud.high, count: Object.keys(cloud.times).length, date: cloud.date },
+        engines: Object.fromEntries(engines.map(e => [e, { ...run.engines[e], first: round(run.engines[e].first * factor) }])),
+    };
 }
+
+/** What the READMEs say about the results. report.test.mjs looks for these sentences. */
+export function sentences({ groups, engines, lite, cloud }) {
+    const [photos, screens, drawings] = ["photos", "screens", "drawings"].map(id => groups.find(g => g.id === id));
+    const ms = n => n.toFixed(n < 9.95 ? 1 : 0), share = g => Math.round(100 * g.fast.kotsubu) + "%", mib = bytes => (bytes / 1024 ** 2).toFixed(2), other = engines.other.name;
+    return {
+        "README.md": [
+            `A photo of about 0.8 megapixels takes ${ms(photos.ms.kotsubu)} ms of CPU ${cloud ? "on Cloudflare Workers" : "in local workerd"}, and ${ms(photos.ms.other)} ms with ${other}.`,
+            `${share(photos)} of these photos, ${share(screens)} of the screenshots and ${share(drawings)} of the drawings stay within 10 ms`,
+            `about **${mib(lite)} MiB** with \`kotsubu/lite\` and **${mib(engines.kotsubu.bundle)} MiB** with \`kotsubu\``,
+        ],
+        "README.ja.md": [
+            `約80万画素の写真のCPU時間は、${cloud ? "Cloudflare Workersで" : "ローカルのworkerdで"}${ms(photos.ms.kotsubu)}ms、${other}では${ms(photos.ms.other)}msです。`,
+            `10ms以内に収まるのは、この写真の${share(photos)}、スクリーンショットの${share(screens)}、SVGの図形の${share(drawings)}です。`,
+            `\`kotsubu/lite\` が約${mib(lite)}MiB、\`kotsubu\` が約${mib(engines.kotsubu.bundle)}MiB`,
+        ],
+    };
+}
+
+const embed = name => read(name).replace(/^(\/\/.*\n)+/, "").replace(/^import .*\n+/gm, "").replace(/^export /gm, "").trimEnd();
+export const render = data => read("page.html")
+    .replace("/* STYLE */", () => read("page.css").trimEnd())
+    .replace("__DATA__", () => JSON.stringify(data).replaceAll("<", "\\u003c"))
+    .replace("/* APP */", () => embed("swarm.mjs") + "\n\n" + embed("app.mjs"));
 
 if (import.meta.main) {
-    const arg = process.argv[2];
-    if (arg && !["--smoke", "--reference"].includes(arg))
-        throw new Error("Usage: npm run bench:report [-- --reference | --smoke]");
-    const reference = arg === "--reference";
-    const folder = arg === "--smoke" ? "local/smoke" : "local/run";
-    const data = JSON.parse(read(reference ? "results/reference.json" : folder + "/verified.json"));
-    if (reference && data.smoke) throw new Error("The published report requires a full run.");
-    save(data, reference ? "../docs" : folder);
+    const reference = process.argv.includes("--reference"), folder = scope().root + "/";
+    const run = json(reference ? "results/reference.json" : folder + "results.json"), out = new URL(reference ? "../docs/" : folder, import.meta.url);
+    if (reference && !run.complete) throw new Error("The published page needs a full run.");
+    const data = prepare(run, json("results/cloud.json"), json(reference ? "results/stages.json" : folder + "stages.json"));
+    writeFileSync(new URL("index.html", out), render(data));
+    writeFileSync(new URL("comparison.svg", out), overview(data));
+    console.log("Wrote index.html and comparison.svg to", out.pathname);
+    // Other builds aren't on the page. This compares them with the usual one, picture by picture.
+    const main = run.results[run.settings[0].id], builds = Object.keys(run.engines).filter(e => !["kotsubu", "other"].includes(e));
+    for (const e of builds) for (const g of groups) {
+        const pairs = Object.entries(main).filter(([id, r]) => id.startsWith(g.id + "/") && Array.isArray(r.kotsubu) && Array.isArray(r[e])).map(([, r]) => [r.kotsubu, r[e]]);
+        if (pairs.length) console.log(`${run.engines[e].name}, ${g.name}: our time is ${median(pairs.map(([a, b]) => a[0] / b[0])).toFixed(2)} of its, our size ${(sum(pairs.map(([a]) => a[1])) / sum(pairs.map(([, b]) => b[1]))).toFixed(3)}`);
+    }
 }

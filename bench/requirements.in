@@ -1,9 +1,0 @@
-# The public photo samples ship in the scikit-image wheel.
-Pillow==13.0.0
-pillow-heif==1.9.0
-numpy==2.5.5
-scikit-image==0.26.0
-scipy==1.18.1
-CairoSVG==2.8.2
-# The proofs of the native code. The benchmark itself does not need it.
-z3-solver==5.5.0.0

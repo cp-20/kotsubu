@@ -1,26 +1,28 @@
-# Benchmark report
+# Benchmark page
 
-| View | Reader's question | First useful answer |
-| --- | --- | --- |
-| Comparison | Which implementation produces the fewest bytes at my quality setting? | Three quality groups use one scale, with raw ratios and source size. |
-| Workload | How do animations, photos and graphics differ? | A single workload control updates the entire comparison. |
-| Runtime | Can this workload fit my CPU or memory budget? | CPU distributions, observed share within 10 ms and separate memory measurements. |
-| Inspection | Are the conversions comparable? | Show geometry, time, loop changes, the actual WebP bitstream mode and retained originals. |
+The [published page](https://cp-20.github.io/kotsubu/) answers these questions
+from top to bottom. Nothing has to be chosen before a number is visible.
+
+| Section | Question |
+| --- | --- |
+| How long does a picture take? | What can I expect for my kind of picture? |
+| The comparison | Is it faster than the other package, for every picture? What does that cost in size, quality and memory? |
+| Larger sources take longer | What makes a picture slow? How long will mine take? |
+| Where the time goes | Which part is worth the work? |
+| What a larger or better result costs | Can I afford another size, quality or format? |
 
 ## Review checklist
 
-- Show Q90, Q95 and Q100 on the same scale. Use output bytes divided by
-  source bytes, with a marker at the original size. Allow values over 100%.
-- Keep forced conversion and choosing the smallest representation distinct.
-  Include the current and previous baseline versions on the same inputs.
-- Keep measured Worker CPU, repeated conversion cost, process RSS, Wasm capacity
-  and upload size distinct. Include the measurement environment with the data.
-- Use one accent for Kotsubu and visible direct labels for each series. Keep
-  all controls usable without hover. Check light and dark variants at phone
-  and wide widths.
-- The report must work as a single local file. Keep raw pixels, retrieved
-  content, local paths and account identifiers out of published data.
-
-The tests under `bench/` check the measurement matrix, byte accounting,
-independent output checks, chart scales and the generated report. The release
-checklist includes a visual review of both responsive layouts and themes.
+- Compare with the latest version of wasm-image-optimization only. Compare
+  with other builds of Kotsubu on the console.
+- Show every picture, not only a median. The difference between pictures is
+  larger than that between versions.
+- Show all measures at once, with our number above the other one and the
+  better one in bold. Only the estimate has controls.
+- Use one accent for Kotsubu, gray for the other package, and a dashed line
+  for the limit of 10 ms. Name everything where it is.
+- Say where a time comes from: local workerd, or Cloudflare.
+- The page is one file and works without a network. It has no picture, no
+  local path and no account in it.
+- Look at it in light and dark, at 390, 730 and 1100 pixels. It also works
+  with the arrow keys, and a table has all numbers.

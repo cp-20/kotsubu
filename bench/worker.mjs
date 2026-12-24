@@ -1,28 +1,17 @@
-// The loader inserts one engine import and adapter into the benchmark
-// bundle. No timing instrumentation or source rewriting inside the codecs.
+// The Worker for all measurements. transform.mjs is the only part that differs between the engines.
 import { transform } from "./transform.mjs";
 
 export default {
     async fetch(request) {
-        const params = new URL(request.url).searchParams;
+        const [, format, quality, width, height] = new URL(request.url).pathname.split("/");
         const image = new Uint8Array(await request.arrayBuffer());
-        const width = Number(params.get("w"));
-        const height = Number(params.get("h"));
-        const quality = Number(params.get("q"));
-        const count = Number(params.get("n"));
-        if (!quality) return new Response(image.subarray(0, 1));
+        if (format === "none") return new Response(image.subarray(0, 1));
         try {
-            let result;
-            for (let i = 0; i < count; i++)
-                result = await transform(image, { width, height, quality, format: "webp" });
-            return new Response(result.data, {
-                headers: {
-                    "Content-Type": result.contentType ?? "image/webp",
-                    "X-Action": result.action ?? "encoded",
-                },
-            });
-        } catch {
-            return new Response(null, { status: 422 });
+            const result = await transform(image, { format, quality: +quality, width: +width, height: +height });
+            const data = result.data ?? result;
+            return new Response(data, { headers: { "content-type": result.contentType ?? "image/" + format, "x-size": `${result.width}x${result.height}` } });
+        } catch (error) {
+            return new Response(error.code ?? error.message, { status: 422 });
         }
     },
 };

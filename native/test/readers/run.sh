@@ -16,6 +16,6 @@ for name in "$@"; do
     if [ -f "native/test/readers/$name.mjs" ]; then
         node "native/test/readers/$name.mjs"
     else
-        "${PYTHON:-build/bench-venv/bin/python}" "native/test/readers/$name.py"
+        "${PYTHON:-python3}" "native/test/readers/$name.py"
     fi
 done

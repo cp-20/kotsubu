@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Link raster.wasm: the codec adapters, the readers, the SVG renderer, the
-# resizers and the WebP encoders. With SANITIZE=1, make a version for
+# resizers and the WebP encoders. raster.mjs.symbols has the names of the
+# functions, for bench/stages.mjs. With SANITIZE=1, make a version for
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory.
 set -euo pipefail
@@ -56,7 +57,7 @@ else
     # need less than the rest, so it doesn't have to grow for them.
     mode=(-O3 -flto)
     settings=(-sMALLOC=none -sENVIRONMENT=web -sFILESYSTEM=0
-        -sSTACK_SIZE=524288 -sINITIAL_MEMORY=3145728 -sMAXIMUM_MEMORY=67108864
+        -sSTACK_SIZE=524288 -sINITIAL_MEMORY=3145728 -sMAXIMUM_MEMORY=67108864 --emit-symbol-map
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
 # Most of the work for an SVG file is in the others.

@@ -3,7 +3,7 @@ usage: python3 scripts/samples.py > src/engine/samples.mjs
 
 They only have to reach the code that common conversions run. Each comment
 names what would be left out without the picture. Pillow is the only
-dependency (see bench/requirements.txt)."""
+dependency (see native/test/requirements.txt)."""
 from base64 import b64encode
 from io import BytesIO
 from math import cos, sin

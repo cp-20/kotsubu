@@ -48,4 +48,4 @@ registry with `node scripts/verify-published.mjs` and the tested archive in
 The report is a self-contained page under `docs/`. GitHub Pages can serve
 it directly from `main` and `/docs`. To refresh it, follow the reference
 update instructions in the [benchmark guide](../bench/README.md).
-Check both the hosted page and the offline copy before announcing a release.
+Check the hosted page before announcing a release.

@@ -8,7 +8,7 @@ same package layout used for distribution.
 
 Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12
 and ordinary C/C++ build tools. On Ubuntu 24.04 the additional packages are
-`build-essential cmake ninja-build pkg-config curl patch zstd python3-venv libcairo2`.
+`build-essential cmake ninja-build pkg-config curl patch zstd python3-venv`.
 The build needs several GiB of free space for toolchains and static libraries.
 
 ```sh
@@ -38,9 +38,9 @@ start with an empty `build/native/` and `build/wasm/`.
 
 ```sh
 npm run check
-python3 -m venv build/bench-venv
-source build/bench-venv/bin/activate
-python -m pip install -r bench/requirements.txt
+python3 -m venv build/venv
+source build/venv/bin/activate
+python -m pip install -r native/test/requirements.txt
 npm run test:native
 npm run test:formats
 npm run bench:check
@@ -55,8 +55,8 @@ npm run bench -- --smoke
 | `npm run check` | The preceding three checks |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code |
 | `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
-| `npm run bench:check` | Matrix completeness, statistics, generated files, offline interactions, CSV and the numbers in both READMEs |
-| `npm run bench -- --smoke` | Short end-to-end run through every benchmark implementation and verifier |
+| `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
+| `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
 
 [See the benchmark guide](bench/README.md) for the full measurement
 procedure. The native build and benchmarks run on one allowed logical CPU.

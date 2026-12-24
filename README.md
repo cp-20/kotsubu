@@ -102,8 +102,8 @@ Measure your traffic before relying on a per-request limit.
 Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker bundles about **1.87 MiB** with `kotsubu/lite`
-and **4.11 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker bundles about **1.84 MiB** with `kotsubu/lite`
+and **4.07 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
@@ -115,23 +115,20 @@ converts, such as a JPEG photo with 50 million pixels. Computer-checked proofs
 show that the memory is enough, and that the SIMD code computes what the
 formats prescribe. [Read what is proven and what is tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
-## Performance on 48 images
+## Performance
 
-[![Output size and median CPU for Kotsubu and wasm-image-optimization at Q90, Q95 and Q100](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
+[![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-At Q90, Kotsubu used 15.4% of the source bytes, versus 19.7% for
-wasm-image-optimization 2.0.15. A conversion took 2.8 ms of CPU on average,
-versus 42.0 ms. All 384 requests finished within 10 ms of CPU, versus 100.
-Kotsubu used less Wasm linear memory. Both processes peaked at about the same
-RSS. These results are from the full entry point on one logical CPU.
+Each dot is a public picture that becomes a WebP of at most 360 × 360 pixels.
+A photo of about 0.8 megapixels takes 4.5 ms of CPU in local workerd, and
+49 ms with wasm-image-optimization 2.0.15. 98% of these photos, 95% of the
+screenshots and 98% of the drawings stay within 10 ms, the limit of Workers
+Free for a request. Photos with many megapixels, AVIF files and long
+animations can need more.
 
-[Explore the benchmark](https://cp-20.github.io/kotsubu/) or
-[reproduce it locally](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
-Compare output size, CPU time, throughput, memory and image fidelity at
-Q90, Q95 and Q100. The suite uses public photographs and generated graphics
-and animations. It runs in local workerd. Cloudflare production CPU billing
-can differ. Two runs of the Q90 conversions on Workers Free in December 2026
-took 2.5 ms of CPU on average, and 98% of the requests stayed within 10 ms.
+[The benchmark](https://cp-20.github.io/kotsubu/) shows every picture, with the
+size, the quality and the memory, and estimates the time for your own ones.
+You can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 
 ## License
 
