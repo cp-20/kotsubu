@@ -1,12 +1,12 @@
 /* Windows bitmaps with all usual headers, also from OS/2 1.x. See "Bitmap
  * Storage" in the documentation of the Windows API. */
+#include <wasm_simd128.h>
 #include "bmp.h"
 #include "bytes.h"
 
 enum { RGB, RLE8, RLE4, MASKS, JPEG, PNG, ALPHA_MASKS };
 
-/* One bit after the other has to be set. The lowest of more than eight don't
- * matter. */
+/* One bit after the other has to be set. */
 static int
 read_field(uint32_t mask, Field *f)
 PROMISE(needs(object(f, sizeof(Field))) writes(*f))
@@ -17,12 +17,39 @@ PROMISE(needs(object(f, sizeof(Field))) writes(*f))
 	for (; shift + bits < 32 && mask >> (shift + bits) & 1; bits++)
 	COUNTS(bits, 32 - shift);
 	if (!bits) {
-		*f = (Field) { 0, 0 };
+		/* Without alpha, it is always 255 of 255. */
+		*f = (Field) { .add = 255 * 255, .bits = 8 };
 		return 1;
 	}
-	const int more = bits > 8 ? bits - 8 : 0;
-	*f = (Field) { shift + more, bits - more };
+	/* A number with fewer than 8 bits, and copies of it below, are the same part of
+	 * the largest one: 5 of 31 are 165 of 1023. */
+	uint32_t copies = 1;
+	int all = bits;
+	for (; all < 8; all *= 2)
+	LOOP(writes(all, copies) keeps(all >= 1 && all <= 32) lessens(8 - all))
+		copies |= copies << all;
+	*f = (Field) { ~0u >> (32 - bits), ~0u >> (32 - all) >> 1, 255 * copies, shift, all };
 	return shift + bits == 32 || !(mask >> (shift + bits));
+}
+
+/* The places of blue, green, red and alpha in four pixels, if all of them are bytes */
+static int
+find_bytes(const Field *fields, int size, uint8_t *order)
+PROMISE(
+	needs(object(fields, 4 * sizeof(Field)) && object(order, 16) && size >= 2 && size <= 4)
+	writes(bytes(order, 16))
+)
+{
+	for (int i = 0; i < 16; i++)
+	COUNTS(i, 16, bytes(order, 16))
+	{
+		const int part = i & 3;
+		const Field f = fields[part == 3 ? 3 : 2 - part];
+		if (f.most && (f.most != 255 || f.shift & 7))
+			return 0;
+		order[i] = f.most ? (i >> 2) * size + (f.shift >> 3) : 255;
+	}
+	return 1;
 }
 
 static int
@@ -55,10 +82,10 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 	const uint32_t size = little32(data + 14);
 	const int old = size == 12;
 	*b = (Bitmap) { .start = little32(data + 10), .up = 1 };
-	/* OS/2 2.x */
-	if (size == 16 || size == 64)
-		return 415;
-	if (!old && ((size != 40 && size != 52 && size != 56 && size != 108 && size != 124) || length < 14 + size))
+	if (!old && size != 40 && size != 52 && size != 56 && size != 108 && size != 124)
+		/* OS/2 2.x has any number from 16 to 64. */
+		return size >= 16 && size <= 64 ? 415 : 422;
+	if (length < 14 + size)
 		return 422;
 	uint32_t w, h, packing = RGB, colors = 0;
 	if (old) {
@@ -93,6 +120,19 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 	if (b->runs ? depth != (packing == RLE8 ? 8 : 4) || !b->up : masks && depth != 16 && depth != 32)
 		return 422;
 	size_t at = 14 + size;
+	if (depth <= 8) {
+		/* The table ends before the pixels, so it can be shorter than the header
+		 * says. */
+		const uint32_t all = 1u << depth, bytes = old ? 3 : 4, room = b->start > at ? (b->start - at) / bytes : 0;
+		const uint32_t count = colors && colors < all ? colors : all;
+		return room ? read_table(b, data, length, at, count < room ? count : room, bytes) : 422;
+	}
+	uint32_t fields[4] = { 0xff0000, 0xff00, 0xff, 0 };
+	if (depth == 16) {
+		fields[0] = 31 << 10;
+		fields[1] = 31 << 5;
+		fields[2] = 31;
+	}
 	if (masks) {
 		/* They are a part of the larger headers. */
 		const int count = packing == ALPHA_MASKS || size > 52 ? 4 : 3;
@@ -101,32 +141,27 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 		if (length - at < (size_t) count * 4)
 			return 422;
 		for (int i = 0; i < count; i++)
-		COUNTS(i, count, bytes(b->fields, sizeof(b->fields)))
+		COUNTS(i, count, whole(fields))
 			/* Bits which a pixel doesn't have don't count. */
-			if (!read_field(little32(data + at + 4 * i) & (depth == 16 ? 0xffff : ~0u), &b->fields[i]))
-				return 422;
-		if (!b->fields[0].bits || !b->fields[1].bits || !b->fields[2].bits)
+			fields[i] = little32(data + at + 4 * i) & (depth == 16 ? 0xffff : ~0u);
+		if (!fields[0] || !fields[1] || !fields[2])
 			return 422;
-	} else if (depth == 16) {
-		b->fields[0] = (Field) { 10, 5 };
-		b->fields[1] = (Field) { 5, 5 };
-		b->fields[2] = (Field) { 0, 5 };
-	} else if (depth <= 8) {
-		/* The table ends before the pixels, so it can be shorter than the header
-		 * says. */
-		const uint32_t all = 1u << depth, bytes = old ? 3 : 4, room = b->start > at ? (b->start - at) / bytes : 0;
-		const uint32_t count = colors && colors < all ? colors : all;
-		return room ? read_table(b, data, length, at, count < room ? count : room, bytes) : 422;
 	}
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, bytes(b->fields, sizeof(b->fields)))
+		if (!read_field(fields[i], &b->fields[i]))
+			return 422;
+	b->bytes = find_bytes(b->fields, depth >> 3, b->order);
 	return 0;
 }
 
+/* The closest of 256 levels: n of `most` are n * 255 / most, plus a half. This divides
+ * by 2^bits - 1, which is as good as adding a part of 2^bits and dividing by that. */
 static inline uint32_t
-field(uint32_t v, Field f, uint32_t missing)
+level(uint32_t v, Field f)
 {
-	/* The closest of 256 levels */
-	const uint32_t most = (1u << f.bits) - 1;
-	return f.bits ? ((v >> f.shift & most) * 255 + most / 2) / most : missing;
+	const uint64_t n = (uint64_t) (v >> f.shift & f.most) * f.factor + f.add;
+	return (n + (n >> f.bits) + 1) >> f.bits;
 }
 
 /* The bytes of a row, without those which fill it up to a multiple of 4 */
@@ -139,22 +174,30 @@ PROMISE(
 	writes(whole(out))
 )
 {
-	const int depth = b->depth;
-	for (int x = 0; x < b->w; x++)
-	COUNTS(x, b->w, whole(out))
-	{
-		if (depth <= 8) {
+	const int depth = b->depth, w = b->w, size = depth >> 3;
+	int x = 0;
+	if (depth <= 8) {
+		for (; x < w; x++)
+		COUNTS(x, w, whole(out))
+		{
 			const int bit = x * depth, index = in[bit >> 3] >> (8 - depth - (bit & 7)) & ((1 << depth) - 1);
 			out[x] = b->table[index];
-		} else if (depth == 24 || (depth == 32 && !b->fields[0].bits)) {
-			const uint8_t *const p = in + (size_t) x * (depth >> 3);
-			out[x] = p[0] | p[1] << 8 | (uint32_t) p[2] << 16 | 0xff000000;
-		} else {
-			const uint8_t *const p = in + (size_t) x * (depth >> 3);
-			const uint32_t v = depth == 16 ? little16(p) : little32(p);
-			out[x] = field(v, b->fields[2], 0) | field(v, b->fields[1], 0) << 8 | field(v, b->fields[0], 0) << 16 |
-				field(v, b->fields[3], 255) << 24;
 		}
+		return;
+	}
+	const Field red = b->fields[0], green = b->fields[1], blue = b->fields[2], alpha = b->fields[3];
+	if (b->bytes) {
+		const v128_t order = wasm_v128_load(b->order), opaque = wasm_u32x4_splat(alpha.most ? 0 : 0xff000000);
+		for (; (w - x) * size >= 16; x += 4)
+		LOOP(writes(x, whole(out)) keeps(x >= 0 && x <= w) lessens(w - x))
+			wasm_v128_store(out + x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + x * size), order), opaque));
+	}
+	for (; x < w; x++)
+	COUNTS(x, w, whole(out))
+	{
+		const uint8_t *const p = in + x * size;
+		const uint32_t v = size == 2 ? little16(p) : size == 3 ? little16(p) | p[2] << 16 : little32(p);
+		out[x] = level(v, blue) | level(v, green) << 8 | level(v, red) << 16 | level(v, alpha) << 24;
 	}
 }
 

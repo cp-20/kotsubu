@@ -144,14 +144,21 @@ write_bitmap(void)
 		}
 		bits[3] = shift[3] = 0;
 		for (int i = 0; i < 4; i++) {
-			const int c = order[i], most = smaller(left - (3 - i), 12);
+			/* Each part leaves a bit for those that follow. */
+			const int c = order[i], most = smaller(left - (3 - i), some(9) ? 12 : 32);
 			if (c == 3 && (!four || !some(3)))
 				continue;
 			const int gap = some(3) ? 0 : some(left - (3 - i) > 1 ? 2 : 1);
-			bits[c] = 1 + some(smaller(most - gap, 12));
+			bits[c] = 1 + some(most - gap);
 			left -= gap + bits[c];
 			shift[c] = left;
 		}
+		if (depth == 32 && !some(4))
+			/* Bytes in any order */
+			for (int i = 0; i < 4; i++) {
+				bits[i] = i < 3 || bits[3] ? 8 : 0;
+				shift[i] = 8 * order[i];
+			}
 		uint32_t fields[4];
 		for (int i = 0; i < 4; i++) {
 			fields[i] = ((1u << bits[i]) - 1) << shift[i];
@@ -210,9 +217,7 @@ write_bitmap(void)
 					const uint32_t part = bits[i] ? some(1u << bits[i]) : 0;
 					v |= part << shift[i];
 					all |= ((1u << bits[i]) - 1) << shift[i];
-					/* Of more than eight bits, the lowest don't matter. */
-					const int less = bits[i] > 8 ? bits[i] - 8 : 0;
-					const uint32_t level = bits[i] ? scaled(part >> less, bits[i] - less) : 255;
+					const uint32_t level = bits[i] ? scaled(part, bits[i]) : 255;
 					pixel |= level << (i == 3 ? 24 : 16 - 8 * i);
 				}
 				row[x] = pixel;
@@ -271,7 +276,7 @@ main(int argc, char **argv)
 		int at;
 		uint32_t v;
 		int status;
-	} others[] = { { 14, 64, 415 }, { 14, 16, 415 }, { 14, 41, 422 }, { 30, 4, 415 }, { 30, 5, 415 }, { 30, 7, 415 }, { 18, 8193, 413 },
+	} others[] = { { 14, 64, 415 }, { 14, 16, 415 }, { 14, 41, 415 }, { 14, 65, 422 }, { 14, 11, 422 }, { 30, 4, 415 }, { 30, 5, 415 }, { 30, 7, 415 }, { 18, 8193, 413 },
 		{ 22, 8193, 413 }, { 22, 0x80000000, 413 }, { 18, 0, 422 }, { 22, 0, 422 }, { 18, 0xffffffff, 422 } };
 	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
 		do

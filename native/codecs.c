@@ -648,7 +648,7 @@ read_bmp(Image *img)
 	if (!(img->scratch = malloc((size_t) 4 * b.w * b.h)))
 		return 413;
 	status = read_bitmap_pixels(&b, img->src, img->len, (uint32_t *) img->scratch);
-	return status ? status : from_pixels(img, b.w, b.h, 1, b.fields[3].bits > 0);
+	return status ? status : from_pixels(img, b.w, b.h, 1, b.fields[3].most > 0);
 }
 
 int

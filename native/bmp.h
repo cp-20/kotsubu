@@ -6,10 +6,12 @@
 
 enum { MOST_BITMAP = 1 << 22 };   /* pixels */
 
-/* A part of a pixel, for formats with masks */
+/* Red, green, blue or alpha in a pixel, and how to get one of 256 levels from it.
+ * See level() in bmp.c. */
 typedef struct {
-	unsigned shift : 5;
-	unsigned bits : 4;           /* 8 of them at most, or 0 if there are none */
+	uint32_t most;               /* its largest number, or 0 if it has no bits */
+	uint32_t add, factor;
+	unsigned shift : 5, bits : 6;
 } Field;
 
 typedef struct {
@@ -19,6 +21,8 @@ typedef struct {
 	int runs;                    /* It is compressed. */
 	size_t start;                /* of the pixels */
 	Field fields[4];             /* red, green, blue, alpha */
+	int bytes;                   /* Each field is a byte, or has no bits. */
+	uint8_t order[16];           /* Then four pixels have these bytes. */
 	uint32_t table[256];         /* the palette in BGRA */
 } Bitmap;
 
