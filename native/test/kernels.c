@@ -183,9 +183,9 @@ planes_down(const uint8_t *rows, size_t stride, const Pair *p, int pairs, int16_
 }
 
 PROVE void
-planes_across(int16_t *row, int32_t *offsets, int16_t *weights, int vectors, uint8_t *out, int n, int color)
+planes_across(int16_t *row, int32_t *offsets, int16_t *weights, int vectors, uint8_t *out, int n, int range)
 {
-	const Plane p = { .sums = row, .offsets = offsets, .weights = weights, .vectors = vectors, .w = n, .color = color };
+	const Plane p = { .sums = row, .offsets = offsets, .weights = weights, .vectors = vectors, .w = n, .range = range };
 	(vectors == 1 ? add_few_columns : vectors == 2 ? add_some_columns : add_many_columns)(&p, out);
 }
 

@@ -1559,11 +1559,15 @@ def planes_down(execute, each):
                 yield Near(result, Real([(fractions.Fraction(1, 256), total)]), .5, low=-32768, high=32767)
 
 
-@proof('PLANES', *((vectors, color) for vectors in (1, 2, 3, 6) for color in (0, 1)))
+@proof('PLANES', *((vectors, kind) for vectors in (1, 2, 3, 6) for kind in (0, 1, 2)))
+@relies('planes.h', 'JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS')
 @relies('planes.c', 'LUMA_ONE = 14071, COLOR_ONE = 14392')
-def planes_across(execute, vectors, color):
-    """Sums of columns, in the range of video: brightness above 16, and colors
-    around 128, for which the weights have a sum of 14392."""
+def planes_across(execute, vectors, kind):
+    """Sums of columns. JPEG files use all values. WebP files have the range of
+    video: brightness above 16, and colors around 128, for which the weights
+    have a sum of 14392."""
+    webp_color = 128 - fractions.Fraction(128 * 64 * COLOR_ONE, 1 << 20)
+    middle, least, most = ((0, 0, 255), (16, 16, 235), (webp_color, 0, 255))[kind]
     for n in (0, 13):
         def prepare(m):
             m.samples = samples(m, 'x', IN, 8 * vectors + 2 * n, 16)
@@ -1580,12 +1584,11 @@ def planes_across(execute, vectors, color):
                 m.table.append([(m.weights[k], signed(m.samples[place + j])) for j, k in enumerate(order)])
             m.margin(IN, 2 * len(m.samples))
             lanczos_weights(m, len(weights))
-            return IN, ABOVE, MORE, vectors, OUT, n, color
+            return IN, ABOVE, MORE, vectors, OUT, n, kind
         for m in execute(prepare):
             for products, result in zip(m.table, m.read(OUT, n)):
-                middle = 128 - fractions.Fraction(128 * 64 * COLOR_ONE, 1 << 20) if color else 16
                 exact = Real([(fractions.Fraction(1, 1 << 20), Weighted(products, 2 * LANCZOS_ONE))], middle)
-                yield Near(result, exact, .5, *((0, 255) if color else (16, 235)))
+                yield Near(result, exact, .5, least, most)
 
 
 @proof('PLANES')
