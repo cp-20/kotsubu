@@ -33,7 +33,7 @@ typedef struct {
 	int16_t quant[64];
 	int8_t precision[64];          /* bits that are still missing, or -1 for all */
 	int seen;
-	int last_dc;
+	uint32_t last_dc;              /* the sum of all differences, which can overflow */
 	uint8_t *samples;              /* behind a row from those above */
 	size_t sample_stride;
 	/* For lossy files: the samples are a window of `room` rows from the
@@ -411,7 +411,7 @@ store_firsts(JpegReader *r, int16_t *changes, int x, int n)
 	for (int i = 0, blocks; i < parts; i += blocks) {
 		Component *const c = r->part[i].c;
 		blocks = r->part[i].blocks;
-		int sum = c->last_dc;
+		uint32_t sum = c->last_dc;
 		for (int16_t *change = changes + i, *const end = change + n * parts; change < end; change += parts)
 			for (int j = 0; j < blocks; j++)
 				change[j] = sum += change[j];

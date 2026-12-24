@@ -1067,10 +1067,48 @@ damage(File *f)
 	}
 }
 
+/* A progressive file in which each first coefficient is as much larger than the
+ * one before it as possible. Shifted to their places, these changes add up to
+ * more than 32 bits. */
+static void
+check_large_sums(void)
+{
+	enum { ACROSS = 256, DOWN = 263, SIZE = 11, LOW = 4 };
+	static const uint8_t frame[] = { 8, DOWN * 8 >> 8, DOWN * 8 & 255, ACROSS * 8 >> 8, ACROSS * 8 & 255, 1, 1, 0x11, 0 };
+	static const uint8_t scan[] = { 1, 1, 0, 0, 0, LOW }, codes[17 + 1] = { 0, 1, [17] = SIZE }, steps[1 + 64] = { 0, [1 ... 64] = 1 };
+	static const struct { int marker, size; const uint8_t *bytes; } segments[] = {
+		{ 0xdb, sizeof(steps), steps }, { 0xc2, sizeof(frame), frame }, { 0xc4, sizeof(codes), codes }, { 0xda, sizeof(scan), scan },
+	};
+	File f = { .data = malloc(ACROSS * DOWN * 3 + 1000), .size = 2, .w = ACROSS * 8, .h = DOWN * 8, .made_up = 1 };
+	uint8_t *const data = f.data;
+	data[0] = 0xff;
+	data[1] = 0xd8;
+	for (int i = 0; i < 4; i++) {
+		memcpy(data + f.size, (const uint8_t[]) { 0xff, segments[i].marker, 0, segments[i].size + 2 }, 4);
+		memcpy(data + f.size + 4, segments[i].bytes, segments[i].size);
+		f.size += 4 + segments[i].size;
+	}
+	/* The only code is a zero. Ones follow. */
+	uint32_t bits = 0;
+	int count = 0;
+	for (int i = 0; i < ACROSS * DOWN; i++) {
+		bits = bits << (1 + SIZE) | ((1 << SIZE) - 1);
+		for (count += 1 + SIZE; count >= 8; count -= 8)
+			if ((data[f.size++] = bits >> (count - 8)) == 0xff)
+				data[f.size++] = 0;
+	}
+	data[f.size++] = 0xff;
+	data[f.size++] = 0xd9;
+	check("large sums", &f, ACROSS, DOWN);
+	check("large sums at full size", &f, f.w, f.h);
+	free(f.data);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
+	check_large_sums();
 	for (int i = 0; i < n; i++) {
 		File f = make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
 		if (!some(3))
