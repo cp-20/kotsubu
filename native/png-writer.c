@@ -11,6 +11,10 @@ enum { GRAY = 0, RGB = 2, PALETTE = 3, GRAY_ALPHA = 4, RGBA = 6 };
 enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
 enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
+/* How rows get their filters: some of them together the best one, or none. Or each one
+ * gets the best one of its own. Or none has one, not even if it is a copy. */
+enum Ways { IN_GROUPS, EACH_ROW, NO_FILTER };
+
 /* The colors, and where to find them */
 typedef struct {
 	int count;
@@ -26,6 +30,8 @@ typedef struct {
 	Deflater *deflater;
 	Palette *palette;              /* only for pictures */
 	int kind, depth, unit;         /* bits in a channel or index, and bytes in a pixel */
+	int direct;                    /* the kind without a palette */
+	enum Ways way;
 	size_t row;                    /* bytes in a row */
 	vec order;                     /* which bytes of four pixels the file has */
 	int filter;
@@ -47,7 +53,7 @@ enum { INDICES = WIDEST + sizeof(vec) };
 /* and where it goes */
 #define TARGET(w) (object((w)->out, sizeof(Output)) && object((w)->deflater, sizeof(Deflater)) && BUFFERS((w)->deflater))
 #define COLORS_OF(w) ((w)->kind != PALETTE || object((w)->palette, sizeof(Palette))) && ((w)->kind != PALETTE || object((w)->indices, INDICES))
-#define NEW_DATA(w) (w)->filter, *(w)->out, heap, ALL_OF((w)->deflater)
+#define NEW_DATA(w) (w)->filter, (w)->way, *(w)->out, heap, ALL_OF((w)->deflater)
 
 /* ---- Chunks ---- */
 
@@ -237,7 +243,8 @@ static void
 choose_kind(Writer *w)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
-	writes(w->kind, w->depth, whole(w->palette))
+	writes(w->kind, w->depth, w->direct, whole(w->palette))
+	gives(w->direct == GRAY || w->direct == GRAY_ALPHA || w->direct == RGB || w->direct == RGBA)
 	gives(KIND(w) && w->palette->count >= 0 && w->palette->count <= COLORS)
 )
 {
@@ -246,13 +253,13 @@ PROMISE(
 	const int few = find_colors(w->palette, p, pixels) && w->palette->count <= (int) (pixels / 12), count = w->palette->count;
 	/* Gray files can't have a profile for RGB. */
 	const int opaque = all_opaque(p, pixels), gray = !w->from.profile_size && all_gray(p, pixels);
+	w->direct = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
+	w->kind = w->direct;
 	w->depth = 8;
 	if (few && (!gray || !opaque || count <= 16)) {
 		w->kind = PALETTE;
 		w->depth = count > 16 ? 8 : count > 4 ? 4 : count > 2 ? 2 : 1;
 	}
-	else
-		w->kind = gray ? opaque ? GRAY : GRAY_ALPHA : opaque ? RGB : RGBA;
 }
 
 /* What follows from the kind and the width */
@@ -579,33 +586,40 @@ PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB 
 	return best;
 }
 
-/* Which filter is the best one for rows like the one below this? */
+/* In a narrow row, all pixels count. A wide one has enough of them in whole blocks. */
+enum { NARROW = 8 * BLOCK };
+
+/* Which filter is the best one for rows like the one below this? With `always`, it has to be
+ * one of them. */
 static int
-choose_filter(const uint8_t *above, size_t stride, int width, int previous)
+choose_filter(const uint8_t *above, size_t stride, int width, int previous, int always)
 PROMISE(
 	needs(width >= 1 && width <= WIDEST && stride <= 4 * WIDEST && object(above, stride + 4 * width))
 	writes()
 	gives(returned >= NONE && returned < FILTERS)
 )
 {
-	uint8_t small[2][4 * (BLOCK + 1)];
-	if (width <= BLOCK) {
-		/* Repeat the last pixel. */
+	uint8_t small[2][4 * (NARROW + 1)];
+	if (width <= NARROW) {
+		/* Repeat the last pixel until there are whole blocks. */
+		const int full = width <= BLOCK ? BLOCK + 1 : (width + BLOCK - 2) / BLOCK * BLOCK + 1;
 		memcpy(small[0], above, 4 * width);
 		memcpy(small[1], above + stride, 4 * width);
-		for (int i = 4 * width; i < 4 * (BLOCK + 1); i++) COUNTS(i, 4 * (BLOCK + 1), whole(small)) {
+		for (int i = 4 * width; i < 4 * full; i++) COUNTS(i, 4 * full, whole(small)) {
 			small[0][i] = small[0][i - 4];
 			small[1][i] = small[1][i - 4];
 		}
 		above = small[0];
 		stride = sizeof(small[0]);
-		width = BLOCK + 1;
+		width = full;
 	}
 	const int blocks = (width - 1) / BLOCK;
+	uint32_t cost;
+	if (always)
+		return best_filter(above, stride, blocks, &cost);
 	const uint32_t plain = plain_cost(above, stride, blocks);
 	if (plain < 800)
 		return NONE;
-	uint32_t cost;
 	const int best = best_filter(above, stride, blocks, &cost);
 	/* Every change of the way costs something as well. */
 	return cost < plain / 16 * (previous < 0 ? 16 : previous ? 19 : 13) ? best : NONE;
@@ -654,13 +668,18 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(n >= 1 && n <= GROUP && y >= 0 && y < w->from.h && n <= w->from.h - y && w->filter >= NONE && w->filter < FILTERS)
 	needs(object(to, n * (w->row + 1) + sizeof(vec)))
-	writes(whole(to))
+	writes(whole(to), w->filter)
 	writes(w->kind == PALETTE: whole(w->indices))
+	gives(w->filter >= NONE && w->filter < FILTERS)
 )
 {
 	const int width = w->from.w;
 	for (int i = 0; i < n; i++)
-	LOOP(writes(i, whole(to); w->kind == PALETTE: whole(w->indices)) keeps(i >= 0 && i <= n) lessens(n - i)) {
+	LOOP(
+		writes(i, whole(to), w->filter; w->kind == PALETTE: whole(w->indices))
+		keeps(i >= 0 && i <= n && w->filter >= NONE && w->filter < FILTERS)
+		lessens(n - i)
+	) {
 		uint8_t *const at = to + i * (w->row + 1);
 		if (w->kind == PALETTE) {
 			const uint8_t *const row = w->from.pixels + row_offset(y + i, w->from.h, w->stride);
@@ -674,12 +693,14 @@ PROMISE(
 			}
 			continue;
 		}
+		if (w->way == EACH_ROW)
+			w->filter = y + i ? choose_filter(row_above(w, y + i), w->stride, width, -1, 1) : SUB;
 		at[0] = y + i || !w->filter ? w->filter : SUB;
 		fill_filtered(w, y + i, at[0], at + 1);
 	}
 }
 
-/* Is the row below this one the same? */
+/* Is the row below this one the same? Proof: any-loads */
 STEP int
 same_row(const uint8_t *above, size_t stride, int width)
 PROMISE(
@@ -706,6 +727,92 @@ PROMISE(
 /* A few rows at once are in the fastest memory. */
 enum { FAST = 16384 };
 
+/* Compress all rows, or only measure how large they get. */
+static int
+compress_rows(Writer *w, uint32_t crc, int measure)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w))
+	writes(NEW_DATA(w))
+	writes(w->kind == PALETTE: whole(w->indices))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	Deflater *const d = w->deflater;
+	const size_t line = w->row + 1, stride = w->stride;
+	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
+	deflate_start(d, line, w->unit, crc, w->out);
+	if (measure)
+		deflate_measure(d);
+	w->filter = NONE;
+	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
+	LOOP(
+		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices))
+		keeps(y >= 0 && y <= height && chosen >= -GROUP && chosen <= y && w->filter >= NONE && w->filter < FILTERS)
+		keeps(READY(d) && FITS(d))
+		lessens(height - y)
+	) {
+		if (y && copies && same_row(row_above(w, y), stride, width)) {
+			n = 1;
+			if (!deflate_same_row(d, UP))
+				return 0;
+			continue;
+		}
+		for (n = 1; n < GROUP && (n + 1) * line <= FAST && y + n < height && !(copies && same_row(row_above(w, y + n), stride, width));)
+		LOOP(writes(n) keeps(n >= 1 && n <= GROUP && n <= height - y && (n == 1 || n * line <= FAST)) lessens(GROUP - n))
+			n++;
+		if (w->way == IN_GROUPS && w->kind != PALETTE && y - chosen >= GROUP && y + n / 2) {
+			w->filter = choose_filter(row_above(w, y + n / 2), stride, width, chosen < 0 ? -1 : w->filter, 0);
+			chosen = y;
+		}
+		fill_rows(w, y, n, deflate_room(d, n * line));
+		if (!deflate_push(d, n * line, w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
+			return 0;
+	}
+	return deflate_end(d);
+}
+
+/* A small picture is too short to show early what is best for it. But it's cheap to try. */
+enum {
+	SMALL = 1 << 14,               /* pixels: which filters? */
+	TINY = 1 << 12,                /* Is a palette worth its space? */
+};
+
+/* The bytes of the pixels, if they are written in this way */
+static size_t
+size_of(Writer *w, enum Ways way)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w))
+	writes(NEW_DATA(w))
+	writes(w->kind == PALETTE: whole(w->indices))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	w->way = way;
+	return compress_rows(w, 0, 1) ? deflate_measured(w->deflater) : SIZE_MAX;
+}
+
+/* Choose the filters for a picture without a palette, and return the bytes if they were
+ * measured. */
+static size_t
+choose_way(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w) && w->kind != PALETTE)
+	writes(NEW_DATA(w))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	w->way = IN_GROUPS;
+	if (w->from.w * w->from.h > SMALL)
+		return 0;
+	const size_t each = size_of(w, EACH_ROW), none = size_of(w, NO_FILTER);
+	if (each < none)
+		w->way = EACH_ROW;
+	return each < none ? each : none;
+}
+
 static int
 write_data(Writer *w, Chunk c)
 PROMISE(
@@ -716,38 +823,9 @@ PROMISE(
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
-	Deflater *const d = w->deflater;
-	const size_t line = w->row + 1, stride = w->stride;
-	const int width = w->from.w, height = w->from.h;
-	deflate_start(d, line, w->unit, c.crc, w->out);
-	w->filter = NONE;
-	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
-	LOOP(
-		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices))
-		keeps(y >= 0 && y <= height && chosen >= -GROUP && chosen <= y && w->filter >= NONE && w->filter < FILTERS)
-		keeps(READY(d) && FITS(d))
-		lessens(height - y)
-	) {
-		if (y && same_row(row_above(w, y), stride, width)) {
-			n = 1;
-			if (!deflate_same_row(d, UP))
-				return 0;
-			continue;
-		}
-		for (n = 1; n < GROUP && (n + 1) * line <= FAST && y + n < height && !same_row(row_above(w, y + n), stride, width);)
-		LOOP(writes(n) keeps(n >= 1 && n <= GROUP && n <= height - y && (n == 1 || n * line <= FAST)) lessens(GROUP - n))
-			n++;
-		if (w->kind != PALETTE && y - chosen >= GROUP && y + n / 2) {
-			w->filter = choose_filter(row_above(w, y + n / 2), stride, width, chosen < 0 ? -1 : w->filter);
-			chosen = y;
-		}
-		fill_rows(w, y, n, deflate_room(d, n * line));
-		if (!deflate_push(d, n * line, w->filter ? FILTERED : PLAIN) || w->out->size > w->most)
-			return 0;
-	}
-	if (!deflate_end(d))
+	if (!compress_rows(w, c.crc, 0))
 		return 0;
-	c.crc = deflate_crc(d);
+	c.crc = deflate_crc(w->deflater);
 	return finish_chunk(&c, w->out);
 }
 
@@ -824,17 +902,61 @@ PROMISE(
 	return write_chunk(PLTE, colors, 3 * p->count, out) && (!clear || write_chunk(TRNS, alpha, clear, out));
 }
 
+/* The bytes of the chunks for a palette, see write_palette() */
+static size_t
+palette_size(const Palette *p)
+{
+	int clear = 0;
+	for (int i = 0; i < p->count; i++)
+	LOOP(writes(i, clear) keeps(i >= 0 && i <= p->count && clear >= 0 && clear <= i) lessens(p->count - i))
+		clear = p->colors[i] >> 24 != 255 ? i + 1 : clear;
+	return EMPTY_CHUNK + 3 * p->count + (clear ? EMPTY_CHUNK + clear : 0);
+}
+
+/* In a small picture, a palette can take more than it saves. */
+static void
+choose_layout(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
+	needs(object(w->indices, INDICES) && TARGET(w))
+	writes(w->kind, w->depth, w->direct, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
+	gives(SAME_BUFFERS(w->deflater))
+	gives(MEASURED(w) && w->palette->count >= 0 && w->palette->count <= COLORS)
+)
+{
+	const int area = w->from.w * w->from.h;
+	choose_kind(w);
+	measure_rows(w);
+	if (w->kind != PALETTE) {
+		choose_way(w);
+		return;
+	}
+	w->way = area > SMALL ? IN_GROUPS : NO_FILTER;
+	if (area > TINY)
+		return;
+	const size_t size = size_of(w, NO_FILTER) + palette_size(w->palette);
+	const int depth = w->depth;
+	w->kind = w->direct;
+	w->depth = 8;
+	measure_rows(w);
+	if (choose_way(w) < size)
+		return;
+	w->kind = PALETTE;
+	w->depth = depth;
+	w->way = NO_FILTER;
+	measure_rows(w);
+}
+
 static int
 write_file(Writer *w)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
 	needs(object(w->indices, INDICES) && TARGET(w) && PROFILE_OF(&w->from))
-	writes(w->kind, w->depth, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
+	writes(w->kind, w->depth, w->direct, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
-	choose_kind(w);
-	measure_rows(w);
+	choose_layout(w);
 	Chunk c;
 	return write_header(w) && (w->kind != PALETTE || write_palette(w->palette, w->out)) &&
 		start_chunk(&c, IDAT, w->out) && write_data(w, c) && write_chunk(IEND, (const uint8_t *) "", 0, w->out);
@@ -1001,6 +1123,7 @@ PROMISE(
 	w->from.w = r.w;
 	w->from.h = r.h;
 	measure_rows(w);
+	choose_way(w);
 	Chunk c;
 	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
 		return 0;

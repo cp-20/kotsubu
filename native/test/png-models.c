@@ -472,6 +472,26 @@ check_choice(const uint8_t *above, size_t stride, int width)
 		fail("best_filter: %d for %u instead of %d for %u", choice, found, best, cost);
 }
 
+/* All pixels of a narrow row count, and the last one as often as whole blocks need. */
+static void
+check_narrow(const uint8_t *above, size_t stride, int width)
+{
+	uint8_t full[2][4 * (NARROW + 1)];
+	const int blocks = width < 3 ? 1 : (width + BLOCK - 2) / BLOCK, end = blocks * BLOCK + 1;
+	for (int i = 0; i < 4 * end; i++) {
+		const int from = i < 4 * width ? i : 4 * width - 4 + i % 4;
+		full[0][i] = above[from];
+		full[1][i] = above[stride + from];
+	}
+	uint32_t cost;
+	const int best = best_filter(full[0], sizeof(full[0]), blocks, &cost);
+	if (choose_filter(above, stride, width, -1, 1) != best)
+		fail("choose_filter: another filter for %d pixels", width);
+	const int choice = choose_filter(above, stride, width, -1, 0);
+	if (choice != NONE && choice != best)
+		fail("choose_filter: %d is neither the best filter nor none", choice);
+}
+
 static void
 check_rows(void)
 {
@@ -485,6 +505,8 @@ check_rows(void)
 	check_filters(above, stride, width);
 	if (width > BLOCK)
 		check_choice(above, stride, width);
+	if (width <= NARROW)
+		check_narrow(above, stride, width);
 	if (some(2)) {
 		memcpy(row, above, 4 * width);
 		if (some(2))

@@ -833,6 +833,11 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	make_header(&header, &best);
 	const size_t usual = block_size(symbols, b->uses.distances, &fixed), smallest = header.size + block_size(symbols, b->uses.distances, &best);
 	const size_t stored = from ? 8 * n + (n / MOST_STORED + 1) * (3 + 7 + 32) : SIZE_MAX;
+	if (to->measures) {
+		const size_t least = usual < smallest ? usual : smallest;
+		to->measured += 3 + (stored < least ? stored : least);
+		return 1;
+	}
 	int good;
 	if (stored < usual && stored < smallest)
 		good = write_stored(from, n, last, to);

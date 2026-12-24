@@ -817,6 +817,8 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	memset(d->tables, 0, sizeof(Tables));
 	d->block.bits.bits = d->block.bits.count = 0;
 	d->block.bits.crc = crc;
+	d->block.bits.measures = 0;
+	d->block.bits.measured = 0;
 	d->block.bits.to = out;
 	/* The kind of compression, and a checksum for it */
 	d->block.bits.packed[0] = 0x78;
@@ -833,12 +835,14 @@ PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && (last == 0 || last == 1))
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.uses, d->block.sampled, d->block.counted, d->block.listed)
 	writes(d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
-	gives(!returned || (PLACED(d) && FITS(d) && d->block.count == 0 && d->block.literal_count == 0))
+	gives(!returned || (PLACED(d) && FLUSHED(&d->block.bits) && (last || (FITS(d) && d->block.count == 0 && d->block.literal_count == 0))))
 )
 {
 	const int there = d->block_at >= d->oldest;
 	if (!write_block(&d->block, there ? d->window + d->block_at : NULL, there ? d->at - d->block_at : 0, last))
 		return 0;
+	if (last)
+		return 1;
 	d->repeated = 0;
 	d->block_at = d->at;
 	expect(d);
@@ -1014,10 +1018,24 @@ deflate_end(Deflater *d)
 {
 	if (!end_block(d, 1))
 		return 0;
+	if (d->block.bits.measures)
+		return 1;
 	if (d->block.bits.count)
 		add_bits(&d->block.bits, 0, 8 - d->block.bits.count);
 	add_bits(&d->block.bits, __builtin_bswap32(d->adler), 32);
 	return flush_bits(&d->block.bits);
+}
+
+void
+deflate_measure(Deflater *d)
+{
+	d->block.bits.measures = 1;
+}
+
+size_t
+deflate_measured(const Deflater *d)
+{
+	return d->block.bits.measured / 8;
 }
 
 uint32_t

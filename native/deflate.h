@@ -90,7 +90,7 @@ typedef struct {
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
 	(d)->begun, (d)->copied, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
-	(d)->block.bits.crc, pointer((d)->block.bits.to)
+	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, pointer((d)->block.bits.to)
 #define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->adler, \
 	(d)->costs, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
 /* For callers that do a lot with it: everything changes, but the buffers stay where they
@@ -100,6 +100,10 @@ typedef struct {
 #define SAME(p) points(p, before(p))
 #define SAME_BUFFERS(d) (SAME((d)->window) && SAME((d)->tables) && SAME((d)->found) && \
 	SAME((d)->block.literals) && SAME((d)->block.list) && SAME((d)->block.bits.packed))
+/* The same in a loop */
+#define STAYS(p) points(p, entered(p))
+#define BUFFERS_STAY(d) (STAYS((d)->window) && STAYS((d)->tables) && STAYS((d)->found) && \
+	STAYS((d)->block.literals) && STAYS((d)->block.list) && STAYS((d)->block.bits.packed))
 /* Between two calls */
 #define READY(d) (PLACED(d) && (d)->at == (d)->filled)
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
@@ -133,6 +137,13 @@ PROMISE(
 	gives(points(d->block.bits.to, out))
 	gives(READY(d) && FITS(d) && d->row == row && d->unit == unit)
 );
+
+/* Right after the start: only find out how large everything gets, and write nothing. */
+void deflate_measure(Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.measures));
+/* The bytes, without the few around them */
+size_t deflate_measured(const Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater))) writes());
 
 /* Where the next n bytes belong. Write them there, and then call
  * deflate_push(). It returns 0 if there is no memory. */
