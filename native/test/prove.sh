@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prove for all samples what the functions of kernels.c compute, and that the
-# assembly in twins.c does the same as the C code next to it. This needs the
-# Python package z3-solver.
+# assembly in twins.c does the same as the C code next to it. No function with
+# SIMD may be missing in the table docs/simd.md. This needs the Python package
+# z3-solver.
 #
 #   prove.sh           everything
 #   prove.sh twins     only the assembly
@@ -23,6 +24,7 @@ compile() { # NAME FILE FLAGS...
 }
 
 if [[ $# == 0 ]]; then
+    node test/vectors.mjs
     python3 test/terms.py
     python3 test/instructions.py "$tmp"
     "$binaryen/wasm-as" -all "$tmp/PROGRAMS.wat" -o "$tmp/PROGRAMS.wasm"

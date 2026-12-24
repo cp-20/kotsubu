@@ -1,0 +1,57 @@
+# What shows that the SIMD code is right
+
+[Correctness](correctness.md) · [Contributing](../CONTRIBUTING.md)
+
+<!-- node native/test/vectors.mjs --write creates this file. -->
+
+202 functions of Kotsubu use SIMD instructions. 107 of them are proven for all
+inputs, tests compare 54 with exact models, and 41 have neither.
+The checks fail when a new function is in none of these groups.
+
+## Proven for all inputs
+
+The proofs execute the compiled code with unknown numbers. Each has the name of
+its formula in [formulas.py](../native/test/formulas.py), which also says what it
+takes for granted about the inputs, and which code makes sure of that.
+
+| Functions | Formulas |
+| --- | --- |
+| [gif-reader.c](../native/gif-reader.c): `blend_row`, `copy_row` | `gif_blend`, `gif_copy` |
+| [jpeg-pixels.h](../native/jpeg-pixels.h): `samples`, `store_half`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `half_8`, `pass_8`, `transpose_8`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_block`, `jpeg_reduce`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
+| [planes.c](../native/planes.c): `sum_rows`, `add_neighbours`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
+| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `paeth_rows`, `chained_row`, `direct_row`, `sample_row`, `sample_pixels`, `hide_key`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
+| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place` |
+| [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
+| [simd.h](../native/simd.h): `kept` | most of them |
+| [vp8/block.h](../native/vp8/block.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `forward_pass`, `forward`, `code_block` | `lossy_prediction`, `lossy_submode`, `lossy_forward`, `lossy_quantize` |
+| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `import_pixels`, `import_planes`, `fill_hidden`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `bottom_row`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `put_sides` | `lossy_steps`, `lossy_import`, `lossy_hidden`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward` |
+| [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `reconstruct` | `lossy_block`, `lossy_decoded` |
+| [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `compare_bytes`, `compare_pixels` | `lossless_length`, `lossless_join`, `lossless_mask` |
+| [webp-transform.h](../native/webp-transform.h): `load_block`, `store_block`, `add_block`, `add_constant` | `lossy_decoded` |
+| [webp.c](../native/webp.c): `is_opaque`, `copy_alpha` | `webp_opaque`, `webp_alpha` |
+
+## Compared with exact models
+
+These tests run with random inputs. Where the code is in assembly, there is also
+a [proof](../native/test/twins.py) that it does the same as the C code next to it,
+which sanitizers can check.
+
+| Functions | Test | What it compares with |
+| --- | --- | --- |
+| [bmp.c](../native/bmp.c): `read_row` | [bmp.c](../native/test/bmp.c) | A writer of files that knows the color of each pixel |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_join`, `lzw_decode` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
+| [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `few_codes`, `read_slots`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `not_plain`, `lanes_odd_values`, `lanes_clear`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_steps`, `copy_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads |
+| [vp8l.c](../native/vp8l.c): `write_code`, `match_near`, `index_row` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
+| [vp8/block.h](../native/vp8/block.h): `put_block`, `large_classes`, `complete_large`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`, `begin_lane`, `end_lane`, `end_partition`<br>[vp8/encoder.c](../native/vp8/encoder.c): `code_submode`, `code_split`, `code_large`, `code_chroma`, `fill_edges`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from |
+| [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [resize.c](../native/test/resize.c) | The weights of the kernels in floating point |
+| [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row` | [svg.c](../native/test/svg.c) | The exact areas of random shapes |
+| [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
+| [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_tokens` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
+
+## Neither
+
+| Functions | What there is |
+| --- | --- |
+| [vp8/encoder.c](../native/vp8/encoder.c): `choose_submodes`<br>[webp-palette.h](../native/webp-palette.h): `nearest_color` | Any choice gives a valid file, only a larger or a smaller one. |
+| [svg/effects.c](../native/svg/effects.c): `parts_of`, `pixel_of`, `between`, `solid`, `straight_parts`, `mix_row`, `map_row`, `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `sum_matrix`, `sum_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row`, `join_sums`, `corner`, `mixed`, `noise_at`, `noise_pixel`, `light_at`<br>[svg/paint.c](../native/svg/paint.c): `add_over`, `to_pixel`, `color_at`, `linear_row`, `sample_picture`, `next_change`, `last_change`, `clip_run`, `divide`, `make_straight`, `make_multiplied` | Pixels of files whose colors are known, in [svg.c](../native/test/svg.c) |
+| [webp-chain.patch](../native/webp-chain.patch): `PixelMismatch` | Conversions of whole pictures, whose pixels are compared after decoding |
