@@ -96,7 +96,7 @@ const { max } = Math;
 // All of the picture is in one strip. Each decoder of libtiff has its own plan.
 const tiff = (plan, decoder) => (n, w, h, outW, outH) => plan(n, w, h, outW, outH, w, h)[decoder];
 const readers = {
-    png: plans.readPng, interlaced: plans.readPng, gray: plans.readPng, noise: plans.readPng,
+    png: plans.readPng, interlaced: plans.readRarePng, gray: plans.readPng, noise: plans.readPng,
     jpeg: plans.readJpeg, progressive: plans.readJpeg, grain: plans.readJpeg, rare: plans.readRareJpeg,
     webp: plans.readWebp, single: plans.readWebp, gif: plans.readGif,
     tiff: tiff(plans.readTiffRows, 0), tiffJpeg: tiff(plans.readTiffStrips, 1), tiffWebp: tiff(plans.readTiffRows, 3),
@@ -194,7 +194,7 @@ async function least(...conversion) {
 for (const [kind, w, h, options, ...numbers] of [
     ["png", 3000, 2000, { width: 2000 }, 12.4, 26.2],
     ["gray", 3000, 2000, { width: 1000 }, 4.2, 7.5],
-    ["interlaced", 500, 400, { width: 300 }, 1.7, 2.5],
+    ["interlaced", 500, 400, { width: 300 }, 2.5, 2.5],
     ["noise", 1200, 1200, {}, 12.9, 17.4],
     ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.7],
     ["noise", 1200, 1200, { width: 1000, quality: 70 }, 11.2, 13.4],

@@ -56,7 +56,7 @@ def header : String :=
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_TIFF_PIXELS = {mostTiffPixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n" ++
-  s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n};\n" ++
+  s!"\tBAND_BYTES = {bandBytes},\n\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
   function "acceptable_frames" ["frames", "w", "h", "out_w", "out_h"] (acceptableFrames (name "frames") w h outW outH) ++

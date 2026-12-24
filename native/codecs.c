@@ -384,6 +384,31 @@ typedef struct {
 	int first, rows, all, strict;
 } Band;
 
+/* Take the whole picture, or half of its rows, or a quarter, as long as there is
+ * more memory than this for the next call of read_png(). A careful attempt takes
+ * no more than the proofs have room for. */
+static int
+reserve_band(Image *img, Band *band, int w)
+{
+	enum { REST = 1 << 20 };
+	const int row = 4 * w, least = BAND_BYTES / row;
+	int rows = band->all;
+	for (; !img->careful && rows > least; rows /= 2) {
+		uint8_t *const found = malloc(rows * row + REST);
+		if (found) {
+			img->scratch = realloc(found, rows * row);
+			break;
+		}
+	}
+	if (!img->scratch) {
+		if (rows > least)
+			rows = least;
+		img->scratch = malloc(rows * row);
+	}
+	band->rows = rows;
+	return img->scratch ? 0 : 413;
+}
+
 /* libpng only warns about damage after the last row. Like other programs,
  * ignore more data than necessary. */
 static void
@@ -505,16 +530,16 @@ read_png(Image *img, png_structp png, png_infop info, Band *band)
 	if (!band->rows) {
 		if ((status = prepare(img, w, h, orientation, alpha)))
 			return status;
-		/* Each pass adds to the rows of an interlaced picture, so they have to
-		 * wait. The next call needs some memory, too. */
-		void *const spare = malloc(1 << 20);
 		band->all = h;
-		band->rows = passes > 1 ? h : 1;
-		while (img->filter && !(img->scratch = malloc(band->rows * w * 4)) && band->rows)
-			band->rows /= 2;
-		free(spare);
-		if (!spare || !band->rows)
-			return 413;
+		band->rows = 1;
+		/* Each pass adds to the rows of an interlaced picture, so they have to
+		 * wait. */
+		if (img->filter && passes > 1)
+			status = reserve_band(img, band, w);
+		else if (img->filter && !(img->scratch = malloc(4 * w)))
+			status = 413;
+		if (status)
+			return status;
 	}
 	if (!img->filter || passes == 1) {
 		for (int pass = 0; pass < passes; pass++)
