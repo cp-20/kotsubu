@@ -37,6 +37,8 @@ structure Job where
   height : Option Nat := none
   format : Format := .webp
   quality : Nat := 90
+  /-- Does it use the lite entry of the package, which can't write AVIF? -/
+  lite : Bool := false
 
 /-- What it gives back -/
 structure Result where
@@ -262,7 +264,7 @@ def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between)
      (detail, match steps with
       | [{ image := .photo _, .. }] => enough b.n extent columns rows && b.parts.all fun part => b.n ≤ part.n
       | _ => true),
-     (kernel, b.kernel.fits source shown rows),
+     (kernel, extent = ((columns, rows) : Rat × Rat) || b.kernel.fits source shown rows),
      (mean, reduced.length = shown.length && (shown.zip reduced).all fun (screen, small) =>
         match small with
         | .pixels p => p.w = outW && p.h = outH && reduces b.kernel extent.1 extent.2 source.orientation screen p
@@ -270,38 +272,47 @@ def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between)
 
 /- ---- 3. The result ---- -/
 
-/-- What a lossy encoder has to keep of every pixel, in whole macroblocks of
+/-- A color that a lossy file has to keep, and how far rounding may have moved it
+    before it becomes brightness and colors -/
+structure Wanted where
+  color : Light
+  off : Rat := 0
+
+/-- What a lossy WebP file has to keep of every pixel, in whole macroblocks of
     16 × 16. Behind the edges, the last row and column go on. Nobody sees the
     color of a transparent pixel, so it gets the mean color of the visible ones
     in its square of 8 × 8 pixels, or else of 16 × 16. That takes few bits, and
     doesn't change visible ones, which share the planes of colors with it. There
     is nothing to keep in a macroblock without any visible pixel. -/
-def seen (p : Picture) : Grid (Option Light) :=
+def seen (p : Picture) : Grid (Option Wanted) :=
   let w := (p.w + 15) / 16 * 16
   let h := (p.h + 15) / 16 * 16
   let whole : Grid Color := .make w h p.nearest
   let color (c : Color) : Light := .solid c.r.toNat c.g.toNat c.b.toNat
-  let mean (side : Nat) : Grid (Option Light) := .make (w / side) (h / side) fun x y =>
+  let mean (side : Nat) : Grid (Option Wanted) := .make (w / side) (h / side) fun x y =>
     let visible := (List.range (side * side)).filterMap fun i =>
       let c := whole.at (side * x + i % side) (side * y + i / side)
       if c.a = 0 then none else some (color c)
-    if visible.isEmpty then none else some (Mean.mean (visible.map fun c => (c, 1 / (visible.length : Nat))))
+    if visible.isEmpty then none else
+      some { color := Mean.mean (visible.map fun c => (c, 1 / (visible.length : Nat))), off := 1 / 2 }
   let small := mean 8
   let large := mean 16
   .make w h fun x y =>
     let c := whole.at x y
-    if c.a = 0 then (small.at (x / 8) (y / 8)).or (large.at (x / 16) (y / 16)) else some (color c)
+    if c.a = 0 then (small.at (x / 8) (y / 8)).or (large.at (x / 16) (y / 16)) else some { color := color c }
 
-/-- The exact planes of these pixels, one value for each `per` × `per` of them. None
-    of these are half visible. -/
-def planesOf (pixels : Grid (Option Light)) (per : Nat) (channel : Light → Rat) : Grid (Option Rat) :=
+/-- An exact plane of these pixels, with one value for each `per` × `per` of them, and
+    how far that may be off -/
+def planeOf (pixels : Grid (Option Wanted)) (per : Nat) (channel : Light → Rat) : Grid (Option (Rat × Rat)) :=
   .make (pixels.w / per) (pixels.h / per) fun x y =>
     let parts := (List.range (per * per)).filterMap fun i => pixels.at (per * x + i % per) (per * y + i / per)
-    if parts.isEmpty then none else some (total (parts.map channel) / parts.length)
+    let mean (of : Wanted → Rat) := total (parts.map of) / parts.length
+    if parts.isEmpty then none else some (mean (channel ·.color), mean (·.off))
 
-/-- Is a plane the exact one, up to rounding? -/
-def stands (tolerance : Rat) (plane : Grid UInt8) (exact : Grid (Option Rat)) : Bool :=
-  plane.both (fun v e => e.all fun e => distance v.toNat e ≤ tolerance) exact
+/-- Is a plane the exact one, up to rounding? The colors have coefficients with 15 or
+    16 bits, which changes the last step from 1 / 2 to 0.52 at most. -/
+def stands (plane : Grid UInt8) (exact : Grid (Option (Rat × Rat))) (more : Rat := 0) : Bool :=
+  plane.both (fun v e => e.all fun (x, off) => distance v.toNat x ≤ 0.52 + off + more) exact
 
 /-- Are all levels of a square right for this plane of the source? -/
 def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
@@ -325,23 +336,20 @@ def Video.claims (v : Video) (quality : Nat) (want : Reduced) (targets : List (G
   let blocks := (List.range v.macroblocks.h).flatMap fun row => (List.range v.macroblocks.w).map fun column =>
     (v.macroblocks.at column row, column, row)
   let every (right : Macroblock → Bool) : Bool := blocks.all fun (m, _) => right m
-  let pixels : Grid (Option Light) := match want with
+  let pixels : Grid (Option Wanted) := match want with
     | .pixels p => seen p
     | .planes .. => .make 0 0 fun _ _ => none
   let hidden (column row : Nat) : Bool := match want with
-    | .pixels _ => pixels.at (16 * column) (16 * row) = none
+    | .pixels _ => (pixels.at (16 * column) (16 * row)).isNone
     | .planes .. => false
   (match want with
   | .pixels p =>
-    let video (channel : Ycc → Rat) (p : Light) : Rat := channel p.ycc.video
-    let exact := [planesOf pixels 1 (video (·.y)), planesOf pixels 2 (video (·.cb)), planesOf pixels 2 (video (·.cr))]
-    -- The mean color of visible pixels is rounded before it becomes brightness and colors.
-    let tolerance : Rat := if p.values.any (·.a = 0) then 1.02 else 0.52
+    let exact := [planeOf pixels 1 (·.ycc.video.y), planeOf pixels 2 (·.ycc.video.cb), planeOf pixels 2 (·.ycc.video.cr)]
     [("a lossy result keeps alpha", v.w = p.w && v.h = p.h && match v.alpha with
         | some alpha => p.both (fun (c : Color) a => c.a = a) alpha
         | none => p.values.all (·.a = 255)),
      ("its planes stand for the pixels",
-        targets.length = 3 && (targets.zip exact).all fun (plane, e) => stands tolerance plane e)]
+        targets.length = 3 && (targets.zip exact).all fun (plane, e) => stands plane e)]
   | .planes y u v' =>
     [("a photo has no alpha", v.w = y.w && v.h = y.h && v.alpha.isNone),
      ("its planes are the reduced ones",
@@ -358,21 +366,22 @@ def Video.claims (v : Video) (quality : Nat) (want : Reduced) (targets : List (G
     picture. There the last column goes on, and also the last row of a plane. If only
     one row is left for the last samples of a color, it counts twice. -/
 def Photo.holds (p : Photo) (job : Job) (want : Picture) (targets : List (Grid UInt8)) : Claims :=
-  let solid := want.values.all (·.a = 255)
   let per := if job.quality < 90 then 2 else 1
-  let plane (per : Nat) (channel : Ycc → Rat) : Grid (Option Rat) :=
+  let plane (per : Nat) (channel : Ycc → Rat) : Grid (Option (Rat × Rat)) :=
     let columns := (want.w + 8 * per - 1) / (8 * per) * (8 * per)
     let rows := (want.h + per - 1) / per * per
-    let pixels : Grid (Option Light) := .make columns rows fun x y =>
-      some ((want.nearest x y).light.over (.solid 255 255 255))
-    let exact := planesOf pixels per fun p => channel p.ycc
+    let pixels : Grid (Option Wanted) := .make columns rows fun x y =>
+      let c := want.nearest x y
+      some { color := c.light.over (.solid 255 255 255), off := if c.a = 255 then 0 else 1 / 2 }
+    let exact := planeOf pixels per (channel ·.ycc)
     .make exact.w ((exact.h + 7) / 8 * 8) exact.nearest
   let exact := [plane 1 (·.y), plane per (·.cb), plane per (·.cr)]
-  let rounded : Rat := 0.52 + (if solid then 0 else 0.5) + if per = 2 then 0.5 else 0
   [("a photo has the right size and kind", p.w = want.w && p.h = want.h && p.bits = 8 && p.space = .ycc &&
-      p.progressive == (job.format == .jpeg)),
+      if job.format = .baseline then p.baseline else p.progressive),
    ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) = [(per, per), (1, 1), (1, 1)]),
-   ("its planes stand for the pixels", targets.length = 3 && (targets.zip exact).all fun (plane, e) => stands rounded plane e),
+   -- Colors of half the size are means of values that were rounded before.
+   ("its planes stand for the pixels", targets.length = 3 && (targets.zip exact).zipIdx.all fun ((plane, e), i) =>
+      stands plane e (if i > 0 && per = 2 then 1 / 2 else 0)),
    ("each level is right", p.pieces.all (levelsRight jpegPrecision targets)),
    ("the steps are those of the quality", p.components.map (·.steps) =
       [jpegSteps job.quality false, jpegSteps job.quality true, jpegSteps job.quality true])]
@@ -431,6 +440,9 @@ def fileClaims (job : Job) (source target : Movie) (b : Between) (r : Result) : 
   let moving := source.steps.length > 1
   -- How long the frames last with these ends. Files have 24 bits for that.
   let times : List Int := (b.ends.zip (0 :: b.ends)).map fun (stop, start) => min (2 ^ 24 - 1) (stop - start)
+  -- An APNG file has 16 bits for a time and its unit, so long times are multiples of
+  -- 10 ms, 100 ms or 1 s. The nearest one is half of that away.
+  let half (time : Int) : Rat := if time < 2 ^ 16 then 0 else if time ≤ 655350 then 5 else if time ≤ 6553500 then 50 else 500
   [("the format is the one that was asked for", job.format.fits r),
    ("the size is right", (r.w, r.h) = fitted w h job.width job.height),
    ("the file has this size and number of frames",
@@ -442,15 +454,15 @@ def fileClaims (job : Job) (source target : Movie) (b : Between) (r : Result) : 
       (b.ends.zip (ends source.steps)).all fun (n, exact) => distance n exact ≤ 0.501)),
    ("each frame has its time", !moving || (target.steps.zip times).all fun (s, time) =>
       match job.format with
-      -- An APNG file has 16 bits for a time and its unit.
-      | .png => distance s.time time ≤ if time < 2 ^ 16 then 0 else time / 10000
+      | .png => distance s.time time ≤ half time
       | .avif => s.time = max 1 time
       | _ => s.time = time),
    ("it plays as often", !moving || target.plays = match source.plays with
       | none => none
       | some n => some (if job.format = .webp then min n (2 ^ 16 - 1) else min n (2 ^ 31 - 1))),
    ("it keeps the color profile", target.profile = source.profile.filter fun p =>
-      usable p && !(moving && job.format = .png))]
+      usable p && job.format != .avif && !(moving && job.format = .png)),
+   ("an animation has at most 12 MiB", !moving || r.file.size ≤ 12 * 2 ^ 20)]
 
 /- ---- The promise ---- -/
 
@@ -508,17 +520,21 @@ def readable (file : File) (source : Movie) : Bool :=
   file.size ≤ 8 * 2 ^ 20 && source.w ≤ 8192 && source.h ≤ 8192 && source.w * source.h ≤ mostPixels file source &&
   (frames = 1 || (frames ≤ 1000 && frames * (source.w * source.h) ≤ 2 ^ 26))
 
-/-- Is everything small enough? The file of an animation can have 12 MiB, so it always
-    fits if all frames could. -/
+/-- Is everything small enough? The file of an animation always fits if there is enough
+    room for all frames and the color profile. -/
 def Job.small (job : Job) (source : Movie) : Bool :=
   let (w, h) := (if source.orientation < 5 then fitted source.w source.h else fitted source.h source.w) job.width job.height
   let frames := source.steps.length
+  let profile := (source.profile.map (·.size)).getD 0
   readable job.file source &&
   (match job.format with
     | .webp => w * h ≤ if job.quality < 100 then 6000000 else 2400000
     | .avif => (w + 63) / 64 * 64 * ((h + 63) / 64 * 64) ≤ 1200000 && (frames = 1 || (w ≤ 512 && h ≤ 512))
     | _ => w * h ≤ 6000000) &&
-  (frames = 1 || (frames * (w * h) ≤ 2 ^ 24 && frames * job.format.mostBytes w h ≤ 12 * 2 ^ 20 - 1024))
+  (frames = 1 || (frames * (w * h) ≤ 2 ^ 24 && frames * job.format.mostBytes w h + min profile (2 ^ 18) ≤ 12 * 2 ^ 20 - 1024))
+
+/-- Can this entry of the package write the format? -/
+def Job.available (job : Job) : Bool := !(job.lite && job.format = .avif)
 
 /-- Can the format hold it? JPEG has no animations. -/
 def Job.possible (job : Job) (source : Movie) : Bool :=
@@ -530,7 +546,8 @@ def Job.possible (job : Job) (source : Movie) : Bool :=
 def Reason (read : File → Read Movie) (job : Job) (code : Code) : Prop :=
   match code, read job.file with
   | .invalidOptions, _ => job.valid = false
-  | .decodeFailed, .ok _ | .unsupportedFormat, .ok _ => False
+  | .unsupportedFormat, .ok _ => job.available = false
+  | .decodeFailed, .ok _ => False
   | .unsupportedConversion, .ok source => job.possible source = false
   | .limitExceeded, .ok source => job.small source = false
   | _, .error _ => True
@@ -543,7 +560,7 @@ def Reason (read : File → Read Movie) (job : Job) (code : Code) : Prop :=
     others, aren't defined here. Trusted libraries and our own SVG renderer read
     them. For these, the promise is about whatever picture they find (`meaning`). -/
 def Right (read : File → Read Movie) (job : Job) : Except Code Result → Prop
-  | .ok r => job.valid = true ∧ Correct read job r
+  | .ok r => job.valid = true ∧ job.available = true ∧ Correct read job r
   | .error code => Reason read job code
 
 /-- What is in a file, if `other` reads the kinds that these definitions leave out -/
@@ -555,10 +572,10 @@ def meaning (read other : File → Read Movie) (file : File) : Read Movie :=
 /-- So every valid file has a right result, if the options are allowed, all
     sizes are within the limits, and the format can hold it. -/
 theorem always {read job outcome source} (right : Right read job outcome) (options : job.valid = true)
-    (valid : read job.file = .ok source) (small : job.small source = true) (possible : job.possible source = true) :
-    ∃ r, outcome = .ok r ∧ Correct read job r := by
+    (entry : job.available = true) (valid : read job.file = .ok source) (small : job.small source = true)
+    (possible : job.possible source = true) : ∃ r, outcome = .ok r ∧ Correct read job r := by
   match outcome, right with
-  | .ok r, right => exact ⟨r, rfl, right.2⟩
+  | .ok r, right => exact ⟨r, rfl, right.2.2⟩
   | .error code, reason =>
     cases code <;> simp_all [Right, Reason]
 
@@ -582,18 +599,31 @@ def RightBest (read : File → Read Movie) (job : Job) (converted : Except Code 
   | .error code, .error same => same = code ∧ code ≠ .limitExceeded ∧ code ≠ .unsupportedConversion
   | _, _ => False
 
-/-- What `metadata()` gives back, besides the format and the number of bytes -/
+/-- What `metadata()` gives back -/
 structure Facts where
+  format : String
+  contentType : String
+  byteLength : Nat
   originalWidth : Nat
   originalHeight : Nat
   width : Nat
   height : Nat
   frames : Nat
 
+/-- The name of a format, which the first bytes of a file say -/
+def nameOf (f : File) : Option String :=
+  if hasAt f 0 [0x89, 0x50, 0x4e, 0x47] then some "png"
+  else if hasAt f 0 [0xff, 0xd8] then some "jpeg"
+  else if hasAt f 0 (ascii "GIF8") then some "gif"
+  else if hasAt f 0 (ascii "BM") then some "bmp"
+  else if hasAt f 0 (ascii "RIFF") then some "webp"
+  else none
+
 /-- **The promise of `metadata()`**: every valid file that isn't too large has right
     facts, for each size and every format of a result. -/
 def RightFacts (read : File → Read Movie) (job : Job) : Except Code Facts → Prop
-  | .ok facts => job.valid = true ∧
+  | .ok facts => job.valid = true ∧ facts.byteLength = job.file.size ∧
+    (∀ name ∈ nameOf job.file, facts.format = name ∧ facts.contentType = "image/" ++ name) ∧
     match read job.file with
     | .ok source =>
       (facts.originalWidth, facts.originalHeight) = (if source.orientation < 5 then (source.w, source.h) else (source.h, source.w)) ∧

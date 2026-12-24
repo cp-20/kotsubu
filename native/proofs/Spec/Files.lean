@@ -45,6 +45,8 @@ structure Photo where
   bits : Nat := 8
   space : Space
   components : List Component
+  /-- Is it a baseline file (SOF0), which every program can read? -/
+  baseline : Bool := false
   progressive : Bool := false
   /-- All parts of the file with levels -/
   scans : Nat := 1
