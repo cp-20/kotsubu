@@ -397,8 +397,11 @@ PROMISE(
 		return 0;
 	for (uint32_t i = 0; i < n; i++)
 	COUNTS(i, n)
-		if ((d->text[at - n + i] | 32) != word[i])
+	{
+		const char c = d->text[at - n + i];
+		if ((is_letter(c) ? c | 32 : c) != word[i])
 			return 0;
+	}
 	return 1;
 }
 #define BEFORE(d, from, at, word) word_before(d, from, at, word, sizeof(word) - 1)
@@ -414,7 +417,7 @@ PROMISE(needs(TREE(d) && from <= end && end <= d->length) writes())
 	{
 		const char c = d->text[i];
 		if (c == '\\' || (c == '(' && (BEFORE(d, from, i, "image") || BEFORE(d, from, i, "image-set") || BEFORE(d, from, i, "src"))) ||
-			BEFORE(d, from, i, "import"))
+			BEFORE(d, from, i, "@import"))
 			return 0;
 	}
 	return 1;

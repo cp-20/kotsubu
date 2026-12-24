@@ -969,6 +969,7 @@ static const struct {
 	{ "<style type='TEXT/CSS'>/* a */rect/**/{fill/**/:/**/lime/**/}</style><rect " EVERY " fill='red'/>", 9, 9, 0xff00ff00, 0 },
 	{ "<style>g > .b:first-child, #none { fill: blue } rect { fill: red }</style><g><rect class='a b' " EVERY "/></g>", 9, 9, 0xff0000ff, 0 },
 	{ "<style>rect { fill: blue !important }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
+	{ "<style>rect { fill: rgb(0, 0, 255) !IMPORTANT }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	/* Filters. A color can stand in front of the lengths of a shadow.
 	 * Functions have no region: They change everything that they reach. */
 	{ "<rect width='10' height='10' filter='drop-shadow(red 20px 0)'/>", 25, 5, 0xffff0000, 0 },
@@ -1217,6 +1218,9 @@ static void
 cleaned(void)
 {
 	static const char *const files[][2] = {
+		/* Nothing gets loaded, and everything else stays. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@import 'a';@IMPORT url(#a);.a{fill:image(a);r:1!important;cx:src(a)}@media{b{r:calc(1)}}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{r:1!important;}@media{b{r:calc(1)}}</style></svg>" },
 		/* The text of an entity stays as it is after its use in a style sheet. */
 		{ "<!DOCTYPE svg [<!ENTITY e '/*a*/b'>]><svg xmlns='http://www.w3.org/2000/svg'><style>&e;</style><text>&e;</text></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>b</style><text>/*a*/b</text></svg>" },
@@ -1443,7 +1447,12 @@ selectors(void)
 		sizes[k] = 1 + some(LONGEST);
 		for (int i = 0; i < sizes[k]; i++)
 			weights[k] += add_condition(&c[k][i], !i);
-		add("{fill:#%02x00ff}", k + 1);
+		add(some(2) ? "{fill:#%02x00ff" : "{fill:rgb(%d,0,255)", k + 1);
+		if (!some(4)) {
+			add("%s", PICK("!important", " ! Important", "!important ;"));
+			weights[k] += 1 << 20;
+		}
+		add("}");
 	}
 	add("</style>");
 	int open = 0;
