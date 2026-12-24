@@ -4,7 +4,6 @@
 #include "coder.h"
 #include "block.h"
 
-enum { MODE_DC, MODE_TM, MODE_V, MODE_H };
 enum { QUEUE = 32, MAX_PARTS = 8 };
 static const uint16_t large_cost[4] = { 663, 919, 872, 919 };
 static const uint16_t chroma_cost[4] = { 302, 984, 439, 642 };
@@ -681,30 +680,6 @@ PROMISE(needs(object(score, 12 * sizeof(int32_t))) writes())
 	a = wasm_i32x4_min(a, swap_halves(a));
 	a = wasm_i32x4_min(a, wasm_i32x4_shuffle(a, a, 1, 0, 3, 2));
 	return wasm_i32x4_extract_lane(a, 0);
-}
-
-/* Assemble the neighbours of the four blocks in a row. left holds five
- * pixels from the bottom up to the corner, above 16 pixels and right the
- * four which follow them. */
-#define EDGE_0(left, above) wasm_v128_or( \
-	pick8(left, 0, 0, 1, 2, 3, 4, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1), \
-	pick8(above, -1, -1, -1, -1, -1, -1, 0, 1, 2, 3, 4, 5, 6, 7, 7, 7))
-#define EDGE_1(block, above) wasm_v128_or( \
-	pick8(block, 15, 15, 14, 13, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1), \
-	pick8(above, -1, -1, -1, -1, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11))
-#define EDGE_2(block, above) wasm_v128_or( \
-	pick8(block, 15, 15, 14, 13, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1), \
-	pick8(above, -1, -1, -1, -1, -1, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15, 15))
-#define EDGE_3(block, above, right) EDGE_1(block, wasm_i8x16_shuffle(above, right, \
-	8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23))
-
-/* The bottom rows of four blocks. */
-INLINE vec
-bottom_row(const vec r[4])
-{
-	/* The top byte of each column, narrowed twice. */
-	return wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(wasm_u32x4_shr(r[0], 24), wasm_u32x4_shr(r[1], 24)),
-		wasm_i16x8_narrow_i32x4(wasm_u32x4_shr(r[2], 24), wasm_u32x4_shr(r[3], 24)));
 }
 
 INLINE vec

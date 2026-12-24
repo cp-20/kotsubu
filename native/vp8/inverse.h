@@ -24,21 +24,32 @@ inverse_pass(vec p, vec q, vec bias, vec out[4])
 	out[3] = wasm_i32x4_sub(a, d);
 }
 
-/* Add the transform of dequantized coefficients to predicted pixels. p has pairs
- * of the rows 0 and 1, and q of the rows 2 and 3. The pixels are in column order.
+/* The zigzag scan of coefficients in the order of these pairs: the rows 0 and 1,
+ * then the rows 2 and 3 */
+#define ZIGZAG_PAIRED 0, 2, 1, 8, 3, 4, 6, 5, 10, 9, 11, 12, 7, 14, 13, 15
+
+/* What dequantized coefficients add to the predicted pixels of a block, in
+ * column order. p has pairs of the rows 0 and 1, and q of the rows 2 and 3.
  *
  * In valid files, the numbers between both passes have 16 bits. The last sums
  * can have more. Then their pixel is 0 or 255, and it still is with the nearest
  * number of 16 bits, which is what narrowing leaves. */
-INLINE vec
-reconstruct(vec p, vec q, vec pred0, vec pred1)
+INLINE void
+differences(vec p, vec q, vec out[2])
 {
 	vec t[4];
 	inverse_pass(p, q, wasm_i32x4_splat(0), t);
 	const vec r01 = wasm_i16x8_narrow_i32x4(t[0], t[1]), r23 = wasm_i16x8_narrow_i32x4(t[2], t[3]);
 	inverse_pass(wasm_i32x4_shuffle(r01, r23, 0, 2, 4, 6), wasm_i32x4_shuffle(r01, r23, 1, 3, 5, 7),
 		SPLAT32(4), t);
-	const vec c01 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[0], t[1]), 3);
-	const vec c23 = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[2], t[3]), 3);
-	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(c01, pred0), wasm_i16x8_add(c23, pred1));
+	out[0] = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[0], t[1]), 3);
+	out[1] = wasm_i16x8_shr(wasm_i16x8_narrow_i32x4(t[2], t[3]), 3);
+}
+
+INLINE vec
+reconstruct(vec p, vec q, vec pred0, vec pred1)
+{
+	vec d[2];
+	differences(p, q, d);
+	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(d[0], pred0), wasm_i16x8_add(d[1], pred1));
 }
