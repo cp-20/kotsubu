@@ -478,6 +478,11 @@ read_webp(Image *img)
 	img->transpose = orientation >= 5;
 	if ((status = dimensions(img, f.w, f.h)))
 		return status;
+	if (img->target == WEBP_OUT && !img->lossless && !img->careful && whole && !only.picture.lossless && !only.picture.translucent) {
+		const int w = img->width, h = img->height;
+		status = prepare_planes(img, orientation);
+		return status ? status : webp_read_planes(img->src, &only.picture, w, h, orientation, img->planes);
+	}
 	const Image before = *img;
 	for (int alpha = only.picture.translucent || !whole;; alpha = 1) {
 		if ((status = prepare(img, f.w, f.h, orientation, alpha)))

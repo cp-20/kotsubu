@@ -383,7 +383,7 @@ vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *t
 		const int all = 16 * d->down, some = 2 * (d->kept + 32);
 		d->room = all < some ? all : some;
 		d->above = calloc(d->across + 1, sizeof(*d->above));
-		d->y = malloc((size_t) d->room * d->stride / 2 * 3);
+		d->y = malloc((size_t) (d->room / 2 * 3 + 1) * d->stride);
 		if (!d->above || !d->y)
 			status = 413;
 		else {

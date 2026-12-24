@@ -7,11 +7,13 @@
 #include "animation.h"
 #include "codec.h"
 #include "over.h"
+#include "planes.h"
 #include "src/dec/alphai_dec.h"
 #include "src/dec/vp8li_dec.h"
 #include "src/dec/webpi_dec.h"
 #include "src/utils/filters_utils.h"
 #include "vp8/decoder.h"
+#include "vp8/encoder.h"
 #include "vp8/pixels.h"
 
 /* The decoder for lossy pictures passes on a row of macroblocks, eight more rows
@@ -157,6 +159,42 @@ webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
 	io.data_size = p->data.size;
 	const VP8StatusCode status = p->lossless ? read_lossless(&r, &io) : read_lossy(&r, file, p);
 	return status == VP8_STATUS_OK ? 0 : status == VP8_STATUS_OUT_OF_MEMORY ? 413 : 422;
+}
+
+/* ---- Planes ---- */
+
+static int
+put_planes(void *to, const Vp8Rows *rows)
+{
+	Plane *const *const planes = to;
+	const int first = rows->first / 2, end = (rows->end + 1) / 2;
+	plane_rows(planes[0], rows->y, rows->stride, rows->first, rows->end);
+	plane_rows(planes[1], rows->u, rows->color_stride, first, end);
+	plane_rows(planes[2], rows->v, rows->color_stride, first, end);
+	return 1;
+}
+
+int
+webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, uint8_t *out)
+{
+	const int stride = vp8_stride(orientation >= 5 ? h : w), rows = vp8_rows(orientation >= 5 ? w : h);
+	Plane *planes[3] = { NULL };
+	int status = 0, kept = 0;
+	for (int i = 0; i < 3 && !status; i++) {
+		const int per = i ? 2 : 1;
+		const Side x = { p->w, w, 1, per, (p->w + per - 1) / per }, y = { p->h, h, 1, per, (p->h + per - 1) / per };
+		planes[i] = plane_new(x, y, orientation, i > 0, JPEG_RANGE, out, stride / per);
+		out += (size_t) (stride / per) * (rows / per);
+		if (!planes[i])
+			status = 413;
+		else if (kept < per * plane_window(planes[i]))
+			kept = per * plane_window(planes[i]);
+	}
+	if (!status)
+		status = vp8_read(file + p->data.at, p->data.size, p->w, p->h, kept, put_planes, planes);
+	for (int i = 0; i < 3; i++)
+		plane_free(planes[i]);
+	return status;
 }
 
 /* ---- Animations ---- */

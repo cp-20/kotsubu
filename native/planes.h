@@ -19,7 +19,8 @@ typedef struct {
 #define NEW_SAMPLES(side, half) ((half) ? ((side).after + 1) / 2 : (side).after)
 
 /* What the values of a result mean. The samples are those of JPEG files, which
- * use all values of a byte. */
+ * use all values of a byte. With JPEG_RANGE nothing changes, so that is also for
+ * lossy WebP files that become new ones. */
 enum Range { JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS };
 
 /* One of the three planes */

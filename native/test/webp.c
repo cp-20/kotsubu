@@ -452,6 +452,57 @@ check(File f, const char *name, int whole)
 		fail("%s: no size", name);
 }
 
+/* ---- Planes ---- */
+
+static long planes_read;
+
+/* Reduce a plane that the library has decoded. */
+static uint8_t *
+reduce(const uint8_t *in, int stride, int color, const WebpPicture *p, int w, int h, int orientation, uint8_t *out, int out_stride)
+{
+	const int per = 1 + color, from_w = (p->w + color) / per, from_h = (p->h + color) / per, room = from_w + 15;
+	uint8_t *const rows = calloc(from_h + 1, room);
+	for (int y = 0; y < from_h; y++)
+		memcpy(rows + (size_t) y * room, in + (size_t) y * stride, from_w);
+	Plane *const plane = plane_new((Side) { p->w, w, 1, per, from_w }, (Side) { p->h, h, 1, per, from_h }, orientation, color, JPEG_RANGE, out, out_stride);
+	plane_rows(plane, rows, room, 0, from_h);
+	plane_free(plane);
+	free(rows);
+	return out + (size_t) out_stride * vp8_rows(orientation >= 5 ? w : h) / per;
+}
+
+/* Reduce a lossy picture without transparency to a random size, and compare it
+ * with the planes from the library. */
+static void
+check_planes(File f)
+{
+	WebpFile about;
+	const WebpPicture *const p = &about.still;
+	if (webp_file(&about, f.data, f.size) || about.frames || p->lossless || p->translucent || p->w > 2048 || p->h > 2048 ||
+		!is_clear(f.data + p->data.at, p->data.size))
+		return;
+	const int same = some(3) == 0, orientation = some(2) ? 1 : 1 + some(8), w = same ? p->w : 1 + (int) some(p->w), h = same ? p->h : 1 + (int) some(p->h);
+	const int stride = vp8_stride(orientation >= 5 ? h : w);
+	const size_t size = (size_t) stride * vp8_rows(orientation >= 5 ? w : h) / 2 * 3;
+	uint8_t *const planes = malloc(size), *const expected = malloc(size);
+	const int status = webp_read_planes(f.data, p, w, h, orientation, planes);
+	int found_w, found_h, y_stride, color_stride;
+	uint8_t *u, *v, *const y = WebPDecodeYUV(f.data, f.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
+	if (status != (y ? 0 : 422))
+		fail("%d x %d: status %d for planes, but libwebp %s them", p->w, p->h, status, y ? "reads" : "refuses");
+	else if (y) {
+		uint8_t *to = reduce(y, y_stride, 0, p, w, h, orientation, expected, stride);
+		to = reduce(u, color_stride, 1, p, w, h, orientation, to, stride / 2);
+		reduce(v, color_stride, 1, p, w, h, orientation, to, stride / 2);
+		if (memcmp(planes, expected, size))
+			fail("%d x %d to %d x %d, orientation %d: other planes", p->w, p->h, w, h, orientation);
+		planes_read++;
+	}
+	WebPFree(y);
+	free(planes);
+	free(expected);
+}
+
 /* ---- Animations ---- */
 
 static long movies, blended;
@@ -659,6 +710,7 @@ main(int argc, char **argv)
 		const int groups = 1 + some(some(4) ? 12 : 100);
 		File f = make[kind](w, h, groups);
 		check(f, names[kind], 1);
+		check_planes(f);
 		/* With the real limits, as distances can be larger now */
 		window = 1 << 20;
 		added = window + 4096;
@@ -672,6 +724,7 @@ main(int argc, char **argv)
 			if (k == 2)
 				f.size = some(f.size + 1);
 			check(f, names[kind], 0);
+			check_planes(f);
 		}
 		free(f.data);
 		if (i % 2 == 0)
@@ -681,6 +734,7 @@ main(int argc, char **argv)
 	printf("webp: %ld files read, %ld refused, %ld unclear, %ld copies (%ld far), %ld files with too many groups\n",
 		accepted, refused, unclear, copies, far_copies, many_groups);
 	printf("transparency: %ld not compressed, %ld with one byte per pixel\n", plain_alpha, small_alpha);
+	printf("planes: %ld pictures reduced\n", planes_read);
 	free(file);
 	return finish();
 }
