@@ -3,7 +3,6 @@
  * of its calls. It says nothing about files that are left to libjpeg. */
 #include <emscripten.h>
 #include "../../jpeg-pixels.h"
-#include "../../planes.h"
 #include "../../resize.h"
 #include "judge.h"
 
@@ -108,66 +107,12 @@ put_picture(Block *b, const uint8_t *bgra, int w, int h)
 }
 
 static void
-put_plane(Block *b, const uint8_t *p, int stride, int w, int h)
-{
-	put_number(b, w);
-	put_number(b, h);
-	for (int y = 0; y < h; y++)
-		put(b, p + y * stride, w);
-}
-
-/* Brightness and both colors in complete squares with these sides. The last column and row go on. */
-static void
-put_planes(Block *b, const Image *img, int side, int color_side)
-{
-	const uint32_t all = planes_bytes(img), color = img->whole_colors ? all / 3 : all / 6;
-	const int stride = ROUND_UP(img->width, 16);
-	for (int i = 0; i < 3; i++) {
-		const int half = i && !img->whole_colors, multiple = i ? color_side : side;
-		put_plane(b, img->planes + (i ? all - (3 - i) * color : 0), stride >> half,
-			ROUND_UP((img->width + half) >> half, multiple), ROUND_UP((img->height + half) >> half, multiple));
-	}
-}
-
-static void
 put_axis(Block *b, Lanczos axis)
 {
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
 	put_table(b, table, pairs, axis.from, axis.to);
 	free(table);
-}
-
-/* A plane doesn't keep how it reduces columns in a table like that for rows. If the result is mirrored,
- * they are the other way round. */
-static void
-put_reduction(Block *b, const Plane *p, int flip)
-{
-	put_number(b, LANCZOS);
-	if (p->copy) {
-		for (int k = 0; k < 2; k++) {
-			const int n = k ? p->h : p->w;
-			put_number(b, n);
-			for (int i = 0; i < n; i++) {
-				put_number(b, i);
-				put_number(b, 1);
-				put_number(b, 1 << 14);
-			}
-		}
-		return;
-	}
-	const int room = p->from + 8 * p->vectors;
-	int32_t *const row = malloc(sizeof(*row) * room);
-	put_number(b, p->w);
-	for (int i = 0; i < p->w; i++) {
-		const int to = flip ? p->w - 1 - i : i;
-		memset(row, 0, sizeof(*row) * room);
-		for (int k = 0; k < 8 * p->vectors; k++)
-			row[p->offsets[to] / 2 + k] += p->weights[8 * p->vectors * to + k];
-		put_weights(b, row, room);
-	}
-	free(row);
-	put_table(b, p->rows, p->row_pairs, p->down.from, p->h);
 }
 
 /* Everything between a file and a result of this size: how many samples there are, all of them, the pixels, the
@@ -202,13 +147,13 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h)
 		put_number(&b, 0);
 		put_number(&b, r->components);
 		for (int i = 0; i < r->components; i++)
-			put_reduction(&b, r->plane[i], 0x18c >> orientation & 1);
+			put_reduction(&b, r->plane[i], orientation);
 		put_number(&b, 1);
 		put_number(&b, 1);
-		put_planes(&b, &img, 1, 1);
+		put_planes(&b, img.planes, w, h, img.whole_colors, 1, 1);
 		put_number(&b, 1);
 		put_number(&b, 3);
-		put_planes(&b, &img, target == WEBP_OUT ? 16 : 8, 8);
+		put_planes(&b, img.planes, w, h, img.whole_colors, target == WEBP_OUT ? 16 : 8, 8);
 	}
 	else {
 		put_number(&b, 1);

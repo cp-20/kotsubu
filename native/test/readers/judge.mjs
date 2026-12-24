@@ -7,7 +7,8 @@
 //     quality 100 shows them.
 //   - judge.c also makes the planes of a lossy WebP file with the encoder's own code, and judge-jpeg.c
 //     does the same for JPEG files.
-//   - judge-photo.c runs the reader for JPEG files and takes everything from there.
+//   - judge-photo.c runs the reader for JPEG files and takes everything from there, and judge-video.c does
+//     this for lossy WebP files which become new ones.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -40,6 +41,14 @@ function take(at) {
     if (!at) return;
     const all = Buffer.from(parts.HEAPU8.slice(at + 4, at + 4 + parts.HEAP32[at >> 2]));
     parts._free(at);
+    return all;
+}
+// What judge-photo.c or judge-video.c says about a file
+function look(input, see) {
+    const file = parts._malloc(input.length);
+    parts.HEAPU8.set(input, file);
+    const all = take(see(file, input.length));
+    parts._free(file);
     return all;
 }
 const kernels = { average: 0, lanczos: 1, two: 2 };
@@ -76,10 +85,7 @@ function targets({ place: [left, top, w, h], lossy, quality }, screen) {
 // Everything between a photo and its result, if our own reader can read it. Photos that stay photos become
 // smaller planes, and others smaller pixels.
 function photo(input, { format, quality }, { width: w, height: h }, to) {
-    const file = parts._malloc(input.length);
-    parts.HEAPU8.set(input, file);
-    const all = take(parts._photo(file, input.length, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h));
-    parts._free(file);
+    const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h));
     if (!all) return [];
     const last = all.readInt32LE(0) ? [] : [list(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) })))];
     return [Buffer.concat([all.subarray(4), ...last])];
@@ -94,6 +100,8 @@ async function between({ input, size, turned, options }, result) {
     const to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height)
         : result.format === "jpeg" ? [{ place: [0, 0, result.width, result.height], lossy: true, quality: options.quality }] : [];
     if (input[0] === 255) return photo(input, options, result, to);
+    const planes = from[0]?.lossy && to[0]?.lossy && result.format === "webp" && look(input, (file, size) => parts._video(file, size, result.width, result.height));
+    if (planes) return [planes];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
     const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];

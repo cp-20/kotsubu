@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../lanczos.h"
+#include "../../planes.h"
 
 enum { AVERAGE, LANCZOS, TWO_POINTS };
 
@@ -63,6 +64,55 @@ put_table(Block *b, const Pair *table, int pairs, int from, int to)
 		put_weights(b, row, from);
 	}
 	free(row);
+}
+
+/* How a plane gets smaller. It doesn't keep a table for its columns like that for rows. If the result
+ * is mirrored, they are the other way round. */
+static inline void
+put_reduction(Block *b, const Plane *p, int orientation)
+{
+	put_number(b, LANCZOS);
+	if (p->copy) {
+		for (int k = 0; k < 2; k++) {
+			const int n = k ? p->h : p->w;
+			put_number(b, n);
+			for (int i = 0; i < n; i++) {
+				put_number(b, i);
+				put_number(b, 1);
+				put_number(b, 1 << 14);
+			}
+		}
+		return;
+	}
+	const int room = p->from + 8 * p->vectors, flip = 0x18c >> orientation & 1;
+	int32_t *const row = malloc(sizeof(*row) * room);
+	put_number(b, p->w);
+	for (int i = 0; i < p->w; i++) {
+		const int to = flip ? p->w - 1 - i : i;
+		memset(row, 0, sizeof(*row) * room);
+		for (int k = 0; k < 8 * p->vectors; k++)
+			row[p->offsets[to] / 2 + k] += p->weights[8 * p->vectors * to + k];
+		put_weights(b, row, room);
+	}
+	free(row);
+	put_table(b, p->rows, p->row_pairs, p->down.from, p->h);
+}
+
+/* Brightness and both colors of a picture with w × h pixels, as the writers for WebP and JPEG files take them. Here
+ * the sides become multiples of these numbers. The last column and row go on there. */
+static inline void
+put_planes(Block *b, const uint8_t *planes, int w, int h, int whole_colors, int side, int color_side)
+{
+	const int stride = ROUND_UP(w, 16), all = stride * ROUND_UP(h, 16);
+	for (int i = 0; i < 3; i++) {
+		const int half = i && !whole_colors, multiple = i ? color_side : side;
+		const int columns = ROUND_UP((w + half) >> half, multiple), rows = ROUND_UP((h + half) >> half, multiple);
+		put_number(b, columns);
+		put_number(b, rows);
+		for (int y = 0; y < rows; y++)
+			put(b, planes + y * (stride >> half), columns);
+		planes += all >> 2 * half;
+	}
 }
 
 static inline uint8_t *
