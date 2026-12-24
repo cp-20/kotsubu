@@ -169,6 +169,8 @@ def Channel.start (c : Channel) (tables : Steps) (band : Band) (baseline : Bool)
 
 /-- What the segments so far say -/
 structure State where
+  /-- Do those rules count, too, that no decoder needs? -/
+  strict : Bool := false
   /-- The number of bytes in all scans, also in the next ones -/
   coded : Nat
   /-- The height that comes behind the first scan -/
@@ -191,7 +193,7 @@ structure State where
     (Table H.2). -/
 def State.code (s : State) (frame : Frame) (needed : Bool) (number : Nat) : Read Code :=
   if !needed then .ok {} else
-  match (s.codes ++ if frame.progressive then [] else typical).lookup number with
+  match (s.codes ++ if frame.progressive || s.strict then [] else typical).lookup number with
   | some code => do
     rule "codes for first levels say how many bits there are" (16 ≤ number || code.values.all (· ≤ 15))
     return code
@@ -227,7 +229,7 @@ def State.scan (s : State) (frame : Frame) (data : File) (coded : List File) : R
   let parts ← s.parts frame band channels data
   rule "an MCU of several components has at most 10 squares" (n = 1 || (parts.map fun p => p.across * p.down).sum ≤ 10)
   let units := frame.units channels parts
-  let scan : Scan := { toBand := band, parts, progressive := frame.progressive, bits := frame.bits }
+  let scan : Scan := { toBand := band, parts, progressive := frame.progressive, bits := frame.bits, strict := s.strict }
   let squares ← scan.intervals (if s.interval = 0 then units.length else s.interval) coded units
     (channels.map (·.squares)).toArray
   let channels := channels.zipWith (fun c squares => { c with squares }) squares.toList
@@ -329,10 +331,10 @@ def profile (segments : List Segment) : Option File := do
 
 /- ---- The picture ---- -/
 
-def photo (segments : List Segment) : Read Photo := do
+def photo (segments : List Segment) (strict : Bool := false) : Read Photo := do
   let coded := (segments.flatMap fun s => s.coded.map (·.size)).sum
   let s : State ← segments.foldlM (fun s segment => return { (← s.next segment) with last := segment.marker })
-    { coded, lines := linesBehind segments }
+    { strict, coded, lines := linesBehind segments }
   let some frame := s.frame | .error (.damaged "a file has a frame")
   -- Scans may be missing if they only make a progressive picture better.
   let components ← frame.channels.mapM fun c => do

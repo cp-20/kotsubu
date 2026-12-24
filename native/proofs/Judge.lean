@@ -34,19 +34,33 @@ def choice (f : File) (values : List α) : Input α := do
   | some value => return value
   | none => throw (.damaged "each number in the evidence has a meaning")
 
-def samples (f : File) (w h : Nat) : Input (Grid UInt8) := do
+/-- The next n bytes -/
+def block (f : File) (n : Nat) : Input File := do
   let i ← get
-  set (i + w * h)
-  let found ← part f i (w * h)
+  set (i + n)
+  part f i n
+
+/-- One byte for each value -/
+def values (f : File) (w h : Nat) : Input (Grid UInt8) := do
+  let found ← block f (w * h)
   return .make w h fun x y => found.get! (y * w + x)
+
+/-- Two bytes for each value, with the lower one first -/
+def samples (f : File) : Input (Grid Nat) := do
+  let w ← number f
+  let h ← number f
+  let found ← block f (2 * w * h)
+  return .make w h fun x y =>
+    let i := 2 * (y * w + x)
+    (found.get! i).toNat + 256 * (found.get! (i + 1)).toNat
 
 def picture (f : File) : Input Picture := do
   let w ← number f
   let h ← number f
-  let all ← samples f (4 * w) h
+  let all ← values f (4 * w) h
   return .make w h fun x y => ⟨all.at (4 * x) y, all.at (4 * x + 1) y, all.at (4 * x + 2) y, all.at (4 * x + 3) y⟩
 
-def plane (f : File) : Input (Grid UInt8) := do samples f (← number f) (← number f)
+def plane (f : File) : Input (Grid UInt8) := do values f (← number f) (← number f)
 
 /-- A list, whose length comes first -/
 def several (f : File) (one : Input α) : Input (List α) := do (List.range (← number f)).mapM fun _ => one
@@ -63,21 +77,22 @@ def evidence (f : File) : Input Between := do
   let yes := choice f [false, true]
   return {
     n := ← number f
-    parts := ← several f do return { n := ← number f, coarse := ← yes, smooth := ← yes, samples := ← plane f }
+    parts := ← several f do return { n := ← number f, coarse := ← yes, smooth := ← yes, samples := ← samples f }
     smooth := ← yes
     frames := ← several f (picture f)
     reductions := ← several f do
       return { kernel := ← choice f [.average, .lanczos, .two], across := ← several f (weights f), down := ← several f (weights f) }
     reduced := ← several f do
       if ← yes then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
-    targets := ← several f (several f (plane f))
-    ends := ← several f (number f 8) }
+    targets := ← several f (several f (plane f)) }
 
 /- ---- Jobs ---- -/
 
 /-- Only files of the formats in Read.lean can be judged. -/
 def nobody : Trusted where
   read _ := .error (.undefined "TIFF, AVIF, HEIC, SVG, or something else")
+  drawing _ := none
+  strict _ := false
   close _ _ _ := false
 
 def numbers (texts : List String) : Read (List Nat) :=
@@ -101,7 +116,7 @@ def judge (source result between : File) (options answer : String) : Read (List 
   let after ← ({ file := result } : Request).source nobody
   let (b, rest) ← (evidence between).run 0
   rule "everything in the evidence is used" (rest = between.size)
-  return ((claims nobody job before after b r).filter (!·.2)).map (·.1)
+  return ((claims nobody job before after b r).filter fun (_, holds) => !holds).map (·.1)
 
 def main (jobs : List String) : IO UInt32 := do
   let mut wrong := 0

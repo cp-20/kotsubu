@@ -67,7 +67,7 @@ inductive Block where
     without a trailer isn't complete. What is behind it isn't a part of the picture.
 
     Version 87a let decoders skip other bytes between the blocks. In version 89a
-    there are none, and browsers stop at them. -/
+    there are none, and browsers stop at them in all files. -/
 def blocks (f : File) : (most : Nat) → (i : Nat) → Read (List Block)
   | 0, _ => .error (.damaged "there is a trailer")
   | most + 1, i => do
@@ -200,7 +200,8 @@ def readGif (f : File) : Read Movie := do
   -- which should begin with black and white (11). The rest of ours is transparent.
   let own := #[.solid 0 0 0, .solid 255 255 255] ++ .replicate 254 default
   let steps ← Gif.frames w h (table.getD own) none blocks
-  rule "there is an image" (0 < steps.length)
+  -- The grammar also allows files with only texts, or without anything.
+  supported "GIF without an image" (0 < steps.length)
   return { kind := .gif, w, h, steps, plays := Gif.plays blocks }
 
 end Kotsubu.Spec

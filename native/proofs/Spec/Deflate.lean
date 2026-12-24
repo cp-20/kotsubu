@@ -113,23 +113,21 @@ def copy (out : ByteArray) (distance : Nat) : (n : Nat) → ByteArray
 #guard (copy ⟨#[88, 89]⟩ 2 5).toList == [88, 89, 88, 89, 88, 89, 88]
 
 /-- The data of a compressed block, up to its end (3.2.3). Every step reads at least
-    one bit, so `steps` only has to be as large as the number of all bits.
-
-    Distances go up to 32768, whatever size the header of the stream has for its
-    window. There are files whose header says too little, and browsers and most
-    other programs read them. -/
-def compressed (f : File) (literals distances : Codes) : (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
+    one bit, so `steps` only has to be as large as the number of all bits. -/
+def compressed (f : File) (window : Nat) (literals distances : Codes) :
+    (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
   | 0, _, _ => .error (.damaged "nothing is missing at the end")
   | steps + 1, i, out => do
     let (s, i) ← symbol f literals i
-    if s < 256 then compressed f literals distances steps i (out.push s.toUInt8)
+    if s < 256 then compressed f window literals distances steps i (out.push s.toUInt8)
     else if s = 256 then return (out, i)
     else
       let (length, i) ← value f lengthTable (s - 257) i
       let (s, i) ← symbol f distances i
       let (distance, i) ← value f distanceTable s i
       rule "no distance goes back behind the start" (distance ≤ out.size)
-      compressed f literals distances steps i (copy out distance length)
+      rule "no distance is larger than the window" (distance ≤ window)
+      compressed f window literals distances steps i (copy out distance length)
 
 /- ---- Fixed codes (3.2.6) ---- -/
 
@@ -197,22 +195,22 @@ def codesInBlock (f : File) (i : Nat) : Read ((Codes × Codes) × Nat) := do
 /- ---- All blocks (3.2.3) ---- -/
 
 /-- Add the data of a block. -/
-def block (f : File) (i : Nat) (out : ByteArray) : Read (ByteArray × Nat) := do
+def block (f : File) (window i : Nat) (out : ByteArray) : Read (ByteArray × Nat) := do
   match ← lowBits f (i + 1) 2 with
   | 0 => stored f (i + 3) out
-  | 1 => compressed f (codes fixedLiterals) (codes fixedDistances) (8 * f.size) (i + 3) out
+  | 1 => compressed f window (codes fixedLiterals) (codes fixedDistances) (8 * f.size) (i + 3) out
   | 2 =>
     let ((literals, distances), i) ← codesInBlock f (i + 3)
-    compressed f literals distances (8 * f.size) i out
+    compressed f window literals distances (8 * f.size) i out
   | _ => .error (.damaged "there are three types of blocks")
 
 /-- Add the data of all blocks. The first bit of the last one is set. Every block has
     at least one bit, so `steps` only has to be as large as the number of all bits. -/
-def blocks (f : File) : (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
+def blocks (f : File) (window : Nat) : (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
   | 0, _, _ => .error (.damaged "nothing is missing at the end")
   | steps + 1, i, out => do
-    let (out, next) ← block f i out
-    if (← lowBit f i) = 1 then return (out, next) else blocks f steps next out
+    let (out, next) ← block f window i out
+    if (← lowBit f i) = 1 then return (out, next) else blocks f window steps next out
 
 /- ---- The stream (RFC 1950, 2.2) ---- -/
 
@@ -228,21 +226,26 @@ def adler32 (data : ByteArray) : Nat :=
 end Deflate
 
 open Deflate in
-/-- The data of the zlib stream which starts at byte i, and the place of its checksum -/
-def unchecked (f : File) (i : Nat) : Read (ByteArray × Nat) := do
+/-- The data of the zlib stream which starts at byte i, and the place of its checksum.
+
+    Its header has a size for the window: distances aren't larger. There are files whose
+    header says too little, and browsers and most other programs read them. So this rule only
+    counts for `strict` readers. -/
+def unchecked (f : File) (i : Nat) (strict : Bool := false) : Read (ByteArray × Nat) := do
   let cmf ← byte f i
   let flg ← byte f (i + 1)
   rule "the method of compression is deflate" (cmf % 16 = 8)
   rule "the window has at most 32768 bytes" (cmf / 16 ≤ 7)
   rule "the start of a zlib stream is a multiple of 31" ((cmf * 256 + flg) % 31 = 0)
   rule "a zlib stream doesn't need a dictionary" (flg / 32 % 2 = 0)
-  let (data, bit) ← blocks f (8 * f.size) (8 * (i + 2)) .empty
+  let window := if strict then 2 ^ (cmf / 16 + 8) else 32768
+  let (data, bit) ← blocks f window (8 * f.size) (8 * (i + 2)) .empty
   return (data, (bit + 7) / 8)
 
 /-- The data of the zlib stream which starts at byte i, and the byte behind it.
     Whatever follows doesn't belong to the stream. -/
-def inflate (f : File) (i : Nat) : Read (ByteArray × Nat) := do
-  let (data, stop) ← unchecked f i
+def inflate (f : File) (i : Nat) (strict : Bool := false) : Read (ByteArray × Nat) := do
+  let (data, stop) ← unchecked f i strict
   rule "the Adler-32 checksum is right" ((← big f stop 4) = Deflate.adler32 data)
   return (data, stop + 4)
 

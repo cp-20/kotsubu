@@ -33,18 +33,25 @@ def still (image : Image) (kind : Kind := .png) : Movie :=
 
 def picture (p : Picture) : Movie := movie [frame p]
 
-/-- Another program that only accepts AVIF files whose colors are at most 9 levels off -/
+/-- Another program that only accepts AVIF files whose colors are at most 9 levels off, and that
+    knows no SVG files -/
 def other : Trusted where
   read _ := .error (.undefined "AVIF")
+  drawing _ := none
+  strict _ := true
   close _ := Grid.both fun a b => distance a.r.toNat b.r.toNat ≤ 9
 
 /-- What a program should say about a file with this movie -/
 def stated (m : Movie) : Result :=
   { file := .empty, format := m.kind.name, contentType := m.kind.type, w := m.w, h := m.h, frames := m.steps.length }
 
+/-- The names of all false claims. The one about the file itself has its own examples. -/
+def names (claims : Claims) : List String :=
+  (claims.filter fun (name, holds) => !holds && name != "the file keeps all rules of its format").map (·.1)
+
 /-- The names of all false claims, if the result says this -/
 def faultsOf (job : Job) (source target : Movie) (b : Between) (r : Result) : List String :=
-  ((claims other job source target b r).filter (!·.2)).map (·.1)
+  names (claims other job source target b r)
 
 /-- The names of all false claims for a file with the right format -/
 def faults (job : Job) (source target : Movie) (b : Between) : List String :=
@@ -58,13 +65,15 @@ def webp (quality : Nat) : Job := { file := .empty, quality }
 def frames (all reduced : List Picture) : Between :=
   { frames := all, reduced := reduced.map .pixels }
 
-/-- The weights that a program has for this kernel, whose sum is `one`. Each sum of the first
-    ones gets rounded. -/
+/-- The weights that a program has for this kernel, whose sum is `one`, or a bit less -/
 def rounded (k : Kernel) (a : Axis) (one : Nat) : List Weights :=
   (List.range a.pixels).map fun i =>
     let shares := (List.range a.samples).map (k.share a i)
-    let sums := (sums shares).map fun s => (one * s / total shares + 1 / 2).floor
-    { first := 0, values := (sums.zip (0 :: sums)).map fun (sum, before) => sum - before }
+    let unit := one / total shares
+    let near (x : Rat) : Int := (x + 1 / 2).floor
+    let sums := (sums shares).map fun sum => near (unit * sum)
+    { first := 0, values := if k = .lanczos then (sums.zip (0 :: sums)).map fun (sum, before) => sum - before
+                            else shares.map fun share => near (unit.floor * share) }
 
 /-- The weights for a picture that becomes smaller -/
 def weights (k : Kernel) (p q : Picture) (one : Nat := 254) : List Reduction :=
@@ -81,6 +90,11 @@ def copied (p q : Picture) : List String := faults png (picture p) (picture q) (
 #guard copied (pixel 7) (pixel 7 254) = ["a lossless result has exactly the reduced pixels"]
 -- Nobody sees the color of a transparent pixel.
 #guard copied (pixel 7 0) (pixel 99 0) = []
+-- Nothing may be left over in the pictures between.
+#guard faults png (picture (pixel 7)) (picture (pixel 7)) { frames [pixel 7] [pixel 7] with targets := [[pixel 7 |>.map (·.r)]] } =
+  ["only lossy results have planes"]
+#guard faults png (picture (pixel 7)) (picture (pixel 7)) { frames [pixel 7] [pixel 7] with targets := [[], []] } =
+  ["there are planes for the frames only"]
 
 /-- The numbers from 1 to 6, turned as orientation 6 says, by a quarter to the right -/
 def turnedRight (numbers : List Nat) : List String :=
@@ -129,9 +143,12 @@ def boxed (q : Picture) : List String :=
 #guard smaller .average (row [gray 128, gray 128, gray 0 0]) (row [gray 128, gray 120 85]) ≠ []
 
 -- Black and transparent rows in turn make black with half of the alpha, and nothing else.
-def fence : Picture := column ((List.range 100).map fun y => gray 0 (if y % 2 = 0 then 255 else 0))
-#guard smaller .average fence (pixel 0 128) = []
-#guard [pixel 255 128, pixel 0 0, pixel 1 128, pixel 0 126, pixel 0 255].all fun q => smaller .average fence q ≠ []
+def fence (rows : Nat) : Picture := column ((List.range rows).map fun y => gray 0 (if y % 2 = 0 then 255 else 0))
+#guard smaller .average (fence 64) (pixel 0 128) = []
+#guard [pixel 255 128, pixel 0 0, pixel 1 128, pixel 0 126, pixel 0 255].all fun q =>
+  smaller .average (fence 64) q = ["the result has weighted means of the pixels"]
+-- A still picture only has averages of up to 64 rows.
+#guard smaller .average (fence 66) (pixel 0 128) = ["the kernel fits to the file"]
 
 -- A transparent pixel can't change others which it doesn't touch, and nothing can't become something.
 #guard smaller .average (column [gray 255 0, gray 255 0]) (pixel 0 1) ≠ []
@@ -145,6 +162,37 @@ def fence : Picture := column ((List.range 100).map fun y => gray 0 (if y % 2 = 
 def faint : Picture := column (.replicate 7 (gray 4 1))
 #guard smaller .lanczos faint (pixel 4 1) = [] && smaller .lanczos faint (pixel 6 1) = []
 #guard smaller .lanczos faint (pixel 40 1) ≠ [] && smaller .lanczos faint (pixel 4 2) ≠ []
+
+/-- A column that becomes this pixel with these weights, whatever the kernel says -/
+def weighted (k : Kernel) (values : List Int) (p : Picture) (q : Color) : List String :=
+  let q := plain 1 1 q
+  faults { png with height := some 1 } (picture p) (picture q)
+    { frames [p] [q] with reductions := [{ kernel := k, across := [⟨0, [2 ^ 14]⟩], down := [⟨0, values⟩] }] }
+
+-- Every row counts as much as the others. So nobody can choose the light ones.
+def lines : Picture := column ((List.range 64).map fun y => gray (if y % 2 = 0 then 0 else 255))
+def pairs (first second : Int) : List Int := (List.replicate 32 [first, second]).flatten
+#guard weighted .average (pairs 3 3) lines (gray 128) = [] && weighted .average (pairs 4 4) lines (gray 127) = []
+#guard weighted .average (pairs 1 0) lines (gray 0) = ["the weights are those of the kernel"]
+#guard weighted .average (pairs 0 1) lines (gray 255) = ["the weights are those of the kernel"]
+#guard weighted .average (pairs 3 2) lines (gray 102) = ["the weights are those of the kernel"]
+#guard weighted .average (pairs 2 3) lines (gray 153) = ["the weights are those of the kernel"]
+#guard weighted .average (pairs 1 1) lines (gray 128) = ["the weights are those of the kernel"]
+
+-- What is the same everywhere stays the same, also with little alpha.
+def faded (v a : UInt8) : Picture := plain 1 64 (gray v a)
+#guard weighted .average (pairs 3 3) (faded 0 1) (gray 0 1) = []
+#guard weighted .average (pairs 3 3) (faded 0 1) (gray 0 0) = ["the result has weighted means of the pixels"]
+#guard weighted .average (pairs 3 3) (faded 99 254) (gray 99 254) = []
+#guard weighted .average (pairs 3 3) (faded 99 254) (gray 98 253) = ["the result has weighted means of the pixels"]
+-- A transparent pixel has no color which others could get, whatever a program says about it.
+def halfClear (hidden : UInt8) : Picture := column ((List.range 64).map fun y => if y % 2 = 0 then gray 0 1 else gray hidden 0)
+#guard [0, 255].all fun hidden => weighted .average (pairs 3 3) (halfClear hidden) (gray 0 1) = []
+#guard [0, 255].all fun hidden =>
+  weighted .average (pairs 3 3) (halfClear hidden) (gray 255 1) = ["the result has weighted means of the pixels"]
+-- Weights for rows that aren't there
+#guard weighted .average [0, 0, 128] (plain 1 2 (gray 8)) (gray 8) =
+  ["the weights are those of the kernel", "the result has weighted means of the pixels"]
 
 -- Whole numbers can't be closer to the kernel than this. Row 25 of 131 covers 100, 131 and 27
 -- parts of three rows from 258.
@@ -160,7 +208,7 @@ def tall : Axis := { samples := 258, step := 258 / 131, pixels := 131 }
 def reduced (kind : Kind) (k : Kernel) (p₁ p₂ : Picture) (v₁ v₂ : Color) : List String :=
   let q (c : Color) : Picture := plain 1 1 c
   faults { png with width := some 1, height := some 1 } (movie [frame p₁, frame p₂] kind) (movie [frame (q v₁), frame (q v₂)])
-    { frames [p₁, p₂] [q v₁, q v₂] with reductions := weights k p₁ (q v₁), ends := [10, 20] }
+    { frames [p₁, p₂] [q v₁, q v₂] with reductions := weights k p₁ (q v₁) }
 
 def striped : Picture := row [gray 0, gray 255, gray 0, gray 0, gray 255, gray 0]
 #guard reduced .png .average striped striped (gray 85) (gray 85) = []
@@ -186,8 +234,7 @@ def band (h : Nat) : Picture := .make 1 h fun _ y => gray (if 20 ≤ y && y < 45
 
 /-- An animation whose screens are given, and a result with whole pictures -/
 def played (steps : List Step) (all shown : List Picture) : List String :=
-  let ends := (List.range steps.length).map fun i => 10 * (i + 1)
-  faults png (movie steps) (movie (shown.map frame)) { frames all shown with ends }
+  faults png (movie steps) (movie (shown.map frame)) (frames all shown)
 
 -- Black in front of black stays black, and errors can't add up.
 def layers : List Step := frame (pixel 0) :: List.replicate 255 (frame (pixel 0 1) true)
@@ -219,39 +266,40 @@ def outside : Step := { frame (pixel 5) with place := ⟨1, 0, 1, 1⟩ }
 /-- A result may leave out what stays the same. -/
 def held (second : UInt8) : List String :=
   faults (webp 100) (movie [frame (pixel 5), frame (pixel second)]) (movie [frame (pixel 5), frame (pixel 0 0) true])
-    { frames [pixel 5, pixel second] [pixel 5, pixel second] with ends := [10, 20] }
+    (frames [pixel 5, pixel second] [pixel 5, pixel second])
 #guard held 5 = []
 #guard held 6 = ["what stays on the screen doesn't change in the source"]
 
-/-- An animation with these times, whose frames end at these milliseconds -/
-def timed (format : Format) (before : List Rat) (ends : List Nat) (after : List Rat) : List String :=
+/-- An animation with these times, before and after -/
+def timed (format : Format) (before after : List Rat) (plays shown : Option Nat := none) : List String :=
   let p := pixel 0
   let all := List.replicate before.length p
   let made (times : List Rat) := movie (times.map fun t => frame p false t)
-  faults { png with format, quality := 100 } (made before) (made after) { frames all all with ends }
+  faults { png with format, quality := 100 } { made before with plays } { made after with plays := shown } (frames all all)
 
 -- Six frames of 1 / 96 s take 62.5 ms.
-#guard timed .webp (.replicate 6 (1000 / 96)) [10, 21, 31, 42, 52, 63] [10, 11, 10, 11, 10, 11] = []
-#guard timed .webp (.replicate 6 (1000 / 96)) [10, 20, 30, 40, 50, 60] (.replicate 6 10) = ["each frame ends at the nearest millisecond"]
-#guard timed .webp [1, 100] [1, 101] [100, 1] = ["each frame has its time"]
--- No frame ends before the last one.
-#guard timed .avif [1 / 2, 0] [1, 1] [1, 1] = []
-#guard timed .avif [1 / 2, 0] [1, 0] [1, 1] = ["each frame ends at the nearest millisecond"]
+#guard timed .webp (.replicate 6 (1000 / 96)) [10, 11, 10, 11, 10, 11] = []
+#guard timed .webp (.replicate 6 (1000 / 96)) (.replicate 6 10) = ["each frame has its time"]
+#guard timed .webp [1, 100] [100, 1] = ["each frame has its time"]
+-- Errors can't add up, although a frame of an AVIF file has at least 1 ms.
+#guard timed .avif [1 / 2, 0] [1, 1] = []
+#guard timed .avif (1000 / 2003 :: .replicate 9 1) (.replicate 10 1) = []
+#guard timed .avif (1000 / 2003 :: .replicate 9 1) [1, 2, 1, 2, 1, 2, 1, 2, 1, 2] = ["each frame has its time"]
 -- WebP has 24 bits for a time, and APNG 16 with a unit.
-#guard timed .webp [65535000, 1] [65535000, 65535001] [16777215, 1] = []
-#guard timed .png [65535000, 1] [65535000, 65535001] [16777000, 1] = []
-#guard timed .png [65535000, 1] [65535000, 65535001] [16777500, 1] = ["each frame has its time"]
-#guard timed .png [16000000, 1] [16000000, 16000001] [16000000, 1] = []
-#guard timed .png [16000000, 1] [16000000, 16000001] [16000500, 1] = ["each frame has its time"]
-#guard timed .png [70000, 70000] [70000, 140000] [70005, 69995] = ["each frame has its time"]
+#guard timed .webp [65535000, 1] [16777215, 1] = []
+#guard timed .png [65535000, 1] [16777000, 1] = []
+#guard timed .png [65535000, 1] [16777500, 1] = ["each frame has its time"]
+#guard timed .png [16000000, 1] [16000000, 1] = []
+#guard timed .png [16000000, 1] [16000500, 1] = ["each frame has its time"]
+#guard timed .png [70000, 70000] [70005, 69995] = ["each frame has its time"]
 
-def repeated (format : Format) (before after : Option Nat) : List String :=
-  let m := movie [frame (pixel 0), frame (pixel 0)]
-  faults { png with format, quality := 100 } { m with plays := before } { m with plays := after }
-    { frames [pixel 0, pixel 0] [pixel 0, pixel 0] with ends := [10, 20] }
-#guard repeated .png (some 2000000000) (some 2000000000) = []
-#guard repeated .webp (some 65536) (some 65535) = []
-#guard repeated .webp none (some 65535) = ["it plays as often"]
+#guard timed .png [10, 10] [10, 10] (some 2000000000) (some 2000000000) = []
+#guard timed .webp [10, 10] [10, 10] (some 65536) (some 65535) = []
+#guard timed .webp [10, 10] [10, 10] none (some 65535) = ["it plays as often"]
+-- 600 frames of more than four hours, 2^31 - 1 times, would take more milliseconds than 64 bits have.
+def ages : List Rat := .replicate 600 16000000
+#guard timed .avif ages ages (some (2 ^ 31 - 1)) (some ((2 ^ 64 - 2) / 9600000000)) = []
+#guard timed .avif ages ages (some (2 ^ 31 - 1)) (some (2 ^ 31 - 1)) = ["it plays as often"]
 
 /- ---- The form of a result ---- -/
 
@@ -269,7 +317,6 @@ def white (job : Job) (change : Movie → Movie) (say : Result → Result := id)
 #guard white png id ({ · with contentType := "image/jpeg" }) = ["the format is the one that was asked for"]
 #guard "the file has this size and number of frames" ∈ white png id ({ · with h := 9999 })
 #guard "the file has this size and number of frames" ∈ white png id ({ · with frames := 0 })
-#guard white { png with format := .avif, lite := true } id = ["the entry can write the format"]
 -- A program for still pictures would show something else.
 #guard white png ({ · with cover := true }) = ["only animations say that they move"]
 #guard white png ({ · with animated := true }) = ["only animations say that they move"]
@@ -278,11 +325,17 @@ def white (job : Job) (change : Movie → Movie) (say : Result → Result := id)
 #guard white png id (size := (8193, 1)) = ["the result isn't too large", "the source isn't too large"]
 
 /-- A damaged source can have any result, but only with the right form. -/
-def recovered (job : Job) (target : Movie) : List String :=
-  ((formClaims job target (stated target)).filter (!·.2)).map (·.1)
+def recovered (job : Job) (target : Movie) : List String := names (formClaims other job target (stated target))
 #guard recovered { png with width := some 2 } (picture (plain 2 2 (gray 0))) = []
 #guard recovered { png with width := some 1 } (picture (plain 2 2 (gray 0))) = ["the result isn't larger than the box"]
 #guard recovered (webp 90) (picture (pixel 0)) = ["the format is the one that was asked for"]
+/-- A lossy picture, and the names of the claims about its quality -/
+def lossless : List String :=
+  let video : Video := { w := 1, h := 1, y := plain 1 1 128, u := plain 1 1 128, v := plain 1 1 128, alpha := none
+                         macroblocks := plain 1 1 default, simple := false, sharpness := 0 }
+  recovered (webp 100) (still (.video video) .webp)
+#guard lossless.contains "only lower qualities have losses"
+#guard recovered png (movie [frame (pixel 0), { frame (pixel 0) with after := .clear }]) = ["a frame stays where it is"]
 
 /- ---- Photos ---- -/
 
@@ -294,18 +347,26 @@ def component (k step : Nat) (level : Int) (across : Nat := 1) : Component :=
 def grayPhoto (c : Component) (w h : Nat := 8) (bits : Nat := 8) : Photo := { w, h, bits, space := .gray, components := [c] }
 
 /-- A photo that becomes this gray picture without a reduction, with n × n samples -/
-def developed (p : Photo) (n : Nat) (values : Grid UInt8) : List String :=
-  let q : Picture := .make p.w p.h fun x y => gray (values.at (x * n / 8) (y * n / 8))
+def developed (p : Photo) (n : Nat) (values : Grid Nat) : List String :=
+  let q : Picture := .make p.w p.h fun x y => gray (nearest (values.at (x * n / 8) (y * n / 8) * p.unit))
   faults png (still (.photo p) .jpeg) (picture q) { frames [q] [q] with n, parts := [{ n, samples := values }] }
 
 #guard developed (grayPhoto (component 0 1 8)) 8 (plain 8 8 129) = []
-#guard developed (grayPhoto (component 0 1 8)) 8 (plain 8 8 131) = ["each sample is right"]
+#guard developed (grayPhoto (component 0 1 8)) 8 (plain 8 8 130) = ["each sample is right"]
 
 -- What is lighter than white is white, however strong it is.
 #guard developed (grayPhoto (component 0 255 129)) 8 (plain 8 8 255) = []
 #guard developed (grayPhoto (component 0 255 129)) 8 (plain 8 8 0) = ["each sample is right"]
-#guard developed (grayPhoto (component 0 255 257) 8 8 12) 8 (plain 8 8 255) = []
+#guard developed (grayPhoto (component 0 255 257) 8 8 12) 8 (plain 8 8 4095) = []
 #guard developed (grayPhoto (component 0 255 257) 8 8 12) 8 (plain 8 8 0) = ["each sample is right"]
+
+-- A square without any wave has none in the result, either, and no color comes from nowhere.
+def smooth : Photo := grayPhoto (component 0 1 0)
+def stripes : Grid Nat := .make 8 8 fun x _ => 127 + 2 * (x % 2)
+#guard developed smooth 8 (plain 8 8 128) = [] && developed smooth 8 stripes = ["each sample is right"]
+def green : Picture := .make 8 8 fun x _ => if x % 2 = 0 then ⟨127, 129, 127, 255⟩ else gray 128
+#guard faults png (still (.photo smooth) .jpeg) (picture green) { frames [green] [green] with parts := [{ samples := plain 8 8 128 }] } =
+  ["the frames have the pixels of the file"]
 
 -- A level has 11 bits with its sign, or 15 if samples have 12.
 #guard [(1023, 8), (-1024, 8), (16383, 12), (-16384, 12)].all fun (level, bits) => (grayPhoto (component 0 1 level) 8 8 bits).sound
@@ -359,7 +420,7 @@ def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (so
   let small : List (Grid UInt8) := [.make w h fun i j => .ofNat y[j * w + i]!,
     .make (2 / half) 1 fun i _ => .ofNat u[i]!, plain (2 / half) 1 128]
   let movie := { still (if source = .webp then .video video else .photo photo) source with orientation }
-  let parts : List Part := if source = .webp then [] else [{ samples := brightness }, { samples := color }, { samples := plain 4 2 128 }]
+  let parts : List Part := if source = .webp then [] else [brightness, color, plain 4 2 128].map fun plane => { samples := plane.map (·.toNat) }
   let axis (per : Nat) (mirrored : Bool) (samples pixels : Nat) := planeAxis per mirrored samples samples pixels
   let reductions := ((movie.planes parts).zip [1, half, half]).map fun (plane, per) =>
     { kernel := .lanczos
@@ -367,7 +428,7 @@ def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (so
       down := rounded .lanczos (axis per ([3, 4, 6, 7].contains orientation) plane.samples.h 1) (2 ^ 14) : Reduction }
   let b : Between := { parts, reductions, reduced := [.planes small[0]! small[1]! small[2]!] }
   let claims := (if source = .webp then [] else photo.claims job.lossy b) ++ reductionClaims job movie w h b
-  (claims.filter (!·.2)).map (·.1)
+  names claims
 
 -- The first two columns are darker, and the second row is brighter by 120.
 #guard planesOf 1 [81, 131] [128] = []
@@ -445,6 +506,60 @@ def far : List String :=
     [whole y, plain 8 8 128, plain 8 8 128] [whole shown, plain 8 8 128, plain 8 8 128]
 #guard far.contains "each level is right"
 
+/- ---- Lossy animations ---- -/
+
+/-- Two macroblocks side by side with these amounts of gray -/
+def halves (left right : UInt8) : Picture := .make 32 16 fun x _ => gray (if x < 16 then left else right)
+
+/-- A lossy frame for that. Each macroblock only has a mean: gray 130 is brightness 128, and
+    gray 140 is 136. -/
+def lossyFrame (left right : UInt8) (alpha : UInt8 := 255) (block : Macroblock := flat 99 left.toNat 128 128) : Step :=
+  let y : Grid UInt8 := .make 32 16 fun x _ => if x < 16 then left else right
+  { frame (halves 0 0) with
+    front := alpha ≠ 255
+    image := .video {
+      w := 32, h := 16, y, u := plain 16 8 128, v := plain 16 8 128
+      alpha := if alpha = 255 then none else some (.make 32 16 fun x _ => if x < 16 then alpha else 255)
+      macroblocks := .make 2 1 fun x _ => if x = 0 then block else flat 99 right.toNat 128 128
+      simple := false, sharpness := 0 } }
+
+/-- The planes that such frames stand for -/
+def brightness (left right : UInt8) : List (Grid UInt8) :=
+  [.make 32 16 fun x _ => if x < 16 then left else right, plain 16 8 128, plain 16 8 128]
+
+/-- Its second frame should only change the right half. -/
+def moved (second : Step) (left : UInt8 := 130) : List String :=
+  let all := [halves 130 130, halves left 140]
+  faults (webp 99) (movie (all.map frame)) (movie [lossyFrame 128 128, second])
+    { frames all all with targets := [brightness 128 128, brightness 128 136] }
+
+-- A frame can keep what stays the same with transparent pixels, or have it once more.
+#guard moved (lossyFrame 128 136 0) = [] && moved (lossyFrame 128 136) = []
+-- It can't keep what changes, and nothing may shine through.
+#guard moved (lossyFrame 128 136 0) (left := 140) = ["what stays on the screen doesn't change in the source"]
+#guard moved (lossyFrame 128 136 1) = ["a frame hides what it changes", "a lossy result keeps alpha"]
+-- Nobody sees a macroblock that only keeps pixels, so it has no patterns.
+#guard moved (lossyFrame 128 136 0 tinted) = ["each level is right"]
+#guard moved (lossyFrame 128 136 0 { flat 99 128 128 128 with plain := false }) = ["each level is right"]
+
+/-- The same if a program goes to brightness and colors at once -/
+def movedPlanes (reduced : List (List (Grid UInt8))) (steps : List Step := [lossyFrame 128 128, lossyFrame 128 136 0]) : List String :=
+  let all := [halves 130 130, halves 130 140]
+  let planes (p : List (Grid UInt8)) : Reduced := .planes p[0]! p[1]! p[2]!
+  faults (webp 99) (movie (all.map frame)) (movie steps)
+    { frames := all, reduced := reduced.map planes, targets := steps.map fun s => match s.image with
+        | .video v => [v.y, v.u, v.v]
+        | _ => [] }
+
+#guard movedPlanes [brightness 128 128, brightness 128 136] = []
+#guard movedPlanes [brightness 128 128, brightness 128 137] ≠ []
+-- The brightness of gray 130 is 127.65. This allows 127 only up to 0.65, and never next to 128.
+#guard movedPlanes [[.make 32 16 fun x _ => if x = 0 then 127 else 128, plain 16 8 128, plain 16 8 128], brightness 128 136] ≠ []
+-- A frame without losses has the colors of the planes, so it can only be used for few of them.
+#guard movedPlanes [brightness 128 128, brightness 128 136] [frame (halves 130 130), frame (halves 130 140)] = []
+#guard movedPlanes [brightness 128 128, brightness 128 136] [frame (halves 130 130), frame (halves 130 142)] =
+  ["a lossless result has the colors of the planes"]
+
 /- ---- JPEG ---- -/
 
 /-- A picture that becomes a JPEG file with these levels in the first column of its brightness, and
@@ -475,6 +590,14 @@ def redBlue (color2 color3 : Nat) : List String :=
 #guard printedAs 100 (pixel 0 0) #[1008] (-8, -8) [plain 8 8 254, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
 #guard printedAs 100 (pixel 55 128) #[216] (0, 0) [plain 8 8 155, plain 8 8 128, plain 8 8 128] = []
 #guard printedAs 100 (pixel 55 128) #[208] (0, 0) [plain 8 8 154, plain 8 8 128, plain 8 8 128] = ["its planes stand for the pixels"]
+#guard printedAs 89 (pixel 0 0) #[254] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []
+#guard printedAs 89 (pixel 0 0) #[254] (-2, -2) [plain 8 8 255, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
+
+-- The brightness of this color is 127.499, but a wave between 127 and 128 comes from nowhere.
+def solid : Picture := plain 8 8 ⟨111, 136, 127, 255⟩
+def waving : Grid UInt8 := .make 8 8 fun _ y => if y % 4 = 0 || y % 4 = 3 then 127 else 128
+#guard printedAs 100 solid #[-8] (0, -96) [plain 8 8 127, plain 8 8 128, plain 8 8 116] = []
+#guard printedAs 100 solid #[-4, 0, 0, 0, -4] (0, -96) [waving, plain 8 8 128, plain 8 8 116] = ["its planes stand for the pixels"]
 
 /- ---- AVIF ---- -/
 
@@ -488,5 +611,8 @@ def avif (quality : Nat) (p q : Picture) : List String :=
 #guard avif 80 (pixel 7) (pixel 9) = []
 #guard avif 80 (pixel 0) (pixel 255) = ["the loss is fine for this quality"]
 #guard avif 80 (pixel 7) (pixel 7 254) = ["a lossy result keeps alpha"]
+-- Its pictures are pixels, and not those of other formats.
+#guard "the format is the one that was asked for" ∈
+  faults { png with format := .avif } (picture (plain 8 8 (gray 128))) (still (.photo smooth)) (frames [plain 8 8 (gray 128)] [plain 8 8 (gray 128)])
 
 end Kotsubu.Spec.Examples

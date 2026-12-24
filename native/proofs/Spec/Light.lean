@@ -44,12 +44,14 @@ def Light.color (p : Light) : Color :=
 
 /-- Is this the pixel for a light which is almost p? Each number of p may be wrong by as
     much as the one of `off`. Some sums are no light: they can have less than nothing, or
-    more than alpha. Then the nearest possible level counts. -/
+    more than alpha. Then the nearest possible level counts. Without any light of a color, its
+    level is 0. -/
 def Color.stands (c : Color) (p off : Light) : Bool :=
   let within (level : UInt8) (low high : Rat) : Bool :=
     clamp 0 255 low - 1 / 2 ≤ level.toNat && level.toNat ≤ clamp 0 255 high + 1 / 2
   let color (level : UInt8) (x off' : Rat) : Bool :=
-    within level (255 * (x - off') / (p.a + off.a)) (if p.a ≤ off.a then 255 else 255 * (x + off') / (p.a - off.a))
+    within level (255 * (x - off') / (p.a + off.a))
+      (if x + off' ≤ 0 then 0 else if p.a ≤ off.a then 255 else 255 * (x + off') / (p.a - off.a))
   within c.a (p.a - off.a) (p.a + off.a) &&
   (c.a = 0 || (color c.r p.r off.r && color c.g p.g off.g && color c.b p.b off.b))
 

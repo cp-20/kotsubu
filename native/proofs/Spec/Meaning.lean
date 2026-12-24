@@ -141,7 +141,7 @@ theorem level_inside (v : UInt8) : (0 : Rat) ≤ v.toNat ∧ (v.toNat : Rat) ≤
 theorem stands_channel {x a e d background : Rat} {v b : UInt8} (light : 0 ≤ x ∧ x ≤ a ∧ a ≤ 255) (off : 0 ≤ e ∧ 0 ≤ d)
     (alpha : clamp 0 255 (a - d) - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ clamp 0 255 (a + d) + 1 / 2)
     (color : b = 0 ∨ (clamp 0 255 (255 * (x - e) / (a + d)) - 1 / 2 ≤ v.toNat ∧
-      (v.toNat : Rat) ≤ clamp 0 255 (if a ≤ d then 255 else 255 * (x + e) / (a - d)) + 1 / 2))
+      (v.toNat : Rat) ≤ clamp 0 255 (if x + e ≤ 0 then 0 else if a ≤ d then 255 else 255 * (x + e) / (a - d)) + 1 / 2))
     (inside : 0 ≤ background ∧ background ≤ 255) :
     distance (behind (v.toNat * b.toNat / 255) b.toNat background) (behind x a background) ≤ 1 + e + 2 * d := by
   have level := level_inside b
@@ -179,6 +179,10 @@ theorem stands_channel {x a e d background : Rat} {v b : UInt8} (light : 0 ≤ x
         have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt some)
         grind
       · split
+        · have : clamp 0 255 (0 : Rat) = 0 := rfl
+          rw [this]
+          grind
+        split
         · have := Rat.mul_nonneg (a := (clamp 0 255 (255 : Rat))) (b := d - a) (clamp_inside _).1 (by grind)
           grind
         · rename_i more
@@ -341,25 +345,42 @@ theorem Weights.at_sum (w : Weights) {n : Nat} (inside : w.first + w.values.leng
   rw [this]
   exact (sum_cast _).symm
 
-/-- **How far a mean with whole weights can be from the one with the exact kernel**, for the
-    samples of a row or a column: about half of what the samples go up and down, divided by
+theorem upto_add (f g : Nat → Rat) (m : Nat) : upto (fun j => f j + g j) m = upto f m + upto g m := total_add ..
+
+theorem upto_mul (c : Rat) (f : Nat → Rat) (m : Nat) : upto (fun j => c * f j) m = c * upto f m := total_mul ..
+
+theorem upto_positive {f : Nat → Rat} {m : Nat} (h : ∀ j, j < m → 0 ≤ f j) : 0 ≤ upto f m := by
+  induction m with
+  | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
+  | succ m ih =>
+    have := ih fun j hj => h j (by omega)
+    have := h m (by omega)
+    rw [upto_succ]
+    grind
+
+theorem upto_div (f : Nat → Rat) (c : Rat) (m : Nat) : upto (fun j => f j / c) m = upto f m / c := by
+  induction m with
+  | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
+  | succ m ih => rw [upto_succ, upto_succ, ih]; grind
+
+/-- **How far a Lanczos mean with whole weights can be from the one with the exact kernel**, for
+    the samples of a row or a column: about half of what the samples go up and down, divided by
     the sum of all weights. Flat areas have no error at all. -/
-theorem Weights.right_close {w : Weights} {k : Kernel} {a : Axis} {i least : Nat} (right : w.right k a i least = true) (some : 1 ≤ least)
-    (shares : 0 < upto (k.share a i) a.samples) (v : Nat → Rat) :
+theorem Weights.lanczos_close {w : Weights} {a : Axis} {i least : Nat} (right : w.right .lanczos a i least = true) (some : 1 ≤ least)
+    (shares : 0 < upto (Kernel.lanczos.share a i) a.samples) (v : Nat → Rat) :
     distance (upto (fun j => v j * w.at j) a.samples / w.sum)
-      (upto (fun j => v j * k.share a i j) a.samples / upto (k.share a i) a.samples) ≤ 0.501 / w.sum * variation v a.samples := by
+      (upto (fun j => v j * Kernel.lanczos.share a i j) a.samples / upto (Kernel.lanczos.share a i) a.samples) ≤
+      0.501 / w.sum * variation v a.samples := by
   simp only [Weights.right, Bool.and_eq_true, decide_eq_true_eq] at right
   obtain ⟨⟨least, inside⟩, near⟩ := right
+  let k := Kernel.lanczos
   have positive : 0 < (w.sum : Rat) := by
     have : (0 : Int) < w.sum := by omega
     exact_mod_cast this
   have zero : (w.sum : Rat) ≠ 0 := by grind
   have none : upto (k.share a i) a.samples ≠ 0 := by grind
   have whole := w.at_sum inside
-  have parts (f : Nat → Rat) (c : Rat) (m : Nat) : upto (fun j => f j / c) m = upto f m / c := by
-    induction m with
-    | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; grind
-    | succ m ih => rw [upto_succ, upto_succ, ih]; grind
+  have parts := upto_div
   have close := weighted_close (v := v) (a := fun j => (w.at j : Rat) / w.sum) (b := fun j => k.share a i j / upto (k.share a i) a.samples)
     (n := a.samples) (most := 0.501 / w.sum) (fun m hm => by
       rw [parts, parts]
@@ -382,6 +403,184 @@ theorem Weights.right_close {w : Weights} {k : Kernel} {a : Axis} {i least : Nat
     funext j
     grind
   rwa [pull, pull] at close
+
+/-- All weights of an average belong to one number. -/
+theorem inProportion_unit {shares weights : List Rat} (right : inProportion shares weights = true) :
+    ∃ unit : Rat, ∀ s w, (s, w) ∈ shares.zip weights →
+      (s = 0 → w = 0) ∧ (s ≠ 0 → (w - 1 / 2) / s < unit ∧ unit < (w + 1 / 2) / s) := by
+  unfold inProportion at right
+  simp only [Bool.and_eq_true] at right
+  obtain ⟨zero, limits⟩ := right
+  split at limits
+  · rename_i low high hlow hhigh
+    have less := of_decide_eq_true limits
+    refine ⟨(low + high) / 2, fun s w mem => ⟨fun none => ?_, fun some => ?_⟩⟩
+    · have := List.all_eq_true.mp zero (s, w) mem
+      simpa [none] using this
+    · have used : (s, w) ∈ (shares.zip weights).filter fun (share, _) => share ≠ 0 :=
+        List.mem_filter.mpr ⟨mem, by simpa using some⟩
+      have a := (List.max?_eq_some_iff.mp hlow).2 ((w - 1 / 2) / s) (List.mem_map.mpr ⟨(s, w), used, rfl⟩)
+      have b := (List.min?_eq_some_iff.mp hhigh).2 ((w + 1 / 2) / s) (List.mem_map.mpr ⟨(s, w), used, rfl⟩)
+      constructor <;> grind
+  · exact absurd limits (by decide)
+
+/-- Is there a border at x between two parts of sample j? -/
+def border (x : Rat) (j : Nat) : Rat := if j ≤ x ∧ x < j + 1 then 1 else 0
+
+theorem border_once (x : Rat) (n : Nat) : upto (border x) n ≤ 1 := by
+  have : upto (border x) n ≤ if x < n then 1 else 0 := by
+    induction n with
+    | zero => simp only [upto, List.range_zero, List.map_nil, total_nil]; split <;> grind
+    | succ n ih =>
+      rw [upto_succ]
+      have : ((n + 1 : Nat) : Rat) = n + 1 := by simp
+      rw [this]
+      generalize upto (border x) n = sum at *
+      unfold border
+      split at ih <;> split <;> split <;> grind
+  split at this <;> grind
+
+/-- An average covers a sample completely, or not at all, or it begins or ends in it. -/
+theorem average_share (a : Axis) (i j : Nat) :
+    let s := Kernel.average.share a i j
+    0 ≤ s ∧ s ≤ 1 ∧ (s = 0 ∨ s = 1 ∨ 1 ≤ border (a.first + i * a.step) j + border (a.first + i * a.step + a.step) j) := by
+  simp only [Kernel.share, border]
+  grind
+
+/-- **How far an average with whole weights can be from the exact one**: at most 4 levels if the
+    weights only have a sum of 128, and black meets white. Only the two samples at the ends of a
+    pixel can count too much, or too little. Flat areas have no error at all. -/
+theorem Weights.average_close {w : Weights} {a : Axis} {i least : Nat} (right : w.right .average a i least = true) (some : 1 ≤ least)
+    (shares : 0 < upto (Kernel.average.share a i) a.samples) {v : Nat → Rat} {low high : Rat}
+    (values : ∀ j, j < a.samples → low ≤ v j ∧ v j ≤ high) :
+    distance (upto (fun j => v j * w.at j) a.samples / w.sum)
+      (upto (fun j => v j * Kernel.average.share a i j) a.samples / upto (Kernel.average.share a i) a.samples) ≤
+      2 * (high - low) / w.sum := by
+  simp only [Weights.right, Bool.and_eq_true, decide_eq_true_eq] at right
+  obtain ⟨⟨least, inside⟩, near, _⟩ := right
+  have positive : 0 < (w.sum : Rat) := by
+    have : (0 : Int) < w.sum := by omega
+    exact_mod_cast this
+  have sum := w.at_sum inside
+  have share := average_share a i
+  generalize Kernel.average.share a i = s at *
+  generalize a.samples = n at *
+  generalize a.first + i * a.step = left at *
+  let ends (j : Nat) : Rat := border left j + border (left + a.step) j
+  have share (j : Nat) : 0 ≤ s j ∧ s j ≤ 1 ∧ (s j = 0 ∨ s j = 1 ∨ 1 ≤ ends j) := share j
+  have ends0 (j : Nat) : 0 ≤ ends j := by simp only [ends, border]; grind
+  -- The whole weights are close to one number times the shares.
+  obtain ⟨unit, units⟩ := inProportion_unit near
+  have units (j : Nat) (hj : j < n) :
+      (s j = 0 → (w.at j : Rat) = 0) ∧ (s j ≠ 0 → w.at j - 1 / 2 < unit * s j ∧ unit * s j < w.at j + 1 / 2) := by
+    have := units (s j) (w.at j) (by
+      rw [List.zip_map']
+      exact List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩)
+    refine ⟨this.1, fun some => ?_⟩
+    have pos : 0 < s j := by have := (share j).1; grind
+    obtain ⟨lower, upper⟩ := this.2 some
+    have lower := Rat.mul_lt_mul_of_pos_right lower pos
+    have upper := Rat.mul_lt_mul_of_pos_right upper pos
+    rw [Rat.div_mul_cancel some] at lower upper
+    exact ⟨lower, upper⟩
+  -- If a sample counts completely, all such samples have its weight.
+  have errors : ∃ c : Rat, ∀ j, j < n → distance (w.at j - c * s j) 0 ≤ ends j := by
+    by_cases whole : ∃ j, j < n ∧ s j = 1
+    · obtain ⟨k, hk, one⟩ := whole
+      refine ⟨w.at k, fun j hj => ?_⟩
+      have near := (units k hk).2 (by grind)
+      rw [one, Rat.mul_one] at near
+      obtain ⟨zero, some⟩ := units j hj
+      have := ends0 j
+      rw [distance_le]
+      rcases (share j).2.2 with none | all | border
+      · rw [none, zero none]
+        constructor <;> grind
+      · have := some (by grind)
+        rw [all, Rat.mul_one] at this
+        have same : w.at j = w.at k := by
+          have less : ((w.at j : Int) : Rat) < ((w.at k + 1 : Int) : Rat) := by rw [Rat.intCast_add]; grind
+          have more : ((w.at k : Int) : Rat) < ((w.at j + 1 : Int) : Rat) := by rw [Rat.intCast_add]; grind
+          have less := Rat.intCast_lt_intCast.mp less
+          have more := Rat.intCast_lt_intCast.mp more
+          omega
+        rw [all, same]
+        constructor <;> grind
+      · by_cases none : s j = 0
+        · rw [none, zero none]
+          constructor <;> grind
+        · have := some none
+          have a := Rat.mul_nonneg (a := unit - w.at k + 1 / 2) (b := s j) (by grind) (share j).1
+          have b := Rat.mul_nonneg (a := w.at k - unit + 1 / 2) (b := s j) (by grind) (share j).1
+          have := (share j).2.1
+          constructor <;> grind
+    · refine ⟨unit, fun j hj => ?_⟩
+      obtain ⟨zero, some⟩ := units j hj
+      have := ends0 j
+      rw [distance_le]
+      by_cases none : s j = 0
+      · rw [none, zero none]
+        constructor <;> grind
+      · have := some none
+        rcases (share j).2.2 with zero | all | border
+        · exact absurd zero none
+        · exact absurd ⟨j, hj, all⟩ whole
+        · constructor <;> grind
+  obtain ⟨c, errors⟩ := errors
+  -- Whatever all samples have in common makes no difference, so only their distance to the mean counts.
+  have some : 0 < n := by
+    cases n with
+    | zero => simp only [upto, List.range_zero, List.map_nil, total_nil] at shares; grind
+    | succ n => omega
+  have wide : 0 ≤ high - low := by have := values 0 some; grind
+  let mean := upto (fun j => v j * s j) n / upto s n
+  have exact' : upto (fun j => v j * s j) n = mean * upto s n := (Rat.div_mul_cancel (by grind)).symm
+  have between : low ≤ mean ∧ mean ≤ high := by
+    have a := upto_positive (f := fun j => v j * s j + (-low) * s j) (m := n) fun j hj => by
+      have := Rat.mul_nonneg (a := v j - low) (b := s j) (by have := values j hj; grind) (share j).1
+      grind
+    have b := upto_positive (f := fun j => high * s j + (-1) * (v j * s j)) (m := n) fun j hj => by
+      have := Rat.mul_nonneg (a := high - v j) (b := s j) (by have := values j hj; grind) (share j).1
+      grind
+    rw [upto_add, upto_mul, exact'] at a
+    rw [upto_add, upto_mul, upto_mul, exact'] at b
+    constructor
+    · refine Rat.le_of_mul_le_mul_right ?_ shares
+      grind
+    · refine Rat.le_of_mul_le_mul_right ?_ shares
+      grind
+  have parts : upto (fun j => (w.at j - c * s j) * (v j - mean)) n = upto (fun j => v j * w.at j) n - mean * w.sum := by
+    have : (fun j => (w.at j - c * s j) * (v j - mean)) =
+        fun j => v j * w.at j + ((-mean) * w.at j + ((-c) * (v j * s j) + (c * mean) * s j)) := by funext j; grind
+    rw [this, upto_add, upto_add, upto_add, upto_mul, upto_mul, upto_mul, sum, exact']
+    grind
+  have most : distance (upto (fun j => (w.at j - c * s j) * (v j - mean)) n) 0 ≤ 2 * (high - low) := by
+    have := upto_bounded (f := fun j => (w.at j - c * s j) * (v j - mean)) (g := fun j => (high - low) * ends j) (n := n)
+      fun j hj => by
+        have a := distance_mul (b := v j - mean) (errors j hj)
+        have b : distance (v j - mean) 0 ≤ high - low := by
+          have := values j hj
+          rw [distance_le]
+          constructor <;> grind
+        have := Rat.mul_nonneg (a := high - low - distance (v j - mean) 0) (b := ends j) (by grind) (ends0 j)
+        grind
+    rw [upto_mul] at this
+    have two : upto ends n ≤ 2 := by
+      have first := border_once left n
+      have last := border_once (left + a.step) n
+      show upto (fun j => border left j + border (left + a.step) j) n ≤ 2
+      rw [upto_add]
+      grind
+    have := Rat.mul_nonneg (a := high - low) (b := 2 - upto ends n) wide (by grind)
+    grind
+  rw [parts] at most
+  show distance (_ / _) mean ≤ _
+  rw [distance_le] at most ⊢
+  constructor
+  · refine Rat.le_of_mul_le_mul_right ?_ positive
+    grind
+  · refine Rat.le_of_mul_le_mul_right ?_ positive
+    grind
 
 /- ---- Losses ---- -/
 

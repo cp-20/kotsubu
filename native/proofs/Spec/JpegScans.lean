@@ -60,6 +60,8 @@ structure Scan extends Band where
   progressive : Bool
   /-- How many bits each sample has: 8 or 12 -/
   bits : Nat
+  /-- Do those rules count, too, that no decoder needs? -/
+  strict : Bool := false
 
 /- ---- One square ---- -/
 
@@ -235,12 +237,14 @@ def Scan.next (s : Scan) (data : File) (m : Memory) (p : Place) : Read Memory :=
 
 /-- The squares of a restart interval (E.2.4). Its data ends with its last byte.
     Encoders should fill up this byte with ones (F.1.2.3), but some don't. Like
-    libjpeg, this definition doesn't look at these bits. -/
+    libjpeg, usual readers don't look at these bits. -/
 def Scan.interval (s : Scan) (data : File) (places : List Place) (squares : Array Squares) : Read (Array Squares) := do
   let m ← places.foldlM (s.next data) { before := squares.map fun _ => 0, squares }
   rule "a common end of squares is inside of a restart interval" (m.ends = 0)
   -- A few cameras write more. Many programs show such pictures, but libjpeg warns.
   rule "there is nothing behind the last square of a restart interval" ((m.bit + 7) / 8 = data.size)
+  let rest := 8 * data.size - m.bit
+  rule "the last byte is filled up with ones" (!s.strict || (← highBits data m.bit rest) + 1 = 2 ^ rest)
   return m.squares
 
 /-- All restart intervals of a scan (E.2.3). Each has n MCUs, except that the last

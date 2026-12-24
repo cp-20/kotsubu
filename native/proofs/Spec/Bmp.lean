@@ -47,7 +47,7 @@ structure Header where
   /-- biClrUsed: the number of colors in the table, or 0 for all that are possible -/
   colors : Nat := 0
 
-/-- The numbers of bits which a header allows. (Windows CE also had 2.) -/
+/-- The numbers of bits which a header allows -/
 def Header.depths (h : Header) : List Nat :=
   match h.compression with
   | 0 => if h.size = 12 then [1, 4, 8, 24] else [1, 4, 8, 16, 24, 32]
@@ -66,14 +66,15 @@ def Header.depths (h : Header) : List Nat :=
     larger headers. -/
 def header (f : File) : Read Header := do
   rule "the file starts with BM" (hasAt f 0 (ascii "BM"))
+  -- Both headers have at least 26 bytes.
+  rule "nothing is missing at the end" (26 ≤ f.size)
   let start ← little f 10 4
   let size ← little f 14 4
   supported "BMP from OS/2 2.x" (size < 16 || 64 < size || [40, 52, 56].contains size)
   rule "the header has one of the known sizes" ([12, 40, 52, 56, 108, 124].contains size)
+  rule "nothing is missing at the end" (14 + size ≤ f.size)
   let old := size = 12
   let compression ← if old then pure 0 else little f 30 4
-  -- Number 4 is BI_JPEG, or RLE24 from OS/2. Number 5 is BI_PNG.
-  supported "BMP with JPEG, PNG or RLE24 data" (compression ≠ 4 && compression ≠ 5)
   rule "there is one plane" ((← little f (if old then 22 else 26) 2) = 1)
   let height ← if old then little f 20 2 else little f 22 4
   -- A negative height
@@ -85,6 +86,9 @@ def header (f : File) : Read Header := do
     bits := ← little f (if old then 24 else 28) 2
     colors := ← if old then pure 0 else little f 46 4 }
   rule "the picture has a width and a height" (0 < h.w && h.w < 2 ^ 31 && 0 < h.h)
+  -- Number 4 is BI_JPEG, or RLE24 from OS/2. Number 5 is BI_PNG.
+  supported "BMP with JPEG, PNG or RLE24 data" (compression ≠ 4 && compression ≠ 5)
+  supported "BMP from Windows CE with 2 bits for each pixel" (compression ≠ 0 || h.bits ≠ 2)
   rule "the compression allows this number of bits" (h.depths.contains h.bits)
   rule "compressed rows go from the bottom to the top" (!h.down || h.compression ≠ 1 && h.compression ≠ 2)
   return h
@@ -236,8 +240,8 @@ def Header.runs (h : Header) (f : File) (colors : Colors) : (most : Nat) → (i 
     | (.endOfLine, next) => h.runs f colors most next { p with x := 0, y := p.y + 1 }
     | (.endOfBitmap, _) => return p.pixels
     | (.delta right up, next) => do
-      rule "a delta stays inside of the picture" (p.x + right ≤ h.w && p.y + up ≤ h.h)
-      h.runs f colors most next { p with x := p.x + right, y := p.y + up }
+      rule "a delta stays inside of its row" (p.x + right ≤ h.w)
+      h.runs f colors most next { p with x := p.x + right, y := min h.h (p.y + up) }
 
 /-- A picture with BI_RLE8 or BI_RLE4. Codes can leave out pixels, and the document
     doesn't say what these show. They are transparent in browsers, have the first

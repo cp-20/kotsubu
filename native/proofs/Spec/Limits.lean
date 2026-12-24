@@ -10,44 +10,53 @@ namespace Kotsubu.Spec
 
 /- ---- Sources ---- -/
 
-/-- Is it of a kind that needs much more memory than other photos? -/
+/-- Is it of a kind that needs much more memory than other photos? Then a program keeps all
+    levels while it reads the file. -/
 def Photo.rare (p : Photo) : Bool :=
   let first := (p.components.head?.map fun c => (c.across, c.down)).getD (1, 1)
-  p.scans > 1 && (p.bits != 8 || p.scans > 128 || p.components.any fun c =>
+  (p.progressive || p.scans > 1) && (p.bits != 8 || p.scans > 128 || p.components.any fun c =>
     c.across > 2 || c.down > 2 || first.1 < c.across || first.2 < c.down)
 
-/-- The lower and the upper limit for the pixels of a source.
+/-- The most pixels in a source that every program for this contract can read.
 
-    The limits for TIFF, AVIF and HEIC in docs/api.md also depend on how these files are
-    made, which isn't defined here. So there is no lower one. -/
-def Movie.limits (m : Movie) : Nat × Nat :=
+    For TIFF, AVIF and HEIC, docs/api.md has limits which depend on how these files are made.
+    That isn't defined here, so nothing is sure about them. An SVG file can need any amount
+    of memory. -/
+def Movie.sure (m : Movie) : Nat :=
   let moving := m.steps.length > 1
   match m.kind with
-  | .jpeg =>
-    let rare := m.steps.any fun s => match s.image with | .photo p => p.rare | _ => false
-    (if rare then 2097152 else 52428800, 52428800)
-  | .png => if moving || m.cover then (2097152, 2097152) else (12000000, 16777216)
-  | .webp => if moving then (2097152, 6000000) else (12000000, 12000000)
-  | .gif => if moving then (2097152, 12000000) else (12000000, 12000000)
-  | .bmp => (4194304, 4194304)
-  | .tiff | .avif | .heic => (0, 4194304)
-  | .svg => (0, 2097152)
+  -- What another program tells about a photo doesn't say whether it's a rare one.
+  | .jpeg => if m.steps.all fun s => match s.image with | .photo p => !p.rare | _ => false then 52428800 else 2097152
+  | .png => if moving || m.cover then 2097152 else 12000000
+  | .webp | .gif => if moving then 2097152 else 12000000
+  | .bmp => 4194304
+  | .tiff | .avif | .heic | .svg => 0
+
+/-- The most pixels that any program may read. An SVG file has as many as its result. -/
+def Kind.most (k : Kind) (moving : Bool) : Nat :=
+  match k with
+  | .jpeg => 52428800
+  | .png => if moving then 2097152 else 16777216
+  | .webp => if moving then 6000000 else 12000000
+  | .gif => 12000000
+  | .bmp | .tiff | .avif | .heic => 4194304
+  | .svg => 2097152
 
 /-- The bytes that a file of any kind can have -/
 def mostBytes : Nat := 8 * 2 ^ 20
 
-/-- Can a source have this many pixels, or fewer? -/
-def Request.within (r : Request) (source : Movie) (pixels : Nat) : Bool :=
-  let frames := source.steps.length
-  r.file.size ≤ (if source.kind = .svg then 2 ^ 20 else mostBytes) &&
-  source.w ≤ 8192 && source.h ≤ 8192 && source.w * source.h ≤ pixels &&
-  (frames = 1 || (frames ≤ 1000 && frames * (source.w * source.h) ≤ 2 ^ 26))
+/-- Can there be such a source, if pictures have at most so many pixels? -/
+def Request.within (r : Request) (kind : Kind) (w h frames pixels : Nat) : Bool :=
+  r.file.size ≤ (if kind = .svg then 2 ^ 20 else mostBytes) &&
+  1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
+  (frames = 1 || ([.png, .gif, .webp, .avif].contains kind && 2 ≤ frames && frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 26))
 
-/-- Can every program for this contract read a source of this size? -/
-def Request.sure (r : Request) (source : Movie) : Bool := r.within source source.limits.1
+/-- Can every program read a source of this size? -/
+def Request.sure (r : Request) (m : Movie) : Bool := r.within m.kind m.w m.h m.steps.length m.sure
 
 /-- May any of them read it? -/
-def Request.allowed (r : Request) (source : Movie) : Bool := r.within source source.limits.2
+def Request.allowed (r : Request) (m : Movie) : Bool :=
+  r.within m.kind m.w m.h m.steps.length (m.kind.most (m.steps.length > 1 || m.cover))
 
 /- ---- Results ---- -/
 
@@ -77,9 +86,9 @@ def Format.most (f : Format) (w h : Nat) : Nat :=
 def Job.sure (job : Job) (source : Movie) : Bool :=
   let (w, h) := job.size source
   let frames := source.steps.length
-  let profile := (source.profile.map (·.size)).getD 0
+  let profile := ((job.profile source).map (·.size)).getD 0
   job.toRequest.sure source && job.holds w h frames &&
   (frames = 1 || ((job.format != .avif || (w ≤ 512 && h ≤ 512)) &&
-    frames * job.format.most w h + min profile (2 ^ 18) ≤ mostAnimation - 1024))
+    frames * job.format.most w h + profile ≤ mostAnimation - 1024))
 
 end Kotsubu.Spec

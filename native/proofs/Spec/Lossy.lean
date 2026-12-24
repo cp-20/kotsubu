@@ -11,12 +11,13 @@ steps, and larger ones make smaller files.
 
 Rounding strengths to whole steps is the only loss. So this is what makes a
 lossy result right: **no strength in the file is further from the exact one than a
-part of a step.** The nearest level would be up to half of a step away. JPEG has
-to have this one. In WebP files, 2 / 3 of a step are allowed, because our encoder
-prefers smaller levels. The rule only looks at the distance: it would also allow a
-larger level that is as far away. Our encoder never takes such a level, which needs
-more room in the file, but the picture has the same quality with it.
-Spec/Meaning.lean says what the distances mean for pixels. -/
+part of a step.** A JPEG level has to be the nearest one, up to the precision of a
+transform: some strength within 0.3 of the exact one has it as its nearest level. In
+WebP files, 2 / 3 of a step are allowed, because our encoder prefers smaller levels.
+
+So these rules say how much a picture can lose at most. They don't choose between two
+levels that are both near enough. Our encoder never takes the larger one, which needs
+more room in the file. Spec/Meaning.lean says what the distances mean for pixels. -/
 
 namespace Kotsubu.Spec
 
@@ -137,7 +138,8 @@ def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
   (if color then colorTable else brightnessTable).map fun step => max 1 (min 255 ((step * percent + 50) / 100))
 
-/-- libjpeg takes the nearest level. Its transform is precise to 0.3. -/
+/-- The nearest level is at most half of a step away. libjpeg's transform is precise to
+    0.3. -/
 def jpegPrecision : Precision := fun step _ => step / 2 + 0.3
 
 /-- cos (k · π / 16). All but one of these are rounded to 64 bits. The one for 7 is

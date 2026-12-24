@@ -51,16 +51,20 @@ structure Photo where
   /-- All parts of the file with levels -/
   scans : Nat := 1
 
+/-- The distance between two whole samples, on a scale up to 255 -/
+def Photo.unit (p : Photo) : Rat := 255 / (2 ^ p.bits - 1 : Nat)
+
 def Photo.across (p : Photo) : Nat := (p.components.map (·.across)).foldl max 1
 def Photo.down (p : Photo) : Nat := (p.components.map (·.down)).foldl max 1
 
 /-- A lossy result may leave out the scans of a component which only add last
     bits, if its steps are small enough. Without this bit, a level is one closer to
     zero, or the same. So the strength of a wave changes by at most a step, and the
-    mean of the squared changes in a square of 8 × 8 samples is at most the sum of
-    the squared steps / 64 (T.81, A.3.3). This has to be at most 2. It's the change
-    of the exact sums of waves. Rounding them to samples comes on top of that. With
-    n × n samples for a square, only the n longest waves in each direction count. -/
+    mean of the squared changes in a square of 8 × 8 samples is the sum of the
+    squared steps / 64 at most (T.81, A.3.3). This has to be at most 2. A single
+    sample can change by more, and rounding all of them to whole numbers comes on top
+    of that. With n × n samples for a square, only the n longest waves in each
+    direction count. -/
 def Component.fine (c : Component) (n : Nat) : Bool :=
   let waves := (List.range 64).filter fun k => k % 8 < n && k / 8 < n && c.refined[k]!
   (waves.map fun k => c.steps[k]! ^ 2).sum ≤ 2 * 64
@@ -104,6 +108,18 @@ def Space.light (s : Space) (values : List Rat) : Light :=
     printed inverted (255 - c.r) (255 - c.g) (255 - c.b) k
   | _, _ => default
 
+/-- How far a decoder may be from the exact color, in levels, before it takes the nearest
+    ones. `planes` says how far the value of each component may be off. Mixing them with
+    whole numbers changes a color by less than 0.04. -/
+def Space.off (s : Space) (planes : List Rat) : Rat :=
+  let mixed (y cb cr : Rat) := y + max (1.402 * cr) (max (0.345 * cb + 0.715 * cr) (1.772 * cb)) + 0.04
+  match s, planes with
+  | .ycc, [y, cb, cr] => mixed y cb cr
+  | .cmyk _, [c, m, y, k] => max c (max m y) + k
+  -- The first three make a color with whole numbers, before the black ink comes.
+  | .ycck _, [y, cb, cr, k] => mixed y cb cr + 1 / 2 + k
+  | _, values => values.foldl max 0
+
 /-- A plane with a value for every pixel. If a component has fewer samples, each
     of them stands for `right` pixels in a row, and `down` in a column. -/
 structure Plane where
@@ -112,9 +128,13 @@ structure Plane where
   down : Nat
   smooth : Bool
 
-/-- The pixels of a picture with these planes -/
-def Space.pixels (s : Space) (w h : Nat) (planes : List Plane) : Grid Light :=
-  .make w h fun x y => s.light (planes.map fun p => p.samples.sample p.right p.down p.smooth x y)
+/-- The pixels of a picture with these planes, and how far a decoder may be off. If it makes
+    a value from several samples, it takes the nearest whole one. `unit` is the distance
+    between these. -/
+def Space.pixels (s : Space) (w h : Nat) (unit : Rat) (planes : List Plane) : Grid (Light × Rat) :=
+  .make w h fun x y =>
+    let values := planes.map fun p => p.samples.sample p.right p.down p.smooth x y
+    (s.light values, s.off (values.map fun v => if (v / unit).den = 1 then 0 else unit / 2))
 
 /- ---- Lossy WebP ---- -/
 
@@ -154,18 +174,24 @@ structure Video where
   simple : Bool
   sharpness : Nat
 
-/-- The pixels of planes in WebP's range, whose colors have half the size -/
-def videoLight (y u v : Grid Rat) (smooth : Bool) : Grid Light :=
-  .make y.w y.h fun i j => (Ycc.mk (y.at i j) (u.sample 2 2 smooth i j) (v.sample 2 2 smooth i j)).full.light
+/-- The pixels of planes in WebP's range, whose colors have half the size, and how far a
+    decoder may be off -/
+def videoLight (y u v : Grid Rat) (smooth : Bool) : Grid (Light × Rat) :=
+  .make y.w y.h fun i j =>
+    let c : Ycc := ⟨y.at i j, u.sample 2 2 smooth i j, v.sample 2 2 smooth i j⟩
+    let off (color : Rat) : Rat := if color.den = 1 then 0 else 1 / 2 * 255 / 224
+    (c.full.light, Space.ycc.off [0, off c.cb, off c.cr])
 
 /-- A pixel with less alpha -/
 def Light.fade (p : Light) (a : Rat) : Light := ⟨p.r * a / 255, p.g * a / 255, p.b * a / 255, p.a * a / 255⟩
 
-def Video.light (v : Video) (smooth : Bool) : Grid Light :=
+def Video.light (v : Video) (smooth : Bool) : Grid (Light × Rat) :=
   let colors := videoLight v.y.exact v.u.exact v.v.exact smooth
   match v.alpha with
   | none => colors
-  | some alpha => .make v.w v.h fun i j => (colors.at i j).fade (alpha.at i j).toNat
+  | some alpha => .make v.w v.h fun i j =>
+    let (color, off) := colors.at i j
+    (color.fade (alpha.at i j).toNat, off)
 
 /- ---- All formats ---- -/
 
