@@ -201,6 +201,44 @@ PROMISE(needs(n >= 0 && object(p, n)))
 	return memcmp(p, p, n);
 }
 
+/* Only the promise reads what isn't there, and it doesn't matter. */
+int
+good_promise(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0) gives(returned || p[n] == table[n]))
+{
+	return 1;
+}
+
+int
+bad_promise(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0) gives(returned || p[n] == table[n]))
+{
+	return 0;
+}
+
+/* The code behind a promise is checked again. */
+int
+bad_read(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0 && n <= 5))
+{
+	int sum = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, sum)
+		sum ^= p[i];
+	return sum;
+}
+
+int
+good_read(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0 && n <= 4))
+{
+	int sum = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, sum)
+		sum ^= p[i];
+	return sum;
+}
+
 /* The parameter hides the variable with this name. */
 void
 good_hidden(int (*state)[2])

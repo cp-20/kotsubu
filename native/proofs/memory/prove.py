@@ -9,10 +9,10 @@
 
 Each function gets any arguments which it accepts according to its PROMISE in
 the source, and static variables have any value. The proof covers every read
-and write, integer overflows, and that its loops end. Calls of functions with
-a PROMISE count as if they did anything which that allows. Functions without
-one are part of the proofs of their callers. So the promises are the only
-thing that the proofs share.
+and write of the code, integer overflows, and that its loops end. Calls of
+functions with a PROMISE count as if they did anything which that allows.
+Functions without one are part of the proofs of their callers. So the promises
+are the only thing that the proofs share.
 
 A promise that nothing can satisfy would make everything true. So the end of
 each function also has to be within reach. faults.c has faults that have to be

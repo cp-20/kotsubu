@@ -4,8 +4,17 @@
 #pragma once
 
 #ifdef CBMC
-#define PROMISE(...) __VA_ARGS__
-#define LOOP(...) __VA_ARGS__
+#define PROMISE(...) UNCHECKED(__VA_ARGS__)
+#define LOOP(...) UNCHECKED(__VA_ARGS__)
+/* What a promise itself reads and calculates isn't checked, only the code is. If
+ * something isn't there, its value is unknown. So a function can't prove
+ * anything about it, and its callers learn nothing. The checks would take most
+ * of the time: each one begins with all conditions in front of it. */
+#define UNCHECKED(...) _Pragma("CPROVER check push") \
+	_Pragma("CPROVER check disable \"pointer\"") _Pragma("CPROVER check disable \"pointer-primitive\"") \
+	_Pragma("CPROVER check disable \"pointer-overflow\"") _Pragma("CPROVER check disable \"bounds\"") \
+	_Pragma("CPROVER check disable \"signed-overflow\"") _Pragma("CPROVER check disable \"undefined-shift\"") \
+	_Pragma("CPROVER check disable \"div-by-zero\"") __VA_ARGS__ _Pragma("CPROVER check pop")
 /* Callers have to make sure of this. */
 #define needs(...) __CPROVER_requires(__VA_ARGS__)
 /* This is true afterwards. */
