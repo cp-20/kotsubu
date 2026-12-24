@@ -4,6 +4,9 @@ import { apngOf, chunk, riff } from "../../../test/inputs.mjs";
 
 export const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 
+// The list in parts of this size
+export const parts = (list, size) => many(Math.ceil(list.length / size), i => list.slice(size * i, size * (i + 1)));
+
 // Random numbers below n or between two others, random members of a list, something that happens so often, and random bytes
 export function chance(seed) {
     const some = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);

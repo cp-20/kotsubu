@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 (cd native/proofs && lake build show judge)
 # All of them, without the files that only have what they share
-[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs *.py | grep -vE '^(convert|programs|sources)\.mjs$|common\.py$' | sed 's/\.[a-z]*$//' | sort -u)
+[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs *.py | grep -vE '^(convert|libwebp|programs|sources)\.mjs$|common\.py$' | sed 's/\.[a-z]*$//' | sort -u)
 for name in "$@"; do
     echo "== $name"
     if [ "$name" = judge ]; then
@@ -15,11 +15,12 @@ for name in "$@"; do
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
             -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
     fi
-    # The decoder of libwebp, which has its own reader for containers. sharp uses the one of the demuxer.
-    if [ "$name" = webp ]; then
-        mkdir -p build/readers/webp
-        emcc -O2 "${BUILD_DIR:-native/build}/prefix/lib/libwebp.a" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node \
-            -sEXPORTED_FUNCTIONS=_malloc,_free,_WebPDecodeRGBA,_WebPFree -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/webp/libwebp.mjs
+    # libwebp with its own reader for containers and all settings of its encoder. sharp uses the reader of the demuxer.
+    if [ "$name" = webp ] || [ "$name" = vp8 ]; then
+        mkdir -p build/readers
+        prefix=${BUILD_DIR:-native/build}/prefix
+        emcc -O2 -Wall -Wextra -Werror -I"$prefix/include" native/test/readers/libwebp.c "$prefix"/lib/lib{webp,sharpyuv}.a -sALLOW_MEMORY_GROWTH=1 \
+            -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/libwebp.mjs
     fi
     if [ -f "native/test/readers/$name.mjs" ]; then
         node "native/test/readers/$name.mjs"

@@ -4,31 +4,25 @@
 // which sharp uses. ffmpeg has its own decoders for lossless pictures and for alpha, but it reads no animations.
 //
 // Most files come from writers/webp.mjs, others from the encoders of libwebp and of our package. The colors of lossy
-// pictures have a test of their own (vp8.py). This one only looks at their alpha.
+// pictures have a test of their own (vp8.mjs). This one only looks at their alpha.
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import { bySharp, check, defined, each, ffmpegStills, finish, light, oursMoving, reason } from "./programs.mjs";
-import { many, movie as randomMovie, pixels, pngFile } from "./sources.mjs";
+import { decoded } from "./libwebp.mjs";
+import { many, movie as randomMovie, parts, pixels, pngFile } from "./sources.mjs";
 import { anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
     randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, writeStream } from "./writers/webp.mjs";
-import library from "../../../build/readers/webp/libwebp.mjs";
 
 const { some, one, between, often } = random;
 const { animation, alpha } = flags;
 
 /* ---- The other decoders ---- */
 
-const libwebp = await library();
-function byLibwebp(file) {
-    const at = libwebp._malloc(file.length + 11), sizes = at + file.length + 3 & ~3;
-    libwebp.HEAPU8.set(file, at);
-    const found = libwebp._WebPDecodeRGBA(at, file.length, sizes, sizes + 4), [w, h] = libwebp.HEAP32.subarray(sizes >> 2);
-    const picture = found ? { w, h, screens: [Buffer.from(libwebp.HEAPU8.subarray(found, found + 4 * w * h))] } : null;
-    libwebp._WebPFree(found);
-    libwebp._free(at);
-    return picture;
-}
+const byLibwebp = file => {
+    const picture = decoded(file);
+    return picture && { w: picture.w, h: picture.h, screens: [picture.pixels] };
+};
 
 // The pixels from ffmpeg, or null. The colors of a lossless picture are exact, but the alpha of a lossy one only stays the
 // same in its own plane.
@@ -41,8 +35,6 @@ async function byFfmpeg(files) {
 const profileOf = file => sharp(file, { animated: true }).metadata().then(({ icc }) => icc ?? null, () => null);
 
 /* ---- Comparisons ---- */
-
-const parts = (list, size) => many(Math.ceil(list.length / size), i => list.slice(size * i, size * (i + 1)));
 
 // The colors multiplied with alpha, as in the definitions. If only alpha counts, all colors are black.
 const lights = (pixels, black) => parts([...pixels], 4).map(([r, g, b, a]) => black ? [0, 0, 0, a] : [r * a / 255, g * a / 255, b * a / 255, a]);

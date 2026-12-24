@@ -7,10 +7,9 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
-import { readPng } from "./sources.mjs";
+import { parts, readPng } from "./sources.mjs";
 
 const show = new URL("../../../build/native/lake/bin/show", import.meta.url).pathname;
-const parts = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(size * i, size * (i + 1)));
 
 // Give a function the names of files with this content, in a folder which is gone afterwards.
 async function named(files, run) {
@@ -128,9 +127,9 @@ export async function ffmpegStills(files, good, codec, { filter = "null", layout
 }
 
 // A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.
-export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe") {
+export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe", options = []) {
     return named([rgb], async ([name]) => {
-        if (await run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, "-f", muxer, `${name}.out`]) === null)
+        if (await run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, ...options, "-f", muxer, `${name}.out`]) === null)
             throw new Error(`ffmpeg can't write ${encoder} with ${layout}`);
         return readFileSync(`${name}.out`);
     });
