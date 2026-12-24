@@ -261,21 +261,22 @@ def areas (w h outW outH : α) : List (Blocks α) :=
 def profiles : List (Blocks α) := [⟨2, num mostProfile + 400⟩]
 
 /-- The structures of png-reader.c and zlib-reader.c, and what zlib_read() has written.
-    The first ZlibReader is for the profile. -/
+    The first ZlibReader is for the profile. Each one has a second block, for the end of the
+    last piece of the file. -/
 def pngReader (w : α) : List (Blocks α) :=
   [⟨1, 1500⟩,                                               -- png_reader_new()
-   ⟨2, 12000⟩,                                              -- zlib_new()
-   ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: begin()
+   ⟨4, 800⟩,                                                -- zlib_new()
+   ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
-   ⟨2, 8 * w + 32⟩]                                         -- lines
+   ⟨1, 2 * (8 * w + 17)⟩]                                   -- lines
 
-/-- png-reader.c. Small pictures stay as a whole for a while, others go to the resizer in
-    groups of eight rows. Without a resizer, these rows become the frame. -/
+/-- png-reader.c. Small pictures stay as a whole for a while. Others go to the resizer in
+    groups of eight rows, which never need more than that. Without a resizer, the pixels
+    become the frame. -/
 def readPng (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w ++             -- the file: convert() in core.mjs
-      [⟨1, 4 * (512 * 512) + 16⟩] ++                        -- scratch: begin()
-      resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], -- prepare()
-    [⟨1, 8 * (4 * w + 16)⟩]⟩]⟩                              -- scratch: begin()
+      [⟨1, 4 * (512 * 512) + 16⟩] ++                        -- pixels: start_rows()
+      resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
 /-- What png-reader.c leaves to libpng, see read_png() in codecs.c: two rows with up to 8
     bytes for each pixel, the state of zlib-ng, and tables for the gamma value -/

@@ -367,7 +367,7 @@ export const large = [
 
 // What some others need, in MB: with the least memory, and without an attempt to save some.
 export const exact = [
-    ["png", 3000, 2000, { width: 2000 }, 12.3, 26.2],
+    ["png", 3000, 2000, { width: 2000 }, 12.3, 25.9],
     ["gray", 3000, 2000, { width: 1000 }, 4.2, 7.4],
     ["noise", 1200, 1200, {}, 12.9, 17.2],
     ["noise", 1200, 1200, { quality: 100 }, 12.9, 40.6],
