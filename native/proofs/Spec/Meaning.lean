@@ -130,25 +130,27 @@ theorem channel_near {x a v b e d low high background : Rat}
   have a2 := Rat.mul_nonneg (a := v - low + 1 / 2) (b := b) (by grind) level.1
   constructor <;> grind
 
-theorem clamp_inside (x : Rat) : 0 ≤ clamp 0 255 x ∧ clamp 0 255 x ≤ 255 := by
-  unfold clamp
-  constructor <;> grind
-
 theorem level_inside (v : UInt8) : (0 : Rat) ≤ v.toNat ∧ (v.toNat : Rat) ≤ 255 :=
   ⟨Rat.natCast_nonneg, Rat.natCast_le_natCast.mpr (Nat.le_of_lt_succ v.toNat_lt)⟩
 
+theorem level_below {v : UInt8} (less : v ≠ 255) : (v.toNat : Rat) ≤ 254 := by
+  have : v.toNat ≠ 255 := fun same => less (UInt8.toNat_inj.mp same)
+  have := v.toNat_lt
+  exact_mod_cast (by omega : v.toNat ≤ 254)
+
+theorem level_above {v : UInt8} (some : v ≠ 0) : (1 : Rat) ≤ v.toNat := by
+  have : v.toNat ≠ 0 := fun same => some (UInt8.toNat_inj.mp same)
+  exact_mod_cast (by omega : 1 ≤ v.toNat)
+
 /-- The same for a color of `Color.stands`, which it says about three of them. -/
 theorem stands_channel {x a e d background : Rat} {v b : UInt8} (light : 0 ≤ x ∧ x ≤ a ∧ a ≤ 255) (off : 0 ≤ e ∧ 0 ≤ d)
-    (alpha : clamp 0 255 (a - d) - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ clamp 0 255 (a + d) + 1 / 2)
-    (color : b = 0 ∨ (clamp 0 255 (255 * (x - e) / (a + d)) - 1 / 2 ≤ v.toNat ∧
-      (v.toNat : Rat) ≤ clamp 0 255 (if x + e ≤ 0 then 0 else if a ≤ d then 255 else 255 * (x + e) / (a - d)) + 1 / 2))
+    (alpha : a - d - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ a + d + 1 / 2)
+    (color : b = 0 ∨ ((v = 255 ∨ 255 * (x - e) / (v.toNat + 1 / 2) ≤ a + d) ∧
+      (v = 0 ∨ a - d ≤ 255 * (x + e) / (v.toNat - 1 / 2))))
     (inside : 0 ≤ background ∧ background ≤ 255) :
     distance (behind (v.toNat * b.toNat / 255) b.toNat background) (behind x a background) ≤ 1 + e + 2 * d := by
   have level := level_inside b
-  have alpha : a - d - 1 / 2 ≤ b.toNat ∧ (b.toNat : Rat) ≤ a + d + 1 / 2 := by
-    unfold clamp at alpha
-    constructor <;> grind
-  rcases color with none | color
+  rcases color with none | ⟨least, most⟩
   · subst none
     have zero : ((0 : UInt8).toNat : Rat) = 0 := rfl
     rw [zero] at alpha ⊢
@@ -157,45 +159,29 @@ theorem stands_channel {x a e d background : Rat} {v b : UInt8} (light : 0 ≤ x
     have a1 := Rat.mul_nonneg (a := a) (b := background) (by grind) inside.1
     have a2 := Rat.mul_nonneg (a := a) (b := 255 - background) (by grind) (by grind)
     constructor <;> grind
-  · by_cases empty : a + d = 0
-    · have : (b.toNat : Rat) = 0 := by
-        have : (b.toNat : Rat) < 1 := by grind
-        have : b.toNat < 1 := by exact_mod_cast this
-        have : b.toNat = 0 := by omega
-        simp [this]
-      have none : a = 0 ∧ x = 0 := by constructor <;> grind
-      rw [this, none.1, none.2, distance_le]
-      unfold behind
-      constructor <;> grind
-    · have some : 0 < a + d := by grind
-      refine channel_near off alpha level (clamp_inside _).1 (clamp_inside _).2 ?_ (clamp_inside _).1 (clamp_inside _).2 ?_ color inside
-      · have value : 255 * (x - e) / (a + d) * (a + d) = 255 * (x - e) := Rat.div_mul_cancel empty
-        have small : 255 * (x - e) / (a + d) ≤ 255 := by
-          refine Rat.le_of_mul_le_mul_right ?_ some
-          grind
-        have : 255 * (x - e) / (a + d) ≤ clamp 0 255 (255 * (x - e) / (a + d)) := by
-          unfold clamp
-          grind
-        have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt some)
-        grind
-      · split
-        · have : clamp 0 255 (0 : Rat) = 0 := rfl
-          rw [this]
-          grind
-        split
-        · have := Rat.mul_nonneg (a := (clamp 0 255 (255 : Rat))) (b := d - a) (clamp_inside _).1 (by grind)
-          grind
-        · rename_i more
-          have positive : 0 < a - d := by grind
-          have value : 255 * (x + e) / (a - d) * (a - d) = 255 * (x + e) := Rat.div_mul_cancel (by grind)
-          have large : 0 ≤ 255 * (x + e) / (a - d) := by
-            refine Rat.le_of_mul_le_mul_right ?_ positive
-            grind
-          have : clamp 0 255 (255 * (x + e) / (a - d)) ≤ 255 * (x + e) / (a - d) := by
-            unfold clamp
-            grind
-          have := Rat.mul_le_mul_of_nonneg_right this (Rat.le_of_lt positive)
-          grind
+  · have value := level_inside v
+    -- The levels up to 255 and down to 0 for which this one is the nearest.
+    have low : ∃ low : Rat, 0 ≤ low ∧ low ≤ 255 ∧ 255 * (x - e) ≤ low * (a + d) ∧ low - 1 / 2 ≤ v.toNat := by
+      by_cases white : v = 255
+      · subst white
+        exact ⟨255, by grind, by grind, by grind, by show (255 : Rat) - 1 / 2 ≤ 255; grind⟩
+      · have less := level_below white
+        have positive : (0 : Rat) < v.toNat + 1 / 2 := by grind
+        have := Rat.mul_le_mul_of_nonneg_right (least.resolve_left white) (Rat.le_of_lt positive)
+        rw [Rat.div_mul_cancel (by grind)] at this
+        exact ⟨v.toNat + 1 / 2, by grind, by grind, by grind, by grind⟩
+    have high : ∃ high : Rat, 0 ≤ high ∧ high ≤ 255 ∧ high * (a - d) ≤ 255 * (x + e) ∧ v.toNat ≤ high + 1 / 2 := by
+      by_cases black : v = 0
+      · subst black
+        exact ⟨0, by grind, by grind, by grind, by show (0 : Rat) ≤ 0 + 1 / 2; grind⟩
+      · have more := level_above black
+        have positive : (0 : Rat) < v.toNat - 1 / 2 := by grind
+        have := Rat.mul_le_mul_of_nonneg_right (most.resolve_left black) (Rat.le_of_lt positive)
+        rw [Rat.div_mul_cancel (by grind)] at this
+        exact ⟨v.toNat - 1 / 2, by grind, by grind, by grind, by grind⟩
+    obtain ⟨low, low0, low1, low2, low3⟩ := low
+    obtain ⟨high, high0, high1, high2, high3⟩ := high
+    exact channel_near off alpha level low0 low1 low2 high0 high1 high2 ⟨low3, high3⟩ inside
 
 /-- **A pixel that stands for a light looks like it in front of every background**, up to one
     level and what `off` allows. -/
@@ -207,12 +193,45 @@ theorem Color.stands_near {c : Color} {p off : Light} (sound : p.sound = true)
     distance u.r v.r ≤ 1 + off.r + 2 * off.a ∧ distance u.g v.g ≤ 1 + off.g + 2 * off.a ∧
       distance u.b v.b ≤ 1 + off.b + 2 * off.a := by
   simp only [Light.sound, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, decide_eq_true_eq] at sound
-  simp only [Color.stands, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at right
   obtain ⟨⟨a0, a1⟩, ⟨r0, r1⟩, ⟨g0, g1⟩, b0, b1⟩ := sound
-  obtain ⟨alpha, colors⟩ := right
-  exact ⟨stands_channel ⟨r0, r1, a1⟩ ⟨positive.1, positive.2.2.2⟩ alpha (colors.imp_right (·.1.1)) hr,
-    stands_channel ⟨g0, g1, a1⟩ ⟨positive.2.1, positive.2.2.2⟩ alpha (colors.imp_right (·.1.2)) hg,
-    stands_channel ⟨b0, b1, a1⟩ ⟨positive.2.2.1, positive.2.2.2⟩ alpha (colors.imp_right (·.2)) hb⟩
+  have level := level_inside c.a
+  simp only [Color.stands] at right
+  split at right
+  · rename_i none
+    have right := of_decide_eq_true right
+    have zero : (c.a.toNat : Rat) = 0 := by rw [none]; rfl
+    have alpha : p.a - off.a - 1 / 2 ≤ c.a.toNat ∧ (c.a.toNat : Rat) ≤ p.a + off.a + 1 / 2 := by constructor <;> grind
+    exact ⟨stands_channel ⟨r0, r1, a1⟩ ⟨positive.1, positive.2.2.2⟩ alpha (.inl none) hr,
+      stands_channel ⟨g0, g1, a1⟩ ⟨positive.2.1, positive.2.2.2⟩ alpha (.inl none) hg,
+      stands_channel ⟨b0, b1, a1⟩ ⟨positive.2.2.1, positive.2.2.2⟩ alpha (.inl none) hb⟩
+  · have limits {low high : Rat} (hl : low ∈ _) (hh : high ∈ _) := of_decide_eq_true (List.all_eq_true.mp (List.all_eq_true.mp right low hl) high hh)
+    have alpha : p.a - off.a - 1 / 2 ≤ c.a.toNat ∧ (c.a.toNat : Rat) ≤ p.a + off.a + 1 / 2 := by
+      have most := limits (low := p.a - off.a) (high := if c.a = 255 then p.a + off.a else c.a.toNat + 1 / 2) (by simp) (by simp)
+      have least := limits (low := c.a.toNat - 1 / 2) (high := p.a + off.a) (by simp) (by simp)
+      refine ⟨?_, by grind⟩
+      split at most
+      · rename_i full
+        have : (c.a.toNat : Rat) = 255 := by rw [full]; rfl
+        grind
+      · grind
+    have color {v : UInt8} {x e : Rat} (mem : (v, x, e) ∈ [(c.r, p.r, off.r), (c.g, p.g, off.g), (c.b, p.b, off.b)]) :
+        (v = 255 ∨ 255 * (x - e) / (v.toNat + 1 / 2) ≤ p.a + off.a) ∧ (v = 0 ∨ p.a - off.a ≤ 255 * (x + e) / (v.toNat - 1 / 2)) := by
+      have least := limits (low := if v = 255 then 0 else 255 * (x - e) / (v.toNat + 1 / 2)) (high := p.a + off.a)
+        (List.mem_append_right _ (List.mem_map.mpr ⟨_, mem, rfl⟩)) (by simp)
+      have most := limits (low := p.a - off.a) (high := if v = 0 then p.a + off.a else 255 * (x + e) / (v.toNat - 1 / 2))
+        (by simp) (List.mem_append_right _ (List.mem_map.mpr ⟨_, mem, rfl⟩))
+      constructor
+      · by_cases white : v = 255
+        · exact .inl white
+        · rw [ite_eq_right white] at least
+          exact .inr least
+      · by_cases black : v = 0
+        · exact .inl black
+        · rw [ite_eq_right black] at most
+          exact .inr most
+    exact ⟨stands_channel ⟨r0, r1, a1⟩ ⟨positive.1, positive.2.2.2⟩ alpha (.inr (color (by simp))) hr,
+      stands_channel ⟨g0, g1, a1⟩ ⟨positive.2.1, positive.2.2.2⟩ alpha (.inr (color (by simp))) hg,
+      stands_channel ⟨b0, b1, a1⟩ ⟨positive.2.2.1, positive.2.2.2⟩ alpha (.inr (color (by simp))) hb⟩
 
 /- ---- Smaller pictures ---- -/
 
@@ -404,17 +423,18 @@ theorem Weights.lanczos_close {w : Weights} {a : Axis} {i least : Nat} (right : 
     grind
   rwa [pull, pull] at close
 
-/-- All weights of an average belong to one number. -/
+/-- All weights of an average belong to one positive number. -/
 theorem inProportion_unit {shares weights : List Rat} (right : inProportion shares weights = true) :
-    ∃ unit : Rat, ∀ s w, (s, w) ∈ shares.zip weights →
+    ∃ unit : Rat, 0 < unit ∧ ∀ s w, (s, w) ∈ shares.zip weights →
       (s = 0 → w = 0) ∧ (s ≠ 0 → (w - 1 / 2) / s < unit ∧ unit < (w + 1 / 2) / s) := by
   unfold inProportion at right
   simp only [Bool.and_eq_true] at right
-  obtain ⟨zero, limits⟩ := right
+  obtain ⟨⟨_, zero⟩, limits⟩ := right
   split at limits
   · rename_i low high hlow hhigh
-    have less := of_decide_eq_true limits
-    refine ⟨(low + high) / 2, fun s w mem => ⟨fun none => ?_, fun some => ?_⟩⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at limits
+    obtain ⟨less, positive⟩ := limits
+    refine ⟨if low < 0 then high / 2 else (low + high) / 2, by split <;> grind, fun s w mem => ⟨fun none => ?_, fun some => ?_⟩⟩
     · have := List.all_eq_true.mp zero (s, w) mem
       simpa [none] using this
     · have used : (s, w) ∈ (shares.zip weights).filter fun (share, _) => share ≠ 0 :=
@@ -470,7 +490,7 @@ theorem Weights.average_close {w : Weights} {a : Axis} {i least : Nat} (right : 
   have share (j : Nat) : 0 ≤ s j ∧ s j ≤ 1 ∧ (s j = 0 ∨ s j = 1 ∨ 1 ≤ ends j) := share j
   have ends0 (j : Nat) : 0 ≤ ends j := by simp only [ends, border]; grind
   -- The whole weights are close to one number times the shares.
-  obtain ⟨unit, units⟩ := inProportion_unit near
+  obtain ⟨unit, _, units⟩ := inProportion_unit near
   have units (j : Nat) (hj : j < n) :
       (s j = 0 → (w.at j : Rat) = 0) ∧ (s j ≠ 0 → w.at j - 1 / 2 < unit * s j ∧ unit * s j < w.at j + 1 / 2) := by
     have := units (s j) (w.at j) (by

@@ -36,6 +36,9 @@ def Request.reads (r : Request) (k : Kind) : Bool := !r.lite || (k != .avif && k
 /-- Can this entry write the format? -/
 def Job.writes (job : Job) : Bool := !job.lite || job.format != .avif
 
+/-- Can a file of this kind be an animation? -/
+def Kind.moves (k : Kind) : Bool := [.png, .gif, .webp, .avif].contains k
+
 /-- Can the format hold animations? JPEG has none. -/
 def Format.moves : Format → Bool
   | .jpeg | .baseline => false
@@ -108,7 +111,7 @@ inductive Code where
 
 /- ---- What other programs decide ---- -/
 
-/-- The size that an SVG file asks for, in pixels -/
+/-- The size that an SVG file asks for, in pixels. Both sides are positive. -/
 structure Drawing where
   w : Rat
   h : Rat
@@ -120,10 +123,13 @@ structure Drawing where
     is, and only tests show that it's right. -/
 structure Trusted where
   /-- What is in a file that Read.lean leaves out: TIFF, AVIF, HEIC and SVG files, and rare
-      kinds of the others. An SVG file is drawn in the size of the result. -/
+      kinds of the others. An SVG file is drawn in the size of the result. The frames of an AVIF
+      file have exactly the times in the file, which can be fractions. -/
   read : Request → Read Movie
-  /-- Is it an SVG file, and which size does it ask for? -/
-  drawing : File → Option Drawing
+  /-- Is this text an SVG file, valid or not? -/
+  svg : File → Bool
+  /-- The size that it asks for, or what is wrong with it. Nobody has to draw it for that. -/
+  measure : File → Read Drawing
   /-- Does an AVIF file follow all rules of its format? -/
   strict : File → Bool
   /-- Is the loss of an AVIF picture fine for this quality? The first picture is the one
@@ -132,33 +138,40 @@ structure Trusted where
 
 /-- The kind of a file, or none if nobody knows it -/
 def Trusted.kind (t : Trusted) (f : File) : Option Kind :=
-  (signature f).or (if (t.drawing f).isSome then some .svg else none)
+  (signature f).or (if t.svg f then some .svg else none)
 
 /-- Can this drawing have w × h pixels in this box? It keeps its proportions, and both sides
-    are rounded down to whole pixels. How precise a program calculates doesn't matter. -/
+    are rounded down to whole pixels. A program can't calculate the exact scale. So it adds
+    10^-8 before that, or else a side of 100 could become 99. -/
 def Drawing.fits (d : Drawing) (width height : Option Nat) (w h : Nat) : Bool :=
   let most := (width.map (· / d.w)).toList ++ (height.map (· / d.h)).toList
   let scale := (if d.scalable && !most.isEmpty then most else 1 :: most).min?.getD 1
   [(w, d.w), (h, d.h)].all fun (n, side) =>
-    let near (x : Rat) : Nat := max 1 x.floor.toNat
-    near (side * scale - 1 / 10 ^ 7) ≤ n && n ≤ near (side * scale + 1 / 10 ^ 7)
+    let whole (x : Rat) : Nat := max 1 x.floor.toNat
+    whole (side * scale) ≤ n && n ≤ whole (side * scale + 2 / 10 ^ 8)
+
+/-- The size before that, in whole pixels -/
+def Drawing.original (d : Drawing) : Nat × Nat :=
+  let whole (x : Rat) : Nat := min (2 ^ 30) (max 1 (x + 1 / 2).floor.toNat)
+  (whole d.w, whole d.h)
 
 #guard Drawing.fits ⟨300, 200, false⟩ none none 300 200 && Drawing.fits ⟨300, 200, false⟩ (some 600) none 300 200
 #guard Drawing.fits ⟨300, 200, true⟩ (some 600) none 600 400 && Drawing.fits ⟨3, 2, true⟩ none none 3 2
 #guard Drawing.fits ⟨3, 2, true⟩ (some 100) (some 50) 75 50 && !Drawing.fits ⟨3, 2, true⟩ (some 100) (some 50) 100 66
+#guard !Drawing.fits ⟨2, 2, false⟩ none none 1 1 && !Drawing.fits ⟨2, 2, false⟩ none none 1 2
+#guard (Drawing.mk (100 + 1 / 2) (1 / 4) false).original = (101, 1)
 
 /-- What is in the file of a request. Whatever another program says, a file has the kind of
     its first bytes, and all pictures of such a file consist of pixels. An SVG file has one,
-    with a size that belongs to the drawing. Other answers count as if there were none. -/
+    with a size that belongs to what it asks for. Other answers count as if there were none. -/
 def Request.source (r : Request) (t : Trusted) : Read Movie :=
   match read r.file with
   | .error (.undefined _) =>
     match t.read r with
     | .ok m =>
       let pixels := m.steps.all fun s => match s.image with | .pixels _ => true | _ => false
-      let drawn := match t.drawing r.file with
-        | some d => m.kind != .svg || (m.steps.length = 1 && d.fits r.width r.height m.w m.h)
-        | none => true
+      let drawn := m.kind != .svg || (m.steps.map (·.place) = [⟨0, 0, m.w, m.h⟩] && m.orientation = 1 &&
+        (t.measure r.file).toOption.any fun d => d.fits r.width r.height m.w m.h)
       if t.kind r.file = some m.kind && pixels && drawn then .ok m else .error (.unsupported "a file that nobody can read")
     | .error (.undefined kind) => .error (.unsupported kind)
     | .error fault => .error fault
@@ -170,7 +183,7 @@ theorem Request.source_defined (r : Request) (t : Trusted) (kind : String) : r.s
   split
   · split
     · dsimp only
-      split <;> split <;> simp
+      split <;> simp
     · simp
     · rename_i fault other _
       intro same
@@ -185,28 +198,15 @@ def Movie.size (m : Movie) : Nat × Nat := if m.orientation < 5 then (m.w, m.h) 
 /-- The size of its result -/
 def Request.size (r : Request) (source : Movie) : Nat × Nat := fitted source.size.1 source.size.2 r.width r.height
 
-/-- The size before that, in whole pixels -/
-def Request.original (r : Request) (t : Trusted) (source : Movie) : Nat × Nat :=
-  let whole (x : Rat) : Nat := min (2 ^ 30) (max 1 (x + 1 / 2).floor.toNat)
-  match t.drawing r.file with
-  | some d => if source.kind = .svg then (whole d.w, whole d.h) else source.size
-  | none => source.size
-
 /- ---- Color profiles ---- -/
 
-/-- An ICC profile that describes red, green and blue (ICC.1, 7.2), and isn't too large for a
-    small result -/
-def usable (profile : File) : Bool :=
-  132 ≤ profile.size && profile.size ≤ 2 ^ 18 && (big profile 0 4).toOption = some profile.size &&
-  hasAt profile 16 (ascii "RGB ") && hasAt profile 36 (ascii "acsp") &&
-  -- Since version 4, zeros fill up the last four bytes.
-  (profile.size % 4 = 0 || (byte profile 8).toOption.any (· < 4))
+/-- Can a result have the color profile of such a source? The one of an AVIF file always says that
+    its colors are those of sRGB, and animated PNG files have no profile. -/
+def carries (source : Kind) (result : Format) (moving : Bool) : Bool :=
+  [.jpeg, .png, .webp, .tiff].contains source && result != .avif && !(moving && result = .png)
 
-/-- The color profile that the result keeps. The one of an AVIF file always says that its
-    colors are those of sRGB, and animated PNG files have no profile. -/
+/-- The color profile that the result keeps -/
 def Job.profile (job : Job) (source : Movie) : Option File :=
-  let moving := source.steps.length > 1
-  if ![.jpeg, .png, .webp, .tiff].contains source.kind || job.format = .avif || (moving && job.format = .png) then none
-  else source.profile.filter usable
+  if carries source.kind job.format (source.steps.length > 1) then source.profile.filter fitsProfile else none
 
 end Kotsubu.Spec

@@ -31,11 +31,8 @@ structure Part where
   /-- Does it change smoothly where the picture has more pixels? -/
   smooth : Bool := true
 
-/-- The samples on a scale up to 255 -/
-def Part.scaled (part : Part) (p : Photo) : Grid Rat := part.samples.map fun (sample : Nat) => sample * p.unit
-
 /-- A picture in the size of the result: pixels, or brightness and colors as the format of
-    the result has them. -/
+    the result has them. Only a still picture has such planes. -/
 inductive Reduced where
   | pixels (p : Picture)
   | planes (y u v : Grid UInt8)
@@ -95,7 +92,9 @@ def Component.flat (c : Component) (n : Nat) (coarse : Bool) : Grid (Option Int)
 
 /-- Did a decoder make these samples as T.81 says? Each one is a whole number next to the exact
     one, and the nearest one in a flat square. Two flat squares side by side only have different
-    samples if they have different levels. -/
+    samples if they have different levels.
+
+    A square with waves can be a level off everywhere, also where all exact samples are white. -/
 def Photo.reads (p : Photo) (c : Component) (part : Part) : Bool :=
   let exact := p.samples c part.n part.coarse
   let squares := c.flat part.n part.coarse
@@ -120,25 +119,31 @@ def Photo.claims (p : Photo) (lossy : Bool) (b : Between) : Claims :=
       p.across * b.n % (c.across * part.n) = 0 && c.across * part.n ≤ p.across * b.n &&
       p.down * b.n % (c.down * part.n) = 0 && c.down * part.n ≤ p.down * b.n)]
 
-/-- The pixels of a photo, from the samples of its planes, and how far a decoder may be off -/
-def Photo.pixels (p : Photo) (b : Between) : Grid (Light × Rat) :=
-  p.space.pixels ((p.w * b.n + 7) / 8) ((p.h * b.n + 7) / 8) p.unit <| (p.components.zip b.parts).map fun (c, part) =>
-    { samples := part.scaled p, smooth := part.smooth
+/-- What a decoder has for each pixel of a photo: a number from each plane -/
+def Photo.numbers (p : Photo) (b : Between) : Grid (List Span) :=
+  sampled ((p.w * b.n + 7) / 8) ((p.h * b.n + 7) / 8) <| (p.components.zip b.parts).map fun (c, part) =>
+    { samples := part.samples.map fun (sample : Nat) => (sample : Rat), smooth := part.smooth
       right := p.across * b.n / (c.across * part.n), down := p.down * b.n / (c.down * part.n) }
 
-/-- Is this the nearest pixel to a light that may be off by so much? Alpha is exact, and the
-    colors get multiplied with it at the end. -/
-def Color.shows (c : Color) (light : Light × Rat) : Bool :=
-  let off := light.2 * light.1.a / 255
-  c.stands light.1 ⟨off, off, off, 0⟩
+/-- Did a decoder make these pixels from such numbers? Alpha is exact. Where nothing had to be
+    rounded, equal numbers side by side have the same color, so nothing flat gets a texture. -/
+def Picture.develops (frame : Picture) (numbers : Grid (List Span)) (alpha : Option (Grid UInt8)) (shade : List Span → Shade) : Bool :=
+  let alphaAt (x y : Nat) : UInt8 := match alpha with | some alpha => alpha.at x y | none => 255
+  let flat : Grid (Option (List Span)) := .make frame.w frame.h fun x y =>
+    if alphaAt x y ≠ 0 && (numbers.at x y).all (fun n => n.low = n.high) then some (numbers.at x y) else none
+  (frame.w, frame.h) = (numbers.w, numbers.h) &&
+  everywhere frame.w frame.h (fun x y =>
+    let c := frame.at x y
+    c.a = alphaAt x y && (c.a = 0 || c.shows (shade (numbers.at x y)))) &&
+  (frame.map fun c => (c.r, c.g, c.b)).calm flat
 
 /-- Are these the pixels of a picture? If a file has more than 8 bits for a number, it's the
     nearest level. -/
 def Image.shows (b : Between) (image : Image) (frame : Picture) : Bool :=
   match image with
   | .pixels p => frame.both Color.same (p.map Light.color)
-  | .video v => frame.both Color.shows (v.light b.smooth)
-  | .photo p => frame.both Color.shows (p.pixels b)
+  | .video v => frame.develops (videoSamples v.y v.u v.v b.smooth) v.alpha videoShade
+  | .photo p => frame.develops (p.numbers b) none p.shade
 
 /- ---- The weights ---- -/
 
@@ -172,7 +177,11 @@ def planeAxis (per : Nat) (mirrored : Bool) (samples : Nat) (extent : Rat) (out 
 /- ---- The reduced pictures ---- -/
 
 /-- Is this a screen with the size of the result? Without a reduction, all pixels stay the
-    same. In the end, the picture gets turned. -/
+    same. In the end, the picture gets turned.
+
+    Where only samples of one color count, an opaque one stays exactly the same. A translucent
+    one can change a bit by rounding, but in the same way everywhere: for averages, this only
+    depends on the weights of the rows, whatever their order is. -/
 def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) : Bool :=
   match r with
   | none => small.both Color.same (turned orientation screen)
@@ -180,27 +189,13 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
     let means := r.means (screen.map Color.light)
     let off := r.off screen
     let both : Grid (Light × Light) := .make means.w means.h fun x y => (means.at x y, off.at x y)
-    small.both (fun c (mean, off) => c.stands mean off) (turned orientation both)
-
-/-- The 2 × 2 values which share a color. Behind the edges, the last ones go on. -/
-def Grid.four [Inhabited α] (g : Grid α) (x y : Nat) : List α :=
-  [(0, 0), (1, 0), (0, 1), (1, 1)].map fun (i, j) => g.nearest (2 * x + i) (2 * y + j)
-
-/-- The same if there are only opaque pixels, and the result is a lossy WebP file. Then a program
-    can go to brightness and colors at once, without whole numbers for red, green and blue.
-    Each value is the nearest one, or almost: the calculation may add 0.15. What is flat stays
-    flat. -/
-def reducesOpaque (r : Option Reduction) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
-  let light : Grid Light := screen.map Color.light
-  let means := turned orientation (match r with | some r => r.means light | none => light)
-  let flat := turned orientation (match r with | some r => r.flat screen | none => screen.map some)
-  let (w, h) := ((means.w + 1) / 2, (means.h + 1) / 2)
-  let mixed : Grid Light := .make w h fun i j => Mean.mean ((means.four i j).map fun p => (p, 1 / 4))
-  let same : Grid (Option Color) := .make w h fun i j =>
-    if (flat.four i j).all (· == flat.at (2 * i) (2 * j)) then flat.at (2 * i) (2 * j) else none
-  let right (plane : Grid UInt8) (channel : Ycc → Rat) (exact : Grid Light) (flat : Grid (Option Color)) : Bool :=
-    plane.both (fun value p => distance value.toNat (channel p.ycc.video) ≤ 0.65) exact && plane.calm flat
-  screen.values.all (·.a = 255) && right y (·.y) means flat && right u (·.cb) mixed same && right v (·.cr) mixed same
+    let flat := r.flat (screen.map fun c => if c.a = 0 then default else c)
+    let rows := r.down.toArray.map fun w => if r.kernel = .lanczos then [] else (w.values.filter (· ≠ 0)).mergeSort
+    let alike : Grid (Option (Color × List Int)) := .make flat.w flat.h fun x y =>
+      (flat.at x y).bind fun color => if color.a = 0 then none else some (color, rows[y]!)
+    small.both (fun c (mean, off) => c.stands mean off) (turned orientation both) &&
+    small.both (fun c color => color.all fun (color : Color) => color.a < 255 || c = color) (turned orientation flat) &&
+    small.calm (turned orientation alike)
 
 /-- A plane of a photo, on a scale up to 255, and how many of its columns and rows belong to the
     picture. The last ones may only have a part of it. -/
@@ -214,18 +209,22 @@ def Movie.planes (m : Movie) (parts : List Part) : List Original :=
   match m.steps with
   | [{ image := .photo p, .. }] =>
     if p.space != .gray && p.space != .ycc then [] else
-      (p.components.zip parts).map fun (c, part) => ⟨part.scaled p, p.extent c.across c.down part.n⟩
+      (p.components.zip parts).zipIdx.map fun ((c, part), i) =>
+        ⟨part.samples.map fun (sample : Nat) => p.level sample (i > 0), p.extent c.across c.down part.n⟩
   | [{ image := .video v, .. }] =>
     if v.alpha.isSome || (v.w, v.h) ≠ (m.w, m.h) then [] else
       [⟨v.y.exact, (v.w, v.h)⟩, ⟨v.u.exact, (v.w / 2, v.h / 2)⟩, ⟨v.v.exact, (v.w / 2, v.h / 2)⟩]
   | _ => []
 
-/-- A value of such a plane, in the range of the result. JPEG uses all values of a byte. WebP
-    has 219 steps for brightness, from 16 on, and 224 for colors, around 128. -/
+/-- How many steps such a plane has for brightness, or for colors. JPEG uses all values of a
+    byte, and WebP only a part of them. -/
+def steps (k : Kind) (color : Bool) : Rat := if k != .webp then 255 else if color then 224 else 219
+
+/-- A value of such a plane, in the range of the result. The brightness of WebP goes from 16
+    on, and colors are around 128. -/
 def ranged (source result : Kind) (color : Bool) (v : Rat) : Rat :=
-  let steps (k : Kind) : Rat := if k != .webp then 255 else if color then 224 else 219
   let start (k : Kind) : Rat := if color then 128 else if k = .webp then 16 else 0
-  let same := start result + (v - start source) * steps result / steps source
+  let same := start result + (v - start source) * steps result color / steps source color
   -- There is nothing brighter than white, or darker than black.
   if result = .webp && source != .webp && !color then clamp 16 235 same else clamp 0 255 same
 
@@ -263,14 +262,15 @@ def planeClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) (y 
    (detail, planes.all fun (((plane, _), _, per), i) =>
       enough ((b.parts[i]?.map (·.n)).getD 8) plane.extent (columns / per) (rows / per)),
    (kernel, b.reductions.all fun r => r.kernel.fits source [] rows),
-   (weights, b.reductions.length = originals.length && planes.all fun (((plane, r), _, per), _) =>
+   (weights, b.reductions.length = originals.length && planes.all fun (((plane, r), _, per), i) =>
       r.right (planeAxis per ([2, 3, 7, 8].contains o) plane.samples.w plane.extent.1 columns)
-        (planeAxis per ([3, 4, 6, 7].contains o) plane.samples.h plane.extent.2 rows)),
+        (planeAxis per ([3, 4, 6, 7].contains o) plane.samples.h plane.extent.2 rows)
+        (steps job.format.kind (i > 0) / steps source.kind (i > 0))),
    (mean, planes.all fun (((plane, r), small, _), i) =>
       reducesPlane r (ranged source.kind job.format.kind (i > 0)) o plane.samples small)]
 
 /-- Do the reduced pictures come from the pixels of all frames? -/
-def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
+def pixelClaims (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
   let o := source.orientation
   -- The size of the result before it gets turned
   let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
@@ -295,12 +295,12 @@ def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : C
    (mean, b.reduced.length = shown.length && (shown.zip b.reduced).all fun (screen, small) =>
       match small with
       | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? o screen p
-      | .planes y u v => job.lossy && job.format = .webp && y.w = outW && y.h = outH && reducesOpaque b.reductions.head? o screen y u v)]
+      | .planes .. => false)]
 
 /-- Do all reduced pictures belong to what the file shows? -/
 def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
   match b.frames, b.reduced with
   | [], [.planes y u v] => planeClaims job source outW outH b y u v
-  | _, _ => pixelClaims job source outW outH b
+  | _, _ => pixelClaims source outW outH b
 
 end Kotsubu.Spec

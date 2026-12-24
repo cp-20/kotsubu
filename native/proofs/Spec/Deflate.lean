@@ -175,12 +175,21 @@ def allLengths (f : File) (codes : Codes) (count : Nat) : (steps i : Nat) → (d
     let (more, i) ← someLengths f codes done.back? i
     allLengths f codes count steps i (done ++ more)
 
+/-- What a stream may use. Usually, that is everything which is possible. -/
+structure Allowed where
+  /-- How far a distance may go back -/
+  window : Nat := 32768
+  /-- How many codes for distances a block may list. The last two of 32 never have a meaning
+      (3.2.7), and zlib refuses blocks that list them. -/
+  distances : Nat := 32
+
 /-- The codes for literals and lengths, and those for distances -/
-def codesInBlock (f : File) (i : Nat) : Read ((Codes × Codes) × Nat) := do
+def codesInBlock (f : File) (allowed : Allowed) (i : Nat) : Read ((Codes × Codes) × Nat) := do
   let literals := (← lowBits f i 5) + 257
   let distances := (← lowBits f (i + 5) 5) + 1
   let listed := (← lowBits f (i + 10) 4) + 4
   rule "there are at most 286 codes for literals and lengths" (literals ≤ 286)
+  rule "there are not more codes for distances than have a meaning" (distances ≤ allowed.distances)
   let first ← (List.range listed).mapM fun k => lowBits f (i + 14 + 3 * k) 3
   let first := (Array.range 19).map fun s => ((order.zip first).lookup s).getD 0
   rule "the codes for lengths of codes are complete" (complete first)
@@ -195,22 +204,22 @@ def codesInBlock (f : File) (i : Nat) : Read ((Codes × Codes) × Nat) := do
 /- ---- All blocks (3.2.3) ---- -/
 
 /-- Add the data of a block. -/
-def block (f : File) (window i : Nat) (out : ByteArray) : Read (ByteArray × Nat) := do
+def block (f : File) (allowed : Allowed) (i : Nat) (out : ByteArray) : Read (ByteArray × Nat) := do
   match ← lowBits f (i + 1) 2 with
   | 0 => stored f (i + 3) out
-  | 1 => compressed f window (codes fixedLiterals) (codes fixedDistances) (8 * f.size) (i + 3) out
+  | 1 => compressed f allowed.window (codes fixedLiterals) (codes fixedDistances) (8 * f.size) (i + 3) out
   | 2 =>
-    let ((literals, distances), i) ← codesInBlock f (i + 3)
-    compressed f window literals distances (8 * f.size) i out
+    let ((literals, distances), i) ← codesInBlock f allowed (i + 3)
+    compressed f allowed.window literals distances (8 * f.size) i out
   | _ => .error (.damaged "there are three types of blocks")
 
 /-- Add the data of all blocks. The first bit of the last one is set. Every block has
     at least one bit, so `steps` only has to be as large as the number of all bits. -/
-def blocks (f : File) (window : Nat) : (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
+def blocks (f : File) (allowed : Allowed) : (steps i : Nat) → (out : ByteArray) → Read (ByteArray × Nat)
   | 0, _, _ => .error (.damaged "nothing is missing at the end")
   | steps + 1, i, out => do
-    let (out, next) ← block f window i out
-    if (← lowBit f i) = 1 then return (out, next) else blocks f window steps next out
+    let (out, next) ← block f allowed i out
+    if (← lowBit f i) = 1 then return (out, next) else blocks f allowed steps next out
 
 /- ---- The stream (RFC 1950, 2.2) ---- -/
 
@@ -230,7 +239,7 @@ open Deflate in
 
     Its header has a size for the window: distances aren't larger. There are files whose
     header says too little, and browsers and most other programs read them. So this rule only
-    counts for `strict` readers. -/
+    counts for `strict` readers, and so does the one about unused codes for distances. -/
 def unchecked (f : File) (i : Nat) (strict : Bool := false) : Read (ByteArray × Nat) := do
   let cmf ← byte f i
   let flg ← byte f (i + 1)
@@ -238,8 +247,8 @@ def unchecked (f : File) (i : Nat) (strict : Bool := false) : Read (ByteArray ×
   rule "the window has at most 32768 bytes" (cmf / 16 ≤ 7)
   rule "the start of a zlib stream is a multiple of 31" ((cmf * 256 + flg) % 31 = 0)
   rule "a zlib stream doesn't need a dictionary" (flg / 32 % 2 = 0)
-  let window := if strict then 2 ^ (cmf / 16 + 8) else 32768
-  let (data, bit) ← blocks f window (8 * f.size) (8 * (i + 2)) .empty
+  let allowed : Allowed := if strict then { window := 2 ^ (cmf / 16 + 8), distances := 30 } else {}
+  let (data, bit) ← blocks f allowed (8 * f.size) (8 * (i + 2)) .empty
   return (data, (bit + 7) / 8)
 
 /-- The data of the zlib stream which starts at byte i, and the byte behind it.

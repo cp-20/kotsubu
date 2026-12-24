@@ -42,14 +42,14 @@ def Kind.most (k : Kind) (moving : Bool) : Nat :=
   | .bmp | .tiff | .avif | .heic => 4194304
   | .svg => 2097152
 
-/-- The bytes that a file of any kind can have -/
-def mostBytes : Nat := 8 * 2 ^ 20
+/-- The bytes that a file can have -/
+def mostBytes (k : Option Kind) : Nat := if k = some .svg then 2 ^ 20 else 8 * 2 ^ 20
 
 /-- Can there be such a source, if pictures have at most so many pixels? -/
 def Request.within (r : Request) (kind : Kind) (w h frames pixels : Nat) : Bool :=
-  r.file.size ≤ (if kind = .svg then 2 ^ 20 else mostBytes) &&
+  r.file.size ≤ mostBytes kind &&
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
-  (frames = 1 || ([.png, .gif, .webp, .avif].contains kind && 2 ≤ frames && frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 26))
+  (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 26))
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool := r.within m.kind m.w m.h m.steps.length m.sure

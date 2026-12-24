@@ -39,11 +39,47 @@ def Ycc.video (c : Ycc) : Ycc :=
 def Ycc.full (c : Ycc) : Ycc :=
   ⟨(c.y - 16) * 255 / 219, 128 + (c.cb - 128) * 255 / 224, 128 + (c.cr - 128) * 255 / 224⟩
 
+/- ---- What a decoder may do ---- -/
+
+/-- A number that a decoder knows up to rounding: anything from `low` to `high` -/
+structure Span where
+  low : Rat
+  high : Rat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The nearest whole number. In the middle between two of them, both are possible. -/
+def Span.whole (s : Span) : Span := ⟨(s.low - 1 / 2).ceil, (s.high + 1 / 2).floor⟩
+
+#guard [100, 100.25, 100.5, 100.75].map (fun x => (Span.mk x x).whole) == [⟨100, 100⟩, ⟨100, 100⟩, ⟨100, 101⟩, ⟨101, 101⟩]
+
+/-- A color up to rounding -/
+structure Shade where
+  r : Span
+  g : Span
+  b : Span
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The color for brightness and differences. Decoders calculate with whole numbers. So the
+    level that they take is up to 0.54 from the exact value, and not only 1 / 2. -/
+def shaded (y cb cr : Span) : Shade :=
+  -- There is more red for a larger cr, more blue for a larger cb, and less green for both.
+  let least := (Ycc.mk y.low cb.low cr.low).light
+  let most := (Ycc.mk y.high cb.high cr.high).light
+  let green (y : Rat) (cb cr : Rat) := (Ycc.mk y cb cr).light.g
+  let wide (low high : Rat) : Span := ⟨low - 0.04, high + 0.04⟩
+  ⟨wide least.r most.r, wide (green y.low cb.high cr.high) (green y.high cb.low cr.low), wide least.b most.b⟩
+
 /-- Inks for printing: each one holds back light, and black holds back all
     colors. Adobe's programs store what remains, and not the amount of ink. -/
-def printed (inverted : Bool) (c m y k : Rat) : Light :=
-  let rest (ink : Rat) := if inverted then ink else 255 - ink
-  .solid (rest c * rest k / 255) (rest m * rest k / 255) (rest y * rest k / 255)
+def printed (inverted : Bool) (c m y k : Span) : Shade :=
+  let rest (ink : Span) : Span := if inverted then ink else ⟨255 - ink.high, 255 - ink.low⟩
+  let color (ink : Span) : Span := ⟨(rest ink).low * (rest k).low / 255, (rest ink).high * (rest k).high / 255⟩
+  ⟨color c, color m, color y⟩
+
+/-- Has a pixel this color? Each number is the nearest level. -/
+def Color.shows (c : Color) (s : Shade) : Bool :=
+  [(c.r, s.r), (c.g, s.g), (c.b, s.b)].all fun (level, span) =>
+    span.low - 1 / 2 ≤ level.toNat && level.toNat ≤ span.high + 1 / 2
 
 /- ---- Samples for several pixels ---- -/
 

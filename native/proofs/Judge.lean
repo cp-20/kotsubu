@@ -91,7 +91,8 @@ def evidence (f : File) : Input Between := do
 /-- Only files of the formats in Read.lean can be judged. -/
 def nobody : Trusted where
   read _ := .error (.undefined "TIFF, AVIF, HEIC, SVG, or something else")
-  drawing _ := none
+  svg _ := false
+  measure _ := .error (.undefined "SVG")
   strict _ := false
   close _ _ _ := false
 

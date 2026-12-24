@@ -19,10 +19,11 @@ namespace Kotsubu.Spec
 def Job.early (job : Job) (t : Trusted) : Option Code :=
   if !job.valid then some .invalidOptions
   else if !job.writes then some .unsupportedFormat
-  else if mostBytes < job.file.size then some .limitExceeded
+  else if mostBytes none < job.file.size then some .limitExceeded
   else if job.file.size = 0 then some .invalidInput
-  else if (t.kind job.file).any job.reads then none
-  else some .unsupportedFormat
+  else if !(t.kind job.file).any job.reads then some .unsupportedFormat
+  else if mostBytes (t.kind job.file) < job.file.size then some .limitExceeded
+  else none
 
 /-- A right result. It keeps all rules of its format, has the stated size and number of
     frames, and all claims are true for the picture in the source.
@@ -42,7 +43,8 @@ def Correct (t : Trusted) (job : Job) (r : Result) : Prop :=
     - If the file is damaged, a program may notice something else first. So all codes for
       images are fine.
     - If it's of an unsupported kind, this is the reason. But a program may first see that it's
-      too large, or that it looks like an animation, and nothing here knows this about it. -/
+      too large, or that it looks like an animation, and nothing here knows this about it. So
+      there is no promise which of these codes such a file has. -/
 def Job.Reason (job : Job) (t : Trusted) (code : Code) : Prop :=
   match code, job.source t with
   | .limitExceeded, .ok source => job.sure source = false
@@ -83,8 +85,11 @@ def Best.isOriginal (best : Best) (t : Trusted) (job : Job) : Prop :=
 
     The result is this one if it's smaller than the original, and otherwise the original. The
     original also comes back if there is no result because of its size, or because the format
-    can't hold an animation. A program can stop as soon as it knows that the original is smaller.
-    So it may miss that the rest of the file is damaged. -/
+    can't hold an animation. (`Job.Reason` says why this can also be the reason for a file of an
+    unsupported kind.)
+
+    While a program converts a GIF animation to WebP, it can stop as soon as it knows that the
+    original is smaller. So it may miss that the rest of the file is damaged. -/
 def RightBest (t : Trusted) (job : Job) (converted : Except Code Result) (best : Except Code Best) : Prop :=
   Right t job converted ∧
   match job.early t, converted, best with
@@ -93,47 +98,59 @@ def RightBest (t : Trusted) (job : Job) (converted : Except Code Result) (best :
   | none, .ok r, .ok best => best.isOriginal t job ∧ job.file.size ≤ r.file.size
   | none, .ok _, .error _ => False
   | none, .error code, .ok best => best.isOriginal t job ∧
-    (code = .limitExceeded ∨ code = .unsupportedConversion ∨ ∃ why, job.source t = .error (.damaged why))
+    (code = .limitExceeded ∨ code = .unsupportedConversion ∨
+      (t.kind job.file = some .gif ∧ job.format = .webp ∧ ∃ why, job.source t = .error (.damaged why)))
   | none, .error code, .error same => same = code ∧ code ≠ .limitExceeded ∧ code ≠ .unsupportedConversion
 
 /- ---- metadata() ---- -/
 
 /-- Are these the facts about a source? -/
-def Facts.describe (facts : Facts) (t : Trusted) (request : Request) (source : Movie) : Prop :=
+def Facts.describe (facts : Facts) (request : Request) (source : Movie) : Prop :=
   facts.format = source.kind.name ∧ facts.contentType = source.kind.type ∧
-  (facts.originalWidth, facts.originalHeight) = request.original t source ∧
+  (facts.originalWidth, facts.originalHeight) = source.size ∧
   (facts.width, facts.height) = request.size source ∧ facts.frames = source.steps.length
 
+/-- Are these the facts about an SVG file, which only follow from the size that it asks for? -/
+def Facts.measure (facts : Facts) (request : Request) (d : Drawing) : Prop :=
+  facts.format = Kind.svg.name ∧ facts.contentType = Kind.svg.type ∧
+  (facts.originalWidth, facts.originalHeight) = d.original ∧
+  d.fits request.width request.height facts.width facts.height = true ∧ facts.frames = 1
+
 /-- **The promise of `metadata()`**, which has the same reasons for errors as a conversion to
-    WebP -/
+    WebP. If a file is damaged, nobody promises anything about its facts, only that they are
+    possible ones. -/
 def RightFacts (t : Trusted) (request : Request) (outcome : Except Code Facts) : Prop :=
   let job : Job := { toRequest := request }
   match job.early t, outcome with
   | some code, outcome => outcome = .error code
   | none, .ok facts => facts.byteLength = request.file.size ∧
-    match request.source t with
-    | .ok source => source.sound = true ∧ request.allowed source = true ∧ facts.describe t request source
+    if t.kind request.file = some .svg then ∃ d, t.measure request.file = .ok d ∧ facts.measure request d
+    else match request.source t with
+    | .ok source => source.sound = true ∧ request.allowed source = true ∧ facts.describe request source
     | .error (.damaged _) =>
-      -- These facts are only possible ones.
-      ∃ kind, t.kind request.file = some kind ∧ kind ≠ .svg ∧
-        facts.format = kind.name ∧ facts.contentType = kind.type ∧
+      ∃ kind, t.kind request.file = some kind ∧ facts.format = kind.name ∧ facts.contentType = kind.type ∧
         request.within kind facts.originalWidth facts.originalHeight facts.frames (kind.most (facts.frames > 1)) = true ∧
         (facts.width, facts.height) = fitted facts.originalWidth facts.originalHeight request.width request.height
     | .error _ => False
-  | none, .error .limitExceeded =>
-    match request.source t with
-    | .ok source => request.sure source = false
-    | .error _ => True
-  | none, .error code => job.Reason t code
+  | none, .error code =>
+    if t.kind request.file = some .svg then
+      match code, t.measure request.file with
+      | .limitExceeded, _ => True
+      | .unsupportedFormat, .error _ => True
+      | .decodeFailed, .error (.damaged _) => True
+      | _, _ => False
+    else match code, request.source t with
+    | .limitExceeded, .ok source => request.sure source = false
+    | code, _ => job.Reason t code
 
-/-- So every valid file up to the lower limits has its facts. -/
+/-- So every valid file up to the lower limits has its facts. They don't include SVG files. -/
 theorem always_known {t request outcome source} (right : RightFacts t request outcome)
     (fine : ({ toRequest := request } : Job).early t = none) (valid : request.source t = .ok source)
-    (small : request.sure source = true) :
-    ∃ facts, outcome = .ok facts ∧ facts.describe t request source := by
+    (small : request.sure source = true) (drawn : t.kind request.file ≠ some .svg) :
+    ∃ facts, outcome = .ok facts ∧ facts.describe request source := by
   match outcome, right with
   | .ok facts, right =>
-    simp only [RightFacts, fine, valid] at right
+    simp only [RightFacts, fine, valid, drawn, ite_false] at right
     exact ⟨facts, rfl, right.2.2.2⟩
   | .error code, reason => cases code <;> simp_all [RightFacts, Job.Reason, Job.possible, Format.moves]
 

@@ -77,6 +77,10 @@ def Weights.sum (w : Weights) : Int := w.values.sum
 /-- The weight of sample j -/
 def Weights.at (w : Weights) (j : Nat) : Int := if j < w.first then 0 else w.values.getD (j - w.first) 0
 
+/-- The samples that count -/
+def Weights.used (w : Weights) : List Nat :=
+  w.values.zipIdx w.first |>.filterMap fun (weight, j) => if weight = 0 then none else some j
+
 /-- The sum of the first value, of the first two, and so on -/
 def sums (values : List Rat) : List Rat :=
   let rec go (sum : Rat) : List Rat → List Rat
@@ -86,40 +90,42 @@ def sums (values : List Rat) : List Rat :=
 
 #guard sums [1, 2, 3] == [1, 3, 6]
 
-/-- Is there a number so that every weight is the nearest whole number to this one times its
-    share? Then equal shares have equal weights, and no share means no weight.
+/-- Is there a positive number so that every weight is the nearest whole number to this one times
+    its share? Then equal shares have equal weights, and no share means no weight.
 
     Each weight has the numbers for which it is the nearest one between two limits. -/
 def inProportion (shares weights : List Rat) : Bool :=
   let pairs := shares.zip weights
   let used := pairs.filter fun (share, _) => share ≠ 0
-  let low := used.map fun (share, weight) => (weight - 1 / 2) / share
-  let high := used.map fun (share, weight) => (weight + 1 / 2) / share
-  pairs.all (fun (share, weight) => share ≠ 0 || weight = 0) &&
+  let low : List Rat := used.map fun (share, weight) => (weight - 1 / 2) / share
+  let high : List Rat := used.map fun (share, weight) => (weight + 1 / 2) / share
+  shares.length = weights.length && pairs.all (fun (share, weight) => share ≠ 0 || weight = 0) &&
   match low.max?, high.min? with
-  | some low, some high => low < high
+  | some low, some high => low < high && 0 < high
   | _, _ => false
 
 #guard inProportion [0, 1 / 2, 1, 1, 1 / 3] [0, 2, 3, 3, 1]
 #guard !inProportion [1, 1] [2, 3] && !inProportion [0, 1] [1, 9] && !inProportion [1 / 3, 1] [3, 5]
+#guard !inProportion [1, 1] [3] && !inProportion [1, 1] [-3, -3]
 
 /-- Are these weights as close to the kernel as whole numbers can be? In both cases, a flat
     area stays exactly as it is. `least` is a sum of all weights that is precise enough.
 
     An average has the same weight for all samples that a pixel covers completely, which is
-    at least 3. So only the two samples at its ends can count a bit too much, or too little.
+    at least `each`. So only the two samples at its ends can count a bit too much, or too little.
 
     Lanczos has another weight for each sample. The first ones, however many, always have the
     nearest sum to their part of the whole sum. So their errors never add up. What remains
     is about 1 / 20 of a level for each sample that a pixel covers, if all their values are as
-    unfavourable as possible. -/
-def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) : Bool :=
+    unfavourable as possible: up to 17 levels if one pixel covers a column of 8192 black and
+    white ones that were chosen for this. -/
+def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) (each : Nat := 1) : Bool :=
   let shares := (List.range a.samples).map (k.share a i)
   let weights := (List.range a.samples).map fun j => (w.at j : Rat)
   let whole := total shares
   least ≤ w.sum && w.first + w.values.length ≤ a.samples &&
   match k with
-  | .average | .two => inProportion shares weights && (shares.zip weights).all fun (share, weight) => share < 1 || 3 ≤ weight
+  | .average | .two => inProportion shares weights && (shares.zip weights).all fun (share, weight) => share < 1 || each ≤ weight
   | .lanczos => ((sums weights).zip (sums shares)).all fun (sum, part) => distance sum (w.sum * part / whole) ≤ 0.501
 
 /-- How a program makes a picture smaller: the weights for each new column and row -/
@@ -129,14 +135,14 @@ structure Reduction where
   down : List Weights := []
   deriving Repr
 
-/-- Lanczos has 14 bits for its sums, or 219 / 255 of that if it changes the range of
-    brightness at the same time. Averages have a small sum for rows, because all samples
-    together have to fit into 16 bits. -/
-def Reduction.right (r : Reduction) (x y : Axis) : Bool :=
-  let all (weights : List Weights) (a : Axis) (least : Nat) : Bool :=
-    weights.length = a.pixels && weights.zipIdx.all fun (w, i) => w.right r.kernel a i least
-  let fine := 2 ^ 14 * 219 / 255
-  if r.kernel = .lanczos then all r.across x fine && all r.down y fine else all r.across x (2 ^ 13) && all r.down y (2 ^ 7)
+/-- Lanczos has 14 bits for its sums. If a plane gets the smaller range of videos at the same
+    time, the sum for a row has as much less. That is its `gain`. Averages have a small sum
+    for columns, because all samples together have to fit into 16 bits. -/
+def Reduction.right (r : Reduction) (x y : Axis) (gain : Rat := 1) : Bool :=
+  let all (weights : List Weights) (a : Axis) (least each : Nat) : Bool :=
+    weights.length = a.pixels && weights.zipIdx.all fun (w, i) => w.right r.kernel a i least each
+  if r.kernel = .lanczos then all r.across x (2 ^ 14 * min 1 gain + 1 / 2).floor.toNat 0 && all r.down y (2 ^ 14) 0
+  else all r.across x (2 ^ 13) 2 && all r.down y (2 ^ 7) 3
 
 /- ---- Means ---- -/
 
@@ -163,39 +169,35 @@ def Reduction.apply [Inhabited α] (r : Reduction) (new : Weights → (sample : 
 def Reduction.means [Mean α] [Inhabited α] (r : Reduction) : Grid α → Grid α :=
   r.apply fun w sample => Mean.mean (w.values.zipIdx w.first |>.map fun (weight, j) => (sample j, (weight : Rat) / w.sum))
 
-/-- Is this true for any of the samples that count for a pixel? -/
-def Reduction.any (r : Reduction) : Grid Bool → Grid Bool :=
-  r.apply fun w sample => w.values.zipIdx w.first |>.any fun (weight, j) => weight != 0 && sample j
-
 /-- How far the sums of a program may be from the exact means, for each new pixel. All of
     them keep at least 1 / 64 of a level between both directions. That is less than 0.02 in
     the end.
 
     The sums of an average have 16 bits. So it has to round the product of a weight, a
-    color and alpha for each pixel in a row, if there is a translucent one or a hidden
-    color. Two roundings change it by less than 1.5, and the product for alpha by 1 at most.
-    An average has up to 66 rows, and almost all of them have a weight of at least 3. So
-    alpha changes by less than 0.4 in the end, and stays as it is where all pixels have the
-    same.
+    color and alpha for each pixel in a row that isn't opaque everywhere. Two roundings change
+    it by less than 1.5, and the product for alpha by 1 at most. An average has up to 66 rows,
+    and almost all of them have a weight of at least 3. So alpha changes by less than 0.4 in
+    the end, and stays as it is where all pixels have the same.
 
-    There is nothing to round if no sample has any light of a color. -/
+    Rows without any light of a color for the new pixel have nothing to round. -/
 def Reduction.off (r : Reduction) (screen : Picture) : Grid Light :=
-  let has (channel : Color → UInt8) : Grid Bool := r.any (screen.map fun c => c.a != 0 && channel c != 0)
-  let (red, green, blue) := (has (·.r), has (·.g), has (·.b))
-  let rounded := Array.ofFn fun row : Fin screen.h =>
-    (List.range screen.w).any fun x => (screen.at x row).a != 255 && screen.at x row != default
-  let products : Array Rat := r.down.toArray.map fun w =>
-    let rows := w.values.zipIdx w.first |>.filter fun (weight, row) => weight != 0 && rounded.getD row false
-    if r.kernel = .lanczos then 0 else rows.length / w.sum
-  .make r.across.length r.down.length fun x y =>
-    let color (some : Bool) : Rat := if some then 0.02 + 1.5 * products[y]! else 0
-    ⟨color (red.at x y), color (green.at x y), color (blue.at x y), 0.02 + products[y]!⟩
+  let across := r.across.toArray.map Weights.used
+  let down := r.down.toArray
+  let opaque' := Array.ofFn fun row : Fin screen.h => (List.range screen.w).all fun x => (screen.at x row).a = 255
+  let error (channel : Color → UInt8) (each : Rat) : Grid Rat :=
+    let light : Grid Bool := .make across.size screen.h fun x row => across[x]!.any fun j =>
+      (screen.at j row).a ≠ 0 && channel (screen.at j row) ≠ 0
+    .make across.size down.size fun x y =>
+      let rows := down[y]!.used.filter (light.at x ·)
+      let products := if r.kernel = .lanczos then 0 else (rows.filter fun row => !opaque'[row]!).length
+      if rows.isEmpty then 0 else 0.02 + each * products / down[y]!.sum
+  let (red, green, blue, alpha) := (error (·.r) 1.5, error (·.g) 1.5, error (·.b) 1.5, error (·.a) 1)
+  .make across.size down.size fun x y => ⟨red.at x y, green.at x y, blue.at x y, alpha.at x y⟩
 
 /-- The color of each new pixel for which only samples of a single color count -/
 def Reduction.flat [BEq α] [Inhabited α] (r : Reduction) (g : Grid α) : Grid (Option α) :=
   r.apply (g := g.map some) fun w sample =>
-    let used := w.values.zipIdx w.first |>.filterMap fun (weight, j) => if weight = 0 then none else some (sample j)
-    match used with
+    match w.used.map sample with
     | some color :: others => if others.all (· == some color) then some color else none
     | _ => none
 

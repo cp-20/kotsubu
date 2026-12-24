@@ -12,35 +12,22 @@ namespace Kotsubu.Spec
 
 /- ---- What a lossy file has to keep ---- -/
 
-/-- A color that a lossy file has to keep, and how far rounding may have moved it before it
-    becomes brightness and colors -/
+/-- A color that a lossy file has to keep, and how much it counts for a value that several
+    pixels share -/
 structure Wanted where
   color : Light
-  off : Rat := 0
+  share : Nat := 1
   deriving DecidableEq
 
 /-- What a lossy WebP file has to keep of every pixel, in whole macroblocks of 16 × 16.
     Behind the edges, the last row and column go on. Nobody sees the color of a transparent
-    pixel, so it gets the mean color of the visible ones in its square of 8 × 8 pixels, or
-    else of 16 × 16. That takes few bits, and doesn't change visible ones, which share the
-    planes of colors with it. There is nothing to keep in a macroblock without any visible
-    pixel. -/
+    pixel, so there is nothing to keep. A translucent one counts by its alpha, in 32 steps:
+    without that, a pixel that nobody notices would change the color of an opaque one next to
+    it, because 2 × 2 pixels share their color. -/
 def seen (p : Picture) : Grid (Option Wanted) :=
-  let w := (p.w + 15) / 16 * 16
-  let h := (p.h + 15) / 16 * 16
-  let whole : Grid Color := .make w h p.nearest
-  let color (c : Color) : Light := .solid c.r.toNat c.g.toNat c.b.toNat
-  let mean (side : Nat) : Grid (Option Wanted) := .make (w / side) (h / side) fun x y =>
-    let visible := (List.range (side * side)).filterMap fun i =>
-      let c := whole.at (side * x + i % side) (side * y + i / side)
-      if c.a = 0 then none else some (color c)
-    if visible.isEmpty then none else
-      some { color := Mean.mean (visible.map fun c => (c, 1 / (visible.length : Nat))), off := 1 / 2 }
-  let small := mean 8
-  let large := mean 16
-  .make w h fun x y =>
-    let c := whole.at x y
-    if c.a = 0 then (small.at (x / 8) (y / 8)).or (large.at (x / 16) (y / 16)) else some { color := color c }
+  .make ((p.w + 15) / 16 * 16) ((p.h + 15) / 16 * 16) fun x y =>
+    let c := p.nearest x y
+    if c.a = 0 then none else some { color := .solid c.r.toNat c.g.toNat c.b.toNat, share := (c.a.toNat + 7) / 8 }
 
 /-- What a JPEG file has to keep of these pixels. JPEG has no alpha, so the picture is in
     front of white, with 8 bits again. A square at an edge can have samples outside of the
@@ -57,20 +44,20 @@ def groups (pixels : Grid (Option Wanted)) (per : Nat) : Grid (List Wanted) :=
 
 /-- Does this plane stand for these pixels? Each value is the mean of its group, up to
     rounding. The conversion has coefficients with 15 or 16 bits, which changes the last step
-    from 1 / 2 to 0.52 at most. If a program does it `twice`, it rounds the value of each pixel
-    to a whole number, too. Two groups side by side with the same pixels have the same value. -/
-def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light → Rat) (twice : Bool := false) : Bool :=
-  let mean (values : List Rat) : Rat := total values / values.length
+    from 1 / 2 to 0.52 at most. Two groups side by side with the same pixels have the same
+    value. -/
+def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light → Rat) : Bool :=
   plane.both (fun value group =>
-    let exact := group.map fun want => channel want.color
-    let off := (group.zip exact).map fun (want, x) => want.off + if twice && x.den ≠ 1 then 1 / 2 else 0
-    group.isEmpty || distance value.toNat (mean exact) ≤ 0.52 + mean off) groups &&
-  plane.calm (groups.map fun group => if group.isEmpty || group.any (·.off ≠ 0) then none else some group)
+    let all := (group.map (·.share)).sum
+    let mean := total (group.map fun want => channel want.color * want.share) / all
+    group.isEmpty || distance value.toNat mean ≤ 0.52) groups &&
+  plane.calm (groups.map fun group => if group.isEmpty then none else some group)
 
-/-- Are all levels of a square right for this plane of the source? -/
+/-- Are all levels of a square right for this plane of the source, which has all of its values? -/
 def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
   match planes[piece.plane]? with
-  | some plane => piece.right precision fun x y => (plane.at x y).toNat
+  | some plane => piece.x + piece.side ≤ plane.w && piece.y + piece.side ≤ plane.h &&
+    piece.right precision fun x y => (plane.at x y).toNat
   | none => false
 
 /-- Whole squares of a plane: the last column and row go on. -/
@@ -108,9 +95,8 @@ def Video.claims (v : Video) (want : Reduced) (keeps : Nat → Nat → Bool) (ta
 
 /- ---- JPEG ---- -/
 
-/-- JPEG: are planes and levels right for this picture? If its colors have half the size, a
-    program makes them from the rounded ones of all pixels. In whole squares, the last row of a
-    plane goes on. -/
+/-- JPEG: are planes and levels right for this picture? If its colors have half the size, each
+    value stands for 2 × 2 pixels. In whole squares, the last row of a plane goes on. -/
 def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let per := p.across
   [match want with
@@ -120,7 +106,7 @@ def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Cla
        .make all.w ((all.h + 7) / 8 * 8) all.nearest
      ("its planes stand for the pixels", match targets with
        | [y, cb, cr] => stands y (plane 1) (·.ycc.y) &&
-         stands cb (plane per) (·.ycc.cb) (per = 2) && stands cr (plane per) (·.ycc.cr) (per = 2)
+         stands cb (plane per) (·.ycc.cb) && stands cr (plane per) (·.ycc.cr)
        | _ => false)
    | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [8, 8, 8]),
    ("each level is right", p.pieces.all (levelsRight jpegPrecision targets))]
@@ -130,20 +116,17 @@ def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Cla
 /-- A part of a plane or picture -/
 def Grid.cut [Inhabited α] (g : Grid α) (r : Rect) : Grid α := .make r.w r.h fun x y => g.at (r.x + x) (r.y + y)
 
-/-- A part of a reduced picture. Frames of WebP files have even places, so whole values of the
-    planes for colors belong to it. -/
+/-- A part of a reduced picture. Planes stay whole, because they are only there for still
+    pictures, which have a single frame for everything. -/
 def Reduced.cut (p : Reduced) (r : Rect) : Reduced :=
-  let half : Rect := ⟨r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2⟩
   match p with
   | .pixels p => .pixels (p.cut r)
-  | .planes y u v => .planes (y.cut r) (u.cut half) (v.cut half)
+  | .planes .. => p
 
 /-- Is this pixel the same in both pictures? -/
 def Reduced.same (p q : Reduced) (x y : Nat) : Bool :=
   match p, q with
   | .pixels p, .pixels q => (p.at x y).same (q.at x y)
-  | .planes y₁ u₁ v₁, .planes y₂ u₂ v₂ =>
-    y₁.at x y = y₂.at x y && u₁.at (x / 2) (y / 2) = u₂.at (x / 2) (y / 2) && v₁.at (x / 2) (y / 2) = v₂.at (x / 2) (y / 2)
   | _, _ => false
 
 /-- The alpha of a pixel. Planes are opaque. -/
@@ -180,9 +163,9 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targe
       [none, alpha, ("the loss is fine for this quality", t.close job.quality want (p.map Light.color))]
     else [none, ("a lossless result has exactly the reduced pixels", others fun x y => p.at x y = (want.at x y).light)]
   | .pixels p, .planes y u v =>
-    let colors := videoLight y.exact u.exact v.exact false
-    [none, ("a lossless result has the colors of the planes", others fun x y =>
-      (p.at x y).a = 255 && p.at x y = (p.at x y).color.light && (p.at x y).color.shows (colors.at x y))]
+    let pixels : Picture := p.map Light.color
+    [none, ("a lossless result has the colors of the planes",
+      p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) Option.none videoShade)]
   | .video v, want => alpha :: v.claims want keeps targets
   | .photo p, want => p.holds want targets
 
@@ -194,14 +177,24 @@ def stepClaims (t : Trusted) (job : Job) : List Step → List Reduced → List (
 
 /- ---- Everything else in a result ---- -/
 
-/-- When the frames of an animation are over, in whole milliseconds after its start. A program
-    adds multiples of 2^-24 ms, so a sum of 1000 times is precise enough. Only the ends are
-    rounded to whole numbers, so the errors don't add up. -/
-def ends (times : List Rat) : List Nat :=
-  (sums (times.map fun time => ((time * 2 ^ 24 + 1 / 2).floor : Rat))).map fun sum => (sum / 2 ^ 24 + 1 / 2).floor.toNat
+/-- When the frames of an animation are over, in whole milliseconds after its start. Only these
+    ends are rounded to whole numbers, so the errors don't add up.
 
--- Six frames of 1 / 96 s take 62.5 ms.
-#guard ends (.replicate 6 (1000 / 96)) = [10, 21, 31, 42, 52, 63]
+    A PNG file has a fraction of a second for each frame, and a program can't add them exactly.
+    It adds multiples of 2^-24 ms, so a sum of 1000 times is precise enough. -/
+def Movie.ends (m : Movie) : List Nat :=
+  let nearest (t : Rat) : Nat := (t + 1 / 2).floor.toNat
+  let unit : Rat := 1 / 2 ^ 24
+  (sums (m.steps.map fun s => if m.kind = .png then nearest (s.time / unit) * unit else s.time)).map nearest
+
+private def timed (kind : Kind) (time : Rat) (n : Nat) : Movie :=
+  let place : Rect := ⟨0, 0, 1, 1⟩
+  { kind, w := 1, h := 1, steps := .replicate n { place, image := .pixels (.make 1 1 fun _ _ => default), time } }
+
+-- Six frames of 1 / 96 s take 62.5 ms. Six of 121 / 12000 s take 60.5 ms, but this sum is a bit
+-- too small.
+#guard (timed .png (1000 / 96) 6).ends = [10, 21, 31, 42, 52, 63]
+#guard (timed .avif (121 / 12) 6).ends = [10, 20, 30, 40, 50, 61] && (timed .png (121 / 12) 6).ends = [10, 20, 30, 40, 50, 60]
 
 /-- The time of a frame in a result. A frame of an AVIF file has at least 1 ms. An APNG file
     has 16 bits for a time and for its unit, so a long time is the nearest multiple of 10 ms,
@@ -216,10 +209,13 @@ def Format.time (f : Format) (ms : Nat) : Nat :=
 
 #guard [65535, 65536, 65545, 655351, 16777215].map (Format.time .png) = [65535, 65540, 65550, 655400, 16777000]
 
-/-- The times of all frames, for which files have 24 bits -/
+/-- The most milliseconds for a frame: files have 24 bits for them. -/
+def mostTime : Nat := 2 ^ 24 - 1
+
+/-- The times of all frames -/
 def Format.times (f : Format) (source : Movie) : List Nat :=
-  let stops := ends (source.steps.map (·.time))
-  (stops.zip (0 :: stops)).map fun (stop, start) => f.time (min (2 ^ 24 - 1) (stop - start))
+  let stops := source.ends
+  (stops.zip (0 :: stops)).map fun (stop, start) => f.time (min mostTime (stop - start))
 
 /-- How often a file can play its frames, which take so much time together. An AVIF file has 64
     bits for the time of all repetitions (ISO/IEC 14496-12, 8.6.6), and only ones mean that it's
@@ -249,15 +245,13 @@ def Image.claims (image : Image) (job : Job) : Claims :=
 
 /-- Does a file keep all rules of its format, also those that our readers don't need? -/
 def Format.strict (format : Format) (t : Trusted) (f : File) : Bool :=
-  match format with
-  | .webp => (Webp.strict f).isOk
-  | .png => (Png.strict f).isOk
-  | .jpeg | .baseline => (Jpeg.strict f).isOk
-  | .avif => t.strict f
+  if format = .avif then t.strict f else (Spec.strict f).isOk
 
-/-- What every result needs, whatever the source is -/
+/-- What every result needs, also if the source is damaged. Then only its kind is sure. -/
 def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims :=
   let moving := r.frames > 1
+  let from' (test : Kind → Bool) : Bool := (t.kind job.file).any test
+  let times : List Nat := target.steps.map (·.time.floor.toNat)
   [("the file keeps all rules of its format", job.format.strict t r.file),
    ("the description of the result is complete", target.sound),
    ("the format is the one that was asked for", job.format.fits target &&
@@ -268,7 +262,12 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
    ("the picture isn't turned any more", target.orientation = 1),
    ("only animations say that they move", target.animated = moving && !target.cover),
    ("a still picture fills everything", moving || target.steps.all fun s => s.place = ⟨0, 0, r.w, r.h⟩),
-   ("a frame stays where it is", target.steps.all (·.after = .keep))] ++
+   ("a frame stays where it is", target.steps.all (·.after = .keep)),
+   ("only animations become animations", !moving || from' Kind.moves),
+   ("each frame has a time for such a file", !moving || (target.steps.zip times).all fun (s, ms) =>
+      s.time = (ms : Rat) && ms ≤ mostTime && job.format.time ms = ms),
+   ("it plays as often as such a file can say", !moving || target.plays.all (· ≤ job.format.mostPlays times.sum)),
+   ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
   target.steps.flatMap (·.image.claims job)
 
 /-- What it needs besides the right pixels, if there is a source -/

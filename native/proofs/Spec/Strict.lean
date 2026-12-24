@@ -33,7 +33,8 @@ def strictVp8 (f : File) : Read Unit := do
 /-- Alpha of w × h pixels (2.7.1.2) -/
 def strictAlpha (w h : Nat) (f : File) : Read Unit := do
   let head ← byte f 0
-  rule "reserved bits are 0, and the preprocessing is known" (head / 16 ≤ 1)
+  -- After the other kind of preprocessing, a decoder may smooth it.
+  rule "reserved bits are 0, and alpha is as it was" (head / 16 = 0)
   let stop ← if head % 4 = 0 then pure (8 * (1 + w * h)) else do pure (← Vp8l.readImageStream w h f 8).2
   rule "nothing follows the last pixel" (f.size = (stop + 7) / 8)
 
@@ -83,6 +84,7 @@ def strict (f : File) : Read Unit := do
     let chunks ← match chunks with
       | c :: others => pure (if c.is "ICCP" then others else chunks)
       | [] => pure []
+    rule "the color profile is one" (movie.profile.all fitsProfile)
     if movie.animated then
       match chunks with
       | anim :: frames => do
@@ -105,26 +107,45 @@ def strictStream (f : File) (i : Nat) : Read ByteArray := do
   rule "nothing follows a zlib stream" (stop = f.size)
   return data
 
-/-- The data of w × h pixels has all rows, and nothing else. -/
-def strictPixels (header : Header) (w h : Nat) (compressed : File) : Read Unit := do
+/-- The data of w × h pixels has all rows, and nothing else. An index is the number of a color,
+    if there are any in the palette. -/
+def strictPixels (header : Header) (colors w h : Nat) (compressed : File) : Read Unit := do
   let data ← strictStream compressed 0
   let all ← allRows data w h (header.type.samples * header.depth) (passes header.interlaced) 0
   rule "nothing follows the last row" (data.size = (all.map fun (_, rows) => (rows.map fun row => 1 + row.size).sum).sum)
+  rule "each index has a color" (header.type ≠ .indexed || all.all fun (p, rows) => rows.all fun row =>
+    (List.range (count w p.column p.right)).all fun k => sample row header.depth k < colors)
 
-/-- Every chunk has a meaning for our reader, and nothing follows the last one. -/
+/-- A result has a color profile, a palette, and frames of an animation at most, always in the
+    same order. Other chunks could mean something for a browser, but not for our reader. -/
 def strict (f : File) : Read Unit := do
+  let movie ← readPng f
   let chunks ← chunks f f.size 8
   rule "nothing follows IEND" (f.size = 8 + (chunks.map fun c => 12 + c.data.size).sum)
-  rule "all chunks are for the pixels" (chunks.all fun c =>
-    ["IHDR", "gAMA", "iCCP", "sRGB", "PLTE", "tRNS", "acTL", "fcTL", "IDAT", "fdAT", "IEND"].contains c.type)
+  let header ← header ((find chunks "IHDR").getD .empty)
+  let type :: types := chunks.map (·.type) | .error (.damaged "a file has chunks")
+  -- Several chunks for the same pixels count as one.
+  let types := type :: ((type :: types).zip types).filterMap fun (last, type) =>
+    if type = last && ["IDAT", "fdAT"].contains type then none else some type
+  let has (type : String) : List String := if types.contains type then [type] else []
+  let others := (List.replicate (movie.steps.length - 1) ["fcTL", "fdAT"]).flatten
+  rule "all chunks are for the picture, and in the usual order" (types =
+    ["IHDR"] ++ has "iCCP" ++ has "acTL" ++ has "PLTE" ++ has "tRNS" ++
+    (if movie.animated then ["fcTL", "IDAT"] ++ others else ["IDAT"]) ++ ["IEND"])
+  let colors := (join chunks "PLTE").size / 3
+  rule "only indices need a palette, and it isn't larger than they allow"
+    ((types.contains "PLTE") = (header.type = .indexed) && colors ≤ 2 ^ header.depth)
+  rule "only a palette has separate alpha, for some of its colors"
+    (!types.contains "tRNS" || (header.type = .indexed && (join chunks "tRNS").size ≤ colors && 0 < (join chunks "tRNS").size))
   if let some iccp := find chunks "iCCP" then
     let name := iccp.toList.takeWhile (· ≠ 0)
+    rule "the name of the color profile only has usual characters" (name.all fun c => 0x20 < c && c < 0x7f)
+    rule "the color profile is one" (movie.profile.any fitsProfile)
     let _ ← strictStream iccp (name.length + 2)
-  let header ← header ((find chunks "IHDR").getD .empty)
-  strictPixels header header.w header.h (join chunks "IDAT")
+  strictPixels header colors header.w header.h (join chunks "IDAT")
   (byFrame chunks).2.forM fun (fctl, chunks) => do
     let chunks := chunks.filter (·.type == "fdAT")
-    if !chunks.isEmpty then strictPixels header (← number fctl 4) (← number fctl 8) (← frameData chunks)
+    if !chunks.isEmpty then strictPixels header colors (← number fctl 4) (← number fctl 8) (← frameData chunks)
 
 end Png
 
@@ -142,18 +163,33 @@ def Segment.size (s : Segment) : Nat :=
     of a square, or in a progressive file of several ones, and for 16 zeros. -/
 def strictCodes (progressive : Bool) (data : File) : Read Unit := do
   let tables ← readCodes data 0 [] data.size
+  rule "a segment for codes has some, and files that aren't progressive only have two of each kind"
+    (!tables.isEmpty && tables.all fun (number, _) => progressive || number % 16 ≤ 1)
   rule "codes are for possible values" (tables.all fun (number, code) => code.values.all fun value =>
     if number < 16 then value ≤ 11 else
       value % 16 ≤ 10 && (0 < value % 16 || value = 0 || value = 0xf0 || progressive))
 
+/-- For samples with 8 bits, steps have 8 bits, too (B.2.4.1). -/
+def strictSteps (data : File) : Bool :=
+  0 < data.size && data.size % 65 = 0 && (List.range (data.size / 65)).all fun i => (data.get! (65 * i)) < 4
+
+/-- A color profile is in front of the first scan. Its parts are in order, and each one has
+    something. -/
+def strictProfile (segments : List Segment) : Bool :=
+  let parts := segments.filter (·.marker = 0xe2)
+  parts.length = (front segments).countP (·.marker = 0xe2) && parts.zipIdx.all fun (part, i) =>
+    14 < part.data.size && hasAt part.data 0 (ascii "ICC_PROFILE" ++ [0, i + 1, parts.length])
+
 /-- A file from SOI to EOI, with the segments for its picture and its color profile. The first one
     is that of JFIF, which says what the components mean. -/
 def strict (f : File) : Read Unit := do
+  let movie ← readJpeg f
   let segments ← segments f (← start f) f.size
   rule "there is nothing between and behind the segments" (f.size = 4 + (segments.map (·.size)).sum)
   let photo ← photo segments (strict := true)
   segments.forM fun s => do
     if s.marker = 0xc4 then strictCodes photo.progressive s.data
+    if s.marker = 0xdb then rule "tables have steps with 8 bits" (strictSteps s.data)
     if s.marker = 0xda then
       rule "a sequential scan ends with level 63" (photo.progressive || (← byte s.data (s.data.size - 2)) = 63)
   match segments with
@@ -163,10 +199,18 @@ def strict (f : File) : Read Unit := do
       hasAt data 0 (ascii "JFIF" ++ [0, 1]) && [1, 2].contains (data.get! 6) && hasAt data 12 [0, 0])
     rule "the pixels have a shape" ((← byte data 7) ≤ 2 && 0 < (← big data 8 2) && 0 < (← big data 10 2))
     rule "all others are for the picture or its profile" (others.all fun s =>
-      [0xc0, 0xc2, 0xc4, 0xda, 0xdb, 0xdd].contains s.marker || (s.marker = 0xe2 && hasAt s.data 0 (ascii "ICC_PROFILE" ++ [0])))
-    rule "the profile is complete" ((others.all (·.marker ≠ 0xe2)) || (profile segments).isSome)
+      [0xc0, 0xc2, 0xc4, 0xda, 0xdb, 0xdd, 0xe2].contains s.marker)
+    rule "the color profile is one" (strictProfile segments && movie.profile.all fitsProfile)
   | [] => .error (.damaged "a file has segments")
 
 end Jpeg
+
+/-- Does a file keep all rules of its format, also those that our readers don't need? -/
+def strict (f : File) : Read Unit :=
+  match signature f with
+  | some .webp => Webp.strict f
+  | some .png => Png.strict f
+  | some .jpeg => Jpeg.strict f
+  | _ => .error (.undefined "other files than WebP, PNG and JPEG")
 
 end Kotsubu.Spec

@@ -44,16 +44,19 @@ def Light.color (p : Light) : Color :=
 
 /-- Is this the pixel for a light which is almost p? Each number of p may be wrong by as
     much as the one of `off`. Some sums are no light: they can have less than nothing, or
-    more than alpha. Then the nearest possible level counts. Without any light of a color, its
-    level is 0. -/
+    more than alpha. Then the nearest possible level counts.
+
+    So there has to be an amount of alpha for which every number of the pixel is the nearest
+    level: the one of alpha itself, and the three colors divided by it. Each level has a lower
+    and an upper limit for this amount, except for 255 and 0. Such an amount exists if no
+    lower limit is above an upper one. -/
 def Color.stands (c : Color) (p off : Light) : Bool :=
-  let within (level : UInt8) (low high : Rat) : Bool :=
-    clamp 0 255 low - 1 / 2 ≤ level.toNat && level.toNat ≤ clamp 0 255 high + 1 / 2
-  let color (level : UInt8) (x off' : Rat) : Bool :=
-    within level (255 * (x - off') / (p.a + off.a))
-      (if x + off' ≤ 0 then 0 else if p.a ≤ off.a then 255 else 255 * (x + off') / (p.a - off.a))
-  within c.a (p.a - off.a) (p.a + off.a) &&
-  (c.a = 0 || (color c.r p.r off.r && color c.g p.g off.g && color c.b p.b off.b))
+  let colors := [(c.r, p.r, off.r), (c.g, p.g, off.g), (c.b, p.b, off.b)]
+  let least := [p.a - off.a, c.a.toNat - 1 / 2] ++ colors.map fun (level, x, e) =>
+    if level = 255 then 0 else 255 * (x - e) / (level.toNat + 1 / 2)
+  let most := [p.a + off.a, if c.a = 255 then p.a + off.a else c.a.toNat + 1 / 2] ++ colors.map fun (level, x, e) =>
+    if level = 0 then p.a + off.a else 255 * (x + e) / (level.toNat - 1 / 2)
+  if c.a = 0 then p.a - off.a ≤ 1 / 2 else least.all fun low => most.all fun high => low ≤ high
 
 /-- A pixel in front of another one, with 8 bits again. A pixel in front of itself keeps
     its color, and one without alpha changes nothing.

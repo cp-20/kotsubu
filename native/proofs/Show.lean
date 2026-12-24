@@ -80,14 +80,6 @@ def showMovie (m : Movie) : Text :=
     ("plays", match m.plays with | some n => number n | none => ["null"]), ("orientation", number m.orientation),
     ("profile", match m.profile with | some p => bytes p.data | none => ["null"]), ("steps", list (m.steps.map showStep))]
 
-/-- Does a file keep all rules of its format? -/
-def strict (f : File) : Read Unit :=
-  match signature f with
-  | some .webp => Webp.strict f
-  | some .png => Png.strict f
-  | some .jpeg => Jpeg.strict f
-  | _ => .error (.undefined "other files than WebP, PNG and JPEG")
-
 def answer (show' : α → Text) : Read α → Text
   | .ok found => show' found
   | .error (.damaged rule) => object [("damaged", quoted rule)]

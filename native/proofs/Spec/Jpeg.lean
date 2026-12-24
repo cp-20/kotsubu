@@ -336,6 +336,12 @@ def photo (segments : List Segment) (strict : Bool := false) : Read Photo := do
   let s : State ← segments.foldlM (fun s segment => return { (← s.next segment) with last := segment.marker })
     { strict, coded, lines := linesBehind segments }
   let some frame := s.frame | .error (.damaged "a file has a frame")
+  -- Some programs see the names R, G and B even in a JFIF file.
+  rule "the names of the components are 1, 2 and 3 (T.871, 10)"
+    (!strict || frame.channels.map (·.id) = (List.range frame.channels.length).map (· + 1))
+  -- If something is missing, decoders may guess it from the squares around.
+  rule "a finished picture has all bits of all levels"
+    (!strict || frame.channels.all fun c => (List.range 64).all fun k => c.low k = some 0)
   -- Scans may be missing if they only make a progressive picture better.
   let components ← frame.channels.mapM fun c => do
     let some steps := c.steps | .error (.damaged "each component has a scan")

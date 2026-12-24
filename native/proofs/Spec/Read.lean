@@ -12,13 +12,17 @@ namespace Kotsubu.Spec
 
 /-- AVIF and HEIC files begin with a box of type "ftyp", which lists their brands: the major
     one, a version, and then all others (ISO/IEC 14496-12, 4.3). One of them says how the
-    pictures are compressed. Programs only look at the first 4096 bytes. -/
-def brand (f : File) : Option Kind :=
-  let stop := min 4096 (min f.size ((big f 0 4).toOption.getD 0))
-  let places := (List.range 1022).map (8 + 4 * ·) |>.filter fun i => i ≠ 12 && i + 4 ≤ stop
+    pictures are compressed.
+
+    The size of a box can also have 64 bits behind its type, and then there is 1 in front of
+    that. 0 means that it goes on up to the end of the file (4.2). -/
+def brand (f : File) : Option Kind := do
+  guard (16 ≤ f.size && hasAt f 4 (ascii "ftyp"))
+  let size ← (big f 0 4).toOption
+  let (start, stop) ← if size = 1 then (big f 8 8).toOption.map (16, ·) else some (8, if size = 0 then f.size else size)
+  let places := (List.range ((min stop f.size - start) / 4)).map (start + 4 * ·) |>.filter (· ≠ start + 4)
   let has (names : List String) : Bool := places.any fun i => names.any fun name => hasAt f i (ascii name)
-  if f.size < 16 || !hasAt f 4 (ascii "ftyp") then none
-  else if has ["avif", "avis"] then some .avif
+  if has ["avif", "avis"] then some .avif
   else if has ["heic", "heix", "hevc", "hevx", "mif1"] then some .heic
   else none
 
@@ -40,6 +44,10 @@ def signature (f : File) : Option Kind :=
 #guard signature (⟨#[0, 0, 0, 24]⟩ ++ "ftypmif1    mif1avif".toUTF8) = some .avif
 #guard signature (⟨#[0, 0, 0, 20]⟩ ++ "ftypmif1    mif1avif".toUTF8) = some .heic
 #guard signature (⟨#[0, 0, 0, 20]⟩ ++ "ftypisomavifiso2".toUTF8) = none
+#guard signature (⟨#[0, 0, 0, 1]⟩ ++ "ftyp".toUTF8 ++ ⟨#[0, 0, 0, 0, 0, 0, 0, 28]⟩ ++ "mif1    avif".toUTF8) = some .avif
+#guard signature (⟨#[0, 0, 0, 0]⟩ ++ "ftypmif1    avif".toUTF8) = some .avif
+-- There can be more of these bytes in front of any marker.
+#guard signature ⟨#[0xff, 0xff, 0xd8, 0xff]⟩ = some .jpeg
 
 /-- **What is in a file**, or what is wrong with it -/
 def read (f : File) : Read Movie :=

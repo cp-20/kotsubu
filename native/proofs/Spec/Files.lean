@@ -96,45 +96,42 @@ def Photo.samples (p : Photo) (c : Component) (n : Nat) (coarse : Bool) : Grid R
   let h := (p.h * c.down * n + 8 * p.down - 1) / (8 * p.down)
   .make w h fun x y => clamp 0 most (squares.at (x / n) (y / n))[n * (y % n) + x % n]! * 255 / most
 
-/-- The color of a pixel, from one value of each component -/
-def Space.light (s : Space) (values : List Rat) : Light :=
-  match s, values with
-  | .gray, [y] => .solid y y y
-  | .ycc, [y, cb, cr] => (Ycc.mk y cb cr).light
-  | .rgb, [r, g, b] => .solid r g b
-  | .cmyk inverted, [c, m, y, k] => printed inverted c m y k
-  | .ycck inverted, [y, cb, cr, k] =>
-    let c := (Ycc.mk y cb cr).light
-    printed inverted (255 - c.r) (255 - c.g) (255 - c.b) k
-  | _, _ => default
+/-- A sample on a scale up to 255. The difference of a `color` is 0 in the middle, which is
+    2048 for 12 bits, and becomes 128. -/
+def Photo.level (p : Photo) (sample : Rat) (color : Bool := false) : Rat :=
+  if color then 128 + (sample - 2 ^ (p.bits - 1)) * p.unit else sample * p.unit
 
-/-- How far a decoder may be from the exact color, in levels, before it takes the nearest
-    ones. `planes` says how far the value of each component may be off. Mixing them with
-    whole numbers changes a color by less than 0.04. -/
-def Space.off (s : Space) (planes : List Rat) : Rat :=
-  let mixed (y cb cr : Rat) := y + max (1.402 * cr) (max (0.345 * cb + 0.715 * cr) (1.772 * cb)) + 0.04
-  match s, planes with
-  | .ycc, [y, cb, cr] => mixed y cb cr
-  | .cmyk _, [c, m, y, k] => max c (max m y) + k
-  -- The first three make a color with whole numbers, before the black ink comes.
-  | .ycck _, [y, cb, cr, k] => mixed y cb cr + 1 / 2 + k
-  | _, values => values.foldl max 0
+/-- The color of a pixel, from the sample of each component. If inks have 12 bits, each one
+    becomes one of 256 levels before anything else. -/
+def Photo.shade (p : Photo) (samples : List Span) : Shade :=
+  let level (s : Span) (color : Bool := false) : Span := ⟨p.level s.low color, p.level s.high color⟩
+  let ink (s : Span) : Span := (level s).whole
+  match p.space, samples with
+  | .gray, [y] => ⟨level y, level y, level y⟩
+  | .ycc, [y, cb, cr] => shaded (level y) (level cb true) (level cr true)
+  | .rgb, [r, g, b] => ⟨level r, level g, level b⟩
+  | .cmyk inverted, [c, m, y, k] => printed inverted (ink c) (ink m) (ink y) (ink k)
+  | .ycck inverted, [y, cb, cr, k] =>
+    -- The first three make a color with whole numbers, before the black ink comes.
+    let color := shaded (level y) (level cb true) (level cr true)
+    let rest (s : Span) : Span := Span.whole ⟨255 - s.high, 255 - s.low⟩
+    printed inverted (rest color.r) (rest color.g) (rest color.b) (ink k)
+  | _, _ => default
 
 /-- A plane with a value for every pixel. If a component has fewer samples, each
     of them stands for `right` pixels in a row, and `down` in a column. -/
 structure Plane where
   samples : Grid Rat
-  right : Nat
-  down : Nat
-  smooth : Bool
+  right : Nat := 1
+  down : Nat := 1
+  smooth : Bool := false
 
-/-- The pixels of a picture with these planes, and how far a decoder may be off. If it makes
-    a value from several samples, it takes the nearest whole one. `unit` is the distance
-    between these. -/
-def Space.pixels (s : Space) (w h : Nat) (unit : Rat) (planes : List Plane) : Grid (Light × Rat) :=
-  .make w h fun x y =>
-    let values := planes.map fun p => p.samples.sample p.right p.down p.smooth x y
-    (s.light values, s.off (values.map fun v => if (v / unit).den = 1 then 0 else unit / 2))
+/-- What a decoder has for each pixel before it makes a color: a number from each plane. If
+    it comes from several samples, it's rounded to a whole one. -/
+def sampled (w h : Nat) (planes : List Plane) : Grid (List Span) :=
+  .make w h fun x y => planes.map fun p =>
+    let value := p.samples.sample p.right p.down p.smooth x y
+    Span.whole ⟨value, value⟩
 
 /- ---- Lossy WebP ---- -/
 
@@ -174,24 +171,21 @@ structure Video where
   simple : Bool
   sharpness : Nat
 
-/-- The pixels of planes in WebP's range, whose colors have half the size, and how far a
-    decoder may be off -/
-def videoLight (y u v : Grid Rat) (smooth : Bool) : Grid (Light × Rat) :=
-  .make y.w y.h fun i j =>
-    let c : Ycc := ⟨y.at i j, u.sample 2 2 smooth i j, v.sample 2 2 smooth i j⟩
-    let off (color : Rat) : Rat := if color.den = 1 then 0 else 1 / 2 * 255 / 224
-    (c.full.light, Space.ycc.off [0, off c.cb, off c.cr])
+/-- The numbers for each pixel from planes whose colors have half the size -/
+def videoSamples (y u v : Grid UInt8) (smooth : Bool) : Grid (List Span) :=
+  sampled y.w y.h [{ samples := y.exact }, { samples := u.exact, right := 2, down := 2, smooth },
+    { samples := v.exact, right := 2, down := 2, smooth }]
+
+/-- The color of such a pixel, in WebP's range -/
+def videoShade : List Span → Shade
+  | [y, u, v] =>
+    let least := (Ycc.mk y.low u.low v.low).full
+    let most := (Ycc.mk y.high u.high v.high).full
+    shaded ⟨least.y, most.y⟩ ⟨least.cb, most.cb⟩ ⟨least.cr, most.cr⟩
+  | _ => default
 
 /-- A pixel with less alpha -/
 def Light.fade (p : Light) (a : Rat) : Light := ⟨p.r * a / 255, p.g * a / 255, p.b * a / 255, p.a * a / 255⟩
-
-def Video.light (v : Video) (smooth : Bool) : Grid (Light × Rat) :=
-  let colors := videoLight v.y.exact v.u.exact v.v.exact smooth
-  match v.alpha with
-  | none => colors
-  | some alpha => .make v.w v.h fun i j =>
-    let (color, off) := colors.at i j
-    (color.fade (alpha.at i j).toNat, off)
 
 /- ---- All formats ---- -/
 
@@ -258,6 +252,16 @@ structure Movie where
   /-- Does the file also have a picture that isn't in the steps? An animated PNG file
       can have one for programs that only show still pictures. -/
   cover : Bool := false
+
+/-- Is this an ICC profile that a result can have? It describes red, green and blue (ICC.1, 7.2),
+    has its table of tags (7.3), and isn't too large for a small picture. Nothing here looks at the
+    tags themselves: a result has the same bytes as its source, whatever they mean. -/
+def fitsProfile (profile : File) : Bool :=
+  132 ≤ profile.size && profile.size ≤ 2 ^ 18 && (big profile 0 4).toOption = some profile.size &&
+  hasAt profile 16 (ascii "RGB ") && hasAt profile 36 (ascii "acsp") &&
+  (big profile 128 4).toOption.any (132 + 12 * · ≤ profile.size) &&
+  -- Since version 4, zeros fill up the last four bytes.
+  (profile.size % 4 = 0 || (byte profile 8).toOption.any (· < 4))
 
 /- ---- Complete descriptions ---- -/
 
