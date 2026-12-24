@@ -6,14 +6,17 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "lines.h"
 #include "simd.h"
 
-enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3 };
+enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SIDE };
 
 /* V8 has a single instruction for each of these, and needs six or two for the
  * operations without "relaxed" in their names. The difference is that some
- * results depend on the CPU: those of -32768 * -32768 and of places from 16 to
- * 127. Neither occurs here. */
+ * results depend on the CPU: those of -32768 * -32768, of places from 16 to
+ * 127, of masks with different bits in a lane, and of second factors above 127
+ * in sums of products of bytes. Only the last ones occur here, where nobody
+ * uses their result. */
 #define RELAXED __attribute__((target("relaxed-simd")))
 /* a * b / 2^15, rounded to the nearest number */
 #define times(a, b) wasm_i16x8_relaxed_q15mulr(a, b)
@@ -32,6 +35,12 @@ typedef struct {
 	int16_t *large;                /* 64 exact levels, only for blocks with such a large one */
 	int count;                     /* of blocks. Levels have room for CHUNK more. */
 } Blocks;
+enum { MOST_BLOCKS = 3 * MOST_SIDE / SIDE };
+#define COUNT(b) ((b)->count >= 3 && (b)->count <= MOST_BLOCKS)
+#define LEVELS(b) object((b)->levels, SQUARE * ((b)->count + CHUNK))
+#define MASK(b, i) object((b)->masks[i], 8 * ((b)->count + 1))
+#define MEANS(b) object((b)->means, 2 * ((b)->count + 8))
+#define LARGE_ONES(b) object((b)->large, 2 * SQUARE * ((b)->count + CHUNK))
 
 /* Load a vector here, and not earlier. LLVM would load all constants and tables
  * at the start of a loop, and V8 would put them on the stack. */
@@ -58,6 +67,23 @@ INLINE int
 bit_length(unsigned n)
 {
 	return n ? 32 - __builtin_clz(n) : 0;
+}
+
+/* 64 bits at any address. The solver needs much longer for memcpy(). */
+typedef struct {
+	uint64_t v;
+} __attribute__((packed, may_alias)) Any64;
+
+INLINE uint64_t
+load64(const void *p)
+{
+	return ((const Any64 *) p)->v;
+}
+
+INLINE void
+store64(void *p, uint64_t v)
+{
+	((Any64 *) p)->v = v;
 }
 
 INLINE uint64_t
@@ -90,12 +116,25 @@ all_opaque(vec all)
  * Numbers with 16 bits are times 2^7, and weights times 2^15. Brightness is
  * g + 0.299 (r - g) + 0.114 (b - g), and the colors follow from its difference
  * to b and r. The largest error of all 2^24 pixels is 0.5121. */
+/* Proof: any-loads */
 RELAXED STEP int
 whole_row(const uint8_t *p, int n, uint8_t *y, uint8_t *cb, uint8_t *cr)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SIDE / 16 && object(p, 64 * n) && object(y, 16 * n) && object(cb, 16 * n) && object(cr, 16 * n))
+	writes(whole(y), whole(cb), whole(cr))
+)
 {
 	const vec zero = SPLAT8(0), order = KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
 	vec all = wasm_i64x2_const_splat(-1);
-	for (int i = 0; i < 16 * n; i += 16, p += 64) {
+	WALKS(p);
+	for (int i = 0; i < 16 * n; i += 16, p += 64)
+	LOOP(
+		writes(i, p, all, whole(y), whole(cb), whole(cr))
+		keeps(i >= 0 && i % 16 == 0 && i <= 16 * n && WALKED(p, 4 * i))
+		lessens(16 * n - i)
+	)
+	{
+		AGAIN(p);
 		const vec a = pick(wasm_v128_load(p), order), b = pick(wasm_v128_load(p + 16), order);
 		const vec c = pick(wasm_v128_load(p + 32), order), d = pick(wasm_v128_load(p + 48), order);
 		const vec low = zip_low32(a, b), high = zip_high32(a, b), next_low = zip_low32(c, d), next_high = zip_high32(c, d);
@@ -163,12 +202,26 @@ add_neighbours(vec a, vec b)
 }
 
 /* The same for two rows, whose colors become one row with half the size */
+/* Proof: any-loads; unwind halved_rows.0:3 halved_rows.1:3 halved_rows.2:3 */
 STEP int
 halved_rows(const uint8_t *p, size_t stride, int n, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SIDE / 16 && stride <= 4 * MOST_SIDE && y_stride <= MOST_SIDE)
+	needs(object(p, stride + 64 * n) && object(y, y_stride + 16 * n) && object(cb, 8 * n) && object(cr, 8 * n))
+	writes(whole(y), whole(cb), whole(cr))
+)
 {
 	const vec low_bytes = SAME16(255), bright_even = BRIGHT_EVEN, bright_odd = BRIGHT_ODD;
 	vec all = wasm_i32x4_const_splat(-1);
-	for (int i = 0; i < 16 * n; i += 16, p += 64) {
+	WALKS(p);
+	for (int i = 0; i < 16 * n; i += 16, p += 64)
+	LOOP(
+		writes(i, p, all, whole(y), whole(cb), whole(cr))
+		keeps(i >= 0 && i % 16 == 0 && i <= 16 * n && WALKED(p, 4 * i))
+		lessens(16 * n - i)
+	)
+	{
+		AGAIN(p);
 		vec bright[2][2], blue[2], red[2];
 #pragma clang loop unroll(full)
 		for (int j = 0; j < 2; j++) {
@@ -218,10 +271,17 @@ halved_rows(const uint8_t *p, size_t stride, int n, uint8_t *y, size_t y_stride,
 }
 
 /* Put n pixels in front of white. The quotients are rounded to the nearest number. */
+/* Proof: unwind put_on_white.0:4 */
 STEP void
 put_on_white(uint8_t *p, int n)
+PROMISE(
+	needs(n >= 1 && n <= 2 * MOST_SIDE && object(p, 4 * n))
+	writes(whole(p))
+)
 {
-	for (int i = 0; i < 4 * n; i += 4) {
+	for (int i = 0; i < 4 * n; i += 4)
+	LOOP(writes(i, whole(p)) keeps(i >= 0 && i % 4 == 0 && i <= 4 * n) lessens(4 * n - i))
+	{
 		for (int j = 0; j < 3; j++)
 			p[i + j] = 255 - ((255 - p[i + j]) * p[i + 3] + 127) / 255;
 		p[i + 3] = 255;
@@ -230,7 +290,7 @@ put_on_white(uint8_t *p, int n)
 
 /* ---- From samples to levels ----
  *
- * The transform has 16 bits for each number. wasm_i16x8_q15mulr returns
+ * The transform has 16 bits for each number. times() returns
  * products times 2^-15, rounded to the nearest number. Every value fits for
  * all samples from -128 to 127. The strengths of the 64 waves come out times
  * ACROSS and DOWN below, and the division by the steps takes care of these.
@@ -267,8 +327,14 @@ typedef struct {
 /* The steps are in rows, those of the division in the order of the transform. */
 static void
 prepare_division(Division *d, const uint8_t *steps)
+PROMISE(
+	needs(object(d, sizeof(Division)) && object(steps, SQUARE))
+	writes(*d)
+)
 {
-	for (int i = 0; i < SQUARE; i++) {
+	for (int i = 0; i < SQUARE; i++)
+	COUNTS(i, SQUARE, *d)
+	{
 		const double whole = ACROSS[i / 8] * DOWN[i % 8] * steps[i % 8 * 8 + i / 8];
 		/* The largest factor that fits in 16 bits. The quotient is at least 24. */
 		const int more = smaller(bit_length((unsigned) (32767.5 / 32768 * whole) | 1) - 1, 14);
@@ -447,14 +513,40 @@ levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
 
 /* The levels of n blocks, at most 32. Returns a bit for each block with a large
  * one, that of the last block is the lowest. */
+/* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 */
 RELAXED STEP uint32_t
 find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && n >= 1 && n <= CHUNK && from >= 0 && from <= b->count - n && stride <= MOST_SIDE)
+	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b))
+	needs(object(samples, 7 * stride + SIDE * n) && object(d, sizeof(Division)))
+	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
+	gives(returned >> (n - 1) <= 1)
+)
 {
 	int8_t *levels = b->levels + SQUARE * from;
 	uint64_t *ones = b->masks[0] + from, *twos = b->masks[1] + from;
 	int16_t *means = b->means + from;
 	uint32_t large = 0;
-	for (; n; n--, samples += SIDE, levels += SQUARE, ones++, twos++, means++) {
+	WALKS(samples);
+	WALKS(levels);
+	WALKS(ones);
+	WALKS(twos);
+	WALKS(means);
+	for (; n; n--, samples += SIDE, levels += SQUARE, ones++, twos++, means++)
+	LOOP(
+		writes(n, samples, levels, ones, twos, means, large, whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
+		keeps(n >= 0 && n <= entered(n) && WALKED(samples, SIDE * (entered(n) - n)) && WALKED(levels, SQUARE * (entered(n) - n)))
+		keeps(n >= 0 && n <= entered(n) && WALKED(ones, 8 * (entered(n) - n)) && WALKED(twos, 8 * (entered(n) - n)) && WALKED(means, 2 * (entered(n) - n)))
+		keeps(n >= 0 && n <= entered(n) && (n == entered(n) ? large == 0 : large >> (entered(n) - n - 1) <= 1))
+		lessens(n)
+	)
+	{
+		AGAIN(samples);
+		AGAIN(levels);
+		AGAIN(ones);
+		AGAIN(twos);
+		AGAIN(means);
 		vec x[SIDE], most = wasm_i64x2_const_splat(0);
 		uint32_t one[2] = { 0 }, two[2] = { 0 };
 		levels_of(x, samples, stride, d);
@@ -480,10 +572,34 @@ find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t str
 	return large;
 }
 
+/* Find the large ones among 16 levels from this place on, and take their sign and
+ * lowest bits from the exact ones. */
+static void
+mark_large(int8_t *levels, const int16_t *exact, int from)
+PROMISE(
+	needs(object(levels, SQUARE) && object(exact, 2 * SQUARE) && from >= 0 && from <= SQUARE - 16)
+	writes(whole(levels))
+)
+{
+	const vec size = wasm_i8x16_abs(wasm_v128_load(levels + from));
+	for (unsigned left = wasm_i8x16_bitmask(wasm_i8x16_add(size, SAME8(128 - LARGE))); left; left &= left - 1)
+	LOOP(writes(left, whole(levels)) keeps(left <= 0xffff) lessens(left))
+	{
+		const int k = from + __builtin_ctz(left), level = exact[PLACE[k]], amount = LARGE | (abs(level) & 3);
+		levels[k] = level < 0 ? -amount : amount;
+	}
+}
+
 /* Levels with more than 7 bits lost some of them on their way to bytes. Find
  * them again. */
+/* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 keep_large.0:9 keep_large.1:5 */
 RELAXED STEP void
 keep_large(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && i >= 0 && i < b->count && stride <= MOST_SIDE)
+	needs(LEVELS(b) && LARGE_ONES(b) && object(samples, 7 * stride + SIDE) && object(d, sizeof(Division)))
+	writes(whole(b->levels), whole(b->large))
+)
 {
 	int8_t *const levels = b->levels + SQUARE * i;
 	int16_t *const exact = b->large + SQUARE * i;
@@ -491,13 +607,8 @@ keep_large(const Blocks *b, int i, const uint8_t *samples, size_t stride, const 
 	levels_of(x, samples, stride, d);
 	for (int j = 0; j < SIDE; j++)
 		wasm_v128_store(exact + SIDE * j, x[j]);
-	for (int from = 0; from < SQUARE; from += 16) {
-		const vec size = wasm_i8x16_abs(wasm_v128_load(levels + from));
-		for (unsigned left = wasm_i8x16_bitmask(wasm_i8x16_add(size, SAME8(128 - LARGE))); left; left &= left - 1) {
-			const int k = from + __builtin_ctz(left), level = exact[PLACE[k]], amount = LARGE | (abs(level) & 3);
-			levels[k] = level < 0 ? -amount : amount;
-		}
-	}
+	for (int from = 0; from < SQUARE; from += 16)
+		mark_large(levels, exact, from);
 }
 
 /* A bit for each of 64 bytes which is at least 128 after this addition */
@@ -510,10 +621,17 @@ reach(const vec *v, vec more)
 }
 
 /* Only the finest pictures have scans without the last two bits. */
+/* Proof: any-loads; unwind find_fourth.0:5 */
 STEP void
-find_fourth(const Blocks *b, int from, int n)
+find_fourth(const Blocks *b)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && MASK(b, 2))
+	writes(whole(b->masks[2]))
+)
 {
-	for (int i = from; i < from + n; i++) {
+	for (int i = 0; i < b->count; i++)
+	COUNTS(i, b->count, whole(b->masks[2]))
+	{
 		vec size[4];
 		for (int j = 0; j < 4; j++)
 			size[j] = wasm_i8x16_abs(wasm_v128_load(b->levels + SQUARE * i + 16 * j));
@@ -556,6 +674,8 @@ typedef struct {
 	uint8_t plain;                 /* bits after the code */
 } Meaning;
 enum { CODES = 4, NO_CODE = CODES };
+/* No function gets more tokens of 32 bits, or twice as many of 16 bits. */
+enum { MOST_AT_ONCE = 2392 };
 
 /* ---- Scans ---- */
 
@@ -567,9 +687,11 @@ typedef struct {
 } Plan;
 
 enum { MOST_SCANS = 9 };
+#define PLAN(p) ((p)->type >= MEANS && (p)->type <= EVERYTHING && (p)->component >= 0 && (p)->component < COMPONENTS && \
+	(p)->from >= 0 && (p)->from <= (p)->to && (p)->to < SQUARE && (p)->low >= 0 && (p)->low <= 2 && \
+	(((p)->type != FIRST && (p)->type != LAST) || (p)->from >= 1) && ((p)->type != LAST || (p)->low <= 1))
 
 typedef struct {
-	const Plan *plan;
 	uint32_t counts[KINDS];        /* of each kind of tokens */
 	Output tokens;
 	int before[COMPONENTS];        /* the last means */
@@ -594,19 +716,26 @@ meaning_of(int kind, int type)
 	return (Meaning) { 2 + set, high << 4 | (type == LAST ? 1 : low), smaller(low, plain) };
 }
 
-INLINE int
-token_size(int type)
-{
-	return type == LAST ? sizeof(uint32_t) : sizeof(uint16_t);
-}
+#define TOKEN_SIZE(type) ((type) == LAST ? 4 : 2)
+
+/* The promise of a function which counts n tokens of this size */
+#define COUNTED(counts, t, n, size) PROMISE( \
+	needs(object(counts, 4 * KINDS) && (n) >= 0 && (n) <= 2 * MOST_AT_ONCE && object(t, (size) * (n))) \
+	writes(bytes(counts, 4 * KINDS)) \
+)
 
 /* How many of these n tokens there are of each kind */
 INLINE void
 count(uint32_t *counts, const uint16_t *t, int n, int plain)
 {
-	for (; n >= 4; n -= 4, t += 4) {
-		uint64_t four;
-		memcpy(&four, t, 8);
+	const int all = n;
+	(void) all;                    /* only for the proof */
+	WALKS(t);
+	for (; n >= 4; n -= 4, t += 4)
+	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 2 * (all - n))) lessens(n))
+	{
+		AGAIN(t);
+		uint64_t four = load64(t);
 		IN_ORDER(four);
 		const uint32_t a = (uint32_t) four, b = four >> 32;
 		counts[(a & 0xffff) >> plain]++;
@@ -615,39 +744,54 @@ count(uint32_t *counts, const uint16_t *t, int n, int plain)
 		counts[b >> 16 >> plain]++;
 	}
 	for (; n; n--)
+	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 2 * (all - n))) lessens(n))
+	{
+		AGAIN(t);
 		counts[*t++ >> plain]++;
+	}
 }
 
 STEP void
 count_means(uint32_t *counts, const uint16_t *t, int n)
+COUNTED(counts, t, n, 2)
 {
 	count(counts, t, n, MEAN_PLAIN);
 }
 
 STEP void
 count_tokens(uint32_t *counts, const uint16_t *t, int n)
+COUNTED(counts, t, n, 2)
 {
 	count(counts, t, n, PLAIN);
 }
 
 STEP void
 count_everything(uint32_t *counts, const uint16_t *t, int n)
+COUNTED(counts, t, n, 2)
 {
 	count(counts, t, n, LESS_PLAIN);
 }
 
 STEP void
 count_last(uint32_t *counts, const uint32_t *t, int n)
+COUNTED(counts, t, n, 4)
 {
-	for (; n >= 2; n -= 2, t += 2) {
-		uint64_t two;
-		memcpy(&two, t, 8);
+	const int all = n;
+	(void) all;                    /* only for the proof */
+	WALKS(t);
+	for (; n >= 2; n -= 2, t += 2)
+	LOOP(writes(n, t, bytes(counts, 4 * KINDS)) keeps(n >= 0 && n <= all && WALKED(t, 4 * (all - n))) lessens(n))
+	{
+		AGAIN(t);
+		uint64_t two = load64(t);
 		IN_ORDER(two);
 		counts[(uint32_t) two >> MORE_KIND]++;
 		counts[two >> (32 + MORE_KIND)]++;
 	}
-	if (n)
+	if (n) {
+		AGAIN(t);
 		counts[*t >> MORE_KIND]++;
+	}
 }
 
 /* Append a token with n plain bits, and another one for those which don't fit. */
@@ -674,7 +818,7 @@ put_level(uint16_t *t, unsigned kind, int at, int level, int plain)
 INLINE uint16_t *
 put_run(uint16_t *t, int run)
 {
-	const int size = bit_length(run) - 1;
+	const int size = bit_length(run | 1) - 1;
 	return put(t, size << 4, run - (1 << size), size, PLAIN);
 }
 
@@ -682,7 +826,7 @@ put_run(uint16_t *t, int run)
 INLINE uint32_t
 run_token(int run)
 {
-	const int size = bit_length(run) - 1;
+	const int size = bit_length(run | 1) - 1;
 	return (uint32_t) size << (4 + MORE_KIND) | (run - (1 << size));
 }
 
@@ -697,40 +841,68 @@ run_token(int run)
 #define LEVELS64(i) LEVELS16(i), LEVELS16((i) + 16), LEVELS16((i) + 32), LEVELS16((i) + 48)
 static const uint16_t LEVEL_TOKENS[256] = { LEVELS64(0), LEVELS64(64), LEVELS64(128), LEVELS64(192) };
 
-/* A level with more than 15 zeros in front of it, or with more bits */
-STEP uint16_t *
+/* A level with more than 15 zeros in front of it, or with more bits. Returns
+ * the number of tokens. */
+/* Proof: unwind put_rare_level.0:4 */
+STEP int
 put_rare_level(uint16_t *t, const Blocks *b, int at, int zeros, int set)
+PROMISE(
+	needs(object(t, 2 * (zeros / 16 + 2)) && zeros >= 0 && zeros < SQUARE && set >= 0 && set <= 256)
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && LARGE_ONES(b) && at >= 0 && at < SQUARE * b->count)
+	writes(whole(t))
+	gives(returned >= 1 && returned <= before(zeros) / 16 + 2)
+)
 {
+	int n = 0;
 	for (; zeros > 15; zeros -= 16)
-		t = put(t, set | ZEROS, 0, 0, LESS_PLAIN);
+		t[n++] = (set | ZEROS) << LESS_PLAIN;
 	const int level = b->levels[at];
-	return put_level(t, set | zeros << 4, 0, abs(level) < LARGE ? level : b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN);
+	return (int) (put_level(t + n, set | zeros << 4, 0, abs(level) < LARGE ? level : b->large[at / SQUARE * SQUARE + PLACE[at % SQUARE]], LESS_PLAIN) - t);
 }
 
-/* The levels of a block for a scan with everything */
-INLINE uint16_t *
+/* The levels of a block for a scan with everything. There are up to two tokens
+ * for each place, and one for the end. Returns their number. */
+enum { MOST_TOKENS = 2 * SQUARE + 1 };
+INLINE int
 put_levels(uint16_t *t, const Blocks *b, int block, int set)
+PROMISE(
+	needs(object(t, 2 * MOST_TOKENS) && (set == 0 || set == 256))
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && LARGE_ONES(b) && MASK(b, 0) && block >= 0 && block < b->count)
+	writes(whole(t))
+	gives(returned >= 0 && returned <= MOST_TOKENS)
+)
 {
 	uint64_t mask = b->masks[0][block] & ~(uint64_t) 1;
 	const int8_t *const levels = b->levels + SQUARE * block;
-	int place = 1;
-	for (;;) {
-		for (; mask; mask &= mask - 1) {
+	int place = 1, n = 0;
+#define LEFT(mask, place) ((place) >= 1 && (place) <= SQUARE && ((place) == SQUARE ? (mask) == 0 : ((mask) & (((uint64_t) 1 << ((place) & 63)) - 1)) == 0))
+	for (;;)
+	LOOP(writes(mask, place, n, whole(t)) keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place) lessens(mask))
+	{
+		for (; mask; mask &= mask - 1)
+		LOOP(
+			writes(mask, place, n, whole(t))
+			keeps(LEFT(mask, place) && n >= 0 && n <= 2 * place && mask <= entered(mask))
+			lessens(mask)
+		)
+		{
 			const int k = __builtin_ctzll(mask), zeros = k - place, token = LEVEL_TOKENS[(uint8_t) levels[k]];
 			if (zeros > 15 || !token)
 				break;
-			*t++ = token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN);
+			t[n++] = token + (zeros << (4 + LESS_PLAIN)) + (set << LESS_PLAIN);
 			place = k + 1;
 		}
 		if (!mask)
 			break;
 		/* With this call inside of the loop above, V8 would keep all values on the stack. */
 		const int k = __builtin_ctzll(mask);
-		t = put_rare_level(t, b, SQUARE * block + k, k - place, set);
+		n += put_rare_level(t + n, b, SQUARE * block + k, k - place, set);
 		place = k + 1;
 		mask &= mask - 1;
 	}
-	return place < SQUARE ? put(t, set, 0, 0, LESS_PLAIN) : t;
+	if (place < SQUARE)
+		t[n++] = set << LESS_PLAIN;
+	return n;
 }
 
 /* ---- Lists ----
@@ -748,6 +920,7 @@ enum {
 	 * AT_MOST tokens, if all of the others have last bits. */
 	AT_MOST = 140, TOKENS = ENTRIES + 64 + 2 * AT_MOST,
 };
+_Static_assert(MOST_AT_ONCE == TOKENS, "the functions that count tokens need this earlier");
 typedef struct {
 	int count;
 	/* That of entry i is place[FRONT + i]. They are counted from the first block
@@ -770,6 +943,13 @@ typedef struct {
 	uint32_t tokens[ENTRIES + 160];
 	uint8_t odd[ENTRIES / 8 + 8];  /* a bit for each token */
 } List;
+#define LIST(l) (object(l, sizeof(List)) && (l)->count >= 0 && (l)->count <= ENTRIES && \
+	(l)->own_count >= 0 && (l)->own_count <= (l)->count && (l)->end_count >= 0 && (l)->end_count <= CHUNK)
+/* All of a member, for writes() */
+#define ALL(member) bytes(member, sizeof(member))
+/* A run before and after some more blocks */
+#define RUN(run) ((run) >= 0 && (run) <= MOST_RUN - CHUNK)
+#define LONGER_RUN(run) ((run) >= 0 && (run) <= MOST_RUN)
 
 /* The places of the ones in a byte */
 #define IS_ONE(b, n, j) (((b) >> (j) & 1) && __builtin_popcount((b) & ((1 << (j)) - 1)) == (n))
@@ -781,34 +961,44 @@ typedef struct {
 #define ONES64(b) ONES16(b), ONES16((b) + 16), ONES16((b) + 32), ONES16((b) + 48)
 static const uint8_t ORDERS[256][8] = { ONES64(0), ONES64(64), ONES64(128), ONES64(192) };
 
-/* Append the numbers of the ones in a byte, plus these eight. */
-INLINE uint8_t *
+/* Store the numbers of the ones in a byte, plus these eight. Returns how many
+ * there are. */
+INLINE int
 add_ones(uint8_t *to, unsigned byte, uint64_t more)
 {
-	uint64_t order;
-	memcpy(&order, ORDERS[byte], 8);
-	order += more;
-	memcpy(to, &order, 8);
-	return to + __builtin_popcount(byte);
+	store64(to, load64(ORDERS[byte]) + more);
+	return __builtin_popcount(byte);
 }
 
 /* Which blocks have levels with tokens, and which ones end with such a level */
 typedef struct {
 	uint32_t some, full;
 } Kinds;
+#define KINDS_OF(k, n) ((k).some >> ((n) - 1) <= 1)
 
 /* Find the groups of 8 places which have levels in this band, and add the
  * place for an end to all blocks where it's needed. Levels in `others` don't
  * have a token. Returns the number of groups. */
 STEP int
 find_groups(List *l, const uint64_t *masks, const uint64_t *others, int n, uint64_t band, uint64_t front, Kinds *kinds)
+PROMISE(
+	needs(n >= 1 && n <= CHUNK && object(l, sizeof(List)) && object(masks, 8 * (n + 1)) && object(others, 8 * (n + 1)) && object(kinds, sizeof(Kinds)))
+	writes(ALL(l->group), ALL(l->mask), ALL(l->own_mask), *kinds)
+	gives(returned >= 0 && returned <= GROUPS && KINDS_OF(*kinds, n))
+)
 {
 	const vec bands = wasm_i64x2_splat((int64_t) band), fronts = wasm_i64x2_splat((int64_t) front), zero = wasm_i64x2_const_splat(0);
-	uint8_t *group = l->group;
+	int groups = 0;
 	uint32_t none = 0, full = 0;
 	uint64_t numbers = 0;
 #pragma clang loop vectorize(disable) unroll(disable)
-	for (int i = 0; i < n; i += 2) {
+	for (int i = 0; i < n; i += 2)
+	LOOP(
+		writes(i, groups, none, full, numbers, ALL(l->group), ALL(l->mask), ALL(l->own_mask))
+		keeps(i >= 0 && i % 2 == 0 && i <= n + 1 && groups >= 0 && groups <= SIDE * i)
+		lessens(n + 1 - i)
+	)
+	{
 		vec v = wasm_v128_and(wasm_v128_load(masks + i), bands), own = wasm_v128_andnot(v, wasm_v128_load(others + i));
 		const vec empty = wasm_i64x2_eq(own, zero), end = wasm_v128_andnot(fronts, empty);
 		none |= (uint32_t) wasm_i64x2_bitmask(empty) << i;
@@ -817,50 +1007,72 @@ find_groups(List *l, const uint64_t *masks, const uint64_t *others, int n, uint6
 		wasm_v128_store(l->mask + i, v);
 		wasm_v128_store(l->own_mask + i, wasm_v128_or(own, end));
 		const uint32_t used = ~wasm_i8x16_bitmask(wasm_i8x16_eq(v, zero));
-		group = add_ones(group, used & 255, numbers);
+		groups += add_ones(l->group + groups, used & 255, numbers);
 		if (i + 1 < n)
-			group = add_ones(group, used >> 8 & 255, numbers + 0x0808080808080808);
+			groups += add_ones(l->group + groups, used >> 8 & 255, numbers + 0x0808080808080808);
 		numbers += 0x1010101010101010;
 	}
 	const uint32_t all = (uint32_t) (((uint64_t) 1 << n) - 1);
 	*kinds = (Kinds) { ~none & all, full & all };
-	return (int) (group - l->group);
+	return groups;
 }
 
 /* Put the levels of these groups on the list. */
+/* Proof: any-loads */
 RELAXED STEP void
 list_groups(List *l, const int8_t *levels, int groups)
+PROMISE(
+	needs(object(l, sizeof(List)) && groups >= 0 && groups <= GROUPS && object(levels, SQUARE * CHUNK))
+	writes(ALL(l->place), ALL(l->level), l->count)
+	gives(l->count >= 0 && l->count <= SIDE * groups)
+)
 {
 	const uint8_t *const mask = (const uint8_t *) l->mask;
-	uint8_t *place = l->place + FRONT;
-	int8_t *level = l->level;
+	int count = 0;
 #pragma clang loop unroll(disable)
-	for (int i = 0; i < groups; i++) {
+	for (int i = 0; i < groups; i++)
+	LOOP(
+		writes(i, count, ALL(l->place), ALL(l->level))
+		keeps(i >= 0 && i <= groups && count >= 0 && count <= SIDE * i)
+		lessens(groups - i)
+	)
+	{
 		const int number = l->group[i];
 		const unsigned some = mask[number];
 		const vec order = wasm_v128_load64_zero(ORDERS[some]);
-		wasm_v128_store64_lane(level, pick(wasm_v128_load64_zero(levels + 8 * number), order), 0);
-		wasm_v128_store64_lane(place, wasm_i8x16_add(order, wasm_i8x16_splat((int8_t) (8 * number))), 0);
-		const int more = __builtin_popcount(some);
-		level += more;
-		place += more;
+		wasm_v128_store64_lane(l->level + count, pick(wasm_v128_load64_zero(levels + 8 * number), order), 0);
+		wasm_v128_store64_lane(l->place + FRONT + count, wasm_i8x16_add(order, wasm_i8x16_splat((int8_t) (8 * number))), 0);
+		count += __builtin_popcount(some);
 	}
-	l->count = (int) (level - l->level);
+	l->count = count;
 }
 
 /* Note the ends of no block, which don't need a token, and those of several
  * ones. `run` blocks ended before the first of these. */
 STEP void
 note_ends(List *l, Kinds k, int run)
+PROMISE(
+	needs(object(l, sizeof(List)) && k.some != 0 && RUN(run))
+	writes(ALL(l->ends), l->end_count)
+	gives(l->end_count >= 0 && l->end_count <= CHUNK)
+)
 {
 	const int first = __builtin_ctz(k.some);
 	int number = 0, block = first;
 	l->ends[0] = (uint32_t) (run + first) << 16;
 	l->end_count = run + first != 1;
 	/* The block before these has no level, or the last one. */
-	for (uint32_t left = k.some & (k.some - 1) & ~((k.some & ~k.full) << 1); left; left &= left - 1) {
+	for (uint32_t left = k.some & (k.some - 1) & ~((k.some & ~k.full) << 1); left; left &= left - 1)
+	LOOP(
+		writes(left, number, block, ALL(l->ends), l->end_count)
+		keeps((left & ~(k.some & (k.some - 1))) == 0 && block >= 0 && block < CHUNK && number >= 0 && number <= SQUARE * block)
+		keeps(l->end_count >= 0 && (left ? l->end_count <= __builtin_ctz(left | 1u << 31) : l->end_count <= CHUNK))
+		lessens(left)
+	)
+	{
 		const int i = __builtin_ctz(left), before = 31 - __builtin_clz(k.some & (((uint32_t) 1 << i) - 1));
 		while (block < i)
+		LOOP(writes(block, number) keeps(block <= CHUNK - 1 && block >= 0 && number >= 0 && number <= SQUARE * block) lessens(i - block))
 			number += __builtin_popcountll(l->own_mask[block++]);
 		l->ends[l->end_count++] = (uint32_t) (i - before - (k.full >> before & 1)) << 16 | number;
 	}
@@ -870,6 +1082,12 @@ note_ends(List *l, Kinds k, int run)
  * becomes the number of blocks which end after the last token. */
 STEP void
 list_levels(List *l, const int8_t *levels, const uint64_t *masks, const uint64_t *others, int n, int from, int *run)
+PROMISE(
+	needs(object(l, sizeof(List)) && n >= 1 && n <= CHUNK && from >= 1 && from < SQUARE && object(run, sizeof(int)) && RUN(*run))
+	needs(object(levels, SQUARE * CHUNK) && object(masks, 8 * (n + 1)) && object(others, 8 * (n + 1)))
+	writes(ALL(l->group), ALL(l->mask), ALL(l->own_mask), ALL(l->place), ALL(l->level), l->count, ALL(l->ends), l->end_count, *run)
+	gives(l->count >= 0 && l->count <= ENTRIES && l->end_count >= 0 && l->end_count <= CHUNK && LONGER_RUN(*run))
+)
 {
 	Kinds k;
 	list_groups(l, levels, find_groups(l, masks, others, n, ~(uint64_t) 0 << from, (uint64_t) 1 << (from - 1), &k));
@@ -885,8 +1103,15 @@ list_levels(List *l, const int8_t *levels, const uint64_t *masks, const uint64_t
 
 /* The same for places 1 to 8. Here, blocks often have the last level, and ends
  * of no block don't get an entry. */
+/* Proof: any-loads */
 RELAXED STEP void
 list_low_levels(List *l, const int8_t *levels, const uint64_t *masks, int n, int *run_before)
+PROMISE(
+	needs(object(l, sizeof(List)) && n >= 1 && n <= CHUNK && object(run_before, sizeof(int)) && RUN(*run_before))
+	needs(object(levels, SQUARE * CHUNK) && object(masks, 8 * n))
+	writes(ALL(l->place), ALL(l->level), l->count, ALL(l->ends), l->end_count, *run_before)
+	gives(l->count >= 0 && l->count <= ENTRIES && l->end_count >= 0 && l->end_count <= CHUNK && LONGER_RUN(*run_before))
+)
 {
 	uint8_t *const place = l->place + FRONT;
 	int8_t *const level = l->level;
@@ -894,7 +1119,13 @@ list_low_levels(List *l, const int8_t *levels, const uint64_t *masks, int n, int
 	vec places = wasm_i8x16_const_splat(0);
 	place[-1] = 255;
 #pragma clang loop vectorize(disable) unroll(disable)
-	for (int i = 0; i < n; i++) {
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, count, ends, run, places, ALL(l->place), ALL(l->level), ALL(l->ends))
+		keeps(i >= 0 && i <= n && count >= 0 && count <= 9 * i && ends >= 0 && ends <= i && run >= 0 && run <= MOST_RUN - CHUNK + i)
+		lessens(n - i)
+	)
+	{
 		const unsigned some = masks[i] >> 1 & 255;
 		place[count] = (uint8_t) (SIDE * i - 1);
 		level[count] = 0;
@@ -914,10 +1145,24 @@ list_low_levels(List *l, const int8_t *levels, const uint64_t *masks, int n, int
 	*run_before = run;
 }
 
-/* Go through the bits of odd tokens, whose numbers are less than n. */
-#define FOR_ODD(i, l, n) \
-	for (int word_ = 0; 8 * word_ < (n); word_++) \
-		for (unsigned bits_ = (l)->odd[word_], i; bits_ && (i = 8 * word_ + __builtin_ctz(bits_)) < (unsigned) (n); bits_ &= bits_ - 1)
+/* The next odd token from this one on, or n if there is none before that */
+static int
+next_odd(const List *l, int i, int n)
+PROMISE(
+	needs(object(l, sizeof(List)) && i >= 0 && i <= n && n <= ENTRIES)
+	writes()
+	gives(returned >= i && returned <= n)
+)
+{
+	for (; i < n; i = (i | 7) + 1)
+	LOOP(writes(i) keeps(i >= entered(i) && i <= ((n + 7) & -8)) lessens(((n + 7) & -8) - i))
+	{
+		const unsigned bits = l->odd[i / 8] >> i % 8;
+		if (bits)
+			return smaller(i + __builtin_ctz(bits), n);
+	}
+	return n;
+}
 
 INLINE void
 set_odd(List *l, int i)
@@ -927,13 +1172,36 @@ set_odd(List *l, int i)
 
 /* The blocks of an end with this number, if note_ends() noted it. *next is
  * the first one to look at, and moves on. */
-INLINE int
+static int
 blocks_of(const List *l, int number, int *next)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK && object(next, sizeof(int)) && *next >= 0 && *next <= CHUNK)
+	writes(*next)
+	gives(*next >= 0 && *next <= CHUNK && returned >= 0 && returned <= 0xffff)
+)
 {
 	while (*next < l->end_count && (int) (l->ends[*next] & 0xffff) < number)
+	LOOP(writes(*next) keeps(*next >= 0 && *next <= CHUNK) lessens(CHUNK - *next))
 		++*next;
 	return *next < l->end_count && (int) (l->ends[*next] & 0xffff) == number ? l->ends[*next] >> 16 : 1;
 }
+
+/* The tokens for some blocks. They are either in the list or in a room for
+ * TOKENS with 32 bits. */
+typedef struct {
+	int count, in_room;
+} Tokens;
+
+/* The promise of a function that makes them for n blocks and one component */
+#define SCAN_TOKENS(s, p, b, first, n, l, room, type_) PROMISE( \
+	needs(object(s, sizeof(Scan)) && RUN((s)->run) && object(p, sizeof(Plan)) && PLAN(p) && (p)->type == type_) \
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && (n) >= 1 && (n) <= CHUNK && (first) >= 0 && (first) <= (b)->count - (n)) \
+	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MASK(b, 2) && LARGE_ONES(b)) \
+	needs(object(l, sizeof(List)) && object(room, 4 * TOKENS)) \
+	writes((s)->run, *(l), whole(room)) \
+	gives(LONGER_RUN((s)->run) && returned.count >= 0) \
+	gives(returned.count <= (returned.in_room ? (type_ == LAST ? TOKENS : 2 * TOKENS) : ENTRIES + 160)) \
+)
 
 /* ---- First bits ---- */
 
@@ -950,12 +1218,22 @@ are_ends(vec level, vec place, vec front)
  * with large levels are odd. Returns whether there are such. */
 RELAXED STEP int
 first_kinds(List *l, int low, int front)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && low >= 0 && low < 8)
+	writes(ALL(l->tokens), ALL(l->odd))
+)
 {
 	const vec zero = wasm_i8x16_const_splat(0), nibble = SPLAT8(15), fronts = wasm_i8x16_splat((int8_t) front);
 	uint16_t *const t = (uint16_t *) l->tokens;
 	const int n = l->count;
 	vec any = zero;
-	for (int i = 0; i < n; i += 16) {
+	for (int i = 0; i < n; i += 16)
+	LOOP(
+		writes(i, any, ALL(l->tokens), ALL(l->odd))
+		keeps(i >= 0 && i % 16 == 0 && i <= ENTRIES)
+		lessens(ENTRIES - i)
+	)
+	{
 		const vec place = wasm_v128_load(l->place + FRONT + i), before = wasm_v128_load(l->place + FRONT - 1 + i);
 		vec level = wasm_v128_load(l->level + i);
 		/* The token of an end is 0. */
@@ -984,10 +1262,16 @@ first_kinds(List *l, int low, int front)
 /* The tokens for the end of several blocks */
 static int
 first_ends(List *l)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK)
+	writes(ALL(l->tokens), ALL(l->odd))
+)
 {
 	uint16_t *const t = (uint16_t *) l->tokens;
 	int odd = 0;
-	for (int i = 0; i < l->end_count; i++) {
+	for (int i = 0; i < l->end_count; i++)
+	COUNTS(i, l->end_count, odd, ALL(l->tokens), ALL(l->odd))
+	{
 		const int number = l->ends[i] % ENTRIES, blocks = l->ends[i] >> 16;
 		if (blocks && blocks <= SHORT_RUN)
 			put_run(t + number, blocks);
@@ -999,52 +1283,95 @@ first_ends(List *l)
 	return odd;
 }
 
+/* The tokens for the level of entry i, which has place k in this block. Returns
+ * how many there are. */
+/* Proof: unwind put_odd_level.0:4 */
+static int
+put_odd_level(uint16_t *t, const List *l, int i, const Blocks *b, int block, int k, int low)
+PROMISE(
+	needs(object(t, 16) && object(l, sizeof(List)) && i >= 0 && i < ENTRIES && k >= 0 && k < SQUARE && low >= 0 && low <= 2)
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LARGE_ONES(b) && block >= 0 && block < b->count + CHUNK)
+	writes(whole(t))
+	gives(returned >= 1 && returned <= 5)
+)
+{
+	const uint8_t *const place = l->place + FRONT;
+	int zeros = (place[i] - place[i - 1] - 1) & (SQUARE - 1), n = 0;
+	for (; zeros > 15; zeros -= 16)
+		t[n++] = ZEROS << PLAIN;
+	const int level = abs(l->level[i]) < LARGE ? l->level[i] : b->large[SQUARE * block + PLACE[k]], amount = abs(level) >> low;
+	return (int) (put_level(t + n, zeros << 4, 0, level < 0 ? -amount : amount, PLAIN) - t);
+}
+
+/* Go on to the block which has entry i. *end is the first entry behind it. */
+static int
+block_with(const List *l, int i, int block, int *end)
+PROMISE(
+	needs(object(l, sizeof(List)) && block >= 0 && block < CHUNK && object(end, sizeof(int)) && *end >= 0 && *end <= SQUARE * (block + 1))
+	writes(*end)
+	gives(returned >= block && returned < CHUNK && *end >= 0 && *end <= SQUARE * (returned + 1))
+)
+{
+	while (i >= *end && block < CHUNK - 1)
+	LOOP(
+		writes(*end, block)
+		keeps(block >= entered(block) && block >= 0 && block < CHUNK && *end >= 0 && *end <= SQUARE * (block + 1))
+		lessens(CHUNK - block)
+	)
+		*end += __builtin_popcountll(l->mask[++block]);
+	return block;
+}
+
 /* Copy the tokens to a room with 2 * TOKENS numbers, with those of odd entries.
  * `first` is the number of the first block. Returns the number of tokens. */
 STEP int
 first_join(const List *l, const Blocks *b, int first, const Plan *p, uint16_t *room)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && l->end_count >= 0 && l->end_count <= CHUNK)
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LARGE_ONES(b) && first >= 0 && first < b->count)
+	needs(object(p, sizeof(Plan)) && PLAN(p) && object(room, 4 * TOKENS))
+	writes(whole(room))
+	gives(returned >= 0 && returned <= 2 * TOKENS)
+)
 {
 	const uint16_t *const tokens = (const uint16_t *) l->tokens;
-	const uint8_t *const place = l->place + FRONT;
-	const int front = p->from - 1;
-	uint16_t *t = room;
-	int done = 0, end = 0, block = 0, last = __builtin_popcountll(l->mask[0]);
-	FOR_ODD(i, l, l->count) {
+	const int front = p->from - 1, low = p->to == SIDE;
+	int n = 0, done = 0, end = 0, block = 0, last = __builtin_popcountll(l->mask[0]);
+	for (int i; (i = next_odd(l, done, l->count)) < l->count;)
+	LOOP(
+		writes(i, n, done, end, block, last, whole(room))
+		keeps(done >= 0 && done <= l->count && end >= 0 && end <= CHUNK && block >= 0 && block < CHUNK && last >= 0 && last <= SQUARE * (block + 1))
+		keeps(done >= 0 && done <= l->count && n >= 0 && n <= 2 * TOKENS && n + (l->count - done) <= 2 * TOKENS - AT_MOST + 5)
+		lessens(l->count - done)
+	)
+	{
 		/* This never happens. */
-		if (t - room + (l->count - done) > 2 * TOKENS - AT_MOST)
+		if (n + l->count - done > 2 * TOKENS - AT_MOST)
 			break;
-		memcpy(t, tokens + done, (i - done) * sizeof(*t));
-		t += i - done;
+		memcpy(room + n, tokens + done, (i - done) * sizeof(*room));
+		n += i - done;
 		done = i + 1;
-		if (p->to == SIDE)
-			block = place[i] / SIDE;
-		else
-			while ((int) i >= last && block < CHUNK - 1)
-				last += __builtin_popcountll(l->mask[++block]);
-		const int k = p->to == SIDE ? place[i] % SIDE + 1 : place[i] % SQUARE;
-		if (!l->level[i] || k == front) {
+		const int place = l->place[FRONT + i], k = low ? place % SIDE + 1 : place % SQUARE;
+		if (!low)
+			block = block_with(l, i, block, &last);
+		if (l->level[i] && k != front)
+			n += put_odd_level(room + n, l, i, b, first + (low ? place / SIDE : block), k, p->low);
+		else {
 			const int blocks = blocks_of(l, i, &end);
 			if (blocks)
-				t = put_run(t, blocks);
-			continue;
+				n += (int) (put_run(room + n, blocks) - (room + n));
 		}
-		int zeros = (place[i] - place[(int) i - 1] - 1) & (SQUARE - 1);
-		for (; zeros > 15; zeros -= 16)
-			t = put(t, ZEROS, 0, 0, PLAIN);
-		const int level = abs(l->level[i]) < LARGE ? l->level[i] : b->large[SQUARE * (first + block) + PLACE[k]], amount = abs(level) >> p->low;
-		t = put_level(t, zeros << 4, 0, level < 0 ? -amount : amount, PLAIN);
 	}
-	memcpy(t, tokens + done, (l->count - done) * sizeof(*t));
-	return (int) (t - room) + l->count - done;
+	memcpy(room + n, tokens + done, (l->count - done) * sizeof(*room));
+	return n + l->count - done;
 }
 
-/* The first bits of the levels in a band, for n blocks. Returns the number of
- * tokens, which are at *tokens. */
-STEP int
-first_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint16_t *room, const void **tokens)
+/* The first bits of the levels in a band, for n blocks */
+STEP Tokens
+first_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint16_t *room)
+SCAN_TOKENS(s, p, b, from, n, l, room, FIRST)
 {
 	static const uint64_t NO_OTHERS[CHUNK + 1];
-	const Plan *const p = s->plan;
 	const int8_t *const levels = b->levels + SQUARE * from;
 	const uint64_t *const masks = b->masks[p->low] + from;
 	if (p->to == SIDE)
@@ -1052,11 +1379,9 @@ first_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint16_t *room,
 	else
 		list_levels(l, levels, masks, NO_OTHERS, n, p->from, &s->run);
 	const int odd = first_kinds(l, p->low, p->from > 1 ? p->from - 1 : NO_FRONT);
-	*tokens = l->tokens;
 	if (!(first_ends(l) | odd))
-		return l->count;
-	*tokens = room;
-	return first_join(l, b, from, p, room);
+		return (Tokens) { l->count, 0 };
+	return (Tokens) { first_join(l, b, from, p, room), 1 };
 }
 
 /* ---- Last bits ----
@@ -1079,14 +1404,26 @@ enum { IS_NEGATIVE = -128, IS_END = 64 };
  * in a row may have none of them. */
 RELAXED STEP int
 list_own(List *l, int low)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && low >= 0 && low < 8)
+	writes(ALL(l->own), ALL(l->last_bits), ALL(l->is_own), ALL(l->string), l->own_count)
+	gives(l->own_count >= 0 && l->own_count <= l->count)
+)
 {
 	const vec zero = wasm_i8x16_const_splat(0), one = SPLAT8(1);
 	vec before1 = zero, before2 = zero, before4 = zero, before8 = zero, numbers = zero;
-	uint16_t *own = l->own + FRONT, *last_bits = l->last_bits;
+	uint16_t *const own = l->own + FRONT, *const last_bits = l->last_bits;
 	const int n = l->count;
-	int gaps = 0;
+	int gaps = 0, count = 0;
 	own[-1] = 0xff00;
-	for (int i = 0; i < n; i += 16) {
+	for (int i = 0; i < n; i += 16)
+	LOOP(
+		writes(i, count, gaps, before1, before2, before4, before8, numbers,
+			ALL(l->own), ALL(l->last_bits), ALL(l->is_own), ALL(l->string))
+		keeps(i >= 0 && i % 16 == 0 && i <= ENTRIES && count >= 0 && count <= i && count <= n)
+		lessens(ENTRIES - i)
+	)
+	{
 		const vec place = wasm_v128_load(l->place + FRONT + i), level = wasm_v128_load(l->level + i);
 		vec amount = wasm_i8x16_abs(level);
 		if (low)
@@ -1103,22 +1440,19 @@ list_own(List *l, int low)
 		l->string[i / 16] = wasm_i8x16_bitmask(wasm_i16x8_shl(pick(amount, BACKWARDS), 7));
 		gaps |= !mine;
 		const vec a = wasm_v128_load64_zero(ORDERS[mine & 255]), b = wasm_i8x16_add(wasm_v128_load64_zero(ORDERS[mine >> 8]), SPLAT8(8));
-		wasm_v128_store(own, zip_low8(pick(place, a), wasm_i8x16_add(a, numbers)));
-		wasm_v128_store(last_bits, zip_low8(pick(near, a), pick(high, a)));
-		const int first = __builtin_popcount(mine & 255), second = __builtin_popcount(mine >> 8);
-		own += first;
-		last_bits += first;
-		wasm_v128_store(own, zip_low8(pick(place, b), wasm_i8x16_add(b, numbers)));
-		wasm_v128_store(last_bits, zip_low8(pick(near, b), pick(high, b)));
-		own += second;
-		last_bits += second;
+		wasm_v128_store(own + count, zip_low8(pick(place, a), wasm_i8x16_add(a, numbers)));
+		wasm_v128_store(last_bits + count, zip_low8(pick(near, a), pick(high, a)));
+		count += __builtin_popcount(mine & 255);
+		wasm_v128_store(own + count, zip_low8(pick(place, b), wasm_i8x16_add(b, numbers)));
+		wasm_v128_store(last_bits + count, zip_low8(pick(near, b), pick(high, b)));
+		count += __builtin_popcount(mine >> 8);
 		numbers = wasm_i8x16_add(numbers, SPLAT8(16));
 		before1 = bits1;
 		before2 = bits2;
 		before4 = bits4;
 		before8 = bits8;
 	}
-	l->own_count = (int) (own - (l->own + FRONT));
+	l->own_count = count;
 	return gaps;
 }
 
@@ -1126,9 +1460,15 @@ list_own(List *l, int low)
  * numbers modulo 256, and so it would miss some. */
 static void
 mark_gaps(List *l)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES)
+	writes(ALL(l->odd))
+)
 {
 	int number = 0;
-	for (int i = 0; 16 * i < l->count; i++) {
+	for (int i = 0; 16 * i < l->count; i++)
+	LOOP(writes(i, number, ALL(l->odd)) keeps(i >= 0 && i <= ENTRIES / 16 && number >= 0 && number <= 16 * i) lessens(ENTRIES / 16 - i))
+	{
 		if (!l->is_own[i])
 			set_odd(l, number);
 		number += __builtin_popcount(l->is_own[i]);
@@ -1139,14 +1479,25 @@ mark_gaps(List *l)
  * more than 15 zeros in front of it. Returns whether there are such. */
 RELAXED STEP int
 last_kinds(List *l)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->own_count >= 0 && l->own_count <= ENTRIES)
+	writes(ALL(l->tokens), ALL(l->odd))
+)
 {
 	vec any = wasm_i8x16_const_splat(0);
 	const int n = l->own_count;
-	for (int i = 0; i < n; i += 8) {
+	for (int i = 0; i < n; i += 8)
+	LOOP(
+		writes(i, any, ALL(l->tokens), ALL(l->odd))
+		keeps(i >= 0 && i % 8 == 0 && i <= ENTRIES)
+		lessens(ENTRIES - i)
+	)
+	{
 		const vec now = wasm_v128_load(l->own + FRONT + i), before = wasm_v128_load(l->own + FRONT - 1 + i), bits = wasm_v128_load(l->last_bits + i);
 		/* Steps to the next place, and to the next entry. The latter is 1 + the number of last bits. */
 		const vec steps = wasm_i8x16_sub(now, before), used = wasm_u16x8_shr(steps, 8);
-		/* 16 * (places - entries) + entries */
+		/* 16 * (places - entries) + entries. A new level follows the end of the
+		 * blocks before it, so both numbers are less than 64 for it. */
 		const vec kind = wasm_i16x8_relaxed_dot_i8x16_i7x16(KEPT8(16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15, 16, -15), steps);
 		const vec negative = wasm_i16x8_shr(bits, 15), end = wasm_i16x8_shr(wasm_i16x8_shl(bits, 1), 15);
 		const vec all = wasm_v128_or(pick(KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, -1, -1, -1, -1), used),
@@ -1167,9 +1518,15 @@ last_kinds(List *l)
 /* The tokens for the end of several blocks. Last bits need another one. */
 static int
 last_ends(List *l)
+PROMISE(
+	needs(object(l, sizeof(List)) && l->end_count >= 0 && l->end_count <= CHUNK)
+	writes(ALL(l->tokens), ALL(l->odd))
+)
 {
 	int odd = 0;
-	for (int i = 0; i < l->end_count; i++) {
+	for (int i = 0; i < l->end_count; i++)
+	COUNTS(i, l->end_count, odd, ALL(l->tokens), ALL(l->odd))
+	{
 		const int number = l->ends[i] % ENTRIES, blocks = l->ends[i] >> 16;
 		if (blocks && l->tokens[number] >> MORE_KIND == END)
 			l->tokens[number] = run_token(blocks);
@@ -1181,47 +1538,102 @@ last_ends(List *l)
 	return odd;
 }
 
-/* The last bits of these entries */
-INLINE uint32_t *
+/* The last bits of these entries. Returns the number of tokens. */
+#define LAST_BITS(from, to) ((from) < (to) ? ((to) - (from) + MORE_PLAIN - 1) / MORE_PLAIN : 0)
+static int
 put_last_bits(uint32_t *t, const List *l, int from, int to)
+PROMISE(
+	needs(object(l, sizeof(List)) && from >= 0 && from <= ENTRIES && to >= 0 && to <= ENTRIES && object(t, 4 * LAST_BITS(from, to)))
+	writes(whole(t))
+	gives(returned == LAST_BITS(from, to))
+)
 {
-	for (int now; from < to; from += now) {
+	int n = 0;
+	for (int now; from < to; from += now)
+	LOOP(
+		writes(from, now, n, whole(t))
+		keeps(from >= entered(from) && (from <= to || from == entered(from)) && from <= ENTRIES)
+		keeps(from >= 0 && n >= 0 && n <= ENTRIES && n + LAST_BITS(from, to) == LAST_BITS(entered(from), to))
+		lessens(to - from)
+	)
+	{
 		now = smaller(to - from, MORE_PLAIN);
 		const uint32_t next = (uint32_t) l->string[from / 16] << 16 | l->string[from / 16 + 1];
-		*t++ = (uint32_t) (RAW | (now - 1) << 4) << MORE_KIND | next << from % 16 >> (32 - now);
+		t[n++] = (uint32_t) (RAW | (now - 1) << 4) << MORE_KIND | next << from % 16 >> (32 - now);
 	}
-	return t;
+	return n;
 }
 
-/* A new level, and everything between it and the entry before the first one */
-static uint32_t *
+/* Go on with entry i until at least 16 zeros have passed, and count them. Returns
+ * the first entry which isn't counted yet. */
+static int
+pass_zeros(const List *l, int i, int to, int *passed)
+PROMISE(
+	needs(object(l, sizeof(List)) && to >= 0 && to < ENTRIES && i >= 0 && i <= to + 1 && object(passed, sizeof(int)) && *passed >= 0 && *passed < 256)
+	writes(*passed)
+	gives(returned >= i && returned <= to + 1 && *passed >= 0 && *passed < 256 + 16)
+	gives(returned > i || i > to || before(*passed) > 15)
+)
+{
+	const uint8_t *const place = l->place + FRONT;
+	for (; *passed < 16 && i <= to; i++)
+	LOOP(
+		writes(i, *passed)
+		keeps(i >= entered(i) && i <= to + 1 && *passed >= 0 && *passed < 256 + 16 && (i > entered(i) || *passed == entered(*passed)))
+		lessens(to + 1 - i)
+	)
+		*passed += (uint8_t) (place[i] - place[i - 1] - 1);
+	return i;
+}
+
+/* A new level, and everything between it and the entry before the first one.
+ * Returns the number of tokens. */
+/* Proof: unwind put_new_level.0:4 */
+static int
 put_new_level(uint32_t *t, const List *l, int from, int to)
+PROMISE(
+	needs(object(l, sizeof(List)) && from >= 0 && from <= to && to < ENTRIES && object(t, 4 * AT_MOST))
+	writes(whole(t))
+	gives(returned >= 0 && returned <= AT_MOST)
+)
 {
 	const uint8_t *const place = l->place + FRONT;
 	int zeros = (place[to] - place[from - 1] - (to - from + 1)) & (SQUARE - 1);
-	for (int i = from, passed = 0; zeros > 15 && i <= to; i++) {
-		passed += (uint8_t) (place[i] - place[i - 1] - 1);
-		for (; passed > 15 && zeros > 15; passed -= 16, zeros -= 16) {
-			*t++ = (uint32_t) ZEROS << MORE_KIND;
-			t = put_last_bits(t, l, from, i);
-			from = i;
-		}
+	int n = 0;
+	for (int next = from, passed = 0; zeros > 15; zeros -= 16, passed -= smaller(passed, 16)) {
+		next = pass_zeros(l, next, to, &passed);
+		t[n++] = (uint32_t) ZEROS << MORE_KIND;
+		n += put_last_bits(t + n, l, from, next - 1);
+		from = next - 1;
 	}
-	*t++ = (uint32_t) (zeros << 4 | 1) << MORE_KIND | (l->level[to] > 0);
-	return put_last_bits(t, l, from, to);
+	t[n++] = (uint32_t) (zeros << 4 | 1) << MORE_KIND | (l->level[to] > 0);
+	return n + put_last_bits(t + n, l, from, to);
 }
 
 /* The number of the entry for a token. *word and *before move on. */
 static int
-entry_of(const List *l, int number, int *word, int *before)
+entry_with(const List *l, int number, int *word, int *before)
+PROMISE(
+	needs(object(l, sizeof(List)) && object(word, sizeof(int)) && object(before, sizeof(int)))
+	needs(number >= 0 && number < ENTRIES && *word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
+	writes(*word, *before)
+	gives(returned >= 0 && returned < ENTRIES && *word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
+)
 {
 	int now;
-	while (*word < 4 * CHUNK - 1 && *before + (now = __builtin_popcount(l->is_own[*word])) <= number) {
+	while (*word < 4 * CHUNK - 1 && *before + (now = __builtin_popcount(l->is_own[*word])) <= number)
+	LOOP(
+		writes(now, *word, *before)
+		keeps(*word >= 0 && *word < 4 * CHUNK && *before >= 0 && *before <= number)
+		lessens(4 * CHUNK - *word)
+	)
+	{
 		*before += now;
 		++*word;
 	}
 	unsigned bits = l->is_own[*word];
 	for (int i = *before; i < number; i++)
+	LOOP(writes(i, bits) keeps(i >= 0 && i <= number && bits <= 0xffff) lessens(number - i))
 		bits &= bits - 1;
 	return 16 * *word + (bits ? __builtin_ctz(bits) : 0);
 }
@@ -1230,58 +1642,70 @@ entry_of(const List *l, int number, int *word, int *before)
  * number of tokens. */
 STEP int
 last_join(const List *l, uint32_t *room)
+PROMISE(
+	needs(LIST(l) && object(room, 4 * TOKENS))
+	writes(whole(room))
+	gives(returned >= 0 && returned <= TOKENS - AT_MOST)
+)
 {
-	uint32_t *t = room;
-	int done = 0, end = 0, word = 0, before = 0;
-	FOR_ODD(i, l, l->own_count) {
+	int n = 0, done = 0, end = 0, word = 0, first = 0;
+	for (int i; (i = next_odd(l, done, l->own_count)) < l->own_count;)
+	LOOP(
+		writes(i, n, done, end, word, first, whole(room))
+		keeps(done >= 0 && done <= l->own_count && end >= 0 && end <= CHUNK && word >= 0 && word < 4 * CHUNK && first >= 0 && (first == 0 || first < done))
+		keeps(done >= 0 && done <= l->own_count && n >= 0 && n <= TOKENS && n + (l->own_count - done) <= TOKENS - AT_MOST)
+		lessens(l->own_count - done)
+	)
+	{
 		/* This never happens. */
-		if (t - room + (l->own_count - done) > TOKENS - 2 * AT_MOST)
+		if (n + l->own_count - done > TOKENS - 2 * AT_MOST)
 			break;
-		memcpy(t, l->tokens + done, (i - done) * sizeof(*t));
-		t += i - done;
+		memcpy(room + n, l->tokens + done, (i - done) * sizeof(*room));
+		n += i - done;
 		done = i + 1;
-		const int from = i ? entry_of(l, i - 1, &word, &before) + 1 : 0, to = entry_of(l, i, &word, &before);
+		const int from = i ? entry_with(l, i - 1, &word, &first) + 1 : 0, to = entry_with(l, i, &word, &first);
 		if (l->level[to]) {
-			t = put_new_level(t, l, from, to);
+			n += put_new_level(room + n, l, smaller(from, to), to);
 			continue;
 		}
 		const int blocks = blocks_of(l, i, &end);
 		if (blocks)
-			*t++ = run_token(blocks);
-		t = put_last_bits(t, l, from, to);
+			room[n++] = run_token(blocks);
+		n += put_last_bits(room + n, l, from, to);
 	}
-	memcpy(t, l->tokens + done, (l->own_count - done) * sizeof(*t));
-	return (int) (t - room) + l->own_count - done;
+	memcpy(room + n, l->tokens + done, (l->own_count - done) * sizeof(*room));
+	return n + l->own_count - done;
 }
 
-/* One more bit for all levels of n blocks. Returns the number of tokens, which
- * are at *tokens. */
-STEP int
-last_tokens(Scan *s, const Blocks *b, int from, int n, List *l, uint32_t *room, const void **tokens)
+/* One more bit for all levels of n blocks */
+STEP Tokens
+last_tokens(Scan *s, const Plan *p, const Blocks *b, int from, int n, List *l, uint32_t *room)
+SCAN_TOKENS(s, p, b, from, n, l, room, LAST)
 {
-	const int low = s->plan->low;
-	list_levels(l, b->levels + SQUARE * from, b->masks[low] + from, b->masks[low + 1] + from, n, s->plan->from, &s->run);
+	const int low = p->low;
+	list_levels(l, b->levels + SQUARE * from, b->masks[low] + from, b->masks[low + 1] + from, n, p->from, &s->run);
 	const int gaps = list_own(l, low);
 	int odd = last_kinds(l);
 	if (gaps) {
 		mark_gaps(l);
 		odd = 1;
 	}
-	uint32_t *start = l->tokens, *t = start + l->own_count;
-	if (last_ends(l) | odd) {
-		start = room;
-		t = room + last_join(l, room);
-	}
-	*tokens = start;
+	const int in_room = last_ends(l) | odd;
+	uint32_t *const t = in_room ? room : l->tokens;
+	int count = in_room ? last_join(l, room) : l->own_count;
 	/* If there are last bits behind the last token, the run ends here. */
 	const int last = l->count - 1;
 	if (last >= 0 && !(l->is_own[last / 16] >> last % 16 & 1)) {
-		int word = 0, before = 0;
-		*t++ = run_token(s->run);
-		t = put_last_bits(t, l, l->own_count ? entry_of(l, l->own_count - 1, &word, &before) + 1 : 0, last + 1);
+		int word = 0, first = 0;
+		const int from = l->own_count ? entry_with(l, l->own_count - 1, &word, &first) + 1 : 0;
+		uint32_t rest[1 + LAST_BITS(0, ENTRIES)];
+		rest[0] = run_token(s->run);
+		const int more = 1 + put_last_bits(rest + 1, l, from, last + 1);
+		memcpy(t + count, rest, more * sizeof(*rest));
+		count += more;
 		s->run = 0;
 	}
-	return (int) (t - start);
+	return (Tokens) { count, in_room };
 }
 
 /* ---- Codes ---- */
@@ -1294,18 +1718,30 @@ typedef struct {
 	int symbols;
 	uint8_t symbol[256];
 } Code;
+#define CODE(c) ((c).symbols >= 0 && (c).symbols <= 256)
 
 /* Huffman's way: join the two rarest ones, until only one is left. The list is
  * sorted, and joined ones only get larger, so the rarest are always at the
  * start of one of both lists. Then find out how many codes have each length.
  * There are at least two symbols, with 256 * count + number each. */
+/* Proof: unwind find_depths.0:3 */
 static void
 find_depths(const uint64_t *list, int n, uint32_t *depths)
+PROMISE(
+	needs(n >= 2 && n <= 257 && object(list, 8 * n) && object(depths, 4 * (MOST_DEPTH + 1)))
+	writes(whole(depths))
+)
 {
 	uint32_t joined[256];
 	uint8_t above[2][257], depth[256];
 	int next[2] = { 0, 0 };
-	for (int i = 0; i < n - 1; i++) {
+	for (int i = 0; i < n - 1; i++)
+	LOOP(
+		writes(i, ALL(joined), ALL(above), ALL(next))
+		keeps(i >= 0 && i <= n - 1 && next[0] >= 0 && next[0] <= n && next[1] >= 0 && next[1] <= i && next[0] + next[1] == 2 * i)
+		lessens(n - 1 - i)
+	)
+	{
 		uint32_t sum = 0;
 		for (int j = 0; j < 2; j++) {
 			const int from = next[1] < i && (next[0] == n || list[next[0]] >> 8 > joined[next[1]]);
@@ -1316,11 +1752,71 @@ find_depths(const uint64_t *list, int n, uint32_t *depths)
 	}
 	depth[n - 2] = 1;
 	for (int i = n - 3; i >= 0; i--)
+	LOOP(writes(i, ALL(depth)) keeps(i >= -1 && i <= n - 3) lessens(i + 1))
 		depth[i] = depth[above[1][i]] + 1;
-	for (int i = 0; i < n; i++) {
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(depths))
+	{
 		const int d = depth[above[0][i]];
 		depths[d < MOST_DEPTH ? d : MOST_DEPTH]++;
 	}
+}
+
+/* Move entry i to its place among those before it, which are sorted. */
+static void
+insert_symbol(uint64_t *list, int i)
+PROMISE(
+	needs(i >= 2 && i <= 256 && object(list, 8 * 257) && list[0] == 0)
+	writes(whole(list))
+	gives(list[0] == 0)
+)
+{
+	const uint64_t now = list[i];
+	int at = i;
+	for (; list[at - 1] > now; at--)
+	LOOP(writes(at, whole(list)) keeps(at >= 1 && at <= i && list[0] == 0) lessens(at))
+		list[at] = list[at - 1];
+	list[at] = now;
+}
+
+/* Sort the entries from list[1] to list[n], and put a 0 in front of them. */
+static void
+sort_symbols(uint64_t *list, int n)
+PROMISE(
+	needs(n >= 1 && n <= 256 && object(list, 8 * 257))
+	writes(whole(list))
+)
+{
+	list[0] = 0;
+	for (int i = 2; i <= n; i++)
+	LOOP(writes(i, whole(list)) keeps(i >= 2 && i <= n + 1 && list[0] == 0) lessens(n + 1 - i))
+		insert_symbol(list, i);
+}
+
+/* Change the numbers of codes for each length, so that none is longer than
+ * LONGEST: shorten two codes, and make a shorter one longer for that (T.81,
+ * figure K.3). */
+static void
+shorten_codes(uint32_t *depths)
+PROMISE(
+	needs(object(depths, 4 * (MOST_DEPTH + 1)))
+	writes(whole(depths))
+)
+{
+	for (int i = MOST_DEPTH; i > LONGEST; i--)
+	LOOP(writes(i, whole(depths)) keeps(i >= LONGEST && i <= MOST_DEPTH) lessens(i))
+		while (depths[i] > 1)
+		LOOP(writes(whole(depths)) keeps(i > LONGEST && i <= MOST_DEPTH) lessens(depths[i]))
+		{
+			int j = i - 2;
+			while (j > 1 && !depths[j])
+			LOOP(writes(j) keeps(j >= 1 && j <= i - 2) lessens(j))
+				j--;
+			depths[i] -= 2;
+			depths[i - 1]++;
+			depths[j + 1] += 2;
+			depths[j]--;
+		}
 }
 
 /* The best code for n symbols from list[1] on, with 256 * count + number each.
@@ -1328,105 +1824,172 @@ find_depths(const uint64_t *list, int n, uint32_t *depths)
  * symbol never occurs. */
 static void
 make_code(Code *c, uint64_t *list, int n)
+PROMISE(
+	needs(object(c, sizeof(Code)) && n >= 1 && n <= 256 && object(list, 8 * 257))
+	writes(*c, whole(list))
+	gives(c->symbols == n)
+)
 {
 	uint32_t depths[MOST_DEPTH + 1] = { 0 };
-	list[0] = 0;
-	for (int i = 2; i <= n; i++) {
-		const uint64_t now = list[i];
-		int at = i;
-		for (; list[at - 1] > now; at--)
-			list[at] = list[at - 1];
-		list[at] = now;
-	}
+	sort_symbols(list, n);
 	c->symbols = n;
 	for (int i = 0; i < n; i++)
+	COUNTS(i, n, ALL(c->symbol))
 		c->symbol[i] = (uint8_t) list[n - i];
 	find_depths(list, n + 1, depths);
-	/* Shorten two codes, and make a shorter one longer for that (T.81, figure K.3). */
-	for (int i = MOST_DEPTH; i > LONGEST; i--)
-		while (depths[i] > 1) {
-			int j = i - 2;
-			while (j > 1 && !depths[j])
-				j--;
-			depths[i] -= 2;
-			depths[i - 1]++;
-			depths[j + 1] += 2;
-			depths[j]--;
-		}
+	shorten_codes(depths);
 	int longest = LONGEST;
 	while (longest && !depths[longest])
+	LOOP(writes(longest) keeps(longest >= 0 && longest <= LONGEST) lessens(longest))
 		longest--;
 	depths[longest]--;
 	for (int i = 0; i <= LONGEST; i++)
+	COUNTS(i, LONGEST + 1, ALL(c->count))
 		c->count[i] = depths[i];
 }
 
 /* The code of each symbol in turn: 256 * code + its length */
 static void
 number_codes(const Code *c, uint32_t *entries)
+PROMISE(
+	needs(object(c, sizeof(Code)) && CODE(*c) && object(entries, 4 * 256))
+	writes(whole(entries))
+)
 {
 	uint32_t code = 0;
 	int at = 0;
 	for (int length = 1; length <= LONGEST; length++, code <<= 1)
+	LOOP(
+		writes(length, code, at, whole(entries))
+		keeps(length >= 1 && length <= LONGEST + 1 && at >= 0 && at <= c->symbols)
+		lessens(LONGEST + 1 - length)
+	)
 		for (int i = 0; i < c->count[length] && at < c->symbols; i++)
+		LOOP(writes(i, code, at, whole(entries)) keeps(i >= 0 && i <= 255 && at >= 0 && at <= c->symbols) lessens(c->symbols - at))
 			entries[c->symbol[at++]] = code++ << 8 | length;
 }
 
-/* Find the best codes for so many tokens of each kind, and then the bits for
- * each kind that occurs: a code with room for the plain bits, and the number of
- * all bits in the lowest byte. */
-static void
-make_codes(Code *codes, uint64_t *bits, const uint32_t *counts, int type)
+/* A kind that occurs */
+typedef struct {
+	uint16_t kind;
+	Meaning meaning;
+} Used;
+
+/* Find them, the rare ones first, so there is less to sort. Returns their number. */
+/* Proof: unwind find_kinds.0:5 */
+static int
+find_kinds(Used *used, const uint32_t *counts, int type)
+PROMISE(
+	needs(object(used, sizeof(Used) * KINDS) && object(counts, 4 * KINDS))
+	writes(whole(used))
+	gives(returned >= 0 && returned <= KINDS)
+)
 {
-	uint16_t kinds[KINDS];
-	Meaning meaning[KINDS];
 	int n = 0;
-	/* The rare ones first, so there is less to sort */
-	for (int from = KINDS - 16; from >= 0; from -= 16) {
+	for (int from = KINDS - 16; from >= 0; from -= 16)
+	LOOP(
+		writes(from, n, whole(used))
+		keeps(from >= -16 && from % 16 == 0 && from <= KINDS - 16 && n >= 0 && n <= KINDS - 16 - from && n <= KINDS)
+		lessens(from + 16)
+	)
+	{
 		vec zero[4];
 		for (int i = 0; i < 4; i++)
 			zero[i] = wasm_i32x4_eq(wasm_v128_load(counts + from + 4 * i), wasm_i64x2_const_splat(0));
 		const vec all = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(zero[0], zero[1]), wasm_i16x8_narrow_i32x4(zero[2], zero[3]));
-		for (unsigned some = wasm_i8x16_bitmask(all) ^ 0xffff; some;) {
+		for (unsigned some = wasm_i8x16_bitmask(all) ^ 0xffff; some;)
+		LOOP(
+			writes(some, n, whole(used))
+			keeps(some <= 0xffff && n >= 0 && n <= KINDS && n + __builtin_popcount(some) <= KINDS - from)
+			lessens(some)
+		)
+		{
 			const int highest = bit_length(some) - 1;
 			some ^= 1 << highest;
-			kinds[n] = from + highest;
-			meaning[n] = meaning_of(kinds[n], type);
-			n++;
+			used[n++] = (Used) { from + highest, meaning_of(from + highest, type) };
 		}
 	}
-	for (int c = 0; c <= NO_CODE; c++) {
-		/* For each symbol: how often it occurs, and then its code. Several kinds can
-		 * have the same one. */
-		uint32_t of[256];
-		uint64_t list[257];
-		int symbols = 0;
-		for (int i = 0; i < n; i++)
-			if (meaning[i].code == c)
-				of[meaning[i].symbol] = 0;
-		if (c != NO_CODE) {
-			for (int i = 0; i < n; i++)
-				if (meaning[i].code == c)
-					of[meaning[i].symbol] += counts[kinds[i]];
-			for (int i = 0; i < n; i++)
-				if (meaning[i].code == c && of[meaning[i].symbol] && symbols < 256) {
-					list[++symbols] = (uint64_t) of[meaning[i].symbol] << 8 | meaning[i].symbol;
-					of[meaning[i].symbol] = 0;
-				}
-			if (!symbols)
-				continue;
-			make_code(&codes[c], list, symbols);
-			number_codes(&codes[c], of);
+	return n;
+}
+
+/* The bits for a kind: a code with room for the plain bits, and the number of
+ * all bits in the lowest byte. `entry` is that of number_codes(). */
+INLINE uint64_t
+bits_of(uint32_t entry, int plain)
+{
+	return ((uint64_t) (entry >> 8) << plain % 32) << 8 | ((entry & 255) + plain);
+}
+
+/* Find the best code for all kinds that have this one, and then their bits.
+ * Several kinds can have the same symbol. */
+static void
+use_code(Code *c, int number, const Used *used, int n, const uint32_t *counts, uint64_t *bits)
+PROMISE(
+	needs(object(c, sizeof(Code)) && CODE(*c) && object(used, sizeof(Used) * KINDS) && n >= 0 && n <= KINDS)
+	needs(object(counts, 4 * KINDS) && object(bits, 8 * KINDS))
+	writes(*c, whole(bits))
+	gives(CODE(*c))
+)
+{
+	/* For each symbol: how often it occurs, and then its code */
+	uint32_t of[256];
+	uint64_t list[257];
+	int symbols = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, ALL(of))
+		if (used[i].meaning.code == number)
+			of[used[i].meaning.symbol] = 0;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, ALL(of))
+		if (used[i].meaning.code == number)
+			of[used[i].meaning.symbol] += counts[used[i].kind % KINDS];
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, symbols, ALL(of), ALL(list)) keeps(i >= 0 && i <= n && symbols >= 0 && symbols <= 256) lessens(n - i))
+	{
+		const int symbol = used[i].meaning.symbol;
+		if (used[i].meaning.code == number && of[symbol] && symbols < 256) {
+			list[++symbols] = (uint64_t) of[symbol] << 8 | symbol;
+			of[symbol] = 0;
 		}
-		for (int i = 0; i < n; i++)
-			if (meaning[i].code == c) {
-				const uint32_t e = of[meaning[i].symbol];
-				bits[kinds[i]] = ((uint64_t) (e >> 8) << meaning[i].plain % 32) << 8 | ((e & 255) + meaning[i].plain);
-			}
 	}
+	if (!symbols)
+		return;
+	make_code(c, list, symbols);
+	number_codes(c, of);
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(bits))
+		if (used[i].meaning.code == number)
+			bits[used[i].kind % KINDS] = bits_of(of[used[i].meaning.symbol], used[i].meaning.plain);
+}
+
+/* Find the best codes for so many tokens of each kind, and then the bits for
+ * each kind that occurs. */
+#define ALL_CODES(codes) (CODE((codes)[0]) && CODE((codes)[1]) && CODE((codes)[2]) && CODE((codes)[3]))
+/* Proof: unwind find_codes.0:5 */
+static void
+find_codes(Code *codes, uint64_t *bits, const uint32_t *counts, int type)
+PROMISE(
+	needs(object(codes, CODES * sizeof(Code)) && ALL_CODES(codes) && object(bits, 8 * KINDS) && object(counts, 4 * KINDS))
+	writes(whole(codes), whole(bits))
+	gives(ALL_CODES(codes))
+)
+{
+	Used used[KINDS];
+	const int n = find_kinds(used, counts, type);
+	for (int c = 0; c < CODES; c++)
+		use_code(codes + c, c, used, n, counts, bits);
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(bits))
+		if (used[i].meaning.code == NO_CODE)
+			bits[used[i].kind % KINDS] = bits_of(0, used[i].meaning.plain);
 }
 
 /* ---- The file ---- */
+
+/* The bits of tokens go to the end of a buffer, and then towards its start.
+ * This is the order of bytes in a CPU, so many can be written at once.
+ * add_bytes() turns them around. */
+enum { AT_ONCE = 1024, ROOM = 8 * AT_ONCE + 16 };
 
 typedef struct {
 	Output *out;
@@ -1434,39 +1997,43 @@ typedef struct {
 	unsigned count;                /* less than 8 */
 } BitWriter;
 
-/* Append n bytes, which are in front of `end` in reverse order. A zero follows
- * each byte with the value 255, because these begin markers. */
+/* Append n bytes in reverse order. A zero follows each byte with the value 255,
+ * because these begin markers. */
 static int
-add_bytes(Output *out, const uint8_t *end, int n)
+add_bytes(Output *out, const uint8_t *bytes, int n)
+PROMISE(
+	needs(object(out, sizeof(Output)) && n >= 0 && n <= ROOM && object(bytes, n))
+	writes(*out, heap)
+)
 {
 	size_t room;
-	uint8_t *const start = output_space(out, 2 * n + 16, &room), *p = start;
+	uint8_t *const p = output_space(out, 2 * n + 16, &room);
 	if (!p)
 		return 0;
-	int i = 0;
-	while (i + 16 <= n) {
-		const vec v = pick8(wasm_v128_load(end - i - 16), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+	int i = 0, to = 0;
+	while (i + 16 <= n)
+	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	{
+		const vec v = pick8(wasm_v128_load(bytes + n - i - 16), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 		const uint32_t found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, wasm_i8x16_const_splat(-1)));
-		wasm_v128_store(p, v);
+		wasm_v128_store(p + to, v);
 		const int now = found ? __builtin_ctz(found) + 1 : 16;
 		i += now;
-		p += now;
+		to += now;
 		if (found)
-			*p++ = 0;
+			p[to++] = 0;
 	}
-	for (; i < n; i++) {
-		*p = end[-1 - i];
-		if (*p++ == 255)
-			*p++ = 0;
+	for (; i < n; i++)
+	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	{
+		p[to] = bytes[n - 1 - i];
+		if (p[to++] == 255)
+			p[to++] = 0;
 	}
-	output_used(out, p - start);
+	output_used(out, to);
 	return 1;
 }
 
-/* The bits of tokens go to the end of a buffer, and then towards its start.
- * This is the order of bytes in a CPU, so many can be written at once.
- * add_bytes() turns them around. */
-enum { AT_ONCE = 1024, ROOM = 8 * AT_ONCE + 16 };
 
 INLINE uint8_t *
 append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
@@ -1474,29 +2041,65 @@ append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
 	/* V8 has a single instruction for a rotation, and two for a shift. */
 	const unsigned all = w->count + n;
 	w->bits |= rotate_right(bits, all);
-	memcpy(p - 8, &w->bits, 8);
+	store64(p - 8, w->bits);
 	w->bits <<= all & 56;
 	w->count = all & 7;
 	return p - (all >> 3);
 }
 
-/* The bits of n tokens, at most AT_ONCE. Returns where they start. All bits of a
- * token above the plain ones are its kind. */
-INLINE uint8_t *
-pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint8_t *p, int plain)
+/* The promise of a function which puts n tokens of this size into a buffer. It
+ * returns where they start. */
+#define PACKED(w, tokens, n, bits, buffer, size) PROMISE( \
+	needs(object(w, sizeof(BitWriter)) && (w)->count < 8 && (n) >= 0 && (n) <= AT_ONCE && object(tokens, (size) * (n))) \
+	needs(object(bits, 8 * KINDS) && object(buffer, ROOM)) \
+	writes((w)->bits, (w)->count, whole(buffer)) \
+	gives((w)->count < 8 && returned >= 0 && returned <= ROOM) \
+)
+
+/* What pack() reads. Its proof is much faster without the values. */
+INLINE uint64_t
+tokens_at(const uint8_t *p)
+PROMISE(needs(object(p, 8)) writes())
+{
+	return load64(p);
+}
+
+INLINE uint64_t
+bits_at(const uint64_t *bits, uint32_t kind)
+PROMISE(needs(object(bits, 8 * KINDS) && kind < KINDS) writes())
+{
+	return bits[kind];
+}
+
+/* All bits of a token above the plain ones are its kind. */
+INLINE int
+pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint8_t *buffer, int plain)
 {
 	const int size = plain == MORE_KIND ? 4 : 2;
 	const uint32_t rest = (1 << plain) - 1;
-	BitWriter w = *writer;
-	for (; n >= 4; n -= 4, tokens += 4 * size) {
+	const int all = n;
+	(void) all;                    /* only for the proof */
+	BitWriter w = { .bits = writer->bits, .count = writer->count };
+	uint8_t *p = buffer + ROOM;
+	WALKS(tokens);
+#define PACK() LOOP( \
+		writes(n, tokens, p, w.bits, w.count, whole(buffer)) \
+		keeps(n >= 0 && n <= all && w.count < 8 && WALKED(tokens, size * (all - n))) \
+		keeps(n >= 0 && n <= all && together(p, buffer) && moved(p, buffer) <= ROOM && moved(p, buffer) >= 8 * n + 16) \
+		lessens(n) \
+	)
+	for (; n >= 4; n -= 4, tokens += 4 * size)
+	PACK()
+	{
+		AGAIN(tokens);
+		remember(p, buffer);
 		uint32_t t0, t1, t2, t3;
-		uint64_t two;
-		memcpy(&two, tokens, 8);
+		uint64_t two = tokens_at(tokens);
 		IN_ORDER(two);
 		if (size == 4) {
 			t0 = (uint32_t) two;
 			t1 = two >> 32;
-			memcpy(&two, tokens + 8, 8);
+			two = tokens_at(tokens + 8);
 			IN_ORDER(two);
 			t2 = (uint32_t) two;
 			t3 = two >> 32;
@@ -1508,7 +2111,7 @@ pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint
 			t2 = t3 & 0xffff;
 			t3 >>= 16;
 		}
-		const uint64_t e0 = bits[t0 >> plain], e1 = bits[t1 >> plain], e2 = bits[t2 >> plain], e3 = bits[t3 >> plain];
+		const uint64_t e0 = bits_at(bits, t0 >> plain), e1 = bits_at(bits, t1 >> plain), e2 = bits_at(bits, t2 >> plain), e3 = bits_at(bits, t3 >> plain);
 		const uint64_t v0 = e0 >> 8 | (t0 & rest), v1 = e1 >> 8 | (t1 & rest), v2 = e2 >> 8 | (t2 & rest), v3 = e3 >> 8 | (t3 & rest);
 		/* Two tokens have at most 60 bits. */
 		const uint64_t a = rotate_left(v0, e1) | v1, b = rotate_left(v2, e3) | v3;
@@ -1521,50 +2124,69 @@ pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint
 		} else
 			p = append_bits(&w, p, rotate_left(a, size_b) | b, size_a + size_b);
 	}
-	for (; n; n--, tokens += size) {
+	for (; n; n--, tokens += size)
+	PACK()
+	{
+		AGAIN(tokens);
+		remember(p, buffer);
 		uint32_t t = 0;
 		memcpy(&t, tokens, size);
-		p = append_bits(&w, p, bits[t >> plain] >> 8 | (t & rest), bits[t >> plain] & 63);
+		const uint64_t e = bits_at(bits, t >> plain);
+		p = append_bits(&w, p, e >> 8 | (t & rest), e & 63);
 	}
 	writer->bits = w.bits;
 	writer->count = w.count;
-	return p;
+	return (int) (p - buffer);
 }
 
-STEP uint8_t *
-pack_means(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
+STEP int
+pack_means(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
+PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, end, MEAN_PLAIN);
+	return pack(w, tokens, n, bits, buffer, MEAN_PLAIN);
 }
 
-STEP uint8_t *
-pack_everything(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
+STEP int
+pack_everything(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
+PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, end, LESS_PLAIN);
+	return pack(w, tokens, n, bits, buffer, LESS_PLAIN);
 }
 
-STEP uint8_t *
-pack_tokens(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
+STEP int
+pack_tokens(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
+PACKED(w, tokens, n, bits, buffer, 2)
 {
-	return pack(w, tokens, n, bits, end, PLAIN);
+	return pack(w, tokens, n, bits, buffer, PLAIN);
 }
 
-STEP uint8_t *
-pack_last(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *end)
+STEP int
+pack_last(BitWriter *w, const void *tokens, int n, const uint64_t *bits, uint8_t *buffer)
+PACKED(w, tokens, n, bits, buffer, 4)
 {
-	return pack(w, tokens, n, bits, end, MORE_KIND);
+	return pack(w, tokens, n, bits, buffer, MORE_KIND);
 }
 
 static int
-write_tokens(BitWriter *w, const uint8_t *tokens, int n, const uint64_t *bits, int type)
+write_packed(BitWriter *w, const uint8_t *tokens, int n, const uint64_t *bits, int type)
+PROMISE(
+	needs(object(w, sizeof(BitWriter)) && w->count < 8 && object(w->out, sizeof(Output)) && object(bits, 8 * KINDS))
+	needs(type >= MEANS && type <= EVERYTHING && n >= 0 && n <= 1 << 28 && object(tokens, TOKEN_SIZE(type) * n))
+	writes(w->bits, w->count, *w->out, heap)
+	gives(w->count < 8)
+)
 {
-	uint8_t buffer[ROOM], *const end = buffer + ROOM;
-	for (int now; n; n -= now, tokens += now * token_size(type)) {
-		now = smaller(n, AT_ONCE);
-		const uint8_t *const p = type == EVERYTHING ? pack_everything(w, tokens, now, bits, end)
-			: type == MEANS ? pack_means(w, tokens, now, bits, end)
-			: type == LAST ? pack_last(w, tokens, now, bits, end) : pack_tokens(w, tokens, now, bits, end);
-		if (!add_bytes(w->out, end, (int) (end - p)))
+	uint8_t buffer[ROOM];
+	const int size = TOKEN_SIZE(type);
+	for (int at = 0, now; at < n; at += now)
+	LOOP(writes(at, now, w->bits, w->count, *w->out, heap, ALL(buffer)) keeps(at >= 0 && at <= n && w->count < 8) lessens(n - at))
+	{
+		now = smaller(n - at, AT_ONCE);
+		const uint8_t *const from = tokens + size * at;
+		const int start = type == EVERYTHING ? pack_everything(w, from, now, bits, buffer)
+			: type == MEANS ? pack_means(w, from, now, bits, buffer)
+			: type == LAST ? pack_last(w, from, now, bits, buffer) : pack_tokens(w, from, now, bits, buffer);
+		if (!add_bytes(w->out, buffer + start, ROOM - start))
 			return 0;
 	}
 	return 1;
@@ -1572,10 +2194,14 @@ write_tokens(BitWriter *w, const uint8_t *tokens, int n, const uint64_t *bits, i
 
 /* The last byte is filled with ones (T.81, F.1.2.3). */
 static int
-end_bits(BitWriter *w)
+end_bits(const BitWriter *w)
+PROMISE(
+	needs(object(w, sizeof(BitWriter)) && w->count < 8 && object(w->out, sizeof(Output)))
+	writes(*w->out, heap)
+)
 {
 	const uint8_t last = (uint8_t) (w->bits >> 56 | 255 >> w->count);
-	return !w->count || add_bytes(w->out, &last + 1, 1);
+	return !w->count || add_bytes(w->out, &last, 1);
 }
 
 /* T.81, tables K.1 and K.2, in rows */
@@ -1591,9 +2217,15 @@ static const uint8_t TABLES[2][SQUARE] = { {
  * have 8 bits for a step. */
 static void
 find_steps(uint8_t *steps, const uint8_t *table, int quality)
+PROMISE(
+	needs(object(steps, SQUARE) && object(table, SQUARE) && quality >= 1 && quality <= 100)
+	writes(bytes(steps, SQUARE))
+)
 {
 	const int percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
-	for (int i = 0; i < SQUARE; i++) {
+	for (int i = 0; i < SQUARE; i++)
+	COUNTS(i, SQUARE, bytes(steps, SQUARE))
+	{
 		const int step = (table[i] * percent + 50) / 100;
 		steps[i] = step < 1 ? 1 : step > 255 ? 255 : step;
 	}
@@ -1602,6 +2234,11 @@ find_steps(uint8_t *steps, const uint8_t *table, int quality)
 /* What a segment has in front of its data */
 static uint8_t *
 begin_segment(Output *out, int marker, int size)
+PROMISE(
+	needs(object(out, sizeof(Output)) && size >= 0 && size <= 65533)
+	writes(*out, heap)
+	gives(returned == NULL || object(returned, size))
+)
 {
 	uint8_t *const p = output_add(out, 4 + size);
 	if (!p)
@@ -1614,12 +2251,20 @@ begin_segment(Output *out, int marker, int size)
 }
 
 /* ICC.1, B.4: a profile may need several segments, which are numbered from 1 on. */
+enum { NAME = 12, MOST = 65533 - NAME - 2 };
+_Static_assert(255 * MOST == MOST_JPEG_PROFILE, "segments have numbers with one byte");
 static int
 write_profile(Output *out, const uint8_t *profile, size_t size)
+PROMISE(
+	needs(object(out, sizeof(Output)) && size <= 255 * MOST)
+	needs(size == 0 || object(profile, size))
+	writes(*out, heap)
+)
 {
-	enum { NAME = 12, MOST = 65533 - NAME - 2 };
 	const int parts = (int) ((size + MOST - 1) / MOST);
-	for (int i = 0; i < parts; i++) {
+	for (int i = 0; i < parts; i++)
+	COUNTS(i, parts, *out, heap)
+	{
 		const int now = i < parts - 1 ? MOST : (int) (size - (size_t) i * MOST);
 		uint8_t *const p = begin_segment(out, 0xe2, NAME + 2 + now);
 		if (!p)
@@ -1633,8 +2278,14 @@ write_profile(Output *out, const uint8_t *profile, size_t size)
 }
 
 /* Everything in front of the first scan */
+/* Proof: unwind write_header.0:65 write_header.1:3 */
 static int
 write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE])
+PROMISE(
+	needs(object(out, sizeof(Output)) && object(set, sizeof(JpegSettings)) && JPEG_SETTINGS(set) && object(steps, 2 * SQUARE))
+	needs(set->profile_size == 0 || object(set->profile, set->profile_size))
+	writes(*out, heap)
+)
 {
 	uint8_t *p = output_add(out, 2);
 	if (!p)
@@ -1667,8 +2318,13 @@ write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE
 
 /* DHT and SOS. All components in a scan together have the codes 0 and 1 for
  * brightness and for colors. */
+/* Proof: unwind write_scan_header.0:5 write_scan_header.1:5 write_scan_header.2:4 */
 static int
 write_scan_header(Output *out, const Plan *plan, const Code *codes)
+PROMISE(
+	needs(object(out, sizeof(Output)) && object(plan, sizeof(Plan)) && PLAN(plan) && object(codes, CODES * sizeof(Code)) && ALL_CODES(codes))
+	writes(*out, heap)
+)
 {
 	const int all = plan->type == MEANS || plan->type == EVERYTHING;
 	int size = 0;
@@ -1702,42 +2358,49 @@ write_scan_header(Output *out, const Plan *plan, const Code *codes)
 
 /* ---- Everything together ---- */
 
-static const Plan EVERYTHING_AT_ONCE[] = { { EVERYTHING, 0, 0, 63, 0 } };
-
 /* Each scan has its own codes, which take room in the file. So small pictures
  * have few of them. The others have two bands for brightness, and its last
  * bits at the end. This makes files a bit smaller than libjpeg's 10 scans. */
-static const Plan SMALL[] = { { MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 63, 0 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 } };
-static const Plan USUAL[] = {
-	{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
+enum Script { AT_ONCE_ALL, SMALL, USUAL, FINE, FINEST, SCRIPTS };
+static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
+	[AT_ONCE_ALL] = { { EVERYTHING, 0, 0, 63, 0 } },
+	[SMALL] = { { MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 63, 0 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 } },
+	[USUAL] = {
+		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
+	},
+	[FINE] = {
+		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 8, 0 }, { FIRST, 2, 1, 8, 0 },
+		{ FIRST, 1, 9, 63, 0 }, { FIRST, 2, 9, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
+	},
+	[FINEST] = {
+		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 2 }, { FIRST, 1, 1, 63, 1 }, { FIRST, 2, 1, 63, 1 }, { FIRST, 0, 9, 63, 2 },
+		{ LAST, 0, 1, 63, 1 }, { LAST, 1, 1, 63, 0 }, { LAST, 2, 1, 63, 0 }, { LAST, 0, 1, 63, 0 },
+	},
 };
-static const Plan FINE[] = {
-	{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 8, 0 }, { FIRST, 2, 1, 8, 0 },
-	{ FIRST, 1, 9, 63, 0 }, { FIRST, 2, 9, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
-};
-static const Plan FINEST[] = {
-	{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 2 }, { FIRST, 1, 1, 63, 1 }, { FIRST, 2, 1, 63, 1 }, { FIRST, 0, 9, 63, 2 },
-	{ LAST, 0, 1, 63, 1 }, { LAST, 1, 1, 63, 0 }, { LAST, 2, 1, 63, 0 }, { LAST, 0, 1, 63, 0 },
-};
-#define SCANS(plan) (int) (sizeof(plan) / sizeof(*(plan)))
-_Static_assert(SCANS(FINEST) == MOST_SCANS, "no file has more scans");
+static const uint8_t SCANS_OF[SCRIPTS] = { 1, 4, 6, 8, 9 };
 
-/* Returns the number of scans. */
-static int
-choose_scans(const JpegSettings *s, const Plan **plans)
+static Plan
+plan_of(int script, int scan)
+PROMISE(
+	needs(script >= 0 && script < SCRIPTS && scan >= 0 && scan < MOST_SCANS)
+	writes()
+	gives(PLAN(&returned))
+)
 {
-	if (!s->progressive)
-		return *plans = EVERYTHING_AT_ONCE, SCANS(EVERYTHING_AT_ONCE);
-	if (s->width * s->height <= 100 * 100)
-		return *plans = SMALL, SCANS(SMALL);
-	if (s->quality < WHOLE_COLORS)
-		return *plans = USUAL, SCANS(USUAL);
-	if (s->quality < 97)
-		return *plans = FINE, SCANS(FINE);
-	return *plans = FINEST, SCANS(FINEST);
+	return PLANS[script][scan];
 }
 
-/* Only the scans and what these pointers point to change after new_writer(). */
+static enum Script
+choose_script(const JpegSettings *s)
+{
+	if (!s->progressive)
+		return AT_ONCE_ALL;
+	if (s->width * s->height <= 100 * 100)
+		return SMALL;
+	return s->quality < WHOLE_COLORS ? USUAL : s->quality < 97 ? FINE : FINEST;
+}
+
+/* Only what these pointers point to changes after new_writer(). */
 typedef struct {
 	JpegSettings set;
 	uint8_t *pixels;               /* or NULL if there are planes */
@@ -1747,75 +2410,132 @@ typedef struct {
 	int across, down;              /* blocks of brightness with a part of the picture */
 	uint8_t steps[2][SQUARE];
 	Division division[2];
-	uint8_t *strip;                /* the samples of a row of MCUs, which come from pixels */
-	/* The components in the strip or the planes */
-	size_t start[COMPONENTS], stride[COMPONENTS];
+	uint8_t *strip[COMPONENTS];    /* the samples of a row of MCUs, if they come from pixels */
+	size_t start[COMPONENTS];      /* the components in the planes */
+	size_t stride[COMPONENTS];     /* of samples */
 	Blocks blocks;                 /* of a row of MCUs */
-	uint16_t *tokens;
+	uint16_t *tokens;              /* room for TOKENS with 32 bits */
 	List *list;
-	const Plan *plans;
-	int scans;
-	Scan *scan;                    /* one for each plan */
+	int script;
+	Scan *scan;                    /* MOST_SCANS */
 } Writer;
+
+/* What the proofs have to know about a writer. Its sizes: */
+#define SIZES(w) (JPEG_SETTINGS(&(w)->set) && (w)->per == ((w)->set.quality < WHOLE_COLORS ? 2 : 1) && \
+	(w)->mcus == ((w)->per == 2 ? ((w)->set.width + 15) / 16 : ((w)->set.width + 7) / 8) && \
+	(w)->rows == ((w)->per == 2 ? ((w)->set.height + 15) / 16 : ((w)->set.height + 7) / 8) && \
+	(w)->across == ((w)->set.width + 7) / 8 && (w)->down == ((w)->set.height + 7) / 8 && \
+	(w)->blocks.count == ((w)->per == 2 ? 6 : 3) * (w)->mcus && (w)->script >= 0 && (w)->script < SCRIPTS && \
+	(w)->stride[0] == ROUND16((w)->set.width) && (w)->stride[1] == LESS(w) && (w)->stride[2] == LESS(w))
+#define LESS(w) (size_t) ((w)->per == 2 ? ROUND16((w)->set.width) / 2 : ROUND16((w)->set.width))
+#define WRITER(w) (object(w, sizeof(Writer)) && SIZES(w))
+/* What it owns: */
+#define BUFFERS(w) (LEVELS(&(w)->blocks) && MASK(&(w)->blocks, 0) && MASK(&(w)->blocks, 1) && MASK(&(w)->blocks, 2) && \
+	MEANS(&(w)->blocks) && LARGE_ONES(&(w)->blocks) && object((w)->tokens, 4 * TOKENS) && object((w)->list, sizeof(List)))
+/* The rows of a color in the planes */
+#define LESS_ROWS(w) ((w)->per == 2 ? ROUND16((w)->set.height) / 2 : ROUND16((w)->set.height))
+#define LARGE_PLANE(w) PRODUCT(ROUND16((w)->set.height), (w)->stride[0])
+#define SMALL_PLANE(w) PRODUCT(LESS_ROWS(w), (w)->stride[1])
+#define SOURCE(w) ((w)->planes ? (w)->strip[0] == NULL && (w)->strip[1] == NULL && (w)->strip[2] == NULL && (w)->pixels == NULL && \
+	STARTS(w) && object((w)->planes, LARGE_PLANE(w) + 2 * SMALL_PLANE(w)) : \
+	object((w)->pixels, PRODUCT((w)->set.height, 4 * (w)->set.width)) && STRIPS(w))
+#define STARTS(w) ((w)->start[0] == 0 && (w)->start[1] == LARGE_PLANE(w) && (w)->start[2] == LARGE_PLANE(w) + SMALL_PLANE(w) && \
+	LARGE_PLANE(w) <= 1 << 26 && SMALL_PLANE(w) <= 1 << 26)
+#define STRIPS(w) (object((w)->strip[0], SIDE * (w)->per * (w)->stride[0]) && \
+	object((w)->strip[1], SIDE * (w)->stride[1]) && object((w)->strip[2], SIDE * (w)->stride[2]))
+/* The same without what belongs to the caller */
+#define OWN_SAMPLES(w) ((w)->planes ? (w)->strip[0] == NULL && (w)->strip[1] == NULL && (w)->strip[2] == NULL && STARTS(w) : STRIPS(w))
 
 /* The blocks in front of those of a component */
 static int
 first_block(const Writer *w, int component)
 {
-	return component ? (w->per * w->per + component - 1) * w->mcus : 0;
+	return component ? (w->per == 2 ? component + 3 : component) * w->mcus : 0;
 }
 
 /* One or two rows of pixels to samples. The last 16 columns may be incomplete.
  * Then the last one goes on. */
+/* Proof: unwind make_samples.0:17 make_samples.1:3 */
 static int
-make_samples(const Writer *w, const uint8_t *p, size_t stride, uint8_t *const *to)
+make_samples(int width, int per, const uint8_t *p, size_t stride, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
+PROMISE(
+	needs(width >= 1 && width <= MOST_SIDE && (per == 1 || per == 2) && (stride == 0 || (per == 2 && stride == 4 * width)))
+	needs(object(p, stride + 4 * width) && y_stride == ROUND16(width) && object(y, per * y_stride))
+	needs(object(cb, per == 2 ? y_stride / 2 : y_stride) && object(cr, per == 2 ? y_stride / 2 : y_stride))
+	writes(whole(y), whole(cb), whole(cr))
+)
 {
-	const int whole = w->set.width / 16, rest = w->set.width % 16, halved = w->per == 2;
-	int opaque = halved ? halved_rows(p, stride, whole, to[0], w->stride[0], to[1], to[2]) : whole_row(p, whole, to[0], to[1], to[2]);
+	const int whole = width / 16, rest = width % 16, halved = per == 2;
+	int opaque = 1;
+	if (whole)
+		opaque = halved ? halved_rows(p, stride, whole, y, y_stride, cb, cr) : whole_row(p, whole, y, cb, cr);
 	if (!rest)
 		return opaque;
 	uint8_t edge[2][4 * 16];
-	for (int i = 0; i < w->per; i++)
+	for (int i = 0; i < per; i++)
 		for (int x = 0; x < 16; x++)
-			memcpy(edge[i] + 4 * x, p + i * stride + 4 * (16 * whole + (x < rest ? x : rest - 1)), 4);
-	uint8_t *const y = to[0] + 16 * whole, *const cb = to[1] + 16 / w->per * whole, *const cr = to[2] + 16 / w->per * whole;
-	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y, w->stride[0], cb, cr) : whole_row(edge[0], 1, y, cb, cr)) & opaque;
+			memcpy(edge[i] + 4 * x, p + (i ? stride : 0) + 4 * (16 * whole + (x < rest ? x : rest - 1)), 4);
+	const int less = halved ? 8 * whole : 16 * whole;
+	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y + 16 * whole, y_stride, cb + less, cr + less)
+		: whole_row(edge[0], 1, y + 16 * whole, cb + less, cr + less)) & opaque;
+}
+
+/* Repeat the last one of these rows up to row `all`. */
+static void
+repeat_row(uint8_t *samples, size_t stride, int ready, int all)
+PROMISE(
+	needs(ready >= 1 && all >= ready && all <= 16 && stride >= 1 && stride <= MOST_SIDE && object(samples, all * stride))
+	writes(whole(samples))
+)
+{
+	for (int y = ready; y < all; y++)
+	COUNTS(y, all, whole(samples))
+		memcpy(samples + y * stride, samples + (ready - 1) * stride, stride);
 }
 
 /* From pixels to the samples for a row of MCUs. All rows of a component that
  * belong to the picture come from pixels, and the last one goes on. */
 static void
 fill_strip(const Writer *w, int row)
+PROMISE(
+	needs(WRITER(w) && row >= 0 && row < w->rows && w->planes == NULL)
+	needs(SOURCE(w))
+	writes(whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]), whole(w->pixels))
+)
 {
-	const int width = w->set.width, per = w->per, side = SIDE * per, first = side * row;
+	const int width = w->set.width, per = w->per, side = per == 2 ? 16 : SIDE, first = side * row;
 	const int rows = smaller(w->set.height - first, side);
 	const size_t stride = 4 * (size_t) width;
-	for (int y = 0; y < rows; y += per) {
-		uint8_t *const p = w->pixels + (first + y) * stride;
-		const int more = per == 2 && y + 1 < rows;
-		uint8_t *const to[COMPONENTS] = {
-			w->strip + y * w->stride[0], w->strip + w->start[1] + y / per * w->stride[1], w->strip + w->start[2] + y / per * w->stride[2],
-		};
-		if (!make_samples(w, p, more ? stride : 0, to)) {
+	for (int y = 0; y < rows; y += per)
+	LOOP(
+		writes(y, whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]), whole(w->pixels))
+		keeps(y >= 0 && y <= rows + per - 1 && (per == 1 || y % 2 == 0))
+		lessens(rows + per - 1 - y)
+	)
+	{
+		const int more = per == 2 && y + 1 < rows, less = per == 2 ? y / 2 : y;
+		uint8_t *const p = w->pixels + lines_start(first + y, 1 + more, w->set.height, stride);
+		uint8_t *const bright = w->strip[0] + y * w->stride[0], *const cb = w->strip[1] + less * w->stride[1], *const cr = w->strip[2] + less * w->stride[2];
+		if (!make_samples(width, per, p, more ? stride : 0, bright, w->stride[0], cb, cr)) {
 			put_on_white(p, more ? 2 * width : width);
-			make_samples(w, p, more ? stride : 0, to);
+			make_samples(width, per, p, more ? stride : 0, bright, w->stride[0], cb, cr);
 		}
 	}
-	for (int c = 0; c < COMPONENTS; c++) {
-		const int all = c ? SIDE : side, ready = c ? (rows + per - 1) / per : (rows + per - 1) / per * per;
-		uint8_t *const samples = w->strip + w->start[c];
-		for (int y = ready; y < all; y++)
-			memcpy(samples + y * w->stride[c], samples + (ready - 1) * w->stride[c], w->stride[c]);
-	}
+	const int less = per == 2 ? (rows + 1) / 2 : rows;
+	repeat_row(w->strip[0], w->stride[0], per * less, side);
+	repeat_row(w->strip[1], w->stride[1], less, SIDE);
+	repeat_row(w->strip[2], w->stride[2], less, SIDE);
 }
 
-/* The samples of a component for a row of MCUs */
+/* The samples of a component for row y of its blocks in a row of MCUs */
 static const uint8_t *
-samples_of(const Writer *w, int row, int component)
+samples_of(const Writer *w, int row, int component, int y)
 {
-	if (w->strip)
-		return w->strip + w->start[component];
-	return w->planes + w->start[component] + row * SIDE * (component ? 1 : w->per) * w->stride[component];
+	const size_t stride = w->stride[component];
+	if (!w->planes)
+		return w->strip[component] + SIDE * y * stride;
+	const int all = component ? LESS_ROWS(w) : ROUND16(w->set.height);
+	return w->planes + w->start[component] + lines_start(SIDE * ((component || w->per == 1 ? row : 2 * row) + y), SIDE, all, stride);
 }
 
 /* Rows of blocks of brightness in this row of MCUs which have a part of the picture */
@@ -1827,45 +2547,88 @@ rows_in(const Writer *w, int row)
 
 /* An MCU can have blocks outside of the picture. They take the least room if
  * they have the mean of the block before them in the file, and nothing else. */
+/* Proof: unwind fill_blocks.0:4 */
 static void
 fill_blocks(const Writer *w, int row)
+PROMISE(
+	needs(WRITER(w) && row >= 0 && row < w->rows)
+	needs(MASK(&w->blocks, 0) && MASK(&w->blocks, 1) && MASK(&w->blocks, 2) && MEANS(&w->blocks))
+	writes(whole(w->blocks.masks[0]), whole(w->blocks.masks[1]), whole(w->blocks.masks[2]), whole(w->blocks.means))
+)
 {
-	const int across = w->per * w->mcus, down = rows_in(w, row);
-	for (int y = 0; y < w->per; y++)
-		for (int x = y < down ? w->across : 0; x < across; x++) {
-			const int at = y * across + x;
-			w->blocks.means[at] = w->blocks.means[y < down ? at - 1 : (down - 1) * across + (x | 1)];
-			for (int i = 0; i < MASKS; i++)
-				w->blocks.masks[i][at] = 0;
-		}
+	const int across = w->per == 2 ? 2 * w->mcus : w->mcus, down = rows_in(w, row);
+	for (int at = w->across; at < w->per * across; at++)
+	LOOP(
+		writes(at, whole(w->blocks.masks[0]), whole(w->blocks.masks[1]), whole(w->blocks.masks[2]), whole(w->blocks.means))
+		keeps(at >= w->across && at <= w->per * across)
+		lessens(w->per * across - at)
+	)
+	{
+		/* Behind the picture on the right side, or below it */
+		if (at == across && down > 1)
+			at += w->across;
+		if (at == w->per * across)
+			break;
+		w->blocks.means[at] = w->blocks.means[at < across || down > 1 ? at - 1 : (at - across) | 1];
+		for (int i = 0; i < MASKS; i++)
+			w->blocks.masks[i][at] = 0;
+	}
 }
 
 /* The levels of a row of n blocks */
 static void
 row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && n >= 1 && n <= MOST_SIDE / SIDE && from >= 0 && from <= b->count - n && stride <= MOST_SIDE)
+	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && LARGE_ONES(b))
+	needs(object(samples, 7 * stride + SIDE * n) && object(d, sizeof(Division)))
+	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means), whole(b->large))
+)
 {
-	for (int at = 0; at < n; at += CHUNK) {
+	for (int at = 0; at < n; at += CHUNK)
+	LOOP(
+		writes(at, whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means), whole(b->large))
+		keeps(at >= 0 && at % CHUNK == 0 && at <= n + CHUNK - 1)
+		lessens(n + CHUNK - at)
+	)
+	{
 		const int now = smaller(n - at, CHUNK);
-		uint32_t large = find_levels(b, from + at, now, samples + SIDE * at, stride, d);
-		for (; large; large &= large - 1) {
+		for (uint32_t large = find_levels(b, from + at, now, samples + SIDE * at, stride, d); large; large &= large - 1)
+		LOOP(writes(large, whole(b->levels), whole(b->large)) keeps(now >= 1 && now <= CHUNK && large >> (now - 1) <= 1) lessens(large))
+		{
 			const int i = at + now - 1 - __builtin_ctz(large);
 			keep_large(b, from + i, samples + SIDE * i, stride, d);
 		}
 	}
 }
 
+/* What changes with each row of MCUs. The last four only exist for pixels, and
+ * have no bytes otherwise. */
+#define ROW_STATE(w) whole((w)->blocks.levels), whole((w)->blocks.masks[0]), whole((w)->blocks.masks[1]), whole((w)->blocks.masks[2]), \
+	whole((w)->blocks.means), whole((w)->blocks.large)
+#define PIXEL_STATE(w) bytes((w)->strip[0], ((w)->planes == NULL) * SIDE * (w)->per * (w)->stride[0]), \
+	bytes((w)->strip[1], ((w)->planes == NULL) * SIDE * (w)->stride[1]), bytes((w)->strip[2], ((w)->planes == NULL) * SIDE * (w)->stride[2]), \
+	bytes((w)->pixels, ((w)->planes == NULL) * PRODUCT((w)->set.height, 4 * (w)->set.width))
+
+/* Proof: unwind make_levels.0:3 make_levels.1:3 */
 static void
 make_levels(const Writer *w, int row)
+PROMISE(
+	needs(WRITER(w) && row >= 0 && row < w->rows)
+	needs(BUFFERS(w))
+	needs(SOURCE(w))
+	writes(ROW_STATE(w), PIXEL_STATE(w))
+)
 {
 	const Blocks *const b = &w->blocks;
-	if (w->strip)
+	if (!w->planes)
 		fill_strip(w, row);
 	for (int y = 0; y < rows_in(w, row); y++)
-		row_levels(b, y * w->per * w->mcus, w->across, samples_of(w, row, 0) + SIDE * y * w->stride[0], w->stride[0], &w->division[0]);
+		row_levels(b, y ? 2 * w->mcus : 0, w->across, samples_of(w, row, 0, y), w->stride[0], &w->division[0]);
 	for (int c = 1; c < COMPONENTS; c++)
-		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c), w->stride[c], &w->division[1]);
-	if (w->plans == FINEST)
-		find_fourth(b, 0, first_block(w, 3));
+		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c, 0), w->stride[c], &w->division[1]);
+	if (w->script == FINEST)
+		find_fourth(b);
 	fill_blocks(w, row);
 }
 
@@ -1904,8 +2667,15 @@ store_pairs(uint16_t *t, vec a, vec b, vec c)
  * brightness row by row, then both colors. Each one is written as the change
  * from the block of its component before it. 24 tokens are made at once, and
  * the ones behind the end don't matter. Returns the number of tokens. */
+/* Proof: any-loads */
 RELAXED STEP int
 mean_tokens(const Writer *w, Scan *s, int from, int n)
+PROMISE(
+	needs(WRITER(w) && n >= 1 && n <= 512 && from >= 0 && from <= w->mcus - n)
+	needs(MEANS(&w->blocks) && object(w->tokens, 4 * TOKENS) && object(s, sizeof(Scan)))
+	writes(ALL(s->before), whole(w->tokens))
+	gives(returned >= 1 && returned <= 2 * TOKENS)
+)
 {
 	const MeanTables k = {
 		SPLAT16(15), KEPT8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4), KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8),
@@ -1915,11 +2685,13 @@ mean_tokens(const Writer *w, Scan *s, int from, int n)
 	const vec set = wasm_i16x8_const_splat(-32768);
 	const int16_t *y = w->blocks.means + w->per * from, *cb = w->blocks.means + first_block(w, 1) + from, *cr = cb + w->mcus;
 	uint16_t *t = w->tokens;
-	int *const before = s->before;
+	int *const last_means = s->before;
 	if (w->per == 2) {
 		const int16_t *below = y + 2 * w->mcus;
-		vec last = wasm_i16x8_splat(before[0]), last_colors = wasm_i32x4_splat((before[1] & 0xffff) | before[2] * 65536);
-		for (int i = 0; i < n; i += 4) {
+		vec last = wasm_i16x8_splat(last_means[0]), last_colors = wasm_i32x4_splat((last_means[1] & 0xffff) | (uint32_t) last_means[2] << 16);
+		for (int i = 0; i < n; i += 4)
+		LOOP(writes(i, last, last_colors, whole(t)) keeps(i >= 0 && i % 4 == 0 && i <= n + 3) lessens(n + 3 - i))
+		{
 			const vec upper = wasm_v128_load(y + 2 * i), lower = wasm_v128_load(below + 2 * i);
 			const vec colors = zip_low16(wasm_v128_load64_zero(cb + i), wasm_v128_load64_zero(cr + i));
 			const vec upper_before = even_odd(wasm_u32x4_shr(wasm_i32x4_shuffle(last, lower, 3, 4, 5, 6), 16), wasm_i32x4_shl(upper, 16));
@@ -1932,9 +2704,11 @@ mean_tokens(const Writer *w, Scan *s, int from, int n)
 		}
 		y = below + n;
 	} else {
-		vec last = wasm_i16x8_splat(before[0]), last_blue = wasm_i16x8_splat(before[1]), last_red = wasm_i16x8_splat(before[2]);
+		vec last = wasm_i16x8_splat(last_means[0]), last_blue = wasm_i16x8_splat(last_means[1]), last_red = wasm_i16x8_splat(last_means[2]);
 #define CHANGE(now, last) wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14))
-		for (int i = 0; i < n; i += 8) {
+		for (int i = 0; i < n; i += 8)
+		LOOP(writes(i, last, last_blue, last_red, whole(t)) keeps(i >= 0 && i % 8 == 0 && i <= n + 7) lessens(n + 7 - i))
+		{
 			const vec bright = wasm_v128_load(y + i), blue = wasm_v128_load(cb + i), red = wasm_v128_load(cr + i);
 			const vec a = mean_kinds(CHANGE(bright, last), &k), b = wasm_v128_or(mean_kinds(CHANGE(blue, last_blue), &k), set);
 			const vec c = wasm_v128_or(mean_kinds(CHANGE(red, last_red), &k), set);
@@ -1944,44 +2718,85 @@ mean_tokens(const Writer *w, Scan *s, int from, int n)
 			last_red = red;
 		}
 	}
-	before[0] = y[n - 1];
-	before[1] = cb[n - 1];
-	before[2] = cr[n - 1];
-	return n * (w->per * w->per + 2);
+	last_means[0] = y[n - 1];
+	last_means[1] = cb[n - 1];
+	last_means[2] = cr[n - 1];
+	return n * (w->per == 2 ? 6 : 3);
+}
+
+/* Block i of an MCU */
+static int
+block_of_mcu(const Writer *w, int mcu, int i)
+PROMISE(
+	needs(WRITER(w) && mcu >= 0 && mcu < w->mcus && i >= 0 && i < (w->per == 2 ? 6 : 3))
+	writes()
+	gives(returned >= 0 && returned < w->blocks.count)
+)
+{
+	if (w->per == 1 || i > 3)
+		return i * w->mcus + mcu;
+	return (i > 1 ? 2 * w->mcus : 0) + 2 * mcu + (i & 1);
 }
 
 /* Means and levels of n MCUs, in the same order */
 STEP int
 all_tokens(const Writer *w, Scan *s, int from, int n)
+PROMISE(
+	needs(WRITER(w) && n >= 1 && n <= (w->per == 2 ? 5 : 10) && from >= 0 && from <= w->mcus - n)
+	needs(BUFFERS(w) && object(s, sizeof(Scan)))
+	writes(ALL(s->before), whole(w->tokens))
+	gives(returned >= 0 && returned <= 2 * TOKENS)
+)
 {
 	const Blocks *const b = &w->blocks;
-	const int per = w->per, bright = per * per;
-	uint16_t *t = w->tokens;
-	for (int mcu = from; mcu < from + n; mcu++)
-		for (int i = 0; i < bright + 2; i++) {
-			const int component = i < bright ? 0 : 1 + i - bright, set = (component > 0) << 8;
-			const int block = i < bright ? i / per * per * w->mcus + per * mcu + i % per : (i * w->mcus) + mcu;
-			const int mean = b->means[block], change = mean - s->before[component];
-			s->before[component] = mean;
-			t = put_levels(put_level(t, set | MEAN, 4, change, LESS_PLAIN), b, block, set);
+	const int bright = w->per == 2 ? 4 : 1, all = bright + 2;
+	uint16_t *const t = w->tokens;
+	int count = 0;
+	for (int i = 0, mcu = from; mcu < from + n; i++)
+	LOOP(
+		writes(i, mcu, count, ALL(s->before), whole(t))
+		keeps(mcu >= from && mcu <= from + n && i >= 0 && i < all && count >= 0 && count <= (MOST_TOKENS + 2) * ((mcu - from) * (w->per == 2 ? 6 : 3) + i))
+		keeps(i >= 0 && i < all && (mcu < from + n || i == 0))
+		lessens(from + n - mcu, all - i)
+	)
+	{
+		const int component = i < bright ? 0 : 1 + i - bright, set = (component > 0) << 8;
+		const int block = block_of_mcu(w, mcu, i), mean = b->means[block], change = mean - (int16_t) s->before[component];
+		s->before[component] = mean;
+		count += (int) (put_level(t + count, set | MEAN, 4, change, LESS_PLAIN) - (t + count));
+		count += put_levels(t + count, b, block, set);
+		if (i == all - 1) {
+			i = -1;
+			mcu++;
 		}
-	return (int) (t - w->tokens);
+	}
+	return count;
 }
 
-/* Where tokens go: they are always counted first. Then they either wait, or
- * another pass makes them again. */
+/* What happens to tokens: they are always counted first. Then they either wait,
+ * or another pass makes them again. */
 typedef struct {
-	int keep;
-	BitWriter *bits;               /* in the second pass */
-	const uint64_t *codes;
+	enum { COUNT_ONLY, KEEP, WRITE } use;
+	BitWriter *bits;
+	const uint64_t *codes;         /* only to write */
 } Goal;
+#define GOAL(g) (object((g)->bits, sizeof(BitWriter)) && (g)->bits->count < 8 && \
+	object((g)->bits->out, sizeof(Output)) && ((g)->use != WRITE || object((g)->codes, 8 * KINDS)))
+#define GOAL_STATE(g) (g)->bits->bits, (g)->bits->count, *(g)->bits->out
+#define GOAL_STAYS(g) ((g)->bits->count < 8)
 
 static int
-use_tokens(Scan *s, const void *tokens, int n, const Goal *g)
+use_tokens(Scan *s, int type, const void *tokens, int n, const Goal *g)
+PROMISE(
+	needs(object(s, sizeof(Scan)) && type >= MEANS && type <= EVERYTHING && n >= 0 && n <= (type == LAST ? 1 : 2) * MOST_AT_ONCE)
+	needs(object(tokens, TOKEN_SIZE(type) * n) && object(g, sizeof(Goal)))
+	needs(GOAL(g))
+	writes(ALL(s->counts), s->tokens, heap, GOAL_STATE(g))
+	gives(GOAL_STAYS(g))
+)
 {
-	const int type = s->plan->type;
-	if (g->bits)
-		return write_tokens(g->bits, tokens, n, g->codes, type);
+	if (g->use == WRITE)
+		return write_packed(g->bits, tokens, n, g->codes, type);
 	if (type == MEANS)
 		count_means(s->counts, tokens, n);
 	else if (type == LAST)
@@ -1990,33 +2805,81 @@ use_tokens(Scan *s, const void *tokens, int n, const Goal *g)
 		count_everything(s->counts, tokens, n);
 	else
 		count_tokens(s->counts, tokens, n);
-	return !g->keep || output_write(&s->tokens, tokens, (size_t) n * token_size(type));
+	return g->use != KEEP || output_write(&s->tokens, tokens, (size_t) n * TOKEN_SIZE(type));
 }
+
+/* What a scan changes, apart from the goal */
+#define SCAN_STATE(w, s) *(s), *(w)->list, whole((w)->tokens), heap
+/* The promise of a function which makes tokens with a complete row of levels */
+#define SCANS(w, s, p, g, ...) PROMISE( \
+	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p) && object(g, sizeof(Goal)) && (__VA_ARGS__)) \
+	needs(BUFFERS(w)) \
+	needs(GOAL(g)) \
+	writes(SCAN_STATE(w, s), GOAL_STATE(g)) \
+	gives(LONGER_RUN((s)->run) && GOAL_STAYS(g)) \
+)
 
 /* Blocks which ended without a token for it get one now. */
 static int
-end_run(const Writer *w, Scan *s, const Goal *g)
+end_run(const Writer *w, Scan *s, const Plan *p, const Goal *g)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && object(w->tokens, 4 * TOKENS) && object(s, sizeof(Scan)) && LONGER_RUN(s->run))
+	needs(object(p, sizeof(Plan)) && PLAN(p) && object(g, sizeof(Goal)))
+	needs(GOAL(g))
+	writes(s->run, ALL(s->counts), s->tokens, whole(w->tokens), heap, GOAL_STATE(g))
+	gives(s->run == 0 && GOAL_STAYS(g))
+)
 {
 	const int run = s->run;
 	if (!run)
 		return 1;
 	s->run = 0;
-	if (s->plan->type == LAST) {
+	if (p->type == LAST) {
 		const uint32_t token = run_token(run);
-		return use_tokens(s, &token, 1, g);
+		return use_tokens(s, LAST, &token, 1, g);
 	}
-	return use_tokens(s, w->tokens, (int) (put_run(w->tokens, run) - w->tokens), g);
+	return use_tokens(s, p->type, w->tokens, (int) (put_run(w->tokens, run) - w->tokens), g);
 }
 
 /* A scan with all components for a row of MCUs */
 static int
-scan_together(const Writer *w, Scan *s, const Goal *g)
+scan_together(const Writer *w, Scan *s, const Plan *p, const Goal *g)
+SCANS(w, s, p, g, s->run == 0 && (p->type == MEANS || p->type == EVERYTHING))
 {
-	/* Both kinds of tokens for this many MCUs fit into w->tokens. */
-	const int chunk = s->plan->type == MEANS ? 512 : CHUNK / (w->per * w->per + 2);
-	for (int at = 0; at < w->mcus; at += chunk) {
-		const int n = smaller(w->mcus - at, chunk);
-		if (!use_tokens(s, w->tokens, s->plan->type == MEANS ? mean_tokens(w, s, at, n) : all_tokens(w, s, at, n), g))
+	/* The tokens of this many MCUs fit into w->tokens. */
+	const int chunk = p->type == MEANS ? 512 : w->per == 2 ? 5 : 10;
+	for (int at = 0; at < w->mcus; at += chunk)
+	LOOP(
+		writes(at, SCAN_STATE(w, s), GOAL_STATE(g))
+		keeps(at >= 0 && at <= w->mcus + chunk - 1 && s->run == 0 && GOAL_STAYS(g))
+		lessens(w->mcus + chunk - at)
+	)
+	{
+		const int n = smaller(w->mcus - at, chunk), count = p->type == MEANS ? mean_tokens(w, s, at, n) : all_tokens(w, s, at, n);
+		if (!use_tokens(s, p->type, w->tokens, count, g))
+			return 0;
+	}
+	return 1;
+}
+
+/* n blocks from this one on, for a scan with one component */
+static int
+scan_blocks(const Writer *w, Scan *s, const Plan *p, int first, int n, const Goal *g)
+SCANS(w, s, p, g, LONGER_RUN(s->run) && (p->type == FIRST || p->type == LAST) && n >= 1 && n <= w->mcus * w->per && first >= 0 && first <= w->blocks.count - n)
+{
+	for (int at = 0; at < n; at += CHUNK)
+	LOOP(
+		writes(at, SCAN_STATE(w, s), GOAL_STATE(g))
+		keeps(at >= 0 && at <= n + CHUNK - 1 && LONGER_RUN(s->run) && GOAL_STAYS(g))
+		lessens(n + CHUNK - at)
+	)
+	{
+		const int now = smaller(n - at, CHUNK);
+		if (s->run > MOST_RUN - CHUNK && !end_run(w, s, p, g))
+			return 0;
+		const Tokens t = p->type == FIRST ? first_tokens(s, p, &w->blocks, first + at, now, w->list, w->tokens)
+			: last_tokens(s, p, &w->blocks, first + at, now, w->list, (uint32_t *) w->tokens);
+		if (!use_tokens(s, p->type, t.in_room ? (const void *) w->tokens : w->list->tokens, t.count, g))
 			return 0;
 	}
 	return 1;
@@ -2024,100 +2887,176 @@ scan_together(const Writer *w, Scan *s, const Goal *g)
 
 /* A scan with one component. It has only blocks with a part of the picture
  * (T.81, A.2.2). */
+/* Proof: unwind scan_alone.0:3 */
 static int
-scan_alone(const Writer *w, Scan *s, int row, const Goal *g)
+scan_alone(const Writer *w, Scan *s, const Plan *p, int row, const Goal *g)
+SCANS(w, s, p, g, LONGER_RUN(s->run) && (p->type == FIRST || p->type == LAST) && row >= 0 && row < w->rows)
 {
-	const int component = s->plan->component;
-	const int across = component ? w->mcus : w->across, down = component ? 1 : rows_in(w, row);
-	for (int y = 0; y < down; y++) {
-		const int first = first_block(w, component) + y * w->per * w->mcus;
-		for (int at = 0; at < across; at += CHUNK) {
-			const int n = smaller(across - at, CHUNK);
-			if (s->run > MOST_RUN - CHUNK && !end_run(w, s, g))
-				return 0;
-			const void *tokens;
-			const int count = s->plan->type == FIRST ? first_tokens(s, &w->blocks, first + at, n, w->list, w->tokens, &tokens)
-				: last_tokens(s, &w->blocks, first + at, n, w->list, (uint32_t *) w->tokens, &tokens);
-			if (!use_tokens(s, tokens, count, g))
-				return 0;
-		}
-	}
+	const int component = p->component, down = component ? 1 : rows_in(w, row);
+	for (int y = 0; y < down; y++)
+		if (!scan_blocks(w, s, p, component ? first_block(w, component) : y ? 2 * w->mcus : 0, component ? w->mcus : w->across, g))
+			return 0;
 	return 1;
 }
 
 /* All tokens of a scan for this row of MCUs, or for the end after the last one */
 static int
-scan_row(const Writer *w, Scan *s, int row, const Goal *g)
+scan_row(const Writer *w, Scan *s, const Plan *p, int row, const Goal *g)
+SCANS(w, s, p, g, row >= 0 && row <= w->rows)
 {
+	/* Only scans with one component have runs, and they are never longer. */
+	if (p->type == MEANS || p->type == EVERYTHING || !LONGER_RUN(s->run))
+		s->run = 0;
 	if (row == w->rows)
-		return end_run(w, s, g);
-	return s->plan->type == MEANS || s->plan->type == EVERYTHING ? scan_together(w, s, g) : scan_alone(w, s, row, g);
+		return end_run(w, s, p, g);
+	return p->type == FIRST || p->type == LAST ? scan_alone(w, s, p, row, g) : scan_together(w, s, p, g);
+}
+
+#define SCAN_BUFFER(w) object((w)->scan, MOST_SCANS * sizeof(Scan))
+
+static void
+start_scans(Scan *scan)
+PROMISE(
+	needs(object(scan, MOST_SCANS * sizeof(Scan)))
+	writes(whole(scan))
+)
+{
+	memset(scan, 0, MOST_SCANS * sizeof(*scan));
+}
+
+/* The tokens of all scans for a row of MCUs, or for the end */
+static int
+scan_all(const Writer *w, int row, const Goal *g)
+PROMISE(
+	needs(WRITER(w) && row >= 0 && row <= w->rows && object(g, sizeof(Goal)))
+	needs(GOAL(g))
+	needs(BUFFERS(w) && SCAN_BUFFER(w))
+	writes(whole(w->scan), *w->list, whole(w->tokens), heap, GOAL_STATE(g))
+	gives(GOAL_STAYS(g))
+)
+{
+	for (int k = 0; k < SCANS_OF[w->script]; k++)
+	LOOP(
+		writes(k, whole(w->scan), *w->list, whole(w->tokens), heap, GOAL_STATE(g))
+		keeps(k >= 0 && k <= SCANS_OF[w->script] && GOAL_STAYS(g))
+		lessens(SCANS_OF[w->script] - k)
+	)
+	{
+		const Plan plan = plan_of(w->script, k);
+		if (!scan_row(w, &w->scan[k], &plan, row, g))
+			return 0;
+	}
+	return 1;
 }
 
 static int
 make_tokens(const Writer *w, int keep)
+PROMISE(
+	needs(WRITER(w))
+	needs(BUFFERS(w) && SCAN_BUFFER(w))
+	needs(SOURCE(w))
+	writes(ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), heap, PIXEL_STATE(w))
+)
 {
-	const Goal goal = { .keep = keep };
-	for (int row = 0; row <= w->rows; row++) {
+	Output nothing = { 0 };
+	BitWriter unused = { .out = &nothing };
+	const Goal goal = { .use = keep ? KEEP : COUNT_ONLY, .bits = &unused };
+	for (int row = 0; row <= w->rows; row++)
+	LOOP(
+		writes(row, ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), heap, unused.bits, unused.count, nothing, PIXEL_STATE(w))
+		keeps(row >= 0 && row <= w->rows + 1 && unused.count < 8)
+		lessens(w->rows + 1 - row)
+	)
+	{
 		if (row < w->rows)
 			make_levels(w, row);
-		for (int i = 0; i < w->scans; i++)
-			if (!scan_row(w, &w->scan[i], row, &goal))
-				return 0;
+		if (!scan_all(w, row, &goal))
+			return 0;
 	}
 	return 1;
 }
 
 /* Write the tokens which waited, and free their memory. */
 static int
-write_kept(Scan *s, BitWriter *bits, const uint64_t *codes)
+write_kept(Output *tokens, int type, BitWriter *bits, const uint64_t *codes)
+PROMISE(
+	needs(object(tokens, sizeof(Output)) && type >= MEANS && type <= EVERYTHING && object(bits, sizeof(BitWriter)) && bits->count < 8)
+	needs(object(bits->out, sizeof(Output)) && object(codes, 8 * KINDS))
+	writes(*tokens, bits->bits, bits->count, *bits->out, heap)
+	gives(bits->count < 8)
+)
 {
-	for (const Piece *p = piece_at(s->tokens.first); p; p = piece_at(p->next))
-		if (!write_tokens(bits, p->data, (int) (p->size / token_size(s->plan->type)), codes, s->plan->type))
+	const Piece *next = tokens->first;
+	for (size_t left = tokens->size, now; left; left -= now)
+	LOOP(writes(pointer(next), left, now, bits->bits, bits->count, *bits->out, heap) keeps(bits->count < 8) lessens(left))
+	{
+		const Piece *const p = piece_at(next);
+		now = p && p->size <= left ? p->size : 0;
+		if (!now || now > 1 << 28 || !write_packed(bits, p->data, (int) (now / TOKEN_SIZE(type)), codes, type))
 			return 0;
-	output_clear(&s->tokens);
+		next = p->next;
+	}
+	output_clear(tokens);
 	return 1;
 }
 
 /* Make the tokens of a scan again, and write them. */
 static int
-write_again(const Writer *w, Scan *s, BitWriter *bits, const uint64_t *codes)
+write_again(const Writer *w, Scan *s, const Plan *p, BitWriter *bits, const uint64_t *codes)
+PROMISE(
+	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p))
+	needs(BUFFERS(w))
+	needs(SOURCE(w))
+	needs(object(bits, sizeof(BitWriter)) && bits->count < 8 && object(bits->out, sizeof(Output)) && object(codes, 8 * KINDS))
+	writes(ROW_STATE(w), SCAN_STATE(w, s), bits->bits, bits->count, *bits->out, PIXEL_STATE(w))
+	gives(bits->count < 8)
+)
 {
-	const Goal goal = { .bits = bits, .codes = codes };
+	const Goal goal = { .use = WRITE, .bits = bits, .codes = codes };
 	memset(s->before, 0, sizeof(s->before));
 	s->run = 0;
-	for (int row = 0; row <= w->rows; row++) {
+	for (int row = 0; row <= w->rows; row++)
+	LOOP(
+		writes(row, ROW_STATE(w), SCAN_STATE(w, s), bits->bits, bits->count, *bits->out, PIXEL_STATE(w))
+		keeps(row >= 0 && row <= w->rows + 1 && bits->count < 8)
+		lessens(w->rows + 1 - row)
+	)
+	{
 		if (row < w->rows)
 			make_levels(w, row);
-		if (!scan_row(w, s, row, &goal))
+		if (!scan_row(w, s, p, row, &goal))
 			return 0;
 	}
 	return 1;
 }
 
 static int
-write_scan(const Writer *w, Scan *s, int kept, Output *out)
+write_scan(const Writer *w, Scan *s, const Plan *p, int kept, Output *out)
+PROMISE(
+	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p) && object(out, sizeof(Output)))
+	needs(BUFFERS(w))
+	needs(SOURCE(w))
+	writes(ROW_STATE(w), SCAN_STATE(w, s), *out, PIXEL_STATE(w))
+)
 {
 	uint64_t bits[KINDS];
 	Code codes[CODES] = { 0 };
-	make_codes(codes, bits, s->counts, s->plan->type);
+	find_codes(codes, bits, s->counts, p->type);
 	BitWriter writer = { .out = out };
-	return write_scan_header(out, s->plan, codes) &&
-		(kept ? write_kept(s, &writer, bits) : write_again(w, s, &writer, bits)) && end_bits(&writer);
+	return write_scan_header(out, p, codes) &&
+		(kept ? write_kept(&s->tokens, p->type, &writer, bits) : write_again(w, s, p, &writer, bits)) && end_bits(&writer);
 }
 
 static void
-start_scans(const Writer *w)
+drop_tokens(Scan *scan)
+PROMISE(
+	needs(object(scan, MOST_SCANS * sizeof(Scan)))
+	writes(whole(scan), heap)
+)
 {
-	for (int i = 0; i < w->scans; i++)
-		w->scan[i] = (Scan) { .plan = w->plans + i };
-}
-
-static void
-drop_tokens(const Writer *w)
-{
-	for (int i = 0; i < w->scans; i++)
-		output_clear(&w->scan[i].tokens);
+	for (int i = 0; i < MOST_SCANS; i++)
+	COUNTS(i, MOST_SCANS, whole(scan), heap)
+		output_clear(&scan[i].tokens);
 }
 
 /* Planes have complete blocks of 16 × 16 pixels, and pixels become samples 16
@@ -2125,24 +3064,40 @@ drop_tokens(const Writer *w)
 static void
 place_samples(Writer *w)
 {
-	const int per = w->per;
-	const size_t across = (w->set.width + 15) & ~15, less = across / per;
-	const size_t rows = w->planes ? (w->set.height + 15) & ~15 : SIDE * per;
+	const size_t across = ROUND16(w->set.width), less = w->per == 2 ? across / 2 : across;
 	w->stride[0] = across;
 	w->stride[1] = w->stride[2] = less;
-	w->start[1] = across * rows;
-	w->start[2] = w->start[1] + less * (rows / per);
-	if (!w->planes)
-		w->strip = malloc(w->start[2] + less * SIDE);
+	if (w->planes) {
+		w->start[1] = product(ROUND16(w->set.height), across);
+		w->start[2] = w->start[1] + product(LESS_ROWS(w), less);
+		return;
+	}
+	w->strip[0] = malloc(SIDE * w->per * across);
+	w->strip[1] = malloc(SIDE * less);
+	w->strip[2] = malloc(SIDE * less);
 }
 
+/* Its blocks of memory, maybe not all of them */
+#define WRITER_OWNED(w) (OWNED((w)->strip[0]) && OWNED((w)->strip[1]) && OWNED((w)->strip[2]) && OWNED((w)->blocks.levels) && \
+	OWNED((w)->blocks.masks[0]) && OWNED((w)->blocks.masks[1]) && OWNED((w)->blocks.masks[2]) && OWNED((w)->blocks.means) && \
+	OWNED((w)->blocks.large) && OWNED((w)->tokens) && OWNED((w)->list))
+/* Proof: unwind drop_writer.0:4 drop_writer.1:4 */
 static void
 drop_writer(Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)))
+	needs(WRITER_OWNED(w))
+	needs(w->scan == NULL || SCAN_BUFFER(w))
+	writes(heap; IF_ANY(w->scan))
+	frees(w, w->strip[0], w->strip[1], w->strip[2], w->blocks.levels, w->blocks.masks[0], w->blocks.masks[1], w->blocks.masks[2],
+		w->blocks.means, w->blocks.large, w->tokens, w->list, w->scan)
+)
 {
 	if (w->scan)
-		drop_tokens(w);
+		drop_tokens(w->scan);
 	free(w->scan);
-	free(w->strip);
+	for (int i = 0; i < COMPONENTS; i++)
+		free(w->strip[i]);
 	free(w->blocks.levels);
 	for (int i = 0; i < MASKS; i++)
 		free(w->blocks.masks[i]);
@@ -2153,15 +3108,28 @@ drop_writer(Writer *w)
 	free(w);
 }
 
-/* Returns NULL if memory runs out. */
+/* Either pixels or planes. Returns NULL if memory runs out. */
+/* Proof: unwind new_writer.0:3 new_writer.1:4 */
 static Writer *
 new_writer(const JpegSettings *s, uint8_t *pixels, const uint8_t *planes)
+PROMISE(
+	needs(object(s, sizeof(JpegSettings)) && JPEG_SETTINGS(s))
+	needs(JPEG_PROFILE(s))
+	needs(planes ? pixels == NULL && object(planes, JPEG_PLANES(s)) : object(pixels, PRODUCT(s->height, 4 * s->width)))
+	writes(heap)
+	gives(returned == NULL || (WRITER(returned) && points(returned->pixels, pixels) && points(returned->planes, planes)))
+	gives(returned == NULL || (returned->set.width == s->width && returned->set.height == s->height && returned->set.quality == s->quality &&
+		returned->set.profile_size == s->profile_size && (s->profile_size == 0 || points(returned->set.profile, s->profile))))
+	gives(returned == NULL || OWN_SAMPLES(returned))
+	gives(returned == NULL || BUFFERS(returned))
+	gives(returned == NULL || SCAN_BUFFER(returned))
+)
 {
 	Writer *const w = calloc(1, sizeof(*w));
 	if (!w)
 		return NULL;
 	w->set = *s;
-	w->scans = choose_scans(s, &w->plans);
+	w->script = choose_script(s);
 	w->pixels = pixels;
 	w->planes = planes;
 	w->per = s->quality < WHOLE_COLORS ? 2 : 1;
@@ -2175,9 +3143,9 @@ new_writer(const JpegSettings *s, uint8_t *pixels, const uint8_t *planes)
 		prepare_division(&w->division[i], w->steps[i]);
 	}
 	place_samples(w);
-	const size_t blocks = first_block(w, 3);
+	const int blocks = first_block(w, 3);
 	Blocks *const b = &w->blocks;
-	b->count = (int) blocks;
+	b->count = blocks;
 	b->levels = malloc((blocks + CHUNK) * SQUARE);
 	for (int i = 0; i < MASKS; i++)
 		b->masks[i] = malloc((blocks + 1) * sizeof(uint64_t));
@@ -2185,10 +3153,11 @@ new_writer(const JpegSettings *s, uint8_t *pixels, const uint8_t *planes)
 	b->large = malloc((blocks + CHUNK) * SQUARE * sizeof(int16_t));
 	w->tokens = malloc(TOKENS * sizeof(uint32_t));
 	w->list = malloc(sizeof(*w->list));
-	w->scan = malloc(w->scans * sizeof(*w->scan));
+	w->scan = malloc(MOST_SCANS * sizeof(*w->scan));
 	if (w->scan)
-		start_scans(w);
-	if ((planes || w->strip) && b->levels && b->masks[0] && b->masks[1] && b->masks[2] && b->means && b->large && w->tokens && w->list && w->scan)
+		start_scans(w->scan);
+	if ((planes || (w->strip[0] && w->strip[1] && w->strip[2])) && b->levels && b->masks[0] && b->masks[1] && b->masks[2] &&
+			b->means && b->large && w->tokens && w->list && w->scan)
 		return w;
 	drop_writer(w);
 	return NULL;
@@ -2196,19 +3165,34 @@ new_writer(const JpegSettings *s, uint8_t *pixels, const uint8_t *planes)
 
 static int
 write_file(const Writer *w, Output *out)
+PROMISE(
+	needs(WRITER(w) && object(out, sizeof(Output)))
+	needs(w->set.profile_size == 0 || object(w->set.profile, w->set.profile_size))
+	needs(BUFFERS(w) && SCAN_BUFFER(w))
+	needs(SOURCE(w))
+	writes(ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), *out, heap, PIXEL_STATE(w))
+)
 {
 	const int kept = !w->set.careful && make_tokens(w, 1);
 	if (!kept) {
 		/* There is no room for all tokens. */
-		drop_tokens(w);
-		start_scans(w);
+		drop_tokens(w->scan);
+		start_scans(w->scan);
 		make_tokens(w, 0);
 	}
 	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps))
 		return 0;
-	for (int i = 0; i < w->scans; i++)
-		if (!write_scan(w, &w->scan[i], kept, out))
+	for (int i = 0; i < SCANS_OF[w->script]; i++)
+	LOOP(
+		writes(i, ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), *out, heap, PIXEL_STATE(w))
+		keeps(i >= 0 && i <= SCANS_OF[w->script])
+		lessens(SCANS_OF[w->script] - i)
+	)
+	{
+		const Plan plan = plan_of(w->script, i);
+		if (!write_scan(w, &w->scan[i], &plan, kept, out))
 			return 0;
+	}
 	uint8_t *const p = output_add(out, 2);
 	if (!p)
 		return 0;
