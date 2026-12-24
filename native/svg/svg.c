@@ -118,9 +118,9 @@ draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 		}
 		g->status = s->status;
 		if (!g->status) {
+			make_straight(canvas.pixels, (size_t) canvas.count);
 			g->pixels = canvas.pixels;
-			canvas.pixels = NULL;
-			make_straight(g->pixels, (size_t) g->width * (size_t) g->height);
+			canvas = (Canvas) { 0 };
 		}
 		close_canvas(&canvas);
 	}

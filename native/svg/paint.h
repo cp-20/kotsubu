@@ -8,15 +8,39 @@ typedef struct {
 	int left, top, right, bottom;
 } Area;
 
+enum {
+	MOST_LAYER = 1 << 22,       /* pixels */
+	FARTHEST = 1 << 29,         /* No edge of a canvas is further away from the origin. */
+};
+
 /* The pixels in one area of a picture. All places stay the same for all of
- * its canvases. */
+ * its canvases. It starts as { 0 }, and close_canvas() frees it. */
 typedef struct {
 	uint32_t *pixels;           /* BGRA, multiplied with alpha */
+	int count;                  /* of the pixels */
 	Area all;                   /* where they are */
-	Area open;                  /* a part of it. Only these pixels change. */
+	Area open;                  /* a part of it, or empty. Only these pixels change. */
 } Canvas;
 
-enum { MOST_LAYER = 1 << 22 };    /* pixels */
+#define PIXELS(p, count) object(p, sizeof(uint32_t) * (count))
+/* What a proof has to know about an area and about a canvas. That there are as
+ * many pixels as columns times rows isn't a part of it, since products are hard
+ * to prove. So row_at() looks at the number of pixels. */
+#define AREA(a) ((a).left >= -FARTHEST && (a).left <= (a).right && (a).right <= FARTHEST && \
+	(a).top >= -FARTHEST && (a).top <= (a).bottom && (a).bottom <= FARTHEST)
+#define NO_AREA(a) ((a).left >= (a).right || (a).top >= (a).bottom)
+#define PART_OF(a, all) ((a).left >= (all).left && (a).left <= (a).right && (a).right <= (all).right && \
+	(a).top >= (all).top && (a).top <= (a).bottom && (a).bottom <= (all).bottom)
+#define SAME_AREA(a, b) ((a).left == (b).left && (a).top == (b).top && (a).right == (b).right && (a).bottom == (b).bottom)
+#define CANVAS(c) (object(c, sizeof(Canvas)) && CANVAS_PLACE(c) && CANVAS_MEMORY(c))
+#define CANVAS_PLACE(c) (AREA((c)->all) && CANVAS_COUNT(c) && CANVAS_OPEN(c))
+#define CANVAS_COUNT(c) ((c)->count >= 0 && (c)->count <= MOST_LAYER && ((c)->count ? \
+	(c)->all.left < (c)->all.right && (c)->all.top < (c)->all.bottom && (c)->all.right - (c)->all.left <= (c)->count : \
+	(c)->all.left == (c)->all.right && (c)->all.top == (c)->all.bottom))
+#define CANVAS_OPEN(c) (NO_AREA((c)->open) || PART_OF((c)->open, (c)->all))
+#define CANVAS_MEMORY(c) (((c)->pixels == NULL && (c)->count == 0) || PIXELS((c)->pixels, (c)->count))
+/* In writes(), its pixels. Nothing can follow this. */
+#define CANVAS_STATE(c) (c)->pixels != NULL: whole((c)->pixels)
 
 static inline Area
 common_area(Area a, Area b)
@@ -30,20 +54,45 @@ common_area(Area a, Area b)
 static inline int
 no_area(Area a)
 {
-	return a.left >= a.right || a.top >= a.bottom;
+	return NO_AREA(a);
 }
 
 /* All pixels which a box touches */
-Area area_of(const Box *b);
-/* An empty canvas. Returns whether there was enough memory. Free it with
- * close_canvas(). */
-int open_canvas(Canvas *c, Area all);
-void close_canvas(Canvas *c);
-/* The pixel at a place that is in c->all */
+Area area_of(const Box *b)
+PROMISE(
+	needs(object(b, sizeof(Box)))
+	writes()
+	gives(returned.left >= -FAR && returned.right <= FAR + 1 && returned.top >= -FAR && returned.bottom <= FAR + 1)
+	gives(returned.left <= FAR && returned.right > -FAR && returned.top <= FAR && returned.bottom > -FAR)
+);
+/* An empty canvas. Returns whether there was enough memory. */
+int open_canvas(Canvas *c, Area all)
+PROMISE(
+	needs(object(c, sizeof(Canvas)))
+	writes(*c, heap)
+	gives(CANVAS_PLACE(c) && CANVAS_MEMORY(c) && SAME_AREA(c->open, c->all))
+	gives(!returned || (c->pixels && (SAME_AREA(c->all, all) || NO_AREA(all))))
+);
+void close_canvas(Canvas *c)
+PROMISE(
+	needs(object(c, sizeof(Canvas)) && CANVAS_MEMORY(c) && c->count >= 0 && c->count <= MOST_LAYER)
+	writes(*c, heap)
+	frees(c->pixels)
+	gives(CANVAS_PLACE(c) && !c->pixels && !c->count)
+);
+/* So many pixels of a row, which are in c->all */
 static inline uint32_t *
-pixel_at(const Canvas *c, int x, int y)
+row_at(const Canvas *c, int x, int y, int count)
+PROMISE(
+	needs(CANVAS(c) && c->pixels && count >= 0 && count <= c->count)
+	writes()
+	gives(within(c->pixels, returned, c->pixels + (c->count - count)))
+)
 {
-	return c->pixels + (y - c->all.top) * (c->all.right - c->all.left) + (x - c->all.left);
+	const uint32_t width = (uint32_t) (c->all.right - c->all.left);
+	const uint32_t at = ((uint32_t) y - (uint32_t) c->all.top) * width + ((uint32_t) x - (uint32_t) c->all.left);
+	/* It always fits. */
+	return c->pixels + (at <= (uint32_t) (c->count - count) ? at : 0);
 }
 
 /* v * alpha / 255, rounded. Both are at most 255. */
@@ -72,6 +121,7 @@ over(uint32_t under, uint32_t pixel)
 /* A color with this opacity from 0 to 1, multiplied with alpha */
 static inline uint32_t
 with_opacity(uint32_t color, double opacity)
+PROMISE(needs(1) writes())
 {
 	return fade(color | 255u << 24, (uint32_t) limited((color >> 24) * opacity + 0.5, 255));
 }
@@ -79,6 +129,11 @@ with_opacity(uint32_t color, double opacity)
 enum { INK_COLOR, INK_LINEAR, INK_RADIAL, INK_PICTURE };
 enum { SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT };
 enum { SMOOTH_NOT, SMOOTH_LINEAR, SMOOTH_CUBIC };
+
+enum {
+	MOST_STOPS = 1 << 20,       /* of a gradient */
+	MOST_SHADES = 1 << 5,       /* for each of them */
+};
 
 /* A part of a gradient from `start` to the start of the next one. Its color at
  * t is base + slope * t, not multiplied with alpha. */
@@ -103,9 +158,18 @@ typedef struct {
 	/* Pictures */
 	uint32_t *pixels;           /* multiplied with alpha */
 	int width, height;
+	int area;                   /* how many pixels these are */
 	int smooth;
 	int repeats;                /* It is a tile. */
 } Ink;
+
+/* What a proof has to know about it */
+enum { MOST_AREA = 1 << 28 };
+#define INK(i) (object(i, sizeof(Ink)) && (i)->kind >= INK_COLOR && (i)->kind <= INK_PICTURE && \
+	(((i)->kind != INK_LINEAR && (i)->kind != INK_RADIAL) || SHADES(i)) && ((i)->kind != INK_PICTURE || PICTURE(i)))
+#define SHADES(i) ((i)->count >= 1 && (i)->count <= MOST_SHADES * MOST_STOPS && object((i)->shades, sizeof(Shade) * (i)->count))
+#define PICTURE(i) ((i)->width >= 1 && (i)->height >= 1 && (i)->width <= (i)->area && (i)->area <= MOST_AREA && \
+	PIXELS((i)->pixels, (i)->area))
 
 /* Memory for painting. The cells are zero whenever it isn't in use. */
 typedef struct {
@@ -114,9 +178,29 @@ typedef struct {
 	uint32_t *row;              /* MOST_SIDE pixels */
 } Brush;
 
-/* For canvases that are mostly not larger than this */
-int open_brush(Brush *b, int width, int height);
-void close_brush(Brush *b);
+#define BRUSH(b) (object(b, sizeof(Brush)) && BRUSH_MEMORY(b))
+#define BRUSH_MEMORY(b) ((b)->count >= MOST_SIDE + 2 && (b)->count <= MOST_CELLS && \
+	PIXELS((b)->cells, (b)->count) && PIXELS((b)->row, MOST_SIDE))
+
+/* For canvases that are mostly not larger than this. Returns whether there was
+ * enough memory. */
+int open_brush(Brush *b, int width, int height)
+PROMISE(
+	needs(object(b, sizeof(Brush)))
+	writes(*b, heap)
+	gives(b->count >= MOST_SIDE + 2 && b->count <= MOST_CELLS && (!returned || (b->cells && b->row)))
+	gives(b->cells == NULL || PIXELS(b->cells, b->count))
+	gives(b->row == NULL || PIXELS(b->row, MOST_SIDE))
+);
+void close_brush(Brush *b)
+PROMISE(
+	needs(object(b, sizeof(Brush)) && b->count >= 0 && b->count <= MOST_CELLS)
+	needs(b->cells == NULL || PIXELS(b->cells, b->count))
+	needs(b->row == NULL || PIXELS(b->row, MOST_SIDE))
+	writes(*b, heap)
+	frees(b->cells, b->row)
+	gives(!b->cells && !b->row && !b->count)
+);
 
 /* What is painted: the inside of an outline, or a line along it */
 typedef struct {
@@ -127,22 +211,46 @@ typedef struct {
 	int crisp;                  /* without smooth edges */
 } Shape;
 
-void paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink);
+#define SHAPE(s) (object(s, sizeof(Shape)) && OUTLINE((s)->outline) && ((s)->line == NULL || STROKE((s)->line)))
+
+void paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
+PROMISE(
+	needs(CANVAS(c) && BRUSH(b) && SHAPE(s) && INK(ink))
+	writes(whole(b->cells), whole(b->row); CANVAS_STATE(c))
+);
 
 /* Put a canvas on top of another one, as a whole. `mode` is one of BLEND_*. */
-void add_canvas(Canvas *c, const Canvas *top, uint32_t alpha, int mode);
+void add_canvas(Canvas *c, const Canvas *top, uint32_t alpha, int mode)
+PROMISE(needs(CANVAS(c) && CANVAS(top) && alpha <= 255) writes(CANVAS_STATE(c)));
 /* Multiply all pixels by the alpha of those of another canvas. Outside of that
  * one, nothing is left. */
-void clip_canvas(Canvas *c, const Canvas *shape);
+void clip_canvas(Canvas *c, const Canvas *shape)
+PROMISE(needs(CANVAS(c) && CANVAS(shape)) writes(CANVAS_STATE(c)));
+
+/* Values between sRGB and linear RGB: from 0 to 1 in equal steps, and for all
+ * bytes. They are computed when they are needed first. */
+enum { CURVE_STEPS = 1024 };
+typedef struct {
+	float curve[CURVE_STEPS + 2];
+	uint8_t bytes[256];
+} Curve;
+extern Curve to_linear, to_srgb;
+#define CURVES to_linear, to_srgb
+
 /* Turn the brightness of all pixels into alpha. */
-void make_mask(Canvas *c, int linear);
+void make_mask(Canvas *c, int linear)
+PROMISE(needs(CANVAS(c)) writes(CURVES; CANVAS_STATE(c)));
 
 /* Between sRGB and linear RGB, for pixels which are multiplied with alpha */
-void make_linear(uint32_t *pixels, size_t count);
-void make_srgb(uint32_t *pixels, size_t count);
+void make_linear(uint32_t *pixels, size_t count)
+PROMISE(needs(count <= MOST_AREA && PIXELS(pixels, count)) writes(bytes(pixels, sizeof(uint32_t) * count), CURVES));
+void make_srgb(uint32_t *pixels, size_t count)
+PROMISE(needs(count <= MOST_AREA && PIXELS(pixels, count)) writes(bytes(pixels, sizeof(uint32_t) * count), CURVES));
 /* Divide or multiply by alpha. */
-void make_straight(uint32_t *pixels, size_t count);
-void make_multiplied(uint32_t *pixels, size_t count);
+void make_straight(uint32_t *pixels, size_t count)
+PROMISE(needs(count <= MOST_AREA && PIXELS(pixels, count)) writes(bytes(pixels, sizeof(uint32_t) * count)));
+void make_multiplied(uint32_t *pixels, size_t count)
+PROMISE(needs(count <= MOST_AREA && PIXELS(pixels, count)) writes(bytes(pixels, sizeof(uint32_t) * count)));
 
 /* Prepare the shades of a gradient. Offsets don't get smaller from stop to
  * stop. Returns how many there are. `shades` needs place for MOST_SHADES per
@@ -152,5 +260,10 @@ typedef struct {
 	uint32_t color;             /* with straight alpha */
 	double opacity;
 } Stop;
-enum { MOST_SHADES = 1 << 5 };
-int make_shades(Shade *shades, const Stop *stops, int count, int linear, double opacity);
+int make_shades(Shade *shades, const Stop *stops, int count, int linear, double opacity)
+PROMISE(
+	needs(count >= 1 && count <= MOST_STOPS && object(stops, sizeof(Stop) * count))
+	needs(object(shades, sizeof(Shade) * MOST_SHADES * count))
+	writes(whole(shades))
+	gives(returned >= 1 && returned <= MOST_SHADES * count)
+);

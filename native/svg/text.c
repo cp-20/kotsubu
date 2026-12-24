@@ -146,6 +146,15 @@ is_upright(int glyph)
 	return 0;
 }
 
+/* A glyph hasn't more steps than this, nor more points: a point where its
+ * outline bends becomes a curve with two points, and each part of it begins
+ * with a place where it doesn't bend. */
+static int
+steps_of(int glyph)
+{
+	return glyph < FONT_GLYPHS ? 2 * (font_starts[glyph + 1] - font_starts[glyph]) : 0;
+}
+
 static void
 add_glyph(Outline *o, int glyph, const Transform *m)
 {
@@ -201,7 +210,7 @@ open_rail(const Scene *s, uint32_t number, const Place *here, Rail *r)
 	const Attribute *a = find_attribute(d, n, A_PATH);
 	if (a)
 		outline_path(&r->outline, text_of(d, a->value));
-	if (r->outline.count < 2) {
+	if (r->outline.count < 2 && !r->outline.failed) {
 		const uint32_t link = find_link(s, n);
 		const Node *shape = node_at(d, link);
 		if (!is_shape(shape->kind))
@@ -212,7 +221,7 @@ open_rail(const Scene *s, uint32_t number, const Place *here, Rail *r)
 		place.style = &style;
 		place.matrix = unchanged;
 		move_place(&place);
-		r->outline.count = r->outline.used = 0;
+		close_outline(&r->outline);
 		if (style.flat || !outline_shape(s, shape, &place, &r->outline))
 			return 0;
 		outline_move(&r->outline, &place.matrix);
@@ -734,7 +743,7 @@ place_of(const Words *w, const Letter *l)
 	return then(l->place, standing);
 }
 
-/* Add the outline of a line along a run. */
+/* Make the outline of a line along a run. */
 static void
 outline_line(const Words *w, const Run *run, int which, Outline *o)
 {
@@ -744,6 +753,10 @@ outline_line(const Words *w, const Run *run, int which, Outline *o)
 	const double upright[LINES] = { height / 2, -height / 2, 0 };
 	const double y = w->here->style->all.vertical ? upright[which] : flat[which];
 	const int end = run->first + run->count;
+	int parts = 1;
+	for (int i = run->first; i < end; i++)
+		parts += (w->letters[i].flags & (LETTER_APART | LETTER_STARTS)) != 0;
+	open_outline(o, 5 * parts);
 	for (int i = run->first, to; i < end; i = to) {
 		const Letter *l = &w->letters[i];
 		double width = l->advance;
@@ -842,10 +855,26 @@ draw_line(const Words *w, Target *t, const Run *run, int which, int visible)
 	close_outline(&o);
 }
 
+/* All letters are one shape, so that there is no difference where they overlap.
+ * Only very long texts are drawn in parts, after so many points. */
+enum { MANY_POINTS = 1 << 16 };
+
+/* Make room for the letters of a run, as many as are drawn at once. */
+static void
+open_letters(const Words *w, const Run *run, Outline *o)
+{
+	int all = 1, largest = 0;
+	for (int i = run->first; i < run->first + run->count; i++) {
+		const int steps = steps_of(w->letters[i].glyph);
+		largest = steps > largest ? steps : largest;
+		all = all + steps < MANY_POINTS ? all + steps : MANY_POINTS;
+	}
+	open_outline(o, all + largest);
+}
+
 static void
 draw_run(const Words *w, Target *t, const Run *run)
 {
-	enum { MANY_POINTS = 1 << 16 };
 	Scene *s = w->scene;
 	Style style;
 	letter_style(w, run->node, &style);
@@ -853,8 +882,6 @@ draw_run(const Words *w, Target *t, const Run *run)
 	place.style = &style;
 	draw_line(w, t, run, LINE_OVER, style.all.visible);
 	draw_line(w, t, run, LINE_UNDER, style.all.visible);
-	/* All letters are one shape, so that there is no difference where they
-	 * overlap. Only very long texts are drawn in parts. */
 	Stroke line;
 	double dashes[MOST_DASHES];
 	const int lined = !t->clip && style.all.stroke.kind != PAINT_NONE && find_stroke(s, &place, &line, dashes);
@@ -863,6 +890,7 @@ draw_run(const Words *w, Target *t, const Run *run)
 		FONT_LEFT * scale - reach, -FONT_TOP * scale - reach, FONT_RIGHT * scale + reach, -FONT_BOTTOM * scale + reach,
 	};
 	Outline o = { 0 };
+	open_letters(w, run, &o);
 	for (int i = run->first; i < run->first + run->count && !s->status; i++) {
 		const Letter *l = &w->letters[i];
 		if (l->flags & LETTER_AWAY || !glyph_width(l->glyph))

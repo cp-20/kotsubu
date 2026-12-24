@@ -13,6 +13,14 @@ enum {
 	FAR = 1 << 28,              /* No place is further away from the origin. */
 };
 
+/* What changes while an outline is drawn */
+typedef struct {
+	/* Only cells in these columns and rows can differ from zero. */
+	int left, top, right, bottom;
+	Point start, now;           /* of this subpath, in pixels */
+	int x, y;                   /* the same place as now */
+} Drawn;
+
 typedef struct {
 	/* Rows with width + 2 cells. The outline adds to them how much more of a
 	 * pixel is covered than of the one on its left. So the sum of all cells in
@@ -21,10 +29,7 @@ typedef struct {
 	uint32_t *cells;
 	int width, height;
 	int crisp;                  /* Pixels are covered if their middle is. */
-	/* Only cells in these columns and rows can differ from zero. */
-	int left, top, right, bottom;
-	Point start, now;           /* of this subpath, in pixels */
-	int x, y;                   /* the same place as now */
+	Drawn drawn;
 } Cover;
 
 /* Everything that a proof has to know */
@@ -33,10 +38,21 @@ typedef struct {
 	LAST_ROW(c) + (c)->width + 2 <= MOST_CELLS && \
 	object((c)->cells, sizeof(uint32_t) * (LAST_ROW(c) + (c)->width + 2)))
 #define LAST_ROW(c) (((c)->height - 1) * ((c)->width + 2))
-#define INSIDE(c) ((c)->left >= 0 && (c)->right <= (c)->width && (c)->top >= 0 && (c)->bottom <= (c)->height && \
-	(c)->x >= -FAR && (c)->x <= FAR && (c)->y >= -FAR && (c)->y <= FAR)
+#define INSIDE(c) ((c)->drawn.left >= 0 && (c)->drawn.right <= (c)->width && (c)->drawn.top >= 0 && (c)->drawn.bottom <= (c)->height && \
+	(c)->drawn.x >= -FAR && (c)->drawn.x <= FAR && (c)->drawn.y >= -FAR && (c)->drawn.y <= FAR)
 /* Everything that changes while an outline is drawn */
-#define COVER_STATE(c) (c)->left, (c)->right, (c)->top, (c)->bottom, (c)->start, (c)->now, (c)->x, (c)->y, whole((c)->cells)
+#define COVER_STATE(c) (c)->drawn, whole((c)->cells)
+
+static inline uint32_t *
+row_of(const Cover *c, int row)
+PROMISE(
+	needs(COVER(c) && row >= 0 && row < c->height)
+	writes()
+	gives(within(c->cells, returned, c->cells + LAST_ROW(c)))
+)
+{
+	return c->cells + row * (c->width + 2);
+}
 
 /* Begin an outline. All cells have to be zero. The first four members stay as
  * they are, and the rest gets new values. */

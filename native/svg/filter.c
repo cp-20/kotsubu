@@ -854,12 +854,11 @@ picture_of(Step *e, int linear)
 		return &e->canvas;
 	if (e->other.pixels)
 		return &e->other;
-	const Area a = e->canvas.all;
-	const size_t count = (size_t) (a.right - a.left) * (size_t) (a.bottom - a.top);
+	const size_t count = (size_t) e->canvas.count;
 	Canvas *c = &e->canvas;
 	if (e->uses > 1) {
 		c = &e->other;
-		if (!open_canvas(c, a))
+		if (!open_canvas(c, e->canvas.all))
 			return c;
 		memcpy(c->pixels, e->canvas.pixels, sizeof(uint32_t) * count);
 	} else {
@@ -1108,6 +1107,6 @@ run_filter(Scene *s, Filter *f, Canvas *layer)
 	Step *last = &f->steps[f->count - 1];
 	if (last->canvas.pixels) {
 		*layer = *picture_of(last, 0);
-		last->canvas.pixels = NULL;
+		last->canvas = (Canvas) { 0 };
 	}
 }

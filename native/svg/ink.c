@@ -32,7 +32,7 @@ int
 take_word(const Scene *s, const Node *n, int name, const char *words, int missing)
 {
 	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n)) {
-		const int word = find_word(s, n, name, words, UINT8_MAX);
+		const int word = find_word_of(s, n, name, words, strlen(words), UINT8_MAX);
 		if (word != UINT8_MAX)
 			return word;
 	}
@@ -296,6 +296,7 @@ open_pattern(Scene *s, uint32_t number, const Place *here, const Box *object, do
 	ink->pixels = tile.pixels;
 	ink->width = all.right;
 	ink->height = all.bottom;
+	ink->area = tile.count;
 	ink->smooth = SMOOTH_CUBIC;
 	ink->repeats = 1;
 	ink->opacity = opacity;

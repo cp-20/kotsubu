@@ -93,6 +93,7 @@ PROMISE(
 /* An integer from 0 to high, also from numbers which are not finite */
 static inline int
 limited(double v, int high)
+PROMISE(needs(high >= 0) writes() gives(returned >= 0 && returned <= high))
 {
 	return v > 0 ? v < high ? (int) v : high : 0;
 }

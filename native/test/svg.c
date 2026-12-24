@@ -529,7 +529,7 @@ compare_cover(Cover *c, const Point *polygon, const int *ends, int count, double
 		uint32_t sum = 0;
 		for (int x = 0; x < c->width; x++) {
 			const uint32_t cell = c->cells[y * (c->width + 2) + x];
-			if (cell && !(x >= c->left && x < c->right && y >= c->top && y < c->bottom))
+			if (cell && !(x >= c->drawn.left && x < c->drawn.right && y >= c->drawn.top && y < c->drawn.bottom))
 				fail("%s: %d %d is outside of the bounds", what, x, y);
 			sum += cell;
 			double exact = 0, lines = 0;
@@ -1005,6 +1005,11 @@ static const struct {
 	{ "<text x='-10' y='40' font-size='80'>l</text>", 3, 30, 0, 0 },
 };
 
+/* Markers which aren't symmetric at all corners of a path, and one of them somewhere */
+#define MARKED(orient, path) "<marker id='a' orient='" orient "' overflow='visible' markerUnits='userSpaceOnUse'>" \
+	"<path d='M0 0H9V3z' fill='red'/></marker><path d='" path "' fill='none' style='marker: url(#a)'/>"
+#define PLACED(x, y, angle) "<path d='M0 0H9V3z' fill='red' transform='translate(" x " " y ") rotate(" angle ")'/>"
+
 /* Both have to look the same. */
 static const char *const same[][2] = {
 	{ "<rect width='20' height='10' rx='15'/>", "<rect width='20' height='10' rx='10' ry='5'/>" },
@@ -1035,6 +1040,24 @@ static const char *const same[][2] = {
 	{ "<rect " EVERY " fill='url(#none) red'/>", "<rect " EVERY " fill='red'/>" },
 	{ "<path d='M5 5 10 20z20 20 0 0'/>", "<path d='M5 5 10 20z'/>" },
 	{ "<path d='m5,5l5,15h9.5.5v-5-5t3 3 6 6s1-2 3-4M1 1'/>", "<path d='M5 5L10 20H19.5H20V15V10Q20 10 23 13Q26 16 29 19C29 19 30 17 32 15'/>" },
+	/* The direction of a marker is in the middle between those of both lines. */
+	{ MARKED("auto", "M5 5H25V30"), PLACED("5", "5", "0") PLACED("25", "5", "45") PLACED("25", "30", "90") },
+	{ MARKED("auto-start-reverse", "M15 5H25V30"), PLACED("15", "5", "180") PLACED("25", "5", "45") PLACED("25", "30", "90") },
+	/* A closed line has the same one at its start and its end. */
+	{ MARKED("auto", "M10 10H30V30z"), PLACED("10", "10", "-67.5") PLACED("30", "10", "45") PLACED("30", "30", "157.5") PLACED("10", "10", "-67.5") },
+	/* A step without a length has the directions of those around it. */
+	{ MARKED("auto", "M5 5H25V5V30"), PLACED("5", "5", "0") PLACED("25", "5", "0") PLACED("25", "5", "90") PLACED("25", "30", "90") },
+	{ MARKED("auto", "M25 5h0V25"), PLACED("25", "5", "90") PLACED("25", "5", "90") PLACED("25", "25", "90") },
+	{ MARKED("auto", "M5 5C5 5 25 5 25 30M9 9V9"), PLACED("5", "5", "0") PLACED("25", "30", "90") PLACED("9", "9", "0") PLACED("9", "9", "0") },
+	/* An arc is one line, also if it needs several curves. */
+	{ MARKED("auto", "M5 20A15 15 0 0 1 35 20"), PLACED("5", "20", "-90") PLACED("35", "20", "90") },
+	/* The size of a marker limits what is drawn, straight and turned. */
+	{ "<marker id='a' markerWidth='6' markerHeight='6' markerUnits='userSpaceOnUse'><rect x='-9' width='30' height='30' fill='red'/>"
+		"<g opacity='.5'><rect y='3' width='30' height='30'/></g></marker><path d='M20 20H30' marker-start='url(#a)'/>",
+		"<rect x='20' y='20' width='6' height='6' fill='red'/><g opacity='.5'><rect x='20' y='23' width='6' height='3'/></g>" },
+	{ "<marker id='a' orient='30' refX='3' refY='3' markerWidth='6' markerHeight='6' markerUnits='userSpaceOnUse'><rect x='-9' y='-9' width='30' height='30' "
+		"fill='red'/></marker><path d='M20 20H30' marker-start='url(#a)'/>",
+		"<rect width='6' height='6' fill='red' transform='translate(20 20) rotate(30) translate(-3 -3)'/>" },
 	/* An element can't be inside of itself. The rest of it is drawn. */
 	{ "<use href='#a'/><g id='a'><use href='#a'/><rect width='9' height='9'/></g>", "<rect width='9' height='9'/>" },
 	{ "<switch><g systemLanguage='xx'><rect " EVERY "/></g><g><rect width='9' height='9'/></g><rect " EVERY "/></switch>", "<rect width='9' height='9'/>" },
@@ -1505,10 +1528,10 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 1000);
 	names();
 	files();
+	wide_layers();
 	cleaned();
 	same_places();
 	long_files();
-	wide_layers();
 	for (int i = 0; i < count && failures < 10; i++) {
 		for (int k = 0; k < 4; k++) {
 			numbers();

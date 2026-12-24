@@ -7,6 +7,7 @@
 
 static int
 whole_pixel(double v)
+PROMISE(writes() gives(returned >= -FAR && returned <= FAR))
 {
 	return v > -FAR ? v < FAR ? (int) floor(v) : FAR : -FAR;
 }
@@ -22,20 +23,30 @@ area_of(const Box *b)
 int
 open_canvas(Canvas *c, Area all)
 {
-	if (no_area(all))
-		all = (Area) { 0, 0, 0, 0 };
-	const uint64_t size = (uint64_t) (all.right - all.left) * (uint64_t) (all.bottom - all.top);
-	*c = (Canvas) { .all = all, .open = all };
-	if (size <= MOST_LAYER)
-		c->pixels = calloc(size ? size : 1, sizeof(uint32_t));
-	return c->pixels != NULL;
+	*c = (Canvas) { 0 };
+	if (no_area(all)) {
+		c->pixels = calloc(1, sizeof(uint32_t));
+		return c->pixels != NULL;
+	}
+	if (!AREA(all))
+		return 0;
+	const int width = all.right - all.left;
+	const int64_t size = (int64_t) width * (all.bottom - all.top);
+	if (size > MOST_LAYER)
+		return 0;
+	c->pixels = calloc((size_t) size, sizeof(uint32_t));
+	if (!c->pixels)
+		return 0;
+	c->count = (int) size;
+	c->all = c->open = all;
+	return 1;
 }
 
 void
 close_canvas(Canvas *c)
 {
 	free(c->pixels);
-	c->pixels = NULL;
+	*c = (Canvas) { 0 };
 }
 
 int
@@ -80,17 +91,24 @@ over_four(v128_t under, v128_t pixels)
 
 /* Pixels on top of others, all with the same alpha */
 static inline void
-add_run(uint32_t *to, const uint32_t *from, int count, uint32_t alpha)
+add_over(uint32_t *to, const uint32_t *from, int count, uint32_t alpha)
+PROMISE(
+	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(from, count))
+	writes(bytes(to, sizeof(uint32_t) * count))
+)
 {
 	const v128_t same = wasm_i8x16_splat((int8_t) alpha);
 	int x = 0;
-	for (; x + 4 <= count; x += 4) {
+	for (; x + 4 <= count; x += 4)
+	LOOP(writes(x, whole(to)) keeps(x >= 0 && x <= count) lessens(count - x))
+	{
 		v128_t pixels = wasm_v128_load(from + x);
 		if (alpha != 255)
 			pixels = fade_four(pixels, same);
 		wasm_v128_store(to + x, over_four(wasm_v128_load(to + x), pixels));
 	}
 	for (; x < count; x++)
+	COUNTS(x, count, whole(to))
 		to[x] = over(to[x], fade(from[x], alpha));
 }
 
@@ -152,25 +170,42 @@ paint_four(Run *r, uint32_t *to, const uint32_t *from, v128_t color, uint32_t *c
 	wasm_v128_store(to, over_four(wasm_v128_load(to), pixels));
 }
 
+/* The same for the last pixels of a row, which are less than four */
+static inline void
+paint_rest(Run *r, uint32_t *to, const uint32_t *from, v128_t color, uint32_t *cells, int count, int even_odd)
+PROMISE(
+	needs(object(r, sizeof(Run)) && count >= 1 && count <= 3 && PIXELS(to, count) && PIXELS(cells, count))
+	needs(from == NULL || PIXELS(from, count))
+	writes(*r, bytes(to, sizeof(uint32_t) * count), bytes(cells, sizeof(uint32_t) * count))
+)
+{
+	uint32_t under[4] = { 0 }, sums[4] = { 0 }, top[4] = { 0 };
+	const size_t size = sizeof(uint32_t) * (size_t) count;
+	memcpy(under, to, size);
+	memcpy(sums, cells, size);
+	if (from)
+		memcpy(top, from, size);
+	paint_four(r, under, from ? top : NULL, color, sums, even_odd);
+	memcpy(to, under, size);
+	memset(cells, 0, size);
+}
+
+/* Paint a row of pixels, and clear its cells. */
 static inline void
 paint_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
+PROMISE(
+	needs(count >= 0 && count <= MOST_SIDE && PIXELS(to, count) && PIXELS(cells, count) && (from == NULL || PIXELS(from, count)))
+	writes(bytes(to, sizeof(uint32_t) * count), bytes(cells, sizeof(uint32_t) * count))
+)
 {
 	const v128_t four = wasm_i32x4_splat((int) color);
 	Run r = { wasm_i32x4_const_splat(0), wasm_i32x4_const_splat(0), 0 };
 	int x = 0;
 	for (; x + 4 <= count; x += 4)
+	LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= 0 && x <= count) lessens(count - x))
 		paint_four(&r, to + x, from ? from + x : NULL, four, cells + x, even_odd);
-	if (x < count) {
-		uint32_t rest[3][4] = { 0 };
-		const size_t size = sizeof(uint32_t) * (size_t) (count - x);
-		memcpy(rest[0], to + x, size);
-		memcpy(rest[1], cells + x, size);
-		if (from)
-			memcpy(rest[2], from + x, size);
-		paint_four(&r, rest[0], from ? rest[2] : NULL, four, rest[1], even_odd);
-		memcpy(to + x, rest[0], size);
-		memset(cells + x, 0, size);
-	}
+	if (x < count)
+		paint_rest(&r, to + x, from ? from + x : NULL, four, cells + x, count - x, even_odd);
 }
 
 /* ---- Gradients ---- */
@@ -191,68 +226,117 @@ static void
 add_shade(Shade *s, double from, double to, const double a[4], const double b[4])
 {
 	s->start = (float) from;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, *s)
+	{
 		const double slope = to > from ? (b[i] - a[i]) / (to - from) : 0;
 		s->slope[i] = (float) slope;
 		s->base[i] = (float) (a[i] - slope * from);
 	}
 }
 
+/* The color of a stop as four parts from 0 to 255, with straight alpha */
+static void
+parts_of_stop(double parts[4], const Stop *s, double opacity)
+{
+	for (int c = 0; c < 4; c++)
+	COUNTS(c, 4, bytes(parts, 4 * sizeof(double)))
+		parts[c] = s->color >> 8 * c & 255;
+	parts[3] *= s->opacity * opacity;
+}
+
+enum { PIECES = MOST_SHADES - 1 };
+
+/* A line in linear RGB is a curve in sRGB. It becomes many short lines. */
+static void
+add_curved_shades(Shade *shades, double from, double to, const double a[4], const double b[4])
+PROMISE(
+	needs(object(shades, sizeof(Shade) * PIECES) && object(a, 4 * sizeof(double)) && object(b, 4 * sizeof(double)))
+	writes(bytes(shades, sizeof(Shade) * PIECES))
+)
+{
+	double here[4], next[4];
+	memcpy(here, a, sizeof(here));
+	for (int p = 1; p <= PIECES; p++)
+	LOOP(writes(p, whole(here), whole(next), whole(shades)) keeps(p >= 1 && p <= PIECES + 1) lessens(PIECES + 1 - p))
+	{
+		const double t = (double) p / PIECES;
+		for (int c = 0; c < 3; c++)
+		COUNTS(c, 3, whole(next))
+		{
+			const double first = linear_part(a[c] / 255), last = linear_part(b[c] / 255);
+			next[c] = 255 * srgb_part(first + (last - first) * t);
+		}
+		next[3] = a[3] + (b[3] - a[3]) * t;
+		add_shade(&shades[p - 1], from + (to - from) * (p - 1) / PIECES, from + (to - from) * p / PIECES, here, next);
+		memcpy(here, next, sizeof(here));
+	}
+}
+
+/* Add the part between two stops. Returns how many shades that takes. */
+static int
+add_shades(Shade *shades, const Stop *stops, int linear, double opacity)
+PROMISE(
+	needs(object(shades, sizeof(Shade) * PIECES) && object(stops, sizeof(Stop) * 2))
+	writes(bytes(shades, sizeof(Shade) * PIECES))
+	gives(returned >= 0 && returned <= PIECES)
+)
+{
+	const double from = stops[0].offset, to = stops[1].offset;
+	if (!(to > from))
+		return 0;
+	double a[4], b[4];
+	parts_of_stop(a, &stops[0], opacity);
+	parts_of_stop(b, &stops[1], opacity);
+	if (linear && (a[0] != b[0] || a[1] != b[1] || a[2] != b[2])) {
+		add_curved_shades(shades, from, to, a, b);
+		return PIECES;
+	}
+	add_shade(shades, from, to, a, b);
+	return 1;
+}
+
+/* The gradient has a single color before its first stop and behind its last
+ * one. */
+static void
+add_end(Shade *shade, double start, const Stop *s, double opacity)
+{
+	double parts[4];
+	parts_of_stop(parts, s, opacity);
+	add_shade(shade, 0, 0, parts, parts);
+	shade->start = (float) start;
+}
+
 int
 make_shades(Shade *shades, const Stop *stops, int count, int linear, double opacity)
 {
-	double colors[2][4];
-	int used = 0;
-	for (int i = 0; i <= count; i++) {
-		/* The colors at both ends of this part. The gradient is constant before
-		 * the first stop and behind the last one. */
-		for (int k = 0; k < 2; k++) {
-			const int which = i - 1 + k;
-			const Stop *s = &stops[which < 0 ? 0 : which < count ? which : count - 1];
-			for (int c = 0; c < 4; c++)
-				colors[k][c] = s->color >> 8 * c & 255;
-			colors[k][3] *= s->opacity * opacity;
-		}
-		const double from = i ? stops[i - 1].offset : -HUGE_VAL, to = i < count ? stops[i].offset : HUGE_VAL;
-		if (!i || i == count) {
-			add_shade(&shades[used++], 0, 0, colors[1 - !!i], colors[1 - !!i]);
-			shades[used - 1].start = (float) from;
-			continue;
-		}
-		if (!(to > from))
-			continue;
-		int same = 1;
-		for (int c = 0; c < 3; c++)
-			same &= colors[0][c] == colors[1][c];
-		if (!linear || same) {
-			add_shade(&shades[used++], from, to, colors[0], colors[1]);
-			continue;
-		}
-		/* A curve in sRGB, as many short lines */
-		const int pieces = MOST_SHADES - 1;
-		double here[4], next[4];
-		memcpy(here, colors[0], sizeof(here));
-		for (int p = 1; p <= pieces; p++) {
-			const double t = (double) p / pieces;
-			for (int c = 0; c < 3; c++) {
-				const double a = linear_part(colors[0][c] / 255), b = linear_part(colors[1][c] / 255);
-				next[c] = 255 * srgb_part(a + (b - a) * t);
-			}
-			next[3] = colors[0][3] + (colors[1][3] - colors[0][3]) * t;
-			add_shade(&shades[used++], from + (to - from) * (p - 1) / pieces, from + (to - from) * p / pieces, here, next);
-			memcpy(here, next, sizeof(here));
-		}
-	}
-	return used;
+	add_end(&shades[0], -HUGE_VAL, &stops[0], opacity);
+	int used = 1;
+	for (int i = 1; i < count; i++)
+	LOOP(
+		writes(i, used, whole(shades))
+		keeps(i >= 1 && i <= count && used >= 1 && used <= PIECES * (i - 1) + 1)
+		lessens(count - i)
+	)
+		used += add_shades(&shades[used], &stops[i - 1], linear, opacity);
+	add_end(&shades[used], stops[count - 1].offset, &stops[count - 1], opacity);
+	return used + 1;
 }
 
 /* The part of a gradient at a place, beginning the search at another part */
 static inline int
 shade_at(const Ink *ink, double at, int i)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && SHADES(ink) && i >= 0 && i < ink->count)
+	writes()
+	gives(returned >= 0 && returned < ink->count)
+)
 {
 	while (i > 0 && at < ink->shades[i].start)
+	LOOP(writes(i) keeps(i >= 0 && i < ink->count) lessens(i))
 		i--;
 	while (i + 1 < ink->count && at >= ink->shades[i + 1].start)
+	LOOP(writes(i) keeps(i >= 0 && i < ink->count) lessens(ink->count - i))
 		i++;
 	return i;
 }
@@ -293,9 +377,19 @@ spread_at(double t, int spread, int *back)
 
 static void
 linear_row(const Ink *ink, uint32_t *row, int count, double t, double step)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && SHADES(ink) && count >= 1 && count <= MOST_SIDE && PIXELS(row, count))
+	writes(bytes(row, sizeof(uint32_t) * count))
+)
 {
 	int i = 0;
-	for (int x = 0; x < count;) {
+	for (int x = 0; x < count;)
+	LOOP(
+		writes(x, i, whole(row))
+		keeps(x >= 0 && x <= count && i >= 0 && i < ink->count)
+		lessens(count - x)
+	)
+	{
 		int back;
 		const double at = spread_at(t + step * x, ink->spread, &back), change = back ? -step : step;
 		i = shade_at(ink, at, i);
@@ -317,9 +411,11 @@ linear_row(const Ink *ink, uint32_t *row, int count, double t, double step)
 		if (!wasm_v128_any_true(wasm_f32x4_ne(more, wasm_f32x4_const_splat(0)))) {
 			const uint32_t pixel = to_pixel(base);
 			for (int k = 0; k < run; k++)
+			COUNTS(k, run, whole(row))
 				row[x + k] = pixel;
 		} else {
 			for (int k = 0; k < run; k++)
+			COUNTS(k, run, whole(row))
 				row[x + k] = to_pixel(wasm_f32x4_add(base, wasm_f32x4_mul(more, wasm_f32x4_splat((float) k))));
 		}
 		x += run;
@@ -328,6 +424,10 @@ linear_row(const Ink *ink, uint32_t *row, int count, double t, double step)
 
 static void
 radial_row(const Ink *ink, uint32_t *row, int count, Point p, double dx, double dy)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && SHADES(ink) && count >= 1 && count <= MOST_SIDE && PIXELS(row, count))
+	writes(bytes(row, sizeof(uint32_t) * count))
+)
 {
 	/* A place is on the circle for t if |q - t d| = r + t dr, where q is its
 	 * distance from the focus, and d and dr are the changes from the start
@@ -337,7 +437,9 @@ radial_row(const Ink *ink, uint32_t *row, int count, Point p, double dx, double 
 	const double a = d.x * d.x + d.y * d.y - dr * dr;
 	const int flat = fabs(a) < 1e-9;
 	int i = 0;
-	for (int x = 0; x < count; x++) {
+	for (int x = 0; x < count; x++)
+	LOOP(writes(x, i, whole(row)) keeps(x >= 0 && x <= count && i >= 0 && i < ink->count) lessens(count - x))
+	{
 		const Point q = { p.x + x * dx - ink->focus.x, p.y + x * dy - ink->focus.y };
 		const double b = q.x * d.x + q.y * d.y + r * dr, c = q.x * q.x + q.y * q.y - r * r;
 		double t, other;
@@ -366,13 +468,28 @@ radial_row(const Ink *ink, uint32_t *row, int count, Point p, double dx, double 
 /* A column or row of a picture. Beyond it, it repeats or goes on with its last
  * one. */
 static inline int
-inside(int i, int size, int repeats)
+place_inside(int i, int size, int repeats)
+PROMISE(needs(size >= 1) writes() gives(returned >= 0 && returned < size))
 {
 	if (repeats) {
 		i %= size;
 		return i < 0 ? i + size : i;
 	}
 	return i < 0 ? 0 : i < size ? i : size - 1;
+}
+
+/* Where a row of a picture begins in its pixels */
+static inline int
+row_start(const Ink *ink, int row)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && ink->height >= 1 && ink->width >= 1 && ink->width <= ink->area)
+	writes()
+	gives(returned >= 0 && returned <= ink->area - ink->width)
+)
+{
+	const uint32_t at = (uint32_t) place_inside(row, ink->height, ink->repeats) * (uint32_t) ink->width;
+	/* It always fits. */
+	return at <= (uint32_t) (ink->area - ink->width) ? (int) at : 0;
 }
 
 /* How much each of the four closest pixels counts, for a place this far behind
@@ -393,27 +510,59 @@ weigh(float t, int smooth, float w[4])
 	w[3] = t * t * (7 / 18.f * t - 6 / 18.f);
 }
 
-static uint32_t
-sample(const Ink *ink, int smooth, double x, double y)
+/* The four rows of a picture around a place: where they begin, and how much
+ * they count */
+typedef struct {
+	int start[4];
+	float share[4];
+} Rows;
+
+/* Whether a row with this last start is behind all of them */
+#define ROWS(r, last) ((r).start[0] >= 0 && (r).start[0] <= (last) && (r).start[1] >= 0 && (r).start[1] <= (last) && \
+	(r).start[2] >= 0 && (r).start[2] <= (last) && (r).start[3] >= 0 && (r).start[3] <= (last))
+
+static Rows
+rows_around(const Ink *ink, int smooth, double y)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && ink->height >= 1 && ink->width >= 1 && ink->width <= ink->area)
+	writes()
+	gives(ROWS(returned, ink->area - ink->width))
+)
 {
-	const int left = whole_pixel(x), top = whole_pixel(y);
-	float across[4], down[4];
+	const int top = whole_pixel(y);
+	Rows r = { .start = { row_start(ink, top - 1), row_start(ink, top), row_start(ink, top + 1), row_start(ink, top + 2) } };
+	weigh((float) (y - top), smooth, r.share);
+	return r;
+}
+
+/* The color of a picture between its pixels */
+static uint32_t
+sample_picture(const Ink *ink, int smooth, const Rows *rows, double x)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && PICTURE(ink) && object(rows, sizeof(Rows)) && ROWS(*rows, ink->area - ink->width))
+	writes()
+)
+{
+	const int left = whole_pixel(x), width = ink->width, repeats = ink->repeats;
+	float across[4];
 	weigh((float) (x - left), smooth, across);
-	weigh((float) (y - top), smooth, down);
-	int columns[4];
-	for (int i = 0; i < 4; i++)
-		columns[i] = inside(left + i - 1, ink->width, ink->repeats);
+	const int columns[4] = { place_inside(left - 1, width, repeats), place_inside(left, width, repeats),
+		place_inside(left + 1, width, repeats), place_inside(left + 2, width, repeats) };
 	v128_t sum = wasm_f32x4_const_splat(0);
-	for (int k = 0; k < 4; k++) {
-		if (!down[k])
+	for (int k = 0; k < 4; k++)
+	COUNTS(k, 4, sum)
+	{
+		if (!rows->share[k])
 			continue;
-		const uint32_t *row = ink->pixels + inside(top + k - 1, ink->height, ink->repeats) * ink->width;
+		const uint32_t *row = ink->pixels + rows->start[k];
 		v128_t part = wasm_f32x4_const_splat(0);
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 4; i++)
+		COUNTS(i, 4, part)
+		{
 			const v128_t pixel = wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(row + columns[i])));
 			part = wasm_f32x4_add(part, wasm_f32x4_mul(wasm_f32x4_convert_i32x4(pixel), wasm_f32x4_splat(across[i])));
 		}
-		sum = wasm_f32x4_add(sum, wasm_f32x4_mul(part, wasm_f32x4_splat(down[k])));
+		sum = wasm_f32x4_add(sum, wasm_f32x4_mul(part, wasm_f32x4_splat(rows->share[k])));
 	}
 	/* The sum can be too large or too small. */
 	sum = wasm_f32x4_max(wasm_f32x4_const_splat(0), wasm_f32x4_min(sum, wasm_f32x4_const_splat(255)));
@@ -431,30 +580,61 @@ is_shift(const Transform *m)
 
 static void
 picture_row(const Ink *ink, uint32_t *row, int count, Point p)
+PROMISE(
+	needs(object(ink, sizeof(Ink)) && PICTURE(ink) && count >= 1 && count <= MOST_SIDE && PIXELS(row, count))
+	writes(bytes(row, sizeof(uint32_t) * count))
+)
 {
 	const Transform *m = &ink->place;
 	const double x = floor(p.x), y = floor(p.y);
 	const int shifted = is_shift(m) && fabs(p.x - x - 0.5) < 1e-3 && fabs(p.y - y - 0.5) < 1e-3;
+	/* Most pictures aren't turned, so the row stays the same. */
+	double last = p.y;
 	if (shifted || ink->smooth == SMOOTH_NOT) {
-		for (int i = 0; i < count; i++) {
-			const int column = inside(whole_pixel(p.x + i * m->a), ink->width, ink->repeats);
-			row[i] = ink->pixels[inside(whole_pixel(p.y + i * m->b), ink->height, ink->repeats) * ink->width + column];
+		int start = row_start(ink, whole_pixel(last));
+		for (int i = 0; i < count; i++)
+		LOOP(
+			writes(i, start, last, whole(row))
+			keeps(i >= 0 && i <= count && start >= 0 && start <= ink->area - ink->width)
+			lessens(count - i)
+		)
+		{
+			const double down = p.y + i * m->b;
+			if (down != last)
+				start = row_start(ink, whole_pixel(last = down));
+			row[i] = ink->pixels[start + place_inside(whole_pixel(p.x + i * m->a), ink->width, ink->repeats)];
 		}
 	} else {
 		/* A shift by a part of a pixel only mixes neighbors. */
 		const int smooth = is_shift(m) ? SMOOTH_LINEAR : ink->smooth;
+		Rows rows = rows_around(ink, smooth, last - 0.5);
 		for (int i = 0; i < count; i++)
-			row[i] = sample(ink, smooth, p.x + i * m->a - 0.5, p.y + i * m->b - 0.5);
+		LOOP(
+			writes(i, rows, last, whole(row))
+			keeps(i >= 0 && i <= count && ROWS(rows, ink->area - ink->width))
+			lessens(count - i)
+		)
+		{
+			const double down = p.y + i * m->b;
+			if (down != last)
+				rows = rows_around(ink, smooth, (last = down) - 0.5);
+			row[i] = sample_picture(ink, smooth, &rows, p.x + i * m->a - 0.5);
+		}
 	}
 	const uint32_t alpha = (uint32_t) limited(ink->opacity * 255 + 0.5, 255);
 	if (alpha < 255)
 		for (int i = 0; i < count; i++)
+		COUNTS(i, count, whole(row))
 			row[i] = fade(row[i], alpha);
 }
 
 /* The pixels of a row from a place in the picture on */
 static void
-ink_row(const Ink *ink, uint32_t *row, int count, int x, int y)
+ink_colors(const Ink *ink, uint32_t *row, int count, int x, int y)
+PROMISE(
+	needs(INK(ink) && ink->kind != INK_COLOR && count >= 1 && count <= MOST_SIDE && PIXELS(row, count))
+	writes(bytes(row, sizeof(uint32_t) * count))
+)
 {
 	const Point p = apply(&ink->place, (Point) { x + 0.5, y + 0.5 });
 	if (ink->kind == INK_LINEAR)
@@ -467,39 +647,144 @@ ink_row(const Ink *ink, uint32_t *row, int count, int x, int y)
 
 /* ---- Shapes ---- */
 
-/* Paint what is in this area. It has at most MOST_SIDE columns. */
+/* Whether so many cells are enough for a cover of this size */
+#define FITS(width, height, cells) ((width) >= 1 && (width) <= MOST_SIDE && (height) >= 1 && (height) <= MOST_SIDE && \
+	((height) - 1) * ((width) + 2) + (width) + 2 <= (cells))
+
+/* How many rows of this width fit into the cells of a brush, but not more than
+ * there are */
+static int
+rows_that_fit(int cells, int width, int rows)
+PROMISE(
+	needs(cells >= MOST_SIDE + 2 && cells <= MOST_CELLS && width >= 1 && width <= MOST_SIDE && rows >= 1)
+	writes()
+	gives(returned <= rows && FITS(width, returned, cells))
+)
+{
+	const int fit = cells / (width + 2), most = fit < MOST_SIDE ? fit : MOST_SIDE;
+	return rows < most ? rows : most;
+}
+
+/* Paint pixels of a canvas from this place on. */
+static inline void
+paint_at(Canvas *c, int x, int y, const uint32_t *colors, uint32_t color, uint32_t *cells, int count, int even_odd)
+PROMISE(
+	needs(CANVAS(c) && c->pixels && count >= 1 && count <= MOST_SIDE && count <= c->count)
+	needs(PIXELS(cells, count) && (colors == NULL || PIXELS(colors, count)))
+	writes(whole(c->pixels), bytes(cells, sizeof(uint32_t) * count))
+)
+{
+	paint_row(row_at(c, x, y, count), colors, color, cells, count, even_odd);
+}
+
+/* Go on, or back, to the next cell that isn't zero. There can also be up to
+ * three zeros left. */
+static inline int
+next_change(const uint32_t *cells, int from, int to)
+PROMISE(
+	needs(from >= 0 && from <= to && to <= MOST_SIDE && PIXELS(cells, to))
+	writes()
+	gives(returned >= from && returned <= to)
+)
+{
+	while (from + 4 <= to && !wasm_v128_any_true(wasm_v128_load(cells + from)))
+	COUNTS(from, to)
+		from += 4;
+	return from;
+}
+
+static inline int
+last_change(const uint32_t *cells, int from, int to)
+PROMISE(
+	needs(from >= 0 && from <= to && to <= MOST_SIDE && PIXELS(cells, to))
+	writes()
+	gives(returned >= from && returned <= to)
+)
+{
+	while (from + 4 <= to && !wasm_v128_any_true(wasm_v128_load(cells + to - 4)))
+	LOOP(writes(to) keeps(to >= from && to <= entered(to)) lessens(to))
+		to -= 4;
+	return to;
+}
+
+/* A part of a canvas which begins at (left, top) */
+#define PLACED(c, left, top, width) ((left) >= (c)->all.left && (left) < (c)->all.right && (width) <= (c)->all.right - (left) && \
+	(top) >= -FARTHEST && (top) <= FARTHEST)
+
+/* Paint one row of what is covered in a part of the canvas. `colors` has room
+ * for a row. */
+static void
+paint_covered(Canvas *c, int left, int top, const Cover *cover, int row, const Ink *ink, uint32_t *colors, int even_odd)
+PROMISE(
+	needs(CANVAS(c) && c->pixels && COVER(cover) && INSIDE(cover) && PLACED(c, left, top, cover->width))
+	needs(row >= 0 && row < cover->height && INK(ink) && PIXELS(colors, MOST_SIDE))
+	writes(whole(cover->cells), whole(colors), whole(c->pixels))
+)
+{
+	const int width = cover->width, y = top + row;
+	uint32_t *cells = row_of(cover, row);
+	int from = cover->drawn.left, to = cover->drawn.right;
+	cells[width] = cells[width + 1] = 0;
+	if (from >= to)
+		return;
+	if (ink->kind == INK_COLOR) {
+		paint_at(c, left + from, y, NULL, ink->color, cells + from, to - from, even_odd);
+		return;
+	}
+	from = next_change(cells, from, to);
+	/* Outlines are complete, except for what is on the right of this part. */
+	if (to < width)
+		to = last_change(cells, from, to);
+	if (from >= to)
+		return;
+	ink_colors(ink, colors + from, to - from, left + from, y);
+	paint_at(c, left + from, y, colors + from, 0, cells + from, to - from, even_odd);
+}
+
+/* Paint what is in a part with not more cells than the brush has. */
+static void
+paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height)
+PROMISE(
+	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && PLACED(c, left, top, width) && FITS(width, height, b->count))
+	writes(whole(b->cells), whole(b->row), whole(c->pixels))
+)
+{
+	Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp };
+	Transform place = s->place;
+	place.e -= left;
+	place.f -= top;
+	if (s->line)
+		cover_stroke(&cover, s->outline, s->line, &place);
+	else
+		cover_outline(&cover, s->outline, &place);
+	for (int row = cover.drawn.top; row < cover.drawn.bottom; row++)
+	LOOP(
+		writes(row, whole(b->cells), whole(b->row), whole(c->pixels))
+		keeps(row >= 0)
+		lessens(cover.drawn.bottom - row)
+	)
+		paint_covered(c, left, top, &cover, row, ink, b->row, s->even_odd);
+}
+
+/* Paint what is in an area with at most MOST_SIDE columns. */
 static void
 paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area)
+PROMISE(
+	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink))
+	needs(PART_OF(area, c->all) && area.left < area.right && area.right - area.left <= MOST_SIDE)
+	writes(whole(b->cells), whole(b->row), whole(c->pixels))
+)
 {
-	const int width = area.right - area.left, most = b->count / (width + 2);
-	for (int top = area.top, height; top < area.bottom; top += height) {
-		height = area.bottom - top < most ? area.bottom - top : most;
-		Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp };
-		Transform place = s->place;
-		place.e -= area.left;
-		place.f -= top;
-		if (s->line)
-			cover_stroke(&cover, s->outline, s->line, &place);
-		else
-			cover_outline(&cover, s->outline, &place);
-		for (int y = cover.top; y < cover.bottom; y++) {
-			uint32_t *cells = b->cells + y * (width + 2);
-			int from = cover.left, to = cover.right;
-			cells[width] = cells[width + 1] = 0;
-			if (ink->kind == INK_COLOR) {
-				paint_row(pixel_at(c, area.left + from, top + y), NULL, ink->color, cells + from, to - from, s->even_odd);
-				continue;
-			}
-			while (from + 4 <= to && !wasm_v128_any_true(wasm_v128_load(cells + from)))
-				from += 4;
-			/* Outlines are complete, except for what is on the right of the area. */
-			while (to < width && from + 4 <= to && !wasm_v128_any_true(wasm_v128_load(cells + to - 4)))
-				to -= 4;
-			if (from >= to)
-				continue;
-			ink_row(ink, b->row + from, to - from, area.left + from, top + y);
-			paint_row(pixel_at(c, area.left + from, top + y), b->row + from, 0, cells + from, to - from, s->even_odd);
-		}
+	const int width = area.right - area.left;
+	for (int top = area.top, rows; top < area.bottom; top += rows)
+	LOOP(
+		writes(top, rows, whole(b->cells), whole(b->row), whole(c->pixels))
+		keeps(top >= area.top && top <= area.bottom)
+		lessens(area.bottom - top)
+	)
+	{
+		rows = rows_that_fit(b->count, width, area.bottom - top);
+		paint_band(c, b, s, ink, area.left, top, width, rows);
 	}
 }
 
@@ -516,7 +801,13 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink)
 	if (no_area(area) || (ink->kind == INK_COLOR && !ink->color))
 		return;
 	/* The layers of filters can be wider than any picture. */
-	for (int left = area.left; left < area.right; left += MOST_SIDE) {
+	for (int left = area.left; left < area.right; left += MOST_SIDE)
+	LOOP(
+		writes(left, whole(b->cells), whole(b->row), whole(c->pixels))
+		keeps(left >= area.left && left < area.right + MOST_SIDE)
+		lessens(area.right + MOST_SIDE - left)
+	)
+	{
 		const int right = area.right - left < MOST_SIDE ? area.right : left + MOST_SIDE;
 		paint_area(c, b, s, ink, (Area) { left, area.top, right, area.bottom });
 	}
@@ -536,6 +827,12 @@ most(float a, float b)
 	return a > b ? a : b;
 }
 
+static inline float
+hard_light(float under, float top)
+{
+	return top <= 0.5f ? under * 2 * top : under + (2 * top - 1) - under * (2 * top - 1);
+}
+
 /* How a color looks on top of another one. Both have parts from 0 to 1. */
 static float
 blend_part(int mode, float under, float top)
@@ -546,7 +843,7 @@ blend_part(int mode, float under, float top)
 	case BLEND_SCREEN:
 		return under + top - under * top;
 	case BLEND_OVERLAY:
-		return blend_part(BLEND_HARD_LIGHT, top, under);
+		return hard_light(top, under);
 	case BLEND_DARKEN:
 		return least(under, top);
 	case BLEND_LIGHTEN:
@@ -556,7 +853,7 @@ blend_part(int mode, float under, float top)
 	case BLEND_BURN:
 		return under >= 1 ? 1 : top <= 0 ? 0 : 1 - least(1, (1 - under) / top);
 	case BLEND_HARD_LIGHT:
-		return top <= 0.5f ? under * 2 * top : under + (2 * top - 1) - under * (2 * top - 1);
+		return hard_light(under, top);
 	case BLEND_SOFT_LIGHT: {
 		if (top <= 0.5f)
 			return under - (1 - 2 * top) * under * (1 - under);
@@ -590,9 +887,12 @@ set_brightness(const float c[3], float wanted, float to[3])
 {
 	const float more = wanted - brightness(c);
 	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, bytes(to, 3 * sizeof(float)))
 		to[i] = c[i] + more;
 	const float low = least(least(to[0], to[1]), to[2]), high = most(most(to[0], to[1]), to[2]);
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, bytes(to, 3 * sizeof(float)))
+	{
 		if (low < 0)
 			to[i] = wanted + (to[i] - wanted) * wanted / (wanted - low);
 		if (high > 1)
@@ -605,6 +905,7 @@ set_colorfulness(const float c[3], float wanted, float to[3])
 {
 	const float low = least(least(c[0], c[1]), c[2]), all = colorfulness(c);
 	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, bytes(to, 3 * sizeof(float)))
 		to[i] = all > 0 ? (c[i] - low) * wanted / all : 0;
 }
 
@@ -629,33 +930,41 @@ blend_color(int mode, const float under[3], const float top[3], float to[3])
 		break;
 	default:
 		for (int i = 0; i < 3; i++)
+		COUNTS(i, 3, bytes(to, 3 * sizeof(float)))
 			to[i] = blend_part(mode, under[i], top[i]);
 	}
 }
 
 static uint32_t
 blend(uint32_t under, uint32_t top, int mode)
+PROMISE(writes() gives(1))
 {
 	const uint32_t a = under >> 24, b = top >> 24;
 	if (!a || !b)
 		return a ? under : top;
 	uint32_t sum = 0;
 	if (mode == BLEND_PLUS) {
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 4; i++)
+		COUNTS(i, 4, sum)
+		{
 			const uint32_t part = (under >> 8 * i & 255) + (top >> 8 * i & 255);
 			sum |= (part < 255 ? part : 255) << 8 * i;
 		}
 		return sum;
 	}
 	float below[3], above[3], both[3];
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, whole(below), whole(above))
+	{
 		below[i] = least((float) (under >> 8 * i & 255) / (float) a, 1);
 		above[i] = least((float) (top >> 8 * i & 255) / (float) b, 1);
 	}
 	blend_color(mode, below, above, both);
 	const uint32_t alpha = a + b - part_of(a, b);
 	const float share = (float) a * (float) b * (1 / 255.f);
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, sum)
+	{
 		const float rest = below[i] * ((float) a - share) + above[i] * ((float) b - share);
 		const uint32_t part = (uint32_t) limited(rest + both[i] * share + 0.5f, 255);
 		sum |= (part < alpha ? part : alpha) << 8 * i;
@@ -663,57 +972,83 @@ blend(uint32_t under, uint32_t top, int mode)
 	return sum | alpha << 24;
 }
 
+static void
+blend_run(uint32_t *to, const uint32_t *from, int count, uint32_t alpha, int mode)
+PROMISE(
+	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(from, count))
+	writes(bytes(to, sizeof(uint32_t) * count))
+)
+{
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(to))
+		to[x] = blend(to[x], fade(from[x], alpha), mode);
+}
+
 void
 add_canvas(Canvas *c, const Canvas *top, uint32_t alpha, int mode)
 {
 	const Area a = common_area(c->open, top->all);
-	for (int y = a.top; y < a.bottom && a.left < a.right; y++) {
-		uint32_t *to = pixel_at(c, a.left, y);
-		const uint32_t *from = pixel_at(top, a.left, y);
+	if (no_area(a))
+		return;
+	const int width = a.right - a.left;
+	for (int y = a.top; y < a.bottom; y++)
+	LOOP(writes(y, whole(c->pixels)) keeps(y >= a.top && y <= a.bottom) lessens(a.bottom - y))
+	{
+		uint32_t *to = row_at(c, a.left, y, width);
+		const uint32_t *from = row_at(top, a.left, y, width);
 		if (mode == BLEND_NORMAL)
-			add_run(to, from, a.right - a.left, alpha);
+			add_over(to, from, width, alpha);
 		else
-			for (int x = 0; x < a.right - a.left; x++)
-				to[x] = blend(to[x], fade(from[x], alpha), mode);
+			blend_run(to, from, width, alpha, mode);
 	}
+}
+
+/* Multiply pixels by the alpha of others. */
+static void
+clip_run(uint32_t *to, const uint32_t *shape, int count)
+PROMISE(
+	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(shape, count))
+	writes(bytes(to, sizeof(uint32_t) * count))
+)
+{
+	int x = 0;
+	for (; x + 4 <= count; x += 4)
+	LOOP(writes(x, whole(to)) keeps(x >= 0 && x <= count) lessens(count - x))
+	{
+		const v128_t alpha = wasm_v128_load(shape + x);
+		wasm_v128_store(to + x, fade_four(wasm_v128_load(to + x),
+			wasm_i8x16_shuffle(alpha, alpha, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)));
+	}
+	for (; x < count; x++)
+	COUNTS(x, count, whole(to))
+		to[x] = fade(to[x], shape[x] >> 24);
 }
 
 void
 clip_canvas(Canvas *c, const Canvas *shape)
 {
-	const Area a = common_area(c->all, shape->all);
-	const int width = c->all.right - c->all.left;
-	for (int y = c->all.top; y < c->all.bottom; y++) {
-		uint32_t *row = pixel_at(c, c->all.left, y);
+	const Area all = c->all, a = common_area(all, shape->all);
+	if (no_area(all))
+		return;
+	const int width = all.right - all.left;
+	for (int y = all.top; y < all.bottom; y++)
+	LOOP(writes(y, whole(c->pixels)) keeps(y >= all.top && y <= all.bottom) lessens(all.bottom - y))
+	{
+		uint32_t *row = row_at(c, all.left, y, width);
 		if (no_area(a) || y < a.top || y >= a.bottom) {
 			memset(row, 0, sizeof(uint32_t) * (size_t) width);
 			continue;
 		}
-		const int before = a.left - c->all.left, last = a.right - c->all.left;
+		const int before = a.left - all.left, last = a.right - all.left;
 		memset(row, 0, sizeof(uint32_t) * (size_t) before);
 		memset(row + last, 0, sizeof(uint32_t) * (size_t) (width - last));
-		const uint32_t *from = pixel_at(shape, a.left, y);
-		int x = before;
-		for (; x + 4 <= last; x += 4) {
-			const v128_t alpha = wasm_v128_load(from + x - before);
-			wasm_v128_store(row + x, fade_four(wasm_v128_load(row + x),
-				wasm_i8x16_shuffle(alpha, alpha, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)));
-		}
-		for (; x < last; x++)
-			row[x] = fade(row[x], from[x - before] >> 24);
+		clip_run(row + before, row_at(shape, a.left, y, last - before), last - before);
 	}
 }
 
 /* ---- Colors ---- */
 
-/* Values between sRGB and linear RGB: from 0 to 1 in equal steps, and for all
- * bytes. */
-enum { CURVE_STEPS = 1024 };
-typedef struct {
-	float curve[CURVE_STEPS + 2];
-	uint8_t bytes[256];
-} Curve;
-static Curve to_linear, to_srgb;
+Curve to_linear, to_srgb;
 
 static float
 curve_at(const Curve *c, float v)
@@ -725,24 +1060,35 @@ curve_at(const Curve *c, float v)
 
 static void
 make_curves(void)
+PROMISE(writes(CURVES))
 {
 	if (to_linear.bytes[255])
 		return;
-	for (int i = 0; i < CURVE_STEPS + 2; i++) {
+	for (int i = 0; i < CURVE_STEPS + 2; i++)
+	COUNTS(i, CURVE_STEPS + 2, CURVES)
+	{
 		to_linear.curve[i] = (float) linear_part((double) i / CURVE_STEPS);
 		to_srgb.curve[i] = (float) srgb_part((double) i / CURVE_STEPS);
 	}
-	for (int i = 0; i < 256; i++) {
-		to_linear.bytes[i] = (uint8_t) (linear_part(i / 255.) * 255 + 0.5);
-		to_srgb.bytes[i] = (uint8_t) (srgb_part(i / 255.) * 255 + 0.5);
+	for (int i = 0; i < 256; i++)
+	COUNTS(i, 256, CURVES)
+	{
+		to_linear.bytes[i] = (uint8_t) limited(linear_part(i / 255.) * 255 + 0.5, 255);
+		to_srgb.bytes[i] = (uint8_t) limited(srgb_part(i / 255.) * 255 + 0.5, 255);
 	}
 }
 
 static void
-convert(uint32_t *pixels, size_t count, const Curve *c)
+convert_colors(uint32_t *pixels, size_t count, const Curve *c)
+PROMISE(
+	needs(count <= MOST_AREA && PIXELS(pixels, count) && object(c, sizeof(Curve)))
+	writes(bytes(pixels, sizeof(uint32_t) * count))
+)
 {
 	uint32_t last = 0, result = 0;
-	for (size_t i = 0; i < count; i++) {
+	for (size_t i = 0; i < count; i++)
+	COUNTS(i, count, last, result, whole(pixels))
+	{
 		const uint32_t p = pixels[i], alpha = p >> 24;
 		if (p != last) {
 			last = p;
@@ -752,6 +1098,7 @@ convert(uint32_t *pixels, size_t count, const Curve *c)
 				const float a = (float) alpha;
 				result = p & 255u << 24;
 				for (int k = 0; k < 3; k++)
+				COUNTS(k, 3, result)
 					result |= (uint32_t) limited(curve_at(c, (float) (p >> 8 * k & 255) / a) * a + 0.5f, (int) alpha) << 8 * k;
 			} else {
 				result = p;
@@ -765,23 +1112,27 @@ void
 make_linear(uint32_t *pixels, size_t count)
 {
 	make_curves();
-	convert(pixels, count, &to_linear);
+	convert_colors(pixels, count, &to_linear);
 }
 
 void
 make_srgb(uint32_t *pixels, size_t count)
 {
 	make_curves();
-	convert(pixels, count, &to_srgb);
+	convert_colors(pixels, count, &to_srgb);
 }
 
 void
 make_mask(Canvas *c, int linear)
 {
-	const size_t count = (size_t) (c->all.right - c->all.left) * (size_t) (c->all.bottom - c->all.top);
+	const size_t count = (size_t) c->count;
+	if (!count)
+		return;
 	if (linear)
 		make_linear(c->pixels, count);
-	for (size_t i = 0; i < count; i++) {
+	for (size_t i = 0; i < count; i++)
+	COUNTS(i, count, whole(c->pixels))
+	{
 		const uint32_t p = c->pixels[i];
 		c->pixels[i] = ((p & 255) * 19 + (p >> 8 & 255) * 183 + (p >> 16 & 255) * 54 + 128) / 256 << 24;
 	}
@@ -802,14 +1153,20 @@ void
 make_straight(uint32_t *pixels, size_t count)
 {
 	size_t i = 0;
-	while (i < count) {
+	while (i < count)
+	COUNTS(i, count, whole(pixels))
+	{
 		/* Most pixels are opaque or empty. */
-		for (; i + 4 <= count; i += 4) {
+		for (; i + 4 <= count; i += 4)
+		LOOP(writes(i) keeps(i >= entered(i) && i <= count) lessens(count - i))
+		{
 			const v128_t next = wasm_i32x4_add(wasm_v128_load(pixels + i), wasm_i32x4_const_splat(1 << 24));
 			if (wasm_v128_any_true(wasm_v128_and(next, wasm_i32x4_const_splat((int) (254u << 24)))))
 				break;
 		}
-		for (size_t end = i + 4 < count ? i + 4 : count; i < end; i++) {
+		for (size_t end = i + 4 < count ? i + 4 : count; i < end; i++)
+		LOOP(writes(i, whole(pixels)) keeps(i >= entered(i) && i <= end) lessens(end - i))
+		{
 			const uint32_t alpha = pixels[i] >> 24;
 			if (alpha && alpha < 255)
 				pixels[i] = divide(pixels[i], alpha);
@@ -822,11 +1179,14 @@ make_multiplied(uint32_t *pixels, size_t count)
 {
 	const v128_t opaque = wasm_i32x4_const_splat((int) 0xff000000);
 	size_t i = 0;
-	for (; i + 4 <= count; i += 4) {
+	for (; i + 4 <= count; i += 4)
+	LOOP(writes(i, whole(pixels)) keeps(i <= count) lessens(count - i))
+	{
 		const v128_t p = wasm_v128_load(pixels + i);
 		const v128_t alpha = wasm_i8x16_shuffle(p, p, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
 		wasm_v128_store(pixels + i, fade_four(wasm_v128_or(p, opaque), alpha));
 	}
 	for (; i < count; i++)
+	COUNTS(i, count, whole(pixels))
 		pixels[i] = fade(pixels[i] | 255u << 24, pixels[i] >> 24);
 }

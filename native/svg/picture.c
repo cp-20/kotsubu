@@ -309,8 +309,8 @@ draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box 
 	const Transform scale = { (double) p->width / p->across, 0, 0, (double) p->height / p->down, 0, 0 };
 	place = combine(&place, &scale);
 	Ink ink = {
-		.kind = INK_PICTURE, .opacity = here->opacity, .pixels = p->pixels, .width = p->across, .height = p->down,
-		.smooth = sharp ? SMOOTH_NOT : SMOOTH_CUBIC,
+		.kind = INK_PICTURE, .opacity = here->opacity, .smooth = sharp ? SMOOTH_NOT : SMOOTH_CUBIC,
+		.pixels = p->pixels, .width = p->across, .height = p->down, .area = p->across * p->down,
 	};
 	Outline edge = { 0 };
 	outline_box(&edge, shown.left, shown.top, shown.right - shown.left, shown.bottom - shown.top, 0, 0);

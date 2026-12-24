@@ -46,12 +46,12 @@ find_number(const Scene *s, const Node *n, int name, double *v)
 }
 
 int
-find_word(const Scene *s, const Node *n, int name, const char *words, int missing)
+find_word_of(const Scene *s, const Node *n, int name, const char *words, size_t length, int missing)
 {
 	const Attribute *a = find_attribute(s->document, n, name);
 	uint8_t which = (uint8_t) missing;
 	if (a)
-		choose_from(s->document, a->value, words, strlen(words), &which);
+		choose_from(s->document, a->value, words, length, &which);
 	return which;
 }
 
@@ -202,7 +202,7 @@ enter(Scene *s, uint32_t number)
 {
 	if (s->status || number >= s->document->count || s->busy[number] & s->mark)
 		return 0;
-	if (s->depth == MOST_DEPTH || !s->work) {
+	if (s->depth == MOST_DEPTH || s->work <= 0) {
 		fail(s, 413);
 		return 0;
 	}
@@ -225,10 +225,13 @@ style_in(const Scene *s, uint32_t outer, const Style *given, uint32_t number, St
 	uint32_t between[MOST_OPEN];
 	int depth = 0;
 	for (uint32_t i = number; i && i != outer && depth < MOST_OPEN; i = node_at(s->document, i)->parent)
+	COUNTS(depth, MOST_OPEN, i, whole(between))
 		between[depth++] = i;
 	Style parent = *given;
 	*style = parent;
-	while (depth) {
+	while (depth)
+	LOOP(writes(depth, parent, *style) keeps(depth >= 0 && depth <= MOST_OPEN) lessens(depth))
+	{
 		find_style(s->sheet, s->document, between[--depth], &parent, style);
 		parent = *style;
 	}
@@ -266,6 +269,11 @@ move_by(Place *p, double x, double y)
  * don't matter. */
 static int
 is_area(const Transform *m, const Box *box, Area all, Area *area)
+PROMISE(
+	needs(object(m, sizeof(Transform)) && object(box, sizeof(Box)) && object(area, sizeof(Area)))
+	writes(*area)
+	gives(!returned || NO_AREA(*area) || PART_OF(*area, all))
+)
 {
 	if ((m->b || m->c) && (m->a || m->d))
 		return 0;
@@ -299,12 +307,12 @@ draw_viewport(Scene *s, Target *t, uint32_t number, const Place *place)
 }
 
 void
-draw_inside(Scene *s, Target *t, const Place *around, const Box *box, uint32_t number, const Place *place)
+draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32_t number, const Place *place)
 {
 	if (!t->canvas) {
 		Target inner = { .object = nowhere, .drawn = nowhere };
 		draw_viewport(s, &inner, number, place);
-		const Box limits = move_box(&around->matrix, box);
+		const Box limits = move_box(around, box);
 		add_box(&t->object, &inner.object);
 		inner.drawn.left = fmax(inner.drawn.left, limits.left);
 		inner.drawn.top = fmax(inner.drawn.top, limits.top);
@@ -315,15 +323,15 @@ draw_inside(Scene *s, Target *t, const Place *around, const Box *box, uint32_t n
 	}
 	const Area all = t->canvas->open;
 	Area area;
-	if (is_area(&around->matrix, box, all, &area)) {
+	if (is_area(around, box, all, &area)) {
 		if (no_area(area))
 			return;
-		t->canvas->open = area;
-		draw_viewport(s, t, number, place);
-		t->canvas->open = all;
+		Canvas part = *t->canvas;
+		part.open = area;
+		draw_viewport(s, &(Target) { .canvas = &part, .clip = t->clip }, number, place);
 		return;
 	}
-	const Box moved = move_box(&around->matrix, box);
+	const Box moved = move_box(around, box);
 	area = common_area(area_of(&moved), all);
 	if (no_area(area))
 		return;
@@ -334,7 +342,7 @@ draw_inside(Scene *s, Target *t, const Place *around, const Box *box, uint32_t n
 		Target inner = { .canvas = &layer, .clip = t->clip };
 		draw_viewport(s, &inner, number, place);
 		const Ink black = { .kind = INK_COLOR, .color = 255u << 24 };
-		paint(&shape, &s->brush, &(Shape) { .outline = &edge, .place = around->matrix }, &black);
+		paint(&shape, &s->brush, &(Shape) { .outline = &edge, .place = *around }, &black);
 		clip_canvas(&layer, &shape);
 		add_canvas(t->canvas, &layer, 255, BLEND_NORMAL);
 	} else {
@@ -348,7 +356,7 @@ draw_inside(Scene *s, Target *t, const Place *around, const Box *box, uint32_t n
 static void
 clear_canvas(Canvas *c)
 {
-	memset(c->pixels, 0, sizeof(uint32_t) * (size_t) (c->all.right - c->all.left) * (size_t) (c->all.bottom - c->all.top));
+	memset(c->pixels, 0, sizeof(uint32_t) * (size_t) c->count);
 }
 
 /* The space of a clip path. Returns whether there is one. */
@@ -434,7 +442,7 @@ mask_layer(Scene *s, Canvas *layer, uint32_t mask, const Place *here, const Box 
 		const Box moved = move_box(&here->matrix, &region);
 		if (open_canvas(&shape, common_area(area_of(&moved), layer->all))) {
 			Target t = { .canvas = &shape };
-			draw_inside(s, &t, here, &region, mask, &place);
+			draw_inside(s, &t, &here->matrix, &region, mask, &place);
 			if (!style.by_alpha)
 				make_mask(&shape, style.all.linear);
 			if (style.mask)
@@ -493,19 +501,14 @@ outline_shape(const Scene *s, const Node *n, const Place *p, Outline *o)
 		find_length(s, p, n, A_Y1, DOWN, &y);
 		find_length(s, p, n, A_X2, ACROSS, &w);
 		find_length(s, p, n, A_Y2, DOWN, &h);
+		open_outline(o, 2);
 		outline_step(o, PATH_MOVE, &(Point) { x, y });
 		outline_step(o, PATH_LINE, &(Point) { w, h });
 		break;
 	default: {
 		const Attribute *a = find_attribute(s->document, n, A_POINTS);
-		if (!a)
-			break;
-		Text t = text_of(s->document, a->value);
-		Point at;
-		while (read_item(&t, &at.x) && read_item(&t, &at.y))
-			outline_step(o, o->count ? PATH_LINE : PATH_MOVE, &at);
-		if (n->kind == E_POLYGON && o->count > 1)
-			outline_step(o, PATH_CLOSE, NULL);
+		if (a)
+			outline_points(o, text_of(s->document, a->value), n->kind == E_POLYGON);
 	}
 	}
 	return o->count > 1;
@@ -677,7 +680,7 @@ draw_svg(Scene *s, Target *t, uint32_t number, const Place *here, const Node *us
 	if (here->style->overflows)
 		draw_group(s, t, number, &inside);
 	else
-		draw_inside(s, t, here, &(Box) { x, y, x + w, y + h }, number, &inside);
+		draw_inside(s, t, &here->matrix, &(Box) { x, y, x + w, y + h }, number, &inside);
 }
 
 static void
@@ -801,7 +804,10 @@ add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t
 	const Area a = layer->all;
 	const Transform place = { 1, 0, 0, 1, a.left, a.top }, all = combine(m, &place);
 	const Box box = { 0, 0, a.right - a.left, a.bottom - a.top }, moved = move_box(&all, &box);
-	Ink ink = { .kind = INK_PICTURE, .opacity = 1, .pixels = layer->pixels, .width = a.right - a.left, .height = a.bottom - a.top, .smooth = SMOOTH_LINEAR };
+	Ink ink = {
+		.kind = INK_PICTURE, .opacity = 1, .smooth = SMOOTH_LINEAR,
+		.pixels = layer->pixels, .width = a.right - a.left, .height = a.bottom - a.top, .area = layer->count,
+	};
 	Canvas turned;
 	Outline edge = { 0 };
 	outline_box(&edge, 0, 0, box.right, box.bottom, 0, 0);

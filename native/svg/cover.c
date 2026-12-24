@@ -27,17 +27,6 @@ place(double v)
 	return v > -FAR ? v < FAR ? (int) v : FAR : -FAR;
 }
 
-static inline uint32_t *
-row_of(const Cover *c, int row)
-PROMISE(
-	needs(COVER(c) && row >= 0 && row < c->height)
-	writes()
-	gives(within(c->cells, returned, c->cells + LAST_ROW(c)))
-)
-{
-	return c->cells + row * (c->width + 2);
-}
-
 /* Add the part of a line within one row: from x to end, height places down. */
 static inline void
 add_part(uint32_t *row, int edge, int x, int end, int height, int sign)
@@ -103,6 +92,15 @@ PROMISE(
 	add_part(row, edge, first, second, height - above - below, sign);
 }
 
+/* The first pixel of a row whose middle isn't on the left of this place, or the
+ * width of the row */
+static inline int
+pixel_after(double x, int width)
+PROMISE(needs(width >= 0) writes() gives(returned >= 0 && returned <= width))
+{
+	return limited(ceil(x / PLACES - 0.5), width);
+}
+
 /* A line downwards, for pixels which are covered if their middle is */
 static void
 add_crisp(Cover *c, int x, int y, int x2, int y2, int sign)
@@ -120,15 +118,24 @@ PROMISE(
 	COUNTS(row, c->height, whole(c->cells))
 	{
 		const double at = x + slope * (row * PLACES + PLACES / 2 - y);
-		row_of(c, row)[limited(ceil(at / PLACES - 0.5), c->width)] += (uint32_t) (sign * FULL);
+		row_of(c, row)[pixel_after(at, c->width)] += (uint32_t) (sign * FULL);
 	}
+}
+
+/* The place that so many 2^24ths stand for, or the closest one from left to
+ * right */
+static inline int
+place_within(int left, uint64_t exact, int right)
+PROMISE(needs(left <= right) writes() gives(returned >= left && returned <= right))
+{
+	return between(left, (int) ((int64_t) exact >> 24), right);
 }
 
 static void
 add_line(Cover *c, int x, int y, int x2, int y2)
 PROMISE(
 	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && y <= FAR && x2 >= -FAR && x2 <= FAR && y2 >= -FAR && y2 <= FAR)
-	writes(c->left, c->right, c->top, c->bottom, whole(c->cells))
+	writes(c->drawn.left, c->drawn.right, c->drawn.top, c->drawn.bottom, whole(c->cells))
 	gives(INSIDE(c))
 )
 {
@@ -146,10 +153,10 @@ PROMISE(
 	if (at >= bottom)
 		return;
 	const int left = least(x, x2), right = most(x, x2);
-	c->left = least(c->left, most(left, 0) >> PLACE_BITS);
-	c->right = most(c->right, least((right >> PLACE_BITS) + 2, c->width));
-	c->top = least(c->top, at >> PLACE_BITS);
-	c->bottom = most(c->bottom, ((bottom - 1) >> PLACE_BITS) + 1);
+	c->drawn.left = least(c->drawn.left, most(left, 0) >> PLACE_BITS);
+	c->drawn.right = most(c->drawn.right, least((right >> PLACE_BITS) + 2, c->width));
+	c->drawn.top = least(c->drawn.top, at >> PLACE_BITS);
+	c->drawn.bottom = most(c->drawn.bottom, ((bottom - 1) >> PLACE_BITS) + 1);
 	/* This only matters because the outline doesn't end before the edge. */
 	if (left >= edge)
 		return;
@@ -163,7 +170,7 @@ PROMISE(
 	if (y < 0 || (at | (PLACES - 1)) < y2 - 1)
 		slope = (int64_t) (x2 - x) * (1 << 24) / (y2 - y);
 	uint64_t exact = (uint64_t) x * (1 << 24) + (1 << 23) + (uint64_t) slope * (uint64_t) (at - y);
-	int now = y < 0 ? between(left, (int) ((int64_t) exact >> 24), right) : x;
+	int now = y < 0 ? place_within(left, exact, right) : x;
 	while (at < bottom)
 	LOOP(
 		writes(at, now, exact, whole(c->cells))
@@ -173,7 +180,7 @@ PROMISE(
 	{
 		const int row = at >> PLACE_BITS, end = least((row + 1) * PLACES, bottom);
 		exact += (uint64_t) slope * (uint64_t) (end - at);
-		const int next = end < y2 ? between(left, (int) ((int64_t) exact >> 24), right) : x2;
+		const int next = end < y2 ? place_within(left, exact, right) : x2;
 		uint32_t *cells = row_of(c, row);
 		if (inside)
 			add_part(cells, edge, now, next, end - at, sign);
@@ -187,20 +194,20 @@ PROMISE(
 void
 cover_begin(Cover *c)
 {
-	c->left = c->width;
-	c->top = c->height;
-	c->right = c->bottom = c->x = c->y = 0;
-	c->start = c->now = (Point) { 0, 0 };
+	c->drawn.left = c->width;
+	c->drawn.top = c->height;
+	c->drawn.right = c->drawn.bottom = c->drawn.x = c->drawn.y = 0;
+	c->drawn.start = c->drawn.now = (Point) { 0, 0 };
 }
 
 void
 cover_line(Cover *c, Point to)
 {
 	const int x = place(to.x), y = place(to.y);
-	add_line(c, c->x, c->y, x, y);
-	c->now = to;
-	c->x = x;
-	c->y = y;
+	add_line(c, c->drawn.x, c->drawn.y, x, y);
+	c->drawn.now = to;
+	c->drawn.x = x;
+	c->drawn.y = y;
 }
 
 void
@@ -212,16 +219,16 @@ cover_edge(Cover *c, Point from, Point to)
 void
 cover_close(Cover *c)
 {
-	cover_line(c, c->start);
+	cover_line(c, c->drawn.start);
 }
 
 void
 cover_move(Cover *c, Point to)
 {
 	cover_close(c);
-	c->start = c->now = to;
-	c->x = place(to.x);
-	c->y = place(to.y);
+	c->drawn.start = c->drawn.now = to;
+	c->drawn.x = place(to.x);
+	c->drawn.y = place(to.y);
 }
 
 /* The number of lines for a curve, from the fourth power of it */
@@ -236,7 +243,7 @@ lines(double v)
 void
 cover_quad(Cover *c, Point control, Point to)
 {
-	const Point o = c->now;
+	const Point o = c->drawn.now;
 	const double bx = 2 * (control.x - o.x), by = 2 * (control.y - o.y);
 	const double ax = to.x - o.x - bx, ay = to.y - o.y - by;
 	const int n = lines((ax * ax + ay * ay) * (8 * 8));
@@ -256,7 +263,7 @@ cover_quad(Cover *c, Point control, Point to)
 void
 cover_cubic(Cover *c, Point control, Point other, Point to)
 {
-	const Point o = c->now;
+	const Point o = c->drawn.now;
 	const double cx = 3 * (control.x - o.x), cy = 3 * (control.y - o.y);
 	const double bx = 3 * (other.x - control.x) - cx, by = 3 * (other.y - control.y) - cy;
 	const double ax = to.x - o.x - cx - bx, ay = to.y - o.y - cy - by;
