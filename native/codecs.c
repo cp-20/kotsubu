@@ -38,11 +38,13 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 	unsigned matches = 0;
 	/* A fixed stride samples just the row boundaries on 256x256 icons.
 	 * Jitter within each of 256 strata using a permutation of [0, 255].
-	 * count is at most MOST_PIXELS. Even on wasm32 the products fit.
 	 */
-	size_t span = (count - 1) >> 8;
-	for (unsigned i = 0; i < 256; i++) {
-		size_t bin = (count - 1) * i >> 8;
+	const size_t span = (count - 1) >> 8, rest = (count - 1) & 255;
+	for (unsigned i = 0; i < 256; i++)
+	COUNTS(i, 256, matches)
+	{
+		/* (count - 1) * i >> 8, but these products fit for all pictures. */
+		size_t bin = span * i + (rest * i >> 8);
 		size_t within = span * ((i * 159 + 73) & 255) >> 8;
 		const uint8_t *at = pixels + 4 * (bin + within);
 		matches += !memcmp(at, at + 4, 4);
@@ -52,18 +54,37 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 
 /* Count up to limit + 1 (at most 256) colors. Most photos exit within
  * one scanline. Exact VP8L preserves hidden RGB, so count it too there.
- * Keep zero as the empty slot and count it separately. */
+ * Keep zero as the empty slot and count it separately.
+ *
+ * A color is in the first of 512 places which its bits choose, or behind other
+ * colors that follow each other from there on. So with n colors, everything is
+ * empty from place 512 + n on. There are less than 256, so each search ends. */
+#define PLACES_TAKEN(colors, n) (n <= 255 && every(i, 512 + 256, colors[i] == 0 || (unsigned) i < 512 + n))
 unsigned
 palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact)
 {
-	uint32_t colors[512] = { 0 };
+	uint32_t colors[512 + 256] = { 0 };
 	uint32_t last = 0;
 	unsigned count = 0;
 	int zero = 0;
-	for (int y = 0; y < h; y++) {
+	for (int y = 0; y < h; y++)
+	LOOP(
+		writes(y, last, count, zero, whole(colors))
+		keeps(y >= 0 && y <= h && PLACES_TAKEN(colors, count))
+		lessens(h - y)
+	)
+	{
 		const uint8_t *p = bgra + y * stride;
-		for (int x = 0; x < w; x++, p += 4) {
+		WALKS(p);
+		for (int x = 0; x < w; x++, p += 4)
+		LOOP(
+			writes(x, p, last, count, zero, whole(colors))
+			keeps(x >= 0 && x <= w && WALKED(p, 4 * x) && PLACES_TAKEN(colors, count))
+			lessens(w - x)
+		)
+		{
 			uint32_t pixel;
+			AGAIN(p);
 			memcpy(&pixel, p, 4);
 			if (pixel == 0) {
 				zero = exact;
@@ -74,7 +95,8 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 			last = pixel;
 			unsigned pos = (pixel * 2654435761u) >> 23;
 			while (colors[pos] && colors[pos] != pixel)
-				pos = (pos + 1) & 511;
+			LOOP(writes(pos) keeps(pos <= 512 + count) lessens(512 + count - pos))
+				pos++;
 			if (!colors[pos]) {
 				if (++count > limit || count == 256)
 					return count;
@@ -428,7 +450,8 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 		img->scratch = NULL;
 		return 0;
 	}
-	if (!img->kernel && (has_runs(img->scratch, w * h, 75) || palette_art(img->scratch, w * h)))
+	const size_t pixels = product(w, h);
+	if (!img->kernel && (has_runs(img->scratch, pixels, 75) || palette_art(img->scratch, pixels)))
 		img->kernel = KERNEL_AREA;
 	int status = prepare(img, w, h, orientation, alpha);
 	if (!status)

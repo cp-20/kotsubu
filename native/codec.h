@@ -63,11 +63,14 @@ PROMISE(
 	needs(object(img, sizeof(Image)))
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 );
 int dimensions(Image *img, int w, int h);
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact);
-int palette_art(const uint8_t *bgra, size_t pixels);
-int has_runs(const uint8_t *pixels, size_t count, unsigned percent);
+int palette_art(const uint8_t *bgra, size_t pixels)
+PROMISE(needs(pixels <= 1 << 26 && object(bgra, 4 * pixels)) writes());
+int has_runs(const uint8_t *pixels, size_t count, unsigned percent)
+PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
 /* Get the frame, and a filter if a picture with w x h pixels has to be reduced
  * or turned. */
 int prepare(Image *img, int w, int h, int orientation, int alpha)
@@ -76,6 +79,7 @@ PROMISE(
 	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
 	gives(returned ? img->frame == NULL && ANY_FILTER(img->filter) :
 		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
+	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -95,7 +99,18 @@ PROMISE(
 	gives(img->height == (orientation >= 5 ? before(img->width) : before(img->height)))
 	gives(returned ? img->planes == NULL : PLANES(img))
 );
-int from_pixels(Image *img, int w, int h, int orientation, int alpha);
+/* Make the frame from the pixels in img->scratch. If nothing has to change,
+ * they become the frame. */
+int from_pixels(Image *img, int w, int h, int orientation, int alpha)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	needs(PRODUCT(w, h) <= 1 << 26 && object(img->scratch, 4 * PRODUCT(w, h)))
+	writes(img->width, img->height, img->kernel, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	gives(orientation == 1 && w == before(img->width) && h == before(img->height) ?
+		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
+		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
+);
 int encode_webp(const WebPConfig *config, Image *img, Output *out);
 void prepare_encoding(const Image *img, WebPConfig *config);
 int convert_gif(Image *img, WebPConfig *config, Output *out);
