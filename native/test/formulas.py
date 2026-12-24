@@ -148,19 +148,21 @@ def jpeg_enlarge(execute, wide, far, below):
             yield out[2 * i + 1], low8(3 * s + after + 7 >> 4 if far else 3 * s + after + 2 >> 2)
 
 
-@proof('JPEG', (0, 0), (255, 255), (0, 255))
+@proof('JPEG', (0, 0), (255, 255), (255, 0))
 def jpeg_ink(execute, colors, blacks):
-    n = 5
-    def prepare(m):
-        m.colors, m.black = samples(m, 'color', OUT, 4 * n), samples(m, 'black', IN, n)
-        return OUT, IN, n, colors, blacks
-    for m in execute(prepare):
-        out = m.read(OUT, 4 * n)
-        for i in range(n):
-            for c in range(3):
-                exact = whole(m.colors[4 * i + c] ^ colors) * whole(m.black[i] ^ blacks)
-                yield whole(out[4 * i + c]), z3.UDiv(exact + 127, z3.BitVecVal(255, 32))
-            yield out[4 * i + 3], z3.BitVecVal(255, 8)
+    """Files from Adobe have the light that remains, others have ink. color_row()
+    turns YCCK into RGB, which libjpeg inverts to get CMY."""
+    for n in range(1, 9):
+        def prepare(m):
+            m.colors, m.black = samples(m, 'color', OUT, 4 * n), samples(m, 'black', IN, n)
+            return OUT, IN, n, colors, blacks
+        for m in execute(prepare):
+            out = m.read(OUT, 4 * n)
+            for i in range(n):
+                for c in range(3):
+                    exact = whole(m.colors[4 * i + c] ^ colors) * whole(m.black[i] ^ blacks)
+                    yield whole(out[4 * i + c]), z3.UDiv(exact + 127, z3.BitVecVal(255, 32))
+                yield out[4 * i + 3], z3.BitVecVal(255, 8)
 
 
 def islow(x, half, shift):
