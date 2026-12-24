@@ -2,19 +2,15 @@
  * what its levels add to them (14). */
 #pragma once
 #include <stdint.h>
+#include <string.h>
 #include "inverse.h"
+#include "levels.h"
 #include "predict.h"
 
 /* The samples of a macroblock in blocks of 4x4, each of them in column order */
 typedef struct {
 	vec y[16], color[8];         /* four of u, then four of v */
 } Blocks;
-
-/* What is added to these blocks: their levels at first, and then changes of the
- * samples. All are zero again when the macroblock was drawn. */
-typedef struct {
-	int16_t y[16][16], color[8][16];
-} Changes;
 
 /* The samples next to a macroblock on one side: brightness, and eight of each
  * color */
@@ -29,41 +25,57 @@ typedef struct {
 
 /* ---- Changes ---- */
 
-/* Turn the levels of a block into changes. */
+/* How large the steps between two levels are: for the first one of a block, and
+ * for all others */
+typedef uint16_t Steps[2];
+
+/* Turn the levels of a block into changes. `first` has the steps for eight of
+ * them, and `others` those for the rest. */
 INLINE void
-transform_block(int16_t b[16])
+transform_block(int16_t b[16], vec first, vec others)
 {
+	const vec low = wasm_i16x8_mul(wasm_v128_load(b), first), high = wasm_i16x8_mul(wasm_v128_load(b + 8), others);
 	vec v[2];
-	differences(wasm_v128_load(b), wasm_v128_load(b + 8), v);
+#define PLACES(...) wasm_i16x8_shuffle(low, high, __VA_ARGS__)
+	differences(PLACES(UNPAIRED_LOW), PLACES(UNPAIRED_HIGH), v);
+#undef PLACES
 	wasm_v128_store(b, v[0]);
 	wasm_v128_store(b + 8, v[1]);
 }
 
 /* The same if only the first one isn't zero */
 INLINE void
-spread_first(int16_t b[16])
+spread_first(int16_t b[16], int step)
 {
-	const vec v = wasm_i16x8_splat((b[0] + 4) >> 3);
+	const vec v = wasm_i16x8_splat(((int16_t) (b[0] * step) + 4) >> 3);
 	wasm_v128_store(b, v);
 	wasm_v128_store(b + 8, v);
 }
 
-/* The same for all blocks. There is a bit for each one, which is set in `many` if
- * it has more than its first level, and in `one` if it only has that. */
+/* The same for all blocks */
 STEP void
-transform_blocks(int16_t (*blocks)[16], unsigned many, unsigned one)
+transform_blocks(int16_t (*blocks)[16], Found found, const Steps steps)
 {
-	for (; many; many &= many - 1)
-		transform_block(blocks[__builtin_ctz(many)]);
-	for (; one; one &= one - 1)
-		spread_first(blocks[__builtin_ctz(one)]);
+	const vec others = wasm_i16x8_splat(steps[1]), first = wasm_i16x8_replace_lane(others, 0, steps[0]);
+	const Found ones = found & (~0ull / 3 * ONE), many = found & (~0ull / 3 * MANY);
+	for (Found left = many; left; left &= left - 1)
+		transform_block(blocks[__builtin_ctzll(left) / 2], first, others);
+	for (Found left = ones; left; left &= left - 1)
+		spread_first(blocks[__builtin_ctzll(left) / 2], steps[0]);
 }
 
-/* The inverse of the transform for the first level of each block (14.3) */
-static void
-second_transform(const int16_t in[16], int16_t (*blocks)[16])
+/* The inverse of the transform for the first level of each block (14.3). The
+ * levels are zero afterwards. Returns ONE for each block that gets something. */
+static Found
+second_transform(int16_t levels[16], const Steps steps, int16_t (*blocks)[16])
 {
+	static const uint8_t rows[16] = { ZIGZAG_ROWS };
+	int16_t in[16];
 	int t[16];
+	Found used = 0;
+	for (int i = 0; i < 16; i++)
+		in[rows[i]] = levels[i] * steps[i > 0];
+	memset(levels, 0, 16 * sizeof(*levels));
 	for (int i = 0; i < 4; i++) {
 		const int a = in[i] + in[12 + i], b = in[4 + i] + in[8 + i], c = in[4 + i] - in[8 + i], d = in[i] - in[12 + i];
 		t[i] = a + b;
@@ -78,6 +90,9 @@ second_transform(const int16_t in[16], int16_t (*blocks)[16])
 		blocks[i + 2][0] = (a - b) >> 3;
 		blocks[i + 3][0] = (d - c) >> 3;
 	}
+	for (int i = 0; i < 16; i++)
+		used |= (Found) (blocks[i][0] != 0) << 2 * i;
+	return used;
 }
 
 /* Add changes to samples, and clear them. */

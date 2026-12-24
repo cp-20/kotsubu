@@ -5,9 +5,12 @@
 #include "check.h"
 #include "src/dec/vp8i_dec.h"
 #include "src/enc/vp8i_enc.h"
-#include "../vp8/decoder.h"
-#include "../vp8/tables.h"
 #include "vp8.h"
+
+/* Both ways to read levels have to work for all files, large and small ones. */
+static size_t few_bytes;
+#define FEW_BYTES few_bytes
+#include "../vp8/decoder.c"
 
 /* ---- Frames ---- */
 
@@ -275,24 +278,29 @@ compare(File f, File same, const char *name, int whole)
 	uint8_t *const data = malloc(f.size);
 	memcpy(data, f.data, f.size);
 	const char *message;
-	const int good = library(same, &expected, &message), status = vp8_read(data, f.size, w, h, found.kept, take, &found);
-	free(data);
-	if (good < 0)
-		unclear++;
-	else if (status != (good ? 0 : 422))
-		fail("%s, %d x %d: status %d, but libwebp says: %s", name, w, h, status, message);
-	else if (good && (found.end != h || memcmp(expected.y, found.y, size))) {
-		size_t at = 0;
-		while (at < size && expected.y[at] == found.y[at])
-			at++;
-		const size_t light = (size_t) w * h, half = (w + 1) / 2, color = at < light ? 0 : (at - light) % (half * ((h + 1) / 2));
-		if (at < light)
-			fail("%s, %d x %d: other brightness from %d, %d on", name, w, h, (int) (at % w), (int) (at / w));
-		else
-			fail("%s, %d x %d: other colors from %d, %d on", name, w, h, (int) (color % half), (int) (color / half));
+	const int good = library(same, &expected, &message);
+	for (int quick = 0; quick < 2; quick++) {
+		few_bytes = quick ? 0 : SIZE_MAX;
+		found.end = 0;
+		const int status = vp8_read(data, f.size, w, h, found.kept, take, &found);
+		if (good < 0)
+			continue;
+		if (status != (good ? 0 : 422))
+			fail("%s, %d x %d, %s: status %d, but libwebp says: %s", name, w, h, quick ? "with tables" : "without tables", status, message);
+		else if (good && (found.end != h || memcmp(expected.y, found.y, size))) {
+			size_t at = 0;
+			while (at < size && expected.y[at] == found.y[at])
+				at++;
+			const size_t light = (size_t) w * h, half = (w + 1) / 2, color = at < light ? 0 : (at - light) % (half * ((h + 1) / 2));
+			const int x = at < light ? at % w : color % half, y = at < light ? at / w : color / half;
+			fail("%s, %d x %d, %s: other %s from %d, %d on", name, w, h, quick ? "with tables" : "without tables",
+				at < light ? "brightness" : "colors", x, y);
+		}
 	}
+	free(data);
 	if (whole && !good)
 		fail("%s, %d x %d: refused", name, w, h);
+	unclear += good < 0;
 	accepted += good > 0;
 	refused += !good;
 	free(expected.y);
@@ -331,7 +339,8 @@ main(int argc, char **argv)
 		f = strange(w, h, 0);
 		seed = start;
 		File same = strange(w, h, 1);
-		compare(f, same, "strange", 1);
+		/* The random bytes for the levels can be too few. */
+		compare(f, same, "strange", 0);
 		free(f.data);
 		damage(same, "strange and damaged");
 		free(same.data);

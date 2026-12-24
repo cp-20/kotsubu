@@ -36,9 +36,6 @@ typedef struct {
 	vec step[2], inverse[2], dead[2];
 } Matrix;
 
-/* The scan of bytes in the order produced by forward() is ZIGZAG_PAIRED. This
- * one is for plain rows, used by the second luma transform. */
-#define ZIGZAG_ROWS 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
 static const uint8_t scans[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };
 
 static const uint8_t vector_base[4][16] __attribute__((aligned(16))) = {

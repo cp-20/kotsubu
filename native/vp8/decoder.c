@@ -7,14 +7,11 @@
 #include "tables.h"
 #include "tokens.h"
 
-/* Kinds of blocks, in the order of the tables: those of a macroblock whose first
- * levels are in a block of their own, that block, colors, and all others */
-enum { WITHOUT_FIRST, SECOND, COLOR, COMPLETE, KINDS };
-
-/* Macroblocks have 16 blocks of brightness, four of each color, and may have one
- * for all first levels. Of those on one side, the next macroblock has to know
- * whether they are empty. */
-enum { FIRST_COLOR = 16, FIRST_V = 20, BLOCKS = 24, SIDE_BLOCKS = 9 };
+/* If there are less bytes of levels, making the tables would take longer than it
+ * saves. */
+#if !defined(FEW_BYTES)
+#define FEW_BYTES 3000
+#endif
 
 /* The prediction of a macroblock with one for each small block */
 enum { MODE_SMALL = 10 };
@@ -23,7 +20,7 @@ enum { MODE_SMALL = 10 };
 typedef struct {
 	Side samples;                /* before the edges are smoothed */
 	uint8_t modes[4];
-	uint8_t full[SIDE_BLOCKS];
+	uint64_t full;               /* what its levels add to the contexts of their blocks */
 } Neighbour;
 
 typedef struct {
@@ -38,11 +35,13 @@ typedef struct {
 	int has_map, has_skips, skip_chance;
 	uint8_t segment_chances[3];
 	int simple;                  /* Only brightness is smoothed, in a simple way. */
-	uint16_t steps[4][KINDS][2]; /* for each segment: the first level, and the others */
+	Steps steps[4][KINDS];       /* for each segment */
 	Smoothing smoothing[4][2];   /* for each segment: one prediction for all, and small ones */
 	Chances chances[KINDS][8];
 	Bools modes, parts[8];
 	int last_part;
+	size_t bytes;                /* of all these parts */
+	Tables *tables;              /* NULL if there are few levels */
 	/* ---- Macroblocks ---- */
 	Neighbour *above, left;      /* one more than there are columns */
 	Corner corner;
@@ -121,8 +120,8 @@ read_steps(Decoder *d, const Segments *s)
 		const int at = s->step[i] + (s->used && s->absolute ? 0 : base);
 		const int others = vp8_ac_steps[limited(at, 127)];
 		const int second = vp8_ac_steps[limited(at + changes[2], 127)] * 155 / 100;
-		const uint16_t steps[KINDS][2] = {
-			[WITHOUT_FIRST] = { 0, others },
+		const Steps steps[KINDS] = {
+			[WITHOUT_FIRST] = { 1, others },
 			[SECOND] = { 2 * vp8_dc_steps[limited(at + changes[1], 127)], second < 8 ? 8 : second },
 			[COLOR] = { vp8_dc_steps[limited(at + changes[3], 117)], vp8_ac_steps[limited(at + changes[4], 127)] },
 			[COMPLETE] = { vp8_dc_steps[limited(at + changes[0], 127)], others },
@@ -142,6 +141,7 @@ open_parts(Decoder *d, const uint8_t *data, size_t size)
 		return 0;
 	const uint8_t *at = data + sizes;
 	size -= sizes;
+	d->bytes = size;
 	for (int i = 0; i < d->last_part; i++) {
 		const uint8_t *const s = data + 3 * i;
 		const size_t wanted = s[0] | s[1] << 8 | s[2] << 16, part = wanted < size ? wanted : size;
@@ -175,10 +175,11 @@ read_header(Decoder *d, const uint8_t *data, size_t size, int w, int h)
 	read_steps(d, &segments);
 	next_bits(b, 1);
 	/* 13.4 and 13.5 */
-	uint8_t *const chances = d->chances[0][0][0];
-	const uint8_t *const updates = vp8_update_probs[0][0][0], *const usual = vp8_token_probs[0][0][0];
-	for (size_t i = 0; i < sizeof(d->chances); i++)
-		chances[i] = next_bool(b, updates[i]) ? next_bits(b, 8) : usual[i];
+	for (int kind = 0; kind < KINDS; kind++)
+		for (int i = 0; i < 8 * 3; i++)
+			for (int k = 0; k < 11; k++)
+				d->chances[kind][i / 3][i % 3][k] = next_bool(b, vp8_update_probs[kind][i / 3][i % 3][k]) ?
+					next_bits(b, 8) : vp8_token_probs[kind][i / 3][i % 3][k];
 	d->has_skips = next_bits(b, 1);
 	d->skip_chance = d->has_skips ? next_bits(b, 8) : 0;
 	return 1;
@@ -228,61 +229,53 @@ read_modes(Decoder *d, Neighbour *above, Modes *m)
 
 /* ---- Levels ---- */
 
-/* A bit for each block, first those of brightness */
-typedef struct {
-	uint32_t many;               /* It has more than its first level. */
-	uint32_t one;                /* It only has that. */
-} Found;
-
-/* 13.3 */
+/* Read the levels of a macroblock. */
 static Found
-read_levels(Decoder *d, Neighbour *above, const Modes *m, Bools *b)
+read_levels(Decoder *d, Neighbour *above, int large, Bools *b)
 {
-	static const uint8_t rows[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 }, pairs[16] = { ZIGZAG_PAIRED };
-	uint8_t *const up = above->full, *const side = d->left.full;
-	const int large = m->brightness != MODE_SMALL;
-	const uint16_t (*const steps)[2] = d->steps[m->segment];
-	Found found = { 0, 0 };
-	if (large) {
-		int16_t first[16] = { 0 };
-		const int end = next_block(b, d->chances[SECOND], 0, up[8] + side[8], steps[SECOND], rows, first);
-		up[8] = side[8] = end > 0;
-		if (end)
-			second_transform(first, d->changes.y);
+	int16_t (*const levels)[16] = d->changes.second;
+	const uint64_t contexts = above->full + d->left.full;
+	const Bools start = *b;
+	Found found;
+	if (!d->tables || !read_quickly(d->tables, b, large, contexts, levels, &found)) {
+		if (d->tables) {
+			/* It came near the end of the data, so read the macroblock again. */
+			*b = start;
+			memset(&d->changes, 0, sizeof(d->changes));
+		}
+		found = read_slowly(d->chances, b, large, contexts, levels);
 	}
-	for (int i = 0; i < BLOCKS; i++) {
-		/* 4 x 4 blocks, then 2 x 2 for each color */
-		const int color = i >= FIRST_COLOR, x = color ? 4 + (i >= FIRST_V) * 2 + i % 2 : i % 4, y = color ? x - i % 2 + i / 2 % 2 : i / 4;
-		const int kind = color ? COLOR : large ? WITHOUT_FIRST : COMPLETE, from = kind == WITHOUT_FIRST;
-		int16_t *const levels = color ? d->changes.color[i - FIRST_COLOR] : d->changes.y[i];
-		const int end = next_block(b, d->chances[kind], from, up[x] + side[y], steps[kind], pairs, levels);
-		up[x] = side[y] = end > from;
-		found.many |= (uint32_t) (end > 1) << i;
-		found.one |= (uint32_t) (end <= 1 && levels[0]) << i;
-	}
+	keep_full(&above->full, &d->left.full, found, large);
 	return found;
 }
 
 /* ---- Macroblocks ---- */
 
-/* Draw a macroblock from its modes and changes. */
-static void
+/* Draw a macroblock from its modes and levels. Returns whether anything was added
+ * to the predictions. */
+static int
 draw(Decoder *d, int x, int y, const Modes *m, Found found)
 {
 	Neighbour *const above = &d->above[x];
-	const int luma = (1 << FIRST_COLOR) - 1, all = found.many | found.one;
+	const int large = m->brightness != MODE_SMALL;
+	const Steps *const steps = d->steps[m->segment];
 	Blocks *const b = &d->blocks;
 	Changes *const c = &d->changes;
-	if (all) {
-		transform_blocks(c->y, found.many & luma, found.one & luma);
-		transform_blocks(c->color, found.many >> FIRST_COLOR, found.one >> FIRST_COLOR);
-	}
+	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR;
+	/* Without levels in their block, the first ones of all others are zero. */
+	if (found & 3)
+		brightness |= second_transform(c->second[0], steps[SECOND], c->y) & ~(brightness / MANY);
+	if (brightness)
+		transform_blocks(c->y, brightness, steps[large ? WITHOUT_FIRST : COMPLETE]);
+	if (colors)
+		transform_blocks(c->color, colors, steps[COLOR]);
 	if (m->brightness == MODE_SMALL)
 		draw_small(b, c, m->small, &above->samples, above[1].samples.y, &d->left.samples, &d->corner);
 	else
-		draw_large(b, c, all & luma, m->brightness, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
-	draw_colors(b, c, all >> FIRST_COLOR, m->color, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
+		draw_large(b, c, brightness != 0, m->brightness, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
+	draw_colors(b, c, colors != 0, m->color, &above->samples, &d->left.samples, &d->corner, y > 0, x > 0);
 	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
+	return (brightness | colors) != 0;
 }
 
 /* Read macroblock x of row y, and put it into the picture. Returns 0 if data are
@@ -293,21 +286,21 @@ next_macroblock(Decoder *d, Bools *b, int x, int y)
 	Neighbour *const above = &d->above[x];
 	Modes m;
 	read_modes(d, above, &m);
-	Found found = { 0, 0 };
+	Found found = 0;
+	const int small = m.brightness == MODE_SMALL;
 	if (!m.skipped)
-		found = read_levels(d, above, &m, b);
+		found = read_levels(d, above, !small, b);
 	else {
 		/* Without a block for the first levels, the last one still counts. */
-		const int count = m.brightness == MODE_SMALL ? SIDE_BLOCKS - 1 : SIDE_BLOCKS;
-		memset(above->full, 0, count);
-		memset(d->left.full, 0, count);
+		above->full &= small;
+		d->left.full &= small;
 	}
 	if (b->missing)
 		return 0;
-	draw(d, x, y, &m, found);
-	const int small = m.brightness == MODE_SMALL, row = 16 * y - d->first, half = d->stride / 2;
+	const int changed = draw(d, x, y, &m, found);
+	const int row = 16 * y - d->first, half = d->stride / 2;
 	const Smoothing *const s = &d->smoothing[m.segment][small];
-	const Seams seams = { s->level && x, s->level && y, s->level && (small || found.many | found.one) };
+	const Seams seams = { s->level && x, s->level && y, s->level && (small || changed) };
 	put_brightness(d->blocks.y, d->y + (size_t) row * d->stride + 16 * x, d->stride, s, seams);
 	const size_t place = (size_t) (row / 2) * half + 8 * x;
 	const Seams none = { 0, 0, 0 };
@@ -368,7 +361,7 @@ read_rows(Decoder *d, int h, TakePlanes *take, void *to)
 int
 vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *take, void *to)
 {
-	Decoder *const d = aligned_alloc(16, sizeof(*d));
+	Decoder *const d = aligned_alloc(32, sizeof(*d));
 	if (!d)
 		return 413;
 	memset(d, 0, sizeof(*d));
@@ -384,14 +377,19 @@ vp8_read(const uint8_t *data, size_t size, int w, int h, int kept, TakePlanes *t
 		d->room = all < some ? all : some;
 		d->above = calloc(d->across + 1, sizeof(*d->above));
 		d->y = malloc((size_t) (d->room / 2 * 3 + 1) * d->stride);
-		if (!d->above || !d->y)
+		if (d->bytes >= FEW_BYTES)
+			d->tables = aligned_alloc(16, KINDS * sizeof(*d->tables));
+		if (!d->above || !d->y || (d->bytes >= FEW_BYTES && !d->tables))
 			status = 413;
 		else {
+			for (int i = 0; d->tables && i < KINDS; i++)
+				make_tables(&d->tables[i], d->chances[i], i == WITHOUT_FIRST);
 			d->u = d->y + (size_t) d->room * d->stride;
 			d->v = d->u + (size_t) (d->room / 2) * (d->stride / 2);
 			status = read_rows(d, h, take, to);
 		}
 	}
+	free(d->tables);
 	free(d->above);
 	free(d->y);
 	free(d);
