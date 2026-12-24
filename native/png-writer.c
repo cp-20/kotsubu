@@ -355,50 +355,125 @@ filter_row(int filter, const uint8_t *row, const uint8_t *above, uint8_t *to, in
 
 /* ---- The choice of a filter ---- */
 
-/* Try all filters for this row. Returns the best one, or NONE if it's better to
- * look for the same pixels somewhere before. */
+/* Rows can stay as they are, and the compressor finds pixels which are the same
+ * as others before. Or a filter leaves only small differences, which have short
+ * codes. These functions estimate for one row how much either takes, in eighths
+ * of a bit. The numbers were fitted to the real sizes of many pictures. */
+
+enum { BLOCK = 16 };               /* pixels */
+
+/* One bit for each pixel of a block, from four masks */
+INLINE uint32_t
+pixel_bits(const vec masks[4])
+{
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(masks[0], masks[1]), wasm_i16x8_narrow_i32x4(masks[2], masks[3])));
+}
+
+INLINE uint32_t
+sum_of(vec sums)
+{
+	const vec pairs = wasm_i32x4_add(sums, swap_halves(sums));
+	return wasm_u32x4_extract_lane(pairs, 0) + wasm_u32x4_extract_lane(pairs, 1);
+}
+
+/* The row as it is. New bytes are literals. Each pixel that doesn't continue a
+ * repetition or a copy of the row above needs a match. */
+STEP uint32_t
+plain_cost(const uint8_t *row, const uint8_t *above, int blocks)
+{
+	const vec one = SPLAT8(1);
+	vec changed = wasm_i32x4_const_splat(0);
+	uint32_t matches = 0, left_bits = 0, up_bits = 0;
+	for (int i = 0; i < blocks; i++, row += 4 * BLOCK, above += 4 * BLOCK) {
+		vec left_same[4], up_same[4];
+		for (int k = 0; k < 4; k++) {
+			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4), up = wasm_v128_load(above + 16 * k);
+			left_same[k] = wasm_i32x4_eq(here, left);
+			up_same[k] = wasm_i32x4_eq(here, up);
+			const vec known = wasm_i8x16_eq(here, left) | wasm_i8x16_eq(here, up);
+			changed = wasm_i16x8_add(changed, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, known)));
+		}
+		left_bits = left_bits >> BLOCK | pixel_bits(left_same) << BLOCK;
+		up_bits = up_bits >> BLOCK | pixel_bits(up_same) << BLOCK;
+		const uint32_t continued = (left_bits & left_bits << 1) | (up_bits & up_bits << 1);
+		matches += __builtin_popcount(~continued >> BLOCK);
+	}
+	return 114 + 96 * matches + 40 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(changed));
+}
+
+/* The row with the best filter, which it returns */
 STEP int
-choose_filter(const uint8_t *row, const uint8_t *above, int width)
+best_filter(const uint8_t *row, const uint8_t *above, int blocks, uint32_t *cost)
 {
 	/* log2(1 + x) in eighths of a bit, for 0 to 15, and what the higher bits add */
 	const vec small = KEPT8(0, 8, 13, 16, 19, 21, 22, 24, 25, 27, 28, 29, 30, 30, 31, 32);
 	const vec large = KEPT8(0, 5, 11, 14, 17, 19, 21, 23, 24, 24, 24, 24, 24, 24, 24, 24);
-	const vec nibble = SPLAT8(15), one = SPLAT8(1), zero = wasm_i32x4_const_splat(0);
-	vec sums[FILTERS] = { zero, zero, zero, zero, zero }, changes = zero;
-	/* The sums have 16 bits. */
-	const int blocks = (width - 1) / 4, step = 4 * (1 + blocks / 512);
-	int count = 0;
-	for (int x = 1; x + 4 <= width; x += step, count++) {
-		const vec here = wasm_v128_load(row + 4 * x), left = wasm_v128_load(row + 4 * x - 4);
-		const vec up = wasm_v128_load(above + 4 * x), corner = wasm_v128_load(above + 4 * x - 4);
+	const vec nibble = SPLAT8(15), zero = wasm_i32x4_const_splat(0), one = SPLAT8(1);
+	vec sums[FILTERS] = { zero, zero, zero, zero, zero }, counts[FILTERS] = { zero, zero, zero, zero, zero };
+	uint32_t runs[FILTERS] = { 0 }, bits[FILTERS] = { 0 };
+	for (int i = 0; i < blocks; i++, row += 4 * BLOCK, above += 4 * BLOCK) {
+		vec zeros[FILTERS][4], part[FILTERS] = { zero, zero, zero, zero, zero };
+		for (int k = 0; k < 4; k++) {
+			const vec here = wasm_v128_load(row + 16 * k), left = wasm_v128_load(row + 16 * k - 4);
+			const vec up = wasm_v128_load(above + 16 * k), corner = wasm_v128_load(above + 16 * k - 4);
 #define TRY(filter) do { \
-	const vec size = wasm_i8x16_abs(filtered(filter, here, left, up, corner)); \
+	const vec rest = filtered(filter, here, left, up, corner), size = wasm_i8x16_abs(rest); \
 	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_u16x8_shr(size, 4) & nibble)); \
-	sums[filter] = wasm_i16x8_add(sums[filter], wasm_u16x8_extadd_pairwise_u8x16(cost)); \
+	part[filter] = wasm_i16x8_add(part[filter], wasm_u16x8_extadd_pairwise_u8x16(cost)); \
+	counts[filter] = wasm_i16x8_add(counts[filter], wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, wasm_i8x16_eq(rest, zero)))); \
+	zeros[filter][k] = wasm_i32x4_eq(rest, zero); \
 } while (0)
-		TRY(SUB);
-		TRY(UP);
-		TRY(AVERAGE);
-		TRY(PAETH);
-		const vec same = wasm_i8x16_eq(here, left) | wasm_i8x16_eq(here, up);
-		changes = wasm_i16x8_add(changes, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, same)));
-	}
-	uint32_t least = UINT32_MAX;
-	int best = NONE;
-	for (int i = SUB; i < FILTERS; i++) {
-		uint32_t lanes[4], sum;
-		wasm_v128_store(lanes, wasm_u32x4_extadd_pairwise_u16x8(sums[i]));
-		sum = lanes[0] + lanes[1] + lanes[2] + lanes[3];
-		if (sum < least) {
-			least = sum;
-			best = i;
+			TRY(SUB);
+			TRY(UP);
+			TRY(AVERAGE);
+			TRY(PAETH);
+		}
+		/* Where a pixel without a difference is followed by one with some */
+		for (int j = SUB; j < FILTERS; j++) {
+			sums[j] = wasm_i32x4_add(sums[j], wasm_u32x4_extadd_pairwise_u16x8(part[j]));
+			bits[j] = bits[j] >> BLOCK | pixel_bits(zeros[j]) << BLOCK;
+			runs[j] += __builtin_popcount((~bits[j] & bits[j] << 1) >> BLOCK);
 		}
 	}
-	uint32_t lanes[4];
-	wasm_v128_store(lanes, wasm_u32x4_extadd_pairwise_u16x8(changes));
-	const uint32_t changed = lanes[0] + lanes[1] + lanes[2] + lanes[3];
-	/* Many of the bytes are new, but they are near to what the filter expects. */
-	return least < changed * 16 + (uint64_t) changed * changed * 32 / (16 * count + 1) ? best : NONE;
+	int best = SUB;
+	*cost = UINT32_MAX;
+	uint32_t least = UINT32_MAX;
+	for (int j = SUB; j < FILTERS; j++) {
+		const uint32_t all = 978 + 116 * runs[j] + sum_of(sums[j]) + 30 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(counts[j]));
+		if (sum_of(sums[j]) < least) {
+			*cost = all;
+			least = sum_of(sums[j]);
+			best = j;
+		}
+	}
+	return best;
+}
+
+/* Which filter is the best one for rows like this one? */
+static int
+choose_filter(const uint8_t *row, const uint8_t *above, int width, int before)
+{
+	uint8_t small[2][4 * (BLOCK + 1)];
+	if (width <= BLOCK) {
+		/* Repeat the last pixel. */
+		memcpy(small[0], row, 4 * width);
+		memcpy(small[1], above, 4 * width);
+		for (int i = 4 * width; i < 4 * (BLOCK + 1); i++) {
+			small[0][i] = small[0][i - 4];
+			small[1][i] = small[1][i - 4];
+		}
+		row = small[0];
+		above = small[1];
+		width = BLOCK + 1;
+	}
+	const int blocks = (width - 1) / BLOCK;
+	const uint32_t plain = plain_cost(row + 4, above + 4, blocks);
+	if (plain < 800)
+		return NONE;
+	uint32_t cost;
+	const int best = best_filter(row + 4, above + 4, blocks, &cost);
+	/* Every change of the way costs something as well. */
+	return cost < plain / 16 * (before < 0 ? 16 : before ? 19 : 13) ? best : NONE;
 }
 
 /* ---- Rows ---- */
@@ -436,7 +511,24 @@ write_rows(Writer *w, int y, int n, uint8_t *to)
 	}
 }
 
-enum { GROUP = 8 };            /* rows with the same filter */
+/* Is this row the same as the one above? */
+STEP int
+same_row(const uint8_t *row, const uint8_t *above, int width)
+{
+	int x = 0;
+	for (; x + 16 <= width; x += 16) {
+		const uint8_t *const a = row + 4 * x, *const b = above + 4 * x;
+		if (wasm_v128_any_true((wasm_v128_load(a) ^ wasm_v128_load(b)) | (wasm_v128_load(a + 16) ^ wasm_v128_load(b + 16)) |
+			(wasm_v128_load(a + 32) ^ wasm_v128_load(b + 32)) | (wasm_v128_load(a + 48) ^ wasm_v128_load(b + 48))))
+			return 0;
+	}
+	for (; x < width; x++)
+		if (little32(row + 4 * x) != little32(above + 4 * x))
+			return 0;
+	return 1;
+}
+
+enum { GROUP = 8 };                /* rows with the same filter */
 
 static int
 write_pixels(Writer *w)
@@ -444,27 +536,32 @@ write_pixels(Writer *w)
 	Chunk c;
 	if (!start_chunk(&c, IDAT, w->out))
 		return 0;
-	deflate_start(w->deflater, w->row + 1, w->unit, c.crc);
+	deflate_start(w->deflater, w->row + 1, w->unit, c.crc, w->out);
 	/* A few rows at once are in the fastest memory. */
-	const int usual = 16384 / (w->row + 1), step = usual > 1 ? usual : 1;
-	const size_t stride = 4 * (size_t) w->from->w;
+	const int usual = 16384 / (w->row + 1), step = usual > GROUP ? GROUP : usual > 1 ? usual : 1;
+	const int width = w->from->w, height = w->from->h;
+	const size_t stride = 4 * (size_t) width;
 	w->filter = NONE;
-	for (int y = 0, n; y < w->from->h; y += n) {
-		n = w->from->h - y < step ? w->from->h - y : step;
-		if (w->kind != PALETTE) {
-			const int group = GROUP - y % GROUP;
-			n = n < group ? n : group;
-			if (group == GROUP && y + 1 < w->from->h) {
-				const int middle = y + GROUP / 2 < w->from->h ? y + GROUP / 2 : w->from->h - 1;
-				const uint8_t *const row = w->from->pixels + middle * stride;
-				w->filter = choose_filter(row, row - stride, w->from->w);
-			}
+	for (int y = 0, chosen = -GROUP, n; y < height; y += n) {
+		const uint8_t *const row = w->from->pixels + y * stride;
+		if (y && same_row(row, row - stride, width)) {
+			n = 1;
+			if (!deflate_same_row(w->deflater, UP))
+				return 0;
+			continue;
+		}
+		for (n = 1; n < step && y + n < height && !same_row(row + n * stride, row + (n - 1) * stride, width);)
+			n++;
+		if (w->kind != PALETTE && y - chosen >= GROUP && y + n / 2) {
+			const uint8_t *const middle = row + n / 2 * stride;
+			w->filter = choose_filter(middle, middle - stride, width, chosen < 0 ? -1 : w->filter);
+			chosen = y;
 		}
 		write_rows(w, y, n, deflate_room(w->deflater, n * (w->row + 1)));
-		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? ZEROS : EVERYTHING, w->out))
+		if (!deflate_push(w->deflater, n * (w->row + 1), w->filter ? FILTERED : PLAIN))
 			return 0;
 	}
-	if (!deflate_end(w->deflater, w->out))
+	if (!deflate_end(w->deflater))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
 	return end_chunk(&c, w->out);
@@ -491,14 +588,14 @@ write_profile(Writer *w)
 	if (!start_chunk(&c, ICCP, w->out) || !output_write(w->out, start, 5))
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
-	deflate_start(w->deflater, 1 << 30, 1, c.crc);
+	deflate_start(w->deflater, 1 << 30, 1, c.crc, w->out);
 	for (size_t i = 0, n; i < w->from->profile_size; i += n) {
 		n = w->from->profile_size - i < 1 << 14 ? w->from->profile_size - i : 1 << 14;
 		memcpy(deflate_room(w->deflater, n), w->from->profile + i, n);
-		if (!deflate_push(w->deflater, n, EVERYTHING, w->out))
+		if (!deflate_push(w->deflater, n, PLAIN))
 			return 0;
 	}
-	if (!deflate_end(w->deflater, w->out))
+	if (!deflate_end(w->deflater))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
 	return end_chunk(&c, w->out);

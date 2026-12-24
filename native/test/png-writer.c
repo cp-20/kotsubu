@@ -47,6 +47,16 @@ stop(png_structp png, png_const_charp message)
 	longjmp(broken, 1);
 }
 
+/* libpng reads a profile in parts of 1024 bytes. If only the end of the data is
+ * in the last one, it says that this is too much. check_chunks() looks at the
+ * whole data. */
+static void
+warn(png_structp png, png_const_charp message)
+{
+	if (strcmp(message, "iCCP: extra compressed data"))
+		stop(png, message);
+}
+
 static void
 next_bytes(png_structp png, png_bytep to, size_t n)
 {
@@ -57,13 +67,13 @@ next_bytes(png_structp png, png_bytep to, size_t n)
 	f->at += n;
 }
 
-/* The pixels as BGRA, and whether the profile is the same. A warning is an
- * error as well. */
+/* The pixels as BGRA, and whether the profile is the same. Other warnings are
+ * errors as well. */
 static uint8_t *
 read_file(File f, const PngPicture *p)
 {
 	uint8_t *const pixels = malloc((size_t) p->w * p->h * 4);
-	png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, stop, stop);
+	png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, stop, warn);
 	png_infop info = png_create_info_struct(png);
 	why[0] = 0;
 	if (!setjmp(broken)) {
@@ -139,6 +149,11 @@ check_chunks(const uint8_t *data, size_t size, const PngPicture *p)
 			if (n != 25 || d[10] || d[11] || d[12] || (p->channels && bits != 32))
 				fail("a wrong header");
 			kinds[d[9]]++;
+		}
+		else if (chunk_type(c) == ICCP) {
+			if (n < 17 || memcmp(d, "ICC\0", 5))
+				fail("a wrong start of the profile");
+			check_stream(d + 5, n - 17, p->profile_size);
 		}
 		else if (chunk_type(c) == PLTE)
 			colors = (n - 12) / 3;
