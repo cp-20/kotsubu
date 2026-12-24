@@ -5,7 +5,6 @@
 
 #ifdef CBMC
 #define PROMISE(...) UNCHECKED(__VA_ARGS__)
-#define LOOP(...) UNCHECKED(__VA_ARGS__)
 /* What a promise itself reads and calculates isn't checked, only the code is. If
  * something isn't there, its value is unknown. So a function can't prove
  * anything about it, and its callers learn nothing. The checks would take most
@@ -15,10 +14,19 @@
 	_Pragma("CPROVER check disable \"pointer-overflow\"") _Pragma("CPROVER check disable \"bounds\"") \
 	_Pragma("CPROVER check disable \"signed-overflow\"") _Pragma("CPROVER check disable \"undefined-shift\"") \
 	_Pragma("CPROVER check disable \"div-by-zero\"") __VA_ARGS__ _Pragma("CPROVER check pop")
+#ifdef OUTLINE
+/* prove.py lists all functions of a file first, and what each one writes. With
+ * everything else, this list can have a gigabyte. */
+#define LOOP(...)
+#define needs(...) __CPROVER_requires(1)
+#define gives(...) __CPROVER_ensures(1)
+#else
+#define LOOP(...) UNCHECKED(__VA_ARGS__)
 /* Callers have to make sure of this. */
 #define needs(...) __CPROVER_requires(__VA_ARGS__)
 /* This is true afterwards. */
 #define gives(...) __CPROVER_ensures(__VA_ARGS__)
+#endif
 /* Nothing else changes. */
 #define writes(...) __CPROVER_assigns(__VA_ARGS__)
 /* This memory is given back. */
@@ -67,7 +75,12 @@
  * number, and it stays the same. What is proven for that one is true for all
  * of them, so this may not be negated. anything(i) declares it before. */
 #define whichever(i, n, ...) (i < 0 || i >= (n) || (__VA_ARGS__))
+#ifdef OUTLINE
+/* These files need the whole list. */
+#define anything(i) extern int i; const int anything_##i = 1
+#else
 #define anything(i) extern int i
+#endif
 /* For functions that look something up in such a table, in needs(): their own
  * proof looks at i = x. That's enough, since their callers prove the rest of
  * needs() for each i. It takes "Proof: choose" in the comment before the

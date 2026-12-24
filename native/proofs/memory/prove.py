@@ -67,12 +67,17 @@ class Unit:
         self.path = path
         self.functions, self.promises, self.about, self.calls, self.pointers, self.error = {}, {}, {}, {}, set(), None
         out = WORK / (re.sub(r"\W", "-", str(path.relative_to(NATIVE))) + ".goto")
-        code, text = run([*COMPILE, "-c", path, "-o", out])
-        if code:
-            self.error = "\n".join([l for l in text.splitlines() if "error" in l][:5]) or text[-500:]
-            return
-        code, text = run(["cbmc", "--show-symbol-table", "--json-ui", out])
-        table = next(x for x in json.loads(text) if "symbolTable" in x)["symbolTable"]
+        # The outline has everything except needs() and gives(). Only numbers from
+        # anything() matter there.
+        for outline in ["-DOUTLINE"], []:
+            code, text = run([*COMPILE, *outline, "-c", path, "-o", out])
+            if code:
+                self.error = "\n".join([l for l in text.splitlines() if "error" in l][:5]) or text[-500:]
+                return
+            code, text = run(["cbmc", "--show-symbol-table", "--json-ui", out])
+            table = next(x for x in json.loads(text) if "symbolTable" in x)["symbolTable"]
+            if not any(name.startswith("anything_") for name in table):
+                break
         for name, symbol in table.items():
             if symbol["type"].get("id") != "code" or symbol["isType"]:
                 continue
