@@ -654,32 +654,55 @@ clip_canvas(Canvas *c, const Canvas *shape)
 
 /* ---- Colors ---- */
 
-/* The brightest values that become 0, 1, 2, ... */
-static uint8_t to_linear[256], to_srgb[256];
+/* Values between sRGB and linear RGB: from 0 to 1 in equal steps, and for all
+ * bytes. */
+enum { CURVE_STEPS = 1024 };
+typedef struct {
+	float curve[CURVE_STEPS + 2];
+	uint8_t bytes[256];
+} Curve;
+static Curve to_linear, to_srgb;
+
+static float
+curve_at(const Curve *c, float v)
+{
+	const float place = v * CURVE_STEPS;
+	const int step = limited(place, CURVE_STEPS);
+	return c->curve[step] + (c->curve[step + 1] - c->curve[step]) * (place - (float) step);
+}
 
 static void
-make_tables(void)
+make_curves(void)
 {
-	if (to_linear[255])
+	if (to_linear.bytes[255])
 		return;
+	for (int i = 0; i < CURVE_STEPS + 2; i++) {
+		to_linear.curve[i] = (float) linear_part((double) i / CURVE_STEPS);
+		to_srgb.curve[i] = (float) srgb_part((double) i / CURVE_STEPS);
+	}
 	for (int i = 0; i < 256; i++) {
-		to_linear[i] = (uint8_t) (linear_part(i / 255.) * 255 + 0.5);
-		to_srgb[i] = (uint8_t) (srgb_part(i / 255.) * 255 + 0.5);
+		to_linear.bytes[i] = (uint8_t) (linear_part(i / 255.) * 255 + 0.5);
+		to_srgb.bytes[i] = (uint8_t) (srgb_part(i / 255.) * 255 + 0.5);
 	}
 }
 
 static void
-convert(uint32_t *pixels, size_t count, const uint8_t table[256])
+convert(uint32_t *pixels, size_t count, const Curve *c)
 {
 	uint32_t last = 0, result = 0;
 	for (size_t i = 0; i < count; i++) {
 		const uint32_t p = pixels[i], alpha = p >> 24;
 		if (p != last) {
 			last = p;
-			result = p & 255u << 24;
-			for (int k = 0; k < 3; k++) {
-				const uint32_t straight = alpha ? ((p >> 8 * k & 255) * 255 + alpha / 2) / alpha : 0;
-				result |= part_of(table[straight < 255 ? straight : 255], alpha) << 8 * k;
+			if (alpha == 255) {
+				result = c->bytes[p & 255] | (uint32_t) c->bytes[p >> 8 & 255] << 8 | (uint32_t) c->bytes[p >> 16 & 255] << 16 | 255u << 24;
+			} else if (p & 0xffffff) {
+				const float a = (float) alpha;
+				result = p & 255u << 24;
+				for (int k = 0; k < 3; k++)
+					result |= (uint32_t) limited(curve_at(c, (float) (p >> 8 * k & 255) / a) * a + 0.5f, (int) alpha) << 8 * k;
+			} else {
+				result = p;
 			}
 		}
 		pixels[i] = result;
@@ -689,15 +712,15 @@ convert(uint32_t *pixels, size_t count, const uint8_t table[256])
 void
 make_linear(uint32_t *pixels, size_t count)
 {
-	make_tables();
-	convert(pixels, count, to_linear);
+	make_curves();
+	convert(pixels, count, &to_linear);
 }
 
 void
 make_srgb(uint32_t *pixels, size_t count)
 {
-	make_tables();
-	convert(pixels, count, to_srgb);
+	make_curves();
+	convert(pixels, count, &to_srgb);
 }
 
 void

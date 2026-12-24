@@ -768,6 +768,56 @@ is_single(const Style *style, const Node *n)
 	return is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE);
 }
 
+/* Take a transform apart: `straight` only scales and moves, and `rest` comes
+ * after it. Returns whether that is possible. */
+static int
+split_matrix(const Transform *m, Transform *straight, Transform *rest)
+{
+	*straight = *m;
+	*rest = unchanged;
+	if (!m->b && !m->c && m->a > 0 && m->d > 0)
+		return 1;
+	const double across = scale_across(m), down = scale_down(m);
+	Transform inverse;
+	*rest = (Transform) { m->a / across, m->b / across, m->c / down, m->d / down, 0, 0 };
+	if (!(across > 0 && down > 0) || !invert(rest, &inverse))
+		return 0;
+	*straight = combine(&inverse, m);
+	straight->a = across;
+	straight->d = down;
+	straight->b = straight->c = 0;
+	return 1;
+}
+
+/* Put a layer on a canvas, after a transform. */
+static void
+add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t alpha, int mode)
+{
+	if (!memcmp(m, &unchanged, sizeof(*m))) {
+		add_canvas(c, layer, alpha, mode);
+		return;
+	}
+	const Area a = layer->all;
+	const Transform place = { 1, 0, 0, 1, a.left, a.top }, all = combine(m, &place);
+	const Box box = { 0, 0, a.right - a.left, a.bottom - a.top }, moved = move_box(&all, &box);
+	Ink ink = { .kind = INK_PICTURE, .opacity = 1, .pixels = layer->pixels, .width = a.right - a.left, .height = a.bottom - a.top, .smooth = SMOOTH_LINEAR };
+	Canvas turned;
+	Outline edge = { 0 };
+	outline_box(&edge, 0, 0, box.right, box.bottom, 0, 0);
+	if (no_area(a) || !invert(&all, &ink.place)) {
+		close_outline(&edge);
+		return;
+	}
+	if (open_canvas(&turned, common_area(area_of(&moved), c->open)) && !edge.failed) {
+		paint(&turned, &s->brush, &(Shape) { .outline = &edge, .place = all }, &ink);
+		add_canvas(c, &turned, alpha, mode);
+	} else {
+		fail(s, 413);
+	}
+	close_canvas(&turned);
+	close_outline(&edge);
+}
+
 void
 draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 {
@@ -789,29 +839,58 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	Place alone = place;
 	alone.matrix = unchanged;
 	draw_content(s, &size, number, &alone);
+
+	/* Filters work on a layer that isn't turned. */
+	Filter filter = { 0 };
+	Transform rest = unchanged;
+	if (filtered) {
+		const int found = split_matrix(&here->matrix, &place.matrix, &rest) ? open_filter(s, &filter, &place, &size.object) : FILTER_BROKEN;
+		if (found == FILTER_BROKEN) {
+			close_filter(&filter);
+			return;
+		}
+		if (found == FILTER_NONE) {
+			place.matrix = here->matrix;
+			rest = unchanged;
+		}
+	}
+	const Box *drawn = filter.count ? &filter.region : &size.drawn;
 	if (!t->canvas) {
-		const Box object = move_box(&here->matrix, &size.object), drawn = move_box(&here->matrix, &size.drawn);
+		const Box object = move_box(&here->matrix, &size.object), all = move_box(&here->matrix, drawn);
 		add_box(&t->object, &object);
-		add_box(&t->drawn, &drawn);
+		add_box(&t->drawn, &all);
+		close_filter(&filter);
 		return;
 	}
-	const Box moved = move_box(&here->matrix, &size.drawn);
-	const Area area = common_area(area_of(&moved), t->canvas->open);
-	if (no_area(area) || !(opacity > 0) || s->status)
-		return;
-	Canvas layer;
-	if (open_canvas(&layer, area)) {
+	const Box moved = move_box(&place.matrix, drawn);
+	Area open = t->canvas->open;
+	Transform back;
+	if (memcmp(&rest, &unchanged, sizeof(rest)) && invert(&rest, &back)) {
+		const Box all = move_box(&back, &(Box) { open.left - 1, open.top - 1, open.right + 1, open.bottom + 1 });
+		open = area_of(&all);
+	}
+	Area area = common_area(area_of(&moved), open);
+	const int visible = !no_area(area) && opacity > 0 && !s->status;
+	if (visible && filter.count)
+		area = plan_filter(s, &filter, &size.drawn, area);
+	Canvas layer = { 0 };
+	if (visible && open_canvas(&layer, area)) {
 		Target inner = { .canvas = &layer, .clip = t->clip };
-		draw_content(s, &inner, number, &place);
+		if (!no_area(area))
+			draw_content(s, &inner, number, &place);
+		if (filter.count)
+			run_filter(s, &filter, &layer);
 		if (clip)
-			clip_layer(s, &layer, clip, here, &size.object);
+			clip_layer(s, &layer, clip, &place, &size.object);
 		if (style->mask && !t->clip)
-			mask_layer(s, &layer, style->mask, here, &size.object);
-		add_canvas(t->canvas, &layer, (uint32_t) limited(opacity * 255 + 0.5, 255), t->clip ? BLEND_NORMAL : style->blend);
-	} else {
+			mask_layer(s, &layer, style->mask, &place, &size.object);
+		if (!s->status)
+			add_layer(s, t->canvas, &layer, &rest, (uint32_t) limited(opacity * 255 + 0.5, 255), t->clip ? BLEND_NORMAL : style->blend);
+	} else if (visible) {
 		fail(s, 413);
 	}
 	close_canvas(&layer);
+	close_filter(&filter);
 }
 
 void

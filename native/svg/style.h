@@ -75,6 +75,9 @@ void find_style(const Sheet *s, const Document *d, uint32_t number, const Style 
 
 /* The node that a value like "url(#name)" links to, or 0 */
 uint32_t linked_node(const Document *d, Range value);
+/* The name in such a value, at the start of a text. Returns whether there is
+ * one. */
+int read_link(Text *t, Range *name);
 /* A number with a unit. `size` is the one of the font. */
 int read_length(Text *t, double size, Length *l);
 /* Set *which to the position of a value in such a list as "butt round square",

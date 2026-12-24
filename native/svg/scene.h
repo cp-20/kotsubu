@@ -86,6 +86,15 @@ int find_word(const Scene *s, const Node *n, int name, const char *words, int mi
 uint32_t find_link(const Scene *s, const Node *n);
 int find_transform(const Scene *s, const Node *n, int name, Transform *m);
 
+/* Gradients, patterns and filters can link to others, and take over what they
+ * don't say themselves. This is the next one, or NULL. */
+enum { MOST_LINKS = 32 };
+const Node *next_owner(const Scene *s, const Node *n);
+/* A length from the first of them that has a valid one. Coordinates of a
+ * gradient are only from the same kind. */
+void take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v);
+int take_word(const Scene *s, const Node *n, int name, const char *words, int missing);
+
 int find_view_box(const Scene *s, const Node *n, Box *box);
 /* How the content of a view box gets into an area with this size */
 Transform fit_view_box(const Scene *s, const Node *n, const Box *box, double width, double height);
@@ -130,6 +139,30 @@ void draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, cons
 void draw_markers(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, double width);
 void draw_text(Scene *s, Target *t, uint32_t number, const Place *here);
 void draw_image(Scene *s, Target *t, uint32_t number, const Place *here);
+
+/* ---- Filters ---- */
+
+typedef struct Step Step;
+/* All filters of an element, one after another */
+typedef struct {
+	Step *steps;
+	int count, most;
+	Place place;                /* of the element. Its matrix only scales and moves. */
+	Box object;                 /* around its shapes */
+	Box region;                 /* what the filters can change, in user space */
+	int failed;
+} Filter;
+
+enum { FILTER_NONE, FILTER_READY, FILTER_BROKEN };
+/* Read what the style of an element says. It isn't drawn at all if its filter
+ * is broken. Call close_filter() in any case. */
+int open_filter(Scene *s, Filter *f, const Place *here, const Box *object);
+void close_filter(Filter *f);
+/* Which pixels of the element are needed for those in an area of the result.
+ * All of them are in the box `drawn`. */
+Area plan_filter(Scene *s, Filter *f, const Box *drawn, Area wanted);
+/* Replace these pixels by the result. */
+void run_filter(Scene *s, Filter *f, Canvas *layer);
 
 /* ---- Clipping ---- */
 

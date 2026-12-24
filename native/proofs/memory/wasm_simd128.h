@@ -23,6 +23,18 @@ wasm_v128_load(const void *p)
 	return ((const Loose *) p)->v;
 }
 
+/* Eight bytes as larger numbers */
+static inline v128_t
+wasm_u16x8_load8x8(const void *p)
+{
+	uint8_t from[8];
+	memcpy(from, p, 8);
+	v128_t v;
+	for (int i = 0; i < 8; i++)
+		v.h[i] = from[i];
+	return v;
+}
+
 static inline v128_t
 wasm_v128_load32_zero(const void *p)
 {
@@ -72,6 +84,20 @@ wasm_i8x16_splat(int8_t x)
 	return EACH(16, b, (uint8_t) x);
 }
 
+#define wasm_i8x16_const_splat(x) wasm_i8x16_splat(x)
+
+static inline v128_t
+wasm_i32x4_make(int32_t a, int32_t b, int32_t c, int32_t d)
+{
+	return (v128_t) { .w = { (uint32_t) a, (uint32_t) b, (uint32_t) c, (uint32_t) d } };
+}
+
+static inline v128_t
+wasm_f32x4_make(float a, float b, float c, float d)
+{
+	return (v128_t) { .f = { a, b, c, d } };
+}
+
 static inline v128_t
 wasm_f32x4_splat(float x)
 {
@@ -110,6 +136,40 @@ wasm_i8x16_add(v128_t a, v128_t b)
 }
 
 static inline v128_t
+wasm_u8x16_add_sat(v128_t a, v128_t b)
+{
+	return EACH(16, b, (uint8_t) (a.b[i] + b.b[i] < 255 ? a.b[i] + b.b[i] : 255));
+}
+
+static inline v128_t
+wasm_u8x16_min(v128_t a, v128_t b)
+{
+	return EACH(16, b, a.b[i] < b.b[i] ? a.b[i] : b.b[i]);
+}
+
+static inline v128_t
+wasm_u8x16_max(v128_t a, v128_t b)
+{
+	return EACH(16, b, a.b[i] > b.b[i] ? a.b[i] : b.b[i]);
+}
+
+/* The product of numbers in units of 1/32768, rounded */
+static inline v128_t
+wasm_i16x8_q15mulr_sat(v128_t a, v128_t b)
+{
+	return EACH(8, h, ({
+		const int32_t v = (a.h[i] * b.h[i] + 0x4000) >> 15;
+		(int16_t) (v < INT16_MAX ? v : INT16_MAX);
+	}));
+}
+
+static inline v128_t
+wasm_i16x8_shl(v128_t a, uint32_t bits)
+{
+	return EACH(8, h, (int16_t) (uint16_t) ((uint16_t) a.h[i] << (bits & 15)));
+}
+
+static inline v128_t
 wasm_u16x8_shr(v128_t a, uint32_t bits)
 {
 	return EACH(8, h, (int16_t) ((uint16_t) a.h[i] >> (bits & 15)));
@@ -131,6 +191,12 @@ static inline v128_t
 wasm_u16x8_extend_low_u8x16(v128_t a)
 {
 	return EACH(8, h, a.b[i]);
+}
+
+static inline v128_t
+wasm_u16x8_extend_high_u8x16(v128_t a)
+{
+	return EACH(8, h, a.b[i + 8]);
 }
 
 static inline v128_t
@@ -165,6 +231,16 @@ wasm_i8x16_shuffle_(v128_t a, v128_t b, const uint8_t from[16])
 }
 #define wasm_i8x16_shuffle(a, b, ...) wasm_i8x16_shuffle_(a, b, (const uint8_t[16]) { __VA_ARGS__ })
 
+static inline v128_t
+wasm_i32x4_shuffle(v128_t a, v128_t b, int i, int k, int m, int n)
+{
+	const int from[4] = { i, k, m, n };
+	v128_t v;
+	for (int j = 0; j < 4; j++)
+		v.w[j] = from[j] & 4 ? b.w[from[j] & 3] : a.w[from[j] & 3];
+	return v;
+}
+
 #define wasm_i32x4_extract_lane(a, i) ((int32_t) (a).w[i])
 #define wasm_f32x4_extract_lane(a, i) ((a).f[i])
 
@@ -185,6 +261,18 @@ static inline v128_t
 wasm_f32x4_add(v128_t a, v128_t b)
 {
 	return EACH(4, f, a.f[i] + b.f[i]);
+}
+
+static inline v128_t
+wasm_f32x4_sub(v128_t a, v128_t b)
+{
+	return EACH(4, f, a.f[i] - b.f[i]);
+}
+
+static inline v128_t
+wasm_f32x4_abs(v128_t a)
+{
+	return EACH(4, w, a.w[i] & INT32_MAX);
 }
 
 static inline v128_t
@@ -209,6 +297,19 @@ static inline v128_t
 wasm_f32x4_max(v128_t a, v128_t b)
 {
 	return EACH(4, f, isnan(a.f[i]) || a.f[i] > b.f[i] ? a.f[i] : b.f[i]);
+}
+
+/* These take a if one of them is no number. */
+static inline v128_t
+wasm_f32x4_pmin(v128_t a, v128_t b)
+{
+	return EACH(4, f, b.f[i] < a.f[i] ? b.f[i] : a.f[i]);
+}
+
+static inline v128_t
+wasm_f32x4_pmax(v128_t a, v128_t b)
+{
+	return EACH(4, f, a.f[i] < b.f[i] ? b.f[i] : a.f[i]);
 }
 
 static inline v128_t

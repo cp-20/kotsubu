@@ -114,8 +114,7 @@ set_spacing(const Document *d, Range value, double size, Length *l)
 		*l = (Length) { 0, 0 };
 }
 
-/* Read "url(#name)". */
-static int
+int
 read_link(Text *t, Range *name)
 {
 	skip_spaces(t);

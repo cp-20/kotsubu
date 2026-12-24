@@ -2,7 +2,44 @@
 #include "scene.h"
 #include <stdlib.h>
 
-enum { MOST_LINKS = 32, FALLBACK = -1 };
+enum { FALLBACK = -1 };
+
+/* ---- Links to others of the same kind ---- */
+
+static int
+is_gradient(int kind)
+{
+	return kind == E_LINEAR_GRADIENT || kind == E_RADIAL_GRADIENT;
+}
+
+const Node *
+next_owner(const Scene *s, const Node *n)
+{
+	const Node *next = node_at(s->document, find_link(s, n));
+	return (is_gradient(n->kind) && is_gradient(next->kind)) || ((n->kind == E_PATTERN || n->kind == E_FILTER) && next->kind == n->kind) ? next : NULL;
+}
+
+void
+take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v)
+{
+	const int kind = n->kind;
+	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n))
+		if (n->kind == kind && find_unit(s, p, n, name, way, box, v))
+			return;
+}
+
+int
+take_word(const Scene *s, const Node *n, int name, const char *words, int missing)
+{
+	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n)) {
+		const int word = find_word(s, n, name, words, UINT8_MAX);
+		if (word != UINT8_MAX)
+			return word;
+	}
+	return missing;
+}
+
+/* ---- Colors ---- */
 
 void
 close_ink(Ink *ink)
@@ -19,43 +56,6 @@ fill_ink(Ink *ink, uint32_t color, double opacity)
 	ink->kind = INK_COLOR;
 	ink->color = with_opacity(color, opacity);
 	return ink->color != 0;
-}
-
-static int
-is_gradient(int kind)
-{
-	return kind == E_LINEAR_GRADIENT || kind == E_RADIAL_GRADIENT;
-}
-
-/* Gradients and patterns can link to others, and take over what they don't say
- * themselves. Returns the next one, or NULL. */
-static const Node *
-next_owner(const Scene *s, const Node *n)
-{
-	const Node *next = node_at(s->document, find_link(s, n));
-	return (is_gradient(n->kind) && is_gradient(next->kind)) || (n->kind == E_PATTERN && next->kind == E_PATTERN) ? next : NULL;
-}
-
-/* A length from the first of them that has a valid one. Coordinates of a
- * gradient are only from the same kind. */
-static void
-take_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v)
-{
-	const int kind = n->kind;
-	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n))
-		if (n->kind == kind && find_unit(s, p, n, name, way, box, v))
-			return;
-}
-
-static int
-take_word(const Scene *s, const Node *n, int name, const char *words, int missing)
-{
-	for (int i = 0; n && i < MOST_LINKS; i++, n = next_owner(s, n)) {
-		const int word = find_word(s, n, name, words, UINT8_MAX);
-		if (word != UINT8_MAX)
-			return word;
-	}
-	return missing;
 }
 
 /* Apply a transform to m. It turns around the origin that belongs to the same
