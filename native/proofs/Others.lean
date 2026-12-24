@@ -1,4 +1,5 @@
 import Memory
+import Allocation
 
 /- Proofs of the claims about the smaller file, and about the dictionary of a GIF
    file -/

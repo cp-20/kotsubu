@@ -276,9 +276,9 @@ structure Allocation : Prop where
   /-- The heap never goes past the end of the memory. -/
   inside : ∀ (start : Moment) (calls : List Call), New start → (start.after calls).heap.finish ≤ memory
   /-- Nothing needs more than what counts: the heap is never larger than the largest sum
-      up to now, and 100 bytes. -/
+      up to now, and 128 bytes. -/
   cost : ∀ (start : Moment) (calls : List Call), New start →
-    (start.after calls).heap.finish ≤ start.heap.first + 100 + start.peak calls
+    (start.after calls).heap.finish ≤ start.heap.first + 128 + start.peak calls
   /-- What is over doesn't matter any more. If all blocks are free that the code requested
       since a moment, then not more counts than at that moment, however large they were
       and wherever they had their place. -/
@@ -325,7 +325,8 @@ def Enough (stage : Stage Nat) : Prop :=
   ∀ (start : Moment) (calls : List Call) (bytes : Nat), Starts stage start →
     let now := start.after calls
     now.sum + bytes + 40 ≤ stage.most → bytes ≤ stage.largest →
-    (now.heap.request 8 bytes).1 ≠ none ∧ ∀ address, (now.heap.reallocate address bytes).1 ≠ none
+    (now.heap.request 8 bytes).1 ≠ none ∧
+    ∀ address, now.heap.has address → (now.heap.reallocate address bytes).1 ≠ none
 
 /-- The memory is enough for reading a file and resizing its picture. This starts in a new
     instance. The plan isn't empty: it has room for the file and the result at least. -/
@@ -471,12 +472,12 @@ structure Dictionary : Prop where
 
 /- ---- All of them ---- -/
 
-/-- Everything that is proven, see All.lean. `Allocation` and `Memories` are not among it
-    yet. -/
+/-- Everything that is proven, see All.lean. `Memories` is not among it yet. -/
 structure All : Prop where
   sizes : Sizes
   exact : Exact
   inPlace : InPlace
+  allocation : Allocation
   smaller : Smaller
   dictionary : Dictionary
 

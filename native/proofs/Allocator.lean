@@ -156,11 +156,19 @@ def Heap.claim (h : Heap) (bytes : Nat) : Option Heap :=
       | _ => h.regions ++ [⟨more, .free h.clock⟩]
     clock := h.clock + 1 }
 
-/-- Grow for a block that doesn't fit anywhere. -/
+/-- The address of the last region, if a block fits in there. The search can miss it. -/
+def Heap.atEnd (h : Heap) (align room : Nat) : Option Nat :=
+  match h.regions.getLast? with
+  | some ⟨size, .free _⟩ =>
+    let address := h.first + total h.regions - size
+    if fits align room address size then some address else none
+  | _ => none
+
+/-- Grow for a block that doesn't fit into the last region. -/
 def Heap.grow (h : Heap) (align room : Nat) : Option Heap :=
   let bytes := room + 48 + if 8 < align then align else 0
   h.claim (match h.regions.getLast? with
-    | some ⟨size, .free _⟩ => if size < bytes then max (bytes - size) 32 else bytes
+    | some ⟨size, .free _⟩ => bytes - size
     | _ => bytes)
 
 /-- Put a block into the free region at `target`. The bytes before it, which the
@@ -187,9 +195,10 @@ def Heap.searchLast (h : Heap) (align room : Nat) : Option Nat :=
 def Heap.find (h : Heap) (align room : Nat) : Option Nat × Heap :=
   match h.search align room with
   | (some target, h) => (some target, h)
-  | (none, h) => match h.grow align room with
-    | some larger => larger.search align room
-    | none => (h.searchLast align room, h)
+  | (none, h) => match h.atEnd align room, h.grow align room with
+    | some target, _ => (some target, h)
+    | none, some larger => larger.search align room
+    | none, none => (h.searchLast align room, h)
 
 /-- malloc(), and memalign() if the alignment is a higher power of two than 8. The
     result has the address of the block, or none, and the heap afterwards. -/
@@ -256,13 +265,25 @@ def missing (target size : Nat) : Nat → List Region → Option Nat
       | _ => none
     else missing target size (address + r.size) rest
 
+/-- Grow for a block at the end of the heap that gets another size. -/
+def Heap.grown (h : Heap) (target bytes : Nat) : Option Heap :=
+  match missing target (payload bytes + 8) h.first h.regions with
+  | some more => if 0 < more then h.claim (max more 32) else none
+  | none => none
+
+/-- Whether there is a block with this address -/
+def holds (target : Nat) : Nat → List Region → Bool
+  | _, [] => false
+  | address, r :: rest => r.has address target || holds target (address + r.size) rest
+
+def Heap.has (h : Heap) (target : Nat) : Bool := holds target h.first h.regions
+
 /-- realloc() for a block and at least one byte. If there is no memory, the block stays
-    as it is. -/
+    as it is. Like free(), this does nothing here if there is no block with this address,
+    which would be a fault of the code. -/
 def Heap.reallocate (h : Heap) (target bytes : Nat) : Option Nat × Heap :=
-  let larger := match missing target (payload bytes + 8) h.first h.regions with
-    | some more => if 0 < more then h.claim (max more 32) else none
-    | none => none
-  match h.resize target bytes, larger.bind (·.resize target bytes) with
+  if !h.has target then (none, h) else
+  match h.resize target bytes, (h.grown target bytes).bind (·.resize target bytes) with
   | some same, _ => (some target, same)
   | none, some same => (some target, same)
   | none, none => match h.request 8 bytes with

@@ -70,6 +70,6 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-
     -ltiff -ljpeg -lpng -lz -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap,--wrap=WebPEncode,--wrap=WebPPictureImportRGB,--wrap=WebPPictureImportRGBA \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
-    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
+    -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
     -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs"
 wc -c "$out"/raster.{wasm,mjs}

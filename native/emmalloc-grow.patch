@@ -1,27 +1,31 @@
 Use the free space at the end of the memory when it grows. emmalloc claims the
-whole size of a new block, even if only a part of that is missing. Also let the
-last block grow in its place instead of moving it.
+whole size of a new block, even if only a part of that is missing, or nothing.
+Also let the last block grow in its place instead of moving it.
 
 --- a/system/lib/emmalloc.c
 +++ b/system/lib/emmalloc.c
-@@ -790,6 +790,16 @@
+@@ -790,6 +790,20 @@
      numBytesToClaim += alignment;
    }
    assert(numBytesToClaim > size); // 32-bit wraparound should not happen here, allocation size has been validated above!
 +  if (listOfAllRegions && (uint8_t*)_sbrk64(0) == listOfAllRegions->endPtr) {
-+    // Before the end is a sentinel, and before that the last region.
-+    // claim_more_memory() extends it if it is free.
++    // The last region is in front of a sentinel. The search can miss it if there are others
++    // of about the same size.
 +    Region *last = prev_region(prev_region((Region*)listOfAllRegions->endPtr));
-+    if (region_is_free(last) && last->size < numBytesToClaim) {
++    if (region_is_free(last)) {
++      void *ptr = attempt_allocate(last, alignment, size);
++      if (ptr) {
++        return ptr;
++      }
++      // claim_more_memory() extends it. At least 40 bytes are missing, so that the new
++      // sentinel doesn't overlap the old one.
 +      numBytesToClaim -= last->size;
-+      // The new sentinel must not overlap the old one.
-+      numBytesToClaim = MAX(numBytesToClaim, 2*sizeof(Region));
 +    }
 +  }
    bool success = claim_more_memory(numBytesToClaim);
    if (success) {
      // Recurse back to itself to try again
-@@ -990,9 +1000,25 @@
+@@ -990,9 +1004,25 @@
    return 0;
  }
  

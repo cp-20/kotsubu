@@ -6,6 +6,7 @@ theorem Kotsubu.proven : Claims.All where
   sizes := Proofs.sizes
   exact := Proofs.exact
   inPlace := Proofs.in_place
+  allocation := Proofs.allocation
   smaller := Proofs.smaller
   dictionary := Proofs.dictionary
 

@@ -10,7 +10,7 @@ import { instantiate } from "../dist/engine/modules.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import * as plans from "./memory-plans.mjs";
 
-const page = 65536, whole = 64 << 20;
+const { max } = Math, page = 65536, whole = 64 << 20;
 const glue = readFileSync(new URL("../dist/wasm/raster.mjs", import.meta.url), "utf8");
 const wasm = readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url));
 
@@ -54,45 +54,44 @@ async function limited(bytes) {
     return () => instantiate(...smaller.get(pages));
 }
 
-test("malloc uses gaps, and only fails if there is no room anywhere", async () => {
-    const limit = 4 << 20, v = await (await limited(limit))();
-    const base = v._malloc(1);
-    assert(base <= plans.firstAddress);
-    v._free(base);
-    // A block has a few bytes in front of it, and maybe some behind it which
-    // are too few for another one.
-    const extra = 32, blocks = [];
-    let seed = 1, refused = 0, reused = 0;
-    const random = n => (seed = seed * 48271 % 2147483647) % n;
-    for (let step = 0; step < 20000; step++) {
-        if (blocks.length && random(9) < 4) {
-            v._free(blocks.splice(random(blocks.length), 1)[0].at);
-            continue;
+// native/proofs/Trial.lean has the same calls for its model of the allocator.
+test("malloc, memalign, realloc and free do what the proofs assume", async () => {
+    const { filler, room, sums } = plans.trial, limit = 4 << 20, create = await limited(limit);
+    // The first block is so large that the others have the same room as in the model. All
+    // addresses count from there.
+    const at = (await create())._malloc(1), size = limit - room - 4 - at, base = limit - room, v = await create();
+    assert(size > filler);
+    assert.equal(v._malloc(size), at);
+    let seed = 1, sum = 0, refused = 0;
+    const below = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+    const bytes = (near = 2 ** below(21)) => below(4) ? below(near) : max(0, near + below(25) - 12);
+    const blocks = [];
+    for (const [i, expected] of sums.entries()) {
+        for (let j = 0; j < 100; j++) {
+            const kind = below(10);
+            let answer = 0;
+            if (blocks.length === 80 || blocks.length && kind < 4) {
+                const [last, at] = [blocks.length - 1, below(blocks.length)];
+                v._free(blocks[at]);
+                blocks[at] = blocks[last];
+                blocks.pop();
+            } else if (blocks.length && kind === 4) {
+                const at = below(blocks.length);
+                answer = v._realloc(blocks[at], bytes() + 1);
+                refused += !answer;
+                if (answer) blocks[at] = answer;
+            } else {
+                answer = kind === 5 ? v._memalign(16, bytes()) : v._malloc(bytes());
+                refused += !answer;
+                if (answer) blocks.push(answer);
+            }
+            sum = (31 * sum + (answer ? answer - base : 1)) % 2 ** 32;
         }
-        const size = 1 + random(random(4) ? 1 << 1 + random(18) : 400000), at = v._malloc(size);
-        // The gaps between the blocks, and what is behind the last one
-        const gaps = [...blocks, { at: limit }].map((next, i) => {
-            const start = i ? blocks[i - 1].at + blocks[i - 1].size : base;
-            return { start, room: next.at - start };
-        });
-        if (!at) {
-            refused++;
-            for (const { room } of gaps) assert(room < Math.max(size, 2064) + extra, `${size} bytes, a gap has ${room}`);
-            continue;
-        }
-        const index = gaps.findLastIndex(gap => gap.start <= at), { start, room } = gaps[index];
-        assert(at - start <= extra, `${at - start} bytes behind the start of a gap`);
-        assert(at + size <= start + room, "not enough room");
-        reused += index < blocks.length;
-        blocks.splice(index, 0, { at, size });
+        assert.equal(sum, expected, `One of the calls from number ${100 * i} on has another answer.`);
     }
-    assert(refused > 1000 && reused > 1000, `${refused} refused, ${reused} in a gap`);
-    for (const block of blocks) v._free(block.at);
-    // All of the memory is one piece again.
-    assert(v._malloc(limit - base - 2 * extra));
+    assert(refused > 300, `${refused} refused`);
 });
 
-const { max } = Math;
 // All of the picture is in one strip. Each decoder of libtiff has its own plan.
 const tiff = (plan, decoder) => (n, w, h, outW, outH) => plan(n, w, h, outW, outH, w, h)[decoder];
 const readers = {

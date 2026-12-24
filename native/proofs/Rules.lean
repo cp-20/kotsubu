@@ -206,11 +206,11 @@ def Stage.most (stage : Stage α) : α := mostFrom 0 stage.parts
 def Stage.largest (stage : Stage α) : α :=
   largestOf (stage.parts.flatMap fun part => part.stay ++ part.pass)
 
-/-- How much memory is enough: everything in front of the heap, 100 bytes for the allocator
+/-- How much memory is enough: everything in front of the heap, 128 bytes for the allocator
     itself, and what counts. In front of each block from the stage before, there can be a
     gap which is just too small for the largest request. -/
 def enough (leftNumber leftBytes largest most : α) : α :=
-  num firstAddress + 100 + leftBytes + leftNumber * (largest + 56) + most
+  num firstAddress + 128 + leftBytes + leftNumber * (largest + 56) + most
 
 def Stage.needs (stage : Stage α) : α :=
   enough (numberOf stage.left) (bytesOf stage.left) stage.largest stage.most
