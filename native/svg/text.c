@@ -613,7 +613,7 @@ measure_letters(Words *w, int from, int to, int on_path)
 }
 
 static Transform
-moved(double x, double y)
+shifted(double x, double y)
 {
 	return (Transform) { 1, 0, 0, 1, x, y };
 }
@@ -651,7 +651,7 @@ place_in_line(Words *w, int from, int to, Point *at)
 	if (first->flags & LETTER_AT_Y)
 		at->y = first->y;
 	/* A vertical line is a horizontal one that is turned. */
-	Transform line = moved(at->x, at->y);
+	Transform line = shifted(at->x, at->y);
 	if (vertical)
 		line = (Transform) { 0, 1, -1, 0, at->x, at->y };
 	double left = INFINITY, right = -INFINITY, done = 0, along = 0, down = 0;
@@ -672,8 +672,8 @@ place_in_line(Words *w, int from, int to, Point *at)
 		along += more;
 		down += lower;
 		const double shift = w->runs[l->run].shift;
-		l->place = then(then(then(line, moved(0, shift)), (Transform) { l->stretch, 0, 0, 1, 0, 0 }),
-			moved(x + along, down + sideways(w, l)));
+		l->place = then(then(then(line, shifted(0, shift)), (Transform) { l->stretch, 0, 0, 1, 0, 0 }),
+			shifted(x + along, down + sideways(w, l)));
 		if (i > from && (more || lower))
 			l->flags |= LETTER_APART;
 		if (l->angle) {
@@ -708,7 +708,7 @@ place_on_path(Words *w, int from, int to, Point *at)
 		l->flags |= LETTER_APART;
 		if (find_on_rail(w->scene, &rail, x + l->width / 2, &middle, &way)) {
 			l->place = then((Transform) { way.x, way.y, -way.y, way.x, middle.x, middle.y },
-				moved(-l->width / 2, down + w->runs[l->run].shift));
+				shifted(-l->width / 2, down + w->runs[l->run].shift));
 			if (l->angle)
 				l->place = then(l->place, turned(l->angle));
 			l->place = then(l->place, (Transform) { l->stretch, 0, 0, 1, 0, sideways(w, l) });
@@ -867,7 +867,7 @@ draw_run(const Words *w, Target *t, const Run *run)
 		const Letter *l = &w->letters[i];
 		if (l->flags & LETTER_AWAY || !glyph_width(l->glyph))
 			continue;
-		const Transform m = then(place_of(w, l), moved(l->inset, 0)), all = then(place.matrix, m);
+		const Transform m = then(place_of(w, l), shifted(l->inset, 0)), all = then(place.matrix, m);
 		const Box box = move_box(&all, &glyph);
 		if (!t->canvas) {
 			add_box(&t->drawn, &box);
