@@ -24,8 +24,8 @@ The npm archive includes these files for both entry points.
 
 ## Adapted code
 
-Kotsubu changes selected functions of libwebp's lossless encoder and
-decoder. See the patches in `native/webp-*.patch` and the [raster link
+Kotsubu changes selected functions of libwebp's lossless encoder and of both
+decoders. See the patches in `native/webp-*.patch` and the [raster link
 step](../native/compact.sh). [Another patch](../native/emmalloc-grow.patch)
 lets the memory allocator of Emscripten use free space at the end of its
 memory, and [one for libavif](../native/complete/avif-memory.patch) selects an
