@@ -403,17 +403,17 @@ see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end
 static uint32_t
 plain_block(uint32_t bit, int part, int *change)
 {
-	uint32_t e = long_dc(lanes.dc[part], lane_bits(bit));
+	uint32_t e = long_dc(dc_of(part), lane_bits(bit));
 	if (!e)
 		return 0;
 	*change = difference(e, lane_bits(bit));
 	bit += e & 63;
-	for (int k = 1; k < 64;) {
-		if (!(e = slow_code(lanes.ac[part], lane_bits(bit), 0)))
+	for (int left = 63; left > 0;) {
+		if (!(e = slow_code(ac_of(part), lane_bits(bit), 0)))
 			return 0;
 		bit += e & 63;
-		k += STEP_OF(e);
-		if (k > 64 && k < STEP_END)
+		left += STEP_OF(e);
+		if (left < 0 && left > STEP_SLOW)
 			return 0;
 	}
 	return bit;
@@ -422,11 +422,12 @@ plain_block(uint32_t bit, int part, int *change)
 /* Whether a marker follows. Less than a byte is left in front of it then, in
  * which there is no MCU. */
 static int
-marker_follows(uint32_t bit, int mark)
+marker_follows(uint32_t bit, uint32_t mark)
 {
 	if (mark == lanes.marks || lanes.mark[mark] * 8 - bit > 7)
 		return 0;
-	int change, part = 0;
+	int change;
+	uint32_t part = 0;
 	while (part < lanes.parts && bit && bit <= lanes.mark[mark] * 8)
 		bit = plain_block(bit, part++, &change);
 	return part < lanes.parts || !bit || bit > lanes.mark[mark] * 8;
@@ -439,7 +440,8 @@ static int
 see_lanes(int found, uint32_t bit, int passed)
 {
 	const char *wrong = NULL;
-	int all = 0, mark = 0;
+	int all = 0;
+	uint32_t mark = 0;
 	for (const Span *s = lanes.span; found && !wrong && s <= lanes.span + lanes.spans; s++, passed = 0) {
 		const int last = s == lanes.span + lanes.spans, restart = last ? lanes.restart : s->restart;
 		while (mark < lanes.marks && lanes.mark[mark] * 8 < bit)
@@ -461,14 +463,14 @@ see_lanes(int found, uint32_t bit, int passed)
 			break;
 		}
 		const uint32_t stop = mark < lanes.marks ? lanes.mark[mark] * 8 : lanes.filled * 8;
-		for (int i = 0; i < s->left * lanes.parts && !wrong; i++) {
+		for (uint32_t i = 0; i < s->left * lanes.parts && !wrong; i++) {
 			int change;
-			if (bit_of(s->list[i]) != bit)
+			if (bit_of(lane_lists[s->list + i]) != bit)
 				wrong = "a block doesn't start here";
 			else if (!(bit = plain_block(bit, i % lanes.parts, &change)) || bit > stop)
 				wrong = "this is no block";
 			else {
-				const int16_t got = (s->list[i + 1] >> AT_SUM) - (s->list[i] >> AT_SUM);
+				const int16_t got = (lane_lists[s->list + i + 1] >> AT_SUM) - (lane_lists[s->list + i] >> AT_SUM);
 				if (got != change && got != LONG_CHANGE)
 					wrong = "a first coefficient";
 			}
@@ -477,9 +479,9 @@ see_lanes(int found, uint32_t bit, int passed)
 	}
 	for (const LanePiece *a = lanes.piece; a < lanes.piece + lanes.pieces; a++) {
 		int i = LANES - 1;
-		while (a->list < lane_lists[i])
+		while (a->list < list_start(i))
 			i--;
-		if (a->list + a->n >= lane_lists[i] + lanes_list())
+		if (a->list + a->n >= list_start(i) + lanes_list())
 			wrong = "too many blocks";
 	}
 	if (wrong)
@@ -556,7 +558,7 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 		img.len = have;
 		out.status = jpeg_reader_push(r, &img, have == size);
 	}
-	out.bands = r->copies != NULL;
+	out.bands = r->kept != NULL;
 	out.misread = out.status == 415 && (r->scanning || out.bands);
 	in_bands += out.bands;
 	for (int i = 0; r->started && i < r->components; i++)

@@ -2,7 +2,20 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "contracts.h"
 #include "simd.h"
+
+/* n rounded up to a power of two. All functions for a row work on groups of 8
+ * samples or more, so they also read and write what is behind the last one. */
+#define UP(n, by) (((n) + (by) - 1) & -(by))
+/* A loop which passes such groups */
+#define GROUPS(x, n, by, ...) LOOP( \
+	writes(x, __VA_ARGS__) \
+	keeps((x) >= 0 && (x) < (n) + (by) && !((x) & ((by) - 1))) \
+	lessens((n) - (x)) \
+)
+/* Blocks and samples from a row to the next */
+enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
 
 /* ---- Inverse transforms ----
  *
@@ -30,22 +43,35 @@ store_half(uint8_t *p, vec v)
 /* The averages are the first coefficients times 1/8. */
 STEP void
 inverse_1(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out)
+PROMISE(
+	needs(blocks >= 0 && blocks <= MOST_BLOCKS && object(quant, 128))
+	needs(object(in, sizeof(*in) * UP(blocks, 8)) && object(out, UP(blocks, 8)))
+	writes(whole(out))
+)
 {
 	const vec q = wasm_i16x8_splat(quant[0]), half = SPLAT16(4);
 	for (int x = 0; x < blocks; x += 8)
+	GROUPS(x, blocks, 8, whole(out))
 		store_half(out + x, samples(wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(wasm_v128_load(in + x), q), half), 3)));
 }
 
 STEP void
 inverse_2(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
+PROMISE(
+	needs(blocks >= 0 && blocks <= MOST_BLOCKS && stride <= LONGEST_ROW && object(quant, 128))
+	needs(object(in, 4 * sizeof(*in) * UP(blocks, 4)) && object(out, stride + 2 * UP(blocks, 4)))
+	writes(whole(out))
+)
 {
 	const vec q0 = wasm_i32x4_splat((uint16_t) quant[0] | (uint32_t) quant[1] << 16);
 	const vec q1 = wasm_i32x4_splat((uint16_t) quant[8] | (uint32_t) quant[9] << 16);
 	const vec half = PAIR16(4, 0);
-	for (int x = 0; x < blocks; x += 4, in += 16) {
+	for (int x = 0; x < blocks; x += 4)
+	GROUPS(x, blocks, 4, whole(out))
+	{
 		/* The first and the second rows of four blocks */
-		const vec even = wasm_i32x4_shuffle(wasm_v128_load(in), wasm_v128_load(in + 8), 0, 2, 4, 6);
-		const vec odd = wasm_i32x4_shuffle(wasm_v128_load(in), wasm_v128_load(in + 8), 1, 3, 5, 7);
+		const vec two = wasm_v128_load(in + 4 * x), more = wasm_v128_load(in + 4 * x + 8);
+		const vec even = wasm_i32x4_shuffle(two, more, 0, 2, 4, 6), odd = wasm_i32x4_shuffle(two, more, 1, 3, 5, 7);
 		const vec a = wasm_i16x8_add(wasm_i16x8_mul(even, q0), half), b = wasm_i16x8_mul(odd, q1);
 		const vec left = wasm_i16x8_add(a, b), right = wasm_i16x8_sub(a, b);
 		/* The average of both rows, and half of their difference */
@@ -82,13 +108,21 @@ pass_4(vec *v, int more)
 
 STEP void
 inverse_4(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
+PROMISE(
+	needs(blocks >= 0 && blocks <= MOST_BLOCKS && stride <= LONGEST_ROW && object(quant, 128))
+	needs(object(in, 16 * sizeof(*in) * UP(blocks, 2)) && object(out, 3 * stride + 4 * UP(blocks, 2)))
+	writes(whole(out))
+)
 {
 	const vec q0 = low_halves(wasm_v128_load(quant), wasm_v128_load(quant + 8));
 	const vec q1 = low_halves(wasm_v128_load(quant + 16), wasm_v128_load(quant + 24));
-	for (int x = 0; x < blocks; x += 2, in += 32, out += 8) {
+	for (int x = 0; x < blocks; x += 2)
+	GROUPS(x, blocks, 2, whole(out))
+	{
 		/* Two rows of each block */
-		const vec e = wasm_i16x8_mul(wasm_v128_load(in), q0), f = wasm_i16x8_mul(wasm_v128_load(in + 8), q1);
-		const vec g = wasm_i16x8_mul(wasm_v128_load(in + 16), q0), h = wasm_i16x8_mul(wasm_v128_load(in + 24), q1);
+		const int16_t *const two = in + 16 * x;
+		const vec e = wasm_i16x8_mul(wasm_v128_load(two), q0), f = wasm_i16x8_mul(wasm_v128_load(two + 8), q1);
+		const vec g = wasm_i16x8_mul(wasm_v128_load(two + 16), q0), h = wasm_i16x8_mul(wasm_v128_load(two + 24), q1);
 		vec v[4] = { low_halves(e, g), high_halves(e, g), low_halves(f, h), high_halves(f, h) };
 		pass_4(v, 3);
 		/* Transpose both blocks. */
@@ -101,7 +135,8 @@ inverse_4(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, siz
 		v[3] = high_halves(a1, b1);
 		pass_4(v, 0);
 		for (int i = 0; i < 4; i++)
-			store_half(out + i * stride, samples(wasm_i16x8_shr(v[i], 6)));
+		COUNTS(i, 4, whole(out))
+			store_half(out + 4 * x + i * stride, samples(wasm_i16x8_shr(v[i], 6)));
 	}
 }
 
@@ -122,7 +157,9 @@ half_8(const vec *pairs, vec *sums, vec round, int shift)
 		wasm_i32x4_add(wasm_i32x4_dot_i16x8(pairs[2], PAIR16(6437, -11362)), wasm_i32x4_dot_i16x8(pairs[3], PAIR16(2261, 9633))),
 		wasm_i32x4_add(wasm_i32x4_dot_i16x8(pairs[2], PAIR16(2260, -6436)), wasm_i32x4_dot_i16x8(pairs[3], PAIR16(9633, -11363))),
 	};
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(sums))
+	{
 		sums[i] = wasm_i32x4_shr(wasm_i32x4_add(even[i], odd[i]), shift);
 		sums[7 - i] = wasm_i32x4_shr(wasm_i32x4_sub(even[i], odd[i]), shift);
 	}
@@ -137,6 +174,7 @@ pass_8(vec *v, vec round, int shift)
 	half_8(low, a, round, shift);
 	half_8(high, b, round, shift);
 	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, whole(v))
 		v[i] = wasm_i16x8_narrow_i32x4(a[i], b[i]);
 }
 
@@ -144,17 +182,23 @@ INLINE void
 transpose_8(vec *v)
 {
 	vec a[8], b[8];
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(a))
+	{
 		a[2 * i] = zip_low16(v[2 * i], v[2 * i + 1]);
 		a[2 * i + 1] = zip_high16(v[2 * i], v[2 * i + 1]);
 	}
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 2; i++)
+	COUNTS(i, 2, whole(b))
+	{
 		b[4 * i] = zip_low32(a[4 * i], a[4 * i + 2]);
 		b[4 * i + 1] = zip_high32(a[4 * i], a[4 * i + 2]);
 		b[4 * i + 2] = zip_low32(a[4 * i + 1], a[4 * i + 3]);
 		b[4 * i + 3] = zip_high32(a[4 * i + 1], a[4 * i + 3]);
 	}
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(v))
+	{
 		v[2 * i] = low_halves(b[i], b[i + 4]);
 		v[2 * i + 1] = high_halves(b[i], b[i + 4]);
 	}
@@ -162,18 +206,27 @@ transpose_8(vec *v)
 
 STEP void
 inverse_8(const int16_t *in, const int16_t *quant, uint8_t *out, size_t stride)
+PROMISE(
+	needs(object(in, 128) && object(quant, 128) && stride <= LONGEST_ROW && object(out, 7 * stride + 8))
+	writes(whole(out))
+)
 {
 	vec v[8];
 	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, whole(v))
 		v[i] = wasm_i16x8_mul(wasm_v128_load(in + 8 * i), wasm_v128_load(quant + 8 * i));
 	pass_8(v, SPLAT32(1 << 10), 11);
 	transpose_8(v);
 	pass_8(v, SPLAT32(1 << 17), 18);
 	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, whole(out))
 		store_half(out + i * stride, samples(v[i]));
 }
 
-/* ---- Rows ---- */
+/* ---- Rows ----
+ *
+ * These have no promises. Two of the rows that they read can be the same one, so
+ * they are a part of the proof of their caller. */
 
 /* Interpolate reduced samples like libjpeg: the nearest one counts three
  * times as much as the next, in each reduced direction. The result has twice
@@ -185,7 +238,9 @@ enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int wide, 
 	const vec three = SPLAT16(3);
 	if (!wide) {
 		const vec bias = wasm_i16x8_splat(1 + below);
-		for (int x = 0; x < n; x += 8) {
+		for (int x = 0; x < n; x += 8)
+		GROUPS(x, n, 8, whole(out))
+		{
 			const vec a = wasm_u16x8_load8x8(near + x), b = wasm_u16x8_load8x8(far + x);
 			const vec v = wasm_u16x8_shr(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(a, three), b), bias), 2);
 			store_half(out + x, wasm_u8x16_narrow_i16x8(v, v));
@@ -193,7 +248,9 @@ enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int wide, 
 		return;
 	}
 	int16_t *const row = sums + 1;
-	for (int x = 0; x < n; x += 8) {
+	for (int x = 0; x < n; x += 8)
+	GROUPS(x, n, 8, whole(sums))
+	{
 		vec v = wasm_u16x8_load8x8(near + x);
 		if (far)
 			v = wasm_i16x8_add(wasm_i16x8_mul(v, three), wasm_u16x8_load8x8(far + x));
@@ -203,7 +260,9 @@ enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int wide, 
 	row[n] = row[n - 1];
 	const int shift = far ? 4 : 2;
 	const vec first = wasm_i16x8_splat(far ? 8 : 1), second = wasm_i16x8_splat(far ? 7 : 2);
-	for (int x = 0; x < n; x += 8) {
+	for (int x = 0; x < n; x += 8)
+	GROUPS(x, n, 8, whole(out))
+	{
 		const vec v = wasm_i16x8_mul(wasm_v128_load(row + x), three);
 		const vec a = wasm_i16x8_add(wasm_i16x8_add(v, wasm_v128_load(row + x - 1)), first);
 		const vec b = wasm_i16x8_add(wasm_i16x8_add(v, wasm_v128_load(row + x + 1)), second);
@@ -253,9 +312,11 @@ color_row(uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v, in
 	int x = 0;
 	if (u)
 		for (; x + 8 <= n; x += 8)
+		LOOP(writes(x, whole(out)) keeps(x >= 0 && x <= n && !(x & 7)) lessens(n - x))
 			to_bgra(out + 4 * x, y + x, u + x, v + x);
 	else
 		for (; x + 8 <= n; x += 8)
+		LOOP(writes(x, whole(out)) keeps(x >= 0 && x <= n && !(x & 7)) lessens(n - x))
 			gray_to_bgra(out + 4 * x, y + x);
 	if (x < n) {
 		uint8_t rest[32];
@@ -272,7 +333,9 @@ STEP void
 interleave_row(uint8_t *out, const uint8_t *r, const uint8_t *g, const uint8_t *b, int n)
 {
 	uint8_t rest[64];
-	for (int x = 0; x < n; x += 16) {
+	for (int x = 0; x < n; x += 16)
+	GROUPS(x, n, 16, whole(rest), whole(out))
+	{
 		const vec blue = wasm_v128_load(b + x), green = wasm_v128_load(g + x), red = wasm_v128_load(r + x), ones = SPLAT8(-1);
 		const vec low = zip_low8(blue, green), high = zip_high8(blue, green);
 		const vec low_red = zip_low8(red, ones), high_red = zip_high8(red, ones);
@@ -293,7 +356,9 @@ ink_row(uint8_t *out, const uint8_t *black, int n, int colors, int blacks)
 {
 	const vec opaque = SPLAT32(0xff000000u), flip = wasm_v128_or(wasm_i8x16_splat(colors), opaque);
 	const vec half = SPLAT16(127), one = SPLAT16(1);
-	for (int x = 0; x < n; x += 4) {
+	for (int x = 0; x < n; x += 4)
+	GROUPS(x, n, 4, whole(out))
+	{
 		uint32_t four;
 		uint8_t rest[16] = { 0 };
 		uint8_t *const at = x + 4 <= n ? out + 4 * x : memcpy(rest, out + 4 * x, 4 * (n - x));

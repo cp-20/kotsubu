@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "contracts.h"
 #include "simd.h"
 
 /* ---- Codes ---- */
@@ -15,25 +16,36 @@ enum {
 #define FITS(bits, room) _Static_assert((bits) <= (room), "too many bits")
 
 /* A lookup tells how many bits to drop in its lowest six bits, which is all
- * that a 64-bit shift looks at. The next eight are by how much the index of
- * the next coefficient grows. The upper half is the coefficient. These steps
- * lead beyond the block: */
+ * that a 64-bit shift looks at. The next eight are how the number of
+ * coefficients changes that are left in the block, from -256 to -1. So a block
+ * always comes to an end, whatever is in a table. The upper half is the
+ * coefficient. These steps lead beyond the block: */
 enum {
-	STEP_SLOW = 64,        /* not in the table, nothing dropped */
-	STEP_END = 128,        /* the rest is zero */
+	STEP_SLOW = -64,       /* not in the table, nothing dropped */
+	STEP_END = -128,       /* the rest is zero */
 };
 
-#define STEP_OF(e) ((e) >> 6 & 255)
+#define STEP_OF(e) ((int32_t) (e) >> 6 | -256)
 #define VALUE_OF(e) ((int32_t) (e) >> 16)
+/* How many coefficients follow one in its block */
+#define FOLLOWING(index) (63 - (index))
+
+/* If values aren't needed, an entry has 16 bits: those to drop, then how many
+ * coefficients it passes, less one. More than what is left also ends a block. */
+#define PASSED(e) (((e) >> 6) + 1)
+enum { PASSED_ONE = 1 << 6 };
 
 typedef struct {
 	uint8_t counts[17], symbols[256];
 	/* For codes with n bits: where they end, as 16 bits, and what leads from
-	 * the code to its symbol. */
-	uint32_t limit[17];
-	int offset[17];
+	 * the code to its symbol, modulo 256 */
+	uint32_t limit[17], offset[17];
 	int known;
 } Codes;
+
+/* What a file can define at a time: four for first coefficients, then four for
+ * the others */
+enum { MOST_CODES = 8, AC = 4 };
 
 typedef struct {
 	/* The first coefficients: how many bits to drop, the size from bit 6
@@ -46,6 +58,11 @@ typedef struct {
 	uint16_t skip[1 << SKIP_BITS];
 } Tables;
 
+/* The same as within() in loops, for a pointer that they change. Until this has
+ * told where it is, not even comparing it is allowed. */
+#define within_loop(low, p, high) (__CPROVER_same_object(low, p) && \
+	__CPROVER_POINTER_OFFSET(p) >= __CPROVER_POINTER_OFFSET(low) && __CPROVER_POINTER_OFFSET(p) <= __CPROVER_POINTER_OFFSET(high))
+
 /* What a coefficient with the given extra bits means */
 INLINE int
 extend(int extra, int size)
@@ -53,14 +70,25 @@ extend(int extra, int size)
 	return extra < 1 << size >> 1 ? extra - (1 << size) + 1 : extra;
 }
 
-/* Find the codes for a table as it is in the file. Returns 0 if it is invalid. */
+/* Find the codes for a table as it is in the file. Returns 0 if it is invalid.
+ * Everything below also works for invalid ones, but finds something else. */
 STEP int
 codes_ready(Codes *c)
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	writes(bytes(c->limit, sizeof(c->limit)), bytes(c->offset, sizeof(c->offset)), c->known)
+)
 {
-	uint32_t code = 0;
-	int k = 0;
-	for (int n = 1; n <= 16; n++) {
-		c->offset[n] = k - (int) code;
+	uint32_t code = 0, k = 0;
+	c->known = 0;
+	for (int n = 1; n <= 16; n++)
+	LOOP(
+		writes(n, code, k, bytes(c->limit, sizeof(c->limit)), bytes(c->offset, sizeof(c->offset)))
+		keeps(n >= 1 && n <= 17)
+		lessens(17 - n)
+	)
+	{
+		c->offset[n] = k - code;
 		k += c->counts[n];
 		code += c->counts[n];
 		/* There must be no code of only ones. */
@@ -72,60 +100,78 @@ codes_ready(Codes *c)
 	return c->known = k <= 256;
 }
 
+/* How long the next code is, from its first 16 bits. 17 if there is none */
+INLINE int
+code_length(const Codes *c, uint32_t next)
+PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned >= 1 && returned <= 17))
+{
+	int n = 1;
+	while (n <= 16 && next >= c->limit[n])
+	LOOP(writes(n) keeps(n >= 1 && n <= 17) lessens(17 - n))
+		n++;
+	return n;
+}
+
+/* Its symbol */
+INLINE int
+symbol_of(const Codes *c, uint32_t next, int n)
+{
+	return c->symbols[(uint8_t) (c->offset[n] + (next >> (16 - n)))];
+}
+
 INLINE uint32_t
 entry(int value, int step, int bits)
 {
-	return (uint32_t) value << 16 | step << 6 | bits;
+	return (uint32_t) value << 16 | (step & 255) << 6 | bits;
 }
 
 /* What the AC table would tell for the next code, whatever its size.
  * Returns 0 if there is no such code. */
 STEP uint32_t
 slow_code(const Codes *c, uint64_t bits, int shift)
+PROMISE(
+	needs(object(c, sizeof(*c)) && shift >= 0 && shift <= 15)
+	writes()
+)
 {
 	const uint32_t next = bits >> 48;
-	for (int n = 1; n <= 16; n++)
-		if (next < c->limit[n]) {
-			const int symbol = c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
-			const int run = symbol >> 4, size = symbol & 15;
-			if (!size)
-				return run < 15 ? entry(run, STEP_END, n) : entry(0, 16, n);
-			return entry(extend(bits << n >> (64 - size), size) * (1 << shift), run + 1, n + size);
-		}
-	return 0;
+	const int n = code_length(c, next);
+	if (n > MOST_CODE)
+		return 0;
+	const int symbol = symbol_of(c, next, n), run = symbol >> 4, size = symbol & 15;
+	if (!size)
+		return run < 15 ? entry(run, STEP_END, n) : entry(0, -16, n);
+	return entry(extend(bits << n >> (64 - size), size) * (1 << shift), -1 - run, n + size);
 }
 
 /* The next code of a block whose coefficients aren't needed, for those that
  * are not in the table */
 INLINE unsigned
 single_step(const Codes *c, uint64_t bits)
+PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
 {
 	const uint32_t next = bits >> 48;
-	int n = 1;
-	while (n <= 16 && next >= c->limit[n])
-		n++;
-	if (n > 16)
+	const int n = code_length(c, next);
+	if (n > MOST_CODE)
 		return 0;
-	const int symbol = c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
-	const int run = symbol >> 4, size = symbol & 15;
-	return (!size && run < 15 ? STEP_END : run + 1) << 6 | (n + size);
+	const int symbol = symbol_of(c, next, n), run = symbol >> 4, size = symbol & 15;
+	return (!size && run < 15 ? -STEP_END - 1 : run) << 6 | (n + size);
 }
 
 /* What the DC table would tell for a code that isn't in it. That can also be a
  * short one with a size that doesn't exist, which returns 0, too. */
 INLINE unsigned
 long_dc(const Codes *c, uint64_t bits)
+PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
 {
 	const uint32_t next = bits >> 48;
-	int n = 1;
-	while (n <= 16 && next >= c->limit[n])
-		n++;
-	const int size = n > 16 ? MOST_DC + 1 : c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
+	const int n = code_length(c, next), size = n > MOST_CODE ? MOST_DC + 1 : symbol_of(c, next, n);
 	return size > MOST_DC ? 0 : n << 10 | size << 6 | (n + size);
 }
 
 STEP unsigned
 slow_dc(const Codes *c, uint64_t bits)
+PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
 {
 	return long_dc(c, bits);
 }
@@ -140,18 +186,62 @@ difference(unsigned e, uint64_t bits)
 	return (int) (extra >> 1 >> (63 - size)) - (ones & (int) ~((int64_t) extra >> 63));
 }
 
+/* In a table, the codes follow each other. Each has the entries whose first
+ * bits are the same. There is always room for valid ones. */
 STEP void
 dc_table(uint16_t *t, const Codes *c)
+PROMISE(
+	needs(object(t, sizeof(*t) << DC_BITS) && object(c, sizeof(*c)))
+	writes(bytes(t, sizeof(*t) << DC_BITS))
+)
 {
 	memset(t, 0, sizeof(*t) << DC_BITS);
-	int k = 0;
+	uint8_t k = 0;
+	int at = 0;
 	for (int n = 1; n <= DC_BITS; n++)
-		for (int i = 0; i < c->counts[n]; i++, k++) {
-			const int size = c->symbols[k];
-			uint16_t *const out = t + ((k - c->offset[n]) << (DC_BITS - n));
-			for (int j = 0; size <= MOST_DC && j < 1 << (DC_BITS - n); j++)
-				out[j] = n << 10 | size << 6 | (n + size);
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) << DC_BITS))
+		keeps(n >= 1 && n <= DC_BITS + 1 && at >= 0 && at <= 1 << DC_BITS)
+		lessens(DC_BITS + 1 - n)
+	)
+		for (int i = 0; i < c->counts[n]; i++, k++)
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) << DC_BITS))
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << DC_BITS)
+			lessens(c->counts[n] - i)
+		)
+		{
+			const int size = c->symbols[k], stop = at + (1 << (DC_BITS - n));
+			if (stop > 1 << DC_BITS)
+				return;
+			for (; size <= MOST_DC && at < stop; at++)
+			COUNTS(at, stop, bytes(t, sizeof(*t) << DC_BITS))
+				t[at] = n << 10 | size << 6 | (n + size);
+			at = stop;
 		}
+}
+
+/* The entries for a code with n bits. shift, runs, single: see ac_table() */
+INLINE void
+ac_entries(uint32_t *t, int n, int symbol, int shift, int runs, int single)
+PROMISE(
+	needs(n >= 1 && n <= AC_BITS && symbol >= 0 && symbol < 256 && shift >= 0 && shift <= 15)
+	needs(object(t, sizeof(*t) << (AC_BITS - n)))
+	writes(bytes(t, sizeof(*t) << (AC_BITS - n)))
+)
+{
+	const int run = symbol >> 4, size = symbol & 15, rest = AC_BITS - n - size;
+	if (rest < 0 || (size > 1 && single))
+		return;
+	const int step = size || run == 15 ? -1 - run : STEP_END, more = runs && step == STEP_END ? run : 0;
+	for (int i = 0; i < 1 << size; i++)
+	COUNTS(i, 1 << size, bytes(t, sizeof(*t) << (AC_BITS - n)))
+	{
+		const uint32_t e = entry(size ? extend(i, size) * (1 << shift) : more, step, n + size);
+		for (int j = 0; j < 1 << rest; j++)
+		COUNTS(j, 1 << rest, bytes(t, sizeof(*t) << (AC_BITS - n)))
+			t[(i << rest) + j] = e;
+	}
 }
 
 /* A table with values, for the other coefficients or for a scan with only the
@@ -161,23 +251,97 @@ dc_table(uint16_t *t, const Codes *c)
  * one bit. */
 STEP void
 ac_table(uint32_t *t, const Codes *c, int shift, int runs, int single)
+PROMISE(
+	needs(object(t, sizeof(*t) << AC_BITS) && object(c, sizeof(*c)) && shift >= 0 && shift <= 15)
+	writes(bytes(t, sizeof(*t) << AC_BITS))
+)
 {
 	for (int i = 0; i < 1 << AC_BITS; i++)
+	COUNTS(i, 1 << AC_BITS, bytes(t, sizeof(*t) << AC_BITS))
 		t[i] = entry(0, STEP_SLOW, 0);
-	int k = 0;
+	uint8_t k = 0;
+	int at = 0;
 	for (int n = 1; n <= AC_BITS; n++)
-		for (int i = 0; i < c->counts[n]; i++, k++) {
-			const int run = c->symbols[k] >> 4, size = c->symbols[k] & 15, used = n + size;
-			if (used > AC_BITS || (size > 1 && single))
-				continue;
-			const int step = size || run == 15 ? run + 1 : STEP_END, more = runs && step == STEP_END ? run : 0;
-			uint32_t *out = t + ((uint32_t) (k - c->offset[n]) << (AC_BITS - n));
-			for (int extra = 0; extra < 1 << size; extra++) {
-				const uint32_t e = entry(size ? extend(extra, size) * (1 << shift) : more, step, used);
-				for (int j = 0; j < 1 << (AC_BITS - used); j++)
-					*out++ = e;
-			}
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) << AC_BITS))
+		keeps(n >= 1 && n <= AC_BITS + 1 && at >= 0 && at <= 1 << AC_BITS)
+		lessens(AC_BITS + 1 - n)
+	)
+		for (int i = 0; i < c->counts[n]; i++, k++)
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) << AC_BITS))
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << AC_BITS)
+			lessens(c->counts[n] - i)
+		)
+		{
+			const int from = at;
+			at += 1 << (AC_BITS - n);
+			if (at > 1 << AC_BITS)
+				return;
+			ac_entries(t + from, n, c->symbols[k], shift, runs, single);
 		}
+}
+
+/* The entries for a code with n bits in one of the tables of skip_table() */
+INLINE void
+skip_entries(uint16_t *t, const uint16_t *shorter, int bits, int n, int symbol)
+PROMISE(
+	needs(bits >= 1 && bits <= SKIP_BITS && n >= 1 && n <= bits && symbol >= 0 && symbol < 256)
+	needs(object(t, sizeof(*t) << (bits - n)) && object(shorter, sizeof(*shorter) << bits))
+	writes(bytes(t, sizeof(*t) << (bits - n)))
+)
+{
+	const int run = symbol >> 4, size = symbol & 15, end = !size && run < 15, rest = bits - n - size;
+	const unsigned first = (end ? -STEP_END : run + 1) << 6 | (n + size);
+	/* The bits of the coefficient can be behind those of the index. */
+	if (rest <= 0 || end)
+		for (int i = 0; i < 1 << (bits - n); i++)
+		COUNTS(i, 1 << (bits - n), bytes(t, sizeof(*t) << (bits - n)))
+			t[i] = first;
+	else
+		for (int i = 0; i < 1 << size; i++)
+		COUNTS(i, 1 << size, bytes(t, sizeof(*t) << (bits - n)))
+			for (int j = 0; j < 1 << rest; j++)
+			COUNTS(j, 1 << rest, bytes(t, sizeof(*t) << (bits - n)))
+			{
+				/* Without an end, a step to 128 or more would look like one. */
+				const unsigned both = first + shorter[(1 << rest) + j];
+				t[(i << rest) + j] = (both >> 6 & 127) > 64 ? first : both;
+			}
+}
+
+/* One of the tables of skip_table(). Here an entry has all coefficients that
+ * it passes from bit 6 on, or is zero if there is no code. */
+STEP void
+skip_codes(uint16_t *t, const uint16_t *shorter, const Codes *c, int bits)
+PROMISE(
+	needs(bits >= 1 && bits <= SKIP_BITS && object(c, sizeof(*c)))
+	needs(object(t, sizeof(*t) << bits) && object(shorter, sizeof(*shorter) << bits))
+	writes(bytes(t, sizeof(*t) << bits))
+)
+{
+	uint8_t k = 0;
+	int at = 0;
+	for (int n = 1; n <= bits; n++)
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) << bits))
+		keeps(n >= 1 && n <= bits + 1 && at >= 0 && at <= 1 << bits)
+		lessens(bits + 1 - n)
+	)
+		for (int i = 0; i < c->counts[n]; i++, k++)
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) << bits))
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << bits)
+			lessens(c->counts[n] - i)
+		)
+		{
+			const int from = at;
+			at += 1 << (bits - n);
+			if (at > 1 << bits)
+				return;
+			skip_entries(t + from, shorter, bits, n, c->symbols[k]);
+		}
+	memset(t + at, 0, sizeof(*t) * ((1 << bits) - at));
 }
 
 /* Each entry holds as many symbols as its bits tell. For what follows the
@@ -185,139 +349,220 @@ ac_table(uint32_t *t, const Codes *c, int shift, int runs, int single)
  * one behind the other. */
 STEP void
 skip_table(uint16_t *t, const Codes *c)
+PROMISE(
+	needs(object(t, sizeof(*t) << SKIP_BITS) && object(c, sizeof(*c)))
+	writes(bytes(t, sizeof(*t) << SKIP_BITS))
+)
 {
 	static uint16_t shorter[1 << SKIP_BITS];
 	shorter[1] = 0;                /* for no bits. The table for n bits starts at 1 << n. */
-	for (int bits = 1; bits <= SKIP_BITS; bits++) {
-		uint16_t *const table = bits < SKIP_BITS ? shorter + (1 << bits) : t;
-		uint16_t *out = table;
-		int k = 0;
-		for (int n = 1; n <= bits; n++)
-			for (int i = 0; i < c->counts[n]; i++, k++) {
-				const int run = c->symbols[k] >> 4, size = c->symbols[k] & 15, used = n + size;
-				const int end = !size && run < 15, rest = bits - used;
-				const unsigned first = entry(0, end ? STEP_END : run + 1, used);
-				/* The bits of the coefficient can be behind those of the index. */
-				if (rest <= 0 || end)
-					for (int j = 0; j < 1 << (bits - n); j++)
-						*out++ = first;
-				else
-					for (int extra = 0; extra < 1 << size; extra++)
-						for (int j = 0; j < 1 << rest; j++) {
-							/* Without an end, a step to 128 or more would look like one. */
-							const unsigned both = first + shorter[(1 << rest) + j];
-							*out++ = (STEP_OF(both) & 127) > 64 ? first : both;
-						}
-			}
-		memset(out, 0, (uint8_t *) (table + (1 << bits)) - (uint8_t *) out);
-	}
+	for (int bits = 1; bits < SKIP_BITS; bits++)
+	COUNTS(bits, SKIP_BITS, whole(shorter))
+		skip_codes(shorter + (1 << bits), shorter, c, bits);
+	skip_codes(t, shorter, c, SKIP_BITS);
 	for (int i = 0; i < 1 << SKIP_BITS; i++)
-		if (!t[i])
-			t[i] = entry(0, STEP_SLOW, 0);
+	COUNTS(i, 1 << SKIP_BITS, bytes(t, sizeof(*t) << SKIP_BITS))
+		t[i] = (t[i] ? t[i] : -STEP_SLOW * PASSED_ONE) - PASSED_ONE;
 }
 
 /* ---- Input ---- */
 
 enum {
-	/* More bytes than any MCU has: ten blocks with 64 codes */
-	MCU_BYTES = 2560,
-	INPUT_BYTES = 16384,
-	/* The end can be overrun by an MCU. */
-	INPUT_ROOM = INPUT_BYTES + 2 * MCU_BYTES,
+	/* No MCU has more bytes, whatever is in the tables: ten blocks with 64
+	 * lookups, which drop up to 63 bits each. What is behind the end of a scan
+	 * also counts. */
+	MOST_LOOKUPS = 64, MOST_DROPPED = 63,
+	MCU_BYTES = 5120,
+	/* There is as much below the end, and what is left goes to the top. */
+	INPUT_ROOM = 21504,
+	INPUT_TOP = INPUT_ROOM - 16,
 };
-
-FITS(10 * 64 * (MOST_CODE + MOST_AC), MCU_BYTES * 8);
+FITS(10 * MOST_LOOKUPS * MOST_DROPPED + 63, (MCU_BYTES - 16) * 8);
 
 /* The bytes of a scan without the zero behind each 0xff. They are in reverse
  * order, so the first of eight bytes that are loaded together comes out on
  * top. */
 typedef struct {
-	uint64_t bits;         /* the next ones, from the top */
-	uint32_t count;        /* how many are valid, in the lowest six bits */
-	const uint8_t *at;     /* the next eight bytes */
-	const uint8_t *floor;  /* `at` may not be lower at the start of an MCU */
-	uint8_t *end;          /* the last byte */
-	int over;              /* it is followed by a marker */
-	uint8_t bytes[INPUT_ROOM];
+	uint64_t bits;                 /* the next ones, from the top */
+	uint32_t count;                /* how many are valid, in the lowest six bits */
+	int at;                        /* where the next eight bytes are */
+	int floor;                     /* `at` may not be lower at the start of an MCU */
+	int end;                       /* the last byte */
+	int over;                      /* it is followed by a marker */
+	uint8_t *bytes;
 } Bits;
+
+/* In promises: where a reader can be. If more input follows, there is an MCU
+ * between the floor and the end. */
+#define BITS(b) ((b)->end >= MCU_BYTES && (b)->end <= INPUT_ROOM && (b)->floor == FLOOR(b) && \
+	(b)->at >= ((b)->over ? 0 : (b)->end - 16) && (b)->at <= INPUT_TOP)
+/* `at` is up to eight bytes behind what was used. The last MCU doesn't go on
+ * behind the end, but only what comes next tells that it is the last one. */
+#define FLOOR(b) ((b)->over ? (b)->end - 16 : (b)->end < INPUT_ROOM - MCU_BYTES ? (b)->end + MCU_BYTES : INPUT_ROOM)
+
+/* Where the reader is within a row, as a copy which can stay in registers. After
+ * a refill all 64 bits are valid, although only 56 or more of them are counted.
+ * No more than those can be dropped. */
+typedef struct {
+	uint64_t bits;
+	uint32_t count;
+	const uint8_t *at;
+} Cursor;
+
+INLINE Cursor
+cursor_of(const Bits *b)
+{
+	return (Cursor) { b->bits, b->count, b->bytes + b->at };
+}
+
+INLINE void
+keep_cursor(Bits *b, const Cursor *in)
+{
+	b->bits = in->bits;
+	b->count = in->count;
+	b->at = in->at - b->bytes;
+}
 
 INLINE uint64_t
 load64(const uint8_t *p)
+PROMISE(needs(object(p, 8)) writes())
 {
 	uint64_t v;
 	memcpy(&v, p, 8);
 	return v;
 }
 
-/* These work on local copies. After a refill all 64 bits are valid, although
- * only 56 or more of them are counted. No more than those can be dropped. */
-#define LOAD_BITS(b) uint64_t bits = (b)->bits; uint32_t count = (b)->count; const uint8_t *at = (b)->at
-#define SAVE_BITS(b) ((b)->bits = bits, (b)->count = count, (b)->at = at)
-#define REFILL() (bits |= load64(at) >> (count & 63), at -= ~count >> 3 & 7, count |= REFILLED)
-#define DROP(n) (bits <<= (n) & 63, count -= (n))
+/* Take the bytes that fit in. */
+INLINE void
+refill(Cursor *in)
+{
+	in->bits |= load64(in->at) >> (in->count & 63);
+	in->at -= ~in->count >> 3 & 7;
+	in->count |= REFILLED;
+}
+
+/* Drop the number of bits that the lowest six of n tell. */
+INLINE void
+drop(Cursor *in, uint32_t n)
+{
+	in->bits <<= n & 63;
+	in->count -= n;
+}
+
+/* The entry of a table for the next `size` bits. It can be anything. */
+INLINE unsigned
+look16(const uint16_t *table, int size, const Cursor *in)
+PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes() gives(returned < 1 << 16))
+{
+	return table[in->bits >> (64 - size)];
+}
+
+INLINE uint32_t
+look32(const uint32_t *table, int size, const Cursor *in)
+PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes())
+{
+	return table[in->bits >> (64 - size)];
+}
+
+/* How many bits are in front of a place. A refill doesn't change that. */
+#define POSITION(bytes, at, count) ((int) ((at) - (bytes)) * 8 + (int) ((count) & 63))
+
+/* Go to one that was passed. */
+INLINE void
+go_to(const uint8_t *bytes, Cursor *in, int position)
+{
+	const uint8_t *const p = bytes + (position >> 3);
+	const int more = position & 7;
+	*in = (Cursor) { .bits = (uint64_t) p[8] << 56 << (8 - more) | load64(p) >> more, .count = REFILLED + more, .at = p - 7 };
+}
 
 STEP void
 bits_start(Bits *b)
+PROMISE(
+	needs(object(b, sizeof(*b)))
+	writes(b->bits, b->count, b->at, b->floor, b->end, b->over)
+	gives(BITS(b) && !b->over && b->at < b->floor)
+)
 {
 	b->bits = b->count = b->over = 0;
-	b->end = b->bytes + INPUT_ROOM - 8;
+	b->end = INPUT_ROOM - 8;
 	b->at = b->end - 8;
-	b->floor = b->end;
+	b->floor = FLOOR(b);
 }
 
 /* How many bits are left */
 INLINE int
 bits_left(const Bits *b)
 {
-	return (int) (b->at + 8 - b->end) * 8 + (int) (b->count & 63);
+	return (b->at + 8 - b->end) * 8 + (int) (b->count & 63);
+}
+
+/* Copy 16 bytes in reverse order. Returns how many there are up to the first
+ * 0xff, or 0 if none of them is one. */
+INLINE int
+copy_reversed(uint8_t *out, const uint8_t *from)
+PROMISE(needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(returned >= 0 && returned <= 16))
+{
+	const vec v = wasm_v128_load(from);
+	wasm_v128_store(out, wasm_i8x16_swizzle(v, KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0)));
+	const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, SPLAT8(-1)));
+	return found ? __builtin_ctz(found) + 1 : 0;
 }
 
 /* Fetch more of the input behind *pos. This stops in front of a marker. */
 STEP void
 bits_fetch(Bits *b, const uint8_t *data, size_t *pos, size_t size)
+PROMISE(
+	needs(object(b, sizeof(*b)) && BITS(b) && !b->over && object(b->bytes, INPUT_ROOM))
+	needs(object(pos, sizeof(*pos)) && object(data, size) && *pos <= size)
+	writes(*pos, b->at, b->floor, b->end, b->over, whole(b->bytes))
+	gives(BITS(b) && *pos >= before(*pos) && *pos <= size && (!b->over || *pos < size))
+)
 {
 	/* Move what is left back to the top, with the bytes that were loaded but
 	 * possibly not used. */
-	const size_t shift = b->bytes + INPUT_ROOM - 16 - b->at;
-	memmove(b->end + shift, b->end, b->at + 16 - b->end);
-	b->end += shift;
-	b->at += shift;
+	uint8_t *const bytes = b->bytes;
+	int out = b->end + INPUT_TOP - b->at, over = 0;
+	memmove(bytes + out, bytes + b->end, b->at + 16 - b->end);
 
-	uint8_t *out = b->end;
-	const uint8_t *p = data + *pos, *const stop = data + size, *const low = b->bytes + MCU_BYTES;
-	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
-	while (!b->over && out - low >= 16 && p < stop) {
-		if (stop - p > 16) {
-			const vec v = wasm_v128_load(p);
-			wasm_v128_store(out - 16, wasm_i8x16_swizzle(v, reverse));
-			const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, ones));
-			const int n = found ? __builtin_ctz(found) + 1 : 16;
-			p += n;
+	size_t at = *pos;
+	while (!over && out >= MCU_BYTES + 16 && at < size)
+	LOOP(
+		writes(at, out, over, whole(bytes))
+		keeps(at >= entered(at) && at <= size && out >= MCU_BYTES && out <= entered(out) && (!over || at < size))
+		lessens(size - at)
+	)
+	{
+		if (size - at > 16) {
+			const int found = copy_reversed(bytes + out - 16, data + at), n = found ? found : 16;
+			at += n;
 			out -= n;
 			if (!found)
 				continue;
 		}
 		else {
-			*--out = *p++;
-			if (*out != 0xff)
+			const uint8_t value = data[at++];
+			bytes[--out] = value;
+			if (value != 0xff)
 				continue;
 		}
 		/* Any number of 0xff can precede a marker. */
-		const uint8_t *next = p;
-		while (next < stop && *next == 0xff)
+		size_t next = at;
+		while (next < size && data[next] == 0xff)
+		COUNTS(next, size)
 			next++;
-		if (next == stop) {
-			p--;
+		if (next == size) {
+			at--;
 			out++;
 			break;
 		}
-		if (*next)
-			b->over = 1;
-		p = next + !*next;
-		out += b->over;
+		over = data[next] != 0;
+		at = next + !over;
+		out += over;
 	}
-	*pos = p - data;
+	*pos = at;
+	b->at = INPUT_TOP;
 	b->end = out;
-	/* `at` is up to eight bytes behind what was used. */
-	b->floor = b->over ? out - 16 : out + MCU_BYTES;
+	b->over = over;
+	b->floor = FLOOR(b);
 }
