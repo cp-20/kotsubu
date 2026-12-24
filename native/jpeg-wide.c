@@ -52,9 +52,14 @@ store(uint16_t *out, vec left, vec right, int n, vec most)
  * way into the sum. So the error is below 13 * 2^-24 * C1 * C1 * 2^17 + 0.001, less
  * than 0.03, if all strengths together are at most 2^17. The strengths of a square
  * which comes from samples of 8 bits are at most 2^13 together, before they are
- * rounded to levels. Returns 0 without a result if there are more than that. */
+ * rounded to levels. Returns 0 without a result if there are more than that.
+ * Proof: unwind usual_samples.0:9 usual_samples.1:9 usual_samples.2:5 */
 STEP int
 usual_samples(const int16_t *levels, const uint16_t *steps, int pitch, int n, int most, uint16_t *out)
+PROMISE(
+	needs(n > 1 && SQUARE(levels, steps, pitch, n, most, out))
+	writes(whole(out))
+)
 {
 	const int part = 8 / n;
 	vec left[8], right[8], all = wasm_f32x4_const_splat(0);
@@ -111,31 +116,48 @@ sample(double v, int most)
 /* With sums of 64 bits, which are exact up to 2^-14 */
 STEP void
 exact_samples(const int16_t *levels, const uint16_t *steps, int pitch, int n, int most, uint16_t *out)
+PROMISE(
+	needs(n > 1 && SQUARE(levels, steps, pitch, n, most, out))
+	writes(whole(out))
+)
 {
 	const int part = 8 / n;
 	/* The sums of the waves in each row of levels, from the left to the middle and
 	 * from the right to the middle. There is always room for four samples. */
 	double rows[8][2][4];
-	for (int v = 0; v < n; v++) {
+	for (int v = 0; v < n; v++)
+	COUNTS(v, n, whole(rows))
+	{
 		double sums[2][4] = { 0 };
 		for (int u = 0; u < n; u++)
+		COUNTS(u, n, whole(sums))
 			for (int x = 0; x < 4; x++)
+			COUNTS(x, 4, whole(sums))
 				sums[u & 1][x] += levels[pitch * v + u] * steps[pitch * v + u] * WAVES[u * part][x];
-		for (int x = 0; x < 4; x++) {
+		for (int x = 0; x < 4; x++)
+		COUNTS(x, 4, whole(rows))
+		{
 			rows[v][0][x] = sums[0][x] + sums[1][x];
 			rows[v][1][x] = sums[0][x] - sums[1][x];
 		}
 	}
 	/* The same from the top and from the bottom to the middle */
-	for (int y = 0; y < n / 2; y++) {
+	for (int y = 0; y < n / 2; y++)
+	COUNTS(y, n / 2, whole(out))
+	{
 		double sums[2][2][4] = { 0 };
 		for (int v = 0; v < n; v++)
-			for (int x = 0; x < 4; x++) {
+		COUNTS(v, n, whole(sums))
+			for (int x = 0; x < 4; x++)
+			COUNTS(x, 4, whole(sums))
+			{
 				sums[v & 1][0][x] += rows[v][0][x] * WAVES[v * part][y];
 				sums[v & 1][1][x] += rows[v][1][x] * WAVES[v * part][y];
 			}
 		uint16_t *const top = out + n * y, *const bottom = out + n * (n - 1 - y);
-		for (int x = 0; x < n / 2; x++) {
+		for (int x = 0; x < n / 2; x++)
+		COUNTS(x, n / 2, whole(out))
+		{
 			top[x] = sample(sums[0][0][x] + sums[1][0][x], most);
 			top[n - 1 - x] = sample(sums[0][1][x] + sums[1][1][x], most);
 			bottom[x] = sample(sums[0][0][x] - sums[1][0][x], most);
@@ -160,6 +182,19 @@ wide_samples(const int16_t *levels, const uint16_t *steps, int pitch, int n, int
  * These also turn white into black if a square is far too bright. They call the
  * smallest number of samples per square a scaled size, and it's 1, 2, 4 or 8. */
 
+/* What libjpeg gives them: a part of the picture, the levels of a square, and at
+ * least n rows with room for n samples from `left` on */
+#define SOME_ROWS(rows, n, size) (object(rows, sizeof(*(rows)) * 8) && object((rows)[0], size) && ((n) < 2 || object((rows)[1], size)) && \
+	((n) < 4 || (object((rows)[2], size) && object((rows)[3], size))) && \
+	((n) < 8 || (object((rows)[4], size) && object((rows)[5], size) && object((rows)[6], size) && object((rows)[7], size))))
+#define FROM_LIBRARY(part, levels, rows, left) \
+	(object(part, sizeof(*(part))) && ((part)->quant_table == NULL || object((part)->quant_table, sizeof(JQUANT_TBL))) && \
+	((part)->DCT_scaled_size == 1 || (part)->DCT_scaled_size == 2 || (part)->DCT_scaled_size == 4 || (part)->DCT_scaled_size == 8) && \
+	object(levels, sizeof(JCOEF) * DCTSIZE2) && (left) <= 1 << 17 && SOME_ROWS(rows, (part)->DCT_scaled_size, sizeof(**(rows)) * ((left) + 8)))
+#define ITS_ROWS(rows, n) \
+	whole((rows)[0]); (n) > 1: whole((rows)[1]); (n) > 2: whole((rows)[2]), whole((rows)[3]); \
+	(n) > 4: whole((rows)[4]), whole((rows)[5]), whole((rows)[6]), whole((rows)[7])
+
 /* A part without any data has no steps. */
 static const UINT16 *
 steps_of(const jpeg_component_info *part)
@@ -168,35 +203,47 @@ steps_of(const jpeg_component_info *part)
 	return part->quant_table ? part->quant_table->quantval : none;
 }
 
-/* Constant sizes give fast loops. */
-#define COPY(n) for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) rows[y][left + x] = out[n * y + x]
-#define COPY_ALL(n) if (n == 8) COPY(8); else if (n == 4) COPY(4); else if (n == 2) COPY(2); else COPY(1)
+/* These two aren't static, so that the prover sees them. Constant sizes give fast
+ * loops. */
+#define COPY(n) for (int y = 0; y < n; y++) { \
+	__typeof__(*rows) const row = rows[y] + left; \
+	for (int x = 0; x < n; x++) row[x] = out[n * y + x]; \
+}
+#define COPY_ALL(n) if (n == 8) COPY(8) else if (n == 4) COPY(4) else if (n == 2) COPY(2) else COPY(1)
 
-static void
-inverse(j_decompress_ptr c, jpeg_component_info *part, JCOEFPTR levels, JSAMPARRAY rows, JDIMENSION left)
+void
+inverse_samples(j_decompress_ptr c, jpeg_component_info *part, JCOEFPTR levels, JSAMPARRAY rows, JDIMENSION left)
+PROMISE(
+	needs(FROM_LIBRARY(part, levels, rows, left))
+	writes(ITS_ROWS(rows, part->DCT_scaled_size))
+)
 {
 	uint16_t out[DCTSIZE2];
 	const int n = part->DCT_scaled_size;
 	(void) c;
 	wide_samples(levels, steps_of(part), DCTSIZE, n, MAXJSAMPLE, out);
-	COPY_ALL(n);
+	COPY_ALL(n)
 }
 
-static void
-inverse_12(j_decompress_ptr c, jpeg_component_info *part, JCOEFPTR levels, J12SAMPARRAY rows, JDIMENSION left)
+void
+inverse_samples_12(j_decompress_ptr c, jpeg_component_info *part, JCOEFPTR levels, J12SAMPARRAY rows, JDIMENSION left)
+PROMISE(
+	needs(FROM_LIBRARY(part, levels, rows, left))
+	writes(ITS_ROWS(rows, part->DCT_scaled_size))
+)
 {
 	uint16_t out[DCTSIZE2];
 	const int n = part->DCT_scaled_size;
 	(void) c;
 	wide_samples(levels, steps_of(part), DCTSIZE, n, MAXJ12SAMPLE, out);
-	COPY_ALL(n);
+	COPY_ALL(n)
 }
 
 /* Every function has to be here. Otherwise the linker takes them all from the
  * library, and finds two with the same name. */
 #define TRANSFORM(size) \
-	void jpeg_idct_##size(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, JSAMPARRAY, JDIMENSION) __attribute__((alias("inverse"))); \
-	void jpeg12_idct_##size(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, J12SAMPARRAY, JDIMENSION) __attribute__((alias("inverse_12")))
+	void jpeg_idct_##size(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, JSAMPARRAY, JDIMENSION) __attribute__((alias("inverse_samples"))); \
+	void jpeg12_idct_##size(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, J12SAMPARRAY, JDIMENSION) __attribute__((alias("inverse_samples_12")))
 TRANSFORM(islow); TRANSFORM(ifast); TRANSFORM(float);
 TRANSFORM(1x1); TRANSFORM(2x2); TRANSFORM(3x3); TRANSFORM(4x4); TRANSFORM(5x5); TRANSFORM(6x6); TRANSFORM(7x7);
 TRANSFORM(9x9); TRANSFORM(10x10); TRANSFORM(11x11); TRANSFORM(12x12); TRANSFORM(13x13); TRANSFORM(14x14); TRANSFORM(15x15); TRANSFORM(16x16);

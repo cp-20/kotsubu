@@ -5,6 +5,12 @@
 #include <stdint.h>
 #include "contracts.h"
 
+/* What a proof has to know about the arguments */
+#define SQUARE(levels, steps, pitch, n, most, out) \
+	(((n) == 1 || (n) == 2 || (n) == 4 || (n) == 8) && ((pitch) == (n) || (pitch) == 8) && ((most) == 255 || (most) == 4095) && \
+	object(levels, sizeof(int16_t) * ((pitch) * (n))) && object(steps, sizeof(uint16_t) * ((pitch) * (n))) && \
+	object(out, sizeof(uint16_t) * ((n) * (n))))
+
 /* n x n samples from 0 to `most`, for n = 1, 2, 4 or 8. Only the n longest waves
  * in each direction count. levels[pitch * v + u] is the level of the wave with v
  * half periods from the top to the bottom, and u from the left to the right.
@@ -12,8 +18,6 @@
  * whole number to the exact value. */
 void wide_samples(const int16_t *levels, const uint16_t *steps, int pitch, int n, int most, uint16_t *out)
 PROMISE(
-	needs((n == 1 || n == 2 || n == 4 || n == 8) && (pitch == n || pitch == 8) && (most == 255 || most == 4095))
-	needs(object(levels, sizeof(int16_t) * pitch * n) && object(steps, sizeof(uint16_t) * pitch * n))
-	needs(object(out, sizeof(uint16_t) * n * n))
+	needs(SQUARE(levels, steps, pitch, n, most, out))
 	writes(whole(out))
 );

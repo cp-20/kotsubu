@@ -395,6 +395,12 @@ wasm_f32x4_ne(v128_t a, v128_t b)
 }
 
 static inline v128_t
+wasm_f32x4_gt(v128_t a, v128_t b)
+{
+	return EXACT(4, w, a.f[i] > b.f[i] ? UINT32_MAX : 0);
+}
+
+static inline v128_t
 wasm_f32x4_min(v128_t a, v128_t b)
 {
 	return EACH(4, f, isnan(a.f[i]) || a.f[i] < b.f[i] ? a.f[i] : b.f[i]);
@@ -667,6 +673,18 @@ static inline v128_t
 wasm_i32x4_shr(v128_t a, uint32_t n)
 {
 	return EACH(4, w, (uint32_t) ((int32_t) a.w[i] >> (n & 31)));
+}
+
+static inline v128_t
+wasm_i32x4_extend_low_i16x8(v128_t a)
+{
+	return EACH(4, w, (uint32_t) a.h[i]);
+}
+
+static inline v128_t
+wasm_i32x4_extend_high_i16x8(v128_t a)
+{
+	return EACH(4, w, (uint32_t) a.h[i + 4]);
 }
 
 static inline v128_t
