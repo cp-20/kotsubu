@@ -4,37 +4,50 @@
 #include "bytes.h"
 #include "simd.h"
 
+/* In promises: a loop that takes several pixels at a time */
+#define STEPS(x, n, count, ...) LOOP(writes(x, __VA_ARGS__) keeps(x >= 0 && x < count + n) lessens(count + n - x))
+
 /* ---- Tables ---- */
 
 static void
-start_gray(TiffPixels *p)
+start_gray(TiffPixels *p, const Tiff *t)
 {
 	for (int i = 0; i < 256; i++)
-		p->palette[i] = 0xff000000 | (uint32_t) (p->inverted ? 255 - i : i) * 0x010101;
+	COUNTS(i, 256, whole(p))
+		p->palette[i] = 0xff000000 | (uint32_t) (t->inverted ? 255 - i : i) * 0x010101;
 }
 
 /* All red samples come first, then the green and the blue ones. They have 16 bits, but some
  * programs only use eight of them. */
 static int
 start_palette(TiffPixels *p, const Tiff *t)
+PROMISE(
+	needs(object(p, sizeof(TiffPixels)) && TIFF_FILE(t) && t->bits >= 1 && t->bits <= 8 && TIFF_VALUES(t, t->palette))
+	writes(whole(p))
+)
 {
 	const uint32_t count = 1u << t->bits;
 	if (t->palette.count < 3 * count)
 		return 422;
 	uint32_t most = 0;
-	for (uint32_t i = 0; i < 3 * count; i++) {
-		const uint32_t v = tiff_integer(t, &t->palette, i);
+	for (uint32_t i = 0; i < 3 * count; i++)
+	COUNTS(i, 3 * count, most)
+	{
+		const uint32_t v = tiff_integer(t, t->palette, i);
 		most = v > most ? v : most;
 	}
 	const int shift = most < 256 ? 0 : 8;
 	for (int i = 0; i < 256; i++)
+	COUNTS(i, 256, whole(p))
 		p->palette[i] = 0xff000000;
 	for (uint32_t i = 0; i < count; i++)
+	COUNTS(i, count, whole(p))
 		for (int k = 0; k < 3; k++)
-			p->palette[i] |= (tiff_integer(t, &t->palette, k * count + i) >> shift & 255) << (16 - 8 * k);
+		COUNTS(k, 3, whole(p))
+			p->palette[i] |= (tiff_integer(t, t->palette, k * count + i) >> shift & 255) << (16 - 8 * k);
 	for (int i = 0; i < 48; i++)
+	COUNTS(i, 48, whole(p))
 		p->few[i] = p->palette[i % 16] >> i / 16 * 8;
-	p->colors_count = count;
 	return 0;
 }
 
@@ -55,29 +68,45 @@ static int
 stretched(int v, float black, float white, float range)
 {
 	const float size = white != black ? white - black : 1;
-	return between((v - (int) black) * range / size, -4096, 4096);
+	return between((v - (int) between(black, -1e9f, 1e9f)) * range / size, -4096, 4096);
+}
+
+/* Can this be a level in a file? */
+static int
+usual(float v)
+{
+	return v > -1e9f && v < 1e9f;
 }
 
 /* Section 21 of TIFF 6.0 */
 static int
 start_ycc(TiffPixels *p, const Tiff *t)
+PROMISE(
+	needs(object(p, sizeof(TiffPixels)) && TIFF_FILE(t) && TIFF_VALUES(t, t->luma) && TIFF_VALUES(t, t->black_white))
+	writes(whole(p))
+)
 {
 	float luma[3] = { 0.299f, 0.587f, 0.114f }, limits[6] = { 0, 255, 128, 255, 128, 255 };
 	if (t->luma.count >= 3)
 		for (int i = 0; i < 3; i++)
-			luma[i] = tiff_real(t, &t->luma, i);
+		COUNTS(i, 3, whole(luma))
+			luma[i] = tiff_real(t, t->luma, i);
 	if (t->black_white.count >= 6)
 		for (int i = 0; i < 6; i++)
-			limits[i] = tiff_real(t, &t->black_white, i);
+		COUNTS(i, 6, whole(limits))
+			limits[i] = tiff_real(t, t->black_white, i);
 	for (int i = 0; i < 6; i++)
-		if (!(limits[i] > -1e9f && limits[i] < 1e9f))
+	COUNTS(i, 6)
+		if (!usual(limits[i]))
 			return 415;
 	if (luma[0] != luma[0] || luma[1] != luma[1] || luma[1] == 0 || luma[2] != luma[2])
 		return 415;
 	const float red = 2 - 2 * luma[0], blue = 2 - 2 * luma[2];
 	const int to_red = fixed(between(red, 0, 2)), to_blue = fixed(between(blue, 0, 2));
 	const int green_r = fixed(between(luma[0] * red / luma[1], 0, 2)), green_b = fixed(between(luma[2] * blue / luma[1], 0, 2));
-	for (int i = 0; i < 256; i++) {
+	for (int i = 0; i < 256; i++)
+	COUNTS(i, 256, whole(p))
+	{
 		const int cr = stretched(i - 128, limits[4] - 128, limits[5] - 128, 127);
 		const int cb = stretched(i - 128, limits[2] - 128, limits[3] - 128, 127);
 		p->brightness[i] = stretched(i, limits[0], limits[1], 255);
@@ -92,25 +121,42 @@ start_ycc(TiffPixels *p, const Tiff *t)
 /* Section 23 of TIFF 6.0. The white point is usually that of paper in the light of D50. */
 static int
 start_lab(TiffPixels *p, const Tiff *t)
+PROMISE(
+	needs(object(p, sizeof(TiffPixels)) && TIFF_FILE(t) && TIFF_VALUES(t, t->white))
+	writes(whole(p))
+)
 {
 	const float sum = 96.4250f + 100 + 82.4680f;
 	float x = 96.4250f / sum, y = 100 / sum;
 	if (t->white.count >= 2) {
-		x = tiff_real(t, &t->white, 0);
-		y = tiff_real(t, &t->white, 1);
+		x = tiff_real(t, t->white, 0);
+		y = tiff_real(t, t->white, 1);
 	}
 	if (!(x >= 0 && y > 0))
 		return 415;
 	p->white_x = x / y * 100;
 	p->white_z = (1 - x - y) / y * 100;
-	for (int i = 0; i <= 1500; i++)
-		p->curve[i] = (uint8_t) (255 * pow(i / 1500., 1 / 2.4) + 0.5);
+	for (int i = 0; i <= LAST_LEVEL; i++)
+	COUNTS(i, LAST_LEVEL + 1, whole(p))
+	{
+		const double level = 255 * pow(i / (double) LAST_LEVEL, 1 / 2.4) + 0.5;
+		p->curve[i] = level > 0 ? level < 255 ? (int) level : 255 : 0;
+	}
 	return 0;
 }
 
 int
 tiff_pixels_start(TiffPixels *p, const Tiff *t)
 {
+	int status = 0;
+	if (t->colors == TIFF_GRAY)
+		start_gray(p, t);
+	else if (t->colors == TIFF_PALETTE)
+		status = start_palette(p, t);
+	else if (t->colors == TIFF_YCC)
+		status = start_ycc(p, t);
+	else if (t->colors == TIFF_LAB)
+		status = start_lab(p, t);
 	p->colors = t->colors;
 	p->inverted = t->inverted;
 	p->alpha = t->alpha;
@@ -118,26 +164,16 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	p->wide = t->colors == TIFF_LAB && t->bits == 16;
 	p->across = t->across_y;
 	p->down = t->down_y;
-	switch (t->colors) {
-	case TIFF_GRAY:
-		start_gray(p);
-		return 0;
-	case TIFF_PALETTE:
-		return start_palette(p, t);
-	case TIFF_YCC:
-		return start_ycc(p, t);
-	case TIFF_LAB:
-		return start_lab(p, t);
-	default:
-		return 0;
-	}
+	p->few_colors = t->colors == TIFF_PALETTE && t->bits <= 4;
+	return status;
 }
 
 /* ---- Single pixels ---- */
 
 static uint8_t
-clamped(int v)
+clamped(uint32_t sum)
 {
+	const int32_t v = sum;
 	return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
@@ -151,8 +187,8 @@ put_pixel(uint8_t *out, unsigned r, unsigned g, unsigned b)
 INLINE void
 ycc_pixel(const TiffPixels *p, uint8_t *out, int y, int cb, int cr)
 {
-	const int v = p->brightness[y];
-	put_pixel(out, clamped(v + p->red[cr]), clamped(v + ((p->green_b[cb] + p->green_r[cr]) >> 16)), clamped(v + p->blue[cb]));
+	const uint32_t v = p->brightness[y];
+	put_pixel(out, clamped(v + p->red[cr]), clamped(v + (uint32_t) ((int32_t) ((uint32_t) p->green_b[cb] + p->green_r[cr]) >> 16)), clamped(v + p->blue[cb]));
 }
 
 /* The inverse of the cube root in CIE 1976 L*a*b* */
@@ -166,12 +202,14 @@ cubed(float white, float v)
 static uint8_t
 screen_level(const TiffPixels *p, float v)
 {
-	return p->curve[(int) ((between(v, 1, 100) - 1) / (99.f / 1500))];
+	const int i = (between(v, 1, 100) - 1) / (99.f / LAST_LEVEL);
+	return p->curve[i < 0 ? 0 : i < LAST_LEVEL ? i : LAST_LEVEL];
 }
 
 /* L goes from 0 to 65535, and the others from -32768 to 32767. */
 static void
 lab_pixel(const TiffPixels *p, uint8_t *out, int l, int a, int b)
+PROMISE(needs(object(p, sizeof(TiffPixels)) && object(out, 4)) writes(bytes(out, 4)))
 {
 	const float L = l * 100.f / 65535;
 	float Y, root;
@@ -192,12 +230,15 @@ lab_pixel(const TiffPixels *p, uint8_t *out, int l, int a, int b)
 
 static void
 rgb_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+PROMISE(needs(ROW(p, in, out, count) && p->step >= 3 && !p->wide) writes(whole(out)))
 {
 	const int step = p->step;
+	few_samples(count, step);
 	int x = 0;
 	if (step == 3) {
 		const vec order = KEPT8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1), opaque = wasm_i32x4_splat(0xff000000);
 		for (; x < count; x += 4)
+		STEPS(x, 4, count, whole(out))
 			wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + 3 * x), order), opaque));
 		return;
 	}
@@ -205,23 +246,31 @@ rgb_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 		const vec order = KEPT8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
 		const vec opaque = wasm_i32x4_splat(p->alpha ? 0 : 0xff000000);
 		for (; x < count; x += 4)
+		STEPS(x, 4, count, whole(out))
 			wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + 4 * x), order), opaque));
 		return;
 	}
-	for (; x < count; x++, in += step) {
-		put_pixel(out + 4 * x, in[0], in[1], in[2]);
+	for (; x < count; x++)
+	COUNTS(x, count, whole(out))
+	{
+		const uint8_t *const s = in + line_start(x, count, step);
+		put_pixel(out + 4 * x, s[0], s[1], s[2]);
 		if (p->alpha)
-			out[4 * x + 3] = in[3];
+			out[4 * x + 3] = s[3];
 	}
 }
 
 /* Each sample is put into all colors. */
 static void
 gray_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+PROMISE(needs(ROW(p, in, out, count) && p->step <= 2 && !p->wide) writes(whole(out)))
 {
+	few_samples(count, p->step);
 	const vec opaque = wasm_i32x4_splat(p->alpha ? 0 : 0xff000000), inverted = wasm_i32x4_splat(p->inverted ? 0xffffff : 0);
 	if (p->step == 1) {
-		for (int x = 0; x < count; x += 16) {
+		for (int x = 0; x < count; x += 16)
+		STEPS(x, 16, count, whole(out))
+		{
 			const vec v = wasm_v128_load(in + x), low = zip_low8(v, v), high = zip_high8(v, v);
 #define PUT(i, w) wasm_v128_store(out + 4 * x + (i), wasm_v128_or(wasm_v128_xor(w, inverted), opaque))
 			PUT(0, zip_low16(low, low));
@@ -234,16 +283,21 @@ gray_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 	}
 	const vec order = KEPT8(0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7);
 	for (int x = 0; x < count; x += 4)
+	STEPS(x, 4, count, whole(out))
 		wasm_v128_store(out + 4 * x, wasm_v128_or(wasm_v128_xor(wasm_i8x16_swizzle(wasm_v128_load64_zero(in + 2 * x), order), inverted), opaque));
 }
 
 /* Up to 16 colors. The table has all blue values first, then the green and the red ones. */
 static void
 few_colors_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+PROMISE(needs(ROW(p, in, out, count) && p->step == 1 && !p->wide) writes(whole(out)))
 {
+	few_samples(count, p->step);
 	const vec blue = wasm_v128_load(p->few), green = wasm_v128_load(p->few + 16), red = wasm_v128_load(p->few + 32);
 	const vec opaque = wasm_i8x16_splat(-1);
-	for (int x = 0; x < count; x += 16) {
+	for (int x = 0; x < count; x += 16)
+	STEPS(x, 16, count, whole(out))
+	{
 		const vec v = wasm_v128_load(in + x), g = wasm_i8x16_swizzle(green, v);
 		const vec b = wasm_i8x16_swizzle(blue, v), r = wasm_i8x16_swizzle(red, v);
 		const vec bg = zip_low8(b, g), ra = zip_low8(r, opaque), bg2 = zip_high8(b, g), ra2 = zip_high8(r, opaque);
@@ -256,13 +310,17 @@ few_colors_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 
 /* Gray and palettes with other samples */
 static void
-table_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+palette_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+PROMISE(needs(ROW(p, in, out, count) && !p->wide) writes(whole(out)))
 {
 	const int step = p->step;
-	for (int x = 0; x < count; x++, in += step) {
-		memcpy(out + 4 * x, p->palette + in[0], 4);
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(out))
+	{
+		const uint8_t *const s = in + line_start(x, count, step);
+		memcpy(out + 4 * x, p->palette + s[0], 4);
 		if (p->alpha)
-			out[4 * x + 3] = in[1];
+			out[4 * x + 3] = s[1];
 	}
 }
 
@@ -276,11 +334,17 @@ left_light(unsigned a, unsigned b)
 /* Four inks, whose samples follow each other */
 static void
 cmyk_row(const uint8_t *in, uint8_t *out, int count)
+PROMISE(
+	needs(count >= 1 && count <= 8192 && object(in, 4 * count + TIFF_SLACK) && object(out, 4 * (count + 16)))
+	writes(whole(out))
+)
 {
 	const vec order = KEPT8(2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1);
 	const vec black = KEPT8(3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
 	const vec half = SPLAT16(128), opaque = wasm_i32x4_splat(0xff000000);
-	for (int x = 0; x < count; x += 4) {
+	for (int x = 0; x < count; x += 4)
+	STEPS(x, 4, count, whole(out))
+	{
 		const vec v = wasm_v128_not(wasm_v128_load(in + 4 * x));
 		const vec inks = wasm_i8x16_swizzle(v, order), k = wasm_i8x16_swizzle(v, black);
 		/* The nearest number to a / 255 */
@@ -293,22 +357,27 @@ cmyk_row(const uint8_t *in, uint8_t *out, int count)
 }
 
 static void
-other_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+other_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK || p->step >= 4)) writes(whole(row)))
 {
 	const int step = p->step, channels = p->colors == TIFF_CMYK ? 4 : 3;
-	for (int x = 0; x < count; x++, out += 4) {
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		uint8_t *const out = row + 4 * x;
+		const size_t at = line_start(x, count, step);
 		if (p->wide) {
 			uint16_t v[3];
-			memcpy(v, in + 2 * (size_t) step * x, 6);
+			memcpy(v, in + 2 * at, 6);
 			lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
 			if (p->alpha) {
 				uint16_t a;
-				memcpy(&a, in + 2 * ((size_t) step * x + 3), 2);
+				memcpy(&a, in + 2 * (at + 3), 2);
 				out[3] = (a + 128) / 257;
 			}
 			continue;
 		}
-		const uint8_t *const s = in + (size_t) step * x;
+		const uint8_t *const s = in + at;
 		if (p->colors == TIFF_CMYK)
 			put_pixel(out, left_light(s[0], s[3]), left_light(s[1], s[3]), left_light(s[2], s[3]));
 		else if (p->colors == TIFF_YCC)
@@ -323,13 +392,18 @@ other_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
 /* The colors of transparent pixels are multiplied by their alpha. Undo that. */
 static void
 separate_alpha(uint8_t *row, int count)
+PROMISE(needs(count >= 1 && count <= 8192 && object(row, 4 * count)) writes(whole(row)))
 {
-	for (int x = 0; x < count; x++, row += 4) {
-		const unsigned a = row[3];
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		uint8_t *const c = row + 4 * x;
+		const unsigned a = c[3];
 		if (a == 255 || !a)
 			continue;
 		for (int k = 0; k < 3; k++)
-			row[k] = row[k] >= a ? 255 : (row[k] * 255 + a / 2) / a;
+		COUNTS(k, 3, whole(row))
+			c[k] = c[k] >= a ? 255 : (c[k] * 255 + a / 2) / a;
 	}
 }
 
@@ -340,12 +414,14 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		rgb_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY && p->step <= 2)
 		gray_row(p, samples, out, count);
-	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->colors_count <= 16)
+	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->few_colors)
 		few_colors_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
-		table_row(p, samples, out, count);
-	else if (p->colors == TIFF_CMYK && p->step == 4)
+		palette_row(p, samples, out, count);
+	else if (p->colors == TIFF_CMYK && p->step == 4) {
+		few_samples(count, 4);
 		cmyk_row(samples, out, count);
+	}
 	else
 		other_row(p, samples, out, count);
 	if (p->alpha == TIFF_ASSOCIATED)
@@ -356,9 +432,12 @@ void
 tiff_shared_pixels(const TiffPixels *p, const uint8_t *units, int k, uint8_t *out, int count)
 {
 	const int across = p->across, colors = across * p->down;
-	units += k * across;
-	const int cb = colors - k * across;
-	for (int x = 0; x < count; x += across, units += colors + 2)
+	for (int x = 0; x < count; x += across)
+	LOOP(writes(x, whole(out)) keeps(x >= 0 && x < count + across && x % across == 0) lessens(count + across - x))
+	{
+		const uint8_t *const unit = units + x / across * (colors + 2);
 		for (int i = 0; i < across; i++)
-			ycc_pixel(p, out + 4 * (x + i), units[i], units[cb], units[cb + 1]);
+		COUNTS(i, across, whole(out))
+			ycc_pixel(p, out + 4 * (x + i), unit[k * across + i], unit[colors], unit[colors + 1]);
+	}
 }

@@ -1,6 +1,8 @@
+#define KNOWS_FAX
 #include "tiff-fax.h"
 #include <stdlib.h>
 #include <string.h>
+#include "simd.h"
 
 /* The codes for runs of 0 to 63 pixels and then for 64, 128 and so on up to 1728, in white
  * and in black. A bit is in front of the first one of each code. */
@@ -28,6 +30,7 @@ enum { RUNS = 7, PASS };
 
 static unsigned
 two_dimensional(unsigned bits)
+PROMISE(needs(bits < 1 << FAX_STEP_BITS) writes())
 {
 	static const uint8_t steps[][3] = {
 		/* The code with a bit in front of it, its bits, and the step */
@@ -42,15 +45,41 @@ two_dimensional(unsigned bits)
 
 /* All numbers that begin with this code */
 static void
-add_code(uint16_t *runs, unsigned code, int run)
+put_code(uint16_t *runs, unsigned code, int run)
+PROMISE(
+	needs(object(runs, sizeof(uint16_t) << FAX_BITS) && code >= 1 && code < 2 << FAX_BITS && run >= 0 && run < 4096)
+	writes(bytes(runs, sizeof(uint16_t) << FAX_BITS))
+)
 {
 	int bits = 0;
 	while (code >> bits > 1)
+	LOOP(writes(bits) keeps(bits >= 0 && bits <= FAX_BITS && code >> bits >= 1) lessens(FAX_BITS - bits))
 		bits++;
 	const int more = FAX_BITS - bits;
 	const unsigned first = (code - (1u << bits)) << more;
 	for (int i = 0; i < 1 << more; i++)
+	COUNTS(i, 1 << more, bytes(runs, sizeof(uint16_t) << FAX_BITS))
 		runs[first + i] = run << 4 | bits;
+}
+
+/* The tables for runs and steps */
+static void
+put_codes(FaxCodes *c)
+PROMISE(needs(object(c, sizeof(FaxCodes))) writes(*c))
+{
+	for (unsigned i = 0; i < 1 << FAX_STEP_BITS; i++)
+	COUNTS(i, 1 << FAX_STEP_BITS, whole(c))
+		c->steps[i] = two_dimensional(i);
+	for (int color = 0; color < 2; color++)
+	COUNTS(color, 2, whole(c))
+	{
+		for (int i = 0; i < 64 + 27; i++)
+		COUNTS(i, 64 + 27, whole(c))
+			put_code(c->runs[color], codes[color][i], i < 64 ? i : 64 * (i - 63));
+		for (int i = 0; i < 13; i++)
+		COUNTS(i, 13, whole(c))
+			put_code(c->runs[color], long_codes[i], 1792 + 64 * i);
+	}
 }
 
 TiffFax *
@@ -62,20 +91,15 @@ tiff_fax_new(enum FaxKind kind, int w)
 	z->kind = kind;
 	z->w = w;
 	/* One more place than pixels, and the width behind them */
-	z->above = malloc((w + 5) * sizeof(int));
-	z->here = malloc((w + 5) * sizeof(int));
-	if (!z->above || !z->here) {
-		tiff_fax_free(z);
+	z->places = calloc(FAX_PLACES(w), sizeof(int));
+	z->codes = malloc(sizeof(FaxCodes));
+	if (!z->places || !z->codes) {
+		free(z->places);
+		free(z->codes);
+		free(z);
 		return NULL;
 	}
-	for (unsigned i = 0; i < 1 << FAX_STEP_BITS; i++)
-		z->steps[i] = two_dimensional(i);
-	for (int color = 0; color < 2; color++) {
-		for (int i = 0; i < 64 + 27; i++)
-			add_code(z->runs[color], codes[color][i], i < 64 ? i : 64 * (i - 63));
-		for (int i = 0; i < 13; i++)
-			add_code(z->runs[color], long_codes[i], 1792 + 64 * i);
-	}
+	put_codes(z->codes);
 	return z;
 }
 
@@ -83,31 +107,52 @@ void
 tiff_fax_free(TiffFax *z)
 {
 	if (z) {
-		free(z->above);
-		free(z->here);
+		free(z->places);
+		free(z->codes);
 	}
 	free(z);
 }
 
+/* What can be read: this and the state */
+#define FAX(z, in, size) (TIFF_FAX(z) && (size) <= 1 << 28 && object(in, size))
+/* How many bits are left, for loops that read at least one each time */
+#define LEFT_FROM(bit, size) ((bit) < 8 * (size) ? 8 * (size) - (bit) : 0)
+#define LEFT(z, size) LEFT_FROM((z)->bit, size)
+
 /* The next n bits, up to 17. There are zeros behind the end. */
 static unsigned
-peek(const TiffFax *z, int n)
+peek(const TiffFax *z, const uint8_t *in, size_t size, int n)
+PROMISE(
+	needs(object(z, sizeof(TiffFax)) && size <= 1 << 28 && object(in, size) && n >= 1 && n <= 17)
+	writes()
+	gives(returned < 1u << n)
+)
 {
 	const size_t at = z->bit / 8;
 	uint32_t v;
-	if (at + 3 <= z->size)
-		v = z->in[at] << 16 | z->in[at + 1] << 8 | z->in[at + 2];
+	if (size >= 3 && at <= size - 3)
+		v = in[at] << 16 | in[at + 1] << 8 | in[at + 2];
 	else
-		v = (at < z->size ? z->in[at] << 16 : 0) | (at + 1 < z->size ? z->in[at + 1] << 8 : 0);
+		v = (at < size ? in[at] << 16 : 0) | (at + 1 < size ? in[at + 1] << 8 : 0);
 	return v >> (24 - z->bit % 8 - n) & ((1u << n) - 1);
 }
 
 /* Go behind the next separator: at least eleven zeros and a one. */
 static int
-skip_separator(TiffFax *z)
+skip_separator(TiffFax *z, const uint8_t *in, size_t size)
+PROMISE(
+	needs(object(z, sizeof(TiffFax)) && size <= 1 << 28 && object(in, size))
+	writes(z->bit)
+)
 {
-	for (int zeros = 0; z->bit < 8 * z->size; z->bit++) {
-		if (z->in[z->bit / 8] << z->bit % 8 & 128) {
+	for (int zeros = 0; z->bit < 8 * size; z->bit++)
+	LOOP(
+		writes(zeros, z->bit)
+		keeps(zeros >= 0 && zeros <= 11)
+		lessens(LEFT(z, size))
+	)
+	{
+		if (in[z->bit / 8] << z->bit % 8 & 128) {
 			if (zeros >= 11) {
 				z->bit++;
 				return 1;
@@ -123,53 +168,94 @@ skip_separator(TiffFax *z)
 void
 tiff_fax_start(TiffFax *z, const uint8_t *in, size_t size)
 {
-	z->in = in;
-	z->size = size;
 	z->bit = 0;
-	z->row = z->ended = 0;
+	z->started = z->ended = z->here = 0;
 	for (int i = 0; i < 4; i++)
-		z->above[i] = z->w;
+		z->places[z->w + 5 + i] = z->w;
 	/* Some files leave out the separators. */
-	z->separated = (z->kind == FAX_GROUP3 || z->kind == FAX_GROUP3_2D) && skip_separator(z);
+	z->separated = (z->kind == FAX_GROUP3 || z->kind == FAX_GROUP3_2D) && skip_separator(z, in, size);
 	z->bit = 0;
 }
 
 /* The color changes here. If it already did, there was nothing in between. */
 static void
 add_change(TiffFax *z, int at)
+PROMISE(
+	needs(TIFF_FAX(z) && at >= 0 && z->changes >= 0 && z->changes <= z->w + 1)
+	writes(z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+)
 {
+	int *const here = z->places + z->here * (z->w + 5);
 	at = at < z->w ? at : z->w;
-	if (z->changes && z->here[z->changes - 1] == at)
+	if (z->changes && here[z->changes - 1] == at)
 		z->changes--;
-	else
-		z->here[z->changes++] = at;
+	/* There can't be more, since each one is behind the one before. */
+	else if (z->changes <= z->w)
+		here[z->changes++] = at;
+}
+
+/* Change i in the row above. The width follows the last one. Proof: choose */
+INLINE int
+change_above(const TiffFax *z, int i)
+PROMISE(
+	needs(TIFF_FAX(z) && i >= 0 && choose(any_place, (z->here ? 0 : z->w + 5) + i))
+	writes()
+	gives(returned >= 0 && returned <= z->w && (i < z->w + 5 || returned == z->w))
+)
+{
+	return i < z->w + 5 ? z->places[(z->here ? 0 : z->w + 5) + i] : z->w;
 }
 
 /* The length of the next run, or -1 if there is something else */
 static int
-read_run(TiffFax *z, int color)
+read_run(TiffFax *z, const uint8_t *in, size_t size, int color)
+PROMISE(
+	needs(object(z, sizeof(TiffFax)) && FAX_WIDTH(z) && object(z->codes, sizeof(FaxCodes)) && size <= 1 << 28 && object(in, size) && (color == 0 || color == 1))
+	writes(z->bit)
+	gives(returned >= -1 && returned <= z->w)
+	gives(LEFT(z, size) <= LEFT_FROM(before(z->bit), size))
+	gives(returned < 0 || LEFT(z, size) < LEFT_FROM(before(z->bit), size))
+)
 {
-	for (int run = 0;;) {
-		const unsigned entry = z->runs[color][peek(z, FAX_BITS)], length = entry >> 4;
-		if (!entry)
+	for (int run = 0;;)
+	LOOP(
+		writes(run, z->bit)
+		keeps(run >= 0 && run <= z->w && LEFT(z, size) <= LEFT_FROM(entered(z->bit), size))
+		lessens(LEFT(z, size))
+	)
+	{
+		const unsigned entry = z->codes->runs[color][peek(z, in, size, FAX_BITS)], length = entry >> 4;
+		if (!(entry & 15) || !LEFT(z, size))
 			return -1;
 		z->bit += entry & 15;
 		run += length;
-		if (length < 64)
-			return run < z->w ? run : z->w;
 		if (run > z->w)
 			run = z->w;
+		if (length < 64)
+			return run;
 	}
 }
 
 /* Each row returns how far it got, or -1 - that if there was something else than a code. */
 
 static int
-read_runs(TiffFax *z)
+row_of_runs(TiffFax *z, const uint8_t *in, size_t size)
+PROMISE(
+	needs(FAX(z, in, size) && z->changes == 0)
+	writes(z->bit, z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1 && returned >= -1 - z->w)
+)
 {
 	int at = 0;
-	for (int color = 0; at < z->w; color ^= 1) {
-		const int run = read_run(z, color);
+	for (int color = 0; at < z->w; color ^= 1)
+	LOOP(
+		writes(at, color, z->bit, z->changes, whole(z->places))
+		keeps(at >= 0 && at <= 2 * z->w && (color == 0 || color == 1) && FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+		lessens(LEFT(z, size))
+	)
+	{
+		const int run = read_run(z, in, size, color);
 		if (run < 0)
 			return -1 - at;
 		add_change(z, at += run);
@@ -177,44 +263,101 @@ read_runs(TiffFax *z)
 	return at;
 }
 
+/* A run of this color and one of the other color. Returns their end, or -1. */
 static int
-read_steps(TiffFax *z)
+two_runs(TiffFax *z, const uint8_t *in, size_t size, int from)
+PROMISE(
+	needs(FAX(z, in, size) && from >= 0 && from <= z->w && z->changes >= 0 && z->changes <= z->w + 1)
+	writes(z->bit, z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1 && returned >= -1 && returned <= 3 * z->w)
+	gives(LEFT(z, size) <= LEFT_FROM(before(z->bit), size))
+)
+{
+	const int color = z->changes & 1;
+	const int first = read_run(z, in, size, color), second = first < 0 ? -1 : read_run(z, in, size, !color);
+	if (second < 0)
+		return -1;
+	add_change(z, from + first);
+	add_change(z, from + first + second);
+	return from + first + second;
+}
+
+/* From change i above to the next one behind this pixel, if there is one */
+static int
+change_behind(const TiffFax *z, int i, int at)
+PROMISE(
+	needs(TIFF_FAX(z) && i >= 0 && i <= z->w + 7 && (at >= z->w || i <= z->w + 6))
+	writes()
+	gives(returned >= 0 && returned <= z->w + 7 && (at >= z->w || returned <= z->w + 6))
+)
 {
 	const int w = z->w;
-	const int *const above = z->above;
-	/* The last pixel that is known, and the next change above with the other color */
-	int at = -1, next = 0;
-	while (at < w) {
-		const int from = at < 0 ? 0 : at, color = z->changes & 1;
-		const unsigned entry = z->steps[peek(z, FAX_STEP_BITS)], step = entry >> 4;
-		if (!entry)
-			return -1 - from;
-		z->bit += entry & 15;
-		if (step == PASS) {
-			at = above[next + 1];
-			next += 2;
-			continue;
-		}
-		if (step == RUNS) {
-			const int first = read_run(z, color);
-			const int second = first < 0 ? -1 : read_run(z, !color);
-			if (second < 0)
-				return -1 - from;
-			add_change(z, from + first);
-			at = from + first + second;
-			add_change(z, at);
-		}
-		else {
-			at = above[next] + (int) step - 3;
-			if (at < from)
-				return -1 - from;
-			add_change(z, at);
-			next += step < 3 && next ? -1 : 1;
-		}
-		while (above[next] <= at && above[next] < w)
-			next += 2;
+	for (int place; (place = change_above(z, i)) <= at && place < w;)
+	LOOP(writes(i, place) keeps(i >= 0 && i <= w + 7 && (at >= w || i <= w + 6)) lessens(w + 8 - i))
+		i += 2;
+	return i;
+}
+
+/* Take a step from the last pixel that is known. next: the next change above with the other
+ * color. Returns how far the step goes, or -1. */
+static int
+take_step(TiffFax *z, const uint8_t *in, size_t size, int from, int *next)
+PROMISE(
+	needs(FAX(z, in, size) && from >= 0 && from < z->w && z->changes >= 0 && z->changes <= z->w + 1)
+	needs(object(next, sizeof(*next)) && *next >= 0 && *next <= z->w + 6)
+	writes(*next, z->bit, z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+	gives(returned >= -1 && *next >= 0 && (returned < 0 || returned >= z->w || *next <= z->w + 6))
+	gives(returned < 0 || LEFT(z, size) < LEFT_FROM(before(z->bit), size))
+)
+{
+	const unsigned entry = z->codes->steps[peek(z, in, size, FAX_STEP_BITS)], step = entry >> 4;
+	if (!(entry & 15) || !LEFT(z, size))
+		return -1;
+	z->bit += entry & 15;
+	if (step == PASS) {
+		*next += 2;
+		return change_above(z, *next - 1);
 	}
+	int at;
+	if (step == RUNS) {
+		if ((at = two_runs(z, in, size, from)) < 0)
+			return -1;
+	}
+	else {
+		at = change_above(z, *next) + (int) step - 3;
+		if (at < from)
+			return -1;
+		add_change(z, at);
+		*next += step < 3 && *next ? -1 : 1;
+	}
+	*next = change_behind(z, *next, at);
 	return at;
+}
+
+static int
+row_of_steps(TiffFax *z, const uint8_t *in, size_t size)
+PROMISE(
+	needs(FAX(z, in, size) && z->changes == 0)
+	writes(z->bit, z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1 && returned >= -1 - z->w)
+)
+{
+	int from = 0, next = 0;
+	while (from < z->w)
+	LOOP(
+		writes(from, next, z->bit, z->changes, whole(z->places))
+		keeps(from >= 0 && next >= 0 && (from >= z->w || next <= z->w + 6))
+		keeps(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+		lessens(LEFT(z, size))
+	)
+	{
+		const int at = take_step(z, in, size, from, &next);
+		if (at < 0)
+			return -1 - from;
+		from = at;
+	}
+	return from;
 }
 
 static void
@@ -232,27 +375,41 @@ paint_black(uint8_t *out, int from, int to)
 		out[last] |= end;
 }
 
+/* Paint run i of the next row. Proof: choose */
+static void
+paint_run(const TiffFax *z, int i, uint8_t *out)
+PROMISE(
+	needs(TIFF_FAX(z) && i >= 0 && i <= z->w + 1 && choose(any_place, z->here * (z->w + 5) + i + 1) && object(out, (z->w + 7) / 8))
+	writes(whole(out))
+)
+{
+	const int *const here = z->places + z->here * (z->w + 5);
+	const int from = here[i], to = here[i + 1];
+	if (from >= 0 && from < to)
+		paint_black(out, from, to);
+}
+
 int
-tiff_fax_row(TiffFax *z, uint8_t *out)
+tiff_fax_row(TiffFax *z, const uint8_t *in, size_t size, uint8_t *out)
 {
 	const int w = z->w;
 	memset(out, 0, (w + 7) / 8);
 	if (z->ended)
 		return 1;
-	if (z->separated ? !skip_separator(z) : z->bit >= 8 * z->size && z->kind != FAX_GROUP4)
+	if (z->separated ? !skip_separator(z, in, size) : z->bit >= 8 * size && z->kind != FAX_GROUP4)
 		return 0;
 	/* A bit says whether the row has only one dimension. */
 	int steps = z->kind == FAX_GROUP4;
 	if (z->kind == FAX_GROUP3_2D) {
-		steps = !peek(z, 1);
+		steps = !peek(z, in, size, 1);
 		z->bit++;
 	}
 	z->changes = 0;
-	const int reached = steps ? read_steps(z) : read_runs(z);
+	const int reached = steps ? row_of_steps(z, in, size) : row_of_runs(z, in, size);
 	if (reached < 0) {
 		/* Data of group 4 ends with two separators. Other programs accept if they are
 		 * missing, or if rows are missing. In group 3, the next separator helps. */
-		if (z->kind == FAX_GROUP4 && z->row && !peek(z, 11))
+		if (z->kind == FAX_GROUP4 && z->started && !peek(z, in, size, 11))
 			z->ended = 1;
 		else if (!z->separated)
 			return 0;
@@ -264,14 +421,14 @@ tiff_fax_row(TiffFax *z, uint8_t *out)
 		z->bit = (z->bit + 7) & ~(size_t) 7;
 	else if (z->kind == FAX_WORDS)
 		z->bit = (z->bit + 15) & ~(size_t) 15;
+	int *const here = z->places + z->here * (w + 5);
 	for (int i = 0; i < 4; i++)
-		z->here[z->changes + i] = w;
+	LOOP(writes(i, whole(here)) keeps(i >= 0 && i <= 4 && FAX_STATE(z)) lessens(4 - i))
+		here[z->changes + i] = w;
 	for (int i = 0; i < z->changes; i += 2)
-		if (z->here[i] < z->here[i + 1])
-			paint_black(out, z->here[i], z->here[i + 1]);
-	int *const swap = z->above;
-	z->above = z->here;
-	z->here = swap;
-	z->row++;
+	LOOP(writes(i, whole(out)) keeps(i >= 0 && i <= z->changes + 1) lessens(z->changes + 1 - i))
+		paint_run(z, i, out);
+	z->here ^= 1;
+	z->started = 1;
 	return 1;
 }

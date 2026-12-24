@@ -1,10 +1,18 @@
-#include "tiff-jpeg.h"
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <jpeglib.h>
 #include <jerror.h>
+
+/* libjpeg, for the rows of a strip or tile. The promises in tiff-jpeg.h need to know it here. */
+struct TiffJpeg {
+	struct jpeg_decompress_struct info;
+	struct jpeg_error_mgr errors;
+	jmp_buf unwind;
+};
+#define TIFF_JPEG(j) object(j, sizeof(TiffJpeg))
+#include "tiff-jpeg.h"
 #include "bytes.h"
 #include "jpeg-reader.h"
 #include "tiff-rows.h"
@@ -15,89 +23,148 @@ enum { MOST_PART_PIXELS = 1 << 18 };
 
 /* ---- A file from its parts ---- */
 
+/* The memory has room for all of it. If that was wrong, `full` would tell. */
 typedef struct {
 	uint8_t *out;
 	size_t at, room;
+	int full;
 } Writer;
 
+/* In promises: one with a buffer, and what changes */
+#define WRITER(w) (object(w, sizeof(Writer)) && (w)->room <= 1 << 30 && (w)->at <= (w)->room && object((w)->out, (w)->room))
+#define WRITES(w) (w)->at, (w)->full, whole((w)->out)
+
 static void
-put(Writer *w, const void *data, size_t n)
+write_bytes(Writer *w, const uint8_t *data, size_t n)
+PROMISE(
+	needs(WRITER(w) && n <= 1 << 28 && object(data, n))
+	writes(WRITES(w))
+	gives(w->at <= w->room && w->at >= before(w->at))
+)
 {
+	if (n > w->room - w->at) {
+		w->full = 1;
+		return;
+	}
 	memcpy(w->out + w->at, data, n);
 	w->at += n;
 }
 
 static void
-put_marker(Writer *w, int marker)
+put16(Writer *w, unsigned v)
 {
-	w->out[w->at++] = 0xff;
-	w->out[w->at++] = marker;
+	write_bytes(w, (const uint8_t[2]) { v >> 8, v }, 2);
 }
 
 static void
-put16(Writer *w, unsigned v)
+put_marker(Writer *w, int marker)
 {
-	w->out[w->at++] = v >> 8;
-	w->out[w->at++] = v;
+	put16(w, 0xff00 | marker);
 }
 
 /* What the reader can only know from the TIFF file: how to turn the picture, and what
  * three components mean */
 static void
-put_start(Writer *w, const Tiff *t, int orientation, int transform)
+put_jpeg_start(Writer *w, const Tiff *t, int orientation, int transform)
+PROMISE(
+	needs(WRITER(w) && object(t, sizeof(Tiff)))
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
 {
-	static const uint8_t exif[] = "Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0";
+	static const uint8_t exif[24] = "Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0";
 	put_marker(w, SOI);
 	put_marker(w, APP1);
-	put16(w, 2 + sizeof(exif) - 1 + 8);
-	put(w, exif, sizeof(exif) - 1);
-	put(w, (const uint8_t[8]) { orientation }, 8);
+	put16(w, 2 + sizeof(exif) + 8);
+	write_bytes(w, exif, sizeof(exif));
+	write_bytes(w, (const uint8_t[8]) { orientation }, 8);
 	if (tiff_step(t) != 3)
 		return;
 	put_marker(w, APP14);
 	put16(w, 14);
-	put(w, "Adobe\0\x64\0\0\0\0", 11);
-	w->out[w->at++] = transform;
+	write_bytes(w, (const uint8_t[12]) { 'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0, 0, transform }, 12);
 }
 enum { START_ROOM = 128 };       /* also for a restart interval, and for the end */
 
 static void
 put_restart_interval(Writer *w, unsigned interval)
+PROMISE(needs(WRITER(w)) writes(WRITES(w)) gives(w->at <= w->room))
 {
 	put_marker(w, DRI);
 	put16(w, 4);
 	put16(w, interval);
 }
 
-/* The next segment of a file. `data` starts at its marker. */
+/* Copy a header, but with the size of the picture. */
+static void
+put_jpeg_frame(Writer *w, const uint8_t *frame, size_t size, int width, int height)
+PROMISE(
+	needs(WRITER(w) && size >= 9 && size <= 1 << 16 && object(frame, size))
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
+{
+	write_bytes(w, frame, 5);
+	put16(w, height);
+	put16(w, width);
+	write_bytes(w, frame + 9, size - 9);
+}
+
+/* The next segment of a file */
 typedef struct {
-	const uint8_t *data;
-	size_t size;                   /* with the marker */
+	size_t at, size;               /* with the marker */
 	int marker;
 } Segment;
+#define SEGMENT(s) ((s)->at <= 1 << 28 && (s)->size >= 2 && (s)->size <= 65537)
 
 static int
 next_segment(const uint8_t *in, size_t size, size_t *at, Segment *s)
+PROMISE(
+	needs(size <= 1 << 28 && object(in, size) && object(at, sizeof(*at)) && *at <= size && object(s, sizeof(Segment)))
+	writes(*at, *s)
+	gives(*at <= size && *at >= before(*at) && (!returned || (*at > before(*at) && SEGMENT(s) && s->at + s->size == *at)))
+)
 {
 	size_t i = *at;
 	if (i >= size || in[i] != 0xff)
 		return 0;
 	while (i < size && in[i] == 0xff)
+	LOOP(writes(i) keeps(i >= *at && i <= size) lessens(size - i))
 		i++;
 	if (i >= size)
 		return 0;
 	s->marker = in[i];
-	s->data = in + i - 1;
+	s->at = i - 1;
 	s->size = 2;
 	if (s->marker != SOI && s->marker != EOI) {
 		if (size - i < 3)
 			return 0;
 		s->size = 2 + big16(in + i + 1);
-		if (s->size < 4 || s->size > size - (i - 1))
+		if (s->size < 4 || s->size > size - s->at)
 			return 0;
 	}
-	*at = i - 1 + s->size;
+	*at = s->at + s->size;
 	return 1;
+}
+
+/* Copy the tables which all strips or tiles share. */
+static void
+put_shared_tables(Writer *w, const Tiff *t)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF_VALUES(t, t->tables))
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
+{
+	if (!t->tables.count)
+		return;
+	const uint8_t *const in = t->file + t->tables.at;
+	size_t at = 0;
+	Segment s;
+	while (next_segment(in, t->tables.count, &at, &s) && s.marker != EOI)
+	LOOP(writes(at, s, WRITES(w)) keeps(at <= t->tables.count && w->at <= w->room) lessens(t->tables.count - at))
+		if (s.marker == DQT || s.marker == DHT)
+			write_bytes(w, in + s.at, s.size);
 }
 
 /* What the segments in front of a scan say */
@@ -105,38 +172,75 @@ typedef struct {
 	Segment frame, scan;
 	size_t end;                    /* of the scan's segment */
 	int interval;
+	int w, h;
 	int unit_w, unit_h;            /* the pixels of an MCU */
 } Header;
+#define FRAME_SIZE(components) (10 + 3 * (size_t) (components))
+#define SCAN_SIZE(components) (8 + 2 * (size_t) (components))
+enum { MOST_COMPONENTS = 4 };
+
+/* In promises: all of these segments are there. */
+#define HEADER(head, most, components) (HAS_FRAME(head, most, components) && (head)->scan.at <= (most) && \
+	(head)->scan.size == SCAN_SIZE(components) && (head)->scan.size <= (most) - (head)->scan.at && (head)->end <= (most) && \
+	(head)->interval >= 0 && (head)->interval <= 65535 && (head)->unit_w >= 8 && (head)->unit_h >= 8)
+#define HAS_FRAME(head, most, components) ((head)->frame.at <= (most) && (head)->frame.size == FRAME_SIZE(components) && \
+	(head)->frame.size <= (most) - (head)->frame.at && SMALL_UNITS(head) && (head)->w >= 0 && (head)->w <= 65535 && (head)->h >= 0 && (head)->h <= 65535)
+#define SMALL_UNITS(head) ((head)->unit_w >= 0 && (head)->unit_w <= 120 && (head)->unit_w % 8 == 0 && \
+	(head)->unit_h >= 0 && (head)->unit_h <= 120 && (head)->unit_h % 8 == 0)
+#define COMPONENTS_FIT(n) ((n) >= 1 && (n) <= MOST_COMPONENTS)
 
 /* Read them, and copy the tables. Returns 415 for anything that is rare. */
 static int
-read_header(Header *h, const uint8_t *in, size_t size, int components, Writer *tables)
+read_jpeg_header(Header *h, const uint8_t *in, size_t size, int components, Writer *tables)
+PROMISE(
+	needs(object(h, sizeof(Header)) && size <= 1 << 28 && object(in, size) && COMPONENTS_FIT(components))
+	needs(WRITER(tables))
+	writes(*h, WRITES(tables))
+	gives(returned || HEADER(h, size, components))
+	gives(tables->at <= tables->room && tables->at >= before(tables->at))
+)
 {
 	*h = (Header) { 0 };
 	size_t at = 0;
 	Segment s;
-	while (next_segment(in, size, &at, &s)) {
+	while (next_segment(in, size, &at, &s))
+	LOOP(
+		writes(at, s, *h, WRITES(tables))
+		keeps(at <= size && h->interval >= 0 && h->interval <= 65535 && (h->frame.size == 0 || HAS_FRAME(h, size, components)))
+		keeps(tables->at <= tables->room && tables->at >= entered(tables->at))
+		lessens(size - at)
+	)
+	{
+		const uint8_t *const data = in + s.at;
 		switch (s.marker) {
 		case SOI:
 		case COM:
 			break;
 		case DQT:
 		case DHT:
-			if (tables)
-				put(tables, s.data, s.size);
+			write_bytes(tables, data, s.size);
 			break;
 		case DRI:
 			if (s.size != 6)
 				return 415;
-			h->interval = big16(s.data + 4);
+			h->interval = big16(data + 4);
 			break;
 		case SOF0:
 		case SOF1:
-			if (h->frame.data || s.size != 10 + 3 * (size_t) components || s.data[4] != 8 || s.data[9] != components)
+			if (h->frame.size || s.size != FRAME_SIZE(components) || data[4] != 8 || data[9] != components)
 				return 415;
 			h->frame = s;
-			for (int i = 0; i < components; i++) {
-				const int across = s.data[11 + 3 * i] >> 4, down = s.data[11 + 3 * i] & 15;
+			h->h = big16(data + 5);
+			h->w = big16(data + 7);
+			h->unit_w = h->unit_h = 0;
+			for (int i = 0; i < components; i++)
+			LOOP(
+				writes(i, h->unit_w, h->unit_h)
+				keeps(i >= 0 && i <= components && h->unit_w >= 0 && h->unit_w <= 15 && h->unit_h >= 0 && h->unit_h <= 15)
+				lessens(components - i)
+			)
+			{
+				const int across = data[11 + 3 * i] >> 4, down = data[11 + 3 * i] & 15;
 				h->unit_w = across > h->unit_w ? across : h->unit_w;
 				h->unit_h = down > h->unit_h ? down : h->unit_h;
 			}
@@ -145,9 +249,11 @@ read_header(Header *h, const uint8_t *in, size_t size, int components, Writer *t
 			h->unit_h = components == 1 ? 8 : 8 * h->unit_h;
 			break;
 		case SOS:
+			if (s.size != SCAN_SIZE(components) || data[4] != components || !h->frame.size || !h->unit_w || !h->unit_h)
+				return 415;
 			h->scan = s;
 			h->end = at;
-			return h->frame.data && h->unit_w && h->unit_h && s.data[4] == components ? 0 : 415;
+			return 0;
 		default:
 			if (s.marker < APP0 || s.marker >= APP0 + 16)
 				return 415;
@@ -159,97 +265,131 @@ read_header(Header *h, const uint8_t *in, size_t size, int components, Writer *t
 /* The end of a scan is in front of the last marker for the end of a file. */
 static size_t
 scan_end(const uint8_t *in, size_t size)
+PROMISE(needs(size <= 1 << 28 && object(in, size)) writes() gives(returned <= size))
 {
-	while (size >= 2 && !(in[size - 2] == 0xff && in[size - 1] == EOI))
-		size--;
-	return size >= 2 ? size - 2 : 0;
+	size_t end = size;
+	while (end >= 2 && !(in[end - 2] == 0xff && in[end - 1] == EOI))
+	LOOP(writes(end) keeps(end <= size) lessens(end))
+		end--;
+	return end >= 2 ? end - 2 : 0;
 }
 
-/* Two frames can differ in their height. */
+/* Do these strips have the same frame and scan? Only their heights can differ. */
 static int
-same_header(const Header *a, const Header *b)
+same_header(const uint8_t *a, const Header *ha, const uint8_t *b, const Header *hb, int components)
 {
-	return a->frame.size == b->frame.size && a->scan.size == b->scan.size && !memcmp(a->frame.data, b->frame.data, 5) &&
-		!memcmp(a->frame.data + 7, b->frame.data + 7, a->frame.size - 7) && !memcmp(a->scan.data, b->scan.data, a->scan.size);
+	const uint8_t *const fa = a + ha->frame.at, *const fb = b + hb->frame.at;
+	return !memcmp(fa, fb, 5) && !memcmp(fa + 7, fb + 7, FRAME_SIZE(components) - 7) &&
+		!memcmp(a + ha->scan.at, b + hb->scan.at, SCAN_SIZE(components));
+}
+
+/* How much memory a file with all strips needs, or 0 if this doesn't work */
+static size_t
+strips_room(const Tiff *t)
+PROMISE(needs(TIFF_FILE(t) && TIFF(t)) writes() gives(returned <= 1 << 29))
+{
+	size_t used = t->tables.count;
+	for (int i = 0; i < t->rows; i++)
+	LOOP(writes(i, used) keeps(i >= 0 && i <= t->rows && used <= t->size) lessens(t->rows - i))
+	{
+		size_t at, size;
+		/* The sizes can be missing. */
+		if (tiff_part(t, i, &at, &size) || size > t->size - used)
+			return 0;
+		used += size;
+	}
+	return START_ROOM + used + 2 * (size_t) t->rows;
 }
 
 /* Join all strips. This works if they consist of complete rows of MCUs, and share their tables. */
 static int
-join_strips(const Tiff *t, uint8_t **file, size_t *file_size)
+join_strips(const Tiff *t, Writer *w)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->samples == t->channels)
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
 {
 	const int components = t->samples;
-	if (t->columns > 1 || t->part_w != t->w || (uint32_t) t->rows > t->places.count)
-		return 415;
-	size_t used = t->tables.count;
-	for (int i = 0; i < t->rows; i++) {
-		const uint8_t *in;
-		size_t size;
-		if (tiff_part(t, i, &in, &size))
-			return 422;
-		used += size;
-		/* The sizes can be missing. */
-		if (used > t->size)
+	put_jpeg_start(w, t, t->orientation, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
+	put_shared_tables(w, t);
+	Header first = { 0 };
+	size_t first_at = 0;
+	for (int i = 0, y = 0; y < t->h; i++, y += t->part_h)
+	LOOP(
+		writes(i, y, first, first_at, WRITES(w))
+		keeps(i >= 0 && i <= y && y <= 1 << 21 && w->at <= w->room)
+		keeps(i == 0 || (first_at <= t->size && HEADER(&first, t->size - first_at, components)))
+		lessens(t->h + t->part_h - y)
+	)
+	{
+		size_t at, size;
+		if (tiff_part(t, i, &at, &size))
 			return 415;
-	}
-	Writer w = { malloc(START_ROOM + used + 2 * (size_t) t->rows), 0, 0 };
-	if (!w.out)
-		return 413;
-	*file = w.out;
-	put_start(&w, t, t->orientation, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
-	size_t at = 0;
-	Segment s;
-	while (next_segment(t->file + t->tables.at, t->tables.count, &at, &s) && s.marker != EOI)
-		if (s.marker == DQT || s.marker == DHT)
-			put(&w, s.data, s.size);
-	Header first;
-	for (int i = 0; i < t->rows; i++) {
-		const uint8_t *in;
-		size_t size;
+		const uint8_t *const in = t->file + at;
+		const size_t tables = w->at, end = scan_end(in, size);
 		Header h;
-		tiff_part(t, i, &in, &size);
-		const size_t tables = w.at, end = scan_end(in, size);
-		if (read_header(&h, in, end, components, &w) || big16(h.frame.data + 7) != (unsigned) t->w ||
-			big16(h.frame.data + 5) < (unsigned) tiff_part_rows(t, i * t->part_h))
+		if (read_jpeg_header(&h, in, end, components, w) || h.w != t->w || h.h < tiff_part_rows(t, y))
 			return 415;
 		if (!i) {
 			first = h;
+			first_at = at;
 			if (t->rows > 1) {
 				const unsigned units = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
 				if (t->part_h % h.unit_h || units > 65535 || h.interval)
 					return 415;
-				put_restart_interval(&w, units);
+				put_restart_interval(w, units);
 			}
 			else if (h.interval)
-				put_restart_interval(&w, h.interval);
-			uint8_t *const frame = w.out + w.at;
-			put(&w, h.frame.data, h.frame.size);
-			frame[5] = t->h >> 8;
-			frame[6] = t->h;
-			put(&w, h.scan.data, h.scan.size);
+				put_restart_interval(w, h.interval);
+			put_jpeg_frame(w, in + h.frame.at, h.frame.size, t->w, t->h);
+			write_bytes(w, in + h.scan.at, h.scan.size);
 		}
 		else {
 			/* Tables for this strip only would change those of the others. */
-			if (w.at != tables || h.interval || !same_header(&first, &h))
+			if (w->at != tables || h.interval || !same_header(t->file + first_at, &first, in, &h, components))
 				return 415;
-			put_marker(&w, RST0 + (i - 1) % 8);
+			put_marker(w, RST0 + (i - 1) % 8);
 		}
-		put(&w, in + h.end, end - h.end);
+		write_bytes(w, in + h.end, end - h.end);
 	}
-	put_marker(&w, EOI);
-	*file_size = w.at;
-	return 0;
+	put_marker(w, EOI);
+	return w->full ? 415 : 0;
+}
+
+/* Read a whole JPEG file. If the result isn't 0, there can be parts of a picture. The functions of
+ * jpeg-reader.h have no promises yet, so this one says what they do.
+ * Proof: trusted */
+static int
+read_jpeg_data(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 30 && object(img->src, img->len))
+	writes(whole(img), heap)
+	gives(ANY_FILTER(img->filter) && OWNED(img->planes))
+	gives(returned ? OWNED(img->frame) : img->frame == NULL || FRAME(img))
+)
+{
+	JpegReader *const reader = jpeg_reader_new();
+	if (!reader)
+		return 413;
+	const int status = jpeg_reader_push(reader, img, 1);
+	jpeg_reader_free(reader);
+	return status;
 }
 
 /* Let the reader for JPEG files read this one instead of the TIFF file. */
 static int
 read_as_file(Image *img, uint8_t *file, size_t size)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && size <= 1 << 30 && object(file, size))
+	writes(whole(img), heap)
+	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
+)
 {
 	const Image before = *img;
 	img->src = file;
 	img->len = size;
-	JpegReader *const reader = jpeg_reader_new();
-	const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
-	jpeg_reader_free(reader);
+	const int status = read_jpeg_data(img);
 	if (status == 415) {
 		resize_free(img->filter);
 		free_frame(img);
@@ -276,52 +416,74 @@ tiff_jpeg_picture(Image *img, const Tiff *t)
 		return read_as_file(img, t->joined, t->joined_size);
 	if (t->joined || !is_usual(t))
 		return 415;
-	uint8_t *file = NULL;
-	size_t size;
-	int status = join_strips(t, &file, &size);
+	const size_t room = t->columns > 1 || t->part_w != t->w ? 0 : strips_room(t);
+	if (!room)
+		return 415;
+	Writer w = { .out = malloc(room), .room = room };
+	if (!w.out)
+		return 413;
+	int status = join_strips(t, &w);
 	if (!status)
-		status = read_as_file(img, file, size);
-	free(file);
+		status = read_as_file(img, w.out, w.at);
+	free(w.out);
 	return status;
+}
+
+/* Write the part as a JPEG file. */
+static int
+put_part(const Tiff *t, size_t start, size_t size, int rows, Writer *w)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->samples == t->channels && start <= t->size && size <= t->size - start)
+	writes(WRITES(w))
+	gives(w->at <= w->room && (returned || rows <= t->part_h))
+)
+{
+	const uint8_t *const in = t->file + start;
+	put_jpeg_start(w, t, 1, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
+	put_shared_tables(w, t);
+	/* The part can have application data, which would change its colors. */
+	Header h;
+	uint8_t none[1];
+	Writer ignored = { .out = none };
+	if (read_jpeg_header(&h, in, size, t->samples, &ignored) || h.w != t->part_w || h.h < rows || h.h > t->part_h)
+		return 415;
+	size_t at = 0;
+	Segment s;
+	while (next_segment(in, h.end, &at, &s))
+	LOOP(writes(at, s, WRITES(w)) keeps(at <= h.end && w->at <= w->room) lessens(h.end - at))
+		if (s.marker < APP0 && s.marker != SOI)
+			write_bytes(w, in + s.at, s.size);
+	write_bytes(w, in + h.end, size - h.end);
+	return w->full ? 415 : 0;
 }
 
 int
 tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels)
 {
-	const uint8_t *in;
-	size_t size, at = 0;
+	size_t at, size;
 	*pixels = NULL;
-	if (t->joined || !is_usual(t) || t->part_w * (size_t) t->part_h > MOST_PART_PIXELS || tiff_part(t, part, &in, &size) ||
-		size + t->tables.count > t->size)
+	if (t->joined || !is_usual(t) || t->part_w * (size_t) t->part_h > MOST_PART_PIXELS || tiff_part(t, part, &at, &size) ||
+		size > t->size - t->tables.count)
 		return 415;
-	Writer w = { malloc(START_ROOM + t->tables.count + size), 0, 0 };
+	const size_t room = START_ROOM + t->tables.count + size;
+	Writer w = { .out = malloc(room), .room = room };
 	if (!w.out)
 		return 413;
-	Segment s;
-	put_start(&w, t, 1, t->jpeg_ycc ? FROM_YCC : NO_TRANSFORM);
-	while (next_segment(t->file + t->tables.at, t->tables.count, &at, &s) && s.marker != EOI)
-		if (s.marker == DQT || s.marker == DHT)
-			put(&w, s.data, s.size);
-	/* The part can have application data, which would change its colors. */
-	Header h;
-	int status = read_header(&h, in, size, t->samples, NULL);
-	if (!status && (big16(h.frame.data + 7) != (unsigned) t->part_w || big16(h.frame.data + 5) < (unsigned) rows || big16(h.frame.data + 5) > (unsigned) t->part_h))
-		status = 415;
-	at = 0;
-	while (!status && next_segment(in, h.end, &at, &s))
-		if (s.marker < APP0 && s.marker != SOI)
-			put(&w, s.data, s.size);
+	int status = put_part(t, at, size, rows, &w);
 	if (!status) {
-		put(&w, in + h.end, size - h.end);
 		/* Lossy WebP files would only need the planes, but the resizer needs pixels here. */
 		Image one = { .src = w.out, .len = w.at, .type = 0xff, .lossless = img->lossless, .careful = img->careful,
 			.budget = img->budget, .target = img->target == WEBP_OUT && !img->lossless ? JPEG_OUT : img->target };
-		JpegReader *const reader = jpeg_reader_new();
-		status = reader ? jpeg_reader_push(reader, &one, 1) : 413;
-		jpeg_reader_free(reader);
+		status = read_jpeg_data(&one);
+		if (!status && (!one.frame || one.width != t->part_w || one.height < rows))
+			status = 422;
 		if (status)
 			free_frame(&one);
-		*pixels = one.frame;
+		else {
+			(void) lines_start(0, rows, one.height, one.width);
+			exchanged(one.width, one.height);
+			*pixels = one.frame;
+		}
 	}
 	free(w.out);
 	return status;
@@ -332,180 +494,239 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 /* Everything in the order in which it is read: what the tag for a whole file points to,
  * and then all strips */
 typedef struct {
-	uint8_t *data;
 	size_t size;
-	size_t front;                  /* of the first part */
-} Joined;
+	size_t front, at;              /* of the first part, and where it is in the TIFF file */
+} Pieces;
+
+/* In promises */
+#define PIECES(p, t) ((p)->at <= (t)->size && (p)->front <= (t)->size - (p)->at && (p)->size <= MOST_FILE && (p)->front <= (p)->size)
 
 /* Find out how large they are together. The first part ends where a strip begins. */
 static int
-measure_pieces(const Tiff *t, Joined *j)
+measure_pieces(const Tiff *t, Pieces *p)
+PROMISE(
+	needs(TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)))
+	writes(*p)
+	gives(returned || PIECES(p, t))
+)
 {
-	const uint32_t at = t->stream.count ? tiff_integer(t, &t->stream, 0) : 0;
-	const uint32_t length = t->stream_size.count ? tiff_integer(t, &t->stream_size, 0) : 0;
-	if (at && at < t->size)
-		j->front = length && length < t->size - at ? length : t->size - at;
+	*p = (Pieces) { 0 };
+	const uint32_t at = t->stream.count ? tiff_integer(t, t->stream, 0) : 0;
+	const uint32_t length = t->stream_size.count ? tiff_integer(t, t->stream_size, 0) : 0;
+	if (at && at < t->size) {
+		p->at = at;
+		p->front = length && length < t->size - at ? length : t->size - at;
+	}
 	size_t strips = 0;
-	for (uint32_t i = 0; i < t->places.count; i++) {
-		const uint8_t *in;
-		size_t size;
-		if (tiff_part(t, i, &in, &size))
+	for (uint32_t i = 0; i < t->places.count; i++)
+	LOOP(
+		writes(i, strips, p->front)
+		keeps(i <= t->places.count && strips <= MOST_FILE && p->front <= t->size - p->at)
+		lessens(t->places.count - i)
+	)
+	{
+		size_t start, size;
+		if (tiff_part(t, i, &start, &size))
 			continue;
-		const size_t start = in - t->file;
-		if (start >= at && start - at < j->front)
-			j->front = start - at;
+		if (start >= at && start - at < p->front)
+			p->front = start - at;
 		strips += size;
 		if (strips > MOST_FILE)
 			return 413;
 	}
-	j->size = j->front + strips;
-	return j->size > MOST_FILE ? 413 : 0;
+	p->size = p->front + strips;
+	return p->size > MOST_FILE ? 413 : 0;
 }
 
-static int
-join_pieces(const Tiff *t, Joined *j)
+static void
+join_pieces(const Tiff *t, const Pieces *p, uint8_t *out)
+PROMISE(
+	needs(TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && object(out, p->size + 1))
+	writes(whole(out))
+)
 {
-	if (!(j->data = malloc(j->size + 1)))
-		return 413;
-	if (j->front)
-		memcpy(j->data, t->file + tiff_integer(t, &t->stream, 0), j->front);
-	size_t done = j->front;
-	for (uint32_t i = 0; i < t->places.count; i++) {
-		const uint8_t *in;
-		size_t size;
-		if (tiff_part(t, i, &in, &size))
+	memcpy(out, t->file + p->at, p->front);
+	size_t done = p->front;
+	for (uint32_t i = 0; i < t->places.count; i++)
+	LOOP(writes(i, done, whole(out)) keeps(i <= t->places.count && done <= p->size) lessens(t->places.count - i))
+	{
+		size_t at, size;
+		if (tiff_part(t, i, &at, &size))
 			continue;
-		memcpy(j->data + done, in, size);
+		if (size > p->size - done)
+			return;
+		memcpy(out + done, t->file + at, size);
 		done += size;
 	}
-	return 0;
 }
 
 /* The tables for each component are at places in the file: 64 bytes for the quantization, and
  * 16 with the number of codes of each length, followed by the values. Those of a later component
  * can be the same as before. */
 static int
-put_old_tables(Writer *w, const Tiff *t, uint8_t numbers[3][3])
+put_old_table(Writer *w, const Tiff *t, int kind, int number, uint32_t at)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t))
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
 {
-	for (int kind = 0; kind < 3; kind++) {
-		const TiffValues *const v = &t->old_tables[kind];
-		uint32_t before = 0;
-		for (int i = 0; i < t->samples; i++) {
-			const uint32_t at = i < (int) v->count ? tiff_integer(t, v, i) : 0;
-			if (i && (!at || at == before)) {
-				numbers[kind][i] = numbers[kind][i - 1];
-				continue;
-			}
-			before = at;
-			numbers[kind][i] = i;
-			size_t size = kind ? 16 : 64;
-			if (!at || at >= t->size || t->size - at < size)
-				return 422;
-			if (kind)
-				for (int k = 0; k < 16; k++)
-					size += t->file[at + k];
-			if (size > 16 + 256 || t->size - at < size)
-				return 422;
-			put_marker(w, kind ? DHT : DQT);
-			put16(w, 3 + size);
-			w->out[w->at++] = kind == 2 ? 0x10 | i : i;
-			put(w, t->file + at, size);
+	size_t size = kind ? 16 : 64;
+	if (!at || at >= t->size || t->size - at < size)
+		return 422;
+	if (kind)
+		for (int k = 0; k < 16; k++)
+		LOOP(writes(k, size) keeps(k >= 0 && k <= 16 && size >= 16 && size <= (unsigned) (16 + 255 * k)) lessens(16 - k))
+			size += t->file[at + k];
+	if (size > 16 + 256 || t->size - at < size)
+		return 422;
+	put_marker(w, kind ? DHT : DQT);
+	put16(w, 3 + size);
+	write_bytes(w, (const uint8_t[1]) { kind == 2 ? 0x10 | number : number }, 1);
+	write_bytes(w, t->file + at, size);
+	return 0;
+}
+
+/* Those of one kind. numbers: which table each component has */
+static int
+put_old_tables(Writer *w, const Tiff *t, int kind, uint8_t numbers[3])
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->samples <= 3 && kind >= 0 && kind < 3 && object(numbers, 3))
+	writes(WRITES(w), whole(numbers))
+	gives(w->at <= w->room)
+)
+{
+	const TiffValues v = kind == 0 ? t->old_tables[0] : kind == 1 ? t->old_tables[1] : t->old_tables[2];
+	uint32_t last = 0;
+	for (unsigned i = 0; i < (unsigned) t->samples; i++)
+	LOOP(writes(i, last, WRITES(w), whole(numbers)) keeps(i <= (unsigned) t->samples && w->at <= w->room) lessens(t->samples - i))
+	{
+		const uint32_t at = i < v.count ? tiff_integer(t, v, i) : 0;
+		if (i && (!at || at == last)) {
+			numbers[i] = numbers[i - 1];
+			continue;
 		}
+		last = at;
+		numbers[i] = i;
+		const int status = put_old_table(w, t, kind, i, at);
+		if (status)
+			return status;
 	}
 	return 0;
 }
 enum { TABLES_ROOM = 9 * (5 + 16 + 256) };
 
-/* The strips have only the scan. */
+/* The strips have only the scan. Its header is `scan`. */
 static int
-put_old_header(Writer *w, const Tiff *t)
+put_old_header(Writer *w, const Tiff *t, uint8_t scan[SCAN_SIZE(MOST_COMPONENTS)])
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->compression == TIFF_OLD_JPEG && object(scan, SCAN_SIZE(MOST_COMPONENTS)))
+	writes(WRITES(w), whole(scan))
+	gives(w->at <= w->room)
+)
 {
-	uint8_t numbers[3][3];
-	const int status = put_old_tables(w, t, numbers), n = t->samples;
+	const int n = t->samples;
+	uint8_t quant[3], dc[3], ac[3];
+	int status = put_old_tables(w, t, 0, quant);
+	if (!status)
+		status = put_old_tables(w, t, 1, dc);
+	if (!status)
+		status = put_old_tables(w, t, 2, ac);
 	if (status)
 		return status;
 	put_marker(w, SOF0);
 	put16(w, 8 + 3 * n);
-	w->out[w->at++] = 8;
-	put16(w, t->h);
-	put16(w, t->w);
-	w->out[w->at++] = n;
+	write_bytes(w, (const uint8_t[6]) { 8, t->h >> 8, t->h, t->w >> 8, t->w, n }, 6);
+	Writer s = { .out = scan, .room = SCAN_SIZE(MOST_COMPONENTS) };
+	put_marker(&s, SOS);
+	put16(&s, 6 + 2 * n);
+	write_bytes(&s, (const uint8_t[1]) { n }, 1);
 	for (int i = 0; i < n; i++)
-		put(w, (const uint8_t[3]) { i, i || n == 1 ? 0x11 : t->old_across << 4 | t->old_down, numbers[0][i] }, 3);
-	put_marker(w, SOS);
-	put16(w, 6 + 2 * n);
-	w->out[w->at++] = n;
-	for (int i = 0; i < n; i++)
-		put(w, (const uint8_t[2]) { i, numbers[1][i] << 4 | numbers[2][i] }, 2);
-	put(w, (const uint8_t[3]) { 0, 63, 0 }, 3);
+	LOOP(writes(i, WRITES(w), s.at, s.full, whole(scan)) keeps(i >= 0 && i <= n && w->at <= w->room && s.at <= s.room) lessens(n - i))
+	{
+		write_bytes(w, (const uint8_t[3]) { i, i || n == 1 ? 0x11 : t->old_across << 4 | t->old_down, quant[i] }, 3);
+		write_bytes(&s, (const uint8_t[2]) { i, dc[i] << 4 | ac[i] }, 2);
+	}
+	write_bytes(&s, (const uint8_t[3]) { 0, 63, 0 }, 3);
 	return 0;
+}
+
+/* The scan can start in any piece. There are markers between the strips. */
+static void
+put_old_scan(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *data, size_t start)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && start <= p->size && object(data, p->size + 1))
+	writes(WRITES(w))
+	gives(w->at <= w->room)
+)
+{
+	if (p->front > start)
+		write_bytes(w, data + start, p->front - start);
+	size_t from = p->front, to;
+	unsigned restarts = 0;
+	for (uint32_t i = 0; i < t->places.count; i++, from = to)
+	LOOP(
+		writes(i, from, to, restarts, WRITES(w))
+		keeps(i <= t->places.count && from <= p->size && w->at <= w->room)
+		lessens(t->places.count - i)
+	)
+	{
+		size_t at, size;
+		to = from;
+		if (tiff_part(t, i, &at, &size))
+			continue;
+		if (size > p->size - from)
+			return;
+		to += size;
+		if (to <= start)
+			continue;
+		if (i > 0 && from > start)
+			put_marker(w, RST0 + restarts++ % 8);
+		const size_t first = from > start ? from : start;
+		write_bytes(w, data + first, to - first);
+	}
 }
 
 /* Write the file from the pieces. */
 static int
-put_old_file(Writer *w, const Tiff *t, const Joined *j)
+put_old_file(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *data)
+PROMISE(
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->compression == TIFF_OLD_JPEG)
+	needs(object(p, sizeof(Pieces)) && PIECES(p, t) && object(data, p->size + 1))
+	writes(WRITES(w))
+	gives(w->at <= w->room && (returned || w->at >= 1))
+)
 {
-	put_start(w, t, t->orientation, tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
-	size_t start = 0;
+	put_jpeg_start(w, t, t->orientation, tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
+	uint8_t scan[SCAN_SIZE(MOST_COMPONENTS)];
 	Header h = { 0 };
-	const uint8_t *header = w->out + w->at;
-	size_t header_size;
-	if (j->size && j->data[0] == 0xff) {
-		if (read_header(&h, j->data, j->size, t->samples, w))
+	if (p->size && data[0] == 0xff) {
+		if (read_jpeg_header(&h, data, p->size, t->samples, w))
 			return 422;
-		start = h.end;
-		uint8_t *const frame = w->out + w->at;
-		put(w, h.frame.data, h.frame.size);
 		/* Some have the size of the first strip. */
-		frame[5] = t->h >> 8;
-		frame[6] = t->h;
-		if (((int) big16(frame + 7) + h.unit_w - 1) / h.unit_w != (t->w + h.unit_w - 1) / h.unit_w)
+		if ((h.w + h.unit_w - 1) / h.unit_w != (t->w + h.unit_w - 1) / h.unit_w)
 			return 422;
-		frame[7] = t->w >> 8;
-		frame[8] = t->w;
-		header = h.scan.data;
-		header_size = h.scan.size;
+		put_jpeg_frame(w, data + h.frame.at, h.frame.size, t->w, t->h);
+		memcpy(scan, data + h.scan.at, h.scan.size);
 	}
 	else {
-		const int status = put_old_header(w, t);
+		const int status = put_old_header(w, t, scan);
 		if (status)
 			return status;
 		h.unit_w = t->samples == 1 ? 8 : 8 * t->old_across;
 		h.unit_h = t->samples == 1 ? 8 : 8 * t->old_down;
-		/* The interval has to be in front of the scan. */
-		header_size = 8 + 2 * t->samples;
-		w->at -= header_size;
-		header = memcpy(w->out + w->room - header_size, w->out + w->at, header_size);
 	}
 	int interval = h.interval;
 	if (!interval && t->part_h < t->h)
 		interval = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
 	if (!interval && t->restart.count)
-		interval = tiff_integer(t, &t->restart, 0) & 65535;
+		interval = tiff_integer(t, t->restart, 0) & 65535;
 	if (interval)
 		put_restart_interval(w, interval);
-	put(w, header, header_size);
-
-	/* The scan can start in any piece. There are markers between the strips. */
-	size_t from = 0, to = j->front;
-	int restarts = 0;
-	for (int i = -1; i < (int) t->places.count; i++, from = to) {
-		if (i >= 0) {
-			const uint8_t *in;
-			size_t size;
-			if (tiff_part(t, i, &in, &size))
-				continue;
-			to = from + size;
-		}
-		if (to <= start)
-			continue;
-		if (i > 0 && from > start && !(i == 0 && j->front > start))
-			put_marker(w, RST0 + restarts++ % 8);
-		const size_t first = from > start ? from : start;
-		put(w, j->data + first, to - first);
-	}
+	write_bytes(w, scan, SCAN_SIZE(t->samples));
+	put_old_scan(w, t, p, data, h.end);
 	put_marker(w, EOI);
-	return 0;
+	return w->full || !w->at ? 422 : 0;
 }
 
 int
@@ -513,37 +734,35 @@ tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 {
 	if (t->planar || t->columns > 1)
 		return 415;
-	Joined j = { 0 };
-	int status = measure_pieces(t, &j);
+	Pieces p;
+	int status = measure_pieces(t, &p);
 	if (status)
 		return status;
-	Writer w = { 0 };
-	w.room = START_ROOM + TABLES_ROOM + 64 + j.size + 2 * (size_t) t->places.count;
-	w.out = malloc(w.room);
-	status = w.out ? join_pieces(t, &j) : 413;
+	const size_t room = START_ROOM + TABLES_ROOM + 64 + p.size + 2 * (size_t) t->places.count;
+	Writer w = { .out = malloc(room), .room = room };
+	uint8_t *const data = malloc(p.size + 1);
+	if (w.out && data) {
+		join_pieces(t, &p, data);
+		status = put_old_file(&w, t, &p, data);
+	}
+	else
+		status = 413;
+	free(data);
+	t->part_w = t->w;
+	t->part_h = t->h;
+	t->rows = 1;
 	if (!status)
-		status = put_old_file(&w, t, &j);
-	free(j.data);
+		status = tiff_measure(t);
 	if (status) {
 		free(w.out);
 		return status;
 	}
 	*file = w.out;
 	*size = w.at;
-	t->part_w = t->w;
-	t->part_h = t->h;
-	t->rows = 1;
 	return 0;
 }
 
 /* ---- libjpeg ---- */
-
-struct TiffJpeg {
-	struct jpeg_decompress_struct info;
-	struct jpeg_error_mgr errors;
-	jmp_buf unwind;
-	const Tiff *t;
-};
 
 static void
 fail(j_common_ptr c)
@@ -560,12 +779,11 @@ no_message(j_common_ptr c, int level)
 }
 
 TiffJpeg *
-tiff_jpeg_new(const Tiff *t)
+tiff_jpeg_new(void)
 {
 	TiffJpeg *const j = calloc(1, sizeof(TiffJpeg));
 	if (!j)
 		return NULL;
-	j->t = t;
 	j->info.err = jpeg_std_error(&j->errors);
 	j->errors.error_exit = fail;
 	j->errors.emit_message = no_message;
@@ -586,10 +804,9 @@ tiff_jpeg_free(TiffJpeg *j)
 }
 
 int
-tiff_jpeg_start(TiffJpeg *j, const uint8_t *in, size_t size, int rows)
+tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 {
 	struct jpeg_decompress_struct *const c = &j->info;
-	const Tiff *const t = j->t;
 	if (setjmp(j->unwind))
 		return j->errors.msg_code == JERR_OUT_OF_MEMORY ? 413 : 422;
 	jpeg_abort_decompress(c);
@@ -598,7 +815,10 @@ tiff_jpeg_start(TiffJpeg *j, const uint8_t *in, size_t size, int rows)
 		if (jpeg_read_header(c, FALSE) != JPEG_HEADER_TABLES_ONLY)
 			return 422;
 	}
-	jpeg_mem_src(c, in, size);
+	if (t->joined)
+		jpeg_mem_src(c, t->joined, t->joined_size);
+	else
+		jpeg_mem_src(c, t->file + at, size);
 	if (jpeg_read_header(c, TRUE) != JPEG_HEADER_OK || c->num_components != tiff_step(t) || c->data_precision != 8)
 		return 422;
 	/* A strip can say that it is as high as the others although the picture ends before. */
@@ -615,18 +835,20 @@ tiff_jpeg_start(TiffJpeg *j, const uint8_t *in, size_t size, int rows)
 }
 
 int
-tiff_jpeg_row(TiffJpeg *j, uint8_t *out)
+tiff_jpeg_row(TiffJpeg *j, const Tiff *t, uint8_t *out)
 {
 	struct jpeg_decompress_struct *const c = &j->info;
 	if (setjmp(j->unwind))
 		return 0;
-	const size_t row = tiff_row_bytes(j->t);
+	const size_t row = t->row_bytes;
 	/* Pictures can be smaller than their strip. */
 	if (c->output_scanline >= c->output_height) {
 		memset(out, 0, row);
 		return 1;
 	}
 	const size_t bytes = (size_t) c->output_width * c->output_components;
+	if (bytes > row)
+		return 0;
 	memset(out + bytes, 0, row - bytes);
 	return jpeg_read_scanlines(c, &out, 1) == 1;
 }

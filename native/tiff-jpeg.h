@@ -4,21 +4,59 @@
 #include "codec.h"
 #include "tiff-tags.h"
 
+typedef struct TiffJpeg TiffJpeg;
+
 /* Files from before 1995 have parts of a JPEG file in different places. Make one from them,
  * which must be freed. t gets a single strip. */
-int tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size);
+int tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
+PROMISE(
+	needs(TIFF_FILE(t) && TIFF(t) && t->compression == TIFF_OLD_JPEG && t->places.count <= t->size)
+	needs(object(file, sizeof(*file)) && object(size, sizeof(*size)))
+	writes(t->part_w, t->part_h, t->rows, t->line, t->row_bytes, pointer(*file), *size, heap)
+	gives(returned || (*size >= 1 && *size <= 1 << 30 && object(*file, *size)))
+	gives(returned || (TIFF_SIDES(t) && TIFF_ROW(t) && t->columns == 1 && t->rows == 1))
+);
+
+/* In promises: there is no result yet. */
+#define RESULT_NONE(img) ((img)->frame == NULL && (img)->filter == NULL && (img)->planes == NULL && (img)->scratch == NULL)
 
 /* Read the whole picture. If the result is 415, nothing has changed, and it has to be read by parts. */
-int tiff_jpeg_picture(Image *img, const Tiff *t);
+int tiff_jpeg_picture(Image *img, const Tiff *t)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && TIFF_FILE(t) && TIFF(t))
+	needs(TIFF_JOINED(t))
+	writes(whole(img), heap)
+	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
+);
 
 /* Read a part that is not too large as a JPEG file. This is faster than libjpeg. pixels: it with
  * all of its rows, which must be freed. Returns 415 if libjpeg has to read it. */
-int tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels);
+int tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels)
+PROMISE(
+	needs(object(img, sizeof(Image)) && TIFF_FILE(t) && TIFF(t) && rows >= 1 && rows <= 8192 && object(pixels, sizeof(*pixels)))
+	writes(pointer(*pixels), heap)
+	gives(returned || (t->part_w <= MOST_SAMPLES && rows <= t->part_h && PRODUCT(rows, t->part_w) <= 1 << 26 && object(*pixels, 4 * (size_t) PRODUCT(rows, t->part_w))))
+);
 
-typedef struct TiffJpeg TiffJpeg;
-TiffJpeg *tiff_jpeg_new(const Tiff *t);
-void tiff_jpeg_free(TiffJpeg *j);
-/* Start with the data of a part that has so many rows. Returns 0, 413, 415 or 422. */
-int tiff_jpeg_start(TiffJpeg *j, const uint8_t *in, size_t size, int rows);
+/* In promises, only tiff-jpeg.c knows what it has. */
+#ifndef TIFF_JPEG
+#define TIFF_JPEG(j) object(j, 1)
+#endif
+TiffJpeg *tiff_jpeg_new(void)
+PROMISE(writes(heap) gives(returned == NULL || TIFF_JPEG(returned)));
+void tiff_jpeg_free(TiffJpeg *j)
+PROMISE(needs(j == NULL || TIFF_JPEG(j)) writes(heap; j != NULL: whole(j)) frees(j != NULL: j));
+/* Start with a part that has so many rows. Its data is at this place in the file, except if there is
+ * a file that was joined. Returns 0, 413, 415 or 422. */
+int tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
+PROMISE(
+	needs(TIFF_JPEG(j) && TIFF_FILE(t) && TIFF_VALUES(t, t->tables) && at <= t->size && size <= t->size - at)
+	needs(TIFF_JOINED(t))
+	writes(whole(j))
+);
 /* Decode the next row. Returns 0 if the data is damaged. */
-int tiff_jpeg_row(TiffJpeg *j, uint8_t *out);
+int tiff_jpeg_row(TiffJpeg *j, const Tiff *t, uint8_t *out)
+PROMISE(
+	needs(TIFF_JPEG(j) && object(t, sizeof(Tiff)) && t->row_bytes <= 2 * TIFF_MOST_ROW && object(out, t->row_bytes))
+	writes(whole(j), whole(out))
+);

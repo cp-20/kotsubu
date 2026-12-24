@@ -1,7 +1,6 @@
 /* The rows of TIFF files, from any bytes to samples and pixels, against the rules of TIFF 6.0
  * for a single number. tiff.c compares whole files with what libtiff reads. */
 #include "../tiff-pixels.h"
-#include "../tiff-rows.h"
 #include "../tiff-samples.h"
 #include "check.h"
 
@@ -36,7 +35,11 @@ random_kind(const uint8_t *file, size_t size)
 	const int more = some(2) ? 0 : 1 + some(3);
 	t.samples = t.channels + more;
 	t.alpha = more ? some(3) : TIFF_OPAQUE;
-	t.palette = (TiffValues) { .count = 3 << (t.bits < 8 ? t.bits : 8), .type = 3 };
+	t.palette = (TiffValues) { .count = 3 << (t.bits < 8 ? t.bits : 8), .type = 3, .shift = 1 };
+	t.w = t.part_w;
+	t.across_y = t.down_y = 1;
+	if (tiff_measure(&t))
+		fail("a row is too long: %d pixels with %d samples", t.part_w, t.samples);
 	return t;
 }
 
@@ -169,8 +172,8 @@ static void
 check_row(const Tiff *t)
 {
 	const int count = t->part_w * t->samples;
-	const size_t row = tiff_row_bytes(t), full = 2 * (t->bits > 16 ? 4 : 2) * (size_t) count + row;
-	uint8_t *const raw = malloc(row + TIFF_SLACK), *const line = malloc(full + TIFF_SLACK);
+	const size_t row = t->row_bytes;
+	uint8_t *const raw = malloc(row + TIFF_SLACK), *const line = malloc(TIFF_LINE_ROOM(t));
 	uint32_t *const v = malloc(4 * count);
 	fill(t, raw, row + TIFF_SLACK);
 	exact_numbers(t, raw, v, count);

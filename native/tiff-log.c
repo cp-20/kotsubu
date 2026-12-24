@@ -44,11 +44,19 @@ tiff_log_start(TiffLog *l, enum LogKind kind)
 	l->kind = kind;
 	l->brightness[0] = 0;
 	for (int i = 1; i < 1024; i++)
+	LOOP(writes(i, bytes(l->brightness, sizeof(l->brightness))) keeps(i >= 1 && i <= 1024) lessens(1024 - i))
 		l->brightness[i] = exp2((i + 0.5) / 64 - 12);
 	for (int i = 0; i < 256; i++)
+	COUNTS(i, 256, bytes(l->part, sizeof(l->part)))
 		l->part[i] = exp2((i + 0.5) / 256);
 	int sum = 0;
-	for (int i = 0; i < COLOR_ROWS; i++) {
+	for (int i = 0; i < COLOR_ROWS; i++)
+	LOOP(
+		writes(i, sum, bytes(l->before, sizeof(l->before)))
+		keeps(i >= 0 && i <= COLOR_ROWS && sum >= 0 && sum <= 255 * i)
+		lessens(COLOR_ROWS - i)
+	)
+	{
 		l->before[i] = sum;
 		sum += color_rows[i].count;
 	}
@@ -58,6 +66,7 @@ tiff_log_start(TiffLog *l, enum LogKind kind)
 /* The brightness of a logarithm with 16 bits, whose first bit is the sign */
 static double
 brightness(const TiffLog *l, unsigned v)
+PROMISE(needs(object(l, sizeof(TiffLog))) writes())
 {
 	const unsigned size = v & 0x7fff;
 	if (!size || v & 0x8000)
@@ -71,7 +80,8 @@ brightness(const TiffLog *l, unsigned v)
 
 /* The usual curve of screens is about a square root. */
 static uint8_t
-level(double v)
+byte_of_light(double v)
+PROMISE(needs(1) writes())
 {
 	return !(v > 0) ? 0 : v >= 1 ? 255 : (uint8_t) (256 * sqrt(v));
 }
@@ -79,6 +89,7 @@ level(double v)
 /* L is the brightness, and u and v are the color in CIE 1976 UCS. */
 static void
 to_rgb(uint8_t *out, double L, double u, double v)
+PROMISE(needs(object(out, 3)) writes(bytes(out, 3)))
 {
 	if (L <= 0) {
 		out[0] = out[1] = out[2] = 0;
@@ -86,13 +97,14 @@ to_rgb(uint8_t *out, double L, double u, double v)
 	}
 	const double s = 1 / (6 * u - 16 * v + 12), x = 9 * u * s, y = 4 * v * s;
 	const float X = x / y * L, Y = L, Z = (1 - x - y) / y * L;
-	out[0] = level(2.690 * X - 1.276 * Y - 0.414 * Z);
-	out[1] = level(-1.022 * X + 1.978 * Y + 0.044 * Z);
-	out[2] = level(0.061 * X - 0.224 * Y + 1.163 * Z);
+	out[0] = byte_of_light(2.690 * X - 1.276 * Y - 0.414 * Z);
+	out[1] = byte_of_light(-1.022 * X + 1.978 * Y + 0.044 * Z);
+	out[2] = byte_of_light(0.061 * X - 0.224 * Y + 1.163 * Z);
 }
 
 static void
 short_pixel(const TiffLog *l, const uint8_t *in, uint8_t *out)
+PROMISE(needs(object(l, sizeof(TiffLog)) && object(in, 3) && object(out, 3)) writes(bytes(out, 3)))
 {
 	const unsigned color = (in[1] & 63) << 8 | in[2];
 	/* white, for numbers without a color */
@@ -112,9 +124,16 @@ short_pixel(const TiffLog *l, const uint8_t *in, uint8_t *out)
  * Each of these groups consists of runs, which don't pass its end. */
 static size_t
 unpack_group(const uint8_t *in, size_t size, uint8_t *out, int w)
+PROMISE(
+	needs(size <= 1 << 28 && object(in, size) && w >= 1 && w <= 1 << 22 && object(out, w))
+	writes(bytes(out, w))
+	gives(returned <= size)
+)
 {
 	size_t at = 0;
-	for (int x = 0; x < w;) {
+	for (int x = 0; x < w;)
+	LOOP(writes(x, at, bytes(out, w)) keeps(x >= 0 && x <= w && at <= size) lessens(size - at))
+	{
 		if (size - at < 2)
 			return 0;
 		const int code = in[at++], run = code >= 128, count = run ? code - 126 : code;
@@ -139,21 +158,26 @@ tiff_log_row(const TiffLog *l, const uint8_t *in, size_t size, uint8_t *bytes, u
 		if (size / 3 < (size_t) w)
 			return 0;
 		for (int x = 0; x < w; x++)
+		COUNTS(x, w, whole(out))
 			short_pixel(l, in + 3 * x, out + 3 * x);
 		return 3 * (size_t) w;
 	}
 	const int groups = l->kind == LOG_GRAY ? 2 : 4;
 	size_t at = 0;
-	for (int i = 0; i < groups; i++) {
+	for (int i = 0; i < groups; i++)
+	LOOP(writes(i, at, whole(bytes)) keeps(i >= 0 && i <= groups && at <= size) lessens(groups - i))
+	{
 		const size_t n = unpack_group(in + at, size - at, bytes + (size_t) i * w, w);
 		if (!n)
 			return 0;
 		at += n;
 	}
-	for (int x = 0; x < w; x++) {
+	for (int x = 0; x < w; x++)
+	COUNTS(x, w, whole(out))
+	{
 		const double L = brightness(l, bytes[x] << 8 | bytes[w + x]);
 		if (l->kind == LOG_GRAY)
-			out[x] = level(L);
+			out[x] = byte_of_light(L);
 		else
 			to_rgb(out + 3 * x, L, (bytes[2 * w + x] + 0.5) / 410, (bytes[3 * w + x] + 0.5) / 410);
 	}

@@ -910,6 +910,59 @@ check_old_jpeg(void)
 	free(pixels);
 }
 
+/* A strip with JPEG data at the end of the file, which ends inside of the header of a scan */
+static void
+check_short_scan(void)
+{
+	static const uint8_t strip[] = { 0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2 };
+	const uint16_t side = 8, compression = COMPRESSION_JPEG;
+	const uint32_t size = sizeof(strip);
+	uint32_t at = 0;
+	const Tag tags[] = {
+		{ TIFFTAG_IMAGEWIDTH, TIFF_SHORT, 1, &side }, { TIFFTAG_IMAGELENGTH, TIFF_SHORT, 1, &side },
+		{ TIFFTAG_BITSPERSAMPLE, TIFF_SHORT, 1, &side }, { TIFFTAG_COMPRESSION, TIFF_SHORT, 1, &compression },
+		{ TIFFTAG_PHOTOMETRIC, TIFF_SHORT, 1, (const uint16_t[1]) { PHOTOMETRIC_MINISBLACK } },
+		{ TIFFTAG_STRIPOFFSETS, TIFF_LONG, 1, &at }, { TIFFTAG_STRIPBYTECOUNTS, TIFF_LONG, 1, &size },
+	};
+	for (int i = 0; i < 2; i++) {
+		File f = { 0 };
+		append(&f, (const uint8_t[8]) { 0 }, 8);
+		write_directory(&f, tags, sizeof(tags) / sizeof(*tags));
+		at = f.size;
+		append(&f, strip, sizeof(strip));
+		Picture p = ours(&f);
+		if (i && !p.status)
+			fail("a file whose scan ends too early is read");
+		free(p.pixels);
+		free(f.data);
+	}
+}
+
+/* Old JPEG data in several strips, for colors which nothing says how to share */
+static void
+check_old_lab(void)
+{
+	enum { ONES = 8 };
+	const uint16_t side = 16, rows = 8, bits = 8, samples = 3, compression = COMPRESSION_OJPEG, colors = PHOTOMETRIC_CIELAB;
+	const uint32_t tables[3] = { ONES, ONES, ONES }, places[2] = { ONES, ONES + 40 }, sizes[2] = { 40, 40 };
+	const Tag tags[] = {
+		{ TIFFTAG_IMAGEWIDTH, TIFF_SHORT, 1, &side }, { TIFFTAG_IMAGELENGTH, TIFF_SHORT, 1, &side },
+		{ TIFFTAG_BITSPERSAMPLE, TIFF_SHORT, 1, &bits }, { TIFFTAG_COMPRESSION, TIFF_SHORT, 1, &compression },
+		{ TIFFTAG_PHOTOMETRIC, TIFF_SHORT, 1, &colors }, { TIFFTAG_STRIPOFFSETS, TIFF_LONG, 2, places },
+		{ TIFFTAG_SAMPLESPERPIXEL, TIFF_SHORT, 1, &samples }, { TIFFTAG_ROWSPERSTRIP, TIFF_SHORT, 1, &rows },
+		{ TIFFTAG_STRIPBYTECOUNTS, TIFF_LONG, 2, sizes }, { TIFFTAG_JPEGQTABLES, TIFF_LONG, 3, tables },
+		{ TIFFTAG_JPEGDCTABLES, TIFF_LONG, 3, tables }, { TIFFTAG_JPEGACTABLES, TIFF_LONG, 3, tables },
+	};
+	File f = { 0 };
+	append(&f, (const uint8_t[8]) { 0 }, 8);
+	for (int i = 0; i < 80; i++)
+		append_byte(&f, 1);
+	write_directory(&f, tags, sizeof(tags) / sizeof(*tags));
+	/* Only its end matters. */
+	free(ours(&f).pixels);
+	free(f.data);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -917,6 +970,8 @@ main(int argc, char **argv)
 	listed = argc > 3;
 	TIFFSetErrorHandler(NULL);
 	TIFFSetWarningHandler(NULL);
+	check_short_scan();
+	check_old_lab();
 	for (int i = 0; i < count; i++) {
 		const Kind k = random_kind();
 		const uint64_t start = seed;

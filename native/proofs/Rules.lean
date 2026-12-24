@@ -385,7 +385,7 @@ def readPixels (w h outW outH : α) : Stage α :=
 /-- Rows before and after each step -/
 def tiffLines (w depth : α) : List (Blocks α) :=
   [⟨5, 65536 + larger (depth * w) 65536 + 4 * w + 500⟩,     -- rows: tiff_rows_new()
-   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: start_rows()
+   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: tiff_rows_new()
    ⟨1, 2 * (depth * w) + 64⟩,                               -- joined
    ⟨1, 4 * w + 64⟩]                                         -- tile_row
 
@@ -415,14 +415,14 @@ def tiffPlanes (n w h depth : α) : List (Blocks α) :=
 
 /-- Strips whose rows go to the resizer, a few at a time -/
 def readTiffRows (n w h outW outH depth : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩] ++            -- the Reader: read_picture()
-      resizer w h outW outH ++ [⟨1, frame outW outH + 64⟩, ⟨1, 32 * w + 64⟩], -- prepare(), and scratch: start_pixels()
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩] ++            -- the Reader: read_all_parts()
+      resizer w h outW outH ++ [⟨1, frame outW outH + 64⟩, ⟨1, 32 * w + 64⟩], -- prepare(), and scratch: start_canvas()
     tiffLines w depth ++ decoder⟩]⟩
 
 /-- For tiles and rare colors, all pixels decide how to resize them. Tiles can be wider
     than the picture. -/
 def readTiffWhole (n w h outW outH partW depth : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩, ⟨1, 4 * (w * h) + 64⟩], -- scratch: start_pixels()
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩, ⟨1, 4 * (w * h) + 64⟩], -- scratch: start_canvas()
       tiffLines partW depth ++ decoder⟩,
     ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
