@@ -90,6 +90,27 @@ test("frames of an AVIF file end at the right millisecond after thousands of yea
     assert.deepEqual([delays.length, new Set(delays.slice(0, -1)), delays.at(-1)], [n, new Set([0xffffff]), 545]);
 });
 
+test("an AVIF file plays as often as it can say", async () => {
+    // The time of all plays together has 64 bits. These would take 2^31 * 10^10 ms.
+    const dot = Buffer.alloc(4, 255), n = 600;
+    const { data } = await convert(apng(1, 1, Array.from({ length: n }, (_, i) => dot.map(x => x - i % 2)),
+        Array.from({ length: n }, () => [65535, 1]), 2 ** 31 - 1), { format: "avif" });
+    const time = BigInt(n * 0xffffff), most = (2n ** 64n - 2n) / time;
+    assert.equal(Buffer.from(data).readBigUInt64BE(Buffer.from(data).indexOf("mvhd") + 28), time * most);
+    assert.deepEqual(await info(data), [1, 1, n]);
+});
+
+test("the same picture always gives the same file", async t => {
+    const file = apng(16, 16, [1, 2, 3].map(x => Buffer.alloc(1024, x * 80)), [[1, 10], [1, 10], [1, 10]], 0), results = {};
+    for (const later of [0, 5000]) {
+        t.mock.method(Date, "now", () => performance.timeOrigin + later);
+        for (const format of ["webp", "png", "avif"]) {
+            const { data } = await convert(file, { format });
+            assert.deepEqual(data, results[format] ??= data, format);
+        }
+    }
+});
+
 test("frames of an animation are reduced in the same way for all formats", async () => {
     // More than 64 rows for each new one
     const h = 130, frame = (from, to) => Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.from([y % 7 * 30, y >= from && y < to ? 255 : 0, y, 255])));

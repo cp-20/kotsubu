@@ -183,6 +183,7 @@ typedef struct {
 	uint8_t *pixels;             /* of the next frame */
 	uint32_t left;               /* frames */
 	int single;
+	uint64_t time;               /* of all frames together, in ms */
 } Writer;
 
 EMSCRIPTEN_KEEPALIVE
@@ -236,6 +237,9 @@ av_writer(uint32_t w, uint32_t h, int quality, uint32_t frames, uint32_t loops)
 	e->qualityAlpha = AVIF_QUALITY_LOSSLESS;
 	e->speed = 9;
 	e->timescale = 1000;
+	/* Without a time, the library asks the clock, and the same picture would
+	 * give another file each second. */
+	e->creationTime = e->modificationTime = 1;
 	/* The library adds one to it. */
 	e->repetitionCount = !loops ? AVIF_REPETITION_COUNT_INFINITE : (int) (loops < INT32_MAX ? loops : INT32_MAX) - 1;
 	return s;
@@ -268,6 +272,7 @@ av_push(Writer *s, uint32_t duration)
 	if (result == AVIF_RESULT_OK)
 		result = avifEncoderAddImage(s->encoder, s->image, duration,
 			s->single ? AVIF_ADD_IMAGE_FLAG_SINGLE : AVIF_ADD_IMAGE_FLAG_NONE);
+	s->time += duration;
 	return result == AVIF_RESULT_OK ? 0 : 413;
 }
 
@@ -275,6 +280,12 @@ EMSCRIPTEN_KEEPALIVE
 int
 av_finish(Writer *s, avifRWData *out)
 {
+	/* The file has 64 bits for the time of all plays together, and only ones
+	 * mean that nobody knows it. */
+	int *const more = &s->encoder->repetitionCount;
+	const uint64_t most = (UINT64_MAX - 1) / (s->time ? s->time : 1);
+	if (*more != AVIF_REPETITION_COUNT_INFINITE && *more >= most)
+		*more = most - 1;
 	if (avifEncoderFinish(s->encoder, &s->data) != AVIF_RESULT_OK ||
 		!s->data.size || s->data.size > (12u << 20))
 		return 413;
