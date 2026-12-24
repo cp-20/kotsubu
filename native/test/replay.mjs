@@ -1,22 +1,41 @@
-// replay.mjs DIRECTORY: repeat the runs that prove.py has written there with the
-// compiled functions in this engine. This checks the formulas of symbolic.py.
+// replay.mjs DIRECTORY: repeat the runs that prove.py or instructions.py has
+// written there with the compiled functions in this engine. They have to return
+// and store the same numbers, and to leave the rest of the memory alone. This
+// checks symbolic.py.
 import { readFileSync } from 'node:fs';
 
 const [directory] = process.argv.slice(2);
 const runs = JSON.parse(readFileSync(`${directory}/runs.json`));
-const modules = {};
-for (const { subject, name, arguments: values, before, after } of runs) {
-  const module = (modules[subject] ??= new WebAssembly.Module(readFileSync(`${directory}/${subject}.wasm`)));
+// The proofs use the memory up to here. What is behind the stack at first is
+// nothing that a function should know.
+const END = 0x160000;
+const noise = new Uint8Array(END);
+for (let i = 0; i < END; i += 65536) crypto.getRandomValues(noise.subarray(i, i + 65536));
+// For each subject, the functions, the memory, and what it has at first
+const instances = {};
+const start = (subject, stack) => {
+  const module = new WebAssembly.Module(readFileSync(`${directory}/${subject}.wasm`));
   const imports = {};
   for (const { module: from, name } of WebAssembly.Module.imports(module)) (imports[from] ??= {})[name] = () => 0;
   const { exports } = new WebAssembly.Instance(module, imports);
-  const memory = new Uint8Array(exports.memory.buffer);
+  const memory = new Uint8Array(exports.memory.buffer, 0, END), first = memory.slice();
+  first.set(noise.subarray(stack[1]), stack[1]);
+  return { exports, memory, first };
+};
+for (const { subject, name, arguments: values, stack, before, after, returned } of runs) {
+  const { exports, memory, first } = (instances[subject] ??= start(subject, stack));
+  memory.set(first);
   for (const [address, value] of before) memory[address] = value;
-  exports[name](...values);
-  for (const [address, value] of after) {
-    if (memory[address] !== value) {
-      throw new Error(`${name}(${values}) stores ${memory[address]} at ${address}, but its formula is ${value}`);
-    }
+  const expected = memory.slice();
+  for (const [address, value] of after) expected[address] = value;
+  const result = exports[name](...values);
+  if (returned !== null && result >>> 0 !== returned) {
+    throw new Error(`${name}(${values}) returns ${result}, but its formula is ${returned}`);
+  }
+  expected.set(memory.subarray(...stack), stack[0]);
+  if (Buffer.compare(memory, expected)) {
+    const at = memory.findIndex((value, i) => value !== expected[i]);
+    throw new Error(`${name}(${values}) stores ${memory[at]} at ${at}, but its formula is ${expected[at]}`);
   }
 }
 console.log(`${runs.length} runs of these functions give the same results in this engine.`);

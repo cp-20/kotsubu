@@ -7,9 +7,12 @@ data, run() follows both ways and yields each one with its condition.
 The module comes as the text that wasm-dis prints. An integer is a number or a
 bit vector, and a v128 is a list of 16 bytes. A byte is a number or (term, i),
 the byte i of a term, so that terms stay whole when shuffles move their bytes.
+
+terms.py and instructions.py check this file, prove.py uses it.
 """
 import functools
 import math
+import operator
 import re
 import z3
 
@@ -248,6 +251,30 @@ def multiply(a, b):
     return b if constant(a) == 1 else a if constant(b) == 1 else a * b
 
 
+def saturated(operation, signed):
+    """A sum or difference with more bits, then limited"""
+    def f(a, b):
+        bits = a.size()
+        return clamp(operation(extended(a, 2 * bits, signed), extended(b, 2 * bits, signed)), bits, signed)
+    return f
+
+
+def counted(value, first):
+    """How many zeros there are in front of the first bit that is set. first:
+    whether to start with the lowest bit"""
+    bits = value.size()
+    result = z3.BitVecVal(bits, bits)
+    for i in range(bits)[::-1 if first else 1]:
+        at = i if first else bits - 1 - i
+        result = z3.If(z3.Extract(i, i, value) == 1, z3.BitVecVal(at, bits), result)
+    return result
+
+
+def ones(value):
+    """How many bits are set"""
+    return z3.Sum([z3.ZeroExt(value.size() - 1, z3.Extract(i, i, value)) for i in range(value.size())])
+
+
 def flag(condition, bits):
     return z3.If(condition, z3.BitVecVal(1, bits), z3.BitVecVal(0, bits))
 
@@ -275,10 +302,14 @@ BITWISE = {
     'and': lambda a, b: a & b, 'or': lambda a, b: a | b, 'xor': lambda a, b: a ^ b,
     'andnot': lambda a, b: a & ~b, 'not': lambda a: ~a, 'bitselect': lambda a, b, choice: a & choice | b & ~choice,
 }
+DIVISION = {'div_s': lambda a, b: a / b, 'div_u': z3.UDiv, 'rem_s': z3.SRem, 'rem_u': z3.URem}
 NUMBERS = {
-    'add': add, 'sub': lambda a, b: a - b, 'mul': multiply, 'div_s': lambda a, b: a / b, 'div_u': z3.UDiv,
+    'add': add, 'sub': lambda a, b: a - b, 'mul': multiply, **DIVISION,
     **{name: lambda a, b, shift=shift: shift(a, b & a.size() - 1) for name, shift in SHIFT.items()},
     **{name: lambda a, b, compare=compare: flag(compare(a, b), 32) for name, compare in COMPARE.items()},
+    'rotl': z3.RotateLeft, 'rotr': z3.RotateRight, 'eqz': lambda a: flag(a == 0, 32),
+    'clz': lambda a: counted(a, False), 'ctz': lambda a: counted(a, True),
+    'popcnt': ones,
 }
 LANES = {
     'add': add, 'sub': lambda a, b: a - b, 'mul': multiply,
@@ -286,7 +317,9 @@ LANES = {
     'min_u': lambda a, b: z3.If(z3.ULT(a, b), a, b), 'max_u': lambda a, b: z3.If(z3.UGT(a, b), a, b),
     'avgr_u': lambda a, b: lowest(z3.LShR(extended(a, 32) + extended(b, 32) + 1, 1), a.size()),
     'q15mulr_sat_s': lambda a, b: clamp(extended(a, 32, True) * extended(b, 32, True) + 0x4000 >> 15, 16, True),
-    'neg': lambda a: -a, 'abs': lambda a: z3.If(a < 0, -a, a),
+    'add_sat_s': saturated(operator.add, True), 'add_sat_u': saturated(operator.add, False),
+    'sub_sat_s': saturated(operator.sub, True), 'sub_sat_u': saturated(operator.sub, False),
+    'neg': lambda a: -a, 'abs': lambda a: z3.If(a < 0, -a, a), 'popcnt': ones,
     **{name: lambda a, b, compare=compare: mask(compare(a, b), a.size()) for name, compare in COMPARE.items()},
 }
 
@@ -317,50 +350,100 @@ class Branch(Exception):
         self.label, self.value = label, value
 
 
-class Machine:
-    """One run. decisions says where to go at the first branches that depend on
-    the data, path collects their conditions, and open has what to try later."""
+class Module:
+    """The functions and the static data of a module. The text comes from
+    wasm-dis, and the map from the linker."""
 
-    def __init__(self, module, decisions=()):
-        self.functions, self.memory, self.globals = {}, {}, {}
-        self.decisions, self.path, self.open = list(decisions), [], []
-        for item in module[2:]:
-            if item[0] == 'func' and len(item) > 1:
+    def __init__(self, text, map=''):
+        self.functions, self.globals, self.data = {}, {}, {}
+        for item in parse(text)[2:]:
+            if item[0] == 'func' and len(item) > 1 and isinstance(item[-1], list):
                 self.functions[item[1]] = item[2:]
             elif item[0] == 'global':
                 self.globals[item[1]] = number(item[3][1])
             elif item[0] == 'data':
                 start = next(number(x[1]) for x in item if isinstance(x, list))
-                for i, value in enumerate(item[-1]):
-                    self.memory[start + i] = value
-        self.local = None
-        # The static data comes first, then the stack. wasm-opt omits zeros.
-        self.static = self.globals['$__stack_pointer'] - STACK
+                self.data.update(enumerate(item[-1], start))
+        # The static data comes first, then the stack, which grows down.
+        end = self.globals.get('$__stack_pointer', STACK)
+        self.stack = range(end - STACK, end)
+        self.constants, self.variables = range(0), {}
+        for start, size, name in re.findall(r'^ *([0-9a-f]+) +[0-9a-f]+ +([0-9a-f]+) +(.*)$', map, re.M):
+            place = range(int(start, 16), int(start, 16) + int(size, 16))
+            if name == '.rodata':
+                self.constants = place
+            elif match := re.search(r'\(\.(?:rodata|data|bss)\.(.*)\)$', name):
+                self.variables[match[1]] = place
+
+
+class Machine:
+    """One run. decisions says where to go at the first branches that depend on
+    the data, path collects their conditions, and open has what to try later.
+
+    It also remembers what a proof has to account for: the addresses which got
+    something before the run (given), those which the code has read before it
+    has written there itself (wanted), and those where it has written."""
+
+    def __init__(self, module, decisions=()):
+        self.module, self.functions, self.globals = module, module.functions, dict(module.globals)
+        self.decisions, self.path, self.open = list(decisions), [], []
+        self.memory, self.given, self.wanted, self.written = {}, set(), set(), set()
+        self.margins, self.leftovers = set(), set()
+        self.ways, self.used, self.called = set(), set(), set()
+        self.local = self.kinds = self.returned = None
 
     def unknown(self, name, bits):
         return z3.BitVec(name, bits)
 
     def untouched(self, address):
-        return 0 if address < self.static else (self.unknown(f'memory {address}', 8), 0)
+        """A byte that nothing has written yet. Only constants have a known one."""
+        if address in self.module.constants:
+            return self.module.data.get(address, 0)  # wasm-opt omits zeros.
+        return self.unknown(f'memory {address}', 8), 0
 
-    # Memory
+    # What a proof does with the memory, before and after the run
 
     def write(self, address, values, bits=8):
+        """Put inputs there."""
+        size = bits // 8
         for i, value in enumerate(values):
-            for k, part in enumerate(split(value, bits // 8)):
-                self.memory[address + i * (bits // 8) + k] = part
+            for k, part in enumerate(split(value, size)):
+                self.memory[address + i * size + k] = part
+        self.given.update(range(address, address + len(values) * size))
+
+    def read(self, address, count, bits=8):
+        """Results from there"""
+        size = bits // 8
+        return [term(join(self.bytes_at(address + size * i, size)), bits) for i in range(count)]
+
+    def margin(self, address, count):
+        """The code may read there, but nothing may depend on what it finds."""
+        self.margins.update(range(address, address + count))
+
+    def scratch(self, address, count):
+        """The code may leave anything there."""
+        self.leftovers.update(range(address, address + count))
+
+    # What the code does with it
 
     def bytes_at(self, address, count):
-        if not isinstance(address, int):
-            raise ValueError('the address depends on the data')
         for i in range(address, address + count):
             if i not in self.memory:
                 self.memory[i] = self.untouched(i)
         return [self.memory[i] for i in range(address, address + count)]
 
-    def read(self, address, count, bits=8):
-        size = bits // 8
-        return [term(join(self.bytes_at(address + size * i, size)), bits) for i in range(count)]
+    def fetch(self, address, count):
+        if not isinstance(address, int):
+            raise ValueError('the address depends on the data')
+        self.wanted.update(i for i in range(address, address + count) if i not in self.written)
+        return self.bytes_at(address, count)
+
+    def put(self, address, parts):
+        if not isinstance(address, int):
+            raise ValueError('the address depends on the data')
+        for i, part in enumerate(parts, address):
+            self.memory[i] = part
+            self.written.add(i)
 
     # Control
 
@@ -379,18 +462,19 @@ class Machine:
         return choice
 
     def call(self, name, *arguments):
-        body = self.functions[name]
-        local = {}
+        if name not in self.functions:
+            raise ValueError(f'nobody knows what {name} does')
+        self.called.add(name)
+        body, outer = self.functions[name], (self.local, self.kinds)
+        self.local, self.kinds = {}, {}
         start = 0
         arguments = list(arguments)
         while start < len(body) and body[start][0] in ('type', 'param', 'result', 'local', 'export'):
             kind, *rest = body[start]
-            if kind == 'param':
-                local[rest[0]] = arguments.pop(0)
-            elif kind == 'local':
-                local[rest[0]] = [0] * 16 if rest[1] == 'v128' else 0
+            if kind in ('param', 'local'):
+                self.kinds[rest[0]] = rest[1]
+                self.local[rest[0]] = arguments.pop(0) if kind == 'param' else [0] * 16 if rest[1] == 'v128' else 0
             start += 1
-        outer, self.local = self.local, local
         try:
             return self.block(body[start:], None)
         except Branch as branch:
@@ -398,7 +482,7 @@ class Machine:
                 raise
             return branch.value
         finally:
-            self.local = outer
+            self.local, self.kinds = outer
 
     def block(self, body, label):
         value = None
@@ -444,13 +528,17 @@ class Machine:
         elif name == 'if':
             label, body = self.body(item)
             condition, *ways = body
-            way = ways[0] if self.holds(self.value(condition)) else ways[1] if len(ways) > 1 else ['else']
+            choice = self.holds(self.value(condition))
+            self.ways.add((id(item), choice))
+            way = ways[0] if choice else ways[1] if len(ways) > 1 else ['else']
             return self.block(way[1:], label)
         elif name == 'br':
             raise Branch(rest[0], self.value(rest[1]) if len(rest) > 1 else None)
         elif name == 'br_if':
             value = self.value(rest[1]) if len(rest) > 2 else None
-            if self.holds(self.value(rest[-1])):
+            choice = self.holds(self.value(rest[-1]))
+            self.ways.add((id(item), choice))
+            if choice:
                 raise Branch(rest[0], value)
             return value
         elif name == 'br_table':
@@ -458,7 +546,9 @@ class Machine:
             index = self.value(rest[-1])
             if not isinstance(index, int):
                 raise ValueError('the index of a jump depends on the data')
-            raise Branch(labels[min(index, len(labels) - 1)])
+            label = labels[min(index, len(labels) - 1)]
+            self.ways.add((id(item), label))
+            raise Branch(label)
         elif name == 'return':
             raise Branch(Branch, self.value(rest[0]) if rest else None)
         elif name == 'call':
@@ -466,23 +556,51 @@ class Machine:
         elif name == 'drop':
             self.value(rest[0])
         elif name == 'select':
-            a, b, condition = map(self.value, [x for x in rest if x[0] != 'result'])
-            return a if self.holds(condition) else b
+            yes, no, condition = map(self.value, rest[-3:])
+            return self.selected(yes, no, condition, item)
         elif name == 'memory.copy':
             to, start, count = map(self.value, rest)
-            for i, part in enumerate(self.bytes_at(start, count)):
-                self.memory[to + i] = part
+            self.put(to, self.fetch(start, count))
         elif name == 'memory.fill':
             to, value, count = map(self.value, rest)
-            self.write(to, [value & 255] * count)
+            self.put(to, split(value, 1) * count)
         elif name != 'nop':
             return self.compute(name, rest)
         return None
+
+    def kind_of(self, item):
+        """The type of the value of an instruction"""
+        name, *rest = item
+        if name in ('local.get', 'local.tee'):
+            return self.kinds[rest[0]]
+        if name == 'select':
+            return self.kind_of(rest[0] if rest[0][0] != 'result' else rest[1])
+        if '.' not in name:
+            return next(x[1] for x in (self.functions[rest[0]] if name == 'call' else rest) if x[0] == 'result')
+        shape, operation = name.split('.')
+        if operation in COMPARE and 'x' not in shape or operation in ('eqz', 'any_true', 'all_true', 'bitmask'):
+            return 'i32'
+        if operation.startswith('extract_lane'):
+            return {'i8x16': 'i32', 'i16x8': 'i32'}.get(shape, shape[:3])
+        return 'v128' if 'x' in shape else shape
+
+    def selected(self, yes, no, condition, item):
+        """One of two values. Without a branch, there are fewer ways."""
+        if isinstance(condition, int):
+            return yes if condition else no
+        condition = z3.simplify(condition != 0)
+        if z3.is_true(condition) or z3.is_false(condition):
+            return yes if z3.is_true(condition) else no
+        choose = lambda a, b, bits: z3.If(condition, term(a, bits), term(b, bits))
+        if isinstance(yes, list):
+            return [a if same(a, b) else (choose(join([a]), join([b]), 8), 0) for a, b in zip(yes, no)]
+        return choose(yes, no, int(self.kind_of(item)[1:]))
 
     # Numbers and vectors
 
     def compute(self, name, rest):
         shape, operation = name.split('.')
+        self.used.add(name)
         plain = [x for x in rest if isinstance(x, str)]
         bits = int(re.match(r'[iv](\d+)', plain[0] if name == 'v128.const' else shape)[1])
         if operation == 'const':
@@ -503,14 +621,21 @@ class Machine:
             return self.simd(bits, operation, values, lane)
         if operation in BITWISE:
             return join(self.bitwise(operation, [split(value, bits // 8) for value in values]))
-        if operation == 'eqz':
-            return applied(lambda x: flag(x == 0, 32), bits, *values)
+        if operation == 'wrap_i64':
+            return applied(lambda x: lowest(x, 32), 64, *values)
+        if operation.startswith('extend'):
+            size, signed = int(re.search(r'\d+', operation)[0]), operation[-1] == 's'
+            return applied(lambda x: extended(lowest(x, size), bits, signed), 32 if operation[6:8] == '_i' else bits, *values)
+        if operation in SHIFT and isinstance(values[1], int):
+            return join(self.shifted(operation, split(values[0], bits // 8), values[1] % bits))
+        if operation in DIVISION and values[1] in (0, (1 << bits) - 1) or operation in DIVISION and not isinstance(values[1], int):
+            raise ValueError('nobody knows that this division has a result')
         return applied(NUMBERS[operation], bits, *values)
 
     def load(self, shape, bits, operation, address, more, lane):
         size, count, kind = re.match(r'load(\d*)(?:x(\d))?_?(\w*)', operation).groups()
         size, count = int(size or bits), int(count or 1)
-        parts = self.bytes_at(address, size * count // 8)
+        parts = self.fetch(address, size * count // 8)
         if shape != 'v128':
             return applied(lambda x: extended(x, bits, kind == 's'), size, join(parts)) if size < bits else join(parts)
         if count > 1:
@@ -528,8 +653,7 @@ class Machine:
         size = int(re.match(r'store(\d*)', operation)[1] or bits)
         start = lane[0] * size // 8 if lane else 0
         parts = value if shape == 'v128' else split(value, bits // 8)
-        for i, part in enumerate(parts[start:start + size // 8]):
-            self.memory[address + i] = part
+        self.put(address, parts[start:start + size // 8])
 
     def simd(self, bits, name, values, lane):
         a, size, half, signed = values[0], bits // 8, bits // 2, name[-1] == 's'
@@ -541,6 +665,11 @@ class Machine:
             return [a[i] if i < 16 else 0 for i in values[1]]
         if name == 'splat':
             return split(a, size) * (16 // size)
+        if name == 'all_true':
+            return applied(lambda *x: flag(z3.And(*(value != 0 for value in x)), 32), bits, *lanes(a, bits))
+        if name == 'bitmask':
+            highest = lambda *x: z3.Concat(*(z3.Extract(bits - 1, bits - 1, value) for value in reversed(x)))
+            return applied(lambda *x: z3.ZeroExt(32 - len(x), highest(*x)), bits, *lanes(a, bits))
         if name.startswith('extract_lane'):
             value = lanes(a, bits)[lane[0]]
             return applied(lambda x: extended(x, 32, signed), bits, value) if bits < 32 else value
@@ -548,6 +677,8 @@ class Machine:
             start = lane[0] * size
             return a[:start] + split(values[1], size) + a[start + size:]
         if name in SHIFT:
+            if not isinstance(values[1], int):
+                raise ValueError('the size of a shift depends on the data')
             return [part for i in range(0, 16, size) for part in self.shifted(name, a[i:i + size], values[1] % bits)]
         if name.startswith('narrow'):
             return [part for value in values for part in each(lambda x: clamp(x, bits, signed), 2 * bits, value, result=bits)]
@@ -600,6 +731,7 @@ def run(module, name, prepare, kind=Machine):
     todo = [[]]
     while todo:
         machine = kind(module, todo.pop())
-        machine.call(f'${name}', *prepare(machine))
+        arguments = prepare(machine)
+        machine.returned = machine.call(f'${name}', *arguments)
         todo += machine.open
         yield machine

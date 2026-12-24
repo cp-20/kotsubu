@@ -71,7 +71,7 @@ planes_range(const uint8_t *in, uint8_t *out, int n, int color)
 
 /* What the simple writer stores for four pixels, two in a row */
 PROVE
-lossless_rests(const uint32_t *pixels, uint32_t *rests)
+lossless_rests(const uint32_t *restrict pixels, uint32_t *restrict rests)
 {
 	for (int i = 0; i < 4; i++)
 		rests[i] = less_near(pixels + i, 2, i % 2, i / 2);
@@ -113,17 +113,26 @@ lossy_second(const int16_t *in, int16_t *out)
 	second_inverse(in, out);
 }
 
-/* n * n blocks from what is above and, from the bottom to the corner, what is
- * left of them */
-PROVE
-lossy_large(const uint8_t *above, const uint8_t *left, uint8_t *out, int n, int has_above, int has_left, int mode)
+INLINE void
+large(const uint8_t *above, const uint8_t *left, int16_t *restrict out, int n, int has_above, int has_left, int mode)
 {
 	Large p;
 	vec v[32];
 	large_edges(&p, above, left, n, has_above, has_left);
 	large_prediction(&p, (const int[]) { MODE_DC, MODE_TM, MODE_V, MODE_H }[mode], n, v);
-	for (int i = 0; i < 2 * n * n; i += 2)
-		wasm_v128_store(out + 8 * i, wasm_u8x16_narrow_i16x8(v[i], v[i + 1]));
+	for (int i = 0; i < 2 * n * n; i++)
+		wasm_v128_store(out + 8 * i, v[i]);
+}
+
+/* A macroblock of brightness, or half as wide for colors, from what is above
+ * and, from the bottom to the corner, what is left of it */
+PROVE
+lossy_large(const uint8_t *above, const uint8_t *left, int16_t *out, int color, int has_above, int has_left, int mode)
+{
+	if (color)
+		large(above, left, out, 2, has_above, has_left, mode);
+	else
+		large(above, left, out, 4, has_above, has_left, mode);
 }
 
 #elif defined(RESIZE)

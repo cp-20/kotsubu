@@ -1,0 +1,122 @@
+/* Functions with faults that prove.py has to notice, see faults.py. Each does
+ * the right thing for fault 0. The others are mistakes that are easy to make,
+ * and hard to find with samples. */
+#include "../simd.h"
+
+#define PROVE __attribute__((used, visibility("default")))
+
+/* A sum of all pixels so far, as for the filter Sub of PNG */
+PROVE void
+running_sum(const uint8_t *in, uint8_t *out, int n, int fault)
+{
+	vec last = wasm_i32x4_splat(0);
+	for (int i = 0; i < n; i += 4) {
+		vec x = wasm_v128_load(in + 4 * i);
+		x = wasm_i8x16_add(x, wasm_i32x4_shuffle(wasm_i32x4_splat(0), x, 0, 4, 5, 6));
+		x = wasm_i8x16_add(x, wasm_i64x2_shuffle(wasm_i32x4_splat(0), x, 0, 2));
+		/* 1: only the first pixel of a vector gets the sum before it. */
+		x = wasm_i8x16_add(x, fault == 1 ? wasm_i32x4_shuffle(last, wasm_i32x4_splat(0), 0, 4, 4, 4) : last);
+		last = wasm_i32x4_shuffle(x, x, 3, 3, 3, 3);
+		if (i + 4 <= n)
+			wasm_v128_store(out + 4 * i, x);
+		else
+			__builtin_memcpy(out + 4 * i, &x, 4 * (n - i));
+	}
+	if (fault == 2)
+		out[4 * n] = 0;
+	if (fault == 3)
+		(void) *(const volatile uint8_t *) (in + 4 * n + 16);
+	if (fault == 4)
+		*(volatile uint8_t *) (out + 4 * n) = out[4 * n];
+}
+
+/* x * k / 255, to the nearest number */
+PROVE void
+scaled(const uint8_t *in, const uint8_t *factors, uint8_t *out, int fault)
+{
+	const vec p = wasm_u16x8_extmul_low_u8x16(wasm_v128_load(in), wasm_v128_load(factors));
+	vec x = wasm_i16x8_add(p, SPLAT16(128));
+	x = wasm_u16x8_shr(wasm_i16x8_add(x, wasm_u16x8_shr(x, 8)), 8);
+	/* 1: almost the same, but 15,808 of all 65,536 pairs are wrong by one. */
+	if (fault == 1)
+		x = wasm_u16x8_shr(wasm_i16x8_add(p, wasm_i16x8_splat(128)), 8);
+	/* 2: only two of all pairs are wrong. */
+	if (fault == 2)
+		x = wasm_i16x8_sub(x, wasm_i16x8_eq(p, wasm_i16x8_splat((int16_t) (251 * 241))));
+	/* 3: numbers from 128 on have a sign here. */
+	x = fault == 3 ? wasm_i8x16_narrow_i16x8(x, x) : wasm_u8x16_narrow_i16x8(x, x);
+	wasm_v128_store64_lane(out, x, 0);
+}
+
+/* The averages of four numbers each */
+PROVE void
+averages(const uint8_t *in, uint8_t *out, int fault)
+{
+	const vec x = wasm_v128_load(in), ones = wasm_i16x8_splat(1);
+	const vec pairs = wasm_u16x8_extadd_pairwise_u8x16(x);
+	vec sums = wasm_i32x4_dot_i16x8(pairs, ones);
+	sums = wasm_u32x4_shr(wasm_i32x4_add(sums, wasm_i32x4_splat(2)), 2);
+	/* 1: rounding twice is not the same as rounding once. */
+	if (fault == 1) {
+		const vec half = wasm_u16x8_shr(wasm_i16x8_add(pairs, ones), 1);
+		sums = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(half, ones), wasm_i32x4_splat(1)), 1);
+	}
+	/* 2: the sum of four numbers doesn't fit into eight bits. */
+	if (fault == 2) {
+		const vec a = wasm_i8x16_add(x, wasm_i8x16_shuffle(x, x, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14));
+		sums = wasm_u32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(wasm_v128_and(a, wasm_i16x8_splat(255)), ones), wasm_i32x4_splat(2)), 2);
+	}
+	sums = wasm_i16x8_narrow_i32x4(sums, sums);
+	wasm_v128_store32_lane(out, wasm_u8x16_narrow_i16x8(sums, sums), 0);
+}
+
+/* A number with a sign, with more bits. 1 and 2 are statements that a former
+ * version of symbolic.py has accepted. */
+PROVE void
+extension(const int32_t *in, int32_t *out, int fault)
+{
+	if (fault == 1)
+		*out = (int8_t) *in;
+	else if (fault == 2)
+		*out = (int8_t) ((in[0] & 127) + (in[1] & 127));
+	else
+		*out = (in[0] & 127) + (in[1] & 127);
+}
+
+/* The larger one of two numbers */
+PROVE int
+larger(const int *in, int fault)
+{
+	/* 1: the difference wraps around. */
+	if (fault == 1 ? (int) ((unsigned) in[0] - in[1]) > 0 : in[0] > in[1])
+		__asm__ volatile("");
+	else
+		return fault == 2 && in[0] == 123456789 ? in[0] - 1 : in[1];
+	return in[0];
+}
+
+static int calls;
+
+/* This depends on what other functions have left behind. */
+PROVE int
+state(const int *in, int fault)
+{
+	return in[0] + (fault ? calls : 0);
+}
+
+PROVE void
+count(int fault)
+{
+	calls += fault;
+}
+
+/* No proof executes this with such a size. */
+PROVE int
+rare_size(const int *in, int n)
+{
+	if (n == 1000)
+		__asm__ volatile("");
+	else
+		return in[0];
+	return 0;
+}

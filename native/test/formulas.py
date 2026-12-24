@@ -2,17 +2,26 @@
 
 prove.py proves that the compiled functions of kernels.c do it, for all samples.
 The solver finds each mistake in the code, but none in this file: a formula has
-to say what the format prescribes, and a proof has to look at all results.
+to say what the format prescribes.
 
 Each function here is about the one with the same name in kernels.c, which calls
 the code of the package. `prepare` puts unknown samples into memory, and returns
 the arguments. After the run, the function yields pairs, a result and what it
 should be, or conditions that have to be true.
+
+Everything that a function writes needs a formula, or it is scratch(): it may
+write there, but nobody looks at it. It may read inputs and margins only. These
+are places behind the inputs which have to exist, whatever they contain.
 """
 import z3
 
 IN, ABOVE, MORE, OUT, LAST = 0x100000, 0x110000, 0x120000, 0x130000, 0x140000
 PROOFS = []
+# Ways through the code that no proof goes: the function, a part of the
+# condition, and why nobody else goes there either
+NEVER = [
+    ('large_edges', '(i32.const 3)', 'A macroblock has 2 or 4 blocks in a row.'),
+]
 
 
 def proof(subject, *cases):
@@ -25,18 +34,20 @@ def proof(subject, *cases):
     return add
 
 
-def samples(machine, name, address, count, bits=8, used=0):
-    """Unknown numbers in memory. used: they have less bits, with the sign."""
+def samples(machine, name, address, count, bits=8, used=0, margin=0):
+    """Unknown numbers in memory. used: they have less bits, with the sign.
+    margin: how many bytes behind them the code may read, too."""
     values = [machine.unknown(f'{name}{i}', used or bits) for i in range(count)]
     if used:
         values = [z3.SignExt(bits - used, value) for value in values]
     machine.write(address, values, bits)
+    machine.margin(address + count * bits // 8, margin)
     return values
 
 
 def whole(x):
     """A sample as a number that has room for calculations"""
-    return z3.ZeroExt(24, x) if z3.is_bv(x) and x.size() == 8 else x
+    return z3.ZeroExt(32 - x.size(), x) if z3.is_bv(x) else x
 
 
 def signed(x):
@@ -80,29 +91,37 @@ def unfiltered(raw, above, step, filter, results):
             yield raw[i * step + (c if c == 3 else 2 - c)] + low8(FILTERS[filter](left, above[4 * i + c], corner))
 
 
+# Rows have so many bytes behind them which the reader may read and write, see
+# SLACK in png-reader.c.
+PNG_SLACK = 16
+
+
 @proof('PNG', *((step, filter) for step in (3, 4) for filter in range(5)))
 def png_row(execute, step, filter):
-    w = 5
-    def prepare(m):
-        m.raw, m.above = samples(m, 'raw', IN, w * step), samples(m, 'above', ABOVE, 4 * w)
-        return IN, ABOVE, OUT, w, step, filter
-    for m in execute(prepare):
-        out = m.read(OUT, 4 * w)
-        yield from zip(out, unfiltered(m.raw, m.above, step, filter, out))
+    """A row of RGB or RGBA with eight bits"""
+    for w in range(10):
+        def prepare(m):
+            m.raw = samples(m, 'raw', IN, w * step, margin=PNG_SLACK)
+            m.above = samples(m, 'above', ABOVE, 4 * w, margin=PNG_SLACK)
+            m.scratch(OUT + 4 * w, PNG_SLACK)
+            return IN, ABOVE, OUT, w, step, filter
+        for m in execute(prepare):
+            out = m.read(OUT, 4 * w)
+            yield from zip(out, unfiltered(m.raw, m.above, step, filter, out))
 
 
 @proof('PNG', (3,), (4,))
 def png_two_rows(execute, step):
-    w = 4
-    def prepare(m):
-        stride = 1 + w * step
-        m.rows = [samples(m, f'raw{i}_', IN + i * stride, w * step) for i in range(2)]
-        m.above = samples(m, 'above', ABOVE, 4 * w)
-        return IN, ABOVE, OUT, LAST, w, step
-    for m in execute(prepare):
-        first, second = m.read(OUT, 4 * w), m.read(LAST, 4 * w)
-        yield from zip(first, unfiltered(m.rows[0], m.above, step, 4, first))
-        yield from zip(second, unfiltered(m.rows[1], first, step, 4, second))
+    for w in range(6):
+        def prepare(m):
+            stride = 1 + w * step
+            m.rows = [samples(m, f'raw{i}_', IN + i * stride, w * step, margin=PNG_SLACK) for i in range(2)]
+            m.above = samples(m, 'above', ABOVE, 4 * w, margin=PNG_SLACK)
+            return IN, ABOVE, OUT, LAST, w, step
+        for m in execute(prepare):
+            first, second = m.read(OUT, 4 * w), m.read(LAST, 4 * w)
+            yield from zip(first, unfiltered(m.rows[0], m.above, step, 4, first))
+            yield from zip(second, unfiltered(m.rows[1], first, step, 4, second))
 
 
 # ---- JPEG: jdcolor.c, jdsample.c and jidctint.c of libjpeg ----
@@ -111,50 +130,52 @@ def fixed(x):
     return int(x * 65536 + 0.5)
 
 
-@proof('JPEG')
-def jpeg_color(execute):
-    n = 11
-    def prepare(m):
-        m.planes = [samples(m, name, at, n) for name, at in (('y', IN), ('u', ABOVE), ('v', MORE))]
-        m.behind = samples(m, 'behind', OUT + 4 * n, 1)
-        return OUT, IN, ABOVE, MORE, n
-    for m in execute(prepare):
-        out = m.read(OUT, 4 * n + 1)
-        for i, (y, u, v) in enumerate(zip(*(map(whole, plane) for plane in m.planes))):
-            cb, cr, half = u - 128, v - 128, 1 << 15
-            yield out[4 * i], pixel(y + (fixed(1.772) * cb + half >> 16))
-            yield out[4 * i + 1], pixel(y + (-fixed(0.34414) * cb - fixed(0.71414) * cr + half >> 16))
-            yield out[4 * i + 2], pixel(y + (fixed(1.402) * cr + half >> 16))
-            yield out[4 * i + 3], z3.BitVecVal(255, 8)
-        yield out[4 * n], m.behind[0]
+@proof('JPEG', (0,), (1,))
+def jpeg_color(execute, gray):
+    for n in range(18):
+        def prepare(m):
+            m.planes = [samples(m, name, at, n, margin=7) for name, at in (('y', IN), ('u', ABOVE), ('v', MORE))]
+            return OUT, IN, 0 if gray else ABOVE, MORE, n
+        for m in execute(prepare):
+            out = m.read(OUT, 4 * n)
+            for i, (y, u, v) in enumerate(zip(*(map(whole, plane) for plane in m.planes))):
+                cb, cr, half = (0, 0, 0) if gray else (u - 128, v - 128, 1 << 15)
+                yield out[4 * i], pixel(y + (fixed(1.772) * cb + half >> 16))
+                yield out[4 * i + 1], pixel(y + (-fixed(0.34414) * cb - fixed(0.71414) * cr + half >> 16))
+                yield out[4 * i + 2], pixel(y + (fixed(1.402) * cr + half >> 16))
+                yield out[4 * i + 3], z3.BitVecVal(255, 8)
 
 
 @proof('JPEG', *((wide, far, below) for wide in (0, 1) for far in (0, 1) for below in (0, 1) if wide or far))
 def jpeg_enlarge(execute, wide, far, below):
-    n = 11
-    def prepare(m):
-        m.near, m.far = samples(m, 'near', IN, n), samples(m, 'far', ABOVE, n)
-        return OUT, IN, ABOVE if far else 0, n, wide, below, LAST
-    for m in execute(prepare):
-        near, more = map(whole, m.near), map(whole, m.far)
-        sums = [3 * a + b if far else a for a, b in zip(near, more)]
-        out = m.read(OUT, n << wide)
-        if not wide:
-            yield from ((out[i], low8(s + 1 + below >> 2)) for i, s in enumerate(sums))
-            continue
-        for i, s in enumerate(sums):
-            before, after = sums[i - 1] if i else s, sums[i + 1] if i + 1 < n else s
-            yield out[2 * i], low8(3 * s + before + 8 >> 4 if far else 3 * s + before + 1 >> 2)
-            yield out[2 * i + 1], low8(3 * s + after + 7 >> 4 if far else 3 * s + after + 2 >> 2)
+    for n in (*range(18), 24, 25, 32, 33, 40):
+        def prepare(m):
+            m.near, m.far = samples(m, 'near', IN, n, margin=7), samples(m, 'far', ABOVE, n, margin=7)
+            m.scratch(OUT + (n << wide), 16)
+            # Room for sums, which the code also reads before it is full
+            m.scratch(LAST, 2 * (n + 24))
+            m.margin(LAST, 2 * (n + 24))
+            return OUT, IN, ABOVE if far else 0, n, wide, below, LAST
+        for m in execute(prepare):
+            near, more = map(whole, m.near), map(whole, m.far)
+            sums = [3 * a + b if far else a for a, b in zip(near, more)]
+            out = m.read(OUT, n << wide)
+            if not wide:
+                yield from ((out[i], low8(s + 1 + below >> 2)) for i, s in enumerate(sums))
+                continue
+            for i, s in enumerate(sums):
+                before, after = sums[i - 1] if i else s, sums[i + 1] if i + 1 < n else s
+                yield out[2 * i], low8(3 * s + before + 8 >> 4 if far else 3 * s + before + 1 >> 2)
+                yield out[2 * i + 1], low8(3 * s + after + 7 >> 4 if far else 3 * s + after + 2 >> 2)
 
 
 @proof('JPEG', (0, 0), (255, 255), (255, 0))
 def jpeg_ink(execute, colors, blacks):
     """Files from Adobe have the light that remains, others have ink. color_row()
     turns YCCK into RGB, which libjpeg inverts to get CMY."""
-    for n in range(1, 9):
+    for n in range(10):
         def prepare(m):
-            m.colors, m.black = samples(m, 'color', OUT, 4 * n), samples(m, 'black', IN, n)
+            m.colors, m.black = samples(m, 'color', OUT, 4 * n), samples(m, 'black', IN, n, margin=3)
             return OUT, IN, n, colors, blacks
         for m in execute(prepare):
             out = m.read(OUT, 4 * n)
@@ -203,16 +224,17 @@ def jpeg_block(execute):
 
 @proof('PLANES', (0,), (1,))
 def planes_range(execute, color):
-    n = 8
-    def prepare(m):
-        m.samples = samples(m, 'x', IN, n)
-        return IN, OUT, n, color
-    for m in execute(prepare):
-        for x, y in zip(map(whole, m.samples), map(whole, m.read(OUT, n))):
-            # 219 or 224 steps instead of 255, at most 0.502 away from the exact number
-            exact = 224 * (x - 128) + 128 * 255 if color else 219 * x + 16 * 255
-            distance = 255 * y - exact
-            yield z3.And(-128 <= distance, distance <= 128)
+    for n in (*range(18), 24, 25, 32, 33, 40):
+        def prepare(m):
+            m.samples = samples(m, 'x', IN, n, margin=7)
+            m.scratch(OUT + n, 7)
+            return IN, OUT, n, color
+        for m in execute(prepare):
+            for x, y in zip(map(whole, m.samples), map(whole, m.read(OUT, n))):
+                # 219 or 224 steps instead of 255, at most 0.502 away from the exact number
+                exact = 224 * (x - 128) + 128 * 255 if color else 219 * x + 16 * 255
+                distance = 255 * y - exact
+                yield z3.And(-128 <= distance, distance <= 128)
 
 
 @proof('LOSSLESS')
@@ -355,34 +377,35 @@ def lossy_second(execute):
             yield from ((out[4 * y + x], z3.Extract(15, 0, v + 3 >> 3)) for x, v in enumerate(row))
 
 
-@proof('LOSSY', *((n, mode, above, left) for n in (2, 4) for mode in range(4) for above in (0, 1) for left in (0, 1)
-                  if mode == 0 or above and left))
-def lossy_large(execute, n, mode, has_above, has_left):
-    """Whole macroblocks, section 12.2"""
-    size = 4 * n
+@proof('LOSSY', *((color, mode, above, left) for color in (0, 1) for mode in range(4) for above in (0, 1) for left in (0, 1)))
+def lossy_large(execute, color, mode, has_above, has_left):
+    """Whole macroblocks, section 12.2: the average, TrueMotion, or a copy of
+    what is above or to the left. At the edges of a picture, the encoder has 127
+    or 129 there. Only the average ignores them, so the flags matter only for it."""
+    size = 8 if color else 16
     def prepare(m):
         m.above, m.left = samples(m, 'above', IN, size), samples(m, 'left', ABOVE, size + 1)
-        return IN, ABOVE, OUT, n, has_above, has_left, mode
+        return IN, ABOVE, OUT, color, has_above, has_left, mode
     for m in execute(prepare):
         above, (corner, *left) = [*map(whole, m.above)], map(whole, m.left[::-1])
         edges = above * has_above + left * has_left
         average = z3.LShR(sum(edges) + len(edges) // 2, len(edges).bit_length() - 1) if edges else z3.BitVecVal(128, 32)
-        out = m.read(OUT, size * size)
+        out = m.read(OUT, size * size, 16)
         for y in range(size):
             for x in range(size):
-                block, place = y // 4 * n + x // 4, 4 * (x % 4) + y % 4
-                yield out[16 * block + place], [low8(average), pixel(left[y] + above[x] - corner), m.above[x], low8(left[y])][mode]
+                block, place = y // 4 * (size // 4) + x // 4, 4 * (x % 4) + y % 4
+                yield whole(out[16 * block + place]), [average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode]
 
 
 # ---- Resizer ----
 
 @proof('RESIZE')
 def resize_half(execute):
-    n = 4
-    def prepare(m):
-        m.rows = samples(m, 'a', IN, 8 * n), samples(m, 'b', ABOVE, 8 * n)
-        return IN, ABOVE, OUT, n
-    for m in execute(prepare):
-        for i, result in enumerate(m.read(OUT, 4 * n)):
-            four = [whole(row[2 * i // 8 * 8 + i % 4 + k]) for row in m.rows for k in (0, 4)]
-            yield result, low8(z3.LShR(sum(four) + 2, 2))
+    for n in (0, 4, 8, 12):
+        def prepare(m):
+            m.rows = samples(m, 'a', IN, 8 * n), samples(m, 'b', ABOVE, 8 * n)
+            return IN, ABOVE, OUT, n
+        for m in execute(prepare):
+            for i, result in enumerate(m.read(OUT, 4 * n)):
+                four = [whole(row[2 * i // 8 * 8 + i % 4 + k]) for row in m.rows for k in (0, 4)]
+                yield result, low8(z3.LShR(sum(four) + 2, 2))
