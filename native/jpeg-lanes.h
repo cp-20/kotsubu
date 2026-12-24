@@ -831,7 +831,8 @@ PROMISE(
 	}
 }
 
-/* Clear slots, except for the first coefficients, which don't matter here. */
+/* Clear slots, except for the first coefficients, which don't matter here. The
+ * others are in the same line of the cache. */
 INLINE void
 clear_slots(uint32_t from, uint32_t to)
 PROMISE(
@@ -850,7 +851,7 @@ PROMISE(
 		if (few)
 			continue;
 		wasm_v128_store(p + SLOT - 49, zero);
-		wasm_v128_store(p + SLOT - 65, zero);
+		wasm_v128_store(p + SLOT - 64, zero);
 	}
 }
 

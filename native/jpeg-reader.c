@@ -1800,28 +1800,60 @@ PROMISE(
 	lanes_ready();
 }
 
-/* Where the blocks of a part are in the next n MCUs of a row */
+/* Where the blocks of a part are in n MCUs of a row, from the one at x on */
 INLINE int16_t *
-next_blocks(const Scan *s, int k, int n)
+blocks_at(const Scan *s, int k, int x, int n)
 PROMISE(
 	needs(object(s, sizeof(*s)) && SCAN_FITS(s) && k >= 0 && k < s->parts) needs(PART_FITS(s, k)) SCAN_OUTPUT(s)
-	needs(n >= 1 && n <= GROUP && s->x >= 0 && s->x < s->across && n <= s->across - s->x)
+	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes()
 	gives(within(s->coefficients, (uint8_t *) returned, s->coefficients + (s->room - BLOCKS_BYTES(n, s->part[k].step, s->part[k].scale))))
 )
 {
 	const Part *const p = &s->part[k];
 	(void) n;
-	return block_in(row_of(s, p), p->scale, s->x * p->step + p->x);
+	return block_in(row_of(s, p), p->scale, x * p->step + p->x);
+}
+
+/* For the next n MCUs of a row, which have their numbers in the lists from this
+ * one on */
+#define FOR_MCUS(s, from, n) \
+	SCAN(s) SCAN_OUTPUT(s) \
+	needs((n) >= 1 && (n) <= GROUP && (s)->x >= 0 && (s)->x < (s)->across && (n) <= (s)->across - (s)->x) \
+	needs(lanes.parts == (s)->parts && LANE_LISTS && LANE_CODES && (from) <= lanes.room - (n) * lanes.parts - 16)
+
+/* Add the values which have more bits than their place in the slots. */
+STEP void
+large_blocks(const Scan *s, uint32_t from, int n)
+PROMISE(
+	FOR_MCUS(s, from, n)
+	needs(lanes.values && LANE_SLOTS)
+	writes(whole(s->coefficients))
+)
+{
+	const int parts = lanes.parts, blocks = n * parts;
+	for (int first = 0; first < blocks; first += 16)
+	LOOP(writes(first, whole(s->coefficients)) keeps(first >= 0 && first < blocks + 16 && !(first & 15)) lessens(blocks + 16 - first))
+	{
+		unsigned large = not_plain(lane_lists + from + first);
+		if (blocks - first < 16)
+			large &= (1 << (blocks - first)) - 1;
+		for (; large; large &= large - 1)
+		LOOP(writes(large, whole(s->coefficients)) keeps(large < 1 << 16 && (blocks - first >= 16 || large < 1 << (blocks - first))) lessens(large))
+		{
+			const int k = first + __builtin_ctz(large), part = k % parts;
+			const int scale = s->part[part].scale;
+			if (scale)
+				large_values(from + k, part, blocks_at(s, part, s->x + k / parts, 1), scale);
+		}
+	}
 }
 
 /* Store the next n MCUs of a row. from: where their numbers are in the lists */
 static void
 mcus_to_row(Scan *s, uint32_t from, int n)
 PROMISE(
-	SCAN(s) SCAN_OUTPUT(s)
-	needs(n >= 1 && n <= GROUP && s->x >= 0 && s->x < s->across && n <= s->across - s->x)
-	needs(lanes.parts == s->parts && LANE_LISTS && LANE_CODES && from <= lanes.room - n * lanes.parts - 16)
+	FOR_MCUS(s, from, n)
 	needs(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few)))
 	writes(bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
 )
@@ -1832,10 +1864,12 @@ PROMISE(
 	{
 		const Part *const p = &s->part[i];
 		if (p->scale && lanes.values)
-			slots_to_row(from + i, i, n, p->scale, next_blocks(s, i, n), p->step);
+			slots_to_row(from + i, n, p->scale, blocks_at(s, i, s->x, n), p->step);
 		else if (p->scale)
-			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) next_blocks(s, i, n), p->step);
+			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) blocks_at(s, i, s->x, n), p->step);
 	}
+	if (lanes.values)
+		large_blocks(s, from, n);
 	lanes_changes(from, n * lanes.parts, changes);
 	uint32_t sums[4];
 	memcpy(sums, s->last_dc, sizeof(sums));
@@ -3195,10 +3229,11 @@ PROMISE(
 		c->sample_stride = (size_t) c->stride * c->size + SLACK;
 		samples += ((size_t) c->room + 1) * c->sample_stride;
 	}
+	/* Vectors at multiples of 16 are never in two lines of the cache. */
 	r->room = room;
-	r->sample_room = samples;
-	r->coefficients = room ? malloc(room) : NULL;
-	r->samples = samples ? malloc(samples) : NULL;
+	r->sample_room = UP(samples, 16);
+	r->coefficients = r->room ? aligned_alloc(16, r->room) : NULL;
+	r->samples = r->sample_room ? aligned_alloc(16, r->sample_room) : NULL;
 	return r->coefficients && r->samples ? 0 : 413;
 }
 
@@ -3207,7 +3242,7 @@ PROMISE(
 #define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->rows, (f)->line, (f)->held, (f)->sums, (f)->wide, (f)->kept
 
 /* Allocate what the first scan needs.
- * Proof: unwind start.0:5 */
+ * Proof: unwind start_picture.0:5 */
 static int
 start_picture(JpegReader *r, Image *img, int whole)
 PROMISE(

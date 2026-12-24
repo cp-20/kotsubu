@@ -438,51 +438,49 @@ PROMISE(
 }
 
 /* The coefficients of n blocks of a part that matter at a scale. from: the
- * number of the first one in the lists. They are `step` apart in the row. */
+ * number of the first one in the lists. They are `step` apart in the row.
+ * large_blocks() adds the values that have more bits than their place. Without
+ * them, this loop has few enough variables to keep them all in registers. */
 INLINE void
-read_slots(uint32_t from, int part, int n, int scale, int16_t *out, int step)
+read_slots(uint32_t from, int n, int scale, int16_t *out, int step)
 PROMISE(
-	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS && LANE_CODES)
+	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
 	SOME_BLOCKS(out, n, step, scale)
 	SOME_NUMBERS(from, n)
 	writes(whole(out))
 )
 {
 	const uint8_t *const slots = lane_slots;
-	const uint64_t *const lists = lane_lists;
 	const uint32_t parts = lanes.parts;
-	uint32_t number = from, at = 0;
-	for (int k = 0; k < n; k++, number += parts, at += step << (2 * scale))
+	uint32_t slot = (from + 1) * SLOT, at = 0;
+	for (int left = n; left; left--, slot += parts * SLOT, at += step << (2 * scale))
 	LOOP(
-		writes(k, number, at, whole(out))
-		keeps(k >= 0 && k <= n && number == from + k * parts && at == (uint32_t) (k * step) << (2 * scale))
-		lessens(n - k)
+		writes(left, slot, at, whole(out))
+		keeps(left >= 0 && left <= n && slot == (from + 1 + (n - left) * parts) * SLOT && at == (uint32_t) ((n - left) * step) << (2 * scale))
+		lessens(left)
 	)
 	{
-		const uint8_t *const slot = slots + (number + 1) * SLOT;
 		vec v[4];
 		for (int i = 0; i < 1 << scale >> 1; i++)
 		COUNTS(i, 1 << scale >> 1, whole(v))
-			v[i] = wasm_v128_load(slot + SLOT - 16 - 16 * i);
+			v[i] = wasm_v128_load(slots + slot + SLOT - 16 - 16 * i);
 		read_slot(v, out + at, scale);
-		if (__builtin_expect(!(lists[number] & PLAIN), 0))
-			large_values(number, part, out + at, scale);
 	}
 }
 
 STEP void
-slots_to_row(uint32_t from, int part, int n, int scale, int16_t *out, int step)
+slots_to_row(uint32_t from, int n, int scale, int16_t *out, int step)
 PROMISE(
-	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS && LANE_CODES)
+	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
 	SOME_BLOCKS(out, n, step, scale)
 	SOME_NUMBERS(from, n)
 	writes(whole(out))
 )
 {
 	if (scale == 1)
-		read_slots(from, part, n, 1, out, step);
+		read_slots(from, n, 1, out, step);
 	else if (scale == 2)
-		read_slots(from, part, n, 2, out, step);
+		read_slots(from, n, 2, out, step);
 	else
-		read_slots(from, part, n, 3, out, step);
+		read_slots(from, n, 3, out, step);
 }
