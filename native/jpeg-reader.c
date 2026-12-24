@@ -244,6 +244,9 @@ block_at(const Part *p, int x)
 #define TAKE(e) (DROP(e), k += STEP_OF(e), *(int16_t *) ((uint8_t *) block + to[k]) = (int16_t) VALUE_OF(e))
 #define NEXT(table, n) (table)[bits >> (64 - (n))]
 
+FITS(DC_BITS + MOST_DC + 3 * AC_BITS, REFILLED);
+FITS(2 * (SKIP_BITS + MOST_AC), REFILLED);
+
 /* The next MCUs of a row in a sequential scan */
 STEP int
 sequential_row(JpegReader *r, int stop)
@@ -257,8 +260,15 @@ sequential_row(JpegReader *r, int stop)
 			int16_t *const block = block_at(p, x * p->step + p->x);
 			REFILL();
 			uint32_t e = NEXT(p->dc, DC_BITS);
-			if (__builtin_expect(!e, 0) && !(e = slow_dc(&r->dc[p->slot_dc], bits)))
-				return 415;
+			if (__builtin_expect(!e, 0)) {
+				if (!(e = slow_dc(&r->dc[p->slot_dc], bits)))
+					return 415;
+				/* The next codes may not fit behind such a long one. */
+				p->c->last_dc += difference(e, bits);
+				DROP(e);
+				REFILL();
+				e = 0;
+			}
 			p->c->last_dc += difference(e, bits);
 			DROP(e);
 
@@ -267,8 +277,7 @@ sequential_row(JpegReader *r, int stop)
 			const unsigned last = p->last;
 			unsigned k = 1;
 			while (k <= last) {
-				/* Three codes from the table also fit behind the longest
-				 * difference, which has 27 bits. */
+				/* Three codes from the table also fit behind a difference. */
 				if (k > 1)
 					REFILL();
 				e = NEXT(ac, AC_BITS);
@@ -340,6 +349,7 @@ sequential_row(JpegReader *r, int stop)
 /* The difference of the next average, or FAILED. The rest of the block is
  * skipped. */
 enum { FAILED = 1 << 16 };
+FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
 
 INLINE int
 average(uint64_t *bits_, uint32_t *count_, const uint8_t **at_, const Tables *t, const Codes *dc, const Codes *ac)
@@ -479,6 +489,8 @@ average_row(JpegReader *r, int stop)
 		*out++ = change; \
 	} while (0)
 
+FITS(5 * AC_BITS, REFILLED);
+
 /* The first coefficients of a progressive scan, without their lowest bits.
  * The input for a group of them is always there. */
 STEP int
@@ -547,7 +559,7 @@ first_bit_row(JpegReader *r, int stop)
 {
 	Bits *const b = &r->bits;
 	LOAD_BITS(b);
-	const int parts = r->parts, low = r->low, group = 56 / parts;
+	const int parts = r->parts, low = r->low, group = REFILLED / parts;
 	int x = r->x;
 	while (x < stop && at >= b->floor) {
 		REFILL();
@@ -655,7 +667,8 @@ list_bits(uint8_t *out, uint64_t set)
 }
 
 /* Move n of the next bits to the end of `known_bits`. At least 32 of them
- * must be there. */
+ * must be there, also behind a new coefficient of one bit. */
+FITS(MOST_CODE + 1 + 32, REFILLED);
 #define TAKE_BITS(n) \
 	do { \
 		int rest = (n); \
@@ -963,10 +976,9 @@ lanes_loss(int scale, int blocks, int bits)
 static void
 lane_rows(JpegReader *r, Image *img, int end)
 {
-	enum { LEAST = 16384, LEAST_INTERVAL = 64, MOST_LOSS = 400000 };
 	Bits *const b = &r->bits;
 	const int left = bits_left(b), bytes = (left + 7) >> 3;
-	if (img->careful || left < 0 || b->over || img->len - r->pos < LEAST || (r->interval && r->interval * r->parts < LEAST_INTERVAL))
+	if (img->careful || left < 0 || b->over || img->len - r->pos < (size_t) lane_limits.bytes || (r->interval && r->interval * r->parts < lane_limits.interval))
 		return;
 	int scale = 0;
 	for (int i = 0; i < r->parts; i++)
@@ -1011,7 +1023,7 @@ lane_rows(JpegReader *r, Image *img, int end)
 	while (r->y < end) {
 		if (!spans) {
 			/* Data like noise takes longer this way. */
-			r->lanes = r->lane_loss < MOST_LOSS;
+			r->lanes = r->lane_loss < lane_limits.loss;
 			const int all = r->lanes ? lanes_next(img->src, img->len) : 0;
 			if (!all) {
 				place = lanes.start;
@@ -1085,7 +1097,8 @@ read_scan(JpegReader *r, Image *img, int end)
 {
 	Bits *const b = &r->bits;
 	int status;
-	if (r->lanes)
+	/* All rows can already be there when more of the input arrives. */
+	if (r->lanes && r->y < end)
 		lane_rows(r, img, end);
 	if (shared_by != r->tables)
 		build_tables(r);
@@ -1628,7 +1641,7 @@ read_scan_header(JpegReader *r, Image *img, const uint8_t *p, int n, int whole)
 	/* Lanes need large tables. They are no help if the blocks are so short that
 	 * it's easy to predict where they end. */
 	const int blocks = r->scan_across * r->scan_down * r->parts;
-	r->lanes = !r->progressive && count == r->components && blocks >= 4096 && (!whole || 2 * (img->len - r->pos) >= 7 * (size_t) blocks);
+	r->lanes = !r->progressive && count == r->components && blocks >= lane_limits.blocks && (!whole || 2 * (img->len - r->pos) >= lane_limits.short_blocks * (size_t) blocks);
 	for (int i = 0; i < r->parts; i++)
 		r->lanes &= r->part[i].slot < 2;
 	r->lane_loss = 0;

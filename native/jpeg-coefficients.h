@@ -17,6 +17,10 @@ enum {
 	NO_LENGTH = 255,
 	FEW_BLOCKS = 64,               /* at a time */
 };
+/* A word is for a first coefficient and three lookups, or for a code of any
+ * length in the table and two of them. */
+FITS(FEW_DC_BITS + MOST_DC + 3 * FEW_BITS, AHEAD + 1);
+FITS(FEW_BITS + MOST_AC + 2 * FEW_BITS, AHEAD + 1);
 typedef struct {
 	/* By the index of the next coefficient, less one */
 	uint64_t next[4][1 << FEW_BITS];

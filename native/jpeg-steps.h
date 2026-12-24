@@ -26,13 +26,15 @@ enum {
 	ROUNDS = 48,                   /* in a turn. A block's number has to stay below 64. */
 	WINDOW = 12,                   /* the bits that a lookup sees */
 	AHEAD = 56,
-	MOST_SHIFT = 22,               /* three lookups fit into a word */
+	MOST_SHIFT = 22,               /* a lookup drops up to as many, except at the end of a round */
 	LATER = 8,
 	MOST_PASSED = 21,              /* coefficients in a lookup, less than 64 in a round */
 	SHOWN = 8,                     /* coefficients of a lookup that can have values */
 	AT_BLOCK = 7, AT_KIND = 13, AT_SUM = 16, AT_PLACE = 39,
 	LONG_CHANGE = -32768,          /* a first coefficient that doesn't fit */
 };
+FITS(2 * MOST_SHIFT + WINDOW, AHEAD + 1);
+
 /* A block starts, then its codes follow. The other kinds are the rest of a
  * long code, and the last LATER bits of a value. */
 enum { NEXT_BLOCK = 1 << AT_BLOCK, KIND = 1 << AT_KIND, PLAIN = 1 << 15, LEFT_MASK = 127 };

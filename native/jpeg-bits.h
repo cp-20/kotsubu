@@ -7,8 +7,12 @@
 /* ---- Codes ---- */
 
 enum {
-	DC_BITS = 10, AC_BITS = 11, SKIP_BITS = 12,
+	DC_BITS = 10, AC_BITS = 11, SKIP_BITS = 12,  /* for a lookup */
+	MOST_CODE = 16, MOST_DC = 11, MOST_AC = 15,  /* of a code, and behind it */
+	REFILLED = 56,                 /* after a refill, at least */
 };
+/* The codes between two refills have to fit in. These are the longest ones. */
+#define FITS(bits, room) _Static_assert((bits) <= (room), "too many bits")
 
 /* A lookup tells how many bits to drop in its lowest six bits, which is all
  * that a 64-bit shift looks at. The next eight are by how much the index of
@@ -116,8 +120,8 @@ long_dc(const Codes *c, uint64_t bits)
 	int n = 1;
 	while (n <= 16 && next >= c->limit[n])
 		n++;
-	const int size = n > 16 ? 12 : c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
-	return size > 11 ? 0 : n << 10 | size << 6 | (n + size);
+	const int size = n > 16 ? MOST_DC + 1 : c->symbols[(uint8_t) (c->offset[n] + (int) (next >> (16 - n)))];
+	return size > MOST_DC ? 0 : n << 10 | size << 6 | (n + size);
 }
 
 STEP unsigned
@@ -145,7 +149,7 @@ dc_table(uint16_t *t, const Codes *c)
 		for (int i = 0; i < c->counts[n]; i++, k++) {
 			const int size = c->symbols[k];
 			uint16_t *const out = t + ((k - c->offset[n]) << (DC_BITS - n));
-			for (int j = 0; size < 12 && j < 1 << (DC_BITS - n); j++)
+			for (int j = 0; size <= MOST_DC && j < 1 << (DC_BITS - n); j++)
 				out[j] = n << 10 | size << 6 | (n + size);
 		}
 }
@@ -215,13 +219,14 @@ skip_table(uint16_t *t, const Codes *c)
 /* ---- Input ---- */
 
 enum {
-	/* More bytes than any MCU has: ten blocks with 64 codes of 16 bits and
-	 * 15 bits behind each */
+	/* More bytes than any MCU has: ten blocks with 64 codes */
 	MCU_BYTES = 2560,
 	INPUT_BYTES = 16384,
 	/* The end can be overrun by an MCU. */
 	INPUT_ROOM = INPUT_BYTES + 2 * MCU_BYTES,
 };
+
+FITS(10 * 64 * (MOST_CODE + MOST_AC), MCU_BYTES * 8);
 
 /* The bytes of a scan without the zero behind each 0xff. They are in reverse
  * order, so the first of eight bytes that are loaded together comes out on
@@ -245,10 +250,10 @@ load64(const uint8_t *p)
 }
 
 /* These work on local copies. After a refill all 64 bits are valid, although
- * only 56 or more of them are counted. */
+ * only 56 or more of them are counted. No more than those can be dropped. */
 #define LOAD_BITS(b) uint64_t bits = (b)->bits; uint32_t count = (b)->count; const uint8_t *at = (b)->at
 #define SAVE_BITS(b) ((b)->bits = bits, (b)->count = count, (b)->at = at)
-#define REFILL() (bits |= load64(at) >> (count & 63), at -= ~count >> 3 & 7, count |= 56)
+#define REFILL() (bits |= load64(at) >> (count & 63), at -= ~count >> 3 & 7, count |= REFILLED)
 #define DROP(n) (bits <<= (n) & 63, count -= (n))
 
 STEP void
