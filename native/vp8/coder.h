@@ -733,7 +733,13 @@ PROMISE(
 {
 	const int extra = lanes.extra[k] & (OVERRUN - 1);
 	if (extra)
-		memcpy(lanes.entry[k], lanes.entry[k] + STEPS, sizeof(uint16_t) * OVERRUN);
+		for (int i = 0; i < OVERRUN; i += 8) {
+			vec v = wasm_v128_load(lanes.entry[k] + STEPS + i);
+			/* Without this, the compiler makes a memory.copy of the
+			 * loop, which is slow for so few bytes. */
+			IN_ORDER(v);
+			wasm_v128_store(lanes.entry[k] + i, v);
+		}
 	return extra;
 }
 
@@ -838,9 +844,10 @@ PROMISE(
 		lessens(LANES - k)
 	)
 	{
-		*next = fill_lane(list, count, tokens, k, *next);
+		/* The last partition of this lane is complete. */
 		if (lanes.part[k] < 0)
 			continue;
+		*next = fill_lane(list, count, tokens, k, *next);
 		used = k + 1;
 		const int last = lanes.tail[k] >= 0 ? UNITS : 31 - __builtin_clz(lanes.ends[k] | 1);
 		if (last > *units)
