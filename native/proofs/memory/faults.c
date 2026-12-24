@@ -173,6 +173,21 @@ PROMISE(needs(n >= 0) gives(returned == 0))
 	return n;
 }
 
+/* This loop is in library/c.c. */
+int
+bad_comparison(const char *p, int n)
+PROMISE(needs(n >= 0 && object(p, n)))
+{
+	return memcmp(p, "text", n);
+}
+
+int
+good_comparison(const char *p, int n)
+PROMISE(needs(n >= 0 && object(p, n)))
+{
+	return memcmp(p, p, n);
+}
+
 /* The parameter hides the variable with this name. */
 void
 good_hidden(int (*state)[2])

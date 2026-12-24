@@ -114,25 +114,6 @@ def options_of(unit, name):
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
 
-def loop_macros():
-    """LOOP, and all macros that contain it"""
-    macros = {}
-    for p in NATIVE.rglob("*.[ch]"):
-        for m in re.finditer(r"^#define (\w+)((?:.*\\\n)*.*)", p.read_text(), re.M):
-            macros[m[1]] = macros.get(m[1], "") + m[2]
-    found = {"LOOP"}
-    while new := {name for name, code in macros.items() if name not in found and found & set(re.findall(r"\w+", code))}:
-        found |= new
-    return found
-
-LOOPS = loop_macros()
-
-def has_loops(function):
-    """Whether any of its loops has LOOP"""
-    lines = function[0].read_text().splitlines()[function[1] - 1:]
-    end = lines.index("}") if "}" in lines else len(lines)
-    return any(LOOPS & set(re.findall(r"\w+", l)) for l in lines[:end])
-
 def parameters(kind):
     """Split "int (const char *text, int n)" into types and names"""
     inner, parts, depth = kind[kind.index("(") + 1:kind.rindex(")")], [""], 0
@@ -167,7 +148,7 @@ def prove(unit, name, options):
         code, text = run(["goto-instrument", *(x for u in extra["unwind"] for x in ("--unwindset", u)), "--unwinding-assertions", "a.goto", "a.goto"], folder)
         if code:
             return failed(text[-3000:])
-    used, inside = unit.reached(name, extra.get("inline", ()))
+    used, _ = unit.reached(name, extra.get("inline", ()))
     enforce = "--enforce-contract-rec" if name in used else "--enforce-contract"
     callees = sorted(used - {name})
     if unit.pointers & used:
@@ -179,7 +160,9 @@ def prove(unit, name, options):
         code, text = run(["goto-instrument", *step, "a.goto", "a.goto"], folder)
         if code:
             return failed(text[-3000:])
-    loops = ["--apply-loop-contracts"] if any(has_loops(unit.functions[f]) for f in inside & unit.functions.keys() | {name}) else []
+    # The program itself knows whether any loop in it has LOOP, also one that
+    # comes from a macro or from library/.
+    loops = ["--apply-loop-contracts"] if b"#spec_loop_invariant" in (folder / "a.goto").read_bytes() else []
     code, text = run(["goto-instrument", "--dfcc", "harness", enforce, name, *(x for p in callees for x in ("--replace-call-with-contract", p)),
         *loops, "a.goto", "b.goto"], folder, options.limit, options.memory)
     if code:
