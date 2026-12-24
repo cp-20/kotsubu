@@ -3,9 +3,10 @@
 //
 // The definition asks for the pictures and weights between a source and its result. They come from here:
 //   - The weights are those that judge.c gets from the package's own code, for each kernel.
-//   - Results without losses show what the smaller pictures are. A conversion to PNG shows them for others.
+//   - Results without losses show what the smaller pictures are. For others, the same conversion with
+//     quality 100 shows them.
 //   - judge.c also makes the planes of a lossy WebP file with the encoder's own code.
-//   - Frames with losses are in the source, and a conversion to PNG shows their pixels.
+//   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
 // The definition also has to notice mistakes. So the result for another picture or for other options has
@@ -29,7 +30,7 @@ const u32 = (...values) => Buffer.from(Int32Array.from(values).buffer);
 const list = all => Buffer.concat([u32(all.length), ...all]);
 const picture = ({ w, h, pixels }) => Buffer.concat([u32(w, h), pixels]);
 const plane = (data, w, h) => Buffer.concat([u32(w, h), data]);
-const shown = async (file, { width, height } = {}) => readPng(Buffer.from((await convert(file, { format: "png", width, height })).data));
+const shown = async file => readPng(Buffer.from((await convert(file, { format: "png" })).data));
 
 const kernels = { average: 0, lanczos: 1, two: 2 };
 function weights(kernel, from, to, most) {
@@ -71,7 +72,7 @@ async function between({ input, size, turned, options }, result) {
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
     const from = input[0] === 82 ? webpFrames(input, w, h) : [], to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height) : [];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
-    const screens = to.some(frame => frame.lossy) ? await shown(input, options) : [];
+    const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];
     return reductions(size, goal, result.frames > 1).map(all => Buffer.concat([u32(8, 0, 1), list(frames), all, ...last]));
 }
@@ -108,7 +109,7 @@ async function complete({ kind, m, options, own }) {
 
 // Another job, whose result isn't right for the first one, and a claim that says so. There is none if the
 // first one has nothing to change.
-const still = "the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
+const still = "the frames have the pixels of the file|the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
 const painted = (job, change) => ({ ...job, m: { ...job.m, frames: job.m.frames.map(f => ({ ...f, pixels: change(Buffer.from(f.pixels)) })) } });
 const moving = (job, change) => job.m.frames.length > 1 && { ...job, m: { ...job.m, ...change(job.m) } };
 const mistakes = {
