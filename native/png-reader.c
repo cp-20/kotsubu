@@ -27,7 +27,9 @@ struct PngReader {
 	size_t pos, fed;               /* the current chunk, and how much of its data was read */
 	int w, h, depth, type;
 	int alpha;
-	int profiled, gamma;           /* there is a profile, or a gamma other than sRGB's */
+	int profiled;                  /* there was a color profile, whether it's of use or not */
+	int gamma, known;              /* a gamma other than sRGB's, and a chunk that has precedence over it */
+	int moving, framed;            /* an animation with one frame, and a frame before the image data */
 	int orientation;
 	int keyed;                     /* pixels with these samples are transparent */
 	uint8_t key[6];
@@ -302,25 +304,23 @@ finish_rows(PngReader *r, Image *img)
 static int
 read_pixels(PngReader *r, Image *img, const uint8_t *data, size_t size)
 {
-	/* Like other programs, ignore more data than necessary. */
+	/* Like other programs, ignore more data than the rows need. There are
+	 * some which cut a picture by changing only its height. */
 	if (r->ended)
 		return 0;
 	for (;;) {
-		/* Asking for one byte too many shows whether the stream ends. */
-		const size_t left = (r->h - r->y) * r->stride;
-		const size_t stop = left < r->end - r->row ? r->row + left + 1 : r->end;
-		const int result = zlib_read(r->z, data, size, r->window, &r->out, stop);
-		if (result == ZLIB_ERROR || r->out - r->row > left)
+		const size_t last = r->row + (r->h - r->y) * r->stride;
+		const int result = zlib_read(r->z, data, size, r->window, &r->out, last < r->end ? last : r->end);
+		if (result == ZLIB_ERROR)
 			return 422;
 		const int status = finish_rows(r, img);
 		if (status)
 			return status;
-		if (result == ZLIB_MORE)
+		r->ended = r->y == r->h;
+		if (r->ended || result == ZLIB_MORE)
 			return 0;
-		if (result == ZLIB_END) {
-			r->ended = 1;
-			return r->y == r->h ? 0 : 422;
-		}
+		if (result == ZLIB_END)
+			return 422;
 		/* Make room. Keep the history and the incomplete row. */
 		const size_t from = r->out - r->row > ZLIB_HISTORY ? r->row : r->out > ZLIB_HISTORY ? r->out - ZLIB_HISTORY : 0;
 		memmove(r->window, r->window + from, r->out - from);
@@ -376,17 +376,17 @@ read_palette(PngReader *r, const uint8_t *data, uint32_t n)
 	return 0;
 }
 
-static int
+/* Like other programs, ignore this chunk if it has another size, or if the
+ * pixels have their own alpha. */
+static void
 read_transparency(PngReader *r, const uint8_t *data, uint32_t n)
 {
-	if (r->type == PALETTE) {
-		if (r->alpha || !n || n > (uint32_t) r->entries)
-			return 422;
-		for (uint32_t i = 0; i < n; i++)
+	if (r->alpha || (r->type == PALETTE ? !n : n != (r->type == RGB ? 6 : 2)))
+		return;
+	if (r->type == PALETTE)
+		/* There can be more colors than indices, also here. */
+		for (uint32_t i = 0; i < n && i < (uint32_t) r->entries; i++)
 			r->table[i] = (r->table[i] & 0xffffff) | (uint32_t) data[i] << 24;
-	}
-	else if (r->alpha || n != (r->type == RGB ? 6 : 2))
-		return 0;
 	else if (r->entries)
 		r->table[data[1] & (r->entries - 1)] &= 0xffffff;
 	else {
@@ -399,7 +399,23 @@ read_transparency(PngReader *r, const uint8_t *data, uint32_t n)
 				r->key[i] = data[2 * i + 1];
 	}
 	r->alpha = 1;
-	return 0;
+}
+
+/* Does this gamma change the colors? Like libpng, ignore those which differ
+ * by up to 5% from 1 / 2.2, and absurd ones. */
+static int
+changes_colors(uint32_t gamma)
+{
+	return (gamma >= 1000 && gamma < 43182) || (gamma > 47847 && gamma <= 10000000);
+}
+
+/* The start of a profile says which samples it is for. A table follows, with
+ * 12 bytes for each part of the profile. */
+static int
+fits(const PngReader *r, const uint8_t *profile, size_t size)
+{
+	return size >= 132 && !memcmp(profile + 16, r->type & RGB ? "RGB " : "GRAY", 4) && !memcmp(profile + 36, "acsp", 4) &&
+		big32(profile + 128) <= (size - 132) / 12;
 }
 
 /* Keep a color profile. Damaged ones are ignored, like in libpng. */
@@ -409,6 +425,8 @@ read_profile(PngReader *r, Image *img, const uint8_t *data, uint32_t n)
 	const uint8_t *const name_end = memchr(data, 0, n < 80 ? n : 80);
 	if (r->profiled || !name_end || name_end == data || name_end + 2 >= data + n || name_end[1])
 		return 0;
+	/* Several of them could take a lot of time. */
+	r->profiled = 1;
 	uint8_t start[4 + ZLIB_SLACK], *profile = NULL;
 	ZlibReader *const z = zlib_new();
 	if (!z)
@@ -425,8 +443,8 @@ read_profile(PngReader *r, Image *img, const uint8_t *data, uint32_t n)
 				status = 413;
 			else {
 				memcpy(profile, start, had);
-				if (zlib_read(z, part, part_size, profile, &had, size + 1) == ZLIB_END && had == size) {
-					r->profiled = 1;
+				if (zlib_read(z, part, part_size, profile, &had, size + 1) == ZLIB_END && had == size && fits(r, profile, size)) {
+					r->known = 1;
 					/* The spaces for gray don't fit to the output. */
 					if (r->type & RGB)
 						status = save_profile(img, profile, size);
@@ -447,7 +465,9 @@ begin(PngReader *r, Image *img)
 	const int bits = channels[r->type] * r->depth;
 	if (r->type == PALETTE && !r->entries)
 		return 422;
-	if (r->gamma && !r->profiled)
+	if (r->moving && !r->framed)
+		return 416;
+	if (r->gamma && !r->known)
 		return 415;
 	r->orientation = png_orientation(img->src, img->len);
 	const int orientation = r->orientation ? r->orientation : 1;
@@ -473,7 +493,7 @@ begin(PngReader *r, Image *img)
 	r->opaque = wasm_i32x4_splat(r->type == GRAY_ALPHA || r->type == RGBA ? 0 : 0xff000000);
 
 	const size_t size = r->h * r->stride, most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + WINDOW;
-	const size_t room = size < most ? size + 1 : most;
+	const size_t room = size < most ? size : most;
 	r->z = zlib_new();
 	r->window = malloc(room + ZLIB_SLACK);
 	r->end = room;
@@ -542,16 +562,21 @@ read_chunk(PngReader *r, Image *img, const uint8_t *chunk, int whole)
 	else if (type == PLTE)
 		return read_palette(r, data, n);
 	else if (type == TRNS)
-		return read_transparency(r, data, n);
+		read_transparency(r, data, n);
 	else if (type == ICCP)
 		return read_profile(r, img, data, n);
-	else if (type == GAMA && n == 4) {
-		/* libpng ignores differences of up to 5% from 1 / 2.2. */
-		const uint32_t gamma = big32(data);
-		r->gamma = gamma && (gamma < 43182 || gamma > 47727);
+	else if (type == SRGB)
+		r->known |= n == 1 && data[0] <= 3;
+	else if (type == GAMA && n == 4)
+		r->gamma = changes_colors(big32(data));
+	else if (type == ACTL) {
+		/* The only frame can be this picture. */
+		if (n != 8 || big32(data) != 1)
+			return 416;
+		r->moving = 1;
 	}
-	else if (type == ACTL)
-		return 416;
+	else if (type == FCTL)
+		r->framed = 1;
 	/* Other chunks don't matter, unless their first letter is upper case. */
 	return chunk[4] & 32 ? 0 : 422;
 }

@@ -1,6 +1,6 @@
 /* Decompress a zlib stream as its parts arrive, RFC 1950 and 1951. The
- * checksum at its end is skipped, not verified: that costs up to 15% of the
- * time, and the chunks of a PNG have their own. */
+ * checksum behind the last block isn't read, and can be missing: verifying it
+ * costs up to 15% of the time, and the chunks of a PNG have their own. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -99,6 +99,7 @@ PROMISE(
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)
 );
-/* The number of input bytes which follow the stream, after ZLIB_END. */
+/* The number of input bytes behind the last block, after ZLIB_END. Four of
+ * them should be a checksum. */
 size_t zlib_left(const ZlibReader *z)
 PROMISE(needs(ZLIB_READER(z)) writes());

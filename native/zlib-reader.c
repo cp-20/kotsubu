@@ -110,7 +110,7 @@ anything(distance_k);
 #define ZLIB_TABLES_RIGHT (!owner || (CODES_RIGHT && LITLEN_TABLE_RIGHT && DISTANCE_TABLE_RIGHT && (!has_tokens || TOKENS_RIGHT)))
 #include "zlib-reader.h"
 
-enum { HEAD, BLOCK, STORED, CODES, TAIL, DONE };       /* ZlibReader.state */
+enum { HEAD, BLOCK, STORED, CODES, DONE };     /* ZlibReader.state */
 
 ZlibReader *
 zlib_new(void)
@@ -928,7 +928,7 @@ PROMISE(
 	writes(z->at, z->used, z->state, *done, whole(buffer))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
-	gives(z->state == CODES ? !returned || *done > before(*done) : z->state == TAIL || z->state == BLOCK)
+	gives(z->state == CODES ? !returned || *done > before(*done) : z->state == DONE || z->state == BLOCK)
 )
 {
 	const uint8_t *const input = INPUT(z, part), *const last = input + limit, *in = input + z->at;
@@ -990,7 +990,7 @@ PROMISE(
 			if (entry & STOP) {
 				DROP(entry);
 				ok = entry >> 8 != 0;
-				z->state = z->last ? TAIL : BLOCK;
+				z->state = z->last ? DONE : BLOCK;
 				break;
 			}
 		}
@@ -1203,7 +1203,7 @@ PROMISE(
 	writes(z->at, z->used, z->state, z->early, *done, whole(buffer), TOKEN_TABLES)
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
-	gives(z->state == CODES ? !returned || *done > before(*done) || z->at > before(z->at) : z->state == TAIL || z->state == BLOCK)
+	gives(z->state == CODES ? !returned || *done > before(*done) || z->at > before(z->at) : z->state == DONE || z->state == BLOCK)
 	gives(ZLIB_TABLES_RIGHT)
 )
 {
@@ -1277,7 +1277,7 @@ enum { GOES_ON = -1 };
 #define CLOSER(z, done) (*(done) > before(*(done)) || (*(done) == before(*(done)) && (BITS_LEFT(z) < before(BITS_LEFT(z)) || \
 	(BITS_LEFT(z) == before(BITS_LEFT(z)) && RANK((z)->state) < RANK(before((z)->state))))))
 #define BITS_LEFT(z) ((size_t) (8 * (((z)->place == ZLIB_START_KEPT ? (z)->size + (z)->seam : (z)->end) - (z)->at) - (z)->used))
-#define RANK(state) ((state) == CODES || (state) == STORED ? 2 : (state) == BLOCK || (state) == TAIL ? 1 : 0)
+#define RANK(state) ((state) == CODES || (state) == STORED ? 2 : (state) == BLOCK ? 1 : 0)
 
 /* Read the head of a block or one symbol, where the input can end within them.
  * Then this has to start again with more input. */
@@ -1357,17 +1357,11 @@ PROMISE(
 		*done += n;
 		z->stored -= n;
 		if (!z->stored)
-			z->state = z->last ? TAIL : BLOCK;
+			z->state = z->last ? DONE : BLOCK;
 		else if (!n)
 			return ZLIB_MORE;
 		return GOES_ON;
 	}
-	case TAIL:
-		if (have < 4)
-			return ZLIB_MORE;
-		z->at += 4;
-		z->state = DONE;
-		return GOES_ON;
 	default:
 		return ZLIB_END;
 	}

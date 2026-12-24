@@ -70,19 +70,22 @@ compress_some(uint8_t *data, size_t n, int valid, size_t *size)
 	}
 	if (deflate(&s, Z_FINISH) != Z_STREAM_END)
 		fail("not enough room");
-	/* Raw data has no checksum. */
+	/* Raw data has no checksum. These zeros take its place. */
 	*size = s.next_out - out + (valid ? 0 : 4);
 	memset(s.next_out, 0, 4);
 	deflateEnd(&s);
 	return out;
 }
 
-/* Returns whether the stream is complete. Like the reader, this leaves the
- * checksum out. */
+/* Returns whether all blocks are there. Like the reader, this doesn't look at
+ * the checksum behind them. But zlib needs four bytes in its place, so there
+ * are always some more. left: how many bytes are behind the last block */
 static int
 reference(const uint8_t *in, size_t n, uint8_t *out, size_t *size, size_t *left)
 {
-	z_stream s = { .next_in = (uint8_t *) in, .avail_in = n };
+	uint8_t *const all = calloc(1, n + 4);
+	memcpy(all, in, n);
+	z_stream s = { .next_in = all, .avail_in = n + 4 };
 	inflateInit(&s);
 	inflateValidate(&s, 0);
 	s.next_out = out;
@@ -91,6 +94,7 @@ reference(const uint8_t *in, size_t n, uint8_t *out, size_t *size, size_t *left)
 	*size = s.total_out;
 	*left = s.avail_in;
 	inflateEnd(&s);
+	free(all);
 	return status == Z_STREAM_END;
 }
 

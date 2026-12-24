@@ -174,10 +174,10 @@ typedef struct {
 	int usual;                 /* nothing that is left to libpng */
 } File;
 
-static void
-compare(const char *name, const File *f, const Reference *r, int stream, int resized, enum Damage damage)
+/* Give a file to the reader, at once or in parts. */
+static int
+decode(Image *img, const File *f, int stream)
 {
-	Image img = { .resized = resized };
 	PngReader *const reader = png_reader_new();
 	size_t have = stream ? 8 : 0;
 	int status = PNG_MORE;
@@ -185,18 +185,34 @@ compare(const char *name, const File *f, const Reference *r, int stream, int res
 	while (status == PNG_MORE && have < f->size) {
 		const size_t left = f->size - have, more = !stream ? left : 1 + some(some(3) ? left / 4 + 2 : 40);
 		have += more < left ? more : left;
-		free(img.src);
-		img.src = malloc(have);
-		memcpy(img.src, f->data, have);
-		img.len = have;
-		status = png_reader_push(reader, &img, !stream);
+		free(img->src);
+		img->src = malloc(have);
+		memcpy(img->src, f->data, have);
+		img->len = have;
+		status = png_reader_push(reader, img, !stream);
 	}
 	png_reader_free(reader);
 	runs++;
 	accepted += !status;
 	left_to_libpng += status == 415;
-	if (status == PNG_MORE)
-		status = 422;
+	return status == PNG_MORE ? 422 : status;
+}
+
+static void
+release(Image *img)
+{
+	free(img->src);
+	free(img->frame);
+	free(img->scratch);
+	free(img->filter);
+	free((void *) img->profile.bytes);
+}
+
+static void
+compare(const char *name, const File *f, const Reference *r, int stream, int resized, enum Damage damage)
+{
+	Image img = { .resized = resized };
+	const int status = decode(&img, f, stream);
 	if (status == 415) {
 		if (!stream && (img.frame || img.scratch || img.filter || img.profile.size))
 			fail("%s: changed before it was left to libpng", name);
@@ -221,11 +237,7 @@ compare(const char *name, const File *f, const Reference *r, int stream, int res
 		else if (transparent != (img.filter ? r->alpha : see_through))
 			fail("%s: wrong about transparent pixels", name);
 	}
-	free(img.src);
-	free(img.frame);
-	free(img.scratch);
-	free(img.filter);
-	free((void *) img.profile.bytes);
+	release(&img);
 }
 
 static void
@@ -259,18 +271,24 @@ put_chunk(File *f, const char *name, const void *data, size_t n)
 	put(f, word, 4);
 }
 
-static void
+/* Returns whether the profile has room for the table of its parts. If not, it
+ * doesn't count. */
+static int
 put_profile(File *f, int gray)
 {
-	const size_t n = 300 + 4 * some(some(4) ? 300 : 30000);
+	const int n = 300 + 4 * some(some(4) ? 300 : 30000), most = (n - 132) / 12, parts = some(4) ? some(most + 1) : most + some(2);
 	uint8_t *const profile = calloc(1, n);
 	png_save_uint_32(profile, n);
 	memcpy(profile + 8, "\2\x10", 2);
 	memcpy(profile + 12, gray ? "mntrGRAYXYZ " : "mntrRGB XYZ ", 12);
 	memcpy(profile + 36, "acsp", 4);
 	memcpy(profile + 68, "\0\0\xf6\xd6\0\1\0\0\0\0\xd3\x2d", 12);
-	for (size_t i = 132; i < n; i++)
-		profile[i] = 7 * i;
+	png_save_uint_32(profile + 128, parts);
+	/* All parts are empty. libpng ignores chunks with less than 92 bytes, so
+	 * there has to be something in the header, too. */
+	for (int i = 84; i < n; i++)
+		if (i < 128 || i >= 132 + 12 * parts)
+			profile[i] = 7 * i;
 	uLongf size = compressBound(n);
 	uint8_t *const data = malloc(5 + size);
 	memcpy(data, "icc\0\0", 5);
@@ -278,6 +296,7 @@ put_profile(File *f, int gray)
 	put_chunk(f, "iCCP", data, 5 + size);
 	free(profile);
 	free(data);
+	return parts <= most;
 }
 
 /* The bytes of all rows without filters. indices: how many a palette may use */
@@ -377,9 +396,7 @@ make(char *name, size_t room)
 	png_save_uint_32(head + 4, h);
 	put_chunk(&f, "IHDR", head, 13);
 	const int profile = !some(8), extra = some(8);
-	f.usual = (profile || extra != 1) && !passes;
-	if (profile)
-		put_profile(&f, !(type & 2));
+	f.usual = ((profile && put_profile(&f, !(type & 2))) || extra != 1) && !passes;
 	/* The usual gamma, and one which takes a conversion */
 	if (extra == 0)
 		put_chunk(&f, "gAMA", "\0\0\xb1\x8f", 4);
@@ -440,10 +457,165 @@ repair(uint8_t *p, size_t size, size_t damaged)
 	return in_profile;
 }
 
+/* ---- Unusual files ---- */
+
+/* A small picture, which has the same pixels for each type and depth */
+enum { W = 9, H = 5 };
+
+static File
+start(int type, int depth)
+{
+	File f = { 0 };
+	const uint8_t head[13] = { [3] = W, [7] = H, [8] = depth, [9] = type };
+	put(&f, "\211PNG\r\n\032\n", 8);
+	put_chunk(&f, "IHDR", head, 13);
+	return f;
+}
+
+/* more: how many bytes are behind the rows */
+static File
+end(File f, int more)
+{
+	static const uint8_t channels[7] = { 1, 0, 3, 1, 2, 0, 4 };
+	const int bytes = 1 + (W * channels[f.data[25]] * f.data[24] + 7) / 8, n = H * bytes + more;
+	uint8_t *const rows = malloc(n);
+	for (int i = 0; i < n; i++)
+		rows[i] = i % bytes ? 37 * i : 0;
+	uLongf size = compressBound(n);
+	uint8_t *const data = malloc(size);
+	compress(data, &size, rows, n);
+	put_chunk(&f, "IDAT", data, size);
+	put_chunk(&f, "IEND", NULL, 0);
+	free(rows);
+	free(data);
+	return f;
+}
+
+/* A file which should have this result, and the same pixels as another one */
+static void
+expect(const char *name, File f, int status, File other)
+{
+	for (int stream = 0; stream < 2; stream++) {
+		Image a = { 0 }, b = { 0 };
+		const int got = decode(&a, &f, stream);
+		const int turned = a.transpose, see_through = transparent;
+		if (decode(&b, &other, 0))
+			fail("%s: the usual file is wrong", name);
+		else if (got != status)
+			fail("%s: status %d instead of %d", name, got, status);
+		else if (!got && (memcmp(a.frame, b.frame, 4 * W * H) || turned != b.transpose || see_through != transparent))
+			fail("%s: another picture", name);
+		else if (!got && a.profile.size != b.profile.size)
+			fail("%s: a profile of %zu bytes instead of %zu", name, a.profile.size, b.profile.size);
+		release(&a);
+		release(&b);
+	}
+	free(f.data);
+	free(other.data);
+}
+
+static File
+with(File f, const char *name, const void *data, size_t n)
+{
+	put_chunk(&f, name, data, n);
+	return f;
+}
+
+static File
+with_gamma(File f, uint32_t gamma)
+{
+	uint8_t data[4];
+	png_save_uint_32(data, gamma);
+	return with(f, "gAMA", data, 4);
+}
+
+/* A profile of 144 bytes, which has room for one part in its table. Its
+ * compressed data misses some bytes at the end. */
+static File
+with_profile(File f, const char *space, const char *signature, int parts, int missing)
+{
+	uint8_t profile[144] = { [3] = 144, [131] = parts }, data[300] = "icc";
+	memcpy(profile + 16, space, 4);
+	memcpy(profile + 36, signature, 4);
+	uLongf size = sizeof(data) - 5;
+	compress(data + 5, &size, profile, sizeof(profile));
+	return with(f, "iCCP", data, 5 + size - missing);
+}
+
+/* Valid files which break the rules for chunks that a decoder can ignore, or
+ * which are for others than libpng */
+static void
+check_unusual_files(void)
+{
+#define RGB(depth) start(2, depth)
+#define PLAIN(depth) end(RGB(depth), 0)
+	for (int more = 1; more < 100000; more *= 7)
+		expect("more data than the rows need", end(RGB(8), more), 0, PLAIN(8));
+
+	/* A gamma counts if nothing else says what the samples mean, and then
+	 * libpng has to correct the colors. */
+	static const struct { uint32_t gamma; int status; } gammas[] = {
+		{ 0, 0 }, { 999, 0 }, { 1000, 415 }, { 43181, 415 }, { 43182, 0 }, { 47728, 0 }, { 47847, 0 }, { 47848, 415 },
+		{ 10000000, 415 }, { 10000001, 0 }, { 0xffffffff, 0 },
+	};
+	for (size_t i = 0; i < sizeof(gammas) / sizeof(*gammas); i++)
+		for (int depth = 8; depth <= 16; depth *= 2)
+			expect("a gamma", end(with_gamma(RGB(depth), gammas[i].gamma), 0), gammas[i].status, PLAIN(depth));
+#define ODD(f) with_gamma(f, 100000)
+	expect("sRGB and a gamma", end(with(ODD(RGB(8)), "sRGB", "\3", 1), 0), 0, PLAIN(8));
+	expect("a gamma and sRGB", end(ODD(with(RGB(8), "sRGB", "", 1)), 0), 0, PLAIN(8));
+	expect("sRGB with a wrong number", end(ODD(with(RGB(8), "sRGB", "\4", 1)), 0), 415, PLAIN(8));
+	expect("sRGB with two bytes", end(ODD(with(RGB(8), "sRGB", "\0", 2)), 0), 415, PLAIN(8));
+
+#define PROFILED end(with_profile(RGB(8), "RGB ", "acsp", 0, 0), 0)
+	expect("a profile and a gamma", end(with_profile(ODD(RGB(8)), "RGB ", "acsp", 0, 0), 0), 0, PROFILED);
+	expect("a gray profile and a gamma", end(ODD(with_profile(start(0, 8), "GRAY", "acsp", 0, 0)), 0), 0, end(start(0, 8), 0));
+	expect("a profile for other samples", end(with_profile(start(0, 8), "RGB ", "acsp", 0, 0), 0), 0, end(start(0, 8), 0));
+	expect("a profile for other samples and a gamma", end(ODD(with_profile(start(0, 8), "RGB ", "acsp", 0, 0)), 0), 415, end(start(0, 8), 0));
+	expect("a gray profile for colors and a gamma", end(ODD(with_profile(RGB(8), "GRAY", "acsp", 0, 0)), 0), 415, PLAIN(8));
+	expect("a profile without its signature and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "nope", 0, 0)), 0), 415, PLAIN(8));
+	expect("a profile with one part", end(with_profile(RGB(8), "RGB ", "acsp", 1, 0), 0), 0, PROFILED);
+	expect("a profile without room for its parts", end(with_profile(RGB(8), "RGB ", "acsp", 2, 0), 0), 0, PLAIN(8));
+	expect("a profile without room for its parts and a gamma", end(ODD(with_profile(RGB(8), "RGB ", "acsp", 2, 0)), 0), 415, PLAIN(8));
+	expect("a profile without a checksum", end(with_profile(RGB(8), "RGB ", "acsp", 0, 4), 0), 0, PROFILED);
+	expect("half of a profile", end(with_profile(RGB(8), "RGB ", "acsp", 0, 14), 0), 0, PLAIN(8));
+
+	/* EXIF data with only an orientation, as exif_orientation() reads it here */
+	File behind = PLAIN(8);
+	put_chunk(&behind, "eXIf", "\6", 1);
+	expect("EXIF data behind the end", behind, 0, PLAIN(8));
+
+	/* Without a palette, the order of these chunks doesn't matter. */
+#define KEYED(f) with(f, "tRNS", "\0\x25\0\x4a\0\x6f", 6)
+	expect("a transparent color in front of sRGB", end(with(KEYED(RGB(8)), "sRGB", "", 1), 0), 0, end(KEYED(RGB(8)), 0));
+	expect("a transparent color in front of a gamma", end(ODD(KEYED(RGB(8))), 0), 415, PLAIN(8));
+	expect("a transparent color in front of a profile", end(with_profile(KEYED(RGB(8)), "RGB ", "acsp", 0, 0), 0), 0,
+		end(KEYED(with_profile(RGB(8), "RGB ", "acsp", 0, 0)), 0));
+
+	uint8_t colors[48], alphas[16];
+	for (int i = 0; i < 48; i++)
+		colors[i] = 91 * i;
+	for (int i = 0; i < 16; i++)
+		alphas[i] = 50 * i;
+#define FOUR(colors) with(start(3, 2), "PLTE", colors, sizeof(colors))
+	expect("no alpha values", end(with(FOUR(colors), "tRNS", "", 0), 0), 0, end(FOUR(colors), 0));
+	for (int n = 5; n <= 16; n++)
+		expect("more alpha values than indices", end(with(FOUR(colors), "tRNS", alphas, n), 0), 0, end(with(FOUR(colors), "tRNS", alphas, 4), 0));
+
+	static const uint8_t one[8] = { [3] = 1 }, two[8] = { [3] = 2 }, frame[26] = { [7] = W, [11] = H };
+#define FRAME(f) with(f, "fcTL", frame, 26)
+	expect("the picture is the only frame", end(FRAME(with(RGB(8), "acTL", one, 8)), 0), 0, PLAIN(8));
+	expect("a frame in front of acTL", end(with(FRAME(RGB(8)), "acTL", one, 8), 0), 0, PLAIN(8));
+	expect("the only frame isn't the picture", end(with(RGB(8), "acTL", one, 8), 0), 416, PLAIN(8));
+	expect("two frames", end(FRAME(with(RGB(8), "acTL", two, 8)), 0), 416, PLAIN(8));
+	expect("a frame, but no animation", end(FRAME(RGB(8)), 0), 0, PLAIN(8));
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 800);
+	check_unusual_files();
 	for (int i = 0; i < n; i++) {
 		char name[100], other[200];
 		File f = make(name, sizeof(name));

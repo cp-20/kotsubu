@@ -158,11 +158,13 @@ test("a lossless WebP file with alpha may say that it has none", async () => {
 
 test("a PNG file whose animation has a single frame is a still picture", async () => {
     // An animation could have at most 2,097,152 pixels.
-    const still = flat.interlaced(2000, 1100), at = still.indexOf("IDAT") - 4;
-    const header = Buffer.from(still.subarray(16, 24)), frame = Buffer.concat([Buffer.alloc(4), header, Buffer.alloc(14)]);
-    const file = Buffer.concat([still.subarray(0, at), chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0])), chunk("fcTL", frame), still.subarray(at)]);
-    assert.deepEqual(await info(file), [2000, 1100, 1]);
-    await same(file, still, { width: 500 });
+    for (const still of [flat.png(2000, 1100), flat.interlaced(2000, 1100)]) {
+        const at = still.indexOf("IDAT") - 4;
+        const header = Buffer.from(still.subarray(16, 24)), frame = Buffer.concat([Buffer.alloc(4), header, Buffer.alloc(14)]);
+        const file = Buffer.concat([still.subarray(0, at), chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0])), chunk("fcTL", frame), still.subarray(at)]);
+        assert.deepEqual(await info(file), [2000, 1100, 1]);
+        await same(file, still, { width: 500 });
+    }
 });
 
 /* ---- GIF ---- */

@@ -160,38 +160,31 @@ def described(got, case):
 def reason(case):
     """Why our package refuses a valid file or shows something else, if it does. When such a fault is gone, the test
     says so, and its lines here have to go, too."""
-    chunks, behind = unpack(case.data)
+    chunks, _ = unpack(case.data)
     types, first = [k for k, _ in chunks], dict(reversed(chunks))
     kind, interlaced = first["IHDR"][9], first["IHDR"][12]
     gama = int.from_bytes(first["gAMA"], "big") if len(first.get("gAMA", b"")) == 4 else 0
-    odd = gama > 0 and not 43182 <= gama <= 47727
-    # Our own reader takes any profile with the right size, and leaves other files with a gamma to libpng, and interlaced ones.
-    profiled = "iCCP" in first and has_size(first["iCCP"])
-    libpng = interlaced or odd and not profiled
+    standard = first.get("sRGB") in (b"\0", b"\1", b"\2", b"\3")
+    # Our own reader leaves files with a gamma to libpng, and interlaced ones.
+    libpng = interlaced or decoding(gama) != 1 and not case.profile and not standard
 
-    if "eXIf" not in types and b"eXIf" in behind:
-        return "it takes EXIF data from behind the end"
     if libpng and any(k[2].islower() for k in types):
         return "libpng refuses unknown chunks with a small third letter"
     if libpng and any(zlib_problem(stream, 0) for *_, stream in pictures(chunks)):
         return "libpng and its zlib want a window that is large enough, and at most 30 codes for distances"
-    if any(more_than_rows(stream, first["IHDR"], w, h) for w, h, stream in pictures(chunks)):
-        return "it refuses more data than the rows need"
-    if kind == 3 and "tRNS" in first and len(first["tRNS"]) > 2 ** case.depth:
-        return "it doesn't expect more alpha values than indices"
-    if kind == 3 and first.get("tRNS") == b"" and not libpng:
-        return "it refuses an empty tRNS chunk"
+    if libpng and any(more_than_rows(stream, first["IHDR"], w, h) for w, h, stream in pictures(chunks)):
+        return "libpng refuses more data than the rows need"
+    if libpng and kind == 3 and "tRNS" in first and len(first["tRNS"]) > 2 ** case.depth:
+        return "libpng doesn't expect more alpha values than indices"
 
-    if profiled and not interlaced and not has_table(first["iCCP"]):
-        return "it takes a profile that ends inside of its table"
     if case.profile:
         if interlaced and case.profile[12:16] in (b"link", b"abst"):
             return "libpng drops profiles that aren't for a device"
         return ""
-    if odd and libpng and first.get("sRGB") in (b"\0", b"\1", b"\2", b"\3"):
+    if not libpng:
+        return ""
+    if decoding(gama) != 1 and standard:
         return "it uses gAMA although there is sRGB"
-    if decoding(gama) != 1 and profiled and not interlaced:
-        return "it doesn't use gAMA if there is a profile for other colors"
     if 99950000 <= gama < 2 ** 31:
         return "png_set_gamma() divides a very large gAMA by 100000 once more"
     if case.depth == 16 and 47728 <= gama <= 47847:
@@ -200,22 +193,6 @@ def reason(case):
     if case.depth == 16 and decoding(gama) != 1 and not 6000 <= gama <= 56500:
         return "libpng doesn't use all of 16 bits with gAMA"
     return ""
-
-
-def has_size(iccp):
-    """Is there a profile in this chunk, whatever it says except for its size?"""
-    name, _, stream = iccp.partition(b"\0")
-    try:
-        profile = zlib.decompressobj().decompress(stream[1:])
-        return 0 < len(name) < 80 and stream[0] == 0 and int.from_bytes(profile[:4], "big") == len(profile) > 4
-    except (zlib.error, IndexError):
-        return False
-
-
-def has_table(iccp):
-    """Has this profile, which our own reader takes, the whole table of its parts?"""
-    profile = zlib.decompressobj().decompress(iccp.partition(b"\0")[2][1:])
-    return len(profile) <= 132 or 132 + 12 * int.from_bytes(profile[128:132], "big") <= len(profile)
 
 
 def pictures(chunks):
@@ -449,6 +426,17 @@ def zlib_problem(stream, bits=15):
         return str(error)
 
 
+def rows_in_front(stream, file):
+    """Do the rows of this file come before what is wrong with its stream? They have a byte for each pixel."""
+    w, h = struct.unpack(">II", file[16:24])
+    # Zlib also looks at what follows the last byte that it's asked for. That may only be the one of the last pixel.
+    most = (w + 1) * h - 1
+    try:
+        return len(zlib.decompressobj(-15).decompress(stream[2:], most)) == most
+    except zlib.error:
+        return False
+
+
 def streams():
     cases = [c for c in [*stream_cases(), *damaged_streams(2000)] if len(c[2]) > 1 and c[2][0] == 0]
 
@@ -462,7 +450,9 @@ def streams():
         check(name, isinstance(case, Case) == valid, case if isinstance(case, str) else "should be damaged")
         problems = {"zlib": zlib_problem(stream), "our reader": first.get("error"), "libpng": second.get("error")}
         refused = [who for who, problem in problems.items() if problem]
-        if len(refused) != (0 if valid else 3):
+        # Our reader doesn't look at what follows the last row, right or wrong.
+        ignored = not valid and "our reader" not in refused and rows_in_front(stream, other)
+        if len(refused) + ignored != (0 if valid else 3):
             check(name, name != "random", f"refused by {refused}")
             print(f"  {name}: {'valid' if valid else case}; refused by {', '.join(refused)}")
         if isinstance(case, Case):
@@ -856,7 +846,8 @@ def colors():
         ("bytes behind a profile", iccp(rgb, change=lambda s: s + b"??")),
         ("a wrong checksum for a profile", iccp(rgb, change=lambda s: s[:-1] + bytes([s[-1] ^ 1]))),
         ("no checksum for a profile", iccp(rgb, change=lambda s: s[:-4]))]:
-        add(name, 2, 8, [chunk, odd], profile=rgb)
+        add(name, 2, 8, [chunk], profile=rgb)
+        add(f"{name}, and gAMA", 2, 8, [chunk, odd], profile=rgb)
     for name, chunk in [
         ("a profile without a name", iccp(rgb, b"")), ("a name of 80 bytes", iccp(rgb, b"x" * 80)),
         ("nothing but a name", ("iCCP", b"x" * 9)), ("a compression method 1 for a profile", iccp(rgb, method=1)),
