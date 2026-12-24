@@ -9,7 +9,7 @@ static int
 whole_pixel(double v)
 PROMISE(writes() gives(returned >= -FAR && returned <= FAR))
 {
-	return v > -FAR ? v < FAR ? (int) floor(v) : FAR : -FAR;
+	return limited_between(-FAR, floor(v), FAR);
 }
 
 Area
@@ -28,16 +28,13 @@ open_canvas(Canvas *c, Area all)
 		c->pixels = calloc(1, sizeof(uint32_t));
 		return c->pixels != NULL;
 	}
-	if (!AREA(all))
-		return 0;
-	const int width = all.right - all.left;
-	const int64_t size = (int64_t) width * (all.bottom - all.top);
-	if (size > MOST_LAYER)
+	const int size = size_of_area(all);
+	if (size < 0)
 		return 0;
 	c->pixels = calloc((size_t) size, sizeof(uint32_t));
 	if (!c->pixels)
 		return 0;
-	c->count = (int) size;
+	c->count = size;
 	c->all = c->open = all;
 	return 1;
 }

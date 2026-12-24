@@ -36,6 +36,14 @@ PROMISE(writes() gives(LIMITED_AREA(returned)))
 	};
 }
 
+/* Whether no pixel belongs to both */
+static inline int
+are_apart(const Canvas *a, const Canvas *b)
+{
+	const uintptr_t first = (uintptr_t) a->pixels, second = (uintptr_t) b->pixels, size = sizeof(uint32_t);
+	return !a->count || !b->count || first + size * (size_t) a->count <= second || second + size * (size_t) b->count <= first;
+}
+
 /* The same pixels in another place */
 void move_pixels(Canvas *to, const Canvas *from, int x, int y)
 PROMISE(needs(CANVAS(to) && CANVAS(from)) writes(CANVAS_STATE(to)));
@@ -82,7 +90,8 @@ typedef struct {
 	Area limits;
 } Weights;
 /* What callers have to make sure of */
-#define WEIGHTS(w) (object(w, sizeof(Weights)) && (w)->width >= 1 && (w)->width <= MOST_WEIGHTS && \
+#define WEIGHTS(w) (object(w, sizeof(Weights)) && WEIGHTS_FIT(w))
+#define WEIGHTS_FIT(w) ((w)->width >= 1 && (w)->width <= MOST_WEIGHTS && \
 	(w)->height >= 1 && (w)->height <= MOST_WEIGHTS && (w)->width * (w)->height <= MOST_WEIGHTS && \
 	(w)->x >= 0 && (w)->x < (w)->width && (w)->y >= 0 && (w)->y < (w)->height)
 int sum_pixels(Canvas *to, const Canvas *from, const Weights *w)

@@ -43,6 +43,22 @@ PROMISE(needs(n > 0 && n < 1 << 29) writes(heap))
 	free(p);
 }
 
+/* Proof: conversions */
+int
+bad_conversion(double v)
+PROMISE(needs(1) writes())
+{
+	return v < 100 ? (int) v : 100;
+}
+
+/* Proof: conversions */
+int
+good_conversion(double v)
+PROMISE(needs(1) writes() gives(returned <= 100))
+{
+	return v > 0 && v < 100 ? (int) v : 100;
+}
+
 /* There can be no memory left. */
 void
 bad_block(void)

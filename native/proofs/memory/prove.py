@@ -32,6 +32,9 @@ is for functions that look something up in a large table (see contracts.h).
 much faster if promises tell two kinds of data apart. X stands for a condition
 that doesn't change during the function, and both parts of these promises have
 to say themselves which kind they are for.
+"conversions" also proves that numbers fit where the function converts them to
+integers. In svg/, only functions with this option may convert numbers with a
+fractional part.
 "trusted" takes the promise without a proof. It is for tiny functions with a
 fact that CBMC can't express, such as that all pointers in a list are valid, and
 as long as nobody has proven a promise that others need. --missing names them,
@@ -101,6 +104,11 @@ class Unit:
             elif symbol["prettyValue"] and place[0].is_relative_to(NATIVE) and (path.parent == HERE or not place[0].is_relative_to(HERE)):
                 # A parameter x of f which hides a variable has the name f$$x there.
                 self.functions[name] = *place, symbol["prettyType"].replace(f"{name}$$", "")
+        if path.parent.name == "svg":
+            code, text = run(["cbmc", "--no-standard-checks", "--conversion-check", "--show-properties", out])
+            for name in set(re.findall(r"function (\w+)\n.* on float to \w+ integer type conversion", text)) & self.functions.keys():
+                if "conversions" not in options_of(self, name):
+                    self.error = f"{name}() converts a number to an integer. Use limited() or limited_between(), or the option \"conversions\"."
         code, text = run(["goto-instrument", "--call-graph", out])
         for caller, callee in re.findall(r"^(\w+) -> (\w+)$", text, re.M):
             self.calls.setdefault(caller, set()).add(callee)
@@ -127,7 +135,7 @@ def written(promise):
 def options_of(unit, name):
     """The comment with "Proof:" before a function or its promise"""
     found = {}
-    for place in (unit.functions[name], unit.promises[name]):
+    for place in filter(None, (unit.functions[name], unit.promises.get(name))):
         lines = place[0].read_text().splitlines()[:place[1]]
         blank = max([i for i, l in enumerate(lines) if not l.strip()], default=0)
         match = re.search(r"Proof:(.*?)\*/", " ".join(l.strip().lstrip("*") for l in lines[blank:]))
@@ -135,7 +143,7 @@ def options_of(unit, name):
             key, *values = option.split()
             known = found.setdefault(key, [])
             known += [v for v in values if v not in known]
-    unknown = found.keys() - {"inline", "unwind", "object-bits", "trusted", "cases", *SWITCHES}
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "trusted", "cases", "conversions", *SWITCHES}
     if unknown:
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
@@ -192,7 +200,7 @@ def prove_case(unit, name, options, case=""):
         return failed(f"writes() needs pointer(p) for each pointer p: {', '.join(sorted(unit.pointers & used))}")
     # Only the promises of these functions count. Preparing their code too can
     # take minutes.
-    for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"], ["--add-library"], CHECKS:
+    for step in [x for p in callees for x in ("--remove-function-body", p)], ["--drop-unused-functions"], ["--add-library"], CHECKS + ["--conversion-check"] * ("conversions" in extra):
         code, text = run(["goto-instrument", *step, "a.goto", "a.goto"], folder)
         if code:
             return failed(text[-3000:])

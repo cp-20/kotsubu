@@ -57,6 +57,23 @@ no_area(Area a)
 	return NO_AREA(a);
 }
 
+/* How many pixels these are, or -1 if a canvas can't have so many */
+static inline int
+size_of_area(Area a)
+PROMISE(
+	writes()
+	gives(returned >= -1 && returned <= MOST_LAYER)
+	gives(returned == 0 ? NO_AREA(a) : returned < 0 || (AREA(a) && a.left < a.right && a.top < a.bottom && a.right - a.left <= returned))
+)
+{
+	if (no_area(a))
+		return 0;
+	if (!AREA(a))
+		return -1;
+	const int64_t size = (int64_t) (a.right - a.left) * (a.bottom - a.top);
+	return size > MOST_LAYER ? -1 : (int) size;
+}
+
 /* All pixels which a box touches */
 Area area_of(const Box *b)
 PROMISE(
@@ -165,7 +182,8 @@ typedef struct {
 
 /* What a proof has to know about it */
 enum { MOST_AREA = 1 << 28 };
-#define INK(i) (object(i, sizeof(Ink)) && (i)->kind >= INK_COLOR && (i)->kind <= INK_PICTURE && \
+#define INK(i) (object(i, sizeof(Ink)) && INK_MEMORY(i))
+#define INK_MEMORY(i) ((i)->kind >= INK_COLOR && (i)->kind <= INK_PICTURE && \
 	(((i)->kind != INK_LINEAR && (i)->kind != INK_RADIAL) || SHADES(i)) && ((i)->kind != INK_PICTURE || PICTURE(i)))
 #define SHADES(i) ((i)->count >= 1 && (i)->count <= MOST_SHADES * MOST_STOPS && object((i)->shades, sizeof(Shade) * (i)->count))
 #define PICTURE(i) ((i)->width >= 1 && (i)->height >= 1 && (i)->width <= (i)->area && (i)->area <= MOST_AREA && \

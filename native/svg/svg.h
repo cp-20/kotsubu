@@ -19,7 +19,8 @@ typedef struct {
 enum { DRAW_PIXELS = 1, DRAW_VECTOR = 2 };
 
 /* Draw a file into a box. 0 stands for any width or height. Takes over `text`,
- * which malloc() has returned. Returns an HTTP status if there is no result at
- * all, or 0. Call close_drawing() in any case. */
+ * which malloc() has returned for exactly `length` bytes. convertSvg() in
+ * src/engine/core.mjs does that. Returns an HTTP status if there is no result
+ * at all, or 0. Call close_drawing() in any case. */
 int open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed);
 void close_drawing(Drawing *g);

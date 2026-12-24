@@ -23,8 +23,7 @@ between(int low, int v, int high)
 static inline int
 place(double v)
 {
-	v = floor(v * PLACES + 0.5);
-	return v > -FAR ? v < FAR ? (int) v : FAR : -FAR;
+	return limited_between(-FAR, floor(v * PLACES + 0.5), FAR);
 }
 
 /* Add the part of a line within one row: from x to end, height places down. */
@@ -238,7 +237,7 @@ cover_move(Cover *c, Point to)
 static int
 lines(double v)
 {
-	return v < 1e12 ? 1 + (int) sqrt(sqrt(v)) : 1000;
+	return v < 1e12 ? 1 + limited(sqrt(sqrt(v)), 999) : 1000;
 }
 
 /* A curve differs from n lines by at most its second derivative / (8 n^2).

@@ -1172,7 +1172,7 @@ static inline int
 near(double v)
 PROMISE(writes() gives(returned >= -FAR && returned <= FAR))
 {
-	return v > -FAR ? v < FAR ? (int) round(v) : FAR : -FAR;
+	return limited_between(-FAR, round(v), FAR);
 }
 
 /* A part of a pixel from 0 to 1, without alpha multiplied into it, or alpha */
@@ -1300,6 +1300,7 @@ typedef struct {
 	float rest;
 } Cell;
 
+/* Proof: conversions */
 static Cell
 find_cell(double at, const Stitch *stitch)
 PROMISE(needs(object(stitch, sizeof(Stitch))) writes())
@@ -1309,11 +1310,11 @@ PROMISE(needs(object(stitch, sizeof(Stitch))) writes())
 		return (Cell) { { 0, 0 }, 0 };
 	const double cell = trunc(place);
 	double first = cell, second = cell + 1;
-	if (stitch->count > 0) {
+	if (stitch->count > 0 && stitch->count < MOST_NOISE) {
 		first -= first >= stitch->last ? stitch->count : 0;
 		second -= second >= stitch->last ? stitch->count : 0;
 	}
-	return (Cell) { { (uint8_t) (int64_t) first, (uint8_t) (int64_t) second }, (float) (place - cell) };
+	return (Cell) { { (int64_t) first & 255, (int64_t) second & 255 }, (float) (place - cell) };
 }
 
 /* A frequency close to this one with which the pattern repeats after `size` */
@@ -1373,7 +1374,7 @@ PROMISE(
 	for (int i = 0; i < MOST_OCTAVES; i++)
 	COUNTS(i, MOST_OCTAVES, s, bytes(stitches, sizeof(Stitch) * MOST_OCTAVES))
 	{
-		stitches[i] = s.count < MOST_NOISE ? s : (Stitch) { 0 };
+		stitches[i] = s;
 		s = (Stitch) { 2 * s.count, 2 * s.last - NOISE_START };
 	}
 }

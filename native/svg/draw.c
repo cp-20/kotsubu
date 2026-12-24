@@ -1,5 +1,5 @@
 /* Walk through the elements of a document, and draw them. */
-#include "scene.h"
+#include "filter.h"
 #include <stdlib.h>
 
 /* ---- Attributes ---- */
@@ -67,6 +67,7 @@ find_link(const Scene *s, const Node *n)
 		return 0;
 	size_t end = t.length;
 	while (end > t.at && is_space((uint8_t) t.data[end - 1]))
+	LOOP(writes(end) keeps(end >= t.at && end <= t.length) lessens(end))
 		end--;
 	return node_named(s->document, (Range) { (uint32_t) t.at, (uint32_t) (end - t.at) });
 }
@@ -157,21 +158,21 @@ applies(const Scene *s, const Node *n)
 	const Attribute *features = find_attribute(d, n, A_REQUIRED_FEATURES);
 	if (features) {
 		Text t = text_of(d, features->value);
-		while (!at_end(&t)) {
-			static const char known[] = " SVGDOM-static SVG-static CoreAttribute Structure BasicStructure ContainerAttribute "
+		uint8_t which;
+		while (!at_end(&t))
+		LOOP(writes(t.at, which) keeps(READING(&t)) lessens(REST(&t)))
+		{
+			static const char known[] = "SVGDOM-static SVG-static CoreAttribute Structure BasicStructure ContainerAttribute "
 				"ConditionalProcessing Image Style Shape Text BasicText PaintAttribute BasicPaintAttribute OpacityAttribute "
 				"GraphicsAttribute BasicGraphicsAttribute Marker Gradient Pattern Clip BasicClip Mask Filter BasicFilter "
-				"XlinkAttribute ";
-			char name[32] = " ";
-			size_t length = 1;
+				"XlinkAttribute";
 			if (!SKIP_WORD(&t, "http://www.w3.org/TR/SVG11/feature#"))
 				return 0;
-			for (int c; (c = next_of(&t)) >= 0 && !is_space(c); t.at++)
-				if (length < sizeof(name) - 2)
-					name[length++] = (char) c;
-			name[length] = ' ';
-			name[length + 1] = 0;
-			if (!strstr(known, name))
+			const size_t from = t.at;
+			while (next_of(&t) >= 0 && !is_space(next_of(&t)))
+			LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
+				t.at++;
+			if (!choose(d, ((Range) { (uint32_t) from, (uint32_t) (t.at - from) }), known, &which))
 				return 0;
 		}
 	}
@@ -179,10 +180,13 @@ applies(const Scene *s, const Node *n)
 	if (!languages)
 		return 1;
 	Text t = text_of(d, languages->value);
-	while (!at_end(&t)) {
+	while (!at_end(&t) && next_of(&t) >= 0)
+	LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
+	{
 		if (SKIP_WORD(&t, "en") && (next_of(&t) == '-' || next_of(&t) == ',' || at_end(&t)))
 			return 1;
 		while (next_of(&t) >= 0 && !skip(&t, ','))
+		LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
 			t.at++;
 	}
 	return 0;
@@ -200,13 +204,13 @@ fail(Scene *s, int status)
 int
 enter(Scene *s, uint32_t number)
 {
-	if (s->status || number >= s->document->count || s->busy[number] & s->mark)
+	if (s->status || number >= s->document->count || s->busy[number])
 		return 0;
 	if (s->depth == MOST_DEPTH || !charge(s, PRICE_ELEMENT)) {
 		fail(s, 413);
 		return 0;
 	}
-	s->busy[number] |= s->mark;
+	s->busy[number] = 1;
 	s->depth++;
 	return 1;
 }
@@ -214,7 +218,7 @@ enter(Scene *s, uint32_t number)
 void
 leave(Scene *s, uint32_t number)
 {
-	s->busy[number] &= (uint8_t) ~s->mark;
+	s->busy[number] = 0;
 	s->depth--;
 }
 
@@ -257,6 +261,7 @@ move_place(Place *p)
 
 static void
 move_by(Place *p, double x, double y)
+PROMISE(needs(object(p, sizeof(Place))) writes(p->matrix))
 {
 	const Transform m = { 1, 0, 0, 1, x, y };
 	p->matrix = combine(&p->matrix, &m);
@@ -274,6 +279,10 @@ PROMISE(
 	gives(!returned || NO_AREA(*area) || PART_OF(*area, all))
 )
 {
+	if (no_area(all)) {
+		*area = (Area) { 0, 0, 0, 0 };
+		return 1;
+	}
 	if ((m->b || m->c) && (m->a || m->d))
 		return 0;
 	const Box b = move_box(m, box);
@@ -286,8 +295,8 @@ PROMISE(
 			*area = (Area) { 0, 0, 0, 0 };
 			return 1;
 		}
-		from[i] = low[i] <= first[i] ? first[i] : (int) start;
-		to[i] = high[i] >= last[i] ? last[i] : (int) end;
+		from[i] = limited_between(first[i], start, last[i]);
+		to[i] = limited_between(first[i], end, last[i]);
 		if ((low[i] > first[i] && fabs(low[i] - start) > 1 / 256.) || (high[i] < last[i] && fabs(high[i] - end) > 1 / 256.))
 			return 0;
 	}
@@ -297,6 +306,12 @@ PROMISE(
 
 static void
 draw_viewport(Scene *s, Target *t, uint32_t number, const Place *place)
+PROMISE(
+	needs(SCENE(s) && PLACE(place))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	const int kind = node_at(s->document, number)->kind;
 	if (kind == E_SVG || kind == E_SYMBOL)
@@ -355,26 +370,29 @@ draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32
 int
 open_layer(Scene *s, Canvas *c, Area all)
 {
-	if (!open_canvas(c, all))
+	const int opened = open_canvas(c, all);
+	if (!opened)
 		fail(s, 413);
-	return charge(s, PRICE_CANVAS + (uint64_t) c->count * PRICE_LAYER);
+	return charge(s, PRICE_CANVAS + (uint64_t) c->count * PRICE_LAYER) && opened;
 }
 
 static void
 clear_canvas(Canvas *c)
+PROMISE(needs(CANVAS(c)) writes(CANVAS_STATE(c)))
 {
-	memset(c->pixels, 0, sizeof(uint32_t) * (size_t) c->count);
+	if (c->pixels)
+		memset(c->pixels, 0, sizeof(uint32_t) * (size_t) c->count);
 }
 
-/* The space of a clip path. Returns whether there is one. */
+/* Get into the space of a clip path. Returns whether there is one. */
 static int
-place_clip(Scene *s, uint32_t clip, const Place *here, const Box *object, Style *style, Place *place)
+place_clip(Scene *s, uint32_t clip, Place *place, const Box *object)
+PROMISE(
+	needs(SOURCE(s) && object(place, sizeof(Place)) && object(place->style, sizeof(Style)) && object(object, sizeof(Box)))
+	writes(place->matrix)
+)
 {
-	style_of(s, clip, style);
-	*place = *here;
-	place->style = style;
-	place->opacity = 1;
-	if (style->flat)
+	if (place->style->flat)
 		return 0;
 	move_place(place);
 	if (find_word(s, node_at(s->document, clip), A_CLIP_PATH_UNITS, "userSpaceOnUse objectBoundingBox", 0)) {
@@ -389,12 +407,21 @@ place_clip(Scene *s, uint32_t clip, const Place *here, const Box *object, Style 
 /* Leave only the pixels that are inside of a clip path. */
 static void
 clip_layer(Scene *s, Canvas *layer, uint32_t clip, const Place *here, const Box *object)
+PROMISE(
+	needs(SCENE(s) && PLACE(here) && object(object, sizeof(Box)))
+	needs_canvas(s, layer)
+	writes(PAINTS(s, layer))
+	gives(s->depth == before(s->depth))
+)
 {
-	Style style;
-	Place place;
 	if (!enter(s, clip))
 		return;
-	if (place_clip(s, clip, here, object, &style, &place)) {
+	Style style;
+	style_of(s, clip, &style);
+	Place place = *here;
+	place.style = &style;
+	place.opacity = 1;
+	if (place_clip(s, clip, &place, object)) {
 		Canvas shape;
 		if (open_layer(s, &shape, layer->all)) {
 			Target t = { .canvas = &shape, .clip = 1 };
@@ -415,6 +442,12 @@ clip_layer(Scene *s, Canvas *layer, uint32_t clip, const Place *here, const Box 
 /* Multiply a layer by the brightness or the alpha of a mask. */
 static void
 mask_layer(Scene *s, Canvas *layer, uint32_t mask, const Place *here, const Box *object)
+PROMISE(
+	needs(SCENE(s) && PLACE(here) && object(object, sizeof(Box)))
+	needs_canvas(s, layer)
+	writes(PAINTS(s, layer))
+	gives(s->depth == before(s->depth))
+)
 {
 	const Node *n = node_at(s->document, mask);
 	if (n->kind != E_MASK) {
@@ -536,7 +569,9 @@ find_stroke(const Scene *s, const Place *p, Stroke *line, double *dashes)
 	double sum = 0;
 	Length l;
 	int count = 0;
-	while (count < MOST_DASHES / 2 && read_length(&t, style->all.dash_size, &l)) {
+	while (count < MOST_DASHES / 2 && read_length(&t, style->all.dash_size, &l))
+	LOOP(writes(count, t.at, l, sum, whole(dashes)) keeps(count >= 0 && count <= MOST_DASHES / 2 && READING(&t)) lessens(MOST_DASHES / 2 - count))
+	{
 		const double v = length_in(p, l, ALONG);
 		if (!(v >= 0 && v < 1e30))
 			return 1;
@@ -559,6 +594,12 @@ find_stroke(const Scene *s, const Place *p, Stroke *line, double *dashes)
 /* Adapt dashes to the length that the author gives for a path. */
 static void
 fit_dashes(Scene *s, const Outline *o, const Node *n, double precision, Stroke *line, double *dashes)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && TREE(s->document) && OUTLINE(o) && NODE(s->document, n) && object(line, sizeof(Stroke)))
+	needs(line->count >= 0 && line->count <= MOST_DASHES && object(dashes, sizeof(double) * MOST_DASHES))
+	writes(line->count, line->offset, whole(dashes), s->work, s->status)
+	gives(line->count >= 0 && line->count <= MOST_DASHES)
+)
 {
 	double given;
 	if (!line->count || !find_number(s, n, A_PATH_LENGTH, &given) || given < 0)
@@ -566,6 +607,7 @@ fit_dashes(Scene *s, const Outline *o, const Node *n, double precision, Stroke *
 	const double length = outline_length(o, precision, &s->work);
 	if (given > 0) {
 		for (int i = 0; i < line->count; i++)
+		COUNTS(i, line->count, whole(dashes))
 			dashes[i] *= length / given;
 		line->offset *= length / given;
 		return;
@@ -573,6 +615,7 @@ fit_dashes(Scene *s, const Outline *o, const Node *n, double precision, Stroke *
 	/* All dashes and gaps are endless, so only the first one matters. */
 	int first = 0;
 	while (first < line->count - 1 && !(dashes[first] > 0))
+	COUNTS(first, line->count - 1)
 		first++;
 	line->offset = 0;
 	line->count = first & 1 ? 2 : 0;
@@ -597,6 +640,12 @@ find_reach(const Scene *s, const Place *p)
 /* Paint the line along an outline. */
 static APART void
 paint_line(Scene *s, Canvas *c, const Outline *o, const Place *here, const Node *shape, const Ink *ink)
+PROMISE(
+	needs(SOURCE(s) && OUTLINE(o) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)) && INK(ink))
+	needs(shape == NULL || NODE(s->document, shape))
+	needs_canvas(s, c)
+	writes(s->work, s->status, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+)
 {
 	double dashes[MOST_DASHES];
 	Stroke line;
@@ -607,6 +656,46 @@ paint_line(Scene *s, Canvas *c, const Outline *o, const Place *here, const Node 
 	paint_shape(s, c, &(Shape) { .outline = o, .line = &line, .place = here->matrix, .crisp = here->style->all.crisp }, ink);
 }
 
+/* Add the areas of an outline and of its line, which has this width and reaches
+ * so far. */
+static void
+measure_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, const Node *shape, double width, double reach)
+PROMISE(
+	needs(SCENE(s) && OUTLINE(o) && PLACE(here) && object(object, sizeof(Box)) && (shape == NULL || NODE(s->document, shape)))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
+{
+	Box box = outline_bounds(o, &here->matrix);
+	add_box(&t->object, &box);
+	if (reach > 0 && !is_empty(&box)) {
+		const double x = reach * hypot(here->matrix.a, here->matrix.c), y = reach * hypot(here->matrix.b, here->matrix.d);
+		box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
+	}
+	add_box(&t->drawn, &box);
+	if (has_markers(here->style, shape) && !t->clip)
+		draw_markers(s, t, o, here, object, width);
+}
+
+/* Paint the inside of an outline with what the style says. */
+static void
+paint_inside(Scene *s, Canvas *c, const Shape *area, const Place *here, const Box *object)
+PROMISE(
+	needs(SCENE(s) && SHAPE(area) && PLACE(here) && object(object, sizeof(Box)))
+	needs_canvas(s, c)
+	writes(PAINTS(s, c))
+	gives(s->depth == before(s->depth))
+)
+{
+	Ink ink;
+	if (here->style->all.fill.kind == PAINT_NONE || !(object->right > object->left && object->bottom > object->top))
+		return;
+	if (open_ink(s, here, object, 0, &ink))
+		paint_shape(s, c, area, &ink);
+	close_ink(&ink);
+}
+
 void
 draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, const Node *shape)
 {
@@ -614,15 +703,7 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 	const double reach = !t->clip && style->all.stroke.kind != PAINT_NONE ? find_reach(s, here) : 0;
 	const double width = length_in(here, style->all.width, ALONG);
 	if (!t->canvas) {
-		Box box = outline_bounds(o, &here->matrix);
-		add_box(&t->object, &box);
-		if (reach > 0 && !is_empty(&box)) {
-			const double x = reach * hypot(here->matrix.a, here->matrix.c), y = reach * hypot(here->matrix.b, here->matrix.d);
-			box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
-		}
-		add_box(&t->drawn, &box);
-		if (has_markers(style, shape) && !t->clip)
-			draw_markers(s, t, o, here, object, width);
+		measure_outline(s, t, o, here, object, shape, width, reach);
 		return;
 	}
 	if (!style->all.visible)
@@ -633,21 +714,19 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 		paint_shape(s, t->canvas, &area, &(Ink) { .kind = INK_COLOR, .color = 255u << 24 });
 		return;
 	}
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 3; i++)
+	LOOP(writes(i, area.even_odd, DRAWS(s, t)) keeps(i >= 0 && i <= 3 && s->depth == entered(s->depth)) lessens(3 - i))
+	{
 		Ink ink;
 		switch (style->all.order[i]) {
 		case ORDER_FILL:
 			area.even_odd = style->all.fill_even_odd;
-			if (style->all.fill.kind != PAINT_NONE && object->right > object->left && object->bottom > object->top) {
-				if (open_ink(s, &style->all.fill, here, object, style->all.fill_opacity * here->opacity, &ink))
-					paint_shape(s, t->canvas, &area, &ink);
-				close_ink(&ink);
-			}
+			paint_inside(s, t->canvas, &area, here, object);
 			break;
 		case ORDER_STROKE:
 			if (!(reach > 0))
 				break;
-			if (open_ink(s, &style->all.stroke, here, object, style->all.stroke_opacity * here->opacity, &ink))
+			if (open_ink(s, here, object, 1, &ink))
 				paint_line(s, t->canvas, o, here, shape, &ink);
 			close_ink(&ink);
 			break;
@@ -660,6 +739,12 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 
 static void
 draw_shape(Scene *s, Target *t, const Node *n, const Place *here)
+PROMISE(
+	needs(SCENE(s) && NODE(s->document, n) && PLACE(here))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	Outline o = { 0 };
 	if (outline_shape(s, n, here, &o)) {
@@ -674,6 +759,12 @@ draw_shape(Scene *s, Target *t, const Node *n, const Place *here)
 /* An svg or a symbol, which `use` can give another size */
 static void
 draw_svg(Scene *s, Target *t, uint32_t number, const Place *here, const Node *use)
+PROMISE(
+	needs(SCENE(s) && PLACE(here) && (use == NULL || NODE(s->document, use)))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	const Node *n = node_at(s->document, number);
 	double x = 0, y = 0, w = here->width, h = here->height;
@@ -704,14 +795,45 @@ draw_svg(Scene *s, Target *t, uint32_t number, const Place *here, const Node *us
 		draw_inside(s, t, &here->matrix, &(Box) { x, y, x + w, y + h }, number, &inside);
 }
 
+/* Whether something can have the paint of what is around it */
+static int
+has_contexts(Scene *s)
+PROMISE(needs(SOURCE(s)) writes(s->contexts))
+{
+	static const char name[] = "context-";
+	const Document *d = s->document;
+	const size_t n = sizeof(name) - 1;
+	if (s->contexts < 0) {
+		s->contexts = 0;
+		for (size_t i = 0; i + n <= d->length && !s->contexts; i++)
+		COUNTS(i, d->length, s->contexts)
+			s->contexts = d->text[i] == name[0] && !memcmp(d->text + i, name, n);
+	}
+	return s->contexts;
+}
+
 static void
 draw_use(Scene *s, Target *t, uint32_t number, const Place *here)
+PROMISE(
+	needs(SCENE(s) && PLACE(here))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	const Document *d = s->document;
 	const Node *use = node_at(d, number);
 	const uint32_t link = find_link(s, use);
 	const Node *n = node_at(d, link);
-	const Context context = { .place = *here, .node = number };
+	const Style *own = here->style;
+	Target size = { .object = nowhere, .drawn = nowhere };
+	/* Gradients and patterns can depend on the box around all of it. */
+	if (t->canvas && !t->clip && (own->all.fill.kind == PAINT_LINK || own->all.stroke.kind == PAINT_LINK) && has_contexts(s)) {
+		Place alone = *here;
+		alone.matrix = unchanged;
+		draw_use(s, &size, number, &alone);
+	}
+	const Context context = context_of(here, &size.object);
 	Place place = *here;
 	place.context = &context;
 	if (n->kind != E_SVG && n->kind != E_SYMBOL) {
@@ -737,13 +859,20 @@ void
 draw_children(Scene *s, Target *t, uint32_t number, const Place *place)
 {
 	const Document *d = s->document;
-	for (uint32_t i = node_at(d, number)->child; i && !s->status; i = node_at(d, i)->next)
+	for (uint32_t i = node_at(d, number)->child; i && !s->status; i = next_node(d, i))
+	LOOP(writes(i, DRAWS(s, t)) keeps(s->depth == entered(s->depth)) lessens(NODES_LEFT(i)))
 		draw_element(s, t, i, place);
 }
 
 /* An element without its effects as a whole */
 static void
 draw_content(Scene *s, Target *t, uint32_t number, const Place *here)
+PROMISE(
+	needs(SCENE(s) && PLACE(here))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	const Document *d = s->document;
 	const Node *n = node_at(d, number);
@@ -754,7 +883,8 @@ draw_content(Scene *s, Target *t, uint32_t number, const Place *here)
 	} else if (n->kind == E_SWITCH) {
 		uint32_t i = n->child;
 		while (i && (node_at(d, i)->kind == E_WORDS || !applies(s, node_at(d, i))))
-			i = node_at(d, i)->next;
+		LOOP(writes(i) keeps(1) lessens(NODES_LEFT(i)))
+			i = next_node(d, i);
 		if (i)
 			draw_element(s, t, i, here);
 	} else if (n->kind == E_TEXT) {
@@ -764,22 +894,6 @@ draw_content(Scene *s, Target *t, uint32_t number, const Place *here)
 	} else {
 		draw_children(s, t, number, here);
 	}
-}
-
-Box
-context_box(Scene *s, const Context *c)
-{
-	if (!c->node)
-		return c->object;
-	/* This element is being drawn, so it needs other marks. */
-	const uint8_t mark = s->mark;
-	Target size = { .object = nowhere, .drawn = nowhere };
-	Place alone = c->place;
-	alone.matrix = unchanged;
-	s->mark = 2;
-	draw_content(s, &size, c->node, &alone);
-	s->mark = mark;
-	return size.object;
 }
 
 /* Whether an element is drawn with only one fill or line, or as a picture */
@@ -794,6 +908,10 @@ is_single(const Style *style, const Node *n)
  * after it. Returns whether that is possible. */
 static int
 split_matrix(const Transform *m, Transform *straight, Transform *rest)
+PROMISE(
+	needs(object(m, sizeof(Transform)) && object(straight, sizeof(Transform)) && object(rest, sizeof(Transform)))
+	writes(*straight, *rest)
+)
 {
 	*straight = *m;
 	*rest = unchanged;
@@ -814,6 +932,11 @@ split_matrix(const Transform *m, Transform *straight, Transform *rest)
 /* Put a layer on a canvas, after a transform. */
 static void
 add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t alpha, int mode)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && CANVAS(layer) && object(m, sizeof(Transform)) && alpha <= 255)
+	needs_canvas(s, c)
+	writes(s->work, s->status, heap, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+)
 {
 	if (mode != BLEND_NORMAL)
 		charge(s, (uint64_t) layer->count * PRICE_BLEND);
@@ -845,6 +968,27 @@ add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t
 	close_outline(&edge);
 }
 
+/* Read the filters of an element. `place` and `rest` are the two parts of its
+ * matrix then. Returns 0 if the element isn't drawn at all. */
+static int
+prepare_filter(Scene *s, Filter *f, const Transform *matrix, Place *place, Transform *rest, const Box *object, const Box *drawn)
+PROMISE(
+	needs(SCENE(s) && object(f, sizeof(Filter)) && object(matrix, sizeof(Transform)) && PLACE(place) && object(rest, sizeof(Transform)))
+	needs(object(object, sizeof(Box)) && object(drawn, sizeof(Box)) && f->steps == NULL && f->pixels == NULL && f->count == 0)
+	writes(*f, place->matrix, *rest, s->work, s->status, heap)
+	gives(f->pixels == NULL && (f->steps == NULL ? f->count == 0 : STEPS(f)))
+)
+{
+	if (!split_matrix(matrix, &place->matrix, rest))
+		return 0;
+	const int found = open_filter(s, f, place, object, drawn);
+	if (found == FILTER_NONE) {
+		place->matrix = *matrix;
+		*rest = unchanged;
+	}
+	return found != FILTER_BROKEN;
+}
+
 void
 draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 {
@@ -870,17 +1014,9 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	/* Filters work on a layer that isn't turned. */
 	Filter filter = { 0 };
 	Transform rest = unchanged;
-	if (filtered) {
-		const int found = split_matrix(&here->matrix, &place.matrix, &rest) ? open_filter(s, &filter, &place, &size.object, &size.drawn) :
-			FILTER_BROKEN;
-		if (found == FILTER_BROKEN) {
-			close_filter(&filter);
-			return;
-		}
-		if (found == FILTER_NONE) {
-			place.matrix = here->matrix;
-			rest = unchanged;
-		}
+	if (filtered && !prepare_filter(s, &filter, &here->matrix, &place, &rest, &size.object, &size.drawn)) {
+		close_filter(&filter);
+		return;
 	}
 	const Box *drawn = filter.count ? &filter.region : &size.drawn;
 	if (!t->canvas) {
@@ -894,7 +1030,7 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	Area open = t->canvas->open;
 	Transform back;
 	if (memcmp(&rest, &unchanged, sizeof(rest)) && invert(&rest, &back)) {
-		const Box all = move_box(&back, &(Box) { open.left - 1, open.top - 1, open.right + 1, open.bottom + 1 });
+		const Box all = move_box(&back, &(Box) { open.left - 1., open.top - 1., open.right + 1., open.bottom + 1. });
 		open = area_of(&all);
 	}
 	Area area = common_area(area_of(&moved), open);

@@ -107,6 +107,34 @@ PROMISE(
 	return &d->nodes[number < d->count ? number : 0];
 }
 
+/* The next node with the same parent, or 0. It is always a later one, so
+ * NODES_LEFT(number) gets smaller each time. */
+#define NODES_LEFT(i) ((i) ? UINT32_MAX - (i) + (uint64_t) 1 : 0)
+static inline uint32_t
+next_node(const Document *d, uint32_t number)
+PROMISE(
+	needs(TREE(d))
+	writes()
+	gives(returned == 0 || (returned > number && returned < d->count))
+)
+{
+	const uint32_t next = node_at(d, number)->next;
+	return next > number && next < d->count ? next : 0;
+}
+
+/* The one around it, or 0. It is always an earlier one. */
+static inline uint32_t
+outer_node(const Document *d, uint32_t number)
+PROMISE(
+	needs(TREE(d))
+	writes()
+	gives(returned == 0 || returned < number)
+)
+{
+	const uint32_t outer = node_at(d, number)->parent;
+	return outer < number ? outer : 0;
+}
+
 /* A part of the text of the document. It is empty if it isn't in there. */
 static inline Text
 text_of(const Document *d, Range r)

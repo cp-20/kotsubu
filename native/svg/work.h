@@ -27,7 +27,7 @@ enum {
 	/* Outlines */
 	PRICE_STEP = 60,            /* to go to the next line of an outline */
 	PRICE_EDGE = 20,            /* of an area */
-	PRICE_ROW = 12,              /* that an edge goes through */
+	PRICE_ROW = 12,             /* that an edge goes through */
 	PRICE_STOP = 1000,          /* of a gradient */
 	/* Pixels */
 	PRICE_CANVAS = 500,         /* to get memory for some, */

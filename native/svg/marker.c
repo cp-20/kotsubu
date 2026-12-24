@@ -261,9 +261,9 @@ PROMISE(
 }
 
 static void
-draw_marker(Scene *s, Target *t, const Marker *m, const Style *style, const Context *shape, Point at, double angle)
+draw_marker(Scene *s, Target *t, const Marker *m, const Place *place, const Transform *shape, Point at, double angle)
 PROMISE(
-	needs(SCENE(s) && object(m, sizeof(Marker)) && object(style, sizeof(Style)) && CONTEXT(shape))
+	needs(SCENE(s) && object(m, sizeof(Marker)) && PLACE(place) && object(shape, sizeof(Transform)))
 	needs_target(s, t)
 	writes(DRAWS(s, t))
 	gives(s->depth == before(s->depth))
@@ -272,11 +272,10 @@ PROMISE(
 	double sine, cosine;
 	turn(angle, &sine, &cosine);
 	const Transform moved = { cosine * m->scale, sine * m->scale, -sine * m->scale, cosine * m->scale, at.x, at.y };
-	const Transform around = combine(&shape->place.matrix, &moved);
-	const Place inside = {
-		.style = style, .matrix = combine(&around, &m->fit), .width = m->width, .height = m->height, .opacity = 1, .context = shape,
-	};
-	if (style->overflows)
+	const Transform around = combine(shape, &moved);
+	Place inside = *place;
+	inside.matrix = combine(&around, &m->fit);
+	if (place->style->overflows)
 		draw_children(s, t, m->node, &inside);
 	else
 		draw_inside(s, t, &around, &m->viewport, m->node, &inside);
@@ -285,21 +284,23 @@ PROMISE(
 /* Draw the markers of a shape at its first corner (0), at its last one (2), or
  * at all others (1). */
 static void
-draw_some(Scene *s, Target *t, const Outline *o, const Ends *ends, const Context *shape, double width, int which)
+draw_some(Scene *s, Target *t, const Outline *o, const Ends *ends, const Place *shape, const Context *context, double width, int which)
 PROMISE(
-	needs(SCENE(s) && OUTLINE(o) && ENDS(ends, o) && CONTEXT(shape) && which >= 0 && which < 3)
+	needs(SCENE(s) && OUTLINE(o) && ENDS(ends, o) && object(shape, sizeof(Place)) && object(shape->style, sizeof(Style)))
+	needs(object(context, sizeof(Context)) && which >= 0 && which < 3)
 	needs_target(s, t)
 	writes(DRAWS(s, t))
 	gives(s->depth == before(s->depth))
 )
 {
-	const uint32_t node = shape->place.style->all.markers[which];
+	const uint32_t node = shape->style->all.markers[which];
 	if (node_at(s->document, node)->kind != E_MARKER || !enter(s, node))
 		return;
 	Style style;
 	Marker m;
 	style_of(s, node, &style);
-	if (read_marker(s, node, &style, &shape->place, width, &m)) {
+	if (read_marker(s, node, &style, shape, width, &m)) {
+		const Place place = { .style = &style, .width = m.width, .height = m.height, .opacity = 1, .context = context };
 		Corner c = { 0 };
 		int kind;
 		int first = 0;      /* the step that begins this subpath */
@@ -320,7 +321,7 @@ PROMISE(
 				continue;
 			const double angle = m.follows ? angle_at(o, ends, i, first, closes) + (m.reversed && !i ? 180 : 0) : m.angle;
 			charge(s, PRICE_ELEMENT);
-			draw_marker(s, t, &m, &style, shape, c.to, angle);
+			draw_marker(s, t, &m, &place, &shape->matrix, c.to, angle);
 		}
 	}
 	leave(s, node);
@@ -335,11 +336,11 @@ draw_markers(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 		return;
 	}
 	find_ends(o, ends);
-	const Context shape = { .place = *here, .object = *object };
+	const Context context = context_of(here, object);
 	Target inner = *t;
 	for (int which = 0; which < 3; which++)
 	LOOP(writes(which, DRAWS(s, &inner)) keeps(which >= 0 && which <= 3 && s->depth == entered(s->depth)) lessens(3 - which))
-		draw_some(s, &inner, o, ends, &shape, width, which);
+		draw_some(s, &inner, o, ends, here, &context, width, which);
 	/* Markers don't belong to the box of the shape. */
 	add_box(&t->drawn, &inner.drawn);
 	free(ends);

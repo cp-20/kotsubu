@@ -11,6 +11,11 @@
 /* The next byte of a URL, where "%20" stands for a space. -1 at the end */
 static inline int
 next_byte(Text *t)
+PROMISE(
+	needs(TEXT(t))
+	writes(t->at)
+	gives(MOVES_ON(t) && returned >= -1 && returned <= UINT8_MAX && (returned < 0 || t->at > before(t->at)))
+)
 {
 	int c = next_of(t);
 	if (c < 0 || c == '#')
@@ -37,11 +42,22 @@ six_bits(int c)
 /* Returns whether everything was valid. */
 static int
 read_base64(Text *t, uint8_t *to, size_t *length)
+PROMISE(
+	needs(TEXT(t) && object(to, t->length - t->at) && object(length, sizeof(size_t)))
+	writes(t->at, *length, whole(to))
+	gives(!returned || *length <= t->length - before(t->at))
+)
 {
 	uint32_t bits = 0;
 	int count = 0, c;
 	size_t at = 0;
-	while ((c = next_byte(t)) >= 0 && c != '=') {
+	while ((c = next_byte(t)) >= 0 && c != '=')
+	LOOP(
+		writes(c, bits, count, at, t->at, whole(to))
+		keeps(READING(t) && count >= 0 && count < 8 && at <= t->at - entered(t->at))
+		lessens(REST(t))
+	)
+	{
 		if (is_space(c) || c == '\f')
 			continue;
 		const int more = six_bits(c);
@@ -56,44 +72,55 @@ read_base64(Text *t, uint8_t *to, size_t *length)
 	}
 	*length = at;
 	for (; c >= 0; c = next_byte(t))
+	LOOP(writes(c, t->at) keeps(READING(t) && c >= -1) lessens(REST(t) + (c >= 0)))
 		if (c != '=' && !is_space(c))
 			return 0;
 	/* A single character isn't enough for a byte. */
 	return count != 6;
 }
 
-/* The data of the URL. No kind of it is longer than its text. */
+/* The data of a URL. There is place for as many bytes as it has characters. */
 static int
-read_data(Picture *p, Text t)
+read_data(Text t, uint8_t *to, size_t *length)
+PROMISE(
+	needs(t.at <= t.length && t.length <= MOST_TEXT && object(t.data, t.length))
+	needs(object(to, t.length - t.at) && object(length, sizeof(size_t)))
+	writes(*length, whole(to))
+	gives(!returned || *length <= t.length - t.at)
+)
 {
 	skip_spaces(&t);
 	size_t comma = t.at;
 	while (comma < t.length && t.data[comma] != ',')
+	COUNTS(comma, t.length)
 		comma++;
-	if (comma == t.length)
+	if (comma == t.length || t.data[t.at] == '#')
 		return 0;
 	size_t end = comma;
 	while (end > t.at && is_space((uint8_t) t.data[end - 1]))
+	LOOP(writes(end) keeps(end >= t.at && end <= comma) lessens(end))
 		end--;
 	static const char name[] = "base64";
 	const size_t n = sizeof(name) - 1;
 	int coded = end - t.at > n;
 	for (size_t i = 0; coded && i < n; i++)
+	COUNTS(i, n, coded)
 		coded = (t.data[end - n + i] | 32) == (name[i] | 32);
 	if (coded) {
 		end -= n;
 		while (end > t.at && is_space((uint8_t) t.data[end - 1]))
+		LOOP(writes(end) keeps(end >= t.at && end <= comma) lessens(end))
 			end--;
 		coded = end > t.at && t.data[end - 1] == ';';
 	}
 	t.at = comma + 1;
-	p->file = malloc(t.length - t.at + 1);
-	if (!p->file)
-		return 0;
 	if (coded)
-		return read_base64(&t, p->file, &p->length);
+		return read_base64(&t, to, length);
+	size_t at = 0;
 	for (int c; (c = next_byte(&t)) >= 0;)
-		p->file[p->length++] = (uint8_t) c;
+	LOOP(writes(c, at, t.at, whole(to)) keeps(READING(&t) && at <= t.at - entered(t.at)) lessens(REST(&t)))
+		to[at++] = (uint8_t) c;
+	*length = at;
 	return 1;
 }
 
@@ -104,9 +131,12 @@ read_data(Picture *p, Text t)
 
 static int
 jpeg_size(const uint8_t *p, size_t n, int *w, int *h)
+PROMISE(needs(n >= 4 && n <= MOST_TEXT && object(p, n) && object(w, sizeof(int)) && object(h, sizeof(int))) writes(*w, *h))
 {
 	int orientation = 0;
-	for (size_t at = 2; n - at >= 4;) {
+	for (size_t at = 2; n - at >= 4;)
+	LOOP(writes(at, orientation, *w, *h) keeps(at >= 2 && at <= n) lessens(n - at))
+	{
 		if (p[at] != 0xff)
 			return 0;
 		const int marker = p[at + 1];
@@ -142,6 +172,7 @@ jpeg_size(const uint8_t *p, size_t n, int *w, int *h)
 
 static int
 webp_size(const uint8_t *p, size_t n, int *w, int *h)
+PROMISE(needs(n >= 12 && n <= MOST_TEXT && object(p, n) && object(w, sizeof(int)) && object(h, sizeof(int))) writes(*w, *h))
 {
 	const uint8_t *chunk = p + 12;
 	int orientation = 1;
@@ -157,7 +188,9 @@ webp_size(const uint8_t *p, size_t n, int *w, int *h)
 	} else if (!memcmp(chunk, "VP8X", 4)) {
 		*w = (int) (little32(p + 24) & 0xffffff) + 1;
 		*h = (int) (little32(p + 26) >> 8) + 1;
-		for (size_t at = 12; n - at >= 8;) {
+		for (size_t at = 12; n - at >= 8;)
+		LOOP(writes(at, orientation) keeps(at >= 12 && at <= n) lessens(n - at))
+		{
 			const size_t length = little32(p + at + 4);
 			if (length > n - at - 8)
 				break;
@@ -174,10 +207,13 @@ webp_size(const uint8_t *p, size_t n, int *w, int *h)
 
 /* Returns whether this is a picture. */
 static int
-find_size(Picture *p)
+find_size(const uint8_t *f, size_t n, int *width, int *height)
+PROMISE(
+	needs(n <= MOST_TEXT && object(f, n) && object(width, sizeof(int)) && object(height, sizeof(int)))
+	writes(*width, *height)
+	gives(!returned || (*width > 0 && *height > 0))
+)
 {
-	const uint8_t *const f = p->file;
-	const size_t n = p->length;
 	int w = 0, h = 0, orientation = 0;
 	if (n >= 26 && !memcmp(f, "\x89PNG\r\n\x1a\n", 8)) {
 		const uint32_t wide = big32(f + 16), high = big32(f + 20);
@@ -194,148 +230,308 @@ find_size(Picture *p)
 	} else if (n >= 12 && !memcmp(f, "RIFF", 4) && !memcmp(f + 8, "WEBP", 4)) {
 		orientation = webp_size(f, n, &w, &h);
 	}
-	p->width = orientation < 5 ? w : h;
-	p->height = orientation < 5 ? h : w;
+	*width = orientation < 5 ? w : h;
+	*height = orientation < 5 ? h : w;
 	return orientation && w > 0 && h > 0;
 }
 
 /* ---- Pictures ---- */
 
-int
-open_picture(Picture *p, Text url)
+/* The URL of a picture in this node. It is empty if there is none. */
+static Range
+url_of(const Document *d, uint32_t node)
+PROMISE(needs(TREE(d)) writes())
 {
-	*p = (Picture) { 0 };
-	skip_spaces(&url);
-	return next_of(&url) != '#' && read_data(p, url) && find_size(p);
+	const Node *n = node_at(d, node);
+	const Attribute *a = n->kind == E_IMAGE || n->kind == E_FE_IMAGE ? find_attribute(d, n, A_HREF) : NULL;
+	return a ? a->value : (Range) { 0, 0 };
+}
+
+/* Whether elements of this kind draw other ones, maybe several times */
+static int
+is_repeated(int kind)
+{
+	return kind == E_USE || kind == E_PATTERN || kind == E_MARKER || kind == E_MASK || kind == E_FE_IMAGE;
+}
+
+/* How many elements have a URL for a picture, how long all of them are, and
+ * whether something in the document can be drawn several times */
+static uint32_t
+count_pictures(const Document *d, uint32_t *length, int *copies)
+PROMISE(
+	needs(TREE(d) && object(length, sizeof(uint32_t)) && object(copies, sizeof(int)))
+	writes(*length, *copies)
+	gives(returned <= d->count && *length <= d->length && (returned == 0 || *length >= 1))
+)
+{
+	uint32_t count = 0;
+	*length = 0;
+	*copies = 0;
+	for (uint32_t i = 0; i < d->count; i++)
+	LOOP(
+		writes(i, count, *length, *copies)
+		keeps(count <= i && i <= d->count && *length <= d->length && (count == 0 || *length >= 1))
+		lessens(d->count - i)
+	)
+	{
+		const Text url = text_of(d, url_of(d, i));
+		*copies |= is_repeated(node_at(d, i)->kind);
+		/* An attribute belongs to one element, so there is never more than the
+		 * text of the document. */
+		if (url.at == url.length || url.length - url.at > d->length - *length)
+			continue;
+		*length += (uint32_t) (url.length - url.at);
+		count++;
+	}
+	return count;
 }
 
 int
-load_picture(Picture *p, int across, int down)
+open_pictures(Pictures *p, const Document *d, Work *left)
 {
-	uint8_t *file = p->file;
-	p->file = NULL;
-	if (!file)
-		return 500;
-	p->asked_across = across;
-	p->asked_down = down;
-	const int status = decode_picture(file, p->length, across, down, p);
-	if (!status)
-		make_multiplied(p->pixels, (size_t) p->across * (size_t) p->down);
-	return status;
+	uint32_t length, used = 0;
+	int copies;
+	const uint32_t most = count_pictures(d, &length, &copies);
+	*p = (Pictures) { .all = malloc(sizeof(Embedded) * (size_t) (most ? most : 1)), .files = malloc(length ? length : 1) };
+	if (!p->all || !p->files || !spend(left, (uint64_t) length * PRICE_CHARACTER))
+		return 0;
+	p->length = length;
+	for (uint32_t i = 0; i < d->count && p->count < most; i++)
+	LOOP(
+		writes(i, used, p->count, p->room, whole(p->all), whole(p->files))
+		keeps(i <= d->count && used <= length && p->count <= most && p->room >= 0 && p->room <= MOST_USEFUL)
+		lessens(d->count - i)
+	)
+	{
+		const Text url = text_of(d, url_of(d, i));
+		Embedded e = { .node = i, .at = used };
+		size_t size;
+		if (url.length - url.at > length - used || !read_data(url, p->files + used, &size) || !find_size(p->files + used, size, &e.width, &e.height))
+			continue;
+		e.length = (uint32_t) size;
+		used += e.length;
+		p->all[p->count++] = e;
+		const int pixels = limited((double) e.width * e.height, MOST_USEFUL);
+		p->room = copies && pixels > p->room ? pixels : p->room;
+	}
+	p->last = malloc(sizeof(uint32_t) * (size_t) (p->room ? p->room : 1));
+	return p->last != NULL;
 }
 
 void
-close_picture(Picture *p)
+close_pictures(Pictures *p)
 {
-	free(p->file);
-	free(p->pixels);
-	*p = (Picture) { 0 };
+	free(p->all);
+	free(p->files);
+	free(p->last);
+	*p = (Pictures) { 0 };
 }
 
-/* The picture that an element links to, or NULL. The scene keeps the last one,
- * because most elements are measured before they are drawn. */
-static Picture *
-picture_for(Scene *s, uint32_t number)
+Embedded
+find_picture(const Pictures *p, uint32_t node)
 {
-	if (s->shown == number)
-		return s->picture.width ? &s->picture : NULL;
-	const Attribute *a = find_attribute(s->document, node_at(s->document, number), A_HREF);
-	close_picture(&s->picture);
-	s->shown = number;
-	if (!a || !charge(s, (uint64_t) a->value.length * PRICE_CHARACTER) || !open_picture(&s->picture, text_of(s->document, a->value)))
-		close_picture(&s->picture);
-	return s->picture.width ? &s->picture : NULL;
+	uint32_t low = 0, high = p->count;
+	while (low < high)
+	LOOP(writes(low, high) keeps(low <= high && high <= p->count) lessens(high - low))
+	{
+		const uint32_t middle = low + (high - low) / 2;
+		if (p->all[middle].node < node)
+			low = middle + 1;
+		else
+			high = middle;
+	}
+	const Embedded none = { 0 };
+	if (low >= p->count)
+		return none;
+	const Embedded e = p->all[low];
+	return e.node == node && e.width > 0 && e.width <= 1 << 28 && e.height > 0 && e.height <= 1 << 28 ? e : none;
+}
+
+/* Read the pixels of a picture. Returns whether there are some. */
+static int
+load_picture(Scene *s, Embedded e, int across, int down, Picture *p)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && PICTURES(&s->pictures) && object(p, sizeof(Picture)) && across >= 1 && down >= 1)
+	writes(*p, s->work, s->status, heap)
+	gives(returned ? DECODED(p) : p->pixels == NULL)
+)
+{
+	const Pictures *all = &s->pictures;
+	*p = (Picture) { .width = e.width, .height = e.height };
+	if (e.at > all->length || e.length > all->length - e.at || !charge(s, (uint64_t) e.width * (uint64_t) e.height * PRICE_LOADED))
+		return 0;
+	uint8_t *file = malloc(e.length ? e.length : 1);
+	if (!file) {
+		fail(s, 413);
+		return 0;
+	}
+	memcpy(file, all->files + e.at, e.length);
+	const int status = decode_picture(file, e.length, across, down, p);
+	/* Others can be shown without a picture that is damaged. */
+	if (status == 413)
+		fail(s, 413);
+	if (status)
+		return 0;
+	make_multiplied(p->pixels, (size_t) (p->across * p->down));
+	return 1;
+}
+
+/* Whether the pixels of a picture for a drawing with this size are left from
+ * the last time */
+static int
+is_kept(const Scene *s, uint32_t node, int across, int down)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && across >= 1 && across <= 1 << 28 && down >= 1 && down <= 1 << 28)
+	writes()
+	gives(!returned || (s->kept.across >= 1 && s->kept.down >= 1 && s->kept.across <= s->kept.area && s->kept.area <= s->pictures.room))
+)
+{
+	const Kept *k = &s->kept;
+	return k->node == node && across <= k->asked_across && down <= k->asked_down && 2 * across >= k->asked_across && 2 * down >= k->asked_down &&
+		k->across >= 1 && k->down >= 1 && k->across <= k->area && k->area <= s->pictures.room;
+}
+
+/* Keep the pixels of a picture for the next time, if there is room for them.
+ * There is none in documents that draw each picture once. */
+static void
+keep_picture(Scene *s, uint32_t node, int across, int down, const Picture *p)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && object(p, sizeof(Picture)) && DECODED(p))
+	needs(s->pictures.room >= 0 && s->pictures.room <= MOST_USEFUL && object(s->pictures.last, sizeof(uint32_t) * s->pictures.room))
+	writes(s->kept, whole(s->pictures.last))
+)
+{
+	const int area = p->across * p->down;
+	if (area > s->pictures.room)
+		return;
+	memcpy(s->pictures.last, p->pixels, sizeof(uint32_t) * (size_t) area);
+	s->kept = (Kept) { node, p->across, p->down, area, across, down };
 }
 
 /* How many pixels are useful for a picture that is drawn with this size */
 static void
-useful_size(const Picture *p, double wide, double high, int *across, int *down)
+useful_size(const Embedded *p, double wide, double high, int *across, int *down)
+PROMISE(
+	needs(object(p, sizeof(Embedded)) && p->width >= 1 && p->height >= 1 && object(across, sizeof(int)) && object(down, sizeof(int)))
+	writes(*across, *down)
+	gives(*across >= 1 && *across <= p->width && *down >= 1 && *down <= p->height)
+)
 {
-	enum { MOST_PARTS = 1 << 21 };
 	const double w = p->width, h = p->height;
 	double scale = fmin(1, fmax(wide / w, high / h));
-	scale = fmin(scale, sqrt(MOST_PARTS / (w * h)));
+	scale = fmin(scale, sqrt(MOST_USEFUL / (w * h)));
 	/* Allow for rounding errors in the transform. */
 	*across = 1 + limited(ceil(w * scale - 1 / 256.) - 1, p->width - 1);
 	*down = 1 + limited(ceil(h * scale - 1 / 256.) - 1, p->height - 1);
 }
 
-APART void
-draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box *view)
+/* Fit a picture into a box: `fit` leads from its places to those of the box,
+ * and it covers the area `shown`. */
+static void
+fit_picture(const Scene *s, const Node *n, const Embedded *p, const Box *view, Transform *fit, Box *shown)
+PROMISE(
+	needs(GIVEN(s, n) && object(p, sizeof(Embedded)) && object(view, sizeof(Box)) && object(fit, sizeof(Transform)) && object(shown, sizeof(Box)))
+	writes(*fit, *shown)
+)
 {
-	const Node *n = node_at(s->document, number);
-	Picture *p = picture_for(s, number);
-	const double width = view->right - view->left, height = view->bottom - view->top;
-	if (!p || !(width > 0 && height > 0 && width < 1e30 && height < 1e30))
-		return;
-	/* The box is only filled as far as the picture gets, and never overfilled. */
 	const Box all = { 0, 0, p->width, p->height };
-	Transform fit = fit_view_box(s, n, &all, width, height);
-	fit.e += view->left;
-	fit.f += view->top;
-	Box shown = move_box(&fit, &all);
-	shown.left = fmax(shown.left, view->left);
-	shown.top = fmax(shown.top, view->top);
-	shown.right = fmin(shown.right, view->right);
-	shown.bottom = fmin(shown.bottom, view->bottom);
-	if (!t->canvas) {
-		const Box moved = move_box(&here->matrix, &shown);
-		add_box(&t->object, &moved);
-		add_box(&t->drawn, &moved);
-		return;
-	}
-	Transform place = combine(&here->matrix, &fit);
-	const Box moved = move_box(&here->matrix, &shown);
-	if (!here->style->all.visible || no_area(common_area(area_of(&moved), t->canvas->open)))
-		return;
-	const int sharp = here->style->all.sharp;
-	int across = p->width, down = p->height;
-	useful_size(p, sharp ? across : across * scale_across(&place), sharp ? down : down * scale_down(&place), &across, &down);
-	/* It may have been loaded for another copy with a different size. */
-	if (!p->pixels || across > p->asked_across || down > p->asked_down || 2 * across < p->asked_across || 2 * down < p->asked_down) {
-		if (!p->file) {
-			s->shown = 0;
-			p = picture_for(s, number);
-		}
-		const int status = p ? charge(s, (uint64_t) p->width * (uint64_t) p->height * PRICE_LOADED) ? load_picture(p, across, down) : 413 : 422;
-		if (status == 413)
-			fail(s, 413);
-		if (status) {
-			/* Others can be shown without a picture that is damaged. */
-			close_picture(&s->picture);
-			return;
-		}
-	}
-	const Transform scale = { (double) p->width / p->across, 0, 0, (double) p->height / p->down, 0, 0 };
-	place = combine(&place, &scale);
-	Ink ink = {
-		.kind = INK_PICTURE, .opacity = here->opacity, .smooth = sharp ? SMOOTH_NOT : SMOOTH_CUBIC,
-		.pixels = p->pixels, .width = p->across, .height = p->down, .area = p->across * p->down,
-	};
+	*fit = fit_view_box(s, n, &all, view->right - view->left, view->bottom - view->top);
+	fit->e += view->left;
+	fit->f += view->top;
+	/* The box is only filled as far as the picture gets, and never overfilled. */
+	const Box moved = move_box(fit, &all);
+	shown->left = fmax(moved.left, view->left);
+	shown->top = fmax(moved.top, view->top);
+	shown->right = fmin(moved.right, view->right);
+	shown->bottom = fmin(moved.bottom, view->bottom);
+}
+
+/* Paint an ink into a box. */
+static void
+paint_box(Scene *s, Canvas *c, const Transform *m, const Box *shown, const Ink *ink)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && object(m, sizeof(Transform)) && object(shown, sizeof(Box)) && INK(ink))
+	needs_canvas(s, c)
+	writes(s->work, s->status, heap, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+)
+{
 	Outline edge = { 0 };
-	outline_box(&edge, shown.left, shown.top, shown.right - shown.left, shown.bottom - shown.top, 0, 0);
+	outline_box(&edge, shown->left, shown->top, shown->right - shown->left, shown->bottom - shown->top, 0, 0);
 	if (edge.failed)
 		fail(s, 413);
-	else if (invert(&place, &ink.place))
-		paint_shape(s, t->canvas, &(Shape) { .outline = &edge, .place = here->matrix }, &ink);
+	else
+		paint_shape(s, c, &(Shape) { .outline = &edge, .place = *m }, ink);
 	close_outline(&edge);
+}
+
+static APART void
+paint_picture(Scene *s, Canvas *c, Embedded p, const Place *here, const Transform *fit, const Box *shown)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && PICTURES(&s->pictures) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)))
+	needs(object(fit, sizeof(Transform)) && object(shown, sizeof(Box)) && p.width >= 1 && p.width <= 1 << 28 && p.height >= 1 && p.height <= 1 << 28)
+	needs_canvas(s, c)
+	writes(CHANGES(s), heap, whole(s->brush.cells), whole(s->brush.row), whole(s->pictures.last); CANVAS_STATE(c))
+	gives(s->depth == before(s->depth))
+)
+{
+	const Transform to_picture = combine(&here->matrix, fit);
+	const int sharp = here->style->all.sharp;
+	int across, down;
+	useful_size(&p, sharp ? p.width : p.width * scale_across(&to_picture), sharp ? p.height : p.height * scale_down(&to_picture), &across, &down);
+	Picture own = { 0 };
+	const Kept *k = &s->kept;
+	const int kept = is_kept(s, p.node, across, down);
+	if (!kept) {
+		if (!load_picture(s, p, across, down, &own))
+			return;
+		keep_picture(s, p.node, across, down, &own);
+	}
+	Ink ink = {
+		.kind = INK_PICTURE, .opacity = here->opacity, .smooth = sharp ? SMOOTH_NOT : SMOOTH_CUBIC,
+		.pixels = kept ? s->pictures.last : own.pixels, .width = kept ? k->across : own.across, .height = kept ? k->down : own.down,
+		.area = kept ? k->area : own.across * own.down,
+	};
+	const Transform scale = { (double) p.width / ink.width, 0, 0, (double) p.height / ink.height, 0, 0 };
+	const Transform place = combine(&to_picture, &scale);
+	if (invert(&place, &ink.place))
+		paint_box(s, c, &here->matrix, shown, &ink);
+	free(own.pixels);
+}
+
+void
+draw_picture(Scene *s, Target *t, uint32_t number, const Place *here, const Box *view)
+{
+	const Embedded p = find_picture(&s->pictures, number);
+	const double width = view->right - view->left, height = view->bottom - view->top;
+	if (!p.width || !(width > 0 && height > 0 && width < 1e30 && height < 1e30))
+		return;
+	Transform fit;
+	Box shown;
+	fit_picture(s, node_at(s->document, number), &p, view, &fit, &shown);
+	const Box moved = move_box(&here->matrix, &shown);
+	if (!t->canvas) {
+		add_box(&t->object, &moved);
+		add_box(&t->drawn, &moved);
+	} else if (here->style->all.visible && !no_area(common_area(area_of(&moved), t->canvas->open))) {
+		paint_picture(s, t->canvas, p, here, &fit, &shown);
+	}
 }
 
 void
 draw_image(Scene *s, Target *t, uint32_t number, const Place *here)
 {
 	const Node *n = node_at(s->document, number);
-	const Picture *p = picture_for(s, number);
-	if (!p)
+	const Embedded p = find_picture(&s->pictures, number);
+	if (!p.width)
 		return;
-	double x = 0, y = 0, w = p->width, h = p->height;
+	double x = 0, y = 0, w = p.width, h = p.height;
 	find_length(s, here, n, A_X, ACROSS, &x);
 	find_length(s, here, n, A_Y, DOWN, &y);
 	const int wide = find_length(s, here, n, A_WIDTH, ACROSS, &w), high = find_length(s, here, n, A_HEIGHT, DOWN, &h);
 	/* The other side follows from the proportions. */
 	if (wide && !high)
-		h = w * p->height / p->width;
+		h = w * p.height / p.width;
 	if (high && !wide)
-		w = h * p->width / p->height;
+		w = h * p.width / p.height;
 	draw_picture(s, t, number, here, &(Box) { x, y, x + w, y + h });
 }

@@ -90,12 +90,24 @@ PROMISE(
 	writes(*sine, *cosine)
 );
 
-/* An integer from 0 to high, also from numbers which are not finite */
+/* An integer from 0 to high, also from numbers which are not finite. In C, the
+ * conversion of a number that doesn't fit is undefined. So all of them happen
+ * in functions which have "conversions" among the options of their proofs.
+ * Proof: conversions */
 static inline int
 limited(double v, int high)
 PROMISE(needs(high >= 0) writes() gives(returned >= 0 && returned <= high))
 {
 	return v > 0 ? v < high ? (int) v : high : 0;
+}
+
+/* The same from low to high
+ * Proof: conversions */
+static inline int
+limited_between(int low, double v, int high)
+PROMISE(needs(low <= high) writes() gives(returned >= low && returned <= high))
+{
+	return v > low ? v < high ? (int) v : high : low;
 }
 
 static inline int

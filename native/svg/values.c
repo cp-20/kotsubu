@@ -258,7 +258,7 @@ PROMISE(
 static uint8_t
 level(double part)
 {
-	return part > 0 ? part < 1 ? (uint8_t) (part * 255 + 0.5) : 255 : 0;
+	return (uint8_t) limited(part * 255 + 0.5, 255);
 }
 
 int

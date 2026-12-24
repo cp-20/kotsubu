@@ -226,8 +226,8 @@ PROMISE(needs(TREE(d) && object(p, sizeof(*p))) writes(*p))
 	return 1;
 }
 
-/* A link can have another paint behind it, for when there is no such element.
- * With more links between them nothing is drawn then. */
+/* A link can have a color behind it, for when there is no such element. With
+ * more links between them nothing is drawn then. */
 static int
 set_paint(const Document *d, Range value, Paint *p)
 PROMISE(needs(DOCUMENT(d) && object(p, sizeof(Paint))) writes(*p))
@@ -250,6 +250,8 @@ PROMISE(needs(DOCUMENT(d) && object(p, sizeof(Paint))) writes(*p))
 		t.at = rest.at;
 	}
 	if ((!links || t.at < t.length) && !set_plain_paint(d, (Range) { t.at, t.length - t.at }, &found))
+		return 0;
+	if (links && (found.kind == PAINT_CONTEXT_FILL || found.kind == PAINT_CONTEXT_STROKE))
 		return 0;
 	if (links) {
 		found.other = links == 1 ? found.kind : PAINT_LINK;
