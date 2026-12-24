@@ -27,6 +27,9 @@
 /* All bytes of the object that p points into, or this many from there on */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
+/* In writes(): it calls malloc() or free(). heap_now is how many bytes all of
+ * its blocks have, and heap_most the most that they ever had. */
+#define heap heap_now, heap_most
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
 #else

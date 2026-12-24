@@ -113,7 +113,7 @@ int
 apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
-	writes(*a)
+	writes(*a, heap)
 	gives(a->size == size && a->png.before == NULL && a->profile.bytes == NULL && a->index == 0)
 	gives(returned || (size >= HEADER && a->size <= MOST_FILE && a->png.at <= size && CANVAS(a)))
 )
@@ -134,6 +134,12 @@ PROMISE(
 
 void
 apng_close(Animation *a)
+PROMISE(
+	needs(object(a, sizeof(Animation)) && (a->canvas ? CANVAS(a) && BELOW(a) : a->png.before == NULL))
+	needs(a->profile.size <= MOST_FILE && (a->profile.bytes == NULL || object(a->profile.bytes, a->profile.size)))
+	writes(*a, heap)
+	frees(a->canvas, a->png.before, a->profile.bytes)
+)
 {
 	WebPDataClear(&a->profile);
 	free(a->png.before);
@@ -264,7 +270,7 @@ static uint8_t *
 still_file(const Animation *a, size_t at, Rect r, size_t size, size_t *length)
 PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && size <= a->size && object(length, sizeof(*length)))
-	writes(*length)
+	writes(*length, heap)
 	gives(returned == NULL || object(returned, *length))
 )
 {
@@ -360,7 +366,7 @@ static void
 remove_last(Animation *a)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && CANVAS(a) && BELOW(a))
-	writes(whole(a->canvas), a->gone, a->png.before)
+	writes(whole(a->canvas), a->gone, a->png.before, heap)
 	frees(a->png.before)
 	gives(a->gone == KEEP && a->png.before == NULL)
 )
@@ -393,7 +399,7 @@ static uint32_t *
 save(const Animation *a, Rect r)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && CANVAS(a) && FITS(a, r) && r.w >= 1 && r.h >= 1)
-	writes()
+	writes(heap)
 	gives(returned == NULL || object(returned, sizeof(uint32_t) * (r.w * r.h)))
 )
 {
@@ -482,7 +488,7 @@ apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && CANVAS(a) && BELOW(a) && object(duration, sizeof(*duration)))
 	writes(a->png.at, a->png.number, a->png.before, a->png.elapsed, a->png.shown, a->profile, a->index, a->gone, a->last, *duration)
-	writes(whole(a->canvas))
+	writes(whole(a->canvas), heap)
 	frees(a->png.before)
 	gives(a->png.at <= a->size && FITS(a, a->last))
 	gives(returned || BELOW(a))

@@ -16,3 +16,62 @@
 #define __has_feature(x) 1
 /* Structures with pointers have other sizes here. */
 #define _Static_assert(...) extern int not_checked_here
+
+/* The bytes in all blocks of malloc() now, and the most there have ever been.
+ * writes(heap) stands for both. */
+extern uint64_t heap_now, heap_most;
+
+static inline void
+more_heap(uint64_t size)
+{
+	if (heap_most < heap_now + size)
+		heap_most = heap_now + size;
+}
+
+static inline void *
+counted_malloc(size_t size)
+{
+	void *p = malloc(size);
+	if (p) {
+		more_heap(size);
+		heap_now += size;
+	}
+	return p;
+}
+
+static inline void *
+counted_calloc(size_t count, size_t size)
+{
+	/* It returns NULL if the product is too large. */
+	void *p = (uint64_t) count * size <= UINT32_MAX ? calloc(count, size) : NULL;
+	if (p) {
+		more_heap((uint64_t) count * size);
+		heap_now += (uint64_t) count * size;
+	}
+	return p;
+}
+
+static inline void
+counted_free(void *p)
+{
+	if (p)
+		heap_now -= __CPROVER_OBJECT_SIZE(p);
+	free(p);
+}
+
+/* The old and the new block can exist at the same time. */
+static inline void *
+counted_realloc(void *old, size_t size)
+{
+	const uint64_t before_ = old ? __CPROVER_OBJECT_SIZE(old) : 0;
+	void *p = realloc(old, size);
+	if (p) {
+		more_heap(size);
+		heap_now += size - before_;
+	}
+	return p;
+}
+#define malloc(size) counted_malloc(size)
+#define calloc(count, size) counted_calloc(count, size)
+#define free(p) counted_free(p)
+#define realloc(p, size) counted_realloc(p, size)

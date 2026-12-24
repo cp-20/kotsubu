@@ -36,6 +36,10 @@ COMPILE = ["goto-cc", "-DCBMC", "-DNDEBUG", "-DHAVE_CONFIG_H", "-std=gnu11", "-i
 CHECKS = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
     "--pointer-primitive-check", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula", "--sat-solver", "cadical"]
 
+# What the proofs assume about libraries. A file with the name of the unit has
+# no part in its own proofs.
+LIBRARY = {p.stem: WORK / f"library-{p.stem}.goto" for p in sorted((HERE / "library").glob("*.c"))}
+
 def run(command, folder=None, limit=None, memory=None):
     if memory:
         command = ["prlimit", f"--as={memory << 30}"] + command
@@ -50,7 +54,6 @@ class Unit:
     def __init__(self, path):
         self.path = path
         self.functions, self.promises, self.calls, self.error = {}, {}, {}, None
-        WORK.mkdir(parents=True, exist_ok=True)
         out = WORK / (re.sub(r"\W", "-", str(path.relative_to(NATIVE))) + ".goto")
         code, text = run([*COMPILE, "-c", path, "-o", out])
         if code:
@@ -122,7 +125,7 @@ def prove(unit, name, options):
         + f'\t{name}({", ".join(n for _, n in given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n')
     def failed(text):
         return name, False, text, time.time() - start
-    code, text = run([*COMPILE, *(["-DVALUES"] if "values" in extra else []), "--function", "harness", "harness.c", HERE / "library.c", "-o", "a.goto"], folder)
+    code, text = run([*COMPILE, *(["-DVALUES"] if "values" in extra else []), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
     if code:
         return failed(text[-3000:])
     used, _ = unit.reached(name, extra.get("inline", ()))
@@ -163,8 +166,12 @@ def main():
     parser.add_argument("--memory", type=int, default=6, help="GB for each function")
     parser.add_argument("--lines", type=int, default=30, help="of what is wrong")
     options = parser.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
     paths = [p for folder in (".", "svg", "vp8", "complete") for p in sorted((NATIVE / folder).glob("*.c"))]
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        for code, text in pool.map(lambda n: run([*COMPILE, "-c", HERE / f"library/{n}.c", "-o", LIBRARY[n]]), LIBRARY):
+            if code:
+                raise SystemExit(text)
         test, *units = pool.map(Unit, [HERE / "faults.c", *paths])
         jobs, inside = {}, set()
         for unit in units:
