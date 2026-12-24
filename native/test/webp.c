@@ -6,6 +6,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include <webp/demux.h>
+#include <math.h>
 #include "check.h"
 
 static unsigned window, added, groups_size;
@@ -419,6 +420,44 @@ take(void *to, const uint8_t *rows, int stride, int count)
 }
 
 static long accepted, refused, unclear;
+static double farthest;
+
+/* A color at pixel (x, y), with 9, 3, 3 and 1 / 16 of the next samples */
+static double
+color_at(const uint8_t *plane, int stride, int w, int h, int x, int y)
+{
+	const int cw = (w + 1) / 2, ch = (h + 1) / 2, column = x / 2, row = y / 2;
+	const int column2 = nearest(x & 1 ? column + 1 : column - 1, 0, cw - 1), row2 = nearest(y & 1 ? row + 1 : row - 1, 0, ch - 1);
+	const uint8_t *const near = plane + row * stride, *const far = plane + row2 * stride;
+	return (9 * near[column] + 3 * near[column2] + 3 * far[column] + far[column2]) / 16.;
+}
+
+/* The library rounds the colors twice, and has less exact factors. So the pixels of
+ * lossy pictures are compared with fractions. They may only be rounded at the end,
+ * where a level can be off by a few hundredths. Returns the first other pixel. */
+static size_t
+other_color(File f, const uint8_t *expected, const uint8_t *found)
+{
+	int w, h, stride, color_stride;
+	uint8_t *u, *v, *const light = WebPDecodeYUV(f.data, f.size, &w, &h, &u, &v, &stride, &color_stride);
+	size_t i = 0;
+	for (; light && i < (size_t) w * h; i++) {
+		const int x = i % w, y = i / w;
+		const double gray = (light[y * stride + x] - 16) * 255. / 219;
+		const double blue = (color_at(u, color_stride, w, h, x, y) - 128) * 255 / 224, red = (color_at(v, color_stride, w, h, x, y) - 128) * 255 / 224;
+		const double bgr[3] = { gray + 1.772 * blue, gray - 0.114 * 1.772 / 0.587 * blue - 0.299 * 1.402 / 0.587 * red, gray + 1.402 * red };
+		double most = 0;
+		for (int k = 0; k < 3; k++) {
+			const double exact = bgr[k] < 0 ? 0 : bgr[k] > 255 ? 255 : bgr[k], off = fabs(found[4 * i + k] - exact);
+			most = off > most ? off : most;
+		}
+		farthest = most > farthest ? most : farthest;
+		if (most > 0.55 || expected[4 * i + 3] != found[4 * i + 3])
+			break;
+	}
+	WebPFree(light);
+	return i;
+}
 
 static void
 check(File f, const char *name, int whole)
@@ -435,11 +474,15 @@ check(File f, const char *name, int whole)
 			unclear++;
 		else if (status != (good ? 0 : 422))
 			fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
-		else if (good && (t.y != h || memcmp(expected, t.pixels, size))) {
+		else if (good) {
 			size_t at = 0;
-			while (at < size && expected[at] == t.pixels[at])
-				at++;
-			fail("%s, %d x %d: other pixels from %d, %d on", name, w, h, (int) (at / 4 % w), (int) (at / 4 / w));
+			if (!about.still.lossless)
+				at = other_color(f, expected, t.pixels);
+			else
+				while (at < size / 4 && !memcmp(expected + 4 * at, t.pixels + 4 * at, 4))
+					at++;
+			if (t.y != h || at < size / 4)
+				fail("%s, %d x %d: other pixels from %d, %d on", name, w, h, (int) (at % w), (int) (at / w));
 		}
 		if (whole && !good)
 			fail("%s, %d x %d: refused", name, w, h);
@@ -540,8 +583,31 @@ check_over(void)
 typedef struct {
 	int x, y, w, h, gone, alone;
 	int alpha; /* Does its header say that it has alpha? */
+	int lossy;
 	uint32_t *pixels;
 } Frame;
+
+/* The pixels of a file. The library has other colors for lossy pictures. So these
+ * are our own, which check() compares with the exact ones. */
+static uint32_t *
+pixels_of(File f, int rgba, int *lossy)
+{
+	WebpFile about;
+	if (webp_file(&about, f.data, f.size))
+		abort();
+	const int w = about.still.w, h = about.still.h;
+	int ignored;
+	*lossy = !about.still.lossless;
+	if (!*lossy)
+		return (uint32_t *) (rgba ? WebPDecodeRGBA : WebPDecodeBGRA)(f.data, f.size, &ignored, &ignored);
+	check(f, "a frame", 1);
+	uint32_t *const pixels = WebPMalloc((size_t) 4 * w * h);
+	Taken t = { (uint8_t *) pixels, w, h, 0 };
+	webp_read(f.data, &about.still, take, &t);
+	for (int i = 0; rgba && i < w * h; i++)
+		pixels[i] = (pixels[i] & 0xff00ff00) | (pixels[i] >> 16 & 255) | (pixels[i] & 255) << 16;
+	return pixels;
+}
 
 /* Nobody sees the color of a transparent pixel. */
 static int
@@ -551,8 +617,8 @@ alike(uint32_t p, uint32_t q)
 }
 
 /* The canvas after the next frame. Some pixels may be different in the player of
- * libwebp: it rounds mixed colors in another way, and believes a header that says
- * there is no alpha, although this is only a hint. */
+ * libwebp: it rounds mixed colors and those of lossy pictures in another way, and
+ * believes a header that says there is no alpha, although this is only a hint. */
 static void
 show(uint32_t *canvas, uint8_t *other, int w, const Frame *last, const Frame *f)
 {
@@ -565,7 +631,7 @@ show(uint32_t *canvas, uint8_t *other, int w, const Frame *last, const Frame *f)
 		const uint32_t p = f->pixels[i], below = canvas[at];
 		canvas[at] = f->alone ? p : mix(p, below);
 		if (f->alone || p >> 24 == 255)
-			other[at] = 0;
+			other[at] = f->lossy;
 		else if (p >> 24 || !f->alpha)
 			other[at] = 1;
 	}
@@ -614,12 +680,12 @@ check_movie(int w, int h, int count)
 		to[23] = some(4);
 		blended += !(to[23] & 2);
 		memcpy(to + 24, f.data + from, part);
-		int ignored;
+		int is_lossy;
+		uint32_t *const pixels = pixels_of(f, rgba, &is_lossy);
 		WebPBitstreamFeatures about;
 		if (WebPGetFeatures(f.data, f.size, &about) != VP8_STATUS_OK)
 			abort();
-		frames[i] = (Frame) { x, y, fw, fh, to[23] & 1, to[23] >> 1 & 1, about.has_alpha,
-			(uint32_t *) (rgba ? WebPDecodeRGBA : WebPDecodeBGRA)(f.data, f.size, &ignored, &ignored) };
+		frames[i] = (Frame) { x, y, fw, fh, to[23] & 1, to[23] >> 1 & 1, about.has_alpha, is_lossy, pixels };
 		size += 24 + part;
 		free(f.data);
 	}
@@ -733,6 +799,7 @@ main(int argc, char **argv)
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
 	printf("webp: %ld files read, %ld refused, %ld unclear, %ld copies (%ld far), %ld files with too many groups\n",
 		accepted, refused, unclear, copies, far_copies, many_groups);
+	printf("colors: at most %.3f from the exact ones\n", farthest);
 	printf("transparency: %ld not compressed, %ld with one byte per pixel\n", plain_alpha, small_alpha);
 	printf("planes: %ld pictures reduced\n", planes_read);
 	free(file);
