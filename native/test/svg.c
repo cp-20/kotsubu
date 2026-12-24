@@ -1065,6 +1065,16 @@ static const char *const strange[] = {
 		"<circle cx='9' cy='9' r='5' filter='url(#a) blur(2px) sepia(50%) hue-rotate(50deg)'/>",
 	FILTER("<feDiffuseLighting><feSpotLight x='9' z='9' pointsAtX='30' limitingConeAngle='30'/></feDiffuseLighting><feComponentTransfer><feFuncR type='table' tableValues='0 1 0'/>"
 		"<feFuncG type='gamma' exponent='2'/><feFuncB type='discrete' tableValues='1 0'/></feComponentTransfer>") "<circle cx='9' cy='9' r='5' filter='url(#a)'/>",
+	/* Numbers which are too large for any place in a picture */
+	FILTER("<feOffset dx='1e20' dy='1e20'/>") "<rect x='9' y='9' width='9' height='9' filter='url(#a)'/>",
+	"<filter id='a' filterUnits='userSpaceOnUse' x='-9' y='-9' width='40' height='40'><feOffset dx='1e20' dy='-1e20'/><feMerge><feMergeNode/><feMergeNode in='SourceGraphic'/></feMerge></filter>"
+		"<rect x='-9' y='-9' width='19' height='19' filter='url(#a)'/>",
+	FILTER("<feMorphology operator='dilate' radius='1e20'/><feGaussianBlur stdDeviation='1e20 1'/><feConvolveMatrix order='3 2' kernelMatrix='1e20 0 -1e20 9 9 9' bias='1e20' edgeMode='wrap'/>")
+		"<rect x='-1e20' y='9' width='2e20' height='9' filter='url(#a)'/>",
+	FILTER("<feTurbulence baseFrequency='1e20 1e14' numOctaves='99' seed='-1e20' stitchTiles='stitch'/><feDisplacementMap in='SourceGraphic' scale='1e20'/>")
+		"<circle cx='1e20' r='1e20' filter='url(#a)'/>",
+	FILTER("<feDiffuseLighting surfaceScale='1e20' diffuseConstant='1e20'><fePointLight x='1e20' z='-1e20'/></feDiffuseLighting><feTile x='1e20' width='1e20' y='-1e20' height='1e20'/>")
+		"<circle cx='9' cy='9' r='5' filter='url(#a)'/>",
 	"<g style='isolation: isolate; mix-blend-mode: soft-light' opacity='.3'><ellipse cx='20' cy='20' rx='30' ry='2' transform='rotate(30 20 20) skewX(20)' transform-origin='center'/></g>",
 };
 

@@ -139,11 +139,13 @@ add_blur(Reader *r, int input, double x, double y, int linear)
 static void
 add_offset(Reader *r, int input, double x, double y)
 {
+	/* Everything has left the picture after this many pixels. */
+	enum { MOST_OFFSET = 4 * FAR };
 	const Transform *m = &r->filter->place.matrix;
 	const Step from = *step_at(r->filter, input);
 	Step *e = add_step(r, E_FE_OFFSET, input, -1);
-	e->x = round(x * m->a);
-	e->y = round(y * m->d);
+	e->x = fmax(-MOST_OFFSET, fmin(round(x * m->a), MOST_OFFSET));
+	e->y = fmax(-MOST_OFFSET, fmin(round(y * m->d), MOST_OFFSET));
 	e->linear = from.linear;
 	e->black = from.black;
 }
