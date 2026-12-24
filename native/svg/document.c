@@ -1163,7 +1163,7 @@ static int
 find_names(Document *d)
 PROMISE(
 	needs(TREE(d))
-	writes(d->names, d->slots, heap)
+	writes(pointer(d->names), d->slots, heap)
 	gives(returned ? TABLE(d) : BLOCK(d->names))
 )
 {
@@ -1273,7 +1273,7 @@ static int
 read_tree(Document *d)
 PROMISE(
 	needs(TREE(d) && !d->names)
-	writes(TREE_STATE(d), d->names, d->slots, heap)
+	writes(TREE_STATE(d), pointer(d->names), d->slots, heap)
 	gives(COUNTED(d) && (returned ? BLOCK(d->names) : TABLE(d)))
 )
 {
