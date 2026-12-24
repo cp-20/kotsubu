@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prove with CBMC that functions keep their promises about memory.
 
-  prove.py [NAME...]          all functions with a PROMISE, or only these
+  prove.py [NAME...]          all functions with a PROMISE, or only these. Several files can
+                              have one with the same name.
   prove.py --file FILE...     those of these files, e.g. svg/path.c
   prove.py --missing          functions that no proof reaches yet
   prove.py --trace PROPERTY NAME
@@ -40,7 +41,7 @@ fact that CBMC can't express, such as that all pointers in a list are valid, and
 as long as nobody has proven a promise that others need. --missing names them,
 and it also lists what only they contain.
 """
-import argparse, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
+import argparse, collections, concurrent.futures, hashlib, json, os, pathlib, re, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 NATIVE = HERE.parent.parent
@@ -163,19 +164,20 @@ def parameters(kind):
             p = re.sub(r"\bconst\b", "", p).strip()
             yield p, (re.search(r"\(\*\s*(\w+)\)", p) or re.search(r"(\w+)$", p))[1]
 
-def prove(unit, name, options):
+def prove(unit, name, options, title=None):
     """Whether a function keeps its promise, what is wrong or how much was checked, and the time"""
+    title = title or name
     cases = [f"{x}={n}" for x in options_of(unit, name).get("cases", ()) for n in (1, 0)]
     if not cases:
-        return name, *prove_case(unit, name, options)
-    good, texts, seconds = zip(*(prove_case(unit, name, options, case) for case in cases))
-    return name, all(good), "; ".join(f"{case}: {text}" for case, text in zip(cases, texts)), sum(seconds)
+        return title, *prove_case(unit, name, options, title)
+    good, texts, seconds = zip(*(prove_case(unit, name, options, title, case) for case in cases))
+    return title, all(good), "; ".join(f"{case}: {text}" for case, text in zip(cases, texts)), sum(seconds)
 
-def prove_case(unit, name, options, case=""):
+def prove_case(unit, name, options, title, case=""):
     start = time.time()
     extra = options_of(unit, name)
     given = list(parameters(unit.functions[name][2]))
-    folder = WORK / (name + case)
+    folder = WORK / (re.sub(r"\W", "-", title) + case)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "harness.c").write_text(f'#include "{unit.path}"\nvoid harness(void)\n{{\n' + "".join(f"\t{p};\n" for p, _ in given)
         + f'\t{name}({", ".join(n for _, n in given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n')
@@ -275,15 +277,17 @@ def main():
                 if "trusted" not in options_of(unit, name):
                     inside |= {(unit.functions[f][:2]) for f in unit.reached(name)[1] & unit.functions.keys()}
                 # A function of a header is proven once.
-                if name not in jobs or unit.path.stem == unit.functions[name][0].stem:
-                    if name in jobs and jobs[name].functions[name][:2] != unit.functions[name][:2]:
-                        raise SystemExit(f"Two functions have the name {name}.")
-                    jobs[name] = unit
-        trusted = sorted(n for n, u in jobs.items() if "trusted" in options_of(u, n))
+                place = unit.functions[name][:2]
+                if (name, place) not in jobs or unit.path.stem == place[0].stem:
+                    jobs[name, place] = unit
+        # Several files can have a function with the same name.
+        count = collections.Counter(name for name, _ in jobs)
+        jobs = {name if count[name] == 1 else f"{name} ({place[0].relative_to(NATIVE)})": (unit, name, place) for (name, place), unit in jobs.items()}
+        trusted = sorted(title for title, (unit, name, _) in jobs.items() if "trusted" in options_of(unit, name))
         if options.missing:
-            seen = set()
+            seen, promised = set(), {place for *_, place in jobs.values()}
             for unit in units:
-                names = [n for n, place in unit.functions.items() if n not in jobs and place[:2] not in inside | seen]
+                names = [n for n, place in unit.functions.items() if place[:2] not in promised | inside | seen]
                 seen |= {unit.functions[n][:2] for n in names}
                 if unit.error or names:
                     print(f"{unit.path.relative_to(NATIVE)}: {unit.error or ' '.join(sorted(names))}")
@@ -291,11 +295,11 @@ def main():
             print(f"{len(trusted)} promises are trusted: {' '.join(trusted)}")
             return
         wrong = [f"{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error and u.promises]
-        chosen = {n: u for n, u in jobs.items() if not (options.names or options.file) or n in options.names
-            or u.functions[n][0].relative_to(NATIVE).as_posix() in options.file}
-        if missing := set(options.names) - chosen.keys():
+        chosen = {title: job for title, job in jobs.items() if not (options.names or options.file) or job[1] in options.names
+            or job[2][0].relative_to(NATIVE).as_posix() in options.file}
+        if missing := set(options.names) - {name for _, name, _ in chosen.values()}:
             raise SystemExit(f"No promise for {', '.join(sorted(missing))}" + "".join(f"\n{u.path.relative_to(NATIVE)}: {u.error}" for u in units if u.error))
-        chosen = {n: u for n, u in chosen.items() if n not in trusted}
+        chosen = {title: job for title, job in chosen.items() if title not in trusted}
         if not options.trace:
             faults = sorted(test.functions.keys() & test.promises.keys())
             if test.error or not faults:
@@ -305,7 +309,7 @@ def main():
                 if good == name.startswith("bad_"):
                     raise SystemExit(f"The prover is wrong about {name} in faults.c: {text}")
         failed = 0
-        for done in concurrent.futures.as_completed([pool.submit(prove, u, n, options) for n, u in chosen.items()]):
+        for done in concurrent.futures.as_completed([pool.submit(prove, unit, name, options, title) for title, (unit, name, _) in chosen.items()]):
             name, good, text, seconds = done.result()
             print(f"{'proven' if good else 'FAILED'} {name}: {text if good else chr(10) + text} ({seconds:.0f} s)", flush=True)
             failed += not good
