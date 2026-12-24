@@ -103,6 +103,26 @@ PROMISE(
 	add_part(row, edge, first, second, height - above - below, sign);
 }
 
+/* A line downwards, for pixels which are covered if their middle is */
+static void
+add_crisp(Cover *c, int x, int y, int x2, int y2, int sign)
+PROMISE(
+	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && x2 >= -FAR && x2 <= FAR && y2 <= FAR && y <= y2)
+	writes(whole(c->cells))
+)
+{
+	/* The rows with a middle from y to y2. That is the first place of their
+	 * lower half. */
+	const int last = least((y2 + PLACES / 2 - 1) >> PLACE_BITS, c->height);
+	const double slope = (double) (x2 - x) / most(y2 - y, 1);
+	for (int row = most((y + PLACES / 2 - 1) >> PLACE_BITS, 0); row < last; row++)
+	COUNTS(row, c->height, whole(c->cells))
+	{
+		const double at = x + slope * (row * PLACES + PLACES / 2 - y);
+		row_of(c, row)[limited(ceil(at / PLACES - 0.5), c->width)] += (uint32_t) (sign * FULL);
+	}
+}
+
 static void
 add_line(Cover *c, int x, int y, int x2, int y2)
 PROMISE(
@@ -132,6 +152,10 @@ PROMISE(
 	/* This only matters because the outline doesn't end before the edge. */
 	if (left >= edge)
 		return;
+	if (c->crisp) {
+		add_crisp(c, x, y, x2, y2, sign);
+		return;
+	}
 	const int inside = left >= 0 && right <= edge;
 	/* How far to the right it goes per place downwards, in 2^24ths of a place */
 	int64_t slope = 0;
@@ -176,6 +200,12 @@ cover_line(Cover *c, Point to)
 	c->now = to;
 	c->x = x;
 	c->y = y;
+}
+
+void
+cover_edge(Cover *c, Point from, Point to)
+{
+	add_line(c, place(from.x), place(from.y), place(to.x), place(to.y));
 }
 
 void

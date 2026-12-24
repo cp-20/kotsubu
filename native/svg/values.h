@@ -4,7 +4,8 @@
 #include <stdint.h>
 #include "../contracts.h"
 
-enum { MOST_TEXT = 1 << 20 };
+/* How long a file can be, and the text of a document that is made from it */
+enum { MOST_FILE = 1 << 20, MOST_TEXT = 5 << 20 };
 
 /* Part of a file, and how much of it has been read */
 typedef struct {

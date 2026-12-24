@@ -292,24 +292,30 @@ read_color(Text *t, uint8_t rgba[4])
 	/* Percentages, or numbers with these limits */
 	const double most[4] = { hsl ? 360 : 255, hsl ? 100 : 255, hsl ? 100 : 255, 1 };
 	double v[4] = { 0, 0, 0, 1 };
+	int parts = 0, commas = 0;
 	for (int i = 0; i < 4 && !(i == 3 && (skip_spaces(t), next_of(t) == ')')); i++)
 	LOOP(
-		writes(t->at, i, whole(v))
-		keeps(READING(t) && i >= 0 && i <= 4)
+		writes(t->at, i, parts, commas, whole(v))
+		keeps(READING(t) && i >= 0 && i <= 4 && parts >= 0 && parts <= i && commas >= 0 && commas <= i)
 		lessens(4 - i)
 	)
 	{
 		if (!read_number(t, &v[i]))
 			return 0;
-		v[i] /= skip(t, '%') ? 100 : most[i];
+		const int part = skip(t, '%');
+		v[i] /= part ? 100 : most[i];
+		parts += part && i < 3;
 		if (hsl && !i)
 			SKIP_WORD(t, "deg");
 		skip_spaces(t);
-		if (!skip(t, ',') && i == 2)
+		const int comma = skip(t, ',');
+		if (!comma && i == 2)
 			skip(t, '/');
+		commas += comma;
 	}
 	skip_spaces(t);
-	if (!skip(t, ')'))
+	/* The old syntax with commas has either numbers or percentages. */
+	if (!skip(t, ')') || (!hsl && commas && parts % 3))
 		return 0;
 	if (hsl) {
 		/* As in the CSS specification. The hue is a part of a full turn. */

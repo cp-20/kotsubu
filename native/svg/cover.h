@@ -20,6 +20,7 @@ typedef struct {
 	 * outline goes around it clockwise. The last two are not used. */
 	uint32_t *cells;
 	int width, height;
+	int crisp;                  /* Pixels are covered if their middle is. */
 	/* Only cells in these columns and rows can differ from zero. */
 	int left, top, right, bottom;
 	Point start, now;           /* of this subpath, in pixels */
@@ -37,7 +38,7 @@ typedef struct {
 /* Everything that changes while an outline is drawn */
 #define COVER_STATE(c) (c)->left, (c)->right, (c)->top, (c)->bottom, (c)->start, (c)->now, (c)->x, (c)->y, whole((c)->cells)
 
-/* Begin an outline. All cells have to be zero. The first three members stay as
+/* Begin an outline. All cells have to be zero. The first four members stay as
  * they are, and the rest gets new values. */
 void cover_begin(Cover *c)
 PROMISE(needs(COVER(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
@@ -48,6 +49,10 @@ PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 void cover_move(Cover *c, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 void cover_line(Cover *c, Point to)
+PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
+/* A line which isn't a part of a subpath. The sum of all of them has to be
+ * closed. */
+void cover_edge(Cover *c, Point from, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 /* Curves with one or two controls */
 void cover_quad(Cover *c, Point control, Point to)

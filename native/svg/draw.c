@@ -1,0 +1,843 @@
+/* Walk through the elements of a document, and draw them. */
+#include "scene.h"
+#include <stdlib.h>
+
+/* ---- Attributes ---- */
+
+double
+length_in(const Place *p, Length l, int way)
+{
+	const double w = p->width, h = p->height;
+	return l.relative ? l.value * (way == ACROSS ? w : way == DOWN ? h : sqrt((w * w + h * h) / 2)) : l.value;
+}
+
+int
+find_unit(const Scene *s, const Place *p, const Node *n, int name, int way, int box, double *v)
+{
+	const Attribute *a = find_attribute(s->document, n, name);
+	if (!a)
+		return 0;
+	Text t = text_of(s->document, a->value);
+	Length l;
+	if (!read_length(&t, p->style->all.size, &l) || !at_end(&t) || !(fabs(l.value) < 1e30))
+		return 0;
+	*v = box ? l.value : length_in(p, l, way);
+	return 1;
+}
+
+int
+find_length(const Scene *s, const Place *p, const Node *n, int name, int way, double *v)
+{
+	return find_unit(s, p, n, name, way, 0, v);
+}
+
+int
+find_number(const Scene *s, const Node *n, int name, double *v)
+{
+	const Attribute *a = find_attribute(s->document, n, name);
+	if (!a)
+		return 0;
+	Text t = text_of(s->document, a->value);
+	double number;
+	if (!read_number(&t, &number) || !at_end(&t) || !(fabs(number) < 1e30))
+		return 0;
+	*v = number;
+	return 1;
+}
+
+int
+find_word(const Scene *s, const Node *n, int name, const char *words, int missing)
+{
+	const Attribute *a = find_attribute(s->document, n, name);
+	uint8_t which = (uint8_t) missing;
+	if (a)
+		choose(s->document, a->value, words, &which);
+	return which;
+}
+
+uint32_t
+find_link(const Scene *s, const Node *n)
+{
+	const Attribute *a = find_attribute(s->document, n, A_HREF);
+	if (!a)
+		return 0;
+	Text t = text_of(s->document, a->value);
+	skip_spaces(&t);
+	if (!skip(&t, '#'))
+		return 0;
+	size_t end = t.length;
+	while (end > t.at && is_space((uint8_t) t.data[end - 1]))
+		end--;
+	return node_named(s->document, (Range) { (uint32_t) t.at, (uint32_t) (end - t.at) });
+}
+
+int
+find_transform(const Scene *s, const Node *n, int name, Transform *m)
+{
+	const Attribute *a = find_attribute(s->document, n, name);
+	if (!a)
+		return 0;
+	Text t = text_of(s->document, a->value);
+	return read_transform(&t, m);
+}
+
+int
+find_view_box(const Scene *s, const Node *n, Box *box)
+{
+	const Attribute *a = find_attribute(s->document, n, A_VIEW_BOX);
+	if (!a)
+		return 0;
+	Text t = text_of(s->document, a->value);
+	double x, y, w, h;
+	if (!read_item(&t, &x) || !read_item(&t, &y) || !read_item(&t, &w) || !read_item(&t, &h) || !(w > 0 && h > 0))
+		return 0;
+	*box = (Box) { x, y, x + w, y + h };
+	return box->right > x && box->bottom > y && box->right < 1e30 && box->bottom < 1e30;
+}
+
+/* The place of an alignment like xMidYMin in one direction: 0, 1 or 2 */
+static int
+read_alignment(Text *t)
+{
+	const int first = SKIP_WORD(t, "Min"), last = !first && SKIP_WORD(t, "Max");
+	if (!first && !last)
+		SKIP_WORD(t, "Mid");
+	return first ? 0 : last ? 2 : 1;
+}
+
+Transform
+fit_view_box(const Scene *s, const Node *n, const Box *box, double width, double height)
+{
+	const double w = box->right - box->left, h = box->bottom - box->top, across = width / w, down = height / h;
+	const Attribute *a = find_attribute(s->document, n, A_PRESERVE_ASPECT_RATIO);
+	int x = 1, y = 1, slice = 0;
+	if (a) {
+		Text t = text_of(s->document, a->value);
+		skip_spaces(&t);
+		if (SKIP_WORD(&t, "defer"))
+			skip_spaces(&t);
+		if (SKIP_WORD(&t, "none"))
+			return (Transform) { across, 0, 0, down, -box->left * across, -box->top * down };
+		if (skip(&t, 'x'))
+			x = read_alignment(&t);
+		if (skip(&t, 'Y'))
+			y = read_alignment(&t);
+		skip_spaces(&t);
+		slice = SKIP_WORD(&t, "slice");
+	}
+	const double scale = slice ? fmax(across, down) : fmin(across, down);
+	return (Transform) {
+		scale, 0, 0, scale, (width - w * scale) * x / 2 - box->left * scale, (height - h * scale) * y / 2 - box->top * scale,
+	};
+}
+
+Transform
+box_transform(const Box *b)
+{
+	return (Transform) { b->right - b->left, 0, 0, b->bottom - b->top, b->left, b->top };
+}
+
+int
+invert(const Transform *m, Transform *inverse)
+{
+	const double area = m->a * m->d - m->b * m->c;
+	if (!(fabs(area) > 1e-300 && fabs(area) < 1e300))
+		return 0;
+	const double a = m->d / area, b = -m->b / area, c = -m->c / area, d = m->a / area;
+	*inverse = (Transform) { a, b, c, d, -(a * m->e + c * m->f), -(b * m->e + d * m->f) };
+	return 1;
+}
+
+int
+applies(const Scene *s, const Node *n)
+{
+	const Document *d = s->document;
+	if (find_attribute(d, n, A_REQUIRED_EXTENSIONS))
+		return 0;
+	const Attribute *features = find_attribute(d, n, A_REQUIRED_FEATURES);
+	if (features) {
+		Text t = text_of(d, features->value);
+		while (!at_end(&t)) {
+			static const char known[] = " SVGDOM-static SVG-static CoreAttribute Structure BasicStructure ContainerAttribute "
+				"ConditionalProcessing Image Style Shape Text BasicText PaintAttribute BasicPaintAttribute OpacityAttribute "
+				"GraphicsAttribute BasicGraphicsAttribute Marker Gradient Pattern Clip BasicClip Mask Filter BasicFilter "
+				"XlinkAttribute ";
+			char name[32] = " ";
+			size_t length = 1;
+			if (!SKIP_WORD(&t, "http://www.w3.org/TR/SVG11/feature#"))
+				return 0;
+			for (int c; (c = next_of(&t)) >= 0 && !is_space(c); t.at++)
+				if (length < sizeof(name) - 2)
+					name[length++] = (char) c;
+			name[length] = ' ';
+			name[length + 1] = 0;
+			if (!strstr(known, name))
+				return 0;
+		}
+	}
+	const Attribute *languages = find_attribute(d, n, A_SYSTEM_LANGUAGE);
+	if (!languages)
+		return 1;
+	Text t = text_of(d, languages->value);
+	while (!at_end(&t)) {
+		if (SKIP_WORD(&t, "en") && (next_of(&t) == '-' || next_of(&t) == ',' || at_end(&t)))
+			return 1;
+		while (next_of(&t) >= 0 && !skip(&t, ','))
+			t.at++;
+	}
+	return 0;
+}
+
+/* ---- The walk ---- */
+
+void
+fail(Scene *s, int status)
+{
+	if (!s->status)
+		s->status = status;
+}
+
+int
+enter(Scene *s, uint32_t number)
+{
+	if (s->status || number >= s->document->count || s->busy[number] & s->mark)
+		return 0;
+	if (s->depth == MOST_DEPTH || !s->work) {
+		fail(s, 413);
+		return 0;
+	}
+	s->busy[number] |= s->mark;
+	s->depth++;
+	s->work--;
+	return 1;
+}
+
+void
+leave(Scene *s, uint32_t number)
+{
+	s->busy[number] &= (uint8_t) ~s->mark;
+	s->depth--;
+}
+
+void
+style_in(const Scene *s, uint32_t outer, const Style *given, uint32_t number, Style *style)
+{
+	uint32_t between[MOST_OPEN];
+	int depth = 0;
+	for (uint32_t i = number; i && i != outer && depth < MOST_OPEN; i = node_at(s->document, i)->parent)
+		between[depth++] = i;
+	Style parent = *given;
+	*style = parent;
+	while (depth) {
+		find_style(s->sheet, s->document, between[--depth], &parent, style);
+		parent = *style;
+	}
+}
+
+void
+style_of(const Scene *s, uint32_t number, Style *style)
+{
+	style_in(s, 0, &initial_style, number, style);
+}
+
+void
+move_place(Place *p)
+{
+	const Style *style = p->style;
+	Transform m = style->transform;
+	if (style->has_origin) {
+		const double x = length_in(p, style->origin[0], ACROSS), y = length_in(p, style->origin[1], DOWN);
+		m.e += x - (m.a * x + m.c * y);
+		m.f += y - (m.b * x + m.d * y);
+	}
+	p->matrix = combine(&p->matrix, &m);
+}
+
+static void
+move_by(Place *p, double x, double y)
+{
+	const Transform m = { 1, 0, 0, 1, x, y };
+	p->matrix = combine(&p->matrix, &m);
+}
+
+/* ---- Clipping ---- */
+
+/* The area of a box, if its edges are between pixels. Edges outside of `all`
+ * don't matter. */
+static int
+is_area(const Transform *m, const Box *box, Area all, Area *area)
+{
+	if ((m->b || m->c) && (m->a || m->d))
+		return 0;
+	const Box b = move_box(m, box);
+	const double low[2] = { b.left, b.top }, high[2] = { b.right, b.bottom };
+	const int first[2] = { all.left, all.top }, last[2] = { all.right, all.bottom };
+	int from[2], to[2];
+	for (int i = 0; i < 2; i++) {
+		const double start = floor(low[i] + 0.5), end = floor(high[i] + 0.5);
+		if (!(low[i] < last[i] && high[i] > first[i])) {
+			*area = (Area) { 0, 0, 0, 0 };
+			return 1;
+		}
+		from[i] = low[i] <= first[i] ? first[i] : (int) start;
+		to[i] = high[i] >= last[i] ? last[i] : (int) end;
+		if ((low[i] > first[i] && fabs(low[i] - start) > 1 / 256.) || (high[i] < last[i] && fabs(high[i] - end) > 1 / 256.))
+			return 0;
+	}
+	*area = (Area) { from[0], from[1], to[0], to[1] };
+	return 1;
+}
+
+static void
+draw_viewport(Scene *s, Target *t, uint32_t number, const Place *place)
+{
+	const int kind = node_at(s->document, number)->kind;
+	if (kind == E_SVG || kind == E_SYMBOL)
+		draw_group(s, t, number, place);
+	else
+		draw_children(s, t, number, place);
+}
+
+void
+draw_inside(Scene *s, Target *t, const Place *around, const Box *box, uint32_t number, const Place *place)
+{
+	if (!t->canvas) {
+		Target inner = { .object = nowhere, .drawn = nowhere };
+		draw_viewport(s, &inner, number, place);
+		const Box limits = move_box(&around->matrix, box);
+		add_box(&t->object, &inner.object);
+		inner.drawn.left = fmax(inner.drawn.left, limits.left);
+		inner.drawn.top = fmax(inner.drawn.top, limits.top);
+		inner.drawn.right = fmin(inner.drawn.right, limits.right);
+		inner.drawn.bottom = fmin(inner.drawn.bottom, limits.bottom);
+		add_box(&t->drawn, &inner.drawn);
+		return;
+	}
+	const Area all = t->canvas->open;
+	Area area;
+	if (is_area(&around->matrix, box, all, &area)) {
+		if (no_area(area))
+			return;
+		t->canvas->open = area;
+		draw_viewport(s, t, number, place);
+		t->canvas->open = all;
+		return;
+	}
+	const Box moved = move_box(&around->matrix, box);
+	area = common_area(area_of(&moved), all);
+	if (no_area(area))
+		return;
+	Canvas layer, shape = { 0 };
+	Outline edge = { 0 };
+	outline_box(&edge, box->left, box->top, box->right - box->left, box->bottom - box->top, 0, 0);
+	if (open_canvas(&layer, area) && open_canvas(&shape, area) && !edge.failed) {
+		Target inner = { .canvas = &layer, .clip = t->clip };
+		draw_viewport(s, &inner, number, place);
+		const Ink black = { .kind = INK_COLOR, .color = 255u << 24 };
+		paint(&shape, &s->brush, &(Shape) { .outline = &edge, .place = around->matrix }, &black);
+		clip_canvas(&layer, &shape);
+		add_canvas(t->canvas, &layer, 255, BLEND_NORMAL);
+	} else {
+		fail(s, 413);
+	}
+	close_outline(&edge);
+	close_canvas(&shape);
+	close_canvas(&layer);
+}
+
+static void
+clear_canvas(Canvas *c)
+{
+	memset(c->pixels, 0, sizeof(uint32_t) * (size_t) (c->all.right - c->all.left) * (size_t) (c->all.bottom - c->all.top));
+}
+
+/* The space of a clip path. Returns whether there is one. */
+static int
+place_clip(const Scene *s, uint32_t clip, const Place *here, const Box *object, Style *style, Place *place)
+{
+	style_of(s, clip, style);
+	*place = *here;
+	place->style = style;
+	place->opacity = 1;
+	if (style->flat)
+		return 0;
+	move_place(place);
+	if (find_word(s, node_at(s->document, clip), A_CLIP_PATH_UNITS, "userSpaceOnUse objectBoundingBox", 0)) {
+		if (!(object->right > object->left && object->bottom > object->top))
+			return 0;
+		const Transform m = box_transform(object);
+		place->matrix = combine(&place->matrix, &m);
+	}
+	return 1;
+}
+
+/* Leave only the pixels that are inside of a clip path. */
+static void
+clip_layer(Scene *s, Canvas *layer, uint32_t clip, const Place *here, const Box *object)
+{
+	Style style;
+	Place place;
+	if (!enter(s, clip))
+		return;
+	if (place_clip(s, clip, here, object, &style, &place)) {
+		Canvas shape;
+		if (open_canvas(&shape, layer->all)) {
+			Target t = { .canvas = &shape, .clip = 1 };
+			draw_children(s, &t, clip, &place);
+			if (node_at(s->document, style.clip)->kind == E_CLIP_PATH)
+				clip_layer(s, &shape, style.clip, here, object);
+			clip_canvas(layer, &shape);
+		} else {
+			fail(s, 413);
+		}
+		close_canvas(&shape);
+	} else {
+		clear_canvas(layer);
+	}
+	leave(s, clip);
+}
+
+/* Multiply a layer by the brightness or the alpha of a mask. */
+static void
+mask_layer(Scene *s, Canvas *layer, uint32_t mask, const Place *here, const Box *object)
+{
+	const Node *n = node_at(s->document, mask);
+	if (n->kind != E_MASK) {
+		clear_canvas(layer);
+		return;
+	}
+	if (!enter(s, mask))
+		return;
+	Style style;
+	style_of(s, mask, &style);
+	Place place = *here;
+	place.style = &style;
+	place.opacity = 1;
+	const int box = !find_word(s, n, A_MASK_UNITS, "objectBoundingBox userSpaceOnUse", 0);
+	const int scaled = find_word(s, n, A_MASK_CONTENT_UNITS, "userSpaceOnUse objectBoundingBox", 0);
+	const double w = object->right - object->left, h = object->bottom - object->top;
+	const double wide = box ? 1 : place.width, high = box ? 1 : place.height;
+	double x = -0.1 * wide, y = -0.1 * high, width = 1.2 * wide, height = 1.2 * high;
+	find_unit(s, &place, n, A_X, ACROSS, box, &x);
+	find_unit(s, &place, n, A_Y, DOWN, box, &y);
+	find_unit(s, &place, n, A_WIDTH, ACROSS, box, &width);
+	find_unit(s, &place, n, A_HEIGHT, DOWN, box, &height);
+	Canvas shape = { 0 };
+	if (width > 0 && height > 0 && ((!box && !scaled) || (w > 0 && h > 0))) {
+		Box region = { x, y, x + width, y + height };
+		if (box)
+			region = (Box) { object->left + x * w, object->top + y * h, object->left + (x + width) * w, object->top + (y + height) * h };
+		if (scaled) {
+			const Transform m = box_transform(object);
+			place.matrix = combine(&place.matrix, &m);
+		}
+		const Box moved = move_box(&here->matrix, &region);
+		if (open_canvas(&shape, common_area(area_of(&moved), layer->all))) {
+			Target t = { .canvas = &shape };
+			draw_inside(s, &t, here, &region, mask, &place);
+			if (!style.by_alpha)
+				make_mask(&shape, style.all.linear);
+			if (style.mask)
+				mask_layer(s, &shape, style.mask, here, object);
+			clip_canvas(layer, &shape);
+		} else {
+			fail(s, 413);
+		}
+	} else {
+		clear_canvas(layer);
+	}
+	close_canvas(&shape);
+	leave(s, mask);
+}
+
+/* ---- Elements ---- */
+
+int
+outline_shape(const Scene *s, const Node *n, const Place *p, Outline *o)
+{
+	double x = 0, y = 0, w = 0, h = 0, rx = -1, ry = -1;
+	switch (n->kind) {
+	case E_PATH: {
+		const Attribute *a = find_attribute(s->document, n, A_D);
+		if (a)
+			outline_path(o, text_of(s->document, a->value));
+		break;
+	}
+	case E_RECT:
+		find_length(s, p, n, A_X, ACROSS, &x);
+		find_length(s, p, n, A_Y, DOWN, &y);
+		find_length(s, p, n, A_WIDTH, ACROSS, &w);
+		find_length(s, p, n, A_HEIGHT, DOWN, &h);
+		find_length(s, p, n, A_RX, ACROSS, &rx);
+		find_length(s, p, n, A_RY, DOWN, &ry);
+		if (w > 0 && h > 0)
+			outline_box(o, x, y, w, h, rx < 0 ? fmax(ry, 0) : rx, ry < 0 ? fmax(rx, 0) : ry);
+		break;
+	case E_CIRCLE:
+	case E_ELLIPSE:
+		find_length(s, p, n, A_CX, ACROSS, &x);
+		find_length(s, p, n, A_CY, DOWN, &y);
+		if (n->kind == E_CIRCLE) {
+			find_length(s, p, n, A_R, ALONG, &rx);
+		} else {
+			find_length(s, p, n, A_RX, ACROSS, &rx);
+			find_length(s, p, n, A_RY, DOWN, &ry);
+		}
+		rx = rx < 0 ? ry : rx;
+		ry = ry < 0 ? rx : ry;
+		if (rx > 0 && ry > 0)
+			outline_ellipse(o, (Point) { x, y }, rx, ry);
+		break;
+	case E_LINE:
+		find_length(s, p, n, A_X1, ACROSS, &x);
+		find_length(s, p, n, A_Y1, DOWN, &y);
+		find_length(s, p, n, A_X2, ACROSS, &w);
+		find_length(s, p, n, A_Y2, DOWN, &h);
+		outline_step(o, PATH_MOVE, &(Point) { x, y });
+		outline_step(o, PATH_LINE, &(Point) { w, h });
+		break;
+	default: {
+		const Attribute *a = find_attribute(s->document, n, A_POINTS);
+		if (!a)
+			break;
+		Text t = text_of(s->document, a->value);
+		Point at;
+		while (read_item(&t, &at.x) && read_item(&t, &at.y))
+			outline_step(o, o->count ? PATH_LINE : PATH_MOVE, &at);
+		if (n->kind == E_POLYGON && o->count > 1)
+			outline_step(o, PATH_CLOSE, NULL);
+	}
+	}
+	return o->count > 1;
+}
+
+int
+find_stroke(const Scene *s, const Place *p, Stroke *line, double *dashes)
+{
+	const Style *style = p->style;
+	*line = (Stroke) {
+		.radius = length_in(p, style->all.width, ALONG) / 2, .cap = style->all.cap, .join = style->all.join,
+		.miter_limit = fmax(style->all.miter_limit, 1), .dashes = dashes, .offset = length_in(p, style->all.dash_offset, ALONG),
+	};
+	if (!(line->radius > 0 && line->radius < 1e30))
+		return 0;
+	Text t = text_of(s->document, style->all.dashes);
+	double sum = 0;
+	Length l;
+	int count = 0;
+	while (count < MOST_DASHES / 2 && read_length(&t, style->all.dash_size, &l)) {
+		const double v = length_in(p, l, ALONG);
+		if (!(v >= 0 && v < 1e30))
+			return 1;
+		dashes[count++] = v;
+		sum += v;
+		skip_spaces(&t);
+		skip(&t, ',');
+	}
+	if (!at_end(&t) || !(sum > 0))
+		return 1;
+	/* An odd number of them is repeated. */
+	if (count & 1) {
+		memcpy(dashes + count, dashes, sizeof(double) * (size_t) count);
+		count *= 2;
+	}
+	line->count = count;
+	return 1;
+}
+
+/* Adapt dashes to the length that the author gives for a path. */
+static void
+fit_dashes(const Scene *s, const Outline *o, const Node *n, double precision, Stroke *line, double *dashes)
+{
+	double given;
+	if (!line->count || !find_number(s, n, A_PATH_LENGTH, &given) || given < 0)
+		return;
+	const double length = outline_length(o, precision);
+	if (given > 0) {
+		for (int i = 0; i < line->count; i++)
+			dashes[i] *= length / given;
+		line->offset *= length / given;
+		return;
+	}
+	/* All dashes and gaps are endless, so only the first one matters. */
+	int first = 0;
+	while (first < line->count - 1 && !(dashes[first] > 0))
+		first++;
+	line->offset = 0;
+	line->count = first & 1 ? 2 : 0;
+	dashes[0] = 0;
+	dashes[1] = length + 1;
+}
+
+static int
+has_markers(const Style *style, const Node *shape)
+{
+	return shape && (style->all.markers[0] || style->all.markers[1] || style->all.markers[2]);
+}
+
+void
+draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box *object, const Node *shape)
+{
+	const Style *style = here->style;
+	double dashes[MOST_DASHES];
+	Stroke line = { 0 };
+	const int lined = !t->clip && style->all.stroke.kind != PAINT_NONE && find_stroke(s, here, &line, dashes);
+	const double width = length_in(here, style->all.width, ALONG);
+	if (!t->canvas) {
+		Box box = outline_bounds(o, &here->matrix);
+		add_box(&t->object, &box);
+		if (lined && !is_empty(&box)) {
+			const double reach = stroke_reach(&line);
+			const double x = reach * hypot(here->matrix.a, here->matrix.c), y = reach * hypot(here->matrix.b, here->matrix.d);
+			box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
+		}
+		add_box(&t->drawn, &box);
+		if (has_markers(style, shape) && !t->clip)
+			draw_markers(s, t, o, here, object, width);
+		return;
+	}
+	if (!style->all.visible)
+		return;
+	Shape area = { .outline = o, .place = here->matrix, .crisp = style->all.crisp };
+	if (t->clip) {
+		area.even_odd = style->all.clip_even_odd;
+		paint(t->canvas, &s->brush, &area, &(Ink) { .kind = INK_COLOR, .color = 255u << 24 });
+		return;
+	}
+	for (int i = 0; i < 3; i++) {
+		Ink ink;
+		switch (style->all.order[i]) {
+		case ORDER_FILL:
+			area.line = NULL;
+			area.even_odd = style->all.fill_even_odd;
+			if (style->all.fill.kind != PAINT_NONE && object->right > object->left && object->bottom > object->top) {
+				if (open_ink(s, &style->all.fill, here, object, style->all.fill_opacity * here->opacity, &ink))
+					paint(t->canvas, &s->brush, &area, &ink);
+				close_ink(&ink);
+			}
+			break;
+		case ORDER_STROKE:
+			if (!lined)
+				break;
+			if (shape)
+				fit_dashes(s, o, shape, 1 / fmax(scale_across(&here->matrix), scale_down(&here->matrix)), &line, dashes);
+			area.line = &line;
+			area.even_odd = 0;
+			if (open_ink(s, &style->all.stroke, here, object, style->all.stroke_opacity * here->opacity, &ink))
+				paint(t->canvas, &s->brush, &area, &ink);
+			close_ink(&ink);
+			break;
+		default:
+			if (has_markers(style, shape))
+				draw_markers(s, t, o, here, object, width);
+		}
+	}
+}
+
+static void
+draw_shape(Scene *s, Target *t, const Node *n, const Place *here)
+{
+	Outline o = { 0 };
+	if (outline_shape(s, n, here, &o)) {
+		const Box object = outline_bounds(&o, &unchanged);
+		draw_outline(s, t, &o, here, &object, n);
+	}
+	if (o.failed)
+		fail(s, 413);
+	close_outline(&o);
+}
+
+/* An svg or a symbol, which `use` can give another size */
+static void
+draw_svg(Scene *s, Target *t, uint32_t number, const Place *here, const Node *use)
+{
+	const Node *n = node_at(s->document, number);
+	double x = 0, y = 0, w = here->width, h = here->height;
+	find_length(s, here, n, A_X, ACROSS, &x);
+	find_length(s, here, n, A_Y, DOWN, &y);
+	find_length(s, here, n, A_WIDTH, ACROSS, &w);
+	find_length(s, here, n, A_HEIGHT, DOWN, &h);
+	if (use) {
+		find_length(s, here, use, A_WIDTH, ACROSS, &w);
+		find_length(s, here, use, A_HEIGHT, DOWN, &h);
+	}
+	if (!(w > 0 && h > 0))
+		return;
+	Place inside = *here;
+	inside.width = w;
+	inside.height = h;
+	move_by(&inside, x, y);
+	Box view;
+	if (find_view_box(s, n, &view)) {
+		const Transform m = fit_view_box(s, n, &view, w, h);
+		inside.matrix = combine(&inside.matrix, &m);
+		inside.width = view.right - view.left;
+		inside.height = view.bottom - view.top;
+	}
+	if (here->style->overflows)
+		draw_group(s, t, number, &inside);
+	else
+		draw_inside(s, t, here, &(Box) { x, y, x + w, y + h }, number, &inside);
+}
+
+static void
+draw_use(Scene *s, Target *t, uint32_t number, const Place *here)
+{
+	const Document *d = s->document;
+	const Node *use = node_at(d, number);
+	const uint32_t link = find_link(s, use);
+	const Node *n = node_at(d, link);
+	const Context context = { .place = *here, .node = number };
+	Place place = *here;
+	place.context = &context;
+	if (n->kind != E_SVG && n->kind != E_SYMBOL) {
+		draw_element(s, t, link, &place);
+		return;
+	}
+	if (t->clip || !enter(s, link))
+		return;
+	Style style;
+	find_style(s->sheet, d, link, here->style, &style);
+	/* As in SVG 1.1, a symbol has no transform of its own. */
+	const int moves = n->kind == E_SVG;
+	if (!style.hidden && !(moves && style.flat) && applies(s, n)) {
+		place.style = &style;
+		if (moves)
+			move_place(&place);
+		draw_svg(s, t, link, &place, use);
+	}
+	leave(s, link);
+}
+
+void
+draw_children(Scene *s, Target *t, uint32_t number, const Place *place)
+{
+	const Document *d = s->document;
+	for (uint32_t i = node_at(d, number)->child; i && !s->status; i = node_at(d, i)->next)
+		draw_element(s, t, i, place);
+}
+
+/* An element without its effects as a whole */
+static void
+draw_content(Scene *s, Target *t, uint32_t number, const Place *here)
+{
+	const Document *d = s->document;
+	const Node *n = node_at(d, number);
+	if (is_shape(n->kind)) {
+		draw_shape(s, t, n, here);
+	} else if (n->kind == E_USE) {
+		draw_use(s, t, number, here);
+	} else if (n->kind == E_SWITCH) {
+		uint32_t i = n->child;
+		while (i && (node_at(d, i)->kind == E_WORDS || !applies(s, node_at(d, i))))
+			i = node_at(d, i)->next;
+		if (i)
+			draw_element(s, t, i, here);
+	} else if (n->kind == E_TEXT) {
+		draw_text(s, t, number, here);
+	} else if (n->kind == E_IMAGE) {
+		draw_image(s, t, number, here);
+	} else {
+		draw_children(s, t, number, here);
+	}
+}
+
+Box
+context_box(Scene *s, const Context *c)
+{
+	if (!c->node)
+		return c->object;
+	/* This element is being drawn, so it needs other marks. */
+	const uint8_t mark = s->mark;
+	const int depth = s->depth;
+	Target size = { .object = nowhere, .drawn = nowhere };
+	Place alone = c->place;
+	alone.matrix = unchanged;
+	s->mark = 2;
+	s->depth = 0;
+	draw_content(s, &size, c->node, &alone);
+	s->mark = mark;
+	s->depth = depth;
+	return size.object;
+}
+
+/* Whether an element is drawn with only one fill or line */
+static int
+is_single(const Style *style, const Node *n)
+{
+	return is_shape(n->kind) && !has_markers(style, n) && (style->all.fill.kind == PAINT_NONE) != (style->all.stroke.kind == PAINT_NONE);
+}
+
+void
+draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
+{
+	const Style *style = here->style;
+	const Node *n = node_at(s->document, number);
+	const uint32_t clip = node_at(s->document, style->clip)->kind == E_CLIP_PATH ? style->clip : 0;
+	const int filtered = !t->clip && style->filter.length;
+	Place place = *here;
+	double opacity = t->clip ? 1 : style->opacity;
+	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(style, n)) {
+		place.opacity = opacity;
+		opacity = 1;
+	}
+	if (!clip && (t->clip || (opacity >= 1 && !style->mask && !filtered && !style->blend && !style->isolated))) {
+		draw_content(s, t, number, &place);
+		return;
+	}
+	Target size = { .clip = t->clip, .object = nowhere, .drawn = nowhere };
+	Place alone = place;
+	alone.matrix = unchanged;
+	draw_content(s, &size, number, &alone);
+	if (!t->canvas) {
+		const Box object = move_box(&here->matrix, &size.object), drawn = move_box(&here->matrix, &size.drawn);
+		add_box(&t->object, &object);
+		add_box(&t->drawn, &drawn);
+		return;
+	}
+	const Box moved = move_box(&here->matrix, &size.drawn);
+	const Area area = common_area(area_of(&moved), t->canvas->open);
+	if (no_area(area) || !(opacity > 0) || s->status)
+		return;
+	Canvas layer;
+	if (open_canvas(&layer, area)) {
+		Target inner = { .canvas = &layer, .clip = t->clip };
+		draw_content(s, &inner, number, &place);
+		if (clip)
+			clip_layer(s, &layer, clip, here, &size.object);
+		if (style->mask && !t->clip)
+			mask_layer(s, &layer, style->mask, here, &size.object);
+		add_canvas(t->canvas, &layer, (uint32_t) limited(opacity * 255 + 0.5, 255), t->clip ? BLEND_NORMAL : style->blend);
+	} else {
+		fail(s, 413);
+	}
+	close_canvas(&layer);
+}
+
+void
+draw_element(Scene *s, Target *t, uint32_t number, const Place *outside)
+{
+	const Node *n = node_at(s->document, number);
+	const int kind = n->kind, simple = is_shape(kind) || kind == E_TEXT || kind == E_USE;
+	if (!(simple || (!t->clip && (kind == E_G || kind == E_A || kind == E_SVG || kind == E_SWITCH || kind == E_IMAGE))) || !enter(s, number))
+		return;
+	Style style;
+	find_style(s->sheet, s->document, number, outside->style, &style);
+	if (!style.hidden && !style.flat && applies(s, n)) {
+		Place here = *outside;
+		here.style = &style;
+		here.opacity = 1;
+		move_place(&here);
+		if (kind == E_USE) {
+			double x = 0, y = 0;
+			find_length(s, &here, n, A_X, ACROSS, &x);
+			find_length(s, &here, n, A_Y, DOWN, &y);
+			move_by(&here, x, y);
+		}
+		if (kind == E_SVG)
+			draw_svg(s, t, number, &here, NULL);
+		else
+			draw_group(s, t, number, &here);
+	}
+	leave(s, number);
+}
