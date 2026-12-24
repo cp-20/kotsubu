@@ -53,6 +53,19 @@ def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light �
     group.isEmpty || distance value.toNat mean ≤ 0.52) groups &&
   plane.calm (groups.map fun group => if group.isEmpty then none else some group)
 
+/-- A group without pixels that count. Nobody sees its color, but a decoder with smooth steps mixes it
+    into the pixels next to it. So this color has to lie between two others that count: those
+    in the same 8 × 8 pixels, or in the same macroblock if there are none so close. -/
+def blends (plane : Grid UInt8) (groups : Grid (List Wanted)) : Bool :=
+  let count : Grid Bool := groups.map (!·.isEmpty)
+  -- The values that count in the square with `side` × `side` of them around this one
+  let near (side x y : Nat) : List UInt8 := (List.range (side * side)).filterMap fun i =>
+    let (x, y) := (x / side * side + i % side, y / side * side + i / side)
+    if count.at x y then some (plane.at x y) else none
+  everywhere plane.w plane.h fun x y =>
+    let others := if (near 4 x y).isEmpty then near 8 x y else near 4 x y
+    count.at x y || others.isEmpty || (others.any (· ≤ plane.at x y) && others.any (plane.at x y ≤ ·))
+
 /-- Are all levels of a square right for this plane of the source, which has all of its values? -/
 def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
   match planes[piece.plane]? with
@@ -85,8 +98,10 @@ def Video.claims (v : Video) (want : Reduced) (keeps : Nat → Nat → Bool) (ta
    | .pixels p =>
      let pixels := seen (.make p.w p.h fun x y => if keeps x y then default else p.at x y)
      ("its planes stand for the pixels", match targets with
-       | [y, cb, cr] => stands y (groups pixels 1) (·.ycc.video.y) &&
-         stands cb (groups pixels 2) (·.ycc.video.cb) && stands cr (groups pixels 2) (·.ycc.video.cr)
+       | [y, cb, cr] =>
+         let colors := groups pixels 2
+         stands y (groups pixels 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
+         blends cb colors && blends cr colors
        | _ => false)
    | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [16, 8, 8]),
    ("each level is right", (List.range v.macroblocks.h).all fun row => (List.range v.macroblocks.w).all fun column =>

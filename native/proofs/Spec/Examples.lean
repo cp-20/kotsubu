@@ -571,6 +571,24 @@ def noticed (blue : UInt8) : Bool :=
   stands (plain 1 1 blue) (plain 1 1 ((groups (seen p) 2).at 0 0)) (·.ycc.video.cb)
 #guard noticed 95 && !noticed 90 && !noticed 165
 
+/-- A macroblock that only shows a quarter. The colors of the others get into the pixels at its edge. -/
+def corner (hidden : UInt8) : List String :=
+  let p : Picture := .make 16 16 fun x y => if x < 8 && y < 8 then gray 130 else default
+  let u : Grid UInt8 := .make 8 8 fun x y => if x < 4 && y < 4 then 128 else hidden
+  let block := flat 99 128 128 128
+  let predictions := block.predictions.mapIdx fun i square => if 16 < i && i < 20 then .replicate 16 hidden.toNat else square
+  coded 99 p [{ block with predictions }] [plain 16 16 128, u, plain 8 8 128]
+#guard corner 128 = [] && corner 240 = ["its planes stand for the pixels"]
+
+/-- 2 × 2 pixels share a color. The first two groups here are red and blue, and nobody sees the others. -/
+def mixed (near far : UInt8) : Bool :=
+  let p : Picture := .make 16 16 fun x y =>
+    if y < 2 && x < 4 then (if x < 2 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩) else default
+  let cb : Grid UInt8 := .make 8 8 fun x y => if y = 0 && x < 2 then (if x = 0 then 90 else 240) else if x < 4 && y < 4 then near else far
+  let colors := groups (seen p) 2
+  stands cb colors (·.ycc.video.cb) && blends cb colors
+#guard mixed 90 240 && mixed 165 165 && !mixed 89 165 && !mixed 165 241
+
 /-- Two macroblocks. The left one is transparent, or not. Its neighbour uses its colors for
     pixels at the edge, so they matter in any case. -/
 def besides (hidden : Bool) (left : Macroblock) (u : UInt8) : List String :=
