@@ -536,7 +536,8 @@ known_attribute(const Document *d, const State *s, Range name)
 	const Text t = text_of(d, name);
 	if (!n || range_is(d, ((Range) { name.at, n }), "xml")) {
 		const int known = attribute_named(t.data + t.at, t.length - t.at);
-		return known < 0 && name.length > 5 && (!memcmp(t.data + t.at, "data-", 5) || !memcmp(t.data + t.at, "aria-", 5)) ? A_OTHER : known;
+		/* Longer names don't fit into `prefix`. */
+		return known < 0 && name.length > 5 && name.length <= UINT16_MAX && (!memcmp(t.data + t.at, "data-", 5) || !memcmp(t.data + t.at, "aria-", 5)) ? A_OTHER : known;
 	}
 	if (!range_is(d, ((Range) { name.at + n + 1, name.length - n - 1 }), "href") || bound(d, s, (Range) { name.at, n }) != XLINK)
 		return -1;
