@@ -228,28 +228,21 @@ def rare(photo):
         (max(largest(photo)) > 2 or largest(photo) != [first["across"], first["down"]]))
 
 
-# What our package does with some valid files. It refuses those with certain warnings of libjpeg.
-REFUSED = {
-    "Warning: unknown JFIF": "refuses files with another major version of JFIF",
-    "Unknown Adobe": "refuses files with an unknown transform in Adobe's segment",
-    "Invalid SOS": "refuses sequential scans whose Se isn't 63",
-}
+# Libjpeg has these warnings for valid files, too.
+WARNINGS = "Warning: unknown JFIF", "Unknown Adobe", "Invalid SOS"
+# What our package does with some valid files
 LATE = "turns inks around if an Adobe segment comes behind the first one of several scans"
 OVERFLOWN = "shows samples wrongly that are more than 4 * 256 from the middle, if its own reader reads them"
 # This is a valid file of an unsupported kind, so there should be an error.
 IGNORED = "ignores another height behind the first scan (DNL)"
 # How many files show it
-KNOWN = dict.fromkeys([*REFUSED.values(), LATE, OVERFLOWN, IGNORED], 0)
+KNOWN = dict.fromkeys([LATE, OVERFLOWN, IGNORED], 0)
 
 
 def known_difference(movie, theirs, ours):
     """Which one of them explains the result of our package? None if nothing has to be explained."""
     p, turn = photo(movie), movie["orientation"]
-    for warning, reason in REFUSED.items():
-        if any(w.startswith(warning) for w in theirs["warnings"]):
-            assert ours.get("error") == "DECODE_FAILED", ours
-            return reason
-    assert not theirs["warnings"], theirs["warnings"]
+    assert all(w.startswith(WARNINGS) for w in theirs["warnings"]), theirs["warnings"]
     assert "data" in ours, ours
     pixels = decoded(ours)
     if pixels_distance(p, samples(p), pixels, turn) <= MOST:
@@ -350,15 +343,15 @@ def odd_files():
         ("steps with 16 bits in a progressive file with 8 bits", replaced(progressive, 0xdb, lambda s: steps_segment(0, steps[0], True)), False),
         ("a restart interval of 0", behind(baseline, 0xc0, segment(0xdd, b"\0\0")), False),
         ("a restart interval longer than the scan", behind(baseline, 0xc0, segment(0xdd, b"\xff\xff")), False),
-        ("Se is 0 instead of 63", replaced(baseline, 0xda, put(12, 0)), True),
+        ("Se is 0 instead of 63", replaced(baseline, 0xda, put(12, 0)), False),
         # The squares behind the edges also have such levels, although nobody sees them.
         ("all bits of the first levels, one after the other", fixed_file(color, steps, 2, [([0, 1, 2], 0, 0, 0, 13),
             *[([0, 1, 2], 0, 0, n + 1, n) for n in range(12, -1, -1)], *[([n], 1, 63, 0, 0) for n in range(3)]]), False),
         ("a sample is for 3 × 4 pixels, and there are more for a color", fixed_file(*fixed_picture([(1, 1), (3, 1), (1, 4)]), 0, SEQUENTIAL), False),
         ("a single pixel", fixed_file(*fixed_picture([(1, 1)] * 3, w=1, h=1), 0, SEQUENTIAL), False),
         ("4 × 2 pixels, and samples for 4 of them", fixed_file(*fixed_picture([(4, 1), (1, 1), (1, 1)], w=4, h=2), 0, SEQUENTIAL), False),
-        ("another major version of JFIF", behind(baseline, 0xd8, put(9, 2)(JFIF)), True),
-        ("an unknown transform in Adobe's segment", behind(baseline, 0xd8, adobe(9)), True),
+        ("another major version of JFIF", behind(baseline, 0xd8, put(9, 2)(JFIF)), False),
+        ("an unknown transform in Adobe's segment", behind(baseline, 0xd8, adobe(9)), False),
         ("an Adobe segment behind the first scan", behind(fixed_file(*fixed_picture([(1, 1)] * 4), 0, [([i], 0, 63, 0, 0) for i in range(4)]),
             0xda, adobe(0)), True),
         ("all scans behind the first one are missing", fixed_file(color, steps, 2, PROGRESSIVE[:1]), False),
@@ -635,6 +628,9 @@ UNNOTICED = {
     "no square has more levels than its scan", "a common end of squares is inside of a restart interval",
     "there is nothing behind the last square of a restart interval", "a restart marker is between two restart intervals",
 }
+# Our package also ignores warnings about these. Some cameras write a few bytes too many, and some old files
+# don't say that a scan has all levels.
+TOLERATED = UNNOTICED | {"each segment begins with a marker", "a sequential scan has all bits of all levels"}
 
 
 def verdict(movie):
@@ -650,7 +646,7 @@ def check_broken_files():
         assert verdict(movie) == rule, (rule, movie if verdict(movie) else "valid")
         if "error" not in theirs and not theirs["warnings"]:
             unnoticed.add(rule)
-        assert "error" in ours or rule in UNNOTICED, rule
+        assert "error" in ours or rule in TOLERATED, rule
         if "unsupported" in movie and "error" not in ours:
             assert rule == "a height that only comes behind the first scan", rule
             KNOWN[IGNORED] += 1

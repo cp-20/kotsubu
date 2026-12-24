@@ -8,9 +8,9 @@ import * as lite from "kotsubu/lite";
 import { animated, apng, apngOf, chunk, flat, movie, png, riff, squares, tiff } from "./inputs.mjs";
 
 // Two files give the same result.
-const same = async (file, other, options) => {
+const same = async (file, other, options, name) => {
     const [a, b] = await Promise.all([file, other].map(x => convert(x, options)));
-    assert(Buffer.from(a.data).equals(b.data));
+    assert(Buffer.from(a.data).equals(b.data), name);
 };
 const code = expected => error => error instanceof KotsubuError && error.code === expected;
 const info = async data => {
@@ -154,6 +154,20 @@ test("squares of a JPEG file can be much brighter than white", async () => {
 
 test("a progressive JPEG file can end after the averages of its squares", async () => {
     await same(squares([-60, 0, 60, 20, -20], { marker: progressive }), row([68, 128, 188, 148, 108]), { format: "png" });
+});
+
+test("a JPEG file can have harmless oddities", async () => {
+    const jfif = major => segment(0xe0, Buffer.from([...Buffer.from("JFIF\0"), major, 1, 0, 0, 1, 0, 1, 0, 0]));
+    const adobe = transform => segment(0xee, Buffer.from([...Buffer.from("Adobe"), 0, 100, 0, 0, 0, 0, transform]));
+    const behind = (file, n) => Buffer.concat([file.subarray(0, -2), Buffer.alloc(n, 1), file.subarray(-2)]);
+    // Libjpeg reads the last one from the start. Our own reader begins with the others.
+    for (const file of [flat.jpeg(60, 40), flat.progressive(60, 40), flat.rare(60, 40)]) for (const [name, odd] of Object.entries({
+        "another version of JFIF": jpegOf(file, jfif(2)), "an unknown transform of Adobe": jpegOf(file, adobe(9)),
+        "a byte behind the last scan": behind(file, 1), "99 bytes behind the last scan": behind(file, 99),
+    })) for (const options of [{ format: "png" }, { width: 30 }]) await same(odd, file, options, name);
+    // A sequential file has all levels, whatever the header of the scan says.
+    const file = squares([1, 2, 3]), end = file.indexOf(Buffer.from([255, 0xda])) + 8;
+    await same(Buffer.from(file).fill(0, end, end + 1), file, { format: "png" });
 });
 
 test("metadata of a JPEG file", async () => {

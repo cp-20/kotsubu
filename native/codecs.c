@@ -179,6 +179,7 @@ typedef struct {
 	struct jpeg_decompress_struct info;
 	const uint8_t *file;
 	JpegData data;
+	int adobe;                   /* Is there a segment of Adobe's programs? */
 } Jpeg;
 
 static void
@@ -192,9 +193,19 @@ jpeg_fail(j_common_ptr cinfo)
 static void
 jpeg_message(j_common_ptr cinfo, int level)
 {
-	/* Without its profile, the picture is still good. */
-	if (level < 0 && cinfo->err->msg_code != JWRN_BOGUS_ICC)
-		jpeg_fail(cinfo);
+	if (level >= 0)
+		return;
+	switch (cinfo->err->msg_code) {
+	case JWRN_BOGUS_ICC:         /* Without its profile, the picture is still good. */
+	/* These don't change what the picture is. Old files have strange versions, or
+	 * don't say that they have all levels. Some cameras write a few bytes too many. */
+	case JWRN_JFIF_MAJOR:
+	case JWRN_ADOBE_XFORM:
+	case JWRN_NOT_SEQUENTIAL:
+	case JWRN_EXTRANEOUS_DATA:
+		return;
+	}
+	jpeg_fail(cinfo);
 }
 
 static int
@@ -260,6 +271,8 @@ jpeg_options(Image *img, Jpeg *jpeg)
 	if (!jpeg->data.orientation)
 		jpeg->data.orientation = 1;
 	img->transpose = jpeg->data.orientation >= 5;
+	/* One behind the first scan is too late. */
+	jpeg->adobe = c->saw_Adobe_marker;
 	status = dimensions_limit(img, c->image_width, c->image_height, MOST_JPEG_PIXELS);
 	if (status)
 		return status;
@@ -297,8 +310,9 @@ jpeg_allocate(Image *img, Jpeg *jpeg)
 }
 
 static int
-jpeg_rows(Image *img, struct jpeg_decompress_struct *c)
+jpeg_rows(Image *img, Jpeg *jpeg)
 {
+	struct jpeg_decompress_struct *const c = &jpeg->info;
 	const int cmyk = c->num_components == 4;
 	const int extended = c->data_precision != 8 || c->master->lossless;
 	while (c->output_scanline < c->output_height) {
@@ -312,7 +326,7 @@ jpeg_rows(Image *img, struct jpeg_decompress_struct *c)
 		if (jpeg_read_scanlines(c, &row, 1) != 1)
 			return 422;
 		if (cmyk) {
-			unsigned inv = c->saw_Adobe_marker ? 0 : 255;
+			unsigned inv = jpeg->adobe ? 0 : 255;
 			for (unsigned i = 0; i < c->output_width; ++i) {
 				uint8_t *p = row + i * 4;
 				unsigned k = p[3] ^ inv, cyan = p[0] ^ inv;
@@ -344,7 +358,7 @@ read_jpeg(Image *img, Jpeg *jpeg)
 		return 422;
 	if ((status = jpeg_allocate(img, jpeg)))
 		return status;
-	return jpeg_rows(img, c);
+	return jpeg_rows(img, jpeg);
 }
 
 static void
