@@ -96,10 +96,10 @@ Measure your traffic before relying on a per-request limit.
 
 | Import | Reads | Writes |
 | --- | --- | --- |
-| `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF | WebP, JPEG, PNG |
-| `kotsubu` | Everything in lite plus APNG, SVG, BMP, AVIF and HEIC | Everything in lite plus AVIF and vector-only SVG optimization |
+| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP | WebP, JPEG, PNG |
+| `kotsubu` | Everything in lite plus SVG, AVIF and HEIC | Everything in lite plus AVIF and vector-only SVG optimization |
 
-Both entries support animated GIF and WebP input. Format support has
+Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
 uses them. The example Worker bundles about **1.91 MiB** with `kotsubu/lite`

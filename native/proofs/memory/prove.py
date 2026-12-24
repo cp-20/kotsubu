@@ -15,6 +15,7 @@ import argparse, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, t
 
 HERE = pathlib.Path(__file__).resolve().parent
 NATIVE = HERE.parent.parent
+BUILD = pathlib.Path(os.environ.get("BUILD_DIR", NATIVE.parent / "build/native")).resolve()
 
 # File, function, and the functions whose promises stand for them. Other calls
 # are part of the proof. Loops need LOOP, unless the number of passes is a
@@ -22,6 +23,29 @@ NATIVE = HERE.parent.parent
 END = "the end is within reach"
 PROOFS = [
     ("exif.c", "exif_orientation", []),
+    ("bmp.c", "read_field", []),
+    ("bmp.c", "read_table", []),
+    ("bmp.c", "read_bitmap", ["read_field", "read_table"]),
+    ("bmp.c", "read_row", []),
+    ("bmp.c", "read_runs", []),
+    ("bmp.c", "read_bitmap_pixels", ["read_row", "read_runs"]),
+    ("png-chunks.c", "chunk_matches", []),
+    ("png-chunks.c", "png_orientation", ["chunk_matches", "exif_orientation"]),
+    ("apng.c", "next_chunk", ["chunk_matches"]),
+    ("apng.c", "read_control", []),
+    ("apng.c", "read_start", ["next_chunk", "read_control"]),
+    ("apng.c", "data_size", ["next_chunk"]),
+    ("apng.c", "put", []),
+    ("apng.c", "end_chunk", ["put"]),
+    ("apng.c", "put_data", ["put"]),
+    ("apng.c", "still_file", ["put", "end_chunk", "put_data"]),
+    ("apng.c", "draw_frame", []),
+    ("apng.c", "remove_last", []),
+    ("apng.c", "save", []),
+    ("apng.c", "read_frame", ["next_chunk"]),
+    ("apng.c", "read_end", ["next_chunk"]),
+    ("apng.c", "apng_open", ["read_start", "png_orientation"]),
+    ("apng.c", "apng_next", ["read_frame", "data_size", "still_file", "remove_last", "save", "draw_frame", "read_end"]),
     ("svg/values.c", "skip_spaces", []),
     ("svg/values.c", "at_end", ["skip_spaces"]),
     ("svg/values.c", "skip_word", []),
@@ -69,8 +93,10 @@ def check_list():
     """Every promise that a proof relies on needs a proof too."""
     proven = {p[1] for p in PROOFS}
     missing = {name for p in PROOFS for name in p[2]} - proven
-    if missing or len(proven) < len(PROOFS):
+    if missing:
         raise SystemExit(f"Promises without a proof: {', '.join(sorted(missing))}")
+    if len(proven) < len(PROOFS):
+        raise SystemExit("Two functions in the list have the same name.")
 
 def prototype(source, name):
     """The types and names of the parameters"""
@@ -81,7 +107,8 @@ def prototype(source, name):
     return [p for p in parameters if p != "void"]
 
 def harness(file, name):
-    source = (NATIVE / file).read_text() + (NATIVE / file).with_suffix(".h").read_text()
+    files = [NATIVE / file, (NATIVE / file).with_suffix(".h")]
+    source = "".join(f.read_text() for f in files if f.exists())
     declared, given = [], []
     for p in prototype(source, name):
         kind, variable, array = re.fullmatch(r"(.*?)(\w+)((?:\[[^\]]*\])*)", p).groups()
@@ -104,7 +131,7 @@ def prove(job, options):
             except subprocess.TimeoutExpired:
                 return 1, "rror: it takes too long"
             return r.returncode, r.stdout + r.stderr
-        code, text = run("goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-I", HERE, "-I", NATIVE, "--function", "harness", "harness.c", HERE / "library.c", "-o", "a.goto")
+        code, text = run("goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-I", HERE, "-I", NATIVE, "-I", BUILD / "prefix/include", "--function", "harness", "harness.c", HERE / "library.c", "-o", "a.goto")
         if code:
             return name, False, text[-3000:], time.time() - start
         replace = [x for p in promised for x in ("--replace-call-with-contract", p)]

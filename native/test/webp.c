@@ -27,6 +27,14 @@ static unsigned kept, added, groups_size;
 #include "../webp-reader.c"
 #pragma clang diagnostic pop
 
+/* ---- What the reader needs from the other files ---- */
+
+int
+save_profile(Image *img, const uint8_t *profile, size_t size)
+{
+	return WebPDataCopy(&(WebPData) { profile, size }, &img->profile) ? 0 : 413;
+}
+
 /* ---- A writer that takes random decisions ---- */
 
 static uint8_t *file;
@@ -445,16 +453,22 @@ static long movies, blended;
 static void
 check_movie(int w, int h, int count)
 {
-	uint8_t *data = malloc(64), *to;
-	size_t size = 12 + 18 + 14;
-	uint8_t head[10] = { 18 }, loops[6] = { some(256), some(256), some(256), some(256), some(4), 0 };
+	uint8_t *data = malloc(256), *to;
+	const int profile = some(2) ? 1 + some(40) : 0, orientation = some(2) ? 1 + some(8) : 0;
+	uint8_t head[10] = { 18 | !!profile << 5 | !!orientation << 3 }, loops[6] = { some(256), some(256), some(256), some(256), some(4), 0 };
+	uint8_t colors[40], about[26] = { 'I', 'I', '*', 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, orientation };
+	for (int i = 0; i < profile; i++)
+		colors[i] = some(256);
 	head[4] = w - 1;
 	head[5] = (w - 1) >> 8;
 	head[7] = h - 1;
 	head[8] = (h - 1) >> 8;
 	to = data + 12;
 	put_chunk(&to, "VP8X", head, 10);
+	if (profile)
+		put_chunk(&to, "ICCP", colors, profile);
 	put_chunk(&to, "ANIM", loops, 6);
+	size_t size = to - data;
 	for (int i = 0; i < count; i++) {
 		const int all = some(3) == 0;
 		const int x = all ? 0 : some(w) / 2 * 2, y = all ? 0 : some(h) / 2 * 2;
@@ -479,6 +493,12 @@ check_movie(int w, int h, int count)
 		size += 24 + part;
 		free(f.data);
 	}
+	if (orientation) {
+		data = realloc(data, size + 64);
+		to = data + size;
+		put_chunk(&to, "EXIF", about, sizeof(about));
+		size = to - data;
+	}
 	const File file = finish_file(data, data + size);
 	WebPAnimDecoderOptions options;
 	if (!WebPAnimDecoderOptionsInit(&options))
@@ -487,13 +507,15 @@ check_movie(int w, int h, int count)
 	options.color_mode = rgba ? MODE_RGBA : MODE_BGRA;
 	WebPAnimDecoder *const d = WebPAnimDecoderNew(&(WebPData) { file.data, file.size }, &options);
 	WebPAnimInfo info;
-	Webp a;
+	Animation a;
 	const int status = webp_open(&a, file.data, file.size, rgba);
 	if (!d || status || !WebPAnimDecoderGetInfo(d, &info)) {
 		fail("animation, %d x %d: status %d", w, h, status);
 		return;
 	}
-	if (a.w != w || a.h != h || a.frames != count || a.plays != (int) info.loop_count || a.background != info.bgcolor)
+	if (a.w != w || a.h != h || a.frames != count || a.plays != info.loop_count || a.background != info.bgcolor ||
+		a.orientation != (orientation ? orientation : 1) || (int) a.profile.size != profile ||
+		(profile && memcmp(a.profile.bytes, colors, profile)))
 		fail("animation, %d x %d: other properties", w, h);
 	for (int i = 0, end, time = 0; i <= count; i++) {
 		uint8_t *expected;

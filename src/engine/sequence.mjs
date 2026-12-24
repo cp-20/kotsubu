@@ -81,7 +81,7 @@ function encodePng(v, image, loops, next) {
     const parts = [];
     const actl = new DataView(new ArrayBuffer(8));
     actl.setUint32(0, image.frames);
-    actl.setUint32(4, loops);
+    actl.setUint32(4, Math.min(loops, 0x7fffffff));
     let seq = 0, previous, size = 33 + 20 + 12;
     for (let i = 0; i < image.frames; ++i) {
         const f = next();
@@ -165,7 +165,7 @@ export function encodeMovie(v, reader, p, av) {
 export function nativeMovie(v, bytes, kind, p, av) {
     const [open, next, close] = kind === "gif"
         ? [v._gif_open, v._gif_next, v._gif_close]
-        : [v._wp_open, v._wp_next, v._wp_close];
+        : [v._movie_open, v._movie_next, v._movie_close];
     const ptr = v._malloc(32 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
@@ -177,7 +177,7 @@ export function nativeMovie(v, bytes, kind, p, av) {
         const [width, height, frames, loops] = v.HEAPU32.subarray(k, k + 4);
         let i = 0;
         return encodeMovie(v, {
-            width, height, frames, loops, orientation: kind === "webp" ? v.HEAPU32[k + 6] : 1,
+            width, height, frames, loops, orientation: kind === "gif" ? 1 : v.HEAPU32[k + 6],
             next() {
                 const start = next(handle, i++, ptr + 16);
                 if (!start) return { status: v.HEAPU32[k + 4] };

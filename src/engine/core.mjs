@@ -18,9 +18,9 @@ export function effort(bytes, kind, p) {
 // Read a Result of codec.c: words, then a list of the pieces of the file.
 export function result(v, at, target) {
     const h = v.HEAPU32, i = at >>> 2;
-    const [status, width, height, originalWidth, originalHeight, frames, general, orientation, first, , size] =
-        h.subarray(i, i + 11);
-    if (status) return { status, orientation };
+    const [status, width, height, originalWidth, originalHeight, frames, general, first, , size] =
+        h.subarray(i, i + 10);
+    if (status) return { status };
     const data = new Uint8Array(size);
     let offset = 0;
     for (let piece = first >>> 2; piece; piece = h[piece] >>> 2) {

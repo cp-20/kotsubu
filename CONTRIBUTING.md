@@ -79,15 +79,17 @@ The first build compiles codecs and may take a while.
 - [native/codecs.c](native/codecs.c) and [native/gif.c](native/gif.c) connect
   readers, resizers and encoders. [The compact link step](native/compact.sh)
   lists everything in the raster module.
-- Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c) and
-  [JPEG](native/jpeg-reader.c). They return 415 for files with unusual
-  features, which then go to libpng or libjpeg-turbo.
+- Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c),
+  [JPEG](native/jpeg-reader.c) and [BMP](native/bmp.c). Those for PNG and JPEG
+  return 415 for files with unusual features, which then go to libpng or
+  libjpeg-turbo. The frames of [animated PNG](native/apng.c) and
+  [WebP](native/webp-reader.c) files are drawn on [a canvas](native/animation.h).
 - Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
   and [JPEG without a detour to RGB](native/planes.c).
 - Encoders: [lossy WebP](native/vp8/encoder.c), [lossless WebP for few
   colors](native/vp8l.c) and patches for libwebp, which encodes the rest.
 - [The SVG code](native/svg/) draws simple icons without a document.
-  [The general readers](native/complete/rare/) have a separate Wasm memory.
+  [The general reader](native/complete/rare/) has a separate Wasm memory.
   AVIF and HEIC have separate modules too.
 - [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
   memory. [Write.lean](native/proofs/Write.lean) generates code for C and

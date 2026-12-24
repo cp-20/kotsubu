@@ -6,7 +6,7 @@ import { identify, mime } from "./engine/policy.mjs";
 import { samples } from "./engine/samples.mjs";
 
 const outputs = ["webp", "png", "jpeg", "baseline-jpeg", "avif"];
-const raster = new Set(["jpeg", "png", "gif", "webp", "tiff"]);
+const raster = new Set(["jpeg", "png", "gif", "webp", "tiff", "bmp"]);
 
 function invalid(message) {
     throw new KotsubuError("INVALID_OPTIONS", message);

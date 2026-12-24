@@ -16,10 +16,13 @@
 #include <png.h>
 #include <zlib.h>
 #include <webp/decode.h>
+#include <webp/demux.h>
 #include <webp/encode.h>
 
+#include "bmp.h"
 #include "codec.h"
 #include "jpeg-reader.h"
+#include "png-chunks.h"
 #include "png-reader.h"
 #include "svg/stamp.h"
 #include "vp8/encoder.h"
@@ -405,32 +408,31 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 	return status;
 }
 
+/* libpng ignores what makes a file an animation, and would only read the first
+ * picture. */
+static int
+check_start(const Image *img)
+{
+	for (size_t at = 8, n; (n = chunk_size(img->src, img->len, at)); at += n) {
+		const uint32_t type = chunk_type(img->src + at);
+		if (type == ACTL)
+			return 416;
+		if (type == IDAT)
+			return 0;
+	}
+	return 422;
+}
+
 /* What png-reader.c leaves to libpng: interlaced files and those which need
  * gamma correction. If there isn't enough memory for all pixels of an
  * interlaced one, call this again until no rows are left. */
 static int
 read_png(Image *img, png_structp png, png_infop info, Band *band)
 {
-	const int found = png_orientation(img), orientation = found ? found : 1;
-	/* Standard libpng can silently ignore the APNG animation control
-	 * chunk. Delegate these files rather than returning the first frame.
-	 */
-	size_t pos = 8;
-	for (; pos + 12 <= img->len;) {
-		const uint8_t *p = img->src + pos;
-		uint32_t len = png_get_uint_32(p);
-		if (len > img->len - pos - 12)
-			return 422;
-		if (!memcmp(p + 4, "acTL", 4)) {
-			img->orientation = orientation;
-			return 416;
-		}
-		if (!memcmp(p + 4, "IDAT", 4))
-			break;
-		pos += len + 12;
-	}
-	if (pos + 12 > img->len)
-		return 422;
+	const int found = png_orientation(img->src, img->len), orientation = found ? found : 1;
+	int status = check_start(img);
+	if (status)
+		return status;
 	band->strict = 0;
 	if (setjmp(png_jmpbuf(png)))
 		return 422;
@@ -442,7 +444,6 @@ read_png(Image *img, png_structp png, png_infop info, Band *band)
 	png_read_info(png, info);
 	int w = png_get_image_width(png, info);
 	int h = png_get_image_height(png, info);
-	int status;
 	if (!band->rows) {
 		img->transpose = orientation >= 5;
 		if ((status = dimensions(img, w, h)))
@@ -534,6 +535,8 @@ typedef struct {
 	const Image *img;
 	uint32_t *next;              /* row of the frame */
 	uint32_t opaque;             /* bits to set */
+	Rect part;                   /* where the picture is on the canvas */
+	uint32_t *row;               /* of the canvas, if that is larger */
 } WebpRows;
 
 static void
@@ -552,14 +555,64 @@ take_webp(void *to, const uint8_t *rows, int stride, int count)
 	}
 }
 
+/* The rest of the canvas is transparent. */
+static void
+take_part(void *to, const uint8_t *rows, int stride, int count)
+{
+	const WebpRows *const t = to;
+	for (; count--; rows += stride) {
+		memcpy(t->row + t->part.x, rows, 4 * t->part.w);
+		take_webp(to, (const uint8_t *) t->row, 0, 1);
+	}
+}
+
+static int
+read_part(WebpRows *t, const uint8_t *data, size_t size, int w, int h)
+{
+	t->row = calloc(w, 4);
+	if (!t->row)
+		return 413;
+	for (int y = 0; y < t->part.y; y++)
+		take_webp(t, (const uint8_t *) t->row, 0, 1);
+	const int status = webp_read(data, size, take_part, t);
+	memset(t->row, 0, 4 * w);
+	for (int y = t->part.y + t->part.h; !status && y < h; y++)
+		take_webp(t, (const uint8_t *) t->row, 0, 1);
+	free(t->row);
+	return status;
+}
+
+/* An animation with a single frame is a still picture. */
+static int
+read_only_frame(const Image *img, WebPData *data, Rect *part, int *alpha)
+{
+	WebPDemuxer *const file = WebPDemux(&(WebPData) { img->src, img->len });
+	const int frames = file ? WebPDemuxGetI(file, WEBP_FF_FRAME_COUNT) : 0;
+	WebPIterator f;
+	int status = frames > 1 ? 416 : 422;
+	if (frames == 1 && WebPDemuxGetFrame(file, 1, &f)) {
+		*data = f.fragment;
+		*part = (Rect) { f.x_offset, f.y_offset, f.width, f.height };
+		*alpha = f.has_alpha;
+		status = 0;
+		WebPDemuxReleaseIterator(&f);
+	}
+	WebPDemuxDelete(file);
+	return status;
+}
+
 static int
 read_webp(Image *img)
 {
 	WebPBitstreamFeatures f;
 	if (WebPGetFeatures(img->src, img->len, &f) != VP8_STATUS_OK)
 		return 422;
-	if (f.has_animation)
-		return 415;
+	WebPData data = { img->src, img->len };
+	Rect part = { 0, 0, f.width, f.height };
+	int status = f.has_animation ? read_only_frame(img, &data, &part, &f.has_alpha) : 0;
+	if (status)
+		return status;
+	const int whole = part.w == f.width && part.h == f.height, alpha = f.has_alpha || !whole;
 	int orientation = 1;
 	uint32_t length;
 	/* RIFF lengths and wasm32 words are little-endian. The file may go on
@@ -574,19 +627,34 @@ read_webp(Image *img)
 		if (!memcmp(chunk, "EXIF", 4)) {
 			orientation = exif_orientation(chunk + 8, length);
 		}
-		if (!memcmp(chunk, "ICCP", 4)) {
-			int status = save_profile(img, chunk + 8, length);
-			if (status)
-				return status;
-		}
+		if (!memcmp(chunk, "ICCP", 4) && (status = save_profile(img, chunk + 8, length)))
+			return status;
 		pos += 8 + length + (length & 1);
 	}
 	img->transpose = orientation >= 5;
-	int status = dimensions(img, f.width, f.height);
+	status = dimensions(img, f.width, f.height);
 	if (!status)
-		status = prepare(img, f.width, f.height, orientation, f.has_alpha);
-	WebpRows to = { img, (uint32_t *) img->frame, f.has_alpha ? 0 : 0xff000000 };
-	return status ? status : webp_read(img->src, img->len, take_webp, &to);
+		status = prepare(img, f.width, f.height, orientation, alpha);
+	if (status)
+		return status;
+	WebpRows to = { .img = img, .next = (uint32_t *) img->frame, .opaque = alpha ? 0 : 0xff000000, .part = part };
+	return whole ? webp_read(data.bytes, data.size, take_webp, &to) : read_part(&to, data.bytes, data.size, f.width, f.height);
+}
+
+static int
+read_bmp(Image *img)
+{
+	Bitmap b;
+	int status = read_bitmap(&b, img->src, img->len);
+	if (!status)
+		status = dimensions(img, b.w, b.h);
+	if (status)
+		return status;
+	img->general = 1;
+	if (!(img->scratch = malloc((size_t) 4 * b.w * b.h)))
+		return 413;
+	status = read_bitmap_pixels(&b, img->src, img->len, (uint32_t *) img->scratch);
+	return status ? status : from_pixels(img, b.w, b.h, 1, b.fields[3].bits > 0);
 }
 
 int
@@ -649,6 +717,8 @@ decode_still(Image *img)
 	if (img->len >= 12 && !memcmp(img->src, "RIFF", 4) &&
 		!memcmp(img->src + 8, "WEBP", 4))
 		return read_webp(img);
+	if (img->len >= 2 && !memcmp(img->src, "BM", 2))
+		return read_bmp(img);
 
 	return 415;
 }

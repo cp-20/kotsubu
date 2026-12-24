@@ -1,8 +1,9 @@
 #include "png-reader.h"
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
+#include "bytes.h"
 #include "geometry.h"
+#include "png-chunks.h"
 #include "simd.h"
 #include "zlib-reader.h"
 
@@ -333,40 +334,6 @@ read_pixels(PngReader *r, Image *img, const uint8_t *data, size_t size)
 
 /* ---- Chunks ---- */
 
-INLINE uint32_t
-read32(const uint8_t *p)
-{
-	return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3];
-}
-
-INLINE int
-is_chunk(const uint8_t *chunk, const char *type)
-{
-	return !memcmp(chunk + 4, type, 4);
-}
-
-static int
-crc_matches(const uint8_t *chunk)
-{
-	const uint32_t n = read32(chunk);
-	return crc32(0, chunk + 4, n + 4) == read32(chunk + 8 + n);
-}
-
-int
-png_orientation(const Image *img)
-{
-	for (size_t pos = 8; pos + 12 <= img->len;) {
-		const uint8_t *const chunk = img->src + pos;
-		const uint32_t n = read32(chunk);
-		if (n > img->len - pos - 12)
-			break;
-		if (is_chunk(chunk, "eXIf") && crc_matches(chunk))
-			return exif_orientation(chunk + 8, n);
-		pos += n + 12;
-	}
-	return 0;
-}
-
 static int
 read_header(PngReader *r, const uint8_t *data, uint32_t n)
 {
@@ -374,7 +341,7 @@ read_header(PngReader *r, const uint8_t *data, uint32_t n)
 	static const uint8_t depths[7] = { 31, 0, 24, 15, 24, 0, 24 };
 	if (n != 13)
 		return 422;
-	const uint32_t w = read32(data), h = read32(data + 4);
+	const uint32_t w = big32(data), h = big32(data + 4);
 	const int depth = data[8], type = data[9];
 	if (type > RGBA || !(depth & depths[type]) || depth & (depth - 1) || data[10] || data[11])
 		return 422;
@@ -453,7 +420,7 @@ read_profile(PngReader *r, Image *img, const uint8_t *data, uint32_t n)
 	zlib_input(z, name_end + 2, data + n - name_end - 2);
 	/* It starts with its size. */
 	if (zlib_read(z, start, &out, start + 4) == ZLIB_FULL) {
-		const size_t size = read32(start), had = out - start;
+		const size_t size = big32(start), had = out - start;
 		if (had <= size && size <= MOST_PROFILE) {
 			if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
 				status = 413;
@@ -484,7 +451,7 @@ begin(PngReader *r, Image *img)
 		return 422;
 	if (r->gamma && !r->profiled)
 		return 415;
-	r->orientation = png_orientation(img);
+	r->orientation = png_orientation(img->src, img->len);
 	const int orientation = r->orientation ? r->orientation : 1;
 	img->transpose = orientation >= 5;
 	int status = dimensions_limit(img, r->w, r->h, MOST_PNG_PIXELS);
@@ -562,34 +529,31 @@ static int
 read_chunk(PngReader *r, Image *img, const uint8_t *chunk, int whole)
 {
 	const uint8_t *const data = chunk + 8;
-	const uint32_t n = read32(chunk);
-	if (!crc_matches(chunk))
+	const uint32_t n = big32(chunk), type = chunk_type(chunk);
+	if (!chunk_matches(chunk, n + EMPTY_CHUNK))
 		return 422;
-	if (is_chunk(chunk, "IHDR"))
+	if (type == IHDR)
 		return r->pos == 8 ? read_header(r, data, n) : 422;
 	if (r->z) {
 		r->over = 1;
 		if (!r->ended)
 			return 422;
-		if (is_chunk(chunk, "eXIf") && !r->orientation && !whole)
+		if (type == EXIF && !r->orientation && !whole)
 			return 415;
 	}
-	else if (is_chunk(chunk, "PLTE"))
+	else if (type == PLTE)
 		return read_palette(r, data, n);
-	else if (is_chunk(chunk, "tRNS"))
+	else if (type == TRNS)
 		return read_transparency(r, data, n);
-	else if (is_chunk(chunk, "iCCP"))
+	else if (type == ICCP)
 		return read_profile(r, img, data, n);
-	else if (is_chunk(chunk, "gAMA") && n == 4) {
+	else if (type == GAMA && n == 4) {
 		/* libpng ignores differences of up to 5% from 1 / 2.2. */
-		const uint32_t gamma = read32(data);
+		const uint32_t gamma = big32(data);
 		r->gamma = gamma && (gamma < 43182 || gamma > 47727);
 	}
-	else if (is_chunk(chunk, "acTL")) {
-		const int orientation = png_orientation(img);
-		img->orientation = orientation ? orientation : 1;
+	else if (type == ACTL)
 		return 416;
-	}
 	/* Other chunks don't matter, unless their first letter is upper case. */
 	return chunk[4] & 32 ? 0 : 422;
 }
@@ -599,14 +563,15 @@ png_reader_push(PngReader *r, Image *img, int whole)
 {
 	if (!r->pos)
 		r->pos = 8;
-	while (r->pos + 12 <= img->len) {
+	while (r->pos + EMPTY_CHUNK <= img->len) {
 		const uint8_t *const chunk = img->src + r->pos;
-		const size_t n = read32(chunk), have = img->len - r->pos - 8;
-		if (n > CHUNK_LIMIT || (r->pos == 8 && !is_chunk(chunk, "IHDR")))
+		const size_t n = big32(chunk), have = img->len - r->pos - 8;
+		const uint32_t type = chunk_type(chunk);
+		if (n > CHUNK_LIMIT || (r->pos == 8 && type != IHDR))
 			return 422;
 		const int complete = n + 4 <= have;
 		int status = 0;
-		if (is_chunk(chunk, "IDAT")) {
+		if (type == IDAT) {
 			if (r->over)
 				return 422;
 			if (!r->z)
@@ -615,18 +580,18 @@ png_reader_push(PngReader *r, Image *img, int whole)
 			if (!status)
 				status = read_pixels(r, img, chunk + 8 + r->fed, size - r->fed);
 			r->fed = size;
-			if (!status && complete && !crc_matches(chunk))
+			if (!status && complete && !chunk_matches(chunk, n + EMPTY_CHUNK))
 				status = 422;
 		}
-		else if (complete && is_chunk(chunk, "IEND"))
-			return r->ended && !n && crc_matches(chunk) ? finish(r, img) : 422;
+		else if (complete && type == IEND)
+			return r->ended && !n && chunk_matches(chunk, EMPTY_CHUNK) ? finish(r, img) : 422;
 		else if (complete)
 			status = read_chunk(r, img, chunk, whole);
 		if (status)
 			return status;
 		if (!complete)
 			break;
-		r->pos += n + 12;
+		r->pos += n + EMPTY_CHUNK;
 		r->fed = 0;
 	}
 	return whole ? 422 : PNG_MORE;

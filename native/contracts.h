@@ -12,6 +12,8 @@
 #define gives(...) __CPROVER_ensures(__VA_ARGS__)
 /* Nothing else changes. */
 #define writes(...) __CPROVER_assigns(__VA_ARGS__)
+/* This memory is given back. */
+#define frees(...) __CPROVER_frees(__VA_ARGS__)
 /* This is true before each pass of a loop, */
 #define keeps(...) __CPROVER_loop_invariant(__VA_ARGS__)
 /* and this gets smaller, so the loop ends. */
@@ -22,7 +24,7 @@
 #define entered(...) __CPROVER_loop_entry(__VA_ARGS__)
 /* This many bytes, which don't overlap with those of another argument */
 #define object(p, size) __CPROVER_is_fresh(p, size)
-/* All bytes of what p points to, or this many of them */
+/* All bytes of the object that p points into, or this many from there on */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
 /* p is somewhere from low to high in the same object. */

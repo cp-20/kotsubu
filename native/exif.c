@@ -1,16 +1,17 @@
 /* The orientation of a picture */
 #include "exif.h"
+#include "bytes.h"
 
 static unsigned
 read16(const uint8_t *p, int big)
 {
-	return big ? p[0] << 8 | p[1] : p[1] << 8 | p[0];
+	return big ? big16(p) : little16(p);
 }
 
 static uint32_t
 read32(const uint8_t *p, int big)
 {
-	return big ? read16(p, 1) << 16 | read16(p + 2, 1) : read16(p + 2, 0) << 16 | read16(p, 0);
+	return big ? big32(p) : little32(p);
 }
 
 int

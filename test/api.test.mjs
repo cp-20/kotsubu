@@ -72,10 +72,7 @@ test("animated images stay animated or raise an explicit conversion error",async
         const output=await convert(movie(),{format});
         assert.equal(output.frames,3);
         assert.equal((await metadata(output.data)).frames,3);
-        if (format === "png") {
-            await throwsCode(()=>lite.convert(output.data),"UNSUPPORTED_FORMAT");
-            await throwsCode(()=>lite.optimize(output.data),"UNSUPPORTED_FORMAT");
-        }
+        if (format === "png") assert.equal((await lite.convert(output.data)).frames,3);
     }
     await throwsCode(()=>convert(movie(),{format:"jpeg"}),"UNSUPPORTED_CONVERSION");
     assert.equal((await optimize(movie(),{format:"jpeg"})).action,"original");

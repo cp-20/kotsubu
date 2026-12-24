@@ -58,7 +58,7 @@ is no crop option.
 - `metadata` accepts only `width` and `height`.
 - `optimize` also accepts `format: "svg"` for SVG input in the full entry.
   This limits the choice to vector representations.
-- The lite entry cannot read SVG, BMP, APNG, AVIF or HEIC or write AVIF.
+- The lite entry cannot read SVG, AVIF or HEIC or write AVIF.
   Its TypeScript declarations narrow the output choices accordingly.
 
 ## convert(input, options?)
@@ -163,8 +163,8 @@ output. Other formats still compile on their first use.
 | GIF | Yes | Yes | Composites subframes and handles disposal, timing and loop count. |
 | WebP | Yes | Yes | Still and animated. |
 | TIFF | Yes | Yes | Reads the first image directory only. |
-| APNG | — | Yes | Identified as `png`. Multiple frames stay animated. |
-| BMP | — | Yes | Decoded to an 8-bit pixel buffer. |
+| APNG | Yes | Yes | Identified as `png`. Multiple frames stay animated. |
+| BMP | Yes | Yes | Decoded to an 8-bit pixel buffer. |
 | SVG | — | Yes | Static content only. See the limitations below. |
 | AVIF | — | Yes | Still images and sequences within the decoder limits. |
 | HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |

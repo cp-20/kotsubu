@@ -25,20 +25,48 @@ const pairs = data => Buffer.from([...data].flatMap(x => [x, x]));
 
 const loops = (file, n) => Buffer.from(file).fill(Buffer.from([n & 255, n >> 8]), file.indexOf(3, 19 + 14) + 2, file.indexOf(3, 19 + 14) + 4);
 const three = (delays, plays) => apng(60, 40, [pixels, pixels.map(x => x ^ 64), pixels], delays, plays);
+// The file, how often it plays, and how long each frame stays, in ms
 const movies = {
-    "a GIF file with the highest number of repetitions": loops(movie(), 65535),
-    "a PNG file with more repetitions than other formats can have": three([[1, 10], [1, 10], [1, 10]], 2e9),
-    "a PNG file with frames that have no delay, or a delay with a zero": three([[0, 0], [1, 0], [0, 100]], 0),
-    "a PNG file with a very long and a very short delay": three([[65535, 1], [65535, 65535], [1, 65535]], 1),
-    "a WebP file without delays": flat.animated(60, 40, 3, 0),
-    "a WebP file with the longest delays": flat.animated(60, 40, 3, 0xffffff),
+    "a GIF file with the highest number of repetitions": [loops(movie(), 65535), 65536, [40, 90, 50]],
+    "a PNG file with the highest number of repetitions": [three([[1, 10], [1, 10], [1, 10]], 2 ** 31 - 1), 2 ** 31 - 1, [100, 100, 100]],
+    "a PNG file with delays between two numbers": [three([[1, 3], [1, 3], [1, 3]], 2), 2, [333, 334, 333]],
+    "a PNG file with frames that have no delay, or a delay with a zero": [three([[0, 0], [1, 0], [0, 100]], 0), 0, [0, 10, 0]],
+    "a PNG file with a very long and a very short delay": [three([[65535, 1], [65535, 65535], [1, 65535]], 1), 1, [0xffffff, 1000, 0]],
+    "a WebP file without delays": [flat.animated(60, 40, 3, 0), 0, [0, 0, 0]],
+    "a WebP file with the longest delays": [flat.animated(60, 40, 3, 0xffffff), 0, [0xffffff, 0xffffff, 0xffffff]],
 };
-for (const [name, file] of Object.entries(movies)) test(`convert ${name}`, async () => {
+
+// The same numbers in a WebP or PNG file
+function timing(data) {
+    const view = new DataView(data.buffer, data.byteOffset, data.length), delays = [], webp = data[0] === 82;
+    let plays;
+    for (let at = webp ? 12 : 8, size; at < data.length; at += webp ? size + (size & 1) + 8 : size + 12) {
+        size = view.getUint32(at + 4 * webp, webp);
+        const name = String.fromCharCode(...data.subarray(at + 4 * !webp, at + 4 * !webp + 4)), start = at + 8;
+        if (name === "ANIM") plays = view.getUint16(start + 4, true);
+        if (name === "ANMF") delays.push(view.getUint32(start + 12, true) & 0xffffff);
+        if (name === "acTL") plays = view.getUint32(start + 4);
+        if (name === "fcTL") delays.push(view.getUint16(start + 20) * 1000 / view.getUint16(start + 22));
+    }
+    return [plays, delays];
+}
+
+for (const [name, [file, plays, delays]] of Object.entries(movies)) test(`convert ${name}`, async () => {
     const [width, height, frames] = await info(file);
     assert.equal(frames, 3);
-    for (const format of ["webp", "png", "avif"])
-        assert.deepEqual(await info((await convert(file, { format })).data), [width, height, 3], format);
-    assert.deepEqual(await info((await convert(file, { quality: 100 })).data), [width, height, 3]);
+    // AVIF shows each frame for at least a millisecond.
+    const kinds = { webp: [{ format: "webp" }, 65535, 0], lossless: [{ quality: 100 }, 65535, 0], png: [{ format: "png" }, 2 ** 31 - 1, 0],
+        avif: [{ format: "avif" }, 2 ** 31 - 1, 1] };
+    for (const [kind, [options, most, least]] of Object.entries(kinds)) {
+        let { data } = await convert(file, options);
+        assert.deepEqual(await info(data), [width, height, 3], kind);
+        if (kind === "avif") ({ data } = await convert(data, { format: "png" }));
+        const [times, shown] = timing(data);
+        assert.equal(times, Math.min(plays, most), kind);
+        // PNG has only 16 bits for a delay.
+        delays.forEach((ms, i) => assert(Math.abs(shown[i] - Math.max(ms, least)) <= (ms > 65535 && kind !== "webp" ? ms / 1000 : 0),
+            `${kind}: ${shown} instead of ${delays}`));
+    }
 });
 
 /* ---- Stills ---- */

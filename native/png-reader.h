@@ -21,7 +21,3 @@ int png_reader_push(PngReader *r, Image *img, int whole);
 
 /* How many rows are complete */
 int png_reader_rows(const PngReader *r);
-
-/* The orientation from the first valid eXIf chunk, or 0. It may follow the
- * image data. */
-int png_orientation(const Image *img);

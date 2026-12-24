@@ -1,5 +1,5 @@
 import { convert } from "./core.mjs";
-import { auxiliary, readAvif, writeAvif, readHeic } from "./render.mjs";
+import { readSvg, readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { simpleVector } from "./vector.mjs";
@@ -23,29 +23,20 @@ export function createOptimizer(m) {
             }
             if (!output?.data) {
                 output = await use(["rare"], ({ core, rare }) =>
-                    auxiliary(core, rare, bytes, kind, p, budget, vectorOnly));
+                    readSvg(core, rare, bytes, p, budget, vectorOnly));
                 if (output.vector) {
                     const shorter = simpleVector(output.vector, true);
                     if (shorter) output.vector = shorter;
                     if (vectorOnly) output = { data: output.vector, kind: "svg", path: "vector", safe: output.safe };
                 }
             }
-        } else if (kind === "bmp") {
-            output = await use(["rare"], ({ core, rare }) => auxiliary(core, rare, bytes, kind, p, budget));
         } else if (kind === "avif") {
             output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p, budget));
         } else if (kind === "heic") {
             output = await use(["heic"], ({ core, heic }) => readHeic(core, heic, bytes, p, budget));
         } else {
             output = await use([], ({ core }) => convert(core, bytes, kind, p, budget));
-            // An acTL before IDAT must not silently become a still.
-            if (kind === "png" && output.status === 416) {
-                if (!m.has("rare")) return { status: 415 };
-                const { orientation } = output;
-                output = await use(["rare"], ({ core, rare, avif }) =>
-                    auxiliary(core, rare, bytes, kind, p, budget, false, avif, orientation));
-            } else if (output.status === 409 && (kind === "gif" || kind === "webp") &&
-                (p.format === "avif" || p.format === "png"))
+            if (output.status === 409 && (p.format === "avif" || p.format === "png"))
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
         if (output.kind === "rgba") {
@@ -62,7 +53,7 @@ export function createOptimizer(m) {
     // one only to check the file and to count its frames.
     async function measure(bytes, kind, p) {
         if (kind === "svg") return m.use(["rare"], ({ rare }) =>
-            auxiliary(undefined, rare, bytes, kind, { ...p, format: "json" }, 0));
+            readSvg(undefined, rare, bytes, { ...p, format: "json" }, 0));
         const result = await candidate(bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 }, 0);
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;

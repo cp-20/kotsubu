@@ -18,7 +18,7 @@ typedef struct {
 	int animated;
 	int bound_w, bound_h;
 	int source_w, source_h, frames;
-	int transpose, target, general, orientation;
+	int transpose, target, general;
 	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
 	int careful;
@@ -59,8 +59,8 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT, PNG_FRAME };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */
 int encode_still(Image *img, WebPConfig *config, Output *out);
+/* 416 means that it is an animation. */
 int decode_still(Image *img);
 int decode_tiff(Image *img);
 int add_rgb_profile(const WebPData *profile, int w, int h, Output *file);
 int save_profile(Image *img, const uint8_t *profile, size_t length);
-int decode_webp_animation(Image *img, WebPConfig *config, Output *out);

@@ -89,11 +89,11 @@ function riff(name, data) {
     return Buffer.concat([Buffer.from(name), size, data, Buffer.alloc(data.length & 1)]);
 }
 // An animation of simple WebP files with w × h pixels. The canvas can be larger.
-export function animated(w, h, files, ms = 50, [across, down] = [w, h]) {
+export function animated(w, h, files, ms = 50, [across, down] = [w, h], [x, y] = [0, 0]) {
     const u24 = n => Buffer.from([n, n >> 8, n >> 16]), sides = (w, h) => Buffer.concat([u24(w - 1), u24(h - 1)]);
     return riff("RIFF", Buffer.concat([
         Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([2, 0, 0, 0]), sides(across, down)])), riff("ANIM", Buffer.alloc(6)),
-        ...files.map(file => riff("ANMF", Buffer.concat([Buffer.alloc(6), sides(w, h), u24(ms), Buffer.alloc(1), file.subarray(12)]))),
+        ...files.map(file => riff("ANMF", Buffer.concat([u24(x / 2), u24(y / 2), sides(w, h), u24(ms), Buffer.alloc(1), file.subarray(12)]))),
     ]));
 }
 
@@ -111,6 +111,31 @@ export function apng(w, h, frames, delays, plays) {
     return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"),
         chunk("IHDR", Buffer.concat([u32(w), u32(h), Buffer.from([8, 6, 0, 0, 0])])),
         chunk("acTL", Buffer.concat([u32(frames.length), u32(plays)])), ...parts, chunk("IEND")]);
+}
+
+// The same with any rectangles: { x, y, w, h, rows, delay, unit, gone, blend }.
+// rows has the filter and the samples of each one. `poster` are rows of a still
+// picture which isn't a frame, and `chunks` stand in front of the pixels. The
+// pixels are in pieces of `size` bytes.
+export function apngOf(w, h, { depth = 8, type = 6, interlaced = 0, frames, plays = 0, poster, chunks = [], size = Infinity }) {
+    const u16 = n => Buffer.from([n >> 8, n & 255]);
+    let next = 0;
+    const pieces = (name, rows, numbered) => {
+        const data = deflateSync(rows), list = [];
+        for (let i = 0; i < data.length; i += size) {
+            const part = data.subarray(i, i + size);
+            list.push(chunk(name, numbered ? Buffer.concat([u32(next++), part]) : part));
+        }
+        return list;
+    };
+    const parts = poster ? pieces("IDAT", poster) : [];
+    frames.forEach((f, i) => {
+        parts.push(chunk("fcTL", Buffer.concat([...[next++, f.w, f.h, f.x, f.y].map(u32), u16(f.delay), u16(f.unit), Buffer.from([f.gone, f.blend])])));
+        parts.push(...i || poster ? pieces("fdAT", f.rows, true) : pieces("IDAT", f.rows));
+    });
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"),
+        chunk("IHDR", Buffer.concat([u32(w), u32(h), Buffer.from([depth, type, 0, 0, interlaced])])),
+        chunk("acTL", Buffer.concat([u32(frames.length), u32(plays)])), ...chunks, ...parts, chunk("IEND")]);
 }
 
 /* ---- Pictures of one color in very small files ---- */

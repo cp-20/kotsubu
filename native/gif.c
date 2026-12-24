@@ -1,18 +1,13 @@
 /* Decode one composited GIF canvas at a time. */
 #include <stdlib.h>
 #include <string.h>
+#include "bytes.h"
 #include "codec.h"
 #include <emscripten/emscripten.h>
 #include "complete/flow.h"
 #include "gif-reader.h"
 #include "shrink.h"
 #include "webp.h"
-
-static uint16_t
-little16(const uint8_t *p)
-{
-	return p[0] | (p[1] << 8);
-}
 
 /* Some encoders insert a delay with no image pixels. Admit only a complete
  * hold with a graphics control extension, no local palette and just

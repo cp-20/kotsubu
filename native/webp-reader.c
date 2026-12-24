@@ -4,6 +4,8 @@
 #include "webp-reader.h"
 #include <stdlib.h>
 #include <string.h>
+#include "animation.h"
+#include "codec.h"
 #include "src/dec/alphai_dec.h"
 #include "src/dec/vp8i_dec.h"
 #include "src/dec/vp8li_dec.h"
@@ -175,26 +177,45 @@ webp_read(const uint8_t *data, size_t size, TakeRows *take, void *to)
 /* ---- Animations ---- */
 
 int
-webp_open(Webp *a, const uint8_t *data, size_t size, int rgba)
+webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 {
-	*a = (Webp) { .file = WebPDemux(&(WebPData) { data, size }), .rgba = rgba };
-	if (!a->file)
+	WebPDemuxer *const file = WebPDemux(&(WebPData) { data, size });
+	*a = (Animation) { .data = data, .size = size, .orientation = 1, .rgba = rgba, .webp.file = file };
+	if (!file || !(WebPDemuxGetI(file, WEBP_FF_FORMAT_FLAGS) & ANIMATION_FLAG))
 		return 422;
-	a->w = WebPDemuxGetI(a->file, WEBP_FF_CANVAS_WIDTH);
-	a->h = WebPDemuxGetI(a->file, WEBP_FF_CANVAS_HEIGHT);
-	a->frames = WebPDemuxGetI(a->file, WEBP_FF_FRAME_COUNT);
-	a->plays = WebPDemuxGetI(a->file, WEBP_FF_LOOP_COUNT);
-	a->background = WebPDemuxGetI(a->file, WEBP_FF_BACKGROUND_COLOR);
+	a->w = WebPDemuxGetI(file, WEBP_FF_CANVAS_WIDTH);
+	a->h = WebPDemuxGetI(file, WEBP_FF_CANVAS_HEIGHT);
+	a->frames = WebPDemuxGetI(file, WEBP_FF_FRAME_COUNT);
+	a->plays = WebPDemuxGetI(file, WEBP_FF_LOOP_COUNT);
+	a->background = WebPDemuxGetI(file, WEBP_FF_BACKGROUND_COLOR);
+	if (!a->frames)
+		return 422;
+	if (!acceptable(a->w, a->h, MOST_CANVAS))
+		return 413;
+	WebPChunkIterator i;
+	if (WebPDemuxGetChunk(file, "EXIF", 1, &i)) {
+		a->orientation = exif_orientation(i.chunk.bytes, i.chunk.size);
+		WebPDemuxReleaseChunkIterator(&i);
+	}
+	if (WebPDemuxGetChunk(file, "ICCP", 1, &i)) {
+		Image found = { 0 };
+		const int status = save_profile(&found, i.chunk.bytes, i.chunk.size);
+		a->profile = found.profile;
+		WebPDemuxReleaseChunkIterator(&i);
+		if (status)
+			return status;
+	}
 	a->canvas = calloc((size_t) a->w * a->h, 4);
 	return a->canvas ? 0 : 413;
 }
 
 void
-webp_close(Webp *a)
+webp_close(Animation *a)
 {
-	WebPDemuxDelete(a->file);
+	WebPDemuxDelete(a->webp.file);
+	WebPDataClear(&a->profile);
 	free(a->canvas);
-	*a = (Webp) { 0 };
+	*a = (Animation) { 0 };
 }
 
 /* A pixel over another one. This rounds like libwebp, so that every program
@@ -213,7 +234,7 @@ over(uint32_t top, uint32_t below)
 }
 
 typedef struct {
-	const Webp *a;
+	const Animation *a;
 	Rect rect;
 	int y, blend;
 } Drawing;
@@ -222,7 +243,7 @@ static void
 draw(void *to, const uint8_t *rows, int stride, int count)
 {
 	Drawing *const d = to;
-	const Webp *const a = d->a;
+	const Animation *const a = d->a;
 	const Rect r = d->rect, last = a->last;
 	for (; count--; d->y++, rows += stride) {
 		const uint32_t *const in = (const uint32_t *) rows;
@@ -240,10 +261,10 @@ draw(void *to, const uint8_t *rows, int stride, int count)
 }
 
 int
-webp_next(Webp *a, int *duration)
+webp_next(Animation *a, int *duration)
 {
 	WebPIterator f;
-	if (a->index >= a->frames || !WebPDemuxGetFrame(a->file, a->index + 1, &f))
+	if (a->index >= a->frames || !WebPDemuxGetFrame(a->webp.file, a->index + 1, &f))
 		return 422;
 	*duration = f.duration;
 	const Rect r = { f.x_offset, f.y_offset, f.width, f.height }, last = a->last;
@@ -252,13 +273,13 @@ webp_next(Webp *a, int *duration)
 		memset(a->canvas + (size_t) (last.y + y) * a->w + last.x, 0, 4 * last.w);
 	/* Such a frame replaces the canvas, or is the only one on it. */
 	const int alone = a->index == 0 || (full && (!f.has_alpha || !blend)) ||
-		(a->gone && (a->alone || (last.w == a->w && last.h == a->h)));
+		(a->gone && (a->webp.alone || (last.w == a->w && last.h == a->h)));
 	Drawing d = { a, r, r.y, blend && !alone };
 	const int status = webp_read(f.fragment.bytes, f.fragment.size, draw, &d);
 	a->index++;
 	a->last = r;
 	a->gone = f.dispose_method == WEBP_MUX_DISPOSE_BACKGROUND;
-	a->alone = alone;
+	a->webp.alone = alone;
 	WebPDemuxReleaseIterator(&f);
 	return status;
 }

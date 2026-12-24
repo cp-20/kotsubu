@@ -21,7 +21,8 @@ typedef struct {
 	uint8_t *pixels, *scratch;
 	avifCropRect crop;
 	uint32_t width, height, coded_w, coded_h;
-	int angle, mirror, timestamp;
+	int angle, mirror;
+	double shown;                /* the time of all frames so far, in ms */
 } Reader;
 
 /* For JavaScript. If av_open() fails, width is the status instead. */
@@ -105,9 +106,8 @@ open_reader(Reader *r, const uint8_t *data, size_t size, Frame *frame)
 	r->pixels = malloc(r->width * r->height * 4);
 	if (!r->pixels)
 		return 413;
-	/* No other format can play it more often. */
-	const int most = 65535, repeats = d->repetitionCount < most ? d->repetitionCount : most;
-	*frame = (Frame) { r->width, r->height, d->imageCount, repeats < 0 ? 0 : repeats + 1, r->pixels, 0 };
+	*frame = (Frame) { .width = r->width, .height = r->height, .frames = d->imageCount, .rgba = r->pixels,
+		.loops = d->repetitionCount < 0 ? 0 : (uint32_t) d->repetitionCount + 1 };
 	return 0;
 }
 
@@ -164,13 +164,12 @@ av_next(Reader *r, Frame *frame)
 		orient(r);
 	if (d->imageCount > 1) {
 		/* Rounding individual frame intervals accumulates drift. */
-		double t = round((d->imageTiming.pts + d->imageTiming.duration) * 1000.0);
-		if (!(t >= r->timestamp && t <= INT32_MAX))
+		const double shown = round((d->imageTiming.pts + d->imageTiming.duration) * 1000.0), duration = shown - r->shown;
+		if (!(duration >= 0 && shown < 0x1p53))
 			return 422;
 		/* WebP cannot show a frame for more than four hours. */
-		const int duration = (int) t - r->timestamp;
 		frame->duration = duration < 0xffffff ? duration : 0xffffff;
-		r->timestamp = (int) t;
+		r->shown = shown;
 	}
 	return 0;
 }
@@ -210,7 +209,7 @@ EMSCRIPTEN_KEEPALIVE
 Writer *
 av_writer(uint32_t w, uint32_t h, int quality, uint32_t frames, uint32_t loops)
 {
-	if (!w || !h || w > 8192 || h > 8192 || quality < 1 || quality > 100 || !frames || loops > 65536 ||
+	if (!w || !h || w > 8192 || h > 8192 || quality < 1 || quality > 100 || !frames ||
 		padded(w) * padded(h) > MOST_TO_WRITE)
 		return NULL;
 	Writer *s = calloc(1, sizeof(*s));
@@ -235,7 +234,8 @@ av_writer(uint32_t w, uint32_t h, int quality, uint32_t frames, uint32_t loops)
 	e->qualityAlpha = AVIF_QUALITY_LOSSLESS;
 	e->speed = 9;
 	e->timescale = 1000;
-	e->repetitionCount = loops ? (int) loops - 1 : AVIF_REPETITION_COUNT_INFINITE;
+	/* The library adds one to it. */
+	e->repetitionCount = !loops ? AVIF_REPETITION_COUNT_INFINITE : (int) (loops < INT32_MAX ? loops : INT32_MAX) - 1;
 	return s;
 }
 

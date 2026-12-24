@@ -51,7 +51,7 @@ else
 fi
 emcc "${mode[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
-    "$here"/{codecs,exif,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
+    "$here"/{apng,bmp,codecs,exif,gif,gif-reader,jpeg-reader,lanczos,memory,output,planes,png-chunks,png-reader,resize,shrink,vp8l,webp,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,path,stamp,values}.c "$here"/vp8/encoder.c "$here"/complete/{codec,tiff}.c "${webp[@]}" "${memory[@]}" \
     -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
     -Wl,--wrap=emscripten_resize_heap \

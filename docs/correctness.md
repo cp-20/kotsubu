@@ -12,7 +12,7 @@ of the parts where a rare input could cause trouble. Tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common formats](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic), on the compiled code |
-| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for EXIF data and simple SVG icons, tested for the rest |
+| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG, EXIF data and simple SVG icons, tested for the rest |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -70,8 +70,8 @@ There are two limits for the size of a file. A result of an animation can have
 12 MiB. And the proof covers JPEG results up to 25,000,000 bytes. Random noise
 at the largest size and Q100 takes 19.4 million.
 
-The modules for AVIF, HEIC, APNG and BMP have no such proof. Their limits
-follow from measurements with files that need the most memory. The proof also
+The modules for AVIF and HEIC and the readers for APNG and BMP have no such
+proof. Their limits follow from measurements with files that need the most memory. The proof also
 says nothing about Cloudflare's limits for CPU time and for the memory of a
 whole isolate.
 
@@ -112,10 +112,12 @@ files of any content, that
 
 [prove.py](../native/proofs/memory/prove.py) lists the functions. A proof looks at
 one function, and calls in it count as if they did anything that their own
-promise allows. The SIMD instructions and the C library are part of what the
-proofs trust: they have [simple models](../native/proofs/memory/).
+promise allows. The SIMD instructions, the libraries and the decoder for the
+frames of an animation are part of what the proofs trust: they have [simple
+models](../native/proofs/memory/).
 
-This covers the [EXIF data](../native/exif.c) and [simple SVG
+This covers the readers for [BMP](../native/bmp.c), [animated
+PNG](../native/apng.c), [EXIF data](../native/exif.c) and [simple SVG
 icons](../native/svg/). It is a statement about the C code, not about the
 compiled module.
 

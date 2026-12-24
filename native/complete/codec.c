@@ -1,12 +1,12 @@
-/* Shared raster codec entry point for both Kotsubu bundles. The general
- * readers and AVIF/HEIC codecs are independent WebAssembly modules. */
+/* Shared raster codec entry point for both Kotsubu bundles. The general SVG
+ * reader and the AVIF and HEIC codecs are independent WebAssembly modules. */
+#include "../animation.h"
 #include "../codec.h"
 #include "flow.h"
 #include "../jpeg-reader.h"
 #include "../png-reader.h"
 #include "../shrink.h"
 #include "../webp.h"
-#include "../webp-reader.h"
 #include <emscripten/emscripten.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -16,14 +16,13 @@
 #include <jerror.h>
 #include <png.h>
 
-/* The last conversion, until free_output(). The orientation is only for
- * status 416. */
+/* The last conversion, until free_output() */
 typedef struct {
 	int status;
-	int w, h, source_w, source_h, frames, general, orientation;
+	int w, h, source_w, source_h, frames, general;
 	Output out;
 } Result;
-_Static_assert(sizeof(Result) == 44, "Update core.mjs when changing the wasm32 result ABI");
+_Static_assert(sizeof(Result) == 40, "Update core.mjs when changing the wasm32 result ABI");
 static Result last;
 
 static void
@@ -283,7 +282,7 @@ finish(Image *img, Output *out, int status)
 	if (status)
 		output_clear(out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
-		img->frames, img->general, img->orientation, *out };
+		img->frames, img->general, *out };
 	return &last;
 }
 
@@ -314,6 +313,8 @@ convert_pixels(Image *img, int w, int h, int orientation, int kernel, WebPConfig
 	return status ? status : encode_still(img, config, out);
 }
 
+static int convert_animation(Image *img, WebPConfig *config, Output *out);
+
 static int
 convert_file(Image *img, WebPConfig *config, Output *out)
 {
@@ -326,8 +327,8 @@ convert_file(Image *img, WebPConfig *config, Output *out)
 		status = decode_tiff(img);
 	else
 		status = decode_still(img);
-	if (status == 415 && len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4))
-		return decode_webp_animation(img, config, out);
+	if (status == 416)
+		return convert_animation(img, config, out);
 	return status ? status : encode_still(img, config, out);
 }
 
@@ -496,7 +497,7 @@ flow_drop(Flow *f)
 	}
 }
 
-/* APNG, animated WebP and AVIF sequences are uncommon. Accept a stream
+/* Animations except for GIF files are uncommon. Accept a stream
  * of composed canvases and never queue the uncompressed animation. */
 typedef struct {
 	Image img;
@@ -549,61 +550,50 @@ sequence_finish(Sequence *s, Output *out)
 	return movie_finish(s->movie, s->loops, out);
 }
 
-/* Read the size of an animated WebP file. */
 static int
-webp_size(const uint8_t *src, size_t len, WebPBitstreamFeatures *f)
+animation_open(Animation *a, const uint8_t *src, size_t len, int rgba)
 {
-	if (WebPGetFeatures(src, len, f) != VP8_STATUS_OK || !f->has_animation)
-		return 422;
-	return acceptable(f->width, f->height, MOST_CANVAS) ? 0 : 413;
+	return src[0] == 0x89 ? apng_open(a, src, len, rgba) : webp_open(a, src, len, rgba);
 }
 
 static int
-webp_orientation(const Webp *a)
+animation_next(Animation *a, int *duration)
 {
-	WebPChunkIterator it;
-	if (!WebPDemuxGetChunk(a->file, "EXIF", 1, &it))
-		return 1;
-	int orientation = exif_orientation(it.chunk.bytes, it.chunk.size);
-	WebPDemuxReleaseChunkIterator(&it);
-	return orientation;
+	return a->data[0] == 0x89 ? apng_next(a, duration) : webp_next(a, duration);
 }
 
-static int
-webp_profile(const Webp *a, Image *img)
+static void
+animation_close(Animation *a)
 {
-	WebPChunkIterator it;
-	if (!WebPDemuxGetChunk(a->file, "ICCP", 1, &it))
-		return 0;
-	const int status = save_profile(img, it.chunk.bytes, it.chunk.size);
-	WebPDemuxReleaseChunkIterator(&it);
-	return status;
+	if (a->data[0] == 0x89)
+		apng_close(a);
+	else
+		webp_close(a);
 }
 
 /* An animation with only one frame is a still picture. */
 static int
-webp_still(Webp *a, Image *img)
+only_frame(Animation *a, Image *img)
 {
-	const int orientation = webp_orientation(a);
-	img->transpose = orientation >= 5;
+	img->transpose = a->orientation >= 5;
 	img->general = 1;
 	int duration, status = dimensions(img, a->w, a->h);
 	if (!status)
-		status = webp_next(a, &duration);
+		status = animation_next(a, &duration);
 	if (status)
 		return status;
 	img->scratch = (uint8_t *) a->canvas;
 	a->canvas = NULL;
-	return from_pixels(img, a->w, a->h, orientation, 1);
+	return from_pixels(img, a->w, a->h, a->orientation, 1);
 }
 
 static int
-webp_frames(Webp *a, Image *img, const WebPConfig *config, Output *out)
+all_frames(Animation *a, Image *img, const WebPConfig *config, Output *out)
 {
 	Sequence s = { .img = *img, .config = *config };
-	int status = sequence_init(&s, a->w, a->h, a->frames, a->plays, a->background, webp_orientation(a));
+	int status = sequence_init(&s, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
 	for (int i = 0, duration; !status && i < a->frames; i++) {
-		status = webp_next(a, &duration);
+		status = animation_next(a, &duration);
 		if (!status)
 			status = sequence_add(&s, (const uint8_t *) a->canvas, duration);
 	}
@@ -614,23 +604,19 @@ webp_frames(Webp *a, Image *img, const WebPConfig *config, Output *out)
 	return status;
 }
 
-int
-decode_webp_animation(Image *img, WebPConfig *config, Output *out)
+static int
+convert_animation(Image *img, WebPConfig *config, Output *out)
 {
-	WebPBitstreamFeatures f;
-	int status = webp_size(img->src, img->len, &f);
-	if (status)
-		return status;
-	Webp a;
-	status = webp_open(&a, img->src, img->len, 0);
+	Animation a;
+	int status = animation_open(&a, img->src, img->len, 0);
 	const int still = a.frames == 1;
 	if (!status && !still && img->target != WEBP_OUT)
 		status = 409;
 	if (!status)
-		status = webp_profile(&a, img);
-	if (!status)
-		status = still ? webp_still(&a, img) : webp_frames(&a, img, config, out);
-	webp_close(&a);
+		status = still ? only_frame(&a, img) : all_frames(&a, img, config, out);
+	img->profile = a.profile;
+	WebPDataInit(&a.profile);
+	animation_close(&a);
 	return status || !still ? status : encode_still(img, config, out);
 }
 
@@ -683,35 +669,32 @@ sequence_output(Sequence *s)
 	const Image *img = &s->img;
 	Output out = { 0 };
 	const int status = sequence_finish(s, &out);
-	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, 1, out };
+	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, out };
 	return &last;
 }
 
 /* Like gif_open() and gif_next(): draw the frames on an RGBA canvas. */
 EMSCRIPTEN_KEEPALIVE
-Webp *
-wp_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
+Animation *
+movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 {
-	WebPBitstreamFeatures f;
-	int status = webp_size(src, len, &f);
-	Webp *a = status ? NULL : malloc(sizeof(*a));
+	Animation *a = malloc(sizeof(*a));
 	if (!a) {
-		meta[0] = status ? status : 413;
+		meta[0] = 413;
 		return NULL;
 	}
 	Image img = { .bound_w = x, .bound_h = y };
-	status = webp_open(a, src, len, 1);
+	int status = animation_open(a, src, len, 1);
 	if (!status) {
-		const int orientation = webp_orientation(a);
-		img.transpose = orientation >= 5;
+		img.transpose = a->orientation >= 5;
 		status = dimensions(&img, a->w, a->h);
 		if (!status && !acceptable_frames(a->frames, a->w, a->h, img.width, img.height))
 			status = 413;
-		memcpy(meta, (const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, orientation }, 7 * sizeof(*meta));
+		memcpy(meta, (const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, a->orientation }, 7 * sizeof(*meta));
 	}
 	if (status) {
 		meta[0] = status;
-		webp_close(a);
+		animation_close(a);
 		free(a);
 		return NULL;
 	}
@@ -720,18 +703,18 @@ wp_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 
 EMSCRIPTEN_KEEPALIVE
 const uint32_t *
-wp_next(Webp *a, unsigned index, uint32_t *time)
+movie_next(Animation *a, unsigned index, uint32_t *time)
 {
 	int duration = 0;
-	const int status = index != (unsigned) a->index ? 500 : webp_next(a, &duration);
+	const int status = index != (unsigned) a->index ? 500 : animation_next(a, &duration);
 	time[0] = status ? status : duration;
 	return status ? NULL : a->canvas;
 }
 
 EMSCRIPTEN_KEEPALIVE
 void
-wp_close(Webp *a)
+movie_close(Animation *a)
 {
-	webp_close(a);
+	animation_close(a);
 	free(a);
 }

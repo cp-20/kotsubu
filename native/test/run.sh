@@ -13,12 +13,12 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 # The files that each one needs. jpeg.c, lossy.c and zlib.c include their subject.
 declare -A sources=(
-    [exif]=exif [svg]='svg/cover svg/path svg/stamp svg/values' [resize]='resize lanczos' [planes]='planes lanczos' [shrink]=shrink
-    [zlib]='' [png]='png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
-    [lossless]='vp8l output' [lossy]=output [webp]=''
+    [exif]=exif [bmp]=bmp [svg]='svg/cover svg/path svg/stamp svg/values' [resize]='resize lanczos' [planes]='planes lanczos' [shrink]=shrink
+    [zlib]='' [png]='png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
+    [lossless]='vp8l output' [lossy]=output [webp]=exif
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif svg resize planes shrink zlib png gif jpeg lossless lossy webp)
+names=(exif bmp svg resize planes shrink zlib png gif jpeg lossless lossy webp)
 cp "$BUILD_DIR/webp/src/dec/vp8l_dec.c" "$tmp/"
 patch -s -f -F 0 "$tmp/vp8l_dec.c" < webp-rows.patch
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
