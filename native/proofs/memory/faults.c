@@ -688,6 +688,27 @@ PROMISE(
 	return sum;
 }
 
+/* Both kinds of numbers are proven one after the other. The place is wrong for
+ * one of them. */
+#ifndef NEGATIVE
+#define NEGATIVE (n < 0)
+#endif
+/* Proof: cases NEGATIVE */
+int
+bad_case(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && (NEGATIVE ? n < 0 && n >= -4 : n >= 0 && n <= 4)) writes())
+{
+	return p[n < 0 ? -n - 1 : n];
+}
+
+/* Proof: cases NEGATIVE */
+int
+good_case(const int *p, int n)
+PROMISE(needs(object(p, 4 * sizeof(int)) && (NEGATIVE ? n < 0 && n >= -4 : n >= 0 && n < 4)) writes())
+{
+	return p[n < 0 ? -n - 1 : n];
+}
+
 /* The last byte is behind the object. */
 /* Proof: any-loads */
 int

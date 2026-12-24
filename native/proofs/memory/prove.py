@@ -28,6 +28,10 @@ give any result, except with "values", and loads do so with "any-loads" (see
 wasm_simd128.h). "products" is for small facts about products (see lines.h),
 which z3 proves. This program is part of the Python package z3-solver. "choose"
 is for functions that look something up in a large table (see contracts.h).
+"cases X" proves the function twice, with the macro X as 1 and as 0. That is
+much faster if promises tell two kinds of data apart. X stands for a condition
+that doesn't change during the function, and both parts of these promises have
+to say themselves which kind they are for.
 "trusted" takes the promise without a proof. It is for tiny functions with a
 fact that CBMC can't express, such as that all pointers in a list are valid, and
 as long as nobody has proven a promise that others need. --missing names them,
@@ -129,8 +133,9 @@ def options_of(unit, name):
         match = re.search(r"Proof:(.*?)\*/", " ".join(l.strip().lstrip("*") for l in lines[blank:]))
         for option in match[1].split(";") if match else []:
             key, *values = option.split()
-            found.setdefault(key, []).extend(values)
-    unknown = found.keys() - {"inline", "unwind", "object-bits", "trusted", *SWITCHES}
+            known = found.setdefault(key, [])
+            known += [v for v in values if v not in known]
+    unknown = found.keys() - {"inline", "unwind", "object-bits", "trusted", "cases", *SWITCHES}
     if unknown:
         raise SystemExit(f"{name}: unknown options for the proof: {', '.join(unknown)}")
     return found
@@ -151,18 +156,26 @@ def parameters(kind):
             yield p, (re.search(r"\(\*\s*(\w+)\)", p) or re.search(r"(\w+)$", p))[1]
 
 def prove(unit, name, options):
+    """Whether a function keeps its promise, what is wrong or how much was checked, and the time"""
+    cases = [f"{x}={n}" for x in options_of(unit, name).get("cases", ()) for n in (1, 0)]
+    if not cases:
+        return name, *prove_case(unit, name, options)
+    good, texts, seconds = zip(*(prove_case(unit, name, options, case) for case in cases))
+    return name, all(good), "; ".join(f"{case}: {text}" for case, text in zip(cases, texts)), sum(seconds)
+
+def prove_case(unit, name, options, case=""):
     start = time.time()
     extra = options_of(unit, name)
     given = list(parameters(unit.functions[name][2]))
-    folder = WORK / name
+    folder = WORK / (name + case)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "harness.c").write_text(f'#include "{unit.path}"\nvoid harness(void)\n{{\n' + "".join(f"\t{p};\n" for p, _ in given)
         + f'\t{name}({", ".join(n for _, n in given)});\n\t__CPROVER_assert(0, "{END}");\n}}\n')
     def failed(text):
-        return name, False, text, time.time() - start
+        return False, text, time.time() - start
     if "choose" in extra and unit.about[name]:
         return failed(f"gives() can't say something about {' '.join(unit.about[name])}, which has only one value in this proof")
-    code, text = run([*COMPILE, *("-D" + x.upper().replace("-", "_") for x in SWITCHES if x in extra), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
+    code, text = run([*COMPILE, *(["-D" + case] if case else []), *("-D" + x.upper().replace("-", "_") for x in SWITCHES if x in extra), "--function", "harness", "harness.c", *(p for n, p in LIBRARY.items() if n != unit.path.stem), "-o", "a.goto"], folder)
     if code:
         return failed(text[-3000:])
     # goto-instrument would take loops without LOOP for faults. So they have to
@@ -213,19 +226,19 @@ def prove(unit, name, options):
     if options.trace:
         code, text = solve("--property", options.trace, "--trace", "--trace-show-function-calls")
         hidden = re.compile(r"__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library")
-        return name, False, "\n".join([l for l in text.splitlines() if not hidden.search(l)][-options.lines:]), time.time() - start
+        return False, "\n".join([l for l in text.splitlines() if not hidden.search(l)][-options.lines:]), time.time() - start
     # The same program needs no second proof.
     key = hashlib.sha256((folder / "b.goto").read_bytes() + repr(command).encode()).hexdigest()
     done = folder / "proven"
     if done.exists() and done.read_text().startswith(key) and not options.again:
-        return name, True, done.read_text().split("\n")[1] + ", as before", time.time() - start
+        return True, done.read_text().split("\n")[1] + ", as before", time.time() - start
     code, text = solve()
     failures = [l for l in text.splitlines() if l.endswith(": FAILURE")]
     count = re.search(r"\*\* 1 of (\d+) failed", text)
     if code == 10 and count and len(failures) == 1 and END in failures[0]:
         text = f"{int(count[1]) - 1} checks"
         done.write_text(f"{key}\n{text}")
-        return name, True, text, time.time() - start
+        return True, text, time.time() - start
     lines = [l for l in text.splitlines() if l in failures and END not in l or "rror" in l]
     return failed("\n".join(lines[:options.lines]) or ("nothing reaches the end" if code == 0 else text[-2000:]))
 
