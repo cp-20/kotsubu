@@ -61,11 +61,12 @@ def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Pi
 
 /- ---- WebP ---- -/
 
-/-- Whole macroblocks of planes that a photo became -/
-def wholePlanes (y u v : Grid UInt8) : List (Grid UInt8) :=
-  let columns := (y.w + 15) / 16
-  let rows := (y.h + 15) / 16
-  [.make (16 * columns) (16 * rows) y.nearest, .make (8 * columns) (8 * rows) u.nearest, .make (8 * columns) (8 * rows) v.nearest]
+/-- Whole squares of a plane that a photo became: the last column and row go on. -/
+def whole (side : Nat) (plane : Grid UInt8) : Grid UInt8 :=
+  .make ((plane.w + side - 1) / side * side) ((plane.h + side - 1) / side * side) plane.nearest
+
+/-- The same for all planes of a WebP file, in macroblocks -/
+def wholePlanes (y u v : Grid UInt8) : List (Grid UInt8) := [whole 16 y, whole 8 u, whole 8 v]
 
 /-- A macroblock without anything to keep: its colors are the mean of its neighbours, and it
     has no patterns. -/
@@ -104,24 +105,35 @@ def Video.claims (v : Video) (quality : Nat) (want : Reduced) (targets : List (G
 
 /- ---- JPEG ---- -/
 
-/-- JPEG has no alpha, so the picture is in front of white, with 8 bits again. Below quality
-    90, its colors have half the size. A square at an edge can have samples outside of the
-    picture. There the last column goes on, and also the last row of a plane. If only one row
-    is left for the last samples of a color, it counts twice. -/
-def Photo.holds (p : Photo) (quality : Nat) (want : Picture) (targets : List (Grid UInt8)) : Claims :=
-  let per := if quality < 90 then 2 else 1
+/-- What a JPEG file has to keep of these pixels, and how far each plane may be off. JPEG has
+    no alpha, so the picture is in front of white, with 8 bits again. Below quality 90, its
+    colors have half the size. A square at an edge can have samples outside of the picture.
+    There the last column goes on, and also the last row of a plane. If only one row is left
+    for the last samples of a color, it counts twice. -/
+def Picture.printed (want : Picture) (per : Nat) : List (Grid (Option (Rat × Rat)) × Rat) :=
   let white : Grid Light := want.map fun c => (c.light.over (.solid 255 255 255)).color.light
   let plane (per : Nat) (channel : Ycc → Rat) : Grid (Option (Rat × Rat)) :=
     let columns := (want.w + 8 * per - 1) / (8 * per) * (8 * per)
     let rows := (want.h + per - 1) / per * per
     let exact := planeOf (.make columns rows fun x y => some { color := white.nearest x y }) per (channel ·.ycc)
     .make exact.w ((exact.h + 7) / 8 * 8) exact.nearest
-  let exact := [plane 1 (·.y), plane per (·.cb), plane per (·.cr)]
-  [("a photo has the right size and kind", p.w = want.w && p.h = want.h && p.bits = 8 && p.space = .ycc),
+  -- Colors of half the size are means of values that were rounded before.
+  let more : Rat := if per = 2 then 1 / 2 else 0
+  [(plane 1 (·.y), 0), (plane per (·.cb), more), (plane per (·.cr), more)]
+
+/-- JPEG: are planes, levels and steps right? -/
+def Photo.holds (p : Photo) (quality : Nat) (want : Reduced) (targets : List (Grid UInt8)) : Claims :=
+  let per := if quality < 90 then 2 else 1
+  let (w, h) := match want with
+    | .pixels want => (want.w, want.h)
+    | .planes y .. => (y.w, y.h)
+  [("a photo has the right size and kind", p.w = w && p.h = h && p.bits = 8 && p.space = .ycc),
    ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) = [(per, per), (1, 1), (1, 1)]),
-   -- Colors of half the size are means of values that were rounded before.
-   ("its planes stand for the pixels", targets.length = 3 && (targets.zip exact).zipIdx.all fun ((plane, e), i) =>
-      stands plane e (if i > 0 && per = 2 then 1 / 2 else 0)),
+   match want with
+   | .pixels want => ("its planes stand for the pixels", targets.length = 3 &&
+      (targets.zip (want.printed per)).all fun (plane, exact, more) => stands plane exact more)
+   | .planes y u v => ("its planes are the reduced ones", targets.length = 3 &&
+      (targets.zip [y, u, v]).all fun (plane, all) => plane.both (· == ·) (whole 8 all)),
    ("each level is right", p.pieces.all (levelsRight jpegPrecision targets)),
    ("the steps are those of the quality", p.components.map (·.steps) =
       [jpegSteps quality false, jpegSteps quality true, jpegSteps quality true])]
@@ -160,8 +172,7 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last : Picture) (want : Re
         p.both (fun shown exact => shown = shown.color.light && shown.color.shows exact) (videoLight y.exact u.exact v.exact false))]
   | .video v, .pixels all => (same, around all && !s.front) :: v.claims job.quality (.pixels (cut all s.place)) targets
   | .video v, .planes .. => v.claims job.quality want targets
-  | .photo p, .pixels all => p.holds job.quality all targets
-  | .photo _, .planes .. => [("a photo has pixels", false)]
+  | .photo p, _ => p.holds job.quality want targets
 
 /-- The same for all steps -/
 def stepClaims (t : Trusted) (job : Job) : List Step → List Reduced → List (List (Grid UInt8)) → Picture → Claims

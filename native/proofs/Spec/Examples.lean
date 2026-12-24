@@ -340,7 +340,7 @@ def withoutBit (step : Nat) (refined : Bool) : List String :=
 /- ---- The planes of a photo ---- -/
 
 /-- 4 × 2 pixels whose planes are reduced on their own, by half, and turned -/
-def planesOf (orientation : Nat) (y u : List Nat) : List String :=
+def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (source : Kind := .jpeg) (quality := 80) : List String :=
   -- Brightness goes from 0 to 210 in steps of 30, and one color from 28 to 228.
   let brightness : Grid UInt8 := .make 4 2 fun x y => .ofNat (30 * (4 * y + x))
   let color : Grid UInt8 := .make 4 2 fun x _ => .ofNat (28 + 200 * x / 3)
@@ -350,18 +350,24 @@ def planesOf (orientation : Nat) (y u : List Nat) : List String :=
       squares := plain 1 1 (.ofFn fun k : Fin 64 =>
         (dot cosines[k.val]! (.ofFn fun i : Fin 64 => (samples.nearest (i % 8) (i / 8)).toNat - 128) + 1 / 2).floor) }
   let photo : Photo := { w := 4, h := 2, space := .ycc, components := [c brightness, c color, c (plain 4 2 128)] }
+  -- The colors of a WebP file already have half the size.
+  let video : Video := { w := 4, h := 2, y := brightness, u := .make 2 1 fun x _ => color.at (3 * x) 0, v := plain 2 1 128
+                         alpha := none, macroblocks := plain 1 1 default, simple := false, sharpness := 0 }
   let (w, h) := if orientation < 5 then (2, 1) else (1, 2)
-  let small : List (Grid UInt8) := [.make w h fun i j => .ofNat y[j * w + i]!, .make 1 1 fun i _ => .ofNat u[i]!, plain 1 1 128]
-  let exact (g : Grid UInt8) : Part := { samples := g }
-  let axis (color mirrored : Bool) (samples pixels : Nat) := planeAxis color mirrored samples samples pixels
-  let reductions := [false, true, true].map fun color =>
+  let job : Job := { webp quality with width := some w, format }
+  let half := if job.halvesColors then 2 else 1
+  let small : List (Grid UInt8) := [.make w h fun i j => .ofNat y[j * w + i]!,
+    .make (2 / half) 1 fun i _ => .ofNat u[i]!, plain (2 / half) 1 128]
+  let movie := { still (if source = .webp then .video video else .photo photo) source with orientation }
+  let parts : List Part := if source = .webp then [] else [{ samples := brightness }, { samples := color }, { samples := plain 4 2 128 }]
+  let axis (per : Nat) (mirrored : Bool) (samples pixels : Nat) := planeAxis per mirrored samples samples pixels
+  let reductions := ((movie.planes parts).zip [1, half, half]).map fun (plane, per) =>
     { kernel := .lanczos
-      across := rounded .lanczos (axis color ([2, 3, 7, 8].contains orientation) 4 2) (2 ^ 14)
-      down := rounded .lanczos (axis color ([3, 4, 6, 7].contains orientation) 2 1) (2 ^ 14) : Reduction }
-  let job : Job := { webp 80 with width := some w }
-  let source := { still (.photo photo) .jpeg with orientation }
-  let b : Between := { parts := [exact brightness, exact color, exact (plain 4 2 128)], reductions, reduced := [.planes small[0]! small[1]! small[2]!] }
-  ((photo.claims job.lossy b ++ reductionClaims job source w h b).filter (!·.2)).map (·.1)
+      across := rounded .lanczos (axis per ([2, 3, 7, 8].contains orientation) plane.samples.w 2) (2 ^ 14)
+      down := rounded .lanczos (axis per ([3, 4, 6, 7].contains orientation) plane.samples.h 1) (2 ^ 14) : Reduction }
+  let b : Between := { parts, reductions, reduced := [.planes small[0]! small[1]! small[2]!] }
+  let claims := (if source = .webp then [] else photo.claims job.lossy b) ++ reductionClaims job movie w h b
+  (claims.filter (!·.2)).map (·.1)
 
 -- The first two columns are darker, and the second row is brighter by 120.
 #guard planesOf 1 [81, 131] [128] = []
@@ -369,6 +375,15 @@ def planesOf (orientation : Nat) (y u : List Nat) : List String :=
 #guard planesOf 1 [131, 81] [128] = ["the result has weighted means of the pixels"]
 #guard planesOf 6 [81, 131] [128] = []
 #guard planesOf 8 [131, 81] [128] = []
+-- The range of brightness only changes if the formats differ.
+#guard planesOf 1 [76, 134] [128] .jpeg .jpeg = []
+#guard planesOf 1 [76, 134] [128] .webp .webp = []
+#guard planesOf 1 [70, 137] [128] .jpeg .webp = []
+#guard planesOf 1 [76, 134] [128] .jpeg .webp = ["the result has weighted means of the pixels"]
+-- JPEG files of high quality have colors at full size. This WebP file has two values for them.
+#guard planesOf 1 [70, 137] [14, 242] .jpeg .webp 95 = []
+-- AVIF files have other numbers for brightness and colors.
+#guard planesOf 1 [76, 134] [128] .avif .jpeg = ["only lossy WebP and JPEG files take the planes of a photo"]
 
 /- ---- Lossy WebP ---- -/
 

@@ -39,6 +39,10 @@ def Job.lossy (job : Job) : Bool :=
   | .jpeg | .baseline => true
   | .png => false
 
+/-- Do 2 × 2 pixels of a lossy photo share their color? Files of WebP always have this, and
+    JPEG files below quality 90. -/
+def Job.halvesColors (job : Job) : Bool := job.format = .webp || job.quality < 90
+
 def Format.kind : Format → Kind
   | .webp => .webp
   | .jpeg | .baseline => .jpeg

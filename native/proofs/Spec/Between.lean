@@ -30,8 +30,8 @@ structure Part where
   /-- Does it change smoothly where the picture has more pixels? -/
   smooth : Bool := true
 
-/-- A picture in the size of the result: pixels, or brightness and colors in WebP's range.
-    The latter come directly from the planes of a photo. -/
+/-- A picture in the size of the result: pixels, or brightness and colors as the format of
+    the result has them. The latter come directly from the planes of a photo. -/
 inductive Reduced where
   | pixels (p : Picture)
   | planes (y u v : Grid UInt8)
@@ -142,11 +142,10 @@ def Kernel.fits (k : Kernel) (source : Movie) (shown : List Picture) (rows : Nat
   | [_] => k ≠ .two
   | _ => k = if 64 * rows < source.h || (source.kind = .gif && shown.head?.any (hasRuns · 40)) then .two else .average
 
-/-- One direction of a plane. In the plane of a color, a value stands for 2 × 2 pixels of
-    the result, so the last ones can lie across an edge. A mirrored picture starts with the
-    last pixels. -/
-def planeAxis (color mirrored : Bool) (samples : Nat) (extent : Rat) (out : Nat) : Axis :=
-  let per : Nat := if color then 2 else 1
+/-- One direction of a plane. In the plane of a color, a value often stands for 2 × 2 pixels
+    of the result, so the last ones can lie across an edge. A mirrored picture starts with
+    the last pixels. -/
+def planeAxis (per : Nat) (mirrored : Bool) (samples : Nat) (extent : Rat) (out : Nat) : Axis :=
   let pixels := (out + per - 1) / per
   let step := per * extent / out
   { samples, step, pixels, first := if mirrored then extent - pixels * step else 0 }
@@ -164,12 +163,37 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
     let both : Grid (Light × Light) := .make means.w means.h fun x y => (means.at x y, off.at x y)
     small.both (fun c (mean, off) => c.stands mean off) (turned orientation both)
 
-/-- The same for a plane of a photo, which is in WebP's range afterwards. All sums keep at
-    least 1 / 64 of a level between both directions, and their coefficients have 14 bits. So
-    the last step changes from 1 / 2 to 0.52 at most. -/
-def reducesPlane (r : Reduction) (color : Bool) (orientation : Nat) (samples small : Grid UInt8) : Bool :=
-  let range (v : Rat) : Rat :=
-    if color then clamp 0 255 (128 + (v - 128) * 224 / 255) else clamp 16 235 (16 + v * 219 / 255)
+/-- A plane of a photo, and how many of its columns and rows belong to the picture. The last
+    ones may only have a part of it. -/
+structure Original where
+  samples : Grid UInt8
+  extent : Rat × Rat
+
+/-- The planes of brightness and colors in a file. Pictures have none if they need more than
+    that: alpha, black for a printer, or something behind their edges. -/
+def Movie.planes (m : Movie) (parts : List Part) : List Original :=
+  match m.steps with
+  | [{ image := .photo p, .. }] =>
+    if p.space != .gray && p.space != .ycc then [] else
+      (p.components.zip parts).map fun (c, part) => ⟨part.samples, p.extent c.across c.down part.n⟩
+  | [{ image := .video v, .. }] =>
+    if v.alpha.isSome || (v.w, v.h) ≠ (m.w, m.h) then [] else
+      [⟨v.y, (v.w, v.h)⟩, ⟨v.u, (v.w / 2, v.h / 2)⟩, ⟨v.v, (v.w / 2, v.h / 2)⟩]
+  | _ => []
+
+/-- A value of such a plane, in the range of the result. JPEG uses all values of a byte. WebP
+    has 219 steps for brightness, from 16 on, and 224 for colors, around 128. -/
+def ranged (source result : Kind) (color : Bool) (v : Rat) : Rat :=
+  let steps (k : Kind) : Rat := if k != .webp then 255 else if color then 224 else 219
+  let start (k : Kind) : Rat := if color then 128 else if k = .webp then 16 else 0
+  let same := start result + (v - start source) * steps result / steps source
+  -- There is nothing brighter than white, or darker than black.
+  if result = .webp && source != .webp && !color then clamp 16 235 same else clamp 0 255 same
+
+/-- The same as `reduces` for a plane of a photo. All sums keep at least 1 / 64 of a level
+    between both directions, and their coefficients have 14 bits. So the last step changes
+    from 1 / 2 to 0.52 at most. -/
+def reducesPlane (r : Reduction) (range : Rat → Rat) (orientation : Nat) (samples small : Grid UInt8) : Bool :=
   small.both (fun s mean => distance s.toNat (range mean) ≤ 0.52) (turned orientation (r.means samples.exact))
 
 /-- Are there enough samples for so many pixels? A photo without a reduction keeps all of
@@ -188,23 +212,25 @@ def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between)
   -- The size of the result before it gets turned
   let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
   match source.steps, b.reduced with
-  | [{ image := .photo p, .. }], [.planes y u v] =>
-    -- Each plane of the file, how it was read and reduced, and what became of it
-    let planes := ((p.components.zip b.parts).zip b.reductions).zip ([y, u, v].zip [false, true, true])
-    let extent (c : Component) (part : Part) := p.extent c.across c.down part.n
-    [("only lossy WebP files take the planes of a photo", job.format = .webp && job.lossy && b.frames.isEmpty),
-     ("only brightness and colors are reduced on their own", p.space = .gray || p.space = .ycc),
+  | _, [.planes y u v] =>
+    -- Each plane of the file, how it was reduced, and what became of it: a value for each
+    -- pixel, or for `per` × `per` of them
+    let originals := source.planes b.parts
+    let half := if job.halvesColors then 2 else 1
+    let planes := (originals.zip b.reductions).zip ([y, u, v].zip [1, half, half]) |>.zipIdx
+    [("only lossy WebP and JPEG files take the planes of a photo", job.lossy && job.format != .avif && b.frames.isEmpty),
+     ("only brightness and colors are reduced on their own", !originals.isEmpty),
      ("the planes have the right sizes", y.w = outW && y.h = outH &&
-        [u, v].all fun c => c.w = (outW + 1) / 2 && c.h = (outH + 1) / 2),
-     ("a gray photo has no colors", p.space != .gray || [u, v].all fun c => c.values.all (· = 128)),
-     (detail, planes.all fun (((c, part), _), _, color) =>
-        let per : Rat := if color then 2 else 1
-        enough part.n (extent c part) (columns / per) (rows / per)),
+        [u, v].all fun c => c.w = (outW + half - 1) / half && c.h = (outH + half - 1) / half),
+     ("a gray photo has no colors", originals.length = 3 || [u, v].all fun c => c.values.all (· = 128)),
+     (detail, planes.all fun (((plane, _), _, per), i) =>
+        enough ((b.parts[i]?.map (·.n)).getD 8) plane.extent (columns / per) (rows / per)),
      (kernel, b.reductions.all fun r => r.kernel.fits source [] rows),
-     (weights, b.reductions.length = p.components.length && planes.all fun (((c, part), r), _, color) =>
-        r.right (planeAxis color ([2, 3, 7, 8].contains o) part.samples.w (extent c part).1 columns)
-          (planeAxis color ([3, 4, 6, 7].contains o) part.samples.h (extent c part).2 rows)),
-     (mean, planes.all fun (((_, part), r), small, color) => reducesPlane r color o part.samples small)]
+     (weights, b.reductions.length = originals.length && planes.all fun (((plane, r), _, per), _) =>
+        r.right (planeAxis per ([2, 3, 7, 8].contains o) plane.samples.w plane.extent.1 columns)
+          (planeAxis per ([3, 4, 6, 7].contains o) plane.samples.h plane.extent.2 rows)),
+     (mean, planes.all fun (((plane, r), small, _), i) =>
+        reducesPlane r (ranged source.kind job.format.kind (i > 0)) o plane.samples small)]
   | steps, reduced =>
     let photo := match steps with
       | [{ image := .photo p, .. }] => some p
