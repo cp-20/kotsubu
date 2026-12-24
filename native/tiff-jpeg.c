@@ -471,12 +471,12 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 		return 413;
 	int status = put_part(t, at, size, rows, &w);
 	if (!status) {
-		/* Lossy WebP files would only need the planes, but the resizer needs pixels here. */
-		Image one = { .src = w.out, .len = w.at, .type = 0xff, .lossless = img->lossless, .careful = img->careful,
-			.budget = img->budget, .target = img->target == WEBP_OUT && !img->lossless ? JPEG_OUT : img->target };
+		/* The resizer needs pixels here, also for lossy formats. For those, the result would be planes. */
+		Image one = { .src = w.out, .len = w.at, .type = 0xff, .careful = img->careful, .budget = img->budget, .target = PNG_OUT };
 		status = read_jpeg_data(&one);
 		if (!status && (!one.frame || one.width != t->part_w || one.height < rows))
 			status = 422;
+		free(one.planes);
 		if (status)
 			free_frame(&one);
 		else {

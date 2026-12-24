@@ -74,9 +74,13 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 int
 prepare_planes(Image *img, int orientation)
 {
-	(void) img;
-	(void) orientation;
-	return 415;
+	if (orientation >= 5) {
+		const int swap = img->width;
+		img->width = img->height;
+		img->height = swap;
+	}
+	img->planes = malloc(planes_bytes(img));
+	return 0;
 }
 
 int
@@ -312,13 +316,14 @@ reference(const File *f)
 	return p;
 }
 
+/* An image can also have planes for lossy formats. So this gives only the pixels for others. */
 static Picture
-ours(const File *f)
+ours_for(const File *f, enum Target format)
 {
 	/* Without any byte behind the file, the sanitizer sees all wrong accesses. */
 	uint8_t *const data = malloc(f->size);
 	memcpy(data, f->data, f->size);
-	Image img = { .src = data, .len = f->size, .bound_w = 8192, .bound_h = 8192, .target = PNG_OUT };
+	Image img = { .src = data, .len = f->size, .bound_w = 8192, .bound_h = 8192, .target = format };
 	target = some(2);
 	Picture p = { .status = decode_tiff(&img) };
 	p.w = img.width;
@@ -328,11 +333,29 @@ ours(const File *f)
 		free(img.frame);
 		p.pixels = NULL;
 	}
+	free(img.planes);
 	free(img.filter);
 	free(img.scratch);
 	free((void *) img.profile.bytes);
 	free(data);
 	return p;
+}
+
+static Picture
+ours(const File *f)
+{
+	return ours_for(f, PNG_OUT);
+}
+
+/* What can be read for one format can be read for all of them. */
+static void
+check_formats(const File *f, int status)
+{
+	static const enum Target formats[] = { WEBP_OUT, JPEG_OUT, BASELINE_OUT };
+	const Picture p = ours_for(f, formats[some(3)]);
+	if (p.status != status)
+		fail("a file is only read for some formats");
+	free(p.pixels);
 }
 
 /* ---- Random files ---- */
@@ -986,6 +1009,8 @@ main(int argc, char **argv)
 			/* The library writes PixarLog data only right if it has the order of its own bytes. */
 			if ((is_lossless(&k) && (k.compression != COMPRESSION_PIXARLOG || k.colors <= PHOTOMETRIC_RGB)) || (k.compression == COMPRESSION_PIXARLOG && k.colors <= PHOTOMETRIC_RGB && k.mode[1] == 'l'))
 				compare_plain(&k, &here, start);
+			if (k.compression == COMPRESSION_JPEG)
+				check_formats(&f, here.status);
 			if (!is_misread(&k)) {
 				Picture there = reference(&f);
 				compare(&k, &here, &there, 0);
