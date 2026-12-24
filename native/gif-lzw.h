@@ -8,6 +8,7 @@
 #pragma once
 #include <stddef.h>
 #include <string.h>
+#include "contracts.h"
 #include "simd.h"
 
 enum {
@@ -36,27 +37,43 @@ static struct {
 	uint8_t flat[LZW_FLAT + 255 + 16];
 } lzw __attribute__((aligned(16)));
 
-/* Join the sub-blocks after the bytes which are not used yet. */
+/* Join the sub-blocks from place *at of a file on, behind the bytes which are
+ * not used yet. Returns the number of bytes, and 16 zeros follow them. */
 static __attribute__((noinline)) unsigned
-lzw_join(const uint8_t **src, const uint8_t *end, unsigned used, unsigned size)
+lzw_join(const uint8_t *data, int file, int *at, unsigned used, unsigned size)
+PROMISE(
+	needs(file >= 0 && file <= 1 << 30 && object(data, file) && object(at, sizeof(*at)) && *at >= 0 && *at <= file)
+	needs(used <= size && size <= LZW_FLAT + 255)
+	writes(*at, bytes(lzw.flat, sizeof(lzw.flat)))
+	gives(*at >= before(*at) && *at <= file && returned <= LZW_FLAT + 255 && returned >= size - used)
+	gives(returned >= LZW_FLAT || *at == file || data[*at] == 0)
+)
 {
-	size -= used;
-	memmove(lzw.flat, lzw.flat + used, size);
-	const uint8_t *p = *src;
-	while (size < LZW_FLAT && p < end && *p) {
-		unsigned n = *p++;
-		if (end - p >= 256)
+	const unsigned rest = size - used;
+	int p = *at;
+	size = rest;
+	memmove(lzw.flat, lzw.flat + used, rest);
+	while (size < LZW_FLAT && p < file && data[p])
+	LOOP(
+		writes(p, size, bytes(lzw.flat, sizeof(lzw.flat)))
+		keeps(p >= *at && p <= file && size >= rest && size <= LZW_FLAT + 255)
+		lessens(file - p)
+	)
+	{
+		unsigned n = data[p++];
+		if (file - p >= 256)
 			for (unsigned i = 0; i < n; i += 16)
-				wasm_v128_store(lzw.flat + size + i, wasm_v128_load(p + i));
+			LOOP(writes(i, bytes(lzw.flat, sizeof(lzw.flat))) keeps(i % 16 == 0 && i <= n + 15) lessens(n + 15 - i))
+				wasm_v128_store(lzw.flat + size + i, wasm_v128_load(data + p + i));
 		else {
-			if (n > (size_t) (end - p))
-				n = end - p;
-			memcpy(lzw.flat + size, p, n);
+			if (n > (unsigned) (file - p))
+				n = file - p;
+			memcpy(lzw.flat + size, data + p, n);
 		}
 		size += n;
 		p += n;
 	}
-	*src = p;
+	*at = p;
 	memset(lzw.flat + size, 0, 16);
 	return size;
 }
@@ -92,10 +109,17 @@ lzw_begin(unsigned bits)
 #define LZW_STRING(scaled) (*(const uintptr_t *) ((const char *) lzw.string + (scaled) * (sizeof(uintptr_t) / 4)))
 #define LZW_COPY(i) wasm_v128_store(out + (i), wasm_v128_load((const void *) (from_ + (i))))
 
-/* pixels has LZW_ROOM more bytes. Returns the number of pixels, which is less
- * than expected if the data ends before, or -1 if a code is invalid. */
-STEP long
-lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, uint8_t *pixels, size_t count)
+/* Decode the sub-blocks from this place of a file on. pixels has LZW_ROOM more
+ * bytes. Returns the number of pixels, which is less than expected if the data
+ * ends before, or -1 if a code is invalid. */
+STEP int
+lzw_decode(const uint8_t *data, int at, int file, unsigned bits, uint8_t *pixels, int count)
+PROMISE(
+	needs(file >= 0 && file <= 1 << 30 && object(data, file) && at >= 0 && at <= file && bits >= 1 && bits < LZW_BITS)
+	needs(count >= 1 && count <= 1 << 26 && object(pixels, count + LZW_ROOM))
+	writes(whole(pixels), whole(&lzw))
+	gives(returned >= -1 && returned <= count)
+)
 {
 	enum { FULL = 1 << LZW_BITS };
 	const unsigned clear = 1u << bits;
@@ -108,7 +132,7 @@ lzw_decode(const uint8_t *src, const uint8_t *src_end, unsigned bits, uint8_t *p
 	lzw_begin(bits);
 	while (out < end) {
 		if (size * 8 < bit + LZW_BATCH * w) {
-			size = lzw_join(&src, src_end, bit / 8, size);
+			size = lzw_join(data, file, &at, bit / 8, size);
 			bit %= 8;
 		}
 		/* The width of the codes stays the same until n = 2^w. */
@@ -244,10 +268,10 @@ partial:
 			if (w != width)
 				break;
 		}
-		if (size * 8 < bit + w && (src >= src_end || !*src))
+		if (size * 8 < bit + w && (at >= file || !data[at]))
 			break;
 	}
-	return out < end ? out - pixels : (ptrdiff_t) count;
+	return out < end ? out - pixels : count;
 }
 #undef LZW_COPY
 #undef LZW_STRING

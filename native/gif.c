@@ -101,12 +101,12 @@ gif_kernel(const uint8_t *canvas, size_t pixels)
 
 /* The same for a canvas of indices */
 static int
-indices_have_runs(const GifFrame *f, size_t count)
+indices_have_runs(const Gif *g)
 {
 	unsigned matches = 0;
-	for (unsigned i = 0; count > 1 && i < RUN_PLACES; i++) {
-		const uint8_t *const at = f->canvas + run_place(count, i);
-		matches += f->bgra[at[0]] == f->bgra[at[1]];
+	for (unsigned i = 0; g->count > 1 && i < RUN_PLACES; i++) {
+		const uint8_t *const at = g->canvas + run_place(g->count, i);
+		matches += g->known[at[0]] == g->known[at[1]];
 	}
 	return matches * 100 >= RUNS * RUN_PLACES;
 }
@@ -133,7 +133,7 @@ close_gif(GifProgress *d)
 static int
 next_frame(Image *img, GifProgress *d, GifFrame *frame)
 {
-	if (!d->gif && (!(d->gif = gif_new(img->src, d->pixels ? GIF_BGRA : GIF_VIDEO)) || (img->careful && gif_reserve(d->gif, d->scan.restores))))
+	if (!d->gif && (!(d->gif = gif_new(img->src, img->len, img->source_w, img->source_h, d->pixels ? GIF_BGRA : GIF_VIDEO)) || (img->careful && gif_reserve(d->gif, d->scan.restores))))
 		return 413;
 	d->index++;
 	return gif_read(d->gif, img->src, img->len, frame);
@@ -145,7 +145,7 @@ still_frame(Image *img, GifProgress *d)
 {
 	enum { ROWS = 16 };
 	const int w = img->source_w, h = img->source_h;
-	if (!(d->gif = gif_new(img->src, GIF_BGRA)))
+	if (!(d->gif = gif_new(img->src, img->len, w, h, GIF_BGRA)))
 		return 413;
 	int status = gif_read_rows(d->gif, img->src, img->len);
 	if (status)
@@ -170,11 +170,12 @@ still_frame(Image *img, GifProgress *d)
 
 /* The first frame decides what all of them need. */
 static int
-begin_movie(Image *img, GifProgress *d, const WebPConfig *config, const GifFrame *first)
+begin_movie(Image *img, GifProgress *d, const WebPConfig *config)
 {
+	const Gif *const first = d->gif;
 	const int w = img->source_w, h = img->source_h;
 	if (first->kind != GIF_COLORS) {
-		if (!(d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(first, w * h))))
+		if (!(d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(first))))
 			return 413;
 	}
 	else if (img->resized) {
@@ -191,7 +192,8 @@ begin_movie(Image *img, GifProgress *d, const WebPConfig *config, const GifFrame
 static int
 add_planes(GifProgress *d, const GifFrame *frame, unsigned left)
 {
-	const Rect changed = planes_update(d->planes, frame->canvas, frame->kind == GIF_INDICES ? frame->words : NULL, frame->changed, frame->marks);
+	const Gif *const g = d->gif;
+	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
 	return movie_add_planes(d->movie, frame->delay * 10, changed, &canvas, planes_marks(d->planes), left);
 }
@@ -208,7 +210,7 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 		int status = next_frame(img, d, &frame);
 		if (status)
 			return status;
-		if (!d->movie && (status = begin_movie(img, d, config, &frame)))
+		if (!d->movie && (status = begin_movie(img, d, config)))
 			return status;
 		if (d->planes) {
 			if ((status = add_planes(d, &frame, left)))
@@ -217,10 +219,10 @@ add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
 		}
 		/* Without a reduction, the result is the canvas itself. */
 		if (!d->shrink)
-			img->frame = (uint8_t *) frame.canvas;
-		const Rect changed = d->shrink ? shrink_update(d->shrink, frame.canvas, frame.changed, frame.marks, img->frame)
-			: marked_rect(frame.marks, MARK_WORDS(w), frame.changed);
-		status = movie_add(d->movie, frame.delay * 10, changed, d->shrink ? d->shrink->marks : frame.marks, left);
+			img->frame = d->gif->canvas;
+		const Rect changed = d->shrink ? shrink_update(d->shrink, d->gif->canvas, frame.changed, d->gif->marks, img->frame)
+			: marked_rect(d->gif->marks, MARK_WORDS(w), frame.changed);
+		status = movie_add(d->movie, frame.delay * 10, changed, d->shrink ? d->shrink->marks : d->gif->marks, left);
 		if (!d->shrink)
 			img->frame = NULL;
 		if (status)
@@ -310,7 +312,7 @@ gif_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 	GifSource *s = malloc(sizeof(*s));
 	if (!s)
 		return NULL;
-	*s = (GifSource) { src, len, img.source_w * img.source_h, gif_new(src, GIF_RGBA), 0 };
+	*s = (GifSource) { src, len, img.source_w * img.source_h, gif_new(src, len, img.source_w, img.source_h, GIF_RGBA), 0 };
 	if (!s->gif || gif_reserve(s->gif, scan.restores)) {
 		gif_free(s->gif);
 		free(s);
@@ -333,8 +335,8 @@ gif_next(GifSource *s, unsigned index, uint32_t *time)
 		return NULL;
 	time[0] = frame.delay * 10;
 	if (!s->index++)
-		time[1] = gif_kernel(frame.canvas, s->pixels);
-	return frame.canvas;
+		time[1] = gif_kernel(s->gif->canvas, s->pixels);
+	return s->gif->canvas;
 }
 
 EMSCRIPTEN_KEEPALIVE

@@ -27,6 +27,10 @@ const tested = {
   }],
   gif: ['Animations of random frames, whose canvases are known', {
     'gif-lzw.h': 'lzw_join lzw_decode',
+    'gif-reader.c': 'look_up look_up_group draw_colors copy_span clear_span clear_marks same_colors',
+  }],
+  'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
+    'gif-planes.c': 'four_words load_words round_up add_light sum_lines unit_sums add_pairs scaled put_values reduce_columns light_of copy_block pair_rows',
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads', {
     'jpeg-bits.h': 'copy_group bits_fetch',
@@ -47,7 +51,7 @@ const tested = {
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
     'vp8/block.h': 'put_block large_classes complete_large',
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_submode code_split code_large code_chroma fill_edges code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_submode code_split code_large code_chroma edge_mean code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',

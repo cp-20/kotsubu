@@ -1141,25 +1141,74 @@ def webp_alpha(execute, w, h):
 
 # ---- GIF: https://www.w3.org/Graphics/GIF/spec-gif89a.txt ----
 
-@proof('GIF', *((n, same) for n in (0, 1, 2, 3, 4, 11, 16, 22, 35) for same in (0, 1)))
-def gif_blend(execute, n, same):
+def marks_of(pairs):
+    """marks.h: a bit for each pixel that differs, the first one in the lowest bit"""
+    return z3.Concat(*(z3.If(new != old, z3.BitVecVal(1, 1), z3.BitVecVal(0, 1)) for new, old in list(pairs)[::-1]))
+
+
+@proof('GIF_ROWS', (0,), (1,))
+def gif_blend(execute, same):
     """Section 23: a pixel with the transparent index leaves what is below it. These
     pixels are zero here, and all others are opaque. The row below can be the one
     that changes."""
     def prepare(m):
-        m.row, m.base = samples(m, 'x', IN, n, 32), samples(m, 'base', OUT if same else ABOVE, n, 32)
-        return OUT, OUT if same else ABOVE, IN, n
+        m.row, m.old = samples(m, 'x', IN, 16, 32), samples(m, 'old', OUT, 16, 32)
+        m.base = m.old if same else samples(m, 'base', ABOVE, 16, 32)
+        return OUT, OUT if same else ABOVE, IN, LAST
     for m in execute(prepare):
-        yield from ((result, z3.If(x == 0, below, x)) for result, x, below in zip(m.read(OUT, n, 32), m.row, m.base))
+        new = [z3.If(x == 0, below, x) for x, below in zip(m.row, m.base)]
+        yield from zip(m.read(OUT, 16, 32), new)
+        yield m.read(LAST, 1, 16)[0], marks_of(zip(new, m.old))
 
 
-@proof('GIF', *((n,) for n in (0, 1, 4, 15, 16, 35)))
-def gif_copy(execute, n):
+def restored(execute, groups, bits):
+    n = 16 * groups
     def prepare(m):
-        m.row = samples(m, 'x', IN, n, 32)
-        return OUT, IN, n
+        m.old, m.base = samples(m, 'old', OUT, n, bits), samples(m, 'base', ABOVE, n, bits)
+        return OUT, ABOVE, LAST, groups
     for m in execute(prepare):
-        yield from zip(m.read(OUT, n, 32), m.row)
+        yield from zip(m.read(OUT, n, bits), m.base)
+        for i, marks in enumerate(m.read(LAST, groups, 16)):
+            yield marks, marks_of(list(zip(m.base, m.old))[16 * i:16 * i + 16])
+
+
+@proof('GIF_ROWS', (1,), (2,))
+def gif_restore(execute, groups):
+    """The row becomes the one without the last frame."""
+    yield from restored(execute, groups, 32)
+
+
+@proof('GIF_ROWS', (1,), (3,))
+def gif_restore_indices(execute, groups):
+    yield from restored(execute, groups, 8)
+
+
+@proof('GIF_ROWS', *((groups, transparent, same) for groups in (1, 2) for transparent in (-1, 0, 7, 255) for same in (0, 1)))
+def gif_indices(execute, groups, transparent, same):
+    """The same as gif_blend() for a canvas of indices"""
+    n = 16 * groups
+    def prepare(m):
+        m.row, m.old = samples(m, 'x', IN, n), samples(m, 'old', OUT, n)
+        m.base = m.old if same else samples(m, 'base', ABOVE, n)
+        return OUT, OUT if same else ABOVE, IN, LAST, groups, transparent
+    for m in execute(prepare):
+        new = [z3.If(x == transparent, below, x) if transparent >= 0 else x for x, below in zip(m.row, m.base)]
+        yield from zip(m.read(OUT, n), new)
+        for i, marks in enumerate(m.read(LAST, groups, 16)):
+            yield marks, marks_of(list(zip(new, m.old))[16 * i:16 * i + 16])
+
+
+@proof('MARKS', *((rows, *words) for rows in (1, 2, 3) for words in ((0, 1), (1, 6), (0, 8), (2, 11), (0, 17))))
+def marks_join(execute, rows, start, end):
+    """marks.c: a mark in any of the rows. Other words stay as they are."""
+    stride = end + 1
+    def prepare(m):
+        m.rows = [samples(m, f'x{y}_', IN + 2 * y * stride, end, 16) for y in range(rows)]
+        m.old = samples(m, 'old', OUT, end, 16)
+        return IN, stride, rows, start, end, OUT
+    for m in execute(prepare):
+        for i, result in enumerate(m.read(OUT, end, 16)):
+            yield result, functools.reduce(lambda a, b: a | b, (row[i] for row in m.rows)) if i >= start else m.old[i]
 
 
 # ---- Resizer: resize.c ----

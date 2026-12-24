@@ -516,7 +516,7 @@ def movie (outW outH : α) : List (Blocks α) :=
 /-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
     and a copy of the canvas -/
 def gif (w h : α) : List (Blocks α) :=
-  openGif w h ++ [⟨1, 4 * (w * h) + 16⟩, ⟨1, 4 * w⟩, ⟨1, 2 * ((w + 15) / 16 * h) + 16⟩, ⟨1, 4 * (w * h)⟩]
+  openGif w h ++ [⟨1, 4 * (w * h) + 32⟩, ⟨1, 4 * w⟩, ⟨1, 2 * ((w + 15) / 16 * h) + 16⟩, ⟨1, 4 * (w * h)⟩]
 
 /-- Either movie_remember() has a copy of the last canvas for a while, or png_movie_add() its
     tables. -/

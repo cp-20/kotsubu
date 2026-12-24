@@ -2,9 +2,10 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "contracts.h"
+#include "lines.h"
+#include "marks.h"
 #include "rect.h"
-
-typedef struct Gif Gif;
 
 /* A color for planes, whose sums stay small enough for fast averages: 12 bits
  * for brightness in units of 1/16, and ten bits for each of the others in
@@ -13,33 +14,12 @@ typedef struct Gif Gif;
  *
  *   26 to 31: the upper half of the brightness     16 to 25: U
  *   10 to 15: the lower half                        0 to  9: V */
-uint32_t video_color(uint32_t bgra);
+uint32_t video_color(uint32_t bgra)
+PROMISE(needs(1) writes());
 
 /* What a canvas has for each pixel: four bytes, all of them zero or opaque, a
  * byte for one of 256 colors, or the word from video_color() */
 typedef enum { GIF_COLORS, GIF_INDICES, GIF_WORDS } GifCanvas;
-
-typedef struct {
-	unsigned delay;            /* in units of 10 ms */
-	/* Only these pixels can differ from the frame before. */
-	Rect changed;
-	GifCanvas kind;
-	/* 16 bytes follow the last pixel, or 32 if it has words. Only valid until the next frame. */
-	const uint8_t *canvas;
-	const uint32_t *words, *bgra; /* the 256 colors for indices */
-	/* Which of them really do, see marks.h: MARK_WORDS(width) words for each
-	 * row of the canvas. Those without any column of the rectangle are
-	 * unknown. At least one word follows the last row. With indices, some
-	 * can be marked that look the same. */
-	const uint16_t *marks;
-} GifFrame;
-
-/* The number of plays in this application extension, 0 for ever, or -1 if
- * it holds something else. p points to its label. */
-int gif_plays(const uint8_t *p, size_t size);
-/* Whether the canvas from before the next frame is needed again after it,
- * according to this extension */
-int gif_restores(const uint8_t *p, size_t size);
 
 typedef enum {
 	GIF_BGRA, GIF_RGBA,
@@ -48,23 +28,176 @@ typedef enum {
 	GIF_VIDEO,
 } GifPixels;
 
-/* data starts with the complete header and global palette. Returns NULL if
- * memory runs out. */
-Gif *gif_new(const uint8_t *data, GifPixels pixels);
-void gif_free(Gif *g);
+enum {
+	GIF_PALETTE = 256,
+	GIF_MORE = 257,            /* what lzw_decode() writes behind the last pixel */
+	GIF_BEHIND = 32,           /* bytes behind the last pixel of a canvas, which vectors read */
+	GIF_LARGEST = 1 << 30,     /* the most bytes of a file, which is more than the memory of a module */
+};
+
+/* Columns or rows */
+typedef struct {
+	int start, end;
+} Span;
+
+/* What a graphic control extension says about the next image */
+typedef struct {
+	int transparent;           /* this color is, or -1 */
+	int disposal;              /* what follows the frame, see gif-reader.c */
+	unsigned delay;            /* in units of 10 ms */
+} Control;
+
+/* What precedes the data of a frame */
+typedef struct {
+	Control control;
+	Rect rect;                 /* all zero if the frame has no pixels */
+	uint32_t pixels;           /* of the rectangle */
+	int interlace;
+	unsigned colors, bits;
+	uint32_t hidden;           /* the entry of the palette for the transparent color */
+	int data;                  /* the place in the file */
+} Header;
+
+typedef struct {
+	int width, height;
+	uint32_t count;            /* of all pixels */
+	unsigned colors;           /* of the global palette */
+	uint32_t global[GIF_PALETTE];
+	uint8_t *indices;          /* the pixels of a frame as they are in the file */
+	/* With `reserved`, there are a row of the canvas without the last frame,
+	 * and the marks: which pixels of the canvas really differ from the frame
+	 * before, see marks.h. They have MARK_WORDS(width) words for each row, and
+	 * eight more words behind the last one. Only those around the changed
+	 * rectangle are known. With indices, some can be marked that look the
+	 * same. */
+	int reserved;
+	uint8_t *line;
+	uint16_t *marks;
+	uint8_t *canvas;           /* only valid until the next frame */
+	/* The canvas before the last frame, if the next one starts from there.
+	 * It is only allocated for a frame which needs it. The two can differ
+	 * in the rows of `stale`. */
+	uint8_t *saved;
+	uint32_t canvas_room, saved_room; /* the bytes of these blocks */
+	Span stale;
+	GifPixels pixels;
+	GifCanvas kind;
+	/* The last frame, and how to remove it */
+	Header header;
+	int disposal;
+	uint32_t written;          /* its pixels in the file */
+	/* The canvas is empty without it. */
+	int empty;
+	int replaced;              /* the last frame has a new palette for all of the canvas */
+	/* The palette of a canvas with indices, and its words */
+	uint32_t known[GIF_PALETTE], words[GIF_PALETTE];
+	int position;              /* behind the last frame */
+} Gif;
+
+/* What the proofs have to know about it. Its buffers belong to it. */
+#define GIF_PIXEL(g) ((g)->kind == GIF_INDICES ? 1 : 4)
+#define GIF_BYTES(g) (GIF_PIXEL(g) * (g)->count)
+#define GIF_WORDS_OF(g) PRODUCT((g)->height, MARK_WORDS((g)->width))
+#define GIF_SIZES(g) ((g)->width >= 1 && (g)->width <= MOST_SAMPLES && (g)->height >= 1 && (g)->height <= MOST_SAMPLES && \
+	(g)->count == PRODUCT((g)->height, (g)->width) && (g)->count >= (g)->width && (g)->count <= 1 << 26 && \
+	GIF_WORDS_OF(g) >= 1 && GIF_WORDS_OF(g) <= 1 << 23 && (g)->colors >= 2 && (g)->colors <= GIF_PALETTE)
+#define GIF_RECT(r, width, height) (IN_CANVAS(r, width, height) && ((r).w == 0) == ((r).h == 0))
+#define GIF_HEADER(g, head) (GIF_RECT((head).rect, (g)->width, (g)->height) && (head).pixels == PRODUCT((head).rect.h, (head).rect.w) && \
+	(head).pixels <= (g)->count && (head).control.transparent >= -1 && (head).control.transparent <= 255 && (head).data >= 0)
+#define GIF_STATE(g) (GIF_HEADER(g, (g)->header) && (g)->written <= (g)->header.pixels && (g)->position >= 0 && \
+	(g)->position <= GIF_LARGEST + 256 && (g)->stale.start >= 0 && (g)->stale.start <= (g)->stale.end && (g)->stale.end <= (g)->height && \
+	((g)->reserved ? (g)->canvas_room == GIF_BYTES(g) + GIF_BEHIND : (g)->canvas_room == 0) && \
+	((g)->saved_room == 0 || ((g)->saved_room == GIF_BYTES(g) && (g)->canvas_room)))
+#define GIF(g) (object(g, sizeof(Gif)) && GIF_SIZES(g) && object((g)->indices, (g)->count + GIF_MORE))
+#define GIF_NEEDS(g) needs(GIF(g) && GIF_STATE(g)) \
+	needs(growing((g)->line, (g)->reserved, 4 * (g)->width)) \
+	needs(growing((g)->marks, (g)->reserved, 2 * GIF_WORDS_OF(g) + 16)) \
+	needs(growing((g)->canvas, (g)->canvas_room, (g)->canvas_room)) needs(growing((g)->saved, (g)->saved_room, (g)->saved_room))
+#define GIF_GIVES(g) gives(GIF_STATE(g)) \
+	gives(renewed((g)->line, (g)->reserved, 4 * (g)->width)) \
+	gives(renewed((g)->marks, (g)->reserved, 2 * GIF_WORDS_OF(g) + 16)) \
+	gives(renewed((g)->canvas, (g)->canvas_room, (g)->canvas_room)) gives(renewed((g)->saved, (g)->saved_room, (g)->saved_room))
+/* In writes(): the blocks, and what only changes with them */
+#define GIF_BLOCKS(g) (g)->reserved, (g)->canvas_room, (g)->saved_room, (g)->stale, \
+	pointer((g)->line), pointer((g)->marks), pointer((g)->canvas), pointer((g)->saved), heap
+/* Variables of gif-reader.c, for its own proofs */
+#ifndef GIF_VARIABLES
+#define GIF_VARIABLES
+#endif
+
+/* The number of plays in this application extension, 0 for ever, or -1 if
+ * it holds something else. p points to its label. */
+int gif_plays(const uint8_t *p, size_t size)
+PROMISE(needs(object(p, size)) writes() gives(returned >= -1 && returned <= 65536));
+/* Whether the canvas from before the next frame is needed again after it,
+ * according to this extension */
+int gif_restores(const uint8_t *p, size_t size)
+PROMISE(needs(object(p, size)) writes() gives(returned == 0 || returned == 1));
+
+/* The file starts with the complete header and global palette. The canvas has
+ * w x h pixels. Returns NULL if memory runs out. */
+Gif *gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
+PROMISE(
+	needs(object(data, size) && size <= GIF_LARGEST && w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	needs(PRODUCT(h, w) <= 1 << 26)
+	writes(heap)
+	gives(returned == NULL || (GIF(returned) && GIF_STATE(returned) && returned->width == w && returned->height == h))
+	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
+	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
+);
+void gif_free(Gif *g)
+PROMISE(
+	needs(g == NULL || (object(g, sizeof(Gif)) && OWNED(g->indices) && OWNED(g->line) && OWNED(g->marks) && OWNED(g->canvas) && OWNED(g->saved)))
+	writes(heap)
+	frees(g != NULL: g, g->indices, g->line, g->marks, g->canvas, g->saved)
+);
 /* Allocate everything that any of its frames can need. One of them can restore
  * an earlier canvas if restores is set. Returns an HTTP status, or 0. Without
  * this call, memory is allocated when a frame needs it. */
-int gif_reserve(Gif *g, int restores);
-/* The file can have moved and grown since the last call. The next frame must
- * be complete. Returns an HTTP status, or 0. It is GIF_OTHER if a
- * pixel of a canvas for video becomes transparent. Then the file has to be read
- * again as GIF_BGRA. */
+int gif_reserve(Gif *g, int restores)
+PROMISE(
+	GIF_NEEDS(g)
+	writes(GIF_BLOCKS(g))
+	GIF_GIVES(g)
+	gives(returned == 0 || returned == 413)
+	gives(returned || g->canvas_room)
+);
+
+typedef struct {
+	unsigned delay;            /* in units of 10 ms */
+	/* Only these pixels can differ from the frame before. */
+	Rect changed;
+} GifFrame;
+
+/* Draw the next frame to g->canvas. The file can have moved and grown since the
+ * last call. The next frame must be complete. Returns an HTTP status, or 0. It
+ * is GIF_OTHER if a pixel of a canvas for video becomes transparent. Then the
+ * file has to be read again as GIF_BGRA. */
 enum { GIF_OTHER = 415 };
-int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame);
+int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(object(data, size) && size <= GIF_LARGEST && object(frame, sizeof(GifFrame)))
+	writes(g->pixels, g->kind, g->header, g->disposal, g->written, g->empty, g->replaced, g->position, GIF_BLOCKS(g) GIF_VARIABLES)
+	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)), whole(g->indices), *frame)
+	writes(g->line != NULL: whole(g->line); g->marks != NULL: whole(g->marks); g->canvas != NULL: whole(g->canvas); g->saved != NULL: whole(g->saved))
+	frees(g->canvas, g->saved)
+	GIF_GIVES(g)
+	gives(returned || (g->canvas_room && IN_CANVAS(frame->changed, g->width, g->height)))
+);
 /* The same for the first frame, but without a canvas: gif_row() writes its
  * rows, before any other file is read. This takes a sixth of the memory. */
-int gif_read_rows(Gif *g, const uint8_t *data, size_t size);
+int gif_read_rows(Gif *g, const uint8_t *data, size_t size)
+PROMISE(
+	needs(GIF(g) && GIF_STATE(g) && object(data, size) && size <= GIF_LARGEST)
+	writes(g->header, g->written, g->position, whole(g->indices) GIF_VARIABLES)
+	gives(GIF_STATE(g))
+);
 /* The most colors that the canvas can have */
-unsigned gif_colors(const Gif *g);
-void gif_row(const Gif *g, int y, uint8_t *row);
+unsigned gif_colors(const Gif *g)
+PROMISE(needs(GIF(g) && GIF_STATE(g)) writes());
+void gif_row(const Gif *g, int y, uint8_t *row)
+PROMISE(
+	needs(GIF(g) && GIF_STATE(g) && y >= 0 && y < g->height && object(row, 4 * g->width))
+	writes(whole(row))
+);

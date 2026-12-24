@@ -397,19 +397,44 @@ webp_alpha(const uint8_t *pixels, int stride, int w, int h, uint8_t *out)
 	copy_alpha(pixels, stride, w, h, out);
 }
 
-#elif defined(GIF)
+#elif defined(GIF_ROWS)
 #include "../gif-reader.c"
 
+/* The colors of a frame over the canvas without the last one, which can be the
+ * canvas itself. marks tells which pixels changed. */
 PROVE void
-gif_blend(uint32_t *out, const uint32_t *base, const uint32_t *row, int n)
+gif_blend(uint32_t *out, const uint32_t *base, const uint32_t *row, uint16_t *marks)
 {
-	blend_row(out, base, row, n);
+	const vec c0 = wasm_v128_load(row), c1 = wasm_v128_load(row + 4), c2 = wasm_v128_load(row + 8), c3 = wasm_v128_load(row + 12);
+	const vec b0 = wasm_v128_load(base), b1 = wasm_v128_load(base + 4), b2 = wasm_v128_load(base + 8), b3 = wasm_v128_load(base + 12);
+	*marks = put_group(out, blend(c0, b0), blend(c1, b1), blend(c2, b2), blend(c3, b3));
 }
 
 PROVE void
-gif_copy(uint32_t *out, const uint32_t *row, int n)
+gif_restore(uint32_t *out, const uint32_t *base, uint16_t *marks, int groups)
 {
-	copy_row(out, row, n);
+	restore_groups(out, base, groups, marks);
+}
+
+PROVE void
+gif_indices(uint8_t *out, const uint8_t *base, const uint8_t *row, uint16_t *marks, int groups, int transparent)
+{
+	draw_indices(out, base, row, groups, marks, transparent);
+}
+
+PROVE void
+gif_restore_indices(uint8_t *out, const uint8_t *base, uint16_t *marks, int groups)
+{
+	restore_indices(out, base, groups, marks);
+}
+
+#elif defined(MARKS)
+#include "../marks.c"
+
+PROVE void
+marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint16_t *out)
+{
+	join_marks(marks, stride, rows, (Words) { start, end }, out);
 }
 
 #elif defined(DECODER)
