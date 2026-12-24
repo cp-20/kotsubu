@@ -662,9 +662,13 @@ main(int argc, char **argv)
 		/* With the real limits, as distances can be larger now */
 		window = 1 << 20;
 		added = window + 4096;
+		uint32_t length;
+		memcpy(&length, f.data + 4, sizeof(length));
 		for (int k = 0; k < 3; k++) {
 			for (int n = 1 + some(3); n--;)
 				f.data[some(f.size)] ^= 1 << some(8);
+			/* This one stays, because we don't refuse files that are shorter. */
+			memcpy(f.data + 4, &length, sizeof(length));
 			if (k == 2)
 				f.size = some(f.size + 1);
 			check(f, names[kind], 0);
