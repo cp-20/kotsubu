@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 (cd native/proofs && lake build show judge)
-[ $# -gt 0 ] || set -- results judge $(cd native/test/readers && ls *.py | grep -v common.py | sed 's/\.py$//')
+# All of them, without the files that only have what they share
+[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs *.py | grep -vE '^(convert|programs|sources)\.mjs$|common\.py$' | sed 's/\.[a-z]*$//' | sort -u)
 for name in "$@"; do
     echo "== $name"
     if [ "$name" = judge ]; then
