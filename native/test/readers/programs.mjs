@@ -1,9 +1,10 @@
 // What programs say about image files, to compare them: the definitions in native/proofs/Spec, the built
-// package, and ffmpeg
+// package, ffmpeg, and sharp (libvips with libnsgif, libwebp, libpng, ...)
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import { readPng } from "./sources.mjs";
 
@@ -53,14 +54,19 @@ export const light = step => parts(step.pixels.pixels.map(exact), 4);
 
 /* ---- Our package ---- */
 
+const asked = (files, run) => each(files, file => run(file).catch(error => {
+    if (!error.code) throw error;
+    return { error: error.code };
+}));
+
 // Each file without losses: { w, h, pixels }, or { error } with its code
-export const ours = (files, options) => each(files, async file => {
-    try {
-        return readPng(Buffer.from((await convert(file, { format: "png", ...options })).data))[0];
-    } catch (error) {
-        if (!error.code) throw error;
-        return { error: error.code };
-    }
+export const ours = (files, options) => asked(files, async file => readPng(Buffer.from((await convert(file, { format: "png", ...options })).data))[0]);
+
+// The same for all pictures of an animation, as a WebP file that sharp reads: { w, h, screens, times, plays, frames }.
+// `frames` is what the package says.
+export const oursMoving = files => asked(files, async file => {
+    const { data, frames } = await convert(file, { format: "webp", quality: 100 });
+    return { ...await screens(Buffer.from(data)), frames };
 });
 
 // Why our package may refuse a file of an unsupported kind (`Request.Reason` in Contract.lean). If a file is
@@ -78,20 +84,26 @@ const run = (options, input) => new Promise((resolve, reject) => {
     process.on("error", reject).on("close", code => resolve(code ? null : text));
 });
 
-// The size and the pixels of an image with the simple header of PAM
+// The sizes and the pixels of images with the simple header of PAM, one behind the other
 function readPam(file) {
-    const end = file.indexOf("ENDHDR\n") + 7, header = file.toString("latin1", 0, end);
-    const [w, h, depth] = ["WIDTH", "HEIGHT", "DEPTH"].map(name => Number(header.match(`${name} (\\d+)`)?.[1]));
-    return end > 6 && file.length === end + w * h * depth ? { w, h, pixels: file.subarray(end) } : null;
+    const pictures = [];
+    for (let at = 0; at < file.length;) {
+        const start = file.indexOf("ENDHDR\n", at) + 7, header = file.toString("latin1", at, start);
+        const [w, h, depth] = ["WIDTH", "HEIGHT", "DEPTH"].map(name => Number(header.match(`${name} (\\d+)`)?.[1]));
+        at = start + w * h * depth;
+        if (start < 7 || !(at <= file.length)) return null;
+        pictures.push({ w, h, pixels: file.subarray(start, at) });
+    }
+    return pictures.length ? pictures : null;
 }
 
-// The first picture of each file as RGBA, or null for an error. It takes long to start ffmpeg, so it reads
-// many files at once. If that fails, it reads each half on its own. With `strict`, every message is an error.
+// All pictures of each file as RGBA, or null for an error. It takes long to start ffmpeg, so it reads many files
+// at once. If that fails, it reads each half on its own. With `strict`, every message is an error.
 export async function ffmpeg(files, demuxer, strict = false) {
     const read = async some => {
         const found = await named(some, async names => {
             const text = await run([...names.flatMap(name => ["-f", demuxer, "-i", name]),
-                ...names.flatMap((name, i) => ["-map", `${i}:v`, "-frames:v", "1", "-c:v", "pam", "-pix_fmt", "rgba", "-f", "image2pipe", `${name}.pam`])]);
+                ...names.flatMap((name, i) => ["-map", `${i}:v`, "-fps_mode", "passthrough", "-c:v", "pam", "-pix_fmt", "rgba", "-f", "image2pipe", `${name}.pam`])]);
             return text === null || strict && text ? null : names.map(name => readPam(readFileSync(`${name}.pam`)));
         });
         const half = some.length >> 1;
@@ -100,13 +112,30 @@ export async function ffmpeg(files, demuxer, strict = false) {
     return (await each(parts(files, 16), read)).flat();
 }
 
-// A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg
-export async function encoded({ w, h, rgb }, encoder, layout) {
+// A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.
+export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe") {
     return named([rgb], async ([name]) => {
-        if (await run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-i", name, "-frames:v", "1", "-pix_fmt", layout, "-c:v", encoder, "-f", "image2pipe", `${name}.out`]) === null)
+        if (await run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, "-f", muxer, `${name}.out`]) === null)
             throw new Error(`ffmpeg can't write ${encoder} with ${layout}`);
         return readFileSync(`${name}.out`);
     });
+}
+
+/* ---- sharp ---- */
+
+// What a file shows after each of its frames, as RGBA. The times are in milliseconds.
+async function screens(file) {
+    const image = sharp(file, { animated: true }), { pages = 1, delay = [], loop } = await image.metadata();
+    const { data, info: { width: w, height } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true }), h = height / pages;
+    return { w, h, screens: Array.from({ length: pages }, (_, i) => data.subarray(4 * w * h * i, 4 * w * h * (i + 1))), times: delay, plays: loop };
+}
+
+// This for each file, or null for an error
+export const bySharp = files => each(files, file => screens(file).catch(() => null));
+
+// Files are the same if they have the same visible pixels.
+export function alike(a, b) {
+    return a.length === b.length && a.every((screen, i) => screen.length === b[i].length && screen.every((v, j) => v === b[i][j] || !screen[j | 3] && !b[i][j | 3]));
 }
 
 /* ---- Comparisons ---- */

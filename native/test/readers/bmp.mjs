@@ -252,6 +252,8 @@ function changed(data) {
 
 /* ---- Comparisons ---- */
 
+const byFfmpeg = async (files, strict) => (await ffmpeg(files, "bmp_pipe", strict)).map(pictures => pictures?.[0] ?? null);
+
 // What the definition says: a picture, or the reason why there is none
 const pictures = async files => (await defined(files)).map((movie, i) => {
     if (!movie.steps) return reason(movie);
@@ -269,13 +271,13 @@ async function compareWritten() {
         check(same, `the definition says ${typeof found[i] === "string" ? found[i] : "something else about the pixels"}`, data);
     });
     const plain = written.filter(({ odd }) => !odd.size);
-    for (const [name, cases, read, most] of [["ffmpeg", plain, files => ffmpeg(files, "bmp_pipe")], ["our package", written, ours, nearest]]) {
+    for (const [name, cases, read, most] of [["ffmpeg", plain, byFfmpeg], ["our package", written, ours, nearest]]) {
         const shown = await read(cases.map(({ data }) => data));
         cases.forEach((picture, i) => check(right(shown[i], picture, most), `${name} shows something else`, picture.data));
         console.log(`${name} shows ${cases.length} files as the definition does, with differences up to ${Math.max(...cases.map((picture, i) => distances(shown[i], picture)?.between ?? 0)).toFixed(3)}`);
     }
     for (const [habit, what] of Object.entries(habits)) {
-        const few = written.filter(({ odd }) => odd.size === 1 && odd.has(habit)).slice(-4), shown = await ffmpeg(few.map(({ data }) => data), "bmp_pipe");
+        const few = written.filter(({ odd }) => odd.size === 1 && odd.has(habit)).slice(-4), shown = await byFfmpeg(few.map(({ data }) => data));
         const differ = few.filter((picture, i) => !right(shown[i], picture)).length;
         check(differ, `ffmpeg has no such habit any more: ${what}`);
         console.log(`  ${differ} of ${few.length} differ: ${what}`);
@@ -288,7 +290,7 @@ async function compareEncoded() {
         const w = between(1, 40), h = between(1, 40);
         return encoded({ w, h, rgb: noise(3 * w * h) }, "bmp", layout);
     });
-    const found = await pictures(files), [theirs, own] = [await ffmpeg(files, "bmp_pipe"), await ours(files)];
+    const found = await pictures(files), [theirs, own] = [await byFfmpeg(files), await ours(files)];
     files.forEach((data, i) => {
         check(typeof found[i] !== "string", `the definition says about a file from ffmpeg: ${found[i]}`, data);
         check(right(own[i], found[i], nearest), "our package shows a file from ffmpeg in another way", data);
@@ -305,7 +307,7 @@ async function compareBroken() {
         check(!found[i].unsupported || reasons.includes(own[i].error), `our package says ${own[i].error} about an unsupported kind`, data);
     });
     console.log(`${files.length} files break a single rule. How many of them do programs read?`);
-    table(kinds, { ffmpeg: await each(files, async file => (await ffmpeg([file], "bmp_pipe", true))[0]), "our package": own });
+    table(kinds, { ffmpeg: await each(files, async file => (await byFfmpeg([file], true))[0]), "our package": own });
 
     // Each part of a file ends too early, if there is more missing than the 3 bytes that fill up the last row.
     const whole = bmp(5, 3, 8, rows(5, 3, 8, many(15, (_, i) => i)), { colors: many(256, (_, i) => [i, i, i]) }), sizes = many(whole.length - 2, (_, i) => i + 2);
