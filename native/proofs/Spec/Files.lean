@@ -40,7 +40,6 @@ structure Photo where
   progressive : Bool := false
   /-- All parts of the file with levels -/
   scans : Nat := 1
-  arithmetic : Bool := false
 
 def Photo.across (p : Photo) : Nat := (p.components.map (·.across)).foldl max 1
 def Photo.down (p : Photo) : Nat := (p.components.map (·.down)).foldl max 1

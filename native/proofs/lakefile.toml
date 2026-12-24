@@ -1,0 +1,13 @@
+# Lean checks everything here with `lake build`. Nothing is downloaded.
+name = "proofs"
+defaultTargets = ["Spec", "show"]
+buildDir = "../../build/native/lake"
+
+[[lean_lib]]
+name = "Spec"
+globs = ["Spec.+"]
+
+# A program that prints what is in a file, for tests
+[[lean_exe]]
+name = "show"
+root = "Show"

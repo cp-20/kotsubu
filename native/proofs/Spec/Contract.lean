@@ -313,7 +313,7 @@ def Photo.holds (p : Photo) (job : Job) (want : Picture) (targets : List (Grid U
   let exact := [planesOf pixels Light.ycc 1 (·.y), planesOf pixels Light.ycc per (·.cb), planesOf pixels Light.ycc per (·.cr)]
   let rounded : Rat := 0.52 + (if solid then 0 else 0.5) + if per = 2 then 0.5 else 0
   [("a photo has the right size and kind", p.w == want.w && p.h == want.h && p.bits == 8 && p.space == .ycc &&
-      !p.arithmetic && p.progressive == (job.format == .jpeg)),
+      p.progressive == (job.format == .jpeg)),
    ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) == [(per, per), (1, 1), (1, 1)]),
    ("its planes stand for the pixels", targets.length == 3 && (targets.zip exact).all fun (plane, e) => stands rounded plane e),
    ("each level is right", levelsRight jpegPrecision p.pieces targets fun _ => false),
@@ -434,7 +434,7 @@ inductive Code where
 
 /-- Is a photo of a kind that needs much more memory than others? -/
 def Photo.rare (p : Photo) : Bool :=
-  p.scans > 1 && (p.arithmetic || p.bits != 8 || p.scans > 128 || p.components.any fun c =>
+  p.scans > 1 && (p.bits != 8 || p.scans > 128 || p.components.any fun c =>
     c.across > 2 || c.down > 2 || (p.components.headD c).across < c.across || (p.components.headD c).down < c.down)
 
 /-- Every valid file with up to this many pixels has a result. -/
