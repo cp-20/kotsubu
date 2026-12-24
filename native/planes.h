@@ -57,6 +57,12 @@ typedef struct {
 	PLANE_VECTORS(p) >= 1 && PLANE_VECTORS(p) <= 1 << 23 && object((p)->weights, 16 * PLANE_VECTORS(p)) && \
 	PLACED_BYTES((p)->offsets, ROUND_UP((p)->w, 8), (p)->from))
 #define PLANE_VECTORS(p) PRODUCT(ROUND_UP((p)->w, 8), (p)->vectors)
+/* The bytes of all its blocks */
+#define PLANE_BYTES(p) (sizeof(Plane) + ((p)->turn ? 8 * ROUND_UP((p)->w, 8) : 0) + \
+	((p)->copy ? 0 : TABLE_BYTES((p)->h, (p)->row_pairs) + COLUMN_BYTES(p)))
+#define COLUMN_BYTES(p) (4 * ROUND_UP((p)->w, 8) + 16 * PLANE_VECTORS(p) + 2 * PLANE_SUMS(p))
+/* Another table for the columns, which plane_new() frees again */
+#define SPARE_BYTES(p) ((p)->copy ? 0 : (uint64_t) sizeof(Pair) * ALL_PAIRS((p)->w, 4 * (p)->vectors))
 /* The offsets in bytes of all new columns are inside of a row. */
 #define PLACED_BYTES(offsets, all, from) \
 	(any_entry >= (all) || (uint32_t) (offsets)[any_entry] <= 2 * ((from) - 1))
@@ -88,6 +94,7 @@ PROMISE(
 	gives(returned == NULL || (returned->turn == (orientation >= 5) && !returned->color == !color &&
 		returned->w == NEW_SAMPLES(x, color) && returned->h == NEW_SAMPLES(y, color)))
 	gives(returned == NULL || (returned->from == x.from && returned->down.from == y.from))
+	gives(returned == NULL || (heap_grew(PLANE_BYTES(returned)) && heap_peak(PLANE_BYTES(returned) + SPARE_BYTES(returned))))
 );
 void plane_free(Plane *p)
 PROMISE(

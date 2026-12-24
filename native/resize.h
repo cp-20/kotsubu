@@ -104,6 +104,12 @@ typedef struct Filter {
 #define BEFORE_LAST(stride, count) ((count) <= 1 ? 0 : PRODUCT((count) - 1, stride))
 #define FILTER_RESULT(f, out) (PRODUCT((f)->out_w, (f)->out_h) <= 1 << 26 && object(out, 4 * PRODUCT((f)->out_w, (f)->out_h)))
 
+/* The bytes of all blocks of a filter */
+#define FILTER_BYTES(f) (sizeof(Filter) + ((f)->way == WAY_COPY ? 0 : 4 * PADDED((f)->out_w)) + \
+	((f)->way == WAY_HALF ? 4 * (f)->w : (f)->way == WAY_AREA ? AREA_BYTES(f) : (f)->way == WAY_LANCZOS ? LANCZOS_BYTES(f) : 0))
+#define AREA_BYTES(f) (TABLE_BYTES((f)->out_w, (f)->column_pairs) + WIDE_ROW((f)->w))
+#define LANCZOS_BYTES(f) (AREA_BYTES(f) + TABLE_BYTES((f)->out_h, (f)->row_pairs) + 8 * KEPT_PIXELS(f))
+
 /* For a picture of w x h BGRA pixels. They must be opaque unless alpha is
  * set. The EXIF orientation applies to the result, so orientations of five
  * and more exchange its sides. The last column and row can be incomplete:
@@ -116,6 +122,7 @@ PROMISE(
 	writes(heap)
 	gives(returned == NULL || (FILTER(returned) && returned->w == w && returned->h == h &&
 		returned->out_w == out_w && returned->out_h == out_h && returned->orientation == orientation))
+	gives(returned == NULL || (heap_grew(FILTER_BYTES(returned)) && heap_peak(FILTER_BYTES(returned))))
 );
 void resize_free(Filter *f)
 PROMISE(

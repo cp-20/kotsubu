@@ -69,6 +69,9 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
 	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
+	/* The limits for memory in Rules.lean rely on this. */
+	if (s->column_pairs > w / out_w + 2 || s->row_pairs > h / out_h + 2)
+		fail("%s: %d pairs of columns and %d of rows", name, s->column_pairs, s->row_pairs);
 	for (int frame = 0; frame < 6; frame++) {
 		Rect r = { 0, 0, w, h };
 		if (frame) {

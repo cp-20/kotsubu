@@ -289,16 +289,21 @@ static int
 prepare_columns(Plane *p, const Lanczos *across, int flip)
 PROMISE(
 	needs(object(p, sizeof(Plane)) && object(across, sizeof(*across)) && AXIS(*across) && across->from == p->from && across->to == p->w)
-	needs(!p->offsets && !p->weights && !p->sums)
+	needs(!p->offsets && !p->weights && !p->sums && !p->copy)
 	writes(p->vectors, pointer(p->offsets), pointer(p->weights), pointer(p->sums), heap)
 	gives(returned ? p->vectors >= 1 && p->vectors <= MOST_PAIRS / 4 && PLANE_COLUMNS(p) && object(p->sums, 2 * PLANE_SUMS(p))
 		: OWNED(p->offsets) && OWNED(p->weights) && OWNED(p->sums))
+	gives(!returned || (heap_grew(COLUMN_BYTES(p)) && heap_peak(COLUMN_BYTES(p) + SPARE_BYTES(p))))
 )
 {
 	Pair *table;
 	const int pairs = lanczos_table(across, &table), padded = ROUND_UP(p->w, 8), vectors = (2 * pairs + 7) / 8;
 	if (!table)
 		return 0;
+	/* The promise says 4 * vectors instead of pairs. */
+	exchanged(PADDED(p->w), pairs);
+	exchanged(PADDED(p->w), 4 * vectors);
+	inside(0, pairs, 4 * vectors, PADDED(p->w));
 	int32_t *const offsets = p->offsets = calloc(padded, sizeof(*offsets));
 	int16_t *const weights = p->weights = calloc(product(padded, vectors), 16);
 	p->sums = calloc(ROUND_UP(p->from, 16) + 8 * vectors, sizeof(*p->sums));

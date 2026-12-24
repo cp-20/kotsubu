@@ -103,6 +103,9 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 		fail("%s: refused", name);
 		return;
 	}
+	/* The limits for memory in Rules.lean rely on this. */
+	if (f->column_pairs > 3 * (w / out_w) + 4 || f->row_pairs > 3 * (h / out_h) + 4)
+		fail("%s: %d pairs of columns and %d of rows", name, f->column_pairs, f->row_pairs);
 	/* Rows arrive in groups, with nothing behind the last one. */
 	for (int y = 0, n; y < h; y += n) {
 		n = smaller(1 + some(9), h - y);

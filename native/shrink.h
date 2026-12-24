@@ -30,6 +30,9 @@ typedef struct {
 /* The last vectors of a row can pass its end. */
 #define SHRINK_SUMS(s) object((s)->sums, 8 * (s)->w + 64)
 #define SHRINK_OWNED(s) (OWNED((s)->rows) && OWNED((s)->columns) && OWNED((s)->sums))
+/* The bytes of all its blocks */
+#define SHRINK_BYTES(s) (sizeof(Shrink) + ((s)->half ? 0 : \
+	TABLE_BYTES((s)->out_h, (s)->row_pairs) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + 8 * (s)->w + 64))
 /* Vectors also read 16 bytes behind the source. */
 #define SHRINK_SOURCE(s, src) (PRODUCT((s)->w, (s)->h) <= 1 << 26 && object(src, 4 * PRODUCT((s)->w, (s)->h) + 16))
 #define IN_CANVAS(r, width, height) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
@@ -47,6 +50,7 @@ PROMISE(
 	needs(1)
 	writes(heap)
 	gives(returned == NULL || (SHRINK(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
+	gives(returned == NULL || (heap_grew(SHRINK_BYTES(returned)) && heap_peak(SHRINK_BYTES(returned))))
 );
 void shrink_free(Shrink *s)
 PROMISE(

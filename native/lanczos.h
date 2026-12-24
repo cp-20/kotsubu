@@ -21,8 +21,9 @@ typedef struct {
  * samples is rounded up to a multiple of four. */
 #define PADDED(n) (((n) + 3) & ~3)
 #define ALL_PAIRS(samples, pairs) PRODUCT(PADDED(samples), pairs)
+#define TABLE_BYTES(samples, pairs) (sizeof(Pair) * ALL_PAIRS(samples, pairs))
 #define PAIR_TABLE(table, samples, pairs) (ALL_PAIRS(samples, pairs) >= 1 && ALL_PAIRS(samples, pairs) <= 1 << 25 && \
-	object(table, sizeof(Pair) * ALL_PAIRS(samples, pairs)))
+	object(table, TABLE_BYTES(samples, pairs)))
 /* The offsets in a table are inside of a source with this number of samples,
  * which have so many bytes. */
 #define PLACED(table, all, from, size) \
@@ -126,6 +127,7 @@ PROMISE(
 	writes(pointer(*out), heap)
 	gives(returned >= 0 && returned <= MOST_PAIRS)
 	gives(returned ? PAIR_TABLE(*out, a->to, returned) : *out == NULL)
+	gives(returned == 0 || (heap_grew(TABLE_BYTES(a->to, returned)) && heap_peak(TABLE_BYTES(a->to, returned))))
 );
 
 /* Change all offsets in a table from samples to bytes. */

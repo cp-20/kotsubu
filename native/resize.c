@@ -1011,6 +1011,7 @@ PROMISE(
 	writes(f->way, f->x, f->y, f->column_pairs, pointer(f->columns), pointer(f->sums), heap)
 	gives(returned ? f->way == WAY_AREA && FILTER_SIZES(f) && FILTER_COLUMNS(f) && object(f->sums, WIDE_ROW(f->w))
 		: OWNED(f->columns) && OWNED(f->sums))
+	gives(!returned || (heap_grew(AREA_BYTES(f)) && heap_peak(AREA_BYTES(f))))
 )
 {
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;
@@ -1036,6 +1037,7 @@ PROMISE(
 	writes(pointer(f->columns), pointer(f->rows), pointer(f->wide), pointer(f->kept))
 	gives(returned ? f->way == WAY_LANCZOS && FILTER_COLUMNS(f) && FILTER_ROWS(f) && object(f->wide, WIDE_ROW(f->w)) && FILTER_KEPT(f)
 		: OWNED(f->columns) && OWNED(f->rows) && OWNED(f->wide) && OWNED(f->kept))
+	gives(!returned || (heap_grew(LANCZOS_BYTES(f)) && heap_peak(LANCZOS_BYTES(f))))
 )
 {
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;
@@ -1066,6 +1068,7 @@ PROMISE(
 	writes(f->way, f->x, f->y, f->down, f->column_pairs, f->row_pairs, heap)
 	writes(pointer(f->columns), pointer(f->rows), pointer(f->line), pointer(f->held), pointer(f->sums), pointer(f->wide), pointer(f->kept))
 	gives(returned ? FILTER_SIZES(f) && FILTER_BUFFERS(f) : FILTER_OWNED(f))
+	gives(!returned || (heap_grew(FILTER_BYTES(f) - sizeof(Filter)) && heap_peak(FILTER_BYTES(f) - sizeof(Filter))))
 )
 {
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;

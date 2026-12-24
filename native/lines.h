@@ -141,6 +141,12 @@ PROMISE(
 
 /* free() accepts it. */
 #define OWNED(p) ((p) == NULL || object(p, 1))
+/* In gives(): there are so many bytes more in blocks than before the call, and
+ * at no moment there were more than so many of them. The second one says nothing
+ * if the sum has more than 64 bits, so callers need no limit for heap_now. */
+#define heap_grew(size) (heap_now == before(heap_now) + (size))
+#define heap_peak(size) (before(heap_now) > UINT64_MAX - (size) || heap_most <= before(heap_most) || \
+	heap_most <= before(heap_now) + (size))
 /* For writes(), behind everything else and a semicolon: the object if there
  * is one */
 #define IF_ANY(p) (p) != NULL: whole(p)
