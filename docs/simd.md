@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-206 functions of Kotsubu use SIMD instructions. 107 of them are proven for all
+209 functions of Kotsubu use SIMD instructions. 110 of them are proven for all
 inputs, tests compare 58 with exact models, and 41 have neither.
 The checks fail when a new function is in none of these groups.
 
@@ -19,7 +19,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [gif-reader.c](../native/gif-reader.c): `blend_row`, `copy_row` | `gif_blend`, `gif_copy` |
 | [jpeg-pixels.h](../native/jpeg-pixels.h): `samples`, `store_half`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `half_8`, `pass_8`, `transpose_8`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_block`, `jpeg_reduce`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
 | [planes.c](../native/planes.c): `sum_rows`, `add_neighbours`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
-| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `paeth_rows`, `chained_row`, `direct_row`, `sample_row`, `sample_pixels`, `hide_key`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
+| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `paeth_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept` | most of them |

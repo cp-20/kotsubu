@@ -145,7 +145,7 @@ DEPTHS = {GRAY: (1, 2, 4, 8, 16), RGB: (8, 16), PALETTE: (1, 2, 4, 8), GRAY_ALPH
 # Rows have so many bytes behind them which the reader may read and write
 PNG_SLACK = 16
 PNG_MORE = 100  # There can be more image data.
-PNG_HEADER, PNG_COLORS, PNG_ALPHAS = IN, IN + 0x100, IN + 0x800
+PNG_HEADER, PNG_COLORS, PNG_ALPHAS, PNG_LEVELS = IN, IN + 0x100, IN + 0x800, IN + 0x1000
 
 
 def paeth(a, b, c):
@@ -171,10 +171,16 @@ def unfiltered(raw, above, line, step, filter):
         yield x + low8(FILTERS[filter](left, above[i], corner))
 
 
-def png_pixel(type, depth, line, x, palette, hidden):
+def nearest_level(high, low):
+    """Of 65535, as one of 255. Halves don't exist, because 257 is odd."""
+    return low8(z3.UDiv(whole(z3.Concat(high, low)) + 128, z3.BitVecVal(257, 32)))
+
+
+def png_pixel(type, depth, line, x, palette, hidden, levels):
     """Blue, green, red and alpha of a pixel, from the bytes of its row.
-    Section 13.12: of 16 bits, this uses the simple way and takes the upper
-    ones. Section 11.3.2.1: pixels with the samples in tRNS are transparent."""
+    Section 13.12: of 16 bits, this takes the nearest level with 8 bits.
+    Section 11.3.2.1: pixels with the samples in tRNS are transparent. levels
+    has the colors for a gamma, if there is one."""
     if depth < 8:
         # The first pixel is in the highest bits.
         low = 8 - depth - x * depth % 8
@@ -183,7 +189,8 @@ def png_pixel(type, depth, line, x, palette, hidden):
         same = [samples[0] == hidden[1] % 2 ** depth] if hidden and type == GRAY else []
     else:
         size, start = depth // 8, x * CHANNELS[type] * depth // 8
-        samples = [line[start + c * size] for c in range(CHANNELS[type])]
+        samples = [line[start + c] if size == 1 else nearest_level(line[start + 2 * c], line[start + 2 * c + 1])
+                   for c in range(CHANNELS[type])]
         same = [line[start + c * size + size - 1 - k] == hidden[2 * c + 1 - k]
                 for c in range(CHANNELS[type]) for k in range(size)] if hidden and type != PALETTE else []
     if type == PALETTE:
@@ -191,6 +198,8 @@ def png_pixel(type, depth, line, x, palette, hidden):
     if depth < 8:
         samples = [samples[0] * (255 // (2 ** depth - 1))]
     colors = samples[2::-1] if type & RGB else samples[:1] * 3
+    if levels:
+        colors = [chosen(color, levels) for color in colors]
     alpha = samples[-1] if type & GRAY_ALPHA else z3.If(z3.And(*same), z3.BitVecVal(0, 8), z3.BitVecVal(255, 8)) if same else z3.BitVecVal(255, 8)
     return [*colors, alpha]
 
@@ -222,6 +231,8 @@ def png_cases():
     # The compiler has a loop for 16 and more hidden pixels with one byte. All of
     # their ways are too many, so only three different samples are in these rows.
     yield from ((GRAY, depth, 1, (NONE,), 'repeated') for depth in (8, 16))
+    # A gamma. The filters need the samples as they were then.
+    yield from ((type, 8, 1, (filter,), 'gamma') for type in (RGB, RGBA) for filter in range(5))
     # The next row isn't there yet, or no row is missing.
     yield from ((RGB, 8, 1, filters, 'more') for filters in ((), (PAETH,)))
     yield RGB, 8, 1, (), ''
@@ -241,14 +252,16 @@ def png_widths(type, depth, count, special):
         return (1, 5) if count > 1 else (1, 2, 4, 5, 17)
     if special or (type, depth) == (PALETTE, 8):
         # Each hidden pixel has several ways through the code.
-        return (2,) if special == 'resized' else (16, 17) if special == 'repeated' else (1, 2)
+        return (2,) if special in ('resized', 'gamma') else (16, 17) if special == 'repeated' else (1, 2)
     if depth < 8:
         return *range(1, 8 // depth + 2), 16 // depth + 1
     if count > 1:
         return 1, 2, 5
     if depth == 8 and type in (RGB, RGBA):
         return 1, 2, 3, 4, 5, 8, 9
-    return (1, 2, 3, 128 // CHANNELS[type] // depth + 1) + (28,) * (type == GRAY and depth == 16)
+    if depth == 16:
+        return (1, 2, 3, 5) + (9, 28) * (type == GRAY)
+    return 1, 2, 3, 128 // CHANNELS[type] // depth + 1
 
 
 def png_colors(m, type, depth, special, level):
@@ -279,7 +292,7 @@ def stored(pixels, size, step):
 @proof('PNG', *png_cases())
 def png_rows(execute, type, depth, y, filters, special):
     """Pixels from the header, the palette and the decompressed rows of a file"""
-    direct, channels = type in (RGB, RGBA) and depth == 8, CHANNELS[type]
+    direct, channels = type in (RGB, RGBA) and depth == 8 and special != 'gamma', CHANNELS[type]
     step, count = max(channels * depth // 8, 1), len(filters)
     resized, ring = OUT + 0x1000, special == 'resized'
     for w in png_widths(type, depth, count, special):
@@ -292,6 +305,7 @@ def png_rows(execute, type, depth, y, filters, special):
             def prepare(m):
                 m.write(PNG_HEADER, png_header(w, 513 if ring else y + count + (special == 'more'), type, depth))
                 entries = png_colors(m, type, depth, special, level)
+                m.levels = samples(m, 'level', PNG_LEVELS, 256) if special == 'gamma' else []
                 m.raw = []
                 for i, filter in enumerate(filters):
                     m.write(MORE + i * (size + 1), [filter])
@@ -317,7 +331,8 @@ def png_rows(execute, type, depth, y, filters, special):
                     m.scratch(line(k) + used, size - used + 1 + PNG_SLACK)
                     m.margin(line(k) + size, 1 + PNG_SLACK)
                 m.scratch(*(OUT, 8 * stride) if ring else (OUT + (y + count) * stride, PNG_SLACK))
-                return PNG_HEADER, PNG_COLORS, entries, PNG_ALPHAS, len(m.hidden), y, MORE, count, ABOVE, OUT, resized if ring else 0
+                return (PNG_HEADER, PNG_COLORS, entries, PNG_ALPHAS, len(m.hidden), y, MORE, count, ABOVE, OUT,
+                        resized if ring else 0, PNG_LEVELS if m.levels else 0)
             for m in execute(prepare):
                 yield m.returned, z3.BitVecVal(PNG_MORE, 32)
                 above = m.above
@@ -329,7 +344,7 @@ def png_rows(execute, type, depth, y, filters, special):
                         row = m.raw[i] if ring else m.read(line(y + i), size)
                     yield from zip(row, unfiltered(m.raw[i], above, row, step, filter))
                     for x in range(w):
-                        yield from zip(pixels[4 * x:4 * x + 4], png_pixel(type, depth, row, x, m.palette, m.hidden))
+                        yield from zip(pixels[4 * x:4 * x + 4], png_pixel(type, depth, row, x, m.palette, m.hidden, m.levels))
                     above = row
 
 

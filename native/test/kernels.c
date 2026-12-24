@@ -37,10 +37,11 @@ all_free(void)
 
 /* Instead of the resizer: the rows that it gets, one after the other */
 static void
-follow(const uint8_t *rows, size_t stride, int count, size_t used, uint8_t **out)
+follow(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 {
-	for (; count; count--, rows += stride, *out += used)
-		memcpy(*out, rows, used);
+	const size_t used = 4 * f->w;
+	for (; count; count--, rows += stride, f->fed++)
+		memcpy(out + f->fed * used, rows, used);
 }
 
 #define zlib_new() ((ZlibReader *) allotted(1))
@@ -48,15 +49,17 @@ follow(const uint8_t *rows, size_t stride, int count, size_t used, uint8_t **out
 #define dimensions_limit(img, w, h, most) 0
 #define prepare(img, w, h, orientation, alpha) 0
 #define from_pixels(img, w, h, orientation, alpha) (alpha)
-#define resize_rows(filter, rows, stride, count, out) follow(rows, stride, count, (stride) - SLACK, &(out))
+#define resize_rows(filter, rows, stride, count, out) follow(filter, rows, stride, count, out)
 /* prove.py wants to see each way through this, but not all others around it. */
 static __attribute__((noinline)) int complete_rows(PngReader *r);
 #include "../png-reader.c"
 
 /* A reader which is ready for the rows of a picture. header, palette and hidden
- * are the data of IHDR, PLTE and tRNS, and may be missing. */
+ * are the data of IHDR, PLTE and tRNS, and may be missing. levels is the table
+ * for a gamma, which has floating point numbers otherwise, or NULL. */
 static int
-reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size)
+reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size,
+	uint8_t *levels)
 {
 	all_free();
 	int status = read_image_header(r, header, 13);
@@ -64,9 +67,14 @@ reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, 
 		status = read_palette(r, palette, 3 * colors);
 	if (!status && size)
 		read_transparency(r, hidden, size);
+	r->gamma = levels ? 100000 : 0;
 	if (!status)
 		status = plan_image(r, img);
-	return status ? status : start_rows(r);
+	r->gamma = 0;
+	if (!status)
+		status = start_rows(r);
+	r->levels = levels;
+	return status;
 }
 
 /* The rows from y on, as they come out of zlib. Those of the picture, or the
@@ -74,15 +82,17 @@ reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, 
  * row before are there, unless y is zero. */
 PROVE int
 png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size, int y,
-	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized)
+	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized, uint8_t *levels)
 {
 	/* All of its data is decompressed, but its checksum isn't complete. */
 	uint8_t chunk[12] = { 0, 0, 0, 1, 'I', 'D', 'A', 'T' };
 	PngReader r = { 0 };
 	Image img = { .src = chunk, .len = sizeof(chunk), .resized = !!resized };
-	const int status = reader(&r, &img, header, palette, colors, hidden, size);
+	const int status = reader(&r, &img, header, palette, colors, hidden, size, levels);
 	if (status)
 		return status;
+	Filter filter = { .w = r.w };
+	img.filter = &filter;
 	r.fed = 1;
 	r.y = y;
 	r.window = in;
@@ -104,7 +114,7 @@ png_alpha(const uint8_t *header, uint8_t *pixels)
 {
 	PngReader r = { 0 };
 	Image img = { 0 };
-	const int status = reader(&r, &img, header, NULL, 0, NULL, 0);
+	const int status = reader(&r, &img, header, NULL, 0, NULL, 0, NULL);
 	r.pixels = pixels;
 	return status ? -status : finish_canvas(&r, &img) != 0;
 }
