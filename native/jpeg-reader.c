@@ -1852,7 +1852,7 @@ at_marker(Scan *s, const Image *img)
 PROMISE(
 	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
-	writes(s->pos, s->bits.at, s->bits.floor, s->bits.end, s->bits.over, whole(s->bits.bytes))
+	writes(s->pos, FIELDS(&s->bits, bits, over), whole(s->bits.bytes))
 	gives(BITS(&s->bits) && s->pos <= img->len && (returned || (s->pos >= 1 && s->pos < img->len)))
 )
 {
@@ -1870,8 +1870,10 @@ PROMISE(
 		s->pos = find_marker(img->src, s->pos, img->len);
 		if (s->pos < img->len)
 			return s->pos ? 0 : 422;
-		/* Next time, begin with the last byte. */
+		/* Next time, begin with the last byte. What was loaded doesn't end there, and
+		 * lane_rows() would look for its start at a wrong place. */
 		s->pos -= s->pos > 0;
+		bits_start(b);
 		return JPEG_MORE;
 	}
 	/* Behind the zeros that follow the data, there can be something of another picture. */
@@ -2224,7 +2226,7 @@ scan_ends(Scan *s, const Image *img)
 PROMISE(
 	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
-	writes(s->pos, s->bits.at, s->bits.floor, s->bits.end, s->bits.over, whole(s->bits.bytes))
+	writes(s->pos, FIELDS(&s->bits, bits, over), whole(s->bits.bytes))
 	gives(s->pos <= img->len)
 )
 {
