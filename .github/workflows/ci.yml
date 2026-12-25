@@ -116,14 +116,14 @@ jobs:
       - run: ${{ matrix.part != 'simd' && 'bash scripts/one-cpu.sh' || '' }} bash scripts/test-native.sh ${{ matrix.part }}
 
   memory:
-    name: Memory proofs ${{ matrix.part }} of 4
+    name: Memory proofs ${{ matrix.part }} of 8
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,15 +131,24 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: cbmc z3
-      # For each proven function, a hash of the program that CBMC got. The same program needs no second proof.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # For each proof, a hash of the function and of everything that it needs. If that is still the same, so is the result.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/native/memory/*/proven
-          key: memory-${{ matrix.part }}-${{ github.sha }}
+          key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: memory-${{ matrix.part }}-
-      - run: node native/proofs/memory/prove.mjs --missing
+      - run: |
+          node --test native/proofs/memory/slice.test.mjs
+          node native/proofs/memory/prove.mjs --missing
         if: ${{ matrix.part == 1 }}
-      - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/4
+      # Without any results from before, this takes up to an hour. If a proof fails or the time is over, the next run doesn't repeat the other ones.
+      - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/8
+        timeout-minutes: 100
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() }}
+        with:
+          path: build/native/memory/*/proven
+          key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
 
   formats:
     name: Files of all formats ${{ matrix.part }} of 3
