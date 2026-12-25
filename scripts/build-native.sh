@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for tool in emcc em++ emcmake cmake ninja patch curl python3; do
+for tool in emcc em++ emcmake cmake ninja patch curl; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 2; }
 done
 export BUILD_DIR="$PWD/build/native" OUT_DIR="$PWD/build/wasm"

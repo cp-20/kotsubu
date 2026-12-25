@@ -1,5 +1,5 @@
 /* Put the letters of a text in their places, and draw them. There is one font
- * for all texts. It is a table that font.py makes. */
+ * for all texts. It is a table that font.mjs makes. */
 #include "scene.h"
 #include "font.h"
 #include <stdlib.h>

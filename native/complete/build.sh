@@ -10,8 +10,7 @@ fi
 bash compact.sh
 bash complete/avif-link.sh
 bash complete/heic-link.sh
-bash notices.sh "$OUT_DIR"
-python3 complete/notices.py
+node notices.mjs
 if grep -aFl -e "$HOME/" -e "$BUILD_DIR/" -e "$here/" "$OUT_DIR"/*.wasm; then
     echo "Local paths in deployment modules" >&2
     exit 1

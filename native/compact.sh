@@ -38,7 +38,7 @@ done
 
 # The font for texts in SVG files
 mkdir -p "$build/font"
-python3 "$here/svg/font.py" "$build/src/Abel-Regular.ttf" "$build/src/Abel-OFL.txt" "$build/font/font.h"
+node "$here/svg/font.mjs" "$build/src/Abel-Regular.ttf" "$build/src/Abel-OFL.txt" "$build/font/font.h"
 
 memory=("$tmp"/{emmalloc,sbrk}.o)
 if [[ ${SANITIZE:-} ]]; then
