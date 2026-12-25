@@ -11,12 +11,12 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# The files that each one needs. jpeg.c, lossy.c, vp8.c, vp8l-reader.c and zlib.c include
+# The files that each one needs. effects.c, jpeg.c, lossy.c, vp8.c, vp8l-reader.c and zlib.c include
 # their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
-    [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
+    [effects]='svg/cover svg/effects svg/outline svg/values' [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos marks'
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
@@ -28,7 +28,7 @@ declare -A sources=(
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
+names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do

@@ -122,6 +122,14 @@ export const NEVER = [
     ["nearer_waves half_gradient_waves", "true: (i32.eqz (local.get *))", "A wave starts behind the last pixels only if a corner was done before."],
     ["lossless_surveyed", "true: (i32.le_s (local.get *) (i32.const 0))", "A tile has at least one row."],
     ["lossless_surveyed", "false: (local.get *)", "A tile has at least one row."],
+    ["svg_over svg_clipped", "false: (i32.lt_u (local.tee *", VECTORS],
+    ["svg_multiplied", "true: (i32.ge_u (local.tee * (i32.sub *", VECTORS],
+    ["svg_straight", "false: (local.get *)", PIXEL],
+    ["svg_straight", "false: (i32.gt_u *", "There is still a pixel whenever this looks for the next ones."],
+    ["sum_across sum_down", "true: (i32.le_s (local.get *) (i32.const 0))", "A row of sums has at least four pixels, and a blur a radius of at least one."],
+    ["sum_across", "true: (i32.eqz *", "A row of sums has at least four pixels."],
+    ["sum_across", "false: (i32.and (local.get *) (i32.const 2))", "A row of sums has a multiple of four pixels."],
+    ["svg_spread", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
 ];
 
 // The arguments of a case in the name of its proof
@@ -3657,4 +3665,260 @@ proof("DEFLATE", [[0], [1], [16], [33], [80], [128]], function* deflate_literals
         return [OUT, IN, n];
     };
     for (const m of execute(prepare)) yield* zip(m.read(OUT, n), m.bytes);
+});
+
+/* ---- SVG: https://www.w3.org/TR/filter-effects-1/, https://www.w3.org/TR/compositing-1/ ---- */
+
+// Pixels have alpha multiplied into their colors, so no part is larger than alpha.
+
+/** The nearest number to x / 255, for terms with 16 bits. There are no halves, because 255 is odd. The loop below shows that
+ * this is the same for all numbers which can come here. */
+const over255 = x => low8(LShR(x.add(128).add(LShR(x.add(128), 8)), 8));
+for (let x = 0; x <= 255 * 255; x++) {
+    if ((x + 128 + (x + 128 >> 8)) >> 8 !== Math.round(x / 255)) throw new Error(`${x} / 255 is another number`);
+}
+
+const half = x => ZeroExt(8, x), rest = x => x.not(); // 255 - x for a byte
+/** A part of a pixel that is only covered by some of 255 */
+const fade = (part, alpha) => over255(half(part).mul(half(alpha)));
+/** A pixel on top of another one: the parts of both, with the lower one covered by the other */
+const over = (under, top) => under.map((part, i) => top[i].add(fade(part, rest(top.at(-1)))));
+
+// Nothing is brighter than what covers it, and less stays less.
+const faded = (part, alpha) => Math.round(part * alpha / 255);
+for (const [part, alpha] of pairs(range(0, 256), range(0, 256))) {
+    if (faded(part, alpha) > alpha || part && faded(part - 1, alpha) > faded(part, alpha)) throw new Error("fade() isn't what the proofs need");
+}
+
+const pixelsOf = bytes => range(0, bytes.length, 4).map(i => bytes.slice(i, i + 4));
+const premultiplied = bytes => pixelsOf(bytes).flatMap(p => p.slice(0, 3).map(part => ULE(part, p[3])));
+
+// Section 9.1 of Compositing: what counts of the upper pixel and of the lower one, for their alphas
+const JOINED = [[() => 255, a => 255 - a], [(_, b) => b, () => 0], [(_, b) => 255 - b, () => 0], [(_, b) => b, a => 255 - a], [(_, b) => 255 - b, a => 255 - a]];
+const LIGHTER = JOINED.length;
+// The sum of both is at most 255 * 255. It's largest if all parts are as large as alpha.
+for (const [upper, lower] of JOINED) {
+    for (const [a, b] of pairs(range(0, 256), range(0, 256))) if (a * upper(a, b) + b * lower(a, b) > 255 * 255) throw new Error("the sum doesn't fit");
+}
+
+proof("SVG_EFFECTS", pairs(range(0, LIGHTER + 1), [1, 4, 11]), function* svg_joined(execute, how, n) {
+    const prepare = m => {
+        m.top = samples(m, "top", OUT, 4 * n);
+        m.under = samples(m, "under", IN, 4 * n);
+        return [OUT, IN, n, how];
+    };
+    const number = x => isTerm(x) ? half(x) : BitVecVal(x, 16), inverse = f => (a, b) => {
+        // f() is one of four: 0, 255, an alpha or 255 minus one.
+        const [low, high] = [f(1, 3), f(2, 5)];
+        return low === high ? low : low === 1 ? a : low === 3 ? b : low === 254 ? rest(a) : rest(b);
+    };
+    for (const m of execute(prepare)) {
+        const tops = pixelsOf(m.top), unders = pixelsOf(m.under);
+        for (const [i, out] of pixelsOf(m.read(OUT, 4 * n)).entries()) {
+            const [a, b] = [tops[i], unders[i]];
+            for (let c = 0; c < 4; c++) {
+                if (how === LIGHTER) yield [whole(out[c]), limited(whole(a[c]).add(whole(b[c])), 0, 255)];
+                else {
+                    const [upper, lower] = JOINED[how].map(f => number(inverse(f)(a[3], b[3])));
+                    yield [out[c], over255(half(a[c]).mul(upper).add(half(b[c]).mul(lower)))];
+                }
+            }
+        }
+    }
+});
+
+// feMorphology: the largest or the smallest parts of two pixels. The result is in the place of the first one, which no later
+// pixel looks at.
+proof("SVG_EFFECTS", pairs([1, 2, 3, 4, 9], [1, 3, 4, 6, 12, 18]).flatMap(x => [[...x, 0], [...x, 1]]), function* svg_spread(execute, step, n, largest) {
+    const prepare = m => {
+        m.old = samples(m, "p", IN, 4 * (n + step), 8, { margin: 0 });
+        return [IN, step, n, largest];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(IN, 4 * (n + step));
+        for (const [i, x] of m.old.entries()) {
+            const y = m.old[i + 4 * step];
+            yield [out[i], i < 4 * n ? If(largest ? UGT(x, y) : ULT(x, y), x, y) : x];
+        }
+    }
+});
+
+// A blur has steps in two directions. The first one leaves sums in units of 1/32, and the other one rounds them to a level. The
+// weights for halving are 1, 3, 3 and 1, and those for doubling 3 and 1. Only the weights of a last small blur need rounding
+// before that: 1/64 for each product, of which there are up to 7. So a step in both directions is at most this far from the
+// exact mean:
+//
+//   0.5           at the end
+//   0.110         7 products of the first direction, which count as much as the weights of the other one, that is 1 together
+//   0.110         7 products of the other one
+//
+// That's less than 1 level. native/proofs/Spec doesn't have blurs. The specification allows other weights than those of a normal
+// distribution, whose differences to them are larger.
+const KEEP = 0, HALVE = 1, DOUBLE = 2, SUM = 3, MOST_SUM = 255 * 32;
+/** The weights for a radius, like those that the code finds: all of them in both directions are 32768. */
+const BLURS = { 1: [19660, 6554], 3: [13108, 7208, 2294, 328], 6: [6534, 5768, 3964, 2122, 884, 288, 91] };
+for (const [first, ...others] of Object.values(BLURS)) if (first + 2 * others.reduce((a, b) => a + b) !== 32768) throw new Error("these aren't weights");
+
+const blurWeights = radius => many(7, i => BitVecVal((BLURS[radius] ?? [])[i] ?? 0, 16));
+const BLUR_ROOM = 4; // read_canvas() always reads four more pixels, see hold_row().
+
+proof("SVG_EFFECTS", [...pairs([KEEP, HALVE, DOUBLE], [4, 8]).map(([how, n]) => [n, how, 0]), [4, SUM, 1], [4, SUM, 3], [4, SUM, 6]],
+relies("svg/effects.c", "read_canvas(from, columns.from, row, columns.to - columns.from + 4, line);"), function* svg_across(execute, n, how, radius) {
+    const count = { [KEEP]: n, [HALVE]: 2 * n + 2, [DOUBLE]: n / 2 + 2, [SUM]: n + 2 * radius }[how];
+    const prepare = m => {
+        m.pixels = samples(m, "p", IN, 4 * count, 8, { margin: 4 * BLUR_ROOM });
+        m.write(ABOVE, blurWeights(radius), 16);
+        return [IN, n, how, radius, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const sums = m.read(OUT, 4 * n, 16);
+        for (let i = 0; i < 4 * n; i++) {
+            const x = i >> 2, c = i % 4, at = k => whole(m.pixels[4 * k + c]);
+            if (how === KEEP) yield [whole(sums[i]), at(x).mul(32)];
+            else if (how === HALVE) yield [whole(sums[i]), Sum([1, 3, 3, 1].map((weight, k) => at(2 * x + k).mul(weight))).mul(4)];
+            // An even pixel is closer to the one before, whose place is x / 2, and an odd one to the next one.
+            else if (how === DOUBLE) yield [whole(sums[i]), at((x >> 1) + 1).mul(3).add(at(x % 2 ? (x >> 1) + 2 : x >> 1)).mul(8)];
+            else {
+                const weights = range(-radius, radius + 1).map(k => [Fraction.of(BLURS[radius][Math.abs(k)], 1024), at(x + radius + k)]);
+                yield new Near(sums[i], new Real(weights), (radius + 1) / 2, { high: 32767 });
+            }
+        }
+    }
+});
+
+proof("SVG_EFFECTS", [[8, KEEP, 0], [8, HALVE, 0], [8, DOUBLE, 0], [4, SUM, 1], [4, SUM, 3], [8, SUM, 6]], function* svg_down(execute, n, how, radius) {
+    const rows = { [KEEP]: 1, [HALVE]: 4, [DOUBLE]: 2, [SUM]: 2 * radius + 1 }[how], size = 8 * n;
+    // Rows take turns at their places.
+    const starts = many(13, i => i < rows ? size * ((i + 1) % rows) : 0);
+    const prepare = m => {
+        m.sums = samples(m, "s", IN, 4 * n * rows, 16);
+        m.assumptions = m.sums.map(x => new Limit(x, MOST_SUM));
+        m.assumed = m.sums.map(x => ULE(x, MOST_SUM));
+        m.choose = () => Object.fromEntries(m.sums.map(x => [x.name, random.one([0, MOST_SUM, random.between(0, MOST_SUM)])]));
+        m.write(MORE, starts.map(word), 32);
+        m.write(ABOVE, blurWeights(radius), 16);
+        return [IN, n, MORE, how, radius, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const weights = { [KEEP]: [32], [HALVE]: [4, 12, 12, 4], [DOUBLE]: [8, 24], [SUM]: range(-radius, radius + 1).map(k => BLURS[radius]?.[Math.abs(k)]) }[how];
+        const all = how === SUM ? 32768 * 32 : how === KEEP ? 1024 : 1024;
+        for (const [i, out] of m.read(OUT, 4 * n).entries()) {
+            const mean = weights.map((weight, k) => [Fraction.of(weight, all), whole(m.sums[starts[k] / 2 + i])]);
+            yield new Near(out, new Real(mean), 0.5 + (how === SUM ? (radius + 1) / 64 : 0));
+        }
+    }
+});
+
+/** How much of a pixel is covered, as one of 255, for the sum of its cells. Eight steps are enough. With even-odd, each complete
+ * turn of the outline changes whether something is inside. */
+function covered(sum, evenOdd) {
+    const FULL = 1 << 17, size = LANES.abs(sum), area = evenOdd ? LANES.min_u(partOfTurns(size), word(2 * FULL).sub(partOfTurns(size))) : size;
+    return low8(coveredEighths(LShR(LANES.min_u(area, word(FULL)).add(FULL / 16), 14)));
+}
+/** What is left of the area after all complete pairs of turns, which are its lowest 18 bits */
+const partOfTurns = area => Concat(byte(0), Extract(23, 16, area).and(3), Extract(15, 0, area));
+/** The nearest number to so many eighths of 255 */
+const coveredEighths = steps => LShR(steps.mul(255).add(4), 3);
+for (let i = 0; i <= 8; i++) if ((i * 255 + 4) >> 3 !== Math.round(i * 255 / 8)) throw new Error(`${i} / 8 of 255 is another number`);
+
+// SVG 2, section 13: a row of a shape with a color, or with those of other pixels. The cells have what the outline adds from each
+// pixel on.
+proof("SVG_PAINT", pairs([[1, 0], [4, 1], [6, 0], [3, 1], [8, 0]], [0, 1]).map(x => x.flat()), relies("svg/cover.h", "FULL = 2 * PLACES * PLACES,"), relies("svg/paint.c", "enum { LEVELS = 8 };"),
+function* svg_row(execute, n, evenOdd, picture) {
+    const prepare = m => {
+        m.old = samples(m, "old", OUT, 4 * n);
+        m.color = m.unknown("color", 32);
+        m.assumed = premultiplied(parts(m.color)); // If its alpha becomes 0, nothing is left.
+        m.from = picture ? samples(m, "from", IN, 4 * n) : null;
+        m.cells = samples(m, "cell", ABOVE, n, 32);
+        // Often, nothing changes in four pixels.
+        m.choose = () => {
+            const alpha = random.one([0, 255, random.some(256)]), color = many(4, i => BigInt(i < 3 ? random.some(alpha + 1) : alpha) << BigInt(8 * i));
+            const values = { color: color.reduce((a, b) => a + b) }, before = random.one([0, 1 << 17, 5000, -(1 << 17)]);
+            for (const [i, cell] of m.cells.entries()) if (random.often(75)) values[cell.name] = i ? 0 : BigInt.asUintN(32, BigInt(before));
+            return values;
+        };
+        return [OUT, picture ? IN : 0, m.color, ABOVE, n, evenOdd];
+    };
+    for (const m of execute(prepare)) {
+        let sum = word(0);
+        const out = pixelsOf(m.read(OUT, 4 * n)), old = pixelsOf(m.old), from = picture ? pixelsOf(m.from) : Array(n).fill(parts(m.color));
+        for (let x = 0; x < n; x++) {
+            sum = sum.add(m.cells[x]);
+            const alpha = covered(sum, evenOdd);
+            yield* zip(out[x], over(old[x], from[x].map(part => fade(part, alpha))));
+        }
+        yield* m.read(ABOVE, n, 32).map(cell => [cell, word(0)]);
+    }
+});
+
+proof("SVG_PAINT", [...pairs([1, 4, 7], [255, 254, 128, 1, 0]), [9, 255], [9, 254]], function* svg_over(execute, n, alpha) {
+    const prepare = m => {
+        m.old = samples(m, "old", OUT, 4 * n);
+        m.from = samples(m, "from", IN, 4 * n);
+        m.assumed = premultiplied(m.from);
+        // So no part of the result is larger than 255. These two follow from what the loop above shows. The solver takes minutes
+        // to find that out.
+        m.top = pixelsOf(m.from).map((p, x) => p.map(part => x < n - n % 4 && alpha === 255 ? part : fade(part, byte(alpha))));
+        for (const p of m.top) m.assumed.push(...p.slice(0, 3).map(part => ULE(part, p[3])));
+        for (const [i, p] of pixelsOf(m.old).entries()) m.assumed.push(...p.map(part => ULE(fade(part, rest(m.top[i][3])), rest(m.top[i][3]))));
+        m.choose = () => Object.fromEntries(range(0, n).flatMap(x => {
+            const alpha = random.some(256);
+            return many(4, i => [m.from[4 * x + i].name, i < 3 ? random.some(alpha + 1) : alpha]);
+        }));
+        return [OUT, IN, n, alpha];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, out] of pixelsOf(m.read(OUT, 4 * n)).entries()) yield* zip(out, over(pixelsOf(m.old)[i], m.top[i]));
+    }
+});
+
+proof("SVG_PAINT", [[1], [4], [7], [9]], function* svg_clipped(execute, n) {
+    const prepare = m => {
+        m.old = samples(m, "old", OUT, 4 * n);
+        m.shape = samples(m, "shape", IN, 4 * n);
+        return [OUT, IN, n];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 4 * n), m.old.map((part, i) => fade(part, m.shape[i | 3])));
+});
+
+proof("SVG_PAINT", [[1], [4], [7], [9]], function* svg_multiplied(execute, n) {
+    const prepare = m => {
+        m.old = samples(m, "p", IN, 4 * n);
+        return [IN, n];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(IN, 4 * n), m.old.map((part, i) => i % 4 === 3 ? part : fade(part, m.old[i | 3])));
+});
+
+// The other way: the nearest straight colors, for each alpha. Pixels without alpha have no color.
+proof("SVG_PAINT", range(0, 256, 32).map(first => [first]), function* svg_straight(execute, first) {
+    const n = 32 + 5, alphas = many(n, i => i < 32 ? first + i : [0, 255][i % 2]);
+    const prepare = m => {
+        m.old = samples(m, "p", IN, 4 * n).map((part, i) => i % 4 === 3 ? byte(alphas[i >> 2]) : part);
+        m.write(IN, m.old);
+        return [IN, n];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, out] of m.read(IN, 4 * n).entries()) {
+            const alpha = alphas[i >> 2];
+            if (i % 4 === 3 || alpha === 0 || alpha === 255) yield [out, m.old[i]];
+            // Only colors that are larger than alpha are further away than CLOSE. There are none.
+            else yield new Near(out, new Real([[Fraction.of(255, alpha), whole(m.old[i])]]), alpha < 64 ? 0.504 : CLOSE);
+        }
+    }
+});
+
+// Cells in front of the result, or behind it, are zero. The next four aren't all zero, unless less are left.
+proof("SVG_PAINT", pairs([[0, 3], [1, 14], [4, 16]], [0, 1]).map(x => x.flat()), function* svg_change(execute, from, to, last) {
+    const prepare = m => {
+        m.cells = samples(m, "c", IN, to, 32);
+        m.choose = () => Object.fromEntries(range(from, random.between(from, to)).map(i => [m.cells[last ? to + from - 1 - i : i].name, 0]));
+        return [IN, from, to, last];
+    };
+    for (const m of execute(prepare)) {
+        const at = Number(m.returned.value), skipped = last ? m.cells.slice(at, to) : m.cells.slice(from, at), next = last ? m.cells.slice(Math.max(at - 4, from), at) : m.cells.slice(at, Math.min(at + 4, to));
+        yield [m.returned, at];
+        yield And(BoolVal(from <= at && at <= to), ...skipped.map(x => x.eq(0)));
+        if (next.length === 4) yield Or(next.map(x => x.ne(0)));
+    }
 });

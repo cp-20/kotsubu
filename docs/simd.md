@@ -8,9 +8,8 @@
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 316 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 115 | The same |
-| [Neither](#neither) | 38 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 341 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 128 | The same |
 | [Only copies](#only-copies) | 14 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
@@ -43,6 +42,8 @@ takes for granted about the inputs, and which code makes sure of that.
 | [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `column_of_pairs`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row`, `add_source_rows` | `resize_finish`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_blocks`, `resize_columns`, `resize_place`, `resize_same` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
+| [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |
+| [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `add_over`, `levels`, `paint_four`, `paint_rest`, `paint_row`, `next_change`, `last_change`, `clip_run`, `divide`, `make_straight`, `make_multiplied` | `svg_row`, `svg_over`, `svg_clipped`, `svg_multiplied`, `svg_change`, `svg_straight` |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `places`, `put_symbols`, `levels_of`, `put_large`, `put_block` | `lossy_forward`, `lossy_symbols`, `lossy_categories`, `lossy_quantize` |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_block`, `spread_first`, `transform_blocks`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors`, `last_column`, `keep_sides` | `lossy_decoded`, `lossy_changes`, `lossy_drawn`, `lossy_sides` |
 | [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
@@ -68,6 +69,7 @@ which sanitizers can check.
 | Functions | Test | What it compares with |
 | --- | --- | --- |
 | [bmp.c](../native/bmp.c): `read_row` | [bmp.c](../native/test/bmp.c) | A writer of files that knows the color of each pixel |
+| [svg/effects.c](../native/svg/effects.c): `parts_of`, `pixel_of`, `between`, `solid`, `straight_parts`, `mix_row`, `map_row`, `sum_matrix`, `sum_row`, `join_sums`, `corner`, `mixed`, `noise_at`, `noise_pixel`, `light_at`<br>[svg/paint.c](../native/svg/paint.c): `to_pixel`, `color_at`, `linear_row`, `sample_picture` | [effects.c](../native/test/effects.c) | The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification |
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_batches` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
@@ -77,19 +79,13 @@ which sanitizers can check.
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
 | [checksums.c](../native/checksums.c): `crc_of`<br>[deflate.c](../native/deflate.c): `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_rows` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [tiff-pixels.c](../native/tiff-pixels.c): `rgb_row`, `gray_row`, `few_colors_row`, `cmyk_row`<br>[tiff-samples.c](../native/tiff-samples.c): `unpack`, `sum_bytes`, `sum_words`, `narrowed`, `narrow_words`, `real_levels`, `narrow_reals`, `join_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
-| [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
+| [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `draw_block`, `draw_small`<br>[vp8/smooth.h](../native/vp8/smooth.h): `rows_of_blocks`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_sizes`, `read_with`, `sort_symbols` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
-
-## Neither
-
-| Functions | What there is |
-| --- | --- |
-| [svg/effects.c](../native/svg/effects.c): `parts_of`, `pixel_of`, `between`, `solid`, `straight_parts`, `mix_row`, `map_row`, `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `sum_matrix`, `sum_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row`, `join_sums`, `corner`, `mixed`, `noise_at`, `noise_pixel`, `light_at`<br>[svg/paint.c](../native/svg/paint.c): `add_over`, `to_pixel`, `color_at`, `linear_row`, `sample_picture`, `next_change`, `last_change`, `clip_run`, `divide`, `make_straight`, `make_multiplied` | Pixels of files whose colors are known, in [svg.c](../native/test/svg.c) |
 
 ## Only copies
 

@@ -1,11 +1,11 @@
 // vectors.mjs [--write]: what shows that each function with SIMD is right.
 //
 // Every one in our files has to belong to a group: there is a proof for all
-// inputs, a test compares it with an exact model for random inputs, it only
-// copies something or makes a choice, or there is none of this. The proofs are
-// found by following the calls from kernels.c. The others stand in the lists
-// here. A new function in none of the groups is an error, and so is a list with
-// a function that has a proof by now.
+// inputs, a test compares it with an exact model for random inputs, or it only
+// copies something or makes a choice. The proofs are found by following the
+// calls from kernels.c. The others stand in the lists here. A new function in
+// none of the groups is an error, and so is a list with a function that has a
+// proof by now.
 //
 // docs/simd.md has the result as a table. This compares it, or writes it.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,6 +20,10 @@ const page = join(native, '../docs/simd.md');
 const tested = {
   bmp: ['A writer of files that knows the color of each pixel', {
     'bmp.c': 'read_row',
+  }],
+  effects: ['The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification', {
+    'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row sum_matrix sum_row join_sums corner mixed noise_at noise_pixel light_at',
+    'svg/paint.c': 'to_pixel color_at linear_row sample_picture',
   }],
   gif: ['Animations of random frames, whose canvases are known', {
     'gif-lzw.h': 'lzw_codes lzw_places lzw_batches',
@@ -62,7 +66,6 @@ const tested = {
     + 'after the other', {
     'svg/document.c': 'go_to decode suspicious count_of check_text',
     'svg/outline.c': 'place_of outline_bounds',
-    'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
     'svg/path.c': 'read_point',
     'svg/values.c': 'usual_digits values_of read_items read_number',
   }],
@@ -123,15 +126,6 @@ const copies = {
   wide: { 'jpeg-wide.c': 'load' },
   zlib: { 'zlib-reader.c': 'copy_behind' },
 };
-
-// What there is for all others
-const others = [
-  ['Pixels of files whose colors are known, in [svg.c](../native/test/svg.c)', {
-    'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row two_pixels three_times sum_across keep_row halve_rows double_rows '
-      + 'weigh_rows spread_row sum_matrix sum_row join_four alphas_of join_pixel join_row join_sums corner mixed noise_at noise_pixel light_at',
-    'svg/paint.c': 'add_over to_pixel color_at linear_row sample_picture next_change last_change clip_run divide make_straight make_multiplied',
-  }],
-];
 
 // ---- Reading C ----
 
@@ -287,7 +281,7 @@ for (const [test, [, lists]] of Object.entries(tested)) {
   put(`the test ${test}`, lists);
 }
 for (const [test, lists] of Object.entries(copies)) put(`the test ${test}`, lists);
-for (const [, lists] of [...choices, ...others]) put('another list', lists);
+for (const [, lists] of choices) put('another list', lists);
 // What a reason names has to exist.
 const formulas = new Set([...proofs.values()].flat()), functions = new Set([...sources.values()].flatMap((x) => [...x.functions.keys()]));
 for (const [what] of choices) {
@@ -309,7 +303,7 @@ const rows = (lists) => Object.entries(lists).map(([file, names]) => `${link(fil
 const count = [...all.values()].flat().length, done = [...proven.values()].flat().length;
 const size = (all) => all.flatMap((lists) => Object.values(lists)).join(' ').split(' ').length;
 const compared = size(Object.values(tested).map(([, lists]) => lists)), copied = size(Object.values(copies));
-const chosen = size(choices.map(([, lists]) => lists)), rest = size(others.map(([, lists]) => lists));
+const chosen = size(choices.map(([, lists]) => lists));
 const text = `# What shows that the SIMD code is right
 
 [Correctness](correctness.md) · [Contributing](../CONTRIBUTING.md)
@@ -321,7 +315,6 @@ ${count} functions of Kotsubu use SIMD instructions.
 ${table(['Kind', 'Functions', 'What a mistake would do'], [
     ['[Proven for all inputs](#proven-for-all-inputs)', done, 'Wrong pixels, or a file that nobody can read'],
     ['[Compared with exact models](#compared-with-exact-models)', compared, 'The same'],
-    ['[Neither](#neither)', rest, 'The same'],
     ['[Only copies](#only-copies)', copied, 'The same'],
     ['[Only a choice](#only-a-choice)', chosen, 'A larger file, or more time'],
   ])}
@@ -345,10 +338,6 @@ which sanitizers can check.
 
 ${table(['Functions', 'Test', 'What it compares with'], Object.entries(tested).map(([test, [model, lists]]) => [rows(lists), `[${test}.c](../native/test/${test}.c)`, model]))}
 
-## Neither
-
-${table(['Functions', 'What there is'], others.map(([what, lists]) => [rows(lists), what]))}
-
 ## Only copies
 
 These copy bytes in the same order, or write a constant. The memory proofs show that
@@ -370,4 +359,4 @@ if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
-console.log(`${count} functions with SIMD: ${done} are proven, ${compared} are compared with exact models, ${rest} have neither, ${copied} only copy, and ${chosen} only choose.`);
+console.log(`${count} functions with SIMD: ${done} are proven, ${compared} are compared with exact models, ${copied} only copy, and ${chosen} only choose.`);

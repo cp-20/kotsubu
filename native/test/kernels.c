@@ -1217,4 +1217,78 @@ deflate_literals(uint8_t *to, const uint8_t *from, int n)
 	copy_literals(to, from, n);
 }
 
+#elif defined(SVG_EFFECTS)
+#include "../svg/effects.c"
+
+/* The first direction of a blur. A pixel becomes four sums in units of 1/32. */
+PROVE void
+svg_across(const uint32_t *from, int count, int how, int radius, const int16_t *weights, uint8_t *to)
+{
+	Blur b = { .radius = radius };
+	memcpy(b.weights, weights, sizeof(b.weights));
+	sum_across(to, from, count, how, &b);
+}
+
+/* The other one, for rows of such sums which begin at these places */
+PROVE void
+svg_down(const uint8_t *sums, int count, const int *starts, int how, int radius, const int16_t *weights, uint32_t *to)
+{
+	const Held h = { .sums = (uint8_t *) sums, .count = count };
+	Blur b = { .radius = radius };
+	memcpy(b.weights, weights, sizeof(b.weights));
+	sum_down(to, &h, starts, how, &b);
+}
+
+PROVE void
+svg_spread(uint32_t *row, int step, int count, int largest)
+{
+	spread_row(row, step, count, largest);
+}
+
+PROVE void
+svg_joined(uint32_t *top, const uint32_t *under, int count, int how)
+{
+	join_row(top, under, count, how);
+}
+
+#elif defined(SVG_PAINT)
+#include "../svg/paint.c"
+
+PROVE void
+svg_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
+{
+	paint_row(to, from, color, cells, count, even_odd);
+}
+
+PROVE void
+svg_over(uint32_t *to, const uint32_t *from, int count, uint32_t alpha)
+{
+	add_over(to, from, count, alpha);
+}
+
+PROVE void
+svg_clipped(uint32_t *to, const uint32_t *shape, int count)
+{
+	clip_run(to, shape, count);
+}
+
+PROVE void
+svg_multiplied(uint32_t *pixels, int count)
+{
+	make_multiplied(pixels, (size_t) count);
+}
+
+PROVE void
+svg_straight(uint32_t *pixels, int count)
+{
+	make_straight(pixels, (size_t) count);
+}
+
+/* The first cell that isn't zero, or the end of the last one */
+PROVE int
+svg_change(const uint32_t *cells, int from, int to, int last)
+{
+	return last ? last_change(cells, from, to) : next_change(cells, from, to);
+}
+
 #endif
