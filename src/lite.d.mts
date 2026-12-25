@@ -28,9 +28,9 @@ export function optimize(input: Full.ImageInput, options?: OptimizeOptions): Pro
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;
 /**
- * Convert a few built-in pictures so that later calls find compiled code.
+ * Convert a few pictures so that later calls find compiled code.
  * Call it once in the global scope of a Worker, where the time does not
  * count towards the CPU limit of a request: `await warmUp();`
- * It covers PNG, JPEG, GIF and simple SVG input with WebP output.
+ * It covers JPEG, PNG, WebP, GIF and SVG input with WebP output.
  */
 export function warmUp(): Promise<void>;

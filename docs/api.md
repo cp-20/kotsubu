@@ -138,10 +138,10 @@ convert, use the dimensions that `convert` already returns. Do not use
 
 ## warmUp()
 
-Returns a `Promise<void>` after converting a few tiny built-in pictures. V8
-compiles each Wasm function when it runs for the first time. Without this
-call, the first requests of every new isolate pay for that. In a Worker,
-call it once in the global scope.
+Returns a `Promise<void>` after converting a few pictures that it makes itself.
+V8 compiles each Wasm function when it runs for the first time, and optimizes
+it after a while. Without this call, the first requests of every new isolate
+pay for that. In a Worker, call it once in the global scope.
 
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
@@ -151,10 +151,10 @@ await warmUp();
 
 The global scope runs before the first request. Its time counts towards the
 [startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
-of a Worker, not towards the CPU limit of a request. That is one second, and
-a deployed Worker with the full entry started in less than 0.1 seconds. The
-pictures cover PNG, JPEG, GIF and SVG input with WebP output. Other formats still
-compile on their first use.
+of a Worker, not towards the CPU limit of a request. That limit is one
+second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
+and JPEG and PNG output. TIFF, AVIF and HEIC still compile on their first use.
+
 
 ## Formats
 
