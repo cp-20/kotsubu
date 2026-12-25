@@ -311,10 +311,12 @@ PROMISE(
 int jpeg_reader_push(JpegReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(img->src, img->len) && READER(r, img))
+	needs(r->started || PROFILE(img->profile))
 	writes(JPEG_TABLES)
 	writes(heap, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r); !r->started: READER_BEGINS(r, img))
 	gives(COMPONENTS(r))
 	gives(before(r->started) ? r->started && RESULT_STATE(r, img) : r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img))
+	gives(before(r->started) || PROFILE_THEN(img->profile))
 );
 
 /* How many rows are complete */

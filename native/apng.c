@@ -29,8 +29,6 @@ enum { TICKS = 1 << 24 };
 	object((a)->canvas, sizeof(uint32_t) * ((a)->w * (a)->h)) && FITS(a, (a)->last))
 #define BELOW(a) ((a)->png.before ? object((a)->png.before, sizeof(uint32_t) * ((a)->w * (a)->h)) : (a)->gone != PREVIOUS)
 #define ON_TIME(a) ((a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
-#define PROFILE(a) ((a)->profile.size <= MOST_PROFILE && \
-	((a)->profile.bytes == NULL || object((a)->profile.bytes, (a)->profile.size)))
 
 /* ---- Chunks ---- */
 
@@ -328,7 +326,7 @@ read_profile(Animation *a)
 PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && a->profile.bytes == NULL && a->profile.size == 0)
 	writes(a->profile, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), heap)
-	gives(PROFILE(a) && a->png.front <= before(a->png.front))
+	gives(PROFILE(a->profile) && a->png.front <= before(a->png.front))
 )
 {
 	static const uint8_t kind[5] = { 8, 6 }, pixel[] = { 0x78, 1, 1, 5, 0, 0xfa, 0xff, 0, 0, 0, 0, 0, 0, 5, 0, 1 };
@@ -362,7 +360,7 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
 	writes(*a, heap)
-	gives(a->size == size && a->png.before == NULL && ON_TIME(a) && PROFILE(a) && a->index == 0 && a->gone == KEEP)
+	gives(a->size == size && a->png.before == NULL && ON_TIME(a) && PROFILE(a->profile) && a->index == 0 && a->gone == KEEP)
 	gives(returned || (size >= HEADER && a->size <= MOST_FILE && a->png.at <= size && a->png.front <= size && CANVAS(a)))
 )
 {
@@ -385,7 +383,7 @@ PROMISE(
 void
 apng_close(Animation *a)
 PROMISE(
-	needs(object(a, sizeof(Animation)) && (a->canvas ? CANVAS(a) && BELOW(a) : a->png.before == NULL) && PROFILE(a))
+	needs(object(a, sizeof(Animation)) && (a->canvas ? CANVAS(a) && BELOW(a) : a->png.before == NULL) && PROFILE(a->profile))
 	writes(*a, heap)
 	frees(a->canvas, a->png.before, a->profile.bytes)
 )

@@ -284,6 +284,8 @@ const movies = {
     profileFrames: [(w, h) => webpWith(flat.animated(w, h, 3), w, h), webps],
     pngMovie: [(w, h) => pngMovie(w, h, 3), pngs],
     profileMovie: [(w, h) => pngMovie(w, h, 3, { type: 2, chunks: [iccp()] }), pngs],
+    // The reader of still pictures comes to the profile before it knows that there are frames.
+    earlyProfile: [(w, h) => pngWith(pngMovie(w, h, 3, { type: 2 }), iccp()), pngs],
     // A profile for gray isn't kept, so it is read again for each frame.
     grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray)] }), pngs],
     deepMovie: [(w, h) => pngMovie(w, h, 2, rare), pngs],
@@ -293,6 +295,9 @@ const movies = {
     fullDeepMovie: [(w, h) => fullApng(w, h, { full: 1, depth: 16, chunks: [iccp(), ...rare.chunks] }), pngs],
     pixelMovie: [(w, h) => Buffer.alloc(4 * w * h, 200), writers((n, ...sizes) => plans.pixelMovie(...sizes))],
 };
+
+// The kinds so far, whose files can have any size
+export const anySize = [stills, movies].flatMap(Object.keys);
 
 // Files with noise come from the module itself. Each one needs a new instance.
 export async function addNoise(create, cases = [...large, ...exact, ["grain", 320, 240], ["lossy", 320, 240]]) {

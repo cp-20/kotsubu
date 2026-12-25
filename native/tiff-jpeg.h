@@ -25,6 +25,7 @@ int tiff_jpeg_picture(Image *img, const Tiff *t)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && TIFF_FILE(t) && TIFF(t))
 	needs(TIFF_JOINED(t))
+	needs(PROFILE(img->profile))
 	writes(whole(img), heap)
 	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
 );

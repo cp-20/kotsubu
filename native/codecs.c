@@ -416,10 +416,12 @@ read_webp(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && img->frame == NULL && img->filter == NULL && img->planes == NULL && !img->whole_colors)
 	needs(img->len <= 1 << 28 && object(img->src, img->len))
+	needs(PROFILE(img->profile))
 	writes(img->source_w, img->source_h, img->resized, img->transpose, img->profile, img->width, img->height, heap)
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
 	gives(ANY_FILTER(img->filter))
 	gives(returned || (img->planes != NULL ? PLANES(img) : FRAME(img)))
+	gives(PROFILE_THEN(img->profile))
 )
 {
 	WebpFile f;

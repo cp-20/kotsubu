@@ -29,5 +29,7 @@ PROMISE(
 int keep_jpeg_profile(const JpegData *d, Image *img)
 PROMISE(
 	needs(object(d, sizeof(*d)) && object(img, sizeof(*img)) && object(img->src, img->len))
+	needs(PROFILE(img->profile))
 	writes(img->profile, heap)
+	gives(PROFILE_THEN(img->profile))
 );

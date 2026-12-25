@@ -7,9 +7,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
-import { animation } from "../src/engine/core.mjs";
+import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
+import { beginFlow } from "../src/engine/flow.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
-import { addNoise, exact, large, plansFor, run, source } from "./memory-cases.mjs";
+import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
 
 const { max } = Math, page = 65536, whole = 64 << 20;
@@ -218,6 +219,50 @@ test("a conversion fails if there is not enough memory, at any moment", async ()
             refused += !result.data;
         }
         assert(refused, kind);
+    }
+});
+
+// A function that checks whether all memory of a new instance is free again. Then it is a single
+// block, and this one fits without more memory. Its start can have moved by 8 bytes, for a block
+// at a multiple of 16.
+function nothingLeft(v) {
+    const start = v._heap_end() - 48;
+    return (...about) => {
+        const end = v._heap_end(), block = v._malloc(end - start - 72 - 8);
+        v._free(block);
+        assert(block && v._heap_end() === end, `Something is left after ${JSON.stringify(about)}.`);
+    };
+}
+
+// An instance converts many pictures. What one of them leaves is missing for all others.
+test("a conversion leaves nothing in the memory", async () => {
+    const v = await create(), check = nothingLeft(v), [w, h] = [61, 43];
+    // A stream has the instance for itself.
+    const pool = { take: async () => ({ core: v }), resume: (taken, work) => work(v), release() {} };
+    const inside = (type, file) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
+        <image width="${w}" height="${h}" href="data:image/${type};base64,${Buffer.from(file).toString("base64")}"/></svg>`);
+    for (const kind of anySize) {
+        const file = source(kind, w, h), { length } = file;
+        // Each one also ends too early, or is damaged close to its end.
+        const damaged = Buffer.from(file).fill(0x5a, max(0, length - 40), max(0, length - 20));
+        for (const [state, data] of Object.entries({ right: file, half: file.subarray(0, length >> 1), damaged })) {
+            for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 90], ["jpeg", 80], ["jpeg", 95], ["avif", 60]])
+                for (const width of [0, 20]) {
+                    run(v, kind, data, w, h, { format, quality, width });
+                    check(kind, state, format, quality, width);
+                }
+            const type = { 0x89: "png", 0xff: "jpeg", 0x47: "gif", 0x52: "webp" }[file[0]];
+            if (!type) continue;
+            convertSvg(v, inside(type, data), { width: 0, height: 0, format: "webp", quality: 80 }, DRAW | CLEAN);
+            check(kind, state, "inside of an SVG file");
+            for (const end of ["finish", "close"]) {
+                const p = { format: "webp", quality: 80, width: 20, height: 20 }, flow = await beginFlow(pool, type, p);
+                for (let at = 0; at < data.length; at += 1000) flow?.push(data.subarray(at, at + 1000));
+                if (end === "finish") flow?.finish(data);
+                flow?.close();
+                check(kind, state, "as a stream", end);
+            }
+        }
     }
 });
 

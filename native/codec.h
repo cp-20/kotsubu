@@ -180,8 +180,10 @@ int encode_still(Image *img, Settings *config, Output *out);
 int decode_still(Image *img);
 int decode_tiff(Image *img);
 int add_rgb_profile(const Profile *profile, int w, int h, Output *file);
+/* Keep a copy of the profile, if it is of use and there is none yet. */
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
-	needs(object(img, sizeof(Image)) && length <= 1 << 28 && object(profile, length))
+	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
 	writes(img->profile, heap)
+	gives(PROFILE_THEN(img->profile))
 );

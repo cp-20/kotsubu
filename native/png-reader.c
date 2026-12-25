@@ -1055,40 +1055,56 @@ profile_fits(const PngReader *r, const uint8_t *profile, size_t size)
 		big32(profile + 128) <= (size - 132) / 12;
 }
 
-/* Keep a color profile. Damaged ones are ignored, like in libpng. */
-static int
-read_color_profile(PngReader *r, Image *img, const uint8_t *data, uint32_t n)
+/* Remember where the color profile is. Only the first one counts, because several of them
+ * could take a lot of time. */
+static void
+find_color_profile(PngReader *r, const uint8_t *data, uint32_t n)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && n <= CHUNK_LIMIT && object(data, n))
-	writes(r->profiled, r->known, img->profile, heap)
+	needs(INFO(r) && r->pos <= 1 << 28 && PNG_PROFILE(r, r->pos) && n <= CHUNK_LIMIT && object(data, n))
+	writes(r->profile, r->profile_size)
+	gives(PNG_PROFILE(r, r->pos + 8 + n))
 )
 {
-	/* The name of the profile, and how it is compressed */
+	/* Its name comes first, and how it is compressed. */
 	uint32_t at = 0;
 	while (at < n && at < 80 && data[at])
 	COUNTS(at, 80)
 		at++;
-	if (r->profiled || at == 0 || at == 80 || at + 2 >= n || data[at + 1])
+	if (r->profile_size || at == 0 || at == 80 || at + 2 >= n || data[at + 1])
+		return;
+	r->profile = r->pos + 8 + at + 2;
+	r->profile_size = n - at - 2;
+}
+
+/* Decompress the color profile. Damaged ones are ignored, like in libpng. This waits until
+ * the image data follows, because an animation keeps its profile in another place. */
+static int
+read_color_profile(PngReader *r, Image *img)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && PROFILE(img->profile))
+	needs(img->len <= 1 << 28 && object(img->src, img->len) && PNG_PROFILE(r, img->len))
+	writes(r->known, img->profile, heap)
+	gives(PROFILE_THEN(img->profile))
+)
+{
+	if (!r->profile_size)
 		return 0;
-	/* Several of them could take a lot of time. */
-	r->profiled = 1;
 	uint8_t start[4 + ZLIB_SLACK], *profile = NULL;
 	ZlibReader *const z = zlib_new();
 	if (!z)
 		return 413;
 	int status = 0;
-	const uint8_t *const part = data + at + 2;
-	const size_t part_size = n - at - 2;
+	const uint8_t *const part = img->src + r->profile;
 	size_t had = 0;
 	/* It starts with its size. */
-	if (zlib_read(z, part, part_size, start, &had, 4) == ZLIB_FULL) {
+	if (zlib_read(z, part, r->profile_size, start, &had, 4) == ZLIB_FULL) {
 		const size_t size = big32(start);
 		if (had <= size && size <= MOST_PROFILE) {
 			if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
 				status = 413;
 			else {
 				memcpy(profile, start, had);
-				if (zlib_read(z, part, part_size, profile, &had, size + 1) == ZLIB_END && had == size && profile_fits(r, profile, size)) {
+				if (zlib_read(z, part, r->profile_size, profile, &had, size + 1) == ZLIB_END && had == size && profile_fits(r, profile, size)) {
 					r->known = 1;
 					/* The spaces for gray don't fit to the output. */
 					if (r->type & RGB && save_profile(img, profile, size))
@@ -1103,11 +1119,11 @@ PROMISE(
 }
 
 static int
-read_info_chunk(PngReader *r, Image *img, const uint8_t *chunk, uint32_t n)
+read_info_chunk(PngReader *r, const uint8_t *chunk, uint32_t n)
 PROMISE(
-	needs(INFO(r) && object(img, sizeof(Image)) && n <= CHUNK_LIMIT && object(chunk, n + EMPTY_CHUNK))
-	writes(PNG_INFO_CHANGES(r, img), heap)
-	gives(PNG_HEADER(r))
+	needs(INFO(r) && PNG_INFO(r) && n <= CHUNK_LIMIT && object(chunk, n + EMPTY_CHUNK))
+	writes(PNG_INFO_CHANGES(r))
+	gives(PNG_HEADER(r) && PNG_PROFILE(r, returned ? r->pos : r->pos + 8 + n))
 )
 {
 	const uint8_t *const data = chunk + 8;
@@ -1117,7 +1133,7 @@ PROMISE(
 	if (type == TRNS)
 		read_transparency(r, data, n);
 	else if (type == ICCP)
-		return read_color_profile(r, img, data, n);
+		find_color_profile(r, data, n);
 	else if (type == SRGB)
 		r->known |= n == 1 && data[0] <= 3;
 	else if (type == GAMA && n == 4)
@@ -1134,34 +1150,34 @@ PROMISE(
 	return chunk[4] & 32 ? 0 : 422;
 }
 
-/* Returns 0 once image data follows. */
+/* Returns 0 once image data follows which this can read. */
 static int
-read_info(PngReader *r, Image *img, int whole)
+read_info(PngReader *r, const uint8_t *src, size_t len, int whole)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(object(r, sizeof(PngReader)) && len <= 1 << 28 && object(src, len))
 	needs(PNG_INFO(r))
-	writes(r->pos, PNG_INFO_CHANGES(r, img), heap)
-	gives(PNG_INFO(r) && (returned || r->pos > 8))
+	writes(r->pos, PNG_INFO_CHANGES(r))
+	gives(PNG_INFO(r) && (returned || (r->pos > 8 && r->pos < len && (r->type != PALETTE || r->entries))))
 )
 {
-	while (r->pos + EMPTY_CHUNK <= img->len)
+	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
-		writes(r->pos, PNG_INFO_CHANGES(r, img), heap)
+		writes(r->pos, PNG_INFO_CHANGES(r))
 		keeps(PNG_INFO(r))
-		lessens(img->len - r->pos)
+		lessens(len - r->pos)
 	)
 	{
-		const uint8_t *const chunk = img->src + r->pos;
+		const uint8_t *const chunk = src + r->pos;
 		const uint32_t n = big32(chunk), type = chunk_type(chunk);
 		if (n > CHUNK_LIMIT || (type == IHDR) != (r->pos == 8))
 			return 422;
 		if (type == IDAT)
-			return 0;
-		if (n > img->len - r->pos - EMPTY_CHUNK)
+			return r->type == PALETTE && !r->entries ? 422 : r->moving && !r->framed ? 416 : 0;
+		if (n > len - r->pos - EMPTY_CHUNK)
 			break;
 		if (!chunk_matches(chunk, n + EMPTY_CHUNK))
 			return 422;
-		const int status = type == IHDR ? read_image_header(r, chunk + 8, n) : read_info_chunk(r, img, chunk, n);
+		const int status = type == IHDR ? read_image_header(r, chunk + 8, n) : read_info_chunk(r, chunk, n);
 		if (status)
 			return status;
 		r->pos += n + EMPTY_CHUNK;
@@ -1307,7 +1323,7 @@ PROMISE(
 static int
 plan_image(PngReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_INFO(r) && r->pos > 8)
+	needs(INFO(r) && (r->type != PALETTE || r->entries))
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	writes(PNG_PLAN(r, img))
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
@@ -1316,10 +1332,6 @@ PROMISE(
 	gives(!r->gamma || r->gamma >= 1000)
 )
 {
-	if (r->type == PALETTE && !r->entries)
-		return 422;
-	if (r->moving && !r->framed)
-		return 416;
 	if (r->known)
 		r->gamma = 0;
 	r->full_w = r->w;
@@ -1367,14 +1379,18 @@ start(PngReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r))
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && img->len <= 1 << 28 && object(img->src, img->len))
-	writes(r->pos, PNG_INFO_CHANGES(r, img), PNG_PLAN(r, img), PNG_BEGINS(r), img->kernel, pointer(img->frame), pointer(img->filter), heap)
+	needs(PROFILE(img->profile))
+	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), img->kernel, pointer(img->frame), pointer(img->filter), heap)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
+	gives(PROFILE_THEN(img->profile))
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)
 )
 {
 	/* Each part returns 0 if the next one can follow. */
-	int status = read_info(r, img, whole);
+	int status = read_info(r, img->src, img->len, whole);
+	if (!status)
+		status = read_color_profile(r, img);
 	if (!status)
 		status = plan_image(r, img);
 	if (!status)
@@ -1694,7 +1710,7 @@ PROMISE(
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)
-	gives(r->pixels != NULL || returned != PNG_MORE)
+	gives(r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE)
 	PNG_FINISHED(gives, r, img, returned, r->pixels == NULL)
 	PNG_GIVEN(gives, r, img, r->pixels == NULL)
 )

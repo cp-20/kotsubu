@@ -14,7 +14,7 @@ enum {
 };
 
 /* In the order of what happens, because the promises name parts of it */
-typedef struct {
+typedef struct PngReader {
 	size_t pos, fed;               /* the current chunk, and how much of its data was read */
 	int over;                      /* There is no more image data. */
 
@@ -22,7 +22,7 @@ typedef struct {
 	int w, h, depth, type;         /* the sides are those of the current pass later */
 	int interlaced;
 	int alpha;
-	int profiled;                  /* there was a color profile, whether it's of use or not */
+	size_t profile, profile_size;  /* where the compressed color profile is in the file, if there is one */
 	int gamma, known;              /* a gamma other than sRGB's, or 0, and a chunk that has precedence over it */
 	int moving, framed;            /* an animation with one frame, and a frame before the image data */
 	int keyed;                     /* pixels with these samples are transparent */
@@ -94,7 +94,9 @@ typedef struct {
  * RGBA) and the depth. Only few grays and palettes need a table. */
 #define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && PNG_INFO(r))
 #define NO_ROWS(r) (points((r)->levels, NULL) && points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL) && points((r)->canvas, NULL))
-#define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && ((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
+#define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && PNG_PROFILE(r, (r)->pos) && \
+	((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
+#define PNG_PROFILE(r, end) ((r)->profile <= (end) && (r)->profile_size <= (end) - (r)->profile)
 #define PNG_HEADER(r) ((!(r)->gamma || (r)->gamma >= 1000) && (r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
 	(r)->type == 0 ? PNG_BITS(r) ? (r)->entries == 1 << (r)->depth && !(r)->keyed : PNG_BYTES(r) : \
 	(r)->type == 2 ? PNG_BYTES(r) : \
@@ -154,10 +156,7 @@ typedef struct {
 	needs(!(when) || ((r)->resizing ? FRAME(img) : SIDES(img) && (img)->frame == NULL && (img)->filter == NULL)) \
 	PNG_FILTER(needs, (img)->filter, (when) && (r)->resizing) \
 	needs(!(when) || !(r)->resizing || ((r)->ring && (img)->filter->w == (r)->full_w && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img)))
-#define PNG_FILTER(needs, f, when) \
-	needs(!(when) || (object(f, sizeof(Filter)) && FILTER_SIZES(f))) \
-	needs(!(when) || FILTER_BUFFERS(f)) \
-	needs(!(when) || FILTER_STATE(f))
+#define PNG_FILTER(needs, f, when) needs(!(when) || FILTER(f))
 #define PNG_PLACES(r) ((r)->full_h >= 1 && (r)->full_h <= 8192 && \
 	(r)->ring == ((r)->resizing || (r)->interlaced) && \
 	((r)->ring ? (r)->pixel_stride == 4 * (r)->full_w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride) : \
@@ -204,7 +203,7 @@ typedef struct {
 	OWNED((r)->levels) && OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels) && OWNED((r)->canvas))
 
 /* What each step changes: the chunks in front of the image data, */
-#define PNG_INFO_CHANGES(r, img) PNG_PART_OF(r, w, orientation), (img)->profile
+#define PNG_INFO_CHANGES(r) PNG_PART_OF(r, w, orientation)
 #define PNG_PART_OF(r, first, next) bytes(&(r)->first, offsetof(PngReader, next) - offsetof(PngReader, first))
 /* the decision about the rows, */
 #define PNG_PLAN(r, img) (r)->gamma, PNG_PART_OF(r, orientation, levels), \
@@ -251,25 +250,28 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pos <= 1 << 28)
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PNG_FIRST ? PNG_NOTHING(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
+	needs(!PNG_FIRST || PROFILE(img->profile))
 	PNG_STARTED(needs, r, !PNG_FIRST)
 	PNG_RESULT(needs, r, img, !PNG_FIRST)
 	writes(r->pos, r->fed, r->over, heap;
-		PNG_FIRST: PNG_INFO_CHANGES(r, img), PNG_PLAN(r, img), PNG_BEGINS(r);
+		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r);
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
 		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); PNG_FILTER_CHANGES(img->filter))
 	gives(r->pos <= 1 << 28)
 	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))
+	gives(!PNG_WAS_FIRST || PROFILE_THEN(img->profile))
 	/* Once there was image data, and until the canvas is finished, it can go on. */
 	PNG_STARTED(gives, r, PNG_WAS_FIRST && r->z != NULL)
 	PNG_RESULT(gives, r, img, PNG_WAS_FIRST && r->z != NULL && r->pixels != NULL)
 	PNG_STATE(gives, r, !PNG_WAS_FIRST)
 	gives(PNG_WAS_FIRST || !r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !PNG_WAS_FIRST && !r->resizing)
-	gives(r->z == NULL || r->pixels != NULL || returned != PNG_MORE)
+	gives(r->z == NULL || (r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE))
 	PNG_FINISHED(gives, r, img, returned, r->z != NULL && r->pixels == NULL)
 	PNG_GIVEN(gives, r, img, !PNG_WAS_FIRST && r->pixels == NULL)
 	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch == NULL || object(img->scratch, 1))
 	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch != NULL || FRAME(img))
+	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || OWNED(r->canvas))
 );
 
 /* How many rows are complete */

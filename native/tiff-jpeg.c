@@ -372,6 +372,7 @@ static int
 read_jpeg_data(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 30 && object(img->src, img->len))
+	needs(PROFILE(img->profile))
 	writes(whole(img), heap)
 	gives(ANY_FILTER(img->filter) && OWNED(img->planes))
 	gives(returned ? OWNED(img->frame) : img->frame == NULL || FRAME(img))
@@ -390,6 +391,7 @@ static int
 read_as_file(Image *img, uint8_t *file, size_t size)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && size <= 1 << 30 && object(file, size))
+	needs(PROFILE(img->profile))
 	writes(whole(img), heap)
 	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
 )

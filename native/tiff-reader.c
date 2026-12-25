@@ -808,6 +808,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && SIDES(img) && TIFF_FILE(t) && TIFF(t) && t->places.count <= t->size)
 	needs(t->joined == NULL && t->joined_size == 0)
 	needs((img->resized != 0) == (t->w != img->width || t->h != img->height))
+	needs(PROFILE(img->profile))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
 	writes(whole(img), whole(t), heap)
@@ -835,6 +836,7 @@ int
 decode_tiff(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(PROFILE(img->profile))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
 	writes(whole(img), heap)

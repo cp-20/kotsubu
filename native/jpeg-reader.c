@@ -3657,7 +3657,9 @@ start_picture(JpegReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	needs(PROFILE(img->profile))
 	writes(FIELDS(r, component, behind), FIELDS(r, coefficients, plane), PICTURE_BEGINS(img), heap)
+	gives(PROFILE_THEN(img->profile))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) :
 		r->components >= 1 && READER_ROWS(r) && NOTHING_KEPT(r) && NO_LANES(r) && READER_RESULT(r, img))
 )
@@ -3764,7 +3766,9 @@ first_scan(JpegReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	needs(PROFILE(img->profile))
 	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap)
+	gives(PROFILE_THEN(img->profile))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
 )
 {
@@ -3854,7 +3858,9 @@ read_headers(JpegReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && !r->started && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
+	needs(PROFILE(img->profile))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
+	gives(PROFILE_THEN(img->profile))
 	gives(COMPONENTS(r) && !returned == !!r->started && (r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)))
 )
 {
