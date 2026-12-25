@@ -112,8 +112,9 @@ for error codes, format details, stream behavior and resource limits.
 
 Every valid file up to the [documented sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
 converts, such as a JPEG photo with 50 million pixels. Computer-checked proofs
-show that the memory is enough, and that the SIMD code computes what the
-formats prescribe. [Read what is proven and what is tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
+show that the memory is enough, that no file can make a reader touch anything
+outside of its data, and that much of the SIMD code computes what the formats
+prescribe. [Read what is proven, for which formats, and what is tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 ## Performance
 

@@ -2,18 +2,20 @@
 
 [API](api.md) · [Contributing](../CONTRIBUTING.md)
 
-A valid image of a supported kind should always convert to a correct picture,
-up to the [documented sizes](api.md#resource-bounds). Tests alone cannot show
-that, because there are too many possible images. So a computer checks proofs
-of the parts where a rare input could cause trouble. Tests cover the rest.
+Every valid image of a supported kind should convert to a correct picture, up
+to the [documented sizes](api.md#resource-bounds), and no file should be able to
+harm the program that reads it. There are too many possible images to show that
+with tests alone. So a computer checks proofs of the parts where a rare input
+could cause trouble, and tests cover the rest.
 
 | Question | Answer |
 | --- | --- |
+| What is a correct result? | [Defined precisely](#a-correct-result), for lossy formats too. Tests judge results of the package by this definition. Nobody has proven for the code as a whole that it always fulfils it |
+| Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the readers, the writers and the resizers of the common module. Tested for the code around them, and for AVIF and HEIC |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
-| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for the readers, the resizers and the lossy WebP encoder, on the compiled code. [A list](simd.md) has the rest |
-| Can a damaged file make the code read or write outside of its data? | [Proven to be impossible](#memory-safety) for BMP, animated PNG, EXIF data and SVG, tested for the rest |
-| Does everything else work, such as the parsers and the entropy coders? | [Tested](#everything-else) against other decoders, also with damaged files |
+| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for about half of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
+| Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
 decoders. `npm test` and `npm run test:formats` test the whole package.
@@ -24,17 +26,52 @@ others:
 
 | File | What it has |
 | --- | --- |
-| [Rules.lean](../native/proofs/Rules.lean) | The definitions of the rules, which also become the code |
-| [Claims.lean](../native/proofs/Claims.lean) | What is claimed about them, and what the code around them has to do |
+| [Contract.lean](../native/proofs/Spec/Contract.lean), [Results.lean](../native/proofs/Spec/Results.lean) | What the package promises, and all claims for a right result |
+| [Spec/](../native/proofs/Spec/) | What is in a file of each format, after its specification |
+| [contracts.h](../native/contracts.h) | The words for promises about memory, which stand next to the functions |
+| [Rules.lean](../native/proofs/Rules.lean), [Claims.lean](../native/proofs/Claims.lean) | The rules for sizes and memory, which also become the code, and what is claimed about them |
 | [Allocator.lean](../native/proofs/Allocator.lean) | What malloc does, as a program |
 | [formulas.py](../native/test/formulas.py) | What the SIMD functions have to compute |
-| [contracts.h](../native/contracts.h) | The words for promises about memory, which stand next to the functions |
+
+## A correct result
+
+[The contract](../native/proofs/Spec/Contract.lean) says in Lean what
+`convert()`, `optimize()` and `metadata()` promise for every input: a result is
+right, and an error has a reason. It builds on definitions of the formats. For
+JPEG, PNG, GIF, BMP and WebP, they are programs that read a file bit by bit,
+written after the specifications and without regard to speed. For TIFF, AVIF,
+HEIC and SVG files, the contract takes what another program shows.
+
+A right result has the requested format, the right size, all frames at their
+times, and the color profile. For its pixels:
+
+- **Smaller pictures** are weighted means of the source, with the weights of the
+  kernel and a limit for the rounding error.
+- **Lossless formats** have exactly these pixels.
+- **Lossy formats** have levels, and each of them has to be the right one for
+  the pixels, the quality and the place in the file. So the definition doesn't
+  only say how far a pixel may be off. It leaves no more freedom than the
+  rounding of a level needs.
+
+Lean proves that this holds together: a valid file always has a right result up
+to the documented sizes, every description has possible values, and the limits
+for levels imply a limit for the pixels.
+[Examples](../native/proofs/Spec/Examples.lean) show wrong results that the
+definition refuses.
+
+The definition runs, too. [One test](../native/test/readers/judge.mjs) converts
+random pictures with random options, and the definition judges every result. It
+also has to refuse results that belong to another picture or to other options.
+[Others](../native/test/readers/) compare the definitions of the formats with
+ffmpeg, libvips, libjpeg-turbo and libwebp, so that they don't only agree with
+our own idea of them.
 
 ## Sizes
 
 [Rules.lean](../native/proofs/Rules.lean) defines which sources are accepted,
 how large a result is, and how far a JPEG file is reduced while it is decoded.
-The code in C and JavaScript is generated from these definitions. For every size of a source and every bounding box:
+The code in C and JavaScript is generated from these definitions. For every size
+of a source and every bounding box:
 
 - The result fits into the box, is never larger than the source and has the
   same proportions, up to a pixel.
@@ -84,9 +121,10 @@ larger than the plan: such a conversion would end with status 413.
 
 There is no such proof for AVIF, HEIC and SVG files. The modules for AVIF and
 HEIC have memories of their own, with 64 and 48 MiB. Their limits follow from
-measurements with files that need the most memory. A drawing can need any amount,
-because each layer and each filter has its own pixels. The proof also says nothing
-about Cloudflare's limits for CPU time and for the memory of a whole isolate.
+measurements with files that need the most memory. A drawing can need any
+amount, because each layer and each filter has its own pixels. The proof also
+says nothing about Cloudflare's limits for CPU time and for the memory of a
+whole isolate.
 
 ## Arithmetic
 
@@ -102,11 +140,11 @@ result can be.
 
 | Format | What is proven |
 | --- | --- |
-| PNG | Whole rows of every kind of pixel: the five filters, palettes, hidden colors, and the conversion to 8 bits |
-| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are at most 0.95 away from the exact sum of cosines, unless it is far outside of what a sample can be. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files |
-| Lossy WebP | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The prediction of blocks in all modes and sizes, and the errors that decide between them. The transforms in both directions. The quantization, which moves no coefficient by more than half a step and the dead zone |
-| Lossless WebP | The transforms in the simple way to write a file, the search for equal pixels, and indices that share a byte |
-| GIF | Transparent pixels above other ones |
+| PNG | Whole rows of every kind of pixel: the five filters in both directions, palettes, hidden colors, and the conversion to 8 bits. The checksums |
+| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are at most 0.95 away from the exact sum of cosines, unless it is far outside of what a sample can be. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. In the other direction, the conversion to planes, the transform, and the levels |
+| Lossy WebP | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The prediction of blocks in all modes and sizes, and the errors that decide between them. The transforms in both directions, the filters that smooth the edges of blocks, and the quantization, which moves no coefficient by more than half a step and the dead zone |
+| Lossless WebP | All transforms for writing a file, the search for equal pixels, and indices that share a byte |
+| GIF | Frames above other ones, whether they have transparent pixels or palettes, and the return to what was there before |
 | Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
 
 These runs have a few pixels each, since more of them only repeat the same
@@ -115,6 +153,12 @@ every byte that the code reads or writes. The functions are compiled with the
 options of the package, but in modules of their own. The tables with the weights
 of the resizers come from floating point numbers, so [a
 test](../native/test/weights.c) compares them with the kernels.
+
+The results of a few instructions depend on the processor for some operands.
+[simd.h](../native/simd.h) has all uses of them. The proofs allow any result for
+such an operand, and tests stop at it. [A check](../native/test/relaxed.mjs)
+looks through the finished module for other uses. So the same version of the
+package makes the same file on every computer.
 
 A mistake in the tool could hide one in the code. So there are checks for it:
 
@@ -125,8 +169,8 @@ A mistake in the tool could hide one in the code. So there are checks for it:
 - [V8 repeats the runs](../native/test/replay.mjs) with random samples, and
   every byte has to be the same.
 
-Parts of the loops that read the codes of PNG and JPEG files are in assembly. The
-sanitizers and the proofs about memory only see the C code next to it, and
+Parts of the loops that read the codes of PNG and JPEG files are in assembly.
+The sanitizers and the proofs about memory only see the C code next to it, and
 [twins.py](../native/test/twins.py) proves that both do the same.
 
 [A list of all functions with SIMD](simd.md) tells which ones have such a proof,
@@ -134,27 +178,34 @@ which ones are only tested, and how. It has to be complete.
 
 ## Memory safety
 
-A function that reads a file has a `PROMISE` in the source: which arguments it
+A C function that isn't tiny has a `PROMISE` in the source: which arguments it
 accepts, what it writes to, and what is true afterwards. The model checker
 [CBMC](https://github.com/diffblue/cbmc) proves for all such arguments, so for
 files of any content, that
 
-- every read and write stays within its data,
-- no signed integer overflows, and
+- every read and write stays within its data, and only living memory is used,
+- no signed integer overflows, and nothing is divided by zero,
 - each loop ends.
 
-Sizes have 32 bits in the proofs, as in WebAssembly, so a product that wraps
-around there can't hide. [prove.mjs](../native/proofs/memory/prove.mjs) proves all
-functions with a promise. A proof looks at one of them, and calls in it count
-as if they did anything that their own promise allows. The SIMD instructions, the libraries and the decoder for the
-frames of an animation are part of what the proofs trust: they have [simple
-models](../native/proofs/memory/).
+[prove.mjs](../native/proofs/memory/prove.mjs) looks at one function at a time.
+Calls in it count as if they did anything that their own promise allows, and
+their callers have to show that they keep the conditions. Sizes have 32 bits in
+the proofs, as in WebAssembly, so a product that wraps around there can't hide.
 
-This covers the readers for [BMP](../native/bmp.c), [animated
-PNG](../native/apng.c) and [EXIF data](../native/exif.c), and the whole [SVG
-renderer](../native/svg/). Pictures inside of an SVG file go to the reader for
-their own format. It is a statement about the C code, not about the compiled
+This covers all readers, writers and resizers of the common module and the whole
+[SVG renderer](../native/svg/). Except for the C runtime of Emscripten and [some
+tables](third-party.md), this module has nothing from other projects.
+[unproven.txt](../native/proofs/memory/unproven.txt) lists every function
+without a proof, which are mostly those that JavaScript calls, and the few
+promises that are only trusted. A change that adds one has to add it to this
+list. AVIF and HEIC files go to other projects' libraries, in modules and
+memories of their own, so an error in them can't reach the data of the common
 module.
+
+The proofs trust [simple models](../native/proofs/memory/) of the SIMD
+instructions and of the C library. A [test](../native/test/simd.sh) compares the
+models of the instructions with the real ones. All of this is about the C code,
+not about the compiled module.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
@@ -162,15 +213,16 @@ refused after a few seconds. [Tests](../test/svg-limits.test.mjs) do that with
 the released module, and also nest elements of all kinds as deep as possible:
 at least a third of the stack is still free then.
 
-## Everything else
+## Tests
 
-There are no other proofs for the parsers, the entropy coders, the libraries, the
+No proof says that the parsers and the entropy coders understand a file in the
+right way, and nothing here proves the libraries for AVIF and HEIC, the
 compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
-  the results of exact models, libjpeg-turbo, libpng, zlib-ng and libwebp.
-  Sanitizers stop at any wrong access and at undefined behavior. Many of the
-  files are damaged.
+  the results of exact models and of [other
+  libraries](../native/test/references.sh). Sanitizers stop at any wrong access
+  and at undefined behavior. Many of the files are damaged.
 - [The whole module](../native/test/module.mjs) converts pictures of every size
   up to 20 × 20 pixels, and animations, under the same sanitizers.
 - [Valid files with unusual properties](../test/valid.test.mjs) have to convert,
