@@ -7,11 +7,11 @@
 #define PROMISE(...) __VA_ARGS__
 #ifdef OUTLINE
 /* prove.mjs lists all functions of a file first, what each one writes, and the
- * text of what it needs. With everything else, this list can have a gigabyte. */
+ * texts of what it needs and gives. With everything else, this list can have a gigabyte. */
 #define LOOP(...)
 #define QUOTED(...) #__VA_ARGS__
 #define needs(...) __CPROVER_requires(QUOTED(__VA_ARGS__) != 0)
-#define gives(...) __CPROVER_ensures(1)
+#define gives(...) __CPROVER_ensures(QUOTED(__VA_ARGS__) != 0)
 #else
 #define LOOP(...) __VA_ARGS__
 /* Callers have to make sure of this. */
@@ -89,7 +89,7 @@
  * needs() for each i. It takes "Proof: choose" in the comment before the
  * function, and gives() can't say something about i. */
 #ifdef CHOOSE
-#define choose(i, x) (i == (int) (x))
+#define choose(i, x) (!CHOSEN_##i || i == (int) (x))
 #else
 #define choose(i, x) 1
 #endif

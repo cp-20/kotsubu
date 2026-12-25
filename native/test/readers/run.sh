@@ -33,6 +33,11 @@ for name in "$@"; do
         emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/lzw.c \
             -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/lzw.cjs
     fi
+    if [ "$name" = deflate ]; then
+        mkdir -p build/readers
+        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/deflate.c \
+            -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/deflate.cjs
+    fi
     case $name in
         # With its own reader for containers. sharp uses the reader of the demuxer.
         webp | vp8) library libwebp -lwebp -lsharpyuv ;;

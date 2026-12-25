@@ -28,6 +28,8 @@ variables(void)
 {
 	KEEP(tokens);
 	KEEP(distance_table);
+	KEEP(litlen_more);
+	KEEP(distance_more);
 	KEEP(size_table);
 }
 
@@ -68,22 +70,24 @@ token_step(State *s, int more)
 	s->at = at;
 }
 
-/* The loop around them, until there is some output. Both buffers begin where it
- * starts. What it adds to that is the same C code in both versions. */
+/* The loop around them, until there are `more` bytes of output. The input begins where it
+ * starts. */
 PROVE int
-token_loop(State *s, size_t limit)
+token_loop(State *s, size_t limit, size_t done, int last, int first, int more, int is_kept)
 {
 	ZlibReader z;
-	z.place = ZLIB_IN_PART;
+	z.place = is_kept ? ZLIB_ALL_KEPT : ZLIB_IN_PART;
+	z.kept = (uint8_t *) s->in;
 	z.at = 0;
 	z.used = s->at;
 	z.state = CODES;
-	z.last = 0;
-	size_t done = 0;
-	const int ok = read_tokens(&z, s->in, limit, s->out, &done, 1);
+	z.last = last;
+	uint8_t *const buffer = s->out - done;
+	const int ok = first ? read_first_tokens(&z, s->in, limit, buffer, &done, done + more) : read_tokens(&z, s->in, limit, buffer, &done, done + more);
 	s->in += z.at;
 	s->at = z.used;
-	s->out += done;
+	s->entry = z.state;
+	s->have = done;
 	return ok;
 }
 

@@ -52,7 +52,13 @@ typedef struct {
 	((z)->place == ZLIB_IN_PART ? (z)->end == (z)->size : (z)->end <= ZLIB_KEPT) && \
 	((z)->place != ZLIB_START_KEPT || ((z)->end == ZLIB_KEPT && (z)->seam < ZLIB_HEAD && (z)->size <= ZLIB_MOST && (z)->size > ZLIB_KEPT - (z)->seam)) && \
 	(!(z)->waits || ((z)->place == ZLIB_ALL_KEPT && (z)->at == 0 && (z)->end < ZLIB_HEAD)) && ZLIB_SIZES(z))
-#define ZLIB_SIZES(z) ((z)->litlen >= 0 && (z)->litlen <= ZLIB_LITLEN && (z)->distances >= 0 && (z)->distances <= ZLIB_DISTANCES)
+#define ZLIB_SIZES(z) ((z)->litlen >= 0 && (z)->litlen <= ZLIB_LITLEN && (z)->distances >= 0 && (z)->distances <= ZLIB_DISTANCES && \
+	SIZES_SMALL((z)->sizes, (z)->litlen + (z)->distances))
+#ifndef SIZES_SMALL
+/* No codeword has more than 15 bits. The proofs look at any one. */
+anything(size_k);
+#define SIZES_SMALL(sizes, count) whichever(size_k, (int) (count), (sizes)[size_k] <= 15)
+#endif
 /* Everything that changes, which is all but the address of `kept` */
 #define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept)
 /* All readers share some tables. Only zlib-reader.c can see and change them.

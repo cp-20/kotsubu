@@ -31,9 +31,11 @@
 //   "any-loads" (see wasm_simd128.h).
 // - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
 // - "products" is for small facts about products (see lines.h), which z3 proves.
+// - "z3" also proves the rest with z3. It is much better than CaDiCaL at promises about what tables
+//   contain, and much worse at most other ones.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
-// - "no-tables" is for functions in files with such tables which don't look into them. They can
-//   need a small part of the time and memory then.
+// - "no-tables" is for functions in files with large tables which don't look into them, or only
+//   into small ones. They can need a small part of the time and memory then.
 // - "cases X" proves the function twice, with the macro X as 1 and as 0, "cases X:3" also with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
@@ -71,7 +73,7 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -141,10 +143,10 @@ async function pool(items, action) {
 const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t => t.sub[1])
     .flatMap(t => t.id === "conditional_target_group" ? t.sub[1].sub : [t]).map(t => t.namedSub.type);
 
-/** The text of what a promise needs, from an outline */
-function needsOf(promise) {
+/** The text of what a promise needs or gives, from an outline */
+function textOf(promise, part) {
     const texts = [];
-    JSON.stringify(promise.namedSub["#spec_requires"] ?? null, (key, value) => {
+    JSON.stringify(promise.namedSub[part] ?? null, (key, value) => {
         if (value?.id === "string_constant") texts.push(value.namedSub.value.id);
         return value;
     });
@@ -153,23 +155,19 @@ function needsOf(promise) {
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); needs = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); error = null;
+    functions = new Map(); promises = new Map(); needs = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); numbers = []; error = null;
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     async read() {
         const out = join(compiled, `${slug(this.title)}.goto`);
-        let table;
-        // The outline has everything except gives(), and only the text of needs(). Only numbers from anything() matter there.
-        for (const outline of [["-DOUTLINE"], []]) {
-            const { code, text } = await run([...compile, ...outline, "-c", this.path, "-o", out]);
-            if (code) {
-                this.error = text.split("\n").filter(l => l.includes("error")).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile";
-                return this;
-            }
-            table = await symbols(out);
-            if (outline.length) for (const [name, symbol] of Object.entries(table)) if (name.startsWith("contract::")) this.needs.set(name.slice(10), needsOf(symbol.type));
-            if (!Object.keys(table).some(name => name.startsWith("anything_"))) break;
+        // The outline only has the texts of needs() and gives() (see contracts.h).
+        const { code, text } = await run([...compile, "-DOUTLINE", "-c", this.path, "-o", out]);
+        if (code) {
+            this.error = text.split("\n").filter(l => l.includes("error")).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile";
+            return this;
         }
+        const table = await symbols(out);
+        this.numbers = Object.keys(table).filter(n => n.startsWith("anything_")).map(n => n.slice("anything_".length));
         for (const [name, symbol] of Object.entries(table)) {
             if (symbol.type.id !== "code" || symbol.isType) continue;
             const file = symbol.location.file ? resolve(symbol.location.file) : "", line = Number(symbol.location.line ?? 0), place = { file, line, id: `${file}:${line}` };
@@ -177,8 +175,8 @@ class Unit {
                 const own = name.slice(10);
                 this.promises.set(own, place);
                 // The numbers from anything() in gives()
-                const gives = JSON.stringify(symbol.type.namedSub["#spec_ensures"] ?? null).matchAll(/"identifier":\{"id":"(\w+)"\}/g);
-                this.about.set(own, new Set([...gives].map(m => m[1]).filter(n => table[n]?.isExtern && table[n].type.id === "signedbv")));
+                this.needs.set(own, textOf(symbol.type, "#spec_requires"));
+                this.about.set(own, new Set((textOf(symbol.type, "#spec_ensures").match(/\w+/g) ?? []).filter(n => this.numbers.includes(n))));
                 if (written(symbol.type).some(type => type.id === "pointer")) this.pointers.add(own);
             } else if (symbol.prettyValue && inside(file, native) && (dirname(this.path) === here || !inside(file, here))) {
                 // A parameter x of f which hides a variable has the name f$$x there.
@@ -231,6 +229,13 @@ class Unit {
             }
         }
         return null;
+    }
+
+    /** The numbers from anything() for which the own proof of a function looks at only one value. A macro could hide choose(). Then it may be any of them. */
+    chosen(name) {
+        const { file, line } = this.promises.get(name), rest = readFileSync(file, "utf8").split("\n").slice(line - 1), end = rest.findIndex(l => /^(\{|\);)/.test(l));
+        const found = [...rest.slice(0, end + 1).join("\n").matchAll(/\bchoose\((\w+),/g)].map(m => m[1]);
+        return found.length ? found : this.numbers;
     }
 
     /** The comment with "Proof:" before a function or its promise */
@@ -309,10 +314,10 @@ function proveCase(unit, name, title, only, limit) {
 async function proveIn(folder, unit, name, title, only, limit) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
     const result = (good, text, broken = false) => ({ good, text, broken, seconds: (performance.now() - start) / 1000 }), limits = { folder, limit, memory: Number(options.memory) };
-    writeFileSync(join(folder, "harness.c"), `#include "${unit.path}"\nvoid harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}`
+    const chosen = "choose" in extra ? unit.chosen(name) : [], about = chosen.filter(n => unit.about.get(name).has(n));
+    if (about.length) return result(false, `gives() can't say something about ${about.join(" ")}, which has only one value in this proof`);
+    writeFileSync(join(folder, "harness.c"), `${unit.numbers.map(n => `#define CHOSEN_${n} ${Number(chosen.includes(n))}\n`).join("")}#include "${unit.path}"\nvoid harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}`
         + `\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`);
-    if ("choose" in extra && unit.about.get(name).size)
-        return result(false, `gives() can't say something about ${[...unit.about.get(name)].join(" ")}, which has only one value in this proof`);
     const macros = [...only ? [only] : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
     const steps = [[...compile, ...macros, "--function", "harness", "harness.c", ...[...library].filter(([n]) => n !== basename(unit.path, ".c")).map(([, p]) => p), "-o", "a.goto"]];
     // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
@@ -339,8 +344,11 @@ async function proveIn(folder, unit, name, title, only, limit) {
         const { code, text } = await run(["goto-instrument", ...step, "b.goto", "b.goto"], { folder });
         if (code) return result(false, text.slice(-3000), true);
     }
-    // --arrays-uf-always is much faster for files with large tables, which use anything().
-    const command = ["cbmc", ...solver, ...!("no-tables" in extra) && [...unit.about.values()].some(a => a.size) ? ["--arrays-uf-always"] : [], ..."products" in extra ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    // --arrays-uf-always is much faster for files with large tables, which use anything(). CBMC then only adds the facts about
+    // tables that it finds relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one.
+    // That happened for the first keeps() about the table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
+    const z3 = "z3" in extra || "products" in extra, tables = [...unit.about.values()].some(a => a.size);
+    const command = ["cbmc", ...solver, ...tables && !("z3" in extra) && !("no-tables" in extra) ? ["--arrays-uf-always"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     async function solve(...more) {
         let last;
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
