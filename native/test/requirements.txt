@@ -1,4 +1,3 @@
 # Other decoders, encoders and a solver for the tests in Python. Nothing of this runs inside of Kotsubu.
-numpy==2.5.5
 pillow==13.0.0
 z3-solver==5.5.0.0

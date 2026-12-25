@@ -4,7 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 (cd native/proofs && lake build show judge)
 # All of them, without the files that only have what they share
-[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs *.py | grep -vE '^(chromium|convert|libwebp|programs|sources)\.mjs$|common\.py$' | sed 's/\.[a-z]*$//' | sort -u)
+[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs | grep -vE '^(chromium|libjpeg|libwebp|programs|sources)\.mjs$' | sed 's/\.mjs$//')
+# A library with all settings of its encoder, for LIBRARY.mjs
+library() { # LIBRARY -lNAME...
+    local prefix=${BUILD_DIR:-native/build}/prefix
+    mkdir -p build/readers
+    emcc -O2 -Wall -Wextra -Werror -I"$prefix/include" "native/test/readers/$1.c" "${@:2}" -L"$prefix/lib" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 \
+        -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16,HEAP32,UTF8ToString -o "build/readers/$1.mjs"
+}
 for name in "$@"; do
     echo "== $name"
     if [ "$name" = judge ]; then
@@ -15,16 +22,10 @@ for name in "$@"; do
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
             -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
     fi
-    # libwebp with its own reader for containers and all settings of its encoder. sharp uses the reader of the demuxer.
-    if [ "$name" = webp ] || [ "$name" = vp8 ]; then
-        mkdir -p build/readers
-        prefix=${BUILD_DIR:-native/build}/prefix
-        emcc -O2 -Wall -Wextra -Werror -I"$prefix/include" native/test/readers/libwebp.c "$prefix"/lib/lib{webp,sharpyuv}.a -sALLOW_MEMORY_GROWTH=1 \
-            -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/libwebp.mjs
-    fi
-    if [ -f "native/test/readers/$name.mjs" ]; then
-        node "native/test/readers/$name.mjs"
-    else
-        "${PYTHON:-python3}" "native/test/readers/$name.py"
-    fi
+    case $name in
+        # With its own reader for containers. sharp uses the reader of the demuxer.
+        webp | vp8) library libwebp -lwebp -lsharpyuv ;;
+        jpeg) library libjpeg -ljpeg ;;
+    esac
+    node "native/test/readers/$name.mjs"
 done
