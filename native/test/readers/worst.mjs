@@ -2,7 +2,7 @@
 // native/proofs/Spec/Limits.lean. The C tests count the work. Times are only for people: node worst.mjs [NAME...]
 import { convert } from "../../../dist/lite-node.mjs";
 import { check, finish } from "./programs.mjs";
-import { groupsOfCodes, sharedData } from "./writers/worst.mjs";
+import { groupsOfCodes, manyScans, sharedData } from "./writers/worst.mjs";
 
 const files = {
     // Each one of 444 groups is in the first lines, and then two of them take turns.
@@ -11,14 +11,16 @@ const files = {
     "tiff: strips that share as much as they may": [() => sharedData("lzw", 1, 8192, 160)],
     "tiff: strips that share too much": [() => sharedData("lzw", 1, 8192, 1000), "LIMIT_EXCEEDED"],
     "tiff: tiles that share too much": [() => sharedData("packbits", 1024, 1024, 10000, 16), "LIMIT_EXCEEDED"],
+    "jpeg: a scan for each bit": [() => manyScans(1448, 1448, 63 * 14 + 1), "read", 1448],
+    "jpeg: scans without end": [() => manyScans(1448, 1448, 20000), "DECODE_FAILED", 1448],
 };
 
 const names = process.argv.slice(2);
-for (const [name, [make, code = "read"]] of Object.entries(files)) {
+for (const [name, [make, code = "read", width = 16]] of Object.entries(files)) {
     if (names.length && !names.some(some => name.includes(some))) continue;
-    const file = make(), start = performance.now();
-    const found = await convert(file, { format: "png", width: 16 }).then(() => "read", error => error.code);
-    console.log(`${name}: ${file.length} bytes, ${(performance.now() - start).toFixed(0)} ms: ${found}`);
+    const file = make(), start = process.cpuUsage();
+    const found = await convert(file, { format: "png", width }).then(() => "read", error => error.code), time = process.cpuUsage(start).user / 1000;
+    console.log(`${name}: ${file.length} bytes, ${time.toFixed(0)} ms, ${(time * 1e6 / file.length).toFixed(1)} ns for each byte: ${found}`);
     check(found === code, `${name}: ${found}`, file.subarray(0, 100));
 }
 finish();

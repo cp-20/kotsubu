@@ -3207,6 +3207,10 @@ PROMISE(
 	/* scan_kind() has checked this. */
 	if (count < 1 || count > 4 || n < 4 + 2 * count)
 		return 422;
+	/* A valid file sends each of 14 bits of 64 coefficients once at most. We also read files that
+	 * repeat a scan, but not without an end. */
+	if (r->scans >= 14 * 64 * (unsigned) r->components)
+		return 422;
 	s->number = ++r->scans;
 	s->parts = 0;
 	s->coding = r->arithmetic ? ARITHMETIC_CODES : r->lossless ? LOSSLESS_CODES : r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;

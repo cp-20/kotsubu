@@ -25,17 +25,17 @@ export function groupsOfCodes(w, h, group, cache = 11) {
 
 /* ---- TIFF ---- */
 
-// A gray TIFF file from these tags, which are pairs of a number and its values. The data is at byte 8.
+// A TIFF file from these tags, which are pairs of a number and its values. The data is at byte 8. A buffer has plain bytes.
 function tiffFile(data, tags) {
     const at = 8 + data.length + data.length % 2, table = Buffer.alloc(6 + 12 * tags.length), more = [];
     let next = at + table.length;
     table.writeUInt16LE(tags.length);
     tags.forEach(([tag, ...values], i) => {
-        const place = 2 + 12 * i, numbers = Buffer.from(Uint32Array.from(values).buffer);
+        const bytes = Buffer.isBuffer(values[0]), place = 2 + 12 * i, numbers = bytes ? values[0] : Buffer.from(Uint32Array.from(values).buffer);
         table.writeUInt16LE(tag, place);
-        table.writeUInt16LE(4, place + 2);
-        table.writeUInt32LE(values.length, place + 4);
-        if (values.length === 1) return numbers.copy(table, place + 8);
+        table.writeUInt16LE(bytes ? 7 : 4, place + 2);
+        table.writeUInt32LE(bytes ? numbers.length : values.length, place + 4);
+        if (numbers.length === 4) return numbers.copy(table, place + 8);
         table.writeUInt32LE(next, place + 8);
         more.push(numbers);
         next += numbers.length;
@@ -63,4 +63,33 @@ export function sharedData(kind, w, h, size, tile = 0) {
     const count = tile ? Math.ceil(w / tile) * Math.ceil(h / tile) : h, places = Array(count).fill(8), sizes = Array(count).fill(size);
     return tiffFile(data, [[256, w], [257, h], [258, 8], [259, compression], [262, 1], ...tile ? [] : [[273, ...places]], [277, 1],
         ...tile ? [[322, tile], [323, tile], [324, ...places], [325, ...sizes]] : [[278, 1], [279, ...sizes]]]);
+}
+
+/* ---- JPEG ---- */
+
+const segment = (marker, ...data) => Buffer.of(255, marker, data.length + 2 >> 8, data.length + 2 & 255, ...data);
+
+// Whole bytes from numbers with their counts of bits. Ones fill the last byte, and a zero is behind each 255.
+function entropy(numbers) {
+    const bits = numbers.flatMap(([value, count]) => many(count, i => value >> count - 1 - i & 1));
+    while (bits.length % 8) bits.push(1);
+    return Buffer.from(many(bits.length / 8, i => bits.slice(8 * i, 8 * i + 8).reduce((byte, bit) => 2 * byte + bit)).flatMap(byte => byte === 255 ? [255, 0] : [byte]));
+}
+
+// A gray progressive file with `count` scans for bits of coefficients, which all say that nothing changes. First they have the
+// next bit of one coefficient after the other, and then they start again with the last one.
+export function manyScans(w, h, count) {
+    const blocks = Math.ceil(w / 8) * Math.ceil(h / 8), ends = [];
+    // One code ends up to 32767 blocks. Its symbol is 0xe0, and 0x00 ends a single one. Both codes have two bits.
+    for (let left = blocks; left;) {
+        const some = left < 16384 ? 1 : Math.min(left, 32767);
+        ends.push(...some > 1 ? [[0, 2], [some - 16384, 14]] : [[1, 2]]);
+        left -= some;
+    }
+    const empty = entropy(ends);
+    const scan = (k, high, low, data) => Buffer.concat([segment(0xda, 1, 1, 0, k, k, high << 4 | low), data]);
+    return Buffer.concat([Buffer.of(255, 0xd8), segment(0xdb, 0, ...Array(64).fill(1)), segment(0xc2, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0),
+        segment(0xc4, 0, 1, ...Array(15).fill(0), 0), segment(0xc4, 0x10, 0, 2, ...Array(14).fill(0), 0xe0, 0),
+        scan(0, 0, 0, entropy(many(blocks, () => [0, 1]))),
+        ...many(count - 1, i => i < 63 * 14 ? scan(1 + Math.floor(i / 14), i % 14 ? 14 - i % 14 : 0, 13 - i % 14, empty) : scan(63, 0, 0, empty)), Buffer.of(255, 0xd9)]);
 }

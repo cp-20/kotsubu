@@ -2094,6 +2094,49 @@ choose_side(int side, int eighths)
 	return some(5) ? (side * eighths + 7) / 8 : 1 + (int) some(some(3) ? side : smaller(side, 12));
 }
 
+/* A black picture of 8 x 8 pixels with as many scans as possible: one for each bit of each
+ * coefficient. Further ones repeat the last coefficient. */
+static File
+many_scans(int more)
+{
+	static const uint8_t start[] = {
+		0xff, 0xd8, 0xff, 0xc2, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0,
+		/* Each code has a single symbol: the size 0, and the end of a block. */
+		0xff, 0xc4, 0, 20, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0xff, 0xc4, 0, 20, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0xff, 0xdb, 0, 67, 0,
+	};
+	File f = { .w = 8, .h = 8 };
+	append(&f, start, sizeof(start));
+	for (int i = 0; i < 64; i++)
+		append(&f, &(uint8_t) { 1 }, 1);
+	for (int i = 0; i < 64 * 14 + more; i++) {
+		const int k = smaller(i / 14, 63), low = i < 64 * 14 ? 13 - i % 14 : 0, high = i < 64 * 14 && low < 13 ? low + 1 : 0;
+		append(&f, (const uint8_t[]) { 0xff, 0xda, 0, 8, 1, 1, 0, k, k, high << 4 | low, 0x7f }, 11);
+	}
+	append(&f, (const uint8_t[]) { 0xff, 0xd9 }, 2);
+	return f;
+}
+
+static void
+check_many_scans(void)
+{
+	for (int more = 0; more < 2; more++) {
+		File f = many_scans(more);
+		Reference want;
+		read_reference(&want, f.data, f.size);
+		view.want = &want;
+		for (int stream = 0; stream < 2; stream++) {
+			const Result out = convert(f.data, f.size, (Image) { .bound_w = 8, .bound_h = 8, .target = PNG_OUT }, 0, stream, 0);
+			if (out.status != (more ? 422 : 0))
+				fail("status %d for %d scans", out.status, 64 * 14 + more);
+			free(out.data);
+		}
+		drop_reference(&want);
+		free(f.data);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2101,6 +2144,7 @@ main(int argc, char **argv)
 	check_transforms(20 * n);
 	check_large_sums();
 	check_segments();
+	check_many_scans();
 	for (int i = 0; i < 50; i++)
 		check_missing_scan();
 	for (int i = 0; i < n; i++) {
