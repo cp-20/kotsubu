@@ -1893,21 +1893,21 @@ PROMISE(
 	return bits_left(b) < 0 || s->pos < 1 || s->pos >= img->len ? 422 : 0;
 }
 
-/* The place in the file that is n bytes of a scan's data in front of `end`.
- * marker: whether to go in front of a restart marker that is there. */
+/* The place in the file that is n bytes of a scan's data in front of `end`. first: where
+ * this data starts. marker: whether to go in front of a restart marker that is there. */
 static size_t
-place_before(const uint8_t *data, size_t end, uint32_t n, int marker)
+place_before(const uint8_t *data, size_t first, size_t end, uint32_t n, int marker)
 PROMISE(needs(object(data, end)) writes() gives(returned <= end))
 {
 	size_t pos = end;
-	while (n && pos > 1)
-	LOOP(writes(n, pos) keeps(pos >= 1 && pos <= end) lessens(pos))
+	while (n && pos > first)
+	LOOP(writes(n, pos) keeps(pos <= end) lessens(pos))
 	{
 		pos--;
 		/* 0xff is data only with a zero behind it. */
-		n -= data[pos] == 0xff ? pos + 1 < end && !data[pos + 1] : data[pos - 1] != 0xff;
+		n -= data[pos] == 0xff ? pos + 1 < end && !data[pos + 1] : pos == first || data[pos - 1] != 0xff;
 	}
-	return marker && pos > 1 && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
+	return marker && pos > first && pos - first > 1 && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
 }
 
 /* How much longer the lanes took for some blocks than the usual way would have,
@@ -2088,10 +2088,10 @@ PROMISE(
 }
 
 /* Go on in the usual way behind the MCUs that the lanes have found. bit: where
- * they end in the data. marker: whether a restart marker which is there was not
- * read yet. */
+ * they end in the data, which starts at `first` in the file. marker: whether a
+ * restart marker which is there was not read yet. */
 static void
-lanes_end(Scan *s, const Image *img, uint32_t bit, int marker)
+lanes_end(Scan *s, const Image *img, size_t first, uint32_t bit, int marker)
 PROMISE(
 	needs(object(s, sizeof(*s)) && object(s->bits.bytes, INPUT_ROOM))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && LANE_DATA(img->len))
@@ -2100,7 +2100,7 @@ PROMISE(
 )
 {
 	Bits *const b = &s->bits;
-	s->pos = place_before(img->src, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7));
+	s->pos = place_before(img->src, first, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7));
 	bits_start(b);
 	bits_fetch(b, img->src, &s->pos, img->len);
 	/* Only a part of the first byte is left. There may be no other one yet. */
@@ -2308,7 +2308,7 @@ PROMISE(
 	lanes.parts = s->parts;
 	lane_codes = s->codes;
 	lanes_tables(s, scale);
-	lanes_start(place_before(img->src, s->pos, unread, 0), unread * 8 - left, s->interval, s->restarts, img->len,
+	lanes_start(place_before(img->src, r->first_data, s->pos, unread, 0), unread * 8 - left, s->interval, s->restarts, img->len,
 		(s->across * (s->down - s->y) - s->x) * s->parts);
 	*a = (LanePlace) { .bit = unread * 8 - left, .behind = s->interval && s->left == s->interval };
 	return 1;
@@ -2431,7 +2431,7 @@ PROMISE(
 	if (!lanes_begin(r, s, img, &a))
 		return;
 	lanes_follow(r, s, img, &a);
-	lanes_end(s, img, a.bit, s->interval && !a.behind);
+	lanes_end(s, img, r->first_data, a.bit, s->interval && !a.behind);
 }
 
 /* Read the rest of the only scan of a file in the usual way. Each row becomes a

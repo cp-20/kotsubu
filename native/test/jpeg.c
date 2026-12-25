@@ -220,6 +220,8 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 		return;
 	}
 	jpeg_create_decompress(&c);
+	/* Damage can make a picture so large that this program would have no memory left. */
+	c.mem->max_memory_to_use = 1 << 28;
 	jpeg_mem_src(&c, file, size);
 	jpeg_read_header(&c, TRUE);
 	if (c.num_components > 4 || c.num_components == 2)
@@ -331,6 +333,12 @@ see_blocks(const void *component, const int16_t *row, int block)
 		view.rows[i]++;
 	if (y >= view.want->component[i].h) {
 		view.wrong++;
+		return;
+	}
+	/* Without a scan, there can be anything in the memory. Steps of 0 make it gray. */
+	if (!c->seen) {
+		for (int k = 0; k < 64; k++)
+			view.wrong += c->quant[k] != 0;
 		return;
 	}
 	const int16_t *const start = block < 0 ? row : row - 64 * block;
@@ -866,9 +874,9 @@ check(const char *name, const File *f, int w, int h)
 		fail("%s: status %d", name, whole.status);
 	if (!whole.status && whole.incomplete)
 		fail("%s: rows are missing", name);
-	/* A segment for arithmetic coding doesn't matter in other files, and a component without
-	 * a scan is gray. */
-	if (!whole.status && !want.fine && !whole.skipped && (whole.arithmetic || !strstr(complaint, "DAC")) && !strstr(complaint, "virtual array"))
+	/* Conditions for arithmetic coding only matter in scans that use them, and a component
+	 * without a scan is gray. Our reader keeps less in memory. */
+	if (!whole.status && !want.fine && !whole.skipped && !strstr(complaint, "DAC") && !strstr(complaint, "virtual array") && !strstr(complaint, "Memory limit"))
 		fail("%s: libjpeg finds an error: %s", name, complaint);
 	/* When libjpeg finds these bytes, it starts a block again, but keeps the
 	 * coefficients that it has written. */
@@ -889,9 +897,10 @@ check(const char *name, const File *f, int w, int h)
 		fail("%s: different with lanes", name);
 
 	/* A stream cannot know which scans to skip, so it can find more errors. It
-	 * needs all coefficients. Files with arithmetic coding are never streams. */
+	 * needs all coefficients. Files with arithmetic coding are never streams. Which
+	 * error it finds doesn't matter, because the whole file is read again then. */
 	const Result parts = convert(file, size, img, 1, 1, 0);
-	if (parts.status != whole.status && !((whole.skipped || whole.bands || whole.arithmetic) && parts.status))
+	if (!parts.status != !whole.status && !((whole.skipped || whole.bands || whole.arithmetic) && parts.status))
 		fail("%s: status %d as a stream, not %d", name, parts.status, whole.status);
 	else if (!parts.status && (parts.size != whole.size || memcmp(parts.data, whole.data, whole.size)))
 		fail("%s: different as a stream", name);
@@ -1985,9 +1994,34 @@ check_odd_factors(void)
 	free(f.data);
 }
 
+/* The last byte of a scan's header doesn't belong to the data: 0xff there and a zero
+ * behind it aren't a byte of data. All blocks of this picture are gray, with two bits. */
+static void
+check_header_end(void)
+{
+	enum { SIDE = 400, BLOCKS = SIDE / 8 * SIDE / 8 };
+	static const uint8_t data[BLOCKS / 4];
+	uint8_t steps[69] = { 0xff, 0xdb, 0, 67 };
+	memset(steps + 5, 1, 64);
+	/* One code with one bit for the first coefficients, and one for the others */
+	const uint8_t codes[4 + 2 * 18] = { 0xff, 0xc4, 0, 2 + 2 * 18, [5] = 1, [4 + 18] = 0x10, 1 };
+	File f = { .w = SIDE, .h = SIDE };
+	append(&f, "\377\330", 2);
+	append(&f, steps, sizeof(steps));
+	append(&f, (const uint8_t[]) { 0xff, 0xc0, 0, 11, 8, SIDE >> 8, SIDE & 255, SIDE >> 8, SIDE & 255, 1, 1, 0x11, 0 }, 13);
+	append(&f, codes, sizeof(codes));
+	append(&f, (const uint8_t[]) { 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0xff }, 10);
+	append(&f, data, sizeof(data));
+	append(&f, "\377\331", 2);
+	for (int i = 0; i < 60; i++)
+		check("a header that ends with 255", &f, SIDE, SIDE);
+	free(f.data);
+}
+
 static void
 check_segments(void)
 {
+	check_header_end();
 	check_odd_factors();
 	for (int i = 0; i < 4; i++) {
 		check_places(3 + (i & 1), i >> 1);
