@@ -822,6 +822,18 @@ PROMISE(needs(object(p, 4 * sizeof(int)) && (NEGATIVE ? n < 0 && n >= -4 : n >= 
 	return p[n < 0 ? -n - 1 : n];
 }
 
+/* Two conditions have four combinations. Only the last one is wrong. */
+#ifndef IS_LAST
+#define IS_LAST (i == 3)
+#endif
+/* Proof: cases NEGATIVE IS_LAST */
+int
+bad_cases(const int *p, int n, int i)
+PROMISE(needs(object(p, 4 * sizeof(int)) && (NEGATIVE ? n < 0 : n >= 0 && n < 4) && (IS_LAST ? i == 3 : i >= 0 && i < 3)) writes())
+{
+	return p[n < 0 ? i : i == 3 ? n : n + 1];
+}
+
 /* Only one of these parts has the check that fails, */
 /* Proof: parts 3 */
 int

@@ -298,9 +298,13 @@ typedef struct JpegReader {
 #define READER_BLOCKS(r) r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input, \
 	r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels; \
 	r != NULL && PLANE_MEMORY(r->plane[0]); r != NULL && PLANE_MEMORY(r->plane[1]); r != NULL && PLANE_MEMORY(r->plane[2])
+/* Whether the header has been read. jpeg_reader_push() has a proof for each of both. */
+#ifndef IS_STARTED
+#define IS_STARTED (r->started != 0)
+#endif
 #define PUSH_NEEDS(r, img) \
 	needs(object(img, sizeof(Image)) && object(img->src, img->len) && READER(r, img)) \
-	needs(r->started || PROFILE(img->profile))
+	needs((r->started != 0) == IS_STARTED) needs(IS_STARTED || PROFILE(img->profile))
 #define PUSH_CHANGES(r, img) PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r); !r->started: READER_BEGINS(r, img)
 #define PUSH_GIVES(r, img) \
 	gives(COMPONENTS(r) && (returned || r->started)) \
@@ -378,7 +382,7 @@ PROMISE(
  * files of a kind that nobody reads here, and 422 if something is wrong. For
  * JPEG_WHOLE, start again with another reader once the whole file is there.
  * Before the end of the file, a status only says that this can't go on.
- * Proof: cases FOR_PLANES */
+ * Proof: cases FOR_PLANES IS_STARTED */
 int jpeg_reader_push(JpegReader *r, Image *img, int whole)
 PROMISE(
 	PUSH_NEEDS(r, img)

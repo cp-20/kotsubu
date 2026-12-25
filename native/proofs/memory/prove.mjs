@@ -39,10 +39,10 @@
 // - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
 //   what tables contain, and much slower for most other functions.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
-// - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2.
-//   That is much faster if promises tell kinds of data apart. X stands for a condition that
-//   doesn't change during the function, and all parts of these promises have to say themselves
-//   which kind they are for.
+// - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
+//   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
+//   apart. X stands for a condition that doesn't change during the function, and all parts of
+//   these promises have to say themselves which kind they are for.
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
 //   several minutes, if no small part of them is to blame.
 // - "conversions" also proves that numbers fit where the function converts them to integers. In
@@ -380,7 +380,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
-    const macros = [...only ? [only] : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
+    const macros = [...only ? only.split(" ") : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
     const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises)}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
@@ -479,11 +479,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
 /** The proofs of these functions. With "cases" and "parts", one has several of them. */
 const proofs = jobs => jobs.flatMap(job => {
     const { cases = [], parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
-    const kinds = cases.flatMap(c => {
+    const kinds = cases.reduce((before, c) => {
         const [x, count = 2] = c.split(":");
-        return Array.from({ length: Number(count) }, (_, i) => `${x}=${count - 1 - i}`);
-    });
-    return (kinds.length ? kinds : [""]).flatMap(only => Array.from({ length: parts }, (_, i) =>
+        return before.flatMap(b => Array.from({ length: Number(count) }, (_, i) => `${b} ${x}=${count - 1 - i}`.trim()));
+    }, [""]);
+    return kinds.flatMap(only => Array.from({ length: parts }, (_, i) =>
         ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
 
