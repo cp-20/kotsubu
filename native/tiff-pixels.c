@@ -51,24 +51,24 @@ PROMISE(
 	return 0;
 }
 
-static int
-fixed(float v)
-{
-	return (int) (v * 65536 + 0.5);
-}
-
 static float
 between(float v, float low, float high)
 {
 	return v > low ? v < high ? v : high : low;
 }
 
-/* The tag says which samples are black and white, or how far the colors reach. */
+/* 65536 times a number. The sum of three of them fits, whatever is in the tags. */
 static int
+fixed(float v)
+{
+	return (int) (between(v, -8192, 8192) * 65536);
+}
+
+/* The tag says which samples are black and white, or how far the colors reach. */
+static float
 stretched(int v, float black, float white, float range)
 {
-	const float size = white != black ? white - black : 1;
-	return between((v - (int) between(black, -1e9f, 1e9f)) * range / size, -4096, 4096);
+	return (v - black) * range / (white != black ? white - black : 1);
 }
 
 /* Can this be a level in a file? */
@@ -101,19 +101,17 @@ PROMISE(
 			return 415;
 	if (luma[0] != luma[0] || luma[1] != luma[1] || luma[1] == 0 || luma[2] != luma[2])
 		return 415;
-	const float red = 2 - 2 * luma[0], blue = 2 - 2 * luma[2];
-	const int to_red = fixed(between(red, 0, 2)), to_blue = fixed(between(blue, 0, 2));
-	const int green_r = fixed(between(luma[0] * red / luma[1], 0, 2)), green_b = fixed(between(luma[2] * blue / luma[1], 0, 2));
+	const float to_red = between(2 - 2 * luma[0], 0, 2), to_blue = between(2 - 2 * luma[2], 0, 2);
+	const float green_r = between(luma[0] * to_red / luma[1], 0, 2), green_b = between(luma[2] * to_blue / luma[1], 0, 2);
 	for (int i = 0; i < 256; i++)
 	COUNTS(i, 256, whole(p))
 	{
-		const int cr = stretched(i - 128, limits[4] - 128, limits[5] - 128, 127);
-		const int cb = stretched(i - 128, limits[2] - 128, limits[3] - 128, 127);
-		p->brightness[i] = stretched(i, limits[0], limits[1], 255);
-		p->red[i] = (to_red * cr + 32768) >> 16;
-		p->blue[i] = (to_blue * cb + 32768) >> 16;
-		p->green_r[i] = -green_r * cr;
-		p->green_b[i] = -green_b * cb + 32768;
+		const float cb = stretched(i, limits[2], limits[3], 127), cr = stretched(i, limits[4], limits[5], 127);
+		p->brightness[i] = fixed(stretched(i, limits[0], limits[1], 255) + 0.5f);
+		p->red[i] = fixed(to_red * cr);
+		p->blue[i] = fixed(to_blue * cb);
+		p->green_r[i] = fixed(-green_r * cr);
+		p->green_b[i] = fixed(-green_b * cb);
 	}
 	return 0;
 }
@@ -170,10 +168,11 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 
 /* ---- Single pixels ---- */
 
+/* A level from 65536 times its value */
 static uint8_t
 clamped(uint32_t sum)
 {
-	const int32_t v = sum;
+	const int32_t v = (int32_t) sum >> 16;
 	return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
@@ -188,7 +187,7 @@ INLINE void
 ycc_pixel(const TiffPixels *p, uint8_t *out, int y, int cb, int cr)
 {
 	const uint32_t v = p->brightness[y];
-	put_pixel(out, clamped(v + p->red[cr]), clamped(v + (uint32_t) ((int32_t) ((uint32_t) p->green_b[cb] + p->green_r[cr]) >> 16)), clamped(v + p->blue[cb]));
+	put_pixel(out, clamped(v + p->red[cr]), clamped(v + p->green_b[cb] + p->green_r[cr]), clamped(v + p->blue[cb]));
 }
 
 /* The inverse of the cube root in CIE 1976 L*a*b* */

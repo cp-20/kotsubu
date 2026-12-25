@@ -779,6 +779,9 @@ tolerance(const Kind *k, const Picture *there, int alpha, int more)
 {
 	/* The reader for JPEG files interpolates the colors, also between two strips. */
 	int most = more + (k->compression == COMPRESSION_JPEG ? k->across * k->down > 1 ? 255 : 3 : 0);
+	/* The library drops the fractions of brightness and colors before it multiplies these. */
+	if (k->colors == PHOTOMETRIC_YCBCR && k->compression != COMPRESSION_JPEG)
+		most += 3;
 	/* Alpha, which divides the colors, is as far away as they are. Both results are rounded. */
 	if (there->exact)
 		return more && alpha ? 2 * more * 255 / alpha + 1 : most;

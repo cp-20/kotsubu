@@ -15,7 +15,8 @@ struct TiffPixels {
 	uint32_t palette[256];         /* TIFF_GRAY: with the samples of colors only */
 	int few_colors;                /* TIFF_PALETTE: up to 16 */
 	uint8_t few[48];               /* the first 16 colors: blue, green, red */
-	/* TIFF_YCC: what the samples add to the colors, those for green times 65536 */
+	/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
+	 * colors are rounded down at the end. */
 	int brightness[256], red[256], blue[256], green_r[256], green_b[256];
 	/* TIFF_LAB */
 	float white_x, white_z;
