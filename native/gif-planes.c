@@ -221,7 +221,7 @@ PROMISE(
 	for (int i = 0; i < terms; i++)
 	COUNTS(i, terms, v)
 	{
-		const vec samples = wasm_i8x16_swizzle(any_of(t + i, wasm_v128_load(sums + t[i].at)), wasm_v128_load(t[i].pick));
+		const vec samples = pick(any_of(t + i, wasm_v128_load(sums + t[i].at)), wasm_v128_load(t[i].pick));
 		const vec one = wasm_i32x4_dot_i16x8(samples, wasm_v128_load(t[i].weight));
 		v = i ? wasm_i32x4_add(v, one) : one;
 	}
