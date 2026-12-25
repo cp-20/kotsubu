@@ -76,6 +76,20 @@ some_symbol(const Code *c)
 static void
 choose(Code *c, int alphabet, int most, const Code *others, int cache)
 {
+	/* Sometimes the first symbols all have the same length. */
+	int longest = 0;
+	while (2 << longest <= alphabet)
+		longest++;
+	if (most > 1 && longest && some(8) == 0) {
+		const int length = 1 + some(longest);
+		c->count = 1 << length;
+		for (int s = 0; s < c->count; s++) {
+			c->symbol[s] = s;
+			c->length[s] = length;
+		}
+		number(c);
+		return;
+	}
 	const int count = 1 + some(smaller(most, alphabet));
 	uint8_t used[2328] = { 0 };
 	const int first = some(smaller(alphabet, 256));
@@ -112,9 +126,35 @@ choose(Code *c, int alphabet, int most, const Code *others, int cache)
 /* The order of the lengths for the code of the lengths */
 static const uint8_t in_order[19] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
+/* Do the first symbols have codewords, all of them with the same length? */
+static int
+has_one_length(const Code *c)
+{
+	for (int i = 1; i < c->count; i++)
+		if (c->length[i] != c->length[0])
+			return 0;
+	return c->count > 1 && c->symbol[c->count - 1] == c->count - 1;
+}
+
+static long flat_codes;
+
 static void
 put_code(const Code *c, int alphabet)
 {
+	if (has_one_length(c) && some(4)) {
+		/* A code with a single length needs no bits for each of them. */
+		put(15 << 1, 5);
+		for (int i = 0; i < 19; i++)
+			put(in_order[i] == c->length[0], 3);
+		const int counted = c->count != 256 || alphabet != 256 || some(2);
+		put(counted, 1);
+		if (counted) {
+			put(7, 3);
+			put(c->count - 2, 16);
+		}
+		flat_codes++;
+		return;
+	}
 	if (c->count <= 2 && c->symbol[c->count - 1] < 256 && some(4)) {
 		const int wide = c->symbol[0] > 1 || some(2);
 		put(1 | (c->count - 1) << 1 | wide << 2, 3);

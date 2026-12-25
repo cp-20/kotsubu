@@ -411,7 +411,7 @@ main(int argc, char **argv)
 	}
 	printf("vp8l-reader: %ld pictures read, %ld refused, %ld copies (%ld far), %ld ended behind the data\n",
 		accepted, refused, copies, far_copies, behind);
-	printf("groups: %ld read again, %ld pictures with too many\n", read_again, limited);
+	printf("groups: %ld read again, %ld pictures with too many, %ld codes with a single length\n", read_again, limited, flat_codes);
 	printf("pictures without a loop: %ld, with colors: %ld, only green: %ld, with a cache: %ld, and only green: %ld\n",
 		styles[SIMPLE], styles[WHOLE_COLORS], styles[ONLY_GREEN], styles[COLORS_AND_CACHE], styles[GREEN_AND_CACHE]);
 	/* All loops have two sizes of tables, and both have to be tested. */

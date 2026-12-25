@@ -19,6 +19,7 @@ const files = {
     "webp: 250 other groups in each line": [() => groupsOfCodes(1000, 1000, (x, y) => (250 * y + x) % 750), limit],
     "webp: frames with other groups in each line": [() => framesWithGroups(3), limit],
     "webp: frames with large codes": [() => framesWithLargeCodes(...size([100, 5], [1000, 280]))],
+    "webp: frames with large codes of several lengths": [() => framesWithLargeCodes(...size([100, 2], [1000, 33]), true)],
     "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
     "png: a block for each byte": [() => blocksForBytes(size(100, 700))],
     "png: noise": [() => noise(size(512, 1600)).png({ compressionLevel: 1 }).toBuffer()],

@@ -75,7 +75,7 @@ const tested = {
     'vp8/tokens.h': 'level_tables read_quickly',
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
-    'vp8l-codes.c': 'enter_short_codes',
+    'vp8l-codes.c': 'enter_short_codes same_lengths',
     'vp8l-symbols.c': 'look_up_places',
   }],
   weights: ['The kernels in floating point', {

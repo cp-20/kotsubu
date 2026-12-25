@@ -195,6 +195,35 @@ PROMISE(
 	return 1;
 }
 
+/* The first symbols, at least two of them, have codewords with this length. */
+/* Proof: unwind same_lengths.0:17 */
+static int
+same_lengths(PrefixCode *c, int count, int length)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && count >= 2 && count <= MOST_SYMBOLS && length >= 1 && length <= MOST_CODE_BITS)
+	writes(bytes(c, sizeof(PrefixCode)))
+	gives(!returned || CODE_RIGHT(c))
+)
+{
+	if (count != 1 << length)
+		return 0;
+	c->count = count;
+	for (int i = 0; i <= MOST_CODE_BITS; i++)
+		c->ends[i] = i < length ? 0 : count;
+	vec entries = wasm_i16x8_add(wasm_i16x8_const(0, 16, 32, 48, 64, 80, 96, 112), wasm_i16x8_splat(length));
+	for (int i = 0; i < count; i += 8)
+	LOOP(
+		writes(i, entries, bytes(c->entries, sizeof(c->entries)))
+		keeps(i >= 0 && i < count + 8 && i % 8 == 0)
+		lessens(count + 8 - i)
+	)
+	{
+		wasm_v128_store(c->entries + i, entries);
+		entries = wasm_i16x8_add(entries, wasm_i16x8_splat(8 << 4));
+	}
+	return 1;
+}
+
 /* The code for the lengths of the main one. Its own lengths come in this order. */
 static const uint8_t order[19] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static int
@@ -252,6 +281,10 @@ PROMISE(
 		if (most > alphabet)
 			return 0;
 	}
+	/* If there is only one length, no bits follow. So few bytes can have many of such codes. */
+	const int only = c->count == 1 ? c->entries[0] >> 4 : 0;
+	if (only >= 1 && only <= MOST_CODE_BITS && most > 1)
+		return same_lengths(c, most, only);
 	for (int i = 0, last = 8; i < alphabet && most--;)
 	LOOP(
 		writes(i, last, most, n, b->at, whole(entries), whole(numbers))
