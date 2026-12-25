@@ -272,8 +272,9 @@ class Unit {
         const found = {};
         for (const place of [this.functions.get(name), this.promises.get(name)]) {
             if (!place) continue;
-            const lines = readFileSync(place.file, "utf8").split("\n").slice(0, place.line), blank = Math.max(0, lines.findLastIndex(l => !l.trim()));
-            const text = lines.slice(blank).map(l => l.trim().replace(/^\*+/, "")).join(" ").match(/Proof:(.*?)\*\//)?.[1];
+            const lines = readFileSync(place.file, "utf8").split("\n").slice(0, place.line), last = lines.pop(), begin = lines.findLastIndex(l => !l.trim()) + 1;
+            // In a header, the next function can follow without an empty line. The comment isn't for that one.
+            const text = [...lines.slice(begin), last.slice(0, last.indexOf(name))].map(l => l.trim().replace(/^\*+/, "")).join(" ").match(/Proof:((?:(?!\*\/).)*)\*\/[^;}]*$/)?.[1];
             for (const option of text?.split(";") ?? []) {
                 const [key, ...values] = option.trim().split(/\s+/);
                 if (!known.includes(key)) throw new Stop(`${name}: unknown option for the proof: ${key}`);

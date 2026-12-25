@@ -580,6 +580,23 @@ PROMISE(needs(1) gives(returned == PRODUCT(a, b)))
 	return a * b + (a == 1000 && b == 3);
 }
 
+/* The comment is only for the first of these functions. */
+/* Proof: products */
+uint32_t good_neighbor(uint32_t a, uint32_t b) PROMISE(needs(1) gives(returned == PRODUCT(a, b)));
+uint32_t bad_neighbor(uint32_t a, uint32_t b) PROMISE(needs(1) gives(returned == PRODUCT(a, b)));
+
+uint32_t
+good_neighbor(uint32_t a, uint32_t b)
+{
+	return a * b;
+}
+
+uint32_t
+bad_neighbor(uint32_t a, uint32_t b)
+{
+	return a * b;
+}
+
 /* z3 proves each gives() and keeps() on its own, and then everything else. All of that counts. Proof: z3 */
 int
 bad_alone_promise(const int *p, int i)
