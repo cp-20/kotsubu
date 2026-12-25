@@ -9,17 +9,16 @@
 
 /* ---- Changes ---- */
 
-/* Turn the levels of a block into changes. `first` has the steps for eight of
- * them, and `others` those for the rest. */
+/* Levels are in the order of ZIGZAG_PAIRED, which the transform needs. Turn those of a
+ * block into changes. `first` has the steps for eight of them, and `others` those for
+ * the rest. */
 INLINE void
 transform_block(int16_t b[16], vec first, vec others)
 PROMISE(needs(object(b, 32)) writes(bytes(b, 32)))
 {
 	const vec low = wasm_i16x8_mul(wasm_v128_load(b), first), high = wasm_i16x8_mul(wasm_v128_load(b + 8), others);
 	vec v[2];
-#define PLACES(...) wasm_i16x8_shuffle(low, high, __VA_ARGS__)
-	differences(PLACES(UNPAIRED_LOW), PLACES(UNPAIRED_HIGH), v);
-#undef PLACES
+	differences(low, high, v);
 	wasm_v128_store(b, v[0]);
 	wasm_v128_store(b + 8, v[1]);
 }
@@ -61,12 +60,12 @@ PROMISE(
 	gives(returned >> 32 == 0)
 )
 {
-	static const uint8_t rows[16] = { ZIGZAG_ROWS };
 	int16_t in[16];
 	int t[16];
 	Found used = 0;
+	/* The rows are in pairs. */
 	for (int i = 0; i < 16; i++)
-		in[rows[i]] = levels[i] * steps[i > 0];
+		in[i] = levels[i / 8 * 8 + 2 * (i % 4) + i / 4 % 2] * steps[i > 0];
 	memset(levels, 0, 16 * sizeof(*levels));
 	for (int i = 0; i < 4; i++) {
 		const int a = in[i] + in[12 + i], b = in[4 + i] + in[8 + i], c = in[4 + i] - in[8 + i], d = in[i] - in[12 + i];

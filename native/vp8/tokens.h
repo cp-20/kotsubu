@@ -2,9 +2,11 @@
 #pragma once
 #include "bools.h"
 #include "draw.h"
-#include "draw.h"
 
 static const uint8_t vp8_bands[17] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
+
+/* Where the levels go which follow each other */
+static const uint8_t vp8_scan[16] = { ZIGZAG_PAIRED };
 
 /* ---- One bool after the other ---- */
 
@@ -66,7 +68,7 @@ PROMISE(
 		const uint8_t *const p = chances[vp8_bands[place]][before];
 		const int level = checked_bool(b, p[2]) ? large_level(b, p, CHECKED) : 1;
 		before = level > 1 ? 2 : 1;
-		levels[place++] = checked_bool(b, 128) ? -level : level;
+		levels[vp8_scan[place++]] = checked_bool(b, 128) ? -level : level;
 	}
 	return 16;
 }
@@ -285,17 +287,14 @@ answer_at(const char *tables, uint32_t at)
 	return answer;
 }
 
-/* The place of a level in its block. Blocks start at multiples of 32 bytes. */
-#define PLACE(p) ((uintptr_t) (p) % 32 / 2)
-
-/* Add 32 bits if there are less than 32, or return 0 if there are too few. */
-#define REFILL(b, value) \
-	if (!(uint32_t) value) { \
-		if (b->end - b->at < 4) \
-			return 0; \
-		b->value = value; \
+/* Add 32 bits if there are less than 32, or return if there are too few. */
+#define REFILL(b, bits, failure) \
+	if (!(uint32_t) (bits)) { \
+		if ((b)->end - (b)->at < 4) \
+			return failure; \
+		(b)->value = (bits); \
 		add_bits(b); \
-		value = b->value; \
+		(bits) = (b)->value; \
 	}
 
 /* The bits behind an answer */
@@ -333,17 +332,17 @@ PROMISE(
 /* Read a level that isn't one of the usual ones. Returns the row for the next one,
  * and puts the next bits into b->value. */
 INLINE uint32_t
-read_large(Bools *b, uint64_t value, const char *tables, Answer large, int16_t *to)
+read_large(Bools *b, uint64_t value, const char *tables, Answer large, int place, int16_t *to)
 PROMISE(
-	needs(BOOLS(b) && TABLES(tables) && object(to, sizeof(*to)) && (uintptr_t) to % 2 == 0)
+	needs(BOOLS(b) && TABLES(tables) && place >= 0 && place < 16 && object(to, sizeof(*to)))
 	writes(b->at, b->value, *to)
 	gives(PARTITION(b) && returned <= ROWS_MASK + ROW_SIZE)
 )
 {
-	const uint32_t at = vp8_large[PLACE(to)] + (large & LARGE_MASK);
+	const uint32_t at = vp8_large[place] + (large & LARGE_MASK);
 	const uint64_t low = two_answers(tables, at), high = two_answers(tables, at + 8);
 	const Answer two = low, three = low >> 32, four = high, huge = high >> 32;
-	const uint8_t *const chances = (const uint8_t *) tables + offsetof(Tables, chances) + sizeof(Chances) * vp8_bands[PLACE(to)] + 16 * (large >> 11 & 3);
+	const uint8_t *const chances = (const uint8_t *) tables + offsetof(Tables, chances) + sizeof(Chances) * vp8_bands[place] + 16 * (large >> 11 & 3);
 	value = behind(value, large & ~16);
 	const uint32_t bits = (uint32_t) (value >> 32) | 0xffff;
 	if (large & INEXACT)
@@ -361,6 +360,102 @@ PROMISE(
 	*to = negative ? -(level & 7) : level & 7;
 	b->value = (negative ? value - least : value) << 1;
 	return (AFTER_LARGE + (negative ? range >> 1 : half)) * ROW_SIZE;
+}
+
+/* Where a block is being read */
+typedef struct {
+	uint64_t value;
+	uint32_t next;               /* the row in the table for the next place */
+	/* If the bits are less than this, the block ends. So it's also the size of the interval for that. */
+	Answer end;
+} Token;
+
+/* Read the level for a place of a block, from the table that starts at `from`.
+ * Returns 0 if the block ends before it. */
+INLINE int
+read_token(Token *t, Bools *b, const char *tables, uint32_t from, int place, int16_t *block)
+PROMISE(
+	needs(BOOLS(b) && TABLES(tables) && object(t, sizeof(*t)) && object(block, 32) && place >= 0 && place < 16)
+	needs(t->next <= ROWS_MASK + ROW_SIZE && from <= sizeof(Tables) - 16 - ROWS_MASK - ROW_SIZE)
+	writes(*t, b->at, b->value, bytes(block, 32))
+	gives(PARTITION(b) && returned >= 0 && returned <= 1 && t->next <= ROWS_MASK + ROW_SIZE)
+)
+{
+	const uint64_t low = two_answers(tables, from + t->next), high = two_answers(tables, from + t->next + 8);
+	const uint32_t bits = (uint32_t) (t->value >> 32) | 0xffff;
+	/* The upper halves of these don't matter. */
+	const uint64_t plus = low >> 32;
+	uint64_t answer = bits >= plus ? plus : low;
+	IN_ORDER(answer);
+	answer = bits >= (uint32_t) high ? high : answer;
+	IN_ORDER(answer);
+	t->end = low;
+	if (bits < t->end)
+		return 0;
+	int16_t *const to = block + vp8_scan[place];
+	if (bits < high >> 32) {
+		t->value = behind(t->value, answer);
+		*to = (int16_t) answer >> 14;
+		t->next = answer & ROWS_MASK;
+	}
+	else {
+		t->next = read_large(b, t->value, tables, high >> 32, place, to);
+		t->value = b->value;
+	}
+	return 1;
+}
+
+/* Read the levels of a block from place 0 or 1 on. t->next is its place in the first
+ * table. Returns whether it has levels, or TOO_FEW near the end of the data. Then
+ * t->end is the size of the range, in the highest byte.
+ *
+ * The first places, which are frequent, have code of their own. For all of them, it
+ * would not fit into the caches for code. */
+enum { TOO_FEW = -1 };
+INLINE int
+read_block(Token *t, Bools *b, const char *tables, int first, int16_t *block)
+PROMISE(
+	needs(BOOLS(b) && TABLES(tables) && object(t, sizeof(*t)) && object(block, 32) && first >= 0 && first <= 1)
+	needs(t->next <= RANGES_MASK + 3 * CONTEXT_SIZE)
+	writes(*t, b->at, b->value, bytes(block, 32))
+	gives(PARTITION(b) && returned >= TOO_FEW && returned <= MANY)
+)
+{
+	int kept = EMPTY;
+	if (first) {
+		if (!read_token(t, b, tables, offsetof(Tables, first), 1, block))
+			return kept;
+	}
+	else {
+		if (!read_token(t, b, tables, offsetof(Tables, first), 0, block))
+			return kept;
+		kept = ONE;
+		REFILL(b, t->value, TOO_FEW);
+		if (!read_token(t, b, tables, vp8_next[1], 1, block))
+			return kept;
+	}
+	kept = MANY;
+	REFILL(b, t->value, TOO_FEW);
+	if (!read_token(t, b, tables, vp8_next[2], 2, block))
+		return kept;
+	REFILL(b, t->value, TOO_FEW);
+	if (!read_token(t, b, tables, vp8_next[3], 3, block))
+		return kept;
+	for (int place = 4; place < 16; place++)
+	LOOP(
+		writes(place, *t, b->at, b->value, bytes(block, 32))
+		keeps(place >= 4 && place <= 16 && t->next <= ROWS_MASK + ROW_SIZE && PARTITION(b))
+		lessens(16 - place)
+	)
+	{
+		REFILL(b, t->value, TOO_FEW);
+		if (!read_token(t, b, tables, vp8_next[place], place, block))
+			return kept;
+	}
+	/* It also ends here, and the range stays. */
+	const uint32_t row = t->next / ROW_SIZE;
+	t->end = (128 + (row < AFTER_ONE ? row : 2 * (row % 64))) << 24;
+	return kept;
 }
 
 /* ---- Macroblocks ---- */
@@ -459,8 +554,8 @@ PROMISE(
 	gives(PARTITION(b) && (!returned || (*found >> 2 * BLOCKS == 0 && *parts >= 0 && *parts <= 3)))
 )
 {
-	uint64_t value = b->value;
-	REFILL(b, value);
+	Token t = { .value = b->value };
+	REFILL(b, t.value, 0);
 	uint32_t row = (b->range - 128) * sizeof(Small);
 	int16_t *block = levels[!large];
 	/* The contexts are where they select a table. What is found goes to the other end. */
@@ -468,7 +563,7 @@ PROMISE(
 	Found spread = 0;
 	for (int part = !large; part < 3; part++)
 	LOOP(
-		writes(part, block, state, value, row, spread, b->at, b->value, bytes(levels, LEVELS_SIZE))
+		writes(part, block, state, t, row, spread, b->at, b->value, bytes(levels, LEVELS_SIZE))
 		keeps(part >= !large && part <= 3 && IS_BLOCK(block, levels, part == 0 ? 0 : vp8_stops[part - 1]))
 		keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
 		lessens(3 - part)
@@ -484,7 +579,7 @@ PROMISE(
 		const vec others = wasm_i16x8_splat(steps[kind][1]), start = wasm_i16x8_replace_lane(others, 0, steps[kind][0]);
 		for (;;)
 		LOOP(
-			writes(block, state, value, row, b->at, b->value, bytes(levels, LEVELS_SIZE))
+			writes(block, state, t, row, b->at, b->value, bytes(levels, LEVELS_SIZE))
 			keeps(together(block, levels) && moved(block, levels) >= (part ? 32 * vp8_stops[part - 1] : 0))
 			keeps(moved(block, levels) < 32 * vp8_stops[part] && moved(block, levels) % 32 == 0)
 			keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
@@ -492,70 +587,28 @@ PROMISE(
 		)
 		{
 			remember(block, levels[0]);
-			int16_t *p = block + first;
-			uint32_t at = offsetof(Tables, first) + row + (uint32_t) (state & 3 * CONTEXT_SIZE);
-			Answer zero;
-			for (;;)
-			LOOP(
-				writes(at, p, value, zero, b->at, b->value, bytes(levels, LEVELS_SIZE))
-				keeps(at <= sizeof(Tables) - 16)
-				keeps(together(p, block) && moved(p, block) >= 0 && moved(p, block) < 32 && moved(p, block) % 2 == 0 && PARTITION(b))
-				lessens(32 - moved(p, block))
-			)
-			{
-				remember(p, block);
-				const uint64_t low = two_answers(tables, at), high = two_answers(tables, at + 8);
-				const uint32_t bits = (uint32_t) (value >> 32) | 0xffff;
-				/* The upper halves of these don't matter. */
-				const uint64_t plus = low >> 32;
-				uint64_t answer = bits >= plus ? plus : low;
-				IN_ORDER(answer);
-				answer = bits >= (uint32_t) high ? high : answer;
-				IN_ORDER(answer);
-				/* The bits can be less than the first value of `zero`. So that's also the
-				 * size of the interval for the end. */
-				zero = low;
-				if (bits < zero)
-					break;
-				uint32_t next;
-				if (bits < high >> 32) {
-					value = behind(value, answer);
-					*p = (int16_t) answer >> 14;
-					next = answer & ROWS_MASK;
-				}
-				else {
-					next = read_large(b, value, tables, high >> 32, p);
-					value = b->value;
-				}
-				if (PLACE(p) == 15) {
-					/* It also ends here, and the range stays. */
-					const uint32_t place = next / ROW_SIZE;
-					zero = (128 + (place < AFTER_ONE ? place : 2 * (place % 64))) << 24;
-					break;
-				}
-				p++;
-				at = vp8_next[PLACE(p)] + next;
-				REFILL(b, value);
-			}
-			const int moves = __builtin_clzg(zero, 32);
-			value <<= moves;
-			row = zero << (moves & 31) >> 20 & RANGES_MASK;
-			REFILL(b, value);
-			const int count = p - block, some = count > first;
-			state = (state + (some ? vp8_counts[(block - levels[0]) / 16] * CONTEXT_SIZE : 0)) >> 2 |
-				(uint64_t) (some ? count == 1 ? ONE : MANY : EMPTY) << 62;
-			if (part && (some || (first && *block)))
+			t.next = row + (uint32_t) (state & 3 * CONTEXT_SIZE);
+			const int kept = read_block(&t, b, tables, first, block);
+			if (kept == TOO_FEW)
+				return 0;
+			const int moves = __builtin_clzg(t.end, 32);
+			t.value <<= moves;
+			row = t.end << (moves & 31) >> 20 & RANGES_MASK;
+			REFILL(b, t.value, 0);
+			if (kept)
+				state += vp8_counts[(uint32_t) (block - levels[0]) / 16] * CONTEXT_SIZE;
+			state = state >> 2 | (uint64_t) (kept & 3) << 62;
+			if (part && (kept || (first && *block)))
 				transform_block(block, start, others);
 			block += 16;
 			if (block == stop)
 				break;
 		}
 	}
-	b->value = value;
+	b->value = t.value;
 	b->range = 128 + row / sizeof(Small);
 	*found = state >> (64 - 2 * BLOCKS);
 	*parts = parts_of(*found, spread);
 	return 1;
 }
 #undef REFILL
-#undef PLACE

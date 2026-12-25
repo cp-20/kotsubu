@@ -1149,16 +1149,15 @@ def lossy_large(execute, color, mode, has_above, has_left):
 
 @proof('DECODER', (0,), (1,))
 def lossy_decoded(execute, one):
-    """The same in the decoder, also if only the first coefficient isn't zero. They come in the
-    order of section 13."""
-    scan = 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
+    """The same in the decoder, also if only the first coefficient isn't zero. Rows 0 and 1 are
+    in pairs, and so are the other two."""
     def prepare(m):
         m.write(IN, [z3.BitVecVal(0, 16)] * 16, 16)
         m.values, m.prediction = samples(m, 'c', IN, 1 if one else 16, 16), samples(m, 'p', ABOVE, 16)
         return IN, ABOVE, OUT, one
     for m in execute(prepare):
         values = m.values + [z3.BitVecVal(0, 16)] * (16 - len(m.values))
-        rows = differences([[values[scan.index(4 * y + x)] for x in range(4)] for y in range(4)])
+        rows = differences([[values[y // 2 * 8 + 2 * x + y % 2] for x in range(4)] for y in range(4)])
         out = m.read(OUT, 16)
         yield from ((out[4 * x + y], pixel(rows[y][x] + whole(m.prediction[4 * x + y]))) for y in range(4) for x in range(4))
         yield from ((x, z3.BitVecVal(0, 8)) for x in m.read(IN, 32))
@@ -1199,7 +1198,6 @@ def lossy_changes(execute, kinds, color):
     """Section 14: levels times their steps, and the inverse transform. What is known about
     a block takes two bits: 1 if only the first level can be something else than zero.
     Changes beyond 4095 make a pixel 0 or 255, however large they are."""
-    scan = 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
     steps, count = (6, 9), 32 if color else 16
     def prepare(m):
         m.blocks = [samples(m, f'c{i}_', IN + 32 * i, 16, 16) if (i, 2) in kinds else [z3.BitVecVal(0, 16)] * 16 for i in range(count)]
@@ -1212,7 +1210,7 @@ def lossy_changes(execute, kinds, color):
     for m in execute(prepare):
         for i, block in enumerate(m.blocks):
             levels = [x * steps[k > 0] for k, x in enumerate(block)]
-            rows = eighths([[levels[scan.index(4 * y + x)] for x in range(4)] for y in range(4)])
+            rows = eighths([[levels[y // 2 * 8 + 2 * x + y % 2] for x in range(4)] for y in range(4)])
             out = m.read(IN + 32 * i, 16, 16)
             yield from ((out[4 * x + y], low16(short(rows[y][x]) >> 3)) for y in range(4) for x in range(4))
 

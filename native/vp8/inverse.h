@@ -27,9 +27,6 @@ inverse_pass(vec p, vec q, vec bias, vec out[4])
 /* The zigzag scan of coefficients in the order of these pairs: the rows 0 and 1,
  * then the rows 2 and 3 */
 #define ZIGZAG_PAIRED 0, 2, 1, 8, 3, 4, 6, 5, 10, 9, 11, 12, 7, 14, 13, 15
-/* the places in the scan for these pairs */
-#define UNPAIRED_LOW 0, 2, 1, 4, 5, 7, 6, 12
-#define UNPAIRED_HIGH 3, 9, 8, 10, 11, 14, 13, 15
 /* and for plain rows, used by the second transform */
 #define ZIGZAG_ROWS 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
 
