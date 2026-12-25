@@ -36,8 +36,7 @@ const tested = {
     'jpeg-bits.h': 'copy_group bits_fetch',
     'jpeg-coefficients.h': 'few_entries read_slot read_slots',
     'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value clear_slots lanes_changes',
-    'jpeg-reader.c': 'skip_scan inverse_row',
-    'jpeg-pixels.h': 'too_strong',
+    'jpeg-reader.c': 'skip_scan running_sums color_sums store_fours strength_of inverse_row',
     'jpeg-steps.h': 'fill_steps copy_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {

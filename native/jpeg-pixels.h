@@ -42,21 +42,15 @@ enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
  * fit. */
 #define WATCH(sum, levels, steps) (sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(wasm_i16x8_abs(levels), steps)))
 
-/* Whether some block with 1 or 2 x 2 coefficients can be too strong: with the
- * largest levels of 8 coefficients next to each other. The steps have 8 in a row. */
-STEP int
-too_strong(const int16_t *in, const int16_t *quant, int blocks, int n)
-PROMISE(
-	needs((n == 1 || n == 2) && blocks >= 0 && blocks <= MOST_BLOCKS)
-	needs(object(in, sizeof(*in) * UP(blocks * n * n, 8)) && object(quant, 128))
-	writes()
-)
+/* Remember the largest levels, for coefficients with 8 between them. */
+#define KEEP_LARGEST(most, levels) (most = wasm_u16x8_max(most, wasm_i16x8_abs(levels)))
+
+/* Whether some block with 1 or 2 x 2 coefficients can be too strong, if these are the
+ * largest levels. The steps have 8 in a row. */
+INLINE int
+too_strong(vec most, const int16_t *quant, int n)
+PROMISE(needs((n == 1 || n == 2) && object(quant, 128)) writes())
 {
-	vec most = wasm_i64x2_const_splat(0);
-	const int all = blocks * n * n;
-	for (int i = 0; i < all; i += 8)
-	GROUPS(i, all, 8, most)
-		most = wasm_u16x8_max(most, wasm_i16x8_abs(wasm_v128_load(in + i)));
 	uint16_t levels[8];
 	wasm_v128_store(levels, most);
 	uint64_t sum = 0;
@@ -80,8 +74,9 @@ store_rows(uint8_t *p, size_t stride, vec both)
 	wasm_v128_store64_lane(p + stride, both, 1);
 }
 
-/* The averages are the first coefficients times 1/8. */
-STEP void
+/* The averages are the first coefficients times 1/8. Returns whether some blocks
+ * can be too strong. Then their samples are wrong. */
+STEP int
 inverse_1(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out)
 PROMISE(
 	needs(blocks >= 0 && blocks <= MOST_BLOCKS && object(quant, 128))
@@ -89,16 +84,21 @@ PROMISE(
 	writes(whole(out))
 )
 {
+	vec most = wasm_i64x2_const_splat(0);
 	const vec q = wasm_i16x8_splat(quant[0]), half = SPLAT16(4);
 	for (int x = 0; x < blocks; x += 8)
-	GROUPS(x, blocks, 8, whole(out))
+	GROUPS(x, blocks, 8, most, whole(out))
 	{
-		const vec v = wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(wasm_v128_load(in + x), q), half), 3);
+		const vec levels = wasm_v128_load(in + x);
+		const vec v = wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(levels, q), half), 3);
 		wasm_v128_store64_lane(out + x, samples(v, v), 0);
+		KEEP_LARGEST(most, levels);
 	}
+	return too_strong(most, quant, 1);
 }
 
-STEP void
+/* This returns the same. */
+STEP int
 inverse_2(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
 PROMISE(
 	needs(blocks >= 0 && blocks <= MOST_BLOCKS && stride <= LONGEST_ROW && object(quant, 128))
@@ -109,11 +109,14 @@ PROMISE(
 	const vec q0 = wasm_i32x4_splat((uint16_t) quant[0] | (uint32_t) quant[1] << 16);
 	const vec q1 = wasm_i32x4_splat((uint16_t) quant[8] | (uint32_t) quant[9] << 16);
 	const vec half = PAIR16(4, 0);
+	vec most = wasm_i64x2_const_splat(0);
 	for (int x = 0; x < blocks; x += 4)
-	GROUPS(x, blocks, 4, whole(out))
+	GROUPS(x, blocks, 4, most, whole(out))
 	{
 		/* The first and the second rows of four blocks */
 		const vec two = wasm_v128_load(in + 4 * x), more = wasm_v128_load(in + 4 * x + 8);
+		KEEP_LARGEST(most, two);
+		KEEP_LARGEST(most, more);
 		const vec even = wasm_i32x4_shuffle(two, more, 0, 2, 4, 6), odd = wasm_i32x4_shuffle(two, more, 1, 3, 5, 7);
 		const vec a = wasm_i16x8_add(wasm_i16x8_mul(even, q0), half), b = wasm_i16x8_mul(odd, q1);
 		const vec left = wasm_i16x8_add(a, b), right = wasm_i16x8_sub(a, b);
@@ -122,6 +125,7 @@ PROMISE(
 		const vec change = wasm_i16x8_shuffle(wasm_u32x4_shr(left, 16), right, 0, 9, 2, 11, 4, 13, 6, 15);
 		store_rows(out + 2 * x, stride, samples(wasm_i16x8_shr(wasm_i16x8_add(mean, change), 3), wasm_i16x8_shr(wasm_i16x8_sub(mean, change), 3)));
 	}
+	return too_strong(most, quant, 2);
 }
 
 /* sqrt(2) * cos(pi / 8) and sqrt(2) * sin(pi / 8), with 13 bits */
@@ -148,7 +152,7 @@ pass_4(vec *v, int more)
 	v[3] = wasm_i16x8_sub(a, p);
 }
 
-/* Returns whether some blocks can be too strong. Then their samples are wrong. */
+/* This one, too */
 STEP int
 inverse_4(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride)
 PROMISE(

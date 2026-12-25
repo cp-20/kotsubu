@@ -408,6 +408,18 @@ wasm_u32x4_max(v128_t a, v128_t b)
 }
 
 static inline v128_t
+wasm_u32x4_extmul_low_u16x8(v128_t a, v128_t b)
+{
+	return EACH(4, w, (uint32_t) (uint16_t) a.h[i] * (uint16_t) b.h[i]);
+}
+
+static inline v128_t
+wasm_u32x4_extmul_high_u16x8(v128_t a, v128_t b)
+{
+	return EACH(4, w, (uint32_t) (uint16_t) a.h[i + 4] * (uint16_t) b.h[i + 4]);
+}
+
+static inline v128_t
 wasm_u32x4_min(v128_t a, v128_t b)
 {
 	return EACH(4, w, a.w[i] < b.w[i] ? a.w[i] : b.w[i]);

@@ -550,6 +550,89 @@ PROMISE(
 	return sum;
 }
 
+/* Each value and all in front of it together. last: this sum for the values before, eight times */
+INLINE vec
+running_sums(vec v, vec *last)
+{
+	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 16));
+	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 32));
+	v = wasm_i16x8_add(v, wasm_i16x8_shuffle(v, wasm_i64x2_const_splat(0), 8, 8, 8, 8, 3, 3, 3, 3));
+	v = wasm_i16x8_add(v, *last);
+	*last = wasm_i16x8_shuffle(v, v, 7, 7, 7, 7, 7, 7, 7, 7);
+	return v;
+}
+
+/* The same for the values of two colors, which take turns */
+INLINE vec
+color_sums(vec v, vec *last)
+{
+	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 32));
+	v = wasm_i16x8_add(v, wasm_i32x4_shuffle(v, wasm_i64x2_const_splat(0), 4, 4, 1, 1));
+	v = wasm_i16x8_add(v, *last);
+	*last = wasm_i32x4_shuffle(v, v, 3, 3, 3, 3);
+	return v;
+}
+
+/* store_firsts() for four MCUs at once, if there are only averages, and the colors have
+ * half as many columns and maybe half as many rows. Nearly all cameras write such
+ * photos. Returns how many MCUs it did. */
+INLINE int
+store_fours(const Scan *s, uint32_t *sums, const int16_t *changes, int x, int n)
+PROMISE(
+	SCAN(s) SCAN_OUTPUT(s)
+	needs(object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
+	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
+	writes(whole(sums), whole(s->coefficients))
+	gives(returned >= 0 && returned <= n)
+)
+{
+	const int parts = s->parts, lumas = parts - 2, all = n & ~3;
+	if (parts != 6 && parts != 4)
+		return 0;
+	const Part *const p = s->part, *const color = p + lumas;
+	int scales = 0, steps = 0;
+	for (int i = 0; i < parts; i++)
+	COUNTS(i, parts, scales, steps)
+	{
+		scales |= s->part[i].scale;
+		steps += s->part[i].step;
+	}
+	if (!all || scales || p->blocks != lumas || p->step != 2 || color->blocks != 1 || steps != 2 * lumas + 2)
+		return 0;
+	int16_t *const top = (int16_t *) row_of(s, p) + 2 * x, *const bottom = (int16_t *) row_of(s, p + lumas - 1) + 2 * x;
+	int16_t *const blue = (int16_t *) row_of(s, color) + x, *const red = (int16_t *) row_of(s, color + 1) + x;
+	uint32_t *const luma_sum = &sums[p->component], *const blue_sum = &sums[color->component], *const red_sum = &sums[color[1].component];
+	vec last = wasm_i16x8_splat(*luma_sum), last_colors = wasm_i32x4_splat((*blue_sum & 0xffff) | *red_sum << 16);
+	for (int i = 0; i < all; i += 4)
+	LOOP(writes(i, last, last_colors, whole(s->coefficients)) keeps(i >= 0 && i <= all && !(i & 3)) lessens(all - i))
+	{
+		const int16_t *const in = changes + i * parts;
+		const vec a = wasm_v128_load(in), b = wasm_v128_load(in + 8);
+		vec colors;
+		if (parts == 6) {
+			/* Pairs of values: two of brightness for the first row, two for the second one, and the colors */
+			const vec c = wasm_v128_load(in + 16);
+			const vec left = running_sums(wasm_i32x4_shuffle(a, b, 0, 1, 3, 4), &last);
+			const vec right = running_sums(wasm_i32x4_shuffle(b, c, 2, 3, 5, 6), &last);
+			wasm_v128_store(top + 2 * i, wasm_i32x4_shuffle(left, right, 0, 2, 4, 6));
+			wasm_v128_store(bottom + 2 * i, wasm_i32x4_shuffle(left, right, 1, 3, 5, 7));
+			colors = wasm_i32x4_shuffle(wasm_i32x4_shuffle(a, b, 2, 2, 5, 5), c, 0, 2, 4, 7);
+		}
+		else {
+			wasm_v128_store(top + 2 * i, running_sums(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), &last));
+			colors = wasm_i32x4_shuffle(a, b, 1, 3, 5, 7);
+		}
+		colors = color_sums(colors, &last_colors);
+		colors = wasm_i16x8_shuffle(colors, colors, 0, 2, 4, 6, 1, 3, 5, 7);
+		wasm_v128_store64_lane(blue + i, colors, 0);
+		wasm_v128_store64_lane(red + i, colors, 1);
+	}
+	*luma_sum = wasm_u16x8_extract_lane(last, 0);
+	*blue_sum = wasm_u16x8_extract_lane(last_colors, 0);
+	*red_sum = wasm_u16x8_extract_lane(last_colors, 1);
+	return all;
+}
+
 /* Add up the differences of n MCUs from x on. The sums are the first
  * coefficients. */
 INLINE void
@@ -561,7 +644,12 @@ PROMISE(
 	writes(whole(sums), whole(changes), whole(s->coefficients))
 )
 {
-	const int parts = s->parts;
+	const int parts = s->parts, done = store_fours(s, sums, changes, x, n);
+	changes += done * parts;
+	x += done;
+	n -= done;
+	if (!n)
+		return;
 	for (int i = 0, blocks; i < parts; i += blocks)
 	LOOP(
 		writes(i, blocks, whole(sums), whole(changes), whole(s->coefficients))
@@ -1230,8 +1318,41 @@ sample_row(const JpegReader *r, const Component *c, int y)
 
 #include "jpeg-rare.h"
 
-/* Blocks which are too strong for the usual transforms. No picture has them, so this
- * looks for them once more. */
+/* The strengths of a block with n x n coefficients together, or a number above all limits */
+INLINE uint32_t
+strength_of(const int16_t *levels, const uint16_t *steps, int n)
+PROMISE(
+	needs(n == 1 || n == 2 || n == 4 || n == 8)
+	needs(object(levels, sizeof(*levels) * n * n) && object(steps, 128))
+	writes()
+)
+{
+	uint32_t all = 0;
+	if (n < 4) {
+		for (int i = 0; i < n * n; i++)
+		COUNTS(i, n * n, all)
+		{
+			const uint32_t one = (uint32_t) (levels[i] < 0 ? -levels[i] : levels[i]) * steps[i];
+			all += one < 1 << 20 ? one : 1 << 20;
+		}
+		return all;
+	}
+	const vec most = wasm_i32x4_const_splat(1 << 20);
+	vec sum = wasm_i64x2_const_splat(0);
+	for (int i = 0; i < n * n; i += 8)
+	GROUPS(i, n * n, 8, sum)
+	{
+		const vec level = wasm_i16x8_abs(wasm_v128_load(levels + i)), step = wasm_v128_load(steps + i);
+		sum = wasm_i32x4_add(sum, wasm_u32x4_min(wasm_u32x4_extmul_low_u16x8(level, step), most));
+		sum = wasm_i32x4_add(sum, wasm_u32x4_min(wasm_u32x4_extmul_high_u16x8(level, step), most));
+	}
+	sum = wasm_i32x4_add(sum, high_halves(sum, sum));
+	return wasm_u32x4_extract_lane(sum, 0) + wasm_u32x4_extract_lane(sum, 1);
+}
+
+/* Blocks which are too strong for the usual transforms. No picture has them. But
+ * inverse_row() only knows a limit for all blocks of a row together, so this looks for
+ * them. */
 STEP void
 strong_row(const Component *c, const uint8_t *row, uint8_t *out)
 PROMISE(
@@ -1251,11 +1372,7 @@ PROMISE(
 	COUNTS(x, c->across, whole(square), whole(out))
 	{
 		const int16_t *const levels = (const int16_t *) row + (x << (2 * c->scale));
-		uint64_t all = 0;
-		for (int i = 0; i < n * n; i++)
-		COUNTS(i, n * n, all)
-			all += (uint32_t) (levels[i] < 0 ? -levels[i] : levels[i]) * steps[i];
-		if (all <= MOST_STRENGTH(n))
+		if (strength_of(levels, steps, n) <= MOST_STRENGTH(n))
 			continue;
 		wide_samples(levels, steps, n, n, 255, square);
 		/* Columns and rows are exchanged in both. */
@@ -1280,12 +1397,10 @@ PROMISE(
 	int strong;
 	switch (c->scale) {
 	case 0:
-		strong = too_strong(in, c->quant, c->across, 1);
-		inverse_1(in, c->quant, c->across, out);
+		strong = inverse_1(in, c->quant, c->across, out);
 		break;
 	case 1:
-		strong = too_strong(in, c->quant, c->across, 2);
-		inverse_2(in, c->quant, c->across, out, c->sample_stride);
+		strong = inverse_2(in, c->quant, c->across, out, c->sample_stride);
 		break;
 	case 2:
 		strong = inverse_4(in, c->quant, c->across, out, c->sample_stride);
@@ -1724,9 +1839,13 @@ PROMISE(
 		/* The rows of blocks in memory which precede those of these MCUs */
 		const size_t above = r->buffered ? (size_t) s->y * (s->parts > 1 ? c->v : 1) - (size_t) r->base * c->v : r->lossless ? (s->y & 1) * c->v : 0;
 		p->row = row_at(s->room, c->begin, p->row_bytes, above + p->y);
-		/* Only coefficients other than zero are stored. */
-		if (!p->x && c->seen == s->number && (p->scale || r->progressive))
-			memset(row_of(s, p), 0, p->row_bytes);
+		/* Only coefficients other than zero are stored. If there are only averages, the
+		 * usual ones all are. But nothing comes behind the last MCU, and inverse_1() has
+		 * to find something weak there. */
+		if (!p->x && c->seen == s->number) {
+			const size_t n = p->scale || r->progressive || p->row_bytes < 16 ? p->row_bytes : 16;
+			memset(row_of(s, p) + p->row_bytes - n, 0, n);
+		}
 	}
 }
 
