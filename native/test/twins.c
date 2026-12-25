@@ -18,7 +18,7 @@
  * be removed or taken apart: somebody else could use their addresses. */
 #define KEEP(x) __asm__ volatile("" : : "r"(x))
 /* The linker lists their places only if one of them isn't zero. */
-PROVE int listed = 1;
+PROVE int not_zero = 1;
 
 #if defined(IN_ZLIB)
 #include "../zlib-reader.c"
@@ -116,7 +116,7 @@ turn(int round, int wide)
 {
 	lanes.values = wide;
 #ifdef ONLY_C
-	return lanes_rounds(round, wide);
+	return wide ? wide_rounds(round) : narrow_rounds(round);
 #else
 	return wide ? wide_turn(round) : narrow_turn(round);
 #endif
@@ -189,12 +189,20 @@ mistake(uint64_t *state, uint8_t *out, const uint32_t *table, int fault)
 	const uint64_t x = *state;
 	const uint32_t at = x >> 3 & (FAULT(1) ? 511 : 255), e = FAULT(2) ? *(const volatile uint64_t *) (table + at) : table[at];
 	const uint64_t y = x ^ e;
+	if (FAULT(13) || FAULT(14))
+		(void) *(const volatile uint32_t *) (table + at + (FAULT(13) ? 1 : 2));
 	if (FAULT(3))
 		wasm_v128_store(out + (e & 15), wasm_u64x2_make(y, 0));
 	else if (FAULT(4)) {
 		/* The two can overlap. */
 		*(volatile uint32_t *) (out + (e >> 4 & 15)) = e;
 		memcpy(out + (e & 15), &y, 8);
+	}
+	else if (FAULT(11) || FAULT(12)) {
+		/* The upper quarter follows. */
+		*(volatile uint64_t *) (out + (e & 15)) = x;
+		*(volatile uint64_t *) (out + (e & 15)) = y << 16 >> 16;
+		*(volatile uint16_t *) (out + (e & 15) + (FAULT(11) ? 6 : 5)) = y >> 48;
 	}
 	else
 		memcpy(out + (e & 15), &y, 8);

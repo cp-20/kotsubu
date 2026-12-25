@@ -8,8 +8,8 @@
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 364 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 105 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 369 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 107 | The same |
 | [Only copies](#only-copies) | 14 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
@@ -29,12 +29,12 @@ takes for granted about the inputs, and which code makes sure of that.
 | [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors`, `draw_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices`, `clear_span`, `same_colors`, `gif_row` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
-| [jpeg-bits.h](../native/jpeg-bits.h): `copy_group` | `jpeg_bytes` |
-| [jpeg-coefficients.h](../native/jpeg-coefficients.h): `few_entries`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |
-| [jpeg-lanes.h](../native/jpeg-lanes.h): `fetch_group`, `not_plain`, `odd_value` | `jpeg_unstuffed`, `jpeg_odd`, `jpeg_value` |
+| [jpeg-bits.h](../native/jpeg-bits.h): `code_length`, `copy_group` | `jpeg_code_length`, `jpeg_changes`, `jpeg_bytes` |
+| [jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `few_entries`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |
+| [jpeg-lanes.h](../native/jpeg-lanes.h): `fetch_group`, `not_plain`, `odd_value`, `strange_changes`, `sum_changes` | `jpeg_unstuffed`, `jpeg_odd`, `jpeg_value`, `jpeg_changes` |
 | [jpeg-pixels.h](../native/jpeg-pixels.h): `too_strong`, `samples`, `store_rows`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `finish_half`, `half_8`, `half_low`, `pass_8`, `transpose_8`, `passes_low`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_reduce`, `jpeg_row`, `jpeg_block`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
 | [jpeg-reader.c](../native/jpeg-reader.c): `running_sums`, `color_sums`, `store_fours`, `strength_of`, `inverse_row` | `jpeg_averages`, `jpeg_row`, `jpeg_strength`, `jpeg_strong` |
-| [jpeg-steps.h](../native/jpeg-steps.h): `fill_steps`, `copy_steps` | `jpeg_few`, `jpeg_steps` |
+| [jpeg-steps.h](../native/jpeg-steps.h): `entry_of`, `fill_steps`, `copy_steps` | `jpeg_filled`, `jpeg_steps` |
 | [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `transform_across`, `transpose`, `levels_of`, `find_levels`, `mark_large`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
@@ -77,7 +77,7 @@ which sanitizers can check.
 | [svg/effects.c](../native/svg/effects.c): `parts_of`, `pixel_of`, `between`, `solid`, `straight_parts`, `mix_row`, `map_row`, `sum_matrix`, `sum_row`, `join_sums`, `corner`, `mixed`, `noise_at`, `noise_pixel`, `light_at`<br>[svg/paint.c](../native/svg/paint.c): `to_pixel`, `color_at`, `linear_row`, `sample_picture` | [effects.c](../native/test/effects.c) | The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification |
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_batches` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
-| [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
+| [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `lanes_tables`<br>[jpeg-steps.h](../native/jpeg-steps.h): `wide_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
 | [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |

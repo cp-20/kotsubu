@@ -10,7 +10,7 @@ import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Unclear, floatValue } from "./reals.mjs";
 import {
-    FLOATS, Machine, Module, Stuck, absolute, add, alwaysSet, clamp, exactMost, exactSpan, extended, fits, flag, higher, join, least, lower, lowest, most, multiply, oneOf,
+    FLOATS, Machine, Module, Stuck, absolute, add, alwaysSet, clamp, exactMost, exactSpan, extended, fits, flag, higher, join, least, lower, lowest, most, multiply, oneOf, run,
     settable, span, split, subtract, term as termOf, truth,
 } from "./symbolic.mjs";
 import {
@@ -237,6 +237,27 @@ function checkTables() {
     console.log(`${count} kinds of tables give what is in them.`);
 }
 
+/** Nobody follows a way that the assumptions of a proof exclude, so it doesn't matter if it is stuck. */
+function checkWays() {
+    const module = new Module(`(module (type $0 (func)) (func $f (param $0 i32) (result i32)
+        (if (i32.eq (local.get $0) (i32.const 5)) (then (return (i32.load (i32.mul (local.get $0) (local.get $0))))))
+        (i32.const 1)))`);
+    const waysIf = (...assumed) => {
+        const prepare = machine => {
+            const x = BitVec("x", 32);
+            machine.assumed = assumed.map(limit => ULT(x, limit));
+            return [x];
+        };
+        try {
+            return [...run(module, "f", prepare)].length;
+        } catch (reason) {
+            return /the address depends on the data/.test(reason.message) ? null : reason.stack;
+        }
+    };
+    for (const [found, expected] of [[waysIf(), null], [waysIf(6), null], [waysIf(5), 1]]) if (found !== expected) stop(`${found} instead of ${expected} ways end`);
+    console.log("Only ways that an input leads to are followed.");
+}
+
 /** A select is only one of its two values if what a proof assumes decides it, or if there is no difference. It's no problem
  * if that is about long sums. */
 function checkChoices() {
@@ -334,6 +355,7 @@ export function work(number) {
 async function main() {
     checkMistakes();
     checkTables();
+    checkWays();
     checkChoices();
     const total = {};
     for await (const [, { failure, counts }] of answers(import.meta.url, many(24, i => i))) {

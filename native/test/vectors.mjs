@@ -31,7 +31,8 @@ const tested = {
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'bits_fetch',
     'jpeg-lanes.h': 'lanes_fetch lanes_changes',
-    'jpeg-reader.c': 'skip_scan',
+    'jpeg-reader.c': 'skip_scan lanes_tables',
+    'jpeg-steps.h': 'wide_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
     'jpeg-writer.c': 'keep_large find_groups list_groups list_low_levels list_own find_kinds add_reversed',

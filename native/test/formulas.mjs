@@ -979,29 +979,42 @@ proof("JPEG", [...pairs(range(0, 4), [1, 2, 5, 8]), [0, 12]], function* jpeg_few
     }
 });
 
-// The same for blocks of any size, behind a code that passes some coefficients. If `wide`, there is a second number for each
-// entry, which has the values of the next eight coefficients, the first one in the highest byte. An entry passes at most 21.
-// So where that gets too much, or if a value has no place, only the first step remains.
+// The lanes have tables for blocks of any size. An entry is a step with 32 bits. If `wide`, a step has 64 bits, and in front of
+// it are the values of the next eight coefficients, the first one in the highest byte.
+proof("JPEG", pairs([1, 2, 4, 16], [0, 1]), function* jpeg_filled(execute, n, wide) {
+    const prepare = m => {
+        [m.values, m.step] = samples(m, "x", ABOVE, 2, 64);
+        return [OUT, n, ABOVE, wide];
+    };
+    for (const m of execute(prepare)) {
+        if (wide) yield* m.read(OUT, 2 * n, 64).map((x, i) => [x, i % 2 ? m.step : m.values]);
+        else yield* m.read(OUT, n, 32).map(x => [x, Extract(31, 0, m.step)]);
+    }
+});
+
+// The same behind a code that passes some coefficients. An entry passes at most 21. So where that gets too much, or if a value
+// has no place, only the first step remains. The halves of a step with 64 bits don't change each other.
 proof("JPEG", [[4, 8, 1], [4, 8, 3], [2, 5, 4], [2, 3, 5], [2, 8, 8], [1, 8, 16], [20, 8, 1], [20, 8, 2], [21, 8, 3], [16, 3, 9], [15, 0, 16]].flatMap(x => [[...x, 0], [...x, 1]]),
     function* jpeg_steps(execute, most, reach, passed, wide) {
-        for (const n of most + passed > 21 ? [1, 2] : [1, 2, 8]) {
+        for (const n of most + passed > 21 ? [1, 2] : wide ? [1, 2, 8] : [1, 2, 4, 16]) {
             const prepare = m => {
                 m.byte = passed <= 8 ? m.unknown("value", 8) : byte(0);
                 const value = ZeroExt(56, m.byte).shl(Math.max(8 * (8 - passed), 0));
                 m.first = m.unknown("first", 64);
                 m.write(ABOVE, [value, m.first], 64);
-                m.steps = many(n, i => m.unknown(`e${i}`, 64));
+                m.steps = many(n, i => m.unknown(`e${i}`, wide ? 64 : 32));
+                m.passed = m.steps.map(e => wide ? e.and(127) : LShR(e, 8).and(127));
                 m.values = many(n, i => many(8, b => b < 8 - reach ? byte(0) : m.unknown(`v${i}_${b}`, 8)));
-                m.write(IN, m.steps.flatMap((e, i) => wide ? [Concat(m.values[i].toReversed()), e] : [e]), 64);
-                m.assumed = m.steps.map(e => ULT(e.and(127), most + 1));
+                m.write(IN, m.steps.flatMap((e, i) => wide ? [Concat(m.values[i].toReversed()), e] : [e]), wide ? 64 : 32);
+                m.assumed = m.passed.map(x => ULE(x, most));
                 return [OUT, IN, n, most, reach, passed, ABOVE, wide];
             };
             for (const m of execute(prepare)) {
-                const out = m.read(OUT, n << wide, 64);
+                const out = m.read(OUT, n << wide, wide ? 64 : 32);
                 for (let i = 0; i < n; i++) {
-                    const e = m.steps[i], values = m.values[i], [low, high] = [[31, 0], [63, 32]].map(ends => Extract(...ends, m.first).add(Extract(...ends, e)));
-                    const isAlone = Or(UGT(e.and(127), 21 - passed), ...wide ? values.slice(0, passed).map(x => x.ne(0)) : []);
-                    yield [out[i << wide | wide], If(isAlone, m.first, Concat(high, low))];
+                    const values = m.values[i], both = (wide ? [[63, 32], [31, 0]] : [[31, 0]]).map(ends => Extract(...ends, m.first).add(Extract(...ends, m.steps[i])));
+                    const isAlone = Or(UGT(m.passed[i], 21 - passed), ...wide ? values.slice(0, passed).map(x => x.ne(0)) : []);
+                    yield [out[i << wide | wide], wide ? If(isAlone, m.first, Concat(both)) : If(isAlone, Extract(31, 0, m.first), both[0])];
                     if (wide) yield [out[2 * i], Concat(many(8, b => b === 8 - passed ? m.byte : b + passed < 8 ? If(isAlone, byte(0), values[b + passed]) : byte(0)).reverse())];
                 }
             }
@@ -1056,7 +1069,7 @@ proof("JPEG", [[]], function* jpeg_odd(execute) {
 
 // A value that is in no table. Its size is at its place in the slot, or up to eight bytes further. If it needs more than eight
 // bits, the start of the slot has a list: how many there are, then up to seven coefficients, and the upper bits of each.
-proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), [3, 5, 0, 70, 1], [11, 8, 2, 64, 6], [10, 0, 1, 90, 7], [15, 0, 6, 126, 3], [9, 0, 7, 80, 2], [12, 0, 8, 80, 5], [6, 0, 0, 63, 1], [6, 3, 1, 50, 4]],
+proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), [3, 5, 0, 70, 1], [11, 8, 2, 64, 6], [10, 0, 1, 90, 7], [15, 0, 6, 126, 3], [9, 0, 7, 80, 2], [12, 0, 8, 80, 5], [11, 0, 0, 63, 1], [11, 3, 1, 57, 4], [6, 3, 1, 50, 4]],
     function* jpeg_value(execute, size, distance, large, left, bit) {
         const block = size % 5, slot = 128 * (2 + block), at = slot + 1 + left, item = 8 * (1 + block), place = 800 + bit;
         const prepare = m => {
@@ -1073,17 +1086,14 @@ proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), 
             return [IN, ABOVE, 2, place, block, left, 64];
         };
         for (const m of execute(prepare)) {
-            if (left < 64) { // Nobody needs this coefficient.
-                yield* zip(m.read(IN + slot, 128), m.slot.map((x, i) => distance && i === left + 1 + distance ? byte(0) : x));
-                yield [m.read(ABOVE + item, 1, 64)[0], m.number];
-                continue;
-            }
             // The data is inverted, and goes from high bits to low ones.
             const bits = many(size, i => place + size + 56 - i).map(i => Extract(i % 8, i % 8, m.data[i >> 3]).not()), raw = ZeroExt(32 - size, size > 1 ? Concat(bits) : bits[0]);
-            const value = If(raw.lt(2 ** (size - 1)), raw.sub(2 ** size - 1), raw), isLarge = Not(within(value, -128, 127));
+            const value = If(raw.lt(2 ** (size - 1)), raw.sub(2 ** size - 1), raw);
+            // Nobody needs the values behind the last coefficient that matters. Their sizes only have to be gone where a value can be.
+            const isLarge = left < 64 ? BoolVal(false) : Not(within(value, -128, 127)), isFar = distance && left + 8 < 64;
             const slotNow = [...m.slot], put = (i, x) => slotNow[i] = If(isLarge, x, slotNow[i]);
-            if (distance) slotNow[left + 1 + distance] = byte(0);
-            slotNow[left + 1] = low8(value);
+            if (distance && !isFar) slotNow[left + 1 + distance] = byte(0);
+            if (!isFar) slotNow[left + 1] = low8(value);
             put(0, byte(large + 1));
             if (large < 7) {
                 put(1 + large, byte(126 - left));
@@ -1093,6 +1103,58 @@ proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), 
             yield [m.read(ABOVE + item, 1, 64)[0], If(isLarge, m.number.and(~(1n << 15n)), m.number)];
         }
     });
+
+// Annex C: the codes of a table with the same length follow each other, and those with one bit more begin behind them. So a code
+// is in front of the first limit that is larger than it. `limits` has them for 1 to 16 bits, as if all codes had 16.
+proof("JPEG", [[]], function* jpeg_code_length(execute) {
+    const prepare = m => {
+        m.limits = samples(m, "limit", IN, 16, 16);
+        m.next = m.unknown("next", 16);
+        m.assumed = range(1, 16).map(i => ULE(m.limits[i - 1], m.limits[i]));
+        return [IN, ZeroExt(16, m.next)];
+    };
+    for (const m of execute(prepare)) yield [m.returned, m.limits.reduceRight((found, limit, i) => If(ULT(m.next, limit), word(i + 1), found), word(17))];
+});
+
+// F.2.2.1: a first coefficient changes by what follows its code. The lanes add these numbers up while they pass blocks. In the
+// lists, bits 16 to 31 of a number have the sum in front of its block, and those from bit 45 on tell where it starts: the data
+// goes from its end to the start of the memory, and is inverted. A change of -32768 isn't true: its code is in no table, so it
+// is read again. `strange`: the blocks with those. There can be some behind the last one, too, which don't matter. Next to
+// them, the other changes are odd, so that it's known which ones the code finds.
+// Without any code of the table, nothing changes.
+const DATA_ROOM = 65536, CODES = [[2, 0b00, 0], [3, 0b010, 5], [3, 0b011, 1], [9, 0b100000000, 11], [16, 0b1000000010000000, 7]];
+proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [10, [0, 9]]], relies("jpeg-lanes.h", "DATA_ROOM = 1 << 16,"), function* jpeg_changes(execute, n, strange) {
+    const all = upTo(n, 8) + n + 8, starts = many(all, i => 100 + 37 * i);
+    const prepare = m => {
+        const isOdd = strange.length > 0;
+        m.changes = many(all - 1, i => strange.includes(i) ? BitVecVal(0x8000, 16) : isOdd ? Concat(m.unknown(`change${i}`, 15), BitVecVal(1, 1)) : m.unknown(`change${i}`, 16));
+        m.assumed = isOdd ? [] : m.changes.map(x => x.ne(0x8000));
+        const first = m.unknown("first", 16), sums = many(all, i => m.changes.slice(0, i).reduce((sum, x) => sum.add(x), first));
+        const placeOf = start => DATA_ROOM * 8 - 1 - 56 - start;
+        m.write(ABOVE, sums.map((sum, i) => Concat(BitVecVal(placeOf(starts[i]), 19), m.unknown(`room${i}`, 13), sum, m.unknown(`kind${i}`, 3), BitVecVal(i % 6, 6), m.unknown(`left${i}`, 7))), 64);
+        const counts = many(16, i => CODES.filter(([bits]) => bits === i + 1).length);
+        m.write(IN, counts.map(byte));
+        m.write(IN + 16, many(16, i => byte(CODES[i]?.[2] ?? 0)));
+        const data = m.module.variables.get("lane_bytes").start + DATA_ROOM, last = Math.ceil(starts.at(-1) / 8) + 10;
+        m.data = samples(m, "d", data - last, last).reverse();
+        ["both_codes", "lane_part", "lanes", "lane_codes", "lane_lists"].forEach(name => leave(m, name));
+        m.scratch(OUT + 2 * n, 2 * upTo(n, 8));
+        return [ABOVE, n, IN, IN + 16, OUT];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, change] of m.read(OUT, n, 16).entries()) {
+            if (!strange.includes(i)) {
+                yield [change, m.changes[i]];
+                continue;
+            }
+            const bitsAt = (at, count) => Concat(many(count, k => starts[i] + at + k).map(k => Extract(7 - k % 8, 7 - k % 8, m.data[k >> 3]).not()));
+            yield [change, CODES.reduce((others, [length, code, size]) => {
+                const extra = size ? ZeroExt(16 - size, bitsAt(length, size)) : BitVecVal(0, 16);
+                return If(bitsAt(0, length).eq(code), size ? If(ULT(extra, 1 << size - 1), extra.sub((1 << size) - 1), extra) : BitVecVal(0, 16), others);
+            }, BitVecVal(0, 16))];
+        }
+    }
+});
 
 /** JFIF 1.02, "Conversion to and from RGB": brightness, and both differences to it. The colors are lists of factors and
  * terms. */

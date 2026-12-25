@@ -8,7 +8,7 @@
 // code. symbolic.mjs executes both. For all inputs, z3 has to prove that the assembly
 //
 // - returns the same, and writes the same numbers to the same addresses,
-// - reads what the C code reads, and nothing else. It may also read a static variable if it can't miss it.
+// - reads what the C code reads, and nothing else. It may also read a static variable or a table if it can't miss it.
 //
 // Tables, the data of a file, and lists have addresses that depend on the data. So these addresses are terms. What is there
 // can be anything: a load gets new variables, and another one gets the same if it certainly has the same address, and if the
@@ -22,14 +22,14 @@ import { answers } from "./pool.mjs";
 import { LIMIT, Recorder, Refused, checkDoubt, moduleOf, named, normal, numbers, proven, unseen, useDirectory, variablesOf, waysOf } from "./prove.mjs";
 import * as random from "./random.mjs";
 import { Range, Stuck, isKnown, join, run, split, term } from "./symbolic.mjs";
-import { And, BitVec, BitVecVal, BoolVal, Concat, Implies, LShR, Op, Or, Solver, UGE, ULE, ZeroExt, forget, isTrue, simplify, substitute } from "./z3.mjs";
+import { And, BitVec, BitVecVal, BoolVal, Concat, Extract, Implies, LShR, Op, Or, Solver, UGE, ULE, ULT, ZeroExt, forget, isTrue, simplify, substitute } from "./z3.mjs";
 
 const IN = 0x100000, OUT = 0x130000;
 // Everything that exists twice, or that is in assembly: the macro, or the function around it. Each one is part of a function
 // in twins.c.
 const VERSIONS = {
     "jpeg-coefficients.h": ["FEW_DROP", "FEW_FIRST", "FEW_LOOK", "FEW_NEXT"],
-    "jpeg-lanes.h": ["lane_word", "lanes_rounds"],
+    "jpeg-lanes.h": ["BEGINS", "lane_word", "narrow_rounds", "wide_rounds"],
     // The first one has no instruction in it. The others stop tests at operands that nobody may use.
     "simd.h": ["FINE_FACTOR", "FINE_MASK", "FINE_PLACES", "IN_ORDER"],
     "vp8l-symbols.c": ["start_of", "value_for"],
@@ -79,7 +79,7 @@ class Twin extends Recorder {
     // What the C code loads from these static variables is certainly inside of them: that's what the proofs about memory have
     // to show.
     inside = new Set();
-    // What is certain about the numbers in static variables
+    // What is certain about the numbers in static variables, and about those behind pointers
     contents = {};
     // What the assembly loads from these static variables, if the C code calculates it instead: functions of the distance from
     // their start
@@ -90,8 +90,12 @@ class Twin extends Recorder {
     numbersOfPlaces = new Set();
     // and reads something with these that can overlap.
     streams = new Set();
-    // Inputs that point to other memory than static variables, too
+    // Inputs that point to other memory than static variables, too. sizes: how much there is behind some of them. The assembly
+    // may read more of this than the C code.
     elsewhere = new Set();
+    sizes = {};
+    // Which static variables nobody looks at behind the function, if it has returned this
+    unused = () => [];
     // Whether what it writes with one of them can't overlap with what it writes with others, or with what it reads. Otherwise,
     // both versions have to do everything in the same order.
     apart = false;
@@ -173,20 +177,22 @@ class Twin extends Recorder {
 
     fetch(address, count) {
         if (isKnown(address)) return super.fetch(address, count);
-        const [name, distance] = this.static(address), variable = this.module.variables.get(name) ?? new Range(0, 0);
+        const [name, distance] = this.static(address), pointer = [...namesIn(address).intersection(this.elsewhere)][0], variable = this.module.variables.get(name) ?? new Range(0, 0);
         if (!this.plain && this.inside.has(name) && !distance) this.known.push(ULE(address.sub(variable.start), variable.size - count));
         const [place, start] = this.find(address);
         if (this.plain && this.tables[name] && !place.bytes.size) this.tables[name](simplify(address.sub(variable.start)), count).forEach((part, i) => place.bytes.set(i, part));
         let missing = many(count, i => start + i).filter(i => !place.bytes.has(i));
         // A static variable that has room for this, whatever the inputs are, can't be missed.
-        if (missing.length && this.plain && !(variable.size >= count && always(BoolVal(true), ULE(address.sub(variable.start), variable.size - count)))) {
+        const isInTable = () => this.sizes[pointer] && this.surely(ULE(address.sub(BitVec(pointer, 32)), this.sizes[pointer] - count), BoolVal(true));
+        if (missing.length && this.plain && !isInTable() && !(variable.size >= count && always(BoolVal(true), ULE(address.sub(variable.start), variable.size - count)))) {
             throw new Refused("the assembly reads something else than the C code");
         }
         while (missing.length) {
             const end = missing.findIndex((k, i) => k !== missing[0] + i), size = end < 0 ? missing.length : end;
             const value = this.unknown(`${this.plain ? "more" : "load"}${this.places.reduce((sum, place) => sum + place.bytes.size, 0)}`, 8 * size);
             split(value, size).forEach((part, i) => place.bytes.set(missing[i], part));
-            if (this.contents[name] && size === count) this.known.push(this.contents[name](value));
+            const contents = this.contents[name ?? pointer];
+            if (contents && size === count) this.known.push(contents(value));
             missing = missing.slice(size);
         }
         return many(count, i => {
@@ -199,6 +205,15 @@ class Twin extends Recorder {
         if (isKnown(address)) return super.put(address, parts);
         const names = [...namesIn(normal(address)).intersection(this.pointers.union(this.numbersOfPlaces))];
         if (names.length !== 1) throw new Refused("it writes to something unknown");
+        // This can replace a part of what it has just written there, or all of it. Then both are one.
+        const [name, before, old] = this.stores.at(-1) ?? [];
+        if (name === names[0] && old.length >= parts.length) {
+            const distance = (this.example(address) - this.example(before) + ALL) % ALL;
+            if (distance + parts.length <= old.length && this.surely(address, before.add(distance))) {
+                this.stores[this.stores.length - 1] = [name, before, old.toSpliced(distance, parts.length, ...parts)];
+                return;
+            }
+        }
         this.stores.push([names[0], address, parts]);
     }
 }
@@ -235,7 +250,8 @@ function* compare(plain, assembly) {
     const own = [...module.variables].filter(([name]) => !plain.module.variables.has(name)).map(([, place]) => place);
     let strange = outside(plain.written.symmetricDifference(assembly.written), own);
     if (strange.size) throw new Refused(`only one version writes to ${named(module, strange)}`);
-    for (const [i, value] of first.places) yield [second.places.get(i), value];
+    const unused = plain.unused(plain.returned).map(name => plain.module.variables.get(name));
+    for (const [i, value] of first.places) if (!unused.some(place => place.has(i))) yield [second.places.get(i), value];
     if (first.stores.size !== second.stores.size || [...first.stores].some(([key, stores]) => stores.length !== second.stores.get(key)?.length)) {
         throw new Refused("the assembly writes more or less often than the C code");
     }
@@ -351,10 +367,12 @@ const READS = "the assembly reads something else", WRITES = "the assembly writes
 
 function mistake(m, fault) {
     m.write(IN, [m.unknown("x", 64)], 64);
+    m.elsewhere = new Set(["table"]);
+    if (fault > 12) m.sizes = { table: 4 * 257 };
     return [IN, pointer(m, "out"), m.unknown("table", 32), fault];
 }
 
-[null, READS, READS, WRITES, WRITES, WRITES, RESULT, RESULT, "only one version writes", RESULT, RESULT].forEach((reason, fault) =>
+[null, READS, READS, WRITES, WRITES, WRITES, RESULT, RESULT, "only one version writes", RESULT, RESULT, null, RESULT, null, READS].forEach((reason, fault) =>
     FAULTS.push({ reason, subject: "MISTAKES", name: "mistake", prepare: mistake, values: [fault] }));
 FAULTS.push({ reason: "somewhere else in the assembly: first,second", subject: "MOVED", name: "set", prepare: m => [m.unknown("x", 32)], values: [] });
 
@@ -391,12 +409,17 @@ pair("IN_ZLIB", [[]], function token_loop(m) {
 
 /* ---- jpeg-lanes.h ---- */
 
+const ROUNDS = 48, TABLE = 4096;
+
 pair("IN_LANES", [[]], function word(m) {
     m.inside = new Set(["lane_bytes"]);
     return [m.unknown("place", 32), OUT];
 });
 
 // One round or two. All others are repetitions: the round in front of a round leaves its table in a variable.
+//
+// With narrow tables, the assembly starts a round before it knows that there is one. So after the last round, it has looked
+// up once more, in vain, and lane_before has something else. Only lanes_full() needs that, for a turn that has stopped earlier.
 //
 // The order of what different lanes do is not the same in both versions. That makes no difference, because each lane writes to
 // its own place, which nothing in here reads: a turn starts only if there is room for all that it can find in front of the list
@@ -411,9 +434,23 @@ pair("IN_LANES", [[47, 0], [46, 0], [47, 1], [46, 1]], function turn(m, round, w
     const steps = m.unknown("steps", 32);
     m.write(startOf(m, "lane_steps"), [steps], 32);
     m.elsewhere = new Set(["steps"]);
+    const size = wide ? 16 : 4; // of an entry, see ENTRIES()
+    m.sizes = { steps: 8 * TABLE * size };
     m.inside = new Set(["lane_bytes"]);
-    // They have only the bits of ROOM, PLAIN and LEFT_MASK, see lanes_ready().
-    m.contents = { lane_masks: x => x.and(~(127n << 32n | 1n << 15n | 127n)).eq(0) };
+    m.unused = returned => Number(returned) === ROUNDS ? ["lane_before"] : [];
+    // Masks have only the bits of lane_shifts(), PLAIN and LEFT_MASK, see lanes_ready(). A step with 32 bits drops less than 64
+    // bits of the data.
+    const masks = wide ? 8191n << 32n | 1n << 15n | 127n : 255n | 127n << 8n | 1n << 23n;
+    m.contents = { lane_masks: x => x.and(~masks).eq(0), ...wide ? {} : { steps: x => ULT(x, 64 << 24) } };
+    // The mask of its last round is still in the number of a lane, so the assembly can set these bits again. The place in the
+    // data is in 19 bits. In front of it is more than a turn reads, see DATA_MARGIN.
+    if (!wide) {
+        for (let i = 0; i < 4; i++) {
+            const x = BitVec(`x${i}`, 64), address = Extract(31, 0, LShR(x, 15)).and(255).mul(8).add(startOf(m, "lane_masks"));
+            const mask = term(join(m.fetch(address, 8)), 64);
+            m.known.push(x.and(mask).eq(mask), UGE(x, 448n << 24n), ULT(x, 1n << 43n));
+        }
+    }
     m.tables = {
         /** What lanes_ready() puts into lane_tables: steps_of() for the kind and for 1, which the C code calls itself.
          * checkSources() looks at that. */
@@ -422,7 +459,7 @@ pair("IN_LANES", [[47, 0], [46, 0], [47, 1], [46, 1]], function turn(m, round, w
             const byte = address => ZeroExt(24, byteOf(m.fetch(address, 1)[0])), number = LShR(index, 3).and(63), kind = LShR(index, 9).and(3);
             const part = byte(number.add(startOf(m, "lane_part"))), [tables] = m.read(startOf(m, "part_tables"), 1, 32);
             const first = byte(tables.add(startOf(m, "lanes")).add(part.and(15))).and(1).mul(4);
-            const table = kind => steps.add(first.add(kind).shl(12 + wide).mul(8));
+            const table = kind => steps.add(first.add(kind).mul(TABLE * size));
             return split(Concat(table(1), table(kind)), 8);
         },
     };
@@ -490,8 +527,8 @@ function checkSources() {
     if (!text("zlib-reader.c").split("\n").includes(macro)) stop("zlib-reader.c has another DROP than twins.c");
     for (const line of ["return lane_steps + ENTRIES(((lanes.tables[part & 15] & 1) * 4 + kind) * TABLE);",
         "lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };",
-        "const int part = lane_part[n] = n % lanes.parts;"]) {
-        if (!text("jpeg-lanes.h").includes(line)) stop(`jpeg-lanes.h has to have this for turn(): ${line}`);
+        "const int part = lane_part[n] = n % lanes.parts;", "if (round < ROUNDS)\n\t\t\tlanes_full(round++);", "ROUNDS = 48,", "DATA_MARGIN = 512,"]) {
+        if (![text("jpeg-lanes.h"), text("jpeg-steps.h")].some(source => source.includes(line))) stop(`jpeg-lanes.h has to have this for turn(): ${line}`);
     }
     const files = globSync("**/*.[ch]", { cwd: root }).filter(file => !/^(test|proofs|build)\//.test(file)).sort();
     const found = Object.fromEntries(files.map(file => [file, versions(text(file))]).filter(([, names]) => names.length));
@@ -524,7 +561,7 @@ async function main([directory]) {
         const job = FAULTS[number];
         if (job.reason === null ? refused : !refused?.includes(job.reason)) stop(`${job.name}(${job.values}) should give "${job.reason ?? "no mistake"}", but the answer was ${refused ?? "that it is right"}`);
     }
-    console.log(`${FAULTS.length - 1} mistakes in assembly are noticed.`);
+    console.log(`${FAULTS.filter(({ reason }) => reason !== null).length} mistakes in assembly are noticed.`);
     const ways = [], runs = [], same = new Map();
     let failed = false;
     for await (const [number, { count, refused, runs: more, ways: seen }] of all("pair", PAIRS)) {

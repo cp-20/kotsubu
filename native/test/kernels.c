@@ -235,8 +235,15 @@ jpeg_few(uint64_t *out, const uint64_t *tails, int symbol, int state, int n, int
 	few_entries(out, tails, symbol, state, n, left);
 }
 
+/* The entries for a table of the lanes: n times the same one, or one in front of n others */
 PROVE void
-jpeg_steps(uint64_t *out, const uint64_t *from, int n, int most, int reach, int passed, const uint64_t *numbers, int wide)
+jpeg_filled(uint32_t *out, int n, const uint64_t *numbers, int wide)
+{
+	fill_steps(out, n, numbers[0], numbers[1], wide);
+}
+
+PROVE void
+jpeg_steps(uint32_t *out, const uint32_t *from, int n, int most, int reach, int passed, const uint64_t *numbers, int wide)
 {
 	copy_steps(out, from, n, (Most) { most, reach }, passed, numbers[0], numbers[1], wide);
 }
@@ -264,7 +271,33 @@ jpeg_value(uint8_t *slots, uint64_t *numbers, int i, int place, int block, int l
 	lanes.values = SLOT;
 	lanes.room = 8;
 	lane_to[i] = 1;
-	odd_value(ODD_SLOT(i), i, (uint64_t) place << AT_PLACE | (uint32_t) block << AT_BLOCK | left, least);
+	odd_value(ODD_SLOT(i), i, at_place(place) | from_low((uint32_t) block << AT_BLOCK | (uint32_t) left << AT_LEFT), least);
+}
+
+/* How long the next code is. The limits begin with that of codes with a single bit. */
+PROVE int
+jpeg_code_length(const uint16_t *limits, uint32_t next)
+{
+	Codes c;
+	memcpy(c.limit + 1, limits, 16 * sizeof(*limits));
+	return code_length(&c, next);
+}
+
+static Codes both_codes[2];
+
+/* The changes of first coefficients by the sums in n + 16 numbers. The codes are the second ones of a file. */
+PROVE void
+jpeg_changes(uint64_t *numbers, int n, const uint8_t *counts, const uint8_t *symbols, int16_t *out)
+{
+	memcpy(both_codes[1].counts + 1, counts, 16);
+	memcpy(both_codes[1].symbols, symbols, 16);
+	codes_ready(&both_codes[1]);
+	memset(lane_part, 0, sizeof(lane_part));
+	lanes.values = SLOT;
+	lanes.dc[0] = 1;
+	lane_codes = both_codes;
+	lane_lists = numbers;
+	sum_changes(0, n, out);
 }
 
 /* The bytes of a scan without those behind 0xff, which `behind` has ones for */
@@ -272,7 +305,7 @@ PROVE int
 jpeg_unstuffed(uint8_t *out, const uint8_t *in, const uint8_t *behind)
 {
 	lane_kept[0][0] = 0;
-	lanes_start(0, 0, 0, 0, 0, 1);
+	lanes_start(0, 0, 0, 1);
 	return fetch_group(out, wasm_v128_load(in), wasm_v128_load(behind));
 }
 

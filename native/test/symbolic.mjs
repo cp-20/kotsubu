@@ -950,8 +950,10 @@ export class Machine {
         const opposite = simplify(Not(condition));
         for (const before of this.taken) if (before === known || before === opposite) return before === known; // the same question again
         if (this.path.length === this.decisions.length) {
-            this.open.push([...this.decisions, false]);
-            this.decisions.push(true);
+            const isPossible = !this.excluded(known);
+            // Nothing is lost if both ways are excluded: no input leads here then.
+            if (isPossible && !this.excluded(opposite)) this.open.push([...this.decisions, false]);
+            this.decisions.push(isPossible);
         }
         const choice = this.decisions[this.path.length];
         this.path.push(choice ? condition : Not(condition));
