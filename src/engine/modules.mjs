@@ -47,7 +47,7 @@ export function modules(factories) {
         running = false;
         return value;
     }
-    return {
+    const pool = {
         has: name => name in factories,
         // Call `work` with instances of these modules. It may not wait for
         // anything, nor keep them.
@@ -62,6 +62,15 @@ export function modules(factories) {
             } while (running || names.some(name => active[name] !== found[name]));
             return run(() => work(found));
         },
+        // The system provides linear memory page by page, when something first
+        // writes there. A conversion loses 1 ms for 3 MiB of new pages. So
+        // write to as many as common conversions need while nobody waits.
+        touch: () => pool.use(["core"], ({ core }) => {
+            const size = (8 << 20) - core.HEAPU8.byteLength, start = size > 0 && core._malloc(size);
+            if (!start) return;
+            core.HEAPU8.fill(0, start, start + size);
+            core._free(start);
+        }),
         // The modules which ran out of memory. Decoders report that in many
         // ways, like a damaged file or a trap. Ask for it before done().
         exhausted: () => Object.keys(active).filter(name => exhausted(active[name])),
@@ -100,4 +109,5 @@ export function modules(factories) {
             if (small("core", taken.core)) active.core ??= taken.core;
         },
     };
+    return pool;
 }

@@ -74,6 +74,6 @@ export function createAPI(factories) {
         convert,
         optimize: (input, options) => run(input, options, "optimize"),
         metadata: (input, options) => run(input, options, "metadata"),
-        warmUp: () => warmUp(convert),
+        warmUp: () => warmUp(convert).then(pool.touch),
     };
 }
