@@ -1,10 +1,11 @@
 // vectors.mjs [--write]: what shows that each function with SIMD is right.
 //
 // Every one in our files has to belong to a group: there is a proof for all
-// inputs, a test compares it with an exact model for random inputs, or there is
-// neither. The proofs are found by following the calls from kernels.c. The
-// others stand in the lists here. A new function in none of the groups is an
-// error, and so is a list with a function that has a proof by now.
+// inputs, a test compares it with an exact model for random inputs, it only
+// copies something or makes a choice, or there is none of this. The proofs are
+// found by following the calls from kernels.c. The others stand in the lists
+// here. A new function in none of the groups is an error, and so is a list with
+// a function that has a proof by now.
 //
 // docs/simd.md has the result as a table. This compares it, or writes it.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,8 +22,8 @@ const tested = {
     'bmp.c': 'read_row',
   }],
   gif: ['Animations of random frames, whose canvases are known', {
-    'gif-lzw.h': 'lzw_join lzw_codes lzw_places lzw_copy lzw_batches',
-    'gif-reader.c': 'look_up draw_group draw_colors gif_row copy_span clear_span clear_marks same_colors',
+    'gif-lzw.h': 'lzw_codes lzw_places lzw_batches',
+    'gif-reader.c': 'look_up draw_group draw_colors gif_row same_colors',
   }],
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
     'gif-planes.c': 'four_words load_four round_up add_pair add_rows sum_lines find_marks unit_sums add_pairs scaled put_values reduce_columns light_of one_color copy_block pair_rows',
@@ -30,9 +31,9 @@ const tested = {
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'copy_group bits_fetch',
     'jpeg-coefficients.h': 'few_entries read_slot read_slots',
-    'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value clear_slots lanes_changes',
+    'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value lanes_changes',
     'jpeg-reader.c': 'skip_scan running_sums color_sums store_fours strength_of inverse_row',
-    'jpeg-steps.h': 'fill_steps copy_steps',
+    'jpeg-steps.h': 'copy_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
     'jpeg-writer.c': 'keep_large reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed '
@@ -44,14 +45,13 @@ const tested = {
     'vp8l-any.c': 'survey_row spread none write_joined find_copy',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
-    'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
+    'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
     'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear pixels_of code_split code_averages code_large code_chroma put_blocks edge_mean code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
-    'deflate.c': 'costs_around most_common costs_for same_bytes extend_match gains_of better_match same_before limited copy_literals slots_of remember_place '
-      + 'best_known scan',
-    'png-writer.c': 'find_colors find_indices pixel_bits sum_of plain_cost best_filter same_row',
+    'deflate.c': 'same_bytes extend_match better_match same_before',
+    'png-writer.c': 'find_colors find_indices same_row',
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
     'checksums.c': 'crc_of',
@@ -59,7 +59,7 @@ const tested = {
     'png-writer.c': 'fill_rows',
   }],
   predict: ['Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files', {
-    'vp8l-any.c': 'limited sum16 survey_tile rest_of',
+    'vp8l-any.c': 'survey_tile rest_of',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
     'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
@@ -68,13 +68,13 @@ const tested = {
   svg: ['The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character '
     + 'after the other', {
     'svg/document.c': 'go_to decode suspicious count_of check_text',
-    'svg/outline.c': 'place_of pair_at outline_bounds',
+    'svg/outline.c': 'place_of outline_bounds',
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
-    'svg/path.c': 'put_point read_point',
+    'svg/path.c': 'read_point',
     'svg/values.c': 'usual_digits values_of read_items read_number',
   }],
   tiff: ['The pixels that were written with libtiff', {
-    'tiff-lzw.c': 'next_codes entries_of copy_rest put_string read_batches',
+    'tiff-lzw.c': 'next_codes entries_of put_string read_batches',
     'tiff-reader.c': 'join_vectors',
     'tiff-rows.c': 'packbits_rows',
   }],
@@ -85,30 +85,60 @@ const tested = {
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
     'alpha-reader.c': 'add_left add_above transpose add_gradients',
-    'vp8l-codes.c': 'enter_short_codes fill_entries',
+    'vp8l-codes.c': 'enter_short_codes',
     'vp8l-colors.c': 'crossed reordered with_green first_step take_green subtract_colors add_green sixteen_numbers few_colors '
       + 'many_colors few_levels keep_green',
-    'vp8l-predict.c': 'difference half predicted pixels add_left_pixels add_row_above transpose slanted four_steps wave copy_pixel '
-      + 'undo_tiles',
-    'vp8l-symbols.c': 'copy_part repeat_part changes color_changes look_up_places',
+    'vp8l-predict.c': 'difference half predicted pixels add_left_pixels add_row_above transpose slanted four_steps wave undo_tiles',
+    'vp8l-symbols.c': 'repeat_part changes color_changes look_up_places',
   }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values correct_ends repeat_weights weigh_samples lanczos_table',
   }],
   wide: ['The sums of cosines in ITU-T T.81', {
-    'jpeg-wide.c': 'load store usual_samples',
+    'jpeg-wide.c': 'store usual_samples',
   }],
   zlib: ['The bytes that zlib-ng decompresses', {
-    'zlib-reader.c': 'copy copy_behind read_sizes read_with sort_symbols',
+    'zlib-reader.c': 'copy read_sizes read_with sort_symbols',
   }],
+};
+
+// These choose how to write something. Any choice gives a right file, only a larger or a smaller one. For each group, what shows
+// that.
+const choices = [
+  ['They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are '
+    + 'inside of the history.', {
+    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known scan',
+  }],
+  ['Filters of rows. There is a proof for each of them, `png_filtered`.', {
+    'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',
+  }],
+  ['Predictions of pixels. There are proofs for each of them, `lossless_tile`.', {
+    'vp8l-any.c': 'limited sum16',
+  }],
+  ['Where the same pixels may have been before. `find_copy` compares them.', {
+    'vp8l-any.c': 'number_of',
+  }],
+  ['Predictions of blocks. There are proofs for each of them, `lossy_prediction` and `lossy_submode`.', {
+    'vp8/encoder.c': 'choose_submodes',
+  }],
+];
+
+// These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests
+// would see bytes that are missing. For each test, what it runs.
+const copies = {
+  gif: { 'gif-lzw.h': 'lzw_copy lzw_join', 'gif-reader.c': 'copy_span clear_span clear_marks' },
+  jpeg: { 'jpeg-lanes.h': 'clear_slots', 'jpeg-steps.h': 'fill_steps' },
+  lossy: { 'vp8/coder.h': 'begin_lane end_lane end_partition' },
+  'png-models': { 'deflate.c': 'copy_literals' },
+  svg: { 'svg/outline.c': 'pair_at', 'svg/path.c': 'put_point' },
+  tiff: { 'tiff-lzw.c': 'copy_rest' },
+  'vp8l-reader': { 'vp8l-codes.c': 'fill_entries', 'vp8l-predict.c': 'copy_pixel', 'vp8l-symbols.c': 'copy_part' },
+  wide: { 'jpeg-wide.c': 'load' },
+  zlib: { 'zlib-reader.c': 'copy_behind' },
 };
 
 // What there is for all others
 const others = [
-  ['Any choice gives a valid file, only a larger or a smaller one.', {
-    'vp8/encoder.c': 'choose_submodes',
-    'vp8l-any.c': 'number_of',
-  }],
   ['Pixels of files whose colors are known, in [svg.c](../native/test/svg.c)', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row two_pixels three_times sum_across keep_row halve_rows double_rows '
       + 'weigh_rows spread_row sum_matrix sum_row join_four alphas_of join_pixel join_row join_sums corner mixed noise_at noise_pixel light_at',
@@ -269,7 +299,13 @@ for (const [test, [, lists]] of Object.entries(tested)) {
   if (!existsSync(join(import.meta.dirname, `${test}.c`))) problems.push(`There is no ${test}.c.`);
   put(`the test ${test}`, lists);
 }
-for (const [, lists] of others) put('another list', lists);
+for (const [test, lists] of Object.entries(copies)) put(`the test ${test}`, lists);
+for (const [, lists] of [...choices, ...others]) put('another list', lists);
+// What a reason names has to exist.
+const formulas = new Set([...proofs.values()].flat()), functions = new Set([...sources.values()].flatMap((x) => [...x.functions.keys()]));
+for (const [what] of choices) {
+  for (const [, name] of what.matchAll(/`(\w+)`/g)) if (!formulas.has(name) && !functions.has(name)) problems.push(`There is no ${name}, which a reason names.`);
+}
 for (const [file, names] of all) {
   for (const name of names) {
     if (groups.has(`${file} ${name}`)) continue;
@@ -284,15 +320,25 @@ const code = (names) => names.map((x) => `\`${x}\``).join(', ');
 const table = (heads, rows) => [heads, heads.map(() => '---'), ...rows].map((x) => `| ${x.join(' | ')} |`).join('\n');
 const rows = (lists) => Object.entries(lists).map(([file, names]) => `${link(file)}: ${code(names.split(' '))}`).join('<br>');
 const count = [...all.values()].flat().length, done = [...proven.values()].flat().length;
-const some = Object.values(tested).flatMap(([, lists]) => Object.values(lists)).join(' ').split(' ').length;
+const size = (all) => all.flatMap((lists) => Object.values(lists)).join(' ').split(' ').length;
+const compared = size(Object.values(tested).map(([, lists]) => lists)), copied = size(Object.values(copies));
+const chosen = size(choices.map(([, lists]) => lists)), rest = size(others.map(([, lists]) => lists));
 const text = `# What shows that the SIMD code is right
 
 [Correctness](correctness.md) · [Contributing](../CONTRIBUTING.md)
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-${count} functions of Kotsubu use SIMD instructions. ${done} of them are proven for all
-inputs, tests compare ${some} with exact models, and ${count - done - some} have neither.
+${count} functions of Kotsubu use SIMD instructions.
+
+${table(['Kind', 'Functions', 'What a mistake would do'], [
+    ['[Proven for all inputs](#proven-for-all-inputs)', done, 'Wrong pixels, or a file that nobody can read'],
+    ['[Compared with exact models](#compared-with-exact-models)', compared, 'The same'],
+    ['[Neither](#neither)', rest, 'The same'],
+    ['[Only copies](#only-copies)', copied, 'The same'],
+    ['[Only a choice](#only-a-choice)', chosen, 'A larger file, or more time'],
+  ])}
+
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -315,6 +361,20 @@ ${table(['Functions', 'Test', 'What it compares with'], Object.entries(tested).m
 ## Neither
 
 ${table(['Functions', 'What there is'], others.map(([what, lists]) => [rows(lists), what]))}
+
+## Only copies
+
+These copy bytes in the same order, or write a constant. The memory proofs show that
+they write only where they may, but not what. The tests would see a wrong byte.
+
+${table(['Functions', 'Test'], Object.entries(copies).map(([test, lists]) => [rows(lists), `[${test}.c](../native/test/${test}.c)`]))}
+
+## Only a choice
+
+These choose one of several ways to write the same. Whatever they choose, the file is
+right.
+
+${table(['Functions', 'What shows that any choice is right'], choices.map(([what, lists]) => [rows(lists), what]))}
 `;
 
 if (process.argv[2] === '--write') writeFileSync(page, text);
@@ -323,4 +383,4 @@ if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
-console.log(`${count} functions with SIMD: ${done} are proven, ${some} are compared with exact models.`);
+console.log(`${count} functions with SIMD: ${done} are proven, ${compared} are compared with exact models, ${rest} have neither, ${copied} only copy, and ${chosen} only choose.`);
