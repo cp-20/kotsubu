@@ -38,7 +38,7 @@ IN, OUT = 0x100000, 0x130000
 # Everything that exists twice, or that is in assembly: the macro, or the function
 # around it. Each one is part of a function in twins.c.
 VERSIONS = {
-    'zlib-reader.c': {'COPY_ENTRIES', 'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
+    'zlib-reader.c': {'COPY_ENTRIES', 'START', 'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
     'vp8l-symbols.c': {'start_of', 'value_for'},
     'jpeg-lanes.h': {'lane_word', 'lanes_rounds'},
     'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK', 'FEW_FIRST', 'FEW_NEXT'},
@@ -370,7 +370,7 @@ for fault, reason in enumerate((None, READS, READS, WRITES, WRITES, WRITES, RESU
 
 # ---- zlib-reader.c ----
 
-TABLES = ('tokens', 64, 11), ('litlen_table', 32, 11), ('distance_table', 32, 8), ('size_table', 32, 7)
+TABLES = ('tokens', 64, 11), ('distance_table', 32, 8), ('size_table', 32, 7)
 
 
 @pair('IN_ZLIB', *((table, bits) for table, (_, _, most) in enumerate(TABLES) for bits in range(most)))
@@ -397,8 +397,11 @@ def token_loop(m):
     out, used = pointer(m, 'out'), m.unknown('used', 3)
     # There is memory behind it.
     m.known.append(z3.ULE(out, z3.BitVecVal((1 << 32) - 4 * 32, 32)))
-    m.write(IN + 24, [m.unknown('in', 32), out, z3.ZeroExt(29, used)], 32)
-    return IN, m.unknown('limit', 32)
+    # The input is an object in memory, and the limit is a place in it.
+    start, limit = m.unknown('in', 32), m.unknown('limit', 32)
+    m.known += [z3.UGE(start, FIRST), z3.ULE(start, z3.BitVecVal((1 << 32) - (1 << 28) - 64, 32)), z3.ULE(limit, 1 << 28)]
+    m.write(IN + 24, [start, out, z3.ZeroExt(29, used)], 32)
+    return IN, limit
 
 
 # ---- jpeg-lanes.h ----

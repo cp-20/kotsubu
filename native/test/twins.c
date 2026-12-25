@@ -27,7 +27,6 @@ PROVE void
 variables(void)
 {
 	KEEP(tokens);
-	KEEP(litlen_table);
 	KEEP(distance_table);
 	KEEP(size_table);
 }
@@ -38,13 +37,12 @@ twice(int table, int bits)
 {
 	switch (table) {
 	case 0: tokens_twice(bits); break;
-	case 1: litlen_twice(bits); break;
-	case 2: distance_twice(bits); break;
+	case 1: distance_twice(bits); break;
 	default: size_twice(bits);
 	}
 }
 
-/* As in read_tokens() */
+/* As in read_with() */
 #define DROP(n) (bits >>= (n) & 63, have -= (n))
 
 typedef struct { uint64_t bits, have, entry; const uint8_t *in; uint8_t *out; uint32_t at; } State;
@@ -54,7 +52,8 @@ PROVE void
 token_step(State *s, int more)
 {
 	uint64_t bits = s->bits, have = s->have, entry;
-	const uint8_t *in = s->in;
+	const uint8_t *const input = 0;
+	size_t in = START(input) + (size_t) s->in;
 	uint8_t *out = s->out;
 	uint32_t at;
 	LOOK_AT_TOKEN();
@@ -64,7 +63,7 @@ token_step(State *s, int more)
 	s->bits = bits;
 	s->have = have;
 	s->entry = entry;
-	s->in = in;
+	s->in = (const uint8_t *) (in - START(input));
 	s->out = out;
 	s->at = at;
 }
@@ -78,6 +77,8 @@ token_loop(State *s, size_t limit)
 	z.place = ZLIB_IN_PART;
 	z.at = 0;
 	z.used = s->at;
+	z.state = CODES;
+	z.last = 0;
 	size_t done = 0;
 	const int ok = read_tokens(&z, s->in, limit, s->out, &done, 1);
 	s->in += z.at;

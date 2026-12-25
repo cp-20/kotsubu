@@ -9,9 +9,9 @@
 enum {
 	ZLIB_HISTORY = 32768,      /* how far back a match can start */
 	/* The last steps can pass the stop by so many bytes, and copying a match
-	 * writes up to 31 more. So the buffer needs ZLIB_SLACK bytes behind it. */
+	 * writes up to 63 more. So the buffer needs ZLIB_SLACK bytes behind it. */
 	ZLIB_OVER = 305,
-	ZLIB_SLACK = ZLIB_OVER + 31,
+	ZLIB_SLACK = ZLIB_OVER + 63,
 	ZLIB_MOST = 1 << 28,       /* bytes of a part of the input, or of the output */
 	/* The most that a step of the innermost loops reads, and the start of a
 	 * block: that has at most 17 + 19 * 3 + 318 * 7 bits, and 7 more for a run. */
@@ -38,13 +38,11 @@ typedef struct {
 	int waits;                     /* for the next part */
 	int state;
 	/* The current block: is it the last one, how many bytes are left if it
-	 * isn't compressed, the bits of all codewords, and how much output comes
-	 * before a table of tokens */
+	 * isn't compressed, and the bits of all codewords */
 	int last;
 	unsigned stored;
 	int litlen, distances;
 	uint8_t sizes[ZLIB_LITLEN + ZLIB_DISTANCES];
-	size_t early;
 } ZlibReader;
 
 /* What is true for a reader between two calls: `at` is inside of the part or

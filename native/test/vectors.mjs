@@ -99,7 +99,7 @@ const tested = {
     'jpeg-wide.c': 'load store usual_samples',
   }],
   zlib: ['The bytes that zlib-ng decompresses', {
-    'zlib-reader.c': 'copy read_tokens',
+    'zlib-reader.c': 'copy copy_behind read_sizes read_with sort_symbols',
   }],
 };
 

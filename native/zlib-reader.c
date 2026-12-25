@@ -5,50 +5,47 @@
 #include "simd.h"
 
 enum {
-	MAIN_BITS = 11, DISTANCE_BITS = 8, SIZE_BITS = 7, MAX_BITS = 15,
+	TOKEN_BITS = 11, DISTANCE_BITS = 8, SIZE_BITS = 7, MAX_BITS = 15,
 	LITERALS = 256, SYMBOLS = 288, DISTANCES = 32,
 	/* Longer codes continue in a second table. These are the largest
 	 * sizes for any code, from the program enough of zlib. */
-	LITLEN_ROOM = 2342, DISTANCE_ROOM = 402, SIZE_ROOM = 1 << SIZE_BITS,
-	TOKEN_BITS = 11,
+	LITLEN_ROOM = 294, DISTANCE_ROOM = 146, SIZE_ROOM = 1 << SIZE_BITS,
 	/* A match in a token has one vector at most, and doesn't overlap itself. */
 	TOKEN_BYTES = 16,
-	/* A block gets the table of tokens after so much output. Those which
-	 * end earlier would not make up for it. */
-	TOKENS_FROM = 512,
 };
 
-/* Entries of both tables. The first six bits are how many bits a symbol has
- * together with its extra bits. The rest is, for
+/* Entries of the tables for distances, and of the second one for literals and
+ * lengths. The first six bits are how many bits a symbol has together with its
+ * extra bits. The rest is, for
  * - a literal: LITERAL, and the byte from bit 8.
  * - a length: where its extra bits start from bit 8, a mask for them from
  *   bit 13, and the base from bit 18.
  * - a distance: where its extra bits start from bit 8, the base from bit 13,
  *   and how many extra bits it has from bit 28.
- * - a second table: SECOND, its bits from bit 8, and its first index from
- *   bit 16. */
+ * - a part of the second table: SECOND, its bits from bit 8, and its first
+ *   index from bit 16. */
 #define LITERAL 0x80000000u
 enum { SECOND = 1 << 6, STOP = 1 << 7 };      /* the end of the block, or no code */
 
-/* A token is what one look-up in another table can tell: a complete match, or
- * one or two literals. An entry has
+/* A token is what one look-up tells: a complete match, or one or two literals.
+ * An entry has
  * - the number of all bits from bit 0, with the extra bits of the distance
  * - how many bytes come out, from bit 8
  * - a mask for the extra bits from bit 16, and where they start from bit 32
  * - the least distance from bit 48, or WORDS and the literals.
- * All other matches are RARE. Then, this is about their length alone, and the
- * least length is at bit 48. All numbers are 0 if its codeword is too long,
- * and for what is no match either. */
-enum { RARE = 1 << 6, WORDS = 1 << 7 };
+ * Everything else is RARE. For other matches, this is about their length alone,
+ * and the least length is at bit 48. If that's 0, bits 8 and 9 tell what it is:
+ * END of the block, LONG for a codeword that goes on in the second table (its
+ * first index is at bit 16, and its bits at bit 32), or no codeword. */
+enum { RARE = 1 << 6, WORDS = 1 << 7, END = 1 << 8, LONG = 2 << 8, KINDS = 3 << 8 };
 
 /* The tables for the current block of one reader. A fixed address makes each
  * look-up faster. */
 static const void *owner;
-static uint32_t litlen_table[LITLEN_ROOM], distance_table[DISTANCE_ROOM];
-static unsigned litlen_size, distance_size;    /* with the second tables */
-static size_t reach;                   /* how far back its matches can start */
-static int has_tokens;
 static uint64_t tokens[(1 << TOKEN_BITS) + 2] __attribute__((aligned(16)));
+static uint32_t distance_table[1 << DISTANCE_BITS], litlen_more[LITLEN_ROOM], distance_more[DISTANCE_ROOM];
+static unsigned litlen_size, distance_size;    /* of the second tables */
+static size_t reach;                   /* how far back the matches of this block can start */
 
 /* What they are made of: the symbols of each code, sorted by the length of
  * their codewords, and those codewords. Symbols with n bits end at the index
@@ -59,12 +56,12 @@ static uint16_t litlen_end[MAX_BITS + 1], litlen_symbol[SORTED], litlen_word[SYM
 static uint16_t distance_end[MAX_BITS + 1], distance_symbol[SORTED], distance_word[DISTANCES];
 static uint16_t size_end[MAX_BITS + 1], size_symbol[SORTED], size_word[SIZES];
 static uint32_t size_table[SIZE_ROOM];
-/* For the tokens: where the literals with n bits end in the sorted symbols,
- * and all lengths which fit into a token, with their extra bits as a part of
- * the codewords */
+/* For the tokens: where the literals with n bits end in the sorted symbols. And
+ * all lengths which fit into a token, by their bits. The extra bits are a part
+ * of the codeword here, and the length is one more than `less`. */
 static uint16_t literal_end[TOKEN_BITS + 1];
-static struct { unsigned word, bits, length; } usual[TOKEN_BYTES];
-static int usual_count;
+static struct { uint16_t word; uint8_t less; } fits[TOKEN_BITS][TOKEN_BYTES];
+static uint8_t fit_count[TOKEN_BITS];
 
 /* What the innermost loops rely on, as they don't check it for each symbol:
  * - The second tables are inside of the table.
@@ -76,11 +73,11 @@ static int usual_count;
 	((e) & (LITERAL | STOP) || LENGTH_RIGHT((e) >> 18, (e) >> 13 & 31)))
 #define DISTANCE_RIGHT(e, most) (!((e) & SECOND) && ((e) & 63) <= (most) && \
 	((e) & STOP || (((e) >> 13 & 0x7fff) >= 1 && ((e) >> 13 & 0x7fff) + (1u << ((e) >> 28)) - 1 <= reach)))
-#define SECOND_RIGHT(e, bits, most, size) (((e) & 63) == (bits) && ((e) >> 8 & 31) <= (most) && \
-	(e) >> 16 >= 1 << (bits) && ((e) >> 16) + (1 << ((e) >> 8 & 31)) <= (size))
-#define LITLEN_FIRST(e) ((e) & SECOND ? SECOND_RIGHT(e, MAIN_BITS, 4, litlen_size) : LITLEN_RIGHT(e, 16))
-#define DISTANCE_FIRST(e) ((e) & SECOND ? SECOND_RIGHT(e, DISTANCE_BITS, 7, distance_size) : DISTANCE_RIGHT(e, 21))
-#define TOKEN_RIGHT(e) ((e) & RARE ? ((e) & 63) <= 16 && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
+#define SECOND_RIGHT(start, bits, most, size) ((bits) <= (most) && (start) + (1u << (bits)) <= (size))
+#define DISTANCE_FIRST(e) ((e) & SECOND ? ((e) & 63) == DISTANCE_BITS && SECOND_RIGHT((e) >> 16, (e) >> 8 & 31, 7, distance_size) : DISTANCE_RIGHT(e, 21))
+#define RARE_RIGHT(e) ((e) >> 48 ? ((e) & 63) <= 16 && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
+	((e) & KINDS) == LONG ? SECOND_RIGHT((uint32_t) (e) >> 16, (e) >> 32 & 31, 4, litlen_size) : ((e) & 63) <= TOKEN_BITS)
+#define TOKEN_RIGHT(e) ((e) & RARE ? RARE_RIGHT(e) : \
 	((e) & 63) <= 24 && ((e) >> 8 & 31) >= 1 && ((e) >> 8 & 31) <= TOKEN_BYTES && \
 	((e) & WORDS || ((e) >> 48) + ((e) >> 16 & 0xffff) <= reach))
 /* That these tables are right as far as they are complete. The first ones grow
@@ -90,24 +87,22 @@ anything(any);
 anything(litlen_k);
 anything(distance_k);
 #define LOWEST(bits) (any & ((1 << (bits)) - 1))
-#define LITLEN_UP_TO(bits) LITLEN_FIRST(litlen_table[LOWEST(bits)])
 #define DISTANCE_UP_TO(bits) (reach <= ZLIB_HISTORY && DISTANCE_FIRST(distance_table[LOWEST(bits)]))
 #define TOKENS_UP_TO(bits) (reach <= ZLIB_HISTORY && TOKEN_RIGHT(tokens[LOWEST(bits)]))
-#define LITLEN_REST(end) (litlen_size >= 1 << MAIN_BITS && litlen_size <= LITLEN_ROOM && \
-	whichever(litlen_k, (int) (end) - (1 << MAIN_BITS), LITLEN_RIGHT(litlen_table[(1 << MAIN_BITS) + litlen_k], 9)))
-#define DISTANCE_REST(end) (distance_size >= 1 << DISTANCE_BITS && distance_size <= DISTANCE_ROOM && \
-	whichever(distance_k, (int) (end) - (1 << DISTANCE_BITS), DISTANCE_RIGHT(distance_table[(1 << DISTANCE_BITS) + distance_k], 20)))
-#define LITLEN_TABLE_RIGHT (LITLEN_UP_TO(MAIN_BITS) && LITLEN_REST(litlen_size))
-#define DISTANCE_TABLE_RIGHT (DISTANCE_UP_TO(DISTANCE_BITS) && DISTANCE_REST(distance_size))
-#define TOKENS_RIGHT TOKENS_UP_TO(TOKEN_BITS)
+#define LITLEN_MORE(end) (litlen_size <= LITLEN_ROOM && whichever(litlen_k, (int) (end), LITLEN_RIGHT(litlen_more[litlen_k], 9)))
+#define DISTANCE_MORE(end) (distance_size <= DISTANCE_ROOM && whichever(distance_k, (int) (end), DISTANCE_RIGHT(distance_more[distance_k], 20)))
+#define SIZE_RIGHT(e) (!((e) & RUN) || (((e) >> 20 & 15) >= 3 && ((e) >> 20 & 15) <= 11))
+#define SIZES_UP_TO(bits) SIZE_RIGHT(size_table[LOWEST(bits)])
+#define TOKENS_RIGHT (TOKENS_UP_TO(TOKEN_BITS) && LITLEN_MORE(litlen_size))
+#define DISTANCE_TABLE_RIGHT (DISTANCE_UP_TO(DISTANCE_BITS) && DISTANCE_MORE(distance_size))
 #define ORDERED(end, n) every(end##_n, MAX_BITS, end[end##_n] <= end[end##_n + 1] && end[end##_n + 1] <= (n))
 #define CODES_RIGHT (ORDERED(litlen_end, SYMBOLS) && ORDERED(distance_end, DISTANCES))
-#define TOKEN_TABLES has_tokens, whole(tokens), whole(literal_end), whole(usual), usual_count
+#define TOKEN_TABLES whole(tokens), whole(literal_end), whole(fits), whole(fit_count), whole(litlen_word)
 /* What changes with the tables, and what is always true about them */
-#define ZLIB_TABLES pointer(owner), reach, litlen_size, whole(litlen_table), whole(litlen_end), whole(litlen_symbol), whole(litlen_word), \
-	distance_size, whole(distance_table), whole(distance_end), whole(distance_symbol), whole(distance_word), \
+#define ZLIB_TABLES pointer(owner), reach, litlen_size, whole(litlen_more), whole(litlen_end), whole(litlen_symbol), \
+	distance_size, whole(distance_table), whole(distance_more), whole(distance_end), whole(distance_symbol), whole(distance_word), \
 	whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), TOKEN_TABLES
-#define ZLIB_TABLES_RIGHT (!owner || (CODES_RIGHT && LITLEN_TABLE_RIGHT && DISTANCE_TABLE_RIGHT && (!has_tokens || TOKENS_RIGHT)))
+#define ZLIB_TABLES_RIGHT (!owner || (CODES_RIGHT && DISTANCE_TABLE_RIGHT && TOKENS_RIGHT))
 #include "zlib-reader.h"
 
 enum { HEAD, BLOCK, STORED, CODES, DONE };     /* ZlibReader.state */
@@ -151,7 +146,7 @@ static const uint32_t lengths[SYMBOLS - LITERALS] = {
 	STOP, L(3, 0), L(4, 0), L(5, 0), L(6, 0), L(7, 0), L(8, 0), L(9, 0), L(10, 0),
 	L(11, 1), L(13, 1), L(15, 1), L(17, 1), L(19, 2), L(23, 2), L(27, 2), L(31, 2),
 	L(35, 3), L(43, 3), L(51, 3), L(59, 3), L(67, 4), L(83, 4), L(99, 4), L(115, 4),
-	L(131, 5), L(163, 5), L(195, 5), L(227, 5), L(258, 0),
+	L(131, 5), L(163, 5), L(195, 5), L(227, 5), L(258, 0), STOP, STOP,
 };
 #undef L
 #define D(base, extra) ((uint32_t) (extra) | (uint32_t) (base) << 13 | (uint32_t) (extra) << 28)
@@ -163,20 +158,31 @@ static const uint32_t distances[DISTANCES] = {
 };
 #undef D
 
-/* read_symbols keeps the next bits above two others. */
+/* Look-ups in the tables that these entries are for find the next bits above two
+ * others. */
 enum { SCALE = 2 };
 
-/* The entry of a symbol, if its codeword has so many bits in this table */
+/* The entry of a symbol, if its codeword has so many bits in this table. For the
+ * third code, that is a number of bits from bit 8. Other symbols are a RUN: a
+ * mask for the extra bits from bit 8, how many there are from bit 16, and the
+ * least length from bit 20. AGAIN is a run of the last number, others are zeros. */
+enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 INLINE uint32_t
 size_entry(unsigned symbol, unsigned bits)
+PROMISE(
+	needs(bits >= 1 && bits <= SIZE_BITS)
+	writes()
+	gives(SIZE_RIGHT(returned))
+)
 {
-	return symbol << 8 | bits;
+	return bits | (symbol < 16 ? symbol << 8 : RUN | (symbol == 16 ? AGAIN | 3 << 20 | 2 << 16 | 3 << 8 :
+		symbol == 17 ? 3 << 20 | 3 << 16 | 7 << 8 : 11 << 20 | 7 << 16 | 127 << 8));
 }
 
 INLINE uint32_t
 litlen_entry(unsigned symbol, unsigned bits)
 PROMISE(
-	needs(bits >= 1 && bits <= MAIN_BITS)
+	needs(bits >= 1 && bits <= MAX_BITS - TOKEN_BITS)
 	writes()
 	gives(LITLEN_RIGHT(returned, bits + 5))
 )
@@ -224,13 +230,14 @@ PROMISE(
 }
 
 /* Sort the symbols of a code. Returns whether it is complete. Only one for a
- * single symbol may be incomplete, with a codeword of one bit.
+ * single symbol may be incomplete, with a codeword of one bit. This reads the
+ * sizes 32 at a time.
  * Proof: unwind sort_symbols.0:16 */
 STEP int
 sort_symbols(uint16_t *end, uint16_t *symbol, const uint8_t *sizes, int n)
 PROMISE(
 	needs(object(end, sizeof(uint16_t) * (MAX_BITS + 1)) && object(symbol, sizeof(uint16_t) * SORTED))
-	needs(n >= 0 && n <= SYMBOLS && object(sizes, n))
+	needs(n >= 0 && n <= SYMBOLS && object(sizes, (n + 31) / 32 * 32))
 	writes(whole(end), whole(symbol))
 	gives(ORDERED(end, n))
 )
@@ -244,12 +251,18 @@ PROMISE(
 		end[i] = end[i - 1] + count[i];
 		space = space * 2 + count[i];
 	}
-	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(next), whole(symbol))
-	{
-		const int size = sizes[i] & MAX_BITS;
-		if (size)
-			symbol[next[size]++ & (SORTED - 1)] = i;
+	for (int i = 0; i < n; i += 32)
+	LOOP(writes(i, whole(next), whole(symbol)) keeps(i >= 0 && i <= (n + 31) / 32 * 32 && i % 32 == 0) lessens(n + 32 - i)) {
+#define USED(at) wasm_i8x16_bitmask(wasm_i8x16_gt(wasm_v128_load(sizes + (at)), wasm_i8x16_const_splat(0)))
+		uint32_t used = USED(i) | (uint32_t) USED(i + 16) << 16;
+#undef USED
+		if (n - i < 32)
+			used &= (1u << (n - i)) - 1;
+		for (; used; used &= used - 1)
+		LOOP(writes(used, whole(next), whole(symbol)) lessens(used)) {
+			const int k = i + __builtin_ctz(used);
+			symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k;
+		}
 	}
 	return space == 1 << MAX_BITS || !end[MAX_BITS] || (end[MAX_BITS] == 1 && end[1]);
 }
@@ -275,7 +288,25 @@ next_code(unsigned code, unsigned size)
 	LOOP(writes(i, whole(table)) keeps(i >= 0 && i <= size && __VA_ARGS__) lessens(size - i)) \
 		table[size + i] = table[i]
 #else
-#define COPY_ENTRIES(table, size, ...) memcpy(table + size, table, size * sizeof(*table))
+/* Tables start with 4 or 8 bytes. Few bytes are not worth a call of memcpy(). */
+STEP void
+copy_behind(void *table, size_t bytes)
+{
+	uint8_t *const from = table;
+	if (bytes >= 1024)
+		memcpy(from + bytes, from, bytes);
+	else if (bytes >= 16) {
+		size_t i = 0;
+		do
+			wasm_v128_store(from + bytes + i, wasm_v128_load(from + i));
+		while ((i += 16) < bytes);
+	}
+	else if (bytes == 8)
+		memcpy(from + 8, from, 8);
+	else
+		memcpy(from + 4, from, 4);
+}
+#define COPY_ENTRIES(table, size, ...) copy_behind(table, size * sizeof(*table))
 #endif
 /* One more bit for a table: the entries for both of its values are the same
  * at first. */
@@ -319,7 +350,6 @@ PROMISE( \
 	} \
 	return code; \
 }
-/* There are no second tables yet. */
 #define FIRST_TABLE(name, MOST, BITS, UP_TO, KNOWN, ...) \
 INLINE unsigned \
 name##_first(void) \
@@ -370,46 +400,47 @@ PROMISE(
 	return bits;
 }
 
-/* Append an empty table for so many bits. */
-#define APPEND(name, BITS, ROOM, UP_TO, REST) \
+/* Append an empty table for so many bits to the second one. */
+#define APPEND(name, BITS, ROOM, UP_TO, MORE) \
 INLINE void \
 name##_append(int bits) \
 PROMISE( \
 	needs(bits >= 1 && bits <= MAX_BITS - BITS && name##_size + (1u << bits) <= ROOM) \
-	needs(UP_TO(BITS) && REST(name##_size)) \
-	writes(whole(name##_table), name##_size) \
-	gives(UP_TO(BITS) && REST(name##_size) && name##_size == before(name##_size) + (1u << bits)) \
+	needs(UP_TO(BITS) && MORE(name##_size)) \
+	writes(whole(name##_more), name##_size) \
+	gives(UP_TO(BITS) && MORE(name##_size) && name##_size == before(name##_size) + (1u << bits)) \
 ) \
 { \
 	const unsigned end = name##_size + (1u << bits); \
 	for (unsigned i = name##_size; i < end; i++) \
 	LOOP( \
-		writes(i, whole(name##_table)) \
-		keeps(i >= name##_size && i <= end && UP_TO(BITS) && REST(i)) \
+		writes(i, whole(name##_more)) \
+		keeps(i >= name##_size && i <= end && UP_TO(BITS) && MORE(i)) \
 		lessens(end - i) \
 	) \
-		name##_table[i] = STOP | 1; \
+		name##_more[i] = STOP | 1; \
 	name##_size = end; \
 }
-/* The longer codewords with the same first bits share a second table. */
-#define SECOND_TABLES(name, MOST, BITS, ROOM, UP_TO, REST, ...) \
+/* The longer codewords with the same first bits share a part of the second
+ * table. LINK(start, bits) is the entry for it in the first one. */
+#define SECOND_TABLE(name, MOST, BITS, ROOM, UP_TO, MORE, first, LINK, ...) \
 STEP int \
 name##_second(unsigned code) \
 PROMISE( \
-	needs(ORDERED(name##_end, MOST) && UP_TO(BITS) && REST(name##_size)) \
-	writes(whole(name##_table), name##_size, whole(name##_word), ##__VA_ARGS__) \
-	gives(UP_TO(BITS) && REST(name##_size)) \
+	needs(ORDERED(name##_end, MOST) && UP_TO(BITS) && MORE(name##_size)) \
+	writes(whole(first), whole(name##_more), name##_size, whole(name##_word), ##__VA_ARGS__) \
+	gives(UP_TO(BITS) && MORE(name##_size)) \
 ) \
 { \
 	const unsigned mask = (1 << BITS) - 1; \
-	unsigned start = 1 << BITS, bits = 0, prefix = ~0u; \
+	unsigned start = 0, bits = 0, prefix = ~0u; \
 	int length = BITS + 1; \
 	for (int i = name##_end[BITS]; i < name##_end[MAX_BITS]; i++) \
 	LOOP( \
-		writes(i, code, start, bits, prefix, length, whole(name##_table), name##_size, whole(name##_word), ##__VA_ARGS__) \
+		writes(i, code, start, bits, prefix, length, whole(first), whole(name##_more), name##_size, whole(name##_word), ##__VA_ARGS__) \
 		keeps(i >= 0 && i <= MOST && length > BITS && length <= MAX_BITS && bits <= MAX_BITS - BITS) \
-		keeps(start >= 1 << BITS && start <= name##_size && (prefix == ~0u || start + (1u << bits) <= name##_size)) \
-		keeps(UP_TO(BITS) && REST(name##_size)) \
+		keeps(start <= name##_size && (prefix == ~0u || start + (1u << bits) <= name##_size)) \
+		keeps(UP_TO(BITS) && MORE(name##_size)) \
 		lessens(MOST - i) \
 	) \
 	{ \
@@ -423,39 +454,227 @@ PROMISE( \
 			if (start + (1u << bits) > ROOM) \
 				return 0; \
 			name##_append(bits); \
-			name##_table[prefix] = SECOND | BITS | bits << 8 | start << 16; \
+			first[prefix] = LINK(start, bits); \
 		} \
 		const uint32_t entry = name##_entry(name##_symbol[i], length - BITS); \
 		name##_word[i] = code; \
 		for (unsigned k = code >> BITS; k < 1u << bits; k += 1u << (length - BITS)) \
 		LOOP( \
-			writes(k, whole(name##_table)) \
-			keeps(UP_TO(BITS) && REST(name##_size)) \
+			writes(k, whole(name##_more)) \
+			keeps(UP_TO(BITS) && MORE(name##_size)) \
 			lessens(k < 1u << bits ? (1u << bits) - k : 0) \
 		) \
-			name##_table[start + k] = entry; \
+			name##_more[start + k] = entry; \
 		code = next_code(code, 1u << length); \
 	} \
 	return 1; \
 }
 
-#define NOTHING(...) 1
-TWICE(size, size_table, SIZE_BITS, NOTHING)
-LEVEL(size, SIZES, SIZE_BITS, NOTHING)
-FIRST_TABLE(size, SIZES, SIZE_BITS, NOTHING, 1)
-
-TWICE(litlen, litlen_table, MAIN_BITS, LITLEN_UP_TO)
-LEVEL(litlen, SYMBOLS, MAIN_BITS, LITLEN_UP_TO)
-FIRST_TABLE(litlen, SYMBOLS, MAIN_BITS, LITLEN_UP_TO, 1)
-APPEND(litlen, MAIN_BITS, LITLEN_ROOM, LITLEN_UP_TO, LITLEN_REST)
-SECOND_TABLES(litlen, SYMBOLS, MAIN_BITS, LITLEN_ROOM, LITLEN_UP_TO, LITLEN_REST)
+TWICE(size, size_table, SIZE_BITS, SIZES_UP_TO)
+LEVEL(size, SIZES, SIZE_BITS, SIZES_UP_TO)
+FIRST_TABLE(size, SIZES, SIZE_BITS, SIZES_UP_TO, 1)
 
 /* Entries stay right when `reach` grows. */
 TWICE(distance, distance_table, DISTANCE_BITS, DISTANCE_UP_TO)
 LEVEL(distance, DISTANCES, DISTANCE_BITS, DISTANCE_UP_TO, reach)
 FIRST_TABLE(distance, DISTANCES, DISTANCE_BITS, DISTANCE_UP_TO, reach <= ZLIB_HISTORY, reach)
-APPEND(distance, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_REST)
-SECOND_TABLES(distance, DISTANCES, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_REST, reach)
+APPEND(distance, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE)
+#define DISTANCE_LINK(start, bits) (SECOND | DISTANCE_BITS | (bits) << 8 | (start) << 16)
+SECOND_TABLE(distance, DISTANCES, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE, distance_table, DISTANCE_LINK, reach)
+
+/* ---- Tokens ---- */
+
+/* The next bits are above three others when a token is looked up. */
+enum { TOKEN_SCALE = 3 };
+
+INLINE uint64_t
+token(unsigned flags, unsigned bits, unsigned extra, unsigned value, unsigned length)
+PROMISE(
+	needs(bits >= 1 && bits <= TOKEN_BITS && extra <= 13 && value < 1 << 16 && length <= TOKEN_BYTES)
+	needs(flags == RARE ? extra <= 5 && value >= 1 && value + (1 << extra) - 1 <= 258 :
+		length >= 1 && (flags == WORDS || (!flags && value + (1 << extra) - 1 <= reach)))
+	writes()
+	gives(TOKEN_RIGHT(returned) && (flags != WORDS || (returned & WORDS && !(returned & RARE))))
+)
+{
+	return flags | (bits + extra) | length << 8 | ((1u << extra) - 1) << 16 |
+		(uint64_t) (bits + TOKEN_SCALE) << 32 | (uint64_t) value << 48;
+}
+
+#define LITERALS_RIGHT every(literal_n, TOKEN_BITS + 1, literal_end[literal_n] <= SYMBOLS)
+
+/* The next functions write the tokens which have exactly so many bits, those of
+ * a distance not counted. This one is for single symbols, first the literals.
+ * It returns the next codeword. */
+static unsigned
+put_symbols(unsigned code, int bits)
+PROMISE(
+	needs(bits >= 1 && bits <= TOKEN_BITS && CODES_RIGHT && LITERALS_RIGHT)
+	needs(TOKENS_UP_TO(bits))
+	writes(TOKEN_TABLES)
+	gives(TOKENS_UP_TO(bits) && LITERALS_RIGHT)
+)
+{
+	const int end = litlen_end[bits], mask = (1 << bits) - 1;
+	int i = litlen_end[bits - 1];
+	for (; i < end && litlen_symbol[i] < LITERALS; i++)
+	LOOP(
+		writes(i, code, whole(tokens), whole(litlen_word))
+		keeps(i >= 0 && i <= SYMBOLS && TOKENS_UP_TO(bits))
+		lessens(SYMBOLS - i)
+	)
+	{
+		litlen_word[i] = code;
+		tokens[code & mask] = token(WORDS, bits, 0, litlen_symbol[i], 1);
+		code = next_code(code, 1u << bits);
+	}
+	literal_end[bits] = i;
+	for (; i < end; i++)
+	LOOP(
+		writes(i, code, whole(tokens), whole(fits), whole(fit_count))
+		keeps(i >= 0 && i <= SYMBOLS && TOKENS_UP_TO(bits))
+		lessens(SYMBOLS - i)
+	)
+	{
+		const uint32_t entry = lengths[litlen_symbol[i] & (SYMBOLS - LITERALS - 1)];
+		const unsigned extra = entry & 31, first = bits + extra, least = entry >> 18;
+		if (entry & STOP)
+			tokens[code & mask] = RARE | bits | (litlen_symbol[i] == LITERALS ? END : 0);
+		else {
+			tokens[code & mask] = token(RARE, bits, extra, least, 0);
+			for (unsigned k = 0; first < TOKEN_BITS && k < 1u << extra && least + k <= TOKEN_BYTES; k++)
+			LOOP(
+				writes(k, whole(fits), whole(fit_count))
+				keeps(k <= 32)
+				lessens(32 - k)
+			)
+			{
+				const int n = fit_count[first]++ & (TOKEN_BYTES - 1);
+				fits[first][n].word = code | k << bits;
+				fits[first][n].less = least + k - 1;
+			}
+		}
+		code = next_code(code, 1u << bits);
+	}
+	return code;
+}
+
+/* Two literals. The codeword of the first one has `first` bits. */
+static void
+put_pairs(int bits, int first)
+PROMISE(
+	needs(first >= 1 && first < bits && bits <= TOKEN_BITS && CODES_RIGHT && LITERALS_RIGHT)
+	needs(TOKENS_UP_TO(bits))
+	writes(whole(tokens))
+	gives(TOKENS_UP_TO(bits))
+)
+{
+	const int rest = bits - first, from = litlen_end[rest - 1], to = literal_end[rest], end = literal_end[first];
+	if (from >= to)
+		return;
+	for (int a = litlen_end[first - 1]; a < end; a++)
+	LOOP(
+		writes(a, whole(tokens))
+		keeps(a >= 0 && a <= SYMBOLS && TOKENS_UP_TO(bits))
+		lessens(SYMBOLS - a)
+	)
+		for (int b = from; b < to; b++)
+		LOOP(
+			writes(b, whole(tokens))
+			keeps(b >= 0 && b <= SYMBOLS && TOKENS_UP_TO(bits))
+			lessens(SYMBOLS - b)
+		)
+			tokens[(litlen_word[a] | litlen_word[b] << first) & ((1 << bits) - 1)] =
+				token(WORDS, bits, 0, (litlen_symbol[a] & 255) | (litlen_symbol[b] & 255) << 8, 2);
+}
+
+/* A length and a distance. The length with its extra bits has `first` bits. */
+static void
+put_matches(int bits, int first)
+PROMISE(
+	needs(first >= 1 && first < bits && bits <= TOKEN_BITS && CODES_RIGHT)
+	needs(TOKENS_UP_TO(bits))
+	writes(whole(tokens))
+	gives(TOKENS_UP_TO(bits))
+)
+{
+	const int rest = bits - first, end = distance_end[rest], count = fit_count[first];
+	if (!count)
+		return;
+	for (int b = distance_end[rest - 1]; b < end; b++)
+	LOOP(
+		writes(b, whole(tokens))
+		keeps(b >= 0 && b <= DISTANCES && TOKENS_UP_TO(bits))
+		lessens(DISTANCES - b)
+	)
+	{
+		const uint32_t entry = distances[distance_symbol[b] & (DISTANCES - 1)];
+		const unsigned distance = entry >> 13 & 0x7fff, extra = entry >> 28;
+		if (entry & STOP || distance + (1u << extra) - 1 > reach)
+			continue;
+		for (int a = 0; a < count; a++)
+		LOOP(
+			writes(a, whole(tokens))
+			keeps(a >= 0 && a <= count && TOKENS_UP_TO(bits))
+			lessens(count - a)
+		)
+		{
+			const unsigned word = fits[first][a & (TOKEN_BYTES - 1)].word;
+			const unsigned length = (fits[first][a & (TOKEN_BYTES - 1)].less & (TOKEN_BYTES - 1)) + 1;
+			if (length <= distance)
+				tokens[(word | (unsigned) distance_word[b] << first) & ((1 << bits) - 1)] = token(0, bits, extra, distance, length);
+		}
+	}
+}
+
+/* Like the other tables, this one is doubled for each further bit. */
+TWICE(tokens, tokens, TOKEN_BITS, TOKENS_UP_TO)
+
+/* The tables for distances have to be there. This returns the first codeword
+ * which is longer than that of a token. */
+STEP unsigned
+build_tokens(void)
+PROMISE(
+	needs(CODES_RIGHT && reach <= ZLIB_HISTORY)
+	writes(TOKEN_TABLES)
+	gives(TOKENS_UP_TO(TOKEN_BITS))
+)
+{
+	unsigned code = 0;
+	/* No codeword has fewer bits. */
+	int least = 1;
+	memset(literal_end, 0, sizeof(literal_end));
+	memset(fit_count, 0, sizeof(fit_count));
+	tokens[0] = RARE;
+	for (int bits = 1; bits <= TOKEN_BITS; bits++)
+	LOOP(
+		writes(bits, code, least, TOKEN_TABLES)
+		keeps(bits >= 1 && bits <= TOKEN_BITS + 1 && least >= 1 && least <= bits)
+		keeps(TOKENS_UP_TO(bits - 1) && LITERALS_RIGHT)
+		lessens(TOKEN_BITS + 1 - bits)
+	)
+	{
+		tokens_twice(bits - 1);
+		code = put_symbols(code, bits);
+		if (!litlen_end[bits])
+			least = bits + 1;
+		for (int first = least; first < bits; first++)
+		LOOP(
+			writes(first, whole(tokens))
+			keeps(first >= 1 && first <= TOKEN_BITS + 1 && TOKENS_UP_TO(bits))
+			lessens(TOKEN_BITS + 1 - first)
+		)
+		{
+			put_pairs(bits, first);
+			put_matches(bits, first);
+		}
+	}
+	return code;
+}
+
+APPEND(litlen, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE)
+#define LITLEN_LINK(start, bits) (RARE | LONG | (uint64_t) (start) << 16 | (uint64_t) (bits) << 32)
+SECOND_TABLE(litlen, SYMBOLS, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE, tokens, LITLEN_LINK)
 
 /* Build the tables for the block of this reader. Returns 0 if its codes are
  * not right. */
@@ -470,196 +689,18 @@ PROMISE(
 {
 	owner = NULL;
 	reach = 0;
-	litlen_size = 1 << MAIN_BITS;
-	distance_size = 1 << DISTANCE_BITS;
+	litlen_size = distance_size = 0;
 	if (!sort_symbols(litlen_end, litlen_symbol, z->sizes, z->litlen) ||
 		!sort_symbols(distance_end, distance_symbol, z->sizes + z->litlen, z->distances))
 		return 0;
-	const unsigned litlen = litlen_first(), distance = distance_first();
-	if ((litlen_end[MAIN_BITS] < litlen_end[MAX_BITS] && !litlen_second(litlen)) ||
-		(distance_end[DISTANCE_BITS] < distance_end[MAX_BITS] && !distance_second(distance)))
+	const unsigned distance = distance_first();
+	if (distance_end[DISTANCE_BITS] < distance_end[MAX_BITS] && !distance_second(distance))
 		return 0;
-	has_tokens = 0;
+	const unsigned litlen = build_tokens();
+	if (litlen_end[TOKEN_BITS] < litlen_end[MAX_BITS] && !litlen_second(litlen))
+		return 0;
 	owner = z;
 	return 1;
-}
-
-/* ---- Tokens ---- */
-
-/* read_tokens keeps the next bits above three others. */
-enum { TOKEN_SCALE = 3 };
-
-INLINE uint64_t
-token(unsigned flags, unsigned bits, unsigned extra, unsigned value, unsigned length)
-PROMISE(
-	needs(bits >= 1 && bits <= TOKEN_BITS && extra <= 13 && value < 1 << 16 && length <= TOKEN_BYTES)
-	needs(flags == RARE ? extra <= 5 && value + (1 << extra) - 1 <= 258 :
-		length >= 1 && (flags == WORDS || (!flags && value + (1 << extra) - 1 <= reach)))
-	writes()
-	gives(TOKEN_RIGHT(returned) && (flags != WORDS || (returned & WORDS && !(returned & RARE))))
-)
-{
-	return flags | (bits + extra) | length << 8 | ((1u << extra) - 1) << 16 |
-		(uint64_t) (bits + TOKEN_SCALE) << 32 | (uint64_t) value << 48;
-}
-
-#define USUAL_RIGHT (usual_count >= 0 && usual_count <= TOKEN_BYTES && every(usual_n, TOKEN_BYTES, usual_n >= usual_count || \
-	(usual[usual_n].bits >= 1 && usual[usual_n].bits < 32 && usual[usual_n].length >= 1 && usual[usual_n].length <= TOKEN_BYTES)))
-#define LITERALS_RIGHT every(literal_n, TOKEN_BITS + 1, literal_end[literal_n] <= SYMBOLS)
-
-/* The next functions write the tokens which have exactly so many bits. This
- * one is for single symbols, first the literals. */
-static void
-put_symbols(int bits)
-PROMISE(
-	needs(bits >= 1 && bits <= TOKEN_BITS && CODES_RIGHT && USUAL_RIGHT && LITERALS_RIGHT)
-	needs(TOKENS_UP_TO(bits))
-	writes(TOKEN_TABLES)
-	gives(TOKENS_UP_TO(bits))
-	gives(USUAL_RIGHT && LITERALS_RIGHT)
-)
-{
-	const int end = litlen_end[bits], mask = (1 << bits) - 1;
-	int i = litlen_end[bits - 1];
-	for (; i < end && litlen_symbol[i] < LITERALS; i++)
-	LOOP(
-		writes(i, whole(tokens))
-		keeps(i >= 0 && i <= SYMBOLS)
-		keeps(TOKENS_UP_TO(bits))
-		lessens(SYMBOLS - i)
-	)
-		tokens[litlen_word[i] & mask] = token(WORDS, bits, 0, litlen_symbol[i], 1);
-	literal_end[bits] = i;
-	for (; i < end; i++)
-	LOOP(
-		writes(i, whole(tokens), whole(usual), usual_count)
-		keeps(i >= 0 && i <= SYMBOLS && USUAL_RIGHT)
-		keeps(TOKENS_UP_TO(bits))
-		lessens(SYMBOLS - i)
-	)
-	{
-		const int s = litlen_symbol[i];
-		if (s <= LITERALS || s >= 286)
-			continue;
-		const unsigned word = litlen_word[i], extra = lengths[s - LITERALS] & 31, length = lengths[s - LITERALS] >> 18;
-		tokens[word & mask] = token(RARE, bits, extra, length, 0);
-		for (unsigned k = 0; k < 1u << extra && length + k <= TOKEN_BYTES && usual_count < TOKEN_BYTES; k++)
-		LOOP(
-			writes(k, whole(usual), usual_count)
-			keeps(k <= 32 && USUAL_RIGHT)
-			lessens(32 - k)
-		)
-		{
-			usual[usual_count].word = word | k << bits;
-			usual[usual_count].bits = bits + extra;
-			usual[usual_count++].length = length + k;
-		}
-	}
-}
-
-/* Two literals */
-static void
-put_pairs(int bits)
-PROMISE(
-	needs(bits >= 1 && bits <= TOKEN_BITS && CODES_RIGHT && LITERALS_RIGHT)
-	needs(TOKENS_UP_TO(bits))
-	writes(whole(tokens))
-	gives(TOKENS_UP_TO(bits))
-)
-{
-	const int mask = (1 << bits) - 1;
-	for (int first = 1; first < bits; first++)
-	LOOP(
-		writes(first, whole(tokens))
-		keeps(first >= 1 && first <= bits)
-		keeps(TOKENS_UP_TO(bits))
-		lessens(bits - first)
-	)
-		for (int a = litlen_end[first - 1]; a < literal_end[first]; a++)
-		LOOP(
-			writes(a, whole(tokens))
-			keeps(a >= 0 && a <= SYMBOLS)
-			keeps(TOKENS_UP_TO(bits))
-			lessens(SYMBOLS - a)
-		)
-		{
-			const uint64_t entry = token(WORDS, bits, 0, litlen_symbol[a], 2);
-			for (int b = litlen_end[bits - first - 1]; b < literal_end[bits - first]; b++)
-			LOOP(
-				writes(b, whole(tokens))
-				keeps(b >= 0 && b <= SYMBOLS)
-				keeps(TOKENS_UP_TO(bits))
-				lessens(SYMBOLS - b)
-			)
-				tokens[(litlen_word[a] | litlen_word[b] << first) & mask] = entry | (uint64_t) litlen_symbol[b] << 56;
-		}
-}
-
-/* A length and a distance */
-static void
-put_matches(int bits)
-PROMISE(
-	needs(bits >= 1 && bits <= TOKEN_BITS && CODES_RIGHT && USUAL_RIGHT)
-	needs(TOKENS_UP_TO(bits))
-	writes(whole(tokens))
-	gives(TOKENS_UP_TO(bits))
-)
-{
-	for (int a = 0; a < usual_count; a++)
-	LOOP(
-		writes(a, whole(tokens))
-		keeps(a >= 0 && a <= usual_count)
-		keeps(TOKENS_UP_TO(bits))
-		lessens(usual_count - a)
-	)
-	{
-		const unsigned word = usual[a].word, first = usual[a].bits, length = usual[a].length;
-		const int rest = bits - first;
-		if (rest <= 0)
-			continue;
-		for (int b = distance_end[rest - 1]; b < distance_end[rest]; b++)
-		LOOP(
-			writes(b, whole(tokens))
-			keeps(b >= 0 && b <= DISTANCES)
-			keeps(TOKENS_UP_TO(bits))
-			lessens(DISTANCES - b)
-		)
-		{
-			const uint32_t entry = distances[distance_symbol[b] & 31];
-			const unsigned distance = entry >> 13 & 0x7fff, extra = entry >> 28;
-			if (length <= distance && distance + (1u << extra) - 1 <= reach)
-				tokens[(word | (unsigned) distance_word[b] << first) & ((1 << bits) - 1)] = token(0, bits, extra, distance, length);
-		}
-	}
-}
-
-/* Like the other tables, this one is doubled for each further bit. */
-TWICE(tokens, tokens, TOKEN_BITS, TOKENS_UP_TO)
-
-STEP void
-build_tokens(void)
-PROMISE(
-	needs(CODES_RIGHT && reach <= ZLIB_HISTORY)
-	writes(TOKEN_TABLES)
-	gives(TOKENS_RIGHT && has_tokens)
-)
-{
-	memset(literal_end, 0, sizeof(literal_end));
-	usual_count = 0;
-	tokens[0] = RARE;
-	for (int bits = 1; bits <= TOKEN_BITS; bits++)
-	LOOP(
-		writes(bits, TOKEN_TABLES)
-		keeps(bits >= 1 && bits <= TOKEN_BITS + 1 && TOKENS_UP_TO(bits - 1) && USUAL_RIGHT && LITERALS_RIGHT)
-		lessens(TOKEN_BITS + 1 - bits)
-	)
-	{
-		tokens_twice(bits - 1);
-		put_symbols(bits);
-		put_pairs(bits);
-		put_matches(bits);
-	}
-	has_tokens = 1;
 }
 
 /* ---- Blocks ---- */
@@ -686,12 +727,6 @@ PROMISE(needs(object(p, 8)) writes())
 	return x;
 }
 
-INLINE uint64_t
-rotate_right(uint64_t x, unsigned n)
-{
-	return x >> (n & 63) | x << (-n & 63);
-}
-
 /* Drop the lowest bits. Only the last six bits of `used` count. Those above
  * hold garbage. */
 #define DROP(n) (bits >>= (n) & 63, used += (n))
@@ -699,6 +734,76 @@ rotate_right(uint64_t x, unsigned n)
 /* The next bits of a head, at least 57 of them, and n of those */
 #define REFILL() (at += used >> 3, used &= 7, bits = load64(in + at) >> used)
 #define TAKE(n) ({ const unsigned t_ = bits & ((1u << (n)) - 1); DROP(n); t_; })
+
+/* Proof: choose */
+INLINE uint32_t
+size_at(uint32_t bits)
+PROMISE(
+	needs(SIZES_UP_TO(SIZE_BITS) && choose(any, bits & (SIZE_ROOM - 1)))
+	writes()
+	gives(SIZE_RIGHT(returned))
+)
+{
+	return size_table[bits & (SIZE_ROOM - 1)];
+}
+
+/* Read the numbers of bits of n codewords. `place` is how many bits of the input
+ * come before them. Returns how many come before the rest, or 0 for an error.
+ * No block has more than `left` bytes. A run can write up to 144 bytes more. */
+STEP size_t
+read_sizes(const uint8_t *in, size_t left, size_t place, uint8_t *sizes, int n)
+PROMISE(
+	needs(object(in, ZLIB_HEAD) && n >= 1 && n <= ZLIB_LITLEN + ZLIB_DISTANCES && object(sizes, n + 144))
+	needs(place >= 1 && place <= 81 && SIZES_UP_TO(SIZE_BITS))
+	writes(whole(sizes))
+	gives(returned == 0 || (returned >= place && returned <= place + 7 * n))
+)
+{
+	size_t at = place / 8;
+	unsigned used = place % 8;
+	int i = 0;
+	while (i < n)
+	LOOP(
+		writes(i, at, used, whole(sizes))
+		keeps(i >= 0 && i < n + 144 && at < ZLIB_HEAD && used < 64 && 8 * at + used >= place && 8 * at + used <= place + 7 * i)
+		keeps(i <= n || 8 * at + used <= place + 7 * n + 14)
+		lessens(i < n ? n - i : 0)
+	)
+	{
+		if (at > left)
+			return 0;
+		at += used >> 3;
+		used &= 7;
+		uint64_t bits = load64(in + at) >> used;
+		/* At least 57 bits are there, and each step takes up to 14. */
+		do
+		LOOP(
+			writes(i, used, bits, whole(sizes))
+			keeps(i >= entered(i) && i < n && used <= 43 && 8 * at + used >= place && 8 * at + used <= place + 7 * i)
+			lessens(n - i)
+		)
+		{
+			const uint32_t entry = size_at(bits);
+			DROP(entry & 7);
+			if (!(entry & (RUN | STOP))) {
+				sizes[i++] = entry >> 8;
+				continue;
+			}
+			if (entry & STOP || (entry & AGAIN && !i))
+				return 0;
+			const int run = (entry >> 20 & 15) + (bits & (entry >> 8 & 127));
+			const vec same = wasm_i8x16_splat(entry & AGAIN ? sizes[i - 1] : 0);
+			DROP(entry >> 16 & 7);
+			wasm_v128_store(sizes + i, same);
+			_Pragma("clang loop unroll(disable)")
+			for (int k = 16; k < run; k += 16)
+			LOOP(writes(k, whole(sizes)) keeps(k >= 16 && k <= 144 && k % 16 == 0) lessens(144 - k))
+				wasm_v128_store(sizes + i + k, same);
+			i += run;
+		} while (i < n && used <= 64 - 7 - 14);
+	}
+	return i == n ? 8 * at + used : 0;
+}
 
 /* Read what a block starts with. It may reach past the end of the input,
  * where it finds zeros, or return 0 for an error there. */
@@ -708,7 +813,7 @@ PROMISE(
 	needs(READS(z, part) && z->at <= z->end && z->end <= ZLIB_MOST && z->at + ZLIB_HEAD <= READABLE(z) && ZLIB_SIZES(z))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)), z->early)
+	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(z->used < 8 && z->at >= before(z->at) && z->at - before(z->at) < ZLIB_HEAD)
 	gives(BITS_BEFORE(z) > 8 * before(z->at) + before(z->used))
@@ -722,7 +827,7 @@ PROMISE(
 	uint64_t bits;
 	size_t at = 0;
 	unsigned used = z->used;
-	uint8_t sizes[ZLIB_LITLEN + ZLIB_DISTANCES + 138];
+	uint8_t sizes[ZLIB_LITLEN + ZLIB_DISTANCES + 144];
 	int ok = 0, litlen = ZLIB_LITLEN, distant = ZLIB_DISTANCES;
 	REFILL();
 	z->last = TAKE(1);
@@ -750,7 +855,7 @@ PROMISE(
 		const int listed = 4 + TAKE(4), n = litlen + distant;
 		if (litlen > 286)
 			goto done;
-		memset(sizes, 0, SIZES);
+		memset(sizes, 0, 32);
 		for (int i = 0; i < listed; i++)
 		LOOP(
 			writes(i, at, used, bits, bytes(sizes, sizeof(sizes)))
@@ -764,42 +869,11 @@ PROMISE(
 		if (!sort_symbols(size_end, size_symbol, sizes, SIZES))
 			goto done;
 		size_first();
-		for (int i = 0; i < n;)
-		LOOP(
-			writes(i, at, used, bits, bytes(sizes, sizeof(sizes)))
-			keeps(i >= 0 && i <= n && used < 64 && at < ZLIB_HEAD && 8 * at + used <= z->used + 74 + 7 * i && 8 * at + used > z->used)
-			lessens(n - i)
-		)
-		{
-			if (at > left)
-				goto done;
-			REFILL();
-			/* Each symbol has at most 14 bits. */
-			for (int k = 0; k < 4 && i < n; k++)
-			LOOP(
-				writes(k, i, used, bits, bytes(sizes, sizeof(sizes)))
-				keeps(k >= 0 && k <= 4 && i >= entered(i) + k && i <= n && used <= 7 + 14 * k &&
-					8 * at + used <= z->used + 74 + 7 * i && 8 * at + used > z->used)
-				lessens(4 - k)
-			)
-			{
-				const unsigned entry = size_table[bits & (SIZE_ROOM - 1)], symbol = entry >> 8;
-				if (entry & STOP)
-					goto done;
-				DROP(entry & 7);
-				if (symbol < 16) {
-					sizes[i++] = symbol;
-					continue;
-				}
-				if (symbol == 16 && !i)
-					goto done;
-				const int run = symbol == 16 ? 3 + TAKE(2) : symbol == 17 ? 3 + TAKE(3) : 11 + TAKE(7);
-				memset(sizes + i, symbol == 16 ? sizes[i - 1] : 0, run);
-				i += run;
-				if (i > n)
-					goto done;
-			}
-		}
+		const size_t place = read_sizes(in, left, 8 * at + used, sizes, n);
+		if (!place)
+			goto done;
+		at = place / 8;
+		used = place % 8;
 		/* The end of the block needs a code. */
 		if (!sizes[LITERALS])
 			goto done;
@@ -808,7 +882,6 @@ PROMISE(
 	memcpy(z->sizes, sizes, sizeof(z->sizes));
 	z->litlen = litlen;
 	z->distances = distant;
-	z->early = TOKENS_FROM;
 	ok = own_tables(z);
 done:
 	z->at += at + (used >> 3);
@@ -818,74 +891,75 @@ done:
 #undef REFILL
 #undef TAKE
 
-/* For matches which overlap themselves within a vector: which of its bytes to
- * repeat for each distance, and how far the next vector is, a multiple of it */
-static const uint8_t repeated[16][16] __attribute__((aligned(16))) = {
-#define R(d) { 0, 1 % d, 2 % d, 3 % d, 4 % d, 5 % d, 6 % d, 7 % d, 8 % d, 9 % d, \
-	10 % d, 11 % d, 12 % d, 13 % d, 14 % d, 15 % d }
-	{ 0 }, R(1), R(2), R(3), R(4), R(5), R(6), R(7), R(8), R(9), R(10), R(11), R(12), R(13), R(14), R(15),
+/* For matches which overlap themselves within a vector: which bytes to repeat
+ * for each distance, in the first vector and in the second one. Those from 16
+ * on repeat nothing. And how far the next vector is with the bytes of the first
+ * one, a multiple of the distance. */
+static const uint8_t repeated[17][2][16] __attribute__((aligned(16))) = {
+#define V(d, i) (i) % d, (i + 1) % d, (i + 2) % d, (i + 3) % d, (i + 4) % d, (i + 5) % d, (i + 6) % d, (i + 7) % d
+#define R(d) { { V(d, 0), V(d, 8) }, { V(d, 16), V(d, 24) } }
+	{ { 0 } }, R(1), R(2), R(3), R(4), R(5), R(6), R(7), R(8), R(9), R(10), R(11), R(12), R(13), R(14), R(15), R(16),
 #undef R
+#undef V
 };
 static const uint8_t steps[16] = { 0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15 };
 
-/* Copy a match. This writes up to 31 bytes more. */
+/* Copy a match. This writes up to 63 bytes more. Most have up to 32 bytes. For
+ * those, there is no branch, because nothing foretells the distance. */
 INLINE void
 copy(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
-	needs(distance >= 1 && distance <= ZLIB_HISTORY && length >= 1 && length <= 258 && object(from, distance + length + 31))
-	writes(bytes(from + distance, length + 31))
+	needs(distance >= 1 && distance <= ZLIB_HISTORY && length >= 1 && length <= 258 && object(from, distance + length + 63))
+	writes(bytes(from + distance, length + 63))
 )
 {
 	uint8_t *const start = from + distance, *out = start;
 	const uint8_t *const end = start + length;
+	if (__builtin_expect(length <= 32, 1)) {
+		const uint8_t (*const places)[16] = repeated[distance < 16 ? distance : 16];
+		wasm_v128_store(out, pick(wasm_v128_load(from), wasm_v128_load(places[0])));
+		wasm_v128_store(out + 16, pick(wasm_v128_load(distance < 16 ? out : from + 16), wasm_v128_load(places[1])));
+		return;
+	}
 	if (distance >= 16) {
 		const uint8_t *in = from;
 		_Pragma("clang loop unroll(disable)")
 		do
 		LOOP(
-			writes(in, out, bytes(start, length + 31))
+			writes(in, out, bytes(start, length + 63))
 			keeps(together(in, from) && together(out, from) && moved(in, from) + distance == moved(out, from))
 			keeps(moved(out, from) >= distance && moved(out, from) < distance + length)
-			lessens(distance + length + 32 - moved(out, from))
+			lessens(distance + length + 64 - moved(out, from))
 		)
 		{
 			remember(in, from);
 			remember(out, from);
 			wasm_v128_store(out, wasm_v128_load(in));
 			wasm_v128_store(out + 16, wasm_v128_load(in + 16));
-			out += 32;
-			in += 32;
+			wasm_v128_store(out + 32, wasm_v128_load(in + 32));
+			wasm_v128_store(out + 48, wasm_v128_load(in + 48));
+			out += 64;
+			in += 64;
 		} while (out < end);
 		return;
 	}
-	const vec pattern = pick(wasm_v128_load(from), wasm_v128_load(repeated[distance]));
+	const vec pattern = pick(wasm_v128_load(from), wasm_v128_load(repeated[distance][0]));
 	const unsigned step = steps[distance];
 	_Pragma("clang loop unroll(disable)")
 	do
 	LOOP(
-		writes(out, bytes(start, length + 31))
+		writes(out, bytes(start, length + 63))
 		keeps(together(out, from) && moved(out, from) >= distance && moved(out, from) < distance + length)
-		lessens(distance + length + 16 - moved(out, from))
+		lessens(distance + length + 32 - moved(out, from))
 	)
 	{
 		remember(out, from);
 		wasm_v128_store(out, pattern);
-	} while ((out += step) < end);
+		wasm_v128_store(out + step, pattern);
+	} while ((out += 2 * step) < end);
 }
 
 /* Look-ups for the next bits, which are above two others. Proof: choose */
-INLINE uint32_t
-litlen_at(uint32_t bits)
-PROMISE(
-	needs(LITLEN_TABLE_RIGHT && choose(any, bits >> SCALE & ((1 << MAIN_BITS) - 1)))
-	writes()
-	gives(LITLEN_FIRST(returned))
-)
-{
-	return litlen_table[bits >> SCALE & ((1 << MAIN_BITS) - 1)];
-}
-
-/* Proof: choose */
 INLINE uint32_t
 distance_at(uint32_t bits)
 PROMISE(
@@ -898,149 +972,113 @@ PROMISE(
 }
 
 /* The rest of a longer codeword. `first` is what the first table has for it. */
-#define SECOND_INDEX(first, bits) (((first) >> 16) + ((bits) >> SCALE & ((1u << ((first) >> 8 & 31)) - 1)))
-
-/* Proof: choose */
-INLINE uint32_t
-more_litlen(uint32_t first, uint32_t bits)
-PROMISE(
-	needs(LITLEN_TABLE_RIGHT && choose(litlen_k, SECOND_INDEX(first, bits) - (1 << MAIN_BITS)))
-	needs(first & SECOND && LITLEN_FIRST(first))
-	writes()
-	gives(LITLEN_RIGHT(returned, 9))
-)
-{
-	return litlen_table[SECOND_INDEX(first, bits)];
-}
+#define DISTANCE_INDEX(first, bits) (((first) >> 16) + ((bits) >> SCALE & ((1u << ((first) >> 8 & 31)) - 1)))
+#define LITLEN_INDEX(first, bits) (((uint32_t) (first) >> 16) + ((bits) >> SCALE & ((1u << ((first) >> 32 & 31)) - 1)))
 
 /* Proof: choose */
 INLINE uint32_t
 more_distance(uint32_t first, uint32_t bits)
 PROMISE(
-	needs(DISTANCE_TABLE_RIGHT && choose(distance_k, SECOND_INDEX(first, bits) - (1 << DISTANCE_BITS)))
+	needs(DISTANCE_TABLE_RIGHT && choose(distance_k, DISTANCE_INDEX(first, bits)))
 	needs(first & SECOND && DISTANCE_FIRST(first))
 	writes()
 	gives(DISTANCE_RIGHT(returned, 20))
 )
 {
-	return distance_table[SECOND_INDEX(first, bits)];
+	return distance_more[DISTANCE_INDEX(first, bits)];
 }
 
-/* Decode until the output reaches stop, the input reaches the limit, or the
- * block ends. A step reads ZLIB_STEP bytes at most. Returns 0 for an error. */
-STEP int
-read_symbols(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
+/* Proof: choose */
+INLINE uint32_t
+more_litlen(uint64_t first, uint32_t bits)
 PROMISE(
-	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit))
-	needs(z->state == CODES && LITLEN_TABLE_RIGHT)
-	needs(DISTANCE_TABLE_RIGHT)
+	needs(TOKENS_RIGHT && choose(litlen_k, LITLEN_INDEX(first, bits)))
+	needs(first & RARE && !(first >> 48) && (first & KINDS) == LONG && TOKEN_RIGHT(first))
+	writes()
+	gives(LITLEN_RIGHT(returned, 9))
+)
+{
+	return litlen_more[LITLEN_INDEX(first, bits)];
+}
+
+/* Find the next symbol without a table, bit by bit. Returns the number of its
+ * bits from bit 16, and the symbol. No codeword is like the last symbol. */
+STEP uint32_t
+find_symbol(uint32_t bits, const uint16_t *end, const uint16_t *symbol)
+PROMISE(
+	needs(object(end, sizeof(uint16_t) * (MAX_BITS + 1)) && ORDERED(end, SYMBOLS) && object(symbol, sizeof(uint16_t) * SORTED))
+	writes()
+	gives(returned >> 16 <= MAX_BITS)
+)
+{
+	/* The first codeword with so many bits, as a number */
+	unsigned code = 0, first = 0;
+	for (int size = 1; size <= MAX_BITS; size++)
+	LOOP(
+		writes(size, bits, code, first)
+		keeps(size >= 1 && size <= MAX_BITS + 1)
+		lessens(MAX_BITS + 1 - size)
+	)
+	{
+		code = code * 2 + (bits & 1);
+		bits >>= 1;
+		first *= 2;
+		const unsigned count = end[size] - end[size - 1];
+		if (code - first < count)
+			return (uint32_t) size << 16 | symbol[(end[size - 1] + code - first) & (SORTED - 1)];
+		first += count;
+	}
+	return SYMBOLS - 1;
+}
+
+/* Read a single symbol, near the end of the input. */
+STEP int
+read_symbol(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done)
+PROMISE(
+	needs(READS(z, part) && z->at < ZLIB_MOST && z->at + 8 <= READABLE(z))
+	needs(object(done, sizeof(size_t)) && *done <= ZLIB_MOST + ZLIB_OVER && object(buffer, *done + 258 + 63))
+	needs(z->state == CODES && CODES_RIGHT)
 	writes(z->at, z->used, z->state, *done, whole(buffer))
-	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
-	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
+	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= before(z->at) + 7)
+	gives(*done >= before(*done) && *done <= before(*done) + 258)
 	gives(z->state == CODES ? !returned || *done > before(*done) : z->state == DONE || z->state == BLOCK)
 )
 {
-	const uint8_t *const input = INPUT(z, part), *const last = input + limit, *in = input + z->at;
-	uint8_t *out = buffer + *done;
-	const uint8_t *const end = buffer + stop;
+	uint64_t bits = load64(INPUT(z, part) + z->at) >> z->used;
 	unsigned used = z->used;
+	uint8_t *const out = buffer + *done;
+	uint32_t found = find_symbol(bits, litlen_end, litlen_symbol);
+	const unsigned symbol = found & 0xffff;
 	int ok = 1;
-	/* The two lowest bits are garbage. At least 57 others are left at first. */
-	uint64_t bits;
-#define REFILL() (in += (used & 63) >> 3, used &= 7, bits = rotate_right(load64(in), used - SCALE))
-	/* Every look-up waits for the one before. In V8, 32-bit shifts take
-	 * one instruction less than others, so this doesn't wait for DROP. */
-#define DROP_AND(LOOK_UP) ({ \
-	const uint32_t next_ = LOOK_UP((uint32_t) bits >> (entry & 31)); \
-	DROP(entry); \
-	next_; \
-})
-#define PUT_LITERAL() do { \
-	*out++ = entry >> 8; \
-	entry = DROP_AND(litlen_at); \
-} while (0)
-
-	REFILL();
-	uint32_t entry = litlen_at(bits);
-	for (;;)
-	LOOP(
-		writes(in, out, used, bits, entry, whole(buffer))
-		keeps(together(in, input) && moved(in, input) >= z->at && moved(in, input) <= limit + 6)
-		keeps(together(out, buffer) && moved(out, buffer) >= *done && moved(out, buffer) < stop)
-		keeps(used < 8 && 8 * moved(in, input) + used >= BITS_BEFORE(z) && LITLEN_FIRST(entry))
-		lessens(stop - moved(out, buffer))
-	)
-	{
-		remember(in, input);
-		remember(out, buffer);
-		/* An entry is read before a refill, so it doesn't wait for that. */
-		if ((int32_t) entry < 0) {
-			PUT_LITERAL();
-			if ((int32_t) entry < 0) {
-				PUT_LITERAL();
-				if ((int32_t) entry < 0) {
-					PUT_LITERAL();
-					if ((int32_t) entry < 0)
-						PUT_LITERAL();
-					goto next;
-				}
-			}
-		}
-		if (__builtin_expect(entry & (SECOND | STOP), 0)) {
-			if (entry & SECOND) {
-#define MORE(bits) more_litlen(entry, bits)
-				entry = DROP_AND(MORE);
-#undef MORE
-				if ((int32_t) entry < 0) {
-					PUT_LITERAL();
-					goto next;
-				}
-			}
-			if (entry & STOP) {
-				DROP(entry);
-				ok = entry >> 8 != 0;
-				z->state = z->last ? DONE : BLOCK;
-				break;
-			}
-		}
-		const unsigned length = (entry >> 18) + ((uint32_t) bits >> (entry >> 8 & 31) & (entry >> 13 & 31));
-		entry = DROP_AND(distance_at);
-		REFILL();
-		if (__builtin_expect(entry & (SECOND | STOP), 0)) {
-			if (entry & SECOND) {
-#define MORE(bits) more_distance(entry, bits)
-				entry = DROP_AND(MORE);
-#undef MORE
-			}
-			if (entry & STOP) {
-				ok = 0;
-				break;
-			}
-		}
-		const unsigned distance = (entry >> 13 & 0x7fff) + ((uint32_t) bits >> (entry >> 8 & 31) & ((1u << (entry >> 28)) - 1));
-		DROP(entry);
-		entry = litlen_at(bits);
-		if (__builtin_expect(distance > (size_t) (out - buffer), 0)) {
-			ok = 0;
-			break;
-		}
-		copy(out - distance, distance, length);
-		out += length;
-	next:
-		if (out >= end || in >= last)
-			break;
-		REFILL();
+	DROP(found >> 16);
+	if (symbol < LITERALS) {
+		*out = symbol;
+		++*done;
 	}
-	remember(in, input);
-	remember(out, buffer);
-	z->at = in + ((used & 63) >> 3) - input;
+	else if (symbol == LITERALS)
+		z->state = z->last ? DONE : BLOCK;
+	else if (symbol >= 286)
+		ok = 0;
+	else {
+		const uint32_t entry = lengths[symbol - LITERALS];
+		const unsigned length = (entry >> 18) + (bits & (entry >> 13 & 31));
+		DROP(entry & 31);
+		found = find_symbol(bits, distance_end, distance_symbol);
+		DROP(found >> 16);
+		const uint32_t far = (found & 0xffff) < DISTANCES ? distances[found & 0xffff] : STOP;
+		const unsigned distance = (far >> 13 & 0x7fff) + (bits & ((1u << (far >> 28)) - 1));
+		if (far & STOP || distance > *done)
+			ok = 0;
+		else {
+			DROP(far >> 28);
+			copy(out - distance, distance, length);
+			*done += length;
+		}
+	}
+	z->at += used >> 3;
 	z->used = used & 7;
-	*done = out - buffer;
 	return ok;
 }
-#undef REFILL
-#undef DROP_AND
-#undef PUT_LITERAL
 
 /* The steps for the usual tokens have as few instructions as possible in
  * assembly. The tests with sanitizers and the proofs see what the C code does
@@ -1058,9 +1096,11 @@ PROMISE(
 	return tokens[at >> TOKEN_SCALE];
 }
 
+/* Where the input starts as a number for `in` */
+#define START(input) 0
 /* Add bytes above the bits which are left. All 61 bits are right then, but
  * those of incomplete bytes are not counted. */
-#define FILL() (bits |= load64(in) << (have & 63), in += ((have & 63) ^ 63) >> 3, have |= 56)
+#define FILL() (bits |= load64(input + in) << (have & 63), in += ((have & 63) ^ 63) >> 3, have |= 56)
 #define LOOK_AT_TOKEN() (at = (uint32_t) bits & ((1 << TOKEN_BITS) - 1) << TOKEN_SCALE, entry = token_at(at))
 #define PUT_TOKEN() do { \
 	const unsigned extra_ = (uint32_t) bits >> (entry >> 32 & 31) & (uint32_t) entry >> 16; \
@@ -1070,8 +1110,12 @@ PROMISE(
 	DROP(entry); \
 } while (0)
 #else
+/* V8 only needs one limit, and so one register, for all accesses which end at
+ * the same byte behind their address. So this is 8 less, and a load for 8
+ * bytes ends where one for a vector does. */
+#define START(input) ((size_t) (input) - 8)
 #define FILL() __asm__ volatile( \
-	GET "%[bits]\n" GET "%[in]\ni64.load 0:p2align=0\n" GET "%[have]\ni64.shl\ni64.or\n" SET "%[bits]\n" \
+	GET "%[bits]\n" GET "%[in]\ni64.load 8:p2align=0\n" GET "%[have]\ni64.shl\ni64.or\n" SET "%[bits]\n" \
 	GET "%[in]\n" GET "%[have]\ni32.wrap_i64\ni32.const 63\ni32.xor\ni32.const 3\ni32.shr_u\ni32.const 7\ni32.and\ni32.add\n" SET "%[in]\n" \
 	GET "%[have]\ni64.const 56\ni64.or\n" SET "%[have]\n" \
 	: [bits] "+r"(bits), [in] "+r"(in), [have] "+r"(have) : : "memory")
@@ -1099,42 +1143,37 @@ PROMISE(
 } while (0)
 #endif
 
-/* Like read_symbols, but this also stops in front of the end of the block.
- * No match may be able to start before the output does. A call for the rare
- * tokens would slow down the others: their variables had to be in memory. */
-STEP int
-read_tokens(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
-PROMISE(
-	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit) && *done >= reach)
-	needs(TOKENS_RIGHT)
-	needs(LITLEN_TABLE_RIGHT)
-	needs(DISTANCE_TABLE_RIGHT)
-	writes(z->at, z->used, *done, whole(buffer))
-	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
-	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
-)
+/* Decode until the output reaches stop, the input is close to the limit, or the
+ * block ends. A step reads ZLIB_STEP bytes at most. Returns 0 for an error. If
+ * no match can start before the output does, they don't need to be checked. A
+ * call for the rare tokens would slow down the others: their variables had to
+ * be in memory. And so does each further variable in the loop. */
+INLINE int
+read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop, const int checked)
 {
-	const uint8_t *const input = INPUT(z, part), *const last = input + limit, *in = input + z->at;
+	const uint8_t *const input = INPUT(z, part);
+	const size_t begin = START(input), last = begin + limit;
 	uint8_t *out = buffer + *done;
 	const uint8_t *const end = buffer + stop;
-	int ok = 1;
+	enum { FINE, AT_END, NO_CODE, TOO_FAR } how = FINE;
+	size_t in = begin + z->at + 1;
 	/* Three bits of garbage, and then the next ones. The last six bits of
 	 * `have` count both. Those above hold garbage. */
-	uint64_t bits = (uint64_t) (*in++ >> z->used) << TOKEN_SCALE, have = TOKEN_SCALE + 8 - z->used, entry;
+	uint64_t bits = (uint64_t) (input[z->at] >> z->used) << TOKEN_SCALE, have = TOKEN_SCALE + 8 - z->used, entry = 0;
 	uint32_t at;
 #undef DROP
 #define DROP(n) (bits >>= (n) & 63, have -= (n))
+#define EXTRA_OF(entry) ((uint32_t) bits >> ((entry) >> 32 & 31) & (uint32_t) (entry) >> 16)
 	FILL();
 	while (out < end && in < last)
 	LOOP(
-		writes(in, out, bits, have, entry, at, whole(buffer))
-		keeps(together(in, input) && moved(in, input) > z->at && moved(in, input) <= limit + 20)
+		writes(in, out, bits, have, entry, at, how, whole(buffer))
+		keeps(in > begin + z->at && in <= begin + limit + 20 && how == FINE)
 		keeps(together(out, buffer) && moved(out, buffer) >= *done && moved(out, buffer) <= stop + ZLIB_OVER)
-		keeps((have & 63) >= 8 && 8 * moved(in, input) + TOKEN_SCALE >= BITS_BEFORE(z) + (have & 63))
+		keeps((have & 63) >= 8 && 8 * (in - begin) + TOKEN_SCALE >= BITS_BEFORE(z) + (have & 63))
 		lessens(stop + ZLIB_OVER + 1 - moved(out, buffer))
 	)
 	{
-		remember(in, input);
 		remember(out, buffer);
 		/* A token has at most 24 bits, and a rare one 48. So there are
 		 * always enough of them for the next look-up. The processor
@@ -1144,6 +1183,10 @@ PROMISE(
 		if (__builtin_expect((uint32_t) entry & RARE, 0)) \
 			goto rare; \
 		BETWEEN; \
+		if (checked && !(entry & WORDS) & ((entry >> 48) + EXTRA_OF(entry) > (size_t) (out - buffer))) { \
+			how = TOO_FAR; \
+			break; \
+		} \
 		PUT_TOKEN()
 		TOKEN(FILL());
 		TOKEN();
@@ -1153,18 +1196,19 @@ PROMISE(
 		continue;
 	rare:
 		FILL();
-		unsigned length = (entry >> 48) + ((uint32_t) bits >> (entry >> 32 & 31) & (uint32_t) entry >> 16);
-		uint32_t symbol;
-		if (__builtin_expect(!length, 0)) {
-			symbol = litlen_at(bits >> (TOKEN_SCALE - SCALE));
-			if (symbol & SECOND) {
-				symbol = more_litlen(symbol, bits >> (TOKEN_SCALE - SCALE + MAIN_BITS));
-				if (symbol & STOP)
-					break;
-				DROP(MAIN_BITS);
-			}
-			if (symbol & STOP)
+		unsigned length = (entry >> 48) + EXTRA_OF(entry);
+		if (__builtin_expect(!(entry >> 48), 0)) {
+			if ((entry & KINDS) != LONG) {
+				how = entry & END ? AT_END : NO_CODE;
 				break;
+			}
+			const uint32_t symbol = more_litlen(entry, bits >> (TOKEN_SCALE - SCALE + TOKEN_BITS));
+			if (symbol & STOP) {
+				how = symbol >> 8 ? AT_END : NO_CODE;
+				entry = TOKEN_BITS + (symbol & 63);
+				break;
+			}
+			DROP(TOKEN_BITS);
 			if ((int32_t) symbol < 0) {
 				*out++ = symbol >> 8;
 				DROP(symbol & 63);
@@ -1175,58 +1219,82 @@ PROMISE(
 		}
 		else
 			DROP(entry & 63);
-		symbol = distance_at(bits >> (TOKEN_SCALE - SCALE));
+		uint32_t symbol = distance_at(bits >> (TOKEN_SCALE - SCALE));
 		if (__builtin_expect(symbol & (SECOND | STOP), 0)) {
 			if (symbol & SECOND) {
 				DROP(DISTANCE_BITS);
 				symbol = more_distance(symbol, bits >> (TOKEN_SCALE - SCALE));
 			}
 			if (symbol & STOP) {
-				ok = 0;
+				how = TOO_FAR;
 				break;
 			}
 		}
 		const unsigned distance = (symbol >> 13 & 0x7fff) +
 			((uint32_t) (bits >> (TOKEN_SCALE - SCALE)) >> (symbol >> 8 & 31) & ((1u << (symbol >> 28)) - 1));
+		if (checked && distance > (size_t) (out - buffer)) {
+			how = TOO_FAR;
+			break;
+		}
 		DROP(symbol & 63);
 		copy(out - distance, distance, length);
 		out += length;
 	}
-	remember(in, input);
 	remember(out, buffer);
+	/* What comes behind the stop has to wait, like the end of the block. */
+	const int over = how == AT_END && out < end, ok = how <= AT_END || (how == NO_CODE && out >= end);
+	if (over)
+		DROP(entry & 63);
 	/* These are left in front of `in`. */
 	const unsigned left = (have & 63) - TOKEN_SCALE;
-	z->at = in - (left + 7) / 8 - input;
+	z->at = in - (left + 7) / 8 - begin;
 	z->used = -left & 7;
+	if (over)
+		z->state = z->last ? DONE : BLOCK;
 	*done = out - buffer;
 	return ok;
 }
 #undef DROP
 
-/* Like read_symbols, but this may also stop somewhere else. */
+#define READS_TOKENS(...) \
+PROMISE( \
+	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit)) \
+	needs(z->state == CODES && TOKENS_RIGHT) \
+	needs(DISTANCE_TABLE_RIGHT __VA_ARGS__) \
+	writes(z->at, z->used, z->state, *done, whole(buffer)) \
+	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4) \
+	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER) \
+	gives(z->state == CODES || z->state == DONE || z->state == BLOCK) \
+)
+STEP int
+read_tokens(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
+READS_TOKENS(&& *done >= reach)
+{
+	return read_with(z, part, limit, buffer, done, stop, 0);
+}
+STEP int
+read_first_tokens(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
+READS_TOKENS()
+{
+	return read_with(z, part, limit, buffer, done, stop, 1);
+}
+
+/* The same with at least one symbol */
 static int
 read_codes(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
 	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit))
 	needs(z->state == CODES && owner == z && ZLIB_TABLES_RIGHT)
-	writes(z->at, z->used, z->state, z->early, *done, whole(buffer), TOKEN_TABLES)
+	writes(z->at, z->used, z->state, *done, whole(buffer))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(z->state == CODES ? !returned || *done > before(*done) || z->at > before(z->at) : z->state == DONE || z->state == BLOCK)
-	gives(ZLIB_TABLES_RIGHT)
 )
 {
-	/* How much has to come first */
-	const size_t start = *done, early = reach > start && reach - start > z->early ? reach - start : z->early;
-	if (early) {
-		const int ok = read_symbols(z, part, limit, buffer, done, early < stop - start ? start + early : stop);
-		z->early -= *done - start < z->early ? *done - start : z->early;
-		return ok;
-	}
-	if (!has_tokens)
-		build_tokens();
-	return read_tokens(z, part, limit, buffer, done, stop) &&
-		(*done >= stop || z->at >= limit || read_symbols(z, part, limit, buffer, done, *done + 1));
+	const size_t start = *done;
+	const int ok = start >= reach ? read_tokens(z, part, limit, buffer, done, stop) :
+		read_first_tokens(z, part, limit, buffer, done, stop < reach ? stop : reach);
+	return ok && (z->state != CODES || *done > start || z->at >= limit || read_symbol(z, part, buffer, done));
 }
 
 /* ---- The stream ---- */
@@ -1277,8 +1345,7 @@ PROMISE(
 enum { GOES_ON = -1 };
 
 /* What they need */
-#define STREAM(z, part, buffer, done, stop) (ZLIB_READER(z) && (z)->size <= ZLIB_MOST && object(part, (z)->size) && !(z)->waits && \
-	object(done, sizeof(size_t)) && (stop) <= ZLIB_MOST && *(done) <= (stop) + ZLIB_OVER && object(buffer, (stop) + ZLIB_SLACK) && \
+#define STREAM(z, part) (ZLIB_READER(z) && (z)->size <= ZLIB_MOST && object(part, (z)->size) && !(z)->waits && \
 	((z)->place != ZLIB_START_KEPT || (z)->at < (z)->seam) && OWNED(z))
 #define OWNED(z) ((z)->state != CODES || owner == (z))
 /* How they get closer to the end: with more output, with less input, or with a
@@ -1291,14 +1358,16 @@ enum { GOES_ON = -1 };
 /* Read the head of a block or one symbol, where the input can end within them.
  * Then this has to start again with more input. */
 static int
-read_carefully(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done, size_t stop)
+read_carefully(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done)
 PROMISE(
-	needs(STREAM(z, part, buffer, done, stop) && ZLIB_TABLES_RIGHT)
-	needs(z->state == BLOCK || (z->state == CODES && z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_STEP && *done < stop))
+	needs(STREAM(z, part) && ZLIB_TABLES_RIGHT)
+	needs(z->state == BLOCK || (z->state == CODES && z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_STEP))
+	needs(object(done, sizeof(size_t)) && *done <= ZLIB_MOST + ZLIB_OVER && object(buffer, *done + (z->state == CODES ? 258 + 63 : 63)))
 	writes(ZLIB_TABLES)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
 	gives(ZLIB_TABLES_RIGHT)
-	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= stop + ZLIB_OVER)
+	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= before(*done) + 258)
+	gives(before(z->state) == CODES || *done == before(*done))
 	gives(returned == GOES_ON ? OWNED(z) && CLOSER(z, done) : returned == ZLIB_ERROR || (returned == ZLIB_MORE && z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_HEAD))
 )
 {
@@ -1307,7 +1376,7 @@ PROMISE(
 	const size_t at = z->at, have = z->end - at, start = *done;
 	const unsigned used = z->used;
 	const int state = z->state;
-	const int ok = state == BLOCK ? read_head(z, part) : read_symbols(z, part, at + 1, buffer, done, stop);
+	const int ok = state == BLOCK ? read_head(z, part) : read_symbol(z, part, buffer, done);
 	if (z->at + (z->used > 0) <= z->end && (ok || have >= (state == BLOCK ? ZLIB_HEAD : ZLIB_STEP)))
 		return ok ? GOES_ON : ZLIB_ERROR;
 	z->at = at;
@@ -1320,7 +1389,8 @@ PROMISE(
 static int
 go_on(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
-	needs(STREAM(z, part, buffer, done, stop) && ZLIB_TABLES_RIGHT)
+	needs(STREAM(z, part) && ZLIB_TABLES_RIGHT)
+	needs(object(done, sizeof(size_t)) && stop <= ZLIB_MOST && *done <= stop + ZLIB_OVER && object(buffer, stop + ZLIB_SLACK))
 	writes(ZLIB_TABLES)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
 	gives(ZLIB_TABLES_RIGHT)
@@ -1354,9 +1424,9 @@ PROMISE(
 		if (z->place == ZLIB_START_KEPT || have >= ZLIB_STEP)
 			return read_codes(z, part, z->place == ZLIB_START_KEPT ? z->seam : z->end - ZLIB_STEP + 1, buffer, done, stop) ? GOES_ON : ZLIB_ERROR;
 		/* One symbol after the other */
-		return read_carefully(z, part, buffer, done, *done + 1);
+		return read_carefully(z, part, buffer, done);
 	case BLOCK:
-		return read_carefully(z, part, buffer, done, stop);
+		return read_carefully(z, part, buffer, done);
 	case STORED: {
 		size_t n = z->stored < have ? z->stored : have;
 		if (n > stop - *done)

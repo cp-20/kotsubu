@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-485 functions of Kotsubu use SIMD instructions. 228 of them are proven for all
-inputs, tests compare 217 with exact models, and 40 have neither.
+488 functions of Kotsubu use SIMD instructions. 228 of them are proven for all
+inputs, tests compare 220 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -65,7 +65,7 @@ which sanitizers can check.
 | [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients`<br>[vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`, `fill_entries`<br>[vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green`<br>[vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes`, `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
-| [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_tokens` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
+| [zlib-reader.c](../native/zlib-reader.c): `copy`, `copy_behind`, `read_sizes`, `read_with`, `sort_symbols` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
 
 ## Neither
 

@@ -98,41 +98,44 @@ reference(const uint8_t *in, size_t n, uint8_t *out, size_t *size, size_t *left)
 	return status == Z_STREAM_END;
 }
 
-/* What the first bits of an index tell, from the tables that have all codes.
- * They tell a symbol if its codeword is within these bits. */
+/* What the bits of an index tell, one symbol after the other. They tell a symbol
+ * if its codeword is within these bits. */
 static uint64_t
 expected_token(unsigned index)
 {
-	const uint32_t first = litlen_table[index & ((1 << MAIN_BITS) - 1)];
-	if (first & (SECOND | STOP))
-		return RARE;
-	const unsigned bits = first & 63;
-	if ((int32_t) first < 0) {
-		const unsigned a = first >> 8 & 255;
-		const uint32_t second = litlen_table[index >> bits];
-		const unsigned both = bits + (second & 63);
-		return (int32_t) second < 0 && both <= TOKEN_BITS ? token(WORDS, both, 0, a | (second & 0xff00), 2) : token(WORDS, bits, 0, a, 1);
+	const uint32_t first = find_symbol(index, litlen_end, litlen_symbol);
+	const unsigned bits = first >> 16, symbol = first & 0xffff;
+	if (!bits || bits > TOKEN_BITS)
+		return bits ? RARE | LONG : RARE;
+	if (symbol >= 286 || symbol == LITERALS)
+		return RARE | bits | (symbol == LITERALS ? END : 0);
+	if (symbol < LITERALS) {
+		const uint32_t second = find_symbol(index >> bits, litlen_end, litlen_symbol);
+		const unsigned both = bits + (second >> 16);
+		return second >> 16 && both <= TOKEN_BITS && (second & 0xffff) < LITERALS ?
+			token(WORDS, both, 0, symbol | (second & 0xff) << 8, 2) : token(WORDS, bits, 0, symbol, 1);
 	}
-	const unsigned extra = __builtin_popcount(first >> 13 & 31), length = (first >> 18) + (index >> (bits - extra) & (first >> 13 & 31));
-	const uint64_t rare = token(RARE, bits - extra, extra, first >> 18, 0);
-	if (bits >= TOKEN_BITS || length > TOKEN_BYTES)
+	const uint32_t entry = lengths[symbol - LITERALS];
+	const unsigned extra = entry & 31, length = (entry >> 18) + (index >> bits & (entry >> 13 & 31));
+	const uint64_t rare = token(RARE, bits, extra, entry >> 18, 0);
+	if (bits + extra >= TOKEN_BITS || length > TOKEN_BYTES)
 		return rare;
-	uint32_t second = distance_table[index >> bits & ((1 << DISTANCE_BITS) - 1)];
-	unsigned before = 0;
-	if (second & SECOND) {
-		before = DISTANCE_BITS;
-		second = distance_table[(second >> 16) + (index >> bits >> DISTANCE_BITS & ((1 << (second >> 8 & 31)) - 1))];
-	}
-	const unsigned more = second >> 28, all = bits + before + (second & 63) - more, distance = second >> 13 & 0x7fff;
-	return second & STOP || all > TOKEN_BITS || length > distance ? rare : token(0, all, more, distance, length);
+	const uint32_t second = find_symbol(index >> (bits + extra), distance_end, distance_symbol);
+	const unsigned all = bits + extra + (second >> 16);
+	if (!(second >> 16) || all > TOKEN_BITS || (second & 0xffff) >= 30)
+		return rare;
+	const uint32_t far = distances[second & 0xffff];
+	const unsigned distance = far >> 13 & 0x7fff;
+	return length > distance ? rare : token(0, all, far >> 28, distance, length);
 }
 
+/* The place of a longer codeword in the second table is checked by what comes out. */
 static void
 check_tokens(void)
 {
 	built++;
 	for (unsigned i = 0; i < 1 << TOKEN_BITS; i++)
-		if (tokens[i] != expected_token(i))
+		if ((tokens[i] & RARE && !(tokens[i] >> 48) && (tokens[i] & KINDS) == LONG ? RARE | LONG : tokens[i]) != expected_token(i))
 			fail("token %u: %016llx instead of %016llx", i, (unsigned long long) tokens[i], (unsigned long long) expected_token(i));
 }
 
@@ -187,11 +190,8 @@ decode(Decoder *d)
 	if (d->window && some(2) && d->next + 1 + d->window < stop)
 		stop = d->next + 1 + some(d->window);
 	const size_t start = d->next;
-	/* Use the tokens for small streams, too. */
-	if (some(2))
-		d->z->early = some(100);
 	d->status = zlib_read(d->z, d->part, d->size, d->buffer, &d->next, stop);
-	if (d->z == owner && d->z->state == CODES && has_tokens && !some(10))
+	if (d->z == owner && d->z->state == CODES && !some(10))
 		check_tokens();
 	if (d->status == ZLIB_FULL && d->next < stop)
 		fail("stops before the output is full");
