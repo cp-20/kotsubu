@@ -7,6 +7,7 @@ typedef struct {
 	uint32_t node;              /* the element that shows it */
 	uint32_t at, length;        /* where its file is */
 	int width, height;          /* as it is shown */
+	uint32_t scans;             /* of a JPEG file, or 0 */
 } Embedded;
 
 /* All of them. They stay the same while something is drawn, apart from the
@@ -55,6 +56,7 @@ typedef struct {
 	int width, height;          /* as it is shown */
 	uint32_t *pixels;
 	int across, down;           /* how many of them */
+	uint32_t again;             /* how many groups of codes in a WebP file were read again */
 } Picture;
 
 /* What a proof has to know about one that is decoded */
@@ -67,7 +69,7 @@ typedef struct {
 int decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 PROMISE(
 	needs(length <= MOST_TEXT && object(file, length) && object(p, sizeof(Picture)) && across >= 1 && down >= 1)
-	writes(pointer(p->pixels), p->across, p->down, heap)
+	writes(pointer(p->pixels), p->across, p->down, p->again, heap)
 	frees(file)
 	gives(returned ? p->pixels == NULL : DECODED(p))
 );

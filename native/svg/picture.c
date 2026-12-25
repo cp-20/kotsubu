@@ -235,6 +235,34 @@ PROMISE(
 	return orientation && w > 0 && h > 0;
 }
 
+/* How many scans a JPEG file has. Metadata can have a few more places that look like one. */
+static uint32_t
+count_scans(const uint8_t *f, size_t n)
+PROMISE(needs(n <= MOST_TEXT && object(f, n)) writes())
+{
+	uint32_t scans = 0;
+	if (n < 3 || memcmp(f, "\xff\xd8\xff", 3))
+		return 0;
+	for (size_t i = 1; i < n; i++)
+	LOOP(writes(i, scans) keeps(i >= 1 && i <= n && scans < i) lessens(n - i))
+		scans += f[i - 1] == 0xff && f[i] == 0xda;
+	return scans;
+}
+
+/* What it takes to read the pixels of a picture */
+static uint64_t
+loading_price(const Embedded *e)
+PROMISE(
+	needs(object(e, sizeof(Embedded)) && e->length <= MOST_TEXT && e->width >= 0 && e->width <= 1 << 28 && e->height >= 0 && e->height <= 1 << 28)
+	writes()
+)
+{
+	/* No reader takes this many pixels. */
+	const uint64_t pixels = (uint64_t) e->width * (uint64_t) e->height, most = (uint64_t) 1 << 32;
+	return PRICE_PICTURE + (uint64_t) e->length * PRICE_BYTE + ((uint64_t) e->width + (uint64_t) e->height) * PRICE_LINE +
+		(pixels < most ? pixels : most) * (uint64_t) (PRICE_LOADED + e->scans / SCANS_LOADED);
+}
+
 /* ---- Pictures ---- */
 
 /* The URL of a picture in this node. It is empty if there is none. */
@@ -309,6 +337,7 @@ open_pictures(Pictures *p, const Document *d, Work *left)
 		if (url.length - url.at > length - used || !read_data(url, p->files + used, &size) || !find_size(p->files + used, size, &e.width, &e.height))
 			continue;
 		e.length = (uint32_t) size;
+		e.scans = count_scans(p->files + used, size);
 		used += e.length;
 		p->all[p->count++] = e;
 		const int pixels = limited((double) e.width * e.height, MOST_USEFUL);
@@ -352,13 +381,14 @@ static int
 load_picture(Scene *s, Embedded e, int across, int down, Picture *p)
 PROMISE(
 	needs(object(s, sizeof(Scene)) && PICTURES(&s->pictures) && object(p, sizeof(Picture)) && across >= 1 && down >= 1)
+	needs(e.width >= 1 && e.width <= 1 << 28 && e.height >= 1 && e.height <= 1 << 28)
 	writes(*p, s->work, s->status, heap)
 	gives(returned ? DECODED(p) : p->pixels == NULL)
 )
 {
 	const Pictures *all = &s->pictures;
 	*p = (Picture) { .width = e.width, .height = e.height };
-	if (e.at > all->length || e.length > all->length - e.at || !charge(s, (uint64_t) e.width * (uint64_t) e.height * PRICE_LOADED))
+	if (e.at > all->length || e.length > all->length - e.at || !charge(s, loading_price(&e)))
 		return 0;
 	uint8_t *file = malloc(e.length ? e.length : 1);
 	if (!file) {
@@ -367,6 +397,8 @@ PROMISE(
 	}
 	memcpy(file, all->files + e.at, e.length);
 	const int status = decode_picture(file, e.length, across, down, p);
+	/* Only the reader knows this. */
+	charge(s, (uint64_t) p->again * PRICE_CODES);
 	/* Others can be shown without a picture that is damaged. */
 	if (status == 413)
 		fail(s, 413);

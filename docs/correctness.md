@@ -241,8 +241,10 @@ Usual pictures take 8 to 17 ns.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
-refused after a few seconds. [Tests](../test/svg-limits.test.mjs) do that with
-the released module, and also nest elements of all kinds as deep as possible:
+refused after a few seconds. [svg-prices.mjs](../test/svg-prices.mjs) has about 200 things
+that a file can use again and again, and measures how long each one takes until then: the
+slowest took 12 seconds on a busy server. [Tests](../test/svg-limits.test.mjs) do that for some
+of them with the released module, and also nest elements of all kinds as deep as possible:
 at least a third of the stack is still free then.
 
 ## Codes

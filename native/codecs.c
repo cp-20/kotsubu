@@ -205,6 +205,7 @@ typedef struct {
 	uint32_t all;                /* These. */
 	Rect part;                   /* where the picture is on the canvas */
 	uint32_t *row;               /* of the canvas, if that is larger, or NULL */
+	uint32_t again;              /* how many groups of codes may be read again */
 } WebpRows;
 
 /* Proofs are for pictures that go through the resizer, and for the other ones, see "cases" in
@@ -223,7 +224,7 @@ typedef struct {
 	needs((t)->part.x >= 0 && (t)->part.w >= 1 && (t)->part.w <= WHOLE_W(t) && (t)->part.x <= WHOLE_W(t) - (t)->part.w) \
 	needs((t)->part.y >= 0 && (t)->part.h >= 1 && (t)->part.h <= WHOLE_H(t) && (t)->part.y <= WHOLE_H(t) - (t)->part.h) \
 	needs((t)->y >= 0 && (t)->y <= WHOLE_H(t))
-#define TAKES_CHANGES(t) (t)->y, (t)->all, whole((t)->img->frame); FILTER_PARTS(HAS_FILTER((t)->img), (t)->img->filter)
+#define TAKES_CHANGES(t) (t)->y, (t)->all, (t)->again, whole((t)->img->frame); FILTER_PARTS(HAS_FILTER((t)->img), (t)->img->filter)
 #define TAKES_STATE(t) (!HAS_FILTER((t)->img) || FILTER_STATE((t)->img->filter))
 
 /* The bits that all pixels of a row have */
@@ -343,8 +344,7 @@ PROMISE(
 )
 {
 	WebpReader r;
-	uint32_t again = most_again(product(WHOLE_H(t), WHOLE_W(t)), 1);
-	const int status = webp_start(&r, t->img->src, t->img->len, p, &again);
+	const int status = webp_start(&r, t->img->src, t->img->len, p, &t->again);
 	if (status)
 		return status;
 	while (r.open && r.y < r.h)
@@ -403,15 +403,17 @@ PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && orientation >= 1 && orientation <= 8)
 	needs(f->place.x >= 0 && f->place.w >= 1 && f->place.w <= w && f->place.x <= w - f->place.w && f->picture.w == f->place.w)
 	needs(f->place.y >= 0 && f->place.h >= 1 && f->place.h <= h && f->place.y <= h - f->place.h && f->picture.h == f->place.h)
-	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
+	writes(img->width, img->height, img->again, pointer(img->frame), pointer(img->filter), heap)
 	gives(ANY_FILTER(img->filter) && (img->frame == NULL ? returned != 0 : FRAME(img)))
 )
 {
 	const int status = prepare(img, w, h, orientation, alpha);
 	if (status)
 		return status;
-	WebpRows to = { .img = img, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place };
+	const uint32_t most = most_again(product(h, w), 1);
+	WebpRows to = { .img = img, .again = most, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place };
 	const int whole = f->place.w == w && f->place.h == h, result = whole ? read_webp_rows(&to, &f->picture) : read_part(&to, &f->picture, w, h);
+	img->again += most - to.again;
 	return !result && to.look && to.all >> 24 != 255 ? NOT_OPAQUE : result;
 }
 
@@ -422,7 +424,7 @@ PROMISE(
 	needs(img->target != WEBP_OUT || !img->whole_colors)
 	needs(img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
-	writes(img->source_w, img->source_h, img->resized, img->transpose, img->profile, img->width, img->height, heap)
+	writes(img->source_w, img->source_h, img->resized, img->transpose, img->again, img->profile, img->width, img->height, heap)
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
 	STILL_READ(img)
 )

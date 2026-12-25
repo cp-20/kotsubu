@@ -429,7 +429,7 @@ PROMISE(needs(SOURCE(s) && NODE(s->document, n) && object(tables, sizeof(float) 
 		const Node *child = node_at(s->document, i);
 		const int kind = child->kind;
 		const int part = kind == E_FE_FUNC_R ? 0 : kind == E_FE_FUNC_G ? 1 : kind == E_FE_FUNC_B ? 2 : kind == E_FE_FUNC_A ? 3 : -1;
-		if (part >= 0 && charge(s, PRICE_FUNCTION))
+		if (part >= 0 && charge(s, PRICE_FUNCTION) && charge_attribute(s, find_attribute(s->document, child, A_TABLE_VALUES)))
 			find_function(s, child, tables[part]);
 	}
 }
@@ -509,17 +509,17 @@ PROMISE(
 
 /* A light on a surface. It is dark without a lamp. */
 static void
-add_light(const Scene *s, Filter *f, const Reader *r, const Node *n, const Style *style, int first)
+add_light(Scene *s, Filter *f, const Reader *r, const Node *n, const Style *style, int first)
 PROMISE(
 	needs(SOURCE(s) && FILLING(f) && READER(r) && NODE(s->document, n) && object(style, sizeof(Style)))
-	writes(GROWS(f))
+	writes(GROWS(f), s->work, s->status)
 	gives(GROWN(f) && f->count >= before(f->count))
 )
 {
 	const Document *d = s->document;
 	uint32_t i = n->child;
-	while (i && node_at(d, i)->kind != E_FE_DISTANT_LIGHT && node_at(d, i)->kind != E_FE_POINT_LIGHT && node_at(d, i)->kind != E_FE_SPOT_LIGHT)
-	LOOP(writes(i) keeps(1) lessens(NODES_LEFT(i)))
+	while (i && charge(s, PRICE_NODE) && node_at(d, i)->kind != E_FE_DISTANT_LIGHT && node_at(d, i)->kind != E_FE_POINT_LIGHT && node_at(d, i)->kind != E_FE_SPOT_LIGHT)
+	LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
 		i = next_node(d, i);
 	if (!i) {
 		add_flood(f, r, 0);
@@ -731,15 +731,15 @@ PROMISE(
 	/* The elements come from the first filter which has some. */
 	uint32_t i = 0;
 	for (int links = 0; !i && links < MOST_LINKS && node_at(d, number)->kind == E_FILTER; links++)
-	COUNTS(links, MOST_LINKS, i, number)
+	COUNTS(links, MOST_LINKS, i, number, s->work, s->status)
 	{
-		for (i = node_at(d, number)->child; i && node_at(d, i)->kind == E_WORDS;)
-		LOOP(writes(i) keeps(1) lessens(NODES_LEFT(i)))
+		for (i = node_at(d, number)->child; i && charge(s, PRICE_NODE) && node_at(d, i)->kind == E_WORDS;)
+		LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
 			i = next_node(d, i);
 		number = i ? number : find_link(s, node_at(d, number));
 	}
-	while (i && !is_effect(node_at(d, i)->kind))
-	LOOP(writes(i) keeps(1) lessens(NODES_LEFT(i)))
+	while (i && charge(s, PRICE_NODE) && !is_effect(node_at(d, i)->kind))
+	LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
 		i = next_node(d, i);
 	if (!i)
 		return 0;

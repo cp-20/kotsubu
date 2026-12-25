@@ -7,22 +7,27 @@ import { convert, KotsubuError } from "kotsubu";
 import { convertSvg, DRAW } from "../dist/engine/core.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
 import { flat } from "./inputs.mjs";
+import { contentOf, repeated } from "./svg-prices.mjs";
 
 const file = (content, more = 'width="1400" height="1400"') =>
     new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" ${more}>${content}</svg>`);
 const every = 'width="1400" height="1400"', stops = '<stop stop-color="red"/><stop offset="1" stop-color="blue"/>';
 const picture = `<image width="9" height="9" href="data:image/png;base64,${Buffer.from(flat.gray(4000, 2000)).toString("base64")}"/>`;
 
-for (const [name, content] of Object.entries({
+const slow = Object.entries({
     "links to links": '<g id="a0"/>' + Array.from({ length: 40 }, (_, i) => `<g id="a${i + 1}"><use href="#a${i}"/><use href="#a${i}"/></g>`).join(""),
     "rules for elements": `<style>${"*{x:y}".repeat(80000)}</style>${"<g/>".repeat(120000)}`,
     "gradients on top of each other": `<radialGradient id="a">${stops}</radialGradient>` + `<rect ${every} fill="url(#a)"/>`.repeat(9000),
     "filters": '<filter id="a"><feTurbulence baseFrequency=".1" numOctaves="24"/><feGaussianBlur stdDeviation="300"/></filter>' + `<rect ${every} filter="url(#a)"/>`.repeat(9000),
     "pictures": `<defs>${picture.replace("<image", '<image id="a"')}${picture.replace("<image", '<image id="b"')}</defs>` + '<use href="#a"/><use href="#b"/>'.repeat(3000),
-}))
+}).map(([name, content]) => [name, async () => file(content)]);
+// svg-prices.mjs has many more. Without the right price, these take minutes.
+for (const name of ["many choices", "picture, webp groups"])
+    slow.push([name, async () => repeated(await contentOf(name), 20)]);
+for (const [name, make] of slow)
     test(`no file takes long because of ${name}`, async () => {
-        const start = performance.now();
-        await assert.rejects(convert(file(content)), error => error instanceof KotsubuError && error.code === "LIMIT_EXCEEDED");
+        const data = await make(), start = performance.now();
+        await assert.rejects(convert(data), error => error instanceof KotsubuError && error.code === "LIMIT_EXCEEDED");
         // It is about 4 seconds on a laptop. This only finds what has no limit.
         assert(performance.now() - start < 60000);
     });

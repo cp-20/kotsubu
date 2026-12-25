@@ -811,12 +811,14 @@ new_shape(Shape *s, const Transform *outer, int even_odd, double scale)
 
 /* ---- Whole files ---- */
 
+enum { READ_AGAIN = 2 };          /* groups of codes, for the price */
 /* Pictures inside of a file have a red left half and a blue right one. The real
  * decoders have their own checks. */
 int
 decode_picture(uint8_t *file, size_t bytes, int across, int down, Picture *p)
 {
 	const int damaged = bytes < 33;
+	p->again = READ_AGAIN;
 	free(file);
 	if (damaged)
 		return 422;
@@ -924,6 +926,7 @@ icons(void)
 
 #define STOPS "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>"
 #define EVERY "width='40' height='40'"
+#define TEN_NUMBERS "0 1 0 1 0 1 0 1 0 1 "
 #define FILTER(content) "<filter id='a' filterUnits='userSpaceOnUse' x='0' y='0' width='40' height='40' color-interpolation-filters='sRGB'>" content "</filter>"
 /* The first bytes of a PNG file with 80 × 40 pixels, and of a JPEG file with the
  * same size that has to be turned */
@@ -1196,7 +1199,17 @@ prices(void)
 		{ "", "<text y='9'>abcdefghi</text>", 9 * PRICE_LETTER },
 		{ "<path id='a' d='M0 0L1 1L2 2L3 3L4 4L5 5L6 6L7 7L8 8L99 99'/>", "<text><textPath href='#a'>ab</textPath></text>", 2 * PRICE_LETTER + 9 * PRICE_STEP },
 		{ "<marker id='a'/>", "<path marker-mid='url(#a)' d='M0 0L1 1L2 2L3 3L4 4'/>", 3 * PRICE_ELEMENT },
-		{ "", "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>", 80 * 40 * PRICE_LOADED },
+		{ "", "<image " EVERY " href='data:image/png;base64," PNG_FILE "'/>",
+			PRICE_PICTURE + 33 * PRICE_BYTE + (80 + 40) * PRICE_LINE + 80 * 40 * PRICE_LOADED + READ_AGAIN * PRICE_CODES },
+		/* Three more scans in each of these groups of letters */
+		{ "", "<image " EVERY " href='data:image/jpeg;base64," JPEG_FILE "/9r/2v/a/9r/2v/a/9r/2v/a/9r/2v/a'/>",
+			PRICE_PICTURE + 84 * PRICE_BYTE + 80 * 40 * (PRICE_LOADED + 12 / SCANS_LOADED) },
+		{ FILTER("<feComponentTransfer><feFuncR type='table' tableValues='" TEN_NUMBERS TEN_NUMBERS "'/></feComponentTransfer>"), "<rect " EVERY " filter='url(#a)'/>",
+			PRICE_FUNCTION + 40 * PRICE_CHARACTER },
+		{ FILTER("<title/><title/><title/><title/><title/><feFlood/>"), "<rect " EVERY " filter='url(#a)'/>", 5 * PRICE_NODE + PRICE_ELEMENT },
+		{ "", "<switch><g systemLanguage='de,fr,it,es,nl,pt,sv,da,no,fi'/><g systemLanguage='de,fr,it,es,nl,pt,sv,da,no,fi'/></switch>",
+			PRICE_ELEMENT + 60 * PRICE_CHARACTER },
+		{ "", "<switch><g requiredFeatures='http://www.w3.org/TR/SVG11/feature#Gradient x'/></switch>", PRICE_ELEMENT + 46 * PRICE_CHARACTER },
 	};
 	for (size_t i = 0; i < sizeof(costly) / sizeof(costly[0]); i++) {
 		uint64_t work[2];

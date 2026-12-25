@@ -38,7 +38,14 @@ enum {
 	PRICE_SPREAD = 40,          /* more if it repeats */
 	PRICE_SMOOTH = 80,          /* a pixel from those of another picture */
 	PRICE_BLEND = 40,           /* with something else than BLEND_NORMAL */
-	PRICE_LOADED = 20,          /* a pixel in a PNG, JPEG, GIF or WebP file */
+	/* A PNG, JPEG, GIF or WebP file. These have to be right also for files that are
+	 * made to be slow, because each use of a picture can read its file again. */
+	PRICE_PICTURE = 50000,      /* to begin with one */
+	PRICE_BYTE = 150,
+	PRICE_LINE = 100,           /* a row or column, */
+	PRICE_LOADED = 20,          /* a pixel, */
+	SCANS_LOADED = 5,           /* and 1 more for so many scans of a JPEG file */
+	PRICE_CODES = 36000,        /* to read a group of codes in a WebP file again */
 	/* Pixels in filters */
 	PRICE_FUNCTION = 10000,     /* to make a table for a component */
 	PRICE_FILTER = 10,          /* for most filters, */

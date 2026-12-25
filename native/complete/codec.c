@@ -421,9 +421,11 @@ first_frame(Animation *a, Image *img)
 {
 	img->transpose = a->orientation >= 5;
 	img->general = 1;
+	const uint32_t most = a->webp.again;
 	int duration, status = dimensions(img, a->w, a->h);
 	if (!status)
 		status = animation_next(a, &duration);
+	img->again = most - a->webp.again;
 	if (status)
 		return status;
 	exchanged(a->w, a->h);
@@ -513,7 +515,7 @@ read_animation(Image *img, const Settings *config, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(config == NULL || (object(config, sizeof(Settings)) && object(out, sizeof(Output))))
-	writes(READS_FILE(img), img->transpose, img->general, img->frames, img->animated, img->profile, heap; config != NULL: *out)
+	writes(READS_FILE(img), img->transpose, img->general, img->again, img->frames, img->animated, img->profile, heap; config != NULL: *out)
 	gives(config != NULL || img->animated == before(img->animated))
 	gives(returned || img->animated ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch))
@@ -1075,6 +1077,7 @@ decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 	}
 	free_source(&img);
 	profile_free(&img.profile);
+	p->again = img.again;
 	/* The readers make planes only for the formats that take them. */
 	if (status || !img.frame) {
 		free_frame(&img);

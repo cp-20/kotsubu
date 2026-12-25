@@ -150,12 +150,16 @@ invert(const Transform *m, Transform *inverse)
 }
 
 int
-applies(const Scene *s, const Node *n)
+applies(Scene *s, const Node *n)
 {
 	const Document *d = s->document;
+	/* Those in a switch have no style yet. */
+	charge(s, PRICE_NODE);
 	if (find_attribute(d, n, A_REQUIRED_EXTENSIONS))
 		return 0;
-	const Attribute *features = find_attribute(d, n, A_REQUIRED_FEATURES);
+	const Attribute *features = find_attribute(d, n, A_REQUIRED_FEATURES), *const languages = find_attribute(d, n, A_SYSTEM_LANGUAGE);
+	if (!charge_attribute(s, features) || !charge_attribute(s, languages))
+		return 0;
 	if (features) {
 		Text t = text_of(d, features->value);
 		uint8_t which;
@@ -176,7 +180,6 @@ applies(const Scene *s, const Node *n)
 				return 0;
 		}
 	}
-	const Attribute *languages = find_attribute(d, n, A_SYSTEM_LANGUAGE);
 	if (!languages)
 		return 1;
 	Text t = text_of(d, languages->value);
@@ -883,7 +886,7 @@ PROMISE(
 	} else if (n->kind == E_SWITCH) {
 		uint32_t i = n->child;
 		while (i && (node_at(d, i)->kind == E_WORDS || !applies(s, node_at(d, i))))
-		LOOP(writes(i) keeps(1) lessens(NODES_LEFT(i)))
+		LOOP(writes(i, s->work, s->status) keeps(1) lessens(NODES_LEFT(i)))
 			i = next_node(d, i);
 		if (i)
 			draw_element(s, t, i, here);

@@ -126,6 +126,19 @@ PROMISE(
 	return !s->status;
 }
 
+/* Pay for reading an attribute, if there is one. Elements with a style have paid for all of
+ * theirs already. */
+static inline int
+charge_attribute(Scene *s, const Attribute *a)
+PROMISE(
+	needs(object(s, sizeof(Scene)) && (a == NULL || object(a, sizeof(Attribute))))
+	writes(s->work, s->status)
+	gives((returned != 0) == (s->status == 0) && (!returned || before(s->status) == 0))
+)
+{
+	return charge(s, a ? (uint64_t) a->value.length * PRICE_CHARACTER : 0);
+}
+
 /* Draw the children of an element, or an element with a style and a place of
  * its own, including its opacity, clip path, mask and filter. */
 void draw_children(Scene *s, Target *t, uint32_t number, const Place *place)
@@ -154,8 +167,8 @@ PROMISE(
 void move_place(Place *p)
 PROMISE(needs(object(p, sizeof(Place)) && object(p->style, sizeof(Style))) writes(p->matrix));
 /* Whether everything is available that an element requires */
-int applies(const Scene *s, const Node *n)
-PROMISE(needs(SOURCE(s) && NODE(s->document, n)) writes());
+int applies(Scene *s, const Node *n)
+PROMISE(needs(SOURCE(s) && NODE(s->document, n)) writes(s->work, s->status));
 /* The style of an element inside of one with the style `parent` */
 static inline void
 style_inside(Scene *s, uint32_t number, const Style *parent, Style *style)

@@ -19,6 +19,7 @@ typedef struct {
 	int bound_w, bound_h;
 	int source_w, source_h, frames;
 	int transpose, target, general;
+	uint32_t again;              /* how many groups of codes in a WebP file were read again */
 	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
 	int careful;
@@ -218,7 +219,7 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
  * planes instead of it. After a failure, there can be any part of them. For some readers, all
  * numbers about the size are one thing. */
 #define STILL_CHANGES(img) READS_FILE(img), bytes(&(img)->resized, offsetof(Image, kernel) - offsetof(Image, resized)), \
-	pointer((img)->planes), (img)->transpose, (img)->general, (img)->profile
+	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
 #define STILL_READ(img) \
 	gives(ANY_FILTER((img)->filter)) \
 	gives(returned ? ANY_BLOCK((img)->planes) : (img)->planes == NULL || PLANES(img)) \
