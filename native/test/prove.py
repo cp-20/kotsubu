@@ -28,10 +28,16 @@ Where a definition has real numbers, reals.py proves how far away from them a
 result can be, instead of z3. The examples then have to be as near as it says.
 
 twins.py uses this file, too, to compare assembly with C code.
+
+prove.sh keeps proven.json. Proofs in there aren't repeated as long as the
+compiled code of their subject, all formulas and these tools stay the same.
 """
+import collections
 import fnmatch
+import hashlib
 import itertools
 import json
+import math
 import multiprocessing
 import os
 import random
@@ -642,6 +648,51 @@ def check_sources():
                 sys.exit(f'{name} in formulas.py is only right if {file} has this: {text}')
 
 
+class Proven:
+    """What earlier runs have proven: for each proof, what that depended on, the
+    numbers about it, and the ways that it has seen"""
+
+    FAULTS = 'faults.py'
+
+    def __init__(self, path, directory):
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.path, self.entries, tools = path, {}, hashlib.sha256(f'{z3.get_full_version()} {sys.version}'.encode())
+        for name in ('prove.py', 'formulas.py', 'symbolic.py', 'reals.py', 'instructions.py', 'faults.py', 'replay.mjs'):
+            with open(os.path.join(here, name), 'rb') as file:
+                tools.update(hashlib.sha256(file.read()).digest())
+        self.tools, self.directory, self.keys = tools, directory, {}
+        if path and os.path.exists(path):
+            with open(path) as file:
+                self.entries = json.load(file)
+
+    def key(self, subject):
+        if subject not in self.keys:
+            key = self.tools.copy()
+            for kind in ('wat', 'map'):
+                with open(f'{self.directory}/{subject}.{kind}', 'rb') as file:
+                    # The map has the paths of its files, which may be temporary.
+                    key.update(hashlib.sha256(file.read().replace(self.directory.encode(), b'')).digest())
+            self.keys[subject] = key.hexdigest()
+        return self.keys[subject]
+
+    def get(self, name, subject):
+        """The numbers and ways if nothing has changed since then"""
+        key, seconds, numbers, ways = self.entries.get(name, (None, 0, None, ()))
+        return (numbers, {tuple(way) for way in ways}) if key == self.key(subject) else None
+
+    def add(self, name, subject, seconds, numbers=None, ways=()):
+        self.entries[name] = self.key(subject), seconds, numbers, [*ways]
+
+    def seconds(self, name):
+        """How long a proof took the last time"""
+        return self.entries[name][1] if name in self.entries else math.inf
+
+    def write(self):
+        names = {self.FAULTS, *(name for name, *_ in PROOFS)}
+        with open(f'{self.directory}/proven.json', 'w') as file:
+            json.dump({name: entry for name, entry in self.entries.items() if name in names}, file)
+
+
 def main():
     directory, *names = sys.argv[1:]
     proofs = [proof for proof in PROOFS if not names or proof[0] in names or proof[2].__name__ in names]
@@ -655,23 +706,40 @@ def main():
     for subject in {job[1] for job in JOBS}:
         with open(f'{directory}/{subject}.wat', encoding='latin-1') as text, open(f'{directory}/{subject}.map') as map:
             MODULES[subject] = Module(text.read(), map.read())
-    failed, runs, ways, totals = False, [], set(), {}
+    before = Proven(os.environ.get('PROVEN'), directory)
+    failed, runs, ways, totals, todo = False, [], set(), {}, []
+    for number, (name, subject, *_) in enumerate(JOBS[len(FAULTS):], len(FAULTS)):
+        if found := before.get(name, subject):
+            ways |= found[1]
+        else:
+            todo.append(number)
+    if len(todo) < len(proofs):
+        print(f'{len(proofs) - len(todo)} cases are proven already for the same code and formulas.', flush=True)
+    # Start with the slowest ones, so that no CPU has to wait for them at the end.
+    todo.sort(key=lambda number: -before.seconds(JOBS[number][0]))
+    counts = collections.Counter(JOBS[number][2].__name__ for number in todo)
     fork = multiprocessing.get_context('fork')
     global HARD
     HARD = fork.Manager().dict()
     with fork.Pool(len(os.sched_getaffinity(0))) as pool:
-        check_faults(pool)
-        for number, fine, answer, found, more in pool.imap_unordered(check, range(len(FAULTS), len(JOBS)), 1):
-            name = JOBS[number][2].__name__
+        if not before.get(before.FAULTS, 'FAULTS'):
+            check_faults(pool)
+            before.add(before.FAULTS, 'FAULTS', 0)
+        for number, fine, answer, found, more in pool.imap_unordered(check, todo, 1):
+            title, subject, f, _ = JOBS[number]
+            name = f.__name__
             total = totals.setdefault(name, [0, 0, 0])
             totals[name] = total = [a + b for a, b in zip(total, (1, *(answer if fine else (0, 0))))]
-            if not fine:
+            if fine:
+                before.add(title, subject, answer[1], answer, more)
+            else:
                 print(answer, flush=True)
                 failed = True
-            if total[0] == sum(proof[2].__name__ == name for proof in proofs):
+            if total[0] == counts[name]:
                 print('{}: {} cases, {} results, {:.1f} s'.format(name, *total), flush=True)
             runs += found
             ways |= more
+    before.write()
     with open(f'{directory}/runs.json', 'w') as file:
         json.dump(runs, file)
     if not names and not check_ways(ways):

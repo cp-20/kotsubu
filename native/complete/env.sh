@@ -3,7 +3,8 @@
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$here"
-if [[ ! -r /proc/self/status || ! $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) =~ ^[0-9]+$ ]]; then
+# Scripts which build nothing for the package can set ANY_CPUS.
+if [[ -z ${ANY_CPUS:-} ]] && [[ ! -r /proc/self/status || ! $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) =~ ^[0-9]+$ ]]; then
     echo "Pin the full process tree to one logical CPU, e.g. taskset -c 3 bash $0" >&2
     exit 2
 fi

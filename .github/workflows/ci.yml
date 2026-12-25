@@ -104,7 +104,15 @@ jobs:
         with:
           tools: emscripten lean
           python: ${{ matrix.part == 'simd' }}
-      - run: bash scripts/one-cpu.sh bash scripts/test-native.sh ${{ matrix.part }}
+      # Proofs that passed before for the same code, formulas and tools aren't repeated.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ matrix.part == 'simd' }}
+        with:
+          path: build/native/proven
+          key: simd-${{ github.sha }}
+          restore-keys: simd-
+      # The proofs for SIMD use all CPUs.
+      - run: ${{ matrix.part != 'simd' && 'bash scripts/one-cpu.sh' || '' }} bash scripts/test-native.sh ${{ matrix.part }}
 
   memory:
     name: Memory proofs ${{ matrix.part }} of 4

@@ -118,8 +118,9 @@ rewrites can cost or save 10%.
 
 To run one of the native checks, or more rounds of it, use for example
 `bash scripts/one-cpu.sh bash native/test/run.sh png 5000` with
-`BUILD_DIR="$PWD/build/native"`. In the same way, `native/test/prove.sh
-jpeg_color` only checks the proofs for that function.
+`BUILD_DIR="$PWD/build/native"`. `bash native/test/prove.sh jpeg_color`
+only checks the proofs for that function. It uses all CPUs, like the whole
+`prove.sh`.
 
 ## Changes to proven code
 

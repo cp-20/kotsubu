@@ -39,10 +39,8 @@ VECTORS = 'The compiler makes a loop with vectors for the last pixels, too, but 
 BEHIND = 'The compiler makes slower steps for a row that is copied to a place less than 16 bytes behind it. Nobody does that.'
 NEVER = [
     ('direct_row chained_row sample_row table_row hide_key place_row join_indices is_opaque copy_alpha', 'True: (i32.le_s * (i32.const 0))', PIXEL),
-    ('paeth_rows sample_pixels half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
-    ('sample_row', 'False: (i32.gt_s (local.get *) (local.tee *))', PIXEL),
-    ('sample_row', 'True: (i32.ge_s (local.get *) (local.get *))', PIXEL),
-    ('sample_row', 'False: (i32.eqz (block *', 'Pixels with several bytes have an even number of them here.'),
+    ('paeth_rows sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
+    ('sample_row', 'True: (i32.ne (local.get *) (i32.const 1))', 'A step has at least one byte.'),
     ('table_row', 'True: (i32.gt_s * (i32.const 8))', 'Pixels with an index have up to 8 bits.'),
     ('hide_key', 'True: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *', 'Samples and pixels are in different buffers.'),
     ('decode_rows', 'True: (i32.gt_u * (i32.const 4))', DAMAGED),
@@ -145,7 +143,10 @@ DEPTHS = {GRAY: (1, 2, 4, 8, 16), RGB: (8, 16), PALETTE: (1, 2, 4, 8), GRAY_ALPH
 # Rows have so many bytes behind them which the reader may read and write
 PNG_SLACK = 16
 PNG_MORE = 100  # There can be more image data.
-PNG_HEADER, PNG_COLORS, PNG_ALPHAS, PNG_LEVELS = IN, IN + 0x100, IN + 0x800, IN + 0x1000
+PNG_HEADER, PNG_COLORS, PNG_ALPHAS, PNG_LEVELS, PNG_DEEP_LEVELS = IN, IN + 0x100, IN + 0x800, IN + 0x1000, 0x150000
+# Instead of all tables for a gamma and samples with 16 bits. Both parts of a sample
+# show that the code takes the level at its place.
+DEEP_LEVELS = {'gamma, low': lambda sample: sample & 255, 'gamma, high': lambda sample: sample >> 8}
 
 
 def paeth(a, b, c):
@@ -198,7 +199,9 @@ def png_pixel(type, depth, line, x, palette, hidden, levels):
     if depth < 8:
         samples = [samples[0] * (255 // (2 ** depth - 1))]
     colors = samples[2::-1] if type & RGB else samples[:1] * 3
-    if levels:
+    if callable(levels):
+        colors = [low8(levels(whole(z3.Concat(*line[start + 2 * c:][:2])))) for c in ((2, 1, 0) if type & RGB else (0, 0, 0))]
+    elif levels:
         colors = [chosen(color, levels) for color in colors]
     alpha = samples[-1] if type & GRAY_ALPHA else z3.If(z3.And(*same), z3.BitVecVal(0, 8), z3.BitVecVal(255, 8)) if same else z3.BitVecVal(255, 8)
     return [*colors, alpha]
@@ -233,6 +236,7 @@ def png_cases():
     yield from ((GRAY, depth, 1, (NONE,), 'repeated') for depth in (8, 16))
     # A gamma. The filters need the samples as they were then.
     yield from ((type, 8, 1, (filter,), 'gamma') for type in (RGB, RGBA) for filter in range(5))
+    yield from ((type, 16, y, (NONE,), special) for type in (GRAY, RGB, GRAY_ALPHA, RGBA) for y, special in enumerate(DEEP_LEVELS))
     # The next row isn't there yet, or no row is missing.
     yield from ((RGB, 8, 1, filters, 'more') for filters in ((), (PAETH,)))
     yield RGB, 8, 1, (), ''
@@ -245,16 +249,17 @@ def png_cases():
     yield from ((PALETTE, depth, 1, (NONE,), 'few') for depth in DEPTHS[PALETTE])
 
 
-def png_widths(type, depth, count, special):
+def png_widths(type, depth, filters, special):
     """The code repeats its steps for 4 pixels, 2 pixels, 16 or 32 bytes or one
-    byte."""
+    byte. For the filters with a chain, the compiler repeats them for four bytes."""
+    count = len(filters)
     if special == 'hidden' and depth == 8 and type == RGB:
         return (1, 5) if count > 1 else (1, 2, 4, 5, 17)
     if special or (type, depth) == (PALETTE, 8):
         # Each hidden pixel has several ways through the code.
-        return (2,) if special in ('resized', 'gamma') else (16, 17) if special == 'repeated' else (1, 2)
+        return (2,) if special[:5] in ('resiz', 'gamma') else (16, 17) if special == 'repeated' else (1, 2)
     if depth < 8:
-        return *range(1, 8 // depth + 2), 16 // depth + 1
+        return *range(1, 8 // depth + 2), 16 // depth + 1, *((8 * n // depth for n in range(4, 10)) if filters[0] in (SUB, AVERAGE, PAETH) else ())
     if count > 1:
         return 1, 2, 5
     if depth == 8 and type in (RGB, RGBA):
@@ -295,7 +300,7 @@ def png_rows(execute, type, depth, y, filters, special):
     direct, channels = type in (RGB, RGBA) and depth == 8 and special != 'gamma', CHANNELS[type]
     step, count = max(channels * depth // 8, 1), len(filters)
     resized, ring = OUT + 0x1000, special == 'resized'
-    for w in png_widths(type, depth, count, special):
+    for w in png_widths(type, depth, filters, special):
         stride, size = 4 * w + ring * PNG_SLACK, (w * channels * depth + 7) // 8
         # The samples of rows with even numbers, and those with odd ones
         line = lambda y: ABOVE + y % 2 * (size + 1 + PNG_SLACK)
@@ -305,7 +310,9 @@ def png_rows(execute, type, depth, y, filters, special):
             def prepare(m):
                 m.write(PNG_HEADER, png_header(w, 513 if ring else y + count + (special == 'more'), type, depth))
                 entries = png_colors(m, type, depth, special, level)
-                m.levels = samples(m, 'level', PNG_LEVELS, 256) if special == 'gamma' else []
+                m.levels = samples(m, 'level', PNG_LEVELS, 256) if special == 'gamma' else DEEP_LEVELS.get(special)
+                if special in DEEP_LEVELS:
+                    m.table(PNG_DEEP_LEVELS, 1 << 16, m.levels)
                 m.raw = []
                 for i, filter in enumerate(filters):
                     m.write(MORE + i * (size + 1), [filter])
@@ -332,7 +339,7 @@ def png_rows(execute, type, depth, y, filters, special):
                     m.margin(line(k) + size, 1 + PNG_SLACK)
                 m.scratch(*(OUT, 8 * stride) if ring else (OUT + (y + count) * stride, PNG_SLACK))
                 return (PNG_HEADER, PNG_COLORS, entries, PNG_ALPHAS, len(m.hidden), y, MORE, count, ABOVE, OUT,
-                        resized if ring else 0, PNG_LEVELS if m.levels else 0)
+                        resized if ring else 0, PNG_DEEP_LEVELS if depth == 16 and m.levels else PNG_LEVELS if m.levels else 0)
             for m in execute(prepare):
                 yield m.returned, z3.BitVecVal(PNG_MORE, 32)
                 above = m.above
@@ -762,15 +769,17 @@ def lossy_decoded(execute, one):
         yield from ((x, z3.BitVecVal(0, 8)) for x in m.read(IN, 32))
 
 
-@proof('DECODER', *((colors, mode, above, left) for colors in (0, 1) for mode in range(4) for above in (0, 1) for left in (0, 1)
-                    if mode == 0 or above and left))
-def lossy_drawn(execute, colors, mode, has_above, has_left):
+@proof('DECODER', *((colors, mode, above, left, changed) for colors in (0, 1) for mode in range(4) for above in (0, 1) for left in (0, 1)
+                    for changed in (0, 1) if above and left or mode == 0 and not changed))
+def lossy_drawn(execute, colors, mode, has_above, has_left, changed):
     """Section 12.2 again. Here, colors are 16 bytes behind brightness in each structure,
-    where v follows u. Its blocks are behind those of u."""
+    where v follows u. Its blocks are behind those of u. The changes are what the inverse
+    transform gives, a number with 16 bits divided by 8. They are zero again afterwards."""
     def prepare(m):
         m.above, m.left = samples(m, 'above', IN, 32), samples(m, 'left', ABOVE, 32)
         m.corner = samples(m, 'corner', MORE, 3)
-        return IN, ABOVE, MORE, OUT, colors, mode, has_above, has_left
+        m.changes = samples(m, 'change', LAST, 16 * 25, 16, used=13) if changed else [z3.BitVecVal(0, 16)] * (16 * 25)
+        return IN, ABOVE, MORE, OUT, LAST if changed else 0, colors, mode, has_above, has_left
     size, n = (8, 2) if colors else (16, 4)
     for m in execute(prepare):
         for plane in (1, 2) if colors else (0,):
@@ -782,7 +791,12 @@ def lossy_drawn(execute, colors, mode, has_above, has_left):
             for y in range(size):
                 for x in range(size):
                     block, place = y // 4 * n + x // 4, 4 * (x % 4) + y % 4
-                    yield out[16 * block + place], low8([average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode])
+                    predicted = [average, whole(pixel(left[y] + above[x] - corner)), above[x], left[y]][mode]
+                    change = m.changes[16 * ([1, 17, 21][plane] + block) + place]
+                    yield out[16 * block + place], pixel(predicted + signed(change)) if changed else low8(predicted)
+        if changed:
+            first, count = (17, 8) if colors else (1, 16)
+            yield from ((x, z3.BitVecVal(0, 16)) for x in m.read(LAST + 32 * first, 16 * count, 16))
 
 
 @proof('DECODER', (0,), (1,))

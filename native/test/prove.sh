@@ -7,44 +7,83 @@
 #   prove.sh           everything
 #   prove.sh twins     only the assembly
 #   prove.sh NAME...   only these functions of formulas.py
+#
+# It uses all CPUs that it may run on, see taskset, and up to 3 GB for each.
+# Everything takes about 40 minutes of CPU time. Proofs are repeated only if
+# something has changed: the compiled code, the formulas or the tools. Delete
+# proven/ in the build directory to repeat all of them.
+export ANY_CPUS=1 BUILD_DIR=${BUILD_DIR:-$(cd "$(dirname "$0")/../.." && pwd)/build/native}
 source "$(dirname "$0")/../complete/env.sh"
 tmp=${KERNELS:-$(mktemp -d)}
 [[ ${KERNELS:-} ]] || trap 'rm -rf -- "$tmp"' EXIT
 binaryen=$(dirname "$(readlink -f "$(command -v emcc)")")/../bin
-export PYTHONDONTWRITEBYTECODE=1
+export PYTHONDONTWRITEBYTECODE=1 tmp binaryen
+mkdir -p "$tmp"/{tools,twins,proofs} "$BUILD_DIR/proven"
+export PROVEN=$BUILD_DIR/proven/proven.json
 
 # Like in compact.sh, the functions of the package stay apart. The map has the
 # places of static variables.
-compile() { # NAME FILE FLAGS...
+compile() { # DIRECTORY SUBJECT
+    local out=$tmp/$1/$2 name=${2%_C} file=kernels.c flags=()
+    [[ $1 != twins ]] || file=twins.c
+    [[ $2 != FAULTS ]] || file=faults.c
+    # Optimization would remove loads that the C code has.
+    [[ $2 == "$name" ]] || flags=(-DONLY_C -Wno-builtin-macro-redefined -O0)
     emcc -std=gnu11 -O3 -DNDEBUG -msimd128 -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" \
-        -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -c "${@:2}" -o "$tmp/$1.o"
-    emcc -O3 "$tmp/$1.o" --no-entry -sSTANDALONE_WASM -sWARN_ON_UNDEFINED_SYMBOLS=0 --profiling-funcs \
-        -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 "-Wl,-Map=$tmp/$1.map" -o "$tmp/$1.wasm"
-    "$binaryen/wasm-dis" "$tmp/$1.wasm" -o "$tmp/$1.wat"
+        -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -c "test/$file" "-D$name" "${flags[@]}" -o "$out.o"
+    emcc -O3 "$out.o" --no-entry -sSTANDALONE_WASM -sWARN_ON_UNDEFINED_SYMBOLS=0 --profiling-funcs \
+        -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 "-Wl,-Map=$out.map" -o "$out.wasm"
+    "$binaryen/wasm-dis" "$out.wasm" -o "$out.wat"
+}
+export -f compile
+compile_all() { # DIRECTORY SUBJECT...
+    printf '%s\n' "${@:2}" | xargs -P "$(nproc)" -I{} bash -euo pipefail -c "compile $1 {}"
 }
 
-if [[ $# == 0 ]]; then
+tools() {
     node test/vectors.mjs
+    local key
+    key=$( (cat test/{terms,instructions,symbolic,reals,prove,formulas,faults}.py test/replay.mjs
+        python3 -c 'import sys, z3; print(sys.version, z3.get_full_version())'
+        node --version
+        emcc --version) | sha256sum)
+    if [[ $(cat "$BUILD_DIR/proven/tools" 2> /dev/null) == "$key" ]]; then
+        echo "The tools and what checks them are the same as the last time."
+        return
+    fi
     python3 test/terms.py
-    python3 test/instructions.py "$tmp"
-    "$binaryen/wasm-as" -all "$tmp/PROGRAMS.wat" -o "$tmp/PROGRAMS.wasm"
-    node test/replay.mjs "$tmp"
+    python3 test/instructions.py "$tmp/tools"
+    "$binaryen/wasm-as" -all "$tmp/tools/PROGRAMS.wat" -o "$tmp/tools/PROGRAMS.wasm"
+    node test/replay.mjs "$tmp/tools"
+    echo "$key" > "$BUILD_DIR/proven/tools"
+}
+twins() {
+    compile_all twins {MISTAKES,IN_ZLIB,IN_LANES,IN_COEFFICIENTS}{,_C}
+    python3 test/twins.py "$tmp/twins"
+    node test/replay.mjs "$tmp/twins"
+}
+proofs() { # NAME...
+    local subjects failed=0
+    rm -f "$tmp"/proofs/{runs,proven}.json
+    read -ra subjects <<< "$(python3 test/prove.py --subjects "$@")"
+    compile_all proofs FAULTS "${subjects[@]}"
+    python3 test/prove.py "$tmp/proofs" "$@" || failed=1
+    node test/replay.mjs "$tmp/proofs"
+    # What is right is only remembered after the engine has agreed.
+    mv "$tmp/proofs/proven.json" "$PROVEN"
+    return "$failed"
+}
+
+if [[ $# != 0 ]]; then
+    if [[ $1 == twins ]]; then twins; else proofs "$@"; fi
+    exit
 fi
-if [[ $# == 0 || $1 == twins ]]; then
-    for subject in MISTAKES IN_ZLIB IN_LANES IN_COEFFICIENTS; do
-        compile "$subject" test/twins.c "-D$subject"
-        # Optimization would remove loads that the C code has.
-        compile "${subject}_C" test/twins.c "-D$subject" -DONLY_C -Wno-builtin-macro-redefined -O0
-    done
-    python3 test/twins.py "$tmp"
-    node test/replay.mjs "$tmp"
-fi
-if [[ $# == 0 || $1 != twins ]]; then
-    subjects=$(python3 test/prove.py --subjects "$@")
-    compile FAULTS test/faults.c
-    for subject in $subjects; do
-        compile "$subject" test/kernels.c "-D$subject"
-    done
-    python3 test/prove.py "$tmp" "$@"
-    node test/replay.mjs "$tmp"
-fi
+tools > "$tmp/tools.txt" 2>&1 & others=($!)
+twins > "$tmp/twins.txt" 2>&1 & others+=($!)
+proofs & last=$!
+failed=0
+for part in "${others[@]}" "$last"; do
+    wait "$part" || failed=1
+done
+cat "$tmp"/{tools,twins}.txt
+exit "$failed"

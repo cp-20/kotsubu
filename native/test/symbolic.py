@@ -607,6 +607,11 @@ def each(f, bits, *vectors, result=0):
 
 # ---- Execution ----
 
+@functools.cache
+def map_bytes(f, count):
+    return [f(i) & 255 for i in range(count)]
+
+
 class Branch(Exception):
     def __init__(self, label, value=None):
         self.label, self.value = label, value
@@ -660,6 +665,9 @@ class Machine:
     can assume something about the inputs: conditions for z3 (assumed), and sums
     for reals.py (assumptions). choose() then returns numbers for some of them.
 
+    tables has large tables whose content is a function of the index, each with
+    its address, its size and this function.
+
     replaced has what to call instead of some functions, for those whose results
     have nothing to do with what is proven. If joined is true, both ways of an
     if that only sets variables are one, as if it was a select. This is for
@@ -671,7 +679,7 @@ class Machine:
         self.memory, self.given, self.wanted, self.written = {}, set(), set(), set()
         self.margins, self.leftovers = set(), set()
         self.assumed, self.assumptions, self.choose = [], [], None
-        self.replaced, self.is_real, self.joined = {}, True, False
+        self.replaced, self.is_real, self.joined, self.tables = {}, True, False, []
         self.ways, self.used, self.rounds = set(), set(), 0
         self.local = self.kinds = self.returned = None
 
@@ -698,6 +706,12 @@ class Machine:
         """Results from there"""
         size = bits // 8
         return [term(join(self.bytes_at(address + size * i, size)), bits) for i in range(count)]
+
+    def table(self, address, count, f):
+        """A table of bytes with f(i) at each place i. f takes numbers and terms. If
+        the code only copies bytes from it, a few functions show which ones."""
+        self.write(address, map_bytes(f, count))
+        self.tables.append((address, count, f))
 
     def margin(self, address, count):
         """The code may read there, but nothing may depend on what it finds."""
@@ -738,6 +752,10 @@ class Machine:
                 todo += part.children()
             else:
                 index.append(part)
+        for place, size, f in self.tables:
+            if start == place and count == 1 and sum(map(most, index)) < size and self.written.isdisjoint(range(place, place + size)):
+                self.wanted.update(range(place, place + size))
+                return split(lowest(f(z3.Sum([extended(part, 32) for part in index])), 8), 1)
         bits, first = (1 << sum(map(most, index)).bit_length()) - 1, 0
         if len(index) == 1:
             first = always_set(index[0])

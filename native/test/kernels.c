@@ -464,11 +464,12 @@ lossy_decoded(int16_t *levels, const uint8_t *prediction, uint8_t *out, int one)
 	wasm_v128_store(out, change_block(wasm_v128_load(prediction), levels));
 }
 
-/* The brightness of a macroblock, or both colors, with a single prediction */
+/* The brightness of a macroblock, or both colors, with a single prediction. changes
+ * can be NULL. */
 PROVE void
-lossy_drawn(const Border *above, const Border *left, const Corner *corner, Blocks *out, int colors, int mode, int has_above, int has_left)
+lossy_drawn(const Border *above, const Border *left, const Corner *corner, Blocks *out, Changes *changes, int colors, int mode, int has_above, int has_left)
 {
-	(colors ? draw_colors : draw_large)(out, NULL, 0, mode, above, left, corner, has_above, has_left);
+	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
 }
 
 /* The edge between four lines and the next four, or the one behind these. What the
