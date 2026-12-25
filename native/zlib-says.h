@@ -41,8 +41,59 @@ anything(any_byte);
 
 /* ---- Codes ---- */
 
-/* How many codewords have each length, and where the next one goes. Then all symbols in their order.
- * Proof: z3; unwind zlib_says_codes.1:16 */
+/* How many codewords have each length? Proof: no-tables */
+static void
+zlib_says_count(uint16_t *many, const uint8_t *lengths, int count)
+PROMISE(
+	needs(object(many, 16 * sizeof(uint16_t)) && count >= 0 && count <= SYMBOLS && object(lengths, count) && RANKED(lengths, count))
+	writes(whole(many))
+	gives(SUM(many) <= count && (!IS_ROW(row_n) || many[row_n] == ranks[count]))
+)
+{
+	memset(many, 0, 16 * sizeof(uint16_t));
+	for (int s = 0; s < count; s++)
+	LOOP(
+		writes(s, whole(many))
+		keeps(s >= 0 && s <= count && SUM(many) + many[0] <= s)
+		keeps(!IS_ROW(row_n) || many[row_n] == ranks[s])
+		lessens(count - s)
+	)
+	{
+		BECAUSE(rank_step(ranks, lengths, count, s));
+		many[lengths[s]]++;
+	}
+}
+
+/* The symbols in their order. The next one with n bits goes to next[n]. Proof: no-tables */
+static void
+zlib_says_sort(SaidCodes *c, uint16_t *next, const uint8_t *lengths, int count)
+PROMISE(
+	needs(object(next, 16 * sizeof(uint16_t)) && object(c, sizeof(*c)))
+	needs(count >= 0 && count <= SYMBOLS && object(lengths, count) && RANKED(lengths, count))
+	needs(ALL_SIZES(ROW_BEHIND, , c->end) && c->end[MAX_BITS] <= SYMBOLS && ROW_FILLED(next, c->end, 0) && (!IS_ROW(row_n) || c->end[row_n] - c->end[row_n - 1] == ranks[count]))
+	writes(whole(next), bytes(c->symbol, sizeof(c->symbol)))
+	gives(ROW_SORTED(c->end, c->symbol, lengths, count))
+)
+{
+	for (int s = 0; s < count; s++)
+	LOOP(
+		writes(s, whole(next), bytes(c->symbol, sizeof(c->symbol)))
+		keeps(s >= 0 && s <= count)
+		keeps(ROW_FILLED(next, c->end, s))
+		keeps(ROW_KNOWN(next, c->end, c->symbol, lengths, count))
+		lessens(count - s)
+	)
+	{
+		BECAUSE(rank_step(ranks, lengths, count, s));
+		if (lengths[s]) {
+			BECAUSE(row_has_room(next, c->end, lengths, count, s));
+			c->symbol[next[lengths[s]]++] = s;
+		}
+	}
+}
+
+/* The first codeword with each number of bits, and all symbols in their order.
+ * Proof: no-tables; unwind zlib_says_codes.0:16 */
 static void
 zlib_says_codes(SaidCodes *c, const uint8_t *lengths, int count)
 PROMISE(
@@ -53,15 +104,7 @@ PROMISE(
 )
 {
 	uint16_t many[16], next[16];
-	memset(many, 0, sizeof(many));
-	for (int s = 0; s < count; s++)
-	LOOP(
-		writes(s, whole(many))
-		keeps(s >= 0 && s <= count && SUM(many) + many[0] <= s)
-		keeps(!IS_ROW(row_n) || many[row_n] == ranks[s])
-		lessens(count - s)
-	)
-		many[lengths[s]]++;
+	zlib_says_count(many, lengths, count);
 	c->first[0] = c->end[0] = c->first[1] = 0;
 	for (int n = 1; n <= 15; n++) {
 		if (n > 1)
@@ -69,18 +112,7 @@ PROMISE(
 		next[n] = c->end[n - 1];
 		c->end[n] = c->end[n - 1] + many[n];
 	}
-	for (int s = 0; s < count; s++)
-	LOOP(
-		writes(s, whole(next), bytes(c->symbol, sizeof(c->symbol)))
-		keeps(s >= 0 && s <= count)
-		keeps(ROW_FILLED(next, c->end, s))
-		keeps(ROW_KNOWN(next, c->end, c->symbol, lengths, count))
-		lessens(count - s)
-	)
-		if (lengths[s]) {
-			BECAUSE(row_has_room(next, c->end, lengths, count, s));
-			c->symbol[next[lengths[s]]++] = s;
-		}
+	zlib_says_sort(c, next, lengths, count);
 }
 
 #ifdef CBMC
@@ -512,6 +544,9 @@ PROMISE(
 /* All bits of the length that the reader has found are there. */
 static int found_k, found_n;
 #define SAID_HAS_RUN(i) (SAID_BEGINS(&said_order, said_word, found_k, found_n) && SAID_HAS(i, found_n + RUN_BITS(said_order.symbol[found_k & 511])))
+/* The length in front of the next one. The promises can't speak of its place later. */
+static uint8_t said_previous;
+#define PREVIOUS_LENGTH (said.done ? said_lengths[said.done - (said.done > 0)] : 0)
 #define RUN_VALUE(symbol, last) ((symbol) < 16 ? (symbol) : (symbol) == 16 ? (last) : 0)
 #define SAID_LENGTHS_STAY(n) (size_k < 0 || size_k >= (int) (n) || said_lengths[size_k] == before(said_lengths[size_k < 0 || size_k >= 458 ? 0 : size_k]))
 
@@ -520,12 +555,13 @@ zlib_says_length(const uint8_t *in)
 PROMISE(
 	needs(said.status == SAYS_RUNNING && said.next == SAYS_LENGTHS && SAID_READABLE(in, said.bit, 8) && ORDER_RIGHT)
 	needs(said.literals >= 257 && said.literals <= 286 && said.count > said.literals && said.count <= said.literals + 32 && said.done < said.count && SIZES_SMALL(said_lengths, said.done))
+	needs(said_previous == PREVIOUS_LENGTH)
 	writes(LENGTH_CHANGES, said_k, said_n)
 	gives(said_word == SAID_WORD(in, before(said.bit)) && SAID_LENGTHS_STAY(before(said.done)))
 	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), 22) && !SAID_HAS_RUN(before(said.bit)) : said.status == SAYS_RUNNING && SAID_BEGINS(&said_order, said_word, said_k, said_n) &&
 		SAID_RUN < 19 && said.bit == before(said.bit) + said_n + RUN_BITS(SAID_RUN) && SAID_HAS(said.bit, 0) && (SAID_RUN != 16 || before(said.done) != 0) && before(said.done) + SAID_TIMES <= said.count))
 	gives(said.status != SAYS_RUNNING || size_k < (int) before(said.done) || size_k >= (int) (before(said.done) + SAID_TIMES) ||
-		said_lengths[size_k] == RUN_VALUE(SAID_RUN, said_lengths[before(said.done) - (before(said.done) > 0)]))
+		said_lengths[size_k] == RUN_VALUE(SAID_RUN, said_previous))
 	gives(said.status != SAYS_RUNNING || SIZES_SMALL(said_lengths, before(said.done) + SAID_TIMES))
 	gives(said.status != SAYS_RUNNING || (before(said.done) + SAID_TIMES < said.count ? said.next == SAYS_LENGTHS && said.done == before(said.done) + SAID_TIMES && ORDER_RIGHT :
 		said.next == SAYS_SYMBOLS && SAID_LISTS && SAID_CODES_RIGHT && said_literal_count == (int) said.literals && said_distance_count == (int) (said.count - said.literals)))
@@ -924,7 +960,7 @@ PROMISE(
 /* The next step is for these bits, and enough others are there. */
 #define SAID_NEXT(in, w) (SAID_HAS(said.bit, 64) && LOW((w) ^ SAID_WORD(in, said.bit), 26) == 0)
 #define TOKEN_LENGTH(e) ((unsigned) (e) >> 8 & 31)
-#define TOKEN_DISTANCE(e, w) ((uint32_t) ((e) >> 48) + ((uint32_t) ((w) >> (((e) >> 32 & 31) - TOKEN_SCALE)) & (uint32_t) (e) >> 16))
+#define TOKEN_DISTANCE(e, w) ((uint32_t) ((e) >> 48) + ((uint32_t) ((w) << TOKEN_SCALE) >> ((e) >> 32 & 31) & (uint32_t) (e) >> 16))
 /* The program has written the same bytes as a token that isn't rare, and has read as many bits. */
 #define SAID_SAME(e, w) (SAID_TOKENS_AGAIN && said.bit == before(said.bit) + ((e) & 63) && said.to == before(said.to) + TOKEN_LENGTH(e) && \
 	((e) & WORDS ? SAID_WORDS(e) : TOKEN_LENGTH(e) <= TOKEN_DISTANCE(e, w) && TOKEN_DISTANCE(e, w) <= before(said.to) && SAID_PLACED(TOKEN_LENGTH(e), 1, TOKEN_DISTANCE(e, w))))
@@ -1322,7 +1358,7 @@ PROMISE(
 		SAID_TOKENS_AGAIN && owner == (z) && SAME_CODES)))
 #define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
 #define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
-#define SAID_ALL COPY_CHANGES, front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, right
+#define SAID_ALL COPY_CHANGES, said_previous, front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, right
 /* How the reader ends */
 #define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
 
@@ -1344,7 +1380,7 @@ static void
 zlib_says_enter(const ZlibReader *z, const uint8_t *part, size_t size, const uint8_t *buffer, size_t done)
 PROMISE(
 	needs(object(z, sizeof(ZlibReader)) && object(z->kept, ZLIB_KEPT + ZLIB_STEP) && ZLIB_STATE(z) && size <= ZLIB_MOST && object(part, size))
-	needs(done <= ZLIB_MOST + ZLIB_OVER && object(buffer, done))
+	needs(done <= ZLIB_MOST + ZLIB_OVER && object(buffer, done) && ZLIB_TABLES_RIGHT)
 	writes(said.status, said_start, said_base)
 	gives((said.status == SAYS_WRONG || (said.status == before(said.status) && said.size < 1ull << 40 && (z->waits || size == z->size))) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, done))
 	gives(said_start == said.to && said_base == said.to - done)

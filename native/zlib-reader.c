@@ -132,7 +132,7 @@ enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 #define RARE_RIGHT(e) ((e) >> 48 ? ((e) & 63) <= 16 && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
 	((e) & KINDS) == LONG ? SECOND_RIGHT((uint32_t) (e) >> 16, (e) >> 32 & 31, 4, litlen_size) : ((e) & 63) <= TOKEN_BITS)
 #define TOKEN_RIGHT(e) ((e) & RARE ? RARE_RIGHT(e) : \
-	((e) & 63) <= 24 && ((e) >> 8 & 31) >= 1 && ((e) >> 8 & 31) <= TOKEN_BYTES && \
+	((e) & 63) <= 24 && ((e) >> 8 & 31) >= 1 && ((e) >> 8 & 31) <= TOKEN_BYTES && ((e) >> 32 & 31) > TOKEN_SCALE && \
 	((e) & WORDS || ((e) >> 48) + ((e) >> 16 & 0xffff) <= reach))
 /* That these tables are right as far as they are complete. The first ones grow
  * from no bits to all of them. The proofs look at any index of so many bits,
@@ -1115,7 +1115,7 @@ PROMISE(
 	needs(object(next, sizeof(*next)) && object(place, sizeof(*place)) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(i >= 0 && i < n && n <= ZLIB_LITLEN + ZLIB_DISTANCES && at <= ZLIB_HEAD - 23 && *place <= 43 && object(in, ZLIB_HEAD))
 	needs(SIZES_UP_TO(SIZE_BITS) && SIZES_SMALL(sizes, i) && SIZES_FOLLOW(in, at, *place, *next, sizes, i, n))
-	writes(*next, *place, whole(sizes), LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+	writes(*next, *place, whole(sizes), LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
 	gives(returned >= 0 && returned <= 144 && SIZES_SMALL(sizes, i + returned))
 	gives(*place >= before(*place) && *place <= before(*place) + 14 && (*place <= before(*place) + 7 * (unsigned) returned || returned == 0))
 	gives(returned ? SIZES_FOLLOW(in, at, *place, *next, sizes, i + returned, n) : !SAID_GOES_ON)
@@ -1127,6 +1127,9 @@ PROMISE(
 	const uint32_t entry = size_at(bits);
 	BECAUSE(if (SAID_GOES_ON) {
 		find_size(bits);
+		said_previous = PREVIOUS_LENGTH;
+		if (i)
+			same_size(sizes, said_lengths, i, i - 1);
 		zlib_says_length(in);
 		if (SAID_GOES_ON) {
 			only_one(SIZE_CODE, bits, found_k, found_n, said_k, said_n);
@@ -1165,7 +1168,7 @@ read_sizes(const uint8_t *in, size_t left, size_t place, uint8_t *sizes, int n)
 PROMISE(
 	needs(object(in, ZLIB_HEAD) && n >= 1 && n <= ZLIB_LITLEN + ZLIB_DISTANCES && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(place >= 1 && place <= 81 && SIZES_UP_TO(SIZE_BITS) && LENGTHS_FOLLOW(0, place, sizes, 0, n) && (!SAID_GOES_ON || said.from + left >= said.size || left >= ZLIB_HEAD))
-	writes(whole(sizes), LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+	writes(whole(sizes), LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
 	gives(returned == 0 || (returned >= place && returned <= place + 7 * n && SIZES_SMALL(sizes, n)))
 	gives(returned ? LENGTHS_FOLLOW(0, returned, sizes, n, n) : !SAID_GOES_ON)
 	gives(STAYS_WRONG)
@@ -1176,7 +1179,7 @@ PROMISE(
 	int i = 0;
 	while (i < n)
 	LOOP(
-		writes(i, at, used, whole(sizes), LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+		writes(i, at, used, whole(sizes), LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
 		keeps(STAYED_WRONG && LENGTHS_FOLLOW(at, used, sizes, i, n))
 		keeps(i >= 0 && i < n + 144 && at < ZLIB_HEAD && used < 64 && 8 * at + used >= place && 8 * at + used <= place + 7 * i)
 		keeps(i <= n || 8 * at + used <= place + 7 * n + 14)
@@ -1192,7 +1195,7 @@ PROMISE(
 		/* At least 57 bits are there, and each step takes up to 14. */
 		do
 		LOOP(
-			writes(i, used, bits, whole(sizes), LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+			writes(i, used, bits, whole(sizes), LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
 			keeps(STAYED_WRONG && SIZES_FOLLOW(in, at, used, bits, sizes, i, n))
 			keeps(SIZES_SMALL(sizes, i) && i >= entered(i) && i < n && used <= 43 && 8 * at + used >= place && 8 * at + used <= place + 7 * i)
 			lessens(n - i)
@@ -1275,7 +1278,7 @@ PROMISE(
 	needs(object(in, ZLIB_HEAD) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144) && object(litlen, sizeof(*litlen)) && object(distant, sizeof(*distant)))
 	needs(used >= 3 && used <= 10 && LISTS_FOLLOW(in, used))
 	needs(!SAID_GOES_ON || said.from + left >= said.size || left >= ZLIB_HEAD)
-	writes(whole(sizes), *litlen, *distant, LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+	writes(whole(sizes), *litlen, *distant, LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
 	writes(whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts))
 	gives(returned == 0 || (returned > used && returned < 8 * ZLIB_HEAD && *litlen >= 257 && *litlen <= 286 && *distant >= 1 && *distant <= 32 && SIZES_SMALL(sizes, *litlen + *distant)))
 	gives(STAYS_WRONG)
@@ -1322,7 +1325,7 @@ PROMISE(
 		(said.gone + z->end >= said.size || z->end - z->at >= ZLIB_HEAD)))
 	writes(ZLIB_TABLES)
 	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)))
-	writes(BLOCK_CHANGES, said.from, said_k, said_n, found_k, found_n)
+	writes(BLOCK_CHANGES, said.from, said_previous, said_k, said_n, found_k, found_n)
 	gives(ZLIB_TABLES_RIGHT)
 	gives(z->used < 8 && z->at >= before(z->at) && z->at - before(z->at) < ZLIB_HEAD)
 	gives(BITS_BEFORE(z) > 8 * before(z->at) + before(z->used))
@@ -2194,10 +2197,17 @@ PROMISE(
 	return GOES_ON;
 }
 
+#ifdef STATE_KIND
+#define FOR_STATE(z) (STATE_KIND == ((z)->state == CODES ? 2 : (z)->state == BLOCK))
+#else
+#define FOR_STATE(z) 1
+#endif
+/* The next step. Proof: cases STATE_KIND:3 */
 static int
 go_on(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
 	needs(STREAM(z, part) && ZLIB_TABLES_RIGHT)
+	needs(FOR_STATE(z))
 	needs(object(done, sizeof(size_t)) && stop <= ZLIB_MOST && *done <= stop + ZLIB_OVER && object(buffer, stop + ZLIB_SLACK))
 	needs(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(ZLIB_TABLES, SAID_ALL)
@@ -2250,6 +2260,7 @@ PROMISE(
 	}
 }
 
+/* Take steps until one of them says how this ends. Proof: z3 */
 static int
 read_stream(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
@@ -2300,6 +2311,7 @@ PROMISE(
 	}
 }
 
+/* Proof: z3 */
 int
 zlib_read(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size_t *done, size_t stop)
 {
