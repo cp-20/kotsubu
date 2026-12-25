@@ -175,11 +175,11 @@ half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
 	vec odd = wasm_i16x8_add(wasm_i32x4_shuffle(o0, o1, 0, 2, 4, 6), wasm_i32x4_shuffle(o0, o1, 1, 3, 5, 7));
 	/* The sum of the alphas is 255n for n opaque pixels, so its low byte is
 	 * -n. Multiply the colors by 1/n, rounded. */
-	vec n = wasm_i8x16_swizzle(odd, k->alpha);
+	vec n = pick(odd, k->alpha);
 	n = wasm_i8x16_add(wasm_i8x16_add(n, n), k->twice);
-	const vec factor = wasm_i8x16_swizzle(k->table, n);
-	even = wasm_i16x8_q15mulr_sat(even, factor);
-	odd = wasm_i16x8_q15mulr_sat(odd, wasm_i16x8_shuffle(factor, k->quarter, 0, 9, 2, 11, 4, 13, 6, 15));
+	const vec factor = pick(k->table, n);
+	even = times(even, factor);
+	odd = times(odd, wasm_i16x8_shuffle(factor, k->quarter, 0, 9, 2, 11, 4, 13, 6, 15));
 	return wasm_v128_or(even, wasm_i16x8_shl(odd, 8));
 }
 
