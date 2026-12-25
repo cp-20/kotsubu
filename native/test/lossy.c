@@ -1,15 +1,17 @@
 /* vp8/encoder.c against the decoder of libwebp. Each block is predicted from
- * the ones before it, so any difference between both adds up over a picture.
- * With fine quantizers that leaves the bounds here. */
+ * the ones before it, so any difference between both goes on to the lowest row.
+ * There, the pixels have to be the same. The others have to be near the source
+ * with fine quantizers. */
 #include <webp/decode.h>
 #include "../vp8/encoder.c"
 #include "check.h"
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, KINDS };
+enum Kind { FLAT, AREAS, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, KINDS };
 
 typedef struct {
 	int w, h, planar, opaque;
 	uint8_t *pixels, *alpha, *planes;
+	Above *lowest;                 /* what the encoder would predict a next row from */
 } Source;
 
 static Error errors[2][2];         /* brightness and colors, with fine quantizers and all others */
@@ -20,6 +22,8 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 {
 	switch (kind) {
 	case FLAT: return base >> 8 * channel;
+	/* Some macroblocks in there are the same as those above or to the left. */
+	case AREAS: return (base >> 5 * (x >> 6 & 3) & 31) * (2 * (y >> 5) + channel + 3) * 11;
 	case SMOOTH: return 128 + 100 * sin((x + (channel + 1) * 0.3 * y) * (1 + (base & 7)) / 40 + channel);
 	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
 	case BLACK_AND_WHITE: return 255 * some(2);
@@ -37,6 +41,8 @@ draw(void)
 	const int shape = some(20);
 	p.w = 1 + some(shape < 2 ? 700 : 80);
 	p.h = 1 + some(shape == 2 ? 400 : 80);
+	if (some(2))
+		p.h = (p.h + 15) & ~15;
 	const int stride = vp8_stride(p.w), rows = vp8_rows(p.h);
 	if (p.planar) {
 		p.planes = malloc((size_t) stride * rows * 3 / 2);
@@ -65,6 +71,7 @@ drop(Source *p)
 	free(p->pixels);
 	free(p->alpha);
 	free(p->planes);
+	free(p->lowest);
 }
 
 /* How much a pixel counts for the color that it shares with others. Nobody sees
@@ -140,6 +147,12 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 			}
 	if (fine && most > 9)
 		fail("%s: a sample is wrong by %.1f", name, most);
+	if (p->h % 16 == 0) {
+		const int half = (p->w + 1) / 2, last = p->h / 2 - 1;
+		if (memcmp(got->y + (p->h - 1) * got->y_stride, p->lowest->y, p->w) || memcmp(got->u + last * got->u_stride, p->lowest->u, half) ||
+			memcmp(got->v + last * got->v_stride, p->lowest->v, half))
+			fail("%s: the encoder predicts from other pixels", name);
+	}
 	WebPFreeDecBuffer(&c.output);
 	free(file);
 }
@@ -185,6 +198,19 @@ add(Vp8 *v, const Source *p)
 	return added;
 }
 
+/* Many macroblocks have 16 modes, also some without any levels. But next to a few
+ * modes, these cost too much. */
+static void
+change_choices(Settings *s)
+{
+	s->penalty = -(1 << 16);
+	for (int above = 0; above < SUBMODES; above++)
+		for (int left = 0; left < SUBMODES; left++)
+			if (!some(8))
+				for (int mode = 0; mode < SUBMODES; mode++)
+					s->submode_score[above][left][mode] = 1 << 24 | mode;
+}
+
 /* Pictures of the same queue share their probabilities, and nothing else. */
 static void
 check(int round)
@@ -199,6 +225,8 @@ check(int round)
 	if (some(2))
 		t.symbols = 3000;
 	Vp8 *const v = vp8_new(&t);
+	if (!some(4))
+		change_choices(&v->settings);
 	const int count = 1 + some(some(4) ? 3 : VP8_QUEUE);
 	for (int again = 0; again < 2; again++) {
 		Source list[VP8_QUEUE];
@@ -206,6 +234,8 @@ check(int round)
 			list[i] = draw();
 			if (!add(v, &list[i]))
 				fail("round %d: out of memory", round);
+			list[i].lowest = malloc(sizeof(Above));
+			*list[i].lowest = v->above;
 		}
 		if (vp8_count(v) != count || !vp8_flush(v))
 			fail("round %d: cannot code %d pictures", round, count);
