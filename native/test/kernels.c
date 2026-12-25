@@ -8,20 +8,20 @@
 
 /* What these functions allocate is here: first the next free place, then
  * memory. formulas.py calls it LAST. */
-#define ROOM ((uint8_t **) 0x140000)
+#define HEAP ((uint8_t **) 0x140000)
 
 static inline void *
 allotted(size_t n)
 {
-	uint8_t *const p = *ROOM;
-	*ROOM += (n + 15) / 16 * 16;
+	uint8_t *const p = *HEAP;
+	*HEAP += (n + 15) / 16 * 16;
 	return p;
 }
 
 static inline void
 all_free(void)
 {
-	*ROOM = (uint8_t *) (ROOM + 4);
+	*HEAP = (uint8_t *) (HEAP + 4);
 }
 
 #if defined(PNG) || defined(RESIZE) || defined(CANVAS)
@@ -323,6 +323,24 @@ lossy_steps(Vp8 *v, int step, Matrix *out)
 	out[3] = v->settings.chroma;
 }
 
+/* The symbols of a block. Returns whether it has any levels, and how many symbols there are. */
+PROVE int
+lossy_symbols(const vec *levels, const vec *signs, uint32_t *symbols, int paired, int type, int context)
+{
+	uint32_t *end = symbols;
+	block_tables();
+	const int some = put_block(&end, levels[0], levels[1], signs[0], signs[1], paired, type, context);
+	return (int) (end - symbols) << 1 | some;
+}
+
+/* Complete the symbols for large levels. Returns how many more there are. */
+PROVE int
+lossy_categories(uint32_t *symbols, const vec *levels, int paired, int first)
+{
+	const vec bytes = pick(wasm_u8x16_narrow_i16x8(levels[0], levels[1]), paired ? KEPT8(ZIGZAG_PAIRED) : KEPT8(ZIGZAG_ROWS));
+	return complete_large(symbols, first, bytes, levels[0], levels[1], paired);
+}
+
 /* What remains of the coefficients of a block */
 PROVE void
 lossy_quantize(vec *c, uint32_t *symbols, const Matrix *m)
@@ -450,6 +468,8 @@ marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint
 #include <stddef.h>
 #include "../vp8/draw.h"
 #include "../vp8/smooth.h"
+#include "../vp8/tokens.h"
+#include "../vp8/pixels.c"
 
 /* A block of the decoder, with a distance of 1 between levels. They are zero again
  * afterwards. */
@@ -470,6 +490,71 @@ PROVE void
 lossy_drawn(const Border *above, const Border *left, const Corner *corner, Blocks *out, Changes *changes, int colors, int mode, int has_above, int has_left)
 {
 	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
+}
+
+/* The levels of these blocks become what is added to them. */
+PROVE void
+lossy_changes(int16_t (*blocks)[16], int low, int high, int first, int others)
+{
+	transform_blocks(blocks, (uint64_t) (uint32_t) high << 32 | (uint32_t) low, (Steps) { first, others });
+}
+
+PROVE void
+lossy_sides(const Blocks *b, Border *above, Border *left, Corner *corner)
+{
+	keep_sides(b, above, left, corner);
+}
+
+PROVE void
+lossy_turned(vec *lines, int color)
+{
+	(color ? turn_colors : turn_brightness)(lines);
+}
+
+/* Four columns, from a plane and to another one */
+PROVE void
+lossy_columns(const uint8_t *from, uint8_t *to, int place, int apart, int stride, vec *columns)
+{
+	load_columns(columns, from, place, apart, stride);
+	store_columns(columns, to, place, apart, stride);
+}
+
+PROVE void
+lossy_limits(int level, int sharpness, int simple, vec *limits)
+{
+	const Smoothing s = smoothing_of(level, sharpness, simple);
+	memcpy(limits, (const vec[]) { s.outer, s.inner, s.interior, s.rough }, 4 * sizeof(vec));
+}
+
+/* What happens to eight intervals if the next bool is zero, and if it's one */
+PROVE void
+lossy_split(const Intervals *before, int chance, Intervals *after)
+{
+	Intervals v = *before;
+	after[1] = split(&v, wasm_i16x8_splat(chance));
+	after[0] = v;
+}
+
+/* The tables for eight ranges */
+PROVE void
+lossy_answers(const vec *ranges, const uint8_t *chances, Answer *answers, End *ends, int context, int can_end)
+{
+	make_small(answers, 16, ends, *ranges, chances, context, can_end);
+}
+
+PROVE void
+lossy_answers2(const vec *ranges, const uint8_t *chances, Large *answers)
+{
+	make_large(answers, *ranges, chances);
+}
+
+/* The pixels of row y in a picture with w × h of them. There is room for 16 rows,
+ * which are 128 samples apart, and row `first` is the first one in memory. */
+PROVE void
+lossy_pixels(const uint8_t *planes, int w, int h, int y, int first, const uint8_t *alpha, uint8_t *out)
+{
+	const Vp8Rows rows = { .y = planes, .u = 2048, .v = 2560, .stride = 128, .color_stride = 64, .room = 16, .first = first, .end = h };
+	vp8_pixels(&rows, w, h, y, 1, alpha, out, 4 * w);
 }
 
 /* The edge between four lines and the next four, or the one behind these. What the
@@ -625,4 +710,115 @@ shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int o
 		changed[i] = s->marks[i];
 	return 1;
 }
+#elif defined(MAKE_JPEG)
+#include "../jpeg-writer.c"
+
+/* Rows of 16 n pixels to samples: a single one, or two whose colors get half the size */
+PROVE int
+jpeg_samples(const uint8_t *pixels, int n, uint8_t *y, uint8_t *cb, uint8_t *cr)
+{
+	return whole_row(pixels, n, y, cb, cr);
+}
+
+PROVE int
+jpeg_halves(const uint8_t *pixels, int stride, int n, uint8_t *y, int y_stride, uint8_t *cb, uint8_t *cr)
+{
+	return halved_rows(pixels, stride, n, y, y_stride, cb, cr);
+}
+
+PROVE void
+jpeg_white(uint8_t *pixels, int n)
+{
+	put_on_white(pixels, n);
+}
+
+/* The levels of n blocks, and in `exact` what their bytes are made from */
+PROVE uint32_t
+jpeg_levels(const uint8_t *samples, int stride, int n, const Division *d, int8_t *levels, uint64_t *masks, int16_t *means, int16_t *exact)
+{
+	const Blocks b = { .levels = levels, .masks = { masks, masks + n }, .means = means, .count = n };
+	for (int i = 0; i < n; i++) {
+		vec x[SIDE];
+		levels_of(x, samples + SIDE * i, stride, d);
+		for (int j = 0; j < SIDE; j++)
+			wasm_v128_store(exact + SQUARE * i + SIDE * j, x[j]);
+	}
+	return find_levels(&b, 0, n, samples, stride, d);
+}
+
+PROVE void
+jpeg_large(int8_t *levels, const int16_t *exact, int from)
+{
+	mark_large(levels, exact, from);
+}
+
+#elif defined(ANY_COLORS)
+#include "../vp8l-any.c"
+
+/* What is left of rows of 16 pixels, which are `step` pixels apart. In front of
+ * each one, there are four more pixels in the block. */
+PROVE int
+lossless_tile(int mode, const uint32_t *block, int stride, int step, int rows, uint32_t *to, int room)
+{
+	return predict_tile(mode, block, stride, step, rows, to, room);
+}
+
+PROVE int
+lossless_green(const uint32_t *pixels, int reach, int stride, int w, uint32_t *to, int n)
+{
+	return less_green_all(pixels, reach, stride, w, to, n);
+}
+
+PROVE unsigned
+lossless_equal(const uint32_t *pixels, int i, int j, unsigned most)
+{
+	return equal_pixels(pixels, i, j, most);
+}
+
+#elif defined(MAKE_PNG)
+#include "../png-writer.c"
+
+/* Row y with a filter, as the file has it */
+PROVE void
+png_filtered(const uint8_t *pixels, int w, int h, int y, int kind, int filter, uint8_t *to)
+{
+	Writer writer = { .from = { .pixels = pixels, .w = w, .h = h }, .stride = 4 * w, .kind = kind, .depth = 8 };
+	measure_rows(&writer);
+	fill_filtered(&writer, y, filter, to);
+}
+
+/* Bit 0: they are opaque. Bit 1: they are gray. */
+PROVE int
+png_plain(const uint8_t *pixels, int n)
+{
+	return all_opaque(pixels, n) | all_gray(pixels, n) << 1;
+}
+
+PROVE void
+png_packed(const uint8_t *indices, int width, int depth, uint8_t *out)
+{
+	pack_indexes(out, indices, width, depth);
+}
+
+#elif defined(CHECKSUMS)
+#include "../checksums.c"
+
+PROVE void
+crc_folded(uint32_t crc, const uint8_t *data, int vectors, uint8_t *rest)
+{
+	fold(crc, data, vectors, rest);
+}
+
+PROVE uint32_t
+crc_bytes(uint32_t crc, const uint8_t *data, int n)
+{
+	return add_bytes(crc, data, n);
+}
+
+PROVE uint32_t
+adler_bytes(uint32_t adler, const uint8_t *data, int n)
+{
+	return adler_of(adler, data, n);
+}
+
 #endif

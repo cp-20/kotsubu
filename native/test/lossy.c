@@ -262,6 +262,39 @@ check_colors(void)
 	printf("lossy: errors of single colors up to %.3f, %.3f and %.3f\n", error[0].most, error[1].most, error[2].most);
 }
 
+/* Samples that nobody sees have the mean of those in the same quarter that somebody
+ * sees, or of all if there are none. There are size x size samples. */
+static void
+check_hidden(const uint8_t *samples, const uint8_t *is_hidden, int size)
+{
+	int sums[5] = { 0 }, numbers[5] = { 0 };
+	for (int i = 0; i < size * size; i++)
+		if (!is_hidden[i])
+			for (int k = 0; k < 2; k++) {
+				const int part = k ? 4 : i / size / (size / 2) * 2 + i % size / (size / 2);
+				sums[part] += samples[i];
+				numbers[part]++;
+			}
+	for (int i = 0; i < size * size; i++) {
+		const int quarter = i / size / (size / 2) * 2 + i % size / (size / 2), part = numbers[quarter] ? quarter : 4;
+		const int mean = (2 * sums[part] + numbers[part]) / (2 * numbers[part]);
+		if (is_hidden[i] && samples[i] != mean)
+			fail("a hidden sample is %d instead of the mean %d", samples[i], mean);
+	}
+}
+
+/* All means of up to 256 samples */
+static void
+check_means(void)
+{
+	for (int number = 1; number <= 256; number++)
+		for (int sum = 0; sum <= 255 * number; sum++) {
+			const int mean = wasm_i32x4_extract_lane(quarter_means(wasm_i32x4_splat(sum), wasm_i32x4_splat(number)), 0);
+			if (mean != (2 * sum + number) / (2 * number))
+				fail("the mean of %d samples with a sum of %d is not %d", number, sum, mean);
+		}
+}
+
 /* The same for macroblocks with transparent parts. Wherever four pixels are
  * opaque, their color has to be the same as in an opaque macroblock. */
 static void
@@ -292,10 +325,13 @@ check_shares(int count)
 		for (int i = 0; i < 256; i++)
 			opaque[i] = all[i] | 0xff000000;
 		import_pixels(&plain, (const uint8_t *) opaque, 64);
+		uint8_t samples[256], is_hidden[256];
 		for (int y = 0; y < 16; y++)
 			for (int x = 0; x < 16; x++) {
 				const uint8_t *const p = (const uint8_t *) (all + 16 * y + x);
 				const int at = 16 * (y / 4 * 4 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.luma)[at];
+				samples[16 * y + x] = got;
+				is_hidden[16 * y + x] = !p[3];
 				if (got < 16 || got > 235)
 					fail("brightness of %d", got);
 				if (((uint16_t *) b.wide_luma)[at] != got)
@@ -305,7 +341,8 @@ check_shares(int count)
 				if (p[3] && add_error(&error[0], got - luma[3] - p[0] * luma[0] - p[1] * luma[1] - p[2] * luma[2]) > 0.51)
 					fail("wrong brightness");
 			}
-		for (int c = 0; c < 2; c++)
+		check_hidden(samples, is_hidden, 16);
+		for (int c = 0; c < 2; c++) {
 			for (int y = 0; y < 8; y++)
 				for (int x = 0; x < 8; x++) {
 					const int at = 64 * c + 16 * (y / 4 * 2 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.chroma)[at];
@@ -324,7 +361,11 @@ check_shares(int count)
 						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
 					if (shares && add_error(&error[1], got - 128 - sum / shares) > 0.51)
 						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
+					samples[8 * y + x] = got;
+					is_hidden[8 * y + x] = !shares;
 				}
+			check_hidden(samples, is_hidden, 8);
+		}
 	}
 	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
 }
@@ -367,6 +408,7 @@ main(int argc, char **argv)
 		check(i);
 	check_colors();
 	check_shares(10 * n);
+	check_means();
 	check_modes();
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));

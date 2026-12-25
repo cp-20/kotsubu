@@ -15,11 +15,6 @@ const page = join(native, '../docs/simd.md');
 
 // ---- Functions without a proof ----
 
-// Proofs call these, but nobody looks at what they write there.
-const unread = {
-  'vp8/block.h': 'put_block large_classes complete_large',
-};
-
 // The exact models of our tests, each with the functions that it checks
 const tested = {
   bmp: ['A writer of files that knows the color of each pixel', {
@@ -40,8 +35,8 @@ const tested = {
     'jpeg-steps.h': 'fill_steps copy_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'load_now all_ones whole_row add_neighbours halved_rows transform_down transform_across transpose levels_of find_levels mark_large keep_large '
-      + 'reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed mean_kinds store_pairs mean_tokens',
+    'jpeg-writer.c': 'keep_large reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed '
+      + 'mean_kinds store_pairs mean_tokens',
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
@@ -49,7 +44,6 @@ const tested = {
     'vp8l-any.c': 'survey_row spread none write_joined find_copy',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
-    'vp8/block.h': 'put_block large_classes complete_large',
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
     'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_submode code_split code_large code_chroma edge_mean code_macroblock',
   }],
@@ -57,18 +51,15 @@ const tested = {
     'deflate-blocks.c': 'write_pairs',
     'deflate.c': 'costs_around most_common costs_for same_bytes extend_match gains_of better_match same_before limited copy_literals slots_of remember_place '
       + 'best_known scan',
-    'png-writer.c': 'all_opaque all_gray find_colors measure_rows find_indices pack_indexes half_sum paeth filtered filter_pixels write_filtered pixel_bits '
-      + 'sum_of plain_cost best_filter same_row copy_pixels filter_sub filter_up filter_average filter_paeth',
+    'png-writer.c': 'find_colors find_indices pixel_bits sum_of plain_cost best_filter same_row',
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
-    'checksums.c': 'sum from_before fold crc_of add_row total adler_of',
+    'checksums.c': 'crc_of',
     'deflate.c': 'search choose_matches',
-    'png-writer.c': 'fill_filtered fill_rows',
+    'png-writer.c': 'fill_rows',
   }],
   predict: ['Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files', {
-    'vp8l-any.c': 'average halved gradient half_gradient difference nearer less_green rest beside is_opaque '
-      + 'predict_left predict_above predict_average predict_nearer predict_gradient predict_half limited sum16 survey_tile '
-      + 'equal_pixels less_green_row less_green_all rest_of',
+    'vp8l-any.c': 'limited sum16 survey_tile rest_of',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
     'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
@@ -83,13 +74,9 @@ const tested = {
     'tiff-rows.c': 'packbits_rows',
   }],
   vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
-    'vp8/draw.h': 'transform_blocks draw_block draw_small last_column keep_sides',
-    'vp8/smooth.h': 'smoothing_of turn turn_block rows_of_blocks turn_half turn_brightness turn_colors load_columns store_columns smooth_vertical '
-      + 'put_brightness put_colors',
-    'vp8/tokens.h': 'stretched split put_answers place_of make_small make_large level_tables',
-  }],
-  webp: ['The exact colors of the planes', {
-    'vp8/pixels.c': 'sums spread levels put_pixels end_sums put_row',
+    'vp8/draw.h': 'draw_block draw_small',
+    'vp8/smooth.h': 'rows_of_blocks smooth_vertical put_brightness put_colors',
+    'vp8/tokens.h': 'level_tables',
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
     'alpha-reader.c': 'add_left add_above transpose add_gradients',
@@ -260,7 +247,7 @@ for (const [file, { functions, rest }] of sources) {
       problems.push(`${file}: this SIMD code is outside of the functions that this script finds: ${line.trim()}`);
     }
   }
-  proven.set(file, names.filter((x) => proofs.has(`${file} ${x}`) && !unread[file]?.split(' ').includes(x)));
+  proven.set(file, names.filter((x) => proofs.has(`${file} ${x}`)));
 }
 const groups = new Map([...proven].flatMap(([file, names]) => names.map((x) => [`${file} ${x}`, 'a proof'])));
 const put = (group, lists) => {
