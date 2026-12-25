@@ -130,7 +130,7 @@ open_parts(Vp8Reader *d)
 PROMISE(
 	needs(HEADER(d))
 	writes(READING(&d->modes), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
-	gives(PARTITION(&d->modes) && (!returned || PARTS(d)))
+	gives(PARTITION(&d->modes) && (!returned || VP8_PARTS(d)))
 )
 {
 	const uint8_t *const data = d->modes.data;
@@ -216,7 +216,7 @@ PROMISE(
 	writes(READING(&d->modes), d->has_map, bytes(d->segment_chances, 3), d->simple, bytes(d->smoothing, sizeof(d->smoothing)))
 	writes(bytes(d->steps, sizeof(d->steps)), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
 	writes(bytes(d->chances, sizeof(d->chances)), d->has_skips, d->skip_chance)
-	gives(!returned || HEADER_DONE(d))
+	gives(!returned || VP8_HEADER_DONE(d))
 )
 {
 	Bools *const b = &d->modes;
@@ -351,7 +351,7 @@ PROMISE(needs(NEXT_MODES(d, up, m)) writes(CHANGED_MODES(d, up, m)) gives(PARTIT
 /* ---- Macroblocks ---- */
 
 /* In promises: a macroblock in row d->next, and the partition with its levels */
-#define NEXT_MACROBLOCK(d, b, x) (READER(d) && ROW_FITS(d) && (x) >= 0 && (x) < (d)->across && \
+#define NEXT_MACROBLOCK(d, b, x) (VP8_READER(d) && VP8_ROW_FITS(d) && (x) >= 0 && (x) < (d)->across && \
 	object(b, sizeof(Bools)) && points((b)->data, (d)->modes.data) && PARTITION(b) && (b)->end <= (d)->size)
 
 /* Read the levels of a macroblock. */
@@ -434,7 +434,7 @@ PROMISE(
 static void
 put_macroblock(Vp8Reader *d, int x, int segment, int small, int changed)
 PROMISE(
-	needs(READER(d) && ROW_FITS(d) && x >= 0 && x < d->across && segment >= 0 && segment <= 3 && small >= 0 && small <= 1)
+	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across && segment >= 0 && segment <= 3 && small >= 0 && small <= 1)
 	writes(whole(d->planes))
 )
 {
@@ -454,7 +454,7 @@ static int
 next_macroblock(Vp8Reader *d, Bools *b, int x)
 PROMISE(
 	needs(NEXT_MACROBLOCK(d, b, x))
-	writes(READING(b), CHANGED_MACROBLOCK(d))
+	writes(READING(b), VP8_CHANGED_MACROBLOCK(d))
 	gives(PARTITION(b) && PARTITION(&d->modes))
 )
 {
@@ -487,7 +487,7 @@ PROMISE(
  * macroblock has nobody above it on the right, so the last sample goes on. */
 static void
 set_outside(Vp8Reader *d)
-PROMISE(needs(READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above)))
+PROMISE(needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above)))
 {
 	memset(&d->left, 0, sizeof(d->left));
 	memset(&d->left.samples, 129, sizeof(d->left.samples));
@@ -501,9 +501,9 @@ PROMISE(needs(READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, who
 static void
 move_rows(Vp8Reader *d)
 PROMISE(
-	needs(READER(d) && d->next < d->down)
+	needs(VP8_READER(d) && d->next < d->down)
 	writes(d->first, d->rows.first, whole(d->planes))
-	gives(READER_STATE(d) && ROW_FITS(d) && STILL_THERE(d))
+	gives(VP8_READER_STATE(d) && VP8_ROW_FITS(d) && VP8_STILL_THERE(d))
 )
 {
 	const int now = d->next - d->first;
@@ -530,7 +530,7 @@ vp8_more(Vp8Reader *d)
 	set_outside(d);
 	for (int x = 0; x < d->across; x++)
 	LOOP(
-		writes(x, READING(&b), CHANGED_MACROBLOCK(d))
+		writes(x, READING(&b), VP8_CHANGED_MACROBLOCK(d))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b) && PARTITION(&d->modes))
 		lessens(d->across - x)
 	)
@@ -554,7 +554,7 @@ planes_size(int room, int stride)
 PROMISE(
 	needs(room >= 1 && room <= 1 << 10 && stride >= 1 && stride <= 1 << 15 && stride % 64 == 0)
 	writes()
-	gives(returned == PLANES_SIZE(room, stride) && PRODUCT(room, stride) <= 1 << 25 && PRODUCT(16 * room, stride) == 16 * PRODUCT(room, stride))
+	gives(returned == VP8_PLANES_SIZE(room, stride) && PRODUCT(room, stride) <= 1 << 25 && PRODUCT(16 * room, stride) == 16 * PRODUCT(room, stride))
 	gives(PRODUCT(room, stride) % 64 == 0)
 )
 {
@@ -565,9 +565,9 @@ PROMISE(
 static int
 get_memory(Vp8Reader *d)
 PROMISE(
-	needs(object(d, sizeof(Vp8Reader)) && READER_SIZES(d) && d->rows.stride <= 1 << 15 && d->tables == NULL)
+	needs(object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && d->rows.stride <= 1 << 15 && d->tables == NULL)
 	writes(pointer(d->above), pointer(d->planes), pointer(d->tables), heap)
-	gives(returned ? READER_MEMORY(d) : OWNED(d->above) && OWNED(d->planes) && OWNED(d->tables))
+	gives(returned ? VP8_READER_MEMORY(d) : OWNED(d->above) && OWNED(d->planes) && OWNED(d->tables))
 )
 {
 	const int stride = d->rows.stride;

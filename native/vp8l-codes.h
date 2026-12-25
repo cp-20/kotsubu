@@ -5,7 +5,7 @@
 #include "contracts.h"
 #include "simd.h"
 
-/* ---- Bits ---- */
+/* ---- Vp8lBits ---- */
 
 /* So many of the last bytes have a copy. */
 enum { LAST_BYTES = 64 };
@@ -17,16 +17,16 @@ typedef struct {
 	uint32_t at;                 /* the next bit */
 	uint32_t kept;               /* how many bytes the copy has */
 	uint8_t last[2 * LAST_BYTES]; /* the copy, with zeros behind it */
-} Bits;
+} Vp8lBits;
 /* In promises: the data is there, and the copy has its last bytes. */
 #define BITS_NUMBERS(b) ((b)->size <= 1 << 28 && (b)->kept == ((b)->size < LAST_BYTES ? (b)->size : LAST_BYTES))
 #define BITS_RIGHT(b) (object((b)->data, (b)->size) && BITS_NUMBERS(b))
 
 INLINE void
-start_bits(Bits *b, const uint8_t *data, uint32_t size)
+start_bits(Vp8lBits *b, const uint8_t *data, uint32_t size)
 {
 	const uint32_t kept = size < LAST_BYTES ? size : LAST_BYTES;
-	*b = (Bits) { .data = data, .size = size, .kept = kept };
+	*b = (Vp8lBits) { .data = data, .size = size, .kept = kept };
 	for (uint32_t i = 0; i < kept; i++)
 	COUNTS(i, kept, bytes(b->last, LAST_BYTES))
 		b->last[i] = data[size - kept + i];
@@ -45,14 +45,14 @@ bits_at(const uint8_t *data, uint32_t at)
 
 /* At least the next 57 bits */
 INLINE uint64_t
-next_bits(const Bits *b)
+next_bits(const Vp8lBits *b)
 {
 	const uint32_t byte = b->at >> 3, left = b->size > byte ? b->size - byte : 0;
 	return left >= 8 ? bits_at(b->data, b->at) : bits_at(b->last + b->kept - left, b->at & 7);
 }
 
 INLINE uint32_t
-take_bits(Bits *b, int count)
+take_bits(Vp8lBits *b, int count)
 {
 	const uint32_t value = next_bits(b) & ((1u << count) - 1);
 	b->at += count;
@@ -62,13 +62,13 @@ take_bits(Bits *b, int count)
 /* The last bit that somebody can read. Like in libwebp, data with less than eight
  * bytes can be a little shorter than it should be. */
 INLINE uint32_t
-last_bit(const Bits *b)
+last_bit(const Vp8lBits *b)
 {
 	return 8 * (b->size < 8 ? 8 : b->size);
 }
 
 INLINE int
-too_far(const Bits *b)
+too_far(const Vp8lBits *b)
 {
 	return b->at > last_bit(b);
 }
@@ -91,9 +91,9 @@ typedef struct {
 	((c)->count == 1 || every(n_, MOST_CODE_BITS + 1, (c)->ends[n_] >= 0 && (c)->ends[n_] <= MOST_SYMBOLS)))
 
 /* Read a code for an alphabet. Returns 0 if it isn't complete, or damaged. */
-int read_prefix_code(Bits *b, PrefixCode *c, int alphabet)
+int read_prefix_code(Vp8lBits *b, PrefixCode *c, int alphabet)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b))
 	needs(object(c, sizeof(PrefixCode)) && alphabet >= DISTANCES && alphabet <= MOST_SYMBOLS)
 	writes(b->at, bytes(c, sizeof(PrefixCode)))
 	gives(!returned || CODE_RIGHT(c))
@@ -135,7 +135,7 @@ find_entry(const uint16_t *table, int room, uint32_t next)
 }
 
 INLINE unsigned
-read_symbol(Bits *b, const uint16_t *table, int room)
+read_symbol(Vp8lBits *b, const uint16_t *table, int room)
 {
 	const uint32_t entry = find_entry(table, room, next_bits(b));
 	b->at += entry & 15;

@@ -163,7 +163,7 @@ vp8_pixels(const Vp8Rows *rows, int w, int h, int y, int count, const uint8_t *a
 {
 	const int last = (h + 1) / 2 - 1;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, bytes(out, stride * count))
+	COUNTS(i, count, bytes(out, PRODUCT(count, stride)))
 		put_row(rows->y, line_start(y + i - rows->first, rows->room, rows->stride), colors_of(rows, rows->u, y + i, last),
-			colors_of(rows, rows->v, y + i, last), alpha ? alpha + w * i : NULL, w, out + stride * i);
+			colors_of(rows, rows->v, y + i, last), alpha ? alpha + line_start(i, count, w) : NULL, w, out + line_start(i, count, stride));
 }

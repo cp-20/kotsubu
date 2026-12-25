@@ -51,7 +51,7 @@ static void
 check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 {
 	int w, h;
-	if (!WebPGetInfo(data, size, &w, &h) || w > 4096 || h > 4096) {
+	if (!WebPGetInfo(data, size, &w, &h) || w > VP8L_MOST_SIDE || h > VP8L_MOST_SIDE || w * h > 1 << 24) {
 		if (whole)
 			fail("%s: no size", name);
 		return;
@@ -277,6 +277,11 @@ main(int argc, char **argv)
 	groups_room = 4 << 20;
 	const Habits large = { .groups = 400 + some(200), .reach = 40 };
 	check_stream(1500, 1100 + some(300), &large);
+	/* The largest sides */
+	check_stream(VP8L_MOST_SIDE, 90 + some(10), &large);
+	check_levels(VP8L_MOST_SIDE, 90 + some(10), &large);
+	check_stream(1 + some(9), VP8L_MOST_SIDE, &large);
+	check_levels(1 + some(9), VP8L_MOST_SIDE, &large);
 	for (int i = 0; i < count; i++) {
 		const int big = some(4) == 0, w = 1 + some(big ? 500 : 70), h = 1 + some(big ? 300 : 70);
 		const Habits a = { .plain = some(3) == 0, .groups = 1 + some(some(4) ? 12 : 100), .reach = some(2) ? 40 : 1 + some(40),

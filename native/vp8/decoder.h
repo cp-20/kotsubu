@@ -3,36 +3,39 @@
 #include "state.h"
 
 /* In promises: the sizes of a decoder. Its rows are 16 times as many samples. */
-#define READER_SIZES(d) ((d)->across >= 1 && (d)->across <= 1 << 10 && (d)->down >= 1 && (d)->down <= 1 << 10 && \
+#define VP8_READER_SIZES(d) ((d)->across >= 1 && (d)->across <= 1 << 10 && (d)->down >= 1 && (d)->down <= 1 << 10 && \
 	(d)->h > 16 * ((d)->down - 1) && (d)->h <= 16 * (d)->down && (d)->kept >= 0 && (d)->kept <= 1 << 10 && \
 	(d)->room >= 1 && ((d)->room == (d)->down || ((d)->room < (d)->down && (d)->room == 2 * ((d)->kept + 2))) && \
 	(d)->rows.stride >= 16 * (d)->across + 64 && (d)->rows.stride <= 1 << 15 && (d)->rows.stride % 64 == 0 && \
 	(d)->rows.color_stride == (d)->rows.stride / 2)
 /* Its partitions, all of which are in `size` bytes of data */
-#define PARTS(d) ((d)->last_part >= 0 && (d)->last_part <= 7 && every(i, 8, PARTITION(&(d)->parts[i]) && (d)->parts[i].end <= (d)->size))
-#define HEADER_DONE(d) (PARTITION(&(d)->modes) && PARTS(d))
+#define VP8_PARTS(d) ((d)->last_part >= 0 && (d)->last_part <= 7 && every(i, 8, PARTITION(&(d)->parts[i]) && (d)->parts[i].end <= (d)->size))
+#define VP8_HEADER_DONE(d) (PARTITION(&(d)->modes) && VP8_PARTS(d))
 /* Its blocks of memory */
-#define PLANES_SIZE(room, stride) (24 * PRODUCT(room, stride) + (stride))
-#define READER_MEMORY(d) (object((d)->above, ((d)->across + 1) * sizeof(Neighbour)) && \
-	PRODUCT((d)->room, (d)->rows.stride) <= 1 << 25 && object((d)->planes, PLANES_SIZE((d)->room, (d)->rows.stride)) && \
+#define VP8_PLANES_SIZE(room, stride) (24 * PRODUCT(room, stride) + (stride))
+#define VP8_READER_MEMORY(d) (object((d)->above, ((d)->across + 1) * sizeof(Neighbour)) && \
+	PRODUCT((d)->room, (d)->rows.stride) <= 1 << 25 && object((d)->planes, VP8_PLANES_SIZE((d)->room, (d)->rows.stride)) && \
 	((d)->tables == NULL || object((d)->tables, KINDS * sizeof(Tables))))
-#define READER_ROWS(d) (points((d)->rows.y, (d)->planes) && (d)->rows.room == 16 * (d)->room && \
+#define VP8_READER_ROWS(d) (points((d)->rows.y, (d)->planes) && (d)->rows.room == 16 * (d)->room && \
 	(d)->rows.u == 16 * PRODUCT((d)->room, (d)->rows.stride) && (d)->rows.u == PRODUCT((d)->rows.room, (d)->rows.stride) && (d)->rows.u % 1024 == 0 && \
 	(d)->rows.v == (d)->rows.u + (d)->rows.u / 4)
 /* Between two rows of macroblocks. `next` is the next one. */
-#define READER_STATE(d) ((d)->first >= 0 && (d)->first <= (d)->next && (d)->next <= (d)->down && (d)->next - (d)->first <= (d)->room && \
+#define VP8_READER_STATE(d) ((d)->first >= 0 && (d)->first <= (d)->next && (d)->next <= (d)->down && (d)->next - (d)->first <= (d)->room && \
 	((d)->first == 0 || (d)->first + (d)->kept + 1 <= (d)->next) && (d)->rows.first == 16 * (d)->first && \
 	(d)->rows.end == ((d)->next == 0 ? 0 : (d)->next == (d)->down ? (d)->h : 16 * (d)->next - 8))
-#define READER(d) (object(d, sizeof(Vp8Reader)) && READER_SIZES(d) && READER_MEMORY(d) && READER_ROWS(d) && READER_STATE(d) && \
-	HEADER_DONE(d) && (d)->size <= 1u << 28 && (d)->modes.end <= (d)->size && object((d)->modes.data, (d)->size))
+#define VP8_READER(d) (object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d) && VP8_READER_STATE(d) && \
+	VP8_HEADER_DONE(d) && VP8_READER_NUMBERS(d) && object((d)->modes.data, (d)->size))
+#define VP8_READER_NUMBERS(d) (PRODUCT((d)->room, (d)->rows.stride) <= 1 << 25 && (d)->size <= 1u << 28 && (d)->modes.end <= (d)->size)
 /* There is room for the next row. */
-#define ROW_FITS(d) ((d)->next < (d)->down && (d)->next - (d)->first < (d)->room)
+#define VP8_ROW_FITS(d) ((d)->next < (d)->down && (d)->next - (d)->first < (d)->room)
 /* The rows that the reader can want to see again are still there. */
-#define STILL_THERE(d) ((d)->first >= before((d)->first) && ((d)->first == before((d)->first) || (d)->first + (d)->kept + 1 <= (d)->next))
+#define VP8_STILL_THERE(d) ((d)->first >= before((d)->first) && ((d)->first == before((d)->first) || (d)->first + (d)->kept + 1 <= (d)->next))
 /* What a macroblock changes */
-#define CHANGED_MACROBLOCK(d) READING(&(d)->modes), bytes(&(d)->left, sizeof((d)->left)), (d)->corner, \
-	bytes(&(d)->changes, sizeof((d)->changes)), bytes(&(d)->blocks, sizeof((d)->blocks)), whole((d)->above), whole((d)->planes)
-#define CHANGED_READER(d) CHANGED_MACROBLOCK(d), (d)->first, (d)->rows.first, (d)->rows.end, (d)->next, bytes((d)->parts, sizeof((d)->parts))
+#define VP8_CHANGED_NUMBERS(d) READING(&(d)->modes), (d)->left, (d)->corner, (d)->changes, (d)->blocks
+#define VP8_CHANGED_MACROBLOCK(d) VP8_CHANGED_NUMBERS(d), whole((d)->above), whole((d)->planes)
+/* and what a row changes, without the memory */
+#define VP8_CHANGED_PLACES(d) (d)->first, (d)->rows.first, (d)->rows.end, (d)->next, (d)->parts
+#define VP8_CHANGED_READER(d) VP8_CHANGED_MACROBLOCK(d), VP8_CHANGED_PLACES(d)
 
 /* For those who use the rows */
 #define VP8_ROWS(r) ((r)->stride >= 80 && (r)->stride <= 1 << 15 && (r)->stride % 64 == 0 && (r)->color_stride == (r)->stride / 2 && \
@@ -62,9 +65,9 @@ PROMISE(
 	needs(w >= 1 && w <= 1 << 14 && h >= 1 && h <= 1 << 14 && kept >= 0)
 	writes(*d, heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
-	gives(returned || (READER_SIZES(d) && d->h == h && d->across == (w + 15) / 16 && READER_MEMORY(d) && READER_ROWS(d)))
-	gives(returned || (READER_STATE(d) && d->next == 0 && 16 * d->kept >= (kept < h ? kept : h)))
-	gives(returned || (HEADER_DONE(d) && d->size == size && d->modes.end <= size && points(d->modes.data, data)))
+	gives(returned || (VP8_READER_SIZES(d) && d->h == h && d->across == (w + 15) / 16 && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d)))
+	gives(returned || (VP8_READER_STATE(d) && d->next == 0 && 16 * d->kept >= (kept < h ? kept : h)))
+	gives(returned || (VP8_HEADER_DONE(d) && d->size == size && d->modes.end <= size && points(d->modes.data, data)))
 );
 
 /* Decode the next rows, and put them into d->rows, together with up to `kept` rows
@@ -72,9 +75,9 @@ PROMISE(
  * data are damaged. Nothing may be asked for after the last row. */
 int vp8_more(Vp8Reader *d)
 PROMISE(
-	needs(READER(d) && d->next < d->down)
-	writes(CHANGED_READER(d))
-	gives(!returned || (READER_STATE(d) && HEADER_DONE(d) && d->next == before(d->next) + 1 && d->first >= before(d->first)))
+	needs(VP8_READER(d) && d->next < d->down)
+	writes(VP8_CHANGED_READER(d))
+	gives(!returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && d->first >= before(d->first)))
 	gives(!returned || d->first == before(d->first) || d->first + d->kept + 1 <= before(d->next))
 );
 

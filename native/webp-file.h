@@ -51,7 +51,7 @@ int webp_file(WebpFile *f, const uint8_t *data, size_t size)
 PROMISE(
 	needs(size <= 1 << 28 && object(data, size) && object(f, sizeof(*f)))
 	writes(*f)
-	gives(returned || (CHUNKS(f) && f->end <= size))
+	gives(returned || (CHUNKS(f) && f->end <= size && (f->frames || (f->still.w == f->w && f->still.h == f->h))))
 );
 
 /* Look for the next frame of an animation. */
@@ -62,4 +62,5 @@ PROMISE(
 	gives(f->next <= f->end)
 	gives(returned || (PICTURE(frame->picture, f->end) && frame->place.x >= 0 && frame->place.y >= 0 && \
 		frame->place.w >= 1 && frame->place.w <= f->w - frame->place.x && frame->place.h >= 1 && frame->place.h <= f->h - frame->place.y))
+	gives(returned || (frame->picture.w == frame->place.w && frame->picture.h == frame->place.h))
 );

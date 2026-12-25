@@ -310,25 +310,23 @@ PROMISE(
 	(r)->y >= 0 && (r)->y <= (r)->end && (r)->end <= (t)->h && \
 	((r)->whole ? (r)->first == 0 : (t)->columns == 1 ? (r)->first == (r)->y : \
 		(r)->first >= 0 && (r)->y >= (r)->first && (r)->end - (r)->first <= (r)->room))
-#define AS_READER(to) ((Reader *) (to))
 
 static void
-take_webp_rows(void *to, const uint8_t *rows, int stride, int count)
+take_webp_rows(Reader *r, const uint8_t *rows, int stride, int count)
 PROMISE(
-	needs(object(to, sizeof(Reader)) && TIFF_FILE(AS_READER(to)->t) && TIFF(AS_READER(to)->t))
+	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t))
 	needs(ZLIB_TABLES_RIGHT)
-	with_reader(needs, AS_READER(to), AS_READER(to)->t)
-	needs(WEBP_PART(AS_READER(to), AS_READER(to)->t))
-	needs(count >= 0 && count <= 1 << 14 && stride >= 4 * AS_READER(to)->t->part_w && stride <= 1 << 16)
+	with_reader(needs, r, r->t)
+	needs(WEBP_PART(r, r->t))
+	needs(count >= 0 && count <= 1 << 14 && stride >= 4 * r->t->part_w && stride <= 1 << 16)
 	needs(object(rows, PRODUCT(count, stride)))
 	writes(ZLIB_TABLES)
-	writes(AS_READER(to)->first, AS_READER(to)->y, READER_CHANGES(AS_READER(to)); RESULT_CHANGES(AS_READER(to)))
+	writes(r->first, r->y, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
-	gives(WEBP_PART(AS_READER(to), AS_READER(to)->t) && FILTER_KEEPS(AS_READER(to)))
-	gives(AS_READER(to)->t->columns == 1 || AS_READER(to)->first == before(AS_READER(to)->first))
+	gives(WEBP_PART(r, r->t) && FILTER_KEEPS(r))
+	gives(r->t->columns == 1 || r->first == before(r->first))
 )
 {
-	Reader *const r = to;
 	const Tiff *const t = r->t;
 	for (int i = 0; i < count && r->y < r->end; i++)
 	LOOP(
@@ -346,10 +344,7 @@ PROMISE(
 	}
 }
 
-/* webp_read() calls take_webp_rows() again and again, and changes nothing else here. That function
- * needs and promises the same, so this is true after any number of calls. But CBMC can't follow a
- * pointer to a function into another file.
- * Proof: trusted */
+/* Read a WebP picture. A part at the end of the picture can have more rows than belong to it. */
 static int
 read_webp_rows(Reader *r, const uint8_t *in, size_t size, const WebpPicture *picture)
 PROMISE(
@@ -358,14 +353,32 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(WEBP_PART(r, r->t))
 	needs(size <= 1 << 28 && object(in, size) && object(picture, sizeof(WebpPicture)) && PICTURE(*picture, size) && picture->w == r->t->part_w)
+	needs(picture->w <= VP8L_MOST_SIDE && picture->h <= VP8L_MOST_SIDE)
 	writes(ZLIB_TABLES)
 	writes(r->first, r->y, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(WEBP_PART(r, r->t) && FILTER_KEEPS(r) && (r->t->columns == 1 || r->first == before(r->first)))
 )
 {
-	(void) size;
-	return webp_read(in, picture, take_webp_rows, r);
+	WebpReader webp;
+	const int status = webp_start(&webp, in, size, picture);
+	if (status)
+		return status;
+	while (webp.open && webp.y < webp.h)
+	LOOP(
+		writes(WEBP_CHANGES(&webp), r->first, r->y, READER_CHANGES(r); RESULT_CHANGES(r))
+		keeps(ZLIB_TABLES_RIGHT && WEBP_PART(r, r->t) && FILTER_KEEPS(r) && (r->t->columns == 1 || r->first == entered(r->first)))
+		keeps(!webp.open || WEBP_OPEN(&webp))
+		lessens(webp.open ? webp.h + 1 - webp.y : 0)
+	)
+	{
+		int count;
+		const uint8_t *const rows = webp_rows(&webp, &count);
+		if (rows)
+			take_webp_rows(r, rows, webp.stride, count);
+	}
+	webp_finish(&webp);
+	return webp.open ? 0 : 422;
 }
 
 static int
@@ -389,6 +402,8 @@ PROMISE(
 	WebpFile file;
 	if (webp_file(&file, in, size) || file.frames || file.still.w != r->t->part_w || file.still.h < rows || file.still.h > r->t->part_h)
 		return 422;
+	if (file.still.w > VP8L_MOST_SIDE || file.still.h > VP8L_MOST_SIDE)
+		return 413;
 	r->x = x;
 	r->y = y;
 	r->end = y + rows;

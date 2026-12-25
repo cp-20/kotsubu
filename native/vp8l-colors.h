@@ -24,8 +24,8 @@ typedef struct {
 } CrossTiles;
 /* In promises: there are tiles for `count` rows from y on. */
 #define TILE_LINES(y, count, shift) ((((y) + (count) - 1) >> (shift)) + 1)
-#define TILES_RIGHT(w, y, count, across, shift) ((shift) >= 2 && (shift) <= 9 && (across) >= 1 && (across) <= 1 << 11 && (w) <= (across) << (shift) && \
-	(y) >= 0 && (y) <= (1 << 13) - (count))
+#define TILES_RIGHT(w, y, count, across, shift) ((shift) >= 2 && (shift) <= 9 && (across) >= 1 && (across) <= 1 << 12 && (w) <= (across) << (shift) && \
+	(y) >= 0 && (y) <= (VP8L_MOST_SIDE) - (count))
 #define CROSS_RIGHT(cross, w, y, count) (object(cross, sizeof(CrossTiles)) && TILES_RIGHT(w, y, count, (cross)->across, (cross)->shift) && \
 	PRODUCT(TILE_LINES(y, count, (cross)->shift), (cross)->across) <= 1 << 25 && \
 	object((cross)->tiles, sizeof(CrossColor) * PRODUCT(TILE_LINES(y, count, (cross)->shift), (cross)->across)))
@@ -78,7 +78,7 @@ PROMISE(
  * end. */
 void keep_green(uint8_t *row, int w)
 PROMISE(
-	needs(w >= 1 && w <= 1 << 13 && object(row, 4 * w + ROW_SLACK))
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && object(row, 4 * w + ROW_SLACK))
 	writes(whole(row))
 );
 

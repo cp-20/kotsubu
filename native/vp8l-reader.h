@@ -36,10 +36,10 @@ typedef struct {
 	Vp8lKind kind;
 	int w, h, y;
 	int lenient;                 /* The last symbol can end behind the data. */
-	Bits bits;
+	Vp8lBits bits;
 	int count;
 	Transform transforms[TRANSFORMS];
-	Picture *main;
+	Vp8lPicture *main;
 	/* The last row of the last result, before the green parts were added, and then
 	 * the next ones */
 	uint8_t *rows;
@@ -60,12 +60,12 @@ typedef struct {
 	needs(!(when) || (i) >= (r)->count || (r)->transforms[i].kind != COLOR_TABLE || \
 		(r)->main->w == NUMBERS_SIZE((r)->transforms[i].w, (r)->transforms[i].shift))
 /* and everything that a reader has */
-#define VP8L_ROWS_RIGHT(r) ((r)->w >= 1 && (r)->w <= 1 << 13 && (r)->h >= 1 && (r)->h <= 1 << 13 && ROW_SIZE((r)->w, (r)->stride) && \
+#define VP8L_ROWS_RIGHT(r) ((r)->w >= 1 && (r)->w <= VP8L_MOST_SIDE && (r)->h >= 1 && (r)->h <= VP8L_MOST_SIDE && ROW_SIZE((r)->w, (r)->stride) && \
 	(r)->y >= 0 && (r)->y <= (r)->h && ((r)->y % VP8L_MOST_ROWS == 0 || (r)->y == (r)->h) && (r)->count >= 0 && (r)->count <= TRANSFORMS)
 #define VP8L_READER(needs, r, when, data_right) \
 	needs(!(when) || VP8L_ROWS_RIGHT(r)) \
 	needs(!(when) || (BITS_NUMBERS(&(r)->bits) && (data_right))) \
-	needs(!(when) || (object((r)->main, sizeof(Picture)) && (r)->main->h == (r)->h && (r)->main->w <= (r)->w)) \
+	needs(!(when) || (object((r)->main, sizeof(Vp8lPicture)) && (r)->main->h == (r)->h && (r)->main->w <= (r)->w)) \
 	PICTURE_RIGHT(needs, (r)->main, when) \
 	COLORS_RIGHT(needs, (r)->main, when) \
 	needs(!(when) || (ROWS_BEFORE((r)->main, (r)->y) && ((r)->count > 0 ? (r)->transforms[0].w : (r)->main->w) == (r)->w)) \
@@ -85,7 +85,7 @@ typedef struct {
 
 /* Its memory at any time */
 #define VP8L_OWNED(needs, r, when) \
-	needs(!(when) || (object(r, sizeof(Vp8lReader)) && object((r)->main, sizeof(Picture)))) \
+	needs(!(when) || (object(r, sizeof(Vp8lReader)) && object((r)->main, sizeof(Vp8lPicture)))) \
 	needs(!(when) || OWNED((r)->rows)) \
 	needs(!(when) || OWNED((r)->transforms[0].data)) \
 	needs(!(when) || OWNED((r)->transforms[1].data)) \
@@ -108,7 +108,7 @@ typedef struct {
 Vp8lReader *vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *status)
 PROMISE(
 	needs(size <= 1 << 28 && object(data, size) && object(status, sizeof(int)))
-	needs(w >= 1 && w <= 1 << 13 && h >= 1 && h <= 1 << 13 && (kind == VP8L_BGRA || kind == VP8L_GREEN))
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (kind == VP8L_BGRA || kind == VP8L_GREEN))
 	writes(*status, heap)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(*status ? missing(returned) : object(returned, sizeof(Vp8lReader)))

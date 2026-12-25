@@ -391,67 +391,236 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 	return status;
 }
 
+/* ---- WebP ---- */
+
+/* Where the rows of a WebP picture go */
 typedef struct {
 	const Image *img;
-	uint32_t *next;              /* row of the frame */
+	int y;                       /* the next row of the whole picture */
 	uint32_t opaque;             /* bits to set */
-	uint32_t *all;               /* the bits which all pixels have, or NULL */
+	int look;                    /* Find out which bits all pixels have? */
+	uint32_t all;                /* These. */
 	Rect part;                   /* where the picture is on the canvas */
-	uint32_t *row;               /* of the canvas, if that is larger */
+	uint32_t *row;               /* of the canvas, if that is larger, or NULL */
 } WebpRows;
 
-static void
-take_webp(void *to, const uint8_t *rows, int stride, int count)
+/* Proofs are for pictures that go through the resizer, and for the other ones, see "cases" in
+ * prove.mjs. */
+#ifdef FOR_FILTER
+#define HAS_FILTER(img) FOR_FILTER
+#else
+#define HAS_FILTER(img) ((img)->filter != NULL)
+#endif
+/* In promises: the sides of the whole picture, and everything that its rows need */
+#define WHOLE_W(t) (HAS_FILTER((t)->img) ? (t)->img->filter->w : (t)->img->width)
+#define WHOLE_H(t) (HAS_FILTER((t)->img) ? (t)->img->filter->h : (t)->img->height)
+#define TAKES_ROWS(needs, t) \
+	needs(object(t, sizeof(WebpRows)) && object((t)->img, sizeof(Image)) && FRAME((t)->img)) \
+	needs(HAS_FILTER((t)->img) ? FILTER_OF((t)->img) : missing((t)->img->filter)) \
+	needs((t)->part.x >= 0 && (t)->part.w >= 1 && (t)->part.w <= WHOLE_W(t) && (t)->part.x <= WHOLE_W(t) - (t)->part.w) \
+	needs((t)->part.y >= 0 && (t)->part.h >= 1 && (t)->part.h <= WHOLE_H(t) && (t)->part.y <= WHOLE_H(t) - (t)->part.h) \
+	needs((t)->y >= 0 && (t)->y <= WHOLE_H(t))
+#define TAKES_CHANGES(t) (t)->y, (t)->all, whole((t)->img->frame); FILTER_PARTS(HAS_FILTER((t)->img), (t)->img->filter)
+#define TAKES_STATE(t) (!HAS_FILTER((t)->img) || FILTER_STATE((t)->img->filter))
+
+/* The bits that all pixels of a row have */
+static uint32_t
+common_bits(const uint32_t *row, int w)
+PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, sizeof(*row) * w)) writes())
 {
-	WebpRows *const t = to;
+	uint32_t all = ~0u;
+	for (int x = 0; x < w; x++)
+	COUNTS(x, w, all)
+		all &= row[x];
+	return all;
+}
+
+static void
+copy_webp_row(uint32_t *out, const uint32_t *row, int w, uint32_t opaque)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && object(out, sizeof(*out) * w) && object(row, sizeof(*row) * w))
+	writes(bytes(out, sizeof(*out) * w))
+)
+{
+	for (int x = 0; x < w; x++)
+	COUNTS(x, w, bytes(out, sizeof(*out) * w))
+		out[x] = row[x] | opaque;
+}
+
+/* Proof: cases FOR_FILTER */
+static void
+take_webp(WebpRows *t, const uint8_t *rows, int stride, int count)
+PROMISE(
+	TAKES_ROWS(needs, t)
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && stride >= 4 * WHOLE_W(t) && stride <= 1 << 16)
+	needs(object(rows, PRODUCT(count, stride)))
+	writes(TAKES_CHANGES(t))
+	gives(t->y == before(t->y) + count && TAKES_STATE(t))
+)
+{
 	const Image *const img = t->img;
-	for (int y = 0; t->all && y < count; y++) {
-		const uint32_t *const row = (const uint32_t *) (rows + y * stride);
-		uint32_t all = *t->all;
-		for (int x = 0; x < t->part.w; x++)
-			all &= row[x];
-		*t->all = all;
-	}
-	if (img->filter) {
+	for (int i = 0; t->look && i < count; i++)
+	COUNTS(i, count, t->all)
+		t->all &= common_bits((const uint32_t *) (rows + line_start(i, count, stride)), t->part.w);
+	if (HAS_FILTER(img)) {
+		adds_up(count - 1, 1, count, stride);
+		(void) product(count, stride);
+		(void) product(1, stride);
 		resize_rows(img->filter, rows, stride, count, img->frame);
-		return;
 	}
-	for (; count--; rows += stride, t->next += img->width) {
-		const uint32_t *const row = (const uint32_t *) rows;
-		for (int x = 0; x < img->width; x++)
-			t->next[x] = row[x] | t->opaque;
+	else {
+		exchanged(img->width, img->height);
+		for (int i = 0; i < count; i++)
+		COUNTS(i, count, whole(img->frame))
+			copy_webp_row((uint32_t *) img->frame + line_start(t->y + i, img->height, img->width),
+				(const uint32_t *) (rows + line_start(i, count, stride)), img->width, t->opaque);
 	}
+	t->y += count;
 }
 
-/* The rest of the canvas is transparent. */
+/* Take n times the row of the canvas.
+ * Proof: cases FOR_FILTER */
 static void
-take_part(void *to, const uint8_t *rows, int stride, int count)
+take_canvas_row(WebpRows *t, int n)
+PROMISE(
+	TAKES_ROWS(needs, t)
+	needs(object(t->row, 4 * WHOLE_W(t)) && n >= 0 && n <= WHOLE_H(t) - t->y)
+	writes(TAKES_CHANGES(t))
+	gives(t->y == before(t->y) + n && TAKES_STATE(t))
+)
 {
-	const WebpRows *const t = to;
-	for (; count--; rows += stride) {
-		memcpy(t->row + t->part.x, rows, 4 * t->part.w);
-		take_webp(to, (const uint8_t *) t->row, 0, 1);
+	const int stride = 4 * WHOLE_W(t);
+	(void) product(1, stride);
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, TAKES_CHANGES(t))
+		keeps(i >= 0 && i <= n && t->y == entered(t->y) + i && TAKES_STATE(t))
+		lessens(n - i)
+	)
+		take_webp(t, (const uint8_t *) t->row, stride, 1);
+}
+
+/* The rest of the canvas is transparent.
+ * Proof: cases FOR_FILTER */
+static void
+take_part(WebpRows *t, const uint8_t *rows, int stride, int count)
+PROMISE(
+	TAKES_ROWS(needs, t)
+	needs(object(t->row, 4 * WHOLE_W(t)))
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && stride >= 4 * t->part.w && stride <= 1 << 16)
+	needs(object(rows, PRODUCT(count, stride)))
+	writes(whole(t->row), TAKES_CHANGES(t))
+	gives(t->y == before(t->y) + count && TAKES_STATE(t))
+)
+{
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, whole(t->row), TAKES_CHANGES(t))
+		keeps(i >= 0 && i <= count && t->y == entered(t->y) + i && TAKES_STATE(t))
+		lessens(count - i)
+	)
+	{
+		memcpy(t->row + t->part.x, rows + line_start(i, count, stride), 4 * t->part.w);
+		take_canvas_row(t, 1);
 	}
 }
 
+/* Proof: cases FOR_FILTER */
+static int
+read_webp_rows(WebpRows *t, const WebpPicture *p)
+PROMISE(
+	TAKES_ROWS(needs, t)
+	needs(t->row != NULL ? object(t->row, 4 * WHOLE_W(t)) : missing(t->row))
+	needs(t->row != NULL || t->part.w == WHOLE_W(t))
+	needs(t->img->len <= 1 << 28 && object(t->img->src, t->img->len) && object(p, sizeof(*p)) && PICTURE(*p, t->img->len))
+	needs(p->w == t->part.w && p->h == t->part.h && t->y == t->part.y)
+	writes(heap, TAKES_CHANGES(t); IF_ANY(t->row))
+	gives(returned || t->y == t->part.y + t->part.h)
+	gives(TAKES_STATE(t))
+)
+{
+	WebpReader r;
+	const int status = webp_start(&r, t->img->src, t->img->len, p);
+	if (status)
+		return status;
+	while (r.open && r.y < r.h)
+	LOOP(
+		writes(WEBP_CHANGES(&r), TAKES_CHANGES(t); IF_ANY(t->row))
+		keeps(TAKES_STATE(t) && (!r.open || (WEBP_OPEN(&r) && t->y == t->part.y + r.y)))
+		lessens(r.open ? r.h + 1 - r.y : 0)
+	)
+	{
+		int count;
+		const uint8_t *const rows = webp_rows(&r, &count);
+		if (rows && t->row)
+			take_part(t, rows, r.stride, count);
+		else if (rows)
+			take_webp(t, rows, r.stride, count);
+	}
+	webp_finish(&r);
+	return r.open ? 0 : 422;
+}
+
+/* The picture is a part of a canvas with w x h pixels.
+ * Proof: cases FOR_FILTER */
 static int
 read_part(WebpRows *t, const WebpPicture *p, int w, int h)
+PROMISE(
+	TAKES_ROWS(needs, t)
+	needs(w == WHOLE_W(t) && h == WHOLE_H(t))
+	needs(t->img->len <= 1 << 28 && object(t->img->src, t->img->len) && object(p, sizeof(*p)) && PICTURE(*p, t->img->len))
+	needs(p->w == t->part.w && p->h == t->part.h && t->y == 0)
+	writes(heap, pointer(t->row), TAKES_CHANGES(t))
+	gives(TAKES_STATE(t))
+)
 {
 	t->row = calloc(w, 4);
 	if (!t->row)
 		return 413;
-	for (int y = 0; y < t->part.y; y++)
-		take_webp(t, (const uint8_t *) t->row, 0, 1);
-	const int status = webp_read(t->img->src, p, take_part, t);
+	take_canvas_row(t, t->part.y);
+	const int status = read_webp_rows(t, p);
 	memset(t->row, 0, 4 * w);
-	for (int y = t->part.y + t->part.h; !status && y < h; y++)
-		take_webp(t, (const uint8_t *) t->row, 0, 1);
+	if (!status)
+		take_canvas_row(t, h - t->y);
 	free(t->row);
 	return status;
 }
 
+/* The picture has transparent pixels, but only the pixels themselves say so. */
+enum { NOT_OPAQUE = -1 };
+
+/* Read a picture to its place on a canvas with w x h pixels. The result is only NOT_OPAQUE
+ * without `alpha`. */
+static int
+read_webp_pixels(Image *img, const WebpFrame *f, int w, int h, int orientation, int alpha)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(f, sizeof(*f)) && PICTURE(f->picture, img->len))
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && orientation >= 1 && orientation <= 8)
+	needs(f->place.x >= 0 && f->place.w >= 1 && f->place.w <= w && f->place.x <= w - f->place.w && f->picture.w == f->place.w)
+	needs(f->place.y >= 0 && f->place.h >= 1 && f->place.h <= h && f->place.y <= h - f->place.h && f->picture.h == f->place.h)
+	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
+	gives(ANY_FILTER(img->filter) && (img->frame == NULL ? returned != 0 : FRAME(img)))
+)
+{
+	const int status = prepare(img, w, h, orientation, alpha);
+	if (status)
+		return status;
+	WebpRows to = { .img = img, .opaque = alpha ? 0 : 0xff000000, .look = f->picture.lossless && !alpha, .all = 0xff000000, .part = f->place };
+	const int whole = f->place.w == w && f->place.h == h, result = whole ? read_webp_rows(&to, &f->picture) : read_part(&to, &f->picture, w, h);
+	return !result && to.look && to.all >> 24 != 255 ? NOT_OPAQUE : result;
+}
+
 static int
 read_webp(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && img->frame == NULL && img->filter == NULL && img->planes == NULL && !img->whole_colors)
+	needs(img->len <= 1 << 28 && object(img->src, img->len))
+	writes(img->source_w, img->source_h, img->resized, img->transpose, img->profile, img->width, img->height, heap)
+	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
+	gives(ANY_FILTER(img->filter))
+	gives(returned || (img->planes != NULL ? PLANES(img) : FRAME(img)))
+)
 {
 	WebpFile f;
 	int status = webp_file(&f, img->src, img->len);
@@ -470,26 +639,21 @@ read_webp(Image *img)
 	img->transpose = orientation >= 5;
 	if ((status = dimensions(img, f.w, f.h)))
 		return status;
+	const int w = img->width, h = img->height;
 	if (img->target == WEBP_OUT && !img->lossless && !img->careful && whole && !only.picture.lossless && !only.picture.translucent) {
-		const int w = img->width, h = img->height;
 		status = prepare_planes(img, orientation);
 		return status ? status : webp_read_planes(img->src, &only.picture, w, h, orientation, img->planes);
 	}
-	const Image before = *img;
-	for (int alpha = only.picture.translucent || !whole;; alpha = 1) {
-		if ((status = prepare(img, f.w, f.h, orientation, alpha)))
-			return status;
-		uint32_t all = 0xff000000;
-		WebpRows to = { .img = img, .next = (uint32_t *) img->frame, .opaque = alpha ? 0 : 0xff000000,
-			.all = only.picture.lossless && !alpha ? &all : NULL, .part = only.place };
-		status = whole ? webp_read(img->src, &only.picture, take_webp, &to) : read_part(&to, &only.picture, f.w, f.h);
-		/* A lossless picture says whether it has alpha, but that is only a hint. */
-		if (status || all >> 24 == 255)
-			return status;
-		resize_free(img->filter);
-		free_frame(img);
-		*img = before;
-	}
+	status = read_webp_pixels(img, &only, f.w, f.h, orientation, only.picture.translucent || !whole);
+	if (status != NOT_OPAQUE)
+		return status;
+	/* A lossless picture says whether it has alpha, but that is only a hint. Start again. */
+	resize_free(img->filter);
+	free_frame(img);
+	img->filter = NULL;
+	img->width = w;
+	img->height = h;
+	return read_webp_pixels(img, &only, f.w, f.h, orientation, 1);
 }
 
 static int

@@ -7,10 +7,10 @@
 #ifndef GROUPS_ROOM
 #define GROUPS_ROOM (4 << 20)
 #endif
-_Static_assert((int) PICTURE_ROWS * (1 << 13) + (1 << 20) + 4 * (int) LONGEST_COPY <= 1 << 21, "the room for a lap is too large");
+_Static_assert((int) PICTURE_ROWS * VP8L_MOST_SIDE + (1 << 20) + 4 * (int) LONGEST_COPY <= 1 << 21, "the room for a lap is too large");
 
 void
-free_picture(Picture *p)
+free_picture(Vp8lPicture *p)
 {
 	free(p->cache);
 	free(p->colors);
@@ -20,19 +20,19 @@ free_picture(Picture *p)
 	free(p->groups.starts);
 	free(p->pixels);
 	free(p->segments);
-	*p = (Picture) { 0 };
+	*p = (Vp8lPicture) { 0 };
 }
 
 /* ---- Codes ---- */
 
 static int
-cached_colors(const Picture *p)
+cached_colors(const Vp8lPicture *p)
 {
 	return CACHED_COLORS(p);
 }
 
 /* In promises: what reading and using the codes of a group needs */
-#define CODES_OF(p) (object(p, sizeof(Picture)) && (p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
+#define CODES_OF(p) (object(p, sizeof(Vp8lPicture)) && (p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && ((p)->look_up == 8 || (p)->look_up == MOST_LOOP_BITS))
 #define TABLES_SIZE(p) ((p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
 #define LOOP_SIZE_RIGHT(p) ((p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
@@ -41,9 +41,9 @@ cached_colors(const Picture *p)
 /* Read the codes of a group. Returns 0 if the data is damaged. */
 /* Proof: unwind read_group_codes.0:6 */
 static int
-read_group_codes(Bits *b, const Picture *p, PrefixCode codes[CODES])
+read_group_codes(Vp8lBits *b, const Vp8lPicture *p, PrefixCode codes[CODES])
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && CODES_OF(p) && object(codes, CODES * sizeof(PrefixCode)))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && CODES_OF(p) && object(codes, CODES * sizeof(PrefixCode)))
 	needs(p->colors == NULL || object(p->colors, 1024))
 	writes(b->at, bytes(codes, CODES * sizeof(PrefixCode)))
 	gives(!returned || CODES_RIGHT(codes))
@@ -66,7 +66,7 @@ PROMISE(
 /* Returns 0 if there isn't enough room, which doesn't happen. */
 /* Proof: unwind build_group_tables.0:6 */
 static int
-build_group_tables(const Picture *p, uint8_t *tables, const PrefixCode codes[CODES])
+build_group_tables(const Vp8lPicture *p, uint8_t *tables, const PrefixCode codes[CODES])
 PROMISE(
 	needs(CODES_OF(p) && LOOP_SIZE_RIGHT(p))
 	needs(object(tables, TABLES_SIZE(p)) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
@@ -99,9 +99,9 @@ constant_of(const PrefixCode codes[CODES])
 
 /* Build the tables of the group i in its slot. */
 static int
-fill_slot(Picture *p, int i, const PrefixCode codes[CODES])
+fill_slot(Vp8lPicture *p, int i, const PrefixCode codes[CODES])
 PROMISE(
-	needs(object(p, sizeof(Picture)))
+	needs(object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(i >= 0 && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
 	writes(whole(p->groups.tables), whole(p->groups.owners))
@@ -116,9 +116,9 @@ PROMISE(
 /* The place of the tables of codes for a group. It was read before, so there is no
  * error. */
 static uint32_t
-find_group(Bits *b, Picture *p, uint32_t i)
+find_group(Vp8lBits *b, Vp8lPicture *p, uint32_t i)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	writes(whole(p->groups.tables), whole(p->groups.owners), b->at)
@@ -144,9 +144,9 @@ PROMISE(
  * one. Returns 0 if there is not enough memory. */
 /* Proof: products */
 static int
-reserve_tables(Picture *p, Style style)
+reserve_tables(Vp8lPicture *p, Style style)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->groups.count >= 1 && p->groups.count <= 1 << 16)
+	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->groups.count >= 1 && p->groups.count <= 1 << 16)
 	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
 	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, pointer(p->groups.tables), pointer(p->groups.owners), heap)
 	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
@@ -227,9 +227,9 @@ enum { OTHER_STYLE = 1 };
 /* Read the groups from i on, whose codes are there already, and build the tables of those
  * that have a number. Returns 0, 422 or OTHER_STYLE. */
 static int
-build_groups(Bits *b, Picture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES])
+build_groups(Vp8lBits *b, Vp8lPicture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES])
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
@@ -267,9 +267,9 @@ PROMISE(
 /* Read all groups. The first one that a tile has tells which loop is likely the right one,
  * if there may be one. */
 static int
-read_groups(Bits *b, Picture *p, int count, int loops)
+read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16)
 	needs(p->groups.tables == NULL && p->groups.owners == NULL && p->groups.starts == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
@@ -344,7 +344,7 @@ done:
 
 /* Read the number that belongs to the prefix of a length or a distance. */
 INLINE uint32_t
-read_prefixed(Bits *b, uint32_t prefix)
+read_prefixed(Vp8lBits *b, uint32_t prefix)
 {
 	if (prefix < 4)
 		return prefix + 1;
@@ -391,9 +391,9 @@ PROMISE(
 
 /* The cache of a picture without a loop begins with the place 0. */
 static void
-remember_pixels(const Picture *p, uint32_t from, uint32_t count)
+remember_pixels(const Vp8lPicture *p, uint32_t from, uint32_t count)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && object(p->cache, 4 * CACHE_ENTRIES))
+	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && object(p->cache, 4 * CACHE_ENTRIES))
 	needs(from <= 1 << 26 && count <= 1 << 26 && object(p->pixels, 4 * (size_t) (from + count)))
 	writes(whole(p->cache))
 )
@@ -419,9 +419,9 @@ group_of(const Groups *g, uint32_t x, uint32_t y)
 /* Read symbols until there are so many pixels. A copy can add more. This knows all
  * pictures, but it isn't fast. */
 static int
-read_simple(Bits *b, Picture *p, uint32_t until)
+read_simple(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style == SIMPLE)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style == SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
@@ -486,10 +486,10 @@ PROMISE(
 /* Prepare the loop that reads the picture. Returns 0 if there is not enough memory. */
 /* Proof: unwind start_loop.1:129 */
 static int
-start_loop(Picture *p)
+start_loop(Vp8lPicture *p)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->w >= 1 && p->w <= 1 << 13)
-	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 11)
+	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
+	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 12)
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
 	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap; p->cache != NULL: whole(p->cache))
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
@@ -522,9 +522,9 @@ PROMISE(
 /* Find the segments of a line of tiles. All of its rows have the same ones. Returns how
  * many. */
 static int
-find_segments(const Picture *p, uint32_t line)
+find_segments(const Vp8lPicture *p, uint32_t line)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across))
 	writes(whole(p->segments))
@@ -554,9 +554,9 @@ PROMISE(
 
 /* Find the segments for a row, and the one that has the pixel x. */
 static void
-enter_row(Picture *p, uint32_t x, uint32_t y)
+enter_row(Vp8lPicture *p, uint32_t x, uint32_t y)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
 	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments))
@@ -581,9 +581,9 @@ PROMISE(
 /* Continue with the simple function, which has other pixels. Its cache starts with the
  * place 0, and has zeros where nobody has written. */
 static void
-leave_loop(Picture *p)
+leave_loop(Vp8lPicture *p)
 PROMISE(
-	needs(object(p, sizeof(Picture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
+	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
 	writes(p->style, whole(p->pixels), whole(p->cache))
 	gives(p->style == SIMPLE)
@@ -611,9 +611,9 @@ PROMISE(
 /* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
  * of the data continue in the copy with zeros behind them. */
 static int
-read_with_loop(Bits *b, Picture *p, uint32_t goal)
+read_with_loop(Vp8lBits *b, Vp8lPicture *p, uint32_t goal)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style != SIMPLE)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(LOOP_STATE(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
@@ -649,9 +649,9 @@ PROMISE(
 
 /* Let a loop read the picture until there are so many pixels. */
 static int
-read_fast(Bits *b, Picture *p, uint32_t until)
+read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style != SIMPLE)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
@@ -700,7 +700,7 @@ PROMISE(
 }
 
 int
-read_picture_rows(Bits *b, Picture *p, int y, int count)
+read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 {
 	const uint32_t w = p->w, start = product(y, w), each = has_green(p) ? 1 : 4;
 	inside(y, count, p->h, w);
@@ -723,9 +723,9 @@ read_picture_rows(Bits *b, Picture *p, int y, int count)
 /* Read how many bits the places in the cache have, and reserve it. Returns 0, 413 or
  * 422. */
 static int
-open_cache(Bits *b, Picture *p)
+open_cache(Vp8lBits *b, Vp8lPicture *p)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->cache_bits == 0 && p->cache == NULL)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits == 0 && p->cache == NULL)
 	writes(b->at, p->cache_bits, pointer(p->cache), heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? missing(p->cache) : p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
@@ -746,9 +746,9 @@ PROMISE(
 }
 
 uint32_t *
-read_small_picture(Bits *b, int w, int h, int *status)
+read_small_picture(Vp8lBits *b, int w, int h, int *status)
 {
-	Picture p = { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	Vp8lPicture p = { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
 	p.groups.across = 1;
 	p.room = p.all;
 	*status = open_cache(b, &p);
@@ -769,10 +769,10 @@ read_small_picture(Bits *b, int w, int h, int *status)
  * take the place of the pixels of a small picture. */
 /* Proof: any-loads */
 static int
-read_tiles(Bits *b, Picture *p, int *status)
+read_tiles(Vp8lBits *b, Vp8lPicture *p, int *status)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && object(status, sizeof(int)))
-	needs(p->w >= 1 && p->w <= 1 << 13 && p->h >= 1 && p->h <= 1 << 13)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && object(status, sizeof(int)))
+	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE && p->h >= 1 && p->h <= VP8L_MOST_SIDE)
 	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap)
 	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
 	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
@@ -803,9 +803,9 @@ PROMISE(
 }
 
 int
-open_main_picture(Bits *b, Picture *p, int w, int h, uint32_t *colors)
+open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors)
 {
-	*p = (Picture) { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	*p = (Vp8lPicture) { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
 	p->groups.across = 1;
 	int status = open_cache(b, p), count = 1;
 	/* The numbers of colors are also places in the cache, so this needs a picture

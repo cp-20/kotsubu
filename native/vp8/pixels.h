@@ -24,7 +24,7 @@ void vp8_pixels(const Vp8Rows *rows, int w, int h, int y, int count, const uint8
 PROMISE(
 	needs(object(rows, sizeof(*rows)) && VP8_ROWS(rows) && w >= 1 && w <= 1 << 14 && w <= rows->stride - 64 && h >= 1 && h <= 1 << 14 && rows->end <= h)
 	needs(count >= 1 && count <= 32 && y >= 0 && y <= READY_ROWS(rows, h) - count && (rows->first == 0 || y >= rows->first + VP8_PIXELS_KEEP))
-	needs(alpha == NULL || object(alpha, w * count))
-	needs(stride == 4 * w && object(out, stride * count))
-	writes(bytes(out, stride * count))
+	needs(alpha == NULL || object(alpha, PRODUCT(count, w)))
+	needs(stride == 4 * w && object(out, PRODUCT(count, stride)))
+	writes(bytes(out, PRODUCT(count, stride)))
 );

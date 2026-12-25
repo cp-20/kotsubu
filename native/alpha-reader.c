@@ -7,9 +7,9 @@
 static uint8_t *
 reserve_levels(int room, int w)
 PROMISE(
-	needs(room >= 1 && room <= VP8L_MOST_ROWS + ALPHA_MOST_ROWS && w >= 1 && w <= 1 << 13)
+	needs(room >= 1 && room <= VP8L_MOST_ROWS + ALPHA_MOST_ROWS && w >= 1 && w <= VP8L_MOST_SIDE)
 	writes(heap)
-	gives(PRODUCT(room, w) <= 1 << 26)
+	gives(PRODUCT(room, w) <= 1 << 30 && PRODUCT(room, w) >= (uint32_t) w)
 	gives(returned == NULL || object(returned, PRODUCT(room, w)))
 )
 {
@@ -74,7 +74,7 @@ alpha_close(AlphaReader *a)
  * their left. */
 static void
 add_left(uint8_t *above, size_t w)
-PROMISE(needs(w >= 1 && w <= 1 << 13 && object(above, 2 * w)) writes(whole(above)))
+PROMISE(needs(w >= 1 && w <= VP8L_MOST_SIDE && object(above, 2 * w)) writes(whole(above)))
 {
 	uint8_t *const row = above + w;
 	uint8_t last = *above;
@@ -98,7 +98,7 @@ PROMISE(needs(w >= 1 && w <= 1 << 13 && object(above, 2 * w)) writes(whole(above
 
 static void
 add_above(uint8_t *above, size_t w)
-PROMISE(needs(w >= 1 && w <= 1 << 13 && object(above, 2 * w)) writes(whole(above)))
+PROMISE(needs(w >= 1 && w <= VP8L_MOST_SIDE && object(above, 2 * w)) writes(whole(above)))
 {
 	uint8_t *const row = above + w;
 	size_t x = 0;
@@ -115,7 +115,7 @@ PROMISE(needs(w >= 1 && w <= 1 << 13 && object(above, 2 * w)) writes(whole(above
 static void
 add_gradient(uint8_t *above, size_t w, size_t x, size_t end)
 PROMISE(
-	needs(w >= 1 && w <= 1 << 13 && object(above, 2 * w) && x >= 1 && x <= w && end <= w)
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && object(above, 2 * w) && x >= 1 && x <= w && end <= w)
 	writes(whole(above))
 )
 {
@@ -154,7 +154,7 @@ _Static_assert((int) VP8L_MOST_ROWS == 16, "add_gradients changes 16 rows");
 static void
 add_gradients(uint8_t *above, size_t w)
 PROMISE(
-	needs(w >= 32 && w <= 1 << 13 && object(above, 17 * w))
+	needs(w >= 32 && w <= VP8L_MOST_SIDE && object(above, 17 * w))
 	writes(whole(above))
 )
 {
@@ -201,7 +201,7 @@ PROMISE(
 static void
 undo_filter(int filter, uint8_t *above, size_t w, int count, int first)
 PROMISE(
-	needs(w >= 1 && w <= 1 << 13 && count >= 1 && count <= VP8L_MOST_ROWS && object(above, (1 + VP8L_MOST_ROWS) * w))
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && count >= 1 && count <= VP8L_MOST_ROWS && object(above, (1 + VP8L_MOST_ROWS) * w))
 	writes(whole(above))
 )
 {
@@ -231,17 +231,18 @@ PROMISE(
 
 /* ---- Rows ---- */
 
-/* Read the next rows. Returns how many, or 0 if the data is damaged. */
+/* Read the next rows. Returns how many, or 0 if the data is damaged.
+ * Proof: cases FOR_RAW */
 static int
 next_levels(AlphaReader *a, uint32_t to)
 PROMISE(
 	needs(object(a, sizeof(AlphaReader)))
 	ALPHA_READER(needs, a, 1, ALPHA_RAW(a), VP8L_DATA(a->packed))
 	needs(VP8L_MOST_ROWS * a->w <= PRODUCT(a->room, a->w) && to <= PRODUCT(a->room, a->w) - VP8L_MOST_ROWS * a->w)
-	writes(a->left, whole(a->levels); VP8L_CHANGES(a->packed, a->raw == NULL))
+	writes(a->left, whole(a->levels); VP8L_CHANGES(a->packed, !HAS_RAW(a)))
 	gives(returned == 0 || returned == (before(a->left) < VP8L_MOST_ROWS ? before(a->left) : VP8L_MOST_ROWS))
 	gives(a->left == before(a->left) - returned)
-	gives(returned == 0 || a->raw != NULL || (VP8L_STATE(a->packed) && a->packed->y == a->h - a->left))
+	gives(returned == 0 || HAS_RAW(a) || (VP8L_STATE(a->packed) && a->packed->y == a->h - a->left))
 )
 {
 	const uint32_t w = a->w;
@@ -267,32 +268,56 @@ PROMISE(
 	return count;
 }
 
+/* Move the rows that the caller hasn't used to the start, and the last used one in front of them. */
+static void
+forget_given(AlphaReader *a)
+PROMISE(
+	needs(object(a, sizeof(AlphaReader)) && ALPHA_NUMBERS(a) && ALPHA_PLACE(a) && object(a->levels, PRODUCT(a->room, a->w)))
+	writes(a->ready, a->given, whole(a->levels))
+	gives(a->ready == before(a->ready) - before(a->given) && a->given == 0)
+)
+{
+	a->ready -= a->given;
+	memmove(a->levels, a->levels + lines_start(a->given, a->ready + 1, a->room, a->w), product(a->ready + 1, a->w));
+	a->given = 0;
+}
+
+/* Read rows behind the last one that is ready. Returns 0 if the data is damaged.
+ * Proof: cases FOR_RAW */
+static int
+more_ready(AlphaReader *a)
+PROMISE(
+	needs(object(a, sizeof(AlphaReader)))
+	ALPHA_READER(needs, a, 1, ALPHA_RAW(a), VP8L_DATA(a->packed))
+	needs(a->given == 0 && a->ready < a->room - VP8L_MOST_ROWS)
+	writes(a->ready, a->left, whole(a->levels); VP8L_CHANGES(a->packed, !HAS_RAW(a)))
+	gives(!returned || (ALPHA_STATE(a) && a->left == (before(a->left) < VP8L_MOST_ROWS ? 0 : before(a->left) - VP8L_MOST_ROWS)))
+	gives(!returned || a->ready == before(a->ready) + (before(a->left) - a->left))
+	gives(!returned || a->left < before(a->left))
+)
+{
+	const uint32_t w = a->w;
+	const int first = a->left == a->h, ready = a->ready;
+	all_rows(w);
+	const uint32_t above = lines_start(ready, 1 + VP8L_MOST_ROWS, a->room, w);
+	const int more = next_levels(a, above + w);
+	if (!more)
+		return 0;
+	undo_filter(a->filter, a->levels + above, w, more, first);
+	a->ready = ready + more;
+	return 1;
+}
+
+/* The third pass of the loop can only find that there are no more rows.
+ * Proof: unwind alpha_rows.0:4 */
 const uint8_t *
 alpha_rows(AlphaReader *a, int count)
 {
-	const uint32_t w = a->w;
-	a->ready -= a->given;
-	memmove(a->levels, a->levels + lines_start(a->given, a->ready + 1, a->room, w), product(a->ready + 1, w));
-	a->given = 0;
+	forget_given(a);
 	while (a->ready < count)
-	LOOP(
-		writes(a->ready, a->left, whole(a->levels); VP8L_CHANGES(a->packed, a->raw == NULL))
-		keeps(ALPHA_STATE(a))
-		keeps(a->raw != NULL || (VP8L_STATE(a->packed) && a->packed->y == a->h - a->left))
-		lessens(a->left)
-	)
-	{
-		const int first = a->left == a->h, ready = a->ready;
-		/* The rows that come now follow the last one that is ready. */
-		all_rows(w);
-		const uint32_t above = lines_start(ready, 1 + VP8L_MOST_ROWS, a->room, w);
-		const int more = next_levels(a, above + w);
-		if (!more)
+		if (!more_ready(a))
 			return NULL;
-		undo_filter(a->filter, a->levels + above, w, more, first);
-		a->ready = ready + more;
-	}
 	a->given = count;
-	inside(0, 1 + count, a->room, w);
-	return a->levels + w;
+	inside(1, count, a->room, a->w);
+	return a->levels + a->w;
 }

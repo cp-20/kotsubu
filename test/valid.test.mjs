@@ -312,6 +312,16 @@ for (const [name, file] of Object.entries(files)) test(`read a TIFF file with ${
     assert.deepEqual((await lite.convert(file, { format: "png" })).data, expected.data);
 });
 
+// Tiles can be larger than any picture that kotsubu reads.
+test("read a TIFF file with a wide or high WebP tile", async () => {
+    for (const [w, h] of [[8208, 16], [16368, 16], [16, 16368]]) {
+        const tile = flat.webp(w, h);
+        const file = tiff({ ...size, 257: 10, 256: 12, 259: 50001, 277: 3, 322: w, 323: h, 324: 8, 325: tile.length }, tile);
+        const result = await lite.convert(file, { format: "png" });
+        assert.deepEqual([result.width, result.height], [12, 10]);
+    }
+});
+
 // The same kind of file with values of any type, [tag, type, values], with both orders of
 // bytes, and with the larger numbers of BigTIFF files. Its data starts at byte 16.
 const [BYTE, SHORT, LONG, UNDEFINED] = [1, 3, 4, 7];

@@ -83,15 +83,15 @@ PROMISE(
 /* Read what belongs to a transform. The rows get shorter if it joins pixels. Returns 0,
  * 413 or 422. */
 static int
-open_transform(Bits *b, Transform *t, int *w, int h)
+open_transform(Vp8lBits *b, Transform *t, int *w, int h)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(t, sizeof(Transform)) && (int) t->kind >= PREDICTOR && t->kind < TRANSFORMS)
-	needs(object(w, sizeof(int)) && *w >= 1 && *w <= 1 << 13 && h >= 1 && h <= 1 << 13)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(t, sizeof(Transform)) && (int) t->kind >= PREDICTOR && t->kind < TRANSFORMS)
+	needs(object(w, sizeof(int)) && *w >= 1 && *w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE)
 	writes(b->at, *w, t->w, t->shift, t->across, pointer(t->data), heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(t->w == before(*w) && *w == (!returned && t->kind == COLOR_TABLE ? NUMBERS_SIZE(t->w, t->shift) : *w) && *w >= 1 && *w <= before(*w))
 	gives(returned || t->kind == COLOR_TABLE || *w == before(*w))
-	gives(returned || TRANSFORM_NUMBERS(t, 1 << 13, h))
+	gives(returned || TRANSFORM_NUMBERS(t, VP8L_MOST_SIDE, h))
 	gives(returned ? missing(t->data) : TRANSFORM_DATA(t, h))
 )
 {
@@ -128,8 +128,8 @@ PROMISE(
 static inline void
 tile_facts(const Transform *t, int y, int count, int h)
 PROMISE(
-	needs(object(t, sizeof(Transform)) && t->shift >= 2 && t->shift <= 9 && t->across >= 1 && t->across <= 1 << 11)
-	needs(y >= 0 && count >= 1 && h <= 1 << 13 && count <= h && y <= h - count)
+	needs(object(t, sizeof(Transform)) && t->shift >= 2 && t->shift <= 9 && t->across >= 1 && t->across <= 1 << 12)
+	needs(y >= 0 && count >= 1 && h <= VP8L_MOST_SIDE && count <= h && y <= h - count)
 	writes()
 	gives(PRODUCT(TILE_LINES(y, count, t->shift), t->across) <= TRANSFORM_TILES(t, h))
 )
@@ -153,19 +153,17 @@ cross_tiles(const Transform *t, int y, int count, int h)
 
 /* What rows without gaps mean for the transforms, which count to the last one. This does
  * nothing. */
+/* Proof: products */
 static inline void
 row_facts(uint32_t count, uint32_t w)
 PROMISE(
-	needs(count >= 1 && count <= VP8L_MOST_ROWS && w >= 1 && w <= 1 << 13)
+	needs(count >= 1 && count <= VP8L_MOST_ROWS && w >= 1 && w <= VP8L_MOST_SIDE)
 	writes()
 	gives(PRODUCT(count - 1, w) + w == PRODUCT(count, w) && PRODUCT(count - 1, w) <= 1 << 26 && PRODUCT(count, w) <= 1 << 26)
 	gives(PRODUCT(count - 1, 4 * w) + 4 * w == 4 * PRODUCT(count, w) && PRODUCT(count - 1, 4 * w) <= 1 << 28)
 )
 {
-	(void) picture_size(w, count);
-	(void) product(count, w);
-	(void) product(1, w);
-	adds_up(count - 1, 1, count, w);
+	(void) count, (void) w;
 }
 
 /* Take the next rows of the large picture, and undo the last transforms if this can happen
@@ -174,7 +172,7 @@ static int
 take_picture(const Vp8lReader *r, int place, int count, int *negated)
 PROMISE(
 	NEXT_ROWS(r, count)
-	needs(object(r->main, sizeof(Picture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
+	needs(object(r->main, sizeof(Vp8lPicture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
 	needs(r->main->room <= 1 << 26 && !!r->main->narrow == (r->main->style == ONLY_GREEN) && ROWS_AT(r->main, place, count))
 	needs(object(r->main->pixels, PIXEL_BYTES(r->main) + BYTES_BEHIND) && object(negated, sizeof(int)))
 	TRANSFORM_RIGHT(needs, r, 0, 1)
@@ -185,7 +183,7 @@ PROMISE(
 	gives(returned >= 0 && returned <= r->count)
 )
 {
-	const Picture *const p = r->main;
+	const Vp8lPicture *const p = r->main;
 	const uint8_t *const pixels = p->pixels + place;
 	const Transform *const all = r->transforms;
 	uint8_t *const rows = r->rows + r->stride;
@@ -285,7 +283,7 @@ static void
 undo_transforms(const Vp8lReader *r, int place, int count)
 PROMISE(
 	NEXT_ROWS(r, count)
-	needs(object(r->main, sizeof(Picture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
+	needs(object(r->main, sizeof(Vp8lPicture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
 	needs(r->main->room <= 1 << 26 && !!r->main->narrow == (r->main->style == ONLY_GREEN) && ROWS_AT(r->main, place, count))
 	needs(object(r->main->pixels, PIXEL_BYTES(r->main) + BYTES_BEHIND))
 	TRANSFORM_RIGHT(needs, r, 0, 1)
@@ -315,7 +313,7 @@ Vp8lReader *
 vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *status)
 {
 	Vp8lReader *const r = calloc(1, sizeof(*r));
-	Picture *const main = calloc(1, sizeof(*main));
+	Vp8lPicture *const main = calloc(1, sizeof(*main));
 	*status = 413;
 	if (!r || !main) {
 		free(r);
@@ -367,7 +365,7 @@ vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *st
 const uint8_t *
 vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
 {
-	Picture *const p = r->main;
+	Vp8lPicture *const p = r->main;
 	const int n = r->h - r->y < VP8L_MOST_ROWS ? r->h - r->y : VP8L_MOST_ROWS;
 	*count = n;
 	*stride = r->stride;

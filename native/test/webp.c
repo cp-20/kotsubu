@@ -1,4 +1,4 @@
-/* webp-reader.c against the decoder of libwebp: random lossless streams with every
+/* webp-reader.c and webp-animation.c against the decoder of libwebp: random lossless streams with every
  * feature of the format, lossy pictures with such streams for the transparency, and
  * damaged files. vp8.c has more kinds of lossy pictures, and vp8l-reader.c more kinds
  * of lossless ones. */
@@ -8,6 +8,7 @@
 #include <math.h>
 #include "vp8l-stream.h"
 #include "../webp-reader.c"
+#include "../webp-animation.c"
 #include "vp8.h"
 
 /* ---- What the reader needs from the other files ---- */
@@ -123,15 +124,32 @@ typedef struct {
 } Taken;
 
 static void
-take(void *to, const uint8_t *rows, int stride, int count)
+take(Taken *t, const uint8_t *rows, int stride, int count)
 {
-	Taken *const t = to;
-	if (count < 1 || count > MOST_ROWS || t->y + count > t->h) {
+	if (count < 1 || count > WEBP_MOST_ROWS || t->y + count > t->h) {
 		fail("%d rows after %d of %d", count, t->y, t->h);
 		return;
 	}
 	for (int i = 0; i < count; i++, t->y++)
 		memcpy(t->pixels + (size_t) 4 * t->w * t->y, rows + (size_t) i * stride, 4 * t->w);
+}
+
+static int
+read_all(File f, const WebpPicture *p, Taken *t)
+{
+	WebpReader r;
+	int count, status = webp_start(&r, f.data, f.size, p);
+	if (status)
+		return status;
+	while (!status && r.y < r.h) {
+		const uint8_t *const rows = webp_rows(&r, &count);
+		if (rows)
+			take(t, rows, r.stride, count);
+		else
+			status = 422;
+	}
+	webp_finish(&r);
+	return status;
 }
 
 static long accepted, refused, unclear;
@@ -212,7 +230,7 @@ check(File f, const char *name, int whole)
 		uint8_t *const expected = malloc(size);
 		Taken t = { malloc(size), w, h, 0 };
 		WebpFile about;
-		const int found = !webp_file(&about, f.data, f.size), status = found ? webp_read(f.data, &about.still, take, &t) : 422;
+		const int found = !webp_file(&about, f.data, f.size), status = found ? read_all(f, &about.still, &t) : 422;
 		const File known = found ? for_library(f, &about.still) : f;
 		const int good = !!WebPDecodeBGRAInto(known.data, known.size, expected, size, 4 * w);
 		if (found ? !about.still.lossless && !is_clear(f.data + about.still.data.at, about.still.data.size) : good && incomplete(f))
@@ -352,7 +370,7 @@ pixels_of(File f, int rgba, int *lossy)
 	check(f, "a frame", 1);
 	uint32_t *const pixels = WebPMalloc((size_t) 4 * w * h);
 	Taken t = { (uint8_t *) pixels, w, h, 0 };
-	webp_read(f.data, &about.still, take, &t);
+	read_all(f, &about.still, &t);
 	for (int i = 0; rgba && i < w * h; i++)
 		pixels[i] = (pixels[i] & 0xff00ff00) | (pixels[i] >> 16 & 255) | (pixels[i] & 255) << 16;
 	return pixels;

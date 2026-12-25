@@ -7,6 +7,7 @@
 #include "contracts.h"
 #include "lines.h"
 #include "vp8l-codes.h"
+#include "vp8l-rows.h"
 #include "vp8l-symbols.h"
 
 /* At most so many rows are read together. */
@@ -51,16 +52,16 @@ typedef struct {
 	Symbols symbols;
 	Segment *segments;           /* of a row */
 	int line;                    /* the line of tiles that has these segments */
-} Picture;
+} Vp8lPicture;
 
 /* ---- In promises ---- */
 
 #define CACHED_COLORS(p) ((p)->cache_bits ? 1 << (p)->cache_bits : 0)
-#define PICTURE_SIDES(p) ((p)->w >= 1 && (p)->w <= 1 << 13 && (p)->h >= 1 && (p)->h <= 1 << 13 && \
-	(p)->all == PRODUCT((p)->h, (p)->w) && (p)->all >= 1 && (p)->all <= 1 << 26)
+#define PICTURE_SIDES(p) ((p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && (p)->h >= 1 && (p)->h <= VP8L_MOST_SIDE && \
+	(p)->all == PRODUCT((p)->h, (p)->w) && (p)->all >= 1 && (p)->all <= 1 << 30)
 #define PIXEL_BYTES(p) ((p)->narrow ? (p)->room : 4 * (p)->room)
 /* All pixels stay in memory, or there is room for a lap and the longest copy. */
-#define PLACES_RIGHT(p) ((p)->lap ? (p)->lap <= 1 << 20 && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all)
+#define PLACES_RIGHT(p) ((p)->lap ? (p)->lap <= 1 << 20 && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
 #define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= 1 && (p)->at < (p)->done)))
 /* A group has a slot of its own if there is a loop. */
 #define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && \
@@ -71,7 +72,7 @@ typedef struct {
 	(p)->groups.count >= 1 && (p)->groups.count <= 1 << 16 && (p)->groups.slots >= 1 && (p)->groups.slots <= 1 << 12 && \
 	(p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
 	(p)->groups.slot_size == (p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
-#define TILES_KNOWN(p) ((p)->groups.shift >= 0 && (p)->groups.shift <= 9 && (p)->groups.across >= 1 && (p)->groups.across <= 1 << 11 && \
+#define TILES_KNOWN(p) ((p)->groups.shift >= 0 && (p)->groups.shift <= 9 && (p)->groups.across >= 1 && (p)->groups.across <= 1 << 12 && \
 	(p)->groups.tiles <= 1 << 25 && ((p)->groups.tiles == 0 || (p)->groups.tiles >= (p)->groups.across))
 #define TABLES_FIT(p) (PRODUCT((p)->groups.slots, (p)->groups.slot_size) <= 1 << 23 && PRODUCT((p)->groups.slots, (p)->groups.slot_size) >= (p)->groups.slot_size)
 #define TABLES_RIGHT(needs, p, when) \
@@ -100,7 +101,7 @@ typedef struct {
 	needs(!(when) || object((p)->pixels, PIXEL_BYTES(p) + BYTES_BEHIND)) \
 	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across))
 /* What reading changes. In a loop, each condition can only have one place. */
-#define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: bytes(&(p)->symbols, sizeof(Symbols)); \
+#define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: (p)->symbols; \
 	when: whole((p)->pixels); when: whole((p)->groups.tables); when: whole((p)->groups.owners); \
 	(when) && (p)->cache != NULL: whole((p)->cache); (when) && (p)->segments != NULL: whole((p)->segments)
 #define PICTURE_BLOCKS(what, p) what((p)->cache) && what((p)->colors) && what((p)->groups.index) && what((p)->groups.tables) && \
@@ -110,10 +111,10 @@ typedef struct {
 
 /* Read a whole small picture, which has a single group. The caller frees the pixels. NULL
  * if the data is damaged or there is not enough memory. The status says which one. */
-uint32_t *read_small_picture(Bits *b, int w, int h, int *status)
+uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
-	needs(w >= 1 && w <= 1 << 11 && h >= 1 && h <= 1 << 11)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
+	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
 	writes(b->at, *status, heap)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
@@ -123,10 +124,10 @@ PROMISE(
 /* Read everything in front of the pixels of the large picture. With `colors`, the codes
  * can get these instead of their numbers. Then they belong to the picture. Returns 0,
  * or 413 or 422, and the picture has no memory then. */
-int open_main_picture(Bits *b, Picture *p, int w, int h, uint32_t *colors)
+int open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
-	needs(w >= 1 && w <= 1 << 13 && h >= 1 && h <= 1 << 13 && (colors == NULL || object(colors, 1024)))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
 	writes(b->at, *p, heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
@@ -141,9 +142,9 @@ PROMISE(
 #define ROWS_AT(p, place, count) ((place) >= 0 && (HAS_GREEN(p) ? \
 	PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= (p)->room - PRODUCT(count, (p)->w) : \
 	(place) % 4 == 0 && PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= 4 * (p)->room - 4 * PRODUCT(count, (p)->w)))
-int read_picture_rows(Bits *b, Picture *p, int y, int count)
+int read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(y >= 0 && count >= 1 && count <= PICTURE_ROWS && y <= p->h - count && ROWS_BEFORE(p, y))
@@ -153,9 +154,9 @@ PROMISE(
 );
 
 /* Free everything that belongs to it. */
-void free_picture(Picture *p)
+void free_picture(Vp8lPicture *p)
 PROMISE(
-	needs(object(p, sizeof(Picture)))
+	needs(object(p, sizeof(Vp8lPicture)))
 	needs(OWNED(p->cache)) needs(OWNED(p->colors)) needs(OWNED(p->groups.index)) needs(OWNED(p->groups.tables))
 	needs(OWNED(p->groups.owners)) needs(OWNED(p->groups.starts)) needs(OWNED(p->pixels)) needs(OWNED(p->segments))
 	writes(*p, heap)
@@ -165,7 +166,7 @@ PROMISE(
 
 /* Is there one byte for each pixel, the green one? */
 INLINE int
-has_green(const Picture *p)
+has_green(const Vp8lPicture *p)
 {
 	return HAS_GREEN(p);
 }

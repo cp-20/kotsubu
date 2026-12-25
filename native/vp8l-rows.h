@@ -10,11 +10,14 @@
 /* So many rows are computed together at most, */
 enum { MOST_ROWS_TOGETHER = 16,
 	/* and so many bytes behind the pixels of each one can change. */
-	ROW_SLACK = 64 };
+	ROW_SLACK = 64,
+	/* A row and the slack have 64 kB at most. WebP pictures could have 16 more pixels, but only
+	 * parts of TIFF files get here with more than 8192. */
+	VP8L_MOST_SIDE = (1 << 14) - 16 };
 
 /* In promises: the size of a row, a place for `count` of them, and what they are made
  * from, with 16 bytes behind its last row */
-#define ROW_SIZE(w, stride) ((w) >= 1 && (w) <= 1 << 13 && (stride) <= 1 << 16 && 4 * (w) + ROW_SLACK <= (stride))
+#define ROW_SIZE(w, stride) ((w) >= 1 && (w) <= VP8L_MOST_SIDE && (stride) <= 1 << 16 && 4 * (w) + ROW_SLACK <= (stride))
 #define ROW_COUNT(count) ((count) >= 1 && (count) <= MOST_ROWS_TOGETHER)
 #define RESULT_ROWS(to, stride, w, count) (ROW_SIZE(w, stride) && ROW_COUNT(count) && \
 	object(to, ((count) == 1 ? 1 : MOST_ROWS_TOGETHER) * (stride)))

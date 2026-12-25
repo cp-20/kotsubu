@@ -198,9 +198,9 @@ PROMISE(
 /* The code for the lengths of the main one. Its own lengths come in this order. */
 static const uint8_t order[19] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static int
-read_first_lengths(Bits *b, PrefixCode *c)
+read_first_lengths(Vp8lBits *b, PrefixCode *c)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b))
 	needs(object(c, sizeof(PrefixCode)))
 	writes(b->at, bytes(c, sizeof(PrefixCode)))
 	gives(!returned || CODE_RIGHT(c))
@@ -231,9 +231,9 @@ PROMISE(
 }
 
 static int
-read_lengths(Bits *b, PrefixCode *c, int alphabet)
+read_lengths(Vp8lBits *b, PrefixCode *c, int alphabet)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b))
 	needs(object(c, sizeof(PrefixCode)) && alphabet >= DISTANCES && alphabet <= MOST_SYMBOLS)
 	writes(b->at, bytes(c, sizeof(PrefixCode)))
 	gives(!returned || CODE_RIGHT(c))
@@ -291,7 +291,7 @@ PROMISE(
 }
 
 int
-read_prefix_code(Bits *b, PrefixCode *c, int alphabet)
+read_prefix_code(Vp8lBits *b, PrefixCode *c, int alphabet)
 {
 	if (!take_bits(b, 1))
 		return read_lengths(b, c, alphabet) && !too_far(b);

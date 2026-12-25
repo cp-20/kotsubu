@@ -109,19 +109,27 @@ webp_file(WebpFile *f, const uint8_t *data, size_t size)
 }
 
 int
-webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
+webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p)
 {
-	int w, h;
-	uint8_t *const pixels = WebPDecodeBGRA(file, p->data.size, &w, &h);
-	if (!pixels)
-		return 422;
-	for (int y = 0; y < h;) {
-		const int n = smaller(1 + some(9), h - y);
-		take(to, pixels + (size_t) 4 * w * y, 4 * w, n);
-		y += n;
-	}
-	WebPFree(pixels);
-	return 0;
+	*r = (WebpReader) { .file = file, .size = size, .stride = 4 * p->w, .room = WEBP_MOST_ROWS };
+	r->rows = WebPDecodeBGRA(file, p->data.size, &r->w, &r->h);
+	r->open = r->rows != NULL;
+	return r->open ? 0 : 422;
+}
+
+const uint8_t *
+webp_rows(WebpReader *r, int *count)
+{
+	const uint8_t *const rows = r->rows + (size_t) r->stride * r->y;
+	*count = smaller(1 + some(9), r->h - r->y);
+	r->y += *count;
+	return rows;
+}
+
+void
+webp_finish(WebpReader *r)
+{
+	WebPFree(r->rows);
 }
 
 /* ---- Files in memory ---- */

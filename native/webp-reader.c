@@ -1,30 +1,101 @@
 /* All pictures come out in rows, and only the rows that others need stay in memory. */
+
+/* ---- In promises: what is inside of a reader ---- */
+
+#define INSIDE_WEBP_READER
+#ifdef FOR_KIND
+#define FOR_RAW (FOR_KIND == 2)
+#endif
+/* What belongs to a reader depends on the kind of the picture: lossless, or lossy without
+ * transparency, or with plain or compressed levels of it. Some functions are proven for one
+ * kind after the other, with FOR_KIND from 0 to 3, see "cases" in prove.mjs. Then these
+ * conditions are numbers, and each pointer has only one place to go. */
+#ifdef FOR_KIND
+#define IS_LOSSLESS(r) (FOR_KIND == 0)
+#define HAS_ALPHA(r) (FOR_KIND >= 2)
+#define LOSSLESS_PICTURE(p) (FOR_KIND == 0)
+#define ALPHA_PICTURE(p) (FOR_KIND >= 2)
+#define KIND_RIGHT(p, file) (FOR_KIND == 0 ? (p).lossless : !(p).lossless && ((p).alpha.at != 0) == (FOR_KIND >= 2) && \
+	(FOR_KIND < 2 || RAW_RIGHT((file) + (p).alpha.at, (p).alpha.size)))
+#else
+#define IS_LOSSLESS(r) ((r)->lossless != NULL)
+#define HAS_ALPHA(r) (!IS_LOSSLESS(r) && (r)->alpha != NULL)
+#define LOSSLESS_PICTURE(p) ((p)->lossless)
+#define ALPHA_PICTURE(p) ((p)->alpha.at != 0)
+#define KIND_RIGHT(p, file) 1
+#endif
+/* A decoder reads n bytes from here on. They are somewhere in the file. */
+#define WEBP_DATA(r, p, n) (within((r)->file, p, (r)->file + ((n) <= (r)->size ? (r)->size - (n) : 0)) && (n) <= (r)->size)
+#define WEBP_LOSSLESS(so, r, when) \
+	VP8L_READER(so, (r)->lossless, when, WEBP_DATA(r, (r)->lossless->bits.data, (r)->lossless->bits.size)) \
+	so(!(when) || (points((r)->rows, (r)->lossless->rows) && (r)->room == WEBP_LOSSLESS_ROOM)) \
+	so(!(when) || WEBP_LOSSLESS_STATE(r))
+#define WEBP_LOSSLESS_STATE(r) ((r)->lossless->w == (r)->w && (r)->lossless->h == (r)->h && (r)->lossless->y == (r)->y && \
+	(r)->lossless->kind == VP8L_BGRA && (r)->lossless->stride == (size_t) (r)->stride)
+#define WEBP_LOSSY(so, r, when) \
+	so(!(when) || VP8_READER_SIZES(&(r)->lossy)) \
+	so(!(when) || object((r)->lossy.above, ((r)->lossy.across + 1) * sizeof(Neighbour))) \
+	so(!(when) || object((r)->lossy.planes, VP8_PLANES_SIZE((r)->lossy.room, (r)->lossy.rows.stride))) \
+	so(!(when) || (r)->lossy.tables == NULL || object((r)->lossy.tables, KINDS * sizeof(Tables))) \
+	so(!(when) || VP8_READER_ROWS(&(r)->lossy)) \
+	so(!(when) || WEBP_DATA(r, (r)->lossy.modes.data, (r)->lossy.size)) \
+	so(!(when) || (VP8_READER_NUMBERS(&(r)->lossy) && VP8_READER_STATE(&(r)->lossy) && VP8_HEADER_DONE(&(r)->lossy))) \
+	so(!(when) || (object((r)->rows, WEBP_MOST_ROWS * 4 * (r)->w) && (r)->stride == 4 * (r)->w && (r)->room == WEBP_MOST_ROWS)) \
+	so(!(when) || WEBP_LOSSY_STATE(r)) \
+	so(!(when) || (HAS_ALPHA(r) ? object((r)->alpha, sizeof(AlphaReader)) : missing((r)->alpha))) \
+	ALPHA_READER(so, (r)->alpha, (when) && HAS_ALPHA(r), WEBP_DATA(r, (r)->alpha->raw, PRODUCT((r)->h, (r)->w)), \
+		WEBP_DATA(r, (r)->alpha->packed->bits.data, (r)->alpha->packed->bits.size)) \
+	so(!(when) || !HAS_ALPHA(r) || ((r)->alpha->w == (r)->w && (r)->alpha->h == (r)->h && (r)->alpha->room == WEBP_MOST_ROWS + VP8L_MOST_ROWS))
+/* The next row follows those that the decoder has finished. */
+#define WEBP_LOSSY_STATE(r) ((r)->lossy.h == (r)->h && (r)->lossy.across == ((r)->w + 15) / 16 && (r)->lossy.kept >= 1 && \
+	(r)->y == ((r)->lossy.next ? READY_ROWS(&(r)->lossy.rows, (r)->h) : 0))
+#define WEBP_PARTS(so, r, when) \
+	so(!(when) || (IS_LOSSLESS(r) ? object((r)->lossless, sizeof(Vp8lReader)) : missing((r)->lossless))) \
+	WEBP_LOSSLESS(so, r, (when) && IS_LOSSLESS(r)) \
+	WEBP_LOSSY(so, r, (when) && !IS_LOSSLESS(r))
+
+/* What reading rows changes, and what is true again behind it */
+#define WEBP_PARTS_CHANGE(r) (r)->y, (r)->open LOSSY_CHANGES(r) LOSSLESS_CHANGES(r) TRANSPARENCY_CHANGES(r)
+#define LOSSLESS_CHANGES(r) ; VP8L_CHANGES((r)->lossless, IS_LOSSLESS(r))
+#define LOSSY_CHANGES(r) , VP8_CHANGED_NUMBERS(&(r)->lossy), VP8_CHANGED_PLACES(&(r)->lossy); \
+	!IS_LOSSLESS(r): whole((r)->lossy.above); !IS_LOSSLESS(r): whole((r)->lossy.planes); !IS_LOSSLESS(r): whole((r)->rows)
+#define TRANSPARENCY_CHANGES(r) ; ALPHA_CHANGES((r)->alpha, HAS_ALPHA(r))
+/* CBMC compares each place with all others, so those that a kind doesn't have are left out. */
+#ifdef FOR_KIND
+#if FOR_KIND == 0
+#undef LOSSY_CHANGES
+#define LOSSY_CHANGES(r)
+#else
+#undef LOSSLESS_CHANGES
+#define LOSSLESS_CHANGES(r)
+#endif
+#if FOR_KIND < 2
+#undef TRANSPARENCY_CHANGES
+#define TRANSPARENCY_CHANGES(r)
+#endif
+#endif
+#define WEBP_PARTS_STATE(r) (IS_LOSSLESS(r) ? VP8L_STATE((r)->lossless) && WEBP_LOSSLESS_STATE(r) : \
+	VP8_READER_STATE(&(r)->lossy) && VP8_HEADER_DONE(&(r)->lossy) && WEBP_LOSSY_STATE(r) && (!HAS_ALPHA(r) || ALPHA_STATE((r)->alpha)))
+/* The memory of a reader, also after damaged data */
+#define WEBP_PARTS_OWNED(r) \
+	needs(IS_LOSSLESS(r) ? (r)->lossless != NULL : (r)->lossless == NULL) \
+	needs(IS_LOSSLESS(r) || HAS_ALPHA(r) || (r)->alpha == NULL) \
+	VP8L_OWNED(needs, (r)->lossless, IS_LOSSLESS(r)) \
+	needs(IS_LOSSLESS(r) || (OWNED((r)->lossy.tables) && OWNED((r)->lossy.above) && OWNED((r)->lossy.planes) && OWNED((r)->rows))) \
+	needs(!HAS_ALPHA(r) || (object((r)->alpha, sizeof(AlphaReader)) && OWNED((r)->alpha->levels))) \
+	needs(!HAS_ALPHA(r) || !HAS_RAW((r)->alpha) || (r)->alpha->packed == NULL) \
+	VP8L_OWNED(needs, (r)->alpha->packed, HAS_ALPHA(r) && !HAS_RAW((r)->alpha))
+#define WEBP_PARTS_FREED(r) \
+	writes(IS_LOSSLESS(r): *(r)->lossless->main; HAS_ALPHA(r) && !HAS_RAW((r)->alpha): *(r)->alpha->packed->main) \
+	VP8L_FREES((r)->lossless, IS_LOSSLESS(r)) \
+	frees(!IS_LOSSLESS(r): (r)->lossy.tables, (r)->lossy.above, (r)->lossy.planes, (r)->rows; HAS_ALPHA(r): (r)->alpha, (r)->alpha->levels) \
+	VP8L_FREES((r)->alpha->packed, HAS_ALPHA(r) && !HAS_RAW((r)->alpha))
+
 #include "webp-reader.h"
 #include <stdlib.h>
 #include <string.h>
-#include "alpha-reader.h"
-#include "animation.h"
-#include "codec.h"
-#include "over.h"
 #include "planes.h"
-#include "vp8/decoder.h"
 #include "vp8/encoder.h"
-#include "vp8/pixels.h"
-#include "vp8l-reader.h"
-
-/* The decoder for lossy pictures passes on a row of macroblocks, eight more rows
- * at the end because the edges are smooth, and one waited for the colors below. */
-enum { MOST_ROWS = 16 + 8 + 1 };
-
-/* The rows of a lossy picture go through this. */
-typedef struct {
-	TakeRows *take;
-	void *to;
-	uint8_t *rows;
-	int stride;
-	int w, y;                    /* the width of the picture, and its next row */
-	AlphaReader *alpha;
-} Reader;
 
 /* ---- Rows ---- */
 
@@ -33,74 +104,116 @@ typedef struct {
 static int
 more_pixels(Vp8Reader *d, int y)
 PROMISE(
-	needs(READER(d) && d->next < d->down && d->kept >= 1 && y == (d->next ? d->rows.end - 1 : 0))
-	writes(CHANGED_READER(d))
-	gives(returned >= 0 && returned <= MOST_ROWS)
-	gives(!returned || (READER_STATE(d) && HEADER_DONE(d) && d->next == before(d->next) + 1 && y + returned == READY_ROWS(&d->rows, d->h)))
+	needs(VP8_READER(d) && d->next < d->down && d->kept >= 1 && y == (d->next ? READY_ROWS(&d->rows, d->h) : 0))
+	writes(VP8_CHANGED_READER(d))
+	gives(returned >= 0 && returned <= WEBP_MOST_ROWS)
+	gives(!returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && y + returned == READY_ROWS(&d->rows, d->h)))
 	gives(!returned || d->rows.first == 0 || y >= d->rows.first + VP8_PIXELS_KEEP)
 )
 {
 	return vp8_more(d) ? vp8_ready(&d->rows, d->h) - y : 0;
 }
 
-/* Pass on the next rows of a lossy picture. Returns 0 if the data are damaged. */
-static int
-put_lossy(Reader *r, Vp8Reader *d)
+/* Tells the proofs how large the rows are that come together. */
+/* Proof: products */
+static inline void
+some_rows(uint32_t count, uint32_t stride)
+PROMISE(
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && stride <= 1 << 16)
+	writes()
+	gives(PRODUCT(count, stride) <= WEBP_MOST_ROWS * stride && (count > VP8L_MOST_ROWS || PRODUCT(count, stride) <= VP8L_MOST_ROWS * stride))
+	gives(PRODUCT(count - 1, stride) == PRODUCT(count, stride) - stride && PRODUCT(count, stride) >= stride)
+)
 {
-	const int count = more_pixels(d, r->y);
+	(void) count, (void) stride;
+}
+
+const uint8_t *
+webp_rows(WebpReader *r, int *count)
+{
 	const uint8_t *alpha = NULL;
-	if (!count || (r->alpha && !(alpha = alpha_rows(r->alpha, count))))
-		return 0;
-	vp8_pixels(&d->rows, r->w, d->h, r->y, count, alpha, r->rows, r->stride);
-	r->take(r->to, r->rows, r->stride, count);
-	r->y += count;
-	return 1;
+	if (IS_LOSSLESS(r)) {
+		size_t stride;
+		const uint8_t *const rows = vp8l_rows(r->lossless, count, &stride);
+		if (rows)
+			r->y += *count;
+		else
+			r->open = 0;
+		some_rows(*count, r->stride);
+		return rows;
+	}
+	*count = more_pixels(&r->lossy, r->y);
+	if (!*count || (HAS_ALPHA(r) && !(alpha = alpha_rows(r->alpha, *count)))) {
+		r->open = 0;
+		return NULL;
+	}
+	some_rows(*count, r->stride);
+	vp8_pixels(&r->lossy.rows, r->w, r->h, r->y, *count, alpha, r->rows, r->stride);
+	r->y += *count;
+	return r->rows;
 }
 
 /* ---- Pictures ---- */
 
 static int
-read_lossy(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
+start_lossless(WebpReader *r, const uint8_t *data, size_t size)
 {
-	Reader r = { .take = take, .to = to, .w = p->w, .stride = 4 * p->w };
-	int status = 0;
-	if (p->alpha.at)
-		r.alpha = alpha_open(file + p->alpha.at, p->alpha.size, p->w, p->h, MOST_ROWS, &status);
-	if (!status && !(r.rows = malloc((size_t) MOST_ROWS * r.stride)))
-		status = 413;
-	Vp8Reader d;
-	if (!status && !(status = vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, VP8_PIXELS_KEEP))) {
-		while (!status && r.y < p->h)
-			status = put_lossy(&r, &d) ? 0 : 422;
-		vp8_close(&d);
+	int status;
+	r->lossless = vp8l_open(data, size, r->w, r->h, VP8L_BGRA, &status);
+	if (!status) {
+		r->rows = r->lossless->rows;
+		r->stride = (int) r->lossless->stride;
+		r->room = WEBP_LOSSLESS_ROOM;
 	}
-	alpha_close(r.alpha);
-	free(r.rows);
 	return status;
 }
 
 static int
-read_lossless(const uint8_t *data, const WebpPicture *p, TakeRows *take, void *to)
+start_lossy(WebpReader *r, const WebpPicture *p)
 {
-	int status;
-	size_t stride;
-	Vp8lReader *const r = vp8l_open(data, p->data.size, p->w, p->h, VP8L_BGRA, &status);
-	for (int y = 0, count; !status && y < p->h; y += count) {
-		const uint8_t *const rows = vp8l_rows(r, &count, &stride);
-		if (!rows) {
-			status = 422;
-			break;
-		}
-		take(to, rows, stride, count);
+	int status = 0;
+	r->stride = 4 * r->w;
+	r->room = WEBP_MOST_ROWS;
+	r->alpha = ALPHA_PICTURE(p) ? alpha_open(r->file + p->alpha.at, p->alpha.size, r->w, r->h, WEBP_MOST_ROWS, &status) : NULL;
+	if (status)
+		return status;
+	r->rows = malloc((size_t) WEBP_MOST_ROWS * r->stride);
+	status = r->rows ? vp8_open(&r->lossy, r->file + p->data.at, p->data.size, r->w, r->h, VP8_PIXELS_KEEP) : 413;
+	if (status) {
+		if (HAS_ALPHA(r))
+			alpha_close(r->alpha);
+		free(r->rows);
+		r->rows = NULL;
 	}
-	vp8l_close(r);
 	return status;
 }
 
 int
-webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
+webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p)
 {
-	return p->lossless ? read_lossless(file + p->data.at, p, take, to) : read_lossy(file, p, take, to);
+	r->file = file;
+	r->size = size;
+	r->w = p->w;
+	r->h = p->h;
+	r->y = 0;
+	r->rows = NULL;
+	r->lossless = NULL;
+	const int status = LOSSLESS_PICTURE(p) ? start_lossless(r, file + p->data.at, p->data.size) : start_lossy(r, p);
+	r->open = !status;
+	return status;
+}
+
+void
+webp_finish(WebpReader *r)
+{
+	if (IS_LOSSLESS(r)) {
+		vp8l_close(r->lossless);
+		return;
+	}
+	vp8_close(&r->lossy);
+	if (HAS_ALPHA(r))
+		alpha_close(r->alpha);
+	free(r->rows);
 }
 
 /* ---- Planes ---- */
@@ -177,11 +290,11 @@ PROMISE(
 static int
 next_planes(Vp8Reader *d, int w, Plane *light, Plane *blue, Plane *red)
 PROMISE(
-	needs(READER(d) && d->next < d->down && w >= 1 && d->across == (w + 15) / 16)
+	needs(VP8_READER(d) && d->next < d->down && w >= 1 && d->across == (w + 15) / 16)
 	needs(THREE_PLANES(light, blue, red, w, d->h) && THREE_WAIT(light, blue, red, &d->rows) && KEEPS_FOR(d, light, blue, red))
-	writes(CHANGED_READER(d), ALL_CHANGED(light, blue, red))
+	writes(VP8_CHANGED_READER(d), ALL_CHANGED(light, blue, red))
 	gives(returned == 0 || returned == 422)
-	gives(returned || (READER_STATE(d) && HEADER_DONE(d) && d->next == before(d->next) + 1 && THREE_WAIT(light, blue, red, &d->rows)))
+	gives(returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && THREE_WAIT(light, blue, red, &d->rows)))
 )
 {
 	(void) w;
@@ -209,8 +322,8 @@ PROMISE(
 		return status;
 	while (!status && d.next < d.down)
 	LOOP(
-		writes(status, CHANGED_READER(&d), ALL_CHANGED(light, blue, red))
-		keeps(status || (READER_STATE(&d) && HEADER_DONE(&d) && THREE_WAIT(light, blue, red, &d.rows)))
+		writes(status, VP8_CHANGED_READER(&d), ALL_CHANGED(light, blue, red))
+		keeps(status || (VP8_READER_STATE(&d) && VP8_HEADER_DONE(&d) && THREE_WAIT(light, blue, red, &d.rows)))
 		lessens(status ? 0 : d.down + 1 - d.next)
 	)
 		status = next_planes(&d, p->w, light, blue, red);
@@ -233,96 +346,5 @@ webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int or
 	plane_free(light);
 	plane_free(blue);
 	plane_free(red);
-	return status;
-}
-
-/* ---- Animations ---- */
-
-int
-webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
-{
-	*a = (Animation) { .data = data, .size = size, .orientation = 1, .rgba = rgba };
-	WebpFile *const f = &a->webp.file;
-	if (webp_file(f, data, size) || !f->frames)
-		return 422;
-	a->w = f->w;
-	a->h = f->h;
-	a->frames = f->frames;
-	a->plays = f->plays;
-	a->background = f->background;
-	if (!acceptable(a->w, a->h, MOST_CANVAS))
-		return 413;
-	if (f->exif.at)
-		a->orientation = exif_orientation(data + f->exif.at, f->exif.size);
-	if (f->profile.at) {
-		Image found = { 0 };
-		const int status = save_profile(&found, data + f->profile.at, f->profile.size);
-		a->profile = found.profile;
-		if (status)
-			return status;
-	}
-	a->canvas = calloc((size_t) a->w * a->h, 4);
-	return a->canvas ? 0 : 413;
-}
-
-void
-webp_close(Animation *a)
-{
-	profile_free(&a->profile);
-	free(a->canvas);
-	*a = (Animation) { 0 };
-}
-
-typedef struct {
-	const Animation *a;
-	Rect rect;
-	int y, blend;
-} Drawing;
-
-static void
-draw(void *to, const uint8_t *rows, int stride, int count)
-{
-	Drawing *const d = to;
-	const Animation *const a = d->a;
-	const Rect r = d->rect, last = a->last;
-	for (; count--; d->y++, rows += stride) {
-		const uint32_t *const in = (const uint32_t *) rows;
-		uint32_t *const out = a->canvas + (size_t) d->y * a->w + r.x;
-		/* Where the last frame disappeared there is nothing to blend with. */
-		const int clear = a->gone && d->y >= last.y && d->y < last.y + last.h;
-		const int from = clear ? last.x - r.x : 0, end = clear ? from + last.w : 0;
-		uint32_t all = ~0u;
-		for (int x = 0; x < r.w; x++)
-			all &= in[x];
-		const int blend = d->blend && all >> 24 != 255;
-		for (int x = 0; x < r.w; x++) {
-			uint32_t p = in[x];
-			if (a->rgba)
-				p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
-			out[x] = blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
-		}
-	}
-}
-
-int
-webp_next(Animation *a, int *duration)
-{
-	WebpFrame f;
-	if (a->index >= a->frames || webp_frame(&a->webp.file, a->data, &f))
-		return 422;
-	*duration = f.duration;
-	const Rect r = f.place, last = a->last;
-	const int full = r.w == a->w && r.h == a->h;
-	for (int y = 0; a->gone && y < last.h; y++)
-		memset(a->canvas + (size_t) (last.y + y) * a->w + last.x, 0, 4 * last.w);
-	/* Such a frame replaces the canvas, or is the only one on it. */
-	const int alone = a->index == 0 || (full && ((!f.picture.lossless && !f.picture.translucent) || !f.blend)) ||
-		(a->gone && (a->webp.alone || (last.w == a->w && last.h == a->h)));
-	Drawing d = { a, r, r.y, f.blend && !alone };
-	const int status = webp_read(a->data, &f.picture, draw, &d);
-	a->index++;
-	a->last = r;
-	a->gone = f.gone;
-	a->webp.alone = alone;
 	return status;
 }
