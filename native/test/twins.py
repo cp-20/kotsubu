@@ -39,6 +39,7 @@ IN, OUT = 0x100000, 0x130000
 # around it. Each one is part of a function in twins.c.
 VERSIONS = {
     'zlib-reader.c': {'COPY_ENTRIES', 'FILL', 'LOOK_AT_TOKEN', 'PUT_TOKEN'},
+    'vp8l-symbols.c': {'start_of', 'value_for'},
     'jpeg-lanes.h': {'lane_word', 'lanes_rounds'},
     'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK', 'FEW_FIRST', 'FEW_NEXT'},
     'simd.h': {'IN_ORDER'},  # This has no instruction in it.
@@ -463,6 +464,19 @@ def few_look(m, first):
     return IN, m.unknown('table', 32), first
 
 
+# ---- vp8l-symbols.c ----
+
+@pair('IN_SYMBOLS')
+def second_entry(m):
+    return m.unknown('tables', 32), m.unknown('place', 32), m.unknown('entries', 32)
+
+
+@pair('IN_SYMBOLS')
+def pixel_start(m):
+    """The pixels are a block of malloc(), so they start at a multiple of 4."""
+    return m.unknown('p', 32), z3.Concat(m.unknown('pixels', 30), z3.BitVecVal(0, 2))
+
+
 # ---- Everything ----
 
 def versions(text):
@@ -524,7 +538,7 @@ def check(subject, name, prepare, case):
 def main():
     check_sources()
     [directory] = sys.argv[1:]
-    for subject in ('MISTAKES', 'IN_ZLIB', 'IN_LANES', 'IN_COEFFICIENTS'):
+    for subject in ('MISTAKES', 'IN_ZLIB', 'IN_LANES', 'IN_COEFFICIENTS', 'IN_SYMBOLS'):
         for version in ('', '_C'):
             with open(f'{directory}/{subject}{version}.wat', encoding='latin-1') as text, open(f'{directory}/{subject}{version}.map') as map:
                 prove.MODULES[subject + version] = Module(text.read(), map.read())

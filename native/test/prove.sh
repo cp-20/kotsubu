@@ -58,7 +58,7 @@ tools() {
     echo "$key" > "$BUILD_DIR/proven/tools"
 }
 twins() {
-    compile_all twins {MISTAKES,IN_ZLIB,IN_LANES,IN_COEFFICIENTS}{,_C}
+    compile_all twins {MISTAKES,IN_ZLIB,IN_LANES,IN_COEFFICIENTS,IN_SYMBOLS}{,_C}
     python3 test/twins.py "$tmp/twins"
     node test/replay.mjs "$tmp/twins"
 }

@@ -150,6 +150,21 @@ few_look(uint64_t *state, const Few *t, int first)
 	state[1] = sum;
 }
 
+#elif defined(IN_SYMBOLS)
+#include "../vp8l-symbols.c"
+
+PROVE uint32_t
+second_entry(const uint8_t *tables, const uint8_t *place, uint32_t entries)
+{
+	return value_for(tables, place, entries);
+}
+
+PROVE uint32_t
+pixel_start(uint8_t *p, uint8_t *pixels)
+{
+	return (uintptr_t) start_of(p, pixels);
+}
+
 #elif defined(MISTAKES)
 /* With ONLY_C, this ignores the fault. Otherwise it's a mistake that is easy to
  * make in assembly. twins.py has to notice each of them. */
