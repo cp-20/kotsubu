@@ -227,8 +227,8 @@ PROMISE(
 		EACH_PIXEL(x, w, 16, to)
 		{
 			const vec v = sixteen_numbers(in + (x >> shift), shift);
-			const vec b = wasm_i8x16_swizzle(blue, v), g = wasm_i8x16_swizzle(green, v);
-			const vec r = wasm_i8x16_swizzle(red, v), a = wasm_i8x16_swizzle(alpha, v);
+			const vec b = pick(blue, v), g = pick(green, v);
+			const vec r = pick(red, v), a = pick(alpha, v);
 			const vec bg = zip_low8(b, g), ra = zip_low8(r, a), bg2 = zip_high8(b, g), ra2 = zip_high8(r, a);
 			uint8_t *const p = out + 4 * (size_t) x;
 			wasm_v128_store(p, zip_low16(bg, ra));
@@ -330,7 +330,7 @@ PROMISE(
 		const uint8_t *const in = from + row_offset(i, count, from_stride);
 		for (int x = 0; x < w; x += 16)
 		EACH_PIXEL(x, w, 16, to)
-			wasm_v128_store(out + x, wasm_i8x16_swizzle(all, sixteen_numbers(in + (x >> shift), shift)));
+			wasm_v128_store(out + x, pick(all, sixteen_numbers(in + (x >> shift), shift)));
 	}
 }
 
