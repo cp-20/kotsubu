@@ -397,6 +397,12 @@ webp_alpha(const uint8_t *pixels, int stride, int w, int h, uint8_t *out)
 	copy_alpha(pixels, stride, w, h, out);
 }
 
+PROVE int
+webp_visible(uint32_t *out, const uint32_t *pixels, int none)
+{
+	return copy_opaque(out, pixels, none);
+}
+
 #elif defined(GIF_ROWS)
 #include "../gif-reader.c"
 

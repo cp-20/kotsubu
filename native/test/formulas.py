@@ -1139,6 +1139,19 @@ def webp_alpha(execute, w, h):
         yield from zip(m.read(OUT, w * h), (alpha for row in m.rows for alpha in row[3::4]))
 
 
+@proof('WEBP', (0,), (1,))
+def webp_visible(execute, none):
+    """The opaque pixels among 16, or nothing. The result has a bit for each opaque one."""
+    def prepare(m):
+        m.row = samples(m, 'x', IN, 16, 32)
+        return OUT, IN, none
+    for m in execute(prepare):
+        opaque = [z3.Extract(31, 24, x) == 255 for x in m.row]
+        zero = z3.BitVecVal(0, 32)
+        yield from zip(m.read(OUT, 16, 32), (zero if none else z3.If(o, x, zero) for x, o in zip(m.row, opaque)))
+        yield m.returned, z3.ZeroExt(16, z3.Concat(*(z3.If(o, z3.BitVecVal(1, 1), z3.BitVecVal(0, 1)) for o in opaque[::-1])))
+
+
 # ---- GIF: https://www.w3.org/Graphics/GIF/spec-gif89a.txt ----
 
 def marks_of(pairs):
