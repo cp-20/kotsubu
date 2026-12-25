@@ -148,6 +148,13 @@ limited_twice(const int16_t *a, const int16_t *b, int16_t *out)
 	wasm_v128_store64_lane(out, wasm_i16x8_add_sat(sums, SPLAT16(10000)), 0);
 }
 
+PROVE void
+limited_bytes(const uint8_t *in, uint8_t *out, int wrong)
+{
+	const vec v = wasm_u8x16_max(wasm_v128_load(in), wasm_i8x16_const_splat(16)), most = wasm_u8x16_const_splat(235);
+	wasm_v128_store(out, wrong ? wasm_i8x16_min(v, most) : wasm_u8x16_min(v, most));
+}
+
 /* Instructions whose results the specification leaves open for some operands.
  * Without a fault, there are no such operands. */
 PROVE void

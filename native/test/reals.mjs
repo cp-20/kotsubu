@@ -363,13 +363,15 @@ export class Meaning {
         const plain = zeroOr(condition, yes, no), limits = Meaning.limitsOf(term);
         if (plain !== null) return this.congruent(plain, signed);
         if (limits) return this.of(limits.value).limited(limits.low, limits.high);
-        if (condition.kind === Op.SLT || condition.kind === Op.SGT) {
+        const hasSign = condition.kind === Op.SLT || condition.kind === Op.SGT;
+        if (hasSign || condition.kind === Op.ULT || condition.kind === Op.UGT) {
             const [a, b] = condition.parts;
             for (const [number, limit] of [[a, b], [b, a]]) {
                 if (limit.value === null || !(number === yes && limit === no || number === no && limit === yes)) continue;
                 // a > b chooses the larger one if it chooses a.
-                const larger = (yes === a) === (condition.kind === Op.SGT), meaning = this.of(number);
-                return larger ? meaning.limited(limit.signed) : meaning.limited(undefined, limit.signed);
+                const larger = (yes === a) === (condition.kind === Op.SGT || condition.kind === Op.UGT);
+                const meaning = this.of(number, hasSign), end = hasSign ? limit.signed : limit.value;
+                return larger ? meaning.limited(end) : meaning.limited(undefined, end);
             }
         }
         return this.unknown(term, signed);

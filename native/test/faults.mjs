@@ -130,6 +130,17 @@ fault([[0, null], [1, "the result can be from"]], function* limited_twice(execut
     }
 });
 
+// Bytes from 16 to 235. The wrong code compares them as if they had a sign.
+fault([[0, null], [1, LARGE]], function* limited_bytes(execute, wrong) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 16);
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, 16), m.bytes).map(([result, x]) => new Near(result, new Real([[1, whole(x)]]), 0, { low: 16, high: 235 }));
+    }
+});
+
 // The formulas are what x86 does, also for operands with a fault.
 fault([0, 1, 2, 3].flatMap(kind => [[kind, 0, null], [kind, 1, WRONG]]), function* relaxed(execute, kind, wrong) {
     const bits = kind === 0 || kind === 3 ? 8 : 16;
