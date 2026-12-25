@@ -217,6 +217,20 @@ PROMISE(needs(n >= 0 && object(p, n)))
 	return memcmp(p, p, n);
 }
 
+int
+bad_search(const char *p, int n)
+PROMISE(needs(n >= 0 && n < 1 << 20 && object(p, n)))
+{
+	return memchr(p, 1, n + 1) != NULL;
+}
+
+int
+good_search(const char *p, int n)
+PROMISE(needs(n >= 0 && object(p, n)))
+{
+	return memchr(p, 1, n) != NULL;
+}
+
 /* Only the promise reads what isn't there, and it doesn't matter. */
 int
 good_promise(const int *p, int n)
