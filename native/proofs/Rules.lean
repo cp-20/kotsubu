@@ -334,7 +334,7 @@ def lossless (w h : α) : List (Blocks α) :=
    ⟨3, (w + 3) * (h + 3) / 4 + 64⟩, ⟨1, 1100⟩,              -- read_small_picture()
    ⟨4, 10100⟩, ⟨5, 8196⟩, ⟨12, 4⟩,                          -- their codes, and all caches
    ⟨1, (w + 3) * (h + 3) / 2⟩, ⟨1, 1024⟩,                   -- keep_factors(), keep_table()
-   ⟨2, 262144⟩, ⟨1, 3000⟩, ⟨1, 4194304⟩,                    -- all groups: read_groups(), reserve_tables()
+   ⟨1, 262144⟩, ⟨1, 524288⟩, ⟨1, 5700⟩, ⟨1, 4194304⟩,       -- all groups: read_groups(), reserve_tables()
    ⟨1, 4 * lastPixels w h + 64⟩,                            -- open_main_picture()
    ⟨1, 2 * w + 8⟩, ⟨1, 68 * w + 1300⟩]                      -- segments: start_loop(), and rows
 

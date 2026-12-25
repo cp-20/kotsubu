@@ -11,11 +11,22 @@
 
 static unsigned groups_room;
 #define GROUPS_ROOM ((int) groups_room)
+#include "../vp8l-codes.h"
+static long codes_read;              /* prefix codes */
+
+static int
+counted_code(Vp8lBits *b, PrefixCode *c, int alphabet)
+{
+	codes_read++;
+	return read_prefix_code(b, c, alphabet);
+}
+#define read_prefix_code counted_code
 #include "../vp8l-picture.c"
+#undef read_prefix_code
 #include "../vp8l-reader.c"
 #include "../alpha-reader.c"
 
-static long accepted, refused, styles[GREEN_AND_CACHE + 1];
+static long accepted, refused, limited, read_again, styles[GREEN_AND_CACHE + 1];
 static long large_tables[GREEN_AND_CACHE + 1]; /* How many of those had them? */
 static int careful;                  /* The data never uses unwritten places of the cache. */
 
@@ -46,6 +57,63 @@ compare(const char *name, int w, int h, int good, int status, const uint8_t *exp
 	refused += !good;
 }
 
+/* ---- Groups ---- */
+
+/* What the groups of a picture need */
+typedef struct {
+	int refuse;                  /* The reader may not have room for them. */
+	long again;                  /* the most groups that it may read once more */
+} Need;
+
+/* The rule in native/proofs/Spec/Limits.lean, with the room for groups that this test has.
+ * The data is that of a picture without its chunk. */
+static Need
+needed(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind)
+{
+	const unsigned room = groups_room;
+	int status;
+	Need n = { 0, 0 };
+	groups_room = 1u << 23;
+	Vp8lReader *const r = vp8l_open(data, size, w, h, kind, &status);
+	groups_room = room;
+	if (!r)
+		return n;
+	const Vp8lPicture *const p = r->main;
+	const Groups *const g = &p->groups;
+	const int slots = room / (2 * (CODES_ROOM + CACHED_COLORS(p)) + (p->style == SIMPLE ? 0 : LOOP_TABLES_SIZE(p->style, 8)));
+	if (g->count > slots) {
+		char *const seen = malloc(g->count);
+		for (uint32_t i = 0; i < g->tiles; i += g->across) {
+			int some = 0;
+			memset(seen, 0, g->count);
+			for (uint32_t x = 0; x < g->across; x++) {
+				some += !seen[g->index[i + x]];
+				seen[g->index[i + x]] = 1;
+			}
+			n.again += some;
+			n.refuse |= some > slots;
+		}
+		n.refuse |= n.again > 4096 + (long) w * h / 1024;
+		free(seen);
+	}
+	vp8l_close(r);
+	return n;
+}
+
+/* Is it right that the reader refuses this for its limit? It also may not read the codes
+ * of groups too often while it reads the rows. */
+static int
+too_large(const char *name, const Need *n, int status, long codes)
+{
+	if (codes > CODES * n->again)
+		fail("%s: %ld codes were read again, but only %ld groups are allowed", name, codes, n->again);
+	read_again += codes / CODES;
+	if (status == 413 ? !n->refuse : !status && n->refuse)
+		fail("%s: status %d, but the groups %s", name, status, n->refuse ? "need too much" : "fit");
+	limited += status == 413;
+	return status == 413;
+}
+
 /* ---- Pictures ---- */
 
 static void
@@ -64,6 +132,7 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	size_t stride;
 	Vp8lReader *const r = vp8l_open(copy, size, w, h, VP8L_BGRA, &status);
 	const int looped = r && r->main->style != SIMPLE;
+	const long codes = codes_read;
 	for (int y = 0, count; !status && y < h; y += count) {
 		const uint8_t *const rows = vp8l_rows(r, &count, &stride);
 		if (rows && (count < 1 || count > h - y)) {
@@ -81,7 +150,10 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	if (whole && careful && looped && r->main->style == SIMPLE)
 		fail("%s, %d x %d: left the loop", name, w, h);
 	vp8l_close(r);
-	compare(name, w, h, good, status, expected, got, 4, whole);
+	const long again = codes_read - codes;
+	const Need need = needed(copy, size, w, h, VP8L_BGRA);
+	if (!too_large(name, &need, status, again))
+		compare(name, w, h, good, status, expected, got, 4, whole);
 	free(expected);
 	free(got);
 	free(copy);
@@ -118,6 +190,7 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 	int status;
 	const int most = 1 + some(25);
 	AlphaReader *const r = alpha_open(copy, size, w, h, most, &status);
+	const long codes = codes_read;
 	for (int y = 0, count; !status && y < h; y += count) {
 		count = 1 + some(smaller(most, h - y));
 		const uint8_t *const rows = alpha_rows(r, count);
@@ -132,7 +205,11 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 	if (r && r->packed)
 		styles[r->packed->main->style]++;
 	alpha_close(r);
-	if (!cut)
+	const long again = codes_read - codes;
+	Need need = { 0, 0 };
+	if (size > 1 && (*copy & 3) == 1)
+		need = needed(copy + 1, size - 1, w, h, VP8L_GREEN);
+	if (!too_large(name, &need, status, again) && !cut)
 		compare(name, w, h, good, status, expected, got, 1, whole);
 	free(expected);
 	free(got);
@@ -302,6 +379,7 @@ main(int argc, char **argv)
 	}
 	printf("vp8l-reader: %ld pictures read, %ld refused, %ld copies (%ld far), %ld ended behind the data\n",
 		accepted, refused, copies, far_copies, behind);
+	printf("groups: %ld read again, %ld pictures with too many\n", read_again, limited);
 	printf("pictures without a loop: %ld, with colors: %ld, only green: %ld, with a cache: %ld, and only green: %ld\n",
 		styles[SIMPLE], styles[WHOLE_COLORS], styles[ONLY_GREEN], styles[COLORS_AND_CACHE], styles[GREEN_AND_CACHE]);
 	/* All loops have two sizes of tables, and both have to be tested. */

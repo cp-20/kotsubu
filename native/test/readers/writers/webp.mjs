@@ -332,6 +332,30 @@ export function withBits(w, h, ...numbers) {
     return riff(chunk("VP8L", bits.bytes()));
 }
 
+// Pictures whose tiles of 4 × 4 pixels have these groups of codes. Each group has a single color, which has its number. `flat`
+// is for alpha: only green matters there.
+function writeGroups(bits, w, h, groups, flat = false) {
+    bits.put(0, 2);          // no transform and no cache
+    bits.put(1, 1);
+    bits.put(0, 3);
+    bits.put(0, 1);
+    for (const size of [280, 256]) writeLengths(bits, many(size, i => [i < 256 ? 8 : 0, 0, 0]), undefined, new Code([[0, 1], [8, 1]]));
+    for (const symbol of [0, 255, 0]) writeSimple(bits, [symbol]);
+    for (const group of groups)
+        for (const byte of [group & 255, group >> 8]) for (let bit = 7; bit >= 0; bit--) bits.put(byte >> bit, 1);
+    many(Math.max(...groups) + 1, i => [i & 255, flat ? 0 : i >> 8, 0, flat ? 0 : 255, 0].forEach(symbol => writeSimple(bits, [symbol])));
+    return many(w * h, i => groups[(Math.floor(i / w) >> 2) * blocks(w, 2) + (i % w >> 2)]);
+}
+export function withGroups(w, h, groups) {
+    const bits = start(w, h), numbers = writeGroups(bits, w, h, groups);
+    return { data: bits.bytes(), picture: { w, h, pixels: Buffer.from(numbers.flatMap(i => [i >> 8, i & 255, 0, 255])) } };
+}
+export function alphaWithGroups(w, h, groups) {
+    const bits = new Bits();
+    writeGroups(bits, w, h, groups, true);
+    return bits.bytes();
+}
+
 // A simple code for one or two symbols, as such numbers
 export const only = (...symbols) => [[1, 1], [symbols.length - 1, 1], [1, 1], ...symbols.map(symbol => [symbol, 8])];
 

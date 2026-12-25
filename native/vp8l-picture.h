@@ -13,19 +13,33 @@
 /* At most so many rows are read together. */
 enum { PICTURE_ROWS = 16 };
 
+/* A group of codes: its first bit in the data, and the slot which has its tables if this
+ * says so, too */
+typedef struct {
+	uint32_t start;
+	int slot;
+} Group;
+
+/* Room for the tables of a group. In front of those of the codes are the ones for the loop.
+ * line: the last line of tiles that needed them, or -1 */
+typedef struct {
+	int group;
+	int line;
+} Slot;
+
 /* The tiles of a picture, and the groups of codes that they have */
 typedef struct {
 	int shift;                   /* A tile has 1 << shift pixels in both directions. */
 	uint32_t across, tiles;      /* how many tiles there are, or 1 and 0 with a single group */
 	uint16_t *index;             /* the group of each tile, or NULL */
 	int count;
-	/* The tables of the group i are in slot i % slots, if it was there last. In
-	 * front of those of the codes are the ones for the loop. */
-	int slots;
+	Group *group;
+	/* If there are more groups than slots, their codes are read again when a line of tiles
+	 * needs them. There are enough slots for all groups of a line. */
+	int slots, next;             /* how many, and which one may be the next to get another group */
 	uint32_t slot_size, loop_size; /* in bytes */
 	uint8_t *tables;
-	int *owners;                 /* the group in each slot, or -1 */
-	uint32_t *starts;            /* the first bit of each group */
+	Slot *slot;
 } Groups;
 
 typedef struct {
@@ -63,14 +77,14 @@ typedef struct {
 /* All pixels stay in memory, or there is room for a lap and the longest copy. */
 #define PLACES_RIGHT(p) ((p)->lap ? (p)->lap <= 1 << 20 && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
 #define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= 1 && (p)->at < (p)->done)))
-/* A group has a slot of its own if there is a loop. */
 #define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && \
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
-		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up) && (p)->groups.count <= (p)->groups.slots)))
+		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up))))
 #define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
 #define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && LOOK_UP_RIGHT(p) && \
 	(p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->groups.count >= 1 && (p)->groups.count <= 1 << 16 && (p)->groups.slots >= 1 && (p)->groups.slots <= 1 << 12 && \
+	(p)->groups.next >= 0 && (p)->groups.next < (p)->groups.slots && \
 	(p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
 	(p)->groups.slot_size == (p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
 #define TILES_KNOWN(p) ((p)->groups.shift >= 0 && (p)->groups.shift <= 9 && (p)->groups.across >= 1 && (p)->groups.across <= 1 << 12 && \
@@ -79,8 +93,8 @@ typedef struct {
 #define TABLES_RIGHT(needs, p, when) \
 	needs(!(when) || (SLOTS_RIGHT(p) && TILES_KNOWN(p) && TABLES_FIT(p))) \
 	needs(!(when) || object((p)->groups.tables, PRODUCT((p)->groups.slots, (p)->groups.slot_size))) \
-	needs(!(when) || object((p)->groups.owners, sizeof(int) * (p)->groups.slots)) \
-	needs(!(when) || object((p)->groups.starts, sizeof(uint32_t) * (p)->groups.count))
+	needs(!(when) || object((p)->groups.slot, sizeof(Slot) * (p)->groups.slots)) \
+	needs(!(when) || object((p)->groups.group, sizeof(Group) * (p)->groups.count))
 #define EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || ((p)->groups.tiles ? object((p)->groups.index, sizeof(uint16_t) * (p)->groups.tiles) : missing((p)->groups.index))) \
 	needs(!(when) || ((p)->cache_bits ? object((p)->cache, 4 * CACHE_ENTRIES) : missing((p)->cache)))
@@ -103,10 +117,10 @@ typedef struct {
 	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across))
 /* What reading changes. In a loop, each condition can only have one place. */
 #define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: (p)->symbols; \
-	when: whole((p)->pixels); when: whole((p)->groups.tables); when: whole((p)->groups.owners); \
+	when: whole((p)->pixels); when: (p)->groups.next; when: whole((p)->groups.tables); when: whole((p)->groups.slot); when: whole((p)->groups.group); \
 	(when) && (p)->cache != NULL: whole((p)->cache); (when) && (p)->segments != NULL: whole((p)->segments)
 #define PICTURE_BLOCKS(what, p) what((p)->cache) && what((p)->colors) && what((p)->groups.index) && what((p)->groups.tables) && \
-	what((p)->groups.owners) && what((p)->groups.starts) && what((p)->pixels) && what((p)->segments)
+	what((p)->groups.slot) && what((p)->groups.group) && what((p)->pixels) && what((p)->segments)
 
 /* ---- Functions ---- */
 
@@ -159,9 +173,9 @@ void free_picture(Vp8lPicture *p)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	needs(OWNED(p->cache)) needs(OWNED(p->colors)) needs(OWNED(p->groups.index)) needs(OWNED(p->groups.tables))
-	needs(OWNED(p->groups.owners)) needs(OWNED(p->groups.starts)) needs(OWNED(p->pixels)) needs(OWNED(p->segments))
+	needs(OWNED(p->groups.slot)) needs(OWNED(p->groups.group)) needs(OWNED(p->pixels)) needs(OWNED(p->segments))
 	writes(*p, heap)
-	frees(p->cache, p->colors, p->groups.index, p->groups.tables, p->groups.owners, p->groups.starts, p->pixels, p->segments)
+	frees(p->cache, p->colors, p->groups.index, p->groups.tables, p->groups.slot, p->groups.group, p->pixels, p->segments)
 	gives(PICTURE_BLOCKS(missing, p))
 );
 

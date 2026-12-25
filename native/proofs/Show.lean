@@ -1,3 +1,4 @@
+import Spec.Limits
 import Spec.Strict
 import Spec.Pieces
 
@@ -11,7 +12,11 @@ prints a line for each file. Tests compare it with what other programs read
     lake exe show --strict FILE...
 
 prints {} for a WebP, PNG or JPEG file that keeps all rules of its format, as results have
-to, or else the first rule that it breaks. -/
+to, or else the first rule that it breaks.
+
+    lake exe show --sure FILE...
+
+prints true for a file that every program for our contract reads (`Request.sure`). -/
 
 open Kotsubu.Spec
 
@@ -87,9 +92,9 @@ def answer (show' : α → Text) : Read α → Text
   | .error (.undefined kind) => object [("undefined", quoted kind)]
 
 def main (words : List String) : IO Unit := do
-  let (rules, names) := match words with
-    | "--strict" :: names => (true, names)
-    | names => (false, names)
+  let (say, names) : (File → Text) × List String := match words with
+    | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
+    | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
+    | names => (fun file => answer showMovie (read file), names)
   for name in names do
-    let file ← IO.FS.readBinFile name
-    IO.println (String.join (if rules then answer (fun () => object []) (strict file) else answer showMovie (read file)))
+    IO.println (String.join (say (← IO.FS.readBinFile name)))

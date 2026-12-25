@@ -95,13 +95,13 @@ typedef struct {
 	needs(!(when) || OWNED((r)->main->colors)) \
 	needs(!(when) || OWNED((r)->main->groups.index)) \
 	needs(!(when) || OWNED((r)->main->groups.tables)) \
-	needs(!(when) || OWNED((r)->main->groups.owners)) \
-	needs(!(when) || OWNED((r)->main->groups.starts)) \
+	needs(!(when) || OWNED((r)->main->groups.slot)) \
+	needs(!(when) || OWNED((r)->main->groups.group)) \
 	needs(!(when) || OWNED((r)->main->pixels)) \
 	needs(!(when) || OWNED((r)->main->segments))
 #define VP8L_FREES(r, when) frees(when: r, (r)->main, (r)->rows, (r)->transforms[0].data, (r)->transforms[1].data, (r)->transforms[2].data, \
 	(r)->transforms[3].data, (r)->main->cache, (r)->main->colors, (r)->main->groups.index, (r)->main->groups.tables, \
-	(r)->main->groups.owners, (r)->main->groups.starts, (r)->main->pixels, (r)->main->segments)
+	(r)->main->groups.slot, (r)->main->groups.group, (r)->main->pixels, (r)->main->segments)
 
 /* Start with the data of a picture. The status becomes 0, or 413 or 422 together
  * with NULL. The data has to stay until the end. */

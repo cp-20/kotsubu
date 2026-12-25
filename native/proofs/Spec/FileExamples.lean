@@ -226,6 +226,46 @@ def rest : List Nat := segment 0xda [1, 1, 0, 1, 63, 0] ++ [127]
 
 end Jpeg
 
+/- ---- Many groups in lossless WebP pictures ---- -/
+
+namespace Groups
+
+/-- A number with its count of bits -/
+def low : Nat × Nat → List Nat | (value, count) => (List.range count).map fun k => value / 2 ^ k % 2
+
+/-- A picture with 1284 × 4 pixels, from these numbers behind its header. -/
+def picture (numbers : List (Nat × Nat)) : List Nat :=
+  Png.packed ([(0x2f, 8), (1283, 14), (3, 14), (0, 4)] ++ numbers |>.flatMap low)
+
+/-- A prefix code with a single symbol, 0 -/
+def zero : List (Nat × Nat) := [(1, 1), (0, 3)]
+
+/-- All pixels are transparent and have the same group. -/
+def one : List Nat := picture ([(0, 3)] ++ (List.replicate 5 zero).flatten)
+
+/-- Each square with 4 × 4 pixels has another one of 321 groups. The codes of the groups are missing. Green has codes with
+    8 bits for all colors: first come the lengths of the codes for the lengths 0 and 8, and then all lengths.
+    Red has the symbols 0 and 1. -/
+def many : List Nat := picture (
+  [(0, 1), (0, 1), (1, 1), (0, 3), (0, 1)] ++
+  [(0, 1), (8, 4), (0, 6), (1, 3), (0, 24), (1, 3), (0, 1)] ++ List.replicate 256 (1, 1) ++ List.replicate 24 (0, 1) ++
+  [(1, 1), (1, 1), (0, 1), (0, 1), (1, 8)] ++ zero ++ zero ++ zero ++
+  ((List.range 321).flatMap fun i => [(i % 256, 8), (i / 256, 1)]))
+
+/-- A file with this flag for animations -/
+def file (flags : Nat) (chunks : List Nat) : File :=
+  Webp.riff (Webp.chunk "VP8X" [flags, 0, 0, 0, 1283 % 256, 1283 / 256, 0, 3, 0, 0] ++ chunks)
+def frame (picture : List Nat) : List Nat :=
+  Webp.chunk "ANMF" ([0, 0, 0, 0, 0, 0, 1283 % 256, 1283 / 256, 0, 3, 0, 0, 10, 0, 0, 0] ++ Webp.chunk "VP8L" picture)
+def isSure (file : File) : Bool := (readWebp file).toOption.any (Request.sure { file })
+
+#guard hasManyGroups (Webp.riff (Webp.chunk "VP8L" many)) false
+#guard hasManyGroups (file 2 (frame many)) true
+-- Without the flag, the frame doesn't matter.
+#guard isSure (file 0 (Webp.chunk "VP8L" one)) && isSure (file 0 (frame many ++ Webp.chunk "VP8L" one))
+
+end Groups
+
 /- ---- Early errors ---- -/
 
 /-- Another program that takes everything with "<svg" for a drawing -/

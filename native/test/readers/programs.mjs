@@ -43,12 +43,14 @@ export async function each(list, run) {
 /* ---- The definitions ---- */
 
 // What the definitions say about each file: a movie, or why there is none (native/proofs/Show.lean)
-export async function defined(files) {
+export async function defined(files, ...options) {
     return (await each(parts(files, 50), some => named(some, async names => {
-        const { stdout } = await promisify(execFile)(show, names, { encoding: "utf8", maxBuffer: 1 << 29 });
+        const { stdout } = await promisify(execFile)(show, [...options, ...names], { encoding: "utf8", maxBuffer: 1 << 29 });
         return stdout.trim().split("\n").map(line => JSON.parse(line));
     }))).flat();
 }
+// Does every program for our contract read these files (`Request.sure`)?
+export const sure = files => defined(files, "--sure");
 export const reason = movie => movie.damaged ?? movie.unsupported ?? movie.undefined;
 
 // Exact numbers can be texts like "255/2".

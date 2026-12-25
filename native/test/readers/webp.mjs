@@ -8,11 +8,11 @@
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
-import { bySharp, check, defined, each, ffmpegStills, finish, light, lights, near, oursMoving, profileOf, reason, turned, usable } from "./programs.mjs";
+import { bySharp, check, defined, each, ffmpegStills, finish, light, lights, near, ours, oursMoving, profileOf, reason, sure, turned, usable } from "./programs.mjs";
 import { decoded } from "./libwebp.mjs";
 import { many, movie as randomMovie, pixels, pngFile } from "./sources.mjs";
-import { anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
-    randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, writeStream } from "./writers/webp.mjs";
+import { alphaWithGroups, anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
+    randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, withGroups, writeStream } from "./writers/webp.mjs";
 
 const { some, one, between, often } = random;
 const { animation, alpha } = flags;
@@ -484,6 +484,38 @@ async function testValid() {
     console.log(`${cases.length} chosen files have what they should have`);
 }
 
+// Valid files can have so many groups of codes that a program needs too much memory or time. Which ones does
+// native/proofs/Spec/Limits.lean mean? Our package has to read all others, and to refuse those that are far above the limits.
+async function testGroups() {
+    const cases = [];
+    const add = (name, small, across, down, group) => {
+        const [w, h] = [4 * across, 4 * down], groups = many(across * down, i => group(i % across, Math.floor(i / across))), { data, picture } = withGroups(w, h, groups);
+        cases.push({ name, small, picture, file: riff(chunk("VP8L", data)) });
+        return [w, h, groups];
+    };
+    add("320 groups in a line", true, 320, 1, x => x);
+    const wide = add("1000 groups in a line", false, 1000, 1, x => x);
+    add("1000 groups in 4 lines", true, 250, 4, (x, y) => 250 * y + x);
+    add("300 of 900 groups in each of 13 lines", true, 300, 13, (x, y) => (300 * y + x) % 900);
+    const long = add("300 of 900 groups in each of 16 lines", false, 300, 16, (x, y) => (300 * y + x) % 900);
+    add("320 groups in each of 16 lines", true, 320, 16, x => x);
+    for (const [name, size] of [["in alpha", wide], ["in many lines of alpha", long]]) {
+        const [w, h] = size, plane = chunk("ALPH", Buffer.concat([Buffer.of(1), alphaWithGroups(...size)]));
+        cases.push({ name, small: false, file: riff(vp8x(alpha, w, h), plane, await lossy(w, h)) });
+    }
+    const [w, h] = wide, frame = [chunk("VP8L", withGroups(...wide).data)];
+    cases.push({ name: "in a frame", small: false, file: riff(vp8x(animation, w, h), anim(), anmf([0, 0, w, h], 40, 0, lossless(solid(w, h, 1, 2, 3, 255))), anmf([0, 0, w, h], 40, 0, ...frame)) });
+    // Without the flag for animations, a frame doesn't matter.
+    const simple = solid(w, h, 1, 2, 3, 255);
+    cases.push({ name: "in a frame that isn't shown", small: true, picture: simple, file: riff(vp8x(0, w, h), anmf([0, 0, w, h], 40, 0, ...frame), lossless(simple)) });
+    const files = cases.map(({ file }) => file), [right, own] = await Promise.all([sure(files), ours(files)]);
+    cases.forEach(({ name, small, picture, file }, i) => {
+        check(right[i] === small, `${name}: the definition says ${text(right[i])}`, file);
+        check(small ? own[i].pixels && Buffer.compare(own[i].pixels, picture.pixels) === 0 : own[i].error === "LIMIT_EXCEEDED", `${name}: our package says ${own[i].error ?? "other pixels"}`, file);
+    });
+    console.log(`${cases.length} files with many groups of codes are read or refused as they should be`);
+}
+
 async function testDamaged() {
     const cases = [], add = (name, file, rule, ...readers) => cases.push({ name, file, rule, readers });
     for (const some of [damagedContainers, damagedAnimations, damagedAlpha, damagedPictures]) await some(add);
@@ -541,7 +573,7 @@ async function testChanges(count) {
 }
 
 const start = performance.now(), passed = () => console.log(`  ${((performance.now() - start) / 1000).toFixed(1)} s`);
-for (const test of [() => testRandom(800), testValid, testDamaged, () => testEncoders(200), () => testChanges(3200)]) {
+for (const test of [() => testRandom(800), testValid, testGroups, testDamaged, () => testEncoders(200), () => testChanges(3200)]) {
     await test();
     if (process.env.TIMES) passed();
 }

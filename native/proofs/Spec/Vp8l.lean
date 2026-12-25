@@ -427,16 +427,20 @@ def readEntropyCodedImage (w h : Nat) : Bits (Grid Color) := do
   let group ← readGroup cacheBits
   readPixels { w, h, cacheBits, group := fun _ _ => group }
 
-/-- meta-prefix and prefix-codes (3.7.2.2): the codes for each pixel. The meta
-    prefix code of a pixel is the number of its group. A file has all groups up to
-    the largest number, also those that no pixel uses. -/
-def readGroups (w h cacheBits : Nat) : Bits (Nat → Nat → Group) := do
-  if (← readBits 1) = 0 then
-    let group ← readGroup cacheBits
-    return fun _ _ => group
+/-- meta-prefix (3.7.2.2): prefix_bits, and the meta prefix code of each square with 2^prefix_bits
+    columns and rows, or none if all pixels have the same codes. It is the number of a group. -/
+def readMetaPrefix (w h : Nat) : Bits (Option (Nat × Grid Nat)) := do
+  if (← readBits 1) = 0 then return none
   let prefixBits := (← readBits 3) + 2
   let entropyImage ← readEntropyCodedImage (divRoundUp w (2 ^ prefixBits)) (divRoundUp h (2 ^ prefixBits))
-  let metaPrefixCodes := entropyImage.map fun p => p.r.toNat * 256 + p.g.toNat
+  return some (prefixBits, entropyImage.map fun p => p.r.toNat * 256 + p.g.toNat)
+
+/-- meta-prefix and prefix-codes (3.7.2.2): the codes for each pixel. A file has all groups
+    up to the largest number, also those that no pixel uses. -/
+def readGroups (w h cacheBits : Nat) : Bits (Nat → Nat → Group) := do
+  let some (prefixBits, metaPrefixCodes) ← readMetaPrefix w h |
+    let group ← readGroup cacheBits
+    return fun _ _ => group
   let numPrefixGroups := metaPrefixCodes.values.foldl max 0 + 1
   let groups ← (List.range numPrefixGroups).mapM fun _ => readGroup cacheBits
   let groups := groups.toArray

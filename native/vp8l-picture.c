@@ -2,8 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A file can have 65536 groups. If they don't fit here, they are read again when
- * a tile needs them. */
+/* The tables of all groups have so many bytes at most. A file can have 65536 groups. */
 #ifndef GROUPS_ROOM
 #define GROUPS_ROOM (4 << 20)
 #endif
@@ -16,8 +15,8 @@ free_picture(Vp8lPicture *p)
 	free(p->colors);
 	free(p->groups.index);
 	free(p->groups.tables);
-	free(p->groups.owners);
-	free(p->groups.starts);
+	free(p->groups.slot);
+	free(p->groups.group);
 	free(p->pixels);
 	free(p->segments);
 	*p = (Vp8lPicture) { 0 };
@@ -123,51 +122,78 @@ real_distance(uint32_t distance, int w)
 
 /* ---- Groups ---- */
 
-/* Build the tables of the group i in its slot. */
+/* Build the tables of a group in this slot. */
 static int
-fill_slot(Vp8lPicture *p, int i, const PrefixCode codes[CODES])
+fill_slot(Vp8lPicture *p, int slot, int group, const PrefixCode codes[CODES])
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
-	needs(i >= 0 && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(whole(p->groups.tables), whole(p->groups.owners))
+	needs(slot >= 0 && slot < p->groups.slots && group >= 0 && group < p->groups.count)
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group))
 )
 {
 	const Groups *const g = &p->groups;
-	const int slot = i % g->slots;
-	g->owners[slot] = i;
+	g->slot[slot] = (Slot) { group, -1 };
+	g->group[group].slot = slot;
 	return build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes);
 }
 
-/* The place of the tables of codes for a group. It was read before, so there is no
- * error. */
+/* Find a slot for another group, which this line of tiles doesn't need. */
+static int
+free_slot(Vp8lPicture *p, int line)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)))
+	TABLES_RIGHT(needs, p, 1)
+	writes(p->groups.next)
+	gives(returned >= 0 && returned < p->groups.slots && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+)
+{
+	Groups *const g = &p->groups;
+	int slot = g->next;
+	for (int i = 0; i < g->slots && any_at(&g->slot[slot]).line == line; i++)
+	LOOP(writes(i, slot) keeps(i >= 0 && i <= g->slots && slot >= 0 && slot < g->slots) lessens(g->slots - i))
+		slot = slot + 1 < g->slots ? slot + 1 : 0;
+	g->next = slot + 1 < g->slots ? slot + 1 : 0;
+	return slot;
+}
+
+/* In promises: what finding the tables of a group changes */
+#define GROUP_CHANGES(b, p) (b)->at, (p)->groups.next, whole((p)->groups.tables), whole((p)->groups.slot), whole((p)->groups.group)
+
+/* The place of the tables of a group, for a tile in this line. Its codes were read before, so
+ * there is no error. */
+/* Proof: any-loads */
 static uint32_t
-find_group(Vp8lBits *b, Vp8lPicture *p, uint32_t i)
+find_group(Vp8lBits *b, Vp8lPicture *p, uint32_t i, int line)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
-	writes(whole(p->groups.tables), whole(p->groups.owners), b->at)
-	gives(b->at == before(b->at))
-	gives(returned >= p->groups.loop_size && returned - p->groups.loop_size <= PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
+	writes(GROUP_CHANGES(b, p))
+	gives(b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+	gives(returned <= PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
 	gives(p->groups.slot_size <= PRODUCT(p->groups.slots, p->groups.slot_size))
 )
 {
 	const Groups *const g = &p->groups;
-	const int group = i < (uint32_t) g->count ? i : 0, slot = group % g->slots;
-	if (g->owners[slot] != group) {
+	const int group = i < (uint32_t) g->count ? i : 0;
+	int slot = any_at(&g->group[group]).slot;
+	if (slot < 0 || slot >= g->slots || any_at(&g->slot[slot]).group != group) {
 		PrefixCode codes[CODES];
 		const uint32_t at = b->at;
-		b->at = g->starts[group];
+		slot = free_slot(p, line);
+		b->at = any_at(&g->group[group]).start;
 		if (read_group_codes(b, p, codes))
-			fill_slot(p, group, codes);
+			fill_slot(p, slot, group, codes);
 		b->at = at;
 	}
-	return line_start(slot, g->slots, g->slot_size) + g->loop_size;
+	g->slot[slot].line = line;
+	return line_start(slot, g->slots, g->slot_size);
 }
 
-/* Reserve the tables of all groups for a loop, or for as many as possible without
- * one, and find the distances that they need. Returns 0 if there is not enough memory. */
+/* Reserve the tables of all groups, or of as many as there is room for, and find the
+ * distances that they need. Returns 0 if there is not enough memory. */
 /* Proof: products; unwind reserve_tables.1:129 */
 static int
 reserve_tables(Vp8lPicture *p, Style style)
@@ -175,12 +201,12 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->groups.count >= 1 && p->groups.count <= 1 << 16)
 	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE)
-	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, pointer(p->groups.tables), pointer(p->groups.owners), heap,
+	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next, pointer(p->groups.tables), pointer(p->groups.slot), heap,
 		bytes(p->symbols.near, sizeof(p->symbols.near)))
 	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
-	gives(p->style == style || p->style == SIMPLE)
+	gives(p->style == style)
 	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
-	gives(returned ? object(p->groups.owners, sizeof(int) * p->groups.slots) : missing(p->groups.owners))
+	gives(returned ? object(p->groups.slot, sizeof(Slot) * p->groups.slots) : missing(p->groups.slot))
 )
 {
 	Groups *const g = &p->groups;
@@ -188,30 +214,28 @@ PROMISE(
 	/* Large tables only pay off with many pixels. */
 	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, LARGE_LOOK_UP(style))))
 		p->look_up = LARGE_LOOK_UP(style);
-	else {
+	else
 		p->look_up = 8;
-		if (style != SIMPLE && (uint32_t) g->count > GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, 8)))
-			style = SIMPLE;
-	}
 	p->style = style;
 	g->loop_size = style == SIMPLE ? 0 : LOOP_TABLES_SIZE(style, p->look_up);
 	g->slot_size = codes + g->loop_size;
-	const uint32_t most = GROUPS_ROOM / codes;
-	g->slots = style != SIMPLE || (uint32_t) g->count < most ? g->count : (int) most;
-	const int slots = g->slots;
-	int *const owners = malloc(sizeof(*owners) * slots);
+	const uint32_t most = GROUPS_ROOM / g->slot_size;
+	const int slots = (uint32_t) g->count < most ? g->count : (int) most;
+	g->slots = slots;
+	g->next = 0;
+	Slot *const slot = malloc(sizeof(*slot) * slots);
 	uint8_t *const tables = malloc(product(slots, g->slot_size));
-	if (!owners || !tables) {
-		free(owners);
+	if (!slot || !tables) {
+		free(slot);
 		free(tables);
-		g->owners = NULL;
+		g->slot = NULL;
 		g->tables = NULL;
 		return 0;
 	}
 	for (int i = 0; i < slots; i++)
-	COUNTS(i, slots, whole(owners))
-		owners[i] = -1;
-	g->owners = owners;
+	COUNTS(i, slots, whole(slot))
+		slot[i] = (Slot) { -1, -1 };
+	g->slot = slot;
 	g->tables = tables;
 	for (int i = 1; i <= 128; i++)
 		p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
@@ -251,11 +275,61 @@ PROMISE(
 	return used;
 }
 
+/* Are there enough slots for the groups of each line of tiles? If codes have to be read again,
+ * this may only happen so many times in the whole picture. Each line does it once at most for
+ * each of its groups. No picture from the encoder of libwebp has more than 2,600 tiles. */
+#define MOST_AGAIN(p) (4096 + (p)->all / 1024)
+/* Proof: any-loads */
+static int
+groups_fit(const Vp8lPicture *p)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
+	writes(whole(p->groups.group))
+)
+{
+	const Groups *const g = &p->groups;
+	if (g->count <= g->slots)
+		return 1;
+	uint32_t all = 0;
+	/* For now, the place of the slot tells the last line. */
+	for (int i = 0; i < g->count; i++)
+	COUNTS(i, g->count, whole(g->group))
+		g->group[i].slot = -1;
+	int line = 0, some = 0;
+	for (uint32_t i = 0, x = 0; i < g->tiles; i++, x++)
+	LOOP(
+		writes(i, x, line, some, all, whole(g->group))
+		keeps(i <= g->tiles && x <= g->across && line >= 0 && (uint32_t) line <= i && some >= 0 && (uint32_t) some <= x && all <= i)
+		lessens(g->tiles - i)
+	)
+	{
+		if (x == g->across) {
+			line++;
+			x = some = 0;
+		}
+		const uint32_t tile = any_at(&g->index[i]);
+		int *const last = &g->group[tile < (uint32_t) g->count ? tile : 0].slot;
+		const int other = any_at(last) != line;
+		*last = line;
+		some += other;
+		all += other;
+		if (some > g->slots || all > MOST_AGAIN(p))
+			return 0;
+	}
+	/* The first groups are there. */
+	for (int i = 0; i < g->count; i++)
+	COUNTS(i, g->count, whole(g->group))
+		g->group[i].slot = i < g->slots ? i : -1;
+	return 1;
+}
+
 /* A group has other colors than the style allows. */
 enum { OTHER_STYLE = 1 };
 
-/* Read the groups from i on, whose codes are there already, and build the tables of those
- * that have a number. Returns 0, 422 or OTHER_STYLE. */
+/* Read the groups from i on, whose codes are there already, and build the tables of the first
+ * ones that have a number. Returns 0, 422 or OTHER_STYLE. */
 static int
 build_groups(Vp8lBits *b, Vp8lPicture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES])
 PROMISE(
@@ -264,7 +338,7 @@ PROMISE(
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.owners), whole(p->groups.starts), bytes(codes, CODES * sizeof(PrefixCode)))
+	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)))
 	gives(returned == 0 || returned == 422 || (returned == OTHER_STYLE && HAS_GREEN(p)))
 )
 {
@@ -272,7 +346,7 @@ PROMISE(
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
 	for (;;)
 	LOOP(
-		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.owners), whole(p->groups.starts), bytes(codes, CODES * sizeof(PrefixCode)))
+		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)))
 		keeps(i >= 0 && i < count && CODES_RIGHT(codes))
 		lessens(count - i)
 	)
@@ -282,8 +356,8 @@ PROMISE(
 		if (n >= 0 && n < p->groups.count) {
 			if (has_green(p) && (!green || constant_of(codes) != p->constant))
 				return OTHER_STYLE;
-			p->groups.starts[n] = start;
-			if (!fill_slot(p, n, codes))
+			p->groups.group[n] = (Group) { start, -1 };
+			if (n < p->groups.slots && !fill_slot(p, n, n, codes))
 				return 422;
 		}
 		if (++i == count)
@@ -301,21 +375,21 @@ read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16 && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
-	needs(p->groups.tables == NULL && p->groups.owners == NULL && p->groups.starts == NULL)
+	needs(p->groups.tables == NULL && p->groups.slot == NULL && p->groups.group == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(b->at, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots,
+	writes(b->at, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
-		pointer(p->groups.tables), pointer(p->groups.owners), pointer(p->groups.starts); p->groups.index != NULL: whole(p->groups.index))
+		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group); p->groups.index != NULL: whole(p->groups.index))
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
 	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
 	gives(!returned || p->groups.tables == NULL || object(p->groups.tables, 1))
-	gives(!returned || p->groups.owners == NULL || object(p->groups.owners, 1))
-	gives(!returned || p->groups.starts == NULL || object(p->groups.starts, 1))
+	gives(!returned || p->groups.slot == NULL || object(p->groups.slot, 1))
+	gives(!returned || p->groups.group == NULL || object(p->groups.group, 1))
 	gives(returned || object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)))
-	gives(returned || object(p->groups.owners, sizeof(int) * p->groups.slots))
-	gives(returned || object(p->groups.starts, sizeof(uint32_t) * p->groups.count))
+	gives(returned || object(p->groups.slot, sizeof(Slot) * p->groups.slots))
+	gives(returned || object(p->groups.group, sizeof(Group) * p->groups.count))
 )
 {
 	Groups *const g = &p->groups;
@@ -329,7 +403,7 @@ PROMISE(
 	if (!g->count)
 		goto done;
 	status = 413;
-	if (!(g->starts = malloc(sizeof(*g->starts) * g->count)))
+	if (!(g->group = malloc(sizeof(*g->group) * g->count)))
 		goto done;
 	int right = read_group_codes(b, p, codes), plain = 1;
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
@@ -357,7 +431,7 @@ PROMISE(
 	status = build_groups(b, p, numbers, i, count, start, codes);
 	if (status == OTHER_STYLE) {
 		free(g->tables);
-		free(g->owners);
+		free(g->slot);
 		status = 413;
 		if (!reserve_tables(p, style))
 			goto done;
@@ -366,6 +440,8 @@ PROMISE(
 		if (status == OTHER_STYLE)
 			status = 422;
 	}
+	if (!status && !groups_fit(p))
+		status = 413;
 done:
 	free(numbers);
 	return status;
@@ -432,7 +508,7 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
-	writes(b->at, p->at, p->done, whole(p->pixels), whole(p->groups.tables), whole(p->groups.owners); p->cache != NULL: whole(p->cache))
+	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
 	gives(!returned || (PROGRESS_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
@@ -442,14 +518,14 @@ PROMISE(
 	uint32_t x = p->done % w, y = p->done / w;
 	while (p->done < until)
 	LOOP(
-		writes(x, y, b->at, p->at, p->done, whole(p->pixels), whole(p->groups.tables), whole(p->groups.owners); p->cache != NULL: whole(p->cache))
-		keeps(PROGRESS_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
+		keeps(g->next >= 0 && g->next < g->slots && PROGRESS_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
 		if (too_far(b))
 			return 0;
-		const uint16_t *const tables = (const uint16_t *) (g->tables + find_group(b, p, group_of(g, x, y)));
+		const uint16_t *const tables = (const uint16_t *) (g->tables + find_group(b, p, group_of(g, x, y), y >> g->shift) + g->loop_size);
 #define READ(code, room) read_symbol(b, tables + places[code], room)
 		const uint32_t at = p->at, left = p->all - p->done, room = p->room - at;
 		const uint32_t symbol = READ(GREEN, GREEN_ROOM + cached_colors(p));
@@ -530,13 +606,15 @@ PROMISE(
 /* Find the segments of a line of tiles. All of its rows have the same ones. Returns how
  * many. */
 static int
-find_segments(const Vp8lPicture *p, uint32_t line)
+find_segments(Vp8lBits *b, Vp8lPicture *p, uint32_t line)
 PROMISE(
-	needs(object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && p->groups.tiles >= 1)
+	TABLES_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across))
-	writes(whole(p->segments))
-	gives(returned >= 1 && returned <= (int) p->groups.across)
+	writes(whole(p->segments), GROUP_CHANGES(b, p))
+	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
 )
 {
 	const Groups *const g = &p->groups;
@@ -547,14 +625,14 @@ PROMISE(
 	int count = 0;
 	for (uint32_t i = 0; i < across; i++)
 	LOOP(
-		writes(i, count, whole(segments))
-		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i)
+		writes(i, count, whole(segments), GROUP_CHANGES(b, p))
+		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && g->next >= 0 && g->next < g->slots)
 		lessens(across - i)
 	)
 	{
 		const uint32_t start = i << g->shift, end = start + (1 << g->shift) < w ? start + (1 << g->shift) : w;
 		if (!i || tiles[i] != tiles[i - 1])
-			segments[count++] = (Segment) { 0, line_start(tiles[i] < g->slots ? tiles[i] : 0, g->slots, g->slot_size) };
+			segments[count++] = (Segment) { 0, find_group(b, p, tiles[i], line) };
 		segments[count - 1].length += each * (end - start);
 	}
 	return count;
@@ -562,12 +640,15 @@ PROMISE(
 
 /* Find the segments for a row, and the one that has the pixel x. */
 static void
-enter_row(Vp8lPicture *p, uint32_t x, uint32_t y)
+enter_row(Vp8lBits *b, Vp8lPicture *p, uint32_t x, uint32_t y)
 PROMISE(
-	needs(object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && p->groups.tiles >= 1)
+	TABLES_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
-	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments))
+	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments), GROUP_CHANGES(b, p))
+	gives(b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
 	gives(p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across && p->symbols.next >= 0 && p->symbols.next < p->symbols.count)
 )
 {
@@ -575,7 +656,7 @@ PROMISE(
 	const uint32_t line = y >> p->groups.shift, each = has_green(p) ? 1 : 4;
 	if ((uint32_t) p->line != line) {
 		p->line = line;
-		s->count = find_segments(p, line);
+		s->count = find_segments(b, p, line);
 	}
 	uint32_t stop = s->out - each * x + p->segments[0].length;
 	int next = 0;
@@ -672,8 +753,8 @@ PROMISE(
 	const uint32_t each = has_green(p) ? 1 : 4, w = p->w;
 	while (p->done < until)
 	LOOP(
-		writes(b->at, p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
-		keeps(PROGRESS_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
+		keeps(p->groups.next >= 0 && p->groups.next < p->groups.slots && PROGRESS_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
@@ -685,7 +766,7 @@ PROMISE(
 		if (g->tiles) {
 			const uint32_t y = p->done / w, more = (((y >> g->shift) + 1) << g->shift) * w - p->done;
 			count = more - 1 < count ? more : count;
-			enter_row(p, p->done - y * w, y);
+			enter_row(b, p, p->done - y * w, y);
 		}
 		if (count > room)
 			return 0;

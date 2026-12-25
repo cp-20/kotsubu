@@ -526,7 +526,8 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 150);
 	check_over();
 	use_exact_transforms();
-	File big = lossless(2048, 1100 + some(300), 400 + some(200));
+	/* Pictures with more groups have limits (vp8l-reader.c). */
+	File big = lossless(2048, 1100 + some(300), 200 + some(121));
 	check(big, "large", 1);
 	free(big.data);
 	for (int i = 0; i < count; i++) {

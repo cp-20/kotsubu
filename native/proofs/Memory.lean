@@ -243,7 +243,7 @@ theorem planes_most (a : Accepted n w h outW outH pixels mostResult) : planes ou
 
 set_option maxHeartbeats 1000000 in
 theorem lossless_most (s : Sides w h pixels) :
-    cost (lossless w h) ≤ 4 * min pixels 1196032 + 5 * ((pixels + 49161) / 4) + 5450000 := by
+    cost (lossless w h) ≤ 4 * min pixels 1196032 + 5 * ((pixels + 49161) / 4) + 5715000 := by
   have ⟨_, _, area⟩ := s
   have := sides_most s 3
   simp only [lossless, lastPixels, cost_cons, cost_nil, literal, choice]

@@ -8,6 +8,62 @@ Everything up to the lower one *surely* has a result, and nothing above the uppe
 
 namespace Kotsubu.Spec
 
+/- ---- Groups of codes in lossless WebP pictures ---- -/
+
+/-- How many different numbers are there? -/
+def different (numbers : List Nat) : Nat :=
+  let sorted := numbers.mergeSort
+  min 1 sorted.length + (sorted.zip (sorted.drop 1)).countP fun (a, b) => a ≠ b
+
+/-- The squares of a picture with w · h pixels have codes from these groups. Does a program need
+    too much memory for all of their tables, and too much time to build them again and again?
+
+    A program that keeps 320 groups builds each one at most once for a line of squares. So these
+    are the pictures where one line has more groups than that, or where all lines together have
+    very many. libwebp never writes more than 2,600 squares, and 87 groups are the most that we
+    have seen for a photo or a screenshot. -/
+def manyGroups (w h : Nat) (groups : Grid Nat) : Bool :=
+  let lines := (List.range groups.h).map fun y => different ((List.range groups.w).map fun x => groups.at x y)
+  320 < different groups.values.toList && (lines.any (320 < ·) || 4096 + w * h / 1024 < lines.sum)
+
+#guard different [] = 0 && different [7] = 1 && different [3, 1, 3, 2, 1] = 3
+-- 320 groups in a line are fine, and 321 are too many.
+#guard !manyGroups 1280 4 (.make 320 1 fun x _ => x) && manyGroups 1284 4 (.make 321 1 fun x _ => x)
+-- As many as one likes can be in different lines, up to 4096 and one for each 1024 pixels.
+#guard !manyGroups 1024 64 (.make 256 16 fun x y => y * 256 + x)
+#guard !manyGroups 1024 64 (.make 256 16 fun x y => (y * 256 + x) % 400)
+#guard manyGroups 1024 68 (.make 256 17 fun x y => (y * 256 + x) % 400)
+#guard !manyGroups 1024 68 (.make 256 17 fun x y => (y * 256 + x) % 300)
+
+/-- The same for a lossless picture in a file. The width is that behind all transforms. -/
+def readManyGroups (w h : Nat) : Vp8l.Bits Bool := do
+  let (_, inner) ← Vp8l.readTransforms h 5 [] w
+  let _ ← Vp8l.readCacheInfo
+  let some (_, groups) ← Vp8l.readMetaPrefix inner h | return false
+  return manyGroups inner h groups
+
+/-- And for the picture in these chunks. Alpha has no size of its own. -/
+def Webp.manyGroups (chunks : List Webp.Chunk) : Bool :=
+  let yes (r : Read (Bool × Nat)) : Bool := match r with | .ok (many, _) => many | .error _ => false
+  let find (name : String) := (chunks.find? (·.is name)).map (·.payload)
+  let whole := (find "VP8L").any fun f => yes (do
+    let w := (← lowBits f 8 14) + 1
+    let h := (← lowBits f 22 14) + 1
+    readManyGroups w h f 40)
+  let alpha := (find "ALPH").any fun f => (find "VP8 ").any fun video => yes (do
+    if (← byte f 0) % 4 ≠ 1 then return (false, 0)
+    -- RFC 6386, 9.1: 14 bits for each side
+    readManyGroups ((← little video 6 2) % 2 ^ 14) ((← little video 8 2) % 2 ^ 14) f 8)
+  whole || alpha
+
+/-- And for all pictures in a WebP file -/
+def hasManyGroups (f : File) (animated : Bool) : Bool :=
+  let within (f : File) (i : Nat) : List Webp.Chunk := (Webp.readChunks f f.size i).toOption.getD []
+  let riff := (do part f 8 (← little f 4 4) : Read File).toOption.getD .empty
+  let chunks := within riff 4
+  if animated then chunks.any fun c => c.is "ANMF" && Webp.manyGroups (within c.payload 16)
+  else Webp.manyGroups chunks
+
 /- ---- Sources ---- -/
 
 /-- Is it of a kind that needs much more memory than other photos? With so many scans, a
@@ -50,7 +106,8 @@ def Request.within (r : Request) (kind : Kind) (w h frames pixels : Nat) : Bool 
   (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 26))
 
 /-- Can every program read a source of this size? -/
-def Request.sure (r : Request) (m : Movie) : Bool := r.within m.kind m.w m.h m.steps.length m.sure
+def Request.sure (r : Request) (m : Movie) : Bool :=
+  r.within m.kind m.w m.h m.steps.length m.sure && !(m.kind = .webp && hasManyGroups r.file m.animated)
 
 /-- May any of them read it? -/
 def Request.allowed (r : Request) (m : Movie) : Bool :=
