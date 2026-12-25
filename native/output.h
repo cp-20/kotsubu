@@ -109,12 +109,13 @@ PROMISE(
 );
 
 /* What a proof has to know about a piece */
-#define PIECE(p) (object(p, sizeof(Piece)) && (p)->size <= (p)->room && object((p)->data, (p)->room))
+#define PIECE(p) (object(p, sizeof(Piece)) && (p)->size <= (p)->room && object((p)->data, (p)->room) && \
+	((p)->block == NULL || points((p)->block, (p)->data)))
 
 /* Follow a pointer to a piece. All of them come from new_piece(), and stay
- * where they are until somebody frees them and forgets the pointer. CBMC has no
- * way to say this for a list of any length, so its proofs rely on it here, and
- * in block_of(). They take each result for a piece of its own.
+ * where they are until drop_first() takes them out of the list and frees them. CBMC
+ * has no way to say this for a list of any length, so its proofs rely on it here.
+ * They take each result for a piece of its own.
  * Proof: trusted */
 static inline Piece *
 piece_at(const Piece *p)
@@ -122,7 +123,7 @@ PROMISE(
 	needs(1)
 	writes()
 	gives(returned == NULL || PIECE(returned))
-	gives(returned == NULL || heap_now >= sizeof(Piece))
+	gives(returned == NULL || heap_now >= (uint64_t) sizeof(Piece) + (returned->block != NULL ? returned->room : 0))
 )
 {
 	return (Piece *) p;

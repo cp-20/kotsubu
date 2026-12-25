@@ -4,19 +4,6 @@
 
 enum { USUAL = 1 << 16 };
 
-/* Only output_take() sets it, to a block from malloc() that isn't empty.
- * Proof: trusted */
-static void *
-block_of(const Piece *p)
-PROMISE(
-	needs(object(p, sizeof(Piece)))
-	writes()
-	gives(returned == NULL || (object(returned, 1) && heap_now > sizeof(Piece)))
-)
-{
-	return p->block;
-}
-
 Piece *
 new_piece(size_t room)
 {
@@ -203,9 +190,14 @@ output_replace(Output *o, size_t old, size_t n)
 	p->size = n;
 	p->next = o->first;
 	check_piece(p);
-	first->data += old;
 	first->size -= old;
-	first->room -= old;
+	/* The data of a separate block stays at its start. */
+	if (first->block)
+		memmove(first->data, first->data + old, first->size);
+	else {
+		first->data += old;
+		first->room -= old;
+	}
 	check_piece(first);
 	o->first = p;
 	o->size += n - old;
@@ -250,7 +242,7 @@ PROMISE(
 	if (!p)
 		return 0;
 	o->first = p->next;
-	free(block_of(p));
+	free(p->block);
 	free(p);
 	return 1;
 }
