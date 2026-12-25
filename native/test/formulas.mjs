@@ -26,120 +26,6 @@ export const IN = 0x100000, ABOVE = 0x110000, MORE = 0x120000, OUT = 0x130000, L
 export const CLOSE = 0.5001; // How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
 
 export const PROOFS = [];
-// Ways through the code that no proof goes: the functions, the way and its condition, where * is anything, and the reason.
-// Whatever is behind them has no proof either.
-const PIXEL = "A row has at least one pixel, and a pixel at least one byte.";
-const WEIGHT = "At least one source pixel is below a new one.";
-const WHOLE = "This only prepares numbers, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and png.c.";
-const DAMAGED = "There is no such filter. The file is damaged then, and nobody gets the pixels.";
-const PAIR = "complete_rows waits until there is data and room for both rows of a pair.";
-const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
-const GROUPS = "Rows with less than one whole group of pixels go another way.";
-const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have functions of their own.";
-const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least one. The compiler has ways for all other numbers.";
-const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
-export const NEVER = [
-    ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
-    ["paeth_rows average_rows chained_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
-    ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],
-    ["hide_key", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
-    ["decode_rows", "true: (i32.gt_u * (i32.const 4))", DAMAGED],
-    ["complete_rows", "*(call $decode_rows *", DAMAGED],
-    ["complete_rows", "true: (i32.load offset=28 *", "An interlaced picture decodes equal rows like all others."],
-    ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
-    ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
-    ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
-    ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
-    ["reader read_image_header plan_image start_rows read_rows read_image_data png_rows png_alpha", "*", WHOLE],
-    ["resize_new resize_rows resize_frame restart resize_areas add_group area_pairs add_part shrink_new shrink_update shrink_areas", "*", WHOLE],
-    ["row_kind", "true: (i32.ge_u *", VECTORS],
-    ["memcmp", "*", "This is from the C library. It gets whole pixels, and compares single bytes only for others."],
-    ["copy_alpha", "false: (i32.le_u (local.get *) (i32.const 16))", VECTORS],
-    ["draw_groups draw_groups_over restore_groups restore_indices", "false: (i32.gt_s (local.get *) (i32.const 0))", GROUPS],
-    ["draw_ends draw_index_ends", "true: (i32.eqz (local.get *))", "The compiler asks twice whether a place is at the start of a group."],
-    ["marks_join", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody joins no rows."],
-    ["join_indices", "true: (i32.gt_u *", "All rows are in the plane."],
-    ["join_indices", "false: (i32.le_u *", "All rows are in the plane."],
-    ["place_row", "false: (i32.ne * (i32.const 1))", "Rows whose pixels stay next to each other are copied at once."],
-    ["average_canvas_row", "true: (local.*", WEIGHT],
-    ["average_canvas_row", "false: (i32.gt_s *", WEIGHT],
-    ["average_canvas_row", "true: (i32.le_s *", PIXEL],
-    ["large_edges large_errors", "*", "A macroblock has 2 or 4 blocks in a row."],
-    ["lossy_visible", "true: (i32.l?_s * (i32.const 0))", "A macroblock has at least one pixel."],
-    ["predict_tile whole_row halved_rows jpeg_levels put_row", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
-    ["predict_tile less_green_all put_on_white pack_indexes", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["find_levels", "true: (i32.eqz (local.get $1))", "There is at least one block."],
-    ["complete_large", "false: (local.tee * (i32.shr_u (i8x16.bitmask *", "Only blocks with a large level get here."],
-    ["add_any_blocks", "false: (i32.ge_s (local.get *) (i32.const 5))", SIDES],
-    ["add_any_clear_blocks", "true: (local.tee * (i32.lt_s (local.get *) (i32.const 3)))", SIDES],
-    ["add_any_clear_blocks", "false: (i32.eqz (local.get *))", SIDES],
-    ["add_any_clear_blocks", "true: (local.get *)", SIDES],
-    ["add_any_clear_blocks", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 4))) *", "Two blocks have at most 22 pixels in a row, which are up to five vectors."],
-    ["fold", "true: (i32.eqz *", "There are at least 16 vectors, because less bytes are added one by one."],
-    ["less_green_all add_bytes", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
-    ["put_row", "false: (i32.eqz (local.*", "At least 8 of 16 samples are behind the end of a row, so there is always a whole vector of them."],
-    ["put_row", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 8))) *", "There are at most 15 samples behind the end of a row, so there is one vector."],
-    ["gif_row", "true: (i32.ne (i32.and (local.get *) *", "Each row belongs to one of the four passes."],
-    ["gif_row", "false: (local.tee * (select *", "A row that begins in front of the end of the data has a pixel."],
-    ["lanes_start", "false: (i32.eqz (i32.load8_u *", "The table is made only once, and there is none before these proofs."],
-    ["inverse_row jpeg_steps", "true: (i32.le_s * (i32.const 0))", "A row has at least one block, and a table at least one entry."],
-    ["jpeg_steps", "false: (i32.and (local.get *) (i32.const 2))", "The number of entries is a power of two."],
-    ["jpeg_averages", "false: (i32.gt_s (local.get *) (i32.const 0))", "There are 4 or 6 blocks here."],
-    ["jpeg_averages", "true: (i32.lt_s (local.get *) (i32.const 4))", "The compiler asks twice whether there are at least four MCUs."],
-    ["jpeg_averages", "true: (i32.ne (i32.and (local.get *) (i32.const -3)) *", "There are 4 or 6 blocks here."],
-    ["jpeg_averages", "true: (i32.load8_u *", "MCUs with other blocks go another way: this writes nothing for them, and says so."],
-    ["jpeg_averages", "true: (i32.ne *(i32.load8_u *", "MCUs with other blocks go another way: this writes nothing for them, and says so."],
-    ["jpeg_few", "*(i32.eq (local.get *) (i32.const 31))", "All bits together are never that many."],
-    ["jpeg_few", "false: (i32.eqz (local.get *))", "All bits together are never that many."],
-    ["jpeg_few", "true: (i32.eq (local.get *) (i32.const 3))", "The compiler asks this for coefficient 4, too."],
-    ["strong_row jpeg_strength", "*: (i32.eq*", SQUARES],
-    ["strong_row jpeg_strength", "*: (i32.ne *", SQUARES],
-    ["strong_row", "*(i32.const 0))", SQUARES],
-    ["reduce_near_columns reduce_far_columns", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody asks for no blocks."],
-    ["reduce_far_columns", "*(i32.eq (local.get *) (i32.const 1)))", "reduce_near_columns is for a single term."],
-    ["reduce_far_columns", "true: (local.get *)", "reduce_near_columns is for a single term."],
-    ["reduce_far_columns", "false: (i32.eqz *", "Each block has terms."],
-    ["sum_two_indices sum_three_indices sum_indices sum_two_words sum_three_words sum_words", "false: (i32.lt_s *", WEIGHT],
-    ["sum_indices sum_words", "false: (i32.gt_s (local.get *) (i32.const 0))", WEIGHT],
-    ["sum_indices sum_words", "true: (i32.le_s (local.tee *", WEIGHT],
-    ["sum_indices sum_words", "true: (i32.ge_s (local.get *) (local.get *))", WEIGHT],
-    ["plain plain_negated plain_with_green reordered_ reordered__negated reordered__with_green crossed_ crossed__negated crossed__with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["crossed_ crossed__negated crossed__with_green reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "false: (i32.gt_s *", "A tile has at least one pixel."],
-    ["many_colors sixteen_colors four_colors two_colors look_up_levels", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["lossless_green_only lossless_subtracted lossless_green_added", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["undo_filter", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["undo_filter", "false: (i32.lt_u (local.tee *", VECTORS],
-    ["lossless_repeated", "true: (i32.eqz (local.get *))", "No copy has no pixels."],
-    ["lossless_kept undo_tiles", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
-    ["undo_tiles", "true: (i32.eq (local.get *) (i32.const ?))", "There are four rows, or eight."],
-    ["undo_tiles", "true: (local.get *)", "The compiler asks twice whether a tile is the last one of its line."],
-    ["part_of_row", "false: (i32.eqz (i32.and * (i32.const 1)))", "These parts have a multiple of four pixels."],
-    ["part_of_row", "true: (i32.eq (local.get *) (local.get *))", "These parts have a multiple of four pixels."],
-    ["left_corner_wave left_above_wave nearer_wave gradient_wave half_gradient_wave", "true: (i32.lt_s (local.get *) (i32.const 0))", "No wave ends before its start."],
-    ["nearer_waves half_gradient_waves", "false: (i32.ge_s (local.get *) (i32.const -1))", "No wave ends before its start."],
-    ["nearer_wave half_gradient_wave", "true: (i32.eqz (local.get *))", "Only a wave of eight rows can start behind the last pixels, and these two are for four."],
-    ["nearer_waves half_gradient_waves", "true: (i32.eqz (local.get *))", "A wave starts behind the last pixels only if a corner was done before."],
-    ["lossless_surveyed", "true: (i32.le_s (local.get *) (i32.const 0))", "A tile has at least one row."],
-    ["lossless_surveyed", "false: (local.get *)", "A tile has at least one row."],
-    ["svg_over svg_clipped", "false: (i32.lt_u (local.tee *", VECTORS],
-    ["svg_multiplied", "true: (i32.ge_u (local.tee * (i32.sub *", VECTORS],
-    ["svg_straight", "false: (local.get *)", PIXEL],
-    ["svg_straight", "false: (i32.gt_u *", "There is still a pixel whenever this looks for the next ones."],
-    ["sum_across sum_down", "true: (i32.le_s (local.get *) (i32.const 0))", "A row of sums has at least four pixels, and a blur a radius of at least one."],
-    ["sum_across", "true: (i32.eqz *", "A row of sums has at least four pixels."],
-    ["sum_across", "false: (i32.and (local.get *) (i32.const 2))", "A row of sums has a multiple of four pixels."],
-    ["svg_spread", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
-    ["join_reals", "true: (i32.ge_s *", "Each sample has four bytes, so a row has more bytes than a pixel has samples."],
-    ["read_field", "*", "This finds out where the bits of a mask are, before the first row. The files of bmp.c have them at all places."],
-    ["read_row tiff_unpacked tiff_summed tiff_summed_words tiff_row tiff_planes join_reals", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
-    ["tiff_summed join_reals", "true: (i32.gt_u (i32.sub (local.get *) (local.get *)) (i32.const -16))", "The sums are in another place than the samples."],
-    ["tiff_summed_words", "false: (i32.ne (local.get *) (i32.const 1))", "A pixel with a single sample goes another way, and others have more."],
-    ["tiff_narrowed join_reals", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
-    ["jpeg_first jpeg_last", "*", "This is only here: it brings the lists from our memory to first_kinds() or last_kinds(), and back."],
-    ["mean_tokens", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody asks for the means of no blocks."],
-    ["mean_tokens", "true: (i32.le_s (local.get *) (i32.const 0))", "Nobody asks for the means of no blocks."],
-];
 
 // The arguments of a case in the name of its proof
 const inWords = x => Array.isArray(x) ? `(${x.map(inWords).join(", ")})` : typeof x === "string" ? `'${x}'`
@@ -1121,9 +1007,9 @@ proof("JPEG", [[]], function* jpeg_code_length(execute) {
 // goes from its end to the start of the memory, and is inverted. A change of -32768 isn't true: its code is in no table, so it
 // is read again. `strange`: the blocks with those. There can be some behind the last one, too, which don't matter. Next to
 // them, the other changes are odd, so that it's known which ones the code finds.
-// Without any code of the table, nothing changes.
-const DATA_ROOM = 65536, CODES = [[2, 0b00, 0], [3, 0b010, 5], [3, 0b011, 1], [9, 0b100000000, 11], [16, 0b1000000010000000, 7]];
-proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [10, [0, 9]]], relies("jpeg-lanes.h", "DATA_ROOM = 1 << 16,"), function* jpeg_changes(execute, n, strange) {
+// Nothing changes without any code of the table, or if a code has a size above 11, which doesn't exist (table F.1).
+const DATA_ROOM = 65536, CODES = [[2, 0b00, 0], [3, 0b010, 5], [3, 0b011, 1], [9, 0b100000000, 11], [16, 0b1000000010000000, 7], [16, 0b1000000010000001, 12]];
+proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [9, [8]]], relies("jpeg-lanes.h", "DATA_ROOM = 1 << 16,"), function* jpeg_changes(execute, n, strange) {
     const all = upTo(n, 8) + n + 8, starts = many(all, i => 100 + 37 * i);
     const prepare = m => {
         const isOdd = strange.length > 0;
@@ -1148,7 +1034,7 @@ proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [10, [0, 9]]], relies("j
                 continue;
             }
             const bitsAt = (at, count) => Concat(many(count, k => starts[i] + at + k).map(k => Extract(7 - k % 8, 7 - k % 8, m.data[k >> 3]).not()));
-            yield [change, CODES.reduce((others, [length, code, size]) => {
+            yield [change, CODES.filter(([, , size]) => size <= 11).reduce((others, [length, code, size]) => {
                 const extra = size ? ZeroExt(16 - size, bitsAt(length, size)) : BitVecVal(0, 16);
                 return If(bitsAt(0, length).eq(code), size ? If(ULT(extra, 1 << size - 1), extra.sub((1 << size) - 1), extra) : BitVecVal(0, 16), others);
             }, BitVecVal(0, 16))];

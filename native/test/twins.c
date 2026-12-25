@@ -116,7 +116,9 @@ turn(int round, int wide)
 {
 	lanes.values = wide;
 #ifdef ONLY_C
-	return wide ? wide_rounds(round) : narrow_rounds(round);
+	/* wide_rounds() and narrow_rounds() are this with a constant. With one of
+	 * these, half of the ways would lead nowhere. */
+	return lanes_rounds(round, wide);
 #else
 	return wide ? wide_turn(round) : narrow_turn(round);
 #endif

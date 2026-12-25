@@ -35,8 +35,11 @@ const VERSIONS = {
     "vp8l-symbols.c": ["start_of", "value_for"],
     "zlib-reader.c": ["COPY_ENTRIES", "FILL", "LOOK_AT_TOKEN", "PUT_TOKEN", "START"],
 };
-// Functions with ways that nothing goes here, because they are the same C code
-const PARTLY = { read_tokens: "what happens with rare tokens" };
+// Functions with ways that nothing goes here, and how many there are at most
+const PARTLY = {
+    read_tokens: Infinity, // What happens with rare tokens is the same C code in both versions.
+    turn: 1, // listed() asks whether there are sums, and if there are none, place_of() asks once more.
+};
 const PAIRS = [], FAULTS = [];
 const NEAR = 64; // bytes. Loads with this distance can have bytes in common.
 const FIRST = 1024; // No object has a lower address, see --global-base of the linker.
@@ -527,7 +530,8 @@ function checkSources() {
     if (!text("zlib-reader.c").split("\n").includes(macro)) stop("zlib-reader.c has another DROP than twins.c");
     for (const line of ["return lane_steps + ENTRIES(((lanes.tables[part & 15] & 1) * 4 + kind) * TABLE);",
         "lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };",
-        "const int part = lane_part[n] = n % lanes.parts;", "if (round < ROUNDS)\n\t\t\tlanes_full(round++);", "ROUNDS = 48,", "DATA_MARGIN = 512,"]) {
+        "const int part = lane_part[n] = n % lanes.parts;", "if (round < ROUNDS)\n\t\t\tlanes_full(round++);",
+        "narrow_rounds(int round)\n{\n\treturn lanes_rounds(round, 0);", "wide_rounds(int round)\n{\n\treturn lanes_rounds(round, 1);", "ROUNDS = 48,", "DATA_MARGIN = 512,"]) {
         if (![text("jpeg-lanes.h"), text("jpeg-steps.h")].some(source => source.includes(line))) stop(`jpeg-lanes.h has to have this for turn(): ${line}`);
     }
     const files = globSync("**/*.[ch]", { cwd: root }).filter(file => !/^(test|proofs|build)\//.test(file)).sort();
@@ -576,9 +580,9 @@ async function main([directory]) {
         }
     }
     for (const [name, count] of same) console.log(`${name}: ${count} results are the same`);
-    for (const [name, way] of unseen(ways)) {
-        if (PARTLY[name]) continue;
-        console.log(`${name}: nothing goes where this is ${way}`.slice(0, 300));
+    for (const [name, others] of Map.groupBy(unseen(ways), ([name]) => name)) {
+        if (others.length <= (PARTLY[name] ?? 0)) continue;
+        for (const [, way] of others) console.log(`${name}: nothing goes where this is ${way}`.slice(0, 300));
         failed = true;
     }
     writeFileSync(`${directory}/runs.json`, JSON.stringify(runs));

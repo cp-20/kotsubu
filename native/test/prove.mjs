@@ -11,7 +11,8 @@
 //   writes nowhere else,
 // - it reads only inputs, constants, and what formulas.mjs calls a margin, on which nothing depends,
 // - all proofs of a function together go each way at each branch. So sizes only decide how often the same steps are
-//   repeated.
+//   repeated. That is the first thing it looks at, because it needs much less time than the proofs. never.mjs has the
+//   ways that nothing leads to.
 //
 // What makes this trustworthy:
 //
@@ -33,8 +34,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as path } from "node:path";
 import { receiveMessageOnPort } from "node:worker_threads";
 import { FAULTS, UNSEEN } from "./faults.mjs";
-import { ABOVE, IN, LAST, MORE, NEVER, OUT, PROOFS, RELIES } from "./formulas.mjs";
+import { ABOVE, IN, LAST, MORE, OUT, PROOFS, RELIES } from "./formulas.mjs";
 import { KNOWN } from "./instructions.mjs";
+import { NEVER } from "./never.mjs";
 import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
@@ -459,6 +461,21 @@ export function checkDoubt([path, result, formula, before], machine) {
     if (proven([path, result, wrong, before], new Set(), SHORT_LIMIT)) throw new Refused("the solver accepts a wrong formula, too");
 }
 
+/** The machines after all runs, without any proof */
+function follow(module, name, f, values) {
+    const machines = [];
+    function* execute(prepare) {
+        for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+            if (machine.returned !== null) machine.returned = term(machine.returned, 32);
+            rehearse(machine, 1);
+            machines.push(machine);
+            yield machine;
+        }
+    }
+    for (const _ of f(execute, ...values)); // The formulas prepare the next run.
+    return machines;
+}
+
 /** Returns the statements, and the machines after all runs. */
 function prove(module, name, f, values) {
     const groups = [], unfinished = new Set(), known = new Set(), proof = [];
@@ -580,7 +597,7 @@ export function moduleOf(subject) {
 }
 
 /** One proof in a thread of its own: either why it's refused, or how many results there are, its time in seconds, the runs
- * for replay.mjs, and the ways that it has seen */
+ * for replay.mjs, and the ways that it has seen. For the kind "ways", it's only these. */
 export function work({ kind, number }, folder) {
     useDirectory(folder);
     const { title, subject, name, f, values } = (kind === "fault" ? FAULTS : PROOFS)[number];
@@ -588,10 +605,13 @@ export function work({ kind, number }, folder) {
     forget();
     const module = moduleOf(subject), start = process.threadCpuUsage();
     try {
+        // Nothing leads to a way without an example.
+        const waysIn = machines => waysOf(subject, machines.filter(machine => machine.rehearsals.length));
+        if (kind === "ways") return { ways: waysIn(follow(module, name, f, values)) };
         const { proof, groups } = prove(module, name, f, values), machines = groups.flat(), runs = machines.flatMap(machine => recorded(machine, subject));
         checkWrites(f, values, groups);
         const { user, system } = process.threadCpuUsage(start);
-        return { results: proof.length, seconds: (user + system) / 1e6, runs, ways: waysOf(subject, machines.filter(machine => machine.rehearsals.length)) };
+        return { results: proof.length, seconds: (user + system) / 1e6, runs, ways: waysIn(machines) };
     } catch (reason) {
         // z3 has no memory left, or something like that. Nobody can use this thread anymore.
         if (reason instanceof WebAssembly.RuntimeError) throw reason;
@@ -604,7 +624,7 @@ export function work({ kind, number }, folder) {
 /** A pattern where * is anything, and ? any character */
 const patternOf = text => new RegExp(`^${text.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`, "s");
 
-/** Whether all proofs together go everywhere, and formulas.mjs names the other ways */
+/** Whether all proofs together go everywhere, and never.mjs names the other ways */
 function checkWays(ways) {
     const used = new Set(), patterns = NEVER.map(([names, pattern]) => [names.split(" "), patternOf(pattern)]);
     let fine = true;
@@ -617,7 +637,7 @@ function checkWays(ways) {
     }
     NEVER.forEach(([names, pattern], i) => {
         if (used.has(i)) return;
-        console.log(`NEVER in formulas.mjs has ${pattern} for ${names}, but nothing like that is left.`);
+        console.log(`never.mjs has ${pattern} for ${names}, but nothing like that is left.`);
         fine = false;
     });
     return fine;
@@ -695,6 +715,16 @@ class Proven {
     }
 }
 
+/** The ways that these proofs go */
+async function waysFirst(proofs) {
+    const ways = [];
+    for await (const [, answer] of answers(import.meta.url, proofs.map(({ number }) => ({ kind: "ways", number })), directory)) {
+        if (answer.refused) stop(answer.refused);
+        ways.push(...answer.ways);
+    }
+    return ways;
+}
+
 async function main([folder, ...names]) {
     const proofs = PROOFS.map((proof, number) => ({ ...proof, number })).filter(({ title, name }) => !names.length || names.includes(title) || names.includes(name));
     if (!proofs.length) stop("There is no such proof.");
@@ -712,6 +742,7 @@ async function main([folder, ...names]) {
     // Start with the slowest ones, so that no CPU has to wait for them at the end.
     todo.sort((a, b) => before.seconds(b.title) - before.seconds(a.title) || 0);
     for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, results: 0, seconds: 0 });
+    if (!names.length && !checkWays([...ways, ...await waysFirst(todo)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
     if (!before.get(Proven.FAULTS, "FAULTS")) {
         await checkFaults();
         before.add(Proven.FAULTS, "FAULTS");

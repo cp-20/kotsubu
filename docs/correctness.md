@@ -33,6 +33,7 @@ others:
 | [Rules.lean](../native/proofs/Rules.lean), [Claims.lean](../native/proofs/Claims.lean) | The rules for sizes and memory, which also become the code, and what is claimed about them |
 | [Allocator.lean](../native/proofs/Allocator.lean) | What malloc does, as a program |
 | [formulas.mjs](../native/test/formulas.mjs) | What the SIMD functions have to compute |
+| [never.mjs](../native/test/never.mjs) | Ways through their code that no proof goes, and why nothing leads there |
 
 ## A correct result
 
