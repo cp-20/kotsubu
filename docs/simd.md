@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-498 functions of Kotsubu use SIMD instructions. 237 of them are proven for all
-inputs, tests compare 221 with exact models, and 40 have neither.
+505 functions of Kotsubu use SIMD instructions. 237 of them are proven for all
+inputs, tests compare 221 with exact models, and 47 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs

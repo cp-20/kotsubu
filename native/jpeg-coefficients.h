@@ -94,7 +94,7 @@ static const uint8_t few_at[32] = { 0, 32, 16, 0, 48 };
 #define NEXT_TABLES(t, n) object(t, (sizeof(*(t)) << FEW_BITS) * (n))
 #define STATE(state, left) (state >= 0 && state < 4 && left >= 1 && left <= FEW_BITS)
 
-/* The same for n entries, which are a power of two */
+/* Fill n entries, which are a power of two. */
 INLINE void
 fill_few(uint64_t *out, int n, uint64_t e)
 PROMISE(

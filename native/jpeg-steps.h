@@ -423,10 +423,10 @@ PROMISE(FOR_STEPS(sizeof(*t) * 4 * TABLE))
 }
 
 STEP void
-wide_steps(uint32_t *t, const Codes *dc, const Codes *ac)
-PROMISE(FOR_STEPS(sizeof(*t) * 16 * TABLE))
+wide_steps(vec *t, const Codes *dc, const Codes *ac)
+PROMISE(FOR_STEPS(sizeof(*t) * 4 * TABLE))
 {
-	build_steps(t, dc, ac, 1);
+	build_steps((uint32_t *) t, dc, ac, 1);
 }
 
 /* How much a first coefficient changes, by the next bits. This is for narrow tables,

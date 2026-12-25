@@ -2037,16 +2037,18 @@ check_header_end(void)
 
 /* A block with all its coefficients has no code that ends it. Here the code
  * behind such a block looks like one, because the same bits mean that the next
- * first coefficient stays the same. */
+ * first coefficient stays the same. far: there are larger values behind many
+ * zeros instead of zeros alone. For a smaller picture, not all of them are needed. */
 static void
-check_full_blocks(void)
+check_full_blocks(int far)
 {
 	enum { BLOCKS = 20 };
 	const int channels = some(2) ? 3 : 1, factor = channels == 3 ? 1 + (int) some(2) : 1, side = BLOCKS / factor * factor * 8;
 	const int lumas = factor * factor, mcu = lumas + channels - 1, full = some(100);
+	const int run = far ? 8 + some(7) : 15, size = far ? 1 + some(9) : 0;
 	uint8_t steps[69] = { 0xff, 0xdb, 0, 67 };
 	memset(steps + 5, 1, 64);
-	Writer w = { .file = { .w = side, .h = side } };
+	Writer w = { .file = { .w = side, .h = side, .made_up = far } };
 	File *const f = &w.file;
 	append(f, "\377\330", 2);
 	append(f, steps, sizeof(steps));
@@ -2057,26 +2059,25 @@ check_full_blocks(void)
 		/* 0: no change, 10: one of 1, 110: one of up to 3 */
 		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 22, table, 1, 1, 1 }, 8);
 		append(f, (const uint8_t[16]) { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2 } , 16);
-		/* 0: the end of a block, 10: a coefficient of 1, 110: the same behind a zero, 1110: 16 zeros */
+		/* 0: the end of a block, 10: a coefficient of 1, 110: the same behind a zero, 1110: 16 zeros or a far one */
 		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 23, 0x10 | table, 1, 1, 1, 1 }, 9);
-		append(f, (const uint8_t[16]) { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x11, 0xf0 }, 16);
+		append(f, (const uint8_t[16]) { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x11, run << 4 | size }, 16);
 	}
 	append(f, (const uint8_t[]) { 0xff, 0xda, 0, 6 + 2 * channels, channels, 1, 0 }, 7);
 	if (channels == 3)
 		append(f, (const uint8_t[]) { 2, 0x11, 3, 0x11 }, 4);
 	append(f, (const uint8_t[]) { 0, 63, 0 }, 3);
 	for (int i = 0; i < BLOCKS / factor * (BLOCKS / factor) * mcu; i++) {
-		const int size = some(3);
-		write_bits(&w, (4 << size >> 1) - 2, size + 1);
-		write_bits(&w, some(4), size);
+		const int change = some(3);
+		write_bits(&w, (4 << change >> 1) - 2, change + 1);
+		write_bits(&w, some(4), change);
 		int left = some(100) < (unsigned) full ? 63 : some(64);
 		const int ends = left < 63;
 		while (left > 0) {
-			const int zero = left > 1 && !some(6), zeros = left > 16 && !some(20);
+			const int zero = left > 1 && !some(6), zeros = left > 16 && !some(far ? 4 : 20);
 			write_bits(&w, zeros ? 14 : zero ? 6 : 2, zeros ? 4 : 2 + zero);
-			if (!zeros)
-				write_bits(&w, some(2), 1);
-			left -= zeros ? 16 : 1 + zero;
+			write_bits(&w, some(1 << 16), zeros ? size : 1);
+			left -= zeros ? run + 1 : 1 + zero;
 		}
 		if (ends)
 			write_bits(&w, 0, 1);
@@ -2093,7 +2094,7 @@ check_segments(void)
 {
 	check_header_end();
 	for (int i = 0; i < 100; i++)
-		check_full_blocks();
+		check_full_blocks(i & 1);
 	check_odd_factors();
 	for (int i = 0; i < 4; i++) {
 		check_places(3 + (i & 1), i >> 1);

@@ -250,11 +250,6 @@ PROMISE(
  * left: how many there are */
 INLINE void
 skip_singles(const Scan *s, Cursor *in, const Blocks *b, int left)
-PROMISE(
-	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
-	LOOKS(s->bits.bytes, in, left)
-	FOR_BLOCK(b)
-)
 {
 	while (left > 0)
 	LOOP(writes(left, *in) keeps(left > -BEYOND && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left))) lessens(left))
@@ -276,7 +271,7 @@ skip_rest(const Scan *s, Cursor *in, const Blocks *b, int left)
 PROMISE(
 	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
 	LOOKS(s->bits.bytes, in, left)
-	needs(object(b, sizeof(*b)) && object(b->skip, sizeof(*b->skip) << SKIP_BITS) && b->ac_codes < MOST_CODES)
+	needs(object(b, sizeof(*b)) && IN_TABLES(b->skip, skip) && IN_TABLES(b->ac, ac) && b->ac_codes < MOST_CODES)
 )
 {
 	const uint16_t *const skip = b->skip;
@@ -1990,7 +1985,7 @@ PROMISE(
 		if (lanes_by == s->tables || (i && p[-1].slot == p->slot))
 			continue;
 		if (lanes.values)
-			wide_steps(steps_of(i, 0), dc, ac);
+			wide_steps((vec *) steps_of(i, 0), dc, ac);
 		else {
 			narrow_steps(steps_of(i, 0), dc, ac);
 			first_changes(changes_of(i), dc);
@@ -2056,7 +2051,7 @@ static void
 mcus_to_row(Scan *s, uint32_t from, int n)
 PROMISE(
 	FOR_MCUS(s, from, n)
-	needs(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few)))
+	needs(LANE_STEPS && (lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few))))
 	writes(bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
 )
 {
@@ -2412,8 +2407,7 @@ PROMISE(
 }
 
 /* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
- * on where this stops: near the end of the input, and at everything that is
- * wrong.
+ * on where this stops: near the end of the input, and where a lane finds no code.
  * Proof: cases FOR_PLANES */
 static void
 lane_rows(JpegReader *r, Scan *s, Image *img)
@@ -3256,8 +3250,8 @@ PROMISE(
 
 /* Lanes need large tables. They are no help if the blocks are so short that it's
  * easy to predict where they end. If they are so long that many have all of their
- * coefficients, which has no code, lanes have to stop too often. left: the bytes that follow, if that's the
- * whole file */
+ * coefficients, which has no code, lanes have to stop too often. left: the bytes
+ * that follow, if that's the whole file */
 static int
 worth_lanes(const JpegReader *r, const Scan *s, size_t left, int whole)
 PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())

@@ -644,7 +644,7 @@ PROMISE(
 		if (wide)
 			memcpy(values_at(i, x), e, SHOWN);
 		const uint64_t next = x - step_of(e, wide);
-		x = (left_of(next) >= OPEN) & (int) (low_of(next) >> AT_PLAIN) ? next | lane_shifts() : x;
+		x = left_of(next) >= OPEN ? next | lane_shifts() : x;
 	}
 	for (int codes = 0; block_of(x) == block; codes++)
 	LOOP(
@@ -1657,6 +1657,31 @@ PROMISE(
 #undef SUMS
 }
 
+/* Look up the changes of one part of each MCU, whose table is given. */
+INLINE void
+part_changes(const uint64_t *list, const int16_t *changes, uint32_t part, uint32_t parts, uint32_t n, int16_t *out)
+PROMISE(
+	needs(n >= 1 && n <= 64 * MCU_BLOCKS && parts >= 1 && parts <= MCU_BLOCKS && part < parts)
+	needs(object(list, sizeof(*list) * n) && object(changes, sizeof(*changes) * TABLE) && object(out, sizeof(*out) * n))
+	writes(whole(out))
+)
+{
+#define CHANGE(k) out[i + (k)] = changes[list[i + (k)] >> (AT_SEEN + ENTRY_SHIFT) & (TABLE - 1)]
+	uint32_t i = part;
+	for (; i + 3 * parts < n; i += 4 * parts)
+	LOOP(writes(i, whole(out)) keeps(i <= n + parts) lessens(n + 4 * parts - i))
+	{
+		CHANGE(0);
+		CHANGE(parts);
+		CHANGE(2 * parts);
+		CHANGE(3 * parts);
+	}
+	for (; i < n; i += parts)
+	LOOP(writes(i, whole(out)) keeps(i <= n + parts) lessens(n + parts - i))
+		CHANGE(0);
+#undef CHANGE
+}
+
 /* How much the first coefficients of n blocks change, by the next bits that are
  * in the lists */
 INLINE void
@@ -1667,27 +1692,10 @@ PROMISE(
 	writes(whole(out))
 )
 {
-	const uint64_t *const list = lane_lists + from;
 	const uint32_t parts = lanes.parts;
 	for (uint32_t part = 0; part < parts; part++)
 	COUNTS(part, parts, whole(out))
-	{
-		const int16_t *const changes = changes_of(part);
-#define CHANGE(k) out[i + (k)] = changes[list[i + (k)] >> (AT_SEEN + ENTRY_SHIFT) & (TABLE - 1)]
-		uint32_t i = part;
-		for (; i + 3 * parts < (uint32_t) n; i += 4 * parts)
-		LOOP(writes(i, whole(out)) keeps(i <= (uint32_t) n + parts) lessens((uint32_t) n + 4 * parts - i))
-		{
-			CHANGE(0);
-			CHANGE(parts);
-			CHANGE(2 * parts);
-			CHANGE(3 * parts);
-		}
-		for (; i < (uint32_t) n; i += parts)
-		LOOP(writes(i, whole(out)) keeps(i <= (uint32_t) n + parts) lessens((uint32_t) n + parts - i))
-			CHANGE(0);
-#undef CHANGE
-	}
+		part_changes(lane_lists + from, changes_of(part), part, parts, n, out);
 }
 
 /* How much the first coefficients of n blocks change, from this number in the
