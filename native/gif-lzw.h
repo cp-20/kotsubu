@@ -164,8 +164,8 @@ PROMISE(
 )
 {
 	const vec bytes = wasm_v128_load(p), mask = wasm_i32x4_splat(((1 << w) - 1) << 2);
-	const vec a = wasm_i32x4_mul(wasm_i8x16_swizzle(bytes, pick0), scale0);
-	const vec b = wasm_i32x4_mul(wasm_i8x16_swizzle(bytes, pick1), scale1);
+	const vec a = wasm_i32x4_mul(pick(bytes, pick0), scale0);
+	const vec b = wasm_i32x4_mul(pick(bytes, pick1), scale1);
 	return wasm_u16x8_narrow_i32x4(wasm_v128_and(wasm_u32x4_shr(a, 5), mask), wasm_v128_and(wasm_u32x4_shr(b, 5), mask));
 }
 
