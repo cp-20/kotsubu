@@ -175,5 +175,6 @@ compilers and V8. These tests cover them:
   up to 20 × 20 pixels, and animations, under the same sanitizers.
 - [Valid files with unusual properties](../test/valid.test.mjs) have to convert,
   and so do files of the largest sizes.
-- [Another test](../test/formats.py) compares the pixels, transparency and
-  timing of files from other encoders with Pillow.
+- [Comparisons](../native/test/readers/) of files from random writers, ffmpeg
+  and libvips: the package and the other programs have to show the same pixels,
+  transparency and times.

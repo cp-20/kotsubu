@@ -6,7 +6,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
-import { convert } from "../../../dist/lite-node.mjs";
+import { convert, metadata } from "../../../dist/node.mjs";
 import { many, parts, readPng } from "./sources.mjs";
 
 const show = new URL("../../../build/native/lake/bin/show", import.meta.url).pathname;
@@ -146,15 +146,19 @@ export async function ffmpegStills(files, good, codec, { filter = "null", layout
     });
 }
 
-// The first picture of each file in the format that the decoder of ffmpeg gives it: { kind, planes }, or { fault }. This is the
+// The first pictures of each file in the format that the decoder of ffmpeg gives them: { kind, planes }, or { fault }. This is the
 // first message that matches `faults`, or any if ffmpeg stops.
-export async function ffmpegPlanes(files, demuxer, faults) {
+export async function ffmpegPlanes(files, demuxer, faults, count = 1) {
     const read = async some => {
         const { found, fault } = await named(some, async names => {
             const { text, good } = await answer([...names.flatMap(name => ["-noautorotate", "-f", demuxer, "-i", name]),
-                ...names.flatMap((name, i) => ["-map", `${i}:v`, "-frames:v", "1", "-f", "rawvideo", `${name}.raw`])]);
+                ...names.flatMap((name, i) => ["-map", `${i}:v:0`, "-frames:v", String(count), "-f", "rawvideo", `${name}.raw`])]);
             const fault = text.match(faults)?.[0] ?? (good ? null : text.trim().split("\n").at(-1)), kinds = [...text.matchAll(/^Output #[^]*?Video: rawvideo.*?, (\w+)/gm)];
-            return { fault, found: fault === null && names.map((name, i) => ({ kind: kinds[i][1], planes: readFileSync(`${name}.raw`) })) };
+            return { fault, found: fault === null && names.map((name, i) => {
+                // Samples with more than 8 bits take two bytes.
+                const kind = kinds[i][1], planes = readFileSync(`${name}.raw`);
+                return { kind, planes: kind.endsWith("le") ? new Uint16Array(new Uint8Array(planes).buffer) : planes };
+            }) };
         });
         const half = some.length >> 1;
         return found || (half ? [...await read(some.slice(0, half)), ...await read(some.slice(half))] : [{ fault }]);
@@ -162,11 +166,21 @@ export async function ffmpegPlanes(files, demuxer, faults) {
     return (await each(parts(files, 16), read)).flat();
 }
 
+// Animations whose alpha is a stream of its own: { screens, times } with RGBA and milliseconds, or null for an error
+export const ffmpegMovies = (files, demuxer) => each(files, file => named([file], async ([name]) => {
+    const start = ["-f", demuxer, "-i", name], { text, good } = await answer([...start, "-map", "0:0", "-c", "copy", "-f", "framecrc", `${name}.times`]);
+    if (!good) return null;
+    const lines = readFileSync(`${name}.times`, "utf8"), [, a, b] = lines.match(/^#tb 0: (\d+)\/(\d+)$/m).map(Number), times = [...lines.matchAll(/^0,.*?,.*?, *(\d+),/gm)].map(([, n]) => n * 1000 * a / b);
+    const streams = text.includes("Stream #0:1") ? ["-filter_complex", "[0:0][0:1]alphamerge"] : ["-map", "0:0"];
+    const pictures = await run([...start, ...streams, "-fps_mode", "passthrough", "-pix_fmt", "rgba", "-c:v", "pam", "-f", "image2pipe", `${name}.pam`]) === null ? null : readPam(readFileSync(`${name}.pam`));
+    return pictures && { screens: pictures.map(({ pixels }) => pixels), times };
+}));
+
 // A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.
 export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe", options = []) {
     return named([rgb], async ([name]) => {
-        if (await run(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, ...options, "-f", muxer, `${name}.out`]) === null)
-            throw new Error(`ffmpeg can't write ${encoder} with ${layout}`);
+        const { text, good } = await answer(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, ...options, "-f", muxer, `${name}.out`]);
+        if (!good) throw new Error(`ffmpeg can't write ${encoder} with ${layout}, ${w} × ${h}, ${options.join(" ")}: ${text}`);
         return readFileSync(`${name}.out`);
     });
 }
@@ -239,6 +253,53 @@ export function right(found, picture, most = 1 - 1e-6) {
 
 // The colors multiplied with alpha, as in the definitions. If only alpha counts, all colors are black.
 export const lights = (pixels, black) => parts([...pixels], 4).map(([r, g, b, a]) => black ? [0, 0, 0, a] : [r * a / 255, g * a / 255, b * a / 255, a]);
+
+// How samples stand for light: which ones are black and white, which one is no color, and how much a step of a color counts,
+// where white has 255
+export function levels(bits, wide) {
+    const k = 2 ** (bits - 8), most = 2 ** bits - 1;
+    return { black: wide ? 0 : 16 * k, white: wide ? most : 235 * k, none: 128 * k, step: 255 / (wide ? most : 224 * k) };
+}
+
+// The light of a picture whose planes follow each other. These are green, blue and red (matrix 0), or the brightness and two colors
+// for `across` × `down` pixels, if there are any. With `smooth`, colors change between the middles of such groups.
+export function fromPlanes(samples, w, h, { across, down, matrix, smooth }, { black, white, none, step }) {
+    const clamp = value => Math.min(255, Math.max(0, value)), value = i => (samples[i] - black) * 255 / (white - black);
+    if (!matrix) return many(w * h, i => [...[2, 0, 1].map(plane => clamp(value(w * h * plane + i))), 255]);
+    const [kr, kb] = { 1: [0.2126, 0.0722], 6: [0.299, 0.114], 9: [0.2627, 0.0593] }[matrix], columns = Math.ceil(w / across), rows = Math.ceil(h / down);
+    // The colors that a pixel gets, and how much of them
+    const sources = (i, times, n) => smooth && times === 2 ? [[i >> 1, 3 / 4], [Math.min(n - 1, Math.max(0, (i >> 1) + (i % 2 ? 1 : -1))), 1 / 4]] : [[Math.floor(i / times), 1]];
+    const xs = many(w, x => sources(x, across, columns)), ys = many(h, y => sources(y, down, rows));
+    return many(w * h, i => {
+        const y = value(i), [cb, cr] = [0, 1].map(plane => {
+            let sum = 0;
+            if (across) for (const [row, a] of ys[Math.floor(i / w)]) for (const [column, b] of xs[i % w])
+                sum += a * b * (samples[w * h + columns * (rows * plane + row) + column] - none);
+            return sum * step;
+        });
+        const r = y + 2 * (1 - kr) * cr, b = y + 2 * (1 - kb) * cb;
+        return [...[r, (y - kr * r - kb * b) / (1 - kr - kb), b].map(clamp), 255];
+    });
+}
+
+// Compare what programs show with the known light of still pictures, for formats without a definition. Each file has its size, its
+// orientation, and how far colors may be away. `without` names the programs that don't know this kind of file, or read it in
+// their own way. `others` are functions that read lists of files.
+export async function compare(what, files, others = {}) {
+    const all = files.map(({ file }) => file), far = {}, programs = { "our package": await ours(all) };
+    for (const [name, read] of Object.entries(others)) programs[name] = await read(all);
+    for (const [i, { file, kind, w, h, known, format, orientation = 1, most = nearest, without = [] }] of files.entries()) {
+        const [across, down] = orientation > 4 ? [h, w] : [w, h], about = await metadata(file).catch(({ code }) => ({ format: code }));
+        check(about.format === format && about.frames === 1 && about.originalWidth === across && about.originalHeight === down, `our package says something else about a file: ${kind}`, file);
+        for (const [name, found] of Object.entries(programs)) if (!without.includes(name)) {
+            // Only our package turns pictures.
+            const { whole, between } = distances(found[i], name === "our package" ? { w: across, h: down, pixels: turned(known, w, h, orientation) } : { w, h, pixels: known }) ?? { whole: 256, between: 256 };
+            far[name] = [Math.max(far[name]?.[0] ?? 0, whole, between), (far[name]?.[1] ?? 0) + 1];
+            check(whole < (most > nearest ? most : 1e-6) && between < most, `${name} shows something else: ${kind}: ${found[i]?.error ?? Math.max(whole, between)}`, file);
+        }
+    }
+    console.log(`${files.length} ${what}. The farthest colors: ${Object.entries(far).map(([name, [n, files]]) => `${n.toFixed(2)} for ${files} of ${name}`).join(", ")}`);
+}
 
 // Do two screens look the same in front of black, and in front of white?
 export function near(a, b, tolerance = 1e-6) {

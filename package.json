@@ -62,7 +62,7 @@
     "prepack": "node scripts/assemble.mjs --check",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:native": "bash scripts/one-cpu.sh bash scripts/test-native.sh && python3 native/proofs/memory/prove.py",
-    "test:formats": "bash scripts/one-cpu.sh python3 test/formats.py",
+    "test:formats": "bash native/test/readers/run.sh",
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
     "check": "npm test && npm run test:types && npm run test:pack",

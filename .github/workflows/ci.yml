@@ -36,7 +36,7 @@ jobs:
       - name: Install system and project dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config zstd
+          sudo apt-get install -y --no-install-recommends cmake ffmpeg ninja-build pkg-config zstd
           npm ci --ignore-scripts
           python -m pip install -r native/test/requirements.txt
       - name: Install Emscripten, Lean and CBMC
@@ -51,8 +51,10 @@ jobs:
           npm run test:native
       - name: Check API, types and packed module Workers
         run: npm run check
-      - name: Cross-check encoded frames with Pillow
-        run: npm run test:formats
+      - name: Compare files of all formats with other programs
+        run: |
+          source build/tools/env.sh
+          npm run test:formats
       - name: Check benchmark and reference report
         run: npm run bench:check
       - name: Convert one picture of each kind in workerd

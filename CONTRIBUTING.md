@@ -8,7 +8,7 @@ same package layout used for distribution.
 
 Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12
 and ordinary C/C++ build tools. On Ubuntu 24.04 the additional packages are
-`build-essential cmake ninja-build pkg-config curl patch zstd python3-venv`.
+`build-essential cmake ninja-build pkg-config curl patch zstd ffmpeg python3-venv`.
 The build needs several GiB of free space for toolchains and static libraries.
 
 ```sh
@@ -54,7 +54,7 @@ npm run bench -- --smoke
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code |
-| `npm run test:formats` | Independently generated PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, APNG and AVIF inputs, pixel and timing checks with Pillow |
+| `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
 | `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
 
