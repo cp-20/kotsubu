@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { digest, files, heicSources, manifest, notices, wasm } from "./assets.mjs";
 
 const check = process.argv.includes("--check");
@@ -25,9 +25,12 @@ for (const name of wasm) {
 }
 for (const name of notices) include("build/wasm/" + name, name);
 for (const name of heicSources) include("build/native/heic/" + name, "relink/archives/" + name);
-for (const name of ["heic.cpp", "heic-deps.sh", "heic-link.sh"]) {
-    const path = "native/complete/" + name;
+// The scripts that build the HEIC module, and all files that they and those files name
+const relink = new Set(["native/complete/heic-deps.sh", "native/complete/heic-link.sh"]);
+for (const path of relink) {
     include(path, "relink/" + path);
+    for (const [, build, header] of readFileSync(path, "utf8").matchAll(/\$here\/([\w./-]+\.(?:cpp|c|patch)\b)|^#include "(.+)"/gm))
+        relink.add(build ? "native/" + build : join(dirname(path), header));
 }
 include("docs/relink.md", "relink/README.md");
 if (!check) {
