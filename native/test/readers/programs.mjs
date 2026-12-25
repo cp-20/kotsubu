@@ -78,14 +78,19 @@ export const reasons = ["UNSUPPORTED_FORMAT", "LIMIT_EXCEEDED"];
 
 /* ---- ffmpeg ---- */
 
-// Returns the messages, or null if ffmpeg stops with an error.
-const run = (options, input) => new Promise((resolve, reject) => {
-    const process = spawn("ffmpeg", ["-v", "error", "-threads", "1", ...options], { stdio: ["pipe", "ignore", "pipe"] });
+// Returns the messages, and whether ffmpeg stops without an error.
+const answer = options => new Promise((resolve, reject) => {
+    const process = spawn("ffmpeg", ["-hide_banner", "-nostdin", "-threads", "1", ...options], { stdio: ["ignore", "ignore", "pipe"] });
     let text = "";
     process.stderr.setEncoding("latin1").on("data", more => { text += more; });
-    process.stdin.on("error", () => {}).end(input);
-    process.on("error", reject).on("close", code => resolve(code ? null : text));
+    process.on("error", reject).on("close", code => resolve({ text, good: !code }));
 });
+
+// The same, but null for an error
+const run = async options => {
+    const { text, good } = await answer(["-v", "error", ...options]);
+    return good ? text : null;
+};
 
 // Pixels with samples up to `most` as red, green, blue and alpha from 0 to 255. Samples with 16 bits become fractions.
 function colored(data, count, n, most) {
@@ -141,6 +146,22 @@ export async function ffmpegStills(files, good, codec, { filter = "null", layout
     });
 }
 
+// The first picture of each file in the format that the decoder of ffmpeg gives it: { kind, planes }, or { fault }. This is the
+// first message that matches `faults`, or any if ffmpeg stops.
+export async function ffmpegPlanes(files, demuxer, faults) {
+    const read = async some => {
+        const { found, fault } = await named(some, async names => {
+            const { text, good } = await answer([...names.flatMap(name => ["-noautorotate", "-f", demuxer, "-i", name]),
+                ...names.flatMap((name, i) => ["-map", `${i}:v`, "-frames:v", "1", "-f", "rawvideo", `${name}.raw`])]);
+            const fault = text.match(faults)?.[0] ?? (good ? null : text.trim().split("\n").at(-1)), kinds = [...text.matchAll(/^Output #[^]*?Video: rawvideo.*?, (\w+)/gm)];
+            return { fault, found: fault === null && names.map((name, i) => ({ kind: kinds[i][1], planes: readFileSync(`${name}.raw`) })) };
+        });
+        const half = some.length >> 1;
+        return found || (half ? [...await read(some.slice(0, half)), ...await read(some.slice(half))] : [{ fault }]);
+    };
+    return (await each(parts(files, 16), read)).flat();
+}
+
 // A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.
 export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe", options = []) {
     return named([rgb], async ([name]) => {
@@ -153,15 +174,15 @@ export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pip
 /* ---- sharp ---- */
 
 // What a file shows after each of its frames, as RGBA. The times are in milliseconds. Only still pictures have 16 bits.
-async function screens(file) {
-    const image = sharp(file, { animated: true }).ensureAlpha(), { pages = 1, delay = [], loop, depth, space } = await image.metadata(), deep = depth === "ushort";
+async function screens(file, animated = true) {
+    const image = sharp(file, { animated }).ensureAlpha(), { pages: all = 1, delay = [], loop, depth, space } = await image.metadata(), pages = animated ? all : 1, deep = depth === "ushort";
     const { data, info: { width: w, height, channels } } = await (deep ? image.toColourspace(space).raw({ depth }) : image.raw()).toBuffer({ resolveWithObject: true }), h = height / pages;
     const pixels = deep ? colored(data.swap16(), w * h, channels, 65535) : data;
     return { w, h, screens: many(pages, i => pixels.slice(4 * w * h * i, 4 * w * h * (i + 1))), times: delay, plays: loop };
 }
 
-// This for each file, or null for an error
-export const bySharp = files => each(files, file => screens(file).catch(() => null));
+// This for each file, or null for an error. Without `animated`, only the first picture counts.
+export const bySharp = (files, { animated } = {}) => each(files, file => screens(file, animated).catch(() => null));
 
 // The color profile of a file, or null
 export const profileOf = file => sharp(file, { animated: true }).metadata().then(({ icc }) => icc ?? null, () => null);
@@ -173,12 +194,15 @@ export function alike(a, b) {
 
 /* ---- Comparisons ---- */
 
+// With KEEP=FOLDER, the files that aren't right end up there.
 const failures = new Map();
 export function check(holds, what, data = Buffer.alloc(0)) {
     if (holds) return;
-    const kind = what.slice(0, 70);
-    failures.set(kind, (failures.get(kind) ?? 0) + 1);
-    if (failures.size < 9 && failures.get(kind) < 4) console.log(`WRONG: ${what} ${data.length < 400 ? data.toString("hex") : `${data.length} bytes`}`);
+    const kind = what.slice(0, 70), n = (failures.get(kind) ?? 0) + 1;
+    failures.set(kind, n);
+    if (failures.size > 8 || n > 3) return;
+    console.log(`WRONG: ${what} ${data.length < 400 ? data.toString("hex") : `${data.length} bytes`}`);
+    if (process.env.KEEP) writeFileSync(join(process.env.KEEP, `${failures.size}-${n}`), data);
 }
 export function finish() {
     for (const [what, n] of failures) console.log(`${n} times wrong: ${what}`);
