@@ -21,7 +21,7 @@ PROMISE(needs(n >= 0 && n < 1 << 16 && object(data, n)) writes() gives(!returned
 /* Look at a segment in front of the first scan. Its n bytes begin at `start`. */
 void take_jpeg_data(JpegData *d, int marker, const uint8_t *file, uint32_t start, int n)
 PROMISE(
-	needs(object(d, sizeof(*d)) && n >= 0 && n < 1 << 16 && object(file, (size_t) start + n))
+	needs(object(d, sizeof(*d)) && n >= 0 && n < 1 << 16 && object(file, (uint64_t) start + n))
 	writes(*d)
 );
 

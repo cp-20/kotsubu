@@ -124,19 +124,27 @@ typedef struct {
 /* The coefficients of a file, and what they mean */
 typedef struct {
 	int fine;                      /* no complaints */
-	int components;
+	int components, w, h;
+	int most;                      /* the largest sample */
+	uint16_t *lossless;            /* all samples of such a file instead */
+	int restarts;
 	J_COLOR_SPACE space;
 	int adobe;
 	struct {
 		int w, h;                  /* in blocks */
+		int right, below;          /* columns and rows of the picture for a sample */
 		JCOEF *blocks;
 		uint16_t quant[64];
 	} component[4];
 } Reference;
 
+/* The last complaint */
+static char complaint[JMSG_LENGTH_MAX];
+
 static void
 give_up(j_common_ptr c)
 {
+	c->err->format_message(c, complaint);
 	longjmp(((Errors *) c->err)->stop, 1);
 }
 
@@ -170,7 +178,33 @@ drop_reference(Reference *r)
 {
 	for (int i = 0; i < 4; i++)
 		free(r->component[i].blocks);
+	free(r->lossless);
 	memset(r, 0, sizeof(*r));
+}
+
+/* libjpeg repeats samples of lossless files if there are fewer of them. */
+static void
+read_lossless(Reference *r, struct jpeg_decompress_struct *c)
+{
+	const size_t row = (size_t) c->image_width * c->num_components;
+	uint16_t *const samples = r->lossless = malloc(row * c->image_height * sizeof(*samples));
+	c->out_color_space = c->jpeg_color_space;
+	jpeg_start_decompress(c);
+	while (c->output_scanline < c->image_height) {
+		uint16_t *const out = samples + row * c->output_scanline;
+		if (c->data_precision > 12)
+			jpeg16_read_scanlines(c, &(J16SAMPROW) { out }, 1);
+		else if (c->data_precision > 8)
+			jpeg12_read_scanlines(c, &(J12SAMPROW) { (J12SAMPLE *) out }, 1);
+		else {
+			jpeg_read_scanlines(c, &(JSAMPROW) { (JSAMPLE *) out }, 1);
+			for (size_t i = row; i--;)
+				out[i] = ((const uint8_t *) out)[i];
+		}
+	}
+	/* Damaged files can have larger ones. */
+	for (size_t i = 0; i < row * c->image_height; i++)
+		samples[i] &= (1 << c->data_precision) - 1;
 }
 
 static void
@@ -188,14 +222,24 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 	jpeg_create_decompress(&c);
 	jpeg_mem_src(&c, file, size);
 	jpeg_read_header(&c, TRUE);
-	if (c.data_precision != 8 || c.num_components > 4 || c.num_components == 2 || c.master->lossless)
+	if (c.num_components > 4 || c.num_components == 2)
 		give_up((j_common_ptr) &c);
-	jvirt_barray_ptr *const arrays = jpeg_read_coefficients(&c);
+	jvirt_barray_ptr *arrays = NULL;
+	if (c.master->lossless)
+		read_lossless(r, &c);
+	else
+		arrays = jpeg_read_coefficients(&c);
 	r->components = c.num_components;
+	r->w = c.image_width;
+	r->h = c.image_height;
+	r->restarts = c.restart_interval;
+	r->most = (1 << c.data_precision) - 1;
 	r->space = c.jpeg_color_space;
 	r->adobe = c.saw_Adobe_marker;
-	for (int i = 0; i < r->components; i++) {
+	for (int i = 0; arrays && i < r->components; i++) {
 		const jpeg_component_info *const info = &c.comp_info[i];
+		r->component[i].right = c.max_h_samp_factor / info->h_samp_factor;
+		r->component[i].below = c.max_v_samp_factor / info->v_samp_factor;
 		const int w = info->width_in_blocks, h = info->height_in_blocks;
 		r->component[i].w = w;
 		r->component[i].h = h;
@@ -220,6 +264,7 @@ static struct {
 	const uint8_t *file;
 	size_t size;
 	int exact;                     /* compare samples, not only coefficients */
+	int deep;                      /* compare pixels, see compare_deep() */
 	int lossless;                  /* the result */
 	int known;                     /* `shortened` is set */
 	uint64_t shortened[4];
@@ -230,6 +275,15 @@ static struct {
 } view;
 
 static Error errors, file_errors;     /* of samples, and the averages of files */
+
+/* The marker behind this one and its segment */
+static size_t
+next_segment(const uint8_t *p, size_t at, size_t size)
+{
+	const int scan = p[at + 1] == 0xda;
+	at += p[at + 1] == 0xff ? 1 : p[at + 1] == 1 ? 2 : 2 + read16(p + at + 2);
+	return scan || at + 1 >= size || p[at] != 0xff || (p[at + 1] & 0xf8) == 0xd0 || !p[at + 1] ? skip_scan(p, smaller(at, size), size) : at;
+}
 
 /* Lossy results may do without the scans which have the last bits, if the
  * quantization steps are small. The transform keeps the sum of all squares, so
@@ -247,21 +301,12 @@ find_shortened(void)
 			if (k / 8 < n && k % 8 < n)
 				squares[i] += step * step;
 		}
-	for (size_t at = 2; r->progressive && at + 12 < view.size && p[at] == 0xff && p[at + 1] != 0xd9;) {
+	for (size_t at = skip_scan(p, 2, view.size); r->progressive && at + 12 < view.size && p[at] == 0xff && p[at + 1] != 0xd9; at = next_segment(p, at, view.size)) {
 		const uint8_t *const scan = p + at + 4;
-		if (p[at + 1] == 0xff) {
-			at++;
-			continue;
-		}
-		const int found = p[at + 1] == 0xda;
-		at += 2 + read16(p + at + 2);
-		if (!found)
-			continue;
-		for (int i = 0; i < r->components; i++)
+		for (int i = 0; p[at + 1] == 0xda && i < r->components; i++)
 			if (scan[0] == 1 && scan[1] == r->component[i].id && scan[5] >> 4 == 1 && !view.lossless && squares[i] <= 128)
 				for (int k = scan[3]; k && k <= scan[4] && k < 64; k++)
 					view.shortened[i] |= (uint64_t) 1 << zigzag[k];
-		at = skip_scan(p, at, view.size);
 	}
 	view.known = 1;
 }
@@ -422,10 +467,111 @@ see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end
 			compare_sample(rows[(y - first) * stride + x], sample(i, x, y), 0);
 }
 
+/* ---- Pictures with more than 8 bits, or with unusual sampling factors ---- */
+
+/* Sample x, y of component i. n: the size of its blocks. Halves can be rounded in another
+ * way if columns and rows are exchanged, so they are here, too, like in the reader. */
+static int
+deep_sample_at(int i, int x, int y, int n)
+{
+	static struct { const JCOEF *block; int n; uint64_t shortened; uint16_t samples[64]; } last;
+	const JCOEF *const block = view.want->component[i].blocks + 64 * (y / n * view.want->component[i].w + x / n);
+	if (last.block != block || last.n != n || last.shortened != view.shortened[i]) {
+		int16_t levels[64];
+		for (int k = 0; k < 64; k++)
+			levels[k % 8 * 8 + k / 8] = coefficient(i, block, k);
+		uint16_t steps[64];
+		for (int k = 0; k < 64; k++)
+			steps[k % 8 * 8 + k / 8] = view.want->component[i].quant[k];
+		last.block = block;
+		last.n = n;
+		last.shortened = view.shortened[i];
+		wide_samples(levels, steps, 8, n, view.want->most, last.samples);
+	}
+	return last.samples[x % n * n + y % n];
+}
+
+/* The sample of component i for a pixel, in whole numbers. Those of colors with half as many
+ * are interpolated like in libjpeg. size: samples for a block of 8 x 8 pixels */
+static int
+deep_value(int i, int x, int y, int size)
+{
+	const Reference *const r = view.want;
+	if (r->lossless)
+		return r->lossless[((size_t) y * r->w + x) * r->components + i];
+	/* Colors can have larger blocks instead. */
+	int right = r->component[i].right, below = r->component[i].below, n = size;
+	while (n < 8 && right % 2 == 0 && below % 2 == 0) {
+		right /= 2;
+		below /= 2;
+		n *= 2;
+	}
+	const int all_w = (r->w * size + 7) / 8, all_h = (r->h * size + 7) / 8;
+	const int w = view.reader->component[i].width, h = view.reader->component[i].height;
+	const int u = x / right, v = y / below;
+	view.wrong += w < (all_w + right - 1) / right || h < (all_h + below - 1) / below;
+	const int near = deep_sample_at(i, smaller(u, w - 1), smaller(v, h - 1), n);
+	if (right > 2 || below > 2)
+		return near;
+	const int next_u = right == 1 ? u : x & 1 ? smaller(u + 1, w - 1) : u ? u - 1 : 0;
+	const int next_v = below == 1 ? v : y & 1 ? smaller(v + 1, h - 1) : v ? v - 1 : 0;
+	const int beside = deep_sample_at(i, next_u, v, n), above = deep_sample_at(i, u, next_v, n);
+	if (right == 2 && below == 2)
+		return (9 * near + 3 * beside + 3 * above + deep_sample_at(i, next_u, next_v, n) + (x & 1 ? 7 : 8)) >> 4;
+	return right == 2 ? (3 * near + beside + 1 + (x & 1)) >> 2 : below == 2 ? (3 * near + above + 1 + (y & 1)) >> 2 : near;
+}
+
+/* Whether this is the nearest level. Both neighbours of a half are. */
+static int
+is_nearest(int got, double want)
+{
+	return fabs(got - fmin(fmax(want, 0), 255)) <= 0.502;
+}
+
+/* Their pixels are the nearest ones to the exact color of samples in whole numbers. */
+static void
+compare_deep(const JpegReader *r, const uint8_t *out)
+{
+	const Reference *const want = view.want;
+	const int size = want->lossless ? 8 : r->lines / r->most_v, count = want->components;
+	if (!view.known)
+		find_shortened();
+	for (int y = 0; y < r->out_h; y++)
+		for (int x = 0; x < r->out_w; x++, out += 4) {
+			double v[4], unit = 255. / want->most;
+			for (int i = 0; i < count; i++)
+				v[i] = deep_value(i, x, y, size) * unit;
+			if (count == 1)
+				v[1] = v[2] = v[0];
+			else if (want->space == JCS_YCbCr || want->space == JCS_YCCK) {
+				const double light = v[0], middle = (want->most + 1) / 2 * unit, blue = v[1] - middle, red = v[2] - middle;
+				v[0] = light + 1.402 * red;
+				v[1] = light - 0.114 * 1.772 / 0.587 * blue - 0.299 * 1.402 / 0.587 * red;
+				v[2] = light + 1.772 * blue;
+			}
+			int fine = out[3] == 255;
+			for (int i = 0; i < 3; i++) {
+				const int got = out[2 - i];
+				if (count < 4) {
+					fine &= is_nearest(got, v[i]);
+					continue;
+				}
+				/* Inks and black are levels before they are multiplied. */
+				const int black = want->adobe ? floor(v[3] + 0.5) : 255 - floor(v[3] + 0.5);
+				const double light = (want->space == JCS_YCCK) == want->adobe ? 255 - v[i] : v[i];
+				int same = 0;
+				for (int level = 0; level < 256; level++)
+					same |= is_nearest(level, light) && got == (level * black + 127) / 255;
+				fine &= same;
+			}
+			view.wrong += !fine;
+		}
+}
+
 /* Read a block of the given part of an MCU, one code after the other. Returns
  * the bit behind it, or 0 if it's wrong. */
 static uint32_t
-plain_block(uint32_t bit, int part, int *change)
+block_behind(uint32_t bit, int part, int *change)
 {
 	uint32_t e = long_dc(dc_of(part), lane_bits(bit));
 	if (!e)
@@ -453,7 +599,7 @@ marker_follows(uint32_t bit, uint32_t mark)
 	int change;
 	uint32_t part = 0;
 	while (part < lanes.parts && bit && bit <= lanes.mark[mark] * 8)
-		bit = plain_block(bit, part++, &change);
+		bit = block_behind(bit, part++, &change);
 	return part < lanes.parts || !bit || bit > lanes.mark[mark] * 8;
 }
 
@@ -491,7 +637,7 @@ see_lanes(int found, uint32_t bit, int passed)
 			int change;
 			if (bit_of(lane_lists[s->list + i]) != bit)
 				wrong = "a block doesn't start here";
-			else if (!(bit = plain_block(bit, i % lanes.parts, &change)) || bit > stop)
+			else if (!(bit = block_behind(bit, i % lanes.parts, &change)) || bit > stop)
 				wrong = "this is no block";
 			else {
 				const int16_t got = (lane_lists[s->list + i + 1] >> AT_SUM) - (lane_lists[s->list + i] >> AT_SUM);
@@ -517,14 +663,11 @@ see_lanes(int found, uint32_t bit, int passed)
 
 /* ---- One file ---- */
 
-/* Files of a rare kind need another reader. */
-enum State { USUAL, RARE, DAMAGED };
-
 typedef struct {
 	uint8_t *data;
 	unsigned long size;
 	int w, h;
-	enum State state;
+	int damaged;
 	int made_up;                   /* The coefficients don't come from a picture. */
 } File;
 
@@ -532,11 +675,12 @@ typedef struct {
 	int status, incomplete;
 	int skipped;                   /* some scans, which can be damaged */
 	int bands;                     /* not all coefficients at once */
+	int arithmetic, deep;          /* see JpegReader */
 	uint8_t *data;
 	size_t size;
 } Result;
 
-static long files, accepted, refused, by_planes, in_bands, sizes[9];
+static long files, accepted, arithmetic, deep, by_planes, in_bands, sizes[9];
 
 /* The result has to be the same for any limits of the lanes, and without them. */
 static void
@@ -585,6 +729,8 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 	}
 	out.bands = r->kept != NULL;
 	in_bands += out.bands;
+	out.arithmetic = r->arithmetic;
+	out.deep = r->started && r->deep;
 	for (int i = 0; r->started && i < r->components; i++)
 		out.skipped |= r->progressive && !r->component[i].scale;
 	for (int i = 0; i < MOST_SCANS; i++)
@@ -608,6 +754,8 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 		out.incomplete = r->rows != img.height;
 		img.frame = NULL;
 	}
+	if (view.deep && out.deep && !out.status && !out.incomplete)
+		compare_deep(r, out.data);
 	for (int i = 0; i < 4; i++) {
 		free(view.model[i]);
 		view.model[i] = NULL;
@@ -634,7 +782,6 @@ check(const char *name, const File *f, int w, int h)
 {
 	const uint8_t *const file = f->data;
 	const size_t size = f->size;
-	const enum State state = f->state;
 	Reference want;
 	read_reference(&want, file, size);
 	/* Lossy WebP and JPEG files get planes, all others pixels. */
@@ -643,7 +790,9 @@ check(const char *name, const File *f, int w, int h)
 		.lossless = kind == 1, .whole_colors = kind > 3 && some(2) };
 	view.want = &want;
 	/* Made up samples would be far out of range. */
-	view.exact = state != DAMAGED && !f->made_up;
+	view.exact = !f->damaged && !f->made_up;
+	/* Damage can move restart markers to places where libjpeg forgets them. */
+	view.deep = want.fine && !(f->damaged && want.lossless && want.restarts);
 	view.lossless = img.lossless || img.target == PNG_OUT;
 	view.wrong = 0;
 	const Error before = errors;
@@ -652,20 +801,23 @@ check(const char *name, const File *f, int w, int h)
 		add_error(&file_errors, sqrt((errors.squares - before.squares) / (errors.count - before.count)));
 	files++;
 	accepted += !whole.status;
-	refused += whole.status == JPEG_RARE;
-	if (state != DAMAGED && whole.status != (state == RARE ? JPEG_RARE : 0))
+	arithmetic += !whole.status && whole.arithmetic;
+	deep += !whole.status && whole.deep;
+	if (!f->damaged && whole.status)
 		fail("%s: status %d", name, whole.status);
 	if (!whole.status && whole.incomplete)
 		fail("%s: rows are missing", name);
-	if (!whole.status && !want.fine && !whole.skipped)
-		fail("%s: libjpeg finds an error", name);
+	/* A segment for arithmetic coding doesn't matter in other files, and a component without
+	 * a scan is gray. */
+	if (!whole.status && !want.fine && !whole.skipped && (whole.arithmetic || !strstr(complaint, "DAC")) && !strstr(complaint, "virtual array"))
+		fail("%s: libjpeg finds an error: %s", name, complaint);
 	/* When libjpeg finds these bytes, it starts a block again, but keeps the
 	 * coefficients that it has written. */
 	if (!whole.status && want.fine && view.wrong && !has_long_marker(file, size))
 		fail("%s: %ld coefficients or samples are different", name, view.wrong);
 
 	/* Even for damaged files */
-	view.exact = 0;
+	view.exact = view.deep = 0;
 	const Result lanes = convert(file, size, img, 1, 0, 0);
 	if (lanes.status != whole.status)
 		fail("%s: status %d with lanes, not %d", name, lanes.status, whole.status);
@@ -673,9 +825,9 @@ check(const char *name, const File *f, int w, int h)
 		fail("%s: different with lanes", name);
 
 	/* A stream cannot know which scans to skip, so it can find more errors. It
-	 * needs all coefficients. */
+	 * needs all coefficients. Files with arithmetic coding are never streams. */
 	const Result parts = convert(file, size, img, 1, 1, 0);
-	if (parts.status != whole.status && !((whole.skipped || whole.bands) && parts.status))
+	if (parts.status != whole.status && !((whole.skipped || whole.bands || whole.arithmetic) && parts.status))
 		fail("%s: status %d as a stream, not %d", name, parts.status, whole.status);
 	else if (!parts.status && (parts.size != whole.size || memcmp(parts.data, whole.data, whole.size)))
 		fail("%s: different as a stream", name);
@@ -694,19 +846,35 @@ check(const char *name, const File *f, int w, int h)
 
 /* ---- Files ---- */
 
+enum { MOST_INFO = 4 * 64 + 60 };
+
+/* Add n bytes to a new file. Its memory grows to powers of two. */
+static void
+append(File *f, const void *p, size_t n)
+{
+	size_t room = 1;
+	while (room < f->size + n)
+		room *= 2;
+	if (!f->data || f->size <= room / 2)
+		f->data = realloc(f->data, room);
+	memcpy(f->data + f->size, p, n);
+	f->size += n;
+}
+
 /* Send bits and frequencies in a random order. Returns the number of scans. */
 static int
-choose_scans(jpeg_scan_info scans[64], int components)
+choose_scans(jpeg_scan_info scans[MOST_INFO], int components)
 {
 	jpeg_scan_info *s = scans;
-	const int low = some(3), together = components == 1 || some(2), unfinished = !some(12);
+	/* Some have a scan for each coefficient. */
+	const int low = some(3), together = components == 1 || some(2), unfinished = !some(12), single = !some(12);
 	for (int i = 0; i < (together ? 1 : components); i++)
 		*s++ = (jpeg_scan_info) { together ? components : 1, { i, 1, 2, 3 }, 0, 0, 0, low };
 	int lows[4];
 	for (int i = 0; i < components; i++) {
 		lows[i] = some(4);
 		for (int first = 1, last; first < 64; first = last + 1) {
-			last = some(3) && s - scans < 20 ? first + (int) some(64 - first) : 63;
+			last = single ? first : some(3) && s - scans < 20 ? first + (int) some(64 - first) : 63;
 			*s++ = (jpeg_scan_info) { 1, { i }, first, last, 0, lows[i] };
 		}
 	}
@@ -790,15 +958,15 @@ draw(uint8_t *p, int w, int h, int channels, enum Kind kind)
 				}
 }
 
-/* Coefficients as pictures seldom have them. most: bits of a value, or 0 for
- * almost none. run: up to as many zeros between them, or 64 for any number,
- * often up to the end */
+/* Coefficients as pictures seldom have them. first: the largest first one. most: bits of
+ * a value, or 0 for almost none. run: up to as many zeros between them, or 64 for any
+ * number, often up to the end */
 static void
-make_block(JCOEF *block, int most, int run)
+make_block(JCOEF *block, int first, int most, int run)
 {
 	memset(block, 0, 64 * sizeof(*block));
 	if (most || !some(100))
-		block[0] = (int) some(2047) - 1023;
+		block[0] = (int) some(2 * first + 1) - first;
 	if (!most || !some(8))
 		return;
 	/* None of some blocks are zero, or only the last one isn't. */
@@ -827,13 +995,68 @@ make_blocks(struct jpeg_compress_struct *c)
 	}
 	jpeg_write_coefficients(c, arrays);
 	/* The kind can change below some row. */
-	const int most[2] = { some(11), some(3) ? 0 : some(11) }, run = some(2) ? 64 : some(8), top = some(2) ? 1 + some(20) : 100;
+	const int bits = c->data_precision + 2, first = (1 << bits) - 1;
+	const int most[2] = { some(bits + 1), some(3) ? 0 : some(bits + 1) }, run = some(2) ? 64 : some(8), top = some(2) ? 1 + some(20) : 100;
 	for (int i = 0; i < c->num_components; i++)
 		for (int y = 0; y < h[i]; y++) {
 			const JBLOCKROW row = *c->mem->access_virt_barray((j_common_ptr) c, arrays[i], y, 1, TRUE);
 			for (int x = 0; x < w[i]; x++)
-				make_block(row[x], most[y >= top * c->comp_info[i].v_samp_factor], run);
+				make_block(row[x], first, most[y >= top * c->comp_info[i].v_samp_factor], run);
 		}
+}
+
+/* Sampling factors of the first three components. In some files, colors have more samples. */
+enum { USUAL_FACTORS = 9, ALL_FACTORS = 20 };
+static const uint8_t factors[ALL_FACTORS][6] = {
+	{ 2, 2, 1, 1, 1, 1 }, { 2, 2, 1, 1, 1, 1 }, { 2, 1, 1, 1, 1, 1 }, { 1, 2, 1, 1, 1, 1 }, { 1, 1, 1, 1, 1, 1 },
+	{ 2, 2, 2, 1, 1, 2 }, { 2, 2, 1, 2, 1, 2 }, { 2, 1, 2, 1, 1, 1 }, { 2, 1, 1, 1, 2, 1 },
+	{ 4, 1, 1, 1, 1, 1 }, { 1, 4, 1, 1, 1, 1 }, { 4, 2, 1, 1, 1, 1 }, { 4, 1, 2, 1, 2, 1 }, { 3, 1, 1, 1, 1, 1 }, { 1, 3, 1, 1, 1, 1 },
+	{ 3, 2, 1, 1, 1, 1 }, { 1, 1, 2, 2, 1, 1 }, { 1, 2, 2, 2, 1, 1 }, { 1, 1, 1, 1, 4, 1 }, { 1, 1, 2, 1, 1, 2 },
+};
+
+/* Choose some, also for black, which often has as few samples as a color. An MCU has up to
+ * ten blocks. */
+static void
+choose_factors(int channels, int h[4], int v[4])
+{
+	int blocks;
+	do {
+		const uint8_t *const f = factors[some(some(3) ? USUAL_FACTORS : ALL_FACTORS)];
+		const int black = some(2);
+		blocks = 0;
+		for (int i = 0; i < channels; i++) {
+			const int k = i < 3 ? i : black;
+			h[i] = channels > 1 ? f[2 * k] : 1 + (int) some(4);
+			v[i] = channels > 1 ? f[2 * k + 1] : 1 + (int) some(4);
+			blocks += h[i] * v[i];
+		}
+	} while (channels > 1 && blocks > 10);
+}
+
+/* Arithmetic coding, with other limits than the usual ones for its places */
+static void
+use_arithmetic_coding(struct jpeg_compress_struct *c)
+{
+	c->arith_code = TRUE;
+	for (int i = 0; some(2) && i < 4; i++) {
+		c->arith_dc_U[i] = some(16);
+		c->arith_dc_L[i] = some(c->arith_dc_U[i] + 1);
+		c->arith_ac_K[i] = 1 + some(63);
+	}
+}
+
+static void
+write_row(struct jpeg_compress_struct *c, uint8_t *row, int n)
+{
+	if (c->data_precision == 8) {
+		jpeg_write_scanlines(c, &(JSAMPROW) { row }, 1);
+		return;
+	}
+	J12SAMPLE *const deep = malloc(n * sizeof(*deep));
+	for (int i = 0; i < n; i++)
+		deep[i] = row[i] * 4095 / 255;
+	jpeg12_write_scanlines(c, &(J12SAMPROW) { deep }, 1);
+	free(deep);
 }
 
 /* A random file, or a large one of the given kind. */
@@ -858,7 +1081,7 @@ make(enum Kind huge)
 	draw(pixels, f.w, f.h, channels, huge ? huge : longest ? DISTANT_BLOCKS : some(5));
 	Errors errors;
 	struct jpeg_compress_struct c;
-	jpeg_scan_info scans[64];
+	jpeg_scan_info scans[MOST_INFO];
 	start_errors(&errors);
 	c.err = &errors.manager;
 	if (setjmp(errors.stop)) {
@@ -871,16 +1094,16 @@ make(enum Kind huge)
 	c.image_height = f.h;
 	c.input_components = channels;
 	c.in_color_space = channels == 4 ? JCS_CMYK : channels == 3 ? JCS_RGB : JCS_GRAYSCALE;
+	if (!huge && !longest && !some(12))
+		c.data_precision = 12;
 	jpeg_set_defaults(&c);
 	jpeg_set_quality(&c, longest ? 100 : some(4) ? 40 + some(61) : 1 + some(100), some(2));
-	c.optimize_coding = !longest && some(2);
+	c.optimize_coding = c.data_precision > 8 || (!longest && some(2));
 	c.restart_interval = some(3) || huge ? 0 : 1 + some(30);
 	if (longest || (!c.optimize_coding && !some(3)))
 		choose_tables(&c, longest);
-	if (!some(12)) {
-		c.arith_code = TRUE;
-		f.state = RARE;
-	}
+	if (!some(8))
+		use_arithmetic_coding(&c);
 	if (channels == 3 && !some(15))
 		jpeg_set_colorspace(&c, JCS_RGB);
 	else if (channels == 4) {
@@ -894,21 +1117,12 @@ make(enum Kind huge)
 		c.write_JFIF_header = FALSE;
 		c.write_Adobe_marker = some(2);
 	}
-	static const uint8_t factors[9][6] = {
-		{ 2, 2, 1, 1, 1, 1 }, { 2, 2, 1, 1, 1, 1 }, { 2, 1, 1, 1, 1, 1 }, { 1, 2, 1, 1, 1, 1 }, { 1, 1, 1, 1, 1, 1 },
-		{ 2, 2, 2, 1, 1, 2 }, { 2, 2, 1, 2, 1, 2 }, { 2, 1, 2, 1, 1, 1 }, { 4, 1, 1, 1, 1, 1 },
-	};
-	const int sampling = some(9);
-	/* Black has all samples, or as few as a color. An MCU has up to ten blocks. */
-	const int blocks = factors[sampling][2] * factors[sampling][3] + factors[sampling][4] * factors[sampling][5];
-	const int black = 2 * factors[sampling][0] * factors[sampling][1] + blocks > 10 || some(2);
+	int across[4], down[4];
+	choose_factors(channels, across, down);
 	for (int i = 0; i < channels; i++) {
-		const int k = i < 3 ? i : black;
-		c.comp_info[i].h_samp_factor = channels > 1 ? factors[sampling][2 * k] : 1 + (int) some(2);
-		c.comp_info[i].v_samp_factor = channels > 1 ? factors[sampling][2 * k + 1] : 1 + (int) some(2);
+		c.comp_info[i].h_samp_factor = across[i];
+		c.comp_info[i].v_samp_factor = down[i];
 	}
-	if (channels > 1 && sampling == 8)
-		f.state = RARE;
 	const int order = huge ? 0 : longest ? 4 : some(5);
 	if (order == 0)
 		jpeg_simple_progression(&c);
@@ -943,10 +1157,8 @@ make(enum Kind huge)
 		jpeg_write_icc_profile(&c, pixels, 1 + some(smaller(f.w * f.h, 300)));
 	if (!some(6))
 		jpeg_write_marker(&c, JPEG_COM, (const uint8_t *) "comment", 7);
-	while (!f.made_up && c.next_scanline < c.image_height) {
-		JSAMPROW row = pixels + (size_t) c.next_scanline * f.w * channels;
-		jpeg_write_scanlines(&c, &row, 1);
-	}
+	while (!f.made_up && c.next_scanline < c.image_height)
+		write_row(&c, pixels + (size_t) c.next_scanline * f.w * channels, f.w * channels);
 	jpeg_finish_compress(&c);
 	jpeg_destroy_compress(&c);
 	free(pixels);
@@ -958,6 +1170,164 @@ make(enum Kind huge)
 			f.data[f.size++] = some(256);
 	}
 	return f;
+}
+
+/* Whether a frame with blocks starts here */
+static int
+is_frame(int marker)
+{
+	return (marker >= 0xc0 && marker <= 0xc2) || marker == 0xc9 || marker == 0xca;
+}
+
+/* ---- Lossless files ----
+ *
+ * libjpeg writes only some of them, so this is an encoder of its own. */
+
+/* The bits at the end of a new file, less than 8 */
+typedef struct {
+	File file;
+	uint64_t bits;
+	int count;
+} Writer;
+
+static void
+write_bits(Writer *w, uint32_t bits, int n)
+{
+	w->bits = w->bits << n | (bits & ((1ull << n) - 1));
+	for (w->count += n; w->count >= 8; w->count -= 8) {
+		const uint8_t p[2] = { w->bits >> (w->count - 8) };
+		append(&w->file, p, p[0] == 0xff ? 2 : 1);
+	}
+}
+
+/* Fill the last byte with ones. */
+static void
+end_bits(Writer *w)
+{
+	write_bits(w, 127, 7);
+	w->count = 0;
+}
+
+typedef struct {
+	int h, v, w;                   /* factors, and the samples of a row with whole MCUs */
+	uint16_t *samples;
+} Channel;
+
+/* The sample that is expected here (T.81, H.1.2). start: whether nothing is known yet */
+static int
+expected(const Channel *c, int x, int y, int start, int predictor, int middle)
+{
+	const uint16_t *const p = c->samples + y * c->w + x;
+	if (start)
+		return x ? p[-1] : middle;
+	if (!x)
+		return p[-c->w];
+	const int a = p[-1], b = p[-c->w], between = p[-c->w - 1];
+	switch (predictor) {
+	case 1: return a;
+	case 2: return b;
+	case 3: return between;
+	case 4: return a + b - between;
+	case 5: return a + ((b - between) >> 1);
+	case 6: return b + ((a - between) >> 1);
+	default: return (a + b) >> 1;
+	}
+}
+
+/* A scan with n channels. rows: rows of MCUs between restart markers, or 0 */
+static void
+write_lossless_scan(Writer *w, const Channel *c, int n, int across, int down, int predictor, int middle, int rows, const JHUFF_TBL *t)
+{
+	uint16_t code[17];
+	uint8_t bits[17];
+	for (int length = 1, next = 0, i = 0; length <= 16; length++, next <<= 1)
+		for (int k = 0; k < t->bits[length]; k++, i++) {
+			code[t->huffval[i]] = next++;
+			bits[t->huffval[i]] = length;
+		}
+	for (int row = 0; row < down; row++) {
+		if (rows && row && row % rows == 0) {
+			end_bits(w);
+			append(&w->file, (const uint8_t[]) { 0xff, 0xd0 + (row / rows - 1) % 8 }, 2);
+		}
+		const int first = rows ? row % rows == 0 : !row;
+		for (int x = 0; x < across; x++)
+			for (int i = 0; i < n; i++) {
+				const int h = n > 1 ? c[i].h : 1, v = n > 1 ? c[i].v : 1;
+				for (int k = 0; k < h * v; k++) {
+					const int u = x * h + k % h, y = row * v + k / h;
+					const int16_t change = c[i].samples[y * c[i].w + u] - expected(&c[i], u, y, first && k < h, predictor, middle);
+					const int size = change ? 32 - __builtin_clz(abs(change)) : 0;
+					write_bits(w, code[size], bits[size]);
+					if (size && size < 16)
+						write_bits(w, change - (change < 0), size);
+				}
+			}
+	}
+	end_bits(w);
+}
+
+static File
+make_lossless(void)
+{
+	Writer w = { .file = { .w = 1 + some(80), .h = 1 + some(60) } };
+	File *const f = &w.file;
+	const int n = some(4) ? 3 : some(2) ? 4 : 1, depth = 2 + some(15), shift = some(3) ? 0 : some(depth), predictor = 1 + some(7), together = n == 1 || some(2);
+	const int rows = some(3) ? 0 : 1 + some(5), top = 1 << (depth - shift), noise = some(3) ? 1 + some(smaller(top, 20)) : top;
+	int h[4], v[4], most_h = 1, most_v = 1;
+	choose_factors(n, h, v);
+	for (int i = 0; i < n; i++) {
+		if (some(2))
+			h[i] = v[i] = 1;
+		most_h = larger(most_h, h[i]);
+		most_v = larger(most_v, v[i]);
+	}
+	for (int i = 0; i < n; i++)
+		if (most_h % h[i] || most_v % v[i])
+			h[i] = v[i] = 1;
+	const int across = (f->w + most_h - 1) / most_h, down = (f->h + most_v - 1) / most_v;
+	append(f, "\377\330", 2);
+	/* The space of the colors */
+	const int space = some(3);
+	if (space == 0)
+		append(f, "\377\340\0\020JFIF\0\1\1\0\0\1\0\1\0\0", 18);
+	else if (space == 1)
+		append(f, (const uint8_t[]) { 0xff, 0xee, 0, 14, 'A', 'd', 'o', 'b', 'e', 0, 0, 0, 0, 0, 0, n == 1 ? 0 : some(2) * (n - 2) }, 16);
+	append(f, (const uint8_t[]) { 0xff, 0xc3, 0, 8 + 3 * n, depth, 0, f->h, 0, f->w, n }, 10);
+	const uint8_t *const ids = (const uint8_t *) (some(4) ? "\1\2\3\4" : "RGBK");
+	for (int i = 0; i < n; i++)
+		append(f, (const uint8_t[]) { ids[i], h[i] << 4 | v[i], 0 }, 3);
+	uint8_t symbols[17];
+	for (int i = 0; i < 17; i++)
+		symbols[i] = i;
+	JHUFF_TBL codes = { 0 };
+	choose_codes(&codes, 17, symbols, some(2));
+	append(f, "\377\304\0\044", 4);
+	append(f, codes.bits, 17);
+	append(f, codes.huffval, 17);
+	Channel c[4];
+	for (int i = 0; i < n; i++) {
+		c[i] = (Channel) { h[i], v[i], across * h[i], calloc(across * h[i] * down * v[i], 2) };
+		for (int k = 0; k < c[i].w * down * v[i]; k++)
+			c[i].samples[k] = k ? (c[i].samples[k - 1] + some(noise)) % top : some(top);
+	}
+	for (int first = 0; first < n; first += together ? n : 1) {
+		const int parts = together ? n : 1;
+		/* A scan of one component has only the samples that the picture needs. */
+		/* libjpeg forgets restart markers inside of a row of whole MCUs. */
+		const int restart = rows * (parts > 1 ? 1 : v[first]);
+		const int wide = parts > 1 ? across : (f->w * h[first] + most_h - 1) / most_h, tall = parts > 1 ? down : (f->h * v[first] + most_v - 1) / most_v;
+		append(f, (const uint8_t[]) { 0xff, 0xdd, 0, 4, restart * wide >> 8, restart * wide }, 6);
+		append(f, (const uint8_t[]) { 0xff, 0xda, 0, 6 + 2 * parts, parts }, 5);
+		for (int i = first; i < first + parts; i++)
+			append(f, (const uint8_t[]) { ids[i], 0 }, 2);
+		append(f, (const uint8_t[]) { predictor, 0, shift }, 3);
+		write_lossless_scan(&w, c + first, parts, wide, tall, predictor, top / 2, restart, &codes);
+	}
+	append(f, "\377\331", 2);
+	for (int i = 0; i < n; i++)
+		free(c[i].samples);
+	return w.file;
 }
 
 /* A quantization table can come as late as the first scan which uses it. Move
@@ -972,7 +1342,7 @@ move_quantization(File *f)
 		const int marker = f->data[at + 1], n = read16(f->data + at + 2) - 2;
 		for (int i = 0; marker == 0xdb && i < n; i += p[i] >> 4 ? 129 : 65)
 			start[p[i] & 3] = at + 4 + i;
-		for (int i = 0; marker >= 0xc0 && marker <= 0xc2 && i < p[5]; i++)
+		for (int i = 0; is_frame(marker) && i < p[5]; i++)
 			table[p[6 + 3 * i]] = p[8 + 3 * i];
 		if (marker == 0xda) {
 			int slot = -1;
@@ -1008,27 +1378,10 @@ static size_t
 find_segment(const File *f, int marker, int others)
 {
 	const uint8_t *const p = f->data;
-	for (size_t at = 2; at + 4 < f->size && p[at] == 0xff && p[at + 1] != 0xd9;) {
+	for (size_t at = skip_scan(p, smaller(2, f->size), f->size); at + 4 < f->size && p[at] == 0xff && p[at + 1] != 0xd9; at = next_segment(p, at, f->size))
 		if (p[at + 1] == marker && !others--)
 			return at;
-		at += p[at + 1] == 0xff ? 1 : 2 + read16(p + at + 2);
-		if (p[at] != 0xff || (p[at + 1] >= 0xd0 && p[at + 1] <= 0xd7) || !p[at + 1])
-			at = skip_scan(p, at, f->size);
-	}
 	return f->size;
-}
-
-/* Add n bytes to a new file. Its memory grows to powers of two. */
-static void
-append(File *f, const void *p, size_t n)
-{
-	size_t room = 1;
-	while (room < f->size + n)
-		room *= 2;
-	if (!f->data || f->size <= room / 2)
-		f->data = realloc(f->data, room);
-	memcpy(f->data + f->size, p, n);
-	f->size += n;
 }
 
 /* Bytes that mean nothing. Often there are few, and seldom more than the reader
@@ -1043,15 +1396,16 @@ add_rest(File *f)
 }
 
 /* Segments that change nothing. h: the height of the picture, if they are right behind
- * the first scan. */
+ * the first scan. arithmetic: whether the file has this kind of codes */
 static void
-add_empty_segments(File *f, int h)
+add_empty_segments(File *f, int h, int arithmetic)
 {
 	if (h && !some(3))
 		append(f, (const uint8_t[]) { 0xff, 0xdc, 0, 4, h >> 8, h }, 6);
 	if (!some(6))
 		append(f, (const uint8_t[]) { 0xff, some(2) ? 0x01 : 0xd0 + some(8) }, 2);
-	if (!some(6))
+	/* Limits for arithmetic coding */
+	if (!arithmetic && !some(6))
 		append(f, (const uint8_t[]) { 0xff, 0xcc, 0, 4, 0, 0x10 }, 6);
 	if (!some(6))
 		append(f, (const uint8_t[]) { 0xff, 0xfe, 0, 4, 'h', 'i' }, 6);
@@ -1067,8 +1421,9 @@ add_oddities(File *f)
 	const uint8_t *const p = f->data;
 	const int extra = some(3), filled = some(3), segments = some(2), headers = some(2);
 	/* If there is only one scan, all components can have the same name. */
-	const int named = !some(4) && find_segment(f, 0xda, 1) == f->size && find_segment(f, 0xc2, 0) == f->size;
-	int scans = 0, progressive = 0;
+	const int named = !some(4) && find_segment(f, 0xda, 1) == f->size && find_segment(f, 0xc2, 0) == f->size && find_segment(f, 0xca, 0) == f->size;
+	const int arithmetic = find_segment(f, 0xc9, 0) < f->size || find_segment(f, 0xca, 0) < f->size;
+	int scans = 0, needed = 0;     /* whether the end of a scan's header means something */
 	File new = { 0 };
 	append(&new, p, 2);
 	for (size_t at = 2; at < f->size;) {
@@ -1078,10 +1433,11 @@ add_oddities(File *f)
 			continue;
 		}
 		const int marker = p[at + 1], alone = marker >= 0xd0 && marker <= 0xd9;
-		if (!extra && !some(3))
+		/* With arithmetic coding, all bytes in front of a marker count. */
+		if (!extra && !some(3) && !(arithmetic && scans))
 			add_rest(&new);
 		if (segments && (!alone || marker == 0xd9))
-			add_empty_segments(&new, scans == 1 && p[at - 1] != 0xda ? f->h : 0);
+			add_empty_segments(&new, scans == 1 && p[at - 1] != 0xda ? f->h : 0, arithmetic);
 		scans = scans == 1 ? 2 : scans;
 		for (int more = filled || some(3) ? 0 : 1 + some(3); more > 0; more--)
 			append(&new, "\377", 1);
@@ -1089,7 +1445,7 @@ add_oddities(File *f)
 		append(&new, p + at, n);
 		at += n;
 		uint8_t *const data = new.data + to + 4;
-		progressive |= marker == 0xc2 || marker == 0xca;
+		needed |= marker == 0xc2 || marker == 0xc3 || marker == 0xca;
 		if (marker == 0xd9) {
 			append(&new, p + at, f->size - at);
 			break;
@@ -1100,11 +1456,11 @@ add_oddities(File *f)
 			data[11] = data[11] ? 1 + some(255) : 0;
 		if (marker == 0xda) {
 			scans += !scans;
-			if (headers && !progressive)
+			if (headers && !needed)
 				for (int i = 1; i < 4; i++)
 					data[2 * data[0] + i] = some(256);
 		}
-		if (named && marker >= 0xc0 && marker <= 0xc2 && data[5] == 3 && data[6] != 'R')
+		if (named && (is_frame(marker) || marker == 0xc3) && data[5] == 3 && data[6] != 'R')
 			for (int i = 0; i < 3; i++)
 				data[6 + 3 * i] = 1;
 		if (named && marker == 0xda && data[0] == 3 && data[1] != 'R')
@@ -1147,7 +1503,7 @@ damage_table(File *f)
 static void
 damage(File *f)
 {
-	f->state = DAMAGED;
+	f->damaged = 1;
 	for (int i = 1 + some(3); i > 0; i--) {
 		const size_t at = some(f->size), n = 1 + some(8);
 		switch (some(7)) {
@@ -1409,7 +1765,7 @@ expect_same(const char *name, File a, File b, int late)
 		fail("%s: status %d and %d", name, result[0].status, result[2].status);
 	else if (result[0].size != result[2].size || memcmp(result[0].data, result[2].data, result[0].size) || sum[0] != sum[2])
 		fail("%s: another picture", name);
-	if (result[1].status ? !late || result[1].status != JPEG_RARE :
+	if (result[1].status ? !late || result[1].status != JPEG_WHOLE :
 		result[1].size != result[2].size || memcmp(result[1].data, result[2].data, result[1].size) || sum[1] != sum[2])
 		fail("%s: status %d and another picture as a stream", name, result[1].status);
 	for (int i = 0; i < 3; i++)
@@ -1522,9 +1878,26 @@ check_typical_codes(void)
 	free(progressive.data);
 }
 
+/* Factors that don't divide the largest one */
+static void
+check_odd_factors(void)
+{
+	static const uint8_t odd[][3] = { { 0x31, 0x21, 0x11 }, { 0x11, 0x13, 0x12 }, { 0x41, 0x31, 0x31 }, { 0x51, 0x11, 0x11 }, { 0x11, 0x01, 0x11 } };
+	const File f = make_small(3, 3, 0);
+	for (int i = 0; i < 5; i++) {
+		const File other = with(&f, 0, NULL, 0);
+		for (int k = 0; k < 3; k++)
+			other.data[find_segment(&f, 0xc0, 0) + 11 + 3 * k] = odd[i][k];
+		/* The last ones don't exist. */
+		expect_status("odd factors", other, i < 3 ? 415 : 422);
+	}
+	free(f.data);
+}
+
 static void
 check_segments(void)
 {
+	check_odd_factors();
 	for (int i = 0; i < 4; i++) {
 		check_places(3 + (i & 1), i >> 1);
 		check_heights(3 + (i & 1), 3 + (i & 1), i >> 1);
@@ -1549,7 +1922,7 @@ main(int argc, char **argv)
 	check_large_sums();
 	check_segments();
 	for (int i = 0; i < n; i++) {
-		File f = make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
+		File f = i % 16 == 14 || i % 16 == 15 ? make_lossless() : make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
 		if (!some(3))
 			move_quantization(&f);
 		if (!some(3))
@@ -1558,15 +1931,15 @@ main(int argc, char **argv)
 			damage(&f);
 		const int eighths = 1 + some(8), w = choose_side(f.w, eighths), h = choose_side(f.h, eighths);
 		char name[100];
-		snprintf(name, sizeof(name), "round %d, %dx%d to %dx%d%s", i, f.w, f.h, w, h, f.state == DAMAGED ? ", damaged" : f.state == RARE ? ", rare" : "");
+		snprintf(name, sizeof(name), "round %d, %dx%d to %dx%d%s", i, f.w, f.h, w, h, f.damaged ? ", damaged" : "");
 		check(name, &f, w, h);
 		free(f.data);
 	}
 	/* It's 0.29 if all fractions are as frequent. */
 	if (root_mean_square(&file_errors) > 0.33)
 		fail("too many small errors");
-	printf("jpeg: %ld files, %ld accepted, %ld of rare kinds, samples up to %.2f wrong (%.3f on average)\n",
-		files, accepted, refused, errors.most, root_mean_square(&file_errors));
+	printf("jpeg: %ld files, %ld accepted, %ld with arithmetic coding, %ld with deep samples, others up to %.2f wrong (%.3f on average)\n",
+		files, accepted, arithmetic, deep, errors.most, root_mean_square(&file_errors));
 	printf("%ld with planes, %ld in bands; blocks with 1, 2, 4 and 8 samples: %ld %ld %ld %ld; %ld MCUs from lanes in %ld calls\n",
 		by_planes, in_bands, sizes[1], sizes[2], sizes[4], sizes[8], lane_mcus, lane_calls);
 	return finish();

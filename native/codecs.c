@@ -680,7 +680,7 @@ decode_still(Image *img)
 		JpegReader *reader = jpeg_reader_new();
 		const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
 		jpeg_reader_free(reader);
-		if (status != JPEG_RARE)
+		if (status != JPEG_WHOLE)
 			return status;
 		resize_free(img->filter);
 		free_frame(img);

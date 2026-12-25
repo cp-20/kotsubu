@@ -1,5 +1,5 @@
-/* Decode the common kinds of JPEG files, at once or as they arrive:
- * sequential and progressive Huffman coding of samples with eight bits. */
+/* Decode JPEG files, at once or as they arrive. Those with Huffman coding, samples of eight
+ * bits and usual sampling factors are fast. jpeg-rare.h has what others need. */
 #pragma once
 #include "codec.h"
 #include "contracts.h"
@@ -7,8 +7,8 @@
 #include "jpeg-types.h"
 #include "planes.h"
 
-/* Instead of a status: more of the file is necessary, or this reader can't read it */
-enum { JPEG_MORE = 100, JPEG_RARE = 101 };
+/* Instead of a status: more of the file is necessary, or all of it at once */
+enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
 
 /* ---- What a reader knows ---- */
 
@@ -26,6 +26,7 @@ typedef struct {
 	int across, down;              /* blocks with a part of the picture */
 	int width, height;             /* samples with a part of the picture */
 	int stride;                    /* blocks from a row to the next */
+	int right, below;              /* pixels for each sample, across and down */
 	int room;                      /* for planes: rows of samples in memory */
 	/* The coefficients of the rows of MCUs from `base` on: the size of a row of
 	 * blocks, and where the first one is. In progressive files, each is
@@ -37,6 +38,7 @@ typedef struct {
 	int16_t quant[64];
 	int8_t precision[64];          /* bits that are still missing, or -1 for all */
 	unsigned seen;                 /* the first scan with it, or 0 */
+	int shift;                     /* of lossless samples: missing bits */
 } Component;
 
 /* A block of an MCU in the current scan */
@@ -51,11 +53,27 @@ typedef struct {
 	size_t row, row_bytes;         /* the current row of blocks */
 } Part;
 
+/* How likely each decision of arithmetic coding is, and what a decoder knows between two of
+ * them: the registers C and A of T.81, D.2, and how many bits of C are behind A */
+typedef struct {
+	uint32_t code, range;
+	int spare;
+	uint8_t change[4];             /* of each component: how much its last average changed */
+	uint8_t least[4], most[4], low[4];  /* L, U and Kx from the file (F.1.4.4), by table */
+	uint8_t averages[4][64], others[4][256];
+} Arithmetic;
+
+/* Those in front of the current row can be read with the fast functions. */
+enum Coding { USUAL_CODES, PLAIN_CODES, ARITHMETIC_CODES, LOSSLESS_CODES };
+
 /* A scan, and how far it has been read */
 typedef struct {
 	unsigned number;               /* in the file, from 1 on */
+	int coding;                    /* one of those */
+	int predictor;                 /* of lossless files, from 1 to 7 */
 	int parts;
 	int first, last, high, low;    /* its coefficients and their bits */
+	int shift;                     /* of lossless samples: missing bits */
 	int averages;                  /* only these are needed: use average_row() */
 	int mixed;                     /* it needs mixed_first_row() */
 	int across, down;              /* its MCUs */
@@ -76,6 +94,8 @@ typedef struct {
 	int lanes;                     /* use lane_rows() */
 	int lane_loss;                 /* how much longer that took, see lanes_loss() */
 	unsigned ends;                 /* blocks without further coefficients */
+	int fresh;                     /* nothing was read since the last restart marker */
+	Arithmetic arithmetic;
 	size_t pos;                    /* its next byte in the file */
 	Bits bits;
 } Scan;
@@ -83,6 +103,9 @@ typedef struct {
 typedef struct JpegReader {
 	/* The frame */
 	int w, h, components, progressive;
+	int depth;                     /* bits of a sample */
+	int arithmetic, lossless;
+	int deep;                      /* 1 if samples are numbers with 16 bits, see jpeg-rare.h */
 	int most_h, most_v;
 	Component component[4];
 
@@ -91,6 +114,7 @@ typedef struct JpegReader {
 	int exact;                     /* no bits can be left out */
 	int band;                      /* rows of MCUs in memory */
 	int across, down;              /* MCUs of the picture */
+	int lines;                     /* rows of pixels in one of them */
 	int out_w, out_h;
 	int behind;                    /* a row needs samples from the next MCU */
 	int started;                   /* the first scan */
@@ -106,6 +130,7 @@ typedef struct JpegReader {
 	int quant_known;
 	uint16_t quant[4][64];
 	int interval;                  /* MCUs between restart markers, or 0 */
+	uint8_t least[4], most[4], low[4];  /* see Arithmetic */
 	int jfif;
 	int adobe;                     /* the transform of its programs, and 1 */
 	JpegData data;                 /* the orientation and the color profile */
@@ -216,7 +241,7 @@ typedef struct JpegReader {
 #define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input)
 #define SEGMENT_CHANGES(r) FIELDS(r, quant_known, late_profiles), whole((r)->codes)
 #define ALL_SEEN(r) SEEN(r, 0), SEEN(r, 1), SEEN(r, 2), SEEN(r, 3)
-#define SEEN(r, i) FIELDS(&(r)->component[i], quant, seen)
+#define SEEN(r, i) FIELDS(&(r)->component[i], quant, shift)
 /* and its memory. A loop accepts only one place behind each condition. */
 #define MEMORY_CHANGES(r) IF_ANY((r)->coefficients); IF_ANY((r)->kept); IF_ANY((r)->kept_codes); IF_ANY((r)->kept_input); LANE_MEMORY(r)
 #define LANE_MEMORY(r) IF_ANY((r)->lane_memory[0]); IF_ANY((r)->lane_memory[1]); IF_ANY((r)->lane_memory[2])
@@ -272,7 +297,7 @@ PROMISE(
  * start with the first marker. whole: there won't be more. Returns 0 once
  * the result is complete, JPEG_MORE if it isn't, 413 if it is too large, 415 for
  * files of a kind that nobody reads here, and 422 if something is wrong. For
- * JPEG_RARE, read a whole file with this. If it was one, it is of a rare kind.
+ * JPEG_WHOLE, start again with another reader once the whole file is there.
  * Before the end of the file, a status only says that this can't go on.
  * Proof: cases FOR_PLANES */
 int jpeg_reader_push(JpegReader *r, Image *img, int whole)
