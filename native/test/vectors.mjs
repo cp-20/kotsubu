@@ -22,10 +22,10 @@ const tested = {
   }],
   gif: ['Animations of random frames, whose canvases are known', {
     'gif-lzw.h': 'lzw_join lzw_codes lzw_places lzw_copy lzw_batches',
-    'gif-reader.c': 'look_up look_up_group draw_colors copy_span clear_span clear_marks same_colors',
+    'gif-reader.c': 'look_up draw_group draw_colors gif_row copy_span clear_span clear_marks same_colors',
   }],
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
-    'gif-planes.c': 'four_words load_words round_up add_light sum_lines unit_sums add_pairs scaled put_values reduce_columns light_of copy_block pair_rows',
+    'gif-planes.c': 'four_words load_four round_up add_pair add_rows sum_lines find_marks unit_sums add_pairs scaled put_values reduce_columns light_of one_color copy_block pair_rows',
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'copy_group bits_fetch',

@@ -204,14 +204,15 @@ set_pixels(Frame *f, const uint8_t *indices, size_t n)
 }
 
 static void
-draw_indices(uint8_t *p, int w, int h, int colors)
+draw_indices(uint8_t *p, int w, int h, int colors, int key)
 {
-	const int kind = some(4), runs = 1 + some(60);
+	const int kind = some(5), runs = 1 + some(60);
 	int color = 0, left = 0;
 	for (int i = 0; i < w * h; i++) {
 		if (!left--) {
-			color = some(colors);
-			left = kind == 1 ? some(runs) : kind == 2 ? 100000 : 0;
+			/* Most of a recording is transparent, in long runs. */
+			color = kind == 4 && color != key ? key : (int) some(colors);
+			left = kind == 1 ? some(runs) : kind == 2 ? 100000 : kind == 4 ? some(color == key ? 300 : 20) : 0;
 		}
 		p[i] = kind == 3 ? (i % w / 3 + i / w) % colors : i >= w && kind == 1 && some(3) ? p[i - w] : color;
 	}
@@ -293,7 +294,7 @@ put_frame(File *f, int w, int h, const uint32_t *global, int global_depth, int o
 	if (frame.transparent)
 		frame.colors[key] = 0;
 	uint8_t *const indices = malloc(n);
-	draw_indices(indices, at->w, at->h, colors);
+	draw_indices(indices, at->w, at->h, colors, key);
 	frame.data = f->size;
 	compress(f, indices, n, bits);
 	frame.pixels = malloc(4 * n);
@@ -543,7 +544,7 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 500);
 	for (int i = 0; i < n; i++) {
 		char name[100];
-		const int most = i % 15 ? 40 : 400, w = 1 + some(most), h = 1 + some(most), count = 1 + some(6);
+		const int most = i % 15 ? 40 : 400, w = 1 + some(i % 3 ? most : 400), h = 1 + some(most), count = 1 + some(6);
 		const int opaque = some(2), global = some(5) > 0, depth = 1 + some(8);
 		File f = { 0 };
 		Frame list[6];

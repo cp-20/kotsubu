@@ -1965,7 +1965,7 @@ def gif_restore_indices(execute, groups):
     yield from restored(execute, groups, 8)
 
 
-@proof('GIF_ROWS', *((groups, transparent, same) for groups in (1, 2) for transparent in (-1, 0, 7, 255) for same in (0, 1)))
+@proof('GIF_ROWS', *((groups, transparent, same) for groups in (1, 4, 5) for transparent in (-1, 0, 7, 255) for same in (0, 1)))
 def gif_indices(execute, groups, transparent, same):
     """The same as gif_blend() for a canvas of indices"""
     n = 16 * groups
@@ -1978,6 +1978,26 @@ def gif_indices(execute, groups, transparent, same):
         yield from zip(m.read(OUT, n), new)
         for i, marks in enumerate(m.read(LAST, groups, 16)):
             yield marks, marks_of(list(zip(new, m.old))[16 * i:16 * i + 16])
+
+
+@proof('GIF_ROWS', *((*span, transparent, same) for span in ((3, 19), (0, 20), (5, 32), (7, 45), (8, 24)) for transparent in (-1, 7) for same in (0, 1)))
+def gif_index_ends(execute, x, end, transparent, same):
+    """The same for the first and the last 16 pixels from x to `end`, except where they
+    begin or end with a group. Pixels which are the same already don't lose their marks."""
+    n, words = end - x, (end + 15) // 16
+    parts = [i for i in range(n) if x % 16 and i < 16 or end % 16 and i >= n - 16]
+    def prepare(m):
+        m.row, m.old, m.marks = samples(m, 'x', IN, n), samples(m, 'old', OUT + x, n), samples(m, 'mark', LAST, words, 16)
+        m.base = m.old if same else samples(m, 'base', ABOVE + x, n)
+        return OUT, OUT if same else ABOVE, IN, x, end, LAST, transparent
+    for m in execute(prepare):
+        new = [z3.If(i == transparent, below, i) if transparent >= 0 else i for i, below in zip(m.row, m.base)]
+        yield from ((result, new[i] if i in parts else m.old[i]) for i, result in enumerate(m.read(OUT + x, n)))
+        for word, marks in enumerate(m.read(LAST, words, 16)):
+            for bit in range(16):
+                i = 16 * word + bit - x
+                changed = new[i] != m.old[i] if i in parts else z3.BoolVal(False)
+                yield z3.Extract(bit, bit, marks), z3.If(changed, z3.BitVecVal(1, 1), z3.Extract(bit, bit, m.marks[word]))
 
 
 @proof('MARKS', *((rows, end + 1, start, end) for rows in (1, 2, 3, 5, 6, 8, 9, 11) for start, end in ((0, 1), (1, 6), (0, 8), (2, 11), (0, 17), (2, 2))),

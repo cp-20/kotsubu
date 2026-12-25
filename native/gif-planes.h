@@ -118,6 +118,11 @@ PROMISE(
 /* The colors of the last canvas with indices. Reading them needs less time
  * from a constant place. */
 extern uint32_t planes_palette[256];
+/* And the pairs of rows of the current line, if there are not more. That is so
+ * for most reductions. */
+enum { PLANES_FEW = 3 };
+extern RowPair planes_pairs[PLANES_FEW];
+#define PLANES_VARIABLES whole(planes_palette), whole(planes_pairs)
 
 /* Update the planes for a canvas whose changed pixels have marks in this
  * rectangle, see GifFrame. It has an index for each pixel and a palette of
@@ -132,7 +137,7 @@ PROMISE(
 	needs(PRODUCT(p->h, p->w) >= p->w && PRODUCT(p->h, p->w) <= 1 << 26)
 	needs(palette == NULL ? object(canvas, 4 * PRODUCT(p->h, p->w) + 32) : object(palette, 1024) && object(canvas, PRODUCT(p->h, p->w) + 16))
 	needs(IN_CANVAS(changed, p->w, p->h) && PRODUCT(p->h, MARK_WORDS(p->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(p->h, MARK_WORDS(p->w))))
-	writes(whole(p->y), whole(p->marks), whole(planes_palette); IF_ANY(p->sums))
+	writes(whole(p->y), whole(p->marks), PLANES_VARIABLES; IF_ANY(p->sums))
 	gives(IN_CANVAS(returned, p->out_w, p->out_h))
 );
 static inline Vp8Planes

@@ -453,6 +453,12 @@ gif_indices(uint8_t *out, const uint8_t *base, const uint8_t *row, uint16_t *mar
 }
 
 PROVE void
+gif_index_ends(uint8_t *row, const uint8_t *base, const uint8_t *index, int x, int end, uint16_t *marks, int transparent)
+{
+	draw_index_ends(row, base, index, x, end, marks, transparent);
+}
+
+PROVE void
 gif_restore_indices(uint8_t *out, const uint8_t *base, uint16_t *marks, int groups)
 {
 	restore_indices(out, base, groups, marks);

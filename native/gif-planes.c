@@ -48,50 +48,39 @@ PROMISE(
 
 uint32_t planes_palette[256] __attribute__((aligned(16)));
 
-/* The word for byte i of eight indices */
-#define WORD(indices, i) ((const char *) planes_palette + (((i) ? (indices) >> (8 * (i) - 2) : (indices) << 2) & 0x3fc))
-
+/* The words of four indices */
 INLINE vec
-four_words(uint64_t indices, const int i)
+four_words(uint32_t indices)
 {
-	vec v = wasm_v128_load32_zero(WORD(indices, i));
-	v = wasm_v128_load32_lane(WORD(indices, i + 1), v, 1);
-	v = wasm_v128_load32_lane(WORD(indices, i + 2), v, 2);
-	return wasm_v128_load32_lane(WORD(indices, i + 3), v, 3);
+#define WORD(byte) ((const char *) planes_palette + (((byte) ? indices >> (8 * (byte) - 2) : indices << 2) & 0x3fc))
+	vec v = wasm_v128_load32_zero(WORD(0));
+	v = wasm_v128_load32_lane(WORD(1), v, 1);
+	v = wasm_v128_load32_lane(WORD(2), v, 2);
+	return wasm_v128_load32_lane(WORD(3), v, 3);
+#undef WORD
+}
+
+/* Four indices from any address */
+typedef struct {
+	uint32_t all;
+} __attribute__((packed, may_alias)) Four;
+
+/* The words of four pixels, which are words or indices */
+INLINE vec
+load_four(const uint8_t *p, const int indexed)
+{
+	return indexed ? four_words(any_at((const Four *) p).all) : wasm_v128_load(p);
 }
 
 typedef struct {
 	vec v[2];
 } Eight;
 
-/* The words of eight pixels, which are words or indices */
-INLINE Eight
-load_words(const uint8_t *p, const int indexed)
-{
-	if (indexed) {
-		uint64_t n;
-		memcpy(&n, p, 8);
-		return (Eight) { { four_words(n, 0), four_words(n, 4) } };
-	}
-	return (Eight) { { wasm_v128_load(p), wasm_v128_load(p + 16) } };
-}
-
 /* What rounds a sum with this shift, and adds a bit more */
 INLINE vec
 round_up(int more, int shift)
 {
 	return wasm_i32x4_splat((1 << (shift - 1)) + more);
-}
-
-/* Add the brightness of eight pixels of two rows. */
-INLINE void
-add_light(vec sum[2], const vec p[2], const vec q[2], const RowPair *k, int row)
-{
-	if (!k->any[row])
-		return;
-	const vec one = k->light[row][0], other = k->light[row][1];
-	sum[0] = wasm_i32x4_add(sum[0], wasm_i32x4_add(wasm_i32x4_dot_i16x8(p[0], one), wasm_i32x4_dot_i16x8(q[0], other)));
-	sum[1] = wasm_i32x4_add(sum[1], wasm_i32x4_add(wasm_i32x4_dot_i16x8(p[1], one), wasm_i32x4_dot_i16x8(q[1], other)));
 }
 
 /* The canvas, as indices or words */
@@ -125,81 +114,133 @@ PROMISE(
 		start[i] = line_start(between(0, pairs[i >> 1].row[i & 1], p->h - 1), p->h, p->w);
 }
 
-/* Weighted sums of pixels of all rows below a line. This goes through the rows
- * for the same eight columns, so the sums stay in registers. */
-/* Proof: any-loads */
+/* The sums of four columns: the brightness of two new rows, and V and U of two columns each */
+typedef struct {
+	vec light[2], tint[2];
+} RowSums;
+
+/* Add four pixels of two rows. */
 INLINE void
-sum_lines(const Planes *planes, int line, const Canvas *canvas, Window columns, const int indexed)
+add_pair(RowSums *to, const RowPair *k, vec p, vec q)
+{
+	const vec tints = SPLAT32(0x03ff03ff), weight = k->tint;
+	const vec a = wasm_v128_and(p, tints), b = wasm_v128_and(q, tints);
+	to->tint[0] = wasm_i32x4_add(to->tint[0], wasm_i32x4_dot_i16x8(zip_low16(a, b), weight));
+	to->tint[1] = wasm_i32x4_add(to->tint[1], wasm_i32x4_dot_i16x8(zip_high16(a, b), weight));
+	IN_ORDER(to->tint[0]);
+	IN_ORDER(to->tint[1]);
+	p = wasm_u16x8_shr(p, 10);
+	q = wasm_u16x8_shr(q, 10);
+#define ADD_LIGHT(row) do { \
+	if (k->any[row]) \
+		to->light[row] = wasm_i32x4_add(to->light[row], \
+			wasm_i32x4_add(wasm_i32x4_dot_i16x8(p, k->light[row][0]), wasm_i32x4_dot_i16x8(q, k->light[row][1]))); \
+	IN_ORDER(to->light[row]); \
+} while (0)
+	ADD_LIGHT(0);
+	ADD_LIGHT(1);
+#undef ADD_LIGHT
+}
+
+RowPair planes_pairs[PLANES_FEW];
+
+/* The proof goes through these kinds of lines one after the other. */
+#ifndef FOR_FEW
+#define FOR_FEW few
+#endif
+/* Add the pixels of all rows below a line to these sums, for four columns from x on. The
+ * rows begin at these places, two for each pair. few: the number of pairs, or 0 if it
+ * isn't constant */
+/* Proof: any-loads; cases FOR_FEW:4 */
+INLINE RowSums
+add_rows(const Canvas *canvas, int w, int h, int x, const uint32_t start[MOST_ROWS], const RowPair *pairs, int count, int odd, RowSums sums,
+	const int indexed, const int few)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && x >= 0 && x < w)
+	needs(CANVAS(canvas, w, h) && !indexed == !canvas->indexed && object(start, sizeof(*start) * MOST_ROWS))
+	needs(count >= 1 && count <= MOST_ROWS / 2 && few == FOR_FEW && few >= 0 && few <= PLANES_FEW && (few == 0 || few == count))
+	needs(any_entry >= 2 * count || start[any_entry] <= PRODUCT(h, w) - w)
+	needs(object(pairs, sizeof(RowPair) * count))
+	writes()
+)
+{
+	const uint8_t *const source = canvas->p + PIXEL_BYTES(indexed) * x;
+	const int all = FOR_FEW ? FOR_FEW : count, last = odd ? all - 1 : all;
+	(void) w, (void) h;        /* only for the promise */
+#define ROW(i) any_of(&start[i], load_four(source + PIXEL_BYTES(indexed) * start[i], indexed))
+#define PAIR(i) add_pair(&sums, &pairs[i], ROW(2 * (i)), (i) == last ? wasm_i32x4_const_splat(0) : ROW(2 * (i) + 1))
+	if (FOR_FEW) {
+		PAIR(0);
+		if (FOR_FEW > 1)
+			PAIR(1);
+		if (FOR_FEW > 2)
+			PAIR(2);
+		return sums;
+	}
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, sums)
+		PAIR(i);
+#undef PAIR
+#undef ROW
+	return sums;
+}
+
+/* Weighted sums of pixels of all rows below a line. This goes through the rows
+ * for the same four columns, so the sums stay in registers. few: the number of
+ * pairs, which are in planes_pairs then, or 0 for any other number */
+INLINE void
+sum_lines(const Planes *planes, int line, const Canvas *canvas, Window columns, const int indexed, const int few)
 PROMISE(
 	needs(PLANES_OF(planes) && line >= 0 && line < planes->lines)
 	needs(PLANES_ROWS(planes))
 	needs(PLANES_SUMS(planes))
 	needs(CANVAS(canvas, planes->w, planes->h) && !indexed == !canvas->indexed)
 	needs(columns.start >= 0 && columns.start <= columns.end && columns.end <= planes->w)
+	needs(few >= 0 && few <= PLANES_FEW && few <= planes->row_pairs)
 	writes(whole(planes->sums))
 )
 {
 	const Below below = below_line(planes, line);
-	const int count = below.pairs, last = below.odd ? count - 1 : count, distance = planes->w + PLANES_BLOCK;
-	const RowPair *const pairs = planes->rows + line_start(line, planes->lines, planes->row_pairs);
+	const int count = few ? few : below.pairs, distance = planes->w + PLANES_BLOCK;
+	const RowPair *const pairs = few ? planes_pairs : planes->rows + line_start(line, planes->lines, planes->row_pairs);
 	uint32_t start[MOST_ROWS];
 	find_rows(planes, line, count, start);
-	const vec tints = SPLAT32(0x03ff03ff), tint = round_up(4 * below.tint / 64, TINT_SHIFT);
-	const vec first = round_up(16 * below.light[0] / 32, LIGHT_SHIFT), second = round_up(16 * below.light[1] / 32, LIGHT_SHIFT);
-	for (int x = columns.start; x < columns.end; x += 8)
+	const vec tint = round_up(4 * below.tint / 64, TINT_SHIFT);
+	const RowSums zero = {
+		{ round_up(16 * below.light[0] / 32, LIGHT_SHIFT), round_up(16 * below.light[1] / 32, LIGHT_SHIFT) }, { tint, tint },
+	};
+	for (int x = columns.start; x < columns.end; x += 4)
 	LOOP(
 		writes(x, whole(planes->sums))
-		keeps(x >= columns.start && x <= columns.end + 7)
-		lessens(columns.end + 7 - x)
+		keeps(x >= columns.start && x <= columns.end + 3)
+		lessens(columns.end + 3 - x)
 	)
 	{
-		const uint8_t *const source = canvas->p + PIXEL_BYTES(indexed) * x;
-		vec a[2] = { first, first }, b[2] = { second, second }, c0 = tint, c1 = c0, c2 = c0, c3 = c0;
-		for (int i = 0; i < count; i++)
-		COUNTS(i, count, whole(a), whole(b), c0, c1, c2, c3)
-		{
-			const RowPair *const k = &pairs[i];
-			const uint32_t *const from = &start[2 * i];
-			Eight p = any_of(from, load_words(source + PIXEL_BYTES(indexed) * *from, indexed)), q;
-			if (i == last)
-				q.v[0] = q.v[1] = wasm_i32x4_const_splat(0);
-			else
-				q = any_of(from + 1, load_words(source + PIXEL_BYTES(indexed) * from[1], indexed));
-			const vec p0 = wasm_v128_and(p.v[0], tints), p1 = wasm_v128_and(p.v[1], tints);
-			const vec q0 = wasm_v128_and(q.v[0], tints), q1 = wasm_v128_and(q.v[1], tints);
-			c0 = wasm_i32x4_add(c0, wasm_i32x4_dot_i16x8(zip_low16(p0, q0), k->tint));
-			c1 = wasm_i32x4_add(c1, wasm_i32x4_dot_i16x8(zip_high16(p0, q0), k->tint));
-			c2 = wasm_i32x4_add(c2, wasm_i32x4_dot_i16x8(zip_low16(p1, q1), k->tint));
-			c3 = wasm_i32x4_add(c3, wasm_i32x4_dot_i16x8(zip_high16(p1, q1), k->tint));
-			p = (Eight) { { wasm_u16x8_shr(p.v[0], 10), wasm_u16x8_shr(p.v[1], 10) } };
-			q = (Eight) { { wasm_u16x8_shr(q.v[0], 10), wasm_u16x8_shr(q.v[1], 10) } };
-			add_light(a, p.v, q.v, k, 0);
-			add_light(b, p.v, q.v, k, 1);
-		}
-		int16_t *const out = planes->sums + x;
-		wasm_v128_store(out, wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(a[0], LIGHT_SHIFT), wasm_i32x4_shr(a[1], LIGHT_SHIFT)));
-		wasm_v128_store(out + distance, wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(b[0], LIGHT_SHIFT), wasm_i32x4_shr(b[1], LIGHT_SHIFT)));
+		const RowSums sums = add_rows(canvas, planes->w, planes->h, x, start, pairs, count, below.odd, zero, indexed, few);
+		const vec lights = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.light[0], LIGHT_SHIFT), wasm_i32x4_shr(sums.light[1], LIGHT_SHIFT));
 		/* V and U take turns. */
-		const vec t0 = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(c0, TINT_SHIFT), wasm_i32x4_shr(c1, TINT_SHIFT));
-		const vec t1 = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(c2, TINT_SHIFT), wasm_i32x4_shr(c3, TINT_SHIFT));
-		const vec e0 = pick8(t0, 2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13);
-		const vec e1 = pick8(t1, 2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13);
-		wasm_v128_store(out + 2 * distance, low_halves(e0, e1));
-		wasm_v128_store(out + 3 * distance, high_halves(e0, e1));
+		const vec tints = pick8(wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.tint[0], TINT_SHIFT), wasm_i32x4_shr(sums.tint[1], TINT_SHIFT)),
+			2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13);
+		int16_t *const out = planes->sums + x;
+		wasm_v128_store64_lane(out, lights, 0);
+		wasm_v128_store64_lane(out + distance, lights, 1);
+		wasm_v128_store64_lane(out + 2 * distance, tints, 0);
+		wasm_v128_store64_lane(out + 3 * distance, tints, 1);
 	}
 }
 
-STEP void
-sum_indices(const Planes *p, int line, const Canvas *canvas, Window columns)
-{
-	sum_lines(p, line, canvas, columns, 1);
+#define SUMS(name, indexed, few) \
+STEP void \
+name(const Planes *p, int line, const Canvas *canvas, Window columns) \
+{ \
+	sum_lines(p, line, canvas, columns, indexed, few); \
 }
-
-STEP void
-sum_words(const Planes *p, int line, const Canvas *canvas, Window columns)
-{
-	sum_lines(p, line, canvas, columns, 0);
-}
+SUMS(sum_two_words, 0, 2)
+SUMS(sum_three_words, 0, 3)
+SUMS(sum_words, 0, 0)
+SUMS(sum_two_indices, 1, 2)
+SUMS(sum_three_indices, 1, 3)
+SUMS(sum_indices, 1, 0)
 
 /* ---- Sums of columns ---- */
 
@@ -353,16 +394,34 @@ light_of(vec words)
 	return wasm_i32x4_dot_i16x8(wasm_u16x8_shr(words, 10), PAIR16(1, 64));
 }
 
+/* Are these two rows of eight indices all the same? */
+INLINE int
+one_color(const uint8_t *a, const uint8_t *b)
+{
+	const vec v = wasm_v128_load64_lane(b, wasm_v128_load64_zero(a), 1);
+	return wasm_i8x16_all_true(wasm_i8x16_eq(v, wasm_v128_load8_splat(a)));
+}
+
 /* Two rows of a block, from these pixels */
 INLINE unsigned
 copy_block(const Planes *p, uint32_t at, int block, const uint8_t *a, const uint8_t *b, const int indexed)
 {
 	const vec tints = SPLAT32(0x03ff03ff), round = SPLAT16(16 * START + 8);
-	const Eight first = load_words(a, indexed), second = load_words(b, indexed);
-	const vec t0 = wasm_i16x8_add(wasm_v128_and(first.v[0], tints), wasm_v128_and(second.v[0], tints));
-	const vec t1 = wasm_i16x8_add(wasm_v128_and(first.v[1], tints), wasm_v128_and(second.v[1], tints));
-	const vec low = wasm_i16x8_narrow_i32x4(light_of(first.v[0]), light_of(first.v[1]));
-	const vec high = wasm_i16x8_narrow_i32x4(light_of(second.v[0]), light_of(second.v[1]));
+	vec first[2], second[2];
+	/* Many pictures without a reduction have large areas with a single color. */
+	if (indexed && one_color(a, b))
+		first[0] = first[1] = second[0] = second[1] = wasm_v128_load32_splat(&planes_palette[*a]);
+	else {
+		const int half = PIXEL_BYTES(indexed) * PLANES_BLOCK / 2;
+		first[0] = load_four(a, indexed);
+		first[1] = load_four(a + half, indexed);
+		second[0] = load_four(b, indexed);
+		second[1] = load_four(b + half, indexed);
+	}
+	const vec t0 = wasm_i16x8_add(wasm_v128_and(first[0], tints), wasm_v128_and(second[0], tints));
+	const vec t1 = wasm_i16x8_add(wasm_v128_and(first[1], tints), wasm_v128_and(second[1], tints));
+	const vec low = wasm_i16x8_narrow_i32x4(light_of(first[0]), light_of(first[1]));
+	const vec high = wasm_i16x8_narrow_i32x4(light_of(second[0]), light_of(second[1]));
 	const vec both = wasm_u8x16_narrow_i16x8(wasm_i16x8_shr(wasm_i16x8_add(low, round), 4), wasm_i16x8_shr(wasm_i16x8_add(high, round), 4));
 	/* V and U take turns. */
 	const vec sums = wasm_i16x8_add(wasm_i32x4_shuffle(t0, t1, 0, 2, 4, 6), wasm_i32x4_shuffle(t0, t1, 1, 3, 5, 7));
@@ -812,31 +871,43 @@ planes_free(Planes *p)
 
 /* ---- Updates ---- */
 
-/* The next bytes that are not zero, from `start` on */
-static Window
-next_marks(const uint8_t *marks, int start, int end)
+/* A bit for each byte of the marks of a line */
+enum { MARK_BITS = MOST_BLOCKS / 64 };
+
+static void
+find_marks(const uint8_t eights[MOST_BLOCKS], int end, uint64_t bits[MARK_BITS])
 PROMISE(
-	needs(start >= 0 && start <= end && end <= MOST_BLOCKS && object(marks, MOST_BLOCKS))
-	writes()
-	gives(returned.start >= start && returned.start <= returned.end && returned.end <= end)
+	needs(object(eights, MOST_BLOCKS) && end >= 0 && end <= MOST_BLOCKS && object(bits, 8 * MARK_BITS))
+	writes(whole(bits))
 )
 {
-	for (; start + 8 <= end; start += 8)
-	LOOP(writes(start) keeps(start >= 0 && start >= entered(start) && start <= end) lessens(end - start))
+	const vec zero = wasm_i32x4_const_splat(0);
+#define NONE(k) (uint64_t) wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(eights + 64 * i + 16 * (k)), zero)) << 16 * (k)
+	for (int i = 0; 64 * i < end; i++)
+	LOOP(writes(i, whole(bits)) keeps(i >= 0 && i <= MARK_BITS) lessens(MARK_BITS - i))
+		bits[i] = ~(NONE(0) | NONE(1) | NONE(2) | NONE(3));
+#undef NONE
+}
+
+/* The first bit from `from` on that is one, or zero if all of them are flipped */
+static int
+next_bit(const uint64_t bits[MARK_BITS], uint64_t flipped, int from, int end)
+PROMISE(
+	needs(object(bits, 8 * MARK_BITS) && from >= 0 && from <= end && end <= MOST_BLOCKS)
+	writes()
+	gives(returned >= from && returned <= end)
+)
+{
+	uint64_t before = (1ull << from % 64) - 1;
+	for (int i = from / 64; 64 * i < end; i++)
+	LOOP(writes(i, before) keeps(i >= 0 && i <= MARK_BITS) lessens(MARK_BITS - i))
 	{
-		uint64_t eight;
-		memcpy(&eight, marks + start, 8);
-		if (eight)
-			break;
+		const uint64_t left = (bits[i] ^ flipped) & ~before;
+		if (left)
+			return between(from, 64 * i + __builtin_ctzll(left), end);
+		before = 0;
 	}
-	while (start < end && !marks[start])
-	COUNTS(start, end)
-		start++;
-	int behind = start;
-	while (behind < end && marks[behind])
-	COUNTS(behind, end)
-		behind++;
-	return (Window) { start, behind };
+	return end;
 }
 
 /* Blocks from start to end */
@@ -844,7 +915,7 @@ enum { MOST_RUNS = MOST_BLOCKS / 2 + 1 };
 
 /* Find the blocks above changed pixels. Returns the number of runs. */
 static int
-find_blocks(const Planes *p, const uint8_t *eights, int start, int end, Window out[MOST_RUNS])
+find_blocks(const Planes *p, const uint8_t eights[MOST_BLOCKS], int start, int end, Window out[MOST_RUNS])
 PROMISE(
 	needs(PLANES_OF(p) && object(eights, MOST_BLOCKS) && start >= 0 && start <= end && end <= (p->w + 7) / 8)
 	needs(object(out, sizeof(*out) * MOST_RUNS))
@@ -852,16 +923,23 @@ PROMISE(
 	gives(returned >= 0 && returned <= MOST_RUNS)
 )
 {
+	/* i * scale / 2^32 has the same whole part as i * out_w / w, because i * w is less than
+	 * 2^32. Divisions take long, and there are many runs. */
+	const uint64_t scale = ((uint64_t) p->out_w << 32) / p->w + 1;
+	uint64_t bits[MARK_BITS];
 	int count = 0, done = 0;
-	for (Window r = { .end = start }; (r = next_marks(eights, r.end, end)).start < r.end && count < MOST_RUNS;)
+	find_marks(eights, end, bits);
+	for (int i = start; count < MOST_RUNS && (i = next_bit(bits, 0, i, end)) < end;)
 	LOOP(
-		writes(r, count, done, whole(out))
-		keeps(r.end >= 0 && r.end <= end && count >= 0 && count <= MOST_RUNS && done >= 0 && done <= p->blocks)
-		lessens(end - r.end)
+		writes(i, count, done, whole(out))
+		keeps(i >= 0 && i <= end && count >= 0 && count <= MOST_RUNS && done >= 0 && done <= p->blocks)
+		lessens(end - i)
 	)
 	{
-		const Window columns = samples_above(8 * r.start, between(0, 8 * r.end, p->w), p->w, p->out_w);
-		const int from = larger(columns.start / PLANES_BLOCK, done), to = (columns.end + PLANES_BLOCK - 1) / PLANES_BLOCK;
+		const int behind = next_bit(bits, ~0ull, i + 1, end), last = between(0, behind * scale >> 32, p->blocks);
+		const int from = larger(between(0, i * scale >> 32, p->blocks), done);
+		const int to = between(0, last + (last * p->w < behind * p->out_w), p->blocks);
+		i = behind;
 		if (from >= to)
 			continue;
 		done = to;
@@ -900,6 +978,47 @@ PROMISE(
 	return (Window) { between(0, p->spans[run.start].start, end), end };
 }
 
+/* Prepare the weights of a line for sum_columns(). */
+static void
+take_pairs(const Planes *p, int line)
+PROMISE(
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines && PLANES_ROWS(p))
+	writes(whole(planes_pairs))
+)
+{
+	const int pairs = below_line(p, line).pairs;
+	if (pairs <= PLANES_FEW)
+		memcpy(planes_pairs, p->rows + line_start(line, p->lines, p->row_pairs), sizeof(RowPair) * pairs);
+}
+
+static void
+sum_columns(const Planes *p, int line, const Canvas *canvas, Window columns)
+PROMISE(
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines)
+	needs(PLANES_ROWS(p))
+	needs(PLANES_SUMS(p))
+	needs(CANVAS(canvas, p->w, p->h))
+	needs(columns.start >= 0 && columns.start <= columns.end && columns.end <= p->w)
+	writes(whole(p->sums))
+)
+{
+	const int pairs = below_line(p, line).pairs;
+	if (canvas->indexed) {
+		if (pairs == 2)
+			sum_two_indices(p, line, canvas, columns);
+		else if (pairs == 3)
+			sum_three_indices(p, line, canvas, columns);
+		else
+			sum_indices(p, line, canvas, columns);
+	}
+	else if (pairs == 2)
+		sum_two_words(p, line, canvas, columns);
+	else if (pairs == 3)
+		sum_three_words(p, line, canvas, columns);
+	else
+		sum_words(p, line, canvas, columns);
+}
+
 /* Compute the blocks of these runs. */
 static void
 reduce_runs(const Planes *p, int line, const Canvas *canvas, const Window *runs, int count)
@@ -911,18 +1030,16 @@ PROMISE(
 	needs(PLANES_SPANS(p) && PLANES_SUMS(p))
 	needs(CANVAS(canvas, p->w, p->h))
 	needs(object(runs, sizeof(*runs) * MOST_RUNS))
-	writes(whole(p->sums), whole(p->y), whole(p->marks))
+	writes(whole(p->sums), whole(p->y), whole(p->marks), whole(planes_pairs))
 )
 {
+	take_pairs(p, line);
 	/* Reading a sum takes long right after it was written. */
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->sums))
 	{
 		const Window columns = run_span(p, row_run(runs, i, p->blocks));
-		if (canvas->indexed)
-			sum_indices(p, line, canvas, columns);
-		else
-			sum_words(p, line, canvas, columns);
+		sum_columns(p, line, canvas, columns);
 	}
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->y), whole(p->marks))
@@ -965,7 +1082,7 @@ PROMISE(
 	PLANES_TABLES(p)
 	needs(CANVAS(canvas, p->w, p->h))
 	needs(IN_CANVAS(changed, p->w, p->h) && PRODUCT(p->h, MARK_WORDS(p->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(p->h, MARK_WORDS(p->w))))
-	writes(whole(p->y), whole(p->marks); IF_ANY(p->sums))
+	writes(whole(p->y), whole(p->marks), whole(planes_pairs); IF_ANY(p->sums))
 )
 {
 	const int words = MARK_WORDS(p->w), y = 2 * line;
@@ -1000,7 +1117,7 @@ planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *colors, Re
 	const Window rows = samples_above(changed.y, changed.y + changed.h, p->h, p->out_h);
 	const int first = rows.start / 2, end = (rows.end + 1) / 2, all = 2 * p->lines, words = MARK_WORDS(p->out_w);
 	for (int line = first; line < end; line++)
-	COUNTS(line, end, whole(p->y), whole(p->marks); IF_ANY(p->sums))
+	COUNTS(line, end, whole(p->y), whole(p->marks), whole(planes_pairs); IF_ANY(p->sums))
 	{
 		memset(p->marks + lines_start(2 * line, 2, all, words), 0, 4 * words);
 		update_line(p, line, &source, changed, marks);

@@ -212,40 +212,20 @@ PROMISE(
 	return (Span) { GIF_FRONT + at, GIF_FRONT + at + (left < (uint32_t) r.w ? left : (uint32_t) r.w) };
 }
 
-/* The color for byte i of eight indices */
-#define COLOR(indices, i) ((const char *) palette + (((i) ? (indices) >> (8 * (i) - 2) : (indices) << 2) & 0x3fc))
-
-/* Eight indices from any address. A proof needs much more memory for memcpy(). */
-typedef struct {
-	uint64_t all;
-} __attribute__((packed, may_alias)) Eight;
-
-INLINE uint64_t
-load_eight(const uint8_t *p)
-{
-	return any_at((const Eight *) p).all;
-}
-
-/* Four pixels from these bytes on */
+/* Four pixels */
 INLINE vec
-look_up(uint64_t indices, const int i)
+look_up(uint32_t indices)
 {
-	vec colors = wasm_v128_load32_zero(COLOR(indices, i));
-	colors = wasm_v128_load32_lane(COLOR(indices, i + 1), colors, 1);
-	colors = wasm_v128_load32_lane(COLOR(indices, i + 2), colors, 2);
-	return wasm_v128_load32_lane(COLOR(indices, i + 3), colors, 3);
+#define COLOR(byte) ((const char *) palette + (((byte) ? indices >> (8 * (byte) - 2) : indices << 2) & 0x3fc))
+	vec colors = wasm_v128_load32_zero(COLOR(0));
+	colors = wasm_v128_load32_lane(COLOR(1), colors, 1);
+	colors = wasm_v128_load32_lane(COLOR(2), colors, 2);
+	return wasm_v128_load32_lane(COLOR(3), colors, 3);
+#undef COLOR
 }
 
-/* 16 pixels */
-INLINE void
-look_up_group(uint32_t *out, const uint8_t *index)
-{
-	const uint64_t first = load_eight(index), second = load_eight(index + 8);
-	wasm_v128_store(out, look_up(first, 0));
-	wasm_v128_store(out + 4, look_up(first, 4));
-	wasm_v128_store(out + 8, look_up(second, 0));
-	wasm_v128_store(out + 12, look_up(second, 4));
-}
+/* The colors of the indices in a lane of a vector */
+#define LOOK_UP(indices, lane) look_up((uint32_t) wasm_i32x4_extract_lane(indices, lane))
 
 /* Transparent colors show the pixels below them. */
 INLINE vec
@@ -323,11 +303,10 @@ PROMISE(
 		else if (wasm_i8x16_bitmask(wasm_i8x16_eq(indices, wasm_i8x16_splat(*index))) == 0xffff)
 			c0 = c1 = c2 = c3 = wasm_i32x4_splat(palette[*index]);
 		else {
-			const uint64_t first = load_eight(index), second = load_eight(index + 8);
-			c0 = look_up(first, 0);
-			c1 = look_up(first, 4);
-			c2 = look_up(second, 0);
-			c3 = look_up(second, 4);
+			c0 = LOOK_UP(indices, 0);
+			c1 = LOOK_UP(indices, 1);
+			c2 = LOOK_UP(indices, 2);
+			c3 = LOOK_UP(indices, 3);
 		}
 		if (in_place) {
 			const vec old3 = wasm_v128_load(dst + 12), old0 = wasm_v128_load(dst);
@@ -346,6 +325,40 @@ PROMISE(
 		*marks = put_group(dst, c0, c1, c2, c3);
 	}
 #undef WALKED_ALL
+}
+
+/* Add the marks of 16 pixels from any column on. */
+INLINE void
+add_marks(uint16_t *marks, int x, unsigned bits)
+{
+	marks[x / GROUP] |= bits << x % GROUP;
+	if (x % GROUP)
+		marks[x / GROUP + 1] |= bits >> (GROUP - x % GROUP);
+}
+
+INLINE unsigned
+draw_group(uint32_t *dst, const uint32_t *base, const uint8_t *index)
+{
+	const vec indices = wasm_v128_load(index);
+	const vec a = blend(LOOK_UP(indices, 0), wasm_v128_load(base)), b = blend(LOOK_UP(indices, 1), wasm_v128_load(base + 4));
+	const vec c = blend(LOOK_UP(indices, 2), wasm_v128_load(base + 8)), d = blend(LOOK_UP(indices, 3), wasm_v128_load(base + 12));
+	return put_group(dst, a, b, c, d);
+}
+
+/* Draw the first and the last 16 of these pixels, if there are some before or behind the
+ * groups. Those that belong to a group are the same already, so they get no marks. */
+STEP void
+draw_ends(uint32_t *row, const uint32_t *base, const uint8_t *index, int x, int end, uint16_t *marks)
+PROMISE(
+	ON_ROW(row, base, x, end, 4, marks)
+	needs(end - x >= GROUP && object(index, end - x))
+)
+{
+	const int last = end - GROUP;
+	if (x % GROUP)
+		add_marks(marks, x, draw_group(row + x, base + x, index));
+	if (end % GROUP)
+		add_marks(marks, last, draw_group(row + last, base + last, index + (last - x)));
 }
 
 STEP void
@@ -402,24 +415,49 @@ PROMISE(
 	const int x = columns.start, end = columns.end, first = (x + GROUP - 1) / GROUP, groups = end / GROUP - first;
 	if (!index && row == base)
 		return;
-	if (groups <= 0) {
-		draw_pixels(row, base, index, x, end, marks);
-		return;
-	}
 	const int start = GROUP * first, stop = GROUP * (first + groups);
-	draw_pixels(row, base, index, x, start, marks);
-	if (!index)
+	if (index && end - x >= GROUP) {
+		if (groups > 0 && row == base)
+			draw_groups(row + start, index + (start - x), groups, marks + first, transparent);
+		else if (groups > 0)
+			draw_groups_over(row + start, base + start, index + (start - x), groups, marks + first, transparent);
+		draw_ends(row, base, index, x, end, marks);
+	}
+	else if (index || groups <= 0)
+		draw_pixels(row, base, index, x, end, marks);
+	else {
+		draw_pixels(row, base, NULL, x, start, marks);
 		restore_groups(row + start, base + start, groups, marks + first);
-	else if (row == base)
-		draw_groups(row + start, index + (start - x), groups, marks + first, transparent);
-	else
-		draw_groups_over(row + start, base + start, index + (start - x), groups, marks + first, transparent);
-	draw_pixels(row, base, index ? index + (stop - x) : NULL, stop, end, marks);
+		draw_pixels(row, base, NULL, stop, end, marks);
+	}
 }
 
 /* ---- Rows of bytes ---- */
 
-/* Like draw_colors(), for a canvas with an index for each pixel */
+INLINE unsigned
+draw_index_group(uint8_t *dst, const uint8_t *base, const uint8_t *index, vec color, vec any)
+{
+	const vec indices = wasm_v128_load(index), hidden = wasm_v128_and(wasm_i8x16_eq(indices, color), any);
+	const vec new = wasm_v128_or(wasm_v128_andnot(indices, hidden), wasm_v128_and(wasm_v128_load(base), hidden));
+	const unsigned marks = wasm_i8x16_bitmask(wasm_i8x16_eq(new, wasm_v128_load(dst))) ^ 0xffff;
+	wasm_v128_store(dst, new);
+	return marks;
+}
+
+/* Have all of these 64 pixels the same color? */
+INLINE int
+all_equal(const uint8_t *index, vec color)
+{
+	const vec a = wasm_v128_load(index), b = wasm_v128_load(index + 16), c = wasm_v128_load(index + 32), d = wasm_v128_load(index + 48);
+	return wasm_i8x16_all_true(wasm_v128_and(wasm_v128_and(wasm_i8x16_eq(a, color), wasm_i8x16_eq(b, color)),
+		wasm_v128_and(wasm_i8x16_eq(c, color), wasm_i8x16_eq(d, color))));
+}
+
+/* What hides the pixels of a transparent color, if there is one */
+#define HIDING(transparent) const vec color = wasm_i8x16_splat(transparent), any = wasm_i8x16_splat((transparent) >= 0 ? -1 : 0)
+
+/* Like draw_colors(), for a canvas with an index for each pixel. Many frames are mostly
+ * transparent, in long runs. */
 STEP void
 draw_indices(uint8_t *dst, const uint8_t *base, const uint8_t *index, int groups, uint16_t *marks, int transparent)
 PROMISE(
@@ -427,20 +465,42 @@ PROMISE(
 	needs(object(index, GROUP * groups))
 )
 {
-	const vec color = wasm_i8x16_splat(transparent), any = wasm_i8x16_splat(transparent >= 0 ? -1 : 0);
-	for (int i = 0; i < groups; i++)
+	HIDING(transparent);
+	const int in_place = base == dst && transparent >= 0;
+	int i = 0;
+#define DRAW(k) marks[i + (k)] = draw_index_group(dst + GROUP * (i + (k)), base + GROUP * (i + (k)), index + GROUP * (i + (k)), color, any)
+	for (; i + 4 <= groups; i += 4)
 	COUNTS(i, groups, whole(dst), whole(marks))
 	{
-		const int at = GROUP * i;
-		const vec indices = wasm_v128_load(index + at), hidden = wasm_v128_and(wasm_i8x16_eq(indices, color), any);
-		if (base == dst && wasm_i8x16_all_true(hidden)) {
-			marks[i] = 0;
+		if (in_place && all_equal(index + GROUP * i, color)) {
+			wasm_v128_store64_lane(marks + i, wasm_i32x4_const_splat(0), 0);
 			continue;
 		}
-		const vec new = wasm_v128_or(wasm_v128_andnot(indices, hidden), wasm_v128_and(wasm_v128_load(base + at), hidden));
-		marks[i] = wasm_i8x16_bitmask(wasm_i8x16_eq(new, wasm_v128_load(dst + at))) ^ 0xffff;
-		wasm_v128_store(dst + at, new);
+		DRAW(0);
+		DRAW(1);
+		DRAW(2);
+		DRAW(3);
 	}
+	for (; i < groups; i++)
+	COUNTS(i, groups, whole(dst), whole(marks))
+		DRAW(0);
+#undef DRAW
+}
+
+/* Like draw_ends() */
+STEP void
+draw_index_ends(uint8_t *row, const uint8_t *base, const uint8_t *index, int x, int end, uint16_t *marks, int transparent)
+PROMISE(
+	ON_ROW(row, base, x, end, 1, marks)
+	needs(end - x >= GROUP && object(index, end - x))
+)
+{
+	HIDING(transparent);
+	const int last = end - GROUP;
+	if (x % GROUP)
+		add_marks(marks, x, draw_index_group(row + x, base + x, index, color, any));
+	if (end % GROUP)
+		add_marks(marks, last, draw_index_group(row + last, base + last, index + (last - x), color, any));
 }
 
 static void
@@ -485,17 +545,19 @@ PROMISE(
 	const int x = columns.start, end = columns.end, first = (x + GROUP - 1) / GROUP, groups = end / GROUP - first;
 	if (!index && row == base)
 		return;
-	if (groups <= 0) {
-		draw_single_indices(row, base, index, x, end, marks, transparent);
-		return;
-	}
 	const int start = GROUP * first, stop = GROUP * (first + groups);
-	draw_single_indices(row, base, index, x, start, marks, transparent);
-	if (index)
-		draw_indices(row + start, base + start, index + (start - x), groups, marks + first, transparent);
-	else
+	if (index && end - x >= GROUP) {
+		if (groups > 0)
+			draw_indices(row + start, base + start, index + (start - x), groups, marks + first, transparent);
+		draw_index_ends(row, base, index, x, end, marks, transparent);
+	}
+	else if (index || groups <= 0)
+		draw_single_indices(row, base, index, x, end, marks, transparent);
+	else {
+		draw_single_indices(row, base, NULL, x, start, marks, transparent);
 		restore_indices(row + start, base + start, groups, marks + first);
-	draw_single_indices(row, base, index ? index + (stop - x) : NULL, stop, end, marks, transparent);
+		draw_single_indices(row, base, NULL, stop, end, marks, transparent);
+	}
 }
 
 /* ---- Frames ---- */
@@ -1069,7 +1131,14 @@ gif_row(const Gif *g, int y, uint8_t *row)
 	int i = 0;
 	for (; i + GROUP <= count; i += GROUP)
 	COUNTS(i, count, whole(row))
-		look_up_group(out + x + i, index + i);
+	{
+		const vec indices = wasm_v128_load(index + i);
+		uint32_t *const to = out + x + i;
+		wasm_v128_store(to, LOOK_UP(indices, 0));
+		wasm_v128_store(to + 4, LOOK_UP(indices, 1));
+		wasm_v128_store(to + 8, LOOK_UP(indices, 2));
+		wasm_v128_store(to + 12, LOOK_UP(indices, 3));
+	}
 	for (; i < count; i++)
 	COUNTS(i, count, whole(row))
 		out[x + i] = palette[index[i]];

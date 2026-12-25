@@ -2,14 +2,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-/* From gif-planes.h, for the promises in codec.h */
-extern uint32_t planes_palette[256];
-#define PALETTE_VARIABLES , whole(planes_palette)
+#include "gif-planes.h"
+/* For the promises in codec.h */
+#define PALETTE_VARIABLES , PLANES_VARIABLES
 #include "bytes.h"
 #include "codec.h"
 #include <emscripten/emscripten.h>
 #include "complete/flow.h"
-#include "gif-planes.h"
 #include "gif-reader.h"
 #include "shrink.h"
 #include "webp.h"
