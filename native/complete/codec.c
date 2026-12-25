@@ -1066,16 +1066,33 @@ PROMISE(
 	(void) w, (void) h;
 }
 
+/* Read a still picture, or the first frame of an animation. */
+static int
+read_first_picture(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(img->profile.bytes == NULL && img->profile.size == 0 && img->target == RGBA_OUT && !img->animated)
+	writes(STILL_CHANGES(img), img->frames, img->animated, heap)
+	gives(ANY_BLOCK(img->scratch))
+	gives(ANY_FILTER(img->filter))
+	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
+	gives(returned ? ANY_BLOCK(img->frame) : img->planes != NULL ? missing(img->frame) : FRAME(img))
+	gives(PROFILE(img->profile))
+)
+{
+	const int status = img->len && img->src[0] == 'G' ? read_first_frame(img) : decode_still(img);
+	if (status != 416)
+		return status;
+	begin_again(img);
+	return read_animation(img, NULL, NULL);
+}
+
 /* A picture inside of an SVG file, see picture.h */
 int
 decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 {
 	Image img = { .src = file, .len = length, .bound_w = across, .bound_h = down, .frames = 1, .target = RGBA_OUT };
-	int status = length && file[0] == 'G' ? read_first_frame(&img) : decode_still(&img);
-	if (status == 416) {
-		begin_again(&img);
-		status = read_animation(&img, NULL, NULL);
-	}
+	const int status = read_first_picture(&img);
 	free_source(&img);
 	profile_free(&img.profile);
 	p->again = img.again;
