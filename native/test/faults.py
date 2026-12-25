@@ -5,7 +5,7 @@ The functions are in faults.c. Fault 0 is always the right code, which has to be
 accepted with the same formula. Some formulas are wrong instead."""
 import fractions
 import z3
-from formulas import ABOVE, CLOSE, IN, OUT, low8, mean_color, samples, signed, whole
+from formulas import ABOVE, CLOSE, IN, OUT, chosen, low8, mean_color, samples, signed, whole
 from reals import Assumption, Near, Real, Weighted, cosine
 
 FAULTS = []
@@ -139,6 +139,48 @@ def limited_twice(execute, large):
     for m in execute(prepare):
         for result, a, b in zip(m.read(OUT, 4, 16), m.a, m.b):
             yield Near(result, Real([(1, a), (1, b)], 10000), 0, low=-32768, high=32767)
+
+
+@fault(*((kind, wrong, WRONG if wrong else None) for kind in range(4) for wrong in (0, 1)))
+def relaxed(execute, kind, wrong):
+    """The formulas are what x86 does, also for operands with a fault."""
+    def prepare(m):
+        m.a, m.b, m.c = (samples(m, name, IN + 16 * i, 16 if kind == 0 or kind == 3 else 8, 8 if kind == 0 or kind == 3 else 16)
+                         for i, name in enumerate('abc'))
+        return IN, OUT, kind, wrong
+    for m in execute(prepare):
+        if kind == 0:
+            places = [y & (31 if wrong else 0x8f) for y in m.b]
+            yield from ((x, z3.If(y < 0, 0, chosen(y & 15, m.a))) for x, y in zip(m.read(OUT, 16), places))
+        elif kind == 1:
+            yield from ((x, z3.Extract(15, 0, signed(a) * signed(b if wrong else b | 1) + (1 << 14) >> 15)) for x, a, b in zip(m.read(OUT, 8, 16), m.a, m.b))
+        elif kind == 2:
+            masks = [z3.If(b > c, z3.BitVecVal(-1, 16), z3.BitVecVal(0, 16)) if not wrong else c for b, c in zip(m.b, m.c)]
+            yield from ((x, a & y | b & ~y) for x, a, b, y in zip(m.read(OUT, 8, 16), m.a, m.b, masks))
+        else:
+            small = [z3.If(z3.UGT(y, 128), z3.BitVecVal(128, 8), y) if wrong else y & 127 for y in m.b]
+            products = [signed(x) * whole(y) for x, y in zip(m.a, small)]
+            yield from ((x, z3.Extract(15, 0, a + b)) for x, a, b in zip(m.read(OUT, 8, 16), products[::2], products[1::2]))
+
+
+@fault((3, None), (31, WRONG))
+def relaxed_cast(execute, power):
+    """For 2^31, x86 has another result than trunc_sat."""
+    def prepare(m):
+        m.write(IN, [z3.BitVecVal(127 + power << 23, 32)] * 4, 32)
+        return IN, OUT
+    for m in execute(prepare):
+        yield from ((x, z3.BitVecVal(1 << power, 32)) for x in m.read(OUT, 4, 32))
+
+
+@fault((WRONG,))
+def relaxed_twice(execute):
+    """A CPU may do something else each time."""
+    def prepare(m):
+        samples(m, 'x', IN, 32)
+        return IN, OUT
+    for m in execute(prepare):
+        yield from ((x, z3.BitVecVal(0, 8)) for x in m.read(OUT, 16))
 
 
 @fault((1, STRAY))

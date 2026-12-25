@@ -140,6 +140,17 @@ define('i8x16.popcnt', ['v128'], 'v128', lambda _, v: joined(map(ones, split(v, 
 define('i8x16.swizzle', ['v128', 'places'], 'v128', lambda _, v, places: joined(
     z3.If(z3.ULT(place, 16), z3.Extract(7, 0, z3.LShR(v, 8 * wide(place, 128, False))), z3.BitVecVal(0, 8)) if z3.is_bv(place)
     else split(v, 8)[place] if place < 16 else z3.BitVecVal(0, 8) for place in places))
+# For these, the programs have only operands whose results the specification
+# fixes: https://webassembly.github.io/spec/core/exec/numerics.html#relaxed-operations.
+# faults.py shows that symbolic.py knows nothing about the others.
+for name, second in (('i8x16.swizzle', 'relaxed places'), ('i16x8.q15mulr_sat_s', 'not the lowest')):
+    define(name.replace('.', '.relaxed_').replace('_sat', ''), ['v128', second], 'v128', INSTRUCTIONS[name][3])
+for shape, bits in SHAPES.items():
+    define(f'{shape}.relaxed_laneselect', ['v128', 'v128', f'mask of {shape}'], 'v128', lambda _, a, b, c, bits=bits: joined(
+        z3.If(z == 0, y, x) for x, y, z in zip(*(split(v, bits) for v in (a, b, c)))))
+define('i16x8.relaxed_dot_i8x16_i7x16_s', ['v128', 'seven bits'], 'v128', lambda _, a, b: joined(
+    wide(a0, 16, True) * wide(b0, 16, False) + wide(a1, 16, True) * wide(b1, 16, False)
+    for a0, b0, a1, b1 in zip(*(split(x, 8)[i::2] for i in (0, 1) for x in (a, b)))))
 define('i8x16.shuffle', ['v128'] * 2, 'v128', lambda n, a, b: joined((split(a, 8) + split(b, 8))[i] for i in n),
        lambda: random.choice((lambda: random.choices(range(32), k=16), lambda: [*range(random.randrange(17), 32)][:16],
                               lambda: [4 * i + k for i in random.choices(range(8), k=4) for k in range(4)]))())
@@ -180,6 +191,7 @@ for sign in ('_s', '_u'):
         z3.fpToSBV(z3.RTZ(), x, z3.BitVecSort(160))), 32, sign == '_s'))
     define(f'i32x4.trunc_sat_f32x4{sign}', ['floats'], 'v128', lambda _, v, f=exact: joined(f(as_float(x)) for x in split(v, 32)))
     define(f'i32.trunc_sat_f32{sign}', ['f32'], 'i32', lambda _, x, f=exact: f(as_float(x)))
+define('i32x4.relaxed_trunc_f32x4_s', ['fitting floats'], 'v128', INSTRUCTIONS['i32x4.trunc_sat_f32x4_s'][3])
 define('i32.reinterpret_f32', ['f32'], 'i32', lambda _, x: x)
 define('f32x4.splat', ['f32'], 'floats', lambda _, x: joined([x] * 4))
 define('f32x4.extract_lane', ['floats'], 'f32', lambda n, v: split(v, 32)[n[0]], lane(4))
@@ -283,6 +295,10 @@ def expression(kind, depth):
     return apply(random.choice(names), depth)
 
 
+# What to do with random numbers so that a relaxed instruction can take them
+LIMITED = {'seven bits': ('and', 0x7f7f7f7f), 'not the lowest': ('or', 0x00010001)}
+
+
 def apply(name, depth, first=None):
     """An instruction with random operands, or with this one as the first"""
     takes, gives, choose, f = INSTRUCTIONS[name]
@@ -301,6 +317,22 @@ def apply(name, depth, first=None):
                 text, value = expression('v128', 1)
                 bits = random.choice((1, 3, 7, 15, 20, 31))
                 text, value = f'(v128.and {text} (v128.const i8x16 {" ".join([str(bits)] * 16)}))', [x & bits for x in split(value, 8)]
+        elif kind == 'relaxed places' and random.random() < 0.5:
+            value = random.choice((random.choices((*range(16), 128, 255), k=16), [*range(5, 16)] + [255] * 5))
+            text = f'(v128.const i8x16 {" ".join(map(str, value))})'
+        elif kind in LIMITED or kind == 'relaxed places':
+            operation, number = LIMITED.get(kind) or ('and', random.choice((0x01010101, 0x0f0f0f0f, 0x8f8f8f8f)))
+            text, value = expression('v128', depth - 1)
+            text = f'(v128.{operation} {text} (v128.const i32x4{f" {number}" * 4}))'
+            value = (operator.and_ if operation == 'and' else operator.or_)(value, joined([z3.BitVecVal(number, 32)] * 4))
+            value = split(value, 8) if kind == 'relaxed places' else value
+        elif kind == 'fitting floats':
+            # Less than 2^30, times 0.375
+            text, value = expression('v128', depth - 1)
+            text = f'(f32x4.mul (f32x4.convert_i32x4_s (i32x4.shr_s {text} (i32.const 1))) (v128.const i32x4{f" {0x3ec00000}" * 4}))'
+            value = joined(as_bits(z3.fpMul(NEAREST, z3.fpSignedToFP(NEAREST, x >> 1, SINGLE), z3.FPVal(.375, SINGLE))) for x in split(value, 32))
+        elif kind.startswith('mask'):
+            text, value = apply(kind.split()[-1] + random.choice(('.lt_s', '.eq')), depth - 1)
         elif kind == 'divisor':
             value = random.choice((1, 2, 3, 5, 7, 10, 255, 256, 65535, (1 << 31) - 1))
             text = f'({name[:3]}.const {value})'

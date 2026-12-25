@@ -22,7 +22,7 @@ const start = (subject, stack) => {
   first.set(noise.subarray(stack[1]), stack[1]);
   return { exports, memory, first };
 };
-for (const { subject, name, arguments: values, stack, before, after, returned } of runs) {
+for (const { subject, name, arguments: values, stack, before, after, open, returned } of runs) {
   const { exports, memory, first } = (instances[subject] ??= start(subject, stack));
   memory.set(first);
   for (const [address, value] of before) memory[address] = value;
@@ -33,6 +33,7 @@ for (const { subject, name, arguments: values, stack, before, after, returned } 
     throw new Error(`${name}(${values}) returns ${result}, but its formula is ${returned}`);
   }
   expected.set(memory.subarray(...stack), stack[0]);
+  for (const address of open ?? []) expected[address] = memory[address];
   if (Buffer.compare(memory, expected)) {
     const at = memory.findIndex((value, i) => value !== expected[i]);
     throw new Error(`${name}(${values}) stores ${memory[at]} at ${at}, but its formula is ${expected[at]}`);

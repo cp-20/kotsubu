@@ -29,8 +29,8 @@ compile() { # DIRECTORY SUBJECT
     [[ $2 != FAULTS ]] || file=faults.c
     # Optimization would remove loads that the C code has.
     [[ $2 == "$name" ]] || flags=(-DONLY_C -Wno-builtin-macro-redefined -O0)
-    emcc -std=gnu11 -O3 -DNDEBUG -msimd128 -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" \
-        -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -c "test/$file" "-D$name" "${flags[@]}" -o "$out.o"
+    emcc -std=gnu11 -O3 -DNDEBUG -msimd128 -mrelaxed-simd -ffp-contract=off -I"$BUILD_DIR/prefix/include" \
+        -c "test/$file" "-D$name" "${flags[@]}" -o "$out.o"
     emcc -O3 "$out.o" --no-entry -sSTANDALONE_WASM -sWARN_ON_UNDEFINED_SYMBOLS=0 --profiling-funcs \
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 "-Wl,-Map=$out.map" -o "$out.wasm"
     "$binaryen/wasm-dis" "$out.wasm" -o "$out.wat"

@@ -250,6 +250,11 @@ def smallest(term):
             return term
 
 
+def zeros_of(count, value):
+    """How many of the lowest bits are certainly zero, if so many are known"""
+    return (value & -value).bit_length() - 1 if value else count
+
+
 class Meaning:
     """What terms mean. known has sums for some of the inputs, or for products
     of two of them, as pairs of a term and a sum. Such a product has to be large
@@ -261,7 +266,7 @@ class Meaning:
     def __init__(self, known=(), negative=None):
         self.terms = [term for term, _ in known]  # Keep them, because ids belong to living terms only.
         self.known = {factors_of(term) or term.get_id(): (term, meaning) for term, meaning in known}
-        self.negative, self.sums, self.ranges, self.shares = negative, {}, {}, {}
+        self.negative, self.sums, self.ranges, self.shares, self.certain = negative, {}, {}, {}, {}
 
     def learn(self, things):
         """Weighted sums and quotients"""
@@ -326,12 +331,16 @@ class Meaning:
         if kind in (z3.Z3_OP_SIGN_EXT, z3.Z3_OP_ZERO_EXT):
             return self.of(parts[0], kind == z3.Z3_OP_SIGN_EXT)
         if kind == z3.Z3_OP_EXTRACT:
-            return self.floor(self.congruent(parts[0], signed), term.params()[1])
+            return self.floor(self.congruent(parts[0], signed), parts[0], term.params()[1])
         if kind in (z3.Z3_OP_BASHR, z3.Z3_OP_BLSHR) and z3.is_bv_value(parts[1]):
-            return self.floor(self.of(parts[0], kind == z3.Z3_OP_BASHR), min(constant(parts[1]), size))
+            return self.floor(self.of(parts[0], kind == z3.Z3_OP_BASHR), parts[0], min(constant(parts[1]), size))
         if (opposite := flipped(term)) is not None:
             # The highest bit is worth as much as half of all numbers, with a sign or without one.
             return self.congruent(opposite, not signed) + (1 << size - 1)
+        if kind == z3.Z3_OP_CONCAT and all(map(z3.is_bv_value, parts[1:])):
+            # Constant bits below others
+            low = size - parts[0].size()
+            return self.congruent(parts[0], signed) * (1 << low) + constant(z3.simplify(z3.Extract(low - 1, 0, term)))
         if kind == z3.Z3_OP_FPA_TO_IEEE_BV:
             # From 2^23 to 2^24, floats are whole numbers, and their bits count them.
             meaning = self.number(parts[0])
@@ -362,12 +371,57 @@ class Meaning:
                 return meaning.limited(low=limit) if larger else meaning.limited(high=limit)
         return self.unknown(term, signed)
 
-    @staticmethod
-    def floor(meaning, bits):
+    def lowest(self, term):
+        """How many of the lowest bits are the same for all inputs, and their value"""
+        key = term.get_id()
+        if key not in self.certain:
+            count, value = self.calculated_lowest(term)
+            count = min(max(count, 0), term.size())
+            self.certain[key] = term, (count, value & (1 << count) - 1)
+        return self.certain[key][1]
+
+    def calculated_lowest(self, term):
+        kind, parts = term.decl().kind(), term.children()
+        if z3.is_bv_value(term):
+            return term.size(), constant(term)
+        if kind in (z3.Z3_OP_BADD, z3.Z3_OP_BSUB, z3.Z3_OP_BNEG):
+            known = [*map(self.lowest, parts)]
+            first, *others = (value for _, value in known)
+            total = -first if kind == z3.Z3_OP_BNEG else first + sum(others) if kind == z3.Z3_OP_BADD else first - sum(others)
+            return min(count for count, _ in known), total
+        if kind == z3.Z3_OP_BMUL:
+            count, value = self.lowest(parts[0])
+            for part in parts[1:]:
+                more, other = self.lowest(part)
+                count, value = min(count + zeros_of(more, other), more + zeros_of(count, value)), value * other
+            return count, value
+        if kind in (z3.Z3_OP_SIGN_EXT, z3.Z3_OP_ZERO_EXT):
+            return self.lowest(parts[0])
+        if kind == z3.Z3_OP_CONCAT:
+            total = size = 0
+            for part in parts[::-1]:
+                count, value = self.lowest(part)
+                total, size = total | value << size, size + count
+                if count < part.size():
+                    break
+            return size, total
+        if kind == z3.Z3_OP_EXTRACT or kind in (z3.Z3_OP_BSHL, z3.Z3_OP_BASHR, z3.Z3_OP_BLSHR) and z3.is_bv_value(parts[1]):
+            (count, value), by = self.lowest(parts[0]), term.params()[1] if kind == z3.Z3_OP_EXTRACT else min(constant(parts[1]), term.size())
+            return (count + by, value << by) if kind == z3.Z3_OP_BSHL else (count - by, value >> by)
+        return 0, 0
+
+    def floor(self, meaning, term, bits):
         """A whole number without its lowest bits. That is less by up to
-        (2 ** bits - 1) / 2 ** bits."""
+        (2 ** bits - 1) / 2 ** bits if nothing is known about these."""
+        if bits == 0:
+            return meaning
         one = 1 << bits
-        return meaning if bits == 0 else meaning * fractions.Fraction(1, one) + between(fractions.Fraction(1 - one, one), 0)
+        count, value = self.lowest(term)
+        lost = Sum(-(value & one - 1)) if count >= bits else between(1 - one, 0)
+        rest = (Sum(meaning.start, meaning.parts, within=meaning.within) + lost) * fractions.Fraction(1, one)
+        # It doesn't matter whether a number is limited before or after this if the limits lose their lowest bits, too.
+        cut = meaning.cut and tuple(end if abs(end) == math.inf else end // one for end in meaning.cut)
+        return Sum(rest.start, rest.parts, cut, rest.within)
 
     @staticmethod
     def limits_of(term):

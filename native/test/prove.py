@@ -355,9 +355,13 @@ def recorded(machine, subject):
     addresses = sorted((machine.given | machine.wanted).difference(machine.module.constants, stack))
     before = [machine.at_first(i) for i in addresses]
     arguments = [term(x, 32) for x in arguments]
+    # What nobody looks at can have something that was on the stack before.
+    old = {f'memory {i}' for i in stack}
+    open_ones = [i for i in sorted(machine.leftovers & machine.written)
+                 if isinstance(machine.memory[i], tuple) and not old.isdisjoint(variables_of(machine.memory[i][0]))]
     for values, after, returned in machine.rehearsals:
         yield {'subject': subject, 'name': name, 'arguments': numbers(arguments, values.values()), 'stack': [stack.start, stack.stop],
-               'before': [*zip(addresses, bytes_of(before, values.values()))], 'after': [*after.items()], 'returned': returned}
+               'before': [*zip(addresses, bytes_of(before, values.values()))], 'after': [*after.items()], 'open': open_ones, 'returned': returned}
 
 
 # ---- Proofs ----

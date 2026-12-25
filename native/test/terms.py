@@ -337,6 +337,12 @@ def checked(seed):
         if [*meant(term)][-1:] != ['exact meaning']:
             raise Wrong(f'reals.py does not know what {term} means')
         counts['limits'] += 1
+        # The lowest bits of a limited number are lost, and then it's limited again.
+        low, high = sorted(random.randrange(-60, 60) for _ in range(2))
+        term = term >> random.choice((1, 2, 5))
+        term = z3.If(term < low, low, z3.If(term > high, high, term))
+        if [*meant(term)][-1:] not in (['exact meaning'], ['meaning']):
+            raise Wrong(f'reals.py does not know what {term} means')
     return counts
 
 

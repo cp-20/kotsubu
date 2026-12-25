@@ -148,6 +148,37 @@ limited_twice(const int16_t *a, const int16_t *b, int16_t *out)
 	wasm_v128_store64_lane(out, wasm_i16x8_add_sat(sums, SPLAT16(10000)), 0);
 }
 
+/* Instructions whose results the specification leaves open for some operands.
+ * Without a fault, there are no such operands. */
+PROVE void
+relaxed(const vec *in, vec *out, int kind, int fault)
+{
+	const vec a = in[0], b = in[1], c = in[2];
+	const vec places = fault ? wasm_v128_and(b, wasm_i8x16_splat(31)) : wasm_v128_and(b, wasm_i8x16_splat(-113));
+	const vec odd = fault ? b : wasm_v128_or(b, SPLAT16(1));
+	const vec mask = fault ? c : wasm_i16x8_gt(b, c);
+	const vec small = fault ? wasm_u8x16_min(b, wasm_i8x16_splat((char) 128)) : wasm_v128_and(b, wasm_i8x16_splat(127));
+	*out = kind == 0 ? wasm_i8x16_relaxed_swizzle(a, places) : kind == 1 ? wasm_i16x8_relaxed_q15mulr(a, odd) :
+		kind == 2 ? wasm_i16x8_relaxed_laneselect(a, b, mask) : wasm_i16x8_relaxed_dot_i8x16_i7x16(a, small);
+}
+
+/* The same for a float that has to fit into 32 bits */
+PROVE void
+relaxed_cast(const vec *in, vec *out)
+{
+	*out = wasm_i32x4_relaxed_trunc_f32x4(*in);
+}
+
+/* Two times the same operands. The difference of the results is not always zero. */
+PROVE void
+relaxed_twice(const vec *in, vec *out)
+{
+	const vec first = wasm_i8x16_relaxed_swizzle(in[0], in[1]);
+	vec places = in[1];
+	__asm__("" : "+r"(places));
+	*out = wasm_v128_xor(first, wasm_i8x16_relaxed_swizzle(in[0], places));
+}
+
 /* The larger one of two numbers */
 PROVE int
 larger(const int *in, int fault)

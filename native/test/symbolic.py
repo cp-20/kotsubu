@@ -99,6 +99,31 @@ def exact_most(value):
     return None
 
 
+FLOORS = {}
+
+
+def least(value):
+    """The smallest unsigned value that a term can have, or a smaller one"""
+    if value.get_id() not in FLOORS:
+        FLOORS[value.get_id()] = value, exact_least(value) if fits(value, False) else 0
+    return FLOORS[value.get_id()][1]
+
+
+def exact_least(value):
+    kind, parts = value.decl().kind(), value.children()
+    if z3.is_bv_value(value):
+        return constant(value)
+    if kind == z3.Z3_OP_CONCAT:
+        return functools.reduce(lambda high, part: (high << part.size()) + least(part), parts, 0)
+    if kind == z3.Z3_OP_ITE:
+        return min(least(parts[1]), least(parts[2]))
+    if kind == z3.Z3_OP_BADD:
+        return sum(map(least, parts))
+    if kind in (z3.Z3_OP_ZERO_EXT, z3.Z3_OP_EXTRACT):  # The result fits, so nothing is above the bits.
+        return least(parts[0]) if kind == z3.Z3_OP_ZERO_EXT or value.params()[1] == 0 else 0
+    return 0
+
+
 SPANS = {}
 
 
@@ -310,8 +335,8 @@ def join(parts):
 def clamp(value, bits, signed):
     """Saturate a signed value to a narrower one."""
     low, high = (-1 << bits - 1, (1 << bits - 1) - 1) if signed else (0, (1 << bits) - 1)
-    least, largest = span(value)
-    if low <= least and largest <= high:
+    smallest, largest = span(value)
+    if low <= smallest and largest <= high:
         return lowest(value, bits)
     limits = [z3.BitVecVal(limit, value.size()) for limit in (low, high)]
     limited = z3.If(value < low, limits[0], z3.If(value > high, limits[1], value))
@@ -319,6 +344,7 @@ def clamp(value, bits, signed):
     SPANS[limited.get_id()] = limited, (low, high)
     if not signed:
         BOUNDS[limited.get_id()] = limited, high
+        FLOORS[limited.get_id()] = limited, min(max(smallest, least(value)), high)
     return lowest(limited, bits)
 
 
@@ -395,7 +421,9 @@ def zero(parts, answer=True):
 def equal(a, b, answer=True):
     """Whether a == b, or else the opposite answer"""
     if constant(b) == 0:
-        return zero(split(a, a.size() // 8), answer)
+        return z3.BoolVal(not answer) if least(a) else zero(split(a, a.size() // 8), answer)
+    if least(a) > most(b) or least(b) > most(a):
+        return z3.BoolVal(not answer)
     return a == b if answer else a != b
 
 
@@ -405,7 +433,11 @@ def larger(a, b):
     count, rest = divmod(limit.bit_length(), 8)
     if count and rest == 0 and limit & limit + 1 == 0:
         return zero(split(a, a.size() // 8)[count:], False)
-    return z3.UGT(a, b)
+    return z3.BoolVal(True) if least(a) > most(b) else z3.BoolVal(False) if most(a) <= least(b) else z3.UGT(a, b)
+
+
+def at_least(a, b):
+    return z3.BoolVal(True) if least(a) >= most(b) else z3.BoolVal(False) if most(a) < least(b) else z3.UGE(a, b)
 
 
 def ones(value):
@@ -553,7 +585,7 @@ def truncated(bits, signed):
 COMPARE = {
     'eq': equal, 'ne': lambda a, b: equal(a, b, False),
     'lt_s': lambda a, b: a < b, 'lt_u': lambda a, b: larger(b, a), 'gt_s': lambda a, b: a > b, 'gt_u': larger,
-    'le_s': lambda a, b: a <= b, 'le_u': z3.ULE, 'ge_s': lambda a, b: a >= b, 'ge_u': z3.UGE,
+    'le_s': lambda a, b: a <= b, 'le_u': lambda a, b: at_least(b, a), 'ge_s': lambda a, b: a >= b, 'ge_u': at_least,
 }
 SHIFT = {'shl': lambda a, b: a << b, 'shr_s': lambda a, b: a >> b, 'shr_u': z3.LShR}
 BITWISE = {
@@ -592,6 +624,53 @@ def applied(f, bits, *values):
         return constant(z3.simplify(result))
     low, high = span(result)
     return low & (1 << result.size()) - 1 if low == high else result
+
+
+def free(bits):
+    """What a CPU may choose. Every lane of every execution gets a new one, so a
+    proof only succeeds if nothing depends on it."""
+    return z3.FreshConst(z3.BitVecSort(bits), 'free')
+
+
+def where(condition, value):
+    """The result of a relaxed instruction, whose specification only says what it
+    is under this condition"""
+    condition = z3.simplify(condition)
+    return value if z3.is_true(condition) else z3.If(condition, value, free(value.size()))
+
+
+def relaxed_product(a, b):
+    """It may overflow for the lowest number times itself."""
+    value = LANES['q15mulr_sat_s'](a, b)
+    return value if max(span(a)[0], span(b)[0]) > -32768 else where(z3.Or(a != -32768, b != -32768), value)
+
+
+def relaxed_choice(a, b, choice):
+    """All bits of a lane have to choose the same."""
+    if condition_of((choice, 0)) is not None:
+        return z3.If(condition_of((choice, 0)), a, b)
+    return where(z3.Or(choice == 0, choice == -1), z3.If(choice == 0, b, a))
+
+
+def relaxed_dot(a, b):
+    """The sum of two products of bytes. Those of b may count with a sign or
+    without one if they have more than seven bits."""
+    products = [multiply(extended(term(join([x]), 8), 16, True), extended(term(join([y]), 8), 16)) for x, y in zip(split(a, 2), split(b, 2))]
+    return where((b & (settable(b) & 0x8080)) == 0, add(*products))
+
+
+def relaxed_truncated(bits):
+    """The number has to fit."""
+    x, value = real(bits), term(truncated(bits, True), 32)
+    fine = z3.And(z3.fpGEQ(x, z3.FPVal(-1 << 31, SINGLE)), z3.fpLT(x, z3.FPVal(1 << 31, SINGLE)))
+    # Later, the solver doesn't know anymore where a float is from.
+    solver = z3.SolverFor('QF_BVFP')
+    solver.set('rlimit', 1_000_000)
+    solver.add(z3.Not(fine))
+    return value if solver.check() == z3.unsat else where(fine, value)
+
+
+RELAXED = {'relaxed_q15mulr_s': relaxed_product, 'relaxed_laneselect': relaxed_choice, 'relaxed_dot_i8x16_i7x16_s': relaxed_dot}
 
 
 def lanes(vector, bits):
@@ -732,7 +811,10 @@ class Machine:
     def place(self, address, offset):
         """Where an instruction reads or writes. This sum has more than 32 bits:
         a large one is outside of the memory."""
-        return address + offset if isinstance(address, int) else z3.ZeroExt(32, address) + offset
+        if isinstance(address, int):
+            return address + offset
+        known = constant(z3.simplify(address))
+        return z3.ZeroExt(32, address) + offset if known is None else known + offset
 
     def fetch(self, address, count):
         if not isinstance(address, int):
@@ -788,7 +870,7 @@ class Machine:
 
     def put(self, address, parts):
         if not isinstance(address, int):
-            raise ValueError('the address depends on the data')
+            raise ValueError(f'the address depends on the data: {' '.join(str(address).split())[:1500]}')
         for i, part in enumerate(parts, address):
             self.memory[i] = part
             self.written.add(i)
@@ -1071,17 +1153,26 @@ class Machine:
             return [part for lane in zip(*(lanes(value, 32) for value in values)) for part in split(calculate(name, *lane, vector=True), 4)]
         if name.startswith('trunc_sat_f32'):
             return [part for value in lanes(a, 32) for part in split(truncated(value, signed), 4)]
+        if name == 'relaxed_trunc_f32x4_s':
+            return [part for value in lanes(a, 32) for part in split(relaxed_truncated(value), 4)]
         if name == 'shuffle':
             return [(values[0] + values[1])[i] for i in lane]
         if name == 'swizzle':
-            return [(a[i] if i < 16 else 0) if isinstance(i, int) else self.chosen(a, join([i])) for i in values[1]]
+            return [(a[i] if i < 16 else 0) if isinstance(i, int) else (self.chosen(a, join([i])), 0) for i in values[1]]
+        if name == 'relaxed_swizzle':
+            return [(a[i] if i < 16 else 0 if i > 127 else (free(8), 0)) if isinstance(i, int) else (self.relaxed_byte(a, join([i])), 0) for i in values[1]]
+        if name in RELAXED:
+            return each(RELAXED[name], bits, *values)
         if name == 'splat':
             return split(a, size) * (16 // size)
         if name == 'all_true':
             return applied(lambda *x: flag(z3.And(*(value != 0 for value in x)), 32), bits, *lanes(a, bits))
         if name == 'bitmask':
-            highest = lambda *x: z3.Concat(*(z3.Extract(bits - 1, bits - 1, value) for value in reversed(x)))
-            return applied(lambda *x: z3.ZeroExt(32 - len(x), highest(*x)), bits, *lanes(a, bits))
+            half = 1 << bits - 1
+            highest = [z3.BitVecVal(0, 1) if most(x) < half else z3.BitVecVal(1, 1) if always_set(x) & half else z3.Extract(bits - 1, bits - 1, x)
+                       for x in (term(x, bits) for x in reversed(lanes(a, bits)))]
+            found = z3.Concat(*highest)
+            return z3.simplify(found).as_long() if all(map(z3.is_bv_value, highest)) else z3.ZeroExt(32 - len(highest), found)
         if name.startswith('extract_lane'):
             value = lanes(a, bits)[lane[0]]
             return applied(lambda x: extended(x, 32, signed), bits, value) if bits < 32 else value
@@ -1113,7 +1204,13 @@ class Machine:
         for i, part in enumerate(parts):
             if i & ~settable(index) == 0:
                 value = z3.If(index == i, term(join([part]), 8), value)
-        return value, 0
+        return value
+
+    def relaxed_byte(self, parts, index):
+        """The same, but numbers from 16 to 127 can give zero or another byte"""
+        if not settable(index) & 0x70:
+            return self.chosen(parts, index)
+        return where(z3.Or(z3.ULT(index, 16), index < 0), self.chosen(parts, index))
 
     def shifted(self, name, parts, count):
         """One lane. If it has several terms, or one that remains as a whole, a
