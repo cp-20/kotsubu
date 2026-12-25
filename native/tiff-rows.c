@@ -748,7 +748,7 @@ PROMISE(
 		tiff_pixar_samples(t, pixar, raw, r->line, &r->chained);
 		return r->line;
 	}
-	if (t->across_y == 1)
+	if (!TIFF_SHARED(t))
 		return tiff_samples(t, raw, r->line);
 	if (tiff_prediction(t) == 1)
 		return raw;

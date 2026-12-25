@@ -21,7 +21,7 @@ tiff_prediction(const Tiff *t)
  * a palette. Those of L*a*b* keep 16 bits. Returns where they are: in `raw` or in `line`. */
 const uint8_t *tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 PROMISE(
-	needs(TIFF_SHAPE(t) && t->compression != TIFF_PIXAR && t->across_y == 1)
+	needs(TIFF_SHAPE(t) && t->compression != TIFF_PIXAR && !TIFF_SHARED(t))
 	needs(TIFF_LINES(t, raw, line))
 	writes(whole(line))
 	gives(t->bits == 8 && TIFF_PREDICTION(t) == 1 ? points(returned, raw) : points(returned, line))
@@ -34,7 +34,7 @@ PROMISE(
 /* Undo the prediction of a row of units with shared colors. */
 void tiff_shared_samples(const Tiff *t, const uint8_t *raw, uint8_t *line, size_t *at)
 PROMISE(
-	needs(TIFF_SHAPE(t) && t->across_y > 1)
+	needs(TIFF_SHAPE(t) && TIFF_SHARED(t))
 	needs(TIFF_LINES(t, raw, line) && object(at, sizeof(*at)))
 	writes(*at, whole(line))
 );

@@ -211,13 +211,13 @@ PROMISE(
 	needs(growing(r->tile_row, r->t->columns > 1, 4 * (TIFF_WIDTH(r->t) + 16)))
 	needs(READER_OUT(r, r->t) && PLACE(r, r->t, 1, x, y) && j >= 0 && j < r->t->down_y)
 	needs(w >= 1 && w <= TIFF_WIDTH(r->t) && w <= r->t->w - x && PRODUCT(w, r->pixels->step) <= TIFF_MOST_LINE)
-	needs(object(samples, r->t->across_y > 1 ? (size_t) TIFF_UNIT_BYTES(r->t->across_y, r->t->down_y, w) :
+	needs(object(samples, TIFF_SHARED(r->t) ? (size_t) TIFF_UNIT_BYTES(r->t->across_y, r->t->down_y, w) :
 		(r->pixels->wide ? 2 : 1) * (size_t) PRODUCT(w, r->pixels->step) + TIFF_SLACK))
 	writes(whole(r->out); IF_ANY(r->tile_row))
 )
 {
 	uint8_t *const to = place(r, x, y), *const out = r->t->columns > 1 ? r->tile_row : to;
-	if (r->t->across_y > 1)
+	if (TIFF_SHARED(r->t))
 		tiff_shared_pixels(r->pixels, samples, j, out, w);
 	else
 		tiff_pixels(r->pixels, samples, out, w);

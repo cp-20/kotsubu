@@ -448,8 +448,9 @@ read_sharing(Tiff *t, const Tags *tags)
 	t->down_y = y;
 	if (x == 1 && y == 1)
 		return 0;
-	/* Several pixels share their colors, so these are in units of their own. */
-	if (t->planar || t->samples != 3 || t->compression == TIFF_WEBP || t->compression == TIFF_PIXAR || x < y || (int) x > t->w || (int) y > t->h)
+	/* Only two rows may share their colors if they are shared less across, which TIFF 6.0 doesn't
+	 * allow. But ffmpeg writes such files. */
+	if (t->planar || t->samples != 3 || t->compression == TIFF_WEBP || t->compression == TIFF_PIXAR || (x < y && y > 2) || (int) x > t->w || (int) y > t->h)
 		return 415;
 	return 0;
 }
@@ -535,7 +536,7 @@ read_grid(Tiff *t, const Tags *tags)
 	t->part_h = h;
 	if (tiff_measure(t))
 		return 413;
-	if (is_predicted(t) && t->across_y > 1 && !has_shared_prediction(t))
+	if (is_predicted(t) && TIFF_SHARED(t) && !has_shared_prediction(t))
 		return 422;
 	t->columns = (t->w + t->part_w - 1) / t->part_w;
 	t->rows = (t->h + t->part_h - 1) / t->part_h;

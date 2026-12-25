@@ -509,7 +509,7 @@ random_kind(void)
 		k.predictor = k.bits < 8 || k.old || !some(3) ? 1 : k.format == SAMPLEFORMAT_IEEEFP ? 2 + some(2) : 2;
 	if (k.colors == PHOTOMETRIC_YCBCR && !k.planar && k.w >= 8 && k.h >= 8) {
 		k.across = ONE_OF(1, 2, 4);
-		k.down = k.across == 1 ? 1 : k.across == 2 ? 1 + some(2) : ONE_OF(1, 2, 4);
+		k.down = k.across == 4 ? ONE_OF(1, 2, 4) : 1 + some(2);
 		if (k.compression == COMPRESSION_PIXARLOG)
 			k.across = k.down = 1;
 		/* An MCU of a JPEG file has at most ten blocks. */
@@ -525,8 +525,7 @@ random_kind(void)
 		if (k.compression == COMPRESSION_JPEG)
 			k.tile_w *= 2;
 		if (k.compression == COMPRESSION_PIXARLOG) {
-			if (k.across > 1)
-				k.across = k.down = 1;
+			k.across = k.down = 1;
 			k.wide = !some(3) && k.mode[1] == 'l';
 			k.w = (k.w + k.tile_w - 1) / k.tile_w * k.tile_w;
 			k.h = (k.h + k.tile_h - 1) / k.tile_h * k.tile_h;
@@ -536,7 +535,7 @@ random_kind(void)
 	}
 	/* The library can only predict complete rows of three samples. */
 	const int units = (k.w + k.across - 1) / k.across * (k.across * k.down + 2);
-	if (k.across > 1 && (k.tile_w ? k.tile_w / k.across * (k.across * k.down + 2) * (k.tile_h / k.down) % (3 * k.tile_w) : units % (3 * k.down)))
+	if (k.across * k.down > 1 && (k.tile_w ? k.tile_w / k.across * (k.across * k.down + 2) * (k.tile_h / k.down) % (3 * k.tile_w) : units % (3 * k.down)))
 		k.predictor = 1;
 	return k;
 }
@@ -553,7 +552,7 @@ typedef struct {
 static size_t
 row_bytes(const Kind *k, int n)
 {
-	if (k->across > 1 && k->compression != COMPRESSION_JPEG)
+	if (k->across * k->down > 1 && k->compression != COMPRESSION_JPEG)
 		return (size_t) (n + k->across - 1) / k->across * (k->across * k->down + 2);
 	return ((size_t) n * k->samples * k->bits + 7) / 8;
 }
@@ -579,7 +578,7 @@ static void
 take_part(const Source *s, const Kind *k, uint8_t *part, int plane, int x, int y, int w, int h)
 {
 	const int bits = k->samples * k->bits, down = k->compression == COMPRESSION_JPEG ? 1 : k->down;
-	const int units = k->across > 1 && down * k->across > 1 && k->compression != COMPRESSION_JPEG;
+	const int units = down * k->across > 1 && k->compression != COMPRESSION_JPEG;
 	const int across = units ? k->across : bits < 8 ? 8 / bits : 1, step = units ? k->across * down + 2 : bits < 8 ? 1 : bits / 8;
 	const int size = k->planar ? k->bits / 8 : step, last = (k->w - 1) / across;
 	for (int j = 0; j < h / down + (h % down > 0); j++) {

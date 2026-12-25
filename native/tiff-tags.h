@@ -45,7 +45,7 @@ typedef struct {
 	enum TiffAlpha alpha;
 	int bits, real;                /* real: floating point */
 	int planar;                    /* each sample has strips or tiles of its own */
-	int across_y, down_y;          /* YCbCr: the pixels which share their colors */
+	int across_y, down_y;          /* YCbCr: the pixels which share their colors, see TIFF_SHARED */
 	int jpeg_ycc;                  /* JPEG data with YCbCr, which is decoded to RGB */
 	int old_across, old_down;      /* old JPEG data: the same as above, without use for the rows */
 
@@ -63,6 +63,10 @@ typedef struct {
 	size_t joined_size;
 } Tiff;
 
+/* Do several pixels share their colors? Then the samples are in units: the brightness of each
+ * of these pixels, and the two colors. */
+#define TIFF_SHARED(t) ((t)->across_y > 1 || (t)->down_y > 1)
+
 /* In promises: the values of a tag are inside of the file, */
 #define TIFF_VALUES(t, v) ((v).count == 0 || ((v).shift >= 0 && (v).shift <= 3 && (v).count <= (t)->size >> (v).shift && \
 	(v).at <= (t)->size - ((v).count << (v).shift)))
@@ -78,17 +82,16 @@ typedef struct {
 	((t)->alpha == TIFF_OPAQUE || (t)->samples > (t)->channels) && (t)->colors <= TIFF_LAB && \
 	(t)->channels == ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_PALETTE ? 1 : (t)->colors == TIFF_CMYK ? 4 : 3) && \
 	((t)->colors != TIFF_PALETTE || (t)->bits <= 8) && ((t)->compression != TIFF_PIXAR || (t)->bits >= 8) && (!TIFF_IS_LOG(t) || (t)->bits == 8))
-#define TIFF_UNITS(t) (((t)->across_y == 1 && (t)->down_y == 1) || (((t)->across_y == 2 || (t)->across_y == 4) && \
-	((t)->down_y == 1 || (t)->down_y == 2 || (t)->down_y == (t)->across_y) && (t)->colors == TIFF_YCC && (t)->bits == 8 && !(t)->planar && \
-	(t)->samples == 3 && (t)->compression != TIFF_PIXAR && (t)->compression != TIFF_WEBP))
+#define TIFF_UNITS(t) (SHARES((t)->across_y) && SHARES((t)->down_y) && (!TIFF_SHARED(t) || ((t)->colors == TIFF_YCC && (t)->bits == 8 && \
+	!(t)->planar && (t)->samples == 3 && (t)->compression != TIFF_PIXAR && (t)->compression != TIFF_WEBP)))
 /* What each kind of compression can have */
 #define TIFF_STEP(t) ((t)->planar ? 1 : (t)->samples)
 #define TIFF_KIND(t) ((!IS_FAX(t) || ((t)->bits == 1 && TIFF_STEP(t) == 1)) && \
 	((t)->compression != TIFF_THUNDER || ((t)->bits == 4 && TIFF_STEP(t) == 1)) && \
 	((t)->compression != TIFF_NEXT || (t)->bits == 2) && \
-	(!TIFF_IS_LOG(t) || ((t)->across_y == 1 && (t)->samples == (t)->channels && (!(t)->planar || (t)->samples == 1) && \
+	(!TIFF_IS_LOG(t) || (!TIFF_SHARED(t) && (t)->samples == (t)->channels && (!(t)->planar || (t)->samples == 1) && \
 		((t)->channels == 1 ? (t)->compression == TIFF_LOG : (t)->channels == 3))) && \
-	(!IS_JPEG(t) || ((t)->bits == 8 && (t)->across_y == 1)) && \
+	(!IS_JPEG(t) || ((t)->bits == 8 && !TIFF_SHARED(t))) && \
 	((t)->compression != TIFF_OLD_JPEG || ((t)->samples == (t)->channels && (t)->samples <= 3 && \
 		SHARES((t)->old_across) && SHARES((t)->old_down))) && \
 	((t)->compression != TIFF_WEBP || ((t)->bits == 8 && !(t)->planar && ((t)->samples == 3 || (t)->samples == 4))))
@@ -108,7 +111,7 @@ typedef struct {
 #define TIFF_LINE(line, part_w, w, step) ((uint32_t) (line) >= PRODUCT(w, step) && ((step) != 1 || (line) == (part_w)) && \
 	((step) != 3 || (line) == 3 * (part_w)) && ((step) != 4 || (line) == 4 * (part_w)))
 #define TIFF_ROW_BYTES(t) ((t)->compression == TIFF_PIXAR ? 2 * (size_t) (t)->line : TIFF_IS_LOG(t) ? (size_t) (t)->line : \
-	(t)->across_y > 1 ? (size_t) TIFF_UNIT_BYTES((t)->across_y, (t)->down_y, (t)->part_w) : (size_t) TIFF_SAMPLE_BYTES((t)->bits, (t)->line))
+	TIFF_SHARED(t) ? (size_t) TIFF_UNIT_BYTES((t)->across_y, (t)->down_y, (t)->part_w) : (size_t) TIFF_SAMPLE_BYTES((t)->bits, (t)->line))
 #define TIFF_LISTS(t) (TIFF_VALUES(t, (t)->places) && TIFF_VALUES(t, (t)->sizes) && TIFF_VALUES(t, (t)->palette) && \
 	TIFF_VALUES(t, (t)->luma) && TIFF_VALUES(t, (t)->black_white) && TIFF_VALUES(t, (t)->white) && TIFF_VALUES(t, (t)->profile) && \
 	((t)->profile.count == 0 || (t)->profile.shift == 0) && TIFF_VALUES(t, (t)->tables) && TIFF_VALUES(t, (t)->stream) && \
