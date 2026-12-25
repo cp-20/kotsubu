@@ -22,7 +22,9 @@ enum {
  * always comes to an end, whatever is in a table. The upper half is the
  * coefficient. These steps lead beyond the block: */
 enum {
-	STEP_SLOW = -64,       /* not in the table, nothing dropped */
+	/* Not in the table, nothing dropped. If only the coefficient doesn't fit in, the
+	 * upper half is the symbol, and then the length of its code from bit 0. */
+	STEP_SLOW = -64,
 	STEP_END = -128,       /* the rest is zero */
 };
 
@@ -89,16 +91,15 @@ PROMISE(
 	return c->known = k <= 256;
 }
 
-/* How long the next code is, from its first 16 bits. 17 if there is none */
+/* How long the next code is, from its first 16 bits: one more than there are
+ * limits that it reaches. 17 if there is none */
 INLINE int
 code_length(const Codes *c, uint32_t next)
 PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned >= 1 && returned <= 17))
 {
-	int n = 1;
-	while (n <= 16 && next >= c->limit[n])
-	LOOP(writes(n) keeps(n >= 1 && n <= 17) lessens(17 - n))
-		n++;
-	return n;
+	const vec v = wasm_i16x8_splat(next);
+	const vec low = wasm_u16x8_ge(v, wasm_v128_load(c->limit + 1)), high = wasm_u16x8_ge(v, wasm_v128_load(c->limit + 9));
+	return 1 + __builtin_popcount(wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(low, high)));
 }
 
 /* Its symbol */
@@ -114,6 +115,17 @@ entry(int value, int step, int bits)
 	return (uint32_t) value << 16 | (step & 255) << 6 | bits;
 }
 
+/* The entry for a code with n bits and this symbol, in front of these bits */
+INLINE uint32_t
+symbol_entry(int symbol, int n, uint64_t bits, int shift)
+PROMISE(needs(symbol >= 0 && symbol < 256 && n >= 1 && n <= MOST_CODE && shift >= 0 && shift <= 15) writes())
+{
+	const int run = symbol >> 4, size = symbol & 15;
+	if (!size)
+		return run < 15 ? entry(run, STEP_END, n) : entry(0, -16, n);
+	return entry(extend(bits << n >> (64 - size), size) * (1 << shift), -1 - run, n + size);
+}
+
 /* What the AC table would tell for the next code, whatever its size.
  * Returns 0 if there is no such code. */
 STEP uint32_t
@@ -127,10 +139,7 @@ PROMISE(
 	const int n = code_length(c, next);
 	if (n > MOST_CODE)
 		return 0;
-	const int symbol = symbol_of(c, next, n), run = symbol >> 4, size = symbol & 15;
-	if (!size)
-		return run < 15 ? entry(run, STEP_END, n) : entry(0, -16, n);
-	return entry(extend(bits << n >> (64 - size), size) * (1 << shift), -1 - run, n + size);
+	return symbol_entry(symbol_of(c, next, n), n, bits, shift);
 }
 
 /* The next code of a block whose coefficients aren't needed, for those that
@@ -220,8 +229,14 @@ PROMISE(
 )
 {
 	const int run = symbol >> 4, size = symbol & 15, rest = AC_BITS - n - size;
-	if (rest < 0 || (size > 1 && single))
+	if (size > 1 && single)
 		return;
+	if (rest < 0) {
+		for (int i = 0; i < 1 << (AC_BITS - n); i++)
+		COUNTS(i, 1 << (AC_BITS - n), bytes(t, sizeof(*t) << (AC_BITS - n)))
+			t[i] = entry(symbol << 8 | n, STEP_SLOW, 0);
+		return;
+	}
 	const int step = size || run == 15 ? -1 - run : STEP_END, more = runs && step == STEP_END ? run : 0;
 	for (int i = 0; i < 1 << size; i++)
 	COUNTS(i, 1 << size, bytes(t, sizeof(*t) << (AC_BITS - n)))

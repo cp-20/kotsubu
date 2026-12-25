@@ -94,6 +94,20 @@ static const uint8_t few_at[32] = { 0, 32, 16, 0, 48 };
 #define NEXT_TABLES(t, n) object(t, (sizeof(*(t)) << FEW_BITS) * (n))
 #define STATE(state, left) (state >= 0 && state < 4 && left >= 1 && left <= FEW_BITS)
 
+/* The same for n entries, which are a power of two */
+INLINE void
+fill_few(uint64_t *out, int n, uint64_t e)
+PROMISE(
+	needs(n >= 1 && n <= FEW_TABLE && !(n & (n - 1)) && object(out, sizeof(*out) * n))
+	writes(bytes(out, sizeof(*out) * n))
+)
+{
+	*out = e;
+	for (int i = 0; i < (n & ~1); i += 2)
+	LOOP(writes(i, bytes(out, sizeof(*out) * n)) keeps(i >= 0 && i <= n && !(i & 1)) lessens(n - i))
+		wasm_v128_store(out + i, wasm_i64x2_splat(e));
+}
+
 /* The entries for the lowest `left` bits of a window if they start with a code
  * of n bits, and `state` is the index of the next coefficient, less one. See
  * few_codes(). */
@@ -109,7 +123,7 @@ PROMISE(
 	const uint64_t done = FEW_DONE - FEW_BITS + left;
 	const int run = symbol >> 4, size = symbol & 15, rest = left - n, at = state + 1 + run, tail = rest - size;
 	if (!size || at > 4 || tail < 0) {
-		fill_steps(out, 1 << rest, 0, size && at <= 4 ? 0 : done, 0);
+		fill_few(out, 1 << rest, size && at <= 4 ? 0 : done);
 		return;
 	}
 	for (int j = 0; j < 1 << size; j++)
@@ -118,7 +132,7 @@ PROMISE(
 		const uint64_t value = at == 3 ? 0 : (uint64_t) (uint16_t) extend(~j & ((1 << size) - 1), size) << few_at[at];
 		uint64_t *const to = out + (j << tail);
 		if (at == 4 || !tail)
-			fill_steps(to, 1 << tail, 0, value + (at == 4 ? done : ((uint64_t) (at - state) << AT_NEXT) + n + size), 0);
+			fill_few(to, 1 << tail, value + (at == 4 ? done : ((uint64_t) (at - state) << AT_NEXT) + n + size));
 		else {
 			const uint64_t *const from = tails + (run << FEW_BITS) + (1 << tail);
 			const vec add = wasm_i64x2_splat(value + ((uint64_t) (at - state) << AT_NEXT) + n + size);
@@ -359,7 +373,7 @@ PROMISE(
 		lessens(n - i)
 	)
 	{
-		place[i] = lane_lists[from + i * parts] >> AT_PLACE;
+		place[i] = place_of(lane_lists[from + i * parts]);
 		uint64_t w = lane_word(place[i]), sum = few_first(t, w);
 		FEW_DROP(w, sum);
 		FEW_LOOK(w, sum, t, FEW_FIRST);

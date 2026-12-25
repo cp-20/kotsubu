@@ -649,6 +649,7 @@ see_lanes(int found, uint32_t bit, int passed)
 			break;
 		}
 		const uint32_t stop = mark < lanes.marks ? lanes.mark[mark] * 8 : lanes.filled * 8;
+		int16_t got[MCU_BLOCKS + 7];
 		for (uint32_t i = 0; i < s->left * lanes.parts && !wrong; i++) {
 			int change;
 			if (bit_of(lane_lists[s->list + i]) != bit)
@@ -656,8 +657,10 @@ see_lanes(int found, uint32_t bit, int passed)
 			else if (!(bit = block_behind(bit, i % lanes.parts, &change)) || bit > stop)
 				wrong = "this is no block";
 			else {
-				const int16_t got = (lane_lists[s->list + i + 1] >> AT_SUM) - (lane_lists[s->list + i] >> AT_SUM);
-				if (got != change && got != LONG_CHANGE)
+				/* It takes whole MCUs. */
+				if (i % lanes.parts == 0)
+					lanes_changes(s->list + i, lanes.parts, got);
+				if (got[i % lanes.parts] != change)
 					wrong = "a first coefficient";
 			}
 		}
@@ -703,7 +706,7 @@ static void
 choose_limits(int lanes)
 {
 	lane_limits = !lanes ? (LaneLimits) { .blocks = INT32_MAX } : (LaneLimits) {
-		.blocks = some(300), .bytes = some(300), .interval = some(20), .short_blocks = some(8), .loss = some(4) ? 1 << 30 : some(100000),
+		.blocks = some(300), .bytes = some(300), .interval = some(20), .short_blocks = { some(32), some(32) }, .long_blocks = some(4) ? 1 << 20 : 1 + some(60), .loss = some(4) ? 1 << 30 : some(1000000),
 		.least = LANES + some(200), .share = 4 + some(200), .first = 1 + some(500), .most = 1 + some(some(2) ? LANE_BYTES : 500),
 		.list = some(2) ? LANE_BLOCKS : 2 * ROUNDS + some(200), .marks = some(2) ? MOST_MARKS : 1 + some(20),
 		.cuts = some(2) ? PIECE_CUTS : 1 + some(5), .pieces = LANES + some(MOST_PIECES - LANES + 1),

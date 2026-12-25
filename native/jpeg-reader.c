@@ -233,6 +233,45 @@ PROMISE(
 	return 1;
 }
 
+/* The entry for the next code of a sequential scan, if the one in the table drops
+ * nothing. Zero if there is no code. */
+INLINE uint32_t
+behind_table(const Scan *s, const Cursor *in, const Blocks *b, uint32_t e)
+PROMISE(
+	needs(object(s, sizeof(*s)) && object(in, sizeof(*in)) && object(b, sizeof(*b)) && b->ac_codes < MOST_CODES)
+	needs(object(s->codes, MOST_CODES * sizeof(Codes)))
+	writes()
+)
+{
+	const int n = e >> 16 & 15;
+	return n ? symbol_entry(e >> 24, n, in->bits, 0) : slow_code(&s->codes[b->ac_codes], in->bits, 0);
+}
+
+/* Pass the last coefficients of a block one by one. If it has all of them, there
+ * is no code for its end, so a lookup of several codes goes on in the next block.
+ * left: how many there are. Returns 0 if something is wrong. */
+INLINE int
+skip_singles(const Scan *s, Cursor *in, const Blocks *b, int left)
+PROMISE(
+	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
+	LOOKS(s->bits.bytes, in, left)
+	FOR_BLOCK(b)
+)
+{
+	while (left > 0)
+	LOOP(writes(left, *in) keeps(left > -BEYOND && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left))) lessens(left))
+	{
+		refill(in);
+		/* The table with values is only there if some are needed. */
+		uint32_t e = b->scale ? look32(b->ac, AC_BITS, in) : 0;
+		if (!(e & 63) && !(e = behind_table(s, in, b, e)))
+			return 0;
+		drop(in, e);
+		left += STEP_OF(e);
+	}
+	return !left || left < STEP_SLOW;
+}
+
 /* Pass the other coefficients of a block, which aren't needed. left: how many
  * there are. Returns 0 if something is wrong. */
 INLINE int
@@ -260,10 +299,11 @@ PROMISE(
 		}
 		if (!left || (left < STEP_SLOW && left > STEP_END))
 			return 1;
-		/* It's a long code, or there are some of the next block. Go back, and take
-		 * only the first one. */
+		/* It's a long code, or there are some of the next block. Go back. */
 		go_to(s->bits.bytes, in, POSITION(s->bits.bytes, in->at, in->count + e));
 		left += PASSED(e);
+		if (e & 63)
+			return skip_singles(s, in, b, left);
 		if (!(e = slow_code(&s->codes[b->ac_codes], in->bits, 0)))
 			return 0;
 		drop(in, e);
@@ -315,7 +355,7 @@ PROMISE(
 		if (!(e & 63)) {
 			left -= STEP_OF(e);
 			refill(in);
-			if (!(e = slow_code(&s->codes[b->ac_codes], in->bits, 0)))
+			if (!(e = behind_table(s, in, b, e)))
 				return -1;
 			left = take(in, e, left, block, b->scale, to);
 		}
@@ -1914,13 +1954,13 @@ PROMISE(needs(object(data, end)) writes() gives(returned <= end))
 }
 
 /* How much longer the lanes took for some blocks than the usual way would have,
- * in eighths of a nanosecond. The numbers are from measurements of many files. */
+ * in units of 1/64 nanosecond. The numbers are from measurements of many files. */
 static int
 lanes_loss(int scale, uint32_t blocks, uint32_t bits)
 PROMISE(needs(scale >= 0 && scale <= 3) writes())
 {
 	static const struct { uint32_t round, repeated, odd, bit; int block; } time[4] = {
-		{ 192, 672, 0, 3, 64 }, { 264, 600, 0, 5, 40 }, { 276, 664, 61, 7, -11 }, { 304, 728, 26, 7, -128 },
+		{ 1750, 5900, 0, 29, 590 }, { 1770, 5900, 0, 24, 830 }, { 2140, 9800, 270, 36, 400 }, { 3200, 5300, 630, 50, 590 },
 	};
 	return time[scale].round * lanes.rounds + time[scale].repeated * lanes.repeated + time[scale].odd * lanes.odd -
 		time[scale].bit * bits - time[scale].block * blocks;
@@ -1939,7 +1979,7 @@ lanes_for(int scale)
 /* The bytes of the three blocks of memory that they need: for lists, for slots
  * or for tables with the first few coefficients, and for steps. Each of these
  * starts at a multiple of SLOT. */
-#define LANES_NEED(i) ((i) == 0 ? lanes.room * sizeof(uint64_t) : (i) == 2 ? sizeof(uint64_t) * 8 * TABLE << !!lanes.values : \
+#define LANES_NEED(i) ((i) == 0 ? lanes.room * sizeof(uint64_t) : (i) == 2 ? STEPS_BYTES(!!lanes.values) : \
 	lanes.values ? (lanes.room + 2) * SLOT : 2 * sizeof(Few))
 INLINE size_t
 lanes_bytes(int i)
@@ -1957,7 +1997,7 @@ lanes_place(const JpegReader *r)
 	lane_lists = (uint64_t *) (lists + to_slot(lists));
 	lane_slots = slots + to_slot(slots);
 	lane_few = (Few *) lane_slots;
-	lane_steps = (uint64_t *) (steps + to_slot(steps));
+	lane_steps = (uint32_t *) (steps + to_slot(steps));
 	return 1;
 }
 
@@ -2004,8 +2044,10 @@ PROMISE(
 			continue;
 		if (lanes.values)
 			wide_steps(steps_of(i, 0), dc, ac);
-		else
+		else {
 			narrow_steps(steps_of(i, 0), dc, ac);
+			first_changes(changes_of(i), dc);
+		}
 		if (scale == 1 && !lanes.values)
 			few_table(&lane_few[p->slot & 1], dc, ac, lane_lists);
 	}
@@ -2346,7 +2388,10 @@ PROMISE(
 			}
 			a->span = 0;
 			a->bit = bit_of(*number_at(lanes.span[0].list));
-			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + lanes_loss(largest_scale(s), all * s->parts, lanes.start - a->bit)));
+			/* Where a detailed part of a picture becomes a plain one, the lists are too
+			 * short once, and much work was in vain. That alone doesn't end the lanes. */
+			const int loss = lanes_loss(largest_scale(s), all * s->parts, lanes.start - a->bit), most = lane_limits.loss - lane_limits.loss / 2;
+			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + (loss < most ? loss : most)));
 		}
 		Span *const span = &lanes.span[a->span];
 		if (s->interval) {
@@ -3258,14 +3303,19 @@ PROMISE(
 }
 
 /* Lanes need large tables. They are no help if the blocks are so short that it's
- * easy to predict where they end. left: the bytes that follow, if that's the
+ * easy to predict where they end. If they are so long that many have all of their
+ * coefficients, which has no code, lanes have to stop too often. left: the bytes that follow, if that's the
  * whole file */
 static int
 worth_lanes(const JpegReader *r, const Scan *s, size_t left, int whole)
 PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())
 {
 	const uint32_t blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
-	int lanes = !r->buffered && !s->coding && blocks >= (uint32_t) lane_limits.blocks && (!whole || 2 * left >= (size_t) lane_limits.short_blocks * blocks);
+	const int wide = largest_scale(s) >= 2;
+	int lanes = !r->buffered && !s->coding && blocks >= (uint32_t) lane_limits.blocks;
+	if (whole)
+		lanes &= (uint64_t) left * 8 >= (uint64_t) lane_limits.short_blocks[wide] * blocks &&
+			(!wide || left <= (uint64_t) lane_limits.long_blocks * blocks);
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, lanes)
 		lanes &= s->part[i].slot < 2;

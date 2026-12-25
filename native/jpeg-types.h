@@ -9,8 +9,9 @@
 typedef struct {
 	uint8_t counts[17], symbols[256];
 	/* For codes with n bits: where they end, as 16 bits, and what leads from
-	 * the code to its symbol, modulo 256 */
-	uint32_t limit[17], offset[17];
+	 * the code to its symbol, modulo 256. Limits never go down. */
+	uint16_t limit[17];
+	uint32_t offset[17];
 	int known;
 } Codes;
 
