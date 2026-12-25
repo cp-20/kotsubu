@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-446 functions of Kotsubu use SIMD instructions. 211 of them are proven for all
+454 functions of Kotsubu use SIMD instructions. 219 of them are proven for all
 inputs, tests compare 195 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
@@ -22,9 +22,9 @@ takes for granted about the inputs, and which code makes sure of that.
 | [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `transform_across`, `transpose`, `levels_of`, `find_levels`, `mark_large` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `add_neighbours`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
-| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `paeth_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
+| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `undo_two_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
-| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place`, `resize_same` |
+| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_place`, `resize_same` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `put_block`, `code_block` | `lossy_forward`, `lossy_quantize`, `lossy_symbols`, `lossy_categories` |

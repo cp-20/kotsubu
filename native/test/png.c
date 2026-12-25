@@ -320,12 +320,17 @@ static uint8_t *
 draw(int h, int bytes, int step, int indices, int depth)
 {
 	uint8_t *const p = malloc(h * bytes);
-	const int kind = some(4), new = some(2) ? 1 : 2 + some(9);
+	const int kind = some(4), new = some(2) ? 1 : 2 + some(9), empty = !some(3);
 	for (int y = 0; y < h; y++) {
 		uint8_t *const row = p + y * bytes;
 		/* Many pictures have rows that are the same as the one above them. */
 		if (y && some(new)) {
 			memcpy(row, row - bytes, bytes);
+			continue;
+		}
+		/* The same as what the first row is compared to */
+		if (!y && empty) {
+			memset(row, 0, bytes);
 			continue;
 		}
 		for (int x = 0; x < bytes; x++) {
@@ -360,19 +365,27 @@ predict(int filter, int left, int above, int corner)
 	}
 }
 
+/* any: whether pixels can have all values. Then some rows get the same data as the row above
+ * them, which gives other pixels for most filters. */
 static uint8_t *
-filter_rows(const uint8_t *p, int h, int bytes, int step)
+filter_rows(uint8_t *p, int h, int bytes, int step, int any)
 {
 	uint8_t *const out = malloc(h * (bytes + 1));
+	const int new = any && !some(3) ? 2 + some(9) : 1;
 	/* Often the same filter for most rows */
 	const int usual = some(7);
 	for (int y = 0; y < h; y++) {
-		const uint8_t *const row = p + y * bytes;
+		uint8_t *const row = p + y * bytes;
 		uint8_t *const to = out + y * (bytes + 1);
-		to[0] = usual < 5 && some(12) ? usual : (int) some(5);
+		const int again = y && some(new);
+		to[0] = again ? to[-bytes - 1] : usual < 5 && some(12) ? usual : (int) some(5);
 		for (int x = 0; x < bytes; x++) {
 			const int left = x >= step ? row[x - step] : 0, above = y ? row[x - bytes] : 0;
-			to[1 + x] = row[x] - predict(to[0], left, above, x >= step && y ? row[x - step - bytes] : 0);
+			const uint8_t guess = predict(to[0], left, above, x >= step && y ? row[x - step - bytes] : 0);
+			if (again)
+				row[x] = (to[1 + x] = to[x - bytes]) + guess;
+			else
+				to[1 + x] = row[x] - guess;
 		}
 	}
 	return out;
@@ -400,8 +413,11 @@ make(char *name, size_t room)
 	static const uint8_t channels[7] = { 1, 0, 3, 1, 2, 0, 4 }, types[5] = { 0, 2, 3, 4, 6 };
 	/* The longest rows have more bytes than the history of a zlib stream. */
 	const int type = types[some(5)], large = !some(12), wide = !some(15);
+	/* With a side of more than 512 pixels, the resizer takes the rows. */
+	const int narrow = some(3);
 	const int depth = type == 3 ? 1 << some(4) : type ? 8 << !some(wide ? 2 : 4) : 1 << some(5);
-	const int w = wide ? 8192 - some(9) : 1 + some(large ? 700 : 70), h = 1 + some(wide ? 6 : large ? 500 : 40);
+	const int w = wide ? 8192 - some(9) : (narrow == 0 ? 500 : 1) + some(large ? 700 : 70);
+	const int h = (narrow == 1 && !wide ? 500 : 1) + some(wide ? 6 : large ? 500 : 40);
 	const int bits = channels[type] * depth, step = (bits + 7) / 8, entries = type != 3 ? 0 : some(3) ? 1 << depth : 1 + some(1 << depth);
 	/* An index can be behind the palette. */
 	const int indices = entries && !some(4) ? 1 << depth : entries;
@@ -417,7 +433,7 @@ make(char *name, size_t room)
 			continue;
 		free(pixels);
 		pixels = draw(down, bytes, step, indices, depth);
-		uint8_t *const rows = filter_rows(pixels, down, bytes, step);
+		uint8_t *const rows = filter_rows(pixels, down, bytes, step, !indices);
 		put(&all, rows, down * (bytes + 1));
 		free(rows);
 		count = down * bytes / (channels[type] * (depth / 8 + !(depth / 8)));

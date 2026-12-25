@@ -3,12 +3,12 @@
 #include "../resize.h"
 #include "weights.h"
 
-/* How transparent the pixels are */
-enum Holes { OPAQUE, OPAQUE_AS_ALPHA, HOLES, ANY_ALPHA, ROWS_DIFFER, HOLES_COUNT };
+/* How transparent the pixels are. ENDS: only the rows at the ends of new ones have holes. */
+enum Holes { OPAQUE, OPAQUE_AS_ALPHA, HOLES, ANY_ALPHA, ROWS_DIFFER, ENDS, HOLES_COUNT };
 enum Colors { FLAT, SMOOTH, NOISE, STRIPES, COLORS_COUNT };
 
 static uint32_t *
-picture(int w, int h, enum Holes holes, enum Colors colors)
+picture(int w, int h, int out_h, enum Holes holes, enum Colors colors)
 {
 	uint32_t *const p = malloc((size_t) w * h * 4);
 	const uint32_t flat = some(1 << 24) | (holes == ANY_ALPHA ? 6 + some(250) : 255) << 24;
@@ -27,7 +27,8 @@ picture(int w, int h, enum Holes holes, enum Colors colors)
 			}
 			*out = colors == NOISE ? some(1 << 24) : colors == STRIPES ? (rows ? y : x) / wide % 2 ? 0xffffff : 0
 				: (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16;
-			const enum Holes here = holes == ROWS_DIFFER ? y / 5 % 4 : holes;
+			const enum Holes here = holes == ROWS_DIFFER ? y / 5 % 4
+				: holes == ENDS ? y * out_h / h != (y + 1) * out_h / h ? HOLES : OPAQUE : holes;
 			if (here == HOLES)
 				*out = some(2) ? *out | 0xff000000 : 0;
 			else if (here == ANY_ALPHA)
@@ -102,7 +103,7 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 	const enum Colors colors = some(COLORS_COUNT);
 	snprintf(name, sizeof(name), "%dx%d to %dx%d, orientation %d, padding %d %d, kernel %d, holes %d, colors %d",
 		w, h, out_w, out_h, orientation, pad_x, pad_y, kernel, holes, colors);
-	uint32_t *const src = picture(w, h, holes, colors);
+	uint32_t *const src = picture(w, h, out_h, holes, colors);
 	const size_t size = (size_t) out_w * out_h * 4;
 	uint32_t *const out = malloc(size), *const again = malloc(size);
 	Filter *const f = resize_new(w, h, out_w, out_h, orientation, holes != OPAQUE, pad_x, pad_y, kernel);
@@ -119,7 +120,7 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 		int same = 1;
 		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
 			same++;
-		const int again = some(4) ? same > 1 : 0;
+		const int again = same > 1 ? some(4) : !some(4);
 		n = again ? 1 + some(same) : smaller(1 + some(9), h - y);
 		const int stride = again ? 0 : w + (some(3) ? 0 : some(9));
 		uint32_t *const rows = malloc(4 * (stride * (n - 1) + w));
@@ -196,14 +197,15 @@ main(int argc, char **argv)
 		const int most = i % 50 ? 60 : 300;
 		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;
 		const enum Kernel kernel = some(3);
-		if (i % 50 == 1) {
-			/* Many rows for each new one */
+		const int many = i % 8 == 1;
+		if (many) {
+			/* Many rows for each new one. Those at its ends can have no weight, whatever they are. */
 			w = 1 + some(12);
 			h = 1 + some(6000);
 			out_w = 1 + some(w);
 			out_h = smaller(1 + some(40), h);
 		}
-		switch (i % 50 == 1 ? 5 : some(5)) {
+		switch (many ? 5 : some(5)) {
 		case 0:
 			/* Halves have kernels of their own. */
 			w = 2 * out_w;

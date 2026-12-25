@@ -255,7 +255,7 @@ def png_cases():
     yield RGB, 8, 504, (PAETH,) * 9, 'resized'
     yield RGBA, 8, 504, (UP,) + (PAETH,) * 8, 'resized'
     # Some of them can be the same as the one before.
-    yield GRAY_ALPHA, 8, 504, (NONE, NONE, PAETH, SUB, SUB, UP, AVERAGE, NONE, NONE), 'resized'
+    yield GRAY_ALPHA, 8, 504, (NONE, NONE, UP, SUB, SUB, UP, NONE, SUB, SUB), 'resized'
     # Less entries than an index can mean. Those without one are black.
     yield from ((PALETTE, depth, 1, (NONE,), 'few') for depth in DEPTHS[PALETTE])
     # Up to 16 colors have a faster way.
@@ -2043,6 +2043,11 @@ def resize_add(execute, n, start):
                 yield result, before + z3.Sum([weight * z3.ZeroExt(8, x) for weight, x in zip(m.weights, m.rows[i::4 * w])])
 
 
+def weighted_channel(row, i, weight):
+    """Part of the sum for a channel, which gets multiplied by alpha"""
+    return Real([(fractions.Fraction(weight, 255), whole(row[i | 3]) * (255 if i % 4 == 3 else whole(row[i])))])
+
+
 @proof('RESIZE', *((least, start) for least in range(1, 255, 32) for start in (0, 1)))
 def resize_add_clear(execute, least, start):
     """A row with colors times alpha, and alpha itself times 255, all divided by
@@ -2056,9 +2061,26 @@ def resize_add_clear(execute, least, start):
             return IN, 80, ABOVE, OUT, w, start
         for m in execute(prepare):
             for i, (result, before) in enumerate(zip(m.read(OUT, 4 * w, 16), m.sums)):
-                alpha = whole(m.row[i | 3])
-                exact = Real([(fractions.Fraction(weight, 255), alpha * (255 if i % 4 == 3 else whole(m.row[i])))])
-                yield Near(result - before, exact, 1.5, high=65535)
+                yield Near(result - before, weighted_channel(m.row, i, weight), 1.5, high=65535)
+
+
+@proof('RESIZE', *((least, start) for least in range(1, 255, 32) for start in (0, 1)))
+def resize_add_clear_again(execute, least, start):
+    """The same row again and again adds that many times what it adds once, with
+    the same errors."""
+    for weight in range(least, min(least + 32, 255)):
+        def prepare(m):
+            m.row = samples(m, 'x', IN, 16)
+            m.write(ABOVE, [weight], 16)
+            m.sums = samples(m, 'sum', OUT, 16, 16) if not start else [z3.BitVecVal(TOP, 16)] * 16
+            m.again = m.unknown('again', 32)
+            m.assumed = [m.again >= 1, m.again <= 254 // weight]
+            return IN, ABOVE, OUT, OUT + 64, 4, start, m.again
+        for m in execute(prepare):
+            for i, (result, before, once) in enumerate(zip(m.read(OUT, 16, 16), m.sums, m.read(OUT + 64, 16, 16))):
+                once -= z3.BitVecVal(TOP, 16)
+                yield Near(once, weighted_channel(m.row, i, weight), 1.5, high=65535)
+                yield result, before + z3.Extract(15, 0, m.again) * once
 
 
 @proof('RESIZE')

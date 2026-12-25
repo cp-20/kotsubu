@@ -600,6 +600,14 @@ resize_add_clear(const uint8_t *rows, uint32_t at, const int16_t *weight, int16_
 	add_clear_row(rows, &at, weight, sums, w, start);
 }
 
+PROVE void
+resize_add_clear_again(const uint8_t *rows, const int16_t *weight, int16_t *sums, int16_t *once, int w, int start, int again)
+{
+	const uint32_t at = 0;
+	add_clear_row(rows, &at, weight, once, w, 1);
+	add_clear_again(rows, &at, weight, sums, w, start, again);
+}
+
 PROVE int
 resize_kind(const uint8_t *row, int w)
 {

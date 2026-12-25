@@ -390,6 +390,7 @@ add_group(Filter *f, const uint8_t *rows, size_t stride, int count, const Group 
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && count >= 1 && SOURCE_ROWS(rows, stride, count, f->w))
 	needs(object(g, sizeof(*g)) && GROUP(*g, count) && (g->n == 1 || g->n == 2 || g->n == 4) && g->sum <= f->y.most - f->total)
+	needs(clear >= 0 && clear <= MOST_SAMPLES)
 	writes(whole(f->sums), f->total)
 	gives(f->total == before(f->total) + before(g->sum))
 )
