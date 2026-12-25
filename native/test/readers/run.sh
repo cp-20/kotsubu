@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Compare the definitions of file formats with other decoders, and with our results: run.sh [NAME...]
+# Compare the definitions of file formats with other decoders, and with our results:
+# run.sh [--shard PART/COUNT | NAME...]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 export BUILD_DIR=${BUILD_DIR:-$PWD/build/native}
 bash native/test/references.sh
 (cd native/proofs && lake build show judge)
 # All of them, without the files that only have what they share
-[ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs | grep -vE '^(chromium|libjpeg|libwebp|programs|sources)\.mjs$' | sed 's/\.mjs$//')
+if [ $# -eq 0 ] || [ "$1" = --shard ]; then
+    shard=${2:-1/1}
+    set -- $(cd native/test/readers && ls *.mjs | grep -vE '^(chromium|libjpeg|libwebp|programs|sources)\.mjs$' | sed 's/\.mjs$//' | awk "NR % ${shard#*/} == ${shard%/*} % ${shard#*/}")
+fi
 # A library with all settings of its encoder, for LIBRARY.mjs
 library() { # LIBRARY -lNAME...
     local prefix=$BUILD_DIR/prefix

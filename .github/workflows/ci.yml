@@ -143,10 +143,14 @@ jobs:
       - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/4
 
   formats:
-    name: Files of all formats
+    name: Files of all formats ${{ matrix.part }} of 3
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,7 +159,6 @@ jobs:
         with:
           tools: emscripten lean
           packages: ffmpeg
-          python: "true"
       - name: Check the definition of correct results
         run: cd native/proofs && lake build
-      - run: npm run test:formats
+      - run: npm run test:formats -- --shard ${{ matrix.part }}/3
