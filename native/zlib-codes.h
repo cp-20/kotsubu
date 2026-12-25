@@ -437,9 +437,9 @@ anything(far_n);
 #define SAYS_MORE(e) ((e) & RARE && !((e) >> 48) && ((e) & KINDS) == LONG)
 #define SAYS_ONE(P, e) (P##one_n >= 1 && P##one_n <= TOKEN_BITS && (ONE(P) < LITERALS ? (e) == TOKEN_OF(WORDS, P##one_n, 0, ONE(P), 1) : \
 	ONE(P) == LITERALS ? (e) == (RARE | END | P##one_n) : IS_LENGTH(P) && (e) == TOKEN_OF(RARE, P##one_n, ONE_EXTRA(P), ONE_LENGTH(P) >> 18, 0)))
-#define SAYS_PAIR(P, e) (P##one_n >= 1 && P##two_n >= 1 && P##one_n + P##two_n <= TOKEN_BITS && ONE(P) < LITERALS && TWO(P) < LITERALS && \
+#define SAYS_PAIR(P, e) (P##one_n >= 1 && P##one_n < TOKEN_BITS && P##two_n >= 1 && P##two_n < TOKEN_BITS && P##one_n + P##two_n <= TOKEN_BITS && ONE(P) < LITERALS && TWO(P) < LITERALS && \
 	(e) == TOKEN_OF(WORDS, P##one_n + P##two_n, 0, ONE(P) | TWO(P) << 8, 2))
-#define SAYS_MATCH(P, e) (P##one_n >= 1 && P##far_n >= 1 && IS_LENGTH(P) && ONE_BYTES(P) <= TOKEN_BYTES && ONE_BYTES(P) <= (FAR(P) >> 13 & 0x7fff) && ONE_BITS(P) + P##far_n <= TOKEN_BITS && !(FAR(P) & STOP) && \
+#define SAYS_MATCH(P, e) (P##one_n >= 1 && P##one_n < TOKEN_BITS && P##far_n >= 1 && P##far_n < TOKEN_BITS && IS_LENGTH(P) && ONE_BYTES(P) <= TOKEN_BYTES && ONE_BYTES(P) <= (FAR(P) >> 13 & 0x7fff) && ONE_BITS(P) + P##far_n <= TOKEN_BITS && !(FAR(P) & STOP) && \
 	(e) == TOKEN_OF(0, ONE_BITS(P) + P##far_n, FAR(P) >> 28, FAR(P) >> 13 & 0x7fff, ONE_BYTES(P)))
 #define TOKEN_MEANS(P, e) (!TOKEN_KNOWN(P) || SAYS_NOTHING(e) || (SAYS_MORE(e) && (P##one_n > TOKEN_BITS || P##one_n == 0)) || SAYS_ONE(P, e) || SAYS_PAIR(P, e) || SAYS_MATCH(P, e))
 

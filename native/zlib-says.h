@@ -1143,6 +1143,11 @@ PROMISE(
 static int copied_j;
 /* Loads and stores of vectors have promises about two bytes: those with these places behind p. */
 static int near_a, near_b;
+/* Places in the output which stay the same if they are in front of what a function writes */
+static size_t front_a, front_b;
+#define FRONT_STAYS(buffer, done) ((front_a >= before(done) || (buffer)[front_a] == before((buffer)[front_a])) && (front_b >= before(done) || (buffer)[front_b] == before((buffer)[front_b])))
+#define FIND_FRONT() (front_a = any_place >= 0 && (uint64_t) any_place >= said_base ? (size_t) ((uint64_t) any_place - said_base) : 0, \
+	front_b = said.copied && said.source >= said_base ? (size_t) (said.source - said_base) : 0)
 #define NEAR(a, b) (near_a = (a), near_b = (b))
 #define FIND_COPIED() (copied_j = any_place >= 0 && said.to <= (uint64_t) any_place && (uint64_t) any_place - said.to < 512 ? (int) ((uint64_t) any_place - said.to) : -1)
 
@@ -1280,7 +1285,7 @@ PROMISE(
 /* What the reader knows about its next bytes, if they are stored. The program goes on at once if there are none. */
 #define STORED_FOLLOWS(z) ((z)->stored ? said.status == SAYS_RUNNING && said.next == SAYS_STORED && said.left == (z)->stored : \
 	said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK)
-#define HEAD_FOLLOWS(z) (SAID_PLACE(z) && SAID_HAS(said.bit, 0) && SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) : SAID_TOKENS_AGAIN && SAID_LISTS && SAID_CODES_RIGHT && SAID_SIZES(z) && SAME_CODES))
+#define HEAD_FOLLOWS(z) (SAID_PLACE(z) && SAID_HAS(said.bit, 0) && SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) : SAID_TOKENS_AGAIN && SAME_CODES))
 
 /* ---- The whole stream ---- */
 
@@ -1294,11 +1299,10 @@ PROMISE(
 #define SAID_HERE(z) ((z)->state == HEAD ? SAID_GOES_ON && said.next == SAYS_HEADER && said.bit == 0 && (z)->used == 0 && SAID_PLACE(z) : \
 	(z)->state == DONE ? said.status == SAYS_COMPLETE && (said.bit + 7) / 8 == said.gone + (z)->at + ((z)->used != 0) : SAID_PLACE(z) && \
 	((z)->state == BLOCK ? SAID_GOES_ON && said.next == SAYS_BLOCK : SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) && (z)->used == 0 : \
-		SAID_TOKENS_AGAIN && SAID_CODES(z) && (owner != (z) || SAME_CODES))))
-#define SAID_CODES(z) (SAID_CODES_RIGHT && SAID_LISTS && SAID_SIZES(z))
+		SAID_TOKENS_AGAIN && owner == (z) && SAME_CODES)))
 #define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
 #define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
-#define SAID_ALL said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, copied_j, near_a, near_b, right
+#define SAID_ALL front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, copied_j, near_a, near_b, right
 /* How the reader ends */
 #define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
 
