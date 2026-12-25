@@ -48,6 +48,13 @@ PROMISE(
 	writes(t->at, *value)
 	gives(FINDS(t))
 );
+/* Two of them */
+int read_items(Text *t, double pair[2])
+PROMISE(
+	needs(TEXT(t) && object(pair, 2 * sizeof(double)))
+	writes(t->at, whole(pair))
+	gives(FINDS(t))
+);
 /* 0 or 1, also without a separator */
 int read_flag(Text *t, int *value)
 PROMISE(

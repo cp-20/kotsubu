@@ -1,5 +1,16 @@
 #include "path.h"
+#include "../simd.h"
 #include <math.h>
+
+/* Write both numbers at once. A point is copied as a whole soon after this, and
+ * a processor can't take that from two writes before both have reached the
+ * cache. */
+INLINE void
+put_point(Point *p, double x, double y)
+PROMISE(needs(object(p, sizeof(Point))) writes(*p))
+{
+	wasm_v128_store(p, wasm_f64x2_make(x, y));
+}
 
 /* Prepare an arc of an ellipse from p->now to p->to. Returns whether it has
  * an extent. See "Elliptical arc implementation notes" in the specification
@@ -83,7 +94,9 @@ PROMISE(
 	to[1] = apply(&p->ellipse, (Point) { v.x + k * v.y, v.y - k * v.x });
 	p->from = v;
 	p->pieces--;
-	p->now = to[2] = p->pieces ? apply(&p->ellipse, v) : p->to;
+	const Point end = p->pieces ? apply(&p->ellipse, v) : p->to;
+	put_point(&to[2], end.x, end.y);
+	p->now = to[2];
 	return PATH_CUBIC;
 }
 
@@ -95,9 +108,9 @@ PROMISE(
 	gives(FINDS(t))
 )
 {
-	const int found = read_item(t, &p->x) && read_item(t, &p->y);
-	p->x += origin.x;
-	p->y += origin.y;
+	double pair[2] = { 0, 0 };
+	const int found = read_items(t, pair);
+	wasm_v128_store(p, wasm_f64x2_add(wasm_f64x2_make(origin.x, origin.y), wasm_v128_load(pair)));
 	return found;
 }
 
@@ -150,17 +163,15 @@ path_step(Path *p, Point to[3])
 			double v;
 			if (!read_item(t, &v))
 				return PATH_ERROR;
-			if (kind == 'h')
-				p->now.x = origin.x + v;
-			else
-				p->now.y = origin.y + v;
-			to[0] = p->now;
+			put_point(&to[0], kind == 'h' ? origin.x + v : now.x, kind == 'h' ? now.y : origin.y + v);
+			p->now = to[0];
 			return PATH_LINE;
 		}
 	case 'c':
 	case 's':
 		p->last = 'c';
-		to[0] = last == 'c' ? control : now;
+		if (kind == 's')
+			put_point(&to[0], last == 'c' ? control.x : now.x, last == 'c' ? control.y : now.y);
 		if ((kind == 'c' && !read_point(t, origin, &to[0])) || !read_point(t, origin, &to[1]) || !read_point(t, origin, &to[2]))
 			return PATH_ERROR;
 		p->control = to[1];
@@ -169,7 +180,8 @@ path_step(Path *p, Point to[3])
 	case 'q':
 	case 't':
 		p->last = 'q';
-		to[0] = last == 'q' ? control : now;
+		if (kind == 't')
+			put_point(&to[0], last == 'q' ? control.x : now.x, last == 'q' ? control.y : now.y);
 		if ((kind == 'q' && !read_point(t, origin, &to[0])) || !read_point(t, origin, &to[1]))
 			return PATH_ERROR;
 		p->control = to[0];

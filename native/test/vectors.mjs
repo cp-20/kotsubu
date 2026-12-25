@@ -65,8 +65,13 @@ const tested = {
     'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
     'tiff-samples.c': 'unpack sum_bytes sum_words narrowed narrow_words real_levels narrow_reals join_reals',
   }],
-  svg: ['The exact areas of random shapes', {
+  svg: ['The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character '
+    + 'after the other', {
+    'svg/document.c': 'go_to decode suspicious count_of check_text',
+    'svg/outline.c': 'place_of pair_at outline_bounds',
     'svg/paint.c': 'fade_four over_four levels paint_four paint_rest paint_row',
+    'svg/path.c': 'put_point read_point',
+    'svg/values.c': 'usual_digits values_of read_items read_number',
   }],
   tiff: ['The pixels that were written with libtiff', {
     'tiff-lzw.c': 'next_codes entries_of copy_rest put_string read_batches',

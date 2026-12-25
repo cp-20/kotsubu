@@ -1,19 +1,76 @@
 #include "values.h"
+#include "../simd.h"
 #include <float.h>
 #include <math.h>
 #include <string.h>
 
+static const double powers[] = {
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+	1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+/* A usual number: up to 15 digits, which can have a point in between or in front,
+ * and nothing that could be an exponent. Paths mostly consist of these. */
+typedef struct {
+	vec digits;                 /* four numbers with four digits each */
+	int power;                  /* of ten, by which the digits are divided, + 16 for a negative number */
+	int size;                   /* how many characters, or 0 if it isn't a usual one */
+} Usual;
+
+INLINE Usual
+usual_digits(const char *text)
+PROMISE(needs(object(text, 16)) writes() gives(returned.size >= 0 && returned.size < 16 && returned.power >= 0 && returned.power < 16))
+{
+	const vec v = wasm_v128_load(text), digits = wasm_i8x16_sub(v, SPLAT8('0'));
+	/* The bits above 16 are for what is behind this vector. */
+	const uint32_t others = wasm_i8x16_bitmask(wasm_u8x16_ge(digits, SPLAT8(10))) | 0xffff0000;
+	const uint32_t points = wasm_i8x16_bitmask(wasm_i8x16_eq(v, SPLAT8('.')));
+	const int whole = __builtin_ctz(others), point = points >> whole & 1;
+	const int fraction = point ? __builtin_ctz(others >> (whole + 1)) : 0, n = whole + fraction, size = n + point;
+	if (!n || size > 15 || (text[size] | 32) == 'e')
+		return (Usual) { 0 };
+	/* Put the digits at the end of a vector, with zeros in front of them and
+	 * without the point. */
+	const vec place = wasm_i8x16_sub(KEPT8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), wasm_i8x16_splat(16 - n));
+	const vec d = pick(digits, wasm_i8x16_sub(place, wasm_i8x16_gt(place, wasm_i8x16_splat(whole - 1))));
+	/* Numbers with two digits, and then with four. The first one of each pair counts more. */
+	const vec twos = wasm_i16x8_relaxed_dot_i8x16_i7x16(KEPT8(10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1), d);
+	return (Usual) { wasm_i32x4_dot_i16x8(twos, PAIR16(100, 1)), fraction, size };
+}
+
+/* The values of two numbers. Only the division rounds, since whole numbers with
+ * 15 digits are exact, and powers of ten up to 22. So these are the doubles
+ * that are the closest. */
+INLINE vec
+values_of(vec first, vec second, int a, int b)
+PROMISE(needs(a >= 0 && a < 32 && b >= 0 && b < 32) writes())
+{
+	static const double divisors[32] = {
+		1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+		-1e0, -1e1, -1e2, -1e3, -1e4, -1e5, -1e6, -1e7, -1e8, -1e9, -1e10, -1e11, -1e12, -1e13, -1e14, -1e15,
+	};
+	const vec eights = wasm_i32x4_dot_i16x8(wasm_i16x8_narrow_i32x4(first, second), PAIR16(10000, 1));
+	const vec high = wasm_f64x2_convert_low_i32x4(wasm_i32x4_shuffle(eights, eights, 0, 2, 0, 2));
+	const vec low = wasm_f64x2_convert_low_i32x4(wasm_i32x4_shuffle(eights, eights, 1, 3, 1, 3));
+	const vec whole = wasm_f64x2_add(wasm_f64x2_mul(high, wasm_f64x2_const_splat(1e8)), low);
+	return wasm_f64x2_div(whole, wasm_f64x2_make(divisors[a], divisors[b]));
+}
+
 int
 read_number(Text *t, double *value)
 {
-	static const double powers[] = {
-		1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
-		1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
-	};
 	skip_spaces(t);
 	const int negative = next_of(t) == '-';
 	if (negative || next_of(t) == '+')
 		t->at++;
+	if (t->length - t->at >= 16) {
+		const Usual u = usual_digits(t->data + t->at);
+		if (u.size) {
+			t->at += u.size;
+			*value = wasm_f64x2_extract_lane(values_of(u.digits, u.digits, u.power + 16 * negative, 0), 0);
+			return 1;
+		}
+	}
 	/* The value is digits * 10^power. A double can't tell more than 18 digits. */
 	int64_t digits = 0;
 	int power = 0, any = 0, fraction = 0;
@@ -82,6 +139,40 @@ read_number(Text *t, double *value)
 	v = power < 0 ? v / powers[-power] : v * powers[power];
 	*value = negative ? -v : v;
 	return v <= DBL_MAX;
+}
+
+/* A usual number with its sign, and with what separates it from the next one: at
+ * most one space or a comma */
+INLINE Usual
+usual_item(const char *text)
+PROMISE(needs(object(text, 20)) writes() gives(returned.size >= 0 && returned.size <= 17 && returned.power >= 0 && returned.power < 32))
+{
+	const int negative = *text == '-';
+	const Usual u = usual_digits(text + negative);
+	const int end = negative + u.size, comma = text[end] == ',', space = is_space(text[end]);
+	if (!u.size || (space && (is_space(text[end + 1]) || text[end + 1] == ',')))
+		return (Usual) { 0 };
+	return (Usual) { u.digits, u.power + 16 * negative, end + (comma | space) };
+}
+
+int
+read_items(Text *t, double pair[2])
+{
+	enum { ROOM = 1 + 17 + 20 };
+	if (t->length - t->at >= ROOM) {
+		const char *const text = t->data + t->at;
+		const int space = *text == ' ';
+		const Usual first = usual_item(text + space);
+		if (first.size) {
+			const Usual second = usual_item(text + space + first.size);
+			if (second.size) {
+				t->at += space + first.size + second.size;
+				wasm_v128_store(pair, values_of(first.digits, second.digits, first.power, second.power));
+				return 1;
+			}
+		}
+	}
+	return read_item(t, &pair[0]) && read_item(t, &pair[1]);
 }
 
 int

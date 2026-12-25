@@ -2,6 +2,7 @@
  * aren't quite valid. They never get through as they are, because only what
  * is in the tree is written. */
 #include "document.h"
+#include "../simd.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -162,6 +163,29 @@ PROMISE(
 	return 1;
 }
 #define TAKE(d, s, word) take_chars(d, s, word, sizeof(word) - 1)
+
+/* Go on to this character, or to the end if there is none. */
+static void
+go_to(const Document *d, State *s, int c)
+PROMISE(
+	needs(TREE(d) && STATE(d, s))
+	writes(s->at)
+	gives(GOES_ON(s) && (s->at == s->end || d->text[s->at] == c))
+)
+{
+	const vec same = wasm_i8x16_splat((int8_t) c);
+	uint32_t at = s->at, found = 0;
+	while (!found && s->end - at >= 16)
+	LOOP(writes(at, found) keeps(at >= s->at && at <= s->end) lessens(s->end - at, !found))
+	{
+		found = wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(d->text + at), same));
+		at += found ? __builtin_ctz(found) : 16;
+	}
+	while (at < s->end && d->text[at] != c)
+	LOOP(writes(at) keeps(at >= s->at && at <= s->end) lessens(s->end - at))
+		at++;
+	s->at = at;
+}
 
 /* Skip everything up to these characters, and them too. */
 static int
@@ -351,6 +375,17 @@ PROMISE(
 	/* Nearly all texts stay as they are. */
 	const Text t = text_of(d, r);
 	uint32_t i = t.at;
+	for (; t.length - i >= 16; i += 16)
+	LOOP(writes(i, whole(d->text)) keeps(i >= t.at && i <= t.length) lessens(t.length - i))
+	{
+		const vec v = wasm_v128_load(d->text + i), references = wasm_i8x16_eq(v, SPLAT8('&'));
+		const vec ends = wasm_i8x16_eq(v, SPLAT8('\r'));
+		if (wasm_v128_any_true(how == DATA ? ends : wasm_v128_or(ends, references)))
+			break;
+		const vec spaces = wasm_v128_or(wasm_i8x16_eq(v, SPLAT8('\n')), wasm_i8x16_eq(v, SPLAT8('\t')));
+		if (how == VALUE && wasm_v128_any_true(spaces))
+			wasm_v128_store(d->text + i, wasm_v128_bitselect(SPLAT8(' '), v, spaces));
+	}
 	for (; i < t.length; i++)
 	COUNTS(i, t.length, whole(d->text))
 	{
@@ -504,6 +539,33 @@ PROMISE(
 		add_char(d, s, t.data[i]);
 }
 
+/* Whether there could be a function, a rule or a hidden name in here, or this
+ * character */
+static int
+suspicious(const Document *d, Range r, char other)
+PROMISE(needs(TREE(d)) writes())
+{
+	const Text t = text_of(d, r);
+	size_t i = t.at;
+	for (; t.length - i >= 16; i += 16)
+	LOOP(writes(i) keeps(i >= t.at && i <= t.length) lessens(t.length - i))
+	{
+		const vec v = wasm_v128_load(d->text + i);
+		const vec same = wasm_i8x16_eq(v, wasm_i8x16_splat(other)), function = wasm_i8x16_eq(v, SPLAT8('('));
+		const vec rule = wasm_i8x16_eq(v, SPLAT8('@')), hidden = wasm_i8x16_eq(v, SPLAT8('\\'));
+		if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(same, function), wasm_v128_or(rule, hidden))))
+			return 1;
+	}
+	for (; i < t.length; i++)
+	COUNTS(i, t.length)
+	{
+		const char c = d->text[i];
+		if (c == other || c == '(' || c == '@' || c == '\\')
+			return 1;
+	}
+	return 0;
+}
+
 /* Leave out what isn't harmless from a style sheet, or from a value with the
  * same syntax. */
 static Range
@@ -514,6 +576,9 @@ PROMISE(
 	gives(GROWS(d))
 )
 {
+	/* Comments have a star. */
+	if (!suspicious(d, r, '*'))
+		return r;
 	/* The text of an entity can be used again, so it has to stay as it is. */
 	if (s->entities && r.at < s->file) {
 		const uint32_t copy = d->length;
@@ -521,19 +586,11 @@ PROMISE(
 		r = (Range) { copy, d->length - copy };
 	}
 	r = drop_comments(d, r);
-	const uint32_t end = r.at + r.length, at = d->length;
-	uint32_t i = r.at;
-	for (; i < end; i++)
-	COUNTS(i, end)
-	{
-		const char c = d->text[i];
-		if (c == '(' || c == '\\' || c == '@')
-			break;
-	}
-	if (i == end)
+	if (!suspicious(d, r, '('))
 		return r;
+	const uint32_t end = r.at + r.length, at = d->length;
 	int same = 1;
-	for (i = r.at; i < end;)
+	for (uint32_t i = r.at; i < end;)
 	LOOP(
 		writes(i, same, d->length, whole(d->text), s->status)
 		keeps(i >= r.at && i <= end && GROWING(d))
@@ -685,9 +742,7 @@ PROMISE(
 		if (quote != '"' && quote != '\'')
 			return fail(s, DAMAGED);
 		const uint32_t at = ++s->at;
-		while (s->at < s->end && d->text[s->at] != quote)
-		LOOP(writes(s->at) keeps(GOING_ON(s)) lessens(LEFT(s)))
-			s->at++;
+		go_to(d, s, quote);
 		if (s->at == s->end)
 			return fail(s, DAMAGED);
 		for (int i = 0; i < s->raw; i++)
@@ -959,9 +1014,7 @@ PROMISE(
 )
 {
 	const uint32_t at = s->at;
-	while (s->at < s->end && d->text[s->at] != quote)
-	LOOP(writes(s->at) keeps(GOING_ON(s)) lessens(LEFT(s)))
-		s->at++;
+	go_to(d, s, quote);
 	const Range r = { at, s->at - at };
 	s->at += s->at < s->end;
 	return r;
@@ -1198,6 +1251,14 @@ PROMISE(
 	return 1;
 }
 
+/* How many of these characters are the same as this one */
+INLINE uint32_t
+count_of(vec v, char c)
+PROMISE(writes() gives(returned <= 16))
+{
+	return __builtin_popcount(wasm_i8x16_bitmask(wasm_i8x16_eq(v, wasm_i8x16_splat(c))));
+}
+
 /* Whether a file is UTF-8 without control characters. Counts what elements and
  * attributes begin with, and what announces an entity. */
 static int
@@ -1210,13 +1271,27 @@ PROMISE(
 )
 {
 	const uint8_t *t = (const uint8_t *) text;
+	/* The vectors stop at everything that isn't usual, and go on behind it. */
+	size_t next_vector = 0;
 	for (size_t i = 0; i < length;)
 	LOOP(
-		writes(i, *tags, *values, *entities)
+		writes(i, next_vector, *tags, *values, *entities)
 		keeps(i <= length && *tags <= i && *values <= i)
 		lessens(length - i)
 	)
 	{
+		if (i >= next_vector && length - i >= 16) {
+			const vec v = wasm_v128_load(t + i);
+			const vec spaces = wasm_v128_or(wasm_v128_or(wasm_i8x16_eq(v, SPLAT8('\t')), wasm_i8x16_eq(v, SPLAT8('\n'))), wasm_i8x16_eq(v, SPLAT8('\r')));
+			if (!wasm_v128_any_true(wasm_v128_andnot(wasm_i8x16_gt(SPLAT8(' '), v), spaces))) {
+				*tags += count_of(v, '<');
+				*values += count_of(v, '=');
+				*entities += count_of(v, '&') + count_of(v, '!');
+				i += 16;
+				continue;
+			}
+			next_vector = i + 16;
+		}
 		const uint8_t c = t[i++];
 		if (c < 0x80) {
 			*tags += c == '<';

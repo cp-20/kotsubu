@@ -3,6 +3,7 @@
  * share no code with them. */
 #include "../svg/cover.h"
 #include "../svg/document.h"
+#include "../svg/outline.h"
 #include "../svg/path.h"
 #include "../svg/picture.h"
 #include "../svg/svg.h"
@@ -105,12 +106,21 @@ numbers(void)
 		expected = strtod(text + start, NULL);
 	}
 	const size_t end = length;
+	int digits = 0, exponent = 0;
+	for (size_t i = 0; i < end; i++) {
+		digits += text[i] >= '0' && text[i] <= '9';
+		exponent |= (text[i] | 32) == 'e';
+	}
 	add("%s", PICK("", " ", ",", "-1", "+", "em", "ex", "q", "%"));
+	/* What follows may be read at the same time. */
+	if (some(4))
+		add("%s", PICK(" 12.5 8,3 -7.25 0.1", "                ", "L10.75.5-3e2 1 0 0", "zzzzzzzzzzzzzzzzzzz"));
 	Text t = copied();
 	double v = 0;
 	const int found = read_number(&t, &v);
 	/* All digits are written, so a second point doesn't belong to it. */
-	if (found != isfinite(expected) || (found && (t.at != end || !close_to(v, expected, 1e-15))))
+	const double relative = digits <= 15 && !exponent ? 0 : 1e-15;
+	if (found != isfinite(expected) || (found && (t.at != end || !close_to(v, expected, relative))))
 		if (!(fabs(expected) < 1e-300 && fabs(v) < 1e-300))
 			fail("number %.*s: %d %.17g %.17g, %zu of %zu", (int) length, text, found, v, expected, t.at, end);
 	free((char *) t.data);
@@ -657,7 +667,7 @@ typedef struct {
 } Shape;
 
 static void
-add_point(Shape *s, const Transform *m, double x, double y)
+add_corner(Shape *s, const Transform *m, double x, double y)
 {
 	s->p[s->ends[s->count]++] = apply(m, (Point) { x, y });
 }
@@ -718,19 +728,19 @@ new_shape(Shape *s, const Transform *outer, int even_odd, double scale)
 			Point k[4] = { { real(-6, 42), real(-6, 42) } };
 			const Point start = k[0];
 			d += sprintf(d, "M%.17g %.17g", k[0].x, k[0].y);
-			add_point(s, &m, k[0].x, k[0].y);
+			add_corner(s, &m, k[0].x, k[0].y);
 			for (int step = 1 + some(4); step; step--) {
 				for (int j = 1; j < 4; j++)
 					k[j] = (Point) { real(-6, 42), real(-6, 42) };
 				if (some(2)) {
 					k[1] = k[3];
 					d += sprintf(d, "L%.17g %.17g", k[3].x, k[3].y);
-					add_point(s, &m, k[3].x, k[3].y);
+					add_corner(s, &m, k[3].x, k[3].y);
 				} else {
 					d += sprintf(d, "C%.17g %.17g %.17g %.17g %.17g %.17g", k[1].x, k[1].y, k[2].x, k[2].y, k[3].x, k[3].y);
 					for (int j = 1; j <= 200; j++) {
 						const Point p = on_cubic(k, j / 200.);
-						add_point(s, &m, p.x, p.y);
+						add_corner(s, &m, p.x, p.y);
 					}
 				}
 				k[0] = k[3];
@@ -743,9 +753,9 @@ new_shape(Shape *s, const Transform *outer, int even_odd, double scale)
 					d += sprintf(d, "L%.17g %.17g %.17g %.17g", p.x, p.y, q.x, q.y);
 					s->ends[s->count + 1] = s->ends[s->count];
 					s->count++;
-					add_point(s, &m, start.x, start.y);
-					add_point(s, &m, p.x, p.y);
-					add_point(s, &m, q.x, q.y);
+					add_corner(s, &m, start.x, start.y);
+					add_corner(s, &m, p.x, p.y);
+					add_corner(s, &m, q.x, q.y);
 				}
 			}
 			s->ends[s->count + 1] = s->ends[s->count];
@@ -786,7 +796,7 @@ new_shape(Shape *s, const Transform *outer, int even_odd, double scale)
 		for (int i = 0; i < 4; i++) {
 			const double cx = i == 1 || i == 2 ? x + rx : x + w - rx, cy = i < 2 ? y + h - ry : y + ry;
 			for (int j = 0; j <= 50; j++)
-				add_point(s, &m, cx + rx * cos((i + j / 50.) * M_PI / 2), cy + ry * sin((i + j / 50.) * M_PI / 2));
+				add_corner(s, &m, cx + rx * cos((i + j / 50.) * M_PI / 2), cy + ry * sin((i + j / 50.) * M_PI / 2));
 		}
 		s->ends[++s->count] = 0;
 	}
@@ -1290,6 +1300,198 @@ cleaned(void)
 	}
 }
 
+/* A value of a file, or a text in it, with everything that is replaced when it
+ * is read. The model takes one part after the other. */
+static void
+values_of_files(void)
+{
+	enum { NAMED, WORDS, DATA };
+	static const struct {
+		const char *text, *read[3];
+	} parts[] = {
+		{ "\r\n", { " ", "\n", "\n" } }, { "\r", { " ", "\n", "\n" } }, { "\n", { " ", "\n", "\n" } }, { "\t", { " ", "\t", "\t" } },
+		{ "&amp;", { "&", "&", "&amp;" } }, { "&#x9;", { "\t", "\t", "&#x9;" } }, { "&quot;", { "\"", "\"", "&quot;" } },
+		{ "\"", { "\"", "\"", "\"" } }, { "'", { "'", "'", "'" } }, { ">", { ">", ">", ">" } }, { " ", { " ", " ", " " } },
+	};
+	const int where = some(3), rare = some(3) ? 30 : 3;
+	const char quote = *PICK("\"", "'");
+	char expected[256] = "x";
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg'><text%s", where == NAMED ? " d=" : where == WORDS ? ">x" : "><![CDATA[x");
+	if (where == NAMED)
+		add("%cx", quote);
+	for (int i = some(100), after = 0; i > 0; i--) {
+		const int k = some(rare) ? -1 : some(sizeof(parts) / sizeof(parts[0]));
+		/* This quote would end the value, and these two are one end of a line. */
+		if (k < 0 || (where == NAMED && *parts[k].text == quote) || (after && *parts[k].text == '\n')) {
+			const char other[2] = { 'a' + some(26) };
+			add("%s", other);
+			strcat(expected, other);
+			after = 0;
+			continue;
+		}
+		add("%s", parts[k].text);
+		strcat(expected, parts[k].read[where]);
+		after = !strcmp(parts[k].text, "\r");
+	}
+	add("x");
+	strcat(expected, "x");
+	if (where == NAMED)
+		add("%c/></svg>", quote);
+	else
+		add("%s</text></svg>", where == DATA ? "]]>" : "");
+	Document d;
+	const Text from = copied();
+	const int status = open_document(&d, memcpy(malloc(length), from.data, length), length);
+	Text t = { NULL, 0, 0 };
+	if (!status && where == NAMED && find_attribute(&d, &d.nodes[2], A_D))
+		t = text_of(&d, find_attribute(&d, &d.nodes[2], A_D)->value);
+	else if (!status && where != NAMED && d.count == 4)
+		t = text_of(&d, (Range) { d.nodes[3].first, d.nodes[3].count });
+	if (t.length - t.at != strlen(expected) || memcmp(t.data + t.at, expected, strlen(expected)))
+		fail("%.*s: %d, read %.*s instead of %s", (int) length, text, status, (int) (t.length - t.at), t.data ? t.data + t.at : "", expected);
+	close_document(&d);
+	free((char *) from.data);
+}
+
+/* A text with characters of all lengths. Only files with a mistake are refused:
+ * a control character, or something that isn't UTF-8 (RFC 3629). */
+static void
+characters(void)
+{
+	static const char *const mistakes[] = {
+		"\x01", "\x08", "\x0b", "\x0c", "\x0e", "\x1f", "\x80", "\xbf", "\xc3", "\xc0\x80", "\xc1\xbf", "\xe3\x81", "\xe0\x9f\xbf", "\xed\xa0\x80",
+		"\xed\xbf\xbf", "\xf0\x9f\x98", "\xf0\x8f\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xff",
+	};
+	static const uint32_t ends[] = { 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff };
+	const int count = 1 + some(80), mistake = some(2) ? some(count) : -1, rare = some(3) ? 20 : 2;
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg'><text>x");
+	const size_t start = length - 1;
+	for (int i = 0; i < count; i++) {
+		if (i == mistake)
+			add("%s", mistakes[some(sizeof(mistakes) / sizeof(mistakes[0]))]);
+		if (some(rare)) {
+			add("%s", PICK("a", "b", " ", "\t", "\n", "=", "!", "~"));
+			continue;
+		}
+		uint32_t c = some(2) ? ends[some(sizeof(ends) / sizeof(ends[0]))] : 0x80 + some(some(2) ? 0xd780 : 0x780);
+		char bytes[5] = { 0 };
+		const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+		for (int k = more; k > 0; k--, c >>= 6)
+			bytes[k] = (char) (0x80 | (c & 63));
+		bytes[0] = (char) (c | (more ? 0xff00 >> (more + 1) & 0xff : 0));
+		add("%s", bytes);
+	}
+	add("x");
+	const size_t end = length;
+	add("</text></svg>");
+	Document d;
+	const int status = open_document(&d, memcpy(malloc(length), text, length), length);
+	const Text t = !status && d.count == 4 ? text_of(&d, (Range) { d.nodes[3].first, d.nodes[3].count }) : (Text) { "", 0, 0 };
+	if (status != (mistake < 0 ? 0 : 422) || (!status && (t.length - t.at != end - start || memcmp(t.data + t.at, text + start, end - start))))
+		fail("%d characters with mistake %d: %d, %.*s", count, mistake, status, (int) length, text);
+	close_document(&d);
+}
+
+/* An entity that is used so often that its texts are much longer than the file */
+static void
+long_entities(void)
+{
+	enum { SIZE = 200, TIMES = 100 };
+	length = 0;
+	add("<!DOCTYPE svg [<!ENTITY e '%0*d'>]><svg xmlns='http://www.w3.org/2000/svg'><text>", SIZE, 0);
+	for (int i = 0; i < TIMES; i++)
+		add("&e;");
+	add("</text></svg>");
+	Document d;
+	const int status = open_document(&d, memcpy(malloc(length), text, length), length);
+	/* Each use has a node of its own. */
+	uint32_t found = 0;
+	for (uint32_t i = 3; !status && i < d.count; i++)
+		found += d.nodes[i].count;
+	if (found != SIZE * TIMES)
+		fail("an entity with %d characters is used %d times: %d, %d characters", SIZE, TIMES, status, (int) found);
+	close_document(&d);
+}
+
+/* A style with one part that isn't harmless, or with a comment, anywhere */
+static void
+styles_of_files(void)
+{
+	static const char *const parts[][2] = {
+		{ "", "" }, { "/*a*/", " " }, { "b:src(a);", "" }, { "b:\\73;", "" }, { "@import 'a';", "" }, { "b:url(a);", "b:url(#);" },
+		{ "b:url(#a);", "b:url(#a);" },
+	};
+	const int k = some(sizeof(parts) / sizeof(parts[0])), before = 1 + some(40), behind = 1 + some(40);
+	char expected[128];
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg'><g style=\"");
+	add("a:%0*d;%sc:%0*d", before, 0, parts[k][0], behind, 0);
+	add("\"/></svg>");
+	sprintf(expected, "a:%0*d;%sc:%0*d", before, 0, parts[k][1], behind, 0);
+	Document d;
+	const int status = open_document(&d, memcpy(malloc(length), text, length), length);
+	const Attribute *const a = status ? NULL : find_attribute(&d, &d.nodes[2], A_STYLE);
+	const Text t = a ? text_of(&d, a->value) : (Text) { "", 0, 0 };
+	if (t.length - t.at != strlen(expected) || memcmp(t.data + t.at, expected, strlen(expected)))
+		fail("%.*s: %d, read %.*s instead of %s", (int) length, text, status, (int) (t.length - t.at), t.data + t.at, expected);
+	close_document(&d);
+}
+
+/* The box around a random outline that is moved, from many places on it. They
+ * are at most this much away from the farthest ones. */
+static void
+boxes(void)
+{
+	enum { PLACES = 2000, STEPS = 6 };
+	Outline o;
+	if (!open_outline(&o, 3 * STEPS))
+		return;
+	const Transform m = { real(-2, 2), real(-2, 2), real(-2, 2), real(-2, 2), real(-50, 50), real(-50, 50) };
+#define MOVED(p) ((Point) { m.a * (p).x + m.c * (p).y + m.e, m.b * (p).x + m.d * (p).y + m.f })
+	Box all = nowhere;
+	Point start = { 0, 0 }, now = start;
+	int drawn = 0;
+	for (int i = 0; i < STEPS; i++) {
+		static const int kinds[] = { PATH_MOVE, PATH_LINE, PATH_QUAD, PATH_CUBIC, PATH_CLOSE };
+		const int kind = i ? kinds[some(5)] : PATH_MOVE, n = points_of(kind);
+		Point p[3], to[3];
+		for (int k = 0; k < n; k++) {
+			p[k] = (Point) { real(-100, 100), real(-100, 100) };
+			to[k] = MOVED(p[k]);
+		}
+		outline_step(&o, kind, p);
+		if (kind == PATH_MOVE) {
+			start = now = to[0];
+			drawn = 0;
+			continue;
+		}
+		if (!drawn++)
+			add_point(&all, now);
+		for (int k = 0; n && k <= PLACES; k++) {
+			const double t = (double) k / PLACES, u = 1 - t;
+			const double weights[3][4] = { { u, t }, { u * u, 2 * u * t, t * t }, { u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t } };
+			Point at = { weights[n - 1][0] * now.x, weights[n - 1][0] * now.y };
+			for (int j = 0; j < n; j++) {
+				at.x += weights[n - 1][j + 1] * to[j].x;
+				at.y += weights[n - 1][j + 1] * to[j].y;
+			}
+			add_point(&all, at);
+		}
+		now = n ? to[n - 1] : start;
+	}
+#undef MOVED
+	const Box box = outline_bounds(&o, &m);
+	/* A curve bends by less than this between two places. */
+	const double more = 6 * 800. / PLACES / PLACES, less = 1e-9;
+	if (is_empty(&all) != is_empty(&box) || (!is_empty(&all) && (box.left > all.left + less || box.left < all.left - more ||
+		box.top > all.top + less || box.top < all.top - more || box.right < all.right - less || box.right > all.right + more ||
+		box.bottom < all.bottom - less || box.bottom > all.bottom + more)))
+		fail("the box is %g %g %g %g instead of %g %g %g %g", box.left, box.top, box.right, box.bottom, all.left, all.top, all.right, all.bottom);
+	close_outline(&o);
+}
+
 /* Ids that were made to have the same place in the table of names. All of them
  * are found, or the file is refused: Each one is compared with those in front
  * of it, which would take too long for thousands. */
@@ -1593,6 +1795,7 @@ main(int argc, char **argv)
 	prices();
 	wide_layers();
 	cleaned();
+	long_entities();
 	same_places();
 	long_files();
 	for (int i = 0; i < count && failures < 10; i++) {
@@ -1601,6 +1804,10 @@ main(int argc, char **argv)
 			colors_of_css();
 			transforms();
 			paths();
+			boxes();
+			characters();
+			values_of_files();
+			styles_of_files();
 			polygons();
 			opposites();
 			curves();

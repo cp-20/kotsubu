@@ -645,6 +645,7 @@ wasm_f64x2_make(double a, double b)
 	return (v128_t) { .d = { a, b } };
 }
 #define wasm_f64x2_splat(x) wasm_f64x2_make(x, x)
+#define wasm_f64x2_const_splat(x) wasm_f64x2_make(x, x)
 
 #define wasm_i16x8_extract_lane(a, i) ((a).h[i])
 #define wasm_u32x4_extract_lane(a, i) ((a).w[i])
@@ -910,6 +911,18 @@ static inline v128_t
 wasm_f64x2_mul(v128_t a, v128_t b)
 {
 	return EACH(2, d, a.d[i] * b.d[i]);
+}
+
+static inline v128_t
+wasm_f64x2_convert_low_i32x4(v128_t a)
+{
+	return (v128_t) { .d = { (int32_t) a.w[0], (int32_t) a.w[1] } };
+}
+
+static inline v128_t
+wasm_f64x2_div(v128_t a, v128_t b)
+{
+	return EACH(2, d, a.d[i] / b.d[i]);
 }
 
 /* These take a if one of them is no number. */

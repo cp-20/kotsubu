@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "style.h"
+#include "../simd.h"
 
 /* ---- Outlines ---- */
 
@@ -124,8 +125,9 @@ outline_path(Outline *o, Text d)
 {
 	Steps s = { .path.text = d };
 	/* Nearly every path fits into this. An arc can have twice as many points as
-	 * characters, and nothing has more. */
-	const int most = (int) d.length / 4 + 16;
+	 * characters, and nothing has more. Since most of them get the same size, the
+	 * next one uses memory that is still in the cache. */
+	const int most = ((int) d.length / 4 + 16 + 1023) & ~1023;
 	if (fill_outline(o, &s, most) && fill_outline(o, &s, 2 * most) && fill_outline(o, &s, 4 * most) && fill_outline(o, &s, 8 * most))
 		o->failed = 1;
 }
@@ -253,16 +255,34 @@ PROMISE(needs(object(low, sizeof(double)) && object(high, sizeof(double))) write
 	}
 }
 
-/* Add the part of a curve with one or two controls that is outside of the box
- * of its ends. */
-static void
-add_curve(Box *box, Point from, const Point *p, int n)
-PROMISE(needs(object(box, sizeof(Box)) && (n == 2 || n == 3) && object(p, sizeof(Point) * n)) writes(*box))
+/* Two numbers: a point, or the upper left or the lower right corner of a box */
+INLINE vec
+pair_at(const double *p)
 {
-	/* Curves are inside of the box of their controls. */
-	const Point a = p[0], b = p[n - 2], to = p[n - 1];
-	const Point c1 = n == 3 ? a : (Point) { (from.x + 2 * a.x) / 3, (from.y + 2 * a.y) / 3 };
-	const Point c2 = n == 3 ? b : (Point) { (to.x + 2 * a.x) / 3, (to.y + 2 * a.y) / 3 };
+	return wasm_v128_load(p);
+}
+
+/* A place after it is moved, as apply() does it. The columns of the transform
+ * are across, down and away. */
+INLINE vec
+place_of(const Point *p, vec across, vec down, vec away)
+PROMISE(needs(object(p, sizeof(Point))) writes())
+{
+	const vec x = wasm_f64x2_mul(across, wasm_f64x2_splat(p->x)), y = wasm_f64x2_mul(down, wasm_f64x2_splat(p->y));
+	return wasm_f64x2_add(wasm_f64x2_add(x, y), away);
+}
+
+/* Add the parts of a curve that are outside of the box of its ends. These are its
+ * ends and its controls, which are the same place for a quadratic curve. Rare, so
+ * it's apart from the others. */
+STEP void
+add_curve(Box *box, const Point p[4], int quadratic)
+PROMISE(needs(object(box, sizeof(Box)) && object(p, 4 * sizeof(Point))) writes(*box))
+{
+	const Point from = p[0], a = p[1], b = p[2], to = p[3];
+	/* The same curve as a cubic one */
+	const Point c1 = quadratic ? (Point) { (from.x + 2 * a.x) / 3, (from.y + 2 * a.y) / 3 } : a;
+	const Point c2 = quadratic ? (Point) { (to.x + 2 * a.x) / 3, (to.y + 2 * a.y) / 3 } : b;
 	if (fmin(c1.x, c2.x) < box->left || fmax(c1.x, c2.x) > box->right)
 		curve_range(from.x, c1.x, c2.x, to.x, &box->left, &box->right);
 	if (fmin(c1.y, c2.y) < box->top || fmax(c1.y, c2.y) > box->bottom)
@@ -293,46 +313,70 @@ PROMISE(
 	return kind;
 }
 
-/* The box around the steps so far */
-typedef struct {
-	Box box;
-	Point start, now;           /* of this subpath */
-	int drawn;                  /* There is a line in it. */
-} Bounds;
-
-static void
-bound_step(Bounds *b, int kind, const Point *p)
-PROMISE(needs(object(b, sizeof(Bounds)) && object(p, 3 * sizeof(Point))) writes(*b))
-{
-	const int n = points_of(kind);
-	if (kind == PATH_MOVE) {
-		b->start = b->now = p[0];
-		b->drawn = 0;
-		return;
-	}
-	if (!b->drawn)
-		add_point(&b->box, b->now);
-	b->drawn = 1;
-	if (kind == PATH_CLOSE) {
-		b->now = b->start;
-		return;
-	}
-	add_point(&b->box, p[n - 1]);
-	if (n > 1)
-		add_curve(&b->box, b->now, p, n);
-	b->now = p[n - 1];
-}
-
 Box
 outline_bounds(const Outline *o, const Transform *m)
 {
-	Bounds b = { .box = nowhere };
-	Point p[3];
-	int step = 0, point = 0, kind;
-	while ((kind = next_step(o, m, &step, &point, p)) >= 0)
-	LOOP(writes(kind, step, point, b, whole(p)) keeps(ON(o, step, point)) lessens(o->count - step))
-		bound_step(&b, kind, p);
-	return b.box;
+	const vec across = pair_at(&m->a), down = pair_at(&m->c), away = pair_at(&m->e);
+#define MOVED(i) place_of(o->points + (i), across, down, away)
+	/* The corners of the box around the steps so far. A place that is no number
+	 * doesn't change them. */
+	vec low = wasm_f64x2_const_splat(1e300), high = wasm_f64x2_const_splat(-1e300);
+#define ADD(p) (low = wasm_f64x2_pmin(low, p), high = wasm_f64x2_pmax(high, p))
+	/* Of this subpath, and whether there is a line in it */
+	vec start = wasm_f64x2_const_splat(0), now = start;
+	int drawn = 0, point = 0;
+	Box box;
+	for (int step = 0; step < o->count; step++)
+	LOOP(
+		writes(step, point, drawn, low, high, start, now, box)
+		keeps(ON(o, step, point))
+		lessens(o->count - step)
+	)
+	{
+		const int kind = o->steps[step], n = points_of(kind);
+		if (n > o->used - point)
+			break;
+		if (kind == PATH_MOVE) {
+			start = now = MOVED(point);
+			drawn = 0;
+			point++;
+			continue;
+		}
+		if (!drawn)
+			ADD(now);
+		drawn = 1;
+		if (kind == PATH_CLOSE) {
+			now = start;
+			continue;
+		}
+		const vec end = MOVED(point + n - 1);
+		ADD(end);
+		if (n > 1) {
+			const vec a = MOVED(point), b = n == 2 ? a : MOVED(point + 1);
+			/* Curves are inside of the box of their controls. */
+			const vec below = wasm_v128_or(wasm_f64x2_lt(a, low), wasm_f64x2_lt(b, low));
+			const vec above = wasm_v128_or(wasm_f64x2_lt(high, a), wasm_f64x2_lt(high, b));
+			if (wasm_v128_any_true(wasm_v128_or(below, above))) {
+				Point p[4];
+				wasm_v128_store(&p[0], now);
+				wasm_v128_store(&p[1], a);
+				wasm_v128_store(&p[2], b);
+				wasm_v128_store(&p[3], end);
+				wasm_v128_store(&box.left, low);
+				wasm_v128_store(&box.right, high);
+				add_curve(&box, p, n == 2);
+				low = pair_at(&box.left);
+				high = pair_at(&box.right);
+			}
+		}
+		now = end;
+		point += n;
+	}
+#undef MOVED
+#undef ADD
+	wasm_v128_store(&box.left, low);
+	wasm_v128_store(&box.right, high);
+	return box;
 }
 
 static void
