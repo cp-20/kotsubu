@@ -2,6 +2,7 @@
 //
 //     prove.mjs DIRECTORY [NAME...]
 //     prove.mjs --subjects [NAME...]    which subjects of kernels.c this needs
+//     prove.mjs --ways DIRECTORY        only whether all proofs together go everywhere
 //
 // The directory has these as text, from wasm-dis, and maps of their static variables, from the linker. A proof is about
 // the compiled code, for the sizes used here. It shows that
@@ -11,8 +12,8 @@
 //   writes nowhere else,
 // - it reads only inputs, constants, and what formulas.mjs calls a margin, on which nothing depends,
 // - all proofs of a function together go each way at each branch. So sizes only decide how often the same steps are
-//   repeated. That is the first thing it looks at, because it needs much less time than the proofs. never.mjs has the
-//   ways that nothing leads to.
+//   repeated. never.mjs has the ways that nothing leads to. prove.sh looks at this before the first proof, because it
+//   needs much less time.
 //
 // What makes this trustworthy:
 //
@@ -716,7 +717,7 @@ class Proven {
 }
 
 /** The ways that these proofs go */
-async function waysFirst(proofs) {
+async function waysOfAll(proofs) {
     const ways = [];
     for await (const [, answer] of answers(import.meta.url, proofs.map(({ number }) => ({ kind: "ways", number })), directory)) {
         if (answer.refused) stop(answer.refused);
@@ -726,6 +727,8 @@ async function waysFirst(proofs) {
 }
 
 async function main([folder, ...names]) {
+    const onlyWays = folder === "--ways";
+    if (onlyWays) folder = names.shift();
     const proofs = PROOFS.map((proof, number) => ({ ...proof, number })).filter(({ title, name }) => !names.length || names.includes(title) || names.includes(name));
     if (!proofs.length) stop("There is no such proof.");
     if (folder === "--subjects") return console.log([...new Set(proofs.map(({ subject }) => subject))].sort().join(" "));
@@ -742,7 +745,10 @@ async function main([folder, ...names]) {
     // Start with the slowest ones, so that no CPU has to wait for them at the end.
     todo.sort((a, b) => before.seconds(b.title) - before.seconds(a.title) || 0);
     for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, results: 0, seconds: 0 });
-    if (!names.length && !checkWays([...ways, ...await waysFirst(todo)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
+    if (onlyWays) {
+        if (!checkWays([...ways, ...await waysOfAll(todo)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
+        return console.log("The proofs together go each way of the code.");
+    }
     if (!before.get(Proven.FAULTS, "FAULTS")) {
         await checkFaults();
         before.add(Proven.FAULTS, "FAULTS");

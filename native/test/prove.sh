@@ -75,11 +75,14 @@ twins() {
     node test/replay.mjs "$tmp/twins"
     echo "$key" > "$BUILD_DIR/proven/twins"
 }
-proofs() { # NAME...
-    local subjects failed=0
-    rm -f "$tmp"/proofs/{runs,proven}.json
+compile_proofs() { # NAME...
+    local subjects
     read -ra subjects <<< "$(node test/prove.mjs --subjects "$@")"
     compile_all proofs FAULTS "${subjects[@]}"
+}
+proofs() { # NAME...
+    local failed=0
+    rm -f "$tmp"/proofs/{runs,proven}.json
     node test/prove.mjs "$tmp/proofs" "$@" || failed=1
     node test/replay.mjs "$tmp/proofs"
     # What is right is only remembered after the engine has agreed.
@@ -88,9 +91,12 @@ proofs() { # NAME...
 }
 
 if [[ $# != 0 ]]; then
-    if [[ $1 == twins ]]; then twins; else proofs "$@"; fi
+    if [[ $1 == twins ]]; then twins; else compile_proofs "$@"; proofs "$@"; fi
     exit
 fi
+# This takes a few minutes, and all the rest much longer.
+compile_proofs
+node test/prove.mjs --ways "$tmp/proofs"
 tools > "$tmp/tools.txt" 2>&1 & others=($!)
 twins > "$tmp/twins.txt" 2>&1 & others+=($!)
 proofs & last=$!
