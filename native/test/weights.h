@@ -24,6 +24,32 @@ lanczos_weights(double *w, int from, double center, double step)
 		w[j] /= sum;
 }
 
+/* The same for large reductions: all samples in a block of n count like its middle. The blocks are around
+ * the middle of all samples, so both ends of the first and the last one can stick out equally far. */
+static inline void
+block_weights(double *w, int from, int n, double center, double step)
+{
+	const double scale = fmax(step, 1);
+	const int count = (from + n - 1) / n, blocks = n % 2 && count % 2 != from % 2 ? count + 1 : count, out = (blocks * n - from) / 2;
+	double sum = 0;
+	for (int j = 0; j < from; j++) {
+		const int block = (j + out) / n, start = block ? block * n - out : 0, end = smaller(from, (block + 1) * n - out);
+		const double middle = (start + end - 1) / 2.;
+		const double x = (middle - center) / scale;
+		sum += w[j] = fabs(x) < 3 + 1e-12 ? sinc(x) * sinc(x / 3) : 0;
+	}
+	for (int j = 0; j < from; j++)
+		w[j] /= sum;
+}
+
+/* So many samples are a block, so that at least two blocks remain for each new sample. It is odd for an odd number. */
+static inline int
+usual_block(int from, int to)
+{
+	const int most = from < 4 * to ? 1 : smaller(from / (2 * to), 11);
+	return from % 2 && most % 2 == 0 ? most - 1 : most;
+}
+
 /* The average for new sample i. grid: take only the samples below the centers
  * of both halves if the reduction is larger than two. A center between two
  * samples takes half of each. */

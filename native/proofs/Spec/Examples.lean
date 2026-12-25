@@ -83,7 +83,7 @@ def frames (all reduced : List Picture) : Between :=
 /-- The weights that a program has for this kernel, whose sum is `one`, or a bit less -/
 def rounded (k : Kernel) (a : Axis) (one : Nat) : List Weights :=
   (List.range a.pixels).map fun i =>
-    let shares := (List.range a.samples).map (k.share a i)
+    let shares := (List.range a.count).map (k.share a i)
     let unit := one / total shares
     let near (x : Rat) : Int := (x + 1 / 2).floor
     let sums := (sums shares).map fun sum => near (unit * sum)
@@ -92,9 +92,10 @@ def rounded (k : Kernel) (a : Axis) (one : Nat) : List Weights :=
 
 /-- The weights for a picture that becomes smaller -/
 def weights (k : Kernel) (p q : Picture) (one : Nat := 254) : List Reduction :=
-  let axis (samples pixels : Nat) : Axis := { samples, step := samples / pixels, pixels }
+  let axis (samples pixels block : Nat) : Axis := { samples, block, step := samples / pixels, pixels }
   let rows := if k = .lanczos then 2 ^ 14 else one
-  [{ kernel := k, across := rounded k (axis p.w q.w) (2 ^ 14), down := rounded k (axis p.h q.h) rows }]
+  let (x, y) := if k = .lanczos then blockSides p.w p.h q.w q.h else (1, 1)
+  [{ kernel := k, across := rounded k (axis p.w q.w x) (2 ^ 14), down := rounded k (axis p.h q.h y) rows }]
 
 /- ---- Pictures without losses ---- -/
 
@@ -181,6 +182,45 @@ def faint : Picture := column (.replicate 7 (gray 4 1))
 def faintGray : Picture := column (.replicate 7 (gray 200 1))
 #guard smaller .average faintGray (pixel 200 1) = [] && smaller .average faintGray (pixel 180 1) = []
 #guard smaller .average faintGray (row [⟨180, 255, 255, 1⟩]) = ["the result has weighted means of the pixels"]
+
+/-- A white column in a black picture with 9 × 8 pixels, which becomes one pixel -/
+def blockAt (column : Nat) (q : Picture) (sides : Nat × Nat := (3, 4)) : List String :=
+  let p : Picture := .make 9 8 fun x _ => gray (if x = column then 255 else 0)
+  let axis (samples block : Nat) : Axis := { samples, block, step := samples, pixels := 1 }
+  let r : Reduction := { kernel := .lanczos, across := rounded .lanczos (axis 9 sides.1) (2 ^ 14), down := rounded .lanczos (axis 8 sides.2) (2 ^ 14) }
+  faults { png with width := some q.w, height := some q.h } (picture p) (picture q) { frames [p] [q] with reductions := [r] }
+
+-- Three blocks of three columns. Those at the ends are further away, and count less.
+#guard (List.range 9).all fun x =>
+  let level := if x / 3 = 1 then 32 else 26
+  blockAt x (pixel level) = [] && blockAt x (pixel (level - 1)) ≠ [] && blockAt x (pixel (level + 2)) ≠ []
+#guard [(1, 1), (2, 2), (4, 4), (3, 2)].all fun sides => "the weights are those of the kernel" ∈ blockAt 0 (pixel 26) sides
+
+-- Fine stripes become gray, also in the middle of an odd number. 37 columns have no blocks, and 55 have blocks of three.
+def fineStripes (w h : Nat) (levels : List UInt8) : List String :=
+  smaller .lanczos (.make w h fun x _ => gray (if x % 2 = 0 then 255 else 0)) (row (levels.map (gray ·)))
+#guard fineStripes 37 4 [138, 125, 128, 127, 127, 127, 128, 125, 138] = [] && fineStripes 37 4 [138, 125, 128, 127, 159, 127, 128, 125, 138] ≠ []
+#guard fineStripes 55 6 [139, 126, 128, 128, 128, 128, 128, 126, 139] = [] && fineStripes 55 6 [139, 126, 128, 128, 159, 128, 128, 126, 139] ≠ []
+
+-- A one-pixel frame stays equally bright at all four corners.
+#guard
+  let p : Picture := .make 45 45 fun x y => gray (if x % 44 = 0 || y % 44 = 0 then 255 else 0)
+  let small (levels : List UInt8) : Picture := .make 2 2 fun x y => gray levels[2 * y + x]!
+  smaller .lanczos p (small [15, 15, 15, 15]) = [] && smaller .lanczos p (small [0, 37, 37, 68]) ≠ []
+
+-- A symmetric double line should give equal corners.
+#guard
+  let p : Picture := .make 9 9 fun x y =>
+    gray (if [0, 3, 5, 8].contains x || [0, 3, 5, 8].contains y then 255 else 0)
+  let skew : Picture := .make 2 2 fun x y => gray [185, 168, 168, 145][2 * y + x]!
+  smaller .lanczos p (plain 2 2 (gray 168)) = [] && smaller .lanczos p skew ≠ []
+
+/-- A picture with blocks of 2 × 2 pixels: the left half has another color -/
+def twoColors (left right : Color) (q : Picture) : List String := smaller .lanczos (.make 8 4 fun x _ => if x < 4 then left else right) q
+
+-- What nobody sees has no color, and flat areas stay as they are.
+#guard twoColors (gray 77) (gray 77) (row [gray 77, gray 77]) = [] && twoColors (gray 77) (gray 77) (row [gray 77, gray 78]) ≠ []
+#guard twoColors (gray 77 255) (gray 200 0) (row [gray 200 255, gray 77 0]) ≠ []
 
 /-- A column that becomes this pixel with these weights, whatever the kernel says -/
 def weighted (k : Kernel) (values : List Int) (p : Picture) (q : Color) : List String :=
@@ -727,7 +767,7 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
 
 /-- Are these the brightness and the first color of a screen with 4 × 2 pixels? Its other color is 128. -/
 def video (screen : Picture) (y u : List UInt8) (r : Option Reduction := none) : Bool :=
-  reducesToVideo r 1 screen (.make (y.length / 2) 2 fun x j => y[y.length / 2 * j + x]!) (.make u.length 1 fun x _ => u[x]!) (plain u.length 1 128)
+  reducesToVideo r (1, 1) 1 screen (.make (y.length / 2) 2 fun x j => y[y.length / 2 * j + x]!) (.make u.length 1 fun x _ => u[x]!) (plain u.length 1 128)
 -- This gray has a brightness of 127.65, so it can't become 127.
 #guard video (plain 4 2 (gray 130)) (.replicate 8 128) [128, 128] && !video (plain 4 2 (gray 130)) (.replicate 8 127) [128, 128]
 -- This one has 147.4. A program with 147.5 for it can have 148, but then for all of its pixels.

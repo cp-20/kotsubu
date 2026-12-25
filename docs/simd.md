@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-488 functions of Kotsubu use SIMD instructions. 228 of them are proven for all
-inputs, tests compare 220 with exact models, and 40 have neither.
+499 functions of Kotsubu use SIMD instructions. 238 of them are proven for all
+inputs, tests compare 221 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -24,7 +24,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [planes.c](../native/planes.c): `sum_rows`, `add_neighbours`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
 | [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `undo_two_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
-| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_place`, `resize_same` |
+| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `column_of_pairs`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row`, `add_source_rows` | `resize_finish`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_blocks`, `resize_columns`, `resize_place`, `resize_same` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `places`, `put_symbols`, `levels_of`, `put_large`, `put_block` | `lossy_forward`, `lossy_symbols`, `lossy_categories`, `lossy_quantize` |
@@ -63,7 +63,7 @@ which sanitizers can check.
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `copy_rest`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `draw_block`, `draw_small`<br>[vp8/smooth.h](../native/vp8/smooth.h): `rows_of_blocks`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients`<br>[vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`, `fill_entries`<br>[vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green`<br>[vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes`, `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
-| [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
+| [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `copy`, `copy_behind`, `read_sizes`, `read_with`, `sort_symbols` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
 

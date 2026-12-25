@@ -552,10 +552,12 @@ class Plain {
 }
 
 /** A sum of weights times numbers, which are pairs of terms with 32 bits. The absolute values of the weights have a sum
- * up to `heaviest`. This says how large the total can be. The number of weights does not. */
+ * up to `heaviest`. This says how large the total can be. The number of weights does not. No number is above `largest`, if
+ * that's there. Then none may be negative. */
 export class Weighted extends Plain {
-    constructor(parts, heaviest) {
+    constructor(parts, heaviest, largest = null) {
         super(z3.Sum(parts.map(([weight, number]) => weight.mul(number))));
+        this.largest = largest;
         this.parts = parts;
         this.heaviest = heaviest;
     }
@@ -567,7 +569,8 @@ export class Weighted extends Plain {
 
     claims() {
         const wide = this.sorted().map(([weight]) => z3.SignExt(16, weight));
-        return [z3.Sum(wide.map(x => z3.If(x.lt(0), x.neg(), x))).le(this.heaviest)];
+        const limits = this.largest === null ? [] : this.sorted().map(([, number]) => z3.ULE(number, this.largest));
+        return [z3.Sum(wide.map(x => z3.If(x.lt(0), x.neg(), x))).le(this.heaviest), ...limits];
     }
 
     isPositive() {
@@ -577,6 +580,7 @@ export class Weighted extends Plain {
     range(meanings) {
         const [weights, numbers] = [0, 1].map(i => this.parts.map(pair => meanings.of(pair[i]).range()));
         let low = min(0, ...numbers.map(([low]) => low)), high = max(0, ...numbers.map(([, high]) => high));
+        if (this.largest !== null) [low, high] = [Fraction.of(0), Fraction.of(this.largest)];
         if (weights.some(([least]) => least.lt(0))) [low, high] = [max(low.neg(), high).neg(), max(low.neg(), high)];
         return [low.mul(this.heaviest), high.mul(this.heaviest)];
     }

@@ -114,7 +114,7 @@ prepare_planes(Image *img, int orientation)
 /* ---- The pictures between ---- */
 
 static void
-put_picture(Block *b, const uint8_t *bgra, int w, int h)
+put_picture(Evidence *b, const uint8_t *bgra, int w, int h)
 {
 	put_number(b, w);
 	put_number(b, h);
@@ -123,7 +123,7 @@ put_picture(Block *b, const uint8_t *bgra, int w, int h)
 }
 
 static void
-put_axis(Block *b, Lanczos axis)
+put_axis(Evidence *b, Lanczos axis)
 {
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
@@ -142,7 +142,7 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= 90 && target != WEBP_OUT };
 	memset(&seen, 0, sizeof(seen));
 	JpegReader *const r = jpeg_reader_new();
-	Block b = { 0 };
+	Evidence b = { 0 };
 	if (!r || jpeg_reader_push(r, &img, 1))
 		return NULL;
 	put_number(&b, img.planes != NULL);
@@ -180,8 +180,9 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 		put_number(&b, smaller);
 		if (smaller) {
 			put_number(&b, LANCZOS);
-			put_axis(&b, lanczos_axis(r->out_w, across, 8 * r->out_w - img.pad_x, 8 * across, 0, 1 << 14));
-			put_axis(&b, lanczos_axis(r->out_h, down, 8 * r->out_h - img.pad_y, 8 * down, 0, 1 << 14));
+			const PixelBlock block = resize_block(r->out_w, r->out_h, across, down);
+			put_axis(&b, blocks_axis(r->out_w, across, img.pad_x, block.w, LANCZOS_ONE));
+			put_axis(&b, blocks_axis(r->out_h, down, img.pad_y, block.h, LANCZOS_ONE));
 		}
 		put_number(&b, 1);
 		put_number(&b, 0);

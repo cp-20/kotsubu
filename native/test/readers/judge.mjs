@@ -68,8 +68,11 @@ function look(input, see) {
     return all;
 }
 const kernels = { average: 0, lanczos: 1, two: 2 };
-const weights = (kernel, from, to, most) => take(parts._weights(kernels[kernel], from, to, most));
-const reduction = (kernel, [w, h], [outW, outH], rows) => Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14), weights(kernel, h, outH, rows)]);
+const weights = (kernel, from, to, most, side) => take(parts._weights(kernels[kernel], from, to, most, side));
+function reduction(kernel, [w, h], [outW, outH], rows) {
+    const [across, down] = [0, 1].map(down => kernel === "lanczos" ? parts._block_side(w, h, outW, outH, down) : 1);
+    return Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14, across), weights(kernel, h, outH, rows, down)]);
+}
 
 // All weights that the package could have used for a smaller picture. For averages, there are different
 // ones for opaque pictures.

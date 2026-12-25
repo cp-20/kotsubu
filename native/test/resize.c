@@ -59,13 +59,13 @@ place(int orientation, int x, int y, int w, int h)
 
 /* The weights of an axis. The last source sample can be incomplete. */
 static double *
-axis(int from, int to, int pad, enum Kernel kernel)
+axis(int from, int to, int pad, enum Kernel kernel, int block)
 {
 	double *const w = malloc((size_t) from * to * sizeof(double));
 	const double step = (from - pad / 8.) / to;
 	for (int i = 0; i < to; i++)
 		if (kernel == KERNEL_LANCZOS)
-			lanczos_weights(w + i * from, from, (i + 0.5) * step - 0.5, step);
+			block_weights(w + i * from, from, block, (i + 0.5) * step - 0.5, step);
 		else
 			area_weights(w + i * from, from, to, kernel == KERNEL_GRID, i);
 	return w;
@@ -76,7 +76,8 @@ axis(int from, int to, int pad, enum Kernel kernel)
 static double *
 exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pad_y, enum Kernel kernel, double **rounding)
 {
-	double *const x = axis(w, out_w, pad_x, kernel), *const y = axis(h, out_h, pad_y, kernel);
+	const int a = usual_block(w, out_w), b = usual_block(h, out_h), large = a > 1 && b > 1;
+	double *const x = axis(w, out_w, pad_x, kernel, large ? a : 1), *const y = axis(h, out_h, pad_y, kernel, large ? b : 1);
 	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
 	for (int i = 0; i < w * h; i++) {
 		in[4 * i + 3] = src[i] >> 24;
@@ -189,10 +190,57 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 	free(again);
 }
 
+/* A large reduction with blocks: a picture that looks the same from the other sides stays so, and the finest
+ * stripes nearly become what Lanczos makes from single pixels. */
+static void
+check_blocks(int out_w, int out_h)
+{
+	const int w = 4 * out_w + some(1 + 16 * out_w), h = 4 * out_h + some(1 + 16 * out_h);
+	uint32_t *const src = malloc(4 * w * h), *const out = malloc(4 * out_w * out_h);
+	Filter *const f = resize_new(w, h, out_w, out_h, 1, 0, 0, 0, KERNEL_LANCZOS);
+	if (!f) {
+		fail("%dx%d to %dx%d: refused", w, h, out_w, out_h);
+		return;
+	}
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			const uint32_t *const other = y > h - 1 - y ? src + (h - 1 - y) * w + x : x > w - 1 - x ? src + y * w + w - 1 - x : NULL;
+			src[y * w + x] = other ? *other : 0xff000000 | (some(2) ? 0xffffff : 0);
+		}
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+	for (int y = 0; y < out_h; y++)
+		for (int x = 0; x < out_w; x++) {
+			const int here = out[y * out_w + x] & 255, across = out[y * out_w + out_w - 1 - x] & 255, down = out[(out_h - 1 - y) * out_w + x] & 255;
+			if (abs(here - across) > 1 || abs(here - down) > 1)
+				fail("%dx%d to %dx%d: %d at %d,%d of a symmetric picture, but %d and %d on the other sides", w, h, out_w, out_h, here, x, y, across, down);
+		}
+	for (int down = 0; down < 2; down++) {
+		const int from = down ? h : w, to = down ? out_h : out_w;
+		double *const weights = axis(from, to, 0, KERNEL_LANCZOS, 1);
+		for (int i = 0; i < w * h; i++)
+			src[i] = (down ? i / w : i % w) % 2 ? 0xff000000 : 0xffffffff;
+		resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+		for (int i = 0; i < out_w * out_h; i++) {
+			const int at = down ? i / out_w : i % out_w, level = out[i] & 255;
+			double want = 0;
+			for (int j = 0; j < from; j += 2)
+				want += 255 * weights[at * from + j];
+			if (fabs(level - want) > (at == 0 || at == to - 1 ? 14 : 4))
+				fail("%dx%d to %dx%d: %s stripes are %d at %d, not %.1f", w, h, out_w, out_h, down ? "horizontal" : "vertical", level, at, want);
+		}
+		free(weights);
+	}
+	resize_free(f);
+	free(src);
+	free(out);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
+	for (int i = 0; i < n / 4; i++)
+		check_blocks(1 + some(20), 1 + some(20));
 	for (int i = 0; i < n; i++) {
 		const int most = i % 50 ? 60 : 300;
 		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;

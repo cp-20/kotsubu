@@ -10,7 +10,7 @@ static void see(const Plane *p);
 #include "../../webp-reader.c"
 
 static struct {
-	Block block;
+	Evidence block;
 	int orientation;
 } seen;
 
@@ -31,9 +31,9 @@ video(const uint8_t *file, int size, int w, int h)
 	WebpFrame only = { .place = { 0, 0, f.w, f.h }, .picture = f.still };
 	if ((f.frames && webp_frame(&f, file, &only)) || only.place.w != f.w || only.place.h != f.h || only.picture.lossless || only.picture.translucent)
 		return NULL;
-	Block *const b = &seen.block;
+	Evidence *const b = &seen.block;
 	uint8_t *const planes = malloc(VP8_PLANES(w, h));
-	*b = (Block) { 0 };
+	*b = (Evidence) { 0 };
 	seen.orientation = f.exif.at ? exif_orientation(file + f.exif.at, f.exif.size) : 1;
 	/* There are no samples of a photo, and no frames. */
 	put_number(b, 8);

@@ -2,6 +2,7 @@
  * floating point. The proofs in formulas.mjs are about any weights with a few
  * properties. That real ones have these is checked here. */
 #include "../areas.h"
+#include "../resize.h"
 #include "weights.h"
 
 enum { ONE = 1 << 14 };            /* the largest sum of all weights */
@@ -35,30 +36,38 @@ following(int i, int to)
 /* Weights are the differences of rounded sums. So the first ones always have
  * the nearest sum to the exact one, and all of them have the sum `one`. */
 static void
-check_lanczos(int from, int to, int num, int den, double before, int one)
+check_lanczos(Lanczos usual, int samples, int side, double before, int even)
 {
-	char name[120];
-	snprintf(name, sizeof(name), "Lanczos, %d samples to %d, step %d/%d, %.1f in front, sum %d", from, to, num, den, before, one);
-	const double step = (double) num / den;
-	const Lanczos axis = lanczos_axis(from, to, num, den, before, one);
+	char name[160];
+	const int from = usual.from, to = usual.to, one = usual.one;
+	const double step = usual.step * side;
+	snprintf(name, sizeof(name), "Lanczos, %d samples in blocks of %d to %d, step %f, %.1f in front, sum %d%s", samples, side, to, step, before, one, even ? ", even" : "");
+	const Lanczos axis = even ? even_pairs(usual) : usual;
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
-	double *const want = malloc(from * sizeof(*want));
+	double *const want = malloc(samples * sizeof(*want));
 	for (int i = 0; i < to; i = following(i, to)) {
 		int *const got = gather(table + i * pairs, pairs, from, name), sum = 0, all = 0;
+		/* column_of_pairs() only looks at the first offset. */
+		for (int k = 0, start = table[i * pairs].offset; even && k < pairs; k++) {
+			const Pair *const p = &table[i * pairs + k];
+			if (start % 2 || start + 2 * pairs > from + from % 2 || ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k))
+				fail("%s: pair %d for %d begins at %d, and the first one at %d", name, k, i, p->offset, start);
+		}
 		double exact = 0;
-		lanczos_weights(want, from, (i + .5 - before) * step - .5, step);
+		block_weights(want, samples, side, (i + .5 - before) * step - .5, step);
 		for (int j = 0; j < from; j++) {
 			sum += got[j];
 			all += abs(got[j]);
-			exact += one * want[j];
+			for (int k = block_start(samples, side, from, j); k < block_start(samples, side, from, j + 1); k++)
+				exact += one * want[k];
 			if (add_error(&errors, sum - exact) > .5 + 1e-6)
 				fail("%s: the weights up to sample %d have the sum %d for %d, not %.3f", name, j, sum, i, exact);
 		}
 		if (sum != one)
 			fail("%s: the weights for %d have the sum %d", name, i, sum);
 		/* No sum of products overflows then. */
-		if (all > 2 * ONE)
+		if (all > 1.6 * one + pairs)
 			fail("%s: the absolute weights for %d have the sum %d", name, i, all);
 		absolute = fmax(absolute, (double) all / one);
 		free(got);
@@ -105,13 +114,17 @@ main(int argc, char **argv)
 		const int from = 1 + some(i % 100 ? 60 : MOST_SAMPLES), to = 1 + some(some(4) ? from : (from + 9) / 10);
 		check_areas(from, to, some(2), (int[]) { ONE, 257, 254 }[some(3)]);
 		/* resize.c: the last sample can be partly behind the picture. */
-		check_lanczos(from, to, 8 * from - some(8), 8 * to, 0, ONE);
+		check_lanczos(lanczos_axis(from, to, 8 * from - some(8), 8 * to, 0, ONE), from, 1, 0, some(2));
+		/* Blocks have a larger sum, but there are at least two of them for each new sample. */
+		const PixelBlock block = resize_block(from, from, to, to);
+		check_lanczos(blocks_axis(from, to, some(8), block.w, block.one), from, block.w, 0, 1);
 		/* planes.c: one sample for `per` pixels, and colors with half the size,
 		 * of which the first one can be partly in front of the picture. */
 		const int color = some(2), per = 1 << some(5);
-		check_lanczos((from + per - 1) / per, color ? (to + 1) / 2 : to, from * (1 + color), per * to, color && to % 2 && some(2) ? .5 : 0,
-			(int[]) { ONE, 14071, 14392 }[some(3)]);
+		const double before = color && to % 2 && some(2) ? .5 : 0;
+		const int all = (from + per - 1) / per;
+		check_lanczos(lanczos_axis(all, color ? (to + 1) / 2 : to, from * (1 + color), per * to, before, (int[]) { ONE, 14071, 14392 }[some(3)]), all, 1, before, 0);
 	}
-	printf("weights: %d tables, sums up to %.5f wrong, absolute weights up to %.3f times as large\n", 3 * n, errors.most, absolute);
+	printf("weights: %d tables, sums up to %.5f wrong, absolute weights up to %.3f times as large\n", 4 * n, errors.most, absolute);
 	return finish();
 }

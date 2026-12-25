@@ -19,7 +19,7 @@ import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
 import { LANES, extended } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULT, URem, ZeroExt, isTerm, simplify,
+    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute, ULE,
 } from "./z3.mjs";
 
 export const IN = 0x100000, ABOVE = 0x110000, MORE = 0x120000, OUT = 0x130000, LAST = 0x140000;
@@ -35,6 +35,7 @@ const DAMAGED = "There is no such filter. The file is damaged then, and nobody g
 const PAIR = "complete_rows waits until there is data and room for both rows of a pair.";
 const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
 const GROUPS = "Rows with less than one whole group of pixels go another way.";
+const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have functions of their own.";
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
 export const NEVER = [
     ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
@@ -49,7 +50,7 @@ export const NEVER = [
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
     ["reader read_image_header plan_image start_rows read_rows read_image_data png_rows png_alpha", "*", WHOLE],
-    ["resize_new resize_rows resize_frame resize_areas add_group area_pairs add_part shrink_new shrink_update shrink_areas", "*", WHOLE],
+    ["resize_new resize_rows resize_frame restart resize_areas add_group area_pairs add_part shrink_new shrink_update shrink_areas", "*", WHOLE],
     ["row_kind", "true: (i32.ge_u *", VECTORS],
     ["memcmp", "*", "This is from the C library. It gets whole pixels, and compares single bytes only for others."],
     ["jpeg_reduce", "false: (v128.any_true *", "jpeg_block goes the shorter way for blocks with few coefficients."],
@@ -70,6 +71,11 @@ export const NEVER = [
     ["predict_tile less_green_all put_on_white pack_indexes", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["find_levels", "true: (i32.eqz (local.get $1))", "There is at least one block."],
     ["complete_large", "false: (local.tee * (i32.shr_u (i8x16.bitmask *", "Only blocks with a large level get here."],
+    ["add_any_blocks", "false: (i32.ge_s (local.get *) (i32.const 5))", SIDES],
+    ["add_any_clear_blocks", "true: (local.tee * (i32.lt_s (local.get *) (i32.const 3)))", SIDES],
+    ["add_any_clear_blocks", "false: (i32.eqz (local.get *))", SIDES],
+    ["add_any_clear_blocks", "true: (local.get *)", SIDES],
+    ["add_any_clear_blocks", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 4))) *", "Two blocks have at most 22 pixels in a row, which are up to five vectors."],
     ["fold", "true: (i32.eqz *", "There are at least 16 vectors, because less bytes are added one by one."],
     ["less_green_all add_bytes", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
     ["put_row", "false: (i32.eqz (local.*", "At least 8 of 16 samples are behind the end of a row, so there is always a whole vector of them."],
@@ -2144,6 +2150,9 @@ proof("RESIZE", [[]], function* resize_same(execute) {
 /** The number of new pixels in a table */
 const padded = n => Math.ceil(n / 4) * 4;
 
+/** Where channel i % 4 of pixel i / 4 is in a row that has the same channel of two pixels next to each other */
+const inPairs = i => i - i % 8 + i % 4 * 2 + Math.floor(i / 4) % 2;
+
 /** A table of weights at ABOVE. Each of n new pixels takes them in another order, for other pixels of the source, which have 8
  * bytes. Returns the weights and the numbers of these pixels for each new one. */
 function pairsOf(m, each, n, negative) {
@@ -2208,48 +2217,114 @@ proof("RESIZE", [[0], [1]], function* resize_widen(execute, alpha) {
     for (const w of range(0, 10)) {
         const prepare = m => {
             m.pixels = samples(m, "x", IN, 4 * w);
-            m.scratch(OUT + 8 * w, 8 * upTo(w, 4));
+            for (const i of range(4 * w, 4 * padded(w))) m.scratch(OUT + 2 * inPairs(i), 2);
             return [IN, OUT, w, alpha];
         };
         for (const m of execute(prepare)) {
-            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) {
-                const x = i % 4 === 3 ? BitVecVal(255, 16) : ZeroExt(8, m.pixels[i]);
-                yield [result, alpha ? x.mul(ZeroExt(8, m.pixels[i | 3])).sub(TOP) : x];
+            const out = m.read(OUT, 4 * padded(w), 16);
+            for (const [i, color] of m.pixels.entries()) {
+                const x = i % 4 === 3 ? BitVecVal(255, 16) : ZeroExt(8, color);
+                yield [out[inPairs(i)], alpha ? x.mul(ZeroExt(8, m.pixels[i | 3])).sub(TOP) : x];
             }
         }
     }
 });
 
-/** Weights as in the tables of lanczos.c, some of which are negative. Their absolute values have a sum of at most 2^15, so no
- * sum of products overflows. The kernel itself leads to 1.59 * 2^14 at most, at any place. */
-function lanczosWeights(m, count) {
-    m.choose = () => namedValues("w", someWeights(count, random.between(LANCZOS_ONE, 2 * LANCZOS_ONE)).map(x => random.one([1, 1, -1]) * x));
-    m.assumed = [Sum(m.weights.map(magnitude)).le(2 * LANCZOS_ONE)];
+/** How many bits the sums of blocks with these sides have more than a pixel, and the sum of the weights for columns, see
+ * resize_block() */
+function blockOf(w, h) {
+    const bits = 32 - Math.clz32(w * h - 1);
+    return { bits, one: Math.floor(((LANCZOS_ONE << bits) + Math.floor(w * h / 2)) / (w * h)) };
 }
-RELIES.push(["lanczosWeights", ...relies("test/weights.c", "if (all > 2 * ONE)")]);
 
-// Sums of columns with weights whose own sum is 2^14. The results have 6 more bits than colors, or a quarter of the products
-// with alpha, for which the weights take 2^14 * 32768 away.
-proof("RESIZE", pairs([0, 1], [1, 2, 5]), function* resize_columns(execute, alpha, each) {
-    for (const n of each === 1 ? [0, 2, 3] : [2]) {
+const BLOCKS = pairs(range(2, 12), [[0, 1], [0, 2], [1, 1]]).map(([n, [alpha, rows]]) => [n, blockOf(n, n).bits, alpha, rows]);
+
+// The sums of n pixels in a row for each block, or of those in two rows. With alpha, colors are multiplied by it, and alpha by
+// 255. A sum of these loses its last bits, and is rounded once. Without alpha, sums get up to 15 bits.
+proof("RESIZE", [...BLOCKS.map(x => [...x, 1]), [2, 3, 0, 2, 1], [2, 3, 1, 1, 1], ...pairs(BLOCKS.filter(([n]) => n <= 5), [0, 2]).map(x => x.flat()), [2, 2, 0, 1, 5], [2, 2, 0, 2, 5]],
+    function* resize_blocks(execute, n, bits, alpha, rows, count) {
+        const behind = n === 2 ? 0 : upTo(n, 4), size = 8 * n * count, step = size + 16;
+        // The code has products with a sign.
+        const product = BitVec("product", 16);
+        yield [signed(product.xor(TOP)).add(TOP), whole(product)];
         const prepare = m => {
-            m.table = pairsOf(m, each, padded(n), true).slice(0, n);
-            m.scratch(OUT + 8 * n, 8 * (n % 2));
-            m.pixels = samples(m, "x", IN, 4 * (2 * each + 6), 16);
-            lanczosWeights(m, 2 * each);
-            return [IN, ABOVE, each, OUT, n, alpha];
+            m.rows = many(rows, y => samples(m, `x${y}_`, IN + y * step, size));
+            for (let y = 0; y < rows; y++) samples(m, `behind${y}_`, IN + y * step + size, 4 * behind);
+            m.sums = samples(m, "sum", OUT, 8 * count, 16);
+            return [IN, rows === 2 ? step : 0, OUT, n, count, alpha, bits];
         };
         for (const m of execute(prepare)) {
-            for (const [x, places] of m.table.entries()) {
-                for (const [c, result] of m.read(OUT + 8 * x, 4, 16).entries()) {
-                    const total = new Weighted(places.map(([weight, at]) => [weight, signed(m.pixels[4 * at + c])]), 2 * LANCZOS_ONE);
-                    const exact = new Real([[Fraction.of(1, alpha ? 65536 : 256), total]], alpha ? Fraction.of(TOP * LANCZOS_ONE, 65536) : 0);
-                    yield new Near(result, exact, 0.5, { low: -32768, high: 32767 });
+            const out = m.read(OUT, 8 * count, 16), opaque = [];
+            // Two opaque blocks next to each other have a way of their own.
+            for (let pair = 0; alpha && pair < count; pair++) {
+                const row = m.rows[0].slice(8 * n * pair, 8 * n * (pair + 1));
+                opaque.push(isFalse(simplify(substitute(m.condition(), row.map(x => [x, byte(0)])))));
+                if (opaque[pair]) yield* every(row, 3, 4).map(a => [a, byte(255)]);
+            }
+            for (let i = 0; i < 8 * count; i++) {
+                const block = Math.floor(i / 4), places = range(block * 4 * n, (block + 1) * 4 * n, 4);
+                const colors = m.rows.flatMap(row => places.map(at => ZeroExt(8, row[at + i % 4]))), alphas = m.rows.flatMap(row => places.map(at => ZeroExt(8, row[at + 3])));
+                let total;
+                if (alpha && opaque[Math.floor(i / 8)]) total = whole(i % 4 === 3 ? BitVecVal(255 * n, 16) : Sum(colors)).mul(255);
+                else if (alpha) total = Sum(zip(colors, alphas).map(([x, a]) => signed(a.mul(i % 4 === 3 ? 255 : x).xor(TOP)).add(TOP)));
+                else total = Sum(colors).shl(7 - bits);
+                if (alpha) total = low16(LShR(total.add(1 << bits - 1), bits));
+                yield [out[inPairs(i)], m.sums[inPairs(i)].add(total)];
+            }
+        }
+    });
+
+/** Weights as in the tables of lanczos.c, some of which are negative. Returns the largest sum of their absolute values. The
+ * kernel itself leads to 1.59 times their own sum at most, at any place. */
+function lanczosWeights(m, count, one = LANCZOS_ONE) {
+    const most = Math.floor(one * 16 / 10) + Math.floor(count / 2);
+    m.choose = () => {
+        const values = someWeights(count, random.between(one, most)).map(x => random.one([1, 1, -1]) * x);
+        return Object.fromEntries(Object.entries(namedValues("w", values)).filter(([, x]) => Math.abs(x) < 1 << 15));
+    };
+    m.assumed = [Sum(m.weights.map(magnitude)).le(most)];
+    return most;
+}
+RELIES.push(["lanczosWeights", ...relies("test/weights.c", "if (all > 1.6 * one + pairs)")]);
+
+// Sums of columns, for rows of blocks with these sides, or of pixels. The results have 6 more bits than colors, or a quarter of
+// the products with alpha. All pairs of a new pixel follow the first one.
+proof("RESIZE", pairs([0, 1], [[1, 1, 1], [2, 1, 1], [5, 1, 1], [8, 1, 1], [1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7]]).map(x => x.flat()),
+    function* resize_columns(execute, alpha, each, w, h) {
+        const { bits, one } = blockOf(w, h), shift = alpha ? 16 : bits ? 15 : 8;
+        const largest = alpha ? Math.floor(65025 * w * h / (1 << bits)) + h : bits ? 255 * w * h << 7 - bits : 255;
+        for (const n of each === 1 ? [0, 2, 3] : [2]) {
+            const prepare = m => {
+                const blocks = 2 * each + 5, weights = many(2 * each, i => m.unknown(`w${i}`, 16));
+                m.weights = weights.map(signed);
+                m.table = many(padded(n), x => {
+                    const order = many(2 * each, k => (k + x) % (2 * each)), start = 2 * x % 6;
+                    for (let i = 0; i < each; i++) {
+                        const at = ABOVE + 8 * (x * each + i);
+                        m.write(at, [i ? 9999 : start], 32);
+                        m.write(at + 4, order.slice(2 * i, 2 * i + 2).map(k => weights[k]), 16);
+                    }
+                    return order.map((k, i) => [m.weights[k], start + i]);
+                }).slice(0, n);
+                m.scratch(OUT + 8 * n, 8 * (n % 2));
+                m.pixels = many(4 * (blocks + 1), i => alpha ? m.unknown(`x${i}`, 16) : ZeroExt(1, m.unknown(`x${i}`, 15)));
+                for (const [i, x] of m.pixels.entries()) m.write(IN + 2 * inPairs(i), [alpha ? x.xor(TOP) : x], 16);
+                m.most = lanczosWeights(m, 2 * each, one);
+                m.assumed.push(...m.pixels.map(x => ULE(x, largest)));
+                const weigh = m.choose;
+                m.choose = () => ({ ...weigh(), ...namedValues("x", m.pixels.map(() => random.between(0, largest))) });
+                return [IN, blocks, ABOVE, each, OUT, n, alpha, bits, alpha ? Sum(m.weights) : one];
+            };
+            for (const m of execute(prepare)) {
+                for (const [x, places] of m.table.entries()) {
+                    for (const [c, result] of m.read(OUT + 8 * x, 4, 16).entries()) {
+                        const total = new Weighted(places.map(([weight, at]) => [weight, whole(m.pixels[4 * at + c])]), m.most, largest);
+                        yield new Near(result, new Real([[Fraction.of(1, 1 << shift), total]]), 0.5, { low: -32768, high: 32767 });
+                    }
                 }
             }
         }
-    }
-});
+    });
 
 // Sums of rows from resize_columns(), for new pixels
 proof("RESIZE", pairs([0, 1], [1, 2, 3]), function* resize_down(execute, alpha, each) {

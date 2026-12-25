@@ -14,7 +14,6 @@
  * the columns come first. */
 
 enum {
-	LANCZOS_ONE = 1 << 14,
 	/* The largest sums of the weights for area averages. With these, those of
 	 * columns are exact. Sums of rows have 16 bits, which can hold 257 opaque
 	 * rows. add_clear_row needs some room. */
@@ -584,6 +583,13 @@ PROMISE(needs(AREA_FILTER(f) && AREA_TOTAL(f) && FILTER_COLUMNS(f) && NEW_ROW(f)
 
 /* ---- Lanczos ---- */
 
+/* Rows of 16 bits have the channels of two pixels next to each other, for the products with
+ * two weights: both blues, both greens, and so on. */
+#define FIRST_TWO KEPT8(0, -1, 4, -1, 1, -1, 5, -1, 2, -1, 6, -1, 3, -1, 7, -1)
+#define LAST_TWO KEPT8(8, -1, 12, -1, 9, -1, 13, -1, 10, -1, 14, -1, 11, -1, 15, -1)
+#define FIRST_ALPHA KEPT8(3, -1, 7, -1, 3, -1, 7, -1, 3, -1, 7, -1, 3, -1, 7, -1)
+#define LAST_ALPHA KEPT8(11, -1, 15, -1, 11, -1, 15, -1, 11, -1, 15, -1, 11, -1, 15, -1)
+
 /* 16-bit pixels: colors, or colors times alpha minus 32768 */
 STEP void
 widen(const uint8_t *row, int16_t *out, int w, int alpha)
@@ -593,7 +599,7 @@ PROMISE(
 )
 {
 	const vec opaque = SPLAT32(0xff000000), flip = SPLAT16(-32768);
-	const vec low_alpha = LOW_ALPHA, high_alpha = HIGH_ALPHA;
+	const vec first = FIRST_TWO, last = LAST_TWO, first_alpha = FIRST_ALPHA, last_alpha = LAST_ALPHA;
 	WALKS(row);
 	WALKS(out);
 	for (; w > 0; w -= 4, out += 16)
@@ -617,35 +623,360 @@ PROMISE(
 			v = wasm_v128_load(rest);
 		}
 		const vec full = wasm_v128_or(v, opaque);
-		vec low = wasm_u16x8_extend_low_u8x16(full), high = wasm_u16x8_extend_high_u8x16(full);
+		vec low = pick(full, first), high = pick(full, last);
 		if (alpha) {
-			low = wasm_v128_xor(wasm_i16x8_mul(low, pick(v, low_alpha)), flip);
-			high = wasm_v128_xor(wasm_i16x8_mul(high, pick(v, high_alpha)), flip);
+			low = wasm_v128_xor(wasm_i16x8_mul(low, pick(v, first_alpha)), flip);
+			high = wasm_v128_xor(wasm_i16x8_mul(high, pick(v, last_alpha)), flip);
 		}
 		wasm_v128_store(out, low);
 		wasm_v128_store(out + 8, high);
 	}
 }
 
+/* ---- Blocks ---- */
+
+typedef struct {
+	vec first, last, first_alpha, last_alpha, opaque, flip, ones;
+	vec pairs, rest;           /* the colors of four pixels in pairs, and of the last ones in a block */
+	vec bias, less;            /* for rounding, see below */
+	int bits;                  /* products lose so many */
+} Adding;
+
+/* The colors of n pixels in a row, where 4 * i and 4 * i + 2 are in the first number of a
+ * pair, and the ones behind them in the second one */
+INLINE vec
+add_colors(const uint8_t *p, int n, const Adding *k)
+{
+	vec sum = wasm_u16x8_extadd_pairwise_u8x16(pick(wasm_v128_load(p + 4 * (n - 1 & ~3)), k->rest));
+	if (n > 4)
+		sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(pick(wasm_v128_load(p), k->pairs)));
+	if (n > 8)
+		sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(pick(wasm_v128_load(p + 16), k->pairs)));
+	return sum;
+}
+
+/* Two pixels: colors times alpha minus 32768 */
+INLINE vec
+add_products(vec v, vec colors, vec alphas, int both, const Adding *k)
+{
+	const vec products = wasm_v128_xor(wasm_i16x8_mul(pick(wasm_v128_or(v, k->opaque), colors), pick(v, alphas)), k->flip);
+	return wasm_i32x4_dot_i16x8(products, both ? k->ones : wasm_u32x4_shr(k->ones, 16));
+}
+
+/* Four pixels of a block, or the last ones in it */
+INLINE vec
+add_four_products(const uint8_t *p, int n, const Adding *k)
+{
+	const vec v = wasm_v128_load(p), sum = add_products(v, k->first, k->first_alpha, n > 1, k);
+	return n > 2 ? wasm_i32x4_add(sum, add_products(v, k->last, k->last_alpha, n > 3, k)) : sum;
+}
+
+INLINE vec
+add_block_products(const uint8_t *p, int n, const Adding *k)
+{
+	vec sum = add_four_products(p, n, k);
+	if (n > 4)
+		sum = wasm_i32x4_add(sum, add_four_products(p + 16, n - 4, k));
+	if (n > 8)
+		sum = wasm_i32x4_add(sum, add_four_products(p + 32, n - 8, k));
+	return sum;
+}
+
+INLINE vec
+rounded_products(vec sum, const Adding *k)
+{
+	return wasm_i32x4_shr(wasm_i32x4_add(sum, k->bias), k->bits);
+}
+
+/* The sums of two blocks next to each other in each pair */
+INLINE vec
+join_blocks(vec a, vec b)
+{
+	return wasm_v128_or(a, wasm_i32x4_shl(b, 16));
+}
+
+/* Are 2 * n pixels opaque? Some of them can be looked at twice. */
+INLINE int
+all_opaque(const uint8_t *p, int n, const Adding *k)
+{
+	vec all = wasm_v128_load(p + 8 * n - 16);
+	for (int i = 0; i < n / 2; i++)
+	COUNTS(i, n / 2, all)
+		all = wasm_v128_and(all, wasm_v128_load(p + 16 * i));
+	return wasm_i32x4_all_true(wasm_u32x4_ge(all, k->opaque));
+}
+
+/* The pixels behind a pair of blocks that a load for the last ones can have */
+#define BEHIND(n) ((n) == 2 ? 0 : -(n) & 3)
+
+/* Add n pixels of a row to each block, or colors of two rows which are `step` bytes apart.
+ * Sums with alpha get the products of a row without the last bits, rounded once. */
+INLINE void
+add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+{
+	const Adding k = { FIRST_TWO, LAST_TWO, FIRST_ALPHA, LAST_ALPHA, SPLAT32(0xff000000), SPLAT16(-32768), SPLAT16(1),
+		KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15),
+		(n & 3) == 1 ? KEPT8(0, -1, -1, -1, 1, -1, -1, -1, 2, -1, -1, -1, 3, -1, -1, -1)
+			: (n & 3) == 2 ? KEPT8(0, 4, -1, -1, 1, 5, -1, -1, 2, 6, -1, -1, 3, 7, -1, -1)
+			: (n & 3) == 3 ? KEPT8(0, 4, 8, -1, 1, 5, 9, -1, 2, 6, 10, -1, 3, 7, 11, -1)
+			: KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15),
+		wasm_i32x4_splat(32768 * n + (1 << bits >> 1)), wasm_i16x8_splat((1 << bits >> 1) - 1), bits };
+	WALKS(row);
+	WALKS(sums);
+	for (int i = 0; i < pairs; i++, row += 8 * n, sums += 8)
+	LOOP(
+		writes(i, row, sums, whole(sums))
+		keeps(i >= 0 && i <= pairs && WALKED(row, 8 * n * i) && WALKED(sums, 16 * i))
+		lessens(pairs - i)
+	)
+	{
+		AGAIN(row);
+		AGAIN(sums);
+		vec sum;
+		if (alpha && !all_opaque(row, n, &k)) {
+			vec a, b;
+			if (n == 2) {
+				const vec v = wasm_v128_load(row);
+				a = add_products(v, k.first, k.first_alpha, 1, &k);
+				b = add_products(v, k.last, k.last_alpha, 1, &k);
+			}
+			else {
+				a = add_block_products(row, n, &k);
+				b = add_block_products(row + 4 * n, n, &k);
+			}
+			sum = join_blocks(rounded_products(a, &k), rounded_products(b, &k));
+		}
+		else {
+			if (n == 2) {
+				sum = wasm_u16x8_extadd_pairwise_u8x16(pick(wasm_v128_load(row), k.pairs));
+				if (step)
+					sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(pick(wasm_v128_load(row + step), k.pairs)));
+			}
+			else {
+				vec a = add_colors(row, n, &k), b = add_colors(row + 4 * n, n, &k);
+				if (step) {
+					a = wasm_i16x8_add(a, add_colors(row + step, n, &k));
+					b = wasm_i16x8_add(b, add_colors(row + step + 4 * n, n, &k));
+				}
+				sum = join_blocks(wasm_i32x4_dot_i16x8(a, k.ones), wasm_i32x4_dot_i16x8(b, k.ones));
+			}
+			if (!alpha)
+				sum = wasm_i16x8_shl(sum, 7 - bits);
+			else /* Colors times 255 = 256 - 1, rounded like the products */
+				sum = wasm_i16x8_sub(wasm_i16x8_shl(sum, 8 - bits), wasm_u16x8_shr(wasm_i16x8_add(sum, k.less), bits));
+		}
+		wasm_v128_store(sums, wasm_i16x8_add(wasm_v128_load(sums), sum));
+	}
+}
+
+/* So many pairs of blocks */
+#define MOST_BLOCK_PAIRS (MOST_SAMPLES / 4)
+#define ADDS_BLOCKS(name, side, alpha) \
+	STEP void \
+	name(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int bits) \
+	PROMISE( \
+		needs(n >= 2 && n <= MOST_BLOCK && (side) == n && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16) \
+		needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7) \
+		writes(whole(sums)) \
+	) \
+	{ \
+		(void) n; \
+		if (step && !(alpha)) \
+			add_blocks(row, step, sums, side, pairs, alpha, bits); \
+		else \
+			add_blocks(row, 0, sums, side, pairs, alpha, bits); \
+	}
+ADDS_BLOCKS(add_blocks_of_two, 2, 0)
+ADDS_BLOCKS(add_blocks_of_three, 3, 0)
+ADDS_BLOCKS(add_blocks_of_four, 4, 0)
+ADDS_BLOCKS(add_any_blocks, n, 0)
+ADDS_BLOCKS(add_clear_blocks_of_two, 2, 1)
+ADDS_BLOCKS(add_clear_blocks_of_three, 3, 1)
+ADDS_BLOCKS(add_any_clear_blocks, n, 1)
+
+static void
+add_pairs_of_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+PROMISE(
+	needs(n >= 2 && n <= MOST_BLOCK && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16)
+	needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7)
+	writes(whole(sums))
+)
+{
+	if (alpha) {
+		if (n == 2)
+			add_clear_blocks_of_two(row, step, sums, n, pairs, bits);
+		else if (n == 3)
+			add_clear_blocks_of_three(row, step, sums, n, pairs, bits);
+		else
+			add_any_clear_blocks(row, step, sums, n, pairs, bits);
+	}
+	else if (n == 2)
+		add_blocks_of_two(row, step, sums, n, pairs, bits);
+	else if (n == 3)
+		add_blocks_of_three(row, step, sums, n, pairs, bits);
+	else if (n == 4)
+		add_blocks_of_four(row, step, sums, n, pairs, bits);
+	else
+		add_any_blocks(row, step, sums, n, pairs, bits);
+}
+
 /* What the proofs have to know about a filter for Lanczos */
 #define LANCZOS_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_LANCZOS && \
-	(f)->row_pairs >= 1 && (f)->row_pairs <= MOST_PAIRS)
+	(f)->row_pairs >= 1 && (f)->row_pairs <= MOST_PAIRS && FILTER_BLOCKS(f))
 #define LINES(f, rows, n) (PRODUCT(n, PADDED((f)->out_w)) <= 1 << 28 && object(rows, 8 * PRODUCT(n, PADDED((f)->out_w))))
+
+/* Add the first n pixels of a row to a block which lacks some columns: the mean of those that it
+ * has counts for all of them. It is rounded like the sums of other blocks. */
+static void
+add_short_block(const Filter *f, const uint8_t *row, int n, int16_t *sums, int block)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && f->block.w >= 2 && n >= 1 && n <= MOST_BLOCK && object(row, 4 * n))
+	needs(object(sums, BLOCK_ROW(f)) && block >= 0 && block < f->blocks)
+	writes(whole(sums))
+)
+{
+	for (int c = 0; c < 4; c++)
+	COUNTS(c, 4, whole(sums))
+	{
+		int sum = 0;
+		for (int i = 0; i < n; i++)
+		LOOP(writes(i, sum) keeps(i >= 0 && i <= n && sum >= 0 && sum <= 65025 * i) lessens(n - i))
+		{
+			const uint8_t *const p = row + 4 * i;
+			sum += f->alpha ? (c == 3 ? 255 : p[c]) * p[3] : p[c];
+		}
+		const int parts = f->alpha ? n << f->block.bits : n;
+		sums[8 * (block / 2) + 2 * c + block % 2] += (2 * f->block.w * (f->alpha ? sum : sum << (7 - f->block.bits)) + parts) / (2 * parts);
+	}
+}
+
+/* Add a source row, or two opaque ones, to the blocks from `block` on. These are one or two pairs, some of which
+ * can lack columns. */
+static void
+add_few_blocks(const Filter *f, const uint8_t *row, size_t step, int16_t *sums, int block, int pairs)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && f->block.w >= 2 && step <= 1 << 16 && object(row, step + 4 * f->w) && object(sums, BLOCK_ROW(f)))
+	needs(pairs >= 1 && pairs <= 2 && block >= 0 && block % 2 == 0 && block / 2 + pairs <= (f->blocks + 1) / 2)
+	writes(whole(sums))
+)
+{
+	/* The pixels of whole blocks. The others stay empty, and add nothing. */
+	enum { ROOM = 4 * MOST_BLOCK + 4 };
+	uint32_t whole[2][ROOM] = { 0 };
+	const int w = f->w, n = f->block.w;
+	for (int i = 0; i < 2 * pairs; i++)
+	COUNTS(i, 2 * pairs, whole(whole), whole(sums))
+	{
+		if (block + i >= f->blocks)
+			break;
+		const int start = block_start(w, n, f->blocks, block + i), size = between(0, block_start(w, n, f->blocks, block + i + 1) - start, w - start);
+		if (size < n) {
+			if (size > 0)
+				add_short_block(f, row + 4 * start, size, sums, block + i);
+			if (size > 0 && step)
+				add_short_block(f, row + step + 4 * start, size, sums, block + i);
+			continue;
+		}
+		memcpy(&whole[0][n * i], row + 4 * start, 4 * n);
+		if (step)
+			memcpy(&whole[1][n * i], row + step + 4 * start, 4 * n);
+	}
+	add_pairs_of_blocks((const uint8_t *) whole, step ? sizeof(whole[0]) : 0, sums + 4 * block, n, pairs, f->alpha, f->block.bits);
+}
+
+/* These blocks lack some rows, and have only so many. Their means count for all rows. */
+static void
+fill_blocks(const Filter *f, int16_t *sums, int there)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && f->block.w >= 2 && object(sums, BLOCK_ROW(f)) && there >= 1 && there <= f->block.h)
+	writes(whole(sums))
+)
+{
+	const int start = f->alpha ? 32768 : 0, n = BLOCK_ROW(f) / 2;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(sums))
+		sums[i] = (2 * f->block.h * (sums[i] + start) + there) / (2 * there) - start;
+}
+
+/* Add a source row to the blocks below it, or two opaque ones which are `step` bytes apart. */
+static void
+add_to_blocks(const Filter *f, const uint8_t *row, size_t step, int16_t *sums)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && f->block.w >= 2 && step <= 1 << 16)
+	needs(object(row, step + 4 * f->w) && object(sums, BLOCK_ROW(f)))
+	writes(whole(sums))
+)
+{
+	/* The first and the last block can lack columns. The loop for many pairs can read some pixels behind them. */
+	const int n = f->block.w, bits = f->block.bits, blocks = f->blocks, out = block_out(f->w, n, blocks), first = out ? 2 : 0;
+	int last = blocks - (out > 0) & ~1;
+	if (f->w - (n * last - out) < BEHIND(n))
+		last -= 2;
+	last = between(first, last, blocks);
+	if (first)
+		add_few_blocks(f, row, step, sums, 0, 1);
+	if (first < last)
+		add_pairs_of_blocks(row + 4 * (n * first - out), step, sums + 4 * first, n, (last - first) / 2, f->alpha, bits);
+	if (last < blocks)
+		add_few_blocks(f, row, step, sums, last, between(1, (blocks + 1 - last) / 2, 2));
+}
+
+/* The channels of a new pixel, from a row with `size` bytes. All of its pairs follow each
+ * other from there on where the first one begins. */
+INLINE vec
+column_of_pairs(const int16_t *row, uint32_t size, const Pair **at, int pairs, vec total)
+PROMISE(
+	needs(size >= 16 * pairs && size <= 8 * MOST_SAMPLES + 32 && object(row, size) && pairs >= 1 && pairs <= MOST_PAIRS)
+	needs(object(at, sizeof(*at)) && object(*at, sizeof(Pair) * pairs))
+	writes(pointer(*at))
+	gives(points(*at, before(*at) + pairs))
+)
+{
+	const Pair *p = *at;
+	/* It is inside of the row anyway. This is what makes sure of it. */
+	const uint32_t start = 8 * (uint32_t) p->offset, last = size - 16 * pairs;
+	const uint8_t *q = (const uint8_t *) row + (start < last ? start : last);
+	WALKS(p);
+	WALKS(q);
+#define WAY (entered(pairs) - pairs)
+	for (; pairs >= 2; pairs -= 2, p += 2, q += 32)
+	LOOP(
+		writes(pairs, p, q, total)
+		keeps(pairs >= 0 && pairs <= entered(pairs) && WALKED(p, sizeof(Pair) * WAY) && WALKED(q, 16 * WAY))
+		lessens(pairs)
+	)
+	{
+		AGAIN(p);
+		AGAIN(q);
+		/* Every second number is an offset. */
+		const vec weights = wasm_v128_load(p);
+		const vec b = wasm_i32x4_dot_i16x8(wasm_v128_load(q + 16), wasm_i32x4_shuffle(weights, weights, 3, 3, 3, 3));
+		const vec a = wasm_i32x4_dot_i16x8(wasm_v128_load(q), wasm_i32x4_shuffle(weights, weights, 1, 1, 1, 1));
+		total = wasm_i32x4_add(wasm_i32x4_add(total, a), b);
+	}
+#undef WAY
+	if (pairs) {
+		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(wasm_v128_load(q), wasm_v128_load32_splat(p->weight)));
+		p++;
+	}
+	*at = p;
+	return total;
+}
 
 /* Reduce the columns. The results have 6 more bits than colors, or a quarter
  * of the products with alpha. */
 STEP void
-lanczos_columns(const Filter *f, int16_t *out)
+lanczos_columns(const Filter *f, const int16_t *wide, int16_t *out)
 PROMISE(
-	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && object(f->wide, WIDE_ROW(f->w)) && object(out, 8 * PADDED(f->out_w)))
+	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && object(wide, BLOCK_ROW(f)) && object(out, 8 * PADDED(f->out_w)))
 	writes(whole(out))
 )
 {
-	const int16_t *const wide = f->wide;
 	const Pair *const table = f->columns, *at = table;
-	const int n = f->out_w, pairs = f->column_pairs, shift = f->alpha ? 16 : 8;
-	const uint32_t all = product(PADDED(n), pairs);
-	const vec start = wasm_i32x4_splat(f->alpha ? 32768 * LANCZOS_ONE + (1 << 15) : 1 << 7);
+	const int n = f->out_w, pairs = f->column_pairs, shift = f->alpha ? 16 : f->block.bits ? 15 : 8;
+	const uint32_t size = BLOCK_ROW(f);
+	const vec start = wasm_i32x4_splat((f->alpha ? 32768 * f->block.one : 0) + (1 << (shift - 1)));
+	(void) product(PADDED(n), pairs);
 	(void) product(0, pairs);
 	WALKS(at);
 	WALKS(out);
@@ -659,8 +990,8 @@ PROMISE(
 		inside(x, 2, PADDED(n), pairs);
 		AGAIN(at);
 		AGAIN(out);
-		const vec a = column(wide, f->w, table, all, &at, pairs, start);
-		const vec b = column(wide, f->w, table, all, &at, pairs, start);
+		const vec a = column_of_pairs(wide, size, &at, pairs, start);
+		const vec b = column_of_pairs(wide, size, &at, pairs, start);
 		wasm_v128_store(out, wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(a, shift), wasm_i32x4_shr(b, shift)));
 	}
 }
@@ -973,7 +1304,8 @@ PROMISE(
 	f->fed = all;
 }
 
-/* Is a row the same as the next one, `step` bytes behind it? Photos differ in the first pixels. */
+/* Is a row the same as the next one, `step` bytes behind it? Photos differ in the first pixels.
+ * Proof: any-loads */
 static int
 same_row(const uint8_t *last, size_t step, int w)
 PROMISE(
@@ -997,38 +1329,132 @@ PROMISE(
 	return !memcmp(row + 4 * x, last + 4 * x, 4 * (w - x));
 }
 
+/* Make room for the next row with reduced columns. Returns how many are in front of it. */
+static int
+make_room(Filter *f)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && FILTER_ROWS(f) && FILTER_KEPT(f))
+	needs(f->lines >= 0 && f->lines <= f->down.from && FILTER_WINDOW(f) && f->lines - f->first <= KEPT_ROWS(f) && f->window.end > f->lines)
+	writes(f->first, whole(f->kept))
+	gives(FILTER_WINDOW(f) && returned == f->lines - f->first && returned < KEPT_ROWS(f))
+)
+{
+	const int lines = 5 * f->row_pairs, size = PADDED(f->out_w);
+	if (f->lines - f->first == KEPT_ROWS(f)) {
+		/* Move the rows which are still necessary to the start. */
+		const int start = f->window.start < f->lines ? f->window.start : f->lines, n = f->lines - start;
+		memmove(f->kept, f->kept + 4 * lines_start(start - f->first, n, lines, size), 8 * product(n, size));
+		f->first = start;
+	}
+	return f->lines - f->first;
+}
+
+/* What is true when the next row with reduced columns has its place behind n others */
+#define NEXT_LINE(f, n) (LANCZOS_FILTER(f) && FILTER_KEPT(f) && (n) >= 0 && (n) < KEPT_ROWS(f) && (f)->lines >= 0 && (f)->lines < MOST_SAMPLES)
+
+/* The next row is the same as the last one. */
+static void
+repeat_line(Filter *f, int n)
+PROMISE(needs(NEXT_LINE(f, n) && n >= 1) writes(f->lines, whole(f->kept)) gives(f->lines == before(f->lines) + 1))
+{
+	const int lines = 5 * f->row_pairs, size = PADDED(f->out_w);
+	adds_up(n - 1, 1, n, size);
+	(void) product(1, size);
+	const uint32_t to = 4 * line_start(n, lines, size);
+	memcpy(f->kept + to, f->kept + 4 * line_start(n - 1, lines, size), 8 * size);
+	f->lines++;
+}
+
+/* Reduce the columns of the next row. */
+static void
+reduce_line(Filter *f, const int16_t *wide, int n)
+PROMISE(
+	needs(NEXT_LINE(f, n) && FILTER_COLUMNS(f) && object(wide, BLOCK_ROW(f)))
+	writes(f->lines, whole(f->kept))
+	gives(f->lines == before(f->lines) + 1)
+)
+{
+	lanczos_columns(f, wide, f->kept + 4 * line_start(n, 5 * f->row_pairs, PADDED(f->out_w)));
+	f->lines++;
+}
+
+/* The state between two rows of the source */
+#define LANCZOS_STATE(f) ((f)->lines >= 0 && (f)->lines <= (f)->down.from && FILTER_WINDOW(f) && \
+	(f)->lines - (f)->first <= KEPT_ROWS(f))
+
 /* Reduce the columns of a source row, which is `step` bytes behind the last one, and keep
  * that. If both are the same, so are the results. The step is 0 if the last one isn't there
  * any more. */
 static void
 keep_source_row(Filter *f, const uint8_t *last, size_t step)
 PROMISE(
-	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && FILTER_KEPT(f) && object(f->wide, WIDE_ROW(f->w)))
+	needs(LANCZOS_FILTER(f) && f->block.w == 1 && FILTER_COLUMNS(f) && FILTER_ROWS(f) && FILTER_KEPT(f) && object(f->wide, WIDE_SIZE(f)))
 	needs(step <= 1 << 16 && object(last, step + 4 * f->w))
-	needs(f->fed >= 0 && f->fed < f->h && FILTER_WINDOW(f) && f->fed - f->first <= KEPT_ROWS(f) && f->window.end > f->fed)
-	writes(f->fed, f->first, whole(f->wide), whole(f->kept))
-	gives(f->fed == before(f->fed) + 1 && FILTER_WINDOW(f) && f->fed - f->first <= KEPT_ROWS(f) && f->window.end >= f->fed)
+	needs(f->fed >= 0 && f->fed < f->h && f->lines == f->fed && LANCZOS_STATE(f) && f->window.end > f->lines)
+	writes(f->fed, f->lines, f->first, whole(f->wide), whole(f->kept))
+	gives(f->fed == before(f->fed) + 1 && f->lines == f->fed && LANCZOS_STATE(f) && f->window.end >= f->lines)
 )
 {
-	const int lines = 5 * f->row_pairs, size = PADDED(f->out_w);
-	if (f->fed - f->first == KEPT_ROWS(f)) {
-		/* Move the rows which are still necessary to the start. */
-		const int start = f->window.start < f->fed ? f->window.start : f->fed, n = f->fed - start;
-		memmove(f->kept, f->kept + 4 * lines_start(start - f->first, n, lines, size), 8 * product(n, size));
-		f->first = start;
-	}
-	const int n = f->fed - f->first;
-	int16_t *const out = f->kept + 4 * line_start(n, lines, size);
-	if (step && n && same_row(last, step, f->w)) {
-		adds_up(n - 1, 1, n, size);
-		(void) product(1, size);
-		memcpy(out, f->kept + 4 * line_start(n - 1, lines, size), 8 * size);
-	}
+	const int n = make_room(f);
+	if (step && n && same_row(last, step, f->w))
+		repeat_line(f, n);
 	else {
 		widen(last + step, f->wide, f->w, f->alpha);
-		lanczos_columns(f, out);
+		reduce_line(f, f->wide, n);
 	}
 	f->fed++;
+}
+
+/* Add source rows to the next row of blocks, and reduce its columns if that has all of them.
+ * Returns how many this took. */
+static int
+add_source_rows(Filter *f, const uint8_t *rows, size_t stride, int count)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && f->block.w >= 2 && FILTER_COLUMNS(f) && FILTER_ROWS(f) && FILTER_KEPT(f) && object(f->wide, WIDE_SIZE(f)))
+	needs(count >= 1 && f->fed >= 0 && f->fed <= f->h - count && SOURCE_ROWS(rows, stride, count, f->w))
+	needs(f->added >= 0 && f->added < f->block.h && LANCZOS_STATE(f) && f->window.end > f->lines)
+	writes(f->fed, f->added, f->side, f->lines, f->first, whole(f->wide), whole(f->kept))
+	gives(returned >= 1 && returned <= count && f->fed == before(f->fed) + returned)
+	gives(f->added >= 0 && f->added < f->block.h && LANCZOS_STATE(f) && f->window.end >= f->lines)
+)
+{
+	/* The last row of sums is still there, so that the next one can be compared with it. */
+	const uint32_t size = BLOCK_ROW(f);
+	const int first = f->lines < f->down.from ? block_start(f->h, f->block.h, f->down.from, f->lines) : 0;
+	const int height = f->lines < f->down.from ? between(1, block_start(f->h, f->block.h, f->down.from, f->lines + 1) - first, f->block.h) : f->block.h;
+	const int left = between(1, height - f->added, height), n = count < left ? count : left;
+	int16_t *const sums = f->wide + (f->side ? size / 2 : 0);
+	if (!f->added)
+		for (uint32_t x = 0; x < size / 2; x += 8)
+		LOOP(writes(x, whole(f->wide)) keeps(x <= size / 2 && x % 8 == 0) lessens(size / 2 - x))
+			wasm_v128_store(sums + x, wasm_i16x8_splat(f->alpha ? -32768 : 0));
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(f->wide))
+	{
+		const uint8_t *const row = rows + row_offset(i, count, stride);
+		/* Without a stride, all rows are the same. */
+		const int both = i + 1 < n && stride && !f->alpha;
+		add_to_blocks(f, row, both ? stride : 0, sums);
+		i += both;
+	}
+	f->added += n;
+	f->fed += n;
+	/* There are never more rows of blocks than the table for them has. */
+	if (f->added < height || f->lines == f->down.from) {
+		f->added = f->added < height ? f->added : 0;
+		return n;
+	}
+	f->added = 0;
+	if (height < f->block.h)
+		fill_blocks(f, sums, height);
+	const int line = make_room(f);
+	if (line && same_row((const uint8_t *) f->wide, size, size / 4))
+		repeat_line(f, line);
+	else {
+		reduce_line(f, sums, line);
+		f->side = !f->side;
+	}
+	return n;
 }
 
 /* Finish the new rows which need no more source rows. */
@@ -1036,14 +1462,13 @@ static void
 finish_rows(Filter *f, uint8_t *out)
 PROMISE(
 	needs(LANCZOS_FILTER(f) && FILTER_ROWS(f) && FILTER_KEPT(f) && NEW_ROW(f) && FILTER_RESULT(f, out))
-	needs(f->fed >= 0 && f->fed <= f->h && f->done >= 0 && f->done <= f->out_h && IN_RESULT(f, f->changed))
-	needs(FILTER_WINDOW(f) && f->fed - f->first <= KEPT_ROWS(f))
+	needs(f->done >= 0 && f->done <= f->out_h && IN_RESULT(f, f->changed) && LANCZOS_STATE(f))
 	writes(f->done, f->window, f->changed, whole(f->line), whole(out))
-	gives(f->done >= 0 && f->done <= f->out_h && IN_RESULT(f, f->changed) && FILTER_WINDOW(f) && f->window.end > f->fed)
+	gives(f->done >= 0 && f->done <= f->out_h && IN_RESULT(f, f->changed) && FILTER_WINDOW(f) && f->window.end > f->lines)
 )
 {
 	const int lines = 5 * f->row_pairs, size = PADDED(f->out_w);
-	while (f->window.end <= f->fed)
+	while (f->window.end <= f->lines)
 	LOOP(
 		writes(f->done, f->window, f->changed, whole(f->line), whole(out))
 		keeps(f->done >= 0 && f->done <= f->out_h && FILTER_WINDOW(f) && IN_RESULT(f, f->changed))
@@ -1057,17 +1482,39 @@ PROMISE(
 	}
 }
 
+/* The same for a large reduction, with blocks of the source */
+static void
+lanczos_block_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+PROMISE(
+	needs(NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_LANCZOS && f->block.w >= 2)
+	writes(whole(out), FILTER_CHANGES(f))
+	gives(FILTER_STATE(f))
+)
+{
+	for (int i = 0; i < count;)
+	LOOP(
+		writes(i, f->fed, f->added, f->side, f->lines, f->done, f->first, f->window, f->changed, whole(f->wide), whole(f->kept), whole(f->line), whole(out))
+		keeps(i >= 0 && i <= count && f->fed == entered(f->fed) + i && FILTER_STATE(f))
+		lessens(count - i)
+	)
+	{
+		adds_up(i, count - i - 1, count - 1, stride);
+		i += add_source_rows(f, rows + row_offset(i, count, stride), stride, count - i);
+		finish_rows(f, out);
+	}
+}
+
 static void
 lanczos_picture_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 PROMISE(
-	needs(NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_LANCZOS)
+	needs(NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_LANCZOS && f->block.w == 1)
 	writes(whole(out), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
 )
 {
 	for (int i = 0; i < count; i++)
 	LOOP(
-		writes(i, f->fed, f->done, f->first, f->window, f->changed, whole(f->wide), whole(f->kept), whole(f->line), whole(out))
+		writes(i, f->fed, f->lines, f->done, f->first, f->window, f->changed, whole(f->wide), whole(f->kept), whole(f->line), whole(out))
 		keeps(i >= 0 && i <= count && f->fed == entered(f->fed) + i && FILTER_STATE(f))
 		lessens(count - i)
 	)
@@ -1110,6 +1557,8 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 		half_rows(f, rows, stride, n, out);
 	else if (f->way == WAY_AREA)
 		area_rows(f, rows, stride, n, out);
+	else if (f->way == WAY_LANCZOS && f->block.w > 1)
+		lanczos_block_rows(f, rows, stride, n, out);
 	else if (f->way == WAY_LANCZOS)
 		lanczos_picture_rows(f, rows, stride, n, out);
 	else
@@ -1121,12 +1570,12 @@ static void
 restart(Filter *f)
 PROMISE(
 	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f))
-	needs(f->way != WAY_LANCZOS || (f->row_pairs >= 1 && f->row_pairs <= MOST_PAIRS && AXIS(f->down) && f->down.from == f->h && f->down.to == f->out_h))
-	writes(f->fed, f->next, f->done, f->first, f->window, f->total, f->clear, f->changed)
+	needs(f->way != WAY_LANCZOS || (f->row_pairs >= 1 && f->row_pairs <= MOST_PAIRS && FILTER_BLOCKS(f) && FILTER_DOWN(f)))
+	writes(f->fed, f->next, f->done, f->first, f->window, f->total, f->clear, f->added, f->side, f->lines, f->changed)
 	gives(FILTER_STATE(f))
 )
 {
-	f->fed = f->next = f->done = f->first = f->total = f->clear = 0;
+	f->fed = f->next = f->done = f->first = f->total = f->clear = f->added = f->side = f->lines = 0;
 	f->changed = (Rect) { 0 };
 	if (f->way == WAY_LANCZOS)
 		f->window = next_window(&f->down, 0, f->row_pairs, 0);
@@ -1184,9 +1633,9 @@ static int
 allocate_lanczos(Filter *f, int pad_x, int pad_y)
 PROMISE(
 	needs(NEW_FILTER(f) && pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
-	writes(f->way, f->down, f->column_pairs, f->row_pairs, heap)
+	writes(f->way, f->block, f->blocks, f->down, f->column_pairs, f->row_pairs, heap)
 	writes(pointer(f->columns), pointer(f->rows), pointer(f->wide), pointer(f->kept))
-	gives(returned ? f->way == WAY_LANCZOS && FILTER_COLUMNS(f) && FILTER_ROWS(f) && object(f->wide, WIDE_ROW(f->w)) && FILTER_KEPT(f)
+	gives(returned ? f->way == WAY_LANCZOS && FILTER_BLOCKS(f) && FILTER_COLUMNS(f) && FILTER_ROWS(f) && object(f->wide, WIDE_SIZE(f)) && FILTER_KEPT(f)
 		: OWNED(f->columns) && OWNED(f->rows) && OWNED(f->wide) && OWNED(f->kept))
 	gives(!returned || (heap_grew(LANCZOS_BYTES(f)) && heap_peak(LANCZOS_BYTES(f))))
 )
@@ -1194,20 +1643,21 @@ PROMISE(
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;
 	Pair *columns, *rows;
 	f->way = WAY_LANCZOS;
+	const PixelBlock block = f->block = resize_block(w, h, out_w, out_h);
 	/* The centers of the new pixels depend on the true extent. */
-	const Lanczos across = lanczos_axis(w, out_w, 8 * w - pad_x, 8 * out_w, 0, LANCZOS_ONE);
-	f->down = lanczos_axis(h, out_h, 8 * h - pad_y, 8 * out_h, 0, LANCZOS_ONE);
+	const Lanczos across = even_pairs(blocks_axis(w, out_w, pad_x, block.w, block.one));
+	f->blocks = across.from;
+	f->down = blocks_axis(h, out_h, pad_y, block.h, LANCZOS_ONE);
 	f->column_pairs = lanczos_table(&across, &columns);
 	f->columns = columns;
 	f->row_pairs = lanczos_table(&f->down, &rows);
 	f->rows = rows;
-	f->wide = calloc(PADDED(w) + 2, 4 * sizeof(*f->wide));
+	f->wide = calloc(WIDE_SIZE(f), 1);
 	if (!f->columns || !f->rows || !f->wide)
 		return 0;
 	f->kept = malloc(product(5 * f->row_pairs, PADDED(out_w)) * 4 * sizeof(*f->kept));
 	if (!f->kept)
 		return 0;
-	place_pairs(columns, product(PADDED(out_w), f->column_pairs), w, 4 * sizeof(*f->wide));
 	return 1;
 }
 
@@ -1216,7 +1666,7 @@ static int
 allocate(Filter *f, int pad_x, int pad_y, enum Kernel kernel)
 PROMISE(
 	needs(NEW_FILTER(f) && !f->line && pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
-	writes(f->way, f->x, f->y, f->down, f->column_pairs, f->row_pairs, heap)
+	writes(f->way, f->x, f->y, f->block, f->blocks, f->down, f->column_pairs, f->row_pairs, heap)
 	writes(pointer(f->columns), pointer(f->rows), pointer(f->line), pointer(f->held), pointer(f->sums), pointer(f->wide), pointer(f->kept))
 	gives(returned ? FILTER_SIZES(f) && FILTER_BUFFERS(f) : FILTER_OWNED(f))
 	gives(!returned || (heap_grew(FILTER_BYTES(f) - sizeof(Filter)) && heap_peak(FILTER_BYTES(f) - sizeof(Filter))))

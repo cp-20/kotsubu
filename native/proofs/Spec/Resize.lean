@@ -4,7 +4,8 @@ import Spec.Light
 
 The size of a result, and its pixels. Each of them is a mean of pixels in the source, and
 a *kernel* says how much each one counts. Kotsubu has three kernels, which are defined
-here with exact numbers.
+here with exact numbers. For a large reduction, Lanczos works on the means of small blocks
+of pixels instead of the pixels.
 
 A program calculates with whole numbers instead: the *weights*. This file says how close
 they have to be to the kernel, and how precise the sums with them. Spec/Meaning.lean says
@@ -29,9 +30,30 @@ def fitted (w h : Nat) (width height : Option Nat) : Nat × Nat :=
     first + (i + 1) · step. -/
 structure Axis where
   samples : Nat
+  /-- Lanczos gets the means of blocks with so many samples. The first and the last one can have less. -/
+  block : Nat := 1
   first : Rat := 0
   step : Rat
   pixels : Nat
+
+/-- Blocks around the middle of all samples, so that both ends look the same. Their number is
+    odd if that of the samples is. This needs an odd side, see blockSides(). -/
+def blocksFor (n side : Nat) : Nat :=
+  let count := (n + side - 1) / side
+  if side % 2 = 1 ∧ count % 2 ≠ n % 2 then count + 1 else count
+
+/-- Where a block starts and ends. The first and the last one lack the samples that aren't there. -/
+def blockSpan (n side i : Nat) : Nat × Nat :=
+  let out := (blocksFor n side * side - n) / 2
+  let edge (j : Nat) := min n (j * side - out) -- never below 0
+  (edge i, edge (i + 1))
+
+-- The sizes of the blocks for 43, 9, 6 and 8 samples
+#guard [(43, 11), (9, 3), (6, 4), (8, 3)].map (fun (n, side) => (List.range (blocksFor n side)).map fun i => (blockSpan n side i).2 - (blockSpan n side i).1) =
+  [[5, 11, 11, 11, 5], [3, 3, 3], [3, 3], [1, 3, 3, 1]]
+
+/-- How many blocks a row or column has. Without blocks, these are its samples. -/
+def Axis.count (a : Axis) : Nat := blocksFor a.samples a.block
 
 inductive Kernel where
   /-- The mean of everything that a pixel covers -/
@@ -46,7 +68,8 @@ inductive Kernel where
 
 def sinc (x : Rat) : Rat := if x = 0 then 1 else short (sine (pi * x) / (pi * x))
 
-/-- How much sample j counts for pixel i, compared to the other samples -/
+/-- How much sample j counts for pixel i, compared to the other samples. For Lanczos it is a block:
+    each block counts at its middle, and as much as it has samples. -/
 def Kernel.share (k : Kernel) (a : Axis) (i j : Nat) : Rat :=
   let left := a.first + i * a.step
   let right := left + a.step
@@ -54,14 +77,54 @@ def Kernel.share (k : Kernel) (a : Axis) (i j : Nat) : Rat :=
   match k with
   | .average => covered
   | .lanczos =>
-    let x := (j + 1 / 2 - (left + right) / 2) / max 1 a.step
-    if -3 < x ∧ x < 3 then sinc x * sinc (x / 3) else 0
+    let (first, last) := blockSpan a.samples a.block j
+    let x := (((first + last : Nat) : Rat) / 2 - (left + right) / 2) / max 1 a.step
+    if -3 < x ∧ x < 3 then (last - first : Nat) * (sinc x * sinc (x / 3)) else 0
   | .two =>
     if a.step ≤ 2 then covered else
       total ([1 / 4, 3 / 4].map fun part =>
         let point := left + part * a.step
         -- A point between two samples takes half of both.
         if point < j ∨ j + 1 < point then 0 else if point = j ∨ point = j + 1 then 1 / 2 else 1)
+
+/- ---- Blocks ---- -/
+
+/-- The columns and rows of the blocks whose means Lanczos gets instead of pixels, or
+    1 × 1. At least two blocks in each direction are left for a new pixel. A screen that
+    becomes smaller by 4 to 12 looks nearly the same with and without them, and
+    the sums for it have a fraction of the numbers. An odd number of samples needs an odd side,
+    so that both ends can lack the same. -/
+def blockSides (w h columns rows : Nat) : Nat × Nat :=
+  let side (samples pixels : Nat) :=
+    let most := min 11 (samples / (2 * pixels))
+    if samples % 2 = 1 ∧ most % 2 = 0 then most - 1 else most
+  let (x, y) := (side w columns, side h rows)
+  if 2 ≤ x ∧ 2 ≤ y then (x, y) else (1, 1)
+
+#guard blockSides 1920 1080 480 270 = (2, 2) && blockSides 1919 1080 480 270 = (1, 1) && blockSides 1920 1080 100 60 = (9, 9) &&
+  blockSides 1921 1080 480 270 = (1, 1) && blockSides 1921 1081 240 135 = (3, 3)
+#guard blockSides 9000 9000 1 1 = (11, 11) && blockSides 9000 7 100 1 = (11, 3) && blockSides 9000 3 100 1 = (1, 1)
+
+/-- One value for the pixels in each block, with the same boundaries as the kernel. -/
+def Grid.blocks [Inhabited α] (g : Grid α) (sides : Nat × Nat) (join : List α → β) : Grid β :=
+  let (across, down) := sides
+  .make (blocksFor g.w across) (blocksFor g.h down) fun x y =>
+    let (left, right) := blockSpan g.w across x
+    let (top, bottom) := blockSpan g.h down y
+    join ((List.range' top (bottom - top)).flatMap fun j =>
+      (List.range' left (right - left)).map fun i => g.at i j)
+
+#guard ((Grid.make 5 2 fun x y => x + 10 * y).blocks (3, 2) id).values = #[[0, 10], [1, 2, 3, 11, 12, 13], [4, 14]]
+
+/-- The value of all pixels in a block, if they have the same -/
+def oneValue [BEq α] : List α → Option α
+  | v :: others => if others.all (· == v) then some v else none
+  | [] => none
+
+/-- The most light of each color that a pixel in a block has -/
+def brightest (block : List Color) : Color :=
+  let most (channel : Color → UInt8) := block.foldl (fun most c => if c.a = 0 then most else max most (channel c)) 0
+  ⟨most (·.r), most (·.g), most (·.b), most (·.a)⟩
 
 /- ---- Weights ---- -/
 
@@ -120,10 +183,10 @@ def inProportion (shares weights : List Rat) : Bool :=
     (`Weights.lanczos_close` in Meaning.lean). If one pixel covers a column of 8192 black and
     white ones that were chosen for this, it can be more than 20 levels. -/
 def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) (each : Nat := 1) : Bool :=
-  let shares := (List.range a.samples).map (k.share a i)
-  let weights := (List.range a.samples).map fun j => (w.at j : Rat)
+  let shares := (List.range a.count).map (k.share a i)
+  let weights := (List.range a.count).map fun j => (w.at j : Rat)
   let whole := total shares
-  least ≤ w.sum && w.first + w.values.length ≤ a.samples &&
+  least ≤ w.sum && w.first + w.values.length ≤ a.count &&
   match k with
   | .average | .two => inProportion shares weights && (shares.zip weights).all fun (share, weight) => share < 1 || each ≤ weight
   | .lanczos => ((sums weights).zip (sums shares)).all fun (sum, part) => distance sum (w.sum * part / whole) ≤ 0.501
@@ -156,6 +219,9 @@ instance : Mean Light := ⟨fun values =>
   let of (channel : Light → Rat) := total (values.map fun (v, weight) => channel v * weight)
   ⟨of (·.r), of (·.g), of (·.b), of (·.a)⟩⟩
 
+/-- The mean of values that count the same -/
+def plainMean [Mean α] (values : List α) : α := Mean.mean (values.map fun v => (v, 1 / (values.length : Rat)))
+
 /-- One new pixel for each column and row, from the samples that count for it: first new
     pixels in each row, and then new rows of these -/
 def Reduction.apply [Inhabited α] (r : Reduction) (new : Weights → (sample : Nat → α) → α) (g : Grid α) : Grid α :=
@@ -179,8 +245,15 @@ def Reduction.means [Mean α] [Inhabited α] (r : Reduction) : Grid α → Grid 
     and almost all of them have a weight of at least 3. So alpha changes by less than 0.4 in
     the end, and stays as it is where all pixels have the same.
 
+    A block has 16-bit sums. A short row is scaled to the full width before rounding.
+    A block with fewer rows is then scaled to the full height and can round again.
+    Without their signs, the weights of a new pixel add up to 1.59 times their sum in each
+    direction. So all of this changes it by less than 0.01 for each row of a block.
+
     Pixels without any light of a color have nothing to round, so they don't count. -/
-def Reduction.off (r : Reduction) (screen : Picture) : Grid Light :=
+def Reduction.off (r : Reduction) (sides : Nat × Nat) (picture : Picture) : Grid Light :=
+  let screen := picture.blocks sides brightest
+  let least : Rat := 0.02 + if sides = (1, 1) then 0 else 0.01 * (sides.2 : Rat)
   let across := r.across.toArray
   let down := r.down.toArray
   let opaque' := Array.ofFn fun row : Fin screen.h => (List.range screen.w).all fun x => (screen.at x row).a = 255
@@ -194,13 +267,14 @@ def Reduction.off (r : Reduction) (screen : Picture) : Grid Light :=
         some (total (lit.map fun j => (across[x]!.at j : Rat) / across[x]!.sum))
     .make across.size down.size fun x y =>
       let rows := down[y]!.used.filterMap (rounded.at x ·)
-      if rows.isEmpty then 0 else 0.02 + each * total rows / down[y]!.sum
+      if rows.isEmpty then 0 else least + each * total rows / down[y]!.sum
   let (red, green, blue, alpha) := (error (·.r) 1.5, error (·.g) 1.5, error (·.b) 1.5, error (·.a) 1)
   .make across.size down.size fun x y => ⟨red.at x y, green.at x y, blue.at x y, alpha.at x y⟩
 
-/-- The color of each new pixel for which only samples of a single color count -/
-def Reduction.flat [BEq α] [Inhabited α] (r : Reduction) (g : Grid α) : Grid (Option α) :=
-  r.apply (g := g.map some) fun w sample =>
+/-- The color of each new pixel for which only samples of a single color count. Some samples
+    have none, like blocks with several colors. -/
+def Reduction.flat [BEq α] (r : Reduction) (g : Grid (Option α)) : Grid (Option α) :=
+  r.apply (g := g) fun w sample =>
     match w.used.map sample with
     | some color :: others => if others.all (· == some color) then some color else none
     | _ => none

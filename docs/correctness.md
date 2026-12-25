@@ -145,7 +145,7 @@ result can be.
 | Lossy WebP | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The prediction of blocks in all modes and sizes, and the errors that decide between them. The transforms in both directions, the filters that smooth the edges of blocks, and the quantization, which moves no coefficient by more than half a step and the dead zone |
 | Lossless WebP | All transforms for writing a file, the search for equal pixels, and indices that share a byte |
 | GIF | Frames above other ones, whether they have transparent pixels or palettes, and the return to what was there before |
-| Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
+| Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. The sums of small blocks of pixels, with which a large reduction starts, are exact, except that products with alpha are rounded once for each row of a block. Tests check the first and the last block, which can have fewer pixels. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
 
 These runs have a few pixels each, since more of them only repeat the same
 steps. A proof has to go each way at each branch, and it has to account for

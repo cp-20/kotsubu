@@ -93,7 +93,7 @@ const tested = {
     'vp8l-symbols.c': 'copy_part repeat_part changes color_changes look_up_places',
   }],
   weights: ['The kernels in floating point', {
-    'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',
+    'lanczos.c': 'lanczos kernel_values correct_ends repeat_weights weigh_samples lanczos_table',
   }],
   wide: ['The sums of cosines in ITU-T T.81', {
     'jpeg-wide.c': 'load store usual_samples',

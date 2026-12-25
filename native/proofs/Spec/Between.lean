@@ -192,19 +192,20 @@ def planeAxis (per : Nat) (mirrored : Bool) (samples : Nat) (extent : Rat) (out 
 /- ---- The reduced pictures ---- -/
 
 /-- Is this a screen with the size of the result? Without a reduction, all pixels stay the
-    same. In the end, the picture gets turned.
+    same. Otherwise the weights are for blocks of pixels with these sides. In the end, the
+    picture gets turned.
 
     Where only samples of one color count, an opaque one stays exactly the same. A translucent
     one can change a bit by rounding, but in the same way everywhere: for averages, this only
     depends on how much each row counts, whatever their order is. -/
-def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) : Bool :=
+def reduces (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (screen small : Picture) : Bool :=
   match r with
   | none => small.both Color.same (turned orientation screen)
   | some r =>
-    let means := r.means (screen.map Color.light)
-    let off := r.off screen
+    let means := r.means ((screen.map Color.light).blocks sides plainMean)
+    let off := r.off sides screen
     let both : Grid (Light × Light) := .make means.w means.h fun x y => (means.at x y, off.at x y)
-    let flat := r.flat (screen.map fun c => if c.a = 0 then default else c)
+    let flat := r.flat ((screen.map fun c => if c.a = 0 then default else c).blocks sides oneValue)
     let rows := r.down.toArray.map fun w => if r.kernel = .lanczos then [] else
       ((w.values.filter (· ≠ 0)).map fun (n : Int) => (n : Rat) / w.sum).mergeSort
     let alike : Grid (Option (Color × List Rat)) := .make flat.w flat.h fun x y =>
@@ -220,12 +221,12 @@ def reduces (r : Option Reduction) (orientation : Nat) (screen small : Picture) 
     twice. So this is enough here, too. Where all pixels have one color, it's the nearest value,
     but the numbers for this color can be rounded to 1 / 4 of a level before. What is flat stays
     flat. -/
-def reducesToVideo (r : Option Reduction) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
+def reducesToVideo (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
   let light := screen.map Color.light
-  let means := turned orientation (match r with | some r => r.means light | none => light)
+  let means := turned orientation (match r with | some r => r.means (light.blocks sides plainMean) | none => light)
   -- Lanczos has negative weights, too, but nothing is brighter than white or darker than black.
   let means := means.map fun c => Light.solid (clamp 0 255 c.r) (clamp 0 255 c.g) (clamp 0 255 c.b)
-  let flat := turned orientation (match r with | some r => r.flat screen | none => screen.map some)
+  let flat := turned orientation (match r with | some r => r.flat (screen.blocks sides oneValue) | none => screen.map some)
   let right (per : Nat) (channel : Light → Rat) (plane : Grid UInt8) : Bool :=
     let group (x y : Nat) : List (Nat × Nat) := (List.range (per * per)).map fun i => (per * x + i % per, per * y + i / per)
     let one : Grid (Option Color) := .make plane.w plane.h fun x y =>
@@ -276,7 +277,7 @@ def ranged (source result : Kind) (color : Bool) (v : Rat) : Rat :=
     flat stays flat. -/
 def reducesPlane (r : Reduction) (range : Rat → Rat) (orientation : Nat) (samples : Grid Rat) (small : Grid UInt8) : Bool :=
   small.both (fun value mean => distance value.toNat (range mean) ≤ 0.525) (turned orientation (r.means samples)) &&
-  small.calm (turned orientation (r.flat samples))
+  small.calm (turned orientation (r.flat (samples.map some)))
 
 /-- Are there enough samples for so many pixels? A photo without a reduction keeps all of
     its details. -/
@@ -327,8 +328,9 @@ def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : C
   let (w, h) := match photo with
     | some p => ((p.w * b.n + 7) / 8, (p.h * b.n + 7) / 8)
     | none => (source.w, source.h)
-  let x : Axis := { samples := w, step := extent.1 / columns, pixels := columns }
-  let y : Axis := { samples := h, step := extent.2 / rows, pixels := rows }
+  let sides := if b.reductions.any (·.kernel = .lanczos) then blockSides w h columns rows else (1, 1)
+  let x : Axis := { samples := w, block := sides.1, step := extent.1 / columns, pixels := columns }
+  let y : Axis := { samples := h, block := sides.2, step := extent.2 / rows, pixels := rows }
   [("the frames have the pixels of the file",
       b.frames.length = source.steps.length && (source.steps.zip b.frames).all fun (s, frame) => s.image.shows b frame),
    (detail, photo.isNone || (enough b.n extent columns rows && b.parts.all fun part => b.n ≤ part.n)),
@@ -339,8 +341,8 @@ def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : C
       b.reduced.all fun small => match small with | .pixels _ => true | .planes .. => false),
    (mean, b.reduced.length = shown.length && (shown.zip b.reduced).all fun (screen, small) =>
       match small with
-      | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? o screen p
-      | .planes y u v => y.w = outW && y.h = outH && reducesToVideo b.reductions.head? o screen y u v)]
+      | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? sides o screen p
+      | .planes y u v => y.w = outW && y.h = outH && reducesToVideo b.reductions.head? sides o screen y u v)]
 
 /-- Do all reduced pictures belong to what the file shows? -/
 def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=

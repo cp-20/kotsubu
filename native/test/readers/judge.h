@@ -12,10 +12,10 @@ enum { AVERAGE, LANCZOS, TWO_POINTS };
 typedef struct {
 	uint8_t *data;
 	size_t size, room;
-} Block;
+} Evidence;
 
 static inline void
-put(Block *b, const void *data, size_t n)
+put(Evidence *b, const void *data, size_t n)
 {
 	if (!b->data)
 		b->size = 4;               /* finish_block() writes them */
@@ -29,7 +29,7 @@ put(Block *b, const void *data, size_t n)
 }
 
 static inline void
-put_number(Block *b, int32_t n)
+put_number(Evidence *b, int32_t n)
 {
 	put(b, &n, sizeof(n));
 }
@@ -37,7 +37,7 @@ put_number(Block *b, int32_t n)
 /* How much each of n old samples counts for a new one: the first that does, how many there are up to
  * the last one, and their weights */
 static inline void
-put_weights(Block *b, const int32_t *weights, int n)
+put_weights(Evidence *b, const int32_t *weights, int n)
 {
 	int first = 0, end = n;
 	while (first < n && !weights[first])
@@ -51,7 +51,7 @@ put_weights(Block *b, const int32_t *weights, int n)
 
 /* All those in a table, for `to` new samples */
 static inline void
-put_table(Block *b, const Pair *table, int pairs, int from, int to)
+put_table(Evidence *b, const Pair *table, int pairs, int from, int to)
 {
 	int32_t *const row = malloc(sizeof(*row) * from);
 	put_number(b, to);
@@ -69,7 +69,7 @@ put_table(Block *b, const Pair *table, int pairs, int from, int to)
 /* How a plane gets smaller. It doesn't keep a table for its columns like that for rows. If the result
  * is mirrored, they are the other way round. */
 static inline void
-put_reduction(Block *b, const Plane *p, int orientation)
+put_reduction(Evidence *b, const Plane *p, int orientation)
 {
 	put_number(b, LANCZOS);
 	if (p->copy) {
@@ -101,7 +101,7 @@ put_reduction(Block *b, const Plane *p, int orientation)
 /* Brightness and both colors of a picture with w × h pixels, as the writers for WebP and JPEG files take them. Here
  * the sides become multiples of these numbers. The last column and row go on there. */
 static inline void
-put_planes(Block *b, const uint8_t *planes, int w, int h, int whole_colors, int side, int color_side)
+put_planes(Evidence *b, const uint8_t *planes, int w, int h, int whole_colors, int side, int color_side)
 {
 	const int stride = ROUND_UP(w, 16), all = stride * ROUND_UP(h, 16);
 	for (int i = 0; i < 3; i++) {
@@ -116,7 +116,7 @@ put_planes(Block *b, const uint8_t *planes, int w, int h, int whole_colors, int 
 }
 
 static inline uint8_t *
-finish_block(Block *b)
+finish_block(Evidence *b)
 {
 	const int32_t size = b->size - 4;
 	memcpy(b->data, &size, 4);

@@ -386,10 +386,10 @@ theorem upto_div (f : Nat → Rat) (c : Rat) (m : Nat) : upto (fun j => f j / c)
     the samples of a row or a column: about half of what the samples go up and down, divided by
     the sum of all weights. Flat areas have no error at all. -/
 theorem Weights.lanczos_close {w : Weights} {a : Axis} {i least : Nat} (right : w.right .lanczos a i least = true) (some : 1 ≤ least)
-    (shares : 0 < upto (Kernel.lanczos.share a i) a.samples) (v : Nat → Rat) :
-    distance (upto (fun j => v j * w.at j) a.samples / w.sum)
-      (upto (fun j => v j * Kernel.lanczos.share a i j) a.samples / upto (Kernel.lanczos.share a i) a.samples) ≤
-      0.501 / w.sum * variation v a.samples := by
+    (shares : 0 < upto (Kernel.lanczos.share a i) a.count) (v : Nat → Rat) :
+    distance (upto (fun j => v j * w.at j) a.count / w.sum)
+      (upto (fun j => v j * Kernel.lanczos.share a i j) a.count / upto (Kernel.lanczos.share a i) a.count) ≤
+      0.501 / w.sum * variation v a.count := by
   simp only [Weights.right, Bool.and_eq_true, decide_eq_true_eq] at right
   obtain ⟨⟨least, inside⟩, near⟩ := right
   let k := Kernel.lanczos
@@ -397,14 +397,14 @@ theorem Weights.lanczos_close {w : Weights} {a : Axis} {i least : Nat} (right : 
     have : (0 : Int) < w.sum := by omega
     exact_mod_cast this
   have zero : (w.sum : Rat) ≠ 0 := by grind
-  have none : upto (k.share a i) a.samples ≠ 0 := by grind
+  have none : upto (k.share a i) a.count ≠ 0 := by grind
   have whole := w.at_sum inside
   have parts := upto_div
-  have close := weighted_close (v := v) (a := fun j => (w.at j : Rat) / w.sum) (b := fun j => k.share a i j / upto (k.share a i) a.samples)
-    (n := a.samples) (most := 0.501 / w.sum) (fun m hm => by
+  have close := weighted_close (v := v) (a := fun j => (w.at j : Rat) / w.sum) (b := fun j => k.share a i j / upto (k.share a i) a.count)
+    (n := a.count) (most := 0.501 / w.sum) (fun m hm => by
       rw [parts, parts]
       have rule : distance (upto (fun j => (w.at j : Rat)) (m + 1))
-          (w.sum * upto (k.share a i) (m + 1) / upto (k.share a i) a.samples) ≤ 0.501 := by
+          (w.sum * upto (k.share a i) (m + 1) / upto (k.share a i) a.count) ≤ 0.501 := by
         have := List.all_eq_true.mp near (upto (fun j => (w.at j : Rat)) (m + 1), upto (k.share a i) (m + 1)) (by
           rw [sums_range, sums_range, List.zip_map']
           exact List.mem_map.mpr ⟨m, List.mem_range.mpr hm, rfl⟩)
@@ -416,7 +416,7 @@ theorem Weights.lanczos_close {w : Weights} {a : Axis} {i least : Nat} (right : 
       · refine Rat.le_of_mul_le_mul_right ?_ positive
         grind)
     (by rw [parts, parts, whole]; grind)
-  have pull (f : Nat → Rat) (c : Rat) : upto (fun j => v j * (f j / c)) a.samples = upto (fun j => v j * f j) a.samples / c := by
+  have pull (f : Nat → Rat) (c : Rat) : upto (fun j => v j * (f j / c)) a.count = upto (fun j => v j * f j) a.count / c := by
     rw [← parts]
     congr 1
     funext j
@@ -471,12 +471,14 @@ theorem average_share (a : Axis) (i j : Nat) :
     weights only have a sum of 128, and black meets white. Only the two samples at the ends of a
     pixel can count too much, or too little. Flat areas have no error at all. -/
 theorem Weights.average_close {w : Weights} {a : Axis} {i least : Nat} (right : w.right .average a i least = true) (some : 1 ≤ least)
+    (single : a.block = 1)
     (shares : 0 < upto (Kernel.average.share a i) a.samples) {v : Nat → Rat} {low high : Rat}
     (values : ∀ j, j < a.samples → low ≤ v j ∧ v j ≤ high) :
     distance (upto (fun j => v j * w.at j) a.samples / w.sum)
       (upto (fun j => v j * Kernel.average.share a i j) a.samples / upto (Kernel.average.share a i) a.samples) ≤
       2 * (high - low) / w.sum := by
-  simp only [Weights.right, Bool.and_eq_true, decide_eq_true_eq] at right
+  have all : a.count = a.samples := by simp [Axis.count, blocksFor, single]
+  simp only [Weights.right, all, Bool.and_eq_true, decide_eq_true_eq] at right
   obtain ⟨⟨least, inside⟩, near, _⟩ := right
   have positive : 0 < (w.sum : Rat) := by
     have : (0 : Int) < w.sum := by omega

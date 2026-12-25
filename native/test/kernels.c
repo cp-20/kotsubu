@@ -644,10 +644,17 @@ resize_widen(const uint8_t *row, int16_t *out, int w, int alpha)
 }
 
 PROVE void
-resize_columns(int16_t *wide, Pair *pairs, int each, int16_t *out, int n, int alpha)
+resize_columns(const int16_t *wide, int blocks, Pair *pairs, int each, int16_t *out, int n, int alpha, int bits, int one)
 {
-	const Filter f = { .wide = wide, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha };
-	lanczos_columns(&f, out);
+	const Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .block = { .bits = bits, .one = one } };
+	lanczos_columns(&f, wide, out);
+}
+
+/* Pairs of blocks of n pixels in a row, or in two */
+PROVE void
+resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+{
+	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits);
 }
 
 PROVE void
