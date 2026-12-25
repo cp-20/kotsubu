@@ -308,15 +308,16 @@ PROMISE(
 	return 1;
 }
 
-/* The third pass of the loop can only find that there are no more rows.
- * Proof: unwind alpha_rows.0:4 */
 const uint8_t *
 alpha_rows(AlphaReader *a, int count)
 {
 	forget_given(a);
-	while (a->ready < count)
+	_Static_assert(ALPHA_MOST_ROWS <= 2 * VP8L_MOST_ROWS, "reading twice is enough");
+	for (int i = 0; i < 2 && a->ready < count; i++)
 		if (!more_ready(a))
 			return NULL;
+	if (a->ready < count)
+		return NULL;
 	a->given = count;
 	inside(1, count, a->room, a->w);
 	return a->levels + a->w;

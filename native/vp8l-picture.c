@@ -146,7 +146,7 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	writes(p->groups.next)
-	gives(returned >= 0 && returned < p->groups.slots && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+	gives(returned >= 0 && returned < p->groups.slots && NEXT_RIGHT(p))
 )
 {
 	Groups *const g = &p->groups;
@@ -171,7 +171,7 @@ PROMISE(
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	writes(GROUP_CHANGES(b, p))
-	gives(b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+	gives(b->at == before(b->at) && NEXT_RIGHT(p))
 	gives(returned <= PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
 	gives(p->groups.slot_size <= PRODUCT(p->groups.slots, p->groups.slot_size))
 )
@@ -525,7 +525,7 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
 	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
-	gives(!returned || (PROGRESS_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
+	gives(!returned || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
 	const Groups *const g = &p->groups;
@@ -535,7 +535,7 @@ PROMISE(
 	while (p->done < until)
 	LOOP(
 		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
-		keeps(g->next >= 0 && g->next < g->slots && PROGRESS_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
@@ -630,7 +630,7 @@ PROMISE(
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across))
 	writes(whole(p->segments), GROUP_CHANGES(b, p))
-	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && NEXT_RIGHT(p))
 )
 {
 	const Groups *const g = &p->groups;
@@ -642,7 +642,7 @@ PROMISE(
 	for (uint32_t i = 0; i < across; i++)
 	LOOP(
 		writes(i, count, whole(segments), GROUP_CHANGES(b, p))
-		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && g->next >= 0 && g->next < g->slots)
+		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && NEXT_RIGHT(p))
 		lessens(across - i)
 	)
 	{
@@ -664,7 +664,7 @@ PROMISE(
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
 	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments), GROUP_CHANGES(b, p))
-	gives(b->at == before(b->at) && p->groups.next >= 0 && p->groups.next < p->groups.slots)
+	gives(b->at == before(b->at) && NEXT_RIGHT(p))
 	gives(p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across && p->symbols.next >= 0 && p->symbols.next < p->symbols.count)
 )
 {
@@ -770,7 +770,7 @@ PROMISE(
 	while (p->done < until)
 	LOOP(
 		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
-		keeps(p->groups.next >= 0 && p->groups.next < p->groups.slots && PROGRESS_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{

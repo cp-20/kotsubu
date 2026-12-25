@@ -77,21 +77,22 @@ typedef struct {
 /* All pixels stay in memory, or there is room for a lap and the longest copy. */
 #define PLACES_RIGHT(p) ((p)->lap ? (p)->lap <= 1 << 20 && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
 #define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= 1 && (p)->at < (p)->done)))
-#define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && \
+#define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
+#define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && LOOK_UP_RIGHT(p) && \
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
 		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up))))
-#define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
-#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && LOOK_UP_RIGHT(p) && \
+#define NEXT_RIGHT(p) ((p)->groups.next >= 0 && (p)->groups.next < (p)->groups.slots)
+#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && NEXT_RIGHT(p) && \
 	(p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->groups.count >= 1 && (p)->groups.count <= 1 << 16 && (p)->groups.slots >= 1 && (p)->groups.slots <= 1 << 12 && \
-	(p)->groups.next >= 0 && (p)->groups.next < (p)->groups.slots && \
 	(p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
 	(p)->groups.slot_size == (p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
 #define TILES_KNOWN(p) ((p)->groups.shift >= 0 && (p)->groups.shift <= 9 && (p)->groups.across >= 1 && (p)->groups.across <= 1 << 12 && \
 	(p)->groups.tiles <= 1 << 25 && ((p)->groups.tiles == 0 || (p)->groups.tiles >= (p)->groups.across))
 #define TABLES_FIT(p) (PRODUCT((p)->groups.slots, (p)->groups.slot_size) <= 1 << 23 && PRODUCT((p)->groups.slots, (p)->groups.slot_size) >= (p)->groups.slot_size)
-#define TABLES_RIGHT(needs, p, when) \
-	needs(!(when) || (SLOTS_RIGHT(p) && TILES_KNOWN(p) && TABLES_FIT(p))) \
+#define TABLES_KNOWN(p) (SLOTS_RIGHT(p) && TILES_KNOWN(p) && TABLES_FIT(p))
+#define TABLES_RIGHT(needs, p, when) needs(!(when) || TABLES_KNOWN(p)) TABLES_THERE(needs, p, when)
+#define TABLES_THERE(needs, p, when) \
 	needs(!(when) || object((p)->groups.tables, PRODUCT((p)->groups.slots, (p)->groups.slot_size))) \
 	needs(!(when) || object((p)->groups.slot, sizeof(Slot) * (p)->groups.slots)) \
 	needs(!(when) || object((p)->groups.group, sizeof(Group) * (p)->groups.count))
@@ -104,15 +105,15 @@ typedef struct {
 	(p)->groups.slot_size <= PRODUCT((p)->groups.slots, (p)->groups.slot_size) && \
 	(p)->symbols.count >= 1 && (p)->symbols.count <= (int) (p)->groups.across && (p)->symbols.next >= 0 && (p)->symbols.next < (p)->symbols.count && \
 	(p)->symbols.green_room == GREEN_ROOM + CACHED_COLORS(p) && (p)->symbols.cache_shift == 32 - (p)->cache_bits)
-/* What is true again after each step */
-#define PICTURE_STATE(p) (PROGRESS_RIGHT(p) && STYLE_RIGHT(p) && !!(p)->narrow == ((p)->style == ONLY_GREEN) && \
-	((p)->style == SIMPLE || ((p)->segments != NULL && LOOP_NUMBERS(p))))
+/* All that is known about its numbers. Reading needs this and gives it back, so that more can be
+ * read. That includes those which never change, because then nobody has to tell which ones do. */
+#define PICTURE_STATE(p) (PICTURE_SIDES(p) && PLACES_RIGHT(p) && TABLES_KNOWN(p) && PROGRESS_RIGHT(p) && \
+	!!(p)->narrow == ((p)->style == ONLY_GREEN) && ((p)->style == SIMPLE || ((p)->segments != NULL && LOOP_NUMBERS(p))))
 /* A complete picture whose pixels can be read */
 #define PICTURE_RIGHT(needs, p, when) \
-	needs(!(when) || (PICTURE_SIDES(p) && PLACES_RIGHT(p))) \
-	TABLES_RIGHT(needs, p, when) \
-	EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || PICTURE_STATE(p)) \
+	TABLES_THERE(needs, p, when) \
+	EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || object((p)->pixels, PIXEL_BYTES(p) + BYTES_BEHIND)) \
 	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across))
 /* What reading changes. In a loop, each condition can only have one place. */
