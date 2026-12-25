@@ -244,7 +244,8 @@ export function inflate(data) {
     };
     const described = () => {
         const [literals, far, listed] = [number(5) + 257, number(5) + 1, number(4) + 4], first = Array(19).fill(0), sizes = [];
-        holds(literals < 287 && far < 31, "too many codes");
+        // zlib also refuses more than 30 distances, but only the use of the last two is wrong.
+        holds(literals < 287, "too many codes");
         for (const symbol of order.slice(0, listed)) first[symbol] = number(3);
         const next = reader(first);
         while (sizes.length < literals + far) {
