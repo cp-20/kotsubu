@@ -6,10 +6,11 @@
 #ifdef CBMC
 #define PROMISE(...) __VA_ARGS__
 #ifdef OUTLINE
-/* prove.mjs lists all functions of a file first, and what each one writes. With
- * everything else, this list can have a gigabyte. */
+/* prove.mjs lists all functions of a file first, what each one writes, and the
+ * text of what it needs. With everything else, this list can have a gigabyte. */
 #define LOOP(...)
-#define needs(...) __CPROVER_requires(1)
+#define QUOTED(...) #__VA_ARGS__
+#define needs(...) __CPROVER_requires(QUOTED(__VA_ARGS__) != 0)
 #define gives(...) __CPROVER_ensures(1)
 #else
 #define LOOP(...) __VA_ARGS__

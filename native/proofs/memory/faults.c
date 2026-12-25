@@ -755,3 +755,54 @@ PROMISE(needs(object(p, 17)) writes())
 {
 	return wasm_i32x4_all_true(wasm_v128_load(p + 1));
 }
+
+/* A structure with a block that nobody else can see. Each call relies on the last one. */
+typedef struct {
+	int *p;
+} Kept;
+#define KEPT(say, k) say(object((k)->p, sizeof(int)))
+
+/* Proof: trusted */
+static void
+open_kept(Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	writes(pointer(k->p))
+	KEPT(gives, k)
+)
+{
+	(void) k;
+}
+
+static void
+check_kept(const Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	KEPT(needs, k)
+	writes()
+)
+{
+	(void) k;
+}
+
+/* Nothing checks what the first way out leaves behind. */
+void
+bad_end(Kept *k, int n)
+PROMISE(needs(object(k, sizeof(Kept))) writes(pointer(k->p)))
+{
+	open_kept(k);
+	if (!n)
+		return;
+	*k->p = n;
+	check_kept(k);
+}
+
+void
+good_end(Kept *k, int n)
+PROMISE(needs(object(k, sizeof(Kept))) writes(pointer(k->p)))
+{
+	open_kept(k);
+	if (n)
+		*k->p = n;
+	check_kept(k);
+}

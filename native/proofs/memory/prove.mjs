@@ -40,6 +40,15 @@
 // - "trusted" takes the promise without a proof. It is for tiny functions with a fact that CBMC
 //   can't express, such as that all pointers in a list are valid, and as long as nobody has proven
 //   a promise that others need. --missing names them, and it also lists what only they contain.
+//   With a name like open_x, it tells what the last call has left behind in a structure that
+//   nobody else changes. That is true because each function with open_x() has to end with
+//   check_x(), which needs the same, or has to free the structure.
+//
+// Some promises in headers need more in their own file, with a macro that only this one defines.
+// Its functions keep it true for a structure from one call to the next, but nobody proves it in
+// other files. --missing names these promises as "hidden". What other files see of gives() has to
+// follow from what this file proves. jpeg-reader.c has a proof of that, but for the others only
+// people make sure of it.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -129,15 +138,25 @@ async function pool(items, action) {
 const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t => t.sub[1])
     .flatMap(t => t.id === "conditional_target_group" ? t.sub[1].sub : [t]).map(t => t.namedSub.type);
 
+/** The text of what a promise needs, from an outline */
+function needsOf(promise) {
+    const texts = [];
+    JSON.stringify(promise.namedSub["#spec_requires"] ?? null, (key, value) => {
+        if (value?.id === "string_constant") texts.push(value.namedSub.value.id);
+        return value;
+    });
+    return texts.join("\n");
+}
+
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); error = null;
+    functions = new Map(); promises = new Map(); needs = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); error = null;
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     async read() {
         const out = join(compiled, `${slug(this.title)}.goto`);
         let table;
-        // The outline has everything except needs() and gives(). Only numbers from anything() matter there.
+        // The outline has everything except gives(), and only the text of needs(). Only numbers from anything() matter there.
         for (const outline of [["-DOUTLINE"], []]) {
             const { code, text } = await run([...compile, ...outline, "-c", this.path, "-o", out]);
             if (code) {
@@ -145,6 +164,7 @@ class Unit {
                 return this;
             }
             table = await symbols(out);
+            if (outline.length) for (const [name, symbol] of Object.entries(table)) if (name.startsWith("contract::")) this.needs.set(name.slice(10), needsOf(symbol.type));
             if (!Object.keys(table).some(name => name.startsWith("anything_"))) break;
         }
         for (const [name, symbol] of Object.entries(table)) {
@@ -189,6 +209,27 @@ class Unit {
         return { used, contained };
     }
 
+    /** The source of a function, without its last line */
+    source(name) {
+        const { file, line } = this.functions.get(name), lines = readFileSync(file, "utf8").split("\n").slice(line - 1);
+        return lines.slice(0, lines.indexOf("}")).join("\n");
+    }
+
+    /** Whether something is wrong with the trusted open_x() that a proof uses: check_x() has to be the end after it, and to need everything that it gives. */
+    unchecked(name) {
+        for (const user of [name, ...this.reached(name).contained]) {
+            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f) && "trusted" in this.options(f))) {
+                const check = open.replace("open", "check"), needed = this.functions.has(check) ? this.source(check) : "";
+                const left = this.source(open).split("\n").map(l => l.replace(/\bgives\b/, "needs")).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
+                if (left.length) return `${check}() doesn't need all that ${open}() gives:\n${left.join("\n")}`;
+                const [, given = "", rest = ""] = this.source(user).match(new RegExp(`\\n\\t${open}\\((.*)\\);\\n([^]*)`)) ?? [], body = "\n" + rest.replace(/\n\treturn [^()]*;$/, "");
+                if (/\breturn\b/.test(body) || ![`\n\t${check}(${given});`, `\n\tfree(${given.split(", ").pop()});`].some(last => body.endsWith(last)))
+                    return `${user}() has to end with ${check}(${given}), without a return in front of it`;
+            }
+        }
+        return null;
+    }
+
     /** The comment with "Proof:" before a function or its promise */
     options(name) {
         const found = {};
@@ -222,6 +263,8 @@ function parameters(type) {
 
 /** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed. */
 async function prove(unit, name, title = name, limit = Number(options.limit)) {
+    const wrong = unit.unchecked(name);
+    if (wrong) return { title, good: false, broken: false, text: wrong, seconds: 0 };
     const cases = (unit.options(name).cases ?? []).flatMap(c => {
         const [x, count = 2] = c.split(":");
         return Array.from({ length: Number(count) }, (_, i) => `${x}=${count - 1 - i}`);
@@ -362,8 +405,10 @@ async function main() {
             for (const [, place] of without) seen.add(place.id);
             if (without.length) lines.push(`${unit.title}: ${without.map(([n]) => n).sort().join(" ")}`);
         }
-        const now = [...lines, `trusted: ${[...trusted].sort().join(" ")}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
-        console.log(`${jobs.length} functions with a promise, ${contained.size} inside of them, ${seen.size - promised} without a proof, ${trusted.size} promises are trusted`);
+        const differs = ({ unit, name }) => units.some(u => u.promises.get(name)?.id === unit.promises.get(name).id && u.needs.get(name) !== unit.needs.get(name));
+        const hidden = jobs.filter(differs).map(j => j.title);
+        const now = [...lines, `trusted: ${[...trusted].sort().join(" ")}`, `hidden: ${hidden.sort().join(" ")}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
+        console.log(`${jobs.length} functions with a promise, ${contained.size} inside of them, ${seen.size - promised} without a proof, ${trusted.size} promises are trusted, ${hidden.length} need more in their own file`);
         if (options.write) return writeFileSync(list, now);
         if (now === before) return;
         const entries = text => new Set(text.split("\n").flatMap(l => { const [file, functions = ""] = l.split(": "); return functions.split(/ (?!\()/).filter(Boolean).map(f => `${file}: ${f}`); }));
@@ -377,7 +422,7 @@ async function main() {
     chosen = chosen.filter(j => !trusted.has(j.title)).filter((_, i) => i % parts === part - 1);
     if (!chosen.length) throw new Stop("Nothing to prove");
     if (!options.trace) {
-        const faults = [...test.functions.keys()].filter(n => test.promises.has(n));
+        const faults = [...test.functions.keys()].filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
         if (test.error || !faults.length) throw new Stop(`faults.c: ${test.error ?? "nothing is there"}`);
         await pool(faults, async name => {
             const { good, broken, text } = await prove(test, name, name, 120);
