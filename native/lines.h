@@ -150,6 +150,8 @@ PROMISE(
 /* For writes(), behind everything else and a semicolon: the object if there
  * is one */
 #define IF_ANY(p) (p) != NULL: whole(p)
+/* In writes(): all fields of a structure from one to another */
+#define FIELDS(p, from, to) bytes(&(p)->from, offsetof(__typeof__(*(p)), to) + sizeof((p)->to) - offsetof(__typeof__(*(p)), from))
 
 /* The proof forgets which object a pointer points into when a loop moves it.
  * But the loop can tell:

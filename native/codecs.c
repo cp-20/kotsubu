@@ -5,6 +5,8 @@
 
 #include "bmp.h"
 #include "codec.h"
+/* In promises: this file only reads whole files, with new readers. */
+#define JPEG_FIRST 1
 #include "jpeg-reader.h"
 #include "png-chunks.h"
 #include "png-reader.h"
@@ -415,14 +417,13 @@ PROMISE(
 static int
 read_webp(Image *img)
 PROMISE(
-	needs(object(img, sizeof(Image)) && img->frame == NULL && img->filter == NULL && img->planes == NULL && !img->whole_colors)
+	needs(object(img, sizeof(Image)) && img->frame == NULL && img->filter == NULL && img->planes == NULL)
+	needs(img->target != WEBP_OUT || !img->whole_colors)
 	needs(img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
 	writes(img->source_w, img->source_h, img->resized, img->transpose, img->profile, img->width, img->height, heap)
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
-	gives(ANY_FILTER(img->filter))
-	gives(returned || (img->planes != NULL ? PLANES(img) : FRAME(img)))
-	gives(PROFILE_THEN(img->profile))
+	STILL_READ(img)
 )
 {
 	WebpFile f;
@@ -494,6 +495,15 @@ PROMISE(
 }
 
 int
+read_jpeg(Image *img)
+{
+	JpegReader *const reader = jpeg_reader_new();
+	const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
+	jpeg_reader_free(reader);
+	return status;
+}
+
+int
 read_png(Image *img)
 {
 	PngReader *const reader = png_reader_new();
@@ -505,12 +515,8 @@ read_png(Image *img)
 int
 decode_still(Image *img)
 {
-	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3)) {
-		JpegReader *reader = jpeg_reader_new();
-		const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
-		jpeg_reader_free(reader);
-		return status;
-	}
+	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3))
+		return read_jpeg(img);
 	if (img->len >= 8 && !memcmp(img->src, "\x89PNG\r\n\x1a\n", 8))
 		return read_png(img);
 	if (img->len >= 12 && !memcmp(img->src, "RIFF", 4) &&

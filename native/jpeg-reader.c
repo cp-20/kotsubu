@@ -13,6 +13,7 @@ static uint8_t bit_list[256][8];
 
 /* In promises: all of these, for the header */
 #define JPEG_TABLES LANE_STATICS, pointer(lane_few), lanes_by, whole(shared), shared_by, table_sets, whole(bit_list)
+#define KNOWS_JPEG_READER
 #include "jpeg-reader.h"
 #include <stdlib.h>
 #include "geometry.h"
@@ -4041,6 +4042,62 @@ PROMISE(needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->
 
 /* The plans for memory rely on this, see native/proofs/Rules.lean. */
 _Static_assert(sizeof(Scan) <= 1800 && MOST_CODES * sizeof(Codes) <= 3328 && INPUT_ROOM <= 21504, "a scan needs more memory");
+
+#ifdef CBMC
+/* ---- What other files see ----
+ *
+ * They know less about these promises, see jpeg-reader.h. These functions are only for proofs.
+ * After a call, others believe this about a picture, */
+static void
+others_know(const Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)))
+	needs(img->frame != NULL || img->planes != NULL || (missing(img->frame) && missing(img->planes) && missing(img->filter)))
+	JPEG_RESULT(needs, img, img->frame != NULL || img->planes != NULL)
+	writes()
+)
+{
+	(void) img;
+}
+
+/* and it's true. Proof: cases FOR_PLANES */
+void
+check_told(const JpegReader *r, const Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && READER(r, img))
+	writes()
+)
+{
+	others_know(img);
+}
+
+/* Before the next call, the reader needs all that it knew after the last one, */
+static void
+reader_needs(const JpegReader *r, const Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && READER(r, img))
+	writes()
+)
+{
+	(void) r, (void) img;
+}
+
+/* and they only prove that these things are the same. Proof: cases FOR_PLANES */
+void
+check_kept(const JpegReader *r, const Image *last, const Image *img)
+PROMISE(
+	needs(object(last, sizeof(Image)) && READER(r, last))
+	needs(object(img, sizeof(Image)) && img->width == last->width && img->height == last->height && img->whole_colors == last->whole_colors)
+	needs((img->frame == NULL) == (last->frame == NULL) && (img->filter == NULL) == (last->filter == NULL))
+	needs(points(img->planes, last->planes))
+	needs(!r->started || img->planes != NULL ? missing(img->frame) : FRAME(img))
+	needs(!r->started || img->planes != NULL || img->filter == NULL ? missing(img->filter) : FILTER_OF(img) && img->filter->w == last->filter->w)
+	writes()
+)
+{
+	reader_needs(r, img);
+}
+#endif
 
 int
 jpeg_reader_push(JpegReader *r, Image *img, int whole)

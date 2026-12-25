@@ -721,9 +721,13 @@ PROMISE(
 	needs((img->resized != 0) == (r->t->w != img->width || r->t->h != img->height))
 	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
 	writes(r->whole, r->room, pointer(r->filter), pointer(r->frame), pointer(r->out))
-	gives(returned || (READER_ROOM(r, r->t) && READER_OUT(r, r->t) && points(img->scratch, r->out)))
+	gives(returned ? img->scratch == NULL : READER_ROOM(r, r->t) && READER_OUT(r, r->t) && points(img->scratch, r->out))
 	gives(returned || !r->whole || (RESULT_BARE(img) && r->filter == NULL && img->width == before(img->width) && img->height == before(img->height)))
 	with_new_filter(gives, r, r->t, returned || r->whole)
+	/* The picture has the same filter and frame. */
+	gives(!returned || (ANY_BLOCK(img->frame) && ANY_FILTER(img->filter)))
+	gives(returned || r->whole || (points(img->filter, r->filter) && points(img->frame, r->frame)))
+	gives(returned || r->whole || (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) == PRODUCT(r->filter->out_w, r->filter->out_h)))
 )
 {
 	const Tiff *const t = r->t;
@@ -783,8 +787,11 @@ PROMISE(
 	needs((img->resized != 0) == (t->w != img->width || t->h != img->height))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(whole(img), heap)
+	writes(READS_FILE(img), heap)
 	gives(ZLIB_TABLES_RIGHT)
+	gives(ANY_BLOCK(img->scratch))
+	gives(ANY_FILTER(img->filter))
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 )
 {
 	Reader *const r = malloc(sizeof(Reader));
@@ -813,8 +820,10 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(whole(img), whole(t), heap)
+	writes(STILL_CHANGES(img), whole(t), heap)
 	gives(ZLIB_TABLES_RIGHT)
+	STILL_READ(img)
+	gives(ANY_BLOCK(img->scratch))
 )
 {
 	uint8_t *file = NULL;
@@ -836,14 +845,6 @@ PROMISE(
 
 int
 decode_tiff(Image *img)
-PROMISE(
-	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
-	needs(PROFILE(img->profile))
-	needs(ZLIB_TABLES_RIGHT)
-	writes(ZLIB_TABLES)
-	writes(whole(img), heap)
-	gives(ZLIB_TABLES_RIGHT)
-)
 {
 	Tiff t;
 	int status = tiff_tags(&t, img->src, img->len);

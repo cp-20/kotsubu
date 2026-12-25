@@ -1,6 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bytes.h"
+/* It looks into the reader for rows of samples. */
+#define KNOWS_JPEG_READER
 #include "jpeg-reader.h"
 
 /* The reader for the rows of a strip or tile. The promises in tiff-jpeg.h need to know it here. */
@@ -367,23 +369,22 @@ PROMISE(
 	return w->full ? 415 : 0;
 }
 
-/* Read a whole JPEG file. If the result isn't 0, there can be parts of a picture. */
-static int
-read_jpeg_data(Image *img)
-PROMISE(
-	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 30 && object(img->src, img->len))
-	needs(PROFILE(img->profile))
-	writes(whole(img), heap)
-	gives(ANY_FILTER(img->filter) && OWNED(img->planes))
-	gives(returned ? OWNED(img->frame) : img->frame == NULL || FRAME(img))
-)
+/* Everything that read_jpeg() changes */
+static void
+take_picture(Image *img, const Image *from)
 {
-	JpegReader *const reader = jpeg_reader_new();
-	if (!reader)
-		return 413;
-	const int status = jpeg_reader_push(reader, img, 1);
-	jpeg_reader_free(reader);
-	return status;
+	img->source_w = from->source_w;
+	img->source_h = from->source_h;
+	img->transpose = from->transpose;
+	img->resized = from->resized;
+	img->width = from->width;
+	img->height = from->height;
+	img->pad_x = from->pad_x;
+	img->pad_y = from->pad_y;
+	img->frame = from->frame;
+	img->planes = from->planes;
+	img->filter = from->filter;
+	img->profile = from->profile;
 }
 
 /* Let the reader for JPEG files read this one instead of the TIFF file. */
@@ -392,22 +393,25 @@ read_as_file(Image *img, uint8_t *file, size_t size)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && size <= 1 << 30 && object(file, size))
 	needs(PROFILE(img->profile))
-	writes(whole(img), heap)
-	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
+	writes(STILL_CHANGES(img), heap)
+	gives(returned != 415 || RESULT_NOT_READ(img))
+	STILL_READ(img)
+	gives(missing(img->scratch))
 )
 {
-	const Image before = *img;
-	img->src = file;
-	img->len = size;
-	const int status = read_jpeg_data(img);
-	if (status == 415) {
-		resize_free(img->filter);
-		free_frame(img);
-		*img = before;
+	Image one = *img;
+	one.src = file;
+	one.len = size;
+	const int status = read_jpeg(&one);
+	if (status != 415) {
+		take_picture(img, &one);
+		return status;
 	}
-	img->src = before.src;
-	img->len = before.len;
-	return status;
+	resize_free(one.filter);
+	free_frame(&one);
+	if (!img->profile.size)
+		profile_free(&one.profile);
+	return 415;
 }
 
 /* Would a JPEG file with these samples have the same colors? */
@@ -482,13 +486,12 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 	if (!status) {
 		/* The resizer needs pixels here, also for lossy formats. For those, the result would be planes. */
 		Image one = { .src = w.out, .len = w.at, .type = 0xff, .careful = img->careful, .budget = img->budget, .target = PNG_OUT };
-		status = read_jpeg_data(&one);
+		status = read_jpeg(&one);
 		if (!status && (!one.frame || one.width != t->part_w || one.height < rows))
 			status = 422;
 		if (status)
 			free_frame(&one);
 		else {
-			free(one.planes);
 			(void) lines_start(0, rows, one.height, one.width);
 			exchanged(one.width, one.height);
 			*pixels = one.frame;

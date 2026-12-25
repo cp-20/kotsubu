@@ -4,9 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
-
-/* In writes(): all fields of a structure from one to another */
-#define FIELDS(p, from, to) bytes(&(p)->from, offsetof(__typeof__(*(p)), to) + sizeof((p)->to) - offsetof(__typeof__(*(p)), from))
+#include "lines.h"
 
 typedef struct {
 	uint8_t counts[17], symbols[256];

@@ -17,17 +17,19 @@ PROMISE(
 	gives(returned || (TIFF_SIDES(t) && TIFF_ROW(t) && t->columns == 1 && t->rows == 1))
 );
 
-/* In promises: there is no result yet. */
-#define RESULT_NONE(img) ((img)->frame == NULL && (img)->filter == NULL && (img)->planes == NULL && (img)->scratch == NULL)
-
+/* In gives(), next to what STILL_READ() says about these pointers: the picture is as before. */
+#define RESULT_NOT_READ(img) ((img)->frame == NULL && (img)->planes == NULL && (img)->filter == NULL && (img)->scratch == NULL && \
+	(img)->width == before((img)->width) && (img)->height == before((img)->height) && (img)->resized == before((img)->resized))
 /* Read the whole picture. If the result is 415, nothing has changed, and it has to be read by parts. */
 int tiff_jpeg_picture(Image *img, const Tiff *t)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && TIFF_FILE(t) && TIFF(t))
 	needs(TIFF_JOINED(t))
 	needs(PROFILE(img->profile))
-	writes(whole(img), heap)
-	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
+	writes(STILL_CHANGES(img), heap)
+	gives(returned != 415 || RESULT_NOT_READ(img))
+	STILL_READ(img)
+	gives(missing(img->scratch))
 );
 
 /* Read a part that is not too large as a JPEG file. This is faster. pixels: it with

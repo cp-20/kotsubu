@@ -3,6 +3,7 @@
 #include <tiffio.h>
 #include <webp/decode.h>
 #include "../codec.h"
+#include "../jpeg-reader.h"
 #include "../webp-reader.h"
 #include "check.h"
 #include "tiff-writers.h"
@@ -10,6 +11,15 @@
 /* ---- What the reader needs from other files ---- */
 
 static int target;                     /* Does the resizer get the rows? */
+
+int
+read_jpeg(Image *img)
+{
+	JpegReader *const reader = jpeg_reader_new();
+	const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
+	jpeg_reader_free(reader);
+	return status;
+}
 
 int
 exif_orientation(const uint8_t *p, size_t n)

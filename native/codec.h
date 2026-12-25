@@ -64,6 +64,8 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 #define RESULT_BLOCKS(img) (ANY_BLOCK((img)->frame) && ANY_BLOCK((img)->planes))
 /* What becomes a file: the frame, or the planes instead of it */
 #define RESULT(img) ((img)->planes == NULL ? FRAME(img) : PLANES(img) && (img)->frame == NULL)
+/* Nobody has read the file yet. */
+#define RESULT_NONE(img) (missing((img)->frame) && missing((img)->filter) && missing((img)->planes) && missing((img)->scratch))
 /* In gives(): a writer can have freed it, or replaced planes by a frame. */
 #define RESULT_USED(img) (used_up((img)->planes) && (before((img)->frame) == NULL ? ANY_BLOCK((img)->frame) : used_up((img)->frame)))
 
@@ -206,10 +208,36 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */
 int encode_still(Image *img, Settings *config, Output *out);
-/* 416 means that it is an animation. */
-int decode_still(Image *img);
-int decode_tiff(Image *img);
-/* The same for a PNG file, which never becomes planes */
+/* In promises: what reading a whole picture changes, and what it has then. There is a frame, or
+ * planes instead of it. After a failure, there can be any part of them. For some readers, all
+ * numbers about the size are one thing. */
+#define STILL_CHANGES(img) READS_FILE(img), bytes(&(img)->resized, offsetof(Image, kernel) - offsetof(Image, resized)), \
+	pointer((img)->planes), (img)->transpose, (img)->general, (img)->profile
+#define STILL_READ(img) \
+	gives(ANY_FILTER((img)->filter)) \
+	gives(returned ? ANY_BLOCK((img)->planes) : (img)->planes == NULL || PLANES(img)) \
+	gives(returned ? ANY_BLOCK((img)->frame) : (img)->planes != NULL ? missing((img)->frame) : FRAME(img)) \
+	gives(PROFILE_THEN((img)->profile))
+#define READS_STILL(img) \
+	NEW_FILE(img) \
+	needs((img)->planes == NULL && ((img)->target != WEBP_OUT || !(img)->whole_colors)) \
+	needs(PROFILE((img)->profile)) \
+	writes(STILL_CHANGES(img), heap) \
+	STILL_READ(img) \
+	gives(ANY_BLOCK((img)->scratch))
+/* Read a file of any other kind. 416 means that it is an animation. */
+int decode_still(Image *img) PROMISE(READS_STILL(img));
+int decode_tiff(Image *img) PROMISE(READS_STILL(img));
+/* The same for a JPEG file */
+int read_jpeg(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && object(img->src, img->len) && RESULT_NONE(img))
+	needs(PROFILE(img->profile))
+	writes(STILL_CHANGES(img), heap)
+	STILL_READ(img)
+	gives(missing(img->scratch))
+);
+/* and for a PNG file, which never becomes planes */
 int read_png(Image *img)
 PROMISE(
 	NEW_FILE(img)
