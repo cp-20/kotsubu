@@ -1604,18 +1604,19 @@ def lossy_visible(execute, w, h):
 
 @proof('LOSSY', (0,), (1,))
 @relies('vp8/encoder.c', """
-    r[0] = code_submode(m, EDGE_0(left, above), w, mode[0], 0, y, set);
-    r[1] = code_submode(m, EDGE_1(r[0], above), w + 2, mode[1], 1, y, set);
-    r[2] = code_submode(m, EDGE_2(r[1], above), w + 4, mode[2], 2, y, set);
-    r[3] = code_submode(m, EDGE_3(r[2], above, right), w + 6, mode[3], 3, y, set);
-    side[y] = r[3];
-    above = bottom_row(r);""")
+    vec *const near = &NEAR(m, i & 3, i >> 2);
+    const vec e = edge_of(near);""")
+@relies('vp8/encoder.c', """
+    put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
+    m->left.y[16] = m->above_y[15];
+    wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));""")
 def lossy_edges(execute, last):
     """What is around each block of a macroblock, section 12.3, and what is
     around the next macroblocks"""
     def prepare(m):
         m.line, m.left = samples(m, 'line', IN, 16 if last else 20), samples(m, 'left', ABOVE, 17)
         m.blocks = samples(m, 'x', MORE, 256)
+        m.scratch(m.module.variables['current'].start, len(m.module.variables['current']))
         return IN, ABOVE, MORE, last, OUT, LAST
     for m in execute(prepare):
         *left, corner = m.left
@@ -1666,7 +1667,7 @@ def lossy_forward(execute):
 
 
 @proof('LOSSY')
-@relies('vp8/encoder.c', 'dc[i] = wasm_i16x8_extract_lane(c[i][0], 0);')
+@relies('vp8/encoder.c', 'dc[i] = wasm_i16x8_extract_lane(c[0], 0);')
 def lossy_averages(execute):
     """What the inverse transform of section 14.3 makes the averages from, and
     without their fractional bits"""
@@ -1702,11 +1703,10 @@ def level_of(size, inverse, zone):
 
 @proof('LOSSY')
 @relies('vp8/encoder.c', """
-    const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
-    const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);""")
+    return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);""")
 @relies('vp8/encoder.c', """
-    w0 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), q->step[0]);
-    w1 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), q->step[1]);""")
+    wasm_v128_store(wide, wasm_i16x8_mul(l[0], m->second.step[0]));
+    wasm_v128_store(wide + 8, wasm_i16x8_mul(l[1], m->second.step[1]));""")
 def lossy_quantize(execute):
     """What remains of the coefficients of a block, for tables with any steps,
     inverses and dead zones. lossy_steps() says what is in the real ones."""
@@ -1717,16 +1717,13 @@ def lossy_quantize(execute):
         m.write(ABOVE, sum(m.table, []), 16)
         # Half of the examples only have small coefficients.
         m.choose = lambda bits=random.choice((4, 15)): {f'c{i}': random.getrandbits(bits) for i in range(16)}
-        m.scratch(IN, 4 * (1 + 16 * 5) + 32)
-        for name in ('ending_row', 'first_context'):
-            m.scratch(m.module.variables[name].start, len(m.module.variables[name]))
-        # It adds symbols for large levels, and the proofs about memory show that it only writes there.
-        m.replaced['complete_large'] = lambda *_: m.unknown('added', 32)
-        return OUT, IN, ABOVE
+        return OUT, ABOVE
     for m in execute(prepare):
+        levels = []
         for value, step, inverse, zone, result in zip(m.values, *m.table, m.read(OUT, 16, 16)):
-            level = z3.Extract(15, 0, level_of(whole(z3.If(value < 0, -value, value)), whole(inverse), whole(zone)))
-            yield result, z3.If(value < 0, -level, level) * step
+            levels.append(z3.Extract(15, 0, level_of(whole(z3.If(value < 0, -value, value)), whole(inverse), whole(zone))))
+            yield result, z3.If(value < 0, -levels[-1], levels[-1]) * step
+        yield m.returned, z3.If(z3.Or(*(level != 0 for level in levels)), z3.BitVecVal(1, 32), z3.BitVecVal(0, 32))
 
 
 PLAIN_SCAN = 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15
@@ -1759,17 +1756,15 @@ def lossy_symbols(execute, paired, kind, context):
         # Many examples have small levels, and zeros at the end.
         m.choose = lambda bits=random.choice((0, 1, 2, 3, 4, 8, 12)), end=random.randrange(17): {f'l{n}': random.getrandbits(bits) if first <= n < end else 0 for n in range(first, 16)}
         for level, sign, place in zip(m.levels, m.signs, places_of_levels(paired)):
-            m.write(IN + 2 * place, [level], 16)
-            m.write(ABOVE + 2 * place, [z3.SignExt(15, sign)], 16)
+            m.write(IN + 2 * place, [z3.If(sign == 1, -level, level)], 16)
         m.scratch(OUT, 4 * (1 + 16 * 5 + 32))
-        for name in ('ending_row', 'first_context'):
-            m.scratch(m.module.variables[name].start, len(m.module.variables[name]))
+        m.scratch(m.module.variables['ending_row'].start, len(m.module.variables['ending_row']))
         m.added = z3.BitVecVal(0, 32)
         def complete_large(s, *_):
             m.added = whole(m.unknown('added', 7))  # The proofs about memory know that there are at most 64.
             return m.added
         m.replaced['complete_large'] = complete_large
-        return IN, ABOVE, OUT, paired, kind, context
+        return IN, OUT, paired, kind, context
     for m in execute(prepare):
         number = lambda x: z3.BitVecVal(x, 32)
         levels, count = list(map(whole, m.levels)), number(0)
@@ -1787,7 +1782,7 @@ def lossy_symbols(execute, paired, kind, context):
             for i, (smallest, _) in enumerate(CATEGORIES):
                 bits, category = (z3.If(z3.UGE(level, smallest), number(x), y) for x, y in ((5 if i == 0 else 6, bits), (7 + i, category)))
             ending = z3.If(count == n + 1, number(96 if n == 15 else 32), number(0))
-            yield z3.Implies(z3.ULT(number(n), count), word == symbol(bits, 2 * category + whole(sign) + ending, 3 * (16 * kind + n) + before))
+            yield z3.Implies(z3.ULT(number(n), count), word == symbol(bits, 2 * category + z3.If(level == 0, number(0), whole(sign)) + ending, 3 * (16 * kind + n) + before))
             before = z3.If(z3.UGT(level, 2), number(2), level)
         added = z3.If(z3.Or(*(z3.UGE(level, 7) for level in levels)), m.added, number(0))
         yield m.returned, (1 + count - (some if first else 0) + added) << 1 | some

@@ -329,11 +329,11 @@ lossy_steps(Vp8 *v, int step, Matrix *out)
 
 /* The symbols of a block. Returns whether it has any levels, and how many symbols there are. */
 PROVE int
-lossy_symbols(const vec *levels, const vec *signs, uint32_t *symbols, int paired, int type, int context)
+lossy_symbols(const vec *levels, uint32_t *symbols, int paired, int type, int context)
 {
 	uint32_t *end = symbols;
 	block_tables();
-	const int some = put_block(&end, levels[0], levels[1], signs[0], signs[1], paired, type, context);
+	const int some = put_block(&end, levels[0], levels[1], paired, type, context);
 	return (int) (end - symbols) << 1 | some;
 }
 
@@ -345,12 +345,15 @@ lossy_categories(uint32_t *symbols, const vec *levels, int paired, int first)
 	return complete_large(symbols, first, bytes, levels[0], levels[1], paired);
 }
 
-/* What remains of the coefficients of a block */
-PROVE void
-lossy_quantize(vec *c, uint32_t *symbols, const Matrix *m)
+/* What remains of the coefficients of a block. Returns whether it is anything. */
+PROVE int
+lossy_quantize(vec *c, const Matrix *m)
 {
-	block_tables();
-	code_block(&symbols, m, c, 3, 0);
+	vec levels[2];
+	const vec some = put_levels(levels, c, m);
+	c[0] = wasm_i16x8_mul(levels[0], m->step[0]);
+	c[1] = wasm_i16x8_mul(levels[1], m->step[1]);
+	return wasm_v128_any_true(some);
 }
 
 /* The predictions of a block in the order of the modes, and the best one */
@@ -384,27 +387,23 @@ lossy_choice(const vec *errors, const int32_t *bias, int *score)
 	return best_of_four(*errors, bias, score);
 }
 
-/* The neighbors of all blocks of a macroblock that will look like this. The
- * lines are the same in code_split(). Then what it leaves for the next ones. */
+/* The neighbors of all blocks of a macroblock that will look like this. Then what
+ * code_split() leaves for the next macroblocks. */
 PROVE void
 lossy_edges(uint8_t *line, const uint8_t *before, const vec *blocks, int last_column, vec *out, uint8_t *side)
 {
-	Macroblock macroblock = { .above_y = line, .last_column = last_column }, *const m = &macroblock;
+	Macroblock *const m = &current;
+	m->above_y = line;
+	m->last_column = last_column;
 	memcpy(m->left.y, before, 17);
-	const vec right = right_pixels(m);
-	vec above = wasm_v128_load(m->above_y);
-	for (int y = 0; y < 4; y++, out += 4) {
-		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
-		const vec *const r = blocks + 4 * y;
-		out[0] = EDGE_0(left, above);
-		out[1] = EDGE_1(r[0], above);
-		out[2] = EDGE_2(r[1], above);
-		out[3] = EDGE_3(r[2], above, right);
-		above = bottom_row(r);
-	}
-	put_sides(m, blocks[3], blocks[7], blocks[11], blocks[15]);
+	surround(m);
+	for (int i = 0; i < 16; i++)
+		NEAR(m, i & 3, i >> 2) = blocks[i];
+	for (int i = 0; i < 16; i++)
+		out[i] = edge_of(&NEAR(m, i & 3, i >> 2));
+	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
 	memcpy(side, m->left.y, 16);
-	wasm_v128_store(m->above_y, above);
+	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
 }
 
 #elif defined(WEBP)

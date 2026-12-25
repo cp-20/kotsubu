@@ -45,7 +45,7 @@ const tested = {
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand begin_lane end_lane end_partition',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_submode code_split code_large code_chroma edge_mean code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear pixels_of code_split code_averages code_large code_chroma put_blocks edge_mean code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',

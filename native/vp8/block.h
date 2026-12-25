@@ -14,8 +14,8 @@ forward_pass(vec a, vec b, vec *even, vec *odd)
 	/* a = [x0 | x1], b = [x2 | x3] */
 	b = swap_halves(b);
 	vec sum = wasm_i16x8_add(a, b), diff = wasm_i16x8_sub(a, b);
-	sum = wasm_i16x8_shuffle(sum, sum, 0, 4, 1, 5, 2, 6, 3, 7);
-	diff = wasm_i16x8_shuffle(diff, diff, 0, 4, 1, 5, 2, 6, 3, 7);
+	sum = pick8(sum, 0, 1, 8, 9, 2, 3, 10, 11, 4, 5, 12, 13, 6, 7, 14, 15);
+	diff = pick8(diff, 0, 1, 8, 9, 2, 3, 10, 11, 4, 5, 12, 13, 6, 7, 14, 15);
 	const vec o0 = wasm_i32x4_dot_i16x8(sum, PAIR16(16384, 16384));
 	const vec o1 = wasm_i32x4_dot_i16x8(diff, PAIR16(21407, 8867));
 	const vec o2 = wasm_i32x4_dot_i16x8(sum, PAIR16(16384, -16384));
@@ -47,19 +47,14 @@ static const uint8_t vector_base[4][16] __attribute__((aligned(16))) = {
 #undef N
 };
 static uint8_t ending_row[17][16];
-static uint8_t first_context[2][3][16];
 
 static void
 block_tables(void)
-PROMISE(needs(1) writes(whole(ending_row), whole(first_context)))
+PROMISE(needs(1) writes(whole(ending_row)))
 {
 	memset(ending_row, 0, sizeof(ending_row));
 	for (int count = 1; count <= 16; count++)
 		ending_row[count][count - 1] = count == 16 ? ROW_FULL : ROW_LAST;
-	memset(first_context, 0, sizeof(first_context));
-	for (int first = 0; first < 2; first++)
-		for (int context = 0; context < 3; context++)
-			first_context[first][context][first] = context;
 }
 
 /* The smallest magnitudes of the classes that continue with more bits */
@@ -130,10 +125,60 @@ PROMISE(
 	return added;
 }
 
-/* Append the symbols of one block. m0 and m1 are magnitudes, s0 and s1
- * the signs as masks. Returns whether any coefficient is nonzero. */
+/* The vectors of probabilities for the symbols of a block: the context is the
+ * magnitude before, limited to 2. */
+INLINE vec
+places(vec bytes, int type, unsigned context)
+{
+	const vec small = wasm_u8x16_min(bytes, SPLAT8(2));
+	/* The first position of type 0 is empty. */
+	const vec at = type ? wasm_i8x16_shuffle(wasm_i8x16_splat(context), small, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+		: wasm_i8x16_shuffle(wasm_i8x16_const_splat(0), wasm_v128_or(small, wasm_i32x4_make(context, 0, 0, 0)),
+			15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
+	return wasm_i8x16_add(at, kept(vector_base[type]));
+}
+
+INLINE void
+put_symbols(uint32_t *s, vec bits, vec row, vec at)
+{
+	const vec zero = wasm_i8x16_const_splat(0);
+	const vec a0 = zip_low8(bits, row), a1 = zip_high8(bits, row);
+	const vec b0 = zip_low8(zero, at), b1 = zip_high8(zero, at);
+	wasm_v128_store(s, zip_low16(a0, b0));
+	wasm_v128_store(s + 4, zip_high16(a0, b0));
+	wasm_v128_store(s + 8, zip_low16(a1, b1));
+	wasm_v128_store(s + 12, zip_high16(a1, b1));
+}
+
+/* The nearest levels of transformed residuals */
+INLINE vec
+levels_of(vec c, vec dead, vec inverse)
+{
+	const vec sign = wasm_i16x8_shr(c, 15);
+	return wasm_i16x8_sub(wasm_v128_xor(times(wasm_i16x8_sub(wasm_i16x8_abs(c), dead), inverse), sign), sign);
+}
+
+/* The symbols of a block with large magnitudes, from its levels in the order of
+ * the scan. Returns their number after the first one. */
+static __attribute__((noinline)) int
+put_large(uint32_t *s, vec level, vec q0, vec q1, int paired, int type, unsigned context, int count)
+{
+	const int first = type == 0;
+	const vec zero = wasm_i8x16_const_splat(0), bytes = wasm_i8x16_abs(level);
+	const vec class = large_classes(bytes), large = wasm_u8x16_ge(bytes, SPLAT8(CLASS_EXTRA));
+	const vec ending = wasm_v128_load(ending_row[count]);
+	const vec row = wasm_i8x16_add(class, wasm_i8x16_add(wasm_i8x16_sub(class, wasm_i8x16_lt(level, zero)), ending));
+	/* Without a flag for the end after position 15. */
+	vec bits = pick(KEPT8(1, 4, 6, 7, 7, 8, 8, 5, 6, 6, 6, 6, 0, 0, 0, 0), class);
+	bits = wasm_i8x16_add(bits, wasm_v128_andnot(wasm_i8x16_gt(ending, SPLAT8(ROW_START)), large));
+	put_symbols(s + 1 - first, bits, row, places(bytes, type, context));
+	return count - first + complete_large(s + 1, first, bytes, wasm_i16x8_abs(q0), wasm_i16x8_abs(q1), paired);
+}
+
+/* Append the symbols of one block with these levels. Returns whether any of them
+ * is nonzero. */
 INLINE unsigned
-put_block(uint32_t **out, vec m0, vec m1, vec s0, vec s1, int paired, int type, unsigned context)
+put_block(uint32_t **out, vec q0, vec q1, int paired, int type, unsigned context)
 PROMISE(
 	needs(paired >= 0 && paired <= 1 && type >= 0 && type < 4 && context <= 2)
 	needs(object(out, sizeof(*out)) && object(*out, sizeof(uint32_t) * (BLOCK_SYMBOLS + BLOCK_SLACK)))
@@ -142,49 +187,30 @@ PROMISE(
 )
 {
 	const int first = type == 0;
-	const vec zero = wasm_i8x16_splat(0), most = SPLAT8(CLASS_EXTRA);
-	const vec scan = paired ? KEPT8(ZIGZAG_PAIRED) : KEPT8(ZIGZAG_ROWS);
-	const vec bytes = pick(wasm_u8x16_narrow_i16x8(m0, m1), scan);
-	const vec signs = pick(wasm_i8x16_narrow_i16x8(s0, s1), scan);
-	const unsigned zeros = wasm_i8x16_bitmask(wasm_i8x16_eq(bytes, zero));
-	const unsigned count = 32 - __builtin_clz((zeros ^ 0xffff) << 1 | 1) - 1;
-	vec class = wasm_u8x16_min(bytes, most);
-	const vec large = wasm_i8x16_eq(class, most);
-	const int any_large = wasm_v128_any_true(large);
-	if (__builtin_expect(any_large, 0))
-		class = large_classes(bytes);
+	uint32_t *const s = *out;
+	const vec zero = wasm_i8x16_const_splat(0);
+	/* Magnitudes above 127 only have to stay large. */
+	const vec level = pick(wasm_i8x16_narrow_i16x8(q0, q1), paired ? KEPT8(ZIGZAG_PAIRED) : KEPT8(ZIGZAG_ROWS));
+	const unsigned set = wasm_i8x16_bitmask(wasm_i8x16_eq(level, zero)) ^ 0xffff;
+	const uint32_t start = symbol_of(1, ROW_START + 4 * context + 2 * (set != 0), VEC_START + 3 * type);
+	if (first && !set) {
+		*s = start;
+		*out = s + 1;
+		return 0;
+	}
+	const int count = 32 - __builtin_clz(set << 1 | 1) - 1;
+	const vec bytes = wasm_i8x16_abs(level);
+	if (__builtin_expect(wasm_i8x16_bitmask(wasm_u8x16_add_sat(bytes, SPLAT8(128 - CLASS_EXTRA))), 0)) {
+		*out = s + 1 + put_large(s, level, q0, q1, paired, type, context, count);
+		*s = start;
+		return 1;
+	}
 	const vec ending = wasm_v128_load(ending_row[count]);
-	const vec row = wasm_i8x16_add(wasm_i8x16_sub(wasm_i8x16_add(class, class), signs), ending);
+	const vec row = wasm_i8x16_add(bytes, wasm_i8x16_add(wasm_i8x16_sub(bytes, wasm_i8x16_lt(level, zero)), ending));
 	/* Without a flag for the end after position 15. */
-	vec bits = pick(KEPT8(1, 4, 6, 7, 7, 8, 8, 5, 6, 6, 6, 6, 0, 0, 0, 0), class);
-	bits = wasm_i8x16_add(bits, wasm_v128_andnot(wasm_i8x16_gt(ending, SPLAT8(ROW_START)), large));
-	/* The context is the magnitude before, limited to 2. */
-	vec at = wasm_i8x16_shuffle(zero, wasm_u8x16_min(bytes, SPLAT8(2)), 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
-	at = wasm_i8x16_add(at, wasm_v128_load(vector_base[type]));
-	at = wasm_i8x16_add(at, wasm_v128_load(first_context[first][context]));
-	uint32_t *s = *out;
-	const vec a0 = zip_low8(bits, row), a1 = zip_high8(bits, row);
-	const vec b0 = zip_low8(zero, at), b1 = zip_high8(zero, at);
-	wasm_v128_store(s + 1 - first, zip_low16(a0, b0));
-	wasm_v128_store(s + 5 - first, zip_high16(a0, b0));
-	wasm_v128_store(s + 9 - first, zip_low16(a1, b1));
-	wasm_v128_store(s + 13 - first, zip_high16(a1, b1));
-	const unsigned some = count > 0;
-	*s = symbol_of(1, ROW_START + 4 * context + 2 * some, VEC_START + 3 * type);
-	*out = s + 1 + count - (some & first);
-	if (__builtin_expect(any_large, 0))
-		*out += complete_large(s + 1, first, bytes, m0, m1, paired);
-	return some;
-}
-
-/* Quantize, emit and dequantize a block of transformed residuals. */
-INLINE unsigned
-code_block(uint32_t **out, const Matrix *m, vec c[2], int type, unsigned context)
-{
-	const vec s0 = wasm_i16x8_shr(c[0], 15), s1 = wasm_i16x8_shr(c[1], 15);
-	const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(c[0]), m->dead[0]), m->inverse[0]);
-	const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(c[1]), m->dead[1]), m->inverse[1]);
-	c[0] = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), m->step[0]);
-	c[1] = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), m->step[1]);
-	return put_block(out, m0, m1, s0, s1, 1, type, context);
+	const vec bits = wasm_i8x16_add(pick(KEPT8(1, 4, 6, 7, 7, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0), bytes), wasm_i8x16_gt(ending, SPLAT8(ROW_START)));
+	put_symbols(s + 1 - first, bits, row, places(bytes, type, context));
+	*s = start;
+	*out = s + 1 + count - (first & (set != 0));
+	return set != 0;
 }

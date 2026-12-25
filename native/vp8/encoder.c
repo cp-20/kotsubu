@@ -8,6 +8,63 @@ enum { QUEUE = 32, MAX_PARTS = 8 };
 static const uint16_t large_cost[4] = { 663, 919, 872, 919 };
 static const uint16_t chroma_cost[4] = { 302, 984, 439, 642 };
 
+/* ---- What belongs to a macroblock ---- */
+
+/* What does not change after vp8_new() */
+typedef struct {
+	Matrix small, large, second, chroma;
+	/* By the modes above and to the left. Four bits hold any mode. */
+	int32_t submode_score[16][16][12] __attribute__((aligned(16)));
+	int32_t large_score[4] __attribute__((aligned(16)));
+	int32_t chroma_score[4] __attribute__((aligned(16)));
+	int penalty;                 /* of 4x4 modes */
+} Settings;
+
+/* The source of a macroblock in blocks of 4x4 samples, and the same with 16
+ * bits for each of them */
+typedef struct {
+	vec luma[16], chroma[8];
+	vec wide_luma[32], wide_chroma[16];
+} Blocks;
+
+/* The edges of the macroblock to the left */
+typedef struct {
+	/* Columns from bottom to top, then the corner */
+	uint8_t y[24], u[16], v[16];
+	uint8_t modes[4];
+	unsigned set;                /* blocks with coefficients */
+} Left;
+
+/* Predictions of whole macroblocks, for a square of n * n blocks. */
+typedef struct {
+	vec column[8];     /* pixels above, repeated over the columns */
+	vec row[4];        /* pixels to the left, repeated over the rows */
+	vec corner, dc;
+} Large;
+
+/* What the steps of coding a macroblock leave for each other */
+typedef struct {
+	Large edges[3];              /* of Y, U and V */
+	vec predicted[32];
+	vec near[5][6];              /* the pixels of the blocks of brightness, and of those around them */
+	/* The levels of 16 blocks of brightness, 4 of U, 4 of V, and those of the averages.
+	 * Does any block of these four planes have others than zero? */
+	vec levels[25][2];
+	unsigned some[4];
+} Work;
+
+typedef struct {
+	const Settings *settings;
+	uint32_t *tokens, *modes;    /* the next symbols */
+	uint8_t *above_y, *above_u, *above_v, *above_modes;
+	uint16_t *above_set;
+	Left left;
+	int last_column;
+	Blocks source;
+	Matrix small, large, second, chroma;  /* the same as in the settings, but at a constant address */
+	Work work;
+} Macroblock;
+
 /* ---- Variables which are only used during a call ---- */
 
 /* How often each branch of the tree of coefficients is taken: a row with its 11
@@ -34,9 +91,12 @@ static Branches branches;
 static TokenProbs probs;
 static Header header;
 static int ready;                /* the tables are complete */
+/* The macroblock that is being coded. At a constant address, most of its parts need no
+ * check of their bounds. */
+static Macroblock current __attribute__((aligned(16)));
 
 #define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
-	whole(first_context), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
+	whole(&current), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
 #include "encoder.h"
 _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && COLUMNS * 16 > VP8_SIDE, "these belong together");
 
@@ -49,16 +109,6 @@ typedef struct {
 	Place runs;                  /* an array with the coefficients of each row */
 	Run modes;
 } Frame;
-
-/* What does not change after vp8_new() */
-typedef struct {
-	Matrix small, large, second, chroma;
-	/* By the modes above and to the left. Four bits hold any mode. */
-	int32_t submode_score[16][16][12] __attribute__((aligned(16)));
-	int32_t large_score[4] __attribute__((aligned(16)));
-	int32_t chroma_score[4] __attribute__((aligned(16)));
-	int penalty;                 /* of 4x4 modes */
-} Settings;
 
 /* The edges of the row above */
 typedef struct {
@@ -270,13 +320,6 @@ vp8_free(Vp8 *v)
 }
 
 /* ---- Source pixels ---- */
-
-/* The source of a macroblock in blocks of 4x4 samples, and the same with 16
- * bits for each of them */
-typedef struct {
-	vec luma[16], chroma[8];
-	vec wide_luma[32], wide_chroma[16];
-} Blocks;
 
 INLINE void
 columns_of(vec r0, vec r1, vec r2, vec r3, vec out[4])
@@ -639,29 +682,12 @@ PROMISE(
 
 /* ---- Macroblocks ---- */
 
-/* The edges of the macroblock to the left */
-typedef struct {
-	/* Columns from bottom to top, then the corner */
-	uint8_t y[24], u[16], v[16];
-	uint8_t modes[4];
-	unsigned set;                /* blocks with coefficients */
-} Left;
+/* Block x, y of the brightness, or one next to it */
+#define NEAR(m, x, y) (m)->work.near[(y) + 1][(x) + 1]
 
-typedef struct {
-	const Settings *settings;
-	uint32_t *tokens, *modes;    /* the next symbols */
-	uint8_t *above_y, *above_u, *above_v, *above_modes;
-	uint16_t *above_set;
-	Left left;
-	unsigned any;                /* does this one have coefficients? */
-	int last_column;
-	Blocks source;
-} Macroblock;
-
-/* What proofs have to know about its brightness: 16 pixels above and 4 to the
- * right of them, and room for the symbols of this many blocks */
-#define BRIGHTNESS(m, blocks) (object(m, sizeof(Macroblock)) && object((m)->settings, sizeof(Settings)) && \
-	object((m)->above_y, (m)->last_column ? 16 : 20) && TOKENS(m, blocks))
+/* What proofs have to know about its brightness: 16 pixels above, and 4 to the right
+ * of them. And there is room for the symbols of this many blocks. */
+#define BRIGHTNESS(m) (object(m, sizeof(Macroblock)) && object((m)->above_y, (m)->last_column ? 16 : 20))
 #define TOKENS(m, blocks) object((m)->tokens, sizeof(uint32_t) * ((blocks) * BLOCK_SYMBOLS + BLOCK_SLACK))
 /* What is written there */
 #define ADDS(m, blocks) within(before((m)->tokens), (m)->tokens, before((m)->tokens) + (blocks) * BLOCK_SYMBOLS)
@@ -777,13 +803,6 @@ PROMISE(
 	}
 	return 1;
 }
-
-/* Predictions of whole macroblocks, for a square of n * n blocks. */
-typedef struct {
-	vec column[8];     /* pixels above, repeated over the columns */
-	vec row[4];        /* pixels to the left, repeated over the rows */
-	vec corner, dc;
-} Large;
 
 INLINE unsigned
 sum16(vec x)
@@ -902,20 +921,37 @@ residual(vec s0, vec s1, vec p0, vec p1, vec c[2])
 	forward(wasm_i16x8_sub(s0, p0), wasm_i16x8_sub(s1, p1), c);
 }
 
-/* Predict, code and reconstruct a 4x4 block. */
+/* The neighbours of a block from the blocks to the left, above to the left, above
+ * and above to the right */
 INLINE vec
-code_submode(Macroblock *m, vec e, const vec wide[2], int mode, int x, int y, unsigned *set)
+edge_of(const vec *near)
 {
-	const vec p = mode == MODE_DC ? predict_dc(e) : mode == MODE_TM ? predict_tm(e) : predict_mode(e, mode);
-	const vec p0 = wasm_u16x8_extend_low_u8x16(p), p1 = wasm_u16x8_extend_high_u8x16(p);
-	vec c[2];
-	residual(wide[0], wide[1], p0, p1, c);
-	const unsigned above = *set >> x & 1, left = m->left.set >> y & 1;
-	const unsigned some = code_block(&m->tokens, &m->settings->small, c, 3, above + left);
-	*set = (*set & ~(1u << x)) | some << x;
-	m->left.set = (m->left.set & ~(1u << y)) | some << y;
-	m->any |= some;
-	return some ? reconstruct(c[0], c[1], p0, p1) : p;
+	const vec left = pick8(near[-1], 15, 15, 14, 13, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+	const vec corner = pick8(near[-7], -1, -1, -1, -1, -1, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+	const vec above = pick8(near[-6], -1, -1, -1, -1, -1, -1, 3, 7, 11, 15, -1, -1, -1, -1, -1, -1);
+	const vec right = pick8(near[-5], -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 3, 7, 11, 15, 15, 15);
+	return wasm_v128_or(wasm_v128_or(left, corner), wasm_v128_or(above, right));
+}
+
+/* Lay the pixels around the brightness where edge_of() looks for them. */
+INLINE void
+surround(Macroblock *m)
+PROMISE(needs(BRIGHTNESS(m)) writes(m->work))
+{
+	const vec right = right_pixels(m), above = wasm_v128_load(m->above_y);
+	const vec twice = zip_low8(above, above), twice2 = zip_high8(above, above), after = zip_low8(right, right);
+	NEAR(m, -1, -1) = wasm_i8x16_splat(m->left.y[16]);
+	NEAR(m, 0, -1) = zip_low16(twice, twice);
+	NEAR(m, 1, -1) = zip_high16(twice, twice);
+	NEAR(m, 2, -1) = zip_low16(twice2, twice2);
+	NEAR(m, 3, -1) = zip_high16(twice2, twice2);
+	/* No block of this macroblock knows more pixels to the right. */
+	NEAR(m, 4, -1) = NEAR(m, 4, 0) = NEAR(m, 4, 1) = NEAR(m, 4, 2) = zip_low16(after, after);
+	const vec left = pick8(wasm_v128_load(m->left.y), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+	NEAR(m, -1, 0) = wasm_i32x4_shuffle(left, left, 0, 0, 0, 0);
+	NEAR(m, -1, 1) = wasm_i32x4_shuffle(left, left, 1, 1, 1, 1);
+	NEAR(m, -1, 2) = wasm_i32x4_shuffle(left, left, 2, 2, 2, 2);
+	NEAR(m, -1, 3) = wasm_i32x4_shuffle(left, left, 3, 3, 3, 3);
 }
 
 /* Keep the right column for the next macroblock. */
@@ -926,32 +962,51 @@ put_sides(Macroblock *m, vec r0, vec r1, vec r2, vec r3)
 	wasm_v128_store(m->left.y, pick8(high_halves(a, b), 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12));
 }
 
+/* The levels of a block of transformed residuals. Returns zero if all of them are. */
+INLINE vec
+put_levels(vec out[2], const vec c[2], const Matrix *q)
+{
+	out[0] = levels_of(c[0], q->dead[0], q->inverse[0]);
+	out[1] = levels_of(c[1], q->dead[1], q->inverse[1]);
+	return wasm_v128_or(out[0], out[1]);
+}
+
+/* The pixels of a block with these levels */
+INLINE vec
+pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
+{
+	return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);
+}
+
+/* The brightness with a mode for each block */
 STEP void
-code_split(Macroblock *m, const uint8_t mode[16], unsigned *set)
+code_split(Macroblock *m, const uint8_t mode[16])
 PROMISE(
-	needs(BRIGHTNESS(m, 16) && object(mode, 16) && ALL_SMALL(mode) && object(set, sizeof(*set)))
-	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_y, 16), *set)
-	gives(ADDS(m, 16))
+	needs(BRIGHTNESS(m) && object(mode, 16) && ALL_SMALL(mode))
+	writes(m->work, m->left, bytes(m->above_y, 16))
 )
 {
-	const vec right = right_pixels(m);
-	vec above = wasm_v128_load(m->above_y);
-	const uint8_t corner = m->above_y[15];
-	vec side[4];
-	for (int y = 0; y < 4; y++, mode += 4) {
-		const vec *w = m->source.wide_luma + 8 * y;
-		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
-		vec r[4];
-		r[0] = code_submode(m, EDGE_0(left, above), w, mode[0], 0, y, set);
-		r[1] = code_submode(m, EDGE_1(r[0], above), w + 2, mode[1], 1, y, set);
-		r[2] = code_submode(m, EDGE_2(r[1], above), w + 4, mode[2], 2, y, set);
-		r[3] = code_submode(m, EDGE_3(r[2], above, right), w + 6, mode[3], 3, y, set);
-		side[y] = r[3];
-		above = bottom_row(r);
+	/* A block waits for those to its left and above. In this order, the next one can
+	 * usually begin before this one ends. */
+	static const uint8_t order[16] = { 0, 1, 2, 4, 3, 5, 6, 8, 7, 9, 10, 12, 11, 13, 14, 15 };
+	Work *const w = &m->work;
+	vec some = wasm_i8x16_const_splat(0);
+	surround(m);
+	for (int k = 0; k < 16; k++) {
+		const int i = order[k] & 15;
+		vec *const near = &NEAR(m, i & 3, i >> 2);
+		const vec e = edge_of(near);
+		const vec p = mode[i] == MODE_DC ? predict_dc(e) : mode[i] == MODE_TM ? predict_tm(e) : predict_mode(e, mode[i]);
+		const vec wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
+		vec c[2];
+		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
+		some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->small));
+		*near = pixels_of(w->levels[i], &m->small, wide);
 	}
-	put_sides(m, side[0], side[1], side[2], side[3]);
-	m->left.y[16] = corner;
-	wasm_v128_store(m->above_y, above);
+	w->some[0] = wasm_v128_any_true(some);
+	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
+	m->left.y[16] = m->above_y[15];
+	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
 }
 
 /* The Walsh-Hadamard transform of the 16 DC coefficients, which have two
@@ -999,85 +1054,81 @@ PROMISE(needs(object(in, 32) && object(out, 32)) writes(whole(out)))
 	}
 }
 
+/* The averages of the 16 blocks of brightness, which have a block of levels of their
+ * own. dc becomes what the decoder adds to each block. */
+INLINE void
+code_averages(Macroblock *m, int16_t dc[16])
+{
+	int16_t wide[16];
+	vec *const l = m->work.levels[24];
+	second_forward(dc, wide);
+	const vec c[2] = { wasm_v128_load(wide), wasm_v128_load(wide + 8) };
+	m->work.some[3] = wasm_v128_any_true(put_levels(l, c, &m->second));
+	wasm_v128_store(wide, wasm_i16x8_mul(l[0], m->second.step[0]));
+	wasm_v128_store(wide + 8, wasm_i16x8_mul(l[1], m->second.step[1]));
+	second_inverse(wide, dc);
+}
+
+/* The brightness with a single mode */
 STEP void
-code_large(Macroblock *m, const Large *p, int mode, unsigned *set)
+code_large(Macroblock *m, int mode)
 PROMISE(
-	needs(BRIGHTNESS(m, 17) && object(p, sizeof(Large)) && object(set, sizeof(*set)))
-	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_y, 16), *set)
-	gives(ADDS(m, 17))
+	needs(BRIGHTNESS(m))
+	writes(m->work, m->left, bytes(m->above_y, 16))
 )
 {
-	vec pred[32], c[16][2];
-	int16_t dc[16], wide[16];
-	large_prediction(p, mode, 4, pred);
+	int16_t dc[16];
+	Work *const w = &m->work;
+	vec some = wasm_i8x16_const_splat(0), r[16];
+	large_prediction(&w->edges[0], mode, 4, w->predicted);
 	for (int i = 0; i < 16; i++) {
-		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], pred[2 * i], pred[2 * i + 1], c[i]);
-		dc[i] = wasm_i16x8_extract_lane(c[i][0], 0);
+		vec c[2];
+		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], c);
+		dc[i] = wasm_i16x8_extract_lane(c[0], 0);
+		some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
 	}
-	second_forward(dc, wide);
-	const Matrix *q = &m->settings->second;
-	vec w0 = wasm_v128_load(wide), w1 = wasm_v128_load(wide + 8);
-	const vec s0 = wasm_i16x8_shr(w0, 15), s1 = wasm_i16x8_shr(w1, 15);
-	const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
-	const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);
-	const unsigned context = (*set >> 8 & 1) + (m->left.set >> 8 & 1);
-	const unsigned some = put_block(&m->tokens, m0, m1, s0, s1, 0, 1, context);
-	m->any |= some;
-	w0 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), q->step[0]);
-	w1 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), q->step[1]);
-	wasm_v128_store(wide, w0);
-	wasm_v128_store(wide + 8, w1);
-	second_inverse(wide, dc);
-
-	unsigned above = *set & 15, left = m->left.set & 15;
-	vec r[16];
-	for (int i = 0; i < 16; i++) {
-		const int x = i & 3, y = i >> 2;
-		const unsigned one = code_block(&m->tokens, &m->settings->large, c[i], 0, (above >> x & 1) + (left >> y & 1));
-		above = (above & ~(1u << x)) | one << x;
-		left = (left & ~(1u << y)) | one << y;
-		m->any |= one;
-		/* Only the edges predict other macroblocks. */
-		if (x != 3 && y != 3)
-			continue;
-		c[i][0] = wasm_v128_or(c[i][0], wasm_v128_and(wasm_i32x4_splat(dc[i]), KEPT16(-1, 0, 0, 0, 0, 0, 0, 0)));
-		r[i] = reconstruct(c[i][0], c[i][1], pred[2 * i], pred[2 * i + 1]);
+	w->some[0] = wasm_v128_any_true(some);
+	code_averages(m, dc);
+	/* Only the blocks at the right and the bottom predict other macroblocks. */
+	for (int i = 3; i < 16; i += i < 11 ? 4 : 1) {
+		const vec *const p = w->predicted + 2 * i;
+		if (w->some[0]) {
+			const vec first = wasm_v128_and(wasm_i32x4_splat(dc[i]), KEPT16(-1, 0, 0, 0, 0, 0, 0, 0));
+			const vec c0 = wasm_v128_or(wasm_i16x8_mul(w->levels[i][0], m->large.step[0]), first);
+			r[i] = reconstruct(c0, wasm_i16x8_mul(w->levels[i][1], m->large.step[1]), p[0], p[1]);
+		}
+		else {
+			const vec all = wasm_i16x8_splat((dc[i] + 4) >> 3);
+			r[i] = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(p[0], all), wasm_i16x8_add(p[1], all));
+		}
 	}
-	*set = (*set & ~0x10fu) | above | some << 8;
-	m->left.set = (m->left.set & ~0x10fu) | left | some << 8;
-	m->left.y[16] = m->above_y[15];
 	put_sides(m, r[3], r[7], r[11], r[15]);
+	m->left.y[16] = m->above_y[15];
 	wasm_v128_store(m->above_y, bottom_row(r + 12));
 }
 
 STEP void
-code_chroma(Macroblock *m, const Large p[2], int mode, unsigned *set)
+code_chroma(Macroblock *m, int mode)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && TOKENS(m, 8))
-	needs(object(m->above_u, 8) && object(m->above_v, 8) && object(p, 2 * sizeof(Large)) && object(set, sizeof(*set)))
-	writes(pointer(m->tokens), whole(m->tokens), m->left, m->any, bytes(m->above_u, 8), bytes(m->above_v, 8), *set)
-	gives(ADDS(m, 8))
+	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
+	writes(m->work, m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
 )
 {
+	Work *const w = &m->work;
 	for (int plane = 0; plane < 2; plane++) {
-		vec pred[8], r[4];
-		large_prediction(&p[plane], mode, 2, pred);
-		unsigned above = *set >> (4 + 2 * plane) & 3, left = m->left.set >> (4 + 2 * plane) & 3;
+		vec some = wasm_i8x16_const_splat(0), r[4];
+		vec (*const levels)[2] = w->levels + 16 + 4 * plane;
+		const vec *const source = m->source.wide_chroma + 8 * plane, *const p = w->predicted;
+		large_prediction(&w->edges[1 + plane], mode, 2, w->predicted);
 		for (int i = 0; i < 4; i++) {
-			const int x = i & 1, y = i >> 1;
 			vec c[2];
-			residual(m->source.wide_chroma[8 * plane + 2 * i], m->source.wide_chroma[8 * plane + 2 * i + 1], pred[2 * i], pred[2 * i + 1], c);
-			const unsigned one = code_block(&m->tokens, &m->settings->chroma, c, 2, (above >> x & 1) + (left >> y & 1));
-			above = (above & ~(1u << x)) | one << x;
-			left = (left & ~(1u << y)) | one << y;
-			m->any |= one;
-			if (!i)
-				continue;
-			r[i] = reconstruct(c[0], c[1], pred[2 * i], pred[2 * i + 1]);
+			residual(source[2 * i], source[2 * i + 1], p[2 * i], p[2 * i + 1], c);
+			some = wasm_v128_or(some, put_levels(levels[i], c, &m->chroma));
 		}
-		const unsigned bits = 3u << (4 + 2 * plane);
-		*set = (*set & ~bits) | above << (4 + 2 * plane);
-		m->left.set = (m->left.set & ~bits) | left << (4 + 2 * plane);
+		w->some[1 + plane] = wasm_v128_any_true(some);
+		/* The first block predicts no others. */
+		for (int i = 1; i < 4; i++)
+			r[i] = w->some[1 + plane] ? pixels_of(levels[i], &m->chroma, p + 2 * i) : wasm_u8x16_narrow_i16x8(p[2 * i], p[2 * i + 1]);
 		uint8_t *top = plane ? m->above_v : m->above_u, *side = plane ? m->left.v : m->left.u;
 		side[8] = top[7];
 		const vec sides = pick8(zip_high32(r[3], r[1]), 11, 10, 9, 8, 15, 14, 13, 12, 11, 10, 9, 8, 15, 14, 13, 12);
@@ -1086,6 +1137,68 @@ PROMISE(
 		row = wasm_u8x16_narrow_i16x8(row, row);
 		wasm_v128_store64_lane(top, row, 0);
 	}
+}
+
+/* Append the symbols of n * n blocks. above has a bit for each block above them, and left
+ * for those to the left: do they have coefficients? Afterwards these bits are about the
+ * last row and the last column. */
+INLINE uint32_t *
+put_blocks(uint32_t *out, const vec (*levels)[2], int n, int type, int some, unsigned *above, unsigned *left)
+{
+	unsigned up = *above, side = *left;
+	*above = *left = 0;
+	if (!some) {
+		for (int i = 0; i < n * n; i++) {
+			const unsigned context = (i < n ? up >> i & 1 : 0) + (i % n ? 0 : side >> i / n & 1);
+			*out++ = symbol_of(1, ROW_START + 4 * context, VEC_START + 3 * type);
+		}
+		return out;
+	}
+	for (int y = 0; y < n; y++) {
+		unsigned last = side & 1;
+		for (int x = 0; x < n; x++, levels++) {
+			last = put_block(&out, (*levels)[0], (*levels)[1], 1, type, (up & 1) + last);
+			up = up >> 1 | last << (n - 1);
+		}
+		side = side >> 1 | last << (n - 1);
+	}
+	*above = up;
+	*left = side;
+	return out;
+}
+
+/* Append the symbols of a macroblock. divided: does each block of brightness have a mode? */
+STEP void
+put_tokens(Macroblock *m, int divided)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->above_set, sizeof(uint16_t)) && TOKENS(m, 25))
+	writes(pointer(m->tokens), whole(m->tokens), m->left, *m->above_set)
+	gives(ADDS(m, 25))
+)
+{
+	const Work *const w = &m->work;
+	const unsigned up = *m->above_set, side = m->left.set;
+	unsigned above = up & 15, left = side & 15, averages = up & 256, averages2 = side & 256;
+	uint32_t *out = m->tokens;
+	if (divided)
+		out = put_blocks(out, w->levels, 4, 3, w->some[0], &above, &left);
+	else {
+		averages = put_block(&out, w->levels[24][0], w->levels[24][1], 0, 1, (averages + averages2) >> 8) << 8;
+		averages2 = averages;
+		out = put_blocks(out, w->levels, 4, 0, w->some[0], &above, &left);
+	}
+	above |= averages;
+	left |= averages2;
+	for (int plane = 0; plane < 2; plane++) {
+		const int at = 4 + 2 * plane;
+		unsigned a = up >> at & 3, b = side >> at & 3;
+		out = put_blocks(out, w->levels + 16 + 4 * plane, 2, 2, w->some[1 + plane], &a, &b);
+		above |= a << at;
+		left |= b << at;
+	}
+	*m->above_set = above;
+	m->left.set = left;
+	m->tokens = out;
 }
 
 /* The mean of the 4 * n pixels above and to the left, if they are there */
@@ -1140,9 +1253,9 @@ static int
 code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 PROMISE(
 	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
-	needs(BRIGHTNESS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
+	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
-	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->any)
+	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work)
 	writes(whole(m->above_y), whole(m->above_u), whole(m->above_v), whole(m->above_modes), whole(m->above_set))
 	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
@@ -1161,34 +1274,33 @@ PROMISE(
 	}
 
 	const Settings *const v = m->settings;
-	Large y, c[2];
-	large_edges(&y, m->above_y, m->left.y, 4, has_above, has_left);
-	large_edges(&c[0], m->above_u, m->left.u, 2, has_above, has_left);
-	large_edges(&c[1], m->above_v, m->left.v, 2, has_above, has_left);
+	Work *const w = &m->work;
+	Large *const e = w->edges;
+	large_edges(&e[0], m->above_y, m->left.y, 4, has_above, has_left);
+	large_edges(&e[1], m->above_u, m->left.u, 2, has_above, has_left);
+	large_edges(&e[2], m->above_v, m->left.v, 2, has_above, has_left);
 	int score;
 	uint8_t split[16];
-	int mode = best_of_four(large_errors(&y, m->source.wide_luma, 4), v->large_score, &score);
+	int mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
 	const int limit = (int) ((unsigned) score - v->penalty);
 	const int divided = limit > 0 && choose_submodes(m, split, limit);
-	const vec errors = wasm_i32x4_add(large_errors(&c[0], m->source.wide_chroma, 2), large_errors(&c[1], m->source.wide_chroma + 8, 2));
+	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
 	const int chroma = best_of_four(errors, v->chroma_score, &score);
 
-	uint32_t *const start = m->tokens;
-	m->any = 0;
-	unsigned set = *m->above_set;
-	const unsigned before = set & 256, side = m->left.set & 256;
+	w->some[3] = 0;
 	if (divided)
-		code_split(m, split, &set);
+		code_split(m, split);
 	else
-		code_large(m, &y, mode, &set);
-	code_chroma(m, c, chroma, &set);
-	const int skip = !m->any;
+		code_large(m, mode);
+	code_chroma(m, chroma);
+	const int skip = !(w->some[0] | w->some[1] | w->some[2] | w->some[3]);
 	if (skip) {
-		m->tokens = start;
-		set = divided ? before : 0;
-		m->left.set = divided ? side : 0;
+		/* Without averages, those of the neighbours stay. */
+		*m->above_set &= divided ? 256 : 0;
+		m->left.set &= divided ? 256 : 0;
 	}
-	*m->above_set = set;
+	else
+		put_tokens(m, divided);
 
 	*m->modes++ = fixed_symbol(ROW_SKIP + skip);
 	if (divided) {
@@ -1749,21 +1861,25 @@ static int
 code_strip(Vp8 *v, const Strip *s, int top, Coded *r)
 PROMISE(
 	needs(ENCODER(v) && STRIP(s) && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *r, heap)
+	writes(v->tokens, v->modes, v->above, *r, whole(&current), heap)
 )
 {
-	Macroblock m;
-	memset(&m.left, 0, sizeof(m.left));
-	memset(m.left.y, 129, sizeof(m.left.y));
-	memset(m.left.u, 129, sizeof(m.left.u));
-	memset(m.left.v, 129, sizeof(m.left.v));
+	Macroblock *const m = &current;
+	m->small = v->settings.small;
+	m->large = v->settings.large;
+	m->second = v->settings.second;
+	m->chroma = v->settings.chroma;
+	memset(&m->left, 0, sizeof(m->left));
+	memset(m->left.y, 129, sizeof(m->left.y));
+	memset(m->left.u, 129, sizeof(m->left.u));
+	memset(m->left.v, 129, sizeof(m->left.v));
 	if (top)
-		m.left.y[16] = m.left.u[8] = m.left.v[8] = 127;
+		m->left.y[16] = m->left.u[8] = m->left.v[8] = 127;
 	*r = (Coded) { 0 };
 	const int columns = (s->width + 15) / 16;
 	for (int column = 0; column < columns; column++)
-	COUNTS(column, columns, v->tokens, v->modes, v->above, m, *r, heap)
-		if (!code_column(v, &m, s, column, top, r))
+	COUNTS(column, columns, v->tokens, v->modes, v->above, *m, *r, heap)
+		if (!code_column(v, m, s, column, top, r))
 			return 0;
 	output_used(&v->tokens, (-output_end(&v->tokens).at & 15) + GAP);
 	return 1;
@@ -1806,7 +1922,7 @@ static int
 code_row(Vp8 *v, const Picture *s, int row, Coded *r)
 PROMISE(
 	needs(ENCODER(v) && PICTURE(s) && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *r, heap)
+	writes(v->tokens, v->modes, v->above, *r, whole(&current), heap)
 )
 {
 	Strip strip;
@@ -1853,7 +1969,7 @@ static int
 add_picture(Vp8 *v, const Picture *s)
 PROMISE(
 	needs(ENCODER(v) && PICTURE(s))
-	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
+	writes(whole(v), whole(&current), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
 )
 {
 	if (v->coded)
@@ -1868,7 +1984,7 @@ PROMISE(
 	f.modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
 	for (int row = 0; row < rows; row++)
-	COUNTS(row, rows, f.modes.symbols, f.macroblocks, f.skipped, f.early, whole(runs), whole(v), whole(counts), whole(branches), whole(probs),
+	COUNTS(row, rows, f.modes.symbols, f.macroblocks, f.skipped, f.early, whole(runs), whole(v), whole(&current), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
 	{
 		Coded c;

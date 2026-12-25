@@ -82,7 +82,7 @@ typedef struct {
 } Pair;
 
 static struct {
-	vec range[2], scale[2];      /* 16 bits per lane */
+	vec size[2], scale[2];       /* 16 bits per lane, their product is the range */
 	/* The first pass works on one half while it prepares the next one and
 	 * completes the last one. */
 	vec entries[2][2][8], rest[2][4];
@@ -97,6 +97,7 @@ static struct {
 	int extra[LANES];            /* entries which passed the last block */
 	uint32_t ends[LANES];        /* units before which the lane switches */
 	uint16_t switches[UNITS + OVERRUN_UNITS]; /* the same by unit */
+	int swapped;                 /* begins in the place of partition 8, and that one here */
 } lanes __attribute__((aligned(16)));
 
 INLINE Partition *
@@ -227,25 +228,34 @@ PROMISE(
 	out[3] = high_halves(c2, c3);
 }
 
-/* Powers of two which scale 1..15 and 16..255 to at least 128. The other
- * table and the upper halves of the lanes select zero. */
+/* Powers of two which scale a size to at least 128. The first table is for 16 minus the
+ * sizes below that, the second one for the upper half of the others. Each of them has
+ * zero for what the other one knows, and for the upper halves of the lanes. */
 typedef struct {
-	vec small, large, one;
+	vec small, large;
+	vec one, sixteen, most;      /* 1, 16 and 256 in each lane */
 } Tables;
 
-/* One step of eight lanes. An entry for a one is p - 256 modulo 2^16. Its
- * product with the range is negative and holds the upper part. */
+/* One step of eight lanes, whose ranges are size * scale: at least 128, and below
+ * 256. Of a range, a bit gets (range * chance + rest) >> 8, where chance is 256 minus
+ * the entry's for a one, and rest is 256 - chance, or one less for a one. Returns
+ * what a one adds to the code value.
+ *
+ * The next step waits only for the size and the scale. It multiplies the size with
+ * its chance while the scale is looked up. */
 INLINE vec
-code_step(const Tables *t, vec e, vec *range, vec *scale)
+code_step(const Tables *t, vec e, vec *size, vec *scale)
 {
-	const vec one = wasm_u16x8_shr(e, 8);
-	const vec part = wasm_v128_xor(wasm_u16x8_shr(wasm_i16x8_mul(*range, e), 8), one);
-	vec add = wasm_v128_and(wasm_i16x8_sub(*range, part), one);
+	const vec one = wasm_i16x8_shr(e, 15), chance = wasm_i16x8_abs(e);
+	const vec rest = wasm_i16x8_sub(wasm_i16x8_add(t->most, one), chance);
+	const vec range = wasm_i16x8_mul(*size, *scale);
+	vec product = wasm_i16x8_mul(*size, chance);
+	IN_ORDER(product);
+	const vec sum = wasm_i16x8_add(wasm_i16x8_mul(product, *scale), rest);
+	*size = wasm_u16x8_shr(sum, 8);
+	*scale = wasm_v128_or(pick(t->small, wasm_u8x16_sub_sat(t->sixteen, *size)), pick(t->large, wasm_u16x8_shr(sum, 12)));
+	vec add = wasm_v128_and(wasm_i16x8_sub(range, *size), one);
 	IN_ORDER(add);
-	const vec size = wasm_i16x8_add(part, t->one);
-	*scale = wasm_v128_or(wasm_i8x16_swizzle(t->small, size), pick(t->large, wasm_u16x8_shr(size, 4)));
-	*range = wasm_i16x8_sub(wasm_i16x8_mul(size, *scale), t->one);
-	IN_ORDER(*range);
 	return add;
 }
 
@@ -277,8 +287,9 @@ set_lane(Partition *list, int k, int i)
 {
 	const Partition *const p = partition_at(list, i);
 	lanes.ahead[k] = i;
-	((uint16_t *) lanes.range)[k] = p ? p->coder.range : 254;
-	((uint16_t *) lanes.scale)[k] = p ? p->coder.scale : 1;
+	const unsigned scale = p ? p->coder.scale : 1, range = p ? p->coder.range + 1 : 255;
+	((uint16_t *) lanes.size)[k] = range >> __builtin_ctz(scale | 128);
+	((uint16_t *) lanes.scale)[k] = scale;
 }
 
 static __attribute__((noinline)) void
@@ -294,8 +305,9 @@ PROMISE(
 		const int k = __builtin_ctz(set);
 		Partition *const p = partition_at(list, lanes.ahead[k]);
 		if (p) {
-			p->coder.range = ((uint16_t *) lanes.range)[k];
-			p->coder.scale = ((uint16_t *) lanes.scale)[k];
+			const unsigned scale = ((uint16_t *) lanes.scale)[k];
+			p->coder.range = ((uint16_t *) lanes.size)[k] * scale - 1;
+			p->coder.scale = scale;
 			set_lane(list, k, p->next);
 		}
 	}
@@ -313,9 +325,9 @@ PROMISE(
 	/* Only if the compiler knows these limits, it puts the constant parts of
 	 * addresses into the instructions. */
 	const int u = unit & (UNITS - 1);
-	vec range[2], scale[2];
+	vec size[2], scale[2], before[2];
 	for (int v = 0; v < wide; v++) {
-		range[v] = lanes.range[v];
+		size[v] = lanes.size[v];
 		scale[v] = lanes.scale[v];
 	}
 	_Pragma("GCC unroll 2")
@@ -328,25 +340,23 @@ PROMISE(
 		for (int i = 0; i < 4; i++) {
 			_Pragma("GCC unroll 2")
 			for (int v = 0; v < wide; v++) {
-				vec s;
-				const vec add = code_step(t, lanes.entries[half][v][2 * i], &range[v], &s);
-				now[v][i].factor = wasm_i16x8_mul(scale[v], s);
-				scale[v] = wasm_i16x8_mul(add, s);
-				IN_ORDER(scale[v]);
+				const vec last_scale = scale[v];
+				const vec add = code_step(t, lanes.entries[half][v][2 * i], &size[v], &scale[v]);
+				now[v][i].factor = wasm_i16x8_mul(last_scale, scale[v]);
+				before[v] = wasm_i16x8_mul(add, scale[v]);
+				IN_ORDER(before[v]);
 			}
 			if (i < 2 * wide)
 				merge_pairs(last[i >> 1], i & 1, t->one, &lanes.halves[2 * u + half], 8 * (i >> 1) + 4 * (i & 1));
 			_Pragma("GCC unroll 2")
-			for (int v = 0; v < wide; v++) {
-				const vec sum = scale[v];
-				now[v][i].sum = wasm_i16x8_add(sum, code_step(t, lanes.entries[half][v][2 * i + 1], &range[v], &scale[v]));
-			}
+			for (int v = 0; v < wide; v++)
+				now[v][i].sum = wasm_i16x8_add(before[v], code_step(t, lanes.entries[half][v][2 * i + 1], &size[v], &scale[v]));
 			if (i < 2 * wide)
 				prepare_entries(next + 8 * (i >> 1) * ROW, i & 1, lanes.rest[i >> 1], lanes.entries[!half][i >> 1]);
 		}
 	}
 	for (int v = 0; v < wide; v++) {
-		lanes.range[v] = range[v];
+		lanes.size[v] = size[v];
 		lanes.scale[v] = scale[v];
 	}
 }
@@ -355,9 +365,9 @@ INLINE void
 code_ranges(Partition *list, int units, int wide)
 {
 	const Tables t = {
-		KEPT8(0, -128, 64, 64, 32, 32, 32, 32, 16, 16, 16, 16, 16, 16, 16, 16),
+		KEPT8(0, 16, 16, 16, 16, 16, 16, 16, 16, 32, 32, 32, 32, 64, 64, -128),
 		KEPT8(0, 8, 4, 4, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1),
-		SPLAT16(1),
+		SPLAT16(1), SPLAT16(16), SPLAT16(256),
 	};
 	_Pragma("GCC unroll 4")
 	for (int i = 0; i < 2 * wide; i++)
@@ -794,6 +804,13 @@ PROMISE(
 	lanes.switches[unit] |= 1 << k;
 }
 
+/* The partitions begin in this order: usually by their numbers. */
+INLINE int
+in_turn(int i)
+{
+	return i == lanes.swapped ? 8 : i == 8 ? lanes.swapped : i;
+}
+
 /* Fill one lane for the next block, with several partitions if they are
  * short. Returns the first partition for the other lanes. */
 static int
@@ -818,7 +835,7 @@ PROMISE(
 			break;
 		at = end_partition(p, lanes.entry[k], at);
 		switch_before(k, at / UNIT);
-		i = p->next = next < count ? next++ : -1;
+		i = p->next = next < count ? in_turn(next++) : -1;
 	}
 	lanes.tail[k] = i;
 	end_lane(k, at);
@@ -896,11 +913,34 @@ PROMISE(
 	for (int k = 0; k < LANES; k++)
 	COUNTS(k, LANES, whole(&lanes))
 	{
-		const int i = k < count ? k : -1;
+		const int i = k < count ? in_turn(k) : -1;
 		lanes.part[k] = lanes.tail[k] = i;
 		lanes.extra[k] = 0;
 		set_lane(list, k, i);
 	}
+}
+
+/* The partition with the least room for bytes, which depends on its symbols */
+static int
+shortest(const Partition *list, int count)
+PROMISE(
+	needs(LIST(list) && count >= 1 && count <= PARTITIONS)
+	writes()
+	gives(returned >= 0 && returned < count)
+)
+{
+	int best = 0;
+	size_t least = (size_t) -1;
+	for (int i = 0; i < count; i++)
+	LOOP(writes(i, best, least) keeps(i >= 0 && i <= count && best >= 0 && best < count) lessens(count - i))
+	{
+		const Piece *const p = piece_at(list[i].bytes);
+		if (p && p->room < least) {
+			least = p->room;
+			best = i;
+		}
+	}
+	return best;
 }
 
 /* Code all symbols of any number of partitions. Those with the most
@@ -913,8 +953,11 @@ PROMISE(
 	writes(whole(list), whole(&lanes), heap)
 )
 {
-	int next = count < LANES ? count : LANES;
-	start_lanes(list, count);
+	/* A single picture has nine at most. Half of the lanes are faster than all of them,
+	 * even if two partitions share one. */
+	lanes.swapped = count == 9 ? shortest(list, count) : 8;
+	int next = count == 9 ? 8 : count < LANES ? count : LANES;
+	start_lanes(list, next);
 	/* Each block takes a symbol or ends a partition, so there cannot be more. */
 	for (uint64_t most = (uint64_t) symbols + count + 1; most; most--)
 	LOOP(
