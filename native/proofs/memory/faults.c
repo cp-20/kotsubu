@@ -580,6 +580,50 @@ PROMISE(needs(1) gives(returned == PRODUCT(a, b)))
 	return a * b + (a == 1000 && b == 3);
 }
 
+/* z3 proves each gives() and keeps() on its own, and then everything else. All of that counts. Proof: z3 */
+int
+bad_alone_promise(const int *p, int i)
+PROMISE(needs(i >= 0 && i < 4 && object(p, 4 * sizeof(int))) writes() gives(returned == p[i]) gives(returned == p[0]))
+{
+	return p[i];
+}
+
+/* Proof: z3 */
+int
+bad_alone_rest(const int *p, int i)
+PROMISE(needs(i >= 0 && i <= 4 && object(p, 4 * sizeof(int))) writes() gives(returned == 1 + i))
+{
+	return table[i];
+}
+
+/* Proof: z3 */
+int
+bad_alone_end(int i)
+PROMISE(needs(i > 3 && i < 4) writes() gives(returned == i))
+{
+	return table[i];
+}
+
+/* Proof: z3 */
+void
+bad_alone_loop(int *p, int n)
+PROMISE(needs(n > 3 && n <= 1000 && object(p, n * sizeof(int))) writes(whole(p)) gives(p[3] == 3))
+{
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, whole(p)) keeps(i >= 0 && i <= n) keeps(i <= 3 || p[3] == 3) lessens(n - i))
+		p[i] = i & 62;
+}
+
+/* Proof: z3 */
+void
+good_alone_loop(int *p, int n)
+PROMISE(needs(n > 3 && n <= 1000 && object(p, n * sizeof(int))) writes(whole(p)) gives(p[3] == 3))
+{
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, whole(p)) keeps(i >= 0 && i <= n) keeps(i <= 3 || p[3] == 3) lessens(n - i))
+		p[i] = i & 63;
+}
+
 #define LINES(p, lines, size) \
 	needs(lines >= 1 && lines <= 1 << 13 && size >= 1 && size <= 1 << 13 && PRODUCT(lines, size) <= 1 << 26) \
 	needs(object(p, sizeof(*p) * PRODUCT(lines, size)))

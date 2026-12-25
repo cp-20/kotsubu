@@ -36,6 +36,8 @@
 //   "any-loads" (see wasm_simd128.h).
 // - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
 // - "products" is for small facts about products (see lines.h), which z3 proves.
+// - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
+//   what tables contain, and much slower for most other functions.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
 // - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
@@ -79,7 +81,7 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -392,8 +394,10 @@ async function proveIn(folder, unit, name, only, limits) {
     // looks in the wrong list, which is always empty. So this check gets an empty body.
     const check = "__CPROVER_contracts_check_replace_ensures_was_freed_preconditions";
     const repairs = [repair("--remove-function-body", check), repair("--generate-function-body", check, "--generate-function-body-options", "nondet-return")];
-    // --arrays-uf-always is much faster for large tables, which have promises with anything().
-    const z3 = "products" in extra, tables = (await unit.preprocessed()).anything.some(n => mentions.has(n));
+    // --arrays-uf-always is much faster for large tables, which have promises with anything(). CBMC then only adds the facts about tables that it finds
+    // relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one. That happened for the first keeps() about the
+    // table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
+    const z3 = "z3" in extra || "products" in extra, tables = !("z3" in extra) && (await unit.preprocessed()).anything.some(n => mentions.has(n));
     const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
@@ -439,13 +443,27 @@ async function proveIn(folder, unit, name, only, limits) {
         const { text } = await solve("--property", options.trace, "--trace", "--trace-show-function-calls");
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
-    // CBMC ends with 10 if any check fails. One of them has to: it says that nothing gets to the end.
-    const done = await solve(), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [], found = failures(text), wrong = found.filter(f => f.meaning !== end);
-    const right = text.match(/: SUCCESS$/gm)?.length ?? 0;
-    if (done.late || done.large) return failed(done);
-    if (code === 0) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
-    // After such a failure, CBMC doesn't know the result of some other checks.
-    if (code !== 10 || found.length !== Number(count) || !wrong.length && right !== all - 1) return failed(done);
+    // Together, all promises about a large table can need more than 20 GB with z3. So it proves one after the other, and then everything else.
+    let groups = [[]];
+    if ("z3" in extra) {
+        const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
+        if (done.code || !all.length) return failed(done);
+        const alone = all.filter(check => /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check));
+        groups = [...alone.map(check => [check]), all.filter(check => !alone.includes(check))];
+    }
+    const found = [];
+    let right = 0;
+    for (const group of groups) {
+        const done = await solve(...group.flatMap(check => ["--property", check])), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
+        const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
+        // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
+        if (done.late || done.large || code !== (now.length ? 10 : 0) || now.length !== Number(count) || now.every(f => f.meaning === end) && now.length + good !== Number(all)) return failed(done);
+        found.push(...now);
+        right += good;
+    }
+    // One check has to fail: it says that nothing gets to the end.
+    const wrong = found.filter(f => f.meaning !== end);
+    if (!found.length) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
     if (!wrong.length) return definite(true, `${right} checks`);
     const example = `How this can happen: node native/proofs/memory/prove.mjs --trace ${wrong[0].check} ${name}`;
     return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };
