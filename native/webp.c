@@ -393,7 +393,7 @@ PROMISE(
 /* ---- Stills ---- */
 
 static void
-put_extended(uint8_t *p, unsigned flags, int w, int h)
+put_extended(uint8_t *p, unsigned flags, unsigned w, unsigned h)
 {
 	p = put_head(p, "VP8X", VP8X_CHUNK_SIZE);
 	put32(p, flags);
@@ -408,11 +408,65 @@ put_file(uint8_t *p, size_t size)
 	memcpy(put_head(p, "RIFF", size - 8), "WEBP", 4);
 }
 
-/* After a failure, the pixels or planes are still there. */
+/* The bytes of planes, in the ways of codec.h and of the encoder. The brightness has four
+ * times as many as each color. Proof: products */
+static inline void
+planes_as_products(int w, int h)
+PROMISE(
+	needs(VP8L_SIDES(w, h))
+	writes()
+	gives(VP8_PLANES(w, h) == PRODUCT((h + 15) & ~15, (w + 15) & ~15) / 2 * 3)
+	gives(PRODUCT((h + 15) & ~15, (w + 15) & ~15) == 4 * PRODUCT(((h + 15) & ~15) / 2, ((w + 15) & ~15) / 2))
+)
+{
+	(void) w, (void) h;
+}
+
+/* Append the file of the only queued picture, whose colors are coded. What nobody needs any
+ * more is free before the output grows. */
+static int
+write_still(Lossy *l, int alpha, int w, int h, Output *out)
+PROMISE(
+	needs(object(l, sizeof(Lossy)) && l->open && l->count == 0 && VP8L_SIDES(w, h) && object(out, sizeof(Output)))
+	LOSSY_STATE(needs, l)
+	needs(!alpha || l->room >= (size_t) w * h)
+	writes(heap, *l, *out, whole(l->vp8), VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(l->alpha.data))
+	frees(l->plane, l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
+	gives(returned == 0 || returned == 413)
+	gives(points(l->vp8, before(l->vp8)) && l->open && missing(l->plane) && l->room == 0)
+	gives(points(l->vp8l, before(l->vp8l)))
+	VP8L_GIVES(l->vp8l)
+	gives(BUFFER_THEN(&l->alpha))
+)
+{
+	const int status = alpha ? lossy_alpha(l, NULL, w, h, 1) : 0;
+	free(l->plane);
+	l->plane = NULL;
+	l->room = 0;
+	const size_t head = alpha ? 12 + 8 + VP8X_CHUNK_SIZE : 12;
+	uint8_t *const p = status ? NULL : output_add(out, head);
+	if (!p)
+		return 413;
+	put_file(p, head + lossy_size(l, 0));
+	if (alpha)
+		put_extended(p + 12, ALPHA_FLAG, w, h);
+	return lossy_write(l, 0, out) ? 0 : 413;
+}
+
+/* If this fails for a lack of memory, the frame or the planes are often still there. */
 static int
 encode_lossy(int quality, Image *img, Output *out)
+PROMISE(
+	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(RESULT(img))
+	writes(pointer(img->frame), pointer(img->planes), *out, heap)
+	frees(img->frame, img->planes)
+	gives(used_up(img->frame) && used_up(img->planes))
+)
 {
 	const int w = img->width, h = img->height;
+	(void) picture_size(w, h);
+	planes_as_products(w, h);
 	Lossy l;
 	int status = lossy_open(&l, quality);
 	if (!status)
@@ -424,21 +478,7 @@ encode_lossy(int quality, Image *img, Output *out)
 		/* What follows almost never needs more memory than this. */
 		const int alpha = !img->planes && !l.opaque;
 		free_frame(img);
-		free(img->planes);
-		img->planes = NULL;
-		if (alpha)
-			status = lossy_alpha(&l, NULL, w, h, 1);
-		free(l.plane);
-		l.plane = NULL;
-		l.room = 0;
-		const size_t head = alpha ? 12 + 8 + VP8X_CHUNK_SIZE : 12;
-		uint8_t *const p = status ? NULL : output_add(out, head);
-		if (p) {
-			put_file(p, head + lossy_size(&l, 0));
-			if (alpha)
-				put_extended(p + 12, ALPHA_FLAG, w, h);
-		}
-		status = p && lossy_write(&l, 0, out) ? 0 : 413;
+		status = write_still(&l, alpha, w, h, out);
 	}
 	if (l.open)
 		lossy_close(&l);
@@ -498,7 +538,7 @@ static int
 add_chunk(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, bgra, stride, w, h, out)
-	gives(returned || out->size >= 8)
+	gives(returned || out->size >= before(out->size) + 8)
 )
 {
 	const size_t start = out->size, head = start + 8;
@@ -532,6 +572,8 @@ PROMISE(
 		output_write(out, "", p->size & 1) ? 0 : 413;
 }
 
+/* ---- The simple way for stills ---- */
+
 static uint32_t
 nearest_level(float v)
 {
@@ -541,6 +583,7 @@ nearest_level(float v)
 /* What put_pixels() in vp8/pixels.c shows, for a single pixel */
 static uint32_t
 shown(int y, int u, int v)
+PROMISE(needs(y >= 0 && y <= 255 && u >= 0 && u <= 255 && v >= 0 && v <= 255) writes())
 {
 	const float light = (y - 16) * (255 / 219.0f), blue = (u - 128) * (255 / 224.0f), red = (v - 128) * (255 / 224.0f);
 	return nearest_level(light + 1.772f * blue) | nearest_level(light - 0.344136f * blue - 0.714136f * red) << 8 |
@@ -550,17 +593,31 @@ shown(int y, int u, int v)
 /* Replace the planes by pixels. */
 static int
 planes_to_frame(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && !img->whole_colors && img->frame == NULL && PLANES(img))
+	writes(pointer(img->frame), pointer(img->planes), heap)
+	frees(img->planes)
+	gives(used_up(img->planes) && (img->planes == NULL) == !!returned)
+	gives(returned ? FRAME(img) : missing(img->frame))
+)
 {
-	const int w = img->width, h = img->height, stride = vp8_stride(w);
-	const uint8_t *y = img->planes, *u = y + (size_t) stride * vp8_rows(h);
-	uint32_t *const frame = malloc(sizeof(uint32_t) * w * h), *to = frame;
+	const int w = img->width, h = img->height, stride = vp8_stride(w), rows = vp8_rows(h);
+	const size_t brightness = product(rows, stride), color = product(rows / 2, stride / 2);
+	const uint8_t *const planes = img->planes;
+	uint32_t *const frame = malloc(picture_size(w, h));
 	if (!frame)
 		return 0;
-	for (int row = 0; row < h; row++, y += stride) {
-		const uint8_t *const v = u + stride / 2 * (vp8_rows(h) / 2);
+	planes_as_products(w, h);
+	exchanged(w, h);
+	for (int row = 0; row < h; row++)
+	COUNTS(row, h, whole(frame))
+	{
+		uint32_t *const to = frame + line_start(row, h, w);
+		const uint8_t *const y = planes + line_start(row, rows, stride);
+		const uint8_t *const u = planes + brightness + line_start(row / 2, rows / 2, stride / 2), *const v = u + color;
 		for (int x = 0; x < w; x++)
-			*to++ = shown(y[x], u[x / 2], v[x / 2]);
-		u += row & 1 ? stride / 2 : 0;
+		COUNTS(x, w, whole(frame))
+			to[x] = shown(y[x], u[x / 2], v[x / 2]);
 	}
 	free(img->planes);
 	img->planes = NULL;
@@ -570,8 +627,13 @@ planes_to_frame(Image *img)
 
 static int
 encode_lossless(const Image *img, Output *out)
+PROMISE(
+	needs(object(img, sizeof(Image)) && FRAME(img) && object(out, sizeof(Output)))
+	writes(*out, heap)
+)
 {
 	const int w = img->width, h = img->height;
+	(void) picture_size(w, h);
 	Vp8l *v = vp8l_new();
 	Buffer file = { 0 };
 	int status = 413;
@@ -591,14 +653,17 @@ encode_lossless(const Image *img, Output *out)
 int
 encode_webp(const Settings *config, Image *img, Output *out)
 {
-	const int status = img->careful ? 413 : config->lossless ? encode_lossless(img, out)
+	/* Planes are always lossy. */
+	const int status = img->careful ? 413 : config->lossless && !img->planes ? encode_lossless(img, out)
 		: encode_lossy(config->quality, img, out);
 	if (status != 413 || (img->planes && !planes_to_frame(img)) || !img->frame)
 		return status;
-	/* A few pictures take too many bits, or more memory than there is. The
-	 * simple way always fits: its file is not larger than the pixels. */
+	/* A few pictures take too many bits, or more memory than there is. The simple way always
+	 * fits: its file has four bytes for each pixel, and PLAIN_HEAD more, at most. */
 	const int w = img->width, h = img->height;
 	Plain p;
+	(void) picture_size(w, h);
+	picture_facts(4 * w, w, h);
 	vp8l_plan_plain(&p, (const uint32_t *) img->frame, w, w, h);
 	uint8_t *const head = output_add(out, 12);
 	if (!head || write_plain(&p, img->frame, 4 * w, w, h, out))
@@ -611,7 +676,10 @@ encode_webp(const Settings *config, Image *img, Output *out)
 int
 add_rgb_profile(const Profile *profile, int w, int h, Output *file)
 {
-	const uint8_t *const old = file->first->data;
+	/* The first piece of a file always has these bytes. */
+	const uint8_t *const old = output_start(file, 25);
+	if (!old)
+		return 500;
 	const size_t header = 8 + VP8X_CHUNK_SIZE;
 	const int extended = !memcmp(old + 12, "VP8X", 4);
 	unsigned flags = ICCP_FLAG;
@@ -1487,7 +1555,7 @@ PROMISE(
  * movie. say is needs or gives. */
 #define MOVIE_SIZES(m) (VP8L_SIDES((m)->width, (m)->height) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && \
 	(m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
-	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && \
+	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->has_png) && \
 	(!(m)->begun || !(m)->config.lossless || (m)->codes))
 #define ONE_OR_NONE(flag) ((flag) == 0 || (flag) == 1)
 #define MASK_SIZE(m) VP8_MACROBLOCKS((m)->width, (m)->height)
@@ -1498,7 +1566,8 @@ PROMISE(
 	say(BUFFER(&(m)->coded)) LOSSY_STATE(say, &(m)->lossy) \
 	say(growing((m)->hidden, (m)->hides, MASK_SIZE(m))) \
 	say(growing((m)->visible, (m)->shows, VISIBLE_SIZE(m))) \
-	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height))))
+	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))) \
+	say(growing((m)->png, (m)->has_png, png_movie_bytes))
 
 /* Nobody else can see what is in a movie, so callers have no promise about it.
  * Each function that they call has two parts. First, this one tells the proof
@@ -1510,7 +1579,7 @@ open_movie(Movie *m)
 PROMISE(
 	needs(object(m, sizeof(Movie)))
 	writes(pointer(m->head), pointer(m->before), pointer(m->vp8l), pointer(m->coded.data), pointer(m->lossy.vp8), pointer(m->lossy.vp8l),
-		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->saved))
+		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->saved), pointer(m->png))
 	gives(MOVIE_SIZES(m))
 	MOVIE_STATE(gives, m)
 )
@@ -1521,33 +1590,9 @@ PROMISE(
 static inline void
 check_movie(const Movie *m)
 PROMISE(
-	needs(object(m, sizeof(Movie)) && MOVIE_SIZES(m))
+	needs(object(m, sizeof(Movie)))
+	needs(MOVIE_SIZES(m))
 	MOVIE_STATE(needs, m)
-	writes()
-)
-{
-	(void) m;
-}
-
-/* The same for the movie in a PNG file. No other function changes it.
- * Proof: trusted */
-#define PNG_STATE(say, m) say(ONE_OR_NONE((m)->has_png)) say(growing((m)->png, (m)->has_png, png_movie_bytes))
-static inline void
-open_png(Movie *m)
-PROMISE(
-	needs(object(m, sizeof(Movie)))
-	writes(pointer(m->png))
-	PNG_STATE(gives, m)
-)
-{
-	(void) m;
-}
-
-static inline void
-check_png(const Movie *m)
-PROMISE(
-	needs(object(m, sizeof(Movie)))
-	PNG_STATE(needs, m)
 	writes()
 )
 {
@@ -1585,7 +1630,6 @@ movie_new(const Image *img, const Settings *config, uint32_t background)
 	if (slots)
 		m->saved = malloc(slot_start(slots - 1, slots, slot) + slot);
 	m->slots = m->saved ? slots : 0;
-	check_png(m);
 	check_movie(m);
 	return m;
 }
@@ -1595,10 +1639,8 @@ movie_free(Movie *m)
 {
 	if (!m)
 		return;
-	open_png(m);
-	if (m->has_png)
-		png_movie_free(m->png);
 	open_movie(m);
+	png_movie_free(m->png);
 	if (m->lossy.open)
 		lossy_close(&m->lossy);
 	if (m->codes)
@@ -1968,12 +2010,12 @@ static int
 add_png(Movie *m, const Image *img, unsigned duration, Rect r)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(r, img->width, img->height))
-	writes(m->out, m->has_png, pointer(m->png), heap)
+	writes(whole(m), heap)
 )
 {
 	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
 	exchanged(img->width, img->height);
-	open_png(m);
+	open_movie(m);
 	if (!m->has_png) {
 		place_output(m);
 		m->png = png_movie_new(&canvas);
@@ -1983,7 +2025,7 @@ PROMISE(
 	/* Leave the memory for the next frame. */
 	if (good && m->careful)
 		png_movie_trim(m->png);
-	check_png(m);
+	check_movie(m);
 	return good ? 0 : 413;
 }
 
@@ -1991,10 +2033,10 @@ static int
 finish_png(Movie *m, unsigned loops, Output *out)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(out, sizeof(Output)))
-	writes(m->out, m->has_png, pointer(m->png), *out, heap)
+	writes(whole(m), *out, heap)
 )
 {
-	open_png(m);
+	open_movie(m);
 	/* Without a frame, there is nothing to show. */
 	const int status = !m->has_png ? 422 : png_movie_finish(m->png, loops, &m->out) ? 0 : 413;
 	if (!status) {
@@ -2004,7 +2046,7 @@ PROMISE(
 		m->png = NULL;
 		m->has_png = 0;
 	}
-	check_png(m);
+	check_movie(m);
 	return status;
 }
 

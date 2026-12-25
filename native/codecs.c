@@ -137,7 +137,8 @@ void
 free_frame(Image *img)
 {
 	free(img->frame);
-	img->frame = NULL;
+	free(img->planes);
+	img->frame = img->planes = NULL;
 }
 
 void
@@ -458,8 +459,26 @@ PROMISE(
 	return read_webp_pixels(img, &only, f.w, f.h, orientation, 1);
 }
 
+/* The bytes of its pixels, for both ways to say that in promises. Proof: products */
+static inline uint32_t
+bitmap_size(const Bitmap *b)
+PROMISE(
+	needs(object(b, sizeof(Bitmap)) && BITMAP(b))
+	writes()
+	gives(returned == sizeof(uint32_t) * (b->w * b->h) && returned == 4 * PRODUCT(b->w, b->h) && PRODUCT(b->w, b->h) <= 1 << 26)
+)
+{
+	return sizeof(uint32_t) * (b->w * b->h);
+}
+
 static int
 read_bmp(Image *img)
+PROMISE(
+	NEW_FILE(img)
+	writes(READS_FILE(img), img->general, heap)
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+)
 {
 	Bitmap b;
 	int status = read_bitmap(&b, img->src, img->len);
@@ -468,10 +487,19 @@ read_bmp(Image *img)
 	if (status)
 		return status;
 	img->general = 1;
-	if (!(img->scratch = malloc((size_t) 4 * b.w * b.h)))
+	if (!(img->scratch = malloc(bitmap_size(&b))))
 		return 413;
 	status = read_bitmap_pixels(&b, img->src, img->len, (uint32_t *) img->scratch);
 	return status ? status : from_pixels(img, b.w, b.h, 1, b.fields[3].most > 0);
+}
+
+int
+read_png(Image *img)
+{
+	PngReader *const reader = png_reader_new();
+	const int status = reader ? png_reader_push(reader, img, 1) : 413;
+	png_reader_free(reader);
+	return status;
 }
 
 int
@@ -483,12 +511,8 @@ decode_still(Image *img)
 		jpeg_reader_free(reader);
 		return status;
 	}
-	if (img->len >= 8 && !memcmp(img->src, "\x89PNG\r\n\x1a\n", 8)) {
-		PngReader *reader = png_reader_new();
-		const int status = reader ? png_reader_push(reader, img, 1) : 413;
-		png_reader_free(reader);
-		return status;
-	}
+	if (img->len >= 8 && !memcmp(img->src, "\x89PNG\r\n\x1a\n", 8))
+		return read_png(img);
 	if (img->len >= 12 && !memcmp(img->src, "RIFF", 4) &&
 		!memcmp(img->src + 8, "WEBP", 4))
 		return read_webp(img);

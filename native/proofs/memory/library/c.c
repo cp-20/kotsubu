@@ -115,3 +115,23 @@ memchr(const void *start, int c, __SIZE_TYPE__ n)
 			return (void *) (p + i);
 	return NULL;
 }
+
+/* From here on: what memory.c uses of Emscripten. Neither of them reads or writes memory that
+ * our code can see. */
+int nondet_int(void);
+void *nondet_pointer(void);
+
+int
+__real_emscripten_resize_heap(size_t size)
+{
+	(void) size;
+	return nondet_int();
+}
+
+/* The end of the memory */
+void *
+sbrk(__INTPTR_TYPE__ more)
+{
+	(void) more;
+	return nondet_pointer();
+}

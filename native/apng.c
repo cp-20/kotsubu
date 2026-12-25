@@ -292,7 +292,7 @@ PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && size <= a->size - a->png.front && object(length, sizeof(*length)))
 	needs(heap_now <= heap_most && heap_most < 1ull << 48)
 	writes(*length, heap)
-	gives(returned == NULL || object(returned, *length))
+	gives(returned == NULL || (object(returned, *length) && *length <= a->size + EMPTY_FILE))
 	gives(heap_now <= before(heap_now) + a->size + EMPTY_FILE && heap_most <= before(heap_most) + a->size + EMPTY_FILE)
 )
 {
@@ -344,7 +344,7 @@ PROMISE(
 	end_chunk(&f, start);
 	end_chunk(&f, begin_chunk(&f, IEND, 0));
 	Image still = { .src = f.data, .len = f.length, .frames = 1 };
-	const int status = decode_still(&still);
+	const int status = read_png(&still);
 	free_source(&still);
 	free_frame(&still);
 	a->profile = still.profile;
@@ -403,12 +403,12 @@ PROMISE(
 static void
 draw_frame(const Animation *a, const uint32_t *in, Rect r, int blend)
 PROMISE(
-	needs(object(a, sizeof(Animation)) && CANVAS(a) && FITS(a, r) && object(in, sizeof(uint32_t) * (r.w * r.h)))
+	needs(object(a, sizeof(Animation)) && CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
 	writes(whole(a->canvas))
 )
 {
 	int from = 0;
-	const int count = r.w * r.h;
+	const int count = product(r.h, r.w);
 	for ROWS(a, r, at)
 	LOOP(
 		writes(rows, at, from, whole(a->canvas))
@@ -571,12 +571,14 @@ PROMISE(
 		return 422;
 	Image still = { .frames = 1 };
 	still.src = still_file(a, at, f.rect, size, &still.len);
-	int status = still.src ? decode_still(&still) : 413;
+	int status = still.src ? read_png(&still) : 413;
 	free_source(&still);
 	profile_free(&still.profile);
 	if (!status && (still.width != f.rect.w || still.height != f.rect.h))
 		status = 422;
 	remove_last(a);
+	(void) picture_size(f.rect.w, f.rect.h);
+	exchanged(f.rect.w, f.rect.h);
 	if (!status && f.gone == PREVIOUS)
 		save(a, f.rect);
 	if (!status)

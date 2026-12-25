@@ -58,6 +58,15 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 #define FILTER_OF(img) (FILTER((img)->filter) && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img))
 #define ANY_FILTER(f) ((f) == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
 
+/* In promises: every block that a picture can have at any time, except for its profile. None
+ * of them has to be there. */
+#define SOURCE_BLOCKS(img) (ANY_BLOCK((img)->src) && ANY_BLOCK((img)->scratch) && ANY_FILTER((img)->filter))
+#define RESULT_BLOCKS(img) (ANY_BLOCK((img)->frame) && ANY_BLOCK((img)->planes))
+/* What becomes a file: the frame, or the planes instead of it */
+#define RESULT(img) ((img)->planes == NULL ? FRAME(img) : PLANES(img) && (img)->frame == NULL)
+/* In gives(): a writer can have freed it, or replaced planes by a frame. */
+#define RESULT_USED(img) (used_up((img)->planes) && (before((img)->frame) == NULL ? ANY_BLOCK((img)->frame) : used_up((img)->frame)))
+
 /* How to write a result. prepare_encoding() can choose the lossless way as well
  * if that is likely to take fewer bytes. */
 typedef struct {
@@ -120,9 +129,22 @@ PROMISE(
 	writes(pointer(img->frame), heap)
 	gives(returned ? img->frame == NULL : FRAME(img))
 );
-void free_frame(Image *img);
-/* Everything except for the frame or the planes, once these are complete */
-void free_source(Image *img);
+/* The frame, or the planes instead of it */
+void free_frame(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_BLOCKS(img))
+	writes(pointer(img->frame), pointer(img->planes), heap)
+	frees(img->frame, img->planes)
+	gives(gone(before(img->frame)) && gone(before(img->planes)) && missing(img->frame) && missing(img->planes))
+);
+/* Everything else, once that is complete */
+void free_source(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SOURCE_BLOCKS(img))
+	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), heap)
+	frees(img->src, img->scratch; FILTER_MEMORY(img->filter))
+	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
+);
 int prepare_planes(Image *img, int orientation)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img))
@@ -148,11 +170,19 @@ PROMISE(
 #define PALETTE_VARIABLES
 #endif
 /* In promises: a file which nobody has read yet, and what reading it changes */
-#define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 30 && object((img)->src, (img)->len)) \
+#define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 28 && object((img)->src, (img)->len)) \
 	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
 #define READS_FILE(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->kernel, \
 	pointer((img)->frame), pointer((img)->filter), pointer((img)->scratch)
-int encode_webp(const Settings *config, Image *img, Output *out);
+/* Write a WebP file. The frame or the planes are free then, unless it fails. */
+int encode_webp(const Settings *config, Image *img, Output *out)
+PROMISE(
+	needs(object(config, sizeof(Settings)) && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(RESULT(img))
+	writes(pointer(img->frame), pointer(img->planes), *out, heap)
+	frees(img->frame, img->planes)
+	gives(RESULT_USED(img))
+);
 /* Without a frame, the lossy encoder stays. */
 void prepare_encoding(const Image *img, Settings *config)
 PROMISE(
@@ -179,7 +209,21 @@ int encode_still(Image *img, Settings *config, Output *out);
 /* 416 means that it is an animation. */
 int decode_still(Image *img);
 int decode_tiff(Image *img);
-int add_rgb_profile(const Profile *profile, int w, int h, Output *file);
+/* The same for a PNG file, which never becomes planes */
+int read_png(Image *img)
+PROMISE(
+	NEW_FILE(img)
+	needs(PROFILE(img->profile))
+	writes(READS_FILE(img), img->transpose, img->profile, heap)
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
+);
+/* Insert a profile into a WebP file. */
+int add_rgb_profile(const Profile *profile, int w, int h, Output *file)
+PROMISE(
+	needs(object(profile, sizeof(Profile)) && profile->size > 0 && PROFILE(*profile) && object(file, sizeof(Output)))
+	writes(*file, heap)
+);
 /* Keep a copy of the profile, if it is of use and there is none yet. */
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(

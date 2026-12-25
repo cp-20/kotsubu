@@ -110,6 +110,9 @@ typedef struct Filter {
 #define AREA_BYTES(f) (TABLE_BYTES((f)->out_w, (f)->column_pairs) + WIDE_ROW((f)->w))
 #define LANCZOS_BYTES(f) (AREA_BYTES(f) + TABLE_BYTES((f)->out_h, (f)->row_pairs) + 8 * KEPT_PIXELS(f))
 
+/* In frees(): all blocks of a filter, if there is one */
+#define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->rows, (f)->line, (f)->held, (f)->sums, (f)->wide, (f)->kept
+
 /* For a picture of w x h BGRA pixels. They must be opaque unless alpha is
  * set. The EXIF orientation applies to the result, so orientations of five
  * and more exchange its sides. The last column and row can be incomplete:
@@ -128,7 +131,7 @@ void resize_free(Filter *f)
 PROMISE(
 	needs(f == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
 	writes(heap)
-	frees(f != NULL: f, f->columns, f->rows, f->line, f->held, f->sums, f->wide, f->kept)
+	frees(FILTER_MEMORY(f))
 );
 
 /* Add the next rows, which are stride bytes apart. This finishes the rows of

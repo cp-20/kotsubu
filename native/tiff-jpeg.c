@@ -403,7 +403,6 @@ PROMISE(
 	if (status == 415) {
 		resize_free(img->filter);
 		free_frame(img);
-		free(img->planes);
 		*img = before;
 	}
 	img->src = before.src;
@@ -486,10 +485,10 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 		status = read_jpeg_data(&one);
 		if (!status && (!one.frame || one.width != t->part_w || one.height < rows))
 			status = 422;
-		free(one.planes);
 		if (status)
 			free_frame(&one);
 		else {
+			free(one.planes);
 			(void) lines_start(0, rows, one.height, one.width);
 			exchanged(one.width, one.height);
 			*pixels = one.frame;

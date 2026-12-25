@@ -34,7 +34,8 @@ void
 free_frame(Image *img)
 {
 	free(img->frame);
-	img->frame = NULL;
+	free(img->planes);
+	img->frame = img->planes = NULL;
 }
 
 int

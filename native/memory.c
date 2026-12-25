@@ -20,6 +20,7 @@ int __real_emscripten_resize_heap(size_t size);
 
 int
 __wrap_emscripten_resize_heap(size_t size)
+PROMISE(needs(1) writes(refused))
 {
 	const int grown = __real_emscripten_resize_heap(size);
 	refused |= !grown;
@@ -29,6 +30,7 @@ __wrap_emscripten_resize_heap(size_t size)
 EMSCRIPTEN_KEEPALIVE
 int
 exhausted(void)
+PROMISE(needs(1) writes())
 {
 	return refused;
 }
@@ -37,6 +39,7 @@ exhausted(void)
  * list of them would take a part of the memory in each instance. */
 char *
 getenv(const char *name)
+PROMISE(needs(1) writes() gives(returned == NULL))
 {
 	return NULL;
 }
@@ -46,6 +49,7 @@ getenv(const char *name)
 EMSCRIPTEN_KEEPALIVE
 size_t
 heap_end(void)
+PROMISE(needs(1) writes())
 {
 	return (size_t) sbrk(0);
 }
