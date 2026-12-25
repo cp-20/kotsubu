@@ -35,19 +35,24 @@ PIXEL = 'A row has at least one pixel, and a pixel at least one byte.'
 WEIGHT = 'At least one source pixel is below a new one.'
 WHOLE = 'This only prepares numbers, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and png.c.'
 DAMAGED = 'There is no such filter. The file is damaged then, and nobody gets the pixels.'
+PAIR = 'complete_rows waits until there is data and room for both rows of a pair.'
 VECTORS = 'The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.'
 GROUPS = 'Rows with less than one whole group of pixels go another way.'
 REST = 'The compiler takes two of the last ones at a time, and there are at most three.'
 NEVER = [
-    ('direct_row chained_row sample_row table_row hide_key place_row join_indices is_opaque copy_alpha', 'True: (i32.le_s * (i32.const 0))', PIXEL),
-    ('paeth_rows sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
+    ('direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha', 'True: (i32.le_s * (i32.const 0))', PIXEL),
+    ('paeth_rows average_rows chained_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
     ('sample_row', 'True: (i32.ne (local.get *) (i32.const 1))', 'A step has at least one byte.'),
-    ('table_row', 'True: (i32.gt_s * (i32.const 8))', 'Pixels with an index have up to 8 bits.'),
     ('hide_key', 'True: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *', 'Samples and pixels are in different buffers.'),
     ('decode_rows', 'True: (i32.gt_u * (i32.const 4))', DAMAGED),
     ('complete_rows', '*(call $decode_rows *', DAMAGED),
+    ('complete_rows', 'True: (i32.load offset=28 *', 'An interlaced picture decodes equal rows like all others.'),
+    ('decode_rows', 'True: (i32.lt_u (i32.sub (i32.load offset=1232 *', PAIR),
+    ('decode_rows', 'True: (i32.eq (local.get *) (i32.const 7))', PAIR),
+    ('repeats', 'True: (i32.eq * (i32.const 8192))', 'Nobody can look at 8192 equal rows here.'),
+    ('repeats', 'True: (i32.ge_u (local.get *) (local.get *))', PIXEL),
     ('reader read_image_header plan_image start_rows read_rows read_image_data png_rows png_alpha', '*', WHOLE),
-    ('resize_new resize_rows resize_frame resize_areas add_group area_pairs shrink_new shrink_update shrink_areas', '*', WHOLE),
+    ('resize_new resize_rows resize_frame resize_areas add_group area_pairs add_part shrink_new shrink_update shrink_areas', '*', WHOLE),
     ('row_kind', 'True: (i32.ge_u *', VECTORS),
     ('memcmp', '*', 'This is from the C library. It gets whole pixels, and compares single bytes only for others.'),
     ('jpeg_reduce', 'False: (v128.any_true *', 'jpeg_block goes the shorter way for blocks with few coefficients.'),
@@ -236,8 +241,10 @@ def png_cases():
                 yield type, depth, 1, (NONE,), 'hidden'
     for type in (RGB, RGBA):
         # Two rows with the last filter are done at the same time.
-        yield from ((type, 8, 1, filters, '') for filters in ((PAETH, PAETH), (PAETH,) * 3, (UP, PAETH), (PAETH, UP)))
-        yield type, 8, 0, (PAETH, PAETH), ''
+        yield from ((type, 8, 1, filters, '') for filters in ((PAETH, PAETH), (PAETH,) * 3, (UP, PAETH), (PAETH, UP), (AVERAGE, AVERAGE), (AVERAGE, PAETH)))
+        yield from ((type, 8, 0, (filter, filter), '') for filter in (PAETH, AVERAGE))
+    # If only one of them is there, it waits for the other one.
+    yield RGB, 8, 1, (PAETH,), 'waits'
     yield RGB, 8, 1, (PAETH, PAETH), 'hidden'
     # The samples of rows with even numbers are at another place.
     yield from ((type, depth, 0, (NONE,), 'hidden') for type, depth in ((GRAY, 8), (GRAY, 16), (RGB, 16)))
@@ -256,10 +263,15 @@ def png_cases():
     yield RGBA, 8, 504, (UP,) + (PAETH,) * 8, 'resized'
     # Some of them can be the same as the one before.
     yield GRAY_ALPHA, 8, 504, (NONE, NONE, UP, SUB, SUB, UP, NONE, SUB, SUB), 'resized'
+    # The last rows, some of which can be the same as the one before
+    yield GRAY, 8, 510, (UP, NONE, NONE), 'resized'
+    yield GRAY, 16, 511, (UP, NONE), 'resized'
+    # The only one of a wide picture
+    yield GRAY, 1, 0, (UP,), 'wide'
     # Less entries than an index can mean. Those without one are black.
     yield from ((PALETTE, depth, 1, (NONE,), 'few') for depth in DEPTHS[PALETTE])
-    # Up to 16 colors have a faster way.
-    yield PALETTE, 8, 1, (NONE,), 'ten'
+    # Up to 16 colors have a faster way. The samples of rows have two places.
+    yield from ((PALETTE, 8, y, (NONE,), 'ten') for y in (1, 2))
 
 
 def png_widths(type, depth, filters, special):
@@ -268,9 +280,14 @@ def png_widths(type, depth, filters, special):
     count = len(filters)
     if special == 'hidden' and depth == 8 and type == RGB:
         return (1, 5) if count > 1 else (1, 2, 4, 5, 17)
+    if special == 'wide':
+        return 513,
+    if (special, type, depth) == ('resized', GRAY, 8):
+        # The data of rows is compared in groups of 64 and of four bytes.
+        return 2, 7, 66
     if special or (type, depth) == (PALETTE, 8):
         # Each hidden pixel has several ways through the code.
-        return (2,) if special[:5] in ('resiz', 'gamma') else (16, 17) if special == 'repeated' or type == PALETTE and special else (1, 2)
+        return (2,) if special[:5] in ('resiz', 'gamma', 'waits') else (16, 17) if special == 'repeated' or type == PALETTE and special else (1, 2)
     if depth < 8:
         return *range(1, 8 // depth + 2), 16 // depth + 1, *((8 * n // depth for n in range(4, 10)) if filters[0] in (SUB, AVERAGE, PAETH) else ())
     if count > 1:
@@ -312,7 +329,7 @@ def png_rows(execute, type, depth, y, filters, special):
     """Pixels from the header, the palette and the decompressed rows of a file"""
     direct, channels = type in (RGB, RGBA) and depth == 8 and special != 'gamma', CHANNELS[type]
     step, count = max(channels * depth // 8, 1), len(filters)
-    resized, ring = OUT + 0x1000, special == 'resized'
+    resized, ring = OUT + 0x8000, special in ('resized', 'wide')
     for w in png_widths(type, depth, filters, special):
         stride, size = 4 * w + ring * PNG_SLACK, (w * channels * depth + 7) // 8
         # The samples of rows with even numbers, and those with odd ones
@@ -321,7 +338,7 @@ def png_rows(execute, type, depth, y, filters, special):
         # looks them up in the table.
         for level in range(2 ** depth) if special == 'hidden' and type == GRAY and depth < 8 else (0,):
             def prepare(m):
-                m.write(PNG_HEADER, png_header(w, 513 if ring else y + count + (special == 'more'), type, depth))
+                m.write(PNG_HEADER, png_header(w, 513 if special == 'resized' else y + count + (special in ('more', 'waits')), type, depth))
                 entries = png_colors(m, type, depth, special, level)
                 m.levels = samples(m, 'level', PNG_LEVELS, 256) if special == 'gamma' else DEEP_LEVELS.get(special)
                 if special in DEEP_LEVELS:
@@ -340,11 +357,14 @@ def png_rows(execute, type, depth, y, filters, special):
                     m.above = stored(samples(m, 'above', OUT + ((y - 1) % 8 if ring else y - 1) * stride, 4 * w), size, step)
                 elif y:
                     m.above = samples(m, 'above', line(y - 1), size)
+                if y and ring and not direct:
+                    # If the next row is the same, the resizer gets this one again.
+                    m.write(OUT + (y - 1) % 8 * stride, [part for x in range(w) for part in png_pixel(type, depth, m.above, x, m.palette, m.hidden, m.levels)])
                 if direct:
                     # Behind a row, this is what the next ones contain so far.
                     m.margin(OUT, (8 if ring else y + count) * stride + PNG_SLACK)
                 # What the reader asks for, and what it may leave behind rows
-                m.scratch(LAST, 0x4000)
+                m.scratch(LAST, 0xa000)
                 for k in (0, 1) if not direct else ():
                     # The row above the first one is only zeros. Of many rows, the last two remain.
                     used = size if not ring and (y or not k) else 0
@@ -355,6 +375,8 @@ def png_rows(execute, type, depth, y, filters, special):
                         resized if ring else 0, PNG_DEEP_LEVELS if depth == 16 and m.levels else PNG_LEVELS if m.levels else 0)
             for m in execute(prepare):
                 yield m.returned, z3.BitVecVal(PNG_MORE, 32)
+                if special == 'waits':
+                    continue
                 above = m.above
                 for i, filter in enumerate(filters):
                     pixels = m.read(resized + i * 4 * w if ring else OUT + (y + i) * stride, 4 * w)
@@ -2061,16 +2083,16 @@ def resize_add_clear(execute, least, start):
 def resize_add_clear_again(execute, least, start):
     """The same row again and again adds that many times what it adds once, with
     the same errors."""
-    for weight in range(least, min(least + 32, 255)):
+    for weight, w in [*((1, w) for w in (0, 8) if least == 1), *((weight, 4) for weight in range(least, min(least + 32, 255)))]:
         def prepare(m):
-            m.row = samples(m, 'x', IN, 16)
+            m.row = samples(m, 'x', IN, 4 * w)
             m.write(ABOVE, [weight], 16)
-            m.sums = samples(m, 'sum', OUT, 16, 16) if not start else [z3.BitVecVal(TOP, 16)] * 16
+            m.sums = samples(m, 'sum', OUT, 4 * w, 16) if not start else [z3.BitVecVal(TOP, 16)] * (4 * w)
             m.again = m.unknown('again', 32)
             m.assumed = [m.again >= 1, m.again <= 254 // weight]
-            return IN, ABOVE, OUT, OUT + 64, 4, start, m.again
+            return IN, ABOVE, OUT, OUT + 64, w, start, m.again
         for m in execute(prepare):
-            for i, (result, before, once) in enumerate(zip(m.read(OUT, 16, 16), m.sums, m.read(OUT + 64, 16, 16))):
+            for i, (result, before, once) in enumerate(zip(m.read(OUT, 4 * w, 16), m.sums, m.read(OUT + 64, 4 * w, 16))):
                 once -= z3.BitVecVal(TOP, 16)
                 yield Near(once, weighted_channel(m.row, i, weight), 1.5, high=65535)
                 yield result, before + z3.Extract(15, 0, m.again) * once
