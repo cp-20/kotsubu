@@ -534,6 +534,28 @@ PROMISE(needs(n >= 0 && n <= 4 && object(p, 4 * sizeof(int))))
 	return n ? good_depth(p, n - 1) : p[3];
 }
 
+/* Nothing satisfies these two promises either, but only the values in a table tell. */
+int
+bad_same_place(const int *p, int n, int i)
+PROMISE(needs(n > 3 && n < 1000 && object(p, sizeof(int) * n) && i == 3 && p[i] < p[3]))
+{
+	return p[n];
+}
+
+int
+bad_facts(uint32_t a, uint32_t b)
+PROMISE(needs(a < 4 && a == b && PRODUCT(a, 3) < PRODUCT(b, 3)))
+{
+	return table[a + 8];
+}
+
+int
+good_facts(uint32_t a, uint32_t b)
+PROMISE(needs(a < 4 && a == b) gives(PRODUCT(a, 3) == PRODUCT(b, 3)))
+{
+	return table[a];
+}
+
 /* Without the option, a proof doesn't know what the name stands for. */
 uint32_t
 bad_product(uint32_t a, uint32_t b)

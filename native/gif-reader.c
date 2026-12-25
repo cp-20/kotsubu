@@ -911,7 +911,7 @@ PROMISE(
 }
 
 /* Prepare the canvas and the palette for the next frame of an opaque
- * animation. Proof: no-tables */
+ * animation. */
 static int
 prepare_video(Gif *g, Rect last)
 PROMISE(
@@ -1096,7 +1096,6 @@ PROMISE(
 	return status ? status : prepare_canvas(g, last);
 }
 
-/* Proof: no-tables */
 int
 gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 {

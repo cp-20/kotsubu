@@ -5,20 +5,11 @@
 
 #ifdef CBMC
 #define PROMISE(...) __VA_ARGS__
-#ifdef OUTLINE
-/* prove.mjs lists all functions of a file first, what each one writes, and the
- * text of what it needs. With everything else, this list can have a gigabyte. */
-#define LOOP(...)
-#define QUOTED(...) #__VA_ARGS__
-#define needs(...) __CPROVER_requires(QUOTED(__VA_ARGS__) != 0)
-#define gives(...) __CPROVER_ensures(1)
-#else
 #define LOOP(...) __VA_ARGS__
 /* Callers have to make sure of this. */
 #define needs(...) __CPROVER_requires(__VA_ARGS__)
 /* This is true afterwards. */
 #define gives(...) __CPROVER_ensures(__VA_ARGS__)
-#endif
 /* Nothing else changes. */
 #define writes(...) __CPROVER_assigns(__VA_ARGS__)
 /* This memory is given back. */
@@ -78,12 +69,7 @@
  * number, and it stays the same. What is proven for that one is true for all
  * of them, so this may not be negated. anything(i) declares it before. */
 #define whichever(i, n, ...) (i < 0 || i >= (n) || (__VA_ARGS__))
-#ifdef OUTLINE
-/* These files need the whole list. */
-#define anything(i) extern int i; const int anything_##i = 1
-#else
-#define anything(i) extern int i
-#endif
+#define anything(i) extern int i; extern const int anything_##i
 /* For functions that look something up in such a table, in needs(): their own
  * proof looks at i = x. That's enough, since their callers prove the rest of
  * needs() for each i. It takes "Proof: choose" in the comment before the

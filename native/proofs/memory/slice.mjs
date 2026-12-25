@@ -1,0 +1,241 @@
+// The parts of a C file that a proof needs.
+//
+// A proof is about one function. It needs the code of the functions inside of it, the promises of
+// those that it calls, and the types and variables which any of these mention. The compiler only
+// gets these parts, so nothing else can make a difference: a change of another function or of a
+// comment doesn't change the proof. If a part was missing, the compiler wouldn't know a name, and
+// the proof would fail.
+const keywords = new Set(`auto break case char const continue default do double else enum extern float for goto if inline int long register
+    restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex
+    _Generic _Noreturn _Static_assert _Thread_local __attribute__ __asm__ __const __extension__ __inline __inline__ __restrict __signed__
+    __typeof__ __volatile__ asm typeof`.split(/\s+/));
+const isName = word => /^[A-Za-z_]/.test(word) && !keywords.has(word), isType = word => word === "struct" || word === "union" || word === "enum";
+const opens = word => word === "(" || word === "[" || word === "{", closes = word => word === ")" || word === "]" || word === "}";
+
+/** The words of a preprocessed file, with their places in it. Each one also has the file and the line that it came from. */
+function* words(text) {
+    const token = /(\n)|[^\S\n]+|^# (\d+) "((?:\\.|[^"\\])*)".*|(^#.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|\.?\d(?:[eEpP][+-]|[\w.])*|[^\s])/gm;
+    let line = 1, file = "";
+    for (const m of text.matchAll(token)) {
+        if (m[1]) line++;
+        // The next line has this number.
+        else if (m[2]) [line, file] = [m[2] - 1, m[3]];
+        else if (m[4]) yield { word: m[4], at: m.index, line, file };
+    }
+}
+
+/** The names that a part declares: a function, variables, types with their tags, and the constants of an enum */
+function declared(item) {
+    const names = new Set(), rest = [];
+    // Leave out attributes, promises and initial values
+    for (let i = 0, depth = 0, skip = false; i < item.length; i++) {
+        const { word } = item[i];
+        if (!depth && word === "=") skip = true;
+        if (!depth && (word === "," || word === ";")) skip = false;
+        if (!depth && (/^__CPROVER_\w+$/.test(word) || ["__attribute__", "__asm__", "asm", "_Alignas"].includes(word)) && item[i + 1]?.word === "(") {
+            for (i++; i < item.length; i++) {
+                if (opens(item[i].word)) depth++;
+                if (closes(item[i].word) && !--depth) break;
+            }
+            continue;
+        }
+        if (closes(word)) depth--;
+        if (!skip) rest.push({ word, depth });
+        if (opens(word)) depth++;
+    }
+    const at = i => rest[i]?.word ?? "";
+    for (let i = 0; i < rest.length; i++) {
+        if (!isType(at(i))) continue;
+        let j = i + 1;
+        // A tag with a body, or alone, is declared here. Others are only mentioned.
+        if (isName(at(j))) {
+            if (["{", ";"].includes(at(j + 1))) names.add(at(j));
+            j++;
+        }
+        if (at(i) === "enum" && at(j) === "{")
+            for (let k = j + 1; rest[k].depth > rest[j].depth; k++) if (rest[k].depth === rest[j].depth + 1 && isName(at(k)) && ["{", ","].includes(at(k - 1))) names.add(at(k));
+    }
+    // The name of each declarator is the last one in front of its first bracket, or it's in (*name).
+    let last = null, done = false;
+    for (let i = 0; i < rest.length; i++) {
+        const { word, depth } = rest[i];
+        if (depth) continue;
+        if (word === "(" && !done && at(i + 1) === "*") last = rest.slice(i + 1).find(r => isName(r.word))?.word ?? last;
+        if (word === "(" || word === "[") done = true;
+        else if (word === "," || word === ";") {
+            if (last) names.add(last);
+            [last, done] = [null, false];
+        } else if (!done && isName(word)) last = word;
+    }
+    if (last) names.add(last);
+    return names;
+}
+
+/** All names in this text, except for those of members: x.name and x->name */
+export function mentioned(text) {
+    const names = new Set(), list = [...words(text)];
+    for (const [i, { word }] of list.entries()) {
+        const [before, last] = [list[i - 2]?.word, list[i - 1]?.word];
+        // There is no member behind three dots.
+        if (isName(word) && !(last === "." && before !== "." || last === ">" && before === "-")) names.add(word);
+    }
+    return names;
+}
+
+/** Whether these words before a "{" say that it begins the body of a type: struct, union or enum, maybe with an attribute and a tag */
+function beginsType(list) {
+    for (let i = list.length - 1, level = 0; i >= 0; i--) {
+        const { word } = list[i];
+        if (closes(word)) level++;
+        else if (opens(word)) {
+            // The parameters of a function, or a promise
+            if (!--level && list[i - 1]?.word !== "__attribute__") return false;
+        } else if (!level && word !== "__attribute__" && !isName(word)) return isType(word);
+    }
+    return false;
+}
+
+/** The outermost parts of a preprocessed file, in their order. The code of a function begins at `head`. */
+function* parts(text) {
+    let item = [], depth = 0, body = -1, value = false;
+    for (const next of words(text)) {
+        const { word } = next;
+        // Such a #pragma could change everything behind it.
+        if (!depth && word.startsWith("#")) throw new Error(`${next.file}:${next.line} has a line with # that isn't in a function`);
+        item.push(next);
+        if (!depth && word === "=") value = true;
+        if (!depth && word === "{" && !value && body < 0 && !beginsType(item.slice(0, -1))) body = item.length - 1;
+        if (opens(word)) depth++;
+        else if (closes(word)) depth--;
+        if (depth || word !== ";" && !(word === "}" && body >= 0)) continue;
+        const end = next.at + word.length;
+        if (item.length > 1) yield { start: item[0].at, head: body < 0 ? end : item[body].at, end, line: item[0].line, file: item[0].file, names: declared(body < 0 ? item : item.slice(0, body)) };
+        [item, body, value] = [[], -1, false];
+    }
+    if (item.length) throw new Error(`the file ends inside of ${item.slice(0, 8).map(w => w.word).join(" ")}`);
+}
+
+/** The words of this text without anything else, so that they stay the same if only its layout or a comment changes */
+export function plain(text) {
+    const sign = /^[-+*/%&|^!=<>.#]$/;
+    let out = "", end = 0;
+    for (const { word, at } of words(text)) {
+        // Signs that stand together stay together: "a - --b" isn't "a-- - b".
+        out += at === end && sign.test(word) && sign.test(out.at(-1)) ? word : ` ${word}`;
+        end = at + word.length;
+    }
+    return out;
+}
+
+/** The clauses of promises and loops in this text: the word that each one begins with, and its place */
+function* clauses(text) {
+    let first = null, inside = 0;
+    for (const { word, at } of words(text)) {
+        if (first) {
+            if (opens(word)) inside++;
+            else if (closes(word) && !--inside) {
+                yield { ...first, end: at + word.length };
+                first = null;
+            }
+        } else if (/^__CPROVER_(requires|ensures|assigns|frees|loop_invariant|decreases)$/.test(word)) first = { word, start: at };
+    }
+}
+
+/** This text with something else for each clause */
+function replaced(text, change) {
+    let out = "", from = 0;
+    for (const { word, start, end } of clauses(text)) {
+        out += text.slice(from, start) + change(word, text.slice(start, end));
+        from = end;
+    }
+    return out + text.slice(from);
+}
+
+/** What a function writes according to such a clause, without the conditions: __CPROVER_assigns(condition: a, b; c) */
+function targets(clause) {
+    const found = [];
+    let depth = 0, choices = 0, from = 0;
+    for (const { word, at } of words(clause)) {
+        if (closes(word)) depth--;
+        const ends = depth === 0 && word === ")" || depth === 1 && (word === "," || word === ";");
+        if (ends) found.push(clause.slice(from, at).trim());
+        if (ends || !depth && word === "(" || depth === 1 && word === ":" && !choices) from = at + 1;
+        if (depth === 1 && word === "?") choices++;
+        if (depth === 1 && word === ":" && choices) choices--;
+        if (opens(word)) depth++;
+    }
+    return found.filter(Boolean);
+}
+
+/** A preprocessed file */
+export class Source {
+    #text; #parts; #places = new Map(); #mentions = new Map();
+    /** The functions which have their code here, and the numbers from anything(), see contracts.h */
+    functions = new Set(); anything = [];
+    constructor(text) {
+        this.#text = text;
+        this.#parts = [...parts(text)];
+        for (const [i, part] of this.#parts.entries()) for (const name of part.names) this.#places.set(name, [...this.#places.get(name) ?? [], i]);
+        for (const { names, head, end } of this.#parts) if (head < end) for (const name of names) this.functions.add(name);
+        for (const name of this.#places.keys()) if (name.startsWith("anything_")) this.anything.push(name.slice("anything_".length));
+    }
+
+    /** The names between two places of the file */
+    #mentioned(start, end) {
+        const key = `${start} ${end}`;
+        if (!this.#mentions.has(key)) this.#mentions.set(key, mentioned(this.#text.slice(start, end)));
+        return this.#mentions.get(key);
+    }
+
+    /** The parts which these names need, and where each one ends. Functions in `promises` only count with their promise. */
+    #needed(names, promises) {
+        const chosen = new Map(), rest = [names];
+        while (rest.length) {
+            for (const name of rest.pop()) {
+                for (const i of this.#places.get(name) ?? []) {
+                    if (chosen.has(i)) continue;
+                    const { start, head, end } = this.#parts[i], last = promises.has(name) ? head : end;
+                    chosen.set(i, last);
+                    rest.push(this.#mentioned(start, last));
+                }
+            }
+        }
+        return chosen;
+    }
+
+    /** What this C code behind the file needs of it. Functions in `promises` have `body` instead of their code. Each part knows its place in the
+     *  original file, for messages. */
+    slice(code, promises = new Set(), body = ";") {
+        return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
+            const { start, end, line, file } = this.#parts[i];
+            return `# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`;
+        }).join("");
+    }
+
+    /** The functions with code in these files and the names of their files, but not the static ones that nobody calls. `promised` are all with a promise
+     *  that they use. */
+    used(ours) {
+        const head = p => this.#text.slice(p.start, p.head), names = parts => parts.flatMap(p => [...p.names].map(name => [name, p.file]));
+        // The word can also stand in a parameter: int a[static 4].
+        const others = names(this.#parts.filter(p => ours(p.file) && !/\bstatic\b/.test(head(p).split("(")[0]))).map(([name]) => name);
+        const all = [...this.#needed(others, new Set()).keys()].map(i => this.#parts[i]);
+        return { functions: new Map(names(all.filter(p => p.head < p.end && ours(p.file)))), promised: names(all.filter(p => head(p).includes("__CPROVER_"))).map(([name]) => name) };
+    }
+
+    /** These functions without their code. Their promises only have the objects that they write by name. So the list of all symbols is short. */
+    outline(names) {
+        const list = [...names].join("; "), named = clause => targets(clause).filter(t => !t.startsWith("__CPROVER_object_")).join(", ");
+        const text = replaced(this.slice(list, this.functions, "{}"), (word, clause) => word === "__CPROVER_assigns" ? `__CPROVER_assigns(${named(clause)})` : "__CPROVER_requires(1)");
+        // One such clause is enough. The compiler leaves out static functions that nobody mentions.
+        return `${text.replace(/(__CPROVER_requires\(1\)(\s|# .*\n)*)+/g, "__CPROVER_requires(1)\n")}void mentions_all(void) { ${list}; }\n`;
+    }
+
+    /** The code of these functions and what it needs, without any promises */
+    code(names) { return replaced(this.slice([...names].join(" ")), () => ""); }
+
+    /** What the promise of a function says in its clauses that begin with this word */
+    promise(name, word) {
+        const heads = (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => this.#text.slice(p.start, p.head));
+        return heads.flatMap(h => [...clauses(h)].filter(c => c.word === word).map(c => plain(h.slice(c.start, c.end)))).join("\n");
+    }
+}
