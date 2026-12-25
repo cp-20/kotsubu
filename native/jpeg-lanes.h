@@ -337,8 +337,8 @@ PROMISE(
 		return NONE;
 	const unsigned gone = wasm_i8x16_bitmask(wasm_v128_and(behind, none));
 	const int first = 8 - __builtin_popcount(gone & 255), second = 8 - __builtin_popcount(gone >> 8);
-	wasm_v128_store64_lane(out + 8, wasm_i8x16_swizzle(w, wasm_v128_load64_zero(lane_kept[gone & 255])), 0);
-	wasm_v128_store64_lane(out + 8 - first, wasm_i8x16_swizzle(high_halves(w, w), wasm_v128_load64_zero(lane_kept[gone >> 8])), 0);
+	wasm_v128_store64_lane(out + 8, pick(w, wasm_v128_load64_zero(lane_kept[gone & 255])), 0);
+	wasm_v128_store64_lane(out + 8 - first, pick(high_halves(w, w), wasm_v128_load64_zero(lane_kept[gone >> 8])), 0);
 	return first + second;
 }
 
@@ -374,7 +374,7 @@ PROMISE(
 				const vec v = wasm_v128_load(data + pos), behind = wasm_i8x16_eq(wasm_v128_load(data + pos - 1), ones);
 				if (__builtin_expect(!wasm_v128_any_true(behind), 1)) {
 					out -= 16;
-					wasm_v128_store(lane_bytes + out, wasm_i8x16_swizzle(wasm_v128_xor(v, ones), reverse));
+					wasm_v128_store(lane_bytes + out, pick(wasm_v128_xor(v, ones), reverse));
 					pos += 16;
 					continue;
 				}
