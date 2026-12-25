@@ -134,13 +134,13 @@ PROMISE(SOME_ENTRIES(out, n) SOME_ENTRIES(from, n) needs(passed >= 0 && passed <
 		const vec moved = wasm_v128_load(order), lost = wasm_u64x2_make(low, 0);
 		if (most.reach + passed <= SHOWN)
 			FOR_ENTRIES(i, out, n)
-				wasm_v128_store(out + i, wasm_i32x4_add(wasm_i8x16_swizzle(wasm_v128_load(from + i), moved), add));
+				wasm_v128_store(out + i, wasm_i32x4_add(pick(wasm_v128_load(from + i), moved), add));
 		else
 			FOR_ENTRIES(i, out, n)
 			{
 				const vec v = wasm_v128_load(from + i);
 				wasm_v128_store(out + i, wasm_v128_any_true(wasm_v128_and(v, lost)) ? add :
-					wasm_i32x4_add(wasm_i8x16_swizzle(v, moved), add));
+					wasm_i32x4_add(pick(v, moved), add));
 			}
 	}
 }
