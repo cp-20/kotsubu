@@ -116,6 +116,12 @@ enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 #define FOR_PROOFS(x)
 #define BECAUSE(...) ((void) 0)
 #endif
+/* The same with what the tests need, which compare each step with the program */
+#if defined(CBMC) || defined(ZLIB_SAYS)
+#define FOR_SAYS(x) , x
+#else
+#define FOR_SAYS(x)
+#endif
 
 /* What the innermost loops rely on, as they don't check it for each symbol:
  * - The second tables are inside of the table.
@@ -1110,7 +1116,7 @@ PROMISE(
  * 144 bytes more. Returns how many it was, or 0 for an error.
  * Proof: no-tables */
 INLINE int
-read_size(uint64_t *next, unsigned *place, uint8_t *sizes, int i FOR_PROOFS(const uint8_t *in) FOR_PROOFS(size_t at) FOR_PROOFS(int n))
+read_size(uint64_t *next, unsigned *place, uint8_t *sizes, int i FOR_SAYS(const uint8_t *in) FOR_PROOFS(size_t at) FOR_PROOFS(int n))
 PROMISE(
 	needs(object(next, sizeof(*next)) && object(place, sizeof(*place)) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(i >= 0 && i < n && n <= ZLIB_LITLEN + ZLIB_DISTANCES && at <= ZLIB_HEAD - 23 && *place <= 43 && object(in, ZLIB_HEAD))
@@ -1201,7 +1207,7 @@ PROMISE(
 			lessens(n - i)
 		)
 		{
-			const int run = read_size(&bits, &used, sizes, i FOR_PROOFS(in) FOR_PROOFS(at) FOR_PROOFS(n));
+			const int run = read_size(&bits, &used, sizes, i FOR_SAYS(in) FOR_PROOFS(at) FOR_PROOFS(n));
 			if (!run)
 				return 0;
 			i += run;
@@ -1734,7 +1740,7 @@ PROMISE(
  * its match starts in front of the buffer. */
 INLINE int
 use_token(uint64_t entry, uint64_t bits, uint32_t at, uint8_t *buffer, uint8_t *out, int checked
-	FOR_PROOFS(const uint8_t *input) FOR_PROOFS(size_t in) FOR_PROOFS(uint64_t have) FOR_PROOFS(size_t to))
+	FOR_SAYS(const uint8_t *input) FOR_PROOFS(size_t in) FOR_PROOFS(uint64_t have) FOR_PROOFS(size_t to))
 PROMISE(
 	needs(to <= ZLIB_MOST + ZLIB_OVER && object(buffer, to + TOKEN_BYTES) && points(out, buffer + to))
 	needs(in >= 1 && in < READABLE_MOST && object(input, NEXT_BIT(in, have) / 8 + 11) && (have & 63) >= TOKEN_SCALE + 26 && right >= 26 && BITS_RIGHT(input, in, have, bits, right))
@@ -1758,7 +1764,7 @@ PROMISE(
 /* Add bytes above the bits which are left. All 61 bits are right then, but
  * those of incomplete bytes are not counted. */
 INLINE void
-fill(const uint8_t *input, size_t *in, uint64_t *bits, uint64_t *have)
+load_more(const uint8_t *input, size_t *in, uint64_t *bits, uint64_t *have)
 PROMISE(
 	needs(object(in, sizeof(*in)) && object(bits, sizeof(*bits)) && object(have, sizeof(*have)))
 	needs(*in >= 1 && *in < READABLE_MOST && (*have & 63) >= TOKEN_SCALE + 1 && object(input, *in + 8))
@@ -1774,10 +1780,10 @@ PROMISE(
 
 /* Where the input starts as a number for `in` */
 #define START(input) 0
-#define FILL() do { fill(input, &in, &bits, &have); BECAUSE(right = ALL_RIGHT); } while (0)
+#define FILL() do { load_more(input, &in, &bits, &have); BECAUSE(right = ALL_RIGHT); } while (0)
 #define LOOK_AT_TOKEN() (at = (uint32_t) bits & ((1 << TOKEN_BITS) - 1) << TOKEN_SCALE, entry = token_at(at))
 #define USE_TOKEN() \
-	if (!use_token(entry, bits, at, buffer, out, checked FOR_PROOFS(input) FOR_PROOFS(in) FOR_PROOFS(have) FOR_PROOFS(out - buffer))) { \
+	if (!use_token(entry, bits, at, buffer, out, checked FOR_SAYS(input) FOR_PROOFS(in) FOR_PROOFS(have) FOR_PROOFS(out - buffer))) { \
 		how = TOO_FAR; \
 		break; \
 	} \
@@ -1799,6 +1805,7 @@ PROMISE(
 	: [bits] "r"(bits), [mask] "i"(((1 << TOKEN_BITS) - 1) << TOKEN_SCALE), [tokens] "i"(tokens))
 /* V8 checks an address only once for loads which end at the same byte. */
 #define USE_TOKEN() \
+	zlib_says_token_here(input, entry, bits >> TOKEN_SCALE); \
 	if (STARTS_TOO_EARLY(entry)) { \
 		how = TOO_FAR; \
 		break; \
@@ -1845,7 +1852,7 @@ enum { FINE, AT_END, TOO_FAR };
  * codeword, read_symbol() finds that again. Proof: cases RARE_KIND:5 */
 INLINE unsigned
 read_rare(uint64_t *token, uint64_t *next, uint64_t *left, uint8_t *buffer, uint8_t *out, int checked, int *how
-	FOR_PROOFS(const uint8_t *input) FOR_PROOFS(size_t in) FOR_PROOFS(size_t to))
+	FOR_SAYS(const uint8_t *input) FOR_PROOFS(size_t in) FOR_PROOFS(size_t to))
 PROMISE(
 	needs(object(token, sizeof(*token)) && object(next, sizeof(*next)) && object(left, sizeof(*left)) && object(how, sizeof(*how)))
 	needs(to <= ZLIB_MOST + ZLIB_OVER && object(buffer, to + 258 + 63) && points(out, buffer + to))
@@ -1977,7 +1984,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	rare:
 		FILL();
 		const unsigned length = read_rare(&entry, &bits, &have, buffer, out, checked, &how
-			FOR_PROOFS(input) FOR_PROOFS(in) FOR_PROOFS(out - buffer));
+			FOR_SAYS(input) FOR_PROOFS(in) FOR_PROOFS(out - buffer));
 		if (!length)
 			break;
 		out += length;
@@ -2230,13 +2237,12 @@ PROMISE(
 		z->used = 0;
 		return GOES_ON;
 	}
-	const uint8_t *const in = INPUT(z, part) + z->at;
 	const size_t have = z->end - z->at;
 	zlib_says_from(z->at);
 	switch (z->state) {
 	case HEAD:
 		zlib_says_try();
-		zlib_says_header_here(in);
+		zlib_says_header_here(INPUT(z, part) + z->at);
 		if (have < 2) {
 			zlib_says_back();
 			return ZLIB_MORE;

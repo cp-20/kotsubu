@@ -272,6 +272,7 @@ zlib_says_need(int holds)
 #define SAID_READABLE(in, i, more) (SAID_NEAR(i) && object(in, SAID_BYTE(i) + 9 + (more)))
 #define SAID_NEAR(i) ((i) < 1ull << 45 && said.size < 1ull << 42 && (i) / 8 >= said.from && (i) / 8 - said.from <= ZLIB_MOST)
 
+#ifdef CBMC
 /* The bits of the data are the same, wherever a word starts. */
 static void
 word_behind(const uint8_t *in, uint64_t i, int n)
@@ -282,6 +283,7 @@ PROMISE(
 )
 {
 }
+#endif
 
 /* The proofs of single steps look at one word of the data: that from bit `said_at` on. */
 static uint64_t said_word, said_at;
@@ -289,6 +291,7 @@ static uint64_t said_word, said_at;
 #define SAID_REST(i) (said_word >> ((i) - said_at))
 #define LOOK_FROM(in, i) (said_at = (i), said_word = SAID_WORD(in, said_at))
 
+#ifdef CBMC
 /* Each bit of the word is that of the data. */
 static void
 said_bit(const uint8_t *in, uint64_t i)
@@ -299,6 +302,7 @@ PROMISE(
 )
 {
 }
+#endif
 
 /* The next n bits, the lowest one first. i goes behind them. */
 static int
