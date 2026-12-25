@@ -3,8 +3,7 @@
 The npm package includes the source archives, patches, wrapper and linker
 command for the separately loaded HEIC module in `dist/relink/`.
 It uses libheif 1.23.7 and libde265 1.1.3 under the GNU LGPL.
-The build removes libheif's optional JavaScript binding and keeps the HEVC
-deblocking and SAO filters. Read `dist/THIRD_PARTY.txt` for the notices.
+`native/complete/heic.patch` says what is changed in them. Read `dist/THIRD_PARTY.txt` for the notices.
 
 From `dist/relink/` on Linux with Emscripten 7.0.5, Bash, CMake, Ninja,
 GNU coreutils, patch and tar available, unpack the sources and build once.
@@ -26,9 +25,8 @@ bash native/complete/heic-link.sh
 cp new/heic.wasm new/heic.mjs ../wasm/
 ```
 
-The extraction stamps keep edited trees in place. If changing the build
-patches themselves, start with a new build directory and copy the original
-archives there. Restart Node.js or rebuild the Worker after replacing the
+Edited trees stay in place. But if you change `heic.patch`, the script unpacks both
+archives again. Restart Node.js or rebuild the Worker after replacing the
 module. No other codec needs to be relinked. The
 [project sources](https://github.com/cp-20/kotsubu) also include the
 wrapper and build scripts under `native/complete/`.

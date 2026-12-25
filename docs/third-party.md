@@ -15,7 +15,7 @@ This software is based in part on the work of the Independent JPEG Group.
 | `raster.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
 | `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/deps.sh), [conversion](../native/svg/font.mjs) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
-| `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources and changes](../native/complete/heic-deps.sh), [relinking instructions](relink.md) |
+| `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
 The builds also link runtime components of Emscripten. [A
 script](../native/notices.mjs) collects all notices from the pinned sources.
@@ -29,8 +29,9 @@ libavif](../native/complete/avif-memory.patch) selects an encoder mode that
 needs less of it. The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
-LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The [HEIC
-build](../native/complete/heic-deps.sh) changes its libraries, too. Pinned
+LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. [Another
+patch](../native/complete/heic.patch) corrects colors in libheif and libde265, and
+keeps their filters. Pinned
 archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the

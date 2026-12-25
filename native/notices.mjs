@@ -21,10 +21,11 @@ writeFileSync(join(out, "THIRD_PARTY.txt"), [
     `----- Additional image codecs -----
 
 HEIC uses libheif 1.23.7 and libde265 1.1.3, under the GNU LGPL.
-Local changes to libheif (2026-12-21): omit the optional Emscripten JS binding
-registration and retain the HEVC deblocking and SAO filters on Emscripten.
-The decoder is a separate module. See native/complete/heic-deps.sh, heic.cpp
-and heic-link.sh in the source archive to modify and relink it.
+Local changes (2026-12-25): native/complete/heic.patch corrects the quantizer for
+colors in libde265 and the video range in libheif, omits the optional Emscripten JS
+binding registration, and retains the HEVC deblocking and SAO filters on Emscripten.
+The decoder is a separate module. See heic-deps.sh, heic-link.sh and heic.cpp there
+to modify and relink it.
 The LGPL, GPL and library notices follow. No restriction on debugging
 changes to the LGPL libraries is intended.`,
     notice("TIFF 4.7.2", build, "tiff-4.7.2/LICENSE.md"),

@@ -15,37 +15,18 @@ fetch() {
         mv "$base.tar.gz.tmp" "$base.tar.gz"
     fi
     echo "$digest  $base.tar.gz" | sha256sum --check --status
-    if [[ ! -f "$base/.source-$digest" ]]; then
-        tar -xzf "$base.tar.gz"
-        touch "$base/.source-$digest"
-    fi
 }
 fetch libde265 1.1.3 554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
 fetch libheif 1.23.7 f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
-# libheif's Emscripten translation unit registers the entire Embind JS
-# API from heif.cc, even if linked as a static library. Use its C API only.
-file=libheif-1.23.7/libheif/api/libheif/heif.cc
-if grep -q '^#include "heif_emscripten.h"' "$file"; then
-    sed -i '/^#include "heif_emscripten.h"/d' "$file"
+changes=$here/complete/heic.patch
+stamp=.changed-$(sha256sum "$changes" | cut -c1-16)
+if [[ ! -f "$stamp" ]]; then
+    rm -rf .changed-* libde265-1.1.3 libheif-1.23.7
+    tar -xzf libde265-1.1.3.tar.gz
+    tar -xzf libheif-1.23.7.tar.gz
+    patch -s -f -F 0 -p1 < "$changes"
+    touch "$stamp"
 fi
-# Keep the normative HEVC in-loop filters, also on the auxiliary alpha
-# plane. Upstream disables both for JS speed. Do not start pthreads.
-decoder=libheif-1.23.7/libheif/plugins/decoder_libde265.cc
-if grep -q 'DE265_DECODER_PARAM_DISABLE_SAO' "$decoder"; then
-    patch --batch --fuzz=0 "$decoder" <<'PATCH'
---- decoder_libde265.cc
-+++ decoder_libde265.cc
-@@ -212,6 +212,2 @@
--#if defined(__EMSCRIPTEN__)
--  // Speed up decoding from JavaScript.
--  de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_DEBLOCKING, 1);
--  de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_SAO, 1);
--#else
-+#if !defined(__EMSCRIPTEN__)
-   int nThreads = (options->num_threads ? options->num_threads : 1);
-PATCH
-fi
-grep -q '^#if !defined(__EMSCRIPTEN__)' "$decoder"
 unset PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
 export EM_PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 export CMAKE_BUILD_PARALLEL_LEVEL=1 EMCC_CORES=1 BINARYEN_CORES=1
