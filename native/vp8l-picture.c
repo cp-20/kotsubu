@@ -279,6 +279,8 @@ PROMISE(
  * this may only happen so many times in the whole picture. Each line does it once at most for
  * each of its groups. No picture from the encoder of libwebp has more than 2,600 tiles. */
 #define MOST_AGAIN(p) (4096 + (p)->all / 1024)
+/* So many always have a slot. */
+enum { FEW_GROUPS = 320 };
 /* Proof: any-loads */
 static int
 groups_fit(const Vp8lPicture *p)
@@ -323,6 +325,16 @@ PROMISE(
 	COUNTS(i, g->count, whole(g->group))
 		g->group[i].slot = i < g->slots ? i : -1;
 	return 1;
+}
+
+/* Do the tables for a loop pay off? Those of a group take as long as so many pixels without them. */
+#ifndef WORTH_TABLES
+#define WORTH_TABLES 256
+#endif
+static int
+worth_loop(const Vp8lPicture *p)
+{
+	return p->all / WORTH_TABLES >= (p->groups.count <= FEW_GROUPS ? (uint32_t) p->groups.count : MOST_AGAIN(p));
 }
 
 /* A group has other colors than the style allows. */
@@ -424,6 +436,7 @@ PROMISE(
 	p->plain = plain;
 	p->constant = constant_of(codes);
 	const uint32_t next = b->at;
+	loops &= worth_loop(p);
 	const Style style = p->cache_bits ? COLORS_AND_CACHE : WHOLE_COLORS, green = p->cache_bits ? GREEN_AND_CACHE : ONLY_GREEN;
 	status = 413;
 	if (!reserve_tables(p, !loops ? SIMPLE : only_green(codes) ? green : style))

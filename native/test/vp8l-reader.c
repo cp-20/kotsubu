@@ -11,8 +11,12 @@
 
 static unsigned groups_room;
 #define GROUPS_ROOM ((int) groups_room)
+static unsigned worth_tables = 256;  /* pixels */
+#define WORTH_TABLES worth_tables
 #include "../vp8l-codes.h"
+#include "../vp8l-symbols.h"
 static long codes_read;              /* prefix codes */
+static long tables_built;            /* those of groups for a loop */
 
 static int
 counted_code(Vp8lBits *b, PrefixCode *c, int alphabet)
@@ -20,9 +24,17 @@ counted_code(Vp8lBits *b, PrefixCode *c, int alphabet)
 	codes_read++;
 	return read_prefix_code(b, c, alphabet);
 }
+static void
+counted_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near)
+{
+	tables_built++;
+	build_loop_tables(tables, style, bits, codes, near);
+}
 #define read_prefix_code counted_code
+#define build_loop_tables counted_tables
 #include "../vp8l-picture.c"
 #undef read_prefix_code
+#undef build_loop_tables
 #include "../vp8l-reader.c"
 #include "../alpha-reader.c"
 
@@ -130,7 +142,11 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	const int good = !!WebPDecodeBGRAInto(data, size, expected, row * h, row);
 	int status;
 	size_t stride;
+	const long tables = tables_built;
 	Vp8lReader *const r = vp8l_open(copy, size, w, h, VP8L_BGRA, &status);
+	/* A picture can turn out to need another kind of them. */
+	if (tables_built - tables > 2 * (long) w * h / (long) WORTH_TABLES)
+		fail("%s, %d x %d: %ld tables are too many for so few pixels", name, w, h, tables_built - tables);
 	const int looped = r && r->main->style != SIMPLE;
 	const long codes = codes_read;
 	for (int y = 0, count; !status && y < h; y += count) {
@@ -370,6 +386,8 @@ main(int argc, char **argv)
 		const Habits a = { .plain = some(3) == 0, .groups = 1 + some(some(4) ? 12 : 100), .reach = some(2) ? 40 : 1 + some(40),
 			.calm = some(2), .careful = some(3), .green = some(3) == 0 };
 		groups_room = 22000 * (1 + some(6));
+		/* Most loops also have to read small pictures. */
+		worth_tables = some(4) ? 1 : 256;
 		check_stream(w, h, &a);
 		check_levels(w, h, &a);
 		check_encoder(w, h, some(7));
