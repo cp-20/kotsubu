@@ -2,9 +2,8 @@
  *
  * Each code adds a string to the table: the string of the code before it,
  * and the first pixel of its own. These pixels follow each other in the
- * output. So an entry is the place where it starts there, and it ends
- * with the pixel where the next entry starts. The strings of the single
- * colors are in front of the pixels. */
+ * output. So an entry is the place where it starts there, and its size. The
+ * strings of the single colors are in front of the pixels. */
 #pragma once
 #include <stddef.h>
 #include <string.h>
@@ -27,14 +26,15 @@ enum {
 	LZW_FRONT = 256 + LZW_SHORT,
 	LZW_FLAT = 4096,
 	LZW_FILLED = LZW_FLAT + 255, /* the most bytes of joined sub-blocks */
-	/* A color c has the entries 2c and 2c + 1, so that it ends where it
-	 * starts. The other codes follow them. */
-	LZW_STRINGS = LZW_CODES + LZW_CODES / 2 + 1,
-	LZW_UNUSED = LZW_STRINGS,   /* entries for the codes after a full table */
+	LZW_UNUSED = LZW_CODES + 1, /* entries for the codes after a full table */
+	LZW_STRINGS = LZW_UNUSED + LZW_BATCH,
 	LZW_PIXELS = 1 << 26,
 };
 
-static uint32_t lzw_table[LZW_STRINGS + LZW_BATCH] __attribute__((aligned(16)));
+/* The low half of an entry is its place, and the high half is the number of pixels. A single
+ * load of both takes less time. */
+static uint64_t lzw_table[LZW_STRINGS] __attribute__((aligned(16)));
+#define LZW_ENTRY(place, size) ((uint64_t) (size) << 32 | (place))
 static uint8_t lzw_flat[LZW_FILLED + 16];
 
 typedef struct {
@@ -48,7 +48,8 @@ typedef struct {
 
 /* What the proofs have to know */
 anything(any_string);
-#define LZW_TABLE(end) whichever(any_string, LZW_STRINGS, lzw_table[any_string] <= (end) + LZW_REACH)
+#define LZW_INSIDE(entry, end) ((uint32_t) (entry) <= (end) + LZW_REACH && (entry) >> 32 <= (end) + LZW_REACH + 1 - (uint32_t) (entry))
+#define LZW_TABLE(end) whichever(any_string, LZW_STRINGS, LZW_INSIDE(lzw_table[any_string], end))
 #define LZW_STATE(z) ((z)->first >= 2 && (z)->first <= LZW_BITS && (z)->clear == 1u << ((z)->first - 1) && \
 	(z)->w >= 2 && (z)->w <= LZW_BITS && (z)->n > (z)->clear && (z)->n <= 1u << (z)->w && \
 	(z)->size <= LZW_FILLED && (z)->bit <= 8 * (z)->size && \
@@ -141,18 +142,16 @@ PROMISE(
 	for (unsigned c = 0; c < clear; c++)
 	LOOP(
 		writes(c, whole(lzw_table))
-		keeps(c <= clear && whichever(any_string, LZW_STRINGS, lzw_table[any_string] <= 255))
+		keeps(c <= clear && whichever(any_string, LZW_STRINGS, (uint32_t) lzw_table[any_string] <= 255 && lzw_table[any_string] >> 32 <= 1))
 		lessens(clear - c)
 	)
-		lzw_table[2 * c] = lzw_table[2 * c + 1] = c & 255;
+		lzw_table[c] = LZW_ENTRY(c & 255, 1);
 }
 
-/* In promises: codes times four, or the places of their entries in the table,
- * which has four bytes for each */
-#define LZW_FOURFOLD(x, most) ((uint16_t) (x) % 4 == 0 && (uint16_t) (x) <= 4 * (most))
-#define LZW_ALL(v, most) (LZW_FOURFOLD((v).h[0], most) && LZW_FOURFOLD((v).h[1], most) && LZW_FOURFOLD((v).h[2], most) && \
-	LZW_FOURFOLD((v).h[3], most) && LZW_FOURFOLD((v).h[4], most) && LZW_FOURFOLD((v).h[5], most) && LZW_FOURFOLD((v).h[6], most) && \
-	LZW_FOURFOLD((v).h[7], most))
+/* In promises: numbers of codes, times so much */
+#define LZW_TIMES(x, n) ((uint16_t) (x) % (n) == 0 && (uint16_t) (x) <= (n) * (LZW_CODES - 1))
+#define LZW_ALL(v, n) (LZW_TIMES((v).h[0], n) && LZW_TIMES((v).h[1], n) && LZW_TIMES((v).h[2], n) && LZW_TIMES((v).h[3], n) && \
+	LZW_TIMES((v).h[4], n) && LZW_TIMES((v).h[5], n) && LZW_TIMES((v).h[6], n) && LZW_TIMES((v).h[7], n))
 
 /* The next eight codes, times four. Proof: values */
 INLINE vec
@@ -160,7 +159,7 @@ lzw_codes(const uint8_t *p, vec pick0, vec pick1, vec scale0, vec scale1, unsign
 PROMISE(
 	needs(object(p, 16) && w >= 2 && w <= LZW_BITS)
 	writes()
-	gives(LZW_ALL(returned, LZW_CODES - 1))
+	gives(LZW_ALL(returned, 4))
 )
 {
 	const vec bytes = wasm_v128_load(p), mask = wasm_i32x4_splat(((1 << w) - 1) << 2);
@@ -169,34 +168,42 @@ PROMISE(
 	return wasm_u16x8_narrow_i32x4(wasm_v128_and(wasm_u32x4_shr(a, 5), mask), wasm_v128_and(wasm_u32x4_shr(b, 5), mask));
 }
 
-/* Proof: values */
+/* Where the entries of these codes are in the table. Proof: values */
 INLINE vec
-lzw_entries(vec codes, unsigned clear)
+lzw_places(vec codes)
 PROMISE(
-	needs(LZW_ALL(codes, LZW_CODES - 1) && clear <= LZW_CODES / 2)
+	needs(LZW_ALL(codes, 4))
 	writes()
-	gives(LZW_ALL(returned, LZW_STRINGS - 2))
+	gives(LZW_ALL(returned, sizeof(*lzw_table)))
 )
 {
-	return wasm_i16x8_add(codes, wasm_u16x8_min(codes, wasm_i16x8_splat(clear << 2)));
+	return wasm_i16x8_shl(codes, 1);
 }
 
-/* An entry of the table, four times whose number is given. Proof: choose */
-INLINE uint32_t
-lzw_string(const uint32_t *string, unsigned place, uint32_t end)
+/* The entry at this place of the table. Proof: choose */
+INLINE uint64_t
+lzw_string(unsigned place, uint32_t end)
 PROMISE(
-	needs(end <= LZW_FRONT + LZW_PIXELS && object(string, sizeof(uint32_t) * LZW_STRINGS))
-	needs(whichever(any_string, LZW_STRINGS, string[any_string] <= end + LZW_REACH))
-	needs(place % 4 == 0 && place < 4 * LZW_STRINGS && choose(any_string, place / 4))
+	needs(end <= LZW_FRONT + LZW_PIXELS)
+	needs(LZW_TABLE(end))
+	needs(place % sizeof(*lzw_table) == 0 && place < sizeof(*lzw_table) * LZW_STRINGS && choose(any_string, place / sizeof(*lzw_table)))
 	writes()
-	gives(returned <= end + LZW_REACH)
+	gives(LZW_INSIDE(returned, end))
 )
 {
 	(void) end;
-	return *(const uint32_t *) ((const char *) string + place);
+	const uint64_t *const entry = (const uint64_t *) ((const char *) lzw_table + place);
+#ifdef CBMC
+	/* The solver would compare all of the table to find out that these are the same. */
+	__CPROVER_assert(entry == &lzw_table[any_string], "the promise is about this entry");
+	return lzw_table[any_string];
+#else
+	return *entry;
+#endif
 }
 
-/* Copy the rest of a long string. Its first bytes are there already. */
+/* Copy the rest of a long string. Its first bytes are there already. Most end within 128 bytes,
+ * and the last 64 don't depend on the size of those. */
 INLINE void
 lzw_copy(uint8_t *out, uint32_t to, uint32_t from, uint32_t size, uint32_t end)
 PROMISE(
@@ -207,15 +214,23 @@ PROMISE(
 {
 	(void) end;
 #define COPY(i) wasm_v128_store(out + to + (i), wasm_v128_load(out + from + (i)))
+#define COPY_64(i) do { \
+	COPY(i); \
+	COPY((i) + 16); \
+	COPY((i) + 32); \
+	COPY((i) + 48); \
+} while (0)
 	COPY(32);
 	COPY(48);
+	if (size <= 64)
+		return;
+	uint32_t i = 64;
 	_Pragma("clang loop unroll(disable)")
-	for (uint32_t i = 64; __builtin_expect(i < size, 0); i += 32)
-	LOOP(writes(i, whole(out)) keeps(i >= 64 && i <= size + 64) lessens(size + 64 - i))
-	{
-		COPY(i);
-		COPY(i + 16);
-	}
+	for (; __builtin_expect(i < size - 64, 0); i += 64)
+	LOOP(writes(i, whole(out)) keeps(i >= 64 && i <= size) lessens(size - i))
+		COPY_64(i);
+	COPY_64(size - 64);
+#undef COPY_64
 #undef COPY
 }
 
@@ -234,7 +249,7 @@ PROMISE(
 	const uint32_t end = z->end;
 	const unsigned full = z->n == LZW_CODES, step = full ? 0 : LZW_BATCH, w = z->w, clear = z->clear, shift = z->bit % 8;
 	uint32_t to = z->to;
-	unsigned at = z->bit / 8, entry = full ? LZW_UNUSED : z->clear + z->n + 1, done = 0, unread = 0;
+	unsigned at = z->bit / 8, entry = full ? LZW_UNUSED : z->n + 1, done = 0, unread = 0;
 	uint8_t picks[32];
 	uint32_t scales[8];
 	uint16_t batch[LZW_BATCH];
@@ -251,7 +266,7 @@ PROMISE(
 #define EXTRACT() do { \
 	const vec code_ = lzw_codes(lzw_flat + at, pick0, pick1, scale0, scale1, w); \
 	special = wasm_v128_or(wasm_i16x8_gt(code_, limit), wasm_i16x8_eq(wasm_v128_andnot(code_, four), first)); \
-	index = lzw_entries(code_, clear); \
+	index = lzw_places(code_); \
 	IN_ORDER(special); \
 	IN_ORDER(index); \
 } while (0)
@@ -261,8 +276,8 @@ PROMISE(
 		writes(at, to, entry, done, unread, batches, limit, special, index, whole(batch), whole(lzw_table), whole(out))
 		keeps(batches >= 1 && batches <= entered(batches) && at >= entered(at) && at <= z->size && batches * w <= z->size - at)
 		keeps(at + batches * w == entered(at) + entered(batches) * w)
-		keeps(to >= entered(to) && to <= end + LZW_REACH && unread == 0 && LZW_ALL(index, LZW_STRINGS - 2) && LZW_TABLE(end))
-		keeps(full ? entry == LZW_UNUSED : entry == z->clear + z->n + 1 + done && done <= LZW_CODES && z->n + done + LZW_BATCH * batches <= 1u << w)
+		keeps(to >= entered(to) && to <= end + LZW_REACH && unread == 0 && LZW_ALL(index, sizeof(*lzw_table)) && LZW_TABLE(end))
+		keeps(full ? entry == LZW_UNUSED : entry == z->n + 1 + done && done <= LZW_CODES && z->n + done + LZW_BATCH * batches <= 1u << w)
 		lessens(batches)
 	)
 	{
@@ -279,10 +294,9 @@ PROMISE(
 		/* The first pixel is also stored behind the string, for a
 		 * code which repeats it. */
 #define CODE(k) do { \
-	lzw_table[entry + (k)] = to; \
-	const unsigned c_ = batch[k]; \
-	const uint32_t from_ = lzw_string(lzw_table, c_, end); \
-	uint32_t size_ = lzw_string(lzw_table, c_ + 4, end) - from_ + 1; \
+	const uint64_t string_ = lzw_string(batch[k], end); \
+	const uint32_t from_ = string_; \
+	uint32_t size_ = string_ >> 32; \
 	IN_ORDER(size_); \
 	vec second_ = wasm_v128_load(out + from_ + 16); \
 	IN_ORDER(second_); \
@@ -297,6 +311,7 @@ PROMISE(
 		} \
 		lzw_copy(out, to, from_, size_, end); \
 	} \
+	lzw_table[entry + (k)] = LZW_ENTRY(to, size_ + 1); \
 	to += size_; \
 	wasm_v128_store8_lane(out + to, start_, 0); \
 } while (0)
@@ -355,23 +370,25 @@ PROMISE(
 			return 1;
 		if (code > z->n)
 			return -1;
+		unsigned entry = LZW_UNUSED;
 		if (z->n < LZW_CODES) {
-			lzw_table[clear + ++z->n] = z->to;
+			entry = ++z->n;
 			if (z->n >> width && width < LZW_BITS)
 				z->w++;
 		}
-		const unsigned entry = 4 * (code + (code < clear ? code : clear));
-		const uint32_t from = lzw_string(lzw_table, entry, z->end), last = lzw_string(lzw_table, entry + 4, z->end), left = z->end - z->to;
+		const uint64_t string = lzw_string(sizeof(*lzw_table) * code, z->end);
+		const uint32_t from = string, all = string >> 32, left = z->end - z->to;
 		/* A string always starts in front of the next pixel. This is what
 		 * makes sure of it. */
 		if (from > z->to)
 			return -1;
-		const uint32_t size = last - from < left ? last - from + 1 : left;
+		const uint32_t size = all < left ? all : left;
 		uint8_t *const next = out + z->to;
 		for (uint32_t k = 0; k < size; k++)
 		COUNTS(k, size, whole(out))
 			next[k] = out[from + k];
 		next[size] = out[from];
+		lzw_table[entry] = LZW_ENTRY(z->to, size + 1);
 		z->to += size;
 		/* The next batch starts here. */
 		if (z->w != width)
