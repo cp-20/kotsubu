@@ -579,7 +579,11 @@ resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int o
 #elif defined(CANVAS)
 #include "../areas.c"
 #include "../lanczos.c"
+#include "../marks.c"
+/* The proofs look at the marks instead of the rectangle around them. */
+#define marked_rect(...) ((Rect) { 0 })
 #include "../shrink.c"
+#undef marked_rect
 
 PROVE void
 shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int columns, int rows, Rect *changed)
@@ -587,13 +591,11 @@ shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int column
 	*changed = copy_update(src, w, (Rect) { x, y, columns, rows }, canvas);
 }
 
-/* A part of row y, from two rows with w pixels */
+/* A part of a row, from two rows with w pixels */
 PROVE void
-shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, int y, Rect *changed)
+shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
 {
-	Changes c = no_changes();
-	halve_canvas_row(rows, w, dst, x, end, y, &c);
-	*changed = bounds(&c, w / 2, y + 1);
+	halve_canvas_row(rows, w, dst, x, end, marks);
 }
 
 PROVE void
@@ -604,22 +606,23 @@ shrink_add(const uint32_t *a, int next, const int16_t *weight, int16_t *sums, in
 
 /* across and down are the sums of the weights of columns and rows. */
 PROVE void
-shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32_t *dst, int x, int end, int y, Rect *changed)
+shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32_t *dst, int x, int end, uint16_t *marks)
 {
 	const Shrink s = { .sums = sums, .columns = pairs, .column_pairs = each, .across = across, .out_w = end };
-	Changes c = no_changes();
-	average_canvas_row(&s, down, dst, x, end, y, &c);
-	*changed = bounds(&c, end, y + 1);
+	average_canvas_row(&s, down, dst, x, end, marks);
 }
 
 /* The averages of areas for the part of an opaque picture that has changed */
 PROVE int
-shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, int x, int y, int columns, int rows, Rect *changed)
+shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed)
 {
 	all_free();
 	Shrink *s = shrink_new(w, h, out_w, out_h, 0);
-	if (s)
-		*changed = shrink_update(s, src, (Rect) { x, y, columns, rows }, canvas);
-	return !!s;
+	if (!s)
+		return 0;
+	shrink_update(s, src, *r, marks, canvas);
+	for (int i = 0; i < out_h * MARK_WORDS(out_w); i++)
+		changed[i] = s->marks[i];
+	return 1;
 }
 #endif

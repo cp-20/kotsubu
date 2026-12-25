@@ -36,7 +36,7 @@ WEIGHT = 'At least one source pixel is below a new one.'
 WHOLE = 'This only prepares numbers, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and png.c.'
 DAMAGED = 'There is no such filter. The file is damaged then, and nobody gets the pixels.'
 VECTORS = 'The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.'
-BEHIND = 'The compiler makes slower steps for a row that is copied to a place less than 16 bytes behind it. Nobody does that.'
+GROUPS = 'Rows with less than one whole group of pixels go another way.'
 NEVER = [
     ('direct_row chained_row sample_row table_row hide_key place_row join_indices is_opaque copy_alpha', 'True: (i32.le_s * (i32.const 0))', PIXEL),
     ('paeth_rows sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices', 'False: (i32.gt_s * (i32.const 0))', PIXEL),
@@ -49,16 +49,15 @@ NEVER = [
     ('resize_new resize_rows resize_frame resize_areas add_group area_pairs shrink_new shrink_update shrink_areas', '*', WHOLE),
     ('row_kind', 'True: (i32.ge_u *', VECTORS),
     ('copy_alpha', 'False: (i32.le_u (local.get *) (i32.const 16))', VECTORS),
-    ('copy_row', 'True: (i32.gt_u (i32.sub *) (i32.const -16))', BEHIND),
-    ('copy_row', 'False: (i32.lt_u (i32.sub * (block *', BEHIND),
-    ('copy_row', 'False: (local.tee * (i32.and * (i32.const 7)))', BEHIND),
+    ('restore_groups restore_indices', 'False: (i32.gt_s (local.get *) (i32.const 0))', GROUPS),
+    ('draw_indices', 'True: (i32.le_s (local.get *) (i32.const 0))', GROUPS),
+    ('marks_join', 'False: (i32.gt_s (local.get *) (i32.const 0))', 'Nobody joins no rows.'),
     ('join_indices', 'True: (i32.gt_u *', 'All rows are in the plane.'),
     ('join_indices', 'False: (i32.le_u *', 'All rows are in the plane.'),
     ('place_row', 'False: (i32.ne * (i32.const 1))', 'Rows whose pixels stay next to each other are copied at once.'),
     ('average_canvas_row', 'True: (local.*', WEIGHT),
     ('average_canvas_row', 'False: (i32.gt_s *', WEIGHT),
     ('average_canvas_row', 'True: (i32.le_s *', PIXEL),
-    ('shrink_half', 'True: (i32.lt_s *', 'Rows have numbers from 0 on.'),
     ('large_edges large_errors', '*', 'A macroblock has 2 or 4 blocks in a row.'),
     ('lossy_visible', 'True: (i32.l?_s * (i32.const 0))', 'A macroblock has at least one pixel.'),
     ('add_many_columns', 'False: *', 'Two other functions are for one or two vectors.'),
@@ -1245,10 +1244,10 @@ def gif_indices(execute, groups, transparent, same):
             yield marks, marks_of(list(zip(new, m.old))[16 * i:16 * i + 16])
 
 
-@proof('MARKS', *((rows, *words) for rows in (1, 2, 3) for words in ((0, 1), (1, 6), (0, 8), (2, 11), (0, 17))))
-def marks_join(execute, rows, start, end):
+@proof('MARKS', *((rows, end + 1, start, end) for rows in (1, 2, 3, 5, 6, 8, 9, 11) for start, end in ((0, 1), (1, 6), (0, 8), (2, 11), (0, 17), (2, 2))),
+       *((rows, 1, 0, 1) for rows in (1, 3, 4, 5, 8, 11, 12, 15)))
+def marks_join(execute, rows, stride, start, end):
     """marks.c: a mark in any of the rows. Other words stay as they are."""
-    stride = end + 1
     def prepare(m):
         m.rows = [samples(m, f'x{y}_', IN + 2 * y * stride, end, 16) for y in range(rows)]
         m.old = samples(m, 'old', OUT, end, 16)
@@ -1585,6 +1584,21 @@ def pixel_of(x):
     return z3.Concat(*reversed(x))
 
 
+def words_of_marks(pairs):
+    """The marks of a row with these new and old pixels"""
+    same = (z3.BitVecVal(0, 32),) * 2
+    pairs = [*pairs]
+    pairs += [same] * (-len(pairs) % 16)
+    return [marks_of(pairs[i:i + 16]) for i in range(0, len(pairs), 16)]
+
+
+def more_marks(m, x, pairs):
+    """The marks for pixels from x on come to those that are there."""
+    before = [(z3.BitVecVal(0, 32),) * 2] * x
+    for result, old, new in zip(m.read(LAST, len(m.marks), 16), m.marks, words_of_marks([*before, *pairs])):
+        yield result, old | new
+
+
 @proof('CANVAS', (0, 0, 9, 1), (1, 0, 6, 2), (2, 1, 3, 2), (0, 1, 4, 1), (0, 0, 0, 0), (3, 1, 0, 2))
 def shrink_copy(execute, x, y, columns, rows):
     w, h = 9, 3
@@ -1602,7 +1616,7 @@ def shrink_copy(execute, x, y, columns, rows):
 def shrink_half(execute, x, end):
     """The mean color of the opaque ones of four pixels, and their share. Both
     are the nearest numbers."""
-    w, y = 2 * end + 2, 7
+    w = 2 * end + 2
     def prepare(m):
         m.seen, m.pixels = [], []
         for name, start in (('a', IN), ('b', IN + 4 * w)):
@@ -1613,7 +1627,8 @@ def shrink_half(execute, x, end):
             m.seen.append(seen)
             m.pixels.append(pixels)
         m.old = samples(m, 'old', OUT + 4 * x, end - x, 32)
-        return IN, w, OUT, x, end, y, LAST
+        m.marks = samples(m, 'mark', LAST, (end + 15) // 16, 16)
+        return IN, w, OUT, x, end, LAST
     for m in execute(prepare):
         out = m.read(OUT + 4 * x, end - x, 32)
         for i, result in enumerate(out):
@@ -1625,7 +1640,7 @@ def shrink_half(execute, x, end):
                 yield z3.If(count == 0, color == 0, z3.And(-count <= 2 * distance, 2 * distance <= count))
             distance = 4 * alpha - 255 * count
             yield z3.And(-2 <= distance, distance <= 2)
-        yield from surrounding(m.read(LAST, 4, 32), [(x + i, y, a != b) for i, (a, b) in enumerate(zip(out, m.old))])
+        yield from more_marks(m, x, zip(out, m.old))
 
 
 @proof('CANVAS', (0,), (1,))
@@ -1647,12 +1662,12 @@ def shrink_add(execute, first):
 @relies('test/weights.c', 'if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))')
 def shrink_finish(execute, each, x, end):
     """Like resize_finish(), for some pixels of a row"""
-    y = 5
     def prepare(m):
         m.table = pairs_of(m, each, padded(end), False)
         m.sums = [m.unknown(f'sum{i}', 16) for i in range(4 * (2 * each + 6))]
         m.write(IN, [value ^ TOP for value in m.sums], 16)
         m.old = samples(m, 'old', OUT + 4 * x, end - x, 32)
+        m.marks = samples(m, 'mark', LAST, (end + 15) // 16, 16)
         m.down, m.across = z3.ZeroExt(23, m.unknown('down', 9)), z3.Sum(m.weights)
         m.assumed = [m.down >= 1, m.down <= OPAQUE_MOST, m.across >= 1, m.across <= 1 << 14]
         m.assumed += [whole(value) <= (255 * m.down if i % 4 == 3 else whole(m.sums[i | 3])) for i, value in enumerate(m.sums)]
@@ -1664,31 +1679,36 @@ def shrink_finish(execute, each, x, end):
                 chosen.update({f'sum{i + c}': random.choice((0, alpha, random.randint(0, alpha))) for c in range(3)}, **{f'sum{i + 3}': alpha})
             return chosen
         m.choose = choose
-        return IN, ABOVE, each, m.across, m.down, OUT, x, end, y, LAST
+        return IN, ABOVE, each, m.across, m.down, OUT, x, end, LAST
     for m in execute(prepare):
         for i in range(x, end):
             out = m.read(OUT + 4 * i, 4)
             sums = [Weighted([(weight, whole(m.sums[4 * at + c])) for weight, at in m.table[i]], 1 << 14) for c in range(4)]
             all = Weighted([(weight, m.down) for weight, _ in m.table[i]], 1 << 14)
             yield from mean_color(out, Near(out[3], Real([(1, Share(1, sums[3], all, 255))]), CLOSE), sums[:3], sums[3])
-        yield from surrounding(m.read(LAST, 4, 32), [(x + i, y, new != old) for i, (new, old) in enumerate(zip(m.read(OUT + 4 * x, end - x, 32), m.old))])
+        yield from more_marks(m, x, zip(m.read(OUT + 4 * x, end - x, 32), m.old))
 
 
-@proof('CANVAS', (5, 3, 3, 2, 0, 0, 5, 3), (13, 4, 11, 3, 6, 1, 2, 1), (7, 5, 6, 2, 6, 4, 1, 1))
+@proof('CANVAS', (5, 3, 3, 2, 0, 0, 5, 3), (13, 4, 11, 3, 6, 1, 2, 1), (7, 5, 6, 2, 6, 4, 1, 1), (39, 2, 27, 1, 36, 1, 2, 1), (39, 1, 20, 1, 0, 0, 3, 1))
 def shrink_areas(execute, w, h, new_w, new_h, x, y, columns, rows):
-    """All new pixels which are at least partly above the changed rectangle, and
-    up to three more, which make their number a multiple of four."""
+    """All new pixels which are at least partly above 16 pixels with a mark, and
+    more on both sides, which make their columns multiples of four. The marks
+    are those of a rectangle."""
+    words, new_words = (w + 15) // 16, (new_w + 15) // 16
+    marked = [any(16 * i <= j < 16 * i + 16 for j in range(x, x + columns)) for i in range(words)]
     def prepare(m):
         m.pixels = samples(m, 'x', IN, 4 * w * h, margin=16)
         m.write(IN, [z3.BitVecVal(255, 8) if i % 4 == 3 else value for i, value in enumerate(m.pixels)])
         m.old = samples(m, 'old', OUT, new_w * new_h, 32)
         m.scratch(LAST + 16, 0x4000)
         m.scratch(LAST, 0x4000)
-        return IN, OUT, w, h, new_w, new_h, x, y, columns, rows, MORE
-    touched = lambda i, source, new, start, count: any(share_of_area(i, j, source, new) for j in range(start, start + count))
-    first = next(i for i in range(new_w) if touched(i, w, new_w, x, columns)) // 4 * 4
-    places = [(i, k) for k in range(new_h) for i in range(first, new_w) if touched(k, h, new_h, y, rows) and
-              any(touched(more, w, new_w, x, columns) for more in range(i, new_w))]
+        bits = [sum(1 << i for i in range(16) if x <= 16 * word + i < x + columns) for word in range(words)]
+        m.write(MORE, [z3.BitVecVal(value, 32) for value in (x, y, columns, rows)], 32)
+        m.write(ABOVE, [z3.BitVecVal(value if y <= k < y + rows else 0, 16) for k in range(h) for value in bits], 16)
+        return IN, OUT, w, h, new_w, new_h, MORE, ABOVE, MORE + 16
+    above = [any(share_of_area(i, j, w, new_w) for j in range(w) if marked[j // 16]) for i in range(new_w)]
+    places = [(i, k) for k in range(new_h) for i in range(new_w)
+              if any(share_of_area(k, j, h, new_h) for j in range(y, y + rows)) and any(above[i // 4 * 4:i // 4 * 4 + 4])]
     for m in execute(prepare):
         yield m.returned, z3.BitVecVal(1, 32)
         whole_out = m.read(OUT, new_w * new_h, 32)
@@ -1702,7 +1722,10 @@ def shrink_areas(execute, w, h, new_w, new_h, x, y, columns, rows):
             for c in range(3):
                 yield Near(out[c], Real([(a * b, whole(m.pixels[4 * (row * w + j) + c])) for j, a in across for row, b in down]), CLOSE)
             yield out[3], z3.BitVecVal(255, 8)
-        yield from surrounding(m.read(MORE, 4, 32), [(i, k, whole_out[k * new_w + i] != m.old[k * new_w + i]) for i, k in places])
+        changed = m.read(MORE + 16, new_h * new_words, 16)
+        for k in range(new_h):
+            pairs = [(whole_out[k * new_w + i], m.old[k * new_w + i]) if (i, k) in places else (z3.BitVecVal(0, 32),) * 2 for i in range(new_w)]
+            yield from zip(changed[k * new_words:], words_of_marks(pairs))
 
 
 # ---- Resizer for planes: planes.c ----
