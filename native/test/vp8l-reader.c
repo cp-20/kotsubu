@@ -251,6 +251,9 @@ check_stream(int w, int h, const Habits *a)
 	put(h - 1, 14);
 	put(some(2), 4);
 	put_stream(w, h, a);
+	/* WebPGetInfo() refuses less than 12 bytes, even if they are a picture. */
+	while (bits < 12 * 8)
+		put(0, 8);
 	careful = a->careful;
 	check("random", file, bits / 8, 0, 0);
 }
