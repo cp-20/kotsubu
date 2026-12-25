@@ -100,6 +100,14 @@
 #define anything(i) _Static_assert(1, "only for the proofs")
 #endif
 
+/* The value at p. In a proof with "any-loads" it is any one, if it can be read. That is
+ * enough for tables whose contents a function doesn't trust anyway, and much faster. */
+#if defined(CBMC) && defined(ANY_LOADS)
+#define any_at(p) ({ __typeof__(*(p)) v_; __CPROVER_assert(__CPROVER_r_ok(p, sizeof(*(p))), "all bytes of a load can be read"); v_; })
+#else
+#define any_at(p) (*(p))
+#endif
+
 /* A loop that counts i up to a limit, and also writes to other places */
 #define COUNTS(i, limit, ...) LOOP( \
 	writes(i, ##__VA_ARGS__) \

@@ -123,8 +123,7 @@ wasm_v128_load64_zero(const void *p)
 static inline v128_t
 wasm_v128_load32_lane(const void *p, v128_t v, int i)
 {
-	v.w[i & 3] = ((const Loose32 *) p)->v;
-	return v;
+	return LOADED(p, 4, ({ v.w[i & 3] = ((const Loose32 *) p)->v; v; }));
 }
 
 static inline v128_t
@@ -279,6 +278,12 @@ wasm_u16x8_add_sat(v128_t a, v128_t b)
 		const uint32_t v = (uint16_t) a.h[i] + (uint32_t) (uint16_t) b.h[i];
 		(int16_t) (uint16_t) (v < 65535 ? v : 65535);
 	}));
+}
+
+static inline v128_t
+wasm_u8x16_shr(v128_t a, uint32_t bits)
+{
+	return EACH(16, b, (uint8_t) (a.b[i] >> (bits & 7)));
 }
 
 static inline v128_t
@@ -460,6 +465,15 @@ static inline int
 wasm_i32x4_all_true(v128_t v)
 {
 	return v.w[0] && v.w[1] && v.w[2] && v.w[3];
+}
+
+static inline int
+wasm_i8x16_all_true(v128_t v)
+{
+#define SOME(i) (v.b[i] != 0)
+	return SOME(0) && SOME(1) && SOME(2) && SOME(3) && SOME(4) && SOME(5) && SOME(6) && SOME(7)
+		&& SOME(8) && SOME(9) && SOME(10) && SOME(11) && SOME(12) && SOME(13) && SOME(14) && SOME(15);
+#undef SOME
 }
 
 static inline v128_t
@@ -824,6 +838,12 @@ static inline v128_t
 wasm_i64x2_add(v128_t a, v128_t b)
 {
 	return EACH(2, l, a.l[i] + b.l[i]);
+}
+
+static inline v128_t
+wasm_i64x2_shl(v128_t a, uint32_t bits)
+{
+	return EACH(2, l, a.l[i] << (bits & 63));
 }
 
 static inline v128_t
