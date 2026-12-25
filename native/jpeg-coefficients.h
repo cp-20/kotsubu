@@ -416,7 +416,7 @@ PROMISE(
 	SLOT_BYTE(from, g), SLOT_BYTE(from, h), SLOT_BYTE(from, i), SLOT_BYTE(from, j), SLOT_BYTE(from, k), SLOT_BYTE(from, l), \
 	SLOT_BYTE(from, m), SLOT_BYTE(from, n), SLOT_BYTE(from, o), SLOT_BYTE(from, p))
 /* 16 coefficients, of which those from 16 * i on are in v[i] */
-#define SLOT_PART(i, ...) wasm_i8x16_swizzle(v[i], SLOT_ORDER(i, __VA_ARGS__))
+#define SLOT_PART(i, ...) pick(v[i], SLOT_ORDER(i, __VA_ARGS__))
 #define SLOT_STORE(out, bytes) ({ const vec b_ = bytes; wasm_v128_store(out, wasm_i16x8_extend_low_i8x16(b_)); \
 	wasm_v128_store((out) + 8, wasm_i16x8_extend_high_i8x16(b_)); })
 
@@ -429,7 +429,7 @@ PROMISE(
 )
 {
 	if (scale == 1)
-		wasm_v128_store64_lane(out, wasm_i16x8_extend_low_i8x16(wasm_i8x16_swizzle(v[0], KEPT8(15, 13, 14, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1))), 0);
+		wasm_v128_store64_lane(out, wasm_i16x8_extend_low_i8x16(pick(v[0], KEPT8(15, 13, 14, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1))), 0);
 	else if (scale == 2) {
 #define ALL(f, i) f(i, 0, 2, 3, 9, 1, 4, 8, 11, 5, 7, 12, 18, 6, 13, 17, 24)
 		SLOT_STORE(out, wasm_v128_or(ALL(SLOT_PART, 0), ALL(SLOT_PART, 1)));
