@@ -12,7 +12,6 @@ This software is based in part on the work of the Independent JPEG Group.
 | Module | Components | Where to inspect the source and terms |
 | --- | --- | --- |
 | `raster.wasm`, both entries | libwebp 1.6.0, libjpeg-turbo 3.1.3 | [Pinned archives](../native/deps.sh), [WebP copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS), [JPEG licenses](../licenses/libjpeg-turbo/LICENSE.md) and [IJG README](../licenses/libjpeg-turbo/README.ijg) |
-| `raster.wasm` | zlib-ng 2.3.3 | [Core build](../native/deps.sh) |
 | `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/deps.sh), [conversion](../native/svg/font.mjs) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources and changes](../native/complete/heic-deps.sh), [relinking instructions](relink.md) |
@@ -32,15 +31,16 @@ encoder mode that needs less of it. The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
 LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The native build
-also adjusts SIMD detection, the checksums of zlib-ng and the HEIC build. Pinned
-archives and SHA-256 checks make the starting sources identifiable.
+also adjusts SIMD detection and the HEIC build. Pinned archives and SHA-256
+checks make the starting sources identifiable.
 
 The readers for GIF, PNG, JPEG, TIFF, BMP and animations, the SVG renderer, the
 resizers and the encoders for JPEG and PNG files and for lossy and lossless
 WebP pictures are new code under Kotsubu's license.
 libjpeg-turbo reads the files that the reader for JPEG leaves to it, such as
-those with arithmetic coding. Tests compare the reader for TIFF files with
-[libtiff](../native/complete/tiff-deps.sh), which isn't in any module.
+those with arithmetic coding. Tests also compare the readers and writers with
+[libpng, zlib-ng](../native/deps.sh) and [libtiff](../native/complete/tiff-deps.sh),
+which aren't in any module.
 
 ## HEIC
 
