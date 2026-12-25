@@ -6,9 +6,10 @@
 import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, low8, many, meanColor, sameExcept, samples, signed, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, cosine } from "./reals.mjs";
-import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ZeroExt, simplify } from "./z3.mjs";
+import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ULT, ZeroExt, simplify } from "./z3.mjs";
 
 export const FAULTS = [];
+const word = x => BitVecVal(x, 32);
 const WRONG = "is wrong for", STRAY = "which is no input", SILENT = "nothing says what";
 const FAR = "can be wrong by", LARGE = "may not fit";
 // Functions with a way that no proof goes
@@ -212,6 +213,25 @@ fault([[null]], function* rare_size(execute) {
 });
 
 /* ---- Wrong formulas for right functions ---- */
+
+// With cuts: right, a range that is too small, a formula that is wrong for one value on the way, the other factor in the second
+// pair, whose calculation is the same as that of the first one, and a value that isn't always the same as another one
+fault([[255, 128, 0, 1, null], [200, 128, 0, 1, "a value on the way can be outside of its range"], [255, 129, 0, 1, WRONG], [255, 128, 1, 1, WRONG],
+    [255, 128, 0, 2, "a value on the way can be something else"]], function* chained(execute, most, limit, other, mostMoves) {
+    const prepare = m => {
+        m.samples = samples(m, "x", IN, 7);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const [a, b, c, ...pairs] = m.samples.map(whole), inner = a.mul(b), first = LShR(inner, 8).add(1), moves = If(ULT(first, limit), word(1), word(0)), double = first.shl(moves), same = first.shl(mostMoves === 1 ? moves : 1);
+        const [result, ...others] = m.read(OUT, 3, 32);
+        yield [result, double.mul(c), [[{ term: inner, low: 0, high: 65025 }], [{ term: first, low: 1, high: most }, { term: double, low: 2, high: 256, same }, { term: moves, low: 0, high: 1, few: true }]]];
+        for (const [i, x] of others.entries()) {
+            const [d, e] = i && other ? pairs.slice(2 * i).reverse() : pairs.slice(2 * i);
+            yield [x, d.mul(e.add(1)), [[{ term: e.add(1), low: 1, high: 256 }]]];
+        }
+    }
+});
 
 /** Cases about a run of averages() without a fault. f gets four samples and the result for each of four places. */
 function aboutAverages(cases, f) {

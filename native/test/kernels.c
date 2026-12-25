@@ -883,13 +883,35 @@ lossy_limits(int level, int sharpness, int simple, vec *limits)
 	memcpy(limits, (const vec[]) { s.outer, s.inner, s.interior, s.rough }, 4 * sizeof(vec));
 }
 
-/* What happens to eight intervals if the next bool is zero, and if it's one */
-PROVE void
-lossy_split(const Intervals *before, int chance, Intervals *after)
+PROVE int
+lossy_bool(Bools *b, int chance)
 {
-	Intervals v = *before;
-	after[1] = split(&v, wasm_i16x8_splat(chance));
-	after[0] = v;
+	return any_bool(b, chance);
+}
+
+PROVE void
+lossy_filled(Bools *b)
+{
+	fill(b);
+}
+
+/* What depends on the place of a level */
+PROVE void
+lossy_places(uint32_t (*to)[4])
+{
+	for (int place = 0; place < 16; place++) {
+		to[place][0] = vp8_bands[place];
+		to[place][1] = vp8_scan[place];
+		to[place][2] = vp8_next[place];
+		to[place][3] = vp8_large[place];
+	}
+}
+
+/* Four answers for each of eight rows */
+PROVE void
+lossy_put(char *to, int distance, const vec *least, const vec *low)
+{
+	put_answers(to, distance, least, low);
 }
 
 /* The tables for eight ranges */
