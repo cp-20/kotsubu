@@ -4,8 +4,8 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-371 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
-inputs, tests compare 210 with exact models, and 40 have neither.
+404 functions of Kotsubu use SIMD instructions. 121 of them are proven for all
+inputs, tests compare 243 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
 ## Proven for all inputs
@@ -55,6 +55,7 @@ which sanitizers can check.
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `copy_rest`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_blocks`, `draw_block`, `draw_small`, `last_column`, `keep_sides`<br>[vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `turn`, `turn_block`, `rows_of_blocks`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large`, `level_tables` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | [webp.c](../native/test/webp.c) | The exact colors of the planes |
+| [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients`<br>[vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`, `fill_entries`<br>[vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green`<br>[vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `repeat_part`, `changes`, `not_cached` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load`, `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_tokens` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |

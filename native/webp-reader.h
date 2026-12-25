@@ -1,4 +1,4 @@
-/* Reads WebP pictures by rows, with the decoder of libwebp. */
+/* Reads WebP pictures by rows. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -10,7 +10,7 @@
 typedef void TakeRows(void *to, const uint8_t *rows, int stride, int count);
 
 /* Decode a picture in a file. Only a few rows of it are in memory at a time, and
- * for lossless data the last two million pixels. The result is 0, 413 or 422. */
+ * for lossless data the last million pixels. The result is 0, 413 or 422. */
 int webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to);
 /* In promises: the bytes of three planes in complete macroblocks */
 #define REDUCED_SIZE(w, h) (PRODUCT(((h) + 15) & ~15, ((w) + 15) & ~15) / 2 * 3)

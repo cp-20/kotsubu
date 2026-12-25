@@ -1,86 +1,30 @@
-/* The library decodes lossless pictures into the memory for all of their pixels.
- * These functions take its place at the end of the decoder, and pass the rows on
- * instead. webp-rows.patch lets it work with fewer pixels. */
+/* All pictures come out in rows, and only the rows that others need stay in memory. */
 #include "webp-reader.h"
 #include <stdlib.h>
 #include <string.h>
+#include "alpha-reader.h"
 #include "animation.h"
 #include "codec.h"
 #include "over.h"
 #include "planes.h"
-#include "src/dec/alphai_dec.h"
-#include "src/dec/vp8li_dec.h"
-#include "src/dec/webpi_dec.h"
-#include "src/utils/filters_utils.h"
 #include "vp8/decoder.h"
 #include "vp8/encoder.h"
 #include "vp8/pixels.h"
+#include "vp8l-reader.h"
 
 /* The decoder for lossy pictures passes on a row of macroblocks, eight more rows
  * at the end because the edges are smooth, and one waited for the colors below. */
 enum { MOST_ROWS = 16 + 8 + 1 };
 
+/* The rows of a lossy picture go through this. */
 typedef struct {
-	WebPDecParams params;        /* is first, because the decoder passes it on */
-	WebPDecBuffer buffer;
 	TakeRows *take;
 	void *to;
 	uint8_t *rows;
 	int stride;
-	int w, y;                    /* the width of a lossy picture, and its next row */
-	/* Transparency of lossy pictures */
-	ALPHDecoder alpha;
-	const uint8_t *plain;        /* the next row if it isn't compressed */
-	uint8_t *levels;             /* the last row, then the new ones: at most 1 + MOST_ROWS */
-	int count;                   /* of the new ones */
+	int w, y;                    /* the width of the picture, and its next row */
+	AlphaReader *alpha;
 } Reader;
-
-/* ---- Transparency ---- */
-
-static VP8StatusCode
-open_alpha(Reader *r, const uint8_t *data, size_t size, int w, int h)
-{
-	ALPHDecoder *const a = &r->alpha;
-	/* The method, the filter, and four bits that don't matter */
-	const int head = size ? *data : 255;
-	a->method = head & 3;
-	a->filter = head >> 2 & 3;
-	if (a->method > ALPHA_LOSSLESS_COMPRESSION)
-		return VP8_STATUS_BITSTREAM_ERROR;
-	a->width = w;
-	a->height = h;
-	if (!VP8InitIo(&a->io) || !(r->levels = malloc((size_t) (1 + MOST_ROWS) * w)))
-		return VP8_STATUS_OUT_OF_MEMORY;
-	VP8FiltersInit();
-	a->io.crop_right = w;
-	a->io.crop_bottom = h;
-	if (a->method == ALPHA_NO_COMPRESSION) {
-		r->plain = data + 1;
-		return size - 1 < (size_t) w * h ? VP8_STATUS_BITSTREAM_ERROR : VP8_STATUS_OK;
-	}
-	return VP8LDecodeAlphaHeader(a, data + 1, size - 1) ? VP8_STATUS_OK : VP8_STATUS_BITSTREAM_ERROR;
-}
-
-/* Decode the rows from y on. The one before stays in front of them. */
-static const uint8_t *
-read_alpha(Reader *r, int y, int count)
-{
-	ALPHDecoder *const a = &r->alpha;
-	const int w = a->width;
-	uint8_t *to = r->levels + w;
-	if (y)
-		memcpy(r->levels, r->levels + (size_t) r->count * w, w);
-	r->count = count;
-	a->prev_line = y ? r->levels : NULL;
-	a->output = to;
-	if (a->method != ALPHA_NO_COMPRESSION)
-		return VP8LDecodeAlphaImageStream(a, y + count) ? to : NULL;
-	for (int i = 0; i < count; i++, to += w, r->plain += w) {
-		WebPUnfilters[a->filter](a->prev_line, r->plain, to, w);
-		a->prev_line = to;
-	}
-	return r->levels + w;
-}
 
 /* ---- Rows ---- */
 
@@ -105,7 +49,7 @@ put_lossy(Reader *r, Vp8Reader *d)
 {
 	const int count = more_pixels(d, r->y);
 	const uint8_t *alpha = NULL;
-	if (!count || (r->levels && !(alpha = read_alpha(r, r->y, count))))
+	if (!count || (r->alpha && !(alpha = alpha_rows(r->alpha, count))))
 		return 0;
 	vp8_pixels(&d->rows, r->w, d->h, r->y, count, alpha, r->rows, r->stride);
 	r->take(r->to, r->rows, r->stride, count);
@@ -113,72 +57,50 @@ put_lossy(Reader *r, Vp8Reader *d)
 	return 1;
 }
 
-static int
-put_lossless(const VP8Io *io, WebPDecParams *params)
-{
-	Reader *const r = (Reader *) params;
-	r->take(r->to, io->y, io->y_stride, io->mb_h);
-	return io->mb_h;
-}
-
 /* ---- Pictures ---- */
 
-static VP8StatusCode
-read_lossy(Reader *r, const uint8_t *file, const WebpPicture *p)
+static int
+read_lossy(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
 {
-	VP8StatusCode status = p->alpha.at ? open_alpha(r, file + p->alpha.at, p->alpha.size, p->w, p->h) : VP8_STATUS_OK;
-	if (status == VP8_STATUS_OK) {
-		r->w = p->w;
-		r->stride = 4 * p->w;
-		r->rows = malloc((size_t) MOST_ROWS * r->stride);
-		Vp8Reader d;
-		int found = r->rows ? vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, VP8_PIXELS_KEEP) : 413;
-		if (!found) {
-			while (!found && r->y < p->h)
-				found = put_lossy(r, &d) ? 0 : 422;
-			vp8_close(&d);
-		}
-		status = !found ? VP8_STATUS_OK : found == 413 ? VP8_STATUS_OUT_OF_MEMORY : VP8_STATUS_BITSTREAM_ERROR;
+	Reader r = { .take = take, .to = to, .w = p->w, .stride = 4 * p->w };
+	int status = 0;
+	if (p->alpha.at)
+		r.alpha = alpha_open(file + p->alpha.at, p->alpha.size, p->w, p->h, MOST_ROWS, &status);
+	if (!status && !(r.rows = malloc((size_t) MOST_ROWS * r.stride)))
+		status = 413;
+	Vp8Reader d;
+	if (!status && !(status = vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, VP8_PIXELS_KEEP))) {
+		while (!status && r.y < p->h)
+			status = put_lossy(&r, &d) ? 0 : 422;
+		vp8_close(&d);
 	}
-	VP8LDelete(r->alpha.vp8l_dec);
-	free(r->levels);
-	free(r->rows);
+	alpha_close(r.alpha);
+	free(r.rows);
 	return status;
 }
 
-static VP8StatusCode
-read_lossless(Reader *r, VP8Io *io)
+static int
+read_lossless(const uint8_t *data, const WebpPicture *p, TakeRows *take, void *to)
 {
-	VP8LDecoder *const dec = VP8LNew();
-	if (!dec)
-		return VP8_STATUS_OUT_OF_MEMORY;
-	r->params.emit = put_lossless;
-	int done = VP8LDecodeHeader(dec, io);
-	if (done) {
-		r->buffer.width = io->width;
-		r->buffer.height = io->height;
-		done = VP8LDecodeImage(dec);
+	int status;
+	size_t stride;
+	Vp8lReader *const r = vp8l_open(data, p->data.size, p->w, p->h, VP8L_BGRA, &status);
+	for (int y = 0, count; !status && y < p->h; y += count) {
+		const uint8_t *const rows = vp8l_rows(r, &count, &stride);
+		if (!rows) {
+			status = 422;
+			break;
+		}
+		take(to, rows, stride, count);
 	}
-	const VP8StatusCode status = done ? VP8_STATUS_OK : dec->status;
-	VP8LDelete(dec);
+	vp8l_close(r);
 	return status;
 }
 
 int
 webp_read(const uint8_t *file, const WebpPicture *p, TakeRows *take, void *to)
 {
-	Reader r = { .take = take, .to = to };
-	VP8Io io;
-	WebPResetDecParams(&r.params);
-	r.params.output = &r.buffer;
-	if (!WebPInitDecBuffer(&r.buffer) || !VP8InitIo(&io))
-		return 422;
-	r.buffer.colorspace = MODE_BGRA;
-	WebPInitCustomIo(&r.params, &io);
-	io.data = file + p->data.at;
-	io.data_size = p->data.size;
-	const VP8StatusCode status = p->lossless ? read_lossless(&r, &io) : read_lossy(&r, file, p);
-	return status == VP8_STATUS_OK ? 0 : status == VP8_STATUS_OUT_OF_MEMORY ? 413 : 422;
+	return p->lossless ? read_lossless(file + p->data.at, p, take, to) : read_lossy(file, p, take, to);
 }
 
 /* ---- Planes ---- */

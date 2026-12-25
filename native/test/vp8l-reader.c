@@ -1,0 +1,298 @@
+/* vp8l-reader.c and alpha-reader.c against libwebp: random streams with every
+ * feature of the format, what the encoder of libwebp makes from several kinds of
+ * pictures, and damaged data. The room for groups of codes is much smaller here, so
+ * that small pictures fill it. */
+#include <webp/decode.h>
+#include <webp/encode.h>
+#include "src/dec/alphai_dec.h"
+#include "src/dec/vp8li_dec.h"
+#include "src/dsp/dsp.h"
+#include "vp8l-stream.h"
+
+static unsigned groups_room;
+#define GROUPS_ROOM ((int) groups_room)
+#include "../vp8l-picture.c"
+#include "../vp8l-reader.c"
+#include "../alpha-reader.c"
+
+static long accepted, refused, styles[GREEN_AND_CACHE + 1];
+static int careful;                  /* The data never uses unwritten places of the cache. */
+
+/* A copy without a single byte behind it, for the sanitizer */
+static uint8_t *
+exact_copy(const uint8_t *data, size_t size)
+{
+	uint8_t *const copy = malloc(size ? size : 1);
+	memcpy(copy, data, size);
+	return copy;
+}
+
+static void
+compare(const char *name, int w, int h, int good, int status, const uint8_t *expected, const uint8_t *got, size_t each, int whole)
+{
+	const size_t size = each * w * h;
+	if (status != (good ? 0 : 422))
+		fail("%s, %d x %d: status %d, but libwebp %s it", name, w, h, status, good ? "reads" : "refuses");
+	else if (good && memcmp(expected, got, size)) {
+		size_t at = 0;
+		while (expected[at] == got[at])
+			at++;
+		fail("%s, %d x %d: other pixels from %d, %d on", name, w, h, (int) (at / each % w), (int) (at / each / w));
+	}
+	if (whole && !good)
+		fail("%s, %d x %d: refused", name, w, h);
+	accepted += good;
+	refused += !good;
+}
+
+/* ---- Pictures ---- */
+
+static void
+check_picture(const char *name, const uint8_t *data, size_t size, int whole)
+{
+	int w, h;
+	if (!WebPGetInfo(data, size, &w, &h) || w > 4096 || h > 4096) {
+		if (whole)
+			fail("%s: no size", name);
+		return;
+	}
+	const size_t row = 4 * (size_t) w;
+	uint8_t *const expected = malloc(row * h), *const got = malloc(row * h), *const copy = exact_copy(data, size);
+	const int good = !!WebPDecodeBGRAInto(data, size, expected, row * h, row);
+	int status;
+	size_t stride;
+	Vp8lReader *const r = vp8l_open(copy, size, w, h, VP8L_BGRA, &status);
+	const int looped = r && r->main->style != SIMPLE;
+	for (int y = 0, count; !status && y < h; y += count) {
+		const uint8_t *const rows = vp8l_rows(r, &count, &stride);
+		if (rows && (count < 1 || count > h - y)) {
+			fail("%s: %d rows after %d of %d", name, count, y, h);
+			break;
+		}
+		status = rows ? 0 : 422;
+		for (int i = 0; rows && i < count; i++)
+			memcpy(got + (y + i) * row, rows + i * stride, row);
+	}
+	if (r)
+		styles[r->main->style]++;
+	if (whole && careful && looped && r->main->style == SIMPLE)
+		fail("%s, %d x %d: left the loop", name, w, h);
+	vp8l_close(r);
+	compare(name, w, h, good, status, expected, got, 4, whole);
+	free(expected);
+	free(got);
+	free(copy);
+}
+
+/* ---- Transparency ---- */
+
+static long behind;
+
+/* Read the data of an ALPH chunk, some rows at a time. */
+static void
+check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, int whole)
+{
+	uint8_t *const expected = malloc((size_t) w * h), *const got = malloc((size_t) w * h), *const copy = exact_copy(data, size);
+	ALPHDecoder a = { .width = w, .height = h, .output = expected };
+	int good = size > 1 && (*data & 3) <= 1;
+	a.method = good ? *data & 3 : 0;
+	a.filter = good ? *data >> 2 & 3 : 0;
+	if (!VP8InitIo(&a.io))
+		abort();
+	VP8FiltersInit();
+	a.io.opaque = &a;
+	a.io.width = a.io.crop_right = w;
+	a.io.height = a.io.crop_bottom = h;
+	if (good && a.method == ALPHA_NO_COMPRESSION) {
+		good = size - 1 >= (size_t) w * h;
+		for (int y = 0; good && y < h; y++)
+			WebPUnfilters[a.filter](y ? expected + (size_t) (y - 1) * w : NULL, data + 1 + (size_t) y * w, expected + (size_t) y * w, w);
+	}
+	else if (good) {
+		good = VP8LDecodeAlphaHeader(&a, data + 1, size - 1) && VP8LDecodeAlphaImageStream(&a, h);
+		VP8LDelete(a.vp8l_dec);
+	}
+	int status;
+	const int most = 1 + some(25);
+	AlphaReader *const r = alpha_open(copy, size, w, h, most, &status);
+	for (int y = 0, count; !status && y < h; y += count) {
+		count = 1 + some(smaller(most, h - y));
+		const uint8_t *const rows = alpha_rows(r, count);
+		status = rows ? 0 : 422;
+		if (rows)
+			memcpy(got + (size_t) y * w, rows, (size_t) count * w);
+	}
+	/* If only the last symbol ends behind the data, libwebp can read something. It
+	 * finds old bits there, but for us they are zeros. */
+	const int cut = r && r->packed && r->packed->lenient && too_far(&r->packed->bits);
+	behind += cut;
+	if (r && r->packed)
+		styles[r->packed->main->style]++;
+	alpha_close(r);
+	if (!cut)
+		compare(name, w, h, good, status, expected, got, 1, whole);
+	free(expected);
+	free(got);
+	free(copy);
+}
+
+/* Flip some bits, and sometimes forget the end. */
+static void
+damage(uint8_t *data, size_t *size, int cut)
+{
+	for (int n = cut == 2 ? 0 : 1 + some(3); n--;)
+		data[some(*size)] ^= 1 << some(8);
+	if (cut)
+		*size = cut == 2 ? *size - 1 - some(smaller(*size, 3)) : some(*size + 1);
+}
+
+/* Check data, and what remains of it after some damage. For pictures, h is 0. */
+static void
+check(const char *name, const uint8_t *data, size_t size, int w, int h)
+{
+	for (int k = 0; k < 5; k++) {
+		uint8_t *const copy = exact_copy(data, size);
+		size_t left = size;
+		if (k)
+			damage(copy, &left, k == 3 ? 1 : k == 4 ? 2 : 0);
+		if (h)
+			check_alpha(name, copy, left, w, h, !k);
+		else
+			check_picture(name, copy, left, !k);
+		free(copy);
+	}
+}
+
+/* ---- What the encoder makes ---- */
+
+static uint8_t
+near_level(int v)
+{
+	return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+/* Pictures like a photo, a drawing with a few colors, text, or a smooth one with
+ * transparent parts */
+static void
+paint(uint32_t *pixels, int w, int h)
+{
+	const int kind = some(5), colors = 1 + some(some(2) ? 300 : 20), noise = 1 + some(24);
+	uint32_t *const palette = malloc(colors * sizeof(*palette));
+	const uint32_t opaque = some(3) ? 0xff000000 : 0;
+	for (int i = 0; i < colors; i++)
+		palette[i] = opaque | some(1u << 31) * 2;
+	uint32_t color = palette[0];
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			uint32_t *const p = &pixels[(size_t) y * w + x];
+			if (kind <= 1) {
+				/* Slopes with noise, and sometimes a rectangle */
+				uint32_t c = 0;
+				for (int k = 0; k < 4; k++)
+					c |= (uint32_t) near_level(40 * k + x * (k + 1) * 60 / w + y * 90 / h + (int) some(noise) - noise / 2) << 8 * k;
+				*p = kind && x > w / 3 && y > h / 2 && x < w / 2 ? palette[1 % colors] : c | opaque;
+			}
+			else if (kind == 2) {
+				if (some(20) == 0)
+					color = palette[some(colors)];
+				*p = y && some(3) == 0 ? p[-w] : color;
+			}
+			else if (kind == 3)
+				*p = palette[(x / 5 * 7 + y / 9 * 3) % colors];
+			else
+				*p = (uint32_t) near_level((x - w / 2) * 8) << 24 | (some(40) ? 0x406080 : some(1 << 24));
+		}
+	free(palette);
+}
+
+static void
+check_encoder(int w, int h, int method)
+{
+	WebPConfig config;
+	WebPPicture picture;
+	WebPMemoryWriter writer;
+	WebPMemoryWriterInit(&writer);
+	if (!WebPConfigInit(&config) || !WebPPictureInit(&picture))
+		abort();
+	config.lossless = config.exact = 1;
+	config.method = method;
+	config.quality = some(101);
+	picture.use_argb = 1;
+	picture.width = w;
+	picture.height = h;
+	picture.writer = WebPMemoryWrite;
+	picture.custom_ptr = &writer;
+	if (!WebPPictureAlloc(&picture) || picture.argb_stride != w)
+		abort();
+	paint(picture.argb, w, h);
+	if (some(3) == 0)
+		for (int i = 0; i < w * h; i++)
+			picture.argb[i] = 0xff000000 | (picture.argb[i] & 0xff00);
+	if (!WebPEncode(&config, &picture))
+		abort();
+	WebPPictureFree(&picture);
+	/* The file has only one chunk. */
+	careful = 1;
+	check("encoded", writer.mem + 20, writer.size - 20, 0, 0);
+	/* Behind the five bytes with the size, it's the same for transparency. */
+	writer.mem[24] = 1 | some(4) << 2;
+	check("encoded transparency", writer.mem + 24, writer.size - 24, w, h);
+	WebPMemoryWriterClear(&writer);
+}
+
+/* ---- Random streams ---- */
+
+static void
+check_stream(int w, int h, const Habits *a)
+{
+	bits = 0;
+	put(0x2f, 8);
+	put(w - 1, 14);
+	put(h - 1, 14);
+	put(some(2), 4);
+	put_stream(w, h, a);
+	careful = a->careful;
+	check("random", file, bits / 8, 0, 0);
+}
+
+static void
+check_levels(int w, int h, const Habits *a)
+{
+	bits = 0;
+	const int raw = some(6) == 0;
+	put(!raw | some(4) << 2 | some(16) << 4, 8);
+	if (raw)
+		for (int i = 0; i < w * h; i++)
+			put(some(256), 8);
+	else
+		put_stream(w, h, a);
+	check("transparency", file, bits / 8, w, h);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int count = rounds(argc, argv, 300);
+	/* A picture that is larger than the part which stays in memory */
+	groups_room = 4 << 20;
+	const Habits large = { .groups = 400 + some(200), .reach = 40 };
+	check_stream(1500, 1100 + some(300), &large);
+	for (int i = 0; i < count; i++) {
+		const int big = some(4) == 0, w = 1 + some(big ? 500 : 70), h = 1 + some(big ? 300 : 70);
+		const Habits a = { .plain = some(3) == 0, .groups = 1 + some(some(4) ? 12 : 100), .reach = some(2) ? 40 : 1 + some(40),
+			.calm = some(2), .careful = some(3), .green = some(3) == 0 };
+		groups_room = 22000 * (1 + some(6));
+		check_stream(w, h, &a);
+		check_levels(w, h, &a);
+		check_encoder(w, h, some(7));
+		/* Many things only happen at the start of a picture. */
+		for (int k = 0; k < 20; k++)
+			check_stream(1 + some(12), 1 + some(12), &(Habits) { .groups = 1 + some(3), .reach = 1 + some(40), .calm = some(2), .green = some(2) });
+	}
+	printf("vp8l-reader: %ld pictures read, %ld refused, %ld copies (%ld far), %ld ended behind the data\n",
+		accepted, refused, copies, far_copies, behind);
+	printf("pictures without a loop: %ld, with colors: %ld, only green: %ld, with a cache: %ld, and only green: %ld\n",
+		styles[SIMPLE], styles[WHOLE_COLORS], styles[ONLY_GREEN], styles[COLORS_AND_CACHE], styles[GREEN_AND_CACHE]);
+	free(file);
+	return finish();
+}

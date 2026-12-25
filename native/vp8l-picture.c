@@ -1,0 +1,833 @@
+#include "vp8l-picture.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* A file can have 65536 groups. If they don't fit here, they are read again when
+ * a tile needs them. */
+#ifndef GROUPS_ROOM
+#define GROUPS_ROOM (4 << 20)
+#endif
+_Static_assert((int) PICTURE_ROWS * (1 << 13) + (1 << 20) + 4 * (int) LONGEST_COPY <= 1 << 21, "the room for a lap is too large");
+
+void
+free_picture(Picture *p)
+{
+	free(p->cache);
+	free(p->colors);
+	free(p->groups.index);
+	free(p->groups.tables);
+	free(p->groups.owners);
+	free(p->groups.starts);
+	free(p->pixels);
+	free(p->segments);
+	*p = (Picture) { 0 };
+}
+
+/* ---- Codes ---- */
+
+static int
+cached_colors(const Picture *p)
+{
+	return CACHED_COLORS(p);
+}
+
+/* In promises: what reading and using the codes of a group needs */
+#define CODES_OF(p) (object(p, sizeof(Picture)) && (p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
+	(p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && ((p)->look_up == 8 || (p)->look_up == MOST_LOOP_BITS))
+#define TABLES_SIZE(p) ((p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
+#define LOOP_SIZE_RIGHT(p) ((p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
+	((p)->style == SIMPLE || (p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up)))
+
+/* Read the codes of a group. Returns 0 if the data is damaged. */
+/* Proof: unwind read_group_codes.0:6 */
+static int
+read_group_codes(Bits *b, const Picture *p, PrefixCode codes[CODES])
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && CODES_OF(p) && object(codes, CODES * sizeof(PrefixCode)))
+	needs(p->colors == NULL || object(p->colors, 1024))
+	writes(b->at, bytes(codes, CODES * sizeof(PrefixCode)))
+	gives(!returned || CODES_RIGHT(codes))
+)
+{
+	for (int i = 0; i < CODES; i++)
+		if (!read_prefix_code(b, &codes[i], i == GREEN ? LITERALS + LENGTHS + cached_colors(p) : i == DISTANCE ? DISTANCES : LITERALS))
+			return 0;
+	uint16_t *const entries = codes[GREEN].entries;
+	for (int i = 0, count = codes[GREEN].count; p->colors && i < count; i++)
+	COUNTS(i, count, bytes(entries, sizeof(codes[GREEN].entries)))
+	{
+		const uint32_t symbol = entries[i] >> 4;
+		if (symbol < LITERALS)
+			entries[i] = (p->colors[symbol] >> 8 & 255) << 4 | (entries[i] & 15);
+	}
+	return 1;
+}
+
+/* Returns 0 if there isn't enough room, which doesn't happen. */
+/* Proof: unwind build_group_tables.0:6 */
+static int
+build_group_tables(const Picture *p, uint8_t *tables, const PrefixCode codes[CODES])
+PROMISE(
+	needs(CODES_OF(p) && LOOP_SIZE_RIGHT(p))
+	needs(object(tables, TABLES_SIZE(p)) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(whole(tables))
+)
+{
+	if (p->style != SIMPLE)
+		build_loop_tables(tables, p->style, p->look_up, codes);
+	uint16_t *const all = (uint16_t *) (tables + p->groups.loop_size);
+	for (int i = 0; i < CODES; i++)
+		if (!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i]))
+			return 0;
+	return 1;
+}
+
+/* Do all pixels of a group have the same red, blue and alpha? */
+INLINE int
+only_green(const PrefixCode codes[CODES])
+{
+	return codes[RED].count == 1 && codes[BLUE].count == 1 && codes[ALPHA].count == 1;
+}
+
+INLINE uint32_t
+constant_of(const PrefixCode codes[CODES])
+{
+	return (uint32_t) (codes[ALPHA].entries[0] >> 4) << 24 | (uint32_t) (codes[RED].entries[0] >> 4) << 16 | codes[BLUE].entries[0] >> 4;
+}
+
+/* ---- Groups ---- */
+
+/* Build the tables of the group i in its slot. */
+static int
+fill_slot(Picture *p, int i, const PrefixCode codes[CODES])
+PROMISE(
+	needs(object(p, sizeof(Picture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(i >= 0 && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(whole(p->groups.tables), whole(p->groups.owners))
+)
+{
+	const Groups *const g = &p->groups;
+	const int slot = i % g->slots;
+	g->owners[slot] = i;
+	return build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes);
+}
+
+/* The place of the tables of codes for a group. It was read before, so there is no
+ * error. */
+static uint32_t
+find_group(Bits *b, Picture *p, uint32_t i)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(p->colors == NULL || object(p->colors, 1024))
+	writes(whole(p->groups.tables), whole(p->groups.owners), b->at)
+	gives(b->at == before(b->at))
+	gives(returned >= p->groups.loop_size && returned - p->groups.loop_size <= PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
+	gives(p->groups.slot_size <= PRODUCT(p->groups.slots, p->groups.slot_size))
+)
+{
+	const Groups *const g = &p->groups;
+	const int group = i < (uint32_t) g->count ? i : 0, slot = group % g->slots;
+	if (g->owners[slot] != group) {
+		PrefixCode codes[CODES];
+		const uint32_t at = b->at;
+		b->at = g->starts[group];
+		if (read_group_codes(b, p, codes))
+			fill_slot(p, group, codes);
+		b->at = at;
+	}
+	return line_start(slot, g->slots, g->slot_size) + g->loop_size;
+}
+
+/* Reserve the tables of all groups for a loop, or for as many as possible without
+ * one. Returns 0 if there is not enough memory. */
+/* Proof: products */
+static int
+reserve_tables(Picture *p, Style style)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->groups.count >= 1 && p->groups.count <= 1 << 16)
+	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
+	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, pointer(p->groups.tables), pointer(p->groups.owners), heap)
+	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
+	gives(p->style == style || p->style == SIMPLE)
+	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
+	gives(returned ? object(p->groups.owners, sizeof(int) * p->groups.slots) : missing(p->groups.owners))
+)
+{
+	Groups *const g = &p->groups;
+	const uint32_t codes = 2 * (CODES_ROOM + cached_colors(p));
+	/* Large tables only pay off with many pixels. */
+	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, 10)))
+		p->look_up = 10;
+	else {
+		p->look_up = 8;
+		if (style != SIMPLE && (uint32_t) g->count > GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, 8)))
+			style = SIMPLE;
+	}
+	p->style = style;
+	g->loop_size = style == SIMPLE ? 0 : LOOP_TABLES_SIZE(style, p->look_up);
+	g->slot_size = codes + g->loop_size;
+	const uint32_t most = GROUPS_ROOM / codes;
+	g->slots = style != SIMPLE || (uint32_t) g->count < most ? g->count : (int) most;
+	const int slots = g->slots;
+	int *const owners = malloc(sizeof(*owners) * slots);
+	uint8_t *const tables = malloc(product(slots, g->slot_size));
+	if (!owners || !tables) {
+		free(owners);
+		free(tables);
+		g->owners = NULL;
+		g->tables = NULL;
+		return 0;
+	}
+	for (int i = 0; i < slots; i++)
+	COUNTS(i, slots, whole(owners))
+		owners[i] = -1;
+	g->owners = owners;
+	g->tables = tables;
+	return 1;
+}
+
+/* Give new numbers to the groups that tiles have, and -1 to the others. Returns how many
+ * these are. */
+/* Proof: any-loads */
+static int
+number_groups(uint16_t *index, uint32_t tiles, int *numbers, int count)
+PROMISE(
+	needs(count >= 1 && count <= 1 << 16 && object(numbers, sizeof(int) * count))
+	needs(tiles <= 1 << 25 && (tiles ? object(index, sizeof(uint16_t) * tiles) : missing(index)))
+	writes(whole(numbers); tiles != 0: whole(index))
+	gives(returned >= 0 && returned <= count)
+)
+{
+	numbers[0] = !tiles;
+	for (uint32_t i = 0; i < tiles; i++)
+	COUNTS(i, tiles, whole(numbers))
+	{
+		const int group = any_at(&index[i]);
+		numbers[group < count ? group : 0] = 1;
+	}
+	int used = 0;
+	for (int i = 0; i < count; i++)
+	LOOP(writes(i, used, whole(numbers)) keeps(i >= 0 && i <= count && used >= 0 && used <= i) lessens(count - i))
+		numbers[i] = any_at(&numbers[i]) ? used++ : -1;
+	if (index)
+		for (uint32_t i = 0; i < tiles; i++)
+		COUNTS(i, tiles, whole(index))
+		{
+			const int group = any_at(&index[i]);
+			index[i] = any_at(&numbers[group < count ? group : 0]);
+		}
+	return used;
+}
+
+/* A group has other colors than the style allows. */
+enum { OTHER_STYLE = 1 };
+
+/* Read the groups from i on, whose codes are there already, and build the tables of those
+ * that have a number. Returns 0, 422 or OTHER_STYLE. */
+static int
+build_groups(Bits *b, Picture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES])
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(p->colors == NULL || object(p->colors, 1024))
+	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.owners), whole(p->groups.starts), bytes(codes, CODES * sizeof(PrefixCode)))
+	gives(returned == 0 || returned == 422 || (returned == OTHER_STYLE && HAS_GREEN(p)))
+)
+{
+	/* libwebp looks at groups without tiles, too, if there are few. */
+	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
+	for (;;)
+	LOOP(
+		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.owners), whole(p->groups.starts), bytes(codes, CODES * sizeof(PrefixCode)))
+		keeps(i >= 0 && i < count && CODES_RIGHT(codes))
+		lessens(count - i)
+	)
+	{
+		const int n = numbers[i], green = only_green(codes);
+		p->plain &= green || (n < 0 && !all_count);
+		if (n >= 0 && n < p->groups.count) {
+			if (has_green(p) && (!green || constant_of(codes) != p->constant))
+				return OTHER_STYLE;
+			p->groups.starts[n] = start;
+			if (!fill_slot(p, n, codes))
+				return 422;
+		}
+		if (++i == count)
+			return 0;
+		start = b->at;
+		if (!read_group_codes(b, p, codes))
+			return 422;
+	}
+}
+
+/* Read all groups. The first one that a tile has tells which loop is likely the right one,
+ * if there may be one. */
+static int
+read_groups(Bits *b, Picture *p, int count, int loops)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
+	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16)
+	needs(p->groups.tables == NULL && p->groups.owners == NULL && p->groups.starts == NULL)
+	needs(p->colors == NULL || object(p->colors, 1024))
+	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
+	writes(b->at, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots,
+		pointer(p->groups.tables), pointer(p->groups.owners), pointer(p->groups.starts); p->groups.index != NULL: whole(p->groups.index))
+	gives(returned == 0 || returned == 413 || returned == 422)
+	gives(loops || returned || p->style == SIMPLE)
+	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
+	gives(!returned || p->groups.tables == NULL || object(p->groups.tables, 1))
+	gives(!returned || p->groups.owners == NULL || object(p->groups.owners, 1))
+	gives(!returned || p->groups.starts == NULL || object(p->groups.starts, 1))
+	gives(returned || object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)))
+	gives(returned || object(p->groups.owners, sizeof(int) * p->groups.slots))
+	gives(returned || object(p->groups.starts, sizeof(uint32_t) * p->groups.count))
+)
+{
+	Groups *const g = &p->groups;
+	PrefixCode codes[CODES];
+	int *const numbers = calloc(count, sizeof(*numbers));
+	if (!numbers)
+		return 413;
+	int status = 422, i = 0;
+	uint32_t start = b->at;
+	g->count = number_groups(g->index, g->tiles, numbers, count);
+	if (!g->count)
+		goto done;
+	status = 413;
+	if (!(g->starts = malloc(sizeof(*g->starts) * g->count)))
+		goto done;
+	int right = read_group_codes(b, p, codes), plain = 1;
+	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
+	for (; right && numbers[i] < 0 && i < count - 1; i++)
+	LOOP(
+		writes(i, start, right, plain, b->at, bytes(codes, sizeof(codes)))
+		keeps(i >= 0 && i < count && (!right || CODES_RIGHT(codes)))
+		lessens(count - i)
+	)
+	{
+		plain &= only_green(codes) || !all_count;
+		start = b->at;
+		right = read_group_codes(b, p, codes);
+	}
+	status = 422;
+	if (!right)
+		goto done;
+	p->plain = plain;
+	p->constant = constant_of(codes);
+	const uint32_t next = b->at;
+	const Style style = p->cache_bits ? COLORS_AND_CACHE : WHOLE_COLORS, green = p->cache_bits ? GREEN_AND_CACHE : ONLY_GREEN;
+	status = 413;
+	if (!reserve_tables(p, !loops ? SIMPLE : only_green(codes) ? green : style))
+		goto done;
+	status = build_groups(b, p, numbers, i, count, start, codes);
+	if (status == OTHER_STYLE) {
+		free(g->tables);
+		free(g->owners);
+		status = 413;
+		if (!reserve_tables(p, style))
+			goto done;
+		b->at = start;
+		status = read_group_codes(b, p, codes) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes) : 422;
+		if (status == OTHER_STYLE)
+			status = 422;
+	}
+done:
+	free(numbers);
+	return status;
+}
+
+/* ---- Symbols ---- */
+
+/* Read the number that belongs to the prefix of a length or a distance. */
+INLINE uint32_t
+read_prefixed(Bits *b, uint32_t prefix)
+{
+	if (prefix < 4)
+		return prefix + 1;
+	const int extra = (prefix - 2) >> 1 & 31;
+	return ((2 + (prefix & 1)) << extra) + take_bits(b, extra) + 1;
+}
+
+/* How far above, and how far to the left plus 7 */
+#define N(x, y) (uint8_t) ((y) << 4 | ((x) + 7))
+#define P(x, y) N(x, y), N(-x, y)
+static const uint8_t nearby[120] = {
+	N(0, 1), N(1, 0), P(1, 1), N(0, 2), N(2, 0), P(1, 2), P(2, 1), P(2, 2), N(0, 3), N(3, 0), P(1, 3), P(3, 1),
+	P(2, 3), P(3, 2), N(0, 4), N(4, 0), P(1, 4), P(4, 1), P(3, 3), P(2, 4), P(4, 2), N(0, 5), P(3, 4), P(4, 3),
+	N(5, 0), P(1, 5), P(5, 1), P(2, 5), P(5, 2), P(4, 4), P(3, 5), P(5, 3), N(0, 6), N(6, 0), P(1, 6), P(6, 1),
+	P(2, 6), P(6, 2), P(4, 5), P(5, 4), P(3, 6), P(6, 3), N(0, 7), N(7, 0), P(1, 7), P(5, 5), P(7, 1), P(4, 6),
+	P(6, 4), P(2, 7), P(7, 2), P(3, 7), P(7, 3), P(5, 6), P(6, 5), N(8, 0), P(4, 7), P(7, 4), N(8, 1), N(8, 2),
+	P(6, 6), N(8, 3), P(5, 7), P(7, 5), N(8, 4), P(6, 7), P(7, 6), N(8, 5), P(7, 7), N(8, 6), N(8, 7),
+};
+#undef P
+#undef N
+
+/* The first distances stand for pixels nearby. */
+INLINE uint32_t
+real_distance(uint32_t distance, int w)
+{
+	if (distance - 1 >= 120)
+		return distance - 120;
+	const int place = nearby[distance - 1], pixels = (place >> 4) * w + (place & 15) - 7;
+	return pixels < 1 ? 1 : pixels;
+}
+
+/* Copy pixels that came before, one after the other, because they can overlap. */
+static void
+copy_pixels(uint32_t *pixels, uint32_t to, uint32_t from, uint32_t count)
+PROMISE(
+	needs(to <= 1 << 26 && from <= 1 << 26 && count <= 1 << 26 && object(pixels, 4 * (size_t) ((to > from ? to : from) + count)))
+	writes(whole(pixels))
+)
+{
+	for (uint32_t i = 0; i < count; i++)
+	COUNTS(i, count, whole(pixels))
+		pixels[to + i] = pixels[from + i];
+}
+
+/* The cache of a picture without a loop begins with the place 0. */
+static void
+remember_pixels(const Picture *p, uint32_t from, uint32_t count)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && p->cache_bits >= 1 && p->cache_bits <= MOST_CACHE_BITS && object(p->cache, 4 * CACHE_ENTRIES))
+	needs(from <= 1 << 26 && count <= 1 << 26 && object(p->pixels, 4 * (size_t) (from + count)))
+	writes(whole(p->cache))
+)
+{
+	const uint32_t *const pixels = (const uint32_t *) p->pixels + from;
+	uint32_t *const cache = p->cache;
+	const int shift = 32 - p->cache_bits;
+	for (uint32_t i = 0; i < count; i++)
+	COUNTS(i, count, whole(cache))
+		cache[(pixels[i] * 0x1e35a7bdu) >> shift] = pixels[i];
+}
+
+/* The group of the pixel at x and y */
+INLINE uint32_t
+group_of(const Groups *g, uint32_t x, uint32_t y)
+{
+	if (!g->tiles)
+		return 0;
+	const uint32_t tile = (y >> g->shift) * g->across + (x >> g->shift);
+	return g->index[tile < g->tiles ? tile : 0];
+}
+
+/* Read symbols until there are so many pixels. A copy can add more. This knows all
+ * pictures, but it isn't fast. */
+static int
+read_simple(Bits *b, Picture *p, uint32_t until)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style == SIMPLE)
+	PICTURE_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
+	needs(until <= p->all)
+	writes(b->at, p->at, p->done, whole(p->pixels), whole(p->groups.tables), whole(p->groups.owners); p->cache != NULL: whole(p->cache))
+	gives(!returned || (PROGRESS_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
+)
+{
+	const Groups *const g = &p->groups;
+	uint32_t *const pixels = (uint32_t *) p->pixels;
+	const uint32_t w = p->w;
+	uint32_t x = p->done % w, y = p->done / w;
+	while (p->done < until)
+	LOOP(
+		writes(x, y, b->at, p->at, p->done, whole(p->pixels), whole(p->groups.tables), whole(p->groups.owners); p->cache != NULL: whole(p->cache))
+		keeps(PROGRESS_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		lessens(p->all - p->done)
+	)
+	{
+		if (too_far(b))
+			return 0;
+		const uint16_t *const tables = (const uint16_t *) (g->tables + find_group(b, p, group_of(g, x, y)));
+#define READ(code, room) read_symbol(b, tables + places[code], room)
+		const uint32_t at = p->at, left = p->all - p->done, room = p->room - at;
+		const uint32_t symbol = READ(GREEN, GREEN_ROOM + cached_colors(p));
+		uint32_t count = 1;
+		if (!room)
+			return 0;
+		if (symbol < LITERALS) {
+			uint32_t color = symbol << 8;
+			color |= READ(RED, COLOR_ROOM) << 16;
+			color |= READ(BLUE, COLOR_ROOM);
+			color |= READ(ALPHA, COLOR_ROOM) << 24;
+			pixels[at] = color;
+		}
+		else if (symbol < LITERALS + LENGTHS) {
+			count = read_prefixed(b, symbol - LITERALS);
+			const uint32_t prefix = READ(DISTANCE, DISTANCE_ROOM), distance = real_distance(read_prefixed(b, prefix), w);
+			/* A part of the source can still be behind the last lap. */
+			const uint32_t from = at < distance ? at + (p->lap - distance) : at - distance;
+			if (distance > p->done || !count || count > left || count > room || from > p->room - count)
+				return 0;
+			copy_pixels(pixels, at, from, count);
+		}
+		else if (p->cache)
+			pixels[at] = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)];
+#undef READ
+		if (p->cache)
+			remember_pixels(p, at, count);
+		p->at += count;
+		p->done += count;
+		x += count;
+		if (x >= w) {
+			y += x / w;
+			x %= w;
+		}
+	}
+	return 1;
+}
+
+/* ---- Loops ---- */
+
+/* Prepare the loop that reads the picture. Returns 0 if there is not enough memory. */
+/* Proof: unwind start_loop.1:129 */
+static int
+start_loop(Picture *p)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->w >= 1 && p->w <= 1 << 13)
+	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 11)
+	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
+	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap; p->cache != NULL: whole(p->cache))
+	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
+	gives(!returned || LOOP_NUMBERS(p))
+)
+{
+	Symbols *const s = &p->symbols;
+	const uint32_t each = has_green(p) ? 1 : 4;
+	if (!(p->segments = malloc(sizeof(*p->segments) * p->groups.across)))
+		return 0;
+	uint32_t *const cache = p->cache;
+	const int count = cached_colors(p);
+	if (cache) {
+		for (int i = 1; i <= count; i++)
+		COUNTS(i, count + 1, whole(cache))
+			cache[i] = UNWRITTEN;
+		if (!has_green(p) || !p->constant)
+			cache[1] = 0;
+	}
+	const Groups *const g = &p->groups;
+	*s = (Symbols) { .last_group = line_start(g->slots - 1, g->slots, g->slot_size), .count = 1,
+		.green_room = GREEN_ROOM + count, .constant = p->constant, .cache_shift = 32 - p->cache_bits };
+	p->segments[0] = (Segment) { 0 };
+	p->line = -1;
+	for (int i = 1; i <= 128; i++)
+		s->near[i & 127] = each * real_distance(i, p->w);
+	return 1;
+}
+
+/* Find the segments of a line of tiles. All of its rows have the same ones. Returns how
+ * many. */
+static int
+find_segments(const Picture *p, uint32_t line)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
+	needs(object(p->segments, sizeof(Segment) * p->groups.across))
+	writes(whole(p->segments))
+	gives(returned >= 1 && returned <= (int) p->groups.across)
+)
+{
+	const Groups *const g = &p->groups;
+	const uint32_t first = line * g->across, across = g->across, w = p->w;
+	const uint16_t *const tiles = g->index + (first <= g->tiles - across ? first : 0);
+	const uint32_t each = has_green(p) ? 1 : 4;
+	Segment *const segments = p->segments;
+	int count = 0;
+	for (uint32_t i = 0; i < across; i++)
+	LOOP(
+		writes(i, count, whole(segments))
+		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i)
+		lessens(across - i)
+	)
+	{
+		const uint32_t start = i << g->shift, end = start + (1 << g->shift) < w ? start + (1 << g->shift) : w;
+		if (!i || tiles[i] != tiles[i - 1])
+			segments[count++] = (Segment) { 0, line_start(tiles[i] < g->slots ? tiles[i] : 0, g->slots, g->slot_size) };
+		segments[count - 1].length += each * (end - start);
+	}
+	return count;
+}
+
+/* Find the segments for a row, and the one that has the pixel x. */
+static void
+enter_row(Picture *p, uint32_t x, uint32_t y)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && PICTURE_SIDES(p) && SLOTS_RIGHT(p) && TILES_KNOWN(p) && p->groups.tiles >= 1)
+	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
+	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
+	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments))
+	gives(p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across && p->symbols.next >= 0 && p->symbols.next < p->symbols.count)
+)
+{
+	Symbols *const s = &p->symbols;
+	const uint32_t line = y >> p->groups.shift, each = has_green(p) ? 1 : 4;
+	if ((uint32_t) p->line != line) {
+		p->line = line;
+		s->count = find_segments(p, line);
+	}
+	uint32_t stop = s->out - each * x + p->segments[0].length;
+	int next = 0;
+	while (stop <= s->out && next < s->count - 1)
+	LOOP(writes(stop, next) keeps(next >= 0 && next < s->count) lessens(s->count - next))
+		stop += p->segments[++next].length;
+	s->stop = stop;
+	s->next = next;
+}
+
+/* Continue with the simple function, which has other pixels. Its cache starts with the
+ * place 0, and has zeros where nobody has written. */
+static void
+leave_loop(Picture *p)
+PROMISE(
+	needs(object(p, sizeof(Picture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
+	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
+	writes(p->style, whole(p->pixels), whole(p->cache))
+	gives(p->style == SIMPLE)
+)
+{
+	uint32_t *const cache = p->cache;
+	for (int i = 0; i < 1 << MOST_CACHE_BITS; i++)
+	COUNTS(i, 1 << MOST_CACHE_BITS, whole(cache))
+		cache[i] = cache[i + 1] == UNWRITTEN ? 0 : cache[i + 1];
+	if (p->style == GREEN_AND_CACHE) {
+		/* From the end on, so that no byte is lost. The last lap can still be needed. */
+		uint8_t *const green = p->pixels;
+		uint32_t *const colors = (uint32_t *) p->pixels;
+		for (uint32_t i = p->at == p->done ? p->at : p->room; i > 0; i--)
+		LOOP(writes(i, whole(green)) keeps(i <= p->room) lessens(i))
+			colors[i - 1] = p->constant | (uint32_t) green[i - 1] << 8;
+	}
+	p->style = SIMPLE;
+}
+
+/* In promises: what a loop knows about places, in bytes */
+#define LOOP_STATE(p) (LOOP_NUMBERS(p) && (p)->symbols.out <= (p)->symbols.end && (p)->symbols.end <= PIXEL_BYTES(p) && \
+	PIXELS_ROOM(&(p)->symbols) <= PIXEL_BYTES(p) && (p)->symbols.lap <= 1 << 24 && (!(p)->symbols.lap || (p)->symbols.out))
+
+/* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
+ * of the data continue in the copy with zeros behind them. */
+static int
+read_with_loop(Bits *b, Picture *p, uint32_t goal)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style != SIMPLE)
+	PICTURE_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
+	needs(LOOP_STATE(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
+	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels); p->cache != NULL: whole(p->cache))
+	gives(returned != FINISHED || p->symbols.out >= goal)
+	gives(returned != UNUSUAL || CACHED(p->style))
+	gives(returned == DAMAGED || (p->symbols.out >= BYTES_KEPT(p->style, before(p->symbols.out)) && p->symbols.out <= p->symbols.end))
+	gives(returned >= FINISHED && returned <= UNUSUAL && returned != OUT_OF_BITS)
+	gives(LOOP_NUMBERS(p) && p->symbols.end == before(p->symbols.end))
+)
+{
+	Symbols *const s = &p->symbols;
+	const Buffers part = { b->data, p->groups.tables, p->segments, p->pixels, p->cache };
+	int status = OUT_OF_BITS;
+	if (b->size > SPARE_BYTES && b->at <= 8 * (b->size - SPARE_BYTES)) {
+		s->at = b->at;
+		s->limit = 8 * (b->size - SPARE_BYTES);
+		status = read_loop(s, &part, goal, p->style, p->look_up);
+		b->at = s->at;
+	}
+	if (status != OUT_OF_BITS)
+		return status;
+	if (too_far(b))
+		return DAMAGED;
+	const uint32_t before_ = 8 * (b->size - b->kept);
+	const Buffers last = { b->last, p->groups.tables, p->segments, p->pixels, p->cache };
+	s->at = b->at - before_;
+	s->limit = last_bit(b) - before_;
+	status = read_loop(s, &last, goal, p->style, p->look_up);
+	b->at = s->at + before_;
+	return status == OUT_OF_BITS ? DAMAGED : status;
+}
+
+/* Let a loop read the picture until there are so many pixels. */
+static int
+read_fast(Bits *b, Picture *p, uint32_t until)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->style != SIMPLE)
+	PICTURE_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
+	needs(until <= p->all)
+	writes(b->at; PICTURE_CHANGES(p, 1))
+	gives(!returned || (PICTURE_STATE(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
+)
+{
+	Symbols *const s = &p->symbols;
+	const Groups *const g = &p->groups;
+	const uint32_t each = has_green(p) ? 1 : 4, w = p->w;
+	while (p->done < until)
+	LOOP(
+		writes(b->at, p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
+		keeps(PROGRESS_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		lessens(p->all - p->done)
+	)
+	{
+		const uint32_t start = each * p->at, left = p->all - p->done, room = p->room - p->at;
+		uint32_t count = until - p->done;
+		s->out = start;
+		s->end = start + each * (left < room ? left : room);
+		s->lap = p->done > p->at ? each * p->lap : 0;
+		if (g->tiles) {
+			const uint32_t y = p->done / w, more = (((y >> g->shift) + 1) << g->shift) * w - p->done;
+			count = more - 1 < count ? more : count;
+			enter_row(p, p->done - y * w, y);
+		}
+		if (count > room)
+			return 0;
+		/* A single segment lasts until the end. */
+		const uint32_t goal = start + each * count;
+		if (s->count == 1)
+			s->stop = goal;
+		const int status = read_with_loop(b, p, goal);
+		if (status == DAMAGED)
+			return 0;
+		count = (s->out - start) / each;
+		p->at += count;
+		p->done += count;
+		if (status == UNUSUAL) {
+			leave_loop(p);
+			return read_simple(b, p, until);
+		}
+	}
+	return 1;
+}
+
+int
+read_picture_rows(Bits *b, Picture *p, int y, int count)
+{
+	const uint32_t w = p->w, start = product(y, w), each = has_green(p) ? 1 : 4;
+	inside(y, count, p->h, w);
+	/* Everything in front of the first pixel that nobody has taken is only there for
+	 * copies. */
+	if (p->lap && p->at >= p->lap + LONGEST_COPY + (p->done - start)) {
+		p->at -= p->lap;
+		p->symbols.fresh -= each * p->lap;
+		memmove(p->pixels, p->pixels + (size_t) each * p->lap, (size_t) each * p->at);
+	}
+	const uint32_t until = start + product(count, w);
+	if (!(p->style == SIMPLE ? read_simple(b, p, until) : read_fast(b, p, until)))
+		return -1;
+	/* The loop can have been left. */
+	return (has_green(p) ? 1 : 4) * (p->at - (p->done - start));
+}
+
+/* ---- The start ---- */
+
+/* Read how many bits the places in the cache have, and reserve it. Returns 0, 413 or
+ * 422. */
+static int
+open_cache(Bits *b, Picture *p)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && p->cache_bits == 0 && p->cache == NULL)
+	writes(b->at, p->cache_bits, pointer(p->cache), heap)
+	gives(returned == 0 || returned == 413 || returned == 422)
+	gives(returned ? missing(p->cache) : p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
+	gives(returned || (p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache)))
+)
+{
+	if (!take_bits(b, 1))
+		return 0;
+	const int bits = take_bits(b, 4);
+	if (bits < 1 || bits > MOST_CACHE_BITS)
+		return 422;
+	/* Loops can look at all places, if there are fewer or not. They have another
+	 * one in front of them. */
+	if (!(p->cache = calloc(CACHE_ENTRIES, sizeof(*p->cache))))
+		return 413;
+	p->cache_bits = bits;
+	return 0;
+}
+
+uint32_t *
+read_small_picture(Bits *b, int w, int h, int *status)
+{
+	Picture p = { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	p.groups.across = 1;
+	p.room = p.all;
+	*status = open_cache(b, &p);
+	if (!*status)
+		*status = read_groups(b, &p, 1, 0);
+	if (!*status && !(p.pixels = malloc(4 * (size_t) p.room + BYTES_BEHIND)))
+		*status = 413;
+	if (!*status && !read_simple(b, &p, p.all))
+		*status = 422;
+	uint32_t *const pixels = *status ? NULL : (uint32_t *) p.pixels;
+	if (pixels)
+		p.pixels = NULL;
+	free_picture(&p);
+	return pixels;
+}
+
+/* Read which group each tile has, and return how many there are at least. The numbers
+ * take the place of the pixels of a small picture. */
+/* Proof: any-loads */
+static int
+read_tiles(Bits *b, Picture *p, int *status)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS_RIGHT(b) && object(p, sizeof(Picture)) && object(status, sizeof(int)))
+	needs(p->w >= 1 && p->w <= 1 << 13 && p->h >= 1 && p->h <= 1 << 13)
+	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap)
+	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
+	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
+	gives(*status || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
+)
+{
+	Groups *const g = &p->groups;
+	g->shift = 2 + take_bits(b, 3);
+	const int across = (p->w + (1 << g->shift) - 1) >> g->shift, down = (p->h + (1 << g->shift) - 1) >> g->shift;
+	const uint32_t tiles = product(down, across);
+	uint32_t *const pixels = read_small_picture(b, across, down, status);
+	uint16_t *const index = (uint16_t *) pixels;
+	int count = 1;
+	g->index = index;
+	if (!index)
+		return count;
+	g->across = across;
+	g->tiles = tiles;
+	for (uint32_t i = 0; i < tiles; i++)
+	LOOP(writes(i, count, whole(index)) keeps(i <= tiles && count >= 1 && count <= 1 << 16) lessens(tiles - i))
+	{
+		const int group = any_at(&pixels[i]) >> 8 & 0xffff;
+		index[i] = group;
+		if (group >= count)
+			count = group + 1;
+	}
+	return count;
+}
+
+int
+open_main_picture(Bits *b, Picture *p, int w, int h, uint32_t *colors)
+{
+	*p = (Picture) { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	p->groups.across = 1;
+	int status = open_cache(b, p), count = 1;
+	/* The numbers of colors are also places in the cache, so this needs a picture
+	 * without one. */
+	uint32_t *const replaced = p->cache_bits ? NULL : colors;
+	p->colors = replaced;
+	if (!status && take_bits(b, 1))
+		count = read_tiles(b, p, &status);
+	if (!status)
+		status = read_groups(b, p, count, 1);
+	/* No distance is larger than a lap. Behind it, there is always room for the
+	 * next rows and for a copy, which the next lap may copy again. */
+	const uint32_t lap = 1 << 20, room = lap + 4 * LONGEST_COPY + PICTURE_ROWS * w;
+	p->lap = p->all > room ? lap : 0;
+	p->room = p->lap ? room : p->all;
+	/* Whoever leaves a loop with a cache needs all bytes of the colors. */
+	p->narrow = p->style == ONLY_GREEN;
+	if (!status && (!(p->pixels = malloc((size_t) PIXEL_BYTES(p) + BYTES_BEHIND)) || (p->style != SIMPLE && !start_loop(p))))
+		status = 413;
+	if (status) {
+		p->colors = NULL;
+		free_picture(p);
+	}
+	return status;
+}

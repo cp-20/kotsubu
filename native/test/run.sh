@@ -11,7 +11,8 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# The files that each one needs. jpeg.c, lossy.c, vp8.c and zlib.c include their subject.
+# The files that each one needs. jpeg.c, lossy.c, vp8.c, vp8l-reader.c and zlib.c include
+# their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
@@ -20,19 +21,14 @@ declare -A sources=(
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [jpeg]='planes lanczos'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
-    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]='' [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels'
+    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]=''
+    [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
+    [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp)
-patched() {
-    cp "$BUILD_DIR/webp/src/$1" "$tmp/"
-    for patch in "${@:2}"; do
-        patch -s -f -F 0 "$tmp/$(basename "$1")" < "webp-$patch.patch"
-    done
-}
-patched dec/vp8l_dec.c rows
+names=(exif bmp svg weights resize planes shrink zlib png png-writer png-models gif jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do

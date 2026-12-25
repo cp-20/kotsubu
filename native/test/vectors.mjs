@@ -87,6 +87,15 @@ const tested = {
   webp: ['The exact colors of the planes', {
     'vp8/pixels.c': 'sums spread levels put_pixels end_sums put_row',
   }],
+  'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
+    'alpha-reader.c': 'add_left add_above transpose add_gradients',
+    'vp8l-codes.c': 'enter_short_codes fill_entries',
+    'vp8l-colors.c': 'crossed reordered with_green first_step take_green subtract_colors add_green sixteen_numbers few_colors '
+      + 'many_colors few_levels keep_green',
+    'vp8l-predict.c': 'difference half predicted pixels add_left_pixels add_row_above transpose slanted four_steps wave copy_pixel '
+      + 'undo_tiles',
+    'vp8l-symbols.c': 'repeat_part changes not_cached',
+  }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',
   }],

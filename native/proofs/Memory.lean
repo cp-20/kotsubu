@@ -241,16 +241,17 @@ theorem planes_most (a : Accepted n w h outW outH pixels mostResult) : planes ou
   have := blocks_most outH outW 15 (by omega) (by omega) (Nat.mul_comm outW outH ▸ a.result) (by decide)
   exact Nat.le_trans (Nat.mul_le_mul_left 3 this) (by decide)
 
+set_option maxHeartbeats 1000000 in
 theorem lossless_most (s : Sides w h pixels) :
-    cost (lossless w h) ≤ 4 * min pixels 2101248 + 3 * ((pixels + 49161) / 4) + 5940988 := by
+    cost (lossless w h) ≤ 4 * min pixels 1196032 + 5 * ((pixels + 49161) / 4) + 5450000 := by
   have ⟨_, _, area⟩ := s
   have := sides_most s 3
-  simp only [lossless, cost_cons, cost_nil, literal, choice]
+  simp only [lossless, lastPixels, cost_cons, cost_nil, literal, choice]
   generalize (w + 3) * (h + 3) = more at *
   generalize w * h = p at *
   split <;> omega
 
-theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2641226 := by
+theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2764300 := by
   simp only [lossy, cost_cons, cost_nil, literal]
   omega
 

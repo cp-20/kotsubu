@@ -329,19 +329,23 @@ def byLibjpeg (n w h outW outH : α) (scans : List (Blocks α)) : Stage α :=
 def readOneScan (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH []
 def readRareJpeg (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH (severalScans w h)
 
-/-- A lossless picture in a WebP file, by libwebp with webp-rows.patch -/
+/-- The pixels of a lossless WebP picture that later ones can copy, and some rows -/
+def lastPixels (w h : α) : α := pick (w * h) (1064960 + 16 * w) (w * h) (1064960 + 16 * w)
+
+/-- vp8l-reader.c and vp8l-picture.c. Up to three small pictures have a pixel for each tile of
+    at least 4 × 4 pixels, and the table of colors has up to 256. -/
 def lossless (w h : α) : List (Blocks α) :=
-  [⟨1, 500⟩,                                                -- VP8LNew()
-   ⟨3, (w + 3) * (h + 3) / 4 + 8⟩,                          -- pictures for the predictors, the colors and the groups
-   ⟨4, 60000⟩, ⟨20, 5000⟩,                                  -- their codes, and the color table
-   ⟨3, 262144⟩, ⟨1, 10000⟩,                                 -- mapping, starts, places and slots: FindGroups()
-   ⟨700, 0⟩, ⟨1, 4194304⟩,                                  -- the codes of all groups: ReadHuffmanCodesHelper()
-   ⟨1, 8192⟩, ⟨1, 10000⟩, ⟨1, 5000⟩,                        -- the color cache, the lengths of codes, and sorted codes
-   ⟨1, 4 * pick (w * h) 2101248 (w * h) 2101248 + 68 * w⟩]  -- pixels: AllocateInternalBuffers32b()
+  [⟨2, 1000⟩,                                               -- vp8l_open()
+   ⟨3, (w + 3) * (h + 3) / 4 + 64⟩, ⟨1, 1100⟩,              -- read_small_picture()
+   ⟨4, 10100⟩, ⟨5, 8196⟩, ⟨12, 4⟩,                          -- their codes, and all caches
+   ⟨1, (w + 3) * (h + 3) / 2⟩, ⟨1, 1024⟩,                   -- keep_factors(), keep_table()
+   ⟨2, 262144⟩, ⟨1, 3000⟩, ⟨1, 4194304⟩,                    -- all groups: read_groups(), reserve_tables()
+   ⟨1, 4 * lastPixels w h + 64⟩,                            -- open_main_picture()
+   ⟨1, 2 * w + 8⟩, ⟨1, 68 * w + 1300⟩]                      -- segments: start_loop(), and rows
 
 /-- A lossy one. Its transparency can be coded like a lossless picture. -/
 def lossy (w : α) : List (Blocks α) :=
-  [⟨1, 26 * w⟩, ⟨1, 100 * w⟩,                               -- levels and rows: read_lossy()
+  [⟨1, 100⟩, ⟨1, 41 * w⟩, ⟨1, 100 * w⟩,                     -- alpha_open(), and rows: read_lossy()
    ⟨1, 3 * w + 100⟩,                                        -- what is above: vp8_open()
    ⟨1, 370688⟩,                                             -- tables for the levels
    ⟨1, 145 * (w + 142)⟩]                                    -- 96 rows of each plane, and one more
