@@ -90,7 +90,7 @@ const tested = {
       + 'many_colors few_levels keep_green',
     'vp8l-predict.c': 'difference half predicted pixels add_left_pixels add_row_above transpose slanted four_steps wave copy_pixel '
       + 'undo_tiles',
-    'vp8l-symbols.c': 'repeat_part changes not_cached',
+    'vp8l-symbols.c': 'copy_part repeat_part changes color_changes look_up_places',
   }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values repeat_weights weigh_samples lanczos_table',

@@ -31,18 +31,21 @@ enum { CODES_ROOM = 3 * COLOR_ROOM + DISTANCE_ROOM + GREEN_ROOM };
 static const int rooms[CODES] = { GREEN_ROOM, COLOR_ROOM, COLOR_ROOM, COLOR_ROOM, DISTANCE_ROOM },
 	places[CODES] = { 3 * COLOR_ROOM + DISTANCE_ROOM, 0, COLOR_ROOM, 2 * COLOR_ROOM, 3 * COLOR_ROOM };
 
-/* The tables of a group for a loop, in bytes. A single look-up knows 8 or 10 bits,
- * and only 10 for the green parts alone. */
-enum { MOST_LOOP_BITS = 10 };
-#define PAIRS_OF(style) (1u + 3 * ((style) == WHOLE_COLORS) + ((style) == COLORS_AND_CACHE))
-#define LOOP_TABLES_SIZE(style, bits) (5 * PAIRS_OF(style) << (bits))
+/* The tables of a group for a loop, in bytes. A single look-up knows 8 bits, or more in
+ * a large picture. The one for distances always knows the same number. */
+enum { MOST_LOOP_BITS = 10, DISTANCE_BITS = 7 };
+#define LARGE_LOOK_UP(style) ((style) == COLORS_AND_CACHE ? 9 : MOST_LOOP_BITS)
+#define PAIRS_OF(style) (1u + 3 * ((style) == WHOLE_COLORS))
+#define LOOP_TABLES_SIZE(style, bits) (((style) == COLORS_AND_CACHE) * ((8u << (bits)) + (4u << DISTANCE_BITS)) + \
+	((style) != COLORS_AND_CACHE) * (5 * PAIRS_OF(style) << (bits)))
 /* In promises: the codes of a group, and what the loops know */
 #define CODES_RIGHT(codes) (CODE_RIGHT(&(codes)[0]) && CODE_RIGHT(&(codes)[1]) && CODE_RIGHT(&(codes)[2]) && CODE_RIGHT(&(codes)[3]) && CODE_RIGHT(&(codes)[4]))
-#define LOOP_RIGHT(style, bits) ((style) > SIMPLE && (style) <= GREEN_AND_CACHE && ((bits) == 8 || (bits) == MOST_LOOP_BITS))
-void build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES])
+#define LOOP_RIGHT(style, bits) ((style) > SIMPLE && (style) <= GREEN_AND_CACHE && ((bits) == 8 || (bits) == LARGE_LOOK_UP(style)))
+/* `near` has the first 128 distances, in bytes. */
+void build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near)
 PROMISE(
 	needs(LOOP_RIGHT(style, bits) && object(tables, LOOP_TABLES_SIZE(style, bits)))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && object(near, 512))
 	writes(bytes(tables, LOOP_TABLES_SIZE(style, bits)))
 );
 

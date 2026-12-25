@@ -16,6 +16,7 @@ static unsigned groups_room;
 #include "../alpha-reader.c"
 
 static long accepted, refused, styles[GREEN_AND_CACHE + 1];
+static long large_tables[GREEN_AND_CACHE + 1]; /* How many of those had them? */
 static int careful;                  /* The data never uses unwritten places of the cache. */
 
 /* A copy without a single byte behind it, for the sanitizer */
@@ -73,8 +74,10 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 		for (int i = 0; rows && i < count; i++)
 			memcpy(got + (y + i) * row, rows + i * stride, row);
 	}
-	if (r)
+	if (r) {
 		styles[r->main->style]++;
+		large_tables[r->main->style] += r->main->look_up > 8;
+	}
 	if (whole && careful && looped && r->main->style == SIMPLE)
 		fail("%s, %d x %d: left the loop", name, w, h);
 	vp8l_close(r);
@@ -301,6 +304,10 @@ main(int argc, char **argv)
 		accepted, refused, copies, far_copies, behind);
 	printf("pictures without a loop: %ld, with colors: %ld, only green: %ld, with a cache: %ld, and only green: %ld\n",
 		styles[SIMPLE], styles[WHOLE_COLORS], styles[ONLY_GREEN], styles[COLORS_AND_CACHE], styles[GREEN_AND_CACHE]);
+	/* All loops have two sizes of tables, and both have to be tested. */
+	for (int i = WHOLE_COLORS; i <= GREEN_AND_CACHE; i++)
+		if (count >= 300 && (!large_tables[i] || large_tables[i] == styles[i]))
+			fail("style %d: %ld of %ld pictures with large tables", i, large_tables[i], styles[i]);
 	free(file);
 	return finish();
 }

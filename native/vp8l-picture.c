@@ -33,7 +33,7 @@ cached_colors(const Vp8lPicture *p)
 
 /* In promises: what reading and using the codes of a group needs */
 #define CODES_OF(p) (object(p, sizeof(Vp8lPicture)) && (p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
-	(p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && ((p)->look_up == 8 || (p)->look_up == MOST_LOOP_BITS))
+	(p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && LOOK_UP_RIGHT(p))
 #define TABLES_SIZE(p) ((p)->groups.loop_size + 2 * (CODES_ROOM + CACHED_COLORS(p)))
 #define LOOP_SIZE_RIGHT(p) ((p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
 	((p)->style == SIMPLE || (p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up)))
@@ -74,7 +74,7 @@ PROMISE(
 )
 {
 	if (p->style != SIMPLE)
-		build_loop_tables(tables, p->style, p->look_up, codes);
+		build_loop_tables(tables, p->style, p->look_up, codes, p->symbols.near);
 	uint16_t *const all = (uint16_t *) (tables + p->groups.loop_size);
 	for (int i = 0; i < CODES; i++)
 		if (!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i]))
@@ -93,6 +93,32 @@ INLINE uint32_t
 constant_of(const PrefixCode codes[CODES])
 {
 	return (uint32_t) (codes[ALPHA].entries[0] >> 4) << 24 | (uint32_t) (codes[RED].entries[0] >> 4) << 16 | codes[BLUE].entries[0] >> 4;
+}
+
+/* ---- Distances ---- */
+
+/* How far above, and how far to the left plus 7 */
+#define N(x, y) (uint8_t) ((y) << 4 | ((x) + 7))
+#define P(x, y) N(x, y), N(-x, y)
+static const uint8_t nearby[120] = {
+	N(0, 1), N(1, 0), P(1, 1), N(0, 2), N(2, 0), P(1, 2), P(2, 1), P(2, 2), N(0, 3), N(3, 0), P(1, 3), P(3, 1),
+	P(2, 3), P(3, 2), N(0, 4), N(4, 0), P(1, 4), P(4, 1), P(3, 3), P(2, 4), P(4, 2), N(0, 5), P(3, 4), P(4, 3),
+	N(5, 0), P(1, 5), P(5, 1), P(2, 5), P(5, 2), P(4, 4), P(3, 5), P(5, 3), N(0, 6), N(6, 0), P(1, 6), P(6, 1),
+	P(2, 6), P(6, 2), P(4, 5), P(5, 4), P(3, 6), P(6, 3), N(0, 7), N(7, 0), P(1, 7), P(5, 5), P(7, 1), P(4, 6),
+	P(6, 4), P(2, 7), P(7, 2), P(3, 7), P(7, 3), P(5, 6), P(6, 5), N(8, 0), P(4, 7), P(7, 4), N(8, 1), N(8, 2),
+	P(6, 6), N(8, 3), P(5, 7), P(7, 5), N(8, 4), P(6, 7), P(7, 6), N(8, 5), P(7, 7), N(8, 6), N(8, 7),
+};
+#undef P
+#undef N
+
+/* The first distances stand for pixels nearby. */
+INLINE uint32_t
+real_distance(uint32_t distance, int w)
+{
+	if (distance - 1 >= 120)
+		return distance - 120;
+	const int place = nearby[distance - 1], pixels = (place >> 4) * w + (place & 15) - 7;
+	return pixels < 1 ? 1 : pixels;
 }
 
 /* ---- Groups ---- */
@@ -141,14 +167,16 @@ PROMISE(
 }
 
 /* Reserve the tables of all groups for a loop, or for as many as possible without
- * one. Returns 0 if there is not enough memory. */
-/* Proof: products */
+ * one, and find the distances that they need. Returns 0 if there is not enough memory. */
+/* Proof: products; unwind reserve_tables.1:129 */
 static int
 reserve_tables(Vp8lPicture *p, Style style)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->groups.count >= 1 && p->groups.count <= 1 << 16)
 	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
-	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, pointer(p->groups.tables), pointer(p->groups.owners), heap)
+	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE)
+	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, pointer(p->groups.tables), pointer(p->groups.owners), heap,
+		bytes(p->symbols.near, sizeof(p->symbols.near)))
 	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
 	gives(p->style == style || p->style == SIMPLE)
 	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
@@ -158,8 +186,8 @@ PROMISE(
 	Groups *const g = &p->groups;
 	const uint32_t codes = 2 * (CODES_ROOM + cached_colors(p));
 	/* Large tables only pay off with many pixels. */
-	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, 10)))
-		p->look_up = 10;
+	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, LARGE_LOOK_UP(style))))
+		p->look_up = LARGE_LOOK_UP(style);
 	else {
 		p->look_up = 8;
 		if (style != SIMPLE && (uint32_t) g->count > GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, 8)))
@@ -185,6 +213,8 @@ PROMISE(
 		owners[i] = -1;
 	g->owners = owners;
 	g->tables = tables;
+	for (int i = 1; i <= 128; i++)
+		p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
 	return 1;
 }
 
@@ -270,11 +300,12 @@ static int
 read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
-	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16)
+	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16 && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	needs(p->groups.tables == NULL && p->groups.owners == NULL && p->groups.starts == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
 	writes(b->at, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots,
+		bytes(p->symbols.near, sizeof(p->symbols.near)),
 		pointer(p->groups.tables), pointer(p->groups.owners), pointer(p->groups.starts); p->groups.index != NULL: whole(p->groups.index))
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
@@ -350,30 +381,6 @@ read_prefixed(Vp8lBits *b, uint32_t prefix)
 		return prefix + 1;
 	const int extra = (prefix - 2) >> 1 & 31;
 	return ((2 + (prefix & 1)) << extra) + take_bits(b, extra) + 1;
-}
-
-/* How far above, and how far to the left plus 7 */
-#define N(x, y) (uint8_t) ((y) << 4 | ((x) + 7))
-#define P(x, y) N(x, y), N(-x, y)
-static const uint8_t nearby[120] = {
-	N(0, 1), N(1, 0), P(1, 1), N(0, 2), N(2, 0), P(1, 2), P(2, 1), P(2, 2), N(0, 3), N(3, 0), P(1, 3), P(3, 1),
-	P(2, 3), P(3, 2), N(0, 4), N(4, 0), P(1, 4), P(4, 1), P(3, 3), P(2, 4), P(4, 2), N(0, 5), P(3, 4), P(4, 3),
-	N(5, 0), P(1, 5), P(5, 1), P(2, 5), P(5, 2), P(4, 4), P(3, 5), P(5, 3), N(0, 6), N(6, 0), P(1, 6), P(6, 1),
-	P(2, 6), P(6, 2), P(4, 5), P(5, 4), P(3, 6), P(6, 3), N(0, 7), N(7, 0), P(1, 7), P(5, 5), P(7, 1), P(4, 6),
-	P(6, 4), P(2, 7), P(7, 2), P(3, 7), P(7, 3), P(5, 6), P(6, 5), N(8, 0), P(4, 7), P(7, 4), N(8, 1), N(8, 2),
-	P(6, 6), N(8, 3), P(5, 7), P(7, 5), N(8, 4), P(6, 7), P(7, 6), N(8, 5), P(7, 7), N(8, 6), N(8, 7),
-};
-#undef P
-#undef N
-
-/* The first distances stand for pixels nearby. */
-INLINE uint32_t
-real_distance(uint32_t distance, int w)
-{
-	if (distance - 1 >= 120)
-		return distance - 120;
-	const int place = nearby[distance - 1], pixels = (place >> 4) * w + (place & 15) - 7;
-	return pixels < 1 ? 1 : pixels;
 }
 
 /* Copy pixels that came before, one after the other, because they can overlap. */
@@ -484,7 +491,6 @@ PROMISE(
 /* ---- Loops ---- */
 
 /* Prepare the loop that reads the picture. Returns 0 if there is not enough memory. */
-/* Proof: unwind start_loop.1:129 */
 static int
 start_loop(Vp8lPicture *p)
 PROMISE(
@@ -497,7 +503,6 @@ PROMISE(
 )
 {
 	Symbols *const s = &p->symbols;
-	const uint32_t each = has_green(p) ? 1 : 4;
 	if (!(p->segments = malloc(sizeof(*p->segments) * p->groups.across)))
 		return 0;
 	uint32_t *const cache = p->cache;
@@ -510,12 +515,15 @@ PROMISE(
 			cache[1] = 0;
 	}
 	const Groups *const g = &p->groups;
-	*s = (Symbols) { .last_group = line_start(g->slots - 1, g->slots, g->slot_size), .count = 1,
-		.green_room = GREEN_ROOM + count, .constant = p->constant, .cache_shift = 32 - p->cache_bits };
+	s->at = s->limit = s->out = s->stop = s->end = s->lap = s->fresh = 0;
+	s->last_group = line_start(g->slots - 1, g->slots, g->slot_size);
+	s->count = 1;
+	s->next = 0;
+	s->green_room = GREEN_ROOM + count;
+	s->constant = p->constant;
+	s->cache_shift = 32 - p->cache_bits;
 	p->segments[0] = (Segment) { 0 };
 	p->line = -1;
-	for (int i = 1; i <= 128; i++)
-		s->near[i & 127] = each * real_distance(i, p->w);
 	return 1;
 }
 

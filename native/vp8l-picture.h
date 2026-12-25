@@ -67,7 +67,8 @@ typedef struct {
 #define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && \
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
 		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up) && (p)->groups.count <= (p)->groups.slots)))
-#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && ((p)->look_up == 8 || (p)->look_up == MOST_LOOP_BITS) && \
+#define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
+#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && LOOK_UP_RIGHT(p) && \
 	(p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->groups.count >= 1 && (p)->groups.count <= 1 << 16 && (p)->groups.slots >= 1 && (p)->groups.slots <= 1 << 12 && \
 	(p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \

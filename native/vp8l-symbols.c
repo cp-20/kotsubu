@@ -11,10 +11,23 @@
  * WHOLE_COLORS: one for each part of a color where a look-up can start. The second
  *   table has the next bytes, and from bit 5 on is where they end in the pixel, 1 to 4.
  * ONLY_GREEN, GREEN_AND_CACHE: up to three pixels, and from bit 5 on how many. These
- *   are bytes, or places in the cache, which start with 1.
- * COLORS_AND_CACHE: the same for places in the cache, and a table for all parts of a
- *   color which come after the green one. */
+ *   are bytes, or places in the cache, which start with 1. */
 enum { SPECIAL = 16, PLACE_BITS = 11 };
+
+/* COLORS_AND_CACHE has three tables with 32 bits for each entry instead, one after the
+ * other. In all of them, the lowest bits are the number of bits that belong to it.
+ *
+ * Green: one place in the cache at FIRST_PLACE, or with TWO_PLACES another one at
+ *   SECOND_PLACE. With STOP it is something else: LITERAL with the green part at GREEN_PART, COPY with the number of extra
+ *   bits at EXTRA_BITS and the smallest length at LEAST_LENGTH, or a longer codeword.
+ * Other parts of a color: all three where they belong, and the number of bits in the byte
+ *   for the green part. This is OTHERS_LONG if a single look-up doesn't know them.
+ * Distances: the number of extra bits at MORE_BITS, and the smallest distance in pixels at
+ *   LEAST_DISTANCE. The extra bits are already in there if the look-up knows them. All of
+ *   the lowest five bits are set if it doesn't know the codeword. */
+enum { STOP = 1 << 6, LITERAL = 1 << 7, TWO_PLACES = 1 << 7, COPY = 1 << 8,
+	FIRST_PLACE = 8, SECOND_PLACE = 21, GREEN_PART = 24, EXTRA_BITS = 14, LEAST_LENGTH = 19,
+	OTHERS_LONG = 0xff00, MORE_BITS = 5, LEAST_DISTANCE = 10, DISTANCE_LONG = 31 };
 
 /* 32 bits at any address */
 typedef struct {
@@ -33,8 +46,19 @@ store32(uint8_t *p, uint32_t v)
 	((AnyWord *) p)->v = v;
 }
 
+/* Numbers of lengths and distances: the extra bits, and from bit 5 on the smallest one.
+ * There are 24 for lengths, and 40 for distances. The other entries are never used, but each
+ * copy has at least one pixel, whatever a table says. */
+#define TWO(extra) (2u << (extra) | 1) << 5 | (extra), (3u << (extra) | 1) << 5 | (extra)
+#define LENGTH_NUMBERS 1 << 5, 2 << 5, 3 << 5, 4 << 5, TWO(1), TWO(2), TWO(3), TWO(4), TWO(5), TWO(6), TWO(7), TWO(8), TWO(9), TWO(10)
+static const uint32_t lengths[32] = { LENGTH_NUMBERS, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5 };
+static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13), TWO(14), TWO(15), TWO(16), TWO(17), TWO(18) };
+#undef LENGTH_NUMBERS
+#undef TWO
+
 /* In promises: tables with entries for so many bits, and codes from build_first_table() */
 #define TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
+#define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == LARGE_LOOK_UP(COLORS_AND_CACHE))
 
 /* The tables for a part of a color. The codes for it are in `own`. The next part comes
  * from the tables behind these, if all of the rest of the pixel fits. */
@@ -68,16 +92,16 @@ PROMISE(
 /* Pixels with a single symbol, which are those from `first` on. This one becomes the
  * number `least`, and all of them have `width` bits. */
 static void
-merge_pixels(uint8_t *tables, uint32_t pairs, const uint16_t *own, uint32_t bits, uint32_t first, uint32_t least, uint32_t width)
+merge_pixels(uint8_t *tables, const uint16_t *own, uint32_t bits, uint32_t first, uint32_t least, uint32_t width)
 PROMISE(
-	needs(TABLE_BITS(bits) && pairs >= 1 && pairs <= 2 && width >= 1 && width <= 16 && object(tables, 5 * pairs << bits) && object(own, 2 << bits))
-	writes(bytes(tables, 5 * pairs << bits))
+	needs(TABLE_BITS(bits) && width >= 1 && width <= 16 && object(tables, 5 << bits) && object(own, 2 << bits))
+	writes(bytes(tables, 5 << bits))
 )
 {
 	const uint32_t count = 1u << bits;
-	uint8_t *const sizes = tables, *const values = tables + pairs * count;
+	uint8_t *const sizes = tables, *const values = tables + count;
 	for (uint32_t i = 0; i < count; i++)
-	LOOP(writes(i, bytes(tables, 5 * pairs << bits)) keeps(i <= count) lessens(count - i))
+	LOOP(writes(i, bytes(tables, 5 << bits)) keeps(i <= count) lessens(count - i))
 	{
 		const uint32_t entry = own[i], size = entry & 15, symbol = entry >> 4, number = symbol - first + least;
 		const int special = size == TOO_LONG || symbol < first || number >> width;
@@ -87,9 +111,9 @@ PROMISE(
 	/* Put another one in front of those which have n already. These are in front of
 	 * the entry, so they are still the old ones. */
 	for (uint32_t n = 1; n < 3; n++)
-	LOOP(writes(n, bytes(tables, 5 * pairs << bits)) keeps(n >= 1 && n <= 3) lessens(3 - n))
+	LOOP(writes(n, bytes(tables, 5 << bits)) keeps(n >= 1 && n <= 3) lessens(3 - n))
 		for (uint32_t i = count; i--;)
-		LOOP(writes(i, bytes(tables, 5 * pairs << bits)) keeps(i <= count) lessens(i))
+		LOOP(writes(i, bytes(tables, 5 << bits)) keeps(i <= count) lessens(i))
 		{
 			const uint32_t entry = own[i], size = entry & 15, rest = i >> size, more = sizes[rest];
 			const uint32_t value = load32(values + 4 * rest), both = size + (more & 15);
@@ -100,31 +124,82 @@ PROMISE(
 		}
 }
 
-/* Put a part of a color in front of those in the second pair, if all of them fit.
- * Nothing is there before the last one. */
+/* The first table for COLORS_AND_CACHE */
 static void
-merge_other(uint8_t *tables, const uint16_t *own, uint32_t bits, int shift, int last)
+join_places(uint8_t *tables, const uint16_t *own, uint32_t bits)
 PROMISE(
-	needs(TABLE_BITS(bits) && shift >= 0 && shift <= 24 && object(tables, 10 << bits) && object(own, 2 << bits))
-	writes(bytes(tables, 10 << bits))
+	needs(COLOR_TABLE_BITS(bits) && object(tables, 4 << bits) && object(own, 2 << bits))
+	writes(bytes(tables, 4 << bits))
 )
 {
-	const uint32_t count = 1u << bits;
-	uint8_t *const sizes = tables + count, *const values = tables + 6 * count;
-	/* The rest is in front of the entry, so it is still the old one. */
-	for (uint32_t i = count; i--;)
-	LOOP(writes(i, bytes(tables, 10 << bits)) keeps(i <= count) lessens(i))
+	for (uint32_t i = 0; i < 1u << bits; i++)
+	LOOP(writes(i, bytes(tables, 4 << bits)) keeps(i <= 1u << bits) lessens((1u << bits) - i))
 	{
-		const uint32_t entry = own[i], size = entry & 15, rest = i >> size, more = last ? 0 : sizes[rest];
-		const int special = size == TOO_LONG || more == SPECIAL || size + more > bits;
-		sizes[i] = special ? SPECIAL : size + more;
-		store32(values + 4 * i, entry >> 4 << shift | (last ? 0 : load32(values + 4 * rest)));
+		const uint32_t entry = own[i], size = entry & 15, symbol = entry >> 4, place = symbol - LITERALS - LENGTHS;
+		uint32_t all;
+		if (size == TOO_LONG)
+			all = STOP;
+		else if (symbol < LITERALS)
+			all = size | STOP | LITERAL | symbol << GREEN_PART;
+		else if (symbol < LITERALS + LENGTHS)
+			all = size | STOP | COPY | (lengths[symbol - LITERALS] & 31) << EXTRA_BITS | lengths[symbol - LITERALS] >> 5 << LEAST_LENGTH;
+		else {
+			/* The bits behind the first place can be enough for another one. */
+			const uint32_t next = own[i >> size], both = size + (next & 15), second = (next >> 4) - LITERALS - LENGTHS;
+			all = size | (place & 2047) << FIRST_PLACE;
+			if ((next & 15) != TOO_LONG && next >> 4 >= LITERALS + LENGTHS && both <= bits)
+				all = both | TWO_PLACES | (place & 2047) << FIRST_PLACE | second << SECOND_PLACE;
+		}
+		store32(tables + 4 * i, all);
+	}
+}
+
+/* Put a part of a color in front of those in the second table for COLORS_AND_CACHE, if
+ * all of them fit. Nothing is there before the last one. */
+static void
+join_others(uint8_t *table, const uint16_t *own, uint32_t bits, int shift, int last)
+PROMISE(
+	needs(COLOR_TABLE_BITS(bits) && shift >= 0 && shift <= 24 && object(table, 4 << bits) && object(own, 2 << bits))
+	writes(bytes(table, 4 << bits))
+)
+{
+	/* The rest is in front of the entry, so it is still the old one. */
+	for (uint32_t i = 1u << bits; i--;)
+	LOOP(writes(i, bytes(table, 4 << bits)) keeps(i <= 1u << bits) lessens(i))
+	{
+		const uint32_t entry = own[i], size = entry & 15, rest = last ? 0 : load32(table + 4 * (i >> size));
+		const uint32_t all = size + (rest >> 8 & 255);
+		const int fits = size != TOO_LONG && all <= bits;
+		store32(table + 4 * i, fits ? (rest & ~OTHERS_LONG) | entry >> 4 << shift | all << 8 : OTHERS_LONG);
+	}
+}
+
+/* The third table for COLORS_AND_CACHE */
+static void
+join_distances(uint8_t *table, const uint16_t *own, const uint32_t *near)
+PROMISE(
+	needs(object(table, 4 << DISTANCE_BITS) && object(own, 2 << DISTANCE_BITS) && object(near, 512))
+	writes(bytes(table, 4 << DISTANCE_BITS))
+)
+{
+	for (uint32_t i = 0; i < 1 << DISTANCE_BITS; i++)
+	COUNTS(i, 1 << DISTANCE_BITS, bytes(table, 4 << DISTANCE_BITS))
+	{
+		const uint32_t entry = own[i], size = entry & 15, base = distances[entry >> 4 & 63], more = base & 31;
+		uint32_t all = DISTANCE_LONG;
+		if (size != TOO_LONG && size + more <= DISTANCE_BITS) {
+			const uint32_t number = (base >> 5) + (i >> size & ((1u << more) - 1));
+			all = (size + more) | (number <= 120 ? near[number] / 4 : number - 120) << LEAST_DISTANCE;
+		}
+		else if (size != TOO_LONG && base >> 5 > 120)
+			all = size | more << MORE_BITS | ((base >> 5) - 120) << LEAST_DISTANCE;
+		store32(table + 4 * i, all);
 	}
 }
 
 /* Proof: unwind build_loop_tables.0:5 */
 void
-build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES])
+build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near)
 {
 	uint16_t own[1 << MOST_LOOP_BITS];
 	if (style == WHOLE_COLORS) {
@@ -136,30 +211,24 @@ build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes
 	}
 	build_first_table(own, bits, &codes[GREEN]);
 	if (style == ONLY_GREEN)
-		merge_pixels(tables, 1, own, bits, 0, 0, 8);
-	else
-		merge_pixels(tables, PAIRS_OF(style), own, bits, LITERALS + LENGTHS, 1, PLACE_BITS);
-	if (style == COLORS_AND_CACHE) {
+		merge_pixels(tables, own, bits, 0, 0, 8);
+	else if (style == GREEN_AND_CACHE)
+		merge_pixels(tables, own, bits, LITERALS + LENGTHS, 1, PLACE_BITS);
+	else {
+		uint8_t *const others = tables + (4u << bits);
+		join_places(tables, own, bits);
 		build_first_table(own, bits, &codes[ALPHA]);
-		merge_other(tables, own, bits, 24, 1);
+		join_others(others, own, bits, 24, 1);
 		build_first_table(own, bits, &codes[BLUE]);
-		merge_other(tables, own, bits, 0, 0);
+		join_others(others, own, bits, 0, 0);
 		build_first_table(own, bits, &codes[RED]);
-		merge_other(tables, own, bits, 16, 0);
+		join_others(others, own, bits, 16, 0);
+		build_first_table(own, DISTANCE_BITS, &codes[DISTANCE]);
+		join_distances(tables + (8u << bits), own, near);
 	}
 }
 
 /* ---- Copies ---- */
-
-/* Numbers of lengths and distances: the extra bits, and from bit 5 on the smallest one.
- * There are 24 for lengths, and 40 for distances. The other entries are never used, but each
- * copy has at least one pixel, whatever a table says. */
-#define TWO(extra) (2u << (extra) | 1) << 5 | (extra), (3u << (extra) | 1) << 5 | (extra)
-#define LENGTH_NUMBERS 1 << 5, 2 << 5, 3 << 5, 4 << 5, TWO(1), TWO(2), TWO(3), TWO(4), TWO(5), TWO(6), TWO(7), TWO(8), TWO(9), TWO(10)
-static const uint32_t lengths[32] = { LENGTH_NUMBERS, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 1 << 5 };
-static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13), TWO(14), TWO(15), TWO(16), TWO(17), TWO(18) };
-#undef LENGTH_NUMBERS
-#undef TWO
 
 /* A vector that repeats its first d bytes, and how many bytes later it's the same */
 #define ROW(d) { 0, 1 % d, 2 % d, 3 % d, 4 % d, 5 % d, 6 % d, 7 % d, 8 % d, 9 % d, 10 % d, 11 % d, 12 % d, 13 % d, 14 % d, 15 % d }
@@ -168,9 +237,10 @@ static const uint8_t repeats[16][16] __attribute__((aligned(16))) = { { 0 }, ROW
 #undef ROW
 static const uint8_t periods[16] = { 16, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15 };
 
-/* Up to 31 bytes more are read and can change. */
+/* Copy 32 bytes at once, for all distances that are at least a vector. Up to 31 bytes more are
+ * read and can change. */
 INLINE void
-repeat_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t distance)
+copy_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count)
 PROMISE(
 	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && object(pixels, (out > from ? out : from) + count + 31))
 	writes(whole(pixels))
@@ -178,19 +248,31 @@ PROMISE(
 {
 	uint8_t *const to = pixels + out;
 	const uint8_t *const source = pixels + from;
-	if (distance < 16) {
-		const uint32_t period = periods[distance];
-		const vec v = pick(wasm_v128_load(source), wasm_v128_load(repeats[distance]));
-		for (uint32_t i = 0; i < count; i += period)
-		LOOP(writes(i, whole(pixels)) keeps(i < count + 16) lessens(count + 16 - i))
-			wasm_v128_store(to + i, v);
-		return;
-	}
-	wasm_v128_store(to, wasm_v128_load(source));
-	wasm_v128_store(to + 16, wasm_v128_load(source + 16));
-	for (uint32_t i = 32; i < count; i += 16)
-	LOOP(writes(i, whole(pixels)) keeps(i >= 32 && (i == 32 || i < count + 16)) lessens(count + 32 - i))
+	uint32_t i = 0;
+	do
+	LOOP(writes(i, whole(pixels)) keeps(i < count) lessens(count + 32 - i))
+	{
 		wasm_v128_store(to + i, wasm_v128_load(source + i));
+		wasm_v128_store(to + i + 16, wasm_v128_load(source + i + 16));
+		i += 32;
+	} while (i < count);
+}
+
+/* The same for shorter distances. Up to 15 bytes more can change. */
+INLINE void
+repeat_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t distance)
+PROMISE(
+	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && distance < 16)
+	needs(object(pixels, (out > from ? out : from) + count + 31))
+	writes(whole(pixels))
+)
+{
+	uint8_t *const to = pixels + out;
+	const uint32_t period = periods[distance];
+	const vec v = pick(wasm_v128_load(pixels + from), wasm_v128_load(repeats[distance]));
+	for (uint32_t i = 0; i < count; i += period)
+	LOOP(writes(i, whole(pixels)) keeps(i < count + 16) lessens(count + 16 - i))
+		wasm_v128_store(to + i, v);
 }
 
 /* ---- The cache ---- */
@@ -208,15 +290,6 @@ remember_color(uint32_t *cache, uint32_t color, int shift)
 
 /* ---- Pixels ---- */
 
-INLINE void
-put_color(uint8_t *to, uint32_t color, int green)
-{
-	if (green)
-		*to = color >> 8;
-	else
-		store32(to, color);
-}
-
 /* Which of 16 green pixels differ from the one on their left? */
 INLINE uint32_t
 changes(const uint8_t *p)
@@ -224,20 +297,14 @@ changes(const uint8_t *p)
 	return wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(p), wasm_v128_load(p - 1))) ^ 0xffff;
 }
 
-/* Which of four colors aren't in the cache, or won't be when the others are? */
+/* Which of 16 pixels with four bytes differ from the one on their left? */
 INLINE uint32_t
-not_cached(const uint32_t *cache, const uint8_t *p, int shift)
+color_changes(const uint8_t *p)
 {
-	cache++;
-	const vec colors = wasm_v128_load(p);
-	const vec places = wasm_u32x4_shr(wasm_i32x4_mul(colors, SPLAT32(0x1e35a7bd)), shift);
-	const uint64_t a = wasm_i64x2_extract_lane(places, 0) & 0x7ff000007ff, b = wasm_i64x2_extract_lane(places, 1) & 0x7ff000007ff;
-	vec there = wasm_v128_load32_zero(&cache[(uint32_t) a]);
-	there = wasm_v128_load32_lane(&cache[a >> 32], there, 1);
-	there = wasm_v128_load32_lane(&cache[(uint32_t) b], there, 2);
-	there = wasm_v128_load32_lane(&cache[b >> 32], there, 3);
-	const uint32_t mask = wasm_i32x4_bitmask(wasm_i32x4_eq(there, colors)) ^ 15;
-	return (mask | -mask) & 15;
+	const uint8_t *const left = p - 4;
+	const vec a = wasm_i32x4_eq(wasm_v128_load(p), wasm_v128_load(left)), b = wasm_i32x4_eq(wasm_v128_load(p + 16), wasm_v128_load(left + 16));
+	const vec c = wasm_i32x4_eq(wasm_v128_load(p + 32), wasm_v128_load(left + 32)), d = wasm_i32x4_eq(wasm_v128_load(p + 48), wasm_v128_load(left + 48));
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d))) ^ 0xffff;
 }
 
 /* Put those pixels behind i into the cache whose bit is set, as far as they come before
@@ -264,18 +331,20 @@ PROMISE(
 
 /* The colors of a copy belong to the cache, too. Only its first pixels come from places
  * whose colors could be missing there. But if one of these replaces another color, that
- * one can be among the other pixels. Returns the new s->fresh. */
+ * one can be among the other pixels. The pixel in front of the copy is in the cache, and
+ * so is each pixel that equals the one on its left. Returns the new l->fresh. */
 /* Proof: any-loads */
 INLINE uint32_t
-remember_copy(const Symbols *s, uint32_t *cache, const uint8_t *pixels, uint32_t out, uint32_t count, uint32_t distance, int green)
+remember_copy(const Symbols *s, uint32_t *cache, const uint8_t *pixels, uint32_t out, uint32_t count, uint32_t distance, uint32_t before_, int green)
 PROMISE(
 	needs(object(s, sizeof(Symbols)) && s->cache_shift >= 32 - MOST_CACHE_BITS && s->cache_shift < 32)
-	needs(out >= 1 && out <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && distance > out - s->fresh)
-	needs(object(cache, 4 * CACHE_ENTRIES) && object(pixels, out + count + 31))
+	needs(out >= (green ? 1 : 4) && out <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && distance > out - before_)
+	needs(object(cache, 4 * CACHE_ENTRIES) && object(pixels, out + count + 63))
 	writes(whole(cache))
 )
 {
-	const uint32_t end = out + count, before_ = s->fresh, most = distance - (out - before_), constant = s->constant;
+	const uint32_t end = out + count, most = distance - (out - before_), constant = s->constant;
+	const uint32_t step = green ? 16 : 64;
 	const int shift = s->cache_shift;
 	uint32_t fresh = before_;
 	for (uint32_t i = out, stop = count < most ? end : out + most, last = 0; last != end; i = last, stop = end)
@@ -286,16 +355,14 @@ PROMISE(
 	)
 	{
 		last = stop;
-		for (; i < last; i += 16)
+		for (; i < last; i += step)
 		LOOP(
 			writes(i, fresh, whole(cache))
-			keeps(i >= out && i < last + 16)
-			lessens(last + 16 - i)
+			keeps(i >= out && i < last + step)
+			lessens(last + step - i)
 		)
 		{
-			/* Only 256 colors are green, so most of them are in the cache, and equal
-			 * the one before. */
-			const uint32_t mask = green ? changes(pixels + i) : not_cached(cache, pixels + i, shift);
+			const uint32_t mask = green ? changes(pixels + i) : color_changes(pixels + i);
 			fresh = remember_some(cache, pixels, i, mask, last, fresh, constant, shift, green);
 		}
 		/* All others are there then. */
@@ -340,6 +407,10 @@ typedef struct {
 	uint32_t part;               /* of a color, if it has parts */
 	/* The last look-up: where it was in the tables, and what was there */
 	uint32_t place, entry;
+	/* COLORS_AND_CACHE: the bits from `at` on, at least as many as a look-up needs. So the
+	 * next one doesn't have to wait for a load of new bits. */
+	uint64_t bits;
+	uint32_t fresh;              /* the new s->fresh */
 	/* Each look-up and each segment gives something. So this never becomes 0, whatever
 	 * the tables are. */
 	uint32_t steps;
@@ -349,7 +420,7 @@ typedef struct {
  * latest, and so many when it does so again. */
 enum { FOUR_LOOK_UPS = 120, MOST_BITS = 240 };
 #define PARTS(style) ((style) == WHOLE_COLORS ? 4u : 1u)
-#define EACH(style) ((style) == ONLY_GREEN || (style) == GREEN_AND_CACHE ? 1u : 4u)
+#define ONE_BYTE(style) ((style) == ONLY_GREEN || (style) == GREEN_AND_CACHE)
 
 /* In promises: everything that the parts of a loop need, and what stays true */
 #define PLACE_NEEDS(s, b, l, style, bits) \
@@ -360,6 +431,13 @@ enum { FOUR_LOOK_UPS = 120, MOST_BITS = 240 };
 #define PLACE_RIGHT(l, s, style) ((l)->at <= (s)->limit + MOST_BITS && (l)->part < PARTS(style) && (l)->stop <= (l)->until && \
 	(l)->tables <= (s)->last_group && (l)->steps >= 1 && (l)->out >= BYTES_KEPT(style, (s)->out) && (l)->out <= (s)->end + 28 && \
 	((style) != COLORS_AND_CACHE || (l)->out % 4 == 0))
+
+/* The tables of all codes of the segment, at `places` */
+INLINE const uint16_t *
+codes_of(const Buffers *b, const Place *l, Style style, int wide)
+{
+	return (const uint16_t *) (b->tables + l->tables + LOOP_TABLES_SIZE(style, wide));
+}
 
 /* Where the tables of the segment begin */
 INLINE uint32_t
@@ -404,26 +482,25 @@ PROMISE(
 /* Read what look-ups know, until the segment ends or something else comes. */
 /* Proof: any-loads */
 INLINE int
-look_up_symbols(Symbols *s, const Buffers *b, Place *l, Style style, int wide)
+look_up_symbols(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
-	needs(l->out < l->stop)
-	writes(LOOK_UP_CHANGES(l), s->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	needs(style != COLORS_AND_CACHE && l->out < l->stop)
+	writes(LOOK_UP_CHANGES(l), whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED || (returned == OUT_OF_BITS && l->at > s->limit))
 	gives(returned != FINISHED || (PLACE_RIGHT(l, s, style) && l->steps < before(l->steps) && l->place < PARTS(style) << wide))
-	gives(returned == FINISHED || (l->out >= BYTES_KEPT(style, s->out) && l->out < l->until && (style != COLORS_AND_CACHE || l->out % 4 == 0)))
+	gives(returned == FINISHED || (l->out >= BYTES_KEPT(style, s->out) && l->out < l->until))
 	gives(returned != FINISHED || l->at <= s->limit + FOUR_LOOK_UPS)
 	gives(returned != FINISHED || l->out <= l->stop || style == WHOLE_COLORS || \
-		((l->entry >> 5) * EACH(style) <= l->out - BYTES_KEPT(style, s->out) && l->out - l->stop < 28 && l->entry <= 255 && l->at >= (l->entry & 15)))
+		(l->entry >> 5 <= l->out - BYTES_KEPT(style, s->out) && l->out - l->stop < 28 && l->entry <= 255 && l->at >= (l->entry & 15)))
 	gives(returned != FINISHED || l->out <= l->stop + (style == WHOLE_COLORS ? 7 : 28))
 )
 {
-	const int cached = CACHED(style), green = EACH(style) == 1;
-	const uint32_t each = EACH(style), entries = PAIRS_OF(style) << wide, limit = s->limit;
+	const int cached = CACHED(style);
+	const uint32_t entries = PAIRS_OF(style) << wide, limit = s->limit;
 	const uint8_t *const data = b->data, *const tables = b->tables + l->tables, *const stop = b->pixels + l->stop;
 	uint8_t *const pixels = b->pixels, *to = pixels + l->out;
-	uint32_t *const cache = b->cache;
-	const int shift = s->cache_shift;
+	const uint32_t *const cache = b->cache;
 	uint32_t at = l->at, steps = l->steps, entry = 0;
 	const uint8_t *place;
 	int status = FINISHED;
@@ -436,37 +513,17 @@ PROMISE(
 	}
 #define PUT() { \
 		entry = any_at(place); \
-		if (entry & SPECIAL) { \
-			if (style != COLORS_AND_CACHE) \
-				break; \
-			/* Usually this is a color. It has more bits than a look-up, so the \
-			 * next one starts with new ones. */ \
-			const uint32_t green_ = value_for(tables, place, entries), first_ = green_ & 15; \
-			const uint8_t *const others_ = tables + (1u << wide) + ((uint32_t) (bits >> first_) & ((1u << wide) - 1)); \
-			const uint32_t more_ = any_at(others_), color_ = value_for(tables, others_, entries) | (green_ >> 4) << 8; \
-			if (green_ >= LITERALS << 4 || first_ == TOO_LONG || more_ >= SPECIAL || color_ == UNWRITTEN) \
-				break; \
-			if (remember_color(cache, color_, shift)) \
-				s->fresh = to - pixels; \
-			store32(to, color_); \
-			to += 4; \
-			at += first_ + more_; \
-			LOOK(0, bits >> first_ >> more_) \
-			if (to >= stop) { \
-				entry = 0; \
-				break; \
-			} \
-			continue; \
-		} \
+		if (entry & SPECIAL) \
+			break; \
 		const uint32_t value_ = value_for(tables, place, entries), size_ = entry & 15; \
 		if (cached) { \
 			/* There are always three colors, but those from the place 0 don't count. */ \
 			const uint32_t a_ = any_at(&cache[value_ & 2047]), b_ = any_at(&cache[value_ >> 11 & 2047]), c_ = any_at(&cache[value_ >> 22]); \
 			if (a_ == UNWRITTEN || b_ == UNWRITTEN || c_ == UNWRITTEN) \
 				break; \
-			put_color(to, a_, green); \
-			put_color(to + each, b_, green); \
-			put_color(to + 2 * each, c_, green); \
+			to[0] = a_ >> 8; \
+			to[1] = b_ >> 8; \
+			to[2] = c_ >> 8; \
 		} \
 		else \
 			store32(to, value_); \
@@ -475,7 +532,7 @@ PROMISE(
 			LOOK((entry >> 5 & 3) << wide, bits >> size_) \
 		} \
 		else { \
-			to += (entry >> 5) * each; \
+			to += entry >> 5; \
 			LOOK(0, bits >> size_) \
 		} \
 		bits >>= size_; \
@@ -486,10 +543,9 @@ PROMISE(
 	LOOK(l->part << wide, bits)
 	for (;;)
 	LOOP(
-		writes(at, to, bits, place, entry, steps, status, s->fresh; cached: whole(cache); 1: whole(pixels))
+		writes(at, to, bits, place, entry, steps, status, whole(pixels))
 		keeps(at <= limit + MOST_BITS && steps >= 1 && steps <= entered(steps) && status == FINISHED)
 		keeps(together(to, pixels) && moved(to, pixels) >= BYTES_KEPT(style, s->out) && moved(to, pixels) < l->stop)
-		keeps(style != COLORS_AND_CACHE || moved(to, pixels) % 4 == 0)
 		keeps(together(place, tables) && moved(place, tables) < PARTS(style) << wide)
 		lessens(steps)
 	)
@@ -521,159 +577,335 @@ INLINE void
 finish_segment(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
-	needs(style != WHOLE_COLORS && l->out > l->stop && l->entry <= 255 && l->at <= s->limit + FOUR_LOOK_UPS && l->at >= (l->entry & 15))
-	needs((l->entry >> 5) * EACH(style) <= l->out - BYTES_KEPT(style, s->out))
+	needs(ONE_BYTE(style) && l->out > l->stop && l->entry <= 255 && l->at <= s->limit + FOUR_LOOK_UPS && l->at >= (l->entry & 15))
+	needs(l->entry >> 5 <= l->out - s->out)
 	writes(l->at, l->out, whole(b->pixels))
-	gives(l->at <= s->limit + MOST_BITS && l->out >= BYTES_KEPT(style, s->out) && l->out >= l->stop && l->out <= s->end + 28)
-	gives(style != COLORS_AND_CACHE || l->out % 4 == 0)
+	gives(l->at <= s->limit + MOST_BITS && l->out >= s->out && l->out >= l->stop && l->out <= s->end + 28)
 )
 {
-	const int cached = CACHED(style), green = EACH(style) == 1;
-	const uint32_t each = EACH(style), stop = l->stop, first = l->out - (l->entry >> 5) * each;
+	const uint32_t stop = l->stop, first = l->out - (l->entry >> 5);
 	const uint8_t *const data = b->data;
-	const uint16_t *const greens = (const uint16_t *) (b->tables + l->tables + 5 * (PAIRS_OF(style) << wide)) + places[GREEN];
-	uint32_t at = l->at - (l->entry & 15), out = first, i = 0;
-	for (; out < stop; out += each, i++)
+	const uint16_t *const greens = codes_of(b, l, style, wide) + places[GREEN];
+	uint32_t at = l->at - (l->entry & 15), out = first;
+	for (; out < stop; out++)
 	LOOP(
-		writes(out, at, i, whole(b->pixels))
-		keeps(i <= 7 && out == first + i * each && (i == 0 || out < stop + each) && at <= s->limit + FOUR_LOOK_UPS + 15 * i)
-		lessens(stop + each - out)
+		writes(out, at, whole(b->pixels))
+		keeps(out >= first && out <= first + 7 && (out == first || out <= stop) && at <= s->limit + FOUR_LOOK_UPS + 15 * (out - first))
+		lessens(stop - out)
 	)
 	{
-		const uint32_t entry = find_entry(greens, s->green_room, bits_at(data, at));
-		if (cached)
-			put_color(b->pixels + out, any_at(&b->cache[1 + (((entry >> 4) - LITERALS - LENGTHS) & 2047)]), green);
-		else
-			b->pixels[out] = entry >> 4;
+		const uint32_t entry = find_entry(greens, s->green_room, bits_at(data, at)), symbol = entry >> 4;
+		b->pixels[out] = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
 		at += entry & 15;
 	}
 	l->at = at;
 	l->out = out;
 }
 
-/* Copy pixels. `symbol` is the one for their number, and l->at is behind it. */
+/* Put a copy at l->out, if there is one with these numbers of bytes. */
 /* Proof: any-loads */
 INLINE int
-read_copy(Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide)
+put_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t count, uint32_t distance, Style style)
 PROMISE(
-	PLACE_NEEDS(s, b, l, style, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
-	writes(l->at, l->out, s->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	needs(object(s, sizeof(Symbols)) && SYMBOLS_RIGHT(s) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)))
+	needs(object(b->pixels, PIXELS_ROOM(s) + BYTES_BEHIND) && l->stop <= l->until && l->until <= s->end)
+	needs(CACHED(style) ? object(b->cache, 4 * CACHE_ENTRIES) : missing(b->cache))
+	needs(!CACHED(style) || (s->cache_shift >= 32 - MOST_CACHE_BITS && s->cache_shift < 32))
+	needs(l->out < l->stop && (!CACHED(style) || !s->lap || l->out))
+	needs(style > SIMPLE && style <= GREEN_AND_CACHE && (style != COLORS_AND_CACHE || (l->out % 4 == 0 && count % 4 == 0)))
+	writes(l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
-	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && (style != COLORS_AND_CACHE || l->out % 4 == 0)))
+	gives(returned == DAMAGED || (l->out > before(l->out) && l->out <= s->end && (style != COLORS_AND_CACHE || l->out % 4 == 0)))
 )
 {
-	const uint32_t each = EACH(style), length = lengths[(symbol - LITERALS) & 31], more = length & 31;
-	const uint16_t *const codes = (const uint16_t *) (b->tables + l->tables + 5 * (PAIRS_OF(style) << wide));
-	/* All of the extra bits and the code together have less than 57. */
-	uint64_t bits = bits_at(b->data, l->at);
-	const uint32_t count = ((length >> 5) + ((uint32_t) bits & ((1u << more) - 1))) * each;
-	bits >>= more;
-	const uint32_t far = find_entry(codes + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
-	bits >>= far & 15;
-	const uint32_t number = (base >> 5) + ((uint32_t) bits & ((1u << (base & 31)) - 1));
-	const uint32_t distance = number <= 128 ? any_at(&s->near[number & 127]) : (number - 120) * each, out = l->out;
-	if (count > s->end - out || distance > out + s->lap)
+	const uint32_t out = l->out;
+	if (count - 1 >= 4 * LONGEST_COPY || count > s->end - out || distance > out + s->lap)
 		return DAMAGED;
-	repeat_part(b->pixels, out, distance > out ? out + s->lap - distance : out - distance, count, distance);
-	if (CACHED(style) && distance > out - s->fresh)
-		s->fresh = remember_copy(s, b->cache, b->pixels, out, count, distance, each == 1);
-	l->at += more + (far & 15) + (base & 31);
+	const uint32_t from = distance > out ? out + s->lap - distance : out - distance;
+	if (distance >= 16)
+		copy_part(b->pixels, out, from, count);
+	else
+		repeat_part(b->pixels, out, from, count, distance);
+	if (CACHED(style) && distance > out - l->fresh)
+		l->fresh = remember_copy(s, b->cache, b->pixels, out, count, distance, l->fresh, ONE_BYTE(style));
 	l->out = out + count;
 	return FINISHED;
 }
 
-/* Read a symbol that look-ups don't know: a length, a long code, or a color for the cache. */
-/* Proof: any-loads; unwind read_rare_symbol.0:4 */
+/* Copy pixels. `symbol` is the one for their number, and l->at is behind it. */
+/* Proof: any-loads */
 INLINE int
-read_rare_symbol(Symbols *s, const Buffers *b, Place *l, Style style, int wide)
+read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
-	writes(l->at, l->out, l->part, s->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
+	writes(l->at, l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	gives(returned == FINISHED || returned == DAMAGED)
+	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end))
+)
+{
+	const uint32_t each = ONE_BYTE(style) ? 1 : 4, length = lengths[(symbol - LITERALS) & 31], more = length & 31;
+	/* All of the extra bits and the code together have less than 57. */
+	uint64_t bits = bits_at(b->data, l->at);
+	const uint32_t count = (length >> 5) + ((uint32_t) bits & ((1u << more) - 1));
+	bits >>= more;
+	const uint32_t far = find_entry(codes_of(b, l, style, wide) + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
+	bits >>= far & 15;
+	const uint32_t number = (base >> 5) + ((uint32_t) bits & ((1u << (base & 31)) - 1));
+	l->at += more + (far & 15) + (base & 31);
+	return put_copy(s, b, l, count * each, number <= 128 ? any_at(&s->near[number & 127]) : (number - 120) * each, style);
+}
+
+/* Read a symbol that look-ups don't know: a length, a long code, or a color for the cache. */
+/* Proof: any-loads */
+INLINE int
+read_rare_symbol(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
+PROMISE(
+	PLACE_NEEDS(s, b, l, style, wide)
+	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
+	writes(l->at, l->out, l->part, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(style)))
 	gives(returned == DAMAGED || PLACE_RIGHT(l, s, style))
 	gives(returned != UNUSUAL || l->out == before(l->out))
 )
 {
-	const int cached = CACHED(style), green = EACH(style) == 1;
-	const uint32_t each = EACH(style), parts = PARTS(style), entries = PAIRS_OF(style) << wide, start = l->at, part = l->place >> wide;
-	const uint8_t *const data = b->data, *const tables = b->tables + l->tables;
-	const uint16_t *const codes = (const uint16_t *) (tables + 5 * entries);
+	const int cached = CACHED(style);
+	const uint32_t entries = PAIRS_OF(style) << wide, start = l->at, part = l->place >> wide;
+	const uint8_t *const tables = b->tables + l->tables;
 	uint8_t *const to = b->pixels + l->out;
 	uint32_t *const cache = b->cache;
-	const uint64_t bits = bits_at(data, start);
 	/* Unwritten places can be behind the segment, so look at a single symbol then. */
 	uint32_t entry = !cached || l->entry & SPECIAL ? value_for(tables, tables + l->place, entries) : TOO_LONG;
 	if ((entry & 15) == TOO_LONG)
-		entry = find_entry(codes + places[part], part ? COLOR_ROOM : s->green_room, bits);
-	const uint32_t symbol = entry >> 4, size = entry & 15;
+		entry = find_entry(codes_of(b, l, style, wide) + places[part], part ? COLOR_ROOM : s->green_room, bits_at(b->data, start));
+	const uint32_t symbol = entry >> 4;
 	l->part = 0;
-	if (!cached && symbol < LITERALS) {
-		*to = symbol;
-		l->part = (part + 1) & (parts - 1);
-		l->at = start + size;
-		l->out++;
-		return FINISHED;
-	}
-	if (!cached || (symbol >= LITERALS && symbol < LITERALS + LENGTHS)) {
-		l->at = start + size;
+	if (symbol >= LITERALS && (!cached || symbol < LITERALS + LENGTHS)) {
+		l->at = start + (entry & 15);
 		return read_copy(s, b, l, symbol, style, wide);
 	}
-	uint32_t at = start + size, color;
-	if (symbol >= LITERALS + LENGTHS)
-		color = any_at(&cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]);
-	else if (green)
-		color = symbol << 8 | s->constant;
-	else {
-		const uint8_t *const others = tables + (1u << wide) + ((uint32_t) (bits >> size) & ((1u << wide) - 1));
-		const uint32_t more = any_at(others);
-		color = symbol << 8;
-		if (more >= SPECIAL)
-			for (int i = RED; i <= ALPHA; i++) {
-				const uint32_t next = find_entry(codes + places[i], COLOR_ROOM, bits_at(data, at));
-				at += next & 15;
-				color |= next >> 4 << (i == RED ? 16 : i == BLUE ? 0 : 24);
-			}
-		else {
-			at += more;
-			color |= value_for(tables, others, entries);
-		}
+	if (cached) {
+		const uint32_t color = symbol < LITERALS ? symbol << 8 | s->constant : any_at(&cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]);
+		if (color == UNWRITTEN)
+			return UNUSUAL;
+		if (symbol < LITERALS && remember_color(cache, color, s->cache_shift))
+			l->fresh = l->out;
+		*to = color >> 8;
 	}
-	if (color == UNWRITTEN)
-		return UNUSUAL;
-	if (symbol < LITERALS && remember_color(cache, color, s->cache_shift))
-		s->fresh = l->out;
-	put_color(to, color, green);
-	l->at = at;
-	l->out += each;
+	else {
+		*to = symbol;
+		l->part = (part + 1) & (PARTS(style) - 1);
+	}
+	l->at = start + (entry & 15);
+	l->out++;
 	return FINISHED;
 }
 
+/* ---- Pixels with four bytes, and a cache ---- */
+
+/* Read up to three times one or two places in the cache, until the segment ends or something
+ * else comes. Then l->entry has STOP, and l->bits is enough for three more look-ups. */
+/* Proof: any-loads */
+INLINE void
+look_up_places(const Symbols *s, const Buffers *b, Place *l, int wide)
+PROMISE(
+	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
+	needs(l->out < l->stop && l->at <= s->limit)
+	writes(l->at, l->out, l->entry, l->bits, whole(b->pixels))
+	gives(l->at <= s->limit + FOUR_LOOK_UPS && l->out % 4 == 0 && l->out >= before(l->out) && l->out < l->stop + 8)
+	gives(l->entry & STOP ? l->out < l->stop : l->out > before(l->out))
+)
+{
+	const uint8_t *const data = b->data, *const tables = b->tables + l->tables, *const stop = b->pixels + l->stop;
+	const uint32_t *const colors = b->cache + 1;
+	uint8_t *const pixels = b->pixels, *to = pixels + l->out;
+	uint32_t at = l->at, next = l->bits, entry, used = 0;
+	uint64_t bits = bits_at(data, at);
+	/* Look-ups go on with colors that nobody has written, and this tells it later. */
+	vec unknown = SPLAT32(0);
+	/* There are always two colors, but the second one doesn't count without TWO_PLACES. All
+	 * look-ups together use less than 64 bits, so their number is in the lowest bits of `used`. */
+#define LOOK_UP() { \
+		entry = load32(tables + 4 * (next & ((1u << wide) - 1))); \
+		if (entry & STOP) \
+			break; \
+		const vec first_ = wasm_v128_load32_zero(&colors[entry >> FIRST_PLACE & 2047]); \
+		const vec both_ = wasm_v128_load32_lane(&colors[entry >> SECOND_PLACE], first_, 1); \
+		wasm_v128_store64_lane(to, both_, 0); \
+		unknown = wasm_v128_or(unknown, wasm_i32x4_eq(both_, SPLAT32(UNWRITTEN))); \
+		to += 4 + (entry >> 5 & 4); \
+		used += entry; \
+		bits >>= entry & 63; \
+		next = bits; \
+		if (to >= stop) \
+			break; \
+	}
+	do {
+		LOOK_UP() LOOK_UP() LOOK_UP()
+	} while (0);
+#undef LOOK_UP
+	if (wasm_v128_any_true(unknown)) {
+		/* This can also be a place behind the segment. So read a single symbol, as if its
+		 * codeword was too long. */
+		l->entry = STOP;
+		l->bits = bits_at(data, at);
+		return;
+	}
+	if (to > stop) {
+		/* The second one of two pixels belongs to the next segment. */
+		at += (used - entry) & 63;
+		at += find_entry(codes_of(b, l, COLORS_AND_CACHE, wide) + places[GREEN], s->green_room, bits_at(data, at)) & 15;
+		bits = bits_at(data, at);
+		to -= entry >> 5 & 4;
+	}
+	else
+		at += used & 63;
+	l->at = at;
+	l->out = to - pixels;
+	l->entry = entry;
+	l->bits = bits;
+}
+
+/* Copy pixels. l->at is behind the codeword for their number, and the bits as well. */
+/* Proof: any-loads */
 INLINE int
-read_symbols(Symbols *s, const Buffers *buffers, uint32_t until, Style style, int wide)
+copy_colors(const Symbols *s, const Buffers *b, Place *l, uint32_t least, uint32_t extra, int wide)
+PROMISE(
+	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15 && extra <= 31)
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels))
+	gives(returned == FINISHED || returned == DAMAGED)
+	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && l->out % 4 == 0))
+)
+{
+	const uint8_t *const tables = b->tables + l->tables;
+	uint64_t bits = bits_at(b->data, l->at);
+	const uint32_t count = least + ((uint32_t) bits & ((1u << extra) - 1));
+	bits >>= extra;
+	const uint32_t entry = load32(tables + (8u << wide) + 4 * ((uint32_t) bits & ((1 << DISTANCE_BITS) - 1)));
+	uint32_t distance = entry >> LEAST_DISTANCE, size = entry & 31, more = entry >> MORE_BITS & 31;
+	if (size != DISTANCE_LONG)
+		distance += (uint32_t) (bits >> size) & ((1u << more) - 1);
+	else {
+		const uint32_t far = find_entry(codes_of(b, l, COLORS_AND_CACHE, wide) + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
+		size = far & 15;
+		more = base & 31;
+		const uint32_t number = (base >> 5) + ((uint32_t) (bits >> size) & ((1u << more) - 1));
+		distance = number <= 128 ? any_at(&s->near[number & 127]) / 4 : number - 120;
+	}
+	l->at += extra + size + more;
+	l->bits = bits >> size >> more;
+	return put_copy(s, b, l, 4 * count, 4 * distance, COLORS_AND_CACHE);
+}
+
+/* Read a symbol that isn't a place in the cache, or that has a long codeword. */
+/* Proof: any-loads; unwind read_color.0:4 */
+INLINE int
+read_color(const Symbols *s, const Buffers *b, Place *l, int wide)
+PROMISE(
+	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS)
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels))
+	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)
+	gives(returned == DAMAGED || PLACE_RIGHT(l, s, COLORS_AND_CACHE))
+	gives(returned == DAMAGED || l->out > before(l->out) || (returned == UNUSUAL && l->out == before(l->out)))
+)
+{
+	const uint8_t *const data = b->data, *const tables = b->tables + l->tables;
+	const uint16_t *const codes = codes_of(b, l, COLORS_AND_CACHE, wide);
+	uint32_t *const cache = b->cache;
+	const uint32_t entry = l->entry;
+	uint32_t at = l->at + (entry & 15), symbol = entry >> GREEN_PART, color, others = OTHERS_LONG;
+	if (entry & LITERAL)
+		others = load32(tables + (4u << wide) + 4 * ((uint32_t) (l->bits >> (entry & 15)) & ((1u << wide) - 1)));
+	else {
+		uint32_t least = entry >> LEAST_LENGTH, extra = entry >> EXTRA_BITS & 31;
+		int copy = entry & COPY;
+		if (!copy) {
+			const uint32_t next = find_entry(codes + places[GREEN], s->green_room, l->bits);
+			at = l->at + (next & 15);
+			symbol = next >> 4;
+			copy = symbol >= LITERALS && symbol < LITERALS + LENGTHS;
+			least = lengths[(symbol - LITERALS) & 31] >> 5;
+			extra = lengths[(symbol - LITERALS) & 31] & 31;
+		}
+		if (copy) {
+			l->at = at;
+			return copy_colors(s, b, l, least, extra, wide);
+		}
+	}
+	const uint32_t more = others >> 8 & 255;
+	uint8_t *const to = b->pixels + l->out;
+	color = (others & ~OTHERS_LONG) | symbol << 8;
+	if (more <= 15) {
+		at += more;
+		l->bits = l->bits >> (entry & 15) >> more;
+	}
+	else {
+		if (symbol >= LITERALS + LENGTHS) {
+			color = any_at(&cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]);
+			if (color == UNWRITTEN)
+				return UNUSUAL;
+			store32(to, color);
+			l->at = at;
+			l->bits = bits_at(data, at);
+			l->out += 4;
+			return FINISHED;
+		}
+		color = symbol << 8;
+		for (int i = RED; i <= ALPHA; i++) {
+			const uint32_t next = find_entry(codes + places[i], COLOR_ROOM, bits_at(data, at));
+			at += next & 15;
+			color |= next >> 4 << (i == RED ? 16 : i == BLUE ? 0 : 24);
+		}
+		l->bits = bits_at(data, at);
+	}
+	if (color == UNWRITTEN)
+		return UNUSUAL;
+	l->fresh = remember_color(cache, color, s->cache_shift) ? l->out : l->fresh;
+	store32(to, color);
+	l->at = at;
+	l->out += 4;
+	return FINISHED;
+}
+
+/* ---- All of a loop ---- */
+
+INLINE int
+read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style style, int wide)
 {
 	const Buffers own = *buffers, *const b = &own;
 	Place place = { .at = s->at, .out = s->out, .stop = s->stop < until ? s->stop : until, .until = until, .part = s->out & (PARTS(style) - 1),
-		.tables = group_at(s, b->segments), .steps = 2 * until + 2 }, *const l = &place;
+		.fresh = s->fresh, .tables = group_at(s, b->segments), .bits = style == COLORS_AND_CACHE ? bits_at(b->data, s->at) : 0,
+		.steps = 2 * until + 2 }, *const l = &place;
 	int status = FINISHED;
 	while (status == FINISHED)
 	LOOP(
-		writes(place, status, s->next, s->fresh; CACHED(style): whole(own.cache); 1: whole(own.pixels))
+		writes(place, status, s->next; CACHED(style): whole(own.cache); 1: whole(own.pixels))
 		keeps(status >= FINISHED && status <= UNUSUAL && (status != UNUSUAL || CACHED(style)) && (status != OUT_OF_BITS || place.at > s->limit))
 		keeps(status == DAMAGED || (place.out >= BYTES_KEPT(style, s->out) && place.out <= s->end + 28 && (style != COLORS_AND_CACHE || place.out % 4 == 0)))
 		keeps(status != FINISHED || (PLACE_RIGHT(&place, s, style) && place.until == until))
 		keeps(s->next >= 0 && s->next < s->count)
-		lessens(status == FINISHED ? place.steps : 0)
+		lessens(status != FINISHED ? 0 : style == COLORS_AND_CACHE ? s->end + 29 - place.out : place.steps)
 	)
 	{
 		if (!enter_segment(s, b->segments, l)) {
 			status = l->steps ? FINISHED : DAMAGED;
 			break;
 		}
+		if (style == COLORS_AND_CACHE) {
+			if (l->at > s->limit) {
+				status = OUT_OF_BITS;
+				break;
+			}
+			look_up_places(s, b, l, wide);
+			if (l->entry & STOP)
+				status = read_color(s, b, l, wide);
+			continue;
+		}
 		if ((status = look_up_symbols(s, b, l, style, wide)) != FINISHED)
 			continue;
-		if (style != WHOLE_COLORS && l->out > l->stop)
+		if (ONE_BYTE(style) && l->out > l->stop)
 			finish_segment(s, b, l, style, wide);
 		if (l->out < l->stop)
 			status = read_rare_symbol(s, b, l, style, wide);
@@ -681,6 +913,7 @@ read_symbols(Symbols *s, const Buffers *buffers, uint32_t until, Style style, in
 	s->at = l->at;
 	s->out = l->out;
 	s->stop = l->stop;
+	s->fresh = l->fresh;
 	return s->out > s->end ? DAMAGED : status;
 }
 
@@ -692,10 +925,10 @@ read_symbols(Symbols *s, const Buffers *buffers, uint32_t until, Style style, in
 		return read_symbols(s, b, until, style, 8); \
 	} \
 	STEP int \
-	name##_10(Symbols *s, const Buffers *b, uint32_t until) \
-	LOOP_PROMISE(s, b, until, style, 10) \
+	name##_large(Symbols *s, const Buffers *b, uint32_t until) \
+	LOOP_PROMISE(s, b, until, style, LARGE_LOOK_UP(style)) \
 	{ \
-		return read_symbols(s, b, until, style, 10); \
+		return read_symbols(s, b, until, style, LARGE_LOOK_UP(style)); \
 	}
 LOOPS(whole_colors, WHOLE_COLORS)
 LOOPS(only_green, ONLY_GREEN)
@@ -706,7 +939,7 @@ LOOPS(green_and_cache, GREEN_AND_CACHE)
 int
 read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 {
-#define EITHER(name) (bits == 8 ? name##_8(s, b, until) : name##_10(s, b, until))
+#define EITHER(name) (bits == 8 ? name##_8(s, b, until) : name##_large(s, b, until))
 	return style == WHOLE_COLORS ? EITHER(whole_colors) : style == ONLY_GREEN ? EITHER(only_green) :
 		style == COLORS_AND_CACHE ? EITHER(colors_and_cache) : EITHER(green_and_cache);
 #undef EITHER
