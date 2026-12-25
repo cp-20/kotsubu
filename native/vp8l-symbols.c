@@ -180,7 +180,7 @@ PROMISE(
 	const uint8_t *const source = pixels + from;
 	if (distance < 16) {
 		const uint32_t period = periods[distance];
-		const vec v = wasm_i8x16_swizzle(wasm_v128_load(source), wasm_v128_load(repeats[distance]));
+		const vec v = pick(wasm_v128_load(source), wasm_v128_load(repeats[distance]));
 		for (uint32_t i = 0; i < count; i += period)
 		LOOP(writes(i, whole(pixels)) keeps(i < count + 16) lessens(count + 16 - i))
 			wasm_v128_store(to + i, v);
