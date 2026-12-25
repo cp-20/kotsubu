@@ -11,7 +11,7 @@ could cause trouble, and tests cover the rest.
 | Question | Answer |
 | --- | --- |
 | What is a correct result? | [Defined precisely](#a-correct-result), for lossy formats too. Tests judge results of the package by this definition. Nobody has proven for the code as a whole that it always fulfils it |
-| Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the readers, the writers and the resizers of the common module. Tested for the code around them, and for AVIF and HEIC |
+| Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the whole common module, from the functions that JavaScript calls on. Tested for AVIF and HEIC |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for about half of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
@@ -192,15 +192,19 @@ Calls in it count as if they did anything that their own promise allows, and
 their callers have to show that they keep the conditions. Sizes have 32 bits in
 the proofs, as in WebAssembly, so a product that wraps around there can't hide.
 
-This covers all readers, writers and resizers of the common module and the whole
-[SVG renderer](../native/svg/). Except for the C runtime of Emscripten and [some
-tables](third-party.md), this module has nothing from other projects.
+This covers the whole common module, from the functions that JavaScript calls to
+the last loop. They accept every order of calls, also after an error, and
+JavaScript only has to keep the four rules at the start of
+[core.mjs](../src/engine/core.mjs). Except for the C runtime of Emscripten and
+[some tables](third-party.md), this module has nothing from other projects.
 [unproven.txt](../native/proofs/memory/unproven.txt) lists every function
-without a proof, which are mostly those that JavaScript calls, and the few
-promises that are only trusted. A change that adds one has to add it to this
-list. AVIF and HEIC files go to other projects' libraries, in modules and
-memories of their own, so an error in them can't reach the data of the common
-module.
+without a proof, which are only those for AVIF files, and the few promises that
+are only trusted. It also names the functions that need more than their callers
+in other files can see, such as that the tables of a decoder are intact. All
+functions of that file prove that they leave it like this, and no other file
+changes it. The tests check that this list is up to date. AVIF and HEIC files go
+to other projects' libraries, in modules and memories of their own, so an error
+in them can't reach the data of the common module.
 
 The proofs trust [simple models](../native/proofs/memory/) of the SIMD
 instructions and of the C library. A [test](../native/test/simd.sh) compares the
