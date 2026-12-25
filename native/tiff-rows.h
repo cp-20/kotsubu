@@ -45,10 +45,10 @@ typedef struct {
 #define needs_rows(r)
 #define gives_rows(r)
 #define rows_stay(r)
-#define ROWS_CHANGES(r) whole(r)
+#define ROWS_CHANGES(r) *r
 #define needs_memory(r)
 #define ROWS_FREES(r) heap
-#define ROWS_MEMORY(r) r
+#define ROWS_MEMORY(r)
 #define ROOM_AT(p, n) object(p, n)
 #endif
 /* The bytes of a row of samples, or of units with shared colors */
@@ -64,16 +64,17 @@ PROMISE(
 );
 
 /* Get the memory for all parts of a plane. Up to `batch` rows are decompressed at a time.
- * Returns NULL if there isn't enough. */
-TiffRows *tiff_rows_new(const Tiff *t, int plane, int batch)
+ * Returns 0 if there isn't enough. Then nothing has to be closed. */
+int tiff_rows_open(TiffRows *r, const Tiff *t, int plane, int batch)
 PROMISE(
-	needs(TIFF_FILE(t) && TIFF(t) && plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
+	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(t) && TIFF(t) && plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
 	needs(ZLIB_TABLES_RIGHT)
-	writes(heap)
-	gives(returned == NULL || (object(returned, sizeof(TiffRows)) && points(returned->t, t)))
-	gives_rows(returned)
+	writes(*r, heap)
+	gives(points(r->t, t))
+	gives_rows(r)
 );
-void tiff_rows_free(TiffRows *r)
+/* This leaves only r itself. */
+void tiff_rows_close(TiffRows *r)
 PROMISE(
 	needs(object(r, sizeof(TiffRows)))
 	needs(ZLIB_TABLES_RIGHT)

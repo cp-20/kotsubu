@@ -20,7 +20,7 @@ enum {
 
 typedef struct {
 	const Tiff *t;
-	TiffRows *planes[TIFF_MOST_USED];
+	TiffRows *planes;              /* the rows of each plane, or of everything */
 	int plane_count;
 	int batch;                     /* rows of pixels at a time */
 	uint8_t *joined;               /* planes: a row with all samples of a pixel */
@@ -48,7 +48,10 @@ typedef struct {
 #define JOINED_ROW(r, t) growing((r)->joined, (t)->planar, ((r)->pixels->wide ? 2 : 1) * (size_t) PRODUCT(TIFF_WIDTH(t), (r)->pixels->step) + TIFF_SLACK)
 #define TILE_ROW(r, t) growing((r)->tile_row, (t)->columns > 1, 4 * (TIFF_WIDTH(t) + 16))
 #define READER_PLANES(t) ((t)->planar ? TIFF_USED_STEP(t) : 1)
+/* There is always room for the most planes. Proofs are much harder with a size that depends on the file. */
+#define PLANE_ROWS(r) object((r)->planes, TIFF_MOST_USED * sizeof(TiffRows))
 #define with_buffers(so, r, t) \
+	so(PLANE_ROWS(r)) \
 	so(READER_SIZES(r, t)) \
 	so(READER_PIXELS((r)->pixels, t)) \
 	so(JOINED_ROW(r, t)) \
@@ -62,7 +65,7 @@ typedef struct {
 	so((r)->whole || (FILTER_STATE((r)->filter) && (r)->filter->w == (t)->w)) \
 	so((r)->whole || FILTER_RESULT((r)->filter, (r)->frame))
 /* What changes with each row, and with rows for the resizer */
-#define READER_CHANGES(r) whole((r)->out); IF_ANY((r)->joined); IF_ANY((r)->tile_row)
+#define READER_CHANGES(r) whole((r)->planes), whole((r)->out); IF_ANY((r)->joined); IF_ANY((r)->tile_row)
 #define RESULT_CHANGES(r) FILTER_PARTS((r)->filter); (r)->filter != NULL: whole((r)->frame)
 /* (A loop accepts only one place behind each condition. So this has all numbers of the filter that can change.) */
 #define FILTER_PARTS(f) (f) != NULL: bytes(&(f)->fed, sizeof(Filter) - offsetof(Filter, fed)); \
@@ -90,19 +93,13 @@ typedef struct {
 	((r)->whole ? (r)->first == 0 : (t)->columns == 1 ? (r)->first == y : (r)->first >= 0 && y >= (r)->first && rows <= (r)->room - (y - (r)->first)))
 #define PART_DONE(r, t, end) ((r)->whole ? (r)->first == 0 : (t)->columns > 1 || (r)->first == end)
 
-/* Follow a pointer to the reader for a plane. All of them come from tiff_rows_new() for the same
- * file, and stay valid until free_reader(). CBMC has no way to say this for a list, so its proofs
- * rely on it here. They take each result for one of its own.
- * Proof: trusted */
+/* The rows of plane i. All planes belong to the same file. Proofs forget that in loops,
+ * so this says it again. */
 static TiffRows *
-plane_at(TiffRows *p, const Tiff *t)
-PROMISE(
-	needs(object(t, sizeof(Tiff)))
-	writes()
-	gives(object(returned, sizeof(TiffRows)) && points(returned->t, t))
-)
+plane_at(const Reader *r, int i)
 {
-	(void) t;
+	TiffRows *const p = r->planes + i;
+	p->t = r->t;
 	return p;
 }
 
@@ -165,7 +162,7 @@ PROMISE(
 static const uint8_t *
 plane_samples(const Reader *r, int i)
 {
-	return tiff_next_samples(plane_at(r->planes[i], r->t), r->pixar);
+	return tiff_next_samples(plane_at(r, i), r->pixar);
 }
 
 /* The next row with all samples, of which w pixels count. Returns NULL if the data is damaged. */
@@ -176,7 +173,7 @@ PROMISE(
 	needs(ZLIB_TABLES_RIGHT)
 	with_buffers(needs, r, r->t)
 	writes(ZLIB_TABLES)
-	writes(whole(r->joined))
+	writes(whole(r->planes), whole(r->joined))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(returned == NULL || points(returned, r->joined))
 )
@@ -193,7 +190,7 @@ PROMISE(
 		return r->joined;
 	}
 	for (int i = 0; i < n; i++)
-	LOOP(writes(i, whole(r->joined)) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= n) lessens(n - i))
+	LOOP(writes(i, whole(r->planes), whole(r->joined)) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= n) lessens(n - i))
 	{
 		const uint8_t *const from = plane_samples(r, i);
 		if (!from)
@@ -336,7 +333,7 @@ PROMISE(
 		lessens(count - i)
 	)
 	{
-		take_webp_row(plane_at(r->planes[0], t), t, rows + line_start(i, count, stride));
+		take_webp_row(plane_at(r, 0), t, rows + line_start(i, count, stride));
 		convert_rows(r, 1, r->x, r->y);
 		r->y++;
 		if (t->columns == 1)
@@ -396,7 +393,7 @@ PROMISE(
 {
 	const uint8_t *in;
 	size_t size;
-	const int status = tiff_rows_data(plane_at(r->planes[0], r->t), part, &in, &size);
+	const int status = tiff_rows_data(plane_at(r, 0), part, &in, &size);
 	if (status)
 		return status;
 	WebpFile file;
@@ -465,19 +462,20 @@ PROMISE(
 static int
 start_part(const Reader *r, uint32_t part, int y)
 PROMISE(
-	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && y >= 0 && y < r->t->h && r->plane_count <= TIFF_MOST_USED)
+	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && y >= 0 && y < r->t->h)
+	needs(PLANE_ROWS(r) && r->plane_count == READER_PLANES(r->t))
 	needs(TIFF_JOINED(r->t))
 	needs(ZLIB_TABLES_RIGHT)
-	writes(ZLIB_TABLES) writes(heap)
+	writes(ZLIB_TABLES) writes(whole(r->planes), heap)
 	gives(ZLIB_TABLES_RIGHT)
 )
 {
 	const Tiff *const t = r->t;
 	const uint32_t parts = (uint32_t) t->rows * t->columns;
 	for (int i = 0; i < r->plane_count; i++)
-	LOOP(writes(i, heap) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= TIFF_MOST_USED) lessens(TIFF_MOST_USED - i))
+	LOOP(writes(i, whole(r->planes), heap) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= r->plane_count) lessens(r->plane_count - i))
 	{
-		const int status = tiff_rows_start(plane_at(r->planes[i], t), part + i * parts, tiff_part_rows(t, y));
+		const int status = tiff_rows_start(plane_at(r, i), part + i * parts, tiff_part_rows(t, y));
 		if (status)
 			return status;
 	}
@@ -628,33 +626,34 @@ PROMISE(
 
 /* ---- The start ---- */
 
-/* Get the readers for the rows of all planes. */
+/* Get the memory for the rows of all planes. */
 static int
 start_plane_rows(Reader *r, int planes, int batch)
 PROMISE(
-	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->plane_count == 0)
+	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->planes == NULL && r->plane_count == 0)
 	needs(planes >= 1 && planes <= TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
 	needs(ZLIB_TABLES_RIGHT)
-	writes(bytes(r->planes, sizeof(r->planes)), r->plane_count, heap)
+	writes(pointer(r->planes), r->plane_count, heap)
 	gives(r->plane_count >= 0 && r->plane_count <= planes && (returned || r->plane_count == planes))
+	gives(returned && r->planes == NULL ? r->plane_count == 0 : PLANE_ROWS(r))
 )
 {
 	const Tiff *const t = r->t;
 	size_t turned = 0;
+	if (!(r->planes = malloc(TIFF_MOST_USED * sizeof(TiffRows))))
+		return 413;
 	for (int i = 0; i < planes; i++)
 	LOOP(
-		writes(i, turned, bytes(r->planes, sizeof(r->planes)), r->plane_count, heap)
+		writes(i, turned, whole(r->planes), r->plane_count, heap)
 		keeps(i >= 0 && i <= planes && r->plane_count == i && turned <= t->size)
 		lessens(planes - i)
 	)
 	{
-		TiffRows *const p = tiff_rows_new(t, i, batch);
-		if (!p)
+		if (!tiff_rows_open(r->planes + i, t, i, batch))
 			return 413;
-		r->planes[i] = p;
 		r->plane_count = i + 1;
 		/* This is only possible if they overlap, or if their sizes are missing. */
-		turned += p->most_data;
+		turned += r->planes[i].most_data;
 		if (turned > t->size)
 			return 413;
 	}
@@ -665,11 +664,12 @@ PROMISE(
 static int
 start_memory(Reader *r)
 PROMISE(
-	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->plane_count == 0 && READER_PIXELS(r->pixels, r->t))
-	needs(r->joined == NULL && r->tile_row == NULL && r->pixar == NULL)
+	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && READER_PIXELS(r->pixels, r->t))
+	needs(r->planes == NULL && r->plane_count == 0 && r->joined == NULL && r->tile_row == NULL && r->pixar == NULL)
 	needs(ZLIB_TABLES_RIGHT)
-	writes(bytes(r->planes, sizeof(r->planes)), r->plane_count, r->batch, pointer(r->joined), pointer(r->tile_row), pointer(r->pixar), heap)
-	gives(r->plane_count >= 0 && r->plane_count <= TIFF_MOST_USED)
+	writes(pointer(r->planes), r->plane_count, r->batch, pointer(r->joined), pointer(r->tile_row), pointer(r->pixar), heap)
+	gives(r->plane_count >= 0 && r->plane_count <= READER_PLANES(r->t))
+	gives(returned && r->planes == NULL ? r->plane_count == 0 : PLANE_ROWS(r))
 	gives(returned || (READER_BATCH(r, r->t) && r->plane_count == READER_PLANES(r->t)))
 	gives(returned ? OWNED(r->joined) : JOINED_ROW(r, r->t))
 	gives(returned ? OWNED(r->tile_row) : TILE_ROW(r, r->t))
@@ -754,18 +754,20 @@ PROMISE(
 static void
 free_reader(Reader *r)
 PROMISE(
-	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->plane_count >= 0 && r->plane_count <= TIFF_MOST_USED)
+	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->plane_count >= 0 && r->plane_count <= READER_PLANES(r->t))
+	needs(r->planes == NULL ? r->plane_count == 0 : PLANE_ROWS(r))
 	needs(OWNED(r->joined) && OWNED(r->tile_row) && OWNED(r->pixels) && OWNED(r->pixar))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(heap)
-	frees(r, r->joined, r->tile_row, r->pixels, r->pixar)
+	writes(heap; IF_ANY(r->planes))
+	frees(r, r->planes, r->joined, r->tile_row, r->pixels, r->pixar)
 	gives(ZLIB_TABLES_RIGHT)
 )
 {
 	for (int i = 0; i < r->plane_count; i++)
-	LOOP(writes(i, heap) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= TIFF_MOST_USED) lessens(TIFF_MOST_USED - i))
-		tiff_rows_free(plane_at(r->planes[i], r->t));
+	LOOP(writes(i, heap; IF_ANY(r->planes)) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= r->plane_count) lessens(r->plane_count - i))
+		tiff_rows_close(plane_at(r, i));
+	free(r->planes);
 	free(r->joined);
 	free(r->tile_row);
 	free(r->pixels);

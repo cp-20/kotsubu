@@ -56,7 +56,7 @@ enum { TIFF_MOST_BYTES = 1 << 28 };
 	gives(row == NULL || (r)->place != TIFF_IN_STRINGS || points(row, (r)->lzw->out + ROW_START(r, t))) \
 	gives(row == NULL || (r)->place != TIFF_IN_DATA || points(row, ((r)->turned ? (r)->turned : (t)->file) + (r)->from + ROW_START(r, t)))
 
-#define gives_new(...) gives(returned == NULL || (__VA_ARGS__))
+#define gives_good(...) gives(!returned || (__VA_ARGS__))
 #define with_state(so, r, t) \
 	so(!IS_DEFLATE(t) || ZLIB_STATE((r)->zlib)) \
 	so((t)->compression != TIFF_LZW || LZW_STATE((r)->lzw)) \
@@ -77,12 +77,12 @@ enum { TIFF_MOST_BYTES = 1 << 28 };
 /* What the promises in tiff-rows.h mean here */
 #define KNOWS_TIFF_ROWS
 #define needs_rows(r) with_rows(needs, r, r->t)
-#define gives_rows(r) with_rows(gives_new, r, r->t)
+#define gives_rows(r) with_rows(gives_good, r, r->t)
 #define rows_stay(r) with_state(gives, r, r->t)
 #define ROWS_CHANGES(r) ROWS_WRITES(r, r->t)
 #define needs_memory(r) needs_decoder(r) needs_buffers(r) needs(OWNED(r->log))
 #define ROWS_FREES(r) heap; r->jpeg != NULL: whole(r->jpeg)
-#define ROWS_MEMORY(r) r, r->turned, r->rows, r->line, r->log; DECODER_PARTS(r)
+#define ROWS_MEMORY(r) r->turned, r->rows, r->line, r->log; DECODER_PARTS(r)
 #define ROOM_AT(p, n) __CPROVER_r_ok(p, n)
 #include "tiff-rows.h"
 
@@ -165,7 +165,6 @@ has_batches(const Tiff *t)
 	return t->compression == TIFF_PLAIN || t->compression == TIFF_LZW || t->compression == TIFF_PACKBITS || IS_DEFLATE(t);
 }
 
-#define gives_good(...) gives(!returned || (__VA_ARGS__))
 /* What the kind of compression needs */
 static int
 new_decoder(TiffRows *r)
@@ -242,19 +241,15 @@ PROMISE(
 	free(r->line);
 }
 
-TiffRows *
-tiff_rows_new(const Tiff *t, int plane, int batch)
+int
+tiff_rows_open(TiffRows *r, const Tiff *t, int plane, int batch)
 {
-	TiffRows *const r = malloc(sizeof(TiffRows));
-	if (!r)
-		return NULL;
 	const int lzw = t->compression == TIFF_LZW;
 	*r = (TiffRows) { .t = t, .row = lzw ? LZW_FRONT : 0, .place = lzw ? TIFF_IN_STRINGS : TIFF_IN_ROWS };
 	if (new_buffers(r, plane, batch) && new_decoder(r))
-		return r;
+		return 1;
 	free_buffers(r);
-	free(r);
-	return NULL;
+	return 0;
 }
 
 static void
@@ -277,12 +272,11 @@ PROMISE(
 }
 
 void
-tiff_rows_free(TiffRows *r)
+tiff_rows_close(TiffRows *r)
 {
 	free_decoder(r);
 	free_buffers(r);
 	free(r->log);
-	free(r);
 }
 
 /* The same bits from the other end */

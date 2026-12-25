@@ -384,12 +384,12 @@ def readPixels (w h outW outH : α) : Stage α :=
 
 /-- Rows before and after each step -/
 def tiffLines (w depth : α) : List (Blocks α) :=
-  [⟨5, 65536 + larger (depth * w) 65536 + 4 * w + 500⟩,     -- rows: tiff_rows_new()
-   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: tiff_rows_new()
+  [⟨5, 65536 + larger (depth * w) 65536 + 4 * w + 500⟩,     -- rows: tiff_rows_open()
+   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: tiff_rows_open()
    ⟨1, 2 * (depth * w) + 64⟩,                               -- joined
    ⟨1, 4 * w + 64⟩]                                         -- tile_row
 
-def tiffCopy (n : α) : List (Blocks α) := [⟨4, 0⟩, ⟨1, n + 400⟩] -- turned: tiff_rows_new()
+def tiffCopy (n : α) : List (Blocks α) := [⟨4, 0⟩, ⟨1, n + 400⟩] -- turned: tiff_rows_open()
 
 /-- A file needs only one of these decoders. -/
 def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
