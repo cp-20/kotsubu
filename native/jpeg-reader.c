@@ -3981,6 +3981,25 @@ PROMISE(
 	return status;
 }
 
+/* Read the data of a scan, or one of the segments in front of it.
+ * Proof: cases FOR_PLANES */
+INLINE int
+read_scan_or_segment(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(READER_INPUT(r) && r->pos <= img->len)
+	writes(JPEG_TABLES)
+	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	gives(returned || (r->pos <= img->len && (before(r->scanning) ? !r->scanning && r->pos >= before(r->pos) : r->pos > before(r->pos))))
+	gives(COMPONENTS(r) && RESULT_STATE(r, img))
+)
+{
+	if (r->scanning)
+		return read_scan_data(r, img);
+	const int status = read_segment(r, img);
+	return status == SCAN_STARTS ? next_scan(r, img) : status;
+}
+
 /* Read up to the end of the picture, or as far as possible.
  * Proof: cases FOR_PLANES */
 static int
@@ -4000,11 +4019,25 @@ PROMISE(
 		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img))
 		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
 	)
-		if (r->scanning)
-			status = read_scan_data(r, img);
-		else if ((status = read_segment(r, img)) == SCAN_STARTS)
-			status = next_scan(r, img);
+		status = read_scan_or_segment(r, img);
 	return status;
+}
+
+/* All scans have been read. Finish the rows that are still in memory.
+ * Proof: cases FOR_PLANES */
+INLINE int
+finish_scans(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	writes(BAND_CHANGES(r, img))
+	gives(RESULT_STATE(r, img))
+)
+{
+	if (reads_bands(r))
+		return read_bands(r, img);
+	if (r->buffered)
+		finish_until(r, img, r->down);
+	return 0;
 }
 
 /* Read all scans.
@@ -4022,13 +4055,7 @@ PROMISE(
 	if (r->pos > img->len)
 		return 422;
 	const int status = read_parts(r, img);
-	if (status != PICTURE_ENDS)
-		return status;
-	if (reads_bands(r))
-		return read_bands(r, img);
-	if (r->buffered)
-		finish_until(r, img, r->down);
-	return 0;
+	return status == PICTURE_ENDS ? finish_scans(r, img) : status;
 }
 
 /* Whether a complete file only seems to be damaged, because its first scan has another
