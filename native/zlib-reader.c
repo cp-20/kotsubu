@@ -91,7 +91,11 @@ static const uint32_t distances[DISTANCES] = {
  * two others, and for a token above three. */
 enum { SCALE = 2, TOKEN_SCALE = 3 };
 
-/* The entry of a symbol, if its codeword has so many bits in a table */
+/* The entry of a symbol, if its codeword has so many bits in a table. For the
+ * third code, that is a number of bits from bit 8. Other symbols are a RUN: a
+ * mask for the extra bits from bit 8, how many there are from bit 16, and the
+ * least length from bit 20. AGAIN is a run of the last number, others are zeros. */
+enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 #define ENTRY(name, symbol, bits) name##_ENTRY(symbol, bits)
 #define litlen_ENTRY(symbol, bits) ((symbol) < LITERALS ? LITERAL | (symbol) << 8 | (bits) : \
 	(symbol) < 286 ? lengths[(symbol) - LITERALS] + (bits) + (((bits) + SCALE) << 8) : STOP | 1)
@@ -218,11 +222,6 @@ zlib_restart(ZlibReader *z)
 
 /* ---- Tables ---- */
 
-/* The entry of a symbol, if its codeword has so many bits in this table. For the
- * third code, that is a number of bits from bit 8. Other symbols are a RUN: a
- * mask for the extra bits from bit 8, how many there are from bit 16, and the
- * least length from bit 20. AGAIN is a run of the last number, others are zeros. */
-enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 INLINE uint32_t
 size_entry(unsigned symbol, unsigned bits)
 PROMISE(
@@ -1080,7 +1079,7 @@ PROMISE(
 	return size_table[bits & (SIZE_ROOM - 1)];
 }
 
-/* 16 equal numbers. Proof: values; bytewise */
+/* 16 equal numbers. Proof: values; bytewise; no-tables */
 INLINE void
 put_same(uint8_t *sizes, unsigned at, uint8_t size)
 PROMISE(
@@ -1368,7 +1367,7 @@ PROMISE(
 }
 
 /* Copy a match of up to 32 bytes. There is no branch, because nothing foretells
- * the distance. Proof: values; bytewise */
+ * the distance. Proof: values; bytewise; no-tables */
 INLINE void
 copy_short(uint8_t *from, unsigned distance)
 PROMISE(
@@ -1434,7 +1433,7 @@ PROMISE(
 }
 
 /* Those which overlap themselves within a vector repeat a pattern.
- * Proof: values; bytewise */
+ * Proof: values; bytewise; no-tables */
 INLINE void
 copy_near(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
@@ -1653,6 +1652,7 @@ PROMISE(
 	needs(in >= 1 && in < READABLE_MOST && object(input, in + 16) && (have & 63) >= TOKEN_SCALE + 26 && right >= 26 && BITS_RIGHT(input, in, have, bits, right))
 	needs(TOKENS_RIGHT && at == LOW(bits >> TOKEN_SCALE, TOKEN_BITS) << TOKEN_SCALE && entry == tokens[at >> TOKEN_SCALE] && TOKEN_RIGHT(entry) && !(entry & RARE))
 	needs(checked || to >= reach)
+	needs(FOLLOWS_CODES)
 	needs(FOLLOWS(in, have, buffer, to, start, base) && (said.status == SAYS_WRONG || SAID_NEXT(input, bits >> TOKEN_SCALE)))
 	writes(bytes(buffer + to, TOKEN_BYTES), SAID_CHANGES, FOUND_TOKEN, copied_j, near_a, near_b)
 	gives(returned ? FOLLOWS(in, have - (entry & 63), buffer, to + TOKEN_LENGTH(entry), start, base) : said.status == SAYS_WRONG)
@@ -1756,6 +1756,7 @@ PROMISE(
 	needs(in >= 1 && in < READABLE_MOST && object(input, in + 16) && (*left & 63) >= 56 && right == ALL_RIGHT && BITS_RIGHT(input, in, *left, *next, right))
 	needs(TOKENS_RIGHT && DISTANCE_TABLE_RIGHT && *token == LITLEN_LINK_AT(*next >> TOKEN_SCALE) && TOKEN_RIGHT(*token) && *token & RARE)
 	needs(checked || to >= reach)
+	needs(FOLLOWS_CODES)
 	needs(FOLLOWS(in, *left, buffer, to, start, base) && (said.status == SAYS_WRONG || SAID_NEXT_48(input, *next >> TOKEN_SCALE)))
 	writes(*token, *next, *left, *how, bytes(buffer + to, 258 + 63), right, SAID_CHANGES, copied_j, near_a, near_b)
 	gives(returned <= 258 && (*how == FINE || (!returned && (*how == AT_END || *how == TOO_FAR))))
@@ -1844,6 +1845,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	/* Which byte of the stream is the first one in the buffer */
 	const uint64_t base = said.to - *done, start = said.to;
 	right = 8 - z->used;
+	said.from = said.gone;
 #endif
 	zlib_says_from(0);
 	FILL();

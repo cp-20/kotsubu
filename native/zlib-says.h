@@ -192,6 +192,7 @@ static uint16_t said_literal_ranks[SYMBOLS + 1], said_distance_ranks[SYMBOLS + 1
 #define SAID_LISTS (said_literal_count >= 0 && said_literal_count <= ZLIB_LITLEN && said_distance_count >= 0 && said_distance_count <= ZLIB_DISTANCES && \
 	SAID_LIST(said_literal_ranks, said_literals, 0, said_literal_count) && SAID_LIST(said_distance_ranks, said_distances, said_literal_count, said_distance_count) && \
 	SPACE_RIGHT(said_literals.end) && SPACE_RIGHT(said_distances.end))
+#define SAID_CODES_RIGHT (CODE_RIGHT(said_literals.first, said_literals.end, SYMBOLS) && CODE_RIGHT(said_distances.first, said_distances.end, SYMBOLS))
 #define SAID_SIZES(z) ((z)->litlen == said_literal_count && (z)->distances == said_distance_count && SAME_SIZES((z)->sizes, said_lengths, (z)->litlen + (z)->distances))
 
 #define KEEP_RANKS(to) memcpy(to, ranks, sizeof(ranks))
@@ -593,7 +594,6 @@ static int said_one, said_one_n, said_two, said_two_n;
 #define SAID_MATCH(w) (SAID_FIRST > 256 && SAID_FIRST < 286 && SAID_BEGINS(&said_distances, (w) >> SAID_AT_TWO, said_two, said_two_n) && SAID_SECOND < 30 && \
 	said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.bit == before(said.bit) + SAID_AT_TWO + said_two_n + SAID_FURTHER && \
 	SAID_DISTANCE(w) <= before(said.to) && said.to == before(said.to) + SAID_LENGTH(w) && SAID_PLACED(SAID_LENGTH(w), 1, SAID_DISTANCE(w)))
-#define SAID_CODES_RIGHT (CODE_RIGHT(said_literals.first, said_literals.end, SYMBOLS) && CODE_RIGHT(said_distances.first, said_distances.end, SYMBOLS))
 
 static void
 zlib_says_token(const uint8_t *in)
@@ -1075,9 +1075,10 @@ PROMISE(
 
 /* The program has got as far as the reader, which has read the input up to its next bits and has
  * written `to` bytes to the buffer. */
-#define FOLLOWS(in, have, buffer, to, start, base) (said.status == SAYS_WRONG || (CODES_RIGHT && SAME_CODES && SAID_TOKENS_AGAIN && \
-	said.bit == 8 * said.from + NEXT_BIT(in, have) && FOLLOWS_TO(buffer, to, start, base)))
-#define FOLLOWS_TO(buffer, to, start, base) (said.to == (base) + (to) && (base) < 1ull << 40 && ((base) == 0 || (to) >= ZLIB_HISTORY) && SAID_OUTPUT(buffer, start, base))
+#define FOLLOWS(in, have, buffer, wrote, start, base) (said.status == SAYS_WRONG || (SAID_TOKENS_AGAIN && \
+	said.bit == 8 * said.from + NEXT_BIT(in, have) && FOLLOWS_TO(buffer, wrote, start, base)))
+#define FOLLOWS_CODES (said.status == SAYS_WRONG || (CODES_RIGHT && SAME_CODES))
+#define FOLLOWS_TO(buffer, wrote, start, base) (said.to == (base) + (wrote) && (base) < 1ull << 40 && ((base) == 0 || (wrote) >= ZLIB_HISTORY) && SAID_OUTPUT(buffer, start, base))
 
 #define zlib_says_block_here(in) do { said.from = said.gone + z->at; if (SAID_GOES_ON) zlib_says_start(in); } while (0)
 #define zlib_says_token_here(in, entry, bits) do { FIND_COPIED(); if (said.status != SAYS_WRONG) zlib_says_fast(in, entry, bits); } while (0)
