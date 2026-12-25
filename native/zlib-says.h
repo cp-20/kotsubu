@@ -425,6 +425,9 @@ PROMISE(
 		said.literals == 257 + ((w) >> 3 & 31) && said.literals <= 286 && said.count == said.literals + 1 + ((w) >> 8 & 31) && \
 		whichever(size_k, 19, said_first[size_k] == (ORDER_OF(size_k) < HEAD_LISTED(w) ? THREE_BITS(in, (i) + 17 + 3 * ORDER_OF(size_k)) : 0))))
 
+/* Which symbols the lengths of the third code are for */
+static const uint8_t said_symbols[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+
 static void
 zlib_says_start(const uint8_t *in)
 PROMISE(
@@ -434,7 +437,6 @@ PROMISE(
 		SAID_BLOCK(in, SAID_WORD(in, before(said.bit)), before(said.bit))))
 )
 {
-	static const uint8_t order[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
 	uint64_t i = said.bit;
 	uint32_t last, type;
 	BECAUSE(LOOK_FROM(in, i));
@@ -487,7 +489,7 @@ PROMISE(
 			BECAUSE(LOOK_FROM(in, i));
 			if (!zlib_says_read(in, &i, 3, &length))
 				return;
-			said_first[order[k]] = length;
+			said_first[said_symbols[k]] = length;
 		}
 		BECAUSE(rank_symbols(said_first, 0, 19));
 		if (!zlib_says_need(zlib_says_complete(said_first, 19)) || !zlib_says_need(zlib_says_code(&said_order, said_first, 0, 19 FOR_PROOFS(said_order_ranks))))
@@ -1143,11 +1145,23 @@ PROMISE(
 static int copied_j;
 /* Loads and stores of vectors have promises about two bytes: those with these places behind p. */
 static int near_a, near_b;
+/* Places behind p that stay the same if they are in front of what a function writes: the byte
+ * copied_j of a match, the one that it is a copy of, and any two others. The promises for copies
+ * say this instead of what exactly they write. That is much less work for the solver. */
+static int same_a, same_b, rest_a, rest_b;
+#define STAYS_AT(p, end, place) (place < 0 || place >= (int) (end) || (p)[place] == before((p)[place]))
+#define STAYS_BEFORE(p, end) (STAYS_AT(p, end, same_a) && STAYS_AT(p, end, same_b) && STAYS_AT(p, end, rest_a) && STAYS_AT(p, end, rest_b))
+#define SAME_PLACES(distance) (copied_j < 0 || copied_j >= 1024 || (same_a == (int) (distance) + copied_j && same_b == copied_j))
+#define COPY_CHANGES copied_j, near_a, near_b, same_a, same_b, rest_a, rest_b
 /* Places in the output which stay the same if they are in front of what a function writes */
 static size_t front_a, front_b;
 #define FRONT_STAYS(buffer, done) ((front_a >= before(done) || (buffer)[front_a] == before((buffer)[front_a])) && (front_b >= before(done) || (buffer)[front_b] == before((buffer)[front_b])))
 #define FIND_FRONT() (front_a = any_place >= 0 && (uint64_t) any_place >= said_base ? (size_t) ((uint64_t) any_place - said_base) : 0, \
 	front_b = said.copied && said.source >= said_base ? (size_t) (said.source - said_base) : 0)
+#define FRONT_RIGHT (said.status == SAYS_WRONG || (front_a == (any_place >= 0 && (uint64_t) any_place >= said_base ? (size_t) ((uint64_t) any_place - said_base) : 0) && \
+	front_b == (said.copied && said.source >= said_base ? (size_t) (said.source - said_base) : 0)))
+/* The same places for a copy that starts at this one */
+#define FIND_REST(start) (rest_a = front_a >= (start) && front_a - (start) < 1u << 30 ? (int) (front_a - (start)) : -1, rest_b = front_b >= (start) && front_b - (start) < 1u << 30 ? (int) (front_b - (start)) : -1)
 #define NEAR(a, b) (near_a = (a), near_b = (b))
 #define FIND_COPIED() (copied_j = any_place >= 0 && said.to <= (uint64_t) any_place && (uint64_t) any_place - said.to < 512 ? (int) ((uint64_t) any_place - said.to) : -1)
 
@@ -1220,7 +1234,7 @@ static uint64_t said_start, said_base;
 /* The reader has the first i lengths of the program, and the same next bits. If the data has ended, the reader is behind its end. */
 #define SIZES_FOLLOW(in, at, used, bits, sizes, i, n) (LENGTHS_FOLLOW(at, used, sizes, i, n) && ((i) >= (n) || !SAID_GOES_ON || SAME_BITS(in, used, bits)))
 #define SAME_BITS(in, used, bits) ((((bits) ^ SAID_WORD(in, said.bit)) << (used)) == 0)
-#define LENGTHS_FOLLOW(at, used, sizes, i, n) (said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? \
+#define LENGTHS_FOLLOW(at, used, sizes, i, n) (said.status == SAYS_WRONG || (said.from >= 1ull << 41 ? 0 : said.status == SAYS_SHORT ? \
 	8 * (said.from + (at)) + (used) > 8 * said.size && said.size < said.from + ZLIB_HEAD : said.status == SAYS_RUNNING && said.bit == 8 * (said.from + (at)) + (used) && SAID_HAS(said.bit, 0) && SAME_SIZES(sizes, said_lengths, i) && ((i) < (n) ? \
 		said.next == SAYS_LENGTHS && (int) said.done == (i) && (int) said.count == (n) && said.literals >= 257 && said.literals <= 286 && said.count > said.literals && said.count <= said.literals + 32 && \
 			ORDER_RIGHT && SIZE_TABLE_FOLLOWS && SAID_NEAR(said.bit) : \
@@ -1279,6 +1293,12 @@ PROMISE(
 }
 
 /* The third code has these lengths, if the bits for the first of them have this place in the input. */
+/* The program knows how many lengths the block has, and those of the third code. */
+#define LISTS_FOLLOW(in, place) (said.status == SAYS_WRONG || (said.from >= 1ull << 41 ? 0 : said.status == SAYS_SHORT ? \
+	8 * said.from + (place) + 14 + 3 * LISTED(in, place) > 8 * said.size && said.size < said.from + ZLIB_HEAD : SAID_GOES_ON && said.next == SAYS_LENGTHS && said.done == 0 && SAID_NEAR(said.bit) && SAID_HAS(said.bit, 0) && ORDER_RIGHT && \
+	said.literals == 257 + (INPUT_WORD(in, place) & 31) && said.literals <= 286 && said.count == said.literals + 1 + (INPUT_WORD(in, place) >> 5 & 31) && \
+	said.bit == 8 * said.from + (place) + 14 + 3 * LISTED(in, place) && whichever(size_k, 19, said_first[size_k] == LISTED_SIZE(in, (place) + 14, LISTED(in, place), size_k))))
+#define LISTED(in, place) ((INPUT_WORD(in, place) >> 10 & 15) + 4)
 #define ORDER_FOLLOWS(in, place, listed) (!SAID_GOES_ON || (said.next == SAYS_LENGTHS && ORDER_RIGHT && \
 	whichever(size_k, 19, said_first[size_k] == LISTED_SIZE(in, place, listed, size_k))))
 #define LISTED_SIZE(in, place, listed, s) (ORDER_OF(s) < (unsigned) (listed) ? INPUT_WORD(in, (place) + 3 * ORDER_OF(s)) & 7 : 0)
@@ -1302,7 +1322,7 @@ PROMISE(
 		SAID_TOKENS_AGAIN && owner == (z) && SAME_CODES)))
 #define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
 #define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
-#define SAID_ALL front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, copied_j, near_a, near_b, right
+#define SAID_ALL COPY_CHANGES, front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, right
 /* How the reader ends */
 #define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
 

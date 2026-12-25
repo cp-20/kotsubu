@@ -54,7 +54,7 @@ anything(rank_s);
 	(row_k < 0 || row_k >= (end)[row_n] - (end)[row_n - 1] || ITS_SYMBOL(ranks, end, ROW_SYMBOL(end, symbol, 0), sizes, count))))
 #define ROW_SYMBOL(end, symbol, more) (symbol)[(end)[row_n - 1] + row_k + (more)]
 /* While they are sorted: the next one of each length has this place. The first s symbols are there. */
-#define ROW_FILLED(next, end, s) (!IS_ROW(row_n) || (next)[row_n] == (end)[row_n - 1] + ranks[s])
+#define ROW_FILLED(next, end, s) (!IS_ROW(row_n) || ((next)[row_n] == (end)[row_n - 1] + ranks[s] && (next)[row_n] <= (end)[row_n]))
 #define ROW_KNOWN(next, end, symbol, sizes, count) (!IS_ROW(row_n) || row_k < 0 || row_k >= (next)[row_n] - (end)[row_n - 1] || ITS_SYMBOL(ranks, end, ROW_SYMBOL(end, symbol, 0), sizes, count))
 /* Those of a row get larger, and the symbols from s on are larger than all that are there. */
 #define ROW_RISES(end, symbol) (!IS_ROW(row_n) || row_k < 0 || row_k >= (end)[row_n] - (end)[row_n - 1] || (ROW_SYMBOL(end, symbol, 0) < SYMBOLS && \

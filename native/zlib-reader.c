@@ -1223,6 +1223,9 @@ PROMISE(
 	memset(sizes + ZLIB_LITLEN, 5, ZLIB_DISTANCES);
 }
 
+/* Which symbols they are for */
+static const uint8_t order[SIZES] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+
 /* Read the lengths of the third code, which come in a fixed order, and build
  * its table. Returns 0 if there is no such code. Proof: no-tables */
 INLINE int
@@ -1248,7 +1251,6 @@ PROMISE(
 		lessens(listed - i)
 	)
 	{
-		static const uint8_t order[SIZES] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
 		REFILL();
 		sizes[order[i]] = TAKE(3);
 	}
@@ -1263,6 +1265,32 @@ PROMISE(
 	BECAUSE(if (SAID_GOES_ON) same_code(size_firsts, size_end, size_symbol, sizes, said_order_ranks, &said_order, said_first, 0, SIZES));
 	size_first();
 	return 1;
+}
+
+/* Read how many lengths there are, and then those of all codes. Returns the
+ * number of the bit behind them, or 0. */
+INLINE size_t
+read_lengths(const uint8_t *in, size_t left, unsigned used, uint8_t *sizes, int *litlen, int *distant)
+PROMISE(
+	needs(object(in, ZLIB_HEAD) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144) && object(litlen, sizeof(*litlen)) && object(distant, sizeof(*distant)))
+	needs(used >= 3 && used <= 10 && LISTS_FOLLOW(in, used))
+	needs(!SAID_GOES_ON || said.from + left >= said.size || left >= ZLIB_HEAD)
+	writes(whole(sizes), *litlen, *distant, LENGTH_CHANGES, said_k, said_n, found_k, found_n)
+	writes(whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts))
+	gives(returned == 0 || (returned > used && returned < 8 * ZLIB_HEAD && *litlen >= 257 && *litlen <= 286 && *distant >= 1 && *distant <= 32 && SIZES_SMALL(sizes, *litlen + *distant)))
+	gives(STAYS_WRONG)
+	gives(returned ? LENGTHS_FOLLOW(0, returned, sizes, *litlen + *distant, *litlen + *distant) : !SAID_GOES_ON)
+	gives(!said_follows || !returned || *litlen == (int) said.literals)
+)
+{
+	size_t at = 0;
+	uint64_t bits = load64(in) >> used;
+	*litlen = 257 + TAKE(5);
+	*distant = 1 + TAKE(5);
+	const int listed = 4 + TAKE(4);
+	if (*litlen > 286 || !read_order(in, &at, &used, sizes, listed))
+		return 0;
+	return read_sizes(in, left, 8 * at + used, sizes, *litlen + *distant);
 }
 
 /* Another reader may use the tables before this block ends. So this one keeps the lengths. */
@@ -1330,12 +1358,7 @@ PROMISE(
 	if (type == 1)
 		fixed_sizes(sizes);
 	else {
-		litlen = 257 + TAKE(5);
-		distant = 1 + TAKE(5);
-		const int listed = 4 + TAKE(4);
-		if (litlen > 286 || !read_order(in, &at, &used, sizes, listed))
-			goto done;
-		const size_t place = read_sizes(in, left, 8 * at + used, sizes, litlen + distant);
+		const size_t place = read_lengths(in, left, used, sizes, &litlen, &distant);
 		if (!place)
 			goto done;
 		at = place / 8;
@@ -1399,8 +1422,8 @@ INLINE void
 copy_short(uint8_t *from, unsigned distance)
 PROMISE(
 	needs(distance >= 1 && distance <= ZLIB_HISTORY && object(from, distance + 32))
-	writes(bytes(from + distance, 32), near_a, near_b)
-	gives(COPIED(from, distance, 32))
+	writes(whole(from), near_a, near_b)
+	gives(COPIED(from, distance, 32) && STAYS_AT(from, distance, rest_a) && STAYS_AT(from, distance, rest_b))
 )
 {
 	const uint8_t *const places = repeated + 32 * (distance < 16 ? distance : 16);
@@ -1421,13 +1444,15 @@ PROMISE(
 	store_16(from + distance, 16, second);
 }
 
-/* 16 bytes of a match from number `at` on, of which each is a distance behind another */
+/* 64 bytes of a match from number `at` on. Each is a distance behind another
+ * one, so no vector overlaps the one that it is a copy of. */
+#define COPIED_FROM(from, distance, at, n) (copied_j < (int) (at) || copied_j >= (int) (at) + (n) || (from)[(distance) + copied_j] == (from)[copied_j])
 INLINE void
 copy_16(uint8_t *from, unsigned distance, unsigned at)
 PROMISE(
 	needs(distance >= 16 && distance <= ZLIB_HISTORY && at <= 512 && object(from, distance + at + 16))
-	writes(bytes(from + distance + at, 16), near_a, near_b)
-	gives(copied_j < (int) at || copied_j >= (int) at + 16 || from[distance + copied_j] == from[copied_j])
+	writes(whole(from), near_a, near_b)
+	gives(COPIED_FROM(from, distance, at, 16) && STAYS_BEFORE(from, distance + at))
 )
 {
 	BECAUSE(NEAR(copied_j < 0 || copied_j >= 1024 ? -1 : copied_j - (int) at, -1));
@@ -1437,9 +1462,9 @@ PROMISE(
 INLINE void
 copy_64(uint8_t *from, unsigned distance, unsigned at)
 PROMISE(
-	needs(distance >= 16 && distance <= ZLIB_HISTORY && at <= 256 && object(from, distance + at + 64))
-	writes(bytes(from + distance + at, 64), near_a, near_b)
-	gives(copied_j < (int) at || copied_j >= (int) at + 64 || from[distance + copied_j] == from[copied_j])
+	needs(distance >= 16 && distance <= ZLIB_HISTORY && at <= 256 && object(from, distance + at + 64) && SAME_PLACES(distance))
+	writes(whole(from), near_a, near_b)
+	gives(COPIED_FROM(from, distance, at, 64) && STAYS_BEFORE(from, distance + at))
 )
 {
 	copy_16(from, distance, at);
@@ -1452,9 +1477,9 @@ PROMISE(
 INLINE void
 copy_far(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
-	needs(distance >= 16 && distance <= ZLIB_HISTORY && length >= 1 && length <= 258 && object(from, distance + length + 63))
-	writes(bytes(from + distance, length + 63), near_a, near_b)
-	gives(COPIED(from, distance, length))
+	needs(distance >= 16 && distance <= ZLIB_HISTORY && length >= 1 && length <= 258 && object(from, distance + length + 63) && SAME_PLACES(distance))
+	writes(whole(from), near_a, near_b)
+	gives(COPIED(from, distance, length) && STAYS_BEFORE(from, distance))
 )
 {
 	unsigned at = 0;
@@ -1464,35 +1489,44 @@ PROMISE(
 	while ((at += 64) < length);
 }
 
+/* The same vector at two places */
+#define FROM_PATTERN(from, at, step, pattern, place) (place < (int) (at) || place >= (int) ((at) + 2 * (step)) || \
+	(from)[place] == (pattern).b[place - (int) (at) - (place < (int) ((at) + (step)) ? 0 : (int) (step))])
+INLINE void
+store_twice(uint8_t *from, unsigned at, unsigned step, vec pattern)
+PROMISE(
+	needs(at <= 512 && step >= 9 && step <= 16 && object(from, at + step + 16))
+	writes(whole(from), near_a, near_b)
+	gives(FROM_PATTERN(from, at, step, pattern, same_a) && FROM_PATTERN(from, at, step, pattern, same_b) && STAYS_BEFORE(from, at))
+)
+{
+	BECAUSE(NEAR(same_a < 0 || same_a >= 1024 ? -1 : same_a - (int) at, same_b < 0 || same_b >= 1024 ? -1 : same_b - (int) at));
+	store_16(from + at, 0, pattern);
+	store_16(from + at, step, pattern);
+}
+
 #ifdef LESS_THAN_16
 #define FOR_NEAR(distance) ((distance) == LESS_THAN_16 + 1)
 #else
 #define FOR_NEAR(distance) 1
 #endif
-/* Those which overlap themselves within a vector repeat a pattern.
+/* Matches which overlap themselves within a vector repeat a pattern.
  * Proof: values; bytewise; cases LESS_THAN_16:15; unwind copy_near.0:16 */
 INLINE void
 copy_near(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
-	needs(FOR_NEAR(distance) && distance >= 1 && distance < 16 && length >= 1 && length <= 258 && object(from, distance + length + 63))
-	writes(bytes(from + distance, length + 63), near_a, near_b)
-	gives(COPIED(from, distance, length))
+	needs(FOR_NEAR(distance) && distance >= 1 && distance < 16 && length >= 1 && length <= 258 && object(from, distance + length + 63) && SAME_PLACES(distance))
+	writes(whole(from), near_a, near_b)
+	gives(COPIED(from, distance, length) && STAYS_BEFORE(from, distance))
 )
 {
-	uint8_t *const start = from + distance, *out = start;
-	const uint8_t *const end = start + length;
 	const vec pattern = pick(wasm_v128_load(from), wasm_v128_load(repeated + 32 * distance));
-	const unsigned step = steps[distance];
-#ifdef CBMC
-	/* Byte j of the match, and the one that is a distance before it, repeat the same one. */
-	const int j = copied_j < 0 || copied_j >= 512 ? -1 : copied_j, before_j = j < 0 ? -1 : j - (int) distance;
-#endif
+	const unsigned step = steps[distance], end = distance + length;
+	unsigned at = distance;
 	_Pragma("clang loop unroll(disable)")
-	do {
-		BECAUSE(NEAR(j < 0 ? -1 : j - (int) (out - start), before_j < 0 ? -1 : before_j - (int) (out - start)));
-		store_16(out, 0, pattern);
-		store_16(out, step, pattern);
-	} while ((out += 2 * step) < end);
+	do
+		store_twice(from, at, step, pattern);
+	while ((at += 2 * step) < end);
 }
 
 /* Copy a match. This writes up to 63 bytes more. Most have up to 32 bytes. */
@@ -1500,10 +1534,11 @@ INLINE void
 copy(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
 	needs(distance >= 1 && distance <= ZLIB_HISTORY && length >= 1 && length <= 258 && object(from, distance + length + 63))
-	writes(bytes(from + distance, length + 63), near_a, near_b)
-	gives(COPIED(from, distance, length))
+	writes(whole(from), near_a, near_b, same_a, same_b)
+	gives(COPIED(from, distance, length) && STAYS_AT(from, distance, rest_a) && STAYS_AT(from, distance, rest_b))
 )
 {
+	BECAUSE(same_a = copied_j < 0 || copied_j >= 1024 ? -1 : (int) distance + copied_j; same_b = copied_j);
 	if (__builtin_expect(length <= 32, 1))
 		copy_short(from, distance);
 	else if (distance >= 16)
@@ -1601,7 +1636,8 @@ PROMISE(
 	needs(z->state == CODES && CODES_RIGHT)
 	needs(said.status == SAYS_WRONG || (SAME_CODES && FOLLOWS_HERE(z) && FOLLOWS_TO(buffer, *done)))
 	writes(z->at, z->used, z->state, whole(buffer), *done)
-	writes(SAID_CHANGES, said.from, found_k, found_n, copied_j, near_a, near_b)
+	needs(FRONT_RIGHT)
+	writes(SAID_CHANGES, said.from, found_k, found_n, COPY_CHANGES)
 	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? said.size < said.gone + before(z->at) + ZLIB_STEP && (!returned || 8 * said.gone + BITS_BEFORE(z) > 8 * said.size) :
 		returned && FOLLOWS_ON(z) && FOLLOWS_TO(buffer, *done)))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= before(z->at) + 7)
@@ -1647,6 +1683,7 @@ PROMISE(
 			ok = 0;
 		else {
 			DROP(far >> 28);
+			BECAUSE(FIND_REST(*done - distance));
 			copy(out - distance, distance, length);
 			*done += length;
 		}
@@ -1815,7 +1852,7 @@ PROMISE(
 	needs(checked || to >= reach)
 	needs(FOLLOWS_CODES)
 	needs(FOLLOWS(in, *left, buffer, to) && (said.status == SAYS_WRONG || (SAID_NEAR(said.bit) && SAID_NEXT_48(input, *next >> TOKEN_SCALE))))
-	writes(*token, *next, *left, *how, bytes(buffer + to, 258 + 63), right, SAID_CHANGES, copied_j, near_a, near_b)
+	writes(*token, *next, *left, *how, whole(buffer), right, SAID_CHANGES, COPY_CHANGES, front_a, front_b)
 	gives(returned <= 258 && (*how == FINE || (!returned && (*how == AT_END || *how == TOO_FAR))))
 	gives(returned ? right >= 13 && (*left & 63) >= TOKEN_SCALE + 5 && (*left & 63) <= (before(*left) & 63) : *left == before(*left) && *next == before(*next))
 	gives(*how == TOO_FAR || BITS_RIGHT(input, in, *left, *next, right))
@@ -1827,6 +1864,7 @@ PROMISE(
 	const uint64_t entry = *token;
 	uint64_t bits = *next, have = *left;
 	unsigned length = (entry >> 48) + EXTRA_OF(entry);
+	BECAUSE(FIND_FRONT());
 	*how = FINE;
 	if (__builtin_expect(!(entry >> 48), 0)) {
 		if ((entry & KINDS) != LONG) {
@@ -1875,6 +1913,7 @@ PROMISE(
 		return 0;
 	}
 	DROP(symbol & 63);
+	BECAUSE(FIND_REST(to - distance));
 	copy(out - distance, distance, length);
 	*next = bits;
 	*left = have;
@@ -1906,7 +1945,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	FILL();
 	while (out < end && in < last)
 	LOOP(
-		writes(in, out, bits, have, entry, at, how, whole(buffer), right, copied_j, near_a, near_b, SAID_CHANGES, FOUND_TOKEN)
+		writes(in, out, bits, have, entry, at, how, whole(buffer), right, COPY_CHANGES, front_a, front_b, SAID_CHANGES, FOUND_TOKEN)
 		keeps(in > begin + z->at && in <= begin + limit + 20 && how == FINE)
 		keeps(together(out, buffer) && moved(out, buffer) >= *done && moved(out, buffer) <= stop + ZLIB_OVER)
 		keeps((have & 63) >= 8 && 8 * (in - begin) + TOKEN_SCALE >= BITS_BEFORE(z) + (have & 63))
@@ -1964,7 +2003,7 @@ PROMISE( \
 	needs(z->state == CODES && TOKENS_RIGHT) \
 	needs(DISTANCE_TABLE_RIGHT __VA_ARGS__) \
 	needs(said.status == SAYS_WRONG || (CODES_RIGHT && SAME_CODES && FOLLOWS_HERE(z) && SAID_ENOUGH(limit) && FOLLOWS_TO(buffer, *done))) \
-	writes(z->at, z->used, z->state, *done, whole(buffer), SAID_CHANGES, FOUND_TOKEN, said.from, copied_j, near_a, near_b, right) \
+	writes(z->at, z->used, z->state, *done, whole(buffer), SAID_CHANGES, FOUND_TOKEN, said.from, COPY_CHANGES, front_a, front_b, right) \
 	gives(STAYS_WRONG && (said.status == SAYS_WRONG || (returned && FOLLOWS_ON(z) && FOLLOWS_TO(buffer, *done)))) \
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4) \
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER) \
@@ -1991,7 +2030,7 @@ PROMISE(
 	needs(z->state == CODES && owner == z && ZLIB_TABLES_RIGHT)
 	needs(said.status == SAYS_WRONG || (SAME_CODES && FOLLOWS_HERE(z) && SAID_ENOUGH(limit) && FOLLOWS_TO(buffer, *done)))
 	writes(z->at, z->used, z->state, *done, whole(buffer))
-	writes(SAID_CHANGES, FOUND_TOKEN, said.from, found_k, found_n, copied_j, near_a, near_b, right)
+	writes(SAID_CHANGES, FOUND_TOKEN, said.from, found_k, found_n, COPY_CHANGES, front_a, front_b, right)
 	gives(said.status == SAYS_WRONG || (returned && FOLLOWS_ON(z) && FOLLOWS_TO(buffer, *done)))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
@@ -2002,6 +2041,7 @@ PROMISE(
 	const size_t start = *done;
 	const int ok = start >= reach ? read_tokens(z, part, limit, buffer, done, stop) :
 		read_first_tokens(z, part, limit, buffer, done, stop < reach ? stop : reach);
+	BECAUSE(FIND_FRONT());
 	return ok && (z->state != CODES || *done > start || z->at >= limit || read_symbol(z, part, buffer, done));
 }
 
