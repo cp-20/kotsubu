@@ -32,7 +32,7 @@ enum {
 static Below
 below_line(const Planes *p, int line)
 PROMISE(
-	needs(PLANES(p) && line >= 0 && line < p->lines)
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines)
 	needs(PLANES_ROWS(p))
 	writes()
 	gives(returned.pairs >= 1 && returned.pairs <= p->row_pairs && returned.light[0] >= 1 && returned.light[0] <= 1 << 15)
@@ -108,7 +108,7 @@ typedef struct {
 static void
 find_rows(const Planes *p, int line, int count, uint32_t start[MOST_ROWS])
 PROMISE(
-	needs(PLANES(p) && line >= 0 && line < p->lines && count >= 1 && count <= p->row_pairs)
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines && count >= 1 && count <= p->row_pairs)
 	needs(PLANES_ROWS(p))
 	needs(object(start, sizeof(*start) * MOST_ROWS) && PRODUCT(p->h, p->w) >= p->w)
 	writes(whole(start))
@@ -131,7 +131,7 @@ PROMISE(
 INLINE void
 sum_lines(const Planes *planes, int line, const Canvas *canvas, Window columns, const int indexed)
 PROMISE(
-	needs(PLANES(planes) && line >= 0 && line < planes->lines)
+	needs(PLANES_OF(planes) && line >= 0 && line < planes->lines)
 	needs(PLANES_ROWS(planes))
 	needs(PLANES_SUMS(planes))
 	needs(CANVAS(canvas, planes->w, planes->h) && !indexed == !canvas->indexed)
@@ -264,7 +264,7 @@ scaled(vec sums, vec scale)
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
 PROMISE(
-	needs(PLANES(p) && p->stride / 2 <= p->quarter && at <= p->quarter - p->stride / 2 && block >= 0 && block < p->blocks)
+	needs(PLANES_OF(p) && p->stride / 2 <= p->quarter && at <= p->quarter - p->stride / 2 && block >= 0 && block < p->blocks)
 	needs(PLANES_OUT(p))
 	writes(whole(p->y))
 )
@@ -293,7 +293,7 @@ line_marks(const Planes *p, int line)
 
 /* The promise of a function which writes these blocks of a line */
 #define WRITES_BLOCKS(p, line, from, to) \
-	needs(PLANES(p) && (line) >= 0 && (line) < (p)->lines && (from) >= 0 && (from) < (to) && (to) <= (p)->blocks) \
+	needs(PLANES_OF(p) && (line) >= 0 && (line) < (p)->lines && (from) >= 0 && (from) < (to) && (to) <= (p)->blocks) \
 	needs(PLANES_OUT(p)) \
 	writes(whole((p)->y), whole((p)->marks))
 
@@ -810,19 +810,6 @@ planes_free(Planes *p)
 	free(p);
 }
 
-Vp8Planes
-planes_view(const Planes *p)
-{
-	const uint8_t *const u = p->y + 4 * p->quarter;
-	return (Vp8Planes) { p->y, u, u + p->quarter, p->stride };
-}
-
-const uint16_t *
-planes_marks(const Planes *p)
-{
-	return p->marks;
-}
-
 /* ---- Updates ---- */
 
 /* The next bytes that are not zero, from `start` on */
@@ -859,7 +846,7 @@ enum { MOST_RUNS = MOST_BLOCKS / 2 + 1 };
 static int
 find_blocks(const Planes *p, const uint8_t *eights, int start, int end, Window out[MOST_RUNS])
 PROMISE(
-	needs(PLANES(p) && object(eights, MOST_BLOCKS) && start >= 0 && start <= end && end <= (p->w + 7) / 8)
+	needs(PLANES_OF(p) && object(eights, MOST_BLOCKS) && start >= 0 && start <= end && end <= (p->w + 7) / 8)
 	needs(object(out, sizeof(*out) * MOST_RUNS))
 	writes(whole(out))
 	gives(returned >= 0 && returned <= MOST_RUNS)
@@ -888,7 +875,7 @@ PROMISE(
 
 /* A run from that list. The proofs don't know what is in it. */
 static inline Window
-run_at(const Window *runs, int i, int blocks)
+row_run(const Window *runs, int i, int blocks)
 PROMISE(
 	needs(i >= 0 && i < MOST_RUNS && object(runs, sizeof(*runs) * MOST_RUNS) && blocks >= 1 && blocks <= MOST_BLOCKS)
 	writes()
@@ -903,7 +890,7 @@ PROMISE(
 static inline Window
 run_span(const Planes *p, Window run)
 PROMISE(
-	needs(PLANES(p) && run.start >= 0 && run.start < run.end && run.end <= p->blocks)
+	needs(PLANES_OF(p) && run.start >= 0 && run.start < run.end && run.end <= p->blocks)
 	needs(PLANES_SPANS(p))
 	writes()
 	gives(returned.start >= 0 && returned.start <= returned.end && returned.end <= p->w)
@@ -917,7 +904,7 @@ PROMISE(
 static void
 reduce_runs(const Planes *p, int line, const Canvas *canvas, const Window *runs, int count)
 PROMISE(
-	needs(PLANES(p) && line >= 0 && line < p->lines && !p->copies && count >= 0 && count <= MOST_RUNS)
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines && !p->copies && count >= 0 && count <= MOST_RUNS)
 	needs(PLANES_OUT(p))
 	needs(PLANES_ROWS(p))
 	needs(PLANES_UNITS(p))
@@ -931,7 +918,7 @@ PROMISE(
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->sums))
 	{
-		const Window columns = run_span(p, run_at(runs, i, p->blocks));
+		const Window columns = run_span(p, row_run(runs, i, p->blocks));
 		if (canvas->indexed)
 			sum_indices(p, line, canvas, columns);
 		else
@@ -940,7 +927,7 @@ PROMISE(
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->y), whole(p->marks))
 	{
-		const Window run = run_at(runs, i, p->blocks);
+		const Window run = row_run(runs, i, p->blocks);
 		if (p->terms == 1)
 			reduce_near_columns(p, line, run.start, run.end);
 		else
@@ -951,7 +938,7 @@ PROMISE(
 static void
 copy_runs(const Planes *p, int line, const Canvas *canvas, const Window *runs, int count)
 PROMISE(
-	needs(PLANES(p) && line >= 0 && line < p->lines && p->copies && count >= 0 && count <= MOST_RUNS)
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines && p->copies && count >= 0 && count <= MOST_RUNS)
 	needs(PLANES_OUT(p))
 	needs(CANVAS(canvas, p->w, p->h))
 	needs(object(runs, sizeof(*runs) * MOST_RUNS))
@@ -961,7 +948,7 @@ PROMISE(
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->y), whole(p->marks))
 	{
-		const Window run = run_at(runs, i, p->blocks);
+		const Window run = row_run(runs, i, p->blocks);
 		if (canvas->indexed)
 			copy_indices(p, canvas, line, run.start, run.end);
 		else
@@ -973,7 +960,7 @@ PROMISE(
 static void
 update_line(const Planes *p, int line, const Canvas *canvas, Rect changed, const uint16_t *marks)
 PROMISE(
-	needs(PLANES(p) && line >= 0 && line < p->lines)
+	needs(PLANES_OF(p) && line >= 0 && line < p->lines)
 	needs(PLANES_OUT(p))
 	PLANES_TABLES(p)
 	needs(CANVAS(canvas, p->w, p->h))

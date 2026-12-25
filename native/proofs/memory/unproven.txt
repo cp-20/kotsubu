@@ -1,11 +1,9 @@
-codecs.c: clamp_sample decode_still dimensions free_frame free_source jpeg_allocate jpeg_begin jpeg_extended_row jpeg_fail jpeg_message jpeg_options jpeg_rows jpeg_segment jpeg_status prepare_encoding read_bmp read_jpeg read_part read_webp take_part take_webp
-gif-reader.c: blend_row clear_rect copy_row data_row decode_direct decode_indices disposal_of gif_colors gif_free gif_new gif_plays gif_read gif_read_rows gif_reserve gif_restores gif_row interlaced little lzw_align lzw_decode lzw_join pass_rows read_colors read_header rect_contains reserve_pixels
-gif.c: acceptable_frames add_frames close_gif convert_gif drop_gif gif_close gif_kernel gif_next gif_open next_frame open_gif push_gif read_first_frame scan_gif still_frame
+codecs.c: clamp_sample decode_still free_frame free_source jpeg_allocate jpeg_begin jpeg_extended_row jpeg_fail jpeg_message jpeg_options jpeg_rows jpeg_segment jpeg_status read_bmp read_jpeg read_part read_webp take_part take_webp
 jpeg-data.c: keep_jpeg_profile take_jpeg_data
-memory.c: __wrap_emscripten_resize_heap exhausted getenv heap_end need_care
+memory.c: __wrap_emscripten_resize_heap exhausted getenv heap_end
 tiff-jpeg.c: fail no_message
 webp-reader.c: draw put_lossy read_lossless read_lossy webp_close webp_next webp_open webp_read
-webp.c: add_lossless add_lossy add_picture add_plain add_png add_rgb_profile alpha_size begin blend_delta chunk_size copy_alpha encode_lossless encode_lossy encode_webp end_frame find_recent flush is_opaque largest_frame least_file lossy_add lossy_alpha lossy_close lossy_open lossy_size lossy_write make_room movie_add movie_finish movie_free movie_new movie_remember nearest_level planes_to_frame put24 put32 put_chunk put_extended put_file put_frame save_recent shown start_frame too_large write_frame write_head write_plain
+webp.c: add_rgb_profile encode_lossless encode_lossy encode_webp nearest_level planes_to_frame shown
 complete/avif.c: av_close av_finish av_next av_open av_pixels av_push av_writer av_writer_close open_reader orient padded status_of
 complete/codec.c: all_frames animation_close animation_next animation_open configuration convert_animation convert_file convert_pixels encode_still finish flow_drop flow_finish flow_new flow_push flow_release flow_reserve free_output movie_close movie_next movie_open only_frame proxy_convert push_jpeg push_png sequence_add sequence_finish sequence_free sequence_init sequence_new sequence_output sequence_push svg_convert swap_rb
-trusted: block_of decode_picture piece_at plane_at read_jpeg_data read_webp_rows
+trusted: block_of decode_picture open_movie open_progress piece_at plane_at read_jpeg_data read_webp_rows

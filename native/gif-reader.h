@@ -145,6 +145,7 @@ PROMISE(
 	gives(returned == NULL || (GIF(returned) && GIF_STATE(returned) && returned->width == w && returned->height == h))
 	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
 	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
+	gives(returned == NULL || (returned->pixels == pixels && returned->kind == GIF_COLORS))
 );
 void gif_free(Gif *g)
 PROMISE(
@@ -185,6 +186,8 @@ PROMISE(
 	frees(g->canvas, g->saved)
 	GIF_GIVES(g)
 	gives(returned || (g->canvas_room && IN_CANVAS(frame->changed, g->width, g->height)))
+	gives(before(g->canvas_room) == 0 || g->canvas_room)
+	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
 );
 /* The same for the first frame, but without a canvas: gif_row() writes its
  * rows, before any other file is read. This takes a sixth of the memory. */

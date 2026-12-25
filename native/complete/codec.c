@@ -151,10 +151,13 @@ convert_file(Image *img, Settings *config, Output *out)
 {
 	const uint8_t *const data = img->src;
 	const size_t len = img->len;
-	if (len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6)))
-		return convert_gif(img, config, out);
 	int status;
-	if (len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M')))
+	if (len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6))) {
+		status = convert_gif(img, config, out);
+		if (img->animated)
+			return status;
+	}
+	else if (len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M')))
 		status = decode_tiff(img);
 	else
 		status = decode_still(img);
@@ -283,7 +286,7 @@ flow_release(Flow *f)
 	switch (f->image.type) {
 	case 0x89: png_reader_free(f->decoder); break;
 	case 0xff: jpeg_reader_free(f->decoder); break;
-	case 'G': drop_gif(f->decoder); break;
+	case 'G': drop_gif(f); break;
 	}
 	f->decoder = NULL;
 }
@@ -368,12 +371,12 @@ sequence_add(Sequence *s, const uint8_t *bgra, int duration)
 	if (s->index >= img->frames || duration < 0 || duration > 0xffffff)
 		return 422;
 	++s->index;
-	if (!movie_remember(s->movie))
+	if (!movie_remember(s->movie, img))
 		return 413;
 	const Rect all = { 0, 0, img->width, img->height };
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, img->frame)
 		: copy_update(bgra, img->width, all, img->frame);
-	return movie_add(s->movie, duration, changed, NULL, 0);
+	return movie_add(s->movie, img, duration, changed, NULL, 0);
 }
 
 static int

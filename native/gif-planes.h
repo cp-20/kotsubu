@@ -75,7 +75,7 @@ typedef struct {
 	(p)->lines == ((p)->out_h + 1) / 2 && (p)->stride == 16 * MARK_WORDS((p)->out_w) && \
 	(p)->quarter == PRODUCT((p)->lines, (p)->stride / 2) && (p)->quarter >= 1 && (p)->quarter <= 1 << 25)
 #define PLANES_MARKS(p) PRODUCT(2 * (p)->lines, MARK_WORDS((p)->out_w))
-#define PLANES(p) (object(p, sizeof(Planes)) && PLANES_SIZES(p))
+#define PLANES_OF(p) (object(p, sizeof(Planes)) && PLANES_SIZES(p))
 #define PLANES_OUT(p) (PLANES_MARKS(p) <= 1 << 23 && object((p)->y, 6 * (p)->quarter) && object((p)->marks, 2 * PLANES_MARKS(p) + 2))
 #define PLANES_ROWS(p) ((p)->row_pairs >= 1 && (p)->row_pairs <= MOST_ROWS / 2 && PRODUCT((p)->lines, (p)->row_pairs) <= 1 << 23 && \
 	object((p)->below, sizeof(Below) * (p)->lines) && object((p)->rows, sizeof(RowPair) * PRODUCT((p)->lines, (p)->row_pairs)))
@@ -93,7 +93,7 @@ typedef struct {
 	needs((p)->copies ? missing((p)->below) && missing((p)->rows) && missing((p)->units) && missing((p)->spans) && missing((p)->sums) : \
 		PLANES_ROWS(p) && PLANES_SPANS(p) && PLANES_SUMS(p)) \
 	needs((p)->copies || PLANES_UNITS(p))
-#define PLANES_GIVES(p) gives((p) == NULL || PLANES(p)) gives((p) == NULL || PLANES_OUT(p)) \
+#define PLANES_GIVES(p) gives((p) == NULL || PLANES_OF(p)) gives((p) == NULL || PLANES_OUT(p)) \
 	gives((p) == NULL || ((p)->copies ? missing((p)->below) && missing((p)->rows) && missing((p)->units) && missing((p)->spans) && missing((p)->sums) : \
 		PLANES_ROWS(p) && PLANES_SPANS(p) && PLANES_SUMS(p))) \
 	gives((p) == NULL || (p)->copies || PLANES_UNITS(p))
@@ -126,7 +126,7 @@ extern uint32_t planes_palette[256];
  * another brightness or color. */
 Rect planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *palette, Rect changed, const uint16_t *marks)
 PROMISE(
-	needs(PLANES(p))
+	needs(PLANES_OF(p))
 	needs(PLANES_OUT(p))
 	PLANES_TABLES(p)
 	needs(PRODUCT(p->h, p->w) >= p->w && PRODUCT(p->h, p->w) <= 1 << 26)
@@ -135,6 +135,16 @@ PROMISE(
 	writes(whole(p->y), whole(p->marks), whole(planes_palette); IF_ANY(p->sums))
 	gives(IN_CANVAS(returned, p->out_w, p->out_h))
 );
-Vp8Planes planes_view(const Planes *p);
+static inline Vp8Planes
+planes_view(const Planes *p)
+{
+	const uint8_t *const u = p->y + 4 * p->quarter;
+	return (Vp8Planes) { p->y, u, u + p->quarter, p->stride };
+}
+
 /* The marks of the last update, in the rows of its rectangle */
-const uint16_t *planes_marks(const Planes *p);
+static inline const uint16_t *
+planes_marks(const Planes *p)
+{
+	return p->marks;
+}

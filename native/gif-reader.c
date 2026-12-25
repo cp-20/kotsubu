@@ -386,7 +386,7 @@ PROMISE(
 }
 
 static void
-draw_part(uint32_t *row, const uint32_t *base, const uint8_t *index, Span columns, uint16_t *marks, int transparent)
+draw_frame_part(uint32_t *row, const uint32_t *base, const uint8_t *index, Span columns, uint16_t *marks, int transparent)
 PROMISE(
 	ON_ROW(row, base, columns.start, columns.end, 4, marks)
 	needs(missing(index) || object(index, columns.end - columns.start))
@@ -856,7 +856,7 @@ PROMISE(
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
 	frees(g->canvas, g->saved)
 	GIF_GIVES(g)
-	gives((g->saved_room == 0) == (before(g->saved_room) == 0))
+	gives((g->saved_room == 0) == (before(g->saved_room) == 0) && (before(g->canvas_room) == 0 || g->canvas_room))
 )
 {
 	const Control control = g->header.control;
@@ -894,6 +894,25 @@ PROMISE(
 	return 0;
 }
 
+/* The canvas for the next frame, without its pixels */
+static int
+prepare_canvas(Gif *g, Rect last)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(IN_CANVAS(last, g->width, g->height))
+	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette))
+	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
+	frees(g->canvas, g->saved)
+	GIF_GIVES(g)
+	gives((g->saved_room == 0) == (before(g->saved_room) == 0) && (before(g->canvas_room) == 0 || g->canvas_room))
+	gives(returned || g->canvas_room)
+	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
+)
+{
+	const int status = g->pixels == GIF_VIDEO ? prepare_video(g, last) : 0;
+	return status || g->reserved ? status : reserve_canvas(g);
+}
+
 /* ---- Canvases ---- */
 
 /* Draw the pixels of a row, over the canvas without the last frame. */
@@ -904,13 +923,13 @@ draw_row(const Gif *g, uint8_t *row, const uint8_t *base, const uint8_t *index, 
 	if (g->kind == GIF_INDICES)
 		draw_part_indices(row, base, index, columns, marks, transparent);
 	else
-		draw_part((uint32_t *) row, (const uint32_t *) base, index, columns, marks, transparent);
+		draw_frame_part((uint32_t *) row, (const uint32_t *) base, index, columns, marks, transparent);
 }
 
 /* Draw row y of the frame, and remove the last one in these columns, which
  * contain both. */
 static void
-draw_line(const Gif *g, int y, Rect last, Span columns)
+draw_frame_line(const Gif *g, int y, Rect last, Span columns)
 PROMISE(
 	GIF_DRAWS(g)
 	needs(y >= 0 && y < g->height && GIF_RECT(last, g->width, g->height))
@@ -933,17 +952,38 @@ PROMISE(
 	draw_row(g, row, base, g->indices + from.start, (Span) { x, x + count }, marks);
 }
 
-int
-gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
+/* Draw the frame. This rectangle contains it, and the last one if that has to
+ * be removed. */
+static void
+draw_on_canvas(const Gif *g, Rect last, Rect all)
+PROMISE(
+	GIF_DRAWS(g)
+	needs(GIF_RECT(last, g->width, g->height) && IN_CANVAS(all, g->width, g->height))
+	needs(g->disposal <= KEEP || last.w == 0 || (all.x <= last.x && all.x + all.w >= last.x + last.w))
+	needs(g->header.rect.w == 0 || (all.x <= g->header.rect.x && all.x + all.w >= g->header.rect.x + g->header.rect.w))
+	writes(whole(g->canvas), whole(g->line), whole(g->marks))
+)
 {
-	const Rect last = g->header.rect;
-	int status = read_indices(g, data, size);
-	if (!status && g->pixels == GIF_VIDEO)
-		status = prepare_video(g, last);
-	if (!status && !g->reserved)
-		status = reserve_canvas(g);
-	if (status)
-		return status;
+	for (int y = all.y; y < all.y + all.h; y++)
+	COUNTS(y, all.y + all.h, whole(g->canvas), whole(g->line), whole(g->marks))
+		draw_frame_line(g, y, g->disposal > KEEP ? last : g->header.rect, (Span) { all.x, all.x + all.w });
+	/* The same indices are other colors now. */
+	if (g->replaced)
+		mark_all(g);
+}
+
+/* Draw the frame whose indices are there, after the one with this rectangle. */
+static int
+draw_next_frame(Gif *g, Rect last, GifFrame *frame)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(g->canvas_room && GIF_RECT(last, g->width, g->height) && object(frame, sizeof(GifFrame)))
+	writes(g->disposal, g->empty, g->stale, g->saved_room, pointer(g->saved), heap, *frame)
+	writes(whole(g->canvas), whole(g->line), whole(g->marks); g->saved != NULL: whole(g->saved))
+	GIF_GIVES(g)
+	gives(returned || IN_CANVAS(frame->changed, g->width, g->height))
+)
+{
 	const Rect r = g->header.rect, all = g->disposal > KEEP ? rect_join(r, last) : r;
 	const Control control = g->header.control;
 	/* There is nothing to restore. */
@@ -954,13 +994,7 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 		save_canvas(g, last);
 	}
 
-	for (int y = all.y; y < all.y + all.h; y++)
-	COUNTS(y, all.y + all.h, whole(g->canvas), whole(g->line), whole(g->marks))
-		draw_line(g, y, g->disposal > KEEP ? last : r, (Span) { all.x, all.x + all.w });
-
-	/* The same indices are other colors now. */
-	if (g->replaced)
-		mark_all(g);
+	draw_on_canvas(g, last, all);
 
 	/* What differs from the saved canvas now */
 	if (g->disposal == PREVIOUS)
@@ -975,6 +1009,16 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 	g->disposal = disposal;
 	*frame = (GifFrame) { control.delay, all };
 	return 0;
+}
+
+int
+gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
+{
+	const Rect last = g->header.rect;
+	int status = read_indices(g, data, size);
+	if (!status)
+		status = prepare_canvas(g, last);
+	return status ? status : draw_next_frame(g, last, frame);
 }
 
 /* ---- Stills ---- */
