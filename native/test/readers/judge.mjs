@@ -150,7 +150,9 @@ async function between({ input, size, turned, options, convert }, result) {
     const from = input[0] === 82 ? webpFrames(input, w, h) : [];
     const to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height)
         : result.format === "jpeg" ? [{ place: [0, 0, result.width, result.height], lossy: true, quality: options.quality }] : [];
-    if (input[0] === 255) return photo(input, options, result, to);
+    // A wrong result can be larger than its source. The reader never has to make such a picture.
+    const larger = goal[0] > w || goal[1] > h, own = turned ? { width: h, height: w } : { width: w, height: h };
+    if (input[0] === 255) return photo(input, options, larger ? own : result, to);
     const planes = from[0]?.lossy && to[0]?.lossy && result.format === "webp" && look(input, (file, size) => parts._video(file, size, result.width, result.height));
     if (planes) return [planes];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
