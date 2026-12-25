@@ -1,0 +1,231 @@
+// Statements that prove.mjs has to refuse, before it proves anything else, and the reasons. This is the proof that it can
+// tell right from wrong.
+//
+// The functions are in faults.c. Fault 0 is always the right code, which has to be accepted with the same formula. Some
+// formulas are wrong instead.
+import { ABOVE, CLOSE, IN, OUT, alphaOfFour, casesOf, chosen, colorsOfFour, low8, many, meanColor, samples, signed, whole, zip } from "./formulas.mjs";
+import { Fraction } from "./fraction.mjs";
+import { Assumption, Near, Real, cosine } from "./reals.mjs";
+import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, simplify } from "./z3.mjs";
+
+export const FAULTS = [];
+const WRONG = "is wrong for", STRAY = "which is no input", SILENT = "nothing says what";
+const FAR = "can be wrong by", LARGE = "may not fit";
+// Functions with a way that no proof goes
+export const UNSEEN = ["rare_size"];
+
+/** Cases with the reasons why they are refused, or null at their end. name: the function in faults.c */
+function fault(cases, f, name) {
+    FAULTS.push(...casesOf("FAULTS", cases.map(values => values.slice(0, -1)), f, name).map((job, i) => ({ ...job, reason: cases[i].at(-1) })));
+}
+
+// With 5 pixels, there is no difference between fault 1 and the right code.
+fault([[3, 0, null], [9, 0, null], [5, 1, null], [6, 1, WRONG], [4, 2, SILENT], [4, 3, STRAY], [4, 4, STRAY]], function* running_sum(execute, n, wrong) {
+    const prepare = m => {
+        m.samples = samples(m, "x", IN, 4 * n);
+        m.margin(IN + 4 * n, 15);
+        return [IN, OUT, n, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 4 * n);
+        yield* out.map((x, i) => [x, i >= 4 ? m.samples[i].add(out[i - 4]) : m.samples[i]]);
+    }
+});
+
+fault([[0, null], [1, WRONG], [2, WRONG], [3, WRONG]], function* scaled(execute, wrong) {
+    const prepare = m => {
+        m.pairs = zip(samples(m, "x", IN, 8), samples(m, "k", ABOVE, 8));
+        m.margin(IN + 8, 8);
+        m.margin(ABOVE + 8, 8);
+        return [IN, ABOVE, OUT, wrong];
+    };
+    for (const m of execute(prepare)) yield* zip(m.pairs, m.read(OUT, 8)).map(([[x, k], result]) => [whole(result), UDiv(whole(x).mul(whole(k)).add(127), 255)]);
+});
+
+const average = (four, half) => low8(LShR(Sum(four.map(whole)).add(half), 2));
+
+fault([[0, null], [1, WRONG], [2, WRONG]], function* averages(execute, wrong) {
+    const prepare = m => {
+        m.samples = samples(m, "x", IN, 16);
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) yield* m.read(OUT, 4).map((result, i) => [result, average(m.samples.slice(4 * i, 4 * i + 4), 2)]);
+});
+
+fault([[0, null], [1, WRONG], [2, WRONG], [3, WRONG]], function* extension(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 3, 32);
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const [a, b, c] = m.numbers, product = signed(low8(a)).mul(signed(low8(b))).mul(signed(low8(c)));
+        // z3 makes one node of these three factors.
+        yield [m.read(OUT, 1, 32)[0], wrong === 1 ? a : wrong === 3 ? simplify(product) : a.and(127).add(b.and(127))];
+    }
+});
+
+fault([[0, null], [1, WRONG], [2, WRONG]], function* larger(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 2, 32);
+        return [IN, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const [a, b] = m.numbers;
+        yield [m.returned, If(a.gt(b), a, b)];
+    }
+});
+
+// For reals.mjs
+fault([[0, null], [1, FAR], [2, FAR], [3, LARGE]], function* turned(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 8, 16, { used: 11 });
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.read(OUT, 4).map((result, i) => new Near(result, new Real([[cosine(1, 8), m.numbers[2 * i]], [cosine(3, 8), m.numbers[2 * i + 1]]], 128), 0.6));
+    }
+});
+
+// Quotients of sums. From 4 on, the formula is wrong instead of the code. 7: pixels without alpha have a color, as in 3, and
+// one statement is about them, too. But they have no quotient.
+fault([[0, null], [1, FAR], [2, "nothing is known about a quotient"], [3, WRONG], [4, "some weights can be too large"], [5, "something can be divided by zero"],
+    [6, "the result can be from"], [7, "the result has another quotient"]],
+function* blended(execute, wrong) {
+    const prepare = m => {
+        m.pixels = many(4, i => samples(m, `x${i}_`, IN + 4 * i, 4));
+        return [IN, OUT, wrong === 7 ? 3 : wrong];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 4), alphas = alphaOfFour(m.pixels, 4 * 255 - (wrong === 4 ? 1 : 0));
+        const alpha = new Near(out[3], new Real([[Fraction.of(1, 4 * 255), alphas]]), CLOSE, { high: wrong === 6 ? 254 : 255 });
+        for (const statement of meanColor(out, alpha, colorsOfFour(m.pixels), alphas)) {
+            const isNear = statement instanceof Near;
+            if (wrong === 5 && isNear) statement.where = null;
+            if (wrong !== 7 || isNear) yield statement;
+        }
+        if (wrong === 7) yield new Near(out[0], new Real([], 128), 128);
+    }
+});
+
+// These numbers only fit because their sums and differences are small.
+fault([[0, null], [1, LARGE], [2, "an example is not what the proof assumes"], [3, "nobody says which numbers are examples"]], function* sums_with_limits(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 2, 16);
+        const rows = [[1, 1], [1, -1]], inverse = rows.map(row => row.map(x => Fraction.of(x, 2)));
+        m.assumptions = [new Assumption(m.numbers, rows, inverse, wrong === 1 ? 1 << 15 : 1 << 14)];
+        if (wrong !== 3) m.choose = () => wrong === 2 ? { x0: 12345, x1: 6789 } : { x0: 1234, x1: 65536 - 5678 };
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) yield new Near(m.read(OUT, 1, 16)[0], new Real(m.numbers.map(x => [1, x])), 0, { low: -(1 << 14), high: 1 << 14 });
+}, "one_sum");
+
+// The first limit only does nothing if both numbers are small.
+fault([[0, null], [1, "the result can be from"]], function* limited_twice(execute, large) {
+    const prepare = m => {
+        [m.a, m.b] = [["a", IN], ["b", ABOVE]].map(([name, start]) => samples(m, name, start, 4, 16, { used: large ? 0 : 15 }));
+        return [IN, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, 4, 16), m.a, m.b).map(([result, a, b]) => new Near(result, new Real([[1, a], [1, b]], 10000), 0, { low: -32768, high: 32767 }));
+    }
+});
+
+// The formulas are what x86 does, also for operands with a fault.
+fault([0, 1, 2, 3].flatMap(kind => [[kind, 0, null], [kind, 1, WRONG]]), function* relaxed(execute, kind, wrong) {
+    const bits = kind === 0 || kind === 3 ? 8 : 16;
+    const prepare = m => {
+        [m.a, m.b, m.c] = ["a", "b", "c"].map((name, i) => samples(m, name, IN + 16 * i, 128 / bits, bits));
+        return [IN, OUT, kind, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 128 / bits, bits), low16 = x => Extract(15, 0, x);
+        if (kind === 0) {
+            yield* zip(out, m.b.map(y => y.and(wrong ? 31 : 0x8f))).map(([x, y]) => [x, If(y.lt(0), 0, chosen(y.and(15), m.a))]);
+        } else if (kind === 1) {
+            yield* zip(out, m.a, m.b).map(([x, a, b]) => [x, low16(signed(a).mul(signed(wrong ? b : b.or(1))).add(1 << 14).shr(15))]);
+        } else if (kind === 2) {
+            const masks = zip(m.b, m.c).map(([b, c]) => wrong ? c : If(b.gt(c), BitVecVal(-1, 16), 0));
+            yield* zip(out, m.a, m.b, masks).map(([x, a, b, y]) => [x, a.and(y).or(b.and(y.not()))]);
+        } else {
+            const small = m.b.map(y => wrong ? If(UGT(y, 128), 128, y) : y.and(127)), products = zip(m.a, small).map(([x, y]) => signed(x).mul(whole(y)));
+            yield* many(8, i => [m.read(OUT, 8, 16)[i], low16(products[2 * i].add(products[2 * i + 1]))]);
+        }
+    }
+});
+
+// For 2^31, x86 has another result than trunc_sat.
+fault([[3, null], [31, WRONG]], function* relaxed_cast(execute, power) {
+    const prepare = m => {
+        m.write(IN, Array(4).fill(BitVecVal((127 + power) * 2 ** 23, 32)), 32);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) yield* m.read(OUT, 4, 32).map(x => [x, 2 ** power]);
+});
+
+// A CPU may do something else each time.
+fault([[WRONG]], function* relaxed_twice(execute) {
+    const prepare = m => {
+        samples(m, "x", IN, 32);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) yield* m.read(OUT, 16).map(x => [x, 0]);
+});
+
+fault([[1, STRAY]], function* state(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 1, 32);
+        return [IN, wrong];
+    };
+    for (const m of execute(prepare)) yield [m.returned, m.numbers[0]];
+});
+
+fault([[null]], function* rare_size(execute) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 1, 32);
+        return [IN, 1];
+    };
+    for (const m of execute(prepare)) yield [m.returned, m.numbers[0]];
+});
+
+/* ---- Wrong formulas for right functions ---- */
+
+/** Cases about a run of averages() without a fault. f gets four samples and the result for each of four places. */
+function aboutAverages(cases, f) {
+    const all = {
+        *[f.name](execute, ...values) {
+            const prepare = m => {
+                m.samples = samples(m, "x", IN, 16);
+                return [IN, OUT, 0];
+            };
+            for (const m of execute(prepare)) yield* f(m.read(OUT, 4).map((result, i) => [m.samples.slice(4 * i, 4 * i + 4), result]), ...values);
+        },
+    };
+    fault(cases, all[f.name], "averages");
+}
+
+aboutAverages([[3, WRONG], [1, WRONG]], function* rounding(places, half) {
+    yield* places.map(([four, x]) => [x, average(four, half)]);
+});
+
+aboutAverages([[SILENT]], function* one_is_missing(places) {
+    yield* places.slice(0, 3).map(([four, x]) => [x, average(four, 2)]);
+});
+
+aboutAverages([[SILENT]], function* nothing_about_results([[four, x]]) {
+    yield whole(four[0]).le(255);
+    yield whole(x).le(255);
+});
+
+aboutAverages([["a formula has a result which nothing has proven before"]], function* circle(places) {
+    yield* places.map(([, x]) => [x, x]);
+});
+
+fault([[0, "there are more ways"], [1, "nothing was executed"]], function* few_ways(execute, nothing) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 2, 32);
+        return [IN, 0];
+    };
+    if (nothing) return;
+    const { value: m } = execute(prepare).next(), [a, b] = m.numbers;
+    yield [m.returned, If(a.gt(b), a, b)];
+}, "larger");

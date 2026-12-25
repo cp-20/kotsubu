@@ -1,5 +1,5 @@
 /* The steps of the package that are in assembly, and others which the tests with
- * sanitizers and the proofs about memory don't see, for twins.py. Compile each
+ * sanitizers and the proofs about memory don't see, for twins.mjs. Compile each
  * subject twice: as it is, and with -DONLY_C. That gets the C code which they have
  * instead. It needs -O0, too: otherwise the compiler removes loads that the C code
  * has. */
@@ -91,7 +91,7 @@ token_loop(State *s, size_t limit)
 #include <stddef.h>
 #include "../jpeg-lanes.h"
 
-/* Where twins.py finds the tables of the parts */
+/* Where twins.mjs finds the tables of the parts */
 PROVE const uint32_t part_tables = offsetof(__typeof__(lanes), tables);
 
 PROVE void
@@ -168,7 +168,7 @@ pixel_start(uint8_t *p, uint8_t *pixels)
 
 #elif defined(MISTAKES)
 /* With ONLY_C, this ignores the fault. Otherwise it's a mistake that is easy to
- * make in assembly. twins.py has to notice each of them. */
+ * make in assembly. twins.mjs has to notice each of them. */
 #ifdef ONLY_C
 #define FAULT(i) 0
 #else
@@ -206,5 +206,31 @@ mistake(uint64_t *state, uint8_t *out, const uint32_t *table, int fault)
 	if (FAULT(9) && x == 123456789)
 		return 1;
 	return x & 64 ? (e >> 14 & 31) + FAULT(10) : e >> 14 & 31;
+}
+
+#elif defined(MOVED)
+/* The assembly sets the wrong variable. But the two are the other way round there,
+ * so the number is at the right address. twins.mjs has to notice that. */
+static uint32_t first, second;
+#ifdef ONLY_C
+#define RIGHT first
+#define OTHER second
+#else
+#define RIGHT second
+#define OTHER first
+#endif
+
+PROVE void
+variables(void)
+{
+	/* The compiler puts them in the order in which it sees them. */
+	KEEP(&RIGHT);
+	KEEP(&OTHER);
+}
+
+PROVE void
+set(uint32_t x)
+{
+	RIGHT = x;
 }
 #endif

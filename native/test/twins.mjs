@@ -1,0 +1,551 @@
+// Prove that the assembly of the package does the same as the C code which the tests with sanitizers and the proofs about
+// memory have instead. This is also for the few other places where they see something else than the package has.
+//
+//     twins.mjs DIRECTORY
+//     twins.mjs --sources    only look for places with two versions that nobody compares
+//
+// The directory has each subject of twins.c twice as text, from wasm-dis: NAME with the assembly, and NAME_C with the C
+// code. symbolic.mjs executes both. For all inputs, z3 has to prove that the assembly
+//
+// - returns the same, and writes the same numbers to the same addresses,
+// - reads what the C code reads, and nothing else. It may also read a static variable if it can't miss it.
+//
+// Tables, the data of a file, and lists have addresses that depend on the data. So these addresses are terms. What is there
+// can be anything: a load gets new variables, and another one gets the same if it certainly has the same address, and if the
+// same has been written before. What an address is that is a number here, for example of a static variable, no other one
+// leads to.
+//
+// For each way through both, there are numbers for a run in a real engine. They go to runs.json, for replay.mjs.
+import { globSync, readFileSync, writeFileSync } from "node:fs";
+import { join as path } from "node:path";
+import { answers } from "./pool.mjs";
+import { LIMIT, Recorder, Refused, checkDoubt, moduleOf, named, normal, numbers, proven, unseen, useDirectory, variablesOf, waysOf } from "./prove.mjs";
+import * as random from "./random.mjs";
+import { Range, Stuck, isKnown, join, run, split, term } from "./symbolic.mjs";
+import { And, BitVec, BitVecVal, BoolVal, Concat, Implies, LShR, Op, Or, Solver, UGE, ULE, ZeroExt, forget, isTrue, simplify, substitute } from "./z3.mjs";
+
+const IN = 0x100000, OUT = 0x130000;
+// Everything that exists twice, or that is in assembly: the macro, or the function around it. Each one is part of a function
+// in twins.c.
+const VERSIONS = {
+    "jpeg-coefficients.h": ["FEW_DROP", "FEW_FIRST", "FEW_LOOK", "FEW_NEXT"],
+    "jpeg-lanes.h": ["lane_word", "lanes_rounds"],
+    // The first one has no instruction in it. The others stop tests at operands that nobody may use.
+    "simd.h": ["FINE_FACTOR", "FINE_MASK", "FINE_PLACES", "IN_ORDER"],
+    "vp8l-symbols.c": ["start_of", "value_for"],
+    "zlib-reader.c": ["COPY_ENTRIES", "FILL", "LOOK_AT_TOKEN", "PUT_TOKEN", "START"],
+};
+// Functions with ways that nothing goes here, because they are the same C code
+const PARTLY = { read_tokens: "what happens with rare tokens" };
+const PAIRS = [], FAULTS = [];
+const NEAR = 64; // bytes. Loads with this distance can have bytes in common.
+const FIRST = 1024; // No object has a lower address, see --global-base of the linker.
+const ALL = 2 ** 32;
+
+const many = (count, f) => Array.from({ length: count }, (_, i) => f(i));
+const summands = x => x.kind === Op.BADD ? x.parts.flatMap(summands) : [x];
+const namesIn = x => new Set([...variablesOf(x)].map(x => x.name));
+
+function stop(reason) {
+    console.error(reason);
+    process.exit(1);
+}
+
+/** Bytes in memory at an address that is a term, by their distance from it. time: how often something was written before */
+class Place {
+    seen = new Set();
+
+    constructor(address, time, bytes = []) {
+        this.address = address;
+        this.time = time;
+        this.bytes = new Map(bytes);
+    }
+}
+
+const PROVEN = new Set(); // goals of this comparison
+
+/** Whether a condition is true for all inputs with these premises */
+const always = (premises, condition) => proven([premises, condition, BoolVal(true), []], PROVEN);
+
+/** A run of one version. That of the assembly starts with what `plain`, a run of the C code, has found. */
+class Twin extends Recorder {
+    places = [];
+    stores = [];
+    numbers = new Map();
+    examples = new Map();
+    // Conditions for the inputs
+    known = [];
+    checked = 0;
+    // What the C code loads from these static variables is certainly inside of them: that's what the proofs about memory have
+    // to show.
+    inside = new Set();
+    // What is certain about the numbers in static variables
+    contents = {};
+    // What the assembly loads from these static variables, if the C code calculates it instead: functions of the distance from
+    // their start
+    tables = {};
+    // Names of inputs that are pointers. The code writes only with these,
+    pointers = new Set();
+    // or with these, which are the numbers of places behind other pointers,
+    numbersOfPlaces = new Set();
+    // and reads something with these that can overlap.
+    streams = new Set();
+    // Inputs that point to other memory than static variables, too
+    elsewhere = new Set();
+    // Whether what it writes with one of them can't overlap with what it writes with others, or with what it reads. Otherwise,
+    // both versions have to do everything in the same order.
+    apart = false;
+
+    constructor(module, decisions, plain = null) {
+        super(module, decisions);
+        this.plain = plain;
+        if (!plain) return;
+        this.places = plain.places.map(place => new Place(place.address, place.time, place.bytes));
+        this.known = [...plain.known, ...plain.path];
+    }
+
+    premises() {
+        return And(...this.known, ...this.path);
+    }
+
+    /** Whether two terms are equal for all inputs that lead here */
+    surely(a, b) {
+        return proven([this.premises(), a, b, []], PROVEN);
+    }
+
+    /** Go only where some input leads. */
+    holds(condition) {
+        if (!isKnown(condition)) for (const value of [true, false]) if (this.surely(condition.ne(0), BoolVal(value))) return value;
+        return super.holds(condition);
+    }
+
+    // ---- Addresses ----
+
+    /** The address for some inputs that lead here */
+    example(address) {
+        if (this.checked !== this.known.length + this.path.length) {
+            this.checked = this.known.length + this.path.length;
+            const premises = this.premises();
+            if (!isTrue(simplify(substitute(premises, this.values(premises))))) {
+                for (const [x, value] of someValues([premises])) this.numbers.set(x, value);
+                this.examples.clear();
+            }
+        }
+        if (!this.examples.has(address)) this.examples.set(address, Number(numbers([address], this.values(address))[0]));
+        return this.examples.get(address);
+    }
+
+    values(...terms) {
+        return [...variablesOf(...terms)].map(x => {
+            if (!this.numbers.has(x)) this.numbers.set(x, BitVecVal(random.bits(x.size), x.size));
+            return [x, this.numbers.get(x)];
+        });
+    }
+
+    /** The place with this address, and how far it is behind it */
+    find(address) {
+        const here = this.example(address), time = this.apart ? 0 : this.stores.length;
+        for (const place of this.places) {
+            const distance = (here - this.example(place.address) + NEAR + ALL) % ALL - NEAR;
+            if (place.time === time && distance < NEAR && this.surely(address, place.address.add(distance))) return [place, distance];
+        }
+        this.places.push(new Place(address, time));
+        return [this.places.at(-1), 0];
+    }
+
+    /** The name of a static variable if a part of the sum is an address in it, and how far this is from its start */
+    static(address) {
+        if (!namesIn(address).isDisjointFrom(this.pointers.union(this.streams).union(this.elsewhere))) return [null, 0];
+        // The simple form isn't always a sum: 32 + (x & 15) becomes joined bits.
+        const parts = [...simplify(address).parts, ...summands(address)].filter(x => x.size && x.value !== null).map(x => Number(x.value));
+        for (const [name, place] of this.module.variables) for (const x of parts) if (place.has(x)) return [name, x - place.start];
+        return [null, 0];
+    }
+
+    // ---- What the code does ----
+
+    place(address, offset) {
+        if (isKnown(address)) return address + offset;
+        // This sum has more than 32 bits. No object is so low that a smaller offset could lead to one from the other end.
+        if (offset >= FIRST && !this.surely(ULE(address, ALL - 1 - offset), BoolVal(true))) throw new Refused("an address can be too large");
+        return offset ? address.add(offset) : address;
+    }
+
+    fetch(address, count) {
+        if (isKnown(address)) return super.fetch(address, count);
+        const [name, distance] = this.static(address), variable = this.module.variables.get(name) ?? new Range(0, 0);
+        if (!this.plain && this.inside.has(name) && !distance) this.known.push(ULE(address.sub(variable.start), variable.size - count));
+        const [place, start] = this.find(address);
+        if (this.plain && this.tables[name] && !place.bytes.size) this.tables[name](simplify(address.sub(variable.start)), count).forEach((part, i) => place.bytes.set(i, part));
+        let missing = many(count, i => start + i).filter(i => !place.bytes.has(i));
+        // A static variable that has room for this, whatever the inputs are, can't be missed.
+        if (missing.length && this.plain && !(variable.size >= count && always(BoolVal(true), ULE(address.sub(variable.start), variable.size - count)))) {
+            throw new Refused("the assembly reads something else than the C code");
+        }
+        while (missing.length) {
+            const end = missing.findIndex((k, i) => k !== missing[0] + i), size = end < 0 ? missing.length : end;
+            const value = this.unknown(`${this.plain ? "more" : "load"}${this.places.reduce((sum, place) => sum + place.bytes.size, 0)}`, 8 * size);
+            split(value, size).forEach((part, i) => place.bytes.set(missing[i], part));
+            if (this.contents[name] && size === count) this.known.push(this.contents[name](value));
+            missing = missing.slice(size);
+        }
+        return many(count, i => {
+            place.seen.add(start + i);
+            return place.bytes.get(start + i);
+        });
+    }
+
+    put(address, parts) {
+        if (isKnown(address)) return super.put(address, parts);
+        const names = [...namesIn(normal(address)).intersection(this.pointers.union(this.numbersOfPlaces))];
+        if (names.length !== 1) throw new Refused("it writes to something unknown");
+        this.stores.push([names[0], address, parts]);
+    }
+}
+
+/** Values of variables for which all rules are true */
+function someValues(rules) {
+    // The solver likes zeros. These are the differences to random numbers.
+    const noise = [...variablesOf(...rules)].map(x => [x, random.bits(x.size)]);
+    using solver = new Solver("QF_BV", LIMIT);
+    solver.add(substitute(And(rules), noise.map(([x, value]) => [x, x.xor(value)])));
+    if (solver.check() !== "sat") throw new Refused("z3 finds no numbers for a run of it");
+    return noise.map(([x, value]) => [x, simplify(solver.value(x).xor(value))]);
+}
+
+/** What a run leaves behind: eight bytes for each place that has a number as its address, and what it writes with each
+ * pointer, or with all of them */
+function results(machine) {
+    const places = [...new Set([...machine.written.difference(machine.module.stack)].map(i => i - i % 8))].sort((a, b) => a - b);
+    const stores = new Map();
+    for (const [name, address, parts] of machine.stores) {
+        const key = machine.apart ? name : null;
+        if (!stores.has(key)) stores.set(key, []);
+        stores.get(key).push([address, term(join(parts), 8 * parts.length)]);
+    }
+    return { places: new Map(places.map(i => [i, machine.read(i, 1, 64)[0]])), stores };
+}
+
+/** The statements that prove that two runs do the same */
+function* compare(plain, assembly) {
+    const { module } = assembly;
+    if (plain.returned !== null) yield [term(assembly.returned, 32), term(plain.returned, 32)];
+    const first = results(plain), second = results(assembly);
+    const outside = (set, places) => places.reduce((rest, place) => rest.difference(place), set.difference(module.stack));
+    const own = [...module.variables].filter(([name]) => !plain.module.variables.has(name)).map(([, place]) => place);
+    let strange = outside(plain.written.symmetricDifference(assembly.written), own);
+    if (strange.size) throw new Refused(`only one version writes to ${named(module, strange)}`);
+    for (const [i, value] of first.places) yield [second.places.get(i), value];
+    if (first.stores.size !== second.stores.size || [...first.stores].some(([key, stores]) => stores.length !== second.stores.get(key)?.length)) {
+        throw new Refused("the assembly writes more or less often than the C code");
+    }
+    for (const [key, stores] of first.stores) {
+        for (const [i, [address, value]] of stores.entries()) {
+            const [otherAddress, otherValue] = second.stores.get(key)[i];
+            if (value.size !== otherValue.size) throw new Refused("the assembly writes more or less at once than the C code");
+            yield [otherAddress, address];
+            yield [otherValue, value];
+        }
+    }
+    // What they read. A static variable is always there.
+    strange = outside(plain.wanted.symmetricDifference(assembly.wanted), [...module.variables.values()]);
+    if (strange.size) throw new Refused(`only one version reads ${named(module, strange)}`);
+    if (plain.places.some((place, i) => !place.seen.isSubsetOf(assembly.places[i].seen))) throw new Refused("the C code reads something else than the assembly");
+}
+
+const byteOf = part => term(join([part]), 8);
+
+/** Values for all variables of two runs, so that all of them have their own place in memory. What overlaps has the same bytes
+ * there. */
+function rehearsal(assembly) {
+    const { module } = assembly, rules = [assembly.premises()], streams = [], used = new Map();
+    let cell = 0x104000 + random.some(16);
+    const start = (names, first, step) => [...names].sort().forEach((name, i) => rules.push(BitVec(name, 32).eq(first + step * i)));
+    start(assembly.pointers.union(assembly.streams), 0x110100, 0x4000);
+    start(assembly.numbersOfPlaces, 0x10, 0x80);
+    for (const place of assembly.places) {
+        const start = place.address.add(Math.min(...place.bytes.keys())), { size } = place.bytes, [name] = assembly.static(place.address);
+        if (!namesIn(place.address).isDisjointFrom(assembly.streams)) {
+            for (const other of streams) {
+                for (const [i, x] of place.bytes) for (const [k, y] of other.bytes) rules.push(Implies(place.address.add(i).eq(other.address.add(k)), byteOf(x).eq(byteOf(y))));
+            }
+            streams.push(place);
+        } else if (name) {
+            const variable = module.variables.get(name), others = used.get(name) ?? [];
+            rules.push(ULE(start.sub(variable.start), variable.size - size), ...others.map(([x, n]) => Or(ULE(start.add(size), x), ULE(x.add(n), start))));
+            used.set(name, [...others, [start, size]]);
+        } else {
+            rules.push(start.eq(cell));
+            cell += NEAR;
+        }
+    }
+    return new Map(someValues(rules));
+}
+
+/** A run with these numbers for replay.mjs */
+function recorded(machine, subject, values) {
+    const { module } = machine, { name, arguments: given } = machine.start, terms = [];
+    /** Where the value of a number or term will be */
+    const later = x => terms.push(term(x, 32)) - 1;
+    const pair = (address, part) => [later(address), later(ZeroExt(24, byteOf(part)))];
+    const before = [...machine.given.union(machine.wanted).difference(module.constants).difference(module.stack)].map(i => pair(i, machine.atFirst(i)));
+    for (const place of machine.places) for (const [i, part] of place.bytes) before.push(pair(place.address.add(i), part));
+    const after = [...machine.written.difference(module.stack)].map(i => pair(i, machine.memory.get(i)));
+    for (const [, address, parts] of machine.stores) after.push(...parts.map((part, i) => pair(address.add(i), part)));
+    const own = given.map(later), returned = machine.returned === null ? null : later(machine.returned);
+    // What has no rules can be anything, but the same for both versions.
+    const others = [...variablesOf(...terms)].filter(x => !values.has(x)).map(x => [x, BitVecVal(random.bitsFor(x.name, x.size), x.size)]);
+    const found = numbers(terms, [...values, ...others]).map(Number), both = pairs => pairs.map(([i, k]) => [found[i], found[k]]);
+    return {
+        subject, name, arguments: own.map(i => found[i]), stack: [module.stack.start, module.stack.end], before: both(before), after: both(after),
+        returned: returned === null ? null : found[returned],
+    };
+}
+
+/** Returns how many statements there are, what both versions have done, and their runs. */
+function provePair({ subject, name, prepare, values }) {
+    const modules = ["_C", ""].map(version => moduleOf(subject + version));
+    // The assembly can have some of its own. They move those of the compiler's library, which nothing in here uses.
+    const isMoved = ([name, place]) => !name.startsWith("__") && (modules[1].variables.get(name)?.start !== place.start || modules[1].variables.get(name).end !== place.end);
+    const moved = [...modules[0].variables].filter(isMoved).map(([name]) => name);
+    if (moved.length) throw new Refused(`the static variables of the C code are somewhere else in the assembly: ${moved}`);
+    const machines = [], runs = [];
+    let count = 0;
+    for (const plain of run(modules[0], name, m => prepare(m, ...values), decisions => new Twin(modules[0], decisions))) {
+        machines.push([subject + "_C", plain]);
+        let ways = 0;
+        for (const assembly of run(modules[1], name, m => prepare(m, ...values), decisions => new Twin(modules[1], decisions, plain))) {
+            machines.push([subject, assembly]);
+            ways++;
+            const statements = [...compare(plain, assembly)].map(pair => [assembly.premises(), ...pair, []]);
+            for (const statement of statements) if (!proven(statement, PROVEN)) throw new Refused(`the assembly has another result: ${statement[1]} instead of ${statement[2]}`.slice(0, 300));
+            count += statements.length;
+            // A result that is wrong for a single input has to be refused.
+            assembly.example(BitVecVal(0, 32));
+            assembly.rehearsals = [{ values: new Map(assembly.values(assembly.premises(), ...statements.flatMap(([, a, b]) => [a, b]))) }];
+            checkDoubt(random.one(statements), assembly);
+            const values = rehearsal(assembly);
+            runs.push(recorded(plain, subject + "_C", values), recorded(assembly, subject, values));
+        }
+        if (!ways) throw new Refused("nothing was compared");
+    }
+    return { count, machines, runs };
+}
+
+/** prepare(machine, ...values) puts the inputs of the function with its name into memory, tells what is known about them, and
+ * returns the arguments. */
+function pair(subject, cases, prepare) {
+    PAIRS.push(...cases.map(values => ({ subject, name: prepare.name, prepare, values })));
+}
+
+function pointer(machine, name) {
+    machine.pointers.add(name);
+    return machine.unknown(name, 32);
+}
+
+const startOf = (machine, name) => machine.module.variables.get(name).start;
+
+/* ---- Wrong assembly ---- */
+
+const READS = "the assembly reads something else", WRITES = "the assembly writes more or less", RESULT = "the assembly has another result";
+
+function mistake(m, fault) {
+    m.write(IN, [m.unknown("x", 64)], 64);
+    return [IN, pointer(m, "out"), m.unknown("table", 32), fault];
+}
+
+[null, READS, READS, WRITES, WRITES, WRITES, RESULT, RESULT, "only one version writes", RESULT, RESULT].forEach((reason, fault) =>
+    FAULTS.push({ reason, subject: "MISTAKES", name: "mistake", prepare: mistake, values: [fault] }));
+FAULTS.push({ reason: "somewhere else in the assembly: first,second", subject: "MOVED", name: "set", prepare: m => [m.unknown("x", 32)], values: [] });
+
+/* ---- zlib-reader.c ---- */
+
+const TABLES = [["tokens", 64, 11], ["distance_table", 32, 8], ["size_table", 32, 7]];
+
+// The entries of a table a second time, behind the first ones
+pair("IN_ZLIB", TABLES.flatMap(([, , most], table) => many(most, bits => [table, bits])), function twice(m, table, bits) {
+    const [name, size] = TABLES[table];
+    m.write(startOf(m, name), many(1 << bits, i => m.unknown(`entry${i}`, size)), size);
+    return [table, bits];
+});
+
+pair("IN_ZLIB", [[0], [1]], function token_step(m, more) {
+    m.write(IN, [m.unknown("bits", 64), m.unknown("have", 64)], 64);
+    m.write(IN + 24, [m.unknown("in", 32), pointer(m, "out")], 32);
+    return [IN, more];
+});
+
+// One round of read_tokens(), which has four tokens. The usual ones have a length. Others leave the round for C code.
+pair("IN_ZLIB", [[]], function token_loop(m) {
+    m.contents = { tokens: x => And(x.and(1 << 6).eq(0), x.shr(8).and(31).ne(0)) };
+    m.streams = new Set(["in"]);
+    const out = pointer(m, "out"), used = m.unknown("used", 3);
+    // There is memory behind it.
+    m.known.push(ULE(out, ALL - 4 * 32));
+    // The input is an object in memory, and the limit is a place in it.
+    const start = m.unknown("in", 32), limit = m.unknown("limit", 32), most = 1 << 28;
+    m.known.push(UGE(start, FIRST), ULE(start, ALL - most - 64), ULE(limit, most));
+    m.write(IN + 24, [start, out, ZeroExt(29, used)], 32);
+    return [IN, limit];
+});
+
+/* ---- jpeg-lanes.h ---- */
+
+pair("IN_LANES", [[]], function word(m) {
+    m.inside = new Set(["lane_bytes"]);
+    return [m.unknown("place", 32), OUT];
+});
+
+// One round or two. All others are repetitions: the round in front of a round leaves its table in a variable.
+//
+// The order of what different lanes do is not the same in both versions. That makes no difference, because each lane writes to
+// its own place, which nothing in here reads: a turn starts only if there is room for all that it can find in front of the list
+// of the next lane, see lane_room. Only idle lanes share a place, see lane_rests(). They all write the same there.
+pair("IN_LANES", [[47, 0], [46, 0], [47, 1], [46, 1]], function turn(m, round, wide) {
+    m.write(startOf(m, "lane_x"), many(4, i => m.unknown(`x${i}`, 64)), 64);
+    m.numbersOfPlaces = new Set(many(4, i => `to${i}`));
+    m.write(startOf(m, "lane_to"), many(4, i => m.unknown(`to${i}`, 32)), 32);
+    // The memory of all lanes
+    m.streams = new Set(["lists", "slots"]);
+    for (const name of m.streams) m.write(startOf(m, "lane_" + name), [m.unknown(name, 32)], 32);
+    const steps = m.unknown("steps", 32);
+    m.write(startOf(m, "lane_steps"), [steps], 32);
+    m.elsewhere = new Set(["steps"]);
+    m.inside = new Set(["lane_bytes"]);
+    // They have only the bits of ROOM, PLAIN and LEFT_MASK, see lanes_ready().
+    m.contents = { lane_masks: x => x.and(~(127n << 32n | 1n << 15n | 127n)).eq(0) };
+    m.tables = {
+        /** What lanes_ready() puts into lane_tables: steps_of() for the kind and for 1, which the C code calls itself.
+         * checkSources() looks at that. */
+        lane_tables(index, count) {
+            if (count !== 8 || !m.surely(index.and(7), BitVecVal(0, 32))) throw new Refused("it reads parts of an address");
+            const byte = address => ZeroExt(24, byteOf(m.fetch(address, 1)[0])), number = LShR(index, 3).and(63), kind = LShR(index, 9).and(3);
+            const part = byte(number.add(startOf(m, "lane_part"))), [tables] = m.read(startOf(m, "part_tables"), 1, 32);
+            const first = byte(tables.add(startOf(m, "lanes")).add(part.and(15))).and(1).mul(4);
+            const table = kind => steps.add(first.add(kind).shl(12 + wide).mul(8));
+            return split(Concat(table(1), table(kind)), 8);
+        },
+    };
+    m.apart = true;
+    return [round, wide];
+});
+
+/* ---- jpeg-coefficients.h ---- */
+
+pair("IN_COEFFICIENTS", [[]], function few_drop(m) {
+    m.write(IN, [m.unknown("word", 64), m.unknown("drop", 64)], 64);
+    return [IN];
+});
+
+pair("IN_COEFFICIENTS", [[0], [1]], function few_look(m, first) {
+    m.write(IN, [m.unknown("word", 64), m.unknown("sum", 64)], 64);
+    return [IN, m.unknown("table", 32), first];
+});
+
+/* ---- vp8l-symbols.c ---- */
+
+pair("IN_SYMBOLS", [[]], function second_entry(m) {
+    return ["tables", "place", "entries"].map(name => m.unknown(name, 32));
+});
+
+// The pixels are a block of malloc(), so they start at a multiple of 4.
+pair("IN_SYMBOLS", [[]], function pixel_start(m) {
+    return [m.unknown("p", 32), Concat(m.unknown("pixels", 30), BitVecVal(0, 2))];
+});
+
+/* ---- Everything ---- */
+
+/** The names of the macros and functions that exist twice in a source, or that have assembly */
+function versions(text) {
+    const lines = text.split("\n"), found = new Set(), isStart = line => /^(#define \w|(?!PROMISE\b)\w+\()/.test(line);
+    const around = i => {
+        while (i && lines[i - 1].endsWith("\\")) i--;
+        while (i && !isStart(lines[i])) i--;
+        return /^(?:#define )?(\w+)/.exec(lines[i])[1];
+    };
+    for (const [i, line] of lines.entries()) {
+        if (line.includes("__asm") || /\basm\b *(volatile)?\b *\(/.test(line)) found.add(around(i));
+        else if (/^# *(el)?if.*(__has_feature|__SANITIZE_)/.test(line)) {
+            // The names in front of #else, and those behind it
+            const names = [new Set()];
+            for (let depth = 1, end = i + 1; depth; end++) {
+                const name = /^#define (\w+)|^(?!PROMISE\b)(\w+)\(/.exec(lines[end]);
+                if (depth === 1 && /^# *el/.test(lines[end])) names.push(new Set());
+                else if (name) names.at(-1).add(name[1] ?? name[2]);
+                if (/^# *if/.test(lines[end])) depth++;
+                if (/^# *endif/.test(lines[end])) depth--;
+            }
+            const both = names.length > 1 ? names.reduce((a, b) => a.intersection(b)) : new Set();
+            for (const name of both.size ? both : [around(i)]) found.add(name);
+        }
+    }
+    return [...found].sort();
+}
+
+/** All places with two versions have to be in VERSIONS. twins.c repeats a macro. And turn() relies on what is in the tables of
+ * the lanes. */
+function checkSources() {
+    const root = path(import.meta.dirname, ".."), text = name => readFileSync(path(root, name), "utf8");
+    const [macro] = /^#define DROP.*$/m.exec(text("test/twins.c"));
+    if (!text("zlib-reader.c").split("\n").includes(macro)) stop("zlib-reader.c has another DROP than twins.c");
+    for (const line of ["return lane_steps + ENTRIES(((lanes.tables[part & 15] & 1) * 4 + kind) * TABLE);",
+        "lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };",
+        "const int part = lane_part[n] = n % lanes.parts;"]) {
+        if (!text("jpeg-lanes.h").includes(line)) stop(`jpeg-lanes.h has to have this for turn(): ${line}`);
+    }
+    const files = globSync("**/*.[ch]", { cwd: root }).filter(file => !/^(test|proofs|build)\//.test(file)).sort();
+    const found = Object.fromEntries(files.map(file => [file, versions(text(file))]).filter(([, names]) => names.length));
+    if (JSON.stringify(found) !== JSON.stringify(VERSIONS)) stop(`The sources have other places with two versions than twins.mjs knows: ${JSON.stringify(found)}`);
+}
+
+/** One comparison in a thread of its own: either why it's refused, or how many results are the same, the runs for replay.mjs,
+ * and the ways that it has seen */
+export function work({ kind, number }, directory) {
+    const job = (kind === "fault" ? FAULTS : PAIRS)[number];
+    useDirectory(directory);
+    random.seed(`${job.subject} ${job.name} ${job.values}`);
+    forget();
+    PROVEN.clear();
+    try {
+        const { count, machines, runs } = provePair(job);
+        return { count, runs, ways: machines.flatMap(([subject, machine]) => waysOf(subject, [machine])) };
+    } catch (reason) {
+        if (reason instanceof WebAssembly.RuntimeError) throw reason; // z3 has no memory left, for example.
+        return { refused: reason instanceof Refused || reason instanceof Stuck ? reason.message : reason.stack };
+    }
+}
+
+async function main([directory]) {
+    checkSources();
+    if (directory === "--sources") return;
+    useDirectory(directory);
+    const all = (kind, jobs) => answers(import.meta.url, jobs.map((_, number) => ({ kind, number })), directory);
+    for await (const [number, { refused }] of all("fault", FAULTS)) {
+        const job = FAULTS[number];
+        if (job.reason === null ? refused : !refused?.includes(job.reason)) stop(`${job.name}(${job.values}) should give "${job.reason ?? "no mistake"}", but the answer was ${refused ?? "that it is right"}`);
+    }
+    console.log(`${FAULTS.length - 1} mistakes in assembly are noticed.`);
+    const ways = [], runs = [], same = new Map();
+    let failed = false;
+    for await (const [number, { count, refused, runs: more, ways: seen }] of all("pair", PAIRS)) {
+        const job = PAIRS[number];
+        if (refused) {
+            console.log(`${job.name}(${job.values}): ${refused}`);
+            failed = true;
+        } else {
+            same.set(job.name, (same.get(job.name) ?? 0) + count);
+            runs.push(...more);
+            ways.push(...seen);
+        }
+    }
+    for (const [name, count] of same) console.log(`${name}: ${count} results are the same`);
+    for (const [name, way] of unseen(ways)) {
+        if (PARTLY[name]) continue;
+        console.log(`${name}: nothing goes where this is ${way}`.slice(0, 300));
+        failed = true;
+    }
+    writeFileSync(`${directory}/runs.json`, JSON.stringify(runs));
+    process.exitCode = failed ? 1 : 0;
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

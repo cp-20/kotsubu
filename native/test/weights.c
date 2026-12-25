@@ -1,5 +1,5 @@
 /* The tables of weights from lanczos.c and areas.c against the kernels in
- * floating point. The proofs in formulas.py are about any weights with a few
+ * floating point. The proofs in formulas.mjs are about any weights with a few
  * properties. That real ones have these is checked here. */
 #include "../areas.h"
 #include "weights.h"

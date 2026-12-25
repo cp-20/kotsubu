@@ -11,7 +11,7 @@ The checks fail when a new function is in none of these groups.
 ## Proven for all inputs
 
 The proofs execute the compiled code with unknown numbers. Each has the name of
-its formula in [formulas.py](../native/test/formulas.py), which also says what it
+its formula in [formulas.mjs](../native/test/formulas.mjs), which also says what it
 takes for granted about the inputs, and which code makes sure of that.
 
 | Functions | Formulas |
@@ -43,7 +43,7 @@ takes for granted about the inputs, and which code makes sure of that.
 ## Compared with exact models
 
 These tests run with random inputs. Where the code is in assembly, there is also
-a [proof](../native/test/twins.py) that it does the same as the C code next to it,
+a [proof](../native/test/twins.mjs) that it does the same as the C code next to it,
 which sanitizers can check.
 
 | Functions | Test | What it compares with |

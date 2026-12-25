@@ -215,7 +215,7 @@ for (let i = 0; i < parts.length; i += 2) subjects.set(parts[i], parse(parts[i +
 
 // For each function, the proofs that call it
 const proofs = new Map();
-for (const [, subject, proof] of read('formulas.py').matchAll(/^@proof\('(\w+)'[^]*?^def (\w+)\(/gm)) {
+for (const [, subject, proof] of read('formulas.mjs').matchAll(/^proof\("(\w+)"[^]*?function\* (\w+)\(/gm)) {
   const kernel = subjects.get(subject), seen = new Set();
   const files = new Set(kernel.includes.flatMap((x) => [...scope(normalize(join('test', x)))]));
   const follow = (names, from) => {
@@ -273,7 +273,7 @@ for (const [, lists] of others) put('another list', lists);
 for (const [file, names] of all) {
   for (const name of names) {
     if (groups.has(`${file} ${name}`)) continue;
-    problems.push(`${file} ${name}: nothing shows that this function with SIMD is right. Write a proof in formulas.py and kernels.c, or say in vectors.mjs what there is.`);
+    problems.push(`${file} ${name}: nothing shows that this function with SIMD is right. Write a proof in formulas.mjs and kernels.c, or say in vectors.mjs what there is.`);
   }
 }
 
@@ -298,7 +298,7 @@ The checks fail when a new function is in none of these groups.
 ## Proven for all inputs
 
 The proofs execute the compiled code with unknown numbers. Each has the name of
-its formula in [formulas.py](../native/test/formulas.py), which also says what it
+its formula in [formulas.mjs](../native/test/formulas.mjs), which also says what it
 takes for granted about the inputs, and which code makes sure of that.
 
 ${table(['Functions', 'Formulas'], [...proven].filter(([, names]) => names.length).map(([file, names]) =>
@@ -307,7 +307,7 @@ ${table(['Functions', 'Formulas'], [...proven].filter(([, names]) => names.lengt
 ## Compared with exact models
 
 These tests run with random inputs. Where the code is in assembly, there is also
-a [proof](../native/test/twins.py) that it does the same as the C code next to it,
+a [proof](../native/test/twins.mjs) that it does the same as the C code next to it,
 which sanitizers can check.
 
 ${table(['Functions', 'Test', 'What it compares with'], Object.entries(tested).map(([test, [model, lists]]) => [rows(lists), `[${test}.c](../native/test/${test}.c)`, model]))}

@@ -1,4 +1,4 @@
-/* Functions of the package for prove.py: with fixed sizes, and with all
+/* Functions of the package for prove.mjs: with fixed sizes, and with all
  * samples in memory. Compile this once for each subject. */
 #define PROVE __attribute__((used, visibility("default")))
 
@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* What these functions allocate is here: first the next free place, then
- * memory. formulas.py calls it LAST. */
+ * memory. formulas.mjs calls it LAST. */
 #define HEAP ((uint8_t **) 0x140000)
 
 static inline void *
@@ -50,7 +50,7 @@ follow(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 #define prepare(img, w, h, orientation, alpha) 0
 #define from_pixels(img, w, h, orientation, alpha) (alpha)
 #define resize_rows(filter, rows, stride, count, out) follow(filter, rows, stride, count, out)
-/* prove.py wants to see each way through this, but not all others around it. */
+/* prove.mjs wants to see each way through this, but not all others around it. */
 static __attribute__((noinline)) int complete_rows(PngReader *r);
 #include "../png-reader.c"
 

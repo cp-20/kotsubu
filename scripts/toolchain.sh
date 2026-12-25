@@ -47,7 +47,7 @@ if [[ $wanted == *' cbmc '* && ! -x "$root/cbmc-$cbmc/usr/bin/cbmc" ]]; then
     rm "$root/cbmc.deb"
 fi
 if [[ $wanted == *' z3 '* && ! -x "$root/z3-$z3/bin/z3" ]]; then
-    # The package for Python has the program, too. Unlike the one of the project, it runs on older systems.
+    # This is only the program, from an archive of the project that is made for older systems, too.
     url="https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-$z3.0-py3-none-manylinux_2_27_x86_64.whl"
     curl -fsSL --retry 3 "$url" -o "$root/z3.zip"
     echo "$z3_sha  $root/z3.zip" | sha256sum -c -

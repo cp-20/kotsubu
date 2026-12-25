@@ -1,6 +1,6 @@
 /* Predictions of 4x4 blocks from the pixels around them, for the encoder and
  * the decoder. Pixels are kept in column order: byte 4 * x + y. Then the last
- * column is the edge of the next block. test/formulas.py proves the compiled
+ * column is the edge of the next block. test/formulas.mjs proves the compiled
  * code. */
 #pragma once
 #include "../contracts.h"

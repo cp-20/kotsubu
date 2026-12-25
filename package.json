@@ -79,6 +79,7 @@
     "sharp": "0.35.5",
     "typescript": "5.9.3",
     "wasm-image-optimization": "2.0.15",
-    "wrangler": "4.176.2"
+    "wrangler": "4.176.2",
+    "z3-solver": "5.5.0"
   }
 }

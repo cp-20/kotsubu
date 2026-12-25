@@ -1,4 +1,4 @@
-/* Functions with faults that prove.py has to notice, see faults.py. Each does
+/* Functions with faults that prove.mjs has to notice, see faults.mjs. Each does
  * the right thing for fault 0. The others are mistakes that are easy to make,
  * and hard to find with samples. */
 #include "../simd.h"
@@ -71,7 +71,7 @@ averages(const uint8_t *in, uint8_t *out, int fault)
 }
 
 /* A number with a sign, with more bits. The others are statements that former
- * versions of symbolic.py would have accepted. */
+ * versions of symbolic.mjs would have accepted. */
 PROVE void
 extension(const int32_t *in, int32_t *out, int fault)
 {

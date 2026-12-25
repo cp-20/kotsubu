@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Prove for all samples what the functions of kernels.c compute, and that the
 # assembly in twins.c does the same as the C code next to it. No function with
-# SIMD may be missing in the table docs/simd.md. This needs the Python package
-# z3-solver.
+# SIMD may be missing in the table docs/simd.md. This needs the npm package
+# z3-solver, which npm ci installs.
 #
 #   prove.sh           everything
 #   prove.sh twins     only the assembly
-#   prove.sh NAME...   only these functions of formulas.py
+#   prove.sh NAME...   only these functions of formulas.mjs
 #
 # It uses all CPUs that it may run on, see taskset, and up to 3 GB for each.
 # Everything takes about 40 minutes of CPU time. Proofs are repeated only if
@@ -17,7 +17,7 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=${KERNELS:-$(mktemp -d)}
 [[ ${KERNELS:-} ]] || trap 'rm -rf -- "$tmp"' EXIT
 binaryen=$(dirname "$(readlink -f "$(command -v emcc)")")/../bin
-export PYTHONDONTWRITEBYTECODE=1 tmp binaryen
+export tmp binaryen
 mkdir -p "$tmp"/{tools,twins,proofs} "$BUILD_DIR/proven"
 export PROVEN=$BUILD_DIR/proven/proven.json
 
@@ -42,9 +42,8 @@ compile_all() { # DIRECTORY SUBJECT...
 
 # The programs and our tools, for all of which a result is right
 versions() {
-    cat test/{terms,instructions,symbolic,reals,prove,formulas,faults}.py test/replay.mjs
-    python3 -c 'import sys, z3; print(sys.version, z3.get_full_version())'
-    node --version
+    cat test/{terms,instructions,symbolic,reals,fraction,random,z3,pool,worker,prove,formulas,faults,replay}.mjs
+    node -p 'process.version + require("z3-solver/package.json").version'
     emcc --version
 }
 tools() {
@@ -55,33 +54,33 @@ tools() {
         echo "The tools and what checks them are the same as the last time."
         return
     fi
-    python3 test/terms.py
-    python3 test/instructions.py "$tmp/tools"
+    node test/terms.mjs
+    node test/instructions.mjs "$tmp/tools"
     "$binaryen/wasm-as" -all "$tmp/tools/PROGRAMS.wat" -o "$tmp/tools/PROGRAMS.wasm"
     node test/replay.mjs "$tmp/tools"
     echo "$key" > "$BUILD_DIR/proven/tools"
 }
 twins() {
-    compile_all twins {MISTAKES,IN_ZLIB,IN_LANES,IN_COEFFICIENTS,IN_SYMBOLS}{,_C}
-    python3 test/twins.py --sources
+    compile_all twins {MISTAKES,MOVED,IN_ZLIB,IN_LANES,IN_COEFFICIENTS,IN_SYMBOLS}{,_C}
+    node test/twins.mjs --sources
     local key
     key=$( (versions
-        cat test/twins.py
+        cat test/twins.mjs
         cat "$tmp"/twins/*.{wat,map} | sed "s|$tmp||g") | sha256sum)
     if [[ $(cat "$BUILD_DIR/proven/twins" 2> /dev/null) == "$key" ]]; then
         echo "The assembly and its C code are the same as the last time."
         return
     fi
-    python3 test/twins.py "$tmp/twins"
+    node test/twins.mjs "$tmp/twins"
     node test/replay.mjs "$tmp/twins"
     echo "$key" > "$BUILD_DIR/proven/twins"
 }
 proofs() { # NAME...
     local subjects failed=0
     rm -f "$tmp"/proofs/{runs,proven}.json
-    read -ra subjects <<< "$(python3 test/prove.py --subjects "$@")"
+    read -ra subjects <<< "$(node test/prove.mjs --subjects "$@")"
     compile_all proofs FAULTS "${subjects[@]}"
-    python3 test/prove.py "$tmp/proofs" "$@" || failed=1
+    node test/prove.mjs "$tmp/proofs" "$@" || failed=1
     node test/replay.mjs "$tmp/proofs"
     # What is right is only remembered after the engine has agreed.
     mv "$tmp/proofs/proven.json" "$PROVEN"

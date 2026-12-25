@@ -31,7 +31,7 @@ others:
 | [contracts.h](../native/contracts.h) | The words for promises about memory, which stand next to the functions |
 | [Rules.lean](../native/proofs/Rules.lean), [Claims.lean](../native/proofs/Claims.lean) | The rules for sizes and memory, which also become the code, and what is claimed about them |
 | [Allocator.lean](../native/proofs/Allocator.lean) | What malloc does, as a program |
-| [formulas.py](../native/test/formulas.py) | What the SIMD functions have to compute |
+| [formulas.mjs](../native/test/formulas.mjs) | What the SIMD functions have to compute |
 
 ## A correct result
 
@@ -130,12 +130,12 @@ whole isolate.
 
 The decoders and encoders work on up to 16 samples at once. They use
 approximations and change the order of steps where that is faster.
-[formulas.py](../native/test/formulas.py) has the plain formulas from the PNG
+[formulas.mjs](../native/test/formulas.mjs) has the plain formulas from the PNG
 specification, libjpeg, RFC 6386 and the definition of an average.
-[prove.py](../native/test/prove.py) executes the compiled functions with unknown
+[prove.mjs](../native/test/prove.mjs) executes the compiled functions with unknown
 samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that every
 result equals its formula, whatever the samples are. Where a definition has real
-numbers, [reals.py](../native/test/reals.py) proves how far away from them a
+numbers, [reals.mjs](../native/test/reals.mjs) proves how far away from them a
 result can be.
 
 | Format | What is proven |
@@ -162,16 +162,16 @@ package makes the same file on every computer.
 
 A mistake in the tool could hide one in the code. So there are checks for it:
 
-- It has to refuse [wrong code and wrong formulas](../native/test/faults.py).
-- [One test](../native/test/instructions.py) compares its idea of each
-  instruction with plain definitions, and [another one](../native/test/terms.py)
+- It has to refuse [wrong code and wrong formulas](../native/test/faults.mjs).
+- [One test](../native/test/instructions.mjs) compares its idea of each
+  instruction with plain definitions, and [another one](../native/test/terms.mjs)
   does that for each way to simplify a term.
 - [V8 repeats the runs](../native/test/replay.mjs) with random samples, and
   every byte has to be the same.
 
 Parts of the loops that read the codes of PNG and JPEG files are in assembly.
 The sanitizers and the proofs about memory only see the C code next to it, and
-[twins.py](../native/test/twins.py) proves that both do the same.
+[twins.mjs](../native/test/twins.mjs) proves that both do the same.
 
 [A list of all functions with SIMD](simd.md) tells which ones have such a proof,
 which ones are only tested, and how. It has to be complete.

@@ -1,7 +1,7 @@
-// replay.mjs DIRECTORY: repeat the runs that prove.py or instructions.py has
+// replay.mjs DIRECTORY: repeat the runs that prove.mjs or instructions.mjs has
 // written there with the compiled functions in this engine. They have to return
 // and store the same numbers, and to leave the rest of the memory alone. This
-// checks symbolic.py.
+// checks symbolic.mjs.
 import { readFileSync } from 'node:fs';
 
 const [directory] = process.argv.slice(2);

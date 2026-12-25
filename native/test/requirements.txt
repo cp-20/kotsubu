@@ -1,2 +1,0 @@
-# The solver for the proofs of the SIMD code. Nothing of this runs inside of Kotsubu.
-z3-solver==5.5.0.0

@@ -6,9 +6,9 @@ same package layout used for distribution.
 
 ## Build
 
-Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12
+Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12 for Emscripten,
 and ordinary C/C++ build tools. On Ubuntu 24.04 the additional packages are
-`build-essential cmake ninja-build pkg-config curl patch unzip zstd ffmpeg python3-venv`.
+`build-essential cmake ninja-build pkg-config curl patch unzip zstd ffmpeg`.
 The build needs several GiB of free space for toolchains and static libraries.
 
 ```sh
@@ -38,9 +38,6 @@ start with an empty `build/native/` and `build/wasm/`.
 
 ```sh
 npm run check
-python3 -m venv build/venv
-source build/venv/bin/activate
-python -m pip install -r native/test/requirements.txt
 npm run test:native
 npm run test:formats
 npm run bench:check
@@ -100,10 +97,10 @@ The first build compiles codecs and may take a while.
   memory. [Write.lean](native/proofs/Write.lean) generates code for C and
   JavaScript from them. [Claims.lean](native/proofs/Claims.lean) tells what is
   proven about them. The other files next to it are the proofs.
-- [formulas.py](native/test/formulas.py) tells what the
+- [formulas.mjs](native/test/formulas.mjs) tells what the
   [SIMD functions](native/test/kernels.c) have to compute.
-  [prove.py](native/test/prove.py) proves it with z3, for which
-  [symbolic.py](native/test/symbolic.py) executes their Wasm code. A new function
+  [prove.mjs](native/test/prove.mjs) proves it with z3, for which
+  [symbolic.mjs](native/test/symbolic.mjs) executes their Wasm code. A new function
   with SIMD needs such a proof, or a place in the lists of
   [vectors.mjs](native/test/vectors.mjs), which writes [a table](docs/simd.md).
 - [contracts.h](native/contracts.h) has the words for what a function promises
@@ -128,7 +125,7 @@ only checks the proofs for that function. It uses all CPUs, like the whole
 samples miss a mistake that needs a rare combination of them.
 
 - For arithmetic, call the function from `kernels.c`, and write down in
-  `formulas.py` what it has to compute, in the words of the specification. The
+  `formulas.mjs` what it has to compute, in the words of the specification. The
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples.
 - For a function that reads untrusted data, write its `PROMISE` next to it and
@@ -147,7 +144,7 @@ samples miss a mistake that needs a rare combination of them.
 
 Computers check the proofs. They can't tell whether a claim says what it should.
 So a review of such a change has to read `Rules.lean`, `Claims.lean` and
-`formulas.py`, and compare them with the code and with the specification.
+`formulas.mjs`, and compare them with the code and with the specification.
 
 ## Before opening a pull request
 
