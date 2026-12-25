@@ -4,10 +4,10 @@
 import sharp from "sharp";
 import { convert } from "../../../dist/node.mjs";
 import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving } from "./programs.mjs";
-import { chance, many, movie, parts, pixels, pngFile } from "./sources.mjs";
+import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
 import { alpha, colors, depth, fromAvif, fromStream, grid, heif, mirrored, rotated, size } from "./writers/heif.mjs";
 
-const random = chance(61), { some, one, often, between, noise } = random;
+const seed = Number(process.env.SEED ?? 1), random = chance(60 + seed), { one, often, between } = random;
 // libavif calculates with floating-point numbers.
 const inexact = 0.5001;
 const libheif = async files => (await bySharp(files, { animated: false })).map(found => found && { ...found, pixels: found.screens[0] });
@@ -24,21 +24,24 @@ const codecs = {
     // With x265, a picture has at least as many pixels as its largest block.
     hvc1: {
         format: "heic", encoder: "libx265", stream: "hevc", least: 32, layouts: Object.keys(layouts), read: fromStream,
-        options: ({ wide, quality }) => ["-x265-params", `log-level=none:info=0:pools=none:frame-threads=1:ctu=32:range=${wide ? "full" : "limited"}:${quality ? `crf=${quality}` : "lossless=1"}`],
+        options: ({ wide, quality }) => ["-x265-params", `log-level=none:info=0:pools=none:frame-threads=1:ctu=32:hash=1:range=${wide ? "full" : "limited"}:${quality ? `crf=${quality}` : "lossless=1"}`],
     },
     // ffmpeg doesn't write RGB with libaom, but libvips does.
     av01: {
         format: "avif", encoder: "libaom-av1", stream: "avif", least: 1, layouts: Object.keys(layouts).slice(0, -1), read: fromAvif,
-        options: ({ wide, matrix, quality }) => ["-still-picture", "1", "-cpu-used", String(between(6, 8)), "-crf", String(quality), ...quality ? [] : ["-aom-params", "lossless=1"],
+        options: ({ wide, matrix, quality, speed = 8 }) => ["-still-picture", "1", "-cpu-used", String(speed), "-crf", String(quality), ...quality ? [] : ["-aom-params", "lossless=1"],
             "-colorspace", spaces[matrix], "-color_range", wide ? "pc" : "tv", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1"],
     },
 };
 const demuxers = { hevc: "hevc", avif: "mov" };
 
-// A picture as an item for a file, and its planes
-async function item(codec, w, h, info, rgba = pixels(random, w, h, { opaque: true })) {
+// A picture as an item for a file, and its planes. x265 says which sum they have. For 12 bits and a very low quality, ffmpeg gets
+// another one, so nobody knows the right planes. Then there are none.
+async function item(random, codec, w, h, info) {
+    const rgba = pixels(random, w, h, { opaque: true });
     const { encoder, stream, read, options } = codecs[codec], [across, down, bits] = layouts[info.layout];
-    const data = await encoded({ w, h, rgb: Buffer.from(rgba.filter((_, i) => i % 4 < 3)) }, encoder, info.layout, stream, options(info)), [{ planes, fault }] = await ffmpegPlanes([data], demuxers[stream], /none/);
+    const data = await encoded({ w, h, rgb: Buffer.from(rgba.filter((_, i) => i % 4 < 3)) }, encoder, info.layout, stream, options(info)), [{ planes, fault }] = await ffmpegPlanes([data], demuxers[stream], /mismatch/);
+    if (fault === "mismatch") return null;
     if (fault) throw new Error(fault);
     return { ...read(data, across === 2 ? 3 - down : 3 * across, bits), planes };
 }
@@ -57,22 +60,24 @@ function joined(tiles, columns, tw, th, w, h, { layout }) {
 // How each orientation is written: first the turns, then the mirror
 const turns = { 1: [], 2: [mirrored(1)], 3: [rotated(2)], 4: [mirrored(0)], 5: [rotated(1), mirrored(0)], 6: [rotated(3)], 7: [rotated(3), mirrored(0)], 8: [rotated(1)] };
 
-async function file(codec) {
-    const { format, least } = codecs[codec], layout = one(codecs[codec].layouts), [across, down, bits] = layouts[layout], wide = often(50), matrix = layout === "gbrp" ? 0 : one([1, 6, 9]);
-    // The decoder of ffmpeg isn't right for 12 bits and a very low quality.
-    const info = { layout, wide, matrix, quality: often(60) ? 0 : between(1, bits > 10 ? 42 : 50) }, orientation = often(50) ? between(2, 8) : 1, tiled = often(20), clear = often(25), items = [];
+// A file of its own random numbers, or null if nobody knows what it shows
+async function file(random, codec) {
+    const { some, one, often, between } = random, { format, least } = codecs[codec], layout = one(codecs[codec].layouts), [across, down, bits] = layouts[layout], wide = often(50), matrix = layout === "gbrp" ? 0 : one([1, 6, 9]);
+    const info = { layout, wide, matrix, quality: often(60) ? 0 : between(1, 50), speed: between(6, 8) }, orientation = often(50) ? between(2, 8) : 1, tiled = often(20), clear = often(25), items = [];
     // The sides of a picture are multiples of a group with the same color.
     let [w, h] = [across, down].map(n => (n || 1) * between(Math.ceil(least / (n || 1)), 45)), samples;
     const shared = [depth(across ? 3 : 1, bits), colors(1, 13, matrix, wide)];
     if (tiled) {
         const [rows, columns] = [between(1, 3), between(1, 3)], tiles = [];
         [w, h] = [[columns, across], [rows, down]].map(([count, n]) => 64 * count - (n || 1) * some(32 / (n || 1)));
-        for (let i = 0; i < rows * columns; i++) tiles.push(await item(codec, 64, 64, info));
+        for (let i = 0; i < rows * columns; i++) tiles.push(await item(random, codec, 64, 64, info));
+        if (tiles.includes(null)) return null;
         samples = joined(tiles, columns, 64, 64, w, h, info);
         items.push({ type: "grid", data: grid(rows, columns, w, h), properties: [size(w, h), ...shared, ...turns[orientation]], uses: { dimg: tiles.map((_, i) => i + 2) } },
             ...tiles.map(({ data, decoder }) => ({ type: codec, data, properties: [size(64, 64), ...shared, decoder], hidden: true })));
     } else {
-        const picture = await item(codec, w, h, info);
+        const picture = await item(random, codec, w, h, info);
+        if (!picture) return null;
         samples = picture.planes;
         items.push({ type: codec, data: picture.data, properties: [size(w, h), ...shared, picture.decoder, ...turns[orientation]] });
     }
@@ -81,7 +86,7 @@ async function file(codec) {
     const known = fromPlanes(samples, w, h, { across, down, matrix, smooth }, levels(bits, wide));
     if (clear) {
         // It needs as many bits as the colors.
-        const { data, decoder, planes } = await item(codec, w, h, { layout: `gray${layout.match(/\d\dle$/) ?? ""}`, wide: true, matrix: 1, quality: 0 }), most = 2 ** bits - 1;
+        const { data, decoder, planes } = await item(random, codec, w, h, { layout: `gray${layout.match(/\d\dle$/) ?? ""}`, wide: true, matrix: 1, quality: 0 }), most = 2 ** bits - 1;
         items.push({ type: codec, data, properties: [size(w, h), depth(1, bits), decoder, alpha, ...turns[orientation]], uses: { auxl: [1] }, hidden: true });
         known.forEach((p, i) => p.forEach((v, j) => { p[j] = v * planes[i] / most; }));
     }
@@ -149,7 +154,11 @@ async function results(count) {
     console.log(`${count} AVIF results, ${moving.length} of them animations`);
 }
 
-for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) await compare(`files with ${codec}`, await each(many(count, () => 0), () => file(codec)), { libheif });
+for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
+    const files = (await each(many(count, i => i), i => file(ownChance(seed, i), codec))).filter(Boolean);
+    check(files.length > 0.8 * count, `ffmpeg reads only ${files.length} of ${count} files with ${codec}`);
+    await compare(`files with ${codec}`, files, { libheif });
+}
 await compare("AVIF files from libvips", await each(many(100, () => 0), byVips), { libheif });
 await sequences(40);
 await results(150);

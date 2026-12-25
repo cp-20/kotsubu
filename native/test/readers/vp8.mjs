@@ -132,14 +132,16 @@ function ownSettings(quality) {
 // The lossy results of our package are valid files with the right steps.
 async function testOwn() {
     const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality]);
-    const files = await each(qualities, async quality => {
+    const files = [];
+    for (const quality of qualities)
         for (;;) {
             const { w, h, rgb } = randomPicture(), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
             const file = Buffer.from((await convert(pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels }] }), { format: "webp", quality })).data);
             // A picture with few colors can become a lossless one at a high quality.
-            if (file.toString("latin1", 12, 16) !== "VP8L") return chunkOf(`quality ${quality}`, file);
+            if (file.toString("latin1", 12, 16) === "VP8L") continue;
+            files.push(chunkOf(`quality ${quality}`, file));
+            break;
         }
-    });
     (await checkValid("of our package", files)).forEach((video, i) => {
         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
         const want = ownSettings(qualities[i]);

@@ -1,4 +1,6 @@
 // Random pictures for tests, and files with them
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { deflateSync, inflateSync } from "node:zlib";
 import { apngOf, chunk, riff } from "../../../test/inputs.mjs";
 import { randomGif } from "../../../test/screens.mjs";
@@ -8,14 +10,25 @@ export const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 // The list in parts of this size
 export const parts = (list, size) => many(Math.ceil(list.length / size), i => list.slice(size * i, size * (i + 1)));
 
-// Random numbers below n or between two others, random members of a list, something that happens so often, and random bytes
+// The member of a list that `each` in programs.mjs works on: { waited }
+export const member = new AsyncLocalStorage();
+
+// Random numbers below n or between two others, random members of a list, something that happens so often, and random bytes.
+// After a function for `each` has waited, it needs its own numbers. Shared ones would change with the speed of the others.
 export function chance(seed) {
-    const some = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+    const own = member.getStore();
+    const some = n => {
+        if (!own && member.getStore()?.waited) throw new Error("these random numbers would be others the next time");
+        return Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
+    };
     return {
         some, one: list => list[some(list.length)], between: (from, to) => from + some(to - from + 1), often: percent => some(1000) < 10 * percent,
         noise: n => Buffer.from(many(n, () => some(256))),
     };
 }
+
+// The own numbers of a member of a list. Those from `chance` would start almost the same for seeds that are close.
+export const ownChance = (seed, i) => chance(createHash("sha256").update(`${seed} ${i}`).digest().readUInt32LE());
 
 // Pixels with noise, few colors, slopes or a single color. Alpha can be the same everywhere, or change with
 // the place, or be less for a few pixels, or be anything. With `simple`, pixels are opaque or transparent, and have at most 255 colors.

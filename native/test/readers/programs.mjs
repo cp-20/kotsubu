@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert, metadata } from "../../../dist/node.mjs";
-import { many, parts, readPng } from "./sources.mjs";
+import { many, member, parts, readPng } from "./sources.mjs";
 
 const show = new URL("../../../build/native/lake/bin/show", import.meta.url).pathname;
 
@@ -28,9 +28,14 @@ async function named(files, run) {
 // Do this for all members of a list, several at the same time
 export async function each(list, run) {
     const results = [], count = Math.min(8, Number(process.env.CPUS) || availableParallelism());
+    const start = i => {
+        const now = { waited: member.getStore()?.waited }, result = member.run(now, () => run(list[i], i));
+        now.waited = true;
+        return result;
+    };
     let next = 0;
     await Promise.all(Array.from({ length: count }, async () => {
-        for (let i; (i = next++) < list.length;) results[i] = await run(list[i], i);
+        for (let i; (i = next++) < list.length;) results[i] = await start(i);
     }));
     return results;
 }
@@ -147,11 +152,11 @@ export async function ffmpegStills(files, good, codec, { filter = "null", layout
 }
 
 // The first pictures of each file in the format that the decoder of ffmpeg gives them: { kind, planes }, or { fault }. This is the
-// first message that matches `faults`, or any if ffmpeg stops.
+// first message that matches `faults`, or any if ffmpeg stops. It checks sums that files have.
 export async function ffmpegPlanes(files, demuxer, faults, count = 1) {
     const read = async some => {
         const { found, fault } = await named(some, async names => {
-            const { text, good } = await answer([...names.flatMap(name => ["-noautorotate", "-f", demuxer, "-i", name]),
+            const { text, good } = await answer([...names.flatMap(name => ["-noautorotate", "-err_detect", "crccheck", "-f", demuxer, "-i", name]),
                 ...names.flatMap((name, i) => ["-map", `${i}:v:0`, "-frames:v", String(count), "-f", "rawvideo", `${name}.raw`])]);
             const fault = text.match(faults)?.[0] ?? (good ? null : text.trim().split("\n").at(-1)), kinds = [...text.matchAll(/^Output #[^]*?Video: rawvideo.*?, (\w+)/gm)];
             return { fault, found: fault === null && names.map((name, i) => {
