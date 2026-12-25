@@ -33,8 +33,8 @@ any_difference(const Codes *c, Cursor *in, int most, int *change)
 PROMISE(
 	needs(object(c, sizeof(*c)) && object(in, sizeof(*in)) && object(change, sizeof(*change)))
 	writes(*change, in->bits, in->count)
-	gives(returned || in->count == before(in->count))
-	gives(in->count <= before(in->count) && in->count >= before(in->count) - 31)
+	gives(returned ? *change >= -(1 << 15) && *change <= 1 << 15 : in->count == before(in->count))
+	gives(before(in->count) - in->count <= 31)
 )
 {
 	const uint32_t next = in->bits >> 48;
@@ -128,6 +128,13 @@ PROMISE(needs(object(r, sizeof(*r))) PLAIN_ROW(s, stop))
  * Here a sample takes the place of a block, and there is no transform. The file has its
  * difference to a prediction from the samples on its left, above and between them. */
 
+/* The largest sample */
+INLINE uint32_t
+largest_sample(const JpegReader *r)
+{
+	return (2u << (((uint32_t) r->depth - 1) & 15)) - 1;
+}
+
 INLINE int
 predict(int predictor, int left, int above, int between)
 {
@@ -166,7 +173,7 @@ INLINE int
 lossless_sample(const Scan *s, int k, Cursor *in, const uint16_t *above, int x, int middle)
 PROMISE(
 	RARE_PART(s, k) SCAN_INPUT(s) SCAN_OUTPUT(s)
-	needs(x >= 0 && x < s->part[k].stride)
+	needs(x >= 0 && x < s->part[k].stride && middle >= 0 && middle <= 1 << 15)
 	needs(above == NULL || within((uint16_t *) s->coefficients, above, (uint16_t *) (s->coefficients + (s->room - s->part[k].row_bytes))))
 	needs(object(in, sizeof(*in)) && within(s->bits.bytes + 8, in->at, s->bits.bytes + INPUT_TOP))
 	writes(*in, whole(s->coefficients))
@@ -229,6 +236,7 @@ PROMISE(needs(object(r, sizeof(*r)) && r->depth >= 1 && r->depth <= 16) PLAIN_RO
  * of an entry here. That has the probability of the less likely one, and the next numbers
  * after each of them. Bit 7 of the first one changes which is more likely (table D.3). */
 enum { EVEN = 113 };
+#define HALF { 0x5a1d, EVEN, EVEN }
 static const struct { uint16_t less; uint8_t after_less, after_more; } rates[128] = {
 	{ 0x5a1d, 129, 1 }, { 0x2586, 14, 2 }, { 0x1114, 16, 3 }, { 0x080b, 18, 4 }, { 0x03d8, 20, 5 },
 	{ 0x01da, 23, 6 }, { 0x00e5, 25, 7 }, { 0x006f, 28, 8 }, { 0x0036, 30, 9 }, { 0x001a, 33, 10 },
@@ -254,7 +262,7 @@ static const struct { uint16_t less; uint8_t after_less, after_more; } rates[128
 	{ 0x5627, 233, 106 }, { 0x50e7, 108, 107 }, { 0x4b85, 109, 103 }, { 0x5597, 110, 109 }, { 0x504f, 111, 107 },
 	{ 0x5a10, 238, 111 }, { 0x5522, 112, 109 }, { 0x59eb, 240, 111 },
 	/* This one always means one half. (Others don't exist.) */
-	[EVEN ... 127] = { 0x5a1d, EVEN, EVEN },
+	HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF, HALF
 };
 
 /* Where a decoder is in the data. For the registers, see Arithmetic. */
@@ -405,52 +413,52 @@ PROMISE(
 	return 1;
 }
 
-/* The places for the coefficient with this index: does the block end here, isn't it zero,
- * and its size. One for its sign isn't necessary. */
+/* The places for the coefficient with this index, among those for the same component: does
+ * the block end here, isn't it zero, and its size. One for its sign isn't necessary. */
 INLINE uint8_t *
-places_for(Arithmetic *a, const Part *p, int index)
+places_for(uint8_t *places, int index)
 {
-	return a->others[p->ac - AC] + 3 * (index - 1);
+	return places + 3 * (index - 1);
 }
 
-/* The other coefficients of a block, from s->first or 1 up to s->last. Returns the set of
- * those which are not zero, or 1 if something is wrong. */
+/* In promises: the places for these coefficients of a block, which has a size of `scale` */
+enum { OTHER_PLACES = sizeof(((Arithmetic *) 0)->others[0]) };
+#define OTHERS_OF(places, block, scale, first, last, low) \
+	needs((first) >= 0 && (first) <= 63 && (last) >= 0 && (last) <= 63 && (low) >= 0 && (low) <= 13 && (scale) >= 0 && (scale) <= 3) \
+	needs(object(places, OTHER_PLACES) && object(block, BLOCK_BYTES(scale))) \
+	writes(bytes(places, OTHER_PLACES), bytes(block, BLOCK_BYTES(scale)))
+
+/* The other coefficients of a block, from `first` or 1 up to `last`. Those behind `limit`
+ * have other chances. low: the bits that come later. Returns the set of those which are not
+ * zero, or 1 if something is wrong. */
 static uint64_t
-decide_others(Scan *s, Decisions *in, int part, int16_t *block)
-PROMISE(
-	DECIDES(in)
-	RARE_PART(s, part)
-	needs(object(block, BLOCK_BYTES(s->part[part].scale)))
-	writes(ALL_ARITHMETIC(s), bytes(block, BLOCK_BYTES(s->part[part].scale)))
-)
+decide_others(Decisions *in, uint8_t *chances, int limit, int16_t *block, int scale, int first, int last, int low)
+PROMISE(DECIDES(in) OTHERS_OF(chances, block, scale, first, last, low))
 {
-	Arithmetic *const a = &s->arithmetic;
-	const Part *const p = &s->part[part];
-	const int last = s->last, limit = a->low[p->ac - AC];
 	uint8_t even = EVEN;
 	uint64_t set = 0;
-	for (int k = larger(1, s->first); k <= last; k++)
+	for (int k = larger(1, first); k <= last; k++)
 	LOOP(
-		writes(k, set, even, in->code, in->range, in->spare, in->pos, bytes(a->others, sizeof(a->others)), bytes(block, BLOCK_BYTES(p->scale)))
+		writes(k, set, even, in->code, in->range, in->spare, in->pos, bytes(chances, OTHER_PLACES), bytes(block, BLOCK_BYTES(scale)))
 		keeps(k >= 1 && k <= 64 && DECISIONS_FIT(in))
 		lessens(64 - k)
 	)
 	{
-		if (decide(in, places_for(a, p, k)))
+		if (decide(in, places_for(chances, k)))
 			break;
-		while (!decide(in, places_for(a, p, k) + 1))
+		while (!decide(in, places_for(chances, k) + 1))
 		LOOP(
-			writes(k, in->code, in->range, in->spare, in->pos, bytes(a->others, sizeof(a->others)))
+			writes(k, in->code, in->range, in->spare, in->pos, bytes(chances, OTHER_PLACES))
 			keeps(k >= entered(k) && k <= last && DECISIONS_FIT(in))
 			lessens(64 - k)
 		)
 			if (++k > last)
 				return 1;
 		const int negative = decide(in, &even);
-		const int value = decide_number(in, places_for(a, p, 1), 3 * k - 1, k <= limit ? 189 : 217, 1);
+		const int value = decide_number(in, places_for(chances, 1), 3 * k - 1, k <= limit ? 189 : 217, 1);
 		if (!value)
 			return 1;
-		store(block, p->scale, PLACES_OF(p->scale), FOLLOWING(k), (negative ? -value : value) * (1 << s->low));
+		store(block, scale, PLACES_OF(scale), FOLLOWING(k), (negative ? -value : value) * (1 << low));
 		set |= (uint64_t) 1 << k;
 	}
 	return set;
@@ -459,42 +467,35 @@ PROMISE(
 /* Another bit of the coefficients in a progressive scan (G.1.3.3). known: which of them are not
  * zero yet. Returns the set of the new ones, or 1 if something is wrong. */
 static uint64_t
-decide_bits(Scan *s, Decisions *in, int part, int16_t *block, uint64_t known)
-PROMISE(
-	DECIDES(in)
-	RARE_PART(s, part)
-	needs(s->first && object(block, BLOCK_BYTES(s->part[part].scale)))
-	writes(ALL_ARITHMETIC(s), bytes(block, BLOCK_BYTES(s->part[part].scale)))
-)
+decide_bits(Decisions *in, uint8_t *chances, int16_t *block, int scale, uint64_t known, int first, int last, int low)
+PROMISE(DECIDES(in) OTHERS_OF(chances, block, scale, first, last, low) needs(first >= 1))
 {
-	Arithmetic *const a = &s->arithmetic;
-	const Part *const p = &s->part[part];
-	const int last = s->last, one = 1 << s->low;
+	const int one = 1 << low;
 	known &= ((uint64_t) 2 << last) - 2;
 	/* The block can't end in front of one that is known. */
 	const int least = known ? 63 - __builtin_clzll(known) : 0;
 	uint8_t even = EVEN;
 	uint64_t new = 0;
-	for (int k = s->first; k <= last; k++)
+	for (int k = first; k <= last; k++)
 	LOOP(
-		writes(k, new, even, in->code, in->range, in->spare, in->pos, bytes(a->others, sizeof(a->others)), bytes(block, BLOCK_BYTES(p->scale)))
+		writes(k, new, even, in->code, in->range, in->spare, in->pos, bytes(chances, OTHER_PLACES), bytes(block, BLOCK_BYTES(scale)))
 		keeps(k >= 1 && k <= 64 && DECISIONS_FIT(in))
 		lessens(64 - k)
 	)
 	{
-		if (k > least && decide(in, places_for(a, p, k)))
+		if (k > least && decide(in, places_for(chances, k)))
 			break;
-		while (!(known >> k & 1) && !decide(in, places_for(a, p, k) + 1))
+		while (!(known >> k & 1) && !decide(in, places_for(chances, k) + 1))
 		LOOP(
-			writes(k, in->code, in->range, in->spare, in->pos, bytes(a->others, sizeof(a->others)))
+			writes(k, in->code, in->range, in->spare, in->pos, bytes(chances, OTHER_PLACES))
 			keeps(k >= entered(k) && k <= last && DECISIONS_FIT(in))
 			lessens(64 - k)
 		)
 			if (++k > last)
 				return 1;
-		int16_t *const at = (int16_t *) ((uint8_t *) block + PLACES_OF(p->scale)[FOLLOWING(k)]);
+		int16_t *const at = place_in(block, scale, PLACES_OF(scale), FOLLOWING(k));
 		if (known >> k & 1) {
-			if (decide(in, places_for(a, p, k) + 2))
+			if (decide(in, places_for(chances, k) + 2))
 				*at += *at < 0 ? -one : one;
 		}
 		else {
@@ -517,10 +518,13 @@ PROMISE(
 {
 	const Part *const p = &s->part[k];
 	int16_t *const block = part_block(s, p, x);
+	uint8_t *const places = s->arithmetic.others[p->ac - AC];
+	const int limit = s->arithmetic.low[p->ac - AC];
 	if (s->first) {
 		uint64_t *const found = found_in(s, p) + x;
 		const int16_t average = *block;
-		const uint64_t set = s->high ? decide_bits(s, in, k, block, *found) : decide_others(s, in, k, block);
+		const uint64_t set = s->high ? decide_bits(in, places, block, p->scale, *found, s->first, s->last, s->low) :
+			decide_others(in, places, limit, block, p->scale, s->first, s->last, s->low);
 		*block = average;
 		*found |= set & ~(uint64_t) 1;
 		return set != 1;
@@ -532,7 +536,7 @@ PROMISE(
 	}
 	if (!decide_average(s, in, k))
 		return 0;
-	const uint64_t set = s->last ? decide_others(s, in, k, block) : 0;
+	const uint64_t set = s->last ? decide_others(in, places, limit, block, p->scale, 0, s->last, s->low) : 0;
 	*block = s->last_dc[p->component] << s->low;
 	return set != 1;
 }
@@ -563,7 +567,7 @@ PROMISE(
 	RARE_ROW(s, stop)
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
 	writes(s->x, s->fresh, s->pos, ALL_ARITHMETIC(s), bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
-	gives(returned || (s->x == stop && s->pos <= img->len))
+	gives(s->pos <= img->len && s->x >= before(s->x) && s->x <= stop && (returned || s->x == stop))
 )
 {
 	Arithmetic *const a = &s->arithmetic;
@@ -577,7 +581,7 @@ PROMISE(
 	for (; s->x < stop; s->x++)
 	LOOP(
 		writes(s->x, in.code, in.range, in.spare, in.pos, ALL_ARITHMETIC(s), bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
-		keeps(s->x >= 0 && s->x <= stop && DECISIONS_FIT(&in))
+		keeps(s->x >= entered(s->x) && s->x <= stop && DECISIONS_FIT(&in))
 		lessens(stop - s->x)
 	)
 		for (int k = 0; k < s->parts; k++)
@@ -599,11 +603,11 @@ PROMISE(
  *
  * Here samples have 16 bits, so that they are only rounded once, at the very end. */
 
-/* The samples of a row of blocks */
+/* The samples of a row of blocks. largest: what they can be at most */
 static void
-deep_row(const JpegReader *r, const Component *c, const uint8_t *row, uint8_t *out)
+deep_row(const Component *c, int lossless, uint32_t largest, const uint8_t *row, uint8_t *out)
 PROMISE(
-	needs(object(r, sizeof(*r)) && object(c, sizeof(*c)))
+	needs(object(c, sizeof(*c)))
 	needs((c->scale >= 0) & (c->scale <= 3) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
 	needs(c->sample_stride == 2 * (SAMPLES_ACROSS(*c) + SLACK))
 	needs(object(row, ROW_BYTES(c->stride, c->scale)) && object(out, c->sample_stride << c->scale))
@@ -613,9 +617,9 @@ PROMISE(
 	const int n = 1 << c->scale;
 	const int16_t *const in = (const int16_t *) row;
 	uint16_t *const samples = (uint16_t *) out;
-	if (r->lossless) {
+	if (lossless) {
 		/* A component that isn't in any scan has no samples in memory. */
-		const int most = c->seen ? (2 << ((r->depth - 1) & 15)) - 1 : 0;
+		const int most = c->seen ? largest : 0;
 		for (int x = 0; x < c->across; x++)
 		COUNTS(x, c->across, whole(out))
 			samples[x] = (uint16_t) in[x] << (c->shift & 15) & most;
@@ -628,7 +632,7 @@ PROMISE(
 	for (int x = 0; x < c->across; x++)
 	COUNTS(x, c->across, whole(square), whole(out))
 	{
-		wide_samples(in + (x << (2 * c->scale)), steps, n, n, r->depth == 8 ? 255 : 4095, square);
+		wide_samples(in + (x << (2 * c->scale)), steps, n, n, largest == 255 ? 255 : 4095, square);
 		/* Columns and rows are exchanged in both. */
 		for (int i = 0; i < n * n; i++)
 		COUNTS(i, n * n, whole(out))
@@ -672,7 +676,7 @@ PROMISE(
 		far = sample_row(r, c, (next < most ? next : most) + 1) - r->samples;
 	}
 	/* One half goes up as often as down, like in enlarge(). */
-	*d = (DeepRow) { near, far, c->right, wide, c->width - 1, wide ? 7 + tall : 7 + (y & 1) };
+	*d = (DeepRow) { near, far, larger(1, c->right), wide, c->width - 1, wide ? 7 + tall : 7 + (y & 1) };
 }
 
 /* The sample for pixel x */
@@ -719,7 +723,7 @@ PROMISE(
 	writes(whole(out))
 )
 {
-	const int most = (2 << ((r->depth - 1) & 15)) - 1, middle = (most + 1) / 2, count = r->components;
+	const int most = largest_sample(r), middle = (most + 1) / 2, count = r->components;
 	const float unit = 255.f / most;
 	const int colors = r->space == YCC || r->space == YCCK;
 	/* Adobe's programs write how much light remains. */
@@ -731,7 +735,7 @@ PROMISE(
 	COUNTS(x, r->out_w, whole(out))
 	{
 		const int a = deep_sample(r, &row[0], x), b = count > 1 ? deep_sample(r, &row[1], x) : a, c = count > 1 ? deep_sample(r, &row[2], x) : a;
-		int red, green, blue;
+		uint32_t red, green, blue;
 		if (colors && count > 1) {
 			const float light = a * unit, u = (b - middle) * unit, v = (c - middle) * unit;
 			red = to_level(light + 1.402f * v);
@@ -744,7 +748,7 @@ PROMISE(
 			blue = level_of(c, most);
 		}
 		if (count > 3) {
-			const int black = level_of(deep_sample(r, &row[3], x), most) ^ flip_black;
+			const uint32_t black = level_of(deep_sample(r, &row[3], x), most) ^ flip_black;
 			red = ((red ^ flip) * black + 127) / 255;
 			green = ((green ^ flip) * black + 127) / 255;
 			blue = ((blue ^ flip) * black + 127) / 255;

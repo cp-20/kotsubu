@@ -38,25 +38,32 @@ PROMISE(
 	gives(returned || (t->part_w <= MOST_SAMPLES && rows <= t->part_h && PRODUCT(rows, t->part_w) <= 1 << 26 && object(*pixels, 4 * (size_t) PRODUCT(rows, t->part_w))))
 );
 
-/* In promises, only tiff-jpeg.c knows what it has. */
+/* In promises, only tiff-jpeg.c knows what it has. Its data has to stay where it is. */
 #ifndef TIFF_JPEG
 #define TIFF_JPEG(j) object(j, 1)
+#define TIFF_JPEG_DATA(j) 1
+#define TIFF_JPEG_STAYS(j) 1
+#define TIFF_JPEG_CHANGES(j) whole(j)
+#define TIFF_JPEG_MEMORY(j) j != NULL: j
+#define TIFF_JPEG_FREES(j)
 #endif
 TiffJpeg *tiff_jpeg_new(void)
 PROMISE(writes(heap) gives(returned == NULL || TIFF_JPEG(returned)));
 void tiff_jpeg_free(TiffJpeg *j)
-PROMISE(needs(j == NULL || TIFF_JPEG(j)) writes(heap; j != NULL: whole(j)) frees(j != NULL: j));
+PROMISE(needs(j == NULL || TIFF_JPEG(j)) writes(heap; j != NULL: whole(j)) frees(TIFF_JPEG_MEMORY(j)));
 /* Start with a part that has so many rows. Its data is at this place in the file, except if there is
  * a file that was joined. Returns 0, 413, 415 or 422. */
 int tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 PROMISE(
 	needs(TIFF_JPEG(j) && TIFF_FILE(t) && TIFF_VALUES(t, t->tables) && at <= t->size && size <= t->size - at)
 	needs(TIFF_JOINED(t))
-	writes(whole(j))
+	writes(whole(j), heap)
+	frees(TIFF_JPEG_FREES(j))
+	gives(TIFF_JPEG_STAYS(j))
 );
 /* Decode the next row. Returns 0 if the data is damaged. */
 int tiff_jpeg_row(TiffJpeg *j, const Tiff *t, uint8_t *out)
 PROMISE(
-	needs(TIFF_JPEG(j) && object(t, sizeof(Tiff)) && t->row_bytes <= 2 * TIFF_MOST_ROW && object(out, t->row_bytes))
-	writes(whole(j), whole(out))
+	needs(TIFF_JPEG(j) && TIFF_JPEG_DATA(j) && object(t, sizeof(Tiff)) && t->row_bytes <= 2 * TIFF_MOST_ROW && object(out, t->row_bytes))
+	writes(TIFF_JPEG_CHANGES(j)) writes(whole(out))
 );

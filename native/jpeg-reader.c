@@ -585,7 +585,7 @@ INLINE int
 store_fours(const Scan *s, uint32_t *sums, const int16_t *changes, int x, int n)
 PROMISE(
 	SCAN(s) SCAN_OUTPUT(s)
-	needs(object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
+	needs(!s->coding && object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
 	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes(whole(sums), whole(s->coefficients))
 	gives(returned >= 0 && returned <= n)
@@ -595,16 +595,12 @@ PROMISE(
 	if (parts != 6 && parts != 4)
 		return 0;
 	const Part *const p = s->part, *const color = p + lumas;
-	int scales = 0, steps = 0;
-	for (int i = 0; i < parts; i++)
-	COUNTS(i, parts, scales, steps)
-	{
-		scales |= s->part[i].scale;
-		steps += s->part[i].step;
-	}
-	if (!all || scales || p->blocks != lumas || p->step != 2 || color->blocks != 1 || steps != 2 * lumas + 2)
+	/* The last one of brightness has the same step and scale, because it's the same component. */
+	const Part *const below = p + lumas - 1;
+	if (!all || p->scale || below->scale || color[0].scale || color[1].scale || p->blocks != lumas || p->step != 2 || below->step != 2 ||
+		color->blocks != 1 || color[0].step != 1 || color[1].step != 1)
 		return 0;
-	int16_t *const top = (int16_t *) row_of(s, p) + 2 * x, *const bottom = (int16_t *) row_of(s, p + lumas - 1) + 2 * x;
+	int16_t *const top = (int16_t *) row_of(s, p) + 2 * x, *const bottom = (int16_t *) row_of(s, below) + 2 * x;
 	int16_t *const blue = (int16_t *) row_of(s, color) + x, *const red = (int16_t *) row_of(s, color + 1) + x;
 	uint32_t *const luma_sum = &sums[p->component], *const blue_sum = &sums[color->component], *const red_sum = &sums[color[1].component];
 	vec last = wasm_i16x8_splat(*luma_sum), last_colors = wasm_i32x4_splat((*blue_sum & 0xffff) | *red_sum << 16);
@@ -632,9 +628,10 @@ PROMISE(
 		wasm_v128_store64_lane(blue + i, colors, 0);
 		wasm_v128_store64_lane(red + i, colors, 1);
 	}
-	*luma_sum = wasm_u16x8_extract_lane(last, 0);
-	*blue_sum = wasm_u16x8_extract_lane(last_colors, 0);
-	*red_sum = wasm_u16x8_extract_lane(last_colors, 1);
+	const uint32_t both = wasm_i32x4_extract_lane(last_colors, 0);
+	*luma_sum = wasm_i32x4_extract_lane(last, 0) & 0xffff;
+	*blue_sum = both & 0xffff;
+	*red_sum = both >> 16;
 	return all;
 }
 
@@ -644,7 +641,7 @@ INLINE void
 store_firsts(const Scan *s, uint32_t *sums, int16_t *changes, int x, int n)
 PROMISE(
 	SCAN(s) SCAN_OUTPUT(s)
-	needs(object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
+	needs(!s->coding && object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
 	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes(whole(sums), whole(changes), whole(s->coefficients))
 )
@@ -931,7 +928,7 @@ INLINE void
 first_bits(const Scan *s, uint64_t bits, int x, int n)
 PROMISE(
 	SCAN(s) SCAN_OUTPUT(s)
-	needs(n >= 1 && n <= REFILLED && x >= 0 && x < s->across && n <= s->across - x)
+	needs(!s->coding && n >= 1 && n <= REFILLED && x >= 0 && x < s->across && n <= s->across - x)
 	writes(whole(s->coefficients))
 )
 {
@@ -1444,7 +1441,7 @@ PROMISE(
 		const uint8_t *const in = r->coefficients + row_at(r->room, c->begin, c->row_bytes, above + y);
 		uint8_t *const out = sample_rows(r, c, at + (y << c->scale), c->scale);
 		if (r->deep)
-			deep_row(r, c, in, out);
+			deep_row(c, r->lossless, largest_sample(r), in, out);
 		else
 			inverse_row(c, in, out);
 	}
@@ -2034,7 +2031,7 @@ PROMISE(
  * one on */
 #define FOR_MCUS(s, from, n) \
 	SCAN(s) SCAN_OUTPUT(s) \
-	needs((n) >= 1 && (n) <= GROUP && (s)->x >= 0 && (s)->x < (s)->across && (n) <= (s)->across - (s)->x) \
+	needs(!(s)->coding && (n) >= 1 && (n) <= GROUP && (s)->x >= 0 && (s)->x < (s)->across && (n) <= (s)->across - (s)->x) \
 	needs(lanes.parts == (s)->parts && LANE_LISTS && LANE_CODES && (from) <= lanes.room - (n) * lanes.parts - 16)
 
 /* Add the values which have more bits than their place in the slots. */
@@ -3315,7 +3312,8 @@ PROMISE(
 )
 {
 	int n = 0, adobe = 0;
-	/* The segments with a color profile, all of them and those in front of a scan */
+	/* The segments with a color profile, all of them and those in front of a scan.
+	 * Any number above 1 counts as 2. */
 	unsigned profiles = 0, in_front = 0;
 	size_t profile = 0;
 	while ((at = skip_scan(file, at, size)) < size && size - at > 4 && file[at + 1] != 0xd9)
@@ -3338,7 +3336,7 @@ PROMISE(
 		if (transform)
 			adobe = transform;
 		if (marker == 0xe2 && has_jpeg_profile(p, length)) {
-			profiles++;
+			profiles += profiles < 2;
 			profile = at;
 		}
 		at += 4 + length;
@@ -3637,7 +3635,7 @@ PROMISE(
 		c->begin = room;
 		room += (size_t) r->band * c->v * c->row_bytes;
 		c->sample_begin = samples;
-		c->sample_stride = ((size_t) c->stride * c->size + SLACK) << r->deep;
+		c->sample_stride = ((size_t) c->stride * c->size + SLACK) << (r->deep & 1);
 		samples += ((size_t) c->room + 1) * c->sample_stride;
 	}
 	/* Vectors at multiples of 16 are never in two lines of the cache. */
@@ -4071,7 +4069,9 @@ jpeg_reader_new(void)
 	if (!r)
 		return NULL;
 	r->memory = MOST_COEFFICIENTS;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, bytes(r->most, sizeof(r->most)), bytes(r->low, sizeof(r->low)))
+	{
 		r->most[i] = 1;
 		r->low[i] = 5;
 	}

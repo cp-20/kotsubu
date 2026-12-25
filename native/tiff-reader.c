@@ -468,14 +468,14 @@ PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && y >= 0 && y < r->t->h && r->plane_count <= TIFF_MOST_USED)
 	needs(TIFF_JOINED(r->t))
 	needs(ZLIB_TABLES_RIGHT)
-	writes(ZLIB_TABLES)
+	writes(ZLIB_TABLES) writes(heap)
 	gives(ZLIB_TABLES_RIGHT)
 )
 {
 	const Tiff *const t = r->t;
 	const uint32_t parts = (uint32_t) t->rows * t->columns;
 	for (int i = 0; i < r->plane_count; i++)
-	LOOP(writes(i) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= TIFF_MOST_USED) lessens(TIFF_MOST_USED - i))
+	LOOP(writes(i, heap) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= TIFF_MOST_USED) lessens(TIFF_MOST_USED - i))
 	{
 		const int status = tiff_rows_start(plane_at(r->planes[i], t), part + i * parts, tiff_part_rows(t, y));
 		if (status)
@@ -493,7 +493,7 @@ PROMISE(
 	needs(ZLIB_TABLES_RIGHT)
 	with_reader(needs, r, r->t)
 	needs(PART_PLACE(r, r->t, rows, x, y))
-	writes(ZLIB_TABLES)
+	writes(ZLIB_TABLES) writes(heap)
 	writes(r->first, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(FILTER_KEEPS(r) && (returned || PART_DONE(r, r->t, y + rows)) && (r->t->columns == 1 || r->first == before(r->first)))

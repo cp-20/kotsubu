@@ -250,11 +250,11 @@ PROMISE(
 	writes(whole(out))
 )
 {
-	const int n = r->components, most = (2 << ((r->depth - 1) & 15)) - 1;
+	const int n = r->components, most = largest_sample(r);
+	DeepRow row;
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(out))
+	COUNTS(i, n, row, whole(out))
 	{
-		DeepRow row;
 		find_deep_row(r, i, y, &row);
 		for (int x = 0; x < r->out_w; x++)
 		COUNTS(x, r->out_w, whole(out))

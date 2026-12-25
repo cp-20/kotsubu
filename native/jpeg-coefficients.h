@@ -36,6 +36,20 @@ PROMISE(
 	*(int16_t *) ((uint8_t *) block + to[left]) = value;
 }
 
+/* The place where store() would write */
+INLINE int16_t *
+place_in(int16_t *block, int scale, const uint8_t *to, int left)
+PROMISE(
+	needs(scale >= 0 && scale <= 3 && left >= 0 && left <= 63 && object(block, BLOCK_BYTES(scale)))
+	needs(within(PLACES_OF(scale), to, PLACES_OF(scale)))
+	writes()
+	gives(within(block, returned, block + (BLOCK_BYTES(scale) / 2 - 1)))
+)
+{
+	(void) scale;
+	return (int16_t *) ((uint8_t *) block + to[left]);
+}
+
 /* In promises: n blocks in a row, `step` apart, and the numbers in the lists for
  * the same part of n MCUs */
 enum { GROUP = 64 };                   /* the most at a time */

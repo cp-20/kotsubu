@@ -11,7 +11,19 @@ struct TiffJpeg {
 	int next, rows;                /* those of the data, which can have fewer than the part */
 	size_t bytes;                  /* of each */
 };
-#define TIFF_JPEG(j) object(j, sizeof(TiffJpeg))
+/* In promises: the reader is behind its start, or there is none, and then all rows are empty. */
+#define TIFF_JPEG(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_STAYS(j))
+#define TIFF_JPEG_STAYS(j) ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
+	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader))
+#define TIFF_JPEG_DATA(j) ((j)->reader == NULL || object((j)->data, (j)->size))
+/* What changes with a row, and what goes away */
+#define TIFF_JPEG_CHANGES(j) whole(j); (j)->reader != NULL: FIELDS((j)->reader, base, filled), whole((j)->reader->coefficients), whole((j)->reader->samples); \
+	(j)->reader != NULL && (j)->reader->kept != NULL: whole((j)->reader->kept), whole((j)->reader->kept_input); \
+	(j)->reader != NULL && (j)->reader->wide != NULL: whole((j)->reader->wide), whole((j)->reader->sums), whole((j)->reader->pixels)
+#define TIFF_JPEG_FREES(j) (j)->reader != NULL: (j)->reader, (j)->reader->scan, (j)->reader->codes, (j)->reader->input, \
+	(j)->reader->coefficients, (j)->reader->samples, (j)->reader->kept, (j)->reader->kept_codes, (j)->reader->kept_input, \
+	(j)->reader->wide, (j)->reader->sums, (j)->reader->pixels
+#define TIFF_JPEG_MEMORY(j) j != NULL: j; j != NULL && TIFF_JPEG_FREES(j)
 #include "tiff-jpeg.h"
 #include "tiff-rows.h"
 
@@ -780,22 +792,22 @@ int
 tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 {
 	jpeg_reader_free(j->reader);
-	JpegReader *const r = j->reader = jpeg_reader_new();
+	*j = (TiffJpeg) { 0 };
+	JpegReader *const r = jpeg_reader_new();
 	if (!r)
 		return 413;
-	j->data = t->joined ? t->joined : t->file + at;
-	j->size = t->joined ? t->joined_size : size;
+	const uint8_t *const data = t->joined ? t->joined : t->file + at;
+	const size_t all = t->joined ? t->joined_size : size;
 	const int has_tables = t->tables.count && t->compression == TIFF_JPEG;
-	const int status = jpeg_samples_start(r, j->data, j->size, has_tables ? t->file + t->tables.at : t->file, has_tables ? t->tables.count : 0, t->jpeg_ycc);
-	if (status)
-		return status;
+	int status = jpeg_samples_start(r, data, all, has_tables ? t->file + t->tables.at : t->file, has_tables ? t->tables.count : 0, t->jpeg_ycc);
 	/* A strip can say that it is as high as the others although the picture ends before. */
-	if (r->components != tiff_step(t) || r->depth != 8 || r->w > t->part_w || (r->h > rows && r->h > t->part_h))
-		return 422;
-	j->next = 0;
-	j->rows = r->h;
-	j->bytes = (size_t) r->w * r->components;
-	return 0;
+	if (!status && (r->components != tiff_step(t) || r->depth != 8 || r->w > t->part_w || (r->h > rows && r->h > t->part_h)))
+		status = 422;
+	if (status)
+		jpeg_reader_free(r);
+	else
+		*j = (TiffJpeg) { .reader = r, .data = data, .size = all, .rows = r->h, .bytes = SAMPLES_BYTES(r) };
+	return status;
 }
 
 int

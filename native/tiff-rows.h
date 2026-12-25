@@ -99,6 +99,7 @@ PROMISE(
 	needs(ZLIB_TABLES_RIGHT)
 	needs_rows(r)
 	writes(ZLIB_TABLES)
+	writes(heap)
 	writes(ROWS_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	rows_stay(r)

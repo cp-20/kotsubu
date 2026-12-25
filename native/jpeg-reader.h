@@ -290,7 +290,7 @@ typedef struct JpegReader {
 JpegReader *jpeg_reader_new(void)
 PROMISE(
 	writes(JPEG_TABLES) writes(heap)
-	gives(returned == NULL || (object(returned, sizeof(JpegReader)) && COMPONENTS(returned) && !returned->started && READER_INPUT(returned) && READER_EMPTY(returned)))
+	gives(returned == NULL || (object(returned, sizeof(JpegReader)) && returned->components == 0 && returned->pos == 0 && !returned->started && READER_INPUT(returned) && READER_EMPTY(returned)))
 );
 void jpeg_reader_free(JpegReader *r)
 PROMISE(
