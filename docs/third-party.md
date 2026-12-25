@@ -10,7 +10,8 @@ Worker bundler does not copy documentation into the runtime module graph.
 | Module | Components | Where to inspect the source and terms |
 | --- | --- | --- |
 | `raster.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
-| `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/deps.sh), [conversion](../native/svg/font.mjs) |
+| `raster.wasm` | Table of the colors in SGI LogLuv data from libtiff 4.7.2 | [License](../licenses/libtiff/LICENSE.md) |
+| `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/svg/font.sh), [conversion](../native/svg/font.mjs) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
@@ -33,9 +34,8 @@ archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
 resizers and the writers for WebP, JPEG and PNG files are new code under
-Kotsubu's license. Tests also compare the readers and
-writers with [libwebp, libpng, zlib-ng](../native/deps.sh) and
-[libtiff](../native/complete/tiff-deps.sh), which aren't in any module.
+Kotsubu's license. [Tests](../native/test/references.sh) compare
+them with libjpeg-turbo, libwebp, libpng, zlib-ng and libtiff, which aren't in any module.
 
 ## HEIC
 

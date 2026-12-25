@@ -39,7 +39,7 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
         # shellcheck disable=SC2086
         emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
-            -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE \
+            -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H \
             "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
             -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"

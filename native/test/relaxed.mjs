@@ -15,8 +15,6 @@ const allowed = new Set([
   // LLVM makes these of casts. C only defines them for numbers that fit, and tests stop at others.
   'i32x4.relaxed_trunc_f32x4_s', 'i32x4.relaxed_trunc_f32x4_u',
 ]);
-// Parts of libjpeg which nothing calls
-const unused = new Set(['jpeg_fdct_float']);
 
 const [wat, symbols] = process.argv.slice(2).map(file => readFileSync(file, 'utf8'));
 const names = new Map(symbols.split('\n').map(line => line.split(/:(.*)/s).slice(0, 2)));
@@ -27,7 +25,7 @@ for (const [, number, body] of wat.matchAll(/^ \(func \$(\S+) (.*?)^ \)/gms)) {
   const name = /^\d+$/.test(number) ? names.get(String(imports + Number(number))) : number;
   for (const [instruction] of body.matchAll(/\w+\.relaxed_\w+/g)) {
     seen++;
-    if (!allowed.has(instruction) && !unused.has(name)) found.add(`${name} has ${instruction}`);
+    if (!allowed.has(instruction)) found.add(`${name} has ${instruction}`);
   }
 }
 if (!seen || seen !== wat.match(/\.relaxed_/g).length) throw new Error('some relaxed instructions are in no function that this has seen');

@@ -2,12 +2,14 @@
 # Compare the definitions of file formats with other decoders, and with our results: run.sh [NAME...]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+export BUILD_DIR=${BUILD_DIR:-$PWD/build/native}
+bash native/test/references.sh
 (cd native/proofs && lake build show judge)
 # All of them, without the files that only have what they share
 [ $# -gt 0 ] || set -- $(cd native/test/readers && ls *.mjs | grep -vE '^(chromium|libjpeg|libwebp|programs|sources)\.mjs$' | sed 's/\.mjs$//')
 # A library with all settings of its encoder, for LIBRARY.mjs
 library() { # LIBRARY -lNAME...
-    local prefix=${BUILD_DIR:-native/build}/prefix
+    local prefix=$BUILD_DIR/prefix
     mkdir -p build/readers
     emcc -O2 -Wall -Wextra -Werror -I"$prefix/include" "native/test/readers/$1.c" "${@:2}" -L"$prefix/lib" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 \
         -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16,HEAP32,UTF8ToString -o "build/readers/$1.mjs"

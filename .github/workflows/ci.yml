@@ -32,6 +32,8 @@ jobs:
           packages: cmake ninja-build pkg-config zstd
           built: "false"
       - run: npm run build
+      - name: Build the libraries that tests compare with
+        run: BUILD_DIR=$PWD/build/native bash scripts/one-cpu.sh bash native/test/references.sh
       - run: tar --zstd --exclude='*.tar.gz' -cf built.tar.zst build/native build/wasm dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

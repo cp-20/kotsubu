@@ -2,8 +2,7 @@
 source "$(dirname "$0")/env.sh"
 mkdir -p "$BUILD_DIR" "$OUT_DIR"
 if [[ ${RELINK_ONLY:-0} != 1 ]]; then
-    bash deps.sh
-    bash complete/tiff-deps.sh
+    bash svg/font.sh
     bash complete/avif-deps.sh
     bash complete/heic-deps.sh
 fi

@@ -6,13 +6,15 @@ import { dirname, join } from "node:path";
 
 const { BUILD_DIR: build, HEIC_BUILD_DIR: heic, AVIF_BUILD_DIR: avif, OUT_DIR: out } = process.env;
 const emscripten = dirname(realpathSync(execFileSync("which", ["emcc"], { encoding: "utf8" }).trim()));
+const licenses = join(import.meta.dirname, "../licenses");
 const clean = text => text.replace(/[^\S\n]+$/gm, "").trim();
 const notice = (title, ...path) => `----- ${title} -----\n\n${clean(readFileSync(join(...path), "utf8"))}`;
 
 writeFileSync(join(out, "THIRD_PARTY.txt"), [
     "Third-party notices for Kotsubu.",
-    notice("libwebp (tables of the VP8 format)", build, "webp/COPYING"),
-    notice("libwebp patents", build, "webp/PATENTS"),
+    notice("libwebp (tables of the VP8 format)", licenses, "libwebp/COPYING"),
+    notice("libwebp patents", licenses, "libwebp/PATENTS"),
+    notice("libtiff (table of the colors in SGI LogLuv data)", licenses, "libtiff/LICENSE.md"),
     notice("Emscripten", emscripten, "LICENSE"),
     notice("musl", emscripten, "system/lib/libc/musl/COPYRIGHT"),
     `----- Additional image codecs -----
@@ -25,7 +27,6 @@ The decoder is a separate module. See heic-deps.sh, heic-link.sh and heic.cpp th
 to modify and relink it.
 The LGPL, GPL and library notices follow. No restriction on debugging
 changes to the LGPL libraries is intended.`,
-    notice("TIFF 4.7.2", build, "tiff-4.7.2/LICENSE.md"),
     notice("libheif 1.23.7", heic, "libheif-1.23.7/COPYING"),
     notice("libde265 1.1.3", heic, "libde265-1.1.3/COPYING"),
     notice("libde265 authors", heic, "libde265-1.1.3/AUTHORS"),
