@@ -202,6 +202,17 @@ PROMISE(needs(1))
 	return n;
 }
 
+/* It ends, but with more passes than n: the last value is below 0. */
+int
+bad_countdown(int n)
+PROMISE(needs(n >= 0 && n <= 1000))
+{
+	while (n > -3)
+	LOOP(writes(n) keeps(n >= -3) lessens(n))
+		n--;
+	return n;
+}
+
 /* This loop is in library/c.c. */
 int
 bad_comparison(const char *p, int n)

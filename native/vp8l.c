@@ -1143,7 +1143,7 @@ PROMISE(
 		LOOP(
 			writes(i, whole(a))
 			keeps(i >= gap)
-			lessens(n - i)
+			lessens(i < n ? n - i : 0)
 		)
 			insert(a, i, gap);
 }

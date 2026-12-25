@@ -3,6 +3,9 @@
  * values that it accepts, and may rely on those of the functions it calls. */
 #pragma once
 
+/* One of several macros, for up to four arguments in front of them */
+#define BY_NUMBER(a, b, c, d, name, ...) name
+
 #ifdef CBMC
 #define PROMISE(...) __VA_ARGS__
 #define LOOP(...) __VA_ARGS__
@@ -16,8 +19,14 @@
 #define frees(...) __CPROVER_frees(__VA_ARGS__)
 /* This is true before each pass of a loop, */
 #define keeps(...) __CPROVER_loop_invariant(__VA_ARGS__)
-/* and this gets smaller, so the loop ends. */
-#define lessens(...) __CPROVER_decreases(__VA_ARGS__)
+/* and this gets smaller but never falls below 0, so the loop has at most as many passes as
+ * its value before the first one. With several numbers, a later one may grow when one before
+ * it gets smaller. */
+#define lessens(...) keeps(BY_NUMBER(__VA_ARGS__, FROM_0_4, FROM_0_3, FROM_0_2, FROM_0_1)(__VA_ARGS__)) __CPROVER_decreases(__VA_ARGS__)
+#define FROM_0_1(a) (a) >= 0
+#define FROM_0_2(a, b) FROM_0_1(a) && FROM_0_1(b)
+#define FROM_0_3(a, b, c) FROM_0_2(a, b) && FROM_0_1(c)
+#define FROM_0_4(a, b, c, d) FROM_0_3(a, b, c) && FROM_0_1(d)
 /* Values when the function returns, when it was called, and when the loop began */
 #define returned __CPROVER_return_value
 #define before(...) __CPROVER_old(__VA_ARGS__)

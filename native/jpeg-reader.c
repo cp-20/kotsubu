@@ -252,7 +252,7 @@ INLINE void
 skip_singles(const Scan *s, Cursor *in, const Blocks *b, int left)
 {
 	while (left > 0)
-	LOOP(writes(left, *in) keeps(left > -BEYOND && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left))) lessens(left))
+	LOOP(writes(left, *in) keeps(left > -BEYOND && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left))) lessens(left + BEYOND))
 	{
 		refill(in);
 		/* The table with values is only there if some are needed. */
@@ -329,7 +329,7 @@ PROMISE(
 	LOOP(
 		writes(left, e, *in, bytes(block, BLOCK_BYTES(b->scale)))
 		keeps(left > -BEYOND && left <= 63 && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
-		lessens(left)
+		lessens(left + BEYOND)
 	)
 	{
 		/* Three codes from the table also fit behind a first coefficient. */
@@ -516,7 +516,7 @@ PROMISE(
 {
 	const int last = (n - 1) * parts;
 	for (int at = 0; at <= last; at += parts)
-	LOOP(writes(at, sum, whole(changes)) keeps(at >= 0 && at <= last + parts) lessens(last - at))
+	LOOP(writes(at, sum, whole(changes)) keeps(at >= 0 && at <= last + parts) lessens(last + parts - at))
 	{
 		int16_t *const group = changes + at;
 		for (int i = 0; i < blocks; i++)
@@ -2590,7 +2590,7 @@ PROMISE(
 	FOR_READER(r, img)
 	needs(r->keeping <= (r->kept ? r->most_kept : 0) && r->base >= 0 && r->base < r->down && r->down <= MOST_SAMPLES && r->band >= 1)
 	writes(BAND_CHANGES(r, img))
-	gives(r->base > before(r->base) && RESULT_STATE(r, img))
+	gives(r->base > before(r->base) && r->base <= r->down && RESULT_STATE(r, img))
 )
 {
 	const int stop = r->band < r->down - r->base ? r->base + r->band : r->down;
@@ -2621,7 +2621,7 @@ PROMISE(
 	LOOP(
 		writes(status, BAND_CHANGES(r, img))
 		keeps(r->base >= 0 && RESULT_STATE(r, img))
-		lessens(r->down - r->base)
+		lessens(r->base < r->down ? r->down - r->base : 0)
 	)
 		status = next_band(r, img);
 	return status;

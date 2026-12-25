@@ -75,7 +75,7 @@ PROMISE(
 	LOOP(
 		writes(left, *in, bytes(block, BLOCK_BYTES(p->scale)))
 		keeps(left > -BEYOND && left <= 63 && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
-		lessens(left)
+		lessens(left + BEYOND)
 	)
 	{
 		refill(in);

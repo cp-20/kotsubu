@@ -39,7 +39,7 @@ PROMISE(needs(object(d, sizeof(*d))) writes() gives(returned <= MOST_PROFILE))
 	if (parts > 255)
 		return 0;
 	for (int i = 1; i <= parts; i++)
-	LOOP(writes(i, size) keeps(i >= 1 && i <= 256 && size <= MOST_PROFILE) lessens(parts - i))
+	LOOP(writes(i, size) keeps(i >= 1 && i <= 256 && size <= MOST_PROFILE) lessens(parts + 1 - i))
 	{
 		if (!d->start[i] || d->size[i] > MOST_PROFILE - size)
 			return 0;

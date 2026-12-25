@@ -198,7 +198,7 @@ PROMISE(
 	LOOP(
 		writes(next, leaf, node, whole(weight), whole(parent))
 		keeps(next >= n && next <= root + 1 && leaf >= 0 && leaf <= n && node >= n && node <= next && leaf + node == 2 * next - n)
-		lessens(root - next)
+		lessens(root + 1 - next)
 	) {
 #define LIGHTEST (leaf < n && (node == next || weight[leaf] <= weight[node]) ? leaf++ : node++)
 		const int a = LIGHTEST, b = LIGHTEST;

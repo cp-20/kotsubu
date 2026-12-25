@@ -26,7 +26,7 @@ PROMISE(needs(object(f, sizeof(Field))) writes(*f))
 	uint32_t copies = 1;
 	int all = bits;
 	for (; all < 8; all *= 2)
-	LOOP(writes(all, copies) keeps(all >= 1 && all <= 32) lessens(8 - all))
+	LOOP(writes(all, copies) keeps(all >= 1 && all <= 32) lessens(32 - all))
 		copies |= copies << all;
 	*f = (Field) { ~0u >> (32 - bits), ~0u >> (32 - all) >> 1, 255 * copies, shift, all };
 	return shift + bits == 32 || !(mask >> (shift + bits));

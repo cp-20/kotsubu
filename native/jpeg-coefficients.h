@@ -411,7 +411,7 @@ PROMISE(
 	bit += long_dc(dc_of(part), lane_bits(bit)) & 63;
 	int left = 63;
 	while (left > FOLLOWING(last_index[scale]))
-	LOOP(writes(left, bit, bytes(block, BLOCK_BYTES(scale))) keeps(left <= 63 && left >= -BEYOND) lessens(left))
+	LOOP(writes(left, bit, bytes(block, BLOCK_BYTES(scale))) keeps(left <= 63 && left >= -BEYOND) lessens(left + BEYOND))
 	{
 		const uint32_t e = slow_code(ac, lane_bits(bit), 0);
 		if (!e)

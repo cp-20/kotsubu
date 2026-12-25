@@ -126,14 +126,14 @@ read_number(Text *t, double *value)
 	LOOP(
 		writes(power, v)
 		keeps(power >= -400 && power <= 400)
-		lessens(power)
+		lessens(power + 400)
 	)
 		v *= 1e22;
 	for (; power < -22; power += 22)
 	LOOP(
 		writes(power, v)
 		keeps(power >= -400 && power <= 22)
-		lessens(-power)
+		lessens(22 - power)
 	)
 		v /= 1e22;
 	v = power < 0 ? v / powers[-power] : v * powers[power];

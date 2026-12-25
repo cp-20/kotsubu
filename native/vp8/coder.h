@@ -851,7 +851,7 @@ PROMISE(
 	LOOP(
 		writes(at, i, next, whole(list), whole(&lanes))
 		keeps(at >= 0 && at < ROW && next >= entered(next) && next <= count)
-		lessens(count - next, i)
+		lessens(count - next, i >= 0)
 	)
 	{
 		Partition *const p = &list[i];

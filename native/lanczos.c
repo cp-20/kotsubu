@@ -168,7 +168,7 @@ PROMISE(TABLE_OF(a, i, table, pairs) writes(whole(table)))
 	LOOP(
 		writes(j, total, whole(values))
 		keeps(j >= 0 && j % VALUES == 0 && j < all + VALUES)
-		lessens(all - j)
+		lessens(all + VALUES - j)
 	)
 		total += SOME_VALUES(j);
 	/* The rounded sums are exact, so flat areas keep their color. Adding this
