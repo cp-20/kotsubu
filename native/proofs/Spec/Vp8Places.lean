@@ -10,9 +10,8 @@ level, and `blocks` those of a macroblock.
 
 `Bools`, `Blocks` and `Macroblocks` say that it gives what the definition says, for all data
 where the definition has a result. `Words` and `Filled` say that the number with 64 bits stands
-for the same state, however many bits are in it. None of this is proven yet, only compared with the
-definition on the examples below. That one step of the C code is one step of this
-program is not a part of this file. -/
+for the same state, however many bits are in it. All of them are proven below. That one step of the
+C code is one step of this program is not a part of this file. -/
 
 namespace Kotsubu.Spec.Vp8.Places
 
@@ -244,6 +243,748 @@ def Macroblocks : Prop :=
     f.status = .complete ∧ f.coder = coderOf e ∧ (coderOf e).good ∧ e.data = d.data ∧
       ∀ i, i < 25 → f.full i = !(Residue.block r (r.y2.getD []) i).isEmpty ∧
         ∀ k, k < 16 → f.levels i k = placed (if hasY2 ∧ 1 ≤ i ∧ i < 17 then 1 else 0) (Residue.block r (r.y2.getD []) i) k
+
+/- ---- Proofs: bools ---- -/
+
+open Jpeg.Places (bit_small)
+
+theorem bitsAt_add (data : File) (i n k : Nat) : bitsAt data i (n + k) = bitsAt data i n * 2 ^ k + bitsAt data (i + n) k := by
+  induction k with
+  | zero => simp [bitsAt]
+  | succ k ih =>
+    rw [← Nat.add_assoc, bitsAt, ih, bitsAt, Nat.pow_succ, Nat.add_assoc i n k]
+    grind
+
+theorem bitsAt_less (data : File) (i n : Nat) : bitsAt data i n < 2 ^ n := by
+  induction n with
+  | zero => simp [bitsAt]
+  | succ n ih =>
+    have := bit_small data (i + n)
+    rw [bitsAt, Nat.pow_succ]
+    omega
+
+theorem moves_more (r : Nat) (h : 1 ≤ r) (h2 : r < 128) : moves r = moves (2 * r) + 1 := by
+  have a : (2 * r).log2 = r.log2 + 1 := Nat.log2_two_mul (by omega)
+  have b : r.log2 < 7 := (Nat.log2_lt (by omega)).2 (by omega)
+  unfold moves
+  omega
+
+theorem moves_none (r : Nat) (h : 128 ≤ r) : moves r = 0 := by
+  have : 7 ≤ r.log2 := (Nat.le_log2 (by omega)).2 (by omega)
+  unfold moves
+  omega
+
+theorem moves_most (r : Nat) : moves r ≤ 7 := by unfold moves; omega
+
+set_option maxRecDepth 8000 in
+/-- An interval is as large as before after its moves. -/
+theorem moved (r : Nat) (h : 1 ≤ r) (h2 : r ≤ 255) : 128 ≤ r * 2 ^ moves r ∧ r * 2 ^ moves r ≤ 255 := by
+  have : ∀ r, r < 256 → 1 ≤ r → 128 ≤ r * 2 ^ moves r ∧ r * 2 ^ moves r ≤ 255 := by decide
+  exact this r (by omega) h
+
+theorem double_eq (n : Nat) (d : Decoder) (h : 1 ≤ d.range) (enough : 128 ≤ d.range * 2 ^ n) :
+    Decoder.double n d = { d with used := d.used + moves d.range, range := d.range * 2 ^ moves d.range,
+                                  value := d.value * 2 ^ moves d.range + bitsAt d.data d.used (moves d.range) } := by
+  induction n generalizing d with
+  | zero =>
+    have := moves_none d.range (by omega)
+    simp [Decoder.double, this, bitsAt]
+  | succ n ih =>
+    unfold Decoder.double
+    split
+    · next less =>
+      rw [ih _ (by simp; omega) (by simp; rw [Nat.pow_succ] at enough; grind)]
+      have m := moves_more d.range h less
+      have first := bitsAt_add d.data d.used 1 (moves (2 * d.range))
+      simp only [Decoder.shift]
+      rw [m, Nat.add_comm (moves (2 * d.range)) 1, first]
+      simp only [bitsAt, Nat.mul_zero, Nat.zero_add, Nat.add_zero]
+      congr 1
+      · omega
+      · rw [Nat.pow_add]; grind
+      · rw [Nat.pow_add]; grind
+    · next less =>
+      have := moves_none d.range (by omega)
+      simp [this, bitsAt]
+
+theorem split_less (range p : Nat) (h : 128 ≤ range) (hp : p < 256) : 1 ≤ split range p ∧ split range p < range := by
+  unfold split
+  have : (range - 1) * p / 256 < range - 1 := by
+    rw [Nat.div_lt_iff_lt_mul (by omega)]
+    exact Nat.mul_lt_mul_of_pos_left hp (by omega)
+  omega
+
+/-- The state behind a bool is a good one again. -/
+theorem bool_good (data : File) (p : Nat) (c : Coder) (hp : p < 256) (g : c.good) : (bool data p c).2.good := by
+  obtain ⟨low, high, inside⟩ := g
+  have s := split_less c.range p low hp
+  have key : ∀ r v, 1 ≤ r → r ≤ 255 → v < r → ({ bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } : Coder).good := by
+    intro r v h1 h2 h3
+    have m := moved r h1 h2
+    refine ⟨m.1, m.2, ?_⟩
+    have b := bitsAt_less data c.bit (moves r)
+    have : (v + 1) * 2 ^ moves r ≤ r * 2 ^ moves r := Nat.mul_le_mul_right _ h3
+    simp only
+    rw [Nat.add_mul] at this
+    omega
+  unfold bool
+  by_cases one : split c.range p ≤ c.value
+  · simpa [one] using key (c.range - split c.range p) (c.value - split c.range p) (by omega) (by omega) (by omega)
+  · simpa [one] using key (split c.range p) c.value (by omega) (by omega) (by omega)
+
+theorem bools : Bools := by
+  intro d e p b hp g h
+  have good := bool_good d.data p (coderOf d) hp g
+  obtain ⟨low, high, inside⟩ := g
+  simp only [coderOf] at low high inside
+  have s := split_less d.range p low hp
+  have pow : (2 : Nat) ^ 7 = 128 := by decide
+  unfold readBool at h
+  cases hc : d.complete with
+  | error f => simp [hc, bind, Except.bind] at h
+  | ok _ =>
+    simp only [hc, bind, Except.bind] at h
+    rw [show 1 + (d.range - 1) * p / 256 = split d.range p from rfl] at h
+    have both : bool d.data p (coderOf d) = (b, coderOf e) ∧ e.data = d.data := by
+      by_cases one : split d.range p ≤ d.value
+      · simp only [show ¬d.value < split d.range p by omega, ite_false, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        rw [double_eq 7 _ (by simp; omega) (by simp only [pow]; omega)]
+        simp [bool, coderOf, one]
+      · simp only [show d.value < split d.range p by omega, ite_true, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        rw [double_eq 7 _ (by simp; omega) (by simp only [pow]; omega)]
+        simp [bool, coderOf, one]
+    rw [both.1] at good
+    exact ⟨both.1, good, both.2⟩
+
+theorem filled : Filled := by
+  intro data c n k h
+  unfold word
+  rw [bitsAt_add, Nat.pow_add, show 55 - n = (55 - n - k) + k by omega, Nat.pow_add, show 55 - (n + k) = 55 - n - k by omega,
+    show 55 - n - k + k - k = 55 - n - k by omega]
+  grind
+
+/-- The value is in the highest byte of the word. -/
+theorem word_eq (data : File) (c : Coder) (n : Nat) (h : n ≤ 55) :
+    word data c n = c.value * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n) ∧ (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n) < 2 ^ 56 := by
+  have all : (2 : Nat) ^ 56 = 2 * 2 ^ n * 2 ^ (55 - n) := by rw [Nat.mul_assoc, ← Nat.pow_add, show n + (55 - n) = 55 by omega]
+  have less := bitsAt_less data c.bit n
+  constructor
+  · unfold word; rw [all]; grind
+  · rw [all]; exact Nat.mul_lt_mul_of_pos_right (by omega) (Nat.two_pow_pos _)
+
+theorem words : Words := by
+  intro data c p n hp g hn
+  have good := bool_good data p c hp g
+  obtain ⟨low, high, inside⟩ := g
+  have s := split_less c.range p low hp
+  obtain ⟨eq, rest⟩ := word_eq data c n hn
+  have key : ∀ (r v : Nat) (next : Coder), next = { bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } → next.good →
+      next.bit ≤ c.bit + n → (v * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves r % 2 ^ 64 = word data next (c.bit + n - next.bit) := by
+    intro r v next is good fits
+    subst is
+    simp only at fits ⊢
+    have m : moves r ≤ n := by omega
+    rw [show c.bit + n - (c.bit + moves r) = n - moves r by omega]
+    have w := word_eq data { bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } (n - moves r) (by omega)
+    have small := good.2.2
+    have top := good.2.1
+    have same : (v * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves r =
+        word data { bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } (n - moves r) := by
+      have parts := bitsAt_add data c.bit (moves r) (n - moves r)
+      rw [show moves r + (n - moves r) = n by omega] at parts
+      unfold word
+      simp only
+      rw [parts, show 55 - (n - moves r) = (55 - n) + moves r by omega, show (2 : Nat) ^ 56 = 2 * 2 ^ (n - moves r) * 2 ^ moves r * 2 ^ (55 - n) by
+        rw [Nat.mul_assoc, Nat.mul_assoc, ← Nat.pow_add, ← Nat.pow_add, show n - moves r + (moves r + (55 - n)) = 55 by omega], Nat.pow_add]
+      grind
+    rw [same]
+    apply Nat.mod_eq_of_lt
+    simp only at small top w
+    rw [w.1]
+    have := w.2
+    omega
+  simp only [bool] at good ⊢
+  unfold wordBool
+  by_cases one : split c.range p ≤ c.value
+  · have : split c.range p * 2 ^ 56 ≤ word data c n := by rw [eq]; omega
+    simp only [one, this, decide_true, ite_true] at good ⊢
+    refine ⟨trivial, trivial, fun fits => ?_⟩
+    rw [← key (c.range - split c.range p) (c.value - split c.range p) _ rfl good fits, eq]
+    congr 2
+    rw [Nat.sub_mul]
+    omega
+  · have : ¬split c.range p * 2 ^ 56 ≤ word data c n := by rw [eq]; omega
+    simp only [one, this, decide_false, ite_false] at good ⊢
+    refine ⟨trivial, trivial, fun fits => ?_⟩
+    rw [← key (split c.range p) c.value _ rfl good fits, eq]
+
+/- ---- Proofs: a block ---- -/
+
+/-- What the definition does with a bool, and the program with the same one -/
+theorem step_ok {data : File} {q : Nat} {Y : Bool → Reader β} {d e : Decoder} {a : β} (hq : q < 256) (g : (coderOf d).good) (hd : d.data = data)
+    (h : (readBool q >>= Y) d = .ok (a, e)) :
+    ∃ b n, Y b n = .ok (a, e) ∧ bool data q (coderOf d) = (b, coderOf n) ∧ (coderOf n).good ∧ n.data = data := by
+  subst hd
+  simp only [bind, StateT.bind, Except.bind] at h
+  cases hr : readBool q d with
+  | error f => simp [hr] at h
+  | ok r =>
+    obtain ⟨b, n⟩ := r
+    simp only [hr] at h
+    have := bools d n q b hq g hr
+    exact ⟨b, n, h, this.1, this.2.1, this.2.2⟩
+
+theorem extra_ok {data : File} (probs : List Nat) {Y : Nat → Reader β} {d e : Decoder} {a : β} (hq : ∀ q ∈ probs, q < 256) (g : (coderOf d).good)
+    (hd : d.data = data) (h : (readBits probs >>= Y) d = .ok (a, e)) :
+    ∃ x n, Y x n = .ok (a, e) ∧ (∀ found, extra data probs found (coderOf d) = (found * 2 ^ probs.length + x, coderOf n)) ∧ (coderOf n).good ∧ n.data = data := by
+  induction probs generalizing Y d with
+  | nil => exact ⟨0, d, by simpa [readBits] using h, by simp [extra], g, hd⟩
+  | cons p rest ih =>
+    rw [readBits, bind_assoc] at h
+    obtain ⟨b, n, h, eq, g, hd⟩ := step_ok (hq p (by simp)) g hd h
+    rw [bind_assoc] at h
+    obtain ⟨x, n, h, all, g, hd⟩ := ih (fun q m => hq q (by simp [m])) g hd h
+    refine ⟨_, n, by simpa using h, ?_, g, hd⟩
+    intro found
+    simp only [extra, eq, all, List.length_cons, Nat.pow_succ]
+    congr 1
+    grind
+
+/-- `step` without the places: a level, or none -/
+def level (data : File) (p : Array Nat) (afterZero : Bool) (c : Coder) : Option Int × Coder :=
+  let (goesOn, c) := if afterZero then (true, c) else bool data p[0]! c
+  if !goesOn then (none, c)
+  else
+    let (isLevel, c) := bool data p[1]! c
+    if !isLevel then (some 0, c)
+    else
+      let (n, c) := size data p c
+      let (negative, c) := bool data 128 c
+      (some (if negative then -n else n), c)
+
+/-- What the definition does behind a token of a level that isn't 0 -/
+theorem value_ok {data : File} {base : Nat} (probs : List Nat) {d e : Decoder} {a : Option Int} (hq : ∀ q ∈ probs, q < 256) (some_base : 1 ≤ base)
+    (g : (coderOf d).good) (hd : d.data = data)
+    (h : (readBits probs >>= fun x => if base + x = 0 then pure (some 0) else flag >>= fun b => pure (some (if b then -((base + x : Nat) : Int) else ((base + x : Nat) : Int)))) d = .ok (a, e)) :
+    (let (x, c) := extra data probs 0 (coderOf d)
+     let (negative, c) := bool data 128 c
+     ((some (if negative then -((base + x : Nat) : Int) else ((base + x : Nat) : Int)) : Option Int), c)) = (a, coderOf e) ∧ (coderOf e).good ∧ e.data = data := by
+  obtain ⟨x, n, h, all, g, hd⟩ := extra_ok probs hq g hd h
+  rw [ite_eq_right (by omega)] at h
+  obtain ⟨b, n, h, eq, g, hd⟩ := step_ok (by omega) g hd h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  simp [all, eq, g, hd]
+
+theorem level_ok {data : File} {p : Array Nat} (hp : ∀ i : Nat, p[i]! < 256) {afterZero : Bool} {d e : Decoder} {a : Option Int} (g : (coderOf d).good) (hd : d.data = data)
+    (h : readLevel p afterZero d = .ok (a, e)) :
+    level data p afterZero (coderOf d) = (a, coderOf e) ∧ (coderOf e).good ∧ e.data = data := by
+  have rest : ∀ {d : Decoder}, (coderOf d).good → d.data = data →
+      (coeffTreeWithoutEob.read p >>= fun t => match t with
+        | .eob => pure none
+        | .value base extra => readBits extra >>= fun x => if base + x = 0 then pure (some 0) else flag >>= fun b => pure (some (if b then -((base + x : Nat) : Int) else ((base + x : Nat) : Int)))) d = .ok (a, e) →
+      level data p true (coderOf d) = (a, coderOf e) ∧ (coderOf e).good ∧ e.data = data := by
+    intro d g hd h
+    simp only [coeffTreeWithoutEob, Tree.read, bind_assoc] at h
+    obtain ⟨b1, n, h, e1, g, hd⟩ := step_ok (hp 1) g hd h
+    cases b1
+    · simp only [Bool.false_eq_true, ite_false, pure] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp [level, e1, g, hd]
+    simp only [ite_true, bind_assoc] at h
+    obtain ⟨b2, n, h, e2, g, hd⟩ := step_ok (hp 2) g hd h
+    cases b2
+    · simp only [Bool.false_eq_true, ite_false, pure_bind] at h
+      simp [level, size, *]
+      have v := value_ok [] (by simp) (by omega) g hd h
+      simp [extra] at v
+      exact v
+    simp only [ite_true, bind_assoc] at h
+    obtain ⟨b3, n, h, e3, g, hd⟩ := step_ok (hp 3) g hd h
+    cases b3
+    · simp only [Bool.false_eq_true, ite_false, bind_assoc] at h
+      obtain ⟨b4, n, h, e4, g, hd⟩ := step_ok (hp 4) g hd h
+      cases b4
+      · simp only [Bool.false_eq_true, ite_false, pure_bind] at h
+        simp [level, size, *]
+        have v := value_ok [] (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+      simp only [ite_true, bind_assoc] at h
+      obtain ⟨b5, n, h, e5, g, hd⟩ := step_ok (hp 5) g hd h
+      cases b5 <;> simp only [Bool.false_eq_true, ite_false, ite_true, pure_bind] at h
+      · simp [level, size, extra, *]
+        have v := value_ok [] (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+      · simp [level, size, extra, *]
+        have v := value_ok [] (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+    simp only [ite_true, bind_assoc] at h
+    obtain ⟨b6, n, h, e6, g, hd⟩ := step_ok (hp 6) g hd h
+    cases b6
+    · simp only [Bool.false_eq_true, ite_false, bind_assoc] at h
+      obtain ⟨b7, n, h, e7, g, hd⟩ := step_ok (hp 7) g hd h
+      cases b7 <;> simp only [Bool.false_eq_true, ite_false, ite_true, pure_bind] at h
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+    simp only [ite_true, bind_assoc] at h
+    obtain ⟨b8, n, h, e8, g, hd⟩ := step_ok (hp 8) g hd h
+    cases b8
+    · simp only [Bool.false_eq_true, ite_false, bind_assoc] at h
+      obtain ⟨b9, n, h, e9, g, hd⟩ := step_ok (hp 9) g hd h
+      cases b9 <;> simp only [Bool.false_eq_true, ite_false, ite_true, pure_bind] at h
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+    · simp only [ite_true, bind_assoc] at h
+      obtain ⟨b9, n, h, e9, g, hd⟩ := step_ok (hp 10) g hd h
+      cases b9 <;> simp only [Bool.false_eq_true, ite_false, ite_true, pure_bind] at h
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+      · simp [level, size, extra, *]
+        have v := value_ok _ (by simp) (by omega) g hd h
+        simp [extra] at v
+        exact v
+  unfold readLevel at h
+  cases afterZero
+  · simp only [Bool.false_eq_true, ite_false, coeffTree, Tree.read, bind_assoc] at h
+    obtain ⟨b, n, h, e0, g, hd⟩ := step_ok (hp 0) g hd h
+    cases b
+    · simp only [Bool.false_eq_true, ite_false, pure] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp [level, e0, g, hd]
+    · simp only [ite_true] at h
+      have := rest g hd h
+      simpa [level, e0] using this
+  · simp only [ite_true] at h
+    exact rest g hd h
+
+theorem after_step (probs : Array (Array (Array Nat))) (data : File) (s : State) (n : Nat) :
+    after probs data s (n + 1) = after probs data (step probs data s) n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [after, ih, after]
+
+theorem after_end (probs : Array (Array (Array Nat))) (data : File) (s : State) (h : s.status = .complete) (n : Nat) : after probs data s n = s := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [after, ih, step, ite_eq_left (by simp [h])]
+
+/-- `step` with `level` -/
+theorem step_level (probs : Array (Array (Array Nat))) (data : File) (s : State) (h : s.status = .running) (less : s.place < 16) :
+    step probs data s = match level data probs[coeffBands[s.place]!]![s.context]! s.afterZero s.coder with
+      | (none, c) => { s with status := .complete, coder := c }
+      | (some x, c) => { s with
+          coder := c, place := s.place + 1, context := min x.natAbs 2, afterZero := x = 0
+          levels := if x = 0 then s.levels else set s.levels zigzag[s.place]! x } := by
+  have sizes : ∀ c, 1 ≤ (size data probs[coeffBands[s.place]!]![s.context]! c).1 := by
+    intro c
+    unfold size
+    repeat' split
+    all_goals simp_all
+    all_goals omega
+  rw [step, ite_eq_right (by simp [h]), ite_eq_right (by omega)]
+  unfold level
+  simp only
+  generalize (if s.afterZero = true then (true, s.coder) else bool data probs[coeffBands[s.place]!]![s.context]![0]! s.coder) = r
+  obtain ⟨goesOn, c⟩ := r
+  cases goesOn
+  · rfl
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+  generalize bool data probs[coeffBands[s.place]!]![s.context]![1]! c = r
+  obtain ⟨isLevel, c⟩ := r
+  cases isLevel
+  · simp
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false]
+  have := sizes c
+  generalize size data probs[coeffBands[s.place]!]![s.context]! c = r at this ⊢
+  obtain ⟨n, c⟩ := r
+  simp only at this ⊢
+  generalize bool data 128 c = r
+  obtain ⟨negative, c⟩ := r
+  cases negative
+  · have zero : (n : Int) ≠ 0 := by omega
+    simp [show n ≠ 0 by omega]
+  · have zero : -(n : Int) ≠ 0 := by omega
+    simp [zero]
+
+theorem zigzag_inj : ∀ i, i < 16 → ∀ j, j < 16 → zigzag[i]! = zigzag[j]! → i = j := by decide
+
+theorem levels_ok {probs : Array (Array (Array Nat))} (hp : small probs) {data : File} (n : Nat) (hn : n ≤ 16) {context : Nat} {afterZero : Bool} {d e : Decoder} {levels : Levels}
+    (g : (coderOf d).good) (hd : d.data = data) (h : readLevels probs n context afterZero d = .ok (levels, e)) (s : State)
+    (running : s.status = .running) (coder : s.coder = coderOf d) (place : s.place = 16 - n) (hc : s.context = context) (hz : s.afterZero = afterZero)
+    (rest : ∀ j, s.place ≤ j → j < 16 → s.levels zigzag[j]! = 0) :
+    let t := after probs data s (n + 1)
+    t.status = .complete ∧ t.coder = coderOf e ∧ (coderOf e).good ∧ e.data = data ∧ t.place = s.place + levels.length ∧
+      ∀ j, j < 16 → t.levels zigzag[j]! = if j < s.place then s.levels zigzag[j]! else levels.getD (j - s.place) 0 := by
+  induction n generalizing context afterZero d levels s with
+  | zero =>
+    cases afterZero
+    · simp only [readLevels, rule, Bool.not_false, ite_true, bind, StateT.bind, Except.bind, liftM, monadLift, MonadLift.monadLift, StateT.lift, pure, StateT.pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have : step probs data s = { s with status := .complete } := by
+        rw [step, ite_eq_right (by simp [running]), ite_eq_left (by omega)]
+        simp [hz]
+      simp only [after, this]
+      refine ⟨by simp, coder, g, hd, by simp, fun j hj => ?_⟩
+      rw [ite_eq_left (by omega)]
+    · simp [readLevels, rule, bind, StateT.bind, Except.bind, liftM, monadLift, MonadLift.monadLift, StateT.lift] at h
+  | succ n ih =>
+    rw [readLevels] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    have index : 15 - n = s.place := by omega
+    rw [index] at h
+    cases hl : readLevel probs[coeffBands[s.place]!]![context]! afterZero d with
+    | error f => simp [hl] at h
+    | ok r =>
+      obtain ⟨x, m⟩ := r
+      simp only [hl] at h
+      have one := level_ok (fun i => hp _ _ i) g hd hl
+      have go := step_level probs data s running (by omega)
+      rw [hc, hz, coder, one.1] at go
+      rw [after_step]
+      cases x with
+      | none =>
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only at go
+        rw [go, after_end _ _ _ rfl]
+        refine ⟨rfl, rfl, one.2.1, one.2.2, by simp, fun j hj => ?_⟩
+        by_cases less : j < s.place
+        · simp [less]
+        · simpa [less] using rest j (by omega) hj
+      | some x =>
+        simp only [StateT.bind, bind, Except.bind] at h go
+        cases hr : readLevels probs n (min x.natAbs 2) (decide (x = 0)) m with
+        | error f => simp [hr] at h
+        | ok r =>
+          obtain ⟨others, o⟩ := r
+          simp only [hr, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          have next := ih (by omega) one.2.1 one.2.2 hr (step probs data s) (by rw [go]; exact running) (by rw [go]) (by rw [go]; simp only; omega) (by rw [go]) (by rw [go]) (by
+            intro j h1 h2
+            rw [go] at h1 ⊢
+            simp only at h1 ⊢
+            have other : zigzag[j]! ≠ zigzag[s.place]! := fun same => by
+              have := zigzag_inj j h2 s.place (by omega) same
+              omega
+            split
+            · exact rest j (by omega) h2
+            · simpa [set, other] using rest j (by omega) h2)
+          refine ⟨next.1, next.2.1, next.2.2.1, next.2.2.2.1, ?_, fun j hj => ?_⟩
+          · rw [next.2.2.2.2.1, go]; simp only [List.length_cons]; omega
+          · rw [next.2.2.2.2.2 j hj, go]
+            simp only
+            by_cases less : j < s.place
+            · have other : zigzag[j]! ≠ zigzag[s.place]! := fun same => by
+                have := zigzag_inj j hj s.place (by omega) same
+                omega
+              rw [ite_eq_left (by omega), ite_eq_left less]
+              split
+              · rfl
+              · simp [set, other]
+            · by_cases same : j = s.place
+              · subst same
+                rw [ite_eq_left (show s.place < s.place + 1 by omega), ite_eq_right (show ¬s.place < s.place by omega)]
+                simp only [Nat.sub_self, List.getD_cons_zero]
+                split
+                · next zero => rw [rest _ (by omega) hj, zero]
+                · simp [set]
+              · rw [ite_eq_right (by omega), ite_eq_right (by omega), show j - s.place = (j - (s.place + 1)) + 1 by omega, List.getD_cons_succ]
+
+theorem place_found : ∀ i, i < 16 → ∃ j, j < 16 ∧ zigzag[j]! = i ∧ (List.range 16).find? (zigzag[·]! = i) = some j := by decide
+
+theorem blocks_right : Blocks := by
+  intro probs d e first context levels hp g hf _ h
+  have := levels_ok hp (16 - first) (by omega) g rfl h (begin (coderOf d) first context) rfl rfl (by simp [begin]; omega) rfl rfl (by simp [begin])
+  obtain ⟨status, coder, good, same, place, found⟩ := this
+  have enough : after probs d.data (begin (coderOf d) first context) 17 = after probs d.data (begin (coderOf d) first context) (16 - first + 1) := by
+    have : first = 0 ∨ first = 1 := by omega
+    rcases this with rfl | rfl
+    · rfl
+    · exact (congrArg (step probs d.data) rfl).trans (by rw [step, ite_eq_left (by simp [status])])
+  simp only [enough]
+  refine ⟨status, coder, good, same, place, fun i hi => ?_⟩
+  obtain ⟨j, hj, rfl, at_j⟩ := place_found i hi
+  rw [found j hj, placed, at_j]
+  simp [begin]
+
+/- ---- Proofs: a macroblock ---- -/
+
+/-- The levels in these arrays, or none outside of the frame -/
+def outside (squares : Option (Array Levels)) (k : Nat) : Levels := (squares.map (·[k]!)).getD []
+
+theorem get_push (known : Array Levels) (x : Levels) (i : Nat) :
+    (known.push x)[i]! = if i = known.size then x else known[i]! := by
+  by_cases last : i = known.size
+  · simp [last]
+  · simp [last, getElem!_def, Array.getElem?_push]
+
+/-- What is known after the first blocks of a plane: the program has the same levels as the definition, and all other blocks
+    are as before. -/
+structure Plane (first base m : Nat) (known : Array Levels) (before now : Found) : Prop where
+  complete : now.status = .complete
+  size : known.size = m
+  full : ∀ i, i < m → now.full (base + i) = !known[i]!.isEmpty
+  levels : ∀ i, i < m → ∀ k, k < 16 → now.levels (base + i) k = placed first known[i]! k
+  others : ∀ j, (j < base ∨ base + m ≤ j) → now.full j = before.full j ∧ now.levels j = before.levels j
+
+/-- One block, if the definition reads the levels of the same one -/
+theorem block_ok {probs : Array (Array (Array (Array Nat)))} (hp : ∀ k : Nat, small probs[k]!) {data : File} {hasY2 : Bool} {above left : Nat → Bool} {f : Found} {i first : Nat}
+    (status : f.status = .complete) (there : ¬(i = 0 ∧ (!hasY2) = true)) (hf : (if hasY2 = true ∧ 1 ≤ i ∧ i < 17 then 1 else 0) = first) {a l : Levels}
+    (ha : (if (blockAbove i).1 then f.full else above) (blockAbove i).2 = !a.isEmpty) (hl : (if (blockLeft i).1 then f.full else left) (blockLeft i).2 = !l.isEmpty)
+    {d e : Decoder} {levels : Levels} (g : (coderOf d).good) (hd : d.data = data) (coder : f.coder = coderOf d)
+    (h : readLevels probs[kindOf hasY2 i]! (16 - first) (firstContext a l) false d = .ok (levels, e)) :
+    let t := block probs data hasY2 above left f i
+    t.status = .complete ∧ t.coder = coderOf e ∧ (coderOf e).good ∧ e.data = data ∧ t.full i = !levels.isEmpty ∧ (∀ k, k < 16 → t.levels i k = placed first levels k) ∧
+      ∀ j, j ≠ i → t.full j = f.full j ∧ t.levels j = f.levels j := by
+  subst hd
+  have small_first : first ≤ 1 := by rw [← hf]; split <;> omega
+  have context : firstContext a l ≤ 2 := by
+    unfold firstContext
+    cases a.isEmpty <;> cases l.isEmpty <;> decide
+  have r := blocks_right probs[kindOf hasY2 i]! d e first (firstContext a l) levels (hp _) g small_first context h
+  simp only at r
+  obtain ⟨r1, r2, r3, r4, r5, r6⟩ := r
+  have same : ((if (blockAbove i).1 then f.full else above) (blockAbove i).2).toNat + ((if (blockLeft i).1 then f.full else left) (blockLeft i).2).toNat = firstContext a l := by
+    rw [ha, hl]; rfl
+  unfold block
+  rw [ite_eq_right (by simp [status] at there ⊢; exact there)]
+  simp only [hf, same, coder]
+  refine ⟨r1, r2, r3, r4, ?_, ?_, ?_⟩
+  · simp only [ite_true, r5]
+    cases levels <;> simp
+  · intro k hk
+    simpa using r6 k hk
+  · intro j hj
+    simp [hj]
+
+theorem plane_ok {probs : Array (Array (Array (Array Nat)))} (hp : ∀ k : Nat, small probs[k]!) {data : File} {hasY2 : Bool} {above left : Nat → Bool} {q : Array (Array (Array Nat))}
+    {base n first : Nat} {aboves lefts : Option (Array Levels)} (hb : 1 ≤ base) (hn : 1 ≤ n)
+    (kind : ∀ i, i < n * n → probs[kindOf hasY2 (base + i)]! = q) (start : ∀ i, i < n * n → (if hasY2 = true ∧ 1 ≤ base + i ∧ base + i < 17 then 1 else 0) = first)
+    (up : ∀ i, i < n * n → blockAbove (base + i) = if i < n then (false, base + (i + n * (n - 1))) else (true, base + (i - n)))
+    (side : ∀ i, i < n * n → blockLeft (base + i) = if i % n = 0 then (false, base + (i + n - 1)) else (true, base + (i - 1)))
+    (hA : ∀ i, i < n * n → above (base + i) = !(outside aboves i).isEmpty) (hL : ∀ i, i < n * n → left (base + i) = !(outside lefts i).isEmpty)
+    {f : Found} (status : f.status = .complete) {d : Decoder} (g : (coderOf d).good) (hd : d.data = data) (coder : f.coder = coderOf d) (m : Nat) (hm : m ≤ n * n)
+    {e : Decoder} {known : Array Levels}
+    (h : ((List.range m).foldlM (init := (#[] : Array Levels)) (fun known i => do
+      return known.push (← readLevels q (16 - first) (firstContext (if i < n then outside aboves (i + n * (n - 1)) else known[i - n]!) (if i % n = 0 then outside lefts (i + n - 1) else known[i - 1]!)) false)) : Reader (Array Levels)) d = .ok (known, e)) :
+    let t := (List.range m).foldl (fun f i => block probs data hasY2 above left f (base + i)) f
+    Plane first base m known f t ∧ t.coder = coderOf e ∧ (coderOf e).good ∧ e.data = data := by
+  induction m generalizing known e with
+  | zero =>
+    simp only [List.range_zero, List.foldlM_nil, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨⟨status, rfl, by simp, by simp, fun _ _ => ⟨rfl, rfl⟩⟩, coder, g, hd⟩
+  | succ m ih =>
+    rw [List.range_succ, List.foldlM_append] at h
+    simp only [bind, StateT.bind, Except.bind] at h
+    split at h
+    · simp at h
+    next r hr =>
+    obtain ⟨old, o⟩ := r
+    obtain ⟨p, coder2, g2, hd2⟩ := ih (by omega) hr
+    simp only [List.foldlM_cons, List.foldlM_nil, bind, StateT.bind, Except.bind] at h
+    split at h
+    · simp at h
+    next r hr2 =>
+    split at hr2
+    · simp at hr2
+    next r3 hr3 =>
+    obtain ⟨levels, o2⟩ := r3
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr2
+    subst hr2
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [List.range_succ, List.foldl_append]
+    simp only [List.foldl_cons, List.foldl_nil]
+    generalize (List.range m).foldl (fun f i => block probs data hasY2 above left f (base + i)) f = now at p coder2 ⊢
+    rw [← kind m (by omega)] at hr3
+    have ha : (if (blockAbove (base + m)).1 then now.full else above) (blockAbove (base + m)).2 =
+        !(if m < n then outside aboves (m + n * (n - 1)) else old[m - n]!).isEmpty := by
+      rw [up m (by omega)]
+      by_cases top : m < n
+      · have : m + n * (n - 1) < n * n := by
+          obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+          simp only [Nat.add_sub_cancel, Nat.mul_add, Nat.mul_one]
+          omega
+        simpa [top] using hA _ this
+      · simpa [top] using p.full (m - n) (by omega)
+    have hl : (if (blockLeft (base + m)).1 then now.full else left) (blockLeft (base + m)).2 =
+        !(if m % n = 0 then outside lefts (m + n - 1) else old[m - 1]!).isEmpty := by
+      rw [side m (by omega)]
+      by_cases edge : m % n = 0
+      · have : m + n - 1 < n * n := by
+          obtain ⟨k, rfl⟩ := Nat.dvd_of_mod_eq_zero edge
+          have : k < n := by
+            have : n * k < n * n := by omega
+            exact Nat.lt_of_mul_lt_mul_left this
+          have : n * (k + 1) ≤ n * n := Nat.mul_le_mul_left n this
+          rw [Nat.mul_add] at this
+          omega
+        simpa [edge] using hL _ this
+      · have : m ≠ 0 := fun zero => edge (by simp [zero])
+        simpa [edge] using p.full (m - 1) (by omega)
+    have b := block_ok hp p.complete (by omega) (start m (by omega)) ha hl g2 hd2 coder2 hr3
+    simp only at b
+    obtain ⟨b1, b2, b3, b4, b5, b6, b7⟩ := b
+    refine ⟨⟨b1, by simp [p.size], ?_, ?_, ?_⟩, b2, b3, b4⟩
+    · intro i hi
+      rw [get_push, p.size]
+      by_cases last : i = m
+      · subst last; simpa using b5
+      · rw [(b7 (base + i) (by omega)).1, p.full i (by omega)]; simp [last]
+    · intro i hi k hk
+      rw [get_push, p.size]
+      by_cases last : i = m
+      · subst last; simpa using b6 k hk
+      · rw [(b7 (base + i) (by omega)).2, p.levels i (by omega) k hk]; simp [last]
+    · intro j hj
+      have := b7 j (by omega)
+      have old := p.others j (by omega)
+      exact ⟨this.1.trans old.1, this.2.trans old.2⟩
+
+theorem placed_none (first k : Nat) : placed first [] k = 0 := by
+  unfold placed
+  cases (List.range 16).find? (zigzag[·]! = k) <;> simp
+
+theorem full_y (r : Option Residue) (y2 : Levels) (i : Nat) (h : i < 16) : fullIn r y2 (1 + i) = !(outside (r.map (·.y)) i).isEmpty := by
+  cases r <;> simp [fullIn, Residue.block, outside, Residue.empty, show 1 + i < 17 by omega, show 1 + i - 1 = i by omega, h]
+
+theorem full_u (r : Option Residue) (y2 : Levels) (i : Nat) (h : i < 4) : fullIn r y2 (17 + i) = !(outside (r.map (·.u)) i).isEmpty := by
+  cases r <;> simp [fullIn, Residue.block, outside, Residue.empty, show ¬17 + i < 17 by omega, show 17 + i < 21 by omega, show 17 + i - 17 = i by omega, h]
+
+theorem full_v (r : Option Residue) (y2 : Levels) (i : Nat) (h : i < 4) : fullIn r y2 (21 + i) = !(outside (r.map (·.v)) i).isEmpty := by
+  cases r <;> simp [fullIn, Residue.block, outside, Residue.empty, show ¬21 + i < 17 by omega, show ¬21 + i < 21 by omega, show 21 + i - 21 = i by omega, h]
+
+theorem all_blocks : List.range 25 = 0 :: ((List.range 16).map (1 + ·) ++ (List.range 4).map (17 + ·) ++ (List.range 4).map (21 + ·)) := by decide
+
+theorem macroblocks_right : Macroblocks := by
+  intro probs d e hasY2 above left aboveY2 leftY2 r hp g h
+  generalize same : d.data = data
+  unfold residualData at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  split at h
+  · simp at h
+  next r0 h0 =>
+  obtain ⟨y2, d0⟩ := r0
+  simp only at h
+  split at h
+  · simp at h
+  next r1 h1 =>
+  obtain ⟨y, d1⟩ := r1
+  simp only at h
+  split at h
+  · simp at h
+  next r2 h2 =>
+  obtain ⟨u, d2⟩ := r2
+  simp only at h
+  split at h
+  · simp at h
+  next r3 h3 =>
+  obtain ⟨v, d3⟩ := r3
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  unfold blocks
+  rw [all_blocks]
+  simp only [List.foldl_cons, List.foldl_append, List.foldl_map]
+  -- Y2
+  have first : let t := block probs data hasY2 (fullIn above aboveY2) (fullIn left leftY2) { status := .complete, coder := coderOf d, full := fun _ => false, levels := fun _ _ => 0 } 0
+      t.status = .complete ∧ t.coder = coderOf d0 ∧ (coderOf d0).good ∧ d0.data = data ∧ t.full 0 = !(y2.getD []).isEmpty ∧ ∀ k, k < 16 → t.levels 0 k = placed 0 (y2.getD []) k := by
+    cases hasY2
+    · simp only [given, Bool.false_eq_true, ite_false, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨rfl, rfl⟩ := h0
+      simp [block, placed_none, g, same]
+    · simp only [given, ite_true, Functor.map, StateT.map, bind, Except.bind] at h0
+      split at h0
+      · simp at h0
+      next r hr =>
+      obtain ⟨levels, o⟩ := r
+      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨rfl, rfl⟩ := h0
+      have := block_ok (i := 0) (first := 0) (above := fullIn above aboveY2) (left := fullIn left leftY2) (hasY2 := true) (a := aboveY2) (l := leftY2)
+        (f := { status := .complete, coder := coderOf d, full := fun _ => false, levels := fun _ _ => 0 }) hp rfl (by simp) (by simp) rfl rfl g same rfl hr
+      exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1, this.2.2.2.2.1, this.2.2.2.2.2.1⟩
+  generalize block probs data hasY2 (fullIn above aboveY2) (fullIn left leftY2) _ 0 = f0 at first ⊢
+  obtain ⟨s0, c0, g0, e0, full0, levels0⟩ := first
+  -- Y
+  have p1 := plane_ok (above := fullIn above aboveY2) (left := fullIn left leftY2) (hasY2 := hasY2) (base := 1) (n := 4) (first := if hasY2 then 1 else 0) (q := probs[if hasY2 then 0 else 3]!)
+    (aboves := above.map (·.y)) (lefts := left.map (·.y)) hp (by omega) (by omega) (by intro i hi; simp [kindOf, show ¬17 ≤ 1 + i by omega])
+    (by intro i hi; simp [show 1 + i < 17 by omega]) (by decide) (by decide) (full_y above aboveY2) (full_y left leftY2) s0 g0 e0 c0 (4 * 4) (by omega) h1
+  simp only at p1
+  generalize (List.range 16).foldl _ f0 = f1 at p1 ⊢
+  obtain ⟨p1, c1, g1, e1⟩ := p1
+  -- U
+  have p2 := plane_ok (above := fullIn above aboveY2) (left := fullIn left leftY2) (hasY2 := hasY2) (base := 17) (n := 2) (first := 0) (q := probs[2]!)
+    (aboves := above.map (·.u)) (lefts := left.map (·.u)) hp (by omega) (by omega) (by intro i hi; simp [kindOf])
+    (by intro i hi; simp) (by decide) (by decide) (full_u above aboveY2) (full_u left leftY2) p1.complete g1 e1 c1 (2 * 2) (by omega) h2
+  simp only at p2
+  generalize (List.range 4).foldl _ f1 = f2 at p2 ⊢
+  obtain ⟨p2, c2, g2, e2⟩ := p2
+  -- V
+  have p3 := plane_ok (above := fullIn above aboveY2) (left := fullIn left leftY2) (hasY2 := hasY2) (base := 21) (n := 2) (first := 0) (q := probs[2]!)
+    (aboves := above.map (·.v)) (lefts := left.map (·.v)) hp (by omega) (by omega) (by intro i hi; simp [kindOf, show 17 ≤ 21 + i by omega])
+    (by intro i hi; simp [show ¬21 + i < 17 by omega]) (by decide) (by decide) (full_v above aboveY2) (full_v left leftY2) p2.complete g2 e2 c2 (2 * 2) (by omega) h3
+  simp only at p3
+  generalize (List.range 4).foldl _ f2 = f3 at p3 ⊢
+  obtain ⟨p3, c3, g3, e3⟩ := p3
+  refine ⟨p3.complete, c3, g3, e3, ?_⟩
+  intro i hi
+  have parts : i = 0 ∨ (∃ k, k < 16 ∧ i = 1 + k) ∨ (∃ k, k < 4 ∧ i = 17 + k) ∨ ∃ k, k < 4 ∧ i = 21 + k := by
+    by_cases a : i = 0
+    · exact .inl a
+    by_cases b : i < 17
+    · exact .inr (.inl ⟨i - 1, by omega, by omega⟩)
+    by_cases c : i < 21
+    · exact .inr (.inr (.inl ⟨i - 17, by omega, by omega⟩))
+    · exact .inr (.inr (.inr ⟨i - 21, by omega, by omega⟩))
+  rcases parts with rfl | ⟨k, hk, rfl⟩ | ⟨k, hk, rfl⟩ | ⟨k, hk, rfl⟩
+  · rw [(p3.others 0 (by omega)).1, (p2.others 0 (by omega)).1, (p1.others 0 (by omega)).1, (p3.others 0 (by omega)).2, (p2.others 0 (by omega)).2, (p1.others 0 (by omega)).2]
+    exact ⟨by simpa [Residue.block] using full0, fun k hk => by simpa [Residue.block] using levels0 k hk⟩
+  · rw [(p3.others _ (by omega)).1, (p2.others _ (by omega)).1, (p3.others _ (by omega)).2, (p2.others _ (by omega)).2]
+    refine ⟨?_, fun j hj => ?_⟩
+    · simpa [Residue.block, show 1 + k ≠ 0 by omega, show 1 + k < 17 by omega] using p1.full k hk
+    · simpa [Residue.block, show 1 + k ≠ 0 by omega, show 1 + k < 17 by omega] using p1.levels k hk j hj
+  · rw [(p3.others _ (by omega)).1, (p3.others _ (by omega)).2]
+    refine ⟨?_, fun j hj => ?_⟩
+    · simpa [Residue.block, show 17 + k ≠ 0 by omega, show ¬17 + k < 17 by omega, show 17 + k < 21 by omega] using p2.full k hk
+    · simpa [Residue.block, show 17 + k ≠ 0 by omega, show ¬17 + k < 17 by omega, show 17 + k < 21 by omega] using p2.levels k hk j hj
+  · refine ⟨?_, fun j hj => ?_⟩
+    · simpa [Residue.block, show 21 + k ≠ 0 by omega, show ¬21 + k < 17 by omega, show ¬21 + k < 21 by omega] using p3.full k hk
+    · simpa [Residue.block, show 21 + k ≠ 0 by omega, show ¬21 + k < 17 by omega, show ¬21 + k < 21 by omega] using p3.levels k hk j hj
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.bools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms bools
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.words' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms words
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.filled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms filled
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.blocks_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms blocks_right
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.macroblocks_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms macroblocks_right
 
 /- ---- Examples ---- -/
 
