@@ -822,6 +822,41 @@ PROMISE(needs(object(p, 4 * sizeof(int)) && (NEGATIVE ? n < 0 && n >= -4 : n >= 
 	return p[n < 0 ? -n - 1 : n];
 }
 
+/* Only one of these parts has the check that fails, */
+/* Proof: parts 3 */
+int
+bad_part(const int *p, int i)
+PROMISE(needs(i >= 0 && i < 4 && object(p, 4 * sizeof(int))) writes() gives(returned == p[i]) gives(returned == p[0]))
+{
+	return p[i];
+}
+
+/* also with z3, */
+/* Proof: z3; parts 2 */
+int
+bad_part_alone(const int *p, int i)
+PROMISE(needs(i >= 0 && i <= 4 && object(p, 4 * sizeof(int))) writes() gives(returned == 1 + i))
+{
+	return table[i];
+}
+
+/* and only one notices that nothing gets to the end. */
+/* Proof: parts 3 */
+int
+bad_part_end(int i)
+PROMISE(needs(i > 3 && i < 4) writes() gives(returned == i))
+{
+	return table[i];
+}
+
+/* Proof: parts 3 */
+int
+good_part(const int *p, int i)
+PROMISE(needs(i >= 0 && i < 4 && object(p, 4 * sizeof(int))) writes() gives(returned == p[i]))
+{
+	return p[i];
+}
+
 /* The last byte is behind the object. */
 /* Proof: any-loads */
 int

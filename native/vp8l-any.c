@@ -1574,7 +1574,7 @@ PROMISE(
 }
 
 /* What is left of a row of tiles, which begins with this one. The result is
- * whether they are opaque. */
+ * whether they are opaque. Proof: parts 2 */
 STEP int
 predict_band(const Photo *s, int ty, int first, int rows, uint32_t *to)
 PROMISE(
@@ -1997,7 +1997,8 @@ typedef struct {
 
 /* Write the rows of a photo, as long as there surely is room. The values of one
  * with calm tiles are known, others are predicted here in bands. The result is
- * 0, NO_ROOM, NOT_OPAQUE, or an HTTP status. */
+ * 0, NO_ROOM, NOT_OPAQUE, or an HTTP status.
+ * Proof: parts 2 */
 static int
 write_photo_rows(const Photo *s, int opaque, const uint32_t *values, uint32_t *band, const uint64_t *table, const Item *items, size_t count,
 	const Noisy *tables, size_t n, uint8_t *out, size_t room, Progress *g)

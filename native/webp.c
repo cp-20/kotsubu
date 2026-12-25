@@ -321,7 +321,8 @@ PROMISE(
 }
 
 /* Then code its alpha, which doesn't need the pixels. hidden is the same as
- * for the colors. With search, this takes more time and less space. */
+ * for the colors. With search, this takes more time and less space.
+ * Proof: parts 2 */
 static int
 lossy_alpha(Lossy *l, const uint8_t *hidden, int w, int h, int search)
 PROMISE(
@@ -965,7 +966,8 @@ copy_opaque(uint32_t *dst, const uint32_t *src, int none)
 /* Copy the pixels of a rectangle for a frame which covers the last one. Its
  * transparent pixels keep what is there: all of an unchanged macroblock, and
  * those which are not opaque in others. Returns how many macroblocks are
- * only hidden by this, or -1 if a pixel has to become transparent. */
+ * only hidden by this, or -1 if a pixel has to become transparent.
+ * Proof: parts 2 */
 STEP int
 copy_visible(const uint32_t *frame, int w, int h, Rect r, const uint16_t *marks, uint8_t *hidden, uint32_t *dst)
 PROMISE(
@@ -1972,7 +1974,7 @@ leave_frame(Movie *m, const Picked *p)
 	m->frames++;
 }
 
-/* Prepare for the canvas after this frame. */
+/* Prepare for the canvas after this frame. Proof: parts 2 */
 static void
 finish_picked(Movie *m, const Image *img, const Picked *p, int changed)
 PROMISE(
@@ -2146,6 +2148,7 @@ PROMISE(
 	check_movie(m);
 }
 
+/* Proof: parts 2 */
 static int
 add_planes(Movie *m, const Image *img, const Vp8Planes *planes, const Picked *p)
 PROMISE(

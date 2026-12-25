@@ -659,7 +659,7 @@ PROMISE(
 }
 
 /* Add up the differences of n MCUs from x on. The sums are the first
- * coefficients. */
+ * coefficients. Proof: parts 2 */
 INLINE void
 store_firsts(const Scan *s, uint32_t *sums, int16_t *changes, int x, int n)
 PROMISE(
@@ -2387,7 +2387,7 @@ PROMISE(
 
 /* Take over all rows that they find. Each one becomes a part of the result at
  * once.
- * Proof: cases FOR_PLANES */
+ * Proof: cases FOR_PLANES; parts 2 */
 static void
 lanes_follow(JpegReader *r, Scan *s, Image *img, LanePlace *a)
 PROMISE(
@@ -2460,7 +2460,7 @@ PROMISE(
 }
 
 /* Read the only scan of a file.
- * Proof: cases FOR_PLANES */
+ * Proof: cases FOR_PLANES; parts 2 */
 static int
 read_picture(JpegReader *r, Scan *s, Image *img)
 PROMISE(

@@ -1197,7 +1197,7 @@ PROMISE(needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS) writes())
 	return blocks % (int) lanes.parts == 0;
 }
 
-/* Whether a lane has come to a block of the next piece */
+/* Whether a lane has come to a block of the next piece. Proof: parts 2 */
 static void
 lane_meets(int i)
 PROMISE(FOR_LANE(i))

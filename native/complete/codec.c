@@ -765,7 +765,7 @@ PROMISE(FLOW(f, 0, 0, 0, 0, f->gif != NULL, f->ready) writes())
 #ifndef PNG_STAGE
 #define PNG_STAGE ((f->png != NULL) + PNG_IN_PIXELS(f))
 #endif
-/* Proof: cases PNG_STAGE:3 */
+/* Proof: cases PNG_STAGE:3; parts 2 */
 static void
 push_png(Flow *f)
 PROMISE(
@@ -843,7 +843,8 @@ PROMISE(
 }
 
 /* Go on with so many bytes that were written to where flow_reserve() said. Returns the number
- * of rows or frames so far, or -1 if the file has to be read as a whole. */
+ * of rows or frames so far, or -1 if the file has to be read as a whole.
+ * Proof: parts 4 */
 EMSCRIPTEN_KEEPALIVE
 int
 flow_push(Flow *f, size_t size)

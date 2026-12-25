@@ -43,6 +43,8 @@
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
 //   which kind they are for.
+// - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
+//   several minutes, if no small part of them is to blame.
 // - "conversions" also proves that numbers fit where the function converts them to integers. In
 //   svg/, only functions with this option may convert numbers with a fractional part.
 // - "trusted" takes the promise without a proof. It is for tiny functions with a fact that CBMC
@@ -77,11 +79,12 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // The results of earlier runs count as long as the same program gets the same options. A higher number makes them worthless. That is necessary if this
-// file has believed something wrong. The results for faults.c only count for exactly this prover, so that it finds the faults itself after each change.
+// file has believed something wrong, and if "parts" divides the checks in another way. The results for faults.c only count for exactly this prover, so
+// that it finds the faults itself after each change.
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "conversions", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -361,12 +364,12 @@ function failures(text) {
 
 /** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed,
  *  and "large" that it needs more memory. */
-async function prove({ unit, name, title, only }, { limit = Number(options.limit), memory = most } = {}) {
-    const wrong = unit.unchecked(name), folder = join(work, slug(title));
-    return wrong ? { good: false, text: wrong, seconds: 0 } : alone(folder, () => proveIn(folder, unit, name, only, { folder, limit, memory }));
+async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
+    const wrong = proof.unit.unchecked(proof.name), folder = join(work, slug(proof.title));
+    return wrong ? { good: false, text: wrong, seconds: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
 }
 
-async function proveIn(folder, unit, name, only, limits) {
+async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
     const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, ...more });
     const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).` : large ? `It needs more than ${limits.memory} GB (--memory).` : text.slice(-3000), { broken: true, large });
@@ -378,7 +381,7 @@ async function proveIn(folder, unit, name, only, limits) {
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
     const macros = [...only ? [only] : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
-    const harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`;
+    const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises)}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
     for (const { path, source } of libraries) {
@@ -406,7 +409,7 @@ async function proveIn(folder, unit, name, only, limits) {
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
-        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command])).digest("hex"), kept = join(folder, "proven");
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
         const before = readFileSync(place, "utf8"), [old, seconds, verdict, ...lines] = before.split("\n");
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
@@ -444,13 +447,16 @@ async function proveIn(folder, unit, name, only, limits) {
         const { text } = await solve("--property", options.trace, "--trace", "--trace-show-function-calls");
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
-    // Together, all promises about a large table can need more than 20 GB with z3. So it proves one after the other, and then everything else.
+    // What the solver gets at the same time, usually all checks. Together, all promises about a large table can need more than 20 GB with z3. So it proves
+    // one after the other, and then everything else.
     let groups = [[]];
-    if ("z3" in extra) {
+    if ("z3" in extra || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
-        if (done.code || !all.length) return failed(done);
-        const alone = all.filter(check => /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check));
-        groups = [...alone.map(check => [check]), all.filter(check => !alone.includes(check))];
+        if (done.code || !all.includes(reach)) return failed(done);
+        const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = all.filter(check => !single(check));
+        // Neighbors have much in common. So each part has checks that follow each other.
+        groups = [...all.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
+        if (!("z3" in extra)) groups = [groups.flat()];
     }
     const found = [];
     let right = 0;
@@ -464,19 +470,21 @@ async function proveIn(folder, unit, name, only, limits) {
     }
     // One check has to fail: it says that nothing gets to the end.
     const wrong = found.filter(f => f.meaning !== end);
-    if (!found.length) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
+    if (!found.length && (parts === 1 || groups.flat().includes(reach))) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
     if (!wrong.length) return definite(true, `${right} checks`);
     const example = `How this can happen: node native/proofs/memory/prove.mjs --trace ${wrong[0].check} ${name}`;
     return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };
 }
 
-/** Do this with the title of each proof of these functions. With "cases", a function has several of them. */
+/** The proofs of these functions. With "cases" and "parts", one has several of them. */
 const proofs = jobs => jobs.flatMap(job => {
-    const cases = (job.unit.options(job.name).cases ?? []).flatMap(c => {
+    const { cases = [], parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
+    const kinds = cases.flatMap(c => {
         const [x, count = 2] = c.split(":");
         return Array.from({ length: Number(count) }, (_, i) => `${x}=${count - 1 - i}`);
     });
-    return cases.length ? cases.map(only => ({ ...job, only, title: `${job.title} ${only}` })) : [{ ...job, only: "" }];
+    return (kinds.length ? kinds : [""]).flatMap(only => Array.from({ length: parts }, (_, i) =>
+        ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
 
 /** The proofs of one part of --shard, the longest ones first. slow.txt has all that take more than half a minute, and shares them out by their time. The name of
