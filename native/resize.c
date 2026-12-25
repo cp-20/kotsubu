@@ -859,11 +859,38 @@ PROMISE(
 	f->fed = all;
 }
 
-/* Reduce the columns of a source row, and keep that. */
-static void
-keep_source_row(Filter *f, const uint8_t *row)
+/* Is a row the same as the next one, `step` bytes behind it? Photos differ in the first pixels. */
+static int
+same_row(const uint8_t *last, size_t step, int w)
 PROMISE(
-	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && FILTER_KEPT(f) && object(f->wide, WIDE_ROW(f->w)) && object(row, 4 * f->w))
+	needs(w >= 1 && w <= MOST_SAMPLES && step <= 1 << 16 && object(last, step + 4 * w))
+	writes()
+)
+{
+	const uint8_t *const row = last + step;
+	int x = 0;
+	for (; x + 16 <= w; x += 16)
+	LOOP(writes(x) keeps(x >= 0 && x <= w) lessens(w - x))
+	{
+		const uint8_t *const p = row + 4 * x, *const q = last + 4 * x;
+		const vec a = wasm_v128_xor(wasm_v128_load(p), wasm_v128_load(q));
+		const vec b = wasm_v128_xor(wasm_v128_load(p + 16), wasm_v128_load(q + 16));
+		const vec c = wasm_v128_xor(wasm_v128_load(p + 32), wasm_v128_load(q + 32));
+		const vec d = wasm_v128_xor(wasm_v128_load(p + 48), wasm_v128_load(q + 48));
+		if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d))))
+			return 0;
+	}
+	return !memcmp(row + 4 * x, last + 4 * x, 4 * (w - x));
+}
+
+/* Reduce the columns of a source row, which is `step` bytes behind the last one, and keep
+ * that. If both are the same, so are the results. The step is 0 if the last one isn't there
+ * any more. */
+static void
+keep_source_row(Filter *f, const uint8_t *last, size_t step)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && FILTER_KEPT(f) && object(f->wide, WIDE_ROW(f->w)))
+	needs(step <= 1 << 16 && object(last, step + 4 * f->w))
 	needs(f->fed >= 0 && f->fed < f->h && FILTER_WINDOW(f) && f->fed - f->first <= KEPT_ROWS(f) && f->window.end > f->fed)
 	writes(f->fed, f->first, whole(f->wide), whole(f->kept))
 	gives(f->fed == before(f->fed) + 1 && FILTER_WINDOW(f) && f->fed - f->first <= KEPT_ROWS(f) && f->window.end >= f->fed)
@@ -876,8 +903,17 @@ PROMISE(
 		memmove(f->kept, f->kept + 4 * lines_start(start - f->first, n, lines, size), 8 * product(n, size));
 		f->first = start;
 	}
-	widen(row, f->wide, f->w, f->alpha);
-	lanczos_columns(f, f->kept + 4 * line_start(f->fed - f->first, lines, size));
+	const int n = f->fed - f->first;
+	int16_t *const out = f->kept + 4 * line_start(n, lines, size);
+	if (step && n && same_row(last, step, f->w)) {
+		adds_up(n - 1, 1, n, size);
+		(void) product(1, size);
+		memcpy(out, f->kept + 4 * line_start(n - 1, lines, size), 8 * size);
+	}
+	else {
+		widen(last + step, f->wide, f->w, f->alpha);
+		lanczos_columns(f, out);
+	}
 	f->fed++;
 }
 
@@ -922,7 +958,8 @@ PROMISE(
 		lessens(count - i)
 	)
 	{
-		keep_source_row(f, rows + row_offset(i, count, stride));
+		(void) row_offset(i, count, stride); /* only for the proof */
+		keep_source_row(f, rows + row_offset(i ? i - 1 : 0, count, stride), i ? stride : 0);
 		finish_rows(f, out);
 	}
 }

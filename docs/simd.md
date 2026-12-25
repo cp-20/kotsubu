@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-434 functions of Kotsubu use SIMD instructions. 128 of them are proven for all
+435 functions of Kotsubu use SIMD instructions. 129 of them are proven for all
 inputs, tests compare 266 with exact models, and 40 have neither.
 The checks fail when a new function is in none of these groups.
 
@@ -21,7 +21,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `add_neighbours`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
 | [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `paeth_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
-| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place` |
+| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear_row`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `lanczos_columns`, `lanczos_rows`, `note_changes`, `same_row` | `resize_finish`, `resize_columns`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_kind`, `resize_widen`, `resize_place`, `resize_same` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept` | most of them |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `code_block` | `lossy_forward`, `lossy_quantize` |

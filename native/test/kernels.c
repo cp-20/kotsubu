@@ -513,6 +513,12 @@ resize_kind(const uint8_t *row, int w)
 	return row_kind(row, w);
 }
 
+PROVE int
+resize_same(const uint8_t *last, size_t step, int w)
+{
+	return same_row(last, step, w);
+}
+
 /* total and sum are those of the weights of rows and columns. points: a new pixel
  * takes a few points of the source instead of a whole area. */
 PROVE void

@@ -1320,6 +1320,17 @@ def resize_kind(execute):
             yield m.returned, z3.If(z3.And(*opaque), z3.BitVecVal(0, 32), z3.If(z3.And(*plain), z3.BitVecVal(1, 32), z3.BitVecVal(2, 32)))
 
 
+@proof('RESIZE')
+def resize_same(execute):
+    """Whether all pixels of two rows are the same"""
+    for w in (1, 3, 16, 18):
+        def prepare(m):
+            m.last, m.row = samples(m, 'last', IN, w, 32), samples(m, 'x', IN + 4 * w + 8, w, 32)
+            return IN, 4 * w + 8, w
+        for m in execute(prepare):
+            yield m.returned, z3.If(z3.And(*(a == b for a, b in zip(m.row, m.last))), z3.BitVecVal(1, 32), z3.BitVecVal(0, 32))
+
+
 def padded(n):
     """The number of new pixels in a table"""
     return (n + 3) // 4 * 4
