@@ -12,23 +12,17 @@
 /* Chunks which every frame needs, unless there is a profile for all of them. That one
  * replaces the gamma value, too. */
 static const uint32_t kinds[KEPT] = { ICCP, GAMA, SRGB, PLTE, TRNS };
-/* The signature and the first chunk, and a file without any data */
-enum { HEADER = 8 + EMPTY_CHUNK + 13, EMPTY_FILE = HEADER + EMPTY_CHUNK + EMPTY_CHUNK };
+/* The start of a file, and one without any data */
+enum { HEADER = APNG_START, EMPTY_FILE = HEADER + EMPTY_CHUNK + EMPTY_CHUNK };
 /* What happens to a frame at its end */
 enum { KEEP, BACKGROUND, PREVIOUS };
-/* A millisecond has this many ticks. Even if each time is rounded to a tick, a
- * million of them add up to an error of no more than 1/32 ms. */
-enum { TICKS = 1 << 24 };
 
 /* What a proof has to know about the file, and about the canvas with the
  * rectangle of the last frame */
 #define SOURCE(a) (object(a, sizeof(Animation)) && (a)->size >= 8 && (a)->size <= MOST_FILE && object((a)->data, (a)->size) && \
 	(a)->png.at <= (a)->size && (a)->png.front <= (a)->size)
-#define FITS(a, r) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && (r).x <= (a)->w - (r).w && (r).y <= (a)->h - (r).h)
-#define CANVAS(a) ((a)->w >= 1 && (a)->w <= 8192 && (a)->h >= 1 && (a)->h <= 8192 && (a)->w * (a)->h <= MOST_RARE_PIXELS && \
-	object((a)->canvas, sizeof(uint32_t) * ((a)->w * (a)->h)) && FITS(a, (a)->last))
-#define BELOW(a) ((a)->png.before ? object((a)->png.before, sizeof(uint32_t) * ((a)->w * (a)->h)) : (a)->gone != PREVIOUS)
-#define ON_TIME(a) ((a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
+#define CANVAS(a) (object(a, sizeof(Animation)) && ANIMATION_CANVAS(a) && IN_CANVAS((a)->last, (a)->w, (a)->h))
+#define FITS(a, r) IN_CANVAS(r, (a)->w, (a)->h)
 
 /* ---- Chunks ---- */
 
@@ -78,7 +72,7 @@ read_start(Animation *a, uint32_t *w, uint32_t *h)
 PROMISE(
 	needs(SOURCE(a) && object(w, sizeof(*w)) && object(h, sizeof(*h)))
 	writes(a->png.at, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays, *w, *h)
-	gives(!returned || (a->size >= HEADER && a->png.at <= a->size && a->png.front <= a->size))
+	gives(!returned || (a->size >= HEADER && a->png.at <= a->size && a->png.front <= a->size && a->frames >= 1))
 )
 {
 	Chunk c;
@@ -290,10 +284,9 @@ static uint8_t *
 still_file(const Animation *a, size_t at, Rect r, size_t size, size_t *length)
 PROMISE(
 	needs(SOURCE(a) && a->size >= HEADER && size <= a->size - a->png.front && object(length, sizeof(*length)))
-	needs(heap_now <= heap_most && heap_most < 1ull << 48)
 	writes(*length, heap)
 	gives(returned == NULL || (object(returned, *length) && *length <= a->size + EMPTY_FILE))
-	gives(heap_now <= before(heap_now) + a->size + EMPTY_FILE && heap_most <= before(heap_most) + a->size + EMPTY_FILE)
+	gives(heap_peak(a->size + EMPTY_FILE))
 )
 {
 	File f = { .room = EMPTY_FILE + a->png.front + size };
@@ -355,16 +348,26 @@ PROMISE(
 	return status;
 }
 
+/* Is there a frame which goes away again, so that what was below it comes back? */
+static int
+has_temporary_frame(const Animation *a)
+PROMISE(needs(SOURCE(a)) writes())
+{
+	size_t at = 8, size;
+	while ((size = chunk_size(a->data, a->size, at)))
+	LOOP(writes(at, size) keeps(at <= a->size) lessens(a->size - at))
+	{
+		if (chunk_type(a->data + at) == FCTL && size == EMPTY_CHUNK + 26 && a->data[at + 8 + 24] == PREVIOUS)
+			return 1;
+		at += size;
+	}
+	return 0;
+}
+
 int
 apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
-PROMISE(
-	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
-	writes(*a, heap)
-	gives(a->size == size && a->png.before == NULL && ON_TIME(a) && PROFILE(a->profile) && a->index == 0 && a->gone == KEEP)
-	gives(returned || (size >= HEADER && a->size <= MOST_FILE && a->png.at <= size && a->png.front <= size && CANVAS(a)))
-)
 {
-	*a = (Animation) { .data = data, .size = size, .rgba = rgba };
+	*a = (Animation) { .data = data, .size = size, .is_png = 1, .rgba = rgba };
 	uint32_t w, h;
 	if (size < 8 || size > MOST_FILE || !read_start(a, &w, &h))
 		return 422;
@@ -376,34 +379,30 @@ PROMISE(
 	a->orientation = orientation ? orientation : 1;
 	if (status)
 		return status;
-	a->canvas = calloc((size_t) w * h, 4);
+	/* These get their memory before the blocks of a single frame, which are all free again
+	 * at its end. So those always find the same place. */
+	const uint32_t pixels = product(h, w);
+	if (has_temporary_frame(a) && !(a->below = malloc(4 * pixels)))
+		return 413;
+	a->canvas = calloc(pixels, 4);
 	return a->canvas ? 0 : 413;
-}
-
-void
-apng_close(Animation *a)
-PROMISE(
-	needs(object(a, sizeof(Animation)) && (a->canvas ? CANVAS(a) && BELOW(a) : a->png.before == NULL) && PROFILE(a->profile))
-	writes(*a, heap)
-	frees(a->canvas, a->png.before, a->profile.bytes)
-)
-{
-	profile_free(&a->profile);
-	free(a->png.before);
-	free(a->canvas);
-	*a = (Animation) { 0 };
 }
 
 /* ---- The canvas ---- */
 
 /* The rows of a rectangle in the canvas. `at` is the first pixel of each one. */
-#define ROWS(a, r, at) (int at = (r).y * (a)->w + (r).x, rows = (r).h, last = (a)->w * (a)->h - (r).w; rows > 0 && at <= last; \
+#define ROWS(a, r, at) (int at = (r).y * (a)->w + (r).x, rows = (r).h, last = pixels_of(a) - (r).w; rows > 0 && at <= last; \
 	rows--, at += (a)->w)
+static int
+pixels_of(const Animation *a)
+{
+	return product(a->h, a->w);
+}
 
 static void
 draw_frame(const Animation *a, const uint32_t *in, Rect r, int blend)
 PROMISE(
-	needs(object(a, sizeof(Animation)) && CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
+	needs(CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
 	writes(whole(a->canvas))
 )
 {
@@ -434,15 +433,15 @@ PROMISE(
 static void
 remove_last(Animation *a)
 PROMISE(
-	needs(object(a, sizeof(Animation)) && CANVAS(a) && BELOW(a))
+	needs(CANVAS(a) && ANIMATION_BELOW(a))
 	writes(whole(a->canvas), a->gone)
 	gives(a->gone == KEEP)
 )
 {
 	const Rect r = a->last;
-	const int room = a->w * a->h, clear = a->gone == BACKGROUND;
+	const int room = pixels_of(a), clear = a->gone == BACKGROUND;
 	int from = 0;
-	if (clear || a->gone == PREVIOUS)
+	if (clear || (a->gone == PREVIOUS && a->below))
 		for ROWS(a, r, at)
 		LOOP(
 			writes(rows, at, from, whole(a->canvas))
@@ -453,7 +452,7 @@ PROMISE(
 			if (clear)
 				memset(a->canvas + at, 0, sizeof(uint32_t) * r.w);
 			else if (from <= room - r.w) {
-				memcpy(a->canvas + at, a->png.before + from, sizeof(uint32_t) * r.w);
+				memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);
 				from += r.w;
 			}
 		}
@@ -464,22 +463,22 @@ PROMISE(
 static void
 save(const Animation *a, Rect r)
 PROMISE(
-	needs(object(a, sizeof(Animation)) && CANVAS(a) && a->png.before && BELOW(a) && FITS(a, r) && r.w >= 1)
-	writes(whole(a->png.before))
+	needs(CANVAS(a) && a->below && ANIMATION_BELOW(a) && FITS(a, r) && r.w >= 1)
+	writes(whole(a->below))
 )
 {
-	const int room = a->w * a->h;
+	const int room = pixels_of(a);
 	int to = 0;
 	for ROWS(a, r, at)
 	LOOP(
-		writes(rows, at, to, whole(a->png.before))
+		writes(rows, at, to, whole(a->below))
 		keeps(rows <= r.h && at >= 0 && at <= last + a->w && to >= 0 && to <= room)
 		lessens(rows)
 	)
 	{
 		if (to > room - r.w)
 			break;
-		memcpy(a->png.before + to, a->canvas + at, sizeof(uint32_t) * r.w);
+		memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * r.w);
 		to += r.w;
 	}
 }
@@ -548,23 +547,10 @@ PROMISE(needs(SOURCE(a)) writes(a->png.at) gives(a->png.at <= a->size))
 
 int
 apng_next(Animation *a, int *duration)
-PROMISE(
-	needs(SOURCE(a) && a->size >= HEADER && ON_TIME(a) && CANVAS(a) && BELOW(a) && object(duration, sizeof(*duration)) && heap_known)
-	writes(a->png.at, a->png.number, pointer(a->png.before), a->png.late, a->index, a->gone, a->last, *duration)
-	writes(whole(a->canvas), heap)
-	writes(a->png.before != NULL: whole(a->png.before))
-	gives(a->png.at <= a->size && ON_TIME(a) && FITS(a, a->last))
-	gives(points(a->png.before, before(a->png.before)) || object(a->png.before, sizeof(uint32_t) * (a->w * a->h)))
-	gives(returned || a->png.before || a->gone != PREVIOUS)
-)
 {
 	Frame f;
 	if (a->index >= a->frames || !read_frame(a, &f))
 		return 422;
-	/* This gets its memory before the blocks of a single frame, which are all free again
-	 * at its end. So they always find the same place. */
-	if (f.gone == PREVIOUS && !a->png.before && !(a->png.before = malloc(sizeof(uint32_t) * a->w * a->h)))
-		return 413;
 	const size_t at = a->png.at, size = data_size(a, f.still);
 	/* The data and the chunks for all frames are different parts of the file. */
 	if (!size || size > a->size - a->png.front)
@@ -579,7 +565,7 @@ PROMISE(
 	remove_last(a);
 	(void) picture_size(f.rect.w, f.rect.h);
 	exchanged(f.rect.w, f.rect.h);
-	if (!status && f.gone == PREVIOUS)
+	if (!status && f.gone == PREVIOUS && a->below)
 		save(a, f.rect);
 	if (!status)
 		draw_frame(a, (const uint32_t *) still.frame, f.rect, f.blend);

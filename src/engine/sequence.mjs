@@ -63,6 +63,8 @@ export function nativeMovie(v, bytes, kind, p, av) {
     const [open, next, close] = kind === "gif"
         ? [v._gif_open, v._gif_next, v._gif_close]
         : [v._movie_open, v._movie_next, v._movie_close];
+    // The module writes up to seven words to the start of this block. The file is behind them, and
+    // stays there until the end of the handle.
     const ptr = v._malloc(32 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
@@ -76,6 +78,7 @@ export function nativeMovie(v, bytes, kind, p, av) {
         return encodeMovie(v, {
             width, height, frames, loops, orientation: kind === "gif" ? 1 : v.HEAPU32[k + 6],
             next() {
+                // One or two words, and a canvas which is valid until the next call
                 const start = next(handle, i++, ptr + 16);
                 if (!start) return { status: v.HEAPU32[k + 4] };
                 // GIF chooses a fixed-point area filter from the first frame.

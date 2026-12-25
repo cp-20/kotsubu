@@ -63,11 +63,10 @@ typedef struct {
 
 /* The first frame of a file in a box, with straight alpha. Takes over the
  * file. The size of the picture is known already. Returns an HTTP status, or
- * 0. This is in complete/codec.c, because it needs the decoders. So its proof
- * has to come from there. Proof: trusted */
+ * 0. This is in complete/codec.c, because it needs the decoders. */
 int decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 PROMISE(
-	needs(object(file, length) && object(p, sizeof(Picture)) && across >= 1 && down >= 1)
+	needs(length <= MOST_TEXT && object(file, length) && object(p, sizeof(Picture)) && across >= 1 && down >= 1)
 	writes(pointer(p->pixels), p->across, p->down, heap)
 	frees(file)
 	gives(returned ? p->pixels == NULL : DECODED(p))

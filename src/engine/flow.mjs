@@ -17,15 +17,16 @@ export async function beginFlow(pool, kind, p) {
     function close() {
         if (closed) return;
         closed = done = true;
+        // The end of the handle. Without a drop, the instance is lost anyway.
         if (handle) run(v => v._flow_drop(handle));
         pool.release(taken);
     }
     function push(chunk) {
         if (done) return -1;
         const progress = run(v => {
+            // Room for so many bytes until the next call. The memory may have grown.
             const ptr = v._flow_reserve(handle, chunk.length);
             if (!ptr) return -1;
-            // The memory may have grown.
             v.HEAPU8.set(chunk, ptr);
             return v._flow_push(handle, chunk.length);
         }) ?? -1;

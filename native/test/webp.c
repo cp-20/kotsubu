@@ -512,7 +512,7 @@ check_movie(int w, int h, int count)
 	free(canvas);
 	free(other);
 	movies++;
-	webp_close(&a);
+	animation_close(&a);
 	WebPAnimDecoderDelete(d);
 	free(data);
 }

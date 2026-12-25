@@ -366,7 +366,7 @@ def readBmp (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩, ⟨1, 4 * (w * h)⟩] ++                      -- scratch
     resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩  -- from_pixels()
 
-/-- Pictures from the modules for AVIF and HEIC, see convert_pixels() -/
+/-- Pictures from the modules for AVIF and HEIC, see read_pixels() -/
 def readPixels (w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 4 * (w * h)⟩] ++                              -- convert() in core.mjs
     resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩  -- from_pixels()
@@ -446,7 +446,7 @@ def pngFrame (n w h : α) : List (Blocks α) :=
   [⟨1, n + 1000⟩, ⟨1, num mostProfile + 400⟩] ++ pngReader w ++ -- still_file() and decode_still()
   [pngRing w, ⟨1, 4 * (w * h) + 16⟩]
 
-/-- An animated PNG file with a single frame: only_frame() in complete/codec.c -/
+/-- An animated PNG file with a single frame: first_frame() in complete/codec.c -/
 def readApng (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ apng w h, pngFrame n w h⟩,
     ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩

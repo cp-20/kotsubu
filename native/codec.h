@@ -56,6 +56,7 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 
 /* In promises: a filter whose result is this picture */
 #define FILTER_OF(img) (FILTER((img)->filter) && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img))
+#define FILTER_SIDES_OF(img) (RESULT_W((img)->filter) == (img)->width && RESULT_H((img)->filter) == (img)->height)
 #define ANY_FILTER(f) ((f) == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
 
 /* In promises: every block that a picture can have at any time, except for its profile. None
@@ -64,6 +65,7 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 #define RESULT_BLOCKS(img) (ANY_BLOCK((img)->frame) && ANY_BLOCK((img)->planes))
 /* What becomes a file: the frame, or the planes instead of it */
 #define RESULT(img) ((img)->planes == NULL ? FRAME(img) : PLANES(img) && (img)->frame == NULL)
+#define ANY_RESULT(img) ((img)->planes != NULL ? PLANES(img) && (img)->frame == NULL : (img)->frame == NULL || FRAME(img))
 /* Nobody has read the file yet. */
 #define RESULT_NONE(img) (missing((img)->frame) && missing((img)->filter) && missing((img)->planes) && missing((img)->scratch))
 /* In gives(): a writer can have freed it, or replaced planes by a frame. */
@@ -123,6 +125,7 @@ PROMISE(
 	gives(returned ? img->frame == NULL && ANY_FILTER(img->filter) :
 		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
 	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
+	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -197,17 +200,20 @@ PROMISE(
 	NEW_FILE(img)
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(READS_FILE(img), img->frames, img->animated, *out, heap PALETTE_VARIABLES)
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+	gives(returned || img->animated ? ANY_BLOCK(img->frame) : FRAME(img))
 );
 /* Read a GIF file like a still picture, even if there are more frames. */
 int read_first_frame(Image *img)
 PROMISE(
 	NEW_FILE(img)
 	writes(READS_FILE(img), heap)
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 );
+/* What codec.c writes. Its status can also be 204, if the original is already at least as
+ * small, and 409 for an animation which needs a different writer. */
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
-/* 204 means that the original is already at least as small.
- * 409 redirects animation to a different writer or the original. */
-int encode_still(Image *img, Settings *config, Output *out);
 /* In promises: what reading a whole picture changes, and what it has then. There is a frame, or
  * planes instead of it. After a failure, there can be any part of them. For some readers, all
  * numbers about the size are one thing. */

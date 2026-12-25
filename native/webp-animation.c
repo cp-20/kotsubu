@@ -7,21 +7,11 @@
 #include "webp-reader.h"
 
 /* In promises: the canvas, and a rectangle on it */
-#define CANVAS(a) ((a)->w >= 1 && (a)->w <= MOST_SAMPLES && (a)->h >= 1 && (a)->h <= MOST_SAMPLES && PRODUCT((a)->h, (a)->w) <= 1 << 26 && \
-	object((a)->canvas, sizeof(uint32_t) * PRODUCT((a)->h, (a)->w)))
-#define ON_CANVAS(a, r) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && (r).x <= (a)->w - (r).w && (r).y <= (a)->h - (r).h)
-#define ANIMATION(a) (object(a, sizeof(Animation)) && (a)->size <= 1 << 28 && object((a)->data, (a)->size) && CANVAS(a) && ON_CANVAS(a, (a)->last) && \
-	CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h && \
-	(a)->index >= 0 && (a)->index <= (a)->frames)
+#define CANVAS(a) ANIMATION_CANVAS(a)
+#define ON_CANVAS(a, r) IN_CANVAS(r, (a)->w, (a)->h)
 
 int
 webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
-PROMISE(
-	needs(object(a, sizeof(*a)) && size <= 1 << 28 && object(data, size))
-	writes(*a, heap)
-	gives(returned || (a->size == size && CANVAS(a) && ON_CANVAS(a, a->last) && a->index == 0 && a->frames >= 0))
-	gives(returned || (points(a->data, data) && CHUNKS(&a->webp.file) && a->webp.file.end <= size && a->webp.file.w == a->w && a->webp.file.h == a->h))
-)
 {
 	*a = (Animation) { .data = data, .size = size, .orientation = 1, .rgba = rgba };
 	WebpFile *const f = &a->webp.file;
@@ -45,19 +35,6 @@ PROMISE(
 	}
 	a->canvas = calloc(product(a->h, a->w), 4);
 	return a->canvas ? 0 : 413;
-}
-
-void
-webp_close(Animation *a)
-PROMISE(
-	needs(object(a, sizeof(*a)) && OWNED(a->canvas) && OWNED(a->profile.bytes))
-	writes(*a, heap)
-	frees(a->canvas, a->profile.bytes)
-)
-{
-	profile_free(&a->profile);
-	free(a->canvas);
-	*a = (Animation) { 0 };
 }
 
 /* Draw a row of a frame. There is nothing to blend with from one column to another,
@@ -109,7 +86,7 @@ PROMISE(
 static int
 draw_webp(const Animation *a, const WebpFrame *f, int blend)
 PROMISE(
-	needs(ANIMATION(a) && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
+	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
 	writes(whole(a->canvas), heap)
 )
@@ -151,12 +128,6 @@ PROMISE(
 
 int
 webp_next(Animation *a, int *duration)
-PROMISE(
-	needs(ANIMATION(a) && object(duration, sizeof(int)))
-	writes(a->index, a->last, a->gone, a->webp, *duration, whole(a->canvas), heap)
-	gives(a->index >= 0 && a->index <= a->frames && ON_CANVAS(a, a->last) && CHUNKS(&a->webp.file) && a->webp.file.end <= a->size)
-	gives(a->webp.file.w == a->w && a->webp.file.h == a->h)
-)
 {
 	WebpFrame f;
 	if (a->index >= a->frames || webp_frame(&a->webp.file, a->data, &f))

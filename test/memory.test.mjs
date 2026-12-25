@@ -266,6 +266,85 @@ test("a conversion leaves nothing in the memory", async () => {
     }
 });
 
+// The proofs of codec.c allow all calls in any order until a handle is given back. Here they
+// come at random: too early, too late, twice, for no bytes, or with numbers that make no sense.
+test("calls in any order do no harm", async () => {
+    const v = await create(), check = nothingLeft(v), [w, h] = [61, 43], size = 4 * w * h;
+    let seed = 7, results = 0;
+    const some = n => (seed = seed * 48271 % 2147483647) % n, one = (...all) => all[some(all.length)];
+    const odd = () => one(-1, 0, 1, 7, 8193, 2 ** 31 - 1, -(2 ** 31));
+    // Any status is fine, but a result has to be complete.
+    function look(result) {
+        const [status, width, height, , , , , first, , bytes] = v.HEAPU32.subarray(result / 4, result / 4 + 10);
+        if (!status) assert(width >= 1 && width <= 8192 && height >= 1 && height <= 8192 && first && bytes);
+        results += !status;
+        for (let times = one(1, 1, 2); times; times--) v._free_output();
+        return status;
+    }
+    // Somebody else gets the memory of a result as soon as it is free. Then nobody may write there.
+    const others = [];
+    function reuse() {
+        for (const n of [100, 3000, 70000]) {
+            const block = v._malloc(n);
+            v.HEAPU8.fill(0xa5, block, block + n);
+            others.push([block, n]);
+        }
+    }
+    function giveBack() {
+        for (const [block, n] of others.splice(0)) {
+            assert(v.HEAPU8.subarray(block, block + n).every(x => x === 0xa5), "Something was written to the memory of others.");
+            v._free(block);
+        }
+    }
+    const at = v._malloc(size), files = anySize.map(kind => source(kind, w, h));
+    const streams = files.filter(file => [0x89, 0xff, 0x47].includes(file[0]));
+    for (let round = 0; round < 1500; round++) {
+        const file = one(...streams), flow = v._flow_new(one(0, 20, w), one(0, 20, h), one(1, 80, 100));
+        for (let fed = 0, calls = some(20); calls; calls--) {
+            const n = one(0, 1, 12, 13, 500, 5000, file.length), left = Math.min(n, file.length - fed);
+            const place = some(8) ? v._flow_reserve(flow, left) : 0;
+            if (place) v.HEAPU8.set(file.subarray(fed, fed + left), place);
+            // Without a place, there may be room from an earlier call. Nobody wrote anything there.
+            if (v._flow_push(flow, some(8) ? left : odd()) >= 0 && place) fed += left;
+            if (!some(6)) look(v._flow_finish(flow));
+        }
+        v._flow_drop(flow);
+    }
+    for (let round = 0; round < 500; round++) {
+        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2), 1 + some(8), some(2));
+        for (let calls = some(9), complete = false; calls; calls--) {
+            if (some(3)) v._sequence_push(sequence, at, some(5) ? size : some(size), some(5) ? 40 : odd());
+            else {
+                const status = look(v._sequence_output(sequence));
+                assert(!complete || status === 422, "There is a second result.");
+                complete ||= !status;
+                reuse();
+            }
+        }
+        v._sequence_free(sequence);
+        giveBack();
+    }
+    for (let round = 0; round < 500; round++) {
+        const file = one(...files), block = v._malloc(32 + file.length), gif = file[0] === 0x47;
+        const [open, next, close] = gif ? [v._gif_open, v._gif_next, v._gif_close] : [v._movie_open, v._movie_next, v._movie_close];
+        v.HEAPU8.set(file, block + 32);
+        const movie = open(block + 32, file.length, one(0, 20), 0, block);
+        for (let calls = movie && some(9), i = 0; calls; calls--) i += !!next(movie, some(5) ? i : odd(), block + 16);
+        if (movie) close(movie);
+        v._free(block);
+    }
+    for (let round = 0; round < 3000; round++) {
+        const file = one(...files), raw = some(2), length = raw ? some(8) ? size : 1 + some(size) : file.length, data = v._malloc(length);
+        v.HEAPU8.set(raw ? v.HEAPU8.subarray(at, at + length) : file, data);
+        const usual = (...values) => some(12) ? one(...values) : odd(), sides = [usual(0, 20, 300), usual(0, 20, 300)], quality = usual(1, 80, 95, 100);
+        look(some(8) ? v._proxy_convert(data, length, ...sides, quality, usual(0, 1, 2, 3, 4), raw ? usual(w) : 0, raw ? usual(h) : 0, one(0, 0, 500),
+            usual(1, 2, 3, 4, 5, 6, 7, 8), usual(0, 1, 2), some(2)) : v._svg_convert(data, length, ...sides, quality, usual(0, 1, 2, 3, 4), usual(1, 2, 3)));
+    }
+    v._free(at);
+    check("random calls");
+    assert(results > 1000, `Only ${results} calls had a result.`);
+});
+
 // Most memory is not set to zero before its use. Without this, a picture could
 // show parts of another one.
 test("a result does not depend on what was in the memory before", async () => {

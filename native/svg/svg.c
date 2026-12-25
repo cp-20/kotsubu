@@ -1,6 +1,7 @@
-#include "svg.h"
 #include <stdlib.h>
 #include "scene.h"
+#define DRAWING_VARIABLES , CURVES
+#include "svg.h"
 
 enum { MOST_PIXELS = 2 << 20 };
 
@@ -70,7 +71,7 @@ PROMISE(
 	needs(SCENE(s) && object(g, sizeof(Drawing)) && g->width >= 1 && g->width <= MOST_SIDE && g->height >= 1 && g->height <= MOST_SIDE)
 	needs(PLACE(place) && object(view, sizeof(Box)) && g->pixels == NULL)
 	writes(pointer(g->pixels), g->status, s->brush, whole(s->busy), CHANGES(s), CURVES, heap, whole(s->pictures.last))
-	gives(BLOCK(g->pixels))
+	gives(DRAWN(g))
 )
 {
 	Canvas canvas = { 0 };
@@ -89,7 +90,8 @@ PROMISE(
 			draw_all(s, &t, root, place);
 		g->status = s->status;
 	}
-	if (g->status) {
+	/* A canvas always has these sides, but its proofs only know the number of pixels. */
+	if (g->status || (uint32_t) canvas.count != product(g->width, g->height)) {
 		close_canvas(&canvas);
 	} else {
 		make_straight(canvas.pixels, (size_t) canvas.count);
@@ -104,7 +106,7 @@ PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && BUSY(s) && object(g, sizeof(Drawing)) && g->pixels == NULL)
 	needs(!s->pictures.all && !s->pictures.files && !s->pictures.last)
 	writes(pointer(g->pixels), g->status, g->width, g->height, g->original_width, g->original_height, s->brush, s->pictures, whole(s->busy), CHANGES(s), CURVES, heap)
-	gives(BLOCK(g->pixels))
+	gives(DRAWN(g))
 )
 {
 	const Document *d = s->document;
@@ -174,12 +176,6 @@ PROMISE(
 
 int
 open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
-PROMISE(
-	needs(object(g, sizeof(Drawing)) && object(text, length))
-	writes(*g, CURVES, heap)
-	frees(text)
-	gives(BLOCK(g->pixels) && BLOCK(g->vector))
-)
 {
 	*g = (Drawing) { 0 };
 	/* The document changes the text. */
@@ -212,11 +208,6 @@ PROMISE(
 
 void
 close_drawing(Drawing *g)
-PROMISE(
-	needs(object(g, sizeof(Drawing)) && BLOCK(g->pixels) && BLOCK(g->vector))
-	writes(*g, heap)
-	frees(g->pixels, g->vector)
-)
 {
 	free(g->pixels);
 	free(g->vector);

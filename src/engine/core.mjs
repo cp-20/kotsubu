@@ -1,3 +1,9 @@
+// The proofs of codec.c, gif.c and memory.c rely on four rules for JavaScript:
+// - A block from _malloc() has the size that is passed along with it, and is freed once.
+// - Nobody uses a handle after the function that frees it.
+// - Every result is free again before the next one.
+// - Nobody uses an instance after an exception (modules.mjs lets go of it).
+// Everything else is checked there: numbers, files, and calls in another order.
 const ids = { webp: 0, png: 1, jpeg: 2, "baseline-jpeg": 3, avif: 4, rgba: 4 };
 const names = ["webp", "png", "jpeg", "jpeg", "rgba"];
 
@@ -30,7 +36,7 @@ export function convert(v, bytes, kind, p, budget = 0, raw) {
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
-    // This frees the input.
+    // This frees the block, whose size is the second argument.
     return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target,
          raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
         raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
@@ -46,6 +52,7 @@ export function convertSvg(v, bytes, p, needed) {
     const ptr = v._malloc(bytes.length);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
+    // The same is true for this. The cleaned file belongs to the result.
     const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target, needed);
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
@@ -72,12 +79,14 @@ export function animation(v, reader, p) {
             const frame = reader.next();
             if (frame.data?.length !== size) return { status: frame.status || 422 };
             v.HEAPU8.set(frame.data, ptr);
+            // This changes the pixels, but the block stays.
             const status = v._sequence_push(s, ptr, size, frame.ms);
             if (status) return { status };
         }
         return result(v, v._sequence_output(s), target);
     } finally {
         if (ptr) v._free(ptr);
+        // The end of the handle, whatever happened
         v._sequence_free(s);
     }
 }

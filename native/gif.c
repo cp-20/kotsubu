@@ -194,7 +194,7 @@ typedef struct {
 	int video;                 /* are there planes instead of it? All frames are opaque. */
 	Planes *planes;
 	int pixels;                /* don't try this */
-	int still;                 /* the picture has the only frame instead */
+	uint8_t *frame;            /* what `shrink` makes of the canvas */
 	int begun;                 /* is there a movie? */
 	Movie *movie;
 } GifProgress;
@@ -203,7 +203,8 @@ const size_t gif_decoder_bytes = sizeof(GifProgress);
 #endif
 
 /* In promises: what is true between two frames. say is needs or gives. */
-#define SHRINK_THEN(s, w_, h_, img) (SHRINK(s) && (s)->w == (w_) && (s)->h == (h_) && (s)->out_w == (img)->width && (s)->out_h == (img)->height && FRAME(img))
+#define SHRINK_THEN(s, w_, h_, img) (SHRINK(s) && (s)->w == (w_) && (s)->h == (h_) && (s)->out_w == (img)->width && (s)->out_h == (img)->height)
+#define SHRUNK(frame, img) (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && object(frame, 4 * RESULT_PIXELS(img)))
 #define PLANES_THEN(p, w_, h_, img) (PLANES_OF(p) && (p)->w == (w_) && (p)->h == (h_) && (p)->out_w == (img)->width && (p)->out_h == (img)->height)
 #define PLANES_REST(say, p) say((p) == NULL || PLANES_OUT(p)) \
 	say((p) == NULL || ((p)->copies ? missing((p)->below) && missing((p)->rows) && missing((p)->units) && missing((p)->spans) && missing((p)->sums) : \
@@ -217,9 +218,9 @@ const size_t gif_decoder_bytes = sizeof(GifProgress);
 #define PROGRESS(say, img, d) \
 	say(missing((d)->gif) || (GIF((d)->gif) && (d)->gif->width == (img)->source_w && (d)->gif->height == (img)->source_h)) GIF_THEN(say, (d)->gif) \
 	say(missing((d)->shrink) || SHRINK_THEN((d)->shrink, (img)->source_w, (img)->source_h, img)) \
+	say((d)->shrink != NULL ? SHRUNK((d)->frame, img) : missing((d)->frame)) \
 	say((d)->video ? PLANES_THEN((d)->planes, (img)->source_w, (img)->source_h, img) : missing((d)->planes)) PLANES_REST(say, (d)->planes) \
 	say((d)->begun ? MOVIE((d)->movie) : missing((d)->movie)) \
-	say((d)->shrink != NULL || (d)->still || missing((img)->frame)) \
 	say(SCAN(&(d)->scan) && ((d)->scan.pos == 0 ? !(d)->scan.block && (d)->gif == NULL : SOURCE(img))) \
 	say((d)->gif != NULL || ((d)->index == 0 && (d)->shrink == NULL && !(d)->video && !(d)->begun)) \
 	say((d)->index == 0 || (d)->gif->canvas_room) \
@@ -228,13 +229,14 @@ const size_t gif_decoder_bytes = sizeof(GifProgress);
 
 /* Loops and other callers can't say all of this. The functions that work on an
  * animation have two parts. First, this one tells the proof what the last call
- * has left behind. In the end, check_progress() proves the same again.
+ * has left behind. In the end, check_progress() proves the same again. Between
+ * them, others only read the numbers.
  * Proof: trusted */
 static inline void
-open_progress(Image *img, GifProgress *d)
+open_progress(const Image *img, GifProgress *d)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)))
-	writes(pointer(img->frame), pointer(d->gif), pointer(d->shrink), pointer(d->planes), pointer(d->movie))
+	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie))
 	PROGRESS(gives, img, d)
 )
 {
@@ -252,44 +254,42 @@ PROMISE(
 	(void) img, (void) d;
 }
 
+/* Free everything except for the scan. Then the frames can be read again, with pixels. */
 static void
-close_gif(Image *img, GifProgress *d)
+close_gif(const Image *img, GifProgress *d)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)))
-	writes(pointer(img->frame), *d, heap)
-	gives(d->still == before(d->still) && d->scan.pos == before(d->scan.pos))
+	writes(*d, heap)
+	gives(d->scan.pos == before(d->scan.pos))
 )
 {
 	open_progress(img, d);
 	gif_free(d->gif);
-	if (d->shrink) {
-		free(img->frame);
-		img->frame = NULL;
-	}
 	shrink_free(d->shrink);
+	free(d->frame);
 	if (d->video && !d->planes->copies) {
 		(void) product(d->planes->lines, d->planes->row_pairs);
 		(void) product(BLOCK_UNITS * d->planes->blocks, d->planes->terms);
 	}
 	planes_free(d->planes);
 	movie_free(d->movie);
-	*d = (GifProgress) { .scan = d->scan, .still = d->still };
+	*d = (GifProgress) { .scan = d->scan, .pixels = 1 };
+	check_progress(img, d);
 }
 
 /* In promises: what a new frame changes */
-#define READS_FRAME(img, d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->planes), pointer((d)->movie), \
-	pointer((img)->frame), heap
-#define NEW_FRAME(img, d) (d)->video, (d)->begun, READS_FRAME(img, d) PALETTE_VARIABLES
+#define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap
+#define NEW_FRAME(img, d) (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
 
 /* Each step for a new frame begins like the last one ended. */
-#define PROGRESS_NEEDS(img, d) needs(object(img, sizeof(Image)) && SOURCE(img) && object(d, sizeof(GifProgress)) && !(d)->still && (d)->scan.pos != 0)
+#define PROGRESS_NEEDS(img, d) needs(object(img, sizeof(Image)) && SOURCE(img) && (img)->frame == NULL && object(d, sizeof(GifProgress)) && (d)->scan.pos != 0)
 
 static int
-read_next(Image *img, GifProgress *d, GifFrame *frame)
+read_next(const Image *img, GifProgress *d, GifFrame *frame)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(GIF_FILE(img) && object(frame, sizeof(GifFrame)) && d->index < d->scan.count)
-	writes(READS_FRAME(img, d), *frame)
+	writes(READS_FRAME(d), *frame)
 	gives(returned || (d->index == before(d->index) + 1 && IN_CANVAS(frame->changed, img->source_w, img->source_h)))
 )
 {
@@ -314,8 +314,8 @@ begin_movie(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && !d->begun)
-	writes(READS_FRAME(img, d), d->video, d->begun)
-	gives(d->index == before(d->index) && (returned || d->begun))
+	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun)
+	gives(d->index == before(d->index) && (returned || d->begun) && missing(img->frame))
 )
 {
 	const int w = img->source_w, h = img->source_h;
@@ -334,8 +334,11 @@ PROMISE(
 			shrink_free(s);
 			status = 413;
 		}
-		else
+		else {
 			d->shrink = s;
+			d->frame = img->frame;
+		}
+		img->frame = NULL;
 	}
 	if (!status) {
 		d->movie = movie_new(img, config, 0);
@@ -386,11 +389,11 @@ PROMISE(
 	needs(object(frame, sizeof(GifFrame)) && IN_CANVAS((frame)->changed, (img)->source_w, (img)->source_h) && (d)->index > 0 && (d)->begun)
 
 static int
-send_planes(Image *img, GifProgress *d, const GifFrame *frame, unsigned left)
+send_planes(const Image *img, GifProgress *d, const GifFrame *frame, unsigned left)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(d->video)
-	writes(READS_FRAME(img, d) PALETTE_VARIABLES)
+	writes(READS_FRAME(d) PALETTE_VARIABLES)
 	gives(d->index == before(d->index))
 )
 {
@@ -410,8 +413,8 @@ send_pixels(Image *img, GifProgress *d, const GifFrame *frame, unsigned left)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(!d->video)
-	writes(READS_FRAME(img, d))
-	gives(d->index == before(d->index))
+	writes(READS_FRAME(d), pointer(img->frame))
+	gives(d->index == before(d->index) && missing(img->frame))
 )
 {
 	const unsigned duration = frame->delay * 10;
@@ -424,7 +427,8 @@ PROMISE(
 	if (g->kind != GIF_COLORS)
 		;
 	else if (d->shrink) {
-		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, img->frame);
+		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
+		img->frame = d->frame;
 		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, left);
 	}
 	else {
@@ -433,8 +437,8 @@ PROMISE(
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
 		status = movie_add(d->movie, img, duration, changed, g->marks, left);
-		img->frame = NULL;
 	}
+	img->frame = NULL;
 	check_progress(img, d);
 	return status;
 }
@@ -447,10 +451,11 @@ PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(GIF_FILE(img) && object(config, sizeof(Settings)))
 	writes(NEW_FRAME(img, d))
+	gives(missing(img->frame))
 )
 {
 	while (d->index < d->scan.count)
-	LOOP(writes(NEW_FRAME(img, d)) keeps(1) lessens(d->scan.count - d->index))
+	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL) lessens(d->scan.count - d->index))
 	{
 		const unsigned left = all ? all - d->index : 0;
 		GifFrame frame;
@@ -466,10 +471,10 @@ PROMISE(
 }
 
 static int
-finish_gif(Image *img, GifProgress *d, Output *out)
+finish_gif(const Image *img, GifProgress *d, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)) && object(out, sizeof(Output)))
-	writes(pointer(img->frame), pointer(d->gif), pointer(d->shrink), pointer(d->planes), pointer(d->movie), *out, heap)
+	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap)
 )
 {
 	open_progress(img, d);
@@ -569,21 +574,39 @@ PROMISE(
 void
 drop_gif(Flow *f)
 {
-	close_gif(&f->image, f->decoder);
-	free(f->decoder);
+	close_gif(&f->image, f->gif);
+	free(f->gif);
+	f->gif = NULL;
+}
+
+/* Look for the frames that are complete by now. */
+static int
+find_frames(Image *img, GifProgress *d, const Settings *config)
+PROMISE(
+	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(d, sizeof(GifProgress)) && object(config, sizeof(Settings)))
+	writes(d->scan, d->pixels, READS_FRAME(d), img->source_w, img->source_h, img->width, img->height, img->resized)
+	gives(returned || (SOURCE(img) && d->scan.pos != 0))
+)
+{
+	open_progress(img, d);
+	const int status = scan_gif(img, &d->scan);
+	d->pixels = needs_pixels(img, config);
+	check_progress(img, d);
+	return status;
 }
 
 int
 push_gif(Flow *f)
 {
 	Image *img = &f->image;
-	if (!f->decoder && !(f->decoder = calloc(1, sizeof(GifProgress))))
-		return 413;
-	GifProgress *const d = f->decoder;
-	open_progress(img, d);
-	int status = scan_gif(img, &d->scan);
-	check_progress(img, d);
-	if (status || d->still)
+	if (!f->gif) {
+		if (!(f->gif = calloc(1, sizeof(GifProgress))))
+			return 413;
+		check_progress(img, f->gif);
+	}
+	GifProgress *const d = f->gif;
+	int status = find_frames(img, d, &f->config);
+	if (status)
 		return status;
 	/* Large compositing canvases belong on the synchronous path. The
 	 * first frame's resize kernel depends on whether frame two exists. */
@@ -595,17 +618,14 @@ push_gif(Flow *f)
 	img->frames = count;
 	img->animated = count > 1;
 	if (img->animated) {
-		d->pixels = needs_pixels(img, &f->config);
 		/* Total length and frame count are unknown until EOF. Never
 		 * prune based on a Content-Length hint or a partial prefix. */
 		status = add_frames(img, d, &f->config, 0);
 		if (!status && d->scan.trailer)
 			status = finish_gif(img, d, &f->movie);
 	}
-	else {
-		status = img->frame ? 500 : still_frame(img);
-		d->still = 1;
-	}
+	else
+		status = still_frame(img);
 	f->rows = count;
 	f->ready = d->scan.trailer && !status;
 	return status;
@@ -717,30 +737,26 @@ read_first_frame(Image *img)
 int
 convert_gif(Image *img, const Settings *config, Output *out)
 {
-	GifProgress d = { 0 };
-	int status = open_gif(img, &d.scan);
+	GifScan scan = { 0 };
+	int status = open_gif(img, &scan);
 	if (status)
 		return status;
-	img->frames = d.scan.count;
+	img->frames = scan.count;
 	img->animated = img->frames > 1;
-	if (img->animated && img->target != WEBP_OUT && img->target != PNG_OUT)
+	if (!img->animated)
+		return still_frame(img);
+	if (img->target != WEBP_OUT && img->target != PNG_OUT)
 		return 409;
-	if (img->animated) {
-		d.pixels = needs_pixels(img, config);
-		status = add_frames(img, &d, config, d.scan.count);
-		if (status == GIF_OTHER && !d.pixels) {
-			/* A later frame has transparent pixels. */
-			close_gif(img, &d);
-			d.pixels = 1;
-			status = add_frames(img, &d, config, d.scan.count);
-		}
-		if (!status)
-			status = finish_gif(img, &d, out);
+	GifProgress d = { .scan = scan, .pixels = needs_pixels(img, config) };
+	check_progress(img, &d);
+	status = add_frames(img, &d, config, scan.count);
+	if (status == GIF_OTHER && !d.pixels) {
+		/* A later frame has transparent pixels. */
+		close_gif(img, &d);
+		status = add_frames(img, &d, config, scan.count);
 	}
-	else {
-		status = still_frame(img);
-		d.still = 1;
-	}
+	if (!status)
+		status = finish_gif(img, &d, out);
 	close_gif(img, &d);
 	return status;
 }

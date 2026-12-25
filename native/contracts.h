@@ -69,6 +69,8 @@
 #define replaced(p, room, size) (__CPROVER_was_freed(before(p)) ? growing(p, room, size) : (room) == before(room) && points(p, before(p)))
 /* p still points to the same block, or that is free, and p is NULL. */
 #define used_up(p) (__CPROVER_was_freed(before(p)) ? missing(p) : points(p, before(p)))
+/* The same if somebody else can have the block then. */
+#define given_up(p) (__CPROVER_was_freed(before(p)) || (p) == NULL ? missing(p) : points(p, before(p)))
 /* This is true for each i from 0 up to n, which has to be a constant. */
 #define every(i, n, ...) __CPROVER_forall { int i; (0 <= i && i < (n)) ==> (__VA_ARGS__) }
 /* The same for a large table. A proof only looks at one i. That can be any
