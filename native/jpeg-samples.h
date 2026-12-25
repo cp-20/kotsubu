@@ -9,34 +9,30 @@ enum { SAMPLES_MEMORY = 1 << 20, MOST_SAMPLES_SCANS = 32 };
 #define SAMPLES_CHANGE(r) FIELDS(r, base, filled), whole(shared), shared_by, whole((r)->coefficients), whole((r)->samples); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
-/* Read what the data shares with others: quantization and codes, which are a file without a
- * picture. Nothing else counts for the data. */
-static int
-read_shared_tables(JpegReader *r, const Image *tables)
-PROMISE(
-	needs(object(r, sizeof(*r)) && r->components == 0 && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(tables, sizeof(*tables)) && object(tables->src, tables->len) && r->pos <= tables->len)
-	writes(r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
-	gives(COMPONENTS(r) && (returned || (r->components == 0 && r->pos == 0)))
-)
+int
+jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 {
+	const Image tables = { .src = (uint8_t *) file, .len = size };
+	r->plain = 1;
 	int status = 0;
 	while (!status)
 	LOOP(
 		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
-		keeps(COMPONENTS(r) && r->pos <= tables->len)
-		lessens(!status, tables->len - r->pos)
+		keeps(COMPONENTS(r) && r->pos <= size)
+		lessens(!status, size - r->pos)
 	)
-		status = read_segment(r, tables);
+		status = read_segment(r, &tables);
 	/* The marker for the end can be missing. */
 	if ((status != PICTURE_ENDS && status != JPEG_MORE) || r->components)
 		return status > 0 && status != JPEG_MORE ? status : 422;
+	/* Nothing else counts for the data. */
 	r->pos = 0;
 	r->interval = r->jfif = r->adobe = 0;
 	return 0;
 }
 
-/* Get memory for the first scan. */
+/* Get memory for the first scan.
+ * Proof: unwind start_samples.0:5 */
 static int
 start_samples(JpegReader *r)
 PROMISE(
@@ -86,7 +82,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
 	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, table_sets, heap)
-	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r))
+	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len)
 )
 {
 	const int n = segment_size(r, img);
@@ -136,11 +132,11 @@ PROMISE(
 }
 
 int
-jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, const uint8_t *tables, size_t tables_size, int ycc)
+jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 {
-	const Image img = { .src = (uint8_t *) file, .len = size }, shared_part = { .src = (uint8_t *) tables, .len = tables_size };
+	const Image img = { .src = (uint8_t *) file, .len = size };
 	r->plain = 1;
-	int status = tables_size ? read_shared_tables(r, &shared_part) : 0;
+	int status = 0;
 	while (!status)
 	LOOP(
 		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
@@ -167,7 +163,7 @@ PROMISE(
 )
 {
 	const int first = !r->filled;
-	if (!first)
+	if (!first && r->row < r->down)
 		r->row++;
 	/* The sizes always fit. */
 	if (r->row < 0 || r->row >= r->down || !sizes_fit(r) || r->base < 0 || r->band < 1 || r->base > r->row || r->keeping > (r->kept ? r->most_kept : 0))
@@ -212,7 +208,7 @@ PROMISE(
 }
 
 /* One or four samples for each pixel, which mean anything
- * Proof: any-loads; unwind plain_samples.0:5 */
+ * Proof: any-loads */
 static void
 plain_samples(const JpegReader *r, int y, uint8_t *out)
 PROMISE(
@@ -274,7 +270,7 @@ jpeg_samples_row(JpegReader *r, const uint8_t *file, size_t size, uint8_t *out)
 			return status;
 	}
 	/* The sizes always fit. */
-	if (r->row < 0 || r->row >= r->down || !sizes_fit(r) || (r->components != 2 && !columns_fit(r)))
+	if (r->row < 0 || r->row >= r->down || !sizes_fit(r) || (r->components == 2 ? !r->deep : !columns_fit(r)))
 		return 422;
 	const int y = r->rows++;
 	if (r->components == 3)

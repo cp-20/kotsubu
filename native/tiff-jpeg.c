@@ -367,9 +367,7 @@ PROMISE(
 	return w->full ? 415 : 0;
 }
 
-/* Read a whole JPEG file. If the result isn't 0, there can be parts of a picture. The functions of
- * jpeg-reader.h have no promises yet, so this one says what they do.
- * Proof: trusted */
+/* Read a whole JPEG file. If the result isn't 0, there can be parts of a picture. */
 static int
 read_jpeg_data(Image *img)
 PROMISE(
@@ -798,8 +796,9 @@ tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 		return 413;
 	const uint8_t *const data = t->joined ? t->joined : t->file + at;
 	const size_t all = t->joined ? t->joined_size : size;
-	const int has_tables = t->tables.count && t->compression == TIFF_JPEG;
-	int status = jpeg_samples_start(r, data, all, has_tables ? t->file + t->tables.at : t->file, has_tables ? t->tables.count : 0, t->jpeg_ycc);
+	int status = t->tables.count && t->compression == TIFF_JPEG ? jpeg_samples_tables(r, t->file + t->tables.at, t->tables.count) : 0;
+	if (!status)
+		status = jpeg_samples_start(r, data, all, t->jpeg_ycc);
 	/* A strip can say that it is as high as the others although the picture ends before. */
 	if (!status && (r->components != tiff_step(t) || r->depth != 8 || r->w > t->part_w || (r->h > rows && r->h > t->part_h)))
 		status = 422;

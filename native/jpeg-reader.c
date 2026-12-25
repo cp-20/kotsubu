@@ -2322,7 +2322,7 @@ static int
 lane_row(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
-	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_PLACE(s) && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
+	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_PLACE(s) && !s->coding && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
 	writes(*a, FIELDS(s, part, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
 	gives(LANES_STATE(a, img)) gives(SCAN_PLACE(s)) PARTS_FIT(s, gives)
 	gives(s->y == before(s->y) + !!returned)
@@ -2398,7 +2398,7 @@ lanes_follow(JpegReader *r, Scan *s, Image *img, LanePlace *a)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
 	needs(READER_ROWS(r)) needs(READER_RESULT(r, img))
-	SCAN(s) needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room) needs(LANES_READY(s))
+	SCAN(s) needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && !s->coding) needs(LANES_READY(s))
 	LANES_WITH(s, img, a, needs)
 	writes(LANES_CHANGE(r, s, img, a))
 	LANES_WITH(s, img, a, gives) gives(RESULT_STATE(r, img))
@@ -2423,7 +2423,7 @@ PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
-	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && s->y < s->down)
+	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && !s->coding && s->y < s->down)
 	writes(LANE_STATICS, pointer(lane_few), lanes_by, SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	SCAN_STATE(s, img, gives)
 	gives(RESULT_STATE(r, img))
@@ -2480,7 +2480,7 @@ PROMISE(
 	if (!scan_goes_on(r, s, img, s->down))
 		return 422;
 	/* All rows can already be there when more of the input arrives. */
-	if (s->lanes && s->y < s->down)
+	if (s->lanes && !s->coding && s->y < s->down)
 		lane_rows(r, s, img);
 	if (shared_by != s->tables && !s->coding)
 		build_tables(s, r->progressive);

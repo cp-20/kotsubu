@@ -274,7 +274,7 @@ typedef struct JpegReader {
 #define PLANE_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->offsets, (p)->weights, (p)->sums, (p)->lines
 
 /* A reader for samples behind its start. Only colors need some more memory. */
-#define SAMPLES_READY(r) (COMPONENTS(r) && (r)->components >= 1 && (r)->w >= 1 && (r)->w <= MOST_SAMPLES && (r)->out_w == (r)->w && \
+#define SAMPLES_READY(r) (COMPONENTS(r) && (r)->components >= 1 && (r)->w >= 1 && (r)->w <= MOST_SAMPLES && (r)->h >= 1 && (r)->h <= MOST_SAMPLES && (r)->out_w == (r)->w && \
 	READER_ROWS(r) && READER_KEPT(r) && NO_LANES(r) && NO_PLANES(r) && \
 	((r)->components < 3 ? NO_PIXELS(r) : READER_COLORS(r) && object((r)->pixels, 4 * (r)->out_w)))
 #define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
@@ -325,14 +325,22 @@ PROMISE(needs(object(r, sizeof(JpegReader))) writes());
  *
  * These are for data that isn't a picture on its own. A new reader can do only one of both. */
 
-/* Get ready for JPEG data that is all there. tables: what it shares with others, as a file
- * without a picture. ycc: whether three components are YCbCr, which become red, green
+/* Before jpeg_samples_start(): read what the data shares with others, quantization and codes. These
+ * are a file without a picture. */
+int jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
+PROMISE(
+	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(object(file, size))
+	writes(r->plain, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
+	gives(returned || (r->components == 0 && r->pos == 0))
+);
+/* Get ready for JPEG data that is all there. ycc: whether three components are YCbCr, which become red, green
  * and blue. Then r->w, r->h and r->components tell what it has. The status is like that of
  * jpeg_reader_push(). */
-int jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, const uint8_t *tables, size_t tables_size, int ycc)
+int jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 PROMISE(
 	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && !r->started && READER_INPUT(r) && READER_EMPTY(r))
-	needs(object(file, size) && object(tables, tables_size))
+	needs(object(file, size))
 	writes(JPEG_TABLES)
 	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)
 	gives(points(r->scan, before(r->scan)) && points(r->codes, before(r->codes)) && points(r->input, before(r->input)))

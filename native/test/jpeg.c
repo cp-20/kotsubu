@@ -790,7 +790,7 @@ static int
 read_sample_rows(JpegReader *r, const uint8_t *file, size_t size, int ycc, uint8_t **out)
 {
 	*out = NULL;
-	int status = jpeg_samples_start(r, file, size, file, 0, ycc);
+	int status = jpeg_samples_start(r, file, size, ycc);
 	if (status)
 		return status;
 	const size_t row = (size_t) r->w * r->components;

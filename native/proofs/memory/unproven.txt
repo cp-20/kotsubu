@@ -3,4 +3,4 @@ memory.c: __wrap_emscripten_resize_heap exhausted getenv heap_end
 webp.c: add_rgb_profile encode_lossless encode_lossy encode_webp nearest_level planes_to_frame shown
 complete/avif.c: av_close av_finish av_next av_open av_pixels av_push av_writer av_writer_close open_reader orient padded status_of
 complete/codec.c: all_frames animation_close animation_next animation_open configuration convert_animation convert_file convert_pixels encode_still finish flow_drop flow_finish flow_new flow_push flow_release flow_reserve free_output movie_close movie_next movie_open only_frame proxy_convert push_jpeg push_png sequence_add sequence_finish sequence_free sequence_init sequence_new sequence_output sequence_push svg_convert swap_rb
-trusted: block_of decode_picture open_movie open_png open_progress open_state piece_at plane_at read_jpeg_data
+trusted: block_of decode_picture open_movie open_png open_progress open_state piece_at plane_at
