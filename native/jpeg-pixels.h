@@ -192,9 +192,9 @@ PROMISE(
 	/* Waves 0 and 2 are at most 1 here, and waves 1 and 3 at most C1 / 8192 = 1.307.
 	 * The first two sums are for waves 0 and 2 in one direction, the others for 1 and
 	 * 3. So no number is more than four times as large as these together: */
-	const double bound = 1.3066 * ((double) wasm_u32x4_extract_lane(most, 0) + wasm_u32x4_extract_lane(most, 1)) +
-		1.7072 * ((double) wasm_u32x4_extract_lane(most, 2) + wasm_u32x4_extract_lane(most, 3));
-	return bound > 8180 || wasm_i16x8_bitmask(wasm_v128_or(q0, q1));
+	const uint64_t bound = 13066 * ((uint64_t) wasm_u32x4_extract_lane(most, 0) + wasm_u32x4_extract_lane(most, 1)) +
+		17072 * ((uint64_t) wasm_u32x4_extract_lane(most, 2) + wasm_u32x4_extract_lane(most, 3));
+	return bound > 81800000 || wasm_i16x8_bitmask(wasm_v128_or(q0, q1));
 }
 
 /* The usual transform by Loeffler, Ligtenberg and Moschytz, written as sums
