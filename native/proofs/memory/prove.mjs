@@ -307,6 +307,12 @@ async function main() {
     // Nothing would be known about the functions of such a file.
     const wrong = units.filter(u => u.error).map(u => `${u.title}: ${u.error}`);
     if (wrong.length) throw new Stop(wrong.join("\n"));
+    // Each proof has the library next to it, and with that the promises of some headers. Another function with such a
+    // name can't be linked, so the proofs of its whole file would fail.
+    const common = (await pool([...library.keys()], name => new Unit(join(here, `library/${name}.c`)).read())).flatMap(u => [...u.promises]);
+    const twice = units.flatMap(u => common.filter(([name, p]) => u.promises.has(name) && u.promises.get(name).id !== p.id)
+        .map(([name, p]) => `${name}() has a promise in ${relative(native, u.promises.get(name).file)} and in ${relative(native, p.file)}. Give one of them another name.`));
+    if (twice.length) throw new Stop([...new Set(twice)].join("\n"));
     for (const unit of units) {
         for (const [name, place] of unit.functions) {
             if (!unit.promises.has(name)) continue;
