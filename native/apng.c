@@ -4,7 +4,6 @@
 #include "animation.h"
 #include <stdlib.h>
 #include <string.h>
-#include "checksums.h"
 #include "codec.h"
 #include "over.h"
 #include "png-chunks.h"
@@ -31,7 +30,7 @@ typedef struct {
 	size_t at;                   /* of its data */
 } Chunk;
 
-/* Read the next chunk. Returns whether there is a valid one. */
+/* Read the next chunk. Returns whether there is one. */
 static int
 next_chunk(Animation *a, Chunk *c)
 PROMISE(
@@ -42,7 +41,7 @@ PROMISE(
 )
 {
 	const size_t at = a->png.at, size = chunk_size(a->data, a->size, at);
-	if (!size || !chunk_matches(a->data + at, size))
+	if (!size)
 		return 0;
 	*c = (Chunk) { chunk_type(a->data + at), size - EMPTY_CHUNK, at + 8 };
 	a->png.at += size;
@@ -57,7 +56,7 @@ PROMISE(
 )
 {
 	const uint32_t frames = c->n == 8 ? big32(a->data + c->at) : 0;
-	if (!frames || a->frames)
+	if (!frames)
 		return 0;
 	/* No limit is as high as this. */
 	a->frames = frames < 1 << 30 ? frames : 1 << 30;
@@ -101,8 +100,6 @@ PROMISE(
 		COUNTS(i, KEPT)
 			i++;
 		if (i < KEPT) {
-			if (a->png.kept[i])
-				return 0;
 			a->png.kept[i] = at;
 			a->png.front += a->png.at - at;
 		}
@@ -118,20 +115,20 @@ PROMISE(
 
 /* ---- Files for the reader of still pictures ---- */
 
-/* The size of all data of a frame, or 0 if it is damaged. This goes on to the
+/* The size of all data of a frame, or 0 if its end is missing. This goes on to the
  * chunk behind it. */
 static size_t
-data_size(Animation *a, int still)
+data_size(Animation *a)
 PROMISE(
 	needs(SOURCE(a))
-	writes(a->png.at, a->png.number)
+	writes(a->png.at)
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size)
 )
 {
 	size_t size = 0;
 	for (;;)
 	LOOP(
-		writes(size, a->png.at, a->png.number)
+		writes(size, a->png.at)
 		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at)
 		lessens(a->size - a->png.at)
 	)
@@ -145,15 +142,11 @@ PROMISE(
 			return size;
 		}
 		if (c.type == FDAT) {
-			if (still || c.n < 4 || big32(a->data + c.at) != a->png.number++)
+			if (c.n < 4)
 				return 0;
 			size += c.n - 4;
-		} else if (c.type == IDAT) {
-			/* Only the first frame can have the data of the still picture. */
-			if (!still)
-				return 0;
+		} else if (c.type == IDAT)
 			size += c.n;
-		}
 	}
 }
 
@@ -179,31 +172,20 @@ PROMISE(
 	f->length += n;
 }
 
-/* Begin a chunk, and end it with its checksum once its data is there. */
-static size_t
+/* Begin a chunk, and end it with a place for its checksum. Our reader doesn't look at that. */
+static void
 begin_chunk(File *f, uint32_t type, uint32_t n)
 {
 	uint8_t head[8];
-	const size_t start = f->length;
 	put_big32(head, n);
 	put_big32(head + 4, type);
 	put(f, head, 8);
-	return start;
 }
 
 static void
-end_chunk(File *f, size_t start)
-PROMISE(
-	needs(FILE_OF(f))
-	writes(f->length, whole(f->data))
-	gives(f->length >= before(f->length) && f->length <= f->room)
-)
+end_chunk(File *f)
 {
-	uint8_t sum[4];
-	if (f->length < 4 || start > f->length - 4)
-		return;
-	put_big32(sum, crc_of(0, f->data + start + 4, f->length - start - 4));
-	put(f, sum, 4);
+	put(f, (uint8_t[4]) { 0 }, 4);
 }
 
 /* Add the signature, and a header which ends with the given depth, type and three
@@ -219,12 +201,12 @@ PROMISE(
 	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
 	uint8_t sides[8];
 	put(f, signature, 8);
-	const size_t start = begin_chunk(f, IHDR, 13);
+	begin_chunk(f, IHDR, 13);
 	put_big32(sides, w);
 	put_big32(sides + 4, h);
 	put(f, sides, 8);
 	put(f, kind, 5);
-	end_chunk(f, start);
+	end_chunk(f);
 }
 
 /* Add the data of all chunks from one place to another. */
@@ -304,10 +286,11 @@ PROMISE(
 		if (n)
 			put(&f, a->data + a->png.kept[i], n);
 	}
-	const size_t start = begin_chunk(&f, IDAT, size);
+	begin_chunk(&f, IDAT, size);
 	put_data(a, &f, at, a->png.at);
-	end_chunk(&f, start);
-	end_chunk(&f, begin_chunk(&f, IEND, 0));
+	end_chunk(&f);
+	begin_chunk(&f, IEND, 0);
+	end_chunk(&f);
 	*length = f.length;
 	return f.data;
 }
@@ -332,10 +315,11 @@ PROMISE(
 		return 413;
 	put_header(&f, 1, 1, kind);
 	put(&f, a->data + a->png.kept[0], size);
-	const size_t start = begin_chunk(&f, IDAT, sizeof(pixel));
+	begin_chunk(&f, IDAT, sizeof(pixel));
 	put(&f, pixel, sizeof(pixel));
-	end_chunk(&f, start);
-	end_chunk(&f, begin_chunk(&f, IEND, 0));
+	end_chunk(&f);
+	begin_chunk(&f, IEND, 0);
+	end_chunk(&f);
 	Image still = { .src = f.data, .len = f.length, .frames = 1 };
 	const int status = read_png(&still);
 	free_source(&still);
@@ -487,7 +471,7 @@ PROMISE(
 
 typedef struct {
 	Rect rect;
-	int still, gone, blend;
+	int gone, blend;
 	int64_t ticks;               /* the time */
 } Frame;
 
@@ -496,33 +480,27 @@ static int
 read_frame(Animation *a, Frame *f)
 PROMISE(
 	needs(SOURCE(a) && object(f, sizeof(Frame)) && a->w >= 1 && a->h >= 1)
-	writes(a->png.at, a->png.number, *f)
+	writes(a->png.at, *f)
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
 	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
 )
 {
-	/* The still picture isn't a frame if its data is in front of this. */
 	Chunk c = { 0 };
-	f->still = !a->index;
 	while (c.type != FCTL)
 	LOOP(
-		writes(c, a->png.at, f->still)
+		writes(c, a->png.at)
 		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size)
 		keeps(c.type != FCTL || (c.at <= a->size && c.n <= a->size - c.at))
 		lessens(a->size - a->png.at)
 	)
-	{
 		if (!next_chunk(a, &c) || c.type == IEND)
 			return 0;
-		f->still &= c.type != IDAT;
-	}
 	if (c.n != 26)
 		return 0;
 	const uint8_t *const p = a->data + c.at;
 	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->w, down = a->h;
 	const unsigned time = big16(p + 20), unit = big16(p + 22);
-	if (big32(p) != a->png.number++ || !w || w > across || x > across - w || !h || h > down || y > down - h ||
-		p[24] > PREVIOUS || p[25] > 1 || (f->still && (w != across || h != down)))
+	if (!w || w > across || x > across - w || !h || h > down || y > down - h)
 		return 0;
 	f->rect = (Rect) { x, y, w, h };
 	f->gone = p[24];
@@ -533,25 +511,13 @@ PROMISE(
 	return 1;
 }
 
-static int
-read_end(Animation *a)
-PROMISE(needs(SOURCE(a)) writes(a->png.at) gives(a->png.at <= a->size))
-{
-	Chunk c = { 0 };
-	while (c.type != IEND)
-	LOOP(writes(c, a->png.at) keeps(a->png.at <= a->size) lessens(a->size - a->png.at))
-		if (!next_chunk(a, &c))
-			return 0;
-	return 1;
-}
-
 int
 apng_next(Animation *a, int *duration)
 {
 	Frame f;
 	if (a->index >= a->frames || !read_frame(a, &f))
 		return 422;
-	const size_t at = a->png.at, size = data_size(a, f.still);
+	const size_t at = a->png.at, size = data_size(a);
 	/* The data and the chunks for all frames are different parts of the file. */
 	if (!size || size > a->size - a->png.front)
 		return 422;
@@ -578,5 +544,5 @@ apng_next(Animation *a, int *duration)
 	const int64_t ms = (a->png.late + TICKS / 2) >> 24;
 	*duration = ms < 0xffffff ? ms : 0xffffff;
 	a->png.late -= ms * TICKS;
-	return status ? status : a->index < a->frames || read_end(a) ? 0 : 422;
+	return status;
 }

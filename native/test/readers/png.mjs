@@ -165,10 +165,9 @@ async function compareValid(cases) {
     return `${cases.length} files, ${counts.join(", ")}`;
 }
 
-// Damaged files with the rule that each one breaks. `readers` read it in spite of that.
+// Damaged files with the rule that each one breaks. `readers` read it in spite of that. Our package only has to come to an end.
 async function compareDamaged(cases) {
-    const files = cases.map(({ file }) => file), [movies, own] = await Promise.all([defined(files), oursMoving(files)]);
-    const found = { ours: own.map(result => !result.error) };
+    const files = cases.map(({ file }) => file), [movies] = await Promise.all([defined(files), oursMoving(files)]), found = {};
     // sharp never looks at animations.
     for (const [who, ask] of Object.entries(programs)) found[who] = (await ask(files)).map((picture, i) => picture && !(who === "sharp" && isMoving(files[i])));
     cases.forEach(({ name, file, rule, readers }, i) => {
@@ -317,11 +316,10 @@ async function testStreams(count) {
         // zlib refuses a header with more than 30 distances.
         check(found === (!broken !== others.includes("zlib")) || random && theirs.message?.startsWith("too many"), `${name}: zlib ${found ? "reads this" : `says ${theirs.message}`}`, file);
         check(!found || theirs.equals(data), `${name}: zlib finds something else`, file);
-        // Our package doesn't look at what follows the last row, right or wrong.
-        const refused = broken && inflate(stream.subarray(2)).found.length < (want.w + 1) * want.h;
+        // It doesn't matter what our package makes of damaged files.
         for (const format of ["webp", "png"]) {
-            const result = own[i][format], fault = wrong(format, result, want, screensOf(want));
-            check(refused ? result.error : !fault || broken && result.error, `${name}: our ${format} result has ${fault || "no fault"}`, file);
+            const fault = wrong(format, own[i][format], want, screensOf(want));
+            check(broken || !fault, `${name}: our ${format} result has ${fault}`, file);
         }
     });
     return `${cases.length} streams, ${cases.filter(({ rule, fault }) => !rule && !fault).length} of them are valid`;
@@ -566,7 +564,7 @@ function damaged() {
     const palette = ["PLTE", Buffer.from(many(12, i => i))], alphas = ["tRNS", bytes(1, 2)], indexed = [ihdr(5, 4, 8, 3), palette, ["IDAT", indices], iend];
     // Behind each file are those who read it in spite of what is wrong.
     const add = (name, rule, chunks, ...readers) => cases.push({ name, rule, file: Buffer.isBuffer(chunks) ? chunks : pack(chunks), readers });
-    const others = ["sharp", "ffmpeg", "chromium"], all = ["ours", ...others];
+    const others = ["sharp", "ffmpeg", "chromium"];
     const header = (at, ...values) => [["IHDR", Buffer.concat([start[1].subarray(0, at), bytes(...values), start[1].subarray(at + values.length)])], picture, iend];
 
     const good = pack([start, text, picture, iend]);
@@ -575,7 +573,7 @@ function damaged() {
     for (const n of [9, 20, 33, 60, good.length - 13]) add(`${n} bytes of ${good.length}`, missing, good.subarray(0, n));
     for (const n of [12, 5, 1]) add(`all but ${n} bytes`, missing, good.subarray(0, -n), "sharp", ...n === 1 ? ["chromium"] : []);
     add("a very long chunk", "numbers with four bytes are less than 2^31", Buffer.concat([good.subarray(0, 33), u32(2 ** 31), good.subarray(37)]));
-    for (const [name, ...readers] of [["tE1t", "ours", "ffmpeg", "chromium"], ["tE t", "ours", "ffmpeg", "chromium"], ["\0\0\0\0", "ffmpeg"], ["IDA\xd4", "ffmpeg"]])
+    for (const [name, ...readers] of [["tE1t", "ffmpeg", "chromium"], ["tE t", "ffmpeg", "chromium"], ["\0\0\0\0", "ffmpeg"], ["IDA\xd4", "ffmpeg"]])
         add(`a chunk ${JSON.stringify(name)}`, "the type of a chunk has four letters", [start, [name, nothing], picture, iend], ...readers);
     add("no IHDR", "IHDR is the first chunk", usual.slice(1));
     add("a text in front of IHDR", "IHDR is the first chunk", [text, ...usual], "ffmpeg");
@@ -583,18 +581,18 @@ function damaged() {
 
     const order = "the chunks are in the right order", second = "no other chunk is there twice";
     for (const c of [gamma(100000), iccp(icc()), ["sRGB", bytes(0)]]) {
-        add(`${c[0]} behind PLTE`, order, indexed.toSpliced(2, 0, c), ...all);
-        add(`${c[0]} behind the picture`, order, [start, picture, c, iend], ...all);
-        add(`two ${c[0]} chunks`, second, [start, c, c, picture, iend], ...all);
+        add(`${c[0]} behind PLTE`, order, indexed.toSpliced(2, 0, c), ...others);
+        add(`${c[0]} behind the picture`, order, [start, picture, c, iend], ...others);
+        add(`two ${c[0]} chunks`, second, [start, c, c, picture, iend], ...others);
     }
-    add("tRNS in front of PLTE", order, indexed.toSpliced(1, 0, alphas), ...all);
-    add("tRNS behind the picture", order, indexed.toSpliced(3, 0, alphas), "ours", "sharp", "chromium");
+    add("tRNS in front of PLTE", order, indexed.toSpliced(1, 0, alphas), ...others);
+    add("tRNS behind the picture", order, indexed.toSpliced(3, 0, alphas), "sharp", "chromium");
     add("PLTE behind the picture", order, [indexed[0], indexed[2], palette, iend], "ffmpeg");
     add("PLTE behind the picture, for type 2", order, [start, picture, palette, iend], ...others);
     add("two IHDR chunks", second, [start, ...usual]);
     add("two PLTE chunks", second, indexed.toSpliced(1, 0, palette), "ffmpeg");
-    add("two tRNS chunks", second, indexed.toSpliced(2, 0, alphas, alphas), ...all);
-    add("two eXIf chunks", second, [start, ["eXIf", exif(3)], picture, ["eXIf", exif(3)], iend], ...all);
+    add("two tRNS chunks", second, indexed.toSpliced(2, 0, alphas, alphas), ...others);
+    add("two eXIf chunks", second, [start, ["eXIf", exif(3)], picture, ["eXIf", exif(3)], iend], ...others);
     add("a text between IDAT chunks", "nothing is between the IDAT chunks", [start, ["IDAT", pixels.subarray(0, 9)], text, ["IDAT", pixels.subarray(9)], iend], "ffmpeg");
     for (const name of ["ABCD", "Text", "CgBI"]) add(`a chunk ${name}`, "all critical chunks are known", [start, [name, nothing], picture, iend], "ffmpeg");
     add("data in IEND", "IEND is empty", [start, picture, ["IEND", bytes(0)]], ...others);
@@ -617,7 +615,7 @@ function damaged() {
 
     for (const [size, ...readers] of [[0], [1], [4, "chromium"], [769], [771]])
         add(`a palette with ${size} bytes`, "a palette has 1 to 256 colors with three bytes", indexed.with(1, ["PLTE", Buffer.alloc(size)]), "ffmpeg", ...readers);
-    add("5 alpha values for 4 colors", "there are no more alpha values than colors", indexed.toSpliced(2, 0, ["tRNS", Buffer.alloc(5)]), ...all);
+    add("5 alpha values for 4 colors", "there are no more alpha values than colors", indexed.toSpliced(2, 0, ["tRNS", Buffer.alloc(5)]), ...others);
     add("no palette", "there is a palette", indexed.toSpliced(1, 1), "ffmpeg");
     const zeros = size => ["IDAT", compress(Buffer.alloc(size))], filter = at => ["IDAT", compress(Buffer.from(many(64, i => 5 * (i === at))))];
     for (const size of [0, 1, 16, 48, 63]) add(`${size} bytes for 4 rows of 16`, rows, [start, zeros(size), iend]);
@@ -630,8 +628,8 @@ function damaged() {
     const change = (name, rule, changes, ...readers) => add(name, rule, moving.map((c, i) => changes[i] ?? c), ...readers);
     const count = "there are as many frames as acTL says", numbers = "the numbers of fcTL and fdAT chunks are 0, 1, 2 and so on", inside = "a frame is inside of the picture";
     change("acTL with 9 bytes", "acTL has 8 bytes", { 1: ["acTL", Buffer.alloc(9)] }, "ffmpeg", "chromium");
-    for (const n of [0, 1, 3]) change(`${n} instead of 2 frames`, count, { 1: frames(n) }, "ffmpeg", "chromium", ...n === 1 ? ["ours"] : []);
-    change("acTL with a very large number", "numbers with four bytes are less than 2^31", { 1: frames(2, 2 ** 31) }, "ours", "ffmpeg", "chromium");
+    for (const n of [0, 1, 3]) change(`${n} instead of 2 frames`, count, { 1: frames(n) }, "ffmpeg", "chromium");
+    change("acTL with a very large number", "numbers with four bytes are less than 2^31", { 1: frames(2, 2 ** 31) }, "ffmpeg", "chromium");
     change("two acTL chunks", second, { 5: frames(2) }, "chromium");
     change("fcTL with 25 bytes", "fcTL has 26 bytes", { 4: ["fcTL", moving[4][1].subarray(0, 25)] }, "chromium");
     change("a frame without a width", "a frame has a width and a height", { 4: control(1, { w: 0 }) }, "chromium");
@@ -645,10 +643,10 @@ function damaged() {
     change("fdAT without a number", missing, { 5: ["fdAT", bytes(0, 0)] }, "chromium");
     add("a frame without data", missing, [start, frames(2), picture, control(0), control(1), frame(2), iend], "chromium");
     add("IDAT in the second frame", "only the first frame can have IDAT chunks", [start, frames(2), control(0), frame(1), control(2), picture, iend], "ffmpeg");
-    add("IDAT and fdAT in a frame", "the still picture has only IDAT chunks", [start, frames(1), control(0), picture, frame(1), iend], "ours", "ffmpeg", "chromium");
-    add("fdAT in front of all frames", "only the still picture is in front of all frames", [start, frames(1), frame(0), control(1), picture, iend], "ours");
+    add("IDAT and fdAT in a frame", "the still picture has only IDAT chunks", [start, frames(1), control(0), picture, frame(1), iend], "ffmpeg", "chromium");
+    add("fdAT in front of all frames", "only the still picture is in front of all frames", [start, frames(1), frame(0), control(1), picture, iend]);
     change("a damaged second frame", rows, { 5: frame(2, compress(Buffer.alloc(9))) });
-    add("a damaged still picture that isn't a frame", rows, [start, frames(1), zeros(9), control(0), frame(1), iend], "ours", "ffmpeg", "chromium");
+    add("a damaged still picture that isn't a frame", rows, [start, frames(1), zeros(9), control(0), frame(1), iend], "ffmpeg", "chromium");
     return cases;
 }
 

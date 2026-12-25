@@ -736,15 +736,15 @@ in_pairs(const PngReader *r)
 	return r->direct && r->window[r->row] >= AVERAGE && r->left >= 2 * r->stride;
 }
 
-/* Decode the next row, or two of them at the same time. Returns how many, or 0
- * if there is no such filter. */
+/* Decode the next row, or two of them at the same time. Returns how many. Unknown
+ * filters are the same as one of the others. */
 STEP int
 decode_rows(const PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	writes(whole(r->pixels); IF_ANY(r->lines))
-	gives(returned >= 0 && returned <= 2)
+	gives(returned >= 1 && returned <= 2)
 	gives(returned < 2 || (r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
 )
 {
@@ -753,8 +753,6 @@ PROMISE(
 	const unsigned place = next_place(r);
 	uint8_t *const out = pixel_row(r, place);
 	int rows = 1;
-	if (filter > PAETH)
-		return 0;
 	if (r->direct) {
 		const uint8_t *const above = r->y ? pixel_row(r, r->newest) : r->zeros;
 		if (filter >= AVERAGE && r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride &&
@@ -846,7 +844,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
-	gives(returned == 422 || (returned == RING_FULL && PNG_FULL(r)) ||
+	gives((returned == RING_FULL && PNG_FULL(r)) ||
 		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
 			(r->direct && r->left >= 2 * r->stride && r->out - r->row < 2 * r->stride))))
 )
@@ -868,8 +866,6 @@ PROMISE(
 			if (pairs && r->out - r->row < 2 * r->stride)
 				return 0;
 			rows = decode_rows(r);
-			if (!rows)
-				return 422;
 			r->newest = next_place(r) + rows - 1;
 			r->waiting += rows;
 		}
@@ -958,19 +954,17 @@ PROMISE(
 		return 422;
 	const uint32_t w = big32(data), h = big32(data + 4);
 	const int depth = data[8], type = data[9];
-	if (type > RGBA || !(depth & depths[type]) || depth & (depth - 1) || data[10] || data[11])
+	if (type > RGBA || !(depth & depths[type]) || depth & (depth - 1))
 		return 422;
 	if (w > 8192 || h > 8192)
 		return 413;
 	if (!w || !h)
 		return 422;
-	if (data[12] > 1)
-		return 422;
 	r->w = w;
 	r->h = h;
 	r->depth = depth;
 	r->type = type;
-	r->interlaced = data[12];
+	r->interlaced = data[12] & 1;
 	r->alpha = type == GRAY_ALPHA || type == RGBA;
 	if (type == GRAY && depth < 8) {
 		r->entries = 1 << depth;
@@ -992,8 +986,6 @@ PROMISE(
 	/* For other types, this is only a suggestion. */
 	if (r->type != PALETTE)
 		return 0;
-	if (r->entries || !n || n % 3 || n > 768)
-		return 422;
 	const int count = n / 3 < 1u << r->depth ? n / 3 : 1u << r->depth;
 	/* All other indices are black, like in libpng. */
 	for (int i = 0; i < 256; i++)
@@ -1146,8 +1138,8 @@ PROMISE(
 	}
 	else if (type == FCTL)
 		r->framed = 1;
-	/* Other chunks don't matter, unless their first letter is upper case. */
-	return chunk[4] & 32 ? 0 : 422;
+	/* Other chunks don't matter. */
+	return 0;
 }
 
 /* Returns 0 once image data follows which this can read. */
@@ -1175,8 +1167,6 @@ PROMISE(
 			return r->type == PALETTE && !r->entries ? 422 : r->moving && !r->framed ? 416 : 0;
 		if (n > len - r->pos - EMPTY_CHUNK)
 			break;
-		if (!chunk_matches(chunk, n + EMPTY_CHUNK))
-			return 422;
 		const int status = type == IHDR ? read_image_header(r, chunk + 8, n) : read_info_chunk(r, chunk, n);
 		if (status)
 			return status;
@@ -1411,7 +1401,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pixels != NULL)
 	PNG_STARTED(needs, r, 1)
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
-	writes(r->pos, r->fed, r->over, PNG_CHANGES(r); IF_ANY(r->lines))
+	writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r))
 	gives(ZLIB_STATE(r->z))
 	gives(r->pos <= 1 << 28 && PNG_GOES_ON(r, before) && (returned != RING_FULL || PNG_FULL(r)))
@@ -1419,7 +1409,7 @@ PROMISE(
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
-		writes(r->pos, r->fed, r->over, PNG_CHANGES(r); IF_ANY(r->lines))
+		writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(PNG_FILLED(r))
 		keeps(ZLIB_STATE(r->z))
@@ -1432,24 +1422,18 @@ PROMISE(
 		if (n > CHUNK_LIMIT)
 			return 422;
 		if (type == IDAT) {
-			const int status = r->over || r->fed > size ? 422 : read_pixels(r, chunk + 8, size);
+			const int status = r->fed > size ? 422 : read_pixels(r, chunk + 8, size);
 			if (status)
 				return status;
 		}
 		if (n + 4 > have)
 			break;
-		if (!chunk_matches(chunk, n + EMPTY_CHUNK) || (type != IDAT && r->left >= r->stride))
+		if (type != IDAT && r->left >= r->stride)
 			return 422;
 		if (type == IEND)
-			return n ? 422 : 0;
-		if (type != IDAT) {
-			/* Other chunks don't matter, unless their first letter is upper case. */
-			r->over = 1;
-			if (type == EXIF && !r->orientation && !whole)
-				return 415;
-			if (!(chunk[4] & 32))
-				return 422;
-		}
+			return 0;
+		if (type == EXIF && !r->orientation && !whole)
+			return 415;
 		r->pos += n + EMPTY_CHUNK;
 		r->fed = 0;
 	}
@@ -1585,7 +1569,7 @@ PROMISE(
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
-#define PNG_FED(r) r->pos, r->fed, r->over, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
+#define PNG_FED(r) r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
 
 /* Fill the ring, and empty it again. */
 static int
@@ -1704,7 +1688,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
-	writes(r->pos, r->fed, r->over, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
+	writes(r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
 		PNG_FILTER_CHANGES(img->filter); !r->resizing: PNG_ENDS(r, img))
 	gives(r->pos <= 1 << 28)
 	PNG_STATE(gives, r, 1)

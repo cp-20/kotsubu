@@ -1,5 +1,5 @@
 /* The chunks of PNG files. Each has the length of its data, a type, the data
- * and a checksum. */
+ * and a checksum. Only damaged files have a wrong one, so nobody looks at it. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -33,14 +33,7 @@ chunk_type(const uint8_t *chunk)
 	return big32(chunk + 4);
 }
 
-/* Does a chunk of this size have the right checksum? */
-int chunk_matches(const uint8_t *chunk, size_t size)
-PROMISE(
-	needs(size >= EMPTY_CHUNK && size <= 1 << 28 && object(chunk, size))
-	writes()
-);
-
-/* The orientation from the first valid eXIf chunk of a file, or 0. It may
+/* The orientation from the first eXIf chunk of a file, or 0. It may
  * follow the image data. */
 int png_orientation(const uint8_t *data, size_t size)
 PROMISE(

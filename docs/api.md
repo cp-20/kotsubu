@@ -113,8 +113,8 @@ The original also comes back if it is [too large to
 convert](#resource-bounds), or if the requested format cannot hold its
 animation. A GIF encoder may stop early once the remaining frame headers
 alone make a smaller output impossible. So a returned original need not have
-been fully decoded. Other damaged and unsupported files raise errors, but such a file
-also comes back if Kotsubu first sees that it is too large, or that it looks like an
+been fully decoded. Other unsupported files raise errors, and so do damaged ones that
+cannot be read. But such a file also comes back if Kotsubu first sees that it is too large, or that it looks like an
 animation.
 
 ## metadata(input, bounds?)

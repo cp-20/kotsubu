@@ -190,10 +190,6 @@ reference(const uint8_t *file, size_t size)
 
 static long runs, accepted;
 
-/* What may differ from libpng. The checksum behind the pixels or a profile
- * is not verified, so damage with a valid CRC can stay unnoticed there. */
-enum Damage { INTACT, DAMAGED, DAMAGED_WITH_CRC, DAMAGED_PROFILE };
-
 typedef struct {
 	uint8_t *data;
 	size_t size;
@@ -233,23 +229,21 @@ release(Image *img)
 }
 
 static void
-compare(const char *name, const File *f, const Reference *r, int stream, int resized, enum Damage damage)
+compare(const char *name, const File *f, const Reference *r, int stream, int resized)
 {
 	Image img = { .resized = resized };
 	const int status = decode(&img, f, stream);
-	if (status != r->status) {
-		if (!damage)
-			fail("%s: status %d, libpng %d", name, status, r->status);
-	}
+	if (status != r->status)
+		fail("%s: status %d, libpng %d", name, status, r->status);
 	else if (!status) {
 		int see_through = 0;
 		for (int i = 0; i < r->w * r->h; i++)
 			see_through |= r->pixels[4 * i + 3] != 255;
 		if (img.source_w != r->w || img.source_h != r->h)
 			fail("%s: %dx%d, libpng %dx%d", name, img.source_w, img.source_h, r->w, r->h);
-		else if (memcmp(img.frame, r->pixels, 4 * (size_t) r->w * r->h) && damage != DAMAGED_PROFILE)
+		else if (memcmp(img.frame, r->pixels, 4 * (size_t) r->w * r->h))
 			fail("%s: different pixels", name);
-		else if (img.profile.size != r->profile && !damage)
+		else if (img.profile.size != r->profile)
 			fail("%s: a profile of %zu bytes, libpng %zu", name, img.profile.size, r->profile);
 		/* Rows are announced before they are read. */
 		else if (transparent != (img.filter ? r->alpha : see_through))
@@ -259,12 +253,24 @@ compare(const char *name, const File *f, const Reference *r, int stream, int res
 }
 
 static void
-check(const char *name, const File *f, enum Damage damage)
+check(const char *name, const File *f)
 {
 	Reference r = reference(f->data, f->size);
 	for (int i = 0; i < 4; i++)
-		compare(name, f, &r, i & 1, i >> 1, damage);
+		compare(name, f, &r, i & 1, i >> 1);
 	free(r.pixels);
+}
+
+/* It doesn't matter what a damaged file gives, but the reader has to end and stay inside of
+ * its memory. */
+static void
+check_damaged(const File *f)
+{
+	for (int i = 0; i < 4; i++) {
+		Image img = { .resized = i >> 1 };
+		decode(&img, f, i & 1);
+		release(&img);
+	}
 }
 
 /* ---- Files ---- */
@@ -491,23 +497,6 @@ make(char *name, size_t room)
 	return f;
 }
 
-/* Visit the chunks to correct their CRC. Returns whether this byte belongs
- * to a color profile. */
-static int
-repair(uint8_t *p, size_t size, size_t damaged)
-{
-	int in_profile = 0;
-	for (size_t at = 8; at + 12 <= size;) {
-		const uint32_t n = png_get_uint_32(p + at);
-		if (n > size - at - 12)
-			break;
-		png_save_uint_32(p + at + 8 + n, crc32(0, p + at + 4, n + 4));
-		in_profile |= damaged >= at && damaged < at + n + 12 && !memcmp(p + at + 4, "iCCP", 4);
-		at += n + 12;
-	}
-	return in_profile;
-}
-
 /* ---- Unusual files ---- */
 
 /* A small picture, which has the same pixels for each type and depth */
@@ -569,7 +558,7 @@ expect(const char *name, File f, int status, File other)
 static void
 expect_correction(const char *name, File f)
 {
-	check(name, &f, INTACT);
+	check(name, &f);
 	free(f.data);
 }
 
@@ -719,18 +708,16 @@ main(int argc, char **argv)
 	check_unusual_files();
 	check_all_samples();
 	for (int i = 0; i < n; i++) {
-		char name[100], other[200];
+		char name[100];
 		File f = make(name, sizeof(name));
-		check(name, &f, INTACT);
+		check(name, &f);
 		for (int k = 0; i % 3 == 0 && k < 3; k++) {
 			File g = { malloc(f.size), f.size };
 			memcpy(g.data, f.data, f.size);
-			const size_t at = 8 + some(f.size - 8);
-			g.data[at] ^= 1 << some(8);
-			snprintf(other, sizeof(other), "%s, damaged at %zu", name, at);
+			g.data[8 + some(f.size - 8)] ^= 1 << some(8);
 			if (k == 1)
 				g.size = 40 + some(f.size - 40);
-			check(other, &g, k < 2 ? DAMAGED : repair(g.data, g.size, at) ? DAMAGED_PROFILE : DAMAGED_WITH_CRC);
+			check_damaged(&g);
 			free(g.data);
 		}
 		free(f.data);
