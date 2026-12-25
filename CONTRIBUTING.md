@@ -53,6 +53,7 @@ npm run bench -- --smoke
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take hours of CPU time at first; later only for what has changed |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
+| `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
 | `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
 | `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
 

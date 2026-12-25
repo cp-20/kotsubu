@@ -51,6 +51,8 @@ const contents = {
     "styles": `<style>${many(3000, i => `.a${i} g>rect{fill:red}`)}</style>|<g class="${many(300, i => `a${i} `)}">${dot}</g>`,
     "styles, children": `<style>${many(500, i => `g:nth-child(${i}n+1) rect:last-child{fill:red}`)}</style>|<g>${dot.repeat(200)}</g>`,
     "styles, attributes": `<style>${many(500, i => `[id*="${"a".repeat(50)}b"] rect{fill:red}`)}</style>|<g id="${"a".repeat(5000)}">${dot}</g>`,
+    "long style, fonts": `<g style="${"font:9px a;".repeat(5000)}">${dot}</g>`,
+    "long style, short declarations": `<g style="${"r:1;".repeat(5000)}">${dot}</g>`,
     "long style": `<g style="${"fill:red;".repeat(5000)}">${dot}</g>`,
     "inherited variables": `<g font-size="1.1em">`.repeat(50) + '<rect width="1em" height="1ex"/>' + "</g>".repeat(50),
     "long transform": `<g transform="${"rotate(1)".repeat(5000)}">${dot}</g>`,

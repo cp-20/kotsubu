@@ -1207,6 +1207,7 @@ prices(void)
 		{ FILTER("<feComponentTransfer><feFuncR type='table' tableValues='" TEN_NUMBERS TEN_NUMBERS "'/></feComponentTransfer>"), "<rect " EVERY " filter='url(#a)'/>",
 			PRICE_FUNCTION + 40 * PRICE_CHARACTER },
 		{ FILTER("<title/><title/><title/><title/><title/><feFlood/>"), "<rect " EVERY " filter='url(#a)'/>", 5 * PRICE_NODE + PRICE_ELEMENT },
+		{ "", "<g style='r:1;r:1;r:1;r:1;r:1;r:1;r:1;r:1;r:1;r:1;'/>", PRICE_ELEMENT + 40 * PRICE_CHARACTER + 10 * PRICE_DECLARATION },
 		{ "", "<switch><g systemLanguage='de,fr,it,es,nl,pt,sv,da,no,fi'/><g systemLanguage='de,fr,it,es,nl,pt,sv,da,no,fi'/></switch>",
 			PRICE_ELEMENT + 60 * PRICE_CHARACTER },
 		{ "", "<switch><g requiredFeatures='http://www.w3.org/TR/SVG11/feature#Gradient x'/></switch>", PRICE_ELEMENT + 46 * PRICE_CHARACTER },

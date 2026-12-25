@@ -773,15 +773,19 @@ PROMISE(needs(TREE(d)) writes())
 }
 
 static void
-give_declarations(const Document *d, Properties *p, Range declarations, uint32_t weight)
-ADDS_TO(d, p)
+give_declarations(const Document *d, Properties *p, Range declarations, uint32_t weight, Work *left)
+PROMISE(
+	needs(DOCUMENT(d) && object(p, sizeof(Properties)) && PROPERTIES(p) && object(left, sizeof(Work)))
+	writes(*p, *left)
+	gives(PROPERTIES(p))
+)
 {
 	Text t = text_of(d, declarations);
 	Range name, value;
 	int important;
-	while (read_declaration(&t, &name, &value, &important))
+	while (spend(left, PRICE_DECLARATION) && read_declaration(&t, &name, &value, &important))
 	LOOP(
-		writes(t.at, name, value, important, *p)
+		writes(t.at, name, value, important, *p, *left)
 		keeps(READING(&t) && PROPERTIES(p))
 		lessens(REST(&t))
 	)
@@ -848,7 +852,7 @@ find_properties(const Sheet *s, const Document *d, uint32_t number, Properties *
 	{
 		const Rule *r = &s->rules[i];
 		if (!(r->hint & ~bits) && rule_matches(s, d, i, number, left) && spend(left, PRICE_ATTRIBUTE + (uint64_t) PRICE_CHARACTER * r->declarations.length))
-			give_declarations(d, p, r->declarations, r->weight);
+			give_declarations(d, p, r->declarations, r->weight, left);
 	}
-	give_declarations(d, p, style, OF_ELEMENT);
+	give_declarations(d, p, style, OF_ELEMENT, left);
 }

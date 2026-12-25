@@ -20,6 +20,7 @@ enum {
 	PRICE_LINK = 100,           /* to follow a link */
 	PRICE_CHARACTER = 20,       /* to read a value each time that a style is found */
 	PRICE_ATTRIBUTE = 100,
+	PRICE_DECLARATION = 100,    /* in a style, on top of its characters */
 	PRICE_RULE = 5,             /* of a style sheet, for each element */
 	PRICE_CONDITION = 30,       /* to check a part of a selector */
 	PRICE_LETTER = 500,         /* of a text, without its shape */
