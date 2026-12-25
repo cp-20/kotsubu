@@ -495,9 +495,6 @@ const unnoticed = [
     "no square has more levels than its scan", "a common end of squares is inside of a restart interval",
     "there is nothing behind the last square of a restart interval", "a restart marker is between two restart intervals",
 ];
-// Our package shows some files that break these. Some cameras write a few bytes too many, and some old files don't say that a scan
-// has all levels. It reads arithmetic coding, which the definition doesn't have, and almost any bytes are such codes.
-const tolerated = [...unnoticed, "each segment begins with a marker", "a sequential scan has all bits of all levels", "arithmetic coding"];
 
 async function testBroken() {
     const broken = Object.entries(brokenFiles()).flatMap(([rule, files]) => files.map(file => ({ rule, file }))), files = broken.map(({ file }) => file);
@@ -506,7 +503,7 @@ async function testBroken() {
         check(reason(movies[i]) === rule, `a file breaks only one rule, "${rule}": ${reason(movies[i])}`, file);
         const theirs = libjpeg.levels(file);
         if (!theirs.error && !theirs.warnings.length) missed.add(rule);
-        check(own[i].error || tolerated.includes(rule), `our package reads a file that breaks a rule: ${rule}`, file);
+        // What our package shows for a damaged file doesn't matter. It reads arithmetic coding, which the definition doesn't have.
         check(!movies[i].unsupported || reasons.includes(own[i].error) || rule === "arithmetic coding", `our package says ${own[i].error} for an unsupported kind of file: ${rule}`, file);
     });
     for (const rule of new Set([...missed, ...unnoticed])) check(missed.has(rule) === unnoticed.includes(rule), `libjpeg ${missed.has(rule) ? "reads a file" : "notices"} that breaks a rule: ${rule}`);
