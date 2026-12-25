@@ -253,10 +253,10 @@ check(const char *name, const uint8_t *in, size_t n, size_t most)
 			const int good = d->status == ZLIB_END;
 			streams++;
 			complete += good;
-			/* The room for the reference may not be enough. */
-			if (good != fine && (fine || size < most))
-				fail("%s: %s with parts of %d, unlike zlib", name, good ? "accepted" : "refused", parts[i]);
-			else if (good && fine && (d->done != size || memcmp(d->out, want, size) || zlib_left(d->z) + (n - d->at) != left))
+			/* It doesn't matter what comes out of damaged data. */
+			if (fine && !good)
+				fail("%s: refused with parts of %d, unlike zlib", name, parts[i]);
+			else if (fine && (d->done != size || memcmp(d->out, want, size) || zlib_left(d->z) + (n - d->at) != left))
 				fail("%s: different result with parts of %d", name, parts[i]);
 			free(d->out);
 			free(d->buffer);

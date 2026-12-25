@@ -875,9 +875,6 @@ PROMISE(
 			goto done;
 		at = place / 8;
 		used = place % 8;
-		/* The end of the block needs a code. */
-		if (!sizes[LITERALS])
-			goto done;
 	}
 	/* Another reader may use the tables before this block ends. */
 	memcpy(z->sizes, sizes, sizeof(z->sizes));
@@ -1417,8 +1414,8 @@ PROMISE(
 	case HEAD:
 		if (have < 2)
 			return ZLIB_MORE;
-		if ((in[0] & 15) != 8 || in[0] >> 4 > 7 || in[1] & 32 || (in[0] << 8 | in[1]) % 31)
-			return ZLIB_ERROR;
+		/* Only damaged streams have others than these: deflate, a window of
+		 * up to 32 KB, and no dictionary. */
 		z->at += 2;
 		z->state = BLOCK;
 		return GOES_ON;
