@@ -34,10 +34,10 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     for file in ${sources[$name]}; do
         files+=("$file.c")
     done
-    sanitizers='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment'
+    sanitizers='-O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
     for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${assembly[$name]:+-O3}; do
         # shellcheck disable=SC2086
-        emcc -std=gnu11 $flags -msimd128 -Wall -Wextra -Werror \
+        emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
             -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE \
             "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \

@@ -28,7 +28,7 @@ node "$here/svg/font.mjs" "$build/src/Abel-Regular.ttf" "$build/src/Abel-OFL.txt
 memory=("$tmp"/{emmalloc,sbrk}.o)
 if [[ ${SANITIZE:-} ]]; then
     memory=("$here/test/record.c")
-    mode=(-O1 -g2 -fsanitize=address,undefined -fno-sanitize=alignment,function,vptr,pointer-overflow -DRECORD_REQUESTS)
+    mode=(-O1 -g2 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment,function,vptr,pointer-overflow -DRECORD_REQUESTS)
     settings=(-sENVIRONMENT=node -sSTACK_SIZE=8388608 -sINITIAL_MEMORY=1073741824 -sMAXIMUM_MEMORY=4294967296)
 else
     # Binaryen would undo noinline for functions with a single caller. See simd.h.
@@ -39,17 +39,23 @@ else
         -sSTACK_SIZE=524288 -sINITIAL_MEMORY=3145728 -sMAXIMUM_MEMORY=67108864 --emit-symbol-map
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
+# Without the last option, LLVM could join a product and a sum of floats, see relaxed.mjs.
+simd=(-msimd128 -mrelaxed-simd -ffp-contract=off)
 # Most of the work for an SVG file is in the others.
 cold=()
 for name in sheet style draw ink filter marker text picture svg; do
-    emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG -msimd128 -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
+    emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG "${simd[@]}" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
     cold+=("$tmp/$name.o")
 done
-emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -msimd128 --no-entry \
+emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" --no-entry \
     "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
     -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs"
+if [[ ! ${SANITIZE:-} ]]; then
+    "$emscripten/../bin/wasm-dis" "$out/raster.wasm" -o "$tmp/raster.wat"
+    node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.mjs.symbols"
+fi
 wc -c "$out"/raster.{wasm,mjs}

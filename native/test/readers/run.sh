@@ -16,7 +16,7 @@ for name in "$@"; do
     echo "== $name"
     if [ "$name" = judge ]; then
         mkdir -p build/readers/judge
-        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 \
+        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd \
             native/test/readers/judge{,-gif,-jpeg,-photo,-video}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,webp-file}.c \
             native/vp8l-{codes,colors,picture,predict,reader,symbols}.c native/vp8/{decoder,pixels}.c \
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \

@@ -254,6 +254,12 @@ PROMISE(
 	return 0;
 }
 
+static double
+part_of_one(double x)
+{
+	return x > 0 ? x < 1 ? x : 1 : 0;
+}
+
 /* The closest one of 256 levels for a part of 1 */
 static uint8_t
 level(double part)
@@ -317,12 +323,13 @@ read_color(Text *t, uint8_t bgra[4])
 	if (hsl) {
 		/* As in the CSS specification. The hue is a part of a full turn. */
 		const double turns = v[0] - floor(v[0]);
-		const double s = fmin(fmax(v[1], 0), 1), l = fmin(fmax(v[2], 0), 1);
+		const double s = part_of_one(v[1]), l = part_of_one(v[2]);
 		for (int i = 0; i < 3; i++)
 		COUNTS(i, 3, whole(v))
 		{
 			const double k = fmod((12 - 4 * i) % 12 + turns * 12, 12);
-			v[i] = l - s * fmin(l, 1 - l) * fmax(-1, fmin(fmin(k - 3, 9 - k), 1));
+			const double near = fmin(fmin(k - 3, 9 - k), 1);
+			v[i] = l - s * fmin(l, 1 - l) * (near > -1 ? near : -1);
 		}
 	}
 	for (int i = 0; i < 4; i++)
