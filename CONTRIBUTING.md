@@ -8,7 +8,7 @@ same package layout used for distribution.
 
 Use Linux x86-64 with Bash, Git, Node.js 24, npm 11, Python 3.12
 and ordinary C/C++ build tools. On Ubuntu 24.04 the additional packages are
-`build-essential cmake ninja-build pkg-config curl patch zstd ffmpeg python3-venv`.
+`build-essential cmake ninja-build pkg-config curl patch unzip zstd ffmpeg python3-venv`.
 The build needs several GiB of free space for toolchains and static libraries.
 
 ```sh
@@ -22,7 +22,7 @@ npm run check
 ```
 
 The [toolchain script](scripts/toolchain.sh) installs Emscripten 7.0.5,
-Lean 4.37.1 and CBMC 6.11.0 in `build/tools/`. Source `build/tools/env.sh`
+Lean 4.37.1, CBMC 6.11.0 and z3 5.5.0 in `build/tools/`. Source `build/tools/env.sh`
 again in a new shell.
 
 The dependency scripts download pinned archives, verify SHA-256 digests,
@@ -53,7 +53,8 @@ npm run bench -- --smoke
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
-| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code |
+| `npm run test:native` | [Checks of the C code](native/test/) against exact models, libjpeg-turbo, libpng, zlib-ng and libwebp for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
+| `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take hours of CPU time at first; later only for what has changed |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
 | `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
@@ -107,8 +108,8 @@ The first build compiles codecs and may take a while.
   with SIMD needs such a proof, or a place in the lists of
   [vectors.mjs](native/test/vectors.mjs), which writes [a table](docs/simd.md).
 - [contracts.h](native/contracts.h) has the words for what a function promises
-  about memory. [prove.py](native/proofs/memory/prove.py) proves the promises
-  with CBMC.
+  about memory. [prove.mjs](native/proofs/memory/prove.mjs) proves the
+  promises with CBMC.
 
 V8 compiles each Wasm function when it runs for the first time and optimizes
 it later on another thread. [native/simd.h](native/simd.h) explains the
@@ -131,10 +132,11 @@ samples miss a mistake that needs a rare combination of them.
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples.
 - For a function that reads untrusted data, write its `PROMISE` next to it and
-  a `LOOP` at each loop. `proofs/memory/prove.py` finds it there, and
-  `prove.py --missing` lists the functions without a proof. It is easier to
-  prove if indexes are limited at the few places where they come from, than if
-  they rely on something far away.
+  a `LOOP` at each loop. `proofs/memory/prove.mjs` finds it there, and
+  `prove.mjs --missing` fails if there are more functions without a proof than
+  [unproven.txt](native/proofs/memory/unproven.txt) lists. It is easier to prove
+  if indexes are limited at the few places where they come from, than if they
+  rely on something far away.
 - For a new size rule, add its definition to `Rules.lean`, what it's good for to
   `Claims.lean`, and the proof to one of the other files. Then write the
   generated files again, as `native/proofs/check.sh` does for the comparison.

@@ -14,49 +14,45 @@ on:
 permissions:
   contents: read
 
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+# One job builds everything from source. The others check it at the same time.
 jobs:
-  verify:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      WRANGLER_SEND_METRICS: "false"
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup
         with:
-          node-version: 24.19.0
-          cache: npm
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          tools: emscripten
+          packages: cmake ninja-build pkg-config zstd
+          built: "false"
+      - run: npm run build
+      - run: tar --zstd --exclude='*.tar.gz' -cf built.tar.zst build/native build/wasm dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: native/test/requirements.txt
-      - name: Install system and project dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake ffmpeg ninja-build pkg-config zstd
-          npm ci --ignore-scripts
-          python -m pip install -r native/test/requirements.txt
-      - name: Install Emscripten, Lean and CBMC
-        run: bash scripts/one-cpu.sh bash scripts/toolchain.sh
-      - name: Build WebAssembly from source
-        run: |
-          source build/tools/env.sh
-          npm run build
-      - name: Verify codecs, generated artifacts and proofs
-        run: |
-          source build/tools/env.sh
-          npm run test:native
-      - name: Check API, types and packed module Workers
-        run: npm run check
-      - name: Compare files of all formats with other programs
-        run: |
-          source build/tools/env.sh
-          npm run test:formats
-      - name: Check benchmark and reference report
-        run: npm run bench:check
+          name: built
+          path: built.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: API, types, packed module Workers and benchmark
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: npm run check
+      - run: npm run bench:check
       - name: Convert one picture of each kind in workerd
         if: ${{ !inputs.benchmark }}
         run: npm run bench -- --smoke
@@ -90,3 +86,66 @@ jobs:
           package-manager-cache: false
       - name: Run the API tests on the minimum supported Node.js
         run: npm test
+
+  native:
+    name: "Native code: ${{ matrix.part }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [codecs, simd, module]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: emscripten lean
+          python: ${{ matrix.part == 'simd' }}
+      - run: bash scripts/one-cpu.sh bash scripts/test-native.sh ${{ matrix.part }}
+
+  memory:
+    name: Memory proofs ${{ matrix.part }} of 4
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: cbmc z3
+      # For each proven function, a hash of the program that CBMC got. The same program needs no second proof.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/native/memory/*/proven
+          key: memory-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: memory-${{ matrix.part }}-
+      - run: node native/proofs/memory/prove.mjs --missing
+        if: ${{ matrix.part == 1 }}
+      - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/4
+
+  formats:
+    name: Files of all formats
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: emscripten lean
+          packages: ffmpeg
+          python: "true"
+      - name: Check the definition of correct results
+        run: cd native/proofs && lake build
+      - run: npm run test:formats

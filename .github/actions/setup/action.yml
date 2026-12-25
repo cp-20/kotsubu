@@ -1,0 +1,60 @@
+name: Set up
+description: Install the tools of a job, and get what the job "build" has built
+inputs:
+  tools:
+    description: For scripts/toolchain.sh, such as "emscripten lean"
+    default: ""
+  packages:
+    description: Packages of Ubuntu
+    default: ""
+  python:
+    description: Whether the job needs Python with z3
+    default: "false"
+  built:
+    description: Whether to get the files of the job "build"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24.19.0
+        cache: npm
+    - run: npm ci --ignore-scripts
+      shell: bash
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      if: ${{ inputs.python == 'true' }}
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: native/test/requirements.txt
+    - if: ${{ inputs.python == 'true' }}
+      run: python -m pip install -r native/test/requirements.txt
+      shell: bash
+    - if: ${{ inputs.packages }}
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        sudo apt-get update -qq
+        read -ra packages <<< "$PACKAGES"
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      shell: bash
+    - if: ${{ inputs.tools }}
+      env:
+        TOOLS: ${{ inputs.tools }}
+      # The next steps find the tools like after `source build/tools/env.sh`.
+      run: |
+        read -ra tools <<< "$TOOLS"
+        bash scripts/toolchain.sh "${tools[@]}"
+        before=$PATH
+        source build/tools/env.sh
+        tr : '\n' <<< "${PATH%"$before"}" | awk length | tac >> "$GITHUB_PATH"
+      shell: bash
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: ${{ inputs.built == 'true' }}
+      with:
+        name: built
+        path: build
+    - if: ${{ inputs.built == 'true' }}
+      run: tar --zstd -xf build/built.tar.zst && rm build/built.tar.zst
+      shell: bash
