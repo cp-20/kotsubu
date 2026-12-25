@@ -2018,10 +2018,65 @@ check_header_end(void)
 	free(f.data);
 }
 
+/* A block with all its coefficients has no code that ends it. Here the code
+ * behind such a block looks like one, because the same bits mean that the next
+ * first coefficient stays the same. */
+static void
+check_full_blocks(void)
+{
+	enum { BLOCKS = 20 };
+	const int channels = some(2) ? 3 : 1, factor = channels == 3 ? 1 + (int) some(2) : 1, side = BLOCKS / factor * factor * 8;
+	const int lumas = factor * factor, mcu = lumas + channels - 1, full = some(100);
+	uint8_t steps[69] = { 0xff, 0xdb, 0, 67 };
+	memset(steps + 5, 1, 64);
+	Writer w = { .file = { .w = side, .h = side } };
+	File *const f = &w.file;
+	append(f, "\377\330", 2);
+	append(f, steps, sizeof(steps));
+	append(f, (const uint8_t[]) { 0xff, 0xc0, 0, 8 + 3 * channels, 8, side >> 8, side & 255, side >> 8, side & 255, channels, 1, factor * 0x11, 0 }, 13);
+	if (channels == 3)
+		append(f, (const uint8_t[]) { 2, 0x11, 0, 3, 0x11, 0 }, 6);
+	for (int table = 0; table < 2; table++) {
+		/* 0: no change, 10: one of 1, 110: one of up to 3 */
+		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 22, table, 1, 1, 1 }, 8);
+		append(f, (const uint8_t[16]) { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2 } , 16);
+		/* 0: the end of a block, 10: a coefficient of 1, 110: the same behind a zero, 1110: 16 zeros */
+		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 23, 0x10 | table, 1, 1, 1, 1 }, 9);
+		append(f, (const uint8_t[16]) { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x11, 0xf0 }, 16);
+	}
+	append(f, (const uint8_t[]) { 0xff, 0xda, 0, 6 + 2 * channels, channels, 1, 0 }, 7);
+	if (channels == 3)
+		append(f, (const uint8_t[]) { 2, 0x11, 3, 0x11 }, 4);
+	append(f, (const uint8_t[]) { 0, 63, 0 }, 3);
+	for (int i = 0; i < BLOCKS / factor * (BLOCKS / factor) * mcu; i++) {
+		const int size = some(3);
+		write_bits(&w, (4 << size >> 1) - 2, size + 1);
+		write_bits(&w, some(4), size);
+		int left = some(100) < (unsigned) full ? 63 : some(64);
+		const int ends = left < 63;
+		while (left > 0) {
+			const int zero = left > 1 && !some(6), zeros = left > 16 && !some(20);
+			write_bits(&w, zeros ? 14 : zero ? 6 : 2, zeros ? 4 : 2 + zero);
+			if (!zeros)
+				write_bits(&w, some(2), 1);
+			left -= zeros ? 16 : 1 + zero;
+		}
+		if (ends)
+			write_bits(&w, 0, 1);
+	}
+	end_bits(&w);
+	append(f, "\377\331", 2);
+	const int eighths = 1 + some(8);
+	check("blocks with all coefficients", f, (side * eighths + 7) / 8, (side * eighths + 7) / 8);
+	free(f->data);
+}
+
 static void
 check_segments(void)
 {
 	check_header_end();
+	for (int i = 0; i < 100; i++)
+		check_full_blocks();
 	check_odd_factors();
 	for (int i = 0; i < 4; i++) {
 		check_places(3 + (i & 1), i >> 1);

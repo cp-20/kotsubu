@@ -405,6 +405,11 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 
 FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
 
+/* Whether a code for the end of a block has made a counter of coefficients
+ * negative while some of them were left. If none were, it is no such code, but
+ * the start of the next block. */
+#define BLOCK_ENDS(next) ((next) - (STEP_END + 1) * PASSED_ONE < (uint32_t) (STEP_SLOW - STEP_END) * PASSED_ONE)
+
 /* How much the first coefficient of the next block differs, or FAILED. The
  * others are skipped. Above its lowest six bits, in->count has how many of them
  * are left. */
@@ -451,7 +456,7 @@ PROMISE(
 				continue;
 			}
 		}
-		if (__builtin_expect((int) next >= 0 || (int) next < (STEP_SLOW + 1) * PASSED_ONE, 1))
+		if (__builtin_expect(BLOCK_ENDS(next), 1) || next < PASSED_ONE)
 			break;
 		/* It's a long code, or there are some of the next block. */
 		refill(in);
