@@ -328,14 +328,17 @@ export function recorded(machine, subject) {
     const { stack, constants } = machine.module, { name, arguments: values } = machine.start;
     const addresses = inOrder(machine.given.union(machine.wanted).difference(constants).difference(stack));
     const before = addresses.map(i => machine.atFirst(i)), given = values.map(x => term(x, 32));
-    // What nobody looks at can have something that was on the stack before.
-    const isOld = x => x.name.startsWith("memory ") && stack.has(Number(x.name.slice(7)));
+    // What nobody looks at can have something that was on the stack before, or in a margin.
+    const isOld = x => x.name.startsWith("memory ") && [stack, machine.margins].some(places => places.has(Number(x.name.slice(7))));
     const open = inOrder(machine.leftovers.intersection(machine.written)).filter(i => !isKnown(machine.memory.get(i)) && [...variablesOf(machine.memory.get(i).term)].some(isOld));
+    // A CPU may choose some bits, see symbolic.mjs. If all of these change, each byte that depends on them does, too.
+    const isFree = x => x.name.startsWith("free"), chosen = [...machine.written.difference(stack)].filter(i => !isKnown(machine.memory.get(i)) && [...variablesOf(machine.memory.get(i).term)].some(isFree));
+    const another = values => bytesOf(chosen.map(i => machine.memory.get(i)), new Map([...values].map(([x, value]) => [x, isFree(x) ? simplify(value.not()) : value])));
     return machine.rehearsals.map(({ values, after, returned }) => {
-        const first = bytesOf(before, values);
+        const first = bytesOf(before, values), others = another(values);
         return {
             subject, name, arguments: numbers(given, values).map(Number), stack: [stack.start, stack.end], before: addresses.map((address, i) => [address, first[i]]),
-            after: [...after], open, returned: returned === null ? null : Number(returned),
+            after: [...after], open: [...open, ...chosen.filter((address, i) => others[i] !== after.get(address))], returned: returned === null ? null : Number(returned),
         };
     });
 }
@@ -422,7 +425,7 @@ function* statements(results) {
     for (const x of results) yield isTerm(x) ? [x, BoolVal(true)] : x instanceof Near ? [x, null] : [x[0], term(x[1], x[0].size)];
 }
 
-/** A result may not be further away from a real number than the proof says. Returns the largest distance. */
+/** How far a result can be from a real number */
 function checkNear(near, machine, known) {
     const certain = claim => proven([machine.condition(), claim, BoolVal(true), []], known);
     let most;
@@ -433,7 +436,6 @@ function checkNear(near, machine, known) {
         if (reason instanceof Unclear) throw new Refused(`nobody knows how large the error can be: ${reason.message}`);
         throw reason;
     }
-    if (most.gt(near.error)) throw new Refused(`can be wrong by ${most.toNumber().toFixed(4)}, not only by ${near.error.toNumber().toFixed(4)}`);
     return most;
 }
 
@@ -460,6 +462,7 @@ export function checkDoubt([path, result, formula, before], machine) {
 /** Returns the statements, and the machines after all runs. */
 function prove(module, name, f, values) {
     const groups = [], unfinished = new Set(), known = new Set(), proof = [];
+    let worst = null; // of the results that are further away from a real number than the proof says
     function* execute(prepare) {
         const group = [];
         groups.push(group);
@@ -477,7 +480,11 @@ function prove(module, name, f, values) {
     for (const [result, formula] of statements(f(execute, ...values))) {
         const machine = groups.at(-1)?.at(-1);
         if (result instanceof Near) {
-            if (machine.rehearsals.length) machine.claims.push([proof.length, result, checkNear(result, machine, known)]); // Without them, it's impossible to get here.
+            if (machine.rehearsals.length) { // Without them, it's impossible to get here.
+                const most = checkNear(result, machine, known);
+                machine.claims.push([proof.length, result, most]);
+                if (most.gt(result.error) && (!worst || most.sub(result.error).gt(worst.most.sub(worst.error)))) worst = { most, error: result.error };
+            }
             proof.push([null, machine]);
             continue;
         }
@@ -490,6 +497,7 @@ function prove(module, name, f, values) {
         }
         proof.push([statement, machine]);
     }
+    if (worst) throw new Refused(`can be wrong by ${worst.most.toNumber().toFixed(4)}, not only by ${worst.error.toNumber().toFixed(4)}`);
     if (unfinished.size) throw new Refused("there are more ways than those that it looks at");
     if (!groups.length || !groups.every(group => group.some(machine => machine.rehearsals.length))) throw new Refused("nothing was executed");
     for (const machine of groups.flat()) for (const { values } of machine.rehearsals) checkExamples(machine.claims, values);

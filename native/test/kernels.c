@@ -124,7 +124,7 @@ png_alpha(const uint8_t *header, uint8_t *pixels)
 }
 
 #elif defined(JPEG)
-#include "../jpeg-pixels.h"
+#include "../jpeg-reader.c"
 
 PROVE void
 jpeg_color(uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v, int n)
@@ -172,6 +172,108 @@ jpeg_reduce(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, i
 			vec most = wasm_i64x2_const_splat(0);
 			inverse_8(in + 64 * x, quant, out + 8 * x, stride, &most);
 		}
+}
+
+/* For a row of blocks with 1 << scale samples across and down */
+static Component
+component_of(const int16_t *quant, int across, int stride, int scale)
+{
+	Component c = { .across = across, .stride = (across + 7) & ~7, .scale = scale, .sample_stride = stride };
+	memcpy(c.quant, quant, sizeof(c.quant));
+	return c;
+}
+
+/* plain: the same without a look at the strengths */
+PROVE void
+jpeg_row(const int16_t *in, const int16_t *quant, int across, uint8_t *out, uint8_t *plain, int stride, int scale)
+{
+	const Component c = component_of(quant, across, stride, scale);
+	inverse_row(&c, (const uint8_t *) in, out);
+	jpeg_reduce(in, quant, across, plain, stride, 1 << scale);
+}
+
+PROVE void
+jpeg_strong(const int16_t *in, const int16_t *quant, int across, uint8_t *out, int stride, int scale)
+{
+	const Component c = component_of(quant, across, stride, scale);
+	strong_row(&c, (const uint8_t *) in, out);
+}
+
+PROVE uint32_t
+jpeg_strength(const int16_t *levels, const uint16_t *steps, int n)
+{
+	return strength_of(levels, steps, n);
+}
+
+/* The averages of n MCUs of a photo whose colors have half as many columns. The blocks of
+ * the rows are at 0, 1024, 2048 and 3072 bytes. */
+PROVE int
+jpeg_averages(uint8_t *rows, uint32_t *sums, const int16_t *changes, int parts, int x, int n)
+{
+	Scan s = { .parts = parts, .across = x + n, .coefficients = rows };
+	const int lumas = parts - 2;
+	for (int k = 0; k < parts; k++) {
+		const int color = k < lumas ? 0 : k - lumas + 1;
+		s.part[k] = (Part) { .component = color, .step = color ? 1 : 2, .x = color ? 0 : k & 1, .y = color ? 0 : k >> 1,
+			.blocks = color ? 1 : lumas - k, .row = color ? 1024 + 1024 * color : 1024 * (k >> 1) };
+	}
+	return store_fours(&s, sums, changes, x, n);
+}
+
+/* From the slots of the lanes. from: the number of the first one */
+PROVE void
+jpeg_slots(uint8_t *slots, int from, int n, int parts, int scale, int16_t *out, int step)
+{
+	lane_slots = slots;
+	lanes.parts = parts;
+	slots_to_row(from, n, scale, out, step);
+}
+
+PROVE void
+jpeg_few(uint64_t *out, const uint64_t *tails, int symbol, int state, int n, int left)
+{
+	few_entries(out, tails, symbol, state, n, left);
+}
+
+PROVE void
+jpeg_steps(uint64_t *out, const uint64_t *from, int n, int most, int reach, int passed, const uint64_t *numbers, int wide)
+{
+	copy_steps(out, from, n, (Most) { most, reach }, passed, numbers[0], numbers[1], wide);
+}
+
+/* Bytes of a scan in reverse order */
+PROVE int
+jpeg_bytes(uint8_t *out, const uint8_t *in)
+{
+	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
+	return copy_group(out, in, reverse, ones);
+}
+
+PROVE unsigned
+jpeg_odd(const uint64_t *x)
+{
+	return not_plain(x);
+}
+
+/* The value of a coefficient that is in no table. place: of its first bit, `size` bits further */
+PROVE void
+jpeg_value(uint8_t *slots, uint64_t *numbers, int i, int place, int block, int left, uint32_t least)
+{
+	lane_slots = slots;
+	lane_lists = numbers;
+	lanes.values = SLOT;
+	lanes.room = 8;
+	lane_to[i] = 1;
+	odd_value(ODD_SLOT(i), i, (uint64_t) place << AT_PLACE | (uint32_t) block << AT_BLOCK | left, least);
+}
+
+/* The bytes of a scan without those behind 0xff, which `behind` has ones for */
+PROVE int
+jpeg_unstuffed(uint8_t *out, const uint8_t *in, const uint8_t *behind)
+{
+	lane_kept[0][0] = 0;
+	lanes_start(0, 0, 0, 0, 0, 1);
+	return fetch_group(out, wasm_v128_load(in), wasm_v128_load(behind));
 }
 
 #elif defined(PLANES)
@@ -464,6 +566,122 @@ PROVE void
 gif_restore_indices(uint8_t *out, const uint8_t *base, uint16_t *marks, int groups)
 {
 	restore_indices(out, base, groups, marks);
+}
+
+static void
+take_palette(const uint32_t *colors)
+{
+	memcpy(palette, colors, sizeof(palette));
+}
+
+/* From a frame with indices to the canvas, for whole groups of 16 pixels */
+PROVE void
+gif_groups(uint32_t *out, const uint32_t *base, const uint8_t *index, uint16_t *marks, int groups, int transparent, const uint32_t *colors)
+{
+	take_palette(colors);
+	if (out == base)
+		draw_groups(out, index, groups, marks, transparent);
+	else
+		draw_groups_over(out, base, index, groups, marks, transparent);
+}
+
+PROVE void
+gif_ends(uint32_t *row, const uint32_t *base, const uint8_t *index, int x, int end, uint16_t *marks, const uint32_t *colors)
+{
+	take_palette(colors);
+	draw_ends(row, base, index, x, end, marks);
+}
+
+/* Row y of a picture with a single frame, whose rows begin at `top` */
+PROVE void
+gif_picture(const uint8_t *indices, uint8_t *row, int width, int x, int w, int written, const uint32_t *colors, int y, int top, int h, int interlace)
+{
+	take_palette(colors);
+	Gif g = { .width = width, .indices = (uint8_t *) indices - GIF_FRONT, .written = written };
+	g.header.rect = (Rect) { x, top, w, h };
+	g.header.interlace = interlace;
+	gif_row(&g, y, row);
+}
+
+PROVE int
+gif_same(const uint32_t *known, int transparent, const uint32_t *colors)
+{
+	take_palette(colors);
+	Gif g;
+	memcpy(g.known, known, sizeof(g.known));
+	g.header.control.transparent = transparent;
+	return same_colors(&g);
+}
+
+#elif defined(GIF_PLANES)
+#include "../gif-planes.c"
+
+/* The sums of a line, whose rows of the source have these weights. The canvas has 32 rows. */
+PROVE void
+planes_rows(const uint8_t *canvas, const RowPair *rows, const Below *below, int16_t *sums, int w, int indexed, int start, int end)
+{
+	const Planes p = { .w = w, .h = 32, .lines = 1, .row_pairs = below->pairs, .below = (Below *) below, .rows = (RowPair *) rows, .sums = sums };
+	const Canvas source = { canvas, indexed };
+	take_pairs(&p, 0);
+	sum_columns(&p, 0, &source, (Window) { start, end });
+}
+
+static Planes
+planes_of(uint8_t *y, uint16_t *marks, int w, int h, int blocks)
+{
+	const int out_w = PLANES_BLOCK * blocks, lines = (h + 1) / 2, stride = 16 * MARK_WORDS(out_w);
+	return (Planes) { .w = w, .h = h, .out_w = out_w, .blocks = blocks, .lines = lines, .stride = stride, .quarter = lines * stride / 2, .y = y, .marks = marks };
+}
+
+/* The first line of a picture from these sums */
+PROVE void
+planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across)
+{
+	Planes p = planes_of(y, marks, w, 2, blocks);
+	p.row_pairs = 1;
+	p.across = across;
+	p.terms = terms;
+	p.units = (Term *) units;
+	p.below = (Below *) below;
+	p.sums = (int16_t *) sums;
+	if (terms == 1)
+		reduce_near_columns(&p, 0, 0, blocks);
+	else
+		reduce_far_columns(&p, 0, 0, blocks);
+}
+
+/* Both rows of the brightness of a block, then U and V. Returns their marks. */
+PROVE unsigned
+planes_put(const uint8_t *values, uint8_t *y, int blocks, int block)
+{
+	const Planes p = planes_of(y, NULL, 8, 2, blocks);
+	return put_values(&p, 0, block, wasm_v128_load(values), wasm_v128_load64_zero(values + 16));
+}
+
+/* A line of a picture which isn't reduced */
+PROVE void
+planes_copied(const uint8_t *canvas, uint8_t *y, uint16_t *marks, int w, int h, int line, int indexed)
+{
+	const int blocks = (w + PLANES_BLOCK - 1) / PLANES_BLOCK;
+	const Planes p = planes_of(y, marks, w, h, blocks);
+	const Canvas source = { canvas, indexed };
+	if (indexed)
+		copy_indices(&p, &source, line, 0, blocks);
+	else
+		copy_words(&p, &source, line, 0, blocks);
+}
+
+PROVE void
+planes_words(const uint8_t *indices, uint32_t *out)
+{
+	wasm_v128_store(out, load_four(indices, 1));
+}
+
+/* A bit for each byte that isn't zero */
+PROVE void
+planes_marks_of(const uint8_t *bytes, int end, uint64_t *bits)
+{
+	find_marks(bytes, end, bits);
 }
 
 #elif defined(MARKS)

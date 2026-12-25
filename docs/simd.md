@@ -8,10 +8,10 @@
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 237 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 187 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 272 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 154 | The same |
 | [Neither](#neither) | 38 | The same |
-| [Only copies](#only-copies) | 19 | The same |
+| [Only copies](#only-copies) | 17 | The same |
 | [Only a choice](#only-a-choice) | 17 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
@@ -25,8 +25,14 @@ takes for granted about the inputs, and which code makes sure of that.
 | Functions | Formulas |
 | --- | --- |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
-| [gif-reader.c](../native/gif-reader.c): `blend`, `put_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices` | `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices` |
-| [jpeg-pixels.h](../native/jpeg-pixels.h): `too_strong`, `samples`, `store_rows`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `finish_half`, `half_8`, `half_low`, `pass_8`, `transpose_8`, `passes_low`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_reduce`, `jpeg_block`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
+| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
+| [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors`, `draw_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices`, `clear_span`, `same_colors`, `gif_row` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
+| [jpeg-bits.h](../native/jpeg-bits.h): `copy_group` | `jpeg_bytes` |
+| [jpeg-coefficients.h](../native/jpeg-coefficients.h): `few_entries`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |
+| [jpeg-lanes.h](../native/jpeg-lanes.h): `fetch_group`, `not_plain`, `odd_value` | `jpeg_unstuffed`, `jpeg_odd`, `jpeg_value` |
+| [jpeg-pixels.h](../native/jpeg-pixels.h): `too_strong`, `samples`, `store_rows`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `finish_half`, `half_8`, `half_low`, `pass_8`, `transpose_8`, `passes_low`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_reduce`, `jpeg_row`, `jpeg_block`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
+| [jpeg-reader.c](../native/jpeg-reader.c): `running_sums`, `color_sums`, `store_fours`, `strength_of`, `inverse_row` | `jpeg_averages`, `jpeg_row`, `jpeg_strength`, `jpeg_strong` |
+| [jpeg-steps.h](../native/jpeg-steps.h): `fill_steps`, `copy_steps` | `jpeg_few`, `jpeg_steps` |
 | [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `transform_across`, `transpose`, `levels_of`, `find_levels`, `mark_large` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
@@ -57,9 +63,9 @@ which sanitizers can check.
 | Functions | Test | What it compares with |
 | --- | --- | --- |
 | [bmp.c](../native/bmp.c): `read_row` | [bmp.c](../native/test/bmp.c) | A writer of files that knows the color of each pixel |
-| [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_batches`<br>[gif-reader.c](../native/gif-reader.c): `look_up`, `draw_group`, `draw_colors`, `gif_row`, `same_colors` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
-| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `find_marks`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
-| [jpeg-bits.h](../native/jpeg-bits.h): `copy_group`, `bits_fetch`<br>[jpeg-coefficients.h](../native/jpeg-coefficients.h): `few_entries`, `read_slot`, `read_slots`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `fetch_group`, `lanes_fetch`, `not_plain`, `odd_value`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `running_sums`, `color_sums`, `store_fours`, `strength_of`, `inverse_row`<br>[jpeg-steps.h](../native/jpeg-steps.h): `copy_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_batches` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
+| [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
+| [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `reach`, `find_fourth`, `find_groups`, `list_groups`, `list_low_levels`, `are_ends`, `first_kinds`, `list_own`, `last_kinds`, `find_kinds`, `add_reversed`, `mean_kinds`, `store_pairs`, `mean_tokens` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
 | [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `spread`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `pixels_of`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_blocks`, `edge_mean`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
@@ -88,8 +94,8 @@ they write only where they may, but not what. The tests would see a wrong byte.
 
 | Functions | Test |
 | --- | --- |
-| [gif-lzw.h](../native/gif-lzw.h): `lzw_copy`, `lzw_join`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
-| [jpeg-lanes.h](../native/jpeg-lanes.h): `clear_slots`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_steps` | [jpeg.c](../native/test/jpeg.c) |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_copy`, `lzw_join`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
+| [jpeg-lanes.h](../native/jpeg-lanes.h): `clear_slots` | [jpeg.c](../native/test/jpeg.c) |
 | [vp8/coder.h](../native/vp8/coder.h): `begin_lane`, `end_lane`, `end_partition` | [lossy.c](../native/test/lossy.c) |
 | [deflate.c](../native/deflate.c): `copy_literals` | [png-models.c](../native/test/png-models.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |

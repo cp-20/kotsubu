@@ -16,10 +16,10 @@
 // Terms have methods instead of operators, see z3.mjs: a.add(b) for a + b.
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
-import { Assumption, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
+import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
 import { LANES, extended } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute, ULE,
+    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
 
 export const IN = 0x100000, ABOVE = 0x110000, MORE = 0x120000, OUT = 0x130000, LAST = 0x140000;
@@ -36,6 +36,7 @@ const PAIR = "complete_rows waits until there is data and room for both rows of 
 const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
 const GROUPS = "Rows with less than one whole group of pixels go another way.";
 const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have functions of their own.";
+const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least one. The compiler has ways for all other numbers.";
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
 export const NEVER = [
     ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
@@ -53,10 +54,9 @@ export const NEVER = [
     ["resize_new resize_rows resize_frame restart resize_areas add_group area_pairs add_part shrink_new shrink_update shrink_areas", "*", WHOLE],
     ["row_kind", "true: (i32.ge_u *", VECTORS],
     ["memcmp", "*", "This is from the C library. It gets whole pixels, and compares single bytes only for others."],
-    ["jpeg_reduce", "false: (v128.any_true *", "jpeg_block goes the shorter way for blocks with few coefficients."],
     ["copy_alpha", "false: (i32.le_u (local.get *) (i32.const 16))", VECTORS],
-    ["restore_groups restore_indices", "false: (i32.gt_s (local.get *) (i32.const 0))", GROUPS],
-    ["draw_index_ends", "true: (i32.eqz (local.get *))", "The compiler asks twice whether a place is at the start of a group."],
+    ["draw_groups draw_groups_over restore_groups restore_indices", "false: (i32.gt_s (local.get *) (i32.const 0))", GROUPS],
+    ["draw_ends draw_index_ends", "true: (i32.eqz (local.get *))", "The compiler asks twice whether a place is at the start of a group."],
     ["marks_join", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody joins no rows."],
     ["join_indices", "true: (i32.gt_u *", "All rows are in the plane."],
     ["join_indices", "false: (i32.le_u *", "All rows are in the plane."],
@@ -79,6 +79,30 @@ export const NEVER = [
     ["less_green_all add_bytes", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
     ["put_row", "false: (i32.eqz (local.*", "At least 8 of 16 samples are behind the end of a row, so there is always a whole vector of them."],
     ["put_row", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 8))) *", "There are at most 15 samples behind the end of a row, so there is one vector."],
+    ["gif_row", "true: (i32.ne (i32.and (local.get *) *", "Each row belongs to one of the four passes."],
+    ["gif_row", "false: (local.tee * (select *", "A row that begins in front of the end of the data has a pixel."],
+    ["lanes_start", "false: (i32.eqz (i32.load8_u *", "The table is made only once, and there is none before these proofs."],
+    ["inverse_row jpeg_steps", "true: (i32.le_s * (i32.const 0))", "A row has at least one block, and a table at least one entry."],
+    ["jpeg_steps", "false: (i32.and (local.get *) (i32.const 2))", "The number of entries is a power of two."],
+    ["jpeg_averages", "false: (i32.gt_s (local.get *) (i32.const 0))", "There are 4 or 6 blocks here."],
+    ["jpeg_averages", "true: (i32.lt_s (local.get *) (i32.const 4))", "The compiler asks twice whether there are at least four MCUs."],
+    ["jpeg_averages", "true: (i32.ne (i32.and (local.get *) (i32.const -3)) *", "There are 4 or 6 blocks here."],
+    ["jpeg_averages", "true: (i32.load8_u *", "MCUs with other blocks go another way: this writes nothing for them, and says so."],
+    ["jpeg_averages", "true: (i32.ne *(i32.load8_u *", "MCUs with other blocks go another way: this writes nothing for them, and says so."],
+    ["jpeg_few", "*(i32.eq (local.get *) (i32.const 31))", "All bits together are never that many."],
+    ["jpeg_few", "false: (i32.eqz (local.get *))", "All bits together are never that many."],
+    ["jpeg_few", "true: (i32.eq (local.get *) (i32.const 3))", "The compiler asks this for coefficient 4, too."],
+    ["strong_row jpeg_strength", "*: (i32.eq*", SQUARES],
+    ["strong_row jpeg_strength", "*: (i32.ne *", SQUARES],
+    ["strong_row", "*(i32.const 0))", SQUARES],
+    ["reduce_near_columns reduce_far_columns", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody asks for no blocks."],
+    ["reduce_far_columns", "*(i32.eq (local.get *) (i32.const 1)))", "reduce_near_columns is for a single term."],
+    ["reduce_far_columns", "true: (local.get *)", "reduce_near_columns is for a single term."],
+    ["reduce_far_columns", "false: (i32.eqz *", "Each block has terms."],
+    ["sum_two_indices sum_three_indices sum_indices sum_two_words sum_three_words sum_words", "false: (i32.lt_s *", WEIGHT],
+    ["sum_indices sum_words", "false: (i32.gt_s (local.get *) (i32.const 0))", WEIGHT],
+    ["sum_indices sum_words", "true: (i32.le_s (local.tee *", WEIGHT],
+    ["sum_indices sum_words", "true: (i32.ge_s (local.get *) (local.get *))", WEIGHT],
 ];
 
 // The arguments of a case in the name of its proof
@@ -130,7 +154,8 @@ export function samples(machine, name, address, count, bits = 8, { used = 0, mar
 
 /** The code keeps something in this static variable that nobody has to look at. */
 function leave(machine, name) {
-    const { start, size } = machine.module.variables.get(name);
+    // The map of a module without constants has no names. All variables are in front of the stack.
+    const { variables, stack } = machine.module, { start, size } = variables.size ? variables.get(name) : { start: 1024, size: stack.start - 1024 };
     machine.scratch(start, size);
 }
 
@@ -670,33 +695,42 @@ proof("JPEG", [[]], function* jpeg_block(execute) {
     }
 });
 
-/** T.81 section A.3.3, for the n x n lowest frequencies of a block and as many samples: the factors of all frequencies
- * (h, v) for each sample (y, x), and the other way round. */
+/** The places of the n x n lowest frequencies of a block, (h, v), and also of its samples, (y, x) */
+const squareOf = n => pairs(range(0, n), range(0, n));
+
+/** T.81 section A.3.3, for these frequencies and as many samples: the factors of all frequencies for each sample */
 function smallerTransform(n) {
-    const all = pairs(range(0, n), range(0, n)), size = Fraction.of(8, n), one = many(n, x => many(n, h => (h ? cosine((2 * x + 1) * h, 2 * n) : root(Fraction.of(1, 2))).div(2)));
-    const rows = all.map(([y, x]) => all.map(([h, v]) => one[x][h].mul(one[y][v])));
-    return [rows, turned(rows).map(column => column.map(x => x.mul(size.mul(size))))];
+    const one = many(n, x => many(n, h => (h ? cosine((2 * x + 1) * h, 2 * n) : root(Fraction.of(1, 2))).div(2)));
+    return squareOf(n).map(([y, x]) => squareOf(n).map(([h, v]) => one[x][h].mul(one[y][v])));
 }
 
-// How far samples can be from the middle. Rounding to steps of up to 255 moves them away from 8 bits: by the largest sums of
-// all errors, an encoder that transforms exactly gets up to 144, 231, 557 and 1018 for these sizes. In all other files, the
-// numbers may wrap. inverse_row() finds them, and native/test/jpeg.c tests that.
-const FARTHEST = { 1: 1023, 2: 1023, 4: 1023, 8: 1023 };
+// MOST_STRENGTH() of jpeg-pixels.h for less than four samples in a row, and for others
+const STRENGTH = 32763, LARGE_STRENGTH = 3800;
 
-/** Coefficients and steps of blocks which are not too far from the middle */
-function someBlocks(n, count, [rows, inverse]) {
-    const chosen = Object.fromEntries(many(64, i => [`q${i}`, random.one([1, 2, 3, 10, 30, 80])]));
-    const steps = pairs(range(0, n), range(0, n)).map(([h, v]) => chosen[`q${8 * h + v}`]), near = inverse.map(row => row.map(x => x.toNumber()));
+/** The usual transforms are only for blocks which aren't too strong: lists of frequencies with a factor each. Without their
+ * signs, the products of all levels and steps in a list are at most `most` together. jpeg_row shows that inverse_row()
+ * finds all others. */
+function strengths(n) {
+    const all = squareOf(n), one = Fraction.of(1);
+    if (n < 4) return [{ most: STRENGTH, factors: all.map((_, i) => [i, one]) }];
+    if (n === 4) return [{ most: 8180, factors: all.map(([h], i) => [i, Fraction.of(h % 2 ? 17072 : 13066, 10000)]) }];
+    return many(4, pair => ({ most: LARGE_STRENGTH, factors: all.flatMap(([, v], i) => v >> 1 === pair ? [[i, one]] : []) }));
+}
+
+/** Coefficients and steps of such blocks */
+function someBlocks(n, count) {
+    // A step can also be so large that its level has to be 0. inverse_row() never uses the transform for 8 samples with those.
+    const chosen = Object.fromEntries(many(64, i => [`q${i}`, n < 8 && random.often(3) ? 40000 : random.one([1, 2, 3, 10, 30, 80])]));
+    const steps = squareOf(n).map(([h, v]) => chosen[`q${8 * h + v}`]);
     for (let b = 0; b < count; b++) {
-        let levels;
-        for (const reach of [random.one([20, 128, FARTHEST[n]]), 20, 5]) {
-            const block = many(n * n, () => random.real(-reach, reach));
-            levels = near.map((row, i) => Math.round(row.reduce((sum, x, k) => sum + x * block[k], 0) / steps[i]));
-            if (n === 8) levels.push(levels.pop() || 1);
-            const isNear = row => row.reduce((sum, x, i) => sum.add(x.mul(levels[i] * steps[i])), Fraction.of(0)).abs().le(FARTHEST[n]);
-            if (rows.every(isNear)) break;
+        for (const { most, factors } of strengths(n)) {
+            const reach = random.one([most, 1000, 200]) * 0.97, parts = factors.map(() => random.often(40) ? random.real(0, 1) : 0);
+            const total = parts.reduce((sum, x) => sum + x, 1e-9);
+            factors.forEach(([i, factor], k) => {
+                chosen[`c${b * n * n + i}`] = Math.trunc(random.one([-1, 1]) * reach * parts[k] / total / factor.toNumber() / steps[i]);
+            });
         }
-        levels.forEach((level, i) => chosen[`c${b * n * n + i}`] = level);
+        if (n === 8) chosen[`c${b * 64 + 63}`] ||= 1;
     }
     return chosen;
 }
@@ -704,15 +738,15 @@ function someBlocks(n, count, [rows, inverse]) {
 // A row of blocks that become n x n samples each. They have to be near the numbers of the definition, not those which
 // libjpeg calculates. For n = 8, this is about the longer way through the code. jpeg_block shows that the shorter one has
 // the same results.
-proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.948]], function* jpeg_reduce(execute, n, error) {
-    const [rows, inverse] = smallerTransform(n), all = pairs(range(0, n), range(0, n));
+proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.998]], relies("jpeg-pixels.h", "#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 3800)"), function* jpeg_reduce(execute, n, error) {
+    const factors = smallerTransform(n);
     for (const blocks of range(0, { 1: 10, 2: 6, 4: 4, 8: 3 }[n])) {
         const stride = blocks * n + 8;
         const prepare = m => {
             const levels = samples(m, "c", IN, blocks * n * n, 16, { margin: 32 }), steps = samples(m, "q", ABOVE, 64, 16);
-            m.blocks = many(blocks, b => all.map(([h, v]) => signed(levels[(b * n + h) * n + v]).mul(whole(steps[8 * h + v]))));
-            m.assumptions = m.blocks.map(block => new Assumption(block, rows, inverse, FARTHEST[n]));
-            m.choose = () => someBlocks(n, blocks, [rows, inverse]);
+            m.blocks = many(blocks, b => squareOf(n).map(([h, v]) => signed(levels[(b * n + h) * n + v]).mul(whole(steps[8 * h + v]))));
+            m.assumptions = m.blocks.flatMap(block => strengths(n).map(({ most, factors }) => new Assumption(factors.map(([i, factor]) => [factor, block[i]]), most)));
+            m.choose = () => someBlocks(n, blocks);
             if (n === 8) m.assumed = every(levels, 63, 64).map(level => level.ne(0));
             for (let y = 0; y < n; y++) m.scratch(OUT + y * stride + blocks * n, 8);
             return [IN, ABOVE, blocks, OUT, stride, n];
@@ -720,12 +754,309 @@ proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.948]], function* jpeg_r
         for (const m of execute(prepare)) {
             for (let y = 0; y < n; y++) {
                 for (const [x, result] of m.read(OUT + y * stride, blocks * n).entries()) {
-                    yield new Near(result, new Real(zip(rows[y * n + x % n], m.blocks[Math.floor(x / n)]), 128), error);
+                    yield new Near(result, new Real(zip(factors[y * n + x % n], m.blocks[Math.floor(x / n)]), 128), error);
                 }
             }
         }
     }
 });
+
+/** All levels of a valid file with 8 bits have less than 12 bits (F.1.2.1.1 and F.1.2.2.1). */
+const JPEG_LEVEL = 12;
+
+// If inverse_row() is content with the usual transform, no block is stronger than jpeg_reduce assumes. Otherwise it leaves
+// the row to strong_row().
+proof("JPEG", [[0, 1], [0, 9], [1, 1], [1, 5], [2, 1], [2, 3], [3, 1], [3, 2]], function* jpeg_row(execute, scale, across) {
+    const n = 1 << scale, stride = 8 * n + 32, group = 8 / n, all = Math.ceil(across / group) * group;
+    const prepare = m => {
+        // The usual transform also looks at blocks behind the row, which don't matter.
+        m.levels = samples(m, "c", IN, all * n * n, 16, { used: JPEG_LEVEL });
+        m.steps = samples(m, "q", ABOVE, 64, 16);
+        m.strong = null;
+        m.replaced.strong_row = (component, row, out) => m.strong = [row, out];
+        m.choose = () => {
+            const chosen = someBlocks(n, all);
+            if (random.often(50)) chosen[`c${random.some(all) * n * n}`] = 2047;
+            // Blocks with few frequencies go a shorter way, see jpeg_block.
+            for (let x = 0; n === 8 && x < all; x++) if (random.often(50)) for (const [i, [h, v]] of squareOf(n).entries()) if (h > 3 || v > 3) chosen[`c${64 * x + i}`] = 0;
+            if (random.often(50)) chosen[`q${random.one([0, 1, 8, 63])}`] = random.one([1000, 40000]);
+            return chosen;
+        };
+        for (let y = 0; y < n; y++) {
+            m.scratch(OUT + y * stride + across * n, (all - across) * n);
+            m.scratch(MORE + y * stride, all * n);
+        }
+        return [IN, ABOVE, across, OUT, MORE, stride, scale];
+    };
+    for (const m of execute(prepare)) {
+        for (let y = 0; y < n; y++) yield* zip(...[OUT, MORE].map(out => m.read(out + y * stride, across * n)));
+        if (m.strong) {
+            yield* zip(m.strong.map(word), [IN, OUT]);
+            continue;
+        }
+        // The code takes the largest one of several levels for the same step, and the largest sums. If these aren't too large,
+        // all others aren't either.
+        const levels = m.levels.map(LANES.abs), blocks = many(all, x => levels.slice(x * n * n, (x + 1) * n * n)), steps = squareOf(n).map(([h, v]) => m.steps[8 * h + v]);
+        const largest = (lists, choice = LANES.max_u) => zip(...lists).map(same => same.reduce(choice));
+        const sumOf = (levels, places) => Sum(places.map(i => extended(levels[i], 32, true).mul(signed(steps[i]))));
+        if (n < 4) {
+            const most = largest(every(range(0, levels.length), 0, 8).map(i => levels.slice(i, i + 8)));
+            yield ULE(Sum(steps.map((step, i) => Sum(every(most, i, n * n).map(level => ZeroExt(48, level))).mul(ZeroExt(48, step)))), STRENGTH);
+            continue;
+        }
+        yield And(steps.map(step => step.ge(0)));
+        if (n === 8) {
+            const most = largest(blocks.map(block => many(4, pair => sumOf(block, many(16, i => 8 * (i >> 1) + 2 * pair + i % 2)))));
+            yield And(most.map(sum => ULE(sum, LARGE_STRENGTH)));
+            continue;
+        }
+        // Four sums for each pair of blocks: both halves of the rows with even and with odd numbers
+        const [a, b, c, d] = largest(range(0, all, 2).map(x => {
+            const most = largest(blocks.slice(x, x + 2), LANES.max_s);
+            return pairs([0, 1], [0, 1]).map(([h, half]) => sumOf(most, many(4, k => 4 * (h + (k & 2)) + 2 * half + (k & 1))));
+        })).map(x => ZeroExt(32, x));
+        yield ULE(a.add(b).mul(13066).add(c.add(d).mul(17072)), 81800000);
+    }
+});
+
+/** The products of all levels and steps together, without their signs. Each one counts up to 2^20. The code for a single
+ * level has it with 32 bits, and the solver can't compare other products. */
+const strengthOf = (levels, steps) => Sum(zip(levels, steps).map(([level, step]) => {
+    const product = (levels.length < 4 ? magnitude(signed(level)) : whole(magnitude(level))).mul(whole(step));
+    return If(ULT(product, 1 << 20), product, 1 << 20);
+}));
+
+proof("JPEG", [[1], [2], [4], [8]], function* jpeg_strength(execute, n) {
+    const prepare = m => {
+        [m.levels, m.steps] = [["c", IN], ["q", ABOVE]].map(([name, start]) => samples(m, name, start, n * n, 16));
+        return [IN, ABOVE, n];
+    };
+    for (const m of execute(prepare)) yield [m.returned, strengthOf(m.levels, m.steps)];
+});
+
+// Only blocks which are too strong get new samples, from wide_samples(). That function has the frequencies of a block in
+// rows as they are here, so its samples are in columns.
+proof("JPEG", [[0, 1], [1, 3], [2, 2], [3, 2]], function* jpeg_strong(execute, scale, across) {
+    const n = 1 << scale, stride = 8 * n + 32;
+    const prepare = m => {
+        m.levels = samples(m, "c", IN, across * n * n, 16);
+        m.steps = samples(m, "q", ABOVE, 64, 16);
+        m.old = many(n, y => samples(m, `old${y}_`, OUT + y * stride, across * n));
+        m.found = new Map();
+        m.choose = () => {
+            const chosen = someBlocks(n, across);
+            for (let x = 0; x < across; x++) if (random.often(50)) chosen[`c${x * n * n}`] = 32767;
+            return chosen;
+        };
+        m.replaced.wide_samples = (levels, steps, pitch, size, most, out) => {
+            const found = many(n * n, i => m.unknown(`s${m.found.size}_${i}`, 16));
+            m.found.set((levels - IN) / (2 * n * n), { steps: m.read(steps, n * n, 16), found, given: [pitch, size, most] });
+            m.write(out, found, 16);
+        };
+        return [IN, ABOVE, across, OUT, stride, scale];
+    };
+    for (const m of execute(prepare)) {
+        const steps = squareOf(n).map(([h, v]) => m.steps[8 * h + v]), out = many(n, y => m.read(OUT + y * stride, across * n));
+        for (let x = 0; x < across; x++) {
+            const square = m.found.get(x), strength = strengthOf(m.levels.slice(x * n * n, (x + 1) * n * n), steps), most = n < 4 ? STRENGTH : LARGE_STRENGTH;
+            yield square ? UGT(strength, most) : Not(UGT(strength, most));
+            if (square) yield* zip([...square.steps, ...square.given.map(word)], [...steps, n, n, 255]);
+            for (const [i, [row, column]] of squareOf(n).entries()) {
+                yield [out[row][n * x + column], square ? low8(square.found[n * column + row]) : m.old[row][n * x + column]];
+            }
+        }
+    }
+});
+
+// F.2.2.1: the first coefficient of a block is a difference to the one before of the same component. An MCU has two or four
+// blocks of brightness, then one of both colors.
+proof("JPEG", pairs([4, 6], [[0, 4], [3, 9], [1, 3]]).map(x => x.flat()), function* jpeg_averages(execute, parts, x, n) {
+    const lumas = parts - 2, done = n - n % 4;
+    const rowOf = k => k < lumas ? k >> 1 : k - lumas + 2, columnOf = (k, i) => k < lumas ? 2 * (x + i) + k % 2 : x + i;
+    const prepare = m => {
+        m.sums = samples(m, "sum", ABOVE, 4, 32);
+        m.changes = samples(m, "d", IN, n * parts, 16);
+        m.old = many(4, row => samples(m, `old${row}_`, OUT + 1024 * row, 2 * (x + n), 16));
+        return [OUT, ABOVE, IN, parts, x, n];
+    };
+    for (const m of execute(prepare)) {
+        const rows = m.old.map(row => [...row]), sums = m.sums.map(low16);
+        for (let i = 0; i < done; i++) {
+            for (let k = 0; k < parts; k++) {
+                const component = Math.max(k - lumas + 1, 0);
+                sums[component] = sums[component].add(m.changes[i * parts + k]);
+                rows[rowOf(k)][columnOf(k, i)] = sums[component];
+            }
+        }
+        yield [m.returned, done];
+        for (const [i, row] of rows.entries()) yield* zip(m.read(OUT + 1024 * i, 2 * (x + n), 16), row);
+        yield* zip(m.read(ABOVE, 4, 32), sums).map(([sum, now], i) => [sum, done && i < 3 ? whole(now) : m.sums[i]]); // Only 16 bits matter.
+    }
+});
+
+// F.1.2.2 and figure A.6: a slot has the value of coefficient k of the file in byte 127 - k. The first one follows later.
+proof("JPEG", [[1, 1, 1, 0, 1], [2, 2, 1, 1, 2], [3, 1, 1, 0, 1], [3, 2, 6, 3, 2], [1, 3, 4, 2, 1], [2, 3, 3, 0, 1], [1, 0, 1, 0, 1], [2, 0, 1, 0, 1], [3, 0, 1, 0, 1]], function* jpeg_slots(execute, scale, n, parts, from, step) {
+    const size = 1 << scale;
+    const prepare = m => {
+        m.slots = many(n, i => samples(m, `x${i}_`, IN + 128 * (from + 1 + i * parts), 128));
+        ["lane_slots", "lanes"].forEach(name => leave(m, name));
+        for (let i = 0; i < n; i++) m.scratch(OUT + 2 * size * size * step * i, 2);
+        return [IN, from, n, parts, scale, OUT, step];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, slot] of m.slots.entries()) {
+            const block = m.read(OUT + 2 * size * size * step * i, size * size, 16);
+            for (const [k, [u, v]] of ZIGZAG.entries()) if (k && u < size && v < size) yield [block[size * u + v], SignExt(8, slot[127 - k])];
+        }
+    }
+});
+
+/** F.2.2.1, EXTEND: what so many bits mean */
+const meaningOf = (bits, size) => bits >> size - 1 ? bits : bits - 2 ** size + 1;
+
+// What few_table() knows about the next bits for 2 x 2 samples: what a code and its value stand for, together with all that
+// follows. The numbers of the data are inverted. In an entry, coefficients 2, 1 and 4 of the file have 16 bits each above
+// the lowest ones.
+const FEW_PLACES = { 1: 32, 2: 16, 4: 48 };
+
+proof("JPEG", [...pairs(range(0, 4), [1, 2, 5, 8]), [0, 12]], function* jpeg_few(execute, state, left) {
+    const symbols = pairs([0, 1, 2, 3, 4, 15], range(0, Math.min(left + 1, 11))), lengths = left === 12 ? [2] : left === 8 ? [1, 4] : range(1, left + 1);
+    const TAILS = IN, all = 63 - 12 + left; // The word is zero after so many bits, together with those in front of these.
+    for (const [[run, size], length] of pairs(left === 12 ? [[0, 1], [1, 3]] : symbols, lengths)) {
+        const rest = left - length, tail = rest - size, index = state + 1 + run, isPart = size > 0 && index < 4 && tail > 0;
+        const start = TAILS + 8 * ((run << 12) + 2 ** Math.max(tail, 0));
+        const prepare = m => {
+            m.tails = isPart ? samples(m, "tail", start, 2 ** tail, 64) : [];
+            return [OUT, TAILS, 16 * run + size, state, length, left];
+        };
+        for (const m of execute(prepare)) {
+            for (const [i, entry] of m.read(OUT, 2 ** rest, 64).entries()) {
+                if (size === 0 || index > 4) yield [entry, all];
+                else if (tail < 0) yield [entry, 0];
+                else {
+                    const value = meaningOf(~(i >> tail) & 2 ** size - 1, size), place = FEW_PLACES[index];
+                    const own = (place ? BigInt.asUintN(16, BigInt(value)) << BigInt(place) : 0n) + BigInt(index === 4 ? all : (index - state) * 4096 + length + size);
+                    yield [entry, isPart ? m.tails[i % 2 ** tail].add(own) : own];
+                }
+            }
+        }
+    }
+});
+
+// The same for blocks of any size, behind a code that passes some coefficients. If `wide`, there is a second number for each
+// entry, which has the values of the next eight coefficients, the first one in the highest byte. An entry passes at most 21.
+// So where that gets too much, or if a value has no place, only the first step remains.
+proof("JPEG", [[4, 8, 1], [4, 8, 3], [2, 5, 4], [2, 3, 5], [2, 8, 8], [1, 8, 16], [20, 8, 1], [20, 8, 2], [21, 8, 3], [16, 3, 9], [15, 0, 16]].flatMap(x => [[...x, 0], [...x, 1]]),
+    function* jpeg_steps(execute, most, reach, passed, wide) {
+        for (const n of most + passed > 21 ? [1, 2] : [1, 2, 8]) {
+            const prepare = m => {
+                m.byte = passed <= 8 ? m.unknown("value", 8) : byte(0);
+                const value = ZeroExt(56, m.byte).shl(Math.max(8 * (8 - passed), 0));
+                m.first = m.unknown("first", 64);
+                m.write(ABOVE, [value, m.first], 64);
+                m.steps = many(n, i => m.unknown(`e${i}`, 64));
+                m.values = many(n, i => many(8, b => b < 8 - reach ? byte(0) : m.unknown(`v${i}_${b}`, 8)));
+                m.write(IN, m.steps.flatMap((e, i) => wide ? [Concat(m.values[i].toReversed()), e] : [e]), 64);
+                m.assumed = m.steps.map(e => ULT(e.and(127), most + 1));
+                return [OUT, IN, n, most, reach, passed, ABOVE, wide];
+            };
+            for (const m of execute(prepare)) {
+                const out = m.read(OUT, n << wide, 64);
+                for (let i = 0; i < n; i++) {
+                    const e = m.steps[i], values = m.values[i], [low, high] = [[31, 0], [63, 32]].map(ends => Extract(...ends, m.first).add(Extract(...ends, e)));
+                    const isAlone = Or(UGT(e.and(127), 21 - passed), ...wide ? values.slice(0, passed).map(x => x.ne(0)) : []);
+                    yield [out[i << wide | wide], If(isAlone, m.first, Concat(high, low))];
+                    if (wide) yield [out[2 * i], Concat(many(8, b => b === 8 - passed ? m.byte : b + passed < 8 ? If(isAlone, byte(0), values[b + passed]) : byte(0)).reverse())];
+                }
+            }
+        }
+    });
+
+// B.1.1.5: data goes on up to a marker, which starts with 0xff. The code has the bytes in reverse order.
+proof("JPEG", [[]], function* jpeg_bytes(execute) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 16);
+        return [OUT, IN];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, 16), m.bytes.toReversed());
+        yield [m.returned, m.bytes.reduceRight((found, x, i) => If(x.eq(255), word(i + 1), found), word(0))];
+    }
+});
+
+// The same section: a zero behind 0xff isn't a part of the data, and anything else there is a marker. The code has all bits
+// inverted, too, and what is left at the end of 16 bytes. This is about all places of those zeros in both halves.
+proof("JPEG", range(0, 256, 16).map(first => [first]), function* jpeg_unstuffed(execute, first) {
+    for (const low of range(first, first + 16)) {
+        const mask = low | (low * 37 + 11 & 255) << 8, isGone = i => mask >> i & 1, left = range(0, 16).filter(i => !isGone(i));
+        for (const marker of [null, ...range(0, 16).filter(isGone).slice(low % 8).slice(0, 1)]) {
+            const prepare = m => {
+                m.bytes = many(16, i => isGone(i) ? byte(0) : m.unknown(`x${i}`, 8));
+                // Any number but zero has a lowest bit that is one.
+                const place = low >> 3 & 7;
+                if (marker !== null) m.bytes[marker] = Concat(...place < 7 ? [m.unknown("marker", 7 - place)] : [], BitVecVal(1 << place, place + 1));
+                m.write(IN, m.bytes);
+                m.write(ABOVE, many(16, i => isGone(i) ? 255 : 0));
+                ["lane_kept", "lanes"].forEach(name => leave(m, name));
+                m.margin(m.module.variables.get("lane_kept").start, 2048); // Places that nobody uses have no index.
+                m.scratch(OUT, 16);
+                return [OUT, IN, ABOVE];
+            };
+            for (const m of execute(prepare)) {
+                yield [m.returned, marker === null ? left.length : -1];
+                if (marker === null) yield* zip(m.read(OUT, 16).reverse(), left.map(i => m.bytes[i].not()));
+            }
+        }
+    }
+});
+
+proof("JPEG", [[]], function* jpeg_odd(execute) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 16, 64);
+        return [IN];
+    };
+    for (const m of execute(prepare)) yield [whole(low16(m.returned)), whole(bitsOf(m.numbers.map(x => Extract(15, 15, x).eq(0))))];
+});
+
+// A value that is in no table. Its size is at its place in the slot, or up to eight bytes further. If it needs more than eight
+// bits, the start of the slot has a list: how many there are, then up to seven coefficients, and the upper bits of each.
+proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), [3, 5, 0, 70, 1], [11, 8, 2, 64, 6], [10, 0, 1, 90, 7], [15, 0, 6, 126, 3], [9, 0, 7, 80, 2], [12, 0, 8, 80, 5], [6, 0, 0, 63, 1], [6, 3, 1, 50, 4]],
+    function* jpeg_value(execute, size, distance, large, left, bit) {
+        const block = size % 5, slot = 128 * (2 + block), at = slot + 1 + left, item = 8 * (1 + block), place = 800 + bit;
+        const prepare = m => {
+            m.slot = samples(m, "s", IN + slot, 128);
+            // Before there is a list, a bit in the number of the block says so.
+            const header = large ? { 0: byte(large) } : {}, found = distance ? Object.fromEntries(range(0, distance + 1).map(i => [left + 1 + i, byte(i === distance ? size : 0)]))
+                : { [left + 1]: Concat(m.unknown("other", 4), BitVecVal(size, 4)) };
+            for (const [i, x] of Object.entries({ ...header, ...found })) m.slot[i] = x;
+            m.write(IN + slot, m.slot);
+            m.number = Concat(m.unknown("upper", 48), BitVecVal(large ? 0 : 1, 1), m.unknown("lower", 15));
+            m.write(ABOVE + item, [m.number], 64);
+            m.data = samples(m, "d", m.module.variables.get("lane_bytes").start, 160);
+            ["lane_slots", "lane_lists", "lanes", "lane_to"].forEach(name => leave(m, name));
+            return [IN, ABOVE, 2, place, block, left, 64];
+        };
+        for (const m of execute(prepare)) {
+            if (left < 64) { // Nobody needs this coefficient.
+                yield* zip(m.read(IN + slot, 128), m.slot.map((x, i) => distance && i === left + 1 + distance ? byte(0) : x));
+                yield [m.read(ABOVE + item, 1, 64)[0], m.number];
+                continue;
+            }
+            // The data is inverted, and goes from high bits to low ones.
+            const bits = many(size, i => place + size + 56 - i).map(i => Extract(i % 8, i % 8, m.data[i >> 3]).not()), raw = ZeroExt(32 - size, size > 1 ? Concat(bits) : bits[0]);
+            const value = If(raw.lt(2 ** (size - 1)), raw.sub(2 ** size - 1), raw), isLarge = Not(within(value, -128, 127));
+            const slotNow = [...m.slot], put = (i, x) => slotNow[i] = If(isLarge, x, slotNow[i]);
+            if (distance) slotNow[left + 1 + distance] = byte(0);
+            slotNow[left + 1] = low8(value);
+            put(0, byte(large + 1));
+            if (large < 7) {
+                put(1 + large, byte(126 - left));
+                put(8 + large, Extract(15, 8, value));
+            }
+            yield* zip(m.read(IN + slot, 128), slotNow);
+            yield [m.read(ABOVE + item, 1, 64)[0], If(isLarge, m.number.and(~(1n << 15n)), m.number)];
+        }
+    });
 
 /** JFIF 1.02, "Conversion to and from RGB": brightness, and both differences to it. The colors are lists of factors and
  * terms. */
@@ -1988,6 +2319,296 @@ proof("GIF_ROWS", pairs([[3, 19], [0, 20], [5, 32], [7, 45], [8, 24]], pairs([-1
             }
         }
     }
+});
+
+/** The colors of all indices */
+function paletteAt(m, address, transparent = -1) {
+    m.palette = many(256, i => i === transparent ? word(0) : m.unknown(`palette${i}`, 32));
+    m.write(address, m.palette, 32);
+}
+
+/** The colors of indices with these upper bits, which this puts into memory */
+function colorsIn(m, count, upper) {
+    const indices = many(count, i => m.unknown(`i${i}`, 4));
+    m.write(IN, indices.map(i => Concat(BitVecVal(upper, 4), i)));
+    return indices.map(i => chosen(i, m.palette.slice(16 * upper, 16 * upper + 16)));
+}
+
+// A pixel with the transparent index leaves what is below it. frame_palette() makes its color zero, and all others are opaque.
+// Here, pixels have 16 different indices. gif_picture is about all of them.
+proof("GIF_ROWS", [[1, -1, 0], [1, 7, 0], [1, 7, 1], [2, -1, 1], [2, 255, 0]],
+    relies("gif-reader.c", "palette[h->control.transparent] = 0;"),
+    function* gif_groups(execute, groups, transparent, same) {
+        const n = 16 * groups;
+        const prepare = m => {
+            m.old = samples(m, "old", OUT, n, 32);
+            m.base = same ? m.old : samples(m, "base", ABOVE, n, 32);
+            paletteAt(m, MORE, transparent);
+            leave(m, "palette");
+            m.colors = colorsIn(m, n, transparent === 255 ? 15 : 0);
+            return [OUT, same ? OUT : ABOVE, IN, LAST, groups, transparent, MORE];
+        };
+        for (const m of execute(prepare)) {
+            const out = m.read(OUT, n, 32);
+            yield* zip(out, zip(m.colors, m.base).map(([color, base]) => If(color.eq(0), base, color)));
+            yield* zip(m.read(LAST, groups, 16), inGroups(zip(out, m.old)));
+        }
+    });
+
+// The same for the first and the last 16 pixels from x to `end`, like gif_index_ends. Pixels which were drawn before are the
+// same in both, so they get no marks here.
+proof("GIF_ROWS", pairs([[3, 19], [0, 20], [5, 32], [7, 45]], [0, 1]).map(x => x.flat()), function* gif_ends(execute, x, end, same) {
+    const n = end - x, words = Math.ceil(end / 16), isDrawn = i => i >= 0 && i < n && (x % 16 > 0 && i < 16 || end % 16 > 0 && i >= n - 16);
+    const prepare = m => {
+        m.old = samples(m, "old", OUT + 4 * x, n, 32);
+        m.marks = samples(m, "mark", LAST, words, 16);
+        m.base = same ? m.old : samples(m, "base", ABOVE + 4 * x, n, 32);
+        paletteAt(m, MORE);
+        leave(m, "palette");
+        m.colors = colorsIn(m, n, 0);
+        return [OUT, same ? OUT : ABOVE, IN, x, end, LAST, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const now = zip(m.colors, m.base).map(([color, below]) => If(color.eq(0), below, color)), out = m.read(OUT + 4 * x, n, 32);
+        yield* out.map((result, i) => [result, isDrawn(i) ? now[i] : m.old[i]]);
+        for (const [word, marks] of m.read(LAST, words, 16).entries()) {
+            for (let bit = 0; bit < 16; bit++) {
+                const i = 16 * word + bit - x, before = Extract(bit, bit, m.marks[word]);
+                yield [Extract(bit, bit, marks), isDrawn(i) ? If(out[i].ne(m.old[i]), 1, before) : before];
+            }
+        }
+    }
+});
+
+// Section 20: a frame can be smaller than the picture. What is around it, or missing at its end, is transparent. Appendix E: an
+// interlaced one has every eighth row first, then those in the middle of them, and so on.
+const PASSES = [[0, 8], [4, 8], [2, 4], [1, 2]];
+proof("GIF_ROWS", [[20, 0, 20, 60, 1, 0, 3, 0], [40, 3, 35, 105, 1, 0, 3, 0], [9, 2, 5, 15, 2, 1, 3, 0], [20, 9, 9, 27, 2, 1, 3, 0], [30, 1, 20, 37, 1, 0, 3, 0], [18, 1, 17, 17, 1, 0, 3, 0], [33, 2, 31, 93, 1, 0, 3, 0], [20, 0, 20, 60, 1, 2, 3, 0],
+    [20, 0, 20, 60, 5, 2, 3, 0], ...[0, 3, 4, 6].map(y => [20, 1, 18, 162, y + 2, 2, 9, 1])], function* gif_picture(execute, width, x, w, written, y, top, h, interlace) {
+    const order = interlace ? PASSES.flatMap(([start, step]) => range(start, h, step)) : range(0, h), place = order.indexOf(y - top);
+    const start = place * w, count = place < 0 ? 0 : Math.min(Math.max(written - start, 0), w);
+    const prepare = m => {
+        m.index = samples(m, "i", IN + start, count);
+        paletteAt(m, MORE);
+        leave(m, "palette");
+        return [IN, OUT, width, x, w, written, MORE, y, top, h, interlace];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.read(OUT, width, 32).map((pixel, i) => [pixel, i >= x && i < x + count ? chosen(m.index[i - x], m.palette) : 0]);
+    }
+});
+
+// The canvas keeps its words if all colors are the same as before. A zero says that no pixel shows this color: its index is the
+// transparent one, or behind the end of the palette, which misses_colors() looks for. Here, all colors but 16 are the same.
+proof("GIF_ROWS", [[0, -1], ...range(0, 256, 16).map((first, i) => [first, i % 4 === 3 ? -1 : first + i])], relies("gif-reader.c", "if (same_colors(g) && !misses_colors(g))"), function* gif_same(execute, first, transparent) {
+    const prepare = m => {
+        const colorsOf = name => many(256, i => i >= first && i < first + 16 ? m.unknown(`${name}${i}`, 32) : word(0xff000000 + i));
+        [m.palette, m.known] = ["now", "before"].map(colorsOf);
+        m.write(MORE, m.palette, 32);
+        m.write(IN, m.known, 32);
+        leave(m, "palette");
+        return [IN, transparent, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const both = zip(m.palette, m.known), isSame = m.returned.eq(1);
+        yield ULE(m.returned, 1);
+        yield Implies(isSame, And(both.map(([now, before]) => Or(now.eq(before), now.eq(0)))));
+        yield Implies(And(both.map(([now, before], i) => i === transparent ? now.eq(0) : now.eq(before))), isSame);
+    }
+});
+
+/* ---- Animations as video ---- */
+
+// A word of video_color() has the brightness in units of 1/16 and both colors in units of 1/4, all from 16 on. No color is
+// brighter than white, 219 * 16, or further away from gray than blue, 224 * 4.
+const BRIGHTEST = 219 * 16, BLUEST = 224 * 4;
+const brightnessOf = x => [Extract(15, 0, x), Extract(31, 16, x)].map(half => ZeroExt(16, LShR(half, 10))).reduce((low, high) => low.add(high.mul(64)));
+const [redOf, blueOf] = [0, 16].map(at => x => ZeroExt(16, Concat(Extract(at + 15, at + 8, x).and(3), Extract(at + 7, at, x))));
+
+proof("GIF_PLANES", [[]], function* planes_words(execute) {
+    const prepare = m => {
+        paletteAt(m, m.module.variables.get("planes_palette").start);
+        m.index = samples(m, "i", IN, 4);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 4, 32), m.index.map(i => chosen(i, m.palette)));
+});
+
+// Reducing a picture calculates weighted sums of rows, then those of columns. reducesToVideo in native/proofs/Spec/Between.lean
+// says how far a new value may be from the exact mean: less than 1 level, or 0.63 where all pixels have one color. These parts
+// of a level add up at most:
+//
+//   brightness    colors
+//   0.501         0.501         planes_columns, which rounds to a level
+//   0.004         0.004         planes_rows, which leaves out the lowest bits of its sums
+//   0.031         0.016         what planes_rows adds, so that halves always go up
+//   0.031         0.125         the numbers in the words
+//                 0.125         the weights of rows for colors, see TINT_SUM. They don't matter if all pixels are the same.
+//
+// Together, this is less than 0.57 for the brightness, and 0.78 for colors. For a single color, it's less than 0.63, because
+// its number is a multiple of 1/4 level: without the other parts, it's never more than 1/2 from the nearest level.
+
+// The sums of two new rows and of their colors, for each column of the source. rows: those of the source, in pairs. used[i]
+// says which new rows need pair i. In a canvas with indices, all pixels have different ones here, because planes_words is
+// about all others.
+const LIGHTS = 254, TINTS = 64000;
+const ROWS_BELOW = [[[7], [[1, 1]]], [[3, 4, 5], [[1, 0], [0, 1]]], [[3, 9, 10, 11], [[0, 1], [1, 0]]], [[2, 3, 4, 5, 8, 31], [[1, 0], [0, 1], [0, 1]]], [[2, 3, 4, 5, 8], [[0, 1], [1, 0], [1, 0]]],
+    [[0, 1, 2, 3, 4, 5, 6], [[1, 0], [1, 0], [0, 1], [0, 1]]], [range(20, 30), [[1, 0], [1, 1], [1, 1], [1, 1], [0, 1]]]];
+proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1]]),
+relies("gif-planes.c", ".any = { a.weight[0] | b.weight[0], a.weight[1] | b.weight[1] },"),
+relies("gif-planes.c", "ROWS_MOST = 254"), relies("gif-planes.c", "TINT_SUM = 64000"),
+function* planes_rows(execute, rows, used, indexed) {
+    const w = 12, start = 4, end = 10, distance = w + 8, count = used.length;
+    const prepare = m => {
+        const size = indexed ? 1 : 4;
+        m.lights = [0, 1].map(k => rows.map((_, i) => used[i >> 1][k] ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
+        m.tints = rows.map((_, i) => m.unknown(`tint${i}`, 15));
+        for (let i = 0; i < count; i++) {
+            const both = [2 * i, 2 * i + 1], at = ABOVE + 96 * i, weigh = (list, x) => x < rows.length ? whole(list[x]) : word(0);
+            m.write(at, [0, 1].flatMap(k => both.flatMap(x => Array(4).fill(weigh(m.lights[k], x)).flatMap(x => [low16(x), low16(x.shl(6))]))), 16);
+            m.write(at + 64, Array(4).fill(both.map(x => low16(weigh(m.tints, x)))).flat(), 16);
+            m.write(at + 80, [...both.map(x => rows[x] ?? rows[0]), ...used[i]].map(word), 32);
+        }
+        m.write(MORE, [count, rows.length % 2, LIGHTS, LIGHTS, TINTS].map(word), 32);
+        // The rows of four columns at a time. In a canvas with indices, each has its own one.
+        m.words = many(8, x => rows.map((_, i) => m.unknown(`word${x}_${i}`, 32)));
+        if (indexed) m.write(m.module.variables.get("planes_palette").start, m.words.flat(), 32);
+        rows.forEach((row, i) => m.write(IN + size * (row * w + start), m.words.map((column, x) => indexed ? byte(x * rows.length + i) : column[i]), 8 * size));
+        m.assumed = [...m.lights.map(list => Sum(list.map(whole)).le(LIGHTS)), Sum(m.tints.map(whole)).le(TINTS)];
+        leave(m, "planes_pairs");
+        return [IN, ABOVE, MORE, OUT, w, indexed, start, end];
+    };
+    for (const m of execute(prepare)) {
+        for (let k = 0; k < 4; k++) {
+            const weights = k < 2 ? m.lights[k] : m.tints, [most, bits] = k < 2 ? [LIGHTS, 5] : [TINTS, 11], part = [brightnessOf, brightnessOf, blueOf, redOf][k];
+            for (const [x, result] of m.read(OUT + 2 * (k * distance + start), 8, 16).entries()) {
+                const sum = new Weighted(zip(weights, m.words[x]).map(([weight, color]) => [whole(weight), part(color)]), most);
+                yield new Near(result, new Real([[Fraction.of(1, 1 << bits), sum]], Fraction.of(k < 2 ? 16 * most : 4 * most, 1 << bits + (k < 2 ? 5 : 6))), 0.5, { high: 32767 });
+            }
+        }
+    }
+});
+
+/** The bytes that a unit of two new pixels takes: up to four samples for each, among eight */
+const UNIT_SAMPLES = [[[0, 1, 2], [2, 3, 5, 7]], [[4], [4, 6]], [[1, 2, 3, 4], [6]], [[0], [7]]];
+
+// The sums of columns, divided by all weights in both directions, are the new pixels. Both rows of two columns share a color.
+proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2, 16384, 254, 64000], [1, 3, 16383, 127, 63999], [1, 4, 16384, 254, 64000], [1, 5, 16384, 254, 64000]], function* planes_columns(execute, blocks, terms, across, light, tint) {
+    const largest = [light, light, tint, tint].map((all, k) => (k < 2 ? BRIGHTEST * all + 16 + all / 2 : BLUEST * all + 1024 + all / 16) / (k < 2 ? 32 : 2048) | 0); // see planes_rows
+    const w = 60, distance = w + 8, units = 4 * blocks, words = Math.ceil(8 * blocks / 16), quarter = 8 * words, n = 8 * blocks;
+    const placeOf = (unit, term) => (unit * 11 + term * 13) % (w - 7);
+    const prepare = m => {
+        m.sums = many(4, k => many(distance, x => m.unknown(`s${k}_${x}`, 15)));
+        m.sums.forEach((row, k) => m.write(IN + 2 * distance * k, row.map(x => ZeroExt(1, x)), 16));
+        m.weights = many(n, i => many(terms, t => UNIT_SAMPLES[((i >> 1) + t) % 4][i % 2].map((_, k) => m.unknown(`w${i}_${t}_${k}`, 15))));
+        for (let unit = 0; unit < units; unit++) {
+            for (let t = 0; t < terms; t++) {
+                const at = ABOVE + 48 * (unit * terms + t), both = UNIT_SAMPLES[(unit + t) % 4];
+                m.write(at, both.flatMap(list => many(4, k => k < list.length ? [2 * list[k], 2 * list[k] + 1] : [128, 128]).flat()).map(byte));
+                m.write(at + 16, both.flatMap((list, i) => many(4, k => k < list.length ? ZeroExt(1, m.weights[2 * unit + i][t][k]) : BitVecVal(0, 16))), 16);
+                m.write(at + 32, [placeOf(unit, t), 0, 0, 0].map(word), 32);
+            }
+        }
+        m.write(MORE, [1, 0, light, light, tint].map(word), 32);
+        const atMost = (list, most) => new Weighted(list.map(x => [whole(x), word(1)]), most).claims(), lists = m.weights.map(list => list.flat());
+        // The second ones follow from the first ones, but the solver takes minutes to find that out.
+        m.assumed = [...lists.flatMap(list => atMost(list, across)), ...many(n / 2, x => atMost([...lists[2 * x], ...lists[2 * x + 1]], 2 * across)).flat()];
+        m.assumptions = m.sums.flatMap((row, k) => row.map(x => new Limit(x, largest[k])));
+        m.choose = () => {
+            const chosen = {}, all = random.one([0, 1]); // Sometimes all sums are the largest ones.
+            m.sums.forEach((row, k) => row.forEach(x => chosen[x.name] = all ? largest[k] : random.between(0, largest[k])));
+            for (const list of m.weights.map(list => list.flat())) {
+                let left = across;
+                for (const [i, x] of list.entries()) left -= chosen[x.name] = i === list.length - 1 ? left : random.between(0, left);
+            }
+            return chosen;
+        };
+        m.old = samples(m, "old", OUT, 6 * quarter);
+        m.scratch(LAST, 4 * words); // planes_put is about the marks.
+        return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across];
+    };
+    for (const m of execute(prepare)) {
+        const parts = (row, x) => m.weights[x].flatMap((list, t) => list.map((weight, k) => [whole(weight), whole(m.sums[row][placeOf(x >> 1, t) + UNIT_SAMPLES[((x >> 1) + t) % 4][x % 2][k]])]));
+        const out = m.read(OUT, 6 * quarter), at = [y => x => 16 * words * y + x, k => x => (4 + k) * quarter + x];
+        for (let x = 0; x < n; x++) {
+            for (let y = 0; y < 2; y++) {
+                const mean = new Weighted(parts(y, x), across);
+                yield new Near(out[at[0](y)(x)], new Real([[Fraction.of(32, 16 * across * light), mean]], 16), 0.501);
+            }
+        }
+        // U is in front of V in both.
+        for (let k = 0; k < 2; k++) {
+            for (let x = 0; x < n / 2; x++) {
+                const mean = new Weighted([...parts(2 + k, 2 * x), ...parts(2 + k, 2 * x + 1)], 2 * across);
+                yield new Near(out[at[1](k)(x)], new Real([[Fraction.of(2048, 4 * 2 * across * tint), mean]], 16), 0.501);
+            }
+        }
+    }
+});
+
+// A mark says that one of the values of a pixel is another one than before.
+proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, block) {
+    const words = Math.ceil(blocks / 2), quarter = 8 * words, places = many(24, i => i < 16 ? (i >> 3) * 16 * words + 8 * block + i % 8 : (4 + (i - 16 >> 2)) * quarter + 4 * block + i % 4);
+    const prepare = m => {
+        m.values = samples(m, "x", IN, 24);
+        m.old = samples(m, "old", OUT, 6 * quarter);
+        return [IN, OUT, blocks, block];
+    };
+    for (const m of execute(prepare)) {
+        const now = [...m.old];
+        zip(places, m.values).forEach(([place, x]) => now[place] = x);
+        yield* zip(m.read(OUT, 6 * quarter), now);
+        const changed = places.map(i => now[i].ne(m.old[i]));
+        yield [whole(low16(m.returned)), whole(bitsOf(many(16, i => Or(changed[i], ...[16, 20].map(k => changed[k + (i % 8 >> 1)])))))];
+    }
+});
+
+// The same without a reduction, for canvases with colors, or with indices of 16 different ones. planes_words is about all others.
+// A new pixel is the nearest level, and a color the mean of 2 x 2 pixels. Halves go up. The last
+// column and row go on.
+proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [3, 1, 0, 1], [16, 2, 0, 1]], function* planes_copied(execute, w, h, line, indexed) {
+    const blocks = Math.ceil(w / 8), words = Math.ceil(8 * blocks / 16), quarter = Math.floor((h + 1) / 2) * 8 * words, rows = [2 * line, Math.min(2 * line + 1, h - 1)], start = 8 * words * line;
+    const prepare = m => {
+        const upper = 9, size = indexed ? 1 : 4, colors = indexed ? many(16, i => m.unknown(`palette${i}`, 32)) : [];
+        if (indexed) m.write(m.module.variables.get("planes_palette").start + 4 * 16 * upper, colors, 32);
+        const read = [...new Set(rows)].map(y => {
+            const numbers = many(w, x => m.unknown(`x${y}_${x}`, indexed ? 4 : 32));
+            m.write(IN + size * w * y, indexed ? numbers.map(i => Concat(BitVecVal(upper, 4), i)) : numbers, 8 * size);
+            return indexed ? numbers.map(i => chosen(i, colors)) : numbers;
+        });
+        m.rows = [read[0], read.at(-1)];
+        m.old = samples(m, "old", OUT, 6 * quarter);
+        m.assumed = [...indexed ? colors : new Set(m.rows.flat())].flatMap(x => [redOf(x), blueOf(x)].map(color => color.le(BLUEST)));
+        m.scratch(LAST + 4 * words * line, 4 * words);
+        return [IN, OUT, LAST, w, h, line, indexed];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 6 * quarter), now = [...m.old], pixelAt = (y, x) => m.rows[y][Math.min(x, w - 1)];
+        const lightAt = (y, x) => 4 * start + 16 * words * y + x, colorAt = (k, x) => (4 + k) * quarter + start + (x >> 1);
+        const meanOf = sum => pixel(sum.add(16 * 16 + 8).shr(4));
+        for (let x = 0; x < 8 * blocks; x++) {
+            for (let y = 0; y < 2; y++) now[lightAt(y, x)] = meanOf(brightnessOf(pixelAt(y, x)));
+            const four = [0, 1].flatMap(y => [x & ~1, x | 1].map(x => pixelAt(y, x)));
+            [blueOf, redOf].forEach((part, k) => now[colorAt(k, x)] = meanOf(Sum(four.map(part))));
+        }
+        yield* zip(out, now);
+        for (let y = 0; y < 2; y++) {
+            const marks = m.read(LAST + 4 * words * line + 2 * words * y, blocks);
+            for (let x = 0; x < 8 * blocks; x++) {
+                const places = [lightAt(y, x), colorAt(0, x), colorAt(1, x)];
+                yield [Extract(x % 8, x % 8, marks[x >> 3]), If(Or(places.map(i => now[i].ne(m.old[i]))), BitVecVal(1, 1), 0)];
+            }
+        }
+    }
+});
+
+proof("GIF_PLANES", [[0], [1], [64], [65], [150]], function* planes_marks_of(execute, end) {
+    const groups = Math.ceil(end / 64);
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 64 * groups);
+        return [IN, end, OUT];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, groups, 64), many(groups, i => bitsOf(m.bytes.slice(64 * i, 64 * i + 64).map(x => x.ne(0)))));
 });
 
 // marks.c: a mark in any of the rows. Other words stay as they are.

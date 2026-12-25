@@ -141,7 +141,7 @@ result can be.
 | Format | What is proven |
 | --- | --- |
 | PNG | Whole rows of every kind of pixel: the five filters in both directions, palettes, hidden colors, and the conversion to 8 bits. The checksums |
-| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are at most 0.95 away from the exact sum of cosines, unless it is far outside of what a sample can be. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. In the other direction, the conversion to planes, the transform, and the levels |
+| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. In the other direction, the conversion to planes, the transform, and the levels |
 | Lossy WebP | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The prediction of blocks in all modes and sizes, and the errors that decide between them. The transforms in both directions, the filters that smooth the edges of blocks, and the quantization, which moves no coefficient by more than half a step and the dead zone |
 | Lossless WebP | All transforms for writing a file, the search for equal pixels, and indices that share a byte |
 | GIF | Frames above other ones, whether they have transparent pixels or palettes, and the return to what was there before |

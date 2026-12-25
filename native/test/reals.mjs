@@ -60,6 +60,20 @@ export function checkOpposite(rows, inverse) {
 /* ---- Sums ---- */
 
 let names = 0;
+// Which unknown numbers aren't all large: without their signs, those of a group are at most 1 together.
+const groups = new Map();
+
+/** The largest value of a sum of factors times unknown numbers */
+function radiusOf(parts) {
+    let sum = NONE;
+    const largest = new Map();
+    for (const [name, factor] of parts) {
+        const group = groups.get(name);
+        if (group === undefined) sum = sum.add(factor.abs());
+        else largest.set(group, max(largest.get(group) ?? NONE, factor.abs()));
+    }
+    return [...largest.values()].reduce((a, b) => a.add(b), sum);
+}
 
 /** start + factor * unknown + ... Each unknown number is from -1 to 1. The product of two others has both of their
  * names. within is what else is known about the range of the sum. After all that, the number can be limited to the range
@@ -69,7 +83,7 @@ class Sum {
         this.start = Fraction.of(start);
         this.parts = parts;
         this.cut = cut;
-        const radius = [...parts.values()].reduce((sum, factor) => sum.add(factor.abs()), NONE);
+        const radius = radiusOf(parts);
         const low = this.start.sub(radius), high = this.start.add(radius);
         this.within = within ? [max(low, within[0]), min(high, within[1])] : [low, high];
     }
@@ -333,6 +347,7 @@ export class Meaning {
         }
         if (kind === Op.BSHL && parts[1].value !== null) return this.congruent(parts[0], signed).mul(1n << (parts[1].value < size ? parts[1].value : BigInt(size)));
         if (isExtension(term)) return this.of(parts[0], kind === Op.SIGN_EXT);
+        if (kind === Op.EXTRACT && !parts[0].parts.length) return this.unknown(term, signed); // Nothing is known about a part of an input.
         if (kind === Op.EXTRACT) return this.floor(this.congruent(parts[0], signed), parts[0], term.params[1]);
         if ((kind === Op.BASHR || kind === Op.BLSHR) && parts[1].value !== null) {
             return this.floor(this.of(parts[0], kind === Op.BASHR), parts[0], parts[1].value < size ? Number(parts[1].value) : size);
@@ -351,7 +366,14 @@ export class Meaning {
             if (!(least.ge(2 ** 23) && largest.lt(2 ** 24))) throw new Unclear(`the bits of a float from ${least.toNumber()} to ${largest.toNumber()} are used as a number`);
             return meaning.sub(2 ** 23).add(0x4b000000);
         }
+        if (kind === Op.FPA_TO_SBV) return this.truncated(this.number(parts[1]));
         return kind === Op.ITE ? this.choice(term, signed) : this.unknown(term, signed);
+    }
+
+    /** A number without what is behind its point */
+    truncated(meaning) {
+        const [least] = meaning.range(), rest = new Sum(meaning.start, meaning.parts, { within: meaning.within }).add(between(-1, least.lt(0) ? 1 : 0));
+        return new Sum(rest.start, rest.parts, { cut: meaning.cut?.map(end => end.isFinite ? Fraction.of(end.lt(0) ? end.ceil() : end.floor()) : end), within: rest.within });
     }
 
     choice(term, signed) {
@@ -359,6 +381,11 @@ export class Meaning {
         if (condition.kind === Op.FPA_IS_NAN) {
             this.number(condition.parts[0]); // If this is clear, it is a finite number.
             return this.congruent(no, signed);
+        }
+        if ((condition.kind === Op.FPA_LT || condition.kind === Op.FPA_GE) && z3.isFloatNumber(condition.parts[1])) {
+            // The largest and the smallest whole number stand for floats behind them. Mostly, there are none.
+            const end = floatValue(condition.parts[1]), [least, largest] = this.number(condition.parts[0]).range();
+            if (condition.kind === Op.FPA_LT ? least.ge(end) : largest.lt(end)) return this.congruent(no, signed);
         }
         const plain = zeroOr(condition, yes, no), limits = Meaning.limitsOf(term);
         if (plain !== null) return this.congruent(plain, signed);
@@ -426,7 +453,9 @@ export class Meaning {
         const rest = new Sum(meaning.start, meaning.parts, { within: meaning.within }).add(lost).mul(new Fraction(1n, one));
         // It doesn't matter whether a number is limited before or after this if the limits lose their lowest bits, too.
         const cut = meaning.cut?.map(end => end.isFinite ? Fraction.of(end.div(one).floor()) : end);
-        return new Sum(rest.start, rest.parts, { cut, within: rest.within });
+        // What is left is a whole number.
+        const [least, largest] = rest.within, within = cut ? rest.within : [Fraction.of(least.ceil()), Fraction.of(largest.floor())];
+        return new Sum(rest.start, rest.parts, { cut, within });
     }
 
     /** What clamp() of symbolic.mjs has limited, and to which range */
@@ -488,6 +517,7 @@ export class Meaning {
             const found = divided(x);
             if (found) return this.quotient(...found);
         }
+        if (kind === Op.FPA_DIV && z3.isFloatNumber(parts[2])) return Meaning.rounded(this.number(parts[1]).mul(Fraction.of(1).div(floatValue(parts[2]))));
         if (kind === Op.ITE && parts[0].kind === Op.FPA_LT) return this.limitedFloat(...parts);
         throw new Unclear(`nothing is known about ${x.name}`);
     }
@@ -720,24 +750,38 @@ export class Near {
     }
 }
 
-/** Sums of inputs, or of products of two of them, that have limits: each row has the factors for all terms, and `most` is
- * the largest distance from zero. inverse gives the terms back, so that the sums can stand for them. */
-export class Assumption {
-    constructor(terms, rows, inverse, most) {
-        [rows, inverse] = [rows, inverse].map(matrix => matrix.map(row => row.map(x => new Fraction(Fraction.of(x).mul(FINE).round(), FINE))));
-        checkOpposite(rows, inverse);
-        this.sums = rows.map(row => new Real(row.map((factor, i) => [factor, terms[i]])));
+/** An input that is a number from 0 to `most` */
+export class Limit extends Plain {
+    constructor(term, most) {
+        super(term);
         this.most = most;
-        const own = rows.map(() => String(++names));
-        // The factors have errors, but these are far too small for 100 terms with 32 bits to show them.
-        this.known = terms.map((term, i) => [term, new Sum(0, new Map(own.map((name, k) => [name, inverse[i][k].mul(most)]))).add(between(power(-20).neg(), power(-20)))]);
+        this.known = [[term, between(0, most)]];
+    }
+
+    holds([x]) {
+        return x <= this.most;
+    }
+}
+
+/** Inputs, or products of two of them, which are not all large: the sum of these is at most `most`, without their signs
+ * and times a factor each. parts: pairs of a factor and a term */
+export class Assumption {
+    constructor(parts, most) {
+        this.parts = parts.map(([factor, term]) => [Fraction.of(factor), new Plain(term)]);
+        this.most = most;
+        this.known = this.parts.map(([factor, { term }]) => {
+            const name = String(++names);
+            groups.set(name, this);
+            return [term, new Sum(0, new Map([[name, Fraction.of(most).div(factor)]]))];
+        });
     }
 
     terms() {
-        return this.sums[0].terms();
+        return this.parts.flatMap(([, part]) => part.terms());
     }
 
     holds(numbers) {
-        return this.sums.every(x => x.value(numbers).abs().le(this.most));
+        let at = 0;
+        return this.parts.reduce((sum, [factor, part]) => sum.add(factor.mul(part.value(numbers.slice(at, at += part.terms().length))).abs()), NONE).le(this.most);
     }
 }

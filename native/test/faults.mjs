@@ -111,9 +111,8 @@ function* blended(execute, wrong) {
 fault([[0, null], [1, LARGE], [2, "an example is not what the proof assumes"], [3, "nobody says which numbers are examples"]], function* sums_with_limits(execute, wrong) {
     const prepare = m => {
         m.numbers = samples(m, "x", IN, 2, 16);
-        const rows = [[1, 1], [1, -1]], inverse = rows.map(row => row.map(x => Fraction.of(x, 2)));
-        m.assumptions = [new Assumption(m.numbers, rows, inverse, wrong === 1 ? 1 << 15 : 1 << 14)];
-        if (wrong !== 3) m.choose = () => wrong === 2 ? { x0: 12345, x1: 6789 } : { x0: 1234, x1: 65536 - 5678 };
+        m.assumptions = [new Assumption(m.numbers.map(x => [1, x]), wrong === 1 ? 1 << 15 : 1 << 14)];
+        if (wrong !== 3) m.choose = () => wrong === 2 ? { x0: 12345, x1: 65536 - 6789 } : { x0: 1234, x1: 65536 - 5678 };
         return [IN, OUT];
     };
     for (const m of execute(prepare)) yield new Near(m.read(OUT, 1, 16)[0], new Real(m.numbers.map(x => [1, x])), 0, { low: -(1 << 14), high: 1 << 14 });

@@ -25,7 +25,10 @@ const start = (subject, stack) => {
 for (const { subject, name, arguments: values, stack, before, after, open, returned } of runs) {
   const { exports, memory, first } = (instances[subject] ??= start(subject, stack));
   memory.set(first);
-  for (const [address, value] of before) memory[address] = value;
+  for (const [address, value] of before) {
+    if (address >= END) throw new Error(`${name}(${values}) has an input at ${address}, but the tests use the memory only up to ${END}`);
+    memory[address] = value;
+  }
   const expected = memory.slice();
   for (const [address, value] of after) expected[address] = value;
   const result = exports[name](...values);

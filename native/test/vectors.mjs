@@ -23,17 +23,14 @@ const tested = {
   }],
   gif: ['Animations of random frames, whose canvases are known', {
     'gif-lzw.h': 'lzw_codes lzw_places lzw_batches',
-    'gif-reader.c': 'look_up draw_group draw_colors gif_row same_colors',
   }],
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
-    'gif-planes.c': 'four_words load_four round_up add_pair add_rows sum_lines find_marks unit_sums add_pairs scaled put_values reduce_columns light_of one_color copy_block pair_rows',
+    'gif-planes.c': 'pair_rows',
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
-    'jpeg-bits.h': 'copy_group bits_fetch',
-    'jpeg-coefficients.h': 'few_entries read_slot read_slots',
-    'jpeg-lanes.h': 'fetch_group lanes_fetch not_plain odd_value lanes_changes',
-    'jpeg-reader.c': 'skip_scan running_sums color_sums store_fours strength_of inverse_row',
-    'jpeg-steps.h': 'copy_steps',
+    'jpeg-bits.h': 'bits_fetch',
+    'jpeg-lanes.h': 'lanes_fetch lanes_changes',
+    'jpeg-reader.c': 'skip_scan',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
     'jpeg-writer.c': 'keep_large reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed '
@@ -126,8 +123,8 @@ const choices = [
 // These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests
 // would see bytes that are missing. For each test, what it runs.
 const copies = {
-  gif: { 'gif-lzw.h': 'lzw_copy lzw_join', 'gif-reader.c': 'copy_span clear_span clear_marks' },
-  jpeg: { 'jpeg-lanes.h': 'clear_slots', 'jpeg-steps.h': 'fill_steps' },
+  gif: { 'gif-lzw.h': 'lzw_copy lzw_join', 'gif-reader.c': 'copy_span clear_marks' },
+  jpeg: { 'jpeg-lanes.h': 'clear_slots' },
   lossy: { 'vp8/coder.h': 'begin_lane end_lane end_partition' },
   'png-models': { 'deflate.c': 'copy_literals' },
   svg: { 'svg/outline.c': 'pair_at', 'svg/path.c': 'put_point' },

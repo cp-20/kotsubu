@@ -360,9 +360,30 @@ function ordered(a, b) {
     return x > y || x === y && a.kind > b.kind ? [b, a] : [a, b];
 }
 
+/** Code without vectors can calculate with two numbers of 16 bits in one of 32. This gives both, the lower one first, or null
+ * if a term doesn't look like that. */
+function halvesOf(value) {
+    if (value.size !== 32) return null;
+    let parts;
+    if (value.kind === Op.BAND && value.parts.length === 2 && value.parts.some(part => part.value === 0xff00ffn)) {
+        parts = split(value.parts.find(part => part.value !== 0xff00ffn), 4).map((part, i) => i % 2 ? 0 : part);
+    } else if (value.kind === Op.CONCAT || value.kind === Op.ZERO_EXT || value.value !== null) parts = split(value, 4);
+    else return null;
+    const halves = [parts.slice(0, 2), parts.slice(2)].map(half => term(join(half), 16));
+    return halves.some(half => half.value === 0n) ? null : halves;
+}
+
+/** The same operation for both halves, if no result has more than 16 bits */
+function forHalves(a, b, operation, together) {
+    const fit = a.every((half, i) => together(most(half), most(b[i])) < 1n << 16n);
+    return fit ? Concat(a.map((half, i) => operation(half, b[i])).reverse()) : null;
+}
+
 export function add(a, b) {
     [a, b] = ordered(a, b);
-    return b.value === 0n ? a : a.add(b);
+    if (b.value === 0n) return a;
+    const halves = a.value === null ? [a, b].map(halvesOf) : [null];
+    return halves.every(Boolean) && forHalves(...halves, add, (x, y) => x + y) || a.add(b);
 }
 
 /** With all bits of the sign, (a ^ b) - b is a or -a. */
@@ -376,7 +397,13 @@ export function subtract(a, b) {
 
 export function multiply(a, b) {
     [a, b] = ordered(a, b);
-    return b.value === 0n ? b : b.value === 1n ? a : a.mul(b);
+    if (b.value === 0n || b.value === 1n) return b.value ? a : b;
+    for (const [x, factor] of [[a, b], [b, a]]) {
+        const halves = x.value === null && most(factor) < 1n << 16n ? halvesOf(x) : null;
+        const found = halves && forHalves(halves, Array(2).fill(lowest(factor, 16)), multiply, (x, y) => x * y);
+        if (found) return found;
+    }
+    return a.mul(b);
 }
 
 /** A sum or difference with more bits, then limited */
@@ -388,7 +415,8 @@ function counted(value, first) {
     let result = BitVecVal(bits, bits);
     for (let at = bits - 1; at >= 0; at--) {
         const i = first ? at : bits - 1 - at;
-        result = If(Extract(i, i, value).eq(1), BitVecVal(at, bits), result);
+        const bit = simplify(Extract(i, i, value)); // Nothing behind a bit that is always 1 counts, which limits the result.
+        result = bit.value === null ? If(bit.eq(1), BitVecVal(at, bits), result) : bit.value ? BitVecVal(at, bits) : result;
     }
     return result;
 }
@@ -839,6 +867,11 @@ export class Machine {
             const part = todo.pop();
             if (part.value !== null) start += Number(part.value);
             else if ((part.kind === Op.BADD || part.kind === Op.ZERO_EXT) && fits(part, false)) todo.push(...part.parts);
+            else if (part.kind === Op.BSUB && part.parts.length === 2 && part.parts[1].value !== null) {
+                // This may not fit, but the solver checks all places below.
+                start -= Number(part.parts[1].value);
+                todo.push(part.parts[0]);
+            }
             else index.push(part);
         }
         const largest = sum(index.map(most));
@@ -934,13 +967,13 @@ export class Machine {
     }
 
     call(name, ...values) {
-        const body = this.functions.get(name);
-        if (!body) throw new Stuck(`nobody knows what ${name} does`);
-        if (this.replaced[name.slice(1)]) {
+        const body = this.functions.get(name), other = this.replaced[name.slice(1)];
+        if (other) {
             this.isReal = false;
-            const result = this.replaced[name.slice(1)](...values);
-            return body.some(item => item[0] === "result") ? result : null;
+            const result = other(...values) ?? null;
+            return !body || body.some(item => item[0] === "result") ? result : null;
         }
+        if (!body) throw new Stuck(`nobody knows what ${name} does`);
         const outer = [this.local, this.kinds];
         [this.local, this.kinds] = [new Map(), new Map()];
         let start = 0;
