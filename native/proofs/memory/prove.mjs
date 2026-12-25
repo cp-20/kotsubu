@@ -42,7 +42,7 @@
 //   a promise that others need. --missing names them, and it also lists what only they contain.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -61,8 +61,13 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 // Options without a value, which the code can see as ANY_LOADS and so on
 const switches = ["values", "any-loads", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", ...switches];
 
+// Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
+// of its own, and see alone().
+mkdirSync(work, { recursive: true });
+const compiled = mkdtempSync(join(work, "run-"));
+process.on("exit", () => rmSync(compiled, { recursive: true, force: true }));
 // What the proofs assume about libraries. A file with the name of the unit has no part in its own proofs.
-const library = new Map(readdirSync(join(here, "library")).filter(f => f.endsWith(".c")).sort().map(f => [basename(f, ".c"), join(work, `library-${basename(f, ".c")}.goto`)]));
+const library = new Map(readdirSync(join(here, "library")).filter(f => f.endsWith(".c")).sort().map(f => [basename(f, ".c"), join(compiled, `library-${basename(f, ".c")}.goto`)]));
 
 const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
     file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
@@ -130,7 +135,7 @@ class Unit {
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     async read() {
-        const out = join(work, `${slug(this.title)}.goto`);
+        const out = join(compiled, `${slug(this.title)}.goto`);
         let table;
         // The outline has everything except needs() and gives(). Only numbers from anything() matter there.
         for (const outline of [["-DOUTLINE"], []]) {
@@ -228,10 +233,36 @@ async function prove(unit, name, title = name, limit = Number(options.limit)) {
         seconds: parts.reduce((sum, p) => sum + p.seconds, 0) };
 }
 
-async function proveCase(unit, name, title, only, limit) {
-    const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type), folder = join(work, slug(title) + only);
-    const result = (good, text, broken = false) => ({ good, text, broken, seconds: (performance.now() - start) / 1000 }), limits = { folder, limit, memory: Number(options.memory) };
+/** Do this while no other run is in the folder. A run that was stopped can have left its number there. */
+async function alone(folder, action) {
+    const busy = join(folder, "busy"), lives = pid => { try { return process.kill(pid, 0); } catch { return false; } };
     mkdirSync(folder, { recursive: true });
+    for (;;) {
+        try {
+            writeFileSync(busy, String(process.pid), { flag: "wx" });
+            break;
+        } catch (error) {
+            if (error.code !== "EEXIST") throw error;
+            const pid = existsSync(busy) ? Number(readFileSync(busy, "utf8")) : 0;
+            if (pid && !lives(pid)) rmSync(busy, { force: true });
+            await new Promise(done => setTimeout(done, 200));
+        }
+    }
+    try {
+        return await action();
+    } finally {
+        rmSync(busy, { force: true });
+    }
+}
+
+function proveCase(unit, name, title, only, limit) {
+    const folder = join(work, slug(title) + only);
+    return alone(folder, () => proveIn(folder, unit, name, title, only, limit));
+}
+
+async function proveIn(folder, unit, name, title, only, limit) {
+    const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
+    const result = (good, text, broken = false) => ({ good, text, broken, seconds: (performance.now() - start) / 1000 }), limits = { folder, limit, memory: Number(options.memory) };
     writeFileSync(join(folder, "harness.c"), `#include "${unit.path}"\nvoid harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}`
         + `\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`);
     if ("choose" in extra && unit.about.get(name).size)
@@ -296,7 +327,6 @@ async function proveCase(unit, name, title, only, limit) {
 let version;
 
 async function main() {
-    mkdirSync(work, { recursive: true });
     version = (await run(["cbmc", "--version"])).text.trim();
     await pool(library, async ([name, out]) => {
         const { code, text } = await run([...compile, "-c", join(here, `library/${name}.c`), "-o", out]);
