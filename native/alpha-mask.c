@@ -89,7 +89,7 @@ PROMISE(
 /* The codes of each length follow each other. Their first bit is the lowest
  * one in the file. */
 static void
-number_codes(const uint8_t *length, int symbols, uint8_t *code)
+order_codes(const uint8_t *length, int symbols, uint8_t *code)
 PROMISE(
 	needs(symbols >= 1 && symbols <= CODES && object(length, CODES) && object(code, CODES))
 	writes(whole(code))
@@ -147,7 +147,7 @@ PROMISE(needs(ALL_WRITER(b) && object(length, CODES)) writes(WRITES(b)) gives(WR
 		uses[symbol[i]]++;
 	uint8_t bits[CODES], code[CODES];
 	choose_lengths(uses, LENGTH_CODES, bits);
-	number_codes(bits, LENGTH_CODES, code);
+	order_codes(bits, LENGTH_CODES, code);
 	int last = LENGTH_CODES - 1;
 	while (last > 3 && !bits[order[last]])
 	LOOP(writes(last) keeps(last >= 3 && last < LENGTH_CODES) lessens(last))
@@ -262,7 +262,7 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(hidden, w, h)) writes(WRITES(b)) give
 	Symbols s = { .counting = 1 };
 	add_lines(&s, b, hidden, w, h);
 	choose_lengths(s.uses, CODES, s.codes.length);
-	number_codes(s.codes.length, CODES, s.codes.code);
+	order_codes(s.codes.length, CODES, s.codes.code);
 	put_lengths(b, s.codes.length);
 	for (int i = 0; i < 4; i++)
 	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= 4 && WRITER(b)) lessens(4 - i))

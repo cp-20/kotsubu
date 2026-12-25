@@ -1139,6 +1139,7 @@ enum {
 static int
 code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
 PROMISE(
+	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
 	needs(BRIGHTNESS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
 	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->any)
@@ -1685,7 +1686,7 @@ code_below(Macroblock *m, Above *above, int column, int visible, int has_above)
 PROMISE(
 	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25))
 	needs(object(m->modes, sizeof(uint32_t) * MB_MODES) && object(above, sizeof(Above)))
-	needs(column >= 0 && column < COLUMNS && (m->last_column || column < COLUMNS - 1))
+	needs(column >= 0 && column < COLUMNS && (m->last_column || column < COLUMNS - 1) && (has_above == 0 || has_above == 1))
 	writes(*m, whole(m->tokens), whole(m->modes), *above)
 	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
