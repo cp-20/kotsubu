@@ -40,13 +40,17 @@ compile_all() { # DIRECTORY SUBJECT...
     printf '%s\n' "${@:2}" | xargs -P "$(nproc)" -I{} bash -euo pipefail -c "compile $1 {}"
 }
 
+# The programs and our tools, for all of which a result is right
+versions() {
+    cat test/{terms,instructions,symbolic,reals,prove,formulas,faults}.py test/replay.mjs
+    python3 -c 'import sys, z3; print(sys.version, z3.get_full_version())'
+    node --version
+    emcc --version
+}
 tools() {
     node test/vectors.mjs
     local key
-    key=$( (cat test/{terms,instructions,symbolic,reals,prove,formulas,faults}.py test/replay.mjs
-        python3 -c 'import sys, z3; print(sys.version, z3.get_full_version())'
-        node --version
-        emcc --version) | sha256sum)
+    key=$(versions | sha256sum)
     if [[ $(cat "$BUILD_DIR/proven/tools" 2> /dev/null) == "$key" ]]; then
         echo "The tools and what checks them are the same as the last time."
         return
@@ -59,8 +63,18 @@ tools() {
 }
 twins() {
     compile_all twins {MISTAKES,IN_ZLIB,IN_LANES,IN_COEFFICIENTS,IN_SYMBOLS}{,_C}
+    python3 test/twins.py --sources
+    local key
+    key=$( (versions
+        cat test/twins.py
+        cat "$tmp"/twins/*.{wat,map} | sed "s|$tmp||g") | sha256sum)
+    if [[ $(cat "$BUILD_DIR/proven/twins" 2> /dev/null) == "$key" ]]; then
+        echo "The assembly and its C code are the same as the last time."
+        return
+    fi
     python3 test/twins.py "$tmp/twins"
     node test/replay.mjs "$tmp/twins"
+    echo "$key" > "$BUILD_DIR/proven/twins"
 }
 proofs() { # NAME...
     local subjects failed=0

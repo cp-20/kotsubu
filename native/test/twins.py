@@ -539,6 +539,8 @@ def check(subject, name, prepare, case):
 def main():
     check_sources()
     [directory] = sys.argv[1:]
+    if directory == '--sources':
+        return
     for subject in ('MISTAKES', 'IN_ZLIB', 'IN_LANES', 'IN_COEFFICIENTS', 'IN_SYMBOLS'):
         for version in ('', '_C'):
             with open(f'{directory}/{subject}{version}.wat', encoding='latin-1') as text, open(f'{directory}/{subject}{version}.map') as map:
