@@ -1,0 +1,150 @@
+/* What the strings of LZW codes have to be, for the proofs of ../../gif-lzw.h.
+ *
+ * lzw_says() is step() in ../Spec/LzwPlaces.lean, line by line, and lzw_says_begin() is begin().
+ * The reader calls them where it starts, and once for each code. The compiler doesn't see that,
+ * and nothing else changes these variables. test/lzw.c compares both programs. */
+#pragma once
+
+enum { LZW_RUNNING, LZW_COMPLETE, LZW_SHORTER, LZW_WRONG };
+
+static struct {
+	int status;
+	uint32_t clear, first, end; /* the clear code, the bits of a code after it, and the end of the pixels */
+	uint64_t bit;               /* the next one in the data */
+	uint32_t n, w, to;
+	uint32_t source;            /* of any_pixel */
+	/* The data: lzw_flat starts behind the bytes that are gone. */
+	uint32_t gone, size;
+	uint8_t byte;               /* number any_byte */
+	int ended;                  /* There are no more. */
+} said;
+static uint32_t said_start[LZW_CODES + 1], said_length[LZW_CODES + 1];
+
+/* Any place of the output, any other one, any place in the data, and any of eight lanes */
+anything(any_lane);
+anything(any_pixel);
+anything(any_source);
+anything(any_byte);
+
+static void
+lzw_says_begin(unsigned bits, uint32_t count)
+{
+	said.status = LZW_RUNNING;
+	said.clear = 1u << bits;
+	said.first = bits + 1;
+	said.end = LZW_FRONT + count;
+	said.bit = 0;
+	said.n = said.clear + 1;
+	said.w = said.first;
+	said.to = LZW_FRONT;
+	said.gone = said.size = 0;
+	said.ended = 0;
+}
+
+static void
+lzw_says_color(uint32_t c)
+{
+	said_start[c] = c % 256;
+	said_length[c] = 1;
+}
+
+/* These n bytes come next in the data. */
+static void
+lzw_says_block(const uint8_t *block, uint32_t n)
+{
+	if (any_byte >= 0 && said.size <= (uint32_t) any_byte && (uint32_t) any_byte - said.size < n)
+		said.byte = block[any_byte - said.size];
+	said.size += n;
+}
+
+/* lzw_flat loses its first n bytes. */
+static void
+lzw_says_gone(uint32_t n)
+{
+	said.gone += n;
+}
+
+static void
+lzw_says_end(int ended)
+{
+	said.ended = ended;
+}
+
+/* The code with w bits from this bit on */
+#define LZW_CODE_AT(p, bit, w) (((unsigned) ((p)[(bit) / 8] | (p)[(bit) / 8 + 1] << 8 | (p)[(bit) / 8 + 2] << 16) >> (bit) % 8) & ((1u << (w)) - 1))
+/* It is in lzw_flat. LZW_BYTES says that this has the right bytes. */
+#define LZW_BIT ((uint32_t) (said.bit - 8ull * said.gone))
+#define LZW_NEXT LZW_CODE_AT(lzw_flat, LZW_BIT, said.w)
+
+static void
+lzw_says(void)
+{
+	if (said.status != LZW_RUNNING)
+		return;
+	if (8ull * said.size < said.bit + said.w) {
+		__CPROVER_assert(said.ended, "all bytes are there");
+		said.status = LZW_SHORTER;
+		return;
+	}
+	const uint32_t code = LZW_NEXT;
+	if (code == said.clear) {
+		said.bit += said.w;
+		said.n = said.clear + 1;
+		said.w = said.first;
+	} else if (code == said.clear + 1)
+		said.status = LZW_SHORTER;
+	else if (said.n < code)
+		said.status = LZW_WRONG;
+	else {
+		const uint32_t start = said_start[code], length = said_length[code], next = said.n < LZW_CODES ? said.n + 1 : said.n;
+		if (any_pixel >= 0 && said.to <= (uint32_t) any_pixel && (uint32_t) any_pixel < said.to + length)
+			said.source = start + (any_pixel - said.to);
+		if (said.n < LZW_CODES) {
+			said_start[next] = said.to;
+			said_length[next] = length + 1;
+		}
+		said.status = said.end <= said.to + length ? LZW_COMPLETE : LZW_RUNNING;
+		said.bit += said.w;
+		said.n = next;
+		said.w = 1u << said.w <= next && said.w < LZW_BITS ? said.w + 1 : said.w;
+		said.to += length;
+	}
+}
+
+/* ---- For promises ---- */
+
+/* What lzw_says() and lzw_says_block() change */
+#define LZW_SAID said.status, said.bit, said.n, said.w, said.to, said.source, whole(said_start), whole(said_length)
+#define LZW_SAID_BYTES said.gone, said.size, said.byte, said.ended
+#define LZW_NUMBERS (said.status >= LZW_RUNNING && said.status <= LZW_WRONG && \
+	said.first >= 2 && said.first <= LZW_BITS && said.clear == 1u << (said.first - 1) && \
+	said.n > said.clear && said.n <= LZW_CODES && said.w >= 2 && said.w <= LZW_BITS && said.n <= 1u << said.w && \
+	said.end > LZW_FRONT && said.end <= LZW_FRONT + LZW_PIXELS && said.to >= LZW_FRONT && \
+	said.size <= 1 << 30 && said.gone <= said.size && said.size - said.gone <= LZW_FILLED && said.bit >= 8ull * said.gone && said.bit <= 8ull * said.size)
+/* A code can be read, and it is one with a string. */
+#define LZW_CAN_READ (said.bit + said.w <= 8ull * said.size)
+#define LZW_VALID(c) ((c) < LZW_CODES && ((c) < said.clear || ((c) >= said.clear + 2 && (c) <= said.n)))
+/* The entry for a code with a string has its place and length. If the code is n, that is the string before and one more pixel. */
+#define LZW_KNOWS(c, entry) (said.status != LZW_RUNNING || !LZW_VALID(c) || ((entry) == LZW_ENTRY(said_start[c], said_length[c]) && \
+	said_length[c] >= 1 && said_start[c] < said.to && said_length[c] <= said.to + ((c) == said.n) - said_start[c] && \
+	((c) != said.n || said_length[c] == said.to + 1 - said_start[c])))
+#define LZW_KNOWS_ALL whichever(any_string, LZW_STRINGS, LZW_KNOWS((uint32_t) any_string, lzw_table[any_string]))
+/* The pixel behind a string is there already. It is the one that the string itself begins with. */
+#define LZW_AHEAD(out) (said.status != LZW_RUNNING || said.n <= said.clear + 1 || said.n >= LZW_CODES || \
+	(said_start[said.n] < said.to && (out)[said.to] == (out)[said_start[said.n]]))
+/* Each pixel is a copy of its source, which stands in front of it, and the colors are in front of all. */
+#define LZW_OUTPUT(out) ((any_pixel < LZW_FRONT || (uint32_t) any_pixel >= said.to || (uint32_t) any_pixel >= said.end || \
+	(said.source < (uint32_t) any_pixel && (any_source < 0 || said.source != (uint32_t) any_source || (out)[any_pixel] == (out)[any_source]))) && \
+	(any_source < 0 || any_source > 255 || (out)[any_source] == any_source))
+/* The same for one string, up to so many pixels of it */
+#define LZW_COPIED(out, to, from, size) (any_pixel < 0 || (uint32_t) any_pixel < (to) || (uint32_t) any_pixel - (to) >= (size) || any_source < 0 || \
+	(uint32_t) any_source != (from) + ((uint32_t) any_pixel - (to)) || (out)[any_pixel] == (out)[any_source])
+/* lzw_flat has the bytes of the data that are not gone. */
+#define LZW_BYTES (any_byte < 0 || (uint32_t) any_byte < said.gone || (uint32_t) any_byte >= said.size || lzw_flat[any_byte - said.gone] == said.byte)
+/* The reader is as far as lzw_says(). */
+#define LZW_SAME(z) (LZW_NUMBERS && (z)->clear == said.clear && (z)->first == said.first && (z)->end == said.end && (z)->size == said.size - said.gone && \
+	(said.status == LZW_RUNNING ? (z)->to == said.to && (z)->n == said.n && (z)->w == said.w && said.bit == 8ull * said.gone + (z)->bit && (z)->to < (z)->end : \
+	said.status == LZW_COMPLETE && (z)->to >= (z)->end && said.to >= said.end))
+#define EIGHT_LANES(F, ...) (F(0, __VA_ARGS__) && F(1, __VA_ARGS__) && F(2, __VA_ARGS__) && F(3, __VA_ARGS__) && F(4, __VA_ARGS__) && F(5, __VA_ARGS__) && \
+	F(6, __VA_ARGS__) && F(7, __VA_ARGS__))
+#define FOUR_LANES(F, ...) (F(0, __VA_ARGS__) && F(1, __VA_ARGS__) && F(2, __VA_ARGS__) && F(3, __VA_ARGS__))

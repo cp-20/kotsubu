@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-505 functions of Kotsubu use SIMD instructions.
+510 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all inputs](#proven-for-all-inputs) | 369 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 107 | The same |
-| [Only copies](#only-copies) | 14 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 109 | The same |
+| [Only copies](#only-copies) | 17 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
@@ -75,7 +75,7 @@ which sanitizers can check.
 | Functions | Test | What it compares with |
 | --- | --- | --- |
 | [svg/effects.c](../native/svg/effects.c): `parts_of`, `pixel_of`, `between`, `solid`, `straight_parts`, `mix_row`, `map_row`, `sum_matrix`, `sum_row`, `join_sums`, `corner`, `mixed`, `noise_at`, `noise_pixel`, `light_at`<br>[svg/paint.c](../native/svg/paint.c): `to_pixel`, `color_at`, `linear_row`, `sample_picture` | [effects.c](../native/test/effects.c) | The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification |
-| [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_batches` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_one`, `lzw_special`, `lzw_repeat` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `lanes_tables`<br>[jpeg-steps.h](../native/jpeg-steps.h): `wide_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
@@ -99,7 +99,7 @@ they write only where they may, but not what. The tests would see a wrong byte.
 
 | Functions | Test |
 | --- | --- |
-| [gif-lzw.h](../native/gif-lzw.h): `lzw_copy`, `lzw_join`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_keep`, `lzw_add`, `lzw_load`, `lzw_store`, `lzw_copy_first`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
 | [jpeg-lanes.h](../native/jpeg-lanes.h): `clear_slots` | [jpeg.c](../native/test/jpeg.c) |
 | [vp8/coder.h](../native/vp8/coder.h): `begin_lane`, `end_lane`, `end_partition` | [lossy.c](../native/test/lossy.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |

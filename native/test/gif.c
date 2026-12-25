@@ -333,7 +333,7 @@ check_changes(const char *name, int frame, const Gif *g, Rect r, const uint32_t 
 		}
 }
 
-/* invalid: the last frame has an impossible code. */
+/* invalid: the last frame has an impossible code. It can show anything. */
 static void
 check_with(const char *name, const File *f, const Frame *list, int count, int invalid, int w, int h, GifPixels pixels)
 {
@@ -367,9 +367,10 @@ check_with(const char *name, const File *f, const Frame *list, int count, int in
 		 * the last one is removed. */
 		if (status == GIF_OTHER && pixels == GIF_VIDEO && i && list[i - 1].disposal > 1)
 			break;
-		if (status || (invalid && i == count - 1)) {
-			if (status != (invalid && i == count - 1 ? 422 : 0))
-				fail("%s: status %d for frame %d", name, status, i);
+		if (invalid && i == count - 1)
+			break;
+		if (status) {
+			fail("%s: status %d for frame %d", name, status, i);
 			break;
 		}
 		if (!i && pixels == GIF_VIDEO && (g->kind == GIF_COLORS) != empty)

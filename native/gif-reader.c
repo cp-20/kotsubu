@@ -8,7 +8,7 @@
  * needs less time then. */
 static uint32_t palette[256] __attribute__((aligned(16)));
 
-#define GIF_VARIABLES , whole(palette), whole(lzw_table), whole(lzw_flat)
+#define GIF_VARIABLES , whole(palette), LZW_VARIABLES
 #include "gif-reader.h"
 _Static_assert(GIF_MORE == LZW_ROOM && GIF_FRONT == LZW_FRONT, "these are the same");
 
@@ -658,7 +658,7 @@ static int
 read_indices(Gif *g, const uint8_t *data, int size)
 PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && size >= 0 && size <= GIF_LARGEST && object(data, size))
-	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), whole(lzw_table), whole(lzw_flat))
+	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), LZW_VARIABLES)
 	gives(GIF_STATE(g))
 )
 {
@@ -667,12 +667,8 @@ PROMISE(
 	if (status)
 		return status;
 	const Header *const h = &g->header;
-	if (h->pixels) {
-		const int written = lzw_decode(data, h->data, size, h->bits, g->indices, h->pixels);
-		if (written < 0)
-			return 422;
-		g->written = written;
-	}
+	if (h->pixels)
+		g->written = lzw_decode(data, h->data, size, h->bits, g->indices, h->pixels);
 	g->position = skip_blocks(data, size, h->data);
 	return 0;
 }
@@ -915,7 +911,7 @@ PROMISE(
 }
 
 /* Prepare the canvas and the palette for the next frame of an opaque
- * animation. */
+ * animation. Proof: no-tables */
 static int
 prepare_video(Gif *g, Rect last)
 PROMISE(
@@ -1080,13 +1076,32 @@ PROMISE(
 	return 0;
 }
 
+/* Read a frame, and make the canvas ready for it. */
+static int
+read_next_frame(Gif *g, const uint8_t *data, int size, Rect last)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(size >= 0 && size <= GIF_LARGEST && object(data, size) && IN_CANVAS(last, g->width, g->height))
+	writes(g->header, g->written, g->position, whole(g->indices), LZW_VARIABLES)
+	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette))
+	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
+	frees(g->canvas, g->saved)
+	GIF_GIVES(g)
+	gives((g->saved_room == 0) == (before(g->saved_room) == 0) && (before(g->canvas_room) == 0 || g->canvas_room))
+	gives(returned || g->canvas_room)
+	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
+)
+{
+	const int status = read_indices(g, data, size);
+	return status ? status : prepare_canvas(g, last);
+}
+
+/* Proof: no-tables */
 int
 gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 {
 	const Rect last = g->header.rect;
-	int status = read_indices(g, data, size);
-	if (!status)
-		status = prepare_canvas(g, last);
+	const int status = read_next_frame(g, data, size, last);
 	return status ? status : draw_next_frame(g, last, frame);
 }
 

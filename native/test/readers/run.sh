@@ -28,6 +28,11 @@ for name in "$@"; do
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
             -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
     fi
+    if [ "$name" = lzw ]; then
+        mkdir -p build/readers
+        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/lzw.c \
+            -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/lzw.cjs
+    fi
     case $name in
         # With its own reader for containers. sharp uses the reader of the demuxer.
         webp | vp8) library libwebp -lwebp -lsharpyuv ;;

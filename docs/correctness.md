@@ -15,6 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for almost three quarters of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
+| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -244,10 +245,36 @@ refused after a few seconds. [Tests](../test/svg-limits.test.mjs) do that with
 the released module, and also nest elements of all kinds as deep as possible:
 at least a third of the stack is still free then.
 
+## Codes
+
+**GIF.** Each LZW code stands for a string of color indices, and the table of
+strings grows while a decoder reads. For all data, all code sizes and up to
+67,108,864 pixels: if [the definition](../native/proofs/Spec/Lzw.lean) gives
+indices, [our reader](../native/gif-lzw.h) writes the same ones. If the
+definition finds that the data is damaged, the reader ends with fewer pixels.
+
+There are two proofs with a small program between them, which reads one code
+after the other. Its table doesn't have strings but their places in the output,
+like that of the reader, and for each pixel it notes which earlier one it is a
+copy of.
+
+- [Lean proves](../native/proofs/Spec/LzwPlaces.lean) that every output with
+  these copies has the indices of the definition.
+- CBMC proves that the reader always has the same numbers as [this
+  program](../native/proofs/memory/lzw.h), although it takes eight codes at
+  once. It looks at one pixel, one entry of the table and one byte of the data.
+  These can be any, so it is true for all.
+
+The program exists in Lean and in C. That both are the same can be seen by
+reading them side by side, and [a test](../native/test/readers/lzw.mjs) compares
+everything that they know after each code. The proofs don't say that the reader
+finds the data of an image in its file, or that it puts rows and colors to the
+right places.
+
 ## Tests
 
-No proof says that the parsers and the entropy coders understand a file in the
-right way, and nothing here proves the libraries for AVIF and HEIC, the
+Except for the codes of GIF files, no proof says that the parsers and the
+entropy coders understand a file in the right way, and nothing here proves the libraries for AVIF and HEIC, the
 compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with

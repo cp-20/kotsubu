@@ -1,6 +1,7 @@
 import Spec.Limits
 import Spec.Strict
 import Spec.Pieces
+import Spec.LzwPlaces
 
 /-! # What is in a file, as JSON
 
@@ -16,7 +17,11 @@ to, or else the first rule that it breaks.
 
     lake exe show --sure FILE...
 
-prints true for a file that every program for our contract reads (`Request.sure`). -/
+prints true for a file that every program for our contract reads (`Request.sure`).
+
+    lake exe show --lzw FILE...
+
+prints what a decoder knows after each LZW code, for native/test/readers/lzw.mjs. -/
 
 open Kotsubu.Spec
 
@@ -91,7 +96,30 @@ def answer (show' : α → Text) : Read α → Text
   | .error (.unsupported kind) => object [("unsupported", quoted kind)]
   | .error (.undefined kind) => object [("undefined", quoted kind)]
 
+/-- A file with a code size, and with four bytes each, a number of pixels, a pixel and a code. Data
+    follows. -/
+partial def showCodes (file : File) : IO Unit := do
+  let number (i : Nat) : Nat := (little file i 4).toOption.getD 0
+  let bits := (file.get! 0).toNat
+  let (count, pixel, code) := (number 1, number 5, number 9)
+  let data := file.extract 13 file.size
+  let rec go (s : Places.State) : IO Unit := do
+    if s.status ≠ .running then return
+    let s := Places.step bits data count s
+    let status := match s.status with
+      | .running => 0
+      | .complete => 1
+      | .short => 2
+      | .wrong => 3
+    let entry (c : Nat) := if c < 2 ^ bits ∨ 2 ^ bits + 1 < c ∧ c ≤ s.n then s!"{s.start c} {s.length c}" else "-"
+    IO.println s!"{status} {s.bit} {s.n} {s.w} {s.to} {entry s.n} {entry code} {s.source (Places.front + pixel)}"
+    go s
+  go (Places.begin bits)
+  IO.println ""
+
 def main (words : List String) : IO Unit := do
+  if let "--lzw" :: names := words then
+    return ← names.forM fun name => do showCodes (← IO.FS.readBinFile name)
   let (say, names) : (File → Text) × List String := match words with
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
