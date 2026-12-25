@@ -130,6 +130,15 @@ export const NEVER = [
     ["sum_across", "true: (i32.eqz *", "A row of sums has at least four pixels."],
     ["sum_across", "false: (i32.and (local.get *) (i32.const 2))", "A row of sums has a multiple of four pixels."],
     ["svg_spread", "true: (i32.* (local.tee * (i32.add (local.get *) (i32.const 2))) *", REST],
+    ["join_reals", "true: (i32.ge_s *", "Each sample has four bytes, so a row has more bytes than a pixel has samples."],
+    ["read_field", "*", "This finds out where the bits of a mask are, before the first row. The files of bmp.c have them at all places."],
+    ["read_row tiff_unpacked tiff_summed tiff_summed_words tiff_row tiff_planes join_reals", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["tiff_summed join_reals", "true: (i32.gt_u (i32.sub (local.get *) (local.get *)) (i32.const -16))", "The sums are in another place than the samples."],
+    ["tiff_summed_words", "false: (i32.ne (local.get *) (i32.const 1))", "A pixel with a single sample goes another way, and others have more."],
+    ["tiff_narrowed join_reals", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
+    ["jpeg_first jpeg_last", "*", "This is only here: it brings the lists from our memory to first_kinds() or last_kinds(), and back."],
+    ["mean_tokens", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody asks for the means of no blocks."],
+    ["mean_tokens", "true: (i32.le_s (local.get *) (i32.const 0))", "Nobody asks for the means of no blocks."],
 ];
 
 // The arguments of a case in the name of its proof
@@ -1223,6 +1232,138 @@ proof("MAKE_JPEG", [[0, 1], [16, 0], [32, 15], [48, 7], [0, 3, 4], [16, 0, 9, 15
             const level = signed(m.exact[8 * u + v]), amount = magnitude(level).and(3).or(124);
             yield [result, large.includes(k - start) ? low8(If(level.lt(0), amount.neg(), amount)) : before];
         }
+    }
+});
+
+// Scans with less exact levels: which ones are at least 4, without their sign
+proof("MAKE_JPEG", [[0], [1], [2]], function* jpeg_fourth(execute, n) {
+    const prepare = m => {
+        m.levels = samples(m, "l", IN, 64 * n);
+        return [IN, n, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const masks = m.read(OUT, n, 64);
+        yield* m.levels.map((level, i) => [Extract(i % 64, i % 64, masks[i >> 6]), If(magnitude(signed(level)).ge(4), BitVecVal(1, 1), 0)]);
+    }
+});
+
+// T.81, tables F.1 and F.2: how many bits a number needs without its sign. They follow its code. Those of a negative number are
+// the ones of the number before it.
+const bitsFor = (size, most) => range(0, most).reduceRight((bits, n) => If(size.lt(1 << n), word(n), bits), word(most));
+const plainBits = (x, size) => If(x.lt(0), x.sub(1), x).and(word(1).shl(size).sub(1));
+
+// A token for each level of a scan with first bits: 16 times the zeros in front of it plus its size, and then its bits. An end of
+// blocks has the token 0. Tokens for more than 15 zeros or for levels from 124 on are odd, and other code makes them.
+const NO_FRONT = 255;
+proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], [2, 5]]).map(x => x.flat()), relies("jpeg-writer.c", "enum { NO_FRONT = 255 };"), function* jpeg_first(execute, n, low, front) {
+    // Behind the last entry are others, whose tokens nobody uses.
+    const all = n + upTo(n, 16);
+    const prepare = m => {
+        m.places = samples(m, "p", IN, all + 1);
+        m.levels = samples(m, "l", ABOVE, all);
+        // Each block with levels has an end in front of them, so that there are never more than 62 zeros between two entries.
+        m.ends = m.levels.map((level, i) => Or(level.eq(0), front === NO_FRONT ? BoolVal(false) : m.places[i + 1].and(63).eq(front)));
+        m.zeros = m.levels.map((_, i) => whole(m.places[i + 1].sub(m.places[i]).sub(1)));
+        m.assumed = m.levels.flatMap((level, i) => [level.ne(-128), Or(m.ends[i], m.zeros[i].lt(63))]);
+        m.choose = () => {
+            const chosen = {};
+            for (let i = 0, place = chosen.p0 = random.some(256); i < all; i++) {
+                chosen[`p${i + 1}`] = place = (place + 1 + random.some(random.often(90) ? 4 : 62)) % 256;
+                chosen[`l${i}`] = random.often(20) ? 0 : random.one([1, 255]) * (random.often(95) ? random.one([1, 2, 5, 17, 60, 123]) : 127) % 256;
+            }
+            return chosen;
+        };
+        m.scratch(OUT + 2 * n, 2 * (all - n));
+        return [IN, ABOVE, n, low, front, OUT, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const results = m.read(OUT, n, 16), bits = m.read(MORE, all / 8), odds = [];
+        for (let i = 0; i < all; i++) {
+            const isEnd = m.ends[i], zeros = m.zeros[i], level = signed(m.levels[i]), amount = LShR(magnitude(level), low);
+            const value = If(level.lt(0), amount.neg(), amount), size = bitsFor(amount, 7);
+            const isOdd = And(Not(isEnd), Or(zeros.gt(15), magnitude(level).ge(124)));
+            odds.push(isOdd);
+            yield [Extract(i % 8, i % 8, bits[i >> 3]), If(isOdd, BitVecVal(1, 1), 0)];
+            if (i < n) yield Or(isOdd, whole(results[i]).eq(If(isEnd, word(0), zeros.shl(12).add(size.shl(8)).add(plainBits(value, size)))));
+        }
+        yield [m.returned, oneIf(Or(odds))];
+    }
+});
+
+// The same for scans of last bits, whose tokens have 32 bits. An entry has its place in a block, and its number among all levels.
+// Those with last bits are only the numbers between two of these. last_bits: the last bits of the 14 entries before this one, the
+// nearest one lowest, and in the two highest bits whether it's an end, and whether it's negative.
+//
+// A new level needs 16 times the zeros in front of it plus its number of last bits plus 1, then its sign and these last bits. An
+// end has 256 plus the number of last bits.
+proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), function* jpeg_last(execute, n) {
+    const all = n + upTo(n, 8);
+    const prepare = m => {
+        m.own = samples(m, "own", IN, all + 1, 16);
+        m.bits = samples(m, "bits", ABOVE, all, 16);
+        // What list_own() makes sure of: the last bit of the entry before is 1. A new level isn't further away than a block is long.
+        m.steps = many(all, i => [0, 8].map(at => whole(Extract(at + 7, at, m.own[i + 1]).sub(Extract(at + 7, at, m.own[i])))));
+        m.assumed = m.steps.flatMap(([places, numbers], i) => [numbers.ge(1), Or(numbers.gt(14), LShR(whole(m.bits[i]), numbers.sub(1)).and(1).eq(1)),
+            Or(isEndOf(m.bits[i]), And(places.lt(64), numbers.lt(64), places.ge(numbers)))]);
+        m.choose = () => {
+            const chosen = { own0: 0xff00 };
+            for (let i = 0, place = 0, number = 0xff; i < all; i++) {
+                const isEnd = random.often(30), step = isEnd ? random.between(1, 20) : random.between(1, random.one([3, 16, 40])), last = random.between(0, 0x3fff);
+                place += isEnd ? random.some(256) : step + random.some(Math.min(20, 64 - step));
+                number += step;
+                chosen[`own${i + 1}`] = number % 256 << 8 | place % 256;
+                chosen[`bits${i}`] = isEnd << 14 | random.some(2) << 15 | last | (step < 15 ? 1 << step - 1 : 0);
+            }
+            return chosen;
+        };
+        m.scratch(OUT + 4 * n, 4 * (all - n));
+        return [IN, ABOVE, n, OUT, MORE];
+    };
+    const isEndOf = bits => Extract(14, 14, bits).eq(1);
+    for (const m of execute(prepare)) {
+        const tokens = m.read(OUT, n, 32), odd = m.read(MORE, all / 8), odds = [];
+        for (let i = 0; i < all; i++) {
+            const isEnd = isEndOf(m.bits[i]), [places, numbers] = m.steps[i], last = numbers.sub(1), zeros = places.sub(numbers);
+            const isOdd = Or(last.gt(13), And(Not(isEnd), zeros.gt(15))), isNegative = Extract(15, 15, m.bits[i]).eq(1);
+            const own = whole(m.bits[i]).and(word(1).shl(last).sub(1));
+            const token = If(isEnd, last.add(256).shl(23).add(own), zeros.shl(4).add(numbers).shl(23).add(If(isNegative, 0, word(1).shl(last))).add(own));
+            odds.push(isOdd);
+            yield [Extract(i % 8, i % 8, odd[i >> 3]), If(isOdd, BitVecVal(1, 1), 0)];
+            if (i < n) yield Or(isOdd, tokens[i].eq(token));
+        }
+        yield [m.returned, oneIf(Or(odds))];
+    }
+});
+
+// T.81, F.1.2.1: the mean of a block is written as the change since the block of the same component before it. An MCU has one or
+// four blocks of brightness, and one of each color. A token has the size of the change in front of its 11 bits, and the highest
+// bit for colors.
+proof("MAKE_JPEG", pairs([1, 2], [1, 4, 8, 9]), function* jpeg_means(execute, per, n) {
+    const mcus = 16, parts = per === 2 ? 6 : 3, all = Math.ceil(n / 8) * 8;
+    // Where the means of a part are: rows of blocks, and how many of them follow each other in an MCU
+    const placeOf = (part, i) => per === 1 ? part * mcus + i : part < 4 ? 2 * mcus * (part >> 1) + 2 * i + part % 2 : part * mcus + i;
+    const prepare = m => {
+        m.means = Array(parts * mcus);
+        for (let i = 0; i < n; i++) for (let part = 0; part < parts; part++) m.means[placeOf(part, i)] = m.unknown(`x${part}_${i}`, 16);
+        for (let i = 0; i < m.means.length; i++) if (m.means[i]) m.write(IN + 2 * i, [m.means[i]], 16);
+        for (let i = 0; i < m.means.length; i++) if (!m.means[i]) m.margin(IN + 2 * i, 2);
+        m.margin(IN + 2 * m.means.length, 32);
+        m.last = samples(m, "last", ABOVE, 3, 32);
+        m.assumed = [...m.means.filter(Boolean).map(signed), ...m.last].map(x => within(x, -1024, 1023));
+        m.scratch(OUT + 2 * parts * n, 2 * parts * (all - n) + 16);
+        return [IN, mcus, n, per, OUT, ABOVE];
+    };
+    for (const m of execute(prepare)) {
+        const before = [...m.last], out = m.read(OUT, parts * n, 16);
+        yield [m.returned, parts * n];
+        for (let i = 0; i < n; i++) {
+            for (let part = 0; part < parts; part++) {
+                const component = Math.max(part - parts + 3, 0), mean = signed(m.means[placeOf(part, i)]), change = mean.sub(before[component]), size = bitsFor(magnitude(change), 11);
+                before[component] = mean;
+                yield [whole(out[parts * i + part]), word(component ? 1 << 15 : 0).add(size.shl(11)).add(plainBits(change, size))];
+            }
+        }
+        yield* zip(m.read(ABOVE, 3, 32), before);
     }
 });
 
@@ -3374,6 +3515,23 @@ proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1,
         }
     });
 
+// Weights repeat after a number of new samples, for source samples which are further away. The kernel of a sample at the edge of the
+// picture begins at another place.
+proof("RESIZE", [[1, 4], [2, 4], [6, 4], [9, 4], [2, 2]], function* resize_repeated(execute, each, i) {
+    const [period, shift, to] = [3, 7, 8], at = k => IN + 8 * (k * each);
+    const prepare = m => {
+        m.start = m.unknown("start", 16);
+        m.start = m.first = ZeroExt(16, m.start);
+        m.old = i < period ? [] : samples(m, "x", at(i - period), 2 * each, 32);
+        m.scratch(at(i), 8 * each);
+        return [IN, i, m.first, each, period, shift, to];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, i < period ? 0 : oneIf(And(m.first.gt(shift), m.old[0].eq(m.first.sub(shift))))];
+        if (Number(m.returned) === 1) yield* zip(m.read(at(i), 2 * each, 32), m.old.map((x, k) => k % 2 ? x : x.add(shift)));
+    }
+});
+
 /* ---- Resizer for animations: shrink.c ----
  *
  * All pixels are opaque or zero here. So a sum of colors is never larger than the one of alphas. */
@@ -3920,5 +4078,157 @@ proof("SVG_PAINT", pairs([[0, 3], [1, 14], [4, 16]], [0, 1]).map(x => x.flat()),
         yield [m.returned, at];
         yield And(BoolVal(from <= at && at <= to), ...skipped.map(x => x.eq(0)));
         if (next.length === 4) yield Or(next.map(x => x.ne(0)));
+    }
+});
+
+/* ---- TIFF 6.0 and its technical notes ---- */
+
+// Section 3 and 4: samples with less than eight bits begin in the highest bits of a byte. The scale makes the largest one 255, or
+// is 1 for numbers of a palette. The code writes whole vectors, and there is room behind each row.
+const TIFF_SLACK = 64;
+proof("SAMPLES_OF_TIFF", pairs([[1, 1], [1, 255], [2, 1], [2, 85], [4, 1], [4, 17]], [1, 16, 19, 40, 64]).map(x => x.flat()), function* tiff_unpacked(execute, bits, scale, n) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, Math.ceil(n * bits / 8), 8, { margin: 16 });
+        m.scratch(OUT + n, upTo(n, 16));
+        return [IN, OUT, n, bits, scale];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, out] of m.read(OUT, n).entries()) {
+            const low = 8 - bits - i * bits % 8;
+            yield [out, ZeroExt(8 - bits, Extract(low + bits - 1, low, m.bytes[Math.floor(i * bits / 8)])).mul(scale)];
+        }
+    }
+});
+
+/** Section 14: a number is the difference to the one of the pixel before, modulo 2^8 or 2^16. */
+const summed = (values, step) => {
+    const sums = [];
+    values.forEach((x, i) => sums.push(i < step ? x : sums[i - step].add(x)));
+    return sums;
+};
+const wordsOf = (bytes, big) => range(0, bytes.length, 2).map(i => big ? Concat(bytes[i], bytes[i + 1]) : Concat(bytes[i + 1], bytes[i]));
+
+proof("SAMPLES_OF_TIFF", [[1, 1], [1, 16], [1, 40], [1, 64], [3, 3], [3, 12], [3, 27], [3, 48], [4, 4], [4, 36], [4, 64], [2, 2], [2, 10], [2, 35], [5, 15], [5, 40], [6, 22], [18, 54], [18, 40], [16, 48], [6, 38], [17, 34]], function* tiff_summed(execute, step, n) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, n, 8, { margin: 16 });
+        m.scratch(OUT + n, 16);
+        return [IN, OUT, n, step];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, n), summed(m.bytes, step));
+});
+
+proof("SAMPLES_OF_TIFF", pairs([[1, 1], [1, 20], [1, 32], [3, 3], [3, 15], [3, 24], [4, 4], [4, 20], [4, 32], [2, 2], [2, 6], [2, 7], [5, 5]], [0, 1]).map(x => x.flat()), function* tiff_summed_words(execute, step, n, big) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 2 * n, 8, { margin: 16 });
+        m.scratch(OUT + 2 * n, 16);
+        return [IN, OUT, n, step, big];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, n, 16), summed(wordsOf(m.bytes, big), step));
+});
+
+// 16 bits as the nearest one of 256 levels
+proof("SAMPLES_OF_TIFF", pairs([1, 16, 20], [0, 1]), function* tiff_narrowed(execute, n, big) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 2 * n, 8, { margin: 32 });
+        m.scratch(OUT + n, upTo(n, 16));
+        return [IN, OUT, n, big];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, n), range(0, 2 * n, 2).map(i => big ? nearestLevel(m.bytes[i], m.bytes[i + 1]) : nearestLevel(m.bytes[i + 1], m.bytes[i])));
+});
+
+// Technical note 3: the highest bytes of all numbers of a row come first, then the next ones, all of them as differences
+proof("SAMPLES_OF_TIFF", [[1, 1], [16, 1], [18, 3], [5, 2], [4, 4], [18, 4], [3, 3], [5, 5], [16, 2], [12, 6], [20, 20], [6, 3], [9, 3], [8, 4], [25, 5], [21, 17], [36, 18], [16, 16], [11, 11], [27, 27]], function* tiff_joined(execute, n, step) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 4 * n, 8, { margin: 16 });
+        m.margin(OUT + 4 * n, 4 * n + TIFF_SLACK);
+        m.scratch(OUT + 4 * n, 4 * n + TIFF_SLACK);
+        return [IN, OUT, n, step];
+    };
+    for (const m of execute(prepare)) {
+        const bytes = summed(m.bytes, step);
+        yield* zip(m.read(OUT, n, 32), many(n, i => Concat(many(4, k => bytes[k * n + i]))));
+    }
+});
+
+// Section 6 and 16, and the tag ExtraSamples: a row as blue, green, red and alpha
+const TIFF_RGB = 0, TIFF_GRAY = 1, TIFF_FEW = 2, TIFF_CMYK = 3;
+proof("PIXELS_OF_TIFF", [[TIFF_RGB, 3, 0, 0], [TIFF_RGB, 4, 0, 0], [TIFF_RGB, 4, 1, 0], [TIFF_RGB, 5, 0, 0], [TIFF_RGB, 5, 1, 0], [TIFF_GRAY, 1, 0, 0], [TIFF_GRAY, 1, 0, 1], [TIFF_GRAY, 2, 1, 0], [TIFF_GRAY, 2, 0, 1],
+    [TIFF_FEW, 1, 0, 0], [TIFF_CMYK, 4, 0, 0]].flatMap(x => (x[0] === TIFF_GRAY || x[0] === TIFF_FEW ? [1, 18, 40, 64] : [1, 6, 10, 16]).map(n => [...x, n])),
+function* tiff_row(execute, colors, step, alpha, inverted, n) {
+    const prepare = m => {
+        m.bytes = colors === TIFF_FEW ? many(n, i => ZeroExt(4, m.unknown(`i${i}`, 4))) : samples(m, "x", IN, step * n);
+        if (colors === TIFF_FEW) m.write(IN, m.bytes);
+        m.margin(IN + step * n, TIFF_SLACK);
+        m.few = samples(m, "few", ABOVE, 48);
+        m.scratch(OUT + 4 * n, TIFF_SLACK);
+        return [IN, OUT, n, colors, step, alpha, inverted, ABOVE];
+    };
+    for (const m of execute(prepare)) {
+        const out = pixelsOf(m.read(OUT, 4 * n));
+        for (let i = 0; i < n; i++) {
+            const s = m.bytes.slice(step * i, step * (i + 1)), opaque = byte(255);
+            // Inks take light away: what one of them leaves is covered by the black one.
+            const color = colors === TIFF_RGB ? [s[2], s[1], s[0]] : colors === TIFF_GRAY ? Array(3).fill(inverted ? rest(s[0]) : s[0])
+                : colors === TIFF_FEW ? [0, 16, 32].map(at => chosen(s[0], m.few.slice(at, at + 16))) : [2, 1, 0].map(c => fade(rest(s[c]), rest(s[3])));
+            yield* zip(out[i], [...color, alpha ? s[colors === TIFF_GRAY ? 1 : 3] : opaque]);
+        }
+    }
+});
+
+// Section 13: codes begin in the highest bits, and follow each other without gaps. Entries for strings begin behind 256 single bytes,
+// twice as far away as their codes from 256 on: place c + min(c, 256).
+proof("LZW_OF_TIFF", pairs(range(0, 8), range(9, 13)), relies("tiff-lzw.c", "CLEAR = 256"), function* tiff_codes(execute, bit, w) {
+    const size = Math.ceil((bit + 8 * w) / 8);
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, size, 8, { margin: 16 - Math.min(size, 16) });
+        return [IN, bit, w, OUT, ABOVE];
+    };
+    for (const m of execute(prepare)) {
+        const stream = Concat(m.bytes), all = 8 * size, codes = many(8, i => ZeroExt(16 - w, Extract(all - 1 - bit - w * i, all - bit - w * (i + 1), stream)));
+        yield* zip(m.read(OUT, 8, 16), codes.map(code => code.shl(2)));
+        yield* zip(m.read(ABOVE, 8, 16), codes.map(code => code.add(If(ULT(code, 256), code, 256)).shl(2)));
+    }
+});
+
+// Section 7, PlanarConfiguration: samples of three or four planes, one pixel after the other
+proof("READER_OF_TIFF", pairs([3, 4], [1, 16, 18]), function* tiff_planes(execute, planes, n) {
+    const starts = [IN, ABOVE, MORE, LAST];
+    const prepare = m => {
+        m.planes = many(planes, k => samples(m, `p${k}_`, starts[k], n, 8, { margin: upTo(n, 16) }));
+        m.scratch(OUT + planes * n, TIFF_SLACK);
+        return [OUT, ...starts.map((start, k) => k < planes ? start : 0), n];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, planes * n), many(n, i => m.planes.map(plane => plane[i])).flat());
+});
+
+/* ---- BMP: "Bitmap Storage" in the documentation of the Windows API ---- */
+
+// Masks of red, green, blue and alpha. A field with n bits is a number of 2^n - 1, and the pixel has the nearest one of 255 for it.
+const BITMAPS = { 16: [[0x7c00, 0x3e0, 0x1f, 0], [0xf800, 0x7e0, 0x1f, 0], [0xf00, 0xf0, 0xf, 0xf000]], 24: [[0xff0000, 0xff00, 0xff, 0]],
+    32: [[0xff0000, 0xff00, 0xff, 0], [0xff0000, 0xff00, 0xff, 0xff000000], [0xff, 0xff00, 0xff0000, 0], [0xff00000, 0xff000, 0xff0, 0], [0x3ff00000, 0xffc00, 0x3ff, 0xc0000000]] };
+proof("BMP", [...pairs([1, 4, 8], [1, 8, 11]).map(x => [...x, 0]), ...Object.entries(BITMAPS).flatMap(([depth, all]) => all.flatMap((_, i) => [1, 9, 12].map(w => [Number(depth), w, i])))],
+function* bmp_row(execute, depth, w, number) {
+    const size = Math.ceil(w * depth / 8), masks = BITMAPS[depth]?.[number];
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, size, 8, { margin: 0 });
+        if (masks) m.write(ABOVE, masks.map(word), 32);
+        else m.table = samples(m, "color", MORE, 2 ** depth, 32);
+        return [IN, OUT, w, depth, ABOVE, MORE];
+    };
+    for (const m of execute(prepare)) {
+        for (const [x, out] of m.read(OUT, w, 32).entries()) {
+            if (!masks) {
+                const low = 8 - depth - x * depth % 8;
+                yield [out, chosen(ZeroExt(8 - depth, Extract(low + depth - 1, low, m.bytes[Math.floor(x * depth / 8)])), m.table)];
+                continue;
+            }
+            const start = x * depth / 8, bytes = m.bytes.slice(start, start + depth / 8), value = whole(Concat(bytes.reverse()));
+            const levels = [2, 1, 0, 3].map(k => {
+                if (!masks[k]) return byte(255);
+                const shift = Math.log2(masks[k] & -masks[k] >>> 0), most = masks[k] / 2 ** shift;
+                return low8(UDiv(LShR(value, shift).and(most).mul(2 * 255).add(most), 2 * most));
+            });
+            yield* zip(parts(out), levels);
+        }
     }
 });

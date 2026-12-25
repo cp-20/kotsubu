@@ -14,7 +14,7 @@ could cause trouble, and tests cover the rest.
 | Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the whole common module, from the functions that JavaScript calls on. Tested for AVIF and HEIC |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
-| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for about half of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
+| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for almost three quarters of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other

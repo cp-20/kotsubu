@@ -18,9 +18,6 @@ const page = join(native, '../docs/simd.md');
 
 // The exact models of our tests, each with the functions that it checks
 const tested = {
-  bmp: ['A writer of files that knows the color of each pixel', {
-    'bmp.c': 'read_row',
-  }],
   effects: ['The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row sum_matrix sum_row join_sums corner mixed noise_at noise_pixel light_at',
     'svg/paint.c': 'to_pixel color_at linear_row sample_picture',
@@ -37,8 +34,7 @@ const tested = {
     'jpeg-reader.c': 'skip_scan',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'keep_large reach find_fourth find_groups list_groups list_low_levels are_ends first_kinds list_own last_kinds find_kinds add_reversed '
-      + 'mean_kinds store_pairs mean_tokens',
+    'jpeg-writer.c': 'keep_large find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
@@ -59,8 +55,7 @@ const tested = {
     'png-writer.c': 'fill_rows',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
-    'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
-    'tiff-samples.c': 'unpack sum_bytes sum_words narrowed narrow_words real_levels narrow_reals join_reals',
+    'tiff-samples.c': 'real_levels narrow_reals',
   }],
   svg: ['The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character '
     + 'after the other', {
@@ -70,8 +65,7 @@ const tested = {
     'svg/values.c': 'usual_digits values_of read_items read_number',
   }],
   tiff: ['The pixels that were written with libtiff', {
-    'tiff-lzw.c': 'next_codes entries_of put_string read_batches',
-    'tiff-reader.c': 'join_vectors',
+    'tiff-lzw.c': 'put_string read_batches',
     'tiff-rows.c': 'packbits_rows',
   }],
   vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
@@ -84,7 +78,7 @@ const tested = {
     'vp8l-symbols.c': 'look_up_places',
   }],
   weights: ['The kernels in floating point', {
-    'lanczos.c': 'lanczos kernel_values correct_ends repeat_weights weigh_samples lanczos_table',
+    'lanczos.c': 'lanczos kernel_values correct_ends weigh_samples lanczos_table',
   }],
   wide: ['The sums of cosines in ITU-T T.81', {
     'jpeg-wide.c': 'store usual_samples',

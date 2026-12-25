@@ -1006,6 +1006,14 @@ resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int o
 	return !!f;
 }
 
+/* The weights of new sample i, if they are those of the one `period` before it. Returns whether they are. */
+PROVE int
+resize_repeated(Pair *table, int i, int start, int pairs, int period, int shift, int to)
+{
+	const Lanczos a = { .to = to, .period = period, .shift = shift };
+	return repeat_weights(&a, i, start, table, pairs);
+}
+
 #elif defined(CANVAS)
 #include "../areas.c"
 #include "../lanczos.c"
@@ -1095,6 +1103,64 @@ PROVE void
 jpeg_large(int8_t *levels, const int16_t *exact, int from)
 {
 	mark_large(levels, exact, from);
+}
+
+/* A bit for each level of these blocks which is at least 4 */
+PROVE void
+jpeg_fourth(int8_t *levels, int count, uint64_t *mask)
+{
+	const Blocks b = { .levels = levels, .masks = { NULL, NULL, mask }, .count = count };
+	find_fourth(&b);
+}
+
+/* Up to 32 entries of a list as tokens. `place` begins with the one in front of them. */
+PROVE int
+jpeg_first(const uint8_t *place, const uint8_t *level, int count, int low, int front, uint16_t *tokens, uint16_t *odd)
+{
+	List l;
+	l.count = count;
+	l.place[FRONT - 1] = place[0];
+	for (int i = 0; i < count; i += 16) {
+		wasm_v128_store(l.place + FRONT + i, wasm_v128_load(place + 1 + i));
+		wasm_v128_store(l.level + i, wasm_v128_load(level + i));
+	}
+	const int found = first_kinds(&l, low, front);
+	for (int i = 0; i < count; i += 8)
+		wasm_v128_store(tokens + i, wasm_v128_load((uint16_t *) l.tokens + i));
+	for (int i = 0; i < count; i += 16)
+		odd[i / 16] = l.odd[i / 8] | l.odd[i / 8 + 1] << 8;
+	return found;
+}
+
+/* The same for new levels and ends in a scan of last bits */
+PROVE int
+jpeg_last(const uint16_t *own, const uint16_t *last_bits, int count, uint32_t *tokens, uint8_t *odd)
+{
+	List l;
+	l.own_count = count;
+	l.own[FRONT - 1] = own[0];
+	for (int i = 0; i < count; i += 8) {
+		wasm_v128_store(l.own + FRONT + i, wasm_v128_load(own + 1 + i));
+		wasm_v128_store(l.last_bits + i, wasm_v128_load(last_bits + i));
+	}
+	const int found = last_kinds(&l);
+	for (int i = 0; i < count; i += 4)
+		wasm_v128_store(tokens + i, wasm_v128_load(l.tokens + i));
+	for (int i = 0; i < count; i += 8)
+		odd[i / 8] = l.odd[i / 8];
+	return found;
+}
+
+/* The means of n MCUs with 3 or 6 blocks, the first ones of this row */
+PROVE int
+jpeg_means(int16_t *means, int mcus, int n, int per, uint16_t *tokens, int *last)
+{
+	const Writer w = { .per = per, .mcus = mcus, .blocks = { .means = means }, .tokens = tokens };
+	Scan s;
+	memcpy(s.before, last, sizeof(s.before));
+	const int count = mean_tokens(&w, &s, 0, n);
+	memcpy(last, s.before, sizeof(s.before));
+	return count;
 }
 
 #elif defined(ANY_COLORS)
@@ -1289,6 +1355,111 @@ PROVE int
 svg_change(const uint32_t *cells, int from, int to, int last)
 {
 	return last ? last_change(cells, from, to) : next_change(cells, from, to);
+}
+
+#elif defined(SAMPLES_OF_TIFF)
+#include "../tiff-samples.c"
+
+PROVE void
+tiff_unpacked(const uint8_t *in, uint8_t *out, int count, int bits, int scale)
+{
+	unpack(in, out, count, bits, scale);
+}
+
+PROVE void
+tiff_summed(const uint8_t *in, uint8_t *out, int count, int step)
+{
+	sum_bytes(in, out, count, step);
+}
+
+PROVE void
+tiff_summed_words(const uint8_t *in, uint16_t *out, int count, int step, int big)
+{
+	sum_words(in, out, count, step, big);
+}
+
+PROVE void
+tiff_narrowed(const uint8_t *in, uint8_t *out, int count, int big)
+{
+	narrow_words(in, out, count, big);
+}
+
+PROVE void
+tiff_reals(const uint32_t *in, uint8_t *out, int count)
+{
+	narrow_reals(in, out, count);
+}
+
+PROVE void
+tiff_joined(const uint8_t *in, uint32_t *out, int count, int step)
+{
+	join_reals(in, out, count, step);
+}
+
+#elif defined(PIXELS_OF_TIFF)
+#include "../tiff-pixels.c"
+
+/* A row of samples which are colors, gray levels, numbers of a palette with up to 16 colors, or inks */
+PROVE void
+tiff_row(const uint8_t *in, uint8_t *out, int count, int colors, int step, int alpha, int inverted, const uint8_t *few)
+{
+	TiffPixels p;
+	p.step = step;
+	p.alpha = alpha ? TIFF_STRAIGHT : TIFF_OPAQUE;
+	p.inverted = inverted;
+	if (colors == 0)
+		rgb_row(&p, in, out, count);
+	else if (colors == 1)
+		gray_row(&p, in, out, count);
+	else if (colors == 2) {
+		memcpy(p.few, few, sizeof(p.few));
+		few_colors_row(&p, in, out, count);
+	} else
+		cmyk_row(in, out, count);
+}
+
+#elif defined(LZW_OF_TIFF)
+#include "../tiff-lzw.c"
+
+/* The next eight codes with w bits, times four, and then the places of their entries */
+PROVE void
+tiff_codes(const uint8_t *in, unsigned bit, unsigned w, uint16_t *codes, uint16_t *entries)
+{
+	uint8_t picks[32];
+	uint32_t scales[8];
+	align_codes(picks, scales, bit, w);
+	const vec v = next_codes(in, wasm_v128_load(picks), wasm_v128_load(picks + 16), wasm_v128_load(scales), wasm_v128_load(scales + 4), w);
+	wasm_v128_store(codes, v);
+	wasm_v128_store(entries, entries_of(v));
+}
+
+#elif defined(READER_OF_TIFF)
+#include "../tiff-reader.c"
+
+PROVE void
+tiff_planes(uint8_t *out, const uint8_t *a, const uint8_t *b, const uint8_t *c, const uint8_t *d, int w)
+{
+	join_vectors(out, a, b, c, d, w);
+}
+
+#elif defined(BMP)
+#include "../bmp.c"
+
+PROVE void
+bmp_row(const uint8_t *in, uint32_t *out, int w, int depth, const uint32_t *masks, const uint32_t *table)
+{
+	Bitmap b;
+	b.w = w;
+	b.depth = depth;
+	if (depth <= 8)
+		for (int i = 0; i < 1 << depth; i++)
+			b.table[i] = table[i];
+	else {
+		for (int i = 0; i < 4; i++)
+			read_field(masks[i], &b.fields[i]);
+		b.bytes = find_bytes(b.fields, depth >> 3, b.order);
+	}
+	read_row(&b, in, out);
 }
 
 #endif
