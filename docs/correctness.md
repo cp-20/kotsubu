@@ -211,6 +211,33 @@ instructions and of the C library. A [test](../native/test/simd.sh) compares the
 models of the instructions with the real ones. All of this is about the C code,
 not about the compiled module.
 
+## Time
+
+The proofs say that each loop ends, but not yet how soon. So these are
+measurements, not limits. [worst.mjs](../native/test/readers/worst.mjs) makes
+files that take as long as possible, one kind for each idea that we had. The time
+of those that aren't refused grows at most as fast as their bytes and pixels
+together. All numbers are CPU time on one core of a server. A Worker can be slower.
+
+| Source | Usual, for each pixel | Worst, for each pixel | Worst, for each byte | Largest file that we tried |
+| --- | --- | --- | --- | --- |
+| JPEG | 5 ns, progressive 12 ns | 50 ns for each component, with 896 scans | 44 ns, restart markers | 2.9 s, 52 megapixels in 896 scans |
+| PNG | 7 ns, photos 18 ns | 50 ns, noise | 140 ns, a block of its own for each byte | 1.2 s |
+| GIF | 7 ns | 32 ns | 42 ns, a new table for each pixel | 0.35 s |
+| Lossy WebP | 20 ns | 130 ns, noise | 50 ns | 0.35 s, 12 megapixels |
+| Lossless WebP | 7 ns | 100 ns, frames with 720 groups of codes | 530 ns, the same | 4.0 s, 690 frames |
+| TIFF | 13 ns | 170 ns, tiles of 16 × 16 pixels with JPEG data | 40 ns, strips that share data | 0.3 s |
+| BMP | | 15 ns | 8 ns | 0.06 s |
+
+Reading a file always takes a little time for its start and for each strip or tile, which
+matters for tiny ones. Some files can take longer than those that we tried: a JPEG file
+with three components in full size has three times as many scans, a WebP file can have 1000
+frames, and a TIFF file can have 65,536 tiles, which need up to 0.05 ms each for their tables.
+
+Writing depends less on the content. Noise is the worst that we found: 75 ns for each
+pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for JPEG at Q100.
+Usual pictures take 8 to 17 ns.
+
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
 refused after a few seconds. [Tests](../test/svg-limits.test.mjs) do that with

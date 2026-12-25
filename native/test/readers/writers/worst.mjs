@@ -1,5 +1,6 @@
 // Valid files that take as long as possible to read, compared with their size and their pixels
-import { Bits, chunk, Code, normal, only, riff } from "./webp.mjs";
+import * as png from "./png.mjs";
+import { anim, anmf, Bits, chunk, Code, flags, normal, only, riff, vp8x, withGroups } from "./webp.mjs";
 import { many } from "../sources.mjs";
 
 /* ---- Lossless WebP ---- */
@@ -21,6 +22,59 @@ export function groupsOfCodes(w, h, group, cache = 11) {
     // The distance 1 is the pixel above.
     for (let y = 1; y < h; y++) for (let x = 0; x < w; x += 4) x + 4 <= w ? green.put(bits, 259) : many(w - x, () => green.put(bits, 0));
     return riff(chunk("VP8L", bits.bytes()));
+}
+
+// An animation whose frames have 720 groups. A program doesn't have room for the tables of all of them, and each line of tiles
+// needs 256 others.
+export function framesWithGroups(count) {
+    const frame = chunk("VP8L", withGroups(1024, 64, many(4096, i => i % 720)).data);
+    return riff(vp8x(flags.animation, 1024, 64), anim(), ...many(count, () => anmf([0, 0, 1024, 64], 20, 0, frame)));
+}
+
+/* ---- PNG ---- */
+
+// A black gray picture with 1000 columns. Each of its bytes has a block with codes of its own.
+export function blocksForBytes(h) {
+    const block = last => {
+        const bits = new png.Bits(), none = Array(255).fill(0);
+        // 18 means 11 to 138 zeros.
+        png.dynamic(bits, [0, 256], [[1, ...none, 1], [1]], { last, runs: [1, [18, 127], [18, 106], 1, 1], first: many(19, i => i === 1 || i === 18 ? 1 : 0) });
+        return bits.bits;
+    };
+    // Eight blocks have whole bytes.
+    const count = 1001 * h, eight = new png.Bits(), rest = new png.Bits();
+    for (let i = 0; i < 8; i++) eight.bits.push(...block(false));
+    for (let i = count - count % 8 - 8; i < count; i++) rest.bits.push(...block(i === count - 1));
+    const data = png.zlibStream(Buffer.concat([...Array(Math.floor(count / 8) - 1).fill(eight.bytes()), rest.bytes()]), Buffer.alloc(count));
+    return png.pack([png.ihdr(1000, h, 8, 0), ["IDAT", data], png.iend]);
+}
+
+/* ---- GIF ---- */
+
+const u16 = (...values) => values.flatMap(n => [n & 255, n >> 8]), palette = Buffer.from(many(768, i => i * 7 & 255));
+const gifFile = (w, h, ...content) => Buffer.concat([Buffer.from("GIF89a"), Buffer.from([...u16(w, h), 0xf7, 0, 0]), palette, ...content, Buffer.of(0x3b)]);
+
+// A picture where the table starts again before each pixel. Codes have three bits: 4 starts again, and 5 is the end.
+export function clearedPixels(side) {
+    const four = Buffer.alloc(3);
+    four.writeUIntLE([4, 0, 4, 1, 4, 2, 4, 3].reduceRight((all, code) => all << 3 | code), 0, 3);
+    const data = Buffer.concat([...Array(side * side / 4).fill(four), Buffer.of(5)]);
+    const parts = many(Math.ceil(data.length / 255), i => data.subarray(255 * i, 255 * i + 255)).flatMap(part => [Buffer.of(part.length), part]);
+    return gifFile(side, side, Buffer.from([0x2c, ...u16(0, 0, side, side), 0, 2]), ...parts, Buffer.of(0));
+}
+
+// Each frame has a palette and changes one pixel of 256 × 256, which is restored afterwards.
+export const smallFrames = count => gifFile(256, 256, ...many(count, i =>
+    Buffer.concat([Buffer.from([0x21, 0xf9, 4, 3 << 2, 2, 0, 0, 0, 0x2c, ...u16(i % 256, i >> 8, 1, 1), 0x87]), palette, Buffer.of(2, 2, 4 | (i & 3) << 3 | 5 << 6 & 255, 5 >> 2, 0)])));
+
+/* ---- BMP ---- */
+
+// A picture with 8 bits for each pixel, where each run has one of them
+export function shortRuns(side) {
+    const runs = Buffer.from([...many(side, () => [...many(side, x => [1, x & 255]), 0, 0]), 0, 1].flat(2)), head = Buffer.alloc(1078);
+    head.write("BM");
+    [[2, head.length + runs.length], [10, 1078], [14, 40], [18, side], [22, side], [26, 8 << 16 | 1], [30, 1], [34, runs.length]].forEach(([at, value]) => head.writeUInt32LE(value, at));
+    return Buffer.concat([head, runs]);
 }
 
 /* ---- TIFF ---- */
@@ -101,4 +155,11 @@ export function sharedTables(tiles, size) {
     const tile = Buffer.concat([Buffer.of(255, 0xd8), segment(0xc0, 8, 0, 16, 0, 16, 1, 1, 0x11, 0), segment(0xda, 1, 1, 0, 0, 63, 0), Buffer.of(0, 255, 0xd9)]);
     return tiffFile(Buffer.concat(many(tiles, () => tile)), [[256, 32], [257, 8 * tiles], [258, 8], [259, 7], [262, 1], [277, 1], [322, 16], [323, 16],
         [324, ...many(tiles, i => 8 + i * tile.length)], [325, ...Array(tiles).fill(tile.length)], [347, tables]]);
+}
+
+// A black gray picture of whole blocks with a restart marker behind each of them
+export function restarts(side) {
+    const count = (side / 8) ** 2, sides = [side >> 8, side & 255, side >> 8, side & 255], one = kind => segment(0xc4, kind, 1, ...Array(15).fill(0), 0);
+    return Buffer.concat([Buffer.of(255, 0xd8), segment(0xdb, 0, ...Array(64).fill(1)), segment(0xc0, 8, ...sides, 1, 1, 0x11, 0), one(0), one(0x10),
+        segment(0xdd, 0, 1), segment(0xda, 1, 1, 0, 0, 63, 0), Buffer.from(many(count, i => [0x3f, 255, i + 1 < count ? 0xd0 + i % 8 : 0xd9]).flat())]);
 }
