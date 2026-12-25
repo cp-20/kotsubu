@@ -110,7 +110,6 @@ typedef struct {
 	uint32_t last_dc[4];           /* the sums of differences for each component */
 	int x, y;                      /* the next MCU */
 	int left;                      /* MCUs up to the next restart marker */
-	uint32_t restarts;
 	int lanes;                     /* use lane_rows() */
 	int lane_loss;                 /* how much longer that took, see lanes_loss() */
 	unsigned ends;                 /* blocks without further coefficients */

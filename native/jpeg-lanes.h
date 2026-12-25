@@ -100,13 +100,11 @@ static struct {
 	int values;                    /* bytes for the values of a block, or 0 if they aren't needed */
 	uint8_t last;                  /* the last coefficient that matters */
 	uint32_t room;                 /* numbers in all lists */
-	int interval;                  /* MCUs between restart markers, or 0 */
 	size_t first;                  /* where the data starts in the file */
 	/* This changes with the next MCUs. */
 	size_t pos;                    /* what follows the data in the file */
 	uint32_t filled;               /* bytes of the data */
 	int over;                      /* the marker behind the data was found */
-	uint32_t restarts;
 	uint32_t mark[MOST_MARKS + 1]; /* bytes in front of restart markers */
 	uint32_t marks;
 	uint32_t start;                /* the bit where the next MCU starts */
@@ -419,12 +417,12 @@ PROMISE(
 }
 
 /* Fetch more of the data, until there are this many bytes, or up to a marker
- * that isn't one of the expected restart markers. */
+ * that isn't a restart marker. */
 STEP void
 lanes_fetch(const uint8_t *data, size_t size, uint32_t enough)
 PROMISE(
 	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && enough <= DATA_ROOM - DATA_MARGIN - 16)
-	writes(lanes.pos, lanes.filled, lanes.over, lanes.marks, lanes.restarts, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
+	writes(lanes.pos, lanes.filled, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
 	gives(LANE_NUMBERS && LANE_DATA(size))
 )
 {
@@ -434,7 +432,7 @@ PROMISE(
 	size_t pos = lanes.pos;
 	while (!lanes.over && out >= low && pos < size)
 	LOOP(
-		writes(out, pos, lanes.over, lanes.marks, lanes.restarts, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
+		writes(out, pos, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
 		keeps(lanes.first <= pos && pos <= size && (!lanes.over || pos > lanes.first) && out >= DATA_MARGIN && out <= DATA_ROOM && lanes.marks <= MOST_MARKS)
 		lessens(size - pos)
 	)
@@ -484,11 +482,10 @@ PROMISE(
 			break;
 		if (!data[next])
 			lane_bytes[--out] = 0;
-		else if (lanes.interval && data[next] == 0xd0 + (lanes.restarts & 7)) {
+		else if ((data[next] & 0xf8) == 0xd0) {
 			if (lanes.marks >= lane_limits.marks)
 				break;
 			lanes.mark[lanes.marks++] = DATA_ROOM - out;
-			lanes.restarts++;
 		}
 		else {
 			lanes.over = 1;
@@ -1336,10 +1333,10 @@ PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS) writes(lanes.values: whole(l
 /* Start to read at this place of a file with `size` bytes. bits: how many of
  * the first byte belong to what was before. */
 static void
-lanes_start(size_t pos, int bits, int interval, int restarts, size_t size, uint32_t blocks)
+lanes_start(size_t pos, int bits, size_t size, uint32_t blocks)
 PROMISE(
 	needs(pos <= size && blocks >= 1)
-	writes(lanes.first, lanes.pos, lanes.start, lanes.interval, lanes.restarts, lanes.filled, lanes.over, lanes.marks, lanes.restart, lanes.spans,
+	writes(lanes.first, lanes.pos, lanes.start, lanes.filled, lanes.over, lanes.marks, lanes.restart, lanes.spans,
 		lanes.density, lanes.most, whole(lane_kept))
 	gives(LANE_DATA(size) && lanes.filled == 0 && lanes.marks == 0 && lanes.density >= 1 && lanes.spans == 0 && lanes.most <= LANE_BYTES)
 )
@@ -1353,8 +1350,6 @@ PROMISE(
 					lane_kept[gone][--n] = i;
 	lanes.first = lanes.pos = pos;
 	lanes.start = bits;
-	lanes.interval = interval;
-	lanes.restarts = restarts;
 	lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;
 	/* bits for a block, but rather too few */
 	lanes.density = (size - pos) * 6 / blocks | 1;

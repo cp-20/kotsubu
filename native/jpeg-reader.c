@@ -185,9 +185,6 @@ take(Cursor *in, uint32_t e, int left, int16_t *block, int scale, const uint8_t 
 FITS(DC_BITS + MOST_DC + 3 * AC_BITS, REFILLED);
 FITS(2 * (SKIP_BITS + MOST_AC), REFILLED);
 
-/* Instead of how much a first coefficient changes: something is wrong */
-enum { FAILED = 1 << 16 };
-
 /* In promises about blocks: how far a reader may have come since a loop began,
  * after so many lookups. Each of them passes at least one coefficient. */
 #define LOOKED(input, in, lookups) (within_loop(input, (in)->at, entered((in)->at)) && \
@@ -204,9 +201,12 @@ enum { FAILED = 1 << 16 };
 	needs(object(b, sizeof(*(b))) && (b)->scale <= 3 && (b)->unused <= 63 && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale))) \
 	needs(object((b)->ac, sizeof(*(b)->ac) << AC_BITS) && (b)->ac_codes < MOST_CODES)
 
+/* Damaged data can give anything here and below. Even bits that are no code end a
+ * block, and nothing is read or written outside of its memory. */
+
 /* Read the first coefficient of the next block, and add it to the sum for this
- * component. Returns 0 if something is wrong. */
-INLINE int
+ * component. */
+INLINE void
 first_coefficient(const Scan *s, Cursor *in, const Blocks *b, uint32_t *sums)
 PROMISE(
 	needs(object(s, sizeof(*s))) SCAN_INPUT(s)
@@ -220,8 +220,7 @@ PROMISE(
 	uint32_t e = look16(b->dc, DC_BITS, in);
 	int change = 0;
 	if (__builtin_expect(!e, 0)) {
-		if (!(e = slow_dc(&s->codes[b->dc_codes], in->bits)))
-			return 0;
+		e = slow_dc(&s->codes[b->dc_codes], in->bits);
 		/* The next codes may not fit behind such a long one. */
 		change = difference(e, in->bits);
 		drop(in, e);
@@ -230,11 +229,10 @@ PROMISE(
 	}
 	sums[b->component] += change + difference(e, in->bits);
 	drop(in, e);
-	return 1;
 }
 
 /* The entry for the next code of a sequential scan, if the one in the table drops
- * nothing. Zero if there is no code. */
+ * nothing. If there is no code, it's zero, which leads beyond the block. */
 INLINE uint32_t
 behind_table(const Scan *s, const Cursor *in, const Blocks *b, uint32_t e)
 PROMISE(
@@ -249,8 +247,8 @@ PROMISE(
 
 /* Pass the last coefficients of a block one by one. If it has all of them, there
  * is no code for its end, so a lookup of several codes goes on in the next block.
- * left: how many there are. Returns 0 if something is wrong. */
-INLINE int
+ * left: how many there are */
+INLINE void
 skip_singles(const Scan *s, Cursor *in, const Blocks *b, int left)
 PROMISE(
 	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
@@ -264,17 +262,16 @@ PROMISE(
 		refill(in);
 		/* The table with values is only there if some are needed. */
 		uint32_t e = b->scale ? look32(b->ac, AC_BITS, in) : 0;
-		if (!(e & 63) && !(e = behind_table(s, in, b, e)))
-			return 0;
+		if (!(e & 63))
+			e = behind_table(s, in, b, e);
 		drop(in, e);
 		left += STEP_OF(e);
 	}
-	return !left || left < STEP_SLOW;
 }
 
 /* Pass the other coefficients of a block, which aren't needed. left: how many
- * there are. Returns 0 if something is wrong. */
-INLINE int
+ * there are */
+INLINE void
 skip_rest(const Scan *s, Cursor *in, const Blocks *b, int left)
 PROMISE(
 	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
@@ -298,23 +295,24 @@ PROMISE(
 				continue;
 		}
 		if (!left || (left < STEP_SLOW && left > STEP_END))
-			return 1;
+			return;
 		/* It's a long code, or there are some of the next block. Go back. */
 		go_to(s->bits.bytes, in, POSITION(s->bits.bytes, in->at, in->count + e));
 		left += PASSED(e);
-		if (e & 63)
-			return skip_singles(s, in, b, left);
-		if (!(e = slow_code(&s->codes[b->ac_codes], in->bits, 0)))
-			return 0;
+		if (e & 63) {
+			skip_singles(s, in, b, left);
+			return;
+		}
+		e = slow_code(&s->codes[b->ac_codes], in->bits, 0);
 		drop(in, e);
 		left += STEP_OF(e);
 		if (left <= 0)
-			return !left || left < STEP_SLOW;
+			return;
 	}
 }
 
 /* The coefficients of a block behind the first one. Returns how many are left
- * for skip_rest(), or -1 if something is wrong. */
+ * for skip_rest(). */
 INLINE int
 other_coefficients(const Scan *s, Cursor *in, const Blocks *b, int16_t *block)
 PROMISE(
@@ -323,8 +321,8 @@ PROMISE(
 	FOR_BLOCK(b)
 	needs(object(block, BLOCK_BYTES(b->scale)))
 	writes(bytes(block, BLOCK_BYTES(b->scale)))
-	gives(returned >= -1 && returned <= 63)
-	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - (63 - (returned > 0 ? returned : 0)) * MOST_DROPPED)
+	gives(returned >= 0 && returned <= 63)
+	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - (63 - returned) * MOST_DROPPED)
 )
 {
 	const uint32_t *const table = b->ac;
@@ -355,13 +353,9 @@ PROMISE(
 		if (!(e & 63)) {
 			left -= STEP_OF(e);
 			refill(in);
-			if (!(e = behind_table(s, in, b, e)))
-				return -1;
-			left = take(in, e, left, block, b->scale, to);
+			left = take(in, behind_table(s, in, b, e), left, block, b->scale, to);
 		}
 	}
-	if (left < 0 && left > STEP_SLOW)
-		return -1;
 	return left > 0 ? left : 0;
 }
 
@@ -381,11 +375,10 @@ PROMISE(
 	needs(!(s)->coding && BITS(&(s)->bits)) \
 	needs((s)->x >= 0 && (s)->x <= (stop) && (stop) <= (s)->across) \
 	gives(BITS(&(s)->bits) && (s)->x >= before((s)->x) && (s)->x <= (stop)) \
-	gives(returned || (s)->x > before((s)->x) || (s)->x == (stop) || before((s)->bits.at) < (s)->bits.floor)
+	gives((s)->x > before((s)->x) || (s)->x == (stop) || before((s)->bits.at) < (s)->bits.floor)
 
-/* The next block of a sequential scan, which is in MCU x of the row. Returns 0
- * if something is wrong. */
-INLINE int
+/* The next block of a sequential scan, which is in MCU x of the row */
+INLINE void
 sequential_block(const Scan *s, const Blocks *b, Cursor *in, uint32_t *sums, int x)
 PROMISE(
 	needs(object(s, sizeof(*s)) && s->across >= 1 && s->across <= MOST_STRIDE && x >= 0 && x < s->across) SCAN_INPUT(s) SCAN_OUTPUT(s)
@@ -396,14 +389,12 @@ PROMISE(
 	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
-	if (!first_coefficient(s, in, b, sums))
-		return 0;
+	first_coefficient(s, in, b, sums);
 	int16_t *const block = scan_block(s, b, x);
 	const int left = other_coefficients(s, in, b, block);
-	if (left < 0 || (left && !skip_rest(s, in, b, left)))
-		return 0;
+	if (left)
+		skip_rest(s, in, b, left);
 	block[0] = sums[b->component];
-	return 1;
 }
 
 /* What the rows of a scan with first coefficients write */
@@ -411,7 +402,7 @@ PROMISE(
 
 /* The next MCUs of a row in a sequential scan
  * Proof: unwind sequential_row.0:11 */
-STEP int
+STEP void
 sequential_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 {
@@ -436,12 +427,10 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 			keeps(k >= 0 && k <= parts && LOOKED(s->bits.bytes, &in, k * MOST_LOOKUPS))
 			lessens(parts - k)
 		)
-			if (!sequential_block(s, &blocks[k], &in, sums, x))
-				return 422;
+			sequential_block(s, &blocks[k], &in, sums, x);
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
-	return 0;
 }
 
 FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
@@ -451,7 +440,7 @@ FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
  * the start of the next block. */
 #define BLOCK_ENDS(next) ((next) - (STEP_END + 1) * PASSED_ONE < (uint32_t) (STEP_SLOW - STEP_END) * PASSED_ONE)
 
-/* How much the first coefficient of the next block differs, or FAILED. The
+/* How much the first coefficient of the next block differs. The
  * others are skipped. Above its lowest six bits, in->count has how many of them
  * are left. */
 INLINE int
@@ -468,8 +457,8 @@ PROMISE(
 	(void) input;
 	refill(in);
 	uint32_t e = look16(t->dc, DC_BITS, in);
-	if (__builtin_expect(!e, 0) && !(e = long_dc(dc, in->bits)))
-		return FAILED;
+	if (__builtin_expect(!e, 0))
+		e = long_dc(dc, in->bits);
 	const int change = difference(e, in->bits);
 	drop(in, e);
 	uint32_t next;
@@ -503,8 +492,6 @@ PROMISE(
 		refill(in);
 		e = single_step(ac, in->bits);
 		next = in->count - PASSED_ONE - e;
-		if (!e || ((int) next < 0 && (int) next >= (STEP_SLOW + 1) * PASSED_ONE))
-			return FAILED;
 		if ((int) next < PASSED_ONE)
 			break;
 		in->bits <<= e & 63;
@@ -725,8 +712,8 @@ PROMISE(
 )
 
 /* The differences in an MCU: some blocks of brightness, then the colors, which
- * share their tables. Returns 0 if something is wrong. */
-INLINE int
+ * share their tables */
+INLINE void
 average_mcu(const Scan *s, Cursor *in, int16_t *out)
 PROMISE(
 	IN_MCU(s, in)
@@ -739,26 +726,15 @@ PROMISE(
 	const Part *const luma = s->part, *const color = &s->part[parts - 1];
 	for (int i = 0; i < lumas; i++)
 	PARTS_READ(i, 0, lumas, input, in, MOST_LOOKUPS, whole(out))
-	{
-		const int change = average(input, in, &shared[0], &s->codes[luma->dc], &s->codes[luma->ac]);
-		if (change == FAILED)
-			return 0;
-		out[i] = change;
-	}
+		out[i] = average(input, in, &shared[0], &s->codes[luma->dc], &s->codes[luma->ac]);
 	for (int i = lumas; i < parts; i++)
 	PARTS_READ(i, lumas, parts, input, in, MOST_LOOKUPS, whole(out))
-	{
-		const int change = average(input, in, &shared[1], &s->codes[color->dc], &s->codes[color->ac]);
-		if (change == FAILED)
-			return 0;
-		out[i] = change;
-	}
-	return 1;
+		out[i] = average(input, in, &shared[1], &s->codes[color->dc], &s->codes[color->ac]);
 }
 
 /* The same as sequential_row() for the usual kinds of files if only averages
  * are needed. That is most of the work for large photos. */
-STEP int
+STEP void
 average_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 {
@@ -784,19 +760,17 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 			keeps(n >= 0 && n <= most && ROW_INPUT(s, in) && (n || in.at >= floor))
 			lessens(most - n)
 		)
-			if (!average_mcu(s, &in, changes + n++ * parts))
-				return 422;
+			average_mcu(s, &in, changes + n++ * parts);
 		store_firsts(s, sums, changes, x, n);
 		x += n;
 	}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
-	return 0;
 }
 
-/* The next first coefficient of a progressive scan, or FAILED. Large ones
- * are not in the table with values. */
+/* The next first coefficient of a progressive scan. Large ones are
+ * not in the table with values. */
 INLINE int
 first(const uint8_t *input, Cursor *in, const uint32_t *values, const uint16_t *table, const Codes *codes, int low)
 PROMISE(
@@ -811,8 +785,8 @@ PROMISE(
 	int change = VALUE_OF(e);
 	if (__builtin_expect(STEP_OF(e) == STEP_SLOW, 0)) {
 		refill(in);
-		if (!(e = look16(table, DC_BITS, in)) && !(e = slow_dc(codes, in->bits)))
-			return FAILED;
+		if (!(e = look16(table, DC_BITS, in)))
+			e = slow_dc(codes, in->bits);
 		change = (int16_t) (difference(e, in->bits) * (1 << low));
 		drop(in, e);
 		refill(in);
@@ -835,8 +809,8 @@ PROMISE(
 FITS(5 * AC_BITS, REFILLED);
 
 /* The differences in an MCU: some blocks of the first component, then up to
- * five which share their tables. Returns 0 if something is wrong. */
-INLINE int
+ * five which share their tables */
+INLINE void
 first_mcu(const Scan *s, const Blocks *b, int lumas, Cursor *in, int16_t *out)
 PROMISE(
 	IN_FIRSTS(s, in, out)
@@ -850,27 +824,16 @@ PROMISE(
 	refill(in);
 	for (int i = 0; i < lumas; i++)
 	PARTS_READ(i, 0, lumas, input, in, 1, whole(out))
-	{
-		const int change = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
-		if (change == FAILED)
-			return 0;
-		out[i] = change;
-	}
+		out[i] = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
 	if (parts > 5)
 		refill(in);
 	for (int i = lumas; i < parts; i++)
 	PARTS_READ(i, lumas, parts, input, in, 1, whole(out))
-	{
-		const int change = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
-		if (change == FAILED)
-			return 0;
-		out[i] = change;
-	}
-	return 1;
+		out[i] = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
 }
 
 /* The same for components with any tables */
-INLINE int
+INLINE void
 mixed_first_mcu(const Scan *s, Cursor *in, int16_t *out)
 PROMISE(IN_FIRSTS(s, in, out) PARTS_FIT(s, needs))
 {
@@ -879,19 +842,15 @@ PROMISE(IN_FIRSTS(s, in, out) PARTS_FIT(s, needs))
 	{
 		const Part *const p = &s->part[i];
 		refill(in);
-		const int change = first(s->bits.bytes, in, table_of[p->slot].ac, table_of[p->slot].dc, &s->codes[p->dc], s->low);
-		if (change == FAILED)
-			return 0;
-		out[i] = change;
+		out[i] = first(s->bits.bytes, in, table_of[p->slot].ac, table_of[p->slot].dc, &s->codes[p->dc], s->low);
 	}
-	return 1;
 }
 
 FITS(GROUP * MOST_PARTS * MOST_DROPPED + 63, (MCU_BYTES - 16) * 8);
 
 /* The first coefficients of a progressive scan, without their lowest bits.
  * The input for a group of MCUs is always there. */
-INLINE int
+INLINE void
 first_rows(Scan *s, int stop, int mixed)
 {
 	int16_t changes[GROUP * MOST_PARTS];
@@ -918,29 +877,32 @@ first_rows(Scan *s, int stop, int mixed)
 			keeps(i >= 0 && i <= n && LOOKED(s->bits.bytes, &in, i * parts))
 			lessens(n - i)
 		)
-			if (!(mixed ? mixed_first_mcu(s, &in, changes + i * parts) : first_mcu(s, b, lumas, &in, changes + i * parts)))
-				return 422;
+		{
+			if (mixed)
+				mixed_first_mcu(s, &in, changes + i * parts);
+			else
+				first_mcu(s, b, lumas, &in, changes + i * parts);
+		}
 		store_firsts(s, sums, changes, x, n);
 		x += n;
 	}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
-	return 0;
 }
 
-STEP int
+STEP void
 first_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 {
-	return first_rows(s, stop, 0);
+	first_rows(s, stop, 0);
 }
 
-STEP int
+STEP void
 mixed_first_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 {
-	return first_rows(s, stop, 1);
+	first_rows(s, stop, 1);
 }
 
 /* Add bits to the first coefficients of these blocks. The one for each is
@@ -981,7 +943,7 @@ PROMISE(
 	}
 }
 
-STEP int
+STEP void
 first_bit_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 {
@@ -1004,7 +966,6 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	}
 	keep_cursor(&s->bits, &in);
 	s->x = x;
-	return 0;
 }
 
 /* How many blocks end with this one. The value of the code tells how many
@@ -1032,7 +993,7 @@ block_ends(Cursor *in, uint32_t e)
 
 /* Read a block of a scan with the other coefficients, without their lowest bits.
  * ends: how many blocks behind it have none. Returns the set of those which are
- * not zero, or 1 if something is wrong. */
+ * not zero. */
 INLINE uint64_t
 rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block)
 PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
@@ -1052,8 +1013,8 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 		refill(in);
 		uint32_t e = look32(table, AC_BITS, in);
 		if (STEP_OF(e) <= STEP_SLOW) {
-			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[b->ac_codes], in->bits, s->low)))
-				return 1;
+			if (STEP_OF(e) == STEP_SLOW)
+				e = slow_code(&s->codes[b->ac_codes], in->bits, s->low);
 			if (STEP_OF(e) == STEP_END) {
 				*ends = block_ends(in, e) - 1;
 				break;
@@ -1063,13 +1024,13 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 		set |= (uint64_t) (VALUE_OF(e) != 0) << (FOLLOWING(left) & 63);
 	} while (left > unused);
 	*block = dc;
-	return left < unused ? 1 : set;
+	return set;
 }
 
 /* What the rows of the other coefficients write */
 #define OTHERS(s) s->x, s->ends, s->bits.bits, s->bits.count, s->bits.at, whole(s->coefficients)
 
-STEP int
+STEP void
 rough_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 {
@@ -1095,15 +1056,11 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 		}
 		if (in.at < floor)
 			break;
-		const uint64_t set = rough_block(s, &b, &in, &ends, scan_block(s, &b, x));
-		if (set == 1)
-			return 422;
-		found[x] |= set;
+		found[x] |= rough_block(s, &b, &in, &ends, scan_block(s, &b, x));
 	}
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;
 	s->x = x;
-	return 0;
 }
 
 /* Where to find places by the index of a coefficient, if it's subtracted. The
@@ -1175,8 +1132,7 @@ PROMISE(
 /* The new coefficients of a block in a scan of next bits, whose places are in
  * `zeros`. A code tells how many zeros stay so before the next new one. Behind
  * it is a bit for each coefficient in between that is known. These come out in
- * *bits, and their number in *taken. Returns the set of the new ones, or 1 if
- * something is wrong. */
+ * *bits, and their number in *taken. Returns the set of the new ones. */
 INLINE uint64_t
 fine_codes(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block, uint64_t *bits, int *taken)
 PROMISE(
@@ -1190,7 +1146,7 @@ PROMISE(
 {
 	const uint32_t *const table = b->ac;
 	const uint8_t *const input = s->bits.bytes, *const to = BY_INDEX(b->to);
-	const int first = s->first, last = s->last, one = 1 << s->low;
+	const int first = s->first, last = s->last;
 	const uint64_t scan = ((uint64_t) 2 << last) - ((uint64_t) 1 << first);
 	uint8_t zeros[64 + 8];
 	uint64_t new = 0;
@@ -1206,22 +1162,19 @@ PROMISE(
 		refill(in);
 		uint32_t e = look32(table, AC_BITS, in);
 		if (STEP_OF(e) <= STEP_SLOW) {
-			if (STEP_OF(e) == STEP_SLOW && !(e = slow_code(&s->codes[b->ac_codes], in->bits, s->low)))
-				return 1;
+			if (STEP_OF(e) == STEP_SLOW)
+				e = slow_code(&s->codes[b->ac_codes], in->bits, s->low);
 			if (STEP_OF(e) == STEP_END) {
 				*ends = block_ends(in, e);
 				break;
 			}
-			/* New coefficients have only one bit. */
-			if (VALUE_OF(e) && VALUE_OF(e) != one && VALUE_OF(e) != -one)
-				return 1;
 		}
 		drop(in, e);
 		if (!listed)
 			listed = list_bits(zeros, ~known & scan);
 		passed -= STEP_OF(e);
 		if (passed > listed)
-			return 1;
+			break;
 		const int k = zeros[passed - 1], between = k - first - (passed - 1) - *taken;
 		*bits = take_bits(input, in, *bits, between);
 		*taken += between;
@@ -1235,7 +1188,7 @@ PROMISE(
 
 /* The next bit of the coefficients in a block. known: which of them are not
  * zero yet. ends: blocks without new ones, from this one on. Returns the set of
- * the new ones, or 1 if something is wrong. */
+ * the new ones. */
 INLINE uint64_t
 fine_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block)
 PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
@@ -1245,11 +1198,8 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 	const int all = __builtin_popcountll(known);
 	uint64_t bits = 0, new = 0;
 	int taken = 0;
-	if (!*ends) {
+	if (!*ends)
 		new = fine_codes(s, b, in, ends, known, block, &bits, &taken);
-		if (new == 1)
-			return 1;
-	}
 	if (all) {
 		refill(in);
 		bits = take_bits(s->bits.bytes, in, bits, all - taken);
@@ -1261,7 +1211,7 @@ PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 }
 
 /* The next bit of all coefficients of a progressive scan */
-STEP int
+STEP void
 fine_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 {
@@ -1285,15 +1235,11 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 			ends--;
 			continue;
 		}
-		const uint64_t new = fine_block(s, &b, &in, &ends, known, scan_block(s, &b, x));
-		if (new == 1)
-			return 422;
-		found[x] = all | new;
+		found[x] = all | fine_block(s, &b, &in, &ends, known, scan_block(s, &b, x));
 	}
 	keep_cursor(&s->bits, &in);
 	s->ends = ends;
 	s->x = x;
-	return 0;
 }
 
 /* ---- Pixels ---- */
@@ -1933,6 +1879,7 @@ PROMISE(
 		s->pos -= s->pos > 0;
 		return JPEG_MORE;
 	}
+	/* Behind the zeros that follow the data, there can be something of another picture. */
 	return bits_left(b) < 0 || s->pos < 1 || s->pos >= img->len ? 422 : 0;
 }
 
@@ -2168,17 +2115,24 @@ PROMISE(
 
 /* Read MCUs of the current row up to `stop`, with the function for scans of this
  * kind. */
-INLINE int
+INLINE void
 read_mcus(Scan *s, int stop, int progressive)
 PROMISE(ROW(s, stop) writes(s->ends, FIRSTS(s)))
 {
 	if (s->averages)
-		return average_row(s, stop);
-	if (!progressive)
-		return sequential_row(s, stop);
-	if (s->first)
-		return s->high ? fine_row(s, stop) : rough_row(s, stop);
-	return s->high ? first_bit_row(s, stop) : s->mixed ? mixed_first_row(s, stop) : first_row(s, stop);
+		average_row(s, stop);
+	else if (!progressive)
+		sequential_row(s, stop);
+	else if (s->first && s->high)
+		fine_row(s, stop);
+	else if (s->first)
+		rough_row(s, stop);
+	else if (s->high)
+		first_bit_row(s, stop);
+	else if (s->mixed)
+		mixed_first_row(s, stop);
+	else
+		first_row(s, stop);
 }
 
 /* The same for the other ones */
@@ -2224,7 +2178,8 @@ PROMISE(
 		if (s->interval && !s->left) {
 			if ((status = at_marker(s, img)))
 				return status;
-			if (img->src[s->pos] != 0xd0 + (s->restarts++ & 7))
+			/* Without this, each scan could read all of the file. */
+			if ((img->src[s->pos] & 0xf8) != 0xd0)
 				return 422;
 			s->pos++;
 			bits_start(b);
@@ -2237,7 +2192,9 @@ PROMISE(
 			start_row(r, s);
 		const int x = s->x, row_left = s->across - x;
 		const int stop = x + (s->interval && s->left < row_left ? s->left : row_left);
-		if (s->coding ? rare_mcus(r, s, img, stop) : read_mcus(s, stop, r->progressive))
+		if (!s->coding)
+			read_mcus(s, stop, r->progressive);
+		else if (rare_mcus(r, s, img, stop))
 			return 422;
 		if (s->interval)
 			s->left -= s->x - x;
@@ -2353,7 +2310,7 @@ PROMISE(
 	lanes.parts = s->parts;
 	lane_codes = s->codes;
 	lanes_tables(s, scale);
-	lanes_start(place_before(img->src, r->first_data, s->pos, unread, 0), unread * 8 - left, s->interval, s->restarts, img->len,
+	lanes_start(place_before(img->src, r->first_data, s->pos, unread, 0), unread * 8 - left, img->len,
 		(s->across * (s->down - s->y) - s->x) * s->parts);
 	*a = (LanePlace) { .bit = unread * 8 - left, .behind = s->interval && s->left == s->interval };
 	return 1;
@@ -2394,16 +2351,11 @@ PROMISE(
 			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + (loss < most ? loss : most)));
 		}
 		Span *const span = &lanes.span[a->span];
-		if (s->interval) {
-			if (span->restart != !s->left)
-				return 0;
-			if (span->restart) {
-				s->left = s->interval;
-				s->restarts++;
-				memset(s->last_dc, 0, sizeof(s->last_dc));
-				span->restart = 0;
-				a->behind = 1;
-			}
+		if (span->restart) {
+			s->left = s->interval;
+			memset(s->last_dc, 0, sizeof(s->last_dc));
+			span->restart = 0;
+			a->behind = 1;
 		}
 		if (!s->x)
 			start_row(r, s);
@@ -3290,7 +3242,7 @@ PROMISE(
 	s->down = count > 1 ? r->down : c->down;
 	s->lanes = s->lane_loss = 0;
 	s->x = s->y = 0;
-	s->restarts = s->ends = 0;
+	s->ends = 0;
 	s->fresh = 1;
 	s->left = s->interval = r->interval;
 	s->tables = ++table_sets;

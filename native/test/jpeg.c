@@ -1,10 +1,22 @@
 /* jpeg-reader.c against libjpeg-turbo: random files with every feature that
  * the encoder has, some of them damaged, at once and as streams */
+#include "check.h"
+
+/* New memory has something in it, which must not matter. */
+static uint8_t old_byte;
+
+static void *
+old_memory(void *p, size_t size)
+{
+	return p ? memset(p, old_byte, size) : p;
+}
+
+#define malloc(size) ({ const size_t size_ = size; old_memory(malloc(size_), size_); })
+#define aligned_alloc(n, size) ({ const size_t size_ = size; old_memory(aligned_alloc(n, size_), size_); })
 #define LANE_LIMITS
 #include "../jpeg-lanes.h"
 #include "../jpeg-pixels.h"
 #include "../planes.h"
-#include "check.h"
 
 /* The reader hands its coefficients and samples to these functions. The test
  * looks at both on the way. */
@@ -127,7 +139,6 @@ typedef struct {
 	int components, w, h;
 	int most;                      /* the largest sample */
 	uint16_t *lossless;            /* all samples of such a file instead */
-	int restarts;
 	J_COLOR_SPACE space;
 	int adobe;
 	struct {
@@ -211,9 +222,6 @@ read_lossless(Reference *r, struct jpeg_decompress_struct *c)
 				out[i] = ((const uint8_t *) out)[i];
 		}
 	}
-	/* Damaged files can have larger ones. */
-	for (size_t i = 0; i < row * c->image_height; i++)
-		samples[i] &= (1 << c->data_precision) - 1;
 }
 
 static void
@@ -229,8 +237,6 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 		return;
 	}
 	jpeg_create_decompress(&c);
-	/* Damage can make a picture so large that this program would have no memory left. */
-	c.mem->max_memory_to_use = 1 << 28;
 	jpeg_mem_src(&c, file, size);
 	jpeg_read_header(&c, TRUE);
 	if (c.num_components > 4 || c.num_components == 2)
@@ -243,7 +249,6 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 	r->components = c.num_components;
 	r->w = c.image_width;
 	r->h = c.image_height;
-	r->restarts = c.restart_interval;
 	r->most = (1 << c.data_precision) - 1;
 	r->space = c.jpeg_color_space;
 	r->adobe = c.saw_Adobe_marker;
@@ -692,16 +697,16 @@ typedef struct {
 
 typedef struct {
 	int status, incomplete;
-	int skipped;                   /* some scans, which can be damaged */
-	int bands;                     /* not all coefficients at once */
 	int arithmetic, deep;          /* see JpegReader */
+	int late;                      /* a stream may give up, because it was too late */
 	uint8_t *data;
 	size_t size;
 } Result;
 
 static long files, accepted, arithmetic, deep, by_planes, in_bands, sample_files, sizes[9];
 
-/* The result has to be the same for any limits of the lanes, and without them. */
+/* The result of a valid file has to be the same for any limits of the lanes, and
+ * without them. */
 static void
 choose_limits(int lanes)
 {
@@ -746,14 +751,10 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 		img.len = have;
 		out.status = jpeg_reader_push(r, &img, have == size);
 	}
-	out.bands = r->kept != NULL;
-	in_bands += out.bands;
+	in_bands += r->kept != NULL;
 	out.arithmetic = r->arithmetic;
 	out.deep = r->started && r->deep;
-	for (int i = 0; r->started && i < r->components; i++)
-		out.skipped |= r->progressive && !r->component[i].scale;
-	for (int i = 0; i < MOST_SCANS; i++)
-		out.skipped |= r->unused[i];
+	out.late = r->arithmetic || r->buffered;
 	sizes[r->started ? r->component[0].size : 0]++;
 	if (img.planes) {
 		by_planes++;
@@ -786,16 +787,6 @@ convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size
 	return out;
 }
 
-/* Whether these bytes occur */
-static int
-has_long_marker(const uint8_t *p, size_t n)
-{
-	for (size_t i = 0; i + 2 < n; i++)
-		if (p[i] == 0xff && p[i + 1] == 0xff && !p[i + 2])
-			return 1;
-	return 0;
-}
-
 /* The rows of samples for TIFF files, with little memory or the usual one. Returns a status. */
 static int
 read_sample_rows(JpegReader *r, const uint8_t *file, size_t size, int ycc, uint8_t **out)
@@ -814,7 +805,7 @@ read_sample_rows(JpegReader *r, const uint8_t *file, size_t size, int ycc, uint8
 /* Those that the TIFF reader gets are the nearest to the exact ones, or for the fast
  * functions less than 1 away. Interpolation and colors are rounded once more. */
 static void
-check_sample_rows(const char *name, const uint8_t *file, size_t size, int status)
+check_sample_rows(const char *name, const File *f, int valid)
 {
 	const Reference *const want = view.want;
 	const int ycc = some(2);
@@ -826,10 +817,10 @@ check_sample_rows(const char *name, const uint8_t *file, size_t size, int status
 	memset(view.rows, 0, sizeof(view.rows));
 	memset(view.shortened, 0, sizeof(view.shortened));
 	uint8_t *out;
-	const int got = read_sample_rows(r, file, size, ycc, &out);
-	/* Some scans don't matter for a smaller picture, and so many don't fit. */
-	if (!got != !status && !(got == 413 || (!status && r->progressive)))
-		fail("%s: status %d for samples, not %d", name, got, status);
+	const int got = read_sample_rows(r, f->data, f->size, ycc, &out);
+	/* So many scans don't fit. */
+	if (valid && got && got != 413)
+		fail("%s: status %d for samples", name, got);
 	int most = 0;
 	for (int y = 0; !got && want->fine && y < r->h; y++)
 		for (int x = 0; x < r->w; x++) {
@@ -847,7 +838,7 @@ check_sample_rows(const char *name, const uint8_t *file, size_t size, int status
 				if (r->deep ? !is_nearest(at[i], v[i]) : fabs(at[i] - fmin(fmax(v[i], 0), 255)) > (ycc ? 4.5 : 1.5))
 					most = larger(most, 1 + abs(at[i] - (int) v[i]));
 		}
-	if (most && !has_long_marker(file, size) && view.deep)
+	if (most)
 		fail("%s: a sample is %d away", name, most - 1);
 	in_bands += r->kept != NULL;
 	sample_files += !got;
@@ -855,22 +846,55 @@ check_sample_rows(const char *name, const uint8_t *file, size_t size, int status
 	jpeg_reader_free(r);
 }
 
+/* Whether a second conversion with the same limits and pieces gives the same bytes. Its memory
+ * had something else in it before. */
+static void
+check_leftovers(const char *name, const File *f, Image img, int lanes, int stream, size_t memory)
+{
+	const uint64_t before = seed;
+	const Result one = convert(f->data, f->size, img, lanes, stream, memory);
+	old_byte ^= 1 + some(255);
+	seed = before;
+	const Result two = convert(f->data, f->size, img, lanes, stream, memory);
+	if (one.status != two.status || (!one.status && (one.size != two.size || memcmp(one.data, two.data, one.size))))
+		fail("%s: something in the result was in the memory before (lanes %d, stream %d, memory %zu)", name, lanes, stream, memory);
+	accepted += !one.status;
+	free(one.data);
+	free(two.data);
+}
+
+/* What a damaged file gives doesn't matter, not even whether it's an error. */
+static void
+check_damaged(const char *name, const File *f, Image img)
+{
+	Reference none = { 0 };
+	view.want = &none;
+	view.exact = view.deep = 0;
+	files++;
+	for (int way = 0; way < 3; way++)
+		check_leftovers(name, f, img, way > 0, way > 1, some(2) ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
+	check_sample_rows(name, f, 0);
+}
+
 static void
 check(const char *name, const File *f, int w, int h)
 {
-	const uint8_t *const file = f->data;
-	const size_t size = f->size;
-	Reference want;
-	read_reference(&want, file, size);
 	/* Lossy WebP and JPEG files get planes, all others pixels. */
 	const int kind = some(6);
 	const Image img = { .bound_w = w, .bound_h = h, .target = kind == 0 ? PNG_OUT : kind < 4 ? WEBP_OUT : kind == 4 ? JPEG_OUT : BASELINE_OUT,
 		.lossless = kind == 1, .whole_colors = kind > 3 && some(2) };
+	if (f->damaged) {
+		check_damaged(name, f, img);
+		return;
+	}
+	const uint8_t *const file = f->data;
+	const size_t size = f->size;
+	Reference want;
+	read_reference(&want, file, size);
 	view.want = &want;
 	/* Made up samples would be far out of range. */
-	view.exact = !f->damaged && !f->made_up;
-	/* Damage can move restart markers to places where libjpeg forgets them. */
-	view.deep = want.fine && !(f->damaged && want.lossless && want.restarts);
+	view.exact = !f->made_up;
+	view.deep = want.fine;
 	view.lossless = img.lossless || img.target == PNG_OUT;
 	view.wrong = 0;
 	const Error before = errors;
@@ -881,50 +905,32 @@ check(const char *name, const File *f, int w, int h)
 	accepted += !whole.status;
 	arithmetic += !whole.status && whole.arithmetic;
 	deep += !whole.status && whole.deep;
-	if (!f->damaged && whole.status)
+	if (whole.status)
 		fail("%s: status %d", name, whole.status);
-	if (!whole.status && whole.incomplete)
+	else if (whole.incomplete)
 		fail("%s: rows are missing", name);
-	/* Conditions for arithmetic coding only matter in scans that use them, and a component
-	 * without a scan is gray. Our reader keeps less in memory. */
-	if (!whole.status && !want.fine && !whole.skipped && !strstr(complaint, "DAC") && !strstr(complaint, "virtual array") && !strstr(complaint, "Memory limit"))
+	/* Conditions for arithmetic coding only matter in scans that use them. */
+	if (!want.fine && !strstr(complaint, "DAC"))
 		fail("%s: libjpeg finds an error: %s", name, complaint);
-	/* When libjpeg finds these bytes, it starts a block again, but keeps the
-	 * coefficients that it has written. */
-	if (!whole.status && want.fine && view.wrong && !has_long_marker(file, size))
+	if (want.fine && view.wrong)
 		fail("%s: %ld coefficients or samples are different", name, view.wrong);
 	view.exact = 0;
-	if (!f->damaged)
-		check_sample_rows(name, file, size, whole.status);
-
-	/* Even for damaged files */
+	check_sample_rows(name, f, 1);
 	view.deep = 0;
-	if (f->damaged)
-		check_sample_rows(name, file, size, whole.status);
-	const Result lanes = convert(file, size, img, 1, 0, 0);
-	if (lanes.status != whole.status)
-		fail("%s: status %d with lanes, not %d", name, lanes.status, whole.status);
-	else if (!lanes.status && (lanes.size != whole.size || memcmp(lanes.data, whole.data, whole.size)))
-		fail("%s: different with lanes", name);
 
-	/* A stream cannot know which scans to skip, so it can find more errors. It
-	 * needs all coefficients. Files with arithmetic coding are never streams. Which
-	 * error it finds doesn't matter, because the whole file is read again then. */
-	const Result parts = convert(file, size, img, 1, 1, 0);
-	if (!parts.status != !whole.status && !((whole.skipped || whole.bands || whole.arithmetic) && parts.status))
-		fail("%s: status %d as a stream, not %d", name, parts.status, whole.status);
-	else if (!parts.status && (parts.size != whole.size || memcmp(parts.data, whole.data, whole.size)))
-		fail("%s: different as a stream", name);
-
-	const Result bands = convert(file, size, img, 1, 0, 1 + some(some(2) ? 1 << 20 : 1 << 14));
-	if (bands.status != whole.status)
-		fail("%s: status %d with less memory, not %d", name, bands.status, whole.status);
-	else if (!bands.status && !whole.status && (bands.size != whole.size || memcmp(bands.data, whole.data, whole.size)))
-		fail("%s: different with less memory", name);
+	/* With lanes, as a stream, and with less memory */
+	for (int way = 0; way < 3; way++) {
+		const Result other = convert(file, size, img, 1, way == 1, way == 2 ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
+		const char *const how = way == 0 ? "with lanes" : way == 1 ? "as a stream" : "with less memory";
+		if (other.status) {
+			if (way != 1 || !whole.late || other.status != JPEG_WHOLE)
+				fail("%s: status %d %s", name, other.status, how);
+		}
+		else if (!whole.status && (other.size != whole.size || memcmp(other.data, whole.data, whole.size)))
+			fail("%s: different %s", name, how);
+		free(other.data);
+	}
 	free(whole.data);
-	free(lanes.data);
-	free(parts.data);
-	free(bands.data);
 	drop_reference(&want);
 }
 

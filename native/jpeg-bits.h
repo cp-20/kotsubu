@@ -551,6 +551,9 @@ PROMISE(
 		at = next + !over;
 		out += over;
 	}
+	/* The last bits of damaged data can look like the start of a longer code. What
+	 * follows must not depend on another picture. */
+	memset(bytes + out - 16, 0, 16);
 	*pos = at;
 	b->at = INPUT_TOP;
 	b->end = out;
