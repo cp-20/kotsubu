@@ -39,24 +39,20 @@ const tested = {
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
     'vp8l-writer.c': 'find_symbols',
-    'vp8l-any.c': 'survey_row spread none write_joined find_copy',
+    'vp8l-any.c': 'survey_row none write_joined find_copy',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear pixels_of code_split code_averages code_large code_chroma put_blocks edge_mean code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_split code_averages code_large code_chroma put_blocks code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
-    'deflate.c': 'same_bytes extend_match better_match same_before',
     'png-writer.c': 'find_colors find_indices same_row',
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
     'checksums.c': 'crc_of',
     'deflate.c': 'search choose_matches',
     'png-writer.c': 'fill_rows',
-  }],
-  predict: ['Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files', {
-    'vp8l-any.c': 'survey_tile rest_of',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
     'tiff-pixels.c': 'rgb_row gray_row few_colors_row cmyk_row',
@@ -106,7 +102,6 @@ const choices = [
     'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',
   }],
   ['Predictions of pixels. There are proofs for each of them, `lossless_tile`.', {
-    'vp8l-any.c': 'limited sum16',
   }],
   ['Where the same pixels may have been before. `find_copy` compares them.', {
     'vp8l-any.c': 'number_of',
@@ -122,7 +117,6 @@ const copies = {
   gif: { 'gif-lzw.h': 'lzw_copy lzw_join', 'gif-reader.c': 'copy_span clear_marks' },
   jpeg: { 'jpeg-lanes.h': 'clear_slots' },
   lossy: { 'vp8/coder.h': 'begin_lane end_lane end_partition' },
-  'png-models': { 'deflate.c': 'copy_literals' },
   svg: { 'svg/outline.c': 'pair_at', 'svg/path.c': 'put_point' },
   tiff: { 'tiff-lzw.c': 'copy_rest' },
   'vp8l-reader': { 'vp8l-codes.c': 'fill_entries' },

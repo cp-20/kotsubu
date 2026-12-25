@@ -8,11 +8,11 @@
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 304 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 124 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 316 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 115 | The same |
 | [Neither](#neither) | 38 | The same |
-| [Only copies](#only-copies) | 15 | The same |
-| [Only a choice](#only-a-choice) | 17 | A larger file, or more time |
+| [Only copies](#only-copies) | 14 | The same |
+| [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
 
@@ -26,6 +26,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | --- | --- |
 | [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients` | `alpha_filter` |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
+| [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors`, `draw_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices`, `clear_span`, `same_colors`, `gif_row` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
 | [jpeg-bits.h](../native/jpeg-bits.h): `copy_group` | `jpeg_bytes` |
@@ -44,13 +45,13 @@ takes for granted about the inputs, and which code makes sure of that.
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `places`, `put_symbols`, `levels_of`, `put_large`, `put_block` | `lossy_forward`, `lossy_symbols`, `lossy_categories`, `lossy_quantize` |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_block`, `spread_first`, `transform_blocks`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors`, `last_column`, `keep_sides` | `lossy_decoded`, `lossy_changes`, `lossy_drawn`, `lossy_sides` |
-| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_choice`, `lossy_forward`, `lossy_quantize` |
-| [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded`, `lossy_changes` |
+| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_blocks`, `store_blocks`, `import_pixels`, `import_planes`, `visibility`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_visible`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
+| [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded`, `lossy_changes`, `lossy_rebuilt` |
 | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | `lossy_pixels` |
 | [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `bottom_row` | `lossy_prediction`, `lossy_submode`, `lossy_sides`, `lossy_edges` |
 | [vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `difference`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines`, `turn`, `turn_block`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns` | `lossy_limits`, `lossy_seam`, `lossy_columns`, `lossy_turned` |
 | [vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large` | `lossy_split`, `lossy_answers`, `lossy_answers2` |
-| [vp8l-any.c](../native/vp8l-any.c): `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `equal_pixels`, `less_green_row`, `less_green_all` | `lossless_tile`, `lossless_green`, `lossless_equal` |
+| [vp8l-any.c](../native/vp8l-any.c): `spread`, `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | `lossless_items`, `lossless_tile`, `lossless_surveyed`, `lossless_green`, `lossless_rest`, `lossless_equal` |
 | [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
 | [vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles` | `lossless_predicted` |
 | [vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
@@ -71,11 +72,10 @@ which sanitizers can check.
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_fetch`, `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `reach`, `find_fourth`, `find_groups`, `list_groups`, `list_low_levels`, `are_ends`, `first_kinds`, `list_own`, `last_kinds`, `find_kinds`, `add_reversed`, `mean_kinds`, `store_pairs`, `mean_tokens` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
-| [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `spread`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
-| [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `pixels_of`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_blocks`, `edge_mean`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
-| [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
+| [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
+| [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `import_clear`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors |
+| [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
 | [checksums.c](../native/checksums.c): `crc_of`<br>[deflate.c](../native/deflate.c): `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_rows` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
-| [vp8l-any.c](../native/vp8l-any.c): `survey_tile`, `rest_of` | [predict.c](../native/test/predict.c) | Plain code for the predictions in RFC 9649, and for what the encoder counts. The test lossless compares the pixels of whole files |
 | [tiff-pixels.c](../native/tiff-pixels.c): `rgb_row`, `gray_row`, `few_colors_row`, `cmyk_row`<br>[tiff-samples.c](../native/tiff-samples.c): `unpack`, `sum_bytes`, `sum_words`, `narrowed`, `narrow_words`, `real_levels`, `narrow_reals`, `join_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
@@ -101,7 +101,6 @@ they write only where they may, but not what. The tests would see a wrong byte.
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_copy`, `lzw_join`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
 | [jpeg-lanes.h](../native/jpeg-lanes.h): `clear_slots` | [jpeg.c](../native/test/jpeg.c) |
 | [vp8/coder.h](../native/vp8/coder.h): `begin_lane`, `end_lane`, `end_partition` | [lossy.c](../native/test/lossy.c) |
-| [deflate.c](../native/deflate.c): `copy_literals` | [png-models.c](../native/test/png-models.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |
 | [tiff-lzw.c](../native/tiff-lzw.c): `copy_rest` | [tiff.c](../native/test/tiff.c) |
 | [vp8l-codes.c](../native/vp8l-codes.c): `fill_entries` | [vp8l-reader.c](../native/test/vp8l-reader.c) |
@@ -117,6 +116,6 @@ right.
 | --- | --- |
 | [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
-| [vp8l-any.c](../native/vp8l-any.c): `limited`, `sum16` | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
+|  | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of` | Where the same pixels may have been before. `find_copy` compares them. |
 | [vp8/encoder.c](../native/vp8/encoder.c): `choose_submodes` | Predictions of blocks. There are proofs for each of them, `lossy_prediction` and `lossy_submode`. |

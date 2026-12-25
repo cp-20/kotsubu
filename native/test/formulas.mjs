@@ -120,6 +120,8 @@ export const NEVER = [
     ["nearer_waves half_gradient_waves", "false: (i32.ge_s (local.get *) (i32.const -1))", "No wave ends before its start."],
     ["nearer_wave half_gradient_wave", "true: (i32.eqz (local.get *))", "Only a wave of eight rows can start behind the last pixels, and these two are for four."],
     ["nearer_waves half_gradient_waves", "true: (i32.eqz (local.get *))", "A wave starts behind the last pixels only if a corner was done before."],
+    ["lossless_surveyed", "true: (i32.le_s (local.get *) (i32.const 0))", "A tile has at least one row."],
+    ["lossless_surveyed", "false: (local.get *)", "A tile has at least one row."],
 ];
 
 // The arguments of a case in the name of its proof
@@ -1387,6 +1389,44 @@ proof("ANY_COLORS", pairs([1, 3, 4, 9], [1, 2, 4, 5, 8, 11]),
         for (const m of execute(prepare)) yield [m.returned, equalOnes(m.pixels, distance, most)];
     });
 
+// The numbers of the symbols follow each other: green, the lengths and the entries of a color cache, then red, blue and alpha. An
+// item is 8 times such a number.
+const ALPHABET = 256 + 24 + 2 ** 10;
+proof("ANY_COLORS", [[]], relies("vp8l-writer.h", "CACHE_BITS = 10,"), function* lossless_items(execute) {
+    const prepare = m => [m.unknown("x", 32), OUT];
+    for (const m of execute(prepare)) {
+        const [blue, green, red, alpha] = parts(m.start.arguments[0]).map(x => ZeroExt(8, x));
+        yield* zip(m.read(OUT, 4, 16), [green, ...[red, blue, alpha].map((x, i) => x.add(ALPHABET + 256 * i))].map(x => x.mul(8)));
+    }
+});
+
+proof("ANY_COLORS", [[]], function* lossless_rest(execute) {
+    const prepare = m => [m.unknown("x", 32), m.unknown("prediction", 32)];
+    for (const m of execute(prepare)) {
+        const [x, prediction] = m.start.arguments.map(x => parts(x).map(whole));
+        yield [m.returned, Concat(withoutGreen(x.map((a, i) => a.sub(prediction[i]))).reverse())];
+    }
+});
+
+// The choice of a mode for a tile looks at every fifth row. If all of its pixels are opaque there, the writer looks at the
+// others, too. The mode is one of those in lossless_tile.
+proof("ANY_COLORS", [[1], [6], [16]], relies("vp8l-any.c", "SURVEY_STEP = 5"), function* lossless_surveyed(execute, rows) {
+    const stride = 20, seen = range(0, rows, 5);
+    const prepare = m => {
+        m.lines = Object.fromEntries(seen.flatMap(y => [y, y + 1]).map(y => [y, samples(m, `p${y}_`, IN + 4 * stride * y, stride, 32)]));
+        m.all = samples(m, "all", MORE, 4, 32);
+        m.scratch(OUT, 3); // how good the mode is
+        m.scratch(OUT + 4, 2);
+        return [IN, stride, rows, OUT, MORE];
+    };
+    for (const m of execute(prepare)) {
+        yield ULT(m.read(OUT + 3, 1)[0], 6);
+        const all = [...m.all];
+        for (const y of seen) for (let x = 0; x < 16; x++) all[x % 4] = all[x % 4].and(m.lines[y + 1][4 + x]);
+        yield* zip(m.read(MORE, 4, 32), all);
+    }
+});
+
 /* ---- Reading lossless WebP pictures: RFC 9649, section 4 ---- */
 
 /** Rows of `size` bytes, \`stride\` apart. The code can read some bytes behind each one. */
@@ -2491,6 +2531,34 @@ proof("WEBP", [[0], [1]], function* webp_visible(execute, none) {
     }
 });
 
+// The writer predicts from the pixels that a decoder will have: of all levels times their steps, like lossy_block.
+proof("LOSSY", [[]], function* lossy_rebuilt(execute) {
+    const prepare = m => {
+        m.levels = samples(m, "l", IN, 16, 16);
+        m.prediction = samples(m, "p", ABOVE, 16);
+        m.steps = samples(m, "q", MORE, 16, 16);
+        m.margin(MORE + 32, 64);
+        return [IN, ABOVE, MORE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const values = zip(m.levels, m.steps).map(([level, step]) => level.mul(step));
+        const rows = differences(four.map(y => four.map(x => values[8 * (y >> 1) + y % 2 + 2 * x]))), out = m.read(OUT, 16);
+        yield* inBlock.map(([y, x]) => [out[4 * x + y], pixel(rows[y][x].add(whole(m.prediction[4 * x + y])))]);
+    }
+});
+
+// Section 12.2: the mean of the pixels above and to the left, which can be missing
+proof("LOSSY", pairs([4, 2], pairs([0, 1], [0, 1])).map(x => x.flat()), function* lossy_mean(execute, n, hasAbove, hasLeft) {
+    const prepare = m => {
+        m.edges = [["a", IN], ["l", ABOVE]].map(([name, start]) => samples(m, name, start, 4 * n));
+        return [IN, ABOVE, n, hasAbove, hasLeft];
+    };
+    for (const m of execute(prepare)) {
+        const all = [hasAbove, hasLeft].flatMap((has, i) => has ? m.edges[i] : []).map(whole);
+        yield [m.returned, all.length ? UDiv(Sum(all).add(all.length / 2), all.length) : 128];
+    }
+});
+
 /* ---- GIF: https://www.w3.org/Graphics/GIF/spec-gif89a.txt ---- */
 
 /** marks.h: a bit for each pixel that differs, the first one in the lowest bit */
@@ -3531,4 +3599,62 @@ proof("PLANES", [[]], function* planes_turn(execute) {
         };
         for (const m of execute(prepare)) for (let x = 0; x < n; x++) yield* zip(m.read(OUT + x * stride, 8), every(m.lines, x, n));
     }
+});
+
+/* ---- Finding matches: RFC 1951 ---- */
+
+// A match has a length and a distance: so many bytes are the same as those before by the distance, also if they overlap.
+// Longer ones than that would give other bytes. The first n are known already.
+proof("DEFLATE", [[1, 3, 40], [7, 16, 17], [20, 0, 33], [40, 16, 16], [3, 5, 5], [18, 16, 60]], function* deflate_same(execute, distance, n, most) {
+    const prepare = m => {
+        // The code compares 16 bytes at a time. Those behind the most can be anything.
+        m.window = samples(m, "x", IN, distance + most + 16);
+        return [IN, distance, distance, n, most];
+    };
+    for (const m of execute(prepare)) yield [m.returned, range(n, most).reduceRight((length, k) => If(m.window[distance + k].ne(m.window[k]), word(k), length), word(most))];
+});
+
+// How many bytes in front of both places are the same, too, up to seven
+proof("DEFLATE", [[1], [5], [8], [30]], function* deflate_before(execute, distance) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, distance + 8);
+        return [IN + distance + 8, distance];
+    };
+    for (const m of execute(prepare)) {
+        const before = many(8, i => m.bytes[distance + 7 - i].ne(m.bytes[7 - i])); // the nearest one first
+        yield [m.returned, before.slice(0, 7).reduceRight((count, differs, i) => If(differs, word(i), count), word(7))];
+    }
+});
+
+// A match only replaces the best one if it saves more, and then it has all of its equal bytes, at least three. If fewer than 16
+// are the same, these can be more than `most`: the caller only looks for matches where so many bytes follow.
+proof("DEFLATE", [[1, 40], [9, 20], [33, 16]], relies("deflate.c", "if (length < SHORTEST)"), function* deflate_better(execute, distance, most) {
+    const prepare = m => {
+        m.window = samples(m, "x", IN, distance + Math.max(most, 16) + 16);
+        m.best = samples(m, "best", OUT, 3, 32);
+        m.gains = samples(m, "gain", ABOVE, 16);
+        m.costs = samples(m, "cost", MORE, 16);
+        return [OUT, IN, distance, distance, most, ABOVE, MORE];
+    };
+    for (const m of execute(prepare)) {
+        const same = many(Math.max(most, 16), k => m.window[distance + k].eq(m.window[k]));
+        const lengthOf = most => range(0, most).reduceRight((length, k) => If(same[k], length, word(k)), word(most));
+        const real = If(lengthOf(16).lt(16), lengthOf(16), lengthOf(Math.max(most, 16)));
+        // How many bits it saves only decides between matches which are all right.
+        const cost = whole(m.costs[31 - Math.clz32(distance - 1 | 1)]);
+        const bits = many(5, i => real.ge(32 << i)).reduceRight((all, isLarger, i) => If(isLarger, word(i + 1), all), word(0));
+        const gain = whole(chosen(If(real.lt(16), real, 16).sub(1), m.gains)).sub(cost).add(If(real.lt(16), word(0), real.sub(16).shr(1).sub(bits.mul(2))));
+        const isBetter = And(real.ge(3), gain.gt(m.best[2]));
+        yield* zip(m.read(OUT, 3, 32), [real, word(distance), gain].map((x, i) => If(isBetter, x, m.best[i])));
+    }
+});
+
+proof("DEFLATE", [[0], [1], [16], [33], [80], [128]], function* deflate_literals(execute, n) {
+    const more = upTo(n, 16);
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, n, 8, { margin: more });
+        m.scratch(OUT + n, more);
+        return [OUT, IN, n];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, n), m.bytes);
 });

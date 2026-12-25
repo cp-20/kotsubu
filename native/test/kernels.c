@@ -597,6 +597,20 @@ lossy_edges(uint8_t *line, const uint8_t *before, const vec *blocks, int last_co
 	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
 }
 
+/* What a decoder makes of these levels */
+PROVE void
+lossy_rebuilt(const vec *levels, const uint8_t *prediction, const Matrix *m, uint8_t *out)
+{
+	const vec p = wasm_v128_load(prediction), both[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
+	wasm_v128_store(out, pixels_of(levels, m, both));
+}
+
+PROVE int
+lossy_mean(const uint8_t *above, const uint8_t *left, int n, int has_above, int has_left)
+{
+	return edge_mean(above, left, n, has_above, has_left);
+}
+
 #elif defined(WEBP)
 #include "../webp.c"
 
@@ -1106,6 +1120,26 @@ lossless_equal(const uint32_t *pixels, int i, int j, unsigned most)
 	return equal_pixels(pixels, i, j, most);
 }
 
+/* The items of a pixel, 16 bits each */
+PROVE void
+lossless_items(uint32_t value, uint64_t *items)
+{
+	*items = spread(value);
+}
+
+PROVE uint32_t
+lossless_rest(uint32_t x, uint32_t prediction)
+{
+	return rest_of(x, prediction);
+}
+
+/* What the choice for a tile tells about its pixels. all: these bits are set in all pixels so far. */
+PROVE void
+lossless_surveyed(const uint32_t *block, int stride, int rows, Tile *tile, vec *all)
+{
+	survey_tile(block, stride, rows, tile, all);
+}
+
 #elif defined(MAKE_PNG)
 #include "../png-writer.c"
 
@@ -1150,6 +1184,37 @@ PROVE uint32_t
 adler_bytes(uint32_t adler, const uint8_t *data, int n)
 {
 	return adler_of(adler, data, n);
+}
+
+#elif defined(DEFLATE)
+#include "../deflate.c"
+
+PROVE unsigned
+deflate_same(const uint8_t *window, int at, int distance, int n, int most)
+{
+	return extend_match(window, at, distance, n, most);
+}
+
+PROVE unsigned
+deflate_before(const uint8_t *p, int distance)
+{
+	return same_before(p, distance);
+}
+
+/* The best match so far has these numbers. Returns the next one there. */
+PROVE void
+deflate_better(int *best, const uint8_t *window, int at, int distance, int most, const uint8_t *gains, const uint8_t *distances)
+{
+	const Match m = better_match((Match) { best[0], best[1], best[2] }, window, at, wasm_v128_load(window + at), distance, most, gains, distances);
+	best[0] = m.length;
+	best[1] = m.distance;
+	best[2] = m.gain;
+}
+
+PROVE void
+deflate_literals(uint8_t *to, const uint8_t *from, int n)
+{
+	copy_literals(to, from, n);
 }
 
 #endif
