@@ -142,19 +142,6 @@ picture_facts(int stride, int w, int h)
 	reach_as_product(stride, w, h);
 }
 
-/* The macroblocks of a picture. Proof: products */
-static inline int
-macroblocks(int w, int h)
-PROMISE(
-	needs(VP8L_SIDES(w, h))
-	writes()
-	gives(returned == VP8_MACROBLOCKS(w, h) && returned >= 1 && returned <= 1 << 18)
-	gives((uint32_t) returned == PRODUCT((h + 15) >> 4, (w + 15) >> 4))
-)
-{
-	return ((w + 15) >> 4) * ((h + 15) >> 4);
-}
-
 /* ---- Lossy pictures ---- */
 
 typedef struct {
@@ -799,7 +786,7 @@ PROMISE(
 	return line_start(r.y, h, w) + r.x;
 }
 
-/* A smaller picture has no more macroblocks. Proof: products */
+/* A smaller picture has no more macroblocks. */
 static inline void
 fewer_macroblocks(int w, int h, int all_w, int all_h)
 PROMISE(
@@ -808,7 +795,13 @@ PROMISE(
 	gives(VP8_MACROBLOCKS(w, h) <= VP8_MACROBLOCKS(all_w, all_h) && VP8_MACROBLOCKS(all_w, all_h) <= 1 << 18)
 )
 {
-	(void) w, (void) h, (void) all_w, (void) all_h;
+	const uint32_t columns = MARK_WORDS(w), rows = MARK_WORDS(h), all_columns = MARK_WORDS(all_w), all_rows = MARK_WORDS(all_h);
+	(void) macroblocks(w, h);
+	(void) macroblocks(all_w, all_h);
+	inside(0, rows, all_rows, columns);
+	exchanged(all_rows, columns);
+	inside(0, columns, all_columns, all_rows);
+	exchanged(all_rows, all_columns);
 }
 
 /* Animated WebP can keep a pixel by alpha-blending transparent black.

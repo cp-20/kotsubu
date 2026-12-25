@@ -1895,8 +1895,9 @@ strip_of(const Picture *s, int row, Strip *out)
 	if (height < 1 || at > s->bytes)
 		return 0;
 	const size_t left = s->bytes - at;
+	(void) macroblocks(s->width, s->height);
 	if (s->hidden)
-		out->hidden = s->hidden + row * ((s->width + 15) >> 4);
+		out->hidden = s->hidden + line_start(row, (s->height + 15) >> 4, (s->width + 15) >> 4);
 	if (s->y) {
 		const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : height;
 		if (left < (size_t) (s->stride * (h - 1) + w) || at / 4 > s->colors || s->colors - at / 4 < VP8_COLORS(s->stride, w, h))

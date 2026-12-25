@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../lines.h"
 #include "../output.h"
 
 typedef struct Vp8 Vp8;
@@ -39,6 +40,19 @@ extern const size_t vp8_bytes;
 #define VP8_PLANES(width, height) (VP8_BRIGHTNESS(width, height) / 2 * 3)
 
 #define VP8_MACROBLOCKS(width, height) ((((width) + 15) >> 4) * (((height) + 15) >> 4))
+
+/* The macroblocks of a picture. Proof: products */
+static inline int
+macroblocks(int w, int h)
+PROMISE(
+	needs(VP8_SIZES(w, h))
+	writes()
+	gives(returned == VP8_MACROBLOCKS(w, h) && returned >= 1 && returned <= 1 << 20 && (w > 8192 || h > 8192 || returned <= 1 << 18))
+	gives((uint32_t) returned == PRODUCT((h + 15) >> 4, (w + 15) >> 4))
+)
+{
+	return ((w + 15) >> 4) * ((h + 15) >> 4);
+}
 
 /* Any quality is allowed. */
 void vp8_tuning(Vp8Tuning *t, int quality)
