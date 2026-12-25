@@ -31,11 +31,13 @@ enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
  * bits, so the strengths of a block may not be too large together. Those that come
  * from a picture never are, but a file can have others. inverse_row() looks for them. */
 
-/* Up to so much, everything has enough bits. Strengths which come from samples of
- * eight bits are at most 1024 * n together, before they are rounded to steps: the
- * squares of all 64 have the sum of those of the samples, 64 * 128 * 128. With
- * 1 or 2 samples in a row, only the sum of all strengths has to fit into 16 bits. */
-#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 4096)
+/* Up to so much, everything has enough bits, and the rounded constants stay less than
+ * a level away. With 8 samples in a row, this is for two columns at a time. Strengths
+ * which come from samples of eight bits are at most 3705 there, and 3667 in a whole
+ * block of 4 x 4, before they are rounded to steps: for all signs that 16 strengths can
+ * have, their sum is largest if each sample is 128 or -128. With 1 or 2 samples in a
+ * row, only the sum of all strengths has to fit into 16 bits. */
+#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 3800)
 
 /* Add up the strengths of a row, for two columns at a time. Steps have less than 16
  * bits, see inverse_row(). Levels have at most 12 bits in valid files, so the sums
