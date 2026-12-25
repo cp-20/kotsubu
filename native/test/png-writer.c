@@ -400,16 +400,20 @@ check_movie(void)
 	}
 	if (!png_movie_finish(m, loops, &out))
 		fail("no memory for the end");
-	png_movie_free(m);
 	uint8_t *const data = in_one_piece(&out);
-	check_movie_file(data, out.size, &p, all, n, loops);
+	const size_t size = out.size;
+	/* The output is ours now. The movie may not write there again. */
+	output_clear(&out);
+	if (png_movie_finish(m, loops, &out) || out.size)
+		fail("a movie has two ends");
+	png_movie_free(m);
+	check_movie_file(data, size, &p, all, n, loops);
 	movies++;
 	frames += n;
 	for (int i = 0; i < n; i++)
 		free(all[i].canvas);
 	free(data);
 	free(canvas);
-	output_clear(&out);
 }
 
 /* Files have a largest size, and the rest isn't calculated. */

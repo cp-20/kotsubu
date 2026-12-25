@@ -60,7 +60,7 @@ PROMISE(
 	needs(IN_CANVAS(changed, canvas->w, canvas->h))
 	writes(whole(m), *out, heap)
 );
-/* Zero loops are for ever. */
+/* Zero loops are for ever. A movie has only one end, so a second one returns 0. */
 int png_movie_finish(PngMovie *m, unsigned loops, Output *out)
 PROMISE(
 	needs(PNG_MOVIE(m) && object(out, sizeof(Output)))

@@ -1006,8 +1006,8 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 
 /* Nobody else can see what is in a movie, so callers have no promise about it. This tells
  * the proof of each function that they call what the last call has left behind. In the
- * end, close_state() proves the same again. The plan is a part of the output, which stays
- * where it is. Proof: trusted */
+ * end, check_state() proves the same again. The plan is a part of the output, which stays
+ * where it is until the movie is finished. Proof: trusted */
 static inline void
 open_state(PngMovie *m)
 PROMISE(
@@ -1020,7 +1020,7 @@ PROMISE(
 }
 
 static inline void
-close_state(const PngMovie *m)
+check_state(const PngMovie *m)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)))
 	MOVIE_STATE(needs, m)
@@ -1039,7 +1039,7 @@ png_movie_new(const PngPicture *canvas)
 	m->canvas = m->writer.from = *canvas;
 	m->writer.stride = 4 * (size_t) canvas->w;
 	m->writer.most = MOST_MOVIE - EMPTY_CHUNK;
-	close_state(m);
+	check_state(m);
 	return m;
 }
 
@@ -1049,7 +1049,7 @@ png_movie_trim(PngMovie *m)
 	open_state(m);
 	deflate_free(m->writer.deflater);
 	m->writer.deflater = NULL;
-	close_state(m);
+	check_state(m);
 }
 
 void
@@ -1159,7 +1159,7 @@ png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, 
 		w->out = out;
 		good = add_frame(m, duration, r);
 	}
-	close_state(m);
+	check_state(m);
 	return good;
 }
 
@@ -1168,13 +1168,17 @@ png_movie_finish(PngMovie *m, unsigned loops, Output *out)
 {
 	open_state(m);
 	uint8_t *const p = m->plan;
-	if (!p)
-		return 0;
-	put_big32(p, 8);
-	put_big32(p + 4, ACTL);
-	put_big32(p + 8, m->frames);
-	/* There are 31 bits for this number. */
-	put_big32(p + 12, loops < INT32_MAX ? loops : INT32_MAX);
-	put_big32(p + 16, crc_of(0, p + 4, 12));
-	return write_chunk(IEND, (const uint8_t *) "", 0, out);
+	if (p) {
+		put_big32(p, 8);
+		put_big32(p + 4, ACTL);
+		put_big32(p + 8, m->frames);
+		/* There are 31 bits for this number. */
+		put_big32(p + 12, loops < INT32_MAX ? loops : INT32_MAX);
+		put_big32(p + 16, crc_of(0, p + 4, 12));
+	}
+	const int good = p && write_chunk(IEND, (const uint8_t *) "", 0, out);
+	/* From now on, the output belongs to the caller alone. */
+	m->plan = NULL;
+	check_state(m);
+	return good;
 }

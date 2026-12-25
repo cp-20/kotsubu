@@ -1991,7 +1991,7 @@ static int
 finish_png(Movie *m, unsigned loops, Output *out)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(out, sizeof(Output)))
-	writes(m->out, pointer(m->png), *out, heap)
+	writes(m->out, m->has_png, pointer(m->png), *out, heap)
 )
 {
 	open_png(m);
@@ -2000,6 +2000,9 @@ PROMISE(
 	if (!status) {
 		*out = m->out;
 		m->out = (Output) { 0 };
+		png_movie_free(m->png);
+		m->png = NULL;
+		m->has_png = 0;
 	}
 	check_png(m);
 	return status;
