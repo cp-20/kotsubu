@@ -117,9 +117,10 @@ put_axis(Block *b, Lanczos axis)
 
 /* Everything between a file and a result of this size: how many samples there are, all of them, the pixels, the
  * weights, and the smaller picture. The first number says whether these are planes. Then the planes for which the
- * levels of the result stand follow, because they are the same. Returns NULL if the file is left to libjpeg. */
+ * levels of the result stand follow, because they are the same, but not if it is `exact` and has none. Returns NULL
+ * if the file is left to libjpeg. */
 EMSCRIPTEN_KEEPALIVE uint8_t *
-photo(uint8_t *file, int size, int target, int quality, int w, int h)
+photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 {
 	Image img = { .src = file, .len = size, .bound_w = w, .bound_h = h, .target = target,
 		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= 90 && target != WEBP_OUT };
@@ -152,8 +153,9 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h)
 		put_number(&b, 1);
 		put_planes(&b, img.planes, w, h, img.whole_colors, 1, 1);
 		put_number(&b, 1);
-		put_number(&b, 3);
-		put_planes(&b, img.planes, w, h, img.whole_colors, target == WEBP_OUT ? 16 : 8, 8);
+		put_number(&b, exact ? 0 : 3);
+		if (!exact)
+			put_planes(&b, img.planes, w, h, img.whole_colors, target == WEBP_OUT ? 16 : 8, 8);
 	}
 	else {
 		put_number(&b, 1);

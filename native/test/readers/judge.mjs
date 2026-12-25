@@ -12,6 +12,9 @@
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
+// If memory runs out, the package tries again in a careful way, which needs less of it and gives other
+// results. Some conversions start with this one.
+//
 // The definition also has to notice mistakes. So the result for another picture or for other options has
 // to be wrong for the first ones.
 import { execFile } from "node:child_process";
@@ -20,13 +23,24 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
-import { convert } from "../../../dist/lite-node.mjs";
+import { convert as attempt } from "../../../dist/engine/core.mjs";
+import { codec } from "../../../dist/engine/node.mjs";
+import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
+import raster from "../../../dist/wasm/raster.mjs";
 import { bmpFile, chance, gifFile, movie, pngFile, readPng, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
 const parts = await (await import(join(folder, "parts.mjs"))).default();
 const random = chance(seed), { some, one } = random;
+const engine = await codec("raster", raster)();
+
+// What the second attempt gives if the first one needs too much memory
+function carefully(input, { format, quality, width = 0, height = 0 }) {
+    const { status, kind, ...result } = attempt(engine, input, "", { format, quality, width, height, careful: 1 });
+    if (status) throw new Error(`status ${status} for ${format}`);
+    return { ...result, format: kind, contentType: `image/${kind}` };
+}
 
 /* ---- The pictures between ---- */
 
@@ -85,14 +99,14 @@ function targets({ place: [left, top, w, h], lossy, quality }, screen) {
 // Everything between a photo and its result, if our own reader can read it. Photos that stay photos become
 // smaller planes, and others smaller pixels.
 function photo(input, { format, quality }, { width: w, height: h }, to) {
-    const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h));
+    const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h, !to.some(({ lossy }) => lossy)));
     if (!all) return [];
     const last = all.readInt32LE(0) ? [] : [list(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) })))];
     return [Buffer.concat([all.subarray(4), ...last])];
 }
 
 // Everything between a source and its result, once for each kernel
-async function between({ input, size, turned, options }, result) {
+async function between({ input, size, turned, options, convert }, result) {
     const [w, h] = size;
     const goal = turned ? [result.height, result.width] : [result.width, result.height];
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
@@ -136,14 +150,14 @@ function describe() {
     if (!["png", "photo"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
-    const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) };
+    const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) }, careful = !some(4);
     if (some(3)) options.width = 1 + some(60);
     if (!some(3)) options.height = 1 + some(60);
-    return { kind, m, options, own: kind === "photo" ? encoding() : one([100, 1 + some(99)]) };
+    return { kind, m, options, careful, own: kind === "photo" ? encoding() : one([100, 1 + some(99)]) };
 }
-async function complete({ kind, m, options, own }) {
-    const input = await files[kind](m, own);
-    return { input, size: [m.w, m.h], turned: m.orientation > 4, options, result: await convert(input, options) };
+async function complete({ kind, m, options, careful, own }) {
+    const input = await files[kind](m, own), way = careful ? carefully : convert;
+    return { input, size: [m.w, m.h], turned: m.orientation > 4, options, convert: way, result: await way(input, options) };
 }
 
 /* ---- Mistakes ---- */
@@ -183,11 +197,20 @@ function write({ input, options: { format, quality, width = 0, height = 0 } }, r
     return name;
 }
 
-const checks = [];               // the name of a job, its text, and what should be wrong with it
+// Do the other functions agree with convert()? optimize() only replaces a file by a smaller one.
+async function agree({ kind, m, options }, { input, turned }, result) {
+    const { width, height } = options, about = await metadata(input, { width, height }), best = await optimize(input, options);
+    const [originalWidth, originalHeight] = turned ? [m.h, m.w] : [m.w, m.h], { width: w, height: h, frames } = result;
+    const expected = { format: { photo: "jpeg", mixed: "webp" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
+    return Object.entries(expected).every(([name, value]) => about[name] === value) && Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input);
+}
+
+const checks = [], found = [];   // the name of a job, its text, and what should be wrong with it
 for (let i = 0; i < count; i++) {
-    const job = describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${JSON.stringify(job.options)}`;
+    const job = describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
     const ways = await between(done, result);
     checks.push({ name: write(done, result, ways), text });
+    if (!job.careful && !await agree(job, done, result)) found.push(`${checks.at(-1).name.slice(folder.length)} (${text}): metadata() or optimize() don't agree`);
     const [mistake, [claim, change]] = one(Object.entries(mistakes)), other = change(job, result);
     if (!other) continue;
     const wrong = await complete(other);
@@ -195,7 +218,7 @@ for (let i = 0; i < count; i++) {
     checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });
 }
 
-const run = promisify(execFile), found = [], noticed = {};
+const run = promisify(execFile), noticed = {};
 let at = 0, right = 0;
 await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || availableParallelism()) }, async () => {
     while (at < checks.length) {
