@@ -297,6 +297,7 @@ copy_behind(void *table, size_t bytes)
 		memcpy(from + bytes, from, bytes);
 	else if (bytes >= 16) {
 		size_t i = 0;
+		_Pragma("clang loop unroll(disable)")
 		do
 			wasm_v128_store(from + bytes + i, wasm_v128_load(from + i));
 		while ((i += 16) < bytes);
@@ -1144,8 +1145,8 @@ PROMISE(
 #endif
 
 /* Decode until the output reaches stop, the input is close to the limit, or the
- * block ends. A step reads ZLIB_STEP bytes at most. Returns 0 for an error. If
- * no match can start before the output does, they don't need to be checked. A
+ * block ends. A step reads ZLIB_STEP bytes at most. Returns 0 if a match starts too early. If
+ * none can start before the output does, they don't need to be checked. A
  * call for the rare tokens would slow down the others: their variables had to
  * be in memory. And so does each further variable in the loop. */
 INLINE int
@@ -1155,7 +1156,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	const size_t begin = START(input), last = begin + limit;
 	uint8_t *out = buffer + *done;
 	const uint8_t *const end = buffer + stop;
-	enum { FINE, AT_END, NO_CODE, TOO_FAR } how = FINE;
+	enum { FINE, AT_END, TOO_FAR } how = FINE;
 	size_t in = begin + z->at + 1;
 	/* Three bits of garbage, and then the next ones. The last six bits of
 	 * `have` count both. Those above hold garbage. */
@@ -1198,13 +1199,14 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 		FILL();
 		unsigned length = (entry >> 48) + EXTRA_OF(entry);
 		if (__builtin_expect(!(entry >> 48), 0)) {
+			/* If there is no codeword, read_symbol() finds that again. */
 			if ((entry & KINDS) != LONG) {
-				how = entry & END ? AT_END : NO_CODE;
+				how = entry & END ? AT_END : FINE;
 				break;
 			}
 			const uint32_t symbol = more_litlen(entry, bits >> (TOKEN_SCALE - SCALE + TOKEN_BITS));
 			if (symbol & STOP) {
-				how = symbol >> 8 ? AT_END : NO_CODE;
+				how = symbol >> 8 ? AT_END : FINE;
 				entry = TOKEN_BITS + (symbol & 63);
 				break;
 			}
@@ -1242,7 +1244,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	}
 	remember(out, buffer);
 	/* What comes behind the stop has to wait, like the end of the block. */
-	const int over = how == AT_END && out < end, ok = how <= AT_END || (how == NO_CODE && out >= end);
+	const int over = how == AT_END && out < end;
 	if (over)
 		DROP(entry & 63);
 	/* These are left in front of `in`. */
@@ -1252,7 +1254,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	if (over)
 		z->state = z->last ? DONE : BLOCK;
 	*done = out - buffer;
-	return ok;
+	return how != TOO_FAR;
 }
 #undef DROP
 

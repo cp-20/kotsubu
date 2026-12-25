@@ -129,7 +129,24 @@ expected_token(unsigned index)
 	return length > distance ? rare : token(0, all, far >> 28, distance, length);
 }
 
-/* The place of a longer codeword in the second table is checked by what comes out. */
+/* Whether all tables and find_symbol() tell the same for some bits */
+static void
+check_symbols(uint32_t bits)
+{
+	const uint32_t symbol = find_symbol(bits, litlen_end, litlen_symbol), code = symbol & 0xffff;
+	const uint64_t token = tokens[bits & ((1 << TOKEN_BITS) - 1)];
+	if (symbol >> 16 > TOKEN_BITS && ((token & KINDS) != LONG || token >> 48 ||
+		more_litlen(token, bits >> TOKEN_BITS << SCALE) != litlen_entry(code, (symbol >> 16) - TOKEN_BITS)))
+		fail("codeword with %u bits: another entry for symbol %u", symbol >> 16, code);
+	const uint32_t far = find_symbol(bits, distance_end, distance_symbol), size = far >> 16;
+	uint32_t entry = distance_at(bits << SCALE);
+	if (entry & SECOND)
+		entry = more_distance(entry, bits >> DISTANCE_BITS << SCALE);
+	const uint32_t want = size ? distance_entry(far & 0xffff, size > DISTANCE_BITS ? size - DISTANCE_BITS : size) : STOP | 1;
+	if (entry != want)
+		fail("distance with %u bits: %08x instead of %08x", size, entry, want);
+}
+
 static void
 check_tokens(void)
 {
@@ -137,6 +154,13 @@ check_tokens(void)
 	for (unsigned i = 0; i < 1 << TOKEN_BITS; i++)
 		if ((tokens[i] & RARE && !(tokens[i] >> 48) && (tokens[i] & KINDS) == LONG ? RARE | LONG : tokens[i]) != expected_token(i))
 			fail("token %u: %016llx instead of %016llx", i, (unsigned long long) tokens[i], (unsigned long long) expected_token(i));
+	/* Random bits hardly ever have the longest codewords. */
+	for (int i = 0; i < 100; i++)
+		check_symbols(some(1 << MAX_BITS));
+	for (int i = 0; i < litlen_end[MAX_BITS]; i++)
+		check_symbols(litlen_word[i]);
+	for (int i = 0; i < distance_end[MAX_BITS]; i++)
+		check_symbols(distance_word[i]);
 }
 
 typedef struct {
@@ -243,10 +267,217 @@ check(const char *name, const uint8_t *in, size_t n, size_t most)
 	free(want);
 }
 
+/* ---- Blocks by hand ---- */
+
+typedef struct { uint8_t bytes[2 * ZLIB_HEAD]; int count; } Stream;
+
+static void
+add(Stream *s, unsigned value, int bits)
+{
+	for (int i = 0; i < bits; i++, s->count++)
+		s->bytes[s->count / 8] |= ((uint64_t) value >> i & 1) << s->count % 8;
+}
+
+/* A block with the codewords 0 for the byte 97 and 1 for its end. Its codewords
+ * have 1 or 0 bits. A list of 258 numbers says so, with the codewords 0 for a 1,
+ * 1 0 for a run of zeros, and 1 1 for a repetition. Some faults are possible. */
+enum Faults { NONE, TOO_MANY, NOTHING_TO_REPEAT };
+static void
+add_block(Stream *s, int last, enum Faults fault, int count)
+{
+	add(s, last | 2 << 1, 3);
+	add(s, 0, 5);
+	add(s, 0, 5);
+	add(s, 18 - 4, 4);
+	/* 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1 */
+	for (int i = 0; i < 18; i++)
+		add(s, i == 0 || i == 2 ? 2 : i == 17, 3);
+	/* The codewords for 16 and 18, with the first bit first */
+	enum { REPEAT = 1, ZEROS = 3 };
+	if (fault == NOTHING_TO_REPEAT)
+		add(s, REPEAT | 0 << 2, 4);
+	const int start = fault == NOTHING_TO_REPEAT ? 3 : 0;
+	add(s, ZEROS | (97 - start - 11) << 2, 9);
+	add(s, 0, 1);
+	add(s, ZEROS | (138 - 11) << 2, 9);
+	add(s, ZEROS | (20 - 11) << 2, 9);
+	add(s, 0, 1);
+	if (fault == TOO_MANY)
+		add(s, ZEROS, 9);
+	else
+		add(s, 0, 1);
+	add(s, 0, count);
+	add(s, 1, 1);
+}
+
+static void
+check_blocks(void)
+{
+	for (enum Faults fault = NONE; fault <= NOTHING_TO_REPEAT; fault++) {
+		Stream s = { { 0x78, 0x9c }, 16 };
+		add_block(&s, 1, fault, 5);
+		check(fault == NONE ? "a block" : fault == TOO_MANY ? "too many sizes" : "nothing to repeat", s.bytes, s.count / 8 + 5, 100);
+		uint8_t out[100];
+		size_t size = sizeof(out), left;
+		if (reference(s.bytes, s.count / 8 + 5, out, &size, &left) != (fault == NONE))
+			fail("the block by hand isn't what it should be");
+	}
+	/* What comes behind the stop doesn't matter before somebody wants it. */
+	for (int count = 1; count < 40; count++) {
+		Stream s = { { 0x78, 0x9c }, 16 };
+		add_block(&s, 0, NONE, count);
+		add(&s, 7, 3);
+		ZlibReader *const z = zlib_new();
+		uint8_t *const buffer = malloc(count + 1 + ZLIB_SLACK);
+		size_t done = 0;
+		int status = zlib_read(z, s.bytes, sizeof(s.bytes), buffer, &done, count);
+		if (status != ZLIB_FULL || done != (size_t) count)
+			fail("%d bytes in front of an error: %d with %zu", count, status, done);
+		status = zlib_read(z, s.bytes, sizeof(s.bytes), buffer, &done, count + 1);
+		if (status != ZLIB_ERROR || done != (size_t) count)
+			fail("the error behind %d bytes: %d with %zu", count, status, done);
+		free(buffer);
+		zlib_free(z);
+	}
+}
+
+/* Sizes for a complete code with so many symbols of n: from one codeword without
+ * bits, a random one gets another bit, and so becomes two. */
+static void
+some_code(uint8_t *sizes, int n, int symbols)
+{
+	uint8_t all[SYMBOLS] = { 0 };
+	const int deep = some(2);
+	for (int count = 1; count < symbols;) {
+		const int i = deep && some(4) ? count - 1 : some(count);
+		if (all[i] < MAX_BITS)
+			all[count++] = ++all[i];
+	}
+	memset(sizes, 0, n);
+	for (int i = 0, at; i < symbols; i++) {
+		do
+			at = some(n);
+		while (sizes[at]);
+		sizes[at] = all[i];
+	}
+}
+
+/* All tables for random codes, with codewords of any size. Those from zlib hardly
+ * ever have more than 14 bits. */
+static void
+check_codes(void)
+{
+	ZlibReader z = { .litlen = 257 + some(30), .distances = 1 + some(30) };
+	some_code(z.sizes, z.litlen, 2 + some(some(2) ? 30 : z.litlen - 2));
+	if (z.distances > 1)
+		some_code(z.sizes + z.litlen, z.distances, 2 + some(z.distances - 1));
+	else
+		z.sizes[z.litlen] = 1;
+	if (own_tables(&z))
+		check_tokens();
+	else
+		fail("a complete code is refused");
+	owner = NULL;
+}
+
+static void
+check_copies(void)
+{
+	for (int distance = 1; distance < 70; distance++)
+		for (int length = 1; length <= 258; length++) {
+			uint8_t *const from = malloc(distance + length + 63), *const want = malloc(distance + length);
+			for (int i = 0; i < distance; i++)
+				from[i] = want[i] = some(256);
+			for (int i = distance; i < distance + length; i++)
+				want[i] = want[i - distance];
+			copy(from, distance, length);
+			if (memcmp(from, want, distance + length))
+				fail("copy: distance %d, length %d", distance, length);
+			free(from);
+			free(want);
+		}
+}
+
+/* Some bytes 97, and a match that starts 5 or 6 bytes before their end. That is as
+ * far as the matches of this block can go. The bytes can have a block of their own. */
+static void
+check_start(int count, int distance, int apart)
+{
+	Stream s = { { 0x78, 0x9c }, 16 };
+	if (apart) {
+		add(&s, 0, 8);
+		add(&s, count, 16);
+		add(&s, ~count, 16);
+		for (int i = 0; i < count; i++)
+			add(&s, 97, 8);
+	}
+	add(&s, 1 | 2 << 1, 3);
+	add(&s, 1, 5);
+	add(&s, 4, 5);
+	add(&s, 19 - 4, 4);
+	/* The numbers from 0 to 15 have four bits each. */
+	for (int i = 0; i < 19; i++)
+		add(&s, i < 3 ? 0 : 4, 3);
+	/* The byte 97 gets the codeword 0, the end of the block 1 0, a length of 3 1 1,
+	 * and the distances 5 and 6 get 0. */
+	for (int i = 0; i < 258 + 5; i++) {
+		const int size = i == 97 || i == 258 + 4 ? 1 : i == 256 || i == 257 ? 2 : 0;
+		for (int k = 3; k >= 0; k--)
+			add(&s, size >> k & 1, 1);
+	}
+	add(&s, 0, apart ? 0 : count);
+	add(&s, 3, 2);
+	add(&s, 0, 1);
+	add(&s, distance - 5, 1);
+	add(&s, 1, 2);
+	/* With enough bytes behind it, this is not near the end of the input. */
+	const int more = some(2) * 50;
+	uint8_t out[100];
+	size_t size = sizeof(out), left;
+	if (reference(s.bytes, s.count / 8 + 5 + more, out, &size, &left) != (count >= distance))
+		fail("the match by hand isn't what it should be");
+	check("a match near the start", s.bytes, s.count / 8 + 5 + more, 100);
+}
+
+/* The fixed codes have two lengths and two distances without a meaning. */
+static void
+check_unused(int symbol, int distance)
+{
+	Stream s = { { 0x78, 0x9c }, 16 };
+	add(&s, 1 | 1 << 1, 3);
+	/* The byte 0 is 00110000. */
+	for (int i = 0; i < 10; i++)
+		add(&s, 3 << 2, 8);
+	/* 280 to 287 are 11000000 to 11000111, a length of 3 is 0000001. */
+	const int code = distance < 0 ? 0xc0 + symbol - 280 : 1, bits = distance < 0 ? 8 : 7;
+	for (int k = bits - 1; k >= 0; k--)
+		add(&s, code >> k & 1, 1);
+	for (int k = 4; k >= 0 && distance >= 0; k--)
+		add(&s, distance >> k & 1, 1);
+	add(&s, 0, 13);
+	add(&s, 0, 7);
+	uint8_t out[1000];
+	size_t size = sizeof(out), left;
+	if (reference(s.bytes, s.count / 8 + 20, out, &size, &left) != (distance >= 0 && distance < 30))
+		fail("symbol %d with distance %d isn't what it should be", symbol, distance);
+	check("a symbol without a meaning", s.bytes, s.count / 8 + 20, 1000);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 120);
+	check_blocks();
+	check_copies();
+	for (int i = 0; i < 400; i++)
+		check_start(i / 4 % 20, 5 + i % 2, i / 2 % 2);
+	check_unused(286, -1);
+	check_unused(287, -1);
+	for (int distance = 0; distance < 32; distance++)
+		if (distance < 7 || distance >= 30)
+			check_unused(257, distance);
+	for (int i = 0; i < 2 * n; i++)
+		check_codes();
 	for (int i = 0; i < n; i++) {
 		char name[100];
 		const size_t size = 1 + some(i % 5 ? 5000 : 150000), most = size + 9000;
