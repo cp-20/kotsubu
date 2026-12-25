@@ -16,7 +16,6 @@ enum {
 /* In the order of what happens, because the promises name parts of it */
 typedef struct PngReader {
 	size_t pos, fed;               /* the current chunk, and how much of its data was read */
-	int over;                      /* There is no more image data. */
 
 	/* What the chunks in front of the image data say: */
 	int w, h, depth, type;         /* the sides are those of the current pass later */
@@ -253,7 +252,7 @@ PROMISE(
 	needs(!PNG_FIRST || PROFILE(img->profile))
 	PNG_STARTED(needs, r, !PNG_FIRST)
 	PNG_RESULT(needs, r, img, !PNG_FIRST)
-	writes(r->pos, r->fed, r->over, heap;
+	writes(r->pos, r->fed, heap;
 		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r);
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
 		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); PNG_FILTER_CHANGES(img->filter))

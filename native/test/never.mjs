@@ -6,7 +6,6 @@
 const PIXEL = "A row has at least one pixel, and a pixel at least one byte.";
 const WEIGHT = "At least one source pixel is below a new one.";
 const WHOLE = "This only prepares numbers, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and png.c.";
-const DAMAGED = "There is no such filter. The file is damaged then, and nobody gets the pixels.";
 const PAIR = "complete_rows waits until there is data and room for both rows of a pair.";
 const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
 const GROUPS = "Rows with less than one whole group of pixels go another way.";
@@ -18,9 +17,7 @@ export const NEVER = [
     ["paeth_rows average_rows chained_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear add_clear_row join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
     ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],
     ["hide_key", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
-    ["decode_rows", "true: (i32.gt_u * (i32.const 4))", DAMAGED],
-    ["complete_rows", "*(call $decode_rows *", DAMAGED],
-    ["complete_rows", "true: (i32.load offset=28 *", "An interlaced picture decodes equal rows like all others."],
+    ["complete_rows", "true: (i32.load offset=24 *", "An interlaced picture decodes equal rows like all others."],
     ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],

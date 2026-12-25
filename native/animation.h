@@ -43,7 +43,6 @@ typedef struct {
 		size_t kept[KEPT];       /* where some other chunks are, in front of all data */
 		size_t front;            /* the size of these chunks */
 		size_t at;               /* the next chunk */
-		uint32_t number;         /* of the next frame control or data */
 		int64_t late;            /* the time shown so far is this much too short */
 	} png;
 } Animation;
@@ -60,7 +59,7 @@ typedef struct {
 #define APNG_STATE(a) ((a)->size >= APNG_START && (a)->size <= MOST_FILE && (a)->png.at <= (a)->size && (a)->png.front <= (a)->size && \
 	(a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
 #define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
-#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.number, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
+#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
 /* What opening one gives, and what closing it needs */
 #define ANIMATION_OPENED(a, file, length) \
 	gives(points((a)->data, file) && (a)->size == (length)) \
@@ -94,7 +93,7 @@ PROMISE(
 int apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
-	writes(a->index, a->last, a->gone, a->png.at, a->png.number, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
+	writes(a->index, a->last, a->gone, a->png.at, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
 	gives(ANIMATION_STATE(a))
 );
 static inline void
