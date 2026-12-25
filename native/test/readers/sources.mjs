@@ -1,6 +1,7 @@
 // Random pictures for tests, and files with them
 import { deflateSync, inflateSync } from "node:zlib";
 import { apngOf, chunk, riff } from "../../../test/inputs.mjs";
+import { randomGif } from "../../../test/screens.mjs";
 
 export const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
 
@@ -45,6 +46,13 @@ export function movie(random, count, { side = 48, even, ...rest } = {}) {
             delay: some(300), unit: one([10, 100, 1000]), gone: some(3), blend: some(2) });
     }
     return { w, h, frames, plays: some(4), profile: some(3) ? undefined : profile(random), orientation: some(3) ? 1 : 1 + some(8) };
+}
+
+// An opaque animation in which much stays the same, like that of a screen. All frames can share a palette.
+export function recording({ some }, side) {
+    const { w, h, colors, frames } = randomGif(some, { opaque: true, most: side });
+    return { w, h, plays: some(4), shared: some(2), frames: frames.map(({ x, y, w, h, indices, delay }) =>
+        ({ x, y, w, h, pixels: Buffer.from([...indices].flatMap(i => [...colors[i], 255])), delay, unit: 100, gone: 0, blend: 0 })) };
 }
 
 // A profile for RGB without any tags
@@ -162,12 +170,12 @@ export function webpFile({ w, h, frames, plays }) {
 
 /* ---- GIF and BMP ---- */
 
-// Frames with opaque and transparent pixels, and at most 255 colors in each one
-export function gifFile({ w, h, frames, plays }) {
-    const u16 = n => [n & 255, n >> 8], parts = [Buffer.from([...Buffer.from("GIF89a"), ...u16(w), ...u16(h), 0, 0, 0])];
+// Frames with opaque and transparent pixels, and at most 255 colors in each one, or in all of them if they are `shared`
+export function gifFile({ w, h, frames, plays, shared }) {
+    const u16 = n => [n & 255, n >> 8], parts = [], fresh = () => ({ colors: new Map(), palette: Buffer.alloc(768) }), one = fresh();
     if (plays !== 1) parts.push(Buffer.from([33, 255, 11, ...Buffer.from("NETSCAPE2.0"), 3, 1, ...u16(plays && plays - 1), 0]));
     for (const f of frames) {
-        const colors = new Map(), palette = Buffer.alloc(768), codes = [];
+        const { colors, palette } = shared ? one : fresh(), codes = [];
         for (let i = 0; i < f.pixels.length; i += 4) {
             const key = f.pixels[i + 3] ? f.pixels.readUInt32BE(i) >>> 8 : -1;
             if (key >= 0 && !colors.has(key)) {
@@ -185,11 +193,12 @@ export function gifFile({ w, h, frames, plays }) {
             bits[at >> 3] |= code << (at & 7);
             bits[(at >> 3) + 1] |= code >> 8 - (at & 7);
         });
-        parts.push(Buffer.from([33, 249, 4, f.gone + 1 << 2 | 1, ...u16(Math.round(100 * f.delay / f.unit)), 255, 0, 44, ...[f.x, f.y, f.w, f.h].flatMap(u16), 0x87]), palette, Buffer.from([8]));
+        parts.push(Buffer.from([33, 249, 4, f.gone + 1 << 2 | 1, ...u16(Math.round(100 * f.delay / f.unit)), 255, 0, 44, ...[f.x, f.y, f.w, f.h].flatMap(u16), shared ? 0 : 0x87]),
+            shared ? Buffer.alloc(0) : palette, Buffer.from([8]));
         for (let i = 0; i < bits.length; i += 255) parts.push(Buffer.from([Math.min(255, bits.length - i)]), bits.subarray(i, i + 255));
         parts.push(Buffer.from([0]));
     }
-    return Buffer.concat([...parts, Buffer.from([59])]);
+    return Buffer.concat([Buffer.from([...Buffer.from("GIF89a"), ...u16(w), ...u16(h), shared ? 0xf7 : 0, 0, 0]), ...shared ? [one.palette] : [], ...parts, Buffer.from([59])]);
 }
 
 // An opaque picture with 24 bits for each pixel, from bottom to top

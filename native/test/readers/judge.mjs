@@ -9,6 +9,8 @@
 //     does the same for JPEG files.
 //   - judge-photo.c runs the reader for JPEG files and takes everything from there, and judge-video.c does
 //     this for lossy WebP files which become new ones.
+//   - Opaque GIF animations become brightness and colors at once, without any pixels between. Then these
+//     are the smaller pictures, and judge-gif.c makes them.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -27,7 +29,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { codec } from "../../../dist/engine/node.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import raster from "../../../dist/wasm/raster.mjs";
-import { bmpFile, chance, gifFile, movie, pngFile, readPng, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, gifFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
@@ -67,28 +69,33 @@ function look(input, see) {
 }
 const kernels = { average: 0, lanczos: 1, two: 2 };
 const weights = (kernel, from, to, most) => take(parts._weights(kernels[kernel], from, to, most));
+const reduction = (kernel, [w, h], [outW, outH], rows) => Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14), weights(kernel, h, outH, rows)]);
 
 // All weights that the package could have used for a smaller picture. For averages, there are different
 // ones for opaque pictures.
 function reductions([w, h], [outW, outH], moving) {
     if (w === outW && h === outH || w < outW || h < outH) return [list([])];
     const kinds = moving ? [["average", 257], ["average", 254], ["two", 257], ["two", 254]] : [["lanczos", 1 << 14], ["average", 257], ["average", 254]];
-    return kinds.map(([kernel, rows]) => list([Buffer.concat([u32(kernels[kernel]), weights(kernel, w, outW, 1 << 14), weights(kernel, h, outH, rows)])]));
+    return kinds.map(([kernel, rows]) => list([reduction(kernel, [w, h], [outW, outH], rows)]));
 }
 
-// The planes for which the levels of a frame stand. A JPEG file has a `quality`.
-function targets({ place: [left, top, w, h], lossy, quality }, screen) {
+const whole = (n, unit) => Math.ceil(n / unit) * unit;
+
+// The planes for which the levels of a frame stand. A JPEG file has a `quality`. A pixel that a WebP file
+// doesn't show can still keep what is on the screen there.
+async function targets({ place: [left, top, w, h], lossy, quality, file }, screen) {
     if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
-    const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h);
+    const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h), own = quality ? undefined : (await shown(file))[0].pixels;
     for (let y = 0; y < h; y++)
         for (let x = 0; x < w; x++) {
-            const [r, g, b, a] = screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
-            parts.HEAPU8.set([b, g, r, a], bgra + 4 * (w * y + x));
-            parts.HEAPU8[alpha + w * y + x] = a;
+            const i = w * y + x, hidden = own?.[4 * i + 3] === 0;
+            const [r, g, b, a] = hidden ? [0, 0, 0, 0] : screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
+            parts.HEAPU8.set([b, g, r, a], bgra + 4 * i);
+            parts.HEAPU8[alpha + i] = a;
         }
     const first = quality ? parts._jpeg_planes(bgra, w, h, quality) : parts._planes(bgra, alpha, w, h);
     // Colors have half the size, except in JPEG files with a high quality. A side has whole squares.
-    const per = quality >= 90 ? 1 : 2, side = quality ? 8 : 16, whole = (n, unit) => Math.ceil(n / unit) * unit;
+    const per = quality >= 90 ? 1 : 2, side = quality ? 8 : 16;
     const sizes = [[whole(w, side), whole(h, side)], ...Array(2).fill([whole(w, 8 * per) / per, whole(h, 8 * per) / per])];
     let at = first;
     const all = list(sizes.map(([w, h]) => plane(Buffer.from(parts.HEAPU8.slice(at, at += w * h)), w, h)));
@@ -96,12 +103,42 @@ function targets({ place: [left, top, w, h], lossy, quality }, screen) {
     return all;
 }
 
+// The brightness and colors that the package makes of an opaque screen at once
+function video({ w, h, pixels }, [outW, outH], two) {
+    const bgra = parts._malloc(4 * w * h), half = [outW + 1 >> 1, outH + 1 >> 1];
+    for (let i = 0; i < pixels.length; i += 4) parts.HEAPU8.set([pixels[i + 2], pixels[i + 1], pixels[i], pixels[i + 3]], bgra + i);
+    const first = parts._video_planes(bgra, w, h, outW, outH, two);
+    let at = first;
+    const all = [[outW, outH], half, half].map(([w, h]) => ({ w, h, data: Buffer.from(parts.HEAPU8.slice(at, at += w * h)) }));
+    [bgra, first].forEach(block => parts._free(block));
+    return all;
+}
+// A part of a plane in whole squares: the last column and row go on.
+function cut({ w, data }, [left, top, across, down], side) {
+    const size = [whole(across, side), whole(down, side)], out = Buffer.alloc(size[0] * size[1]);
+    for (let y = 0; y < size[1]; y++)
+        for (let x = 0; x < size[0]; x++) out[size[0] * y + x] = data[w * (top + Math.min(y, down - 1)) + left + Math.min(x, across - 1)];
+    return plane(out, ...size);
+}
+// What this means for all screens and the frames of a result, for both kernels
+async function filmed(input, size, goal, to) {
+    const screens = await shown(input), same = size[0] === goal[0] && size[1] === goal[1];
+    if (goal[0] > size[0] || goal[1] > size[1] || screens.some(({ pixels }) => pixels.some((a, i) => i % 4 === 3 && a < 255))) return [];
+    return ["average", "two"].map((kernel, two) => {
+        const videos = screens.map(screen => video(screen, goal, two));
+        return Buffer.concat([u32(8, 0, 1), list([]), same ? list([]) : list([reduction(kernel, size, goal, 254)]),
+            list(videos.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))]))),
+            list(to.map(({ place: [left, top, w, h], lossy }, i) => list(!lossy || !videos[i] ? [] : videos[i].map((plane, k) =>
+                k ? cut(plane, [left >> 1, top >> 1, w + 1 >> 1, h + 1 >> 1], 8) : cut(plane, [left, top, w, h], 16)))))]);
+    });
+}
+
 // Everything between a photo and its result, if our own reader can read it. Photos that stay photos become
 // smaller planes, and others smaller pixels.
-function photo(input, { format, quality }, { width: w, height: h }, to) {
+async function photo(input, { format, quality }, { width: w, height: h }, to) {
     const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h, !to.some(({ lossy }) => lossy)));
     if (!all) return [];
-    const last = all.readInt32LE(0) ? [] : [list(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) })))];
+    const last = all.readInt32LE(0) ? [] : [list(await Promise.all(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) }))))];
     return [Buffer.concat([all.subarray(4), ...last])];
 }
 
@@ -118,15 +155,16 @@ async function between({ input, size, turned, options, convert }, result) {
     if (planes) return [planes];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
     const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
-    const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? to.map((frame, i) => targets(frame, screens[i] ?? screens[0])) : [])];
-    return reductions(size, goal, result.frames > 1).map(all => Buffer.concat([u32(8, 0, 1), list(frames), all, ...last]));
+    const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? await Promise.all(to.map((frame, i) => targets(frame, screens[i] ?? screens[0]))) : [])];
+    const ways = reductions(size, goal, result.frames > 1).map(all => Buffer.concat([u32(8, 0, 1), list(frames), all, ...last]));
+    return input[0] === 71 && result.frames > 1 && screens.length ? [...await filmed(input, size, goal, to), ...ways] : ways;
 }
 
 /* ---- Random jobs ---- */
 
 // A file of some kind with this picture or animation
 const files = {
-    png: pngFile, gif: gifFile, bmp: bmpFile,
+    png: pngFile, gif: gifFile, recording: gifFile, bmp: bmpFile,
     // One of our own
     webp: async (m, quality) => Buffer.from((await convert(pngFile(m), { quality })).data),
     jpeg: async (m, quality) => Buffer.from((await convert(pngFile(m), { format: "jpeg", quality })).data),
@@ -144,9 +182,9 @@ const encoding = () => ({
     optimiseScans: !some(2), optimiseCoding: !!some(4), trellisQuantisation: !some(2), overshootDeringing: !some(2), quantisationTable: some(9),
 });
 function describe() {
-    const kind = one(["png", "png", "gif", "bmp", "webp", "mixed", "jpeg", "photo", "photo"]), side = some(8) ? 48 : 150;
+    const kind = one(["png", "png", "gif", "recording", "bmp", "webp", "mixed", "jpeg", "photo", "photo"]), side = some(8) ? 48 : 150;
     const rules = { simple: kind === "gif", opaque: ["bmp", "photo"].includes(kind), even: kind === "mixed" };
-    const m = movie(random, ["bmp", "jpeg", "photo"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
+    const m = kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
     if (!["png", "photo"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
@@ -201,7 +239,7 @@ function write({ input, options: { format, quality, width = 0, height = 0 } }, r
 async function agree({ kind, m, options }, { input, turned }, result) {
     const { width, height } = options, about = await metadata(input, { width, height }), best = await optimize(input, options);
     const [originalWidth, originalHeight] = turned ? [m.h, m.w] : [m.w, m.h], { width: w, height: h, frames } = result;
-    const expected = { format: { photo: "jpeg", mixed: "webp" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
+    const expected = { format: { photo: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
     return Object.entries(expected).every(([name, value]) => about[name] === value) && Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input);
 }
 
