@@ -403,8 +403,8 @@ to_bgra(uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v)
 	const vec cb = wasm_i16x8_sub(wasm_u16x8_load8x8(u), bias), cr = wasm_i16x8_sub(wasm_u16x8_load8x8(v), bias);
 	/* The factors are 1.772, 1.402, -0.34414 and -0.71414. Only what is
 	 * beyond an integer goes through a rounded product. */
-	const vec b = wasm_i16x8_add(wasm_i16x8_add(luma, wasm_i16x8_shl(cb, 1)), wasm_i16x8_q15mulr_sat(cb, SPLAT16(-7471)));
-	const vec r = wasm_i16x8_add(wasm_i16x8_add(luma, cr), wasm_i16x8_q15mulr_sat(cr, SPLAT16(13173)));
+	const vec b = wasm_i16x8_add(wasm_i16x8_add(luma, wasm_i16x8_shl(cb, 1)), times(cb, SPLAT16(-7471)));
+	const vec r = wasm_i16x8_add(wasm_i16x8_add(luma, cr), times(cr, SPLAT16(13173)));
 	const vec g = wasm_i16x8_add(wasm_i16x8_sub(luma, cr),
 		wasm_i16x8_narrow_i32x4(green(zip_low16(cb, cr)), green(zip_high16(cb, cr))));
 	const vec br = wasm_u8x16_narrow_i16x8(b, r), ga = wasm_u8x16_narrow_i16x8(g, SPLAT16(255));
