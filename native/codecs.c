@@ -343,7 +343,8 @@ PROMISE(
 )
 {
 	WebpReader r;
-	const int status = webp_start(&r, t->img->src, t->img->len, p);
+	uint32_t again = most_again(product(WHOLE_H(t), WHOLE_W(t)), 1);
+	const int status = webp_start(&r, t->img->src, t->img->len, p, &again);
 	if (status)
 		return status;
 	while (r.open && r.y < r.h)

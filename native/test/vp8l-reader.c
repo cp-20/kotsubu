@@ -77,16 +77,24 @@ typedef struct {
 	long again;                  /* the most groups that it may read once more */
 } Need;
 
+/* How many groups may be read again: as many as for a picture alone, or what others in its file have left */
+static uint32_t
+left_again(int w, int h)
+{
+	return some(2) ? most_again(w * h, 1) : some(500);
+}
+
 /* The rule in native/proofs/Spec/Limits.lean, with the room for groups that this test has.
  * The data is that of a picture without its chunk. */
 static Need
-needed(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind)
+needed(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t most)
 {
 	const unsigned room = groups_room;
+	uint32_t left = most;
 	int status;
 	Need n = { 0, 0 };
-	groups_room = 1u << 23;
-	Vp8lReader *const r = vp8l_open(data, size, w, h, kind, &status);
+	groups_room = 1u << 24;
+	Vp8lReader *const r = vp8l_open(data, size, w, h, kind, &left, &status);
 	groups_room = room;
 	if (!r)
 		return n;
@@ -105,7 +113,7 @@ needed(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind)
 			n.again += some;
 			n.refuse |= some > slots;
 		}
-		n.refuse |= n.again > 4096 + (long) w * h / 1024;
+		n.refuse |= n.again > (long) most;
 		free(seen);
 	}
 	vp8l_close(r);
@@ -115,10 +123,12 @@ needed(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind)
 /* Is it right that the reader refuses this for its limit? It also may not read the codes
  * of groups too often while it reads the rows. */
 static int
-too_large(const char *name, const Need *n, int status, long codes)
+too_large(const char *name, const Need *n, int status, long codes, uint32_t used)
 {
 	if (codes > CODES * n->again)
 		fail("%s: %ld codes were read again, but only %ld groups are allowed", name, codes, n->again);
+	if (!status && !n->refuse && used != (uint32_t) n->again)
+		fail("%s: %u groups count, but %ld are read again", name, used, n->again);
 	read_again += codes / CODES;
 	if (status == 413 ? !n->refuse : !status && n->refuse)
 		fail("%s: status %d, but the groups %s", name, status, n->refuse ? "need too much" : "fit");
@@ -140,10 +150,12 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	const size_t row = 4 * (size_t) w;
 	uint8_t *const expected = malloc(row * h), *const got = malloc(row * h), *const copy = exact_copy(data, size);
 	const int good = !!WebPDecodeBGRAInto(data, size, expected, row * h, row);
+	const uint32_t most = left_again(w, h);
+	uint32_t again = most;
 	int status;
 	size_t stride;
 	const long tables = tables_built;
-	Vp8lReader *const r = vp8l_open(copy, size, w, h, VP8L_BGRA, &status);
+	Vp8lReader *const r = vp8l_open(copy, size, w, h, VP8L_BGRA, &again, &status);
 	/* A picture can turn out to need another kind of them. */
 	if (tables_built - tables > 2 * (long) w * h / (long) WORTH_TABLES)
 		fail("%s, %d x %d: %ld tables are too many for so few pixels", name, w, h, tables_built - tables);
@@ -166,9 +178,9 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	if (whole && careful && looped && r->main->style == SIMPLE)
 		fail("%s, %d x %d: left the loop", name, w, h);
 	vp8l_close(r);
-	const long again = codes_read - codes;
-	const Need need = needed(copy, size, w, h, VP8L_BGRA);
-	if (!too_large(name, &need, status, again))
+	const long twice = codes_read - codes;
+	const Need need = needed(copy, size, w, h, VP8L_BGRA, most);
+	if (!too_large(name, &need, status, twice, most - again))
 		compare(name, w, h, good, status, expected, got, 4, whole);
 	free(expected);
 	free(got);
@@ -204,11 +216,13 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 		VP8LDelete(a.vp8l_dec);
 	}
 	int status;
-	const int most = 1 + some(25);
-	AlphaReader *const r = alpha_open(copy, size, w, h, most, &status);
+	const int rows_most = 1 + some(25);
+	const uint32_t most = left_again(w, h);
+	uint32_t again = most;
+	AlphaReader *const r = alpha_open(copy, size, w, h, rows_most, &again, &status);
 	const long codes = codes_read;
 	for (int y = 0, count; !status && y < h; y += count) {
-		count = 1 + some(smaller(most, h - y));
+		count = 1 + some(smaller(rows_most, h - y));
 		const uint8_t *const rows = alpha_rows(r, count);
 		status = rows ? 0 : 422;
 		if (rows)
@@ -221,11 +235,11 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 	if (r && r->packed)
 		styles[r->packed->main->style]++;
 	alpha_close(r);
-	const long again = codes_read - codes;
+	const long twice = codes_read - codes;
 	Need need = { 0, 0 };
 	if (size > 1 && (*copy & 3) == 1)
-		need = needed(copy + 1, size - 1, w, h, VP8L_GREEN);
-	if (!too_large(name, &need, status, again) && !cut)
+		need = needed(copy + 1, size - 1, w, h, VP8L_GREEN, most);
+	if (!too_large(name, &need, status, twice, most - again) && !cut)
 		compare(name, w, h, good, status, expected, got, 1, whole);
 	free(expected);
 	free(got);

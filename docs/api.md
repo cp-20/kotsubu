@@ -258,10 +258,12 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
   per pixel. It isn't for JPEG data with separate strips or tiles for each
   sample.
 - The guarantee for lossless WebP, also as a frame or as alpha, depends on how many groups of
-  prefix codes a picture has. Up to 320 different groups are always fine. With more, no row
-  of tiles can have more than 320 different ones, and the numbers for all rows can add up to
-  4096, and one more for each 1024 pixels. If several pixels are packed into one, only those
-  count. The encoder of libwebp stays far below that.
+  prefix codes a picture has. Up to 320 different groups are always fine. With more, count the
+  different groups in each row of tiles. No row can have more than 320, and all rows of all such
+  pictures in the file together can have up to 4096, and one more for each 1024 pixels. For that,
+  each frame has as many pixels as the whole canvas, even if it is smaller or packs several pixels
+  into one, and a still picture is a single frame. TIFF files with WebP data have the same limit for all
+  of their strips or tiles together. The encoder of libwebp stays far below that.
 - The guarantee for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. If there is not enough, only

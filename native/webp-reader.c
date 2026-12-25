@@ -156,10 +156,10 @@ webp_rows(WebpReader *r, int *count)
 /* ---- Pictures ---- */
 
 static int
-start_lossless(WebpReader *r, const uint8_t *data, size_t size)
+start_lossless(WebpReader *r, const uint8_t *data, size_t size, uint32_t *again)
 {
 	int status;
-	r->lossless = vp8l_open(data, size, r->w, r->h, VP8L_BGRA, &status);
+	r->lossless = vp8l_open(data, size, r->w, r->h, VP8L_BGRA, again, &status);
 	if (!status) {
 		r->rows = r->lossless->rows;
 		r->stride = (int) r->lossless->stride;
@@ -169,12 +169,12 @@ start_lossless(WebpReader *r, const uint8_t *data, size_t size)
 }
 
 static int
-start_lossy(WebpReader *r, const WebpPicture *p)
+start_lossy(WebpReader *r, const WebpPicture *p, uint32_t *again)
 {
 	int status = 0;
 	r->stride = 4 * r->w;
 	r->room = WEBP_MOST_ROWS;
-	r->alpha = ALPHA_PICTURE(p) ? alpha_open(r->file + p->alpha.at, p->alpha.size, r->w, r->h, WEBP_MOST_ROWS, &status) : NULL;
+	r->alpha = ALPHA_PICTURE(p) ? alpha_open(r->file + p->alpha.at, p->alpha.size, r->w, r->h, WEBP_MOST_ROWS, again, &status) : NULL;
 	if (status)
 		return status;
 	r->rows = malloc((size_t) WEBP_MOST_ROWS * r->stride);
@@ -189,7 +189,7 @@ start_lossy(WebpReader *r, const WebpPicture *p)
 }
 
 int
-webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p)
+webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p, uint32_t *again)
 {
 	r->file = file;
 	r->size = size;
@@ -198,7 +198,7 @@ webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p
 	r->y = 0;
 	r->rows = NULL;
 	r->lossless = NULL;
-	const int status = LOSSLESS_PICTURE(p) ? start_lossless(r, file + p->data.at, p->data.size) : start_lossy(r, p);
+	const int status = LOSSLESS_PICTURE(p) ? start_lossless(r, file + p->data.at, p->data.size, again) : start_lossy(r, p, again);
 	r->open = !status;
 	return status;
 }

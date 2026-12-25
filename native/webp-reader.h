@@ -52,14 +52,15 @@ typedef struct {
 #define KIND_RIGHT(p, file) 1
 #endif
 
-/* Start with a picture in a file, which has to stay until the end. Returns 0, or 413 or
- * 422, and then there is nothing to finish.
+/* Start with a picture in a file, which has to stay until the end. All pictures of a file
+ * share `again`, which starts with most_again(). Returns 0, or 413 or 422, and then there
+ * is nothing to finish.
  * Proof: cases FOR_KIND:4 */
-int webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p)
+int webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p, uint32_t *again)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(p, sizeof(*p)) && PICTURE(*p, size) && p->w <= VP8L_MOST_SIDE && p->h <= VP8L_MOST_SIDE)
-	needs(size <= 1 << 28 && object(file, size) && KIND_RIGHT(*p, file))
-	writes(*r, heap)
+	needs(size <= 1 << 28 && object(file, size) && KIND_RIGHT(*p, file) && object(again, sizeof(uint32_t)))
+	writes(*r, *again, heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(points(r->file, file) && r->size == size && r->w == p->w && r->h == p->h && r->y == 0)
 	gives(returned ? missing(r->rows) : WEBP_OPEN(r))

@@ -104,12 +104,13 @@ typedef struct {
 	(r)->main->groups.slot, (r)->main->groups.group, (r)->main->pixels, (r)->main->segments)
 
 /* Start with the data of a picture. The status becomes 0, or 413 or 422 together
- * with NULL. The data has to stay until the end. */
-Vp8lReader *vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *status)
+ * with NULL. The data has to stay until the end. All pictures of a file share `again`,
+ * which starts with most_again(). */
+Vp8lReader *vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
 PROMISE(
-	needs(size <= 1 << 28 && object(data, size) && object(status, sizeof(int)))
+	needs(size <= 1 << 28 && object(data, size) && object(again, sizeof(uint32_t)) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (kind == VP8L_BGRA || kind == VP8L_GREEN))
-	writes(*status, heap)
+	writes(*again, *status, heap)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(*status ? missing(returned) : object(returned, sizeof(Vp8lReader)))
 	VP8L_READER(gives, returned, !*status, VP8L_GIVEN(returned, data, size))

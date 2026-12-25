@@ -138,7 +138,8 @@ static int
 read_all(File f, const WebpPicture *p, Taken *t)
 {
 	WebpReader r;
-	int count, status = webp_start(&r, f.data, f.size, p);
+	uint32_t again = most_again(1 << 28, 1);
+	int count, status = webp_start(&r, f.data, f.size, p, &again);
 	if (status)
 		return status;
 	while (!status && r.y < r.h) {

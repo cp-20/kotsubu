@@ -496,7 +496,7 @@ async function testGroups() {
     add("320 groups in a line", true, 320, 1, x => x);
     const wide = add("1000 groups in a line", false, 1000, 1, x => x);
     add("1000 groups in 4 lines", true, 250, 4, (x, y) => 250 * y + x);
-    add("300 of 900 groups in each of 13 lines", true, 300, 13, (x, y) => (300 * y + x) % 900);
+    const some = add("300 of 900 groups in each of 13 lines", true, 300, 13, (x, y) => (300 * y + x) % 900);
     const long = add("300 of 900 groups in each of 16 lines", false, 300, 16, (x, y) => (300 * y + x) % 900);
     add("320 groups in each of 16 lines", true, 320, 16, x => x);
     for (const [name, size] of [["in alpha", wide], ["in many lines of alpha", long]]) {
@@ -505,6 +505,9 @@ async function testGroups() {
     }
     const [w, h] = wide, frame = [chunk("VP8L", withGroups(...wide).data)];
     cases.push({ name: "in a frame", small: false, file: riff(vp8x(animation, w, h), anim(), anmf([0, 0, w, h], 40, 0, lossless(solid(w, h, 1, 2, 3, 255))), anmf([0, 0, w, h], 40, 0, ...frame)) });
+    // All pictures of a file count together.
+    const [w2, h2] = some, first = chunk("ALPH", Buffer.concat([Buffer.of(1), alphaWithGroups(...some)]));
+    cases.push({ name: "in two frames together", small: false, file: riff(vp8x(animation | alpha, w2, h2), anim(), anmf([0, 0, w2, h2], 40, 0, first, await lossy(w2, h2)), anmf([0, 0, w2, h2], 40, 0, chunk("VP8L", withGroups(...some).data))) });
     // Without the flag for animations, a frame doesn't matter.
     const simple = solid(w, h, 1, 2, 3, 255);
     cases.push({ name: "in a frame that isn't shown", small: true, picture: simple, file: riff(vp8x(0, w, h), anmf([0, 0, w, h], 40, 0, ...frame), lossless(simple)) });

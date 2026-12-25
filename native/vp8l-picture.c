@@ -275,20 +275,20 @@ PROMISE(
 	return used;
 }
 
-/* Are there enough slots for the groups of each line of tiles? If codes have to be read again,
- * this may only happen so many times in the whole picture. Each line does it once at most for
- * each of its groups. No picture from the encoder of libwebp has more than 2,600 tiles. */
-#define MOST_AGAIN(p) (4096 + (p)->all / 1024)
-/* So many always have a slot. */
+/* So many groups always have a slot. */
 enum { FEW_GROUPS = 320 };
+
+/* Are there enough slots for the groups of each line of tiles? If codes have to be read again,
+ * this may only happen `*again` times. Each line does it once at most for each of its groups.
+ * No picture from the encoder of libwebp has more than 2,600 tiles. */
 /* Proof: any-loads */
 static int
-groups_fit(const Vp8lPicture *p)
+groups_fit(const Vp8lPicture *p, uint32_t *again)
 PROMISE(
-	needs(object(p, sizeof(Vp8lPicture)))
+	needs(object(p, sizeof(Vp8lPicture)) && object(again, sizeof(uint32_t)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(whole(p->groups.group))
+	writes(*again, whole(p->groups.group))
 )
 {
 	const Groups *const g = &p->groups;
@@ -317,9 +317,10 @@ PROMISE(
 		*last = line;
 		some += other;
 		all += other;
-		if (some > g->slots || all > MOST_AGAIN(p))
+		if (some > g->slots || all > *again)
 			return 0;
 	}
+	*again -= all;
 	/* The first groups are there. */
 	for (int i = 0; i < g->count; i++)
 	COUNTS(i, g->count, whole(g->group))
@@ -332,9 +333,10 @@ PROMISE(
 #define WORTH_TABLES 256
 #endif
 static int
-worth_loop(const Vp8lPicture *p)
+worth_loop(const Vp8lPicture *p, uint32_t again)
 {
-	return p->all / WORTH_TABLES >= (p->groups.count <= FEW_GROUPS ? (uint32_t) p->groups.count : MOST_AGAIN(p));
+	const uint32_t count = p->groups.count;
+	return p->all / WORTH_TABLES >= (count <= FEW_GROUPS ? count : count + again);
 }
 
 /* A group has other colors than the style allows. */
@@ -381,16 +383,17 @@ PROMISE(
 }
 
 /* Read all groups. The first one that a tile has tells which loop is likely the right one,
- * if there may be one. */
+ * if there may be one. `again` is like for open_main_picture(). */
 static int
-read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops)
+read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops, uint32_t *again)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
+	needs(object(again, sizeof(uint32_t)))
 	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16 && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	needs(p->groups.tables == NULL && p->groups.slot == NULL && p->groups.group == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(b->at, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
+	writes(b->at, *again, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
 		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group); p->groups.index != NULL: whole(p->groups.index))
 	gives(returned == 0 || returned == 413 || returned == 422)
@@ -436,7 +439,7 @@ PROMISE(
 	p->plain = plain;
 	p->constant = constant_of(codes);
 	const uint32_t next = b->at;
-	loops &= worth_loop(p);
+	loops &= worth_loop(p, *again);
 	const Style style = p->cache_bits ? COLORS_AND_CACHE : WHOLE_COLORS, green = p->cache_bits ? GREEN_AND_CACHE : ONLY_GREEN;
 	status = 413;
 	if (!reserve_tables(p, !loops ? SIMPLE : only_green(codes) ? green : style))
@@ -453,7 +456,7 @@ PROMISE(
 		if (status == OTHER_STYLE)
 			status = 422;
 	}
-	if (!status && !groups_fit(p))
+	if (!status && !groups_fit(p, again))
 		status = 413;
 done:
 	free(numbers);
@@ -851,11 +854,12 @@ uint32_t *
 read_small_picture(Vp8lBits *b, int w, int h, int *status)
 {
 	Vp8lPicture p = { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	uint32_t none = 0;
 	p.groups.across = 1;
 	p.room = p.all;
 	*status = open_cache(b, &p);
 	if (!*status)
-		*status = read_groups(b, &p, 1, 0);
+		*status = read_groups(b, &p, 1, 0, &none);
 	if (!*status && !(p.pixels = malloc(4 * (size_t) p.room + BYTES_BEHIND)))
 		*status = 413;
 	if (!*status && !read_simple(b, &p, p.all))
@@ -905,7 +909,7 @@ PROMISE(
 }
 
 int
-open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors)
+open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, uint32_t *again)
 {
 	*p = (Vp8lPicture) { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
 	p->groups.across = 1;
@@ -917,7 +921,7 @@ open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors)
 	if (!status && take_bits(b, 1))
 		count = read_tiles(b, p, &status);
 	if (!status)
-		status = read_groups(b, p, count, 1);
+		status = read_groups(b, p, count, 1, again);
 	/* No distance is larger than a lap. Behind it, there is always room for the
 	 * next rows and for a copy, which the next lap may copy again. */
 	const uint32_t lap = 1 << 20, room = lap + 4 * LONGEST_COPY + PICTURE_ROWS * w;

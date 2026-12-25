@@ -233,9 +233,9 @@ namespace Groups
 /-- A number with its count of bits -/
 def low : Nat × Nat → List Nat | (value, count) => (List.range count).map fun k => value / 2 ^ k % 2
 
-/-- A picture with 1284 × 4 pixels, from these numbers behind its header. -/
-def picture (numbers : List (Nat × Nat)) : List Nat :=
-  Png.packed ([(0x2f, 8), (1283, 14), (3, 14), (0, 4)] ++ numbers |>.flatMap low)
+/-- A picture with 1284 × 4 pixels, or more rows, from these numbers behind its header. -/
+def picture (numbers : List (Nat × Nat)) (h : Nat := 4) : List Nat :=
+  Png.packed ([(0x2f, 8), (1283, 14), (h - 1, 14), (0, 4)] ++ numbers |>.flatMap low)
 
 /-- A prefix code with a single symbol, 0 -/
 def zero : List (Nat × Nat) := [(1, 1), (0, 3)]
@@ -243,14 +243,19 @@ def zero : List (Nat × Nat) := [(1, 1), (0, 3)]
 /-- All pixels are transparent and have the same group. -/
 def one : List Nat := picture ([(0, 3)] ++ (List.replicate 5 zero).flatten)
 
-/-- Each square with 4 × 4 pixels has another one of 321 groups. The codes of the groups are missing. Green has codes with
+/-- The squares with 4 × 4 pixels have these groups. The codes of the groups are missing. Green has codes with
     8 bits for all colors: first come the lengths of the codes for the lengths 0 and 8, and then all lengths.
     Red has the symbols 0 and 1. -/
-def many : List Nat := picture (
+def squares (groups : List Nat) : List Nat := picture (h := 4 * (groups.length / 321)) (
   [(0, 1), (0, 1), (1, 1), (0, 3), (0, 1)] ++
   [(0, 1), (8, 4), (0, 6), (1, 3), (0, 24), (1, 3), (0, 1)] ++ List.replicate 256 (1, 1) ++ List.replicate 24 (0, 1) ++
   [(1, 1), (1, 1), (0, 1), (0, 1), (1, 8)] ++ zero ++ zero ++ zero ++
-  ((List.range 321).flatMap fun i => [(i % 256, 8), (i / 256, 1)]))
+  (groups.flatMap fun i => [(i % 256, 8), (i / 256, 1)]))
+
+/-- Each square in a single line has another group. -/
+def many : List Nat := squares (List.range 321)
+/-- There are as many groups, but 200 in one line and 121 in the other. -/
+def divided : List Nat := squares ((List.range 321).map (· % 200) ++ (List.range 321).map (200 + · % 121))
 
 /-- A file with this flag for animations -/
 def file (flags : Nat) (chunks : List Nat) : File :=
@@ -259,8 +264,12 @@ def frame (picture : List Nat) : List Nat :=
   Webp.chunk "ANMF" ([0, 0, 0, 0, 0, 0, 1283 % 256, 1283 / 256, 0, 3, 0, 0, 10, 0, 0, 0] ++ Webp.chunk "VP8L" picture)
 def isSure (file : File) : Bool := (readWebp file).toOption.any (Request.sure { file })
 
-#guard hasManyGroups (Webp.riff (Webp.chunk "VP8L" many)) false
-#guard hasManyGroups (file 2 (frame many)) true
+#guard hasManyGroups (Webp.riff (Webp.chunk "VP8L" many)) false 5136
+#guard hasManyGroups (file 2 (frame many)) true 5136
+-- All frames count together: these add 321 each, and may have 10 more for their pixels.
+#guard Webp.groupsOfLines [{ fourCC := ascii "VP8L", payload := bytes divided }] = [200, 121]
+#guard !hasManyGroups (file 2 (List.replicate 13 (frame divided)).flatten) true (13 * 1284 * 8)
+#guard hasManyGroups (file 2 (List.replicate 14 (frame divided)).flatten) true (14 * 1284 * 8)
 -- Without the flag, the frame doesn't matter.
 #guard isSure (file 0 (Webp.chunk "VP8L" one)) && isSure (file 0 (frame many ++ Webp.chunk "VP8L" one))
 

@@ -37,6 +37,7 @@ typedef struct {
 	struct {
 		WebpFile file;
 		int alone;               /* There is nothing around the last frame. */
+		uint32_t again;          /* how many groups of codes the other frames may read again */
 	} webp;
 	struct {
 		size_t kept[KEPT];       /* where some other chunks are, in front of all data */

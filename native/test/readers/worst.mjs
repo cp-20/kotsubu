@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { convert, metadata } from "../../../dist/lite-node.mjs";
 import { check, finish } from "./programs.mjs";
 import { chance } from "./sources.mjs";
-import { blocksForBytes, clearedPixels, framesWithGroups, groupsOfCodes, manyScans, restarts, sharedData, sharedTables, shortRuns, smallFrames } from "./writers/worst.mjs";
+import { blocksForBytes, clearedPixels, framesWithGroups, framesWithLargeCodes, groupsOfCodes, manyScans, restarts, sharedData, sharedTables, shortRuns, smallFrames, tilesWithGroups } from "./writers/worst.mjs";
 
 const largest = process.argv[2] === "--largest", names = process.argv.slice(largest ? 3 : 2);
 const size = (usual, large) => largest ? large : usual;
@@ -17,7 +17,8 @@ const files = {
     // Each one of 444 groups is in the first lines, and then two of them take turns.
     "webp: two of many groups in turns": [() => groupsOfCodes(1024, 1024, (x, y) => y < 2 ? (256 * y + x) % 444 : y % 25 + 419 * (x & 1))],
     "webp: 250 other groups in each line": [() => groupsOfCodes(1000, 1000, (x, y) => (250 * y + x) % 750), limit],
-    "webp: frames with other groups in each line": [() => framesWithGroups(size(50, 690))],
+    "webp: frames with other groups in each line": [() => framesWithGroups(3), limit],
+    "webp: frames with large codes": [() => framesWithLargeCodes(...size([100, 5], [1000, 280]))],
     "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
     "png: a block for each byte": [() => blocksForBytes(size(100, 700))],
     "png: noise": [() => noise(size(512, 1600)).png({ compressionLevel: 1 }).toBuffer()],
@@ -28,6 +29,7 @@ const files = {
     "tiff: strips that share as much as they may": [() => largest ? sharedData("lzw", 1, 4, 8200000) : sharedData("lzw", 1, 8192, 160)],
     "tiff: strips that share too much": [() => sharedData("lzw", 1, 8192, 1000), limit],
     "tiff: tiles that share too much": [() => sharedData("packbits", 1024, 1024, 10000, 16), limit],
+    "tiff: tiles that are WebP files with many groups": [() => tilesWithGroups(3), limit],
     "tiff: tiles that share tables": [() => sharedTables(1000, 3500)],
     "tiff: tiles that share large tables": [() => sharedTables(1000, 200000), limit],
     "tiff: small tiles with JPEG data": [() => noise(size(512, 2048), 1).tiff({ compression: "jpeg", quality: 50, tile: true, tileWidth: 16, tileHeight: 16 }).toBuffer()],

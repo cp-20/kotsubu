@@ -24,7 +24,7 @@ PROMISE(
 }
 
 AlphaReader *
-alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, int *status)
+alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, uint32_t *again, int *status)
 {
 	*status = 422;
 	/* The method, the filter, and four bits that don't matter */
@@ -46,7 +46,7 @@ alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, int *s
 			*status = 0;
 			return a;
 		}
-		a->packed = vp8l_open(data + 1, size - 1, w, h, VP8L_GREEN, status);
+		a->packed = vp8l_open(data + 1, size - 1, w, h, VP8L_GREEN, again, status);
 		if (!*status)
 			return a;
 	}

@@ -35,6 +35,7 @@ typedef struct {
 
 	int first;                     /* the row of the picture which is the first one there */
 	int x, y, end;                 /* the next row of a part from the WebP reader, and the last one */
+	uint32_t again;                /* how many groups of codes the other parts from there may read again */
 } Reader;
 
 /* ---- Promises ---- */
@@ -352,13 +353,13 @@ PROMISE(
 	needs(size <= 1 << 28 && object(in, size) && object(picture, sizeof(WebpPicture)) && PICTURE(*picture, size) && picture->w == r->t->part_w)
 	needs(picture->w <= VP8L_MOST_SIDE && picture->h <= VP8L_MOST_SIDE)
 	writes(ZLIB_TABLES)
-	writes(r->first, r->y, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(r->first, r->y, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(WEBP_PART(r, r->t) && FILTER_KEEPS(r) && (r->t->columns == 1 || r->first == before(r->first)))
 )
 {
 	WebpReader webp;
-	const int status = webp_start(&webp, in, size, picture);
+	const int status = webp_start(&webp, in, size, picture, &r->again);
 	if (status)
 		return status;
 	while (webp.open && webp.y < webp.h)
@@ -386,7 +387,7 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(PART_PLACE(r, r->t, rows, x, y))
 	writes(ZLIB_TABLES)
-	writes(r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(FILTER_KEEPS(r) && (returned || PART_DONE(r, r->t, y + rows)) && (r->t->columns == 1 || r->first == before(r->first)))
 )
@@ -528,7 +529,7 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(PART_PLACE(r, r->t, rows, x, y))
 	writes(ZLIB_TABLES)
-	writes(r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(FILTER_KEEPS(r) && (returned || PART_DONE(r, r->t, y + rows)) && (r->t->columns == 1 || r->first == before(r->first)))
 )
@@ -550,7 +551,7 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(PART_PLACE(r, r->t, rows, 0, y))
 	writes(ZLIB_TABLES)
-	writes(*part, r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(*part, r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(FILTER_KEEPS(r) && (returned || PART_DONE(r, r->t, y + rows)) && (r->t->columns == 1 || r->first == before(r->first)))
 )
@@ -558,7 +559,7 @@ PROMISE(
 	const Tiff *const t = r->t;
 	for (int x = 0; x < t->w; x += t->part_w)
 	LOOP(
-		writes(x, *part, r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+		writes(x, *part, r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 		keeps(ZLIB_TABLES_RIGHT && x >= 0 && x <= 1 << 21 && FILTER_KEEPS(r))
 		keeps(x == 0 || x >= t->part_w)
 		keeps(x == 0 || t->columns > 1 ? r->first == entered(r->first) : PART_DONE(r, t, y + rows))
@@ -582,7 +583,7 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(PART_PLACE(r, r->t, rows, 0, y) && r->first == (r->whole ? 0 : y))
 	writes(ZLIB_TABLES)
-	writes(*part, r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(*part, r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(FILTER_KEEPS(r) && (returned || r->first == (r->whole ? 0 : y + rows)))
 )
@@ -602,7 +603,7 @@ PROMISE(
 	with_reader(needs, r, r->t)
 	needs(r->first == 0)
 	writes(ZLIB_TABLES)
-	writes(r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+	writes(r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
 )
 {
@@ -610,7 +611,7 @@ PROMISE(
 	uint32_t part = 0;
 	for (int y = 0; y < t->h;)
 	LOOP(
-		writes(y, part, r->first, r->x, r->y, r->end, heap, READER_CHANGES(r); RESULT_CHANGES(r))
+		writes(y, part, r->first, r->x, r->y, r->end, r->again, heap, READER_CHANGES(r); RESULT_CHANGES(r))
 		keeps(ZLIB_TABLES_RIGHT && y >= 0 && y <= t->h && r->first == (r->whole ? 0 : y) && FILTER_KEEPS(r))
 		lessens(t->h - y)
 	)
@@ -797,7 +798,7 @@ PROMISE(
 	Reader *const r = malloc(sizeof(Reader));
 	if (!r)
 		return 413;
-	*r = (Reader) { .t = t, .pixels = malloc(sizeof(TiffPixels)) };
+	*r = (Reader) { .t = t, .pixels = malloc(sizeof(TiffPixels)), .again = most_again(product(t->h, t->w), 1) };
 	int status = r->pixels ? tiff_pixels_start(r->pixels, t) : 413;
 	(void) product(TIFF_WIDTH(t), t->planar ? tiff_used(t) : 1);
 	if (!status && !(status = start_canvas(r, img)) && !(status = start_memory(r)))

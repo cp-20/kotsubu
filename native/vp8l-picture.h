@@ -136,14 +136,25 @@ PROMISE(
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
 );
 
+/* How many groups may be read again for all pictures of a file together, with so many pixels in all
+ * of its frames? This is the rule in native/proofs/Spec/Limits.lean. */
+INLINE uint32_t
+most_again(uint32_t pixels, int frames)
+PROMISE(needs(pixels <= 1 << 28 && frames >= 1 && frames <= 1000) writes() gives(returned <= 1 << 28))
+{
+	return 4096 + (uint32_t) ((uint64_t) pixels * frames / 1024);
+}
+
 /* Read everything in front of the pixels of the large picture. With `colors`, the codes
- * can get these instead of their numbers. Then they belong to the picture. Returns 0,
- * or 413 or 422, and the picture has no memory then. */
-int open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors)
+ * can get these instead of their numbers. Then they belong to the picture. `again` is how
+ * many groups may be read again, and becomes what is left of it. Returns 0, or 413 or 422,
+ * and the picture has no memory then. */
+int open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, uint32_t *again)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
-	writes(b->at, *p, heap)
+	needs(object(again, sizeof(uint32_t)))
+	writes(b->at, *p, *again, heap)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
 	PICTURE_RIGHT(gives, p, !returned)

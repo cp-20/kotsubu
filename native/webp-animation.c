@@ -24,6 +24,7 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	a->background = f->background;
 	if (!acceptable(a->w, a->h, MOST_CANVAS))
 		return 413;
+	a->webp.again = most_again(product(a->h, a->w), a->frames < MOST_FRAMES ? a->frames : MOST_FRAMES);
 	if (f->exif.at)
 		a->orientation = exif_orientation(data + f->exif.at, f->exif.size);
 	if (f->profile.at) {
@@ -84,15 +85,15 @@ PROMISE(
 
 /* Draw a frame. The result is 0, 413 or 422. */
 static int
-draw_webp(const Animation *a, const WebpFrame *f, int blend)
+draw_webp(Animation *a, const WebpFrame *f, int blend)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
-	writes(whole(a->canvas), heap)
+	writes(whole(a->canvas), a->webp.again, heap)
 )
 {
 	WebpReader r;
-	const int status = webp_start(&r, a->data, a->size, &f->picture);
+	const int status = webp_start(&r, a->data, a->size, &f->picture, &a->webp.again);
 	if (status)
 		return status;
 	while (r.open && r.y < r.h)

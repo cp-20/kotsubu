@@ -310,7 +310,7 @@ PROMISE(
 
 /* Proof: unwind vp8l_open.0:6 */
 Vp8lReader *
-vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *status)
+vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
 {
 	Vp8lReader *const r = calloc(1, sizeof(*r));
 	Vp8lPicture *const main = calloc(1, sizeof(*main));
@@ -344,7 +344,7 @@ vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, int *st
 	 * colors instead of their numbers. */
 	uint32_t *const colors = kind == VP8L_GREEN && table && !*status && !r->transforms[0].shift ? r->transforms[0].data : NULL;
 	if (!*status)
-		*status = open_main_picture(&r->bits, main, narrow, h, colors);
+		*status = open_main_picture(&r->bits, main, narrow, h, colors, again);
 	if (!*status && main->colors) {
 		r->transforms[0].data = NULL;
 		r->count = 0;

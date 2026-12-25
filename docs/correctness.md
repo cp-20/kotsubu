@@ -225,7 +225,7 @@ together. All numbers are CPU time on one core of a server. A Worker can be slow
 | PNG | 7 ns, photos 18 ns | 50 ns, noise | 140 ns, a block of its own for each byte | 1.2 s |
 | GIF | 7 ns | 32 ns | 42 ns, a new table for each pixel | 0.35 s |
 | Lossy WebP | 20 ns | 130 ns, noise | 50 ns | 0.35 s, 12 megapixels |
-| Lossless WebP | 7 ns | 100 ns, frames with 720 groups of codes | 530 ns, the same | 4.0 s, 690 frames |
+| Lossless WebP | 7 ns | 90 ns, frames whose tables are built again as often as allowed | 1000 ns, the same, and more frames with 320 groups of codes | 8 s, 1000 frames |
 | TIFF | 13 ns | 170 ns, tiles of 16 × 16 pixels with JPEG data | 40 ns, strips that share data | 0.3 s |
 | BMP | | 15 ns | 8 ns | 0.06 s |
 

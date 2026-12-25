@@ -24,11 +24,52 @@ export function groupsOfCodes(w, h, group, cache = 11) {
     return riff(chunk("VP8L", bits.bytes()));
 }
 
-// An animation whose frames have 720 groups. A program doesn't have room for the tables of all of them, and each line of tiles
-// needs 256 others.
+// A picture with 720 groups. A program doesn't have room for the tables of all of them, and each line of tiles needs 256 others.
+const manyGroups = () => chunk("VP8L", withGroups(1024, 64, many(4096, i => i % 720)).data);
+
 export function framesWithGroups(count) {
-    const frame = chunk("VP8L", withGroups(1024, 64, many(4096, i => i % 720)).data);
+    const frame = manyGroups();
     return riff(vp8x(flags.animation, 1024, 64), anim(), ...many(count, () => anmf([0, 0, 1024, 64], 20, 0, frame)));
+}
+
+// Each tile is the same WebP file.
+export function tilesWithGroups(count) {
+    const file = riff(manyGroups()), shared = n => many(count, () => n);
+    return tiffFile(file, [[256, 1024], [257, 64 * count], [258, 8, 8, 8, 8], [259, 50001], [262, 2], [277, 4], [322, 1024], [323, 64], [324, ...shared(8)], [325, ...shared(file.length)], [338, 2]]);
+}
+
+// A code with 2^length codewords of the same length for the first symbols. It takes less than 10 bytes: there is only one length, so
+// nothing has to say which one a symbol has.
+function sameLengths(length) {
+    const order = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12], count = order.indexOf(length) + 1, half = length + 1 >> 1;
+    return [[0, 1], [count - 4, 4], ...many(count, i => [Number(i === count - 1), 3]), [1, 1], [half - 1, 3], [2 ** length - 2, 2 * half]];
+}
+
+// A picture whose tiles of 4 × 4 pixels take turns with so many groups of codes. Their tables are as large as possible.
+function largeCodes(w, h, groups) {
+    const bits = new Bits(), write = numbers => numbers.forEach(some => bits.put(...some)), byte = new Code(many(256, i => [i, 8]));
+    write([[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 4], [0, 1], [1, 1], [11, 4], [1, 1], [0, 3], [0, 1]]);
+    write([...sameLengths(8), ...sameLengths(8), ...only(0), ...only(0), ...only(0)]);
+    for (let i = 0; i < w * h / 16; i++) [i % groups & 255, i % groups >> 8].forEach(symbol => byte.put(bits, symbol));
+    const one = [...sameLengths(11), ...sameLengths(8), ...sameLengths(8), ...sameLengths(8), ...only(0)], green = new Code(many(2048, i => [i, 11]));
+    for (let i = 0; i < groups; i++) write(one);
+    for (let x = 0; x < w; x++) [green, byte, byte, byte].forEach((code, i) => code.put(bits, i === 3 ? 255 : 0));
+    // A line of tiles starts with a copy of the pixels above. 259 is one of 4 pixels, and 278 one of 2049 to 3072.
+    for (let y = 0; y < h; y += 4) {
+        if (y) for (let x = 0; x < w; x += 4) green.put(bits, 259);
+        green.put(bits, 278);
+        bits.put(1023, 10);
+    }
+    return chunk("VP8L", bits.bytes());
+}
+
+// An animation that builds as many tables again as it may: each line of tiles in its first frames needs other ones. Some more
+// frames have as many groups as a program can keep, and the rest only adds pixels.
+export function framesWithLargeCodes(count, more) {
+    const w = 1024, h = 64, again = largeCodes(w, h, 500), kept = largeCodes(w, h, 320), bits = new Bits();
+    [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 4], [0, 3], ...many(5, () => only(0)).flat()].forEach(some => bits.put(...some));
+    const empty = chunk("VP8L", bits.bytes()), first = Math.floor((4096 + count * w * h / 1024) / (w * h / 16));
+    return riff(vp8x(flags.animation, w, h), anim(), ...many(count, i => anmf([0, 0, w, h], 20, 0, i < first ? again : i < first + more ? kept : empty)));
 }
 
 /* ---- PNG ---- */

@@ -15,54 +15,64 @@ def different (numbers : List Nat) : Nat :=
   let sorted := numbers.mergeSort
   min 1 sorted.length + (sorted.zip (sorted.drop 1)).countP fun (a, b) => a ≠ b
 
-/-- The squares of a picture with w · h pixels have codes from these groups. Does a program need
-    too much memory for all of their tables, and too much time to build them again and again?
+/-- The squares of a picture have codes from these groups. How many different ones are in each
+    line, if they count at all?
 
-    A program that keeps 320 groups builds each one at most once for a line of squares. So these
-    are the pictures where one line has more groups than that, or where all lines together have
-    very many. libwebp never writes more than 2,600 squares, and 87 groups are the most that we
-    have seen for a photo or a screenshot. -/
-def manyGroups (w h : Nat) (groups : Grid Nat) : Bool :=
-  let lines := (List.range groups.h).map fun y => different ((List.range groups.w).map fun x => groups.at x y)
-  320 < different groups.values.toList && (lines.any (320 < ·) || 4096 + w * h / 1024 < lines.sum)
+    A program that keeps the tables of 320 groups builds each one at most once for a line of
+    squares. So it builds none again and again for a picture that has no more than that. libwebp
+    never writes more than 2,600 squares. The most groups that we have seen are 87 for a photo or
+    a screenshot, and 15 for a frame of an animation, among 13,702 frames of 80 recordings. -/
+def groupsOfLines (groups : Grid Nat) : List Nat :=
+  if different groups.values.toList ≤ 320 then [] else
+    (List.range groups.h).map fun y => different ((List.range groups.w).map fun x => groups.at x y)
+
+/-- These are the lines of all pictures in a file, and all of its frames together have so many
+    pixels, each one as many as the whole canvas. Does a program need too much memory for the
+    tables of one line, or too much time to build tables again and again? A still picture is the
+    case with a single frame. -/
+def manyGroups (pixels : Nat) (lines : List Nat) : Bool :=
+  lines.any (320 < ·) || 4096 + pixels / 1024 < lines.sum
 
 #guard different [] = 0 && different [7] = 1 && different [3, 1, 3, 2, 1] = 3
 -- 320 groups in a line are fine, and 321 are too many.
-#guard !manyGroups 1280 4 (.make 320 1 fun x _ => x) && manyGroups 1284 4 (.make 321 1 fun x _ => x)
+#guard !manyGroups 5120 (groupsOfLines (.make 320 1 fun x _ => x)) && manyGroups 5136 (groupsOfLines (.make 321 1 fun x _ => x))
 -- As many as one likes can be in different lines, up to 4096 and one for each 1024 pixels.
-#guard !manyGroups 1024 64 (.make 256 16 fun x y => y * 256 + x)
-#guard !manyGroups 1024 64 (.make 256 16 fun x y => (y * 256 + x) % 400)
-#guard manyGroups 1024 68 (.make 256 17 fun x y => (y * 256 + x) % 400)
-#guard !manyGroups 1024 68 (.make 256 17 fun x y => (y * 256 + x) % 300)
+#guard groupsOfLines (.make 256 16 fun x y => (y * 256 + x) % 400) = List.replicate 16 256
+#guard !manyGroups 65536 (List.replicate 16 256) && manyGroups 69632 (List.replicate 17 256)
+-- Pictures with 320 groups don't count.
+#guard groupsOfLines (.make 256 17 fun x y => (y * 256 + x) % 320) = []
+-- Frames with 1024 × 64 pixels add 64 to what they may have together, so only the first ones can have so many.
+#guard !manyGroups (2 * 65536) (List.replicate 16 256) && manyGroups (2 * 65536) (List.replicate 32 256)
 
-/-- The same for a lossless picture in a file. The width is that behind all transforms. -/
-def readManyGroups (w h : Nat) : Vp8l.Bits Bool := do
+/-- The same for a lossless picture in a file, from the place behind its size on -/
+def readGroupsOfLines (w h : Nat) : Vp8l.Bits (List Nat) := do
   let (_, inner) ← Vp8l.readTransforms h 5 [] w
   let _ ← Vp8l.readCacheInfo
-  let some (_, groups) ← Vp8l.readMetaPrefix inner h | return false
-  return manyGroups inner h groups
+  let some (_, groups) ← Vp8l.readMetaPrefix inner h | return []
+  return groupsOfLines groups
 
 /-- And for the picture in these chunks. Alpha has no size of its own. -/
-def Webp.manyGroups (chunks : List Webp.Chunk) : Bool :=
-  let yes (r : Read (Bool × Nat)) : Bool := match r with | .ok (many, _) => many | .error _ => false
+def Webp.groupsOfLines (chunks : List Webp.Chunk) : List Nat :=
+  let found (r : Read (List Nat × Nat)) : List Nat := match r with | .ok (lines, _) => lines | .error _ => []
   let find (name : String) := (chunks.find? (·.is name)).map (·.payload)
-  let whole := (find "VP8L").any fun f => yes (do
+  let whole := (find "VP8L").map fun f => found (do
     let w := (← lowBits f 8 14) + 1
     let h := (← lowBits f 22 14) + 1
-    readManyGroups w h f 40)
-  let alpha := (find "ALPH").any fun f => (find "VP8 ").any fun video => yes (do
-    if (← byte f 0) % 4 ≠ 1 then return (false, 0)
+    readGroupsOfLines w h f 40)
+  let alpha := (find "ALPH").bind fun f => (find "VP8 ").map fun video => found (do
+    if (← byte f 0) % 4 ≠ 1 then return ([], 0)
     -- RFC 6386, 9.1: 14 bits for each side
-    readManyGroups ((← little video 6 2) % 2 ^ 14) ((← little video 8 2) % 2 ^ 14) f 8)
-  whole || alpha
+    readGroupsOfLines ((← little video 6 2) % 2 ^ 14) ((← little video 8 2) % 2 ^ 14) f 8)
+  whole.getD [] ++ alpha.getD []
 
-/-- And for all pictures in a WebP file -/
-def hasManyGroups (f : File) (animated : Bool) : Bool :=
+/-- And for all pictures in a WebP file together -/
+def hasManyGroups (f : File) (animated : Bool) (pixels : Nat) : Bool :=
   let within (f : File) (i : Nat) : List Webp.Chunk := (Webp.readChunks f f.size i).toOption.getD []
   let riff := (do part f 8 (← little f 4 4) : Read File).toOption.getD .empty
   let chunks := within riff 4
-  if animated then chunks.any fun c => c.is "ANMF" && Webp.manyGroups (within c.payload 16)
-  else Webp.manyGroups chunks
+  manyGroups pixels <|
+    if animated then (chunks.filter (·.is "ANMF")).flatMap fun c => Webp.groupsOfLines (within c.payload 16)
+    else Webp.groupsOfLines chunks
 
 /- ---- Sources ---- -/
 
@@ -107,7 +117,7 @@ def Request.within (r : Request) (kind : Kind) (w h frames pixels : Nat) : Bool 
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool :=
-  r.within m.kind m.w m.h m.steps.length m.sure && !(m.kind = .webp && hasManyGroups r.file m.animated)
+  r.within m.kind m.w m.h m.steps.length m.sure && !(m.kind = .webp && hasManyGroups r.file m.animated (m.w * m.h * m.steps.length))
 
 /-- May any of them read it? -/
 def Request.allowed (r : Request) (m : Movie) : Bool :=

@@ -61,14 +61,14 @@ typedef struct {
 
 #define ALPHA_RAW(a) object((a)->raw, PRODUCT((a)->h, (a)->w))
 
-/* Start with the data of a chunk. The status becomes 0, or 413 or 422 together with
+/* Start with the data of a chunk. `again` is like for vp8l_open(). The status becomes 0, or 413 or 422 together with
  * NULL. The data has to stay until the end.
  * Proof: cases FOR_RAW */
-AlphaReader *alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, int *status)
+AlphaReader *alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, uint32_t *again, int *status)
 PROMISE(
-	needs(size <= 1 << 28 && object(data, size) && object(status, sizeof(int)))
+	needs(size <= 1 << 28 && object(data, size) && object(again, sizeof(uint32_t)) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && most_rows >= 1 && most_rows <= ALPHA_MOST_ROWS && RAW_RIGHT(data, size))
-	writes(*status, heap)
+	writes(*again, *status, heap)
 	gives((*status == 0 && size >= 1) || *status == 413 || *status == 422)
 	gives(*status ? missing(returned) : object(returned, sizeof(AlphaReader)))
 	ALPHA_READER(gives, returned, !*status, points(returned->raw, data + 1) && PRODUCT(h, w) <= size - 1,
