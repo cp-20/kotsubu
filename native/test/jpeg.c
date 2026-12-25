@@ -173,9 +173,18 @@ start_errors(Errors *e)
 	e->manager.emit_message = hear;
 }
 
+/* The block that deep_sample_at() has looked at. The next file can have another one at its place. */
+static struct {
+	const JCOEF *block;
+	int n;
+	uint64_t shortened;
+	uint16_t samples[64];
+} transformed;
+
 static void
 drop_reference(Reference *r)
 {
+	transformed.block = NULL;
 	for (int i = 0; i < 4; i++)
 		free(r->component[i].blocks);
 	free(r->lossless);
@@ -482,21 +491,20 @@ see_plane(const Plane *p, const uint8_t *rows, size_t stride, int first, int end
 static int
 deep_sample_at(int i, int x, int y, int n)
 {
-	static struct { const JCOEF *block; int n; uint64_t shortened; uint16_t samples[64]; } last;
 	const JCOEF *const block = view.want->component[i].blocks + 64 * (y / n * view.want->component[i].w + x / n);
-	if (last.block != block || last.n != n || last.shortened != view.shortened[i]) {
+	if (transformed.block != block || transformed.n != n || transformed.shortened != view.shortened[i]) {
 		int16_t levels[64];
 		for (int k = 0; k < 64; k++)
 			levels[k % 8 * 8 + k / 8] = coefficient(i, block, k);
 		uint16_t steps[64];
 		for (int k = 0; k < 64; k++)
 			steps[k % 8 * 8 + k / 8] = view.want->component[i].quant[k];
-		last.block = block;
-		last.n = n;
-		last.shortened = view.shortened[i];
-		wide_samples(levels, steps, 8, n, view.want->most, last.samples);
+		transformed.block = block;
+		transformed.n = n;
+		transformed.shortened = view.shortened[i];
+		wide_samples(levels, steps, 8, n, view.want->most, transformed.samples);
 	}
-	return last.samples[x % n * n + y % n];
+	return transformed.samples[x % n * n + y % n];
 }
 
 /* The sample of component i for a pixel, in whole numbers. Those of colors with half as many
