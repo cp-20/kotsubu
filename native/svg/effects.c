@@ -1,7 +1,7 @@
 #include "effects.h"
 #include <math.h>
 #include <stdlib.h>
-#include <wasm_simd128.h>
+#include "../simd.h"
 
 static inline int
 least(int a, int b)
@@ -528,12 +528,12 @@ PROMISE(
 		IN_STEPS(x, 2, count, whole(to))
 		{
 			const uint32_t *p = from + x + radius;
-			v128_t sum = wasm_i16x8_q15mulr_sat(wasm_i16x8_shl(two_pixels(p), MORE_BITS), weights[0]);
+			v128_t sum = times(wasm_i16x8_shl(two_pixels(p), MORE_BITS), weights[0]);
 			for (int i = 1; i <= radius; i++)
 			COUNTS(i, radius + 1, sum)
 			{
 				const v128_t pair = wasm_i16x8_add(two_pixels(p - i), two_pixels(p + i));
-				sum = wasm_i16x8_add(sum, wasm_i16x8_q15mulr_sat(wasm_i16x8_shl(pair, MORE_BITS), weights[i]));
+				sum = wasm_i16x8_add(sum, times(wasm_i16x8_shl(pair, MORE_BITS), weights[i]));
 			}
 			wasm_v128_store(to + 8 * x, sum);
 		}
@@ -646,12 +646,12 @@ PROMISE(
 		COUNTS(k, 2, whole(sum))
 		{
 			const uint8_t *p = sums + 8 * x + 16 * k;
-			v128_t all = wasm_i16x8_q15mulr_sat(wasm_v128_load(p + starts[radius]), weights[0]);
+			v128_t all = times(wasm_v128_load(p + starts[radius]), weights[0]);
 			for (int i = 1; i <= radius; i++)
 			COUNTS(i, radius + 1, all)
 			{
 				const v128_t pair = wasm_i16x8_add(wasm_v128_load(p + starts[radius - i]), wasm_v128_load(p + starts[radius + i]));
-				all = wasm_i16x8_add(all, wasm_i16x8_q15mulr_sat(pair, weights[i]));
+				all = wasm_i16x8_add(all, times(pair, weights[i]));
 			}
 			sum[k] = wasm_u16x8_shr(wasm_i16x8_add(all, half), MORE_BITS);
 		}

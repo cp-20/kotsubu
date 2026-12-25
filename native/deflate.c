@@ -236,8 +236,8 @@ INLINE vec
 gains_of(const Costs *c, vec here)
 {
 	const vec last = SPLAT8(15), zero = wasm_i32x4_const_splat(0);
-	const vec a = wasm_i8x16_swizzle(c->by_first, wasm_u8x16_min(wasm_i8x16_abs(wasm_i8x16_sub(here, c->first)), last));
-	const vec b = wasm_i8x16_swizzle(c->by_second, wasm_u8x16_min(wasm_i8x16_abs(wasm_i8x16_sub(here, c->second)), last));
+	const vec a = pick(c->by_first, wasm_u8x16_min(wasm_i8x16_abs(wasm_i8x16_sub(here, c->first)), last));
+	const vec b = pick(c->by_second, wasm_u8x16_min(wasm_i8x16_abs(wasm_i8x16_sub(here, c->second)), last));
 	vec sum = wasm_u8x16_min(a, b);
 	sum = wasm_i8x16_add(sum, wasm_i8x16_shuffle(zero, sum, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30));
 	sum = wasm_i8x16_add(sum, wasm_i8x16_shuffle(zero, sum, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29));
@@ -666,9 +666,9 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 		IN_ORDER(c);
 		vec b = wasm_v128_load(p + lane), a = wasm_v128_load(p);
 		if (unit != 4) {
-			a = wasm_i8x16_swizzle(a, with.order);
-			b = wasm_i8x16_swizzle(b, with.order);
-			c = wasm_i8x16_swizzle(c, with.order);
+			a = pick(a, with.order);
+			b = pick(b, with.order);
+			c = pick(c, with.order);
 		}
 		const vec size = wasm_i8x16_abs(a), sizes = wasm_u8x16_max(size, wasm_i8x16_abs(b));
 		const vec two = wasm_i32x4_eq(wasm_u8x16_sub_sat(size, with.small), zero);
@@ -690,7 +690,7 @@ scan(Deflater *d, size_t at, size_t stop, const int unit)
 		/* The distance below, and 0 above it if the hash is the same */
 		const vec away = wasm_i16x8_sub(marks, old);
 		const uint32_t hits = wasm_i32x4_bitmask(wasm_i32x4_eq(wasm_u16x8_sub_sat(away, limit), zero));
-		wasm_v128_store(to, wasm_i8x16_swizzle(wasm_i16x8_shuffle(away, wasm_i32x4_shl(places, 16), 0, 9, 2, 11, 4, 13, 6, 15), wasm_v128_load(together[hits])));
+		wasm_v128_store(to, pick(wasm_i16x8_shuffle(away, wasm_i32x4_shl(places, 16), 0, 9, 2, 11, 4, 13, 6, 15), wasm_v128_load(together[hits])));
 		to += __builtin_popcount(hits);
 	}
 	return to - d->found;

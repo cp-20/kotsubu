@@ -48,8 +48,39 @@ kept(const void *p)
 #define SET "local.set "
 #define TEE "local.tee "
 
-/* Select bytes of one vector. A negative index selects zero. */
-#define pick8(a, ...) wasm_i8x16_swizzle(a, KEPT8(__VA_ARGS__))
+/* V8 has a single instruction for each of these, and needs up to six for the ones
+ * without "relaxed" in their names. In return, some results depend on the CPU. No
+ * picture may depend on them, so each use has to know that its operands are others.
+ * Proofs and test/other-cpu.c take any bits for these results, and the builds for
+ * tests stop at such an operand. compact.sh allows no other relaxed instructions. */
+#if __has_feature(address_sanitizer) && !defined(CBMC)
+INLINE vec
+fine_operand(vec v, vec wrong)
+{
+	if (wasm_v128_any_true(wrong))
+		__builtin_trap();
+	return v;
+}
+#define FINE_PLACES(v) ({ const vec p_ = v; fine_operand(p_, wasm_i8x16_gt(p_, wasm_i8x16_const_splat(15))); })
+#define FINE_FACTOR(a, b) ({ const vec f_ = b, l_ = wasm_i16x8_const_splat(-32768); fine_operand(f_, wasm_v128_and(wasm_i16x8_eq(a, l_), wasm_i16x8_eq(f_, l_))); })
+#define FINE_MASK(v) ({ const vec m_ = v; fine_operand(m_, wasm_v128_xor(m_, wasm_i16x8_shr(m_, 15))); })
+#else
+#define FINE_PLACES(v) (v)
+#define FINE_FACTOR(a, b) (b)
+#define FINE_MASK(v) (v)
+#endif
+/* The bytes of a at these places, or 0 for negative ones. None may be from 16 to 127. */
+#define pick(a, places) wasm_i8x16_relaxed_swizzle(a, FINE_PLACES(places))
+/* a * b / 2^15, rounded to the nearest number. Not both may be -32768. */
+#define times(a, b) wasm_i16x8_relaxed_q15mulr(a, FINE_FACTOR(a, b))
+/* The bits of a where the mask has ones, and those of b elsewhere. All bits of a lane
+ * have to be equal in the mask. */
+#define choose16(a, b, mask) wasm_i16x8_relaxed_laneselect(a, b, FINE_MASK(mask))
+
+/* Pick bytes of one vector at constant places. A negative one gives zero. */
+#define ARE_PLACES(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) ((a) < 16 && (b) < 16 && (c) < 16 && (d) < 16 && \
+	(e) < 16 && (f) < 16 && (g) < 16 && (h) < 16 && (i) < 16 && (j) < 16 && (k) < 16 && (l) < 16 && (m) < 16 && (n) < 16 && (o) < 16 && (p) < 16)
+#define pick8(a, ...) ({ _Static_assert(ARE_PLACES(__VA_ARGS__), "there are 16 places"); pick(a, KEPT8(__VA_ARGS__)); })
 #define SPLAT8(x) KEPT8(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)
 #define SPLAT32(x) KEPT16((int16_t) (x), (int16_t) ((x) >> 16), (int16_t) (x), (int16_t) ((x) >> 16), \
 	(int16_t) (x), (int16_t) ((x) >> 16), (int16_t) (x), (int16_t) ((x) >> 16))

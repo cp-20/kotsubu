@@ -144,8 +144,8 @@ PROMISE(
 	const int first = type == 0;
 	const vec zero = wasm_i8x16_splat(0), most = SPLAT8(CLASS_EXTRA);
 	const vec scan = paired ? KEPT8(ZIGZAG_PAIRED) : KEPT8(ZIGZAG_ROWS);
-	const vec bytes = wasm_i8x16_swizzle(wasm_u8x16_narrow_i16x8(m0, m1), scan);
-	const vec signs = wasm_i8x16_swizzle(wasm_i8x16_narrow_i16x8(s0, s1), scan);
+	const vec bytes = pick(wasm_u8x16_narrow_i16x8(m0, m1), scan);
+	const vec signs = pick(wasm_i8x16_narrow_i16x8(s0, s1), scan);
 	const unsigned zeros = wasm_i8x16_bitmask(wasm_i8x16_eq(bytes, zero));
 	const unsigned count = 32 - __builtin_clz((zeros ^ 0xffff) << 1 | 1) - 1;
 	vec class = wasm_u8x16_min(bytes, most);
@@ -156,7 +156,7 @@ PROMISE(
 	const vec ending = wasm_v128_load(ending_row[count]);
 	const vec row = wasm_i8x16_add(wasm_i8x16_sub(wasm_i8x16_add(class, class), signs), ending);
 	/* Without a flag for the end after position 15. */
-	vec bits = wasm_i8x16_swizzle(KEPT8(1, 4, 6, 7, 7, 8, 8, 5, 6, 6, 6, 6, 0, 0, 0, 0), class);
+	vec bits = pick(KEPT8(1, 4, 6, 7, 7, 8, 8, 5, 6, 6, 6, 6, 0, 0, 0, 0), class);
 	bits = wasm_i8x16_add(bits, wasm_v128_andnot(wasm_i8x16_gt(ending, SPLAT8(ROW_START)), large));
 	/* The context is the magnitude before, limited to 2. */
 	vec at = wasm_i8x16_shuffle(zero, wasm_u8x16_min(bytes, SPLAT8(2)), 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
@@ -182,8 +182,8 @@ INLINE unsigned
 code_block(uint32_t **out, const Matrix *m, vec c[2], int type, unsigned context)
 {
 	const vec s0 = wasm_i16x8_shr(c[0], 15), s1 = wasm_i16x8_shr(c[1], 15);
-	const vec m0 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(c[0]), m->dead[0]), m->inverse[0]);
-	const vec m1 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(c[1]), m->dead[1]), m->inverse[1]);
+	const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(c[0]), m->dead[0]), m->inverse[0]);
+	const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(c[1]), m->dead[1]), m->inverse[1]);
 	c[0] = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), m->step[0]);
 	c[1] = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), m->step[1]);
 	return put_block(out, m0, m1, s0, s1, 1, type, context);

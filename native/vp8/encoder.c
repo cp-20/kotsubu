@@ -1018,8 +1018,8 @@ PROMISE(
 	const Matrix *q = &m->settings->second;
 	vec w0 = wasm_v128_load(wide), w1 = wasm_v128_load(wide + 8);
 	const vec s0 = wasm_i16x8_shr(w0, 15), s1 = wasm_i16x8_shr(w1, 15);
-	const vec m0 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
-	const vec m1 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);
+	const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
+	const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);
 	const unsigned context = (*set >> 8 & 1) + (m->left.set >> 8 & 1);
 	const unsigned some = put_block(&m->tokens, m0, m1, s0, s1, 0, 1, context);
 	m->any |= some;

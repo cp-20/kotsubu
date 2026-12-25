@@ -345,7 +345,7 @@ PROMISE(
 		uint8_t *const to = out + x / 8 * depth;
 		vec v = wasm_v128_load(from + x);
 		if (depth == 1) {
-			const uint16_t bits = wasm_i8x16_bitmask(wasm_i8x16_shl(wasm_i8x16_swizzle(v, reversed), 7));
+			const uint16_t bits = wasm_i8x16_bitmask(wasm_i8x16_shl(pick(v, reversed), 7));
 			memcpy(to, &bits, 2);
 			continue;
 		}
@@ -429,7 +429,7 @@ filter_pixels(const uint8_t *above, size_t stride, uint8_t *to, int width, int u
 		remember(above, first);
 		remember(to, out);
 		const vec here = wasm_v128_load(row), up = filter == SUB || filter == NONE ? left : wasm_v128_load(above);
-		wasm_v128_store(to, wasm_i8x16_swizzle(filtered(filter, here, LEFT_OF(left, here), up, LEFT_OF(corner, up)), order));
+		wasm_v128_store(to, pick(filtered(filter, here, LEFT_OF(left, here), up, LEFT_OF(corner, up)), order));
 		left = here;
 		corner = up;
 		if (row + sizeof(vec) > last)
@@ -443,7 +443,7 @@ filter_pixels(const uint8_t *above, size_t stride, uint8_t *to, int width, int u
 	above += sizeof(vec) - 4 * again;
 	to += 4 * unit - again * unit;
 	const vec up = wasm_v128_load(above);
-	wasm_v128_store(to, wasm_i8x16_swizzle(filtered(filter, wasm_v128_load(row), wasm_v128_load(row - 4), up, wasm_v128_load(above - 4)), order));
+	wasm_v128_store(to, pick(filtered(filter, wasm_v128_load(row), wasm_v128_load(row - 4), up, wasm_v128_load(above - 4)), order));
 }
 
 #define FILTER_ROW(name, filter) STEP void \
@@ -554,7 +554,7 @@ PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB 
 			const vec up = wasm_v128_load(over + 16 * k), corner = wasm_v128_load(over + 16 * k - 4);
 #define TRY(filter) do { \
 	const vec rest = filtered(filter, here, left, up, corner), size = wasm_i8x16_abs(rest); \
-	const vec cost = wasm_i8x16_add(wasm_i8x16_swizzle(small, wasm_u8x16_min(size, nibble)), wasm_i8x16_swizzle(large, wasm_v128_and(wasm_u16x8_shr(size, 4), nibble))); \
+	const vec cost = wasm_i8x16_add(pick(small, wasm_u8x16_min(size, nibble)), pick(large, wasm_v128_and(wasm_u16x8_shr(size, 4), nibble))); \
 	part[filter] = wasm_i16x8_add(part[filter], wasm_u16x8_extadd_pairwise_u8x16(cost)); \
 	counts[filter] = wasm_i16x8_add(counts[filter], wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_andnot(one, wasm_i8x16_eq(rest, zero)))); \
 	zeros[filter][k] = wasm_i32x4_eq(rest, zero); \

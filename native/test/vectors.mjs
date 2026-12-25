@@ -201,6 +201,8 @@ function vectors(file, text) {
   for (const name of words(text)) {
     const from = [...scope(file)].find((x) => sources.get(x).macros.has(name));
     if (!from) continue;
+    // Something else can have the name of a macro with parameters.
+    if (sources.get(from).macros.get(name).startsWith('(') && !new RegExp(`\\b${name}\\(`).test(text)) continue;
     const key = `${from} ${name}`;
     if (!macros.has(key)) {
       macros.set(key, false);

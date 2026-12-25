@@ -128,7 +128,7 @@ PROMISE(needs(object(data, n)) writes(whole(data)))
 	if (__builtin_expect((int64_t) top_ < 0, 0)) \
 		propagate_carry(data, out - data); \
 	remember(out, data); \
-	wasm_v128_store64_lane(out, wasm_i8x16_swizzle(wasm_i64x2_splat(top_ << 1), reverse), 0); \
+	wasm_v128_store64_lane(out, pick(wasm_i64x2_splat(top_ << 1), reverse), 0); \
 	out += (pending >> 3) - 2; \
 	pending = 16 | (pending & 7); \
 	low &= ((uint64_t) 1 << pending) - 1; \
@@ -243,7 +243,7 @@ code_step(const Tables *t, vec e, vec *range, vec *scale)
 	vec add = wasm_v128_and(wasm_i16x8_sub(*range, part), one);
 	IN_ORDER(add);
 	const vec size = wasm_i16x8_add(part, t->one);
-	*scale = wasm_v128_or(wasm_i8x16_swizzle(t->small, size), wasm_i8x16_swizzle(t->large, wasm_u16x8_shr(size, 4)));
+	*scale = wasm_v128_or(wasm_i8x16_swizzle(t->small, size), pick(t->large, wasm_u16x8_shr(size, 4)));
 	*range = wasm_i16x8_sub(wasm_i16x8_mul(size, *scale), t->one);
 	IN_ORDER(*range);
 	return add;
@@ -595,7 +595,7 @@ PROMISE(
 	/* Two symbols. */
 #define EXPAND(two, at) do { \
 		const vec from = wasm_v128_load((const uint8_t *) vectors + ((two) >> (at + 20) & 0xff0)); \
-		wasm_v128_store(out, wasm_i8x16_swizzle(from, wasm_v128_load((const uint8_t *) rows + ((two) >> (at + 4) & 0xff0)))); \
+		wasm_v128_store(out, pick(from, wasm_v128_load((const uint8_t *) rows + ((two) >> (at + 4) & 0xff0)))); \
 		out += (two) >> at & 15; \
 	} while (0)
 	for (; last - symbol >= 4 && out < limit; symbol += 4)

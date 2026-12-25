@@ -858,7 +858,7 @@ PROMISE(
 		} while (out < end);
 		return;
 	}
-	const vec pattern = wasm_i8x16_swizzle(wasm_v128_load(from), wasm_v128_load(repeated[distance]));
+	const vec pattern = pick(wasm_v128_load(from), wasm_v128_load(repeated[distance]));
 	const unsigned step = steps[distance];
 	_Pragma("clang loop unroll(disable)")
 	do

@@ -190,7 +190,7 @@ PROMISE(
 		AGAIN(row);
 		AGAIN(out);
 		const vec v = wasm_i16x8_shl(wasm_u16x8_load8x8(row), 7);
-		const vec sum = wasm_u16x8_shr(wasm_i16x8_add(wasm_i16x8_q15mulr_sat(v, factor), start), 7);
+		const vec sum = wasm_u16x8_shr(wasm_i16x8_add(times(v, factor), start), 7);
 		wasm_v128_store64_lane(out, wasm_u8x16_narrow_i16x8(sum, sum), 0);
 	}
 }

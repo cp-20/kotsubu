@@ -115,7 +115,7 @@ stretched(Intervals v)
 {
 	const vec high = wasm_u16x8_shr(v.range, 4);
 	/* One of these numbers is always 0: those for ranges from 16 on, and those for all others. */
-#define LOOK_UP(a, b) wasm_v128_or(wasm_i8x16_swizzle(a, high), wasm_i8x16_swizzle(b, v.range))
+#define LOOK_UP(a, b) wasm_v128_or(pick(a, high), wasm_i8x16_swizzle(b, v.range))
 	const vec moves = LOOK_UP(KEPT8(0, 3, 2, 2, 1, 1, 1, 1), KEPT8(0, 7, 6, 6, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4));
 	const vec times = LOOK_UP(KEPT8(0, 8, 4, 4, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1),
 		KEPT8(0, -128, 64, 64, 32, 32, 32, 32, 16, 16, 16, 16, 16, 16, 16, 16));

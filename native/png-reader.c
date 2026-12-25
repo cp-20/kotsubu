@@ -117,7 +117,7 @@ PROMISE(
 	const vec wide = WIDE, opaque = r->opaque;
 	/* The low half belongs to the first row. */
 	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
-	vec left = wasm_i8x16_add(corner, wasm_i8x16_swizzle(load_pixel(in), wide));
+	vec left = wasm_i8x16_add(corner, pick(load_pixel(in), wide));
 	for (int x = 0; x < bytes; x += 4)
 	LOOP(
 		writes(x, in, second, corner, left, whole(a))
@@ -129,7 +129,7 @@ PROMISE(
 		remember(in, row);
 		remember(second, row);
 		in += step;
-		const vec raw = wasm_i8x16_swizzle(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
+		const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
 		second += step;
 		const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), left);
 		const vec next = wasm_i8x16_add(raw, paeth(left, up, corner));
@@ -162,7 +162,7 @@ PROMISE(
 		remember(in, row);
 		const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
 		const vec guess = filter == PAETH ? paeth(left, up, corner) : wasm_u16x8_shr(wasm_i16x8_add(left, up), 1);
-		left = wasm_i8x16_add(wasm_i8x16_swizzle(load_pixel(in), wide), guess);
+		left = wasm_i8x16_add(pick(load_pixel(in), wide), guess);
 		corner = up;
 		wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(left, left), opaque), 0);
 	}
@@ -191,7 +191,7 @@ PROMISE(
 		{
 			remember(in, row);
 			wasm_v128_store(out + x, wasm_v128_or(opaque, wasm_i8x16_add(wasm_v128_load(above + x),
-				wasm_i8x16_swizzle(wasm_v128_load(in), order))));
+				pick(wasm_v128_load(in), order))));
 		}
 	}
 	else if (filter == NONE) {
@@ -199,7 +199,7 @@ PROMISE(
 		FOURS()
 		{
 			remember(in, row);
-			wasm_v128_store(out + x, wasm_v128_or(opaque, wasm_i8x16_swizzle(wasm_v128_load(in), order)));
+			wasm_v128_store(out + x, wasm_v128_or(opaque, pick(wasm_v128_load(in), order)));
 		}
 	}
 	else if (filter == SUB) {
@@ -209,7 +209,7 @@ PROMISE(
 		FOURS(left)
 		{
 			remember(in, row);
-			vec v = wasm_i8x16_swizzle(wasm_v128_load(in), order);
+			vec v = pick(wasm_v128_load(in), order);
 			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 4, 5, 6));
 			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 1, 4, 5));
 			v = wasm_i8x16_add(v, left);
@@ -397,7 +397,7 @@ PROMISE(
 	)
 	{
 		remember(in, line);
-		wasm_v128_store64_lane(out + x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in), order), opaque), 0);
+		wasm_v128_store64_lane(out + x, wasm_v128_or(pick(wasm_v128_load(in), order), opaque), 0);
 	}
 }
 
@@ -432,8 +432,8 @@ PROMISE(
 	)
 	{
 		const uint8_t *const in = line + at, *const next = x + 8 < bytes ? in + step : in;
-		const vec a = nearest_levels(wasm_i8x16_swizzle(wasm_v128_load(in), order));
-		const vec b = nearest_levels(wasm_i8x16_swizzle(wasm_v128_load(next), order));
+		const vec a = nearest_levels(pick(wasm_v128_load(in), order));
+		const vec b = nearest_levels(pick(wasm_v128_load(next), order));
 		wasm_v128_store(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(a, b), opaque));
 	}
 }

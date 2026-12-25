@@ -1078,8 +1078,8 @@ def level_of(size, inverse, zone):
 
 @proof('LOSSY')
 @relies('vp8/encoder.c', """
-    const vec m0 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
-    const vec m1 = wasm_i16x8_q15mulr_sat(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);""")
+    const vec m0 = times(wasm_i16x8_sub(wasm_i16x8_abs(w0), q->dead[0]), q->inverse[0]);
+    const vec m1 = times(wasm_i16x8_sub(wasm_i16x8_abs(w1), q->dead[1]), q->inverse[1]);""")
 @relies('vp8/encoder.c', """
     w0 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m0, s0), s0), q->step[0]);
     w1 = wasm_i16x8_mul(wasm_i16x8_sub(wasm_v128_xor(m1, s1), s1), q->step[1]);""")

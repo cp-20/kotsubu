@@ -1,6 +1,6 @@
 /* Windows bitmaps with all usual headers, also from OS/2 1.x. See "Bitmap
  * Storage" in the documentation of the Windows API. */
-#include <wasm_simd128.h>
+#include "simd.h"
 #include "bmp.h"
 #include "bytes.h"
 
@@ -191,7 +191,7 @@ PROMISE(
 		const v128_t order = wasm_v128_load(b->order), opaque = wasm_u32x4_splat(alpha.most ? 0 : 0xff000000);
 		for (; (w - x) * size >= 16; x += 4)
 		LOOP(writes(x, whole(out)) keeps(x >= 0 && x <= w) lessens(w - x))
-			wasm_v128_store(out + x, wasm_v128_or(wasm_i8x16_swizzle(wasm_v128_load(in + x * size), order), opaque));
+			wasm_v128_store(out + x, wasm_v128_or(pick(wasm_v128_load(in + x * size), order), opaque));
 	}
 	for (; x < w; x++)
 	COUNTS(x, w, whole(out))

@@ -197,8 +197,8 @@ HALVES_ROWS(rows, held, stride, out, n)
 		COUNTS(i, 4, whole(v))
 		{
 			const vec x = wasm_v128_or(four[i], k.opaque);
-			const vec p = wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(x), wasm_i8x16_swizzle(four[i], low)), flip);
-			const vec q = wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(x), wasm_i8x16_swizzle(four[i], high)), flip);
+			const vec p = wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(x), pick(four[i], low)), flip);
+			const vec q = wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(x), pick(four[i], high)), flip);
 			const vec sums = wasm_i32x4_add(wasm_i32x4_dot_i16x8(zip_low16(p, q), ones),
 				wasm_i32x4_dot_i16x8(zip_high16(p, q), ones));
 			v[i] = clear_pixel(wasm_i32x4_add(sums, bias), &finish);
@@ -320,11 +320,11 @@ ADDS_ROWS(rows, at, weights, sums, w)
 		AGAIN(row);
 		AGAIN(sums);
 		const vec v = wasm_v128_load(row), full = wasm_v128_or(v, opaque);
-		vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(full), wasm_i8x16_swizzle(v, low_alpha));
-		vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(full), wasm_i8x16_swizzle(v, high_alpha));
+		vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(full), pick(v, low_alpha));
+		vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(full), pick(v, high_alpha));
 		/* The products need all 16 bits, but this multiplies signed ones. */
-		low = wasm_i16x8_add(wasm_i16x8_q15mulr_sat(wasm_v128_xor(low, flip), k), bias);
-		high = wasm_i16x8_add(wasm_i16x8_q15mulr_sat(wasm_v128_xor(high, flip), k), bias);
+		low = wasm_i16x8_add(times(wasm_v128_xor(low, flip), k), bias);
+		high = wasm_i16x8_add(times(wasm_v128_xor(high, flip), k), bias);
 		if (!start) {
 			low = wasm_i16x8_add(low, wasm_v128_load(sums));
 			high = wasm_i16x8_add(high, wasm_v128_load(sums + 8));
@@ -553,8 +553,8 @@ PROMISE(
 		const vec full = wasm_v128_or(v, opaque);
 		vec low = wasm_u16x8_extend_low_u8x16(full), high = wasm_u16x8_extend_high_u8x16(full);
 		if (alpha) {
-			low = wasm_v128_xor(wasm_i16x8_mul(low, wasm_i8x16_swizzle(v, low_alpha)), flip);
-			high = wasm_v128_xor(wasm_i16x8_mul(high, wasm_i8x16_swizzle(v, high_alpha)), flip);
+			low = wasm_v128_xor(wasm_i16x8_mul(low, pick(v, low_alpha)), flip);
+			high = wasm_v128_xor(wasm_i16x8_mul(high, pick(v, high_alpha)), flip);
 		}
 		wasm_v128_store(out, low);
 		wasm_v128_store(out + 8, high);

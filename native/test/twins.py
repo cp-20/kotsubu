@@ -42,7 +42,8 @@ VERSIONS = {
     'vp8l-symbols.c': {'start_of', 'value_for'},
     'jpeg-lanes.h': {'lane_word', 'lanes_rounds'},
     'jpeg-coefficients.h': {'FEW_DROP', 'FEW_LOOK', 'FEW_FIRST', 'FEW_NEXT'},
-    'simd.h': {'IN_ORDER'},  # This has no instruction in it.
+    # The first one has no instruction in it. The others stop tests at operands that nobody may use.
+    'simd.h': {'IN_ORDER', 'FINE_FACTOR', 'FINE_MASK', 'FINE_PLACES'},
 }
 # Functions with ways that nothing goes here, because they are the same C code
 PARTLY = {'read_tokens': 'what happens with rare tokens'}

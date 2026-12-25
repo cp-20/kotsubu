@@ -84,8 +84,8 @@ predict_mode(vec e, int mode)
 PROMISE(needs(mode >= 0 && mode < 16) writes())
 {
 	const Edge s = smooth_edge(e);
-	const vec two = wasm_i8x16_swizzle(s.two, wasm_v128_load(from_two[mode]));
-	const vec three = wasm_i8x16_swizzle(s.three, wasm_v128_load(from_three[mode]));
+	const vec two = pick(s.two, wasm_v128_load(from_two[mode]));
+	const vec three = pick(s.three, wasm_v128_load(from_three[mode]));
 	return wasm_v128_or(two, three);
 }
 

@@ -11,21 +11,9 @@
 
 enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SIDE };
 
-/* V8 has a single instruction for each of these, and needs six or two for the
- * operations without "relaxed" in their names. The difference is that some
- * results depend on the CPU: those of -32768 * -32768, of places from 16 to
- * 127, of masks with different bits in a lane, and of second factors above 127
- * in sums of products of bytes. A file never depends on these: each use either
- * has other inputs, or drops the result. test/other-cpu.c returns nonsense for
- * them, and still has to write the same files. */
-#define RELAXED __attribute__((target("relaxed-simd")))
-/* a * b / 2^15, rounded to the nearest number. b is a positive constant, or a
- * number from prepare_division(), which are all positive. So it's never -32768. */
-#define times(a, b) wasm_i16x8_relaxed_q15mulr(a, b)
-/* The bytes of a at these places, or 0 for negative ones. The places are
- * constants, those in ORDERS, or numbers that say at their use why they are
- * less than 16. */
-#define pick(a, places) wasm_i8x16_relaxed_swizzle(a, places)
+/* pick() for lanes whose places can also be larger, if nobody uses their results.
+ * test/other-cpu.c returns nonsense for them, and still has to write the same files. */
+#define pick_or_drop(a, places) wasm_i8x16_relaxed_swizzle(a, places)
 
 /* The blocks in a row of MCUs: brightness row by row, then both colors */
 enum { MASKS = 3, LARGE = 124, CHUNK = 32 };
@@ -121,7 +109,7 @@ all_ones(vec v)
  * g + 0.299 (r - g) + 0.114 (b - g), and the colors follow from its difference
  * to b and r. The largest error of all 2^24 pixels is 0.5121. */
 /* Proof: any-loads */
-RELAXED STEP int
+STEP int
 whole_row(const uint8_t *p, int n, uint8_t *y, uint8_t *cb, uint8_t *cr)
 PROMISE(
 	needs(n >= 1 && n <= MOST_SIDE / 16 && object(p, 64 * n) && object(y, 16 * n) && object(cb, 16 * n) && object(cr, 16 * n))
@@ -295,8 +283,8 @@ PROMISE(
 
 /* ---- From samples to levels ----
  *
- * The transform has 16 bits for each number. times() returns
- * products times 2^-15, rounded to the nearest number. Every value fits for
+ * The transform has 16 bits for each number. times() returns products times 2^-15,
+ * rounded to the nearest number. Its second operand is always positive. Every value fits for
  * all samples from -128 to 127. The strengths of the 64 waves come out times
  * ACROSS and DOWN below, and the division by the steps takes care of these.
  * No strength is more than half a step + 0.2493 from its level, for any steps
@@ -351,7 +339,7 @@ PROMISE(
 
 /* Eight waves down for all columns. Samples are from 0 to 255 here, and x[0]
  * loses their middle. */
-RELAXED INLINE void
+INLINE void
 transform_down(vec *x)
 {
 	const vec s0 = wasm_i16x8_add(x[0], x[7]), s1 = wasm_i16x8_add(x[1], x[6]);
@@ -399,7 +387,7 @@ transform_down(vec *x)
 #define DIVIDED(v, d, j) times(times(v, load_now((d)->factor + SIDE * (j))), load_now((d)->shift + SIDE * (j)))
 
 /* The same across, after a transposition, and the division by the steps */
-RELAXED INLINE void
+INLINE void
 transform_across(vec *x, const Division *d)
 {
 	const vec quarter = SAME16(8192);
@@ -485,7 +473,7 @@ transpose(vec *v)
 }
 
 /* The levels of a block with 16 bits: x[wave across][wave down] */
-RELAXED INLINE void
+INLINE void
 levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
 {
 #pragma clang loop unroll(full)
@@ -520,7 +508,7 @@ levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
 /* The levels of n blocks, at most 32. Returns a bit for each block with a large
  * one, that of the last block is the lowest. */
 /* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 */
-RELAXED STEP uint32_t
+STEP uint32_t
 find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && n >= 1 && n <= CHUNK && from >= 0 && from <= b->count - n && stride <= MOST_SIDE)
@@ -599,7 +587,7 @@ PROMISE(
 /* Levels with more than 7 bits lost some of them on their way to bytes. Find
  * them again. */
 /* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 keep_large.0:9 keep_large.1:5 */
-RELAXED STEP void
+STEP void
 keep_large(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && i >= 0 && i < b->count && stride <= MOST_SIDE)
@@ -1025,7 +1013,7 @@ PROMISE(
 
 /* Put the levels of these groups on the list. */
 /* Proof: any-loads */
-RELAXED STEP void
+STEP void
 list_groups(List *l, const int8_t *levels, int groups)
 PROMISE(
 	needs(object(l, sizeof(List)) && groups >= 0 && groups <= GROUPS && object(levels, SQUARE * CHUNK))
@@ -1110,7 +1098,7 @@ PROMISE(
 /* The same for places 1 to 8. Here, blocks often have the last level, and ends
  * of no block don't get an entry. */
 /* Proof: any-loads */
-RELAXED STEP void
+STEP void
 list_low_levels(List *l, const int8_t *levels, const uint64_t *masks, int n, int *run_before)
 PROMISE(
 	needs(object(l, sizeof(List)) && n >= 1 && n <= CHUNK && object(run_before, sizeof(int)) && RUN(*run_before))
@@ -1222,7 +1210,7 @@ are_ends(vec level, vec place, vec front)
 
 /* A token for each entry. Those with more than 15 zeros in front of them or
  * with large levels are odd. Returns whether there are such. */
-RELAXED STEP int
+STEP int
 first_kinds(List *l, int low, int front)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && low >= 0 && low < 8)
@@ -1409,7 +1397,7 @@ enum { IS_NEGATIVE = -128, IS_END = 64 };
  * of them. That of the last one is the lowest. Those of new levels and
  * ends are 1. In the two highest bits is what it is. Returns whether 16 entries
  * in a row may have none of them. */
-RELAXED STEP int
+STEP int
 list_own(List *l, int low)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->count >= 0 && l->count <= ENTRIES && low >= 0 && low < 8)
@@ -1485,7 +1473,7 @@ PROMISE(
 
 /* A token for each of them. It's odd if it had more than MOST_LAST bits, or
  * more than 15 zeros in front of it. Returns whether there are such. */
-RELAXED STEP int
+STEP int
 last_kinds(List *l)
 PROMISE(
 	needs(object(l, sizeof(List)) && l->own_count >= 0 && l->own_count <= ENTRIES)
@@ -1511,13 +1499,13 @@ PROMISE(
 		const vec negative = wasm_i16x8_shr(bits, 15), end = wasm_i16x8_shr(wasm_i16x8_shl(bits, 1), 15);
 		/* If `used` is more than 15, the token is odd, and put_new_level() makes it
 		 * from the list. */
-		const vec all = wasm_v128_or(pick(KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, -1, -1, -1, -1), used),
-			wasm_i16x8_shl(pick(KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 15, 31, 63, 127), used), 8));
+		const vec all = wasm_v128_or(pick_or_drop(KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, -1, -1, -1, -1), used),
+			wasm_i16x8_shl(pick_or_drop(KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 15, 31, 63, 127), used), 8));
 		/* Both masks are copies of a sign, so all bits of a lane are the same.
 		 * A positive level has the bit 1 in front of the last bits. The one of the
 		 * entry before it is there already. */
-		const vec plain = wasm_v128_and(bits, wasm_i16x8_relaxed_laneselect(wasm_u16x8_shr(all, 1), all, wasm_v128_or(negative, end)));
-		const vec kinds = wasm_i16x8_shl(wasm_i16x8_relaxed_laneselect(wasm_i16x8_add(used, SPLAT16(END - 1)), kind, end), MORE_KIND - 16);
+		const vec plain = wasm_v128_and(bits, choose16(wasm_u16x8_shr(all, 1), all, wasm_v128_or(negative, end)));
+		const vec kinds = wasm_i16x8_shl(choose16(wasm_i16x8_add(used, SPLAT16(END - 1)), kind, end), MORE_KIND - 16);
 		wasm_v128_store(l->tokens + i + 4, zip_high16(plain, kinds));
 		wasm_v128_store(l->tokens + i, zip_low16(plain, kinds));
 		const vec odd = wasm_v128_or(wasm_i16x8_gt(used, SPLAT16(MOST_LAST + 1)), wasm_v128_andnot(wasm_i16x8_gt(kind, SPLAT16(255)), end));
@@ -2668,14 +2656,14 @@ PROMISE(
 typedef struct {
 	vec nibble, low, middle, high, ones, more_ones;
 } MeanTables;
-RELAXED INLINE vec
+INLINE vec
 mean_kinds(vec change, const MeanTables *k)
 {
 	/* The means of 8 bits have at most 11 bits, and so has a change. So the
 	 * places are at most 15, and then sizes up to 11. Only lanes behind the end
 	 * can have larger numbers, and nobody uses their tokens. */
 	const vec amount = wasm_i16x8_abs(change);
-	const vec size = wasm_u8x16_max(pick(k->high, wasm_u16x8_shr(amount, 8)), wasm_u8x16_max(
+	const vec size = wasm_u8x16_max(pick_or_drop(k->high, wasm_u16x8_shr(amount, 8)), wasm_u8x16_max(
 		pick(k->low, wasm_v128_and(amount, k->nibble)), pick(k->middle, wasm_v128_and(wasm_u16x8_shr(amount, 4), k->nibble))));
 	/* Negative ones are written as one less (T.81, F.1.2.1). */
 	const vec more = wasm_v128_and(wasm_i16x8_shr(change, 15), wasm_v128_or(pick(k->ones, size), wasm_i16x8_shl(pick(k->more_ones, size), 8)));
@@ -2701,7 +2689,7 @@ store_pairs(uint16_t *t, vec a, vec b, vec c)
  * from the block of its component before it. 24 tokens are made at once, and
  * the ones behind the end don't matter. Returns the number of tokens. */
 /* Proof: any-loads */
-RELAXED STEP int
+STEP int
 mean_tokens(const Writer *w, Scan *s, int from, int n)
 PROMISE(
 	needs(WRITER(w) && n >= 1 && n <= 512 && from >= 0 && from <= w->mcus - n)

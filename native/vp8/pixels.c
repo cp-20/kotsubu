@@ -63,10 +63,10 @@ PROMISE(
 		/* y times 128 */
 		const vec half = wasm_u16x8_shr(i ? zip_high8(zero, y) : zip_low8(zero, y), 1);
 		/* 16 is black, and 32 is half a level */
-		const vec gray = wasm_i16x8_sub(wasm_i16x8_q15mulr_sat(half, SPLAT16(19077)), SPLAT16(1192 - 32));
-		b[i] = levels(gray, wasm_i16x8_q15mulr_sat(u[i], SPLAT16(16525)));
-		g[i] = levels(gray, wasm_i16x8_add(wasm_i16x8_q15mulr_sat(u[i], SPLAT16(-3209)), wasm_i16x8_q15mulr_sat(v[i], SPLAT16(-6660))));
-		r[i] = levels(gray, wasm_i16x8_q15mulr_sat(v[i], SPLAT16(13075)));
+		const vec gray = wasm_i16x8_sub(times(half, SPLAT16(19077)), SPLAT16(1192 - 32));
+		b[i] = levels(gray, times(u[i], SPLAT16(16525)));
+		g[i] = levels(gray, wasm_i16x8_add(times(u[i], SPLAT16(-3209)), times(v[i], SPLAT16(-6660))));
+		r[i] = levels(gray, times(v[i], SPLAT16(13075)));
 	}
 	const vec bs = wasm_u8x16_narrow_i16x8(b[0], b[1]), gs = wasm_u8x16_narrow_i16x8(g[0], g[1]), rs = wasm_u8x16_narrow_i16x8(r[0], r[1]);
 	const vec bg = zip_low8(bs, gs), ra = zip_low8(rs, alpha), bg2 = zip_high8(bs, gs), ra2 = zip_high8(rs, alpha);
