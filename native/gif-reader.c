@@ -215,6 +215,17 @@ PROMISE(
 /* The color for byte i of eight indices */
 #define COLOR(indices, i) ((const char *) palette + (((i) ? (indices) >> (8 * (i) - 2) : (indices) << 2) & 0x3fc))
 
+/* Eight indices from any address. A proof needs much more memory for memcpy(). */
+typedef struct {
+	uint64_t all;
+} __attribute__((packed, may_alias)) Eight;
+
+INLINE uint64_t
+load_eight(const uint8_t *p)
+{
+	return any_at((const Eight *) p).all;
+}
+
 /* Four pixels from these bytes on */
 INLINE vec
 look_up(uint64_t indices, const int i)
@@ -229,9 +240,7 @@ look_up(uint64_t indices, const int i)
 INLINE void
 look_up_group(uint32_t *out, const uint8_t *index)
 {
-	uint64_t first, second;
-	memcpy(&first, index, 8);
-	memcpy(&second, index + 8, 8);
+	const uint64_t first = load_eight(index), second = load_eight(index + 8);
 	wasm_v128_store(out, look_up(first, 0));
 	wasm_v128_store(out + 4, look_up(first, 4));
 	wasm_v128_store(out + 8, look_up(second, 0));
@@ -275,7 +284,7 @@ put_group(uint32_t *dst, vec a, vec b, vec c, vec d)
 	writes(whole(dst), whole(marks))
 
 /* Draw groups of 16 pixels over a row of the canvas. base is the same row
- * without the last frame, which stays if they are the same. */
+ * without the last frame, which stays if they are the same. Proof: any-loads */
 INLINE void
 draw_colors(uint32_t *dst, const uint32_t *base, const uint8_t *index, int groups, uint16_t *marks, int transparent, const int in_place)
 PROMISE(
@@ -314,9 +323,7 @@ PROMISE(
 		else if (wasm_i8x16_bitmask(wasm_i8x16_eq(indices, wasm_i8x16_splat(*index))) == 0xffff)
 			c0 = c1 = c2 = c3 = wasm_i32x4_splat(palette[*index]);
 		else {
-			uint64_t first, second;
-			memcpy(&first, index, 8);
-			memcpy(&second, index + 8, 8);
+			const uint64_t first = load_eight(index), second = load_eight(index + 8);
 			c0 = look_up(first, 0);
 			c1 = look_up(first, 4);
 			c2 = look_up(second, 0);

@@ -447,29 +447,65 @@ encode_lossy(int quality, Image *img, Output *out)
 
 /* ---- Lossless pictures ---- */
 
+/* In promises: append something for a picture */
+#define ADDS_PICTURE(v, bgra, stride, w, h, out) \
+	VP8L_NEEDS(v) \
+	needs(object(out, sizeof(Buffer)) && BUFFER(out)) \
+	needs(PIXELS(bgra, stride, w, h)) \
+	writes(heap, VP8L_ALL(v); BUFFER_ALL(out)) \
+	frees((v)->tokens, (v)->scratch, (v)->above, (v)->left, (out)->data) \
+	VP8L_GIVES(v) \
+	gives(BUFFER_THEN(out))
+
+/* The payload with at most 256 colors, or 415 */
+static int
+add_few_colors(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
+PROMISE(
+	ADDS_PICTURE(v, bgra, stride, w, h, out)
+	gives(out->size >= before(out->size))
+)
+{
+	picture_facts(stride, w, h);
+	return vp8l_colors(v, (const uint32_t *) bgra, stride / 4, w, h, search, out);
+}
+
+static int
+add_many_colors(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, Buffer *out)
+PROMISE(
+	ADDS_PICTURE(v, bgra, stride, w, h, out)
+	gives(out->size >= before(out->size))
+)
+{
+	picture_facts(stride, w, h);
+	return vp8l_any(v, (const uint32_t *) bgra, stride / 4, w, h, out);
+}
+
+/* Append the payload of a lossless picture. */
+static int
+add_payload(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
+PROMISE(
+	ADDS_PICTURE(v, bgra, stride, w, h, out)
+	gives(out->size >= before(out->size))
+)
+{
+	const int status = add_few_colors(v, bgra, stride, w, h, search, out);
+	return status == 415 ? add_many_colors(v, bgra, stride, w, h, out) : status;
+}
+
 /* Append a chunk with its header and padding. After a failure, all memory for
  * the encoder is free again. */
 static int
 add_chunk(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
-	VP8L_NEEDS(v)
-	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	needs(PIXELS(bgra, stride, w, h))
-	writes(heap, VP8L_ALL(v); BUFFER_ALL(out))
-	frees(v->tokens, v->scratch, v->above, v->left, out->data)
-	VP8L_GIVES(v)
-	gives(BUFFER_THEN(out) && (returned || out->size >= 8))
+	ADDS_PICTURE(v, bgra, stride, w, h, out)
+	gives(returned || out->size >= 8)
 )
 {
 	const size_t start = out->size, head = start + 8;
-	picture_facts(stride, w, h);
 	if (!buffer_reserve(out, 8))
 		return 413;
 	out->size = head;
-	const uint32_t *const pixels = (const uint32_t *) bgra;
-	int status = vp8l_colors(v, pixels, stride / 4, w, h, search, out);
-	if (status == 415)
-		status = vp8l_any(v, pixels, stride / 4, w, h, out);
+	const int status = add_payload(v, bgra, stride, w, h, search, out);
 	const size_t payload = out->size - head;
 	if (status || !buffer_reserve(out, payload & 1)) {
 		vp8l_trim(v);

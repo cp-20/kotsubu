@@ -103,6 +103,7 @@ PROMISE(
 	writes(pointer(v->tokens), v->tokens_room, pointer(v->scratch), v->scratch_room, pointer(v->above), pointer(v->left), v->mask_size, heap)
 	frees(v->tokens, v->scratch, v->above, v->left)
 	gives(VP8L_EMPTY(v))
+	gives(gone(before(v->tokens)) && gone(before(v->scratch)) && gone(before(v->above)) && gone(before(v->left)))
 );
 
 #define VP8L_SIDES(w, h) ((w) >= 1 && (w) <= 8192 && (h) >= 1 && (h) <= 8192)

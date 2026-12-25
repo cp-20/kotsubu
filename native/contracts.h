@@ -55,6 +55,8 @@
 /* A block that grows if necessary. `room` says how large it is. With some, it
  * has this many bytes, otherwise there is none. */
 #define growing(p, room, size) ((room) ? object(p, size) : missing(p))
+/* In gives(): the function has freed this block, if there was one. */
+#define gone(p) __CPROVER_was_freed(p)
 /* In gives(): p still points to the same block, and nobody freed that. */
 #define stayed(p) (__CPROVER_was_freed(before(p)) ? missing(p) && 0 : points(p, before(p)))
 /* The same for a block that another one can have replaced. If the room is the
