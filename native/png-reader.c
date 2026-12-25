@@ -90,34 +90,41 @@ load_pixel(const uint8_t *p)
 
 /* The predictor is what is nearest to left + up - corner. That is the corner
  * if it lies in the middle third of the range between the other two. If not,
- * it is the one at the opposite end, also for ties. */
+ * it is the one at the opposite end, also for ties. If both are equal, they can
+ * be at both ends at once. The next pixel waits for this, so as few steps as
+ * possible follow each other from `left` on. */
 INLINE vec
 paeth(vec left, vec up, vec corner)
 {
 	const vec low = wasm_i16x8_min(left, up), high = wasm_i16x8_max(left, up);
-	const vec t = wasm_i16x8_sub(wasm_i16x8_add(corner, wasm_i16x8_add(corner, corner)), wasm_i16x8_add(left, up));
-	return wasm_v128_bitselect(low, wasm_v128_bitselect(high, corner, wasm_i16x8_le(t, low)), wasm_i16x8_ge(t, high));
+	const vec t = wasm_i16x8_sub(wasm_i16x8_sub(wasm_i16x8_add(corner, wasm_i16x8_add(corner, corner)), up), left);
+	const vec above = wasm_i16x8_gt(t, low), below = wasm_i16x8_gt(high, t);
+	const vec end = wasm_v128_or(wasm_v128_andnot(low, below), wasm_v128_andnot(high, above));
+	return wasm_v128_or(end, wasm_v128_and(corner, wasm_v128_and(above, below)));
+}
+
+/* What these filters add to a pixel */
+INLINE vec
+guess_from(const int filter, vec left, vec up, vec corner)
+{
+	return filter == PAETH ? paeth(left, up, corner) : filter == AVERAGE ? wasm_u16x8_shr(wasm_i16x8_add(left, up), 1) : left;
 }
 
 /* From two RGB or RGBA pixels at bytes 0 and 4 to 16-bit BGRA. For RGB, the
  * alpha is garbage until the end. */
 #define WIDE KEPT8(2, -1, 1, -1, 0, -1, 3, -1, 6, -1, 5, -1, 4, -1, 7, -1)
 
-/* Undo Paeth in two rows at the same time. The first one is a pixel ahead,
- * so its last result is already above the next pixel of the second one. */
-STEP void
-paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
-PROMISE(
-	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b))
-	writes(whole(r->pixels))
-)
+/* Undo Paeth or the average in two rows at the same time. The first one is a pixel
+ * ahead, so its last result is already above the next pixel of the second one. */
+INLINE void
+undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter)
 {
 	const int step = r->step, bytes = 4 * r->w;
 	const uint8_t *in = row, *second = row + r->stride;
 	const vec wide = WIDE, opaque = r->opaque;
 	/* The low half belongs to the first row. */
 	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
-	vec left = wasm_i8x16_add(corner, pick(load_pixel(in), wide));
+	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
 	for (int x = 0; x < bytes; x += 4)
 	LOOP(
 		writes(x, in, second, corner, left, whole(a))
@@ -132,13 +139,32 @@ PROMISE(
 		const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
 		second += step;
 		const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), left);
-		const vec next = wasm_i8x16_add(raw, paeth(left, up, corner));
+		const vec next = wasm_i8x16_add(raw, guess_from(filter, left, up, corner));
 		const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(left, next), opaque);
 		wasm_v128_store32_lane(a + x, done, 0);
 		wasm_v128_store32_lane(b + x, done, 3);
 		corner = up;
 		left = next;
 	}
+}
+
+#define TWO_ROWS(r, row, above, a, b) PROMISE( \
+	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b)) \
+	writes(whole(r->pixels)) \
+)
+
+STEP void
+paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
+TWO_ROWS(r, row, above, a, b)
+{
+	undo_two_rows(r, row, above, a, b, PAETH);
+}
+
+STEP void
+average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
+TWO_ROWS(r, row, above, a, b)
+{
+	undo_two_rows(r, row, above, a, b, AVERAGE);
 }
 
 STEP void
@@ -161,8 +187,7 @@ PROMISE(
 	{
 		remember(in, row);
 		const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
-		const vec guess = filter == PAETH ? paeth(left, up, corner) : wasm_u16x8_shr(wasm_i16x8_add(left, up), 1);
-		left = wasm_i8x16_add(pick(load_pixel(in), wide), guess);
+		left = wasm_i8x16_add(pick(load_pixel(in), wide), guess_from(filter, left, up, corner));
 		corner = up;
 		wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(left, left), opaque), 0);
 	}
@@ -224,11 +249,12 @@ PROMISE(
 #undef FOURS
 }
 
-/* The samples of a row. There is only room for this one and the one above. */
+/* The samples of the row at this place, or for the next one. There is only room for this
+ * one and the one above, and one of their places is always even. */
 INLINE uint8_t *
-samples(const PngReader *r, unsigned y)
+samples(const PngReader *r, unsigned place)
 {
-	return r->lines + (y & 1 ? r->stride + SLACK : 0);
+	return r->lines + (place & 1 ? r->stride + SLACK : 0);
 }
 
 /* What the functions for other samples need. The kernels read some bytes
@@ -242,8 +268,8 @@ PROMISE(
 	writes(whole(r->lines))
 )
 {
-	const uint8_t *const above = samples(r, r->y - 1);
-	uint8_t *const out = samples(r, r->y);
+	const uint8_t *const above = samples(r, r->newest);
+	uint8_t *const out = samples(r, r->newest + 1);
 	const int step = r->step, n = r->stride - 1;
 	/* The bytes at the same place of each pixel form a chain. */
 	for (int i = 0; i < step; i++)
@@ -284,8 +310,8 @@ PROMISE(
 	writes(whole(r->lines))
 )
 {
-	const uint8_t *const above = samples(r, r->y - 1);
-	uint8_t *const out = samples(r, r->y);
+	const uint8_t *const above = samples(r, r->newest);
+	uint8_t *const out = samples(r, r->newest + 1);
 	const int step = r->step, n = r->stride - 1;
 	vec left = wasm_i32x4_splat(0), corner = left;
 	for (int x = 0; x < n; x += step)
@@ -296,9 +322,7 @@ PROMISE(
 	)
 	{
 		const vec up = wasm_u16x8_load8x8(above + x);
-		const vec guess = filter == PAETH ? paeth(left, up, corner) :
-			filter == AVERAGE ? wasm_u16x8_shr(wasm_i16x8_add(left, up), 1) : left;
-		left = wasm_i8x16_add(wasm_u16x8_load8x8(in + x), guess);
+		left = wasm_i8x16_add(wasm_u16x8_load8x8(in + x), guess_from(filter, left, up, corner));
 		corner = up;
 		wasm_v128_store64_lane(out + x, wasm_u8x16_narrow_i16x8(left, left), 0);
 	}
@@ -312,8 +336,8 @@ PROMISE(
 	writes(whole(r->lines))
 )
 {
-	const uint8_t *const above = samples(r, r->y - 1);
-	uint8_t *const out = samples(r, r->y);
+	const uint8_t *const above = samples(r, r->newest);
+	uint8_t *const out = samples(r, r->newest + 1);
 	const int n = r->stride - 1;
 	if (filter == NONE)
 		memcpy(out, in, n);
@@ -346,37 +370,132 @@ PROMISE(
 /* In promises: how many pixels are in n bytes */
 #define PIXELS_IN(depth, n) ((depth) == 1 ? 8 * (n) : (depth) == 2 ? 4 * (n) : (depth) == 4 ? 2 * (n) : (n))
 
-/* Proof: unwind table_row.1:9 */
-STEP void
-table_row(const PngReader *r, uint8_t *out)
-PROMISE(
-	needs(SAMPLED(r) && r->entries && PNG_PIXELS(r) && A_ROW(r, out))
+/* 16 indices with this depth, the first of which are in the upper bits of a byte */
+INLINE vec
+next_indices(const uint8_t *p, const int depth)
+{
+	if (depth == 8)
+		return wasm_v128_load(p);
+	vec v = wasm_v128_load64_zero(p);
+	v = zip_low8(wasm_u16x8_shr(v, 4), v);
+	if (depth < 4)
+		v = zip_low8(wasm_u16x8_shr(v, 2), v);
+	if (depth < 2)
+		v = zip_low8(wasm_u16x8_shr(v, 1), v);
+	return wasm_v128_and(v, wasm_i8x16_splat((1 << depth) - 1));
+}
+
+/* A table with up to 16 colors: the same byte of all of them in each vector */
+typedef struct {
+	vec blue, green, red, clear;
+} FewColors;
+
+/* Indices without a color are opaque and black. put_few_colors() picks 0 for them, so the
+ * last vector has the opposite of alpha. */
+INLINE FewColors
+few_colors(const uint32_t *table)
+{
+	const vec order = wasm_i8x16_const(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+	const vec a = pick(wasm_v128_load(table), order), b = pick(wasm_v128_load(table + 4), order);
+	const vec c = pick(wasm_v128_load(table + 8), order), d = pick(wasm_v128_load(table + 12), order);
+	const vec low = zip_low32(a, b), high = zip_high32(a, b), low2 = zip_low32(c, d), high2 = zip_high32(c, d);
+	return (FewColors) { low_halves(low, low2), high_halves(low, low2), low_halves(high, high2), wasm_v128_not(high_halves(high, high2)) };
+}
+
+INLINE void
+put_few_colors(uint8_t *out, vec indices, const FewColors *k)
+{
+	const vec blue = pick(k->blue, indices), green = pick(k->green, indices);
+	const vec red = pick(k->red, indices), alpha = wasm_v128_not(pick(k->clear, indices));
+	const vec low = zip_low8(blue, green), low2 = zip_low8(red, alpha), high = zip_high8(blue, green), high2 = zip_high8(red, alpha);
+	wasm_v128_store(out, zip_low16(low, low2));
+	wasm_v128_store(out + 16, zip_high16(low, low2));
+	wasm_v128_store(out + 32, zip_low16(high, high2));
+	wasm_v128_store(out + 48, zip_high16(high, high2));
+}
+
+/* The colors of four of these bytes, from this one on */
+INLINE vec
+four_colors(uint64_t indices, const int i, const uint32_t *table)
+{
+#define COLOR(j) (table + (indices >> 8 * (i + j) & 255))
+	vec v = wasm_v128_load32_zero(COLOR(0));
+	v = wasm_v128_load32_lane(COLOR(1), v, 1);
+	v = wasm_v128_load32_lane(COLOR(2), v, 2);
+	return wasm_v128_load32_lane(COLOR(3), v, 3);
+#undef COLOR
+}
+
+/* The colors of 16 bytes, one after the other */
+INLINE void
+put_colors(uint8_t *out, vec indices, const uint32_t *table)
+{
+	const uint64_t first = wasm_i64x2_extract_lane(indices, 0), second = wasm_i64x2_extract_lane(indices, 1);
+	wasm_v128_store(out, four_colors(first, 0, table));
+	wasm_v128_store(out + 16, four_colors(first, 4, table));
+	wasm_v128_store(out + 32, four_colors(second, 0, table));
+	wasm_v128_store(out + 48, four_colors(second, 4, table));
+}
+
+/* What table_row() needs */
+#define LOOKED_UP(r, out) \
+	needs(SAMPLED(r) && r->entries && PNG_PIXELS(r) && A_ROW(r, out)) \
 	writes(whole(r->pixels))
+
+/* 16 pixels at a time. Nothing may follow the last ones.
+ *
+ * Proof: any-loads */
+INLINE void
+look_up_row(const PngReader *r, uint8_t *out, const int depth, const int few)
+PROMISE(
+	LOOKED_UP(r, out)
+	needs(depth == r->depth)
 )
 {
-	const uint8_t *const in = samples(r, r->y);
-	const int depth = r->depth, last = (1 << depth) - 1;
-	if (depth == 8) {
-		for (int x = 0; x < r->w; x++)
-		LOOP(
-			writes(x, whole(out))
-			keeps(x >= 0 && x <= r->w)
-			lessens(r->w - x)
-		)
-			memcpy(out + 4 * x, r->table + in[x], 4);
-		return;
-	}
-	for (int x = 0, i = 0; x < r->w; i++)
+	const uint8_t *const in = samples(r, r->newest + 1);
+	const FewColors colors = few_colors(r->table);
+	const int w = r->w, most = w & ~15;
+	uint8_t rest[64];
+	for (int x = 0, at = 0; x < w; x += 16, at += 2 * depth)
 	LOOP(
-		writes(x, i, whole(out))
-		keeps(x >= 0 && i >= 0 && i <= r->w && x == (PIXELS_IN(depth, i) < r->w ? PIXELS_IN(depth, i) : r->w))
-		lessens(r->w - x)
+		writes(x, at, whole(rest), whole(out))
+		keeps(x >= 0 && x <= w + 15 && x % 16 == 0 && at == (depth == 8 ? x : depth == 4 ? x / 2 : depth == 2 ? x / 4 : x / 8))
+		lessens(w + 15 - x)
 	)
 	{
-		const int byte = in[i];
-		for (int shift = 8 - depth; shift >= 0 && x < r->w; shift -= depth, x++)
-			memcpy(out + 4 * x, r->table + (byte >> shift & last), 4);
+		uint8_t *const to = x < most ? out + 4 * x : rest;
+		const vec indices = next_indices(in + at, depth);
+		if (few)
+			/* Indices behind these tables become negative. */
+			put_few_colors(to, depth == 8 ? wasm_v128_or(indices, wasm_i8x16_gt(indices, wasm_i8x16_const_splat(15))) : indices, &colors);
+		else if (x < most && wasm_i8x16_all_true(wasm_i8x16_eq(indices, wasm_i8x16_splat(in[at])))) {
+			/* The same color is often there many times. */
+			const vec color = wasm_v128_load32_splat(r->table + in[at]);
+			wasm_v128_store(to, color);
+			wasm_v128_store(to + 16, color);
+			wasm_v128_store(to + 32, color);
+			wasm_v128_store(to + 48, color);
+		}
+		else
+			put_colors(to, indices, r->table);
 	}
+	memcpy(out + 4 * most, rest, 4 * (w - most));
+}
+
+STEP void
+table_row(const PngReader *r, uint8_t *out)
+PROMISE(LOOKED_UP(r, out))
+{
+	if (r->depth == 1)
+		look_up_row(r, out, 1, 1);
+	else if (r->depth == 2)
+		look_up_row(r, out, 2, 1);
+	else if (r->depth == 4)
+		look_up_row(r, out, 4, 1);
+	else if (r->entries <= 16)
+		look_up_row(r, out, 8, 1);
+	else
+		look_up_row(r, out, 8, 0);
 }
 
 STEP void
@@ -386,7 +505,7 @@ PROMISE(
 	writes(whole(r->pixels))
 )
 {
-	const uint8_t *const line = samples(r, r->y), *in = line;
+	const uint8_t *const line = samples(r, r->newest + 1), *in = line;
 	const int step = 2 * r->step, bytes = 4 * r->w;
 	const vec order = r->order, opaque = r->opaque;
 	for (int x = 0; x < bytes; x += 8, in += step)
@@ -419,7 +538,7 @@ PROMISE(
 	writes(whole(r->pixels))
 )
 {
-	const uint8_t *const line = samples(r, r->y);
+	const uint8_t *const line = samples(r, r->newest + 1);
 	const int step = 2 * r->step, bytes = 4 * r->w;
 	const vec order = r->order, opaque = r->opaque;
 	/* Four pixels at a time. The last two can be too far behind the row to read them. Then they
@@ -509,7 +628,7 @@ PROMISE(
 	writes(whole(r->pixels))
 )
 {
-	const uint8_t *const levels = r->levels, *const in = samples(r, r->y);
+	const uint8_t *const levels = r->levels, *const in = samples(r, r->newest + 1);
 	const int step = r->step, bytes = 4 * r->w, next = r->type & RGB ? 2 : 0;
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
@@ -581,7 +700,7 @@ PROMISE(
 		}
 		return;
 	}
-	const uint8_t *const line = samples(r, r->y);
+	const uint8_t *const line = samples(r, r->newest + 1);
 	const uint64_t key = first_bytes(r->key, step);
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
@@ -593,12 +712,28 @@ PROMISE(
 			row[x + 3] = 0;
 }
 
-/* No row begins behind the last one. */
+/* A row of the canvas or the ring. None begins behind the last one. */
 INLINE uint8_t *
-pixel_row(const PngReader *r, unsigned y)
+pixel_row(const PngReader *r, unsigned i)
 {
-	const size_t at = (r->ring ? y % PNG_ROWS : y) * r->pixel_stride;
+	const size_t at = i * r->pixel_stride;
 	return r->pixels + (at < r->last ? at : r->last);
+}
+
+#define NEXT_PLACE(r) ((r)->waiting ? (r)->newest + 1 : (r)->direct ? !(r)->newest : ~(r)->newest & 1)
+/* The place of the next row. The ring can begin again if nothing waits. But the last row has
+ * to stay, and the next one gets the other place for samples. */
+INLINE unsigned
+next_place(const PngReader *r)
+{
+	return NEXT_PLACE(r);
+}
+
+/* Can the next two rows be decoded together, once their data is there? */
+INLINE int
+in_pairs(const PngReader *r)
+{
+	return r->direct && r->window[r->row] >= AVERAGE && r->left >= 2 * r->stride;
 }
 
 /* Decode the next row, or two of them at the same time. Returns how many, or 0
@@ -610,21 +745,24 @@ PROMISE(
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	writes(whole(r->pixels); IF_ANY(r->lines))
 	gives(returned >= 0 && returned <= 2)
-	gives(returned < 2 || (r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride))
+	gives(returned < 2 || (r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
 )
 {
 	const uint8_t *const row = r->window + r->row, *const in = row + 1;
 	const int filter = row[0];
-	uint8_t *const out = pixel_row(r, r->y);
+	const unsigned place = next_place(r);
+	uint8_t *const out = pixel_row(r, place);
 	int rows = 1;
 	if (filter > PAETH)
 		return 0;
 	if (r->direct) {
-		const uint8_t *const above = r->y ? pixel_row(r, r->y - 1) : r->zeros;
-		/* The second row must not go to the start of the ring yet. */
-		if (filter == PAETH && r->left >= 2 * r->stride && r->y % PNG_ROWS != PNG_ROWS - 1 &&
-			r->out - r->row >= 2 * r->stride && row[r->stride] == PAETH) {
-			paeth_rows(r, in, above, out, pixel_row(r, r->y + 1));
+		const uint8_t *const above = r->y ? pixel_row(r, r->newest) : r->zeros;
+		if (filter >= AVERAGE && r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride &&
+			!(r->ring && place == PNG_ROWS - 1) && row[r->stride] == filter) {
+			if (filter == PAETH)
+				paeth_rows(r, in, above, out, pixel_row(r, place + 1));
+			else
+				average_rows(r, in, above, out, pixel_row(r, place + 1));
 			rows = 2;
 		}
 		else
@@ -648,37 +786,98 @@ PROMISE(
 	if (r->keyed) {
 		hide_key(r, out);
 		if (rows > 1)
-			hide_key(r, pixel_row(r, r->y + 1));
+			hide_key(r, pixel_row(r, place + 1));
 	}
 	return rows;
 }
 
-/* Finish the rows which are decompressed, until the ring is full. */
+/* Are these 64 bytes different? */
+INLINE int
+differ(const uint8_t *a, const uint8_t *b)
+{
+	const vec first = wasm_v128_xor(wasm_v128_load(a), wasm_v128_load(b));
+	const vec second = wasm_v128_xor(wasm_v128_load(a + 16), wasm_v128_load(b + 16));
+	const vec third = wasm_v128_xor(wasm_v128_load(a + 32), wasm_v128_load(b + 32));
+	const vec last = wasm_v128_xor(wasm_v128_load(a + 48), wasm_v128_load(b + 48));
+	return wasm_v128_any_true(wasm_v128_or(wasm_v128_or(first, second), wasm_v128_or(third, last)));
+}
+
+INLINE int
+same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
+{
+	size_t i = 0;
+	for (; i + 64 <= n; i += 64)
+	LOOP(writes(i) keeps(i <= n && i % 64 == 0) lessens(n - i))
+		if (differ(a + i, b + i))
+			return 0;
+	if (n >= 64)
+		return !differ(a + n - 64, b + n - 64);
+	int all = 0;
+	for (; i < n; i++)
+	COUNTS(i, n, all)
+		all |= any_at(a + i) ^ any_at(b + i);
+	return !all;
+}
+
+/* Is it certain that the next row is the same as the one above it? Its filter can add nothing
+ * to that, or it has the same data and a filter that doesn't look at it. Proof: any-loads */
+STEP int
+repeats(const PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_WINDOW(r) && object(r->zeros, 4 * r->full_w + SLACK))
+	needs(r->left >= r->stride && r->out - r->row >= r->stride)
+	writes()
+	gives(!returned || r->again < PNG_AGAIN)
+)
+{
+	const uint8_t *const row = r->window + r->row;
+	if (!r->y || r->depth == 16 || r->again == PNG_AGAIN)
+		return 0;
+	if (row[0] == UP)
+		return same_bytes(row + 1, r->zeros, r->stride - 1);
+	return row[0] <= SUB && r->row >= r->stride && same_bytes(row, row - r->stride, r->stride);
+}
+
+/* Finish the rows which are decompressed, until the ring is full. The resizer gets a row only
+ * once if others follow that are the same. */
 static int
 complete_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
-	writes(r->row, r->left, r->y, whole(r->pixels); IF_ANY(r->lines))
-	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && r->left <= before(r->left))
-	gives(returned == 422 || (returned == RING_FULL && r->ring && r->left < before(r->left)) ||
-		(!returned && (r->left < r->stride || r->out - r->row < r->stride)))
+	writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
+	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
+	gives(returned == 422 || (returned == RING_FULL && PNG_FULL(r)) ||
+		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
+			(r->direct && r->left >= 2 * r->stride && r->out - r->row < 2 * r->stride))))
 )
 {
 	while (r->left >= r->stride && r->out - r->row >= r->stride)
 	LOOP(
-		writes(r->row, r->left, r->y, whole(r->pixels); IF_ANY(r->lines))
-		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && r->left <= entered(r->left))
+		writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
+		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && PNG_GOES_ON(r, entered))
 		lessens(r->left)
 	)
 	{
-		const int rows = decode_rows(r);
-		if (!rows)
-			return 422;
+		int rows = 1;
+		if (r->ring && !r->interlaced && repeats(r))
+			r->again++;
+		else {
+			const int pairs = in_pairs(r);
+			if (r->again || (r->ring && r->waiting && r->newest + pairs >= PNG_ROWS - 1))
+				return RING_FULL;
+			if (pairs && r->out - r->row < 2 * r->stride)
+				return 0;
+			rows = decode_rows(r);
+			if (!rows)
+				return 422;
+			r->newest = next_place(r) + rows - 1;
+			r->waiting += rows;
+		}
 		const size_t bytes = rows > 1 ? 2 * r->stride : r->stride;
 		r->row += bytes;
 		r->left -= bytes;
 		r->y += rows;
-		if (r->ring && (r->y % PNG_ROWS == 0 || r->left < r->stride))
+		if (r->ring && r->left < r->stride)
 			return RING_FULL;
 	}
 	return 0;
@@ -710,15 +909,15 @@ PROMISE(
 	PNG_STARTED(needs, r, 1)
 	needs(r->fed <= size && size <= ZLIB_MOST && object(data, size))
 	writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
-	gives(PNG_FILLED(r) && r->left <= before(r->left))
+	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
 	gives(ZLIB_STATE(r->z))
-	gives(!returned || returned == 422 || (returned == RING_FULL && r->ring && r->left < before(r->left)))
+	gives(!returned || returned == 422 || (returned == RING_FULL && PNG_FULL(r)))
 )
 {
 	for (;;)
 	LOOP(
 		writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
-		keeps(PNG_FILLED(r) && r->fed <= size && r->left <= entered(r->left))
+		keeps(PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
 		keeps(ZLIB_STATE(r->z))
 		lessens(size - r->fed, r->left, r->left + ZLIB_OVER - (r->out - r->row))
 	)
@@ -988,7 +1187,7 @@ PROMISE(
 	r->left = product(h, r->stride - 1) + h;
 	r->y = 0;
 	if (r->lines)
-		memset(samples(r, -1), 0, r->stride);
+		memset(samples(r, r->newest), 0, r->stride);
 }
 
 /* Go on to the next pass that has pixels. Returns 0 if there is none. */
@@ -1083,6 +1282,8 @@ PROMISE(
 	r->lines = r->direct ? NULL : calloc(2, r->stride + SLACK);
 	r->pixels = malloc(size);
 	r->pass = LAST_PASS;
+	r->waiting = r->again = 0;
+	r->newest = PNG_ROWS - 1;
 	if (r->interlaced) {
 		/* The last pass has all odd rows in their order, so the resizer can take
 		 * them as they arrive, and only the others have to wait. */
@@ -1197,13 +1398,13 @@ PROMISE(
 	writes(r->pos, r->fed, r->over, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r))
 	gives(ZLIB_STATE(r->z))
-	gives(r->pos <= 1 << 28 && (returned != RING_FULL || (r->ring && r->left < before(r->left))))
+	gives(r->pos <= 1 << 28 && PNG_GOES_ON(r, before) && (returned != RING_FULL || PNG_FULL(r)))
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
 		writes(r->pos, r->fed, r->over, PNG_CHANGES(r); IF_ANY(r->lines))
-		keeps(r->pos <= 1 << 28 && r->left <= entered(r->left))
+		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(PNG_FILLED(r))
 		keeps(ZLIB_STATE(r->z))
 		lessens(len - r->pos)
@@ -1271,23 +1472,23 @@ PROMISE(
 
 /* The rows in the ring are the next ones of a pass: put them on the canvas, */
 static void
-add_pass_rows(const PngReader *r, unsigned first, int count)
+add_pass_rows(const PngReader *r, int place, unsigned first, int count)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && count >= 1 && count <= PNG_ROWS)
+	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && place >= 0 && count >= 0 && count <= PNG_ROWS && place <= PNG_ROWS - count)
 	needs(PNG_PIXELS(r) && PNG_ON_CANVAS(r))
 	writes(whole(r->canvas))
 )
 {
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(r->canvas))
-		add_pass_row(r, r->pixels + row_offset(i, PNG_ROWS, r->pixel_stride), first + i);
+		add_pass_row(r, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), first + i);
 }
 
 /* or, for the last pass, give them to the resizer, each behind the even one above it. */
 static void
-resize_last_pass(const PngReader *r, Filter *f, uint8_t *frame, unsigned first, int count)
+resize_last_pass(const PngReader *r, Filter *f, uint8_t *frame, int place, unsigned first, int count)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && count >= 1 && count <= PNG_ROWS)
+	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && place >= 0 && count >= 0 && count <= PNG_ROWS && place <= PNG_ROWS - count)
 	needs(PNG_PIXELS(r) && PNG_ON_CANVAS(r))
 	needs(FILTER(f) && f->w == r->full_w && FILTER_RESULT(f, frame))
 	writes(whole(frame), FILTER_CHANGES(f))
@@ -1303,38 +1504,58 @@ PROMISE(
 	)
 	{
 		resize_rows(f, canvas_row(r, 2 * (first + i)), 0, 1, frame);
-		resize_rows(f, r->pixels + row_offset(i, PNG_ROWS, r->pixel_stride), 0, 1, frame);
+		resize_rows(f, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), 0, 1, frame);
 	}
+}
+
+/* A fact for a proof, like those in lines.h. It is about a row that follows many times.
+ *
+ * Proof: products */
+static inline void
+stays(uint32_t rows)
+PROMISE(needs(1) writes() gives(PRODUCT(rows, 0) == 0))
+{
+	(void) rows;
 }
 
 /* Take the rows out of the ring. If they complete a pass, the next one follows. */
 static void
 take_rows(PngReader *r, Filter *f, uint8_t *frame)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_RING(r) && PNG_FILLED(r) && PNG_PIXELS(r))
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->ring && PNG_RING(r) && PNG_FILLED(r) && PNG_PIXELS(r))
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
 	needs(r->resizing || (r->interlaced && f == NULL && frame == NULL))
 	PNG_FILTER(needs, f, r->resizing)
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
 	needs(!r->interlaced || (PNG_LARGE(r) && PNG_ON_CANVAS(r)))
-	writes(PNG_PASS_CHANGES(r), r->left, r->y; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); PNG_FILTER_CHANGES(f))
+	writes(PNG_PASS_CHANGES(r), r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); PNG_FILTER_CHANGES(f))
 	gives(PNG_FILLED(r))
 	gives(PNG_ROW(r) && r->pass >= before(r->pass) && r->pass <= LAST_PASS)
 	gives(r->pass > before(r->pass) || r->left == before(r->left))
+	gives(!r->waiting && !r->again)
 	gives(!r->resizing || FILTER_STATE(f))
 )
 {
-	const int count = (r->y - 1) % PNG_ROWS + 1;
+	const int count = r->waiting, again = r->again, place = r->newest + 1 - count;
+	const uint8_t *const newest = r->pixels + row_offset(r->newest, PNG_ROWS, r->pixel_stride);
 	const unsigned first = r->y - count;
+	r->waiting = r->again = 0;
 	if (!r->interlaced) {
-		(void) row_offset(count - 1, PNG_ROWS, r->pixel_stride);
-		resize_rows(f, r->pixels, r->pixel_stride, count, frame);
+		if (count) {
+			adds_up(place, count - 1, r->newest, r->pixel_stride);
+			(void) product(count - 1, r->pixel_stride);
+			resize_rows(f, r->pixels + row_offset(place, PNG_ROWS, r->pixel_stride), r->pixel_stride, count, frame);
+		}
+		if (again) {
+			stays(again - 1);
+			resize_rows(f, newest, 0, again, frame);
+		}
 		return;
 	}
 	if (r->pass == LAST_PASS && r->resizing)
-		resize_last_pass(r, f, frame, first, count);
+		resize_last_pass(r, f, frame, place, first, count);
 	else
-		add_pass_rows(r, first, count);
+		add_pass_rows(r, place, first, count);
 	if (!r->left && !next_pass(r) && r->resizing && r->full_h % 2)
 		resize_rows(f, canvas_row(r, r->full_h - 1), 0, 1, frame);
 }
@@ -1359,7 +1580,8 @@ PROMISE(
 	gives(r->pos <= 1 << 28)
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(f))
-	gives(returned != RING_FULL || r->pass > before(r->pass) || (r->pass == before(r->pass) && r->left < before(r->left)))
+	gives(returned != RING_FULL || r->pass > before(r->pass) || (r->pass == before(r->pass) && PNG_FULL(r)))
+	gives(returned != RING_FULL || (!r->waiting && !r->again))
 )
 {
 	const int status = read_image_data(r, src, len, whole);
@@ -1401,7 +1623,7 @@ PROMISE(
 		keeps(r->pos <= 1 << 28)
 		PNG_STATE(keeps, r, 1)
 		keeps(!r->resizing || FILTER_STATE(f))
-		lessens(status == RING_FULL, LAST_PASS - r->pass, r->left)
+		lessens(status == RING_FULL, LAST_PASS - r->pass, r->left, r->waiting || r->again)
 	)
 		status = feed_ring(r, f, frame, src, len, whole);
 	return status;

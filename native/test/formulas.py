@@ -248,15 +248,18 @@ def png_cases():
     yield from ((type, 8, 1, (filter,), 'gamma') for type in (RGB, RGBA) for filter in range(5))
     yield from ((type, 16, y, (NONE,), special) for type in (GRAY, RGB, GRAY_ALPHA, RGBA) for y, special in enumerate(DEEP_LEVELS))
     # The next row isn't there yet, or no row is missing.
-    yield from ((RGB, 8, 1, filters, 'more') for filters in ((), (PAETH,)))
+    yield from ((RGB, 8, 1, filters, 'more') for filters in ((), (UP,)))
     yield RGB, 8, 1, (), ''
     # Through a ring of eight rows to the resizer, up to the last row. The last one
     # of the ring has the same filter as the next one, or as the one before it, too.
     yield RGB, 8, 504, (PAETH,) * 9, 'resized'
     yield RGBA, 8, 504, (UP,) + (PAETH,) * 8, 'resized'
-    yield GRAY_ALPHA, 8, 504, (NONE,) * 9, 'resized'
+    # Some of them can be the same as the one before.
+    yield GRAY_ALPHA, 8, 504, (NONE, NONE, PAETH, SUB, SUB, UP, AVERAGE, NONE, NONE), 'resized'
     # Less entries than an index can mean. Those without one are black.
     yield from ((PALETTE, depth, 1, (NONE,), 'few') for depth in DEPTHS[PALETTE])
+    # Up to 16 colors have a faster way.
+    yield PALETTE, 8, 1, (NONE,), 'ten'
 
 
 def png_widths(type, depth, filters, special):
@@ -267,7 +270,7 @@ def png_widths(type, depth, filters, special):
         return (1, 5) if count > 1 else (1, 2, 4, 5, 17)
     if special or (type, depth) == (PALETTE, 8):
         # Each hidden pixel has several ways through the code.
-        return (2,) if special[:5] in ('resiz', 'gamma') else (16, 17) if special == 'repeated' else (1, 2)
+        return (2,) if special[:5] in ('resiz', 'gamma') else (16, 17) if special == 'repeated' or type == PALETTE and special else (1, 2)
     if depth < 8:
         return *range(1, 8 // depth + 2), 16 // depth + 1, *((8 * n // depth for n in range(4, 10)) if filters[0] in (SUB, AVERAGE, PAETH) else ())
     if count > 1:
@@ -288,7 +291,7 @@ def png_colors(m, type, depth, special, level):
             m.hidden = [0xff, 0xf0 | level] if depth < 8 else samples(m, 'hidden', PNG_ALPHAS, 2 * CHANNELS[type])
             m.write(PNG_ALPHAS, m.hidden)
         return 0
-    entries = 2 ** depth if special != 'few' else 2 ** depth * 2 // 3
+    entries = {'few': 2 ** depth * 2 // 3, 'ten': 10}.get(special, 2 ** depth)
     rgb = samples(m, 'palette', PNG_COLORS, 3 * entries)
     # tRNS has the alphas of some entries, or of all.
     m.hidden = samples(m, 'alpha', PNG_ALPHAS, entries - (special == 'few')) if special else []
@@ -357,9 +360,14 @@ def png_rows(execute, type, depth, y, filters, special):
                     pixels = m.read(resized + i * 4 * w if ring else OUT + (y + i) * stride, 4 * w)
                     if direct:
                         row = stored(pixels, size, step)
+                    elif ring:
+                        row = []
+                        for x in unfiltered(m.raw[i], above, row, step, filter):
+                            row.append(x)
                     else:
-                        row = m.raw[i] if ring else m.read(line(y + i), size)
-                    yield from zip(row, unfiltered(m.raw[i], above, row, step, filter))
+                        row = m.read(line(y + i), size)
+                    if direct or not ring:
+                        yield from zip(row, unfiltered(m.raw[i], above, row, step, filter))
                     for x in range(w):
                         yield from zip(pixels[4 * x:4 * x + 4], png_pixel(type, depth, row, x, m.palette, m.hidden, m.levels))
                     above = row

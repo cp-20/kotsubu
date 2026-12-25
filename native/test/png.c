@@ -320,9 +320,14 @@ static uint8_t *
 draw(int h, int bytes, int step, int indices, int depth)
 {
 	uint8_t *const p = malloc(h * bytes);
-	const int kind = some(4);
+	const int kind = some(4), new = some(2) ? 1 : 2 + some(9);
 	for (int y = 0; y < h; y++) {
 		uint8_t *const row = p + y * bytes;
+		/* Many pictures have rows that are the same as the one above them. */
+		if (y && some(new)) {
+			memcpy(row, row - bytes, bytes);
+			continue;
+		}
 		for (int x = 0; x < bytes; x++) {
 			const uint8_t left = x >= step ? row[x - step] : 7, above = y ? row[x - bytes] : 9;
 			switch (kind) {

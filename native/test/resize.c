@@ -12,8 +12,13 @@ picture(int w, int h, enum Holes holes, enum Colors colors)
 {
 	uint32_t *const p = malloc((size_t) w * h * 4);
 	const uint32_t flat = some(1 << 24) | (holes == ANY_ALPHA ? 6 + some(250) : 255) << 24;
-	const int wide = 1 + some(3), rows = some(2);
-	for (int y = 0; y < h; y++)
+	/* Of so many rows, one differs from the row above it. */
+	const int wide = 1 + some(3), rows = some(2), new = some(2) ? 1 : 2 + some(20);
+	for (int y = 0; y < h; y++) {
+		if (y && some(new)) {
+			memcpy(p + y * w, p + (y - 1) * w, 4 * w);
+			continue;
+		}
 		for (int x = 0; x < w; x++) {
 			uint32_t *const out = p + y * w + x;
 			if (colors == FLAT) {
@@ -30,6 +35,7 @@ picture(int w, int h, enum Holes holes, enum Colors colors)
 			else
 				*out |= 0xff000000;
 		}
+	}
 	return p;
 }
 
@@ -77,7 +83,8 @@ exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pa
 			in[4 * i + c] = in[4 * i + 3] * (src[i] >> 8 * c & 255);
 	}
 	double *const out = weigh(in, w, h, 4, x, out_w, y, out_h);
-	*rounding = kernel == KERNEL_GRID ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+	/* The weights of two samples in each new row are exact. */
+	*rounding = kernel == KERNEL_GRID && h > 2 * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
 		: slack(in, w, h, 4, x, out_w, y, out_h, kernel == KERNEL_LANCZOS);
 	free(x);
 	free(y);
@@ -106,10 +113,15 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 	/* The limits for memory in Rules.lean rely on this. */
 	if (f->column_pairs > 3 * (w / out_w) + 4 || f->row_pairs > 3 * (h / out_h) + 4)
 		fail("%s: %d pairs of columns and %d of rows", name, f->column_pairs, f->row_pairs);
-	/* Rows arrive in groups, with nothing behind the last one. */
+	/* Rows arrive in groups, with nothing behind the last one. The same row can arrive many
+	 * times at once. */
 	for (int y = 0, n; y < h; y += n) {
-		n = smaller(1 + some(9), h - y);
-		const int stride = w + (some(3) ? 0 : some(9));
+		int same = 1;
+		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
+			same++;
+		const int again = some(4) ? same > 1 : 0;
+		n = again ? 1 + some(same) : smaller(1 + some(9), h - y);
+		const int stride = again ? 0 : w + (some(3) ? 0 : some(9));
 		uint32_t *const rows = malloc(4 * (stride * (n - 1) + w));
 		for (int i = 0; i < n; i++)
 			memcpy(rows + i * stride, src + (y + i) * w, 4 * w);
@@ -153,9 +165,12 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 			const uint32_t p = out[place(orientation, x, y, out_w, out_h)];
 			const double *const e = want + 4 * (y * out_w + x), *const r = rounding + 4 * (y * out_w + x);
 			const double alpha = fmin(fmax(e[3], 0), 255);
-			/* Adding up translucent rows rounds each product. */
-			const double more = holes != OPAQUE && kernel != KERNEL_LANCZOS ? 0.51 : 0;
-			if (colors == FLAT ? p != *src : !(p >> 24) && p && !same)
+			/* Adding up translucent rows rounds each product. For Lanczos, colors that are
+			 * multiplied by alpha have 16 bits between both steps. */
+			const double more = holes == OPAQUE ? 0 : kernel == KERNEL_LANCZOS ? 0.01 : 0.51;
+			/* That can change one color, too, if it is almost transparent. */
+			const int exactly = colors == FLAT && (kernel == KERNEL_LANCZOS || *src >> 24 == 255);
+			if (exactly ? p != *src : !(p >> 24) && p && !same)
 				fail("%s: %08x at %d,%d", name, p, x, y);
 			for (int c = 0; c < 4; c++) {
 				if (c < 3 && !(p >> 24))

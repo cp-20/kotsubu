@@ -95,6 +95,10 @@ png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_
 	img.filter = &filter;
 	r.fed = 1;
 	r.y = y;
+	if (y) {
+		r.newest = r.ring ? (y - 1) % PNG_ROWS : y - 1;
+		r.waiting = r.ring ? 0 : y;
+	}
 	r.window = in;
 	r.out = rows * r.stride;
 	r.left -= y * r.stride;

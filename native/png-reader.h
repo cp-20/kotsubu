@@ -10,6 +10,7 @@ enum {
 	PNG_SLACK = 16,                /* The kernels read and write this much behind a row. */
 	PNG_PART = 65536,              /* how much to decompress at a time, besides the history */
 	PNG_ROWS = 8,                  /* rows to pass to the resizer at a time without a canvas */
+	PNG_AGAIN = 8192,              /* and how often the same one, at most */
 };
 
 /* In the order of what happens, because the promises name parts of it */
@@ -58,6 +59,9 @@ typedef struct {
 	int pass;
 	unsigned y;
 	size_t row, out, left;
+	/* Where the last row is in `pixels`, how many up to there nobody has taken yet, and how
+	 * often the last one follows once more */
+	unsigned newest, waiting, again;
 } PngReader;
 
 /* ---- In promises ---- */
@@ -122,7 +126,14 @@ typedef struct {
 #define PNG_WINDOW(r) ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK) && PNG_FILLED(r))
 #define PNG_FILLED(r) ((r)->row <= (r)->out && (r)->out <= (r)->end + ZLIB_OVER && \
 	(r)->left <= 1 << 30 && (r)->out - (r)->row <= (r)->left + ZLIB_OVER && \
-	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end))
+	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r))
+#define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again : ((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
+/* Some rows are done since the start of a call or of a loop, or everything is as it was then.
+ * If the ring is full from the start, somebody has to take its rows. */
+#define PNG_GOES_ON(r, old) ((r)->left < old((r)->left) || \
+	((r)->left == old((r)->left) && (r)->waiting == old((r)->waiting) && (r)->again == old((r)->again)))
+#define PNG_FULL(r) ((r)->ring && ((r)->left < before((r)->left) || \
+	((r)->left == before((r)->left) && (before((r)->waiting) || before((r)->again)))))
 #define PNG_LARGE(r) ((r)->end >= (r)->full_stride + PNG_PART && (r)->end >= ZLIB_HISTORY + PNG_PART)
 #define PNG_LINES(r) (object((r)->zeros, 4 * (r)->full_w + PNG_SLACK) && \
 	((r)->direct ? (r)->lines == NULL : object((r)->lines, 2 * ((r)->full_stride + PNG_SLACK))))

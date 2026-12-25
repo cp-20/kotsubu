@@ -211,12 +211,12 @@ HALVES_ROWS(rows, held, stride, out, n)
 
 /* The promise of the functions which add up to four rows with weights to the
  * sums of 16 bits. The rows begin at these offsets. */
-#define ADDS_ROWS(rows, at, weights, sums, w) PROMISE( \
+#define ADDS_ROWS(rows, at, weights, sums, w) PROMISE(ADDING_ROWS(rows, at, weights, sums, w))
+#define ADDING_ROWS(rows, at, weights, sums, w) \
 	needs((w) >= 0 && (w) <= MOST_SAMPLES && (w) % 4 == 0 && object(at, 4 * sizeof(*(at))) && object(weights, 4 * sizeof(*(weights)))) \
 	needs((at)[0] <= 1 << 29 && (at)[1] <= 1 << 29 && (at)[2] <= 1 << 29 && (at)[3] <= 1 << 29) \
 	needs(object(rows, LARGER(LARGER((at)[0], (at)[1]), LARGER((at)[2], (at)[3])) + 4 * (w)) && object(sums, 8 * (w))) \
-	writes(whole(sums)) \
-)
+	writes(whole(sums))
 #define LARGER(a, b) ((a) > (b) ? (a) : (b))
 
 /* Add n rows. The sums start at -32768, for the signed products in column(). */
@@ -298,16 +298,15 @@ ADDS_ROWS(rows, at, weights, sums, w)
 }
 
 /* The same for a row in which some pixels are translucent, or transparent
- * with a hidden color. It adds color * alpha / 255. */
-STEP void
-add_clear_row(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
-ADDS_ROWS(rows, at, weights, sums, w)
+ * with a hidden color. It adds color * alpha / 255, so many times. */
+INLINE void
+add_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start, const int again)
 {
 	const uint8_t *row = rows + at[0];
 	const int factor = (weights[0] * 65536 / 255 + 1) / 2;
 	const vec opaque = SPLAT32(0xff000000), flip = SPLAT16(-32768), k = wasm_i16x8_splat(factor);
 	const vec low_alpha = LOW_ALPHA, high_alpha = HIGH_ALPHA;
-	const vec bias = wasm_i16x8_splat(start ? factor - 32768 : factor);
+	const vec bias = wasm_i16x8_splat((uint32_t) again * factor - (start ? 32768 : 0)), n = wasm_i16x8_splat(again);
 	WALKS(row);
 	WALKS(sums);
 	for (; w > 0; w -= 4, row += 16, sums += 16)
@@ -323,8 +322,14 @@ ADDS_ROWS(rows, at, weights, sums, w)
 		vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(full), pick(v, low_alpha));
 		vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(full), pick(v, high_alpha));
 		/* The products need all 16 bits, but this multiplies signed ones. */
-		low = wasm_i16x8_add(times(wasm_v128_xor(low, flip), k), bias);
-		high = wasm_i16x8_add(times(wasm_v128_xor(high, flip), k), bias);
+		low = times(wasm_v128_xor(low, flip), k);
+		high = times(wasm_v128_xor(high, flip), k);
+		if (again != 1) {
+			low = wasm_i16x8_mul(low, n);
+			high = wasm_i16x8_mul(high, n);
+		}
+		low = wasm_i16x8_add(low, bias);
+		high = wasm_i16x8_add(high, bias);
 		if (!start) {
 			low = wasm_i16x8_add(low, wasm_v128_load(sums));
 			high = wasm_i16x8_add(high, wasm_v128_load(sums + 8));
@@ -334,10 +339,29 @@ ADDS_ROWS(rows, at, weights, sums, w)
 	}
 }
 
+STEP void
+add_clear_row(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
+ADDS_ROWS(rows, at, weights, sums, w)
+{
+	add_clear(rows, at, weights, sums, w, start, 1);
+}
+
+STEP void
+add_clear_again(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start, int again)
+PROMISE(
+	needs(again >= 1 && again <= MOST_SAMPLES)
+	ADDING_ROWS(rows, at, weights, sums, w)
+)
+{
+	add_clear(rows, at, weights, sums, w, start, again);
+}
+
 static void
 add_part(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int clear, int16_t *sums, int w, int start)
 {
-	if (clear)
+	if (clear > 1)
+		add_clear_again(rows, at, weights, sums, w, start, clear);
+	else if (clear)
 		add_clear_row(rows, at, weights, sums, w, start);
 	else if (n == 1)
 		add_one_row(rows, at, weights, sums, w, start);
@@ -360,7 +384,7 @@ typedef struct {
 #define AREA_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_AREA && object((f)->sums, WIDE_ROW((f)->w)))
 
 /* Kernels read and write four pixels at a time. Copy the last ones, because
- * nothing may follow them. */
+ * nothing may follow them. clear: how many times to add a row that isn't opaque, or 0 for others */
 static void
 add_group(Filter *f, const uint8_t *rows, size_t stride, int count, const Group *g, int clear)
 PROMISE(
@@ -462,6 +486,47 @@ PROMISE(
 		group.weight[group.n++] = 0;
 	if (group.n)
 		add_group(f, rows, stride, count, &group, 0);
+}
+
+/* Add the next n rows, all of which are the same and belong to the next new one. */
+static void
+add_same_rows(Filter *f, const uint8_t *row, int kind, int n)
+PROMISE(
+	needs(AREA_FILTER(f) && AREA_TOTAL(f) && f->done >= 0 && f->done < f->out_h && object(row, 4 * f->w))
+	needs(n >= 1 && n <= f->h && f->next >= 0 && f->next <= f->h - n)
+	writes(whole(f->sums), f->total, f->clear)
+	gives(AREA_TOTAL(f))
+)
+{
+	for (int i = 0; i < n;)
+	LOOP(
+		writes(i, whole(f->sums), f->total, f->clear)
+		keeps(i >= 0 && i <= n && AREA_TOTAL(f))
+		lessens(n - i)
+	)
+	{
+		/* All rows have the same weight, except for those at the ends. */
+		const int weight = areas_weight(&f->y, f->done, f->next + i, f->total);
+		int equal = 1, sum = weight;
+		for (i++; i < n; i++, equal++)
+		LOOP(
+			writes(i, equal, sum)
+			keeps(i > entered(i) - 1 && i <= n && equal >= 1 && equal <= i && sum >= 0 && sum <= f->y.most - f->total)
+			lessens(n - i)
+		)
+		{
+			const int next = areas_weight(&f->y, f->done, f->next + i, f->total + sum);
+			if (kind == TRANSLUCENT && next != weight)
+				break;
+			sum += next;
+		}
+		/* A row without weight can't make the new one transparent. */
+		if (!sum)
+			continue;
+		f->clear |= kind != OPAQUE;
+		const Group group = { 1, { 0 }, { kind == TRANSLUCENT ? weight : sum }, sum };
+		add_group(f, row, 0, 1, &group, kind == TRANSLUCENT ? equal : 0);
+	}
 }
 
 INLINE vec
@@ -824,15 +889,63 @@ PROMISE(
 	}
 }
 
+/* Add a row so many times. */
+static void
+area_same_rows(Filter *f, const uint8_t *row, int count, uint8_t *out)
+PROMISE(
+	needs(count >= 1 && NEXT_ROWS(f, row, 0, count, out) && f->way == WAY_AREA)
+	writes(whole(out), FILTER_CHANGES(f))
+	gives(FILTER_STATE(f))
+)
+{
+	const int from = f->fed, all = from + count, kind = f->alpha ? row_kind(row, f->w) : OPAQUE;
+	/* The sum of the weights if the last new row only depends on this one */
+	int made = 0;
+	while (f->done < f->out_h && f->next < all)
+	LOOP(
+		writes(made, f->done, f->next, f->total, f->clear, f->changed, whole(f->sums), whole(f->line), whole(out))
+		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && IN_RESULT(f, f->changed))
+		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
+		lessens(f->out_h - f->done)
+	)
+	{
+		const Window window = areas_window(&f->y, f->done);
+		const int last = between(f->next + 1, window.end, all);
+		add_same_rows(f, row, kind, last - f->next);
+		f->next = last;
+		if (last < window.end)
+			break;
+		/* The result is the same if the sums are. For translucent rows, those are rounded. */
+		const int only = window.start >= from && kind != TRANSLUCENT;
+		if (!only || f->total != made) {
+			if (f->clear)
+				finish_clear(f);
+			else
+				finish_opaque(f);
+		}
+		made = only ? f->total : 0;
+		place_row(f, f->line, out);
+		f->total = f->clear = 0;
+		/* The last row can also be part of the next one. */
+		if (f->done < f->out_h && areas_window(&f->y, f->done).start < last)
+			f->next = last - 1;
+	}
+	f->fed = all;
+}
+
 static void
 area_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
 PROMISE(
-	needs(NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_AREA)
+	needs(count >= 1 && NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_AREA)
 	writes(whole(out), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
 )
 {
 	const int from = f->fed, all = from + count;
+	if (!stride) {
+		area_same_rows(f, rows, count, out);
+		return;
+	}
 	while (f->done < f->out_h && f->next < all)
 	LOOP(
 		writes(f->done, f->next, f->total, f->clear, f->changed, whole(f->sums), whole(f->line), whole(out))
