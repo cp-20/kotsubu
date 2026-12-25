@@ -253,7 +253,8 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
   interlaced.
 - The guarantee for TIFF is for up to 65,536 strips or tiles which don't share
   their data. Files where they do are refused if the compressed sizes of all strips or tiles
-  add up to more than 1 MiB and four times the size of the file. Each one can have 2,097,152 pixels, sides up to 8192 and 16 bytes
+  add up to more than 1 MiB and four times the size of the file. Shared JPEG tables with more
+  than 4,096 bytes count for each strip or tile. Each one can have 2,097,152 pixels, sides up to 8192 and 16 bytes
   per pixel. It isn't for JPEG data with separate strips or tiles for each
   sample.
 - The guarantee for lossless WebP, also as a frame or as alpha, depends on how many groups of

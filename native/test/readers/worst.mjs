@@ -2,7 +2,7 @@
 // native/proofs/Spec/Limits.lean. The C tests count the work. Times are only for people: node worst.mjs [NAME...]
 import { convert } from "../../../dist/lite-node.mjs";
 import { check, finish } from "./programs.mjs";
-import { groupsOfCodes, manyScans, sharedData } from "./writers/worst.mjs";
+import { groupsOfCodes, manyScans, sharedData, sharedTables } from "./writers/worst.mjs";
 
 const files = {
     // Each one of 444 groups is in the first lines, and then two of them take turns.
@@ -11,6 +11,8 @@ const files = {
     "tiff: strips that share as much as they may": [() => sharedData("lzw", 1, 8192, 160)],
     "tiff: strips that share too much": [() => sharedData("lzw", 1, 8192, 1000), "LIMIT_EXCEEDED"],
     "tiff: tiles that share too much": [() => sharedData("packbits", 1024, 1024, 10000, 16), "LIMIT_EXCEEDED"],
+    "tiff: tiles that share tables": [() => sharedTables(1000, 3500)],
+    "tiff: tiles that share large tables": [() => sharedTables(1000, 200000), "LIMIT_EXCEEDED"],
     "jpeg: a scan for each bit": [() => manyScans(1448, 1448, 63 * 14 + 1), "read", 1448],
     "jpeg: scans without end": [() => manyScans(1448, 1448, 20000), "DECODE_FAILED", 1448],
 };

@@ -811,9 +811,13 @@ PROMISE(
 	return status;
 }
 
+/* The most bytes of tables that are usual for JPEG data: four of each kind have less than 2,800. */
+enum { USUAL_TABLES = 4096 };
+
 /* Parts can share their data, but only so much that reading all of them takes no longer than
  * for a file that has a few times as many bytes. Data without compression has as many bytes as
- * its pixels anyway. */
+ * its pixels anyway. JPEG data also needs the shared tables again for each part. Usual ones are
+ * small, and don't count here. */
 static int
 parts_fit(const Tiff *t)
 PROMISE(
@@ -825,6 +829,7 @@ PROMISE(
 	const uint32_t count = all < t->places.count ? all : t->places.count;
 	if (count <= 4 || t->compression == TIFF_PLAIN)
 		return 1;
+	const size_t tables = t->compression == TIFF_JPEG && t->tables.count > USUAL_TABLES ? t->tables.count : 0;
 	uint64_t left = 4 * (uint64_t) t->size + (1 << 20);
 	for (uint32_t i = 0; i < count; i++)
 	LOOP(writes(i, left) keeps(i <= count) lessens(count - i))
@@ -832,9 +837,9 @@ PROMISE(
 		size_t at, size;
 		if (tiff_part(t, i, &at, &size))
 			continue;
-		if (size > left)
+		if (size + tables > left)
 			return 0;
-		left -= size;
+		left -= size + tables;
 	}
 	return 1;
 }

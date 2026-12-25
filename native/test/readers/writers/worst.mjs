@@ -93,3 +93,12 @@ export function manyScans(w, h, count) {
         scan(0, 0, 0, entropy(many(blocks, () => [0, 1]))),
         ...many(count - 1, i => i < 63 * 14 ? scan(1 + Math.floor(i / 14), i % 14 ? 14 - i % 14 : 0, 13 - i % 14, empty) : scan(63, 0, 0, empty)), Buffer.of(255, 0xd9)]);
 }
+
+// Two columns of tiles with 16 × 16 gray pixels, and this many bytes of tables that all of them share
+export function sharedTables(tiles, size) {
+    const one = segment(0xc4, 0, 1, ...Array(15).fill(0), 0), tables = Buffer.concat([Buffer.of(255, 0xd8), segment(0xdb, 0, ...Array(64).fill(1)),
+        ...many(Math.ceil(size / one.length), () => one), segment(0xc4, 0x10, 1, ...Array(15).fill(0), 0), Buffer.of(255, 0xd9)]);
+    const tile = Buffer.concat([Buffer.of(255, 0xd8), segment(0xc0, 8, 0, 16, 0, 16, 1, 1, 0x11, 0), segment(0xda, 1, 1, 0, 0, 63, 0), Buffer.of(0, 255, 0xd9)]);
+    return tiffFile(Buffer.concat(many(tiles, () => tile)), [[256, 32], [257, 8 * tiles], [258, 8], [259, 7], [262, 1], [277, 1], [322, 16], [323, 16],
+        [324, ...many(tiles, i => 8 + i * tile.length)], [325, ...Array(tiles).fill(tile.length)], [347, tables]]);
+}
