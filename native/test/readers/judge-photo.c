@@ -1,6 +1,6 @@
 /* What the reader of JPEG files has between a file and its result, for judge.mjs: its samples, and
  * the pixels or smaller planes that come from them. This runs the reader's own code and looks at some
- * of its calls. It says nothing about files that are left to libjpeg. */
+ * of its calls. */
 #include <emscripten.h>
 #include "../../jpeg-pixels.h"
 #include "../../resize.h"
@@ -14,10 +14,16 @@ static void see_pixels(const JpegReader *r, const uint8_t *rows, size_t stride, 
 #define interleave_row(out, red, green, blue, n) (see_samples(r), interleave_row(out, red, green, blue, n))
 #define plane_rows(p, rows, stride, first, end) (see_rows(r, i, rows, stride, first, end), plane_rows(p, rows, stride, first, end))
 #define resize_rows(f, rows, stride, n, out) (see_pixels(r, rows, stride, n), resize_rows(f, rows, stride, n, out))
+/* The function for samples with 16 bits is defined between the reader's own ones. So its first
+ * parameter tells whether this is the definition, which gets another name, or a call. */
+#define finish_deep(first, y, out) DEEP_##first, y, out)
+#define DEEP_const finish_seen(const
+#define DEEP_r see_deep(r
+static void see_deep(const JpegReader *r, int y, uint8_t *out);
 #include "../../jpeg-reader.c"
 
 static struct {
-	uint8_t *samples[4];           /* of each component, without what is behind the picture */
+	uint16_t *samples[4];           /* of each component, without what is behind the picture */
 	uint8_t *pixels;               /* before a reduction */
 } seen;
 
@@ -26,9 +32,12 @@ see_rows(const JpegReader *r, int i, const uint8_t *rows, size_t stride, int fir
 {
 	const Component *const c = &r->component[i];
 	if (!seen.samples[i])
-		seen.samples[i] = calloc(c->height, c->width);
+		seen.samples[i] = calloc(c->height, sizeof(uint16_t) * c->width);
 	for (int y = first; y < end; y++)
-		memcpy(seen.samples[i] + y * c->width, rows + (y - first) * stride, c->width);
+		for (int x = 0; x < c->width; x++) {
+			const uint8_t *const row = rows + (y - first) * stride;
+			seen.samples[i][y * c->width + x] = r->deep ? ((const uint16_t *) row)[x] : row[x];
+		}
 }
 
 /* Those of the current MCUs */
@@ -40,6 +49,13 @@ see_samples(const JpegReader *r)
 		const int lines = c->v << c->scale, first = r->row * lines;
 		see_rows(r, i, sample_row(r, c, 1), c->sample_stride, first, first + lines < c->height ? first + lines : c->height);
 	}
+}
+
+static void
+see_deep(const JpegReader *r, int y, uint8_t *out)
+{
+	see_samples(r);
+	finish_seen(r, y, out);
 }
 
 static void
@@ -118,7 +134,7 @@ put_axis(Block *b, Lanczos axis)
 /* Everything between a file and a result of this size: how many samples there are, all of them, the pixels, the
  * weights, and the smaller picture. The first number says whether these are planes. Then the planes for which the
  * levels of the result stand follow, because they are the same, but not if it is `exact` and has none. Returns NULL
- * if the file is left to libjpeg. */
+ * if the reader refuses the file. */
 EMSCRIPTEN_KEEPALIVE uint8_t *
 photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 {
@@ -130,17 +146,17 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 	if (!r || jpeg_reader_push(r, &img, 1))
 		return NULL;
 	put_number(&b, img.planes != NULL);
-	put_number(&b, r->component[0].size);
+	put_number(&b, r->component[0].size * r->component[0].h * r->component[0].right / r->most_h);
 	put_number(&b, r->components);
 	for (int i = 0; i < r->components; i++) {
 		const Component *const c = &r->component[i];
 		put_number(&b, c->size);
 		put_number(&b, r->progressive && !last_bits_matter(r, i));
-		put_number(&b, 1);
+		put_number(&b, !r->deep || (c->right <= 2 && c->below <= 2));
 		put_number(&b, c->width);
 		put_number(&b, c->height);
 		for (int k = 0; k < c->width * c->height; k++)
-			put(&b, (const uint8_t[]) { seen.samples[i][k], 0 }, 2);
+			put(&b, (const uint8_t[]) { seen.samples[i][k], seen.samples[i][k] >> 8 }, 2);
 	}
 	put_number(&b, 1);
 	if (img.planes) {

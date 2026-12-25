@@ -10,12 +10,9 @@ namespace Kotsubu.Spec
 
 /- ---- Sources ---- -/
 
-/-- Is it of a kind that needs much more memory than other photos? Then a program keeps all
-    levels while it reads the file. -/
-def Photo.rare (p : Photo) : Bool :=
-  let first := (p.components.head?.map fun c => (c.across, c.down)).getD (1, 1)
-  (p.progressive || p.scans > 1) && (p.bits != 8 || p.scans > 128 || p.components.any fun c =>
-    c.across > 2 || c.down > 2 || first.1 < c.across || first.2 < c.down)
+/-- Is it of a kind that needs much more memory than other photos? With so many scans, a
+    program keeps all levels while it reads the file. -/
+def Photo.rare (p : Photo) : Bool := p.scans > 128
 
 /-- The most pixels in a source that every program for this contract can read.
 

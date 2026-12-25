@@ -29,7 +29,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { codec } from "../../../dist/engine/node.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import raster from "../../../dist/wasm/raster.mjs";
-import { bmpFile, chance, gifFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
@@ -133,11 +133,11 @@ async function filmed(input, size, goal, to) {
     });
 }
 
-// Everything between a photo and its result, if our own reader can read it. Photos that stay photos become
+// Everything between a photo and its result. Photos that stay photos become
 // smaller planes, and others smaller pixels.
 async function photo(input, { format, quality }, { width: w, height: h }, to) {
     const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h, !to.some(({ lossy }) => lossy)));
-    if (!all) return [];
+    if (!all) throw new Error("The reader refuses a photo.");
     const last = all.readInt32LE(0) ? [] : [list(await Promise.all(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) }))))];
     return [Buffer.concat([all.subarray(4), ...last])];
 }
@@ -171,6 +171,7 @@ const files = {
     // By another program with many options
     photo: ({ w, h, frames: [{ pixels }], orientation }, { space, ...options }) => sharp(pixels, { raw: { width: w, height: h, channels: 4 } })
         .removeAlpha().toColourspace(space).withMetadata({ orientation }).jpeg(options).toBuffer(),
+    rare: jpegFile,
     // Frames with and without losses, in any place and with any alpha
     mixed: async (m, quality) => webpFile({ ...m, frames: await Promise.all(m.frames.map(async (f, i) => {
         const { data } = await convert(pngFile({ w: f.w, h: f.h, frames: [f] }), { quality: i % 3 ? quality : 100 });
@@ -181,17 +182,23 @@ const encoding = () => ({
     space: one(["srgb", "srgb", "srgb", "b-w", "cmyk"]), quality: 1 + some(100), progressive: !some(2), chromaSubsampling: one(["4:2:0", "4:4:4"]),
     optimiseScans: !some(2), optimiseCoding: !!some(4), trellisQuantisation: !some(2), overshootDeringing: !some(2), quantisationTable: some(9),
 });
+const unusual = () => {
+    const scans = one(["one", "each", "progressive", "many"]);
+    return { bits: one([8, 12, 12]), step: 1 + some(some(3) ? 8 : 100), scans, every: some(3) ? 0 : 1 + some(9), factors: one([
+        [[1, 1]], [[2, 2], [1, 1], [1, 1]], [[1, 1], [2, 2], [1, 1]], [[4, 1], [1, 1], [2, 1]], [[1, 4], [1, 2], [1, 1]], [[1, 1], [3, 1], [1, 1]],
+        [[2, 1], [1, 2], [1, 1]], [[1, 1], [1, 1], [1, 1], [1, 1]], [[2, 2], [1, 1], [1, 1], [2, 2]]]) };
+};
 function describe() {
-    const kind = one(["png", "png", "gif", "recording", "bmp", "webp", "mixed", "jpeg", "photo", "photo"]), side = some(8) ? 48 : 150;
-    const rules = { simple: kind === "gif", opaque: ["bmp", "photo"].includes(kind), even: kind === "mixed" };
-    const m = kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
-    if (!["png", "photo"].includes(kind)) m.orientation = 1;
+    const kind = one(["png", "png", "gif", "recording", "bmp", "webp", "mixed", "jpeg", "photo", "photo", "rare"]), side = some(8) ? 48 : 150;
+    const rules = { simple: kind === "gif", opaque: ["bmp", "photo", "rare"].includes(kind), even: kind === "mixed" };
+    const m = kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo", "rare"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
+    if (!["png", "photo", "rare"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
     const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) }, careful = !some(4);
     if (some(3)) options.width = 1 + some(60);
     if (!some(3)) options.height = 1 + some(60);
-    return { kind, m, options, careful, own: kind === "photo" ? encoding() : one([100, 1 + some(99)]) };
+    return { kind, m, options, careful, own: kind === "photo" ? encoding() : kind === "rare" ? unusual() : one([100, 1 + some(99)]) };
 }
 async function complete({ kind, m, options, careful, own }) {
     const input = await files[kind](m, own), way = careful ? carefully : convert;
@@ -212,7 +219,7 @@ const mistakes = {
     "another number of repetitions": ["it plays as often", job => moving(job, ({ plays }) => ({ plays: plays + 1 }))],
     "a missing frame": ["the number of frames is right", job => moving(job, ({ frames }) => ({ frames: frames.slice(1).map((f, i) => i ? f : { ...frames[0], ...f, ...["x", "y", "w", "h", "pixels"].reduce((all, key) => ({ ...all, [key]: frames[0][key] }), {}) }) }))],
     "no profile": ["it keeps the color profile", job => job.m.profile && { ...job, m: { ...job.m, profile: undefined } }],
-    "another orientation": [still + "|the size is right", job => ["png", "photo"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
+    "another orientation": [still + "|the size is right", job => ["png", "photo", "rare"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
     "another quality": ["the steps are those of the quality", job => job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
     "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format:
@@ -239,7 +246,7 @@ function write({ input, options: { format, quality, width = 0, height = 0 } }, r
 async function agree({ kind, m, options }, { input, turned }, result) {
     const { width, height } = options, about = await metadata(input, { width, height }), best = await optimize(input, options);
     const [originalWidth, originalHeight] = turned ? [m.h, m.w] : [m.w, m.h], { width: w, height: h, frames } = result;
-    const expected = { format: { photo: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
+    const expected = { format: { photo: "jpeg", rare: "jpeg", mixed: "webp", recording: "gif" }[kind] ?? kind, byteLength: input.length, width: w, height: h, frames, originalWidth, originalHeight };
     return Object.entries(expected).every(([name, value]) => about[name] === value) && Buffer.from(best.data).equals(result.data.length < input.length ? result.data : input);
 }
 

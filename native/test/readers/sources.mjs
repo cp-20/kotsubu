@@ -211,3 +211,98 @@ export function bmpFile({ w, h, frames: [{ pixels }] }) {
             for (let i = 0; i < 3; i++) file[54 + line * (h - 1 - y) + 3 * x + i] = pixels[4 * (w * y + x) + 2 - i];
     return file;
 }
+
+/* ---- JPEG ---- */
+
+// The places of the levels of a square, from long to short waves
+const zigzag = Array.from({ length: 64 }, (_, i) => i).sort((a, b) => {
+    const [[x, y, d], [u, v, e]] = [a, b].map(i => [i & 7, i >> 3, (i & 7) + (i >> 3)]);
+    return d - e || (d & 1 ? y - v : x - u);
+});
+const waves = Array.from({ length: 8 }, (_, u) => Array.from({ length: 8 }, (_, x) => Math.cos((2 * x + 1) * u * Math.PI / 16) / (u ? 2 : Math.sqrt(8))));
+// The kinds of first levels have codes with 5 bits, and runs of zeros with a level have 8.
+const kinds = [Array.from({ length: 16 }, (_, i) => i), Array.from({ length: 240 }, (_, i) => (i / 15 << 4) + i % 15)];
+const codes = kinds.map((list, i) => Buffer.from([16 * i, ...Array.from({ length: 16 }, (_, n) => n === [4, 7][i] ? list.length : 0), ...list]));
+
+// Other programs seldom write such files: each component has its own sampling factors, and samples have
+// 8 or 12 bits. All steps are the same. `scans` is "one", "each" for a scan for each component,
+// "progressive", or "many" for one with each level of each component.
+export function jpegFile({ w, h, frames: [{ pixels }], orientation = 1 }, { bits, factors, step, scans, every }) {
+    const segment = (marker, ...bytes) => Buffer.from([255, marker, bytes.length + 2 >> 8, bytes.length + 2 & 255, ...bytes]);
+    const progressive = scans === "progressive" || scans === "many", [across, down] = [0, 1].map(i => Math.max(...factors.map(f => f[i])));
+    const wide = Math.ceil(w / 8 / across), high = Math.ceil(h / 8 / down), scale = (2 ** bits - 1) / 255;
+    // The last one is black ink.
+    const value = [([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b, ([r, g, b]) => 128 - 0.1687 * r - 0.3313 * g + 0.5 * b,
+        ([r, g, b]) => 128 + 0.5 * r - 0.4187 * g - 0.0813 * b, ([r, g]) => 255 - (r + g) / 4];
+    const components = factors.map(([x, y], i) => {
+        const columns = wide * x, sample = (u, v) => {
+            const at = 4 * (w * Math.min(h - 1, v * down / y | 0) + Math.min(w - 1, u * across / x | 0));
+            return (Math.min(255, value[i](pixels.subarray(at, at + 4))) - 128) * scale;
+        };
+        const square = n => {
+            const [left, top] = [8 * (n % columns), 8 * Math.floor(n / columns)];
+            const rows = Array.from({ length: 8 }, (_, v) => Array.from({ length: 8 }, (_, u) => sample(left + u, top + v)));
+            const half = rows.map(row => waves.map(wave => wave.reduce((sum, c, k) => sum + c * row[k], 0)));
+            return zigzag.map(k => Math.round(waves[k >> 3].reduce((sum, c, y) => sum + c * half[y][k & 7], 0) / step));
+        };
+        return { x, y, columns, squares: Array.from({ length: columns * high * y }, (_, n) => square(n)),
+            own: [Math.ceil(Math.ceil(w * x / across) / 8), Math.ceil(Math.ceil(h * y / down) / 8)] };
+    });
+
+    function scan(list, first, last) {
+        const bytes = [], before = list.map(() => 0);
+        let text = "";
+        const level = (kind, zeros, value) => {
+            const size = 32 - Math.clz32(Math.abs(value)), code = kind ? 15 * zeros + size : size;
+            text += code.toString(2).padStart(kind ? 8 : 5, "0") + (size ? (value < 0 ? value + 2 ** size - 1 : value).toString(2).padStart(size, "0") : "");
+        };
+        const flush = () => {
+            for (const part of text.match(/.{1,8}/g) ?? []) {
+                bytes.push(parseInt(part.padEnd(8, "1"), 2));
+                if (bytes.at(-1) === 255) bytes.push(0);
+            }
+            text = "";
+        };
+        const write = (k, column, row) => {
+            const { columns, squares } = components[list[k]], levels = squares[columns * row + column];
+            if (first === 0) {
+                level(0, 0, levels[0] - before[k]);
+                before[k] = levels[0];
+            }
+            let zeros = 0;
+            for (let i = Math.max(1, first); i <= last; i++) {
+                if (!levels[i]) { zeros++; continue; }
+                for (; zeros > 15; zeros -= 16) level(1, 15, 0);
+                level(1, zeros, levels[i]);
+                zeros = 0;
+            }
+            if (zeros) level(1, 0, 0);
+        };
+        const alone = list.length === 1, [x, y] = alone ? components[list[0]].own : [wide, high];
+        for (let n = 0; n < x * y; n++) {
+            if (every && n && n % every === 0) {
+                flush();
+                bytes.push(255, 0xd0 + (n / every - 1) % 8);
+                before.fill(0);
+            }
+            const [column, row] = [n % x, Math.floor(n / x)];
+            if (alone) write(0, column, row);
+            else list.forEach((i, k) => {
+                const c = components[i];
+                for (let j = 0; j < c.x * c.y; j++) write(k, column * c.x + j % c.x, row * c.y + Math.floor(j / c.x));
+            });
+        }
+        flush();
+        return Buffer.concat([segment(0xda, list.length, ...list.flatMap(i => [i + 1, 0]), first, last, 0), Buffer.from(bytes)]);
+    }
+
+    const all = factors.map((_, i) => i);
+    const data = scans === "one" ? [scan(all, 0, 63)] : scans === "each" ? all.map(i => scan([i], 0, 63))
+        : [scan(all, 0, 0), ...all.flatMap(i => scans === "many" ? Array.from({ length: 63 }, (_, k) => scan([i], k + 1, k + 1)) : [scan([i], 1, 5), scan([i], 6, 63)])];
+    return Buffer.concat([
+        Buffer.from([255, 0xd8]), segment(0xe1, ...Buffer.from(`457869660000${"4d4d002a0000000800010112000300000001000"}${orientation}000000000000`, "hex")),
+        segment(0xdb, 0, ...Array(64).fill(step)), segment(progressive ? 0xc2 : 0xc1, bits, h >> 8, h & 255, w >> 8, w & 255, factors.length,
+            ...factors.flatMap(([x, y], i) => [i + 1, x << 4 | y, 0])),
+        ...codes.map(table => segment(0xc4, ...table)), segment(0xdd, every >> 8, every & 255), ...data, Buffer.from([255, 0xd9]),
+    ]);
+}
