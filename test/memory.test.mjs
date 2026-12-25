@@ -140,13 +140,14 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
 });
 
 // The plans have room for the worst picture. These numbers show a change which requests
-// much more, even if there is still room for these pictures.
+// much more, even if there is still room for these pictures. What the module has from the
+// start doesn't count.
 for (const [kind, w, h, options, ...megabytes] of exact) test(`${name(kind, w, h, options)} needs ${megabytes[0]} MB`, async () => {
     const file = source(kind, w, h), peaks = [];
     for (const careful of [1, 0]) {
-        const v = await create(), { status } = run(v, kind, file, w, h, { ...options, careful });
+        const v = await create(), start = v._heap_end(), { status } = run(v, kind, file, w, h, { ...options, careful });
         assert(!status, `status ${status}`);
-        peaks.push(v._heap_end() / 1e6);
+        peaks.push((v._heap_end() - start) / 1e6);
     }
     assert(peaks.every((peak, i) => Math.abs(peak - megabytes[i]) < 0.15),
         `It needs ${peaks.map(peak => peak.toFixed(2))} MB instead of ${megabytes}. Compare the code with its plan in Rules.lean.`);
