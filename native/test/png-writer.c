@@ -378,7 +378,7 @@ check_movie(void)
 	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = w, .h = h };
 	Expected all[8];
 	Output out = { 0 };
-	PngMovie *const m = png_movie_new(&p, &out);
+	PngMovie *const m = png_movie_new(&p);
 	if (!m)
 		fail("no memory for an animation");
 	for (int i = 0; i < n; i++) {
@@ -395,10 +395,10 @@ check_movie(void)
 			}
 		all[i] = (Expected) { r, some(3) ? some(1000) : some(2) ? some(65536) : some(1 << 24), malloc(4 * w * h) };
 		memcpy(all[i].canvas, canvas, 4 * w * h);
-		if (!png_movie_add(m, all[i].duration, r))
+		if (!png_movie_add(m, &p, all[i].duration, r, &out))
 			fail("no memory for a frame");
 	}
-	if (!png_movie_finish(m, loops))
+	if (!png_movie_finish(m, loops, &out))
 		fail("no memory for the end");
 	png_movie_free(m);
 	uint8_t *const data = in_one_piece(&out);
@@ -420,12 +420,12 @@ check_limit(void)
 	uint32_t *const canvas = malloc(4 * SIDE * SIDE);
 	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = SIDE, .h = SIDE };
 	Output out = { 0 };
-	PngMovie *const m = png_movie_new(&p, &out);
+	PngMovie *const m = png_movie_new(&p);
 	int n = 0;
 	do
 		for (int i = 0; i < SIDE * SIDE; i++)
 			canvas[i] = any_color();
-	while (png_movie_add(m, 10, (Rect) { 0, 0, SIDE, SIDE }) && ++n < 9);
+	while (png_movie_add(m, &p, 10, (Rect) { 0, 0, SIDE, SIDE }, &out) && ++n < 9);
 	if (n != 2 || out.size > MOST_MOVIE + (1 << 18))
 		fail("%d frames with noise have %zu bytes", n, out.size);
 	png_movie_free(m);

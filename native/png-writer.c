@@ -986,58 +986,74 @@ struct PngMovie {
 	unsigned frames;
 	uint32_t number;               /* of the next chunk for a frame */
 };
+#ifdef CBMC
+const size_t png_movie_bytes = sizeof(PngMovie);
+#endif
 
 enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 
 /* In promises: what stays the same about an animation */
 #define MOVIE(m) (SIDES(&(m)->canvas) && object((m)->canvas.pixels, 4 * PRODUCT((m)->canvas.h, (m)->canvas.w)) && \
-	(m)->writer.stride == 4 * (size_t) (m)->canvas.w && object((m)->writer.out, sizeof(Output)))
+	(m)->writer.stride == 4 * (size_t) (m)->canvas.w)
+
+/* and what is true between two calls. say is needs or gives. */
+#define MOVIE_STATE(say, m) \
+	say(SIDES(&(m)->canvas) && (m)->writer.stride == 4 * (size_t) (m)->canvas.w) \
+	say(((m)->frames == 0 || KIND(&(m)->writer)) && (m)->writer.kind != PALETTE) \
+	say((m)->plan == NULL || object((m)->plan, PLAN)) \
+	say((m)->writer.deflater == NULL || object((m)->writer.deflater, sizeof(Deflater))) \
+	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater))
+
+/* Nobody else can see what is in a movie, so callers have no promise about it. This tells
+ * the proof of each function that they call what the last call has left behind. In the
+ * end, close_state() proves the same again. The plan is a part of the output, which stays
+ * where it is. Proof: trusted */
+static inline void
+open_state(PngMovie *m)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)))
+	writes(pointer(m->plan), pointer(m->writer.deflater))
+	MOVIE_STATE(gives, m)
+)
+{
+	(void) m;
+}
+
+static inline void
+close_state(const PngMovie *m)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)))
+	MOVIE_STATE(needs, m)
+	writes()
+)
+{
+	(void) m;
+}
 
 PngMovie *
-png_movie_new(const PngPicture *canvas, Output *out)
-PROMISE(
-	needs(object(canvas, sizeof(PngPicture)) && object(out, sizeof(Output)))
-	writes(heap)
-	gives(returned == NULL || object(returned, sizeof(PngMovie)))
-)
+png_movie_new(const PngPicture *canvas)
 {
 	PngMovie *const m = calloc(1, sizeof(PngMovie));
 	if (!m)
 		return NULL;
 	m->canvas = m->writer.from = *canvas;
 	m->writer.stride = 4 * (size_t) canvas->w;
-	m->writer.out = out;
 	m->writer.most = MOST_MOVIE - EMPTY_CHUNK;
+	close_state(m);
 	return m;
 }
 
 void
 png_movie_trim(PngMovie *m)
-PROMISE(
-	needs(object(m, sizeof(PngMovie)) && (m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater))))
-	needs(m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
-	writes(pointer(m->writer.deflater), heap)
-	frees(m->writer.deflater)
-	frees(m->writer.deflater != NULL: m->writer.deflater->window, m->writer.deflater->tables, m->writer.deflater->found,
-		m->writer.deflater->block.literals, m->writer.deflater->block.list, m->writer.deflater->block.bits.packed)
-	gives(m->writer.deflater == NULL)
-)
 {
+	open_state(m);
 	deflate_free(m->writer.deflater);
 	m->writer.deflater = NULL;
+	close_state(m);
 }
 
 void
 png_movie_free(PngMovie *m)
-PROMISE(
-	needs(m == NULL || (object(m, sizeof(PngMovie)) && (m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater)))))
-	needs(m == NULL || m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
-	writes(heap)
-	writes(m != NULL: pointer(m->writer.deflater))
-	frees(m)
-	frees(m != NULL && m->writer.deflater != NULL: m->writer.deflater, m->writer.deflater->window, m->writer.deflater->tables, m->writer.deflater->found,
-		m->writer.deflater->block.literals, m->writer.deflater->block.list, m->writer.deflater->block.bits.packed)
-)
 {
 	if (m)
 		png_movie_trim(m);
@@ -1051,14 +1067,15 @@ PROMISE(
 	needs(object(m, sizeof(PngMovie)) && TARGET(&m->writer) && PROFILE_OF(&m->writer.from))
 	writes(m->writer.kind, m->writer.depth, pointer(m->plan), *m->writer.out, heap, ALL_OF(m->writer.deflater))
 	gives(SAME_BUFFERS(m->writer.deflater))
-	gives(!returned || object(m->plan, PLAN))
-	gives(!returned || (m->writer.kind == RGBA && m->writer.depth == 8))
+	gives(m->plan == NULL || object(m->plan, PLAN))
+	gives((returned != 0) == (m->plan != NULL) && m->writer.kind == RGBA && m->writer.depth == 8)
 )
 {
 	Writer *const w = &m->writer;
 	w->kind = RGBA;
 	w->depth = 8;
-	return write_header(w) && (m->plan = output_add(w->out, PLAN));
+	m->plan = write_header(w) ? output_add(w->out, PLAN) : NULL;
+	return m->plan != NULL;
 }
 
 /* Where a frame is and how long it stays */
@@ -1086,27 +1103,19 @@ PROMISE(
 	return write_chunk(FCTL, data, FRAME, m->writer.out);
 }
 
-int
-png_movie_add(PngMovie *m, unsigned duration, Rect r)
+static int
+add_frame(PngMovie *m, unsigned duration, Rect r)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && (m->frames == 0 || KIND(&m->writer)) && m->writer.kind != PALETTE)
-	needs(m->writer.deflater == NULL || object(m->writer.deflater, sizeof(Deflater)))
-	needs(m->writer.deflater == NULL || BUFFERS(m->writer.deflater))
-	needs(PROFILE_OF(&m->writer.from) && (m->writer.from.w == m->canvas.w || m->frames))
-	needs(r.w <= 0 || r.h <= 0 || (r.x >= 0 && r.y >= 0 && r.x < m->canvas.w && r.y < m->canvas.h && r.w <= m->canvas.w - r.x && r.h <= m->canvas.h - r.y))
-	writes(whole(m), *m->writer.out, heap)
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->window))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->tables))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->found))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.literals))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.list))
-	writes(m->writer.deflater != NULL: whole(m->writer.deflater->block.bits.packed))
+	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)))
+	needs(PROFILE_OF(&m->writer.from) && m->writer.from.w == m->canvas.w)
+	needs(IN_CANVAS(r, m->canvas.w, m->canvas.h))
+	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
+	gives(SAME_BUFFERS(m->writer.deflater) && (m->frames == 0 || KIND(&m->writer)) && m->writer.kind != PALETTE)
+	gives(before(m->frames) ? points(m->plan, before(m->plan)) : m->plan == NULL || object(m->plan, PLAN))
 )
 {
 	Writer *const w = &m->writer;
-	if (!w->deflater && !(w->deflater = deflate_new()))
-		return 0;
 	/* The first frame is the whole canvas. One that changes nothing still needs a pixel. */
 	if (!m->frames)
 		r = (Rect) { 0, 0, m->canvas.w, m->canvas.h };
@@ -1138,13 +1147,26 @@ PROMISE(
 }
 
 int
-png_movie_finish(PngMovie *m, unsigned loops)
-PROMISE(
-	needs(object(m, sizeof(PngMovie)) && object(m->writer.out, sizeof(Output)) && (m->plan == NULL || object(m->plan, PLAN)))
-	writes(*m->writer.out, heap)
-	writes(m->plan != NULL: whole(m->plan))
-)
+png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, Output *out)
 {
+	open_state(m);
+	Writer *const w = &m->writer;
+	if (!w->deflater)
+		w->deflater = deflate_new();
+	int good = w->deflater && canvas->w == m->canvas.w && canvas->h == m->canvas.h;
+	if (good) {
+		m->canvas = w->from = *canvas;
+		w->out = out;
+		good = add_frame(m, duration, r);
+	}
+	close_state(m);
+	return good;
+}
+
+int
+png_movie_finish(PngMovie *m, unsigned loops, Output *out)
+{
+	open_state(m);
 	uint8_t *const p = m->plan;
 	if (!p)
 		return 0;
@@ -1154,5 +1176,5 @@ PROMISE(
 	/* There are 31 bits for this number. */
 	put_big32(p + 12, loops < INT32_MAX ? loops : INT32_MAX);
 	put_big32(p + 16, crc_of(0, p + 4, 12));
-	return write_chunk(IEND, (const uint8_t *) "", 0, m->writer.out);
+	return write_chunk(IEND, (const uint8_t *) "", 0, out);
 }

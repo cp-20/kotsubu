@@ -663,8 +663,8 @@ typedef struct {
 
 struct Movie {
 	int width, height, careful;  /* as in the Image */
-	/* For this format, only `png` and the output are used. */
-	int is_png;
+	/* For this format, only `png` and the output are used. It is there since the first frame. */
+	int is_png, has_png;
 	PngMovie *png;
 	Settings config;
 	uint32_t background;
@@ -1529,6 +1529,31 @@ PROMISE(
 	(void) m;
 }
 
+/* The same for the movie in a PNG file. No other function changes it.
+ * Proof: trusted */
+#define PNG_STATE(say, m) say(ONE_OR_NONE((m)->has_png)) say(growing((m)->png, (m)->has_png, png_movie_bytes))
+static inline void
+open_png(Movie *m)
+PROMISE(
+	needs(object(m, sizeof(Movie)))
+	writes(pointer(m->png))
+	PNG_STATE(gives, m)
+)
+{
+	(void) m;
+}
+
+static inline void
+check_png(const Movie *m)
+PROMISE(
+	needs(object(m, sizeof(Movie)))
+	PNG_STATE(needs, m)
+	writes()
+)
+{
+	(void) m;
+}
+
 /* How many slots of this size are small enough. Proof: products */
 static int
 slots_of(uint32_t slot)
@@ -1560,6 +1585,7 @@ movie_new(const Image *img, const Settings *config, uint32_t background)
 	if (slots)
 		m->saved = malloc(slot_start(slots - 1, slots, slot) + slot);
 	m->slots = m->saved ? slots : 0;
+	check_png(m);
 	check_movie(m);
 	return m;
 }
@@ -1569,8 +1595,10 @@ movie_free(Movie *m)
 {
 	if (!m)
 		return;
+	open_png(m);
+	if (m->has_png)
+		png_movie_free(m->png);
 	open_movie(m);
-	png_movie_free(m->png);
 	if (m->lossy.open)
 		lossy_close(&m->lossy);
 	if (m->codes)
@@ -1589,6 +1617,10 @@ movie_free(Movie *m)
  * canvas, there is only room for shorter files. */
 static void
 place_output(Movie *m)
+PROMISE(
+	needs(object(m, sizeof(Movie)))
+	writes(m->out, heap)
+)
 {
 	size_t most = m->careful ? MOST_MOVIE : HEADER, room;
 	while (!output_space(&m->out, most, &room) && most > HEADER)
@@ -1670,7 +1702,7 @@ PROMISE(
 	int status = 0;
 	if (left && img->budget && least_file(written, m->waiting + more) >= (int) img->budget)
 		status = 204;
-	else if (img->width != m->width || img->height != m->height)
+	else if (m->is_png || img->width != m->width || img->height != m->height)
 		status = 500;
 	else if (m->frames == MOST_FRAMES)
 		status = 413;
@@ -1934,17 +1966,43 @@ PROMISE(
 /* Add a frame to an animated PNG file. */
 static int
 add_png(Movie *m, const Image *img, unsigned duration, Rect r)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(r, img->width, img->height))
+	writes(m->out, m->has_png, pointer(m->png), heap)
+)
 {
-	if (!m->png) {
-		const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
+	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
+	exchanged(img->width, img->height);
+	open_png(m);
+	if (!m->has_png) {
 		place_output(m);
-		m->png = png_movie_new(&canvas, &m->out);
+		m->png = png_movie_new(&canvas);
+		m->has_png = m->png != NULL;
 	}
-	const int good = m->png && png_movie_add(m->png, duration, r);
+	const int good = m->has_png && png_movie_add(m->png, &canvas, duration, r, &m->out);
 	/* Leave the memory for the next frame. */
 	if (good && m->careful)
 		png_movie_trim(m->png);
+	check_png(m);
 	return good ? 0 : 413;
+}
+
+static int
+finish_png(Movie *m, unsigned loops, Output *out)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(out, sizeof(Output)))
+	writes(m->out, pointer(m->png), *out, heap)
+)
+{
+	open_png(m);
+	/* Without a frame, there is nothing to show. */
+	const int status = !m->has_png ? 422 : png_movie_finish(m->png, loops, &m->out) ? 0 : 413;
+	if (!status) {
+		*out = m->out;
+		m->out = (Output) { 0 };
+	}
+	check_png(m);
+	return status;
 }
 
 int
@@ -2104,18 +2162,11 @@ movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp
 int
 movie_finish(Movie *m, unsigned loops, Output *out)
 {
+	if (m->is_png)
+		return finish_png(m, loops, out);
 	open_movie(m);
-	/* Without a frame, there is nothing to show. */
-	int status = 422;
-	if (m->png)
-		status = png_movie_finish(m->png, loops) ? 0 : 413;
-	else if (m->begun)
-		status = flush(m);
-	if (!status && m->png) {
-		*out = m->out;
-		m->out = (Output) { 0 };
-	}
-	else if (!status) {
+	const int status = m->begun ? flush(m) : 422;
+	if (!status) {
 		put32(m->head + 4, m->out.size - 8);
 		/* There are 16 bits for this number. */
 		put16(m->head + HEADER - 2, loops < 65535 ? loops : 65535);
