@@ -73,11 +73,6 @@ typedef struct {
 	Answer two, three, four, huge;
 } Large;
 
-/* For the first level of a block: it has none if the bits are less than the upper 8
- * bits. The others have where the next question is, and at bit 12 by how many places
- * the bits move. */
-typedef uint32_t End;
-
 /* The numbers that say where to look can only be too large by less than what follows.
  * So any content of the tables is safe to use. */
 enum { AFTER_ONE = 128, AFTER_LARGE = 192, ROWS = 256 };
@@ -85,7 +80,6 @@ typedef struct {
 	Large large[8][3][128];      /* band, context, range */
 	Small next[4][ROWS][2];      /* for the levels behind a first one: two bands each */
 	Small first[4][128];         /* context, range */
-	End ends[4][128];            /* the same */
 	Chances chances[8];
 } Tables;
 
@@ -107,10 +101,18 @@ typedef struct {
 	uint8_t y, u, v;
 } Corner;
 
+/* The segment and the predictions of a macroblock */
+typedef struct {
+	uint8_t segment, skipped;
+	uint8_t brightness, color;
+	uint8_t small[16];
+} Modes;
+
 /* What the macroblocks below and on the right have to know */
 typedef struct {
 	Border samples;              /* before the edges are smoothed */
 	uint8_t modes[4];
+	Modes next;                  /* of the macroblock below */
 	uint64_t full;               /* what its levels add to the contexts of their blocks */
 } Neighbour;
 

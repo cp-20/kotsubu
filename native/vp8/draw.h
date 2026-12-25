@@ -13,6 +13,7 @@
  * them, and `others` those for the rest. */
 INLINE void
 transform_block(int16_t b[16], vec first, vec others)
+PROMISE(needs(object(b, 32)) writes(bytes(b, 32)))
 {
 	const vec low = wasm_i16x8_mul(wasm_v128_load(b), first), high = wasm_i16x8_mul(wasm_v128_load(b + 8), others);
 	vec v[2];
@@ -52,7 +53,7 @@ PROMISE(
 
 /* The inverse of the transform for the first level of each block of brightness
  * (14.3). The levels are zero afterwards. Returns ONE for each block that gets something. */
-static Found
+STEP Found
 second_transform(int16_t levels[16], const Steps steps, int16_t (*blocks)[16])
 PROMISE(
 	needs(object(levels, 32) && object(steps, sizeof(Steps)) && object(blocks, 512))
@@ -202,8 +203,9 @@ PROMISE(
 /* ---- Small predictions ---- */
 
 INLINE vec
-draw_block(vec edge, int mode, int16_t change[16])
+draw_block(vec edge, int number, int16_t change[16])
 {
+	const int mode = number & 15;
 	const vec p = mode == MODE_DC ? predict_dc(edge) : mode == MODE_TM ? predict_tm(edge) : predict_mode(edge, mode);
 	return change_block(p, change);
 }
@@ -216,7 +218,7 @@ STEP void
 draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Border *above, const uint8_t right[4], const Border *left, const Corner *corner)
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
-	needs(object(corner, sizeof(Corner)) && object(modes, 16) && SMALL_MODES(modes) && object(right, 4))
+	needs(object(corner, sizeof(Corner)) && object(modes, 16) && object(right, 4))
 	writes(*to, *c)
 )
 {

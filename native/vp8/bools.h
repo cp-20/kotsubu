@@ -55,25 +55,6 @@ any_bool(Bools *b, int chance)
 	return bit;
 }
 
-/* The same with a branch, for bools which are easy to guess */
-INLINE int
-guess_bool(Bools *b, int chance)
-{
-	const uint32_t split = 1 + ((b->range - 1) * chance >> 8);
-	const uint64_t least = (uint64_t) split << 56;
-	const int bit = b->value >= least;
-	if (bit) {
-		b->range -= split;
-		b->value -= least;
-	}
-	else
-		b->range = split;
-	const int moves = __builtin_clz(b->range) - 24;
-	b->range <<= moves;
-	b->value <<= moves;
-	return bit;
-}
-
 #define CHANCE(chance) ((chance) >= 0 && (chance) <= 255)
 
 /* Get more bits before. */
@@ -91,20 +72,6 @@ PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) 
 #define BITS_READ(b) BITS_UP_TO((b)->at, (b)->value)
 #define BITS_BEFORE(b) BITS_UP_TO(before((b)->at), before((b)->value))
 #define ENOUGH(b, bools) (BITS_READ(b) + 7 * (bools) <= 8 * (uint64_t) (b)->end + 7)
-
-/* Four more bytes are there for sure. */
-INLINE int
-sure_bool(Bools *b, int chance)
-PROMISE(
-	needs(BOOLS(b) && CHANCE(chance) && ENOUGH(b, 1))
-	writes(READING(b))
-	gives(PARTITION(b) && returned >= 0 && returned <= 1 && BITS_READ(b) <= BITS_BEFORE(b) + 7)
-)
-{
-	if (!(uint32_t) b->value)
-		add_bits(b);
-	return guess_bool(b, chance);
-}
 
 /* It also notices when data are missing. */
 INLINE int
@@ -124,12 +91,12 @@ PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) 
 }
 
 /* The different ways to read a bool, for functions that are inlined */
-typedef enum { GET_MORE, SURE, CHECKED, CALLED } How;
+typedef enum { GET_MORE, CHECKED } How;
 
 INLINE int
 read_bool(Bools *b, int chance, How how)
 {
-	return how == GET_MORE ? bool_of(b, chance) : how == SURE ? sure_bool(b, chance) : how == CHECKED ? checked_bool(b, chance) : next_bool(b, chance);
+	return how == GET_MORE ? bool_of(b, chance) : checked_bool(b, chance);
 }
 
 /* A number with up to eight bits */

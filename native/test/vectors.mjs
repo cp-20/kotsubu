@@ -76,7 +76,7 @@ const tested = {
   vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
     'vp8/draw.h': 'draw_block draw_small',
     'vp8/smooth.h': 'rows_of_blocks smooth_vertical put_brightness put_colors',
-    'vp8/tokens.h': 'level_tables',
+    'vp8/tokens.h': 'level_tables read_quickly',
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
     'alpha-reader.c': 'add_left add_above transpose add_gradients',

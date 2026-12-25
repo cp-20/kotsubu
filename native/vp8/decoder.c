@@ -16,14 +16,6 @@
 /* The prediction of a macroblock with one for each small block */
 enum { MODE_SMALL = 10 };
 
-typedef struct {
-	int segment, skipped;
-	int brightness, color;       /* predictions */
-	uint8_t small[16];
-} Modes;
-#define MODES(m) ((m)->segment >= 0 && (m)->segment <= 3 && (m)->brightness >= 0 && (m)->brightness <= MODE_SMALL && \
-	(m)->color >= 0 && (m)->color <= 3 && ((m)->brightness != MODE_SMALL || SMALL_MODES((m)->small)))
-
 /* ---- The header ---- */
 
 static int
@@ -238,22 +230,18 @@ PROMISE(
 
 /* ---- Modes ---- */
 
-/* If this many bytes are left, there are enough for the modes of a macroblock: they
- * are up to 151 bools, which take up to 7 bits each. */
-enum { ENOUGH_FOR_MODES = 160 };
+/* If this many bytes are left, there are enough for the modes of all small blocks:
+ * they are up to 16 * 9 bools, which take up to 7 bits each. */
+enum { ENOUGH_FOR_MODES = 140 };
 
 /* 11.2 to 11.4: the prediction of a small block. Its number is the place in the
  * tables. */
-INLINE int
-next_small_mode(Bools *b, const uint8_t *p, How how)
-PROMISE(
-	needs(BOOLS(b) && object(p, 9) && (how == CALLED || (how == SURE && ENOUGH(b, 9))))
-	writes(READING(b))
-	gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL && (how != SURE || BITS_READ(b) <= BITS_BEFORE(b) + 9 * 7))
-)
+static int
+next_small_mode(Bools *b, const uint8_t p[9])
+PROMISE(needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL))
 {
 	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
-#define NEXT(i) read_bool(b, p[i], how)
+#define NEXT(i) next_bool(b, p[i])
 	if (!NEXT(0))
 		return MODE_DC;
 	if (!NEXT(1))
@@ -268,47 +256,121 @@ PROMISE(
 
 /* The predictions of all small blocks, from those above and on the left. These get the
  * last ones. */
-INLINE void
-read_small_modes(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16], How how)
+static void
+read_small_modes(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16])
 PROMISE(
-	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16) && (how == CALLED || (how == SURE && ENOUGH(b, 16 * 9))))
+	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16))
 	writes(READING(b), bytes(up, 4), bytes(side, 4), bytes(small, 16))
-	gives(PARTITION(b) && SMALL_MODES(small) && (how != SURE || BITS_READ(b) <= BITS_BEFORE(b) + 16 * 9 * 7))
+	gives(PARTITION(b))
 )
 {
-	for (int y = 0; y < 4; y++)
+	for (int i = 0; i < 16; i++)
 	LOOP(
-		writes(y, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4))
-		keeps(y >= 0 && y <= 4 && PARTITION(b) && (how != SURE || BITS_READ(b) <= BITS_UP_TO(entered(b->at), entered(b->value)) + 36 * 7 * y))
-		keeps(every(i, 16, i >= 4 * y || small[i] < 16))
-		lessens(4 - y)
+		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		keeps(i >= 0 && i <= 16 && PARTITION(b))
+		lessens(16 - i)
 	)
 	{
 		/* They are always less than 10. */
-		int left = side[y] & 15;
-		for (int x = 0; x < 4; x++)
-		LOOP(
-			writes(x, left, READING(b), bytes(small, 16), bytes(up, 4))
-			keeps(x >= 0 && x <= 4 && left >= 0 && left < 16 && PARTITION(b) && (how != SURE || BITS_READ(b) <= BITS_UP_TO(entered(b->at), entered(b->value)) + 9 * 7 * x))
-			keeps(every(i, 16, i >= 4 * y + x || small[i] < 16))
-			lessens(4 - x)
-		)
-			small[4 * y + x] = up[x] = left = next_small_mode(b, vp8_mode_probs[up[x] & 15][left], how);
-		side[y] = left;
+		const int x = i % 4, y = i / 4;
+		small[i] = up[x] = side[y] = next_small_mode(b, vp8_mode_probs[up[x] & 15][side[y] & 15]);
 	}
 }
 
-/* In promises: a macroblock below these modes */
-#define NEXT_MODES(d, up, m) (HEADER(d) && object(up, 4) && object(m, sizeof(Modes)))
-#define CHANGED_MODES(d, up, m) READING(&(d)->modes), bytes((d)->left.modes, 4), bytes(up, 4), *(m)
-
-/* 19.3 */
+/* The same if enough bytes are left. There are 32 bits or more before the first four
+ * bools of a mode, and also before the others. Each of them takes up to 7. */
 INLINE void
-modes_of(Vp8Reader *d, uint8_t up[4], Modes *m, How how)
+small_modes_surely(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16])
+PROMISE(
+	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16) && ENOUGH(b, 16 * 9))
+	writes(b->at, b->value, b->range, bytes(up, 4), bytes(side, 4), bytes(small, 16))
+	gives(PARTITION(b) && BITS_READ(b) <= BITS_BEFORE(b) + 16 * 9 * 7)
+)
 {
-#define NEXT(chance) read_bool(b, chance, how)
-	Bools bools = d->modes, *const b = &bools;
-	uint8_t *const side = d->left.modes;
+	uint64_t value = b->value;
+	uint32_t range = b->range;
+#define STILL_ENOUGH(modes) (BITS_UP_TO(b->at, value) <= BITS_UP_TO(entered(b->at), entered(value)) + 9 * 7 * (modes))
+	for (int y = 0; y < 4; y++)
+	LOOP(
+		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		keeps(y >= 0 && y <= 4 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(4 * y))
+		lessens(4 - y)
+	)
+	{
+		uint32_t mode = side[y] & 15;
+		for (int x = 0; x < 4; x++)
+		LOOP(
+			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4))
+			keeps(x >= 0 && x <= 4 && mode < 16 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(x))
+			lessens(4 - x)
+		)
+		{
+#define MORE() \
+			if (!(uint32_t) value) { \
+				b->value = value; \
+				add_bits(b); \
+				value = b->value; \
+			}
+			MORE();
+			const uint8_t *const p = vp8_mode_probs[up[x] & 15][mode];
+			uint64_t chances;
+			memcpy(&chances, p, 8);
+			/* If the next bool is zero, go on with `then`. Otherwise go on behind this. */
+#define ZERO(chance, then) { \
+				const uint32_t split = 1 + ((range - 1) * (uint32_t) (chance) >> 8); \
+				const uint64_t least = (uint64_t) split << 56; \
+				const int zero = value < least; \
+				if (zero) { \
+					const int moves = __builtin_clz(split) - 24; \
+					range = split << moves; \
+					value <<= moves; \
+					then; \
+				} \
+				range -= split; \
+				const int moves = __builtin_clz(range) - 24; \
+				range <<= moves; \
+				value = (value - least) << moves; \
+			}
+#define CHANCE_OF(i) (chances >> 8 * (i) & 255)
+#define DONE(number) { mode = number; goto done; }
+			ZERO(CHANCE_OF(0), DONE(0));
+			ZERO(CHANCE_OF(1), DONE(1));
+			ZERO(CHANCE_OF(2), DONE(2));
+			ZERO(CHANCE_OF(3), goto left);
+			MORE();
+			ZERO(CHANCE_OF(6), DONE(6));
+			ZERO(CHANCE_OF(7), DONE(7));
+			ZERO(p[8], DONE(8));
+			DONE(9);
+left:
+			MORE();
+			ZERO(CHANCE_OF(4), DONE(3));
+			ZERO(CHANCE_OF(5), DONE(4));
+			mode = 5;
+done:
+			small[4 * y + x] = up[x] = mode;
+#undef DONE
+#undef CHANCE_OF
+#undef ZERO
+#undef MORE
+		}
+		side[y] = mode;
+	}
+#undef STILL_ENOUGH
+	b->value = value;
+	b->range = range;
+}
+
+/* 19.3: the modes of a macroblock, which are kept until its row is read */
+INLINE void
+next_modes(const Vp8Reader *d, Bools *b, uint8_t up[4], uint8_t side[4], Modes *m)
+PROMISE(
+	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(up, 4) && object(side, 4) && object(m, sizeof(*m)))
+	writes(READING(b), bytes(up, 4), bytes(side, 4), *m)
+	gives(PARTITION(b))
+)
+{
+#define NEXT(chance) checked_bool(b, chance)
 	m->segment = 0;
 	if (d->has_map)
 		m->segment = NEXT(d->segment_chances[0]) ? 2 + NEXT(d->segment_chances[2]) : NEXT(d->segment_chances[1]);
@@ -320,32 +382,39 @@ modes_of(Vp8Reader *d, uint8_t up[4], Modes *m, How how)
 	}
 	else {
 		m->brightness = MODE_SMALL;
-		read_small_modes(b, up, side, m->small, how);
+		if (b->end - b->at >= ENOUGH_FOR_MODES)
+			small_modes_surely(b, up, side, m->small);
+		else
+			read_small_modes(b, up, side, m->small);
 	}
 	m->color = !NEXT(142) ? MODE_DC : !NEXT(114) ? MODE_V : NEXT(183) ? MODE_TM : MODE_H;
-	d->modes.at = b->at;
-	d->modes.value = b->value;
-	d->modes.range = b->range;
-	d->modes.missing = b->missing;
 #undef NEXT
 }
 
+/* The modes of the next row. All of them are read before its levels, because the code
+ * for both doesn't fit into the processor's first cache for code. */
 STEP void
-read_modes(Vp8Reader *d, uint8_t up[4], Modes *m)
+read_modes(Vp8Reader *d)
 PROMISE(
-	needs(NEXT_MODES(d, up, m) && d->modes.end - d->modes.at >= ENOUGH_FOR_MODES)
-	writes(CHANGED_MODES(d, up, m))
-	gives(PARTITION(&d->modes) && MODES(m))
+	needs(HEADER(d) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(READING(&d->modes), whole(d->above))
+	gives(PARTITION(&d->modes))
 )
 {
-	modes_of(d, up, m, SURE);
-}
-
-STEP void
-read_last_modes(Vp8Reader *d, uint8_t up[4], Modes *m)
-PROMISE(needs(NEXT_MODES(d, up, m)) writes(CHANGED_MODES(d, up, m)) gives(PARTITION(&d->modes) && MODES(m)))
-{
-	modes_of(d, up, m, CALLED);
+	Bools b = d->modes;
+	/* Outside of the picture, it's this one. */
+	uint8_t side[4] = { MODE_DC, MODE_DC, MODE_DC, MODE_DC };
+	for (int x = 0; x < d->across; x++)
+	LOOP(
+		writes(x, READING(&b), bytes(side, 4), whole(d->above))
+		keeps(x >= 0 && x <= d->across && PARTITION(&b))
+		lessens(d->across - x)
+	)
+		next_modes(d, &b, d->above[x].modes, side, &d->above[x].next);
+	d->modes.at = b.at;
+	d->modes.value = b.value;
+	d->modes.range = b.range;
+	d->modes.missing = b.missing;
 }
 
 /* ---- Macroblocks ---- */
@@ -354,21 +423,45 @@ PROMISE(needs(NEXT_MODES(d, up, m)) writes(CHANGED_MODES(d, up, m)) gives(PARTIT
 #define NEXT_MACROBLOCK(d, b, x) (VP8_READER(d) && VP8_ROW_FITS(d) && (x) >= 0 && (x) < (d)->across && \
 	object(b, sizeof(Bools)) && points((b)->data, (d)->modes.data) && PARTITION(b) && (b)->end <= (d)->size)
 
-/* Read the levels of a macroblock. */
-static Found
-read_levels(Vp8Reader *d, int x, int large, Bools *b)
+/* Turn the levels of a macroblock into changes. Returns which parts get some. */
+static int
+transform(Changes *c, const Steps steps[KINDS], int large, Found found)
 PROMISE(
-	needs(NEXT_MACROBLOCK(d, b, x) && large >= 0 && large <= 1)
+	needs(object(c, sizeof(Changes)) && object(steps, KINDS * sizeof(Steps)) && found >> 2 * BLOCKS == 0)
+	writes(bytes(c, sizeof(Changes)))
+	gives(returned >= 0 && returned <= 3)
+)
+{
+	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR, spread = 0;
+	/* Without levels in their block, the first ones of all others are zero. */
+	if (found & 3)
+		spread = second_transform(c->second[0], steps[SECOND], c->y);
+	brightness |= spread & ~(brightness / MANY);
+	if (brightness)
+		transform_blocks(c->y, brightness, steps[large ? WITHOUT_FIRST : COMPLETE]);
+	if (colors)
+		transform_blocks(c->color, colors, steps[COLOR]);
+	return parts_of(found, spread);
+}
+
+/* Read the levels of a macroblock, and turn them into changes. Returns which parts
+ * get some. */
+static int
+read_levels(Vp8Reader *d, int x, int large, int segment, Bools *b)
+PROMISE(
+	needs(NEXT_MACROBLOCK(d, b, x) && large >= 0 && large <= 1 && segment >= 0 && segment <= 3)
 	writes(READING(b), bytes(&d->changes, sizeof(d->changes)), d->left.full, whole(d->above))
-	gives(PARTITION(b) && returned >> 2 * BLOCKS == 0)
+	gives(PARTITION(b) && returned >= 0 && returned <= 3)
 )
 {
 	int16_t (*const levels)[16] = d->changes.second;
+	const Steps *const steps = d->steps[segment];
 	Neighbour *const above = &d->above[x];
 	const uint64_t contexts = above->full + d->left.full;
 	const Bools start = *b;
 	Found found;
-	if (!d->tables || !read_quickly(d->tables, b, large, contexts, levels, &found)) {
+	int parts;
+	if (!d->tables || !read_quickly(d->tables, b, steps, large, contexts, levels, &found, &parts)) {
 		if (d->tables) {
 			/* It came near the end of the data, so read the macroblock again. */
 			b->at = start.at;
@@ -377,56 +470,32 @@ PROMISE(
 			memset(&d->changes, 0, sizeof(d->changes));
 		}
 		found = read_slowly(d->chances, b, large, contexts, levels);
+		parts = transform(&d->changes, steps, large, found);
 	}
 	keep_full(&above->full, &d->left.full, found, large);
-	return found;
+	return parts;
 }
 
-/* Turn the levels of a macroblock into changes. Returns which blocks have some: those
- * of brightness from bit 0 on, and those of the colors from bit 32 on. */
-static Found
-transform(Changes *c, const Steps steps[KINDS], int large, Found found)
-PROMISE(
-	needs(object(c, sizeof(Changes)) && object(steps, KINDS * sizeof(Steps)) && found >> 2 * BLOCKS == 0)
-	writes(bytes(c, sizeof(Changes)))
-)
-{
-	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR;
-	/* Without levels in their block, the first ones of all others are zero. */
-	if (found & 3)
-		brightness |= second_transform(c->second[0], steps[SECOND], c->y) & ~(brightness / MANY);
-	if (brightness)
-		transform_blocks(c->y, brightness, steps[large ? WITHOUT_FIRST : COMPLETE]);
-	if (colors)
-		transform_blocks(c->color, colors, steps[COLOR]);
-	return brightness | colors << 32;
-}
-
-/* Draw a macroblock from its modes and levels. Returns whether anything was added
- * to the predictions. */
-static int
-draw(Vp8Reader *d, int x, const Modes *m, Found found)
+/* Draw a macroblock from its modes and changes. */
+static void
+draw(Vp8Reader *d, int x, const Modes *m, int parts)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
-	needs(x >= 0 && x < d->across && object(m, sizeof(*m)) && MODES(m) && found >> 2 * BLOCKS == 0)
+	needs(x >= 0 && x < d->across && object(m, sizeof(*m)) && parts >= 0 && parts <= 3)
 	writes(bytes(&d->changes, sizeof(d->changes)), bytes(&d->blocks, sizeof(d->blocks)))
 	writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
-	gives(returned >= 0 && returned <= 1)
 )
 {
 	Neighbour *const above = &d->above[x];
-	const int large = m->brightness != MODE_SMALL, up = d->next > 0, side = x > 0;
+	const int up = d->next > 0, side = x > 0;
 	Blocks *const b = &d->blocks;
 	Changes *const c = &d->changes;
-	const Found changed = transform(c, d->steps[m->segment], large, found);
-	const int light = (uint32_t) changed != 0, colors = changed >> 32 != 0;
-	if (large)
-		draw_large(b, c, light, m->brightness, &above->samples, &d->left.samples, &d->corner, up, side);
+	if (m->brightness != MODE_SMALL)
+		draw_large(b, c, parts & 1, m->brightness, &above->samples, &d->left.samples, &d->corner, up, side);
 	else
 		draw_small(b, c, m->small, &above->samples, above[1].samples.y, &d->left.samples, &d->corner);
-	draw_colors(b, c, colors, m->color, &above->samples, &d->left.samples, &d->corner, up, side);
+	draw_colors(b, c, parts >> 1, m->color, &above->samples, &d->left.samples, &d->corner, up, side);
 	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
-	return light | colors;
 }
 
 /* Put macroblock x into the picture, and smooth its edges. Those between its blocks
@@ -459,15 +528,11 @@ PROMISE(
 )
 {
 	Neighbour *const above = &d->above[x];
-	Modes m;
-	if (d->modes.end - d->modes.at >= ENOUGH_FOR_MODES)
-		read_modes(d, above->modes, &m);
-	else
-		read_last_modes(d, above->modes, &m);
-	Found found = 0;
-	const int small = m.brightness == MODE_SMALL;
+	const Modes m = above->next;
+	const int small = m.brightness == MODE_SMALL, segment = m.segment & 3;
+	int parts = 0;
 	if (!m.skipped)
-		found = read_levels(d, x, !small, b);
+		parts = read_levels(d, x, !small, segment, b);
 	else {
 		/* Without a block for the first levels, the last one still counts. */
 		above->full &= small;
@@ -475,8 +540,8 @@ PROMISE(
 	}
 	if (b->missing)
 		return 0;
-	const int changed = draw(d, x, &m, found);
-	put_macroblock(d, x, m.segment, small, changed);
+	draw(d, x, &m, parts);
+	put_macroblock(d, x, segment, small, parts != 0);
 	return 1;
 }
 
@@ -528,6 +593,7 @@ vp8_more(Vp8Reader *d)
 	b.data = d->modes.data;
 	move_rows(d);
 	set_outside(d);
+	read_modes(d);
 	for (int x = 0; x < d->across; x++)
 	LOOP(
 		writes(x, READING(&b), VP8_CHANGED_MACROBLOCK(d))
