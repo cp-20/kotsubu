@@ -537,9 +537,9 @@ lossy_split(const Intervals *before, int chance, Intervals *after)
 
 /* The tables for eight ranges */
 PROVE void
-lossy_answers(const vec *ranges, const uint8_t *chances, Answer *answers, End *ends, int context, int can_end)
+lossy_answers(const vec *ranges, const uint8_t *chances, Answer *answers, int context, int can_end)
 {
-	make_small(answers, 16, ends, *ranges, chances, context, can_end);
+	make_small(answers, 16, *ranges, chances, context, can_end);
 }
 
 PROVE void

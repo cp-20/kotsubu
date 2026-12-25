@@ -49,6 +49,8 @@ NEVER = [
     ('reader read_image_header plan_image start_rows read_rows read_image_data png_rows png_alpha', '*', WHOLE),
     ('resize_new resize_rows resize_frame resize_areas add_group area_pairs shrink_new shrink_update shrink_areas', '*', WHOLE),
     ('row_kind', 'True: (i32.ge_u *', VECTORS),
+    ('memcmp', '*', 'This is from the C library. It gets whole pixels, and compares single bytes only for others.'),
+    ('jpeg_reduce', 'False: (v128.any_true *', 'jpeg_block goes the shorter way for blocks with few coefficients.'),
     ('copy_alpha', 'False: (i32.le_u (local.get *) (i32.const 16))', VECTORS),
     ('restore_groups restore_indices', 'False: (i32.gt_s (local.get *) (i32.const 0))', GROUPS),
     ('draw_indices', 'True: (i32.le_s (local.get *) (i32.const 0))', GROUPS),
@@ -1325,22 +1327,18 @@ def ranges_and_chances(m, chances):
     m.write(ABOVE, m.chances)
 
 
-@proof('DECODER', (0, 1, 1, (253, 136, 254)), (1, 0, 0, (0, 1, 98)), (2, 1, 0, (1, 255, 128)), (1, 1, 1, (128, 0, 0)), (0, 0, 0, (0, 255, 255)))
-def lossy_answers(execute, context, can_end, with_ends, chances):
+@proof('DECODER', (0, 1, (253, 136, 254)), (1, 0, (0, 1, 98)), (2, 1, (1, 255, 128)), (1, 1, (128, 0, 0)), (0, 0, (0, 255, 255)))
+def lossy_answers(execute, context, can_end, chances):
     """The tree of section 13.2 up to the first levels, for all ranges. An answer holds from
     its first value on. The next row is for the half of the range after a sign, or
     has the range and the context if more questions follow."""
     def prepare(m):
         ranges_and_chances(m, chances)
-        return IN, ABOVE, OUT, MORE if with_ends else 0, context, can_end
+        return IN, ABOVE, OUT, context, can_end
     for m in execute(prepare):
         for i, state in enumerate(map(fresh, m.ranges)):
             if can_end:
-                end, state = next_bool(state, m.chances[0])
-                if with_ends:
-                    low, least = m.read(MORE + 4 * i, 2, 16)
-                    yield low, low16(end[2] << 12 | end[1] - 128 << 2)
-                    yield least, low16(state[0])
+                _, state = next_bool(state, m.chances[0])
             zero, more = next_bool(state, m.chances[1])
             one, large = next_bool(more, m.chances[2])
             plus = z3.LShR(one[1] + 1, 1)  # a bool with a chance of 128
