@@ -63,7 +63,7 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 		lessens(h - y)
 	)
 	{
-		const uint8_t *p = bgra + y * stride;
+		const uint8_t *p = bgra + row_offset(y, h, stride);
 		WALKS(p);
 		for (int x = 0; x < w; x++, p += 4)
 		LOOP(
@@ -99,6 +99,7 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 int
 palette_art(const uint8_t *bgra, size_t pixels)
 {
+	(void) product(0, 0);
 	return palette_count(bgra, (int) pixels, 1, 0, 32, 0) <= 32;
 }
 
@@ -549,9 +550,11 @@ prepare_encoding(const Image *img, Settings *config)
 	/* Small palettes usually beat high-quality VP8 in both size and CPU.
 	 * Decide once per animation so colors cannot flicker between codecs.
 	 * A blank intro tells us too little about the following frames. */
-	if (config->lossless || config->quality < 90 || img->type == 0xff)
+	if (config->lossless || config->quality < 90 || img->type == 0xff || !img->frame)
 		return;
 	const unsigned limit = img->type == '<' ? 255 : 64;
+	exchanged(img->width, img->height);
+	(void) picture_size(img->width, img->height);
 	const unsigned n = palette_count(img->frame, img->width, img->height, img->width * 4, limit, 1);
 	if (n <= limit && (!img->animated || n > 1))
 		config->lossless = 1;

@@ -71,10 +71,23 @@ PROMISE(
 	needs(object(img, sizeof(Image)))
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 );
-int dimensions(Image *img, int w, int h);
-unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact);
+int dimensions(Image *img, int w, int h)
+PROMISE(
+	needs(object(img, sizeof(Image)))
+	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
+);
+/* The pixels up to the last one of a picture whose rows are so many bytes apart */
+unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact)
+PROMISE(
+	needs(w >= 0 && w <= 1 << 26 && h >= 1 && h <= MOST_SAMPLES && stride >= 0 && stride <= 1 << 15)
+	needs(PRODUCT(h - 1, stride) <= 1 << 28 && object(bgra, PRODUCT(h - 1, stride) + 4 * w))
+	writes()
+);
 /* The places which has_runs() compares with the pixel behind them */
 enum { RUN_PLACES = 256 };
 static inline size_t
@@ -130,11 +143,35 @@ PROMISE(
 		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
 		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
 );
+/* The palette for the planes of a GIF file, for the proofs of gif.c */
+#ifndef PALETTE_VARIABLES
+#define PALETTE_VARIABLES
+#endif
+/* In promises: a file which nobody has read yet, and what reading it changes */
+#define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 30 && object((img)->src, (img)->len)) \
+	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
+#define READS_FILE(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->kernel, \
+	pointer((img)->frame), pointer((img)->filter), pointer((img)->scratch)
 int encode_webp(const Settings *config, Image *img, Output *out);
-void prepare_encoding(const Image *img, Settings *config);
-int convert_gif(Image *img, Settings *config, Output *out);
+/* Without a frame, the lossy encoder stays. */
+void prepare_encoding(const Image *img, Settings *config)
+PROMISE(
+	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && (img->frame == NULL || FRAME(img)))
+	writes(*config)
+);
+/* Convert an animation, or read the only frame like a still picture. */
+int convert_gif(Image *img, const Settings *config, Output *out)
+PROMISE(
+	NEW_FILE(img)
+	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
+	writes(READS_FILE(img), img->frames, img->animated, *out, heap PALETTE_VARIABLES)
+);
 /* Read a GIF file like a still picture, even if there are more frames. */
-int read_first_frame(Image *img);
+int read_first_frame(Image *img)
+PROMISE(
+	NEW_FILE(img)
+	writes(READS_FILE(img), heap)
+);
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 /* 204 means that the original is already at least as small.
  * 409 redirects animation to a different writer or the original. */

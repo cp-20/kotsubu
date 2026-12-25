@@ -4,9 +4,10 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include "careful.h"
 
 static int refused;
+#define CARE_VARIABLES refused
+#include "careful.h"
 
 void
 need_care(void)
