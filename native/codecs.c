@@ -13,7 +13,6 @@
 #error "Review the libjpeg-turbo lossless mode interface"
 #endif
 #include "complete/jpeg.h"
-#include <webp/decode.h>
 
 #include "bmp.h"
 #include "codec.h"
@@ -528,7 +527,7 @@ decode_still(Image *img)
 		resize_free(img->filter);
 		free_frame(img);
 		free(img->planes);
-		WebPDataClear(&img->profile);
+		profile_free(&img->profile);
 		*img = before;
 		img->general = 1;
 		Jpeg jpeg = { 0 };

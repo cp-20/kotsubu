@@ -1,5 +1,5 @@
-/* WebP files from BGRA pixels. Our own VP8 encoder writes the lossy
- * pictures, libwebp the lossless ones. */
+/* WebP files from BGRA pixels. vp8/encoder.c writes the lossy
+ * pictures, vp8l-any.c the lossless ones. */
 #pragma once
 #include "codec.h"
 #include "rect.h"

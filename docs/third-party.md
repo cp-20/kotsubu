@@ -11,7 +11,8 @@ This software is based in part on the work of the Independent JPEG Group.
 
 | Module | Components | Where to inspect the source and terms |
 | --- | --- | --- |
-| `raster.wasm`, both entries | libwebp 1.6.0, libjpeg-turbo 3.1.3 | [Pinned archives](../native/deps.sh), [WebP copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS), [JPEG licenses](../licenses/libjpeg-turbo/LICENSE.md) and [IJG README](../licenses/libjpeg-turbo/README.ijg) |
+| `raster.wasm`, both entries | libjpeg-turbo 3.1.3 | [Pinned archive](../native/deps.sh), [JPEG licenses](../licenses/libjpeg-turbo/LICENSE.md) and [IJG README](../licenses/libjpeg-turbo/README.ijg) |
+| `raster.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
 | `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/deps.sh), [conversion](../native/svg/font.mjs) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources and changes](../native/complete/heic-deps.sh), [relinking instructions](relink.md) |
@@ -22,25 +23,22 @@ The npm archive includes them for both entry points.
 
 ## Adapted code
 
-Kotsubu changes selected functions of libwebp's decoders, and uses nothing of
-its encoders. See the patches in `native/webp-*.patch` and the [raster link
-step](../native/compact.sh). [Another patch](../native/emmalloc-grow.patch)
-lets the memory allocator of Emscripten use free space at the end of its
-memory, and [one for libavif](../native/complete/avif-memory.patch) selects an
-encoder mode that needs less of it. The [tables of the VP8
+[A patch](../native/emmalloc-grow.patch) lets the memory allocator of
+Emscripten use free space at the end of its memory, and [one for
+libavif](../native/complete/avif-memory.patch) selects an encoder mode that
+needs less of it. The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
-LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The native build
-also adjusts SIMD detection and the HEIC build. Pinned archives and SHA-256
-checks make the starting sources identifiable.
+LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The [HEIC
+build](../native/complete/heic-deps.sh) changes its libraries, too. Pinned
+archives and SHA-256 checks make the starting sources identifiable.
 
-The readers for GIF, PNG, JPEG, TIFF, BMP and animations, the SVG renderer, the
-resizers and the encoders for JPEG and PNG files and for lossy and lossless
-WebP pictures are new code under Kotsubu's license.
-libjpeg-turbo reads the files that the reader for JPEG leaves to it, such as
-those with arithmetic coding. Tests also compare the readers and writers with
-[libpng, zlib-ng](../native/deps.sh) and [libtiff](../native/complete/tiff-deps.sh),
-which aren't in any module.
+The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
+resizers and the writers for WebP, JPEG and PNG files are new code under
+Kotsubu's license. libjpeg-turbo reads the files that the reader for JPEG leaves
+to it, such as those with arithmetic coding. Tests also compare the readers and
+writers with [libwebp, libpng, zlib-ng](../native/deps.sh) and
+[libtiff](../native/complete/tiff-deps.sh), which aren't in any module.
 
 ## HEIC
 

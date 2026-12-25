@@ -11,7 +11,7 @@ const notice = (title, ...path) => `----- ${title} -----\n\n${clean(readFileSync
 
 writeFileSync(join(out, "THIRD_PARTY.txt"), [
     "Third-party notices for Kotsubu.",
-    notice("libwebp (WebAssembly adaptations)", build, "webp/COPYING"),
+    notice("libwebp (tables of the VP8 format)", build, "webp/COPYING"),
     notice("libwebp patents", build, "webp/PATENTS"),
     "This software is based in part on the work of the Independent JPEG Group.",
     notice("libjpeg-turbo", build, "jpeg/LICENSE.md"),

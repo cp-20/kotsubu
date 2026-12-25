@@ -4,14 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wasm_simd128.h>
-#include "src/dsp/yuv.h"
-#include "src/webp/format_constants.h"
 #include "careful.h"
 #include "geometry.h"
 #include "png-writer.h"
 #include "simd.h"
 #include "vp8/encoder.h"
 #include "vp8l.h"
+
+/* The bytes of these chunks, the last one without its picture, and the flags in the first one */
+enum { VP8X_CHUNK_SIZE = 10, ANIM_CHUNK_SIZE = 6, ANMF_CHUNK_SIZE = 16 };
+enum { ANIMATION_FLAG = 2, ALPHA_FLAG = 16, ICCP_FLAG = 32 };
 
 static void
 put24(uint8_t *p, unsigned x)
@@ -264,24 +266,39 @@ write_plain(const Plain *p, const uint8_t *bgra, int stride, int w, int h, Outpu
 		output_write(out, "", p->size & 1) ? 0 : 413;
 }
 
+static uint32_t
+nearest_level(float v)
+{
+	return v > 0 ? v < 255 ? v + 0.5f : 255 : 0;
+}
+
+/* What put_pixels() in vp8/pixels.c shows, for a single pixel */
+static uint32_t
+shown(int y, int u, int v)
+{
+	const float light = (y - 16) * (255 / 219.0f), blue = (u - 128) * (255 / 224.0f), red = (v - 128) * (255 / 224.0f);
+	return nearest_level(light + 1.772f * blue) | nearest_level(light - 0.344136f * blue - 0.714136f * red) << 8 |
+		nearest_level(light + 1.402f * red) << 16 | 255u << 24;
+}
+
 /* Replace the planes by pixels. */
 static int
 planes_to_frame(Image *img)
 {
 	const int w = img->width, h = img->height, stride = vp8_stride(w);
 	const uint8_t *y = img->planes, *u = y + (size_t) stride * vp8_rows(h);
-	uint8_t *const to = malloc((size_t) 4 * w * h);
-	if (!to)
+	uint32_t *const frame = malloc(sizeof(uint32_t) * w * h), *to = frame;
+	if (!frame)
 		return 0;
 	for (int row = 0; row < h; row++, y += stride) {
 		const uint8_t *const v = u + stride / 2 * (vp8_rows(h) / 2);
 		for (int x = 0; x < w; x++)
-			VP8YuvToBgra(y[x], u[x / 2], v[x / 2], to + 4 * ((size_t) row * w + x));
+			*to++ = shown(y[x], u[x / 2], v[x / 2]);
 		u += row & 1 ? stride / 2 : 0;
 	}
 	free(img->planes);
 	img->planes = NULL;
-	img->frame = to;
+	img->frame = (uint8_t *) frame;
 	return 1;
 }
 
@@ -326,7 +343,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 
 /* Insert a profile after the extended header, which stills may lack. */
 int
-add_rgb_profile(const WebPData *profile, int w, int h, Output *file)
+add_rgb_profile(const Profile *profile, int w, int h, Output *file)
 {
 	const uint8_t *const old = file->first->data;
 	const size_t header = 8 + VP8X_CHUNK_SIZE;

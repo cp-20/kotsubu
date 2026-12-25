@@ -42,8 +42,8 @@ save_profile(Image *img, const uint8_t *profile, size_t size)
 {
 	uint8_t *const copy = malloc(size);
 	memcpy(copy, profile, size);
-	free((void *) img->profile.bytes);
-	img->profile = (WebPData) { copy, size };
+	free(img->profile.bytes);
+	img->profile = (Profile) { copy, size };
 	return 0;
 }
 

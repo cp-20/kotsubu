@@ -173,14 +173,8 @@ function parse(source) {
 const sources = new Map();
 for (const path of readdirSync(native, { recursive: true }).sort()) {
   if (/^(?:test|proofs)\//.test(path)) continue;
-  const text = /\.(?:c|h|cpp|patch)$/.test(path) && readFileSync(join(native, path), 'utf8');
-  if (!text) continue;
-  if (!path.endsWith('.patch')) sources.set(path, parse(text));
-  else if (SIMD.test(text)) {
-    // What a patch adds to libwebp, in the style of libwebp
-    const added = text.replace(/^(?:[^+].*|\+\+\+.*|)\n/gm, '').replace(/^\+/gm, '');
-    sources.set(path, parse(withoutComments(added).replace(/^(\w[^;{}]*)\{$/gm, '$1\n{')));
-  }
+  const text = /\.(?:c|h|cpp)$/.test(path) && readFileSync(join(native, path), 'utf8');
+  if (text) sources.set(path, parse(text));
 }
 
 const scopes = new Map();

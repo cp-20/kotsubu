@@ -268,7 +268,7 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 void
 webp_close(Animation *a)
 {
-	WebPDataClear(&a->profile);
+	profile_free(&a->profile);
 	free(a->canvas);
 	*a = (Animation) { 0 };
 }

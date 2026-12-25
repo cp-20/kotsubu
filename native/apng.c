@@ -390,7 +390,7 @@ PROMISE(
 	frees(a->canvas, a->png.before, a->profile.bytes)
 )
 {
-	WebPDataClear(&a->profile);
+	profile_free(&a->profile);
 	free(a->png.before);
 	free(a->canvas);
 	*a = (Animation) { 0 };
@@ -575,7 +575,7 @@ PROMISE(
 	still.src = still_file(a, at, f.rect, size, &still.len);
 	int status = still.src ? decode_still(&still) : 413;
 	free_source(&still);
-	WebPDataClear(&still.profile);
+	profile_free(&still.profile);
 	if (!status && (still.width != f.rect.w || still.height != f.rect.h))
 		status = 422;
 	remove_last(a);

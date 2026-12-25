@@ -2,7 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <webp/mux_types.h>
+#include "profile.h"
 #include "rect.h"
 #include "webp-file.h"
 
@@ -15,7 +15,7 @@ typedef struct {
 	unsigned plays;              /* 0 is for ever. */
 	uint32_t background;
 	int orientation;
-	WebPData profile;
+	Profile profile;
 	uint32_t *canvas;            /* after the last frame, in BGRA or RGBA */
 	int index;                   /* of the next frame */
 	/* The private state: is the canvas RGBA, the area of the last frame, and

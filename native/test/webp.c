@@ -15,7 +15,8 @@
 int
 save_profile(Image *img, const uint8_t *profile, size_t size)
 {
-	return WebPDataCopy(&(WebPData) { profile, size }, &img->profile) ? 0 : 413;
+	img->profile = (Profile) { memcpy(malloc(size), profile, size), size };
+	return 0;
 }
 
 /* ---- Files ---- */

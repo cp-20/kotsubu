@@ -14,20 +14,6 @@ tmp=$(mktemp -d "$build/worker.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export EMCC_CORES=${EMCC_CORES:-1} BINARYEN_CORES=${BINARYEN_CORES:-1}
 
-# Only libtiff still decodes with libwebp. These faster or smaller versions of its
-# files replace those in the library.
-webp=(-DHAVE_CONFIG_H -DWEBP_REDUCE_CSP -DWEBP_REDUCE_SIZE -I"$here" -I"$build/webp" -I"$build/webp/out")
-patched() {
-    local file name
-    file="$tmp/$(basename "$1")"
-    cp "$build/webp/src/$1" "$file"
-    for name in "${@:2}"; do
-        patch -s -f -F 0 "$file" < "$here/webp-$name.patch"
-    done
-    webp+=("$file")
-}
-patched dec/vp8l_dec.c rows
-
 # The memory is limited, so do not claim more than necessary.
 emscripten=$(dirname "$(readlink -f "$(command -v emcc)")")
 cp "$emscripten/system/lib/emmalloc.c" "$tmp/"
@@ -60,11 +46,11 @@ for name in sheet style draw ink filter marker text picture svg; do
     emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG -msimd128 -I"$prefix/include" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
     cold+=("$tmp/$name.o")
 done
-emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -DWEBP_DISABLE_STATS -msimd128 --no-entry \
+emcc "${mode[@]}" "${settings[@]}" -DNDEBUG -msimd128 --no-entry \
     -I"$prefix/include" -I"$build/jpeg/src" -L"$prefix/lib" \
     "$here"/{alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-file,webp-reader,zlib-reader}.c \
-    "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${webp[@]}" "${memory[@]}" \
-    -ljpeg -lwebp \
+    "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
+    -ljpeg \
     -Wl,--wrap=emscripten_resize_heap \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \

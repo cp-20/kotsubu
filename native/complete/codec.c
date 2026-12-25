@@ -50,8 +50,11 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 	if (n < 132 || n > MOST_PROFILE || memcmp(p + 16, "RGB ", 4) ||
 		memcmp(p + 36, "acsp", 4) || big32(p) != n || (p[8] > 3 && n & 3) || img->profile.size)
 		return 0;
-	WebPData profile = { p, n };
-	return WebPDataCopy(&profile, &img->profile) ? 0 : 413;
+	uint8_t *const copy = malloc(n);
+	if (!copy)
+		return 413;
+	img->profile = (Profile) { memcpy(copy, p, n), n };
+	return 0;
 }
 
 int
@@ -98,7 +101,7 @@ finish(Image *img, Output *out, int status)
 	free(img->planes);
 	if (!status && img->profile.size && img->target == WEBP_OUT)
 		status = add_rgb_profile(&img->profile, img->width, img->height, out);
-	WebPDataClear(&img->profile);
+	profile_free(&img->profile);
 	if (!status && img->budget && out->size >= img->budget)
 		status = 204;
 	if (status)
@@ -319,7 +322,7 @@ flow_drop(Flow *f)
 		free_source(&f->image);
 		free_frame(&f->image);
 		free(f->image.planes);
-		WebPDataClear(&f->image.profile);
+		profile_free(&f->image.profile);
 		output_clear(&f->movie);
 		free(f);
 	}
@@ -448,7 +451,7 @@ convert_animation(Image *img, Settings *config, Output *out)
 	if (!status)
 		status = still ? only_frame(&a, img) : all_frames(&a, img, config, out);
 	img->profile = a.profile;
-	WebPDataInit(&a.profile);
+	a.profile = (Profile) { 0 };
 	animation_close(&a);
 	return status || !still ? status : encode_still(img, config, out);
 }
@@ -555,7 +558,7 @@ decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 		animation_close(&a);
 	}
 	free_source(&img);
-	WebPDataClear(&img.profile);
+	profile_free(&img.profile);
 	if (status) {
 		free_frame(&img);
 		return status;

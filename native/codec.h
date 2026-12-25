@@ -2,12 +2,12 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include <webp/mux_types.h>
 #include "contracts.h"
 #include "exif.h"
 #include "geometry.h"
 #include "lines.h"
 #include "output.h"
+#include "profile.h"
 #include "resize.h"
 
 typedef struct {
@@ -37,7 +37,7 @@ typedef struct {
 	int whole_colors;
 	uint8_t *scratch;
 	Filter *filter;
-	WebPData profile;
+	Profile profile;
 } Image;
 
 /* In promises: the sides of the result, and the memory for it. The planes consist
@@ -131,7 +131,7 @@ int encode_still(Image *img, Settings *config, Output *out);
 /* 416 means that it is an animation. */
 int decode_still(Image *img);
 int decode_tiff(Image *img);
-int add_rgb_profile(const WebPData *profile, int w, int h, Output *file);
+int add_rgb_profile(const Profile *profile, int w, int h, Output *file);
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
 	needs(object(img, sizeof(Image)) && length <= 1 << 28 && object(profile, length))

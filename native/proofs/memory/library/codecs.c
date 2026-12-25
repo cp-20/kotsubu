@@ -26,7 +26,7 @@ decode_still(Image *image)
 	__CPROVER_precondition(__CPROVER_r_ok(image->src, image->len), "decode_still reads the file");
 	const int status = nondet_int(), w = nondet_int(), h = nondet_int(), profile = nondet_int();
 	if (profile > 0 && profile <= MOST_PROFILE) {
-		image->profile = (WebPData) { malloc(profile), profile };
+		image->profile = (Profile) { malloc(profile), profile };
 		__CPROVER_assume(image->profile.bytes);
 	}
 	if (!status) {
