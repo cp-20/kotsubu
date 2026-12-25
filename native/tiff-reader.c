@@ -429,7 +429,7 @@ PROMISE(
 		memcpy(place(r, x, y + i), pixels + 4 * (size_t) line_start(k + i, rows, t->part_w), 4 * (size_t) w);
 }
 
-/* A part whose rows are ready at once. Returns 415 if libjpeg has to read it. */
+/* A part whose rows are ready at once. Returns 415 if its rows have to be read. */
 static int
 read_jpeg_part(Reader *r, const Image *img, uint32_t part, int rows, int x, int y)
 PROMISE(

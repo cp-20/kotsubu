@@ -258,7 +258,7 @@ const stills = {
     tiffTags: [tiffs.tiffTags, tiffWhole(1, 8, tiles)],
     tiffProfile: [(w, h) => tiffWith(flat.tiff(w, h), [34675], 1, profile), tiffRows(0, 1)],
     tiffProfileTile: [(w, h) => tiffWith(tiffs.tiffTile(w, h), [34675], 1, profile), tiffWhole(1, 8, tiles)],
-    // One of them becomes a JPEG file, one has small tiles for jpeg-reader.c, and the others are for libjpeg.
+    // One of them becomes a JPEG file, one has small tiles, and the others are read by rows.
     tiffBaseline: [(w, h) => strip(w, h, 7, flat.jpeg(w, h), { 262: 6, 277: 3 }), plans.readTiffJpeg],
     tiffPart: [tiffs.tiffPart, (n, w, h, ...sizes) => plans.readTiffWhole(n, w, h, ...sizes, 512, 512, 3)[3]],
     tiffRgb: [tiffs.tiffRgb, tiffRows(3, 3)],
@@ -474,8 +474,8 @@ export const exact = [
     ["tiffPart", 1200, 1000, { width: 1100 }, 8.9, 9.9],
     ["tiffWebp", 1200, 1000, { width: 1100 }, 5.5, 9.5],
     ["tiffTile", 1200, 1000, { width: 1100 }, 8.9, 9.9],
-    ["tiffJpeg", 1200, 1000, { width: 1100 }, 14.5, 14.5],
-    ["tiffRgb", 1200, 1000, { width: 1100 }, 11.6, 11.6],
+    ["tiffJpeg", 1200, 1000, { width: 1100 }, 8.9, 9.9],
+    ["tiffRgb", 1200, 1000, { width: 1100 }, 5.5, 9.5],
     ["tiffOld", 1200, 1000, { width: 1100 }, 5.6, 1.9],
     ["tiffLuv", 1200, 1000, { width: 1100 }, 4.4, 9.4],
     ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 8.9, 8.9],

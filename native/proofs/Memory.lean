@@ -255,17 +255,8 @@ theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2764300 := by
   simp only [lossy, cost_cons, cost_nil, literal]
   omega
 
-theorem libjpeg_most (width : w ≤ 8192) : cost (libjpeg w) ≤ 4994840 := by
-  simp only [libjpeg, cost_cons, cost_nil, literal]
-  omega
-
-theorem scans_most (s : Sides w h pixels) : cost (severalScans w h) ≤ 8 * pixels + 4749512 := by
-  have height := s.height
-  have : (w + 35) * (h + 32) ≤ pixels + 16384 * 35 + 35 * 35 :=
-    Nat.le_trans (Nat.mul_le_mul_left _ (by omega)) (sides_most s 35)
-  have : cost (severalScans w h) = 8 * ((w + 35) * (h + 32)) + 16 * h + 21120 := by
-    simp only [severalScans, cost_cons, cost_nil, literal]
-    omega
+theorem sample_rows_most (width : w ≤ 8192) : cost (jpegSamples w) ≤ 15600000 := by
+  simp only [jpegSamples, cost_cons, cost_nil, literal]
   omega
 
 /-- The reader for a frame of an animated PNG file, with a profile that isn't kept -/
@@ -281,9 +272,8 @@ theorem tiff_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) (dee
     cost (tiffPlanes n w h depth) ≤ 42150000 := by
   have ⟨width, height, area⟩ := s
   have := lossless_most s
-  have := libjpeg_most width
+  have := sample_rows_most width
   have := lossy_most width
-  have := scans_most s
   have row : depth * w ≤ 16 * 8192 := Nat.mul_le_mul deep width
   have all : depth * (w * h) ≤ 16 * mostRarePixels := Nat.mul_le_mul deep area
   have samples := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
@@ -305,7 +295,9 @@ theorem tiff_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) (dee
       omega
     · simp only [cost_cons, cost_nil, literal, maximum]
       omega
-    · simp only [cost_append, cost_cons, cost_nil, literal]
+    · rw [cost_append]
+      simp only [cost_cons, cost_nil]
+      clear samples all row
       omega
     · simp only [tiffCopy, cost_append, cost_cons, cost_nil, literal]
       omega

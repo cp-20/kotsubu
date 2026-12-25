@@ -50,7 +50,7 @@ import { parseArgs } from "node:util";
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const end = "the end is within reach", list = join(here, "unproven.txt"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
 const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-DHAVE_CONFIG_H", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
-    ...["prefix/include", "avif/prefix/include", "font", "jpeg/src", "jpeg/out", "webp", "webp/out"].map(f => join(build, f))].flatMap(f => ["-I", f])];
+    ...["prefix/include", "avif/prefix/include", "font", "webp", "webp/out"].map(f => join(build, f))].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
 // and calculate themselves isn't checked: if something isn't there, its value is unknown, so nobody
 // can prove or learn anything from it. These checks would take most of the time.

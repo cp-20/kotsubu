@@ -13,9 +13,6 @@ writeFileSync(join(out, "THIRD_PARTY.txt"), [
     "Third-party notices for Kotsubu.",
     notice("libwebp (tables of the VP8 format)", build, "webp/COPYING"),
     notice("libwebp patents", build, "webp/PATENTS"),
-    "This software is based in part on the work of the Independent JPEG Group.",
-    notice("libjpeg-turbo", build, "jpeg/LICENSE.md"),
-    notice("Independent JPEG Group", build, "jpeg/README.ijg"),
     notice("Emscripten", emscripten, "LICENSE"),
     notice("musl", emscripten, "system/lib/libc/musl/COPYRIGHT"),
     `----- Additional image codecs -----

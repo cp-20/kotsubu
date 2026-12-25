@@ -792,7 +792,7 @@ tolerance(const Kind *k, const Picture *there, int alpha, int more)
 		most += 3;
 	/* Alpha, which divides the colors, is as far away as they are. Both results are rounded. */
 	if (there->exact)
-		return more && alpha ? 2 * more * 255 / alpha + 1 : most;
+		return !more ? most : alpha ? most + 2 * more * 255 / alpha : 255;
 	/* The library drops the fractions of products, and the lower bytes of samples. */
 	if (k->colors == PHOTOMETRIC_SEPARATED || k->bits == 16)
 		most++;
@@ -818,6 +818,9 @@ compare(const Kind *k, const Picture *here, const Picture *there, int more)
 		return;
 	}
 	compared++;
+	/* The library rounds in the middle of the transform for JPEG data, too. */
+	if (k->compression == COMPRESSION_JPEG && !more)
+		more = 1;
 	if (here->w != there->w || here->h != there->h) {
 		fail("%dx%d instead of %dx%d: %s", here->w, here->h, there->w, there->h, describe(k));
 		return;

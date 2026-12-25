@@ -1,20 +1,18 @@
-#include <setjmp.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <jpeglib.h>
-#include <jerror.h>
+#include "bytes.h"
+#include "jpeg-reader.h"
 
-/* libjpeg, for the rows of a strip or tile. The promises in tiff-jpeg.h need to know it here. */
+/* The reader for the rows of a strip or tile. The promises in tiff-jpeg.h need to know it here. */
 struct TiffJpeg {
-	struct jpeg_decompress_struct info;
-	struct jpeg_error_mgr errors;
-	jmp_buf unwind;
+	JpegReader *reader;            /* of the current one, or NULL */
+	const uint8_t *data;           /* it with its size */
+	size_t size;
+	int next, rows;                /* those of the data, which can have fewer than the part */
+	size_t bytes;                  /* of each */
 };
 #define TIFF_JPEG(j) object(j, sizeof(TiffJpeg))
 #include "tiff-jpeg.h"
-#include "bytes.h"
-#include "jpeg-reader.h"
 #include "tiff-rows.h"
 
 enum { SOF0 = 0xc0, SOF1, SOF3 = 0xc3, DHT = 0xc4, RST0 = 0xd0, SOI = 0xd8, EOI, SOS, DQT, DRI = 0xdd, APP0 = 0xe0, APP1, APP14 = 0xee, COM = 0xfe };
@@ -762,93 +760,54 @@ tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 	return 0;
 }
 
-/* ---- libjpeg ---- */
-
-static void
-fail(j_common_ptr c)
-{
-	longjmp(((TiffJpeg *) c)->unwind, 1);
-}
-
-/* Like libtiff, accept data that is damaged or too short. */
-static void
-no_message(j_common_ptr c, int level)
-{
-	(void) c;
-	(void) level;
-}
+/* ---- Rows of samples ---- */
 
 TiffJpeg *
 tiff_jpeg_new(void)
 {
-	TiffJpeg *const j = calloc(1, sizeof(TiffJpeg));
-	if (!j)
-		return NULL;
-	j->info.err = jpeg_std_error(&j->errors);
-	j->errors.error_exit = fail;
-	j->errors.emit_message = no_message;
-	if (setjmp(j->unwind)) {
-		tiff_jpeg_free(j);
-		return NULL;
-	}
-	jpeg_create_decompress(&j->info);
-	return j;
+	return calloc(1, sizeof(TiffJpeg));
 }
 
 void
 tiff_jpeg_free(TiffJpeg *j)
 {
 	if (j)
-		jpeg_destroy_decompress(&j->info);
+		jpeg_reader_free(j->reader);
 	free(j);
 }
 
 int
 tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 {
-	struct jpeg_decompress_struct *const c = &j->info;
-	if (setjmp(j->unwind))
-		return j->errors.msg_code == JERR_OUT_OF_MEMORY ? 413 : 422;
-	jpeg_abort_decompress(c);
-	if (t->tables.count && t->compression == TIFF_JPEG) {
-		jpeg_mem_src(c, t->file + t->tables.at, t->tables.count);
-		if (jpeg_read_header(c, FALSE) != JPEG_HEADER_TABLES_ONLY)
-			return 422;
-	}
-	if (t->joined)
-		jpeg_mem_src(c, t->joined, t->joined_size);
-	else
-		jpeg_mem_src(c, t->file + at, size);
-	if (jpeg_read_header(c, TRUE) != JPEG_HEADER_OK || c->num_components != tiff_step(t) || c->data_precision != 8)
-		return 422;
+	jpeg_reader_free(j->reader);
+	JpegReader *const r = j->reader = jpeg_reader_new();
+	if (!r)
+		return 413;
+	j->data = t->joined ? t->joined : t->file + at;
+	j->size = t->joined ? t->joined_size : size;
+	const int has_tables = t->tables.count && t->compression == TIFF_JPEG;
+	const int status = jpeg_samples_start(r, j->data, j->size, has_tables ? t->file + t->tables.at : t->file, has_tables ? t->tables.count : 0, t->jpeg_ycc);
+	if (status)
+		return status;
 	/* A strip can say that it is as high as the others although the picture ends before. */
-	if (c->image_width > (unsigned) t->part_w || (c->image_height > (unsigned) rows && c->image_height > (unsigned) t->part_h))
+	if (r->components != tiff_step(t) || r->depth != 8 || r->w > t->part_w || (r->h > rows && r->h > t->part_h))
 		return 422;
-	if (t->jpeg_ycc) {
-		c->jpeg_color_space = JCS_YCbCr;
-		c->out_color_space = JCS_RGB;
-	}
-	else
-		c->jpeg_color_space = c->out_color_space = JCS_UNKNOWN;
-	c->do_block_smoothing = FALSE;
-	return jpeg_start_decompress(c) ? 0 : 422;
+	j->next = 0;
+	j->rows = r->h;
+	j->bytes = (size_t) r->w * r->components;
+	return 0;
 }
 
 int
 tiff_jpeg_row(TiffJpeg *j, const Tiff *t, uint8_t *out)
 {
-	struct jpeg_decompress_struct *const c = &j->info;
-	if (setjmp(j->unwind))
-		return 0;
-	const size_t row = t->row_bytes;
 	/* Pictures can be smaller than their strip. */
-	if (c->output_scanline >= c->output_height) {
-		memset(out, 0, row);
-		return 1;
-	}
-	const size_t bytes = (size_t) c->output_width * c->output_components;
-	if (bytes > row)
+	const size_t bytes = j->next < j->rows ? j->bytes : 0;
+	if (bytes > t->row_bytes)
 		return 0;
-	memset(out + bytes, 0, row - bytes);
-	return jpeg_read_scanlines(c, &out, 1) == 1;
+	memset(out + bytes, 0, t->row_bytes - bytes);
+	if (!bytes)
+		return 1;
+	j->next++;
+	return !jpeg_samples_row(j->reader, j->data, j->size, out);
 }

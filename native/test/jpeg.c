@@ -680,7 +680,7 @@ typedef struct {
 	size_t size;
 } Result;
 
-static long files, accepted, arithmetic, deep, by_planes, in_bands, sizes[9];
+static long files, accepted, arithmetic, deep, by_planes, in_bands, sample_files, sizes[9];
 
 /* The result has to be the same for any limits of the lanes, and without them. */
 static void
@@ -777,6 +777,65 @@ has_long_marker(const uint8_t *p, size_t n)
 	return 0;
 }
 
+/* The rows of samples for TIFF files, with little memory or the usual one. Returns a status. */
+static int
+read_sample_rows(JpegReader *r, const uint8_t *file, size_t size, int ycc, uint8_t **out)
+{
+	*out = NULL;
+	int status = jpeg_samples_start(r, file, size, file, 0, ycc);
+	if (status)
+		return status;
+	const size_t row = (size_t) r->w * r->components;
+	*out = malloc(row * r->h);
+	for (int y = 0; y < r->h && !status; y++)
+		status = jpeg_samples_row(r, file, size, *out + row * y);
+	return status;
+}
+
+/* Those that the TIFF reader gets are the nearest to the exact ones, or for the fast
+ * functions less than 1 away. Interpolation and colors are rounded once more. */
+static void
+check_sample_rows(const char *name, const uint8_t *file, size_t size, int status)
+{
+	const Reference *const want = view.want;
+	const int ycc = some(2);
+	JpegReader *const r = jpeg_reader_new();
+	if (some(3))
+		r->memory = 1 + some(1 << 14);
+	view.reader = r;
+	view.known = 1;
+	memset(view.rows, 0, sizeof(view.rows));
+	memset(view.shortened, 0, sizeof(view.shortened));
+	uint8_t *out;
+	const int got = read_sample_rows(r, file, size, ycc, &out);
+	/* Some scans don't matter for a smaller picture, and so many don't fit. */
+	if (!got != !status && !(got == 413 || (!status && r->progressive)))
+		fail("%s: status %d for samples, not %d", name, got, status);
+	int most = 0;
+	for (int y = 0; !got && want->fine && y < r->h; y++)
+		for (int x = 0; x < r->w; x++) {
+			double v[4];
+			for (int i = 0; i < r->components; i++)
+				v[i] = deep_value(i, x, y, 8) * 255. / want->most;
+			const uint8_t *const at = out + ((size_t) y * r->w + x) * r->components;
+			if (ycc && r->components == 3) {
+				const double light = v[0], middle = (want->most + 1) / 2 * 255. / want->most, blue = v[1] - middle, red = v[2] - middle;
+				v[0] = light + 1.402 * red;
+				v[1] = light - 0.114 * 1.772 / 0.587 * blue - 0.299 * 1.402 / 0.587 * red;
+				v[2] = light + 1.772 * blue;
+			}
+			for (int i = 0; i < r->components; i++)
+				if (r->deep ? !is_nearest(at[i], v[i]) : fabs(at[i] - fmin(fmax(v[i], 0), 255)) > (ycc ? 4.5 : 1.5))
+					most = larger(most, 1 + abs(at[i] - (int) v[i]));
+		}
+	if (most && !has_long_marker(file, size) && view.deep)
+		fail("%s: a sample is %d away", name, most - 1);
+	in_bands += r->kept != NULL;
+	sample_files += !got;
+	free(out);
+	jpeg_reader_free(r);
+}
+
 static void
 check(const char *name, const File *f, int w, int h)
 {
@@ -815,9 +874,14 @@ check(const char *name, const File *f, int w, int h)
 	 * coefficients that it has written. */
 	if (!whole.status && want.fine && view.wrong && !has_long_marker(file, size))
 		fail("%s: %ld coefficients or samples are different", name, view.wrong);
+	view.exact = 0;
+	if (!f->damaged)
+		check_sample_rows(name, file, size, whole.status);
 
 	/* Even for damaged files */
-	view.exact = view.deep = 0;
+	view.deep = 0;
+	if (f->damaged)
+		check_sample_rows(name, file, size, whole.status);
 	const Result lanes = convert(file, size, img, 1, 0, 0);
 	if (lanes.status != whole.status)
 		fail("%s: status %d with lanes, not %d", name, lanes.status, whole.status);
@@ -1685,6 +1749,33 @@ check_transforms(int count)
 	}
 }
 
+/* If a lossless file ends before the scan of its last component, those samples are 0. */
+static void
+check_missing_scan(void)
+{
+	File f = make_lossless();
+	size_t at = f.size - 5;
+	while (at && memcmp(f.data + at, "\377\332\0\10\1", 5))
+		at--;
+	const size_t first = find_segment(&f, 0xda, 0);
+	if (at && first < at) {
+		memcpy(f.data + at, "\377\331", 2);
+		JpegReader *const r = jpeg_reader_new();
+		uint8_t *out;
+		if (read_sample_rows(r, f.data, at + 2, 0, &out))
+			fail("a file without its last scan is refused");
+		else
+			for (int i = 0; i < r->w * r->h; i++)
+				if (out[(i + 1) * r->components - 1]) {
+					fail("a sample that isn't in the file is %d", out[(i + 1) * r->components - 1]);
+					break;
+				}
+		free(out);
+		jpeg_reader_free(r);
+	}
+	free(f.data);
+}
+
 /* ---- What segments mean ---- */
 
 enum { MOST_CHANNELS = 4 };
@@ -1921,6 +2012,8 @@ main(int argc, char **argv)
 	check_transforms(20 * n);
 	check_large_sums();
 	check_segments();
+	for (int i = 0; i < 50; i++)
+		check_missing_scan();
 	for (int i = 0; i < n; i++) {
 		File f = i % 16 == 14 || i % 16 == 15 ? make_lossless() : make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
 		if (!some(3))
@@ -1940,7 +2033,7 @@ main(int argc, char **argv)
 		fail("too many small errors");
 	printf("jpeg: %ld files, %ld accepted, %ld with arithmetic coding, %ld with deep samples, others up to %.2f wrong (%.3f on average)\n",
 		files, accepted, arithmetic, deep, errors.most, root_mean_square(&file_errors));
-	printf("%ld with planes, %ld in bands; blocks with 1, 2, 4 and 8 samples: %ld %ld %ld %ld; %ld MCUs from lanes in %ld calls\n",
-		by_planes, in_bands, sizes[1], sizes[2], sizes[4], sizes[8], lane_mcus, lane_calls);
+	printf("%ld as samples, %ld with planes, %ld in bands; blocks with 1, 2, 4 and 8 samples: %ld %ld %ld %ld; %ld MCUs from lanes in %ld calls\n",
+		sample_files, by_planes, in_bands, sizes[1], sizes[2], sizes[4], sizes[8], lane_mcus, lane_calls);
 	return finish();
 }

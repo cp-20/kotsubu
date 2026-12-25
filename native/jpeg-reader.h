@@ -101,6 +101,7 @@ typedef struct {
 } Scan;
 
 typedef struct JpegReader {
+	int plain;                     /* only for rows of samples, see jpeg_samples_start() */
 	/* The frame */
 	int w, h, components, progressive;
 	int depth;                     /* bits of a sample */
@@ -146,6 +147,7 @@ typedef struct JpegReader {
 	/* This changes with each row of the result. */
 	int row;                       /* the next row of MCUs to become a part of it */
 	int rows;                      /* so many are complete */
+	int filled;                    /* for samples: these rows can be read */
 	int first_row[3];              /* for planes: the first row of samples in memory */
 
 	/* The current scan */
@@ -271,6 +273,12 @@ typedef struct JpegReader {
 	(r)->lane_memory[0], (r)->lane_memory[1], (r)->lane_memory[2], (r)->wide, (r)->sums, (r)->pixels; PLANE_MEMORY((r)->plane[0]); PLANE_MEMORY((r)->plane[1]); PLANE_MEMORY((r)->plane[2])
 #define PLANE_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->offsets, (p)->weights, (p)->sums, (p)->lines
 
+/* A reader for samples behind its start. Only colors need some more memory. */
+#define SAMPLES_READY(r) (COMPONENTS(r) && (r)->components >= 1 && (r)->w >= 1 && (r)->w <= MOST_SAMPLES && (r)->out_w == (r)->w && \
+	READER_ROWS(r) && READER_KEPT(r) && NO_LANES(r) && NO_PLANES(r) && \
+	((r)->components < 3 ? NO_PIXELS(r) : READER_COLORS(r) && object((r)->pixels, 4 * (r)->out_w)))
+#define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
+
 /* All readers share some tables. Only jpeg-reader.c can see and change them. So
  * only its own proofs need to know that they change. */
 #ifndef JPEG_TABLES
@@ -312,6 +320,32 @@ PROMISE(
 /* How many rows are complete */
 int jpeg_reader_rows(const JpegReader *r)
 PROMISE(needs(object(r, sizeof(JpegReader))) writes());
+
+/* ---- Samples for TIFF files ----
+ *
+ * These are for data that isn't a picture on its own. A new reader can do only one of both. */
+
+/* Get ready for JPEG data that is all there. tables: what it shares with others, as a file
+ * without a picture. ycc: whether three components are YCbCr, which become red, green
+ * and blue. Then r->w, r->h and r->components tell what it has. The status is like that of
+ * jpeg_reader_push(). */
+int jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, const uint8_t *tables, size_t tables_size, int ycc)
+PROMISE(
+	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && !r->started && READER_INPUT(r) && READER_EMPTY(r))
+	needs(object(file, size) && object(tables, tables_size))
+	writes(JPEG_TABLES)
+	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)
+	gives(points(r->scan, before(r->scan)) && points(r->codes, before(r->codes)) && points(r->input, before(r->input)))
+	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r))
+);
+/* The samples of all components for the pixels of the next row, reduced to 8 bits */
+int jpeg_samples_row(JpegReader *r, const uint8_t *file, size_t size, uint8_t *out)
+PROMISE(
+	needs(object(r, sizeof(JpegReader)) && SAMPLES_READY(r) && object(file, size) && object(out, SAMPLES_BYTES(r)))
+	writes(JPEG_TABLES)
+	writes(FIELDS(r, base, filled), whole(r->coefficients), whole(r->samples), whole(out); IF_ANY(r->kept); IF_ANY(r->kept_input);
+		IF_ANY(r->wide); IF_ANY(r->sums); IF_ANY(r->pixels))
+);
 
 /* The size at which to decode for a reduced picture: 1, 2, 4 or 8 samples
  * for a block of 8 */

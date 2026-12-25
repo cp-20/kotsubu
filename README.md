@@ -137,5 +137,3 @@ Bundled codecs, fonts and adapted code retain their own licenses. See
 [third-party components](https://github.com/cp-20/kotsubu/blob/main/docs/third-party.md)
 and `dist/THIRD_PARTY.txt` in the package. Sources and relinking instructions
 for the separate LGPL HEIC module ship in `dist/relink/`.
-
-This software is based in part on the work of the Independent JPEG Group.

@@ -98,5 +98,3 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 ## ライセンス
 
 新規コードは[MIT](LICENSE)です。同梱のコーデック、フォント、改変元のコードにはそれぞれのライセンスが適用されます。[依存物の一覧](docs/third-party.md)とnpmパッケージ内の `dist/THIRD_PARTY.txt` を参照してください。LGPLのHEICデコーダーのソースと再リンク手順は `dist/relink/` に同梱しています。
-
-This software is based in part on the work of the Independent JPEG Group.

@@ -1258,7 +1258,7 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 /* What is always true for the sizes that start_picture() chooses. finish_until()
  * looks at them once more, and the functions in front of it rely on that. */
 #define SIZES(r) ( \
-	((r)->components >= 1) & ((r)->components <= 4) & ((r)->components != 2) & ((r)->row >= 0) & ((r)->down <= MOST_SAMPLES) & \
+	((r)->components >= 1) & ((r)->components <= 4) & ((r)->row >= 0) & ((r)->down <= MOST_SAMPLES) & \
 	((r)->out_w >= 1) & ((r)->out_w <= MOST_SAMPLES) & ((r)->out_h >= 1) & ((r)->out_h <= MOST_SAMPLES) & \
 	((r)->rows >= 0) & ((r)->rows <= MOST_SAMPLES) & ((r)->lines >= 1) & ((r)->lines <= 32) & ((r)->deep >= 0) & ((r)->deep <= 1))
 #define SIZES_OF(r, i) (((i) >= (r)->components) | COMPONENT(r, (r)->component[i]))
@@ -1294,12 +1294,12 @@ sizes_fit(const JpegReader *r)
 INLINE int
 columns_fit(const JpegReader *r)
 {
-	return COLUMNS_OF(r, 0) & COLUMNS_OF(r, 1) & COLUMNS_OF(r, 2) & COLUMNS_OF(r, 3);
+	return (r->components != 2) & COLUMNS_OF(r, 0) & COLUMNS_OF(r, 1) & COLUMNS_OF(r, 2) & COLUMNS_OF(r, 3);
 }
 
 /* In promises */
 #define FOR_SIZES(r) needs(object(r, sizeof(*(r)))) needs(SIZES(r)) needs(SIZES_OF(r, 0)) needs(SIZES_OF(r, 1)) needs(SIZES_OF(r, 2)) needs(SIZES_OF(r, 3))
-#define FOR_COLUMNS(r) needs(COLUMNS_OF(r, 0)) needs(COLUMNS_OF(r, 1)) needs(COLUMNS_OF(r, 2)) needs(COLUMNS_OF(r, 3))
+#define FOR_COLUMNS(r) needs((r)->components != 2) needs(COLUMNS_OF(r, 0)) needs(COLUMNS_OF(r, 1)) needs(COLUMNS_OF(r, 2)) needs(COLUMNS_OF(r, 3))
 
 /* Where some rows of samples are, from row y of a component on. These are always
  * ones which exist. */
@@ -1710,7 +1710,7 @@ static void
 finish_planes(JpegReader *r, const Image *img, int stop)
 PROMISE(
 	FOR_SIZES(r)
-	needs(READER_ROWS(r) && stop >= 0 && stop <= r->down)
+	needs(READER_ROWS(r) && r->components != 2 && stop >= 0 && stop <= r->down)
 	needs(object(img, sizeof(*img)) && img->planes != NULL && PLANES(img)) needs(READER_PLANES(r, img))
 	writes(FIELDS(r, row, first_row), whole(r->samples), whole(img->planes); PLANE_PARTS(1, r->plane[0]); PLANE_PARTS(1, r->plane[1]); PLANE_PARTS(1, r->plane[2]))
 	gives(PLANES_STATE(r))
@@ -1740,7 +1740,7 @@ PROMISE(
 )
 {
 	/* The sizes always fit. */
-	if (stop <= r->row || stop > r->down || !sizes_fit(r))
+	if (stop <= r->row || stop > r->down || r->components == 2 || !sizes_fit(r))
 		return;
 	if (img->planes)
 		finish_planes(r, img, stop);
@@ -2833,7 +2833,7 @@ PROMISE(
 	const int count = n < 6 ? 0 : data[5];
 	if (r->components || count < 1)
 		return 422;
-	if (count == 2 || count > 4)
+	if ((count == 2 && !r->plain) || count > 4)
 		return 415;
 	r->lossless = marker == 0xc3;
 	r->arithmetic = marker == 0xc9 || marker == 0xca;
@@ -3436,7 +3436,7 @@ PROMISE(needs(object(r, sizeof(*r))) writes())
  * accept. start_picture() looks at it once more, and the functions below rely on
  * it. */
 #define FACTORS(r) ( \
-	((r)->components >= 1) & ((r)->components <= 4) & ((r)->components != 2) & \
+	((r)->components >= 1) & ((r)->components <= 4) & \
 	((r)->w >= 1) & ((r)->w <= MOST_SAMPLES) & ((r)->h >= 1) & ((r)->h <= MOST_SAMPLES) & \
 	((r)->most_h >= 1) & ((r)->most_h <= 4) & ((r)->most_v >= 1) & ((r)->most_v <= 4) & \
 	FACTORS_OF(r, 0) & FACTORS_OF(r, 1) & FACTORS_OF(r, 2) & FACTORS_OF(r, 3))
@@ -3562,7 +3562,7 @@ PROMISE(
 static int
 start_planes(JpegReader *r, Image *img, int orientation)
 PROMISE(
-	needs(object(r, sizeof(*r)) && FACTORS(r) && object(img, sizeof(*img)) && SIDES(img) && orientation >= 1 && orientation <= 8)
+	needs(object(r, sizeof(*r)) && FACTORS(r) && r->components != 2 && object(img, sizeof(*img)) && SIDES(img) && orientation >= 1 && orientation <= 8)
 	needs(NO_PLANES(r))
 	writes(img->width, img->height, pointer(img->planes), PLANES_START(r),
 		r->component[0].room, r->component[1].room, r->component[2].room, heap)
@@ -3590,7 +3590,7 @@ PROMISE(
 static int
 start_pixels(JpegReader *r, Image *img, int orientation)
 PROMISE(
-	needs(object(r, sizeof(*r)) && FACTORS(r) && r->out_w >= 1 && r->out_w <= MOST_SAMPLES && r->out_h >= 1 && r->out_h <= MOST_SAMPLES)
+	needs(object(r, sizeof(*r)) && FACTORS(r) && r->components != 2 && r->out_w >= 1 && r->out_w <= MOST_SAMPLES && r->out_h >= 1 && r->out_h <= MOST_SAMPLES)
 	needs(object(img, sizeof(*img)) && SIDES(img) && RESULT_EMPTY(img) && NO_PIXELS(r))
 	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), PIXELS_START(r), heap)
 	gives(returned ? OWNED(r->wide) && OWNED(r->sums) && OWNED(r->pixels) && OWNED(img->frame) && ANY_FILTER(img->filter) :
@@ -3667,7 +3667,7 @@ PROMISE(
 	img->transpose = orientation >= 5;
 	if ((status = dimensions_limit(img, r->w, r->h, MOST_JPEG_PIXELS)))
 		return status;
-	if (!FACTORS(r))
+	if (!FACTORS(r) || r->components == 2)
 		return 422;
 	const int size = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
 	/* Does a photo stay one? */
@@ -3898,17 +3898,17 @@ PROMISE(
 	return 0;
 }
 
-/* Read the data of the current scan, or pass it.
- * Proof: cases FOR_PLANES */
+/* In promises: what reading such a scan changes */
+#define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->scanning, r->keeping, whole(r->scan), whole(r->input)
+
+/* Read the data of one of several scans, keep it for later, or pass it. */
 static int
-read_scan_data(JpegReader *r, Image *img)
+read_one_of_scans(JpegReader *r, const Image *img)
 PROMISE(
-	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len)
-	writes(JPEG_TABLES)
-	writes(r->pos, r->behind_scan, r->scanning, r->keeping, whole(r->scan), whole(r->input), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(img, sizeof(*img)) && object(img->src, img->len))
+	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r)) needs(READER_INPUT(r) && r->pos <= img->len)
+	writes(whole(shared), shared_by, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
 	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
-	gives(RESULT_STATE(r, img))
 )
 {
 	const unsigned k = r->scans - 1;
@@ -3925,12 +3925,42 @@ PROMISE(
 		Scan *const s = r->scan;
 		s->codes = r->codes;
 		s->bits.bytes = r->input;
-		status = r->buffered ? read_scan(r, s, img, s->down) : read_picture(r, s, img);
+		status = read_scan(r, s, img, s->down);
 		/* The marker behind it is never in front of what was read before. */
 		if (s->pos > img->len || (!status && s->pos < r->pos))
 			return 422;
 		r->pos = s->pos;
 	}
+	if (!status) {
+		r->scanning = 0;
+		r->behind_scan = 1;
+	}
+	return status;
+}
+
+/* Read the data of the current scan, or pass it.
+ * Proof: cases FOR_PLANES */
+static int
+read_scan_data(JpegReader *r, Image *img)
+PROMISE(
+	FOR_READER(r, img)
+	needs(READER_INPUT(r) && r->pos <= img->len)
+	writes(JPEG_TABLES)
+	writes(SCAN_DATA_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
+	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
+	gives(RESULT_STATE(r, img))
+)
+{
+	if (r->buffered)
+		return read_one_of_scans(r, img);
+	Scan *const s = r->scan;
+	s->codes = r->codes;
+	s->bits.bytes = r->input;
+	const int status = read_picture(r, s, img);
+	/* The marker behind it is never in front of what was read before. */
+	if (s->pos > img->len || (!status && s->pos < r->pos))
+		return 422;
+	r->pos = s->pos;
 	if (!status) {
 		r->scanning = 0;
 		r->behind_scan = 1;
@@ -3997,6 +4027,11 @@ PROMISE(needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->
 	const size_t at = r->first_data;
 	return at <= img->len && tells_height(r, img, skip_scan(img->src, at, img->len));
 }
+
+#include "jpeg-samples.h"
+
+/* The plans for memory rely on this, see native/proofs/Rules.lean. */
+_Static_assert(sizeof(Scan) <= 1800 && MOST_CODES * sizeof(Codes) <= 3328 && INPUT_ROOM <= 21504, "a scan needs more memory");
 
 int
 jpeg_reader_push(JpegReader *r, Image *img, int whole)

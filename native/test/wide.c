@@ -3,11 +3,7 @@
 #include "../jpeg-wide.h"
 #include <math.h>
 #include <stdio.h>
-#include <jpeglib.h>
 #include "check.h"
-
-void jpeg_idct_islow(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, JSAMPARRAY, JDIMENSION);
-void jpeg12_idct_4x4(j_decompress_ptr, jpeg_component_info *, JCOEFPTR, J12SAMPARRAY, JDIMENSION);
 
 static int16_t levels[64];
 static uint16_t steps[64];
@@ -91,49 +87,11 @@ check_flat_squares(void)
 		}
 }
 
-/* The functions which libjpeg calls. A part without any data is gray. */
-static void
-check_library(void)
-{
-	enum { WIDTH = 24 };
-	const int n = 1 << some(4), left = some(WIDTH - 8), missing = !some(20);
-	JQUANT_TBL table = { 0 };
-	jpeg_component_info part = { .DCT_scaled_size = n, .quant_table = missing ? NULL : &table };
-	make(8, 8);
-	memcpy(table.quantval, steps, sizeof(steps));
-	JSAMPLE samples[8][WIDTH];
-	J12SAMPLE samples_12[8][WIDTH];
-	JSAMPROW rows[8];
-	J12SAMPROW rows_12[8];
-	for (int y = 0; y < 8; y++) {
-		rows[y] = samples[y];
-		rows_12[y] = samples_12[y];
-		for (int x = 0; x < WIDTH; x++)
-			samples[y][x] = samples_12[y][x] = 77;
-	}
-	jpeg_idct_islow(NULL, &part, levels, rows, left);
-	jpeg12_idct_4x4(NULL, &part, levels, rows_12, left);
-	if (missing)
-		memset(levels, 0, sizeof(levels));
-	for (int y = 0; y < 8; y++)
-		for (int x = 0; x < WIDTH; x++) {
-			const int a = samples[y][x], b = samples_12[y][x];
-			if (y >= n || x < left || x >= left + n) {
-				if (a != 77 || b != 77)
-					fail("something outside of the square changes");
-			}
-			else if (distance(a, x - left, y, 8, n, 255) > 0.53 || distance(b, x - left, y, 8, n, 4095) > 0.53)
-				fail("libjpeg gets a wrong sample in row %d and column %d", y, x);
-		}
-}
-
 int
 main(int argc, char **argv)
 {
 	const int count = rounds(argc, argv, 5000);
 	check_squares(count);
 	check_flat_squares();
-	for (int i = 0; i < count / 10; i++)
-		check_library();
 	return finish();
 }

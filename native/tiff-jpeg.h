@@ -1,5 +1,5 @@
 /* JPEG data in TIFF files. The reader for JPEG files gets it as one such file, if possible.
- * Otherwise libjpeg decodes the samples of each strip or tile. */
+ * Otherwise it only gives the samples of each strip or tile, row by row. */
 #pragma once
 #include "codec.h"
 #include "tiff-tags.h"
@@ -29,8 +29,8 @@ PROMISE(
 	gives(returned != 415 || (RESULT_NONE(img) && img->width == before(img->width) && img->height == before(img->height) && img->resized == before(img->resized)))
 );
 
-/* Read a part that is not too large as a JPEG file. This is faster than libjpeg. pixels: it with
- * all of its rows, which must be freed. Returns 415 if libjpeg has to read it. */
+/* Read a part that is not too large as a JPEG file. This is faster. pixels: it with
+ * all of its rows, which must be freed. Returns 415 if its rows have to be read. */
 int tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t **pixels)
 PROMISE(
 	needs(object(img, sizeof(Image)) && TIFF_FILE(t) && TIFF(t) && rows >= 1 && rows <= 8192 && object(pixels, sizeof(*pixels)))

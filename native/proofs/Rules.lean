@@ -290,11 +290,10 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
    ⟨3, 4 * ((outW + 7) * (6 * (w / outW) + 14))⟩,           -- weights
    ⟨3, 4 * w + 100⟩]                                        -- sums
 
-/-- jpeg-reader.c, with so many bytes for coefficients. For a lossy WebP or JPEG file, the
-    result is in planes. For a WebP file these can become a frame at the end. Only large files
-    with several scans have kept scans. Others can have up to 1256064 bytes in three blocks
-    instead, see allocate_lanes(). -/
-def readJpegWith (coefficients n w h outW outH : α) : Stage α :=
+/-- jpeg-reader.c, with so many bytes for coefficients, and memory for scans that it keeps. For
+    a lossy WebP or JPEG file, the result is in planes. For a WebP file these can become a
+    frame at the end. -/
+def readJpegWith (coefficients : α) (kept : List (Blocks α)) (n w h outW outH : α) : Stage α :=
   let s := larger w h
   ⟨[], [⟨[⟨1, n⟩, ⟨3, 4500⟩, ⟨1, 21504⟩] ++ profiles ++     -- jpeg_reader_new()
       [⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩] ++             -- wide and sums: start_pixels()
@@ -303,28 +302,27 @@ def readJpegWith (coefficients n w h outW outH : α) : Stage α :=
     planeTables w h outW outH ++
       [⟨1, 32 * w⟩,                                         -- pixels: start_pixels()
        ⟨1, coefficients⟩,                                   -- choose_band() and allocate_rows()
-       ⟨1, 384 * (s + 96) + 8 * ((s / 8 + 35) * (s / 8 + 97))⟩, -- samples of all components: allocate_rows()
-       ⟨1, 128 * 384⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩]⟩, -- kept scans: start_kept()
+       ⟨1, 384 * (s + 96) + 8 * ((s / 8 + 35) * (s / 8 + 97))⟩] ++ -- samples of all components: allocate_rows()
+      kept⟩,
    ⟨[⟨1, frame outW outH⟩], []⟩]⟩                           -- planes_to_frame()
 
-def readJpeg (n w h outW outH : α) : Stage α := readJpegWith 4194304 n w h outW outH
+/-- Only large files with several scans have kept scans. Others can have up to 1256064 bytes
+    in three blocks instead, see allocate_lanes(). -/
+def readJpeg (n w h outW outH : α) : Stage α :=
+  readJpegWith 4194304 [⟨1, 128 * 1800⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩] n w h outW outH -- start_kept()
 
-/-- If there are more scans than it can keep, all coefficients have to be there. These are
-    those of the largest picture, for any sampling factors. -/
-def readRareJpeg (n w h outW outH : α) : Stage α := readJpegWith 22400000 n w h outW outH
+/-- If there are more scans than it can keep, it keeps none, and all coefficients have to be
+    there. These are those of the largest picture, for any sampling factors. -/
+def readRareJpeg (n w h outW outH : α) : Stage α := readJpegWith 22400000 [] n w h outW outH
 
-/-- libjpeg-turbo, for JPEG data in a TIFF file. A picture has up to four components. -/
-def libjpeg (w : α) : List (Blocks α) :=
-  [⟨20, 2000⟩, ⟨12, 22000⟩,                                 -- small objects: alloc_small() in jmemmgr.c
-   ⟨1, 726000⟩,                                             -- limits for 16 bits: prepare_range_limit_table()
-   ⟨4, 80 * (w + 64)⟩,                                      -- up to 40 rows: jinit_d_main_controller()
-   ⟨4, 8 * (w + 64)⟩,                                       -- 4 rows: jinit_upsampler()
-   ⟨8, 16 * (w + 64)⟩]                                      -- 4 rows of a lossless file: jinit_d_diff_controller()
-
-/-- What it has besides if the file is progressive, or has several scans: all coefficients
-    or samples, and the places of their rows -/
-def severalScans (w h : α) : List (Blocks α) :=
-  [⟨4, 2 * ((w + 35) * (h + 32))⟩, ⟨4, 4 * h + 5200⟩]       -- realize_virt_arrays() in jmemmgr.c
+/-- jpeg-reader.c for the rows of samples of a TIFF file: jpeg_samples_start(). There are up to
+    five readers for one component each, or a single one for up to four together. -/
+def jpegSamples (w : α) : List (Blocks α) :=
+  [⟨20, 4500⟩, ⟨5, 21504⟩,                                  -- tiff_jpeg_new() and jpeg_reader_new()
+   ⟨5, 1048576⟩, ⟨1, 272 * (w + 88)⟩,                       -- coefficients, at least those of a row of MCUs: allocate_rows()
+   ⟨5, 18 * (w + 120)⟩, ⟨1, 264 * (w + 120)⟩,               -- samples: allocate_rows()
+   ⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩, ⟨1, 4 * w⟩,        -- wide, sums and pixels: start_samples()
+   ⟨5, 32 * 1800⟩, ⟨5, 32 * 3328⟩, ⟨5, 32 * 21504⟩]         -- kept scans: start_kept()
 
 /-- The pixels of a lossless WebP picture that later ones can copy, and some rows -/
 def lastPixels (w h : α) : α := pick (w * h) (1064960 + 16 * w) (w * h) (1064960 + 16 * w)
@@ -406,8 +404,8 @@ def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
    -- JPEG data by jpeg-reader.c: tiff_jpeg_part()
    [⟨5, 2000⟩, ⟨1, n + 200⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, 4 * (w * h)⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
      ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, ⟨128, 31000⟩],
-   -- The same by libjpeg: tiff_jpeg_start(). Old files are joined before.
-   [⟨1, n + 134000⟩] ++ libjpeg w ++ severalScans w h,
+   -- The same by rows: tiff_jpeg_start(). Old files are joined before.
+   [⟨1, n + 134000⟩] ++ jpegSamples w,
    -- WebP: read_webp_part()
    tiffCopy n ++ [⟨1, 4 * w + 5000⟩] ++ lossless w h ++ lossy w]
 

@@ -5,13 +5,10 @@ below retain their own terms. The package includes the collected notices in
 `dist/THIRD_PARTY.txt`. Keep the relevant notices with your distribution. The
 Worker bundler does not copy documentation into the runtime module graph.
 
-This software is based in part on the work of the Independent JPEG Group.
-
 ## What each entry loads
 
 | Module | Components | Where to inspect the source and terms |
 | --- | --- | --- |
-| `raster.wasm`, both entries | libjpeg-turbo 3.1.3 | [Pinned archive](../native/deps.sh), [JPEG licenses](../licenses/libjpeg-turbo/LICENSE.md) and [IJG README](../licenses/libjpeg-turbo/README.ijg) |
 | `raster.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
 | `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/deps.sh), [conversion](../native/svg/font.mjs) |
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |

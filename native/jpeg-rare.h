@@ -614,7 +614,8 @@ PROMISE(
 	const int16_t *const in = (const int16_t *) row;
 	uint16_t *const samples = (uint16_t *) out;
 	if (r->lossless) {
-		const int most = (2 << ((r->depth - 1) & 15)) - 1;
+		/* A component that isn't in any scan has no samples in memory. */
+		const int most = c->seen ? (2 << ((r->depth - 1) & 15)) - 1 : 0;
 		for (int x = 0; x < c->across; x++)
 		COUNTS(x, c->across, whole(out))
 			samples[x] = (uint16_t) in[x] << (c->shift & 15) & most;
