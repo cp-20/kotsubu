@@ -61,7 +61,8 @@ anything(rank_s);
 	(row_k + 1 >= (end)[row_n] - (end)[row_n - 1] || ROW_SYMBOL(end, symbol, 0) < ROW_SYMBOL(end, symbol, 1))))
 #define ROW_RISING(next, end, symbol, s) (!IS_ROW(row_n) || row_k < 0 || row_k >= (next)[row_n] - (end)[row_n - 1] || (ROW_SYMBOL(end, symbol, 0) < (s) && \
 	(row_k + 1 >= (next)[row_n] - (end)[row_n - 1] || ROW_SYMBOL(end, symbol, 0) < ROW_SYMBOL(end, symbol, 1))))
-#define ROWS_RIGHT(next, end, symbol, sizes, count, s) (every(end_n, MAX_BITS, (end)[end_n] <= (end)[end_n + 1] && (end)[end_n + 1] <= SYMBOLS) && \
+#define ROW_BEHIND(first, end, n) ((end)[(n) - 1] <= (end)[n])
+#define ROWS_RIGHT(next, end, symbol, sizes, count, s) (ALL_SIZES(ROW_BEHIND, , end) && (end)[MAX_BITS] <= SYMBOLS && \
 	(!IS_ROW(row_n) || (end)[row_n] - (end)[row_n - 1] == ranks[count]) && \
 	ROW_FILLED(next, end, LEAST(s, count)) && ROW_KNOWN(next, end, symbol, sizes, count) && ROW_RISING(next, end, symbol, s))
 /* The lowest bit is for the next symbol, and those above it tell which others are used. */

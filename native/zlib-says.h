@@ -412,7 +412,8 @@ PROMISE(
 #define ORDER_RIGHT (SPACE(said_order.end) == 1u << MAX_BITS && CODE_RIGHT(said_order.first, said_order.end, SYMBOLS) && \
 	LIST_RIGHT(said_order_ranks, said_order.end, said_order.symbol, said_first, 19) && FIRSTS_FOLLOW(said_order.first, said_order.end) && SIZES_SMALL(said_first, 19) && \
 	whichever(size_k, 19, said_first[size_k] <= 7))
-#define BLOCK_CHANGES said.status, said.next, said.last, said.bit, said.left, said.literals, said.count, said.done, said_word, said_at, ORDER_CHANGES, \
+#define BLOCK_CHANGES LENGTH_CHANGES, said.last, said.left, said.literals, said.count, ORDER_CHANGES
+#define LENGTH_CHANGES said.status, said.next, said.bit, said.done, said_word, said_at, \
 	whole(said_lengths), whole(&said_literals), whole(&said_distances), whole(ranks), whole(said_literal_ranks), whole(said_distance_ranks), said_literal_count, said_distance_count, whole(tally)
 #define SAID_BLOCK(in, w, i) (said.last == (int) ((w) & 1) && said.bit == (i) + HEAD_BITS(w, i) && SAID_HAS(said.bit, 0) && ( \
 	HEAD_KIND(w) == 0 ? (HEAD_LENGTH(in, i) ^ (SAID_WORD(in, HEAD_STORED(i)) >> 16 & 0xffff)) == 0xffff && (HEAD_LENGTH(in, i) ? \
@@ -517,7 +518,7 @@ zlib_says_length(const uint8_t *in)
 PROMISE(
 	needs(said.status == SAYS_RUNNING && said.next == SAYS_LENGTHS && SAID_READABLE(in, said.bit, 8) && ORDER_RIGHT)
 	needs(said.literals >= 257 && said.literals <= 286 && said.count > said.literals && said.count <= said.literals + 32 && said.done < said.count && SIZES_SMALL(said_lengths, said.done))
-	writes(BLOCK_CHANGES, said_k, said_n)
+	writes(LENGTH_CHANGES, said_k, said_n)
 	gives(said_word == SAID_WORD(in, before(said.bit)) && SAID_LENGTHS_STAY(before(said.done)))
 	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), 22) && !SAID_HAS_RUN(before(said.bit)) : said.status == SAYS_RUNNING && SAID_BEGINS(&said_order, said_word, said_k, said_n) &&
 		SAID_RUN < 19 && said.bit == before(said.bit) + said_n + RUN_BITS(SAID_RUN) && SAID_HAS(said.bit, 0) && (SAID_RUN != 16 || before(said.done) != 0) && before(said.done) + SAID_TIMES <= said.count))
@@ -526,7 +527,6 @@ PROMISE(
 	gives(said.status != SAYS_RUNNING || SIZES_SMALL(said_lengths, before(said.done) + SAID_TIMES))
 	gives(said.status != SAYS_RUNNING || (before(said.done) + SAID_TIMES < said.count ? said.next == SAYS_LENGTHS && said.done == before(said.done) + SAID_TIMES && ORDER_RIGHT :
 		said.next == SAYS_SYMBOLS && SAID_LISTS && SAID_CODES_RIGHT && said_literal_count == (int) said.literals && said_distance_count == (int) (said.count - said.literals)))
-	gives(said.literals == before(said.literals) && said.count == before(said.count) && said.last == before(said.last))
 )
 {
 	uint64_t i = said.bit;
@@ -588,6 +588,9 @@ static const uint16_t said_distance_table[30][2] = {
 	{ 13, 16385 }, { 13, 24577 },
 };
 
+/* No step makes a damaged stream right again. The same for a loop */
+#define STAYS_WRONG (before(said.status) != SAYS_WRONG || said.status == SAYS_WRONG)
+#define STAYED_WRONG (entered(said.status) != SAYS_WRONG || said.status == SAYS_WRONG)
 #define SAID_CHANGES said.status, said.next, said.bit, said.to, said.copied, said.source, said_k, said_n, said_one, said_one_n, said_two, said_two_n, said_word, said_at
 /* The codewords of a token: that of a literal or length, and that of a distance */
 static int said_one, said_one_n, said_two, said_two_n;
@@ -962,7 +965,7 @@ static void
 zlib_says_fast(const uint8_t *in, uint64_t entry, uint64_t w)
 PROMISE(
 	needs(FOR_TOKEN(entry) && !(entry & RARE) && entry == tokens[LOW(w, TOKEN_BITS)] && TOKENS_RIGHT && CODES_RIGHT && SAME_CODES)
-	needs(SAID_TOKENS && SAID_READABLE(in, said.bit, 2) && SAID_NEXT(in, w))
+	needs(SAID_TOKENS && SAID_READABLE(in, said.bit, 2) && SAID_NEAR(said.bit + 15) && SAID_NEXT(in, w))
 	writes(SAID_CHANGES, FOUND_TOKEN)
 	gives(said.status == SAYS_WRONG || SAID_SAME(entry, w))
 )
@@ -1292,7 +1295,7 @@ PROMISE(
 	(z)->state == DONE ? said.status == SAYS_COMPLETE && (said.bit + 7) / 8 == said.gone + (z)->at + ((z)->used != 0) : SAID_PLACE(z) && \
 	((z)->state == BLOCK ? SAID_GOES_ON && said.next == SAYS_BLOCK : SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) && (z)->used == 0 : \
 		SAID_TOKENS_AGAIN && SAID_CODES(z) && (owner != (z) || SAME_CODES))))
-#define SAID_CODES(z) (SAID_LISTS && SAID_CODES_RIGHT && SAID_SIZES(z))
+#define SAID_CODES(z) (SAID_CODES_RIGHT && SAID_LISTS && SAID_SIZES(z))
 #define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
 #define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
 #define SAID_ALL said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, copied_j, near_a, near_b, right
