@@ -340,6 +340,93 @@ lossless_join(const uint8_t *in, int w, int h, int bits, uint8_t *out)
 	return join_indices(in, w, h, bits, out, w * h);
 }
 
+#elif defined(LOSSLESS_COLORS)
+#include "../vp8l-colors.c"
+
+/* Rows of a picture from y on, whose tiles have these pixels */
+PROVE void
+lossless_crossed(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int y, int count, const uint32_t *tiles, int across, int shift, int reorder, int last)
+{
+	CrossColor colors[16];
+	for (int i = 0; i < 16; i++)
+		colors[i] = cross_color(tiles[i]);
+	const CrossTiles cross = { colors, across, shift };
+	take_colors(to, stride, from, from_stride, w, y, count, across ? &cross : NULL, reorder, last);
+}
+
+PROVE void
+lossless_green_only(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, uint32_t constant)
+{
+	take_green(to, stride, from, from_stride, w, count, constant);
+}
+
+PROVE void
+lossless_subtracted(uint8_t *rows, int stride, int w, int count, int from)
+{
+	subtract_colors(rows, stride, w, count, from);
+}
+
+PROVE void
+lossless_green_added(uint8_t *rows, int stride, int w, int count, int inverted)
+{
+	add_green(rows, stride, w, count, inverted);
+}
+
+PROVE void
+lossless_palette(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, const uint32_t *colors, int shift)
+{
+	look_up_colors(to, stride, from, from_stride, w, count, colors, shift);
+}
+
+PROVE void
+lossless_levels(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, const uint32_t *colors, int shift)
+{
+	look_up_levels(to, stride, from, from_stride, w, count, colors, shift);
+}
+
+PROVE void
+lossless_kept(uint8_t *row, int w)
+{
+	keep_green(row, w);
+}
+
+#elif defined(LOSSLESS_ROWS)
+#include "../vp8l-predict.c"
+
+PROVE void
+lossless_predicted(uint8_t *above, int stride, int w, int y, int count, const uint8_t *modes, int across, int shift)
+{
+	undo_predictions(above, stride, w, y, count, modes, across, shift);
+}
+
+#elif defined(ALPHA_PLANES)
+#include "../alpha-reader.c"
+
+PROVE void
+alpha_filter(int filter, uint8_t *above, int w, int count, int first)
+{
+	undo_filter(filter, above, w, count, first);
+}
+
+#elif defined(LOSSLESS_SYMBOLS)
+#include "../vp8l-symbols.c"
+
+/* A copy with a distance of up to 15 bytes, or more */
+PROVE void
+lossless_repeated(uint8_t *pixels, int out, int count, int distance)
+{
+	if (distance < 16)
+		repeat_part(pixels, out, out - distance, count, distance);
+	else
+		copy_part(pixels, out, out - distance, count);
+}
+
+PROVE uint32_t
+lossless_changes(const uint8_t *p, int green)
+{
+	return green ? changes(p) : color_changes(p);
+}
+
 #elif defined(LOSSY)
 #include "../vp8/encoder.c"
 

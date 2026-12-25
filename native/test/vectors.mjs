@@ -81,12 +81,8 @@ const tested = {
     'vp8/tokens.h': 'level_tables read_quickly',
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
-    'alpha-reader.c': 'add_left add_above transpose add_gradients',
     'vp8l-codes.c': 'enter_short_codes',
-    'vp8l-colors.c': 'crossed reordered with_green first_step take_green subtract_colors add_green sixteen_numbers few_colors '
-      + 'many_colors few_levels keep_green',
-    'vp8l-predict.c': 'difference half predicted pixels add_left_pixels add_row_above transpose slanted four_steps wave undo_tiles',
-    'vp8l-symbols.c': 'repeat_part changes color_changes look_up_places',
+    'vp8l-symbols.c': 'look_up_places',
   }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values correct_ends repeat_weights weigh_samples lanczos_table',
@@ -129,7 +125,7 @@ const copies = {
   'png-models': { 'deflate.c': 'copy_literals' },
   svg: { 'svg/outline.c': 'pair_at', 'svg/path.c': 'put_point' },
   tiff: { 'tiff-lzw.c': 'copy_rest' },
-  'vp8l-reader': { 'vp8l-codes.c': 'fill_entries', 'vp8l-predict.c': 'copy_pixel', 'vp8l-symbols.c': 'copy_part' },
+  'vp8l-reader': { 'vp8l-codes.c': 'fill_entries' },
   wide: { 'jpeg-wide.c': 'load' },
   zlib: { 'zlib-reader.c': 'copy_behind' },
 };

@@ -103,6 +103,23 @@ export const NEVER = [
     ["sum_indices sum_words", "false: (i32.gt_s (local.get *) (i32.const 0))", WEIGHT],
     ["sum_indices sum_words", "true: (i32.le_s (local.tee *", WEIGHT],
     ["sum_indices sum_words", "true: (i32.ge_s (local.get *) (local.get *))", WEIGHT],
+    ["plain plain_negated plain_with_green reordered_ reordered__negated reordered__with_green crossed_ crossed__negated crossed__with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["crossed_ crossed__negated crossed__with_green reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "false: (i32.gt_s *", "A tile has at least one pixel."],
+    ["many_colors sixteen_colors four_colors two_colors look_up_levels", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["lossless_green_only lossless_subtracted lossless_green_added", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["undo_filter", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
+    ["undo_filter", "false: (i32.lt_u (local.tee *", VECTORS],
+    ["lossless_repeated", "true: (i32.eqz (local.get *))", "No copy has no pixels."],
+    ["lossless_kept undo_tiles", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
+    ["undo_tiles", "true: (i32.eq (local.get *) (i32.const ?))", "There are four rows, or eight."],
+    ["undo_tiles", "true: (local.get *)", "The compiler asks twice whether a tile is the last one of its line."],
+    ["part_of_row", "false: (i32.eqz (i32.and * (i32.const 1)))", "These parts have a multiple of four pixels."],
+    ["part_of_row", "true: (i32.eq (local.get *) (local.get *))", "These parts have a multiple of four pixels."],
+    ["left_corner_wave left_above_wave nearer_wave gradient_wave half_gradient_wave", "true: (i32.lt_s (local.get *) (i32.const 0))", "No wave ends before its start."],
+    ["nearer_waves half_gradient_waves", "false: (i32.ge_s (local.get *) (i32.const -1))", "No wave ends before its start."],
+    ["nearer_wave half_gradient_wave", "true: (i32.eqz (local.get *))", "Only a wave of eight rows can start behind the last pixels, and these two are for four."],
+    ["nearer_waves half_gradient_waves", "true: (i32.eqz (local.get *))", "A wave starts behind the last pixels only if a corner was done before."],
 ];
 
 // The arguments of a case in the name of its proof
@@ -1369,6 +1386,244 @@ proof("ANY_COLORS", pairs([1, 3, 4, 9], [1, 2, 4, 5, 8, 11]),
         };
         for (const m of execute(prepare)) yield [m.returned, equalOnes(m.pixels, distance, most)];
     });
+
+/* ---- Reading lossless WebP pictures: RFC 9649, section 4 ---- */
+
+/** Rows of `size` bytes, \`stride\` apart. The code can read some bytes behind each one. */
+const rowsAt = (m, name, address, stride, size, count, margin = 16) => many(count, y => samples(m, `${name}${y}_`, address + stride * y, size, 8, { margin }));
+
+/** The bytes behind rows of a result, which the code can change */
+function slack(m, address, stride, size, count) {
+    for (let y = 0; y < count; y++) m.scratch(address + stride * y + size, stride - size);
+}
+
+const NO_CHANGE = 0, NEGATE = 1, ADD_GREEN = 2;
+
+/** Section 4.2, InverseTransformColor(). Some rows are negated for the predictions, and to others green is added at once. */
+function crossedPixel([blue, green, red, alpha], tile, last) {
+    // Bits 5 to 12 of a product, or bits 8 to 15 of eight times that
+    const delta = (factor, color) => Extract(15, 8, SignExt(8, color).mul(Concat(Extract(12, 0, SignExt(8, factor)), BitVecVal(0, 3))));
+    if (tile) {
+        const [greenToRed, greenToBlue, redToBlue] = tile;
+        red = red.add(delta(greenToRed, green));
+        blue = blue.add(delta(greenToBlue, green)).add(delta(redToBlue, red));
+    }
+    if (last === ADD_GREEN) [blue, red] = [blue, red].map(x => x.add(green));
+    return [blue, green, red, alpha].map(x => last === NEGATE ? x.neg() : x);
+}
+
+// Pixels can come in the order in which the data has them: green, red, blue and alpha. Tiles have 1 << shift pixels.
+// The last cases change rows in their place.
+const FIRST_STEPS = [...pairs([2, 10, 14], [false, true]).map(([w, inPlace]) => [w, 0, 2, 0, 2, inPlace]), [6, 2, 3, 2, 2], [15, 7, 2, 2, 3]];
+proof("LOSSLESS_COLORS", pairs(FIRST_STEPS, pairs([0, 1], [NO_CHANGE, NEGATE, ADD_GREEN])).map(([[w, y, count, across, shift, inPlace = false], x]) => [w, y, count, across, shift, ...x, inPlace]),
+function* lossless_crossed(execute, w, y, count, across, shift, reorder, last, inPlace) {
+    const stride = 4 * w + 64, [from, fromStride] = inPlace ? [OUT, stride] : [IN, 100];
+    const prepare = m => {
+        m.from = rowsAt(m, "x", from, fromStride, 4 * w, count, inPlace ? 64 : 16);
+        m.tiles = fours(samples(m, "tile", ABOVE, 64));
+        slack(m, OUT, stride, 4 * w, count);
+        return [OUT, stride, from, fromStride, w, y, count, ABOVE, across, shift, reorder, last];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, row] of m.from.entries()) {
+            const pixels = fours(row).map(p => reorder ? [p[2], p[0], p[1], p[3]] : p);
+            const line = y + i >> shift;
+            yield* zip(m.read(OUT + stride * i, 4 * w), pixels.flatMap((p, x) => crossedPixel(p, across ? m.tiles[line * across + (x >> shift)] : null, last)));
+        }
+    }
+});
+
+proof("LOSSLESS_COLORS", [[1, 1], [7, 2], [18, 2]], function* lossless_green_only(execute, w, count) {
+    const stride = 4 * w + 64;
+    const prepare = m => {
+        m.from = rowsAt(m, "x", IN, 40, w, count);
+        m.others = many(4, i => i === 1 ? byte(0) : m.unknown(`other${i}`, 8));
+        slack(m, OUT, stride, 4 * w, count);
+        return [OUT, stride, IN, 40, w, count, Concat(m.others.toReversed())];
+    };
+    for (const m of execute(prepare)) for (const [i, row] of m.from.entries()) {
+        yield* zip(m.read(OUT + stride * i, 4 * w), row.flatMap(green => m.others.with(1, green)));
+    }
+});
+
+/** Functions which change rows in their place. f has the pixels, and returns the new ones. */
+function* changedRows(execute, w, count, more, f) {
+    const stride = 4 * w + 64;
+    const prepare = m => {
+        m.rows = rowsAt(m, "x", OUT, stride, 4 * w, count, stride - 4 * w);
+        slack(m, OUT, stride, 4 * w, count);
+        return [OUT, stride, w, count, more];
+    };
+    for (const m of execute(prepare)) for (const [i, row] of m.rows.entries()) yield* zip(m.read(OUT + stride * i, 4 * w), fours(row).flatMap(f));
+}
+
+proof("LOSSLESS_COLORS", [[1, 1, 0], [6, 2, 255], [18, 2, 255]], function* lossless_subtracted(execute, w, count, from) {
+    yield* changedRows(execute, w, count, from, pixel => pixel.map(x => byte(from).sub(x)));
+});
+
+// Section 4.3, AddGreenToBlueAndRed()
+proof("LOSSLESS_COLORS", [[1, 1, 0], [6, 2, 1], [18, 2, 0]], function* lossless_green_added(execute, w, count, inverted) {
+    yield* changedRows(execute, w, count, inverted, pixel => crossedPixel(inverted ? pixel.map(x => x.not()) : pixel, null, ADD_GREEN));
+});
+
+/** Section 4.4: the numbers of the pixels of a row. The first one of a byte is in its lowest bits. */
+const numbersOf = (row, w, shift) => many(w, x => {
+    const bits = 8 >> shift, low = x % (1 << shift) * bits;
+    return Extract(low + bits - 1, low, row[x >> shift]);
+});
+
+/** Pictures with up to 256 colors. result: what a color becomes. If there are more than 16, pixels have 16 different ones,
+ * unless there is only a single pixel. */
+function* lookedUp(execute, shift, w, count, size, result) {
+    const stride = size * w + 64, bytes = Math.ceil(w / (1 << shift)), isFew = !shift && w * count > 1;
+    const prepare = m => {
+        m.palette = many(256, i => m.unknown(`color${i}`, 32));
+        m.write(ABOVE, m.palette, 32);
+        if (isFew) {
+            // Equal groups of 16 numbers go a faster way. Behind the end of a row, they can be anything.
+            m.numbers = many(count, y => many(w + upTo(w, 16), x => m.unknown(`x${y}_${x}`, 4)));
+            m.numbers.forEach((row, y) => m.write(IN + 60 * y, row.map(x => Concat(BitVecVal(9, 4), x))));
+            m.choose = () => random.often(50) ? {} : Object.fromEntries(m.numbers.flat().map(x => [x.name, 5]));
+        } else m.numbers = rowsAt(m, "x", IN, 60, bytes, count).map(row => numbersOf(row, w, shift));
+        slack(m, OUT, stride, size * w, count);
+        return [OUT, stride, IN, 60, w, count, ABOVE, shift];
+    };
+    for (const m of execute(prepare)) {
+        const colors = isFew ? m.palette.slice(9 * 16, 10 * 16) : m.palette.slice(0, 1 << (8 >> shift));
+        for (const [i, row] of m.numbers.entries()) yield* zip(m.read(OUT + stride * i, w, 8 * size), row.map(number => result(chosen(number, colors))));
+    }
+}
+
+proof("LOSSLESS_COLORS", [[0, 1, 1], [0, 5, 2], [0, 18, 2], [1, 5, 2], [1, 18, 1], [2, 6, 2], [2, 17, 1], [3, 9, 2], [3, 20, 1]], function* lossless_palette(execute, shift, w, count) {
+    yield* lookedUp(execute, shift, w, count, 4, color => color);
+});
+
+proof("LOSSLESS_COLORS", [[0, 1, 2], [0, 8, 1], [0, 32, 1], [0, 34, 2], [1, 18, 2], [2, 17, 2], [3, 20, 2]], function* lossless_levels(execute, shift, w, count) {
+    yield* lookedUp(execute, shift, w, count, 1, color => Extract(15, 8, color));
+});
+
+proof("LOSSLESS_COLORS", [[1], [16], [37]], function* lossless_kept(execute, w) {
+    const prepare = m => {
+        m.row = samples(m, "x", OUT, 4 * w, 8, { margin: 64 });
+        m.scratch(OUT + w, 3 * w + 64);
+        return [OUT, w];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, w), every(m.row, 1, 4));
+});
+
+/** Section 4.1: all 14 predictions, from numbers with 32 bits */
+function predictionFor(mode, left, above, corner, right) {
+    const average = (a, b) => a.map((x, i) => LShR(x.add(b[i]), 1));
+    if (mode === 3) return right;
+    if (mode === 4) return corner;
+    if (mode === 5) return average(average(left, right), above);
+    if (mode === 6) return average(left, corner);
+    if (mode === 8) return average(corner, above);
+    if (mode === 9) return average(above, right);
+    if (mode === 10) return average(average(left, corner), average(above, right));
+    if (mode === 0 || mode > 13) return [0, 0, 0, 255].map(word);
+    if (mode === 11) {
+        // Select(): the estimate left + above - corner is as far away from the left pixel as the one above is from the corner. All
+        // distances stay the same if the bytes are inverted, like in the code.
+        const [toLeft, toAbove] = [above, left].map(pixel => pixel.map((x, i) => ZeroExt(8, difference(low8(x).not(), low8(corner[i]).not()))));
+        const more = [0, 2].map(i => toLeft[i].add(toLeft[i + 1]).sub(toAbove[i].add(toAbove[i + 1])));
+        return left.map((x, i) => If(more[0].add(more[1]).lt(0), x, above[i]));
+    }
+    return losslessPrediction(mode, left, above, corner);
+}
+
+// All bytes of the data are negated here, and those of the results inverted. The first pixel is predicted from black, the
+// others of the first row from the left one, and the first ones of other rows from the one above. Behind the last pixel of a
+// row, the first one of the next row follows. Tiles have 1 << shift pixels.
+const PREDICTED = [...range(0, 16).map(mode => [6, 8, 8, 3, [mode]]), ...range(0, 14).map(mode => [10, 0, 5, 2, [mode, (mode + 3) % 14, mode, mode, 11, mode]]),
+    // Long rows, short tiles behind a corner that is done already, and waves behind other modes
+    ...[0, 2, 3, 4, 5, 8, 9, 10].map(mode => [23, 8, 1, 3, [mode, mode, mode]]), ...[5, 6, 7, 10, 11, 12, 13].map(mode => [12, 8, 4, 3, [3, mode]]), [13, 8, 3, 3, [2, 11]], [13, 8, 3, 3, [2, 13]], [9, 4, 3, 2, [13, 13, 13]],
+    ...[[3, 11], [5, 13], [9, 7], [10, 3], [3, 6], [9, 12], [5, 1], [10, 2]].flatMap(modes => [[13, 8, 8, 3, modes], [9, 16, 6, 2, [modes[0], ...modes, modes[1], modes[0], modes[0]]]])];
+proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, count, shift, modes) {
+    const stride = 4 * w + 64, across = Math.ceil(w / (1 << shift));
+    const prepare = m => {
+        m.above = y ? fours(samples(m, "above", OUT, 4 * w)) : null;
+        if (!y) { // The code looks at the row above, but nothing depends on it.
+            m.margin(OUT, 4 * w);
+            m.scratch(OUT, 4 * w);
+        }
+        m.rows = many(count, i => fours(samples(m, `x${i}_`, OUT + stride * (1 + i), 4 * w)));
+        // Eight rows are computed in any case.
+        for (let i = 0; i <= 8; i++) {
+            const size = i > count ? 0 : 4 * w;
+            m.margin(OUT + stride * i + size, stride - size);
+            m.scratch(OUT + stride * i + size, stride - size);
+        }
+        m.write(ABOVE + (y >> shift) * across, modes); // for the first of these rows
+        return [OUT, stride, w, y, count, ABOVE, across, shift];
+    };
+    for (const m of execute(prepare)) {
+        const pixelsOf = row => fours(row.map(x => whole(x.not())));
+        const out = many(count, i => m.read(OUT + stride * (1 + i), 4 * w)), done = out.map(pixelsOf);
+        for (let i = 0; i < count; i++) {
+            const before = i ? done[i - 1] : m.above?.map(p => p.map(x => whole(x.not())));
+            for (let x = 0; x < w; x++) {
+                const mode = modes[(i >> shift) * across + (x >> shift)] & 15;
+                const prediction = !before ? x ? done[i][x - 1] : [0, 0, 0, 255].map(word) : !x ? before[0]
+                    : predictionFor(mode, done[i][x - 1], before[x], before[x - 1], before[x + 1] ?? done[i][0]);
+                yield* zip(out[i].slice(4 * x, 4 * x + 4), prediction.map((p, k) => low8(p).sub(m.rows[i][x][k]).not()));
+            }
+        }
+    }
+});
+
+// The WebP container specification, "Alpha": like the first bytes of a picture and of a row, those behind them can be
+// differences to the left one, to the one above, or to left + above - corner, limited to a byte. 16 rows are computed
+// together if there are enough of them. In front of the first row are zeros.
+proof("ALPHA_PLANES", [[0, 5, 2, 0], ...pairs([1, 2, 3], [[1, 2, 0], [16, 2, 1], [21, 3, 0], [39, 1, 0], [28, 5, 0]]).map(x => x.flat()), [3, 2, 2, 0], [3, 1, 4, 0], [3, 1, 10, 0], [3, 33, 5, 1], [3, 32, 16, 0], [3, 49, 6, 0]],
+    relies("alpha-reader.c", "levels[i] = 0;"),
+    function* alpha_filter(execute, filter, w, count, first) {
+        const prepare = m => {
+            m.above = first ? Array(w).fill(byte(0)) : samples(m, "above", OUT, w);
+            if (first) m.write(OUT, m.above);
+            m.rows = many(count, i => samples(m, `x${i}_`, OUT + w * (1 + i), w));
+            m.margin(OUT + w * (1 + count), w * (16 - count));
+            m.scratch(OUT + w * (1 + count), w * (16 - count));
+            return [filter, OUT, w, count, first];
+        };
+        for (const m of execute(prepare)) {
+            const rows = [m.above, ...m.rows.map((_, i) => m.read(OUT + w * (1 + i), w))];
+            for (let i = 0; i < count; i++) {
+                const [above, row] = [rows[i], rows[i + 1]];
+                yield* row.map((result, x) => {
+                    const left = row[x - 1], isLeft = filter === 1 || filter === 2 && first && !i;
+                    const near = !filter ? byte(0) : !x || !isLeft && filter === 2 ? above[x] : isLeft ? left : pixel(whole(left).add(whole(above[x])).sub(whole(above[x - 1])));
+                    return [result, m.rows[i][x].add(near)];
+                });
+            }
+        }
+    });
+
+// Section 5.2.2: a copy can reach into its own pixels. Up to 31 bytes behind it can change.
+proof("LOSSLESS_SYMBOLS", [...range(1, 16).map(distance => [distance, 40]), [3, 5], [16, 33], [40, 64], [100, 7]], function* lossless_repeated(execute, distance, count) {
+    const first = distance + 1;
+    const prepare = m => {
+        m.pixels = samples(m, "x", OUT, first);
+        m.margin(OUT + first, count + 31);
+        m.scratch(OUT + first + count, 31);
+        return [OUT, first, count, distance];
+    };
+    for (const m of execute(prepare)) {
+        const pixels = [...m.pixels];
+        for (let i = 0; i < count; i++) pixels.push(pixels.at(-distance));
+        yield* zip(m.read(OUT, first + count), pixels);
+    }
+});
+
+/** A bit for each of 16 pixels that differs from the one on its left */
+proof("LOSSLESS_SYMBOLS", [[0], [1]], function* lossless_changes(execute, green) {
+    const size = green ? 1 : 4;
+    const prepare = m => {
+        m.pixels = samples(m, "x", IN, 17, 8 * size);
+        return [IN + size, green];
+    };
+    for (const m of execute(prepare)) yield [m.returned, whole(bitsOf(many(16, i => m.pixels[i + 1].ne(m.pixels[i]))))];
+});
 
 /** B[row][column] of RFC 6386, section 12.3 */
 function subblock(mode, left, corner, above) {

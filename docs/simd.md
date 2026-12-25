@@ -8,10 +8,10 @@
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 272 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 154 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 304 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 124 | The same |
 | [Neither](#neither) | 38 | The same |
-| [Only copies](#only-copies) | 17 | The same |
+| [Only copies](#only-copies) | 15 | The same |
 | [Only a choice](#only-a-choice) | 17 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
@@ -24,6 +24,7 @@ takes for granted about the inputs, and which code makes sure of that.
 
 | Functions | Formulas |
 | --- | --- |
+| [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients` | `alpha_filter` |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors`, `draw_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices`, `clear_span`, `same_colors`, `gif_row` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
@@ -50,6 +51,9 @@ takes for granted about the inputs, and which code makes sure of that.
 | [vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `difference`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines`, `turn`, `turn_block`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns` | `lossy_limits`, `lossy_seam`, `lossy_columns`, `lossy_turned` |
 | [vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large` | `lossy_split`, `lossy_answers`, `lossy_answers2` |
 | [vp8l-any.c](../native/vp8l-any.c): `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `equal_pixels`, `less_green_row`, `less_green_all` | `lossless_tile`, `lossless_green`, `lossless_equal` |
+| [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
+| [vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles` | `lossless_predicted` |
+| [vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices` | `lossless_length`, `lossless_join` |
 | [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `copy_opaque` | `webp_opaque`, `webp_alpha`, `webp_visible` |
@@ -76,7 +80,7 @@ which sanitizers can check.
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `levels`, `paint_four`, `paint_rest`, `paint_row`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of`, `put_string`, `read_batches`<br>[tiff-reader.c](../native/tiff-reader.c): `join_vectors`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `draw_block`, `draw_small`<br>[vp8/smooth.h](../native/vp8/smooth.h): `rows_of_blocks`, `smooth_vertical`, `put_brightness`, `put_colors`<br>[vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
-| [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients`<br>[vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`<br>[vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green`<br>[vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `undo_tiles`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `repeat_part`, `changes`, `color_changes`, `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
+| [vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `repeat_weights`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_sizes`, `read_with`, `sort_symbols` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
@@ -100,7 +104,7 @@ they write only where they may, but not what. The tests would see a wrong byte.
 | [deflate.c](../native/deflate.c): `copy_literals` | [png-models.c](../native/test/png-models.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |
 | [tiff-lzw.c](../native/tiff-lzw.c): `copy_rest` | [tiff.c](../native/test/tiff.c) |
-| [vp8l-codes.c](../native/vp8l-codes.c): `fill_entries`<br>[vp8l-predict.c](../native/vp8l-predict.c): `copy_pixel`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part` | [vp8l-reader.c](../native/test/vp8l-reader.c) |
+| [vp8l-codes.c](../native/vp8l-codes.c): `fill_entries` | [vp8l-reader.c](../native/test/vp8l-reader.c) |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load` | [wide.c](../native/test/wide.c) |
 | [zlib-reader.c](../native/zlib-reader.c): `copy_behind` | [zlib.c](../native/test/zlib.c) |
 
