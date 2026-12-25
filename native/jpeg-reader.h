@@ -164,7 +164,7 @@ typedef struct JpegReader {
 
 /* What becomes of the samples: planes, or pixels, which go to the frame directly
  * or through a filter. Functions that take both are proven for one kind after the
- * other, see "cases" in prove.py. Then the condition is a number. */
+ * other, see "cases" in prove.mjs. Then the condition is a number. */
 #ifdef FOR_PLANES
 #define HAS_PLANES(img) FOR_PLANES
 #else

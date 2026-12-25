@@ -1,4 +1,4 @@
-/* prove.py has to find what is wrong in the functions whose names begin with
+/* prove.mjs has to find what is wrong in the functions whose names begin with
  * bad, before it proves anything else. The other ones are right. */
 #include <wasm_simd128.h>
 #include "contracts.h"

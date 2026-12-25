@@ -144,7 +144,7 @@ files of any content, that
 - each loop ends.
 
 Sizes have 32 bits in the proofs, as in WebAssembly, so a product that wraps
-around there can't hide. [prove.py](../native/proofs/memory/prove.py) proves all
+around there can't hide. [prove.mjs](../native/proofs/memory/prove.mjs) proves all
 functions with a promise. A proof looks at one of them, and calls in it count
 as if they did anything that their own promise allows. The SIMD instructions, the libraries and the decoder for the
 frames of an animation are part of what the proofs trust: they have [simple

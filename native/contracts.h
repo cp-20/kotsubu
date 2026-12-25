@@ -6,7 +6,7 @@
 #ifdef CBMC
 #define PROMISE(...) __VA_ARGS__
 #ifdef OUTLINE
-/* prove.py lists all functions of a file first, and what each one writes. With
+/* prove.mjs lists all functions of a file first, and what each one writes. With
  * everything else, this list can have a gigabyte. */
 #define LOOP(...)
 #define needs(...) __CPROVER_requires(1)
