@@ -18,6 +18,7 @@ for part in "$@"; do
         node native/test/module.mjs "$BUILD_DIR/sanitized/raster.mjs"
         node native/test/memory.mjs "$BUILD_DIR/sanitized/raster.mjs"
         node native/test/jpeg-transform.mjs
+        node native/test/enough.mjs
         node native/vp8/tables.mjs "$BUILD_DIR/webp/src" | cmp native/vp8/tables.h -
         bash native/proofs/check.sh ;;
     *)

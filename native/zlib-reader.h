@@ -61,18 +61,26 @@ anything(size_k);
 #endif
 /* Everything that changes, which is all but the address of `kept` */
 #define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept)
+#if defined(CBMC) && defined(ZLIB_TABLES)
+#include "zlib-says.h"
+#endif
 /* All readers share some tables. Only zlib-reader.c can see and change them.
  * So only its own proofs need to know that they change, and what is always
  * true about them between two calls. */
 #ifndef ZLIB_TABLES
 #define ZLIB_TABLES
 #define ZLIB_TABLES_RIGHT 1
+/* The same for what these proofs know about the stream: all output is what it says. */
+#define ZLIB_FOLLOWED
+#define ZLIB_BEGINS(z) 1
+#define ZLIB_FOLLOWS(z, part, buffer, done, result) 1
 #endif
 
 ZlibReader *zlib_new(void)
 PROMISE(
 	writes(heap)
-	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits))
+	writes(ZLIB_FOLLOWED)
+	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits && ZLIB_BEGINS(returned)))
 	gives(heap_now == before(heap_now) + (returned ? sizeof(ZlibReader) + ZLIB_KEPT + ZLIB_STEP : 0))
 );
 void zlib_free(ZlibReader *z)
@@ -92,8 +100,10 @@ PROMISE(
 	needs(object(z, sizeof(ZlibReader)))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
+	writes(ZLIB_FOLLOWED)
 	writes(bytes(&z->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z) && z->waits)
+	gives(ZLIB_BEGINS(z))
 );
 
 /* Read a part of the stream, and append to the first *done bytes of the
@@ -107,8 +117,10 @@ PROMISE(
 	needs(stop <= ZLIB_MOST && object(buffer, stop + ZLIB_SLACK) && object(done, sizeof(*done)) && *done <= stop + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
+	writes(ZLIB_FOLLOWED)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z))
+	gives(ZLIB_FOLLOWS(z, part, buffer, *done, returned))
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)

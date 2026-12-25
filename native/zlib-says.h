@@ -244,7 +244,7 @@ zlib_says_need(int holds)
 static void
 word_behind(const uint8_t *in, uint64_t i, int n)
 PROMISE(
-	needs(n >= 0 && n <= 48 && SAID_READABLE(in, i, 6))
+	needs(n >= 0 && n <= 48 && SAID_NEAR(i) && object(in, SAID_BYTE(i + n) + 9))
 	writes()
 	gives(n == 0 || (((SAID_WORD(in, i) >> n) ^ SAID_WORD(in, i + n)) << n) == 0)
 )
@@ -253,7 +253,7 @@ PROMISE(
 
 /* The proofs of single steps look at one word of the data: that from bit `said_at` on. */
 static uint64_t said_word, said_at;
-#define SAID_AT(in, i) (said_at <= (i) && (i) - said_at < 64 && SAID_READABLE(in, said_at, 8) && said_word == SAID_WORD(in, said_at))
+#define SAID_AT(in, i) (said_at <= (i) && (i) - said_at < 64 && SAID_READABLE(in, said_at, 0) && said_word == SAID_WORD(in, said_at))
 #define SAID_REST(i) (said_word >> ((i) - said_at))
 #define LOOK_FROM(in, i) (said_at = (i), said_word = SAID_WORD(in, said_at))
 
@@ -296,20 +296,21 @@ PROMISE(
 	return 1;
 }
 
-/* The codeword that it found, and one that the reader has found. If that is there, this finds one, too. */
-static int said_k, said_n, found_k, found_n;
+/* The codeword that it found */
+static int said_k, said_n;
 #define SAID_BEGINS(c, v, k, n) BEGINS((c)->first, (c)->end, v, k, n)
 /* The first n bits, as a number with the first one as its highest */
 #define SAID_NUMBER(v, n) (REVERSED(LOW(v, n)) >> (15 - (n)))
+/* k and m are for a codeword that the reader has found. If all of its bits are there, this finds one, too. */
 static int
-zlib_says_symbol(const uint8_t *in, const SaidCodes *c, uint64_t *i, uint32_t *symbol)
+zlib_says_symbol(const uint8_t *in, const SaidCodes *c, uint64_t *i, uint32_t *symbol FOR_PROOFS(int k) FOR_PROOFS(int m))
 PROMISE(
 	needs(object(i, sizeof(*i)) && object(symbol, sizeof(*symbol)) && object(c, sizeof(*c)) && CODE_RIGHT(c->first, c->end, SYMBOLS) && SAID_AT(in, *i) && *i - said_at <= 48)
 	writes(*i, *symbol, said.status, said_k, said_n)
 	gives(!returned || (said.status == before(said.status) && SAID_BEGINS(c, SAID_REST(before(*i)), said_k, said_n)))
 	gives(!returned || (*symbol == c->symbol[said_k] && *i == before(*i) + said_n && SAID_HAS(before(*i), said_n)))
 	gives(returned || said.status == SAYS_WRONG || (said.status == SAYS_SHORT && !SAID_HAS(before(*i), 15)))
-	gives(returned || !SAID_BEGINS(c, SAID_REST(before(*i)), found_k, found_n) || !SAID_HAS(before(*i), found_n))
+	gives(returned || !SAID_BEGINS(c, SAID_REST(before(*i)), k, m) || !SAID_HAS(before(*i), m))
 )
 {
 	uint32_t value = 0, bit;
@@ -318,7 +319,7 @@ PROMISE(
 		writes(n, value, bit, *i, *symbol, said.status, said_k, said_n)
 		keeps(n >= 1 && n <= 16 && *i == entered(*i) + n - 1 && said.status == entered(said.status) && SAID_HAS(entered(*i), n - 1))
 		keeps(value == SAID_NUMBER(SAID_REST(entered(*i)), n - 1))
-		keeps(!SAID_BEGINS(c, SAID_REST(entered(*i)), found_k, found_n) || found_n >= n)
+		keeps(!SAID_BEGINS(c, SAID_REST(entered(*i)), k, m) || m >= n)
 		lessens(16 - n)
 	)
 	{
@@ -354,12 +355,25 @@ zlib_says_behind(void)
 	said.next = SAYS_BLOCK;
 }
 
+/* The next eight bits, which are a byte of the data */
+static int
+zlib_says_byte(const uint8_t *in, uint64_t *i, uint32_t *value)
+{
+	if (8 * said.size < *i + 8) {
+		said.status = SAYS_SHORT;
+		return 0;
+	}
+	*value = in[*i / 8 - said.from];
+	*i += 8;
+	return 1;
+}
+
 static void
 zlib_says_header(const uint8_t *in)
 {
 	uint64_t i = 0;
 	uint32_t cmf, flg;
-	if (!zlib_says_read(in, &i, 8, &cmf) || !zlib_says_read(in, &i, 8, &flg))
+	if (!zlib_says_byte(in, &i, &cmf) || !zlib_says_byte(in, &i, &flg))
 		return;
 	if (!zlib_says_need(cmf % 16 == 8 && cmf / 16 <= 7 && (cmf * 256 + flg) % 31 == 0 && flg / 32 % 2 == 0))
 		return;
@@ -493,6 +507,7 @@ PROMISE(
 #define SAID_RUN said_order.symbol[said_k & 511]
 #define SAID_TIMES RUN_TIMES(SAID_RUN, said_word >> said_n)
 /* All bits of the length that the reader has found are there. */
+static int found_k, found_n;
 #define SAID_HAS_RUN(i) (SAID_BEGINS(&said_order, said_word, found_k, found_n) && SAID_HAS(i, found_n + RUN_BITS(said_order.symbol[found_k & 511])))
 #define RUN_VALUE(symbol, last) ((symbol) < 16 ? (symbol) : (symbol) == 16 ? (last) : 0)
 #define SAID_LENGTHS_STAY(n) (size_k < 0 || size_k >= (int) (n) || said_lengths[size_k] == before(said_lengths[size_k < 0 || size_k >= 458 ? 0 : size_k]))
@@ -517,7 +532,7 @@ PROMISE(
 	uint64_t i = said.bit;
 	uint32_t symbol, times = 1, value = 0;
 	BECAUSE(LOOK_FROM(in, i));
-	if (!zlib_says_symbol(in, &said_order, &i, &symbol))
+	if (!zlib_says_symbol(in, &said_order, &i, &symbol FOR_PROOFS(found_k) FOR_PROOFS(found_n)))
 		return;
 	BECAUSE(listed_symbol(said_order_ranks, said_order.end, said_order.symbol, said_first, 19, said_k, said_n));
 	BECAUSE(if (SAID_BEGINS(&said_order, said_word, found_k, found_n)) only_one(said_order.first, said_order.end, said_word, said_k, said_n, found_k, found_n));
@@ -595,23 +610,30 @@ static int said_one, said_one_n, said_two, said_two_n;
 	said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.bit == before(said.bit) + SAID_AT_TWO + said_two_n + SAID_FURTHER && \
 	SAID_DISTANCE(w) <= before(said.to) && said.to == before(said.to) + SAID_LENGTH(w) && SAID_PLACED(SAID_LENGTH(w), 1, SAID_DISTANCE(w)))
 
+/* The bits of this step aren't all there, if the reader has found these two codewords. */
+#define SAID_LACKS(i, w, k, n, far_k, far_n) (!SAID_BEGINS(&said_literals, w, k, n) || !SAID_HAS(i, n) || (said_literals.symbol[(k) & 511] > 256 && said_literals.symbol[(k) & 511] < 286 && \
+	SAID_LACKS_FAR(i, w, (n) + said_length_table[(said_literals.symbol[(k) & 511] - 257) & 31][0], far_k, far_n)))
+#define SAID_LACKS_FAR(i, w, behind, far_k, far_n) (!SAID_HAS(i, behind) || !SAID_BEGINS(&said_distances, (w) >> (behind), far_k, far_n) || !SAID_HAS(i, (behind) + (far_n)) || \
+	(said_distances.symbol[(far_k) & 511] < 30 && !SAID_HAS(i, (behind) + (far_n) + said_distance_table[said_distances.symbol[(far_k) & 511] & 31][0])))
+
 static void
-zlib_says_token(const uint8_t *in)
+zlib_says_token(const uint8_t *in FOR_PROOFS(int k) FOR_PROOFS(int n) FOR_PROOFS(int far_k) FOR_PROOFS(int far_n))
 PROMISE(
-	needs(said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.to < 1ull << 42 && SAID_CODES_RIGHT && SAID_READABLE(in, said.bit, 5))
+	needs(said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.to < 1ull << 42 && SAID_CODES_RIGHT && SAID_READABLE(in, said.bit, 0))
 	writes(SAID_CHANGES)
 	gives(said_word == SAID_WORD(in, before(said.bit)))
-	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), 48) :
-		SAID_BEGINS(&said_literals, said_word, said_one, said_one_n)))
+	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), 48) && SAID_LACKS(before(said.bit), said_word, k, n, far_k, far_n) :
+		SAID_HAS(said.bit, 0) && SAID_BEGINS(&said_literals, said_word, said_one, said_one_n)))
 	gives(said.status == SAYS_WRONG || said.status == SAYS_SHORT || SAID_LITERAL(said_word) || SAID_END(said_word) || SAID_MATCH(said_word))
 )
 {
 	uint64_t i = said.bit;
 	uint32_t symbol, extra, length, distance;
 	BECAUSE(LOOK_FROM(in, i));
-	if (!zlib_says_symbol(in, &said_literals, &i, &symbol))
+	if (!zlib_says_symbol(in, &said_literals, &i, &symbol FOR_PROOFS(k) FOR_PROOFS(n)))
 		return;
 	BECAUSE(said_one = said_k; said_one_n = said_n);
+	BECAUSE(if (SAID_BEGINS(&said_literals, said_word, k, n)) only_one(said_literals.first, said_literals.end, said_word, said_k, said_n, k, n));
 	if (symbol < 256) {
 		said.bit = i;
 		zlib_says_bytes(1, 0, symbol);
@@ -625,9 +647,13 @@ PROMISE(
 	if (!zlib_says_need(symbol - 257 < 29) || !zlib_says_read(in, &i, said_length_table[symbol - 257][0], &extra))
 		return;
 	length = said_length_table[symbol - 257][1] + extra;
-	if (!zlib_says_symbol(in, &said_distances, &i, &symbol))
+#ifdef CBMC
+	const uint64_t behind = SAID_REST(i);
+#endif
+	if (!zlib_says_symbol(in, &said_distances, &i, &symbol FOR_PROOFS(far_k) FOR_PROOFS(far_n)))
 		return;
 	BECAUSE(said_two = said_k; said_two_n = said_n);
+	BECAUSE(if (SAID_BEGINS(&said_distances, behind, far_k, far_n)) only_one(said_distances.first, said_distances.end, behind, said_k, said_n, far_k, far_n));
 	if (!zlib_says_need(symbol < 30) || !zlib_says_read(in, &i, said_distance_table[symbol][0], &extra))
 		return;
 	distance = said_distance_table[symbol][1] + extra;
@@ -637,12 +663,24 @@ PROMISE(
 	zlib_says_bytes(length, 1, distance);
 }
 
+/* The next byte of a block that isn't compressed */
+static void
+zlib_says_stored(const uint8_t *in)
+{
+	uint64_t i = said.bit;
+	uint32_t value;
+	if (!zlib_says_byte(in, &i, &value))
+		return;
+	said.bit = i;
+	zlib_says_bytes(1, 0, value);
+	if (--said.left == 0)
+		zlib_says_behind();
+}
+
 /* One step. The data at `in` starts with the byte number said.from. */
 static void
 zlib_says(const uint8_t *in)
 {
-	uint64_t i = said.bit;
-	uint32_t value;
 	if (said.status != SAYS_RUNNING)
 		return;
 	switch (said.next) {
@@ -653,18 +691,13 @@ zlib_says(const uint8_t *in)
 		zlib_says_start(in);
 		return;
 	case SAYS_STORED:
-		if (!zlib_says_read(in, &i, 8, &value))
-			return;
-		said.bit = i;
-		zlib_says_bytes(1, 0, value);
-		if (--said.left == 0)
-			zlib_says_behind();
+		zlib_says_stored(in);
 		return;
 	case SAYS_LENGTHS:
 		zlib_says_length(in);
 		return;
 	default:
-		zlib_says_token(in);
+		zlib_says_token(in FOR_PROOFS(0) FOR_PROOFS(0) FOR_PROOFS(0) FOR_PROOFS(0));
 	}
 }
 
@@ -675,6 +708,36 @@ zlib_says_steps(const uint8_t *in, uint32_t n)
 	while (n--)
 		zlib_says(in);
 }
+
+#ifdef CBMC
+/* So many bytes of such a block. They are the data at `in`. */
+#define STORED_STEP said.status, said.next, said.bit, said.to, said.left, said.copied, said.source
+static void
+zlib_says_bytes_here(const uint8_t *in, uint32_t n)
+PROMISE(
+	needs(n <= ZLIB_MOST && object(in, n) && said.status == SAYS_RUNNING && said.next == SAYS_STORED && n <= said.left && said.to < 1ull << 41)
+	needs(said.bit < 1ull << 45 && said.bit % 8 == 0 && said.bit / 8 == said.from && SAID_HAS(said.bit, 8 * (uint64_t) n))
+	writes(STORED_STEP)
+	gives(said.bit == before(said.bit) + 8 * (uint64_t) n && said.to == before(said.to) + n && said.left == before(said.left) - n)
+	gives(n == 0 || said.left != 0 ? said.status == SAYS_RUNNING && said.next == SAYS_STORED :
+		said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK)
+	gives(any_place >= 0 && before(said.to) <= (uint64_t) any_place && (uint64_t) any_place < said.to ? !said.copied && said.source == in[any_place - before(said.to)] :
+		said.copied == before(said.copied) && said.source == before(said.source))
+)
+{
+	for (uint32_t k = 0; k < n; k++)
+	LOOP(
+		writes(k, STORED_STEP)
+		keeps(k <= n && said.bit == entered(said.bit) + 8 * (uint64_t) k && said.to == entered(said.to) + k && said.left == entered(said.left) - k)
+		keeps(k == 0 || said.left != 0 ? said.status == SAYS_RUNNING && said.next == SAYS_STORED :
+			said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK)
+		keeps(any_place >= 0 && entered(said.to) <= (uint64_t) any_place && (uint64_t) any_place < said.to ? !said.copied && said.source == in[any_place - entered(said.to)] :
+			said.copied == entered(said.copied) && said.source == entered(said.source))
+		lessens(n - k)
+	)
+		zlib_says_stored(in);
+}
+#endif
 
 /* ---- What the reader does with its data ---- */
 
@@ -709,6 +772,11 @@ zlib_says_from(size_t n)
 	said.from = said.gone + n;
 }
 
+#ifdef CBMC
+#define NO_ROOM no_room
+#else
+#define NO_ROOM 0
+#endif
 /* The reader can try the next steps and go back. That is only right if the program can't do them. */
 static void
 zlib_says_try(void)
@@ -719,7 +787,7 @@ zlib_says_try(void)
 static void
 zlib_says_back(void)
 {
-	__CPROVER_assert(said.status == SAYS_SHORT || said.status == SAYS_WRONG, "the next step isn't possible");
+	__CPROVER_assert(said.status == SAYS_SHORT || said.status == SAYS_WRONG || NO_ROOM, "the next step isn't possible");
 	said = said_before;
 	said.waits = 1;
 }
@@ -849,7 +917,7 @@ PROMISE(
 
 #define SAID_TOKENS (said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.to < 1ull << 41)
 /* The next step is for these bits, and enough others are there. */
-#define SAID_NEXT(in, w) (SAID_READABLE(in, said.bit, 8) && SAID_HAS(said.bit, 64) && LOW((w) ^ SAID_WORD(in, said.bit), 26) == 0)
+#define SAID_NEXT(in, w) (SAID_HAS(said.bit, 64) && LOW((w) ^ SAID_WORD(in, said.bit), 26) == 0)
 #define TOKEN_LENGTH(e) ((unsigned) (e) >> 8 & 31)
 #define TOKEN_DISTANCE(e, w) ((uint32_t) ((e) >> 48) + ((uint32_t) ((w) >> (((e) >> 32 & 31) - TOKEN_SCALE)) & (uint32_t) (e) >> 16))
 /* The program has written the same bytes as a token that isn't rare, and has read as many bits. */
@@ -894,14 +962,14 @@ static void
 zlib_says_fast(const uint8_t *in, uint64_t entry, uint64_t w)
 PROMISE(
 	needs(FOR_TOKEN(entry) && !(entry & RARE) && entry == tokens[LOW(w, TOKEN_BITS)] && TOKENS_RIGHT && CODES_RIGHT && SAME_CODES)
-	needs(SAID_TOKENS && SAID_NEXT(in, w))
+	needs(SAID_TOKENS && SAID_READABLE(in, said.bit, 2) && SAID_NEXT(in, w))
 	writes(SAID_CHANGES, FOUND_TOKEN)
 	gives(said.status == SAYS_WRONG || SAID_SAME(entry, w))
 )
 {
 	const uint64_t bit = said.bit;
 	find_token(entry, LOW(w, TOKEN_BITS));
-	zlib_says_token(in);
+	zlib_says_token(in, 0, 0, 0, 0);
 	if (said.status == SAYS_WRONG)
 		return;
 	only_one(LITLEN_CODE, w, at_one_k, at_one_n, said_one, said_one_n);
@@ -911,7 +979,7 @@ PROMISE(
 		same_symbol(said_two);
 	} else if (TOKEN_LENGTH(entry) == 2) {
 		word_behind(in, bit, at_one_n);
-		zlib_says_token(in);
+		zlib_says_token(in, 0, 0, 0, 0);
 		if (said.status == SAYS_WRONG)
 			return;
 		only_one(LITLEN_CODE, w >> at_one_n, at_two_k, at_two_n, said_one, said_one_n);
@@ -964,14 +1032,14 @@ PROMISE(
 #define FAR_FIRST(u) (FAR_IS_LONG(u) ? DISTANCE_BITS : 0)
 #define FAR_BITS(u) (FAR_FIRST(u) + (FAR_LAST(u) & 63))
 #define NEXT_FAR(u) ((FAR_LAST(u) >> 13 & 0x7fff) + ((uint32_t) ((u) >> FAR_FIRST(u) << SCALE) >> (FAR_LAST(u) >> 8 & 31) & ((1u << (FAR_LAST(u) >> 28)) - 1)))
-#define SAID_NEXT_48(in, w) (SAID_READABLE(in, said.bit, 8) && SAID_HAS(said.bit, 48) && LOW48((w) ^ SAID_WORD(in, said.bit)) == 0)
+#define SAID_NEXT_48(in, w) (SAID_HAS(said.bit, 48) && LOW48((w) ^ SAID_WORD(in, said.bit)) == 0)
 #define LOW48(w) ((w) << 16)
 
 /* The step for a length and a distance that have entries of their own. If the distance has none, the data is damaged. */
 static void
 zlib_says_rare(const uint8_t *in, uint64_t w)
 PROMISE(
-	needs(TOKENS_RIGHT && DISTANCE_TABLE_RIGHT && CODES_RIGHT && SAME_CODES && SAID_TOKENS && SAID_NEXT_48(in, w))
+	needs(TOKENS_RIGHT && DISTANCE_TABLE_RIGHT && CODES_RIGHT && SAME_CODES && SAID_TOKENS && SAID_READABLE(in, said.bit, 0) && SAID_NEXT_48(in, w))
 	needs(LITLEN_LINK_AT(w) & RARE && (IS_LONG(w) ? !(LITLEN_MORE_AT(LOW(w, MAX_BITS)) & (LITERAL | STOP)) : LITLEN_LINK_AT(w) >> 48 != 0))
 	writes(SAID_CHANGES)
 	gives(said.status == SAYS_WRONG || (!(FAR_LAST(w >> LENGTH_BITS(w)) & STOP) && SAID_TOKENS_AGAIN &&
@@ -987,7 +1055,7 @@ PROMISE(
 	const int far = find_word(DISTANCE_CODE, few >> (start_n + (other > LITERALS && other < SYMBOLS && !(extra & STOP) ? extra & 31 : 0)));
 	token_says(LITLEN_LINK_AT(w), few, start >> 4, start_n, two >> 4, two & 15, far >> 4, far & 15);
 	long_says(v, one >> 4, one_n);
-	zlib_says_token(in);
+	zlib_says_token(in, 0, 0, 0, 0);
 	if (said.status == SAYS_WRONG)
 		return;
 	only_one(LITLEN_CODE, w, said_one, said_one_n, one >> 4, one_n);
@@ -1005,7 +1073,7 @@ PROMISE(
 static void
 zlib_says_other(const uint8_t *in, uint64_t w)
 PROMISE(
-	needs(TOKENS_RIGHT && CODES_RIGHT && SAME_CODES && SAID_TOKENS && SAID_NEXT_48(in, w) && (LONG_LITERAL(w) || IS_END(w)))
+	needs(TOKENS_RIGHT && CODES_RIGHT && SAME_CODES && SAID_TOKENS && SAID_READABLE(in, said.bit, 0) && SAID_NEXT_48(in, w) && (LONG_LITERAL(w) || IS_END(w)))
 	writes(SAID_CHANGES)
 	gives(said.status == SAYS_WRONG || (said.bit == before(said.bit) + LENGTH_BITS(w) && (IS_END(w) ?
 		said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK && said.to == before(said.to) && SAID_PLACED(0, 0, 0) :
@@ -1018,7 +1086,7 @@ PROMISE(
 	const int far = find_word(DISTANCE_CODE, few >> (start_n + (other > LITERALS && other < SYMBOLS && !(extra & STOP) ? extra & 31 : 0)));
 	token_says(LITLEN_LINK_AT(w), few, start >> 4, start_n, two >> 4, two & 15, far >> 4, far & 15);
 	long_says(v, one >> 4, one_n);
-	zlib_says_token(in);
+	zlib_says_token(in, 0, 0, 0, 0);
 	if (said.status == SAYS_WRONG)
 		return;
 	only_one(LITLEN_CODE, w, said_one, said_one_n, one >> 4, one_n);
@@ -1029,10 +1097,50 @@ PROMISE(
 #endif
 
 #ifdef CBMC
+/* The step for one symbol near the end of the data, where the reader looks at one codeword after the
+ * other. It has found them there, with zeros behind the end: this one of k has n bits, or 0 if there
+ * is none. The other one is for a distance. */
+#define ITS_FIRST(k) litlen_symbol[(k) & (SORTED - 1)]
+#define ITS_LENGTH(k) lengths[(ITS_FIRST(k) - LITERALS) & (SYMBOLS - LITERALS - 1)]
+#define ITS_FAR(k) distances[distance_symbol[(k) & (SORTED - 1)] & (DISTANCES - 1)]
+#define IS_COPY(k) (ITS_FIRST(k) > LITERALS && ITS_FIRST(k) < 286)
+#define LENGTH_AT(w, k, n) ((ITS_LENGTH(k) >> 18) + ((uint32_t) ((w) >> (n)) & (ITS_LENGTH(k) >> 13 & 31)))
+#define FAR_STARTS(k, n) ((n) + (int) (ITS_LENGTH(k) & 31))
+#define FAR_AT(w, k, n) ((ITS_FAR(k) >> 13 & 0x7fff) + ((uint32_t) ((w) >> (n)) & ((1u << (ITS_FAR(k) >> 28)) - 1)))
+#define FAR_ENDS(k, n) ((n) + (int) (ITS_FAR(k) >> 28))
+#define ALL_BITS(k, n, far_k, far_n) (IS_COPY(k) ? FAR_ENDS(far_k, FAR_STARTS(k, n) + (far_n)) : (n))
+#define ALL_FOUND(k, n, far_k, far_n) ((n) >= 1 && ITS_FIRST(k) < 286 && (!IS_COPY(k) || ((far_n) >= 1 && distance_symbol[(far_k) & (SORTED - 1)] < 30)))
+static void
+zlib_says_careful(const uint8_t *in, uint64_t w, int k, int n, int far_k, int far_n)
+PROMISE(
+	needs(CODES_RIGHT && SAME_CODES && SAID_TOKENS_AGAIN && said.to < 1ull << 41 && SAID_READABLE(in, said.bit, 0) && LOW48(w ^ SAID_WORD(in, said.bit)) == 0 && SAID_HAS(said.bit, 0))
+	needs(n >= 0 && far_n >= 0 && FOUND(litlen_firsts, litlen_end, w, k, n) && (n == 0 || !IS_COPY(k) || FOUND(distance_firsts, distance_end, w >> FAR_STARTS(k, n), far_k, far_n)))
+	writes(SAID_CHANGES)
+	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), 48) && (!ALL_FOUND(k, n, far_k, far_n) || !SAID_HAS(before(said.bit), ALL_BITS(k, n, far_k, far_n))) :
+		ALL_FOUND(k, n, far_k, far_n) && SAID_HAS(said.bit, 0) && said.bit == before(said.bit) + ALL_BITS(k, n, far_k, far_n)))
+	gives(said.status == SAYS_WRONG || said.status == SAYS_SHORT || (ITS_FIRST(k) == LITERALS ?
+		said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK && said.to == before(said.to) && SAID_PLACED(0, 0, 0) : SAID_TOKENS_AGAIN && (IS_COPY(k) ?
+		FAR_AT(w, far_k, FAR_STARTS(k, n) + far_n) <= before(said.to) && said.to == before(said.to) + LENGTH_AT(w, k, n) && SAID_PLACED(LENGTH_AT(w, k, n), 1, FAR_AT(w, far_k, FAR_STARTS(k, n) + far_n)) :
+		said.to == before(said.to) + 1 && SAID_PLACED(1, 0, ITS_FIRST(k)))))
+)
+{
+	same_symbol(k);
+	same_symbol(far_k);
+	zlib_says_token(in, k, n, far_k, far_n);
+	if (said.status == SAYS_WRONG || said.status == SAYS_SHORT)
+		return;
+	only_one(LITLEN_CODE, w, said_one, said_one_n, k, n);
+	if (IS_COPY(k))
+		only_one(DISTANCE_CODE, w >> FAR_STARTS(k, n), said_two, said_two_n, far_k, far_n);
+}
+
 /* ---- The bits that the reader has loaded ---- */
 
 /* Any byte of the next copy. This looks for any_place. */
 static int copied_j;
+/* Loads and stores of vectors have promises about two bytes: those with these places behind p. */
+static int near_a, near_b;
+#define NEAR(a, b) (near_a = (a), near_b = (b))
 #define FIND_COPIED() (copied_j = any_place >= 0 && said.to <= (uint64_t) any_place && (uint64_t) any_place - said.to < 512 ? (int) ((uint64_t) any_place - said.to) : -1)
 
 /* The number of the next bit from the start of the input, if the reader has loaded everything in
@@ -1049,7 +1157,7 @@ enum { ALL_RIGHT = 61, READABLE_MOST = ZLIB_MOST + 64 };
 static void
 drop_bits(const uint8_t *input, size_t in, uint64_t have, uint64_t bits, unsigned right, unsigned n)
 PROMISE(
-	needs(in >= 1 && in < READABLE_MOST && (have & 63) >= TOKEN_SCALE + 1 && n < right && n + TOKEN_SCALE + 1 <= (have & 63) && object(input, in + 16))
+	needs(in >= 1 && in < READABLE_MOST && (have & 63) >= TOKEN_SCALE + 1 && n < right && n + TOKEN_SCALE + 1 <= (have & 63) && object(input, NEXT_BIT(in, have - n) / 8 + 9))
 	needs(BITS_RIGHT(input, in, have, bits, right))
 	writes()
 	gives(BITS_RIGHT(input, in, have - n, bits >> n, right - n))
@@ -1065,9 +1173,7 @@ PROMISE(
 #define SAID_STATE(z) ((z)->state == CODES ? SAID_TOKENS_AGAIN : (z)->state == DONE ? said.status == SAYS_COMPLETE : \
 	said.status == SAYS_RUNNING && said.next == ((z)->state == BLOCK ? SAYS_BLOCK : (z)->state == STORED ? SAYS_STORED : SAYS_HEADER))
 /* The input has everything that a step can read which starts in front of the limit. */
-#define SAID_ENOUGH(limit) (said.gone < 1ull << 40 && said.size < 1ull << 42 && said.gone + (limit) + ZLIB_STEP - 1 <= said.size)
-/* The buffer has everything that a match can copy. */
-#define SAID_HISTORY(done) (said.to >= (done) && (said.to == (done) || (done) >= ZLIB_HISTORY))
+#define SAID_ENOUGH(limit) (said.gone + (limit) + ZLIB_STEP - 1 <= said.size)
 /* Any place that was written since `start` has the byte that the program gives. The first byte of the buffer is number `base`. */
 #define SAID_OUTPUT(buffer, start, base) (any_place < 0 || (uint64_t) any_place < (start) || (uint64_t) any_place >= said.to || \
 	(said.copied ? said.source >= (base) && said.source < (uint64_t) any_place && (buffer)[any_place - (base)] == (buffer)[said.source - (base)] : \
@@ -1075,11 +1181,21 @@ PROMISE(
 
 /* The program has got as far as the reader, which has read the input up to its next bits and has
  * written `to` bytes to the buffer. */
-#define FOLLOWS(in, have, buffer, wrote, start, base) (said.status == SAYS_WRONG || (SAID_TOKENS_AGAIN && \
-	said.bit == 8 * said.from + NEXT_BIT(in, have) && FOLLOWS_TO(buffer, wrote, start, base)))
+#define FOLLOWS(in, have, buffer, wrote) (said.status == SAYS_WRONG || (SAID_TOKENS_AGAIN && \
+	said.bit == 8 * said.from + NEXT_BIT(in, have) && FOLLOWS_TO(buffer, wrote)))
 #define FOLLOWS_CODES (said.status == SAYS_WRONG || (CODES_RIGHT && SAME_CODES))
-#define FOLLOWS_TO(buffer, wrote, start, base) (said.to == (base) + (wrote) && (base) < 1ull << 40 && ((base) == 0 || (wrote) >= ZLIB_HISTORY) && SAID_OUTPUT(buffer, start, base))
+/* The first byte of the buffer is number said_base, and those in front of number said_start come from earlier calls. */
+static uint64_t said_start, said_base;
+#define FOLLOWS_TO(buffer, wrote) (said.to == said_base + (wrote) && said_base < 1ull << 40 && (said_base == 0 || (wrote) >= ZLIB_HISTORY) && SAID_OUTPUT(buffer, said_start, said_base))
+/* The next bits are those of a symbol, or whatever follows one. */
+#define FOLLOWS_HERE(z) (SAID_TOKENS_AGAIN && SAID_LAST(z) && SAID_PLACE(z) && SAID_SMALL && SAID_HAS(said.bit, 0))
+#define FOLLOWS_ON(z) (SAID_STATE(z) && SAID_LAST(z) && SAID_PLACE(z) && SAID_HAS(said.bit, 0))
+#define SAID_SMALL (said.gone < 1ull << 40 && said.size < 1ull << 41)
 
+#define zlib_says_symbol_near_end(in) ((void) 0)
+#define zlib_says_header_here(in) do { said.from = said.gone + z->at; if (said.status != SAYS_WRONG) zlib_says_header(in); } while (0)
+#define zlib_says_stored_here(in, n) do { said.from = said.gone + z->at; if (said.status != SAYS_WRONG && z->stored) zlib_says_bytes_here(in, n); } while (0)
+#define zlib_says_nothing_here(in) do { if (said.status != SAYS_WRONG) zlib_says_stored(in); } while (0)
 #define zlib_says_block_here(in) do { said.from = said.gone + z->at; if (SAID_GOES_ON) zlib_says_start(in); } while (0)
 #define zlib_says_token_here(in, entry, bits) do { FIND_COPIED(); if (said.status != SAYS_WRONG) zlib_says_fast(in, entry, bits); } while (0)
 #define zlib_says_match_here(in, bits) do { FIND_COPIED(); if (said.status != SAYS_WRONG) zlib_says_rare(in, bits); } while (0)
@@ -1161,5 +1277,56 @@ PROMISE(
 /* What the reader knows about its next bytes, if they are stored. The program goes on at once if there are none. */
 #define STORED_FOLLOWS(z) ((z)->stored ? said.status == SAYS_RUNNING && said.next == SAYS_STORED && said.left == (z)->stored : \
 	said.status == (said.last ? SAYS_COMPLETE : SAYS_RUNNING) && said.next == SAYS_BLOCK)
-#define HEAD_FOLLOWS(z) (SAID_PLACE(z) && SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) : SAID_TOKENS_AGAIN && SAID_LISTS && SAID_CODES_RIGHT && SAID_SIZES(z) && SAME_CODES))
+#define HEAD_FOLLOWS(z) (SAID_PLACE(z) && SAID_HAS(said.bit, 0) && SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) : SAID_TOKENS_AGAIN && SAID_LISTS && SAID_CODES_RIGHT && SAID_SIZES(z) && SAME_CODES))
+
+/* ---- The whole stream ---- */
+
+/* How many bytes the reader knows from its place `gone` on */
+#define TOTAL(z) ((z)->place == ZLIB_START_KEPT ? (z)->size + (z)->seam : (z)->end)
+/* Any byte of the data is the same where the reader finds it. */
+#define SAID_BYTES(z, part) (any_byte < 0 || (uint64_t) any_byte < said.gone || (uint64_t) any_byte - said.gone >= TOTAL(z) || ((z)->place == ZLIB_IN_PART ? \
+	(part)[any_byte - said.gone] == said.byte : ((uint64_t) any_byte - said.gone >= (z)->end || (z)->kept[any_byte - said.gone] == said.byte) && \
+	((z)->place != ZLIB_START_KEPT || (uint64_t) any_byte - said.gone < (z)->seam || (part)[any_byte - said.gone - (z)->seam] == said.byte)))
+/* They are at the same place. Everything except compressed blocks starts at a byte. */
+#define SAID_HERE(z) ((z)->state == HEAD ? SAID_GOES_ON && said.next == SAYS_HEADER && said.bit == 0 && (z)->used == 0 && SAID_PLACE(z) : \
+	(z)->state == DONE ? said.status == SAYS_COMPLETE && (said.bit + 7) / 8 == said.gone + (z)->at + ((z)->used != 0) : SAID_PLACE(z) && \
+	((z)->state == BLOCK ? SAID_GOES_ON && said.next == SAYS_BLOCK : SAID_LAST(z) && ((z)->state == STORED ? STORED_FOLLOWS(z) && (z)->used == 0 : \
+		SAID_TOKENS_AGAIN && SAID_CODES(z) && (owner != (z) || SAME_CODES))))
+#define SAID_CODES(z) (SAID_LISTS && SAID_CODES_RIGHT && SAID_SIZES(z))
+#define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
+#define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
+#define SAID_ALL said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, copied_j, near_a, near_b, right
+/* How the reader ends */
+#define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
+
+/* The proofs follow one stream: that after start number any_start. The others count as damaged,
+ * and so does this one if another reader has been used in between, or if a call doesn't have the
+ * same part of the data again, or not the last bytes of the output. */
+anything(any_start);
+static int starts;
+static const ZlibReader *followed;
+#define zlib_says_restart_here(z) do { \
+	starts = starts < INT_MAX ? starts + 1 : 0; \
+	if (starts == any_start) \
+		zlib_says_restart(); \
+	else if (followed == (z)) \
+		said.status = SAYS_WRONG; \
+	followed = starts == any_start ? (z) : followed == (z) ? NULL : followed; \
+} while (0)
+static void
+zlib_says_enter(const ZlibReader *z, const uint8_t *part, size_t size, const uint8_t *buffer, size_t done)
+PROMISE(
+	needs(object(z, sizeof(ZlibReader)) && object(z->kept, ZLIB_KEPT + ZLIB_STEP) && ZLIB_STATE(z) && size <= ZLIB_MOST && object(part, size))
+	needs(done <= ZLIB_MOST + ZLIB_OVER && object(buffer, done))
+	writes(said.status, said_start, said_base)
+	gives((said.status == SAYS_WRONG || (said.status == before(said.status) && said.size < 1ull << 40 && (z->waits || size == z->size))) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, done))
+	gives(said_start == said.to && said_base == said.to - done)
+)
+{
+	said_start = said.to;
+	said_base = said.to - done;
+	if (followed != z || said.size >= 1ull << 40 || said.to >= 1ull << 40 || !(z->waits || size == z->size) || said.to < done || (said.to > done && done < ZLIB_HISTORY) || !FOLLOWED(z, part))
+		said.status = SAYS_WRONG;
+}
+#define zlib_says_length_here(in) ((void) 0)
 #endif
