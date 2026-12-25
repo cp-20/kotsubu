@@ -1010,6 +1010,66 @@ check_old_lab(void)
 	free(f.data);
 }
 
+/* A strip for each row of a file with a single column. All of them have the same data, which begins with
+ * codes that give no pixels. */
+static File
+shared_strips(int compression, uint32_t size)
+{
+	enum { STRIPS = 1000 };
+	static uint32_t places[STRIPS], sizes[STRIPS];
+	const uint16_t one = 1, high = STRIPS, bits = 8, kind = compression, colors = PHOTOMETRIC_MINISBLACK;
+	const Tag tags[] = {
+		{ TIFFTAG_IMAGEWIDTH, TIFF_SHORT, 1, &one }, { TIFFTAG_IMAGELENGTH, TIFF_SHORT, 1, &high },
+		{ TIFFTAG_BITSPERSAMPLE, TIFF_SHORT, 1, &bits }, { TIFFTAG_COMPRESSION, TIFF_SHORT, 1, &kind },
+		{ TIFFTAG_PHOTOMETRIC, TIFF_SHORT, 1, &colors }, { TIFFTAG_STRIPOFFSETS, TIFF_LONG, STRIPS, places },
+		{ TIFFTAG_ROWSPERSTRIP, TIFF_SHORT, 1, &one }, { TIFFTAG_STRIPBYTECOUNTS, TIFF_LONG, STRIPS, sizes },
+	};
+	for (int i = 0; i < STRIPS; i++) {
+		places[i] = 8;
+		sizes[i] = size;
+	}
+	File f = { 0 };
+	append(&f, (const uint8_t[8]) { 0 }, 8);
+	if (compression == COMPRESSION_PACKBITS) {
+		for (uint32_t i = 2; i < size; i++)
+			append_byte(&f, 0x80);
+		append(&f, (const uint8_t[2]) { 0, 77 }, 2);
+	}
+	else {
+		/* Codes of 9 bits: 256 starts again, then a pixel, and 257 is the end. */
+		uint32_t next = 0;
+		int count = 0;
+		for (uint32_t i = 0, codes = size * 8 / 9; f.size < 8 + size; i++) {
+			next = next << 9 | (i + 2 < codes ? 256 : i + 2 == codes ? 77 : 257);
+			for (count += 9; count >= 8 && f.size < 8 + size; count -= 8)
+				append_byte(&f, next >> (count - 8) & 255);
+		}
+	}
+	write_directory(&f, tags, sizeof(tags) / sizeof(*tags));
+	return f;
+}
+
+/* Such files are read until the sizes of all strips add up to more than four times the size of the
+ * file, and 1 MiB. */
+static void
+check_shared_strips(void)
+{
+	for (int i = 0; i < 2; i++) {
+		const int compression = i ? COMPRESSION_PACKBITS : COMPRESSION_LZW;
+		File f = shared_strips(compression, 1000);
+		const uint32_t most = (4 * (f.size - 1000) + (1 << 20)) / 996 & ~1;
+		free(f.data);
+		for (int more = 0; more <= 2; more += 2) {
+			f = shared_strips(compression, most + more);
+			Picture p = ours(&f);
+			if (p.status != (more ? 413 : 0))
+				fail("%d for a file whose strips share %u bytes with compression %d", p.status, most + more, compression);
+			free(p.pixels);
+			free(f.data);
+		}
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1019,6 +1079,7 @@ main(int argc, char **argv)
 	TIFFSetWarningHandler(NULL);
 	check_short_scan();
 	check_old_lab();
+	check_shared_strips();
 	for (int i = 0; i < count; i++) {
 		const Kind k = random_kind();
 		const uint64_t start = seed;

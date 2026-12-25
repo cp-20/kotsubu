@@ -811,6 +811,34 @@ PROMISE(
 	return status;
 }
 
+/* Parts can share their data, but only so much that reading all of them takes no longer than
+ * for a file that has a few times as many bytes. Data without compression has as many bytes as
+ * its pixels anyway. */
+static int
+parts_fit(const Tiff *t)
+PROMISE(
+	needs(TIFF_FILE(t) && TIFF(t))
+	writes()
+)
+{
+	const uint32_t planes = t->planar ? tiff_used(t) : 1, all = (uint32_t) t->rows * t->columns * planes;
+	const uint32_t count = all < t->places.count ? all : t->places.count;
+	if (count <= 4 || t->compression == TIFF_PLAIN)
+		return 1;
+	uint64_t left = 4 * (uint64_t) t->size + (1 << 20);
+	for (uint32_t i = 0; i < count; i++)
+	LOOP(writes(i, left) keeps(i <= count) lessens(count - i))
+	{
+		size_t at, size;
+		if (tiff_part(t, i, &at, &size))
+			continue;
+		if (size > left)
+			return 0;
+		left -= size;
+	}
+	return 1;
+}
+
 static int
 read_tiff_picture(Image *img, Tiff *t)
 PROMISE(
@@ -828,6 +856,8 @@ PROMISE(
 {
 	uint8_t *file = NULL;
 	int status = 415;
+	if (!parts_fit(t))
+		return 413;
 	if (t->compression == TIFF_OLD_JPEG) {
 		size_t size;
 		if ((status = tiff_join_old_jpeg(t, &file, &size)))

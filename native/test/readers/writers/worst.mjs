@@ -22,3 +22,45 @@ export function groupsOfCodes(w, h, group, cache = 11) {
     for (let y = 1; y < h; y++) for (let x = 0; x < w; x += 4) x + 4 <= w ? green.put(bits, 259) : many(w - x, () => green.put(bits, 0));
     return riff(chunk("VP8L", bits.bytes()));
 }
+
+/* ---- TIFF ---- */
+
+// A gray TIFF file from these tags, which are pairs of a number and its values. The data is at byte 8.
+function tiffFile(data, tags) {
+    const at = 8 + data.length + data.length % 2, table = Buffer.alloc(6 + 12 * tags.length), more = [];
+    let next = at + table.length;
+    table.writeUInt16LE(tags.length);
+    tags.forEach(([tag, ...values], i) => {
+        const place = 2 + 12 * i, numbers = Buffer.from(Uint32Array.from(values).buffer);
+        table.writeUInt16LE(tag, place);
+        table.writeUInt16LE(4, place + 2);
+        table.writeUInt32LE(values.length, place + 4);
+        if (values.length === 1) return numbers.copy(table, place + 8);
+        table.writeUInt32LE(next, place + 8);
+        more.push(numbers);
+        next += numbers.length;
+    });
+    const head = Buffer.from("II*\0\0\0\0\0");
+    head.writeUInt32LE(at, 4);
+    return Buffer.concat([head, data, Buffer.alloc(data.length % 2), table, ...more]);
+}
+
+// Many strips with a single row, or tiles, which all have the same data. It begins with codes that give no pixels.
+export function sharedData(kind, w, h, size, tile = 0) {
+    const [compression, data] = {
+        packbits: () => [32773, Buffer.concat([Buffer.alloc(size - 2, 128), Buffer.of(0, 77)])],
+        // Nine bits for each code. 256 clears the table, and 257 is the end.
+        lzw: () => {
+            const codes = Math.floor(size * 8 / 9), bytes = Buffer.alloc(size);
+            for (let i = 0; i < codes; i++) {
+                const code = (i < codes - 2 ? 256 : i < codes - 1 ? 77 : 257) << 7 - i * 9 % 8, at = i * 9 >> 3;
+                bytes[at] |= code >> 8;
+                bytes[at + 1] |= code & 255;
+            }
+            return [5, bytes];
+        },
+    }[kind]();
+    const count = tile ? Math.ceil(w / tile) * Math.ceil(h / tile) : h, places = Array(count).fill(8), sizes = Array(count).fill(size);
+    return tiffFile(data, [[256, w], [257, h], [258, 8], [259, compression], [262, 1], ...tile ? [] : [[273, ...places]], [277, 1],
+        ...tile ? [[322, tile], [323, tile], [324, ...places], [325, ...sizes]] : [[278, 1], [279, ...sizes]]]);
+}
