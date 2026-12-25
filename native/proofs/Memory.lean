@@ -327,7 +327,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
   exact ⟨enough_facts ((alone_fits parts).mpr good.fits), rfl, good.room _ (Nat.le_refl _)⟩
 
 /-- Write a plan as sums. -/
-macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, byLibjpeg, readOneScan, readRareJpeg, readWebp, readGif, readBmp,
+macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, readRareJpeg, readJpegWith, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffWhole, readTiffJpeg, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
   gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, movie, eachFrame, deflater, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
@@ -445,21 +445,78 @@ theorem jpeg_good (a : Accepted n w h outW outH pixels mostResult) :
   have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
-theorem one_scan_good (a : Accepted n w h outW outH pixels mostResult) :
-    Good n outW outH (readOneScan n w h outW outH) := by
+/-- Only one side of a picture with few pixels can be long. -/
+theorem short_side (a : Accepted n w h outW outH mostRarePixels mostResult) : w + h ≤ 8448 := by
   have ⟨_, _⟩ := a.width
-  have file := a.file
-  have := resizer_most a
-  have := libjpeg_most a.width.2
-  refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
+  have ⟨_, _⟩ := a.height
+  have area := a.area
+  obtain ⟨i, across⟩ : ∃ i, w + i = 8192 := ⟨8192 - w, by omega⟩
+  obtain ⟨j, down⟩ : ∃ j, h + j = 8192 := ⟨8192 - h, by omega⟩
+  have all : (w + i) * (h + j) = 8192 * 8192 := by rw [across, down]
+  have right : i * (h + j) = i * 8192 := by rw [down]
+  have below : (w + i) * j = 8192 * j := by rw [across]
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_add] at all
+  rw [Nat.mul_add] at right
+  rw [Nat.add_mul] at below
+  simp only [limits_are] at area
+  omega
+
+/-- The tables are only large for a small result, and a file of a rare kind has few pixels. -/
+theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
+    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + cost (planeTables w h outW outH) ≤
+      18130000 := by
+  have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outWidth
+  have ⟨_, _⟩ := a.outHeight
+  have sides := short_side a
+  have result := Nat.le_trans (Nat.mul_le_mul a.outWidth.2 a.outHeight.2) a.area
+  have := Nat.mul_div_le w outW
+  have := Nat.mul_div_le h outH
+  have := rows_below a
+  have rows (a b : Nat) : (a + 3) * (6 * b + 10) = 6 * (a * b) + 10 * a + 18 * b + 30 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 10]
+    omega
+  have weights (a b : Nat) : (a + 7) * (6 * b + 14) = 6 * (a * b) + 14 * a + 42 * b + 98 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 14]
+    omega
+  have blocks : (outW + 15) * (outH + 15) = outW * outH + 15 * outW + 15 * outH + 225 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm outW 15]
+    omega
+  have across (k : Nat) (_ : 0 < k) (_ : k ≤ outW) : w / outW ≤ w / k := Nat.div_le_div_left ‹_› ‹_›
+  have down (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : h / outH ≤ h / k := Nat.div_le_div_left ‹_› ‹_›
+  have most (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : max w h / outH ≤ max w h / k := Nat.div_le_div_left ‹_› ‹_›
+  simp only [limits_are] at result
+  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand, rows, weights, blocks]
+  rcases Nat.lt_or_ge outW 8 with thin | wide <;> rcases Nat.lt_or_ge outH 8 with flat | high
+  · have := Nat.mul_le_mul (show outW ≤ 7 by omega) (show outH ≤ 7 by omega)
+    have := across 1 (by decide) (by omega)
+    have := down 1 (by decide) (by omega)
+    have := most 1 (by decide) (by omega)
+    omega
+  · have := Nat.mul_le_mul (show outW ≤ 7 by omega) (show outH ≤ 8192 by omega)
+    have := across 1 (by decide) (by omega)
+    have := down 8 (by decide) high
+    have := most 8 (by decide) high
+    omega
+  · have := Nat.mul_le_mul (show outW ≤ 8192 by omega) (show outH ≤ 7 by omega)
+    have := across 8 (by decide) wide
+    have := down 1 (by decide) (by omega)
+    have := most 1 (by decide) (by omega)
+    omega
+  · have := across 8 (by decide) wide
+    have := down 8 (by decide) high
+    have := most 8 (by decide) high
+    omega
 
 theorem rare_jpeg_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (readRareJpeg n w h outW outH) := by
   have ⟨_, _⟩ := a.width
+  have ⟨_, _⟩ := a.height
   have file := a.file
-  have := resizer_most a.smaller
-  have := libjpeg_most a.width.2
-  have := scans_most a.sides
+  have := rare_sizes a
+  have := (jpeg_sizes a).2
+  have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 
 theorem webp_good (a : Accepted n w h outW outH mostPixels mostResult) :
@@ -734,7 +791,6 @@ theorem memories : Memories where
   png _ ok := (png_good (accepted ok)).reads
   interlacedPng _ ok := (interlaced_png_good (accepted ok)).reads
   jpeg _ ok := (jpeg_good (accepted ok)).reads
-  oneScan _ ok := (one_scan_good (accepted ok)).reads
   rareJpeg _ ok := (rare_jpeg_good (accepted ok)).reads
   webp _ ok := (webp_good (accepted ok)).reads
   gif _ ok := (gif_good (accepted ok)).reads

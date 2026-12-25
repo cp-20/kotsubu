@@ -78,9 +78,8 @@ The first build compiles codecs and may take a while.
   lists everything in the raster module.
 - Readers: [GIF](native/gif-reader.c), [PNG](native/png-reader.c),
   [JPEG](native/jpeg-reader.c), [lossy WebP](native/vp8/decoder.c) and
-  [BMP](native/bmp.c). The one for JPEG returns 415 for files with unusual
-  features, which then go to libjpeg-turbo. That uses
-  [our own transform](native/jpeg-wide.c). The frames of
+  [BMP](native/bmp.c). The one for JPEG has a
+  [slower part](native/jpeg-rare.h) for rare kinds. The frames of
   [animated PNG](native/apng.c) and [WebP](native/webp-reader.c) files are drawn
   on [a canvas](native/animation.h), where [over.h](native/over.h) mixes their
   colors.

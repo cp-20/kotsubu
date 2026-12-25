@@ -160,7 +160,7 @@ and JPEG and PNG output. TIFF, AVIF and HEIC still compile on their first use.
 
 | Input | Lite | Full | Behavior |
 | --- | :---: | :---: | --- |
-| JPEG | Yes | Yes | Handles baseline, progressive, grayscale and CMYK, with EXIF orientation. |
+| JPEG | Yes | Yes | Handles baseline, progressive, lossless, grayscale and CMYK, with EXIF orientation. Raster output uses 8-bit channels. |
 | PNG | Yes | Yes | Includes palettes, color keys, alpha and grayscale. Raster output uses 8-bit channels. |
 | GIF | Yes | Yes | Composites subframes and handles disposal, timing and loop count. |
 | WebP | Yes | Yes | Still and animated. |
@@ -200,7 +200,8 @@ a profile to the pixels. It ignores those of other formats.
 
 These kinds of files are not supported:
 
-- JPEG with two components, or without its height in the header.
+- JPEG with two components, without its height in the header, or with sampling
+  factors that don't divide the largest one in their direction, like 3, 2 and 1.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
   floating-point numbers of 16 or 64 bits, with 16-bit CMYK, or with ZSTD, LZMA,
@@ -236,7 +237,7 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 | Source | Always converts up to | Can convert up to |
 | --- | --- | --- |
 | JPEG | 52,428,800 | 52,428,800 |
-| JPEG of a [rare kind](#rare-jpeg-files) | 2,097,152 | 52,428,800 |
+| JPEG with more than 128 scans | 2,097,152 | 52,428,800 |
 | PNG | 12,000,000 | 16,777,216 |
 | WebP and GIF with a single frame | 12,000,000 | 12,000,000 |
 | Animated GIF | 2,097,152 | 12,000,000 |
@@ -277,17 +278,6 @@ RSS or a guarantee that several large conversions can run concurrently.
 A large image can also take more CPU time than a Worker has. An encoder can
 produce a file larger than the input limit. Check the size before feeding an
 output back to the library.
-
-#### Rare JPEG files
-
-A progressive JPEG file, or another one with several scans, is of a rare kind
-if it has arithmetic coding, lossless compression, 12 bits per sample, more
-than 128 scans or unusual sampling factors, like more samples for a color
-than for the brightness.
-
-Each sampling factor has to divide the largest one in its direction. Files with
-factors like 3, 2 and 1 raise `UNSUPPORTED_FORMAT`. libjpeg-turbo can't read them
-either.
 
 ## Errors
 

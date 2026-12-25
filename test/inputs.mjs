@@ -286,7 +286,7 @@ export const flat = {
     png: (w, h) => flatPng(w, h, false), interlaced: (w, h) => flatPng(w, h, true), gray: (w, h) => flatPng(w, h, false, 1),
     jpeg: (w, h) => flatJpeg(w, h, {}), progressive: (w, h) => flatJpeg(w, h, { progressive: true }),
     // More samples for a color than for the brightness are very unusual, and so are 190 scans.
-    rare: (w, h) => flatJpeg(w, h, { progressive: true, sampling: [[1, 1], [2, 2], [1, 1]] }),
+    rare: (w, h) => flatJpeg(w, h, { progressive: true, some: 1, sampling: [[1, 1], [2, 2], [1, 1]] }),
     scans: (w, h) => flatJpeg(w, h, { progressive: true, some: 1 }),
     tiff: (w, h) => flatTiff(w, h, Buffer.alloc(w * h, 77), {}),
     // White rows of group 4 have a bit each.

@@ -63,7 +63,7 @@ structure Limit where
 
 namespace Limit
 def jpeg : Limit := ⟨"JPEG", mostJpegPixels, mostJpegPixels⟩
-def rareJpeg : Limit := ⟨"JPEG of a rare kind", mostRarePixels, mostJpegPixels⟩
+def rareJpeg : Limit := ⟨"JPEG with more than 128 scans", mostRarePixels, mostJpegPixels⟩
 def png : Limit := ⟨"PNG", mostPixels, mostPngPixels⟩
 def still : Limit := ⟨"WebP and GIF with a single frame", mostPixels, mostPixels⟩
 def gif : Limit := ⟨"Animated GIF", mostRarePixels, mostPixels⟩
@@ -290,10 +290,11 @@ def planeTables (w h outW outH : α) : List (Blocks α) :=
    ⟨3, 4 * ((outW + 7) * (6 * (w / outW) + 14))⟩,           -- weights
    ⟨3, 4 * w + 100⟩]                                        -- sums
 
-/-- jpeg-reader.c. For a lossy WebP or JPEG file, the result is in planes. For a WebP file
-    these can become a frame at the end. Only large files with several scans have kept scans.
-    Others can have up to 1256064 bytes in three blocks instead, see allocate_lanes(). -/
-def readJpeg (n w h outW outH : α) : Stage α :=
+/-- jpeg-reader.c, with so many bytes for coefficients. For a lossy WebP or JPEG file, the
+    result is in planes. For a WebP file these can become a frame at the end. Only large files
+    with several scans have kept scans. Others can have up to 1256064 bytes in three blocks
+    instead, see allocate_lanes(). -/
+def readJpegWith (coefficients n w h outW outH : α) : Stage α :=
   let s := larger w h
   ⟨[], [⟨[⟨1, n⟩, ⟨3, 4500⟩, ⟨1, 21504⟩] ++ profiles ++     -- jpeg_reader_new()
       [⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩] ++             -- wide and sums: start_pixels()
@@ -301,13 +302,18 @@ def readJpeg (n w h outW outH : α) : Stage α :=
       [⟨1, larger (frame outW outH) (planes outW outH)⟩],   -- prepare() or prepare_planes()
     planeTables w h outW outH ++
       [⟨1, 32 * w⟩,                                         -- pixels: start_pixels()
-       ⟨1, 4194304⟩,                                        -- coefficients: allocate_rows()
+       ⟨1, coefficients⟩,                                   -- choose_band() and allocate_rows()
        ⟨1, 384 * (s + 96) + 8 * ((s / 8 + 35) * (s / 8 + 97))⟩, -- samples of all components: allocate_rows()
        ⟨1, 128 * 384⟩, ⟨1, 128 * 3328⟩, ⟨1, 128 * 21504⟩]⟩, -- kept scans: start_kept()
    ⟨[⟨1, frame outW outH⟩], []⟩]⟩                           -- planes_to_frame()
 
-/-- libjpeg-turbo, for the kinds that jpeg-reader.c doesn't know. A picture has up to four
-    components, and a sample 2 bytes if it has more than 8 bits. -/
+def readJpeg (n w h outW outH : α) : Stage α := readJpegWith 4194304 n w h outW outH
+
+/-- If there are more scans than it can keep, all coefficients have to be there. These are
+    those of the largest picture, for any sampling factors. -/
+def readRareJpeg (n w h outW outH : α) : Stage α := readJpegWith 22400000 n w h outW outH
+
+/-- libjpeg-turbo, for JPEG data in a TIFF file. A picture has up to four components. -/
 def libjpeg (w : α) : List (Blocks α) :=
   [⟨20, 2000⟩, ⟨12, 22000⟩,                                 -- small objects: alloc_small() in jmemmgr.c
    ⟨1, 726000⟩,                                             -- limits for 16 bits: prepare_range_limit_table()
@@ -319,15 +325,6 @@ def libjpeg (w : α) : List (Blocks α) :=
     or samples, and the places of their rows -/
 def severalScans (w h : α) : List (Blocks α) :=
   [⟨4, 2 * ((w + 35) * (h + 32))⟩, ⟨4, 4 * h + 5200⟩]       -- realize_virt_arrays() in jmemmgr.c
-
-/-- read_jpeg() in codecs.c. The reader in jpeg-reader.c has given its memory back. -/
-def byLibjpeg (n w h outW outH : α) (scans : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ libjpeg w ++ scans ++
-      resizer w h outW outH ++ [⟨1, frame outW outH⟩],      -- prepare()
-    [⟨1, 12 * w⟩]⟩]⟩                                        -- scratch: jpeg_allocate()
-
-def readOneScan (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH []
-def readRareJpeg (n w h outW outH : α) : Stage α := byLibjpeg n w h outW outH (severalScans w h)
 
 /-- The pixels of a lossless WebP picture that later ones can copy, and some rows -/
 def lastPixels (w h : α) : α := pick (w * h) (1064960 + 16 * w) (w * h) (1064960 + 16 * w)

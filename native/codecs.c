@@ -1,22 +1,10 @@
-/* Single-threaded codec adapters for the compact Worker. Keep setjmp
- * inside the decoder's C frame.
- */
-#include <setjmp.h>
+/* Single-threaded codec adapters for the compact Worker */
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define JPEG_INTERNALS
-#include <jpeglib.h>
-#include <jerror.h>
-#if LIBJPEG_TURBO_VERSION_NUMBER != 3001003
-#error "Review the libjpeg-turbo lossless mode interface"
-#endif
-#include "complete/jpeg.h"
 
 #include "bmp.h"
 #include "codec.h"
-#include "jpeg-data.h"
 #include "jpeg-reader.h"
 #include "png-chunks.h"
 #include "png-reader.h"
@@ -184,194 +172,6 @@ prepare_planes(Image *img, int orientation)
 		exchange_sides(img);
 	img->planes = malloc(planes_bytes(img));
 	return img->planes ? 0 : 413;
-}
-
-typedef struct {
-	struct jpeg_error_mgr errors;
-	jmp_buf unwind;
-	struct jpeg_decompress_struct info;
-	const uint8_t *file;
-	JpegData data;
-	int adobe;                   /* Is there a segment of Adobe's programs? */
-} Jpeg;
-
-static void
-jpeg_fail(j_common_ptr cinfo)
-{
-	Jpeg *jpeg = (Jpeg *) cinfo->err;
-
-	longjmp(jpeg->unwind, 1);
-}
-
-static void
-jpeg_message(j_common_ptr cinfo, int level)
-{
-	if (level >= 0)
-		return;
-	switch (cinfo->err->msg_code) {
-	case JWRN_BOGUS_ICC:         /* Without its profile, the picture is still good. */
-	/* These don't change what the picture is. Old files have strange versions, or
-	 * don't say that they have all levels. Some cameras write a few bytes too many. */
-	case JWRN_JFIF_MAJOR:
-	case JWRN_ADOBE_XFORM:
-	case JWRN_NOT_SEQUENTIAL:
-	case JWRN_EXTRANEOUS_DATA:
-		return;
-	}
-	jpeg_fail(cinfo);
-}
-
-static int
-jpeg_status(const Jpeg *jpeg)
-{
-	switch (jpeg->errors.msg_code) {
-	case JERR_OUT_OF_MEMORY:
-		return 413;
-	case JERR_COMPONENT_COUNT:
-	case JERR_CONVERSION_NOTIMPL:
-	case JERR_EMPTY_IMAGE:       /* its height follows after the first scan */
-	case JERR_FRACT_SAMPLE_NOTIMPL:
-	case JERR_SOF_UNSUPPORTED:
-		return 415;
-	default:
-		return 422;
-	}
-}
-
-/* Look at a segment without a copy. libjpeg would keep one of each, and a file
- * can have more than a million. */
-static boolean
-jpeg_segment(j_decompress_ptr c)
-{
-	Jpeg *const jpeg = (Jpeg *) c->err;
-	struct jpeg_source_mgr *const src = c->src;
-	const uint8_t *const p = src->next_input_byte;
-	const size_t left = src->bytes_in_buffer, n = left < 2 ? 0 : p[0] << 8 | p[1];
-	if (n < 2 || n > left)
-		jpeg_fail((j_common_ptr) c);
-	take_jpeg_data(&jpeg->data, c->unread_marker, jpeg->file, p + 2 - jpeg->file, n - 2);
-	src->next_input_byte += n;
-	src->bytes_in_buffer -= n;
-	return TRUE;
-}
-
-static void
-jpeg_begin(Image *img, Jpeg *jpeg)
-{
-	struct jpeg_decompress_struct *c = &jpeg->info;
-	c->err = jpeg_std_error(&jpeg->errors);
-	c->err->error_exit = jpeg_fail;
-	c->err->emit_message = jpeg_message;
-	jpeg_create_decompress(c);
-	jpeg_mem_src(c, img->src, img->len);
-	jpeg->file = img->src;
-	jpeg_set_marker_processor(c, JPEG_APP0 + 1, jpeg_segment);
-	jpeg_set_marker_processor(c, JPEG_APP0 + 2, jpeg_segment);
-}
-
-static int
-jpeg_options(Image *img, Jpeg *jpeg)
-{
-	struct jpeg_decompress_struct *c = &jpeg->info;
-	/* Decode scaled scanlines directly into the resize ring. Files with several
-	 * scans need memory for all coefficients. There is always enough of it up
-	 * to MOST_RARE_PIXELS, and often for more. */
-	if (c->data_precision < 2 || c->data_precision > 16)
-		return 415;
-	int status = keep_jpeg_profile(&jpeg->data, img);
-	if (status)
-		return status;
-	if (!jpeg->data.orientation)
-		jpeg->data.orientation = 1;
-	img->transpose = jpeg->data.orientation >= 5;
-	/* One behind the first scan is too late. */
-	jpeg->adobe = c->saw_Adobe_marker;
-	status = dimensions_limit(img, c->image_width, c->image_height, MOST_JPEG_PIXELS);
-	if (status)
-		return status;
-	c->scale_num = jpeg_scale(c->image_width, c->image_height, img->width, img->height);
-	c->scale_denom = 8;
-	c->out_color_space = c->num_components == 4 ? JCS_CMYK : JCS_EXT_BGRA;
-	if (c->master->lossless) {
-		/* Lossless JPEG uses no DCT and cannot scale its scanlines. */
-		c->scale_num = 8;
-		c->out_color_space = c->jpeg_color_space;
-	}
-	/* Show what the file says, even if it only has the averages of its blocks. */
-	c->do_block_smoothing = FALSE;
-	return 0;
-}
-
-static int
-jpeg_allocate(Image *img, Jpeg *jpeg)
-{
-	struct jpeg_decompress_struct *c = &jpeg->info;
-	/* libjpeg-turbo resets the scale to 1/1 in predictive mode. */
-	img->pad_x = c->scale_denom * c->output_width - c->scale_num * c->image_width;
-	img->pad_y = c->scale_denom * c->output_height - c->scale_num * c->image_height;
-	int status = prepare(img, c->output_width, c->output_height, jpeg->data.orientation, 0);
-	if (status)
-		return status;
-	if (c->data_precision != 8 || c->master->lossless) {
-		if (!(img->scratch = malloc(12 * c->output_width)))
-			return 413;
-	}
-	else
-	if (img->filter && !(img->scratch = malloc(4 * c->output_width)))
-		return 413;
-	return 0;
-}
-
-static int
-jpeg_rows(Image *img, Jpeg *jpeg)
-{
-	struct jpeg_decompress_struct *const c = &jpeg->info;
-	const int cmyk = c->num_components == 4;
-	const int extended = c->data_precision != 8 || c->master->lossless;
-	while (c->output_scanline < c->output_height) {
-		JSAMPROW row = img->filter ? img->scratch
-								   : img->frame + c->output_scanline * c->output_width * 4;
-		if (extended) {
-			if (!jpeg_extended_row(c, img->scratch + 4 * c->output_width, row))
-				return 422;
-		}
-		else
-		if (jpeg_read_scanlines(c, &row, 1) != 1)
-			return 422;
-		if (cmyk) {
-			unsigned inv = jpeg->adobe ? 0 : 255;
-			for (unsigned i = 0; i < c->output_width; ++i) {
-				uint8_t *p = row + i * 4;
-				unsigned k = p[3] ^ inv, cyan = p[0] ^ inv;
-				p[0] = ((p[2] ^ inv) * k + 127) / 255;
-				p[1] = ((p[1] ^ inv) * k + 127) / 255;
-				p[2] = (cyan * k + 127) / 255;
-				p[3] = 255;
-			}
-		}
-		if (img->filter)
-			resize_rows(img->filter, row, 0, 1, img->frame);
-	}
-	return jpeg_finish_decompress(c) ? 0 : 422;
-}
-
-static int
-read_jpeg(Image *img, Jpeg *jpeg)
-{
-	struct jpeg_decompress_struct *c = &jpeg->info;
-	if (setjmp(jpeg->unwind))
-		return jpeg_status(jpeg);
-	jpeg_begin(img, jpeg);
-	if (jpeg_read_header(c, TRUE) != JPEG_HEADER_OK)
-		return 422;
-	int status = jpeg_options(img, jpeg);
-	if (status)
-		return status;
-	if (!jpeg_start_decompress(c))
-		return 422;
-	if ((status = jpeg_allocate(img, jpeg)))
-		return status;
-	return jpeg_rows(img, jpeg);
 }
 
 int
@@ -676,22 +476,10 @@ int
 decode_still(Image *img)
 {
 	if (img->len >= 3 && !memcmp(img->src, "\377\330\377", 3)) {
-		const Image before = *img;
 		JpegReader *reader = jpeg_reader_new();
 		const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
 		jpeg_reader_free(reader);
-		if (status != JPEG_WHOLE)
-			return status;
-		resize_free(img->filter);
-		free_frame(img);
-		free(img->planes);
-		profile_free(&img->profile);
-		*img = before;
-		img->general = 1;
-		Jpeg jpeg = { 0 };
-		int result = read_jpeg(img, &jpeg);
-		jpeg_destroy_decompress(&jpeg.info);
-		return result;
+		return status;
 	}
 	if (img->len >= 8 && !memcmp(img->src, "\x89PNG\r\n\x1a\n", 8)) {
 		PngReader *reader = png_reader_new();

@@ -232,7 +232,6 @@ test("another byte between the blocks of a GIF file ends it, as in browsers", as
 
 /* ---- JPEG ---- */
 
-// Libjpeg reads progressive files. The others need our own reader.
 const [sequential, progressive] = [0xc0, 0xc2];
 // The first level of each square, and which gray that is
 const row = shown => {
@@ -241,7 +240,8 @@ const row = shown => {
 };
 
 test("squares of a JPEG file can be much brighter than white", async () => {
-    await same(squares([2047, 0, -2047, 0, 60], { step: 255, marker: progressive }), row([255, 128, 0, 128, 255]), { format: "png" });
+    for (const marker of [sequential, progressive])
+        await same(squares([2047, 0, -2047, 0, 60], { step: 255, marker }), row([255, 128, 0, 128, 255]), { format: "png" });
 });
 
 test("a progressive JPEG file can end after the averages of its squares", async () => {
@@ -252,7 +252,6 @@ test("a JPEG file can have harmless oddities", async () => {
     const jfif = major => segment(0xe0, Buffer.from([...Buffer.from("JFIF\0"), major, 1, 0, 0, 1, 0, 1, 0, 0]));
     const adobe = transform => segment(0xee, Buffer.from([...Buffer.from("Adobe"), 0, 100, 0, 0, 0, 0, transform]));
     const behind = (file, n) => Buffer.concat([file.subarray(0, -2), Buffer.alloc(n, 1), file.subarray(-2)]);
-    // Libjpeg reads the last one from the start. Our own reader begins with the others.
     for (const file of [flat.jpeg(60, 40), flat.progressive(60, 40), flat.rare(60, 40)]) for (const [name, odd] of Object.entries({
         "another version of JFIF": jpegOf(file, jfif(2)), "an unknown transform of Adobe": jpegOf(file, adobe(9)),
         "a byte behind the last scan": behind(file, 1), "99 bytes behind the last scan": behind(file, 99),
@@ -260,6 +259,18 @@ test("a JPEG file can have harmless oddities", async () => {
     // A sequential file has all levels, whatever the header of the scan says.
     const file = squares([1, 2, 3]), end = file.indexOf(Buffer.from([255, 0xda])) + 8;
     await same(Buffer.from(file).fill(0, end, end + 1), file, { format: "png" });
+});
+
+test("lossless JPEG files, and those with other numbers of bits", async () => {
+    const gray = await convert(flat.jpeg(60, 40), { format: "png" });
+    for (const options of [
+        { bits: 12 }, { bits: 12, progressive: true }, { bits: 12, sampling: [[1, 1]] }, { bits: 12, sampling: [[4, 1], [1, 1], [2, 1]] },
+        ...[8, 12, 16].map(bits => ({ lossless: true, bits, sampling: [[1, 1]] })),
+        { lossless: true, sampling: [[2, 2], [1, 1], [1, 1]] }, { lossless: true, alone: true, bits: 16 },
+    ]) {
+        const { data } = await convert(flatJpeg(60, 40, options), { format: "png" });
+        assert.deepEqual(data, gray.data, JSON.stringify(options));
+    }
 });
 
 test("there can be more bytes FF in front of the start of a JPEG file, as of any marker", async () => {
@@ -451,9 +462,9 @@ test("large files of rare kinds convert if there is enough memory", async () => 
         const result = await convert(flat[name](w, h, frames), options);
         assert.deepEqual([result.width, result.height, result.frames], [width, Math.floor(h * width / w), frames], name);
     }
-    const large = flat.rare(8192, 6400);
-    await assert.rejects(convert(large, { width: 100 }), code("LIMIT_EXCEEDED"));
-    assert.equal((await optimize(large, { width: 100 })).action, "original");
+    const large = flat.rare(6400, 5000);
+    await assert.rejects(convert(large, { width: 2500 }), code("LIMIT_EXCEEDED"));
+    assert.equal((await optimize(large, { width: 2500 })).action, "original");
 });
 
 for (const kind of ["png", "tiffFax"]) test(`a ${kind} file with more than 12 million pixels needs a small result`, async () => {

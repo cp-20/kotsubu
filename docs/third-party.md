@@ -36,8 +36,7 @@ archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
 resizers and the writers for WebP, JPEG and PNG files are new code under
-Kotsubu's license. libjpeg-turbo reads the files that the reader for JPEG leaves
-to it, such as those with arithmetic coding. Tests also compare the readers and
+Kotsubu's license. Tests also compare the readers and
 writers with [libwebp, libpng, zlib-ng](../native/deps.sh) and
 [libtiff](../native/complete/tiff-deps.sh), which aren't in any module.
 

@@ -331,9 +331,7 @@ structure Memories : Prop where
     Reads r.bytes r (readInterlacedPng r.bytes r.w r.h r.outW r.outH)
   /-- By jpeg-reader.c -/
   jpeg : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readJpeg r.bytes r.w r.h r.outW r.outH)
-  /-- By libjpeg-turbo, for a file with a single scan that isn't progressive -/
-  oneScan : ∀ r : Request, r.Accepted Limit.jpeg.always → Reads r.bytes r (readOneScan r.bytes r.w r.h r.outW r.outH)
-  /-- By libjpeg-turbo, for all others -/
+  /-- With more than 128 scans -/
   rareJpeg : ∀ r : Request, r.Accepted Limit.rareJpeg.always →
     Reads r.bytes r (readRareJpeg r.bytes r.w r.h r.outW r.outH)
   webp : ∀ r : Request, r.Accepted Limit.still.always → Reads r.bytes r (readWebp r.bytes r.w r.h r.outW r.outH)
