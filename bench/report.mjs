@@ -80,7 +80,7 @@ export function prepare(run, cloud, stages) {
             const all = ms.kotsubu, empty = Math.min(all, run.empty[id] * factor), { rest, ...own } = Object.fromEntries(Object.entries(stages[id]).map(([k, share]) => [k, round(share * (all - empty) / all, 3)]));
             return { name, ms: all, ...own, rest: round(rest + empty / all, 3) };
         }),
-        cloud: cloud && { factor, low: cloud.low, high: cloud.high, count: Object.keys(cloud.times).length, date: cloud.date },
+        cloud: cloud && { factor, low: cloud.low, high: cloud.high, start: cloud.start, count: Object.keys(cloud.times).length, date: cloud.date },
         engines: Object.fromEntries(engines.map(e => [e, { ...run.engines[e], first: round(run.engines[e].first * factor) }])),
     };
 }

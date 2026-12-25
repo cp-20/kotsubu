@@ -24,7 +24,8 @@ const cpu = read("/proc/self/status").match(/Cpus_allowed_list:\s*(\S+)/)[1];
 assert.match(cpu, /^\d+$/, "npm run bench keeps everything on one CPU. Use that, or taskset.");
 rmSync(join(root, "workers"), { recursive: true, force: true });
 
-const kotsubu = from => `export { convert as transform } from ${JSON.stringify(from)};`;
+// As the README recommends it. The other library has nothing like warmUp().
+const kotsubu = from => `import { convert, warmUp } from ${JSON.stringify(from)};\nawait warmUp();\nexport { convert as transform };`;
 const engines = {
     // Next to other builds, this one needs a name of its own: they can have the same version.
     kotsubu: { name: "Kotsubu " + (others.length ? "of this checkout" : json("package.json").version), code: kotsubu("kotsubu"), own: true },

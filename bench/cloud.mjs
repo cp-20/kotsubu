@@ -43,8 +43,8 @@ const run = (...args) => execFileSync(wrangler, args, { cwd, env, encoding: "utf
 let log;
 const seen = new Map();
 try {
-    const url = run("deploy").match(/https:\/\/\S+\.workers\.dev/)?.[0];
-    assert(url, "There is no address in the output of wrangler.");
+    const deployed = run("deploy"), url = deployed.match(/https:\/\/\S+\.workers\.dev/)?.[0], start = Number(deployed.match(/Startup Time: (\d+) ms/)?.[1]);
+    assert(url && start, "There is no address or no startup time in the output of wrangler.");
     log = spawn(wrangler, ["tail", name, "--format", "json"], { cwd, env, stdio: ["ignore", "pipe", "ignore"] });
     let text = "";
     log.stdout.setEncoding("utf8").on("data", part => {
@@ -84,7 +84,7 @@ try {
     const mean = list => list.reduce((a, b) => a + b, 0) / list.length, round = x => +x.toFixed(2);
     const measured = chosen.filter(p => cpu[p.id].length > 2), ratios = measured.map(p => mean(cpu[p.id]) / time(p));
     assert(measured.length >= 10, "Most of the log is missing.");
-    const result = { date: new Date().toISOString().slice(0, 10), factor: round(median(ratios)), low: round(quantile(ratios, .1)), high: round(quantile(ratios, .9)),
+    const result = { date: new Date().toISOString().slice(0, 10), factor: round(median(ratios)), low: round(quantile(ratios, .1)), high: round(quantile(ratios, .9)), start,
         times: Object.fromEntries(measured.map(p => [p.id, round(mean(cpu[p.id]))])) };
     writeFileSync(join(root, "cloud.json"), JSON.stringify(result, null, 2) + "\n");
     console.log(`${sent} requests, ${slow} of them over ${LIMIT} ms. Cloudflare takes ${result.factor} times as long, mostly from ${result.low} to ${result.high} times.`);

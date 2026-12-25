@@ -96,7 +96,8 @@ repository, and nobody has removed any because of its result.
 
 The numbers don't include the network, a cache, several requests at once, or
 the start of a new isolate. The page gives the additional time of the first
-conversion separately.
+conversion separately. The Worker with Kotsubu calls `warmUp()` in its global
+scope, as the [API guide](../docs/api.md#warmup) recommends.
 
 ## Update the published page
 
