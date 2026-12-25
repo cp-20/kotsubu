@@ -230,7 +230,7 @@ typedef struct JpegReader {
 #define READER_PLANES(r, img) (READER_PLANE(r, img, 0) && ((r)->components == 1 ? (r)->plane[1] == NULL && (r)->plane[2] == NULL : \
 	READER_PLANE(r, img, 1) && READER_PLANE(r, img, 2)))
 #define READER_PLANE(r, img, i) (PLANE((r)->plane[i]) && (r)->plane[i]->from == (r)->component[i].width && \
-	(r)->plane[i]->down.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= 1 << 27 && \
+	(r)->plane[i]->y.from == (r)->component[i].height && PLANE_ROOM((r)->plane[i]) <= 1 << 27 && \
 	PLANE_ROOM((r)->plane[i]) <= PLANES_BYTES(img) && within((img)->planes, (r)->plane[i]->out, (img)->planes + (PLANES_BYTES(img) - PLANE_ROOM((r)->plane[i]))))
 #define PLANE_ROOM(p) PRODUCT(ROUND_UP(PLANE_H(p), PLANE_BLOCK(p)), (p)->stride)
 #define READER_COLORS(r) ((r)->components == 1 ? (r)->wide == NULL && (r)->sums == NULL : \
@@ -285,7 +285,7 @@ typedef struct JpegReader {
 #define ANY_PLANE(p) ((p) == NULL || (object(p, sizeof(Plane)) && PLANE_OWNED(p)))
 #define READER_MEMORY(r) (r)->coefficients, (r)->samples, (r)->kept, (r)->kept_codes, (r)->kept_input, \
 	(r)->lane_memory[0], (r)->lane_memory[1], (r)->lane_memory[2], (r)->wide, (r)->sums, (r)->pixels; PLANE_MEMORY((r)->plane[0]); PLANE_MEMORY((r)->plane[1]); PLANE_MEMORY((r)->plane[2])
-#define PLANE_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->offsets, (p)->weights, (p)->sums, (p)->lines
+#define PLANE_MEMORY(p) (p) != NULL: (p), (p)->down.windows, (p)->down.weights, (p)->across.windows, (p)->across.weights, (p)->sums, (p)->lines
 
 /* A reader for samples behind its start. Only colors need some more memory. */
 #define SAMPLES_READY(r) (COMPONENTS(r) && (r)->components >= 1 && (r)->w >= 1 && (r)->w <= MOST_SAMPLES && (r)->h >= 1 && (r)->h <= MOST_SAMPLES && (r)->out_w == (r)->w && \

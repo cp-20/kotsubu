@@ -66,7 +66,6 @@ export const NEVER = [
     ["average_canvas_row", "true: (i32.le_s *", PIXEL],
     ["large_edges large_errors", "*", "A macroblock has 2 or 4 blocks in a row."],
     ["lossy_visible", "true: (i32.l?_s * (i32.const 0))", "A macroblock has at least one pixel."],
-    ["add_many_columns", "false: *", "Two other functions are for one or two vectors."],
     ["predict_tile whole_row halved_rows jpeg_levels put_row", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
     ["predict_tile less_green_all put_on_white pack_indexes", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["find_levels", "true: (i32.eqz (local.get $1))", "There is at least one block."],
@@ -2573,54 +2572,75 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
 
 const COLOR_ONE = 14392;
 
-// Sums of rows with any weights, as in resize_columns(). They have six more bits than samples.
-proof("PLANES", [[1], [2], [3]], function* planes_down(execute, each) {
+/** A table for two new samples at a time, for each of these windows of source samples. Both have any weights of a Lanczos
+    kernel. Each window has them in another order. Returns the products for each new sample: weights and places in the source. */
+function weightsForTwo(m, at, each, starts) {
+    const count = 2 * each, weights = many(2 * count, i => m.unknown(`w${i}`, 16)), both = [0, count];
+    m.weights = weights.map(signed);
+    m.choose = () => namedValues("w", both.flatMap(() => someWeights(count, random.between(LANCZOS_ONE, 2 * LANCZOS_ONE)).map(x => random.one([1, 1, -1]) * x)));
+    m.assumed = both.map(one => Sum(m.weights.slice(one, one + count).map(magnitude)).le(2 * LANCZOS_ONE));
+    return starts.flatMap((start, i) => {
+        const order = many(count, k => (i + k) % count);
+        for (let pair = 0; pair < each; pair++) {
+            m.write(at + 8 * (i * each + pair), both.flatMap(one => [0, 1].map(k => weights[one + order[2 * pair + k]])), 16);
+        }
+        return both.map(one => order.map((k, j) => [m.weights[one + k], start + j]));
+    });
+}
+// No plane has a sum above LANCZOS_ONE, so this limit is below that of m.assumed.
+RELIES.push(["weightsForTwo", ...relies("test/weights.c", "if (all > 1.6 * one + pairs)")]);
+
+/** Where the sums for column x of these four new rows are: a vector has two columns */
+const placeInSums = (x, row) => 8 * Math.floor(x / 2) + 2 * row + x % 2;
+
+// Sums of rows with any weights, for two new rows. They have six more bits than samples.
+proof("PLANES", [[1], [2], [3], [4]], function* planes_down(execute, each) {
     for (const n of each === 1 ? [0, 16, 32, 5] : [16]) {
-        const stride = Math.ceil(n / 16) * 16 + 8;
+        const all = Math.ceil(n / 16) * 16, stride = all + 8;
         const prepare = m => {
-            pairsOf(m, each, 1, true);
+            m.table = weightsForTwo(m, ABOVE, each, [0]);
             m.rows = many(2 * each, j => samples(m, `row${j}_`, IN + j * stride, n, 8, { margin: upTo(n, 16) }));
-            m.scratch(OUT + 2 * n, 2 * upTo(n, 16));
-            lanczosWeights(m, 2 * each);
+            for (let x = n; x < all; x++) for (const row of [0, 1]) m.scratch(OUT + 2 * placeInSums(x, row), 2);
             return [IN, stride, ABOVE, each, OUT, n];
         };
         for (const m of execute(prepare)) {
-            for (const [x, result] of m.read(OUT, n, 16).entries()) {
-                const total = new Weighted(zip(m.weights, m.rows).map(([weight, row]) => [weight, whole(row[x])]), 2 * LANCZOS_ONE);
-                yield new Near(result, new Real([[Fraction.of(1, 256), total]]), 0.5, { low: -32768, high: 32767 });
+            for (let x = 0; x < n; x++) {
+                for (const [row, products] of m.table.entries()) {
+                    const [result] = m.read(OUT + 2 * placeInSums(x, row), 1, 16);
+                    const total = new Weighted(products.map(([weight, at]) => [weight, whole(m.rows[at][x])]), 2 * LANCZOS_ONE);
+                    yield new Near(result, new Real([[Fraction.of(1, 256), total]]), 0.5, { low: -32768, high: 32767 });
+                }
             }
         }
     }
 });
 
-// Sums of columns. JPEG files use all values. WebP files have the range of video: brightness above 16, and colors around 128,
-// for which the weights have a sum of 14392.
-proof("PLANES", pairs([1, 2, 3, 6], [0, 1, 2]),
+// Sums of columns for four rows, which can become columns. JPEG files use all values. WebP files have the range of video:
+// brightness above 16, and colors around 128, for which the weights have a sum of 14392.
+// The usual numbers of pairs have functions of their own.
+proof("PLANES", [...pairs([1, 2, 3, 5, 6, 8, 11], [0, 1, 2]).map(([each, kind]) => [each, kind, (each + kind) % 2]), ...[4, 7, 9, 10, 12, 13].map(each => [each, 0, 0])],
     relies("planes.h", "JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS"),
     relies("planes.c", "LUMA_ONE = 14071, COLOR_ONE = 14392"),
-    function* planes_across(execute, vectors, kind) {
+    function* planes_across(execute, each, kind, turn) {
         const [middle, low, high] = [[0, 0, 255], [16, 16, 235], [Fraction.of(128).sub(Fraction.of(128 * 64 * COLOR_ONE, 1 << 20)), 0, 255]][kind];
-        for (const n of [0, 13]) {
+        for (const n of [0, each < 4 ? 13 : 16]) {
+            const all = Math.ceil(n / 8) * 8, stride = turn ? 7 : 19, place = (x, row) => OUT + (turn ? x * stride + row : row * stride + x);
             const prepare = m => {
-                m.samples = samples(m, "x", IN, 8 * vectors + 2 * n, 16);
-                m.scratch(OUT + n, upTo(n, 8));
-                const places = many(n + upTo(n, 8), i => (5 * i + 3) % (2 * n + 1));
-                m.write(ABOVE, places.map(place => 2 * place), 32);
-                const weights = many(8 * vectors, i => m.unknown(`w${i}`, 16));
-                m.weights = weights.map(signed);
-                m.table = places.map((place, i) => {
-                    // Another order for each column
-                    const order = weights.map((_, k) => (i + k) % weights.length);
-                    m.write(MORE + 16 * vectors * i, order.map(k => weights[k]), 16);
-                    return order.map((k, j) => [m.weights[k], signed(m.samples[place + j])]);
-                });
-                m.margin(IN, 2 * m.samples.length);
-                lanczosWeights(m, weights.length);
-                return [IN, ABOVE, MORE, vectors, OUT, n, kind];
+                const starts = many(all / 2, i => 2 * (3 * i % 5));
+                m.samples = samples(m, "x", IN, n ? 4 * (2 * each + 8) : 0, 16);
+                m.write(MORE, starts.flatMap(start => [start, start + 2 * each]), 32);
+                m.table = weightsForTwo(m, ABOVE, each, starts);
+                for (let x = n; x < all; x++) for (let row = 0; row < 4; row++) m.scratch(place(x, row), 1);
+                return [IN, MORE, ABOVE, each, OUT, n, kind, turn, stride];
             };
             for (const m of execute(prepare)) {
-                yield* zip(m.table, m.read(OUT, n)).map(([products, result]) =>
-                    new Near(result, new Real([[Fraction.of(1, 1 << 20), new Weighted(products, 2 * LANCZOS_ONE)]], middle), 0.5, { low, high }));
+                for (let x = 0; x < n; x++) {
+                    for (let row = 0; row < 4; row++) {
+                        const products = m.table[x].map(([weight, at]) => [weight, signed(m.samples[placeInSums(at, row)])]);
+                        const exact = new Real([[Fraction.of(1, 1 << 20), new Weighted(products, 2 * LANCZOS_ONE)]], middle);
+                        yield new Near(m.read(place(x, row), 1)[0], exact, 0.5, { low, high });
+                    }
+                }
             }
         }
     });

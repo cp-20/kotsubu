@@ -227,7 +227,7 @@ webp_finish(WebpReader *r)
 static void
 put_plane(Plane *p, const uint8_t *rows, int stride, int room, int first, int end)
 PROMISE(
-	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->down.from)
+	needs(PLANE(p) && PLANE_OUT(p) && first >= 0 && first <= p->window.start && first <= end && end <= p->y.from)
 	needs(room >= 1 && room <= 1 << 14 && end - first <= room && stride >= p->from + 15 && stride <= 1 << 15)
 	needs(PRODUCT(room, stride) <= 1 << 29 && object(rows, PRODUCT(room, stride) + stride))
 	writes(p->done, p->window, whole(p->out); IF_ANY(p->sums); IF_ANY(p->lines))
@@ -255,7 +255,7 @@ PROMISE(
 	return a > color ? a : color;
 }
 
-#define SIZE_OF(p, w, h) ((p)->from == (w) && (p)->down.from == (h))
+#define SIZE_OF(p, w, h) ((p)->from == (w) && (p)->y.from == (h))
 #define CHANGED_PLANE(p) p->done, p->window, whole(p->out)
 #define IF_BUFFERS(p) IF_ANY(p->sums); IF_ANY(p->lines)
 
@@ -264,7 +264,7 @@ static void
 put_color(const Vp8Rows *rows, uint32_t from, Plane *p)
 PROMISE(
 	needs(object(rows, sizeof(*rows)) && VP8_ROWS(rows) && (from == rows->u || from == rows->v))
-	needs(PLANE(p) && PLANE_OUT(p) && rows->first / 2 <= p->window.start && COLOR_ROWS(rows->end) <= p->down.from && rows->color_stride >= p->from + 15)
+	needs(PLANE(p) && PLANE_OUT(p) && rows->first / 2 <= p->window.start && COLOR_ROWS(rows->end) <= p->y.from && rows->color_stride >= p->from + 15)
 	writes(CHANGED_PLANE(p); IF_BUFFERS(p))
 	gives(WAITS(p, COLOR_ROWS(rows->end)))
 )
@@ -339,9 +339,9 @@ webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int or
 	half_planes(rows, stride);
 	const Side x = { p->w, w, 1, 1, p->w }, y = { p->h, h, 1, 1, p->h };
 	const Side color_x = { p->w, w, 1, 2, COLOR_ROWS(p->w) }, color_y = { p->h, h, 1, 2, COLOR_ROWS(p->h) };
-	Plane *const light = plane_new(x, y, orientation, 0, JPEG_RANGE, out, stride);
-	Plane *const blue = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, out + size, stride / 2);
-	Plane *const red = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, out + size + size / 4, stride / 2);
+	Plane *const light = plane_new(x, y, orientation, 0, JPEG_RANGE, NULL, out, stride);
+	Plane *const blue = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, NULL, out + size, stride / 2);
+	Plane *const red = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, blue, out + size + size / 4, stride / 2);
 	const int status = light && blue && red ? read_planes(file, p, light, blue, red) : 413;
 	plane_free(light);
 	plane_free(blue);

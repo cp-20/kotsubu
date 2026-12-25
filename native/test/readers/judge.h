@@ -66,10 +66,27 @@ put_table(Evidence *b, const Pair *table, int pairs, int from, int to)
 	free(row);
 }
 
-/* How a plane gets smaller. It doesn't keep a table for its columns like that for rows. If the result
- * is mirrored, they are the other way round. */
+/* All those in a table for two of n new samples at a time. flip: the result goes the other way. Nothing
+ * may count that is behind the last source sample. */
 static inline void
-put_reduction(Evidence *b, const Plane *p, int orientation)
+put_twos(Evidence *b, const Twos *t, int n, int from, int flip)
+{
+	const int room = from + 2 * t->pairs;
+	int32_t *const row = malloc(sizeof(*row) * room);
+	put_number(b, n);
+	for (int i = 0; i < n; i++) {
+		const int to = flip ? n - 1 - i : i;
+		memset(row, 0, sizeof(*row) * room);
+		for (int k = 0; k < 2 * t->pairs; k++)
+			row[t->windows[to / 2].start + k] += t->weights[to / 2 * t->pairs + k / 2].weight[to & 1][k & 1];
+		put_weights(b, row, room);
+	}
+	free(row);
+}
+
+/* How a plane gets smaller */
+static inline void
+put_reduction(Evidence *b, const Plane *p)
 {
 	put_number(b, LANCZOS);
 	if (p->copy) {
@@ -84,18 +101,8 @@ put_reduction(Evidence *b, const Plane *p, int orientation)
 		}
 		return;
 	}
-	const int room = p->from + 8 * p->vectors, flip = 0x18c >> orientation & 1;
-	int32_t *const row = malloc(sizeof(*row) * room);
-	put_number(b, p->w);
-	for (int i = 0; i < p->w; i++) {
-		const int to = flip ? p->w - 1 - i : i;
-		memset(row, 0, sizeof(*row) * room);
-		for (int k = 0; k < 8 * p->vectors; k++)
-			row[p->offsets[to] / 2 + k] += p->weights[8 * p->vectors * to + k];
-		put_weights(b, row, room);
-	}
-	free(row);
-	put_table(b, p->rows, p->row_pairs, p->down.from, p->h);
+	put_twos(b, &p->across, p->w, p->from, p->mirror);
+	put_twos(b, &p->down, p->h, p->y.from, p->flip);
 }
 
 /* Brightness and both colors of a picture with w × h pixels, as the writers for WebP and JPEG files take them. Here

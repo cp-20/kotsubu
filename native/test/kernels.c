@@ -183,17 +183,19 @@ planes_range(const uint8_t *in, uint8_t *out, int n, int color)
 	convert_row(in, out, n, color);
 }
 
+/* Two new rows, in one half of the vectors */
 PROVE void
-planes_down(const uint8_t *rows, size_t stride, const Pair *p, int pairs, int16_t *out, int n)
+planes_down(const uint8_t *rows, size_t stride, const Two *weights, int pairs, int16_t *out, int n)
 {
-	sum_rows(rows, stride, p, pairs, out, n);
+	sum_rows(rows, stride, weights, pairs, out, n);
 }
 
+/* Four new rows, which become columns if `turn` is 1 */
 PROVE void
-planes_across(int16_t *row, int32_t *offsets, int16_t *weights, int vectors, uint8_t *out, int n, int range)
+planes_across(int16_t *sums, Window *windows, Two *weights, int pairs, uint8_t *out, int n, int range, int turn, int stride)
 {
-	const Plane p = { .sums = row, .offsets = offsets, .weights = weights, .vectors = vectors, .w = n, .range = range };
-	(vectors == 1 ? add_few_columns : vectors == 2 ? add_some_columns : add_many_columns)(&p, out);
+	const Plane p = { .sums = sums, .across = { .pairs = pairs, .windows = windows, .weights = weights }, .w = n, .h = 4, .out = out, .range = range, .turn = turn, .stride = stride };
+	finish_rows(&p, 0);
 }
 
 PROVE void

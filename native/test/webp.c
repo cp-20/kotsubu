@@ -272,7 +272,7 @@ reduce(const uint8_t *in, int stride, int color, const WebpPicture *p, int w, in
 	uint8_t *const rows = calloc(from_h + 1, room);
 	for (int y = 0; y < from_h; y++)
 		memcpy(rows + (size_t) y * room, in + (size_t) y * stride, from_w);
-	Plane *const plane = plane_new((Side) { p->w, w, 1, per, from_w }, (Side) { p->h, h, 1, per, from_h }, orientation, color, JPEG_RANGE, out, out_stride);
+	Plane *const plane = plane_new((Side) { p->w, w, 1, per, from_w }, (Side) { p->h, h, 1, per, from_h }, orientation, color, JPEG_RANGE, NULL, out, out_stride);
 	plane_rows(plane, rows, room, 0, from_h);
 	plane_free(plane);
 	free(rows);

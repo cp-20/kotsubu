@@ -197,7 +197,7 @@ theorem areas_or_half (a : Accepted n w h outW outH pixels most) :
 
 /-- The tables for brightness and colors -/
 theorem plane_tables (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ j) (y : h / outH ≤ k) :
-    cost (planeTables w h outW outH) ≤ 3052332 + 444 * outW + 240 * outH + 936 * j + 432 * k := by
+    cost (planeTables w h outW outH) ≤ 3445962 + 342 * outW + 318 * outH + 1062 * j + 558 * k := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := Nat.mul_div_le w outW
@@ -205,14 +205,17 @@ theorem plane_tables (a : Accepted n w h outW outH pixels most) (x : w / outW �
   have rows (a b : Nat) : (a + 3) * (6 * b + 10) = 6 * (a * b) + 10 * a + 18 * b + 30 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 10]
     omega
-  have weights (a b : Nat) : (a + 7) * (6 * b + 14) = 6 * (a * b) + 14 * a + 42 * b + 98 := by
-    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 14]
+  have down (a b : Nat) : (a + 3) * (7 * b + 11) = 7 * (a * b) + 11 * a + 21 * b + 33 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 11]
     omega
-  simp only [planeTables, cost_cons, cost_nil, literal, rows, weights]
+  have across (a b : Nat) : (a + 15) * (7 * b + 11) = 7 * (a * b) + 11 * a + 105 * b + 165 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 11]
+    omega
+  simp only [planeTables, cost_cons, cost_nil, literal, rows, down outH, across outW]
   omega
 
 theorem planes_tables (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ k) (y : h / outH ≤ k) :
-    cost (planeTables w h outW outH) ≤ 3052332 + 444 * outW + 240 * outH + 1368 * k :=
+    cost (planeTables w h outW outH) ≤ 3445962 + 342 * outW + 318 * outH + 1620 * k :=
   Nat.le_trans (plane_tables a x y) (by omega)
 
 /- ---- What decoders need ---- -/
@@ -390,7 +393,7 @@ theorem jpeg_sizes (a : Accepted n w h outW outH pixels mostResult) :
 /-- The same if the source is small -/
 theorem small_jpeg_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
     cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + cost (planeTables w h outW outH) ≤
-      27000000 ∧
+      30100000 ∧
     cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 40000000 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
@@ -418,7 +421,7 @@ theorem small_jpeg_sizes (a : Accepted n w h outW outH mostRarePixels mostResult
     have : planes outW outH ≤ 1920438 := by
       simp only [planes, literal]
       omega
-    have : cost (planeTables w h outW outH) ≤ 16300000 := by
+    have : cost (planeTables w h outW outH) ≤ 19400000 := by
       have down : h / outH ≤ 8192 := Nat.le_trans (Nat.div_le_self ..) (by omega)
       rcases Nat.lt_or_ge outW 64 with _ | wide
       · have := plane_tables a (Nat.le_trans (Nat.div_le_self ..) (by omega) : w / outW ≤ 8192) down
@@ -469,8 +472,11 @@ theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
   have rows (a b : Nat) : (a + 3) * (6 * b + 10) = 6 * (a * b) + 10 * a + 18 * b + 30 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 10]
     omega
-  have weights (a b : Nat) : (a + 7) * (6 * b + 14) = 6 * (a * b) + 14 * a + 42 * b + 98 := by
-    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 14]
+  have lower (a b : Nat) : (a + 3) * (7 * b + 11) = 7 * (a * b) + 11 * a + 21 * b + 33 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 11]
+    omega
+  have wider (a b : Nat) : (a + 15) * (7 * b + 11) = 7 * (a * b) + 11 * a + 105 * b + 165 := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 11]
     omega
   have blocks : (outW + 15) * (outH + 15) = outW * outH + 15 * outW + 15 * outH + 225 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm outW 15]
@@ -479,7 +485,7 @@ theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
   have down (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : h / outH ≤ h / k := Nat.div_le_div_left ‹_› ‹_›
   have most (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : max w h / outH ≤ max w h / k := Nat.div_le_div_left ‹_› ‹_›
   simp only [limits_are] at result
-  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand, rows, weights, blocks]
+  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand, rows, lower outH, wider outW, blocks]
   rcases Nat.lt_or_ge outW 8 with thin | wide <;> rcases Nat.lt_or_ge outH 8 with flat | high
   · have := Nat.mul_le_mul (show outW ≤ 7 by omega) (show outH ≤ 7 by omega)
     have := across 1 (by decide) (by omega)
@@ -574,6 +580,7 @@ theorem tiff_jpeg_good (a : Accepted n w h outW outH mostRarePixels mostResult) 
   have ⟨_, _⟩ := a.height
   have file := a.file
   have := small_jpeg_sizes a
+  have := rare_sizes a
   have rows := Nat.mul_le_mul (show max w h / 8 + 35 ≤ 1059 by omega) (show max w h / 8 + 97 ≤ 1121 by omega)
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> omega
 

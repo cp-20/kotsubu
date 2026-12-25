@@ -280,15 +280,17 @@ def readInterlacedPng (n w h outW outH : α) : Stage α :=
 def planes (outW outH : α) : α := 3 * ((outW + 15) * (outH + 15))
 
 /-- plane_new() for a component. The colors can have twice as many old rows for a new
-    one. -/
+    one. Two new ones, which have a table together, need the old ones of 7 instead of 6. -/
 def planeTables (w h outW outH : α) : List (Blocks α) :=
   [⟨3, 300⟩,                                                -- the Plane
    ⟨3, 8 * (outW + 7)⟩,                                     -- lines
-   ⟨3, 8 * ((outH + 3) * (6 * (h / outH) + 10))⟩,           -- rows
-   ⟨3, 8 * ((outW + 3) * (6 * (w / outW) + 10))⟩,           -- table: prepare_columns()
-   ⟨3, 4 * (outW + 7)⟩,                                     -- offsets
-   ⟨3, 4 * ((outW + 7) * (6 * (w / outW) + 14))⟩,           -- weights
-   ⟨3, 4 * w + 100⟩]                                        -- sums
+   ⟨3, 8 * ((outH + 3) * (6 * (h / outH) + 10))⟩,           -- table: make_twos() for rows
+   ⟨3, 4 * (outH + 1)⟩,                                     -- windows
+   ⟨3, 2 * ((outH + 3) * (7 * (h / outH) + 11))⟩,           -- weights
+   ⟨3, 8 * ((outW + 3) * (6 * (w / outW) + 10))⟩,           -- table: make_twos() for columns
+   ⟨3, 4 * (outW + 7)⟩,                                     -- windows
+   ⟨3, 2 * ((outW + 15) * (7 * (w / outW) + 11))⟩,          -- weights
+   ⟨3, 16 * w + 150⟩]                                       -- sums
 
 /-- jpeg-reader.c, with so many bytes for coefficients, and memory for scans that it keeps. For
     a lossy WebP or JPEG file, the result is in planes. For a WebP file these can become a

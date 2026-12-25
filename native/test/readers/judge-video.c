@@ -17,7 +17,7 @@ static struct {
 static void
 see(const Plane *p)
 {
-	put_reduction(&seen.block, p, seen.orientation);
+	put_reduction(&seen.block, p);
 }
 
 /* The weights for a result with these sides, the smaller planes, and the same in complete macroblocks, for which

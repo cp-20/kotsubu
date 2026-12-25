@@ -160,11 +160,10 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 	}
 	put_number(&b, 1);
 	if (img.planes) {
-		const int orientation = r->data.orientation >= 1 && r->data.orientation <= 8 ? r->data.orientation : 1;
 		put_number(&b, 0);
 		put_number(&b, r->components);
 		for (int i = 0; i < r->components; i++)
-			put_reduction(&b, r->plane[i], orientation);
+			put_reduction(&b, r->plane[i]);
 		put_number(&b, 1);
 		put_number(&b, 1);
 		put_planes(&b, img.planes, w, h, img.whole_colors, 1, 1);

@@ -83,9 +83,24 @@ check(Side x, Side y, int half, enum Range range, int orientation)
 	for (int i = 0; i < w * h; i++)
 		in[i] = src[i] = kind == FLAT ? flat : kind == SMOOTH ? 3 * (i % w) + 2 * (i / w) : kind == NOISE ? some(256) : 255 * some(2);
 	memset(out, 77, (size_t) stride * rows);
-	Plane *const p = plane_new(x, y, orientation, half, range, out, stride);
+	/* This one copies the weights of another one, unless something is different there. Usually that is the same plane. */
+	const int change = some(8), wide = 2 * (x.after + y.after) + 32;
+	uint8_t *const again = malloc((size_t) wide * wide);
+	Side other_x = x, other_y = y;
+	other_x.after = change == 5 ? 1 + some(x.after) : x.after;
+	other_y.before += change == 6;
+	Plane *const other = plane_new(other_x, other_y, change == 1 ? 1 + some(8) : orientation, change == 2 ? !half : half,
+		change == 3 ? some(3) : range, NULL, again, change == 1 || change == 2 || change == 5 ? wide & ~15 : stride);
+	Plane *const p = plane_new(x, y, orientation, half, range, other, out, stride);
 	reduce(p, src, w, h, name);
+	if (change == 0) {
+		reduce(other, src, w, h, name);
+		if (memcmp(out, again, (size_t) stride * rows))
+			fail("%s: another result with the same weights", name);
+	}
+	plane_free(other);
 	plane_free(p);
+	free(again);
 
 	const int mirrored = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
 	const int upside_down = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
@@ -147,6 +162,9 @@ main(int argc, char **argv)
 		case 2:
 			y.after = usual_height(x.before, y.before, x.after);
 		}
+		/* Then a plane has a single sample with half the size and without. */
+		if (!some(20))
+			x.after = y.after = 1;
 		choose_samples(&x, half);
 		choose_samples(&y, half);
 		check(x, y, half, some(3), some(2) ? 1 : 1 + some(8));

@@ -1662,7 +1662,7 @@ PROMISE(
 	FOR_SIZES(r) \
 	needs(READER_ROWS(r)) \
 	needs((i) >= 0 && (i) < 3 && (i) < (r)->components) \
-	needs(PLANE(p) && PLANE_OUT(p) && (p)->from == (r)->component[i].width && (p)->down.from == (r)->component[i].height) \
+	needs(PLANE(p) && PLANE_OUT(p) && (p)->from == (r)->component[i].width && (p)->y.from == (r)->component[i].height) \
 	writes((r)->first_row[i], whole((r)->samples), whole((p)->out); PLANE_PARTS(1, p)) \
 	gives(PLANE_STATE(p))
 
@@ -3545,6 +3545,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && i < 3)
 	needs(object(img, sizeof(*img)) && SIDES(img) && PLANES(img) && at <= PLANES_BYTES(img) && orientation >= 1 && orientation <= 8)
 	needs(orientation >= 5 ? img->width == h && img->height == w : img->width == w && img->height == h)
+	needs(i < 2 || PLANE(r->plane[1]))
 	writes(pointer(r->plane[i]), r->component[i].room, heap)
 	gives(returned ? r->plane[i] == NULL : READER_PLANE(r, img, i))
 )
@@ -3558,7 +3559,7 @@ PROMISE(
 	/* All of this is always true. */
 	if (!SIDE(x) || !SIDE(y) || product(rows, stride) > planes_bytes(img) - at)
 		return 422;
-	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, img->planes + at, stride);
+	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
 	if (!p)
 		return 413;
 	/* With some more room than necessary, moving the rows is rare. */
