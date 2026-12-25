@@ -322,6 +322,60 @@ damage(File f, const char *name)
 	}
 }
 
+static long both_ways;
+
+/* Changes from 4095 on make a pixel 255, however large they are. */
+static int
+same_changes(const Changes *a, const Changes *b)
+{
+	const int16_t *const p = (const int16_t *) a, *const q = (const int16_t *) b;
+	for (size_t i = 0; i < sizeof(Changes) / sizeof(*p); i++)
+		if (smaller(p[i], 4095) != smaller(q[i], 4095))
+			return 0;
+	return 1;
+}
+
+/* Any bytes are valid levels, if the first one isn't 255. The tables have to find the same ones in them as the
+ * slow way, also for chances and bytes that make a single level very long. */
+static void
+check_tables(void)
+{
+	static Tables tables[KINDS] __attribute__((aligned(16)));
+	Chances chances[KINDS][8];
+	const int strange = some(2);
+	for (size_t i = 0; i < sizeof(chances); i++)
+		((uint8_t *) chances)[i] = !strange ? 1 + some(255) : some(2) ? some(4) : 252 + some(4);
+	for (int i = 0; i < KINDS; i++)
+		level_tables(&tables[i], chances[i], i == WITHOUT_FIRST);
+	uint8_t data[4000];
+	for (size_t i = 0; i < sizeof(data);)
+		for (int kind = some(4), n = 1 + some(12); n && i < sizeof(data); n--)
+			data[i++] = kind == 0 ? 0 : kind == 1 ? 255 : some(256);
+	data[0] = some(255);
+	Steps steps[KINDS];
+	for (int i = 0; i < KINDS; i++)
+		for (int k = 0; k < 2; k++)
+			steps[i][k] = 4 + some(150);
+	Changes quick __attribute__((aligned(32))), slow __attribute__((aligned(32)));
+	Bools a = start_bools(data, 0, sizeof(data)), b = a;
+	uint64_t above = 0, left = 0;
+	for (;; both_ways++) {
+		const int large = some(2);
+		Found found = 0;
+		int parts = 0;
+		memset(&quick, 0, sizeof(quick));
+		memset(&slow, 0, sizeof(slow));
+		if (!read_quickly(tables, &a, steps, large, above + left, quick.second, &found, &parts))
+			break;
+		const Found same = read_slowly(chances, &b, large, above + left, slow.second);
+		if (transform(&slow, steps, large, same) != parts || same != found || !same_changes(&quick, &slow)) {
+			fail("macroblock %ld: the tables give other levels", both_ways);
+			return;
+		}
+		keep_full(&above, &left, found, large);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -348,6 +402,9 @@ main(int argc, char **argv)
 		damage(same, "strange and damaged");
 		free(same.data);
 	}
+	for (int i = 0; i < 20 * count; i++)
+		check_tables();
+	printf("vp8: %ld macroblocks read in both ways\n", both_ways);
 	printf("vp8: %ld frames read, %ld refused, %ld that the library doesn't understand, %ld with several partitions\n",
 		accepted, refused, unclear, many_parts);
 	printf("%ld with segments, but no numbers for them, %ld filters beyond 63, %ld simple ones, %ld sharp ones, %ld sums beyond 16 bits\n",
