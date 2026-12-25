@@ -29,8 +29,11 @@
 // - "inline" takes the code of f instead of its promise.
 // - Calculations with vectors give any result, except with "values", and loads do so with
 //   "any-loads" (see wasm_simd128.h).
+// - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
 // - "products" is for small facts about products (see lines.h), which z3 proves.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
+// - "no-tables" is for functions in files with such tables which don't look into them. They can
+//   need a small part of the time and memory then.
 // - "cases X" proves the function twice, with the macro X as 1 and as 0, "cases X:3" also with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
@@ -68,7 +71,7 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -337,7 +340,7 @@ async function proveIn(folder, unit, name, title, only, limit) {
         if (code) return result(false, text.slice(-3000), true);
     }
     // --arrays-uf-always is much faster for files with large tables, which use anything().
-    const command = ["cbmc", ...solver, ...[...unit.about.values()].some(a => a.size) ? ["--arrays-uf-always"] : [], ..."products" in extra ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    const command = ["cbmc", ...solver, ...!("no-tables" in extra) && [...unit.about.values()].some(a => a.size) ? ["--arrays-uf-always"] : [], ..."products" in extra ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     async function solve(...more) {
         let last;
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
@@ -380,6 +383,9 @@ async function main() {
     // Nothing would be known about the functions of such a file.
     const wrong = units.filter(u => u.error).map(u => `${u.title}: ${u.error}`);
     if (wrong.length) throw new Stop(wrong.join("\n"));
+    // Nobody would prove these, but other proofs would rely on them.
+    const lost = units.flatMap(u => [...u.promises].filter(([, p]) => dirname(p.file) === here).map(([name]) => name));
+    if (lost.length) throw new Stop(`Promises in this folder have no proof: ${[...new Set(lost)].join(", ")}`);
     // Each proof has the library next to it, and with that the promises of some headers. Another function with such a
     // name can't be linked, so the proofs of its whole file would fail.
     const common = (await pool([...library.keys()], name => new Unit(join(here, `library/${name}.c`)).read())).flatMap(u => [...u.promises]);

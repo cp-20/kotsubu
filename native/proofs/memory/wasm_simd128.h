@@ -47,11 +47,6 @@ v128_t nondet_vector(void);
 #define LOADED(p, size, value) (value)
 #endif
 
-static inline v128_t
-wasm_v128_load(const void *p)
-{
-	return LOADED(p, 16, ((const Loose *) p)->v);
-}
 
 /* One value for each of n parts, which can depend on i. A loop couldn't be
  * called from other loops that have promises. */
@@ -64,6 +59,18 @@ wasm_v128_load(const void *p)
 	PART(8, part, value) PART(9, part, value) PART(10, part, value) PART(11, part, value) \
 	PART(12, part, value) PART(13, part, value) PART(14, part, value) PART(15, part, value)
 #define EXACT(n, part, value) ({ v128_t r_; PARTS_##n(part, value) r_; })
+
+/* With "Proof: bytewise", each byte is read and written on its own. If a promise is about single
+ * bytes in a large object, the solver can lose what is in a vector otherwise. */
+static inline v128_t
+wasm_v128_load(const void *p)
+{
+#ifdef BYTEWISE
+	return EXACT(16, b, ((const uint8_t *) p)[i]);
+#else
+	return LOADED(p, 16, ((const Loose *) p)->v);
+#endif
+}
 
 /* Eight bytes as larger numbers */
 static inline v128_t
@@ -81,7 +88,13 @@ wasm_v128_load32_zero(const void *p)
 static inline void
 wasm_v128_store(void *p, v128_t v)
 {
+#ifdef BYTEWISE
+#define STORED(k) ((uint8_t *) p)[k] = v.b[k]; ((uint8_t *) p)[k + 1] = v.b[k + 1]; ((uint8_t *) p)[k + 2] = v.b[k + 2]; ((uint8_t *) p)[k + 3] = v.b[k + 3];
+	STORED(0) STORED(4) STORED(8) STORED(12)
+#undef STORED
+#else
 	((Loose *) p)->v = v;
+#endif
 }
 
 static inline int
@@ -202,23 +215,38 @@ wasm_f32x4_splat(float x)
 }
 #define wasm_f32x4_const_splat(x) wasm_f32x4_splat(x)
 
+/* With "values", promises are about lanes of 16 bits. If CBMC knows nothing about a vector, it can
+ * believe that its lanes of 32 bits have other values than those of 16 bits. */
+#ifdef VALUES
+#define BITS(value_of) EXACT(8, h, (int16_t) value_of(h, i))
+#else
+#define BITS(value_of) ((v128_t) { .w = { value_of(w, 0), value_of(w, 1), value_of(w, 2), value_of(w, 3) } })
+#endif
+
 static inline v128_t
 wasm_v128_and(v128_t a, v128_t b)
 {
-	return (v128_t) { .w = { a.w[0] & b.w[0], a.w[1] & b.w[1], a.w[2] & b.w[2], a.w[3] & b.w[3] } };
+#define BOTH(part, k) (a.part[k] & b.part[k])
+	return BITS(BOTH);
 }
 
 static inline v128_t
 wasm_v128_or(v128_t a, v128_t b)
 {
-	return (v128_t) { .w = { a.w[0] | b.w[0], a.w[1] | b.w[1], a.w[2] | b.w[2], a.w[3] | b.w[3] } };
+#define ANY(part, k) (a.part[k] | b.part[k])
+	return BITS(ANY);
 }
 
 static inline v128_t
 wasm_v128_not(v128_t a)
 {
-	return (v128_t) { .w = { ~a.w[0], ~a.w[1], ~a.w[2], ~a.w[3] } };
+#define INVERSE(part, k) (~a.part[k])
+	return BITS(INVERSE);
 }
+#undef BITS
+#undef BOTH
+#undef ANY
+#undef INVERSE
 
 static inline v128_t
 wasm_i32x4_add(v128_t a, v128_t b)
