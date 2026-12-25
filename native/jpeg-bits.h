@@ -479,7 +479,7 @@ copy_group(uint8_t *out, const uint8_t *from, vec order, vec ones)
 PROMISE(needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(returned >= 0 && returned <= 16))
 {
 	const vec v = wasm_v128_load(from);
-	wasm_v128_store(out, wasm_i8x16_swizzle(v, order));
+	wasm_v128_store(out, pick(v, order));
 	const unsigned found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, ones));
 	return found ? __builtin_ctz(found) + 1 : 0;
 }
