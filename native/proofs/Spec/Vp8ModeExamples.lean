@@ -101,6 +101,25 @@ private def checkBlocks (h : Header) (w : Nat) (ms : Array MbHeader) (d e : Deco
     state := after
   return coderOf state = coderOf e && state.data == d.data
 
+private def checkLevels (f : File) (o : Opened) (frame : Frame) (ds : List Decoder) : Bool :=
+  let data := o.levelData f
+  let (s, last) := o.levels f
+  let rows := (o.rows f).1
+  let n := frame.w * frame.h
+  data == ds.toArray.map (·.data) && data.map start = ds.toArray.map coderOf && ds.all good &&
+    data.all (·.size > 0) && data.size = o.settings.lastPart + 1 && last.size = frame.header.partitions &&
+    s.status = .complete && frame.residues.size = n && s.found.size = n &&
+    (List.range n).all fun i =>
+      let r := frame.residues[i]!
+      let kind := rows.kind i
+      let found := s.found[i]!
+      kind = levelKind frame.mbs[i]! && kind.hasY2 = r.y2.isSome && found.status = .complete &&
+        (List.range 25).all fun b =>
+          let values := Residue.block r (r.y2.getD []) b
+          found.full b = !values.isEmpty &&
+            (List.range 16).all fun k =>
+              found.levels b k = placed (if kind.hasY2 ∧ 1 ≤ b ∧ b < 17 then 1 else 0) values k
+
 private def checkFrame (f : File) (keep : Nat) : Read Bool := do
   let t ← readTag f
   let frame ← readFrame f t
@@ -122,7 +141,7 @@ private def checkFrame (f : File) (keep : Nat) : Read Bool := do
     byContext o.settings.chances = h.coeffProbs &&
     [3000, o.parts.bytes, o.parts.bytes + 1].all (fun n => o.tableInputs n = tableInputsOf h files n) &&
     (List.range 17).all (fun y => y &&& o.settings.lastPart = y % h.partitions) &&
-    blocks && ms.size = frame.w * frame.h
+    blocks && ms.size = frame.w * frame.h && checkLevels f o frame ds
 
 #guard (checkFrame tiny 0).toOption == some true
 #guard (checkFrame four 17).toOption == some true
@@ -160,6 +179,22 @@ private def pictureHolds (seed : Nat) : Read Bool := do
   checkFrame (← picture seed) (seed * 3 % 79)
 
 #guard (List.range 48).all fun seed => (pictureHolds seed).toOption == some true
+
+-- With one partition, the second row must continue the first decoder. Including
+-- the seven unused spans would select an empty partition for that row.
+private def reused (seed : Nat) : Read Bool := do
+  let f ← picture seed
+  let t ← readTag f
+  let frame ← readFrame f t
+  if frame.header.partitions ≠ 1 || frame.h < 2 then return false
+  let files ← tokenPartitions f (tagSize + t.firstPartSize) 1
+  let ds ← files.mapM Decoder.start
+  let some o := vp8Open f t.width t.height 0 | return false
+  let wrong := { o with settings := { o.settings with lastPart := 7 } }
+  return o.parts.spans.size = 8 && (o.levelData f).size = 1 && (wrong.levelData f).size = 8 &&
+    checkLevels f o frame ds && !checkLevels f wrong frame ds
+
+#guard (List.range 48).any fun seed => (reused seed).toOption == some true
 
 private def probabilities (seed : Nat) : Read Bool := do
   let d ← Decoder.start (noise seed 256)

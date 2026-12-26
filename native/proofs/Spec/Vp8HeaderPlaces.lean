@@ -1,4 +1,5 @@
 import Spec.Vp8ModePlaces
+import Spec.Vp8LevelRows
 
 /-! # From the first bytes of a VP8 key frame to its modes and probabilities
 
@@ -328,14 +329,60 @@ abbrev FrameResult (f : File) (t : Tag) (keep : Nat) (frame : Frame) (d e : Deco
   o = openedOf t keep frame.header d files ∧ o.layout.across = frame.w ∧ o.layout.down = frame.h ∧
   o.rows f = (rowsOf frame.w frame.mbs, coderOf e)
 
+/-- Only the first `lastPart + 1` spans supply levels. The rest are empty
+    entries in the array of eight in C. -/
+def Opened.levelData (o : Opened) (f : File) : Array File :=
+  ((o.parts.spans.toList.take (o.settings.lastPart + 1)).map (·.data f)).toArray
+
+/-- The two facts used by the reader of levels, from the stored mode numbers. -/
+def Modes.kind (m : Modes) : Kind := ⟨m.skipped, m.brightness != 10⟩
+
+def Rows.kind (r : Rows) (i : Nat) : Kind := (r.modes[i]?.map Modes.kind).getD default
+
+def Opened.levels (o : Opened) (f : File) : Reading × Array Coder :=
+  let data := o.levelData f
+  levelRows (byContext o.settings.chances) data (o.rows f).1.kind o.layout.across o.layout.down (data.map start)
+
+/-- The starts, probabilities, kinds and residues of this read. These are the
+    inputs and the hypotheses of `LevelRows` in Spec/Vp8LevelRows.lean. -/
+structure LevelInputs (f data : File) (frame : Frame) (first : Decoder)
+    (files : List File) (ds : List Decoder) (o : Opened) : Prop where
+  firstData : first.data = data
+  firstStart : start data = coderOf first
+  firstGood : (coderOf first).good
+  firstSize : 0 < data.size
+  firstShort : Short data (coderOf first) 8 (2 ^ 63)
+  starts : files.mapM Decoder.start = .ok ds
+  count : o.settings.lastPart + 1 = frame.header.partitions
+  countOk : o.settings.lastPart + 1 ∈ [1, 2, 4, 8]
+  number : ds.toArray.size = o.settings.lastPart + 1
+  positive : 0 < ds.toArray.size
+  nonempty : ∀ file ∈ files, 0 < file.size
+  good : ∀ k, k < ds.toArray.size → (coderOf ds.toArray[k]!).good
+  short : ∀ d ∈ ds, Short d.data (coderOf d) 8 (2 ^ 63)
+  slices : o.levelData f = files.toArray
+  sources : o.levelData f = ds.toArray.map (·.data)
+  initial : (o.levelData f).map start = ds.toArray.map coderOf
+  chances : byContext o.settings.chances = frame.header.coeffProbs
+  small : ∀ k : Nat, Places.small frame.header.coeffProbs[k]!
+  kinds : (o.rows f).1.kind = fun i => levelKind frame.mbs[i]!
+  read : readResidues frame.header frame.w frame.h frame.mbs ds.toArray = .ok frame.residues
+
+/-- Run the program for the levels on just what the header and modes supplied. -/
+def FrameLevels (f : File) (frame : Frame) (o : Opened) : Prop :=
+  let s := (o.levels f).1
+  s.status = .complete ∧ frame.residues.size = frame.w * frame.h ∧ s.found.size = frame.w * frame.h ∧
+    ∀ i, i < frame.w * frame.h → s.found[i]!.gives frame.mbs[i]!.yMode.isSome frame.residues[i]!
+
 /-- Together, on every frame for which the definition also gets the levels.
     The witnesses are the intermediate results of that very read. -/
 def HeadersAndModes : Prop :=
   ∀ (f : File) (t : Tag) (keep : Nat) (frame : Frame), readTag f = .ok t → readFrame f t = .ok frame →
-    ∃ data first d e files o, part f tagSize t.firstPartSize = .ok data ∧ Decoder.start data = .ok first ∧
+    ∃ data first d e files ds o, part f tagSize t.firstPartSize = .ok data ∧ Decoder.start data = .ok first ∧
       frameHeader first = .ok (frame.header, d) ∧
       macroblockHeaders frame.header frame.w frame.h d = .ok (frame.mbs, e) ∧
       tokenPartitions f (tagSize + t.firstPartSize) frame.header.partitions = .ok files ∧
-      vp8Open f t.width t.height keep = some o ∧ FrameResult f t keep frame d e files o
+      vp8Open f t.width t.height keep = some o ∧ FrameResult f t keep frame d e files o ∧
+      LevelInputs f data frame first files ds o ∧ FrameLevels f frame o
 
 end Kotsubu.Spec.Vp8.Places
