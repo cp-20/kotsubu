@@ -156,6 +156,43 @@ theorem in_order {r : Ring α} (holds : Holds expected r) :
   apply congrArg ((List.range r.sent).map expected ++ ·)
   exact List.map_congr_left (fun i hi => supplied holds i (List.mem_range.mp hi))
 
+/-- The list on the right records what actually left the ring at each
+    drain. Its elements can be samples, colors, or entire rows. There
+    is no restriction on where the reader pauses between batches. -/
+inductive Run (expected : Nat → α) (direct : Bool) : Ring α → List α → Prop where
+  | begin (storage : Nat → α) {last : Nat} (inside : last < 8) :
+    Run expected direct (start storage last) []
+  | decode {r sent n} (run : Run expected direct r sent) (fits : r.roomFor direct n) :
+    Run expected direct (r.push direct n expected) sent
+  | repeatRow {r sent} (run : Run expected direct r sent) (after : 0 < r.y)
+      (same : expected r.y = expected (r.y - 1)) :
+    Run expected direct r.copy sent
+  | take {r sent} (run : Run expected direct r sent) :
+    Run expected direct r.drain (sent ++ (List.range (r.waiting + r.again)).map r.supply)
+
+theorem ordered {r : Ring α} {sent : List α} {direct : Bool} (run : Run expected direct r sent) :
+    Holds expected r ∧ sent = (List.range r.sent).map expected := by
+  induction run with
+  | begin storage inside => exact ⟨initial storage inside, rfl⟩
+  | decode _ fits ih => exact ⟨pushed ih.1 fits, ih.2⟩
+  | repeatRow _ after same ih => exact ⟨copied ih.1 after same, ih.2⟩
+  | take _ ih => exact ⟨(drained ih.1).1, by rw [ih.2]; exact in_order ih.1⟩
+
+/-- The final drain of a pass supplies the complete list, in order and
+    without duplicates, however the calls and their batches were split. -/
+theorem finished {r : Ring α} {sent rows : List α} {direct : Bool}
+    (run : Run expected direct r sent)
+    (right : ∀ (i : Nat) (hi : i < rows.length), expected i = rows[i])
+    (endRow : r.y = rows.length) (slots : r.waiting = 0) (copies : r.again = 0) :
+    sent = rows := by
+  obtain ⟨holds, eq⟩ := ordered run
+  have n : r.sent = rows.length := by have := holds.count; omega
+  rw [eq, n]
+  apply List.ext_getElem
+  · simp
+  · intro i _ hi
+    simp [right i hi]
+
 /-- A plain canvas uses the same indexing as the ring but never drains
     and never reuses a row. Its next slot is always the row number. -/
 def onCanvas (r : Ring α) :=
@@ -177,6 +214,8 @@ theorem canvas_step {r : Ring α} (holds : r.onCanvas) (direct : Bool) {n : Nat}
 #guard_msgs in #print axioms pushed
 /-- info: 'Kotsubu.Spec.Png.Places.Ring.in_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms in_order
+/-- info: 'Kotsubu.Spec.Png.Places.Ring.finished' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms finished
 
 end Ring
 end Kotsubu.Spec.Png.Places
