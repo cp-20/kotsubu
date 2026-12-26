@@ -374,10 +374,7 @@ vp8_says_mode_start(const Vp8Reader *d)
 		any_probability = said_chances.value;
 	else if (any_chance >= 0 && any_chance < 4 * 512)
 		any_probability = ((const uint8_t *) d->chances)[any_chance];
-	said_row.y = 0;
-	said_row.across = (said_file.width + 15) / 16;
-	memset(said_row.top, 0, 4);
-	vp8_save_modes();
+	vp8_begin_modes(said_file.width);
 }
 
 /* The calls to level_tables, including the destination, row of probabilities
