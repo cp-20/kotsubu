@@ -117,6 +117,7 @@ guess_from(const int filter, vec left, vec up, vec corner)
 /* Which bits occur in the next 16 pixels of RGBA differences? */
 INLINE vec
 any_raw(const uint8_t *p)
+PROMISE(needs(object(p, 64)) writes())
 {
 	const vec a = wasm_v128_or(wasm_v128_load(p), wasm_v128_load(p + 16));
 	const vec b = wasm_v128_or(wasm_v128_load(p + 32), wasm_v128_load(p + 48));
@@ -128,6 +129,7 @@ any_raw(const uint8_t *p)
  * in the upper row and at the start of both rows. */
 INLINE int
 predicts_above(vec left, vec corner, const uint8_t *above, int filter, int both)
+PROMISE(needs(object(above, 64)) writes())
 {
 	if (wasm_v128_any_true(wasm_v128_xor(left, corner)))
 		return 0;
@@ -144,10 +146,16 @@ predicts_above(vec left, vec corner, const uint8_t *above, int filter, int both)
 	return !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)));
 }
 
+#define TWO_ROWS(r, row, above, a, b) PROMISE( \
+	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b)) \
+	writes(whole(r->pixels)) \
+)
+
 /* Undo Paeth or the average in two rows at the same time. The first one is a pixel
  * ahead, so its last result is already above the next pixel of the second one. */
 INLINE void
 undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter)
+TWO_ROWS(r, row, above, a, b)
 {
 	const int step = r->step, bytes = 4 * r->w;
 	const uint8_t *in = row, *second = row + r->stride;
@@ -157,13 +165,15 @@ undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint
 	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
 #define TWO_PIXELS() LOOP( \
 	writes(x, in, second, corner, left, whole(a)) \
-	keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row)) \
 	lessens(bytes - x) \
 )
 	for (int x = 0; x < bytes;)
 	TWO_PIXELS()
 	{
+		remember(in, row);
+		remember(second, row);
 		if (step == 4 && x + 64 < bytes && predicts_above(left, corner, above + x + 4, filter, 1) &&
 			!wasm_v128_any_true(wasm_v128_or(any_raw(in + 4), any_raw(second)))) {
 			/* The ring can reuse the upper row for b. */
@@ -196,11 +206,6 @@ undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint
 #undef TWO_PIXELS
 }
 
-#define TWO_ROWS(r, row, above, a, b) PROMISE( \
-	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b)) \
-	writes(whole(r->pixels)) \
-)
-
 STEP void
 paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
 TWO_ROWS(r, row, above, a, b)
@@ -228,12 +233,13 @@ PROMISE(
 	vec left = wasm_i32x4_splat(0), corner = left;
 #define ONE_PIXEL() LOOP( \
 	writes(x, in, left, corner, whole(out)) \
-	keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	lessens(bytes - x) \
 )
 	for (int x = 0; x < bytes;)
 	ONE_PIXEL()
 	{
+		remember(in, row);
 		if (step == 4 && x + 64 <= bytes && predicts_above(left, corner, above + x, filter, 0) && !wasm_v128_any_true(any_raw(in))) {
 			memmove(out + x, above + x, 64);
 			in += 64;
@@ -269,7 +275,7 @@ PROMISE(
 /* A pass for four pixels */
 #define FOURS(...) LOOP( \
 	writes(x, in, ##__VA_ARGS__, whole(out)) \
-	keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	keeps(x >= entered(x) && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	lessens(bytes + 12 - x) \
 )
 	if (filter == UP) {
@@ -295,6 +301,7 @@ PROMISE(
 		for (int x = 0; x < bytes;)
 		FOURS(left)
 		{
+			remember(in, row);
 			if (step == 16 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(in))) {
 				wasm_v128_store(out + x, left);
 				wasm_v128_store(out + x + 16, left);
