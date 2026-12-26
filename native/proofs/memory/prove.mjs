@@ -450,12 +450,13 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
     // What the solver gets at the same time, usually all checks. Together, all promises about a large table can need more than 20 GB with z3. So it proves
-    // one after the other, and then everything else.
+    // one after the other, and then everything else. Whether the end is within reach is a question of its own, too, because the answer is an example
+    // and not a proof: z3 can give up if it has to find both at once.
     let groups = [[]];
     if ("z3" in extra || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes(reach)) return failed(done);
-        const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = all.filter(check => !single(check));
+        const single = check => !("z3" in extra) || check === reach || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = all.filter(check => !single(check));
         // Neighbors have much in common. So each part has checks that follow each other.
         groups = [...all.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
         if (!("z3" in extra)) groups = [groups.flat()];
