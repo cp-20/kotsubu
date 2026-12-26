@@ -122,6 +122,29 @@ test("WebP quality 1–100 respects bounds, frame counts and the original byte b
     }
 });
 
+// optimize() stops as soon as the frames that are left can't fit into the size of the source any more.
+test("an animation that gets a single byte smaller replaces the original", async () => {
+    // Comments in a GIF file change its size, but not the result. They take at least five bytes.
+    function padded(gif, size) {
+        const parts = [gif.subarray(0, -1), [0x21, 0xfe]];
+        for (let rest = size - gif.length - 3; rest;) {
+            const n = rest === 257 ? 255 : Math.min(rest, 256);
+            parts.push([n - 1], new Uint8Array(n - 1));
+            rest -= n;
+        }
+        return Buffer.concat([...parts, [0, 0x3b]].map(part => Buffer.from(part)));
+    }
+    for (const quality of [1, 80, 95, 100]) {
+        const { data } = await convert(movie(), { quality });
+        for (const [size, action] of [[data.length, "original"], [data.length + 1, "encoded"]]) {
+            const file = padded(movie(), size), result = await optimize(file, { quality });
+            assert.equal(file.length, size);
+            assert.equal(result.action, action, `quality ${quality}, ${size} bytes`);
+            assert.deepEqual(result.data, action === "encoded" ? data : new Uint8Array(file));
+        }
+    }
+});
+
 test("warmUp can convert its pictures in both entries and does not change other results", async () => {
     const run = () => Promise.all([png(), movie(), svg].map(input => optimize(input, { width: 24 })));
     const before = await run();

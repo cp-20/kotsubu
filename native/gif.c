@@ -466,13 +466,19 @@ PROMISE(
 	(void) product(2 * lines, words);
 }
 
-/* left is the number of frames from this one to the end. */
+/* For the frame that was read last: the number of frames from this one to the end */
+static unsigned
+frames_left(const GifProgress *d)
+{
+	return d->scan.count + 1 - d->index;
+}
+
 #define ADDS_FRAME(img, d, frame) \
 	PROGRESS_NEEDS(img, d) \
-	needs(object(frame, sizeof(GifFrame)) && IN_CANVAS((frame)->changed, (img)->source_w, (img)->source_h) && (d)->index > 0 && (d)->begun)
+	needs(object(frame, sizeof(GifFrame)) && IN_CANVAS((frame)->changed, (img)->source_w, (img)->source_h) && (d)->index > 0 && (d)->index <= (d)->scan.count && (d)->begun)
 
 static int
-send_planes(const Image *img, GifProgress *d, const GifFrame *frame, unsigned left)
+send_planes(const Image *img, GifProgress *d, const GifFrame *frame)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(d->video)
@@ -486,13 +492,13 @@ PROMISE(
 	(void) product(g->height, g->width);
 	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
-	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes), left);
+	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes), frames_left(d));
 	check_progress(img, d);
 	return status;
 }
 
 static int
-send_pixels(Image *img, GifProgress *d, const GifFrame *frame, unsigned left)
+send_pixels(Image *img, GifProgress *d, const GifFrame *frame)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(!d->video)
@@ -512,14 +518,14 @@ PROMISE(
 	else if (d->shrink) {
 		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
-		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, left, (Rect) { 0 });
+		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, frames_left(d), (Rect) { 0 });
 	}
 	else {
 		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
 		const Rect changed = marked_rect(g->marks, words, frame->changed);
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
-		status = movie_add(d->movie, img, duration, changed, g->marks, left, (Rect) { 0 });
+		status = movie_add(d->movie, img, duration, changed, g->marks, frames_left(d), (Rect) { 0 });
 	}
 	img->frame = NULL;
 	check_progress(img, d);
@@ -539,13 +545,12 @@ PROMISE(
 	while (d->index < d->scan.count)
 	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL) lessens(d->scan.count - d->index))
 	{
-		const unsigned left = d->scan.count - d->index;
 		GifFrame frame;
 		int status = read_next(img, d, &frame);
 		if (!status && !d->begun)
 			status = begin_movie(img, d, config);
 		if (!status)
-			status = d->video ? send_planes(img, d, &frame, left) : send_pixels(img, d, &frame, left);
+			status = d->video ? send_planes(img, d, &frame) : send_pixels(img, d, &frame);
 		if (status)
 			return status;
 	}
