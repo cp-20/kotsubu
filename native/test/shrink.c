@@ -46,12 +46,59 @@ marks_right(const uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, 
 	return 1;
 }
 
-/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean, and the
- * coefficients those of the code. Behind the last column and row, these go on. */
+/* The code's coefficients for the brightness and the two colors. 8192 is one. */
+static const int video[3][3] = { { 802, 4130, 2104 }, { 3598, -2384, -1214 }, { -585, -3013, 3598 } };
+
+/* U and V, rounded to 16 levels, and the alpha of the 2 × 2 pixels around x,y. The last column and row go on. */
+static void
+rounded_color(const uint32_t *a, int w, int h, int x, int y, int out[3])
+{
+	int sum[4] = { 0 };
+	for (int i = 0; i < 4; i++) {
+		const uint32_t p = a[smaller((y & ~1) + i / 2, h - 1) * w + smaller((x & ~1) + i % 2, w - 1)];
+		for (int c = 0; c < 4 && p >> 24; c++)
+			sum[c] += p >> 8 * c & 255;
+	}
+	for (int k = 0; k < 2; k++)
+		out[k] = (int) floor((video[k + 1][0] * sum[0] + video[k + 1][1] * sum[1] + video[k + 1][2] * sum[2]) / 32768.0 / 16 + 0.5);
+	out[2] = sum[3];
+}
+
+/* The marks for a new screen: pixels that differ, and those next to a group whose color changes visibly.
+ * Returns the rectangle around them. */
+static Rect
+mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, int w, int h)
+{
+	Rect r = { 0 };
+	memset(marks, 0, 2 * MARK_WORDS(w) * h);
+	for (int i = 0; i < 9 * w * h; i++) {
+		const int x = i / 9 % w, y = i / 9 / w, column = x + i % 3 - 1, row = y + i % 9 / 3 - 1;
+		int a[3], b[3];
+		if (column < 0 || column >= w || row < 0 || row >= h)
+			continue;
+		rounded_color(old, w, h, column, row, a);
+		rounded_color(now, w, h, column, row, b);
+		if (old[y * w + x] == now[y * w + x] && !memcmp(a, b, sizeof(a)))
+			continue;
+		marks[y * MARK_WORDS(w) + (x >> 4)] |= 1 << (x & 15);
+		r = rect_join(r, (Rect) { x, y, 1, 1 });
+	}
+	return r;
+}
+
+/* Does `marked` say the same for the rows of this update and those next to them? */
+static int
+same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
+{
+	const int words = MARK_WORDS(w), top = r.y < 2 ? 0 : (r.y & ~1) - 1, bottom = smaller(h, ((r.y + r.h + 1) & ~1) + 1);
+	return !memcmp(marked + top * words, want + top * words, 2 * words * (bottom - top));
+}
+
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean.
+ * Behind the last column and row, these go on. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
-	static const int video[3][3] = { { 802, 4130, 2104 }, { 3598, -2384, -1214 }, { -585, -3013, 3598 } };
 	const int colors = smaller(4, (w - x + 1) / 2), one = 8192;
 	int light = 0, tint[2][4] = { { 0 } };
 	for (int i = 0; i < 16; i++) {
@@ -93,6 +140,16 @@ check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const
 		for (int x = 0; x < w; x += 8)
 			if (!same_block(now, looks(old, exact, w, h, x, y, step) ? old : exact, w, h, x, y))
 				fail("%s: wrong pixels in the block at %d,%d (step %d)", name, x, y, step);
+}
+
+/* Is a pixel not opaque in a block that isn't as before? */
+static int
+changes_to_clear(const uint32_t *now, const uint32_t *old, int w, int h)
+{
+	for (int i = 0; i < w * h; i++)
+		if (now[i] >> 24 != 255 && !same_block(now, old, w, h, i % w & ~7, i / w & ~1))
+			return 1;
+	return 0;
 }
 
 /* Colors only count where there is something. */
@@ -141,7 +198,8 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
 	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
 	uint32_t *const last = malloc(4 * pixels);
-	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h), *const want = malloc(2 * MARK_WORDS(w) * h);
+	uint16_t *const changes = malloc(2 * MARK_WORDS(w) * h);
 	/* What the screen of an animation shows if it leaves small changes out */
 	uint32_t *const kept = calloc(pixels, 4);
 	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 281);
@@ -170,6 +228,8 @@ check(int w, int h, int out_w, int out_h, int grid)
 				src[y * w + x] = holes && (int) some(4) < holes ? 0 : color | 0xff000000;
 			}
 		mark(marks, src, last, w, h);
+		mark(changes, src, last, w, h);
+		int clear;
 		memcpy(before, canvas, size);
 		const Rect changed = shrink_update(s, (const uint8_t *) src, r, marks, (uint8_t *) canvas);
 		if (!same_rect(changed, difference(canvas, before, out_w, out_h)))
@@ -187,14 +247,16 @@ check(int w, int h, int out_w, int out_h, int grid)
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
 		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
-		const Rect marked = mark_update((const uint8_t *) src, w, h, r, 0, (uint8_t *) copied, noted);
-		if (memcmp(copied, src, 4 * pixels) || !marks_right(noted, src, last, w, r) || !same_rect(marked, other))
+		const Rect marked = mark_update((const uint8_t *) src, some(2) ? changes : NULL, w, h, r, 0, (uint8_t *) copied, noted, &clear);
+		if (memcmp(copied, src, 4 * pixels) || !same_rect(marked, mark_seen(want, last, src, w, h)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks for a copy", name);
 
 		memcpy(last, kept, 4 * pixels);
-		const Rect seen = mark_update((const uint8_t *) src, w, h, r, step, (uint8_t *) kept, noted);
+		const Rect seen = mark_update((const uint8_t *) src, some(2) ? changes : NULL, w, h, r, step, (uint8_t *) kept, noted, &clear);
+		if (clear != changes_to_clear(kept, last, w, h))
+			fail("%s: %s of the new pixels are transparent", name, clear ? "none" : "some");
 		check_left_out(name, last, kept, src, w, h, step);
-		if (!marks_right(noted, kept, last, w, r) || !same_rect(seen, difference(kept, last, w, h)))
+		if (!same_rect(seen, mark_seen(want, last, kept, w, h)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks without small changes", name);
 	}
 	shrink_free(s);
@@ -205,6 +267,8 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(marks);
 	free(all);
 	free(noted);
+	free(want);
+	free(changes);
 	free(kept);
 	free(canvas);
 	free(before);

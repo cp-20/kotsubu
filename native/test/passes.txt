@@ -1580,6 +1580,9 @@ webp.c
     copy_alpha 3: 4 result + 65536
     copy_area: 65536
     copy_area copy: 0.25 pixels + 65536
+    copy_changed 1: 1 result + 65536
+    copy_changed 2: 1 result + 65536
+    copy_changed copy: 4 result + 65536
     copy_rect: 0.125 result + 65536
     copy_rect copy: 1 result + 65536
     cuts_color 1: 65536

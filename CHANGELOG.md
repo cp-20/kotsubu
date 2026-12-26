@@ -28,6 +28,15 @@
 - Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
   take 5% less space, screenshots and photos 2%, and gray photos 24%. This takes
   0.2 to 0.5 ms longer.
+- Lossy animations store a frame without losses if it's smaller like that, which
+  is often so for drawings and texts. This is for WebP and PNG sources, and from
+  the quality 90 on for GIF files. At the same quality by SSIMULACRA2, recordings
+  of screens need 10 % fewer bytes in the median of 30, and other animations 3 %
+  fewer on average.
+- In lossy animations, the rectangle of a frame now gets larger where its edges
+  would cut colors, but only as far as needed. Before, such a frame stored the
+  whole picture. Without this, old colors could stay around a change. Animated
+  emoji are 1 % larger than in 0.3.0 for that, in the median of 19.
 
 ### Faster
 

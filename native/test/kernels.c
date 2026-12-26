@@ -660,6 +660,12 @@ webp_visible(uint8_t *out, const uint32_t *pixels, int hidden)
 	return visible_alpha(out, pixels, hidden);
 }
 
+PROVE int
+webp_changed(const uint32_t *frame, int w, int h, int x, int y, int columns, int rows, int first, const uint16_t *marks, uint32_t *out)
+{
+	return copy_changed(frame, w, h, (Rect) { x, y, columns, rows }, first, marks, INT32_MAX, out);
+}
+
 #elif defined(GIF_ROWS)
 #include "../gif-reader.c"
 
@@ -1144,10 +1150,12 @@ shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int column
 	*changed = copy_update(src, w, (Rect) { x, y, columns, rows }, canvas);
 }
 
-PROVE void
-shrink_marks(const uint8_t *canvas, uint8_t *screen, int w, int h, int x, int y, int columns, int rows, int step, uint16_t *marks)
+PROVE int
+shrink_marks(const uint8_t *canvas, const uint16_t *differs, uint8_t *screen, int w, int h, int x, int y, int columns, int rows, int step, uint16_t *marks)
 {
-	mark_update(canvas, w, h, (Rect) { x, y, columns, rows }, step, screen, marks);
+	int clear;
+	mark_update(canvas, differs, w, h, (Rect) { x, y, columns, rows }, step, screen, marks, &clear);
+	return clear;
 }
 
 /* A part of a row, from two rows with w pixels */

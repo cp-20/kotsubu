@@ -282,6 +282,19 @@ if (kinds.length) {
     count("a frame with noise before a small one", "webp", "webp", data.length, false, () => convert(v, data, "webp", { ...still, quality: 97 }));
 }
 
+// Noise needs far fewer bytes with losses. The writer knows this before it stores a frame without them, however many frames there are.
+if (wants("a noisy movie")) {
+    const [w, h] = [64, 64], tried = async n => {
+        const pixels = chance(+seed).noise(4 * w * h * n).map((x, i) => i % 4 === 3 ? 255 : 96 + x % 64);
+        const data = await sharp(pixels, { raw: { width: w, height: h * n, channels: 4, pageHeight: h } }).webp({ lossless: true, effort: 0 }).toBuffer();
+        counted();
+        convert(v, data, "webp", { ...still, quality: 80 });
+        return [...counted()].reduce((sum, [loop, passes]) => loop.startsWith("vp8l-any.c") ? sum + passes : sum, 0);
+    };
+    const [few, all] = [await tried(20), await tried(100)];
+    if (all > few) complain(`a noisy movie: ${few} passes for 20 frames without losses, but ${all} for 100`);
+}
+
 // Kinds of data that only large files have, and some files with damage
 if (kinds.length) {
     const large = [], raw = { raw: { width: 1500, height: 1500, channels: 4 } }, picture = sharp(smooth(1500, 1500, 0, 0), raw).removeAlpha();

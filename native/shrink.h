@@ -83,12 +83,16 @@ PROMISE(
 );
 /* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
  * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
- * Returns the smallest rectangle with all marks. */
-Rect mark_update(const uint8_t *canvas, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks)
+ * Where a color changes visibly, the pixels next to it have marks, too, because decoders mix it with theirs.
+ * Returns the smallest rectangle with all marks. `differs` has marks for at least the pixels of the canvas that
+ * are not as they were at the last call, or is NULL. *clear gets 1 if some of the new pixels aren't opaque. */
+Rect mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks, int *clear)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26 && step >= 0 && step <= 1000)
 	needs(object(canvas, 4 * PRODUCT(h, w)) && object(screen, 4 * PRODUCT(h, w)))
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
-	writes(whole(screen), whole(marks))
-	gives(IN_CANVAS(returned, w, h))
+	needs(missing(differs) || object(differs, 2 * PRODUCT(h, MARK_WORDS(w))))
+	needs(object(clear, sizeof(*clear)))
+	writes(whole(screen), whole(marks), *clear)
+	gives(IN_CANVAS(returned, w, h) && (*clear == 0 || *clear == 1))
 );

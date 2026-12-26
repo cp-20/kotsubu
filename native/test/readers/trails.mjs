@@ -108,6 +108,7 @@ function expected({ w, h, pixels }) {
 // entire squares there. A single change puts it just outside the rectangle.
 // A cut between stripes must not replace a neighbor with the color of the edge.
 const { some, one } = chance(9043);
+let mixed = 0;
 for (let trial = 0; trial < 16; trial++) {
     const w = 76 + some(7), h = 65 + some(7), quality = trial < 8 ? 89 : 95;
     const stripe = trial % 2 ? (trial & 4 ? 4 : 2) : 0;
@@ -137,18 +138,22 @@ for (let trial = 0; trial < 16; trial++) {
         const { data } = await convert(file, { quality });
         const [shown] = await bySharp([data]);
         assert.deepEqual([shown.w, shown.h, shown.screens.length], [w, h, frames.length]);
-        assert(webpFrames(Buffer.from(data), w, h)[0].lossy);
+        const kinds = webpFrames(Buffer.from(data), w, h).map(f => f.lossy);
+        assert(quality === 95 || kind !== "GIF" || kinds.every(Boolean));
+        mixed += kinds.includes(true) && kinds.includes(false);
         shown.screens.forEach((screen, k) => {
             let peak = 0, at;
             screen.forEach((v, i) => {
                 if (i % 4 === 3) return assert.equal(v, 255);
-                const error = Math.abs(v - want[k][i >> 2][i % 4]);
+                // A frame without losses has the colors of the source, which don't blur.
+                const error = Math.min(Math.abs(v - want[k][i >> 2][i % 4]), Math.abs(v - frames[k].pixels[i]));
                 if (error > peak) [peak, at] = [error, i];
             });
             assert(peak < (quality === 95 ? 14 : 26), `${kind} trial ${trial}, frame ${k}, byte ${at} is off by ${peak.toFixed(1)}`);
         });
     }
 }
+assert(mixed >= 8, `only ${mixed} files have both kinds of frames`);
 // Where a whole group is transparent, its neighbors lend it their colors.
 // On the third screen the same stripes must give it the same color again,
 // even if only some of the neighbors would be painted over the second.
