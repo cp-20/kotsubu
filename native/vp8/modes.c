@@ -16,4 +16,30 @@ PROMISE(
 	*b = start_bools(data, at, end);
 }
 
-void *const vp8_mode_functions[] = { vp8_start_partition, next_bool, next_bits, next_signed };
+/* The word program receives the actual bool, with its probability. Compare
+ * the calls, too: the fill and the decision are the two operations already
+ * proved on compiled code by lossy_filled and lossy_bool.
+ * Meaning: inline checked_bool fill; unwind fill.0:4 */
+static int
+vp8_checked_decision(Bools *b, int chance)
+PROMISE(
+	needs(BOOLS(b) && CHANCE(chance))
+	writes(READING(b))
+	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b)) writes(said_word, said_bools)
+		gives(VP8_RESULT(b, VP8_DECISION, chance, returned))
+		gives(said_bools.missing == (before(said_bools.missing) | NOTHING_LEFT(before(b->at), before(b->value), b->end)))
+	)
+)
+{
+	Bools expected = *b;
+	const int bit = VP8_CHECKED(b, chance);
+	fill(&expected);
+	const int answer = any_bool(&expected, chance);
+	__CPROVER_assert(bit == answer && b->at == expected.at && b->range == expected.range && b->value == expected.value,
+		"one fill and one decision with this probability");
+	return bit;
+}
+
+void *const vp8_mode_functions[] = { vp8_start_partition, vp8_checked_decision, next_bool, next_bits, next_signed };
