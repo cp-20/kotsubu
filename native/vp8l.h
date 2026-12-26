@@ -53,6 +53,7 @@ typedef struct {
 	 * the picture, a color, and its index. */
 	uint32_t picture;
 	int count;
+	uint32_t clear_below;     /* map smaller BGRA words to transparent black */
 	uint32_t colors[VP8L_COLORS];
 	uint64_t slots[VP8L_SLOTS];
 	int32_t recent[VP8L_PLACES]; /* where the same four bytes were last */
@@ -78,7 +79,8 @@ typedef struct {
 #define VP8L_EMPTY(v) (missing((v)->tokens) && missing((v)->scratch) && missing((v)->above) && missing((v)->left) && \
 	(v)->tokens_room == 0 && (v)->scratch_room == 0 && (v)->mask_size == 0 && VP8L_COUNT(v))
 
-Vp8l *vp8l_new(void)
+/* A palette chosen by the encoder can treat all transparent pixels alike. */
+Vp8l *vp8l_new(int ignore_hidden)
 PROMISE(
 	needs(1)
 	writes(heap)

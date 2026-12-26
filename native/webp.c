@@ -184,7 +184,7 @@ PROMISE(
 	Vp8Tuning tuning;
 	vp8_tuning(&tuning, quality);
 	Vp8 *const vp8 = vp8_new(&tuning);
-	Vp8l *const vp8l = vp8 ? vp8l_new() : NULL;
+	Vp8l *const vp8l = vp8 ? vp8l_new(0) : NULL;
 	*l = (Lossy) { 0 };
 	if (!vp8l) {
 		vp8_free(vp8);
@@ -627,7 +627,7 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	(void) picture_size(w, h);
-	Vp8l *v = vp8l_new();
+	Vp8l *v = vp8l_new(!img->lossless);
 	Buffer file = { 0 };
 	int status = 413;
 	if (v && buffer_reserve(&file, 12)) {
@@ -1622,7 +1622,7 @@ begin(Movie *m, const Image *img, int marked)
 			m->before = calloc(size, 1);
 			m->remembers = m->before != NULL;
 		}
-		m->vp8l = vp8l_new();
+		m->vp8l = vp8l_new(!img->lossless);
 		m->codes = m->vp8l != NULL;
 		if (!m->codes || (!m->brief && !m->remembers))
 			return 413;

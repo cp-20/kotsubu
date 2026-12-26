@@ -15,12 +15,17 @@ async function drawing(count, quality) {
                 pixels.set(x & 1 ? [3, 33, 246, 255] : [245, 227, 27, 255], 4 * (y * w + x));
         return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
     });
+    let clean;
     for (const hidden of [false, true]) {
         if (hidden) for (const { pixels } of frames)
             for (let i = 0; i < pixels.length; i += 4)
                 if (!pixels[i + 3]) pixels.set(noise(3), i);
         const file = pngFile({ w, h, frames, plays: 1 });
         const { data } = await convert(file, { quality });
+        // A still is packed by palette index. Noise under the drawing must not
+        // exhaust that palette and force the encoder to store every color.
+        if (!hidden) clean = data;
+        else if (count === 1 && quality < 100) assert.deepEqual(data, clean);
         const [shown] = await bySharp([data]);
         assert.equal(shown.screens.length, count);
         assert(webpFrames(Buffer.from(data), w, h).every(f => !f.lossy), `Q${quality}, ${count} frames, hidden colors ${hidden}`);
