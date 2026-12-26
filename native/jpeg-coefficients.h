@@ -23,13 +23,14 @@ static const uint8_t places[4][BEYOND + 64] = {
 #define PLACES_OF(scale) (places[scale] + BEYOND)
 #define BLOCK_BYTES(scale) (2u << 2 * (scale))
 
-/* Store a coefficient. left: how many follow it in the block */
+/* Store a coefficient. left: how many follow it in the block. Proof: values */
 INLINE void
 store(int16_t *block, int scale, const uint8_t *to, int left, int value)
 PROMISE(
 	needs(scale >= 0 && scale <= 3 && left >= -BEYOND && left <= 63 && object(block, BLOCK_BYTES(scale)))
 	needs(within(PLACES_OF(scale), to, PLACES_OF(scale)))
 	writes(*(int16_t *) ((uint8_t *) block + to[left]))
+	tells(*(int16_t *) ((uint8_t *) block + to[left]) == (int16_t) value)
 )
 {
 	(void) scale;

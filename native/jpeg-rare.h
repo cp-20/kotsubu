@@ -537,7 +537,7 @@ PROMISE(DECIDES(in) OTHERS_OF(chances, block, scale, first, last, low) needs(fir
 	return new;
 }
 
-/* What a scan has of the block of part k in MCU x. Returns 0 if something is wrong. */
+/* What a scan has of the block of part k in MCU x. Returns 0 if something is wrong. Proof: no-tables */
 static int
 decide_block(Scan *s, Decisions *in, int k, int x)
 PROMISE(
