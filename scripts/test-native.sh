@@ -23,6 +23,7 @@ for part in "$@"; do
         if [[ -n ${KEEP:-} ]]; then inputs=(--files "$KEEP"); fi
         node native/test/passes.mjs "$BUILD_DIR/counted/raster.mjs" "${inputs[@]}"
         node native/test/jpeg-transform.mjs
+        node native/test/enough.mjs
         node native/vp8/tables.mjs "$BUILD_DIR/webp/src" | cmp native/vp8/tables.h -
         bash native/proofs/check.sh ;;
     *)

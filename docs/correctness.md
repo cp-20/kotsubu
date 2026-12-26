@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
+| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for deflate data](#deflate-data), from the bits to the bytes. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
 | Do the codes in a file that we write stay as they are when they are put together? | [Proven for PNG](#files-that-we-write), and in part for WebP and JPEG |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -430,6 +430,36 @@ column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the
 next predictions need. There is no proof yet that our code gives these samples
 to each prediction, and that it puts the blocks to the right places.
 
+## Deflate data
+
+PNG files, and some TIFF files, have deflate data. A block of it tells
+with codewords of 1 to 15 bits which bytes come next, or how far back and how
+many bytes to copy. For all data of up to 512 GB, in parts of up to 256 MB: if [the
+definition](../native/proofs/Spec/Deflate.lean) gives bytes, [our
+reader](../native/zlib-reader.c) writes the same ones, and it doesn't stop
+early or ask for more data than there is. Other data is damaged. Then the
+reader ends too, with any bytes or with an error.
+
+Again there is a small program in between. It reads one bit after the other,
+and for each byte it notes the value or which earlier byte it is a copy of.
+
+- [Lean proves](../native/proofs/Spec/DeflatePlaces.lean) that every output with
+  these values and copies has the bytes of the definition.
+- CBMC proves that the reader is always at the same bit and the same byte as
+  [this program](../native/zlib-says.h). The reader looks up to 15 bits at once,
+  takes two bytes or a whole copy from one entry of its tables, and copies up to
+  64 bytes at a time. The proof looks at one byte of the data, one byte of the
+  output and one entry of each table. These can be any, so it is true for all.
+  It has to refuse [30 wrong versions](../native/proofs/memory/planted.mjs) of the
+  reader.
+
+[A test](../native/test/readers/deflate.mjs) compares the program in Lean with
+the one in C after each step. The proofs rely on the caller for one thing: it
+has to keep the last 32,768 bytes of the output in front of the next ones. They
+don't say that the checksum at the end fits, because the reader doesn't look at
+it. [Another program](../native/test/enough.mjs) goes through all complete codes
+to show that the tables have enough room.
+
 ## Rows
 
 **PNG.** The decompressed data of a PNG file has all rows one after the other.
@@ -468,8 +498,10 @@ the reader takes a step where it says so can only be seen by reading [the
 macros](../native/proofs/memory/png-rows.h) around its calls. Three things are not
 a part of this:
 
-- **The decompressor.** Only tests show that it gives the right bytes. The proof
-  just says that it leaves alone what it has given before.
+- **The decompressor.** [Its own proof](#deflate-data) says that it gives the right
+  bytes. That the rows are made of these can only be seen by reading the macro
+  around the call of `zlib_read()`: it checks that the reader gets the next part
+  of the file, and that its output is appended to the rows.
 - **The arithmetic of a row.** The proofs [above](#arithmetic) cover it, in
   selected sizes. This one says that it gets the right bytes, and that its result
   stays where it belongs.
@@ -578,10 +610,10 @@ the proofs have to refuse each one. These things are open:
 ## Tests
 
 Except for GIF files, the header, modes and levels of lossy WebP files, the rows
-of PNG files, BMP files, and the blocks of baseline JPEG files, no proof says that
-the parsers and the entropy coders understand a file in the right way, and nothing
-here proves the libraries for AVIF and HEIC, the compilers and V8. These tests
-cover them:
+of PNG files, deflate data, BMP files, and the blocks of baseline JPEG files, no
+proof says that the parsers and the entropy coders understand a file in the right
+way, and nothing here proves the libraries for AVIF and HEIC, the compilers and
+V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other

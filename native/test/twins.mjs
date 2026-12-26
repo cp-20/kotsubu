@@ -33,13 +33,18 @@ const VERSIONS = {
     // The first one has no instruction in it. The others stop tests at operands that nobody may use.
     "simd.h": ["FINE_FACTOR", "FINE_MASK", "FINE_PLACES", "IN_ORDER"],
     "vp8l-symbols.c": ["start_of", "value_for"],
-    "zlib-reader.c": ["COPY_ENTRIES", "FILL", "LOOK_AT_TOKEN", "PUT_TOKEN", "START"],
+    "zlib-reader.c": ["COPY_ENTRIES", "FILL", "LOOK_AT_TOKEN", "PUT_TOKEN", "START", "TWO_TOKENS"],
 };
 // Functions with ways that nothing goes here, and how many there are at most
 const PARTLY = {
-    read_tokens: Infinity, // What happens with rare tokens is the same C code in both versions.
     turn: 1, // listed() asks whether there are sums, and if there are none, place_of() asks once more.
+    // Behind a copy, the loop asks whether read_rare() gave no bytes. The length of a match is at least 3.
+    read_tokens: 1,
+    read_first_tokens: 1,
 };
+// Functions whose C code has more ways: it is compiled without optimization. So it asks for the values of constants, and has
+// traps for numbers that no table contains.
+const MORE_IN_C = ["read_tokens", "read_first_tokens"];
 const PAIRS = [], FAULTS = [];
 const NEAR = 64; // bytes. Loads with this distance can have bytes in common.
 const FIRST = 1024; // No object has a lower address, see --global-base of the linker.
@@ -58,10 +63,12 @@ function stop(reason) {
 class Place {
     seen = new Set();
 
-    constructor(address, time, bytes = []) {
+    /** loads: the new variables in these bytes, with the distance and the number of their bytes */
+    constructor(address, time, bytes = [], loads = []) {
         this.address = address;
         this.time = time;
         this.bytes = new Map(bytes);
+        this.loads = [...loads];
     }
 }
 
@@ -107,7 +114,8 @@ class Twin extends Recorder {
         super(module, decisions);
         this.plain = plain;
         if (!plain) return;
-        this.places = plain.places.map(place => new Place(place.address, place.time, place.bytes));
+        plain.joinStores();
+        this.places = plain.places.map(place => new Place(place.address, place.time, place.bytes, place.loads));
         this.known = [...plain.known, ...plain.path];
     }
 
@@ -149,9 +157,9 @@ class Twin extends Recorder {
         });
     }
 
-    /** The place with this address, and how far it is behind it */
-    find(address) {
-        const here = this.example(address), time = this.apart ? 0 : this.stores.length;
+    /** The place with this address, and how far it is behind it. Nothing that the code writes changes a constant. */
+    find(address, isConstant) {
+        const here = this.example(address), time = this.apart || isConstant ? 0 : this.stores.length;
         for (const place of this.places) {
             const distance = (here - this.example(place.address) + NEAR + ALL) % ALL - NEAR;
             if (place.time === time && distance < NEAR && this.surely(address, place.address.add(distance))) return [place, distance];
@@ -181,8 +189,11 @@ class Twin extends Recorder {
     fetch(address, count) {
         if (isKnown(address)) return super.fetch(address, count);
         const [name, distance] = this.static(address), pointer = [...namesIn(address).intersection(this.elsewhere)][0], variable = this.module.variables.get(name) ?? new Range(0, 0);
+        const isConstant = name !== null && this.module.constants.has(variable.start);
+        // Without a branch, an address can look as if it depends on the data where only one is left.
+        if (isConstant && this.surely(address, BitVecVal(this.example(address), 32))) return super.fetch(this.example(address), count);
         if (!this.plain && this.inside.has(name) && !distance) this.known.push(ULE(address.sub(variable.start), variable.size - count));
-        const [place, start] = this.find(address);
+        const [place, start] = this.find(address, isConstant);
         if (this.plain && this.tables[name] && !place.bytes.size) this.tables[name](simplify(address.sub(variable.start)), count).forEach((part, i) => place.bytes.set(i, part));
         let missing = many(count, i => start + i).filter(i => !place.bytes.has(i));
         // A static variable that has room for this, whatever the inputs are, can't be missed.
@@ -194,8 +205,9 @@ class Twin extends Recorder {
             const end = missing.findIndex((k, i) => k !== missing[0] + i), size = end < 0 ? missing.length : end;
             const value = this.unknown(`${this.plain ? "more" : "load"}${this.places.reduce((sum, place) => sum + place.bytes.size, 0)}`, 8 * size);
             split(value, size).forEach((part, i) => place.bytes.set(missing[i], part));
+            place.loads.push([value, missing[0], size]);
             const contents = this.contents[name ?? pointer];
-            if (contents && size === count) this.known.push(contents(value));
+            if (contents && size === count) this.known.push(contents(value, count));
             missing = missing.slice(size);
         }
         return many(count, i => {
@@ -208,16 +220,31 @@ class Twin extends Recorder {
         if (isKnown(address)) return super.put(address, parts);
         const names = [...namesIn(normal(address)).intersection(this.pointers.union(this.numbersOfPlaces))];
         if (names.length !== 1) throw new Refused("it writes to something unknown");
+        this.addStore(names[0], address, parts);
+    }
+
+    addStore(name, address, parts) {
         // This can replace a part of what it has just written there, or all of it. Then both are one.
-        const [name, before, old] = this.stores.at(-1) ?? [];
-        if (name === names[0] && old.length >= parts.length) {
+        const [last, before, old] = this.stores.at(-1) ?? [];
+        if (name === last && old.length >= parts.length) {
             const distance = (this.example(address) - this.example(before) + ALL) % ALL;
             if (distance + parts.length <= old.length && this.surely(address, before.add(distance))) {
                 this.stores[this.stores.length - 1] = [name, before, old.toSpliced(distance, parts.length, ...parts)];
                 return;
             }
         }
-        this.stores.push([names[0], address, parts]);
+        this.stores.push([name, address, parts]);
+    }
+
+    /** Join what could only be joined with everything that is known at the end. The times of loads count what is left. */
+    joinStores() {
+        const all = this.stores, times = [0];
+        this.stores = [];
+        for (const store of all) {
+            this.addStore(...store);
+            times.push(this.stores.length);
+        }
+        for (const place of this.places) place.time = times[place.time];
     }
 }
 
@@ -236,6 +263,7 @@ function someValues(rules) {
 function results(machine) {
     const places = [...new Set([...machine.written.difference(machine.module.stack)].map(i => i - i % 8))].sort((a, b) => a - b);
     const stores = new Map();
+    machine.joinStores();
     for (const [name, address, parts] of machine.stores) {
         const key = machine.apart ? name : null;
         if (!stores.has(key)) stores.set(key, []);
@@ -274,8 +302,10 @@ function* compare(plain, assembly) {
 
 const byteOf = part => term(join([part]), 8);
 
+const isNear = (machine, place, names) => !namesIn(place.address).isDisjointFrom(names);
+
 /** Values for all variables of two runs, so that all of them have their own place in memory. What overlaps has the same bytes
- * there. */
+ * there. What the code reads with a pointer that it also writes with is near these places. */
 function rehearsal(assembly) {
     const { module } = assembly, rules = [assembly.premises()], streams = [], used = new Map();
     let cell = 0x104000 + random.some(16);
@@ -293,12 +323,41 @@ function rehearsal(assembly) {
             const variable = module.variables.get(name), others = used.get(name) ?? [];
             rules.push(ULE(start.sub(variable.start), variable.size - size), ...others.map(([x, n]) => Or(ULE(start.add(size), x), ULE(x.add(n), start))));
             used.set(name, [...others, [start, size]]);
-        } else {
+        } else if (!isNear(assembly, place, assembly.pointers)) {
             rules.push(start.eq(cell));
             cell += NEAR;
         }
     }
-    return new Map(someValues(rules));
+    const values = new Map(someValues(rules));
+    if (!assembly.apart) followMemory(assembly, values);
+    return values;
+}
+
+/** Changes the values that the code loads with its pointers to those which are there at that time. */
+function followMemory(machine, values) {
+    const memory = new Map(), byte = (value, i) => value >> BigInt(8 * i) & 255n;
+    const valueOf = x => values.get(x) ?? BitVecVal(random.bitsFor(x.name, x.size), x.size);
+    const now = terms => numbers(terms, [...variablesOf(...terms)].map(x => [x, valueOf(x)]));
+    const load = place => {
+        const start = Number(now([place.address])[0]);
+        for (const [load, first, size] of place.loads) {
+            const [variable] = variablesOf(load), [value] = now([variable]);
+            const parts = many(size, i => {
+                const at = start + first + i;
+                if (!memory.has(at)) memory.set(at, byte(BigInt(value), i));
+                return memory.get(at);
+            });
+            values.set(variable, BitVecVal(parts.reduceRight((sum, part) => sum << 8n | part, 0n), 8 * size));
+        }
+    };
+    machine.places.filter(place => isNear(machine, place, machine.streams)).forEach(load);
+    const near = machine.places.filter(place => isNear(machine, place, machine.pointers));
+    for (const [time, store] of [...machine.stores, null].entries()) {
+        near.filter(place => place.time === time).forEach(load);
+        if (!store) break;
+        const [, address, parts] = store, [start, value] = now([address, term(join(parts), 8 * parts.length)]);
+        parts.forEach((_, i) => memory.set(Number(start) + i, byte(BigInt(value), i)));
+    }
 }
 
 /** A run with these numbers for replay.mjs */
@@ -308,13 +367,17 @@ function recorded(machine, subject, values) {
     const later = x => terms.push(term(x, 32)) - 1;
     const pair = (address, part) => [later(address), later(ZeroExt(24, byteOf(part)))];
     const before = [...machine.given.union(machine.wanted).difference(module.constants).difference(module.stack)].map(i => pair(i, machine.atFirst(i)));
-    for (const place of machine.places) for (const [i, part] of place.bytes) before.push(pair(place.address.add(i), part));
+    // What the code itself has written before isn't there at first.
+    const stores = machine.stores.map(([, address, parts]) => [later(address), parts.length]);
+    const loaded = machine.places.flatMap(place => [...place.bytes].map(([i, part]) => [pair(place.address.add(i), part), place.time]));
     const after = [...machine.written.difference(module.stack)].map(i => pair(i, machine.memory.get(i)));
     for (const [, address, parts] of machine.stores) after.push(...parts.map((part, i) => pair(address.add(i), part)));
     const own = given.map(later), returned = machine.returned === null ? null : later(machine.returned);
     // What has no rules can be anything, but the same for both versions.
     const others = [...variablesOf(...terms)].filter(x => !values.has(x)).map(x => [x, BitVecVal(random.bitsFor(x.name, x.size), x.size)]);
-    const found = numbers(terms, [...values, ...others]).map(Number), both = pairs => pairs.map(([i, k]) => [found[i], found[k]]);
+    const found = numbers(terms, [...values, ...others]).map(Number), both = pairs => [...new Map(pairs.map(([i, k]) => [found[i], found[k]]))];
+    const isWritten = ([[at], time]) => !machine.apart && stores.slice(0, time).some(([start, size]) => found[at] >= found[start] && found[at] < found[start] + size);
+    before.push(...loaded.filter(byte => !isWritten(byte)).map(([pair]) => pair));
     return {
         subject, name, arguments: own.map(i => found[i]), stack: [module.stack.start, module.stack.end], before: both(before), after: both(after),
         returned: returned === null ? null : found[returned],
@@ -390,24 +453,66 @@ pair("IN_ZLIB", TABLES.flatMap(([, , most], table) => many(most, bits => [table,
     return [table, bits];
 });
 
+/* What the tables contain, see TOKEN_RIGHT, LITLEN_RIGHT and DISTANCE_FIRST there */
+const field = (x, start, bits) => LShR(x, start).and((1n << BigInt(bits)) - 1n), isLess = (x, limit) => ULE(x, limit);
+const flag = (x, bit) => field(x, bit, 1).eq(1), none = (x, bit) => field(x, bit, 1).eq(0);
+const usualToken = x => And(none(x, 6), isLess(field(x, 0, 6), 24), field(x, 8, 5).ne(0), Or(flag(x, 7), LShR(x, 48).ne(0)));
+
 pair("IN_ZLIB", [[0], [1]], function token_step(m, more) {
+    m.contents = { tokens: (x, bytes) => bytes === 8 ? usualToken(x) : BoolVal(true) };
     m.write(IN, [m.unknown("bits", 64), m.unknown("have", 64)], 64);
     m.write(IN + 24, [m.unknown("in", 32), pointer(m, "out")], 32);
     return [IN, more];
 });
 
-// One round of read_tokens(), which has four tokens. The usual ones have a length. Others leave the round for C code.
-pair("IN_ZLIB", [[]], function token_loop(m) {
-    m.contents = { tokens: x => And(x.and(1 << 6).eq(0), x.shr(8).and(31).ne(0)) };
+const lengthAlone = (least, most) => x => And(flag(x, 6), isLess(field(x, 0, 6), 16), isLess(BitVecVal(least, 64), LShR(x, 48)), isLess(LShR(x, 48).add(field(x, 16, 16)), most));
+// Rare tokens, and which distances follow
+const rareTokens = {
+    // The codeword goes on in the second table, or it's the end of the block, or none.
+    long: [x => And(flag(x, 6), LShR(x, 48).eq(0), field(x, 8, 2).eq(2), isLess(field(x, 32, 5), 4), isLess(field(x, 16, 16), 294 - 16)), "none"],
+    other: [x => And(flag(x, 6), LShR(x, 48).eq(0), field(x, 8, 2).ne(2), isLess(field(x, 0, 6), 11)), "none"],
+    // A length alone, up to the copy
+    length: [lengthAlone(3, 258), "none"],
+    // And the copies: short ones, and up to six passes of both loops for long ones. All others are repetitions.
+    short: [lengthAlone(3, 32), "any"],
+    far: [lengthAlone(33, 258), "far"],
+    near: [lengthAlone(33, 100), "near"],
+};
+const distances = {
+    none: x => flag(x, 7),
+    any: x => And(field(x, 13, 15).ne(0), isLess(field(x, 28, 4), 13)),
+    far: x => And(isLess(BitVecVal(16, 32), field(x, 13, 15)), isLess(field(x, 28, 4), 13)),
+    near: x => And(field(x, 13, 15).ne(0), isLess(field(x, 13, 15), 15), isLess(field(x, 28, 4), 2)),
+};
+const distanceRight = (x, most, kind) => And(none(x, 6), isLess(field(x, 0, 6), most), distances[kind](x));
+const contentsFor = kind => ({
+    // The places of a pick() are less than 16.
+    repeated: x => x.and(0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0n).eq(0),
+    litlen_more: x => And(none(x, 6), isLess(field(x, 0, 6), 11), Or(flag(x, 31), flag(x, 7), And(isLess(BitVecVal(3, 32), LShR(x, 18)), isLess(LShR(x, 18).add(field(x, 13, 5)), 258)))),
+    distance_table: x => Or(distanceRight(x, 21, kind), And(flag(x, 6), field(x, 0, 6).eq(8), isLess(field(x, 8, 5), 7), isLess(LShR(x, 16), 146 - 128))),
+    distance_more: x => distanceRight(x, 20, kind),
+    steps: x => And(isLess(BitVecVal(9, 8), x), isLess(x, 16)),
+});
+
+// One round of read_tokens() or read_first_tokens(), which has four tokens. The usual ones have a length. A rare one ends
+// the round. It is in this place, or there is none. What follows is the same code for each place. Behind two single bytes,
+// there can be another round.
+const TOKENS = [0, 1].flatMap(first => [...["short", "far", "near"].map(kind => [first, 0, kind, 1, 0]), [first, 1, "long", 3, 0], [first, 0, "other", 1, 1],
+    ...many(4, place => [first, place, "length", 1, 0]), [first, 4, "length", 1, 0], [first, 4, "length", 0, 0]]);
+pair("IN_ZLIB", TOKENS, function token_loop(m, first, place, kind, more, isKept) {
+    const [rare, distances] = rareTokens[kind];
+    let count = 0;
+    m.contents = { ...contentsFor(distances), // A vector of its bytes isn't a look-up.
+        tokens: (x, bytes) => bytes === 8 ? (count++ === place ? rare : usualToken)(x) : BoolVal(true) };
     m.streams = new Set(["in"]);
-    const out = pointer(m, "out"), used = m.unknown("used", 3);
-    // There is memory behind it.
-    m.known.push(ULE(out, ALL - 4 * 32));
+    // Here the output goes on. There is memory behind it.
+    const out = pointer(m, "out"), used = m.unknown("used", 3), done = m.unknown("done", 32), most = 1 << 28;
+    m.known.push(ULE(done, most), ULE(done.add(FIRST), out), ULE(out, ALL - 1024));
     // The input is an object in memory, and the limit is a place in it.
-    const start = m.unknown("in", 32), limit = m.unknown("limit", 32), most = 1 << 28;
+    const start = m.unknown("in", 32), limit = m.unknown("limit", 32);
     m.known.push(UGE(start, FIRST), ULE(start, ALL - most - 64), ULE(limit, most));
     m.write(IN + 24, [start, out, ZeroExt(29, used)], 32);
-    return [IN, limit];
+    return [IN, limit, done, m.unknown("last", 32), first, more, isKept];
 });
 
 /* ---- jpeg-lanes.h ---- */
@@ -580,7 +685,7 @@ async function main([directory]) {
         }
     }
     for (const [name, count] of same) console.log(`${name}: ${count} results are the same`);
-    for (const [name, others] of Map.groupBy(unseen(ways), ([name]) => name)) {
+    for (const [name, others] of Map.groupBy(unseen(ways).filter(([name, , subject]) => !(subject.endsWith("_C") && MORE_IN_C.includes(name))), ([name]) => name)) {
         if (others.length <= (PARTLY[name] ?? 0)) continue;
         for (const [, way] of others) console.log(`${name}: nothing goes where this is ${way}`.slice(0, 300));
         failed = true;

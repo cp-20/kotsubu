@@ -2,18 +2,18 @@
 // sources. In a reader, prove.mjs has to refuse this function because a promise isn't kept. In the program that says what is
 // right (vp8.h, vp8-modes.h and vp8-header.h), Lean has to refuse that it is the one of the definition.
 // That only means something if the same check accepts everything without a mistake. So each run begins with that.
-//     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [WORDS...]
-// --lean takes the mistakes in the program, and WORDS only those with any of these words in their description.
+//     node native/proofs/memory/planted.mjs [--lean | --deflate] [--shard 1/4] [WORDS...]
+// --lean takes the mistakes in the program, --deflate those in the reader for deflate data, and WORDS only those with any of these words in their description.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
-const { values: { shard, lean }, positionals: words } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" }, lean: { type: "boolean" } } });
+const { values: { shard, lean, deflate }, positionals: words } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" }, lean: { type: "boolean" }, deflate: { type: "boolean" } } });
 
 // What is wrong, the file, the function, and the code before and after
-const levels = "vp8/levels.c", inReader = [
+const inReader = [
     ["no part of a macroblock gets changes", "vp8/tokens.h", "read_quickly", "*parts = parts_of(*found, spread);", "*parts = 0;"],
     ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "	const Bools start = *b;\n", "	const Bools start = *b;\n	if (x >= 0)\n		return 0;\n"],
     ["changes stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			memset(&d->changes, 0, sizeof(d->changes));\n", ""],
@@ -34,6 +34,38 @@ const levels = "vp8/levels.c", inReader = [
     ["the modes are those of the first macroblock", "vp8/decoder.c", "next_macroblock", "const Modes m = above->next;", "const Modes m = d->above[0].next;"],
     ["the segment is ignored", "vp8/decoder.c", "next_macroblock", "segment = m.segment & 3;", "segment = 0;"],
     ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!next_macroblock(d, &b, x))", "		if (x < d->across - 1 && !next_macroblock(d, &b, x))"],
+];
+const inDeflate = [
+    ["one extra bit of a long length less", "zlib-reader.c", "long_length", "& (symbol >> 13 & 31));\n}", "& (symbol >> 13 & 15));\n}"],
+    ["a wrong smallest length", "zlib-reader.c", "long_length", "	return (symbol >> 18) + (", "	return (symbol >> 18) + 1 + ("],
+    ["one extra bit of a distance less", "zlib-reader.c", "next_distance", "& ((1u << (symbol >> 28)) - 1));\n	return 1;", "& ((1u << (symbol >> 28)) - 1) >> 1);\n	return 1;"],
+    ["a match from one byte further back", "zlib-reader.c", "read_rare", "	copy(out, distance, length FOR_PROOFS(buffer) FOR_PROOFS(to));\n	*next", "	copy(out, distance - (distance > 1), length FOR_PROOFS(buffer) FOR_PROOFS(to));\n	*next"],
+    ["a distance with one bit too many", "zlib-reader.c", "next_distance", "*n = DISTANCE_BITS + (symbol & 63);", "*n = DISTANCE_BITS + (symbol & 63) + 1;"],
+    ["a token's match from one byte further back", "zlib-reader.c", "use_token", "(unsigned) (entry >> 48) + EXTRA_OF(entry);\n	put_token", "(unsigned) (entry >> 48) + 1 + EXTRA_OF(entry);\n	put_token"],
+    ["a check that lets matches start in front of the buffer", "zlib-reader.c", "use_token", "> (size_t) (out - buffer)))\n#if", "> (size_t) (out - buffer) + 1))\n#if"],
+    ["the last literal of a row is missing", "zlib-reader.c", "put_symbols", "i < end && litlen_symbol[i] < LITERALS; i++)", "i < end - 1 && litlen_symbol[i] < LITERALS; i++)"],
+    ["tokens for matches that overlap", "zlib-reader.c", "put_matches", "if (length <= distance)", "if (length <= distance + 1)"],
+    ["a length without its extra bits", "zlib-reader.c", "put_length", "token(RARE, bits, entry & 31, entry >> 18, 0)", "token(RARE, bits, 0, entry >> 18, 0)"],
+    ["a second table that starts one entry too late", "zlib-reader.c", "distance_enter", "LINK(p->start, bits); \\\n", "LINK(p->start + 1, bits); \\\n"],
+    ["the last symbol of a second table is missing", "zlib-reader.c", "distance_second", "i < name##_end[MAX_BITS]; i++) \\\n", "i < name##_end[MAX_BITS] - 1; i++) \\\n"],
+    ["steps that aren't a multiple of the distance", "zlib-reader.c", "copy_near", "{ 0, 16, 16, 15, 16, 15, 12, 14,", "{ 0, 16, 16, 16, 16, 15, 12, 14,"],
+    ["the second half of a copy from the wrong place", "zlib-reader.c", "copy_short", "load_16(from, near ? distance : 16)", "load_16(from, near ? 0 : 16)"],
+    ["a gap between two vectors", "zlib-reader.c", "copy_64", "copy_32(out + 32, in + 32 FOR", "copy_32(out + 33, in + 33 FOR"],
+    ["a run that is one longer", "zlib-reader.c", "read_size", "run = (entry >> 20 & 15) + (", "run = (entry >> 20 & 15) + 1 + ("],
+    ["a repeated length that is the one before the last", "zlib-reader.c", "read_size", "sizes[i - 1] : 0", "sizes[i > 1 ? i - 2 : 0] : 0"],
+    ["the wrong order of the lengths", "zlib-reader.c", "read_order", "{ 16, 17, 18, 0, 8, 7,", "{ 16, 17, 18, 0, 7, 8,"],
+    ["a distance code with one symbol more", "zlib-reader.c", "read_lengths", "distant = 1 + TAKE(5)", "distant = 2 + TAKE(5)"],
+    ["a wrong fixed length", "zlib-reader.c", "fixed_sizes", "memset(sizes + 144, 9, 112)", "memset(sizes + 144, 9, 111)"],
+    ["a wrong length near the end", "zlib-reader.c", "read_symbol", "(entry >> 18) + (bits & (entry >> 13 & 31))", "(entry >> 18) + (bits & (entry >> 13 & 15))"],
+    ["a block that ends the stream too early", "zlib-reader.c", "read_symbol", "z->state = z->last ? DONE : BLOCK;\n	else if (symbol >= 286)", "z->state = DONE;\n	else if (symbol >= 286)"],
+    ["one codeword of each row is missing", "zlib-reader.c", "find_symbol", "if (code - first < count)", "if (code - first + 1 < count)"],
+    ["one byte too many", "zlib-reader.c", "read_stored", "	*done += n;\n	z->stored", "	*done += n + 1;\n	z->stored"],
+    ["the wrong bytes", "zlib-reader.c", "read_stored", "memcpy(buffer + *done, in, n)", "memcpy(buffer + *done, in + (n > 1), n)"],
+    ["the rest starts one byte too late", "zlib-reader.c", "keep_rest", "keep_from_part(z->kept, part + z->at, n)", "keep_from_part(z->kept, part + z->at - (z->at > 0), n)"],
+    ["the next part starts one byte too early", "zlib-reader.c", "next_part", "memcpy(z->kept + left, part, n)", "memcpy(z->kept + left - 1, part, n)"],
+    ["the start of a part is read twice", "zlib-reader.c", "read_stream", "z->at -= z->seam;", "z->at -= z->seam - (z->at > z->seam);"],
+    ["a symbol that isn't complete counts", "zlib-reader.c", "read_carefully", "if (z->at + (z->used > 0) <= z->end && (ok", "if (z->at <= z->end && (ok"],
+    ["the wrong symbol", "zlib-reader.c", "place_symbol", "symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k;", "symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k / 2 * 2;"],
 ];
 // The same with the module of Lean that has to refuse it
 const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", inProgram = [
@@ -62,7 +94,7 @@ const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", head
     ["the last partition can be empty", header, "Spec.Vp8SameHeader", "if (i == said_parts.last && !n)", "if (i == said_parts.last + 1 && !n)"],
     ["a hidden frame is accepted", header, "Spec.Vp8SameHeader", "((p)[0] & 25) != 16", "((p)[0] & 9) != 0"],
 ];
-const mistakes = (lean ? inProgram : inReader).filter(([what]) => !words.length || words.some(w => what.includes(w)));
+const mistakes = (lean ? inProgram : deflate ? inDeflate : inReader).filter(([what]) => !words.length || words.some(w => what.includes(w)));
 
 /** Whether prove.mjs accepts all of these functions, or refuses the first one and why, or else everything that it says. A program that doesn't
     compile, a crash or too little time say nothing about the promise. */
@@ -70,8 +102,8 @@ function promises(folder, names, ...more) {
     const [name] = names;
     const { stdout, stderr, status } = spawnSync("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", "--limit", "900", ...more, ...names],
         { encoding: "utf8", env: { ...process.env, BUILD_DIR: build } }), all = stdout + stderr;
-    const [, reasons] = all.match(new RegExp(`FAILED ${name} \\(${levels}\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
-    return { accepted: !status && names.every(n => all.includes(`proven ${n} (${levels})`)), refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
+    const [, reasons] = all.match(new RegExp(`FAILED ${name} \\(${unit}\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
+    return { accepted: !status && names.every(n => all.includes(`proven ${n} (${unit})`)), refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
 }
 
 /** The same with Lean. The mistake has to be in a proof, and not in the translation. */
@@ -105,7 +137,7 @@ function checked(names, [what, file, , from, to] = ["no mistake"]) {
     }
 }
 
-const [part, parts] = shard.split("/").map(Number), chosen = mistakes.filter((_, i) => i % parts === part - 1);
+const [part, parts] = shard.split("/").map(Number), unit = deflate ? "zlib-reader.c" : "vp8/levels.c", chosen = mistakes.filter((_, i) => i % parts === part - 1);
 if (!chosen.length) throw new Error("There is no such mistake.");
 mkdirSync(build, { recursive: true });
 const right = checked([...new Set(chosen.map(([, , name]) => name))]);
