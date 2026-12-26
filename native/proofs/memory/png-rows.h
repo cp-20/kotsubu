@@ -151,6 +151,8 @@ png_next_slot(const PngReader *r)
 #define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
 #define PNG_OFFSET(r, n) PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last)
 #define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
+/* Reserve both places before looking for the second filter. */
+#define PNG_BATCH_SIZE(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 2 * (r)->stride ? 2 : 1)
 
 /* Any byte outside the two write ranges keeps its value. PNG slots
  * include their vector padding. On a plain canvas the next row is
