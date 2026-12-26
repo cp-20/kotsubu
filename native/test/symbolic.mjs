@@ -346,12 +346,20 @@ export function oneOf(value, end, a, b) {
     return value;
 }
 
+let keepsLimits = false;
+
+/** Whether smallerOf() says how large its result can be. join() leaves zeros out because of that, and z3 has to compare to find
+ * them again. That is too hard for it in the products of svg_row(), so only the proofs in KEEP_LIMITS do this. */
+export function keepLimits(on) {
+    keepsLimits = on;
+}
+
 /** The smaller one of two numbers without signs */
 export function smallerOf(a, b) {
     [a, b] = ordered(a, b);
     const value = If(ULT(a, b), a, b);
     // The general rules only know that it is one of them.
-    BOUNDS.set(value, lower(most(a), most(b)));
+    if (keepsLimits) BOUNDS.set(value, lower(most(a), most(b)));
     return value;
 }
 

@@ -10,8 +10,8 @@ import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Unclear, floatValue } from "./reals.mjs";
 import {
-    FLOATS, Machine, Module, Stuck, absolute, add, alwaysSet, clamp, exactMost, exactSpan, extended, fits, flag, higher, join, least, lower, lowest, most, multiply, oneOf, run,
-    settable, smallerOf, span, split, subtract, term as termOf, truth,
+    FLOATS, Machine, Module, Stuck, absolute, add, alwaysSet, clamp, exactMost, exactSpan, extended, fits, flag, higher, join, keepLimits, least, lower, lowest, most, multiply,
+    oneOf, run, settable, smallerOf, span, split, subtract, term as termOf, truth,
 } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, FPVal, If, LShR, Op, Product, RNE, RotateLeft, SRem, SignExt, Solver, Sum, UDiv, ULE, ULT, ZeroExt, fpSignedToFP, isTrue,
@@ -343,6 +343,7 @@ function checked(count) {
 /** How often each rule was right, and how often z3 had no answer */
 export function work(number) {
     random.seed(`terms ${number}`);
+    keepLimits(true);
     const counts = {};
     try {
         for (let i = 0; i < 100; i++) checked(name => counts[name] = (counts[name] ?? 0) + 1);
@@ -353,8 +354,16 @@ export function work(number) {
     return { counts };
 }
 
+/** A limited byte has a zero byte behind it. That has to be a part of the term unless a proof wants to know limits, because
+ * z3 would need very long to find it out in a product. */
+function checkZeros() {
+    const byte = split(smallerOf(BitVec("x", 32), BitVecVal(255, 32)), 4)[0], both = join([byte, 0]);
+    if (simplify(Extract(15, 8, both)).value !== 0n) stop(`${both} doesn't show that its upper half is zero`);
+}
+
 async function main() {
     checkMistakes();
+    checkZeros();
     checkTables();
     checkWays();
     checkChoices();

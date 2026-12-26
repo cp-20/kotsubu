@@ -35,13 +35,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join as path } from "node:path";
 import { receiveMessageOnPort } from "node:worker_threads";
 import { FAULTS, UNSEEN } from "./faults.mjs";
-import { ABOVE, IN, LAST, MORE, OUT, PROOFS, RELIES } from "./formulas.mjs";
+import { ABOVE, IN, KEEP_LIMITS, LAST, MORE, OUT, PROOFS, RELIES } from "./formulas.mjs";
 import { KNOWN } from "./instructions.mjs";
 import { NEVER } from "./never.mjs";
 import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
-import { Machine, Module, Stuck, isKnown, join, most, run, setRange, span, split, term } from "./symbolic.mjs";
+import { Machine, Module, Stuck, isKnown, join, keepLimits, most, run, setRange, span, split, term } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Const, FreshConst, If, Not, Op, Solver, ULE, VERSION, cache, forget, isTerm, isTrue, onlyBits, simplify, substitute,
 } from "./z3.mjs";
@@ -604,6 +604,7 @@ export function work({ kind, number }, folder) {
     const { title, subject, name, f, values } = (kind === "fault" ? FAULTS : PROOFS)[number];
     random.seed(title);
     forget();
+    keepLimits(KEEP_LIMITS.has(f.name));
     const module = moduleOf(subject), start = process.threadCpuUsage();
     try {
         // Nothing leads to a way without an example.

@@ -36,6 +36,9 @@ export const casesOf = (subject, cases, f, name = f.name) => cases.map(values =>
 
 export const RELIES = [];
 
+/** Proofs that need to know how large the smaller one of two numbers can be, see keepLimits() in symbolic.mjs */
+export const KEEP_LIMITS = new Set(["lossy_submode"]);
+
 /** Run a function for each case. It gets what it needs to execute a function of the subject. It yields pairs of results
  * and formulas, or conditions. There can be relies() in front of it. */
 function proof(subject, cases, ...rest) {
