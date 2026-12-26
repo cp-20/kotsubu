@@ -163,7 +163,10 @@ PROMISE(
 /* 9.1: the size of the first partition, or -1 if this isn't a key frame of this size */
 static int
 first_part(const uint8_t *data, size_t size, int w, int h)
-PROMISE(needs(size <= 1 << 28 && object(data, size)) writes() gives(returned >= -1 && (returned < 0 || (size >= 10 && returned <= size - 10))))
+PROMISE(
+	needs(size <= 1 << 28 && object(data, size)) writes() gives(returned >= -1 && (returned < 0 || (size >= 10 && returned <= size - 10)))
+	VP8_WORD_MEANS(needs(VP8_FILE(data, size, w, h)) gives(returned == VP8_FIRST_PART(data, size, w, h)))
+)
 {
 	if (size < 10)
 		return -1;

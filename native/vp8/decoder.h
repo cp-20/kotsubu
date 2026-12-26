@@ -1,6 +1,9 @@
 /* Reads the pictures in lossy WebP files. They are key frames of VP8, RFC 6386. */
 #pragma once
 #include "state.h"
+#ifdef VP8_MODES_SAYS
+#include "../proofs/memory/vp8-header.h"
+#endif
 
 /* In promises: the sizes of a decoder. Its rows are 16 times as many samples. */
 #define VP8_READER_SIZES(d) ((d)->across >= 1 && (d)->across <= 1 << 10 && (d)->down >= 1 && (d)->down <= 1 << 10 && \
