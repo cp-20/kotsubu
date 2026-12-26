@@ -1913,15 +1913,14 @@ proof("DECODER", [[0], [1]], function* lossy_decoded(execute, one) {
 });
 
 // Section 12.2 again. Here, colors are 16 bytes behind brightness in each structure, where v follows u. Its blocks are behind
-// those of u. The changes are what the inverse transform gives, a number with 16 bits divided by 8. They are zero again
-// afterwards.
+// those of u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
 proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) => above && left || mode === 0 && !changed),
     function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
         const prepare = m => {
             m.above = samples(m, "above", IN, 32);
             m.left = samples(m, "left", ABOVE, 32);
             m.corner = samples(m, "corner", MORE, 3);
-            m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 13 }) : [];
+            m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 14 }) : [];
             return [IN, ABOVE, MORE, OUT, changed ? LAST : 0, colors, mode, hasAbove, hasLeft];
         };
         const [size, n] = colors ? [8, 2] : [16, 4];
@@ -1945,24 +1944,27 @@ proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) =>
     });
 
 // Section 14: levels times their steps, and the inverse transform. What is known about a block takes two bits: 1 if only the
-// first level can be something else than zero. Changes beyond 4095 make a pixel 0 or 255, however large they are.
+// first level can be something else than zero. Changes beyond 4095 make a pixel 0 or 255, however large they are. Those of a
+// single level can be 4096.
 proof("DECODER", [[[[0, 2]], 0], [[[0, 1]], 0], [[[3, 2], [5, 1], [11, 1], [14, 2]], 0], [[[1, 1], [15, 2]], 0], [[[2, 2], [16, 1], [23, 2]], 1]],
     function* lossy_changes(execute, kinds, color) {
-        const steps = [6, 9], count = color ? 32 : 16;
+        const count = color ? 32 : 16;
         const prepare = m => {
+            m.known = Object.fromEntries(kinds);
+            m.steps = [m.unknown("first", 16), m.unknown("others", 16)];
             m.blocks = many(count, () => Array(16).fill(BitVecVal(0, 16)));
             for (const [i, kind] of kinds) {
-                const known = kind === 1 ? samples(m, `c${i}_`, IN + 32 * i, 1, 16, { used: 12 }) : samples(m, `c${i}_`, IN + 32 * i, 16, 16);
+                const known = kind === 1 ? samples(m, `c${i}_`, IN + 32 * i, 1, 16) : samples(m, `c${i}_`, IN + 32 * i, 16, 16);
                 m.blocks[i].splice(0, known.length, ...known);
             }
             m.write(IN, m.blocks.flat(), 16);
             const found = kinds.reduce((all, [i, kind]) => all | BigInt(kind) << BigInt(2 * i), 0n);
-            return [IN, Number(found & 0xffffffffn), Number(found >> 32n), ...steps];
+            return [IN, Number(found & 0xffffffffn), Number(found >> 32n), ...m.steps.map(x => ZeroExt(16, x))];
         };
         for (const m of execute(prepare)) {
             for (const [i, block] of m.blocks.entries()) {
-                const rows = eighths(unpaired(block.map((x, k) => x.mul(steps[k ? 1 : 0])))), out = m.read(IN + 32 * i, 16, 16);
-                yield* inBlock.map(([y, x]) => [out[4 * x + y], low16(short(rows[y][x]).shr(3))]);
+                const rows = eighths(unpaired(block.map((x, k) => x.mul(m.steps[k ? 1 : 0])))), known = m.known[i], out = m.read(IN + 32 * i, 16, 16);
+                yield* inBlock.map(([y, x]) => [out[4 * x + y], low16((known === 1 ? rows[y][x] : short(rows[y][x])).shr(3))]);
             }
         }
     });
