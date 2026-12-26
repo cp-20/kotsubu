@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, predicted } from "./writers/tiff.mjs";
+import { extra, predicted, privateTags } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -76,4 +76,6 @@ await compare("palettes with opacity", palettes);
 const otherExtras = [1, 2, 3].flatMap(color => [false, true].flatMap(planar => many(16,
     i => extra(random, color, planar, color === 3 ? one([4, 8]) : 8, i % 8 + 1, i < 8 ? 1 : 2))));
 await compare("files with other samples before opacity", otherExtras);
+const directories = [false, true].flatMap(big => [4084, 4085, 8192].map(n => privateTags(random, big, n)));
+await compare("files with many private tags", directories, { ffmpeg: programs.ffmpeg });
 finish();

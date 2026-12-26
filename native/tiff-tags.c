@@ -4,7 +4,8 @@
 #include <math.h>
 #include <string.h>
 
-enum { MOST_TAGS = 4096 };
+/* In a classic TIFF directory the count has two bytes (section 2). Only known tags take space here. */
+enum { MOST_TAGS = UINT16_MAX };
 
 enum { BYTE = 1, ASCII, SHORT, LONG, RATIONAL, SBYTE, UNDEFINED, SSHORT, SLONG, SRATIONAL, FLOAT, DOUBLE, IFD, LONG8 = 16, SLONG8, IFD8 };
 

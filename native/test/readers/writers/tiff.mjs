@@ -68,6 +68,15 @@ export function predicted({ some, between }, bits, tiled) {
     return { file: file(true), plain: file(false), known, w, h, format: "tiff", kind: `${bits} bits with horizontal differences in ${tiled ? "tiles" : "strips"}` };
 }
 
+// Section 2 gives the directory a two-byte count. Private tags needn't describe the pixels.
+export function privateTags({ between, noise }, big, count) {
+    const w = between(2, 15), h = between(2, 8), gray = noise(w * h);
+    const tags = { 256: w, 257: h, 258: 8, 259: 1, 262: 1, 277: 1, 278: h };
+    for (let i = 0; i < count; i++) tags[0xd000 + i] = i;
+    const known = Array.from(gray, v => [v, v, v, 255]);
+    return { file: tiff([gray], tags, big), known, w, h, format: "tiff", kind: `${count} private tags` };
+}
+
 // Section 8: each extra sample has its own meaning. An opacity can follow an unused sample.
 export function extra({ some, between }, colors, planar, bits, orientation, skip) {
     const w = between(1, 41), h = between(2, 22), rows = between(1, h - 1), count = 1 << bits, mask = count - 1;
