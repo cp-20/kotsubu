@@ -912,6 +912,31 @@ damage(File *f)
 		f->data[some(2) ? some(f->size) : some(smaller(f->size, 500))] = some(256);
 }
 
+/* libtiff does not read these gray pictures. Compare with the JPEG samples after
+ * quantization, including the last partial block. Each strip starts on a block row. */
+static Picture
+gray_jpeg(const OldJpeg *o, const uint8_t *pixels)
+{
+	File f = old_jpeg_rows(o, pixels, o->h, 0);
+	struct jpeg_decompress_struct c;
+	struct jpeg_error_mgr errors;
+	c.err = jpeg_std_error(&errors);
+	jpeg_create_decompress(&c);
+	jpeg_mem_src(&c, f.data, f.size);
+	jpeg_read_header(&c, TRUE);
+	c.out_color_space = JCS_EXT_BGRA;
+	jpeg_start_decompress(&c);
+	Picture p = { .w = o->w, .h = o->h, .pixels = malloc(4 * o->w * o->h) };
+	while (c.output_scanline < c.output_height) {
+		JSAMPROW row = p.pixels + 4 * o->w * c.output_scanline;
+		jpeg_read_scanlines(&c, &row, 1);
+	}
+	jpeg_finish_decompress(&c);
+	jpeg_destroy_decompress(&c);
+	free(f.data);
+	return p;
+}
+
 /* Old JPEG files with a smooth picture, whose colors the library doesn't interpolate */
 static void
 check_old_jpeg(void)
@@ -931,11 +956,11 @@ check_old_jpeg(void)
 		pixels[i] = 128 + 60 * sinf((k ? x + y : x - y) * slope[k] / 8);
 	}
 	File f = write_old_jpeg(&o, pixels);
-	Picture here = ours(&f), there = reference(&f);
+	Picture here = ours(&f), there = o.samples == 1 ? gray_jpeg(&o, pixels) : reference(&f);
 	char name[200];
 	snprintf(name, sizeof(name), "old JPEG file %dx%d samples %d shared %dx%d quality %d strip %d way %d coefficients %d", o.w, o.h, o.samples,
 		o.across, o.down, o.quality, o.strip_h, o.way, o.coefficients);
-	if (there.status && o.samples > 1)
+	if (there.status)
 		fail("%d of the library, and %d here for this %s", there.status, here.status, name);
 	else if (here.status)
 		fail("%d for this %s", here.status, name);
@@ -943,14 +968,13 @@ check_old_jpeg(void)
 		double sum = 0;
 		int most = 0;
 		for (int i = 0; i < 4 * o.w * o.h; i++) {
-			/* It can't read those without colors, but they are easy. */
-			const int d = abs(here.pixels[i] - (o.samples > 1 ? there.pixels[i] : i % 4 < 3 ? pixels[i / 4] : 255));
+			const int d = abs(here.pixels[i] - there.pixels[i]);
 			sum += d;
 			most = d > most ? d : most;
 		}
 		sum /= 4. * o.w * o.h;
 		old_files++;
-		if (sum > 1.5 || most > 40)
+		if (sum > 1.5 || most > (o.samples == 1 ? 1 : 40))
 			fail("%.2f, up to %d away for this %s", sum, most, name);
 	}
 	free(here.pixels);
