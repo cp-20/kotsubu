@@ -1,6 +1,7 @@
 import Spec.Limits
 import Spec.Strict
 import Spec.Pieces
+import Spec.JpegPlaces
 import Spec.LzwPlaces
 import Spec.Vp8Places
 import Spec.GifPlaces
@@ -33,7 +34,11 @@ prints what it knows after the levels of a macroblock, for native/test/readers/v
 
 prints what a decoder knows about a GIF file after each block, and about this byte of the
 data of each image, and this pixel. If the file is valid, all pixels are compared with the
-definition. This is for native/test/readers/gif.mjs. -/
+definition. This is for native/test/readers/gif.mjs.
+
+    lake exe show --squares FILE...
+
+prints what a reader knows after each code of a JPEG square, for native/test/readers/squares.mjs. -/
 
 open Kotsubu.Spec
 
@@ -197,6 +202,25 @@ partial def showPlaces (x y byte : Nat) (f : File) : IO Unit := do
     IO.println s!"valid {m.steps.length}"
   IO.println ""
 
+/-- A file with two codes as in a JPEG file, two bytes for the first level of the square before and for a
+    level, and the bits of a square -/
+partial def showSquare (file : File) : IO Unit := do
+  let code (i : Nat) : Jpeg.Code × Nat :=
+    let counts := (List.range 16).map fun n => (file.get! (i + n)).toNat
+    let stop := i + 16 + counts.sum
+    ({ counts, values := (file.extract (i + 16) stop).data.map (·.toNat) }, stop)
+  let (dc, i) := code 0
+  let (ac, i) := code i
+  let level := 1 + (file.get! (i + 1)).toNat % 63
+  let data := file.extract (i + 2) file.size
+  let rec go (s : Jpeg.Places.State) : IO Unit := do
+    if s.status = .wrong then IO.println "wrong"
+    else
+      IO.println s!"{if s.status = .running then 0 else 1} {s.bit} {s.k} {s.levels 0} {s.levels level}"
+      if s.status = .running then go (Jpeg.Places.step ac data s)
+  go (Jpeg.Places.begin dc data (16 * (file.get! i).toNat - 2048) 0)
+  IO.println ""
+
 def main (words : List String) : IO Unit := do
   if let "--lzw" :: names := words then
     return ← names.forM fun name => do showCodes (← IO.FS.readBinFile name)
@@ -204,6 +228,8 @@ def main (words : List String) : IO Unit := do
     return ← names.forM fun name => do showLevels (← IO.FS.readBinFile name)
   if let "--gif" :: x :: y :: byte :: names := words then
     return ← names.forM fun name => do showPlaces x.toNat! y.toNat! byte.toNat! (← IO.FS.readBinFile name)
+  if let "--squares" :: names := words then
+    return ← names.forM fun name => do showSquare (← IO.FS.readBinFile name)
   let (say, names) : (File → Text) × List String := match words with
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
