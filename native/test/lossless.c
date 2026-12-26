@@ -221,19 +221,29 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 static void
 check_alpha_gradients(int count)
 {
-	for (int i = 0; i < count; i++) {
-		const int w = i < 3 ? 256 : i == 3 ? 321 : 1 + some(650);
-		const int h = i < 3 ? 256 : i == 3 ? 193 : 1 + some(650);
-		const int dx = some(8), dy = some(8), slope = 1 + some(24);
+	/* One pixel below and above a group of 2^18, then four groups
+	 * with and without enough dither to run out of room for matches. */
+	typedef struct { int w, h, dx, dy, step, offset, dither, most; } Slope;
+	static const Slope examples[] = {
+		{ 256, 256, 1, 0, 1, 0, 0, 128 }, { 256, 256, 0, 1, 1, 0, 0, 128 },
+		{ 256, 256, 1, 1, 2, 0, 0, 128 }, { 321, 193, 11, 20, 32, 48, 0, 512 },
+		{ 511, 513, 1, 1, 2, 0, 0, 1024 }, { 512, 512, 1, 1, 4, 0, 0, 1024 },
+		{ 481, 545, 1, 1, 4, 0, 0, 1024 }, { 1024, 1024, 3, 2, 9, 0, 0, 4096 },
+		{ 1024, 1024, 1, 1, 3, 0, 1, 300000 },
+	};
+	enum { EXAMPLES = sizeof(examples) / sizeof(*examples) };
+	for (int i = 0; i < EXAMPLES + count; i++) {
+		const Slope s = i < EXAMPLES ? examples[i] :
+			(Slope) { 1 + some(650), 1 + some(650), some(8), some(8), 1 + some(24), 0, some(2), 0 };
+		const int w = s.w, h = s.h;
 		uint8_t *const plane = malloc(w * h);
 		for (int y = 0; y < h; y++)
 			for (int x = 0; x < w; x++)
-				plane[y * w + x] = !i ? x : i == 1 ? y : i == 2 ? (x + y) / 2 :
-					i == 3 ? 1 + (11 * x + 20 * y + 16) / 32 : (x * dx + y * dy) / slope;
+				plane[y * w + x] = (x * s.dx + y * s.dy + s.offset) / s.step + (s.dither && some(2));
 		char name[60];
 		snprintf(name, sizeof(name), "alpha gradient %d, %dx%d", i, w, h);
 		const size_t size = check_alpha(name, plane, w, h, 1);
-		if ((i < 3 && size > 128) || (i == 3 && size > 512))
+		if (s.most && size > (size_t) s.most)
 			fail("%s: %zu bytes for repeating errors", name, size);
 		free(plane);
 	}
@@ -391,7 +401,7 @@ check_gradients(int count)
 		{ 256, 256, 16384 }, { 320, 240, 20000 }, { 256, 256, 512 },
 	};
 	enum { SIDE = 400, EXAMPLES = sizeof(examples) / sizeof(*examples) };
-	for (int i = 0; i < count; i++) {
+	for (int i = 0; i < EXAMPLES + count; i++) {
 		const int w = i < EXAMPLES ? examples[i].w : 1 + some(SIDE);
 		const int h = i < EXAMPLES ? examples[i].h : 1 + some(SIDE);
 		const int dx = 1 + some(5), dy = 1 + some(5), slope = 1 + some(16), kind = some(5);
@@ -498,8 +508,8 @@ main(int argc, char **argv)
 	check_few_pixels();
 	check_far_matches();
 	check_photos(n / 20 + 10);
-	check_gradients(n / 20 + 10);
-	check_alpha_gradients(n / 100 + 8);
+	check_gradients(n / 20);
+	check_alpha_gradients(n / 100);
 	vp8l_free(encoder);
 	free(out.data);
 	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",

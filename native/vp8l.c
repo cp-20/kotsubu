@@ -353,16 +353,20 @@ PROMISE(
 		recent[slot_of(plane + k)] = k;
 }
 
+/* An alpha plane has room for one group of tokens. Long copies can cover
+ * many more pixels than that. */
+#define MATCH_ROOM(n, smooth) ((smooth) && (n) > GROUP ? (size_t) GROUP : (n))
+
 /* Find the tokens for a plane with matches at any distance. The token of the
- * distance follows that of the length. */
+ * distance follows that of the length. Zero tokens means that they didn't fit. */
 INLINE void
 find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances, int smooth)
 PROMISE(
-	READY(v, n, n + 1)
-	needs(object(plane, n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
+	READY(v, n, MATCH_ROOM(n, smooth) + 1)
+	needs(object(plane, smooth ? n : n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
 	needs(w >= 1 && w <= 8192 && n >= 1 && n <= VP8L_AREA)
 	writes(whole(v->tokens), bytes(v->recent, sizeof(v->recent)), *result, whole(distances))
-	gives(result->tokens <= n + 1)
+	gives(result->tokens <= MATCH_ROOM(n, smooth) + 1)
 )
 {
 	const uint8_t *const above = v->above, *const left = v->left;
@@ -373,12 +377,17 @@ PROMISE(
 	memset(recent, 0xff, sizeof(v->recent));
 	for (size_t i = 0; i < n;)
 	LOOP(
-		writes(i, token, more, whole(v->tokens), bytes(v->recent, sizeof(v->recent)), bytes(result->uses, sizeof(result->uses)), whole(distances))
+		writes(i, token, more, whole(v->tokens), bytes(v->recent, sizeof(v->recent)), result->tokens, bytes(result->uses, sizeof(result->uses)), whole(distances))
 		keeps(i <= n + LENGTH_MAX && together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * (i <= n ? i : n + 1))
+		keeps(!smooth || moved(token, v->tokens) <= sizeof(uint32_t) * (GROUP + 1))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		remember(token, v->tokens);
+		if (smooth && token - v->tokens >= GROUP) {
+			result->tokens = 0;
+			return;
+		}
 		Match m = { run_at(above, i), 1 };
 		unsigned other = run_at(left, i);
 		if (m.length > 56)
@@ -387,9 +396,11 @@ PROMISE(
 			other = long_run(left, i);
 		if (other > m.length)
 			m = (Match) { other, 2 };
-		const size_t rest = n - i;
-		if (m.length < 32 && rest >= 4) {
-			const unsigned most = rest < LENGTH_MAX ? rest : LENGTH_MAX;
+		/* Indices have padding for the last vector load. An alpha plane
+		 * is filtered in place, so leave the last bytes to the masks. */
+		const size_t rest = n - i, pad = smooth ? 15 : 0;
+		if (m.length < 32 && rest >= 4 + pad) {
+			const unsigned most = rest - pad < LENGTH_MAX ? rest - pad : LENGTH_MAX;
 			if (w > 4 && i >= 2 * (size_t) w + 2)
 				m = match_near(plane, i, w, most, m);
 			m = match_far(recent, plane, i, w, most, m, smooth);
@@ -698,7 +709,7 @@ static int
 add_plane(Vp8l *v, const uint8_t *plane, int w, size_t n, int filter, size_t most, Buffer *out)
 PROMISE(
 	READY(v, n, GROUP_END(0, n) + 1)
-	needs(object(plane, n) && w >= 1 && w <= n && n <= VP8L_AREA && (filter == NO_FILTER || filter == GRADIENT))
+	needs(object(plane, n) && w >= 1 && w <= n && n <= VP8L_AREA && (filter == NO_FILTER || filter == HORIZONTAL || filter == GRADIENT))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(whole(v->above), whole(v->left), whole(v->tokens), FOUND(v), heap, BUFFER_ALL(out))
 	frees(out->data)
@@ -738,10 +749,10 @@ PROMISE(
 	return 0;
 }
 
-/* Replace the values of a row by the differences to those which continue the
- * gradient. The first row has none above it. */
+/* The first value is predicted from above for both filters. The others
+ * follow the gradient, or only the value to their left. */
 INLINE void
-filter_row(const uint8_t *row, const uint8_t *above, int w, uint8_t *out)
+filter_row(const uint8_t *row, const uint8_t *above, int w, uint8_t *out, int horizontal)
 PROMISE(
 	needs(object(row, w) && object(out, w) && w >= 1 && w <= 8192)
 	needs(missing(above) || object(above, w))
@@ -750,6 +761,8 @@ PROMISE(
 {
 	if (above)
 		out[0] = row[0] - above[0];
+	if (horizontal)
+		above = NULL;
 	for (int x = 1; x < w; x++)
 	COUNTS(x, w, whole(out))
 	{
@@ -758,35 +771,26 @@ PROMISE(
 	}
 }
 
-/* With horizontal prediction the differences go to a separate plane, with
- * room to read past the last one when looking for longer matches. Otherwise
- * replace each row in place, keeping only one original row. */
+/* Replace each row in place, keeping only one original row. */
 STEP void
-filter_gradient(uint8_t *plane, int w, int h, uint8_t *line, int horizontal)
+filter_gradient(uint8_t *plane, int w, size_t n, uint8_t *line, int horizontal)
 PROMISE(
-	needs(object(plane, (size_t) w * h) && object(line, horizontal ? (size_t) w * h : (size_t) w) && VP8L_SIDES(w, h))
+	needs(object(plane, n) && object(line, w) && w >= 1 && w <= 8192 && w <= n && n <= VP8L_AREA)
 	writes(whole(plane), whole(line))
 )
 {
 	/* From the last row to the first */
-	for (size_t at = (size_t) w * h; at >= (size_t) w;)
+	for (size_t at = n; at >= (size_t) w;)
 	LOOP(
 		writes(at, whole(plane), whole(line))
-		keeps(at <= (size_t) w * h)
+		keeps(at <= n)
 		lessens(at)
 	)
 	{
 		at -= w;
 		uint8_t *const out = plane + at;
-		const uint8_t *const above = at >= (size_t) w ? out - w : NULL;
-		if (horizontal) {
-			line[at] = out[0] - (above ? above[0] : 0);
-			filter_row(out, NULL, w, line + at);
-		}
-		else {
-			copy_data(line, out, w);
-			filter_row(line, above, w, out);
-		}
+		copy_data(line, out, w);
+		filter_row(line, at >= (size_t) w ? out - w : NULL, w, out, horizontal);
 	}
 }
 
@@ -799,7 +803,7 @@ PROMISE(
 	gives(returned == 0 || returned == 1)
 )
 {
-	const int x = 4 + (k * 7 % 16) * (w - 4) / 16, y = 4 + k * (h - 4) / 16;
+	const int x = 4 + (k * 5 % 16) * (w - 4) / 16, y = 4 + k * (h - 4) / 16;
 	const size_t i = (size_t) y * w + x;
 	if (i < 4 * (size_t) w || i >= (size_t) w * h)
 		return 0;
@@ -829,11 +833,12 @@ PROMISE(
 STEP int
 add_smooth(Vp8l *v, const uint8_t *plane, int w, size_t n, size_t most, Buffer *out)
 PROMISE(
-	READY(v, n, n + 2)
-	needs(object(plane, n + SLACK) && w >= 1 && w <= 8192 && w <= n && n <= GROUP)
+	READY(v, n, GROUP_END(0, n) + 2)
+	needs(object(plane, n) && w >= 1 && w <= 8192 && w <= n && n <= VP8L_AREA)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(whole(v->above), whole(v->left), whole(v->tokens), bytes(v->recent, sizeof(v->recent)), heap, BUFFER_ALL(out))
+	writes(whole(v->above), whole(v->left), whole(v->tokens), FOUND(v), bytes(v->recent, sizeof(v->recent)), heap, BUFFER_ALL(out))
 	frees(out->data)
+	gives(VP8L_COUNT(v))
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
 )
 {
@@ -841,6 +846,8 @@ PROMISE(
 	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
 	mark_runs(v, plane, w, n);
 	find_matches(v, plane, w, n, &p, distances, 1);
+	if (!p.tokens)
+		return add_plane(v, plane, w, n, HORIZONTAL, most, out);
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
 	put(&b, 1 | HORIZONTAL << 2, 8 + 3);
@@ -852,7 +859,7 @@ PROMISE(
 	return append_tokens(v, &p, bits, codes, distance_codes, head, b, out) ? 0 : 413;
 }
 
-/* Proof: parts 2 */
+/* Proof: parts 3 */
 int
 vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 {
@@ -867,14 +874,14 @@ vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 	if (status || !search || (!smooth && few))
 		return status;
 	/* If it already had long runs, a filter alone can join them. */
-	const int matches = smooth && !few && n <= GROUP;
-	uint8_t *const line = scratch(v, matches ? n + SLACK : (size_t) w);
+	const int matches = smooth && !few;
+	uint8_t *const line = scratch(v, w);
 	if (!line)
 		return 413;
-	filter_gradient(plane, w, h, line, matches);
+	filter_gradient(plane, w, n, line, matches);
 	/* A smaller one takes the place of the first. */
 	out->size = start;
-	status = matches ? add_smooth(v, line, w, n, size - 1, out) : add_plane(v, plane, w, n, GRADIENT, size - 1, out);
+	status = matches ? add_smooth(v, plane, w, n, size - 1, out) : add_plane(v, plane, w, n, GRADIENT, size - 1, out);
 	if (out->size == start)
 		out->size += size;
 	return status;
