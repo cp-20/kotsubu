@@ -68,6 +68,27 @@ svg text { fill: var(--quiet); font: 12px system-ui, -apple-system, "Segoe UI", 
 .dot.on { fill-opacity: 1; stroke: var(--ink); stroke-width: 2; }
 .middle { stroke: var(--ink); stroke-width: 2; }
 .middle.other { stroke: var(--quiet); }
+.gains { --number: 64px; display: grid; grid-template-columns: 138px repeat(4, minmax(0, 1fr)); gap: 4px 24px; align-items: center; border-top: 1px solid var(--hairline); padding: 10px 0; }
+.gains.head { border-top: 0; padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--quiet); align-items: end; }
+.gains .name { padding: 0; }
+.cell { position: relative; }
+.gains:not(.head) .scale { display: none; }
+.cell small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.scale { position: absolute; left: calc(var(--number) + 10px); right: 0; bottom: 0; height: 18px; font-size: 12px; line-height: 14px; font-weight: 400; color: var(--quiet); }
+.scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.scale span::after { content: ""; position: absolute; left: 50%; top: 14px; height: 4px; border-left: 1px solid var(--other); }
+.gain { display: grid; grid-template-columns: var(--number) minmax(0, 1fr); gap: 10px; align-items: center; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.gain b { display: flex; align-items: center; justify-content: space-between; font-weight: 680; }
+.gain b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--main); }
+.gain ::before, .gain ::after { box-sizing: border-box; }
+.gain i { position: relative; height: 16px; background: linear-gradient(var(--quiet), var(--quiet)) var(--same) 0 / 1.5px 100% no-repeat; }
+.gain i::before { content: ""; position: absolute; top: 5px; height: 6px; border-radius: 3px; left: var(--from); width: max(3px, calc(var(--to) - var(--from))); background: var(--main); opacity: .42; }
+.gain i::after { content: ""; position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; left: var(--at); background: var(--main); }
+.gain.second { font-size: 13px; color: var(--quiet); }
+.gain.second b { font-weight: 550; }
+.gain.second b::before { background: none; border: 1.5px solid var(--other); }
+.gain.second i::before { background: var(--other); }
+.gain.second i::after { background: var(--paper); border: 1.5px solid var(--other); }
 .panels { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px 14px; }
 .panel svg + svg { margin-top: 10px; }
 .stack { display: grid; grid-template-columns: 172px minmax(0, 1fr) 84px; gap: 8px 14px; align-items: center; font-size: 14px; }
@@ -88,6 +109,7 @@ table { border-collapse: collapse; font-size: 14px; width: 100%; margin: 16px 0 
 th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
 th { font-weight: 600; color: var(--quiet); font-size: 13px; }
 th:first-child, td.text { text-align: left; }
+td span { display: block; font-size: 13px; color: var(--quiet); }
 tbody th { color: var(--ink); font-size: 14px; font-weight: 500; }
 th.heat { text-align: center; }
 td.heat { border: 2px solid var(--paper); border-radius: 5px; text-align: center; }
@@ -102,6 +124,12 @@ footer { color: var(--quiet); padding: 22px 0 40px; }
   .row.head { font-size: 12px; }
   .value { font-size: 14px; }
   .value .theirs { font-size: 12px; }
+  .gains { grid-template-columns: 104px repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding: 14px 0; }
+  .gains .name { grid-row: span 2; align-self: start; }
+  .gains.head { display: none; }
+  .cell { align-self: start; }
+  .cell small { position: static; display: block; width: auto; height: auto; clip-path: none; font-size: 12px; line-height: 18px; color: var(--quiet); }
+  .gains:not(.head) .scale { display: block; top: 0; bottom: auto; }
   .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
@@ -116,6 +144,8 @@ footer { color: var(--quiet); padding: 22px 0 40px; }
   .name b { display: inline; margin-right: 8px; }
   .value { text-align: left; }
   .value small { position: static; display: block; width: auto; height: auto; clip-path: none; font-size: 12px; color: var(--quiet); }
+  .gains { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 26px; }
+  .gains .name { grid-area: auto / 1 / auto / -1; }
   .panels { grid-template-columns: 1fr; }
   .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
   .panel h3 { grid-column: 1 / -1; }
@@ -141,6 +171,15 @@ footer { color: var(--quiet); padding: 22px 0 40px; }
   <h2 id="spread-title"></h2>
   <p id="size"></p>
   <figure><div class="legend" id="legend"></div><div class="rows" id="spread"></div><figcaption id="spread-note"></figcaption></figure>
+</section>
+<section id="quality-part">
+  <h2 id="quality-title"></h2>
+  <p>The same number for the quality means something else in each package. So this compares files that are equally good, by two programs that estimate what an eye sees.</p>
+  <figure>
+    <div class="legend"><span><i class="disc"></i>Equal by SSIMULACRA2, or without any loss</span><span><i class="ring"></i>Equal by butteraugli</span></div>
+    <div id="quality"></div><figcaption id="quality-note"></figcaption>
+  </figure>
+  <details><summary>All numbers, and how they were compared</summary><p id="quality-method"></p><div class="scroll" id="quality-numbers"></div></details>
 </section>
 <section>
   <h2>Larger sources take longer</h2>
@@ -294,6 +333,34 @@ function spread() {
     }
 }
 
+/* ---- Bytes at the same quality ---- */
+
+const signed = (x, digits = 0) => { const n = +(100 * x).toFixed(digits); return (n < 0 ? "−" : n > 0 ? "+" : "") + number(Math.abs(n), digits); };
+
+function quality() {
+    const q = data.quality;
+    if (!q) return $("quality-part").remove();
+    const formats = [["webp", "WebP"], ["jpeg", "JPEG"], ["png", "PNG"], ["lossless", "WebP without loss"]], metrics = ["SSIMULACRA2", "butteraugli"];
+    const known = q.groups.flatMap(g => formats.flatMap(([f]) => g[f])).filter(Boolean).flat();
+    // All columns have the same scale, and only the first one gets the labels.
+    const low = Math.min(-.6, ...known), high = Math.max(.1, ...known), place = v => (100 * (v - low) / (high - low)).toFixed(1) + "%";
+    const scale = i => i ? [] : [el("span", null, { class: "scale", "aria-hidden": "true" }, [[-.5, "−50%"], [0, "same size"]].map(([v, text]) => el("span", text, { style: "left:" + place(v) })))];
+    const gain = (v, i, several) => v ? el("div", null, { class: i ? "gain second" : "gain" }, [el("b", signed(v[1]) + "%"),
+        el("i", null, { role: "img", "aria-label": `${several ? metrics[i] + ", " : ""}half of the pictures from ${signed(v[0])}% to ${signed(v[2])}%`, style: `--from:${place(v[0])};--at:${place(v[1])};--to:${place(v[2])};--same:${place(0)}` })]) : el("div", "–");
+    $("quality-title").textContent = q.fewer ? "The same quality takes fewer bytes" : "How many bytes the same quality takes";
+    $("quality").append(el("div", null, { class: "gains head" }, [el("span"), ...formats.map(([, name], i) => el("span", name, { class: "cell" }, scale(i)))]),
+        ...q.groups.map((g, row) => el("div", null, { class: "gains" }, [el("div", null, { class: "name" }, [el("b", g.name), `${g.note.replace(/,.*/, "")} (${g.count})`]),
+            ...formats.map(([f, name], i) => el("div", null, { class: "cell" }, [el("small", name), ...scale(row + i), ...g[f].map((v, k) => gain(v, k, g[f].length > 1))]))])));
+    $("quality-note").textContent = `The dot is the median of our bytes compared with those of ${short}, the bar has the middle half of the pictures, and at the line both files have the same size. Both packages got the same pixels.`;
+    const ends = f => `${q.qualities[f][0]} to ${q.qualities[f].at(-1)}`, files = n => n === 1 ? "one" : n;
+    $("quality-method").textContent = `The pictures were reduced to at most ${q.side}\u00a0×\u00a0${q.side} pixels by sharp. For WebP and JPEG, they were put on white, both packages wrote them at ${q.qualities.webp.length} qualities (WebP from ${ends("webp")}, JPEG from ${ends("jpeg")}), and the numbers are the mean over all scores that both reach. SSIMULACRA2 and butteraugli (3-norm) come from libjxl ${q.libjxl}. They aren't eyes, and they don't always agree. ` +
+        `Files without loss are compared as they are. Ours have exactly the pixels that they were made from${q.inexact ? `, and ${files(q.inexact)} of ${q.without} from ${short} differ from them by up to one level of 255 in front of any background` : ""}.${q.wrong ? ` Its files that differ more don't count (${q.wrong}).` : ""} Kotsubu ${q.engines[ours]} and ${short} ${q.engines[theirs]}, ${q.date.replaceAll("-", "\u2011")}. The table has the median, and the middle half of the pictures below it.`;
+    const heads = formats.flatMap(([f, name]) => q.groups[0][f].map((_, i, all) => all.length > 1 ? [name, metrics[i]] : [name]));
+    $("quality-numbers").append(el("table", null, {}, [
+        el("tr", null, {}, [el("th", "Pictures"), ...heads.map(([name, metric]) => el("th", name, {}, metric ? [el("br"), metric] : []))]),
+        ...q.groups.map(g => el("tr", null, {}, [el("th", `${g.name} (${g.count})`), ...formats.flatMap(([f]) => g[f]).map(v => v ? el("td", signed(v[1], 1) + "%", {}, [el("span", `${signed(v[0], 1)} to ${signed(v[2], 1)}`)]) : el("td", "–"))]))]));
+}
+
 /* ---- Time against pixels and bytes ---- */
 
 const kinds = [["JPEG", "photos", "large"], ["PNG", "screens"], ["GIF", "recordings"], ["WebP, photos", "photos-webp"], ["WebP, lossless", "screens-webp"], ["AVIF", "photos-avif"]];
@@ -395,7 +462,7 @@ $("csv").addEventListener("click", () => {
 });
 let width = 0;
 const draw = () => { if (Math.abs(innerWidth - width) > 1) { width = innerWidth; spread(); shape(); } };
-words(); estimate(); stages(); settings(); all(); draw();
+words(); quality(); estimate(); stages(); settings(); all(); draw();
 addEventListener("resize", draw);</script>
 </body>
 </html>

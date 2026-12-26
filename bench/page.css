@@ -60,6 +60,27 @@ svg text { fill: var(--quiet); font: 12px system-ui, -apple-system, "Segoe UI", 
 .dot.on { fill-opacity: 1; stroke: var(--ink); stroke-width: 2; }
 .middle { stroke: var(--ink); stroke-width: 2; }
 .middle.other { stroke: var(--quiet); }
+.gains { --number: 64px; display: grid; grid-template-columns: 138px repeat(4, minmax(0, 1fr)); gap: 4px 24px; align-items: center; border-top: 1px solid var(--hairline); padding: 10px 0; }
+.gains.head { border-top: 0; padding: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--quiet); align-items: end; }
+.gains .name { padding: 0; }
+.cell { position: relative; }
+.gains:not(.head) .scale { display: none; }
+.cell small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.scale { position: absolute; left: calc(var(--number) + 10px); right: 0; bottom: 0; height: 18px; font-size: 12px; line-height: 14px; font-weight: 400; color: var(--quiet); }
+.scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.scale span::after { content: ""; position: absolute; left: 50%; top: 14px; height: 4px; border-left: 1px solid var(--other); }
+.gain { display: grid; grid-template-columns: var(--number) minmax(0, 1fr); gap: 10px; align-items: center; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.gain b { display: flex; align-items: center; justify-content: space-between; font-weight: 680; }
+.gain b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--main); }
+.gain ::before, .gain ::after { box-sizing: border-box; }
+.gain i { position: relative; height: 16px; background: linear-gradient(var(--quiet), var(--quiet)) var(--same) 0 / 1.5px 100% no-repeat; }
+.gain i::before { content: ""; position: absolute; top: 5px; height: 6px; border-radius: 3px; left: var(--from); width: max(3px, calc(var(--to) - var(--from))); background: var(--main); opacity: .42; }
+.gain i::after { content: ""; position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; left: var(--at); background: var(--main); }
+.gain.second { font-size: 13px; color: var(--quiet); }
+.gain.second b { font-weight: 550; }
+.gain.second b::before { background: none; border: 1.5px solid var(--other); }
+.gain.second i::before { background: var(--other); }
+.gain.second i::after { background: var(--paper); border: 1.5px solid var(--other); }
 .panels { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px 14px; }
 .panel svg + svg { margin-top: 10px; }
 .stack { display: grid; grid-template-columns: 172px minmax(0, 1fr) 84px; gap: 8px 14px; align-items: center; font-size: 14px; }
@@ -80,6 +101,7 @@ table { border-collapse: collapse; font-size: 14px; width: 100%; margin: 16px 0 
 th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
 th { font-weight: 600; color: var(--quiet); font-size: 13px; }
 th:first-child, td.text { text-align: left; }
+td span { display: block; font-size: 13px; color: var(--quiet); }
 tbody th { color: var(--ink); font-size: 14px; font-weight: 500; }
 th.heat { text-align: center; }
 td.heat { border: 2px solid var(--paper); border-radius: 5px; text-align: center; }
@@ -94,6 +116,12 @@ footer { color: var(--quiet); padding: 22px 0 40px; }
   .row.head { font-size: 12px; }
   .value { font-size: 14px; }
   .value .theirs { font-size: 12px; }
+  .gains { grid-template-columns: 104px repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding: 14px 0; }
+  .gains .name { grid-row: span 2; align-self: start; }
+  .gains.head { display: none; }
+  .cell { align-self: start; }
+  .cell small { position: static; display: block; width: auto; height: auto; clip-path: none; font-size: 12px; line-height: 18px; color: var(--quiet); }
+  .gains:not(.head) .scale { display: block; top: 0; bottom: auto; }
   .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
@@ -108,6 +136,8 @@ footer { color: var(--quiet); padding: 22px 0 40px; }
   .name b { display: inline; margin-right: 8px; }
   .value { text-align: left; }
   .value small { position: static; display: block; width: auto; height: auto; clip-path: none; font-size: 12px; color: var(--quiet); }
+  .gains { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 26px; }
+  .gains .name { grid-area: auto / 1 / auto / -1; }
   .panels { grid-template-columns: 1fr; }
   .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
   .panel h3 { grid-column: 1 / -1; }

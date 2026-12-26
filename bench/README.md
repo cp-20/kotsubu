@@ -38,6 +38,21 @@ taskset -c 3 node bench/measure.mjs --every=8 before=/path/to/dist
 node bench/verify.mjs --every=8 && node bench/report.mjs --every=8
 ```
 
+### How small the files are
+
+```sh
+node bench/fetch.mjs              # the pictures, if you don't have them yet
+node bench/quality.mjs --every=8  # about a minute
+node bench/quality.mjs            # all still pictures, about seven minutes with four CPUs
+```
+
+This isn't part of `npm run bench`. It writes `quality.json` next to the other
+results, and the next report shows it. Without this file, the page has no such
+part. It uses all CPUs, and needs Linux on x86-64 for the two programs that
+judge the quality. They come from a
+[release of libjxl](https://github.com/libjxl/libjxl/releases/tag/v0.11.1),
+which the first run downloads and compares with its SHA-256 digest.
+
 ### On Cloudflare
 
 ```sh
@@ -91,7 +106,9 @@ repository, and nobody has removed any because of its result.
    takes the time.
 6. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of
    Cloudflare Workers.
-7. [report.mjs](report.mjs) makes the page. Medians and shares only count
+7. [quality.mjs](quality.mjs) compares how many bytes the same quality takes.
+   The next part explains it.
+8. [report.mjs](report.mjs) makes the page. Medians and shares only count
    pictures that both packages convert. The estimate for a new picture is a
    fixed time plus one for each megapixel and each megabyte, chosen by least
    squares of the relative errors.
@@ -101,12 +118,42 @@ the start of a new isolate. The page gives the additional time of the first
 conversion separately. The Worker with Kotsubu calls `warmUp()` in its global
 scope, as the [API guide](../docs/api.md#warmup) recommends.
 
+### Bytes at the same quality
+
+Quality 80 means something else in each package, so two files at 80 say little
+about which package is better. This comparison asks for the bytes of files
+that are equally good:
+
+- sharp reduces each photo, screenshot and drawing to at most 360 × 360
+  pixels, and both packages get these pixels. So only what writes the files
+  counts, and not how a package reduces.
+- Both write a WebP and a JPEG at six qualities. Transparent pictures are put
+  on white before that.
+- [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) and
+  [butteraugli](https://github.com/google/butteraugli) (its 3-norm) compare
+  each file with the pixels. Pictures with a side below 256 pixels get
+  mirrored copies first, because SSIMULACRA2 also looks at reductions, and
+  leaves out those that are too small.
+- Straight lines between the six points give the logarithm of the bytes at
+  each score. The result is the mean difference over the scores that both
+  packages reach.
+- PNG and WebP without loss only need their sizes. Our files must have exactly
+  the pixels that they got, or the script stops. Those of the other package
+  count if the difference in front of any background is at most one level of
+  255, and the page says how many aren't exact.
+
+What this can't say: a metric isn't an eye. The two metrics often disagree,
+and that's why the page shows both. The result is a mean over a wide range of
+qualities, so it can be different at the one that you use. It's also only
+about small still pictures.
+
 ## Update the published page
 
 ```sh
 npm run bench
 cp bench/local/run/results.json bench/results/reference.json
 cp bench/local/run/stages.json bench/results/stages.json
+node bench/quality.mjs && cp bench/local/run/quality.json bench/results/quality.json
 node bench/cloud.mjs && cp bench/local/run/cloud.json bench/results/cloud.json
 npm run bench:report -- --reference
 npm run bench:check
