@@ -37,6 +37,13 @@ error. Streams are consumed once. A stream that exceeds the limit or emits
 an invalid chunk is cancelled and its reader is released. Errors from the
 transport propagate to the caller.
 
+In a Worker, pass `request.body`, or the body of a response or an R2 object, as
+it is. Kotsubu reads such streams in large pieces. This takes about as much CPU
+time as `await request.arrayBuffer()` for small files, and 3 to 8% less for the
+conversion of files with 2 MB and more. It also stops at the limit, without
+the rest of a file that is too large. A stream that went through a
+`TransformStream` can have small pieces, which take longer.
+
 ### Options
 
 All options are optional. Unknown keys and invalid numbers cause
@@ -357,9 +364,7 @@ A conversion that runs out of memory starts again in a new instance, in a way
 that needs less of it. This only happens to large images that are hard to
 compress. It takes longer, and WebP files become larger.
 
-`optimize` can overlap partial decoding with a slow byte stream for some
-bounded JPEG, PNG and GIF to WebP conversions. It keeps the source until it
-can compare lengths. Other requests can use the buffered path while that
-stream is suspended. Neither operation produces a progressively readable
-output. For publicly reachable endpoints, set a request size policy, protect
+A conversion starts when all bytes of a stream are there, and the result is
+complete when you get it. While a stream is slow, other requests can use the
+same instance. For publicly reachable endpoints, set a request size policy, protect
 the origin, limit concurrency and cache repeated results.

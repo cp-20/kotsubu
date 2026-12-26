@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
-import { beginFlow } from "../src/engine/flow.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
@@ -237,8 +236,6 @@ function nothingLeft(v) {
 // An instance converts many pictures. What one of them leaves is missing for all others.
 test("a conversion leaves nothing in the memory", async () => {
     const v = await create(), check = nothingLeft(v), [w, h] = [61, 43];
-    // A stream has the instance for itself.
-    const pool = { take: async () => ({ core: v }), resume: (taken, work) => work(v), release() {} };
     const inside = (type, file) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
         <image width="${w}" height="${h}" href="data:image/${type};base64,${Buffer.from(file).toString("base64")}"/></svg>`);
     for (const kind of anySize) {
@@ -255,13 +252,6 @@ test("a conversion leaves nothing in the memory", async () => {
             if (!type) continue;
             convertSvg(v, inside(type, data), { width: 0, height: 0, format: "webp", quality: 80 }, DRAW | CLEAN);
             check(kind, state, "inside of an SVG file");
-            for (const end of ["finish", "close"]) {
-                const p = { format: "webp", quality: 80, width: 20, height: 20 }, flow = await beginFlow(pool, type, p);
-                for (let at = 0; at < data.length; at += 1000) flow?.push(data.subarray(at, at + 1000));
-                if (end === "finish") flow?.finish(data);
-                flow?.close();
-                check(kind, state, "as a stream", end);
-            }
         }
     }
 });

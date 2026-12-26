@@ -4,22 +4,9 @@ import { convert, metadata, optimize } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createAPI } from "../dist/api.mjs";
 import { codec } from "../dist/engine/node.mjs";
-import { modules } from "../dist/engine/modules.mjs";
 import rasterFactory from "../dist/wasm/raster.mjs";
 import { movie, png, stream } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
-
-test("when Node.js loads the module, a stream still gets a separate instance", async () => {
-    for (const first of [true, false]) {
-        const pool = modules({ core: codec("raster", rasterFactory) });
-        const current = () => pool.use(["core"], ({ core }) => core);
-        const other = first ? undefined : current();
-        const [taken, active] = await Promise.all([pool.take(), other ?? current()]);
-        assert(taken && pool.resume(taken, core => core !== active));
-        pool.release(taken);
-        assert(await current() === active);
-    }
-});
 
 const bounds = { width: 64, height: 53 };
 const image = png(320, 192, true);
@@ -100,7 +87,7 @@ test("module failures have a stable error and the next call can load a new insta
     }
 });
 
-// Leave a stream waiting for the rest of the file, after a partial decode.
+// Leave a stream waiting for the rest of the file.
 function pause(api) {
     const ready = Promise.withResolvers();
     let controller;
@@ -120,30 +107,20 @@ function pause(api) {
     };
 }
 
-test("a suspended or disconnected stream never blocks later requests", async t => {
-    let now = 0, started = 0, dropped = 0;
-    t.mock.method(Date, "now", () => now += 5);
-    const api = createAPI({ core: codec("raster", async options => {
-        const v = await rasterFactory(options);
-        const begin = v._flow_new, drop = v._flow_drop;
-        v._flow_new = (...args) => { started++; return begin(...args); };
-        v._flow_drop = ptr => { dropped++; drop(ptr); };
-        return v;
+test("a suspended or disconnected stream never blocks later requests", async () => {
+    let instances = 0;
+    const api = createAPI({ core: codec("raster", options => {
+        instances++;
+        return rasterFactory(options);
     }) });
     const expected = await api.optimize(image, bounds);
-    const slow = pause(api);
-    await slow.ready;
-    assert.equal(started, 1);
+    const slow = pause(api), other = pause(api);
+    await Promise.all([slow.ready, other.ready]);
     const first = await api.convert(movie());
     const jobs = Array.from({ length: 24 }, (_, i) => i % 3 === 0
         ? api.optimize(stream(image, 8192), bounds) : api.convert(stream(movie(), 2)));
     const results = await Promise.all([...jobs, api.warmUp(), api.warmUp()]);
     for (let i = 0; i < jobs.length; i++) assert.deepEqual(results[i], i % 3 === 0 ? expected : first);
-    assert.equal(started, 1);
-    now += 31000;
-    const other = pause(api);
-    await other.ready;
-    assert.equal(started, 2);
     slow.finish();
     assert.deepEqual(await slow.result, expected);
     assert(!slow.body.locked);
@@ -151,9 +128,7 @@ test("a suspended or disconnected stream never blocks later requests", async t =
     other.fail(lost);
     await assert.rejects(other.result, error => error === lost);
     assert(!other.body.locked);
-    assert.equal(dropped, 1);
-    assert.deepEqual(await api.optimize(stream(image, 8192), bounds), expected);
-    assert.equal(started, 3);
-    assert.equal(dropped, 2);
     assert.deepEqual(await api.convert(movie()), first);
+    // A stream that waits has no instance of its own.
+    assert.equal(instances, 1);
 });

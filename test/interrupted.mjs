@@ -36,13 +36,11 @@ const { convert, optimize } = createAPI({
     async core() {
         const v = await instantiate(rasterFactory, raster);
         while (state.endless === "core");
-        for (const name of ["_proxy_convert", "_flow_push"]) {
-            const run = v[name];
-            v[name] = (...args) => {
-                while (state.endless === name);
-                return run(...args);
-            };
-        }
+        const run = v._proxy_convert;
+        v._proxy_convert = (...args) => {
+            while (state.endless === "convert");
+            return run(...args);
+        };
         state.instances++;
         return v;
     },
@@ -53,7 +51,7 @@ const cases = {
         const image = png(), bounds = { width: 20 };
         const expected = await convert(image, bounds);
         for (let i = 0; i < 3; i++) {
-            state.endless = "_proxy_convert";
+            state.endless = "convert";
             await interrupt(() => convert(image, bounds));
         }
         state.endless = undefined;
@@ -71,9 +69,7 @@ const cases = {
     async stream() {
         const image = png(384, 320, true), bounds = { width: 96, height: 96 };
         const expected = await optimize(image, bounds);
-        let now = 0;
-        Date.now = () => now += 5;
-        state.endless = "_flow_push";
+        state.endless = "convert";
         await interrupt(() => optimize(stream(image, 8192), bounds));
         state.endless = undefined;
         assert.deepEqual(await optimize(stream(image, 8192), bounds), expected);

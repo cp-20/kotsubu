@@ -20,21 +20,16 @@ const limits = { core: 32 << 20 };
 // next to them.
 const besides = 16 << 20;
 
-// A stream without new data for this many milliseconds. Its request may
-// have ended without closing it, like when a client disconnects.
-const abandoned = 30000;
-
 // A Worker request that reaches its CPU limit ends at once, usually inside a
 // codec. No exception handler runs, and the isolate serves the next request
 // with the same instances. So `running` tells whether a codec has returned.
 // If it has not, its memory is in an unknown state, as after a trap.
 export function modules(factories) {
-    let active = {}, running = false, stream;
+    let active = {}, running = false;
 
     function reset() {
         active = {};
         running = false;
-        stream = undefined;
     }
     // Whether an instance ever needed more memory than it can have
     function exhausted(instance) {
@@ -97,35 +92,6 @@ export function modules(factories) {
         done() {
             if (running) reset();
             for (const name in active) trim(name);
-        },
-
-        // A stream takes an instance of the common module out of the pool, so
-        // that other conversions still begin with an empty memory. Only one
-        // stream at a time can have it.
-        async take() {
-            if (running) reset();
-            if (stream && Date.now() - stream.used < abandoned) return;
-            const taken = stream = { core: active.core, used: Date.now() };
-            delete active.core;
-            try {
-                taken.core ??= await factories.core(true);
-                return taken;
-            } catch {
-                if (stream === taken) stream = undefined;
-            }
-        },
-        // Continue with it. Returns undefined if that isn't possible.
-        resume(taken, work) {
-            if (running || stream !== taken) return;
-            taken.used = Date.now();
-            return run(() => work(taken.core));
-        },
-        // Give it back after everything in it is freed.
-        release(taken) {
-            if (running) reset();
-            if (stream !== taken) return;
-            stream = undefined;
-            if (small("core", taken.core)) active.core ??= taken.core;
         },
     };
     return pool;

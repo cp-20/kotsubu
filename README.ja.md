@@ -70,7 +70,7 @@ export default {
 };
 ```
 
-[Workerの実装例](examples/worker)にはエラー処理も含めています。ストリーム入力でも上限付きのバッファを使い、リクエストを処理するスレッドでエンコードします。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
+[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` をそのまま渡すのが、大きなファイルでは最も速い方法です。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
 
 ## 読み込む機能を選ぶ
 

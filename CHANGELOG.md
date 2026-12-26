@@ -62,6 +62,15 @@
 
 ### Faster
 
+- `convert(request.body)` takes 1.4 to 2.3 ms less CPU time in a Worker for each
+  MB of a large file, measured on three kinds of AMD servers: 18 instead of 27 ms
+  for a photo of 5.4 MB, and 8.0 instead of 9.4 ms for one of 0.9 MB (EPYC 9V74).
+  Streams arrived in pieces of 4 KB before. The body now takes as long as
+  `arrayBuffer()`, or up to 0.2 ms longer, and 3 to 8% less for files of 2 MB and
+  more. 512 KB of memory stay for the next stream.
+- `optimize` no longer converts a picture while its stream still arrives. For
+  slow uploads, that took up to 16 ms more CPU time. Now their results come up to
+  12 ms later after the last byte. The results are the same.
 - Animated WebP and PNG files only resize the columns that a frame changes, and
   not only the rows.
 - PNG files with many colors take less time, because up to four of their rows are

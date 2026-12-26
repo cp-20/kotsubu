@@ -12,6 +12,7 @@ export default {
             return new Response("POST an image", { status: 405, headers: { Allow: "POST" } });
         if (!request.body) return new Response("Missing image", { status: 400 });
         try {
+            // The body itself is the fastest input, also for large files.
             const image = await convert(request.body, { width: 128, height: 128, quality: 90 });
             return new Response(image.data, {
                 headers: {

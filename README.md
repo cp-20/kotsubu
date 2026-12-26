@@ -87,8 +87,9 @@ export default {
 ```
 
 The [complete Worker example](https://github.com/cp-20/kotsubu/tree/main/examples/worker)
-also maps decoder errors to HTTP responses. Streams still need bounded
-buffering, and encoding runs on the request thread. Large images and long
+also maps decoder errors to HTTP responses. `request.body` is also the
+fastest way for large files, so there is no need for `arrayBuffer()`. The
+conversion starts when the whole file is there, and runs on the request thread. Large images and long
 animations can exceed a [10 ms CPU budget](https://developers.cloudflare.com/workers/platform/limits/#cpu-time).
 Measure your traffic before relying on a per-request limit.
 

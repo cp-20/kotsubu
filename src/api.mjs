@@ -41,7 +41,7 @@ export function createAPI(factories) {
         const p = options(settings, operation);
         if (lite && p.format === "avif")
             throw new KotsubuError("UNSUPPORTED_FORMAT", "This output needs the full kotsubu entry point.");
-        const { data, output } = await readInput(input, p, operation === "optimize" ? pool : undefined);
+        const data = await readInput(input);
         const kind = identify(data);
         if (!kind) throw new KotsubuError("UNSUPPORTED_FORMAT", "Unrecognized image format.");
         if (lite && !common.has(kind))
@@ -49,7 +49,7 @@ export function createAPI(factories) {
         if (p.format === "svg" && kind !== "svg")
             throw new KotsubuError("UNSUPPORTED_CONVERSION", "Only SVG input can produce SVG.");
 
-        const result = output ?? await processImage(data, kind, p, operation);
+        const result = await processImage(data, kind, p, operation);
         if (result.status) throw codecError(result);
         const { width, height, frames } = result;
         if (operation === "metadata") {

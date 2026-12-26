@@ -13,8 +13,8 @@ const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), l
 // Convert these one after another. Returns the instances of the common module, and which one each conversion had.
 async function convertAll(...conversions) {
     const load = codec("raster", rasterFactory), made = [], had = [];
-    const api = createAPI({ avif: codec("avif", avifFactory), core: async separate => {
-        const v = await load(separate);
+    const api = createAPI({ avif: codec("avif", avifFactory), core: async () => {
+        const v = await load();
         if (v) made.push(v);
         return v;
     } });
@@ -52,7 +52,7 @@ test("the module for AVIF doesn't work next to a large instance", async () => {
 // that waits, because then a factory that refuses isn't asked.
 test("all instances together never have more memory than these sums", async () => {
     const most = { core: 64, avif: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
-    let refuse, pool, stream;
+    let refuse, pool;
     const make = async () => {
         if (refuse) throw new Error("nothing waits");
         return { HEAPU8: { byteLength: 3 * MiB }, _exhausted: () => 0 };
@@ -62,7 +62,7 @@ test("all instances together never have more memory than these sums", async () =
         v.HEAPU8.byteLength = Math.max(v.HEAPU8.byteLength, to * MiB);
         return size(v);
     }
-    const count = (kind, sum) => sums[kind] = Math.max(sums[kind], sum + size(stream?.core));
+    const count = (kind, sum) => sums[kind] = Math.max(sums[kind], sum);
     async function waiting() {
         refuse = true;
         const v = await pool.use(["core"], ({ core }) => core).catch(() => undefined);
@@ -80,20 +80,15 @@ test("all instances together never have more memory than these sums", async () =
     const read = (name, kind) => () => pool.use(["core", name], ({ core }) => count(kind, size(core) + most[name]));
     const steps = [
         ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3), write(20), write(64), read("avif", "with AVIF"), read("heic", "with HEIC"),
-        async () => stream ??= await pool.take(),
-        async () => stream && pool.resume(stream, core => grow(core, 20)),
-        async () => stream && pool.resume(stream, core => grow(core, 64)),
-        async () => { if (stream) pool.release(stream); stream = undefined; },
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
         pool = modules({ core: make, avif: make, heic: make });
-        stream = undefined;
         for (let i = 0, rest = order; i < 4; i++, rest = Math.floor(rest / steps.length)) {
             await steps[rest % steps.length]();
             pool.done();
             count("nobody works", await waiting());
         }
     }
-    // A stream has up to 64 MiB of each sum. The limit for instances that stay only changes the last one.
-    assert.deepEqual(sums, { "one conversion": 64 + 64, "with AVIF": 64 + 16 + 64, "with HEIC": 64 + 16 + 48, "nobody works": 64 + 32 });
+    // The limit for instances that stay only changes the last one.
+    assert.deepEqual(sums, { "one conversion": 64, "with AVIF": 16 + 64, "with HEIC": 16 + 48, "nobody works": 32 });
 });

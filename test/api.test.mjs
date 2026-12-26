@@ -166,9 +166,7 @@ test("concurrent calls and byte streams preserve independent results",async()=>{
     assert.deepEqual(await metadata(stream(movie(),1)), await metadata(movie()));
 });
 
-test("slow PNG, JPEG and animated GIF streams match the buffered optimizer", async t => {
-    let now = 0;
-    t.mock.method(Date, "now", () => (now += 5));
+test("slow PNG, JPEG and animated GIF streams match the buffered optimizer", async () => {
     const noisy = png(384, 320, true);
     const jpeg = (await convert(noisy, { format: "baseline-jpeg", quality: 95 })).data;
     const gif = movie();
