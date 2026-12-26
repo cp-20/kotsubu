@@ -11,14 +11,20 @@ typedef struct Vp8 Vp8;
 
 /* Search and quantization settings. */
 typedef struct {
-	int step;                  /* quantizer index, 0 to 127 */
-	int chroma_dc;             /* added to the index for chroma DC */
+	int step;                  /* quantizer index of the waves, 0 to 127 */
+	/* Added to it for the means of blocks, for the averages of a macroblock, and for the means of
+	 * colors: at most 15 more or less */
+	int mean, second, chroma_mean;
 	/* Added to a magnitude before it is rounded down is 1/2 minus this. */
 	float dead_dc, dead_ac, dead_chroma;
+	/* The least strength of a wave of brightness that gets a level, in steps: for the longest waves, and
+	 * how much more for each shorter kind */
+	float least, least_slope;
 	int filter;                /* loop filter level, -1 to derive it */
-	/* Squared error units for each bit of a mode. */
-	float submode_weight, mode_weight, chroma_weight;
-	float split_penalty;       /* squared error units / step^2 */
+	/* Squared error units for each bit of a mode */
+	float mode_weight, chroma_weight;
+	/* The same in units of step^2 for each bit of a 4x4 mode, and for having them */
+	float submode_weight, split_penalty;
 	int parts;                 /* token partitions, 0 to choose */
 	int symbols;               /* a large picture is coded in runs of these */
 } Vp8Tuning;

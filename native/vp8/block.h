@@ -34,6 +34,7 @@ forward(vec d0, vec d1, vec out[2])
 
 typedef struct {
 	vec step[2], inverse[2], dead[2];
+	vec least[2];                /* coefficients of brightness have no level up to these */
 } Matrix;
 
 static const uint8_t scans[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };

@@ -4,11 +4,11 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-568 functions of Kotsubu use SIMD instructions.
+570 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 400 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 402 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 134 | The same |
 | [Only copies](#only-copies) | 18 | The same |
 | [Only a choice](#only-a-choice) | 16 | A larger file, or more time |
@@ -52,7 +52,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [tiff-samples.c](../native/tiff-samples.c): `unpack`, `sum_bytes`, `sum_words`, `narrowed`, `narrow_words`, `join_reals` | `tiff_unpacked`, `tiff_summed`, `tiff_joined`, `tiff_summed_words`, `tiff_narrowed` |
 | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `places`, `put_symbols`, `levels_of`, `put_large`, `put_block` | `lossy_forward`, `lossy_symbols`, `lossy_categories`, `lossy_quantize` |
 | [vp8/draw.h](../native/vp8/draw.h): `transform_block`, `spread_first`, `transform_blocks`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors`, `last_column`, `keep_sides` | `lossy_decoded`, `lossy_changes`, `lossy_drawn`, `lossy_sides` |
-| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `least_error`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_light`, `widen_colors`, `store_light`, `store_colors`, `import_pixels`, `import_colors`, `import_planes`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
+| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_least`, `least_error`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_light`, `widen_colors`, `store_light`, `store_colors`, `import_pixels`, `import_colors`, `import_planes`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `put_strong_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
 | [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded`, `lossy_changes`, `lossy_rebuilt` |
 | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | `lossy_pixels` |
 | [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `bottom_row` | `lossy_prediction`, `lossy_submode`, `lossy_sides`, `lossy_edges` |

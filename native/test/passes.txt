@@ -1169,6 +1169,7 @@ vp8/encoder.c
     number_parts: 65536
     parts_fit: 65536
     put_bits: 65536
+    set_least: 65536
     set_scores 1: 65536
     set_scores 2: 65536
     set_scores 3: 65536

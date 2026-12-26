@@ -24,7 +24,8 @@ open Vp8 in
 def Macroblock.square (m : Macroblock) (i plane x y mean waves : Nat) : Piece :=
   { plane, x, y, side := 4, prediction := m.predictions[i]!.map fun (v : Nat) => (v : Rat)
     terms := (List.range 16).map fun k =>
-      { pattern := dctPatterns[k]!, step := if k = 0 then mean else waves, level := m.levels[i]![k]! } }
+      { pattern := dctPatterns[k]!, step := if k = 0 then mean else waves, level := m.levels[i]![k]!
+        waves := if plane = 0 then k % 4 + k / 4 else 0 } }
 
 open Vp8 in
 /-- The brightness of a macroblock with the second transform is a single square. It has
@@ -38,7 +39,8 @@ def Macroblock.whole (m : Macroblock) (second : Array Int) (x y : Nat) : Piece :
     terms := (List.range 256).map fun n =>
       let (step, level) := if n < 16 then (if n = 0 then m.steps.secondMean else m.steps.secondWaves, second[n]!)
         else (m.steps.waves, m.levels[(n - 16) / 15]![(n - 16) % 15 + 1]!)
-      { pattern := macroblockPatterns[n]!, step, level } }
+      let k := (n - 16) % 15 + 1
+      { pattern := macroblockPatterns[n]!, step, level, waves := if n < 16 then 0 else k % 4 + k / 4 } }
 
 /-- The squares of the macroblock in this column and row -/
 def Macroblock.pieces (m : Macroblock) (column row : Nat) : List Piece :=

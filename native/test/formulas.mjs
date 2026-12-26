@@ -2823,29 +2823,30 @@ const levelOf = (size, inverse, zone) => size.sub(zone).mul(inverse).add(1 << 14
 
 // What remains of the coefficients of a block, for tables with any steps, inverses and dead zones. lossy_steps() says what is
 // in the real ones.
-proof("LOSSY", [[]],
+proof("LOSSY", [[0], [1]],
     relies("vp8/encoder.c", `
     return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);`),
     relies("vp8/encoder.c", `
     wasm_v128_store(wide, wasm_i16x8_mul(l[0], m->second.step[0]));
     wasm_v128_store(wide + 8, wasm_i16x8_mul(l[1], m->second.step[1]));`),
-    function* lossy_quantize(execute) {
+    function* lossy_quantize(execute, brightness) {
         const prepare = m => {
             // One more bit than FORWARD_MOST, for the averages
             m.values = samples(m, "c", OUT, 16, 16, { used: 15 });
-            m.table = ["step", "inverse", "zone"].map(name => many(16, i => ZeroExt(2, m.unknown(`${name}${i}`, 14))));
+            m.table = ["step", "inverse", "zone", "least"].map(name => many(16, i => ZeroExt(2, m.unknown(`${name}${i}`, 14))));
             m.write(ABOVE, m.table.flat(), 16);
             // Half of the examples only have small coefficients.
             const bits = random.one([4, 15]);
             m.choose = () => Object.fromEntries(many(16, i => [`c${i}`, random.bits(bits)]));
-            return [OUT, ABOVE];
+            return [OUT, ABOVE, brightness];
         };
         for (const m of execute(prepare)) {
             const levels = [];
-            for (const [value, step, inverse, zone, result] of zip(m.values, ...m.table, m.read(OUT, 16, 16))) {
-                const level = low16(levelOf(whole(magnitude(value)), whole(inverse), whole(zone)));
+            for (const [value, step, inverse, zone, least, result] of zip(m.values, ...m.table, m.read(OUT, 16, 16))) {
+                const size = low16(levelOf(whole(magnitude(value)), whole(inverse), whole(zone))), near = If(value.lt(0), size.neg(), size);
+                const level = brightness ? If(magnitude(value).gt(least), near, BitVecVal(0, 16)) : near;
                 levels.push(level);
-                yield [result, If(value.lt(0), level.neg(), level).mul(step)];
+                yield [result, level.mul(step)];
             }
             yield [m.returned, oneIf(Or(levels.map(level => level.ne(0))))];
         }
@@ -2963,10 +2964,11 @@ function goodNumbers(step, part, most) {
     return [inverse, zone];
 }
 
-// The steps of section 14.1 for each quality, and good numbers for them. The dead zones are 1/8 for averages, 1/20 for other
-// coefficients of brightness, and 6/100 for colors.
+// The steps of section 14.1 for each index of the waves, and good numbers for them. Means have steps from 15 places before, and
+// averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
+// A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave.
 proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(execute, first) {
-    const eighth = Fraction.of(1, 8), twentieth = Fraction.of(1, 20), colors = Fraction.of(6, 100);
+    const none = Fraction.of(0, 1), twentieth = Fraction.of(1, 20), colors = Fraction.of(3, 100);
     for (const index of range(first, first + 16)) {
         const prepare = m => {
             m.scratch(LAST, 1 << 15);
@@ -2974,17 +2976,26 @@ proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(ex
             m.write(costs.start, Array(costs.size).fill(0));
             return [LAST, index, OUT];
         };
-        const dc = DC_STEPS[index], ac = AC_STEPS[index], light = [[dc, eighth], [ac, twentieth]];
+        const before = (steps, places) => steps[Math.max(index - places, 0)], ac = AC_STEPS[index], light = [[before(DC_STEPS, 15), none], [ac, twentieth]];
         // Averages of averages have no fractional bits, others have two. The step for colors can be a bit smaller.
-        const averages = [[2 * dc, eighth], [Math.max(Math.floor(ac * 155 / 100), 8), eighth]];
-        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(DC_STEPS[Math.max(index - 2, 0)], 132), colors], [ac, colors]], 4]];
+        const averages = [[2 * before(DC_STEPS, 8), none], [Math.max(Math.floor(before(AC_STEPS, 8) * 155 / 100), 8), none]];
+        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, 15), 132), colors], [ac, colors]], 4]];
+        // The module calculates with floats. Its numbers may be above the exact ones by what they round.
+        const least = many(16, k => {
+            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), f = Math.fround, limit = Math.max(waves - 1, 0) * 0.08 + 0.55;
+            const number = waves ? Math.floor(f(4 * ac * f(f(0.55) + f(f(0.08) * (waves - 1))))) : 0;
+            if (!(number <= 4 * ac * limit + 0.01)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
+            return number;
+        });
         for (const m of execute(prepare)) {
             for (const [kind, [steps, scale]] of blocks.entries()) {
                 const rows = steps.map(([step, part]) => [step, ...goodNumbers(scale * step, part, scale === 1 ? 2 * FORWARD_MOST : FORWARD_MOST)]);
                 if (kind === 1) rows[0] = [0, 0, rows[0][2]]; // code_large() has these averages elsewhere.
                 // The step of the average, and 15 times the other one. Then the inverses and the dead zones
-                for (const [i, result] of m.read(OUT + 96 * kind, 3, 256).entries()) {
-                    yield [result, many(16, k => BigInt(rows[k ? 1 : 0][i])).reduceRight((all, x) => all << 16n | x, 0n)];
+                // and what is too weak for a level
+                for (const [i, result] of m.read(OUT + 128 * kind, 4, 256).entries()) {
+                    const row = i < 3 ? many(16, k => rows[k ? 1 : 0][i]) : kind < 2 ? least : Array(16).fill(0);
+                    yield [result, row.map(BigInt).reduceRight((all, x) => all << 16n | x, 0n)];
                 }
             }
         }
