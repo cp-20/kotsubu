@@ -18,8 +18,6 @@
   width of 360 pixels, and 6 to 10 % at 1000. At the default quality of 90, files
   have about the same size as before and look better. Text and lines on white have
   less noise around them.
-- Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
-  results.
 - More animations convert. A frame that only changes a small rectangle no longer
   counts as a whole picture for the
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64
@@ -34,6 +32,8 @@
   not only the rows.
 - PNG files with many colors take less time, because up to four of their rows are
   restored together: photos 3 to 8 %, and some screenshots up to 18 %.
+- JPEG photos take 2 to 3 % less time on AMD servers, and some with many details
+  10 to 15 %. Two of 180 public photos take 2 % longer. The results are the same.
 
 ## 0.3.0
 

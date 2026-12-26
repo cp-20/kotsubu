@@ -353,13 +353,13 @@ jpeg-lanes.h
     lane_done 1: 65536
     lane_done 2: 65536
     lane_event: 65536
-    lane_full 1: 65536
-    lane_full 2: 65536
+    lane_full: 65536
     lane_meets 1: 65536
     lane_meets 2: 65536
     lane_rest: 65536
     lane_short: 65536
     lane_spans 2: 65536
+    lane_singles: 65536
     lane_step copy: 65536
     lanes_changes: 65536
     lanes_drop: 65536
@@ -367,6 +367,7 @@ jpeg-lanes.h
     lanes_fetch 1: 65536
     lanes_fetch 2: 0.125 bytes + 65536
     lanes_fetch 3: 65536
+    lanes_full: 65536
     lanes_join: 65536
     lanes_next: 65536
     lanes_odd_values 1: 65536
@@ -380,6 +381,10 @@ jpeg-lanes.h
     part_changes 1: 65536
     part_changes 2: 65536
     short_changes: 65536
+    single_codes 1: 65536
+    single_codes 2: 65536
+    single_codes 3: 65536
+    single_codes copy: 65536
     strange_changes: 65536
     sum_changes: 65536
 jpeg-pixels.h

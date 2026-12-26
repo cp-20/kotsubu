@@ -49,7 +49,7 @@ enum {
 typedef struct {
 	int blocks, bytes, interval;   /* The lanes are not worth it for less of a scan, or between restart markers, */
 	int short_blocks[2];           /* or for shorter blocks, with narrow and wide tables: bytes of eight of them, */
-	int long_blocks;               /* or with wide tables for longer ones: bytes of one */
+	int long_blocks;               /* or for longer ones with 4 x 4 samples: bytes of one */
 	int loss;                      /* This much ends them, see lanes_loss(). */
 	uint32_t least, share;         /* bytes to find any MCUs, and to give a lane a part of what another one has */
 	uint32_t first, most;          /* bytes for a lane, up to LANE_BYTES */
@@ -58,7 +58,7 @@ typedef struct {
 } LaneLimits;
 #ifndef LANE_LIMITS
 static const LaneLimits lane_limits = {
-	.blocks = 4096, .bytes = 16384, .interval = 64, .short_blocks = { 9, 22 }, .long_blocks = 28, .loss = 3200000, .least = 1024, .share = 2048, .first = 1024, .most = LANE_BYTES,
+	.blocks = 4096, .bytes = 16384, .interval = 64, .short_blocks = { 9, 22 }, .long_blocks = 40, .loss = 7700000, .least = 1024, .share = 2048, .first = 1024, .most = LANE_BYTES,
 	.list = LANE_BLOCKS, .marks = MOST_MARKS, .cuts = PIECE_CUTS, .pieces = MOST_PIECES,
 };
 #else
@@ -152,6 +152,11 @@ static const Codes *lane_codes;
 static LaneTables lane_tables[4 * 64] __attribute__((aligned(16)));
 static uint64_t lane_masks[4 * 64 + 1] __attribute__((aligned(16)));
 static uint8_t lane_part[64];
+/* For each pair of codes, by the next bits: a code of another coefficient. It has its
+ * length, from bit 4 on the size of the value, and from bit 8 on how many zeros are in
+ * front of that. Zero is for longer codes and the end of a block. */
+enum { SINGLE_BITS = 10, AT_SIZE = 4, AT_RUN = 8 };
+static uint16_t lane_single[2][1 << SINGLE_BITS];
 /* The data ends at DATA_ROOM. Loading a word at any place needs some more. */
 static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 #define FIRST_PLACE (DATA_ROOM * 8u - 1 - AHEAD)
@@ -176,7 +181,7 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 /* All variables above */
 #define LANE_STATICS whole(&lanes), whole(lane_piece), whole(lane_x), whole(lane_before), whole(lane_was), whole(lane_least), whole(lane_to), \
 	whole(lane_room), whole(lane_clean), whole(lane_log), pointer(lane_lists), pointer(lane_slots), pointer(lane_steps), pointer(lane_codes), \
-	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_bytes)
+	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_single), whole(lane_bytes)
 
 /* A loop over the lanes. It's as fast as without one. */
 #ifdef CBMC
@@ -619,10 +624,83 @@ PROMISE(
 	return 1;
 }
 
+/* Make the table for single codes. */
+INLINE void
+single_codes(uint16_t *t, const Codes *c)
+PROMISE(
+	needs(object(t, sizeof(*t) << SINGLE_BITS) && object(c, sizeof(*c)))
+	writes(bytes(t, sizeof(*t) << SINGLE_BITS))
+)
+{
+	memset(t, 0, sizeof(*t) << SINGLE_BITS);
+	int at = 1 << SINGLE_BITS;
+	uint8_t k = 0;
+	for (int n = 1; n <= SINGLE_BITS; n++)
+	CODES_LOOP(n, k, at, SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+		for (int i = 0; i < c->counts[n] && at >= 1 << (SINGLE_BITS - n); i++, k++)
+		CODES_LOOP_INSIDE(i, k, at, c->counts[n], SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+		{
+			const int run = c->symbols[k] >> 4, size = c->symbols[k] & 15, all = 1 << (SINGLE_BITS - n), from = (1 << SINGLE_BITS) - at;
+			at -= all;
+			if (!size && run < 15)
+				continue;
+			for (int j = 0; j < all; j++)
+			COUNTS(j, all, bytes(t, sizeof(*t) << SINGLE_BITS))
+				t[from + j] = run << AT_RUN | size << AT_SIZE | n;
+		}
+}
+
+/* Pass the last coefficients of a block one by one, as far as their codes are short.
+ * With that, a block with all of them is complete. */
+INLINE uint64_t
+lane_singles(uint32_t to, uint64_t x, int wide)
+PROMISE(
+	needs(wide == !!lanes.values && LANE_LISTS && LANE_SLOTS)
+	writes(wide: whole(lane_lists), whole(lane_slots))
+)
+{
+	if (kind_of(x) != 1 || left_of(x) < 64)
+		return x;
+	const uint32_t number = to + block_of(x), start = bit_of(x), open = left_of(x) - 63;
+	const uint16_t *const single = lane_single[lanes.tables[lane_part[block_of(x)] & 15] & 1];
+	uint32_t bit = start, loaded = start, left = open;
+	uint64_t bits = lane_bits(start);
+	while (left)
+	LOOP(
+		writes(bit, loaded, bits, left; wide: whole(lane_lists); wide: whole(lane_slots))
+		keeps(left <= open)
+		lessens(left)
+	)
+	{
+		/* A code from the table and its value have up to 25 bits. */
+		if (__builtin_expect(bit - loaded > 57 - SINGLE_BITS - 15, 0)) {
+			loaded = bit;
+			bits = lane_bits(bit);
+		}
+		const uint32_t e = single[bits >> (64 - SINGLE_BITS)], passed = (e >> AT_RUN) + 1, size = e >> AT_SIZE & 15, n = e & 15;
+		if (!e || passed > left)
+			break;
+		if (wide) {
+			/* The ones that it passes are zero. */
+			uint8_t *const last = slot_at(number) + 63 + left, *const at = last + 1 - passed;
+			const int value = extend(bits << n >> 1 >> (63 - size), size);
+			memset(last - 15, 0, 16);
+			*at = value;
+			if (__builtin_expect(value != (int8_t) value, 0))
+				large_value(at, number, value);
+		}
+		left -= passed;
+		bit += n + size;
+		bits <<= n + size;
+	}
+	x -= at_place(bit - start) + from_low((open - left) << AT_LEFT);
+	return left ? x : x + from_low(NEXT_BLOCK) - from_low(KIND);
+}
+
 /* Repeat a round that went beyond the end of a block, up to there. x: the lane in
  * front of this round. There is no code for the end of a block with all
  * coefficients. So the tables can already have taken what follows for one of its
- * codes. Repeat the lookups before that, and read the others one by one. */
+ * codes. */
 INLINE uint64_t
 lane_full(int i, uint64_t x, int wide)
 PROMISE(
@@ -631,30 +709,21 @@ PROMISE(
 )
 {
 	const uint32_t block = block_of(x);
-	const int part = lane_part[block];
-	const uint32_t *const tables = steps_of(part, 0);
-	/* Processors can't predict which lookup was the last one. The others do
-	 * nothing, except for writing values, some of them for the second time. */
-	for (int look = 0; look < 3; look++)
-	COUNTS(look, 3, x; wide: whole(lane_slots))
-	{
-		const uint32_t *const e = tables + ENTRIES(kind_of(x) * TABLE + seen_in(lane_word(place_of(x))));
-		if (wide)
-			memcpy(values_at(i, x), e, SHOWN);
-		const uint64_t next = x - step_of(e, wide);
-		x = left_of(next) >= OPEN ? next | lane_shifts() : x;
-	}
-	for (int codes = 0; block_of(x) == block; codes++)
+	x = lane_singles(lane_to[i], x, wide);
+	for (int codes = 0; __builtin_expect(block_of(x) == block, 0); codes++)
 	LOOP(
 		writes(codes, x, lanes.lost; wide: whole(lane_lists); wide: whole(lane_slots))
 		keeps(codes >= 0 && codes <= 3 * 64)
 		lessens(3 * 64 - codes)
 	)
+	{
 		/* Each coefficient takes up to three steps. */
-		if (codes == 3 * 64 || !lane_step(&x, part, wide ? lane_to[i] : NONE)) {
+		if (codes == 3 * 64 || !lane_step(&x, lane_part[block], wide ? lane_to[i] : NONE)) {
 			lanes.lost |= 1u << i;
 			break;
 		}
+		x = lane_singles(lane_to[i], x, wide);
+	}
 	return x;
 }
 
@@ -667,11 +736,22 @@ PROMISE(
 )
 {
 	lanes.repeated++;
-	EACH_LANE(whole(lane_x), whole(lane_log), lanes.lost, whole(lane_lists); lanes.values: whole(lane_slots))
+	uint32_t full = 0;
+	EACH_LANE(full)
+		full |= (uint32_t) !(left_of(lane_x[i]) & OPEN) << i;
+	for (full &= (1 << LANES) - 1; full; full &= full - 1)
+	LOOP(
+		writes(full, whole(lane_x), lanes.lost; lanes.values: whole(lane_lists); lanes.values: whole(lane_slots))
+		keeps(full < 1 << LANES)
+		lessens(full)
+	)
+	{
+		const int i = __builtin_ctz(full);
+		lane_x[i] = lanes.values ? lane_full(i, lane_before[i], 1) : lane_full(i, lane_before[i], 0);
+	}
+	EACH_LANE(whole(lane_x), whole(lane_log), whole(lane_lists))
 	{
 		uint64_t x = lane_x[i];
-		if (!(left_of(x) & OPEN))
-			x = lanes.values ? lane_full(i, lane_before[i], 1) : lane_full(i, lane_before[i], 0);
 		lane_log[round][i] = x;
 		x |= lane_masks[index_of(x)];
 		lane_x[i] = x;

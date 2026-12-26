@@ -2108,7 +2108,7 @@ lanes_loss(int scale, uint32_t blocks, uint32_t bits)
 PROMISE(needs(scale >= 0 && scale <= 3) writes())
 {
 	static const struct { uint32_t round, repeated, odd, bit; int block; } time[4] = {
-		{ 1750, 5900, 0, 29, 590 }, { 1770, 5900, 0, 24, 830 }, { 2140, 9800, 270, 36, 400 }, { 3200, 5300, 630, 50, 590 },
+		{ 1500, 3000, 0, 26, 520 }, { 1560, 3700, 0, 23, 640 }, { 1950, 6200, 720, 39, 740 }, { 2350, 3200, 330, 45, 530 },
 	};
 	return time[scale].round * lanes.rounds + time[scale].repeated * lanes.repeated + time[scale].odd * lanes.odd -
 		time[scale].bit * bits - time[scale].block * blocks;
@@ -2176,12 +2176,12 @@ PROMISE(
 	SCAN(s)
 	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
 	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), numbers.lanes)
-	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_single), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
 )
 {
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)),
-		whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+		whole(lane_single), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
 	{
 		const Part *const p = &s->part[i];
 		const Codes *const dc = &lane_codes[p->dc], *const ac = &lane_codes[p->ac];
@@ -2196,6 +2196,7 @@ PROMISE(
 			narrow_steps(steps_of(i, 0), dc, ac);
 			first_changes(changes_of(i), dc);
 		}
+		single_codes(lane_single[p->slot & 1], ac);
 		if (scale == 1 && !lanes.values)
 			few_table(&lane_few[p->slot & 1], dc, ac, lane_lists);
 	}
@@ -3450,19 +3451,20 @@ PROMISE(
 }
 
 /* Lanes need large tables. They are no help if the blocks are so short that it's
- * easy to predict where they end. If they are so long that many have all of their
- * coefficients, which has no code, lanes have to stop too often. left: the bytes
- * that follow, if that's the whole file */
+ * easy to predict where they end. If they are very long, many have all of their
+ * coefficients, which has no code, so lanes have to stop often. That only pays if
+ * the usual way needs most of the values. left: the bytes that follow, if that's
+ * the whole file */
 static int
 worth_lanes(const JpegReader *r, const Scan *s, size_t left, int whole)
 PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())
 {
 	const uint32_t blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
-	const int wide = largest_scale(s) >= 2;
+	const int scale = largest_scale(s), wide = scale >= 2;
 	int lanes = !r->buffered && !s->coding && blocks >= (uint32_t) lane_limits.blocks;
 	if (whole)
 		lanes &= (uint64_t) left * 8 >= (uint64_t) lane_limits.short_blocks[wide] * blocks &&
-			(!wide || left <= (uint64_t) lane_limits.long_blocks * blocks);
+			(scale != 2 || left <= (uint64_t) lane_limits.long_blocks * blocks);
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, lanes)
 		lanes &= s->part[i].slot < 2;
