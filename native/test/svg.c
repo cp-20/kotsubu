@@ -1295,6 +1295,11 @@ static void
 cleaned(void)
 {
 	static const char *const files[][2] = {
+		/* The vector shows the same static picture as the pixels. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><rect width='9' height='5'><animate attributeName='x' from='0' to='20' dur='2s'/>"
+			"<animateMotion dur='2s'><mpath href='#p'/></animateMotion><animateTransform attributeName='transform' type='translate' from='0 0' to='20 0' dur='2s'/>"
+			"<set attributeName='x' to='20' begin='1s'/></rect><path id='p' d='M0 0L20 0'/></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"9\" height=\"5\"/><path id=\"p\" d=\"M0 0L20 0\"/></svg>" },
 		/* Nothing gets loaded, and everything else stays. */
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@import 'a';@IMPORT url(#a);.a{fill:image(a);r:1!important;cx:src(a)}@media{b{r:calc(1)}}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{r:1!important;}@media{b{r:calc(1)}}</style></svg>" },

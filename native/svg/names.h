@@ -1,6 +1,6 @@
 /* The elements and attributes that are kept when an SVG file is cleaned. All
- * others are left out: scripts, their events, content of other languages, and
- * what no browser draws. Both lists are in alphabetical order. */
+ * others are left out: scripts, their events, animations, content of other
+ * languages, and what no browser draws. Both lists are in alphabetical order. */
 #pragma once
 
 /* What a value can hold, besides plain words and numbers */
@@ -13,8 +13,7 @@ enum {
 };
 
 #define ELEMENTS(X) \
-	X(A, "a") X(ANIMATE, "animate") X(ANIMATE_MOTION, "animateMotion") X(ANIMATE_TRANSFORM, "animateTransform") \
-	X(CIRCLE, "circle") X(CLIP_PATH, "clipPath") X(DEFS, "defs") X(DESC, "desc") X(ELLIPSE, "ellipse") X(FE_BLEND, "feBlend") \
+	X(A, "a") X(CIRCLE, "circle") X(CLIP_PATH, "clipPath") X(DEFS, "defs") X(DESC, "desc") X(ELLIPSE, "ellipse") X(FE_BLEND, "feBlend") \
 	X(FE_COLOR_MATRIX, "feColorMatrix") X(FE_COMPONENT_TRANSFER, "feComponentTransfer") X(FE_COMPOSITE, "feComposite") \
 	X(FE_CONVOLVE_MATRIX, "feConvolveMatrix") X(FE_DIFFUSE_LIGHTING, "feDiffuseLighting") \
 	X(FE_DISPLACEMENT_MAP, "feDisplacementMap") X(FE_DISTANT_LIGHT, "feDistantLight") X(FE_DROP_SHADOW, "feDropShadow") \
@@ -23,9 +22,9 @@ enum {
 	X(FE_MORPHOLOGY, "feMorphology") X(FE_OFFSET, "feOffset") X(FE_POINT_LIGHT, "fePointLight") \
 	X(FE_SPECULAR_LIGHTING, "feSpecularLighting") X(FE_SPOT_LIGHT, "feSpotLight") X(FE_TILE, "feTile") \
 	X(FE_TURBULENCE, "feTurbulence") X(FILTER, "filter") X(G, "g") X(IMAGE, "image") X(LINE, "line") \
-	X(LINEAR_GRADIENT, "linearGradient") X(MARKER, "marker") X(MASK, "mask") X(MPATH, "mpath") X(PATH, "path") \
+	X(LINEAR_GRADIENT, "linearGradient") X(MARKER, "marker") X(MASK, "mask") X(PATH, "path") \
 	X(PATTERN, "pattern") X(POLYGON, "polygon") X(POLYLINE, "polyline") X(RADIAL_GRADIENT, "radialGradient") X(RECT, "rect") \
-	X(SET, "set") X(STOP, "stop") X(STYLE, "style") X(SVG, "svg") X(SWITCH, "switch") X(SYMBOL, "symbol") X(TEXT, "text") \
+	X(STOP, "stop") X(STYLE, "style") X(SVG, "svg") X(SWITCH, "switch") X(SYMBOL, "symbol") X(TEXT, "text") \
 	X(TEXT_PATH, "textPath") X(TITLE, "title") X(TSPAN, "tspan") X(USE, "use")
 
 #define ATTRIBUTES(X) \

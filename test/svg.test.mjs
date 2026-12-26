@@ -32,6 +32,24 @@ test("a cleaned file keeps its text, but no scripts or links to other files", as
     }
 });
 
+test("an optimized SVG keeps the same static picture as the raster output", async () => {
+    const shape = '<rect width="9" height="5"', still = file(shape + "/>");
+    for (const motion of [
+        '<animate attributeName="x" from="0" to="20" dur="2s" repeatCount="indefinite"/>',
+        '<animateMotion path="M0 0L20 0" dur="2s"/>',
+        '<animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="2s"/>',
+        '<set attributeName="x" to="20" begin="1s"/>',
+    ]) {
+        const input = file(shape + ">" + motion + "</rect>");
+        for (const entry of [{ convert, optimize }, lite]) {
+            const result = await entry.optimize(input, { format: "svg" });
+            assert.equal(result.action, "svg", motion);
+            assert.deepEqual(result.data, still, motion);
+            assert.deepEqual(await entry.convert(input), await entry.convert(still), motion);
+        }
+    }
+});
+
 test("a prefix or an entity can stand for something in an SVG file", async () => {
     const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><g fill="red"><path d="M1 2 9 9V2Z"/><path d="M1 2h4"/></g></svg>';
     const prefix = plain.replaceAll("</", "</s:").replaceAll(/<(?=\w)/g, "<s:").replace("xmlns", "xmlns:s");
