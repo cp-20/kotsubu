@@ -28,12 +28,12 @@ function* words(text) {
 /** The names that a part declares: a function, variables, types with their tags, and the constants of an enum */
 function declared(item) {
     const names = new Set(), rest = [];
-    // Leave out attributes, promises and initial values
+    // Leave out attributes, promises and initial values. Functions that CBMC knows nothing about have names like __CPROVER_uninterpreted_x.
     for (let i = 0, depth = 0, skip = false; i < item.length; i++) {
         const { word } = item[i];
         if (!depth && word === "=") skip = true;
         if (!depth && (word === "," || word === ";")) skip = false;
-        if (!depth && (/^__CPROVER_\w+$/.test(word) || ["__attribute__", "__asm__", "asm", "_Alignas"].includes(word)) && item[i + 1]?.word === "(") {
+        if (!depth && (/^__CPROVER_(?!uninterpreted_)\w+$/.test(word) || ["__attribute__", "__asm__", "asm", "_Alignas"].includes(word)) && item[i + 1]?.word === "(") {
             for (i++; i < item.length; i++) {
                 if (opens(item[i].word)) depth++;
                 if (closes(item[i].word) && !--depth) break;
@@ -220,7 +220,7 @@ export class Source {
         // The word can also stand in a parameter: int a[static 4].
         const others = names(this.#parts.filter(p => ours(p.file) && !/\bstatic\b/.test(head(p).split("(")[0]))).map(([name]) => name);
         const all = [...this.#needed(others, new Set()).keys()].map(i => this.#parts[i]);
-        return { functions: new Map(names(all.filter(p => p.head < p.end && ours(p.file)))), promised: names(all.filter(p => head(p).includes("__CPROVER_"))).map(([name]) => name) };
+        return { functions: new Map(names(all.filter(p => p.head < p.end && ours(p.file)))), promised: names(all.filter(p => /__CPROVER_(?!uninterpreted_)/.test(head(p)))).map(([name]) => name) };
     }
 
     /** These functions without their code. Their promises only have the objects that they write by name. So the list of all symbols is short. */
@@ -231,8 +231,8 @@ export class Source {
         return `${text.replace(/(__CPROVER_requires\(1\)(\s|# .*\n)*)+/g, "__CPROVER_requires(1)\n")}void mentions_all(void) { ${list}; }\n`;
     }
 
-    /** The code of these functions and what it needs, without any promises */
-    code(names) { return replaced(this.slice([...names].join(" ")), () => ""); }
+    /** The code of these functions and what it needs, without any promises. A static function can have nobody that calls it, but a list with its address. */
+    code(names) { return `${replaced(this.slice([...names].join(" ")), () => "")}void mentions_all(void) { ${[...names].join("; ")}; }\n`; }
 
     /** What the promise of a function says in its clauses that begin with this word */
     promise(name, word) {

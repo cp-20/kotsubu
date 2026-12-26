@@ -138,6 +138,26 @@ PROMISE(needs(c == '1') writes() gives(returned != 0))
 	return isdigit(c);
 }
 
+/* CBMC only knows about such a function that it gives the same for the same number. */
+_Bool __CPROVER_uninterpreted_known(int n);
+
+int
+good_uninterpreted(int n)
+PROMISE(needs(__CPROVER_uninterpreted_known(n)) writes() gives(__CPROVER_uninterpreted_known(returned)))
+{
+	return n;
+}
+
+/* Nobody calls this function, but a list has its address. */
+static void
+good_listed(int *p)
+PROMISE(needs(object(p, 4 * sizeof(int))) writes(whole(p)))
+{
+	good_index(p, 3);
+}
+
+void (*const listed[])(int *p) = { good_listed };
+
 int
 bad_caller(int *p)
 PROMISE(needs(object(p, 4 * sizeof(int))) writes(whole(p)))
