@@ -2982,8 +2982,9 @@ proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2
     }
 });
 
-// The first row has the changes of brightness in either row, the second
-// has the changes of color at both columns of each pair.
+// The first row has all changes in either row. The second marks only
+// the changes of rounded color for the neighboring squares.
+const roundedColor = value => Extract(7, 4, value.add(8));
 proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, block) {
     const words = Math.ceil(blocks / 2), quarter = 8 * words, places = many(24, i => i < 16 ? (i >> 3) * 16 * words + 8 * block + i % 8 : (4 + (i - 16 >> 2)) * quarter + 4 * block + i % 4);
     const prepare = m => {
@@ -2996,8 +2997,9 @@ proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, bloc
         zip(places, m.values).forEach(([place, x]) => now[place] = x);
         yield* zip(m.read(OUT, 6 * quarter), now);
         const changed = places.map(i => now[i].ne(m.old[i]));
-        const light = many(8, i => Or(changed[i], changed[i + 8]));
-        const color = many(8, i => Or(changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
+        const light = many(8, i => Or(changed[i], changed[i + 8], changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
+        const different = places.map(i => roundedColor(now[i]).ne(roundedColor(m.old[i])));
+        const color = many(8, i => Or(different[16 + (i >> 1)], different[20 + (i >> 1)]));
         yield [whole(low16(m.returned)), whole(bitsOf([...light, ...color]))];
     }
 });
@@ -3034,8 +3036,9 @@ proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [
         for (let y = 0; y < 2; y++) {
             const marks = m.read(LAST + 4 * words * line + 2 * words * y, blocks);
             for (let x = 0; x < 8 * blocks; x++) {
-                const places = y ? [colorAt(0, x), colorAt(1, x)] : [lightAt(0, x), lightAt(1, x)];
-                yield [Extract(x % 8, x % 8, marks[x >> 3]), If(Or(places.map(i => now[i].ne(m.old[i]))), BitVecVal(1, 1), 0)];
+                const places = [colorAt(0, x), colorAt(1, x), ...y ? [] : [lightAt(0, x), lightAt(1, x)]];
+                const value = a => y ? roundedColor(a) : a;
+                yield [Extract(x % 8, x % 8, marks[x >> 3]), If(Or(places.map(i => value(now[i]).ne(value(m.old[i])))), BitVecVal(1, 1), 0)];
             }
         }
     }

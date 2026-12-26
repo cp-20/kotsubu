@@ -302,7 +302,9 @@ scaled(vec sums, vec scale)
 /* Store the values of a block: two rows of brightness, and four values of U
  * and of V. `at` is where its line begins in a quarter of the brightness.
  * Both rows go into the same square of the mask. Save their common
- * brightness marks in the first byte and the color marks in the second. */
+ * marks in the first byte. For the neighboring squares, use only the
+ * changes of color rounded to the nearest 16. Video colors are from
+ * 16 to 240, so adding 8 keeps each of them in its byte. */
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
 PROMISE(
@@ -317,10 +319,14 @@ PROMISE(
 	uint8_t *const u = p->y + 4 * quarter + at + PLANES_BLOCK / 2 * block, *const v = u + quarter;
 	const vec old = wasm_v128_load64_lane(y + stride, wasm_v128_load64_zero(y), 1);
 	const vec light = wasm_v128_xor(both, old);
-	const vec color = wasm_v128_xor(uv, wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1));
+	const vec then = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
+	const vec bias = wasm_i8x16_splat(8);
+	const vec color = wasm_v128_xor(wasm_i8x16_add(uv, bias), wasm_i8x16_add(then, bias));
 	const vec rows = wasm_v128_or(light, wasm_i64x2_shuffle(light, light, 1, 0));
+	const vec both_rows = wasm_i64x2_shuffle(rows, wasm_i64x2_splat(0), 0, 2);
 	const vec tint = wasm_v128_or(color, wasm_i32x4_shuffle(color, color, 1, 0, 1, 0));
-	const vec changes = wasm_i8x16_shuffle(rows, tint, 0, 1, 2, 3, 4, 5, 6, 7, 16, 16, 17, 17, 18, 18, 19, 19);
+	const vec columns = pick8(tint, 0, 0, 1, 1, 2, 2, 3, 3, 0, 0, 1, 1, 2, 2, 3, 3);
+	const vec changes = wasm_v128_and(wasm_v128_or(both_rows, columns), wasm_i64x2_const(-1, 0xf0f0f0f0f0f0f0f0ULL));
 	wasm_v128_store64_lane(y, both, 0);
 	wasm_v128_store64_lane(y + stride, both, 1);
 	wasm_v128_store32_lane(u, uv, 0);
@@ -328,8 +334,8 @@ PROMISE(
 	return wasm_i8x16_bitmask(wasm_i8x16_ne(changes, wasm_i8x16_splat(0)));
 }
 
-/* The marks of a line: a byte for each block, first those of brightness,
- * and two more for each word from there on those of color */
+/* The marks of a line: a byte for each block, first those of the pixels
+ * themselves, and two more for each word from there on those of their neighbors */
 INLINE uint8_t *
 line_marks(const Planes *p, int line)
 {
@@ -1110,7 +1116,7 @@ PROMISE(
 		reduce_runs(p, line, canvas, runs, number);
 }
 
-/* A changed color reaches one more pixel on every side of its 2 x 2
+/* A changed rounded color reaches one more pixel on every side of its 2 x 2
  * group. Expand only those marks. `above` carries the colors of the
  * preceding pair of rows, before the marks become one per pixel. */
 static void

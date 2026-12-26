@@ -1753,6 +1753,22 @@ PROMISE(
 	return (Rect) { x, y, between(1, right - x, w - x), between(1, bottom - y, h - y) };
 }
 
+/* Compare pixels as they are. For planes use the same rounding as
+ * for the colors of neighboring groups in the GIF reader. */
+static inline int
+edge_change(const uint8_t *a, int distance, int n, int pixels)
+PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && object(a, distance + n)) writes())
+{
+	const uint8_t *const b = a + distance;
+	if (pixels)
+		return memcmp(a, b, n);
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n)
+		if (((a[i] + 8) ^ (b[i] + 8)) >= 16)
+			return 1;
+	return 0;
+}
+
 /* At a cut, the decoder repeats the last color instead of taking the one
  * across the cut. Is there a difference, even at a corner? Columns here
  * are bytes: one per color in a plane, eight per pair of BGRA pixels. */
@@ -1774,9 +1790,9 @@ PROMISE(
 	for (int i = 0; i < dy; i++)
 	COUNTS(i, dy)
 	{
-		if (r.y && memcmp(p + row_offset(r.y - dy + i, h, stride) + r.x, p + row_offset(r.y + i, h, stride) + r.x, r.w))
+		if (r.y && edge_change(p + lines_start(r.y - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, pixels))
 			return 1;
-		if (bottom < h && memcmp(p + row_offset(bottom - dy + i, h, stride) + r.x, p + row_offset(bottom + i, h, stride) + r.x, r.w))
+		if (bottom < h && edge_change(p + lines_start(bottom - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, pixels))
 			return 1;
 	}
 	if (r.x || right < w) {
@@ -1785,7 +1801,7 @@ PROMISE(
 		COUNTS(y, end)
 		{
 			const uint8_t *const row = p + row_offset(y, h, stride);
-			if ((r.x && memcmp(row + r.x - dx, row + r.x, dx)) || (right < w && memcmp(row + right - dx, row + right, dx)))
+			if ((r.x && edge_change(row + r.x - dx, dx, dx, pixels)) || (right < w && edge_change(row + right - dx, dx, dx, pixels)))
 				return 1;
 		}
 	}

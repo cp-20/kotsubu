@@ -1499,9 +1499,8 @@ webp.c
     copy_rect copy: 1 result + 65536
     cuts_color 1: 65536
     cuts_color 2: 65536
-    cuts_color copy 1: 65536
-    cuts_color copy 2: 65536
-    cuts_color copy 3: 65536
+    edge_change: 0.25 result + 65536
+    edge_change copy: 65536
     find_recent: 65536
     find_visible 1: 65536
     find_visible 2: 0.125 result + 65536
