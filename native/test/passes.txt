@@ -1618,35 +1618,39 @@ webp.c
 zlib-reader.c
     build_tokens 1: 4 bytes + 65536
     build_tokens 2: 32 bytes + 65536
-    copy 1: 1 pixels + 65536
-    copy 2: 1 pixels + 65536
     copy_behind copy: 512 bytes + 65536
+    copy_far: 1 pixels + 65536
+    copy_near: 1 pixels + 65536
     count_sizes: 128 bytes + 65536
     distance_append: 65536
+    distance_fill: 65536
     distance_first: 4 bytes + 65536
     distance_level: 0.5 bytes + 65536
+    distance_part_bits: 65536
     distance_second: 65536
     find_symbol: 4 pixels + 65536
-    go_on copy: 0.5 bytes + 65536
-    keep_rest copy: 0.25 pixels + 65536
+    keep_from: 8 pixels + 65536
+    keep_from_part copy: 65536
     litlen_append: 65536
+    litlen_fill: 65536
+    litlen_part_bits: 65536
     litlen_second: 65536
     next_part copy: 65536
-    put_matches 1: 2 bytes + 65536
-    put_matches 2: 2 bytes + 65536
+    put_fits: 65536
+    put_matches 1: 2 pixels + 65536
+    put_matches 2: 2 pixels + 65536
     put_pairs 1: 0.5 bytes + 65536
     put_pairs 2: 8 pixels + 65536
+    put_run: 8 bytes + 65536
     put_symbols 1: 4 pixels + 65536
     put_symbols 2: 0.5 bytes + 65536
-    put_symbols 3: 65536
-    read_head: 8 bytes + 65536
+    read_order: 8 bytes + 65536
     read_sizes 1: 0.5 bytes + 65536
     read_sizes 2: 2 bytes + 65536
-    read_sizes 3: 8 bytes + 65536
+    read_stored copy: 2 pixels + 65536
+    read_stream: 1 bytes + 65536
     read_with: 8 pixels + 65536
-    second_bits: 65536
     size_first: 4 bytes + 65536
     size_level: 1 bytes + 65536
-    sort_symbols 1: 4 bytes + 65536
-    sort_symbols 2: 4 bytes + 65536
-    zlib_read: 1 bytes + 65536
+    sort_32: 4 bytes + 65536
+    sort_symbols: 4 bytes + 65536

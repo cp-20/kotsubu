@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-593 functions of Kotsubu use SIMD instructions.
+597 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all inputs](#proven-for-all-inputs) | 410 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 144 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 148 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 20 | A larger file, or more time |
 
@@ -92,7 +92,7 @@ which sanitizers can check.
 | [webp-animation.c](../native/webp-animation.c): `draw_row` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
-| [zlib-reader.c](../native/zlib-reader.c): `copy`, `read_sizes`, `read_with`, `sort_symbols` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
+| [zlib-reader.c](../native/zlib-reader.c): `sort_32`, `put_same`, `load_16`, `store_16`, `copy_short`, `store_twice`, `copy_near`, `put_token` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |
 
 ## Only copies
 

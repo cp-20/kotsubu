@@ -28,6 +28,8 @@ variables(void)
 {
 	KEEP(tokens);
 	KEEP(distance_table);
+	KEEP(litlen_more);
+	KEEP(distance_more);
 	KEEP(size_table);
 }
 
@@ -43,7 +45,8 @@ twice(int table, int bits)
 }
 
 /* As in read_with() */
-#define DROP(n) (bits >>= (n) & 63, have -= (n))
+#define DROP(n) (STAY_RIGHT(n), bits >>= (n) & 63, have -= (n))
+#define STAY_RIGHT(n) ((void) 0)       /* for the proofs about memory */
 
 typedef struct { uint64_t bits, have, entry; const uint8_t *in; uint8_t *out; uint32_t at; } State;
 
@@ -56,10 +59,22 @@ token_step(State *s, int more)
 	size_t in = START(input) + (size_t) s->in;
 	uint8_t *out = s->out;
 	uint32_t at;
+#ifdef ONLY_C
+	/* As in one_token() */
+	at = (uint32_t) bits & ((1 << TOKEN_BITS) - 1) << TOKEN_SCALE;
+	entry = token_at(at);
+	if (more)
+		FILL();
+	const unsigned back = entry & WORDS ? 0 : (unsigned) (entry >> 48) + EXTRA_OF(entry);
+	put_token(out - back, back, at);
+	out += entry >> 8 & 31;
+	DROP(entry);
+#else
 	LOOK_AT_TOKEN();
 	if (more)
 		FILL();
 	PUT_TOKEN();
+#endif
 	s->bits = bits;
 	s->have = have;
 	s->entry = entry;
@@ -68,22 +83,24 @@ token_step(State *s, int more)
 	s->at = at;
 }
 
-/* The loop around them, until there is some output. Both buffers begin where it
- * starts. What it adds to that is the same C code in both versions. */
+/* The loop around them, until there are `more` bytes of output. The input begins where it
+ * starts. */
 PROVE int
-token_loop(State *s, size_t limit)
+token_loop(State *s, size_t limit, size_t done, int last, int first, int more, int is_kept)
 {
 	ZlibReader z;
-	z.place = ZLIB_IN_PART;
+	z.place = is_kept ? ZLIB_ALL_KEPT : ZLIB_IN_PART;
+	z.kept = (uint8_t *) s->in;
 	z.at = 0;
 	z.used = s->at;
 	z.state = CODES;
-	z.last = 0;
-	size_t done = 0;
-	const int ok = read_tokens(&z, s->in, limit, s->out, &done, 1);
+	z.last = last;
+	uint8_t *const buffer = s->out - done;
+	const int ok = first ? read_first_tokens(&z, s->in, limit, buffer, &done, done + more) : read_tokens(&z, s->in, limit, buffer, &done, done + more);
 	s->in += z.at;
 	s->at = z.used;
-	s->out += done;
+	s->entry = z.state;
+	s->have = done;
 	return ok;
 }
 

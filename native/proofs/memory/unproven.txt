@@ -1,4 +1,4 @@
 complete/avif.c: av_close av_finish av_next av_open av_pixels av_push av_writer av_writer_close open_reader orient padded status_of
 trusted: open_movie open_progress open_state piece_at word_of
 formulas.mjs: keep_chances (vp8/levels.c) make_large (vp8/levels.c) make_small (vp8/levels.c) read_token (vp8/levels.c)
-hidden: gif_read gif_read_rows gif_reserve gif_row jpeg_reader_free jpeg_reader_push read_picture_rows tiff_fax_free tiff_fax_row tiff_fax_start tiff_jpeg_free tiff_jpeg_row tiff_jpeg_start tiff_lzw_free tiff_lzw_read tiff_lzw_start tiff_next_samples tiff_own_row tiff_rows_close tiff_rows_data tiff_rows_start webp_finish webp_rows zlib_free zlib_read zlib_restart
+hidden: gif_read gif_read_rows gif_reserve gif_row jpeg_reader_free jpeg_reader_push read_picture_rows tiff_fax_free tiff_fax_row tiff_fax_start tiff_jpeg_free tiff_jpeg_row tiff_jpeg_start tiff_lzw_free tiff_lzw_read tiff_lzw_start tiff_next_samples tiff_own_row tiff_rows_close tiff_rows_data tiff_rows_start webp_finish webp_rows zlib_free zlib_left zlib_read zlib_restart
