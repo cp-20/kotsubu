@@ -230,7 +230,7 @@ gif_says_place_(const Gif *g)
 	spot.place = IN_VIEW(g) ? line_start(any_row, g->height, g->width) + any_column : 0;
 }
 
-/* The indices of an image were read. Proof: choose */
+/* The indices of an image were read. Proof: choose; separate */
 static void
 gif_says_color(const Gif *g, const uint8_t *data, int size)
 PROMISE(

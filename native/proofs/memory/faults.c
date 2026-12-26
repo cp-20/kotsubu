@@ -1242,7 +1242,7 @@ READS_INDICES
 	return 0;
 }
 
-/* Each frame has the same time. */
+/* Each frame has the same time. Proof: separate */
 int
 bad_gif_delay(Gif *g, Rect last, GifFrame *frame)
 DRAWS_FRAME

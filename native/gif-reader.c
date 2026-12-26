@@ -441,7 +441,7 @@ PROMISE(ON_GROUP(dst, base, 4, PRODUCT(4, GROUP)) needs(object(index, GROUP) && 
 INLINE unsigned
 draw_some(uint32_t *dst, const uint32_t *base, const uint8_t *index, int x, int n)
 PROMISE(
-	needs(x >= 0 && x <= n - GROUP && n <= MOST_SAMPLES && object(dst, 4 * n) && object(index, n) && spot.lane >= -MOST_SAMPLES && spot.lane < MOST_SAMPLES)
+	needs(n >= GROUP && n <= MOST_SAMPLES && x >= 0 && x <= n - GROUP && object(dst, 4 * n) && object(index, n) && spot.lane >= -MOST_SAMPLES && spot.lane < MOST_SAMPLES)
 	needs(points(base, dst) || object(base, 4 * n))
 	needs(PIXEL_BEFORE(dst, base, 0, n) && (NOT_IN(0, n) || OVER_COLOR(index, 0)))
 	writes(bytes(dst, 4 * n), spot.lane)
@@ -753,6 +753,7 @@ PROMISE(
 	gif_says_done(IN_GROUPS(x, end));
 }
 
+/* Proof: separate */
 static void
 draw_single_indices(uint8_t *row, const uint8_t *base, const uint8_t *index, int x, int end, uint16_t *marks, int transparent)
 PROMISE(
@@ -1047,6 +1048,7 @@ PROMISE(
 	wasm_v128_store(dst, zero);
 }
 
+/* Proof: separate */
 static void
 copy_span(uint8_t *dst, const uint8_t *src, int n)
 PROMISE(needs(SPAN_KNOWN && n >= 0 && n <= 1 << 28 && object(dst, n) && object(src, n)) writes(bytes(dst, n), spot.span) gives(SPAN(n, dst, src) && spot.span == before(spot.span)))
@@ -1064,6 +1066,7 @@ PROMISE(needs(SPAN_KNOWN && n >= 0 && n <= 1 << 28 && object(dst, n) && object(s
 		dst[i] = src[i];
 }
 
+/* Proof: separate */
 static void
 clear_span(uint8_t *dst, int n)
 PROMISE(needs(SPAN_KNOWN && n >= 0 && n <= 1 << 28 && object(dst, n)) writes(bytes(dst, n), spot.span) gives(EMPTY_SPAN(n, dst) && spot.span == before(spot.span)))
@@ -1421,7 +1424,7 @@ PROMISE(
 }
 
 /* Prepare the canvas and the palette for the next frame of an opaque
- * animation. */
+ * animation. Proof: separate */
 static int
 prepare_video(Gif *g, Rect last)
 PROMISE(
@@ -1473,7 +1476,7 @@ PROMISE(
 	return 0;
 }
 
-/* The canvas for the next frame, without its pixels. */
+/* The canvas for the next frame, without its pixels. Proof: separate */
 static int
 prepare_canvas(Gif *g, Rect last)
 PROMISE(
@@ -1497,7 +1500,7 @@ PROMISE(
 
 /* ---- Canvases ---- */
 
-/* Draw the pixels of a row, over the canvas without the last frame. */
+/* Draw the pixels of a row, over the canvas without the last frame. Proof: separate */
 #define ROW_BEFORE(g, row, base, columns) (GIF_INDEXED(g) ? PIXEL_BEFORE(row, base, (columns).start, (columns).end) : \
 	PIXEL_BEFORE((const uint32_t *) (row), (const uint32_t *) (base), (columns).start, (columns).end))
 #define ROW_AFTER(g, row, columns, marks) (GIF_INDEXED(g) ? PIXEL_AFTER(row, marks, (columns).start, (columns).end) : \
@@ -1532,7 +1535,7 @@ static void
 draw_columns(const Gif *g, int size, uint8_t *row, const uint8_t *base, const uint8_t *index, Span columns, int x, int count, uint16_t *marks)
 PROMISE(
 	needs(object(g, sizeof(Gif)) && NO_COLOR(g->header.control.transparent) && !spot.done && !spot.marked && spot.lane >= -1 && spot.lane < MOST_SAMPLES)
-	needs(columns.start >= 0 && columns.start <= x && count >= 0 && count <= MOST_SAMPLES && x <= columns.end - count && columns.end <= MOST_SAMPLES)
+	needs(columns.start >= 0 && columns.start <= x && columns.end >= 0 && columns.end <= MOST_SAMPLES && count >= 0 && x <= columns.end - count)
 	needs(size == GIF_PIXEL(g) && object(row, size * columns.end) && object(marks, 2 * MARK_WORDS(columns.end)))
 	needs(points(base, row) || object(base, size * columns.end))
 	needs(object(index, count))
@@ -1589,7 +1592,7 @@ PROMISE(
 }
 
 /* Draw the frame. This rectangle contains it, and the last one if that has to
- * be removed. */
+ * be removed. Proof: separate */
 static void
 draw_on_canvas(const Gif *g, Rect last, Rect all)
 PROMISE(
@@ -1635,7 +1638,7 @@ PROMISE(
 	gives(returned || IN_CANVAS(frame->changed, g->width, g->height)) \
 )
 
-/* Draw the frame whose indices are there, after the one with this rectangle. */
+/* Draw the frame whose indices are there, after the one with this rectangle. Proof: separate */
 static int
 draw_next_frame(Gif *g, Rect last, GifFrame *frame)
 DRAWS_FRAME
@@ -1669,7 +1672,7 @@ DRAWS_FRAME
 	return 0;
 }
 
-/* Read a frame, and make the canvas ready for it. */
+/* Read a frame, and make the canvas ready for it. Proof: separate */
 static int
 read_next_frame(Gif *g, const uint8_t *data, int size, Rect last)
 PROMISE(
@@ -1708,6 +1711,7 @@ gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 
 /* ---- Stills ---- */
 
+/* Proof: separate */
 int
 gif_read_rows(Gif *g, const uint8_t *data, size_t size)
 {
