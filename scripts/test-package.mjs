@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { convert, MAX_INPUT_BYTES } from "kotsubu";
 import { files } from "./assets.mjs";
 import { bundle, worker } from "./workerd.mjs";
 import { movie, png, svg } from "../test/inputs.mjs";
@@ -39,8 +40,15 @@ try {
     run(process.execPath, ["--input-type=module", "-e", `
         import assert from "node:assert/strict";
         import { readFileSync as read } from "node:fs";
-        import { convert, metadata } from "kotsubu";
+        import * as full from "kotsubu";
         import * as lite from "kotsubu/lite";
+        const { convert, metadata } = full;
+        const names = ["KotsubuError", "MAX_INPUT_BYTES", "convert", "metadata", "optimize", "warmUp"];
+        for (const entry of [full, lite]) {
+            assert.deepEqual(Object.keys(entry).sort(), names);
+            assert.equal(entry.MAX_INPUT_BYTES, 8388608);
+        }
+        assert.equal(full.KotsubuError, lite.KotsubuError);
         assert.equal((await metadata(read("thumb.webp"))).width, 256);
         assert.equal((await lite.convert(read("input.gif"))).frames, 3);
         assert.equal((await convert(read("input.svg"))).format, "webp");
@@ -59,20 +67,48 @@ try {
         const app = worker(build);
         try {
             const send = body => app.dispatchFetch("http://localhost/", { method: "POST", body });
+            const get = await app.dispatchFetch("http://localhost/");
+            assert.equal(get.status, 405);
+            assert.equal(get.headers.get("allow"), "POST");
+            assert.equal((await send()).status, 400);
             for (const bytes of [png(320, 240), movie(), svg]) {
                 const response = await send(bytes);
                 const out = Buffer.from(await response.arrayBuffer());
                 assert.equal(response.status, 200, out.toString("utf8", 0, 100));
                 assert.equal(response.headers.get("content-type"), "image/webp");
+                assert.equal(response.headers.get("x-content-type-options"), "nosniff");
                 assert.equal(out.toString("ascii", 8, 12), "WEBP");
+                assert.deepEqual(out, Buffer.from((await convert(bytes, { width: 128, height: 128 })).data));
                 if (bytes[0] === 71) assert(out.includes(Buffer.from("ANIM")));
             }
-            const invalid = await send(new Uint8Array([1, 2]));
-            assert.equal(invalid.status, 415);
-            assert.equal(await invalid.text(), "UNSUPPORTED_FORMAT");
+            for (const [input, status, code] of [
+                [new Uint8Array([1, 2]), 415, "UNSUPPORTED_FORMAT"],
+                [png().subarray(0, 18), 422, "DECODE_FAILED"],
+                [new Uint8Array(MAX_INPUT_BYTES + 1), 413, "LIMIT_EXCEEDED"],
+            ]) {
+                const invalid = await send(input);
+                assert.equal(invalid.status, status);
+                assert.equal(await invalid.text(), code);
+            }
         } finally {
             await app.dispose();
         }
+    }
+
+    const { default: node } = await import("../test/entries.mjs");
+    cpSync("test/entries.mjs", join(cwd, "entries.mjs"));
+    const both = worker(bundle(cwd, "entries.mjs"));
+    try {
+        const url = "http://localhost/";
+        for (const body of [png(60, 40), movie(), svg]) {
+            const init = { method: "POST", body };
+            const expected = await node.fetch(new Request(url, init));
+            const actual = await both.dispatchFetch(url, init);
+            assert.equal(actual.status, 200);
+            assert.deepEqual(await actual.json(), await expected.json());
+        }
+    } finally {
+        await both.dispose();
     }
 } finally {
     rmSync(cwd, { recursive: true, force: true });
