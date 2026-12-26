@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "animation.h"
+#include "simd.h"
 #include "codec.h"
 #include "over.h"
 #include "webp-reader.h"
@@ -47,12 +48,23 @@ PROMISE(
 	writes(bytes(out, sizeof(*out) * w))
 )
 {
-	uint32_t all = ~0u;
-	for (int x = 0; x < w; x++)
-	COUNTS(x, w, all)
-		all &= in[x];
-	blend = blend && all >> 24 != 255;
-	for (int x = 0; x < w; x++)
+	if (!blend && !rgba) {
+		memcpy(out, in, 4 * w);
+		return;
+	}
+	int x = 0;
+	if (blend && !rgba && (from == end || from >= w || end <= 0)) {
+		/* Where alpha is zero or 255, its sign bit selects the whole pixel. */
+		for (; x + 4 <= w; x += 4)
+		LOOP(writes(x, bytes(out, 4 * w)) keeps(x >= 0 && x <= w) lessens(w - x))
+		{
+			const vec p = wasm_v128_load(in + x), mask = wasm_i32x4_shr(p, 31);
+			if (wasm_v128_any_true(wasm_u32x4_shr(wasm_v128_xor(p, mask), 24)))
+				break;
+			wasm_v128_store(out + x, wasm_v128_bitselect(p, wasm_v128_load(out + x), mask));
+		}
+	}
+	for (; x < w; x++)
 	COUNTS(x, w, bytes(out, sizeof(*out) * w))
 	{
 		uint32_t p = in[x];

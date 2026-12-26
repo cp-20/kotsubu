@@ -463,6 +463,27 @@ show(uint32_t *canvas, uint8_t *other, int w, const Frame *last, const Frame *f)
 }
 
 /* A file with frames anywhere on the canvas */
+/* Four pixels at once are blended like single ones, also the hidden colors of those that are
+ * transparent. Between two columns, there is nothing behind them. */
+static void
+check_draw_row(void)
+{
+	uint32_t in[40], out[40], expected[40];
+	const int w = 1 + some(40), blend = some(4) != 0, rgba = some(4) == 0, kinds = some(3);
+	const int clear = some(2), from = clear ? (int) some(60) - 20 : 0, end = clear ? from + (int) some(40) : 0;
+	for (int x = 0; x < w; x++) {
+		/* All opaque, all clear or opaque, or anything */
+		const uint32_t alpha = kinds == 0 ? 255 : kinds == 1 || some(6) ? 255 * some(2) : some(256);
+		in[x] = alpha << 24 | some(1 << 24);
+		out[x] = (some(3) ? 255 * some(2) : some(256)) << 24 | some(1 << 24);
+		const uint32_t p = rgba ? (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16 : in[x];
+		expected[x] = blend && (x < from || x >= end) ? over(p, out[x]) : p;
+	}
+	draw_row(out, in, w, blend, from, end, rgba);
+	if (memcmp(out, expected, 4 * w))
+		fail("draw_row: other pixels in a row of %d, blend %d, rgba %d, nothing from %d to %d", w, blend, rgba, from, end);
+}
+
 static void
 check_movie(int w, int h, int count)
 {
@@ -611,6 +632,8 @@ main(int argc, char **argv)
 		if (i % 2 == 0)
 			check_movie(1 + some(80), 1 + some(80), 1 + some(7));
 	}
+	for (int i = 0; i < 20000; i++)
+		check_draw_row();
 	check_prefix();
 	check_alpha_end();
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
