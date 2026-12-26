@@ -26,7 +26,7 @@ theorem together : frameHeader = grouped := by
   simp only [frameHeader, grouped, readFilter, one, two, bind_assoc, pure_bind]
 
 def valid (h : Header) : Prop :=
-  (modeProbsOf h).valid ∧ (∀ k : Nat, small h.coeffProbs[k]!) ∧ h.partitions ∈ [1, 2, 4, 8]
+  (modeProbsOf h).valid ∧ Updates.Valid h.coeffProbs ∧ h.partitions ∈ [1, 2, 4, 8]
 
 theorem correct (s : Segmentation) (f : Filter) (log : Nat) (q : QuantIndices)
     (p : CoeffProbs) (skip : Option Nat) :
@@ -45,7 +45,7 @@ theorem settings_valid {s : Segmentation} (hs : Segment.valid s) (f : Filter) {l
     {skip : Option Nat} (hk : ∀ v ∈ skip, v < 256) :
     valid ⟨s, f.simple, f.level, f.sharpness, f.deltas, 2 ^ log, q, p, skip⟩ := by
   have allowed : ∀ n : Nat, n < 2 ^ 2 → 2 ^ n ∈ [1, 2, 4, 8] := by decide
-  exact ⟨⟨hs, hk⟩, Updates.bytes p hp, allowed log hl⟩
+  exact ⟨⟨hs, hk⟩, hp, allowed log hl⟩
 
 theorem all (data : File) : Reads data grouped (readHeader data) settingsOf valid := by
   unfold grouped readHeader
@@ -82,7 +82,7 @@ theorem frame_header : FrameHeader := by
   intro d e h g read
   rw [HeaderSettings.together] at read
   obtain ⟨eq, ok, ge, hd⟩ := HeaderSettings.all d.data g rfl read
-  exact ⟨eq, ge, hd, ok⟩
+  exact ⟨eq, ge, hd, ok.1, Updates.bytes h.coeffProbs ok.2.1, ok.2.2⟩
 
 /-- info: 'Kotsubu.Spec.Vp8.Places.frame_header' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms frame_header
