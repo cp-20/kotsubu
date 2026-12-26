@@ -234,7 +234,7 @@ PROMISE(
 	gives(returned ? object(ink->shades, sizeof(Shade) * ink->count) : ink->shades == NULL)
 )
 {
-	ink->shades = malloc(sizeof(Shade) * MOST_SHADES * (size_t) (count + 1));
+	ink->shades = malloc(sizeof(Shade) * SHADE_SPACE(count, linear));
 	if (!ink->shades) {
 		fail(s, 413);
 		return 0;

@@ -995,6 +995,14 @@ static const struct {
 	{ "<linearGradient id='a'/><rect " EVERY " fill='url(#a) red'/>", 7, 7, 0, 0 },
 	{ "<radialGradient id='a' gradientUnits='userSpaceOnUse'/><path d='M1 9H39' stroke='url(#a) red' stroke-width='4'/>", 7, 9, 0, 0 },
 	{ "<linearGradient id='a'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>", 20, 9, 0xff7c0083, 1 },
+	{ "<linearGradient id='a' color-interpolation='linearRGB'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>", 20, 9, 0xffb900be, 2 },
+	/* The center of column 20 is halfway between these two stops. */
+	{ "<linearGradient id='a'><stop offset='.512499995' stop-opacity='0'/><stop offset='.512500005'/></linearGradient>"
+		"<rect " EVERY " fill='url(#a)'/>", 20, 9, 0x80000000, 1 },
+	/* At the first stop even a very short gradient has its full opacity. */
+	{ "<linearGradient id='a' gradientUnits='userSpaceOnUse' x1='20.5' x2='21.5'>"
+		"<stop offset='0'/><stop offset='1e-40' stop-opacity='0'/></linearGradient>"
+		"<rect " EVERY " fill='url(#a)'/>", 20, 9, 0xff000000, 0 },
 	{ "<linearGradient id='b'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='.5' spreadMethod='reflect'/><rect " EVERY " fill='url(#a)'/>", 39, 9, 0xfff90006, 2 },
 	{ "<radialGradient id='a' r='.5'>" STOPS "</radialGradient><rect " EVERY " fill='url(#a)'/>", 20, 20, 0xfff60009, 2 },
 	{ "<radialGradient id='a' r='.5'>" STOPS "</radialGradient><rect " EVERY " fill='url(#a)'/>", 0, 0, 0xff0000ff, 0 },

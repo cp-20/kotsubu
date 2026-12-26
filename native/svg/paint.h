@@ -153,10 +153,12 @@ enum {
 };
 
 /* A part of a gradient from `start` to the start of the next one. Its color at
- * t is base + slope * t, not multiplied with alpha. */
+ * t is base + slope * t, with straight alpha. Short parts use t from 0
+ * to 1 within that part. Keep the full precision of the stops so two
+ * close ones stay distinct. */
 typedef struct {
-	float start;
-	float base[4], slope[4];    /* from 0 to 255 */
+	double start;
+	float base[4], slope[4];    /* in color levels */
 } Shade;
 
 typedef struct {
@@ -273,8 +275,10 @@ void make_multiplied(uint32_t *pixels, size_t count)
 PROMISE(needs(count <= MOST_AREA && PIXELS(pixels, count)) writes(bytes(pixels, sizeof(uint32_t) * count)));
 
 /* Prepare the shades of a gradient. Offsets don't get smaller from stop to
- * stop. Returns how many there are. `shades` needs place for MOST_SHADES per
- * stop. */
+ * stop. Linear RGB needs several lines for the curve between two stops.
+ * There is also a constant part on either side. */
+#define SHADE_STEPS(linear) ((linear) ? MOST_SHADES - 1 : 1)
+#define SHADE_SPACE(count, linear) (((count) - 1) * SHADE_STEPS(linear) + 2)
 typedef struct {
 	double offset;
 	uint32_t color;             /* with straight alpha */
@@ -283,7 +287,7 @@ typedef struct {
 int make_shades(Shade *shades, const Stop *stops, int count, int linear, double opacity)
 PROMISE(
 	needs(count >= 1 && count <= MOST_STOPS && object(stops, sizeof(Stop) * count))
-	needs(object(shades, sizeof(Shade) * MOST_SHADES * count))
+	needs(object(shades, sizeof(Shade) * SHADE_SPACE(count, linear)))
 	writes(whole(shades))
-	gives(returned >= 1 && returned <= MOST_SHADES * count)
+	gives(returned >= 1 && returned <= SHADE_SPACE(count, linear))
 );

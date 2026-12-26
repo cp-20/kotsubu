@@ -535,6 +535,28 @@ static void
 gradients(int n)
 {
 	Error error = { 0 };
+	/* Close stops away from zero. First the alpha is steep (127.49 here),
+	 * then only two colors, with opposite slopes and a slow change in alpha.
+	 * The third pair round to the same float. The last slope would
+	 * overflow a float even with the origin at zero. */
+	const Stop close[][2] = {
+		{ { .50000002, 0, 1 }, { .50004002, 0xff000000, 1 } },
+		{ { .50000002, 0xff00ff40, .5 }, { .50004002, 0xffff0040, .50012 } },
+		{ { .499999995, 0, 1 }, { .500000005, 0xff000000, 1 } },
+		{ { 0, 0xff000000, 1 }, { 1e-40, 0, 1 } },
+	};
+	for (int k = 0; k < 4; k++) {
+		const Stop *s = close[k];
+		const double at = s[0].offset + (s[1].offset - s[0].offset) * (127.49 / 255);
+		Shade shades[3];
+		Ink ink = { .shades = shades, .count = make_shades(shades, s, 2, 0, 1), .place = { .e = at }, .opacity = 1 };
+		for (int i = 0; i < 2; i++) {
+			uint32_t pixel;
+			ink.kind = i ? INK_RADIAL : INK_LINEAR;
+			ink_colors(&ink, &pixel, 1, 0, 0);
+			compare(pixel, color_between(s, 2, at), CLOSE, &error, "a steep gradient", i, k);
+		}
+	}
 	for (; n > 0; n--) {
 		enum { STOPS = 6, WIDTH = 60 };
 		Stop stops[STOPS];

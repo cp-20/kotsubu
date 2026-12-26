@@ -219,10 +219,24 @@ srgb_part(double v)
 	return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055;
 }
 
+/* On a quarter of the gradient or more, a slope is at most 4 * 255.
+ * Shorter parts can lose color levels when two large terms cancel,
+ * or even overflow a float. Use positions from 0 to 1 within them. */
+#define SHORT_SHADE(span) ((span) > 0 && (span) < 0.25)
+
 static void
 add_shade(Shade *s, double from, double to, const double a[4], const double b[4])
+PROMISE(
+	needs(object(s, sizeof(Shade)) && object(a, 4 * sizeof(double)))
+	needs(points(b, a) || object(b, 4 * sizeof(double)))
+	writes(*s)
+)
 {
-	s->start = (float) from;
+	s->start = from;
+	if (SHORT_SHADE(to - from)) {
+		from = 0;
+		to = 1;
+	}
 	for (int i = 0; i < 4; i++)
 	COUNTS(i, 4, *s)
 	{
@@ -242,7 +256,7 @@ parts_of_stop(double parts[4], const Stop *s, double opacity)
 	parts[3] *= s->opacity * opacity;
 }
 
-enum { PIECES = MOST_SHADES - 1 };
+enum { PIECES = SHADE_STEPS(1) };
 
 /* A line in linear RGB is a curve in sRGB. It becomes many short lines. */
 static void
@@ -274,9 +288,9 @@ PROMISE(
 static int
 add_shades(Shade *shades, const Stop *stops, int linear, double opacity)
 PROMISE(
-	needs(object(shades, sizeof(Shade) * PIECES) && object(stops, sizeof(Stop) * 2))
-	writes(bytes(shades, sizeof(Shade) * PIECES))
-	gives(returned >= 0 && returned <= PIECES)
+	needs(object(shades, sizeof(Shade) * SHADE_STEPS(linear)) && object(stops, sizeof(Stop) * 2))
+	writes(linear: bytes(shades, sizeof(Shade) * PIECES); !linear: *shades)
+	gives(returned >= 0 && returned <= SHADE_STEPS(linear))
 )
 {
 	const double from = stops[0].offset, to = stops[1].offset;
@@ -297,11 +311,12 @@ PROMISE(
  * one. */
 static void
 add_end(Shade *shade, double start, const Stop *s, double opacity)
+PROMISE(needs(object(shade, sizeof(Shade)) && object(s, sizeof(Stop))) writes(*shade))
 {
 	double parts[4];
 	parts_of_stop(parts, s, opacity);
 	add_shade(shade, 0, 0, parts, parts);
-	shade->start = (float) start;
+	shade->start = start;
 }
 
 int
@@ -312,7 +327,7 @@ make_shades(Shade *shades, const Stop *stops, int count, int linear, double opac
 	for (int i = 1; i < count; i++)
 	LOOP(
 		writes(i, used, whole(shades))
-		keeps(i >= 1 && i <= count && used >= 1 && used <= PIECES * (i - 1) + 1)
+		keeps(i >= 1 && i <= count && used >= 1 && used <= SHADE_STEPS(linear) * (i - 1) + 1)
 		lessens(count - i)
 	)
 		used += add_shades(&shades[used], &stops[i - 1], linear, opacity);
@@ -368,6 +383,7 @@ to_pixel(v128_t color)
 
 static inline v128_t
 color_at(const Shade *s, float at)
+PROMISE(needs(object(s, sizeof(Shade))) writes())
 {
 	return wasm_f32x4_add(wasm_v128_load(s->base), wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat(at)));
 }
@@ -402,11 +418,12 @@ PROMISE(
 	)
 	{
 		int back;
-		const double at = spread_at(t + step * x, ink->spread, &back), change = back ? -step : step;
+		double at = spread_at(t + step * x, ink->spread, &back), change = back ? -step : step;
 		i = shade_at(ink, at, i);
 		const Shade *s = &ink->shades[i];
 		/* The pixels up to the end of this part, or of this repetition */
 		double low = s->start, high = i + 1 < ink->count ? ink->shades[i + 1].start : HUGE_VAL;
+		const double span = high - low;
 		if (ink->spread != SPREAD_PAD) {
 			low = fmax(low, 0);
 			high = fmin(high, 1);
@@ -418,6 +435,11 @@ PROMISE(
 		else if (change < 0)
 			run = limited(floor((at - low) / -change) + 1, rest);
 		run = run > 0 ? run : 1;
+		if (SHORT_SHADE(span)) {
+			at = (at - s->start) / span;
+			/* A single pixel needs no step, which could be too large. */
+			change = run > 1 ? change / span : 0;
+		}
 		const v128_t base = color_at(s, (float) at), more = wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat((float) change));
 		if (!wasm_v128_any_true(wasm_f32x4_ne(more, wasm_f32x4_const_splat(0)))) {
 			const uint32_t pixel = to_pixel(base);
@@ -468,9 +490,13 @@ PROMISE(
 			continue;
 		}
 		int back;
-		const double at = spread_at(t, ink->spread, &back);
+		double at = spread_at(t, ink->spread, &back);
 		i = shade_at(ink, at, i);
-		row[x] = to_pixel(color_at(&ink->shades[i], (float) at));
+		const Shade *s = &ink->shades[i];
+		const double span = i + 1 < ink->count ? s[1].start - s->start : HUGE_VAL;
+		if (SHORT_SHADE(span))
+			at = (at - s->start) / span;
+		row[x] = to_pixel(color_at(s, (float) at));
 	}
 }
 

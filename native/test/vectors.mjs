@@ -18,7 +18,8 @@ const page = join(native, '../docs/simd.md');
 
 // The exact models of our tests, each with the functions that it checks
 const tested = {
-  effects: ['The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification', {
+  effects: ['Floating-point definitions of filters, gradients and reduced pictures, and the specified noise algorithm. ' +
+    'The tests include close stops. The proof engine cannot evaluate double-precision gradient positions.', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row sum_matrix sum_row join_sums corner mixed noise_at noise_pixel light_at',
     'svg/paint.c': 'to_pixel color_at linear_row sample_picture',
   }],
