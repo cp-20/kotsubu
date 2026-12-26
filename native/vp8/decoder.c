@@ -9,8 +9,10 @@
 #ifdef VP8_MODES_SAYS
 #include "../proofs/memory/vp8-modes.h"
 #define VP8_SMALL_BIT(bit) vp8_says_small_bit(&tree, bit)
+#define VP8_MODE_BIT(bit) vp8_says_mode_bit(bit)
 #else
 #define VP8_SMALL_BIT(bit) (bit)
+#define VP8_MODE_BIT(bit) (bit)
 #endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
@@ -424,16 +426,23 @@ done:
 	b->range = range;
 }
 
-/* 19.3: the modes of a macroblock, which are kept until its row is read */
+/* 19.3: the modes of a macroblock, which are kept until its row is read.
+ * Meaning: no-tables */
 INLINE void
 next_modes(const Vp8Reader *d, Bools *b, uint8_t up[4], uint8_t side[4], Modes *m)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(up, 4) && object(side, 4) && object(m, sizeof(*m)))
 	writes(READING(b), bytes(up, 4), bytes(side, 4), *m)
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_SQUARES(up, side, m->small, 0))
+		writes(VP8_MODES_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_ONE_MODE(up, side, m))
+	)
 )
 {
-#define NEXT(chance) checked_bool(b, chance)
+#define NEXT(chance) VP8_MODE_BIT(VP8_CHECKED(b, chance))
+	VP8_WORD_MEANS(vp8_says_modes();)
 	m->segment = 0;
 	if (d->has_map)
 		m->segment = NEXT(d->segment_chances[0]) ? 2 + NEXT(d->segment_chances[2]) : NEXT(d->segment_chances[1]);

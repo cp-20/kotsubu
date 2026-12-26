@@ -109,3 +109,86 @@ vp8_says_fast_step(Vp8Small *tree, const uint8_t p[9])
 	tree->loaded = 0;
 	vp8_says_small_step(tree, vp8_take_word(VP8_DECISION, p[tree->question]));
 }
+
+/* The decisions of nextModes, apart from those of readSmall. The probabilities
+ * are inputs of the program, as are the two edges in said_squares. */
+static struct {
+	int map, skips;
+	uint8_t segment[3], skip;
+} said_probs;
+#define VP8_MODE_PROBS(d) (said_probs.map == (d)->has_map && said_probs.skips == (d)->has_skips && \
+	every(i, 3, said_probs.segment[i] == (d)->segment_chances[i]) && said_probs.skip == (d)->skip_chance)
+
+enum {
+	VP8_SEGMENT, VP8_LOW, VP8_HIGH, VP8_SKIP, VP8_LARGE, VP8_BRANCH, VP8_DC_OR_V, VP8_H_OR_TM,
+	VP8_COLOR, VP8_OTHER, VP8_LAST_COLOR, VP8_ALL_MODES,
+};
+
+static struct {
+	int question;
+	int segment, skipped, brightness, color;
+} said_modes;
+
+static void
+vp8_says_modes(void)
+{
+	said_modes.question = said_probs.map ? VP8_SEGMENT : said_probs.skips ? VP8_SKIP : VP8_LARGE;
+	said_modes.segment = said_modes.skipped = 0;
+	said_modes.brightness = said_modes.color = -1;
+}
+
+static int
+vp8_says_mode_bit(int bit)
+{
+	const int q = said_modes.question;
+	const int chance = q <= VP8_HIGH ? said_probs.segment[q] : q == VP8_SKIP ? said_probs.skip :
+		q == VP8_LARGE ? 145 : q == VP8_BRANCH ? 156 : q == VP8_DC_OR_V ? 163 : q == VP8_H_OR_TM ? 128 :
+		q == VP8_COLOR ? 142 : q == VP8_OTHER ? 114 : 183;
+	const int one = vp8_take_word(VP8_DECISION, chance);
+	__CPROVER_assert(said_squares.count == (said_modes.brightness == 10 ? 16 : 0), "the small modes come before the color");
+	switch (q) {
+	case VP8_SEGMENT:
+		said_modes.question = one ? VP8_HIGH : VP8_LOW;
+		break;
+	case VP8_LOW:
+	case VP8_HIGH:
+		said_modes.segment = 2 * (q == VP8_HIGH) + one;
+		said_modes.question = said_probs.skips ? VP8_SKIP : VP8_LARGE;
+		break;
+	case VP8_SKIP:
+		said_modes.skipped = one;
+		said_modes.question = VP8_LARGE;
+		break;
+	case VP8_LARGE:
+		if (!one)
+			said_modes.brightness = 10;
+		said_modes.question = one ? VP8_BRANCH : VP8_COLOR;
+		break;
+	case VP8_BRANCH:
+		said_modes.question = one ? VP8_H_OR_TM : VP8_DC_OR_V;
+		break;
+	case VP8_DC_OR_V:
+	case VP8_H_OR_TM:
+		said_modes.brightness = q == VP8_DC_OR_V ? 2 * one : 3 - 2 * one;
+		memset(said_squares.up, said_modes.brightness, 4);
+		memset(said_squares.side, said_modes.brightness, 4);
+		said_modes.question = VP8_COLOR;
+		break;
+	default:
+		__CPROVER_assert(q >= VP8_COLOR && q <= VP8_LAST_COLOR, "the tree needs a color decision");
+		if (one && q < VP8_LAST_COLOR)
+			said_modes.question++;
+		else {
+			said_modes.color = q == VP8_COLOR ? 0 : q == VP8_OTHER ? 2 : one ? 1 : 3;
+			said_modes.question = VP8_ALL_MODES;
+		}
+	}
+	return bit;
+}
+
+anything(any_mode_square);
+#define VP8_MODES_WRITES said_bools, said_word, said_squares, pointer(said_small_row), said_modes
+#define VP8_ONE_MODE(top, left, m) (said_modes.question == VP8_ALL_MODES && said_modes.segment == (m)->segment && \
+	said_modes.skipped == (m)->skipped && said_modes.brightness == (m)->brightness && said_modes.color == (m)->color && \
+	VP8_EDGES(top, left) && ((m)->brightness != 10 || said_squares.small[any_mode_square & 15] == (m)->small[any_mode_square & 15]) && \
+	every(i, 4, (top)[i] < 10 && (left)[i] < 10))
