@@ -14,6 +14,10 @@
   1000. Text and lines on white have less noise around them.
 - Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
   results.
+- PNG files are smaller: those made from drawings by 5 to 8 % in the mean, and
+  those from screenshots by 3 to 6 %. It depends on the picture whether its rows
+  get filters, and small pictures get a more thorough search. This takes 0.1 to
+  0.5 ms more in the mean. A few pictures get up to 14 % larger.
 
 ## 0.3.0
 

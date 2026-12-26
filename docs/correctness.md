@@ -279,7 +279,9 @@ like a round. Loops with a fixed number of rounds don't count.
 
 Writing depends less on the content. Noise is the worst that we found: 75 ns for
 each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for
-JPEG at Q100. Usual pictures take 8 to 17 ns.
+JPEG at Q100. Usual pictures take 8 to 17 ns. The writer for PNG tries harder if
+a picture has at most 66,000 bytes before the compression. Noise can take 300 ns
+for each pixel there, but no more than 3 ms in all.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
