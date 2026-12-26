@@ -16,7 +16,7 @@
   width, photos take about 0.2 ms longer.
 - JPEG files have better quality for their size: at the same quality by
   SSIMULACRA2, photos, screenshots and drawings need 8 to 9 % fewer bytes at a
-  width of 360 pixels, and 8 to 10 % at 1000. At the default quality of 90, files
+  width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files
   have about the same size as before and look better. Text and lines on white have
   less noise around them.
 - More animations convert. A frame that only changes a small rectangle no longer

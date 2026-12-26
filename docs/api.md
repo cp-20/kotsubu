@@ -202,8 +202,8 @@ its steps are our own. Small details that need many bits and are hardly seen can
 missing below Q100. Next to white and black, a file can stand for samples a bit
 beyond these. Decoders show them as white and black, so that text has no shadows.
 With 420 public pictures at a width of 360 pixels, files of the same quality by
-SSIMULACRA2 have about the size of those from mozjpeg: 0.6 % less for photos, 1.1 %
-more for large ones, 0.1 % less for screenshots and 0.6 % more for drawings (medians).
+SSIMULACRA2 have about the size of those from mozjpeg: 0.4 % less for photos and
+screenshots, 0.3 % more for drawings and 1.1 % more for large photos (medians).
 Both were measured from Q40 to Q94.
 
 A WebP file can name a background color for its animation. Kotsubu passes it on, but
