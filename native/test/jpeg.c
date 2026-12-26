@@ -1214,6 +1214,10 @@ make(enum Kind huge)
 	for (int i = 0; i < channels; i++) {
 		c.comp_info[i].h_samp_factor = across[i];
 		c.comp_info[i].v_samp_factor = down[i];
+		if (c.arith_code) {
+			c.comp_info[i].dc_tbl_no = some(4);
+			c.comp_info[i].ac_tbl_no = some(4);
+		}
 	}
 	const int order = huge ? 0 : longest ? 4 : some(5);
 	if (order == 0)
@@ -1364,8 +1368,7 @@ make_lossless(void)
 {
 	Writer w = { .file = { .w = 1 + some(80), .h = 1 + some(60) } };
 	File *const f = &w.file;
-	const int n = some(4) ? 3 : some(2) ? 4 : 1, depth = 2 + some(15), shift = some(3) ? 0 : some(depth), predictor = 1 + some(7), together = n == 1 || some(2);
-	const int rows = some(3) ? 0 : 1 + some(5), top = 1 << (depth - shift), noise = some(3) ? 1 + some(smaller(top, 20)) : top;
+	const int n = some(4) ? 3 : some(2) ? 4 : 1, depth = 2 + some(15), together = some(3);
 	int h[4], v[4], most_h = 1, most_v = 1;
 	choose_factors(n, h, v);
 	for (int i = 0; i < n; i++) {
@@ -1394,17 +1397,21 @@ make_lossless(void)
 		symbols[i] = i;
 	JHUFF_TBL codes = { 0 };
 	choose_codes(&codes, 17, symbols, some(2));
+	codes.bits[0] = some(4);     /* the number before the counts in DHT */
 	append(f, "\377\304\0\044", 4);
 	append(f, codes.bits, 17);
 	append(f, codes.huffval, 17);
 	Channel c[4];
-	for (int i = 0; i < n; i++) {
-		c[i] = (Channel) { h[i], v[i], across * h[i], calloc(across * h[i] * down * v[i], 2) };
-		for (int k = 0; k < c[i].w * down * v[i]; k++)
-			c[i].samples[k] = k ? (c[i].samples[k - 1] + some(noise)) % top : some(top);
-	}
-	for (int first = 0; first < n; first += together ? n : 1) {
-		const int parts = together ? n : 1;
+	/* Each scan chooses its own predictor, point transform and restart interval (T.81 H.1). */
+	for (int first = 0; first < n; ) {
+		const int parts = together == 2 ? n : together ? 1 + some(n - first) : 1;
+		const int shift = some(3) ? 0 : some(depth), predictor = 1 + some(7), rows = some(3) ? 0 : 1 + some(5);
+		const int top = 1 << (depth - shift), noise = some(3) ? 1 + some(smaller(top, 20)) : top;
+		for (int i = first; i < first + parts; i++) {
+			c[i] = (Channel) { h[i], v[i], across * h[i], calloc(across * h[i] * down * v[i], 2) };
+			for (int k = 0; k < c[i].w * down * v[i]; k++)
+				c[i].samples[k] = k ? (c[i].samples[k - 1] + some(noise)) % top : some(top);
+		}
 		/* A scan of one component has only the samples that the picture needs. */
 		/* libjpeg forgets restart markers inside of a row of whole MCUs. */
 		const int restart = rows * (parts > 1 ? 1 : v[first]);
@@ -1412,9 +1419,10 @@ make_lossless(void)
 		append(f, (const uint8_t[]) { 0xff, 0xdd, 0, 4, restart * wide >> 8, restart * wide }, 6);
 		append(f, (const uint8_t[]) { 0xff, 0xda, 0, 6 + 2 * parts, parts }, 5);
 		for (int i = first; i < first + parts; i++)
-			append(f, (const uint8_t[]) { ids[i], 0 }, 2);
+			append(f, (const uint8_t[]) { ids[i], codes.bits[0] << 4 }, 2);
 		append(f, (const uint8_t[]) { predictor, 0, shift }, 3);
 		write_lossless_scan(&w, c + first, parts, wide, tall, predictor, top / 2, restart, &codes);
+		first += parts;
 	}
 	append(f, "\377\331", 2);
 	for (int i = 0; i < n; i++)
@@ -1490,7 +1498,7 @@ add_rest(File *f)
 /* Segments that change nothing. h: the height of the picture, if they are right behind
  * the first scan. arithmetic: whether the file has this kind of codes */
 static void
-add_empty_segments(File *f, int h, int arithmetic)
+add_empty_segments(File *f, int h, int arithmetic, int unused)
 {
 	if (h && !some(3))
 		append(f, (const uint8_t[]) { 0xff, 0xdc, 0, 4, h >> 8, h }, 6);
@@ -1503,7 +1511,7 @@ add_empty_segments(File *f, int h, int arithmetic)
 		append(f, (const uint8_t[]) { 0xff, 0xfe, 0, 4, 'h', 'i' }, 6);
 	/* Codes for lossless files, which no scan uses */
 	if (!some(6))
-		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 20, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16 }, 22);
+		append(f, (const uint8_t[]) { 0xff, 0xc4, 0, 20, unused, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16 }, 22);
 }
 
 /* What old or careless programs do. It doesn't matter to the picture. */
@@ -1515,6 +1523,9 @@ add_oddities(File *f)
 	/* If there is only one scan, all components can have the same name. */
 	const int named = !some(4) && find_segment(f, 0xda, 1) == f->size && find_segment(f, 0xc2, 0) == f->size && find_segment(f, 0xca, 0) == f->size;
 	const int arithmetic = find_segment(f, 0xc9, 0) < f->size || find_segment(f, 0xca, 0) < f->size;
+	/* libjpeg uses Huffman tables 0 and 1. The lossless writer uses just one, with any number. */
+	const size_t codes = find_segment(f, 0xc4, 0);
+	const int unused = codes < f->size && p[codes + 4] == 3 ? 2 : 3;
 	int scans = 0, needed = 0;     /* whether the end of a scan's header means something */
 	File new = { 0 };
 	append(&new, p, 2);
@@ -1529,7 +1540,7 @@ add_oddities(File *f)
 		if (!extra && !some(3) && !(arithmetic && scans))
 			add_rest(&new);
 		if (segments && (!alone || marker == 0xd9))
-			add_empty_segments(&new, scans == 1 && p[at - 1] != 0xda ? f->h : 0, arithmetic);
+			add_empty_segments(&new, scans == 1 && p[at - 1] != 0xda ? f->h : 0, arithmetic, unused);
 		scans = scans == 1 ? 2 : scans;
 		for (int more = filled || some(3) ? 0 : 1 + some(3); more > 0; more--)
 			append(&new, "\377", 1);
