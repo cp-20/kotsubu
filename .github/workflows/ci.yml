@@ -153,6 +153,27 @@ jobs:
           path: build/native/memory/*/proven
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
 
+  # The proofs have to refuse wrong versions of the code. This takes as long as the proofs, so in pull requests
+  # test-memory.sh only looks whether each mistake still has its place.
+  planted:
+    name: "Planted mistakes: ${{ matrix.part }}"
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/3, 2/3, 3/3, programs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: ${{ matrix.part == 'programs' && 'cbmc lean' || 'cbmc z3' }}
+      - run: bash scripts/test-planted.sh ${{ matrix.part }}
+
   files:
     name: "${{ matrix.part == 'codecs' && 'Native code: codecs' || format('Files of all formats {0} of 3', matrix.part) }}"
     needs: build

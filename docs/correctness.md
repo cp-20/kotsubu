@@ -400,8 +400,10 @@ program in the middle, which reads one bool after the other:
   one](../native/proofs/Spec/Vp8SameRows.lean) that both do the same.
 
 [Another script](../native/proofs/memory/planted.mjs) plants mistakes in the
-reader and in the program. All of them have to be refused, and in the same run
-everything has to be accepted without them. [A
+[reader](../native/proofs/memory/planted/vp8-levels.mjs) and in the
+[program](../native/proofs/memory/planted/vp8-programs.mjs). All of them have to
+be refused, and in the same run everything has to be accepted without them. CI
+does this before each release. [A
 test](../native/test/readers/vp8-levels.mjs) compares both versions of the
 program with random macroblocks, too.
 
@@ -432,8 +434,9 @@ probabilities of the format. How a number is made of its bits, and the order of
 the parts of the header, are written in both languages. [A
 test](../native/test/readers/vp8-modes.mjs) compares these, too: it runs both
 programs on the same frames. [Deliberate
-mistakes](../native/test/vp8-mode-faults.mjs) in copies of the reader have to
-fail the corresponding checks, which the reader itself passes in the same run.
+mistakes](../native/proofs/memory/planted/vp8-modes.mjs) in copies of the reader
+have to fail the corresponding checks, which the reader itself passes in the same
+run.
 
 What the levels become has [a proof for each step](#arithmetic). CBMC also
 proves that every block is transformed at most once, from its own levels and
@@ -464,8 +467,8 @@ and for each byte it notes the value or which earlier byte it is a copy of.
   takes two bytes or a whole copy from one entry of its tables, and copies up to
   64 bytes at a time. The proof looks at one byte of the data, one byte of the
   output and one entry of each table. These can be any, so it is true for all.
-  It has to refuse [30 wrong versions](../native/proofs/memory/planted.mjs) of the
-  reader.
+  It has to refuse [30 wrong
+  versions](../native/proofs/memory/planted/deflate.mjs) of the reader.
 
 [A test](../native/test/readers/deflate.mjs) compares the program in Lean with
 the one in C after each step. The proofs rely on the caller for one thing: it
@@ -673,9 +676,9 @@ a number had a bit above its length, that would change the next one.
   match. CBMC proves that each gives the same bits as [one code after the
   other](../native/proofs/memory/fast.h). It looks at one bit, which can be any.
 
-[A test](../native/proofs/memory/check-writers.mjs) puts mistakes into the
-writers, such as a code that is left out or two in the wrong order, and
-the proofs have to refuse each one. These things are open:
+The proofs have to refuse [mistakes in the
+writers](../native/proofs/memory/planted/writers.mjs), such as a code that is left
+out or two in the wrong order. These things are open:
 
 - For JPEG it is proven that adding a number works if it has no bit above its
   length, and that four at once are the same as one after the other. The SIMD
@@ -696,9 +699,9 @@ the proofs have to refuse each one. These things are open:
   `ENTRIES_RIGHT` from [clean.h](../native/proofs/memory/clean.h). Read it with a small function like
   `code_at()`, which has "Proof: choose". Whoever fills the table promises the same.
 - To add several codes at once, promise the same bits as one after the other, like
-  `deflate_four()`, and plant a mistake in `check-writers.mjs`.
+  `deflate_four()`, and add a mistake to `planted/writers.mjs`.
 - JPEG values which SIMD code does not make are only tested: `native/test/run.sh` stops at each wrong one.
-- Then run `prove.mjs --file FILE.c` and `check-writers.mjs`. If a proof is slow, try "cases",
+- Then run `prove.mjs --file FILE.c` and `planted.mjs FILE.c`. If a proof is slow, try "cases",
   "z3" or "no-tables".
 
 ## Tests

@@ -52,6 +52,7 @@ npm run bench -- --smoke
 | `npm run check` | The preceding three checks |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 10 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
+| `npm run test:planted` | Whether the proofs refuse [wrong versions](native/proofs/memory/planted/) of the code. This takes several hours of CPU time. CI does it on the main branch and before a release, and otherwise only looks whether each mistake still has its place |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
 | `node native/test/passes.mjs` | The rounds of each loop in the raster module, compared with [a table](native/test/passes.txt). CI uses random files and the files of the C and format tests. Each loop must run or have a reason why it cannot. The check also finds entries for loops that are gone |
@@ -71,7 +72,8 @@ it come from earlier jobs.
 
 Select jobs by name, for example `node scripts/test-ci.mjs module` runs
 `codecs` and `formats-1` through `formats-3` for the pictures, then `module`.
-The other choices are `package`, `simd` and `memory-1` through `memory-8`.
+The other choices are `package`, `simd`, `memory-1` through `memory-8`,
+`planted-1` through `planted-3` and `planted-programs`.
 `all` runs every job in turn, including all proofs without a cache. To use a
 build of the same commit from CI, add `--archive path/to/built.tar.zst`.
 
@@ -171,10 +173,11 @@ samples miss a mistake that needs a rare combination of them.
   say how large the numbers are before you use them, for example
   `n <= MOST && size >= 16 * n`. If `gives()` begins with a condition about the
   returned value, both sides of it have to be possible.
-- To see that a proof notices mistakes, plant some, as
-  [planted.mjs](native/proofs/memory/planted.mjs) does. A refusal only counts if
-  the same run accepts the code without the mistake, with the same options:
-  something else could be wrong, too.
+- To see that a proof notices mistakes, add some to the lists in
+  [planted/](native/proofs/memory/planted/), and run
+  `node native/proofs/memory/planted.mjs FUNCTION`. A refusal only counts if the
+  same run accepts the code without the mistake: something else could be wrong,
+  too.
 - Before each merge, run `native/test/prove.sh` on the merged state. It only
   repeats a proof if something has changed that it uses: its formulas, the
   compiled functions that it executes, or our tools. Without earlier results it
