@@ -26,7 +26,8 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 	COUNTS(i, RUN_PLACES, matches)
 	{
 		const uint8_t *at = pixels + 4 * run_place(count, i);
-		matches += !memcmp(at, at + 4, 4);
+		/* Hidden colors must not choose the filter for visible ones. */
+		matches += (!at[3] && !at[7]) || !memcmp(at, at + 4, 4);
 	}
 	return matches * 100 >= percent * RUN_PLACES;
 }
