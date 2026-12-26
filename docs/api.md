@@ -228,9 +228,12 @@ GIF and WebP files that are embedded as data URLs.
 
 - All text gets the same built-in font, Abel. If a visible text has a letter
   that this font doesn't have, only the vector is available.
-- Nothing is loaded from other files, and nothing moves. Scripts, animations,
+- Nothing is loaded from other files. Scripts, animations of the drawing,
   `foreignObject` and SVG files inside of SVG files are left out, also in an
   optimized SVG.
+- An animated GIF, PNG or WebP file that is embedded keeps all of its frames in an
+  optimized SVG, so it can still move in a browser. Pixels show its first frame.
+  Without a `format`, `optimize()` may choose pixels, which don't move.
 
 A kept or optimized SVG remains a document. **Never use Kotsubu as a sanitizer or
 insert returned markup into a page.** Prefer forced raster output for

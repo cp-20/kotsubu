@@ -2,6 +2,7 @@
 // something.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import sharp from "sharp";
 import { convert, metadata, optimize, KotsubuError } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { flat, movie, png } from "./inputs.mjs";
@@ -280,6 +281,28 @@ test("pictures inside of SVG files are drawn", async () => {
     await convert(inside("image/gif", movie()));
     await convert(inside("image/png", png(1200, 600)));
     assert.deepEqual(await convert(inside("image/png", png().subarray(0, 60))), await convert(file("")));
+});
+
+test("an animated picture inside of an SVG file keeps its frames, and pixels show the first one", async () => {
+    const colors = [[200, 20, 30], [10, 90, 220], [20, 180, 60]], frames = colors.map(color => Buffer.concat(Array(8 * 6).fill(Buffer.from(color))));
+    const film = () => sharp(Buffer.concat(frames), { raw: { width: 8, height: 18, channels: 3, pageHeight: 6 } }), delay = [50, 50, 50];
+    const gif = await film().gif({ delay }).toBuffer(), webp = await film().webp({ lossless: true, delay }).toBuffer(), apng = (await convert(gif, { format: "png" })).data;
+    const base64 = data => Buffer.from(data).toString("base64"), inside = (type, data, more = "") => file(`${more}<image x="8" width="40" height="30" href="data:image/${type};base64,${base64(data)}"/>`);
+    const first = await sharp(frames[0], { raw: { width: 8, height: 6, channels: 3 } }).png().toBuffer(), last = await sharp(frames[2], { raw: { width: 8, height: 6, channels: 3 } }).png().toBuffer();
+    for (const entry of [{ convert, optimize, metadata }, lite]) {
+        const pixels = input => entry.convert(input, { format: "webp", quality: 100 }), expected = await pixels(inside("png", first));
+        assert.notDeepEqual(await pixels(inside("png", last)), expected);
+        for (const [type, data] of Object.entries({ gif, png: apng, webp })) {
+            assert.equal((await entry.metadata(data)).frames, 3, type);
+            const input = inside(type, data), kept = await entry.optimize(input, { format: "svg" });
+            assert.equal(kept.action, "original", type);
+            assert.deepEqual(Buffer.from(kept.data), Buffer.from(input), type);
+            const cleaned = await entry.optimize(inside(type, data, "<script>noop()</script>"), { format: "svg" });
+            assert.equal(cleaned.action, "svg", type);
+            assert(text(cleaned).includes(base64(data)), type);
+            assert.deepEqual(await pixels(input), expected, type);
+        }
+    }
 });
 
 test("both entries draw SVG files in the same way", async () => {
