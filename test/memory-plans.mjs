@@ -198,8 +198,8 @@ export function writeWebp(outW, outH, bytes) {
 export function writePng(outW, outH, bytes) {
     return stage(2,
         4 * (outW * outH) + 64 + 262144,
-        131200,
-        Math.max((Math.floor(bytes / 65536) + 2) * 65556 + 515700 + 40 * (Math.floor(bytes / 65536) + 2 + 9), (Math.floor(bytes / 65536) + 2) * 65556 + 515700 + 40 * (Math.floor(bytes / 65536) + 2 + 9)));
+        1272000,
+        Math.max((Math.floor(bytes / 65536) + 2) * 65556 + 1787700 + 40 * (Math.floor(bytes / 65536) + 2 + 10), (Math.floor(bytes / 65536) + 2) * 65556 + 1787700 + 40 * (Math.floor(bytes / 65536) + 2 + 10)));
 }
 
 export function writeJpeg(outW, outH, bytes) {

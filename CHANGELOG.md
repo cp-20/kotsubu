@@ -28,6 +28,10 @@
 - Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
   take 5% less space, screenshots and photos 2%, and gray photos 24%. This takes
   0.2 to 0.5 ms longer.
+- PNG files are smaller: those made from drawings by 5 to 8 % in the mean, and
+  those from screenshots by 3 to 6 %. It depends on the picture whether its rows
+  get filters, and small pictures get a more thorough search. This takes 0.1 to
+  0.5 ms more in the mean. A few pictures get up to 14 % larger.
 
 ### Faster
 

@@ -8,6 +8,17 @@
 #include "../png-writer.h"
 #include "check.h"
 
+/* New memory is full of negative numbers, so nobody uses it before writing to it. Without
+ * this, only the first 4 KB of each block are. */
+#if __has_feature(address_sanitizer)
+const char *__asan_default_options(void);
+const char *
+__asan_default_options(void)
+{
+	return "max_malloc_fill_size=16777216:malloc_fill_byte=190";
+}
+#endif
+
 static long files, kinds[7], profiles, written, raw, movies, frames;
 
 /* ---- Checksums ---- */

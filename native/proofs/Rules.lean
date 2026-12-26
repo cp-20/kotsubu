@@ -483,9 +483,9 @@ def writeWebp (outW outH bytes : α) : Stage α :=
     the output, and the Deflater -/
 def deflater : List (Blocks α) := [⟨2, 131200⟩, ⟨1, 82000⟩, ⟨2, 67600⟩, ⟨1, 17000⟩, ⟨1, 4600⟩]
 
-/-- png_write() has a palette and a row of indices, too. -/
+/-- png_write() has a palette and a row of indices, too, and the Paths for a small result. -/
 def writePng (outW outH bytes : α) : Stage α :=
-  ⟨result outW outH, [⟨pieces bytes ++ [⟨1, 6200⟩, ⟨1, 8300⟩] ++ deflater, []⟩]⟩
+  ⟨result outW outH, [⟨pieces bytes ++ [⟨1, 6200⟩, ⟨1, 8300⟩, ⟨1, 1272000⟩] ++ deflater, []⟩]⟩
 
 /-- jpeg-writer.c has the levels of one row of MCUs. With colors at half the size, an MCU has
     16 pixels in each direction and 6 blocks. Otherwise it has 8 pixels and 3 blocks, so this
