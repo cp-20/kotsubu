@@ -113,8 +113,8 @@ check_size(const char *name, size_t size, int w, int h)
 		fail("%s: %zu bytes for %d pixels", name, size, w * h);
 }
 
-/* The way for any number of colors */
-static void
+/* The way for any number of colors. Returns the size of the payload. */
+static size_t
 check_any(const char *name, const uint32_t *pixels, int w, int h)
 {
 	int stride;
@@ -126,11 +126,12 @@ check_any(const char *name, const uint32_t *pixels, int w, int h)
 		if (status != 415 || out.size != before)
 			fail("%s: status %d, and %zu bytes", name, status, out.size - before);
 		larger++;
-		return;
+		return SIZE_MAX;
 	}
 	any++;
 	check_size(name, out.size - before, w, h);
 	check_payload(name, out.data + before, out.size - before, pixels, w, h);
+	return out.size - before;
 }
 
 static void
@@ -349,6 +350,54 @@ check_photos(int count)
 	free(pixels);
 }
 
+/* The colors can all be different even if the errors repeat. Only the edges
+ * have errors in the first picture. Rounding leaves a pattern in the second.
+ * In the third the estimate of bits for a drawing needs more than 32 bits. */
+static void
+check_gradients(int count)
+{
+	static const struct { int w, h, most; } examples[] = {
+		{ 256, 256, 128 }, { 321, 193, 1024 }, { 7800, 31, 4096 },
+	};
+	enum { SIDE = 400, EXAMPLES = sizeof(examples) / sizeof(*examples) };
+	for (int i = 0; i < count; i++) {
+		const int w = i < EXAMPLES ? examples[i].w : 1 + some(SIDE);
+		const int h = i < EXAMPLES ? examples[i].h : 1 + some(SIDE);
+		const int dx = 1 + some(5), dy = 1 + some(5), slope = 1 + some(16), kind = some(5);
+		uint32_t *const pixels = malloc(w * h * sizeof(*pixels));
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++) {
+				uint32_t r = x / dx, g = y / dy, b = (x + y) / slope, a = 255;
+				if (!i)
+					r = x, g = y, b = 101;
+				else if (i == 1) {
+					r = 8 + (3 * x + 2) / 4;
+					g = 5 + (55 * y + 24) / 48;
+					b = 100 + (15 * x + 25 * y + 48) / 96;
+				}
+				else if (i == 2)
+					r = x, g = y, b = 2 * (x >> 8) + ((x ^ y) & 1);
+				else if (kind == 0)
+					b = 0;
+				else if (kind == 1)
+					a = (x + 2 * y) / slope;
+				else if (kind == 2)
+					b += (x ^ y) & 1;
+				else if (kind == 3 && x > w / 3 && x < w / 2)
+					r = g = b = 0;
+				else if (kind == 4 && !some(100))
+					a = some(256);
+				pixels[y * w + x] = (a & 255) << 24 | (r & 255) << 16 | (g & 255) << 8 | (b & 255);
+			}
+		char name[60];
+		snprintf(name, sizeof(name), "gradient %d, %dx%d", i, w, h);
+		const size_t size = check_any(name, pixels, w, h);
+		if (i < EXAMPLES && size > (size_t) examples[i].most)
+			fail("%s: %zu bytes for repeating errors", name, size);
+		free(pixels);
+	}
+}
+
 /* Repeat noise at about the longest distance that the encoder uses. */
 static void
 check_far_matches(void)
@@ -396,6 +445,7 @@ main(int argc, char **argv)
 	check_few_pixels();
 	check_far_matches();
 	check_photos(n / 20 + 10);
+	check_gradients(n / 20 + 10);
 	vp8l_free(encoder);
 	free(out.data);
 	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
