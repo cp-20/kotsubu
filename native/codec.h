@@ -208,7 +208,7 @@ PROMISE(
 int read_first_frame(Image *img)
 PROMISE(
 	NEW_FILE(img)
-	writes(READS_FILE(img), heap)
+	writes(READS_FILE(img), heap PALETTE_VARIABLES)
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 );
