@@ -1148,6 +1148,8 @@ export class Machine {
         }
         case "nop":
             return null;
+        case "unreachable":
+            throw new Stuck("it goes to a place where the program stops");
         default:
             return this.compute(name, rest);
         }

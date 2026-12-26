@@ -102,7 +102,7 @@ const tables = [
     ["lossless WebP, green and lengths", 280, webp, green],
     ...Array.from({ length: 11 }, (_, i) => [`lossless WebP, green with a cache of ${2 << i} colors`, 280 + (2 << i), webp, green + (2 << i)]),
     // These readers have the second tables in a place of their own.
-    ["deflate, literals and lengths", 286, constant(DEFLATE, "TOKEN_BITS"), 2 ** constant(DEFLATE, "TOKEN_BITS") + constant(DEFLATE, "LITLEN_ROOM")],
+    ["deflate, literals and lengths", 288, constant(DEFLATE, "TOKEN_BITS"), 2 ** constant(DEFLATE, "TOKEN_BITS") + constant(DEFLATE, "LITLEN_ROOM")],
     ["deflate, distances", 32, constant(DEFLATE, "DISTANCE_BITS"), 2 ** constant(DEFLATE, "DISTANCE_BITS") + constant(DEFLATE, "DISTANCE_ROOM")],
 ];
 for (const [name, symbols, first, room] of tables) {

@@ -686,7 +686,7 @@ export function* unseen(ways) {
     for (const subject of [...new Set(ways.map(([subject]) => subject))].sort()) {
         for (const [name, place, possible, condition] of branches(moduleOf(subject)).values()) {
             if (!reached.has([subject, name, place].join())) continue;
-            for (const way of [...possible].sort()) if (!gone.has([subject, name, place, way].join())) yield [name.slice(1), `${way}: ${textOf(condition)}`];
+            for (const way of [...possible].sort()) if (!gone.has([subject, name, place, way].join())) yield [name.slice(1), `${way}: ${textOf(condition)}`, subject];
         }
     }
 }

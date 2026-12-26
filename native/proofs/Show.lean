@@ -2,6 +2,7 @@ import Spec.Limits
 import Spec.Strict
 import Spec.Pieces
 import Spec.JpegPlaces
+import Spec.DeflatePlaces
 import Spec.LzwPlaces
 import Spec.Vp8Places
 import Spec.GifPlaces
@@ -43,7 +44,12 @@ definition. This is for native/test/readers/gif.mjs.
 
     lake exe show --squares FILE...
 
-prints what a reader knows after each code of a JPEG square, for native/test/readers/squares.mjs. -/
+prints what a reader knows after each code of a JPEG square, for native/test/readers/squares.mjs.
+
+    lake exe show --deflate FILE...
+
+prints what a decoder knows after each step of a zlib stream, and then its data, for
+native/test/readers/deflate.mjs. -/
 
 open Kotsubu.Spec
 
@@ -117,6 +123,40 @@ def answer (show' : α → Text) : Read α → Text
   | .error (.damaged rule) => object [("damaged", quoted rule)]
   | .error (.unsupported kind) => object [("unsupported", quoted kind)]
   | .error (.undefined kind) => object [("undefined", quoted kind)]
+
+/-- A file with a place in the output, which has four bytes, and a zlib stream -/
+partial def showSteps (file : File) : IO Unit := do
+  let place := (little file 0 4).toOption.getD 0
+  let data := file.extract 4 file.size
+  let rec go (s : Streams.State) : IO Unit := do
+    if s.status ≠ .running then return
+    let s := Streams.step data s
+    let status := match s.status with
+      | .running => 0
+      | .complete => 1
+      | .short => 2
+      | .wrong => 3
+    let next := match s.next with
+      | .header => "0"
+      | .block => "1"
+      | .stored _ => "2"
+      | .lengths .. => "3"
+      | .symbols .. => "4"
+    let more := match s.next with
+      | .stored left => s!"{left} "
+      | .lengths _ _ count done => s!"{count} {done.size} {done.back?.getD 0} "
+      | _ => ""
+    let source := if s.to ≤ place then "" else match s.source place with
+      | .byte value => s!"byte {value}"
+      | .copy from' => s!"copy {from'}"
+    IO.println s!"{status} {next} {if s.last then 1 else 0} {s.bit} {s.to} {more}{source}"
+    go s
+  go {}
+  let digit (n : Nat) : Char := "0123456789abcdef".toList[n]!
+  match unchecked data 0 with
+  | .ok (all, stop) => IO.println s!"= {stop} {String.ofList (all.toList.flatMap fun b => [digit (b.toNat / 16), digit (b.toNat % 16)])}"
+  | .error _ => IO.println "="
+  IO.println ""
 
 /-- A file with a code size, and with four bytes each, a number of pixels, a pixel and a code. Data
     follows. -/
@@ -227,6 +267,8 @@ partial def showSquare (file : File) : IO Unit := do
   IO.println ""
 
 def main (words : List String) : IO Unit := do
+  if let "--deflate" :: names := words then
+    return ← names.forM fun name => do showSteps (← IO.FS.readBinFile name)
   if let "--lzw" :: names := words then
     return ← names.forM fun name => do showCodes (← IO.FS.readBinFile name)
   if let "--vp8" :: names := words then
