@@ -1172,7 +1172,7 @@ LZW_DECODES
 	return n;
 }
 
-/* The reader and the program which it is compared with have the same wrong clear code. */
+/* The reader and the program which it is compared with have the same wrong clear code. Proof: meddles */
 void
 bad_lzw_clear(Lzw *z, uint8_t *out, unsigned bits, uint32_t count)
 LZW_BEGINS
