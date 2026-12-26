@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel. Tested for everything else |
+| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -445,12 +445,42 @@ things are not a part of this:
 - **The rest of the file**: its chunks, and what they say about colors, the
   profile and the orientation. That is tested.
 
+## Blocks
+
+**JPEG.** A block of 8 × 8 pixels is stored as 64 numbers, the *coefficients*. Each one
+is a code and a few more bits. [ITU-T
+T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf) finds a code bit by bit. Our reader
+looks up the next bits in tables, which give a coefficient, or pass
+several of them at once. If the codes of a file are valid, and [the
+definition](../native/proofs/Spec/Jpeg.lean) gives a block from some bit on:
+
+- [Lean proves](../native/proofs/Spec/JpegPlaces.lean) that each code can be read from
+  the next 16 bits, and that a small program which does so has the coefficients of
+  the definition.
+- CBMC proves for all valid codes that every entry of [the
+  tables](../native/jpeg-bits.h) says the same as this calculation. An entry that passes
+  several coefficients says the same as their codes one after the other.
+- CBMC also proves that [our reader](../native/jpeg-reader.c) ends the block at the same
+  bit as [this program](../native/proofs/memory/jpeg-squares.h). Each coefficient that the
+  size of the result needs has the right value and the right place. That is proven for
+  one that can be any, for the full size, a half, a quarter and an eighth, and for mean
+  colors.
+
+[A test](../native/test/readers/squares.mjs) compares the two versions of this program, as
+for GIF. The proofs are about one block of a baseline file, whose tables are those of
+its scan. Only tests show that the reader finds the scan and its tables, that it leaves
+out the zeros behind each byte 255, and that blocks follow each other in the right order,
+also over restart markers. The same goes for progressive files, and for the loops
+that read several places of a scan at once, with [tables of their
+own](../native/jpeg-steps.h).
+
 ## Tests
 
-Except for GIF files, the header, modes and levels of lossy WebP files, and the
-rows of PNG files, no proof says that the parsers and the entropy coders
-understand a file in the right way, and nothing here proves the libraries for
-AVIF and HEIC, the compilers and V8. These tests cover them:
+Except for GIF files, the header, modes and levels of lossy WebP files, the rows
+of PNG files, and the blocks of baseline JPEG files, no proof says that the
+parsers and the entropy coders understand a file in the right way, and nothing
+here proves the libraries for AVIF and HEIC, the compilers and V8. These tests
+cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other

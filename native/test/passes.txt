@@ -302,7 +302,6 @@ jpeg-bits.h
     bits_fetch 1: 1 bytes + 65536
     bits_fetch 2: 65536
     bits_fetch copy: 0.0625 bytes + 65536
-    codes_ready: 64 pixels + 65536
     dc_table 1: 0.125 bytes + 65536
     dc_table 2: 0.25 bytes + 65536
     dc_table 3: 64 bytes + 65536
