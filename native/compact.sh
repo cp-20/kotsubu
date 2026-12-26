@@ -3,7 +3,8 @@
 # resizers and the WebP encoders. raster.mjs.symbols has the names of the
 # functions, for bench/stages.mjs. With SANITIZE=1, make a version for
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
-# behavior in our files, and reports all requests for memory.
+# behavior in our files, and reports all requests for memory. With COUNT=1, it's
+# one for native/test/passes.mjs, which counts the passes through loops.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -30,6 +31,10 @@ if [[ ${SANITIZE:-} ]]; then
     memory=("$here/test/record.c")
     mode=(-O1 -g2 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment,function,vptr,pointer-overflow -DRECORD_REQUESTS)
     settings=(-sENVIRONMENT=node -sSTACK_SIZE=8388608 -sINITIAL_MEMORY=1073741824 -sMAXIMUM_MEMORY=4294967296)
+elif [[ ${COUNT:-} ]]; then
+    # The else in front of a body has nothing to do with one inside of it.
+    mode=(-O1 -DCOUNT_PASSES -Wno-empty-body -Wno-dangling-else)
+    settings=(-sMALLOC=none -sENVIRONMENT=node -sSTACK_SIZE=1048576 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=1073741824)
 else
     # Binaryen would undo noinline for functions with a single caller. See simd.h.
     # The data and the stack take 1.2 MB of the memory. Pictures up to about 320 x 240
@@ -54,7 +59,7 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" --no-entry \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
     -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
     -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs"
-if [[ ! ${SANITIZE:-} ]]; then
+if [[ ! ${SANITIZE:-}${COUNT:-} ]]; then
     "$emscripten/../bin/wasm-dis" "$out/raster.wasm" -o "$tmp/raster.wat"
     node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.mjs.symbols"
 fi

@@ -17,6 +17,7 @@ old_memory(void *p, size_t size)
 #include "../jpeg-lanes.h"
 #include "../jpeg-pixels.h"
 #include "../planes.h"
+#include "keep.h"
 
 /* The reader hands its coefficients and samples to these functions. The test
  * looks at both on the way. */
@@ -898,6 +899,7 @@ check(const char *name, const File *f, int w, int h)
 	view.lossless = img.lossless || img.target == PNG_OUT;
 	view.wrong = 0;
 	const Error before = errors;
+	keep_file(file, size);
 	const Result whole = convert(file, size, img, 0, 0, 0);
 	if (errors.count > before.count)
 		add_error(&file_errors, sqrt((errors.squares - before.squares) / (errors.count - before.count)));

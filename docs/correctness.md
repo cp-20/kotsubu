@@ -215,15 +215,15 @@ not about the compiled module.
 
 ## Time
 
-The proofs say that each loop ends, but not yet how soon. So these are
-measurements, not limits. [worst.mjs](../native/test/readers/worst.mjs) makes
+The proofs limit each loop, and a test limits the work of a whole conversion, as
+explained below the table. The times are only measurements. [worst.mjs](../native/test/readers/worst.mjs) makes
 files that take as long as possible, one kind for each idea that we had. The time
 of those that aren't refused grows at most as fast as their bytes and pixels
 together. All numbers are CPU time on one core of a server. A Worker can be slower.
 
 | Source | Usual, for each pixel | Worst, for each pixel | Worst, for each byte | Largest file that we tried |
 | --- | --- | --- | --- | --- |
-| JPEG | 5 ns, progressive 12 ns | 50 ns for each component, with 896 scans | 44 ns, restart markers | 2.9 s, 52 megapixels in 896 scans |
+| JPEG | 5 ns, progressive 12 ns | 50 ns for each component, with 896 scans; about 220 ns with arithmetic coding | 44 ns, restart markers | 2.9 s, 52 megapixels in 896 scans |
 | PNG | 7 ns, photos 18 ns | 50 ns, noise | 140 ns, a block of its own for each byte | 1.2 s |
 | GIF | 7 ns | 32 ns | 42 ns, a new table for each pixel | 0.35 s |
 | Lossy WebP | 20 ns | 130 ns, noise | 50 ns | 0.35 s, 12 megapixels |
@@ -235,6 +235,20 @@ Reading a file always takes a little time for its start and for each strip or ti
 matters for tiny ones. Some files can take longer than those that we tried: a JPEG file
 with three components in full size has three times as many scans, a WebP file can have 1000
 frames, and a TIFF file can have 65,536 tiles, which need up to 0.05 ms each for their tables.
+
+For each loop it is proven how many rounds one run of it can take at most. That the whole
+conversion takes a time in proportion to its size is not proven, but tested with 30 files
+that were made to be slow, and 29,000 conversions of other ones. A proof would need more:
+loops inside each other don't all reach their maximum together, so the product of their
+bounds allows far more than any file can cause.
+
+[This test](../native/test/passes.mjs) counts the rounds of each loop in a version of the
+module that is made for that, so it doesn't depend on the computer. It also converts files
+of all kinds. [A table](../native/test/passes.txt) has a bound for each loop, which is
+linear in the bytes of the file and in the pixels of the source and of the result. The test
+fails if a loop has more rounds in a whole conversion, or if it never runs and nobody has
+said why. Copying 16 bytes counts like a round. Loops with a fixed number of rounds don't
+count.
 
 Writing depends less on the content. Noise is the worst that we found: 75 ns for each
 pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for JPEG at Q100.

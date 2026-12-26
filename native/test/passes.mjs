@@ -1,0 +1,273 @@
+// Count the passes through each loop while the common module converts files, in the version that compact.sh makes with COUNT=1.
+// CBMC proves how many passes one run of a loop can have. This is about all of its runs in a conversion: passes.txt has a bound
+// for each loop, which is linear in the bytes of the file and in the pixels of the source and of the result. That isn't proven,
+// but this looks at files of all kinds, and at those that make as much work as possible. Copying 16 bytes counts like a pass.
+// Loops that always have the same number of passes don't count, because the compiler unrolls most of them.
+//
+//   node passes.mjs RASTER_MJS [--rounds N] [--seed N] [--files FOLDER] [--write] [KIND...]
+//
+// FOLDER has files that readers/run.sh has made with KEEP=FOLDER. With them, each loop has to run, or be in NEVER. --write
+// makes passes.txt again, with at least four times as many passes as there were. It should see a few thousand rounds.
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import sharp from "sharp";
+import { convert } from "../../src/engine/core.mjs";
+import { addNoise, run, source } from "../../test/memory-cases.mjs";
+import { chance, many, pixels } from "./readers/sources.mjs";
+import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
+
+/* ---- Loops that never run ---- */
+
+// Functions, and why nothing here reaches their loops
+const MEMORY = "Only a second attempt gets here, after there wasn't enough memory.";
+const NEVER = [
+    ["write_again place_output planes_to_frame", MEMORY],
+    ["movie_remember", "Only the complete module gets pixels from somewhere else for a movie."],
+    ["look_up_levels", "The picture itself replaces numbers with a whole byte."],
+    ["vp8l_colors", "This is for 2^24 pictures."],
+    ["lane_spans", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
+];
+
+/* ---- The bounds ---- */
+
+// All loops together: passes for each byte of a file, for each pixel of all frames, and for the start. Pixels are those of
+// whole squares with 16 × 16 of them, because short rows also have a start.
+const reading = {
+    jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
+};
+// The same for a result
+const writing = { webp: [0, 25, 100000], png: [0, 50, 100000], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+
+const whole = side => Math.ceil(side / 16) * 16;
+const linear = ([each, pixel, start], n, w, h, frames) => each * n + pixel * whole(w) * whole(h) * frames + start;
+
+// The table has lines like "read_runs 2: 4 bytes + 1 pixels + 100" below the name of each file.
+const table = new URL("passes.txt", import.meta.url), units = ["bytes", "pixels", "result", ""];
+function readTable() {
+    const bounds = new Map();
+    let file;
+    for (const line of readFileSync(table, "utf8").split("\n")) {
+        const [, name, sum] = line.match(/^ {4}(.+): (.+)$/) ?? [];
+        if (!name) file = line;
+        else bounds.set(`${file} ${name}`, units.map(unit => Number(sum.split(" + ").find(part => part.split(" ").slice(1).join() === unit)?.split(" ")[0] ?? 0)));
+    }
+    return bounds;
+}
+
+// The bound of a loop from what it did: a number for each byte or pixel, and one for the start. The one that is closest to
+// all of the conversions wins. Then it gets four times as large, and a power of two. This finds work that grows faster than the
+// file and its pictures. Small changes don't matter, nor do loops with less than 65,536 passes, which take about 0.1 ms.
+const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
+function fit(runs) {
+    let best;
+    const most = Math.max(...runs.map(([passes]) => passes));
+    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < 3; unit++) {
+        const each = runs.reduce((each, [passes, ...sizes]) => passes > start ? Math.max(each, (passes - start) / sizes[unit]) : each, 0);
+        const far = each < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((start + each * sizes[unit]) / passes), 0) : Infinity;
+        if (!best || far < best.far) best = { far, bound: [0, 1, 2].map(i => i === unit ? up(each) : 0).concat(up(start)) };
+    }
+    return best.bound;
+}
+
+/* ---- Conversions ---- */
+
+const { positionals: [file, ...wanted], values: { rounds, seed, files, write } } = parseArgs({
+    allowPositionals: true,
+    options: { rounds: { type: "string", default: "600" }, seed: { type: "string", default: "1" }, files: { type: "string" }, write: { type: "boolean" } },
+});
+const { default: create } = await import(pathToFileURL(file));
+const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
+const v = await create({
+    instantiateWasm(imports, receive) {
+        const instance = new WebAssembly.Instance(wasm, imports);
+        receive(instance, wasm);
+        return instance.exports;
+    },
+});
+
+// The counts in memory have the file, the function, the line, the kind, all passes, and the most that a run may have.
+const LOOP = 0, FEW_BYTES = 2, SIZE = 32;
+function names() {
+    const memory = new DataView(v.HEAPU8.buffer), text = at => Buffer.from(v.HEAPU8.subarray(at, v.HEAPU8.indexOf(0, at))).toString(), list = [], places = new Map();
+    for (let at = v._loop_counts(); at < v._loop_counts_end(); at += SIZE) {
+        const [from, where, line, kind] = [0, 4, 8, 12].map(i => memory.getUint32(at + i, true)), file = text(from).replace(/.*\/native\//, "").replace(/^native\//, "");
+        // An SVG file pays for its work, see svg/work.h.
+        if (kind === FEW_BYTES || file.startsWith("svg/")) continue;
+        const group = `${file} ${text(where)}${kind === LOOP ? "" : " copy"}`;
+        list.push({ at, group, line });
+        places.set(group, (places.get(group) ?? new Set()).add(line));
+    }
+    return list.map(({ at, group, line }) => {
+        const lines = [...places.get(group)].sort((a, b) => a - b);
+        return { at, name: lines.length > 1 ? `${group} ${lines.indexOf(line) + 1}` : group };
+    });
+}
+const loops = names();
+
+// The passes of each loop since the last call
+function counted() {
+    const memory = new DataView(v.HEAPU8.buffer), found = new Map();
+    for (const { at, name } of loops) {
+        const passes = Number(memory.getBigUint64(at + 16, true));
+        if (passes) found.set(name, (found.get(name) ?? 0) + passes);
+        memory.setBigUint64(at + 16, 0n, true);
+    }
+    return found;
+}
+
+const shares = new Map(), runs = new Map(), bounds = write ? new Map() : readTable();
+let wrong = 0, conversions = 0;
+const complain = text => {
+    wrong++;
+    console.error(text);
+};
+// If a file is refused, its result has no size. Then `like` is the result of a file with the same one.
+function count(name, from, to, n, refused, work, like) {
+    counted();
+    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0 } = r.status && like ? like : r, frames = r.frames || 1;
+    const passes = found.values().reduce((sum, passes) => sum + passes, 0);
+    const bound = linear(reading[from], n, w, h, frames) + linear(writing[to], 0, width, height, frames), share = passes / bound;
+    const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}`;
+    conversions++;
+    if (refused !== undefined && !!r.status !== refused) complain(`${about}: status ${r.status ?? 0}`);
+    if (share > 1) complain(`${about}: ${passes} passes, but the bound is ${bound}.`);
+    const sizes = [n, whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
+    for (const [loop, passes] of found) {
+        if (!runs.has(loop)) runs.set(loop, []);
+        runs.get(loop).push([passes, ...sizes]);
+        if (write) continue;
+        const [bytes, pixels, result, start] = bounds.get(loop) ?? [0, 0, 0, 0], most = bytes * sizes[0] + pixels * sizes[1] + result * sizes[2] + start;
+        if (passes > most) complain(`${about}: ${passes} passes of ${loop}, but the bound is ${most}.`);
+    }
+    for (const kind of [`read ${from}`, `write ${to}`]) if (share > (shares.get(kind)?.share ?? 0)) shares.set(kind, { share, name });
+    return r;
+}
+
+const { some, one } = chance(+seed), wants = name => !wanted.length || wanted.some(some => name.includes(some));
+const formatOf = data => ({ 0x89: "png", 0xff: "jpeg", 0x47: "gif", 0x42: "bmp", 0x52: "webp" })[data[0]] ?? "tiff";
+
+for (const [name, [make, code = "read", options = { width: 16 }]] of Object.entries(worstFiles())) {
+    if (!wants(name)) continue;
+    const data = await make(), from = formatOf(data);
+    count(name, from, "png", data.length, code !== "read", () => convert(v, data, from, { width: 0, height: 0, format: "png", quality: 90, ...options }));
+}
+
+// Only writing
+const random = chance(+seed), pictures = {
+    noise: (w, h) => random.noise(4 * w * h), "opaque noise": (w, h) => random.noise(4 * w * h).map((x, i) => i % 4 === 3 ? 255 : x),
+    "two colors": (w, h) => Buffer.concat(many(w * h, () => Buffer.alloc(4, random.some(2) ? 255 : 0))), "random kinds": (w, h) => pixels(random, w, h),
+};
+for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512, 512], [8192, 1], [1, 8192], [3, 3]]) for (const to of Object.keys(writing)) for (const quality of [60, 90, 100])
+    if (wants("only " + name)) {
+        const data = make(w, h);
+        count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, 0, { width: w, height: h }));
+    }
+
+const [stills, movies] = await addNoise(() => v, []), kinds = [...stills, ...movies].filter(kind => kind !== "pixels" && kind !== "pixelMovie" && wants(kind)), cases = [];
+// Each frame needs a new row and column, and colors with half the resolution need two pixels.
+const least = { growing: [15, 6], tiffOld: [2, 2] };
+for (let i = 0; i < rounds && kinds.length; i++) {
+    const kind = kinds[i % kinds.length], moving = movies.includes(kind), [leastW, leastH] = least[kind] ?? [1, 1];
+    // Sides of all magnitudes
+    let w, h;
+    do [w, h] = [0, 0].map(() => 1 + some(2 ** (1 + some(13))));
+    while (w * h > (moving ? 1 << 18 : 1 << 20) || w * h < 16 || w < leastW || h < leastH);
+    cases.push([kind, w, h, { format: one(moving ? ["webp", "png"] : Object.keys(writing)), quality: one([60, 90, 100]), width: some(3) && 1 + some(w), height: some(3) ? 0 : 1 + some(h) }]);
+}
+await addNoise(() => v, cases);
+for (const [kind, w, h, options] of cases) {
+    const data = source(kind, w, h);
+    count(`${kind}, ${w} × ${h}, ${JSON.stringify(options)}`, formatOf(data), options.format, data.length, false, () => run(v, kind, data, w, h, options));
+}
+
+// JPEG files that are large enough to read their data in several parts at once
+for (const size of kinds.length ? [1, 2, 3, 4, 6, 8] : []) for (const quality of [30, 80, 98]) for (const [chromaSubsampling, progressive] of [["4:4:4", false], ["4:2:0", false], ["4:2:0", true]]) {
+    const [w, h] = [600 + some(100), 520 + some(100)];
+    const data = await sharp(pixels(random, w, h), { raw: { width: w, height: h, channels: 4 } }).removeAlpha().toColorspace(size === 3 ? "b-w" : "srgb").jpeg({ quality, chromaSubsampling, progressive, optimizeCoding: false }).toBuffer();
+    count(`large JPEG, ${w} × ${h}, quality ${quality}, ${chromaSubsampling}`, "jpeg", "webp", data.length, false, () => convert(v, data, "jpeg", { width: Math.ceil(w / size), height: 0, format: "webp", quality: 60 }));
+}
+
+// Smooth pictures, which lossy formats are for, with parts that change, and with a few levels of alpha
+const smooth = (w, h, step, alpha) => Buffer.from(many(4 * w * h, i => {
+    const at = i >> 2, x = at % w, y = Math.floor(at / w), near = x < 20 + step * 7 && y < 20, far = x > w - 24 && y > h - 20 - step * 5;
+    if (i % 4 === 3) return alpha && x & 32 && y & 32 ? Math.floor(((x >> 1) + y) % alpha * 255 / (alpha - 1 || 1)) : 255;
+    return 128 + 90 * Math.sin((x * (i % 4 + 1) + y * 2 + (near || far ? step * 23 : 0)) / 37) + at * 7919 % 5;
+}));
+const still = { width: 0, height: 0, format: "webp", quality: 60 };
+for (const [w, h] of kinds.length ? [[96, 80], [320, 256], [515, 131]] : []) for (const alpha of [0, 1, 2, 4, 16, 100]) {
+    const steps = many(4, step => smooth(w, h, step, alpha)), raw = { raw: { width: w, height: h, channels: 4 } }, size = `${w} × ${h}, alpha ${alpha}`;
+    for (const [from, data] of [["webp", await sharp(steps[0], raw).webp({ quality: 50, alphaQuality: 100 }).toBuffer()], ["png", await sharp(steps[0], raw).png().toBuffer()]])
+        for (const width of [0, w >> 1]) for (const format of ["webp", "png", "jpeg"]) count(`smooth, ${size}, width ${width}`, from, format, data.length, false, () => convert(v, data, from, { ...still, width, format }));
+    const frames = [0, 1, 2, 1, 3, 0, 1], all = sharp(Buffer.concat(frames.map(i => steps[i])), { raw: { width: w, height: frames.length * h, channels: 4, pageHeight: h } });
+    for (const [from, data] of [["gif", await all.gif().toBuffer()], ["webp", await all.webp({ quality: 50 }).toBuffer()], ["webp", await all.webp({ lossless: true }).toBuffer()]])
+        for (const width of [0, w >> 1]) for (const quality of [60, 100]) count(`smooth movie, ${size}, width ${width}, quality ${quality}`, from, "webp", data.length, false, () => convert(v, data, from, { ...still, width, quality }));
+}
+
+// The first frame has so many symbols that most of its rows are coded before the second one is there. That one is small, and
+// little is left of the first one, because the encoder doesn't collect more frames otherwise.
+if (kinds.length) {
+    const [w, h] = [1024, 512], first = chance(+seed).noise(4 * w * h).map((x, i) => i % 4 === 3 ? 255 : i < 4 * w * 384 ? x : 128);
+    const second = first.map((x, i) => i % 4 < 3 && i < 4 * w * 32 && (i >> 2) % w < 32 ? 255 - x : x), raw = { raw: { width: w, height: 2 * h, channels: 4, pageHeight: h } };
+    const data = await sharp(Buffer.concat([first, second]), raw).webp({ lossless: true, effort: 0 }).toBuffer();
+    count("a frame with noise before a small one", "webp", "webp", data.length, false, () => convert(v, data, "webp", { ...still, quality: 97 }));
+}
+
+// Kinds of data that only large files have, and some files with damage
+if (kinds.length) {
+    const large = [], raw = { raw: { width: 1500, height: 1500, channels: 4 } }, picture = sharp(smooth(1500, 1500, 0, 0), raw).removeAlpha();
+    large.push(["in many bands", "jpeg", await picture.clone().jpeg({ progressive: true, chromaSubsampling: "4:4:4" }).toBuffer()], ["with more than a lap", "webp", await picture.clone().webp({ lossless: true, effort: 0 }).toBuffer()]);
+    for (const every of [70, 200, 1000, 65535]) large.push([`with restarts after ${every} blocks`, "jpeg", randomBlocks(1024, every, every % 3)]);
+    const groups = groupsOfCodes(1024, 64, (x, y) => x % 2 ? x : 256 + (128 * y + x / 2) % 400);
+    large.push(["with parts that come back", "gif", restoredParts(256)], ["with a full table", "tiff", fullTable(1000, 400)], ["with samples that nobody knows", "tiff", extraSamples(100, 50)], ["with groups that stay in each line", "webp", groups]);
+    for (const [name, from, data] of large) for (const width of [0, 1, 2, 4].map(part => part && Math.ceil((from === "webp" ? 1500 : 1024) / part / 2))) count(name, from, "webp", data.length, false, () => convert(v, data, from, { ...still, width }));
+    const short = sharedTables(8, 0, 8);
+    count("tiles with less rows", "tiff", "png", short.length, undefined, () => convert(v, short, "tiff", { ...still, format: "png" }));
+    // The last bytes are missing, and there are more of 255 in front of the marker.
+    const cut = Buffer.concat([manyDecisions(64).subarray(0, -200), Buffer.of(255, 255, 255, 0xd9)]);
+    count("arithmetic coding, cut", "jpeg", "png", cut.length, undefined, () => convert(v, cut, "jpeg", { ...still, format: "png" }));
+    for (const [name, from, data] of large) if (from === "jpeg") for (const width of [0, 512, 256, 128]) {
+        const convertIt = data => () => convert(v, data, from, { ...still, format: "png", width }), like = count(name, from, "png", data.length, false, convertIt(data));
+        for (let i = 0; i < 3; i++) {
+            const damaged = Buffer.from(data);
+            for (let n = 1 + some(20); n; n--) damaged[1000 % data.length + some(Math.max(1, data.length - 1000))] ^= 1 << some(8);
+            count(`${name}, damaged`, from, "png", data.length, undefined, convertIt(damaged), like);
+        }
+    }
+}
+
+// Interlaced rows come one by one, also if two of them become one.
+for (const h of kinds.length ? [2, 1034] : []) {
+    const options = { ...still, format: "png", width: 2 }, data = source("deepInterlaced", 4, h);
+    count(`deepInterlaced, 4 × ${h}, half`, "png", "png", data.length, false, () => run(v, "deepInterlaced", data, 4, h, options));
+}
+
+// Files of the tests for readers. They may be refused. Some results have exactly half of the size.
+for (const name of files ? readdirSync(files).sort() : []) {
+    const data = readFileSync(join(files, name)), from = formatOf(data), to = one(["png", "webp", "jpeg"]), options = { width: some(3) ? 0 : 1 + some(40), height: 0, format: to, quality: one([60, 90, 100]) };
+    let w;
+    count(name, from, to, data.length, undefined, () => {
+        const r = convert(v, data, from, options);
+        w = r.originalWidth;
+        return r;
+    });
+    if (w && w % 2 === 0) count(`${name}, half`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, width: w / 2 }));
+}
+
+if (write) {
+    const lines = new Map();
+    for (const [loop, list] of [...runs].sort(([a], [b]) => a < b ? -1 : 1)) {
+        const [file, ...name] = loop.split(" "), bound = fit(list).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
+        lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${bound.join(" + ")}`]);
+    }
+    writeFileSync(table, [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n");
+}
+if (files && !wanted.length) {
+    const never = new Set(NEVER.flatMap(([functions]) => functions.split(" ")));
+    for (const name of new Set(loops.map(loop => loop.name))) if (!runs.has(name) && !never.has(name.split(" ")[1])) complain(`${name} never runs.`);
+    for (const name of never) if (!loops.some(loop => loop.name.split(" ")[1] === name && !runs.has(loop.name))) complain(`${name} runs, but it is in NEVER.`);
+}
+console.log(`passes: ${runs.size} loops in ${conversions} conversions, ${wrong} faults. The largest shares of the bounds for all of them:`);
+for (const [kind, { share, name }] of [...shares].sort()) console.log(`  ${kind}: ${(100 * share).toFixed(0)} %, ${name}`);
+process.exitCode = wrong ? 1 : 0;

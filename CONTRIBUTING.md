@@ -54,6 +54,7 @@ npm run bench -- --smoke
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 13 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
+| `node native/test/passes.mjs` | How many rounds each loop of the C code takes for files of all kinds, compared with [a table](native/test/passes.txt). CI does this with random files. After changes of loops, do it with the files of the other tests and `--write`; the test itself says how |
 | `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
 | `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
 

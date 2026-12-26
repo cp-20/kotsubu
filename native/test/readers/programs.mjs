@@ -1,6 +1,7 @@
 // What programs say about image files, to compare them: the definitions in native/proofs/Spec, the built
 // package, ffmpeg, and sharp (libvips with libnsgif, libwebp, libpng, ...)
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -61,10 +62,14 @@ export const light = step => parts(step.pixels.pixels.map(exact), 4);
 
 /* ---- Our package ---- */
 
-const asked = (files, run) => each(files, file => run(file).catch(error => {
-    if (!error.code) throw error;
-    return { error: error.code };
-}));
+// With KEEP=FOLDER, the files stay there for native/test/passes.mjs.
+const asked = (files, run) => each(files, file => {
+    if (process.env.KEEP) writeFileSync(join(process.env.KEEP, createHash("sha256").update(file).digest("hex").slice(0, 16)), file);
+    return run(file).catch(error => {
+        if (!error.code) throw error;
+        return { error: error.code };
+    });
+});
 
 // A PNG file for each file, or { error } with its code
 export const oursAsPng = (files, options) => asked(files, async file => Buffer.from((await convert(file, { format: "png", ...options })).data));

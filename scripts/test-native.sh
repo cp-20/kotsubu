@@ -17,6 +17,8 @@ for part in "$@"; do
         SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh
         node native/test/module.mjs "$BUILD_DIR/sanitized/raster.mjs"
         node native/test/memory.mjs "$BUILD_DIR/sanitized/raster.mjs"
+        COUNT=1 OUT_DIR="$BUILD_DIR/counted" bash native/compact.sh
+        node native/test/passes.mjs "$BUILD_DIR/counted/raster.mjs"
         node native/test/jpeg-transform.mjs
         node native/vp8/tables.mjs "$BUILD_DIR/webp/src" | cmp native/vp8/tables.h -
         bash native/proofs/check.sh ;;

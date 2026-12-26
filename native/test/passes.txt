@@ -1,0 +1,1537 @@
+alpha-mask.c
+    add_line 1: 65536
+    add_line 2: 65536
+    add_line 3: 65536
+    add_lines 1: 65536
+    add_lines 2: 65536
+    append_bits: 65536
+    choose_lengths 1: 65536
+    choose_lengths 2: 65536
+    choose_lengths 3: 65536
+    choose_lengths 4: 65536
+    choose_lengths 5: 65536
+    choose_lengths 6: 65536
+    copy_above: 65536
+    find_changes 1: 65536
+    find_changes 2: 65536
+    find_changes copy 1: 65536
+    find_changes copy 2: 65536
+    order_codes 1: 65536
+    order_codes 2: 0.5 bytes + 65536
+    order_codes 3: 65536
+    put_lengths 1: 65536
+    put_lengths 2: 65536
+    put_lengths 3: 65536
+    put_lengths 4: 65536
+    put_lengths 5: 65536
+    put_lengths 6: 65536
+    write_mask 1: 65536
+    write_mask 2: 65536
+alpha-reader.c
+    add_above 1: 65536
+    add_above 2: 65536
+    add_gradient: 65536
+    add_gradients 1: 65536
+    add_gradients 2: 65536
+    add_gradients 3: 65536
+    add_gradients 4: 65536
+    add_gradients 5: 65536
+    add_gradients 6: 65536
+    add_left 1: 65536
+    add_left 2: 65536
+    forget_given copy: 0.0625 pixels + 65536
+    next_levels: 65536
+    next_levels copy 1: 0.125 bytes + 65536
+    next_levels copy 2: 0.25 pixels + 65536
+    reserve_levels: 65536
+    undo_filter 1: 65536
+    undo_filter 2: 65536
+    undo_filter 3: 65536
+apng.c
+    apng_open copy: 1 pixels + 65536
+    data_size: 65536
+    draw_frame 1: 0.125 pixels + 65536
+    draw_frame 2: 4 pixels + 65536
+    has_temporary_frame: 65536
+    put copy: 1 bytes + 65536
+    put_data: 65536
+    read_end: 65536
+    read_frame: 65536
+    read_start 1: 65536
+    read_start 2: 65536
+    remove_last: 65536
+    remove_last copy 1: 65536
+    remove_last copy 2: 1 pixels + 65536
+    save: 0.125 pixels + 65536
+    save copy: 1 pixels + 65536
+    still_file: 65536
+areas.c
+    area_pairs 1: 0.5 result + 65536
+    area_pairs 2: 65536
+    areas_table 1: 65536
+    areas_table 2: 65536
+    areas_table copy: 65536
+bmp.c
+    find_bytes: 65536
+    read_bitmap 1: 65536
+    read_bitmap 2: 65536
+    read_bitmap_pixels: 65536
+    read_field 1: 65536
+    read_field 2: 65536
+    read_field 3: 65536
+    read_row 1: 65536
+    read_row 2: 65536
+    read_row 3: 65536
+    read_runs 1: 4 pixels + 65536
+    read_runs 2: 2 bytes + 65536
+    read_runs 3: 4 pixels + 65536
+    read_runs 4: 65536
+    read_table: 65536
+checksums.c
+    add_bytes 1: 65536
+    add_bytes 2: 65536
+    adler_of 1: 0.03125 result + 65536
+    adler_of 2: 0.5 result + 65536
+    adler_of 3: 4 result + 65536
+    fold: 0.125 bytes + 65536
+codecs.c
+    common_bits: 4 pixels + 65536
+    copy_webp_row: 8 pixels + 65536
+    has_runs: 65536
+    new_frame copy: 0.5 result + 65536
+    palette_count 1: 65536
+    palette_count 2: 8 pixels + 65536
+    palette_count 3: 0.5 result + 65536
+    read_part copy 1: 65536
+    read_part copy 2: 65536
+    read_webp_rows: 65536
+    take_canvas_row: 65536
+    take_part: 65536
+    take_part copy: 65536
+    take_webp 1: 65536
+    take_webp 2: 65536
+complete/codec.c
+    add_animation: 65536
+    save_profile copy: 65536
+    swap_rb: 8 result + 65536
+deflate-blocks.c
+    block_size 1: 0.25 pixels + 65536
+    block_size 2: 0.001953125 pixels + 65536
+    code_lengths 1: 0.0625 pixels + 65536
+    code_lengths 2: 0.0625 result + 65536
+    code_lengths 3: 0.0625 result + 65536
+    code_lengths 4: 0.125 result + 65536
+    code_lengths 5: 65536
+    code_lengths 6: 65536
+    code_lengths 7: 65536
+    code_lengths 8: 0.0625 result + 65536
+    code_lengths 9: 65536
+    code_lengths copy: 65536
+    codes_from 1: 0.0625 pixels + 65536
+    codes_from 2: 65536
+    codes_from 3: 0.0625 pixels + 65536
+    count_bytes 1: 8 result + 65536
+    count_bytes 2: 0.0625 result + 65536
+    count_uses: 1 result + 65536
+    make_entries 1: 0.03125 pixels + 65536
+    make_entries 2: 0.03125 pixels + 65536
+    make_entries 3: 65536
+    make_header 1: 65536
+    make_header 2: 65536
+    make_header 3: 0.0625 pixels + 65536
+    make_header 4: 65536
+    make_header 5: 1 pixels + 65536
+    make_header 6: 65536
+    make_header 7: 65536
+    make_pairs 1: 65536
+    make_pairs 2: 65536
+    make_pairs 3: 1 result + 65536
+    sort_byte 1: 0.125 result + 65536
+    sort_byte 2: 0.125 result + 65536
+    sort_byte 3: 0.125 result + 65536
+    sort_byte copy: 65536
+    sort_few 1: 65536
+    sort_few 2: 0.0009765625 result + 65536
+    sort_uses 1: 0.03125 result + 65536
+    sort_uses 2: 65536
+    write_block 1: 0.0625 pixels + 65536
+    write_block 2: 0.0625 pixels + 65536
+    write_block 3: 0.0625 pixels + 65536
+    write_pairs: 2 result + 65536
+    write_sequences 1: 0.03125 pixels + 65536
+    write_sequences 2: 65536
+    write_some 1: 1 result + 65536
+    write_some 2: 4 result + 65536
+    write_stored: 65536
+    write_trees 1: 65536
+    write_trees 2: 65536
+deflate.c
+    add_match: 65536
+    add_whole_pixels: 2 result + 65536
+    best_known: 16 result + 65536
+    choose_matches: 2 result + 65536
+    copy_literals: 4 result + 65536
+    costs_around: 4 result + 65536
+    costs_for 1: 4 result + 65536
+    costs_for 2: 4 result + 65536
+    costs_for 3: 2 result + 65536
+    deflate_new copy: 65536
+    deflate_push: 0.03125 result + 65536
+    deflate_room copy: 1 result + 65536
+    deflate_same_row copy: 0.5 result + 65536
+    deflate_start copy: 128 pixels + 262144
+    end_results: 0.5 result + 65536
+    expect 1: 0.125 result + 65536
+    expect 2: 0.25 result + 65536
+    expect_new 1: 16 result + 65536
+    expect_new 2: 16 result + 65536
+    expect_rows 1: 0.125 pixels + 65536
+    expect_rows 2: 65536
+    extend_match: 2 result + 262144
+    most_common 1: 16 result + 65536
+    most_common 2: 0.125 result + 65536
+    scan: 1 result + 65536
+    search 1: 8 result + 1048576
+    search 2: 8 result + 65536
+    set_costs 1: 16 result + 65536
+    set_costs 2: 64 result + 65536
+exif.c
+    exif_orientation: 0.25 bytes + 65536
+gif-lzw.h
+    lzw_add: 0.25 bytes + 65536
+    lzw_add copy: 65536
+    lzw_begin 1: 0.0078125 pixels + 65536
+    lzw_begin 2: 65536
+    lzw_begin copy: 0.125 pixels + 65536
+    lzw_codes_alone: 16 bytes + 65536
+    lzw_copy: 65536
+    lzw_copy_alone: 4 pixels + 65536
+    lzw_decode: 2 bytes + 65536
+    lzw_join: 65536
+    lzw_keep: 65536
+    lzw_repeat: 65536
+gif-planes.c
+    add_new_row: 0.25 result + 65536
+    add_rows: 65536
+    copy_pixels: 65536
+    copy_runs: 65536
+    find_blocks: 65536
+    find_marks: 65536
+    find_rows: 65536
+    find_sample: 65536
+    last_pixels: 65536
+    limit_units: 65536
+    make_rows: 65536
+    make_rows copy: 0.5 result + 65536
+    make_units: 65536
+    make_units copy: 65536
+    most_row_pairs: 65536
+    most_terms: 65536
+    next_bit: 65536
+    pair_rows 1: 65536
+    pair_rows 2: 65536
+    planes_new copy 1: 65536
+    planes_new copy 2: 65536
+    planes_new copy 3: 65536
+    planes_new copy 4: 65536
+    planes_new copy 5: 65536
+    planes_update 1: 65536
+    planes_update 2: 65536
+    planes_update copy: 65536
+    reduce_columns: 65536
+    reduce_runs 1: 65536
+    reduce_runs 2: 65536
+    sum_lines: 65536
+    take_pairs copy: 2 result + 65536
+    take_samples: 65536
+    unit_sums: 1 result + 65536
+    unit_terms: 65536
+    weigh_line: 65536
+gif-reader.c
+    clear_marks: 0.25 result + 65536
+    clear_span 1: 1 pixels + 65536
+    clear_span 2: 0.5 pixels + 65536
+    copy_span 1: 65536
+    copy_span 2: 65536
+    data_row: 65536
+    draw_colors: 0.25 pixels + 65536
+    draw_indices 1: 65536
+    draw_indices 2: 65536
+    draw_on_canvas: 0.25 result + 65536
+    draw_pixels: 4 pixels + 65536
+    draw_single_indices: 0.125 pixels + 65536
+    gif_colors 1: 4 pixels + 65536
+    gif_colors 2: 65536
+    gif_colors 3: 64 bytes + 65536
+    gif_new copy: 65536
+    gif_row 1: 0.25 pixels + 65536
+    gif_row 2: 1 result + 65536
+    mark_all: 65536
+    mark_all copy: 65536
+    misses_colors: 4 pixels + 65536
+    prepare_video: 65536
+    read_colors: 0.0078125 pixels + 65536
+    read_colors copy: 65536
+    read_header: 65536
+    reserve_canvas copy: 0.25 pixels + 65536
+    restore_groups: 65536
+    restore_indices: 65536
+    same_colors: 65536
+    save_canvas: 65536
+    set_colors: 65536
+    skip_blocks: 65536
+    write_words: 0.5 pixels + 65536
+gif.c
+    add_frames: 65536
+    draw_still: 65536
+    filter_still 1: 65536
+    filter_still 2: 65536
+    indices_have_runs: 65536
+    scan_data: 65536
+    scan_gif: 65536
+jpeg-bits.h
+    ac_entries 1: 4 bytes + 65536
+    ac_entries 2: 8 bytes + 65536
+    ac_entries 3: 512 bytes + 65536
+    ac_table 1: 1024 bytes + 65536
+    ac_table 2: 0.25 bytes + 65536
+    ac_table 3: 2 bytes + 65536
+    bits_fetch 1: 1 bytes + 65536
+    bits_fetch 2: 65536
+    bits_fetch copy: 0.0625 bytes + 65536
+    codes_ready: 64 pixels + 65536
+    dc_table 1: 0.125 bytes + 65536
+    dc_table 2: 0.25 bytes + 65536
+    dc_table 3: 64 bytes + 65536
+    dc_table copy: 4 pixels + 65536
+    skip_codes 1: 65536
+    skip_codes 2: 65536
+    skip_codes copy: 65536
+    skip_entries 1: 65536
+    skip_entries 2: 65536
+    skip_entries 3: 128 bytes + 65536
+    skip_table 1: 65536
+    skip_table 2: 65536
+jpeg-coefficients.h
+    few_codes 1: 65536
+    few_codes 2: 65536
+    few_codes copy: 65536
+    few_entries 1: 65536
+    few_entries 2: 65536
+    few_more 1: 65536
+    few_more 2: 65536
+    few_slowly: 65536
+    few_state: 65536
+    few_table 1: 65536
+    few_table 2: 65536
+    few_table 3: 65536
+    few_table 4: 65536
+    few_table 5: 65536
+    few_table 6: 65536
+    few_table copy 1: 65536
+    few_table copy 2: 65536
+    few_table copy 3: 65536
+    fill_few: 65536
+    large_values 1: 65536
+    large_values 2: 65536
+    read_few: 65536
+    read_slots 1: 0.0625 bytes + 65536
+    read_slots 2: 262144
+jpeg-data.c
+    keep_jpeg_profile: 65536
+    keep_jpeg_profile copy: 65536
+    profile_size: 65536
+jpeg-lanes.h
+    clear_slots: 0.5 bytes + 65536
+    lane_begins: 65536
+    lane_done 1: 65536
+    lane_done 2: 65536
+    lane_event: 65536
+    lane_full 1: 65536
+    lane_full 2: 65536
+    lane_meets 1: 65536
+    lane_meets 2: 65536
+    lane_rest: 65536
+    lane_short: 65536
+    lane_spans 2: 65536
+    lane_step copy: 65536
+    lanes_changes: 65536
+    lanes_drop: 65536
+    lanes_drop copy: 65536
+    lanes_fetch 1: 65536
+    lanes_fetch 2: 0.125 bytes + 65536
+    lanes_fetch 3: 65536
+    lanes_join: 65536
+    lanes_next: 65536
+    lanes_odd_values 1: 65536
+    lanes_odd_values 2: 0.125 pixels + 65536
+    lanes_ready 1: 65536
+    lanes_ready 2: 65536
+    lanes_split 1: 65536
+    lanes_split 2: 65536
+    lanes_start 1: 65536
+    lanes_start 2: 65536
+    lanes_turn 1: 65536
+    lanes_turn 2: 65536
+    part_changes 1: 65536
+    part_changes 2: 65536
+    short_changes: 65536
+    strange_changes: 65536
+    sum_changes: 65536
+jpeg-pixels.h
+    color_row 1: 16 pixels + 262144
+    color_row 2: 1 result + 65536
+    color_row copy: 65536
+    enlarge 1: 0.125 result + 65536
+    enlarge 2: 16 pixels + 262144
+    enlarge 3: 16 pixels + 262144
+    finish_half: 128 pixels + 262144
+    ink_row: 1 pixels + 65536
+    ink_row copy 1: 65536
+    ink_row copy 2: 65536
+    interleave_row: 0.125 pixels + 65536
+    interleave_row copy: 65536
+    inverse_1: 65536
+    inverse_2: 0.03125 pixels + 65536
+    inverse_4: 0.125 pixels + 65536
+    inverse_8 1: 8 pixels + 262144
+    inverse_8 2: 1 pixels + 65536
+    inverse_8 3: 8 pixels + 262144
+    pass_8: 16 bytes + 65536
+    passes_low 1: 8 pixels + 262144
+    passes_low 2: 32 pixels + 262144
+    too_strong: 65536
+    transpose_8 1: 1 pixels + 65536
+    transpose_8 2: 0.25 bytes + 65536
+    transpose_8 3: 1 pixels + 65536
+jpeg-rare.h
+    arithmetic_row 1: 0.5 pixels + 65536
+    arithmetic_row 2: 0.5 pixels + 65536
+    coded_byte: 65536
+    decide_bits 1: 16 bytes + 65536
+    decide_bits 2: 8 bytes + 65536
+    decide_number 1: 32 result + 262144
+    decide_number 2: 512 bytes + 65536
+    decide_others 1: 32 bytes + 65536
+    decide_others 2: 16 bytes + 65536
+    deep_row 1: 16 pixels + 65536
+    deep_row 2: 8 pixels + 65536
+    deep_row 3: 0.25 pixels + 65536
+    deep_row 4: 16 pixels + 65536
+    finish_deep: 8 pixels + 65536
+    lossless_row 1: 16 pixels + 65536
+    lossless_row 2: 16 pixels + 65536
+    plain_block: 8 bytes + 65536
+    plain_row 1: 65536
+    plain_row 2: 0.25 pixels + 65536
+jpeg-reader.c
+    add_bits: 0.25 pixels + 65536
+    add_bits_known 1: 8 bytes + 65536
+    add_bits_known 2: 8 bytes + 65536
+    add_component 1: 65536
+    add_component 2: 65536
+    add_up 1: 65536
+    add_up 2: 65536
+    allocate_rows: 65536
+    average: 8 bytes + 65536
+    average_mcu 1: 0.0625 pixels + 65536
+    average_mcu 2: 65536
+    average_row 1: 0.0625 pixels + 65536
+    average_row 2: 0.0625 pixels + 65536
+    build_tables: 65536
+    choose_band: 65536
+    choose_size 1: 65536
+    choose_size 2: 65536
+    clear_last 1: 65536
+    clear_last 2: 65536
+    clear_last copy: 32 bytes + 65536
+    filter_pixels: 65536
+    find_marker: 1 bytes + 65536
+    fine_codes: 8 bytes + 65536
+    fine_row: 8192 bytes + 65536
+    finish_picture: 0.5 result + 65536
+    finish_picture_rows: 65536
+    finish_plane copy: 4 result + 65536
+    finish_plane_rows: 65536
+    finish_samples copy 1: 0.0625 result + 65536
+    finish_samples copy 2: 0.0625 bytes + 65536
+    first_bit_row: 65536
+    first_bits: 65536
+    first_mcu 1: 8 bytes + 65536
+    first_mcu 2: 0.125 pixels + 65536
+    first_rows 1: 65536
+    first_rows 2: 8 bytes + 65536
+    inverse_mcus: 0.5 result + 65536
+    inverse_row 1: 8 pixels + 65536
+    inverse_row 2: 2 pixels + 65536
+    jpeg_reader_new 1: 65536
+    jpeg_reader_new 2: 65536
+    jpeg_reader_new 3: 65536
+    jpeg_reader_new copy 1: 4 pixels + 65536
+    jpeg_reader_new copy 2: 2 pixels + 65536
+    jpeg_reader_new copy 3: 4 pixels + 65536
+    keep_scan copy: 65536
+    lane_row: 65536
+    lanes_follow: 65536
+    lanes_tables: 65536
+    large_blocks 1: 65536
+    large_blocks 2: 65536
+    largest_scale: 65536
+    last_bits_matter: 65536
+    list_bits: 16 bytes + 65536
+    look_ahead 1: 0.0625 bytes + 65536
+    look_ahead 2: 65536
+    mcus_to_row: 65536
+    mixed_first_mcu: 65536
+    other_coefficients: 64 bytes + 65536
+    picture_rows: 65536
+    place_before: 0.25 pixels + 65536
+    plan_scans 1: 65536
+    plan_scans 2: 65536
+    read_band: 65536
+    read_bands: 65536
+    read_code_table 1: 64 pixels + 65536
+    read_code_table 2: 8 pixels + 65536
+    read_code_tables: 4 pixels + 65536
+    read_conditions: 65536
+    read_factors 1: 65536
+    read_factors 2: 65536
+    read_frame_header: 65536
+    read_headers: 4 pixels + 65536
+    read_parts: 65536
+    read_quantization 1: 65536
+    read_quantization 2: 2 pixels + 65536
+    read_scan: 64 bytes + 65536
+    read_scan_row: 64 bytes + 65536
+    refine: 8 bytes + 65536
+    rough_block: 32 bytes + 65536
+    rough_row: 16 pixels + 65536
+    rows_to_filter: 65536
+    rows_to_frame: 65536
+    sequential_row 1: 65536
+    sequential_row 2: 2 pixels + 65536
+    skip_rest: 1 bytes + 65536
+    skip_scan 1: 16 bytes + 65536
+    skip_scan 2: 16 bytes + 65536
+    skip_singles: 65536
+    start_planes copy: 128 bytes + 65536
+    start_row: 64 bytes + 65536
+    start_row copy: 512 bytes + 262144
+    start_scan 1: 65536
+    start_scan 2: 65536
+    start_scan 3: 65536
+    store_firsts 1: 0.0625 pixels + 65536
+    store_firsts 2: 65536
+    store_fours: 65536
+    store_part: 65536
+    store_sums: 16 bytes + 65536
+    strength_of 1: 65536
+    strength_of 2: 16 bytes + 65536
+    strong_row 1: 8 result + 65536
+    strong_row 2: 0.0625 pixels + 65536
+    strong_row 3: 128 bytes + 65536
+    worth_lanes: 65536
+jpeg-samples.h
+    colors_row: 4 pixels + 65536
+    deep_samples 1: 65536
+    deep_samples 2: 8 pixels + 65536
+    jpeg_samples_start: 65536
+    jpeg_samples_tables: 65536
+    more_samples: 65536
+    plain_samples: 4 pixels + 65536
+    plain_samples copy: 0.5 bytes + 65536
+    read_samples: 65536
+jpeg-steps.h
+    build_steps 1: 65536
+    build_steps 2: 65536
+    build_steps 3: 65536
+    code_entries: 65536
+    code_steps 1: 65536
+    code_steps 2: 65536
+    code_steps 3: 65536
+    copy_steps 1: 65536
+    copy_steps 2: 65536
+    copy_steps 3: 65536
+    copy_steps 4: 4 bytes + 262144
+    copy_steps 5: 0.25 pixels + 65536
+    copy_steps 6: 65536
+    fill_steps 1: 65536
+    fill_steps 2: 1 result + 65536
+    first_changes 1: 65536
+    first_changes 2: 65536
+    first_changes 3: 65536
+    first_changes 4: 65536
+    first_entries: 65536
+    first_steps 1: 65536
+    first_steps 2: 65536
+    first_steps 3: 65536
+    rest_steps 1: 65536
+    rest_steps 2: 65536
+    rest_steps 3: 65536
+jpeg-wide.c
+    exact_samples 1: 0.5 bytes + 65536
+    exact_samples 2: 64 bytes + 65536
+    exact_samples 3: 256 bytes + 65536
+    exact_samples 4: 16 bytes + 65536
+    exact_samples 5: 0.03125 result + 65536
+    exact_samples 6: 16 bytes + 65536
+    exact_samples 7: 128 bytes + 65536
+    exact_samples 8: 1 bytes + 65536
+jpeg-writer.c
+    add_bytes: 65536
+    add_reversed 1: 1 result + 65536
+    add_reversed 2: 0.00048828125 bytes + 65536
+    all_tokens: 0.125 result + 65536
+    block_with: 0.00390625 bytes + 65536
+    blocks_of: 0.0078125 bytes + 65536
+    count 1: 4 result + 65536
+    count 2: 65536
+    count_last: 2 result + 65536
+    drop_tokens: 65536
+    entry_with 1: 2 result + 65536
+    entry_with 2: 0.25 result + 65536
+    fill_blocks: 65536
+    fill_strip: 65536
+    find_codes: 65536
+    find_depths 1: 65536
+    find_depths 2: 65536
+    find_depths 3: 65536
+    find_fourth: 0.25 result + 65536
+    find_groups: 0.25 result + 65536
+    find_kinds 1: 65536
+    find_kinds 2: 65536
+    find_levels: 0.25 result + 65536
+    find_steps: 65536
+    first_ends: 0.00390625 bytes + 65536
+    first_join: 2 result + 65536
+    first_join copy 1: 2 result + 65536
+    first_join copy 2: 65536
+    first_kinds: 1 result + 65536
+    halved_rows: 0.25 result + 65536
+    insert_symbol: 65536
+    last_ends: 65536
+    last_join: 0.25 result + 65536
+    last_join copy 1: 0.5 result + 65536
+    last_join copy 2: 65536
+    last_kinds: 0.0625 result + 65536
+    last_tokens copy: 65536
+    list_groups: 4 result + 65536
+    list_low_levels: 0.0625 result + 65536
+    list_own: 1 result + 65536
+    make_code 1: 65536
+    make_code 2: 65536
+    make_code 3: 65536
+    make_tokens: 65536
+    mark_gaps: 1 result + 65536
+    mark_large: 1 bytes + 65536
+    mean_tokens 1: 65536
+    mean_tokens 2: 65536
+    next_odd: 4 result + 65536
+    note_ends 1: 0.0078125 bytes + 65536
+    note_ends 2: 0.25 result + 65536
+    number_codes 1: 65536
+    number_codes 2: 65536
+    order_symbols: 65536
+    pack 1: 4 result + 65536
+    pack 2: 65536
+    pack copy: 65536
+    pass_zeros: 65536
+    prepare_division: 65536
+    put_last_bits: 1 result + 65536
+    put_levels 1: 0.125 result + 65536
+    put_levels 2: 16 result + 65536
+    put_on_white: 4 result + 65536
+    repeat_row: 65536
+    repeat_row copy: 65536
+    row_levels 1: 65536
+    row_levels 2: 65536
+    scan_all: 65536
+    scan_blocks: 65536
+    scan_together: 65536
+    shorten_codes 1: 65536
+    shorten_codes 2: 65536
+    shorten_codes 3: 65536
+    start_scans copy: 65536
+    use_code 1: 65536
+    use_code 2: 65536
+    use_code 3: 65536
+    use_code 4: 65536
+    whole_row: 0.5 result + 65536
+    write_file: 65536
+    write_kept: 65536
+    write_packed: 65536
+    write_profile: 65536
+    write_profile copy: 0.0000152587890625 bytes + 65536
+    write_scan_header copy: 65536
+lanczos.c
+    common_divisor: 65536
+    correct_ends: 65536
+    kernel_values: 128 bytes + 65536
+    lanczos_table 1: 65536
+    lanczos_table 2: 65536
+    lanczos_table copy: 2 result + 65536
+    place_pairs: 65536
+    repeat_weights: 1 result + 65536
+    weigh_samples 1: 65536
+    weigh_samples 2: 1 result + 65536
+    weigh_samples 3: 128 bytes + 65536
+marks.c
+    add_colors: 65536
+    add_colors copy: 65536
+    add_squares: 65536
+    count_squares: 65536
+    find_squares: 65536
+    find_squares copy 1: 65536
+    find_squares copy 2: 65536
+    join_marks 1: 65536
+    join_marks 2: 0.25 result + 65536
+    join_marks 3: 1 result + 65536
+    join_vectors: 65536
+    marked_rect 1: 65536
+    marked_rect 2: 65536
+    marked_rect 3: 65536
+    marked_rect 4: 65536
+    marked_rect 5: 0.0625 result + 65536
+    unseen_marks 1: 65536
+    unseen_marks 2: 65536
+    unseen_marks copy 1: 65536
+    unseen_marks copy 2: 65536
+marks.h
+    marked_words 1: 0.125 pixels + 65536
+    marked_words 2: 0.0078125 result + 65536
+output.c
+    copy_bytes copy: 2 result + 65536
+    output_clear: 65536
+    output_copy: 65536
+    output_replace copy: 65536
+    output_write: 65536
+planes.c
+    add_columns: 0.25 result + 65536
+    convert_row: 1 result + 65536
+    copy_row copy: 0.5 result + 65536
+    copy_twos: 65536
+    copy_twos copy: 65536
+    make_twos 1: 65536
+    make_twos 2: 65536
+    make_twos copy 1: 65536
+    make_twos copy 2: 0.5 result + 65536
+    place_weights: 128 bytes + 65536
+    plane_new copy 1: 65536
+    plane_new copy 2: 65536
+    plane_rows: 0.125 result + 65536
+    repeat_edges 1: 0.25 result + 65536
+    repeat_edges 2: 65536
+    repeat_edges copy 1: 0.25 result + 65536
+    repeat_edges copy 2: 0.25 result + 65536
+    sum_columns: 4 result + 262144
+    sum_rows 1: 0.25 result + 65536
+    sum_rows 2: 0.5 result + 65536
+    turn_rows: 65536
+png-chunks.c
+    png_orientation: 65536
+png-reader.c
+    add_pass_row: 4 pixels + 65536
+    add_pass_rows: 65536
+    begin_rows copy: 65536
+    canvas_opaque 1: 1 pixels + 65536
+    canvas_opaque 2: 65536
+    chained_row: 65536
+    complete_rows: 0.125 pixels + 65536
+    correct_deep_row: 4 pixels + 65536
+    correct_row: 65536
+    deep_pixels: 1 pixels + 65536
+    direct_row 1: 65536
+    direct_row 2: 1 pixels + 65536
+    direct_row 3: 65536
+    find_color_profile: 65536
+    gamma_levels 1: 65536
+    gamma_levels 2: 512 result + 262144
+    hide_key 1: 65536
+    hide_key 2: 65536
+    keep_history copy: 1 pixels + 65536
+    look_up_row: 65536
+    look_up_row copy: 65536
+    next_pass: 65536
+    png_reader_new copy: 65536
+    predict 1: 65536
+    predict 2: 65536
+    predict_pixels: 2 pixels + 65536
+    read_color_profile copy: 65536
+    read_image_data: 65536
+    read_image_header: 65536
+    read_info: 65536
+    read_palette 1: 65536
+    read_palette 2: 65536
+    read_pixels: 65536
+    read_ring: 65536
+    read_transparency 1: 65536
+    read_transparency 2: 65536
+    read_transparency copy: 65536
+    resize_last_pass: 65536
+    same_bytes 1: 0.25 pixels + 65536
+    same_bytes 2: 8 pixels + 262144
+    sample_pixels: 2 pixels + 65536
+    sample_row: 65536
+    sample_row copy: 2 pixels + 65536
+    start_levels: 65536
+    start_rows copy 1: 65536
+    start_rows copy 2: 65536
+    undo_two_rows: 65536
+png-writer.c
+    all_gray 1: 1 result + 65536
+    all_gray 2: 65536
+    all_opaque 1: 0.25 result + 65536
+    all_opaque 2: 65536
+    best_filter 1: 65536
+    best_filter 2: 2 result + 65536
+    best_filter 3: 2 result + 65536
+    best_filter 4: 2 result + 65536
+    choose_filter: 32 result + 65536
+    choose_filter copy 1: 65536
+    choose_filter copy 2: 65536
+    compress_rows 1: 0.03125 result + 65536
+    compress_rows 2: 0.25 result + 65536
+    fill_filtered copy 1: 0.5 result + 65536
+    fill_filtered copy 2: 0.5 result + 65536
+    fill_filtered copy 3: 0.5 result + 65536
+    fill_rows: 0.5 result + 65536
+    filter_pixels: 2 result + 65536
+    find_colors 1: 4 result + 65536
+    find_colors 2: 1 result + 65536
+    find_colors 3: 65536
+    find_indices 1: 65536
+    find_indices 2: 4 result + 65536
+    find_slot: 65536
+    index_of: 65536
+    pack_indexes: 65536
+    palette_size: 65536
+    plain_cost 1: 65536
+    plain_cost 2: 0.125 result + 65536
+    png_sort_colors: 65536
+    png_sort_colors copy: 65536
+    same_row 1: 0.25 result + 65536
+    same_row 2: 4 result + 65536
+    write_control: 65536
+    write_palette: 65536
+    write_profile: 65536
+    write_profile copy: 0.0001220703125 bytes + 65536
+resize.c
+    add_blocks: 1 pixels + 65536
+    add_clear: 2 pixels + 65536
+    add_few_blocks: 32 result + 65536
+    add_few_blocks copy 1: 16 result + 65536
+    add_few_blocks copy 2: 65536
+    add_group: 2 result + 65536
+    add_group copy: 2 result + 65536
+    add_rows: 2 pixels + 65536
+    add_same_rows 1: 65536
+    add_same_rows 2: 65536
+    add_short_block 1: 128 result + 65536
+    add_short_block 2: 16 pixels + 65536
+    add_source_rows 1: 16 result + 65536
+    add_source_rows 2: 65536
+    add_window: 1 result + 65536
+    all_opaque: 1 pixels + 65536
+    allocate_areas copy: 65536
+    allocate_lanczos copy: 65536
+    area_rows: 0.015625 result + 65536
+    area_same_rows: 65536
+    column: 16 result + 65536
+    column_of_pairs: 8 pixels + 65536
+    copy_rows: 65536
+    fill_blocks: 8 result + 65536
+    finish_columns: 1 result + 65536
+    finish_rows: 65536
+    half_clear 1: 0.25 pixels + 65536
+    half_clear 2: 0.25 pixels + 65536
+    half_opaque: 0.0078125 pixels + 65536
+    half_row copy 1: 65536
+    half_row copy 2: 65536
+    half_rows: 65536
+    half_rows copy: 65536
+    lanczos_block_rows: 65536
+    lanczos_columns: 8 result + 65536
+    lanczos_picture_rows: 65536
+    lanczos_rows 1: 2 result + 65536
+    lanczos_rows 2: 8 pixels + 65536
+    make_room copy: 4 pixels + 65536
+    note_changes 1: 1 result + 65536
+    note_changes 2: 0.5 result + 65536
+    note_changes 3: 1 pixels + 65536
+    place_row: 4 result + 65536
+    place_row copy: 2 result + 65536
+    repeat_line copy: 4 pixels + 65536
+    row_kind 1: 2 pixels + 65536
+    row_kind 2: 2 pixels + 65536
+    row_kind 3: 2 pixels + 65536
+    row_kind copy: 0.5 result + 65536
+    same_row: 0.5 pixels + 65536
+    same_row copy: 2 result + 65536
+    widen: 1 pixels + 65536
+    widen copy: 65536
+resize.h
+    resize_block: 65536
+shrink.c
+    add_canvas_rows: 1 result + 65536
+    average_canvas_row 1: 0.25 result + 65536
+    average_canvas_row 2: 65536
+    bounds: 65536
+    canvas_column: 4 result + 65536
+    copy_canvas_row: 1 pixels + 65536
+    copy_canvas_row copy 1: 0.03125 pixels + 65536
+    copy_canvas_row copy 2: 0.03125 pixels + 65536
+    copy_canvas_row copy 3: 0.03125 pixels + 65536
+    copy_update: 0.125 pixels + 65536
+    halve_canvas_row: 65536
+    halve_canvas_row copy 1: 65536
+    halve_canvas_row copy 2: 65536
+    put_last copy 1: 65536
+    put_last copy 2: 65536
+    put_last copy 3: 65536
+    shrink_new copy 1: 65536
+    shrink_new copy 2: 65536
+    shrink_update: 65536
+    shrink_update copy: 65536
+    sum_canvas_rows: 0.0625 result + 65536
+    update_row: 65536
+tiff-fax.c
+    change_behind: 1 result + 65536
+    paint_black copy: 65536
+    put_code 1: 65536
+    put_code 2: 65536
+    put_codes 1: 65536
+    put_codes 2: 65536
+    put_codes 3: 65536
+    put_codes 4: 65536
+    read_run: 4 pixels + 65536
+    row_of_runs: 4 pixels + 65536
+    row_of_steps: 8 bytes + 65536
+    skip_separator: 65536
+    tiff_fax_new copy: 65536
+    tiff_fax_row 1: 1 result + 65536
+    tiff_fax_row 2: 4 bytes + 65536
+    tiff_fax_row copy: 0.00390625 result + 65536
+tiff-jpeg.c
+    join_pieces: 65536
+    join_pieces copy 1: 65536
+    join_pieces copy 2: 65536
+    join_strips: 65536
+    measure_pieces: 65536
+    next_segment: 16 bytes + 65536
+    put_old_file copy: 65536
+    put_old_header: 65536
+    put_old_scan: 65536
+    put_old_table: 65536
+    put_old_tables: 65536
+    put_part: 65536
+    put_shared_tables: 4 pixels + 65536
+    read_jpeg_header 1: 65536
+    read_jpeg_header 2: 65536
+    same_header copy 1: 65536
+    same_header copy 2: 65536
+    scan_end: 65536
+    strips_room: 65536
+    tiff_jpeg_row copy: 65536
+    write_bytes copy: 64 bytes + 65536
+tiff-log.c
+    tiff_log_row 1: 2 bytes + 65536
+    tiff_log_row 2: 0.125 pixels + 65536
+    tiff_log_row 3: 4 pixels + 65536
+    tiff_log_start 1: 65536
+    tiff_log_start 2: 65536
+    tiff_log_start 3: 65536
+    unpack_group: 0.5 pixels + 65536
+    unpack_group copy 1: 1 pixels + 65536
+    unpack_group copy 2: 0.25 bytes + 65536
+tiff-lzw.c
+    align_codes: 65536
+    copy_rest: 2 pixels + 65536
+    move_strings: 8 pixels + 65536
+    move_strings copy 1: 65536
+    move_strings copy 2: 65536
+    put_single_bytes: 65536
+    put_single_bytes copy: 65536
+    read_batches: 0.5 bytes + 65536
+    read_single_codes 1: 64 pixels + 65536
+    read_single_codes 2: 32 pixels + 65536
+    tiff_lzw_read: 4 result + 65536
+tiff-pixels.c
+    cmyk_row: 1 pixels + 65536
+    few_colors_row: 0.015625 pixels + 65536
+    gray_row 1: 0.25 pixels + 65536
+    gray_row 2: 65536
+    other_row: 4 pixels + 65536
+    palette_row: 4 pixels + 65536
+    rgb_row 1: 1 pixels + 65536
+    rgb_row 2: 1 pixels + 65536
+    rgb_row 3: 65536
+    separate_alpha 1: 4 pixels + 65536
+    separate_alpha 2: 16 pixels + 262144
+    start_gray: 65536
+    start_lab: 65536
+    start_palette 1: 65536
+    start_palette 2: 65536
+    start_palette 3: 65536
+    start_palette 4: 65536
+    start_palette 5: 65536
+    start_ycc 1: 65536
+    start_ycc 2: 65536
+    start_ycc 3: 65536
+    start_ycc 4: 65536
+    tiff_shared_pixels 1: 2 pixels + 65536
+    tiff_shared_pixels 2: 4 pixels + 65536
+tiff-reader.c
+    convert_rows 1: 0.00390625 result + 65536
+    convert_rows 2: 0.00390625 result + 65536
+    convert_tiff_row copy: 1 pixels + 65536
+    copy_part_rows: 65536
+    copy_part_rows copy: 1 pixels + 65536
+    free_reader: 65536
+    join_plane: 4 pixels + 65536
+    join_vectors: 0.25 pixels + 65536
+    parts_fit: 65536
+    read_across: 65536
+    read_down: 65536
+    read_jpeg_part: 65536
+    read_row_part: 65536
+    read_webp_rows: 65536
+    row_samples: 65536
+    start_part: 65536
+    start_plane_rows: 65536
+    take_webp_row: 4 pixels + 262144
+    take_webp_rows: 65536
+tiff-rows.c
+    deflate_rows: 65536
+    deflate_rows copy: 2 pixels + 65536
+    find_data: 4 bytes + 65536
+    most_data: 65536
+    next_row 1: 1 pixels + 65536
+    next_row 2: 2 pixels + 65536
+    next_row copy 1: 65536
+    next_row copy 2: 65536
+    next_row copy 3: 65536
+    packbits_rows 1: 512 result + 65536
+    packbits_rows 2: 2 pixels + 65536
+    packbits_rows 3: 0.0625 bytes + 65536
+    packbits_rows copy: 65536
+    plain_rows copy: 65536
+    thunder_row 1: 4 bytes + 65536
+    thunder_row 2: 0.0625 result + 65536
+    thunder_row 3: 0.5 result + 65536
+    thunder_row 4: 2 bytes + 65536
+    thunder_row copy: 65536
+tiff-samples.c
+    join_reals: 65536
+    narrow_reals: 1 pixels + 65536
+    narrow_words: 1 pixels + 65536
+    order_words: 16 pixels + 65536
+    sum_bytes 1: 65536
+    sum_bytes 2: 65536
+    sum_bytes 3: 0.5 bytes + 65536
+    sum_bytes 4: 4 result + 65536
+    sum_bytes copy: 65536
+    sum_longs: 4 bytes + 65536
+    sum_words 1: 65536
+    sum_words 2: 4 pixels + 65536
+    sum_words 3: 65536
+    sum_words 4: 65536
+    tiff_pixar_samples: 16 pixels + 65536
+    tiff_pixar_table: 65536
+    tiff_samples: 16 pixels + 65536
+    tiff_shared_samples: 4 pixels + 65536
+    unpack 1: 0.25 result + 65536
+    unpack 2: 0.125 result + 65536
+tiff-tags.c
+    number_in_file: 4 pixels + 65536
+    read_directory: 65536
+    same: 65536
+unseen.c
+    unseen_row 1: 65536
+    unseen_row 2: 65536
+    unseen_row 3: 0.25 result + 65536
+    unseen_row 4: 65536
+    values_from copy: 65536
+vp8/block.h
+    complete_large: 2 result + 65536
+vp8/bools.h
+    fill: 65536
+    next_bits: 4 bytes + 65536
+vp8/coder.h
+    advance_slowly: 65536
+    code_lanes 1: 0.015625 result + 65536
+    code_lanes 2: 2 result + 65536
+    code_partitions: 65536
+    code_ranges: 2 result + 65536
+    code_single: 65536
+    end_lane: 65536
+    expand 1: 4 result + 65536
+    expand 2: 65536
+    fill_lane: 0.015625 result + 65536
+    fill_lanes: 2 result + 65536
+    propagate_carry: 65536
+    sort_partitions 1: 65536
+    sort_partitions 2: 65536
+    start_lanes: 65536
+    switch_lanes: 65536
+    take_symbols: 0.015625 result + 65536
+    write_lane: 65536
+    write_slowly: 65536
+    write_units: 4 result + 65536
+vp8/decoder.c
+    get_memory copy: 65536
+    move_rows copy 1: 0.03125 bytes + 65536
+    move_rows copy 2: 65536
+    move_rows copy 3: 65536
+    next_modes copy 1: 65536
+    next_modes copy 2: 65536
+    open_parts: 65536
+    read_chances: 0.5 bytes + 65536
+    read_changes: 32 bytes + 65536
+    read_levels copy: 65536
+    read_modes: 65536
+    read_small_modes: 65536
+    read_steps copy: 65536
+    set_outside copy 1: 65536
+    set_outside copy 2: 65536
+    set_outside copy 3: 65536
+    set_outside copy 4: 65536
+    small_modes_surely 1: 65536
+    small_modes_surely 2: 0.25 bytes + 65536
+    small_modes_surely copy: 0.25 bytes + 65536
+    vp8_more: 65536
+    vp8_open 1: 65536
+    vp8_open 2: 65536
+    vp8_open copy 1: 8 bytes + 65536
+    vp8_open copy 2: 65536
+vp8/draw.h
+    transform_blocks 1: 65536
+    transform_blocks 2: 0.125 pixels + 65536
+vp8/encoder.c
+    add_picture: 65536
+    add_runs copy: 65536
+    begin_all_modes 1: 65536
+    begin_all_modes 2: 65536
+    begin_batch 1: 65536
+    begin_batch 2: 65536
+    begin_batch copy 1: 65536
+    begin_batch copy 2: 65536
+    begin_tokens 1: 65536
+    begin_tokens 2: 65536
+    choose_parts 1: 65536
+    choose_parts 2: 65536
+    clear_edges copy 1: 65536
+    clear_edges copy 2: 65536
+    clear_edges copy 3: 65536
+    clear_edges copy 4: 65536
+    clear_edges copy 5: 65536
+    code_strip: 65536
+    copy_alpha_around: 65536
+    copy_alpha_around copy: 65536
+    copy_edge_pixels 1: 65536
+    copy_edge_pixels 2: 4 result + 65536
+    copy_edge_values 1: 65536
+    copy_edge_values 2: 2 result + 65536
+    count_branches 1: 65536
+    count_branches 2: 65536
+    count_branches 3: 65536
+    count_branches 4: 65536
+    count_picture 1: 65536
+    count_picture 2: 65536
+    count_starts: 65536
+    count_symbols 1: 65536
+    count_symbols 2: 8 result + 65536
+    count_vector: 65536
+    empty_queue: 65536
+    find_around 1: 65536
+    find_around 2: 65536
+    hand_over: 65536
+    large_edges 1: 0.125 result + 65536
+    large_edges 2: 0.125 result + 65536
+    large_errors 1: 0.125 result + 65536
+    large_errors 2: 1 result + 65536
+    number_parts: 65536
+    parts_fit: 65536
+    put_bits: 65536
+    set_scores 1: 65536
+    set_scores 2: 65536
+    set_scores 3: 65536
+    submode_scores: 65536
+    vp8_flush 1: 65536
+    vp8_flush 2: 65536
+    vp8_new copy: 65536
+    vp8_size: 65536
+    vp8_write 1: 65536
+    vp8_write 2: 65536
+    write_probabilities: 65536
+vp8/pixels.c
+    end_sums: 32 bytes + 65536
+    put_row: 0.25 pixels + 65536
+    put_row copy 1: 65536
+    put_row copy 2: 65536
+    vp8_pixels: 65536
+vp8/symbols.h
+    coefficient_rows 1: 65536
+    coefficient_rows 2: 65536
+    coefficient_rows 3: 65536
+    coefficient_rows 4: 65536
+    coefficient_rows 5: 65536
+    coefficient_rows 6: 65536
+    coefficient_rows 7: 65536
+    coefficient_rows 8: 65536
+    extra_rows 1: 65536
+    extra_rows 2: 65536
+    mode_tables 1: 65536
+    mode_tables 2: 65536
+    mode_tables 3: 65536
+    submode_tables 1: 65536
+    submode_tables 2: 65536
+    submode_tables 3: 65536
+    submode_tables 4: 65536
+    symbol_tables copy: 65536
+    token_vectors 1: 65536
+    token_vectors 2: 65536
+    token_vectors 3: 65536
+    token_vectors 4: 65536
+    token_vectors 5: 65536
+vp8/tokens.h
+    huge_level: 4 bytes + 65536
+    level_tables 1: 65536
+    level_tables 2: 65536
+    level_tables 3: 0.5 bytes + 65536
+    next_block 1: 16 bytes + 65536
+    next_block 2: 2 bytes + 65536
+    read_block: 4 bytes + 65536
+    read_quickly 1: 65536
+    read_quickly 2: 0.5 pixels + 65536
+    read_slowly: 0.5 pixels + 65536
+vp8l-any.c
+    classify 1: 65536
+    classify 2: 65536
+    classify 3: 65536
+    classify 4: 65536
+    copy_columns 1: 65536
+    copy_columns 2: 4 result + 65536
+    copy_line copy: 0.0625 bytes + 65536
+    copy_view 1: 0.25 result + 65536
+    copy_view 2: 16 result + 65536
+    count_items 1: 8 result + 65536
+    count_items 2: 65536
+    count_noisy 1: 65536
+    count_noisy 2: 65536
+    count_noisy 3: 65536
+    count_noisy copy: 65536
+    count_tile 1: 0.5 result + 65536
+    count_tile 2: 0.5 result + 65536
+    equal_pixels: 1 result + 65536
+    fill_entries: 8 result + 65536
+    fill_raw: 65536
+    fill_tables 1: 65536
+    fill_tables 2: 65536
+    fill_tables 3: 0.0625 result + 65536
+    fill_tables 4: 65536
+    fill_tables 5: 65536
+    fill_tables 6: 2 result + 65536
+    find_copies: 8 result + 65536
+    find_drawing_tokens copy: 32 result + 65536
+    find_photo_tokens copy: 65536
+    find_runs 1: 65536
+    find_runs 2: 1 result + 65536
+    find_some_copies: 65536
+    find_some_runs 1: 65536
+    find_some_runs 2: 65536
+    is_small 1: 65536
+    is_small 2: 65536
+    is_small 3: 65536
+    less_green_all: 65536
+    less_green_row 1: 2 result + 65536
+    less_green_row 2: 65536
+    look_at 1: 65536
+    look_at 2: 2 result + 65536
+    photo_bits 1: 65536
+    photo_bits 2: 65536
+    predict_above: 65536
+    predict_all: 65536
+    predict_average: 65536
+    predict_band: 65536
+    predict_edge 1: 65536
+    predict_edge 2: 65536
+    predict_gradient: 0.25 result + 65536
+    predict_half: 65536
+    predict_left: 65536
+    predict_nearer: 65536
+    see_copy 1: 0.25 result + 65536
+    see_copy 2: 4 result + 65536
+    see_pixels: 4 result + 65536
+    span_end: 0.25 result + 65536
+    survey: 65536
+    survey_row: 65536
+    survey_tile: 65536
+    try_both: 65536
+    write_any_values: 0.0625 result + 65536
+    write_drawing copy: 65536
+    write_image 1: 65536
+    write_image 2: 65536
+    write_items: 8 result + 65536
+    write_joined: 1 result + 65536
+    write_noisy 1: 0.5 result + 65536
+    write_noisy 2: 4 result + 65536
+    write_photo_head: 65536
+    write_photo_rows 1: 65536
+    write_photo_rows 2: 65536
+    write_smaller copy: 65536
+vp8l-codes.c
+    build_table 1: 0.25 pixels + 65536
+    build_table 2: 512 bytes + 65536
+    build_table 3: 512 bytes + 65536
+    complete: 256 bytes + 65536
+    enter_short_codes 1: 2 pixels + 65536
+    enter_short_codes 2: 32 bytes + 65536
+    enter_short_codes 3: 8 pixels + 65536
+    fill_entries: 256 bytes + 65536
+    more_bits: 0.0009765625 pixels + 65536
+    read_first_lengths 1: 4 pixels + 65536
+    read_first_lengths 2: 4 pixels + 65536
+    read_lengths 1: 256 bytes + 65536
+    read_lengths 2: 0.5 bytes + 65536
+    same_lengths: 4 pixels + 65536
+vp8l-codes.h
+    start_bits: 65536
+vp8l-colors.c
+    add_green 1: 65536
+    add_green 2: 1 pixels + 65536
+    few_colors 1: 65536
+    few_colors 2: 65536
+    few_levels 1: 65536
+    few_levels 2: 0.25 pixels + 65536
+    first_step 1: 65536
+    first_step 2: 0.5 pixels + 65536
+    first_step 3: 1 pixels + 65536
+    keep_green: 0.25 pixels + 65536
+    many_colors 1: 65536
+    many_colors 2: 65536
+    subtract_colors 1: 65536
+    subtract_colors 2: 2 pixels + 65536
+    take_green 1: 0.125 result + 65536
+    take_green 2: 2 pixels + 65536
+vp8l-picture.c
+    build_groups: 65536
+    copy_pixels: 16 bytes + 65536
+    enter_row: 65536
+    find_segments: 0.5 bytes + 65536
+    free_slot: 65536
+    groups_fit 1: 65536
+    groups_fit 2: 0.25 pixels + 65536
+    groups_fit 3: 65536
+    leave_loop 1: 65536
+    leave_loop 2: 65536
+    number_groups 1: 0.5 bytes + 65536
+    number_groups 2: 1 bytes + 65536
+    number_groups 3: 0.5 bytes + 65536
+    open_cache copy: 65536
+    read_fast: 65536
+    read_group_codes: 65536
+    read_groups: 1 bytes + 65536
+    read_groups copy: 0.25 pixels + 65536
+    read_picture_rows copy: 65536
+    read_simple: 32 bytes + 65536
+    read_tiles: 0.5 bytes + 65536
+    remember_pixels: 4 pixels + 65536
+    reserve_tables: 65536
+    start_loop: 65536
+vp8l-predict.c
+    add_left_pixels: 2 result + 65536
+    add_row_above: 0.125 pixels + 65536
+    pixels: 65536
+    undo_tiles 1: 65536
+    undo_tiles 2: 65536
+    undo_tiles 3: 65536
+    undo_tiles 4: 65536
+    undo_tiles 5: 65536
+    wave: 0.25 pixels + 65536
+vp8l-reader.c
+    keep_factors: 65536
+    keep_modes: 65536
+    keep_table: 65536
+    undo_table: 65536
+    undo_table copy: 65536
+    undo_transform copy: 0.0625 pixels + 65536
+    undo_transforms: 65536
+vp8l-symbols.c
+    copy_part: 1 pixels + 65536
+    enter_segment: 0.25 pixels + 65536
+    finish_segment: 65536
+    join_distances: 65536
+    join_others: 0.5 bytes + 65536
+    join_places: 65536
+    look_up_symbols: 8 pixels + 65536
+    merge_parts: 16 pixels + 65536
+    merge_pixels 1: 4 pixels + 65536
+    merge_pixels 2: 65536
+    merge_pixels 3: 8 pixels + 65536
+    read_symbols: 8 pixels + 65536
+    remember_copy 1: 65536
+    remember_copy 2: 0.015625 pixels + 65536
+    remember_some: 1 pixels + 65536
+    repeat_part: 1 pixels + 65536
+vp8l-writer.c
+    add_lengths 1: 65536
+    add_lengths 2: 0.03125 result + 65536
+    add_lengths 3: 65536
+    add_zeros: 65536
+    compare_bytes: 1 result + 65536
+    compare_bytes copy: 65536
+    compare_pixels: 2 result + 65536
+    compare_pixels copy: 65536
+    count_lengths 1: 0.125 pixels + 65536
+    count_lengths 2: 0.125 pixels + 65536
+    count_lengths 3: 0.25 pixels + 65536
+    count_lengths 4: 0.125 pixels + 65536
+    count_lengths 5: 65536
+    count_lengths 6: 65536
+    count_lengths 7: 65536
+    count_lengths 8: 65536
+    find_symbols 1: 65536
+    find_symbols 2: 0.0625 pixels + 65536
+    long_run: 0.125 result + 65536
+    make_lengths 1: 65536
+    make_lengths 2: 0.125 pixels + 65536
+    number_codes 1: 65536
+    number_codes 2: 0.125 pixels + 65536
+    sort_uses 1: 65536
+    sort_uses 2: 65536
+    sort_uses 3: 0.0625 pixels + 65536
+    sort_uses 4: 0.0078125 result + 65536
+    sort_uses 5: 0.0625 pixels + 65536
+    write_lengths 1: 0.0625 pixels + 65536
+    write_lengths 2: 65536
+    write_lengths 3: 65536
+    write_lengths 4: 65536
+    write_lengths 5: 65536
+    write_lengths 6: 0.0625 pixels + 65536
+vp8l.c
+    copy_data copy: 0.25 result + 65536
+    count_row: 4 result + 65536
+    count_rows: 65536
+    equal_bytes: 2 result + 65536
+    filter_gradient: 65536
+    filter_row: 4 result + 65536
+    find_color: 4 result + 65536
+    find_matches: 2 result + 65536
+    find_matches copy: 65536
+    index_pixels: 65536
+    index_row 1: 0.25 result + 65536
+    index_row 2: 4 result + 65536
+    insert: 65536
+    join_indices 1: 0.25 result + 65536
+    join_indices 2: 0.5 result + 65536
+    join_rows: 65536
+    mark_runs: 65536
+    match_near: 65536
+    pack_indices: 65536
+    parse: 8 result + 65536
+    parse_groups: 65536
+    skip_match: 4 result + 65536
+    sort 1: 65536
+    sort 2: 65536
+    sort_colors 1: 65536
+    sort_colors 2: 65536
+    sorted_symbol: 65536
+    vp8l_new copy: 65536
+    vp8l_plan_plain copy 1: 65536
+    vp8l_plan_plain copy 2: 65536
+    write_all: 65536
+    write_color_codes: 65536
+    write_color_codes copy: 65536
+    write_colors 1: 65536
+    write_colors 2: 65536
+    write_flat_code: 65536
+    write_groups: 65536
+    write_pixels: 4 result + 65536
+    write_row: 65536
+    write_rows: 65536
+    write_searched: 2 result + 65536
+    write_start 1: 65536
+    write_start 2: 65536
+    write_start 3: 65536
+    write_tokens: 4 result + 65536
+webp-animation.c
+    clear_place: 65536
+    clear_place copy: 65536
+    draw_row 1: 4 pixels + 262144
+    draw_row 2: 4 pixels + 262144
+    draw_rows: 0.125 result + 65536
+    draw_webp: 65536
+    webp_open copy: 0.5 pixels + 65536
+webp-file.c
+    webp_file 1: 65536
+    webp_file 2: 1 bytes + 65536
+    webp_frame 1: 65536
+    webp_frame 2: 65536
+webp-reader.c
+    read_planes: 65536
+webp.c
+    add_rgb_profile copy: 65536
+    begin copy 1: 0.5 result + 65536
+    begin copy 2: 65536
+    blend_delta 1: 65536
+    blend_delta 2: 2 pixels + 65536
+    copy_alpha 1: 65536
+    copy_alpha 2: 0.25 result + 65536
+    copy_alpha 3: 4 result + 65536
+    copy_area: 65536
+    copy_area copy: 0.25 pixels + 65536
+    copy_rect: 65536
+    copy_rect copy: 1 result + 65536
+    find_recent: 65536
+    find_visible 1: 65536
+    find_visible 2: 0.125 result + 65536
+    find_visible copy 1: 65536
+    find_visible copy 2: 65536
+    flush: 65536
+    is_opaque 1: 65536
+    is_opaque 2: 0.25 result + 65536
+    is_opaque 3: 1 result + 65536
+    keep_unchanged copy: 65536
+    leave_frame copy: 65536
+    movie_new copy: 65536
+    pick_planes copy: 65536
+    same_area: 65536
+    same_area copy: 65536
+    same_copy copy: 65536
+    visible_area: 65536
+    write_copy copy: 65536
+zlib-reader.c
+    build_tokens 1: 4 bytes + 65536
+    build_tokens 2: 32 bytes + 65536
+    copy 1: 1 pixels + 65536
+    copy 2: 1 pixels + 65536
+    copy_behind copy: 512 bytes + 65536
+    count_sizes: 128 bytes + 65536
+    distance_append: 65536
+    distance_first: 4 bytes + 65536
+    distance_level: 0.5 bytes + 65536
+    distance_second: 65536
+    find_symbol: 4 pixels + 65536
+    go_on copy: 0.5 bytes + 65536
+    keep_rest copy: 0.25 pixels + 65536
+    litlen_append: 65536
+    litlen_second: 65536
+    next_part copy: 65536
+    put_matches 1: 65536
+    put_matches 2: 0.25 pixels + 65536
+    put_pairs 1: 0.5 bytes + 65536
+    put_pairs 2: 8 pixels + 65536
+    put_symbols 1: 8 pixels + 65536
+    put_symbols 2: 0.5 bytes + 65536
+    put_symbols 3: 65536
+    read_head: 8 bytes + 65536
+    read_sizes 1: 0.5 bytes + 65536
+    read_sizes 2: 2 bytes + 65536
+    read_sizes 3: 8 bytes + 65536
+    read_with: 8 pixels + 65536
+    second_bits: 65536
+    size_first: 4 bytes + 65536
+    size_level: 1 bytes + 65536
+    sort_symbols 1: 4 bytes + 65536
+    sort_symbols 2: 4 bytes + 65536
+    zlib_read: 1 bytes + 65536

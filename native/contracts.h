@@ -99,7 +99,11 @@
 #define remember(p, start) ((p) = (start) + ((p) - (start)))
 #else
 #define PROMISE(...)
+#ifdef COUNT_PASSES
+#include "test/passes.h"
+#else
 #define LOOP(...)
+#endif
 #define remember(p, start) ((void) 0)
 #define anything(i) _Static_assert(1, "only for the proofs")
 #endif

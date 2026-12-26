@@ -6,6 +6,7 @@
 #include "../jpeg-reader.h"
 #include "../webp-reader.h"
 #include "check.h"
+#include "keep.h"
 #include "tiff-writers.h"
 
 /* ---- What the reader needs from other files ---- */
@@ -343,6 +344,7 @@ ours_for(const File *f, enum Target format)
 	/* Without any byte behind the file, the sanitizer sees all wrong accesses. */
 	uint8_t *const data = malloc(f->size);
 	memcpy(data, f->data, f->size);
+	keep_file(data, f->size);
 	Image img = { .src = data, .len = f->size, .bound_w = 8192, .bound_h = 8192, .target = format };
 	target = some(2);
 	Picture p = { .status = decode_tiff(&img) };

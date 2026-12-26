@@ -53,3 +53,21 @@ PROMISE(needs(1) writes())
 {
 	return (size_t) sbrk(0);
 }
+
+#ifdef COUNT_PASSES
+extern LoopCount __start_loop_counts[], __stop_loop_counts[];
+
+EMSCRIPTEN_KEEPALIVE
+LoopCount *
+loop_counts(void)
+{
+	return __start_loop_counts;
+}
+
+EMSCRIPTEN_KEEPALIVE
+LoopCount *
+loop_counts_end(void)
+{
+	return __stop_loop_counts;
+}
+#endif

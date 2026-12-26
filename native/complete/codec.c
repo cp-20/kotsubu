@@ -1149,7 +1149,7 @@ PROMISE(
 		status = dimensions(&img, a->w, a->h);
 		if (!status && !acceptable_frames(a->frames, a->w, a->h, img.width, img.height))
 			status = 413;
-		memcpy(meta, (const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, a->orientation }, 7 * sizeof(*meta));
+		memcpy(meta, ((const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, a->orientation }), 7 * sizeof(*meta));
 	}
 	if (status) {
 		meta[0] = status;
