@@ -12,7 +12,7 @@
 #define GROUPS(x, n, by, ...) LOOP( \
 	writes(x, __VA_ARGS__) \
 	keeps((x) >= 0 && (x) < (n) + (by) && !((x) & ((by) - 1))) \
-	lessens((n) - (x)) \
+	lessens((n) + (by) - 1 - (x)) \
 )
 /* Blocks and samples from a row to the next */
 enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
