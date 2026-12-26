@@ -288,4 +288,43 @@ export class Source {
         const all = this.#promised(name).filter(c => c.word === "__CPROVER_ensures").flatMap(c => conditions(c.list)).flatMap(c => c.cases).map(c => c.replaceAll("__CPROVER_return_value", "returned"));
         return [...new Set(all)].filter(c => /\breturned\b/.test(c) && !/__CPROVER_|\*|->|\[/.test(c.replace(/\( \( void \* \) 0 \)|\( & returned \) ->/g, "")));
     }
+
+    /** The static variables of these files, but not the numbers from anything() */
+    variables(files) {
+        const parts = this.#parts.filter(p => p.head === p.end && files(p.file) && /^static\b/.test(this.#text.slice(p.start, p.end)) && !this.functions.has([...p.names].at(-1)));
+        return new Set(parts.flatMap(p => [...p.names]).filter(n => !this.anything.includes(n)));
+    }
+
+    /** Which of these variables a function can change with its own code: it writes to one or to a part of it, or takes its address. Promises only
+     *  speak about them. An array without an index is an address, too. */
+    changes(name, variables) {
+        const found = new Set();
+        for (const i of this.#places.get(name) ?? []) {
+            const { head, end } = this.#parts[i], list = [...words(replaced(this.#text.slice(head, end), () => ";"))], at = i => list[i]?.word ?? "";
+            for (const [i, { word }] of list.entries()) {
+                if (!variables.has(word) || at(i - 1) === "." || at(i - 1) === ">" && at(i - 2) === "-") continue;
+                let j = i + 1, depth = 0;
+                for (; depth || at(j) === "[" || at(j) === "."; j++) {
+                    if (opens(at(j))) depth++;
+                    else if (closes(at(j))) depth--;
+                    else if (at(j) === ".") j++;
+                }
+                // "a == b" compares, "a = b" and "a += b" write. "a < b" and "a <= b" compare, "a <<= b" writes.
+                const next = at(j) + at(j + 1) + at(j + 2), writes = /^(=[^=]|[-+*\/%&|^]=|<<=|>>=|\+\+|--)/.test(next);
+                let k = i - 1;
+                while (at(k) === "(") k--;
+                // "&a" is an address, "x & a" and "x && a" aren't.
+                const before = at(k) + at(k - 1), address = at(k) === "&" && at(k - 1) !== "&" && list[k].at + 1 === list[k + 1].at;
+                if (writes || address || before === "++" || before === "--" || this.#isArray(word) && j === i + 1) found.add(word);
+            }
+        }
+        return found;
+    }
+
+    #isArray(name) {
+        return (this.#places.get(name) ?? []).some(i => {
+            const list = [...words(this.#text.slice(this.#parts[i].start, this.#parts[i].end))].map(w => w.word);
+            return list[list.lastIndexOf(name) + 1] === "[";
+        });
+    }
 }
