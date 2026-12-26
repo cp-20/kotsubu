@@ -153,6 +153,12 @@ png_next_slot(const PngReader *r)
 #define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
 /* Reserve both places before looking for the second filter. */
 #define PNG_BATCH_SIZE(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 2 * (r)->stride ? 2 : 1)
+#define PNG_PARTIAL(r) ((r)->out - (r)->row < (r)->stride || \
+	(PNG_BATCH_SIZE(r) == 2 && (r)->out - (r)->row < 2 * (r)->stride))
+#define PNG_AWAIT(r) ((r)->left < (r)->stride || PNG_PARTIAL(r))
+#define PNG_DUE(r) ((r)->waiting || (r)->again)
+#define PNG_NEEDS_DRAIN(r) (PNG_DUE(r) && ((r)->left < (r)->stride || \
+	((r)->out - (r)->row >= (r)->stride && !PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))))
 
 /* Any byte outside the two write ranges keeps its value. PNG slots
  * include their vector padding. On a plain canvas the next row is
@@ -285,6 +291,9 @@ typedef struct {
 #define PNG_APPENDED(r, old) ((r)->waiting < old((r)->waiting) || \
 	((r)->waiting == old((r)->waiting) ? (r)->newest == old((r)->newest) : \
 	 (r)->newest + 1 == PNG_FIRST_SLOT(r, old) + PNG_CHANGE(r, waiting, old)))
+#define PNG_COPIES(r, old) ((r)->again >= old((r)->again) && \
+	((r)->again == old((r)->again) || ((r)->ring && !(r)->interlaced && (r)->depth != 16)) && \
+	(!old((r)->again) || (r)->waiting == old((r)->waiting)))
 #define PNG_LAST_STORE(r, b, old) whichever(png_held, (int) (r)->last + 4 * (r)->full_w, (b)->wrote ? \
 		((!(r)->ring || (b)->slot <= (r)->newest) && \
 		 ((r)->waiting < old((r)->waiting) || (r)->newest - (b)->slot < PNG_CHANGE(r, waiting, old)) && \
@@ -299,7 +308,13 @@ typedef struct {
 
 #define PNG_HERE(r, p) ((p).y == (r)->y && (p).row == (r)->row && (p).left == (r)->left && \
 	(p).newest == (r)->newest && (p).waiting == (r)->waiting && (p).again == (r)->again)
+/* Move.row in Spec/PngStream.lean takes the bytes of the next rows out
+ * of the stream. They are exactly those which the decoder looks at. */
+#define PNG_CHUNK_IS(r, n) (r->used == r->gone + r->row && \
+	((uint32_t) png_sought - r->used >= (n) || r->window[r->row + ((uint32_t) png_sought - r->used)] == r->value))
 #define PNG_CONSUME(n) do { \
+	__CPROVER_assert(PNG_CHUNK_IS(r, (n) == 2 ? 2 * r->stride : r->stride), "a filter and a payload for each row, from where the last one ended"); \
+	r->used += (n) * r->stride; \
 	expected.row += (n) * r->stride; \
 	expected.left -= (n) * r->stride; \
 	expected.y += (n); \
@@ -369,7 +384,12 @@ typedef struct {
 		first_fed < size && win_ == r->window && pos_ == &r->out && end_ == PNG_CLAMP(r->row + r->left, r->end), \
 		"offer precisely the unread part and append at the end of this window"); \
 	offered = 1; \
-	zlib_read(z_, in_, n_, win_, pos_, end_); \
+	const size_t had_ = r->out; \
+	const int result_ = zlib_read(z_, in_, n_, win_, pos_, end_); \
+	/* These are the next bytes of the stream, Move.receive. The promise of zlib_read says that the others stay. */ \
+	if (PNG_SOUGHT(r) >= had_ && PNG_SOUGHT(r) < r->out) \
+		r->value = r->window[PNG_SOUGHT(r)]; \
+	result_; \
 })
 
 #define PNG_LENGTH(c) (((uint32_t) (c)[0] << 24) | ((uint32_t) (c)[1] << 16) | ((c)[2] << 8) | (c)[3])

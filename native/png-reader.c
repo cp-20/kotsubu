@@ -978,6 +978,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	needs(PNG_PLACES(r) && PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))
+	needs(!PNG_PARTIAL(r))
 	needs(!r->direct == !PNG_IS_DIRECT)
 	needs(object(restored, sizeof(PngRestored)))
 	writes(*restored, whole(r->pixels); r->lines != NULL: PNG_DEST_SAMPLES(r))
@@ -1149,17 +1150,17 @@ static int
 complete_rows(PngReader *r PNG_BATCH)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
-	needs(PNG_PLACES(r))
+	needs(PNG_PLACES(r) && PNG_STREAM(r))
 	needs(object(batch, sizeof(PngBatch)) && !r->ring == !PNG_IN_RING)
-	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
+	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->used, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
 	gives(PNG_PROCESSED(r, before))
 	gives(PNG_APPENDED(r, before))
+	gives(PNG_COPIES(r, before))
+	gives(PNG_IDLE(r, before))
 	gives(PNG_LAST_STORE(r, batch, before))
 	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
-	gives((returned == RING_FULL && PNG_FULL(r)) ||
-		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
-			(r->direct && r->left >= 2 * r->stride && r->out - r->row < 2 * r->stride))))
+	gives((returned == RING_FULL && PNG_FULL(r) && PNG_NEEDS_DRAIN(r)) || (!returned && PNG_AWAIT(r)))
 )
 {
 #ifdef CBMC
@@ -1169,12 +1170,14 @@ PROMISE(
 #endif
 	while (r->left >= r->stride && r->out - r->row >= r->stride)
 	LOOP(
-		writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, expected, whole(r->pixels); IF_ANY(r->lines))
+		writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->used, expected, whole(r->pixels); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_HERE(r, expected))
 		keeps(PNG_PROCESSED(r, entered))
 		keeps(PNG_APPENDED(r, entered))
+		keeps(PNG_COPIES(r, entered))
+		keeps(PNG_IDLE(r, entered))
 		keeps(PNG_LAST_STORE(r, batch, entered))
 		lessens(r->left)
 	)
@@ -1217,13 +1220,16 @@ PROMISE(
 #ifdef CBMC
 #define memmove(...) PNG_MOVE(__VA_ARGS__)
 #endif
-/* Make room in the window. The history and the incomplete row stay. */
+/* Make room in the window. The history and the incomplete row stay.
+ * Proof: z3 */
 static void
 keep_history(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_WINDOW(r))
-	writes(r->row, r->out, whole(r->window))
+	writes(r->row, r->out, r->gone, whole(r->window))
 	gives(PNG_FILLED(r) && r->out - r->row == before(r->out) - before(r->row))
+	gives(PNG_RETAINED(r->window, (uint32_t) png_sought - before(r->gone), before(r->out), r->out, before(r->window[PNG_SOUGHT(r)])))
+	gives(r->gone == before(r->gone) + (before(r->out) - r->out))
 	gives(r->out == (before(r->out) - before(r->row) > ZLIB_HISTORY ? before(r->out) - before(r->row) :
 		before(r->out) > ZLIB_HISTORY ? ZLIB_HISTORY : before(r->out)))
 )
@@ -1237,6 +1243,7 @@ PROMISE(
 	r->row -= from;
 	r->out -= from;
 #ifdef CBMC
+	r->gone += from;
 	__CPROVER_assert(moved_window && r->row + skip == position && r->out + skip == end, "move both positions with the window");
 #endif
 }
@@ -1258,9 +1265,11 @@ PROMISE(
 	needs(r->fed <= size && size <= ZLIB_MOST && object(data, size))
 	writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
+	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
+	gives(returned || PNG_AWAIT(r))
 	gives(ZLIB_STATE(r->z))
 	gives((r->fed == before(r->fed) || r->fed == size) && (returned || r->fed == size || r->left < r->stride))
-	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
+	gives(!r->ring || returned == RING_FULL || before(r->left) < r->stride || r->left >= r->stride)
 	gives(!returned || returned == 422 || (returned == RING_FULL && PNG_FULL(r)))
 )
 {
@@ -1268,6 +1277,7 @@ PROMISE(
 	LOOP(
 		writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
+		keeps(PNG_STREAM(r) && PNG_IDLE(r, entered))
 		keeps(r->fed == entered(r->fed) || r->fed == size)
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(ZLIB_STATE(r->z))
@@ -1686,6 +1696,9 @@ PROMISE(
 	r->pass = LAST_PASS;
 	r->waiting = r->again = 0;
 	r->newest = PNG_ROWS - 1;
+#ifdef CBMC
+	r->gone = r->used = 0;
+#endif
 	if (r->interlaced) {
 		/* The last pass has all odd rows in their order, so the resizer can take
 		 * them as they arrive, and only the others have to wait. */
@@ -1837,9 +1850,11 @@ PROMISE(
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
 	writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r))
+	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
 	gives(ZLIB_STATE(r->z))
 	gives(r->pos <= 1 << 28 && PNG_GOES_ON(r, before) && (returned != RING_FULL || PNG_FULL(r)))
 	gives(returned || (r->left < r->stride && (!r->ring || before(r->left) < r->stride)))
+	gives(returned == RING_FULL || !r->ring || before(r->left) < r->stride || r->left >= r->stride)
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
@@ -1848,6 +1863,7 @@ PROMISE(
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_FILLED(r))
+		keeps(PNG_STREAM(r) && PNG_IDLE(r, entered))
 		keeps(ZLIB_STATE(r->z))
 		lessens(len - r->pos)
 	)
