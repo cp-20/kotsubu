@@ -23,7 +23,7 @@ export function convert(
     input: Full.ImageInput, options?: ConvertOptions<"webp">
 ): Promise<EncodedImage<"webp">>;
 export function convert(input: Full.ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
-/** Keep the original if the conversion would grow the file. */
+/** Keep the smallest acceptable file. An SVG that needs cleaning can grow. */
 export function optimize(input: Full.ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This can require a full decode and encode. */
 export function metadata(input: Full.ImageInput, options?: Full.ResizeOptions): Promise<ImageMetadata>;

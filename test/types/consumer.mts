@@ -1,4 +1,4 @@
-import { convert, optimize, metadata, warmUp, KotsubuError, type ErrorCode } from "kotsubu";
+import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES, type ErrorCode } from "kotsubu";
 import * as lite from "kotsubu/lite";
 
 async function thumbnail(request: Request) {
@@ -42,9 +42,33 @@ const drawing = await lite.optimize(bytes, { format: "svg" });
 if (drawing.action === "svg") drawing.contentType satisfies "image/svg+xml";
 const err = new KotsubuError("LIMIT_EXCEEDED", "Too large");
 const code: ErrorCode = err.code;
+const limits: 8388608[] = [MAX_INPUT_BYTES, lite.MAX_INPUT_BYTES];
+const input: lite.ImageInput = new Blob([bytes]).stream();
+const info = await lite.metadata(input, { width: 10, height: 20 });
+const original: [number, number, number] = [info.originalWidth, info.originalHeight, info.byteLength];
+const baseline: "image/jpeg" = (await convert(bytes, { format: "baseline-jpeg" })).contentType;
+const liteFormats: lite.ImageFormat[] = ["png", "bmp", "svg", "jpeg", "gif", "tiff", "webp"];
+const best = await lite.optimize(bytes);
+const owned: Uint8Array<ArrayBuffer> = best.data;
+if (best.action === "encoded") {
+    const raster: "jpeg" | "png" | "webp" = best.format;
+} else {
+    // @ts-expect-error Neither a retained source nor a compact vector has measured dimensions.
+    best.frames;
+}
 
 // @ts-expect-error Lite cannot encode AVIF.
 await lite.convert(bytes, { format: "avif" });
+// @ts-expect-error Lite cannot optimize to AVIF either.
+await lite.optimize(bytes, { format: "avif" });
+// @ts-expect-error Lite has no HEIC decoder.
+const heic: lite.ImageFormat = "heic";
+// @ts-expect-error A compact SVG is only an optimization candidate.
+await convert(bytes, { format: "svg" });
+// @ts-expect-error A Blob needs to be streamed.
+await metadata(new Blob([bytes]));
+// @ts-expect-error A stream supplies byte chunks, never strings.
+await convert(new ReadableStream<string>());
 // @ts-expect-error No arbitrary format strings.
 await convert(bytes, { format: "bmp" });
 // @ts-expect-error No URL fetching.

@@ -1,13 +1,13 @@
-/** Bytes or an unlocked stream of byte chunks. The caller owns the input. */
+/** Keep the input unchanged until the promise settles. Streams must be unlocked and bytes must not be shared memory. */
 export type ImageInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array>;
 
 export type ImageFormat = "png" | "jpeg" | "webp" | "gif" | "tiff" | "svg" | "bmp" | "avif" | "heic";
 export type OutputFormat = "webp" | "png" | "jpeg" | "baseline-jpeg" | "avif";
 export type ContentType<F extends ImageFormat> = F extends "svg" ? "image/svg+xml" : `image/${F}`;
 export interface ResizeOptions {
-    /** Fit inside this width without upscaling. Integer from 1 to 8192. */
+    /** Fit inside this width. Raster images never grow. Integer from 1 to 8192. */
     width?: number;
-    /** Fit inside this height without upscaling. Integer from 1 to 8192. */
+    /** Fit inside this height. Raster images never grow. Integer from 1 to 8192. */
     height?: number;
 }
 
@@ -74,8 +74,9 @@ export function convert(
 ): Promise<EncodedImage<"webp">>;
 export function convert(input: ImageInput, options?: ConvertOptions): Promise<EncodedImage>;
 /**
- * Pick the smallest acceptable representation. The original wins ties and may
- * exceed the bounds. It also comes back if it is too large to convert.
+ * Pick the smallest acceptable representation. An eligible original wins ties
+ * and can exceed the bounds. It also comes back if it is too large to convert.
+ * An SVG that needs cleaning can grow.
  */
 export function optimize(input: ImageInput, options?: OptimizeOptions): Promise<OptimizedImage>;
 /** Inspect source and fitted dimensions. This reads the whole file. */
