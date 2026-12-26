@@ -975,6 +975,14 @@ static const struct {
 	/* Clips, masks and links */
 	{ "<clipPath id='a'><rect width='20' height='40'/></clipPath><rect " EVERY " fill='blue' clip-path='url(#a)'/>", 9, 9, 0xff0000ff, 0 },
 	{ "<clipPath id='a'><rect width='20' height='40'/></clipPath><rect " EVERY " fill='blue' clip-path='url(#a)'/>", 29, 9, 0, 0 },
+	/* The background fills the canvas, but the second rectangle doubles the group's width. */
+	{ "<clipPath id='a' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>"
+		"<g clip-path='url(#a)'><rect " EVERY " fill='red'/><rect x='40' " EVERY "/></g>", 29, 9, 0xffff0000, 0 },
+	{ "<clipPath id='a' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>"
+		"<clipPath id='b' clip-path='url(#a)'><rect " EVERY "/></clipPath>"
+		"<g clip-path='url(#b)'><rect " EVERY " fill='red'/><rect x='40' " EVERY "/></g>", 29, 9, 0xffff0000, 0 },
+	{ "<clipPath id='a'><rect width='20' height='40'/></clipPath><g clip-path='url(#a)'>"
+		"<rect " EVERY " fill='red'/><rect " EVERY " fill='blue'/></g>", 9, 9, 0xff0000ff, 0 },
 	{ "<mask id='a'><rect " EVERY " fill='white' fill-opacity='.5'/></mask><rect " EVERY " fill='blue' mask='url(#a)'/>", 9, 9, 0x800000ff, 1 },
 	{ "<mask id='a'><rect " EVERY " fill='lime'/></mask><rect " EVERY " fill='blue' mask='url(#a)'/>", 9, 9, 0xb60000ff, 1 },
 	{ "<symbol id='a' viewBox='0 0 2 2'><rect width='1' height='2' fill='red'/></symbol><use href='#a' x='20' width='20' height='20'/>", 25, 9, 0xffff0000, 0 },

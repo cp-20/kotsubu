@@ -389,6 +389,12 @@ PROMISE(needs(CANVAS(c)) writes(CANVAS_STATE(c)))
 		memset(c->pixels, 0, sizeof(uint32_t) * (size_t) c->count);
 }
 
+static int
+object_clip(const Scene *s, uint32_t clip)
+{
+	return find_word(s, node_at(s->document, clip), A_CLIP_PATH_UNITS, "userSpaceOnUse objectBoundingBox", 0);
+}
+
 /* Get into the space of a clip path. Returns whether there is one. */
 static int
 place_clip(Scene *s, uint32_t clip, Place *place, const Box *object)
@@ -400,7 +406,7 @@ PROMISE(
 	if (place->style->flat)
 		return 0;
 	move_place(place);
-	if (find_word(s, node_at(s->document, clip), A_CLIP_PATH_UNITS, "userSpaceOnUse objectBoundingBox", 0)) {
+	if (object_clip(s, clip)) {
 		if (!(object->right > object->left && object->bottom > object->top))
 			return 0;
 		const Transform m = box_transform(object);
@@ -863,13 +869,19 @@ PROMISE(
 	leave(s, link);
 }
 
+static void
+draw_from(Scene *s, Target *t, uint32_t first, const Place *place)
+{
+	const Document *d = s->document;
+	for (uint32_t i = first; i && !s->status; i = next_node(d, i))
+	LOOP(writes(i, DRAWS(s, t)) keeps(s->depth == entered(s->depth)) lessens(NODES_LEFT(i)))
+		draw_element(s, t, i, place);
+}
+
 void
 draw_children(Scene *s, Target *t, uint32_t number, const Place *place)
 {
-	const Document *d = s->document;
-	for (uint32_t i = node_at(d, number)->child; i && !s->status; i = next_node(d, i))
-	LOOP(writes(i, DRAWS(s, t)) keeps(s->depth == entered(s->depth)) lessens(NODES_LEFT(i)))
-		draw_element(s, t, i, place);
+	draw_from(s, t, node_at(s->document, number)->child, place);
 }
 
 /* An element without its effects as a whole */
@@ -997,6 +1009,23 @@ PROMISE(
 	return found != FILTER_BROKEN;
 }
 
+/* If the background already fills the canvas, nothing else can make the
+ * layer larger. Only an effect in object coordinates still needs the box. */
+static int
+fills_layer(Scene *s, const Box *drawn, const Transform *m, Area open, uint32_t clip)
+{
+	const Box box = move_box(m, drawn);
+	const Area part = common_area(area_of(&box), open);
+	if (!SAME_AREA(part, open))
+		return 0;
+	if (!clip)
+		return 1;
+	/* A clip on the clip can also use objectBoundingBox. */
+	Style style;
+	style_of(s, clip, &style);
+	return !style.clip && !object_clip(s, clip);
+}
+
 void
 draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 {
@@ -1019,7 +1048,14 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	Target size = { .clip = t->clip, .object = nowhere, .drawn = nowhere };
 	Place alone = place;
 	alone.matrix = unchanged;
-	draw_content(s, &size, number, &alone);
+	if (t->canvas && n->kind == E_G && n->child && !filtered && !style->mask) {
+		draw_element(s, &size, n->child, &alone);
+		const uint32_t next = next_node(s->document, n->child);
+		if (next && !fills_layer(s, &size.drawn, &place.matrix, t->canvas->open, clip))
+			draw_from(s, &size, next, &alone);
+	} else {
+		draw_content(s, &size, number, &alone);
+	}
 
 	/* Filters work on a layer that isn't turned. */
 	Filter filter = { 0 };
