@@ -158,6 +158,21 @@ inductive Does (s : State) (w h : Nat) (depth step interlaced direct ring : Int)
       (may : pngSaysMayNext any s now interlaced ≠ 0) :
     Does s w h depth step interlaced direct ring parts (pngSaysNext any s now w h depth step)
 
+/- The conditions are true for a real picture: one of 1 × 2 pixels, whose second row is the same. -/
+private def steps : List (Int × PngSteps) :=
+  let any : Any := default; let s : State := default
+  let a := pngSaysStart any s 1 2 8 3 0
+  let b := pngSaysReceive any s a 8
+  let c := pngSaysDecode any s b 1 1
+  let d := pngSaysCopy any s c
+  let e := pngSaysTake any s d
+  let window (i : Nat) : Nat := [1, 5, 6, 7, 1, 5, 6, 7].getD i 0
+  [(pngSaysMayReceive any s a 8, b), (pngSaysMayDecode any s b 1 1 1, c), (pngSaysMayCopy any s c 1, d),
+    (pngSaysSame ⟨0, 3⟩ s c window, d), (pngSaysDone any s e 1 0, e)]
+
+#guard steps.map (·.1) == [1, 1, 1, 1, 1]
+#guard steps.map (·.2.left) == [8, 4, 0, 0, 0]
+
 /-- Both have the same numbers. The C program counts the passes, and also stops at those without
     pixels. `budget` says that the bytes of all rows are enough. -/
 structure Agree (w h bits : Nat) (interlaced : Bool) (parts : Parts) (now : PngSteps) (m : Machine) : Prop where
@@ -426,6 +441,18 @@ theorem Agree.copy {any : Any} {s : State} (agree : Agree w h bits interlaced pa
     budget := by
       change now.gone + (now.row + now.stride) % 2 ^ 32 + (m.left - Places.stride w bits m.pass) + used w h bits m.later ≤ _
       omega }
+
+/-- The bytes at the row cursor, from which decode_rows() makes the next rows, are those from which
+    the machine does. CBMC proves `holds` where it is called. -/
+theorem Agree.reads {s : State} {window : Nat → Nat} (agree : Agree w h bits interlaced parts now m)
+    (wide : w ≤ 8192) (high : h ≤ 8192) (deep : bits ≤ 64) (small : parts.flatten.length < 2 ^ 32)
+    (holds : ∀ any, pngSaysHolds any s now window (byte parts (any.pngByte % 2 ^ 32).toNat) ≠ 0) {k : Nat}
+    (there : k < now.out - now.row) : ∃ b, m.pending[k]? = some b ∧ window (now.row + k) = b.toNat := by
+  obtain ⟨total, size, pos, inside, all⟩ := agree.bounds wide high deep
+  have arrived : now.gone + (now.row + k) < parts.flatten.length := by omega
+  refine ⟨parts.flatten[now.gone + (now.row + k)], ?_, ?_⟩
+  · rw [Machine.pending, agree.data, List.getElem?_drop, List.getElem?_drop, ← agree.row, List.getElem?_eq_getElem arrived]
+  · rw [holds_all (by omega) holds (by omega), byte, List.getD, List.getElem?_eq_getElem arrived]; rfl
 
 /-- What the C program compares is what the machine wants to know. -/
 theorem Agree.same {s : State} {window : Nat → Nat} (agree : Agree w h bits interlaced parts now m)
