@@ -154,6 +154,38 @@ PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 	memcpy(row + x, old, 4 * (end - x));
 }
 
+static void
+mark_canvas_row(const uint32_t *src, uint32_t *dst, int x, int end, uint16_t *marks)
+PROMISE(MARKS_ROW(dst, x, end, marks) needs(object(src, 4 * end)))
+{
+	for (; x + 4 <= end; x += 4)
+	LOOP(writes(x, whole(dst), whole(marks)) keeps(x >= entered(x) && x % 4 == 0 && x <= end) lessens(end - x))
+		put_marked(dst + x, wasm_v128_load(src + x), marks, x);
+	if (x < end) {
+		uint32_t last[4] = { 0 };
+		memcpy(last, src + x, 4 * (end - x));
+		put_last(dst, wasm_v128_load(last), marks, x, end);
+	}
+}
+
+Rect
+mark_update(const uint8_t *src, int w, int h, Rect r, uint8_t *copy, uint16_t *marks)
+{
+	const uint32_t *const from = (const uint32_t *) src;
+	uint32_t *const to = (uint32_t *) copy;
+	const int words = MARK_WORDS(w), end = between(0, (r.x + r.w + 3) & ~3, w);
+	for (int y = r.y; y < r.y + r.h; y++)
+	COUNTS(y, r.y + r.h, whole(copy), whole(marks))
+	{
+		const uint32_t row = line_start(y, h, w);
+		uint16_t *const line = marks + line_start(y, h, words);
+		memset(line, 0, 2 * words);
+		mark_canvas_row(from + row, to + row, r.x & ~3, end, line);
+	}
+	inside(r.y, r.h, h, words);
+	return marked_rect(marks, words, r);
+}
+
 /* ---- Half size ---- */
 
 typedef struct {

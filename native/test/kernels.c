@@ -1117,6 +1117,12 @@ shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int column
 	*changed = copy_update(src, w, (Rect) { x, y, columns, rows }, canvas);
 }
 
+PROVE void
+shrink_marks(const uint8_t *src, uint8_t *copy, int w, int h, int x, int y, int columns, int rows, uint16_t *marks)
+{
+	mark_update(src, w, h, (Rect) { x, y, columns, rows }, copy, marks);
+}
+
 /* A part of a row, from two rows with w pixels */
 PROVE void
 shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)

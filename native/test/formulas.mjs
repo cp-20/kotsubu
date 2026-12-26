@@ -3833,6 +3833,25 @@ proof("CANVAS", [[0, 0, 9, 1], [1, 0, 6, 2], [2, 1, 3, 2], [0, 1, 4, 1], [0, 0, 
     }
 });
 
+// Only pixels of the rectangle can differ. Its rows get marks for those that do.
+proof("CANVAS", [[0, 0, 19, 1], [1, 0, 17, 2], [2, 1, 3, 2], [17, 1, 2, 1], [0, 0, 0, 0], [5, 1, 0, 2]], function* shrink_marks(execute, x, y, columns, rows) {
+    const w = 19, h = 3, words = 2;
+    const prepare = m => {
+        m.now = samples(m, "x", IN, w * h, 32);
+        m.old = m.now.map((now, i) => i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows ? m.unknown(`old${i}`, 32) : now);
+        m.write(OUT, m.old, 32);
+        m.marks = samples(m, "mark", LAST, words * h, 16);
+        return [IN, OUT, w, h, x, y, columns, rows, LAST];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, w * h, 32), m.now);
+        for (const row of range(0, h)) {
+            const inside = row >= y && row < y + rows, some = a => a.slice(row * w, row * w + w), all = a => a.slice(row * words, row * words + words);
+            yield* zip(all(m.read(LAST, words * h, 16)), inside ? wordsOfMarks(zip(some(m.now), some(m.old))) : all(m.marks));
+        }
+    }
+});
+
 // The mean color of the opaque ones of four pixels, and their share. Both are the nearest numbers.
 proof("CANVAS", [[0, 4], [4, 8], [0, 8], [0, 1], [0, 6], [4, 7]], function* shrink_half(execute, x, end) {
     const w = 2 * end + 2;

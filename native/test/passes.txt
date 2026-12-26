@@ -112,6 +112,8 @@ codecs.c
     take_webp 2: 65536
 complete/codec.c
     add_animation: 65536
+    remember_shown copy 1: 1 result + 65536
+    remember_shown copy 2: 1 result + 65536
     save_profile copy: 65536
     swap_rb: 8 result + 65536
 deflate-blocks.c
@@ -894,6 +896,10 @@ shrink.c
     halve_canvas_row: 65536
     halve_canvas_row copy 1: 65536
     halve_canvas_row copy 2: 65536
+    mark_canvas_row: 1 result + 65536
+    mark_canvas_row copy: 1 result + 65536
+    mark_update: 1 result + 65536
+    mark_update copy: 1 result + 65536
     put_last copy 1: 65536
     put_last copy 2: 65536
     put_last copy 3: 65536
