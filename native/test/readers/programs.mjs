@@ -331,10 +331,11 @@ export function turned(screen, w, h, orientation) {
     });
 }
 
-// Our package only keeps profiles for RGB. Contract.lean says which ones.
+// Which profiles a result can keep (fitsProfile in Spec/Files.lean)
 export const usable = profile => {
     const p = Buffer.from(profile ?? []);
-    return p.length >= 132 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " && p.toString("latin1", 36, 40) === "acsp" ? p : null;
+    return p.length >= 132 && p.length <= 2 ** 18 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " &&
+        p.toString("latin1", 36, 40) === "acsp" && 132 + 12 * p.readUInt32BE(128) <= p.length && (p[8] < 4 || p.length % 4 === 0) ? p : null;
 };
 
 // How many files of each kind there are, and how many of them each program reads

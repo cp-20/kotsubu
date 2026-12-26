@@ -68,9 +68,10 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 {
 	/* Only RGB profiles describe the decoded BGRA frame. Never attach
 	 * a gray or CMYK profile to an RGB result. Bound opaque metadata.
-	 * Readers refuse a profile whose size does not fit. */
+	 * The count at byte 128 is followed by 12 bytes for each tag (ICC.1, 7.3). */
 	if (n < 132 || n > MOST_PROFILE || memcmp(p + 16, "RGB ", 4) ||
-		memcmp(p + 36, "acsp", 4) || big32(p) != n || (p[8] > 3 && n & 3) || img->profile.size)
+		memcmp(p + 36, "acsp", 4) || big32(p) != n || (p[8] > 3 && n & 3) ||
+		big32(p + 128) > (n - 132) / 12 || img->profile.size)
 		return 0;
 	uint8_t *const copy = malloc(n);
 	if (!copy)

@@ -399,12 +399,13 @@ export function exif(orientation, { mark = "", big = false } = {}) {
     return chunk("EXIF", Buffer.concat([Buffer.from(mark + (big ? "MM" : "II")), ...numbers]));
 }
 
-// A color profile whose header is right
-export function icc(size, space = "RGB ") {
+// A color profile with a header and the number of tags
+export function icc(size, space = "RGB ", tags = 0) {
     const data = random.noise(size);
     data.writeUInt32BE(size);
     data[8] = 2;
     data.write(space, 16);
     data.write("acsp", 36);
+    data.writeUInt32BE(tags, 128);
     return chunk("ICCP", data);
 }
