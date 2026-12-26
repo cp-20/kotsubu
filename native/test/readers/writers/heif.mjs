@@ -36,6 +36,33 @@ export function fromAvif(file) {
     return { data: file.subarray(start, start + file.readUInt32BE(start - 8) - 8), decoder: file.subarray(at, at + file.readUInt32BE(at)) };
 }
 
+// In sequences the display matrix belongs to each track, including the alpha track.
+// The last row moves the turned picture back into the positive quadrant.
+export function orientTracks(source, orientation) {
+    const file = Buffer.from(source);
+    const [a, b, c, d] = [[1, 0, 0, 1], [-1, 0, 0, 1], [-1, 0, 0, -1], [1, 0, 0, -1],
+        [0, 1, 1, 0], [0, 1, -1, 0], [0, -1, -1, 0], [0, -1, 1, 0]][orientation - 1];
+    // Files from ffmpeg and libavif have boxes with 32-bit sizes.
+    function boxes(data, name) {
+        const found = [];
+        for (let pos = 0; pos < data.length;) {
+            const size = data.readUInt32BE(pos);
+            if (size < 8 || pos + size > data.length) throw new Error("Unexpected box size");
+            if (data.toString("latin1", pos + 4, pos + 8) === name) found.push(data.subarray(pos + 8, pos + size));
+            pos += size;
+        }
+        return found;
+    }
+    const headers = ["moov", "trak", "tkhd"].reduce((all, name) => all.flatMap(data => boxes(data, name)), [file]);
+    if (!headers.length) throw new Error("Missing track header");
+    for (const header of headers) {
+        const at = header.length - 44, w = header.readUInt32BE(at + 36), h = header.readUInt32BE(at + 40);
+        const x = a < 0 ? w : c < 0 ? h : 0, y = b < 0 ? w : d < 0 ? h : 0;
+        header.set(u32(...[a, b, 0, c, d, 0].map(n => n << 16 >>> 0), x, y, 1 << 30), at);
+    }
+    return file;
+}
+
 // A picture made of tiles, which are all items that it refers to
 export const grid = (rows, columns, w, h) => Buffer.concat([u8(0, 0, rows - 1, columns - 1), u16(w, h)]);
 

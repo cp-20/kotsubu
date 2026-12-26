@@ -2,10 +2,10 @@
 // formats. The pictures come from libaom, x265 (through ffmpeg) and libvips. The decoders of ffmpeg say what their samples are, and
 // writers/heif.mjs puts them into files. Our own AVIF files have to look right in other programs, too.
 import sharp from "sharp";
-import { convert } from "../../../dist/node.mjs";
-import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving } from "./programs.mjs";
+import { convert, metadata } from "../../../dist/node.mjs";
+import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving, turned } from "./programs.mjs";
 import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
-import { alpha, colors, depth, fromAvif, fromStream, grid, heif, mirrored, rotated, size } from "./writers/heif.mjs";
+import { alpha, colors, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
 
 const seed = Number(process.env.SEED ?? 1), random = chance(60 + seed), { one, often, between } = random;
 // libavif calculates with floating-point numbers.
@@ -140,8 +140,17 @@ async function sequences(count) {
         return { file, kind: `${frames} pictures with ${layout}, ${options.join(" ")}`, w, h, screens: parts([...planes], planes.length / frames).map(samples => fromPlanes(samples, w, h, { across, down, matrix, smooth: true }, levels(bits, wide))) };
     });
     let farthest = 0;
-    for (const [i, { screens, error, times }] of (await oursMoving(files.map(({ file }) => file))).entries()) {
-        const { file, kind, w, h, screens: known } = files[i], far = known.map((light, n) => distances(screens?.[n] && { w, h, pixels: screens[n] }, { w, h, pixels: light }) ?? { whole: 256, between: 256 });
+    const oriented = files.map(({ file }, i) => orientTracks(file, 1 + i % 8));
+    for (const [i, { screens, error, times, w, h }] of (await oursMoving(oriented)).entries()) {
+        const orientation = 1 + i % 8, file = oriented[i], { w: width, h: height, screens: known } = files[i];
+        const kind = `${files[i].kind}, orientation ${orientation}`;
+        const [across, down] = orientation > 4 ? [height, width] : [width, height];
+        const about = await metadata(file);
+        check(about.originalWidth === across && about.originalHeight === down && about.frames === known.length,
+            `our package says something else about an animation: ${kind}`, file);
+        const far = known.map((light, n) => distances(screens?.[n] && { w, h, pixels: screens[n] }, {
+            w: across, h: down, pixels: turned(light, width, height, orientation),
+        }) ?? { whole: 256, between: 256 });
         const most = Math.max(...far.flatMap(({ whole, between }) => [whole, between]));
         farthest = Math.max(farthest, most);
         check(most < inexact, `our package shows something else for an animation: ${kind}: ${error ?? most}`, file);
@@ -155,19 +164,23 @@ async function sequences(count) {
 // Do AVIF results show the same as the lossless WebP results of the same conversions? Lossy ones only have the same alpha, and
 // about the same colors. libheif reads stills, and ffmpeg animations.
 async function results(count) {
-    const files = await each(many(count, () => 0), async () => {
+    const files = await each(many(count, i => i), async i => {
         const source = pngFile(movie(random, often(50) ? 1 : between(2, 5))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
         const [avif, webp] = await Promise.all(["avif", "webp"].map(format => convert(source, { ...options, format, quality: format === "avif" ? quality : 100 })));
-        return { file: Buffer.from(avif.data), webp: Buffer.from(webp.data), frames: webp.frames, quality, source };
+        // Some sequences have a display matrix on both the color and alpha tracks.
+        const orientation = webp.frames > 1 && i < count / 2 ? i % 8 + 1 : 1;
+        const file = orientation === 1 ? Buffer.from(avif.data) : orientTracks(avif.data, orientation);
+        return { file, webp: Buffer.from(webp.data), frames: webp.frames, quality, orientation };
     });
     const all = files.map(({ file }) => file), moving = files.filter(({ frames }) => frames > 1), movies = (await ffmpegMovies(moving.map(({ file }) => file), "mov")).values();
     const [known, still, again] = await Promise.all([bySharp(files.map(({ webp }) => webp)), bySharp(all, { animated: false }), oursMoving(all)]);
-    for (const [i, { file, quality, frames }] of files.entries()) {
+    for (const [i, { file, quality, frames, orientation }] of files.entries()) {
         // A picture of an AVIF file takes some time.
-        const { screens, plays } = known[i], times = known[i].times.map(time => Math.max(1, time)), programs = frames > 1 ? { ffmpeg: movies.next().value } : { libheif: still[i] };
+        const { w, h, plays } = known[i], times = known[i].times.map(time => Math.max(1, time)), programs = frames > 1 ? { ffmpeg: movies.next().value } : { libheif: still[i] };
+        const screens = orientation === 1 ? known[i].screens : known[i].screens.map(screen => Buffer.from(turned(parts([...screen], 4), w, h, orientation).flat()));
         for (const [name, found] of Object.entries({ ...programs, "our package": again[i] })) {
             const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 ? alike([screen], [found.screens[n]]) : screen.every((v, j) => j % 4 < 3 || v === found.screens[n][j]));
-            check(same, `${name} shows something else for a result with ${frames} pictures and quality ${quality}: ${found?.error ?? ""}`, file);
+            check(same, `${name} shows something else for a result with ${frames} pictures, quality ${quality} and orientation ${orientation}: ${found?.error ?? ""}`, file);
             if (frames > 1) check(String(found?.times) === String(times), `${name} shows a result at other times: ${found?.times}, not ${times}`, file);
         }
         if (frames > 1) check(again[i].plays === plays, `our package plays a result ${again[i].plays} times, not ${plays}`, file);
