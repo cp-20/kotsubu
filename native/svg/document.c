@@ -500,8 +500,8 @@ PROMISE(
 	return (Range) { t.at, to - t.at };
 }
 
-/* The end of one declaration, selector or item of a list, behind the character
- * that ends it */
+/* The end of one declaration, selector or item of a list. A comma inside a
+ * quoted value cannot start a new rule. */
 static uint32_t
 end_of_part(const Document *d, uint32_t at, uint32_t end)
 PROMISE(
@@ -510,11 +510,16 @@ PROMISE(
 	gives(returned > at && returned <= end)
 )
 {
+	char quote = 0;
 	while (at < end)
-	COUNTS(at, end)
+	COUNTS(at, end, quote)
 	{
 		const char c = d->text[at++];
-		if (c == ';' || c == '{' || c == '}' || c == ',')
+		if (quote && c == '\\' && at < end)
+			at++;
+		else if (quote ? c == quote || c == '\n' : c == '"' || c == '\'')
+			quote = quote ? 0 : c;
+		else if (!quote && (c == ';' || c == '{' || c == '}' || c == ','))
 			break;
 	}
 	return at;
@@ -597,6 +602,15 @@ PROMISE(
 		lessens(end - i)
 	)
 	{
+		/* Nothing can animate without its keyframes. Keep the static styles. */
+		if (d->text[i] == '@' || is_space(d->text[i])) {
+			const uint32_t after = after_keyframes((Text) { d->text, i, end });
+			if (after > i) {
+				same = 0;
+				i = after;
+				continue;
+			}
+		}
 		const uint32_t part = end_of_part(d, i, end);
 		if (!harmless(d, i, part)) {
 			same = 0;

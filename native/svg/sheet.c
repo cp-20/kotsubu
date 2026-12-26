@@ -85,6 +85,20 @@ PROMISE(needs(TEXT(t) && n <= 16 && object(word, n)) writes(t->at) gives(MOVES_O
 }
 #define SKIP_LETTERS(t, word) skip_letters(t, word, sizeof(word) - 1)
 
+uint32_t
+after_keyframes(Text t)
+{
+	skip_spaces(&t);
+	if (!skip(&t, '@') || (next_of(&t) == '-' && !SKIP_LETTERS(&t, "-webkit-")) || !SKIP_LETTERS(&t, "keyframes"))
+		return 0;
+	/* A name can be quoted. The block contains a rule for each step. */
+	while (next_of(&t) >= 0 && next_of(&t) != '{' && next_of(&t) != ';')
+	LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
+		skip_token(&t);
+	skip_token(&t);
+	return t.at;
+}
+
 /* The rest of a text without spaces at both ends */
 static Range
 rest_of(Text t)

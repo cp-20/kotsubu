@@ -50,6 +50,22 @@ test("an optimized SVG keeps the same static picture as the raster output", asyn
     }
 });
 
+test("CSS keyframes disappear without losing the static styles around them", async () => {
+    const drawing = rule => file('<style>rect{fill:blue;animation:pulse 2s infinite}' + rule +
+        'rect{stroke:red}</style><rect width="9" height="5"/>');
+    const input = drawing("@keyframes pulse{from{opacity:1}50%,to{opacity:.5}}");
+    const result = await vector(input);
+    assert.equal(result.action, "svg");
+    assert.deepEqual(result.data, drawing(""));
+    assert.deepEqual(await convert(input), await convert(drawing("")));
+    assert.equal((await vector(result.data)).action, "original");
+
+    const quoted = file('<style>rect[data-name="a,@keyframes pulse"]{fill:red}</style>' +
+        '<rect data-name="a,@keyframes pulse" width="9" height="5"/>');
+    assert.equal((await vector(quoted)).action, "original");
+    assert.deepEqual(await convert(quoted), await convert(file('<rect fill="red" width="9" height="5"/>')));
+});
+
 test("a prefix or an entity can stand for something in an SVG file", async () => {
     const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><g fill="red"><path d="M1 2 9 9V2Z"/><path d="M1 2h4"/></g></svg>';
     const prefix = plain.replaceAll("</", "</s:").replaceAll(/<(?=\w)/g, "<s:").replace("xmlns", "xmlns:s");

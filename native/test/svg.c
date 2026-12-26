@@ -1300,6 +1300,12 @@ cleaned(void)
 			"<animateMotion dur='2s'><mpath href='#p'/></animateMotion><animateTransform attributeName='transform' type='translate' from='0 0' to='20 0' dur='2s'/>"
 			"<set attributeName='x' to='20' begin='1s'/></rect><path id='p' d='M0 0L20 0'/></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"9\" height=\"5\"/><path id=\"p\" d=\"M0 0L20 0\"/></svg>" },
+		/* Keep the neighboring rules, even in a group or with a quoted name. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@media screen{a{fill:red} @KEYFRAMES pulse{from{opacity:0}to{opacity:1}}b{fill:blue}}"
+			"@-webkit-keyframes 'a,b'{to{opacity:0}}rect{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@media screen{a{fill:red}b{fill:blue}}rect{fill:red}</style></svg>" },
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>rect[data-name='a,@keyframes pulse']{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect[data-name='a,@keyframes pulse']{fill:red}</style></svg>" },
 		/* Nothing gets loaded, and everything else stays. */
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@import 'a';@IMPORT url(#a);.a{fill:image(a);r:1!important;cx:src(a)}@media{b{r:calc(1)}}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{r:1!important;}@media{b{r:calc(1)}}</style></svg>" },

@@ -204,3 +204,11 @@ PROMISE(
 /* The first node with this id, or 0 */
 uint32_t node_named(const Document *d, Range id)
 PROMISE(needs(DOCUMENT(d)) writes());
+/* The position after a CSS animation rule, or zero for any other rule. This
+ * one is in sheet.c. */
+uint32_t after_keyframes(Text t)
+PROMISE(
+	needs(t.at <= t.length && t.length <= MOST_TEXT && object(t.data, t.length))
+	writes()
+	gives(returned <= t.length)
+);
