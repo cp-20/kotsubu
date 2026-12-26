@@ -273,6 +273,14 @@ test("a result of an earlier run doesn't count if a part has other checks now", 
     assert.deepEqual([known(prove("next")), known(prove("next")), known(prove("next", "=== part - 1", "=== parts - part"))], [0, 2, 0]);
 });
 
+test("a promise without a proof doesn't go unnoticed if nobody calls the function", cbmc, t => {
+    const file = kind => ({ "idle.c": `int busy(void) PROMISE(needs(1) writes()) { return 1; }\n${kind}int idle(int n) PROMISE(needs(1) writes() gives(returned == n)) { return n; }\n` });
+    const [hidden, open] = [tree(t, file("static "))("busy"), tree(t, file(""))("busy")];
+    assert.equal(hidden.status, 1);
+    assert.match(hidden.stdout + hidden.stderr, /^idle\.c: nobody calls idle, so nothing proves the promise\./m);
+    assert.equal(open.status, 0, open.stdout);
+});
+
 test("a planted mistake doesn't have to be refused again", cbmc, t => {
     const results = mkdtempSync(join(tmpdir(), "results-"));
     t.after(() => rmSync(results, { recursive: true }));

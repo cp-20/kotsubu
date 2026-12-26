@@ -21,7 +21,7 @@ export default [
     ["the segment is ignored", "vp8/decoder.c", "read_macroblock", "segment = above->next.segment & 3;", "segment = 0;"],
     ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "\t\tif (!read_macroblock(d, &b, x))", "\t\tif (x < d->across - 1 && !read_macroblock(d, &b, x))"],
     ["the first row begins with changes from somewhere else", "vp8/decoder.c", "clear_changes", "\tmemset(d->changes, 0, d->across * sizeof(*d->changes));\n", ""],
-    ["a picture begins with changes from somewhere else", "vp8/decoder.c", "vp8_open", "\tif (!status)\n\t\tclear_changes(d);\n", ""],
+    ["a picture begins with changes from somewhere else", "vp8/decoder.c", "vp8_open", "\tif (!status)\n\t\tclear_changes(d);\n", "\tif (!status && d->across > 1)\n\t\tclear_changes(d);\n"],
     ["a skipped macroblock has the parts of the row before", "vp8/decoder.c", "read_macroblock", "\t\td->changes[x].parts = 0;\n", ""],
     ["all macroblocks are drawn from the changes of the first one", "vp8/decoder.c", "draw_macroblock", "draw(d, x, &m, &d->changes[x]);", "draw(d, x, &m, &d->changes[0]);"],
     ["one of 17 macroblocks isn't drawn", "vp8/decoder.c", "vp8_more", "x += DRAWN_AT_ONCE)", "x += DRAWN_AT_ONCE + 1)"],

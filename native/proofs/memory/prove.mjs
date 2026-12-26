@@ -267,7 +267,8 @@ class Unit {
     /** Learn what is in the file, if it has any function that this test wants */
     async read(wanted = () => true) {
         const ours = file => inside(resolve(file), native) && (dirname(this.path) === here || !inside(resolve(file), here));
-        const source = await this.preprocessed(), { functions, promised } = source.used(ours), own = [...functions.keys()];
+        const source = await this.preprocessed(), { functions, promised, idle } = source.used(ours), own = [...functions.keys()];
+        if (idle.length) throw new Stop(`${this.title}: nobody calls ${idle.join(", ")}, so nothing proves the promise. Without "static", it gets a proof.`);
         if (![...functions].some(([name, file]) => wanted(name, relative(native, resolve(file))))) return this;
         const program = async (kind, text) => {
             const out = join(compiled, `${slug(this.title)}-${kind}.goto`);
