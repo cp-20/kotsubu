@@ -53,7 +53,8 @@ test("an optimized SVG keeps the same static picture as the raster output", asyn
 test("CSS keyframes disappear without losing the static styles around them", async () => {
     const drawing = rule => file('<style>rect{fill:blue;animation:pulse 2s infinite}' + rule +
         'rect{stroke:red}</style><rect width="9" height="5"/>');
-    const input = drawing("@keyframes pulse{from{opacity:1}50%,to{opacity:.5}}");
+    const input = drawing("@keyframes pulse{from{opacity:1}50%,to{opacity:.5}}" +
+        "@keyframes 'Bob\\'s pulse'{to{opacity:0}}");
     const result = await vector(input);
     assert.equal(result.action, "svg");
     assert.deepEqual(result.data, drawing(""));

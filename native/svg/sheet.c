@@ -24,25 +24,28 @@ static void
 skip_token(Text *t)
 PROMISE(needs(TEXT(t)) writes(t->at) gives(MOVES_ON(t) && (t->at > before(t->at) || t->at == t->length)))
 {
-	int depth = 0;
+	int depth = 0, quote = 0;
 	do
-	LOOP(writes(t->at, depth) keeps(READING(t) && depth >= 0 && depth <= t->at - entered(t->at)) lessens(REST(t)))
+	LOOP(writes(t->at, depth, quote) keeps(READING(t) && depth >= 0 && depth <= t->at - entered(t->at)) lessens(REST(t)))
 	{
 		const int c = next_of(t);
 		if (c < 0)
 			return;
 		t->at++;
-		if (c == '"' || c == '\'') {
-			while (next_of(t) >= 0 && next_of(t) != c)
-			LOOP(writes(t->at) keeps(READING(t)) lessens(REST(t)))
-				t->at++;
+		/* An escaped quote or bracket is just a character, even in a name. */
+		if (c == '\\') {
 			t->at += t->at < t->length;
+		} else if (quote) {
+			if (c == quote)
+				quote = 0;
+		} else if (c == '"' || c == '\'') {
+			quote = c;
 		} else if (c == '(' || c == '[' || c == '{') {
 			depth++;
 		} else if (c == ')' || c == ']' || c == '}') {
 			depth--;
 		}
-	} while (depth > 0);
+	} while (depth > 0 || quote);
 }
 
 /* The rest of a name, or all of it */

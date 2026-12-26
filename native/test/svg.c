@@ -1395,6 +1395,20 @@ cleaned(void)
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@media screen{a{fill:red}b{fill:blue}}rect{fill:red}</style></svg>" },
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>rect[data-name='a,@keyframes pulse']{fill:red}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect[data-name='a,@keyframes pulse']{fill:red}</style></svg>" },
+		/* Escaped quotes in a keyframe name don't close the string. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>g{fill:red}@keyframes 'Bob\\'s pulse'{to{opacity:0}}"
+			"@keyframes pulse{to{opacity:1}}rect{fill:blue}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>g{fill:red}rect{fill:blue}</style></svg>" },
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@keyframes pulse{to{font-family:'Bob\\'s Script'}}rect{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect{fill:red}</style></svg>" },
+		/* The same punctuation can be part of an unquoted name. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@keyframes a\\\"b{to{opacity:0}}@keyframes a\\{b{to{opacity:1}}"
+			"@keyframes a\\[b{to{font-family:a\\}b}}rect{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect{fill:red}</style></svg>" },
+		/* A comment inside a block has already been removed. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@media print{/* don't } */g{fill:blue}}"
+			"@keyframes a{/* it's { */to{opacity:0}}rect{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@media print{ g{fill:blue}}rect{fill:red}</style></svg>" },
 		/* Nothing gets loaded, and everything else stays. */
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@import 'a';@IMPORT url(#a);.a{fill:image(a);r:1!important;cx:src(a)}@media{b{r:calc(1)}}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{r:1!important;}@media{b{r:calc(1)}}</style></svg>" },
@@ -1416,6 +1430,12 @@ cleaned(void)
 		if (!g.vector || g.length != strlen(files[i][1]) || memcmp(g.vector, files[i][1], g.length))
 			fail("%s: %d, cleaned %.*s instead of %s", files[i][0], g.status, (int) g.length, g.vector ? g.vector : "", files[i][1]);
 		close_drawing(&g);
+	}
+	static const char *const ends[] = { "@keyframes a\\", "@keyframes 'a\\", "@keyframes a{to{font-family:a\\" };
+	for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+		const Text t = { ends[i], 0, strlen(ends[i]) };
+		if (after_keyframes(t) != t.length)
+			fail("stopped in the wrong place in %s", ends[i]);
 	}
 }
 
