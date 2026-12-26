@@ -124,15 +124,21 @@ def sequential (n : UInt8) (data : List UInt8) : File :=
   ⟨(frame 192 ++ segment 196 (dcHeader n ++ acHeader) ++
     segment 218 [1, 1, 0, 0, 63, 0] ++ data ++ [255, 217]).toArray⟩
 
+def oneSquare (dc : Int) : JpegPlan := {
+  settings := { w := 1, h := 1, quality := 100, progressive := false }
+  scans := [⟨.everything, 0, 0, 63, 0⟩]
+  levels := [#[(Array.replicate 64 0).set! 0 dc]]
+  gray := true }
+
 def flat : Scan := { dc0 := zero, ac0 := zero, raw := [11 * 128, 0], tokens := [code 0 0, code 2 0] }
 
-#guard (checkScans [flat] (sequential 0 [63])).toOption.isSome
+#guard (checkScans (oneSquare 0) [flat] (sequential 0 [63])).toOption.isSome
 #guard
   let file := sequential 0 [63]
-  (checkScans [flat] ⟨file.data.set! (file.size - 5) 0⟩).toOption.isNone
-#guard (checkScans [flat] (sequential 0 [0])).toOption.isNone
-#guard (checkScans [flat] (sequential 0 [63, 0])).toOption.isNone
-#guard (checkScans [{ flat with raw := [0, 11 * 128] }] (sequential 0 [63])).toOption.isNone
+  (checkScans (oneSquare 0) [flat] ⟨file.data.set! (file.size - 5) 0⟩).toOption.isNone
+#guard (checkScans (oneSquare 0) [flat] (sequential 0 [0])).toOption.isNone
+#guard (checkScans (oneSquare 0) [flat] (sequential 0 [63, 0])).toOption.isNone
+#guard (checkScans (oneSquare 0) [{ flat with raw := [0, 11 * 128] }] (sequential 0 [63])).toOption.isNone
 -- For an 8-bit picture a DC category of 12 is forbidden. The first
 -- seven bits of this difference fit in the first token, the rest in RAW.
 #guard
@@ -140,7 +146,7 @@ def flat : Scan := { dc0 := zero, ac0 := zero, raw := [11 * 128, 0], tokens := [
     dc0 := [(12, 1)]
     raw := [(16 * 12 + 11) * 128 + 64, (4 * 16 + 15) * 128, 0]
     tokens := [code 0 12 12 2048, code 2 0] }
-  (checkScans [scan] (sequential 12 [64, 3])).toOption.isNone
+  (checkScans (oneSquare 0) [scan] (sequential 12 [64, 3])).toOption.isNone
 
 -- The last significant bit begins a byte. Seven one bits complete an FF.
 def stuffed (data : List UInt8) : File :=
@@ -153,9 +159,21 @@ def nine : Scan := {
   raw := [(6 * 16 + 11) * 128 + 32, 0]
   tokens := [code 0 6 6 32, code 2 0] }
 
-#guard (checkScans [nine] (stuffed [64, 255, 0])).toOption.isSome
-#guard (checkScans [nine] (stuffed [64, 255])).toOption.isNone
-#guard (checkScans [nine] (stuffed [64, 128])).toOption.isNone
+#guard (checkScans (oneSquare 32) [nine] (stuffed [64, 255, 0])).toOption.isSome
+-- The first step doubles the dequantized DC without changing one scan bit.
+#guard
+  let file := stuffed [64, 255, 0]
+  (checkScans (oneSquare 32) [nine] ⟨file.data.set! 7 2⟩).toOption.isNone
+-- Even an unused frequency has the step chosen by the quantizer.
+#guard
+  let file := stuffed [64, 255, 0]
+  (checkScans (oneSquare 32) [nine] ⟨file.data.set! 70 2⟩).toOption.isNone
+-- A different width still fits in one square.
+#guard
+  let file := stuffed [64, 255, 0]
+  (checkScans (oneSquare 32) [nine] ⟨file.data.set! 79 2⟩).toOption.isNone
+#guard (checkScans (oneSquare 32) [nine] (stuffed [64, 255])).toOption.isNone
+#guard (checkScans (oneSquare 32) [nine] (stuffed [64, 128])).toOption.isNone
 
 -- Give a level its first bit, then refine it while writing a new level,
 -- then add another new level without any intervening correction.
@@ -171,8 +189,13 @@ def last : Scan := { first with
   raw := [2 * 2^23 + 3, 2^23 + 1, 0]
   tokens := [code 2 1 1 1, ⟨none, ⟨1, 1⟩⟩, code 2 1 1 1, code 2 0] }
 
-#guard (checkScans [means, first, last] progressive).toOption.isSome
-#guard (checkScans [means, first, { last with raw := [2^23 + 1, 2 * 2^23 + 3, 0] }]
+def threeBands : JpegPlan := { oneSquare 0 with
+  settings := { w := 1, h := 1, quality := 100, progressive := true }
+  scans := [⟨.means, 0, 0, 0, 0⟩, ⟨.first, 0, 1, 63, 1⟩, ⟨.last, 0, 1, 63, 0⟩]
+  levels := [#[(((Array.replicate 64 0).set! 1 3).set! 8 1).set! 16 1]] }
+
+#guard (checkScans threeBands [means, first, last] progressive).toOption.isSome
+#guard (checkScans threeBands [means, first, { last with raw := [2^23 + 1, 2 * 2^23 + 3, 0] }]
   progressive).toOption.isNone
 
 end Kotsubu.Spec.Writer.OutputExamples

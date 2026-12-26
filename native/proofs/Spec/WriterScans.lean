@@ -1,5 +1,5 @@
 import Spec.WriterStreams
-import Spec.Jpeg
+import Spec.WriterPhoto
 
 /-! # The tables, codes and correction bits of the JPEG scans
 
@@ -9,10 +9,6 @@ plain bits. The same rule joins two writer tokens when the second has
 the rest of the required bits. No correction count goes to the reader. -/
 
 namespace Kotsubu.Spec.Writer
-
-inductive Mode where
-  | means | first | last | everything
-  deriving DecidableEq
 
 def Mode.shift : Mode → Nat
   | .means => 11
@@ -136,13 +132,27 @@ private def Scan.check (t : Scan) (state : Jpeg.State) (segment : Jpeg.Segment) 
   rule "the decoder selected these codes and corrections" (steps.toList.flatten = choices t.tokens)
   return pack .jpeg bits
 
+/-- The precise DHT and SOS of write_scan_header. In particular, a
+    scan of one chroma component uses table 1 even in slot 0 or 2. -/
+def Scan.headers (t : Scan) (p : ScanPlan) (gray : Bool) : List Header :=
+  let entries := [t.dc0, t.dc1, t.ac0, t.ac1].zipIdx.flatMap fun (table, i) =>
+    if table.isEmpty then [] else
+      let c := dht table
+      let id := if p.all then i % 2 else min 1 p.component
+      ((i / 2 * 16 + id) :: c.counts ++ c.values.toList).map Nat.toUInt8
+  [(0xc4, entries), (0xda, p.sos gray)]
+
 /-- The actual file, from SOI to EOI. Reassemble each segment to check
     the original escaped bytes, as the segment reader removes FF stuffing.
     Run the strict decoder on every header and carry the squares through
     scans, since a correction is due only for an already nonzero level. -/
-def checkScans (scans : List Scan) (file : File) : Read Unit := do
+def checkScans (plan : JpegPlan) (scans : List Scan) (file : File) : Read Unit := do
   let segments ← Jpeg.segments file (← Jpeg.start file) file.size
-  let _ ← Jpeg.photo segments true
+  let photo ← Jpeg.photo segments true
+  rule "the decoded levels and quantization steps match the plan" (plan.agrees photo)
+  rule "one scan per planned band" (scans.length = plan.scans.length)
+  let headers := plan.headers ++ (scans.zip plan.scans).flatMap fun (t, p) => t.headers p plan.gray
+  rule "the exact picture and scan headers" (segments.map (fun s => (s.marker, s.data.data.toList)) = headers)
   let coded := (segments.flatMap fun s => s.coded.map (·.size)).sum
   let mut state : Jpeg.State := { strict := true, coded, lines := Jpeg.linesBehind segments }
   let mut out := ByteArray.mk #[255, 216]

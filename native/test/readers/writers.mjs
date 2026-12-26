@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../../.."), proofs = resolve(root, "native/proofs");
 const run = (program, args, options) => execFileSync(program, args, { cwd: root, encoding: "utf8", ...options });
-run("lake", ["build", "Spec.WriterNumbering", "Spec.WriterFinish"], { cwd: proofs });
+run("lake", ["build", "Spec.WriterCallExamples"], { cwd: proofs });
 const cases = run("lake", ["env", "lean", "--run", "../test/readers/WriterNumbers.lean"], { cwd: proofs, maxBuffer: 1 << 25 })
     .trim().split("\n");
 mkdirSync(resolve(root, "build/readers"), { recursive: true });
@@ -35,3 +35,14 @@ for (let family = 1; family <= 4; family++) {
 }
 if (cases.length !== tableCount + streamCount) throw new Error("unrecognized cases");
 console.log(`All ${symbols} codes of ${tableCount} tables and ${streamCount} bit streams agree with Lean.`);
+
+// These are the public C calls, including allocations, prefixes already
+// present in the destination, statuses, and final sizes. Give write_block
+// the stack used by the compact module, with the stack check enabled.
+const calls = "build/readers/writer-calls.cjs";
+run("emcc", ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-DWRITER_SAYS", "-msimd128", "-mrelaxed-simd",
+    "-Inative", "native/test/readers/writer-calls.c", ...["alpha-mask", "deflate", "deflate-blocks", "checksums", "output",
+        "vp8l", "vp8l-writer", "vp8l-any", "jpeg-writer", "planes"].map(name => `native/${name}.c`),
+    "-sSTACK_SIZE=524288", "-sSTACK_OVERFLOW_CHECK=2", "-sEXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-o", calls]);
+const results = run(process.execPath, [calls]);
+process.stdout.write(run("lake", ["env", "lean", "--run", "../test/readers/WriterCalls.lean"], { cwd: proofs, input: results }));

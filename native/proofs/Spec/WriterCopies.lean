@@ -66,12 +66,12 @@ def consumed (input : List UInt8) (pos bit : Nat) : List Block → Option Nat
 def describes (input : File) (blocks : List Block) : Bool :=
   !blocks.isEmpty && consumed input.data.toList 0 0 blocks = some input.size
 
-/-- The input bytes are those of the actual call, after PNG filtering and
-    before the zlib header. Measurements and failed writes are excluded.
-    A successful record must account for every byte in both directions. -/
-def Deflates (success : File → List Block → File → Prop) : Prop :=
-  ∀ input blocks file, success input blocks file →
-    describes input blocks ∧ checkBlocks blocks (file.extract 2 (file.size - 4)) = .ok () ∧
-      inflate file 0 true = .ok (input, file.size)
+/-- The input bytes are those of the actual call, after PNG filtering
+    and before the zlib header. Account for every byte in both directions. -/
+def checkDeflate (input : File) (blocks : List Block) (file : File) : Read Unit := do
+  rule "the runs and copies consume the original input" (describes input blocks)
+  checkBlocks blocks (file.extract 2 (file.size - 4))
+  let (data, endPos) ← inflate file 0 true
+  rule "strict zlib decoding gives the entire source" (data.data = input.data && endPos = file.size)
 
 end Kotsubu.Spec.Writer
