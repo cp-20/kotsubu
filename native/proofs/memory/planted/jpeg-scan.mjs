@@ -1,0 +1,21 @@
+// Mistakes in taking the bytes of a JPEG scan from the file, see ../planted.mjs
+export default [
+    ["the zero behind 255 is a byte of the scan", "jpeg-bits.h", "bits_fetch", "\t\tat = next + !over;", "\t\tat = next;"],
+    ["a marker leaves its 255 in the data", "jpeg-bits.h", "bits_fetch", "\t\tout += over;\n", ""],
+    ["the bytes from before are lost", "jpeg-bits.h", "bits_fetch", "\tkeep_input(bytes, out, b->end, b->at + 16 - b->end);\n", ""],
+    ["the reader stops after its first bytes", "jpeg-bits.h", "bits_fetch", "\t\tif (!copy_input(bytes, &out, data, &at, size))\n\t\t\tcontinue;", "\t\tif (!copy_input(bytes, &out, data, &at, size))\n\t\t\tbreak;"],
+    ["one byte less is moved", "jpeg-bits.h", "keep_input", "memmove(bytes + to, bytes + from, n);", "memmove(bytes + to, bytes + from, n > 0 ? n - 1 : 0);"],
+    ["everything in a group with 255 is copied", "jpeg-bits.h", "copy_input", "n = found ? found : 16;", "n = 16;"],
+    ["the last bytes come in the wrong order", "jpeg-bits.h", "copy_input", "\tconst uint8_t value = data[*at];", "\tconst uint8_t value = data[size - 1];"],
+    ["a group of 16 bytes isn't turned around", "jpeg-bits.h", "copy_group", "wasm_v128_store(out, pick(v, order));", "wasm_v128_store(out, v);"],
+    ["a group of 64 bytes isn't inverted", "jpeg-lanes.h", "fetch_group", "wasm_v128_store(out, pick(wasm_v128_xor(d, ones), reverse));", "wasm_v128_store(out, pick(d, reverse));"],
+    ["the lanes forget the 255 with a zero behind it", "jpeg-lanes.h", "fetch_groups", "\t\t--*out;\n", ""],
+    ["the lanes get a marker as data", "jpeg-lanes.h", "fetch_groups", "\t\tif (data[*pos + 1])\n\t\t\tbreak;\n", ""],
+    ["a marker is one byte too early in the list", "jpeg-lanes.h", "lanes_fetch", "lanes.mark[lanes.marks++] = DATA_ROOM - out;", "lanes.mark[lanes.marks++] = DATA_ROOM - out - 1;"],
+    ["a marker is twice in the list", "jpeg-lanes.h", "lanes_fetch", "lanes.mark[lanes.marks++] = DATA_ROOM - out;", "{\n\t\t\t\tlanes.mark[lanes.marks++] = DATA_ROOM - out;\n\t\t\t\tif (lanes.marks < lane_limits.marks)\n\t\t\t\t\tlanes.mark[lanes.marks++] = DATA_ROOM - out;\n\t\t\t}"],
+    ["the lanes stop at the first marker", "jpeg-lanes.h", "lanes_fetch", "if (lanes.marks >= lane_limits.marks)", "if (lanes.marks < MOST_MARKS + 1)"],
+    ["a 255 of the data isn't inverted", "jpeg-lanes.h", "lanes_fetch", "lane_bytes[--out] = 0;", "lane_bytes[--out] = 0xff;"],
+    ["used bytes stay in front of the others", "jpeg-lanes.h", "lanes_drop", "DATA_ROOM - lanes.filled - gone, lanes.filled);", "DATA_ROOM - lanes.filled, lanes.filled);"],
+    ["the markers keep their places when bytes go", "jpeg-lanes.h", "lanes_drop", "lanes.mark[marks++] = lanes.mark[i] - gone;", "lanes.mark[marks++] = lanes.mark[i];"],
+    ["a marker that was passed stays", "jpeg-lanes.h", "lanes_drop", "if (lanes.mark[i] > gone || (lanes.mark[i] == gone && !lanes.restart))", "if (lanes.mark[i] >= gone)"],
+];

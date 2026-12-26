@@ -33,6 +33,7 @@ const programs = [
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
     { source: "png-reader.c", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
     { source: "vp8l-codes.h", knows: "KNOWS_CODES", uses: ["says_begin", "says_number"], target: "Vp8lFollowed.lean", space: "Kotsubu.Spec.Vp8l.Followed", what: "vp8l-lengths.h", functions: /^says_(length|start|begin|number)$/ },
+    { source: "jpeg-scan.c", target: "JpegScanFollowed.lean", space: "Kotsubu.Spec.Jpeg.ScanFollowed", what: "jpeg-scan.h", functions: /^jpeg_says_(run|end|segment)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 

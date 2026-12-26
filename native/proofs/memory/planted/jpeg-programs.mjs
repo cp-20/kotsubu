@@ -1,0 +1,6 @@
+// Mistakes in the program which says what the bytes of a JPEG scan are, with the module of Lean that has to refuse each one: see ../planted.mjs
+export default [
+    ["a 255 with its zero counts twice", "proofs/memory/jpeg-scan.h", "Spec.JpegScanSame", "\t\tsaid_scan.passed++;\n", "\t\tsaid_scan.passed += 2;\n"],
+    ["a segment begins with the bytes of the one before", "proofs/memory/jpeg-scan.h", "Spec.JpegScanSame", "\t\tsaid_scan.first = said_scan.passed;\n", ""],
+    ["restart markers count from 0 to 3", "proofs/memory/jpeg-scan.h", "Spec.JpegScanSame", "0xd0 + said_scan.marks % 8", "0xd0 + said_scan.marks % 4"],
+];

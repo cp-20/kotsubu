@@ -29,7 +29,7 @@ const tested = {
     'gif-planes.c': 'pair_rows',
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
-    'jpeg-bits.h': 'bits_fetch',
+    'jpeg-bits.h': 'copy_input',
     'jpeg-lanes.h': 'lanes_changes',
     'jpeg-reader.c': 'skip_scan lanes_tables',
     'jpeg-steps.h': 'wide_steps',

@@ -606,11 +606,27 @@ definition](../native/proofs/Spec/Jpeg.lean) gives a block from some bit on:
   colors.
 
 [A test](../native/test/readers/squares.mjs) compares the two versions of this program, as
-for GIF. The proofs are about one block of a baseline file, whose tables are those of
-its scan. Only tests show that the reader finds the scan and its tables, that it leaves
-out the zeros behind each byte 255, and that blocks follow each other in the right order,
-also over restart markers. The same goes for progressive files, and for the loops
-that read several places of a scan at once, with [tables of their
+for GIF.
+
+These bits are the right ones, too. In the file, a zero stands behind each byte 255 of a
+scan, and restart markers between its segments. [Our reader](../native/jpeg-bits.h) and [the
+loops that read several places at once](../native/jpeg-lanes.h) both copy up to 16 or 64
+bytes at a time into memory of their own. For all data:
+
+- [Lean proves](../native/proofs/Spec/JpegScanPlaces.lean) that a [small
+  program](../native/proofs/memory/jpeg-scan.h) has the bytes of
+  [the definition](../native/proofs/Spec/JpegMarkers.lean) after any steps: runs of bytes
+  without 255, a 255 with a zero, and markers. That is proven for [the program in
+  C](../native/proofs/Spec/JpegScanSame.lean), too.
+- CBMC and z3 prove that every byte in both memories is the one of this program, also after
+  some have been used and others were added, and that the list of restart markers is right.
+- Copying only stops for a reason: at a marker, if the memory is full, or if nothing but bytes
+  255 is left of the data so far.
+
+The proofs are about one block of a baseline file, whose tables are those of
+its scan. Only tests show that the reader finds the scan and its tables, and that blocks follow
+each other in the right order, also over restart markers. The same goes for progressive
+files, and for what the loops at several places find, with [tables of their
 own](../native/jpeg-steps.h).
 
 **Lossless WebP.** Compressed files write frequent symbols with fewer bits. Such a

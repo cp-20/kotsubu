@@ -1,5 +1,5 @@
-// Would the proofs notice a mistake? The lists in planted/ have some for the code, and for the programs that say what is right (vp8.h, vp8-modes.h
-// and vp8-header.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
+// Would the proofs notice a mistake? The lists in planted/ have some for the code, and for the programs that say what is right (vp8.h, vp8-modes.h,
+// vp8-header.h and jpeg-scan.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
 // isn't kept, and for a program, Lean has to refuse that it is the one of the definition.
 // That only means something if the same check accepts everything without a mistake. So each run begins with that. Results of earlier proofs of exactly
 // the same program count there, like for prove.mjs, also those in other folders with --also. In the same way, a mistake that was refused before doesn't
@@ -16,11 +16,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import copies from "./planted/copies.mjs";
 import deflate from "./planted/deflate.mjs";
+import jpegPrograms from "./planted/jpeg-programs.mjs";
+import scan from "./planted/jpeg-scan.mjs";
 import { some } from "./planted/reasons.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
 import modes from "./planted/vp8-modes.mjs";
-import programs from "./planted/vp8-programs.mjs";
+import vp8Programs from "./planted/vp8-programs.mjs";
 import writers from "./planted/writers.mjs";
 
 const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
@@ -28,7 +30,7 @@ const { values: { lean, places, shard, jobs, also }, positionals: words } = pars
     lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...copies, ...deflate, ...modes, ...levels, ...drawing], known = join(build, "planted");
+const inCode = [...writers, ...copies, ...deflate, ...modes, ...levels, ...drawing, ...scan], programs = [...vp8Programs, ...jpegPrograms], known = join(build, "planted");
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 

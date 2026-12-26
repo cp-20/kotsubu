@@ -11,6 +11,20 @@
 #else
 #define known(type, name, ...) _Static_assert(1, "only for the proofs")
 #endif
+/* jpeg-scan.c also proves that the bytes of a scan are the right ones, with a second program next to
+ * the readers. All other files prove without it that the memory is safe. */
+#ifdef SCAN_SAYS
+#include "proofs/memory/jpeg-scan.h"
+#define SCAN_MEANS(...) __VA_ARGS__
+#define SCAN_ALSO(...) , __VA_ARGS__
+#else
+#define SCAN_MEANS(...)
+#define SCAN_ALSO(...)
+#define jpeg_says_run(data, size, n) ((void) (data), (void) (size), (void) (n))
+#define jpeg_says_end(data, size, next) ((void) (data), (void) (size), (void) (next))
+#define jpeg_says_segment(data, size) ((void) (data), (void) (size))
+#define jpeg_says_listed(i, number, n, filled) ((void) 0)
+#endif
 /* A promise for proofs with "values" only. Its own function needs this option, too. */
 #ifdef VALUES
 #define tells(...) gives(__VA_ARGS__)
@@ -645,6 +659,10 @@ PROMISE(
 	needs(object(b, sizeof(*b)))
 	writes(b->bits, b->count, b->at, b->floor, b->end, b->over)
 	gives(BITS(b) && !b->over && b->at < b->floor)
+	SCAN_MEANS(
+		needs(object(b->bytes, INPUT_ROOM) && said_scan.first == said_scan.passed)
+		gives(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
+	)
 )
 {
 	b->bits = b->count = b->over = 0;
@@ -661,10 +679,17 @@ bits_left(const Bits *b)
 }
 
 /* Copy 16 bytes in this order. Returns how many there are up to the first 0xff,
- * or 0 if none of them is one. */
+ * or 0 if none of them is one. Meaning: values */
 INLINE int
 copy_group(uint8_t *out, const uint8_t *from, vec order, vec ones)
-PROMISE(needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(returned >= 0 && returned <= 16))
+PROMISE(
+	needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(returned >= 0 && returned <= 16)
+	SCAN_MEANS(
+		needs(every(i, 16, ((const uint8_t *) &order)[i] == 15 - i && ((const uint8_t *) &ones)[i] == 0xff))
+		gives(SCAN_16(SCAN_COPIED, 0, out, from, 16, 0, returned ? (uint32_t) returned - 1 : 16))
+		gives(!returned || from[returned - 1] == 0xff)
+	)
+)
 {
 	const vec v = wasm_v128_load(from);
 	wasm_v128_store(out, pick(v, order));
@@ -672,7 +697,80 @@ PROMISE(needs(object(out, 16) && object(from, 16)) writes(*(vec *) out) gives(re
 	return found ? __builtin_ctz(found) + 1 : 0;
 }
 
-/* Fetch more of the input behind *pos. This stops in front of a marker. */
+/* The first byte from `at` on that isn't 0xff, or the end of the data. Meaning: z3 */
+INLINE size_t
+behind_fill(const uint8_t *data, size_t at, size_t size)
+PROMISE(
+	needs(object(data, size) && at <= size)
+	writes()
+	gives(returned >= at && returned <= size && (returned == size || data[returned] != 0xff))
+	SCAN_MEANS(gives(SCAN_ONLY_FF(data, at, returned)))
+)
+{
+	while (at < size && data[at] == 0xff)
+	LOOP(
+		writes(at)
+		keeps(at >= entered(at) && at <= size)
+		SCAN_MEANS(keeps(SCAN_ONLY_FF(data, entered(at), at)))
+		lessens(size - at)
+	)
+		at++;
+	return at;
+}
+
+/* Move the last n bytes of the input, which begin at `from`. Meaning: z3 */
+INLINE void
+keep_input(uint8_t *bytes, int to, int from, int n)
+PROMISE(
+	needs(object(bytes, INPUT_ROOM) && from >= 0 && to >= from && n >= 0 && n <= INPUT_ROOM && to <= INPUT_ROOM - n)
+	writes(whole(bytes))
+	SCAN_MEANS(
+		needs(SCAN_HOLDS(bytes, from, from + n, said_scan.first, 0))
+		gives(SCAN_HOLDS(bytes, to, to + n, said_scan.first, 0))
+	)
+)
+{
+	memmove(bytes + to, bytes + from, n);
+}
+
+/* Copy the next bytes in front of bytes[*out]: up to 16 of them, but none behind the first 0xff. Returns whether the
+ * last one is 0xff. The program is still in front of that one, because the next byte says what it means. Meaning: z3 */
+INLINE int
+copy_input(uint8_t *bytes, int *out, const uint8_t *data, size_t *at, size_t size)
+PROMISE(
+	needs(object(bytes, INPUT_ROOM) && object(out, sizeof(*out)) && *out >= MCU_BYTES + 16 && *out <= INPUT_ROOM)
+	needs(object(data, size) && object(at, sizeof(*at)) && *at < size)
+	writes(whole(bytes), *out, *at)
+	gives(*at > before(*at) && *at <= size && *at - before(*at) <= 16 && *out == before(*out) - (int) (*at - before(*at)) && returned >= 0 && returned <= 1)
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == *at && said_scan.status == SCAN_READING))
+		needs(SCAN_HOLDS(bytes, *out, INPUT_TOP + 16, said_scan.first, 0) && *out <= INPUT_TOP + 16)
+		writes(SCAN_READS)
+		gives(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at + returned == *at && said_scan.status == SCAN_READING))
+		gives(SCAN_HOLDS(bytes, *out + returned, INPUT_TOP + 16, said_scan.first, 0))
+		gives(!returned || (bytes[*out] == 0xff && data[*at - 1] == 0xff))
+		gives(said_scan.status == before(said_scan.status))
+		gives(SCAN_KNOWN(*at - before(*at) == said_scan.passed - before(said_scan.passed) + returned))
+	)
+)
+{
+	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
+	if (size - *at > 16) {
+		const int found = copy_group(bytes + *out - 16, data + *at, reverse, ones), n = found ? found : 16;
+		jpeg_says_run(data, size, n - !!found);
+		*at += n;
+		*out -= n;
+		return found != 0;
+	}
+	const uint8_t value = data[*at];
+	bytes[--*out] = value;
+	if (value != 0xff)
+		jpeg_says_run(data, size, 1);
+	++*at;
+	return value == 0xff;
+}
+
+/* Fetch more of the input behind *pos. This stops in front of a marker. Meaning: z3 */
 STEP void
 bits_fetch(Bits *b, const uint8_t *data, size_t *pos, size_t size)
 PROMISE(
@@ -680,46 +778,47 @@ PROMISE(
 	needs(object(pos, sizeof(*pos)) && object(data, size) && *pos <= size)
 	writes(*pos, b->at, b->floor, b->end, b->over, whole(b->bytes))
 	gives(BITS(b) && b->at == INPUT_TOP && *pos >= before(*pos) && *pos <= size && (!b->over || *pos < size))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.status == SCAN_READING && said_scan.at == *pos))
+		needs(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
+		writes(SCAN_READS)
+		gives(SCAN_NUMBERS(size) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG))
+		gives(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
+		gives(SCAN_KNOWN(said_scan.at == *pos && said_scan.status == (b->over ? SCAN_MARKER : SCAN_READING)))
+		gives(b->over || b->end < MCU_BYTES + 16 || SCAN_ONLY_FF(data, *pos, size))
+		gives(SCAN_KNOWN((uint32_t) (b->at - b->end) == (uint32_t) (before(b->at) - before(b->end)) + (said_scan.passed - before(said_scan.passed))))
+	)
 )
 {
 	/* Move what is left back to the top, with the bytes that were loaded but
 	 * possibly not used. */
 	uint8_t *const bytes = b->bytes;
 	int out = b->end + INPUT_TOP - b->at, over = 0;
-	memmove(bytes + out, bytes + b->end, b->at + 16 - b->end);
-
-	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
+	keep_input(bytes, out, b->end, b->at + 16 - b->end);
 	size_t at = *pos;
 	while (!over && out >= MCU_BYTES + 16 && at < size)
 	LOOP(
-		writes(at, out, over, whole(bytes))
+		writes(at, out, over, whole(bytes) SCAN_ALSO(SCAN_READS))
 		keeps(at >= entered(at) && at <= size && out >= MCU_BYTES && out <= entered(out) && (!over || at < size))
+		SCAN_MEANS(
+			keeps(SCAN_NUMBERS(size) && (entered(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG))
+			keeps(SCAN_HOLDS(bytes, out, INPUT_TOP + 16, said_scan.first, 0))
+			keeps(SCAN_KNOWN(said_scan.at == at && said_scan.status == (over ? SCAN_MARKER : SCAN_READING)))
+			keeps(SCAN_KNOWN((uint32_t) out + (said_scan.passed - entered(said_scan.passed)) == (uint32_t) entered(out)))
+		)
 		lessens(size - at)
 	)
 	{
-		if (size - at > 16) {
-			const int found = copy_group(bytes + out - 16, data + at, reverse, ones), n = found ? found : 16;
-			at += n;
-			out -= n;
-			if (!found)
-				continue;
-		}
-		else {
-			const uint8_t value = data[at++];
-			bytes[--out] = value;
-			if (value != 0xff)
-				continue;
-		}
+		if (!copy_input(bytes, &out, data, &at, size))
+			continue;
 		/* Any number of 0xff can precede a marker. */
-		size_t next = at;
-		while (next < size && data[next] == 0xff)
-		COUNTS(next, size)
-			next++;
+		const size_t next = behind_fill(data, at, size);
 		if (next == size) {
 			at--;
 			out++;
 			break;
 		}
+		jpeg_says_end(data, size, next);
 		over = data[next] != 0;
 		at = next + !over;
 		out += over;

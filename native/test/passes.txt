@@ -338,13 +338,13 @@ jpeg-bits.h
     ac_table 1: 1024 bytes + 65536
     ac_table 2: 0.25 bytes + 65536
     ac_table 3: 2 bytes + 65536
-    bits_fetch 1: 1 bytes + 65536
-    bits_fetch 2: 65536
-    bits_fetch copy: 0.0625 bytes + 65536
+    behind_fill: 65536
+    bits_fetch: 1 bytes + 65536
     dc_table 1: 0.125 bytes + 65536
     dc_table 2: 0.25 bytes + 65536
     dc_table 3: 64 bytes + 65536
     dc_table copy: 4 pixels + 65536
+    keep_input copy: 0.0625 bytes + 65536
     skip_codes 1: 65536
     skip_codes 2: 65536
     skip_codes copy: 65536
@@ -384,6 +384,7 @@ jpeg-data.c
     profile_size: 65536
 jpeg-lanes.h
     clear_slots: 0.5 bytes + 65536
+    fetch_groups: 0.125 bytes + 65536
     lane_begins: 65536
     lane_done 1: 65536
     lane_done 2: 65536
@@ -399,9 +400,7 @@ jpeg-lanes.h
     lanes_changes: 65536
     lanes_drop: 65536
     lanes_drop copy: 65536
-    lanes_fetch 1: 65536
-    lanes_fetch 2: 0.125 bytes + 65536
-    lanes_fetch 3: 65536
+    lanes_fetch: 65536
     lanes_full: 65536
     lanes_join: 65536
     lanes_next: 65536
