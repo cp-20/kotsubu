@@ -77,19 +77,31 @@ export async function warmUp(convert) {
     const large = photo(528, 384, 0x0f0f0f), small = photo(224, 168, 0x070707);
     const baseline = await make(large, { format: "baseline-jpeg" });
     const drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
+    const screen = await make(shapes(528, 264, paper), { format: "png" });
     // The logo has few enough colors for a PNG palette and, at the
     // default quality, for a lossless WebP file with a palette too.
     const icon = await make(logo, { width: 224, format: "png" });
     const files = [
-        [await make(large, { format: "jpeg" }), 180], [baseline, 180], [baseline, 60],
+        // Progressive JPEG, and a photo as a PNG file
+        [await make(large, { format: "jpeg" }), 180, "png"],
+        // JPEG at a half and at an eighth of its size, which most photos need
+        [baseline, 180], [baseline, 60],
+        // Lossy WebP
         [await make(large, { quality: 80 }), 180],
-        [await make(small, { quality: 100 }), 90],
+        // PNG with noise, and with the areas and lines of a screenshot
         [await make(small, { format: "png" }), 90],
-        [await make(drawing, { format: "png" }), 90],
-        [await make(shapes(528, 264, paper), { format: "png" }), 180],
+        [screen, 180],
+        // Lossless WebP: many colors, and the palette of an icon
         [await make(shapes(128, 128, paper), { quality: 100 }), 90],
-        [await make(icon), 90], [drawing, 128],
+        [await make(icon), 90],
+        [drawing, 128],
+        // GIF, whose frames change everything or leave most of it as it is
         [animation(false), 56], [animation(true), 56],
     ];
-    for (const [file, width] of files) await convert(file, { width, quality: 80 });
+    // V8 only optimizes a function after it has run for a while. For the code
+    // that takes the most time in common requests, one run isn't enough: that
+    // for JPEG files, for opaque pictures that get smaller, and for SVG files.
+    files.push([drawing, 128], [baseline, 180]);
+    for (let i = 0; i < 3; i++) files.push([baseline, 60], [screen, 180]);
+    for (const [file, width, format] of files) await convert(file, { width, quality: 80, format });
 }
