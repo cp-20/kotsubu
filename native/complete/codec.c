@@ -375,7 +375,7 @@ PROMISE(
 		remember_shown(s);
 	extern const uint8_t *vp8_step_of(int quality);
 	const int step = *vp8_step_of(config->quality);
-	pixels_still = min(31, step * STILL_PIXEL / 64);
+	pixels_still = step * STILL_PIXEL / 64 < 31 ? step * STILL_PIXEL / 64 : 31;
 	pixels_mean = step * STILL_MEAN / 16;
 	return 0;
 }

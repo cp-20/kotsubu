@@ -160,7 +160,7 @@ int pixels_still, pixels_mean;
 INLINE int
 looks_same(const vec *new, const vec *old)
 {
-	const vec most = SPLAT32(0x10101 * pixels_still);
+	const vec most = wasm_i32x4_splat(0x10101 * pixels_still);
 	vec over = wasm_i32x4_const(0, 0, 0, 0), sums = over;
 	for (int i = 0; i < 4; i++) {
 		over = wasm_v128_or(over, wasm_u8x16_sub_sat(wasm_v128_or(wasm_u8x16_sub_sat(new[i], old[i]), wasm_u8x16_sub_sat(old[i], new[i])), most));
@@ -168,7 +168,7 @@ looks_same(const vec *new, const vec *old)
 	}
 	sums = wasm_i8x16_shuffle(sums, sums, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
 	sums = wasm_i32x4_abs(wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_extadd_pairwise_i8x16(sums)));
-	return !wasm_v128_any_true(wasm_v128_or(over, wasm_i32x4_gt(sums, SPLAT32(pixels_mean))));
+	return !wasm_v128_any_true(wasm_v128_or(over, wasm_i32x4_gt(sums, wasm_i32x4_splat(pixels_mean))));
 }
 
 Rect
@@ -183,9 +183,10 @@ mark_update(uint8_t *src, int w, int h, Rect r, uint8_t *copy, uint16_t *marks)
 			const int n = w - x < 8 ? w - x : 8;
 			uint32_t new[16] = { 0 }, old[16] = { 0 };
 			vec a[4], b[4];
-			for (int k = 0; k < rows; k++) {
-				memcpy(new + 8 * k, from + (y + k) * w + x, 4 * n);
-				memcpy(old + 8 * k, to + (y + k) * w + x, 4 * n);
+			for (int i = 0; i < 16; i++) {
+				const int at = (y + (i / 8 < rows ? i / 8 : 0)) * w + x + (i % 8 < n ? i % 8 : n - 1);
+				new[i] = from[at];
+				old[i] = to[at];
 			}
 			for (int i = 0; i < 4; i++) {
 				a[i] = wasm_v128_load(new + 4 * i);
@@ -199,7 +200,7 @@ mark_update(uint8_t *src, int w, int h, Rect r, uint8_t *copy, uint16_t *marks)
 				}
 				memcpy(to + (y + k) * w + x, new + 8 * k, 4 * n);
 				const int i = 2 * k, equal = wasm_i32x4_bitmask(wasm_i32x4_eq(a[i], b[i])) | wasm_i32x4_bitmask(wasm_i32x4_eq(a[i + 1], b[i + 1])) << 4;
-				marks[(y + k) * words + (x >> 4)] |= (equal ^ 255) << (x & 8);
+				marks[(y + k) * words + (x >> 4)] |= ((equal ^ 255) & ((1 << n) - 1)) << (x & 8);
 			}
 		}
 	}
