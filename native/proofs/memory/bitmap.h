@@ -33,6 +33,9 @@ anything(bitmap_lane);
 	((f).most == 255 && !((f).shift & 7) && (byte_) == ((i) / 4) * (size) + (f).shift / 8) : (byte_) == 255)
 #define BMP_ORDER(fields, size, order, n) whichever(bitmap_lane, n, \
 	BMP_SHUFFLE((fields)[BMP_PART(bitmap_lane)], size, bitmap_lane, (order)[bitmap_lane]))
+#define BMP_BYTE(f, size) ((f).shift < 8 * (size) && !((f).shift & 7) && (f).most == 255 && \
+	(f).bits == 8 && (f).factor == 255 && (f).add == 127)
+#define BMP_LANE(f, size, i) (BMP_BYTE(f, size) || ((i) % 4 == 3 && BMP_FIELD(0, f)))
 
 /* A table of 256 colors. Everything behind the last entry is opaque black. */
 #define BMP_BGR(p) (0xff000000u | (p)[0] | ((uint32_t) (p)[1] << 8) | ((uint32_t) (p)[2] << 16))
@@ -44,7 +47,7 @@ static uint32_t
 bitmap_word(const uint8_t *p, int bytes)
 {
 	const uint32_t low = p[0] + 256u * p[1];
-	return bytes == 2 ? low : low + 65536u * (p[2] + 256u * p[3]);
+	return bytes == 2 ? low : low + 65536u * (p[2] + (bytes == 3 ? 0 : 256u * p[3]));
 }
 
 static void
@@ -93,7 +96,182 @@ bitmap_says_header(const uint8_t *data, size_t length, const Bitmap *b, int stat
 		__CPROVER_assert(BMP_FIELD(r, b->fields[0]) && BMP_FIELD(g, b->fields[1]) &&
 			BMP_FIELD(bl, b->fields[2]) && BMP_FIELD(a, b->fields[3]), "the fields give the levels of the four masks");
 		__CPROVER_assert(!b->bytes || BMP_ORDER(b->fields, depth / 8, b->order, 16), "the shuffle puts the bytes in BGRA order");
+		__CPROVER_assert(!b->bytes || whichever(bitmap_lane, 16,
+			BMP_LANE(b->fields[BMP_PART(bitmap_lane)], depth / 8, bitmap_lane)),
+			"the shuffle selects a whole byte of the pixel or an opaque alpha");
 	}
 	__CPROVER_assert(!status && b->w == w && b->h == h && b->depth == depth && b->start == start &&
 		b->up == !down && b->runs == (compression == 1 || compression == 2), "the reader accepts the bitmap with the right layout");
 }
+
+/* shifted() in BmpLevels.lean */
+static uint32_t
+bitmap_shifted(Field f, uint32_t v)
+{
+	const uint64_t part = v >> f.shift & f.most;
+	const uint64_t n = part * f.factor + f.add;
+	return (n + (n >> f.bits) + 1) >> f.bits;
+}
+
+/* Each call writes the next pixel (or four). The arguments in the checks
+ * are the very ones passed to the writers, evaluated just once. */
+#define BMP_INDEX(to, palette, value) do { \
+	uint32_t *const dest_ = (to); \
+	const Bitmap *const palette_ = (palette); \
+	const unsigned value_ = (value); \
+	const int bit_ = written * b->depth; \
+	const unsigned k_ = in[bit_ / 8] >> (8 - b->depth - bit_ % 8); \
+	__CPROVER_assert(b->depth <= 8 && written < b->w && dest_ == out + written && \
+		palette_ == b && value_ == k_ % (1u << b->depth), "the palette and index of the next pixel"); \
+	paint_index(dest_, palette_, value_); \
+	written++; \
+} while (0)
+
+#define BMP_FOUR(to, p, which, fill) do { \
+	uint32_t *const dest_ = (to); \
+	const uint8_t *const p_ = (p); \
+	const v128_t which_ = (which), fill_ = (fill); \
+	__CPROVER_assert(b->bytes && b->depth > 8 && written + 4 <= b->w && dest_ == out + written && \
+		p_ == in + written * (b->depth / 8), "the next four pixels"); \
+	__CPROVER_assert(whichever(bitmap_lane, 16, which_.b[bitmap_lane] == b->order[bitmap_lane] && \
+		fill_.b[bitmap_lane] == ((bitmap_lane % 4 == 3 && !b->fields[3].most) ? 255 : 0)), \
+		"the byte order and the opaque alpha of this layout"); \
+	paint_four(dest_, p_, which_, fill_); \
+	written += 4; \
+} while (0)
+
+#define BMP_SAME(f, g) ((f).most == (g).most && (f).shift == (g).shift && (f).bits == (g).bits && \
+	(f).factor == (g).factor && (f).add == (g).add)
+#define BMP_FIELDS(to, p, n, r, g, bl, a) do { \
+	uint32_t *const dest_ = (to); \
+	const uint8_t *const p_ = (p); \
+	const int n_ = (n); \
+	const Field r_ = (r), g_ = (g), bl_ = (bl), a_ = (a); \
+	__CPROVER_assert(b->depth > 8 && written < b->w && dest_ == out + written && \
+		n_ == b->depth / 8 && p_ == in + written * n_, "the next pixel word"); \
+	__CPROVER_assert(BMP_SAME(r_, b->fields[0]) && BMP_SAME(g_, b->fields[1]) && \
+		BMP_SAME(bl_, b->fields[2]) && BMP_SAME(a_, b->fields[3]), "the fields of this layout"); \
+	STORE_FIELDS(dest_, p_, n_, r_, g_, bl_, a_); \
+	written++; \
+} while (0)
+
+/* One step of runs(), naming a row by the offset of its leftmost
+ * pixel and keeping the index of just one place (-1 for black). Going above the top
+ * ends the picture. A last missing pad can put pos one past length. */
+anything(bitmap_pixel);
+enum { BMP_MORE, BMP_END, BMP_BAD };
+typedef struct {
+	uint64_t pos;
+	int x, row, status, index;
+} BitmapCursor;
+
+static BitmapCursor
+bitmap_step(const Bitmap *b, const uint8_t *data, size_t length, int watch, BitmapCursor s)
+{
+	const uint64_t i = s.pos;
+	if (i + 2 > length) {
+		s.status = s.row == 0 && s.x == b->w ? BMP_END : BMP_BAD;
+		return s;
+	}
+	const unsigned n = data[i], v = data[i + 1];
+	s.pos = i + 2;
+	if (!n && v <= 2) {
+		if (!v) {
+			s.row -= b->w;
+			s.x = 0;
+		} else if (v == 1) {
+			s.status = BMP_END;
+		} else if (i + 4 > length || s.x + data[i + 2] > b->w) {
+			s.status = BMP_BAD;
+		} else {
+			s.pos = i + 4;
+			s.x += data[i + 2];
+			s.row -= data[i + 3] * b->w;
+		}
+		return s;
+	}
+	const int four = b->depth == 4;
+	const unsigned used = n ? 0 : four ? (v + 1) / 2 : v;
+	if (i + 2 + used > length) {
+		s.status = BMP_BAD;
+		return s;
+	}
+	s.pos += used + used % 2;
+	const int end = s.x + (int) (n ? n : v), stop = end < b->w ? end : b->w;
+	if (s.row + s.x <= watch && watch < s.row + stop) {
+		const unsigned k = watch - (s.row + s.x);
+		const unsigned byte = data[n ? i + 1 : i + 2 + (four ? k / 2 : k)];
+		s.index = four ? (k % 2 == 0 ? byte / 16 : byte % 16) : byte;
+	}
+	s.x = stop;
+	return s;
+}
+
+/* Observe the actual calls, including the exact destination and palette. */
+#define BMP_BLACK(to) do { \
+	uint32_t *const where_ = (to); \
+	paint_black(where_); \
+	if (where_ == pixels + watch) painted = -1; \
+} while (0)
+#define BMP_PAINT(to, palette, value) do { \
+	uint32_t *const where_ = (to); \
+	const Bitmap *const palette_ = (palette); \
+	const unsigned k_ = (value); \
+	__CPROVER_assert(palette_ == b, "the palette for this run"); \
+	paint_index(where_, palette_, k_); \
+	if (where_ == pixels + watch) painted = k_; \
+} while (0)
+#define BMP_CURSOR (said.status == BMP_MORE && said.row == row && said.x == x && painted == said.index && \
+	(said.pos == at || (at == length && said.pos == (uint64_t) length + 1)))
+#define BMP_RUN_PREFIX (x == first + i && \
+	painted == (row + first <= watch && watch < row + x ? said.index : prior))
+
+static int
+bitmap_result(BitmapCursor s, int index, int status)
+{
+	__CPROVER_assert(s.status == BMP_BAD ? status == 422 :
+		(s.status == BMP_END || s.row < 0) && !status && index == s.index, "the final run has the right result");
+	return status;
+}
+#define BMP_RESULT(code) bitmap_result(said, painted, (code))
+
+/* A call writes one whole row, and its promise allows writing only that
+ * row. The two offsets advance only on a call, with its actual arguments.
+ * See walk_row in BmpRows.lean. Outside the public length limit only
+ * memory safety is required. */
+#define BMP_SIZE (((uint64_t) b->w * b->depth + 7) / 8)
+#define BMP_END_ROWS (b->up ? line < 0 : line > b->w * b->h - b->w)
+#define BMP_LINES (!b->runs && row == line && (length > 8388608 || at == pos))
+
+#define BMP_READ_ROW(layout, from, to) do { \
+	const Bitmap *const layout_ = (layout); \
+	const uint8_t *const from_ = (from); \
+	uint32_t *const to_ = (to); \
+	__CPROVER_assert(layout_ == b && line >= 0 && line <= b->w * b->h - b->w && to_ == pixels + line && \
+		(length > 8388608 || (pos + BMP_SIZE <= length && from_ == data + pos)), \
+		"read_row gets the layout, file bytes and output row for this line"); \
+	read_row(layout_, from_, to_); \
+	line += b->up ? -b->w : b->w; \
+	pos += (BMP_SIZE + 3) / 4 * 4; \
+} while (0)
+
+#define BMP_READ_RUNS(layout, from, size_, to, total) ({ \
+	const Bitmap *const layout_ = (layout); \
+	const uint8_t *const from_ = (from); \
+	const size_t n_ = (size_); \
+	uint32_t *const to_ = (to); \
+	const int count_ = (total); \
+	__CPROVER_assert(!ran && b->runs && layout_ == b && from_ == data && n_ == length && to_ == pixels && count_ == b->w * b->h, \
+		"read_runs gets exactly this file, layout and destination"); \
+	ran = 1; \
+	result = read_runs(layout_, from_, n_, to_, count_); \
+	result; \
+})
+
+#define BMP_PIXELS(code) ({ \
+	const int status_ = (code); \
+	__CPROVER_assert(b->runs ? ran && result == status_ : !ran && (length > 8388608 || \
+		(BMP_END_ROWS ? !status_ : status_ == 422 && pos + BMP_SIZE > length)), \
+		"all rows are present or one is short"); \
+	status_; \
+})

@@ -5,6 +5,8 @@
 #include "bytes.h"
 #ifdef CBMC
 #include "proofs/memory/bitmap.h"
+#else
+#define BMP_RESULT(code) (code)
 #endif
 
 enum { RGB, RLE8, RLE4, MASKS, JPEG, PNG, ALPHA_MASKS };
@@ -205,78 +207,206 @@ level(uint32_t v, Field f)
 	return (n + (n >> f.bits) + 1) >> f.bits;
 }
 
+#ifdef CBMC
+/* There is room for the natural numbers in shifted_level, and the four
+ * levels can be packed with shifts and OR without overlap. */
+void
+bitmap_level(uint32_t mask, uint32_t v, Field f)
+PROMISE(needs(BMP_FIELD(mask, f)) writes())
+{
+	const uint64_t n = (uint64_t) (v >> f.shift & f.most) * f.factor + f.add;
+	__CPROVER_assert(f.factor <= 255 * 585 && n < (1ull << 42), "both additions fit");
+	__CPROVER_assert(((n + (n >> f.bits) + 1) >> f.bits) <= 255, "the level fits in one byte");
+	__CPROVER_assert(level(v, f) == bitmap_shifted(f, v), "the level uses the expanded field");
+}
+
+/* With the order proved by bitmap_header, the shuffle and its constant
+ * alpha give the same level as a separate read of the pixel. */
+void
+bitmap_byte(const uint8_t *p, int size, int i, Field f, uint8_t pick)
+PROMISE(
+	needs(object(p, 16) && size >= 2 && size <= 4 && i >= 0 && i < 16)
+	needs(BMP_LANE(f, size, i) && BMP_SHUFFLE(f, size, i, pick))
+	writes()
+)
+{
+	const uint32_t v = bitmap_word(p + (i / 4) * size, size);
+	const int byte = pick < 16 ? p[pick] : 0;
+	const int fill = i % 4 == 3 && !f.most ? 255 : 0;
+	__CPROVER_assert(pick < 16 || pick == 255, "the relaxed shuffle has only one result");
+	__CPROVER_assert((byte | fill) == bitmap_shifted(f, v), "the byte gives the field level");
+}
+#endif
+
 /* The bytes of a row, without those which fill it up to a multiple of 4 */
 #define ROW_SIZE(b) (((size_t) (b)->w * (b)->depth + 7) / 8)
 
+/* The ways to write pixels. The proofs of the stores know only this
+ * part of the row. The loop proves which bytes they get, and in what order. */
+static inline void
+paint_index(uint32_t *to, const Bitmap *b, unsigned index)
+PROMISE(needs(object(to, sizeof(uint32_t)) && object(b, sizeof(Bitmap)) && index < 256) writes(*to))
+{
+	*to = b->table[index];
+#ifdef CBMC
+	__CPROVER_assert(*to == b->table[index], "the indexed pixel has the exact palette color");
+#endif
+}
+
+static inline void
+paint_four(uint32_t *to, const uint8_t *p, v128_t order, v128_t opaque)
+PROMISE(needs(object(to, 16) && object(p, 16)) writes(bytes(to, 16)))
+{
+	wasm_v128_store(to, wasm_v128_or(pick(wasm_v128_load(p), order), opaque));
+}
+
+static inline uint32_t
+field_pixel(const uint8_t *p, int size, Field red, Field green, Field blue, Field alpha)
+PROMISE(needs(size >= 2 && size <= 4 && object(p, size)) writes())
+{
+	const uint32_t v = size == 2 ? little16(p) : size == 3 ? little16(p) | p[2] << 16 : little32(p);
+	return level(v, blue) | level(v, green) << 8 | level(v, red) << 16 | level(v, alpha) << 24;
+}
+
+#define STORE_FIELDS(to, ...) (*(to) = field_pixel(__VA_ARGS__))
+
+#ifdef CBMC
+/* Start with the word that is splatted. In the CBMC model the halves and
+ * the bytes of an arbitrary vector needn't agree, see wasm_simd128.h.
+ * Proof: inline paint_four; values; bytewise */
+void
+bitmap_four(uint32_t *to, const uint8_t *p, v128_t order, uint32_t alpha)
+PROMISE(needs(object(to, 16) && object(p, 16)) writes(bytes(to, 16)))
+{
+	const v128_t opaque = wasm_u32x4_splat(alpha ? 0 : 0xff000000);
+	paint_four(to, p, order, opaque);
+	__CPROVER_assert(every(i, 16, ((const uint8_t *) to)[i] ==
+		((i % 4 == 3 && !alpha ? 255 : 0) | (order.b[i] < 16 ? p[order.b[i]] : 0))),
+		"each output byte is selected by the shuffle");
+}
+
+/* Proof: inline field_pixel */
+void
+bitmap_fields(const uint8_t *p, int size, Field red, Field green, Field blue, Field alpha)
+PROMISE(needs(size >= 2 && size <= 4 && object(p, size)) writes())
+{
+	const uint32_t v = bitmap_word(p, size);
+	uint32_t pixel;
+	STORE_FIELDS(&pixel, p, size, red, green, blue, alpha);
+	__CPROVER_assert(pixel == (bitmap_shifted(blue, v) | (bitmap_shifted(green, v) << 8) |
+		(bitmap_shifted(red, v) << 16) | (bitmap_shifted(alpha, v) << 24)), "four levels in BGRA order");
+}
+
+#define paint_index(...) BMP_INDEX(__VA_ARGS__)
+#define paint_four(...) BMP_FOUR(__VA_ARGS__)
+#define paint_fields(...) BMP_FIELDS(__VA_ARGS__)
+#else
+#define paint_fields(...) STORE_FIELDS(__VA_ARGS__)
+#endif
+
+/* Proof: values; bytewise */
 static void
 read_row(const Bitmap *b, const uint8_t *in, uint32_t *out)
 PROMISE(
 	needs(object(b, sizeof(Bitmap)) && BITMAP(b) && object(in, ROW_SIZE(b)) && object(out, sizeof(uint32_t) * b->w))
-	writes(whole(out))
+	writes(bytes(out, sizeof(uint32_t) * b->w))
 )
 {
+#ifdef CBMC
+	int written = 0;
+#endif
 	const int depth = b->depth, w = b->w, size = depth >> 3;
 	int x = 0;
 	if (depth <= 8) {
 		for (; x < w; x++)
-		COUNTS(x, w, whole(out))
+		LOOP(writes(x, bytes(out, sizeof(uint32_t) * w), written) keeps(x >= 0 && x <= w && x == written) lessens(w - x))
 		{
 			const int bit = x * depth, index = in[bit >> 3] >> (8 - depth - (bit & 7)) & ((1 << depth) - 1);
-			out[x] = b->table[index];
+			paint_index(out + x, b, index);
 		}
+#ifdef CBMC
+		__CPROVER_assert(written == b->w, "the palette filled the row");
+#endif
 		return;
 	}
 	const Field red = b->fields[0], green = b->fields[1], blue = b->fields[2], alpha = b->fields[3];
 	if (b->bytes) {
 		const v128_t order = wasm_v128_load(b->order), opaque = wasm_u32x4_splat(alpha.most ? 0 : 0xff000000);
 		for (; (w - x) * size >= 16; x += 4)
-		LOOP(writes(x, whole(out)) keeps(x >= 0 && x <= w) lessens(w - x))
-			wasm_v128_store(out + x, wasm_v128_or(pick(wasm_v128_load(in + x * size), order), opaque));
+		LOOP(writes(x, bytes(out, sizeof(uint32_t) * w), written) keeps(x >= 0 && x <= w && x == written) lessens(w - x))
+			paint_four(out + x, in + x * size, order, opaque);
 	}
 	for (; x < w; x++)
-	COUNTS(x, w, whole(out))
-	{
-		const uint8_t *const p = in + x * size;
-		const uint32_t v = size == 2 ? little16(p) : size == 3 ? little16(p) | p[2] << 16 : little32(p);
-		out[x] = level(v, blue) | level(v, green) << 8 | level(v, red) << 16 | level(v, alpha) << 24;
-	}
+	LOOP(writes(x, bytes(out, sizeof(uint32_t) * w), written) keeps(x >= 0 && x <= w && x == written) lessens(w - x))
+		paint_fields(out + x, in + x * size, size, red, green, blue, alpha);
+#ifdef CBMC
+	__CPROVER_assert(written == b->w, "the channels filled the row");
+#endif
 }
+#undef paint_index
+#undef paint_four
+#undef paint_fields
+
+static inline void
+paint_black(uint32_t *to)
+PROMISE(needs(object(to, sizeof(uint32_t))) writes(*to) gives(*to == 0xff000000))
+{
+	*to = 0xff000000;
+}
+
+#ifdef CBMC
+#define paint_black(...) BMP_BLACK(__VA_ARGS__)
+#define paint_index(...) BMP_PAINT(__VA_ARGS__)
+#endif
 
 /* Rows of runs, from the bottom to the top. Pixels without a value are black. */
 static int
-read_runs(const Bitmap *b, const uint8_t *data, size_t length, uint32_t *pixels)
+read_runs(const Bitmap *b, const uint8_t *data, size_t length, uint32_t *pixels, int count)
 PROMISE(
-	needs(object(b, sizeof(Bitmap)) && BITMAP(b) && object(data, length) && object(pixels, sizeof(uint32_t) * (b->w * b->h)))
+	needs(object(b, sizeof(Bitmap)) && b->w >= 1 && b->w <= 8192 && count >= b->w && count <= MOST_BITMAP)
+	needs(object(data, length) && object(pixels, sizeof(uint32_t) * count))
 	writes(whole(pixels))
 )
 {
-	const int count = b->w * b->h, four = b->depth == 4;
+	const int four = b->depth == 4;
+#ifdef CBMC
+	const int watch = bitmap_pixel >= 0 && bitmap_pixel < count ? bitmap_pixel : 0;
+	int painted = -2;
+	BitmapCursor said = { .pos = b->start, .row = count - b->w, .index = -1 };
+#endif
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(pixels))
-		pixels[i] = 0xff000000;
+	LOOP(writes(i, whole(pixels), painted) keeps(i >= 0 && i <= count && (i <= watch || painted == said.index)) lessens(count - i))
+		paint_black(pixels + i);
 	size_t at = b->start;
 	/* The next pixel, and the first one of its row */
 	int x = 0, row = count - b->w;
 	while (row >= 0)
 	LOOP(
-		writes(at, x, row, whole(pixels))
+		writes(at, x, row, whole(pixels), said, painted)
 		keeps(at >= b->start && x >= 0 && x <= b->w && row <= count - b->w)
+		keeps(BMP_CURSOR)
 		lessens(length - at)
 	)
 	{
+#ifdef CBMC
+		const int first = x;
+		const int prior = said.index;
+		said = bitmap_step(b, data, length, watch, said);
+#endif
 		if (at > length || length - at < 2)
-			return row || x < b->w ? 422 : 0;
+			return BMP_RESULT(row || x < b->w ? 422 : 0);
 		const int n = data[at], v = data[at + 1];
 		at += 2;
 		if (n) {
 			/* One color, or two that take turns */
 			for (int i = 0; i < n && x < b->w; i++, x++)
 			LOOP(
-				writes(i, x, whole(pixels))
+				writes(i, x, whole(pixels), painted)
 				keeps(i >= 0 && i <= n && x >= 0 && x <= b->w)
+				keeps(BMP_RUN_PREFIX)
 				lessens(n - i)
 			)
-				pixels[row + x] = b->table[!four ? v : i & 1 ? v & 15 : v >> 4];
+				paint_index(pixels + row + x, b, !four ? v : i & 1 ? v & 15 : v >> 4);
 		} else if (v == 0) {
 			x = 0;
 			row -= b->w;
@@ -284,54 +414,69 @@ PROMISE(
 			break;
 		} else if (v == 2) {
 			if (length - at < 2)
-				return 422;
+				return BMP_RESULT(422);
 			x += data[at];
 			row -= data[at + 1] * b->w;
 			at += 2;
 			if (x > b->w)
-				return 422;
+				return BMP_RESULT(422);
 		} else {
 			/* So many different pixels, in a multiple of two bytes */
 			const size_t bytes = four ? (v + 1) / 2 : v;
 			if (length - at < bytes)
-				return 422;
+				return BMP_RESULT(422);
 			for (int i = 0; i < v && x < b->w; i++, x++)
 			LOOP(
-				writes(i, x, whole(pixels))
+				writes(i, x, whole(pixels), painted)
 				keeps(i >= 0 && i <= v && x >= 0 && x <= b->w)
+				keeps(BMP_RUN_PREFIX)
 				lessens(v - i)
 			)
 			{
 				const int p = data[at + (four ? i >> 1 : i)];
-				pixels[row + x] = b->table[!four ? p : i & 1 ? p & 15 : p >> 4];
+				paint_index(pixels + row + x, b, !four ? p : i & 1 ? p & 15 : p >> 4);
 			}
 			at += bytes;
 			at += bytes & 1 && at < length;
 		}
 	}
-	return 0;
+	return BMP_RESULT(0);
 }
+#undef paint_black
+#undef paint_index
+
+#ifdef CBMC
+#define read_row(...) BMP_READ_ROW(__VA_ARGS__)
+#define read_runs(...) BMP_READ_RUNS(__VA_ARGS__)
+#else
+#define BMP_PIXELS(code) (code)
+#endif
 
 int
 read_bitmap_pixels(const Bitmap *b, const uint8_t *data, size_t length, uint32_t *pixels)
 {
+#ifdef CBMC
+	int line = b->up ? b->w * b->h - b->w : 0, ran = 0, result = 0;
+	uint64_t pos = b->start;
+#endif
 	if (b->runs)
-		return read_runs(b, data, length, pixels);
+		return BMP_PIXELS(read_runs(b, data, length, pixels, b->w * b->h));
 	const size_t size = ROW_SIZE(b), stride = (size + 3) & ~(size_t) 3;
 	const int last = b->w * b->h - b->w;
 	size_t at = b->start;
 	for (int row = b->up ? last : 0; row >= 0 && row <= last; row += b->up ? -b->w : b->w)
 	LOOP(
-		writes(row, at, whole(pixels))
+		writes(row, at, line, pos, whole(pixels))
 		keeps(row >= -b->w && row <= last + b->w)
+		keeps(BMP_LINES && (b->up ? line <= last : line >= 0))
 		lessens(b->up ? row + b->w : last + b->w - row)
 	)
 	{
 		/* The last row may end early. */
 		if (at > length || length - at < size)
-			return 422;
+			return BMP_PIXELS(422);
 		read_row(b, data + at, pixels + row);
 		at += stride;
 	}
-	return 0;
+	return BMP_PIXELS(0);
 }
