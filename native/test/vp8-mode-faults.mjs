@@ -1,5 +1,6 @@
 // Show that the VP8 promises refuse wrong arguments, decoder states and answers.
-// Run this like proofs/memory/prove.mjs, with --jobs, --memory, --limit or --shard 1/4.
+// Run this like proofs/memory/prove.mjs, with --jobs, --memory, --limit or --shard 1/4. With --places, it
+// only looks whether each mistake is in its function, which takes no time.
 // Each change is in a temporary copy and has to fail at the promised result, an
 // invariant, an argument of a call, or a particular check of the second program.
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { parseArgs } from "node:util";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     jobs: { type: "string" }, memory: { type: "string", default: "6" }, limit: { type: "string", default: "900" },
-    shard: { type: "string", default: "1/1" },
+    shard: { type: "string", default: "1/1" }, places: { type: "boolean" },
 } });
 const [part, count] = values.shard.split("/").map(Number);
 assert.match(values.shard, /^[1-9]\d*\/[1-9]\d*$/);
@@ -21,7 +22,7 @@ const needs = name => name + "() is called, but this needs() isn't true";
 const faults = [
     ["vp8_start_partition", "*b = start_bools(data, at, end);", "*b = start_bools(data, at, end); b->missing = 0;", gives, "modes.c"],
     ["vp8_checked_decision", "b->missing |= !(b->value << 8);\n\treturn any_bool(b, chance);",
-        "b->missing |= !(b->value << 8);\n\treturn any_bool(b, chance ^ 1);", "one fill and one decision with this probability", "bools.h"],
+        "b->missing |= !(b->value << 8);\n\treturn any_bool(b, chance ^ 1);", "one fill and one decision with this probability", "bools.h", "checked_bool"],
     ["next_bool", "return VP8_CHECKED(b, chance);", "return VP8_CHECKED(b, chance ^ 1);", gives, "bools.h"],
     ["next_bits", "2 * value + next_bool(b, 128)", "2 * value + next_bool(b, 129)", number, "bools.h"],
     ["next_signed", "return negative ? -value : value;", "return negative ? value : -value;", gives, "bools.h"],
@@ -43,11 +44,11 @@ const faults = [
     ["read_chances", "vp8_update_probs[kind][band][context]", "vp8_update_probs[kind][band][0]", needs("read_changes")],
     ["open_parts", "start_bools(data, at, at + part)", "start_bools(data, at, at)", keeps],
     ["read_header", "d->has_skips ? next_bits(b, 8)", "d->has_skips ? next_bits(b, 7)", number],
-    ["vp8_open", "first_part(data, size, w, h)", "first_part(size <= sizeof(*d) ? (const uint8_t *) d : data, size, w, h)", needs("first_part")],
-    ["vp8_open", "first_part(data, size, w, h)", "first_part(data, size - (size != 0), w, h)", needs("first_part")],
-    ["vp8_open", "first_part(data, size, w, h)", "first_part(data, size, h, w)", needs("first_part")],
-    ["vp8_open", "start_bools(data, 10, 10 + first)", "start_bools(data, 9, 10 + first)", "the first partition starts after the tag"],
-    ["vp8_open", "MAKE(&d->tables[i], d->chances[i],", "MAKE(&d->tables[i], d->chances[0],", "one table for each kind"],
+    ["open_picture", "first_part(data, size, w, h)", "first_part(size <= sizeof(*d) ? (const uint8_t *) d : data, size, w, h)", needs("first_part")],
+    ["open_picture", "first_part(data, size, w, h)", "first_part(data, size - (size != 0), w, h)", needs("first_part")],
+    ["open_picture", "first_part(data, size, w, h)", "first_part(data, size, h, w)", needs("first_part")],
+    ["open_picture", "start_bools(data, 10, 10 + first)", "start_bools(data, 9, 10 + first)", "the first partition starts after the tag"],
+    ["open_picture", "MAKE(&d->tables[i], d->chances[i],", "MAKE(&d->tables[i], d->chances[0],", "one table for each kind"],
     ["read_chances", "vp8_token_probs[kind][band][context]", "vp8_token_probs[kind][0][context]", needs("read_changes")],
     ["read_modes", "d->modes.range = b.range;", "d->modes.range = 255;", gives],
     ["next_modes", "NEXT(d->skip_chance)", "NEXT(d->skip_chance ^ 1)", number],
@@ -60,9 +61,16 @@ const faults = [
     ["get_memory", "if (d->bytes < FEW_BYTES)\n\t\treturn 1;", "if (d->bytes < FEW_BYTES)\n\t\treturn 0;", gives],
     ["read_header", "if (!open_parts(d))", "if (open_parts(d))", gives],
     ["open_parts", "const uint8_t *const s = data + sizes + 3 * i;", "const uint8_t *const s = data + sizes;", keeps],
-    ["vp8_open", "d->kept = ((kept < h ? kept : h) + 15) / 16;", "d->kept = (h + 15) / 16;", gives],
+    ["open_picture", "d->kept = ((kept < h ? kept : h) + 15) / 16;", "d->kept = (h + 15) / 16;", gives],
     ["start_border", "memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));", "d->above[x].modes[1] = 1;", gives],
-].map(([name, from, to, failure, file = "decoder.c"]) => ({ name, from, to, failure, file }));
+].map(([name, from, to, failure, file = "decoder.c", inside = name]) => ({ name, from, to, failure, file, inside }));
+
+// If a function is divided, its mistakes have to move with the code. `inside` is one that it calls, if that has no promise.
+for (const { from, file, inside } of faults) {
+    const source = readFileSync(join(import.meta.dirname, "../vp8", file), "utf8"), start = source.search(new RegExp(`^${inside}\\(`, "m")), body = source.slice(start, source.indexOf("\n}\n", start));
+    assert.ok(start >= 0 && body.includes(from), `${from.replace(/\s+/g, " ")} isn't in ${inside}() of ${file}`);
+}
+if (values.places) process.exit(0);
 
 const selected = faults.filter(f => !positionals.length || positionals.includes(f.name)).filter((_, i) => i % count === part - 1);
 for (const name of positionals) assert.ok(faults.some(f => f.name === name), "no mutation for " + name);
