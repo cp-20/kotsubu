@@ -67,7 +67,7 @@ enum { GROUP = 64 };                   /* the most at a time */
  * how much the index of the next coefficient grows, and in the upper quarters
  * coefficients 2, 1 and 4. */
 enum {
-	FEW_BITS = 12, FEW_DC_BITS = 10,
+	FEW_BITS = 12, FEW_DC_BITS = 9,
 	FEW_TABLE = 1 << FEW_BITS,
 	AT_NEXT = 12,                  /* the index of the next coefficient, less one */
 	FEW_DONE = 63,                 /* instead of the bits to drop: nothing else matters */

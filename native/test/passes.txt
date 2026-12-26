@@ -376,8 +376,6 @@ jpeg-lanes.h
     lanes_ready 2: 65536
     lanes_split 1: 65536
     lanes_split 2: 65536
-    lanes_start 1: 65536
-    lanes_start 2: 65536
     lanes_turn 1: 65536
     lanes_turn 2: 65536
     part_changes 1: 65536

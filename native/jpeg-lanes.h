@@ -524,12 +524,12 @@ seen_in(uint64_t w)
 }
 
 /* A number for a list. Without a sum, its upper quarter has the next bits, which are
- * those of a first coefficient, multiplied by the size of an entry. */
-enum { AT_SEEN = 48, ENTRY_SHIFT = 2 };
+ * those of a first coefficient. */
+enum { AT_SEEN = 48 };
 INLINE uint64_t
 listed(uint64_t x)
 {
-	return lanes.values ? x : x | (uint64_t) seen_in(lane_word(place_of(x))) << (AT_SEEN + ENTRY_SHIFT);
+	return lanes.values ? x : x | (uint64_t) seen_in(lane_word(place_of(x))) << AT_SEEN;
 }
 
 /* Where a lookup writes its values. They end with the one of the next
@@ -758,11 +758,18 @@ wide_rounds(int round)
  * without them. All lanes have to go on side by side, too: the processor can't
  * wait for more than one of them. */
 /* the word of a lane, with its next bit at AHEAD */
-#define LANE_WORD GET "%[x]\ni64.const %[place]\ni64.shr_u\ni32.wrap_i64\n" TEE "%[k]\ni32.const 3\ni32.shr_u\n" \
+#define WIDE_WORD GET "%[x]\ni64.const %[place]\ni64.shr_u\ni32.wrap_i64\n" TEE "%[k]\ni32.const 3\ni32.shr_u\n" \
 	"i64.load %[data]:p2align=0\n" GET "%[k]\ni32.const 7\ni32.and\ni64.extend_i32_u\ni64.rotr\n" SET "%[w]\n"
 /* Where the entry for the next lookup is in its table. V8 needs one more
  * instruction if a number has 32 bits before the others are gone. */
-#define LANE_SEEN GET "%[w]\ni64.const %[down]\ni64.shr_u\ni64.const %[window]\ni64.and\ni32.wrap_i64\n"
+#define WIDE_SEEN GET "%[w]\ni64.const %[down]\ni64.shr_u\ni64.const %[window]\ni64.and\ni32.wrap_i64\n"
+/* The same with narrow tables. Each lookup waits for the one before, so what counts is how
+ * many instructions are in a row. The next bit is the highest one of the word here. So its
+ * next bits need no mask, and only a multiplication by the size of an entry. The eight bits
+ * in front of it would come to the end of the word, so they are removed. */
+#define NARROW_WORD GET "%[x]\ni64.const %[address]\ni64.shr_u\ni32.wrap_i64\ni64.load %[data]:p2align=0\n" \
+	GET "%[x]\ni64.const %[place]\ni64.shr_u\ni64.const -8\ni64.or\ni64.rotr\ni64.const -256\ni64.and\n" SET "%[w]\n"
+#define NARROW_SEEN GET "%[w]\ni64.const %[down]\ni64.shr_u\ni32.wrap_i64\n"
 /* the tables for the first lookup of a round and for the others */
 #define LANE_FIRST GET "%[t]\ni32.wrap_i64\n"
 #define LANE_THEN GET "%[then]\n"
@@ -774,25 +781,26 @@ wide_rounds(int round)
 #define LANE_MASK GET "%[x]\n" GET "%[k]\ni64.load %[masks]\ni64.or\n" SET "%[x]\n"
 
 /* A step also has the shift for the word. */
-#define NARROW_LOOK(table) table "i32.add\ni64.load32_u 0\n" SET "%[e]\n" GET "%[x]\n" GET "%[e]\ni64.sub\n" SET "%[x]\n"
+#define NARROW_LOOK(table) "i32.const 2\ni32.shl\n" table "i32.add\ni64.load32_u 0\n" SET "%[e]\n" GET "%[x]\n" GET "%[e]\ni64.sub\n" SET "%[x]\n"
 #define NARROW_DROP GET "%[w]\n" GET "%[e]\ni64.shl\n" SET "%[w]\n"
 /* The start of a round, up to the first lookup. The next word doesn't have to wait
  * for the mask, because that doesn't change the place. list: how the number goes
  * there with the next bits behind it, see listed() */
-#define NARROW_BEGINS(list) LANE_WORD LANE_SEEN SET "%[seen]\n" LANE_INDEX LANE_TABLES LANE_MASK \
+#define NARROW_BEGINS(list) NARROW_WORD NARROW_SEEN SET "%[seen]\n" LANE_INDEX LANE_TABLES LANE_MASK \
 	"i32.const 0\n" GET "%[x]\ni64.store %[before]\n" list GET "%[seen]\n" NARROW_LOOK(LANE_FIRST) NARROW_DROP LANE_OTHERS
 #define NARROW_LISTED GET "%[k]\n" GET "%[to]\ni32.add\n" TEE "%[k]\n" GET "%[x]\ni64.store 0\n" GET "%[k]\n" GET "%[seen]\ni32.store16 6\n"
 
 /* The values belong in front of the last ones. The upper half of the step has the
  * shift. */
-#define WIDE_LOOK(table) LANE_SEEN table "i32.add\n" SET "%[k]\n" \
+#define WIDE_LOOK(table) WIDE_SEEN table "i32.add\n" SET "%[k]\n" \
 	GET "%[x]\ni32.wrap_i64\ni32.const %[in_slot]\ni32.and\n" GET "%[slot]\ni32.add\n" \
 	GET "%[k]\nv128.load 0:p2align=0\nv128.store64_lane 0:p2align=0, 0\n" \
 	GET "%[x]\n" GET "%[k]\ni64.load 8\ni64.sub\n" SET "%[x]\n"
 #define WIDE_DROP GET "%[w]\n" GET "%[k]\ni64.load32_u 12\ni64.shl\n" SET "%[w]\n"
 
 #define LANE_CONSTANTS [most] "i"(255 << 3), [tables] "i"(lane_tables), [masks] "i"(lane_masks), [data] "i"(lane_bytes)
-#define NARROW_CONSTANTS [place] "i"(AT_PLACE), [down] "i"(AHEAD + 1 - WINDOW - 2), [window] "i"(((1 << WINDOW) - 1) << 2), \
+FITS(1 + 8 + 2 * MOST_SHIFT + WINDOW, 65);
+#define NARROW_CONSTANTS [place] "i"(AT_PLACE), [address] "i"(AT_PLACE + 3), [down] "i"(64 - WINDOW), \
 	[index] "i"(AT_BLOCK - 3), LANE_CONSTANTS
 #define WIDE_CONSTANTS [place] "i"(WIDE_PLACE), [down] "i"(AHEAD + 1 - WINDOW - 4), [window] "i"(((1 << WINDOW) - 1) << 4), \
 	[index] "i"(AT_BLOCK - AT_LEFT - 3), [in_slot] "i"(IN_SLOT), LANE_CONSTANTS
@@ -814,10 +822,10 @@ narrow_rounds(int round)
 	}
 	do {
 		EACH_LANE()
-			__asm__ volatile(LANE_SEEN NARROW_LOOK(LANE_THEN) NARROW_DROP
+			__asm__ volatile(NARROW_SEEN NARROW_LOOK(LANE_THEN) NARROW_DROP
 				: [x] "+r"(x[i]), [w] "+r"(w[i]), [e] "=&r"(e) : [then] "r"(then[i]), NARROW_CONSTANTS);
 		EACH_LANE()
-			__asm__ volatile(LANE_SEEN NARROW_LOOK(LANE_THEN)
+			__asm__ volatile(NARROW_SEEN NARROW_LOOK(LANE_THEN)
 				: [x] "+r"(x[i]), [e] "=&r"(e) : [w] "r"(w[i]), [then] "r"(then[i]), NARROW_CONSTANTS);
 		uint32_t open = OPEN << AT_LEFT;
 		EACH_LANE()
@@ -852,7 +860,7 @@ wide_rounds(int round)
 	do {
 		EACH_LANE() {
 			lane_before[i] = x[i];
-			__asm__ volatile(LANE_WORD : [w] "=r"(w[i]), [k] "=&r"(k) : [x] "r"(x[i]), WIDE_CONSTANTS);
+			__asm__ volatile(WIDE_WORD : [w] "=r"(w[i]), [k] "=&r"(k) : [x] "r"(x[i]), WIDE_CONSTANTS);
 		}
 		EACH_LANE()
 			__asm__ volatile(WIDE_LOOK(LANE_FIRST) WIDE_DROP LANE_OTHERS
@@ -1657,7 +1665,7 @@ PROMISE(
 	writes(whole(out))
 )
 {
-#define CHANGE(k) out[i + (k)] = changes[list[i + (k)] >> (AT_SEEN + ENTRY_SHIFT) & (TABLE - 1)]
+#define CHANGE(k) out[i + (k)] = changes[list[i + (k)] >> AT_SEEN & (TABLE - 1)]
 	uint32_t i = part;
 	for (; i + 3 * parts < n; i += 4 * parts)
 	LOOP(writes(i, whole(out)) keeps(i <= n + parts) lessens(n + 4 * parts - i))

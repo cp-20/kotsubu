@@ -35,7 +35,7 @@ enum {
 	LANES = 4,
 	ROUNDS = 48,                   /* in a turn. A block's number has to stay below 64. */
 	WINDOW = 12,                   /* the bits that a lookup sees */
-	AHEAD = 56,
+	AHEAD = 55,
 	MOST_SHIFT = 22,               /* a lookup drops up to as many, except at the end of a round */
 	LATER = 8,
 	SHOWN = 8,                     /* coefficients of a lookup that can have values */

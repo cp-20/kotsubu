@@ -983,7 +983,7 @@ proof("JPEG", [...range(1, 16).map(size => [size, 0, 0, 100 - size, size % 8]), 
         };
         for (const m of execute(prepare)) {
             // The data is inverted, and goes from high bits to low ones.
-            const bits = many(size, i => place + size + 56 - i).map(i => Extract(i % 8, i % 8, m.data[i >> 3]).not()), raw = ZeroExt(32 - size, size > 1 ? Concat(bits) : bits[0]);
+            const bits = many(size, i => place + size + 55 - i).map(i => Extract(i % 8, i % 8, m.data[i >> 3]).not()), raw = ZeroExt(32 - size, size > 1 ? Concat(bits) : bits[0]);
             const value = If(raw.lt(2 ** (size - 1)), raw.sub(2 ** size - 1), raw);
             // Nobody needs the values behind the last coefficient that matters. Their sizes only have to be gone where a value can be.
             const isLarge = left < 64 ? BoolVal(false) : Not(within(value, -128, 127)), isFar = distance && left + 8 < 64;
@@ -1019,14 +1019,14 @@ proof("JPEG", [[]], function* jpeg_code_length(execute) {
 // them, the other changes are odd, so that it's known which ones the code finds.
 // Nothing changes without any code of the table, or if a code has a size above 11, which doesn't exist (table F.1).
 const DATA_ROOM = 65536, CODES = [[2, 0b00, 0], [3, 0b010, 5], [3, 0b011, 1], [9, 0b100000000, 11], [16, 0b1000000010000000, 7], [16, 0b1000000010000001, 12]];
-proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [9, [8]]], relies("jpeg-lanes.h", "DATA_ROOM = 1 << 16,"), function* jpeg_changes(execute, n, strange) {
+proof("JPEG", [[1, []], [8, []], [13, []], [3, [1, 5]], [9, [8]]], relies("jpeg-lanes.h", "DATA_ROOM = 1 << 16,"), relies("jpeg-steps.h", "AHEAD = 55,"), function* jpeg_changes(execute, n, strange) {
     const all = upTo(n, 8) + n + 8, starts = many(all, i => 100 + 37 * i);
     const prepare = m => {
         const isOdd = strange.length > 0;
         m.changes = many(all - 1, i => strange.includes(i) ? BitVecVal(0x8000, 16) : isOdd ? Concat(m.unknown(`change${i}`, 15), BitVecVal(1, 1)) : m.unknown(`change${i}`, 16));
         m.assumed = isOdd ? [] : m.changes.map(x => x.ne(0x8000));
         const first = m.unknown("first", 16), sums = many(all, i => m.changes.slice(0, i).reduce((sum, x) => sum.add(x), first));
-        const placeOf = start => DATA_ROOM * 8 - 1 - 56 - start;
+        const placeOf = start => DATA_ROOM * 8 - 1 - 55 - start;
         m.write(ABOVE, sums.map((sum, i) => Concat(BitVecVal(placeOf(starts[i]), 19), m.unknown(`room${i}`, 13), sum, m.unknown(`kind${i}`, 3), BitVecVal(i % 6, 6), m.unknown(`left${i}`, 7))), 64);
         const counts = many(16, i => CODES.filter(([bits]) => bits === i + 1).length);
         m.write(IN, counts.map(byte));
