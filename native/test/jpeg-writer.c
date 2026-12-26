@@ -383,21 +383,23 @@ typedef struct {
 	jpeg_scan_info scans[16];
 	int count;
 	long means, others, kept;
-	size_t zeros;                  /* behind bytes of 255 in the data. Their number is a coincidence. */
-	int limited;                   /* Does a code have 16 bits? */
 	int corrections;               /* scans of last bits */
+	size_t bytes[2];               /* of the other scans, and of these: see script_of() */
+	int limited;                   /* Does a code have 16 bits? */
 } Script;
 static long shared_means, shared_others, kept_codes;
 
+/* All codes in front of a scan count as one segment, as in our files. Zeros behind bytes of 255 in the data don't count,
+ * because their number is a coincidence. */
 static Script
 script_of(const uint8_t *file)
 {
 	Script s = { 0 };
-	int fresh = 0;
+	size_t fresh = 0;
 	for (size_t at = 2; file[at + 1] != 0xd9;) {
 		const uint8_t *const p = file + at + 4;
 		if (file[at + 1] == 0xc4) {
-			fresh = 1;
+			fresh += (fresh ? 0 : 4) + (file[at + 2] << 8 | file[at + 3]) - 2;
 			for (const uint8_t *table = p, *const end = p + (file[at + 2] << 8 | file[at + 3]) - 2; table < end;) {
 				int symbols = 0;
 				for (int i = 1; i <= 16; i++)
@@ -407,6 +409,7 @@ script_of(const uint8_t *file)
 			}
 		}
 		const int is_scan = file[at + 1] == 0xda;
+		const size_t head = at;
 		at += 2 + (file[at + 2] << 8 | file[at + 3]);
 		if (!is_scan)
 			continue;
@@ -420,23 +423,19 @@ script_of(const uint8_t *file)
 		s.others += p[0] == 3 && end[1] && !(p[4] & 15);
 		s.kept += !fresh;
 		s.corrections += scan->Ah > 0;
-		fresh = 0;
+		size_t zeros = 0;
 		for (; file[at] != 255 || !file[at + 1]; at++)
-			s.zeros += file[at] == 255;
+			zeros += file[at] == 255;
+		s.bytes[scan->Ah > 0] += fresh + (at - head) - zeros;
+		fresh = 0;
 	}
 	return s;
 }
 
-/* The size of the file that libjpeg makes from the same levels and scans, without these zeros. It finds the best
- * codes, for colors either their own or the same as for brightness.
- * Some bytes more are fine:
- * - If a code has 16 bits. T.81 shortens longer ones in a way that isn't always the best, so what comes out depends on
- *   the order of equal numbers.
- * - In scans of last bits. There, a run of blocks without new levels ends with each row and after some blocks, and the
- *   next one takes about 4 bits. In libjpeg, it goes on.
- * - One for a code of two scans, since each of them ends with a whole byte. */
-static size_t
-usual_size(const uint8_t *file, size_t size, const Script *script, int one_for_means, int one_for_others)
+/* The scans that libjpeg makes from the same levels. It finds the best codes, for colors either their own or the same as
+ * for brightness. */
+static Script
+usual_script(const uint8_t *file, size_t size, const Script *script, int one_for_means, int one_for_others)
 {
 	struct jpeg_error_mgr errors;
 	struct jpeg_decompress_struct from;
@@ -448,7 +447,6 @@ usual_size(const uint8_t *file, size_t size, const Script *script, int one_for_m
 	jpeg_create_compress(&to);
 	jpeg_mem_src(&from, file, size);
 	jpeg_read_header(&from, TRUE);
-	const int places = (from.image_height + 7) / 8 * ((from.image_width + 255) / 256);
 	jvirt_barray_ptr *const levels = jpeg_read_coefficients(&from);
 	jpeg_copy_critical_parameters(&from, &to);
 	to.optimize_coding = TRUE;
@@ -464,13 +462,17 @@ usual_size(const uint8_t *file, size_t size, const Script *script, int one_for_m
 	jpeg_finish_decompress(&from);
 	jpeg_destroy_compress(&to);
 	jpeg_destroy_decompress(&from);
-	const Script theirs = script_of(made), ours = script_of(file);
+	const Script theirs = script_of(made);
 	free(made);
-	/* The writer looks at up to 32 blocks at once. */
-	const int cuts = ours.corrections * places;
-	return length - theirs.zeros + ours.kept + (cuts + 1) / 2 + (theirs.limited || ours.limited ? 1 + length / 1000 : 0);
+	return theirs;
 }
 
+/* Our scans never take more bytes than those of libjpeg, except for a few in these cases:
+ * - If a code has 16 bits. T.81 shortens longer ones in a way that isn't always the best, so what comes out depends on
+ *   the order of equal numbers.
+ * - In scans of last bits. There, a run of blocks without new levels ends with each row and after 32 blocks. In libjpeg,
+ *   it goes on.
+ * - One for a code of two scans, since each of them ends with a whole byte. */
 static const char *
 check_codes(const uint8_t *file, size_t size, const JpegSettings *s)
 {
@@ -480,13 +482,18 @@ check_codes(const uint8_t *file, size_t size, const JpegSettings *s)
 	kept_codes += script.kept;
 	if (s->profile_size)
 		return NULL;
-	for (int i = 0; i < 4; i++)
-		if (size - script.zeros > usual_size(file, size, &script, i & 1, i >> 1)) {
-			static char text[120];
-			snprintf(text, sizeof(text), "%zu bytes, but libjpeg needs %zu with %s", size - script.zeros, usual_size(file, size, &script, i & 1, i >> 1),
-				i == 3 ? "one code for everything" : i == 2 ? "one code for other levels" : i ? "one code for means" : "codes for colors");
+	const int cuts = script.corrections * ((s->height + 7) / 8) * ((s->width + 255) / 256);
+	for (int i = 0; i < 8; i++) {
+		const int last = i >> 2;
+		const Script usual = usual_script(file, size, &script, i & 1, i >> 1 & 1);
+		const size_t more = (last ? cuts : script.kept) + (script.limited || usual.limited ? 1 + usual.bytes[last] / 1000 : 0);
+		if (script.bytes[last] > usual.bytes[last] + more) {
+			static char text[160];
+			snprintf(text, sizeof(text), "%zu bytes in scans%s, but libjpeg needs %zu with %s", script.bytes[last], last ? " of last bits" : "", usual.bytes[last],
+				i % 4 == 3 ? "one code for everything" : i % 4 == 2 ? "one code for other levels" : i % 4 ? "one code for means" : "codes for colors");
 			return text;
 		}
+	}
 	return NULL;
 }
 
