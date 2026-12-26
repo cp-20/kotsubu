@@ -183,7 +183,8 @@ PROMISE(needs(low < 32 && bits > 0 && bits <= 32 - low) writes())
 	Field f;
 	const uint32_t mask = BMP_ONES(bits) << low;
 	const int ok = read_field(mask, &f);
-	__CPROVER_assert(ok && f.shift == low && f.most == BMP_ONES(bits), "the channel has the given bits");
+	const BitmapField said = bitmap_says_field(low, bits);
+	__CPROVER_assert(ok && BMP_AGREES(f, said), "the channel has the given bits");
 }
 
 /* All bytes are arbitrary. Look at the result only when the layout is valid.
@@ -194,7 +195,7 @@ PROMISE(needs(object(data, length) && length <= 8388608) writes())
 {
 	Bitmap b;
 	const int status = read_bitmap(&b, data, length);
-	bitmap_says_header(data, length, &b, status);
+	bitmap_checks_header(data, length, &b, status);
 }
 #endif
 
@@ -230,7 +231,7 @@ PROMISE(
 	writes()
 )
 {
-	const uint32_t v = bitmap_word(p + (i / 4) * size, size);
+	const uint32_t v = bitmap_says_word(p + (i / 4) * size, 0, size);
 	const int byte = pick < 16 ? p[pick] : 0;
 	const int fill = i % 4 == 3 && !f.most ? 255 : 0;
 	__CPROVER_assert(pick < 16 || pick == 255, "the relaxed shuffle has only one result");
@@ -290,7 +291,7 @@ void
 bitmap_fields(const uint8_t *p, int size, Field red, Field green, Field blue, Field alpha)
 PROMISE(needs(size >= 2 && size <= 4 && object(p, size)) writes())
 {
-	const uint32_t v = bitmap_word(p, size);
+	const uint32_t v = bitmap_says_word(p, 0, size);
 	uint32_t pixel;
 	STORE_FIELDS(&pixel, p, size, red, green, blue, alpha);
 	__CPROVER_assert(pixel == (bitmap_shifted(blue, v) | (bitmap_shifted(green, v) << 8) |
@@ -373,7 +374,7 @@ PROMISE(
 #ifdef CBMC
 	const int watch = bitmap_pixel >= 0 && bitmap_pixel < count ? bitmap_pixel : 0;
 	int painted = -2;
-	BitmapCursor said = { .pos = b->start, .row = count - b->w, .index = -1 };
+	BitmapCursor said = bitmap_says_begin(b->start, b->w, count);
 #endif
 	for (int i = 0; i < count; i++)
 	LOOP(writes(i, whole(pixels), painted) keeps(i >= 0 && i <= count && (i <= watch || painted == said.index)) lessens(count - i))
@@ -392,7 +393,7 @@ PROMISE(
 #ifdef CBMC
 		const int first = x;
 		const int prior = said.index;
-		said = bitmap_step(b, data, length, watch, said);
+		said = bitmap_says_step(said, data, length, b->w, b->depth, watch);
 #endif
 		if (at > length || length - at < 2)
 			return BMP_RESULT(row || x < b->w ? 422 : 0);
@@ -457,8 +458,8 @@ int
 read_bitmap_pixels(const Bitmap *b, const uint8_t *data, size_t length, uint32_t *pixels)
 {
 #ifdef CBMC
-	int line = b->up ? b->w * b->h - b->w : 0, ran = 0, result = 0;
-	uint64_t pos = b->start;
+	int ran = 0, result = 0;
+	BitmapRow said = bitmap_says_first(b->start, b->w, b->h, b->up);
 #endif
 	if (b->runs)
 		return BMP_PIXELS(read_runs(b, data, length, pixels, b->w * b->h));
@@ -467,9 +468,9 @@ read_bitmap_pixels(const Bitmap *b, const uint8_t *data, size_t length, uint32_t
 	size_t at = b->start;
 	for (int row = b->up ? last : 0; row >= 0 && row <= last; row += b->up ? -b->w : b->w)
 	LOOP(
-		writes(row, at, line, pos, whole(pixels))
+		writes(row, at, said, whole(pixels))
 		keeps(row >= -b->w && row <= last + b->w)
-		keeps(BMP_LINES && (b->up ? line <= last : line >= 0))
+		keeps(BMP_LINES && (b->up ? said.line <= last : said.line >= 0))
 		lessens(b->up ? row + b->w : last + b->w - row)
 	)
 	{
