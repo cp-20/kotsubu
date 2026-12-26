@@ -121,6 +121,7 @@ for (let trial = 0; trial < 16; trial++) {
         shown.screens.forEach((screen, k) => {
             let peak = 0, at;
             screen.forEach((v, i) => {
+                if (i % 4 === 3) return assert.equal(v, 255);
                 const error = Math.abs(v - want[k][i >> 2][i % 4]);
                 if (error > peak) [peak, at] = [error, i];
             });
@@ -131,28 +132,38 @@ for (let trial = 0; trial < 16; trial++) {
 // Where a whole group is transparent, its neighbors lend it their colors.
 // On the third screen the same stripes must give it the same color again,
 // even if only some of the neighbors would be painted over the second.
-async function clearStripes() {
-    const w = 79, h = 57;
+async function clearStripes(w, h, color) {
     const frames = many(3, k => {
         const pixels = Buffer.alloc(4 * w * h);
         for (let y = 0; y < h; y++)
             for (let x = 0; x < w; x++) {
-                if (x % 13 === 1 || y % 11 < 2) continue;
-                const patch = x >= 67 && y >= 48 && y < 55 || x <= 2 && y <= 3;
-                const rgb = k === 1 && patch ? [240, 30, 8] : y & 4 ? [235, 180, 50] : [25, 90, 204];
-                pixels.set([...rgb, 255], 4 * (y * w + x));
+                const rgb = color(x, y, k);
+                if (rgb) pixels.set([...rgb, 255], 4 * (y * w + x));
             }
         return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
     });
-    const file = gifFile({ w, h, frames, plays: 1, shared: true });
-    const [exact] = await oursMoving([file]);
-    assert.deepEqual(exact.screens[0], exact.screens[2]);
-    const { data } = await convert(file, { quality: 89 });
-    const [{ screens: [before, , after] }] = await bySharp([data]);
-    for (let i = 0; i < before.length; i++) {
-        if (i % 4 === 3) assert.equal(after[i], before[i]);
-        else if (before[i | 3]) assert(Math.abs(before[i] - after[i]) < 26, `stripes changed at byte ${i}`);
+    for (const make of [gifFile, pngFile]) {
+        const file = make({ w, h, frames, plays: 1, shared: true });
+        const [exact] = await oursMoving([file]);
+        assert.deepEqual(exact.screens[0], exact.screens[2]);
+        const { data } = await convert(file, { quality: 89 });
+        const [{ screens: [before, , after] }] = await bySharp([data]);
+        for (let i = 0; i < before.length; i++) {
+            if (i % 4 === 3) assert.equal(after[i], before[i]);
+            else if (before[i | 3]) assert(Math.abs(before[i] - after[i]) < 26, `stripes changed at byte ${i}`);
+        }
     }
 }
-await clearStripes();
+await clearStripes(79, 57, (x, y, k) => {
+    if (x % 13 === 1 || y % 11 < 2) return;
+    const patch = x >= 67 && y >= 48 && y < 55 || x <= 2 && y <= 3;
+    return k === 1 && patch ? [240, 30, 8] : y & 4 ? [235, 180, 50] : [25, 90, 204];
+});
+// The rows on either side of the cut at y = 20 are identical. The
+// transparent group in each gets a different color from outside them.
+await clearStripes(64, 64, (x, y, k) => {
+    if (y >= 18 && y < 22 && x >= 31 && x < 34 || y === 22 && x === 29) return;
+    if (k === 1 && y >= 24 && y < 32 && x >= 24 && x < 40) return [238, 16, 34];
+    return y < 22 ? [255, 255, 0] : [0, 0, 255];
+});
 console.log("Moving squares leave no old colors");

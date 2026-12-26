@@ -1513,6 +1513,8 @@ webp.c
     is_opaque 3: 2 result + 65536
     keep_unchanged copy: 65536
     leave_frame copy: 65536
+    mixed_edge 1: 0.125 result + 65536
+    mixed_edge 2: 0.125 result + 65536
     movie_new copy: 65536
     movie_remember copy: 0.25 result + 65536
     pick_planes copy: 65536
