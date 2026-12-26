@@ -2,6 +2,34 @@ import { MAX_INPUT_BYTES, KotsubuError } from "../errors.mjs";
 import { beginFlow } from "./flow.mjs";
 import { identify } from "./policy.mjs";
 
+// A different realm has its own constructors. The built-in getters still
+// recognize its bytes, and distinguish ArrayBuffer from shared memory.
+const byteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const arrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+
+function isArrayBuffer(value) {
+    if (value instanceof ArrayBuffer) return true;
+    try {
+        byteLength.call(value);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function isBytes(value) {
+    if (arrayName.call(value) !== "Uint8Array" || !isArrayBuffer(value.buffer)) return false;
+    if (value.byteLength) return true;
+    // An empty chunk is fine, but a detached or out-of-bounds view also
+    // reports zero bytes. Creating an iterator checks that the view is live.
+    try {
+        value.values();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function checkLength(n) {
     if (n > MAX_INPUT_BYTES) throw new KotsubuError("LIMIT_EXCEEDED", "Input exceeds 8 MiB.");
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
@@ -34,7 +62,7 @@ async function readStream(stream, options, pool) {
         for (;;) {
             const { value, done } = await next;
             if (done) break;
-            if (!(value instanceof Uint8Array))
+            if (!isBytes(value))
                 throw new KotsubuError("INVALID_INPUT", "Expected a stream of Uint8Array chunks.");
             if (!value.length) {
                 next = reader.read();
@@ -87,11 +115,14 @@ async function readStream(stream, options, pool) {
 }
 
 export function readInput(input, options, pool) {
-    if (input instanceof ArrayBuffer) input = new Uint8Array(input);
-    if (input instanceof Uint8Array && input.buffer instanceof ArrayBuffer) {
+    if (isBytes(input)) {
         checkLength(input.byteLength);
         return { data: input };
     }
-    if (input && typeof input.getReader === "function") return readStream(input, options, pool);
+    if (input instanceof ReadableStream) return readStream(input, options, pool);
+    if (isArrayBuffer(input)) {
+        checkLength(input.byteLength);
+        return { data: new Uint8Array(input) };
+    }
     throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
 }
