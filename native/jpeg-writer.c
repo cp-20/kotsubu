@@ -8,6 +8,9 @@
 #include <string.h>
 #include "lines.h"
 #include "simd.h"
+#include "proofs/memory/clean.h"
+#include "proofs/memory/writer.h"
+#include "proofs/memory/escape.h"
 
 enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SIDE };
 
@@ -1850,23 +1853,54 @@ PROMISE(
 
 /* The code of each symbol in turn: 256 * code + its length */
 static void
-number_codes(const Code *c, uint32_t *entries)
+number_codes(const Code *c, uint32_t *entries NUMBER_OUTPUT)
 PROMISE(
 	needs(object(c, sizeof(Code)) && CODE(*c) && object(entries, 4 * 256))
-	writes(whole(entries))
+	needs(object(watch, sizeof(*watch)))
+	writes(whole(entries), *watch)
+	gives(watch->width == 17 && watch->at >= 0 && NUMBER_JPEG(c, 17, 0, watch->at) && NUMBER_MATCH(entries, 256))
 )
 {
+	NUMBER_PROOF(
+		const Code *const header = c;
+		*watch = (NumberWatch) { .width = 1 };
+	)
 	uint32_t code = 0;
 	int at = 0;
 	for (int length = 1; length <= LONGEST; length++, code <<= 1)
 	LOOP(
-		writes(length, code, at, whole(entries))
+		writes(length, code, at, whole(entries), *watch)
 		keeps(length >= 1 && length <= LONGEST + 1 && at >= 0 && at <= c->symbols)
+		keeps(watch->width == length && watch->at == at && !watch->index && watch->next == code)
+		keeps(NUMBER_JPEG(c, length, 0, at) && NUMBER_MATCH(entries, 256))
 		lessens(LONGEST + 1 - length)
 	)
+	{
 		for (int i = 0; i < c->count[length] && at < c->symbols; i++)
-		LOOP(writes(i, code, at, whole(entries)) keeps(i >= 0 && i <= 255 && at >= 0 && at <= c->symbols) lessens(c->symbols - at))
+		LOOP(
+			writes(i, code, at, whole(entries), *watch)
+			keeps(i >= 0 && i <= c->count[length] && at >= 0 && at <= c->symbols)
+			keeps(watch->width == length && watch->at == at && watch->index == i && watch->next == code)
+			keeps(NUMBER_JPEG(c, length, i, at) && NUMBER_MATCH(entries, 256))
+			lessens(c->symbols - at)
+		)
+		{
 			entries[c->symbol[at++]] = code++ << 8 | length;
+			NUMBER_PROOF(
+				NUMBER_CHECK(watch->index < header->count[watch->width] && watch->at < header->symbols,
+					"the assignment is inside this row of HUFFVAL");
+				number_says(watch, header->symbol[watch->at], 256 * watch->next + watch->width);
+				watch->at++;
+				watch->index++;
+				watch->next++;
+			)
+		}
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index == header->count[watch->width] || watch->at == header->symbols,
+				"the whole row was numbered");
+			number_next_row(watch);
+		)
+	}
 }
 
 /* A kind that occurs */
@@ -1955,7 +1989,7 @@ PROMISE(
 	if (!symbols)
 		return;
 	make_code(c, list, symbols);
-	number_codes(c, of);
+	number_codes(c, of NUMBER_NOTE);
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(bits))
 		if (used[i].meaning.code == number)
@@ -2000,7 +2034,8 @@ typedef struct {
 /* Append the last ones of these bytes in reverse order, as many as fit. A zero
  * follows each byte with the value 255, because these begin markers. Returns
  * how many bytes it took, or 0 if memory runs out. A piece of the output ends
- * with less than 300 unused bytes, which the plan for the memory relies on. */
+ * with less than 300 unused bytes, which the plan for the memory relies on.
+ * Proof: values; bytewise */
 static int
 add_reversed(Output *out, const uint8_t *bytes, int all)
 PROMISE(
@@ -2009,15 +2044,30 @@ PROMISE(
 	gives(returned >= 0 && returned <= all)
 )
 {
+	ESCAPE_PROOF(
+		const uint8_t *const original = bytes;
+		Output *const target = out;
+		const int total = all;
+		EscapeWatch check = { 0 };
+	)
 	size_t room;
 	uint8_t *const p = output_space(out, 2 * smaller(all, 128) + 16, &room);
 	if (!p)
 		return 0;
 	const int n = room >= 2 * (size_t) all + 16 ? all : (int) (room / 2) - 8;
+	ESCAPE_PROOF(
+		const int take = (unsigned) total < room / 2 - 8 ? total : (int) (room / 2 - 8);
+		__CPROVER_assert(n == take, "read as many of the original bytes as fit");
+	)
 	int i = 0, to = 0;
 	bytes += all - n;
 	while (i + 16 <= n)
-	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	LOOP(
+		writes(i, to, whole(p), check)
+		keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i)
+		keeps(ESCAPE_PREFIX(check, p, i, to))
+		lessens(n - i)
+	)
 	{
 		const vec v = pick8(wasm_v128_load(bytes + n - i - 16), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 		const uint32_t found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, wasm_i8x16_const_splat(-1)));
@@ -2027,15 +2077,22 @@ PROMISE(
 		to += now;
 		if (found)
 			p[to++] = 0;
+		ESCAPE_PROOF(ESCAPE_STEP(check, original, total, i, take, 16);)
 	}
 	for (; i < n; i++)
-	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	LOOP(
+		writes(i, to, whole(p), check)
+		keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i)
+		keeps(ESCAPE_PREFIX(check, p, i, to))
+		lessens(n - i)
+	)
 	{
 		p[to] = bytes[n - 1 - i];
 		if (p[to++] == 255)
 			p[to++] = 0;
+		ESCAPE_PROOF(ESCAPE_STEP(check, original, total, i + 1, take, 1);)
 	}
-	output_used(out, to);
+	ESCAPE_COMMIT(out, to);
 	return n;
 }
 
@@ -2046,16 +2103,29 @@ PROMISE(
 	writes(*out, heap)
 )
 {
+	ESCAPE_PROOF(
+		const uint8_t *const original = bytes;
+		Output *const target = out;
+		int left = n;
+	)
 	for (int now; n; n -= now)
-	LOOP(writes(n, now, *out, heap) keeps(n >= 0 && n <= entered(n)) lessens(n))
-		if (!(now = add_reversed(out, bytes, n)))
+	LOOP(writes(n, now, *out, heap, left) keeps(n >= 0 && n <= entered(n) && n == left) lessens(n))
+	{
+		if (!(now = ESCAPE_MORE(out, bytes, n)))
 			return 0;
+		ESCAPE_PROOF(left -= now;)
+	}
+	ESCAPE_PROOF(__CPROVER_assert(!left, "all original bytes consumed");)
 	return 1;
 }
 
 INLINE uint8_t *
 append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
 {
+#ifdef WRITER_SAYS
+	assert(w->count < 8 && n < 64 - w->count && "a JPEG word has room");
+	assert(!(w->bits << w->count) && !(bits >> n) && "clean JPEG word and residue");
+#endif
 	/* V8 has a single instruction for a rotation, and two for a shift. */
 	const unsigned all = w->count + n;
 	w->bits |= rotate_right(bits, all);
@@ -2064,6 +2134,88 @@ append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
 	w->count = all & 7;
 	return p - (all >> 3);
 }
+
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* A sequence of bytes starting at the end and running backwards.
+ * Input bits sit at the bottom, pending bits at the top. */
+uint8_t *
+jpeg_appends(BitWriter *w, uint8_t *to, uint64_t bits, unsigned n)
+#define HELD before(w->count)
+#define ALL_BITS (HELD + n)
+#define MERGED JOIN_HIGH(TOP_BITS(before(w->bits), HELD), bits, n)
+PROMISE(
+	needs(object(w, sizeof(BitWriter)) && object(to, 8) && w->count < 8 && n < 64 - w->count)
+	needs((w->bits << w->count) == 0 && (bits >> n) == 0)
+	writes(w->bits, w->count, bytes(to, 8))
+	gives(returned == to + 8 - ALL_BITS / 8 && w->count == ALL_BITS % 8)
+	gives(COMPLETE_BACKWARDS(to + 8, ALL_BITS, MERGED))
+	gives(TOP_BITS(w->bits, w->count) == BOTTOM(MERGED, w->count) && (w->bits << w->count) == 0)
+)
+#undef MERGED
+#undef ALL_BITS
+#undef HELD
+{
+	return append_bits(w, to + 8, bits, n);
+}
+#endif
+
+/* Append the bits of four tokens. For each of them, the lowest byte of e is their number. */
+INLINE uint8_t *
+append_four(BitWriter *w, uint8_t *p, uint64_t v0, uint64_t e0, uint64_t v1, uint64_t e1, uint64_t v2, uint64_t e2, uint64_t v3, uint64_t e3)
+{
+	/* Two tokens have at most 60 bits. */
+	const uint64_t a = rotate_left(v0, e1) | v1, b = rotate_left(v2, e3) | v3;
+	const unsigned size_a = (e0 + e1) & 255, size_b = (e2 + e3) & 255;
+	if (__builtin_expect(size_a + size_b > 56, 0)) {
+		p = append_bits(w, p, v0, e0 & 63);
+		p = append_bits(w, p, v1, e1 & 63);
+		p = append_bits(w, p, v2, e2 & 63);
+		return append_bits(w, p, v3, e3 & 63);
+	}
+	return append_bits(w, p, rotate_left(a, size_b) | b, size_a + size_b);
+}
+
+#ifdef CBMC
+/* One token after the other, whether they are joined or not. The promise compares each bit of the
+ * output, in the complete bytes or in what is left, with the one of the token to which it belongs. */
+anything(writer_bit);
+#define TOKEN(v, e) (((e) & 255) <= 30 && IN_BITS(v, (e) & 63))
+#define HELD before(w->count)
+#define END0 (HELD + (unsigned) (e0 & 63))
+#define END1 (END0 + (unsigned) (e1 & 63))
+#define END2 (END1 + (unsigned) (e2 & 63))
+#define END3 (END2 + (unsigned) (e3 & 63))
+#define BIT_BEFORE(x, end) ((unsigned) ((x) >> (((end) - 1 - (unsigned) writer_bit) & 63)) & 1)
+#define TOP_BIT(x) ((unsigned) ((x) >> (63 - (writer_bit & 7))) & 1)
+#define WRITTEN ((unsigned) writer_bit < (END3 & ~7u) ? (unsigned) to[31 - writer_bit / 8] >> (7 - (writer_bit & 7)) & 1 : TOP_BIT(w->bits))
+#define EXPECTED ((unsigned) writer_bit < HELD ? TOP_BIT(before(w->bits)) : (unsigned) writer_bit < END0 ? BIT_BEFORE(v0, END0) : \
+	(unsigned) writer_bit < END1 ? BIT_BEFORE(v1, END1) : (unsigned) writer_bit < END2 ? BIT_BEFORE(v2, END2) : BIT_BEFORE(v3, END3))
+/* Proof: inline append_four append_bits */
+uint8_t *
+jpeg_four(BitWriter *w, uint8_t *to, uint64_t v0, uint64_t e0, uint64_t v1, uint64_t e1, uint64_t v2, uint64_t e2, uint64_t v3, uint64_t e3)
+PROMISE(
+	needs(object(w, sizeof(BitWriter)) && object(to, 32) && w->count < 8 && (w->bits << w->count) == 0)
+	needs(TOKEN(v0, e0) && TOKEN(v1, e1) && TOKEN(v2, e2) && TOKEN(v3, e3))
+	writes(w->bits, w->count, bytes(to, 32))
+	gives(returned == to + 32 - END3 / 8 && w->count == END3 % 8 && (w->bits << w->count) == 0)
+	gives(whichever(writer_bit, (int) END3, WRITTEN == EXPECTED))
+)
+#undef TOKEN
+#undef HELD
+#undef END0
+#undef END1
+#undef END2
+#undef END3
+#undef BIT_BEFORE
+#undef TOP_BIT
+#undef WRITTEN
+#undef EXPECTED
+{
+	return append_four(w, to + 32, v0, e0, v1, e1, v2, e2, v3, e3);
+}
+#endif
 
 /* The promise of a function which puts n tokens of this size into a buffer. It
  * returns where they start. */
@@ -2131,16 +2283,7 @@ pack(BitWriter *writer, const uint8_t *tokens, int n, const uint64_t *bits, uint
 		}
 		const uint64_t e0 = bits_at(bits, t0 >> plain), e1 = bits_at(bits, t1 >> plain), e2 = bits_at(bits, t2 >> plain), e3 = bits_at(bits, t3 >> plain);
 		const uint64_t v0 = e0 >> 8 | (t0 & rest), v1 = e1 >> 8 | (t1 & rest), v2 = e2 >> 8 | (t2 & rest), v3 = e3 >> 8 | (t3 & rest);
-		/* Two tokens have at most 60 bits. */
-		const uint64_t a = rotate_left(v0, e1) | v1, b = rotate_left(v2, e3) | v3;
-		const unsigned size_a = (e0 + e1) & 255, size_b = (e2 + e3) & 255;
-		if (__builtin_expect(size_a + size_b > 56, 0)) {
-			p = append_bits(&w, p, v0, e0 & 63);
-			p = append_bits(&w, p, v1, e1 & 63);
-			p = append_bits(&w, p, v2, e2 & 63);
-			p = append_bits(&w, p, v3, e3 & 63);
-		} else
-			p = append_bits(&w, p, rotate_left(a, size_b) | b, size_a + size_b);
+		p = append_four(&w, p, v0, e0, v1, e1, v2, e2, v3, e3);
 	}
 	for (; n; n--, tokens += size)
 	PACK()
@@ -2219,7 +2362,8 @@ PROMISE(
 )
 {
 	const uint8_t last = (uint8_t) (w->bits >> 56 | 255 >> w->count);
-	return !w->count || add_bytes(w->out, &last, 1);
+	ESCAPE_PROOF(int sent = 0;)
+	return ESCAPE_END(!w->count || ESCAPE_LAST(w->out, &last, 1));
 }
 
 /* T.81, tables K.1 and K.2, in rows */

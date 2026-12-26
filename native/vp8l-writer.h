@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "contracts.h"
+#include "proofs/memory/clean.h"
 #include "simd.h"
 #include "vp8l.h"
 
@@ -35,17 +36,19 @@ typedef struct {
 } Bits;
 
 /* In promises: there is room for n bytes, with those behind the end, */
-#define BITS(b, n) (object(b, sizeof(Bits)) && object((b)->out, n) && (b)->used <= 24)
+#define BITS(b, n) (object(b, sizeof(Bits)) && object((b)->out, n) && PENDING(b, 24))
 /* and at most n bytes became complete. */
-#define WROTE(b, n) (within(before((b)->out), (b)->out, before((b)->out) + (n)) && (b)->used <= 7)
+#define WROTE(b, n) (within(before((b)->out), (b)->out, before((b)->out) + (n)) && PENDING(b, 7))
 /* In loops: since b wrote at `start`, it got at most n bits. */
-#define GOT(b, start, n) (together((b).out, start) && moved((b).out, start) <= (n) / 8 && \
+#define GOT(b, start, n) (together((b).out, start) && moved((b).out, start) <= (n) / 8 && IN_BITS((b).bits, (b).used) && \
 	8 * moved((b).out, start) + (b).used <= (n))
 
 /* At most 56 bits fit between two calls of spill. */
 INLINE void
 put(Bits *b, uint64_t x, unsigned n)
 {
+	WORD_CHECK(b->used < 64 && n < 64 - b->used, "put() has room");
+	WORD_CHECK(IN_BITS(x, n) && IN_BITS(b->bits, b->used), "put() gets clean bits");
 	b->bits |= x << b->used;
 	b->used += n;
 }
@@ -62,10 +65,6 @@ spill(Bits *b)
 
 /* ---- Prefix codes ---- */
 
-/* In promises: a table with this many codes, which have at most this many bits.
- * Each table of a promise needs another name for k. */
-#define CODES(k, codes, size, limit) every(k, SYMBOLS, k >= (size) || (codes)[k] >> 16 <= (limit))
-
 /* A code of this length, as put() needs it: its bits in the order of the
  * output, and the length from bit 16 */
 INLINE uint32_t
@@ -77,6 +76,22 @@ ordered(uint32_t x, unsigned length)
 	x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
 	x = (x & 0x00ff) << 8 | x >> 8;
 	return x | length << 16;
+}
+
+/* Read a code. The proofs learn that it is right if all of them are (see
+ * "choose" in contracts.h).
+ * Proof: choose */
+INLINE uint32_t
+code_at(const uint32_t *codes, unsigned symbol, unsigned size, unsigned most)
+PROMISE(
+	needs(symbol < size && size <= WIDE_SYMBOLS && object(codes, sizeof(*codes) * size) && most <= 15)
+	needs(CODES_RIGHT(codes, size, most) && choose(any_symbol, symbol))
+	writes()
+	gives(CODE_RIGHT(returned, most))
+)
+{
+	(void) size, (void) most;
+	return codes[symbol];
 }
 
 /* The code for a zero, or for nothing */
@@ -98,25 +113,27 @@ put_zeros(Bits *b)
 size_t write_byte_code(Bits *b, const uint32_t *uses, uint32_t *codes)
 PROMISE(
 	needs(BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * LITERALS))
-	needs(object(codes, sizeof(*codes) * LITERALS) && CODES(k_, codes, LITERALS, 15))
+	needs(object(codes, sizeof(*codes) * LITERALS) && CODES_RIGHT(codes, LITERALS, 15))
 	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * LITERALS))
-	gives(WROTE(b, CODE_ROOM - 8) && CODES(k_, codes, LITERALS, 15))
+	gives(WROTE(b, CODE_ROOM - 8) && CODES_RIGHT(codes, LITERALS, 15))
 );
 /* For green or distances */
+/* Proof: z3 */
 size_t write_token_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
 PROMISE(
 	needs(size >= 4 && size <= GREENS && size % 4 == 0 && BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * size))
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
 	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * SYMBOLS))
-	gives(WROTE(b, CODE_ROOM - 8) && CODES(k_, codes, SYMBOLS, 15))
+	gives(WROTE(b, CODE_ROOM - 8) && CODES_RIGHT(codes, SYMBOLS, 15))
 );
 /* For green with a color cache */
+/* Proof: z3 */
 size_t write_wide_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes)
 PROMISE(
 	needs(size > GREENS && size <= ALPHABET && size % 4 == 0 && BITS(b, WIDE_CODE_ROOM) && object(uses, sizeof(*uses) * ALPHABET))
-	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS))
+	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS) && CODES_RIGHT(codes, WIDE_SYMBOLS, 15))
 	writes(*b, whole(b->out), whole(codes))
-	gives(WROTE(b, WIDE_CODE_ROOM - 8))
+	gives(WROTE(b, WIDE_CODE_ROOM - 8) && CODES_RIGHT(codes, WIDE_SYMBOLS, 15))
 );
 
 /* ---- Copies ---- */

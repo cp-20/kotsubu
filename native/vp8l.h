@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "contracts.h"
 #include "output.h"
+#include "proofs/memory/clean.h"
 
 enum { MOST_BUFFER = 1 << 30 };   /* more than the memory of a module */
 
@@ -59,7 +60,10 @@ typedef struct {
 	int32_t recent[VP8L_PLACES]; /* where the same four bytes were last */
 } Vp8l;
 
-#define VP8L_COUNT(v) ((v)->count >= 0 && (v)->count <= VP8L_COLORS)
+#define VP8L_COUNT(v) ((v)->count >= 0 && (v)->count <= VP8L_COLORS && VP8L_SLOTS_OLD(v))
+/* The numbers of pictures have 24 bits, and no slot has that of a later one. */
+anything(any_slot);
+#define VP8L_SLOTS_OLD(v) ((v)->picture >> 24 == 0 && whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 <= (v)->picture))
 #define VP8L_TOKENS(v) (growing((v)->tokens, (v)->tokens_room, sizeof(uint32_t) * (v)->tokens_room) && \
 	(v)->tokens_room <= VP8L_AREA + 9)
 #define VP8L_SCRATCH(v) (growing((v)->scratch, (v)->scratch_room, (v)->scratch_room) && (v)->scratch_room <= 4 * VP8L_AREA)
@@ -133,13 +137,18 @@ PROMISE(
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
 );
+/* With a search or without one, which are two cases in the proof of vp8l_colors() */
+#ifndef VP8L_SEARCH
+#define VP8L_SEARCH search
+#endif
 /* The stride is in pixels. The result is 415 if there are more than 256
- * colors, or if this isn't smaller than what the simple way may write. */
+ * colors, or if this isn't smaller than what the simple way may write.
+ * Proof: cases VP8L_SEARCH; no-tables */
 int vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	needs(VP8L_PICTURE(pixels, stride, w, h))
+	needs(VP8L_PICTURE(pixels, stride, w, h) && !search == !VP8L_SEARCH)
 	writes(heap, VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
@@ -173,8 +182,8 @@ typedef struct {
 } Plain;
 
 /* No code of a byte has more than 15 bits. */
-#define PLAIN(p) ((p)->start <= sizeof((p)->head) && (p)->used <= 7 && \
-	every(i_, 4 * 256, (p)->codes[i_ / 256][i_ % 256] >> 16 <= 15))
+#define PLAIN(p) ((p)->start <= sizeof((p)->head) && PENDING(p, 7) && CODES_RIGHT((p)->codes[0], 256, 15) && \
+	CODES_RIGHT((p)->codes[1], 256, 15) && CODES_RIGHT((p)->codes[2], 256, 15) && CODES_RIGHT((p)->codes[3], 256, 15))
 
 void vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 PROMISE(

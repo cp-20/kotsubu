@@ -102,7 +102,7 @@ const tested = {
 const choices = [
   ['They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are '
     + 'inside of the history.', {
-    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known scan',
+    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known add_found scan',
   }],
   ['Filters of rows. There is a proof for each of them, `png_filtered`.', {
     'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',

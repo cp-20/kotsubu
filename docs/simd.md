@@ -4,14 +4,14 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-547 functions of Kotsubu use SIMD instructions.
+548 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all inputs](#proven-for-all-inputs) | 384 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 130 | The same |
 | [Only copies](#only-copies) | 18 | The same |
-| [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
+| [Only a choice](#only-a-choice) | 16 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
 
@@ -117,7 +117,7 @@ right.
 
 | Functions | What shows that any choice is right |
 | --- | --- |
-| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
+| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 |  | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of` | Where the same pixels may have been before. `find_copy` compares them. |

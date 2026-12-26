@@ -67,8 +67,16 @@ enum { MOST_BITS = 64 - 7 - 6 };
 
 INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 
+/* Only in tests, there is no proof of this: an entry has zeros between its bits and their number,
+ * and this number never reaches the bits that aren't written yet. */
+#ifdef WRITER_SAYS
+#define ENTRY_CHECK(entry, before) assert(TOP_RIGHT(entry, MOST_BITS) && (before) + WIDTH_OF(entry) <= 64 - 6 && "a clean entry, and room for it")
+#else
+#define ENTRY_CHECK(entry, before) ((void) 0)
+#endif
+
 /* Add an entry to the local variables of a loop. */
-#define APPEND(entry) (bits = down(bits, entry) | (entry), used += (entry) & 63)
+#define APPEND(entry) (ENTRY_CHECK(entry, used), bits = down(bits, entry) | (entry), used += (entry) & 63)
 #define FLUSH() (put_eight(out, __builtin_rotateleft64(bits, used)), out += used >> 3, used &= 7)
 
 INLINE void
@@ -105,6 +113,7 @@ _Static_assert(4 * MOST_BITS < 256 && MOST_BITS <= 64 - 8, "");
 	const uint64_t k_ = (k), a_ = at_offset(table, k_ & 0xffff), b_ = at_offset(table, k_ >> 16 & 0xffff), c_ = at_offset(table, k_ >> 32 & 0xffff), d_ = at_offset(table, k_ >> 48); \
 	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
 	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
+		ENTRY_CHECK(a_, used); ENTRY_CHECK(b_, used + WIDTH_OF(a_)); ENTRY_CHECK(c_, used + WIDTH_OF(a_ + b_)); ENTRY_CHECK(d_, used + WIDTH_OF(a_ + b_ + c_)); \
 		bits = down(down(down(down(bits, a_) | a_, b_) | b_, c_) | c_, d_) | d_; \
 		used += sum_; \
 		FLUSH(); \
@@ -785,6 +794,7 @@ PROMISE(
 	const uint64_t k_ = (k), a_ = at_offset(t->pair, k_ & 0x1ff8), b_ = at_offset(t->green, k_ >> 16 & 0x7f8), c_ = at_offset(t->pair, k_ >> 32 & 0x1ff8), d_ = at_offset(t->green, k_ >> 48 & 0x7f8); \
 	const uint64_t sum_ = LENGTHS(a_ + b_ + c_ + d_); \
 	if (__builtin_expect(sum_ <= MOST_BITS, 1)) { \
+		ENTRY_CHECK(b_, used); ENTRY_CHECK(a_, used + WIDTH_OF(b_)); ENTRY_CHECK(d_, used + WIDTH_OF(a_ + b_)); ENTRY_CHECK(c_, used + WIDTH_OF(a_ + b_ + d_)); \
 		bits = down(down(down(down(bits, b_) | b_, a_) | a_, d_) | d_, c_) | c_; \
 		used += sum_; \
 		FLUSH(); \
@@ -986,7 +996,7 @@ PROMISE(
 		lessens(n - i)
 	)
 	{
-		const uint32_t code = codes[value_of(tiles[i], groups)];
+		const uint32_t code = code_at(codes, value_of(tiles[i], groups), SYMBOLS, 15);
 		remember(t.out, b->out);
 		put(&t, code & 0xffff, code >> 16 & 15);
 		spill(&t);
@@ -1969,7 +1979,7 @@ PROMISE(
 	for (int k = 0; k < noisy; k++)
 	LOOP(
 		writes(k, bits, *b, whole(start), whole(tables))
-		keeps(k >= 0 && k <= noisy && b->used <= 7 && together(b->out, start))
+		keeps(k >= 0 && k <= noisy && PENDING(b, 7) && together(b->out, start))
 		keeps(moved(b->out, start) <= HEAD_ROOM + 2 * IMAGE_ROOM(s->all) + ITEM_CODES + (size_t) k * NOISY_CODES - 8)
 		lessens(noisy - k)
 	)

@@ -96,6 +96,17 @@ typedef struct {
 	(v)->mask_size >= MASK(n) && (v)->mask_size <= VP8L_AREA)
 #define TOKENS(v, n) (object((v)->tokens, sizeof(uint32_t) * (v)->tokens_room) && \
 	(v)->tokens_room >= (n) && (v)->tokens_room <= VP8L_AREA + 9)
+/* The bits behind the code of a token have the length which it says. */
+#define TOKEN_RIGHT(token) IN_BITS((token) >> TOKEN_BITS, (token) >> TOKEN_MORE & 15)
+#define SYMBOL_OF(token) ((token) & ((1 << TOKEN_MORE) - 1))
+/* This is so for each of n tokens, */
+anything(any_token);
+#define TOKENS_RIGHT(tokens, n) whichever(any_token, n, TOKEN_RIGHT((tokens)[any_token]))
+/* and of n tokens in the middle of others. */
+anything(any_next);
+#define NEXT_RIGHT(tokens, n) whichever(any_next, n, TOKEN_RIGHT((tokens)[any_next]))
+/* The token of a distance follows that of its length, so there is none behind the last one. */
+#define NO_LENGTH_LAST(tokens, n) ((n) == 0 || SYMBOL_OF((tokens)[(n) - 1]) < LITERALS)
 #define READY(v, n, tokens) needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v)) needs(MASKED(v, n)) needs(TOKENS(v, tokens))
 
 /* In writes(): what find_color() changes, and as its last part, the same for
@@ -103,13 +114,28 @@ typedef struct {
 #define FOUND(v) (v)->count, bytes((v)->colors, sizeof((v)->colors)), bytes((v)->slots, sizeof((v)->slots))
 #define SCRATCH(v) pointer((v)->scratch), (v)->scratch_room; (v)->scratch != NULL: whole((v)->scratch)
 
+/* In promises: this picture has a color already, or no slot has its number. */
+#define COLORS_KNOWN(v) ((v)->count >= 1 || whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 != (v)->picture))
+
+/* Proof: choose */
+INLINE uint64_t
+slot_at(const Vp8l *v, uint32_t i)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && i < VP8L_SLOTS && COLORS_KNOWN(v) && choose(any_slot, i))
+	writes()
+	gives(v->count >= 1 || returned >> 40 != v->picture)
+)
+{
+	return v->slots[i];
+}
+
 /* The index of a color in this picture. Returns -1 for one too many. */
 INLINE int
 find_color(Vp8l *v, uint32_t color)
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v))
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && COLORS_KNOWN(v))
 	writes(FOUND(v))
-	gives(VP8L_COUNT(v) && returned >= -1 && returned < LITERALS)
+	gives(VP8L_COUNT(v) && v->count >= 1 && returned >= -1 && returned < LITERALS)
 )
 {
 	if (color < v->clear_below)
@@ -119,11 +145,11 @@ PROMISE(
 	for (uint32_t i = color * 0x9e3779b1u >> 22;;)
 	LOOP(
 		writes(i, again)
-		keeps(i < VP8L_SLOTS && (again == 0 || again == 1))
+		keeps(i < VP8L_SLOTS && (again == 0 || again == 1) && ((i == entered(i) && !again) || v->count >= 1))
 		lessens((again ? 1 : 2) * VP8L_SLOTS - i)
 	)
 	{
-		const uint64_t slot = v->slots[i];
+		const uint64_t slot = slot_at(v, i);
 		if (slot >> 8 == key)
 			return slot & 255;
 		if (slot >> 40 != v->picture) {
@@ -153,8 +179,9 @@ parse(Vp8l *v, const uint8_t *plane, const uint32_t *pixels, size_t from, size_t
 	for (size_t i = from; i < to;)
 	LOOP(
 		writes(i, token, more, whole(v->tokens), bytes(result->uses, sizeof(result->uses)), FOUND(v))
-		keeps(i >= from && i <= to + LENGTH_MAX && VP8L_COUNT(v))
+		keeps(i >= from && i <= to + LENGTH_MAX && VP8L_COUNT(v) && (plane || COLORS_KNOWN(v)))
 		keeps(together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * ((i < to ? i : to) - from))
+		keeps(moved(token, v->tokens) % sizeof(*token) == 0 && TOKENS_RIGHT(v->tokens, moved(token, v->tokens) / sizeof(*token)))
 		lessens(to + LENGTH_MAX - i)
 	)
 	{
@@ -194,7 +221,7 @@ PROMISE(
 	READY(v, to, to - from)
 	needs(object(plane, to) && object(result, sizeof(Parsed)) && from < to && to <= VP8L_AREA)
 	writes(whole(v->tokens), FOUND(v), *result)
-	gives(returned == 0 && result->tokens <= to - from && VP8L_COUNT(v))
+	gives(returned == 0 && result->tokens <= to - from && VP8L_COUNT(v) && TOKENS_RIGHT(v->tokens, result->tokens))
 )
 {
 	return parse(v, plane, NULL, from, to, result);
@@ -204,9 +231,10 @@ static __attribute__((noinline)) int
 parse_pixels(Vp8l *v, const uint32_t *pixels, size_t n, Parsed *result)
 PROMISE(
 	READY(v, n, n)
-	needs(object(pixels, sizeof(uint32_t) * n) && object(result, sizeof(Parsed)) && n >= 1 && n <= VP8L_AREA)
+	needs(COLORS_KNOWN(v) && object(pixels, sizeof(uint32_t) * n) && object(result, sizeof(Parsed)) && n >= 1 && n <= VP8L_AREA)
 	writes(whole(v->tokens), FOUND(v), *result)
 	gives(VP8L_COUNT(v) && ((returned == 0 && result->tokens <= n) || returned == 415))
+	gives(returned || TOKENS_RIGHT(v->tokens, result->tokens))
 )
 {
 	return parse(v, NULL, pixels, 0, n, result);
@@ -358,7 +386,7 @@ PROMISE(
 	needs(object(plane, n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
 	needs(w >= 1 && w <= 8192 && n >= 1 && n <= VP8L_AREA)
 	writes(whole(v->tokens), bytes(v->recent, sizeof(v->recent)), *result, whole(distances))
-	gives(result->tokens <= n + 1)
+	gives(result->tokens <= n + 1 && TOKENS_RIGHT(v->tokens, result->tokens) && NO_LENGTH_LAST(v->tokens, result->tokens))
 )
 {
 	const uint8_t *const above = v->above, *const left = v->left;
@@ -371,6 +399,8 @@ PROMISE(
 	LOOP(
 		writes(i, token, more, whole(v->tokens), bytes(v->recent, sizeof(v->recent)), bytes(result->uses, sizeof(result->uses)), whole(distances))
 		keeps(i <= n + LENGTH_MAX && together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * (i <= n ? i : n + 1))
+		keeps(moved(token, v->tokens) % sizeof(*token) == 0 && TOKENS_RIGHT(v->tokens, moved(token, v->tokens) / sizeof(*token)))
+		keeps(token == v->tokens || SYMBOL_OF(token[-1]) < LITERALS)
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
@@ -463,12 +493,28 @@ put_near_codes(Bits *b)
 	spill(b);
 }
 
+/* Read one of n tokens. This is another case for "choose" in contracts.h.
+ * Proof: choose */
+INLINE uint32_t
+token_at(const uint32_t *token, const uint32_t *tokens, size_t n)
+PROMISE(
+	needs(n >= 1 && n <= VP8L_AREA + 1 && object(tokens, sizeof(*tokens) * n) && within(tokens, token, tokens + (n - 1)))
+	needs(moved(token, tokens) % sizeof(*token) == 0 && NEXT_RIGHT(tokens, n) && choose(any_next, moved(token, tokens) / sizeof(*token)))
+	writes()
+	gives(returned == *token && TOKEN_RIGHT(returned))
+)
+{
+	(void) tokens, (void) n;
+	return *token;
+}
+
 /* A token has at most 30 bits. So it completes at most four bytes. */
 STEP void
 write_tokens(Bits *b, const uint32_t *tokens, size_t n, const uint32_t *codes)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && object(b->out, 4 * n + 8) && b->used <= 7 && n >= 1 && n <= VP8L_AREA + 1)
-	needs(object(tokens, sizeof(*tokens) * n) && object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
+	needs(object(b, sizeof(Bits)) && object(b->out, 4 * n + 8) && PENDING(b, 7) && n >= 1 && n <= VP8L_AREA + 1)
+	needs(object(tokens, sizeof(*tokens) * n) && NEXT_RIGHT(tokens, n))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
 	writes(*b, whole(b->out))
 	gives(WROTE(b, 4 * n))
 )
@@ -479,14 +525,16 @@ PROMISE(
 	for (size_t i = 0; i < n; i++)
 	LOOP(
 		writes(i, out, bits, used, whole(b->out))
-		keeps(i <= n && used <= 7 && together(out, b->out) && moved(out, b->out) <= 4 * i)
+		keeps(i <= n && used <= 7 && IN_BITS(bits, used) && together(out, b->out) && moved(out, b->out) <= 4 * i)
 		lessens(n - i)
 	)
 	{
 		remember(out, b->out);
-		const uint32_t token = tokens[i];
-		const uint32_t code = codes[token & ((1 << TOKEN_MORE) - 1)];
+		const uint32_t token = token_at(tokens + i, tokens, n);
+		const uint32_t code = code_at(codes, token & ((1 << TOKEN_MORE) - 1), SYMBOLS, 15);
 		const uint32_t x = (code & 0xffff) | token >> TOKEN_BITS << (code >> 16);
+		WORD_CHECK(used <= 7 && IN_BITS(bits, used) && IN_BITS(x, (code >> 16) + (token >> TOKEN_MORE & 15)), "a token gives clean bits");
+		WORD_CHECK(IN_BITS(code & 0xffff, code >> 16) && TOKEN_RIGHT(token), "its code and the others don't overlap");
 		bits |= (uint64_t) x << used;
 		used += (code >> 16) + (token >> TOKEN_MORE & 15);
 		memcpy(out, &bits, 8);
@@ -502,9 +550,11 @@ PROMISE(
 STEP size_t
 write_searched(Bits *b, const uint32_t *tokens, size_t n, const uint32_t *codes, const uint32_t *distances)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && object(b->out, 4 * n + 12) && b->used <= 7 && n >= 1 && n <= VP8L_AREA + 1)
-	needs(object(tokens, sizeof(*tokens) * (n + 1)) && object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
-	needs(object(distances, sizeof(*distances) * SYMBOLS) && CODES(d_, distances, SYMBOLS, 15))
+	needs(object(b, sizeof(Bits)) && object(b->out, 4 * n + 12) && PENDING(b, 7) && n >= 1 && n <= VP8L_AREA + 1)
+	needs(object(tokens, sizeof(*tokens) * (n + 1)) && NEXT_RIGHT(tokens, n))
+	needs(SYMBOL_OF(tokens[n - 1]) < LITERALS || TOKEN_RIGHT(tokens[n]))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(object(distances, sizeof(*distances) * SYMBOLS) && CODES_RIGHT(distances, SYMBOLS, 15))
 	writes(*b, whole(b->out))
 	gives(WROTE(b, 4 * n + 4) && returned >= n && returned <= n + 1)
 )
@@ -515,28 +565,57 @@ PROMISE(
 	LOOP(
 		writes(token, t, whole(b->out))
 		keeps(together(token, tokens) && moved(token, tokens) % sizeof(*token) == 0 && moved(token, tokens) <= sizeof(*token) * (n + 1))
-		keeps(t.used <= 7 && together(t.out, b->out) && moved(t.out, b->out) <= moved(token, tokens))
+		keeps(PENDING(&t, 7) && together(t.out, b->out) && moved(t.out, b->out) <= moved(token, tokens))
 		lessens(sizeof(*token) * (n + 1) - moved(token, tokens))
 	)
 	{
 		remember(token, tokens);
 		remember(t.out, b->out);
-		const unsigned symbol = *token & ((1 << TOKEN_MORE) - 1);
-		const uint32_t code = codes[symbol];
+		const uint32_t first = token_at(token, tokens, n);
+		const unsigned symbol = first & ((1 << TOKEN_MORE) - 1);
+		const uint32_t code = code_at(codes, symbol, SYMBOLS, 15);
 		put(&t, code & 0xffff, code >> 16);
-		put(&t, *token >> TOKEN_BITS, *token >> TOKEN_MORE & 15);
+		put(&t, first >> TOKEN_BITS, first >> TOKEN_MORE & 15);
 		token++;
 		if (symbol >= LITERALS) {
 			spill(&t);
-			const uint32_t distance = distances[*token & ((1 << TOKEN_MORE) - 1)];
+			const uint32_t second = token < end ? token_at(token, tokens, n) : *token;
+			const uint32_t distance = code_at(distances, second & ((1 << TOKEN_MORE) - 1), SYMBOLS, 15);
 			put(&t, distance & 0xffff, distance >> 16);
-			put(&t, *token >> TOKEN_BITS, *token >> TOKEN_MORE & 15);
+			put(&t, second >> TOKEN_BITS, second >> TOKEN_MORE & 15);
 			token++;
 		}
 		spill(&t);
 	}
 	*b = t;
 	return token - tokens;
+}
+
+/* Facts for a proof: `now` tokens from the i-th on, and the one behind them
+ * Proof: choose */
+INLINE void
+tokens_from(const uint32_t *tokens, size_t n, size_t i, size_t now)
+PROMISE(
+	needs(n <= VP8L_AREA + 1 && object(tokens, sizeof(*tokens) * (n + 1)) && i < n && now >= 1 && now <= n - i)
+	needs(TOKENS_RIGHT(tokens, n) && choose(any_token, i + any_next))
+	writes()
+	gives(NEXT_RIGHT(tokens + i, now))
+)
+{
+	(void) tokens, (void) n, (void) i, (void) now;
+}
+
+/* Proof: choose */
+INLINE void
+token_behind(const uint32_t *tokens, size_t n, size_t i, size_t now)
+PROMISE(
+	needs(n <= VP8L_AREA + 1 && object(tokens, sizeof(*tokens) * (n + 1)) && i < n && now >= 1 && now <= n - i)
+	needs(TOKENS_RIGHT(tokens, n) && NO_LENGTH_LAST(tokens, n) && choose(any_token, i + now))
+	writes()
+	gives(SYMBOL_OF(tokens[i + now - 1]) < LITERALS || TOKEN_RIGHT(tokens[i + now]))
+)
+{
+	(void) tokens, (void) n, (void) i, (void) now;
 }
 
 /* Write all tokens to a place with this much room, with codes for the
@@ -546,10 +625,11 @@ PROMISE(
 static int
 write_all(Bits *b, size_t room, const uint32_t *tokens, size_t n, const uint32_t *codes, const uint32_t *distances)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && object(b->out, room) && b->used <= 7 && room >= 8 && room <= MOST_BUFFER)
-	needs(object(tokens, sizeof(*tokens) * (n + 1)) && n <= VP8L_AREA + 1)
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
-	needs(missing(distances) || (object(distances, sizeof(*distances) * SYMBOLS) && CODES(d_, distances, SYMBOLS, 15)))
+	needs(object(b, sizeof(Bits)) && object(b->out, room) && PENDING(b, 7) && room >= 8 && room <= MOST_BUFFER)
+	needs(object(tokens, sizeof(*tokens) * (n + 1)) && n <= VP8L_AREA + 1 && TOKENS_RIGHT(tokens, n))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(missing(distances) || (object(distances, sizeof(*distances) * SYMBOLS) && CODES_RIGHT(distances, SYMBOLS, 15)))
+	needs(distances == NULL || NO_LENGTH_LAST(tokens, n))
 	writes(*b, whole(b->out))
 	gives(WROTE(b, room - 8))
 )
@@ -558,7 +638,7 @@ PROMISE(
 	for (size_t i = 0; i < n;)
 	LOOP(
 		writes(i, *b, whole(start))
-		keeps(i <= n + 1 && b->used <= 7 && together(b->out, start) && moved(b->out, start) <= room - 8)
+		keeps(i <= n + 1 && PENDING(b, 7) && together(b->out, start) && moved(b->out, start) <= room - 8)
 		lessens(n + 1 - i)
 	)
 	{
@@ -567,8 +647,11 @@ PROMISE(
 		if (left < 16)
 			return 0;
 		const size_t fit = left / 4 - 3, now = fit < n - i ? fit : n - i;
-		if (distances)
+		tokens_from(tokens, n, i, now);
+		if (distances) {
+			token_behind(tokens, n, i, now);
 			i += write_searched(b, tokens + i, now, codes, distances);
+		}
 		else {
 			write_tokens(b, tokens + i, now, codes);
 			i += now;
@@ -584,9 +667,11 @@ append_tokens(const Vp8l *v, const Parsed *p, size_t bits, const uint32_t *codes
 	const uint8_t *head, Bits b, Buffer *out)
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && object(p, sizeof(Parsed)) && TOKENS(v, p->tokens + 1) && p->tokens <= VP8L_AREA + 1)
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
-	needs(missing(distances) || (object(distances, sizeof(*distances) * SYMBOLS) && CODES(d_, distances, SYMBOLS, 15)))
-	needs(object(head, HEAD) && within(head, b.out, head + HEAD) && b.used <= 7)
+	needs(TOKENS_RIGHT(v->tokens, p->tokens))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(missing(distances) || (object(distances, sizeof(*distances) * SYMBOLS) && CODES_RIGHT(distances, SYMBOLS, 15)))
+	needs(distances == NULL || NO_LENGTH_LAST(v->tokens, p->tokens))
+	needs(object(head, HEAD) && within(head, b.out, head + HEAD) && PENDING(&b, 7))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(heap, BUFFER_ALL(out))
 	frees(out->data)
@@ -644,13 +729,13 @@ PROMISE(
 	READY(v, n, GROUP_END(0, n) + 1)
 	needs(object(plane, n) && object(p, sizeof(Parsed)) && n >= 1 && n <= VP8L_AREA && p->tokens <= GROUP_END(0, n))
 	writes(whole(v->tokens), FOUND(v), *p)
-	gives(VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n))
+	gives(VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n) && TOKENS_RIGHT(v->tokens, p->tokens))
 )
 {
 	for (size_t i = 0; i < n; i += GROUP)
 	LOOP(
 		writes(i, whole(v->tokens), FOUND(v), *p)
-		keeps(i <= n + GROUP && VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n))
+		keeps(i <= n + GROUP && VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n) && (i == 0 || TOKENS_RIGHT(v->tokens, p->tokens)))
 		lessens(n + GROUP - i)
 	)
 		parse_plane(v, plane, i, GROUP_END(i, n), p);
@@ -664,8 +749,9 @@ write_groups(Vp8l *v, const uint8_t *plane, size_t n, Parsed *p, const uint32_t 
 PROMISE(
 	READY(v, n, GROUP_END(0, n) + 1)
 	needs(object(plane, n) && object(p, sizeof(Parsed)) && n >= 1 && n <= VP8L_AREA && p->tokens <= GROUP_END(0, n))
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
-	needs(object(b, sizeof(Bits)) && object(b->out, room) && b->used <= 7 && room >= 8 && room <= MOST_BUFFER)
+	needs(TOKENS_RIGHT(v->tokens, p->tokens))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(object(b, sizeof(Bits)) && object(b->out, room) && PENDING(b, 7) && room >= 8 && room <= MOST_BUFFER)
 	writes(whole(v->tokens), FOUND(v), *p, *b, whole(b->out))
 	gives(VP8L_COUNT(v))
 )
@@ -674,8 +760,8 @@ PROMISE(
 	for (size_t i = 0; i < n; i += GROUP)
 	LOOP(
 		writes(i, whole(v->tokens), FOUND(v), *p, *b, whole(start))
-		keeps(i <= n + GROUP && VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n))
-		keeps(b->used <= 7 && together(b->out, start) && moved(b->out, start) <= room - 8)
+		keeps(i <= n + GROUP && VP8L_COUNT(v) && p->tokens <= GROUP_END(0, n) && TOKENS_RIGHT(v->tokens, p->tokens))
+		keeps(PENDING(b, 7) && together(b->out, start) && moved(b->out, start) <= room - 8)
 		lessens(n + GROUP - i)
 	)
 	{
@@ -813,6 +899,8 @@ PROMISE(
 	needs(object(colors, sizeof(*colors) * n) && object(codes, 4 * sizeof(codes[0])) && n >= 0 && n <= LITERALS)
 	writes(*b, whole(b->out), whole(codes))
 	gives(WROTE(b, 4 * (CODE_ROOM - 8)))
+	gives(CODES_RIGHT(codes[0], LITERALS, 15) && CODES_RIGHT(codes[1], LITERALS, 15))
+	gives(CODES_RIGHT(codes[2], LITERALS, 15) && CODES_RIGHT(codes[3], LITERALS, 15))
 )
 {
 	uint32_t uses[4][LITERALS] = { { 0 } };
@@ -859,7 +947,7 @@ PROMISE(
 			lessens(4 - c)
 		)
 		{
-			const uint32_t code = codes[c][((colors[i] >> channel_shift[c]) - (last >> channel_shift[c])) & 255];
+			const uint32_t code = code_at(codes[c], ((colors[i] >> channel_shift[c]) - (last >> channel_shift[c])) & 255, LITERALS, 15);
 			remember(t.out, b->out);
 			spill(&t);
 			put(&t, code & 0xffff, code >> 16 & 15);
@@ -919,16 +1007,16 @@ PROMISE(
 INLINE int
 index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index)
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && w >= 1 && w <= 8192)
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && w >= 1 && w <= 8192)
 	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
 	writes(FOUND(v), whole(plane), *last, *index)
-	gives(VP8L_COUNT(v))
+	gives(VP8L_COUNT(v) && v->count >= 1)
 )
 {
 	for (int x = 0; x < w;)
 	LOOP(
 		writes(x, FOUND(v), whole(plane), *last, *index)
-		keeps(x >= 0 && x <= w && VP8L_COUNT(v))
+		keeps(x >= 0 && x <= w && VP8L_COUNT(v) && v->count >= 1)
 		lessens(w - x)
 	)
 	{
@@ -945,7 +1033,7 @@ PROMISE(
 		for (const int end = x + 16 < w ? x + 16 : w; x < end; x++)
 		LOOP(
 			writes(x, FOUND(v), whole(plane), *last, *index)
-			keeps(x >= entered(x) && x <= end && VP8L_COUNT(v))
+			keeps(x >= entered(x) && x <= end && VP8L_COUNT(v) && v->count >= 1)
 			lessens(end - x)
 		)
 		{
@@ -965,10 +1053,10 @@ PROMISE(
 STEP int
 index_pixels(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, uint8_t *plane)
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && object(plane, (size_t) w * h) && VP8L_COUNT(v))
+	needs(object(v, sizeof(Vp8l)) && object(plane, (size_t) w * h) && VP8L_COUNT(v) && COLORS_KNOWN(v))
 	needs(ROWS(pixels, stride, w, h))
 	writes(FOUND(v), whole(plane))
-	gives(VP8L_COUNT(v))
+	gives(VP8L_COUNT(v) && v->count >= 1)
 )
 {
 	uint32_t last = pixels[0];
@@ -977,7 +1065,7 @@ PROMISE(
 	for (size_t from = 0, to = 0; from <= end && to <= n - w; from += stride, to += w)
 	LOOP(
 		writes(from, to, last, index, FOUND(v), whole(plane))
-		keeps(from <= end + stride && to <= n && VP8L_COUNT(v))
+		keeps(from <= end + stride && to <= n && VP8L_COUNT(v) && v->count >= 1)
 		lessens(n - to)
 	)
 		if (!index_row(v, pixels + from, w, plane + to, &last, &index))
@@ -1062,7 +1150,7 @@ static int
 search_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p, uint32_t *distances, int *bits)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
-	needs(VP8L_SCRATCH(v))
+	needs(COLORS_KNOWN(v) && VP8L_SCRATCH(v))
 	needs(ROWS(pixels, stride, w, h))
 	needs(object(p, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES) && object(bits, sizeof(int)))
 	writes(FOUND(v), bytes(v->recent, sizeof(v->recent)), whole(v->tokens), whole(v->above), whole(v->left))
@@ -1070,6 +1158,7 @@ PROMISE(
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(VP8L_COUNT(v) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned || (v->count >= 1 && TOKENS_RIGHT(v->tokens, p->tokens) && NO_LENGTH_LAST(v->tokens, p->tokens)))
 	gives(returned || (p->tokens <= (size_t) w * h + 1 && (*bits == 1 || *bits == 2 || *bits == 4 || *bits == 8)))
 )
 {
@@ -1094,14 +1183,14 @@ static int
 parse_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h)
-	needs(VP8L_SCRATCH(v))
+	needs(COLORS_KNOWN(v) && VP8L_SCRATCH(v))
 	needs(ROWS(pixels, stride, w, h))
 	needs(object(p, sizeof(Parsed)))
 	writes(FOUND(v), whole(v->tokens), whole(v->above), whole(v->left), *p, heap, SCRATCH(v))
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(VP8L_COUNT(v) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || p->tokens <= (size_t) w * h)
+	gives(returned || (p->tokens <= (size_t) w * h && TOKENS_RIGHT(v->tokens, p->tokens)))
 )
 {
 	const size_t n = (size_t) w * h;
@@ -1208,14 +1297,14 @@ static size_t
 write_start(Bits *b, const Vp8l *v, int w, int h, int bits, const uint32_t *uses, const uint32_t *distances,
 	uint32_t *codes, uint32_t *distance_codes)
 PROMISE(
-	needs(BITS(b, HEAD))
+	needs(BITS(b, HEAD) && b->used <= 7)
 	needs(object(v, sizeof(Vp8l)) && object(uses, sizeof(*uses) * GREENS) && VP8L_COUNT(v))
-	needs(missing(distances) || object(distances, sizeof(*distances) * DISTANCES))
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, 15))
-	needs(object(distance_codes, sizeof(*distance_codes) * SYMBOLS) && CODES(d_, distance_codes, SYMBOLS, 15))
+	needs(missing(distances) || (object(distances, sizeof(*distances) * DISTANCES) && v->count >= 1))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(object(distance_codes, sizeof(*distance_codes) * SYMBOLS) && CODES_RIGHT(distance_codes, SYMBOLS, 15))
 	needs(VP8L_SIDES(w, h) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
 	writes(*b, whole(b->out), whole(codes), whole(distance_codes))
-	gives(WROTE(b, HEAD - 8) && CODES(k_, codes, SYMBOLS, 15) && CODES(d_, distance_codes, SYMBOLS, 15))
+	gives(WROTE(b, HEAD - 8) && CODES_RIGHT(codes, SYMBOLS, 15) && CODES_RIGHT(distance_codes, SYMBOLS, 15))
 )
 {
 	/* Colors in order have small differences. The tokens keep the indices
@@ -1257,11 +1346,11 @@ PROMISE(
 	for (int i = 0; i < GREENS; i++)
 	LOOP(
 		writes(i, whole(codes))
-		keeps(i >= 0 && i <= GREENS && CODES(k_, codes, SYMBOLS, 15))
+		keeps(i >= 0 && i <= GREENS && CODES_RIGHT(codes, SYMBOLS, 15))
 		lessens(GREENS - i)
 	)
 		if (uses[i])
-			codes[i] = sorted_codes[sorted_symbol(i, ranks, bits)];
+			codes[i] = code_at(sorted_codes, sorted_symbol(i, ranks, bits), SYMBOLS, 15);
 	return size;
 }
 
@@ -1282,18 +1371,18 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 	 * everything behind it is free afterwards. */
 	if (!make_tables(v, n, n + SLACK / 4) || !buffer_reserve(out, COLORS_ROOM))
 		return 413;
-	const int status = search ? search_colors(v, pixels, stride, w, h, &p, distances, &bits)
+	const int status = VP8L_SEARCH ? search_colors(v, pixels, stride, w, h, &p, distances, &bits)
 		: parse_colors(v, pixels, stride, w, h, &p);
 	if (status)
 		return status;
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
-	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, search ? distances : NULL, codes, distance_codes);
+	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, VP8L_SEARCH ? distances : NULL, codes, distance_codes);
 	/* The table and the codes of a small picture can take more than they save. */
 	if ((b.out - head) + (b.used + size + 7) / 8 > 4 * n + VP8L_MORE)
 		return 415;
 	const size_t start = out->size;
-	if (!append_tokens(v, &p, size, codes, search ? distance_codes : NULL, head, b, out))
+	if (!append_tokens(v, &p, size, codes, VP8L_SEARCH ? distance_codes : NULL, head, b, out))
 		return 413;
 	/* It is as large as planned, but a proof can't know this. */
 	if (out->size - start <= 4 * n + VP8L_MORE)
@@ -1382,7 +1471,7 @@ PROMISE(
 	needs(BITS(b, 16) && object(codes, sizeof(*codes) * LITERALS))
 	writes(*b, whole(b->out), bytes(codes, sizeof(*codes) * LITERALS))
 	gives(WROTE(b, 9) && 8 * moved(b->out, before(b->out)) + b->used == before(b->used) + FLAT_BITS(green))
-	gives(CODES(k_, codes, LITERALS, 8))
+	gives(CODES_RIGHT(codes, LITERALS, 8))
 )
 {
 	spill(b);
@@ -1395,7 +1484,7 @@ PROMISE(
 	for (int i = 0; i < LITERALS; i++)
 	LOOP(
 		writes(i, bytes(codes, sizeof(*codes) * LITERALS))
-		keeps(i >= 0 && i <= LITERALS && CODES(k_, codes, i, 8))
+		keeps(i >= 0 && i <= LITERALS && CODES_RIGHT(codes, i, 8))
 		lessens(LITERALS - i)
 	)
 		codes[i] = ordered(i, 8);
@@ -1463,11 +1552,11 @@ vp8l_plan_plain(Plain *p, const uint32_t *pixels, int stride, int w, int h)
 INLINE size_t
 write_pixels(Bits *b, const Plain *p, const uint32_t *pixels, size_t at, int stride, int x, int end)
 PROMISE(
-	needs(object(b, sizeof(Bits)) && object(b->out, 8 * ((size_t) end - x) + 8) && b->used <= 7)
+	needs(object(b, sizeof(Bits)) && object(b->out, 8 * ((size_t) end - x) + 8) && PENDING(b, 7))
 	needs(object(p, sizeof(Plain)) && object(pixels, sizeof(*pixels) * (at + end)) && PLAIN(p))
 	needs(x >= 0 && x < end && end <= stride && stride <= 8192 && at <= VP8L_AREA && (at == 0 || at >= stride))
 	writes(*b, whole(b->out))
-	gives(b->used <= 7 && returned <= 8 * ((size_t) end - x))
+	gives(PENDING(b, 7) && returned <= 8 * ((size_t) end - x))
 )
 {
 	const uint32_t *const row = pixels + at;
@@ -1475,14 +1564,14 @@ PROMISE(
 	for (; x < end; x++)
 	LOOP(
 		writes(x, *b, whole(start))
-		keeps(x >= entered(x) && x <= end && b->used <= 7 && together(b->out, start) && moved(b->out, start) <= 8 * (unsigned) (x - entered(x)))
+		keeps(x >= entered(x) && x <= end && PENDING(b, 7) && together(b->out, start) && moved(b->out, start) <= 8 * (unsigned) (x - entered(x)))
 		lessens(end - x)
 	)
 	{
 		remember(b->out, start);
 		const uint32_t rest = less_near(row + x, stride, x, at > 0);
-		const uint32_t green = p->codes[0][rest >> channel_shift[0] & 255], red = p->codes[1][rest >> channel_shift[1] & 255];
-		const uint32_t blue = p->codes[2][rest >> channel_shift[2] & 255], alpha = p->codes[3][rest >> channel_shift[3] & 255];
+		const uint32_t green = code_at(p->codes[0], rest >> channel_shift[0] & 255, LITERALS, 15), red = code_at(p->codes[1], rest >> channel_shift[1] & 255, LITERALS, 15);
+		const uint32_t blue = code_at(p->codes[2], rest >> channel_shift[2] & 255, LITERALS, 15), alpha = code_at(p->codes[3], rest >> channel_shift[3] & 255, LITERALS, 15);
 		put(b, green & 0xffff, green >> 16);
 		put(b, red & 0xffff, red >> 16);
 		spill(b);
@@ -1497,11 +1586,11 @@ PROMISE(
 static int
 write_row(Output *out, Bits *b, const Plain *p, const uint32_t *pixels, size_t at, int stride, int w)
 PROMISE(
-	needs(object(out, sizeof(Output)) && object(b, sizeof(Bits)) && object(p, sizeof(Plain)) && b->used <= 7 && PLAIN(p))
+	needs(object(out, sizeof(Output)) && object(b, sizeof(Bits)) && object(p, sizeof(Plain)) && PENDING(b, 7) && PLAIN(p))
 	needs(object(pixels, sizeof(*pixels) * (at + w)) && w >= 1 && w <= stride && stride <= 8192)
 	needs(at <= VP8L_AREA && (at == 0 || at >= stride))
 	writes(*out, *b, heap)
-	gives(b->used <= 7)
+	gives(PENDING(b, 7))
 )
 {
 	/* The last bits of a piece stay unused. */
@@ -1509,7 +1598,7 @@ PROMISE(
 	for (int x = 0; x < w;)
 	LOOP(
 		writes(x, *out, *b, heap)
-		keeps(x >= 0 && x <= w && b->used <= 7)
+		keeps(x >= 0 && x <= w && PENDING(b, 7))
 		lessens(w - x)
 	)
 	{
@@ -1528,16 +1617,16 @@ PROMISE(
 static int
 write_rows(Output *out, Bits *b, const Plain *p, const uint32_t *pixels, size_t reach, int stride, int w)
 PROMISE(
-	needs(object(out, sizeof(Output)) && object(b, sizeof(Bits)) && object(p, sizeof(Plain)) && b->used <= 7 && PLAIN(p))
+	needs(object(out, sizeof(Output)) && object(b, sizeof(Bits)) && object(p, sizeof(Plain)) && PENDING(b, 7) && PLAIN(p))
 	needs(REACHING(pixels, reach, stride, w))
 	writes(*out, *b, heap)
-	gives(b->used <= 7)
+	gives(PENDING(b, 7))
 )
 {
 	for (size_t at = 0; at <= reach - w; at += stride)
 	LOOP(
 		writes(at, *out, *b, heap)
-		keeps(at <= reach - w + stride && (at == 0 || at >= stride) && b->used <= 7)
+		keeps(at <= reach - w + stride && (at == 0 || at >= stride) && PENDING(b, 7))
 		lessens(reach - w + stride - at)
 	)
 		if (!write_row(out, b, p, pixels, at, stride, w))

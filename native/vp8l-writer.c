@@ -1,4 +1,37 @@
 #include "vp8l-writer.h"
+#include "proofs/memory/writer.h"
+
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* Several calls of put can precede one of spill. */
+void
+webp_puts(Bits *b, uint64_t x, unsigned n)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && b->used < 64 && n < 64 - b->used && IN_BITS(x, n) && IN_BITS(b->bits, b->used))
+	writes(b->bits, b->used)
+	gives(b->bits == JOIN_LOW(before(b->bits), before(b->used), x) && b->used == before(b->used) + n)
+	gives(IN_BITS(b->bits, b->used))
+)
+{
+	put(b, x, n);
+}
+
+void
+webp_spills(Bits *b)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && object(b->out, 8) && b->used < 64)
+	writes(b->bits, b->used, pointer(b->out), bytes(b->out, 8))
+	gives(b->out == before(b->out) + before(b->used) / 8 && b->used == before(b->used) % 8)
+	gives(COMPLETE(before(b->out), before(b->used), before(b->bits)))
+	gives(*b->out == (uint8_t) b->bits)
+	gives(b->bits == REMAIN(before(b->bits), before(b->used)))
+	gives(!IN_BITS(before(b->bits), before(b->used)) || IN_BITS(b->bits, b->used))
+)
+{
+	spill(b);
+}
+#endif
 
 enum {
 	CODE_LENGTHS = 19,
@@ -24,27 +57,50 @@ size_of(uint32_t uses)
 /* In promises: such a table has one of these sizes. */
 #define IS_TABLE(room) ((room) == 32 || (room) == WIDE_SYMBOLS)
 
+/* So few of them are in order exactly, and the proofs know that this list has
+ * all of them. Codes for lengths have at most 19. */
+enum { FEWER = 24 };
+/* In promises: this symbol, and all symbols */
+anything(any_place);
+/* It is among the first n of a list, but not at the place `hole`. */
+#define LISTED(order, n, hole) __CPROVER_exists { int p_; (0 <= p_ && p_ < FEWER) && p_ < (n) && p_ != (hole) && (order)[p_] == any_place }
+/* The same for a length */
+#define LENGTHS_KNOWN(lengths, n, most) whichever(any_place, n, (lengths)[any_place] <= (most))
+
+/* In a proof, the two sizes of the tables are two cases. The small one is for the
+ * code of lengths: only this one needs that no symbol gets lost. */
+#ifndef SMALL
+#define SMALL (room == 32)
+#endif
+#define ROOM_NOW (SMALL ? 32 : WIDE_SYMBOLS)
+
 /* Put the symbols in order by their uses. If there are many, those which
  * differ by less than a sixteenth stay as they are: this is enough for a code,
- * and much faster. */
+ * and much faster.
+ * Proof: cases SMALL; z3 */
 STEP void
 sort_uses(const uint32_t *uses, int n, uint16_t *order, int room)
 PROMISE(
-	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
+	needs(room == ROOM_NOW && object(uses, sizeof(*uses) * ROOM_NOW) && object(order, sizeof(*order) * ROOM_NOW))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
 	writes(whole(order))
+	gives(!SMALL || n > FEWER || whichever(any_place, n, LISTED(order, n, n)))
 )
 {
-	if (n <= 24) {
+	if (n <= FEWER) {
 		for (int i = 0; i < n; i++)
-		COUNTS(i, n, whole(order))
+		LOOP(
+			writes(i, whole(order))
+			keeps(i >= 0 && i <= n && (!SMALL || whichever(any_place, i, LISTED(order, i, i))))
+			lessens(n - i)
+		)
 		{
 			const uint32_t now = uses[i];
 			int k = i;
 			for (; k > 0 && uses[order[k - 1] & (room - 1)] > now; k--)
 			LOOP(
 				writes(k, whole(order))
-				keeps(k >= 0 && k <= i)
+				keeps(k >= 0 && k <= i && (!SMALL || whichever(any_place, i, LISTED(order, i + 1, k))))
 				lessens(k)
 			)
 				order[k] = order[k - 1];
@@ -81,6 +137,10 @@ PROMISE(
 		order[place[size_of(uses[i])]++ & (room - 1)] = i;
 }
 
+/* In promises: how many codes there are with at most `limit` bits, up to seven. The proofs only need
+ * this for the code of lengths, where each symbol of the list has to get a new length. */
+#define SHORT_CODES(counts, limit) (COUNT_THREE(counts, 1, limit) + COUNT_THREE(counts, 4, limit) + COUNT_IF(counts, 7, limit))
+
 /* Build the tree of the best code for two or more symbols, and count how many
  * codes there are with each length up to the limit. */
 STEP void
@@ -90,6 +150,7 @@ PROMISE(
 	needs(n >= 2 && n <= room && n <= ALPHABET)
 	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
 	writes(whole(counts))
+	gives(limit > 7 || SHORT_CODES(counts, limit) == n)
 )
 {
 	/* In a proof, all leaves can be used up before the nodes are. */
@@ -149,7 +210,7 @@ PROMISE(
 	for (int i = 1; i < limit; i++)
 	LOOP(
 		writes(i, left, whole(counts))
-		keeps(i >= 1 && i <= limit)
+		keeps(i >= 1 && i <= limit && (limit > 7 || left + SHORT_CODES(counts, i - 1) == n))
 		lessens(limit - i)
 	)
 	{
@@ -166,7 +227,7 @@ PROMISE(
 	for (; space > 1u << limit; space--)
 	LOOP(
 		writes(space, whole(counts))
-		keeps(1)
+		keeps(limit > 7 || SHORT_CODES(counts, limit) == n)
 		lessens(space)
 	)
 	{
@@ -184,6 +245,9 @@ PROMISE(
 	}
 }
 
+/* In the loops below: if this symbol was among the first i, it has its length. */
+#define GIVEN(i) whichever(any_place, n, lengths[any_place] <= limit || every(p_, FEWER, p_ >= (i) || order[p_] != any_place))
+
 /* Find the lengths of the codes for two or more symbols, and the number of
  * codes with each length. The result is the number of bits for all uses. */
 STEP size_t
@@ -191,8 +255,9 @@ make_lengths(const uint32_t *uses, int n, int room, int limit, uint8_t *lengths,
 PROMISE(
 	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(lengths, room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
-	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == WIDEST || (limit == 7 && room == 32)))
 	writes(whole(lengths), whole(counts))
+	gives(limit > 7 || n > FEWER || LENGTHS_KNOWN(lengths, n, limit))
 )
 {
 	uint16_t order[WIDE_SYMBOLS];
@@ -204,13 +269,14 @@ PROMISE(
 	for (int length = limit; length > 0; length--)
 	LOOP(
 		writes(length, i, bits, whole(lengths))
-		keeps(length >= 0 && length <= limit && i <= n)
+		keeps(length >= 0 && length <= limit && i <= n && (limit > 7 || i == n || i + SHORT_CODES(counts, length) == n))
+		keeps(limit > 7 || n > FEWER || GIVEN(i))
 		lessens(length)
 	)
 		for (const unsigned end = counts[length] < n - i ? i + counts[length] : n; i < end; i++)
 		LOOP(
 			writes(i, bits, whole(lengths))
-			keeps(i <= end)
+			keeps(i <= end && (limit > 7 || n > FEWER || GIVEN(i)))
 			lessens(end - i)
 		)
 		{
@@ -221,22 +287,117 @@ PROMISE(
 	return bits;
 }
 
-INLINE void
-number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
+#if defined(CBMC) || defined(WRITER_SAYS)
+/* Recount from the symbols and lengths returned to the caller, before
+ * either numbering loop uses counts. A certificate includes the running
+ * total for an arbitrary width and the space occupied in the tree. */
+typedef struct {
+	uint32_t histogram[WIDEST + 1], space[ALPHABET + 1], through[ALPHABET + 1];
+	int bad;
+} LengthRecord;
+
+#define NUMBER_ENTRY(i) (symbols[i] < size && (!(i) || symbols[(i) - 1] < symbols[i]) && lengths[i] > 0 && lengths[i] <= limit)
+#define NUMBER_SPACE(i) (lengths[i] && lengths[i] <= limit ? 1u << (limit - lengths[i]) : 0u)
+#define LENGTH_PREFIX(m) (r->space[0] == 0 && r->through[0] == 0 && r->through[m] == r->histogram[row] && \
+	r->space[m] <= (m) * (1u << 14) && r->through[m] <= (m) && r->bad >= 0 && r->bad <= n && \
+	(r->bad == n || (r->bad < (m) && !NUMBER_ENTRY(r->bad))) && \
+	whichever(writer_input, m, (r->bad != n || NUMBER_ENTRY(writer_input)) && \
+		r->space[writer_input] <= writer_input * (1u << 14) && r->through[writer_input] <= writer_input && \
+		r->space[writer_input + 1] == r->space[writer_input] + NUMBER_SPACE(writer_input) && \
+		r->through[writer_input + 1] == r->through[writer_input] + (lengths[writer_input] == row)))
+#define NUMBER_COUNTS(end) every(k_, 16, k_ >= (end) || counts[k_] == r->histogram[k_])
+
+int
+webp_lengths(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, int limit, int size,
+	LengthRecord *r, int row)
+PROMISE(
+	needs(n >= 1 && n <= ALPHABET && size >= 1 && size <= ALPHABET && (limit == 7 || limit == WIDEST))
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(r, sizeof(*r)) && row >= 0 && row <= limit)
+	writes(*r)
+	gives(LENGTH_PREFIX(n))
+	gives(returned == (r->bad == n && r->space[n] == (1u << limit) && NUMBER_COUNTS(limit + 1)))
+)
 {
-	uint32_t next[WIDEST + 1] = { 0 };
-	for (int i = 2; i <= limit; i++)
-	COUNTS(i, limit + 1, whole(next))
-		next[i] = (next[i - 1] + counts[i - 1]) << 1;
+	memset(r->histogram, 0, sizeof(r->histogram));
+	r->space[0] = r->through[0] = 0;
+	r->bad = n;
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, whole(next), bytes(codes, sizeof(*codes) * size))
-		keeps(i >= 0 && i <= n && (size > SYMBOLS || CODES(k_, codes, size, limit)))
+		writes(i, *r)
+		keeps(i >= 0 && i <= n && LENGTH_PREFIX(i))
+		lessens(n - i)
+	) {
+		if (!NUMBER_ENTRY(i))
+			r->bad = i;
+		if (lengths[i] <= limit)
+			r->histogram[lengths[i]]++;
+		r->through[i + 1] = r->through[i] + (lengths[i] == row);
+		r->space[i + 1] = r->space[i] + NUMBER_SPACE(i);
+	}
+	for (int j = 0; j <= limit; j++)
+	LOOP(
+		writes(j)
+		keeps(j >= 0 && j <= limit + 1 && NUMBER_COUNTS(j))
+		lessens(limit + 1 - j)
+	)
+		if (r->histogram[j] != counts[j])
+			return 0;
+	return r->bad == n && r->space[n] == (1u << limit);
+}
+#endif
+
+INLINE void
+number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size NUMBER_INPUT)
+{
+	NUMBER_PROOF(
+		NUMBER_CHECK(source.symbols == symbols && source.n == n && source.lengths == lengths && source.counts == counts &&
+			source.codes == codes && source.limit == limit && source.size == size, "number the table of the caller");
+		uint32_t reference[16] = { 0 };
+		LengthRecord recounted;
+		const int alphabet = size == 32 ? CODE_LENGTHS : size == SYMBOLS ? GREENS : size == WIDE_SYMBOLS ? ALPHABET : size;
+		const int valid = webp_lengths(source.symbols, source.n, source.lengths, source.counts, source.limit, alphabet, &recounted, 1);
+		*watch = (NumberWatch) { .width = 2 };
+	)
+#ifdef WRITER_SAYS
+	NUMBER_CHECK(valid, "ordered symbols, a complete tree and its exact histogram");
+#endif
+	uint32_t next[WIDEST + 1] = { 0 };
+	for (int i = 2; i <= limit; i++)
+	LOOP(
+		writes(i, whole(next), whole(reference), watch->width)
+		keeps(i >= 2 && i <= limit + 1 && watch->width == i)
+		keeps(every(r, 16, r >= i || next[r] == reference[r]))
+		lessens(limit + 1 - i)
+	)
+	{
+		next[i] = (next[i - 1] + counts[i - 1]) << 1;
+		NUMBER_PROOF(
+			const int width = watch->width++;
+			/* The memory proof also covers malformed arguments. Only an
+			 * accepted record uses a count in the functional proof. */
+			reference[width] = 2 * (reference[width - 1] + (valid ? recounted.histogram[width - 1] : source.counts[width - 1]));
+		)
+	}
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, whole(next), bytes(codes, sizeof(*codes) * size), whole(reference), watch->index, watch->seen, watch->word)
+		keeps(i >= 0 && i <= n && CODES_RIGHT(codes, size, limit))
+		keeps(watch->index == i && NUMBER_NAMED(symbols, i, size) && NUMBER_MATCH(codes, size))
+		keeps(every(r, 16, r > limit || next[r] == reference[r]))
 		lessens(n - i)
 	)
 	{
 		const unsigned length = lengths[i] & limit;
 		codes[symbols[i] & (size - 1)] = ordered(next[length]++, length);
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index < source.n, "use the original number of symbols");
+			const unsigned width = source.lengths[watch->index] % (source.limit + 1);
+			const unsigned symbol = source.symbols[watch->index] % source.size;
+			const unsigned value = reference[width]++;
+			number_says(watch, symbol, (width << 16) + NUMBER_REVERSE(value, width));
+			watch->index++;
+		)
 	}
 }
 
@@ -244,52 +405,61 @@ number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, 
  * each size of a table, because a proof about all of them takes too much
  * memory. */
 STEP void
-make_byte_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_byte_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
-	needs(object(codes, sizeof(*codes) * LITERALS) && CODES(k_, codes, LITERALS, WIDEST) && n >= 1 && n <= LITERALS)
-	writes(bytes(codes, sizeof(*codes) * LITERALS))
-	gives(CODES(k_, codes, LITERALS, WIDEST))
+	needs(object(codes, sizeof(*codes) * LITERALS) && CODES_RIGHT(codes, LITERALS, WIDEST) && n >= 1 && n <= LITERALS)
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * LITERALS), *watch)
+	gives(NUMBER_WEBP(WIDEST, LITERALS))
+	gives(CODES_RIGHT(codes, LITERALS, WIDEST))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS NUMBER_FROM(WIDEST, LITERALS));
 }
 
 STEP void
-make_token_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_token_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
-	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, WIDEST) && n >= 1 && n <= GREENS)
-	writes(bytes(codes, sizeof(*codes) * SYMBOLS))
-	gives(CODES(k_, codes, SYMBOLS, WIDEST))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, WIDEST) && n >= 1 && n <= GREENS)
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * SYMBOLS), *watch)
+	gives(NUMBER_WEBP(WIDEST, SYMBOLS))
+	gives(CODES_RIGHT(codes, SYMBOLS, WIDEST))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, SYMBOLS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, SYMBOLS NUMBER_FROM(WIDEST, SYMBOLS));
 }
 
 /* The same for the code of the lengths */
 STEP void
-make_length_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_length_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
-	needs(object(codes, sizeof(*codes) * 32) && CODES(k_, codes, 32, 7) && n >= 1 && n <= CODE_LENGTHS)
-	writes(bytes(codes, sizeof(*codes) * 32))
-	gives(CODES(k_, codes, 32, 7))
+	needs(object(codes, sizeof(*codes) * 32) && CODES_RIGHT(codes, 32, 7) && n >= 1 && n <= CODE_LENGTHS)
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * 32), *watch)
+	gives(NUMBER_WEBP(7, 32))
+	gives(CODES_RIGHT(codes, 32, 7))
 )
 {
-	number_codes(symbols, n, lengths, 7, counts, codes, 32);
+	number_codes(symbols, n, lengths, 7, counts, codes, 32 NUMBER_FROM(7, 32));
 }
 
 /* The same with a color cache */
 STEP void
-make_wide_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_wide_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
-	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS) && n >= 1 && n <= ALPHABET)
-	writes(bytes(codes, sizeof(*codes) * WIDE_SYMBOLS))
+	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS) && CODES_RIGHT(codes, WIDE_SYMBOLS, WIDEST) && n >= 1 && n <= ALPHABET)
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * WIDE_SYMBOLS), *watch)
+	gives(NUMBER_WEBP(WIDEST, WIDE_SYMBOLS))
+	gives(CODES_RIGHT(codes, WIDE_SYMBOLS, WIDEST))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, WIDE_SYMBOLS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, WIDE_SYMBOLS NUMBER_FROM(WIDEST, WIDE_SYMBOLS));
 }
 
 /* ---- Codes in the file ---- */
@@ -300,6 +470,10 @@ typedef struct {
 	uint8_t symbol[ALPHABET], extra[ALPHABET];
 	int n;
 } Runs;
+/* In promises: each run has as many extra bits as its symbol says. */
+anything(any_run);
+#define EXTRA_OF(symbol) ((symbol) == 16 ? 2 : (symbol) == 17 ? 3 : (symbol) == 18 ? 7 : 0)
+#define RUNS_RIGHT(r, end) whichever(any_run, end, IN_BITS((r)->extra[any_run], EXTRA_OF((r)->symbol[any_run] & 31)))
 
 static void
 add_run(Runs *r, int symbol, int extra)
@@ -321,15 +495,16 @@ add_length(Runs *r, int length, int times)
 static void
 add_zeros(Runs *r, int n)
 PROMISE(
-	needs(object(r, sizeof(Runs)) && n >= 0 && n <= ALPHABET && r->n >= 0 && r->n <= ALPHABET - n)
+	needs(object(r, sizeof(Runs)) && n >= 0 && n <= ALPHABET && r->n >= 0 && r->n <= ALPHABET - n && RUNS_RIGHT(r, r->n))
 	writes(*r)
-	gives(r->n >= before(r->n) && r->n <= before(r->n) + n)
+	gives(r->n >= before(r->n) && r->n <= before(r->n) + n && RUNS_RIGHT(r, r->n))
 )
 {
 	while (n > 10)
 	LOOP(
 		writes(n, *r)
 		keeps(n >= 0 && n <= entered(n) && r->n >= entered(r->n) && r->n <= entered(r->n) + entered(n) - n)
+		keeps(RUNS_RIGHT(r, r->n))
 		lessens(n)
 	)
 	{
@@ -349,14 +524,14 @@ PROMISE(
 	needs(object(r, sizeof(Runs)) && object(symbols, sizeof(*symbols) * n) && object(lengths, n))
 	needs(r->n == 0 && n >= 1 && n <= size && size <= ALPHABET)
 	writes(*r)
-	gives(r->n >= 0 && r->n <= size)
+	gives(r->n >= 0 && r->n <= size && RUNS_RIGHT(r, r->n))
 )
 {
 	int end = 0, last = 8;
 	for (int i = 0; i < n;)
 	LOOP(
 		writes(i, end, last, *r)
-		keeps(i >= 0 && i <= n && end >= 0 && end <= size && r->n >= 0 && r->n <= end)
+		keeps(i >= 0 && i <= n && end >= 0 && end <= size && r->n >= 0 && r->n <= end && RUNS_RIGHT(r, r->n))
 		lessens(n - i)
 	)
 	{
@@ -384,7 +559,7 @@ PROMISE(
 		while (run > 2)
 		LOOP(
 			writes(run, *r)
-			keeps(run >= 0 && r->n >= 0 && r->n <= end - run)
+			keeps(run >= 0 && r->n >= 0 && r->n <= end - run && RUNS_RIGHT(r, r->n))
 			lessens(run)
 		)
 		{
@@ -399,6 +574,33 @@ PROMISE(
 /* The order of the symbols in the file, and how many extra bits they have */
 static const uint8_t length_order[CODE_LENGTHS] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static const uint8_t length_extra[32] = { [16] = 2, [17] = 3, [18] = 7 };
+
+/* These two read an entry of a table, like code_at(). */
+
+/* Proof: choose */
+INLINE unsigned
+extra_at(const Runs *r, int i)
+PROMISE(
+	needs(object(r, sizeof(Runs)) && i >= 0 && i < r->n && r->n <= ALPHABET && RUNS_RIGHT(r, r->n) && choose(any_run, i))
+	writes()
+	gives(IN_BITS(returned, EXTRA_OF(r->symbol[i] & 31)))
+)
+{
+	return r->extra[i];
+}
+
+/* Proof: choose */
+INLINE unsigned
+length_at(const uint8_t *lengths, int i, int n)
+PROMISE(
+	needs(object(lengths, 32) && i >= 0 && i < n && n <= 32 && LENGTHS_KNOWN(lengths, n, 7) && choose(any_place, i))
+	writes()
+	gives(returned <= 7)
+)
+{
+	(void) n;
+	return lengths[i];
+}
 
 /* In promises: codes with a color cache need more room. */
 #define ROOM_OF(size) ((size) <= GREENS ? CODE_ROOM : WIDE_CODE_ROOM)
@@ -436,10 +638,10 @@ PROMISE(
 		}
 	if (m > 1) {
 		make_lengths(some, m, 32, 7, few, counts);
-		make_length_codes(used, m, few, counts, codes);
+		make_length_codes(used, m, few, counts, codes NUMBER_NOTE);
 		for (int i = 0; i < m; i++)
-		COUNTS(i, m, whole(bits))
-			bits[used[i] % 32] = few[i];
+		LOOP(writes(i, whole(bits)) keeps(i >= 0 && i <= m && LENGTHS_KNOWN(bits, 32, 7)) lessens(m - i))
+			bits[used[i] % 32] = length_at(few, i, m);
 	}
 	else                               /* takes no bits */
 		bits[used[0] % 32] = 1;
@@ -460,7 +662,7 @@ PROMISE(
 	)
 	{
 		remember(t.out, b->out);
-		put(&t, bits[length_order[i]], 3);
+		put(&t, length_at(bits, length_order[i], 32), 3);
 		spill(&t);
 	}
 	/* The number of runs, which are at least two. All other symbols are
@@ -478,8 +680,9 @@ PROMISE(
 		const int symbol = r.symbol[i] & 31;
 		remember(t.out, b->out);
 		spill(&t);
-		put(&t, codes[symbol] & 0xffff, codes[symbol] >> 16);
-		put(&t, r.extra[i], length_extra[symbol]);
+		const uint32_t code = code_at(codes, symbol, 32, 7);
+		put(&t, code & 0xffff, code >> 16);
+		put(&t, extra_at(&r, i), length_extra[symbol]);
 	}
 	remember(t.out, b->out);
 	spill(&t);
@@ -488,6 +691,9 @@ PROMISE(
 
 /* In loops: how many of the first four bits are set */
 #define BITS_OF(x) (((x) & 1) + ((x) >> 1 & 1) + ((x) >> 2 & 1) + ((x) >> 3))
+
+/* The first two symbols: below `end`, and in order */
+#define SYMBOLS_IN_ORDER(end) ((n < 1 || symbols[0] < (end)) && (n < 2 || symbols[0] < symbols[1]))
 
 /* The symbols that are used, in order, and their uses. Returns how many there
  * are. */
@@ -498,7 +704,7 @@ find_symbols(const uint32_t *uses, int size, uint16_t *symbols, uint32_t *some)
 	for (int i = 0; i < size; i += 4)
 	LOOP(
 		writes(i, n, whole(symbols), whole(some))
-		keeps(i >= 0 && i <= size && i % 4 == 0 && n >= 0 && n <= i)
+		keeps(i >= 0 && i <= size && i % 4 == 0 && n >= 0 && n <= i && SYMBOLS_IN_ORDER(i))
 		lessens(size - i)
 	)
 	{
@@ -507,7 +713,7 @@ find_symbols(const uint32_t *uses, int size, uint16_t *symbols, uint32_t *some)
 		for (; hits; hits &= hits - 1)
 		LOOP(
 			writes(hits, n, whole(symbols), whole(some))
-			keeps(hits < 16 && n >= 0 && n <= i + 4 - (int) BITS_OF(hits))
+			keeps(hits < 16 && n >= 0 && n <= i + 4 - (int) BITS_OF(hits) && SYMBOLS_IN_ORDER(hits ? i + __builtin_ctz(hits) : i + 4))
 			lessens(hits)
 		)
 		{
@@ -555,11 +761,11 @@ write_any_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes, int ent
 	}
 	const size_t bits = make_lengths(some, n, WIDE_SYMBOLS, WIDEST, lengths, counts);
 	if (entries == LITERALS)
-		make_byte_codes(symbols, n, lengths, counts, codes);
+		make_byte_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	else if (entries == SYMBOLS)
-		make_token_codes(symbols, n, lengths, counts, codes);
+		make_token_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	else
-		make_wide_codes(symbols, n, lengths, counts, codes);
+		make_wide_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	write_lengths(b, symbols, n, lengths, size);
 	return bits;
 }

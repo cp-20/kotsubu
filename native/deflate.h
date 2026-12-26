@@ -78,12 +78,13 @@ typedef struct {
 #define BUFFERS(d) (DEFLATER(d) && object((d)->block.literals, LITERAL_ROOM + VECTOR) && \
 	object((d)->block.list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object((d)->block.bits.packed, PACKED + SPARE))
 /* and what is true about the places in the window. All that isn't searched yet could
- * become literals. */
+ * become literals. A match which can get longer isn't counted yet. */
 #define PLACED(d) ((d)->oldest >= VECTOR && (d)->oldest <= BEGIN && (d)->at >= BEGIN && (d)->at <= (d)->filled && (d)->filled <= WINDOW && \
 	(d)->row > (size_t) (d)->unit && (d)->row <= DEFLATE_ROOM && (d)->unit >= 1 && (d)->unit <= 4 && \
 	(d)->row_at <= (d)->at && (d)->at - (d)->row_at < (d)->row && (d)->block_at <= (d)->at && (d)->up >= 1 && \
+	(!(d)->repeated || (d)->block.listed < (d)->block.count) && \
 	(d)->block.literal_count <= LITERAL_ROOM - ((d)->filled - (d)->at))
-#define WRITER(d) (BLOCK(&(d)->block) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+#define WRITER(d) (COUNTED_BLOCK(&(d)->block) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
 #define NEW_RESULTS(d) (d)->block.literal_count, (d)->block.count, (d)->block.run, whole((d)->block.literals), whole((d)->block.list)
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
 	(d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
@@ -108,7 +109,8 @@ typedef struct {
 #define READY(d) (PLACED(d) && (d)->at == (d)->filled)
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
 	(d)->block.run <= (d)->block.literal_count && (d)->block.counted <= (d)->block.literal_count && \
-	(d)->block.listed <= (d)->block.count && FLUSHED(&(d)->block.bits))
+	(d)->block.listed <= (d)->block.count && FLUSHED(&(d)->block.bits) && \
+	SEQUENCES_RIGHT((d)->block.list, (d)->block.count) && USES_KNOWN(&(d)->block, (d)->block.listed))
 
 /* Returns NULL if there is no memory. */
 Deflater *deflate_new(void)
