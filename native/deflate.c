@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "checksums.h"
+#include "proofs/memory/finish.h"
 
 enum {
 	REMEMBERED = 3,                /* pixels at the end of a match */
@@ -824,6 +825,10 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.packed[0] = 0x78;
 	d->block.bits.packed[1] = 0x5e;
 	d->block.bits.size = 2;
+	FINISH_PROOF(
+		__CPROVER_assert(d->block.bits.size == 2 && !d->block.bits.count && d->block.bits.packed[0] == 120 &&
+			d->block.bits.packed[1] == 94 && d->block.bits.to == out, "the two bytes of the zlib header");
+	)
 }
 
 /* The size of a block with matches is only an estimate while they are chosen. So the
@@ -1020,9 +1025,16 @@ deflate_end(Deflater *d)
 		return 0;
 	if (d->block.bits.measures)
 		return 1;
+	FINISH_PROOF(
+		Bits *const closing = &d->block.bits;
+		const uint32_t sum = d->adler;
+		const size_t complete = closing->size;
+		const unsigned partial = closing->count;
+	)
 	if (d->block.bits.count)
-		add_bits(&d->block.bits, 0, 8 - d->block.bits.count);
-	add_bits(&d->block.bits, __builtin_bswap32(d->adler), 32);
+		FINISH_ALIGN(&d->block.bits, 0, 8 - d->block.bits.count);
+	FINISH_ADLER(&d->block.bits, __builtin_bswap32(d->adler), 32);
+	FINISH_PROOF(__CPROVER_assert(!closing->count && closing->size == complete + (partial != 0) + 4, "flush the complete file");)
 	return flush_bits(&d->block.bits);
 }
 

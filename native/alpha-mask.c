@@ -4,6 +4,7 @@
 #include <string.h>
 #include "simd.h"
 #include "proofs/memory/writer.h"
+#include "proofs/memory/finish.h"
 
 enum {
 	LITERALS = 256, LENGTHS = 24, CODES = LITERALS + LENGTHS,
@@ -437,7 +438,7 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) give
 		const unsigned first = shown[unseen[0] & 3];
 		if (s.uses[first] == ((unsigned) w + 7) / 8) {
 			append_bits(b, 1 | 1 << 2 | first << 3, 11);
-			append_bits(b, 0x1111, 16 + 7);  /* four single zeros, then fill the byte */
+			FINISH_MASK(b, 0x1111, 16 + 7, 16);  /* four single zeros, then fill the byte */
 			return;
 		}
 	}
@@ -449,7 +450,7 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) give
 		put_single(b);
 	s.counting = 0;
 	add_lines(&s, b, unseen, w, h);
-	append_bits(b, 0, 7);
+	FINISH_MASK(b, 0, 7, 0);
 }
 
 int
