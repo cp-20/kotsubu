@@ -1792,6 +1792,57 @@ PROMISE(
 	return 0;
 }
 
+/* An empty group along a cut can borrow a different color from its
+ * neighbors on either side, even when the pixels agree across the cut.
+ * A row or column of empty groups alone lends no color across it. */
+static int
+mixed_edge(const uint8_t *p, int w, int h, Rect r)
+PROMISE(
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h))
+	writes()
+)
+{
+	unsigned kinds = 0;
+	for (int y = 0; y < r.h; y += 2)
+	COUNTS(y, r.h + 1, kinds)
+	{
+		const uint8_t *const a = p + 4 * (line_start(r.y + y, h, w) + r.x);
+		const uint8_t *const b = y + 1 < r.h ? p + 4 * (line_start(r.y + y + 1, h, w) + r.x) : a;
+		for (int x = 0; x < r.w; x += 2)
+		COUNTS(x, r.w + 1, kinds)
+		{
+			unsigned alpha = a[4 * x + 3] | b[4 * x + 3];
+			if (x + 1 < r.w)
+				alpha |= a[4 * x + 7] | b[4 * x + 7];
+			kinds |= alpha ? 1 : 2;
+			if (kinds == 3)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+static int
+cuts_pixels(const uint8_t *p, int w, int h, Rect r, int reach)
+PROMISE(
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h))
+	writes()
+)
+{
+	if (r.w == w && r.h == h)
+		return 0;
+	(void) part_start((Rect) { 0, 0, w, h }, w, h);
+	const Rect bytes = { 4 * r.x, r.y, 4 * r.w, r.h };
+	if (r.w < 2 || r.h < 2 || cuts_color(p, 4 * w, 4 * w, h, bytes, 1))
+		return 1;
+	const int right = r.x + r.w, bottom = r.y + r.h;
+	return reach == 4 && (
+		(r.x && mixed_edge(p, w, h, (Rect) { r.x, r.y, 2, r.h })) ||
+		(right < w && mixed_edge(p, w, h, (Rect) { right - 2, r.y, 2, r.h })) ||
+		(r.y && mixed_edge(p, w, h, (Rect) { r.x, r.y, r.w, 2 })) ||
+		(bottom < h && mixed_edge(p, w, h, (Rect) { r.x, bottom - 2, r.w, 2 })));
+}
+
 /* Give the decoder the real neighbors, but leave the outermost pixels
  * on the screen. The mask paints whole 4 x 4 squares, starting at x,y. */
 static Rect
@@ -1930,9 +1981,7 @@ PROMISE(
 			reach = 4;
 			r = whole_pairs(changed, w, h, reach);
 		}
-		(void) part_start((Rect) { 0, 0, w, h }, w, h);
-		const Rect bytes = { 4 * r.x, r.y, 4 * r.w, r.h };
-		const int border = !first && cuts_color(img->frame, 4 * w, 4 * w, h, bytes, 1);
+		const int border = !first && cuts_pixels(img->frame, w, h, r, reach);
 		if (border)
 			r = with_border(r, w, h);
 		if (!first && m->hides && (marks || border)) {

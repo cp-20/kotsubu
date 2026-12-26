@@ -203,19 +203,19 @@ gif-lzw.h
     lzw_begin 2: 65536
     lzw_begin copy: 0.125 pixels + 65536
     lzw_codes_alone: 16 bytes + 65536
-    lzw_copy: 65536
+    lzw_copy: 0.125 pixels + 65536
     lzw_copy_alone: 4 pixels + 65536
     lzw_decode: 2 bytes + 65536
     lzw_join: 65536
     lzw_keep: 65536
-    lzw_repeat: 65536
+    lzw_repeat: 0.5 pixels + 65536
 gif-planes.c
     add_new_row: 0.25 result + 65536
     add_rows: 65536
-    copy_pixels: 65536
-    copy_runs: 65536
-    find_blocks: 65536
-    find_marks: 65536
+    copy_pixels: 0.25 result + 65536
+    copy_runs: 0.125 result + 65536
+    find_blocks: 0.125 pixels + 65536
+    find_marks: 0.125 result + 65536
     find_rows: 65536
     find_sample: 65536
     last_pixels: 65536
@@ -226,22 +226,22 @@ gif-planes.c
     make_units copy: 65536
     most_row_pairs: 65536
     most_terms: 65536
-    next_bit: 65536
+    next_bit: 0.5 pixels + 65536
     pair_rows 1: 65536
     pair_rows 2: 65536
-    planes_new copy 1: 65536
+    planes_new copy 1: 0.5 result + 65536
     planes_new copy 2: 65536
     planes_new copy 3: 65536
     planes_new copy 4: 65536
     planes_new copy 5: 65536
-    planes_update 1: 65536
-    planes_update 2: 65536
-    planes_update copy: 65536
+    planes_update 1: 0.125 result + 65536
+    planes_update 2: 0.25 result + 65536
+    planes_update copy: 0.125 result + 65536
     reduce_columns: 65536
     reduce_runs 1: 65536
     reduce_runs 2: 65536
-    spread_colors 1: 65536
-    spread_colors 2: 0.015625 result + 65536
+    spread_colors 1: 0.125 result + 65536
+    spread_colors 2: 0.125 result + 65536
     spread_colors copy 1: 65536
     spread_colors copy 2: 65536
     sum_lines: 65536
@@ -258,11 +258,11 @@ gif-reader.c
     copy_span 2: 65536
     data_row: 65536
     draw_colors: 0.25 pixels + 65536
-    draw_indices 1: 65536
-    draw_indices 2: 65536
+    draw_indices 1: 0.0625 pixels + 65536
+    draw_indices 2: 0.25 pixels + 65536
     draw_on_canvas: 0.25 result + 65536
     draw_pixels: 4 pixels + 65536
-    draw_single_indices: 0.125 pixels + 65536
+    draw_single_indices: 4 pixels + 65536
     gif_colors 1: 4 pixels + 65536
     gif_colors 2: 65536
     gif_colors 3: 64 bytes + 65536
@@ -681,9 +681,9 @@ lanczos.c
 marks.c
     add_colors: 65536
     add_colors copy: 65536
-    add_squares: 65536
+    add_squares: 0.0625 result + 65536
     count_squares: 65536
-    find_squares: 65536
+    find_squares: 0.0625 result + 65536
     find_squares copy 1: 65536
     find_squares copy 2: 65536
     find_squares copy 3: 65536
@@ -691,9 +691,9 @@ marks.c
     join_marks 2: 0.25 result + 65536
     join_marks 3: 1 result + 65536
     join_vectors: 65536
-    marked_rect 1: 65536
+    marked_rect 1: 0.25 pixels + 65536
     marked_rect 2: 65536
-    marked_rect 3: 65536
+    marked_rect 3: 0.25 pixels + 65536
     marked_rect 4: 65536
     marked_rect 5: 0.0625 result + 65536
     unseen_marks 1: 65536
@@ -1504,6 +1504,8 @@ webp.c
     is_opaque 3: 2 result + 65536
     keep_unchanged copy: 65536
     leave_frame copy: 65536
+    mixed_edge 1: 0.125 result + 65536
+    mixed_edge 2: 0.125 result + 65536
     movie_new copy: 65536
     pick_planes copy: 65536
     same_area: 65536

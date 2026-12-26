@@ -14,9 +14,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
+import { flat } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { readTable, units } from "./pass-table.mjs";
-import { chance, many, ownChance, pixels } from "./readers/sources.mjs";
+import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
 import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
 /* ---- Loops that never run ---- */
@@ -182,6 +183,16 @@ await addNoise(() => v, cases);
 for (const [kind, w, h, options] of cases) {
     const data = source(kind, w, h);
     count(`${kind}, ${w} × ${h}, ${JSON.stringify(options)}`, formatOf(data), options.format, data.length, false, () => run(v, kind, data, w, h, options));
+}
+
+// Many pairs of rows, even in a small GIF. Try frames that stay the
+// same and frames where every color sample changes.
+if (wants("large GIF planes")) {
+    const w = 16, h = 2048;
+    const fills = [[9, 99, 200], [201, 93, 12]].map(rgb => Buffer.alloc(4 * w * h, Buffer.from([...rgb, 255])));
+    const frames = many(160, i => ({ w, h, x: 0, y: 0, pixels: fills[i % 2], delay: 1, unit: 10, gone: 0 }));
+    for (const data of [flat.movie(1024, 1024, 6), flat.movie(15, 2015, 160), gifFile({ w, h, frames, shared: true, plays: 1 })])
+        count("large GIF planes", "gif", "webp", data.length, false, () => convert(v, data, "gif", { width: 0, height: 0, format: "webp", quality: 80 }));
 }
 
 // JPEG files that are large enough to read their data in several parts at once
