@@ -136,6 +136,47 @@ theorem mask {f : File} {h : Header} {k : Nat} {c : Channel} (packed : h.compres
   rw [field, ite_eq_right packed, ite_eq_right active, contiguous, decide_eq_true_eq]
   exact ⟨by omega, ok.2⟩
 
+/-- A successful channel has precisely the mask represented in BMP_FIELD:
+    a low run of ones shifted to the first bit. -/
+theorem mask_shape {m : Nat} {c : Channel} (fits : m < 2 ^ 32) (ok : channel m = .ok c) :
+    c.low + c.bits ≤ 32 ∧ m = (2 ^ c.bits - 1) * 2 ^ c.low := by
+  simp only [channel, rule_ok, decide_eq_true_eq, pure_ok] at ok
+  obtain ⟨contiguous, rfl⟩ := ok
+  let ones := (List.range 32).filter m.testBit
+  let low := ones.headD 0
+  change low + ones.length ≤ 32 ∧ m = (2 ^ ones.length - 1) * 2 ^ low
+  change ones = List.range' low ones.length at contiguous
+  have bits (i : Nat) : m.testBit i ↔ low ≤ i ∧ i < low + ones.length := by
+    have mem : m.testBit i ↔ i ∈ ones := by
+      by_cases h : i < 32
+      · simp [ones, h]
+      · have out := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le fits (Nat.pow_le_pow_right (by decide) (by omega : 32 ≤ i)))
+        simp [ones, out]
+    rw [mem, contiguous, List.mem_range', List.length_range']
+    simp only [Nat.one_mul]
+    constructor
+    · rintro ⟨j, _, rfl⟩; omega
+    · intro inside; exact ⟨i - low, by omega, by omega⟩
+  constructor
+  · by_cases empty : ones = []
+    · simp [low, empty]
+    have size : 0 < ones.length := by
+      cases e : ones with
+      | nil => exact False.elim (empty e)
+      | cons => simp
+    have last := (bits (low + ones.length - 1)).mpr (by omega)
+    by_cases inside : low + ones.length ≤ 32
+    · exact inside
+    have out := Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le fits (Nat.pow_le_pow_right (by decide)
+      (by omega : 32 ≤ low + ones.length - 1)))
+    simp [out] at last
+  · rw [← Nat.shiftLeft_eq]
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_shiftLeft, Nat.testBit_two_pow_sub_one, Bool.eq_iff_iff, bits, Bool.and_eq_true,
+      decide_eq_true_eq, decide_eq_true_eq]
+    omega
+
 def SameColors (f : File) (h : Header) (colors : Colors) : Prop :=
   colorsFit f h ∧ ∀ v, (color f h v).same (colors.light v).color
 
