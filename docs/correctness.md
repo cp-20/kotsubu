@@ -141,12 +141,15 @@ or is as close to it as the formula says, whatever the samples are. Where a
 definition has real numbers, [reals.mjs](../native/test/reals.mjs) proves how
 far away from them a result can be.
 
-For reading lossy WebP, the formulas are also compared with [our definition of the
-format](../native/proofs/Spec/). [Lean turns](../native/proofs/Spec/Terms.lean) the
-predictions, both inverse transforms and the loop filter into terms that consist
+For some parts of WebP and PNG, the formulas are also compared with [our
+definitions of the formats](../native/proofs/Spec/): the predictions, both inverse
+transforms and the loop filter of lossy WebP, the predictions and the color
+transform of lossless WebP, and the filters of PNG. [Lean
+turns](../native/proofs/Spec/Terms.lean) these definitions into terms that consist
 only of sums, products, shifts, comparisons and the like, and proves each step.
 [z3 then shows](../native/test/definitions.mjs) for all inputs that the formulas
-yield the same numbers. The colors have no such definition yet.
+yield the same numbers. For the conversion of lossy WebP to RGB, there is no such
+definition yet.
 
 | Format | What is proven |
 | --- | --- |

@@ -1,4 +1,4 @@
-// Are the formulas for lossy WebP those of the definition in Lean?
+// Are the formulas for WebP and PNG those of the definitions in Lean?
 //
 //     node native/test/definitions.mjs [NAME...]
 //
@@ -12,8 +12,11 @@
 // functions of formulas.mjs.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MODES, averageColumns, averageRows, columnsOf, limitsFor, many, pixel, predicted, range, rowsOf, smoothed, subblock, whole } from "./formulas.mjs";
-import { proven } from "./prove.mjs";
+import {
+    ADD_GREEN, FILTERS, LOSSLESS_MODES, MODES, averageColumns, averageRows, columnsOf, crossedPixel, difference, limitsFor, losslessPrediction, low8, many, pixel, predicted, predictionAt, predictionFor, range, rowsOf, shareOf, smoothed,
+    subblock, unfiltered, whole,
+} from "./formulas.mjs";
+import { proven, provenInParts } from "./prove.mjs";
 import { turned } from "./reals.mjs";
 import { And, BitVec, BitVecVal, BoolVal, If, Not, Or, SignExt, UDiv, ZeroExt, substitute } from "./z3.mjs";
 
@@ -45,6 +48,16 @@ const OPERATIONS = {
     ">>": (a, b) => {
         if (b.low !== b.high || b.low < 0n || b.low > 31n) throw new Error("nobody knows how far this is shifted");
         return numberOf(a.term.shr(b.term), a.low >> b.low, a.high >> b.low);
+    },
+    // As the division by such a number, this rounds down.
+    "%": (a, b) => {
+        if (b.low !== b.high || b.low <= 0n || b.low & b.low - 1n) throw new Error("nobody needs this remainder");
+        return a.low >= 0n && a.high < b.low ? a : numberOf(a.term.and(b.term.sub(1)), 0n, b.low - 1n);
+    },
+    // Half of a number, rounded towards zero
+    "tdiv": (a, b) => {
+        if (b.low !== 2n || b.high !== 2n) throw new Error("only halves are rounded like this");
+        return numberOf(If(a.term.lt(0), a.term.neg().shr(1).neg(), a.term.shr(1)), a.low / 2n, a.high / 2n);
     },
     "min": (a, b) => numberOf(If(a.term.lt(b.term), a.term, b.term), smallest([a.low, b.low]), smallest([a.high, b.high])),
     "max": (a, b) => numberOf(If(a.term.lt(b.term), b.term, a.term), largest([a.low, b.low]), largest([a.high, b.high])),
@@ -105,9 +118,20 @@ function atEdge() {
     return { old, x: [old.map(x => x.add(128)), 0, 255], known: And(old.flatMap(x => [x.ge(-128), x.le(127)])) };
 }
 
+/** Pixels as lists of bytes, by their names */
+const pixels = (...names) => Object.fromEntries(names.map(name => [name, bytes(name, 4)]));
+const inputsOf = lists => Object.fromEntries(Object.entries(lists).map(([name, list]) => [name, samples(list)]));
+
+/** A byte on the way, see provenInParts() */
+const byte = term => ({ term, low: 0, high: 255 });
+
+/** The distances of two pixels to another one, for the prediction that compares their sums. convert: how the formula writes a byte */
+const distances = (left, above, corner, convert) => [[...left, ...above].map((x, i) => byte(difference(convert(x), convert(corner[i % 4]))))];
+
 const near = () => ({ above: bytes("above", 8), left: bytes("left", 4), corner: bytes("corner", 1) });
 
-/** For each definition, its inputs, what the formulas say, and what has to be true for the inputs */
+/** For each definition, its inputs, what the formulas say, and what has to be true for the inputs. The last item can have values on the
+ * way, see provenInParts(). Words in parentheses tell apart those that are about the same definition. */
 const COMPARED = {
     ...Object.fromEntries([["mbFilter", 1], ["subblockFilter", 0]].map(([name, outer]) => [name, () => {
         const { old, x, known } = atEdge(), limit = bytes("limit", 3);
@@ -115,7 +139,7 @@ const COMPARED = {
         return [{ x, limit: samples(limit) }, edge(old, [limit[0], limit[1], limit[2].add(1)], outer), () => And(known, whole(limit[0]).le(193), whole(limit[2]).le(2))];
     }])),
     // The simple filter is the other one without the second limit, and as if all edges were rough.
-    ...Object.fromEntries([0, 1].map(outer => [`simpleSegment ${outer}`, () => {
+    ...Object.fromEntries([["inside", 0], ["between macroblocks", 1]].map(([where, outer]) => [`simpleSegment (${where})`, () => {
         const { old, x, known } = atEdge(), limit = bytes("limit", 1);
         return [{ x, limit: samples(limit) }, edge(old, [limit[0], BitVecVal(255, 8), BitVecVal(0, 8)], outer), () => And(known, whole(limit[0]).le(193))];
     }])),
@@ -150,25 +174,56 @@ const COMPARED = {
             return [{ x: shorts(x) }, rows(turned(byRows(x.map(x => SignExt(16, x))))).flat().map(x => name === "dct" ? x.shr(3) : x)];
         }],
     ])),
+    ...Object.fromEntries(range(0, 14).map(mode => [`lossless ${mode}`, () => {
+        const all = pixels("left", "above", "right", "corner"), [left, above, right, corner] = Object.values(all).map(x => x.map(whole));
+        return [inputsOf(all), predictionFor(mode, left, above, corner, right), () => BoolVal(true), mode === 11 ? distances(left, above, corner, x => low8(x).not()) : null];
+    }])),
+    ...Object.fromEntries(LOSSLESS_MODES.map(mode => [`lossless ${mode} (writing)`, () => {
+        const all = pixels("left", "above", "right", "corner"), [left, above, , corner] = Object.values(all).map(x => x.map(whole));
+        return [inputsOf(all), losslessPrediction(mode, left, above, corner), () => BoolVal(true), mode === 11 ? distances(left, above, corner, low8) : null];
+    }])),
+    ...Object.fromEntries(range(0, 6).map(i => [`lossless place ${i}`, () => {
+        const all = pixels(..."abcde".slice(0, i)), done = Object.values(all).map(x => x.map(whole));
+        return [inputsOf(all), predictionAt(10, i % 3, done.slice(i - i % 3), i < 3 ? null : done.slice(0, 3))];
+    }])),
+    "lossless crossed": () => {
+        const { element, x } = pixels("element", "x"), all = crossedPixel(x, element, null);
+        const cuts = [[byte(all[2])], [byte(shareOf(element[1], x[1])), byte(shareOf(element[2], all[2]))]];
+        return [inputsOf({ element, x }), all.map(whole), () => BoolVal(true), cuts];
+    },
+    "lossless green": () => {
+        const { x } = pixels("x");
+        return [inputsOf({ x }), crossedPixel(x, null, ADD_GREEN).map(whole)];
+    },
+    ...Object.fromEntries(range(0, 5).flatMap(filter => [[`png filter ${filter}`, () => {
+        const near = { a: bytes("a", 1), b: bytes("b", 1), c: bytes("c", 1) };
+        return [inputsOf(near), [FILTERS[filter](near.a[0], near.b[0], near.c[0])]];
+    }], [`png row ${filter}`, () => {
+        const x = bytes("x", 3), above = bytes("above", 3);
+        return [inputsOf({ x, above }), unfiltered(x, above, null, 2, filter).map(whole)];
+    }]])),
 };
+
+const definitionFor = name => name.replace(/ \(.*\)$/, "");
 
 function compare(definitions, names) {
     let failed = 0;
     for (const [name, make] of Object.entries(COMPARED)) {
-        const lines = definitions[name] ?? definitions[name.replace(/ [01]$/, "")];
+        const lines = definitions[definitionFor(name)];
         if (names.length && !names.some(x => name.startsWith(x))) continue;
-        const [inputs, formulas, condition = () => BoolVal(true)] = make(), results = resultsOf(lines, inputs), known = new Set();
-        const wrong = range(0, Math.max(results.length, formulas.length)).filter(i => !results[i] || !formulas[i] || !proven([condition(results[i]), results[i], formulas[i], []], known));
+        const [inputs, formulas, condition = () => BoolVal(true), cuts = null] = make(), results = resultsOf(lines, inputs), known = new Set(), begin = performance.now();
+        const isRight = (...statement) => cuts ? provenInParts(statement, cuts, known) : proven([...statement, []], known);
+        const wrong = range(0, Math.max(results.length, formulas.length)).filter(i => !results[i] || !formulas[i] || !isRight(condition(results[i]), results[i], formulas[i]));
         // A formula that is wrong for a single value of an input must not be right.
-        const [first] = Object.values(inputs).filter(Boolean), other = If(first[0][0].eq(1), formulas[0].add(1), formulas[0]);
-        const isBlind = proven([condition(results[0]), results[0], other, []], known);
-        console.log(`${name}: ${wrong.length ? `${wrong} aren't the same, or this is too hard` : isBlind ? "A WRONG FORMULA WAS ACCEPTED" : `${results.length} numbers are the same`}`);
+        const [first] = Object.values(inputs).filter(Boolean), other = first && If(first[0][0].eq(1), formulas[0].add(1), formulas[0]);
+        const isBlind = first && isRight(condition(results[0]), results[0], other);
+        console.log(`${name}: ${wrong.length ? `${wrong} aren't the same, or this is too hard` : isBlind ? "A WRONG FORMULA WAS ACCEPTED" : `${results.length} numbers are the same, ${((performance.now() - begin) / 1000).toFixed(1)} s`}`);
         failed ||= wrong.length || isBlind ? 1 : 0;
     }
     return failed;
 }
 
 const definitions = blocksIn(readFileSync(join(import.meta.dirname, "definitions.txt"), "utf8"));
-const missing = Object.keys(definitions).filter(name => !Object.keys(COMPARED).some(x => x === name || x.replace(/ [01]$/, "") === name));
+const missing = Object.keys(definitions).filter(name => !Object.keys(COMPARED).some(x => definitionFor(x) === name));
 if (missing.length) console.log(`nothing is compared with ${missing}`);
 process.exitCode = compare(definitions, process.argv.slice(2)) || missing.length ? 1 : 0;

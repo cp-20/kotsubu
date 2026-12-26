@@ -13,7 +13,7 @@
 // Some formulas are only right for inputs that a file can lead to. relies() says which code makes sure of that, and the
 // proof fails when it changes.
 //
-// definitions.mjs proves that some of the formulas for lossy WebP are what the definition of the format in Lean says.
+// definitions.mjs proves that some of the formulas for WebP and PNG are what the definitions of the formats in Lean say.
 //
 // Terms have methods instead of operators, see z3.mjs: a.add(b) for a + b.
 import * as random from "./random.mjs";
@@ -144,7 +144,7 @@ function paeth(...near) {
 }
 
 const NONE = 0, SUB = 1, UP = 2, AVERAGE = 3, PAETH = 4;
-const FILTERS = [() => word(0), a => whole(a), (_, b) => whole(b), (a, b) => LShR(whole(a).add(whole(b)), 1), paeth];
+export const FILTERS = [() => word(0), a => whole(a), (_, b) => whole(b), (a, b) => LShR(whole(a).add(whole(b)), 1), paeth];
 
 /** Section 9: the bytes of a row without their filter. Each one depends on those before it. So line, which has the
  * results, is also what they need. Without line, this uses its own ones. */
@@ -1428,7 +1428,7 @@ proof("LOSSLESS", [...pairs([[1, 3], [2, 2], [15, 2], [16, 1], [18, 2], [33, 1]]
     });
 
 /** The predictions of the lossless format that the writer uses: RFC 9649, section 4.1. Pixels are lists of four numbers. */
-function losslessPrediction(mode, left, above, corner) {
+export function losslessPrediction(mode, left, above, corner) {
     const average = left.map((a, i) => LShR(a.add(above[i]), 1)), near = x => whole(pixel(x));
     if (mode === 1) return left;
     if (mode === 2) return above;
@@ -1448,9 +1448,9 @@ const withoutGreen = ([blue, green, red, alpha]) => [blue.sub(green), green, red
 
 /** How far two bytes are from each other. lossless_tile() proves that this is the same as the usual formula. The solver
  * knows this one from the code. */
-const difference = (x, y) => LANES.sub_sat_u(x, y).or(LANES.sub_sat_u(y, x));
+export const difference = (x, y) => LANES.sub_sat_u(x, y).or(LANES.sub_sat_u(y, x));
 
-const LOSSLESS_MODES = [1, 2, 7, 11, 12, 13];
+export const LOSSLESS_MODES = [1, 2, 7, 11, 12, 13];
 
 // A decoder that adds green, and then the prediction, gets the pixels again. The rows can be the next ones, or some of a
 // tile.
@@ -1558,16 +1558,18 @@ function slack(m, address, stride, size, count) {
     for (let y = 0; y < count; y++) m.scratch(address + stride * y + size, stride - size);
 }
 
-const NO_CHANGE = 0, NEGATE = 1, ADD_GREEN = 2;
+const NO_CHANGE = 0, NEGATE = 1;
+export const ADD_GREEN = 2;
+
+/** What a signed factor of a tile adds to a color: bits 5 to 12 of the product, or bits 8 to 15 of eight times that */
+export const shareOf = (factor, color) => Extract(15, 8, SignExt(8, color).mul(Concat(Extract(12, 0, SignExt(8, factor)), BitVecVal(0, 3))));
 
 /** Section 4.2, InverseTransformColor(). Some rows are negated for the predictions, and to others green is added at once. */
-function crossedPixel([blue, green, red, alpha], tile, last) {
-    // Bits 5 to 12 of a product, or bits 8 to 15 of eight times that
-    const delta = (factor, color) => Extract(15, 8, SignExt(8, color).mul(Concat(Extract(12, 0, SignExt(8, factor)), BitVecVal(0, 3))));
+export function crossedPixel([blue, green, red, alpha], tile, last) {
     if (tile) {
         const [greenToRed, greenToBlue, redToBlue] = tile;
-        red = red.add(delta(greenToRed, green));
-        blue = blue.add(delta(greenToBlue, green)).add(delta(redToBlue, red));
+        red = red.add(shareOf(greenToRed, green));
+        blue = blue.add(shareOf(greenToBlue, green)).add(shareOf(redToBlue, red));
     }
     if (last === ADD_GREEN) [blue, red] = [blue, red].map(x => x.add(green));
     return [blue, green, red, alpha].map(x => last === NEGATE ? x.neg() : x);
@@ -1673,7 +1675,7 @@ proof("LOSSLESS_COLORS", [[1], [16], [37]], function* lossless_kept(execute, w) 
 });
 
 /** Section 4.1: all 14 predictions, from numbers with 32 bits */
-function predictionFor(mode, left, above, corner, right) {
+export function predictionFor(mode, left, above, corner, right) {
     const average = (a, b) => a.map((x, i) => LShR(x.add(b[i]), 1));
     if (mode === 3) return right;
     if (mode === 4) return corner;
@@ -1693,9 +1695,14 @@ function predictionFor(mode, left, above, corner, right) {
     return losslessPrediction(mode, left, above, corner);
 }
 
-// All bytes of the data are negated here, and those of the results inverted. The first pixel is predicted from black, the
-// others of the first row from the left one, and the first ones of other rows from the one above. Behind the last pixel of a
-// row, the first one of the next row follows. Tiles have 1 << shift pixels.
+/** The prediction for pixel x of a row. The first pixel is predicted from black, the others of the first row from the left one,
+ * and the first ones of other rows from the one above. Behind the last pixel of a row, the first one of the next row follows. */
+export function predictionAt(mode, x, row, before) {
+    if (!before) return x ? row[x - 1] : [0, 0, 0, 255].map(word);
+    return x ? predictionFor(mode, row[x - 1], before[x], before[x - 1], before[x + 1] ?? row[0]) : before[0];
+}
+
+// All bytes of the data are negated here, and those of the results inverted. Tiles have 1 << shift pixels.
 const PREDICTED = [...range(0, 16).map(mode => [6, 8, 8, 3, [mode]]), ...range(0, 14).map(mode => [10, 0, 5, 2, [mode, (mode + 3) % 14, mode, mode, 11, mode]]),
     // Long rows, short tiles behind a corner that is done already, and waves behind other modes
     ...[0, 2, 3, 4, 5, 8, 9, 10].map(mode => [23, 8, 1, 3, [mode, mode, mode]]), ...[5, 6, 7, 10, 11, 12, 13].map(mode => [12, 8, 4, 3, [3, mode]]), [13, 8, 3, 3, [2, 11]], [13, 8, 3, 3, [2, 13]], [9, 4, 3, 2, [13, 13, 13]],
@@ -1724,9 +1731,7 @@ proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, co
         for (let i = 0; i < count; i++) {
             const before = i ? done[i - 1] : m.above?.map(p => p.map(x => whole(x.not())));
             for (let x = 0; x < w; x++) {
-                const mode = modes[(i >> shift) * across + (x >> shift)] & 15;
-                const prediction = !before ? x ? done[i][x - 1] : [0, 0, 0, 255].map(word) : !x ? before[0]
-                    : predictionFor(mode, done[i][x - 1], before[x], before[x - 1], before[x + 1] ?? done[i][0]);
+                const prediction = predictionAt(modes[(i >> shift) * across + (x >> shift)] & 15, x, done[i], before);
                 yield* zip(out[i].slice(4 * x, 4 * x + 4), prediction.map((p, k) => low8(p).sub(m.rows[i][x][k]).not()));
             }
         }

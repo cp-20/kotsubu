@@ -1,6 +1,8 @@
 import Lean
 import Spec.Vp8Filter
 import Spec.Vp8Transform
+import Spec.Vp8l
+import Spec.PngPixels
 
 /-! # Definitions as plain terms
 
@@ -38,6 +40,9 @@ private partial def print (e : Expr) : StateRefT Printed MetaM Nat := do
   let logic (name : String) (parts : List Expr) : StateRefT Printed MetaM Nat := do
     let places ← parts.mapM print
     add (" ".intercalate (name :: places.map toString))
+  let input (x : FVarId) (k : Expr) : StateRefT Printed MetaM Nat := do
+    let some k := k.nat? | throwError "nobody knows which input this is: {e}"
+    add s!"in {← x.getUserName} {k}"
   let place ← match e.getAppFnArgs with
     | (``OfNat.ofNat, #[_, n, _]) => match n.rawNatLit? with
       | some n => add s!"= {n}"
@@ -51,8 +56,11 @@ private partial def print (e : Expr) : StateRefT Printed MetaM Nat := do
       if t.isConstOf ``Int then op "-" t [a, b] else throwError "nobody can print this: {e}"
     | (``HDiv.hDiv, #[t, _, _, _, a, b]) => op "/" t [a, b]
     | (``HShiftRight.hShiftRight, #[t, _, _, _, a, b]) => op ">>" t [a, b]
+    | (``HMod.hMod, #[t, _, _, _, a, b]) => op "%" t [a, b]
+    | (``Int.tdiv, #[a, b]) => logic "tdiv" [a, b]
     | (``Min.min, #[t, _, a, b]) => op "min" t [a, b]
     | (``Max.max, #[t, _, a, b]) => op "max" t [a, b]
+    | (``UInt8.toNat, #[.app (.fvar x) k]) => input x k
     | (``Int.natAbs, #[a]) => logic "abs" [a]
     | (``Int.toNat, #[a]) => logic "toNat" [a]
     | (``ite, #[t, c, _, a, b]) => op "if" t [c, a, b]
@@ -67,9 +75,7 @@ private partial def print (e : Expr) : StateRefT Printed MetaM Nat := do
     | (``Or, #[a, b]) => logic "or" [a, b]
     | (``Not, #[a]) => logic "not" [a]
     | _ => match e with
-      | .app (.fvar x) k => match k.nat? with
-        | some k => add s!"in {← x.getUserName} {k}"
-        | none => throwError "nobody knows which input this is: {e}"
+      | .app (.fvar x) k => input x k
       | _ => throwError "nobody can print this: {e}"
   modify fun p => { p with places := p.places.insert e place }
   return place
@@ -105,6 +111,7 @@ syntax (name := termsOf) "terms% " term:max " with " tacticSeq : term
 /-- The items of a list or an array, if it's known how many there are -/
 private partial def known (e : Expr) : MetaM (Option (List Expr)) := do
   match (← whnfD e).getAppFnArgs with
+  | (``ByteArray.mk, #[array]) => known array
   | (``Array.mk, #[_, list]) => known list
   | (``List.nil, _) => return some []
   | (``List.cons, #[_, x, rest]) => return (← known rest).map (x :: ·)
@@ -201,6 +208,67 @@ def square (x : Nat → Int) : Array Int := #[x 0, x 1, x 2, x 3, x 4, x 5, x 6,
 
 macro "transform_terms" : tactic => `(tactic| to_terms [columnsOf, rowsOf, square, dct1, wht1, timesSin, timesCos, Array.toList_ofFn])
 
+/- ---- Bytes ---- -/
+
+theorem byte_of_nat (n : Nat) : n.toUInt8.toNat = n % 256 := UInt8.toNat_ofNat'
+
+theorem byte_of_int (x : Int) : (UInt8.ofInt x).toNat = (x % 256).toNat := by
+  have : (UInt8.ofInt x).toNat = (x % 256).toNat % 256 := UInt8.toNat_ofNat'
+  omega
+
+theorem byte_add (a b : UInt8) : (a + b).toNat = (a.toNat + b.toNat) % 256 := UInt8.toNat_add a b
+
+theorem signed_byte (a : UInt8) : a.toInt8.toInt = if a.toNat < 128 then (a.toNat : Int) else a.toNat - 256 := by
+  have less : a.toNat < 256 := a.toNat_lt
+  have : a.toInt8.toInt = if 2 * a.toNat < 256 then (a.toNat : Int) else a.toNat - 256 := BitVec.toInt_eq_toNat_cond a.toBitVec
+  omega
+
+simproc known_byte (ByteArray.get! _ _) := fun e => do
+  let_expr ByteArray.get! bytes k := e | return .continue
+  let some k := k.nat? | return .continue
+  let some x := (← known bytes).bind (·[k]?) | return .continue
+  return .visit { expr := x }
+
+simproc known_size (ByteArray.size _) := fun e => do
+  let_expr ByteArray.size bytes := e | return .continue
+  let some all ← known bytes | return .continue
+  return .visit { expr := toExpr all.length }
+
+simproc known_less ((_ : Nat) < _) := fun e => do
+  let_expr LT.lt _ _ a b := e | return .continue
+  let (some a, some b) := (a.nat?, b.nat?) | return .continue
+  if a < b then return .visit { expr := mkConst ``True, proof? := ← mkEqTrue (← mkDecideProof e) }
+  return .visit { expr := mkConst ``False, proof? := ← mkEqFalse (← mkDecideProof (mkNot e)) }
+
+/-- A component of one of two colors. `apply_ite` alone doesn't see that the condition is still the same after its parts
+    have become simpler. -/
+simproc known_component (UInt8.toNat _) := fun e => do
+  let_expr UInt8.toNat component := e | return .continue
+  let .app part color := component | return .continue
+  let_expr ite type condition decision x y := color | return .continue
+  let f ← withLocalDeclD `color type fun c => mkLambdaFVars #[c] (mkApp (mkConst ``UInt8.toNat) (.app part c))
+  let result ← withDefault <| mkAppOptM ``ite #[mkConst ``Nat, condition, decision, (mkApp f x).headBeta, (mkApp f y).headBeta]
+  return .visit { expr := result, proof? := ← withDefault <| mkAppOptM ``apply_ite #[type, mkConst ``Nat, f, condition, decision, x, y] }
+
+/- ---- Lossless WebP ---- -/
+
+/-- The components in the order of memory -/
+def colorOf (x : Nat → UInt8) : Color := { b := x 0, g := x 1, r := x 2, a := x 3 }
+def Color.list (c : Color) : List Nat := [c.b.toNat, c.g.toNat, c.r.toNat, c.a.toNat]
+
+macro "lossless_terms" : tactic => `(tactic| to_terms [Color.list, colorOf, Vp8l.prediction, Vp8l.predict, Vp8l.average2, Vp8l.select, Vp8l.clampAddSubtractFull,
+  Vp8l.clampAddSubtractHalf, Vp8l.clampByte, Vp8l.each, Vp8l.colorTransformDelta, Vp8l.undoColorPixel, Vp8l.addGreen, List.size_toArray, List.length_cons,
+  List.length_nil, byte_of_nat, byte_of_int, byte_add, signed_byte, known_component, known_less,
+  UInt8.reduceToNat])
+
+/- ---- Filters of PNG ---- -/
+
+/-- Three bytes, where a pixel has two -/
+def rowOf (filter : Nat) (x above : Nat → UInt8) : List Nat :=
+  (Png.unfilter filter 2 ⟨#[x 0, x 1, x 2]⟩ ⟨#[above 0, above 1, above 2]⟩).data.toList.map UInt8.toNat
+
+macro "png_terms" : tactic => `(tactic| to_terms [rowOf, Png.unfilter, Png.taken, Png.paeth, known_byte, known_size, known_less, byte_of_nat])
+
 set_option maxRecDepth 100000 in
 /-- What the texts are about -/
 def all : List (String × String) := [
@@ -247,6 +315,53 @@ def all : List (String × String) := [
   ("dct columns", terms% (fun (x : Nat → Int) => (columnsOf dct1 (square x)).toList) with transform_terms),
   ("dct rows", terms% (fun (x : Nat → Int) => rowsOf dct1 4 (square x)) with transform_terms),
   ("wht columns", terms% (fun (x : Nat → Int) => (columnsOf wht1 (square x)).toList) with transform_terms),
-  ("wht rows", terms% (fun (x : Nat → Int) => rowsOf wht1 3 (square x)) with transform_terms)]
+  ("wht rows", terms% (fun (x : Nat → Int) => rowsOf wht1 3 (square x)) with transform_terms),
+  ("lossless 0", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 0 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 1", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 1 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 2", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 2 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 3", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 3 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 4", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 4 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 5", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 5 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 6", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 6 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 7", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 7 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 8", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 8 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 9", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 9 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 10", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 10 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 11", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 11 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 12", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 12 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  ("lossless 13", terms% (fun (left above right corner : Nat → UInt8) =>
+    Color.list (Vp8l.predict 13 (colorOf left) (colorOf above) (colorOf right) (colorOf corner))) with lossless_terms),
+  -- The pixels of a picture with three columns: which others predict them
+  ("lossless place 0", terms% (fun (_none : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[])) with lossless_terms),
+  ("lossless place 1", terms% (fun (a : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[colorOf a])) with lossless_terms),
+  ("lossless place 2", terms% (fun (a b : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[colorOf a, colorOf b])) with lossless_terms),
+  ("lossless place 3", terms% (fun (a b c : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[colorOf a, colorOf b, colorOf c])) with lossless_terms),
+  ("lossless place 4", terms% (fun (a b c d : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[colorOf a, colorOf b, colorOf c, colorOf d])) with lossless_terms),
+  ("lossless place 5", terms% (fun (a b c d e : Nat → UInt8) => Color.list (Vp8l.prediction 3 10 #[colorOf a, colorOf b, colorOf c, colorOf d, colorOf e])) with lossless_terms),
+  ("lossless crossed", terms% (fun (element x : Nat → UInt8) => Color.list (Vp8l.undoColorPixel (colorOf element) (colorOf x))) with lossless_terms),
+  ("lossless green", terms% (fun (x : Nat → UInt8) => Color.list (Vp8l.addGreen (colorOf x))) with lossless_terms),
+  ("png filter 0", terms% (fun (a b c : Nat → Nat) => [Png.taken 0 (a 0) (b 0) (c 0)]) with png_terms),
+  ("png row 0", terms% (fun (x above : Nat → UInt8) => rowOf 0 x above) with png_terms),
+  ("png filter 1", terms% (fun (a b c : Nat → Nat) => [Png.taken 1 (a 0) (b 0) (c 0)]) with png_terms),
+  ("png row 1", terms% (fun (x above : Nat → UInt8) => rowOf 1 x above) with png_terms),
+  ("png filter 2", terms% (fun (a b c : Nat → Nat) => [Png.taken 2 (a 0) (b 0) (c 0)]) with png_terms),
+  ("png row 2", terms% (fun (x above : Nat → UInt8) => rowOf 2 x above) with png_terms),
+  ("png filter 3", terms% (fun (a b c : Nat → Nat) => [Png.taken 3 (a 0) (b 0) (c 0)]) with png_terms),
+  ("png row 3", terms% (fun (x above : Nat → UInt8) => rowOf 3 x above) with png_terms),
+  ("png filter 4", terms% (fun (a b c : Nat → Nat) => [Png.taken 4 (a 0) (b 0) (c 0)]) with png_terms),
+  ("png row 4", terms% (fun (x above : Nat → UInt8) => rowOf 4 x above) with png_terms)]
 
 end Kotsubu.Spec.Terms
