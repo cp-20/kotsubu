@@ -23,9 +23,10 @@
 enum {
 	DATA_ROOM = 1 << 16,           /* bytes in which all places are */
 	DATA_MARGIN = 512,             /* more than a turn reads */
+	FETCHED = 64,                  /* bytes that are copied at once */
 	LANE_OVERLAP = 1024,
 	/* the largest part of the data for a lane at first */
-	LANE_BYTES = (DATA_ROOM - DATA_MARGIN - LANE_OVERLAP - 32) / LANES,
+	LANE_BYTES = (DATA_ROOM - DATA_MARGIN - LANE_OVERLAP - FETCHED) / LANES,
 	LANE_BLOCKS = 4096,            /* the most blocks that it can find */
 	LIST_ROOM = 256,               /* The kernel writes numbers of other kinds behind those of blocks. */
 	SLOT = 128,                    /* bytes for the values of a block */
@@ -151,8 +152,6 @@ static const Codes *lane_codes;
 static LaneTables lane_tables[4 * 64] __attribute__((aligned(16)));
 static uint64_t lane_masks[4 * 64 + 1] __attribute__((aligned(16)));
 static uint8_t lane_part[64];
-/* The bytes of a group that stay if some of them are removed, in reverse order */
-static uint8_t lane_kept[256][8];
 /* The data ends at DATA_ROOM. Loading a word at any place needs some more. */
 static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 #define FIRST_PLACE (DATA_ROOM * 8u - 1 - AHEAD)
@@ -177,7 +176,7 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 /* All variables above */
 #define LANE_STATICS whole(&lanes), whole(lane_piece), whole(lane_x), whole(lane_before), whole(lane_was), whole(lane_least), whole(lane_to), \
 	whole(lane_room), whole(lane_clean), whole(lane_log), pointer(lane_lists), pointer(lane_slots), pointer(lane_steps), pointer(lane_codes), \
-	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_kept), whole(lane_bytes)
+	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_bytes)
 
 /* A loop over the lanes. It's as fast as without one. */
 #ifdef CBMC
@@ -395,25 +394,30 @@ cut_at(const LanePiece *a, uint32_t c)
 
 /* ---- The data ---- */
 
-/* Copy 16 bytes to the end of `out` in reverse order, without the zero behind
- * each 0xff. behind: which of them follow one, as bytes of ones. Returns how
- * many are left, or NONE if there is a marker. */
+/* Copy 64 bytes in reverse order, with all bits inverted. Returns how many of them are
+ * in front of the first 0xff, or 64. */
 INLINE int
-fetch_group(uint8_t *out, vec v, vec behind)
+fetch_group(uint8_t *out, const uint8_t *from)
 PROMISE(
-	needs(object(out, 16))
-	writes(bytes(out, 16))
-	gives(returned >= NONE && returned <= 16)
+	needs(object(out, FETCHED) && object(from, FETCHED))
+	writes(bytes(out, FETCHED))
+	gives(returned >= 0 && returned <= FETCHED)
 )
 {
-	const vec none = wasm_i8x16_eq(v, wasm_i8x16_const_splat(0)), w = wasm_v128_not(v);
-	if (wasm_v128_any_true(wasm_v128_andnot(behind, none)))
-		return NONE;
-	const unsigned gone = wasm_i8x16_bitmask(wasm_v128_and(behind, none));
-	const int first = 8 - __builtin_popcount(gone & 255), second = 8 - __builtin_popcount(gone >> 8);
-	wasm_v128_store64_lane(out + 8, pick(w, wasm_v128_load64_zero(lane_kept[gone & 255])), 0);
-	wasm_v128_store64_lane(out + 8 - first, pick(high_halves(w, w), wasm_v128_load64_zero(lane_kept[gone >> 8])), 0);
-	return first + second;
+	const vec ones = SPLAT8(-1), reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+	const vec a = wasm_v128_load(from), b = wasm_v128_load(from + 16), c = wasm_v128_load(from + 32), d = wasm_v128_load(from + 48);
+	wasm_v128_store(out + 48, pick(wasm_v128_xor(a, ones), reverse));
+	wasm_v128_store(out + 32, pick(wasm_v128_xor(b, ones), reverse));
+	wasm_v128_store(out + 16, pick(wasm_v128_xor(c, ones), reverse));
+	wasm_v128_store(out, pick(wasm_v128_xor(d, ones), reverse));
+	/* Most groups have none. */
+	const vec most = wasm_u8x16_max(wasm_u8x16_max(a, b), wasm_u8x16_max(c, d));
+	if (__builtin_expect(!wasm_v128_any_true(wasm_i8x16_eq(most, ones)), 1))
+		return FETCHED;
+#define FOUND(v) ((uint64_t) (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_eq(v, ones)))
+	const uint64_t found = FOUND(a) | FOUND(b) << 16 | FOUND(c) << 32 | FOUND(d) << 48;
+#undef FOUND
+	return found ? __builtin_ctzll(found) : FETCHED;
 }
 
 /* Fetch more of the data, until there are this many bytes, or up to a marker
@@ -421,13 +425,12 @@ PROMISE(
 STEP void
 lanes_fetch(const uint8_t *data, size_t size, uint32_t enough)
 PROMISE(
-	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && enough <= DATA_ROOM - DATA_MARGIN - 16)
+	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && enough <= DATA_ROOM - DATA_MARGIN - FETCHED)
 	writes(lanes.pos, lanes.filled, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
 	gives(LANE_NUMBERS && LANE_DATA(size))
 )
 {
 	const uint32_t low = DATA_ROOM - enough;
-	const vec ones = SPLAT8(-1), reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 	uint32_t out = DATA_ROOM - lanes.filled;
 	size_t pos = lanes.pos;
 	while (!lanes.over && out >= low && pos < size)
@@ -437,35 +440,32 @@ PROMISE(
 		lessens(size - pos)
 	)
 	{
-		if (pos > lanes.first) {
-			while (out >= low && size - pos >= 16)
-			LOOP(
-				writes(out, pos, whole(lane_bytes))
-				keeps(pos >= entered(pos) && pos <= size && out >= low - 16 && out <= entered(out))
-				lessens(size - pos)
-			)
-			{
-				const vec v = wasm_v128_load(data + pos), behind = wasm_i8x16_eq(wasm_v128_load(data + pos - 1), ones);
-				if (__builtin_expect(!wasm_v128_any_true(behind), 1)) {
-					out -= 16;
-					wasm_v128_store(lane_bytes + out, pick(wasm_v128_xor(v, ones), reverse));
-					pos += 16;
-					continue;
-				}
-				const int n = fetch_group(lane_bytes + out - 16, v, behind);
-				if (n == NONE)
-					break;
-				out -= n;
-				pos += 16;
+		while (out >= low && size - pos > FETCHED)
+		LOOP(
+			writes(out, pos, whole(lane_bytes))
+			keeps(pos >= entered(pos) && pos <= size && out >= low - FETCHED && out <= entered(out))
+			lessens(size - pos)
+		)
+		{
+			const int n = fetch_group(lane_bytes + out - FETCHED, data + pos);
+			if (__builtin_expect(n == FETCHED, 1)) {
+				pos += FETCHED;
+				out -= FETCHED;
+				continue;
 			}
-			/* What is behind this one decides whether it's data. */
-			if (data[pos - 1] == 0xff && out < DATA_ROOM) {
-				pos--;
-				out++;
-			}
-			if (out < low || pos == size)
+			pos += n;
+			out -= n;
+			/* A zero behind 0xff isn't a part of the data. Anything else there is a marker. */
+			if (data[pos + 1])
 				break;
+			pos += 2;
+			out--;
 		}
+		/* CBMC can't handle a loop that ends right at a condition which leaves the
+		 * loop around it. So there is something in between, here and below. */
+		const size_t rest = size - pos;
+		if (out < low || !rest)
+			break;
 		if (data[pos] != 0xff) {
 			lane_bytes[--out] = ~data[pos++];
 			continue;
@@ -475,8 +475,6 @@ PROMISE(
 		while (next < size && data[next] == 0xff)
 		COUNTS(next, size)
 			next++;
-		/* CBMC can't handle a loop that ends right at a condition which leaves the
-		 * loop around it. */
 		const size_t left = size - next;
 		if (!left)
 			break;
@@ -1337,17 +1335,10 @@ lanes_start(size_t pos, int bits, size_t size, uint32_t blocks)
 PROMISE(
 	needs(pos <= size && blocks >= 1)
 	writes(lanes.first, lanes.pos, lanes.start, lanes.filled, lanes.over, lanes.marks, lanes.restart, lanes.spans,
-		lanes.density, lanes.most, whole(lane_kept))
+		lanes.density, lanes.most)
 	gives(LANE_DATA(size) && lanes.filled == 0 && lanes.marks == 0 && lanes.density >= 1 && lanes.spans == 0 && lanes.most <= LANE_BYTES)
 )
 {
-	if (!lane_kept[0][0])
-		for (int gone = 0; gone < 256; gone++)
-		COUNTS(gone, 256, whole(lane_kept))
-			for (int i = 0, n = 8; i < 8; i++)
-			LOOP(writes(i, n, whole(lane_kept)) keeps(i >= 0 && i <= 8 && n >= 8 - i && n <= 8) lessens(8 - i))
-				if (!(gone >> i & 1))
-					lane_kept[gone][--n] = i;
 	lanes.first = lanes.pos = pos;
 	lanes.start = bits;
 	lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;

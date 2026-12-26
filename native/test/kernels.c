@@ -300,13 +300,11 @@ jpeg_changes(uint64_t *numbers, int n, const uint8_t *counts, const uint8_t *sym
 	sum_changes(0, n, out);
 }
 
-/* The bytes of a scan without those behind 0xff, which `behind` has ones for */
+/* Bytes of a scan for the lanes, and how many are in front of the first 0xff */
 PROVE int
-jpeg_unstuffed(uint8_t *out, const uint8_t *in, const uint8_t *behind)
+jpeg_fetched(uint8_t *out, const uint8_t *in)
 {
-	lane_kept[0][0] = 0;
-	lanes_start(0, 0, 0, 1);
-	return fetch_group(out, wasm_v128_load(in), wasm_v128_load(behind));
+	return fetch_group(out, in);
 }
 
 #elif defined(PLANES)

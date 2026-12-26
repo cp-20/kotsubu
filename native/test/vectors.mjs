@@ -30,7 +30,7 @@ const tested = {
   }],
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'bits_fetch',
-    'jpeg-lanes.h': 'lanes_fetch lanes_changes',
+    'jpeg-lanes.h': 'lanes_changes',
     'jpeg-reader.c': 'skip_scan lanes_tables',
     'jpeg-steps.h': 'wide_steps',
   }],

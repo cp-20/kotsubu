@@ -943,29 +943,15 @@ proof("JPEG", [[]], function* jpeg_bytes(execute) {
     }
 });
 
-// The same section: a zero behind 0xff isn't a part of the data, and anything else there is a marker. The code has all bits
-// inverted, too, and what is left at the end of 16 bytes. This is about all places of those zeros in both halves.
-proof("JPEG", range(0, 256, 16).map(first => [first]), function* jpeg_unstuffed(execute, first) {
-    for (const low of range(first, first + 16)) {
-        const mask = low | (low * 37 + 11 & 255) << 8, isGone = i => mask >> i & 1, left = range(0, 16).filter(i => !isGone(i));
-        for (const marker of [null, ...range(0, 16).filter(isGone).slice(low % 8).slice(0, 1)]) {
-            const prepare = m => {
-                m.bytes = many(16, i => isGone(i) ? byte(0) : m.unknown(`x${i}`, 8));
-                // Any number but zero has a lowest bit that is one.
-                const place = low >> 3 & 7;
-                if (marker !== null) m.bytes[marker] = Concat(...place < 7 ? [m.unknown("marker", 7 - place)] : [], BitVecVal(1 << place, place + 1));
-                m.write(IN, m.bytes);
-                m.write(ABOVE, many(16, i => isGone(i) ? 255 : 0));
-                ["lane_kept", "lanes"].forEach(name => leave(m, name));
-                m.margin(m.module.variables.get("lane_kept").start, 2048); // Places that nobody uses have no index.
-                m.scratch(OUT, 16);
-                return [OUT, IN, ABOVE];
-            };
-            for (const m of execute(prepare)) {
-                yield [m.returned, marker === null ? left.length : -1];
-                if (marker === null) yield* zip(m.read(OUT, 16).reverse(), left.map(i => m.bytes[i].not()));
-            }
-        }
+// The same for the lanes, which take 64 bytes at once and have all bits inverted. What is behind 0xff decides whether that is data.
+proof("JPEG", [[]], function* jpeg_fetched(execute) {
+    const prepare = m => {
+        m.bytes = samples(m, "x", IN, 64);
+        return [OUT, IN];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, 64), m.bytes.toReversed().map(x => x.not()));
+        yield [m.returned, m.bytes.reduceRight((found, x, i) => If(x.eq(255), word(i), found), word(64))];
     }
 });
 
