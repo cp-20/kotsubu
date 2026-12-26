@@ -430,6 +430,111 @@ check_modes(void)
 	vp8_free(v);
 }
 
+/* Units of a lane are products and sums of a large number, whose first bytes are written
+ * soon. Many sums here are as large as possible. Then they add one to bytes that are written
+ * already, and to some before these. Some units also add more bits than a code value has. */
+static void
+check_bytes(int count)
+{
+	enum { BYTES = 1 << 14 };
+	uint8_t *const want = malloc(BYTES), *const got = malloc(BYTES);
+	for (int round = 0; round < count; round++) {
+		memset(want, 0, BYTES);
+		memset(got, 0, BYTES);
+		Coder c = coder_start();
+		size_t size = 1, bits = 24;      /* a byte for carries, and 16 bits that are never written */
+		const int k = some(LANES), most = 2 + some(some(4) ? 24 : 56), kind = some(4);
+		while (size < BYTES - 2 * LANE_BYTES) {
+			const int from = some(3) ? 0 : some(UNITS + 1), to = some(3) ? UNITS : from + some(UNITS + 1 - from);
+			for (int i = 1 + 2 * from; i < 1 + 2 * to; i++) {
+				const int grown = some(most);
+				const uint64_t all = (uint64_t) 1 << grown, odd = (uint64_t) some(1 << 28) << 28 ^ some(1 << 28);
+				const uint64_t sum = kind == 0 || !some(8) ? odd & (all - 1) : kind == 1 && !some(16) ? all : all - 1;
+				lanes.halves[i].factor[k] = all;
+				lanes.halves[i].sum[k] = sum;
+				/* Shift the number, and add the sum behind its last bit. */
+				bits += grown;
+				for (int at = 0; at < 64; at++)
+					if (sum >> at & 1)
+						for (size_t b = bits - 1 - at; (want[b / 8] ^= 128 >> b % 8, !(want[b / 8] & 128 >> b % 8)); b--)
+							;
+			}
+			size = write_units(&c, got, size, k, from, to);
+		}
+		uint8_t last[3];
+		const int more = coder_finish(&c, last);
+		memcpy(got + size, last, more);
+		if (memcmp(got, want, size + more))
+			fail("round %d: other bytes with up to %d bits for half a unit", round, most - 1);
+	}
+	free(want);
+	free(got);
+}
+
+/* The payload of a square picture of planes, maybe without shortcuts for quiet macroblocks */
+static size_t
+payload_of(const Vp8Tuning *t, int quiet, const uint8_t *planes, int side, uint8_t *out, size_t most)
+{
+	Vp8 *const v = vp8_new(t);
+	if (!quiet)
+		v->settings.quiet = v->settings.quiet_chroma = 0;
+	Output o = { 0 };
+	if (!vp8_add_planes(v, planes, side, side) || !vp8_flush(v) || !vp8_write(v, 0, &o))
+		fail("out of memory");
+	size_t size = 0;
+	for (const Piece *p = o.first; p; size += p->size, p = p->next)
+		if (size + p->size <= most)
+			memcpy(out + size, p->data, p->size);
+	output_clear(&o);
+	vp8_free(v);
+	return size;
+}
+
+/* A macroblock with a small error skips the transforms. The file has to be the same without this.
+ * Each macroblock differs from a flat one by one pattern, which is about as strong as its
+ * first level needs. */
+static void
+check_quiet(int count)
+{
+	enum { SIDE = 96, MOST = 1 << 18 };
+	uint8_t *const planes = malloc(SIDE * SIDE * 3 / 2), *const a = malloc(MOST), *const b = malloc(MOST);
+	long quiet = 0, all = 0;
+	for (int round = 0; round < count; round++) {
+		Vp8Tuning t;
+		vp8_tuning(&t, 80);
+		t.step = round % 128;
+		const int ac = vp8_ac_steps[t.step];
+		for (int plane = 0; plane < 3; plane++) {
+			const int side = plane ? SIDE / 2 : SIDE, size = plane ? 8 : 16;
+			uint8_t *const p = planes + (plane ? SIDE * SIDE + (plane - 1) * side * side : 0);
+			for (int my = 0; my < side; my += size)
+				for (int mx = 0; mx < side; mx += size) {
+					/* Whole macroblocks, blocks in turn, or some pixels of a block */
+					const int kind = some(4), strong = 1 + some(4 + ac / (kind == 0 ? 6 : kind == 1 ? 4 : 1)), at = some(16);
+					for (int y = 0; y < size; y++)
+						for (int x = 0; x < size; x++) {
+							const int block = y / 4 * 4 + x / 4, in = y % 4 * 4 + x % 4;
+							const int more = kind == 0 ? strong : kind == 1 ? (block + block / 4) % 2 * strong
+								: kind == 2 ? (block == at && in < 8 ? strong : 0) : some(1 + strong / 8);
+							p[(my + y) * side + mx + x] = 80 + (more < 100 ? more : 100);
+						}
+				}
+		}
+		const size_t size = payload_of(&t, 1, planes, SIDE, a, MOST), other = payload_of(&t, 0, planes, SIDE, b, MOST);
+		if (size != other || memcmp(a, b, size))
+			fail("step %d: other levels without the transforms", t.step);
+		Vp8 *const v = vp8_new(&t);
+		quiet += v->settings.quiet > 0;
+		all++;
+		vp8_free(v);
+	}
+	if (2 * quiet < all)
+		fail("nothing is quiet");
+	free(planes);
+	free(a);
+	free(b);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -440,6 +545,8 @@ main(int argc, char **argv)
 	check_shares(10 * n);
 	check_means();
 	check_modes();
+	check_bytes(n);
+	check_quiet(4 * n);
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
 	printf("with coarse quantizers %.1f (%.2f) and %.1f (%.2f)\n",

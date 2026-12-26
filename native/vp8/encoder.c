@@ -18,6 +18,7 @@ typedef struct {
 	int32_t large_score[4] __attribute__((aligned(16)));
 	int32_t chroma_score[4] __attribute__((aligned(16)));
 	int penalty;                 /* of 4x4 modes */
+	int quiet, quiet_chroma;     /* with smaller squared errors, all levels are zero */
 } Settings;
 
 /* The source of a macroblock in blocks of 4x4 samples, and the same with 16
@@ -238,6 +239,18 @@ PROMISE(
 	}
 }
 
+/* A lower bound for the squared error of a square that has a level other than zero. With this error,
+ * no coefficient is larger than `scale` times its root. The transforms are precise to two units. */
+static float
+least_error(const Matrix *q, float scale)
+PROMISE(needs(object(q, sizeof(Matrix))) writes())
+{
+	const float mean = (1 << 14) / (float) wasm_i16x8_extract_lane(q->inverse[0], 0) + wasm_i16x8_extract_lane(q->dead[0], 0) - 2;
+	const float wave = (1 << 14) / (float) wasm_i16x8_extract_lane(q->inverse[1], 0) + wasm_i16x8_extract_lane(q->dead[1], 0) - 2;
+	const float least = (mean < wave ? mean : wave) / scale;
+	return least > 0 ? least * least : 0;
+}
+
 static void
 set_quantizers(Vp8 *v)
 PROMISE(
@@ -260,6 +273,9 @@ PROMISE(
 	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_dc, 0, 117)], ac, 4,
 		t->dead_chroma, t->dead_chroma);
 	s->penalty = whole_number(t->split_penalty * ac * ac);
+	const float waves = least_error(&s->small, 8), means = least_error(&s->second, 4);
+	s->quiet = whole_number(waves < means ? waves : means);
+	s->quiet_chroma = whole_number(least_error(&s->chroma, 8));
 	/* Level 60 of libwebp, for a single segment. */
 	const int level = (ac >> 2) * 300 / 256;
 	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
@@ -900,17 +916,17 @@ large_prediction(const Large *p, int mode, int n, vec *out)
 		}
 }
 
-static int
+/* The mode with the least sum of its error and this score, below 2^29 */
+INLINE int
 best_of_four(vec errors, const int32_t bias[4], int *score)
 {
-	int32_t s[4];
-	wasm_v128_store(s, wasm_i32x4_add(errors, wasm_v128_load(bias)));
-	int best = 0;
-	for (int i = 1; i < 4; i++)
-		if (s[i] < s[best])
-			best = i;
-	*score = s[best];
-	return best;
+	vec s = wasm_i32x4_add(errors, wasm_v128_load(bias));
+	s = wasm_v128_or(wasm_i32x4_shl(s, 2), wasm_i32x4_const(0, 1, 2, 3));
+	s = wasm_i32x4_min(s, swap_halves(s));
+	s = wasm_i32x4_min(s, wasm_i32x4_shuffle(s, s, 1, 0, 3, 2));
+	const int least = wasm_i32x4_extract_lane(s, 0);
+	*score = least >> 2;
+	return least & 3;
 }
 
 /* ---- Coding ---- */
@@ -1004,6 +1020,7 @@ PROMISE(
 		*near = pixels_of(w->levels[i], &m->small, wide);
 	}
 	w->some[0] = wasm_v128_any_true(some);
+	w->some[3] = 0;
 	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
 	m->left.y[16] = m->above_y[15];
 	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
@@ -1069,26 +1086,30 @@ code_averages(Macroblock *m, int16_t dc[16])
 	second_inverse(wide, dc);
 }
 
-/* The brightness with a single mode */
+/* The brightness with a single mode. If it is quiet, all levels are zero. */
 STEP void
-code_large(Macroblock *m, int mode)
+code_large(Macroblock *m, int mode, int quiet)
 PROMISE(
 	needs(BRIGHTNESS(m))
 	writes(m->work, m->left, bytes(m->above_y, 16))
 )
 {
-	int16_t dc[16];
+	int16_t dc[16] = { 0 };
 	Work *const w = &m->work;
 	vec some = wasm_i8x16_const_splat(0), r[16];
 	large_prediction(&w->edges[0], mode, 4, w->predicted);
-	for (int i = 0; i < 16; i++) {
-		vec c[2];
-		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], c);
-		dc[i] = wasm_i16x8_extract_lane(c[0], 0);
-		some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
+	w->some[0] = w->some[3] = 0;
+	w->levels[24][0] = w->levels[24][1] = some;
+	if (!quiet) {
+		for (int i = 0; i < 16; i++) {
+			vec c[2];
+			residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], c);
+			dc[i] = wasm_i16x8_extract_lane(c[0], 0);
+			some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
+		}
+		w->some[0] = wasm_v128_any_true(some);
+		code_averages(m, dc);
 	}
-	w->some[0] = wasm_v128_any_true(some);
-	code_averages(m, dc);
 	/* Only the blocks at the right and the bottom predict other macroblocks. */
 	for (int i = 3; i < 16; i += i < 11 ? 4 : 1) {
 		const vec *const p = w->predicted + 2 * i;
@@ -1107,8 +1128,9 @@ PROMISE(
 	wasm_v128_store(m->above_y, bottom_row(r + 12));
 }
 
+/* The colors. If they are quiet, all levels are zero. */
 STEP void
-code_chroma(Macroblock *m, int mode)
+code_chroma(Macroblock *m, int mode, int quiet)
 PROMISE(
 	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
 	writes(m->work, m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
@@ -1120,7 +1142,7 @@ PROMISE(
 		vec (*const levels)[2] = w->levels + 16 + 4 * plane;
 		const vec *const source = m->source.wide_chroma + 8 * plane, *const p = w->predicted;
 		large_prediction(&w->edges[1 + plane], mode, 2, w->predicted);
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 4 && !quiet; i++) {
 			vec c[2];
 			residual(source[2 * i], source[2 * i + 1], p[2 * i], p[2 * i + 1], c);
 			some = wasm_v128_or(some, put_levels(levels[i], c, &m->chroma));
@@ -1242,6 +1264,21 @@ fixed_symbol(int row)
 	return symbol_of(row_bits[row], row, VEC_FIXED);
 }
 
+/* Append the symbols of 16 modes. The modes above and to the left of each one choose its
+ * probabilities. */
+INLINE void
+put_submodes(Macroblock *m, vec mode)
+{
+	const vec up = wasm_i32x4_shuffle(wasm_v128_load32_zero(m->above_modes), mode, 0, 4, 5, 6);
+	const vec side = wasm_i8x16_shuffle(mode, wasm_v128_load32_zero(m->left.modes), 16, 0, 1, 2, 17, 4, 5, 6, 18, 8, 9, 10, 19, 12, 13, 14);
+	const vec twice = wasm_i8x16_add(up, up), four = wasm_i8x16_add(twice, twice);
+	const vec at = wasm_i8x16_add(wasm_i8x16_add(wasm_i8x16_add(four, four), twice), side);
+	put_symbols(m->modes, pick(wasm_v128_load(row_bits + ROW_SUBMODE), mode), wasm_i8x16_add(mode, SPLAT8(ROW_SUBMODE - 256)), at);
+	m->modes += 16;
+	wasm_v128_store32_lane(m->above_modes, mode, 3);
+	wasm_v128_store32_lane(m->left.modes, pick8(mode, 3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1), 0);
+}
+
 enum {
 	/* Bounds for one macroblock. */
 	MB_SYMBOLS = 25 * BLOCK_SYMBOLS + BLOCK_SLACK,
@@ -1284,15 +1321,15 @@ PROMISE(
 	int mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
 	const int limit = (int) ((unsigned) score - v->penalty);
 	const int divided = limit > 0 && choose_submodes(m, split, limit);
+	const int quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
 	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
-	const int chroma = best_of_four(errors, v->chroma_score, &score);
+	const int chroma = best_of_four(errors, v->chroma_score, &score), quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
 
-	w->some[3] = 0;
 	if (divided)
 		code_split(m, split);
 	else
-		code_large(m, mode);
-	code_chroma(m, chroma);
+		code_large(m, mode, quiet);
+	code_chroma(m, chroma, quiet_chroma);
 	const int skip = !(w->some[0] | w->some[1] | w->some[2] | w->some[3]);
 	if (skip) {
 		/* Without averages, those of the neighbours stay. */
@@ -1305,18 +1342,7 @@ PROMISE(
 	*m->modes++ = fixed_symbol(ROW_SKIP + skip);
 	if (divided) {
 		*m->modes++ = fixed_symbol(ROW_I4);
-		const uint8_t *up = m->above_modes;
-		for (int i = 0; i < 16; i += 4) {
-			int left = m->left.modes[i / 4];
-			for (int x = 0; x < 4; x++) {
-				const int now = split[i + x];
-				*m->modes++ = symbol_of(row_bits[ROW_SUBMODE + now], ROW_SUBMODE + now, SUBMODES * up[x] + left);
-				left = now;
-			}
-			m->left.modes[i / 4] = left;
-			up = split + i;
-		}
-		memcpy(m->above_modes, split + 12, 4);
+		put_submodes(m, wasm_v128_load(split));
 	}
 	else {
 		*m->modes++ = fixed_symbol(ROW_I16 + mode);

@@ -457,7 +457,34 @@ PROMISE(needs(object(p, sizeof(*p))) writes())
 }
 
 /* Append the output of some units of a lane to data, which has LANE_BYTES more
- * than its size. Returns the new size. */
+ * than its size. Returns the new size. This works for any units. */
+static __attribute__((noinline)) size_t
+write_slowly(Coder *c, uint8_t *data, size_t size, int k, int from, int to)
+PROMISE(
+	needs(object(c, sizeof(Coder)) && k >= 0 && k < LANES && from >= 0 && from <= to && to <= UNITS)
+	needs(size <= UINT32_MAX - LANE_BYTES && object(data, size + LANE_BYTES))
+	writes(*c, whole(data))
+	gives(returned >= size && returned <= size + 16 * (to - from))
+)
+{
+	c->pending = 16 | (c->pending & 7);
+	for (int i = 1 + 2 * from; i < 1 + 2 * to; i++)
+	LOOP(
+		writes(i, size, *c, whole(data))
+		keeps(i >= 1 + 2 * from && i <= 1 + 2 * to && c->pending >= 16 && c->pending <= 23)
+		keeps(size >= entered(size) && size <= entered(size) + 8 * (i - 1 - 2 * from))
+		lessens(1 + 2 * to - i)
+	)
+	{
+		const Half *const h = &lanes.halves[i];
+		size = advance_slowly(c, data, size, growth(h->factor[k]), h->sum[k]);
+	}
+	return size;
+}
+
+/* The same. A unit nearly always fits into the code value, and carries rarely reach the
+ * written bytes. So all units go without branches first, and at the end `never` is negative if
+ * one of them needed more. */
 STEP size_t
 write_units(Coder *c, uint8_t *data, size_t size, int k, int from, int to)
 PROMISE(
@@ -469,36 +496,34 @@ PROMISE(
 {
 	enum { HALF = sizeof(Half) / sizeof(uint64_t) };
 	const vec reverse = REVERSE64;
-	uint64_t low = c->low;
+	uint64_t low = c->low, never = 0;
 	unsigned pending = 16 | (c->pending & 7);
 	uint8_t *out = data + size;
 	/* The sums of this lane, with its factors LANES further on */
 	const uint64_t *const sums = lanes.halves[0].sum + k, *p = sums + (1 + 2 * from) * HALF;
 	for (int n = to - from; n > 0; n--, p += 2 * HALF)
 	LOOP(
-		writes(n, p, low, pending, out, *c, whole(data))
+		writes(n, p, low, pending, out, never, whole(data))
 		keeps(n >= 0 && n <= to - from && pending >= 16 && pending <= 23 && p == sums + (1 + 2 * (to - n)) * HALF &&
 			moved(out, data) >= size && UP_TO(out, data, size + 16 * (to - from - n)))
 		lessens(n)
 	)
 	{
 		remember(p, sums);
-		const uint64_t f0 = number_at(p + LANES), f1 = number_at(p + HALF + LANES);
-		const unsigned g0 = growth(f0), g1 = growth(f1);
-		if (__builtin_expect(pending + g0 + g1 > 63, 0)) {
-			c->low = low;
-			c->pending = pending;
-			size_t end = advance_slowly(c, data, out - data, g0, number_at(p));
-			end = advance_slowly(c, data, end, g1, number_at(p + HALF));
-			low = c->low;
-			pending = c->pending;
-			out = data + end;
-			continue;
-		}
-		low = (low * f0 + number_at(p)) * f1 + number_at(p + HALF);
-		pending += g0 + g1;
-		SPILL(data, out, low, pending, reverse);
+		remember(out, data);
+		/* Both halves together: the next unit waits only for a product and a sum. */
+		const uint64_t f0 = number_at(p + LANES), f1 = number_at(p + HALF + LANES), factor = f0 * f1;
+		low = low * factor + (number_at(p) * f1 + number_at(p + HALF));
+		pending += growth(factor);
+		const uint64_t top = low << ((63 - pending) & 63);
+		never |= top | ((uint64_t) 63 - pending);
+		wasm_v128_store64_lane(out, pick(wasm_i64x2_splat(top << 1), reverse), 0);
+		out += (pending >> 3) - 2;
+		pending = 16 | (pending & 7);
+		low &= ((uint64_t) 1 << pending) - 1;
 	}
+	if (__builtin_expect((int64_t) never < 0, 0))
+		return write_slowly(c, data, size, k, from, to);
 	c->low = low;
 	c->pending = pending;
 	return out - data;
