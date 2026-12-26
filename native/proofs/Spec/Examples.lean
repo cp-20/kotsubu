@@ -632,8 +632,8 @@ def waved (k : Nat) (parts : Rat) (level : Int) (brightness : Bool := true) : Bo
   Piece.right { plane := 0, x := 0, y := 0, side := 4, prediction := .replicate 16 100, terms := (List.range 16).map term } webpPrecision
     fun x y => 100 + parts * 40 * pattern[4 * y + x]!
 
--- The shortest wave may be left out up to 0.95 of a step, and 0.6 for the precision of the transforms. The longest ones and all of
--- the colors and averages only up to 0.55. (0.6 is 0.015 of this step.)
+-- The shortest wave may be left out up to 0.95 of a step, and 0.67 for the precision of the encoder. The longest ones and all of
+-- the colors and averages only up to 0.55. (0.67 is 0.017 of this step.)
 #guard waved 15 0.94 0 && waved 15 (-0.94) 0 && waved 15 0.96 0 && !waved 15 0.97 0 && !waved 15 (-0.97) 0
 #guard waved 1 0.55 0 && waved 4 0.55 0 && !waved 1 0.57 0 && !waved 4 0.57 0 && !waved 0 0.57 0
 #guard waved 15 0.55 0 false && !waved 15 0.57 0 false

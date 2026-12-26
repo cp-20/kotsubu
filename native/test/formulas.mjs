@@ -2776,8 +2776,8 @@ function exactTransform() {
     return [rows, inverse];
 }
 
-// How large the coefficients of a transform can be, with their two fractional bits
-const FORWARD_MOST = 8162;
+// How large the coefficients of a transform can be, with their two fractional bits, and how far away from the exact ones
+const FORWARD_MOST = 8162, FORWARD_APART = 2.08;
 
 // What the inverse transform makes the difference between two blocks from. Rows 0 and 1 are in pairs, and so are the other
 // two.
@@ -2793,8 +2793,10 @@ proof("LOSSY", [[]], function* lossy_forward(execute) {
         for (const [v, h] of inBlock) {
             const row = inverse[4 * v + h];
             const exact = [[4, m.source], [-4, m.prediction]].flatMap(([factor, block]) => block.map((x, i) => [row[4 * (i % 4) + (i >> 2)].mul(factor), whole(x)]));
-            yield new Near(out[8 * (v >> 1) + 2 * h + v % 2], new Real(exact), 2.08, { low: -FORWARD_MOST, high: FORWARD_MOST });
+            yield new Near(out[8 * (v >> 1) + 2 * h + v % 2], new Real(exact), FORWARD_APART, { low: -FORWARD_MOST, high: FORWARD_MOST });
         }
+        // The mean is exact, so all that averages of these miss is what they round themselves.
+        yield [extended(out[0], 32, true), Sum(zip(m.source, m.prediction).map(([x, y]) => whole(x).sub(whole(y)))).mul(2)];
     }
 });
 
@@ -2953,18 +2955,25 @@ function* lossy_categories(execute, paired, first, large, last) {
     }
 });
 
+/** Whether webpPrecision in Lossy.lean allows this level for a coefficient of this size. A strength of 1 has the size `scale`,
+ * and the exact strength can be a bit larger or smaller. */
+function isRight(size, scale, step, level, waves = 0) {
+    const strength = size / scale, apart = scale === 1 ? 0.5 : FORWARD_APART / scale, limit = level ? 0.55 : 0.55 + 0.08 * Math.max(waves - 1, 0);
+    const rest = part => (level + part) * step ** 2 / 2 ** 14 + 0.62;
+    return strength + apart - level * step <= limit * step + rest(0.55) && level * step - (strength - apart) <= step / 2 + rest(0);
+}
+
 /** The inverse and the dead zone for a step, which is a part of it. With them, every coefficient up to this size gets a level
- * that the format has (section 13.2), and is at most half a step away from it, and the dead zone more where that makes it
- * smaller. Both numbers are rounded, which adds a bit. */
-function goodNumbers(step, part, most) {
-    const half = Fraction.of(1, 2), inverse = Number(Fraction.of(1 << 15, step).add(half).floor()), zone = Number(part.mul(step).add(half).floor());
-    const limit = Number(part.add(half).mul(step).add(half).mul(65536).floor()), level = size => (size - zone) * inverse + (1 << 14) >> 15;
+ * that the format has (section 13.2), and that is right. */
+function goodNumbers(step, scale, part, most) {
+    const half = Fraction.of(1, 2), inverse = Number(Fraction.of(1 << 15, scale * step).add(half).floor()), zone = Number(part.mul(scale * step).add(half).floor());
+    const level = size => (size - zone) * inverse + (1 << 14) >> 15;
     for (let first = 0, last; first <= most; first = last + 1) {
         // The sizes from the first to the last one have the same level. If these two are near enough, all between them are.
         const same = level(first);
         last = Math.min(zone + Math.floor(((same + 1 << 15) - (1 << 14) - 1) / inverse), most);
         for (const size of [first, last]) {
-            if (!(0 <= same && same <= 2114 && level(size) === same && Math.abs(size - same * step) * 65536 <= limit + size * step)) {
+            if (!(first <= size && 0 <= same && same <= 2114 && level(size) === same && isRight(size, scale, step, same))) {
                 throw new Error(`a coefficient of ${size} gets the level ${same} with a step of ${step}`);
             }
         }
@@ -2975,7 +2984,11 @@ function goodNumbers(step, part, most) {
 // The steps of section 14.1 for each index of the waves, and good numbers for them. Means have steps from 15 places before, and
 // averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
 // A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave.
-proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(execute, first) {
+proof("LOSSY", range(0, 128, 16).map(first => [first]), relies("proofs/Spec/Lossy.lean", `
+    let limit (t : Term) : Rat := if t.level = 0 then 0.55 + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
+    let rest (t : Term) (part : Rat) : Rat := (t.level.natAbs + part) * t.step ^ 2 / 2 ^ 14 + 0.62
+    { below := fun t => limit t * t.step + rest t 0.55
+      above := fun t => t.step / 2 + rest t 0 }`), function* lossy_steps(execute, first) {
     const none = Fraction.of(0, 1), twentieth = Fraction.of(1, 20), colors = Fraction.of(3, 100);
     for (const index of range(first, first + 16)) {
         const prepare = m => {
@@ -2988,16 +3001,15 @@ proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(ex
         // Averages of averages have no fractional bits, others have two. The step for colors can be a bit smaller.
         const averages = [[2 * before(DC_STEPS, 8), none], [Math.max(Math.floor(before(AC_STEPS, 8) * 155 / 100), 8), none]];
         const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, 15), 132), colors], [ac, colors]], 4]];
-        // The module calculates with floats. Its numbers may be above the exact ones by what they round.
+        // The module calculates with floats.
         const least = many(16, k => {
-            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), f = Math.fround, limit = Math.max(waves - 1, 0) * 0.08 + 0.55;
-            const number = waves ? Math.floor(f(4 * ac * f(f(0.55) + f(f(0.08) * (waves - 1))))) : 0;
-            if (!(number <= 4 * ac * limit + 0.01)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
+            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), f = Math.fround, number = waves ? Math.floor(f(4 * ac * f(f(0.55) + f(f(0.08) * (waves - 1))))) : 0;
+            if (!isRight(number, 4, ac, 0, waves)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
             return number;
         });
         for (const m of execute(prepare)) {
             for (const [kind, [steps, scale]] of blocks.entries()) {
-                const rows = steps.map(([step, part]) => [step, ...goodNumbers(scale * step, part, scale === 1 ? 2 * FORWARD_MOST : FORWARD_MOST)]);
+                const rows = steps.map(([step, part]) => [step, ...goodNumbers(step, scale, part, scale === 1 ? 2 * FORWARD_MOST : FORWARD_MOST)]);
                 if (kind === 1) rows[0] = [0, 0, rows[0][2]]; // code_large() has these averages elsewhere.
                 // The step of the average, and 15 times the other one. Then the inverses and the dead zones
                 // and what is too weak for a level
