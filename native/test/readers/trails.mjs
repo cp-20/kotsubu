@@ -38,6 +38,26 @@ async function drawing(count, quality) {
 }
 for (const count of [1, 3]) for (const quality of [90, 99, 100]) await drawing(count, quality);
 
+// Transparency uses one of the 64 places. A pixel with alpha 1 still
+// needs its own place. A blank first frame cannot choose a palette.
+for (const colors of [0, 1, 63, 64]) for (const hidden of [false, true]) {
+    const w = 24, h = 22;
+    const frames = many(2, k => {
+        const pixels = Buffer.alloc(4 * w * h);
+        const n = k ? 32 : colors;
+        for (let i = 0; i < w * h; i++) {
+            if (n && i < 256) {
+                const c = i % n;
+                pixels.set([c, 200 - c, 3 * c, c ? 255 : 1], 4 * i);
+            }
+            else if (hidden) pixels.set([i & 1, 45, 178], 4 * i);
+        }
+        return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
+    });
+    const { data } = await convert(pngFile({ w, h, frames, plays: 1 }), { quality: 90 });
+    assert.equal(webpFrames(Buffer.from(data), w, h)[1].lossy, colors === 0 || colors === 64);
+}
+
 // With more than 32 colors, runs of equal pixels can decide how to
 // shrink a drawing. A different filter can then change the palette.
 async function shrinkDrawing(w, width, colors, step, top) {
