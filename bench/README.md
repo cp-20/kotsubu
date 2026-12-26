@@ -49,8 +49,10 @@ This finds out how much longer the same conversions take on Cloudflare
 Workers. It uploads a Worker with a random name, and deletes it at the end.
 The free plan allows a request to exceed its 10 ms from time to time, but not
 often. So this only sends pictures which take up to 4 ms on your computer, at
-most 300 requests, and stops when two of them take too long. The report
-multiplies its times with the result.
+most 300 requests, and stops when two of them take too long. It begins with
+the fastest pictures, and leaves out those that would come close to 10 ms
+there. `bench/local/run/cloud-requests.json` keeps the time of each request.
+The report multiplies its times with the result.
 
 ## Pictures
 
