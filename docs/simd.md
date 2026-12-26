@@ -4,11 +4,11 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-647 functions of Kotsubu use SIMD instructions.
+648 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 436 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 437 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 148 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 44 | A larger file, or more time |
@@ -63,7 +63,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [vp8l-any.c](../native/vp8l-any.c): `spread`, `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `less_related`, `relate_tile`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | `lossless_items`, `lossless_tile`, `lossless_surveyed`, `lossless_green`, `lossless_rest`, `lossless_related`, `lossless_equal` |
 | [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
 | [vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles` | `lossless_predicted` |
-| [vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
+| [vp8l-symbols.c](../native/vp8l-symbols.c): `load_vector`, `store_vector`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `spread_indices` | `lossless_length`, `lossless_join`, `lossless_spread` |
 | [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `visible_alpha`, `marked_pixels`, `marks_of`, `edges_of`, `copy_changed` | `webp_opaque`, `webp_alpha`, `webp_visible`, `webp_changed` |

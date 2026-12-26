@@ -525,6 +525,61 @@ static const uint8_t repeats[16][16] __attribute__((aligned(16))) = { { 0 }, ROW
 #undef ROW
 static const uint8_t periods[16] = { 16, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15 };
 
+/* In promises: any byte of the pixels, and the one that it's a copy of */
+anything(any_pixel);
+anything(any_source);
+/* What is in front of a copy stays. */
+#define STAYS_BEFORE(old, pixels, i, end) (any_##i < 0 || (uint32_t) any_##i >= (end) || (pixels)[any_##i] == old((pixels)[any_##i]))
+/* The first bytes of a copy equal their sources, which can be a part of the same copy. But if they come from behind the last
+ * lap, they stand behind the copy, and it can overwrite them. Then they are what was there before. */
+#define IS_COPIED(out, from, size) (any_pixel >= 0 && any_source >= 0 && (uint32_t) any_pixel >= (out) && (uint32_t) any_pixel - (out) < (size) && \
+	(uint32_t) any_source == (from) + ((uint32_t) any_pixel - (out)))
+#define COPIED(old, pixels, out, from, size) (!IS_COPIED(out, from, size) || \
+	(pixels)[any_pixel] == ((from) < (out) ? (pixels)[any_source] : old((pixels)[any_source])))
+/* The same for a short distance. The source is what the copy repeats, so only its first bytes can come from behind the lap. */
+#define REPEATED(old, pixels, out, from, size, distance) ((from) < (out) || any_pixel < 0 || (uint32_t) any_pixel < (out) + (distance) ? \
+	COPIED(old, pixels, out, from, (from) < (out) || (size) < (distance) ? (size) : (distance)) : \
+	(uint32_t) any_pixel - (out) >= (size) || any_source != any_pixel - (int) (distance) || (pixels)[any_pixel] == (pixels)[any_source])
+
+#define PLACE_OF(p, pixels) ((uint32_t) moved(p, pixels))
+#define HAS_VECTOR(start, i, more, room) ((start) >= 0 && (uint32_t) (start) <= (room) && (i) <= (room) - (uint32_t) (start) && (more) <= 16 && \
+	(room) - (uint32_t) (start) - (i) >= 16 + (more))
+/* 16 bytes of the pixels, i + more behind `from`. The pixels have so much room. */
+/* Proof: bytewise */
+INLINE vec
+load_vector(const uint8_t *pixels, const uint8_t *from, uint32_t i, uint32_t more, uint32_t room)
+PROMISE(
+	needs(room <= 1 << 29 && object(pixels, room) && within(pixels, from, pixels + room) && HAS_VECTOR(moved(from, pixels), i, more, room))
+	writes()
+	gives(any_source < 0 || (uint32_t) any_source < PLACE_OF(from, pixels) + i + more || (uint32_t) any_source - (PLACE_OF(from, pixels) + i + more) >= 16 || \
+		returned.b[any_source - (PLACE_OF(from, pixels) + i + more)] == pixels[any_source])
+)
+{
+	(void) pixels;
+	(void) room;
+	remember(from, pixels);
+	return wasm_v128_load(from + i + more);
+}
+
+/* In promises: this byte is one of the vector now, or the same as before. */
+#define IS_STORED(pixels, i, at, v, room) (any_##i < 0 || (uint32_t) any_##i >= (room) || \
+	(pixels)[any_##i] == ((uint32_t) any_##i >= (at) && (uint32_t) any_##i - (at) < 16 ? (v).b[any_##i - (at)] : before((pixels)[any_##i])))
+/* Proof: bytewise */
+INLINE void
+store_vector(uint8_t *pixels, uint8_t *to, uint32_t i, uint32_t more, vec v, uint32_t room)
+PROMISE(
+	needs(room <= 1 << 29 && object(pixels, room) && within(pixels, to, pixels + room) && HAS_VECTOR(moved(to, pixels), i, more, room))
+	writes(whole(pixels))
+	gives(IS_STORED(pixels, pixel, PLACE_OF(to, pixels) + i + more, v, room))
+	gives(IS_STORED(pixels, source, PLACE_OF(to, pixels) + i + more, v, room))
+)
+{
+	(void) pixels;
+	(void) room;
+	remember(to, pixels);
+	wasm_v128_store(to + i + more, v);
+}
+
 /* Copy 32 bytes at once, for all distances that are at least a vector. Up to 31 bytes more are
  * read and can change. */
 INLINE void
@@ -532,35 +587,62 @@ copy_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count)
 PROMISE(
 	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && object(pixels, (out > from ? out : from) + count + 31))
 	writes(whole(pixels))
+	gives(STAYS_BEFORE(before, pixels, pixel, out) && STAYS_BEFORE(before, pixels, source, out))
+	gives((from <= out && out - from < 16) || COPIED(before, pixels, out, from, count))
 )
 {
 	uint8_t *const to = pixels + out;
 	const uint8_t *const source = pixels + from;
+	const uint32_t room = (out > from ? out : from) + count + 31;
 	uint32_t i = 0;
 	do
-	LOOP(writes(i, whole(pixels)) keeps(i < count) lessens(count + 32 - i))
+	LOOP(
+		writes(i, whole(pixels))
+		keeps(i < count && i % 32 == 0)
+		keeps(STAYS_BEFORE(entered, pixels, pixel, out) && STAYS_BEFORE(entered, pixels, source, out))
+		keeps(any_source < 0 || (uint32_t) any_source < out + i || (uint32_t) any_source >= room || pixels[any_source] == entered(pixels[any_source]))
+		keeps((from <= out && out - from < 16) || COPIED(entered, pixels, out, from, i))
+		lessens(count + 32 - i)
+	)
 	{
-		wasm_v128_store(to + i, wasm_v128_load(source + i));
-		wasm_v128_store(to + i + 16, wasm_v128_load(source + i + 16));
+		store_vector(pixels, to, i, 0, load_vector(pixels, source, i, 0, room), room);
+		store_vector(pixels, to, i, 16, load_vector(pixels, source, i, 16, room), room);
 		i += 32;
 	} while (i < count);
 }
 
+#ifdef FOR_DISTANCE
+#define THIS_DISTANCE(distance) ((distance) == FOR_DISTANCE)
+#else
+#define THIS_DISTANCE(distance) ((distance) < 16)
+#endif
+/* The bytes of the copy are those of the vector, again and again. */
+#define REPEATS(v, period, pixels, i, out, end) (any_##i < 0 || (uint32_t) any_##i < (out) || (uint32_t) any_##i - (out) >= (end) || \
+	(pixels)[any_##i] == (v).b[((uint32_t) any_##i - (out)) % (period)])
 /* The same for shorter distances. Up to 15 bytes more can change. */
+/* Proof: values; cases FOR_DISTANCE:16 */
 INLINE void
 repeat_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t distance)
 PROMISE(
-	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && distance < 16)
+	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && THIS_DISTANCE(distance))
 	needs(object(pixels, (out > from ? out : from) + count + 31))
 	writes(whole(pixels))
+	gives(STAYS_BEFORE(before, pixels, pixel, out) && STAYS_BEFORE(before, pixels, source, out))
+	gives(!distance || (from <= out && out - from != distance) || REPEATED(before, pixels, out, from, count, distance))
 )
 {
 	uint8_t *const to = pixels + out;
-	const uint32_t period = periods[distance];
-	const vec v = pick(wasm_v128_load(pixels + from), wasm_v128_load(repeats[distance]));
+	const uint32_t period = periods[distance], room = (out > from ? out : from) + count + 31;
+	const vec v = pick(load_vector(pixels, pixels + from, 0, 0, room), wasm_v128_load(repeats[distance]));
 	for (uint32_t i = 0; i < count; i += period)
-	LOOP(writes(i, whole(pixels)) keeps(i < count + 16) lessens(count + 16 - i))
-		wasm_v128_store(to + i, v);
+	LOOP(
+		writes(i, whole(pixels))
+		keeps(i < count + 16 && i % period == 0)
+		keeps(STAYS_BEFORE(entered, pixels, pixel, out) && STAYS_BEFORE(entered, pixels, source, out))
+		keeps(REPEATS(v, period, pixels, pixel, out, i) && REPEATS(v, period, pixels, source, out, i))
+		lessens(count + 16 - i)
+	)
+		store_vector(pixels, to, i, 0, v, room);
 }
 
 /* ---- The cache ---- */
