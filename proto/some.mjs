@@ -1,0 +1,2 @@
+import { readFileSync, writeFileSync } from "node:fs"; const [a, b, re, most] = process.argv.slice(2), d = readFileSync(a), out = [];
+for (let at = 0; at < d.length;) { const w = d.readInt32LE(at), h = d.readInt32LE(at + 4), n = 128 + 4 * w * h; if (new RegExp(re).test(d.toString("latin1", at + 8, at + 60)) && (w * 4 + 1) * h <= +(most ?? 1e9)) out.push(d.subarray(at, at + n)); at += n; } writeFileSync(b, Buffer.concat(out)); console.log(b, out.length);

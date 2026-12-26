@@ -52,9 +52,9 @@ PROMISE(needs(object(a, sizeof(Uses)) && object(b, sizeof(Uses))) writes())
 
 /* In promises: a place in what was found */
 #define MARKED(b, m) ((m)->sequence <= (b)->count && (m)->literal <= (b)->literal_count)
-/* The distances of these sequences, and no others, were counted. */
-#define USES_BETWEEN(b, u, from, to) (whichever(any_sequence, (b)->count, any_sequence < (from) || any_sequence >= (to) || \
-	(u)->distances[(b)->list[any_sequence].distance]) && every(symbol_, DISTANCES + 2, (u)->distances[symbol_] <= (to) - (from)))
+/* The distances of these sequences, and no others, were counted. Each use in one promise needs another i. */
+#define USES_BETWEEN(i, b, u, from, to) (whichever(any_sequence, (b)->count, any_sequence < (from) || any_sequence >= (to) || \
+	(u)->distances[(b)->list[any_sequence].distance]) && every(i, DISTANCES + 2, (u)->distances[i] <= (to) - (from)))
 
 /* Count the next piece. Returns 0 if nothing is left behind it. */
 static int
@@ -63,7 +63,7 @@ PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && object(p, sizeof(Mark)) && MARKED(b, p) && object(u, sizeof(Uses)))
 	writes(*p, *u)
 	gives(MARKED(b, p) && p->sequence >= before(p->sequence) && p->literal >= before(p->literal))
-	gives(USES_BETWEEN(b, u, before(p->sequence), p->sequence))
+	gives(USES_BETWEEN(i_, b, u, before(p->sequence), p->sequence))
 	gives(returned == 0 || (returned == 1 && (p->sequence > before(p->sequence) || p->literal > before(p->literal))))
 )
 {
@@ -72,7 +72,7 @@ PROMISE(
 	LOOP(
 		writes(some, *p, *u)
 		keeps(MARKED(b, p) && p->sequence >= entered(p->sequence) && p->literal >= entered(p->literal) && some <= 4 * PIECE)
-		keeps(USES_BETWEEN(b, u, entered(p->sequence), p->sequence))
+		keeps(USES_BETWEEN(i_, b, u, entered(p->sequence), p->sequence))
 		keeps(some == 0 || p->sequence > entered(p->sequence) || p->literal > entered(p->literal))
 		lessens(b->count - p->sequence + b->literal_count - p->literal)
 	) {
@@ -127,23 +127,36 @@ PROMISE(
 	return sum;
 }
 
-/* Write what is between two places. `uses` has the numbers of all of that. */
+/* What becomes a block */
+typedef struct {
+	Mark start, end;
+	float bits;                    /* See bits_for(). */
+} Part;
+
+/* In promises: a part of what was found, and the numbers of everything in it */
+#define PART(b, p, uses) (MARKED(b, &(p)->start) && MARKED(b, &(p)->end) && (p)->start.sequence <= (p)->end.sequence && \
+	(p)->start.literal <= (p)->end.literal && USES_BETWEEN(part_, b, uses, (p)->start.sequence, (p)->end.sequence))
+#define NEW_WRITTEN(b) (b)->first, (b)->first_literal, (b)->count, (b)->literal_count, (b)->run, \
+	(b)->uses, (b)->sampled, (b)->counted, (b)->listed, NEW_FILE(&(b)->bits)
+/* What stays the same while parts are written */
+#define BLOCK_AS(b, then) ((b)->count == then((b)->count) && (b)->literal_count == then((b)->literal_count) && (b)->run == then((b)->run) && \
+	(b)->first <= (b)->count && (b)->first_literal <= (b)->literal_count && (b)->listed <= (b)->count && (b)->counted <= (b)->literal_count)
+
+/* Write this part as a block. */
 static int
-write_part(Block *b, const uint8_t *from, size_t n, const Mark *start, const Mark *end, const Uses *uses, int last)
+write_part(Block *b, const uint8_t *from, size_t n, const Part *p, const Uses *uses, int last)
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && (last == 0 || last == 1) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
-	needs(object(start, sizeof(Mark)) && object(end, sizeof(Mark)) && object(uses, sizeof(Uses)) && MARKED(b, start) && MARKED(b, end))
-	needs(start->sequence <= end->sequence && start->literal <= end->literal && USES_BETWEEN(b, uses, start->sequence, end->sequence))
-	writes(start->sequence < b->count: b->list[start->sequence].literals)
-	writes(b->first, b->first_literal, b->count, b->literal_count, b->run)
-	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
-	gives(b->count == before(b->count) && b->literal_count == before(b->literal_count) && b->run == before(b->run))
-	gives(b->first <= b->count && b->first_literal <= b->literal_count && b->listed <= b->count && b->counted <= b->literal_count)
+	needs(object(p, sizeof(Part)) && object(uses, sizeof(Uses)) && PART(b, p, uses))
+	writes(p->start.sequence < b->count: b->list[p->start.sequence].literals)
+	writes(NEW_WRITTEN(b))
+	gives(BLOCK_AS(b, before))
 	gives(!returned || FLUSHED(&b->bits))
 )
 {
+	const Mark *const start = &p->start, *const end = &p->end;
 	const size_t count = b->count, literal_count = b->literal_count, run = b->run;
 	/* An earlier part has the first literals of this run. */
 	if (start->sequence < count)
@@ -167,46 +180,61 @@ PROMISE(
 	return good;
 }
 
-/* What stays the same while parts are written */
-#define BLOCK_AS(b, then) ((b)->count == then((b)->count) && (b)->literal_count == then((b)->literal_count) && (b)->run == then((b)->run) && \
-	(b)->first <= (b)->count && (b)->first_literal <= (b)->literal_count && (b)->listed <= (b)->count && (b)->counted <= (b)->literal_count)
+/* The next piece goes from the end of the part to `further`. If one block for both isn't
+ * shorter, write the part, and begin another one. Returns 0 if there is no memory. */
+static int
+add_piece(Block *b, const uint8_t *from, size_t n, Part *p, Uses *uses, const Uses *next, const Mark *further)
+PROMISE(
+	needs(object(b, sizeof(Block)) && BLOCK(b) && n <= 1 << 28)
+	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
+	needs(from == NULL || object(from, n))
+	needs(object(p, sizeof(Part)) && object(uses, sizeof(Uses)) && object(next, sizeof(Uses)) && object(further, sizeof(Mark)))
+	needs(PART(b, p, uses) && MARKED(b, further))
+	needs(p->end.sequence <= further->sequence && p->end.literal <= further->literal)
+	needs(USES_BETWEEN(i_, b, next, p->end.sequence, further->sequence))
+	writes(*p, *uses, whole(b->list), NEW_WRITTEN(b))
+	gives(BLOCK_AS(b, before) && SEQUENCES_RIGHT(b->list, b->count))
+	gives(!returned || (FLUSHED(&b->bits) && PART(b, p, uses) && p->end.sequence == further->sequence && p->end.literal == further->literal))
+)
+{
+	const Uses none = { 0 };
+	const float alone = bits_for(next, &none), joined = bits_for(uses, next);
+	if (joined <= p->bits + alone) {
+		*uses = sum_of_uses(uses, next);
+		p->bits = joined;
+	}
+	else {
+		if (!write_part(b, from, n, p, uses, 0))
+			return 0;
+		p->start = p->end;
+		*uses = *next;
+		p->bits = alone;
+	}
+	p->end = *further;
+	return 1;
+}
 
-/* Proof: separate */
 int
 write_parts(Block *b, const uint8_t *from, size_t n, int last)
 {
 	if (b->literal_count + b->count < 2 * PIECE)
 		return write_block(b, from, n, last);
-	const Uses none = { 0 };
-	Uses here, next;
-	Mark start = { 0 }, further = start;
-	int more = next_piece(b, &further, &here);
-	Mark end = further;
-	float bits = bits_for(&here, &none);
+	Part part = { 0 };
+	Uses uses = { 0 };
+	Mark further = { 0 };
+	int more = 1;
 	while (more)
 	LOOP(
-		writes(more, further, end, start, here, next, bits, whole(b->list), b->first, b->first_literal, b->count, b->literal_count, b->run,
-			b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
-		keeps(more == 0 || more == 1)
-		keeps(BLOCK_AS(b, entered) && MARKED(b, &further) && MARKED(b, &end) && MARKED(b, &start) && FLUSHED(&b->bits))
-		keeps(SEQUENCES_RIGHT(b->list, b->count) && USES_BETWEEN(b, &here, start.sequence, end.sequence))
-		keeps(start.sequence <= end.sequence && start.literal <= end.literal && end.sequence == further.sequence && end.literal == further.literal)
+		writes(more, further, part, uses, whole(b->list), NEW_WRITTEN(b))
+		keeps((more == 0 || more == 1) && FLUSHED(&b->bits) && MARKED(b, &further))
+		keeps(BLOCK_AS(b, entered) && SEQUENCES_RIGHT(b->list, b->count))
+		keeps(PART(b, &part, &uses) && part.end.sequence == further.sequence && part.end.literal == further.literal)
 		lessens(b->count - further.sequence + b->literal_count - further.literal, more)
 	) {
+		Uses next;
 		more = next_piece(b, &further, &next);
-		const float alone = bits_for(&next, &none), joined = bits_for(&here, &next);
-		if (joined <= bits + alone) {
-			here = sum_of_uses(&here, &next);
-			bits = joined;
-		}
-		else {
-			if (!write_part(b, from, n, &start, &end, &here, 0))
-				return 0;
-			start = end;
-			here = next;
-			bits = alone;
-		}
-		end = further;
+		if (!add_piece(b, from, n, &part, &uses, &next, &further))
+			return 0;
 	}
-	return write_part(b, from, n, &start, &end, &here, last);
+	return write_part(b, from, n, &part, &uses, last);
 }

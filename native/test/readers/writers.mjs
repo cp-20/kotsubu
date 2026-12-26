@@ -47,7 +47,7 @@ console.log(`All ${symbols} codes of ${tableCount} tables and ${streamCount} bit
 // the stack used by the compact module, with the stack check enabled.
 const calls = "build/readers/writer-calls.cjs";
 run("emcc", ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-DWRITER_SAYS", "-msimd128", "-mrelaxed-simd",
-    "-Inative", "native/test/readers/writer-calls.c", ...["alpha-mask", "deflate", "deflate-blocks", "checksums", "output",
+    "-Inative", "native/test/readers/writer-calls.c", ...["alpha-mask", "deflate", "deflate-blocks", "deflate-parts", "deflate-paths", "checksums", "output",
         "vp8l", "vp8l-writer", "vp8l-any", "jpeg-writer", "planes"].map(name => `native/${name}.c`),
     "-sSTACK_SIZE=524288", "-sSTACK_OVERFLOW_CHECK=2", "-sEXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-o", calls]);
 const results = run(process.execPath, [calls]);

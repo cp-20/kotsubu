@@ -1,0 +1,18 @@
+// What is in the IDAT of a PNG file: blocks, literals, matches and their bits
+import { inflateSync } from "node:zlib";
+const base = [], more = []; for (let s = 0, l = 3; s < 28; s++) { const e = s < 8 ? 0 : (s >> 2) - 1; base[s] = l; more[s] = e; l += 1 << e; } base[28] = 258; more[28] = 0;
+const far = [], farMore = []; for (let s = 0, d = 1; s < 30; s++) { const e = s < 4 ? 0 : (s >> 1) - 1; far[s] = d; farMore[s] = e; d += 1 << e; }
+const table = lengths => { const count = Array(16).fill(0), next = [0, 0], codes = new Map(); lengths.forEach(l => l && count[l]++); for (let i = 2; i < 16; i++) next[i] = (next[i - 1] + (count[i - 1] ?? 0)) << 1; lengths.forEach((l, s) => { if (l) codes.set(l << 16 | next[l]++, s); }); return codes; };
+export function tokens(png) {
+    const idat = []; let head; for (let at = 8; at < png.length;) { const n = png.readUInt32BE(at), t = png.toString("latin1", at + 4, at + 8), d = png.subarray(at + 8, at + 8 + n); if (t === "IDAT") idat.push(d); if (t === "IHDR") head = d; at += n + 12; }
+    const data = Buffer.concat(idat), raw = inflateSync(data); let at = 16, used; const bit = () => data[at >> 3] >> (at++ & 7) & 1, bits = n => { let x = 0; for (let i = 0; i < n; i++) x |= bit() << i; return x; };
+    const read = t => { let c = 0; for (let l = 1; l < 16; l++) { c = c << 1 | bit(); const s = t.get(l << 16 | c); if (s !== undefined) return s; } throw new Error("bad code"); };
+    const o = { bytes: data.length, raw: raw.length, blocks: 0, stored: 0, headBits: 0, literals: 0, literalBits: 0, matches: 0, matchBits: 0, matched: 0, distances: new Map(), lengths: [] };
+    for (let last = 0; !last;) { last = bit(); const kind = bits(2), from = at; o.blocks++; if (kind === 0) { at = at + 7 & ~7; const n = bits(16); at += 16 + 8 * n; o.stored++; continue; }
+        let lit, dist; if (kind === 1) { lit = table([...Array(144).fill(8), ...Array(112).fill(9), ...Array(24).fill(7), ...Array(8).fill(8)]); dist = table(Array(30).fill(5)); }
+        else { const a = bits(5) + 257, b = bits(5) + 1, c = bits(4) + 4, l = Array(19).fill(0); for (let i = 0; i < c; i++) l[[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15][i]] = bits(3); const t = table(l), all = []; while (all.length < a + b) { const s = read(t); if (s < 16) all.push(s); else { const v = s === 16 ? all.at(-1) : 0, n = s === 16 ? 3 + bits(2) : s === 17 ? 3 + bits(3) : 11 + bits(7); for (let i = 0; i < n; i++) all.push(v); } } lit = table(all.slice(0, a)); dist = table(all.slice(a)); }
+        o.headBits += at - from; for (;;) { used = at; const s = read(lit); if (s === 256) break; if (s < 256) { o.literals++; o.literalBits += at - used; continue; } const n = base[s - 257] + bits(more[s - 257]), d = read(dist), e = far[d] + bits(farMore[d]); o.matches++; o.matched += n; o.matchBits += at - used; o.distances.set(e, (o.distances.get(e) ?? 0) + 1); o.lengths.push(n); } }
+    const w = head.readUInt32BE(0), h = head.readUInt32BE(4), filters = Array(5).fill(0), row = raw.length / h; for (let y = 0; y < h; y++) filters[raw[y * row]]++;
+    return { ...o, w, h, kind: head[9], depth: head[8], filters, row };
+}
+export const text = o => `${o.bytes} B of ${o.raw}, ${o.w}×${o.h} kind ${o.kind}/${o.depth} filters ${o.filters}, ${o.blocks} blocks (${o.stored} stored), heads ${o.headBits >> 3} B, ${o.literals} literals ${o.literalBits >> 3} B, ${o.matches} matches ${o.matchBits >> 3} B (${(o.matchBits / o.matches).toFixed(1)} bits, ${(o.matched / o.matches).toFixed(1)} bytes), ${o.distances.size} distances: ${[...o.distances].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([d, n]) => `${d}×${n}`).join(" ")}`;

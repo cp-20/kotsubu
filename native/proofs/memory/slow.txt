@@ -1,6 +1,5 @@
 1032 write_some (deflate-blocks.c)
 1013 code_lengths (deflate-blocks.c) FOR_DISTANCES=1
-926 write_parts (deflate-parts.c)
 365 deflate_small (deflate.c)
 357 deflate_push (deflate.c)
 351 add_picked_lossy (webp.c) part 1 of 2
