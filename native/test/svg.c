@@ -416,6 +416,10 @@ paths(void)
 			const Point from = now;
 			if (!some(8))
 				v[some(2)] = 0;
+			else if (!some(8)) {
+				v[0] = 1e-6;
+				v[1] = 2e-6;
+			}
 			add_numbers(v, 3, r);
 			const int large = some(2), sweep = some(2);
 			add("%s%d%s%d", PICK(" ", ",", "\n"), large, PICK("", " ", ",", " , "), sweep);
@@ -1040,6 +1044,10 @@ static const struct {
 /* Both have to look the same. */
 static const char *const same[][2] = {
 	{ "<rect width='20' height='10' rx='15'/>", "<rect width='20' height='10' rx='10' ry='5'/>" },
+	/* Even very small positive radii grow to reach the end of an arc. */
+	{ "<path d='M5 20a.000001 .000001 0 1 1 30 0Z'/>", "<path d='M5 20a15 15 0 1 1 30 0Z'/>" },
+	{ "<path d='M5 20A2e-180 1e-180 0 0 0 35 20Z'/>", "<path d='M5 20A15 7.5 0 0 0 35 20Z'/>" },
+	{ "<path d='M5 20a0 1e-6 0 1 1 30 0Z'/>", "<path d='M5 20H35Z'/>" },
 	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke fill stroke'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
 	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke none'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
 	{ "<g paint-order='stroke'><circle cx='20' cy='20' r='9' stroke='red' paint-order='normal'/></g>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },

@@ -1,5 +1,6 @@
 #include "path.h"
 #include "../simd.h"
+#include <float.h>
 #include <math.h>
 
 /* Write both numbers at once. A point is copied as a whole soon after this, and
@@ -26,17 +27,26 @@ PROMISE(
 	const Point a = p->now, b = p->to;
 	rx = fabs(rx);
 	ry = fabs(ry);
-	if (rx < 1e-5 || ry < 1e-5 || (a.x == b.x && a.y == b.y))
+	if (!rx || !ry || (a.x == b.x && a.y == b.y))
 		return 0;
 	/* Turn and scale the ellipse to a unit circle, with the origin between
 	 * both ends. Then the arc goes from (x, y) to (-x, -y). */
 	double s, c;
 	turn(degrees, &s, &c);
 	const double dx = (a.x - b.x) / 2, dy = (a.y - b.y) / 2;
-	double x = (c * dx + s * dy) / rx, y = (c * dy - s * dx) / ry;
+	const double u = c * dx + s * dy, v = c * dy - s * dx;
+	double x = u / rx, y = v / ry;
 	const double square = x * x + y * y;
 	double away = 0;
-	if (square > 1) {
+	if (square > DBL_MAX) {
+		/* When the scale overflows, the enlarged radii themselves can
+		 * still be small. Multiply through by each radius first. */
+		const double ratio = rx / ry;
+		rx = hypot(u, v * ratio);
+		ry = hypot(u / ratio, v);
+		x = u / rx;
+		y = v / ry;
+	} else if (square > 1) {
 		/* Too small to reach both ends */
 		const double scale = sqrt(square);
 		x /= scale;
