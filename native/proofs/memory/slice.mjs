@@ -3,8 +3,9 @@
 // A proof is about one function. It needs the code of the functions inside of it, the promises of
 // those that it calls, and the types and variables which any of these mention. The compiler only
 // gets these parts, so nothing else can make a difference: a change of another function or of a
-// comment doesn't change the proof. If a part was missing, the compiler wouldn't know a name, and
-// the proof would fail.
+// comment doesn't change the proof. If a part was missing, there would be no proof: the compiler
+// refuses unknown names, goto-instrument a call without a promise, and CBMC one without any code.
+// bad_undeclared() and bad_call() in faults.c make sure of that.
 const keywords = new Set(`auto break case char const continue default do double else enum extern float for goto if inline int long register
     restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex
     _Generic _Noreturn _Static_assert _Thread_local __attribute__ __asm__ __const __extension__ __inline __inline__ __restrict __signed__

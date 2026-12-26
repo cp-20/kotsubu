@@ -424,8 +424,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     };
 
     for (const [f, text] of files) writeFileSync(join(folder, f), text);
-    for (const step of steps) {
-        const done = await run(step, { folder });
+    for (const [i, step] of steps.entries()) {
+        // The compiler would only guess the type of a function that nobody has declared. With these options it refuses that. They can't change a result,
+        // so they aren't a part of the key.
+        const done = await run(i ? step : [...step, "-Wall", "-Werror"], { folder });
+        if (!i && done.code) return definite(false, done.text.replaceAll(`${dirname(native)}/`, "").split("\n").filter(l => l.includes(": error: ")).join("\n") || done.text.slice(-3000));
         if (done.code) return failed(done);
     }
     // The program itself knows whether any loop in it has LOOP. That has lessens(), and maybe keeps().

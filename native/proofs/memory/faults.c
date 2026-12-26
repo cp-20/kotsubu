@@ -130,6 +130,14 @@ PROMISE(needs(1))
 	return unknown(n);
 }
 
+/* Nobody has declared this function, but CBMC has code for it. */
+int
+bad_undeclared(int c)
+PROMISE(needs(c == '1') writes() gives(returned != 0))
+{
+	return isdigit(c);
+}
+
 int
 bad_caller(int *p)
 PROMISE(needs(object(p, 4 * sizeof(int))) writes(whole(p)))
