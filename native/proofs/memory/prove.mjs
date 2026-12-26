@@ -36,7 +36,8 @@
 // - "choose" is for functions that look something up in a large table (see contracts.h).
 // - "no-tables" is for functions in files with large tables which don't look into them, or only
 //   into small ones. They can need a small part of the time and memory then.
-// - "closed-tables" hides what the tables of zlib-reader.c contain (see zlib-codes.h).
+// - "closed-tables" hides what the tables of zlib-reader.c contain, and "closed-lists" some more
+//   (see zlib-codes.h).
 // - "cases X" proves the function twice, with the macro X as 1 and as 0, "cases X:3" also with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
@@ -74,7 +75,7 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose", "closed-tables"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "closed-tables", "closed-lists"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -305,8 +306,11 @@ function inside_calls(text, f) {
  * changes and that is only in HIDDEN(). And such a function needs ALSO() for each closed fact about
  * something that it changes. */
 async function badly_closed(unit, name, callees) {
-    const texts = {}, words = text => new Set(text.match(/\b[a-z_]\w*/gi));
-    for (const [kind, ...macros] of [["open"], ["closed", "-DCLOSED_TABLES"], ["facts", "-DCLOSED_TABLES", "-DNAME_FACTS"]])
+    const lists = "closed-lists" in unit.options(name) ? ["-DCLOSED_LISTS"] : [];
+    const texts = {}, words = text => new Set([...text.replace(/\((\w+)\)(?=->|\.)/g, "$1").matchAll(/(?<![\w.>])[a-z_]\w*(?:(?:->|\.)[a-z_]\w*)?/gi)].map(([w]) => w.replace("->", ".")).filter(w => !/^([A-Z_]+|u?int\d*_t|int|unsigned|const|void|size_t|sizeof|__\w+)$/.test(w)));
+    // A whole structure has its members.
+    const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`));
+    for (const [kind, ...macros] of [["open"], ["closed", "-DCLOSED_TABLES", ...lists], ["facts", "-DCLOSED_TABLES", "-DNAME_FACTS"]])
         texts[kind] = (await run([...compile, ...macros, "-E", "-P", unit.path])).text;
     const promise = (kind, f) => {
         const from = texts[kind].search(new RegExp(`^(?:.*[ *])?${f}\\(`, "m")), rest = texts[kind].slice(from);
@@ -319,9 +323,9 @@ async function badly_closed(unit, name, callees) {
         .map(text => inside_calls(text, "__CPROVER_assigns").reduce((left, x) => left.replace(x, ""), text)), seen = words(read.join(" "));
     for (const f of callees) {
         const all = changes("open", f), listed = changes("closed", f);
-        for (const x of all) if (!listed.has(x) && seen.has(x)) found.push(`${f}() changes ${x}, which is hidden`);
+        for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
         for (const [fact, about] of facts)
-            if (seen.has(fact) && !listed.has(fact) && [...all].some(x => about.has(x) && !["whole", "said"].includes(x) && !x.startsWith("__"))) found.push(`${f}() can change ${fact}`);
+            if (seen.has(fact) && !listed.has(fact) && [...all].some(x => !["z", "said"].includes(x) && both(about, x))) found.push(`${f}() can change ${fact}`);
     }
     return found.join("\n");
 }

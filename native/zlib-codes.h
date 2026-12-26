@@ -10,9 +10,15 @@
  * Everything that changes the tables or lists can also change that. So all lists of changes with
  * an array that such a fact is about have ALSO() for it. Such a proof is right for any facts. The
  * arrays in HIDDEN() are not in the lists then, which are the most work for the solver. So these
- * proofs can't read them. prove.mjs makes sure of both. */
+ * proofs can't read them. prove.mjs makes sure of both. HIDDEN_LISTS() is for what only the head
+ * of a block needs, with the option "closed-lists". */
+#ifdef CLOSED_LISTS
+#define HIDDEN_LISTS(...)
+#else
+#define HIDDEN_LISTS(...) , __VA_ARGS__
+#endif
 #ifdef CLOSED_TABLES
-static _Bool tokens_say, distance_say, codes_say, same_say, sizes_say, lists_say, said_codes_say, order_say;
+static _Bool tokens_say, distance_say, codes_say, same_say, sizes_say, lists_say, said_codes_say, order_say, small_say;
 #ifdef NAME_FACTS
 #define CLOSED(says, ...) fact_about(says, __VA_ARGS__)
 #else
@@ -111,7 +117,7 @@ PROMISE(
 static void
 rank_symbols(const uint8_t *sizes, int start, int count)
 PROMISE(
-	needs(start >= 0 && start <= SYMBOLS && count >= 0 && count <= SYMBOLS && start + count <= 512 && object(sizes, start + count) && SIZES_SMALL(sizes, start + count))
+	needs(start >= 0 && start <= 320 && count >= 0 && count <= SYMBOLS && start + count <= 512 && object(sizes, start + count) && SIZES_SMALL(sizes, start + count))
 	writes(whole(ranks))
 	gives(RANKED(sizes + start, count))
 )

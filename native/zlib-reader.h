@@ -52,15 +52,20 @@ typedef struct {
 	((z)->place == ZLIB_IN_PART ? (z)->end == (z)->size : (z)->end <= ZLIB_KEPT) && \
 	((z)->place != ZLIB_START_KEPT || ((z)->end == ZLIB_KEPT && (z)->seam < ZLIB_HEAD && (z)->size <= ZLIB_MOST && (z)->size > ZLIB_KEPT - (z)->seam)) && \
 	(!(z)->waits || ((z)->place == ZLIB_ALL_KEPT && (z)->at == 0 && (z)->end < ZLIB_HEAD)) && ZLIB_SIZES(z))
+/* zlib-reader.c hides some facts from its own proofs (see zlib-codes.h). */
+#ifndef CLOSED
+#define CLOSED(says, ...) (__VA_ARGS__)
+#define ALSO(says)
+#endif
 #define ZLIB_SIZES(z) ((z)->litlen >= 0 && (z)->litlen <= ZLIB_LITLEN && (z)->distances >= 0 && (z)->distances <= ZLIB_DISTANCES && \
-	SIZES_SMALL((z)->sizes, (z)->litlen + (z)->distances))
+	CLOSED(small_say, SIZES_SMALL((z)->sizes, (z)->litlen + (z)->distances)))
 #ifndef SIZES_SMALL
 /* No codeword has more than 15 bits. The proofs look at any one. */
 anything(size_k);
 #define SIZES_SMALL(sizes, count) whichever(size_k, (int) (count), (sizes)[size_k] <= 15)
 #endif
 /* Everything that changes, which is all but the address of `kept` */
-#define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept)
+#define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept) ALSO(small_say)
 #if defined(CBMC) && defined(ZLIB_TABLES)
 #include "zlib-says.h"
 #endif
