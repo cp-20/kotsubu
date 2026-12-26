@@ -50,6 +50,7 @@ typedef struct {
 	Sequence *list;                /* with SEQUENCES + MORE_SEQUENCES */
 	size_t literal_count, count;
 	size_t run;                    /* literals since the last match */
+	size_t first_literal, first;   /* write_block() begins here. */
 	/* What is in `uses`. In photos this is only a part of the literals, but
 	 * each one stands for several. */
 	size_t counted, listed;
@@ -62,19 +63,28 @@ typedef struct {
  * for more until the bits are flushed. */
 #define BLOCK(b) (object((b)->literals, LITERAL_ROOM + VECTOR) && object((b)->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && \
 	(b)->literal_count <= LITERAL_ROOM && (b)->count <= SEQUENCES + MORE_SEQUENCES && \
-	(b)->run <= (b)->literal_count && (b)->counted <= (b)->literal_count && (b)->listed <= (b)->count && \
-	SEQUENCES_RIGHT((b)->list, (b)->count))
+	(b)->first_literal <= (b)->literal_count && (b)->first <= (b)->count && (b)->run <= (b)->literal_count && \
+	(b)->counted <= (b)->literal_count && (b)->listed <= (b)->count && SEQUENCES_RIGHT((b)->list, (b)->count))
 /* Each distance is one of the format. */
 #define SEQUENCES_RIGHT(list, n) whichever(any_sequence, n, SEQUENCE_RIGHT((list)[any_sequence]))
 /* The same with what is known about the numbers of uses: the symbols of the first distances were
  * counted. So their numbers can't be 0, and none is larger than n. */
 #define COUNTED_BLOCK(b) (BLOCK(b) && USES_KNOWN(b, (b)->listed))
-#define USES_KNOWN(b, n) (whichever(any_sequence, (b)->count, any_sequence >= (n) || (b)->uses.distances[(b)->list[any_sequence].distance]) && \
+#define USES_KNOWN(b, n) (whichever(any_sequence, (b)->count, any_sequence < (b)->first || any_sequence >= (n) || \
+	(b)->uses.distances[(b)->list[any_sequence].distance]) && \
 	whichever(any_symbol, DISTANCES + 2, (b)->uses.distances[any_symbol] <= (n)))
 #define BITS(b, most) (object((b)->packed, PACKED + SPARE) && (b)->count <= 7 && (b)->size <= (most))
 #define NEW_BITS(b) (b)->size, (b)->bits, (b)->count, whole((b)->packed)
 #define NEW_FILE(b) NEW_BITS(b), (b)->measures, (b)->measured, (b)->crc, *(b)->to, heap
 #define FLUSHED(b) ((b)->count <= 7 && (b)->size <= PACKED / 2)
+
+/* The symbol for a length minus SHORTEST, and how many extra bits it has */
+int length_symbol(int x, int *more)
+PROMISE(
+	needs(x >= 0 && x < LITERALS && object(more, sizeof(int)))
+	writes(*more)
+	gives(returned > LITERALS && returned < LITERALS + 30 && *more >= 0 && *more <= 5)
+);
 
 /* Add up to 32 bits. The first one is the lowest. */
 void add_bits(Bits *b, uint32_t value, unsigned length)
@@ -100,8 +110,9 @@ PROMISE(needs(object(out, 13) && object(row, 5)) writes(bytes(out, 13)));
 void clear_block(Block *b)
 PROMISE(
 	needs(object(b, sizeof(Block)))
-	writes(b->literal_count, b->count, b->run, b->counted, b->listed, b->sampled, b->uses)
-	gives(b->literal_count == 0 && b->count == 0 && b->run == 0 && b->counted == 0 && b->listed == 0 && USES_KNOWN(b, 0))
+	writes(b->literal_count, b->count, b->run, b->first_literal, b->first, b->counted, b->listed, b->sampled, b->uses)
+	gives(b->literal_count == 0 && b->count == 0 && b->run == 0 && b->first_literal == 0 && b->first == 0 && b->counted == 0 && b->listed == 0)
+	gives(USES_KNOWN(b, 0))
 );
 
 /* Count bytes. If there are many, this takes one of `step` groups of them, and each one
@@ -120,7 +131,7 @@ PROMISE(
 	gives(b->counted == b->literal_count && b->listed == b->count && USES_KNOWN(b, b->count))
 );
 
-/* Write everything that was found, in the shortest kind of block. If there are matches,
+/* Write everything that was found from `first` on, in the shortest kind of block. If there are matches,
  * `from` is the data for which it stands, or NULL if that is gone. Returns 0 if there is
  * no memory. */
 int write_block(Block *b, const uint8_t *from, size_t n, int last)
@@ -129,5 +140,6 @@ PROMISE(
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
 	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
+	gives(b->counted == b->literal_count && b->listed == b->count)
 	gives(!returned || FLUSHED(&b->bits))
 );

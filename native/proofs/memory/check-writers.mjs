@@ -41,6 +41,12 @@ const tests = [
     ["put_lengths", "alpha-mask.c", "append_bits(b, last - 3, 4)", "append_bits(b, last - 3, 3)", wrongCall("append_bits")],
     ["mask_fits", "alpha-mask.h", "(160 + ", "(128 + ", wrongValue],
     ["write_trees", "deflate-blocks.c", "(h->listed - 4) << 10, 14)", "(h->listed - 4) << 10, 13)", wrongCall("add_bits")],
+    // a part of a block that starts with another match, has a distance without a code, or one that is too large
+    ["write_sequences", "deflate-blocks.c", "Progress p = { b->first_literal, b->first,", "Progress p = { b->first_literal, 0,", wrongCall("write_some")],
+    ["write_part", "deflate-parts.c", "b->first = start->sequence;", "b->first = 0;", wrongCall("write_block")],
+    ["next_piece", "deflate-parts.c", "u->distances[s.distance % (DISTANCES + 2)]++;", "u->distances[s.length % (DISTANCES + 2)]++;", wrongValue],
+    ["sum_of_uses", "deflate-parts.c", "sum.distances[i] = a->distances[i] + b->distances[i];", "sum.distances[i] = a->distances[i];", wrongValue],
+    ["put_step", "deflate.c", "(s.distance - 1) % HISTORY + 1", "s.distance", wrongCall("add_match")],
     ["add_match", "deflate.c", "x < 2 ? 0 : top << 2 }", "x < 2 ? 0 : top << 1 }", wrongValue],
     ["mask_appends", "alpha-mask.c", "b->out[b->size++] = b->bits;",
         "b->out[b->size++] = b->bits >> 1;", wrongValue],

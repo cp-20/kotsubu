@@ -53,12 +53,14 @@ const tested = {
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
+    'deflate-parts.c': 'log_products sum_of_lanes bits_for',
+    'deflate-paths.c': 'same_16 same_length options_at choose_steps',
     'png-writer.c': 'find_colors find_indices same_row',
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
     'checksums.c': 'crc_of',
     'deflate-blocks.c': 'make_header',
-    'deflate.c': 'search choose_matches',
+    'deflate.c': 'look_at search choose_matches',
     'png-writer.c': 'fill_rows',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {

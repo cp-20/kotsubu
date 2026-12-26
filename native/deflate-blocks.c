@@ -130,14 +130,8 @@ typedef struct {
 	uint32_t stop, stop_length;
 } Codes;
 
-/* The symbol for a length minus SHORTEST, and how many extra bits it has */
-static int
+int
 length_symbol(int x, int *more)
-PROMISE(
-	needs(x >= 0 && x < LITERALS && object(more, sizeof(int)))
-	writes(*more)
-	gives(returned > STOP && returned < USED_SYMBOLS && *more >= 0 && *more <= 5)
-)
 {
 	*more = 0;
 	if (x < 8)
@@ -738,7 +732,7 @@ PROMISE(
 void
 clear_block(Block *b)
 {
-	b->literal_count = b->count = b->run = b->counted = b->listed = 0;
+	b->literal_count = b->count = b->run = b->first_literal = b->first = b->counted = b->listed = 0;
 	b->sampled = 0;
 	b->uses = (Uses) { 0 };
 }
@@ -980,7 +974,7 @@ PROMISE(
  * for its gap */
 #define MATCH_RIGHT(s, c) (SEQUENCE_RIGHT(s) && TOP_RIGHT((c)->lengths[(s).length], LIMIT + 5) && \
 	GAP_RIGHT((c)->distances[(s).distance], (s).distance))
-#define MATCHES_RIGHT(b, c) whichever(any_sequence, (b)->count, MATCH_RIGHT((b)->list[any_sequence], c))
+#define MATCHES_RIGHT(b, c) whichever(any_sequence, (b)->count, any_sequence < (b)->first || MATCH_RIGHT((b)->list[any_sequence], c))
 
 /* Write a match. */
 INLINE uint8_t *
@@ -1121,7 +1115,7 @@ INLINE void
 match_known(const Block *b, const Codes *c, size_t i)
 PROMISE(
 	needs(object(b, sizeof(Block)) && object(b->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(c, sizeof(Codes)))
-	needs(i < b->count && b->count <= SEQUENCES + MORE_SEQUENCES && MATCHES_RIGHT(b, c) && choose(any_sequence, i))
+	needs(i >= b->first && i < b->count && b->count <= SEQUENCES + MORE_SEQUENCES && MATCHES_RIGHT(b, c) && choose(any_sequence, i))
 	writes()
 	gives(MATCH_RIGHT(b->list[i], c))
 )
@@ -1137,7 +1131,7 @@ PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && BITS(&b->bits, PACKED) && object(c, sizeof(Codes)) && object(p, sizeof(Progress)))
 	needs(pairs == NULL || (object(pairs, 8 * PAIRS) && ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT)))
 	needs(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT) && MATCHES_RIGHT(b, c))
-	needs(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence <= b->count)
+	needs(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence >= b->first && p->sequence <= b->count)
 	writes(*p, NEW_BITS(&b->bits))
 	gives(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence <= b->count)
 	gives(b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2)
@@ -1219,18 +1213,18 @@ PROMISE(
 
 #if defined(CBMC) || defined(WRITER_SAYS)
 /* BLOCK is a memory bound. A record of the input to write_sequences
- * needs the exact count as well. Its prefix sums start at zero and
- * each step uses the original list, including the distance symbol.
+ * needs the exact count as well. Its prefix sums start with the first
+ * literal and each step uses the original list, including the distance symbol.
  * There may be a final run with no match after it. */
 typedef struct {
 	size_t sum[SEQUENCES + MORE_SEQUENCES + 1], bad;
 } RunRecord;
 
-#define RUN_PREFIX(b, r, n) ((r)->sum[0] == 0 && (r)->sum[n] <= (n) * LITERAL_ROOM && \
+#define RUN_PREFIX(b, r, n) ((r)->sum[(b)->first] == (b)->first_literal && (r)->sum[n] <= ((n) + 1) * LITERAL_ROOM && \
 	(r)->bad <= (b)->count && ((r)->bad == (b)->count || ((r)->bad < (n) && (b)->list[(r)->bad].distance >= DISTANCES)) && \
-	whichever(writer_input, n, (r)->sum[writer_input] <= writer_input * LITERAL_ROOM && \
+	whichever(writer_input, n, writer_input < (b)->first || ((r)->sum[writer_input] <= (writer_input + 1) * LITERAL_ROOM && \
 		(r)->sum[writer_input + 1] == (r)->sum[writer_input] + (b)->list[writer_input].literals && \
-		((r)->bad < (b)->count || (b)->list[writer_input].distance < DISTANCES)))
+		((r)->bad < (b)->count || (b)->list[writer_input].distance < DISTANCES))))
 
 int
 block_runs(const Block *b, RunRecord *r)
@@ -1242,11 +1236,11 @@ PROMISE(
 )
 {
 	r->bad = b->count;
-	r->sum[0] = 0;
-	for (size_t i = 0; i < b->count; i++)
+	r->sum[b->first] = b->first_literal;
+	for (size_t i = b->first; i < b->count; i++)
 	LOOP(
 		writes(i, *r)
-		keeps(i <= b->count && RUN_PREFIX(b, r, i))
+		keeps(i >= b->first && i <= b->count && RUN_PREFIX(b, r, i))
 		lessens(b->count - i)
 	) {
 		if (b->list[i].distance >= DISTANCES)
@@ -1260,8 +1254,8 @@ PROMISE(
 /* The symbol of any sequence, for "choose" */
 #define ANY_LENGTH(b) (any_sequence >= 0 && any_sequence < (b)->count ? (b)->list[any_sequence].length : any_symbol)
 #define ANY_DISTANCE(b) (any_sequence >= 0 && any_sequence < (b)->count ? (b)->list[any_sequence].distance : any_symbol)
-/* The distance of each sequence has a code. */
-#define DISTANCES_CODED(b, lengths) whichever(any_sequence, (b)->count, (lengths)[(b)->list[any_sequence].distance] % (LIMIT + 1) != 0)
+/* The distance of each sequence that will be written has a code. */
+#define DISTANCES_CODED(b, lengths) whichever(any_sequence, (b)->count, any_sequence < (b)->first || (lengths)[(b)->list[any_sequence].distance] % (LIMIT + 1) != 0)
 
 /* Facts for a proof: what is true for all symbols of a table is so for those of all
  * sequences. */
@@ -1286,7 +1280,7 @@ PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && object(c, sizeof(Codes)) && object(l, sizeof(Lengths)))
 	needs(DISTANCES_CODED(b, l->distances) && DISTANCES_RIGHT(c, l, DISTANCES) && choose(any_symbol, ANY_DISTANCE(b)))
 	writes()
-	gives(whichever(any_sequence, b->count, GAP_RIGHT(c->distances[b->list[any_sequence].distance], b->list[any_sequence].distance)))
+	gives(whichever(any_sequence, b->count, any_sequence < b->first || GAP_RIGHT(c->distances[b->list[any_sequence].distance], b->list[any_sequence].distance)))
 )
 {
 	(void) b, (void) c, (void) l;
@@ -1328,21 +1322,22 @@ PROMISE(
 	distances_known(b, &codes, l);
 	uint64_t pairs[PAIRS];
 	uint32_t near = 0, all = 0;
-	if (b->literal_count > 4 * PAIRS)
+	const size_t literals = b->literal_count - b->first_literal;
+	if (literals > 4 * PAIRS)
 		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, near, all) {
 			all += b->uses.literals[i];
 			near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
 		}
-	const int many = b->literal_count > 4 * PAIRS && all - near < all / 8;
+	const int many = literals > 4 * PAIRS && all - near < all / 8;
 	if (many)
 		make_pairs(pairs, codes.literals);
-	const size_t first = b->count ? b->list[0].literals : b->run;
-	Progress p = { .run = first < b->literal_count ? first : b->literal_count };
+	const size_t first = b->first < b->count ? b->list[b->first].literals : b->run;
+	Progress p = { b->first_literal, b->first, first < literals ? first : literals };
 	write_some(b, &codes, many ? pairs : NULL, &p);
 	while (p.sequence < b->count || p.run)
 	LOOP(
 		writes(p, NEW_FILE(to))
-		keeps(p.literal <= b->literal_count && p.run <= b->literal_count - p.literal && p.sequence <= b->count)
+		keeps(p.literal <= b->literal_count && p.run <= b->literal_count - p.literal && p.sequence >= b->first && p.sequence <= b->count)
 		keeps(to->count <= 7 && to->size <= PACKED + SPARE / 2)
 		lessens(b->count - p.sequence + b->literal_count - p.literal)
 	) {
@@ -1396,9 +1391,9 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	uint32_t symbols[SYMBOLS];
 	Lengths fixed, best;
 	Header header;
-	if (!b->count) {
-		from = b->literals;
-		n = b->literal_count;
+	if (b->first == b->count) {
+		from = b->literals + b->first_literal;
+		n = b->literal_count - b->first_literal;
 	}
 	count_uses(b);
 	if (!b->sampled)
@@ -1410,8 +1405,8 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	memset(symbols + LITERALS, 0, sizeof(symbols) - LITERALS * sizeof(*symbols));
 	symbols[STOP] = 1;
 	/* A short list has fewer matches than there are possible lengths. */
-	if (b->count < LITERALS)
-		for (size_t i = 0; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
+	if (b->count - b->first < LITERALS)
+		for (size_t i = b->first; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
 			int more;
 			symbols[length_symbol(b->list[i].length, &more)]++;
 		}
