@@ -341,7 +341,7 @@ jpeg-data.c
     keep_jpeg_profile copy: 65536
     profile_size: 65536
 jpeg-lanes.h
-    clear_slots: 0.5 bytes + 65536
+    clear_slots: 0.5 bytes + 4 pixels + 65536
     lane_begins: 65536
     lane_done 1: 65536
     lane_done 2: 65536
@@ -404,8 +404,8 @@ jpeg-pixels.h
     transpose_8 2: 0.25 bytes + 65536
     transpose_8 3: 1 pixels + 65536
 jpeg-rare.h
-    arithmetic_row 1: 0.5 pixels + 65536
-    arithmetic_row 2: 0.5 pixels + 65536
+    arithmetic_row 1: 16 pixels + 65536
+    arithmetic_row 2: 16 pixels + 65536
     coded_byte: 65536
     decide_bits 1: 16 bytes + 65536
     decide_bits 2: 8 bytes + 65536
