@@ -7,12 +7,13 @@
 #include "tables.h"
 #include "tokens.h"
 #ifdef VP8_MODES_SAYS
-#include "../proofs/memory/vp8-modes.h"
 #define VP8_SMALL_BIT(bit) vp8_says_small_bit(&tree, bit)
 #define VP8_MODE_BIT(bit) vp8_says_mode_bit(bit)
+#define VP8_SEG_ITEM(item) vp8_says_segment(item)
 #else
 #define VP8_SMALL_BIT(bit) (bit)
 #define VP8_MODE_BIT(bit) (bit)
+#define VP8_SEG_ITEM(item) (item)
 #endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
@@ -53,22 +54,28 @@ PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)))
 	writes(READING(&d->modes), d->has_map, bytes(d->segment_chances, 3), *s)
 	gives(PARTITION(&d->modes) && SEGMENTS(s))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_SEGMENTS) && VP8_ZERO_MAP(d))
+		writes(VP8_HEADER_WRITES, VP8_SEGMENT_WRITES)
+		gives(VP8_HEADER_BEHIND(d, VP8_FILTER) && VP8_SEGMENT_VALUES(s) && VP8_SEGMENT_PROBS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
-	*s = (Segments) { .used = next_bits(b, 1) };
+	VP8_WORD_MEANS(vp8_says_segments();)
+	*s = (Segments) { .used = VP8_SEG_ITEM(next_bits(b, 1)) };
 	if (!s->used)
 		return;
-	d->has_map = next_bits(b, 1);
-	if (next_bits(b, 1)) {
-		s->absolute = next_bits(b, 1);
+	d->has_map = VP8_SEG_ITEM(next_bits(b, 1));
+	if (VP8_SEG_ITEM(next_bits(b, 1))) {
+		s->absolute = VP8_SEG_ITEM(next_bits(b, 1));
 		for (int i = 0; i < 4; i++)
-			s->step[i] = next_signed(b, 7);
+			s->step[i] = VP8_SEG_ITEM(next_signed(b, 7));
 		for (int i = 0; i < 4; i++)
-			s->level[i] = next_signed(b, 6);
+			s->level[i] = VP8_SEG_ITEM(next_signed(b, 6));
 	}
 	for (int i = 0; i < 3; i++)
-		d->segment_chances[i] = d->has_map && next_bits(b, 1) ? next_bits(b, 8) : 255;
+		d->segment_chances[i] = d->has_map && VP8_SEG_ITEM(next_bits(b, 1)) ? VP8_SEG_ITEM(next_bits(b, 8)) : 255;
 }
 
 /* 9.6 and 9.3: how much of its edges is smoothed depends on the segment of a

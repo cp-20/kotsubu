@@ -25,3 +25,97 @@ static struct {
 	wasm_u8x16_extract_lane((s).inner, k) == 2 * (l) + VP8_LIMIT(l, sharp) && \
 	wasm_u8x16_extract_lane((s).interior, k) == ((simple) ? 255 : VP8_LIMIT(l, sharp)) && \
 	wasm_u8x16_extract_lane((s).rough, k) == VP8_ROUGH(l, simple))
+
+/* readHeader. Every group of numbers is read exactly once, in this order. */
+enum {
+	VP8_SEGMENTS, VP8_FILTER, VP8_PARTITIONS, VP8_QUANTIZER,
+	VP8_REFRESH, VP8_CHANCES_START, VP8_SKIPS, VP8_HEADER_END, VP8_BAD_PARTS
+};
+static int said_phase;
+#define VP8_HEADER_AT(d, stage) (said_phase == (stage) && (d)->size == said_file.size && \
+	(d)->modes.data == said_file.data && VP8_WORD_NEXT(&(d)->modes))
+#define VP8_HEADER_BEHIND(d, stage) (VP8_HEADER_AT(d, stage) && VP8_ACCEPTS(&(d)->modes, before))
+#define VP8_HEADER_WRITES said_phase, said_bools, said_word
+
+/* readSegments. With no segmentation, no map is read. With segmentation and
+ * no map, the three unused bytes are set to 255. */
+enum { SEG_USED, SEG_MAP, SEG_DATA, SEG_ABSOLUTE, SEG_STEP, SEG_LEVEL, SEG_NEW, SEG_VALUE, SEG_END };
+static struct {
+	int question, index;
+	int used, absolute, step[4], level[4];
+} said_segments;
+
+#define VP8_SEGMENT_PROBS(d) (said_probs.map == (d)->has_map && every(g, 3, said_probs.segment[g] == (d)->segment_chances[g]))
+#define VP8_SEGMENT_VALUES(s) ((s)->used == said_segments.used && (s)->absolute == said_segments.absolute && \
+	(!(s)->absolute || (s)->used) && every(j, 4, (s)->step[j] == said_segments.step[j] && (s)->level[j] == said_segments.level[j]))
+#define VP8_ZERO_MAP(d) (!(d)->has_map && every(j, 3, !(d)->segment_chances[j]))
+#define VP8_SEGMENT_WRITES said_segments, said_probs.map, bytes(said_probs.segment, 3)
+
+static void
+vp8_says_segments(void)
+{
+	memset(&said_segments, 0, sizeof(said_segments));
+	said_probs.map = 0;
+	memset(said_probs.segment, 0, 3);
+}
+
+static void
+vp8_says_map(void)
+{
+	said_segments.index = 0;
+	said_segments.question = said_probs.map ? SEG_NEW : SEG_END;
+}
+
+static int
+vp8_says_segment(int value)
+{
+	const int q = said_segments.question, i = said_segments.index;
+	const int count = q == SEG_STEP ? 7 : q == SEG_LEVEL ? 6 : q == SEG_VALUE ? 8 : 1;
+	const int v = vp8_take_word(q == SEG_STEP || q == SEG_LEVEL ? VP8_SIGNED : VP8_NUMBER, count);
+	switch (q) {
+	case SEG_USED:
+		said_segments.used = v;
+		said_segments.question = v ? SEG_MAP : SEG_END;
+		if (v)
+			memset(said_probs.segment, 255, 3);
+		break;
+	case SEG_MAP:
+		said_probs.map = v;
+		said_segments.question = SEG_DATA;
+		break;
+	case SEG_DATA:
+		if (v)
+			said_segments.question = SEG_ABSOLUTE;
+		else
+			vp8_says_map();
+		break;
+	case SEG_ABSOLUTE:
+		said_segments.absolute = v;
+		said_segments.question = SEG_STEP;
+		break;
+	case SEG_STEP:
+		said_segments.step[i] = v;
+		if (++said_segments.index == 4) {
+			said_segments.index = 0;
+			said_segments.question = SEG_LEVEL;
+		}
+		break;
+	case SEG_LEVEL:
+		said_segments.level[i] = v;
+		if (++said_segments.index == 4)
+			vp8_says_map();
+		break;
+	default:
+		__CPROVER_assert(q == SEG_NEW || q == SEG_VALUE, "another segment probability is needed");
+		if (q == SEG_NEW && v)
+			said_segments.question = SEG_VALUE;
+		else {
+			if (q == SEG_VALUE)
+				said_probs.segment[i] = v;
+			said_segments.question = ++said_segments.index == 3 ? SEG_END : SEG_NEW;
+		}
+	}
+	if (said_segments.question == SEG_END)
+		said_phase = VP8_FILTER;
+	return value;
+}

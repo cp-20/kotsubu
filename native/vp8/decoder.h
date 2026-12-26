@@ -2,6 +2,9 @@
 #pragma once
 #include "state.h"
 #ifdef VP8_MODES_SAYS
+#include "bools.h"
+#include "tables.h"
+#include "../proofs/memory/vp8-modes.h"
 #include "../proofs/memory/vp8-header.h"
 #define VP8_FRAME_MEANS(...) __VA_ARGS__
 #else
