@@ -10,7 +10,8 @@ level, and `blocks` those of a macroblock.
 
 `Bools`, `Blocks` and `Macroblocks` say that it gives what the definition says, for all data
 where the definition has a result. `Words` and `Filled` say that the number with 64 bits stands
-for the same state, however many bits are in it. All of them are proven below. That one step of the
+for the same state, however many bits are in it. `LastBools` and `FilledShort` are about the last
+bools before there are none. All of them are proven below. That one step of the
 C code is one step of this program is not a part of this file. -/
 
 namespace Kotsubu.Spec.Vp8.Places
@@ -77,6 +78,28 @@ def Words : Prop :=
 def Filled : Prop :=
   ∀ (data : File) (c : Coder) (n k : Nat), n + k ≤ 55 →
     word data c n + (2 * bitsAt data (c.bit + n) k + 1) * 2 ^ (55 - n - k) = word data c (n + k) + 2 ^ (55 - n)
+
+/-- The word if the last bools have moved it d places further than there were bits. The value has
+    these d bits of the data, but the word doesn't. -/
+def Short (data : File) (c : Coder) (d w : Nat) : Prop :=
+  d ≤ c.bit ∧ c.value % 2 ^ d = bitsAt data (c.bit - d) d ∧ w = (2 * (c.value / 2 ^ d) + 1) * 2 ^ (55 + d)
+
+/-- If at least one bit is there, then a bool that uses up all of them is still right, and so is a
+    sign behind it: the range is a multiple of a power of two then. The tables rely on this. They
+    look at 24 bits or more, and a level up to 4 moves them by 31 places at most. -/
+def LastBools : Prop :=
+  ∀ (data : File) (c : Coder) (p n : Nat), p < 256 → c.good → 1 ≤ n → n ≤ 55 →
+    let next := (bool data p c).2
+    let (_, range, w) := wordBool p c.range (word data c n)
+    let (b, after) := bool data 128 next
+    let (negative, half, last) := wordBool 128 range w
+    c.bit + n ≤ next.bit → Short data next (next.bit - (c.bit + n)) w ∧
+      negative = b ∧ half = after.range ∧ Short data after (after.bit - (c.bit + n)) last
+
+/-- `Filled` for such a word -/
+def FilledShort : Prop :=
+  ∀ (data : File) (c : Coder) (d k w : Nat), Short data c d w → d ≤ k → k ≤ 55 →
+    w + (2 * bitsAt data (c.bit - d) k + 1) * 2 ^ (55 + d - k) = word data c (k - d) + 2 ^ (55 + d)
 
 /- ---- A block ---- -/
 
@@ -419,6 +442,175 @@ theorem words : Words := by
     simp only [one, this, decide_false, ite_false] at good ⊢
     refine ⟨trivial, trivial, fun fits => ?_⟩
     rw [← key (split c.range p) c.value _ rfl good fits, eq]
+
+theorem filled_short : FilledShort := by
+  intro data c d k w ⟨hd, low, eq⟩ h1 h2
+  subst eq
+  have parts := bitsAt_add data (c.bit - d) d (k - d)
+  rw [show d + (k - d) = k by omega, show c.bit - d + d = c.bit by omega, ← low] at parts
+  have value := Nat.div_add_mod c.value (2 ^ d)
+  unfold word
+  rw [parts, show 55 - (k - d) = 55 + d - k by omega, show (2 : Nat) ^ (55 + d) = 2 ^ d * 2 ^ (k - d) * 2 ^ (55 + d - k) by
+    rw [← Nat.pow_add, ← Nat.pow_add, show d + (k - d) + (55 + d - k) = 55 + d by omega]]
+  generalize c.value / 2 ^ d = q at *
+  generalize c.value % 2 ^ d = r at *
+  rw [← value]
+  grind
+
+set_option maxRecDepth 8000 in
+/-- A sign splits an even range into halves, so it moves the bits by one place. -/
+theorem sign_half (range : Nat) (h : 128 ≤ range) (h2 : range ≤ 255) (even : 2 ∣ range) :
+    split range 128 = range / 2 ∧ range - range / 2 = range / 2 ∧ moves (range / 2) = 1 := by
+  have : ∀ r, r < 256 → 128 ≤ r → 2 ∣ r → split r 128 = r / 2 ∧ r - r / 2 = r / 2 ∧ moves (r / 2) = 1 := by decide
+  exact this range (by omega) h even
+
+theorem short_sign (data : File) (c : Coder) (d w : Nat) (g : c.good) (_ : d ≤ 7) (many : 2 ^ (d + 1) ∣ c.range) (s : Short data c d w) :
+    let (b, after) := bool data 128 c
+    let (negative, half, last) := wordBool 128 c.range w
+    negative = b ∧ half = after.range ∧ after.bit = c.bit + 1 ∧ Short data after (d + 1) last := by
+  have good := bool_good data 128 c (by omega) g
+  obtain ⟨low, high, inside⟩ := g
+  obtain ⟨hb, bits, eq⟩ := s
+  obtain ⟨k, hk⟩ := many
+  have even : 2 ∣ c.range := ⟨2 ^ d * k, by rw [hk, Nat.pow_succ]; grind⟩
+  obtain ⟨s1, s2, s3⟩ := sign_half c.range low high even
+  have twice : c.range = 2 * (2 ^ d * k) := by rw [hk, Nat.pow_succ]; grind
+  have half : c.range / 2 = 2 ^ d * k := by omega
+  have pos : 0 < 2 ^ d := Nat.two_pow_pos d
+  have p55 : (2 : Nat) ^ (55 + d) = 2 ^ 55 * 2 ^ d := Nat.pow_add ..
+  -- The word compares like the value.
+  have same : split c.range 128 * 2 ^ 56 ≤ w ↔ split c.range 128 ≤ c.value := by
+    rw [s1, half, eq, p55, show 2 ^ d * k * 2 ^ 56 = (2 * k) * (2 ^ 55 * 2 ^ d) by grind, Nat.mul_le_mul_right_iff (by omega), Nat.mul_comm (2 ^ d) k, ← Nat.le_div_iff_mul_le pos]
+    omega
+  -- What is left behind it, for both halves
+  have key : ∀ v u : Nat, v < 2 ^ d * k → c.value = u * 2 ^ d + v →
+      Short data { bit := c.bit + 1, range := c.range / 2 * 2 ^ 1, value := v * 2 ^ 1 + bitsAt data c.bit 1 } (d + 1) ((2 * (v / 2 ^ d) + 1) * 2 ^ (55 + d) * 2 ^ 1 % 2 ^ 64) := by
+    intro v u less is
+    have mods : c.value % 2 ^ d = v % 2 ^ d := by rw [is, Nat.add_comm, Nat.add_mul_mod_self_right]
+    have next : bitsAt data (c.bit - d) (d + 1) = bitsAt data (c.bit - d) d * 2 + bitsAt data c.bit 1 := by
+      rw [bitsAt_add, show c.bit - d + d = c.bit by omega]
+    have b2 := bitsAt_less data c.bit 1
+    have quotient : (v * 2 ^ 1 + bitsAt data c.bit 1) / 2 ^ (d + 1) = v / 2 ^ d := by
+      rw [show (2 : Nat) ^ (d + 1) = 2 * 2 ^ d by rw [Nat.pow_succ, Nat.mul_comm], ← Nat.div_div_eq_div_mul]
+      congr 1
+      omega
+    refine ⟨by simp only; omega, ?_, ?_⟩
+    · simp only
+      rw [show c.bit + 1 - (d + 1) = c.bit - d by omega, next, ← bits, mods, show (2 : Nat) ^ (d + 1) = 2 * 2 ^ d by rw [Nat.pow_succ, Nat.mul_comm], Nat.mod_mul,
+        show (v * 2 ^ 1 + bitsAt data c.bit 1) / 2 = v by omega]
+      omega
+    · simp only
+      rw [quotient, Nat.mul_assoc, ← Nat.pow_add, show 55 + d + 1 = 55 + (d + 1) by omega]
+      apply Nat.mod_eq_of_lt
+      have small : v / 2 ^ d < k := by rw [Nat.div_lt_iff_lt_mul pos, Nat.mul_comm]; exact less
+      have top : k * 2 ^ (d + 1) ≤ 255 := by rw [Nat.mul_comm, ← hk]; exact high
+      calc (2 * (v / 2 ^ d) + 1) * 2 ^ (55 + (d + 1)) < (2 * k) * 2 ^ (55 + (d + 1)) := Nat.mul_lt_mul_of_pos_right (by omega) (Nat.two_pow_pos _)
+        _ = k * 2 ^ (d + 1) * 2 ^ 56 := by rw [Nat.pow_add 2 55]; grind
+        _ ≤ 255 * 2 ^ 56 := Nat.mul_le_mul_right _ top
+        _ < 2 ^ 64 := by decide
+  rw [s1] at same
+  unfold bool wordBool
+  simp only [s1]
+  have swap := Nat.mul_comm (2 ^ d) k
+  by_cases one : c.range / 2 ≤ c.value
+  · simp only [one, same.2 one, decide_true, ite_true, s2, s3]
+    refine ⟨trivial, trivial, trivial, ?_⟩
+    have := key (c.value - c.range / 2) k (by omega) (by omega)
+    have q : c.value / 2 ^ d = (c.value - 2 ^ d * k) / 2 ^ d + k := by
+      rw [half] at one
+      conv => lhs; rw [show c.value = c.value - 2 ^ d * k + 2 ^ d * k by omega]
+      rw [Nat.add_mul_div_left _ _ pos]
+    have less : w - c.range / 2 * 2 ^ 56 = (2 * ((c.value - c.range / 2) / 2 ^ d) + 1) * 2 ^ (55 + d) := by
+      rw [eq, half, p55, q, show (2 * ((c.value - 2 ^ d * k) / 2 ^ d + k) + 1) * (2 ^ 55 * 2 ^ d) =
+        (2 * ((c.value - 2 ^ d * k) / 2 ^ d) + 1) * (2 ^ 55 * 2 ^ d) + 2 ^ d * k * 2 ^ 56 by grind]
+      omega
+    rw [less]
+    exact this
+  · simp only [one, mt same.1 one, decide_false, ite_false, s3]
+    refine ⟨trivial, trivial, trivial, ?_⟩
+    have := key c.value 0 (by omega) (by omega)
+    rw [← eq] at this
+    exact this
+
+theorem last_bools : LastBools := by
+  intro data c p n hp g h1 hn
+  have good := bool_good data p c hp g
+  obtain ⟨low, high, inside⟩ := g
+  have s := split_less c.range p low hp
+  obtain ⟨eq, rest⟩ := word_eq data c n hn
+  have key : ∀ (r v : Nat) (next : Coder), next = { bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } → next.good →
+      c.bit + n ≤ next.bit → 2 ^ (next.bit - (c.bit + n) + 1) ∣ next.range ∧
+        Short data next (next.bit - (c.bit + n)) ((v * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves r % 2 ^ 64) := by
+    intro r v next is good far
+    subst is
+    simp only at far ⊢
+    have most := moves_most r
+    obtain ⟨d, hd⟩ : ∃ d, moves r = n + d := ⟨moves r - n, by omega⟩
+    have small : v * 2 ^ (n + d) + bitsAt data c.bit (n + d) < 256 := by have := good.2.2; have := good.2.1; simp only [hd] at *; omega
+    rw [hd, show c.bit + (n + d) - (c.bit + n) = d by omega]
+    have less := bitsAt_less data (c.bit + n) d
+    have parts := bitsAt_add data c.bit n d
+    have value : v * 2 ^ (n + d) + bitsAt data c.bit (n + d) = (v * 2 ^ n + bitsAt data c.bit n) * 2 ^ d + bitsAt data (c.bit + n) d := by
+      rw [parts, Nat.pow_add]; grind
+    have quotient : (v * 2 ^ (n + d) + bitsAt data c.bit (n + d)) / 2 ^ d = v * 2 ^ n + bitsAt data c.bit n := by
+      rw [value, Nat.add_comm, Nat.add_mul_div_right _ _ (Nat.two_pow_pos d), Nat.div_eq_of_lt less, Nat.zero_add]
+    refine ⟨⟨r * 2 ^ (n - 1), ?_⟩, by simp only; omega, ?_, ?_⟩
+    · rw [Nat.mul_comm (2 ^ (d + 1)), Nat.mul_assoc, ← Nat.pow_add, show n - 1 + (d + 1) = n + d by omega]
+    · simp only
+      rw [show c.bit + (n + d) - d = c.bit + n by omega, value, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt less]
+    · simp only
+      rw [quotient]
+      have same : (v * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ (n + d) = (2 * (v * 2 ^ n + bitsAt data c.bit n) + 1) * 2 ^ (55 + d) := by
+        rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_assoc, ← Nat.pow_add, ← Nat.pow_add, show 55 - n + (n + d) = 55 + d by omega,
+          show 56 + (n + d) = n + 1 + (55 + d) by omega, Nat.pow_add 2 (n + 1), Nat.pow_succ]
+        grind
+      rw [same]
+      apply Nat.mod_eq_of_lt
+      rw [value] at small
+      have all : (256 : Nat) = 2 ^ (8 - d) * 2 ^ d := by rw [← Nat.pow_add, show 8 - d + d = 8 by omega]
+      have q : v * 2 ^ n + bitsAt data c.bit n < 2 ^ (8 - d) := by
+        have : (v * 2 ^ n + bitsAt data c.bit n) * 2 ^ d < 2 ^ (8 - d) * 2 ^ d := by omega
+        exact Nat.lt_of_mul_lt_mul_right this
+      calc (2 * (v * 2 ^ n + bitsAt data c.bit n) + 1) * 2 ^ (55 + d) < (2 * 2 ^ (8 - d)) * 2 ^ (55 + d) := Nat.mul_lt_mul_of_pos_right (by omega) (Nat.two_pow_pos _)
+        _ = 2 ^ 64 := by rw [Nat.mul_assoc, ← Nat.pow_add, show 8 - d + (55 + d) = 63 by omega]
+  -- The first bool, and then the sign
+  have both : ∀ (r v : Nat) (next : Coder), next = { bit := c.bit + moves r, range := r * 2 ^ moves r, value := v * 2 ^ moves r + bitsAt data c.bit (moves r) } → next.good →
+      let w := (v * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves r % 2 ^ 64
+      let (b, after) := bool data 128 next
+      let (negative, half, last) := wordBool 128 next.range w
+      c.bit + n ≤ next.bit → Short data next (next.bit - (c.bit + n)) w ∧ negative = b ∧ half = after.range ∧ Short data after (after.bit - (c.bit + n)) last := by
+    intro r v next is good w far
+    obtain ⟨many, short⟩ := key r v next is good far
+    have most : next.bit ≤ c.bit + 7 := by have := moves_most r; rw [is]; simp only; omega
+    obtain ⟨a, h, bit, d⟩ := short_sign data next _ _ good (by omega) many short
+    refine ⟨short, a, h, ?_⟩
+    rw [bit, show next.bit + 1 - (c.bit + n) = next.bit - (c.bit + n) + 1 by omega]
+    exact d
+  simp only [bool] at good
+  by_cases one : split c.range p ≤ c.value
+  · have : split c.range p * 2 ^ 56 ≤ word data c n := by rw [eq]; omega
+    simp only [one, decide_true, ite_true] at good
+    have all := both (c.range - split c.range p) (c.value - split c.range p) _ rfl good
+    have w : word data c n - split c.range p * 2 ^ 56 = (c.value - split c.range p) * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n) := by
+      rw [eq, Nat.sub_mul]; omega
+    have first : (bool data p c).2 = ⟨c.bit + moves (c.range - split c.range p), (c.range - split c.range p) * 2 ^ moves (c.range - split c.range p),
+        (c.value - split c.range p) * 2 ^ moves (c.range - split c.range p) + bitsAt data c.bit (moves (c.range - split c.range p))⟩ := by simp [bool, one]
+    have word_first : wordBool p c.range (word data c n) = (true, (c.range - split c.range p) * 2 ^ moves (c.range - split c.range p),
+        ((c.value - split c.range p) * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves (c.range - split c.range p) % 2 ^ 64) := by
+      simp only [wordBool, this, decide_true, ite_true, w]
+    simp only [first, word_first]
+    exact all
+  · have : ¬split c.range p * 2 ^ 56 ≤ word data c n := by rw [eq]; omega
+    simp only [one, decide_false, Bool.false_eq_true, ite_false] at good
+    have all := both (split c.range p) c.value _ rfl good
+    have first : (bool data p c).2 = ⟨c.bit + moves (split c.range p), split c.range p * 2 ^ moves (split c.range p),
+        c.value * 2 ^ moves (split c.range p) + bitsAt data c.bit (moves (split c.range p))⟩ := by simp [bool, one]
+    have word_first : wordBool p c.range (word data c n) = (false, split c.range p * 2 ^ moves (split c.range p),
+        (c.value * 2 ^ 56 + (2 * bitsAt data c.bit n + 1) * 2 ^ (55 - n)) * 2 ^ moves (split c.range p) % 2 ^ 64) := by
+      simp only [wordBool, this, decide_false, Bool.false_eq_true, ite_false]
+      rw [eq]
+    simp only [first, word_first]
+    exact all
 
 /- ---- Proofs: a block ---- -/
 
@@ -982,6 +1174,12 @@ theorem macroblocks_right : Macroblocks := by
 
 /-- info: 'Kotsubu.Spec.Vp8.Places.blocks_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms blocks_right
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.last_bools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms last_bools
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.filled_short' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms filled_short
 
 /-- info: 'Kotsubu.Spec.Vp8.Places.macroblocks_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms macroblocks_right
