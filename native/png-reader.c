@@ -33,7 +33,7 @@ void
 png_adam7(int i)
 PROMISE(needs(i >= 0 && i < 7) writes())
 {
-	const PngPass p = png_pass(i);
+	const PngPass p = png_says_pass(i);
 	__CPROVER_assert(LAST_PASS == 6 && passes[i][0] == p.column && passes[i][1] == p.row &&
 		passes[i][2] == p.right && passes[i][3] == p.down, "the geometry of every Adam7 pass");
 }
@@ -1150,10 +1150,11 @@ static int
 complete_rows(PngReader *r PNG_BATCH)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
-	needs(PNG_PLACES(r) && PNG_STREAM(r))
+	needs(PNG_PLACES(r) && PNG_STREAM(r) && PNG_BLANK(r))
 	needs(object(batch, sizeof(PngBatch)) && !r->ring == !PNG_IN_RING)
-	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->used, whole(r->pixels); IF_ANY(r->lines))
+	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->said, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
+	gives(PNG_STAYS(r, before))
 	gives(PNG_PROCESSED(r, before))
 	gives(PNG_APPENDED(r, before))
 	gives(PNG_COPIES(r, before))
@@ -1164,16 +1165,15 @@ PROMISE(
 )
 {
 #ifdef CBMC
-	PngPosition expected = { r->y, r->row, r->left, r->newest, r->waiting, r->again };
 	const unsigned initial_y = r->y;
 	batch->wrote = 0;
 #endif
 	while (r->left >= r->stride && r->out - r->row >= r->stride)
 	LOOP(
-		writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->used, expected, whole(r->pixels); IF_ANY(r->lines))
+		writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, r->said, whole(r->pixels); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
-		keeps(PNG_HERE(r, expected))
+		keeps(PNG_STAYS(r, entered))
 		keeps(PNG_PROCESSED(r, entered))
 		keeps(PNG_APPENDED(r, entered))
 		keeps(PNG_COPIES(r, entered))
@@ -1204,7 +1204,7 @@ PROMISE(
 		r->left -= bytes;
 		r->y += rows;
 #ifdef CBMC
-		__CPROVER_assert(PNG_HERE(r, expected), "only the rows just decoded or copied were consumed");
+		__CPROVER_assert(PNG_SAYS(r), "only the rows just decoded or copied were consumed");
 #endif
 		if (r->ring && r->left < r->stride)
 			return RING_FULL;
@@ -1226,10 +1226,10 @@ static void
 keep_history(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_WINDOW(r))
-	writes(r->row, r->out, r->gone, whole(r->window))
+	writes(r->row, r->out, r->said, whole(r->window))
 	gives(PNG_FILLED(r) && r->out - r->row == before(r->out) - before(r->row))
-	gives(PNG_RETAINED(r->window, (uint32_t) png_sought - before(r->gone), before(r->out), r->out, before(r->window[PNG_SOUGHT(r)])))
-	gives(r->gone == before(r->gone) + (before(r->out) - r->out))
+	gives(PNG_RETAINED(r->window, (uint32_t) any_png_byte - before(r->said.gone), before(r->out), r->out, before(r->window[PNG_SOUGHT(r)])))
+	gives(r->said.gone == before(r->said.gone) + (before(r->out) - r->out))
 	gives(r->out == (before(r->out) - before(r->row) > ZLIB_HISTORY ? before(r->out) - before(r->row) :
 		before(r->out) > ZLIB_HISTORY ? ZLIB_HISTORY : before(r->out)))
 )
@@ -1243,8 +1243,8 @@ PROMISE(
 	r->row -= from;
 	r->out -= from;
 #ifdef CBMC
-	r->gone += from;
-	__CPROVER_assert(moved_window && r->row + skip == position && r->out + skip == end, "move both positions with the window");
+	r->said = png_says_slide(r->said);
+	__CPROVER_assert(moved_window && PNG_SAYS(r) && r->row + skip == position && r->out + skip == end, "move both positions with the window");
 #endif
 }
 #ifdef CBMC
@@ -1574,10 +1574,12 @@ next_pass(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->pass >= 0 && r->pass <= LAST_PASS && r->full_h >= 1 && r->full_h <= 8192)
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
+	needs(r->interlaced && !r->left && !r->waiting && !r->again && PNG_SAYS(r))
 	writes(PNG_PASS_CHANGES(r), r->left, r->y; IF_ANY(r->lines))
 	gives(PNG_ROW(r) && r->pass <= LAST_PASS)
 	gives(returned ? r->pass > before(r->pass) && r->left <= 1 << 30 : r->pass >= before(r->pass) && r->left == before(r->left))
 	gives(returned ? r->left >= r->stride && !r->y : r->pass == LAST_PASS)
+	gives(PNG_SAYS(r) && PNG_STAYS(r, before))
 )
 {
 #ifdef CBMC
@@ -1587,15 +1589,17 @@ PROMISE(
 	LOOP(
 		writes(PNG_PASS_CHANGES(r), r->left, r->y, next, begun; IF_ANY(r->lines))
 		keeps(PNG_ROW(r) && r->pass >= entered(r->pass) && r->pass <= LAST_PASS && r->left == entered(r->left))
-		keeps(next == r->pass + 1 && !begun)
+		keeps(next == r->pass + 1 && !begun && PNG_SAYS(r) && PNG_STAYS(r, entered))
 		lessens(LAST_PASS - r->pass)
 	)
 	{
 		const uint8_t *const p = passes[++r->pass];
 		const int w = (r->full_w - p[0] + p[2] - 1) / p[2], h = (r->full_h - p[1] + p[3] - 1) / p[3];
 #ifdef CBMC
-		const PngPass shape = png_pass(next);
+		const PngPass shape = png_says_pass(next);
 		__CPROVER_assert(r->pass == next && PNG_PASS_FITS(r, shape, w, h), "consider the very next pass");
+		__CPROVER_assert(png_says_may_next(r->said, r->interlaced), "the pass before it is complete");
+		r->said = png_says_next(r->said, r->full_w, r->full_h, r->depth, r->step);
 		next++;
 #endif
 		if (w > 0 && h > 0) {
@@ -1656,11 +1660,10 @@ static int
 start_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && r->full_w == r->w)
-	needs(r->h >= 1 && r->h <= 8192 && r->full_h == r->h && r->row == 0 && r->out == 0 && r->ring == (r->resizing || r->interlaced))
+	needs(r->h >= 1 && r->h <= 8192 && r->full_h == r->h && r->row == 0 && r->out == 0 && r->y == 0 && r->ring == (r->resizing || r->interlaced))
 	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
 	writes(r->w, r->h, r->stride, PNG_BEGINS(r), heap)
-	gives(r->row == 0 && r->out == 0 && (!returned || NO_ROWS(r)))
-	gives(returned || r->y == (r->interlaced ? 0 : before(r->y)))
+	gives(r->row == 0 && r->out == 0 && r->y == 0 && (!returned || NO_ROWS(r)))
 	gives(returned || r->left >= r->stride)
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
@@ -1669,7 +1672,6 @@ PROMISE(
 {
 #ifdef CBMC
 	int begun = 0;
-	const unsigned first_y = r->y;
 #endif
 	const size_t most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + PNG_PART;
 	/* Each row has a byte for the filter, too. */
@@ -1697,7 +1699,7 @@ PROMISE(
 	r->waiting = r->again = 0;
 	r->newest = PNG_ROWS - 1;
 #ifdef CBMC
-	r->gone = r->used = 0;
+	r->said = png_says_start(r->full_w, r->full_h, r->depth, r->step, r->interlaced);
 #endif
 	if (r->interlaced) {
 		/* The last pass has all odd rows in their order, so the resizer can take
@@ -1716,14 +1718,14 @@ PROMISE(
 	}
 #ifdef CBMC
 	__CPROVER_assert(r->newest == 7 && !r->waiting && !r->again &&
-		(r->interlaced ? begun == 1 && !r->pass && !r->y : !begun && r->pass == 6 && r->y == first_y),
+		(r->interlaced ? begun == 1 && !r->pass && !r->y : !begun && r->pass == 6 && !r->y),
 		"begin with an empty ring and the first nonempty pass");
 	__CPROVER_assert(r->left == PRODUCT(r->h, r->stride - 1) + r->h, "the pass includes one filter byte per row");
 	__CPROVER_assert(r->ring || r->pixel_stride == 4 * r->full_w, "consecutive rows in a plain canvas");
 	__CPROVER_assert(!r->interlaced || r->canvas_last ==
 		PRODUCT((r->resizing ? (r->full_h + 1) / 2 : r->full_h) - 1, 4 * r->full_w),
 		"an interlaced canvas has every row, or precisely the even ones");
-	__CPROVER_assert(whichever(png_byte, 4 * r->full_w, !r->zeros[png_byte]), "the first direct row has zeros above it");
+	__CPROVER_assert(PNG_BLANK(r), "the first direct row has zeros above it");
 	__CPROVER_assert(r->interlaced || PNG_CLEAR(r), "the first sampled row has zeros above it");
 #endif
 	return 0;
@@ -1810,7 +1812,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), img->kernel, pointer(img->frame), pointer(img->filter), heap)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
-	gives(returned || (r->y == (r->interlaced ? 0 : before(r->y)) && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
+	gives(returned || (r->y == 0 && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
 	gives(PROFILE_THEN(img->profile))
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)
@@ -1939,7 +1941,7 @@ PROMISE(
 	uint8_t *const out = canvas_row(r, p[1] + y * p[3]);
 	const int step = 4 * p[2], bytes = 4 * r->full_w;
 #ifdef CBMC
-	const PngPass shape = png_pass(r->pass);
+	const PngPass shape = png_says_pass(r->pass);
 	unsigned copied = 0;
 	__CPROVER_assert(out == PNG_CANVAS_AT(r, shape.row + y * shape.down), "the canvas row of this pass");
 #endif
@@ -2048,7 +2050,7 @@ PROMISE(
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
 	needs(!r->interlaced || (PNG_LARGE(r) && PNG_ON_CANVAS(r)))
 	writes(PNG_PASS_CHANGES(r), r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); PNG_FILTER_CHANGES(f))
-	gives(PNG_FILLED(r))
+	gives(PNG_FILLED(r) && PNG_STAYS(r, before))
 	gives(PNG_ROW(r) && r->pass >= before(r->pass) && r->pass <= LAST_PASS)
 	gives(r->pass > before(r->pass) || r->left == before(r->left))
 	gives(!r->waiting && !r->again)
@@ -2066,6 +2068,9 @@ PROMISE(
 		first == r->y - r->waiting, "the ring holds the consecutive pending slots");
 #endif
 	r->waiting = r->again = 0;
+#ifdef CBMC
+	r->said = png_says_take(r->said);
+#endif
 	if (!r->interlaced) {
 		if (count) {
 			adds_up(place, count - 1, r->newest, r->pixel_stride);
@@ -2271,6 +2276,9 @@ PROMISE(
 {
 	const int status = r->ring ? read_ring(r, img->filter, img->frame, img->src, img->len, whole) :
 		read_image_data(r, img->src, img->len, whole);
+#ifdef CBMC
+	__CPROVER_assert(status || png_says_done(r->said, r->ring, r->interlaced), "all rows are where they belong");
+#endif
 	if (status || r->resizing)
 		return status;
 	if (r->interlaced) {
