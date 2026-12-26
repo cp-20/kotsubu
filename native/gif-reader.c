@@ -585,7 +585,7 @@ PROMISE(
 	needs(size >= 0 && size <= GIF_LARGEST && object(data, size))
 	writes(g->header, whole(palette))
 	gives(GIF_HEADER(g, g->header))
-	gives(returned || (g->header.data <= size && (g->header.pixels == 0 || (g->header.bits >= 1 && g->header.bits < LZW_BITS))))
+	gives(returned || (g->header.data <= size && (g->header.pixels == 0 || (g->header.bits >= 1 && g->header.bits <= LZW_INDEX))))
 )
 {
 	Header *const h = &g->header;
@@ -641,7 +641,7 @@ PROMISE(
 		h->control.disposal = KEEP;
 		return 0;
 	}
-	if (h->bits < 1 || h->bits >= LZW_BITS)
+	if (h->bits < 1 || h->bits > LZW_INDEX)
 		return 422;
 	/* No more than the canvas has */
 	inside(r.y, r.h, g->height, g->width);

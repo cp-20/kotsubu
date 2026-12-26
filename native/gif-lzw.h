@@ -26,6 +26,7 @@ enum {
 	LZW_FRONT = 256 + LZW_SHORT,
 	LZW_FLAT = 4096,
 	LZW_FILLED = LZW_FLAT + 255, /* the most bytes of joined sub-blocks */
+	LZW_INDEX = 8, /* the most bits of a color index */
 	LZW_UNUSED = LZW_CODES + 1, /* entries for the codes after a full table */
 	LZW_STRINGS = LZW_UNUSED + LZW_BATCH,
 	LZW_PIXELS = 1 << 26,
@@ -200,7 +201,7 @@ PROMISE(
 
 /* What lzw_begin() promises */
 #define LZW_BEGINS PROMISE( \
-	needs(object(z, sizeof(Lzw)) && bits >= 1 && bits < LZW_BITS && count >= 1 && count <= LZW_PIXELS) \
+	needs(object(z, sizeof(Lzw)) && bits >= 1 && bits <= LZW_INDEX && count >= 1 && count <= LZW_PIXELS) \
 	needs(object(out, LZW_FRONT + count + LZW_ROOM)) \
 	writes(*z, whole(lzw_table), whole(lzw_flat), whole(out), whole(&said), whole(said_start), whole(said_length)) \
 	gives(LZW_STATE(z) && z->to == LZW_FRONT && z->end == LZW_FRONT + count && z->bit == 0 && z->size == 0) \
@@ -229,7 +230,7 @@ LZW_BEGINS
 		lessens(clear - c)
 	)
 	{
-		lzw_table[c] = LZW_ENTRY(c & 255, 1);
+		lzw_table[c] = LZW_ENTRY(c, 1);
 		lzw_says_color(c);
 	}
 }
@@ -819,7 +820,7 @@ PROMISE(
  * `at` on. Each pixel in front of said.to is a copy of its source. Those are all pixels,
  * or the data is damaged and has no more. */
 #define LZW_DECODES PROMISE( \
-	needs(file >= 0 && file <= 1 << 30 && object(data, file) && at >= 0 && at <= file && bits >= 1 && bits < LZW_BITS) \
+	needs(file >= 0 && file <= 1 << 30 && object(data, file) && at >= 0 && at <= file && bits >= 1 && bits <= LZW_INDEX) \
 	needs(count >= 1 && count <= LZW_PIXELS && object(out, LZW_FRONT + count + LZW_ROOM)) \
 	writes(whole(out), LZW_VARIABLES) \
 	gives(LZW_BEGAN(bits, count) && said.from == (uint32_t) at && LZW_FOUND(data, file) && LZW_OUTPUT(out)) \
