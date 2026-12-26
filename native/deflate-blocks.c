@@ -1,5 +1,6 @@
 #include "deflate-blocks.h"
 #include "checksums.h"
+#include "proofs/memory/writer.h"
 
 enum {
 	STOP = 256,                    /* the end of a block */
@@ -243,25 +244,73 @@ PROMISE(
 
 /* The bits of each code, in the order of the output */
 static void
-codes_from(const uint8_t *lengths, int count, uint16_t *codes)
+codes_from(const uint8_t *lengths, int count, uint16_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(count >= 0 && count <= SYMBOLS && object(lengths, count) && object(codes, 2 * count))
-	writes(whole(codes))
+	needs(object(watch, sizeof(*watch)))
+	writes(whole(codes), *watch)
+	gives(watch->index == count && watch->at == count && watch->width == LIMIT + 1)
+	gives(whichever(writer_symbol, count, watch->seen && codes[writer_symbol] == watch->word))
 )
 {
+	NUMBER_PROOF(
+		const uint8_t *const input = lengths;
+		const int total = count;
+		uint32_t histogram[16] = { 0 }, reference[16] = { 0 };
+		*watch = (NumberWatch) { .width = 2 };
+	)
 	uint32_t next[LIMIT + 2] = { 0 };
-	for (int i = 0; i < count; i++) COUNTS(i, count, whole(next))
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, whole(next), whole(histogram), watch->at)
+		keeps(i >= 0 && i <= count && watch->at == i && next[0] == 0)
+		keeps(every(r, 16, next[r + 1] == histogram[r]))
+		lessens(count - i)
+	)
+	{
 		next[lengths[i] % (LIMIT + 1) + 1]++;
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->at < total, "the histogram reads an input length");
+			histogram[input[watch->at++] & 15]++;
+		)
+	}
 	next[1] = 0;
-	for (int i = 2; i <= LIMIT; i++) COUNTS(i, LIMIT + 1, whole(next))
+	for (int i = 2; i <= LIMIT; i++)
+	LOOP(
+		writes(i, whole(next), whole(reference), watch->width)
+		keeps(i >= 2 && i <= LIMIT + 1 && watch->width == i)
+		keeps(every(r, 16, next[r] == (r < i ? reference[r] : histogram[r - 1])))
+		lessens(LIMIT + 1 - i)
+	)
+	{
 		next[i] = (next[i] + next[i - 1]) << 1;
-	for (int i = 0; i < count; i++) COUNTS(i, count, whole(next), whole(codes)) {
+		NUMBER_PROOF(
+			const int width = watch->width++;
+			reference[width] = 2 * (reference[width - 1] + histogram[width - 1]);
+		)
+	}
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, whole(next), whole(codes), whole(reference), watch->index, watch->seen, watch->word)
+		keeps(i >= 0 && i <= count && watch->index == i)
+		keeps(every(r, 16, next[r] == reference[r]))
+		keeps(whichever(writer_symbol, count, watch->seen == (writer_symbol < i)) && NUMBER_MATCH(codes, count))
+		lessens(count - i)
+	)
+	{
 		const unsigned length = lengths[i] % (LIMIT + 1);
 		uint32_t x = length ? next[length]++ << (16 - length) : 0;
 		x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
 		x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
 		x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
 		codes[i] = x << 8 | x >> 8;
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index < total, "assign a code inside the original table");
+			const unsigned width = input[watch->index] & 15;
+			const unsigned value = width ? reference[width]++ : 0;
+			number_says(watch, watch->index, NUMBER_REVERSE(value, width));
+			watch->index++;
+		)
 	}
 }
 
@@ -277,7 +326,7 @@ PROMISE(
 )
 {
 	uint16_t codes[SYMBOLS];
-	codes_from(l->symbols, SYMBOLS, codes);
+	codes_from(l->symbols, SYMBOLS, codes NUMBER_NOTE);
 	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(c)) {
 		const int length = l->symbols[i] % (LIMIT + 1);
 		c->literals[i] = length ? CODE(codes[i], length) : 0;
@@ -288,7 +337,7 @@ PROMISE(
 		const int symbol = length_symbol(i, &more), length = l->symbols[symbol] % (LIMIT + 1);
 		c->lengths[i] = length ? CODE(codes[symbol] | (i & ((1 << more) - 1)) << length, length + more) : 0;
 	}
-	codes_from(l->distances, DISTANCES, codes);
+	codes_from(l->distances, DISTANCES, codes NUMBER_NOTE);
 	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, whole(c)) {
 		const int length = l->distances[i] % (LIMIT + 1);
 		c->distances[i] = length ? CODE(codes[i], length + distance_bits(i)) : 0;
@@ -392,7 +441,7 @@ PROMISE(
 	for (int i = 0; i < h->listed; i++)
 	LOOP(writes(i, NEW_BITS(b)) keeps(i >= 0 && i <= h->listed && b->count <= 7 && b->size <= PACKED / 2 + 5 + i) lessens(h->listed - i))
 		add_bits(b, h->lengths[header_order[i] % CODE_LENGTHS], 3);
-	codes_from(h->lengths, CODE_LENGTHS, codes);
+	codes_from(h->lengths, CODE_LENGTHS, codes NUMBER_NOTE);
 	for (int i = 0; i < h->count; i++)
 	LOOP(writes(i, NEW_BITS(b)) keeps(i >= 0 && i <= h->count && b->count <= 7 && b->size <= PACKED / 2 + 24 + 4 * i) lessens(h->count - i)) {
 		const int symbol = h->symbol[i] % 32 < CODE_LENGTHS ? h->symbol[i] % 32 : 0, length = h->lengths[symbol] % 8;

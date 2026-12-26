@@ -3,6 +3,7 @@
 #include "alpha-mask.h"
 #include <string.h>
 #include "simd.h"
+#include "proofs/memory/writer.h"
 
 enum {
 	LITERALS = 256, LENGTHS = 24, CODES = LITERALS + LENGTHS,
@@ -97,25 +98,63 @@ PROMISE(
 /* The codes of each length follow each other. Their first bit is the lowest
  * one in the file. */
 static void
-order_codes(const uint8_t *length, int symbols, uint16_t *code)
+order_codes(const uint8_t *length, int symbols, uint16_t *code NUMBER_OUTPUT)
 PROMISE(
 	needs(symbols >= 1 && symbols <= CODES && object(length, CODES) && object(code, 2 * CODES))
-	writes(whole(code))
+	needs(object(watch, sizeof(*watch)))
+	writes(whole(code), *watch)
+	gives(watch->width == LONGEST + 1 && NUMBER_VISITED(length, symbols, LONGEST + 1, 0))
+	gives(NUMBER_MATCH(code, symbols))
 )
 {
+	NUMBER_PROOF(
+		const uint8_t *const input = length;
+		const int total = symbols;
+		*watch = (NumberWatch) { .width = 1 };
+	)
 	unsigned next = 0;
 	for (int bits = 1; bits <= LONGEST; bits++, next <<= 1)
-	LOOP(writes(bits, next, whole(code)) keeps(bits >= 1 && bits <= LONGEST + 1) lessens(LONGEST + 1 - bits))
+	LOOP(
+		writes(bits, next, whole(code), *watch)
+		keeps(bits >= 1 && bits <= LONGEST + 1 && watch->width == bits && watch->next == next && !watch->index)
+		keeps(NUMBER_VISITED(length, symbols, bits, 0) && NUMBER_MATCH(code, symbols))
+		lessens(LONGEST + 1 - bits)
+	)
+	{
 		for (int i = 0; i < symbols; i++)
-		COUNTS(i, symbols, next, whole(code))
+		LOOP(
+			writes(i, next, whole(code), *watch)
+			keeps(i >= 0 && i <= symbols && watch->width == bits && watch->next == next && watch->index == i)
+			keeps(NUMBER_VISITED(length, symbols, bits, i) && NUMBER_MATCH(code, symbols))
+			lessens(symbols - i)
+		)
+		{
 			if (length[i] == bits) {
 				unsigned turned = 0;
 				for (int k = 0; k < bits; k++)
-				COUNTS(k, bits, turned)
+				LOOP(
+					writes(k, turned)
+					keeps(k >= 0 && k <= bits && turned == (NUMBER_REVERSE(next, bits) >> (bits - k) << (bits - k)))
+					lessens(bits - k)
+				)
 					turned |= (next >> k & 1) << (bits - 1 - k);
 				code[i] = turned;
 				next++;
 			}
+			NUMBER_PROOF(
+				NUMBER_CHECK(watch->index < total, "the length is inside the original table");
+				if (input[watch->index] == watch->width) {
+					number_says(watch, watch->index, NUMBER_REVERSE(watch->next, watch->width));
+					watch->next++;
+				}
+				watch->index++;
+			)
+		}
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index == total, "all symbols visited");
+			number_next_row(watch);
+		)
+	}
 }
 
 /* A code for one symbol, which is 0 and takes no bits */
@@ -156,7 +195,7 @@ PROMISE(needs(ALL_WRITER(b) && object(length, CODES)) writes(WRITES(b)) gives(WR
 	uint8_t bits[CODES];
 	uint16_t code[CODES];
 	choose_lengths(uses, LENGTH_CODES, LONGEST_LENGTH, bits);
-	order_codes(bits, LENGTH_CODES, code);
+	order_codes(bits, LENGTH_CODES, code NUMBER_NOTE);
 	int last = LENGTH_CODES - 1;
 	while (last > 3 && !bits[order[last]])
 	LOOP(writes(last) keeps(last >= 3 && last < LENGTH_CODES) lessens(last))
@@ -343,6 +382,7 @@ PROMISE(ALL_SYMBOLS(s, b) needs(MASK_OF(unseen, w, h)))
 }
 
 /* Write all of it. */
+/* Proof: z3 */
 static void
 write_mask(const Unseen *unseen, int w, int h, Writer *b)
 PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) gives(WRITER(b)))
@@ -377,7 +417,7 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) give
 		}
 	}
 	choose_lengths(s.uses, CODES, LONGEST, s.codes.length);
-	order_codes(s.codes.length, CODES, s.codes.code);
+	order_codes(s.codes.length, CODES, s.codes.code NUMBER_NOTE);
 	put_lengths(b, s.codes.length);
 	for (int i = 0; i < 4; i++)
 	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= 4 && WRITER(b)) lessens(4 - i))

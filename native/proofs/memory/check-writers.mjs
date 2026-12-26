@@ -1,0 +1,54 @@
+// Exercise the functional promises against deliberately wrong writers.
+// Only edit a private copy. A timeout, a failing compiler, or a memory
+// check does not count as detecting the wrong symbol or bit.
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+
+const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
+const wrongValue = /keeps\(\) isn't true after a pass|gives\(\) isn't true at the end/;
+const tests = [
+    ["make_byte_codes", "vp8l-writer.c", "number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS",
+        "number_codes(symbols, n, (const uint8_t *) symbols, WIDEST, counts, codes, LITERALS", /number the table of the caller/],
+    ["make_length_codes", "vp8l-writer.c", "number_codes(symbols, n, lengths, 7, counts, codes, 32",
+        "number_codes(symbols, n - 1, lengths, 7, counts, codes, 32", /number the table of the caller/],
+    ["codes_from", "deflate-blocks.c", "next[lengths[i] % (LIMIT + 1) + 1]++",
+        "next[lengths[0] % (LIMIT + 1) + 1]++", wrongValue],
+    ["number_codes", "jpeg-writer.c", "entries[c->symbol[at++]] = code++ << 8 | length",
+        "entries[c->symbol[at++]] = code++ << 9 | length", wrongValue],
+    ["order_codes", "alpha-mask.c", "code[i] = turned", "code[0] = turned", wrongValue],
+];
+const names = process.argv.slice(2);
+const chosen = tests.filter(([name]) => !names.length || names.includes(name));
+if (!chosen.length || names.some(n => !chosen.some(([name]) => name === n))) throw new Error("unknown proof");
+
+mkdirSync(build, { recursive: true });
+const temp = mkdtempSync(join(build, "check-writers-")), copy = join(temp, "native");
+function prove() {
+    const command = [join(copy, "proofs/memory/prove.mjs"), "--jobs", process.env.JOBS ?? "1",
+        "--limit", "360", "--memory", process.env.MEMORY ?? "5", ...chosen.map(([name]) => name)];
+    const result = spawnSync(process.execPath, command, {
+        encoding: "utf8", cwd: temp, env: { ...process.env, BUILD_DIR: build, GITHUB_ACTIONS: "" },
+    });
+    if (result.error) throw result.error;
+    return { status: result.status, log: result.stdout + result.stderr };
+}
+try {
+    cpSync(native, copy, { recursive: true, filter: f => !["test", ".lake"].includes(basename(f)) });
+    const before = prove();
+    if (before.status !== 0) throw new Error("original writer failed\n" + before.log.slice(-3000));
+    for (const [, file, from, to] of chosen) {
+        const path = join(copy, file), source = readFileSync(path, "utf8");
+        if (source.split(from).length !== 2) throw new Error(`expected one occurrence of ${from} in ${file}`);
+        writeFileSync(path, source.replace(from, to));
+    }
+    const after = prove();
+    for (const [name, file, , , expected] of chosen) {
+        const problem = after.log.split(/^(?=FAILED |proven )/m).find(p => p.startsWith(`FAILED ${name} (${file})`));
+        if (after.status !== 1 || !problem || !expected.test(problem) || !problem.includes("--trace"))
+            throw new Error(`the proof did not reject the change in ${name}\n` + (problem ?? after.log).slice(-3000));
+        console.log(`rejected the change in ${name}: ${problem.match(expected)[0]}`);
+    }
+} finally {
+    rmSync(temp, { recursive: true, force: true });
+}

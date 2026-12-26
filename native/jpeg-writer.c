@@ -8,6 +8,7 @@
 #include <string.h>
 #include "lines.h"
 #include "simd.h"
+#include "proofs/memory/writer.h"
 
 enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SIDE };
 
@@ -1850,23 +1851,54 @@ PROMISE(
 
 /* The code of each symbol in turn: 256 * code + its length */
 static void
-number_codes(const Code *c, uint32_t *entries)
+number_codes(const Code *c, uint32_t *entries NUMBER_OUTPUT)
 PROMISE(
 	needs(object(c, sizeof(Code)) && CODE(*c) && object(entries, 4 * 256))
-	writes(whole(entries))
+	needs(object(watch, sizeof(*watch)))
+	writes(whole(entries), *watch)
+	gives(watch->width == 17 && watch->at >= 0 && watch->at <= c->symbols && NUMBER_MATCH(entries, 256))
 )
 {
+	NUMBER_PROOF(
+		const Code *const header = c;
+		*watch = (NumberWatch) { .width = 1 };
+	)
 	uint32_t code = 0;
 	int at = 0;
 	for (int length = 1; length <= LONGEST; length++, code <<= 1)
 	LOOP(
-		writes(length, code, at, whole(entries))
+		writes(length, code, at, whole(entries), *watch)
 		keeps(length >= 1 && length <= LONGEST + 1 && at >= 0 && at <= c->symbols)
+		keeps(watch->width == length && watch->at == at && !watch->index && watch->next == code)
+		keeps(NUMBER_MATCH(entries, 256))
 		lessens(LONGEST + 1 - length)
 	)
+	{
 		for (int i = 0; i < c->count[length] && at < c->symbols; i++)
-		LOOP(writes(i, code, at, whole(entries)) keeps(i >= 0 && i <= 255 && at >= 0 && at <= c->symbols) lessens(c->symbols - at))
+		LOOP(
+			writes(i, code, at, whole(entries), *watch)
+			keeps(i >= 0 && i <= c->count[length] && at >= 0 && at <= c->symbols)
+			keeps(watch->width == length && watch->at == at && watch->index == i && watch->next == code)
+			keeps(NUMBER_MATCH(entries, 256))
+			lessens(c->symbols - at)
+		)
+		{
 			entries[c->symbol[at++]] = code++ << 8 | length;
+			NUMBER_PROOF(
+				NUMBER_CHECK(watch->index < header->count[watch->width] && watch->at < header->symbols,
+					"the assignment is inside this row of HUFFVAL");
+				number_says(watch, header->symbol[watch->at], 256 * watch->next + watch->width);
+				watch->at++;
+				watch->index++;
+				watch->next++;
+			)
+		}
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index == header->count[watch->width] || watch->at == header->symbols,
+				"the whole row was numbered");
+			number_next_row(watch);
+		)
+	}
 }
 
 /* A kind that occurs */
@@ -1955,7 +1987,7 @@ PROMISE(
 	if (!symbols)
 		return;
 	make_code(c, list, symbols);
-	number_codes(c, of);
+	number_codes(c, of NUMBER_NOTE);
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(bits))
 		if (used[i].meaning.code == number)

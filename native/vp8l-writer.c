@@ -1,4 +1,5 @@
 #include "vp8l-writer.h"
+#include "proofs/memory/writer.h"
 
 enum {
 	CODE_LENGTHS = 19,
@@ -222,21 +223,48 @@ PROMISE(
 }
 
 INLINE void
-number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size)
+number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size NUMBER_INPUT)
 {
+	NUMBER_PROOF(
+		NUMBER_CHECK(source.symbols == symbols && source.n == n && source.lengths == lengths && source.counts == counts &&
+			source.codes == codes && source.limit == limit && source.size == size, "number the table of the caller");
+		uint32_t reference[16] = { 0 };
+		*watch = (NumberWatch) { .width = 2 };
+	)
 	uint32_t next[WIDEST + 1] = { 0 };
 	for (int i = 2; i <= limit; i++)
-	COUNTS(i, limit + 1, whole(next))
+	LOOP(
+		writes(i, whole(next), whole(reference), watch->width)
+		keeps(i >= 2 && i <= limit + 1 && watch->width == i)
+		keeps(every(r, 16, r >= i || next[r] == reference[r]))
+		lessens(limit + 1 - i)
+	)
+	{
 		next[i] = (next[i - 1] + counts[i - 1]) << 1;
+		NUMBER_PROOF(
+			const int width = watch->width++;
+			reference[width] = 2 * (reference[width - 1] + source.counts[width - 1]);
+		)
+	}
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, whole(next), bytes(codes, sizeof(*codes) * size))
+		writes(i, whole(next), bytes(codes, sizeof(*codes) * size), whole(reference), watch->index, watch->seen, watch->word)
 		keeps(i >= 0 && i <= n && (size > SYMBOLS || CODES(k_, codes, size, limit)))
+		keeps(watch->index == i && NUMBER_MATCH(codes, size))
+		keeps(every(r, 16, r > limit || next[r] == reference[r]))
 		lessens(n - i)
 	)
 	{
 		const unsigned length = lengths[i] & limit;
 		codes[symbols[i] & (size - 1)] = ordered(next[length]++, length);
+		NUMBER_PROOF(
+			NUMBER_CHECK(watch->index < source.n, "use the original number of symbols");
+			const unsigned width = source.lengths[watch->index] % (source.limit + 1);
+			const unsigned symbol = source.symbols[watch->index] % source.size;
+			const unsigned value = reference[width]++;
+			number_says(watch, symbol, (width << 16) + NUMBER_REVERSE(value, width));
+			watch->index++;
+		)
 	}
 }
 
@@ -244,52 +272,60 @@ number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, 
  * each size of a table, because a proof about all of them takes too much
  * memory. */
 STEP void
-make_byte_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_byte_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
 	needs(object(codes, sizeof(*codes) * LITERALS) && CODES(k_, codes, LITERALS, WIDEST) && n >= 1 && n <= LITERALS)
-	writes(bytes(codes, sizeof(*codes) * LITERALS))
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * LITERALS), *watch)
+	gives(NUMBER_WEBP(WIDEST, LITERALS))
 	gives(CODES(k_, codes, LITERALS, WIDEST))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS NUMBER_FROM(WIDEST, LITERALS));
 }
 
 STEP void
-make_token_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_token_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
 	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES(k_, codes, SYMBOLS, WIDEST) && n >= 1 && n <= GREENS)
-	writes(bytes(codes, sizeof(*codes) * SYMBOLS))
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * SYMBOLS), *watch)
+	gives(NUMBER_WEBP(WIDEST, SYMBOLS))
 	gives(CODES(k_, codes, SYMBOLS, WIDEST))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, SYMBOLS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, SYMBOLS NUMBER_FROM(WIDEST, SYMBOLS));
 }
 
 /* The same for the code of the lengths */
 STEP void
-make_length_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_length_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
 	needs(object(codes, sizeof(*codes) * 32) && CODES(k_, codes, 32, 7) && n >= 1 && n <= CODE_LENGTHS)
-	writes(bytes(codes, sizeof(*codes) * 32))
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * 32), *watch)
+	gives(NUMBER_WEBP(7, 32))
 	gives(CODES(k_, codes, 32, 7))
 )
 {
-	number_codes(symbols, n, lengths, 7, counts, codes, 32);
+	number_codes(symbols, n, lengths, 7, counts, codes, 32 NUMBER_FROM(7, 32));
 }
 
 /* The same with a color cache */
 STEP void
-make_wide_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes)
+make_wide_codes(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, uint32_t *codes NUMBER_OUTPUT)
 PROMISE(
 	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
 	needs(object(codes, sizeof(*codes) * WIDE_SYMBOLS) && n >= 1 && n <= ALPHABET)
-	writes(bytes(codes, sizeof(*codes) * WIDE_SYMBOLS))
+	needs(object(watch, sizeof(*watch)))
+	writes(bytes(codes, sizeof(*codes) * WIDE_SYMBOLS), *watch)
+	gives(NUMBER_WEBP(WIDEST, WIDE_SYMBOLS))
 )
 {
-	number_codes(symbols, n, lengths, WIDEST, counts, codes, WIDE_SYMBOLS);
+	number_codes(symbols, n, lengths, WIDEST, counts, codes, WIDE_SYMBOLS NUMBER_FROM(WIDEST, WIDE_SYMBOLS));
 }
 
 /* ---- Codes in the file ---- */
@@ -436,7 +472,7 @@ PROMISE(
 		}
 	if (m > 1) {
 		make_lengths(some, m, 32, 7, few, counts);
-		make_length_codes(used, m, few, counts, codes);
+		make_length_codes(used, m, few, counts, codes NUMBER_NOTE);
 		for (int i = 0; i < m; i++)
 		COUNTS(i, m, whole(bits))
 			bits[used[i] % 32] = few[i];
@@ -555,11 +591,11 @@ write_any_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes, int ent
 	}
 	const size_t bits = make_lengths(some, n, WIDE_SYMBOLS, WIDEST, lengths, counts);
 	if (entries == LITERALS)
-		make_byte_codes(symbols, n, lengths, counts, codes);
+		make_byte_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	else if (entries == SYMBOLS)
-		make_token_codes(symbols, n, lengths, counts, codes);
+		make_token_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	else
-		make_wide_codes(symbols, n, lengths, counts, codes);
+		make_wide_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	write_lengths(b, symbols, n, lengths, size);
 	return bits;
 }

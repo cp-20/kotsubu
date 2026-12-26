@@ -21,7 +21,7 @@ theorem mem_of_lookup {α : Type} {s : Nat} {v : α} {l : List (Nat × α)}
   obtain ⟨a, b, rfl, _⟩ := List.lookup_eq_some_iff.mp h
   simp
 
-private theorem lookup_of_mem {table : Table} {s n : Nat}
+theorem lookup_of_mem {α : Type} {table : List (Nat × α)} {s : Nat} {n : α}
     (u : (table.map Prod.fst).Nodup) (h : (s, n) ∈ table) : table.lookup s = some n := by
   induction table with
   | nil => simp at h
