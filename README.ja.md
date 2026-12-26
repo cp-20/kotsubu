@@ -91,7 +91,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときのCPU時間です。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。10ms以内に収まるのは、この写真の100%、スクリーンショットの98%、SVGの図形の98%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えることがあります。Cloudflareでは、一部のリクエストが手元より長くかかることもあります。どんな画像が収まるか、収まらない画像をどうするかは、[こちら](docs/limits.md) (英語) にまとめています。
+点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。Cloudflareでは約1.88倍かかるので、この写真は5.7msになります。この速さで10ms以内に収まるのは、この写真の93%、スクリーンショットの94%、SVGの図形の97%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間を、サイズ、画質、メモリ使用量と一緒に見られます。手元の画像にかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 

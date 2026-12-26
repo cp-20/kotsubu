@@ -40,6 +40,6 @@ export function bundle(dir, main = "index.mjs") {
     };
 }
 
-export function worker({ root, modules }) {
-    return new Miniflare(convertV4MiniflareOptions({ compatibilityDate, modulesRoot: root, modules }));
+export function worker({ root, modules }, more = {}) {
+    return new Miniflare(convertV4MiniflareOptions({ compatibilityDate, modulesRoot: root, modules, ...more }));
 }

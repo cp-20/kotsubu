@@ -95,6 +95,25 @@ try {
         }
     }
 
+    // The Durable Object in the documentation, with its configuration
+    const guide = readFileSync("docs/limits.md", "utf8"), block = language => guide.split("```" + language + "\n")[1].split("```")[0];
+    const { durable_objects: { bindings: [binding] }, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block("json"));
+    assert.deepEqual(classes, [binding.class_name]);
+    writeFileSync(join(cwd, "object.mjs"), block("js"));
+    const objects = worker(bundle(cwd, "object.mjs"), { durableObjects: { [binding.name]: { className: binding.class_name, useSQLite: true } } });
+    try {
+        const photo = png(900, 600), avif = await convert(photo, { format: "avif", width: 600 });
+        for (const body of [photo, movie(), avif.data]) {
+            const response = await objects.dispatchFetch("http://localhost/", { method: "POST", body });
+            const out = Buffer.from(await response.arrayBuffer());
+            assert.equal(response.status, 200, out.toString("utf8", 0, 200));
+            assert.equal(response.headers.get("content-type"), "image/webp");
+            assert.deepEqual(out, Buffer.from((await convert(body, { format: "webp", width: 360 })).data));
+        }
+    } finally {
+        await objects.dispose();
+    }
+
     const { default: node } = await import("../test/entries.mjs");
     cpSync("test/entries.mjs", join(cwd, "entries.mjs"));
     const both = worker(bundle(cwd, "entries.mjs"));

@@ -88,15 +88,17 @@ export function prepare(run, cloud, stages) {
 /** What the READMEs say about the results. report.test.mjs looks for these sentences. */
 export function sentences({ groups, engines, lite, cloud }) {
     const [photos, screens, drawings] = ["photos", "screens", "drawings"].map(id => groups.find(g => g.id === id));
-    const ms = n => n.toFixed(n < 9.95 ? 1 : 0), share = g => Math.round(100 * g.fast.kotsubu) + "%", mib = bytes => (bytes / 1024 ** 2).toFixed(2), other = engines.other.name;
+    const ms = n => n.toFixed(n < 9.95 ? 1 : 0), here = n => ms(n / (cloud?.factor ?? 1)), share = g => Math.round(100 * g.fast.kotsubu) + "%", mib = bytes => (bytes / 1024 ** 2).toFixed(2), other = engines.other.name;
     return {
         "README.md": [
-            `A photo of about 0.8 megapixels takes ${ms(photos.ms.kotsubu)} ms of CPU ${cloud ? "on Cloudflare Workers" : "in local workerd"}, and ${ms(photos.ms.other)} ms with ${other}.`,
+            `A photo of about 0.8 megapixels takes ${here(photos.ms.kotsubu)} ms of CPU in local workerd, and ${here(photos.ms.other)} ms with ${other}.`,
+            ...cloud ? [`Cloudflare takes about ${cloud.factor} times as long, so ${ms(photos.ms.kotsubu)} ms for this photo.`] : [],
             `${share(photos)} of these photos, ${share(screens)} of the screenshots and ${share(drawings)} of the drawings stay within 10 ms`,
             `about **${mib(lite)} MiB** with \`kotsubu/lite\` and **${mib(engines.kotsubu.bundle)} MiB** with \`kotsubu\``,
         ],
         "README.ja.md": [
-            `約80万画素の写真のCPU時間は、${cloud ? "Cloudflare Workersで" : "ローカルのworkerdで"}${ms(photos.ms.kotsubu)}ms、${other}では${ms(photos.ms.other)}msです。`,
+            `約80万画素の写真のCPU時間は、ローカルのworkerdで${here(photos.ms.kotsubu)}ms、${other}では${here(photos.ms.other)}msです。`,
+            ...cloud ? [`Cloudflareでは約${cloud.factor}倍かかるので、この写真は${ms(photos.ms.kotsubu)}msになります。`] : [],
             `10ms以内に収まるのは、この写真の${share(photos)}、スクリーンショットの${share(screens)}、SVGの図形の${share(drawings)}です。`,
             `\`kotsubu/lite\` が約${mib(lite)}MiB、\`kotsubu\` が約${mib(engines.kotsubu.bundle)}MiB`,
         ],

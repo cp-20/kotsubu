@@ -102,8 +102,7 @@ Measure your traffic before relying on a per-request limit.
 Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker bundles about **1.10 MiB** with `kotsubu/lite`
-and **3.33 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker bundles about **1.10 MiB** with `kotsubu/lite` and **3.33 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
@@ -120,13 +119,15 @@ prescribe. [Read what is proven, for which formats, and what is tested](https://
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-Each dot is a public picture that becomes a WebP of at most 360 × 360 pixels.
+Each dot is a public picture that becomes a WebP of at most 360 × 360 pixels,
+and its CPU time on Cloudflare by our estimate.
 A photo of about 0.8 megapixels takes 3.0 ms of CPU in local workerd, and
-40 ms with wasm-image-optimization 2.0.15. 100% of these photos, 98% of the
-screenshots and 98% of the drawings stay within 10 ms, the limit of Workers
-Free for a request. Photos with many megapixels, AVIF files and long
-animations can need more, and single requests can take longer on Cloudflare.
-[Read what fits, and what to do with the rest](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md).
+40 ms with wasm-image-optimization 2.0.15. Cloudflare takes about 1.88 times
+as long, so 5.7 ms for this photo. At that speed, 93% of these photos, 94% of
+the screenshots and 97% of the drawings stay within 10 ms, the limit of Workers
+Free for a request. Photos with many megapixels, AVIF files and long animations
+need more. [Read what fits, and how the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
+which has more time on the free plan, too.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) shows every picture, with the
 size, the quality and the memory, and estimates the time for your own ones.

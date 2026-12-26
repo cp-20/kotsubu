@@ -5,31 +5,36 @@ proven](correctness.md)
 
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
-each request, and stops a Worker that often needs more. 85% of the pictures in
-[the benchmark](https://cp-20.github.io/kotsubu/) stay below that when they
-become a WebP of at most 360 × 360 pixels:
+each request, and stops a Worker that often needs more. By our estimate, 70% of
+the pictures in [the benchmark](https://cp-20.github.io/kotsubu/) stay below
+that when they become a WebP of at most 360 × 360 pixels:
 
 | Source | Within 10 ms | What decides |
 | --- | --- | --- |
-| Photos as JPEG, about 0.8 megapixels | 120 of 120 | |
-| Large photos as JPEG | 48 of 60 | The size of the file. All 40 up to 2 MB fit, and 8 of the 20 larger ones |
-| Photos as WebP | 59 of 60 | The pixels and the size of the file. The largest ones here have 1 megapixel, and our estimate for the limit is 1.2 |
-| Screenshots as PNG | 117 of 120 | The pixels, and how much detail they have |
-| Screenshots as lossless WebP | 58 of 60 | The same |
-| Drawings as SVG | 116 of 118 | The size of the file. The two others have more than 800 KB |
-| Animations as GIF | 33 of 45 | How many pixels change in all frames together |
+| Photos as JPEG, about 0.8 megapixels | 112 of 120 | The size of the file |
+| Large photos as JPEG | 23 of 60 | The same. 21 of 23 up to 1 MB fit, and 2 of the 37 larger ones |
+| Photos as WebP | 22 of 60 | The pixels and the size of the file. Most of them have 0.8 megapixels, and about 0.6 would fit |
+| Screenshots as PNG | 113 of 120 | The pixels, and how much detail they have |
+| Screenshots as lossless WebP | 46 of 60 | The same |
+| Drawings as SVG | 114 of 118 | The size of the file. Three of the four others have more than 600 KB |
+| Animations as GIF | 23 of 45 | How many pixels change in all frames together |
 | Photos as AVIF | 0 of 60 | None fits, and HEIC is alike |
 
 A larger result, or another format, takes longer. [The
 page](https://cp-20.github.io/kotsubu/) estimates the time for a picture of
 yours.
 
-**Leave some room.** These are times in local workerd, on a server with an AMD
-EPYC 9V74. On another one with an EPYC 7763, 39 of the large photos fit and 53
-of the photos in WebP. On Cloudflare, single requests can take much longer than
-usual. We sent pictures there that take at most 4 ms here, and stopped when a
-second request needed more than 10 ms. With 0.2.0 and other pictures, 98% of 763
-requests stayed below that. So look at the CPU times of your own Worker, too.
+**This is an estimate.** Local workerd converted all pictures on a server with an
+AMD EPYC 9V74. There, 85% stay within 10 ms. We sent some of the faster ones to
+Cloudflare, too. For 11 of them we have at least three times, and Cloudflare
+took 1.88 times as long, mostly between 1.43 and 2.31. The table has the
+times of the server multiplied by that.
+
+Those were few requests. A Worker with more of them could be faster, because V8
+only optimizes functions that run often. With 0.2.0, 763 requests took about as
+long as on our laptop. But single requests can also take much longer than usual:
+another trial had two over 10 ms, for pictures that take at most 4 ms on the
+server. So look at the CPU times of your own Worker.
 
 ## What to do with the others
 
@@ -38,8 +43,65 @@ requests stayed below that. So look at the CPU times of your own Worker, too.
   sometimes takes too long.
 - **Look at the size first.** A Worker can send the original, or a placeholder,
   for files that won't fit. The number of bytes is a good measure for photos.
-- **Use the paid plan** for long animations, AVIF and HEIC. It allows 30 s by
-  default.
+- **Convert the others in a Durable Object.** It has more time, also on the free
+  plan. The next section shows how.
+- **Or use the paid plan.** It allows 30 s by default.
+
+## More time in a Durable Object
+
+[Cloudflare's
+limits](https://developers.cloudflare.com/durable-objects/platform/limits/) give
+a Durable Object 30 s of CPU time for each request, and don't name less for
+Workers Free. We tried it once with a free account, and all five pictures came
+back:
+
+| Source | CPU time of the object | CPU time of the Worker |
+| --- | --- | --- |
+| Photo as JPEG, 2.1 MB | 22 ms | 2 ms |
+| Photo as JPEG, 5.4 MB | 29 ms | 5 ms |
+| Animation as GIF, 0.8 MB | 74 ms | 1 ms |
+| Animation as GIF, 4.5 MB | 83 ms | 5 ms |
+| Photo as AVIF, 0.8 megapixels | 169 ms | 1 ms |
+
+```js
+import { DurableObject } from "cloudflare:workers";
+import { convert, warmUp } from "kotsubu";
+
+await warmUp();
+
+export class Converter extends DurableObject {
+    async convert(input) {
+        const { data, contentType } = await convert(input, { format: "webp", width: 360 });
+        return { data, contentType };
+    }
+}
+
+export default {
+    async fetch(request, env) {
+        // An object converts one picture after another, so choose one of four.
+        const object = env.CONVERTER.getByName("converter-" + Math.floor(Math.random() * 4));
+        const { data, contentType } = await object.convert(await request.arrayBuffer());
+        return new Response(data, { headers: { "Content-Type": contentType } });
+    },
+};
+```
+
+The configuration of the Worker needs the class. The free plan only has objects
+with SQLite, although this one doesn't store anything:
+
+```json
+{
+    "durable_objects": { "bindings": [{ "name": "CONVERTER", "class_name": "Converter" }] },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Converter"] }]
+}
+```
+
+[The free plan
+includes](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+100,000 requests to objects and 13,000 GB-s each day. An object always counts
+with 128 MB while it works, so that is about 28 hours. After that, requests fail
+until the next day. The Worker can still convert small photos itself, which
+saves the way to the object.
 
 ## Why the rest isn't faster
 

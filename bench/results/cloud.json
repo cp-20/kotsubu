@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-26",
+  "factor": 1.88,
+  "low": 1.43,
+  "high": 2.31,
+  "start": 109,
+  "times": {
+    "recordings/021": 5.25,
+    "recordings/000": 3,
+    "screens-webp/086": 4,
+    "drawings/061": 3.33,
+    "photos/076": 2.75,
+    "large/022": 4,
+    "screens/001": 4.33,
+    "recordings/070": 3,
+    "photos/096": 4.33,
+    "screens-webp/040": 4.33,
+    "large/052": 5.6
+  }
+}
