@@ -25,17 +25,17 @@ follow(const uint8_t *data, uint32_t size, const uint8_t *blocks, uint32_t all, 
 	memset(&said, 0, sizeof(said));
 	memset(said_start, 0, sizeof(said_start));
 	memset(said_length, 0, sizeof(said_length));
-	lzw_says_begin(bits, count);
+	lzw_says_begin(bits, count, blocks, all, 0);
 	for (uint32_t c = 0; c < said.clear; c++)
 		lzw_says_color(c);
 	for (int i = 0; said.status == LZW_RUNNING; i++) {
 		if (i % 50 == 0) {
 			lzw_says_gone(said.bit / 8 - said.gone);
-			const uint32_t left = size - said.gone, now = left < LZW_FLAT ? left : LZW_FLAT;
+			const uint32_t left = size - said.gone, now = left < LZW_FILLED ? left : LZW_FILLED;
 			memset(lzw_flat, 0, sizeof(lzw_flat));
 			memcpy(lzw_flat, data + said.gone, now);
 			while (!said.ended && said.size - said.gone < LZW_FLAT)
-				lzw_says_block(blocks, all);
+				lzw_says_block(blocks);
 		}
 		lzw_says();
 		printf("%d %llu %u %u %u ", said.status, (unsigned long long) said.bit, said.n, said.w, said.to);

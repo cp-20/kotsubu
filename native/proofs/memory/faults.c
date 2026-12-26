@@ -1153,6 +1153,14 @@ LZW_DECODES
 	return lzw_decode(data, at < file ? at + 1 : at, file, bits, out, count);
 }
 
+/* The file ends where the data begins. */
+uint32_t
+bad_lzw_file(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	return lzw_decode(data, at, at, bits, out, count);
+}
+
 /* The last pixel is missing. */
 uint32_t
 bad_lzw_count(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
@@ -1179,6 +1187,39 @@ LZW_BEGINS
 {
 	lzw_begin(z, out, bits, count);
 	z->clear = said.clear = z->clear + 1;
+}
+
+/* Both have the same wrong color for a code. Proof: meddles */
+void
+bad_lzw_literal(Lzw *z, uint8_t *out, unsigned bits, uint32_t count)
+LZW_BEGINS
+{
+	lzw_begin(z, out, bits, count);
+	lzw_table[1] = LZW_ENTRY(0, 1);
+	said_start[1] = 0;
+	said_length[1] = 1;
+}
+
+/* These numbers would be right after some steps, but there are none. Only the functions of lzw.h may write them. */
+uint32_t
+bad_lzw_numbers(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	Lzw z;
+	lzw_says_begin(bits, count, data, file, at);
+	lzw_begin(&z, out, bits, count);
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, whole(out))
+		keeps(i >= 0 && i <= count && (any_source < 0 || any_source > 255 || out[any_source] == any_source))
+		keeps(any_pixel < LZW_FRONT || any_pixel >= LZW_FRONT + i || out[any_pixel] == 0)
+		lessens(count - i)
+	)
+		out[LZW_FRONT + i] = 0;
+	said.source = 0;
+	said.to = said.end;
+	said.status = LZW_COMPLETE;
+	return count;
 }
 
 uint32_t
