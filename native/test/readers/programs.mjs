@@ -188,10 +188,10 @@ export const ffmpegMovies = (files, demuxer) => each(files, file => named([file]
     return pictures && { screens: pictures.map(({ pixels }) => pixels), times };
 }));
 
-// A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. There can be several pictures.
-export async function encoded({ w, h, rgb }, encoder, layout, muxer = "image2pipe", options = []) {
+// A file with these pixels (3 bytes for each), from one of the encoders of ffmpeg. The rate is in pictures per second.
+export async function encoded({ w, h, rgb, rate = "10" }, encoder, layout, muxer = "image2pipe", options = []) {
     return named([rgb], async ([name]) => {
-        const { text, good } = await answer(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", "10", "-i", name, "-pix_fmt", layout, "-c:v", encoder, ...options, "-f", muxer, `${name}.out`]);
+        const { text, good } = await answer(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${w}x${h}`, "-r", rate, "-i", name, "-pix_fmt", layout, "-c:v", encoder, ...options, "-f", muxer, `${name}.out`]);
         if (!good) throw new Error(`ffmpeg can't write ${encoder} with ${layout}, ${w} × ${h}, ${options.join(" ")}: ${text}`);
         return readFileSync(`${name}.out`);
     });
