@@ -2563,7 +2563,7 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked))) \
 	needs(STARTED(m, img) && PICKED(m, p)) \
 	writes(whole(m), heap) \
-	gives(STARTED(m, img) && (!(p)->hides || (m)->hides))
+	gives(STARTED(m, img) && PICKED(m, p))
 
 static int
 add_picked_lossless(Movie *m, const Image *img, const Picked *p)
@@ -2598,40 +2598,82 @@ PROMISE(
 	return status ? status : add_lossless(m, m->lossy.vp8l, q, pixels, stride);
 }
 
-/* Store all pixels of a frame without losses, for which there is always enough memory. */
+/* The encoders of lossy frames, if they aren't there yet. Returns an HTTP status, or 0. */
 static int
-add_in_full(Movie *m, const Picked *p, const uint8_t *pixels, int stride)
+start_lossy(Movie *m, const Image *img, const Picked *p)
 PROMISE(
-	needs(WRITER(m) && object(p, sizeof(Picked)) && QUEUED(p->q) && PIXELS(pixels, stride, p->q.rect.w, p->q.rect.h))
-	writes(WRITES_FRAME(m))
+	ADDS_PICKED(m, img, p)
+	gives(returned || m->lossy.open)
 )
 {
+	(void) img;
+	(void) p;
+	open_movie(m);
+	const int status = open_encoders(m);
+	check_movie(m);
+	return status;
+}
+
+/* A frame without losses, behind the others */
+static int
+add_picked_exact(Movie *m, const Image *img, const Picked *p)
+PROMISE(
+	ADDS_PICKED(m, img, p)
+	needs(m->lossy.open)
+)
+{
+	open_movie(m);
+	int stride;
+	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
+	const int status = add_behind_queue(m, p->q, pixels, stride);
+	check_movie(m);
+	return status;
+}
+
+/* A frame with losses. The result is TOO_LARGE if there is no memory for it. */
+static int
+add_picked_pixels(Movie *m, const Image *img, const Picked *p)
+PROMISE(
+	ADDS_PICKED(m, img, p)
+	needs(m->lossy.open)
+)
+{
+	open_movie(m);
+	int stride;
+	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
+	const int status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
+	check_movie(m);
+	return status;
+}
+
+/* Store all pixels of a frame without losses, for which there is always enough memory. */
+static int
+add_in_full(Movie *m, const Image *img, const Picked *p)
+PROMISE(ADDS_PICKED(m, img, p))
+{
+	open_movie(m);
+	close_encoders(m);
+	int stride;
+	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	/* With all of its pixels, the frame replaces the last one. */
 	Queued q = p->q;
 	q.blend &= p->from != VISIBLE_ONLY;
-	return q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
+	const int status = q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
+	check_movie(m);
+	return status;
 }
 
-/* Proof: parts 2 */
+/* Each step is a function of its own, because a proof about all of them needs too much memory. */
 static int
 add_picked_lossy(Movie *m, const Image *img, const Picked *p)
 PROMISE(ADDS_PICKED(m, img, p))
 {
-	open_movie(m);
-	int stride, status = open_encoders(m);
-	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
-	if (!status && p->exact)
-		status = add_behind_queue(m, p->q, pixels, stride);
-	else if (!status)
-		status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
+	int status = start_lossy(m, img, p);
+	if (!status)
+		status = p->exact ? add_picked_exact(m, img, p) : add_picked_pixels(m, img, p);
 	else if (m->careful)
 		status = TOO_LARGE;
-	if (status == TOO_LARGE) {
-		close_encoders(m);
-		status = add_in_full(m, p, pixels, stride);
-	}
-	check_movie(m);
-	return status;
+	return status == TOO_LARGE ? add_in_full(m, img, p) : status;
 }
 
 /* No other frame has these hidden squares. */
