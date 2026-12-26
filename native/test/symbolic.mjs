@@ -201,7 +201,8 @@ export function exactSpan(value) {
 
 /** The bits that can be 1, or more */
 export function settable(value) {
-    return knownBits(value, settable, (a, b) => a | b) ?? (1n << BigInt(bitLength(most(value)))) - 1n;
+    const below = (1n << BigInt(bitLength(most(value)))) - 1n;
+    return (knownBits(value, settable, (a, b) => a | b) ?? below) & below;
 }
 
 /** The bits that are 1 whatever the inputs are, or fewer */
@@ -342,6 +343,15 @@ export function oneOf(value, end, a, b) {
     // The general rules only know that it is one of them.
     const [x, y] = [span(a), span(b)];
     SPANS.set(value, [end(x[0], y[0]), end(x[1], y[1])]);
+    return value;
+}
+
+/** The smaller one of two numbers without signs */
+export function smallerOf(a, b) {
+    [a, b] = ordered(a, b);
+    const value = If(ULT(a, b), a, b);
+    // The general rules only know that it is one of them.
+    BOUNDS.set(value, lower(most(a), most(b)));
     return value;
 }
 
@@ -611,7 +621,7 @@ const NUMBERS = {
 export const LANES = {
     add, sub: subtract, mul: multiply,
     min_s: (a, b) => oneOf(If(a.lt(b), a, b), lower, a, b), max_s: (a, b) => oneOf(If(a.gt(b), a, b), higher, a, b),
-    min_u: (a, b) => If(ULT(a, b), a, b), max_u: (a, b) => If(UGT(a, b), a, b),
+    min_u: smallerOf, max_u: (a, b) => If(UGT(a, b), a, b),
     avgr_u: (a, b) => lowest(LShR(add(extended(a, 32), extended(b, 32)).add(1), 1), a.size),
     q15mulr_sat_s: (a, b) => clamp(multiply(extended(a, 32, true), extended(b, 32, true)).add(0x4000).shr(15), 16, true),
     add_sat_s: saturated(add, true), add_sat_u: saturated(add, false),

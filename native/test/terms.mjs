@@ -11,7 +11,7 @@ import * as random from "./random.mjs";
 import { Meaning, Unclear, floatValue } from "./reals.mjs";
 import {
     FLOATS, Machine, Module, Stuck, absolute, add, alwaysSet, clamp, exactMost, exactSpan, extended, fits, flag, higher, join, least, lower, lowest, most, multiply, oneOf, run,
-    settable, span, split, subtract, term as termOf, truth,
+    settable, smallerOf, span, split, subtract, term as termOf, truth,
 } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, FPVal, If, LShR, Op, Product, RNE, RotateLeft, SRem, SignExt, Solver, Sum, UDiv, ULE, ULT, ZeroExt, fpSignedToFP, isTrue,
@@ -155,9 +155,10 @@ function* claims(term) {
     // These know the range of their results.
     const smaller = If(term.lt(other), term, other), larger = If(term.gt(other), term, other);
     for (const [name, result, plain] of [["absolute", absolute(term), If(term.lt(0), term.neg(), term)], ["oneOf", oneOf(smaller, lower, term, other), smaller],
-        ["oneOf", oneOf(larger, higher, term, other), larger]]) {
+        ["oneOf", oneOf(larger, higher, term, other), larger], ["smallerOf", smallerOf(term, other), If(ULT(term, other), term, other)]]) {
         const [low, high] = span(result);
         yield [name, result, plain];
+        yield [name, plain.and(BitVecVal(settable(result), size).not()).eq(0), yes];
         yield [name, And(plain.ge(low), plain.le(high), ULE(plain, most(result))), yes];
     }
 }
