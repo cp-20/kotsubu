@@ -1,0 +1,13 @@
+[{"name":"base"},
+{"name":"est modes","knobs":{"58":1}},
+{"name":"est modes, recon","knobs":{"58":2}},
+{"name":"est all modes","knobs":{"58":1,"62":1,"63":1}},
+{"name":"est all, recon","knobs":{"58":2,"62":1,"63":1}},
+{"name":"est colors","knobs":{"63":1}},
+{"name":"est a .6","knobs":{"58":1,"62":1,"63":1,"60":0.6}},
+{"name":"est a .3","knobs":{"58":1,"62":1,"63":1,"60":0.3}},
+{"name":"est b .3","knobs":{"58":1,"62":1,"63":1,"61":0.3}},
+{"name":"est lambda .15","knobs":{"58":1,"62":1,"63":1,"51":0.15}},
+{"name":"est lambda .07","knobs":{"58":1,"62":1,"63":1,"51":0.07}},
+{"name":"est split .95","knobs":{"58":1,"62":1,"63":1,"59":0.95}},
+{"name":"est split 1.05","knobs":{"58":1,"62":1,"63":1,"59":1.05}}]

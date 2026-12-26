@@ -1,0 +1,878 @@
+diff --git a/docs/correctness.md b/docs/correctness.md
+index 31dc5c5f..a9d0c284 100644
+--- a/docs/correctness.md
++++ b/docs/correctness.md
+@@ -145,8 +145,8 @@ far away from them a result can be.
+ | --- | --- |
+ | PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |
+ | JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
+-| Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors |
+ | Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the filter for a single edge, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the samples around small blocks, and the order of the edges in a macroblock |
++| Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors. Only weak waves of brightness can miss more: they are left out up to 0.55 to 0.95 of a step, more for shorter waves |
+ | Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
+ | GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
+ | Resizing | Averages of areas and of 2 × 2 pixels, sums with weights within the limits of the kernel, and each step of the sums of small blocks, with which a large reduction starts. With transparency, the mean color of what is visible. For opaque pixels, the averages that we looked at are at most 0.5001 away from the exact number, except that of 509 rows for 8 new ones, which is up to 1.85 away. Tests check the weights, how the blocks come together, and the last ones, which can have fewer pixels |
+diff --git a/docs/simd.md b/docs/simd.md
+index dbb71dae..5a31df25 100644
+--- a/docs/simd.md
++++ b/docs/simd.md
+@@ -4,11 +4,11 @@
+ 
+ <!-- node native/test/vectors.mjs --write creates this file. -->
+ 
+-545 functions of Kotsubu use SIMD instructions.
++547 functions of Kotsubu use SIMD instructions.
+ 
+ | Kind | Functions | What a mistake would do |
+ | --- | --- | --- |
+-| [Proven for all inputs](#proven-for-all-inputs) | 379 | Wrong pixels, or a file that nobody can read |
++| [Proven for all inputs](#proven-for-all-inputs) | 381 | Wrong pixels, or a file that nobody can read |
+ | [Compared with exact models](#compared-with-exact-models) | 133 | The same |
+ | [Only copies](#only-copies) | 18 | The same |
+ | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
+@@ -52,7 +52,7 @@ takes for granted about the inputs, and which code makes sure of that.
+ | [tiff-samples.c](../native/tiff-samples.c): `unpack`, `sum_bytes`, `sum_words`, `narrowed`, `narrow_words`, `join_reals` | `tiff_unpacked`, `tiff_summed`, `tiff_joined`, `tiff_summed_words`, `tiff_narrowed` |
+ | [vp8/block.h](../native/vp8/block.h): `forward_pass`, `forward`, `large_classes`, `complete_large`, `places`, `put_symbols`, `levels_of`, `put_large`, `put_block` | `lossy_forward`, `lossy_symbols`, `lossy_categories`, `lossy_quantize` |
+ | [vp8/draw.h](../native/vp8/draw.h): `transform_block`, `spread_first`, `transform_blocks`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors`, `last_column`, `keep_sides` | `lossy_decoded`, `lossy_changes`, `lossy_drawn`, `lossy_sides` |
+-| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `least_error`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_light`, `widen_colors`, `store_light`, `store_colors`, `import_pixels`, `import_colors`, `import_planes`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
++| [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_least`, `least_error`, `set_quantizers`, `columns_of`, `add_neighbours`, `weigh`, `widen_light`, `widen_colors`, `store_light`, `store_colors`, `import_pixels`, `import_colors`, `import_planes`, `add_lanes4`, `squares`, `best_submode`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `put_strong_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
+ | [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded`, `lossy_changes`, `lossy_rebuilt` |
+ | [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | `lossy_pixels` |
+ | [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `bottom_row` | `lossy_prediction`, `lossy_submode`, `lossy_sides`, `lossy_edges` |
+diff --git a/native/proofs/Spec/Examples.lean b/native/proofs/Spec/Examples.lean
+index 52989043..18f54e56 100644
+--- a/native/proofs/Spec/Examples.lean
++++ b/native/proofs/Spec/Examples.lean
+@@ -524,7 +524,7 @@ def withoutBit (step : Nat) (refined : Bool) : List String :=
+   let video : Video := {
+     w := 2, h := 2, y := plain 2 2 126, u := plain 1 1 128, v := plain 1 1 128, alpha := none, simple := false, sharpness := 0
+     macroblocks := plain 1 1 {
+-      steps := stepsOf 80, smoothing := filterOf 80, second := some (.replicate 16 0)
++      steps := stepsOf 80 (some 2), smoothing := filterOf 80 (some 2), second := some (.replicate 16 0)
+       predictions := .replicate 16 (.replicate 16 126) ++ .replicate 8 (.replicate 16 128), levels := .replicate 24 (.replicate 16 0) } }
+   faults { webp 80 with width := some 2 } (still (.photo (grayPhoto c)) .jpeg) (still (.video video))
+     { frames [q] [q] with n := 2, parts := [{ n := 2, coarse := true, samples := plain 2 2 128 }], targets := [[y, plain 8 8 128, plain 8 8 128]] }
+@@ -591,7 +591,7 @@ def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (so
+ /-- A macroblock whose samples are what these numbers say, without any pattern -/
+ def flat (quality : Nat) (y u v : Nat) : Macroblock :=
+   let square (n : Nat) : Array Nat := .replicate 16 n
+-  { steps := stepsOf quality, smoothing := filterOf quality, second := some (.replicate 16 0)
++  { steps := stepsOf quality (some 1), smoothing := filterOf quality (some 1), second := some (.replicate 16 0)
+     predictions := .replicate 16 (square y) ++ .replicate 4 (square u) ++ .replicate 4 (square v)
+     levels := .replicate 24 (.replicate 16 0) }
+ 
+@@ -610,14 +610,49 @@ def planes (y u v : UInt8) (blocks : Nat := 1) : List (Grid UInt8) :=
+   [plain (16 * blocks) 16 y, plain (8 * blocks) 8 u, plain (8 * blocks) 8 v]
+ 
+ -- The brightness of this color is 127.45, so the levels have to stand for 127. That is one
+--- less than the prediction, or a strength of 64 in the second transform, whose step is 40.
++-- less than the prediction, or a strength of 64 in the second transform, whose step is 32.
+ def olive : Picture := plain 1 1 ⟨130, 130, 128, 255⟩
+-def darker (level : Int) : Macroblock := { flat 80 128 128 128 with second := some ((Array.replicate 16 0).set! 0 level) }
+-#guard coded 80 olive [darker (-1)] (planes 127 127 128) (planes 127 128 128) = []
+-#guard coded 80 olive [darker (-2)] (planes 127 127 128) (planes 127 128 128) = []
+-#guard coded 80 olive [darker 0] (planes 127 127 128) (planes 128 128 128) = ["each level is right"]
+-#guard coded 80 olive [darker 0] (planes 128 127 128) (planes 128 128 128) = ["its planes stand for the pixels"]
+-#guard coded 80 olive [{ darker (-1) with steps := stepsOf 81 }] (planes 127 127 128) = ["the steps are those of the quality"]
++def darker (level : Int) (u : Nat := 127) : Macroblock :=
++  { flat 80 128 u 128 with second := some ((Array.replicate 16 0).set! 0 level) }
++#guard coded 80 olive [darker (-2)] (planes 127 127 128) = []
++#guard coded 80 olive [darker (-1)] (planes 127 127 128) = ["each level is right"]
++#guard coded 80 olive [darker (-3)] (planes 127 127 128) = ["each level is right"]
++#guard coded 80 olive [darker 0] (planes 127 127 128) (planes 128 127 128) = ["each level is right"]
++#guard coded 80 olive [darker 0] (planes 128 127 128) = ["its planes stand for the pixels"]
++#guard coded 80 olive [{ darker (-2) with steps := stepsOf 81 (some 1) }] (planes 127 127 128) = ["the steps are those of the quality"]
++-- The colors differ by 1 from their prediction, a strength of 8. Their means have a step of 10, so they need a level.
++#guard coded 80 olive [darker (-2) 128] (planes 127 127 128) (planes 127 128 128) = ["each level is right"]
++
++/-- A small picture with the steps for this shorter side, or for an animation -/
++def sized (side : Option Nat) (moving : Bool) : List String :=
++  let block := { flat 90 128 128 128 with steps := stepsOf 90 side, smoothing := filterOf 90 side }
++  let video : Video := {
++    w := 1, h := 1, y := plain 1 1 128, u := plain 1 1 128, v := plain 1 1 128, alpha := none
++    macroblocks := plain 1 1 block, simple := false, sharpness := 0 }
++  ((Image.video video).claims (webp 90) moving).filterMap fun (claim, right) => if right then none else some claim
++#guard sized (some 1) false = [] && sized none true = []
++#guard sized none false = ["the steps are those of the quality"] && sized (some 160) false = ["the steps are those of the quality"]
++#guard sized (some 1) true = ["the steps are those of the quality"]
++
++/- A square of 4 × 4 samples with a single wave: the one with this place among the patterns is as strong as these
++   parts of a step of 40, and its level is `level`. A wave of a color or an average has no length. -/
++def waved (k : Nat) (parts : Rat) (level : Int) (brightness : Bool := true) : Bool :=
++  let pattern := Vp8.dctPatterns[k]!
++  let term (j : Nat) : Term :=
++    { pattern := Vp8.dctPatterns[j]!, step := 40, level := if j = k then level else 0, waves := if brightness then j % 4 + j / 4 else 0 }
++  Piece.right { plane := 0, x := 0, y := 0, side := 4, prediction := .replicate 16 100, terms := (List.range 16).map term } webpPrecision
++    fun x y => 100 + parts * 40 * pattern[4 * y + x]!
++
++-- The shortest wave may be left out up to 0.95 of a step, and 0.6 for the precision of the transforms. The longest ones and all of
++-- the colors and averages only up to 0.55. (0.6 is 0.015 of this step.)
++#guard waved 15 0.94 0 && waved 15 (-0.94) 0 && waved 15 0.96 0 && !waved 15 0.97 0 && !waved 15 (-0.97) 0
++#guard waved 1 0.55 0 && waved 4 0.55 0 && !waved 1 0.57 0 && !waved 4 0.57 0 && !waved 0 0.57 0
++#guard waved 15 0.55 0 false && !waved 15 0.57 0 false
++-- The limit for other levels is the same for all waves.
++#guard waved 15 0.94 1 && waved 15 1.54 1 && !waved 15 1.6 1 && waved 15 (-1.54) (-1) && !waved 15 (-1.6) (-1)
++-- A level is never further from zero than the nearest one.
++#guard waved 15 0.5 1 && waved 15 1.5 2 && !waved 15 0.46 1 && !waved 15 (-0.46) (-1) && !waved 1 1.46 2 && !waved 15 0.94 (-1)
++
+ #guard coded 100 olive [flat 100 127 127 128] (planes 127 127 128) = ["only lower qualities have losses"]
+ 
+ -- 2 × 2 pixels share their color. One that nobody notices hardly counts for it, here one part of 33.
+diff --git a/native/proofs/Spec/Lossy.lean b/native/proofs/Spec/Lossy.lean
+index 6a8338df..ab31deaa 100644
+--- a/native/proofs/Spec/Lossy.lean
++++ b/native/proofs/Spec/Lossy.lean
+@@ -13,7 +13,11 @@ Rounding strengths to whole steps is what saves bytes. So this is what makes a
+ lossy result right: **no strength in the file is further from the exact one than a
+ part of a step.** A JPEG level has to be the nearest one, up to the precision of a
+ transform: some strength within 0.3 of the exact one has it as its nearest level. In
+-WebP files, 2 / 3 of a step are allowed, because our encoder prefers smaller levels.
++WebP files, a level is right if it's not further away than 0.55 steps, and never further from
++zero than the nearest one. Short waves of brightness are hard to see and cost many bits. So the
++level of such a wave can also be 0 if it's a little stronger, but always weaker than a whole step.
++Waves of colors keep 0.55: they stand for twice as many pixels in each direction, so they are twice as
++long and easy to see, and the errors of colors cost more quality than their bits would save.
+ 
+ So these rules say how much a square of samples can lose at most. If two levels are both near
+ enough, they don't say which one is better. A picture also loses something before that,
+@@ -28,6 +32,9 @@ structure Term where
+   pattern : Array Rat
+   step : Nat
+   level : Int
++  /-- How short the waves of a pattern for the brightness of 4 × 4 samples are: the number of half waves
++      from left to right, and from top to bottom. 0 for all other patterns -/
++  waves : Nat := 0
+ 
+ /-- A square of samples as its file has it: a prediction, and what to add -/
+ structure Piece where
+@@ -52,17 +59,26 @@ def Piece.samples (p : Piece) : Array Rat :=
+   p.terms.foldl (init := p.prediction) fun sum t =>
+     if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))
+ 
+-/-- How far from the exact strength a level may be, above or below, in units of
+-    strength, for this step and level. The nearest level would be up to step / 2
+-    away. -/
+-abbrev Precision := (step : Nat) → (level : Int) → Rat
++/-- How far a level may be from the exact strength, in units of strength. The nearest level would
++    be up to step / 2 away. -/
++structure Precision where
++  /-- if the level is nearer to zero than the exact strength -/
++  below : Term → Rat
++  /-- if it's further away from zero -/
++  above : Term → Rat
++
++/-- Is a level right if the exact strength is this much larger than what the level stands for? -/
++def Precision.allows (precision : Precision) (t : Term) (apart : Rat) : Bool :=
++  if t.level = 0 then -precision.below t ≤ apart && apart ≤ precision.below t
++  else if 0 < t.level then -precision.above t ≤ apart && apart ≤ precision.below t
++  else -precision.below t ≤ apart && apart ≤ precision.above t
+ 
+ /-- Are all levels of this square right for these samples of the source? -/
+ def Piece.right (p : Piece) (precision : Precision) (source : Nat → Nat → Rat) : Bool :=
+   let square := Array.ofFn fun i : Fin (p.side * p.side) =>
+     source (p.x + i % p.side) (p.y + i / p.side) - p.prediction[i.val]?.getD 0
+   p.terms.all fun t =>
+-    distance (strength t.pattern square) (t.level * t.step) ≤ precision t.step t.level
++    precision.allows t (strength t.pattern square - t.level * t.step)
+ 
+ /- ---- WebP ---- -/
+ 
+@@ -100,25 +116,64 @@ def placeOf (quality : Nat) : Nat :=
+   let x : Rat := if quality < 75 then quality / 150 else 2 * quality / 100 - 1
+   ((List.range 128).filter fun n => x * 127 ^ 3 ≤ (127 - n : Nat) ^ 3).getLastD 0
+ 
+-/-- RFC 6386, 14.1 and 9.6: the format derives the steps from the place. The one
+-    for the mean of a color is that of two places before. -/
+-def stepsOf (quality : Nat) : Steps :=
++/-- How many places the waves are coarser than in libwebp, which has this place for the quality. `side` is the
++    shorter side of a still picture. In a larger one, a wave is a smaller part of what somebody sees. The best
++    qualities have libwebp's steps. Its places change quickly from quality 75 to 85, so there is room for one
++    more. All frames of an animation have the same steps, whatever their size is: they have no `side`. -/
++def coarser (place : Nat) (side : Option Nat) : Nat :=
++  if place < 9 then 0 else match side with
++  | none => if place < 13 then 1 else 2
++  | some side =>
++    let size := if side < 160 then 0 else if side < 640 then 1 else 2
++    if place < 13 then min 1 size else 1 + size + if 15 ≤ place ∧ place < 23 then 1 else 0
++
++/-- RFC 6386, 14.1 and 9.6: the format derives the steps from places in its tables. Errors of a
++    mean are easy to see, because they make edges between squares. So means have much finer steps
++    than in libwebp: those of 15 places before, the most that the format allows, and 8 places for
++    the averages of a whole macroblock. This pays for coarser waves. -/
++def stepsOf (quality : Nat) (side : Option Nat) : Steps :=
+   let place := placeOf quality
+-  let mean := meanSteps[place]!
++  let place := min 127 (place + coarser place side)
+   let waves := waveSteps[place]!
+-  { mean, waves, secondMean := 2 * mean, secondWaves := max 8 (waves * 155 / 100)
+-    colorMean := meanSteps[min 117 (place - 2)]!, colorWaves := waves }
++  { mean := meanSteps[place - 15]!, waves
++    secondMean := 2 * meanSteps[place - 8]!, secondWaves := max 8 (waveSteps[place - 8]! * 155 / 100)
++    colorMean := meanSteps[min 117 (place - 15)]!, colorWaves := waves }
++
++-- One size of each kind: 0 for an animation
++private def sides : List (Option Nat) := [none, some 1, some 159, some 160, some 639, some 640, some 16383]
++#guard sides.map (coarser (placeOf 80)) = [2, 2, 2, 3, 3, 4, 4] && sides.map (coarser (placeOf 70)) = [2, 1, 1, 2, 2, 3, 3]
++#guard sides.map (coarser (placeOf 90)) = [1, 0, 0, 1, 1, 1, 1] && sides.all fun side => coarser (placeOf 91) side = 0
++
++-- No step for a mean is coarser than libwebp's. No wave has one that is more than a fifth and a unit coarser. For small
++-- pictures and animations, this is a tenth and a unit.
++#guard sides.all fun side => (List.range 100).all fun quality =>
++  let (ours, place) := (stepsOf quality side, placeOf quality)
++  let tenths := if side.any (160 ≤ ·) then 2 else 1
++  ours.mean ≤ meanSteps[place]! && ours.secondMean ≤ 2 * meanSteps[place]! && ours.colorMean ≤ meanSteps[place - 2]! &&
++  ours.secondWaves ≤ max 8 (waveSteps[place]! * 155 / 100) && 10 * ours.waves ≤ (10 + tenths) * waveSteps[place]! + 10
++-- A better quality never has coarser steps, and a larger picture never finer ones.
++#guard sides.all fun side => (List.range 99).all fun quality => (stepsOf (quality + 1) side).waves ≤ (stepsOf quality side).waves
++#guard (sides.tail.zip (sides.drop 2)).all fun (small, large) => (List.range 100).all fun quality => (stepsOf quality small).waves ≤ (stepsOf quality large).waves
+ 
+ /-- The strength of the filter that smoothes the edges of all squares after
+-    decoding (RFC 6386, 15): about 1.2 · waves / 4 -/
+-def filterOf (quality : Nat) : Nat :=
+-  let level := (stepsOf quality).waves / 4 * 300 / 256
++    decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. -/
++def filterOf (quality : Nat) (side : Option Nat) : Nat :=
++  let level := (stepsOf quality side).waves / 4 * 200 / 256
+   if level < 2 then 0 else min 63 level
+ 
+-/-- Our encoder often takes the smaller one of two levels, which needs fewer bits, if it's not
+-    further away than 2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
+-    That makes a difference for large levels. Its transforms are precise to 0.6. -/
+-def webpPrecision : Precision := fun step level => 2 / 3 * step + level.natAbs * step ^ 2 / 2 ^ 14 + 0.6
++/-- Our encoder takes the nearest level, or the smaller one of two if that is hardly further away: up
++    to 0.55 steps. For brightness, a wave of length 1 also has this limit for level 0, and each shorter one
++    has 0.08 more, up to 0.95 for the shortest. The encoder multiplies with a rounded 1 / (4 · step)
++    instead of dividing. That makes a difference for large levels. Its transforms are precise to 0.6. -/
++def webpPrecision : Precision :=
++  let rest (t : Term) : Rat := t.level.natAbs * t.step ^ 2 / 2 ^ 14 + 0.6
++  let limit (t : Term) : Rat := if t.level = 0 then 0.55 + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
++  { below := fun t => limit t * t.step + rest t
++    above := fun t => t.step / 2 + rest t }
++
++-- A strength may be left out up to this limit, but never a whole step of 40.
++#guard (List.range 7).map (fun waves => webpPrecision.below { pattern := #[], step := 40, level := 0, waves } - 0.6) =
++  [22, 22, 25.2, 28.4, 31.6, 34.8, 38]
+ 
+ /- ---- JPEG ---- -/
+ 
+@@ -141,7 +196,7 @@ def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
+ 
+ /-- The nearest level is at most half of a step away. libjpeg's transform is precise to
+     0.3. -/
+-def jpegPrecision : Precision := fun step _ => step / 2 + 0.3
++def jpegPrecision : Precision := { below := fun t => t.step / 2 + 0.3, above := fun t => t.step / 2 + 0.3 }
+ 
+ /-- cos (k · π / 16). All but one of these are rounded to 64 bits. The one for 7 is
+     calculated from them, so that the waves below are exactly at right angles to each
+diff --git a/native/proofs/Spec/Meaning.lean b/native/proofs/Spec/Meaning.lean
+index a6d633de..f7a9e56c 100644
+--- a/native/proofs/Spec/Meaning.lean
++++ b/native/proofs/Spec/Meaning.lean
+@@ -780,6 +780,21 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
+   total ((List.range (p.side * p.side)).map fun i =>
+     (source (p.x + i % p.side) (p.y + i / p.side) - p.samples[i]!) ^ 2)
+ 
++/-- The largest distance from the exact strength -/
++def Precision.most (precision : Precision) (t : Term) : Rat :=
++  if precision.below t ≤ precision.above t then precision.above t else precision.below t
++
++theorem Precision.allows_most {precision : Precision} {t : Term} {apart : Rat} (right : precision.allows t apart = true) :
++    -precision.most t ≤ apart ∧ apart ≤ precision.most t := by
++  unfold Precision.allows at right
++  unfold Precision.most
++  generalize precision.below t = below at *
++  generalize precision.above t = above at *
++  split at right <;> try split at right
++  all_goals
++    simp only [Bool.and_eq_true, decide_eq_true_eq] at right
++    split <;> constructor <;> grind
++
+ /-- **What right levels mean for the samples.** The sum of the squared errors of
+     a square is at most this: for each pattern, the largest error of its
+     strength, squared, times the sum of the squares of the pattern itself. This sum is about 1 / 4
+@@ -787,7 +802,7 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
+ theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat → Rat} (complete : p.Complete)
+     (right : p.right precision source = true) :
+     p.loss source ≤ total (p.terms.map fun t =>
+-      precision t.step t.level ^ 2 * dot t.pattern t.pattern) := by
++      precision.most t ^ 2 * dot t.pattern t.pattern) := by
+   let n := p.side * p.side
+   let at' (t : Term) (i : Nat) : Rat := t.pattern[i]!
+   let amount (t : Term) : Rat := t.level * t.step
+@@ -841,13 +856,13 @@ theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat
+     show (Array.ofFn _)[i]! * _ = (_ - p.prediction[i]!) * _
+     rw [getElem!_pos _ i (by simpa using inside), getElem!_pos p.prediction i size]
+     simp [size, at']
+-  have near := of_decide_eq_true near
+-  rw [strong, distance_le] at near
++  rw [strong] at near
++  have near := Precision.allows_most near
+   show (along n error (at' t) / along n (at' t) (at' t)) ^ 2 * along n (at' t) (at' t) ≤ _ * dot t.pattern t.pattern
+   rw [square t ht, rest t ht]
+   generalize along n missing (at' t) = x at *
+   generalize along n (at' t) (at' t) = q at *
+-  generalize precision t.step t.level = most at *
++  generalize precision.most t = most at *
+   have : (x - amount t * q) / q = x / q - amount t := by grind
+   rw [this]
+   refine Rat.mul_le_mul_of_nonneg_right ?_ positive
+diff --git a/native/proofs/Spec/Pieces.lean b/native/proofs/Spec/Pieces.lean
+index 8c00bf21..1040de3a 100644
+--- a/native/proofs/Spec/Pieces.lean
++++ b/native/proofs/Spec/Pieces.lean
+@@ -22,7 +22,8 @@ open Vp8 in
+ def Macroblock.square (m : Macroblock) (i plane x y mean waves : Nat) : Piece :=
+   { plane, x, y, side := 4, prediction := m.predictions[i]!.map fun (v : Nat) => (v : Rat)
+     terms := (List.range 16).map fun k =>
+-      { pattern := dctPatterns[k]!, step := if k = 0 then mean else waves, level := m.levels[i]![k]! } }
++      { pattern := dctPatterns[k]!, step := if k = 0 then mean else waves, level := m.levels[i]![k]!
++        waves := if plane = 0 then k % 4 + k / 4 else 0 } }
+ 
+ open Vp8 in
+ /-- The brightness of a macroblock with the second transform is a single square. It has
+@@ -36,7 +37,8 @@ def Macroblock.whole (m : Macroblock) (second : Array Int) (x y : Nat) : Piece :
+     terms := (List.range 256).map fun n =>
+       let (step, level) := if n < 16 then (if n = 0 then m.steps.secondMean else m.steps.secondWaves, second[n]!)
+         else (m.steps.waves, m.levels[(n - 16) / 15]![(n - 16) % 15 + 1]!)
+-      { pattern := macroblockPatterns[n]!, step, level } }
++      let k := (n - 16) % 15 + 1
++      { pattern := macroblockPatterns[n]!, step, level, waves := if n < 16 then 0 else k % 4 + k / 4 } }
+ 
+ /-- The squares of the macroblock in this column and row -/
+ def Macroblock.pieces (m : Macroblock) (column row : Nat) : List Piece :=
+diff --git a/native/proofs/Spec/Results.lean b/native/proofs/Spec/Results.lean
+index e2e44181..d3bf8a27 100644
+--- a/native/proofs/Spec/Results.lean
++++ b/native/proofs/Spec/Results.lean
+@@ -304,16 +304,17 @@ def Format.mostPlays (f : Format) (time : Nat) : Nat :=
+   | .avif => min (2 ^ 31 - 1) ((2 ^ 64 - 2) / max 1 time)
+   | _ => 2 ^ 31 - 1
+ 
+-/-- What the quality says about a lossy picture -/
+-def Image.claims (image : Image) (job : Job) : Claims :=
++/-- What the quality says about a lossy picture. In a `moving` one, frames have the same steps whatever their size is. -/
++def Image.claims (image : Image) (job : Job) (moving : Bool) : Claims :=
+   match image with
+   | .pixels _ => []
+   | .video v =>
+     let every (right : Macroblock → Bool) : Bool := v.macroblocks.values.all right
++    let side := if moving then none else some (min v.w v.h)
+     [("only lower qualities have losses", job.lossy),
+-     ("the steps are those of the quality", every (·.steps = stepsOf job.quality)),
++     ("the steps are those of the quality", every (·.steps = stepsOf job.quality side)),
+      ("the edges are smoothed as usual for these steps",
+-        !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality))]
++        !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality side))]
+   | .photo p =>
+     let per := if job.halvesColors then 2 else 1
+     [("a photo has brightness and two colors with 8 bits", p.bits = 8 && p.space = .ycc),
+@@ -346,7 +347,7 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims
+       s.time = (ms : Rat) && ms ≤ mostTime && job.format.time ms = ms),
+    ("it plays as often as such a file can say", !moving || target.plays.all (· ≤ job.format.mostPlays times.sum)),
+    ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
+-  target.steps.flatMap (·.image.claims job)
++  target.steps.flatMap (·.image.claims job moving)
+ 
+ /-- What it needs besides the right pixels, if there is a source -/
+ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
+diff --git a/native/test/formulas.mjs b/native/test/formulas.mjs
+index b7f98b83..f556d2c9 100644
+--- a/native/test/formulas.mjs
++++ b/native/test/formulas.mjs
+@@ -2689,29 +2689,30 @@ const levelOf = (size, inverse, zone) => size.sub(zone).mul(inverse).add(1 << 14
+ 
+ // What remains of the coefficients of a block, for tables with any steps, inverses and dead zones. lossy_steps() says what is
+ // in the real ones.
+-proof("LOSSY", [[]],
++proof("LOSSY", [[0], [1]],
+     relies("vp8/encoder.c", `
+     return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);`),
+     relies("vp8/encoder.c", `
+     wasm_v128_store(wide, wasm_i16x8_mul(l[0], m->second.step[0]));
+     wasm_v128_store(wide + 8, wasm_i16x8_mul(l[1], m->second.step[1]));`),
+-    function* lossy_quantize(execute) {
++    function* lossy_quantize(execute, brightness) {
+         const prepare = m => {
+             // One more bit than FORWARD_MOST, for the averages
+             m.values = samples(m, "c", OUT, 16, 16, { used: 15 });
+-            m.table = ["step", "inverse", "zone"].map(name => many(16, i => ZeroExt(2, m.unknown(`${name}${i}`, 14))));
++            m.table = ["step", "inverse", "zone", "least"].map(name => many(16, i => ZeroExt(2, m.unknown(`${name}${i}`, 14))));
+             m.write(ABOVE, m.table.flat(), 16);
+             // Half of the examples only have small coefficients.
+             const bits = random.one([4, 15]);
+             m.choose = () => Object.fromEntries(many(16, i => [`c${i}`, random.bits(bits)]));
+-            return [OUT, ABOVE];
++            return [OUT, ABOVE, brightness];
+         };
+         for (const m of execute(prepare)) {
+             const levels = [];
+-            for (const [value, step, inverse, zone, result] of zip(m.values, ...m.table, m.read(OUT, 16, 16))) {
+-                const level = low16(levelOf(whole(magnitude(value)), whole(inverse), whole(zone)));
++            for (const [value, step, inverse, zone, least, result] of zip(m.values, ...m.table, m.read(OUT, 16, 16))) {
++                const size = low16(levelOf(whole(magnitude(value)), whole(inverse), whole(zone))), near = If(value.lt(0), size.neg(), size);
++                const level = brightness ? If(magnitude(value).gt(least), near, BitVecVal(0, 16)) : near;
+                 levels.push(level);
+-                yield [result, If(value.lt(0), level.neg(), level).mul(step)];
++                yield [result, level.mul(step)];
+             }
+             yield [m.returned, oneIf(Or(levels.map(level => level.ne(0))))];
+         }
+@@ -2829,10 +2830,11 @@ function goodNumbers(step, part, most) {
+     return [inverse, zone];
+ }
+ 
+-// The steps of section 14.1 for each quality, and good numbers for them. The dead zones are 1/8 for averages, 1/20 for other
+-// coefficients of brightness, and 6/100 for colors.
++// The steps of section 14.1 for each index of the waves, and good numbers for them. Means have steps from 15 places before, and
++// averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
++// A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave.
+ proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(execute, first) {
+-    const eighth = Fraction.of(1, 8), twentieth = Fraction.of(1, 20), colors = Fraction.of(6, 100);
++    const none = Fraction.of(0, 1), twentieth = Fraction.of(1, 20), colors = Fraction.of(3, 100);
+     for (const index of range(first, first + 16)) {
+         const prepare = m => {
+             m.scratch(LAST, 1 << 15);
+@@ -2840,17 +2842,26 @@ proof("LOSSY", range(0, 128, 16).map(first => [first]), function* lossy_steps(ex
+             m.write(costs.start, Array(costs.size).fill(0));
+             return [LAST, index, OUT];
+         };
+-        const dc = DC_STEPS[index], ac = AC_STEPS[index], light = [[dc, eighth], [ac, twentieth]];
++        const before = (steps, places) => steps[Math.max(index - places, 0)], ac = AC_STEPS[index], light = [[before(DC_STEPS, 15), none], [ac, twentieth]];
+         // Averages of averages have no fractional bits, others have two. The step for colors can be a bit smaller.
+-        const averages = [[2 * dc, eighth], [Math.max(Math.floor(ac * 155 / 100), 8), eighth]];
+-        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(DC_STEPS[Math.max(index - 2, 0)], 132), colors], [ac, colors]], 4]];
++        const averages = [[2 * before(DC_STEPS, 8), none], [Math.max(Math.floor(before(AC_STEPS, 8) * 155 / 100), 8), none]];
++        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, 15), 132), colors], [ac, colors]], 4]];
++        // The module calculates with floats. Its numbers may be above the exact ones by what they round.
++        const least = many(16, k => {
++            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), f = Math.fround, limit = Math.max(waves - 1, 0) * 0.08 + 0.55;
++            const number = waves ? Math.floor(f(4 * ac * f(f(0.55) + f(f(0.08) * (waves - 1))))) : 0;
++            if (!(number <= 4 * ac * limit + 0.01)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
++            return number;
++        });
+         for (const m of execute(prepare)) {
+             for (const [kind, [steps, scale]] of blocks.entries()) {
+                 const rows = steps.map(([step, part]) => [step, ...goodNumbers(scale * step, part, scale === 1 ? 2 * FORWARD_MOST : FORWARD_MOST)]);
+                 if (kind === 1) rows[0] = [0, 0, rows[0][2]]; // code_large() has these averages elsewhere.
+                 // The step of the average, and 15 times the other one. Then the inverses and the dead zones
+-                for (const [i, result] of m.read(OUT + 96 * kind, 3, 256).entries()) {
+-                    yield [result, many(16, k => BigInt(rows[k ? 1 : 0][i])).reduceRight((all, x) => all << 16n | x, 0n)];
++                // and what is too weak for a level
++                for (const [i, result] of m.read(OUT + 128 * kind, 4, 256).entries()) {
++                    const row = i < 3 ? many(16, k => rows[k ? 1 : 0][i]) : kind < 2 ? least : Array(16).fill(0);
++                    yield [result, row.map(BigInt).reduceRight((all, x) => all << 16n | x, 0n)];
+                 }
+             }
+         }
+diff --git a/native/test/kernels.c b/native/test/kernels.c
+index 925f9976..046874ac 100644
+--- a/native/test/kernels.c
++++ b/native/test/kernels.c
+@@ -536,7 +536,7 @@ lossy_averages(const int16_t *in, int16_t *out)
+ PROVE void
+ lossy_steps(Vp8 *v, int step, Matrix *out)
+ {
+-	vp8_tuning(&v->tuning, 0);
++	vp8_tuning(&v->tuning, 0, 0);
+ 	v->tuning.step = step;
+ 	set_quantizers(v);
+ 	out[0] = v->settings.small;
+@@ -563,12 +563,12 @@ lossy_categories(uint32_t *symbols, const vec *levels, int paired, int first)
+ 	return complete_large(symbols, first, bytes, levels[0], levels[1], paired);
+ }
+ 
+-/* What remains of the coefficients of a block. Returns whether it is anything. */
++/* What remains of the coefficients of a block, of brightness or others. Returns whether it is anything. */
+ PROVE int
+-lossy_quantize(vec *c, const Matrix *m)
++lossy_quantize(vec *c, const Matrix *m, int brightness)
+ {
+ 	vec levels[2];
+-	const vec some = put_levels(levels, c, m);
++	const vec some = brightness ? put_strong_levels(levels, c, m) : put_levels(levels, c, m);
+ 	c[0] = wasm_i16x8_mul(levels[0], m->step[0]);
+ 	c[1] = wasm_i16x8_mul(levels[1], m->step[1]);
+ 	return wasm_v128_any_true(some);
+diff --git a/native/test/lossy.c b/native/test/lossy.c
+index 3889c7f5..922fc456 100644
+--- a/native/test/lossy.c
++++ b/native/test/lossy.c
+@@ -216,7 +216,7 @@ static void
+ check(int round)
+ {
+ 	Vp8Tuning t;
+-	vp8_tuning(&t, some(101));
++	vp8_tuning(&t, some(101), some(1000));
+ 	const int fine = some(4);
+ 	if (fine)
+ 		t.step = some(6);
+@@ -460,7 +460,7 @@ check_modes(void)
+ {
+ 	enum { W = 8192 };
+ 	Vp8Tuning t;
+-	vp8_tuning(&t, 90);
++	vp8_tuning(&t, 90, 0);
+ 	Vp8 *const v = vp8_new(&t);
+ 	for (int i = 0; i < 4; i++)
+ 		v->settings.large_score[i] = 1 << 28;
+@@ -489,7 +489,7 @@ static void
+ check_early(void)
+ {
+ 	Vp8Tuning t;
+-	vp8_tuning(&t, 95);
++	vp8_tuning(&t, 95, 0);
+ 	for (int kind = 0; kind < 8; kind++) {
+ 		t.symbols = kind & 1 ? 3000 : 1 << 30;
+ 		t.parts = kind & 2 ? 0 : 4;
+@@ -598,7 +598,7 @@ check_quiet(int count)
+ 	long quiet = 0, all = 0;
+ 	for (int round = 0; round < count; round++) {
+ 		Vp8Tuning t;
+-		vp8_tuning(&t, 80);
++		vp8_tuning(&t, 80, 0);
+ 		t.step = round % 128;
+ 		const int ac = vp8_ac_steps[t.step];
+ 		for (int plane = 0; plane < 3; plane++) {
+diff --git a/native/test/passes.txt b/native/test/passes.txt
+index 2e91b29c..2b26b0e7 100644
+--- a/native/test/passes.txt
++++ b/native/test/passes.txt
+@@ -1154,6 +1154,7 @@ vp8/encoder.c
+     number_parts: 65536
+     parts_fit: 65536
+     put_bits: 65536
++    set_least: 65536
+     set_scores 1: 65536
+     set_scores 2: 65536
+     set_scores 3: 65536
+diff --git a/native/test/readers/vp8.mjs b/native/test/readers/vp8.mjs
+index 4733b5b3..8c5e6826 100644
+--- a/native/test/readers/vp8.mjs
++++ b/native/test/readers/vp8.mjs
+@@ -122,11 +122,12 @@ async function testEncoders() {
+         + `-static-thresh ${one([0, 1000])} -tune ${one(["psnr", "ssim"])} -deadline ${one(["best", "good", "realtime"])}`)));
+ }
+ 
+-// The steps and the filter that Contract.lean wants at this quality (stepsOf and filterOf in Lossy.lean)
+-function ownSettings(quality) {
++// The steps and the filter that Contract.lean wants for a still picture with this quality and shorter side (stepsOf and filterOf in Lossy.lean)
++function ownSettings(quality, side) {
+     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
+-    const mean = meanSteps[place], waves = waveSteps[place], level = Math.floor((waves >> 2) * 300 / 256);
+-    return { steps: [mean, waves, 2 * mean, Math.max(8, Math.floor(waves * 155 / 100)), meanSteps[Math.min(117, Math.max(0, place - 2))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
++    const coarser = place < 9 ? 0 : place < 13 ? +(side >= 160) : 1 + (side >= 160) + (side >= 640) + (place >= 15 && place < 23);
++    const wave = Math.min(127, place + coarser), before = n => Math.max(0, wave - n), waves = waveSteps[wave], level = Math.floor((waves >> 2) * 200 / 256);
++    return { steps: [meanSteps[before(15)], waves, 2 * meanSteps[before(8)], Math.max(8, Math.floor(waveSteps[before(8)] * 155 / 100)), meanSteps[Math.min(117, before(15))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
+ }
+ 
+ // The lossy results of our package are valid files with the right steps.
+@@ -144,7 +145,7 @@ async function testOwn() {
+         }
+     (await checkValid("of our package", files)).forEach((video, i) => {
+         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
+-        const want = ownSettings(qualities[i]);
++        const want = ownSettings(qualities[i], Math.min(video.w, video.h));
+         check(video.macroblocks.every(({ steps, smoothing }) => isDeepStrictEqual({ steps, smoothing }, want)), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
+     });
+ }
+diff --git a/native/test/unseen.c b/native/test/unseen.c
+index 0967ef04..132fc5fc 100644
+--- a/native/test/unseen.c
++++ b/native/test/unseen.c
+@@ -73,7 +73,7 @@ static uint8_t *
+ read_alpha(const Buffer *alpha, int w, int h)
+ {
+ 	Vp8Tuning t;
+-	vp8_tuning(&t, 50);
++	vp8_tuning(&t, 50, 0);
+ 	Vp8 *const v = vp8_new(&t);
+ 	uint8_t *const pixels = calloc(w * h, 4);
+ 	Output colors = { 0 };
+diff --git a/native/vp8/block.h b/native/vp8/block.h
+index 8bfba308..f2b62d23 100644
+--- a/native/vp8/block.h
++++ b/native/vp8/block.h
+@@ -34,6 +34,7 @@ forward(vec d0, vec d1, vec out[2])
+ 
+ typedef struct {
+ 	vec step[2], inverse[2], dead[2];
++	vec least[2];                /* coefficients of brightness have no level up to these */
+ } Matrix;
+ 
+ static const uint8_t scans[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };
+diff --git a/native/vp8/encoder.c b/native/vp8/encoder.c
+index bfade65c..1b0cc366 100644
+--- a/native/vp8/encoder.c
++++ b/native/vp8/encoder.c
+@@ -196,6 +196,26 @@ PROMISE(
+ 	const int offset = whole_number(dead_ac * scale * ac + 0.5f);
+ 	m->dead[0] = dc_then_ac(whole_number(dead_dc * scale * dc + 0.5f), offset);
+ 	m->dead[1] = wasm_i16x8_splat(offset);
++	m->least[0] = m->least[1] = wasm_i32x4_splat(0);
++}
++
++/* Short waves are hard to see, and their levels cost the most bits. So a wave needs to be
++ * stronger for a level if it is shorter. A mean always gets the nearest level. */
++static void
++set_least(Matrix *m, int ac, int scale, float least, float slope)
++PROMISE(
++	needs(object(m, sizeof(Matrix)) && ac >= 4 && ac <= 1000 && scale >= 1 && scale <= 4)
++	writes(*m)
++)
++{
++	/* The number of half waves from left to right plus from top to bottom, in the order of forward() */
++	static const uint8_t WAVES[16] = { 0, 1, 1, 2, 2, 3, 3, 4, 2, 3, 3, 4, 4, 5, 5, 6 };
++	int16_t strength[16];
++	for (int i = 0; i < 16; i++)
++	COUNTS(i, 16, whole(strength))
++		strength[i] = WAVES[i] ? whole_number(scale * ac * (least + slope * (WAVES[i] - 1))) & 0x7fff : 0;
++	m->least[0] = wasm_v128_load(strength);
++	m->least[1] = wasm_v128_load(strength + 8);
+ }
+ 
+ static float
+@@ -205,16 +225,34 @@ quantizer_scale(int quality)
+ 	return cbrtf(q < 0.75f ? q * (2.f / 3) : 2 * q - 1);
+ }
+ 
++/* Errors of means make edges between blocks, which are easy to see. So their steps are much finer than
++ * usual. This pays for coarser waves, except for the best qualities: by so many places. In a larger
++ * picture, a wave is a smaller part of what somebody sees. libwebp's places change quickly from
++ * quality 75 to 85, so there is room for one more. */
++static int
++coarser(int place, int side)
++{
++	if (place < 9)
++		return 0;
++	if (side == 0)
++		return place < 13 ? 1 : 2;
++	if (place < 13)
++		return side >= 160;
++	return 1 + (side >= 160) + (side >= 640) + (place >= 15 && place < 23);
++}
++
+ void
+-vp8_tuning(Vp8Tuning *t, int quality)
++vp8_tuning(Vp8Tuning *t, int quality, int side)
+ {
++	const int place = clamp((int) (127 * (1 - quantizer_scale(quality))), 0, 127);
+ 	*t = (Vp8Tuning) {
+-		.step = clamp((int) (127 * (1 - quantizer_scale(quality))), 0, 127),
+-		.chroma_dc = -2,
+-		.dead_dc = 0.125f, .dead_ac = 0.05f, .dead_chroma = 0.06f,
++		.step = clamp(place + coarser(place, side), 0, 127),
++		.mean = -15, .second = -8, .chroma_mean = -15,
++		.dead_dc = 0, .dead_ac = 0.05f, .dead_chroma = 0.03f,
++		.least = 0.55f, .least_slope = 0.08f,
+ 		.filter = -1,
+-		.submode_weight = 11, .mode_weight = 106, .chroma_weight = 120,
+-		.split_penalty = 1000 / 256.f,
++		.mode_weight = 75, .chroma_weight = 85,
++		.submode_weight = 0.025f, .split_penalty = 1000 / 256.f,
+ 		.symbols = 1 << 20,
+ 	};
+ }
+@@ -234,17 +272,18 @@ PROMISE(
+ }
+ 
+ static void
+-set_scores(Settings *s, const Vp8Tuning *t)
++set_scores(Settings *s, const Vp8Tuning *t, int ac)
+ PROMISE(
+-	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)))
++	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)) && ac >= 4 && ac <= 284)
+ 	writes(*s)
+ )
+ {
++	const float bit = t->submode_weight * ac * ac;
+ 	for (int above = 0; above < SUBMODES; above++)
+ 	COUNTS(above, SUBMODES, whole(s))
+ 		for (int left = 0; left < SUBMODES; left++)
+ 		COUNTS(left, SUBMODES, whole(s))
+-			submode_scores(s->submode_score[above][left], submode_cost[above][left], t->submode_weight);
++			submode_scores(s->submode_score[above][left], submode_cost[above][left], bit);
+ 	for (int i = 0; i < 4; i++)
+ 	COUNTS(i, 4, whole(s))
+ 	{
+@@ -274,24 +313,27 @@ PROMISE(
+ {
+ 	Vp8Tuning *const t = &v->tuning;
+ 	Settings *const s = &v->settings;
+-	set_scores(s, t);
+ 	t->step = clamp(t->step, 0, 127);
+-	t->chroma_dc = clamp(t->chroma_dc, -15, 15);
+-	const int dc = vp8_dc_steps[t->step], ac = vp8_ac_steps[t->step];
++	t->mean = clamp(t->mean, -15, 15);
++	t->second = clamp(t->second, -15, 15);
++	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
++	const int dc = vp8_dc_steps[clamp(t->step + t->mean, 0, 127)], ac = vp8_ac_steps[t->step];
++	set_scores(s, t, ac);
+ 	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac);
++	set_least(&s->small, ac, 4, t->least, t->least_slope);
+ 	s->large = s->small;
+ 	s->large.inverse[0] = wasm_i16x8_replace_lane(s->large.inverse[0], 0, 0);
+ 	s->large.step[0] = wasm_i16x8_replace_lane(s->large.step[0], 0, 0);
+-	const int second_ac = ac * 155 / 100;
+-	set_matrix(&s->second, 2 * dc, second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
+-	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_dc, 0, 117)], ac, 4,
++	const int place = clamp(t->step + t->second, 0, 127), second_ac = vp8_ac_steps[place] * 155 / 100;
++	set_matrix(&s->second, 2 * vp8_dc_steps[place], second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
++	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)], ac, 4,
+ 		t->dead_chroma, t->dead_chroma);
+ 	s->penalty = whole_number(t->split_penalty * ac * ac);
+ 	const float waves = least_error(&s->small, 8), means = least_error(&s->second, 4);
+ 	s->quiet = whole_number(waves < means ? waves : means);
+ 	s->quiet_chroma = whole_number(least_error(&s->chroma, 8));
+-	/* Level 60 of libwebp, for a single segment. */
+-	const int level = (ac >> 2) * 300 / 256;
++	/* Level 40 of libwebp, for a single segment */
++	const int level = (ac >> 2) * 200 / 256;
+ 	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
+ }
+ 
+@@ -1321,6 +1363,15 @@ put_levels(vec out[2], const vec c[2], const Matrix *q)
+ 	return wasm_v128_or(out[0], out[1]);
+ }
+ 
++/* The same for brightness: weak waves have no level. */
++INLINE vec
++put_strong_levels(vec out[2], const vec c[2], const Matrix *q)
++{
++	out[0] = wasm_v128_and(levels_of(c[0], q->dead[0], q->inverse[0]), wasm_i16x8_gt(wasm_i16x8_abs(c[0]), q->least[0]));
++	out[1] = wasm_v128_and(levels_of(c[1], q->dead[1], q->inverse[1]), wasm_i16x8_gt(wasm_i16x8_abs(c[1]), q->least[1]));
++	return wasm_v128_or(out[0], out[1]);
++}
++
+ /* The pixels of a block with these levels */
+ INLINE vec
+ pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
+@@ -1355,7 +1406,7 @@ PROMISE(
+ 		const vec wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
+ 		vec c[2];
+ 		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
+-		some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->small));
++		some = wasm_v128_or(some, put_strong_levels(w->levels[i], c, &m->small));
+ 		*near = pixels_of(w->levels[i], &m->small, wide);
+ 	}
+ 	w->some[0] = wasm_v128_any_true(some);
+@@ -1448,7 +1499,7 @@ PROMISE(
+ 				w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
+ 				continue;
+ 			}
+-			some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
++			some = wasm_v128_or(some, put_strong_levels(w->levels[i], c, &m->large));
+ 		}
+ 		w->some[0] = wasm_v128_any_true(some);
+ 		code_averages(m, dc);
+@@ -1925,10 +1976,10 @@ PROMISE(
+ 	h->parts = h->n;
+ 	put_bits(h, 0, 2);
+ 	put_bits(h, t->step, 7);
+-	put_signed(h, 0, 4);
+-	put_signed(h, 0, 4);
+-	put_signed(h, 0, 4);
+-	put_signed(h, t->chroma_dc, 4);
++	put_signed(h, t->mean, 4);
++	put_signed(h, t->second, 4);
++	put_signed(h, t->second, 4);
++	put_signed(h, t->chroma_mean, 4);
+ 	put_signed(h, 0, 4);
+ 	put_bits(h, 0, 1);                    /* do not keep probabilities */
+ }
+diff --git a/native/vp8/encoder.h b/native/vp8/encoder.h
+index a3acd8cf..5f0070bf 100644
+--- a/native/vp8/encoder.h
++++ b/native/vp8/encoder.h
+@@ -11,14 +11,20 @@ typedef struct Vp8 Vp8;
+ 
+ /* Search and quantization settings. */
+ typedef struct {
+-	int step;                  /* quantizer index, 0 to 127 */
+-	int chroma_dc;             /* added to the index for chroma DC */
++	int step;                  /* quantizer index of the waves, 0 to 127 */
++	/* Added to it for the means of blocks, for the averages of a macroblock, and for the means of
++	 * colors: at most 15 more or less */
++	int mean, second, chroma_mean;
+ 	/* Added to a magnitude before it is rounded down is 1/2 minus this. */
+ 	float dead_dc, dead_ac, dead_chroma;
++	/* The least strength of a wave of brightness that gets a level, in steps: for the longest waves, and
++	 * how much more for each shorter kind */
++	float least, least_slope;
+ 	int filter;                /* loop filter level, -1 to derive it */
+-	/* Squared error units for each bit of a mode. */
+-	float submode_weight, mode_weight, chroma_weight;
+-	float split_penalty;       /* squared error units / step^2 */
++	/* Squared error units for each bit of a mode */
++	float mode_weight, chroma_weight;
++	/* The same in units of step^2 for each bit of a 4x4 mode, and for having them */
++	float submode_weight, split_penalty;
+ 	int parts;                 /* token partitions, 0 to choose */
+ 	int symbols;               /* a large picture is coded in runs of these */
+ } Vp8Tuning;
+@@ -55,8 +61,8 @@ PROMISE(
+ 	return ((w + 15) >> 4) * ((h + 15) >> 4);
+ }
+ 
+-/* Any quality is allowed. */
+-void vp8_tuning(Vp8Tuning *t, int quality)
++/* Any quality is allowed. side is the shorter side of a still picture, or 0 for frames of an animation. */
++void vp8_tuning(Vp8Tuning *t, int quality, int side)
+ PROMISE(
+ 	needs(object(t, sizeof(Vp8Tuning)))
+ 	writes(*t)
+diff --git a/native/webp.c b/native/webp.c
+index b83a42bb..d95b2969 100644
+--- a/native/webp.c
++++ b/native/webp.c
+@@ -168,9 +168,9 @@ typedef struct {
+ #define VP8L_STATE(say, there, v) say(!(there) || VP8L_COUNT(v)) say(!(there) || VP8L_TOKENS(v)) say(!(there) || VP8L_SCRATCH(v)) \
+ 	say(!(there) || VP8L_MASK(v, above)) say(!(there) || VP8L_MASK(v, left))
+ 
+-/* Returns an HTTP status, or 0. */
++/* side is as in vp8_tuning(). Returns an HTTP status, or 0. */
+ static int
+-lossy_open(Lossy *l, int quality)
++lossy_open(Lossy *l, int quality, int side)
+ PROMISE(
+ 	needs(object(l, sizeof(Lossy)))
+ 	writes(*l, heap)
+@@ -183,7 +183,7 @@ PROMISE(
+ )
+ {
+ 	Vp8Tuning tuning;
+-	vp8_tuning(&tuning, quality);
++	vp8_tuning(&tuning, quality, side);
+ 	Vp8 *const vp8 = vp8_new(&tuning);
+ 	Vp8l *const vp8l = vp8 ? vp8l_new(0) : NULL;
+ 	*l = (Lossy) { 0 };
+@@ -462,7 +462,7 @@ PROMISE(
+ 	(void) picture_size(w, h);
+ 	planes_as_products(w, h);
+ 	Lossy l;
+-	int status = lossy_open(&l, quality);
++	int status = lossy_open(&l, quality, w < h ? w : h);
+ 	if (!status)
+ 		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
+ 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
+@@ -1917,7 +1917,7 @@ PROMISE(
+ static int
+ open_encoders(Movie *m)
+ {
+-	return m->lossy.open ? 0 : lossy_open(&m->lossy, m->config.quality);
++	return m->lossy.open ? 0 : lossy_open(&m->lossy, m->config.quality, 0);
+ }
+ 
+ static void
+diff --git a/test/memory-cases.mjs b/test/memory-cases.mjs
+index 436fabb8..4b827658 100644
+--- a/test/memory-cases.mjs
++++ b/test/memory-cases.mjs
+@@ -437,7 +437,7 @@ export const large = [
+ export const exact = [
+     ["png", 3000, 2000, { width: 2000 }, 11.1, 24.7],
+     ["gray", 3000, 2000, { width: 1000 }, 2.9, 6.3],
+-    ["noise", 1200, 1200, {}, 11.6, 16.2],
++    ["noise", 1200, 1200, {}, 11.6, 15.6],
+     ["noise", 1200, 1200, { quality: 100 }, 11.6, 26.1],
+     ["noise", 1200, 1200, { width: 1000, quality: 70 }, 9.9, 12.2],
+     ["noise", 700, 700, { format: "png" }, 4.5, 4.5],

@@ -1,0 +1,5 @@
+// med.mjs FILE...: medians by both measures, against the first encoder
+import { readFileSync } from "node:fs"; const { difference } = await import(process.env.HOME + "/.local/share/kotsubu-workers/tools/rate-show.mjs");
+const rows = process.argv.slice(2).flatMap(f => JSON.parse(readFileSync(f))), names = Object.keys(rows[0].points), med = l => { const s = l.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? ((s[s.length >> 1] + s[(s.length - 1) >> 1]) / 2).toFixed(1) : "-"; };
+console.log("median: score / butteraugli".padEnd(26), ["photos", "large", "screens", "drawings"].map(g => `${g} (${rows.filter(r => r.group === g).length})`.padStart(16)).join(""));
+for (const n of names) console.log(n.padEnd(26), ["photos", "large", "screens", "drawings"].map(g => { const s = rows.filter(r => r.group === g); return [p => p.score, p => -p.butter].map(get => med(s.map(r => difference(r.points[process.env.BASE ?? names[0]], r.points[n], get)))).join(" / ").padStart(16); }).join(""));

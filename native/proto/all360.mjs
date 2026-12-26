@@ -1,0 +1,10 @@
+// all360.mjs: h against 0.3.0 at 360 px for all pictures (both halves), at the qualities that both runs have: mean, median and the drawings that grow most
+import { readFileSync, readdirSync } from "node:fs";
+const { difference } = await import(process.env.HOME + "/.local/share/kotsubu-workers/tools/rate-show.mjs");
+const R = process.env.HOME + "/.local/share/kotsubu-workers/reports/gha/", m = l => l.reduce((a, b) => a + b, 0) / l.length, med = l => { const s = l.toSorted((a, b) => a - b); return (s[s.length >> 1] + s[(s.length - 1) >> 1]) / 2; };
+const Q = (process.env.Q ?? "50,60,65,70,75,80,82,85,90,93").split(",").map(Number), rows = new Map();
+for (const d of readdirSync(R).filter(d => /^5b159421-(dense|check|rest)-/.test(d))) for (const o of readdirSync(R + d).filter(o => o.startsWith("out-"))) for (const f of readdirSync(`${R}${d}/${o}`).filter(f => /^(dense|check)-360.*json$/.test(f))) for (const r of JSON.parse(readFileSync(`${R}${d}/${o}/${f}`))) rows.set(r.group + "/" + r.id, r);
+const at = (r, n) => r.points[n].filter(p => Q.includes(p.q));
+for (const g of ["photos", "large", "screens", "drawings"]) { const s = [...rows.values()].filter(r => r.group === g); const line = ["score", "butter"].map(k => { const v = s.map(r => ({ id: r.id, r, d: difference(at(r, "0.3.0"), at(r, "h"), p => k === "score" ? p.score : -p.butter) })).filter(x => Number.isFinite(x.d)); const l = v.map(x => x.d);
+        if (process.env.LIST === g && k === "score") for (const x of v.toSorted((a, b) => b.d - a.d).slice(0, 14)) console.log("  ", x.id, x.r.w + "x" + x.r.h, x.d.toFixed(1) + " %", "bytes Q80", at(x.r, "0.3.0").find(p => p.q === 80).bytes, "->", at(x.r, "h").find(p => p.q === 80).bytes, "score", at(x.r, "0.3.0").map(p => p.score.toFixed(0)).join(" "), "->", at(x.r, "h").map(p => p.score.toFixed(0)).join(" "));
+        return `${k} mean ${m(l).toFixed(1)} median ${med(l).toFixed(1)} (${l.length})`; }); console.log(g, s.length, line.join(" | "), "| total bytes Q80", (100 * (s.reduce((a, r) => a + at(r, "h").find(p => p.q === 80).bytes, 0) / s.reduce((a, r) => a + at(r, "0.3.0").find(p => p.q === 80).bytes, 0) - 1)).toFixed(1) + " %"); }

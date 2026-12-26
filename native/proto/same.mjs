@@ -1,0 +1,3 @@
+// node same.mjs FILE...: which animated and still results of recordings have the same bytes as those of the first package
+import { readFileSync } from "node:fs"; const files = process.argv.slice(2).map(f => JSON.parse(readFileSync(f))), names = files[0].packs.map(p => p.split("/").pop()), rows = files.flatMap(f => f.rows).filter(r => r.group === "recordings");
+for (const moves of [true, false]) { const l = rows.filter(r => r.moves === moves); console.log(moves ? "animated results:" : "still results of recordings:", l.length, names.slice(1).map((n, i) => `${n} same as ${names[0]}: ${l.filter(r => r.same[i + 1] === r.same[0]).length}`).join(", ")); }

@@ -1,0 +1,6 @@
+// node whole-table.mjs FILE...: EPYC machines: for each group and package the change of the sum and the median, and which pictures newly pass 5 ms by more than 0.05
+import { readFileSync } from "node:fs";
+const files = process.argv.slice(2).map(f => JSON.parse(readFileSync(f))).filter(f => f.cpu.includes("EPYC") || process.env.ALL), rows = files.flatMap(f => f.rows), names = files[0].packs.map(p => p.split("/").pop()), median = l => l.sort((a, b) => a - b)[l.length >> 1];
+for (const g of [...new Set(rows.map(r => r.group))]) { const l = rows.filter(r => r.group === g), sum = i => l.reduce((s, r) => s + r.best[i], 0) / l.length, bytes = i => l.reduce((s, r) => s + r.sizes[i], 0);
+    console.log(g, l.length, `${names[0]} ${sum(0).toFixed(3)} ms`); for (let i = 1; i < names.length; i++) { const over = l.filter(r => r.best[0] <= 5 && r.best[i] > 5.05);
+        console.log("   " + names[i].padEnd(12), `+${(sum(i) - sum(0)).toFixed(3)} ms, ${(100 * (sum(i) / sum(0) - 1)).toFixed(1)} %, median ${(100 * (median(l.map(r => r.best[i] / r.best[0])) - 1)).toFixed(1)} %, bytes ${(100 * (bytes(i) / bytes(0) - 1)).toFixed(1)} %`, over.length ? "over 5 ms: " + over.map(r => `${r.id} ${r.best[0].toFixed(2)}->${r.best[i].toFixed(2)}`).join(", ") : ""); } }

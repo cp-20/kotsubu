@@ -1,0 +1,7 @@
+// For each range of the shorter side: how many places more than now (+0; at Q85 h has +1) does each group allow, without being worse than 0.3.0 by more than one standard error in either measure? "-" = not even +0
+import { rows, qs } from "./density-rows.mjs";
+const m = l => l.reduce((a, b) => a + b, 0) / l.length, se = l => { const c = m(l); return Math.sqrt(m(l.map(x => (x - c) ** 2)) / (l.length - 1)); }, limits = [0, 64, 110, 160, 220, 300, 450, 640, Infinity], names = ["+0 places", "+1", "+2", "+3"];
+for (const g of ["photos", "large", "screens", "drawings"]) { console.log("\n" + g.padEnd(16) + "n".padStart(4) + qs.map(q => ("Q" + q).padStart(9)).join("") + "   (score, butteraugli)");
+    limits.slice(0, -1).forEach((low, i) => { const s = rows.filter(r => r.group === g && Math.min(r.w, r.h) >= low && Math.min(r.w, r.h) < limits[i + 1]); if (s.length < 8) return;
+        console.log(`${low}..`.padEnd(16) + String(s.length).padStart(4) + qs.map((_, i) => { const most = test => { let k = -1; for (const n of names) if (test(n)) k++; else break; return k < 0 ? "-" : k; }, base = n => s.map(r => r.points["0.3.0"][i][n]);
+            return `${most(n => { const d = s.map(r => r.points[n][i].score - r.points["0.3.0"][i].score); return m(d) + se(d) >= 0; })} ${most(n => { const d = s.map(r => r.points[n][i].butter - r.points["0.3.0"][i].butter); return m(d) - se(d) <= 0; })}`.padStart(9); }).join("")); }); }

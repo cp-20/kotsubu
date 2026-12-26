@@ -2630,7 +2630,8 @@ const limitedSquares = (a, b) => Sum(zip(a, b.map(y => lowest(y, 8))).map(([x, y
     return limited.mul(limited);
 }));
 
-// The mode with the smallest error, which also has a price for each one. The four lowest bits of these numbers are the mode.
+// The predictions of a small block, and the smallest of their scores: the error with a price for each mode. The four lowest bits
+// of a score are the mode. The encoder estimates what the modes with the smallest ones cost, and takes any of them.
 proof("LOSSY", [[]], function* lossy_submode(execute) {
     const prepare = m => {
         surroundings(m);
