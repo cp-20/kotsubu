@@ -3638,8 +3638,8 @@ proof("RESIZE", [[]], function* resize_same(execute) {
 });
 
 // Which rows differ from the one above, for each 16 pixels. A row can count as different if it isn't, and what was known about
-// the rows before moves down.
-proof("RESIZE", [[1, 16, ""], [2, 7, ""], [3, 18, ""], [4, 16, "all"], [16, 16, ""], [16, 3, ""]], function* resize_differ(execute, n, w, last) {
+// the rows before moves down. Behind the last 16 pixels, each byte is a way of its own, so there are only few of these.
+proof("RESIZE", [[1, 16, ""], [1, 7, ""], [2, 2, ""], [1, 18, ""], [2, 16, "all"], [4, 16, "all"], [16, 16, ""]], function* resize_differ(execute, n, w, last) {
     const stride = 4 * w + 12, chunks = Math.ceil(w / 16);
     const prepare = m => {
         m.rows = [samples(m, "above", ABOVE, w, 32), ...many(n, k => samples(m, `row${k}_`, IN + stride * k, w, 32))];
@@ -3655,10 +3655,10 @@ proof("RESIZE", [[1, 16, ""], [2, 7, ""], [3, 18, ""], [4, 16, "all"], [16, 16, 
             const [low, high] = words.slice(2 * i, 2 * i + 2), [lower, higher] = m.known.slice(2 * i, 2 * i + 2);
             yield [low, Extract(31 + n, n, Concat(higher, lower))];
             yield [Extract(31 - n, 0, high), Extract(31, n, higher)];
-            for (let k = 0; k < n; k++) {
-                const same = And(range(16 * i, Math.min(w, 16 * i + 16)).map(x => m.rows[k][x].eq(m.rows[k + 1][x])));
-                yield Or(same, Extract(32 - n + k, 32 - n + k, high).eq(1));
-            }
+            const differs = many(n, k => Not(And(range(16 * i, Math.min(w, 16 * i + 16)).map(x => m.rows[k][x].eq(m.rows[k + 1][x])))));
+            // If all rows before were new and the last one is, too, nobody looks at those between them.
+            const all = last && n > 2 ? differs[n - 1] : BoolVal(false);
+            for (let k = 0; k < n; k++) yield [Extract(32 - n + k, 32 - n + k, high), If(Or(all, differs[k]), BitVecVal(1, 1), BitVecVal(0, 1))];
         }
     }
 });
@@ -3705,7 +3705,7 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
             const prepare = m => {
                 m.table = pairsOf(m, each, padded(n), false, !clear && !points).slice(0, n);
                 m.scratch(OUT + 4 * n, 4 * upTo(n, 4));
-                m.sums = many(4 * (2 * each + 6), i => m.unknown(`sum${i}`, 16));
+                m.sums = many(4 * (2 * each + 8), i => m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
                 m.down = ZeroExt(23, m.unknown("down", 9));
                 m.across = Sum(m.weights);
@@ -3923,21 +3923,19 @@ function* newPixel(out, alpha, sums, one) {
     }
 }
 
-/** A number times the sum of all weights, in the form that the code has */
-function timesOne(x) {
-    const all = new Weighted([[word(LANCZOS_ONE), signed(x)]], LANCZOS_ONE);
-    all.term = signed(x).shl(14);
-    return all;
-}
-
-// If a new pixel only depends on one line, that has all of the weights.
+// If a new pixel only depends on one line, that has all of the weights. Then the result is the same as for a sum, which
+// resize_sum proves.
 proof("RESIZE", pairs([0, 1], [0, 1, 2, 3]), function* resize_copy(execute, alpha, line) {
     const prepare = m => {
-        m.values = samples(m, "x", IN, GROUP(alpha), 16);
-        return [IN, line, OUT, alpha];
+        samples(m, "x", IN, GROUP(alpha), 16);
+        m.write(ABOVE, many(8, i => i % 4 === line ? LANCZOS_ONE : 0), 16);
+        m.scratch(MORE, 64);
+        return [IN, line, OUT, ABOVE, MORE, alpha];
     };
     for (const m of execute(prepare)) {
-        for (let x = 0; x < 16; x++) yield* newPixel(m.read(OUT + 4 * x, 4), alpha, many(alpha ? 4 : 3, c => timesOne(m.values[inGroup(alpha, x, c, line)])), LANCZOS_ONE);
+        const copy = m.read(OUT, 64), sum = m.read(MORE, 64);
+        // Without any alpha, the colors come from a division by zero until they are cleared.
+        for (const [i, result] of copy.entries()) yield [result, alpha && i % 4 < 3 ? If(sum[i | 3].eq(0), byte(0), sum[i]) : sum[i]];
     }
 });
 

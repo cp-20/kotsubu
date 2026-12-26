@@ -1113,17 +1113,19 @@ resize_wide(const int16_t *wide, const uint32_t *at, uint32_t size, const Pair *
 		wide_strip(wide, at, size, table, first, each, n, out);
 }
 
-/* A strip of a new row from groups of four lines, or from one line of a group */
+/* A strip of a new row from groups of four lines */
 PROVE void
 resize_sum(const int16_t *values, const int16_t *lanes, int groups, uint8_t *line, int alpha)
 {
 	(alpha ? sum_clear : sum_opaque)(values, lanes, groups, line);
 }
 
+/* The same strip from one line of a group, and as a sum where that one has these weights */
 PROVE void
-resize_copy(const int16_t *values, int lane, uint8_t *line, int alpha)
+resize_copy(const int16_t *values, int lane, uint8_t *line, const int16_t *lanes, uint8_t *sum, int alpha)
 {
 	(alpha ? copy_clear : copy_opaque)(values, lane, line);
+	(alpha ? sum_clear : sum_opaque)(values, lanes, 1, sum);
 }
 
 /* Pairs of blocks of n pixels in a row, or in two */

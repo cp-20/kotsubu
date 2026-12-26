@@ -585,7 +585,9 @@ PROMISE(
 		for (int i = 0; i < n; i++)
 		COUNTS(i, n, whole(tails))
 			memcpy(tails[i], rows + row_offset(i, n, stride) + 4 * whole, 4 * rest);
-		(void) row_offset(n - 1, n, sizeof(tails[0]));
+		/* For the proof: n rows are not more than all of `tails`. */
+		(void) line_start(n - 1, MOST_DOTS, sizeof(tails[0]));
+		(void) product(MOST_DOTS, sizeof(tails[0]));
 		opaque &= add_dot_rows(tails[0], sizeof(tails[0]), n, weights, f->sums + 4 * whole, 4, start);
 	}
 	f->total += sum;

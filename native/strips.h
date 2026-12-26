@@ -163,7 +163,9 @@ enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
 #ifdef KNOWS_STRIPS
 anything(any_strip);
 /* No strip ever has more groups than there is room for. */
-#define STRIPS_FIT(s) whichever(any_strip, (s)->count, (s)->strip[any_strip].groups >= 0 && (s)->strip[any_strip].groups <= (s)->room)
+#define STRIPS_FIT(s) whichever(any_strip, (s)->count, GROUPS_FIT(s, 0))
+/* `more` can still be added to strip any_strip. This reads the number only once, which keeps proofs small. */
+#define GROUPS_FIT(s, more) ((uint32_t) (s)->strip[any_strip].groups <= (uint32_t) ((s)->room - (more)))
 #define STRIPS(s) (STRIPS_SELF(s) && STRIPS_BUFFERS(s))
 #define STRIPS_BUFFERS(s) (STRIPS_COLUMNS(s) && STRIPS_ROWS(s) && STRIPS_GROUPS(s) && object((s)->lanes, 16 * (s)->room) && object((s)->last, 4 * (s)->w) && \
 	((s)->block.w > 1 ? (s)->held == NULL && (s)->differ == NULL && (s)->packed == NULL && object((s)->wide, 5 * BLOCK_ROW(s)) : \
