@@ -513,6 +513,10 @@ function groups(checks, z3, part, parts) {
     return z3 || !mine.length ? mine : [mine.flat()];
 }
 
+/** z3 gets what is about calculations with pointers apart from what is about accesses. For read_prefix_code() (vp8l-codes.c), these two take 20 s, but
+ *  more than 400 s together. This doesn't change what a part has, so older results still count. */
+const questions = group => [...Map.groupBy(group, check => check.match(/\.pointer_\w+/)?.[0]).values()];
+
 /** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
  *  program failed, and "large" that it needs more memory. */
 async function prove(proof, { limit = Number(options.limit), memory = most, ask } = {}) {
@@ -643,6 +647,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
         asked = groups(all, "z3" in extra, part, parts);
         if (!asked.length) return definite(true, "no checks");
+        if ("z3" in extra) asked = asked.flatMap(questions);
     }
     const found = [];
     let right = 0;

@@ -239,7 +239,7 @@ int two(int n) PROMISE(needs(1) writes() gives(returned == 2)) { return one(n); 
 });
 
 const next = option => ({ "next.c": `/* Proof: ${option} */
-int next(int *n) PROMISE(needs(object(n, 4) && *n == 0) writes(*n) gives(returned == 1)) { return ++*n; }
+int next(int *n, int i) PROMISE(needs(object(n, 8) && i == 1 && n[1] == 0) writes(n[1]) gives(returned == 1)) { return ++*(n + i); }
 ` });
 
 test("the parts of a proof share its checks, even if there are more parts than checks", cbmc, t => {
