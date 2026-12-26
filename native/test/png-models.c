@@ -132,6 +132,44 @@ plain_gains(const Costs *c, const uint8_t *p, int *gains)
 	}
 }
 
+/* The shared multiplier gives the integer part of each division, also of those without a
+ * rest, where rounding it down would give one less. */
+static void
+check_multiplier(void)
+{
+	const uint32_t factor = 1 + some(200), part = 1 + some(DEFLATE_ROOM / factor), sum = factor * part;
+	const uint32_t total = some(2) ? part * (1 + some((1 << 24) / part)) : 1 + some(1 << 24);
+	const uint64_t scale = multiplier(total, sum);
+	for (uint32_t n = 0; n <= sum; n += some(2) ? factor : 1 + some(sum / 8 + 1))
+		if ((n * scale >> 31) != (uint64_t) n * total / sum)
+			fail("multiplier: another quotient for %u * %u / %u", n, total, sum);
+}
+
+/* The expected uses have the same integer parts as with separate divisions,
+ * including when one sample stands for several bytes. */
+static void
+check_expected(const uint8_t *window)
+{
+	const uint32_t n = some(3) ? 1 + some(DEFLATE_ROOM) : DEFLATE_ROOM, sum = n + 1;
+	uint32_t counts[LITERALS] = { 0 }, total = 0, usual = 0, literals[LITERALS];
+	Uses u;
+	count_bytes(counts, window, n, 8);
+	expect_rows(&u, counts, sum);
+	for (int i = 0; i < LITERALS; i++) {
+		total += counts[i];
+		if (u.literals[i] != (uint64_t) counts[i] * (16 * EXPECTED) / sum + 1)
+			fail("expect_rows: a different count for %d in %u bytes", i, n);
+		literals[i] = u.literals[i] + 16 * counts[i];
+		usual += literals[i];
+	}
+	if (total != n)
+		fail("count_bytes: %u instead of %u", total, n);
+	expect_new(literals, counts, sum);
+	for (int i = 0; i < LITERALS; i++)
+		if (literals[i] != (u.literals[i] + 16 * counts[i] + (uint64_t) counts[i] * usual / sum) / 2)
+			fail("expect_new: a different count for %d in %u bytes", i, n);
+}
+
 static void
 check_costs(const uint8_t *window)
 {
@@ -560,6 +598,8 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		draw_bytes(d->window, WINDOW + BEHIND);
 		check_lengths(d->window);
+		check_multiplier();
+		check_expected(d->window);
 		check_costs(d->window);
 		check_tables(d, tables);
 		check_scan(d, marks);
