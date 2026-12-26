@@ -27,7 +27,9 @@ random_kind(const uint8_t *file, size_t size)
 	t.bits = 1 << some(6);
 	if (kind == 4)
 		t.bits = 8 << some(2);
-	else if (kind >= 2 && t.bits > 8)
+	else if (kind == 3 && t.bits > 16)
+		t.bits = 16;
+	else if (kind == 2 && t.bits > 8)
 		t.bits = 8;
 	t.real = t.bits == 32;
 	t.predictor = !some(3) ? 1 : t.real && some(2) ? 3 : 2;
@@ -99,11 +101,20 @@ is_level(const Tiff *t, uint32_t v, int level)
 
 /* ---- Pixels ---- */
 
+static uint16_t
+sample_word(const uint8_t *s, int i)
+{
+	uint16_t word;
+	memcpy(&word, s + 2 * i, 2);
+	return word;
+}
+
 /* The color of a pixel: red, green, blue and alpha */
 static void
 exact_color(const Tiff *t, const uint8_t *s, int color[4])
 {
 	const int count = 1 << (t->bits < 8 ? t->bits : 8);
+	const int inks = t->colors == TIFF_CMYK && t->bits == 16;
 	for (int k = 0; k < 3; k++)
 		switch (t->colors) {
 		case TIFF_GRAY:
@@ -113,13 +124,15 @@ exact_color(const Tiff *t, const uint8_t *s, int color[4])
 			color[k] = s[0] >= count ? 0 : lround(number(t, t->file + 2 * (k * count + s[0]), 2) * 255. / 65535);
 			break;
 		case TIFF_CMYK:
-			color[k] = lround((255 - s[k]) * (255 - s[3]) / 255.);
+			color[k] = inks ? lround(255. * (1 - sample_word(s, k) / 65535.) * (1 - sample_word(s, 3) / 65535.)) :
+				lround((255 - s[k]) * (255 - s[3]) / 255.);
 			break;
 		default:
 			color[k] = s[k];
 		}
 	const int scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
-	const int a = color[3] = t->alpha ? s[t->channels + t->skip] * scale : 255;
+	const int at = t->channels + t->skip;
+	const int a = color[3] = !t->alpha ? 255 : inks ? lround(sample_word(s, at) / 257.) : s[at] * scale;
 	if (t->alpha == TIFF_ASSOCIATED && a)
 		for (int k = 0; k < 3; k++)
 			color[k] = fmin(lround(color[k] * 255. / a), 255);
@@ -135,7 +148,8 @@ check_pixels(const Tiff *t, const uint8_t *samples)
 	tiff_pixels(p, samples, out, t->part_w);
 	for (int x = 0; x < t->part_w; x++) {
 		int color[4];
-		exact_color(t, samples + t->samples * x, color);
+		const int bytes = t->colors == TIFF_CMYK && t->bits == 16 ? 2 : 1;
+		exact_color(t, samples + bytes * t->samples * x, color);
 		const uint8_t *const o = out + 4 * x;
 		if (o[2] != color[0] || o[1] != color[1] || o[0] != color[2] || o[3] != color[3]) {
 			fail("%d %d %d %d instead of %d %d %d %d at %d: %s", o[2], o[1], o[0], o[3], color[0], color[1], color[2], color[3], x, describe(t));
@@ -177,7 +191,7 @@ check_row(const Tiff *t)
 	fill(t, raw, row + TIFF_SLACK);
 	exact_numbers(t, raw, v, count);
 	const uint8_t *const samples = tiff_samples(t, raw, line);
-	const int wide = t->colors == TIFF_LAB && t->bits == 16;
+	const int wide = (t->colors == TIFF_LAB || t->colors == TIFF_CMYK) && t->bits == 16;
 	for (int i = 0; i < count; i++) {
 		uint16_t word = samples[i];
 		if (wide)

@@ -204,8 +204,8 @@ These kinds of files are not supported:
   factors that don't divide the largest one in their direction, like 3, 2 and 1.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
-  floating-point numbers of 16 or 64 bits, with 16-bit CMYK, or with ZSTD, LZMA,
-  LERC or JBIG compression.
+  floating-point numbers of 16 or 64 bits, or with ZSTD, LZMA, LERC or JBIG
+  compression.
 - BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
   or PNG data.
 - HEIF with other codecs than HEVC and AV1.

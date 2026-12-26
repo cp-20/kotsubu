@@ -433,12 +433,19 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 		uint8_t *const out = row + 4 * x;
 		const size_t at = line_start(x, count, step);
 		if (p->wide) {
-			uint16_t v[3];
+			uint16_t v[4] = { 0 };
 			memcpy(v, in + 2 * at, 6);
-			if (p->colors == TIFF_RGB)
-				ranged_pixel(p, out, v[0], v[1], v[2], 0);
-			else
+			if (p->colors == TIFF_CMYK)
+				memcpy(v + 3, in + 2 * at + 6, 2);
+			if (p->colors == TIFF_LAB)
 				lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
+			else if (p->ranged)
+				ranged_pixel(p, out, v[0], v[1], v[2], v[3]);
+			else {
+				/* Round once, after both the colored ink and black have absorbed light. */
+				const double left = (65535 - v[3]) * (255.0 / (65535.0 * 65535.0));
+				put_pixel(out, left * (65535 - v[0]) + 0.5, left * (65535 - v[1]) + 0.5, left * (65535 - v[2]) + 0.5);
+			}
 			if (p->alpha) {
 				uint16_t a;
 				memcpy(&a, in + 2 * (at + p->alpha), 2);
@@ -489,7 +496,7 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_YCC)
 		ycc_row(p, samples, out, count);
-	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged) {
+	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged && !p->wide) {
 		few_samples(count, 4);
 		cmyk_row(samples, out, count);
 	}

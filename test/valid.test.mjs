@@ -312,6 +312,7 @@ const files = {
     "a strip": strip(colors),
     "a tile": tiff({ ...size, 277: 3, 322: 64, 323: 48, 324: 8, 325: tile.length }, tile),
     "16 bits": strip(pairs(colors), { 258: 16 }),
+    "16 bits per ink": strip(pairs(pixels.map((x, i) => i % 4 === 3 ? 0 : 255 - x)), { 258: 16, 262: 5, 277: 4 }),
     "a plane with 16 bits for each color": strip(Buffer.concat(planes), { 258: 16, 284: 2,
         273: [0, 1, 2].map(i => 8 + 4800 * i), 279: Array(3).fill(4800) }),
     "a fourth number that is not transparency": strip(pixels, { 277: 4, 338: 0 }),
@@ -426,7 +427,7 @@ test("unsupported files are not called damaged or too large", async () => {
     const data = Buffer.alloc(8 * 2400);
     for (const more of [
         { 258: 12, 262: 1, 277: 1 }, { 258: 32, 262: 1, 277: 1 }, { 258: 16, 262: 1, 277: 1, 339: 2 }, { 258: 16, 262: 1, 277: 1, 339: 3 },
-        { 258: 16, 262: 5, 277: 4 }, { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
+        { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
     ]) for (const size of [{}, { 256: 9000, 257: 9000 }])
         await assert.rejects(convert(strip(data, { ...more, ...size })), code("UNSUPPORTED_FORMAT"), JSON.stringify({ ...more, ...size }));
     await assert.rejects(convert(flatJpeg(60, 40, { sampling: [[3, 1], [2, 1], [1, 1]] })), code("UNSUPPORTED_FORMAT"));

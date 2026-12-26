@@ -20,7 +20,8 @@ export function tiff(chunks, tags, big, prefix = Buffer.alloc(0), suffix = Buffe
     short(table, fields.length, 0);
     fields.forEach(([key, value], i) => {
         const tag = +key, at = 2 + 12 * i, values = [value].flat();
-        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 292, 293, 324, 325, 513, 514, 520].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
+        const small = tag === 336 && big && values.every(v => v <= 255);
+        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 292, 293, 324, 325, 513, 514, 520].includes(tag) ? 4 : small ? 1 : 3;
         const size = type === 3 ? 2 : 4, data = type === 1 ? Buffer.from(values) : Buffer.alloc(size * values.length);
         if (type !== 1) values.forEach((v, j) => (size === 2 ? short : long)(data, v, j * size));
         short(table, tag, at);
@@ -230,10 +231,11 @@ export function yccPlanes({ between, some, noise }, across, down, tiled, compres
 
 // Inks have 0% and 100% endpoints (section 16). RGB has a black and white code for each channel (section 20).
 export function ranges({ between, some }, ink, bits, separate, jpeg, planar) {
-    const count = ink ? 4 : 3, endpoints = bits === 16 ? [24576, 24612] : ink ? [64, 214] : [16, 235];
+    const count = ink ? 4 : 3, endpoints = separate === null ? [0, 65535] : bits === 16 ? [24576, 24612] : ink ? [64, 214] : [16, 235];
     const pairs = many(count, j => separate ? [endpoints[0] + j, endpoints[1] - j] : endpoints);
     if (ink && separate) pairs[2].reverse();
-    const tags = ink ? { 262: 5, 332: 1, 336: separate ? pairs.flat() : endpoints } : { 262: 2, 532: pairs.flat().flatMap(v => [v, 1]) };
+    const tags = ink ? { 262: 5, 332: 1, ...separate !== null && { 336: separate ? pairs.flat() : endpoints } } :
+        { 262: 2, 532: pairs.flat().flatMap(v => [v, 1]) };
     const values = many(4, i => pairs.map(([low, high]) => i === 0 ? low : i === 1 ? high : between(Math.min(low, high), Math.max(low, high))));
     const { pixels, ...picture } = squares(values, tags, jpeg, some(2), bits, planar);
     const known = pixels.map(samples => {

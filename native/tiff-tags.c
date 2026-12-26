@@ -391,6 +391,8 @@ check_depth(const Tiff *t)
 		return 0;
 	case TIFF_LAB:
 		return !t->real && t->bits >= 8 ? 0 : 415;
+	case TIFF_CMYK:
+		return t->bits <= 16 ? 0 : 415;
 	case TIFF_LIGHTNESS:
 	case TIFF_YCC:
 		return t->bits == 8 && !t->real ? 0 : 415;

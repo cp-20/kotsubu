@@ -107,4 +107,6 @@ await compare("fax images with uncompressed runs", faxes, { libtiff: () => progr
 const old = [1, 3].flatMap(n => [false, true].flatMap(complete => [0, between(1, 7)].flatMap(
     shift => many(7, i => oldLossless(random, n, i + 1, shift, complete)))));
 await compare("lossless JPEG files in TIFF 6.0", old, { libtiff: () => programs.libtiff(old.map(({ modern }) => modern)) });
+const inks = [null, false, true].flatMap(separate => many(8, i => ranges(random, true, 16, separate, false, i % 2)));
+await compare("16-bit CMYK files", inks);
 finish();

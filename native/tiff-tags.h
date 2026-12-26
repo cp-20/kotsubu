@@ -171,7 +171,7 @@ tiff_used(const Tiff *t)
 #define TIFF_RGB_RANGE(t) ((t)->colors == TIFF_RGB && !(t)->jpeg_ycc && (t)->black_white.count >= 6)
 #define TIFF_RANGED(t) (TIFF_RGB_RANGE(t) || ((t)->colors == TIFF_CMYK && (t)->black_white.count >= 2))
 /* Keep all bits until the color conversion. Two reference levels can be less than one byte value apart. */
-#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || TIFF_RGB_RANGE(t)))
+#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || (t)->colors == TIFF_CMYK || TIFF_RGB_RANGE(t)))
 /* The samples of a pixel in a strip or tile */
 static inline int
 tiff_step(const Tiff *t)
