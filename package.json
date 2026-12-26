@@ -62,7 +62,7 @@
     "prepack": "node scripts/assemble.mjs --check",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:native": "bash scripts/one-cpu.sh bash scripts/test-native.sh && npm run test:memory",
-    "test:memory": "node --test native/proofs/memory/slice.test.mjs && node native/proofs/memory/prove.mjs --missing && node native/proofs/memory/prove.mjs",
+    "test:memory": "node --test native/proofs/memory/slice.test.mjs && node native/proofs/memory/prove.mjs --missing && node native/proofs/memory/lean.mjs && node native/proofs/memory/prove.mjs",
     "test:formats": "bash native/test/readers/run.sh",
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",

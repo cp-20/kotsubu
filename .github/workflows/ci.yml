@@ -140,6 +140,7 @@ jobs:
       - run: |
           node --test native/proofs/memory/slice.test.mjs
           node native/proofs/memory/prove.mjs --missing
+          node native/proofs/memory/lean.mjs
         if: ${{ matrix.part == 1 }}
       # Without any results from before, this takes up to an hour. If a proof fails or the time is over, the next run doesn't repeat the other ones.
       - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/8
