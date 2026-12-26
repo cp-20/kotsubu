@@ -81,7 +81,7 @@ export default {
 
 どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.84MiB、`kotsubu` が約4.07MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.10MiB、`kotsubu` が約3.33MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
@@ -91,7 +91,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときのCPU時間です。約80万画素の写真のCPU時間は、ローカルのworkerdで4.5ms、wasm-image-optimization 2.0.15では49msです。10ms以内に収まるのは、この写真の98%、スクリーンショットの95%、SVGの図形の98%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えることがあります。
+点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときのCPU時間です。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。10ms以内に収まるのは、この写真の100%、スクリーンショットの98%、SVGの図形の98%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えることがあります。Cloudflareでは、一部のリクエストが手元より長くかかることもあります。どんな画像が収まるか、収まらない画像をどうするかは、[こちら](docs/limits.md) (英語) にまとめています。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間を、サイズ、画質、メモリ使用量と一緒に見られます。手元の画像にかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 

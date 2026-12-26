@@ -1,5 +1,104 @@
 # Changelog
 
+## 0.3.0
+
+Kotsubu now reads and writes everything but AVIF and HEIC with its own code,
+which was made for Workers. This is the median CPU time for a WebP picture with
+a width of 360 pixels, measured with 643 public pictures on one core of a server
+(AMD EPYC 7763):
+
+| Source | 0.2.0 | 0.3.0 |
+| --- | --- | --- |
+| Photos as JPEG, about 0.8 megapixels | 4.9 ms | 3.6 ms |
+| Large photos as JPEG, up to 14 megapixels | 12 ms | 7.4 ms |
+| Photos as WebP | 15 ms | 7.4 ms |
+| Screenshots as PNG | 2.3 ms | 1.7 ms |
+| Screenshots as WebP | 5.0 ms | 3.0 ms |
+| Drawings as SVG | 3.1 ms | 1.4 ms |
+| Animations as GIF | 13 ms | 5.8 ms |
+
+[A new page](docs/limits.md) tells which pictures fit into the 10 ms of Workers
+Free, and what to do with the others.
+
+### Faster
+
+- Large JPEG files are read at up to four places at once. A large reduction leaves
+  out what it doesn't need.
+- WebP files, both lossy and lossless, have new readers and writers. A smaller
+  lossy file is made from the decoded brightness and colors, without a detour to
+  RGB.
+- Animations only draw, resize and encode what changes from frame to frame. Their
+  files are smaller, too.
+- PNG and TIFF files, large drawings, and results as JPEG and PNG.
+- `warmUp()` also prepares the readers for WebP, for large files, and for small
+  icons with few colors.
+- A Worker needs 3.3 MiB for the package instead of 6.9, and 1.1 MiB instead of
+  1.9 for `kotsubu/lite`.
+
+### Added
+
+- JPEG files with arithmetic coding, 12 bits for each sample or lossless Huffman
+  codes convert up to 52,428,800 pixels, like all others. This was only certain
+  up to two megapixels.
+- These valid files were refused, or shown in another way than by browsers:
+  - JPEG with extra bytes in front of a marker, with unusual versions or tables,
+    or with a new quantization table between two scans.
+  - PNG with an unusual color profile, `gAMA` next to `sRGB`, or EXIF data
+    behind the end, and animated PNG with a single frame of more than two
+    megapixels.
+  - GIF with empty images, with a transparent hole where an image is removed, or
+    with unknown bytes behind the last image.
+  - WebP with metadata in front of the header.
+  - BMP with a short color table, or with high bits in its masks.
+  - TIFF whose colors belong to two rows, with differences of samples of 1, 2 or
+    4 bits, with more than 4,096 fields, with unused samples in front of the
+    opacity, or with unusual YCbCr coefficients in JPEG data.
+  - AVIF whose transparency has another size than its colors.
+
+### Fixed
+
+- Animations whose first picture has very many details could end with
+  `CODEC_ERROR`.
+- A conversion that needs the way with less memory could fail if another one
+  ended at the same time.
+- `metadata()` gives the size of SVG files that are too large to draw.
+- An optimized SVG has no animations any more, as documented.
+- SVG files looked wrong in rare cases: with a `viewBox` without a size, very
+  small arcs, `:root`, a link to a gradient without colors, sizes such as
+  `medium`, CSS words and units in capital letters, or escaped brackets in a
+  selector. Files with hidden text in other alphabets were refused.
+- Colors were wrong in these results: small ones of JPEG and WebP files with odd
+  sizes, where one color sample could be missing; PNG files with 16 bits and
+  `gAMA`, or with `gAMA` and a color profile over 256 KiB; and next to
+  transparent pixels, where the colors of invisible pixels came through as thin
+  lines.
+- Some HEIC files had wrong colors: those with 4:4:4 and very low quality, 4:2:2
+  that are turned, gray or RGB samples in video range, and colors that are
+  multiplied by their transparency.
+- AVIF animations that say how they have to be turned or mirrored were shown as
+  they are stored.
+- SVG and TIFF files that were made for this could keep a CPU busy for minutes.
+  They are refused now, some of them after a few seconds.
+- AVIF animations contained the time of the conversion. Now the same input
+  always gives the same file.
+- The package has all files that are needed to [build the HEIC module
+  again](docs/relink.md). Some were missing.
+
+### Changed
+
+- Damaged files can give a picture that looks wrong where they gave an error
+  before. For example, the checksums in PNG files aren't checked. Nothing of
+  another picture is ever in a result.
+- Lossless WebP files with thousands of groups of prefix codes can be refused.
+  No encoder that we know writes them. See [the
+  limits](docs/api.md#resource-bounds).
+- Pixels differ slightly from 0.2.0. Every kind of result now follows [a
+  definition of what is right](docs/correctness.md#a-correct-result).
+- [More is proven](docs/correctness.md), above all that no file can make the
+  common module read or write outside of its data, or run forever.
+- resvg, libwebp, libjpeg-turbo, libpng, libtiff and zlib-ng are no longer part
+  of the package. The tests still compare with them.
+
 ## 0.2.0
 
 Conversions take less CPU time, so more of them fit into the 10 ms of Workers

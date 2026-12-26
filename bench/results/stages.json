@@ -1,50 +1,50 @@
 {
  "photos": {
-  "read": 0.58,
-  "reduce": 0.106,
-  "write": 0.287,
-  "rest": 0.027
+  "read": 0.601,
+  "reduce": 0.101,
+  "write": 0.281,
+  "rest": 0.017
  },
  "large": {
-  "read": 0.8,
-  "reduce": 0.052,
-  "write": 0.117,
-  "rest": 0.031
+  "read": 0.797,
+  "reduce": 0.058,
+  "write": 0.121,
+  "rest": 0.024
  },
  "photos-webp": {
-  "read": 0.002,
-  "reduce": 0.195,
-  "write": 0.099,
-  "rest": 0.704
+  "read": 0.774,
+  "reduce": 0.105,
+  "write": 0.113,
+  "rest": 0.009
  },
  "photos-avif": {
-  "read": 0.933,
-  "reduce": 0.023,
-  "write": 0.008,
-  "rest": 0.036
+  "read": 0.922,
+  "reduce": 0.02,
+  "write": 0.007,
+  "rest": 0.05
  },
  "screens": {
-  "read": 0.542,
-  "reduce": 0.248,
-  "write": 0.182,
-  "rest": 0.028
+  "read": 0.586,
+  "reduce": 0.224,
+  "write": 0.176,
+  "rest": 0.014
  },
  "screens-webp": {
-  "read": 0.001,
-  "reduce": 0.391,
-  "write": 0.074,
-  "rest": 0.533
+  "read": 0.489,
+  "reduce": 0.359,
+  "write": 0.119,
+  "rest": 0.033
  },
  "drawings": {
-  "read": 0.658,
-  "reduce": 0.003,
-  "write": 0.282,
-  "rest": 0.057
+  "read": 0.694,
+  "reduce": 0.002,
+  "write": 0.281,
+  "rest": 0.022
  },
  "recordings": {
-  "read": 0.519,
-  "reduce": 0.011,
-  "write": 0.458,
-  "rest": 0.013
+  "read": 0.323,
+  "reduce": 0.213,
+  "write": 0.453,
+  "rest": 0.012
  }
 }
