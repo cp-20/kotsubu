@@ -1086,6 +1086,12 @@ resize_widen(const uint8_t *row, int16_t *out, int w, int alpha)
 	widen(row, out, w, alpha);
 }
 
+PROVE void
+resize_start(int16_t *sums, int n, int alpha)
+{
+	start_sums(sums, n, alpha);
+}
+
 /* Pairs of pixels from four rows. look: also return whether all of them are opaque. */
 PROVE int
 resize_pack(const uint8_t *rows, const uint32_t *at, int pairs, int w, uint8_t *out, int look)

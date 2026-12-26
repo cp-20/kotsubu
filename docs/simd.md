@@ -4,11 +4,11 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-566 functions of Kotsubu use SIMD instructions.
+584 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 398 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 416 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 134 | The same |
 | [Only copies](#only-copies) | 18 | The same |
 | [Only a choice](#only-a-choice) | 16 | A larger file, or more time |
@@ -27,6 +27,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [bmp.c](../native/bmp.c): `paint_four`, `read_row` | `bmp_row` |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
+| [finish.h](../native/finish.h): `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden` | `resize_finish`, `resize_areas`, `resize_half`, `resize_sum`, `resize_copy` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `distances`, `fours`, `looks_same`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors_group`, `draw_colors`, `draw_group`, `restore_group`, `draw_index_group`, `all_equal`, `draw_four_groups`, `draw_indices`, `draw_index_ends`, `restore_index_group`, `clear_some`, `clear_span`, `same_colors`, `write_colors` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
 | [jpeg-bits.h](../native/jpeg-bits.h): `code_length`, `copy_group` | `jpeg_code_length`, `jpeg_changes`, `jpeg_bytes` |
@@ -41,9 +42,10 @@ takes for granted about the inputs, and which code makes sure of that.
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
 | [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `chained_row`, `unfiltered_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
-| [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `column_of_pairs`, `lanczos_pairs`, `lanczos_rows`, `note_changes`, `same_sixteen`, `add_source_rows` | `resize_finish`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_reuse`, `resize_blocks`, `resize_columns`, `resize_place`, `resize_same` |
+| [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `seen_color`, `video_of`, `sum_lanes`, `is_beyond`, `pixels_look_same`, `update_group`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
+| [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |
 | [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `add_over`, `levels`, `paint_four`, `paint_rest`, `paint_row`, `next_change`, `last_change`, `clip_run`, `divide`, `make_straight`, `make_multiplied` | `svg_row`, `svg_over`, `svg_clipped`, `svg_multiplied`, `svg_change`, `svg_straight` |
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of` | `tiff_codes` |

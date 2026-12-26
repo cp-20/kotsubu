@@ -372,8 +372,8 @@ dot_rows(const uint8_t *rows, size_t stride, int count, const int16_t *weights, 
 }
 
 /* The same as a function for each number of rows. Returns whether all pixels are opaque. */
-#define DOT_ROWS(n) STEP int \
-dot_rows_##n(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int16_t *sums, int w, int start) \
+#define DOT_ROWS(name, n) STEP int \
+name(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int16_t *sums, int w, int start) \
 PROMISE( \
 	needs(w >= 0 && w <= MOST_SAMPLES && w % 4 == 0 && count >= 1 && count <= n) \
 	needs(SOURCE_ROWS(rows, stride, count, w) && object(weights, MOST_DOTS * sizeof(*weights)) && object(sums, 8 * w)) \
@@ -384,10 +384,10 @@ PROMISE( \
 	const vec all = start ? dot_rows(rows, stride, count, weights, n, sums, w, 1) : dot_rows(rows, stride, count, weights, n, sums, w, 0); \
 	return wasm_i32x4_all_true(wasm_u32x4_ge(all, SPLAT32(0xff000000))); \
 }
-DOT_ROWS(2)
-DOT_ROWS(4)
-DOT_ROWS(6)
-DOT_ROWS(8)
+DOT_ROWS(dot_rows_2, 2)
+DOT_ROWS(dot_rows_4, 4)
+DOT_ROWS(dot_rows_6, 6)
+DOT_ROWS(dot_rows_8, 8)
 
 /* A row with some translucent pixels. It adds color * alpha / 255, so many times. */
 INLINE void

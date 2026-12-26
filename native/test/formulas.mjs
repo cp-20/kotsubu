@@ -3747,6 +3747,17 @@ proof("RESIZE", [[0], [1]], function* resize_widen(execute, alpha) {
     }
 });
 
+// Sums of blocks begin with nothing, which is -32768 with alpha.
+proof("RESIZE", [[0], [1]], function* resize_start(execute, alpha) {
+    for (const n of [0, 8, 24]) {
+        const prepare = m => {
+            m.scratch(OUT, 2 * n);
+            return [OUT, n, alpha];
+        };
+        for (const m of execute(prepare)) yield* m.read(OUT, n, 16).map(x => [x, alpha ? TOP : 0]);
+    }
+});
+
 /** How many bits the sums of blocks with these sides have more than a pixel, and the sum of the weights for columns, see
  * resize_block() */
 function blockOf(w, h) {
