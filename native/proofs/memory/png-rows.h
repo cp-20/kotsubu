@@ -1,0 +1,449 @@
+/* Checks on the calls made by png-reader.c. The macros take their actual
+ * arguments once and pass the checked values to the original function.
+ * PngStream and PngWindow describe the cursor. PngRing and PngRepeat
+ * describe the lifetime of a slot. PngPut and PngStore give its eventual
+ * place. The fields below have the order of Spec/PngPixels.lean. */
+#pragma once
+
+typedef struct {
+	unsigned row, column, down, right;
+} PngPass;
+
+static PngPass
+png_pass(int number)
+{
+	switch (number) {
+	case 0: return (PngPass) { 0, 0, 8, 8 };
+	case 1: return (PngPass) { 0, 4, 8, 8 };
+	case 2: return (PngPass) { 4, 0, 8, 4 };
+	case 3: return (PngPass) { 0, 2, 4, 4 };
+	case 4: return (PngPass) { 2, 0, 4, 2 };
+	case 5: return (PngPass) { 0, 1, 2, 2 };
+	default: return (PngPass) { 1, 0, 2, 1 };
+	}
+}
+
+/* The first and last passes need not both have pixels. */
+#define PNG_COUNT(total, first, step) (((total) + (step) - 1 - (first)) / (step))
+#define PNG_ACROSS(r, p) PNG_COUNT((r)->full_w, (p).column, (p).right)
+#define PNG_DOWN(r, p) PNG_COUNT((r)->full_h, (p).row, (p).down)
+#define PNG_PASS_FITS(r, p, w_, h_) ((w_) == PNG_ACROSS(r, p) && (h_) == PNG_DOWN(r, p))
+#define PNG_BEGIN(reader, width, height) do { \
+	PngReader *const r_ = (reader); \
+	const PngPass p_ = png_pass(r->pass); \
+	const int w_ = (width), h_ = (height); \
+	__CPROVER_assert(r_ == r && PNG_PASS_FITS(r, p_, w_, h_), "the new pass has the right width and height"); \
+	begin_rows(r_, w_, h_); \
+	begun++; \
+} while (0)
+
+/* The two lines of samples use the current stride. It can change between
+ * passes, so the reader clears the line at its new address. */
+anything(png_byte);
+#define PNG_LINE(r, n) ((r)->lines + ((n) % 2) * ((r)->stride + SLACK))
+#define PNG_CLEAR(r) (!(r)->lines || whichever(png_byte, (int) (r)->stride - 1, PNG_LINE(r, (r)->newest)[png_byte] == 0))
+#define PNG_SAME(a, b, n) whichever(png_byte, (int) (n), (a)[png_byte] == (b)[png_byte])
+#define PNG_REPEAT(r, p) ((r)->y && (r)->depth != 16 && (r)->again < PNG_AGAIN && \
+	((p)[0] == 2 ? PNG_SAME((p) + 1, (r)->zeros, (r)->stride - 1) : \
+	(p)[0] <= 1 && (r)->row >= (r)->stride && PNG_SAME(p, (p) - (r)->stride, (r)->stride)))
+
+#define PNG_SAMPLED_LINES() __CPROVER_assert(above == PNG_LINE(r, r->newest) && \
+	out == PNG_LINE(r, r->newest + 1), "the saved samples and their other line")
+#define PNG_COLOR_LINE(reader, which) ({ \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = samples(r_, (which)); \
+	__CPROVER_assert(r_ == r && p_ == PNG_LINE(r, r->newest + 1), "colors come from the line just restored"); \
+	p_; \
+})
+#define PNG_PREDICT(call, wide, reader, data, kind) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data); \
+	const int k_ = (kind); \
+	__CPROVER_assert(r_ == r && p_ == in && (wide) == (r->step > 1) && \
+		k_ == (filter == 1 || filter == 3 ? filter : 4), "the predictor for this filter and these samples"); \
+	call(r_, p_, k_); \
+} while (0)
+#define PNG_LOOK_UP(reader, dst, bits, small) do { \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dst); \
+	const int bits_ = (bits), few_ = (small); \
+	__CPROVER_assert(r_ == r && dst_ == out && bits_ == r->depth && few_ == (bits_ < 8 || r->entries <= 16), \
+		"the lookup for this palette and this row"); \
+	look_up_row(r_, dst_, bits_, few_); \
+} while (0)
+
+/* With two direct rows, the second output can be the previous input.
+ * Ring.overlap proves that this is the only reuse. Check all loads from
+ * that row and both stores in order, including the read ahead. */
+#define PNG_UNDO(expected_, reader, data, up, first, other, k) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const a_ = (first), *const b_ = (other); \
+	const int kind_ = (k); \
+	__CPROVER_assert(r_ == r && p_ == row && up_ == above && a_ == a && b_ == b && kind_ == (expected_), \
+		"keep the two outputs, predictor input, payload and filter in their roles"); \
+	undo_two_rows(r_, p_, up_, a_, b_, kind_); \
+} while (0)
+#define PNG_CHAIN(reader, data, up, dest, k) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const dst_ = (dest); \
+	const int kind_ = (k); \
+	__CPROVER_assert(r_ == r && p_ == row && up_ == above && dst_ == out && \
+		kind_ == (filter == 4 ? 4 : 3), "keep the inputs of the chained predictor"); \
+	chained_row(r_, p_, up_, dst_, kind_); \
+} while (0)
+#define PNG_LOOK(p) ({ \
+	const uint8_t *const p_ = (p); \
+	if (together(p_, above)) { \
+		__CPROVER_assert(ahead <= bytes && p_ == above + ahead && ahead >= stored, "the next unread pixel above"); \
+		ahead += 4; \
+	} \
+	load_pixel(p_); \
+})
+#define PNG_STORE_PAIR(dst, v, lane) do { \
+	uint8_t *const dest_ = (dst); \
+	const int part_ = (lane); \
+	__CPROVER_assert(ahead == stored + 8 && (second_out ? dest_ == b + stored && part_ == 3 : \
+		dest_ == a + stored && part_ == 0), "read ahead before the two stores"); \
+	wasm_v128_store32_lane(dest_, (v), part_); \
+	if (second_out) stored += 4; \
+	second_out = !second_out; \
+} while (0)
+/* 16 pixels that are the same as those above. The second output can be the row
+ * above itself. Then its copy changes nothing, so the last pixel that both rows
+ * have now can still be read there. */
+#define PNG_LOOK_AHEAD(l, c, up, k, two) ({ \
+	const uint8_t *const up_ = (up); \
+	__CPROVER_assert(up_ == above + ahead && ahead + 64 <= bytes, "the next unread pixels above"); \
+	predicts_above((l), (c), up_, (k), (two)); \
+})
+#define PNG_COPY_PAIR(dst, src, n) do { \
+	uint8_t *const dest_ = (dst); \
+	const uint8_t *const from_ = (src); \
+	__CPROVER_assert((n) == 64 && ahead == stored + 4 && from_ == above + stored && dest_ == (second_out ? b : a) + stored, \
+		"copy the next pixels above to both rows"); \
+	memmove(dest_, from_, 64); \
+	if (second_out) { \
+		stored += 64; \
+		copied = ahead = stored; \
+	} \
+	second_out = !second_out; \
+} while (0)
+#define PNG_LOOK_BACK(p, v, lane) ({ \
+	const uint8_t *const last_ = (p); \
+	__CPROVER_assert(!together(last_, above) || (copied == stored && last_ == above + stored - 4), "the last pixel of a copy"); \
+	wasm_v128_load32_lane(last_, (v), (lane)); \
+})
+
+/* Arguments at the boundary of the row proofs. The value of each actual
+ * argument is checked once and then passed on. The filter and payload
+ * come from the same position as in Places.emit, once or twice. */
+static unsigned
+png_next_slot(const PngReader *r)
+{
+	if (r->waiting)
+		return r->newest + 1;
+	return r->direct ? (r->newest == 0) : 1 - r->newest % 2;
+}
+
+#define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
+#define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last))
+
+#define PNG_DIRECT_ARGS(reader, data, up, dest) \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && r->direct && !decoded && p_ == raw + 1 && dst_ == target && \
+		up_ == (r->y ? PNG_PIXEL_AT(r, r->newest) : r->zeros), "the next payload, its row above and its slot")
+#define PNG_ONE(reader, data, up, dest, kind) do { \
+	PNG_DIRECT_ARGS(reader, data, up, dest); \
+	const int k_ = (kind); \
+	__CPROVER_assert(k_ == raw[0], "the filter just before this payload"); \
+	direct_row(r_, p_, up_, dst_, k_); \
+	decoded = 1; \
+} while (0)
+#define PNG_TWO(call, paeth_, reader, data, up, dest, other) do { \
+	PNG_DIRECT_ARGS(reader, data, up, dest); \
+	uint8_t *const b_ = (other); \
+	__CPROVER_assert(b_ == PNG_PIXEL_AT(r, slot + 1) && raw[0] >= 3 && raw[r->stride] == raw[0] && \
+		(raw[0] == 4) == (paeth_), "two successive rows with the same filter"); \
+	call(r_, p_, up_, dst_, b_); \
+	decoded = 2; \
+} while (0)
+#define PNG_SAMPLE(reader, data, kind) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data); \
+	const int k_ = (kind); \
+	__CPROVER_assert(r_ == r && !r->direct && !sampled && p_ == raw + 1 && k_ == raw[0], \
+		"one filter and the payload just behind it"); \
+	sample_row(r_, p_, k_); \
+	sampled = 1; \
+} while (0)
+#define PNG_COLORS(call, which, reader, dest) do { \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && dst_ == target && sampled && !decoded && (which), \
+		"convert this reader's samples to pixels in the chosen slot"); \
+	call(r_, dst_); \
+	decoded = 1; \
+} while (0)
+#define PNG_CORRECT(call, deep_, reader, dest) do { \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && dst_ == target && decoded == 1 && !adjusted && !keyed && \
+		(deep_) == (r->depth == 16), "adjust the colors of that slot before testing the key"); \
+	call(r_, dst_); \
+	adjusted = 1; \
+} while (0)
+#define PNG_HIDE(reader, dest) do { \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && keyed < decoded && dst_ == PNG_PIXEL_AT(r, slot + keyed), \
+		"apply the key once in each decoded slot"); \
+	hide_key(r_, dst_); \
+	keyed++; \
+} while (0)
+
+/* Count bytes and slots from the calls that actually ran. A copy
+ * consumes a filter and payload but takes no new slot. A pair consumes
+ * two of each, and cannot wrap around in the ring. */
+typedef struct {
+	unsigned y, row, left, newest, waiting, again;
+} PngPosition;
+
+#define PNG_HERE(r, p) ((p).y == (r)->y && (p).row == (r)->row && (p).left == (r)->left && \
+	(p).newest == (r)->newest && (p).waiting == (r)->waiting && (p).again == (r)->again)
+#define PNG_CONSUME(n) do { \
+	expected.row += (n) * r->stride; \
+	expected.left -= (n) * r->stride; \
+	expected.y += (n); \
+} while (0)
+#define PNG_REPEATS(reader) ({ \
+	const PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && PNG_HERE(r, expected), "compare the next row"); \
+	const int same_ = repeats(r_); \
+	if (same_) { \
+		__CPROVER_assert(r->ring && !r->interlaced && r->y, "copies only in a plain ring after its first row"); \
+		expected.again++; \
+		PNG_CONSUME(1); \
+	} \
+	same_; \
+})
+#define PNG_DECODE(reader) ({ \
+	const PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && PNG_HERE(r, expected) && !r->again, "no new slot after a pending copy"); \
+	const int n_ = decode_rows(r_); \
+	__CPROVER_assert((n_ == 1 || (n_ == 2 && r->direct)) && \
+		(!r->ring || !r->waiting || r->newest + n_ < 8), "room for the whole batch"); \
+	expected.newest = png_next_slot(r) + n_ - 1; \
+	expected.waiting += n_; \
+	PNG_CONSUME(n_); \
+	n_; \
+})
+
+/* Keep the entire pending payload as well as the history. The coordinates
+ * of every surviving byte move to the left by the same amount. */
+#define PNG_FROM(r) PNG_CLAMP((r)->out < 32768 ? 0 : (r)->out - 32768, (r)->row)
+#define PNG_MOVE(dest, src, amount) do { \
+	uint8_t *const to_ = (dest); \
+	const uint8_t *const from_ = (src); \
+	const size_t n_ = (amount); \
+	__CPROVER_assert(!moved_window && to_ == r->window && from_ == r->window + skip && n_ == r->out - skip, \
+		"retain all unconsumed bytes and the last 32768 history bytes"); \
+	memmove(to_, from_, n_); \
+	moved_window = 1; \
+} while (0)
+
+/* read_pixels offers the same part again after ZLIB_FULL. Only MORE
+ * advances the input. END may fall in a suffix of unneeded bytes. */
+#define PNG_COMPLETE(reader) ({ \
+	PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && !checked, "first process the rows already received"); \
+	checked = 1; \
+	complete_rows(r_); \
+})
+#define PNG_HISTORY(reader) do { \
+	PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && r->out >= r->end, "only slide a full window"); \
+	keep_history(r_); \
+} while (0)
+#define PNG_INFLATE(stream, part, length, output, done, stop) ({ \
+	ZlibReader *const z_ = (stream); \
+	const uint8_t *const in_ = (part); \
+	uint8_t *const win_ = (output); \
+	size_t *const pos_ = (done); \
+	const size_t n_ = (length), end_ = (stop); \
+	__CPROVER_assert(!offered && z_ == r->z && in_ == data + first_fed && n_ == size - first_fed && \
+		first_fed < size && win_ == r->window && pos_ == &r->out && end_ == PNG_CLAMP(r->row + r->left, r->end), \
+		"offer precisely the unread part and append at the end of this window"); \
+	offered = 1; \
+	zlib_read(z_, in_, n_, win_, pos_, end_); \
+})
+
+#define PNG_LENGTH(c) (((uint32_t) (c)[0] << 24) | ((uint32_t) (c)[1] << 16) | ((c)[2] << 8) | (c)[3])
+#define PNG_IS_DATA(c) ((c)[4] == 'I' && (c)[5] == 'D' && (c)[6] == 'A' && (c)[7] == 'T')
+#define PNG_CHUNK() \
+	const size_t at_chunk = r->pos; \
+	const uint8_t *const start_ = src + at_chunk; \
+	__CPROVER_assert(EMPTY_CHUNK == 12 && chunk == start_ && n == PNG_LENGTH(start_) && \
+		(type == IDAT) == PNG_IS_DATA(start_), "the length and name of the next chunk")
+#define PNG_DATA(reader, bytes_, n_) ({ \
+	PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (bytes_); \
+	const size_t size_ = (n_); \
+	__CPROVER_assert(r_ == r && !provided && PNG_IS_DATA(start_) && p_ == start_ + 8 && \
+		size_ == PNG_CLAMP(PNG_LENGTH(start_), len - at_chunk - 8) && r->fed == already, \
+		"offer the available prefix of this IDAT with its original cursor"); \
+	provided = 1; \
+	read_pixels(r_, p_, size_); \
+})
+
+/* The outer loops, including a suspension to empty the ring, must keep
+ * the reader, cumulative input, filter and output frame together. */
+#define PNG_PART_ARGS(from_, size_, reader, data, length, final) \
+	PngReader *const r_ = (reader); \
+	const uint8_t *const data_ = (data); \
+	const size_t len_ = (length); \
+	const int end_ = (final); \
+	__CPROVER_assert(r_ == r && data_ == (from_) && len_ == (size_) && end_ == whole, \
+		"the same reader and cumulative file prefix")
+#define PNG_READ_INFO(...) ({ \
+	PNG_PART_ARGS(img->src, img->len, __VA_ARGS__); \
+	read_info(r_, data_, len_, end_); \
+})
+#define PNG_READER_STEP(call, reader) ({ \
+	PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r, "initialize this reader"); \
+	call(r_); \
+})
+#define PNG_IMAGE_STEP(call, reader, image) ({ \
+	PngReader *const r_ = (reader); \
+	Image *const img_ = (image); \
+	__CPROVER_assert(r_ == r && img_ == img, "this reader and this image"); \
+	call(r_, img_); \
+})
+#define PNG_HANDOFF(call, alpha_, image, width, height, turn, transparent) ({ \
+	Image *const img_ = (image); \
+	const int w_ = (width), h_ = (height), orientation_ = (turn), a_ = (transparent); \
+	__CPROVER_assert(img_ == img && w_ == r->full_w && h_ == r->full_h && a_ == (alpha_) && \
+		orientation_ == (r->orientation ? r->orientation : 1), "hand off the full image with its original orientation"); \
+	call(img_, w_, h_, orientation_, a_); \
+})
+#define PNG_READ_DATA(ring_, from_, size_, ...) ({ \
+	PNG_PART_ARGS(from_, size_, __VA_ARGS__); \
+	__CPROVER_assert(!!r->ring == (ring_), "use the selected delivery method"); \
+	read_image_data(r_, data_, len_, end_); \
+})
+#define PNG_FILTER_ARGS(filter_, result_, state, dst) \
+	Filter *const f_ = (state); \
+	uint8_t *const frame_ = (dst); \
+	__CPROVER_assert(r->ring && f_ == (filter_) && frame_ == (result_), "the same ring, filter and frame")
+#define PNG_READ_RING(call, filter_, result_, from_, size_, reader, state, dest, data, length, final) ({ \
+	PNG_PART_ARGS(from_, size_, reader, data, length, final); \
+	PNG_FILTER_ARGS(filter_, result_, state, dest); \
+	call(r_, f_, frame_, data_, len_, end_); \
+})
+#define PNG_TAKE(reader, state, dest) do { \
+	PngReader *const r_ = (reader); \
+	PNG_FILTER_ARGS(f, frame, state, dest); \
+	__CPROVER_assert(!taken && status == RING_FULL && r_ == r, "drain the reader that signaled a full ring"); \
+	take_rows(r_, f_, frame_); \
+	taken = 1; \
+} while (0)
+#define PNG_PUSH(call, reader, image, final) ({ \
+	PngReader *const r_ = (reader); \
+	Image *const img_ = (image); \
+	const int end_ = (final); \
+	__CPROVER_assert(r_ == r && img_ == img && end_ == whole, "resume the image with the same reader"); \
+	call(r_, img_, end_); \
+})
+
+/* Places in a canvas, including the clamp used outside a valid image.
+ * On the rows of put and take the offset never exceeds canvas_last. */
+#define PNG_CANVAS_AT(r, y_) ((r)->canvas + PNG_CLAMP(PRODUCT((r)->resizing ? (y_) / 2 : (y_), \
+	4 * (r)->full_w), (r)->canvas_last))
+
+#define PNG_PUT(to, from, size) do { \
+	uint8_t *const to_ = (to); \
+	const uint8_t *const from_ = (from); \
+	const size_t n_ = (size); \
+	__CPROVER_assert(n_ == 4 && from_ == in + 4 * copied && \
+		to_ == out + 4 * (shape.column + copied * shape.right), "the next pass pixel goes to its column"); \
+	memcpy(to_, from_, n_); \
+	copied++; \
+} while (0)
+
+#define PNG_SLOT(r, k) ((r)->pixels + PRODUCT(k, (r)->pixel_stride))
+#define PNG_ADD(reader, src, y_) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const in_ = (src); \
+	const unsigned row_ = (y_); \
+	__CPROVER_assert(r_ == r && row_ == first + sent && in_ == PNG_SLOT(r, place + sent), \
+		"the next pending row goes to the canvas"); \
+	add_pass_row(r_, in_, row_); \
+	sent++; \
+} while (0)
+
+/* The resizer's calls receive the same filter state and frame each time.
+ * The last pass, if any, alternates saved even rows and incoming odd rows. */
+#define PNG_RESIZE_ARGS(filter_, src_, bytes_, rows_, output_) \
+	Filter *const f_ = (filter_); \
+	const uint8_t *const in_ = (src_); \
+	const size_t stride_ = (bytes_); \
+	const int count_ = (rows_); \
+	uint8_t *const frame_ = (output_); \
+	__CPROVER_assert(f_ == f && frame_ == frame, "the same filter and frame")
+#define PNG_PAIR(...) do { \
+	PNG_RESIZE_ARGS(__VA_ARGS__); \
+	__CPROVER_assert(stride_ == 0 && count_ == 1 && in_ == (sent % 2 == 0 ? \
+		PNG_CANVAS_AT(r, 2 * (first + sent / 2)) : PNG_SLOT(r, place + sent / 2)), \
+		"one even row and then one odd row"); \
+	resize_rows(f_, in_, stride_, count_, frame_); \
+	sent++; \
+} while (0)
+
+/* take_rows drains the entire batch. Copies, if any, follow the last new
+ * row. Only a finished interlaced pass can advance or emit an odd tail. */
+#define PNG_DRAIN(...) do { \
+	PNG_RESIZE_ARGS(__VA_ARGS__); \
+	if (r->interlaced) { \
+		__CPROVER_assert(last && r->resizing && r->full_h % 2 && !emitted && \
+			in_ == PNG_CANVAS_AT(r, r->full_h - 1) && !stride_ && count_ == 1, "only the unpaired final even row"); \
+	} else if (count && !emitted) { \
+		__CPROVER_assert(in_ == PNG_SLOT(r, place) && stride_ == r->pixel_stride && count_ == count, \
+			"deliver the pending slots in order"); \
+	} else { \
+		__CPROVER_assert(emitted == count && again && in_ == PNG_SLOT(r, r->newest) && !stride_ && count_ == again, \
+			"deliver all copies from the newest slot"); \
+	} \
+	resize_rows(f_, in_, stride_, count_, frame_); \
+	emitted += count_; \
+} while (0)
+
+#define PNG_BATCH_ARGS(reader, start_, j_, n_, pair_) \
+	const PngReader *const r_ = (reader); \
+	const int place_ = (start_), rows_ = (n_); \
+	const unsigned first_ = (j_); \
+	__CPROVER_assert(r_ == r && r->interlaced && !batches && (r->pass == 6 && r->resizing) == (pair_) && \
+		first_ == first && rows_ == count && place_ == place, "transfer exactly the pending pass rows"); \
+	batches++
+#define PNG_SAVE(reader, start_, j_, n_) do { \
+	PNG_BATCH_ARGS(reader, start_, j_, n_, 0); \
+	add_pass_rows(r_, place_, first_, rows_); \
+} while (0)
+#define PNG_ALTERNATE(reader, filter_, dst_, start_, j_, n_) do { \
+	PNG_BATCH_ARGS(reader, start_, j_, n_, 1); \
+	Filter *const f_ = (filter_); \
+	uint8_t *const frame_ = (dst_); \
+	__CPROVER_assert(f_ == f && frame_ == frame, "the same filter and frame for all pairs"); \
+	resize_last_pass(r_, f_, frame_, place_, first_, rows_); \
+} while (0)
+#define PNG_ADVANCE(reader) ({ \
+	PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && !r->left && !advanced && batches == 1, "advance after delivery of the whole pass"); \
+	advanced = 1; \
+	const int more_ = next_pass(r_); \
+	last = !more_; \
+	more_; \
+})
