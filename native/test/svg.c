@@ -1276,6 +1276,35 @@ looks_different(uint32_t a, uint32_t b)
 }
 
 static void
+same_picture(const char *first, const char *second)
+{
+	Drawing a = draw_content(first), b = draw_content(second);
+	int most = 0;
+	for (int k = 0; a.pixels && b.pixels && k < EDGE * EDGE; k++)
+		while (differs(a.pixels[k], b.pixels[k], most))
+			most++;
+	if (!a.pixels || !b.pixels || most > 1)
+		fail("%s: %d %d, up to %d away from %s", first, a.status, b.status, most, second);
+	close_drawing(&a);
+	close_drawing(&b);
+}
+
+/* Splitting a label into words changes neither its length nor its opacity. */
+static void
+badges(void)
+{
+	const char *word = PICK("go", "up", "ok", "zip", "new"), *value = PICK("1", "25", "88", "no");
+	const char *opacity = PICK("1", ".25", ".5", ".85"), *adjust = PICK("spacing", "spacingAndGlyphs");
+	const int anchor = some(3);
+	char start[192], plain[256], split[320];
+	snprintf(start, sizeof(start), "<text x='%d' y='%u' font-size='%u' text-anchor='%s' textLength='%u' lengthAdjust='%s'",
+		2 + anchor * 18, 14 + some(20), 8 + some(3), (const char *[]) { "start", "middle", "end" }[anchor], 32 + some(5), adjust);
+	snprintf(plain, sizeof(plain), "%s opacity='%s'>%s %s</text>", start, opacity, word, value);
+	snprintf(split, sizeof(split), "%s><tspan opacity='%s'>%s<tspan> %s</tspan></tspan></text>", start, opacity, word, value);
+	same_picture(split, plain);
+}
+
+static void
 files(void)
 {
 	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
@@ -1285,17 +1314,8 @@ files(void)
 				g.pixels ? g.pixels[known[i].y * EDGE + known[i].x] : 0, known[i].color);
 		close_drawing(&g);
 	}
-	for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) {
-		Drawing a = draw_content(same[i][0]), b = draw_content(same[i][1]);
-		int most = 0;
-		for (int k = 0; a.pixels && b.pixels && k < EDGE * EDGE; k++)
-			while (differs(a.pixels[k], b.pixels[k], most))
-				most++;
-		if (!a.pixels || !b.pixels || most > 1)
-			fail("%s: %d %d, up to %d away from %s", same[i][0], a.status, b.status, most, same[i][1]);
-		close_drawing(&a);
-		close_drawing(&b);
-	}
+	for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++)
+		same_picture(same[i][0], same[i][1]);
 	for (size_t i = 0; i < sizeof(strange) / sizeof(strange[0]); i++) {
 		Drawing g = draw_content(strange[i]);
 		if (!g.pixels)
@@ -2055,6 +2075,7 @@ main(int argc, char **argv)
 			selectors();
 		}
 		icons();
+		badges();
 	}
 	return finish();
 }
