@@ -38,6 +38,8 @@
 /* All bytes of the object that p points into, or this many from there on */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
+/* In writes(): all bytes from p up to the end of its object. Those before p stay. */
+#define bytes_from(p) __CPROVER_object_from(p)
 /* A pointer that changes. With only its name in writes(), it would have the
  * same value after each call of the function in a proof. */
 #define pointer(p) bytes(&(p), sizeof(p))

@@ -101,7 +101,7 @@ PROMISE(
 	needs(stop <= ZLIB_MOST && object(buffer, stop + ZLIB_SLACK) && object(done, sizeof(*done)) && *done <= stop + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(ZLIB_CHANGES(z), *done, whole(buffer))
+	writes(ZLIB_CHANGES(z), *done, bytes_from(buffer + *done))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z))
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)

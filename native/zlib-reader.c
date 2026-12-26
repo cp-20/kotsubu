@@ -1036,7 +1036,7 @@ PROMISE(
 	needs(READS(z, part) && z->at < ZLIB_MOST && z->at + 8 <= READABLE(z))
 	needs(object(done, sizeof(size_t)) && *done <= ZLIB_MOST + ZLIB_OVER && object(buffer, *done + 258 + 63))
 	needs(z->state == CODES && CODES_RIGHT)
-	writes(z->at, z->used, z->state, *done, whole(buffer))
+	writes(z->at, z->used, z->state, *done, bytes_from(buffer + *done))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= before(z->at) + 7)
 	gives(*done >= before(*done) && *done <= before(*done) + 258)
 	gives(z->state == CODES ? !returned || *done > before(*done) : z->state == DONE || z->state == BLOCK)
@@ -1165,7 +1165,7 @@ read_with(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, siz
 	FILL();
 	while (out < end && in < last)
 	LOOP(
-		writes(in, out, bits, have, entry, at, how, whole(buffer))
+		writes(in, out, bits, have, entry, at, how, bytes_from(buffer + *done))
 		keeps(in > begin + z->at && in <= begin + limit + 20 && how == FINE)
 		keeps(together(out, buffer) && moved(out, buffer) >= *done && moved(out, buffer) <= stop + ZLIB_OVER)
 		keeps((have & 63) >= 8 && 8 * (in - begin) + TOKEN_SCALE >= BITS_BEFORE(z) + (have & 63))
@@ -1260,7 +1260,7 @@ PROMISE( \
 	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit)) \
 	needs(z->state == CODES && TOKENS_RIGHT) \
 	needs(DISTANCE_TABLE_RIGHT __VA_ARGS__) \
-	writes(z->at, z->used, z->state, *done, whole(buffer)) \
+	writes(z->at, z->used, z->state, *done, bytes_from(buffer + *done)) \
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4) \
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER) \
 	gives(z->state == CODES || z->state == DONE || z->state == BLOCK) \
@@ -1284,7 +1284,7 @@ read_codes(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, si
 PROMISE(
 	needs(READS(z, part) && WRITES_TO(buffer, done, stop) && BEFORE(z, limit))
 	needs(z->state == CODES && owner == z && ZLIB_TABLES_RIGHT)
-	writes(z->at, z->used, z->state, *done, whole(buffer))
+	writes(z->at, z->used, z->state, *done, bytes_from(buffer + *done))
 	gives(z->used < 8 && BITS_BEFORE(z) >= 8 * before(z->at) + before(z->used) && z->at <= limit + ZLIB_STEP - 4)
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(z->state == CODES ? !returned || *done > before(*done) || z->at > before(z->at) : z->state == DONE || z->state == BLOCK)
@@ -1363,7 +1363,7 @@ PROMISE(
 	needs(z->state == BLOCK || (z->state == CODES && z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_STEP))
 	needs(object(done, sizeof(size_t)) && *done <= ZLIB_MOST + ZLIB_OVER && object(buffer, *done + (z->state == CODES ? 258 + 63 : 63)))
 	writes(ZLIB_TABLES)
-	writes(ZLIB_CHANGES(z), *done, whole(buffer))
+	writes(ZLIB_CHANGES(z), *done, bytes_from(buffer + *done))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= before(*done) + 258)
 	gives(before(z->state) == CODES || *done == before(*done))
@@ -1391,7 +1391,7 @@ PROMISE(
 	needs(STREAM(z, part) && ZLIB_TABLES_RIGHT)
 	needs(object(done, sizeof(size_t)) && stop <= ZLIB_MOST && *done <= stop + ZLIB_OVER && object(buffer, stop + ZLIB_SLACK))
 	writes(ZLIB_TABLES)
-	writes(ZLIB_CHANGES(z), *done, whole(buffer))
+	writes(ZLIB_CHANGES(z), *done, bytes_from(buffer + *done))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != GOES_ON || (OWNED(z) && CLOSER(z, done)))
@@ -1457,7 +1457,7 @@ zlib_read(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size
 		return ZLIB_ERROR;
 	for (;;)
 	LOOP(
-		writes(ZLIB_TABLES, ZLIB_CHANGES(z), *done, whole(buffer))
+		writes(ZLIB_TABLES, ZLIB_CHANGES(z), *done, bytes_from(buffer + *done))
 		keeps(ZLIB_TABLES_RIGHT)
 		keeps(ZLIB_STATE(z) && !z->waits && z->size == size && OWNED(z) && *done >= entered(*done) && *done <= stop + ZLIB_OVER)
 		lessens(stop + ZLIB_OVER - *done, BITS_LEFT(z), RANK(z->state))
