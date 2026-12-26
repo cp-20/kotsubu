@@ -134,7 +134,7 @@ jobs:
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: memory-${{ matrix.part }}-
       - run: |
-          node --test native/proofs/memory/slice.test.mjs
+          node --test native/proofs/memory/slice.test.mjs native/proofs/memory/lean.test.mjs
           node native/proofs/memory/prove.mjs --missing
           node native/proofs/memory/lean.mjs
         if: ${{ matrix.part == 1 }}

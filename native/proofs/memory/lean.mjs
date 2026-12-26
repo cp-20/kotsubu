@@ -35,11 +35,14 @@ const programs = [
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 
-/** The table of symbols of a C file, as CBMC reads it */
-function symbolsOf(source) {
+/** The table of symbols of a C file, as CBMC reads it. If that of a whole reader is too large for JSON.parse(), the source can be the header with
+ *  the program. It needs the macro that shows it, and the names of functions, because CBMC only keeps what something `uses`. */
+function symbolsOf(source, { knows, uses }) {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), out = join(folder, "program.i");
     try {
-        execFileSync("goto-cc", ["-E", "-Werror", "-DCBMC", "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, join(native, source), "-o", out]);
+        const file = uses ? join(folder, "program.c") : resolve(native, source);
+        if (uses) writeFileSync(file, `#define ${knows}\n#include "${source}"\nvoid uses(void) { ${uses.map(f => `(void) ${f};`).join(" ")} }\n`);
+        execFileSync("goto-cc", ["-E", "-Werror", "-DCBMC", "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, file, "-o", out]);
         return JSON.parse(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: 2 ** 30 })).find(x => x.symbolTable).symbolTable;
     } finally {
         rmSync(folder, { recursive: true });
@@ -49,11 +52,12 @@ function symbolsOf(source) {
 const statementOf = x => x.namedSub?.statement?.id, typeOf = x => x.namedSub.type, nameOf = x => x.namedSub.identifier.id, tagOf = type => type.id === "struct_tag" && nameOf(type);
 const isCode = (x, statement) => x?.id === "code" && statementOf(x) === statement, isEffect = (x, statement) => x?.id === "side_effect" && statementOf(x) === statement;
 const operations = { shl: (a, b) => a << b, lshr: (a, b) => a >> b, "+": (a, b) => a + b, "*": (a, b) => a * b, bitor: (a, b) => a | b, bitand: (a, b) => a & b, bitnot: null };
-const camel = name => name.replace(/_+(\w)/g, (_, c) => c.toUpperCase()).replace(/^(at|by|do|end|from|fun|if|in|let|then)$/, "«$1»"), title = name => camel(name).replace(/^./, c => c.toUpperCase());
+const camel = name => name.replace(/_+(\w)/g, (_, c) => c.toUpperCase()).replace(/^(at|by|do|end|from|fun|have|if|in|let|match|open|section|show|then|variable|where|with)$/, "«$1»"), title = name => camel(name).replace(/^./, c => c.toUpperCase());
 const indented = text => text.split("\n").map(l => "  " + l).join("\n");
 
-function translated({ source, target, space, what, functions, memberArrays = false }) {
-    const symbols = Object.assign({}, ...source.split(" ").map(symbolsOf)), used = { State: new Map(), Any: new Map() }, tables = new Map(), constants = new Map(), records = new Map(), names = new Map(), done = new Map();
+/** The name of the Lean file for a program, and its text */
+export function translated(program) {
+    const { source, target, space, what, functions, memberArrays = false } = program, symbols = Object.assign({}, ...source.split(" ").map(s => symbolsOf(s, program))), used = { State: new Map(), Any: new Map() }, tables = new Map(), constants = new Map(), records = new Map(), names = new Map(), done = new Map();
     const fail = (x, why) => { throw new Error(`${source}: ${why}: ${JSON.stringify(x).slice(0, 400)}`); };
     const follow = type => {
         while (/^(struct|union|c_enum)_tag$|^symbol_type$/.test(type.id)) type = symbols[nameOf(type)].type;
@@ -245,11 +249,12 @@ function translated({ source, target, space, what, functions, memberArrays = fal
             if (!inner[1]) fail(x, "nothing to assign");
             return [[...inner[0], changed(x.sub[0], value(inner[1]))], x.sub[0]];
         }
-        const operation = { assign_bitor: "bitor", "assign+": "+" }[x.id === "side_effect" ? statementOf(x) : ""];
+        const operation = { assign_bitor: "bitor", "assign+": "+", "assign-": "-" }[x.id === "side_effect" ? statementOf(x) : ""];
         if (operation) return [[changed(x.sub[0], value({ id: operation, namedSub: { type: typeOf(x.sub[0]) }, sub: x.sub }))], x.sub[0]];
-        if (isEffect(x, "preincrement") || isEffect(x, "postincrement")) {
+        const step = { preincrement: "+", postincrement: "+", predecrement: "-", postdecrement: "-" }[x.id === "side_effect" ? statementOf(x) : ""];
+        if (step) {
             const type = typeOf(x.sub[0]), one = { id: "constant", namedSub: { type, value: { id: "1" } } };
-            return [[changed(x.sub[0], value({ id: "+", namedSub: { type }, sub: [x.sub[0], one] }))], isEffect(x, "preincrement") ? x.sub[0] : null];
+            return [[changed(x.sub[0], value({ id: step, namedSub: { type }, sub: [x.sub[0], one] }))], statementOf(x).startsWith("pre") ? x.sub[0] : null];
         }
         if (!x.sub?.length || x.id === "side_effect") return [[], x];
         const [first, ...others] = x.sub, [before, now] = effects(first);
@@ -257,6 +262,7 @@ function translated({ source, target, space, what, functions, memberArrays = fal
         return [before, before.length ? { ...x, sub: [now, ...others] } : x];
     };
 
+    const hasEffect = x => x && typeof x === "object" && (x.id === "side_effect" && !isEffect(x, "function_call") || (x.sub ?? []).some(hasEffect));
     const leaves = x => x && typeof x === "object" && (isCode(x, "return") || (x.sub ?? []).some(leaves));
 
     /** Statements, and what comes behind them */
@@ -277,9 +283,9 @@ function translated({ source, target, space, what, functions, memberArrays = fal
         }
         case "expression": {
             const [e] = x.sub;
-            if (e.id === "typecast" || e.id === "symbol") return run(rest, end); // (void) x
+            if (e.id === "typecast" || e.id === "symbol") return hasEffect(e) ? fail(x, "unknown effect") : run(rest, end); // (void) x
             if (isEffect(e, "function_call")) {
-                if (/^__CPROVER_(assert|assume)$/.test(nameOf(e.sub[0]))) return run(rest, end);
+                if (/^__CPROVER_(assert|assume)$/.test(nameOf(e.sub[0]))) return hasEffect(e.sub[1]) ? fail(x, "unknown effect") : run(rest, end);
                 return `let s := ${called(e, true)}\n${run(rest, end)}`;
             }
             const [changes, left] = effects(e);
@@ -354,13 +360,15 @@ function translated({ source, target, space, what, functions, memberArrays = fal
         ...[...tables.values(), ...records.values(), ...constants.values(), structure("State"), structure("Any"), ...[...done.values()].map(d => d.text)].flatMap(t => [t, ""]), `end ${space}`, ""].join("\n")];
 }
 
-let old = false;
-for (const program of programs) {
-    const [target, text] = translated(program), file = join(native, "proofs/Spec", target);
-    if (options.write) writeFileSync(file, text);
-    else if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
-        console.log(`Spec/${target} isn't what the C code says now (lean.mjs --write)`);
-        old = true;
+if (process.argv[1] === import.meta.filename) {
+    let old = false;
+    for (const program of programs) {
+        const [target, text] = translated(program), file = join(native, "proofs/Spec", target);
+        if (options.write) writeFileSync(file, text);
+        else if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
+            console.log(`Spec/${target} isn't what the C code says now (lean.mjs --write)`);
+            old = true;
+        }
     }
+    process.exitCode = old ? 1 : 0;
 }
-process.exitCode = old ? 1 : 0;
