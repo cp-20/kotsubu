@@ -45,6 +45,10 @@ check_lanczos(Lanczos usual, int samples, int side, double before, int even)
 	const Lanczos axis = even ? even_pairs(usual) : usual;
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
+	/* reduce_line() checks the whole span using its first and last kernels. */
+	for (int i = 1; even && i < to; i++)
+		if (table[i * pairs].offset < table[(i - 1) * pairs].offset)
+			fail("%s: kernel %d begins before its predecessor", name, i);
 	double *const want = malloc(samples * sizeof(*want));
 	for (int i = 0; i < to; i = following(i, to)) {
 		int *const got = gather(table + i * pairs, pairs, from, name), sum = 0, all = 0;
