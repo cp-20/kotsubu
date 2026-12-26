@@ -1322,19 +1322,19 @@ too_large(Queued q, size_t size)
 }
 
 /* The encoder for lossless frames, and the place for its results */
-#define LOSSLESS_NEEDS(m) VP8L_NEEDS((m)->vp8l) needs(BUFFER(&(m)->coded))
-#define LOSSLESS_GIVES(m) VP8L_GIVES((m)->vp8l) gives(renewed((m)->coded.data, (m)->coded.room, (m)->coded.room) && \
+#define LOSSLESS_NEEDS(m, v) VP8L_NEEDS(v) needs(BUFFER(&(m)->coded))
+#define LOSSLESS_GIVES(m, v) VP8L_GIVES(v) gives(renewed((m)->coded.data, (m)->coded.room, (m)->coded.room) && \
 	(m)->coded.size <= (m)->coded.room && (m)->coded.room <= MOST_BUFFER)
 
 static int
-add_lossless(Movie *m, Queued q, const uint8_t *pixels, int stride)
+add_lossless(Movie *m, Vp8l *v, Queued q, const uint8_t *pixels, int stride)
 PROMISE(
 	needs(WRITER(m))
-	LOSSLESS_NEEDS(m)
+	LOSSLESS_NEEDS(m, v)
 	needs(PIXELS(pixels, stride, q.rect.w, q.rect.h))
-	writes(WRITES_FRAME(m), VP8L_ALL(m->vp8l); IF_ANY(m->coded.data); m->coded)
-	frees(m->vp8l->tokens, m->vp8l->scratch, m->vp8l->above, m->vp8l->left, m->coded.data)
-	LOSSLESS_GIVES(m)
+	writes(WRITES_FRAME(m), VP8L_ALL(v); IF_ANY(m->coded.data); m->coded)
+	frees(v->tokens, v->scratch, v->above, v->left, m->coded.data)
+	LOSSLESS_GIVES(m, v)
 )
 {
 	const int w = q.rect.w, h = q.rect.h;
@@ -1342,7 +1342,7 @@ PROMISE(
 		return repeat_frame(m, q, m->frames);
 	m->coded.size = 0;
 	picture_facts(stride, w, h);
-	if (add_chunk(m->vp8l, pixels, stride, w, h, 0, &m->coded) || too_large(q, m->coded.size)) {
+	if (add_chunk(v, pixels, stride, w, h, 0, &m->coded) || too_large(q, m->coded.size)) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
 		return add_plain(m, q, pixels, stride);
@@ -1981,6 +1981,7 @@ typedef struct {
 	Queued q;
 	int from;
 	int hides;                   /* the squares in m->hidden */
+	int exact;                   /* a frame without losses in a lossy file */
 } Picked;
 
 static Picked
@@ -2004,6 +2005,13 @@ picked_pixels(const Movie *m, const Image *img, const Picked *p, int *stride)
 	return p->from == DIFFERENCE ? (const uint8_t *) (m->before + start) : img->frame + 4 * start;
 }
 
+/* WebP stores offsets in units of two pixels. */
+static Rect
+even_corner(Rect r)
+{
+	return (Rect) { r.x & ~1, r.y & ~1, r.w + (r.x & 1), r.h + (r.y & 1) };
+}
+
 /* Choose what the frame for a rectangle stores. */
 static void
 pick_pixels(Movie *m, const Image *img, const uint16_t *marks, Picked *p)
@@ -2011,7 +2019,7 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)))
 	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
-	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, heap)
+	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, p->exact, heap)
 	gives(STARTED(m, img) && PICKED(m, p))
 )
 {
@@ -2022,10 +2030,9 @@ PROMISE(
 	exchanged(w, h);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
-	if (m->config.lossless) {
-		/* WebP stores offsets in units of two pixels. */
-		r = (Rect) { r.x & ~1, r.y & ~1, r.w + (r.x & 1), r.h + (r.y & 1) };
-	}
+	p->exact = 0;
+	if (m->config.lossless)
+		r = even_corner(r);
 	else {
 		int reach = 2;
 		r = whole_pairs(changed, w, h, reach);
@@ -2043,8 +2050,16 @@ PROMISE(
 			p->hides = kept != KEEPS_NOTHING;
 			p->from = kept == KEEPS_VISIBLE ? VISIBLE_ONLY : ALL_PIXELS;
 		}
-		if (border && !p->hides)
-			r = (Rect) { 0, 0, w, h };
+		if (border && !p->hides) {
+			/* The colors at the edges of a lossy rectangle would mix with others. Frames without losses
+			 * don't have this problem, but need more bytes for each pixel: for photos, a tenth of the
+			 * picture is as large as all of it with losses, and for screens a quarter. With 3/16, a whole
+			 * picture takes at most four times as much work as it counts for the limits, see
+			 * frame-sum.h. */
+			smaller_part(changed, w, h);
+			p->exact = product(changed.h, changed.w) < product(h, w) / 16 * 3;
+			r = p->exact ? even_corner(changed) : (Rect) { 0, 0, w, h };
+		}
 	}
 	p->q.rect = r;
 	/* The canvas is transparent around the first frame. Some programs only
@@ -2060,7 +2075,8 @@ PROMISE(
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	(void) product(0, 0);
 	const Shown s = { .areas = { { pixels, stride, 4 * r.w, r.h } } };
-	p->q.same = find_repeated(m, &s, r);
+	/* An earlier frame with the same pixels could have losses. */
+	p->q.same = p->exact ? PICTURE : find_repeated(m, &s, r);
 	check_movie(m);
 }
 
@@ -2081,7 +2097,7 @@ PROMISE(
 	open_movie(m);
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
-	const int status = add_lossless(m, p->q, pixels, stride);
+	const int status = add_lossless(m, m->vp8l, p->q, pixels, stride);
 	check_movie(m);
 	return status;
 }
@@ -2094,7 +2110,12 @@ PROMISE(ADDS_PICKED(m, img, p))
 	open_movie(m);
 	int stride, status = open_encoders(m);
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
-	if (!status)
+	if (!status && p->exact) {
+		status = flush(m);
+		if (!status)
+			status = add_lossless(m, m->lossy.vp8l, p->q, pixels, stride);
+	}
+	else if (!status)
 		status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
 	else if (m->careful)
 		status = TOO_LARGE;

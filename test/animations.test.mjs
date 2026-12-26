@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convert } from "kotsubu";
+import { apngOf } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
 
 const screens = async (file, options) => pngScreens((await convert(file, { format: "png", ...options })).data);
@@ -67,4 +68,48 @@ test("a lossy animation only codes what changed", async () => {
         for (const width of [w, 100]) sizes[`${name} ${width}`] = (await convert(Buffer.from(source), { quality: 80, width })).data.length;
     for (const width of [w, 100]) for (const name of ["webp", "png"])
         assert(sizes[`${name} ${width}`] < 1.2 * sizes[`gif ${width}`], JSON.stringify(sizes));
+});
+
+// Where each frame of a WebP file is, and how it's stored
+function storedFrames(data) {
+    const out = Buffer.from(data), frames = [];
+    for (let i = 12; i < out.length; i += 8 + out.readUInt32LE(i + 4) + 1 & ~1)
+        if (out.toString("latin1", i, i + 4) === "ANMF") frames.push([2 * out.readUIntLE(i + 8, 3), 2 * out.readUIntLE(i + 11, 3), out.readUIntLE(i + 14, 3) + 1, out.readUIntLE(i + 17, 3) + 1, out.toString("latin1", i + 24, i + 28)]);
+    return frames;
+}
+
+test("a small change of a lossy picture with transparent pixels never becomes a whole one", async () => {
+    const [w, h] = [160, 120], some = random(5);
+    // Colors that change from pixel to pixel. Some pixels are transparent, also in what changes.
+    const rows = (a, b) => Buffer.concat(Array.from({ length: b }, () => Buffer.from([0, ...Array.from({ length: a }, () => some(5) ? [some(256), some(256), some(256), 255] : [0, 0, 0, 0]).flat()])));
+    const frame = (x, y, a, b) => ({ x, y, w: a, h: b, rows: rows(a, b), delay: 1, unit: 10, gone: 0, blend: 0 });
+    const file = apngOf(w, h, { frames: [frame(0, 0, w, h), frame(31, 21, 40, 31), frame(3, 5, 1, 1), frame(20, 10, 120, 100)] });
+    const { data } = await convert(file, { format: "webp", quality: 80 }), frames = storedFrames(data);
+    // The small ones are exact. Then the colors at their edges can't mix with those around them.
+    assert.deepEqual(frames.slice(1, 3), [[30, 20, 41, 32, "VP8L"], [2, 4, 2, 2, "VP8L"]]);
+    assert.deepEqual(frames[3].slice(0, 4), [0, 0, w, h]);
+    const [shown, wanted] = await Promise.all([screens(data), screens(file)]);
+    for (const [k, x, y, a, b] of [[1, 31, 21, 40, 31], [2, 3, 5, 1, 1]]) for (let line = y; line < y + b; line++) {
+        const at = 4 * (line * w + x);
+        assert.deepEqual(shown[k].subarray(at, at + 4 * a), wanted[k].subarray(at, at + 4 * a));
+    }
+});
+
+test("a frame without losses doesn't repeat an earlier one with losses", async () => {
+    // Small enough that webp.c still has a copy of the second frame when the last one comes
+    const [w, h] = [112, 88], [x, y, a, b] = [38, 28, 44, 36], some = random(6), gray = [128, 128, 128, 255];
+    const noise = () => [some(256), some(256), some(256), 255];
+    const rows = (a, b, color) => Buffer.concat(Array.from({ length: b }, (_, y) => Buffer.from([0, ...Array.from({ length: a }, (_, x) => color(x, y)).flat()])));
+    const frame = (x, y, w, h, rows) => ({ x, y, w, h, rows, delay: 1, unit: 10, gone: 0, blend: 0 });
+    // Noise with a gray edge, first in a gray picture and then between transparent pixels
+    const block = frame(x, y, a, b, rows(a, b, (x, y) => x >= 2 && x < a - 2 && y >= 2 && y < b - 2 ? noise() : gray));
+    const file = apngOf(w, h, { frames: [frame(0, 0, w, h, rows(w, h, () => gray)), block, frame(0, 0, w, h, rows(w, h, () => some(5) ? noise() : [0, 0, 0, 0])), block] });
+    const { data } = await convert(file, { format: "webp", quality: 80 }), frames = storedFrames(data);
+    // Both have the same rectangle and the same pixels.
+    assert.deepEqual([frames[1], frames[3]], [[x, y, a, b, "VP8 "], [x, y, a, b, "VP8L"]]);
+    const [shown, wanted] = await Promise.all([screens(data), screens(file)]);
+    for (let line = y; line < y + b; line++) {
+        const at = 4 * (line * w + x);
+        assert.deepEqual(shown[3].subarray(at, at + 4 * a), wanted[3].subarray(at, at + 4 * a));
+    }
 });
