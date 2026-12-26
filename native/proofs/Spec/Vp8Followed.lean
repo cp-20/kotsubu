@@ -94,7 +94,7 @@ def vp8SaysLevel (any : Any) (s : State) (level : Int) (context : Int) : State :
       s
     else
       s
-  let s := { s with said.place := s.said.place + 1 }
+  let s := { s with said.place := (s.said.place + 1) }
   let s := { s with said.context := context }
   let s := { s with said.afterZero := ((!(context != 0)).toNat : Int) }
   let s := { s with said.question := ((if (context != 0) then 0 else 1) : Int) }
@@ -179,7 +179,7 @@ def vp8Says (any : Any) (s : State) (one : Int) : State :=
     s
   else if question == 11 then
     let s := { s with saidSize.number := ((2 * s.saidSize.number) + one) }
-    let s := { s with saidSize.bits := s.saidSize.bits + 1 }
+    let s := { s with saidSize.bits := (s.saidSize.bits + 1) }
     let s := if (s.saidSize.bits == ((vp8SaysBits[s.saidSize.range.toNat]! : Nat) : Int)) then
         let s := (vp8SaysSize any s (s.saidSize.least + s.saidSize.number))
         s
@@ -242,7 +242,7 @@ def vp8SaysMacroblockEnd (any : Any) (s : State) (x : Int) (large : Int) : State
     else
       s
   let s := { s with saidRows.left := ((if (large != 0) then ((s.saidBlocks.found ||| (s.saidBlocks.found >>> 1)) &&& 375299968947541) else ((s.saidRows.left &&& 1) ||| (((s.saidBlocks.found ||| (s.saidBlocks.found >>> 1)) &&& 375299968947541) &&& 18446744073709551614))) : Nat) }
-  let s := { s with saidRows.x := s.saidRows.x + 1 }
+  let s := { s with saidRows.x := (s.saidRows.x + 1) }
   s
 
 end Kotsubu.Spec.Vp8.Followed
