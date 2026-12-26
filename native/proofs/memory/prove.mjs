@@ -214,13 +214,22 @@ function sourceAt({ file, line }) {
     return lines.slice(0, lines.indexOf("}")).join("\n");
 }
 
+/** The promise at this place in a header, where no body follows */
+function promiseAt({ file, line }) {
+    const lines = readFileSync(file, "utf8").split("\n").slice(line - 1), end = lines.findIndex(l => l === ");" || l === "}");
+    return lines[end] === ");" ? lines.slice(0, end).join("\n") : "";
+}
+
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
     functions = new Map(); promises = new Map(); about = new Map(); chosen = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map(); #options = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); this.says = /^#define \w+_SAYS$/m.test(readFileSync(path, "utf8")); }
 
-    /** Whether this file has more promises for a function than others */
-    means(name, place = this.functions.get(name)) { return this.says && !!place && /\w_MEANS\(/.test(sourceAt(place)); }
+    /** Whether this file has more promises for a function than others. A promise can also stand in a header. */
+    means(name, place = this.functions.get(name)) {
+        const promise = this.promises.get(name);
+        return this.says && !!place && /\w_MEANS\(/.test(sourceAt(place) + (promise ? promiseAt(promise) : ""));
+    }
 
     /** The file as the compiler sees it with these macros */
     preprocessed(macros = []) {
