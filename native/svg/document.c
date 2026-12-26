@@ -491,7 +491,7 @@ PROMISE(
 			d->text[to++] = ' ';
 			continue;
 		}
-		if (quote && c == '\\' && from + 1 < end)
+		if (c == '\\' && from + 1 < end)
 			d->text[to++] = d->text[from++];
 		else if (quote ? c == quote || c == '\n' : c == '"' || c == '\'')
 			quote = quote ? 0 : c;
@@ -515,7 +515,7 @@ PROMISE(
 	COUNTS(at, end, quote)
 	{
 		const char c = d->text[at++];
-		if (quote && c == '\\' && at < end)
+		if (c == '\\' && at < end)
 			at++;
 		else if (quote ? c == quote || c == '\n' : c == '"' || c == '\'')
 			quote = quote ? 0 : c;

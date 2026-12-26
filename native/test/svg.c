@@ -998,6 +998,10 @@ static const struct {
 	{ "<marker id='a' orient='auto' markerWidth='10' markerHeight='10' markerUnits='userSpaceOnUse'><rect width='9' height='9' fill='red'/></marker>"
 		"<path d='M30 5V15' fill='none' marker-end='url(#a)'/>", 25, 20, 0xffff0000, 0 },
 	/* Style sheets */
+	/* Keep the rule after an escaped selector. */
+	{ "<style>.a\\\"b{fill:blue}rect{fill:red}</style><rect " EVERY "/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>.a\\{b{fill:blue}rect{fill:red}</style><rect " EVERY "/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>@media print{.a\\\"b{/* don't } */fill:blue}}rect{fill:red}</style><rect " EVERY "/>", 9, 9, 0xffff0000, 0 },
 	{ "<style type='TEXT/CSS'>/* a */rect/**/{fill/**/:/**/lime/**/}</style><rect " EVERY " fill='red'/>", 9, 9, 0xff00ff00, 0 },
 	{ "<style>g > .b:first-child, #none { fill: blue } rect { fill: red }</style><g><rect class='a b' " EVERY "/></g>", 9, 9, 0xff0000ff, 0 },
 	{ "<style>:root { color:red }</style><rect " EVERY " fill='currentColor'/>", 9, 9, 0xffff0000, 0 },
@@ -1406,6 +1410,8 @@ cleaned(void)
 			"@keyframes a\\[b{to{font-family:a\\}b}}rect{fill:red}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect{fill:red}</style></svg>" },
 		/* A comment inside a block has already been removed. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@keyframes a\\\"b{/* don't } */to{opacity:0}}rect{fill:red}</style></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>rect{fill:red}</style></svg>" },
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><style>@media print{/* don't } */g{fill:blue}}"
 			"@keyframes a{/* it's { */to{opacity:0}}rect{fill:red}</style></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@media print{ g{fill:blue}}rect{fill:red}</style></svg>" },
