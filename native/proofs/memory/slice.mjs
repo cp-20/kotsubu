@@ -253,14 +253,14 @@ export class Source {
         }).join("");
     }
 
-    /** The functions with code in these files and the names of their files, but not the static ones that nobody calls. `promised` are all with a promise
-     *  that they use. */
+    /** The functions with code in these files and the names of their files, but not the static ones that nobody calls. Those of other files are only there
+     *  if they have a promise. `promised` are all with a promise that they use. */
     used(ours) {
-        const head = p => this.#text.slice(p.start, p.head), names = parts => parts.flatMap(p => [...p.names].map(name => [name, p.file]));
+        const head = p => this.#text.slice(p.start, p.head), promises = p => [...clauses(head(p))].length > 0, names = parts => parts.flatMap(p => [...p.names].map(name => [name, p.file]));
         // The word can also stand in a parameter: int a[static 4].
         const others = names(this.#parts.filter(p => ours(p.file) && !/\bstatic\b/.test(head(p).split("(")[0]))).map(([name]) => name);
         const all = [...this.#needed(others, new Set()).keys()].map(i => this.#parts[i]);
-        return { functions: new Map(names(all.filter(p => p.head < p.end && ours(p.file)))), promised: names(all.filter(p => /__CPROVER_(?!uninterpreted_)/.test(head(p)))).map(([name]) => name) };
+        return { functions: new Map(names(all.filter(p => p.head < p.end && (ours(p.file) || promises(p))))), promised: names(all.filter(promises)).map(([name]) => name) };
     }
 
     /** These functions without their code. Their promises only have the objects that they write by name. So the list of all symbols is short. */
