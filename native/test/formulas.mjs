@@ -19,7 +19,7 @@
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { LANES, extended, lowest, split } from "./symbolic.mjs";
+import { LANES, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
@@ -2476,6 +2476,97 @@ proof("DECODER", [[0], [1]], function* lossy_seam(execute, outer) {
         const out = m.read(IN, 12 * 16), eight = lines => sixteens(lines.slice(16 * first, 16 * (first + 8)));
         yield* zip(out, m.lines).filter((_, i) => i >> 4 < first || i >> 4 >= first + 8);
         yield* smoothedLines(eight(m.lines), sixteens(m.read(ABOVE, 3 * 16)), eight(out), m.limits, outer);
+    }
+});
+
+/** The edges that smooth_lines() smooths, in this order: whether there is another macroblock in front of it, and the first
+ * of the eight lines around it */
+const edgesOf = (outer, inner) => [...outer ? [[1, 0]] : [], ...range(1, inner + 1).map(k => [0, 4 * k])];
+
+// All edges of 16 rows or columns, one after the other. Each one gets what the last one has left, which is proven for any
+// samples there.
+proof("DECODER", [[0, 0], [0, 1], [1, 3]], function* lossy_lines(execute, outer, inner) {
+    const count = 8 + 4 * inner;
+    const prepare = m => {
+        m.lines = sixteens(samples(m, "line", IN, count * 16));
+        m.margin(IN + count * 16, 12 * 16 - Math.min(count, 12) * 16); // for `seen`
+        const [first, second, ...others] = many(4, i => m.unknown(`limit${i}`, 8));
+        m.limits = [atMost193(first), atMost193(second), ...others];
+        m.write(MORE, m.limits.flatMap(x => Array(16).fill(x)));
+        m.write(MORE + 64, [m.unknown("level", 32)], 32);
+        m.margin(MORE + 68, 12);
+        m.scratch(OUT, 2 * 7 * 16);
+        // What the code goes on with. It's in memory only so that the examples have numbers for it, too.
+        const later = many(6 * outer + 4 * inner, k => samples(m, `now${k}_`, LAST + 16 * k, 16));
+        m.changes = [];
+        m.stored = (address, parts) => {
+            if (address < IN || address >= IN + count * 16) return null;
+            const now = later[m.changes.length];
+            m.changes.push({ line: (address - IN) / 16, stored: parts.map(part => term(join([part]), 8)), now });
+            return split(Concat([...now].reverse()), parts.length);
+        };
+        return [IN, MORE, OUT, outer, inner];
+    };
+    for (const m of execute(prepare)) {
+        const [edgeOutside, edgeInside, ...others] = m.limits, lines = [...m.lines];
+        for (const [isOuter, first] of edgesOf(outer, inner)) {
+            // What the code would find out about these lines, from what it does with others
+            const start = isOuter ? 0 : 4, at = OUT + (isOuter ? 7 * 16 : 0), old = lines.slice(first, first + 8), out = [...old];
+            const swaps = zip(m.lines.slice(start, start + 8).flat(), old.flat()).filter(([x, y]) => x !== y);
+            const seen = sixteens(m.read(at, 3 * 16).map(x => substitute(x, swaps)));
+            for (const { line, stored, now } of m.changes.splice(0, isOuter ? 6 : 4)) [out[line - first], lines[line]] = [stored, now];
+            yield* smoothedLines(old, seen, out, [isOuter ? edgeOutside : edgeInside, ...others], isOuter);
+        }
+        yield BoolVal(!m.changes.length);
+        yield* zip(m.read(IN, count * 16), lines.flat());
+    }
+});
+
+// The four steps for a macroblock, section 15.1: the edge on its left, those of the blocks in it, and then the same for the
+// horizontal edges. An edge can do anything here: its result is unknown, and only the same samples lead to the same result.
+// lossy_lines has what it really does. at: which edges there are, on the left, above, and inside
+proof("DECODER", pairs([0, 1], range(0, 8)), function* lossy_placed(execute, color, at) {
+    const [left, above, inside] = [1, 2, 4].map(bit => at & bit ? 1 : 0), n = color ? 8 : 16, stride = 40, place = 4 * stride + 4, apart = color ? 13 * stride : 0;
+    const planes = color ? [0, 1] : [0], addressOf = (plane, y, x) => OUT + place + plane * apart + y * stride + x;
+    const prepare = m => {
+        const blocks = samples(m, "b", IN, planes.length * n * n), results = new Map();
+        const sample = (plane, y, x) => blocks[plane * n * n + 16 * ((y >> 2) * n / 4 + (x >> 2)) + 4 * (x % 4) + y % 4];
+        m.pictures = planes.map(plane => new Map([
+            ...pairs(range(0, n), range(0, n)).map(([y, x]) => [`${y} ${x}`, sample(plane, y, x)]),
+            ...left ? range(0, n).flatMap(y => zip(range(-4, 0).map(x => `${y} ${x}`), samples(m, `left${plane}_${y}_`, addressOf(plane, y, -4), 4))) : [],
+            ...above ? range(-4, 0).flatMap(y => zip(range(0, n).map(x => `${y} ${x}`), samples(m, `above${plane}_${y + 4}_`, addressOf(plane, y, 0), n))) : [],
+        ]));
+        m.edge = (outer, samples) => {
+            const question = [outer, ...samples.map(x => simplify(x))].join(), changed = outer ? 1 : 2;
+            if (!results.has(question)) results.set(question, samples.map((x, k) => k < changed || k >= 8 - changed ? x : m.unknown(`edge${results.size}_${k}`, 8)));
+            return results.get(question);
+        };
+        m.limits = [];
+        m.replaced.smooth_lines = (lines, outer, inner, limits) => {
+            m.limits.push(limits);
+            for (const [isOuter, first] of edgesOf(outer, inner)) {
+                for (let lane = 0; lane < 16; lane++) {
+                    const places = many(8, k => lines + 16 * (first + k) + lane);
+                    zip(places, m.edge(isOuter, places.map(place => m.read(place, 1)[0]))).forEach(([place, x]) => m.write(place, [x]));
+                }
+            }
+        };
+        return [IN, OUT, place, apart, stride, MORE, left, above, inside];
+    };
+    for (const m of execute(prepare)) {
+        for (const picture of m.pictures) {
+            const smooth = (outer, places) => {
+                for (const eight of places) zip(eight, m.edge(outer, eight.map(place => picture.get(place)))).forEach(([place, x]) => picture.set(place, x));
+            };
+            const vertical = x => many(n, y => many(8, k => `${y} ${x + k - 4}`)), horizontal = y => many(n, x => many(8, k => `${y + k - 4} ${x}`));
+            const inner = inside ? range(4, n, 4) : [];
+            if (left) smooth(1, vertical(0));
+            for (const x of inner) smooth(0, vertical(x));
+            if (above) smooth(1, horizontal(0));
+            for (const y of inner) smooth(0, horizontal(y));
+        }
+        for (const [plane, picture] of m.pictures.entries()) yield* [...picture].map(([place, x]) => [m.read(addressOf(plane, ...place.split(" ").map(Number)), 1)[0], x]);
+        yield* m.limits.map(address => [word(address), word(MORE)]);
     }
 });
 

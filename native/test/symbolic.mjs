@@ -779,6 +779,8 @@ function onlyCalculates([name, ...rest]) {
  * tables has large tables whose content is a function of the index, each with its address, its size and this function.
  *
  * replaced has what to call instead of some functions, for those whose results have nothing to do with what is proven.
+ * stored can look at what the code stores: it gets the address and the bytes, and may return others to go on with. If
+ * these are unknown, what comes later is proven for any bytes there.
  * If joined is true, both ways of an if that only sets variables are one, as if it was a select. This is for functions
  * with many ways, but then the examples may miss some of them. */
 export class Machine {
@@ -795,6 +797,7 @@ export class Machine {
     assumptions = [];
     choose = null;
     replaced = {};
+    stored = null;
     isReal = true;
     joined = false;
     tables = [];
@@ -935,7 +938,9 @@ export class Machine {
 
     put(address, parts) {
         if (!isKnown(address)) throw new Stuck(`the address depends on the data: ${String(address).replace(/\s+/g, " ").slice(0, 1500)}`);
-        parts.forEach((part, i) => {
+        const others = this.stored?.(address, parts);
+        if (others) this.isReal = false;
+        (others ?? parts).forEach((part, i) => {
             this.memory.set(address + i, part);
             this.written.add(address + i);
         });
