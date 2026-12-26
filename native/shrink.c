@@ -154,34 +154,57 @@ PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 	memcpy(row + x, old, 4 * (end - x));
 }
 
-static void
-mark_canvas_row(const uint32_t *src, uint32_t *dst, int x, int end, uint16_t *marks)
-PROMISE(MARKS_ROW(dst, x, end, marks) needs(object(src, 4 * end)))
+int pixels_still, pixels_mean;
+
+/* Are 8 × 2 pixels so close to the old ones that nobody sees a difference? */
+INLINE int
+looks_same(const vec *new, const vec *old)
 {
-	for (; x + 4 <= end; x += 4)
-	LOOP(writes(x, whole(dst), whole(marks)) keeps(x >= entered(x) && x % 4 == 0 && x <= end) lessens(end - x))
-		put_marked(dst + x, wasm_v128_load(src + x), marks, x);
-	if (x < end) {
-		uint32_t last[4] = { 0 };
-		memcpy(last, src + x, 4 * (end - x));
-		put_last(dst, wasm_v128_load(last), marks, x, end);
+	const vec most = SPLAT32(0x10101 * pixels_still);
+	vec over = wasm_i32x4_const(0, 0, 0, 0), sums = over;
+	for (int i = 0; i < 4; i++) {
+		over = wasm_v128_or(over, wasm_u8x16_sub_sat(wasm_v128_or(wasm_u8x16_sub_sat(new[i], old[i]), wasm_u8x16_sub_sat(old[i], new[i])), most));
+		sums = wasm_i8x16_add(sums, wasm_i8x16_sub(new[i], old[i]));
 	}
+	sums = wasm_i8x16_shuffle(sums, sums, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+	sums = wasm_i32x4_abs(wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_extadd_pairwise_i8x16(sums)));
+	return !wasm_v128_any_true(wasm_v128_or(over, wasm_i32x4_gt(sums, SPLAT32(pixels_mean))));
 }
 
-void
-mark_update(const uint8_t *src, int w, int h, Rect r, uint8_t *copy, uint16_t *marks)
+Rect
+mark_update(uint8_t *src, int w, int h, Rect r, uint8_t *copy, uint16_t *marks)
 {
-	const uint32_t *const from = (const uint32_t *) src;
-	uint32_t *const to = (uint32_t *) copy;
-	const int words = MARK_WORDS(w), end = between(0, (r.x + r.w + 3) & ~3, w);
-	for (int y = r.y; y < r.y + r.h; y++)
-	COUNTS(y, r.y + r.h, whole(copy), whole(marks))
-	{
-		const uint32_t row = line_start(y, h, w);
-		uint16_t *const line = marks + line_start(y, h, words);
-		memset(line, 0, 2 * words);
-		mark_canvas_row(from + row, to + row, r.x & ~3, end, line);
+	uint32_t *const from = (uint32_t *) src, *const to = (uint32_t *) copy;
+	const int words = MARK_WORDS(w), end = r.x + r.w;
+	for (int y = r.y & ~1; y < r.y + r.h; y += 2) {
+		const int rows = y + 1 < h ? 2 : 1;
+		memset(marks + y * words, 0, 2 * words * rows);
+		for (int x = r.x & ~7; x < end; x += 8) {
+			const int n = w - x < 8 ? w - x : 8;
+			uint32_t new[16] = { 0 }, old[16] = { 0 };
+			vec a[4], b[4];
+			for (int k = 0; k < rows; k++) {
+				memcpy(new + 8 * k, from + (y + k) * w + x, 4 * n);
+				memcpy(old + 8 * k, to + (y + k) * w + x, 4 * n);
+			}
+			for (int i = 0; i < 4; i++) {
+				a[i] = wasm_v128_load(new + 4 * i);
+				b[i] = wasm_v128_load(old + 4 * i);
+			}
+			const int same = looks_same(a, b);
+			for (int k = 0; k < rows; k++) {
+				if (same) {
+					memcpy(from + (y + k) * w + x, old + 8 * k, 4 * n);
+					continue;
+				}
+				memcpy(to + (y + k) * w + x, new + 8 * k, 4 * n);
+				const int i = 2 * k, equal = wasm_i32x4_bitmask(wasm_i32x4_eq(a[i], b[i])) | wasm_i32x4_bitmask(wasm_i32x4_eq(a[i + 1], b[i + 1])) << 4;
+				marks[(y + k) * words + (x >> 4)] |= (equal ^ 255) << (x & 8);
+			}
+		}
 	}
+	inside(r.y, r.h, h, words);
+	return marked_rect(marks, words, r);
 }
 
 /* ---- Half size ---- */

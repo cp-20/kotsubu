@@ -25,6 +25,7 @@ enum { NO_READER, IN_HEADER, IN_PIXELS };
 #include "../png-reader.h"
 #include "../png-writer.h"
 #include "../shrink.h"
+#include "../still.h"
 #include "../svg/picture.h"
 #include "../svg/svg.h"
 #include "../webp.h"
@@ -372,6 +373,10 @@ PROMISE(
 		return 413;
 	if (img->target == WEBP_OUT && !config->lossless && !img->careful)
 		remember_shown(s);
+	extern const uint8_t *vp8_step_of(int quality);
+	const int step = *vp8_step_of(config->quality);
+	pixels_still = min(31, step * STILL_PIXEL / 64);
+	pixels_mean = step * STILL_MEAN / 16;
 	return 0;
 }
 
@@ -396,10 +401,10 @@ PROMISE(
 	if (s->index == 1)
 		part = (Rect) { 0, 0, s->w, s->h };
 	inside(part.y, part.h, s->h, s->w);
-	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
+	Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
 	if (s->shown)
-		mark_update(img->frame, img->width, img->height, changed, s->shown, s->marks);
+		changed = mark_update(img->frame, img->width, img->height, changed, s->shown, s->marks);
 	return movie_add(s->movie, img, duration, changed, s->marks, 0);
 }
 
