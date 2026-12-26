@@ -49,6 +49,11 @@
 - Animated GIF files take about 4 % less time as lossy WebP files, and those that
   become exactly half as wide 7 to 10 %.
 
+### Fixed
+
+- SVG gradients whose stops are extremely close, such as 0 and 1e-37, could have a
+  wrong color or no color at all at the first of them. They have a sharp edge now.
+
 ## 0.3.0
 
 Kotsubu now reads and writes everything but AVIF and HEIC with its own code,

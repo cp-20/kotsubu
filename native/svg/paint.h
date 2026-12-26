@@ -153,9 +153,10 @@ enum {
 };
 
 /* A part of a gradient from `start` to the start of the next one. Its color at
- * t is base + slope * t, not multiplied with alpha. */
+ * t is base + slope * (t - origin), not multiplied with alpha. */
 typedef struct {
 	float start;
+	float origin;               /* 0, or the start of a very short part */
 	float base[4], slope[4];    /* from 0 to 255 */
 } Shade;
 

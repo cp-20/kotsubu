@@ -531,10 +531,42 @@ turned(double t, int spread)
 	return spread == SPREAD_REFLECT && fmod(turns, 2) != 0 ? 1 - (t - turns) : t - turns;
 }
 
+/* The first stop, the last one, and places between them, for parts of all lengths. The start of a part
+ * is a float, so a very short part may be a sharp edge instead of a slope. But its colors are
+ * always some mix of both stops, with all four channels. */
+static void
+short_parts(Error *error)
+{
+	const double starts[] = { 0, 0.3, 0.5, 1 - 1.0 / (1 << 20) };
+	const Stop unit[] = { { 0, 0xff2000ff, 0.25 }, { 1, 0xffff6000, 1 } };
+	for (int k = 0; k < 4; k++)
+		for (double length = 0.01; length > 1e-320; length /= 3) {
+			Stop s[] = { unit[0], unit[1] };
+			s[0].offset = starts[k];
+			s[1].offset = starts[k] + length;
+			if (!(s[1].offset > s[0].offset))
+				break;
+			Shade shades[2 * MOST_SHADES];
+			Ink ink = { .shades = shades, .opacity = 1, .count = make_shades(shades, s, 2, 0, 1) };
+			for (int i = -1; i <= 5; i++) {
+				const double t = i < 0 ? s[0].offset - 0.01 : i > 4 ? s[1].offset + 0.01 : s[0].offset + (s[1].offset - s[0].offset) * i / 4;
+				ink.place = (Transform) { .e = t };
+				for (ink.kind = INK_LINEAR; ink.kind <= INK_RADIAL && (t >= 0 || ink.kind == INK_LINEAR); ink.kind++) {
+					uint32_t pixel;
+					ink_colors(&ink, &pixel, 1, 0, 0);
+					const int is_known = i < 0 || i > 4 || (i == 0 && !k && (float) length > 0), is_long = length > 1e-4;
+					const double way = is_known || is_long ? inside(0, i / 4.0, 1) : inside(0, ((pixel >> 24) / 255.0 - 0.25) / 0.75, 1);
+					compare(pixel, color_between(unit, 2, way), is_known ? CLOSE : 2, error, "a short part", i, k);
+				}
+			}
+		}
+}
+
 static void
 gradients(int n)
 {
 	Error error = { 0 };
+	short_parts(&error);
 	for (; n > 0; n--) {
 		enum { STOPS = 6, WIDTH = 60 };
 		Stop stops[STOPS];

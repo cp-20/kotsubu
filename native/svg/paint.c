@@ -219,16 +219,27 @@ srgb_part(double v)
 	return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055;
 }
 
+/* A part that is shorter than SHORT_PART starts from its own origin: the numbers for a line from 0
+ * would be too large for a float. Below NO_PART, that is even so for the slope. Then the first
+ * color goes on up to the next part, and there is a sharp edge. */
+#define SHORT_PART (1.0 / (1 << 14))
+#define NO_PART 1e-36
+
 static void
 add_shade(Shade *s, double from, double to, const double a[4], const double b[4])
 {
 	s->start = (float) from;
+	/* Only the rounded places count, so a color never goes beyond that of the next stop. */
+	const double exact = to - from, rounded = (double) (float) to - s->start;
+	const int is_short = exact < SHORT_PART;
+	const double length = is_short ? rounded : exact;
+	s->origin = is_short ? s->start : 0;
 	for (int i = 0; i < 4; i++)
 	COUNTS(i, 4, *s)
 	{
-		const double slope = to > from ? (b[i] - a[i]) / (to - from) : 0;
+		const double slope = length > NO_PART ? (b[i] - a[i]) / length : 0;
 		s->slope[i] = (float) slope;
-		s->base[i] = (float) (a[i] - slope * from);
+		s->base[i] = (float) (is_short ? a[i] : a[i] - slope * from);
 	}
 }
 
@@ -285,7 +296,8 @@ PROMISE(
 	double a[4], b[4];
 	parts_of_stop(a, &stops[0], opacity);
 	parts_of_stop(b, &stops[1], opacity);
-	if (linear && (a[0] != b[0] || a[1] != b[1] || a[2] != b[2])) {
+	/* In a very short part, floats have no places for so many lines. */
+	if (linear && to - from >= SHORT_PART && (a[0] != b[0] || a[1] != b[1] || a[2] != b[2])) {
 		add_curved_shades(shades, from, to, a, b);
 		return PIECES;
 	}
@@ -367,9 +379,9 @@ to_pixel(v128_t color)
 }
 
 static inline v128_t
-color_at(const Shade *s, float at)
+color_at(const Shade *s, double at)
 {
-	return wasm_f32x4_add(wasm_v128_load(s->base), wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat(at)));
+	return wasm_f32x4_add(wasm_v128_load(s->base), wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat((float) (at - s->origin))));
 }
 
 /* Where a place beyond the gradient takes its color from. Sets whether the
@@ -418,7 +430,8 @@ PROMISE(
 		else if (change < 0)
 			run = limited(floor((at - low) / -change) + 1, rest);
 		run = run > 0 ? run : 1;
-		const v128_t base = color_at(s, (float) at), more = wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat((float) change));
+		/* A single pixel needs no step, which could be too large. */
+		const v128_t base = color_at(s, at), more = wasm_f32x4_mul(wasm_v128_load(s->slope), wasm_f32x4_splat(run > 1 ? (float) change : 0));
 		if (!wasm_v128_any_true(wasm_f32x4_ne(more, wasm_f32x4_const_splat(0)))) {
 			const uint32_t pixel = to_pixel(base);
 			for (int k = 0; k < run; k++)
@@ -470,7 +483,7 @@ PROMISE(
 		int back;
 		const double at = spread_at(t, ink->spread, &back);
 		i = shade_at(ink, at, i);
-		row[x] = to_pixel(color_at(&ink->shades[i], (float) at));
+		row[x] = to_pixel(color_at(&ink->shades[i], at));
 	}
 }
 

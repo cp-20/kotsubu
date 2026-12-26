@@ -242,6 +242,24 @@ test("spaces between parts of a text stay", async () => {
     assert.notDeepEqual(await convert(spaced, { quality: 100 }), await convert(file('<text y="16"><tspan>A</tspan><tspan>B</tspan></text>'), { quality: 100 }));
 });
 
+test("two stops of a gradient that are extremely close make a sharp edge", async () => {
+    const first = 'red" stop-opacity=".5', last = 'blue" stop-opacity=".9', area = (color, more) => `<rect ${more} fill="${color.replace("stop", "fill")}"/>`;
+    const pixels = content => convert(file(content), { format: "png" });
+    // The centers of column 20 and of the pixel at (20, 9) are exactly at the first stop, all others are far from both. Offsets that
+    // are the same as floats are equal, and then this place has the color of the last stop.
+    const everything = area(last, 'width="80" height="32"');
+    const edge = async x => pixels(area(first, `width="${x}" height="32"`) + area(last, `x="${x}" width="${80 - x}" height="32"`));
+    const point = await pixels(area(first, 'x="20" y="9" width="1" height="1"') + area(last, 'width="80" height="9"') + area(last, 'y="10" width="80" height="22"') +
+        area(last, 'y="9" width="20" height="1"') + area(last, 'x="21" y="9" width="59" height="1"'));
+    for (const start of [0, 0.5]) for (const step of [1e-7, 1e-9, 1e-15, 1e-37, 1e-40, 1e-300]) for (const colors of ["sRGB", "linearRGB"]) {
+        const end = start + step, same = Math.fround(end) === start, fill = '<rect width="80" height="32" fill="url(#a)"/>';
+        const stops = `color-interpolation="${colors}" gradientUnits="userSpaceOnUse"><stop offset="${start}" stop-color="${first}"/><stop offset="${end}" stop-color="${last}"/>`;
+        const name = `stops at ${start} and ${end}, ${colors}`;
+        assert.deepEqual(await pixels(`<linearGradient id="a" x1="${20.5 - 64 * start}" x2="${84.5 - 64 * start}" ${stops}</linearGradient>` + fill), await edge(same ? 20 : 21), name);
+        if (!start) assert.deepEqual(await pixels(`<radialGradient id="a" cx="20.5" cy="9.5" r="64" ${stops}</radialGradient>` + fill), same ? await pixels(everything) : point, name);
+    }
+});
+
 test("pictures inside of SVG files are drawn", async () => {
     const gray = color => file(`<rect x="10" y="4" width="48" height="24" fill="${color}"/>`);
     const inside = (type, data, more = "") => file(`<image x="10" y="4" width="48" height="24" href="data:${type};base64,${Buffer.from(data).toString("base64")}"${more}/>`);
