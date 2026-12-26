@@ -17,6 +17,13 @@ anything(png_held);
 #define PNG_KEEPS_BYTE(pixels, length, touched, old) whichever(png_held, (int) (length), \
 	(touched) || (pixels)[png_held] == old((pixels)[png_held]))
 
+/* Name a byte by its position before the slide. Both an incomplete
+ * row and the preceding history move by oldEnd - end bytes. */
+anything(png_saved);
+#define PNG_RETAINED(p, oldEnd, end, old) ((end) <= (oldEnd) && \
+	whichever(png_saved, (int) (oldEnd), (unsigned) png_saved < (oldEnd) - (end) || \
+		(p)[(unsigned) png_saved - ((oldEnd) - (end))] == old((p)[png_saved])))
+
 #define PNG_CHANGE(r, field, old) ((r)->field - old((r)->field))
 /* The window is shorter than 2^19 bytes. Even for the widest rows
  * (stride <= 65537), the product below must fit in 32 bits. */

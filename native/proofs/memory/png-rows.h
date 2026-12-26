@@ -128,6 +128,12 @@ png_next_slot(const PngReader *r)
 #define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
 /* Reserve both places before looking for the second filter. */
 #define PNG_BATCH_SIZE(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 2 * (r)->stride ? 2 : 1)
+#define PNG_PARTIAL(r) ((r)->out - (r)->row < (r)->stride || \
+	(PNG_BATCH_SIZE(r) == 2 && (r)->out - (r)->row < 2 * (r)->stride))
+#define PNG_AWAIT(r) ((r)->left < (r)->stride || PNG_PARTIAL(r))
+#define PNG_DUE(r) ((r)->waiting || (r)->again)
+#define PNG_NEEDS_DRAIN(r) (PNG_DUE(r) && ((r)->left < (r)->stride || \
+	((r)->out - (r)->row >= (r)->stride && !PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))))
 
 /* Any byte outside the two write ranges keeps its value. PNG slots
  * include their vector padding. On a plain canvas the next row is
@@ -260,6 +266,9 @@ typedef struct {
 #define PNG_APPENDED(r, old) ((r)->waiting < old((r)->waiting) || \
 	((r)->waiting == old((r)->waiting) ? (r)->newest == old((r)->newest) : \
 	 (r)->newest + 1 == PNG_FIRST_SLOT(r, old) + PNG_CHANGE(r, waiting, old)))
+#define PNG_COPIES(r, old) ((r)->again >= old((r)->again) && \
+	((r)->again == old((r)->again) || ((r)->ring && !(r)->interlaced && (r)->depth != 16)) && \
+	(!old((r)->again) || (r)->waiting == old((r)->waiting)))
 #define PNG_LAST_STORE(r, b, old) whichever(png_held, (int) (r)->last + 4 * (r)->full_w, (b)->wrote ? \
 		((!(r)->ring || (b)->slot <= (r)->newest) && \
 		 ((r)->waiting < old((r)->waiting) || (r)->newest - (b)->slot < PNG_CHANGE(r, waiting, old)) && \

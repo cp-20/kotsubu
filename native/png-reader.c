@@ -889,6 +889,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	needs(PNG_PLACES(r) && PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))
+	needs(!PNG_PARTIAL(r))
 	needs(!r->direct == !PNG_IS_DIRECT)
 	needs(object(restored, sizeof(PngRestored)))
 	writes(*restored, whole(r->pixels); r->lines != NULL: PNG_DEST_SAMPLES(r))
@@ -1065,11 +1066,10 @@ PROMISE(
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
 	gives(PNG_PROCESSED(r, before))
 	gives(PNG_APPENDED(r, before))
+	gives(PNG_COPIES(r, before))
 	gives(PNG_LAST_STORE(r, batch, before))
 	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
-	gives((returned == RING_FULL && PNG_FULL(r)) ||
-		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
-			(r->direct && r->left >= 2 * r->stride && r->out - r->row < 2 * r->stride))))
+	gives((returned == RING_FULL && PNG_FULL(r) && PNG_NEEDS_DRAIN(r)) || (!returned && PNG_AWAIT(r)))
 )
 {
 #ifdef CBMC
@@ -1085,6 +1085,7 @@ PROMISE(
 		keeps(PNG_HERE(r, expected))
 		keeps(PNG_PROCESSED(r, entered))
 		keeps(PNG_APPENDED(r, entered))
+		keeps(PNG_COPIES(r, entered))
 		keeps(PNG_LAST_STORE(r, batch, entered))
 		lessens(r->left)
 	)
@@ -1127,13 +1128,15 @@ PROMISE(
 #ifdef CBMC
 #define memmove(...) PNG_MOVE(__VA_ARGS__)
 #endif
-/* Make room in the window. The history and the incomplete row stay. */
+/* Make room in the window. The history and the incomplete row stay.
+ * Proof: z3 */
 static void
 keep_history(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_WINDOW(r))
 	writes(r->row, r->out, whole(r->window))
 	gives(PNG_FILLED(r) && r->out - r->row == before(r->out) - before(r->row))
+	gives(PNG_RETAINED(r->window, before(r->out), r->out, before))
 	gives(r->out == (before(r->out) - before(r->row) > ZLIB_HISTORY ? before(r->out) - before(r->row) :
 		before(r->out) > ZLIB_HISTORY ? ZLIB_HISTORY : before(r->out)))
 )

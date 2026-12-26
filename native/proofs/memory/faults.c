@@ -1127,3 +1127,35 @@ PNG_RESERVE(r)
 		return 0;
 	return 1 + two;
 }
+
+/* A split RGB row. Its filter and red sample have arrived at n+1
+ * and n+2, and a slide by three must keep both for the next part. */
+#define PNG_SPLIT(p, n) PROMISE( \
+	needs((n) >= 32768 && (n) < (1u << 19) && object(p, (n) + 3)) \
+	needs((p)[(n) - 2] == 1 && !(p)[(n) - 1] && !(p)[(n) + 1] && (p)[(n) + 2] == 255) \
+	writes(whole(p)) gives(PNG_RETAINED(p, (n) + 3, n, before)) \
+)
+
+/* Proof: z3 */
+void
+bad_png_no_move(uint8_t *p, size_t n)
+PNG_SPLIT(p, n)
+{
+	(void) p;
+}
+
+/* Proof: z3 */
+void
+bad_png_short_move(uint8_t *p, size_t n)
+PNG_SPLIT(p, n)
+{
+	memmove(p, p + 3, n - 1);
+}
+
+/* Proof: z3 */
+void
+good_png_split(uint8_t *p, size_t n)
+PNG_SPLIT(p, n)
+{
+	memmove(p, p + 3, n);
+}
