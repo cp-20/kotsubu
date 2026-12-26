@@ -29,10 +29,10 @@ export function png(w = 60, h = 40, noisy = false) {
 
 const colorType = samples => [0, 4, 2, 6][samples - 1];
 
-// A PNG file with this many samples for a pixel, whose rows all have a filter.
-export function filtered(w, h, samples, filter) {
+// A PNG file with this many samples for a pixel, whose rows all have a filter. `value` gives the bytes behind it.
+export function filtered(w, h, samples, filter, value = i => i * i >> 5) {
     const line = 1 + w * samples, rows = Buffer.alloc(line * h);
-    for (let i = 0; i < rows.length; i++) rows[i] = i % line ? i * i >> 5 : filter;
+    for (let i = 0; i < rows.length; i++) rows[i] = i % line ? value(i, i % line - 1, Math.floor(i / line)) : filter;
     const header = Buffer.concat([u32(w), u32(h), Buffer.from([8, colorType(samples), 0, 0, 0])]);
     return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
         chunk("IDAT", deflateSync(rows)), chunk("IEND")]);

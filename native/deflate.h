@@ -191,12 +191,13 @@ int deflate_end(Deflater *d)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d))
 	writes(NEW_BLOCK(d))
+	gives(!returned || FLUSHED(&d->block.bits))
 );
 
 /* For all data at once, instead of deflate_room(), deflate_push() and deflate_end(), if there
  * are at most SMALL_ROOM bytes. This takes longer, but looks for the smallest result. Write
  * the data to the first one, and then call the second one. It returns 0 if there is no
- * memory. */
+ * memory. After deflate_measure(), it writes all blocks if they have at most that many bytes. */
 enum { SMALL_ROOM = 66000 };
 uint8_t *deflate_small_room(Deflater *d)
 PROMISE(

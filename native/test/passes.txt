@@ -213,8 +213,8 @@ deflate.c
     deflate_push: 0.03125 result + 65536
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 0.5 result + 65536
-    deflate_small: 16 result + 65536
     deflate_start copy: 131072 frames + 262144
+    follow_path: 16 result + 65536
     end_results: 0.25 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.125 result + 65536

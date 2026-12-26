@@ -1189,18 +1189,18 @@ PROMISE(
 }
 
 /* Proof: any-loads */
-int
-deflate_small(Deflater *d, size_t n)
+/* Compress the n bytes in this way. */
+static int
+follow_path(Deflater *d, const Paths *p, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM)
+	needs(NOTHING_YET(d) && object(p, sizeof(Paths)))
+	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
+	gives(!returned || FLUSHED(&d->block.bits))
+)
 {
 	Block *const b = &d->block;
 	const uint8_t *const data = d->window + BEGIN;
-	Paths *const p = malloc(sizeof(Paths));
-	if (!p)
-		return 0;
-	memset(d->window + BEGIN + n, 0, BEHIND);
-	find_path(p, data, n, d->unit, d->row);
-	d->adler = adler_of(d->adler, data, n);
-	d->patient = 1;
 	int good = 1;
 	for (size_t i = 0; i < n && good;)
 	LOOP(
@@ -1216,8 +1216,47 @@ deflate_small(Deflater *d, size_t n)
 		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM)
 			good = end_block(d, 0);
 	}
-	free(p);
 	return good && deflate_end(d);
+}
+
+/* Go back to the start after measuring, which has written nothing. */
+static void
+start_again(Deflater *d)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && BUFFERS(d) && FLUSHED(&d->block.bits) && object(d->block.bits.to, sizeof(Output)))
+	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && d->unit >= 1 && d->unit <= 4 && d->row > (size_t) d->unit && d->row <= DEFLATE_ROOM && d->up >= 1)
+	writes(d->filled, d->at, d->row_at, d->block_at, d->repeated, d->block.bits.measures, d->block.bits.measured)
+	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first_literal, d->block.first, d->block.counted, d->block.listed)
+	writes(d->block.sampled, d->block.uses)
+	gives(READY(d) && FITS(d) && NOTHING_YET(d))
+)
+{
+	d->filled = d->at = d->row_at = d->block_at = BEGIN;
+	d->repeated = 0;
+	clear_block(&d->block);
+	d->block.bits.measures = d->block.bits.measured = 0;
+}
+
+int
+deflate_small(Deflater *d, size_t n)
+{
+	const uint8_t *const data = d->window + BEGIN;
+	const size_t limit = d->block.bits.measures;
+	Paths *const p = malloc(sizeof(Paths));
+	if (!p)
+		return 0;
+	memset(d->window + BEGIN + n, 0, BEHIND);
+	find_path(p, data, n, d->unit, d->row);
+	d->adler = adler_of(d->adler, data, n);
+	d->patient = 1;
+	int good = follow_path(d, p, n);
+	/* Only a single block is written at once. */
+	if (good && !deflate_written(d) && deflate_measured(d) <= limit) {
+		start_again(d);
+		good = follow_path(d, p, n);
+	}
+	free(p);
+	return good;
 }
 
 void

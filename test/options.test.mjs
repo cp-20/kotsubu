@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { movie, png, stream, svg } from "./inputs.mjs";
+import { filtered, movie, png, stream, svg } from "./inputs.mjs";
 
 const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
 
@@ -66,5 +66,18 @@ test("quality defaults to 90, changes lossy encodings and leaves PNG alone", asy
         const low = await encode(1), high = await encode(100);
         if (format === "png") assert.deepEqual(low, high);
         else assert.notDeepEqual(low, high, format);
+    }
+});
+
+test("small PNG files get filters where these save most of the bytes", async () => {
+    // 16 colors that repeat in each row, and get brighter to the bottom and maybe to the right. After a filter, most rows are the
+    // same. An estimate from some of the rows said the opposite, and then the files had two to nine times as many bytes.
+    for (const [side, right, most] of [[72, 0, 450], [96, 0, 600], [128, 0, 800], [128, 3, 1100]]) {
+        const file = filtered(side, side, 3, 0, (_, at, y) => {
+            const x = Math.floor(at / 3), color = (x + (y >> 4)) % 16;
+            return color * [37, 53, 71][at % 3] % 90 + (right * x >> 2) + (y >> 2);
+        });
+        const { data } = await lite.convert(file, { format: "png" });
+        assert(data.length < most, `${side} pixels: ${data.length} bytes`);
     }
 });

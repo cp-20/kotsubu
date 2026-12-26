@@ -3,8 +3,8 @@
 456 read_lengths (vp8l-codes.c) part 7 of 12
 455 read_picture_rows (vp8l-picture.c)
 453 read_prefix_code (vp8l-codes.c) FOR_SHORT=0 part 4 of 4
+426 follow_path (deflate.c)
 406 read_fast (vp8l-picture.c) OPAQUE=0
-365 deflate_small (deflate.c)
 365 read_prefix_code (vp8l-codes.c) FOR_SHORT=0 part 3 of 4
 357 deflate_push (deflate.c)
 353 resize_new (resize.c)

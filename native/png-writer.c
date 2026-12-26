@@ -14,7 +14,7 @@ enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 /* How rows get their filters: some of them together the best one, or none. Or each one
  * gets the best one of its own. Or none has one, not even if it is a copy. Then the
  * compressor takes its time in small pictures. */
-enum Ways { IN_GROUPS, EACH_ROW, NO_FILTER };
+enum Ways { IN_GROUPS, EACH_ROW, NO_FILTER, NOTHING };
 
 /* The colors, and where to find them */
 typedef struct {
@@ -37,6 +37,8 @@ typedef struct {
 	vec order;                     /* which bytes of four pixels the file has */
 	int filter;
 	int patient;                   /* Take some time for a small picture. */
+	enum Ways search;              /* Try deflate_small() in this way, */
+	size_t least;                  /* unless it takes more bytes than the usual one. 0: always */
 	uint8_t *indices;              /* a row with one of them in each byte, only for pictures */
 } Writer;
 
@@ -55,7 +57,7 @@ enum { INDICES = WIDEST + VECTOR };
 /* and where it goes */
 #define TARGET(w) (object((w)->out, sizeof(Output)) && object((w)->deflater, sizeof(Deflater)) && BUFFERS((w)->deflater))
 #define COLORS_OF(w) ((w)->kind != PALETTE || object((w)->palette, sizeof(Palette))) && ((w)->kind != PALETTE || object((w)->indices, INDICES))
-#define NEW_DATA(w) (w)->filter, (w)->way, *(w)->out, heap, ALL_OF((w)->deflater)
+#define NEW_DATA(w) (w)->filter, (w)->way, (w)->search, (w)->least, *(w)->out, heap, ALL_OF((w)->deflater)
 
 /* ---- Chunks ---- */
 
@@ -729,9 +731,10 @@ PROMISE(
 /* A few rows at once are in the fastest memory. */
 enum { FAST = 16384 };
 
-/* The compressor gets all rows of a small picture at once, and takes its time. */
+/* The compressor gets all rows of a small picture at once, and takes its time.
+ * With a limit, see deflate_measure(). */
 static int
-compress_well(Writer *w, uint32_t crc)
+compress_well(Writer *w, uint32_t crc, size_t limit)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w) && TARGET(w))
 	writes(NEW_DATA(w))
@@ -741,6 +744,8 @@ PROMISE(
 {
 	const size_t line = w->row + 1;
 	deflate_start(w->deflater, line, w->unit, crc, w->out);
+	if (limit)
+		deflate_measure(w->deflater, limit);
 	uint8_t *const to = deflate_small_room(w->deflater);
 	size_t size = 0;
 	for (int y = 0; y < w->from.h; y++, size += line)
@@ -771,8 +776,6 @@ PROMISE(
 	Deflater *const d = w->deflater;
 	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
-	if (w->patient && !limit && (w->way == NO_FILTER || w->kind == PALETTE) && line * height <= SMALL_ROOM)
-		return compress_well(w, crc);
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
@@ -812,7 +815,7 @@ PROMISE(
  * decision for the whole picture is better, except in photos. */
 
 enum {
-	TINY = 1 << 12,                /* pixels: Try everything. */
+	ICON = 1 << 10, TINY = 1 << 12, /* pixels: Try everything, or almost. */
 	SMALL = 1 << 14,               /* pixels: Each row gets its own filter. */
 	LOOKS = 32,                    /* rows that tell about the others */
 	PAIR_BITS = 12,
@@ -941,7 +944,7 @@ PROMISE(
 }
 
 /* Choose the filters for a picture without a palette, and return the bytes if they were
- * measured. */
+ * measured. For a small picture, there is time to compare. */
 static size_t
 choose_way(Writer *w)
 PROMISE(
@@ -954,18 +957,57 @@ PROMISE(
 	const int area = w->from.w * w->from.h;
 	const int narrow = w->from.w <= BLOCK || w->from.h == 1;
 	const uint32_t rate = narrow || area <= TINY ? 1024 : rate_filters(w);
-	if (area <= SMALL && rate > 870 && rate < 1208) {
-		const size_t each = size_of(w, EACH_ROW), none = size_of(w, NO_FILTER);
+	w->least = 0;
+	w->search = NOTHING;
+	if (area <= SMALL && rate < 1208) {
+		const size_t each = size_of(w, EACH_ROW);
+		/* Probably no filters. But the search will tell. */
+		if (rate < 1024) {
+			w->way = EACH_ROW;
+			w->search = NO_FILTER;
+			return w->least = each;
+		}
+		const size_t none = size_of(w, NO_FILTER);
 		w->way = each < none ? EACH_ROW : NO_FILTER;
-		return each < none ? each : none;
+		/* The search saves some percent, but in vain it takes long. */
+		if (area <= ICON)
+			w->search = w->way;
+		else if (none - none / 16 < each)
+			w->search = NO_FILTER;
+		return w->least = each < none ? each : none;
 	}
 	if (area <= SMALL)
-		w->way = rate < 1024 ? NO_FILTER : EACH_ROW;
+		w->way = EACH_ROW;
 	else if (narrow || w->from.h < TALL)
 		w->way = rate < 1024 ? NO_FILTER : IN_GROUPS;
 	else
 		w->way = rate < 800 ? NO_FILTER : rate < 1100 ? try_bands(w) : IN_GROUPS;
+	if (w->way == NO_FILTER)
+		w->search = NO_FILTER;
 	return 0;
+}
+
+/* Compress the rows in the way that was chosen. */
+static int
+compress_chosen(Writer *w, uint32_t crc)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w))
+	writes(NEW_DATA(w))
+	writes(w->kind == PALETTE: whole(w->indices))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	if (w->patient && w->search != NOTHING && (w->row + 1) * w->from.h <= SMALL_ROOM) {
+		const enum Ways usual = w->way;
+		w->way = w->search;
+		if (!compress_well(w, crc, w->least))
+			return 0;
+		if (deflate_written(w->deflater))
+			return 1;
+		w->way = usual;
+	}
+	return compress_rows(w, crc, 0);
 }
 
 static int
@@ -988,7 +1030,7 @@ PROMISE(
 		if (deflate_measured(w->deflater) > each)
 			w->way = EACH_ROW;
 	}
-	if ((!choose || !deflate_written(w->deflater)) && !compress_rows(w, c.crc, 0))
+	if ((!choose || !deflate_written(w->deflater)) && !compress_chosen(w, c.crc))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
 	return finish_chunk(&c, w->out);
@@ -1098,18 +1140,22 @@ PROMISE(
 		return;
 	}
 	w->way = area > SMALL ? IN_GROUPS : NO_FILTER;
+	w->search = NO_FILTER;
+	w->least = 0;
 	if (area > TINY)
 		return;
-	const size_t size = size_of(w, NO_FILTER) + palette_size(w->palette);
+	const size_t least = size_of(w, NO_FILTER);
 	const int depth = w->depth;
 	w->kind = w->direct;
 	w->depth = 8;
 	measure_rows(w);
-	if (choose_way(w) < size)
+	if (choose_way(w) < least + palette_size(w->palette))
 		return;
 	w->kind = PALETTE;
 	w->depth = depth;
 	w->way = NO_FILTER;
+	w->search = NO_FILTER;
+	w->least = least;
 	measure_rows(w);
 }
 
