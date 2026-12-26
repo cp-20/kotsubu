@@ -155,17 +155,17 @@ def colorTable : Array Nat := #[
 
 /-- Brightness from quality 90 on -/
 def fineBrightnessTable : Array Nat := #[
-  16, 14, 13, 15, 20, 29, 39, 53, 14, 14, 16, 20, 24, 32, 37, 44,
-  14, 15, 18, 22, 30, 41, 53, 63, 15, 20, 22, 27, 35, 48, 58, 66,
-  19, 23, 30, 36, 43, 57, 66, 74, 25, 28, 41, 45, 53, 64, 75, 83,
-  39, 38, 55, 59, 66, 76, 85, 80, 55, 50, 72, 74, 81, 85, 81, 70]
+  16, 14, 13, 15, 21, 30, 40, 55, 14, 14, 16, 21, 25, 33, 38, 45,
+  14, 15, 19, 23, 31, 42, 55, 65, 15, 21, 23, 28, 36, 49, 60, 68,
+  20, 24, 31, 37, 44, 59, 68, 76, 26, 29, 42, 46, 55, 66, 77, 85,
+  40, 39, 57, 61, 68, 78, 88, 82, 57, 52, 74, 76, 83, 88, 83, 72]
 
 /-- Colors of the full size, from quality 90 on -/
 def wholeColorTable : Array Nat := #[
-  21, 21, 24, 36, 62, 76, 93, 115, 21, 24, 29, 53, 73, 79, 91, 108,
-  24, 29, 46, 69, 82, 98, 119, 145, 36, 53, 69, 79, 91, 107, 128, 155,
-  62, 73, 82, 91, 103, 121, 142, 171, 76, 79, 98, 107, 121, 138, 162, 192,
-  93, 91, 119, 128, 142, 162, 187, 199, 115, 108, 145, 155, 171, 192, 199, 199]
+  22, 22, 25, 37, 64, 78, 96, 118, 22, 25, 30, 55, 75, 81, 94, 111,
+  25, 30, 47, 71, 84, 101, 123, 149, 37, 55, 71, 81, 94, 110, 132, 160,
+  64, 75, 84, 94, 106, 125, 146, 176, 78, 81, 101, 110, 125, 142, 167, 198,
+  96, 94, 123, 132, 146, 167, 193, 205, 118, 111, 149, 160, 176, 198, 205, 205]
 
 /-- The steps for a quality: these tables times 50 / quality, or
     2 - quality / 50 from 50 on. This is libjpeg's rule. -/
@@ -176,9 +176,9 @@ def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
 
 /-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
     hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is
-    never so for a mean, which makes edges between squares, and for steps of 1 and 2, which are for pictures that should lose nothing. No level is further
-    from 0 than the nearest one. The transform is precise to 0.3. So whatever the file doesn't have
-    is weaker than one step of its wave. -/
+    never so for a mean, which makes edges between squares, and for steps of 1 and 2, which are for
+    pictures that should lose nothing. No level is further from 0 than the nearest one. The transform
+    is precise to 0.3. So whatever the file doesn't have is weaker than one step of its wave. -/
 def jpegPrecision : Precision :=
   { below := fun t => (if t.level = 0 && t.step ≥ 3 && t.waves > 0 then 3 / 4 else 1 / 2) * t.step + 0.3
     above := fun t => t.step / 2 + 0.3 }

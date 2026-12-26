@@ -1085,6 +1085,11 @@ def eighthsOf (strength : Rat) : Nat := (4 * strength).floor.toNat * 2
 -- With steps of 1 and 2, nothing is left out.
 #guard [0, 1].map (fun level => [1, 2, 3].map fun step => jpegPrecision.below { pattern := #[], step, level, waves := 1 }) =
   [[0.8, 1.3, 2.55], [0.8, 1.3, 1.8]]
+-- No step gets coarser with a higher quality. Only from 89 to 90 those of colors do, because they stand for
+-- 2 × 2 pixels before that, and for single ones afterwards.
+#guard [false, true].all fun color => (List.range 99).all fun n =>
+  let steps := (jpegSteps (n + 1) color).zip (jpegSteps (n + 2) color)
+  (color && n + 1 = 89) || steps.all fun (now, next) => next ≤ now
 -- A mean is never left out. This one has a strength between a half and 3 / 4 of its step.
 #guard
   let step := (jpegSteps 50 false)[0]!
