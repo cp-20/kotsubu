@@ -1961,6 +1961,9 @@ proof("DECODER", [[[[0, 2]], 0], [[[0, 1]], 0], [[[3, 2], [5, 1], [11, 1], [14, 
             const found = kinds.reduce((all, [i, kind]) => all | BigInt(kind) << BigInt(2 * i), 0n);
             return [IN, Number(found & 0xffffffffn), Number(found >> 32n), ...m.steps.map(x => ZeroExt(16, x))];
         };
+        // The nearest number of 16 bits gives the same pixel as the whole sum, for every prediction.
+        const any = BitVec("any", 32), prediction = whole(BitVec("prediction", 8));
+        yield [pixel(prediction.add(signed(low16(short(any).shr(3))))), pixel(prediction.add(any.shr(3)))];
         for (const m of execute(prepare)) {
             for (const [i, block] of m.blocks.entries()) {
                 const rows = eighths(unpaired(block.map((x, k) => x.mul(m.steps[k ? 1 : 0])))), known = m.known[i], out = m.read(IN + 32 * i, 16, 16);
@@ -1968,6 +1971,26 @@ proof("DECODER", [[[[0, 2]], 0], [[[0, 1]], 0], [[[3, 2], [5, 1], [11, 1], [14, 
             }
         }
     });
+
+// Section 14.3 in the decoder, for all levels and steps: the first level of each block of brightness. The others stay as they are.
+// The levels are zero afterwards, and two bits for each block tell whether it has got something.
+proof("DECODER", [[]], function* lossy_firsts(execute) {
+    const prepare = m => {
+        m.levels = samples(m, "c", IN, 16, 16);
+        m.blocks = samples(m, "b", OUT, 256, 16);
+        m.steps = [m.unknown("first", 16), m.unknown("others", 16)];
+        return [IN, OUT, ...m.steps.map(x => ZeroExt(16, x)), MORE];
+    };
+    for (const m of execute(prepare)) {
+        const rows = unpaired(m.levels.map((x, k) => signed(x.mul(m.steps[k ? 1 : 0]))));
+        const columns = four.map(x => averagePass(rows.map(row => row[x]))), out = m.read(OUT, 256, 16);
+        const firsts = four.flatMap(y => averagePass(columns.map(column => column[y])).map(v => low16(v.add(3).shr(3))));
+        yield* out.map((x, i) => [x, i % 16 ? m.blocks[i] : firsts[i / 16]]);
+        yield* m.read(IN, 32).map(x => [x, 0]);
+        const [used] = m.read(MORE, 1, 32);
+        yield* firsts.map((x, i) => [Extract(2 * i + 1, 2 * i, used), If(x.eq(0), BitVecVal(0, 2), BitVecVal(1, 2))]);
+    }
+});
 
 // The last row and column of a macroblock are above and on the left of the next ones. The corner is what was above its last
 // column.

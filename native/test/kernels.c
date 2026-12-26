@@ -849,6 +849,13 @@ lossy_drawn(const Border *above, const Border *left, const Corner *corner, Block
 	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
 }
 
+/* The first level of each block of brightness from the block of first levels, and which ones aren't zero */
+PROVE void
+lossy_firsts(int16_t *levels, int16_t (*blocks)[16], int first, int others, uint32_t *used)
+{
+	*used = (uint32_t) second_transform(levels, (Steps) { first, others }, blocks);
+}
+
 /* The levels of these blocks become what is added to them. */
 PROVE void
 lossy_changes(int16_t (*blocks)[16], int low, int high, int first, int others)
