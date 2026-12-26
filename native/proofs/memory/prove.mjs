@@ -58,7 +58,8 @@
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
 //   several minutes, if no small part of them is to blame.
 // - "no-tables" is for functions that mention anything(), but have no large table. They can need a
-//   small part of the time and memory then.
+//   small part of the time and memory then. The proof also goes on like this if CBMC stops with that
+//   message or takes too much memory. So for those, this option only saves time.
 // - "conversions" also proves that numbers fit where the function converts them to integers. In
 //   svg/, only functions with this option may convert numbers with a fractional part.
 // - "trusted" takes the promise without a proof. It is for tiny functions with a fact that CBMC
@@ -167,7 +168,7 @@ function run(command, { folder, limit, memory } = {}) {
             running.delete(child);
             const output = Buffer.concat(out).toString(), text = output + Buffer.concat(errors);
             // The system can also stop a program that needs too much.
-            done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory/i.test(text)), output, text });
+            done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory|Solver ran out/i.test(text)), output, text });
         });
     });
 }
@@ -215,7 +216,7 @@ function sourceAt({ file, line }) {
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map(); #options = new Map();
+    functions = new Map(); promises = new Map(); about = new Map(); chosen = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map(); #options = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); this.says = /^#define \w+_SAYS$/m.test(readFileSync(path, "utf8")); }
 
     /** Whether this file has more promises for a function than others */
@@ -253,7 +254,10 @@ class Unit {
             if (name.startsWith("contract::")) {
                 const promised = name.slice(10), gives = new Set(source.promise(promised, "__CPROVER_ensures").split(/\W+/));
                 this.promises.set(promised, place);
-                this.about.set(promised, source.anything.filter(n => gives.has(n)));
+                const needs = source.promise(promised, "__CPROVER_requires"), looked = new Set([...needs.matchAll(/\bchosen_number\s*\+\s*(.*?)\s*>\s*0/gs)].flatMap(m => m[1].split(/\W+/)));
+                const chosen = source.anything.filter(n => looked.has(n));
+                this.chosen.set(promised, chosen);
+                this.about.set(promised, chosen.filter(n => gives.has(n)));
                 if (written(symbol.type).some(type => type.id === "pointer")) this.pointers.add(promised);
             } else if (functions.has(name)) {
                 // A parameter x of f which hides a variable has the name f$$x there.
@@ -453,6 +457,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).${hint}` : large ? `It needs more than ${limits.memory} GB (--memory).${hint}` : text.slice(-3000), { broken: true, large });
     if ("choose" in extra && unit.about.get(name).length)
         return result(false, `gives() can't say something about ${unit.about.get(name).join(" ")}, which has only one value in this proof`);
+    // Nobody would prove what this one needs for the other values.
+    for (const callee of "choose" in extra ? unit.reached(name, extra.inline).used : []) {
+        const needs = await unit.needs(callee), same = unit.chosen.get(name).filter(n => new RegExp(`\\b${n}\\b`).test(needs));
+        if (same.length) return result(false, `${callee}() needs something about ${same.join(" ")}, which has only one value in this proof`);
+    }
     const { used } = unit.reached(name, extra.inline), callees = [...used].filter(n => n !== name).sort(), pointers = [...used].filter(n => unit.pointers.has(n)).sort();
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
@@ -525,13 +534,15 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         const done = await run(step, limit);
         if (done.code) return failed(done);
     }
+    let plainly = false;
     async function solve(...more) {
         let last;
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
         for (const bits of extra["object-bits"] ?? ["8", "9", "10", "12"]) {
-            last = await run([...command, ...lazy, "--object-bits", bits, ...more], limits);
+            last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], limits);
             if (!last.text.includes("too many addressed objects")) break;
         }
+        if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(...more); }
         return last;
     }
     if (options.trace) {

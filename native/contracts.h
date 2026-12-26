@@ -86,11 +86,14 @@
 /* For functions that look something up in such a table, in needs(): their own
  * proof looks at i = x. That's enough, since their callers prove the rest of
  * needs() for each i. It takes "Proof: choose" in the comment before the
- * function, and gives() can't say something about i. */
+ * function, and gives() can't say something about i, but about other numbers
+ * from anything(). x can depend on these. */
 #ifdef CHOOSE
 #define choose(i, x) (i == (int) (x))
 #else
-#define choose(i, x) 1
+/* prove.mjs reads here which number that is. */
+extern const int chosen_number;
+#define choose(i, x) (sizeof(chosen_number + (i)) > 0)
 #endif
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)
@@ -101,6 +104,8 @@
 /* A statement which changes nothing, but it proves what keeps() has promised
  * about p. Without it, CBMC considers all objects for each use of p. */
 #define remember(p, start) ((p) = (start) + ((p) - (start)))
+/* Declarations and statements which only the proofs have */
+#define only_proof(...) __VA_ARGS__
 #else
 #define PROMISE(...)
 #ifdef COUNT_PASSES
@@ -109,6 +114,7 @@
 #define LOOP(...)
 #endif
 #define remember(p, start) ((void) 0)
+#define only_proof(...)
 #define anything(i) _Static_assert(1, "only for the proofs")
 #endif
 

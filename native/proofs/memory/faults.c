@@ -581,6 +581,24 @@ PROMISE(needs(i >= 0 && i < 2000 && SMALL && choose(k, i)) gives(returned < 4))
 	return numbers[i];
 }
 
+/* The second number doesn't have to be small.
+ * Proof: choose */
+int
+bad_chosen_user(int i)
+PROMISE(needs(i >= 0 && i < 1999 && whichever(k, 1999, numbers[k] < 4) && choose(k, i)) gives(returned < 4))
+{
+	return good_look_up(i + 1);
+}
+
+/* What is known about one of the numbers can be about another arbitrary one. */
+anything(other);
+/* Proof: choose */
+void
+good_other(void)
+PROMISE(needs(SMALL && choose(k, other)) writes() gives(whichever(other, 2000, numbers[other] < 4)))
+{
+}
+
 /* Not all of them are small after the second write. */
 int
 bad_table_user(int i)
