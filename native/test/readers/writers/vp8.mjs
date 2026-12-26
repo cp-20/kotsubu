@@ -144,8 +144,8 @@ function writeHeader(out, f) {
     out.bool(f.refresh);
     const chances = each(4, 8, 3, 11, (i, j, k, n, at) => {
         const update = f.updates.get(at);
-        out.bool(update, updateChances[i][j][k][n]);
-        if (update) out.number(update, 8);
+        out.bool(update !== undefined, updateChances[i][j][k][n]);
+        if (update !== undefined) out.number(update, 8);
         return update ?? tokenChances[i][j][k][n];
     });
     out.optional(f.skip, 8, false);
@@ -281,21 +281,21 @@ export function randomFrame(sizes = [1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 48]) {
     const f = frame(w, h, {
         version: some(4), scales: [some(4), some(4)], colorSpace: Number(often(5)), clamping: Number(often(5)), simple: some(2), sharpness: maybe(50, () => some(8)) ?? 0,
         level: maybe(80, () => some(64)) ?? 0, partitions: some(4), refresh: some(2), quantizer: [some(one([10, 60, 128])), ...many(5, () => maybe(30, () => around(15)))],
-        deltas: maybe(50, () => maybe(80, () => many(8, () => maybe(50, () => around(63)))) ?? []), skip: maybe(60, () => between(1, 255)),
+        deltas: maybe(50, () => maybe(80, () => many(8, () => maybe(50, () => around(63)))) ?? []), skip: maybe(60, () => some(256)),
     });
     if (often(50)) {
         // Together with the number of the frame, they are from 0 to `most`. Others are in `rareFrame`.
         const absolute = often(50), changes = (most, base) => many(4, () => maybe(70, () => some(most + 1) - (absolute ? 0 : base)));
-        f.segments = segments({ chances: maybe(80, () => many(3, () => maybe(70, () => between(1, 255)))), absolute, quantizer: changes(127, f.quantizer[0]), level: changes(63, f.level) });
+        f.segments = segments({ chances: maybe(80, () => many(3, () => maybe(70, () => some(256)))), absolute, quantizer: changes(127, f.quantizer[0]), level: changes(63, f.level) });
     }
-    if (often(40)) f.updates = new Map(many(some(200), () => [some(4 * 8 * 3 * 11), between(1, 255)]));
+    if (often(40)) f.updates = new Map(many(some(200), () => [some(4 * 8 * 3 * 11), some(256)]));
     return filled(f, someSize(), one([["small"], ["small", ...modes], modes]));
 }
 
 // A frame with any numbers for segments and the filter, or with segments that have none
 export function rareFrame() {
     const f = randomFrame(), numbers = (most, count) => many(count, () => maybe(70, () => around(most)));
-    f.segments = segments({ chances: many(3, () => between(1, 255)), data: some(3) > 0, absolute: often(50), quantizer: numbers(127, 4), level: numbers(63, 4) });
+    f.segments = segments({ chances: many(3, () => some(256)), data: some(3) > 0, absolute: often(50), quantizer: numbers(127, 4), level: numbers(63, 4) });
     return filled({ ...f, level: some(64), deltas: numbers(63, 8), quantizer: [some(128), ...numbers(15, 5)] }, someSize());
 }
 

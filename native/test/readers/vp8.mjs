@@ -329,8 +329,20 @@ async function testChanges() {
     await checkRefused(bad.map(([file]) => file), bad.map(([, rule]) => rule));
 }
 
+// Even zero leaves room for both bits (RFC 6386, 7.2). Changing chances
+// changes the bytes of the partitions, but none of the samples.
+async function testChances() {
+    const updates = new Map(many(4 * 8 * 3 * 11, i => [i, i % 2 ? 255 : 0]));
+    const files = [[1, 1, 0], [65, 145, 3]].flatMap(([w, h, partitions]) => {
+        const f = filled(frame(w, h, { partitions, skip: 0, segments: segments({ chances: [0, 0, 255] }) }), 80);
+        return [f, { ...f, updates }].map(picture => ({ name: `${w} × ${h}, ${picture.updates.size} changes`, data: write(picture) }));
+    });
+    const videos = await checkValid("with chances at both ends of the range", files);
+    for (let i = 0; i < files.length; i += 2) check(planesOf(videos[i]).equals(planesOf(videos[i + 1])), "the chances changed samples", files[i + 1].data);
+}
+
 const start = performance.now();
-for (const test of [testEncoders, testOwn, testRandom, testUnusual, testDamaged, testChanges]) {
+for (const test of [testEncoders, testOwn, testRandom, testUnusual, testDamaged, testChanges, testChances]) {
     await test();
     if (process.env.TIMES) console.log(`  ${((performance.now() - start) / 1000).toFixed(1)} s`);
 }
