@@ -406,6 +406,22 @@ PROMISE(
 	}
 }
 
+/* All three samples of YCbCr have eight bits. The tables already include the coding range. */
+static void
+ycc_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && !p->wide) writes(whole(row)))
+{
+	const int step = p->step, alpha = p->alpha;
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		const uint8_t *const s = in + line_start(x, count, step);
+		ycc_pixel(p, row + 4 * x, s[0], s[1], s[2]);
+		if (alpha)
+			row[4 * x + 3] = s[alpha];
+	}
+}
+
 static void
 other_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
 PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK || p->step >= 4)) writes(whole(row)))
@@ -435,8 +451,6 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 			ranged_pixel(p, out, s[0], s[1], s[2], p->colors == TIFF_CMYK ? s[3] : 0);
 		else if (p->colors == TIFF_CMYK)
 			put_pixel(out, left_light(s[0], s[3]), left_light(s[1], s[3]), left_light(s[2], s[3]));
-		else if (p->colors == TIFF_YCC)
-			ycc_pixel(p, out, s[0], s[1], s[2]);
 		else
 			lab_pixel(p, out, s[0] * 257, (int8_t) s[1] * 256, (int8_t) s[2] * 256);
 		if (p->alpha)
@@ -473,6 +487,8 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		few_colors_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);
+	else if (p->colors == TIFF_YCC)
+		ycc_row(p, samples, out, count);
 	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged) {
 		few_samples(count, 4);
 		cmyk_row(samples, out, count);

@@ -981,6 +981,7 @@ tiff-pixels.c
     start_ycc 4: 65536
     tiff_shared_pixels 1: 2 pixels + 65536
     tiff_shared_pixels 2: 4 pixels + 65536
+    ycc_row: 4 pixels + 65536
 tiff-reader.c
     convert_rows 1: 0.00390625 result + 65536
     convert_rows 2: 0.00390625 result + 65536
