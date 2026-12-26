@@ -6,7 +6,7 @@
 //
 //   node passes.mjs RASTER_MJS [--rounds N] [--seed N] [--files FOLDER] [--write] [KIND...]
 //
-// FOLDER has files that readers/run.sh has made with KEEP=FOLDER. With them, each loop has to run, or be in NEVER. --write
+// FOLDER has files that run.sh and readers/run.sh have made with KEEP=FOLDER. With them, each loop has to run, or be in NEVER. --write
 // makes passes.txt again, with at least four times as many passes as there were. It should see a few thousand rounds.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,20 +15,26 @@ import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
+import { readTable, units } from "./pass-table.mjs";
 import { chance, many, pixels } from "./readers/sources.mjs";
 import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
 /* ---- Loops that never run ---- */
 
-// Functions, and why nothing here reaches their loops
+// Individual counters, and why nothing here reaches them
 const MEMORY = "Only a second attempt gets here, after there wasn't enough memory.";
-const NEVER = [
-    ["write_again place_output planes_to_frame", MEMORY],
-    ["movie_remember", "Only the complete module gets pixels from somewhere else for a movie."],
-    ["look_up_levels", "The picture itself replaces numbers with a whole byte."],
-    ["vp8l_colors", "This is for 2^24 pictures."],
-    ["lane_spans", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
-];
+const levels = "The picture itself replaces numbers with a whole byte.";
+const NEVER = new Map([
+    ["jpeg-writer.c write_again", MEMORY],
+    ["webp.c place_output", MEMORY],
+    ["webp.c planes_to_frame 1", MEMORY],
+    ["webp.c planes_to_frame 2", MEMORY],
+    ["webp.c movie_remember copy", "Only the complete module gets pixels from somewhere else for a movie."],
+    ["vp8l-colors.c look_up_levels 1", levels],
+    ["vp8l-colors.c look_up_levels 2", levels],
+    ["vp8l.c vp8l_colors copy", "This is for 2^24 pictures."],
+    ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
+]);
 
 /* ---- The bounds ---- */
 
@@ -43,18 +49,7 @@ const writing = { webp: [0, 25, 100000], png: [0, 50, 100000], jpeg: [0, 20, 100
 const whole = side => Math.ceil(side / 16) * 16;
 const linear = ([each, pixel, start], n, w, h, frames) => each * n + pixel * whole(w) * whole(h) * frames + start;
 
-// The table has lines like "read_runs 2: 4 bytes + 1 pixels + 100" below the name of each file.
-const table = new URL("passes.txt", import.meta.url), units = ["bytes", "pixels", "result", ""];
-function readTable() {
-    const bounds = new Map();
-    let file;
-    for (const line of readFileSync(table, "utf8").split("\n")) {
-        const [, name, sum] = line.match(/^ {4}(.+): (.+)$/) ?? [];
-        if (!name) file = line;
-        else bounds.set(`${file} ${name}`, units.map(unit => Number(sum.split(" + ").find(part => part.split(" ").slice(1).join() === unit)?.split(" ")[0] ?? 0)));
-    }
-    return bounds;
-}
+const table = new URL("passes.txt", import.meta.url);
 
 // The bound of a loop from what it did: a number for each byte or pixel, and one for the start. The one that is closest to
 // all of the conversions wins. Then it gets four times as large, and a power of two. This finds work that grows faster than the
@@ -77,6 +72,9 @@ const { positionals: [file, ...wanted], values: { rounds, seed, files, write } }
     allowPositionals: true,
     options: { rounds: { type: "string", default: "600" }, seed: { type: "string", default: "1" }, files: { type: "string" }, write: { type: "boolean" } },
 });
+if (write && (!files || wanted.length)) throw new Error("Use --write with --files and all kinds.");
+const inputs = files ? readdirSync(files).sort() : [];
+if (files && !inputs.length) throw new Error("No files from the reader tests in " + files);
 const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
 const v = await create({
@@ -104,7 +102,7 @@ function names() {
         return { at, name: lines.length > 1 ? `${group} ${lines.indexOf(line) + 1}` : group };
     });
 }
-const loops = names();
+const loops = names(), compiled = new Set(loops.map(loop => loop.name));
 
 // The passes of each loop since the last call
 function counted() {
@@ -117,7 +115,7 @@ function counted() {
     return found;
 }
 
-const shares = new Map(), runs = new Map(), bounds = write ? new Map() : readTable();
+const shares = new Map(), runs = new Map(), bounds = write ? new Map() : readTable(readFileSync(table, "utf8"), compiled, NEVER);
 let wrong = 0, conversions = 0;
 const complain = text => {
     wrong++;
@@ -244,7 +242,7 @@ for (const h of kinds.length ? [2, 1034] : []) {
 }
 
 // Files of the tests for readers. They may be refused. Some results have exactly half of the size.
-for (const name of files ? readdirSync(files).sort() : []) {
+for (const name of inputs) {
     const data = readFileSync(join(files, name)), from = formatOf(data), to = one(["png", "webp", "jpeg"]), options = { width: some(3) ? 0 : 1 + some(40), height: 0, format: to, quality: one([60, 90, 100]) };
     let w;
     count(name, from, to, data.length, undefined, () => {
@@ -255,18 +253,20 @@ for (const name of files ? readdirSync(files).sort() : []) {
     if (w && w % 2 === 0) count(`${name}, half`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, width: w / 2 }));
 }
 
-if (write) {
+if (!conversions) complain("No conversions.");
+if (files && !wanted.length) {
+    for (const name of compiled) if (!runs.has(name) && !NEVER.has(name)) complain(`${name} never runs.`);
+    for (const name of NEVER.keys()) if (runs.has(name)) complain(`${name} runs, but it is in NEVER.`);
+}
+if (write && !wrong) {
     const lines = new Map();
     for (const [loop, list] of [...runs].sort(([a], [b]) => a < b ? -1 : 1)) {
         const [file, ...name] = loop.split(" "), bound = fit(list).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
         lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${bound.join(" + ")}`]);
     }
-    writeFileSync(table, [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n");
-}
-if (files && !wanted.length) {
-    const never = new Set(NEVER.flatMap(([functions]) => functions.split(" ")));
-    for (const name of new Set(loops.map(loop => loop.name))) if (!runs.has(name) && !never.has(name.split(" ")[1])) complain(`${name} never runs.`);
-    for (const name of never) if (!loops.some(loop => loop.name.split(" ")[1] === name && !runs.has(loop.name))) complain(`${name} runs, but it is in NEVER.`);
+    const text = [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n";
+    readTable(text, compiled, NEVER);
+    writeFileSync(table, text);
 }
 console.log(`passes: ${runs.size} loops in ${conversions} conversions, ${wrong} faults. The largest shares of the bounds for all of them:`);
 for (const [kind, { share, name }] of [...shares].sort()) console.log(`  ${kind}: ${(100 * share).toFixed(0)} %, ${name}`);

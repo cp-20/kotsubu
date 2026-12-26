@@ -55,7 +55,6 @@ apng.c
     has_temporary_frame: 65536
     put copy: 1 bytes + 65536
     put_data: 65536
-    read_end: 65536
     read_frame: 65536
     read_start 1: 65536
     read_start 2: 65536
