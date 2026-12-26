@@ -60,27 +60,31 @@ PROMISE(
 	return code;
 }
 
+/* Two symbols in a complete code have one bit each, so the entries
+ * alternate. A constant code uses the same symbol in both places. */
 static void
-fill_entries(uint16_t *table, int size, uint16_t entry)
+fill_entries(uint16_t *table, int size, const PrefixCode *c)
 PROMISE(
 	needs(size >= 16 && size <= 1 << 10 && size % 8 == 0 && object(table, 2 * size))
+	needs(object(c, sizeof(*c)) && c->count >= 1 && c->count <= 2)
 	writes(bytes(table, 2 * size))
 )
 {
+	const uint32_t pair = c->entries[0] | (uint32_t) c->entries[c->count - 1] << 16;
 	for (int i = 0; i < size; i += 8)
 	LOOP(
 		writes(i, bytes(table, 2 * size))
 		keeps(i >= 0 && i <= size && i % 8 == 0)
 		lessens(size - i)
 	)
-		wasm_v128_store(table + i, wasm_i16x8_splat(entry));
+		wasm_v128_store(table + i, wasm_i32x4_splat(pair));
 }
 
 void
 build_first_table(uint16_t *table, int bits, const PrefixCode *c)
 {
-	if (c->count == 1)
-		fill_entries(table, 1 << bits, c->entries[0]);
+	if (c->count <= 2)
+		fill_entries(table, 1 << bits, c);
 	else
 		enter_short_codes(table, bits, c);
 }
@@ -111,8 +115,8 @@ int
 build_table(uint16_t *table, int room, const PrefixCode *c)
 {
 	const int size = 1 << FIRST_BITS;
-	if (c->count == 1) {
-		fill_entries(table, size, c->entries[0]);
+	if (c->count <= 2) {
+		fill_entries(table, size, c);
 		return 1;
 	}
 	unsigned code = enter_short_codes(table, FIRST_BITS, c);

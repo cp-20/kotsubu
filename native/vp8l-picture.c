@@ -75,8 +75,11 @@ PROMISE(
 	if (p->style != SIMPLE)
 		build_loop_tables(tables, p->style, p->look_up, codes, p->symbols.near);
 	uint16_t *const all = (uint16_t *) (tables + p->groups.loop_size);
+	/* With one group a constant channel has no bits to read. */
+	const int plain = p->style == SIMPLE && !p->groups.tiles && p->plain;
 	for (int i = 0; i < CODES; i++)
-		if (!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i]))
+		if ((!plain || i == GREEN || i == DISTANCE) &&
+				!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i]))
 			return 0;
 	return 1;
 }
@@ -237,8 +240,9 @@ PROMISE(
 		slot[i] = (Slot) { -1, -1 };
 	g->slot = slot;
 	g->tables = tables;
-	for (int i = 1; i <= 128; i++)
-		p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
+	if (style != SIMPLE)
+		for (int i = 1; i <= 128; i++)
+			p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
 	return 1;
 }
 
@@ -541,7 +545,8 @@ PROMISE(
 	{
 		if (too_far(b))
 			return 0;
-		const uint16_t *const tables = (const uint16_t *) (g->tables + find_group(b, p, group_of(g, x, y), y >> g->shift) + g->loop_size);
+		const uint32_t offset = g->tiles ? find_group(b, p, group_of(g, x, y), y >> g->shift) : line_start(0, g->slots, g->slot_size);
+		const uint16_t *const tables = (const uint16_t *) (g->tables + offset + g->loop_size);
 #define READ(code, room) read_symbol(b, tables + places[code], room)
 		const uint32_t at = p->at, left = p->all - p->done, room = p->room - at;
 		const uint32_t symbol = READ(GREEN, GREEN_ROOM + cached_colors(p));
@@ -550,9 +555,13 @@ PROMISE(
 			return 0;
 		if (symbol < LITERALS) {
 			uint32_t color = symbol << 8;
-			color |= READ(RED, COLOR_ROOM) << 16;
-			color |= READ(BLUE, COLOR_ROOM);
-			color |= READ(ALPHA, COLOR_ROOM) << 24;
+			if (!g->tiles && p->plain)
+				color |= p->constant;
+			else {
+				color |= READ(RED, COLOR_ROOM) << 16;
+				color |= READ(BLUE, COLOR_ROOM);
+				color |= READ(ALPHA, COLOR_ROOM) << 24;
+			}
 			pixels[at] = color;
 		}
 		else if (symbol < LITERALS + LENGTHS) {
