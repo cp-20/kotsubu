@@ -45,6 +45,11 @@ static struct {
 	 * ../Spec/Vp8Bits.lean, and `Left` in ../Spec/Vp8Places.lean). */
 	int missing;
 } said_bools;
+/* The same where the macroblock began, for a reader that reads it again */
+static struct {
+	uint32_t at, range;
+	uint64_t value;
+} said_start;
 
 /* The blocks of a macroblock. With 2 bits for each one: how many of the neighbours in other
  * macroblocks have levels, and EMPTY, ONE or MANY */
@@ -77,8 +82,9 @@ anything(any_range);
 anything(any_byte);
 /* All bytes of these tables are right. */
 _Bool __CPROVER_uninterpreted_vp8_right(const void *tables, int kind);
-/* Which blocks of the macroblocks above and on the left have levels */
-extern const Found any_above, any_left;
+/* Any column of macroblocks, and any partition with levels */
+anything(any_column);
+anything(any_part);
 
 /* Section 13.3. A level goes to the place that its number has in the zigzag order. The rows are in pairs. */
 static const uint8_t vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7 };
@@ -356,11 +362,13 @@ vp8_says_second(const int16_t levels[16])
 	said.status == (said.place < 16 ? VP8_RUNNING : said.context ? VP8_COMPLETE : VP8_WRONG) && \
 	(said.place == 16 || said.question == (said.context ? SAYS_MORE : SAYS_LEVEL)) && \
 	said_bools.range >= 128 && said_bools.range <= 255 && (!said.context || said_bools.range % 2 == 0))
-#define VP8_ENDED ((said.status == VP8_COMPLETE || said.status == VP8_WRONG) && said.place >= VP8_START && said.place <= 16)
+#define VP8_ENDED (VP8_UNREAD && (said.status == VP8_COMPLETE || said.status == VP8_WRONG) && said.place >= VP8_START && said.place <= 16)
 #define VP8_PLACE(place) VP8_PAIRED(vp8_says_zigzag[place])
 
 /* A mark behind the bits is there, or there is no more data that it could be needed for. */
 #define VP8_LOADED(b, bits) ((bits) != 0 || (b)->end - (b)->at < 4)
+/* The reader can go on with or without the tables, and doesn't refuse what the definition can read. */
+#define VP8_GOES_ON(b, first) (VP8_LOADED(b, (b)->value) && VP8_ACCEPTS(b, first))
 /* At the end of a block, the lowest value for more levels is also the size of the interval below it. */
 #define VP8_BEHIND_END(t) ((t)->end >> 24 && !((t)->end & 0xff0000) && said_bools.range == ((t)->end >> 24) << __builtin_clz((t)->end) && \
 	said_bools.value == (t)->value << __builtin_clz((t)->end))
@@ -414,10 +422,12 @@ vp8_says_second(const int16_t levels[16])
 
 /* ---- Between two blocks ---- */
 
-/* Neighbours in other macroblocks */
-#define VP8_OUTSIDE(contexts) ((contexts) == (any_above & \
-	(VP8_BIT(0) | VP8_BIT(1) | VP8_BIT(2) | VP8_BIT(3) | VP8_BIT(4) | VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(21) | VP8_BIT(22))) + \
-	(any_left & (VP8_BIT(0) | VP8_COLUMN(1) | VP8_BIT(17) | VP8_BIT(19) | VP8_BIT(21) | VP8_BIT(23))))
+/* The blocks with a neighbour in the macroblock above, and those with one in the macroblock on the left */
+#define VP8_HIGHEST (VP8_BIT(0) | VP8_BIT(1) | VP8_BIT(2) | VP8_BIT(3) | VP8_BIT(4) | VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(21) | VP8_BIT(22))
+#define VP8_FIRST (VP8_BIT(0) | VP8_COLUMN(1) | VP8_BIT(17) | VP8_BIT(19) | VP8_BIT(21) | VP8_BIT(23))
+/* So many neighbours in other macroblocks are possible: up to 2 for blocks with both, and up to 1 for the others. */
+#define VP8_OUTSIDE(contexts) (!((contexts) & ~(3 * (VP8_HIGHEST & VP8_FIRST) | VP8_HIGHEST | VP8_FIRST)) && \
+	!((contexts) & (contexts) >> 1 & VP8_HIGHEST & VP8_FIRST))
 /* The contexts of all other blocks, from bit 11 on, are in front of what is known about the blocks
  * before. Contexts that have been used are below them. */
 #define VP8_STATE(state) (said_blocks.next >= !said_blocks.large && said_blocks.next <= BLOCKS && !(said_blocks.found >> 2 * said_blocks.next) && \
@@ -426,6 +436,162 @@ vp8_says_second(const int16_t levels[16])
 #define VP8_ROW_IS(row) (said_bools.range >= 128 && said_bools.range <= 255 && (row) == (said_bools.range - 128) * 16)
 /* A level of brightness that second_transform() doesn't change */
 #define VP8_OTHERS(blocks) (blocks)[(any_block - 1) & 15][any_place & 15 ? any_place & 15 : 1]
+
+/* ---- Macroblocks behind each other ---- */
+
+/* This is `next` of ../Spec/Vp8LevelRows.lean: which blocks have levels in the last macroblock of
+ * any_column, and in the last one of this row. Only the lower bit of each block is used. */
+static struct {
+	int x, y;                    /* the next macroblock */
+	Found above, left;
+	Found outside;               /* what the reader takes from both sides */
+} said_rows;
+/* The partition any_part between two of its rows */
+static struct {
+	uint32_t at, range, end;     /* The end never changes. */
+	uint64_t value;
+} said_part;
+
+/* What a macroblock with these blocks adds to the contexts of the one below, and of the one on the right */
+#define VP8_ABOVE(full) (((full) & 1) + ((full) >> 24 & 0x154) + ((full) >> 4 & (VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(21) | VP8_BIT(22))))
+#define VP8_LEFT(full) (((full) & 1) + ((full) >> 6 & VP8_COLUMN(1)) + ((full) >> 2 & (VP8_BIT(17) | VP8_BIT(19) | VP8_BIT(21) | VP8_BIT(23))))
+/* Without a block for the first levels, the last one still counts. */
+#define VP8_KEEP(large, before, full) ((large) ? (full) : ((before) & 1) | ((full) & ~1ull))
+
+/* The contexts for a macroblock between these two */
+static uint64_t
+vp8_says_sides(Found above, Found left)
+{
+	return VP8_ABOVE(above) + VP8_LEFT(left);
+}
+
+static void
+vp8_says_macroblock(int x, int skipped, int large, uint64_t above, uint64_t left)
+{
+	__CPROVER_assert(x == said_rows.x, "no macroblock is missing");
+	__CPROVER_assert(x != any_column || above == VP8_ABOVE(said_rows.above), "this comes from the macroblock above");
+	__CPROVER_assert(left == VP8_LEFT(said_rows.left), "this comes from the macroblock on the left");
+	__CPROVER_assert(x != any_column || above + left == vp8_says_sides(said_rows.above, said_rows.left), "these are the contexts");
+#ifdef CBMC
+	/* The promises about any_column are true for each column, and so for this one. Here, it's enough which
+	 * bits can be set. */
+	__CPROVER_assume(!(above & ~VP8_HIGHEST));
+#endif
+	said_rows.outside = above + left;
+	if (skipped) {
+		vp8_says_blocks(large, said_rows.outside);
+		said_blocks.next = BLOCKS;
+	}
+}
+
+static void
+vp8_says_macroblock_end(int x, int large)
+{
+	__CPROVER_assert(said_blocks.next == BLOCKS && said_blocks.large == large, "all blocks are there");
+	__CPROVER_assert(said_blocks.outside == said_rows.outside, "the contexts are those from both sides");
+	if (x == any_column)
+		said_rows.above = VP8_KEEP(large, said_rows.above, VP8_FULL);
+	said_rows.left = VP8_KEEP(large, said_rows.left, VP8_FULL);
+	said_rows.x++;
+}
+
+/* The reader begins with a macroblock. The definition could go on until here. */
+#define VP8_AT_START (said_bools.at == said_start.at && said_bools.value == said_start.value && said_bools.range == said_start.range)
+static void
+vp8_says_begins(const Bools *b)
+{
+	__CPROVER_assert(VP8_BOOLS(b), "nothing else has read bits");
+	said_start.at = said_bools.at;
+	said_start.value = said_bools.value;
+	said_start.range = said_bools.range;
+	said_bools.missing = 0;
+}
+
+/* It goes back there. */
+static void
+vp8_says_again(const Bools *b)
+{
+	said_bools.at = said_start.at;
+	said_bools.value = said_start.value;
+	said_bools.range = said_start.range;
+	said_bools.missing = 0;
+	__CPROVER_assert(VP8_BOOLS(b), "the macroblock is read again from its start");
+}
+
+/* The partitions take turns. */
+static void
+vp8_says_new_row(const Bools *b, int part, int parts)
+{
+	__CPROVER_assert(part == said_rows.y % parts, "the row is in this partition");
+	__CPROVER_assert(part != any_part || (b->at == said_part.at && b->value == said_part.value && b->range == said_part.range && b->end == said_part.end), "it goes on where it was, up to the same end");
+	said_rows.x = 0;
+	said_rows.left = 0;
+	said_bools.at = b->at;
+	said_bools.value = b->value;
+	said_bools.range = b->range;
+	said_bools.missing = 0;
+}
+
+static void
+vp8_says_row_end(const Bools *b, int part)
+{
+	if (part == any_part) {
+		said_part.at = b->at;
+		said_part.value = b->value;
+		said_part.range = b->range;
+	}
+	said_rows.y++;
+}
+
+/* The picture begins: there is nothing above its first row, and all partitions are where they start. */
+static void
+vp8_says_opened(const Bools *parts, int last_part)
+{
+	said_rows.x = said_rows.y = 0;
+	said_rows.above = said_rows.left = said_rows.outside = 0;
+	if (any_part >= 0 && any_part <= last_part) {
+		const Bools *b = &parts[any_part];
+		said_part.at = b->at;
+		said_part.range = b->range;
+		said_part.end = b->end;
+		said_part.value = b->value;
+	}
+}
+
+/* In promises: nothing is left in the changes of the macroblock before. */
+#define VP8_IN(first, end) (any_block >= (first) && any_block < (end) && any_place >= 0 && any_place < 16)
+#define VP8_IN_SECOND(c) (c)->second[0][any_place & 15]
+#define VP8_IN_Y(c) (c)->y[(any_block - 1) & 15][any_place & 15]
+#define VP8_IN_COLOR(c) (c)->color[(any_block - 17) & 7][any_place & 15]
+/* The first number of a block of brightness can come from the block of first levels. If it isn't 0, all others change. So the
+ * proofs look at it, too. */
+#define VP8_FIRST_OF_Y(c) (c)->y[(any_block - 1) & 15][0]
+#define VP8_NO_CHANGE(c) ((!VP8_IN(1, 17) || VP8_FIRST_OF_Y(c) == 0) && (!VP8_IN(0, 1) || VP8_IN_SECOND(c) == 0) && (!VP8_IN(1, 17) || VP8_IN_Y(c) == 0) && (!VP8_IN(17, BLOCKS) || VP8_IN_COLOR(c) == 0))
+/* The same for levels in a loop. In a promise, CBMC would not follow this index behind the first member of Changes. */
+#define VP8_NO_LEVEL(levels) ((!VP8_IN(0, BLOCKS) || (levels)[any_block][any_place] == 0) && (!VP8_IN(1, 17) || (levels)[any_block][0] == 0))
+/* The followed block has none, or it is one of these blocks, or in one of these parts of a macroblock. */
+#define VP8_CHANGED_BLOCKS(none, found, spread) ((none) || ((found) >> 2 * any_block & 3) || \
+	(VP8_IN(1, 17) && ((spread) >> 2 * (any_block - 1) & 3)))
+#define VP8_CHANGED_PARTS(none, parts) ((none) || (VP8_IN(1, 17) && ((parts) & 1)) || (VP8_IN(17, BLOCKS) && ((parts) & 2)))
+/* The blocks that have levels above and on the left */
+#define VP8_HAS_COLUMN(d) (any_column >= 0 && any_column < (d)->across)
+#define VP8_FULL_ABOVE(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0].full
+#define VP8_SIDES(d) ((!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)) && (d)->left.full == VP8_LEFT(said_rows.left))
+/* The reader has the right probabilities. */
+#define VP8_RIGHT_CHANCES(d) (VP8_ALL_CHANCES((d)->chances) && ((d)->tables == NULL || VP8_ALL_TABLES((d)->tables)))
+/* A partition where the next macroblock can begin */
+#define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && !(b)->missing)
+/* All between two rows: the probabilities, the changes, which row is next, the blocks above it, and the partitions */
+#define VP8_KNOWN_NUMBERS(d) (VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&(d)->changes))
+#define VP8_KNOWN_ROW(d) (said_rows.y == (d)->next && (!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)))
+#define VP8_KNOWN_PARTS(d) (((d)->last_part & ((d)->last_part + 1)) == 0 && every(part, 8, part > (d)->last_part || VP8_CAN_BEGIN(&(d)->parts[part])) && \
+	(any_part < 0 || any_part > (d)->last_part || ((d)->parts[any_part].at == said_part.at && (d)->parts[any_part].value == said_part.value && \
+		(d)->parts[any_part].range == said_part.range && (d)->parts[any_part].end == said_part.end)))
+#define VP8_SAID_ROWS VP8_SAID_BLOCKS, said_rows, said_start
+/* What vp8_open() says at its end, and promises for the first row */
+#define VP8_OPEN_LEVELS(d) vp8_says_opened((d)->parts, (d)->last_part)
+#define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part) \
+	gives(returned || VP8_KNOWN_NUMBERS(d)) gives(returned || VP8_KNOWN_ROW(d)) gives(returned || VP8_KNOWN_PARTS(d))
 
 /* All tables are there. */
 static void

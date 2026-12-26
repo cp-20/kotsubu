@@ -32,7 +32,7 @@ static const uint8_t vp8_rest[4 * 11] = {
 	254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129,
 };
 
-/* A level above 4, without its sign, when its first bool was read */
+/* A level above 4, without its sign, when its first bool was read. Meaning: inline checked_bool */
 INLINE int
 huge_level(Bools *b, const uint8_t p[16], How how)
 PROMISE(
@@ -40,7 +40,7 @@ PROMISE(
 	VP8_MEANS(
 		needs(VP8_READING && said.question == SAYS_ABOVE_10 && VP8_BOOLS(b) && VP8_ROW_CHANCES(p, 16))
 		writes(said.question, said_size, said_bools)
-		gives(said.question == SAYS_SIGN && said_size.least == returned && VP8_BOOLS(b) && VP8_ACCEPTS(b, before))
+		gives(said.question == SAYS_SIGN && said_size.least == returned && VP8_BOOLS(b) && VP8_GOES_ON(b, before))
 	)
 )
 {
@@ -59,7 +59,7 @@ PROMISE(
 		VP8_MEANS(
 			keeps(VP8_BOOLS(b) && (i < bits ? said.question == SAYS_REST && said_size.range == 2 + kind && said_size.bits == i &&
 				said_size.number == extra && said_size.least == 3 + (8 << kind) : said.question == SAYS_SIGN && said_size.least == 3 + (8 << kind) + extra))
-			keeps(VP8_ACCEPTS(b, entered))
+			keeps(VP8_GOES_ON(b, entered))
 		)
 		lessens(bits - i)
 	)
@@ -79,7 +79,7 @@ large_level(Bools *b, const uint8_t p[16], How how)
 #define BLOCK(levels) object(levels, 16 * sizeof(int16_t))
 
 /* Read the levels of a block from this place on. Returns the place where they end.
- * Meaning: no-tables */
+ * Meaning: no-tables; inline checked_bool */
 STEP int
 next_block(Bools *b, const Chances *chances, int place, int before, int16_t *levels)
 PROMISE(
@@ -87,9 +87,10 @@ PROMISE(
 	writes(READING(b), bytes(levels, 32))
 	gives(PARTITION(b) && returned >= 0 && returned <= 16)
 	VP8_MEANS(
-		needs(VP8_BEGINS && said.place == place && said.context == before && VP8_BOOLS(b) && VP8_CHANCES(chances, said.kind) && VP8_LEVELS(levels))
+		needs(VP8_BEGINS && said.place == place && said.context == before && VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_CHANCES(chances, said.kind) && VP8_LEVELS(levels))
 		writes(VP8_SAID)
-		gives(VP8_ENDED && returned == said.place && VP8_BOOLS(b) && VP8_LEVELS(levels) && VP8_ACCEPTS(b, before))
+		gives(VP8_ENDED && returned == said.place && VP8_BOOLS(b) && VP8_LEVELS(levels) && VP8_GOES_ON(b, before))
+		gives((!VP8_START && returned) || levels[0] == before(levels[0]))
 	)
 )
 {
@@ -98,7 +99,7 @@ PROMISE(
 		writes(place, before, READING(b), bytes(levels, 32) VP8_ALSO(VP8_SAID)) keeps(place >= 0 && place <= 16 && before >= 0 && before <= 3 && PARTITION(b))
 		VP8_MEANS(
 			keeps(said.place == place && said.context == before && !said.after_zero && (place < 16 ? VP8_ASKS : said.status == VP8_COMPLETE))
-			keeps(VP8_BOOLS(b) && VP8_LEVELS(levels) && VP8_ACCEPTS(b, entered))
+			keeps(VP8_BOOLS(b) && VP8_LEVELS(levels) && VP8_GOES_ON(b, entered) && ((!VP8_START && place) || levels[0] == entered(levels[0])))
 		)
 		lessens(16 - place)
 	)
@@ -110,7 +111,7 @@ PROMISE(
 			writes(place, before, READING(b) VP8_ALSO(VP8_SAID)) keeps(place >= entered(place) && place < 16 && before >= 0 && before <= 3 && PARTITION(b))
 			VP8_MEANS(
 				keeps(said.place == place && said.context == before && VP8_READING && said.question == SAYS_LEVEL && VP8_BOOLS(b) && VP8_LEVELS(levels))
-				keeps(VP8_ACCEPTS(b, entered))
+				keeps(VP8_GOES_ON(b, entered))
 			)
 			lessens(16 - place)
 		)
@@ -496,6 +497,7 @@ PROMISE(
 		needs(VP8_AT(b, t->value, said_bools.range) && (uint32_t) t->value && VP8_LEVELS(block))
 		writes(VP8_SAID)
 		gives(VP8_LEVELS(block) && said_bools.at == b->at && VP8_LOADED(b, t->value))
+		gives(VP8_UNREAD && ((returned && !place) || block[0] == before(block[0])))
 		gives(returned ? said.place == place + 1 && VP8_AFTER_LEVEL && said_bools.value == t->value && t->next == VP8_NEXT(said_bools.range, said.context) :
 			said.status == VP8_COMPLETE && said.place == place && (uint32_t) t->value && VP8_BEHIND_END(t))
 	)
@@ -544,6 +546,7 @@ PROMISE(
 		needs(VP8_AT(b, t->value, said_bools.range) && (uint32_t) t->value && VP8_LEVELS(block))
 		writes(VP8_SAID)
 		gives(returned == TOO_FEW || (VP8_ENDED && VP8_LEVELS(block) && returned == VP8_KEPT(first)))
+		gives(returned == TOO_FEW || (!first && returned) || block[0] == before(block[0]))
 		gives(returned == TOO_FEW || (said_bools.at == b->at && VP8_LOADED(b, said_bools.value) && VP8_BEHIND_END(t)))
 	)
 )
@@ -574,7 +577,7 @@ PROMISE(
 		keeps(place >= 4 && place <= 16 && t->next <= ROWS_MASK + ROW_SIZE && PARTITION(b))
 		VP8_MEANS(
 			keeps(said.place == place && VP8_AFTER_LEVEL && VP8_AT(b, t->value, said_bools.range) && t->next == VP8_NEXT(said_bools.range, said.context))
-			keeps(VP8_LOADED(b, t->value) && VP8_LEVELS(block))
+			keeps(VP8_LOADED(b, t->value) && VP8_LEVELS(block) && block[0] == entered(block[0]))
 		)
 		lessens(16 - place)
 	)
@@ -644,9 +647,10 @@ PROMISE(
 	writes(READING(b), bytes(levels, LEVELS_SIZE))
 	gives(PARTITION(b) && returned >> 2 * BLOCKS == 0)
 	VP8_MEANS(
-		needs(VP8_BOOLS(b) && VP8_OUTSIDE(contexts) && VP8_ALL_CHANCES(chances) && VP8_EMPTY(levels, 0, large))
+		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_CHANCES(chances) && VP8_NO_CHANGE((const Changes *) levels))
 		writes(VP8_SAID_BLOCKS)
-		gives(VP8_BOOLS(b) && returned == said_blocks.found && said_blocks.next == BLOCKS && VP8_KEPT_LEVELS(levels) && VP8_ACCEPTS(b, before))
+		gives(VP8_BOOLS(b) && returned == said_blocks.found && VP8_KEPT_LEVELS(levels) && VP8_GOES_ON(b, before))
+		gives(said_blocks.next == BLOCKS && said_blocks.large == large && said_blocks.outside == contexts && VP8_CHANGED_BLOCKS(VP8_NO_CHANGE((const Changes *) levels), returned, 0ull))
 	)
 )
 {
@@ -659,7 +663,8 @@ PROMISE(
 		keeps(i >= 0 && i <= BLOCKS && found >> 2 * i == 0 && PARTITION(b))
 		VP8_MEANS(
 			keeps(said_blocks.next == i && said_blocks.large == large && found == said_blocks.found && contexts == VP8_CONTEXTS >> 2 * i)
-			keeps(VP8_BOOLS(b) && VP8_OUTSIDE(said_blocks.outside) && VP8_EMPTY(levels, i, large) && VP8_KEPT_LEVELS(levels) && VP8_ACCEPTS(b, entered))
+			keeps(VP8_BOOLS(b) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && VP8_GOES_ON(b, entered))
+			keeps(VP8_EMPTY(levels, i, large) && VP8_KEPT_LEVELS(levels) && VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), found, 0ull))
 		)
 		lessens(BLOCKS - i)
 	)
@@ -698,9 +703,10 @@ PROMISE(
 	writes(b->at, b->value, b->range, *found, *parts, bytes(levels, LEVELS_SIZE))
 	gives(PARTITION(b) && (!returned || (*found >> 2 * BLOCKS == 0 && *parts >= 0 && *parts <= 3)))
 	VP8_MEANS(
-		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_TABLES(all) && VP8_EMPTY(levels, 0, large))
+		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_TABLES(all) && VP8_NO_CHANGE((const Changes *) levels))
 		writes(VP8_SAID_BLOCKS)
-		gives(!returned || (VP8_BOOLS(b) && *found == said_blocks.found && said_blocks.next == BLOCKS))
+		gives(!returned || (VP8_BOOLS(b) && VP8_LOADED(b, b->value) && *found == said_blocks.found && said_blocks.next == BLOCKS))
+		gives(!returned || (said_blocks.large == large && said_blocks.outside == contexts && VP8_CHANGED_PARTS(VP8_NO_CHANGE((const Changes *) levels), *parts)))
 	)
 )
 {
@@ -719,8 +725,9 @@ PROMISE(
 		keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
 		VP8_MEANS(
 			keeps(said_blocks.next == (part == 0 ? 0 : vp8_stops[part - 1]) && VP8_STATE(state) && VP8_ROW_IS(row) && (uint32_t) t.value)
-			keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.large == large)
+			keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && said_blocks.large == large)
 			keeps(VP8_EMPTY(levels, said_blocks.next, large) && (part != 1 || VP8_KEPT_LEVELS(levels)))
+			keeps(VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), said_blocks.found, spread) && (part <= 1 || any_block != 0 || VP8_NO_LEVEL(levels)))
 		)
 		lessens(3 - part)
 	)
@@ -743,8 +750,9 @@ PROMISE(
 			keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
 			VP8_MEANS(
 				keeps(said_blocks.next == (int) (moved(block, levels) / 32) && VP8_STATE(state) && VP8_ROW_IS(row) && (uint32_t) t.value)
-				keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.large == large)
+				keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && said_blocks.large == large)
 				keeps(VP8_EMPTY(levels, said_blocks.next, large) && (part || VP8_KEPT_LEVELS(levels)))
+				keeps(VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), said_blocks.found, spread) && (!part || any_block != 0 || VP8_NO_LEVEL(levels)))
 			)
 			lessens(32 * vp8_stops[part] - moved(block, levels))
 		)

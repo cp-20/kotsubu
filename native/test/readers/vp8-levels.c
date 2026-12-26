@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "check.h"
-static int any_block, any_place, any_chance, any_probability;
+static int any_block, any_place, any_chance, any_probability, any_column, any_part;
 #define VP8_SAYS
 #define __CPROVER_assert(true, what) ((true) ? (void) 0 : fail("%s\n", what))
 #include "vp8/tokens.h"

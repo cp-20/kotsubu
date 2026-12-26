@@ -191,4 +191,10 @@ typedef struct {
 #define vp8_says_block(i) ((void) 0)
 #define vp8_says_block_end(i, levels) ((void) 0)
 #define vp8_says_second(levels) ((void) 0)
+#define vp8_says_macroblock(x, skipped, large, above, left) ((void) 0)
+#define vp8_says_macroblock_end(x, large) ((void) 0)
+#define vp8_says_begins(b) ((void) 0)
+#define vp8_says_again(b) ((void) 0)
+#define vp8_says_new_row(b, part, parts) ((void) 0)
+#define vp8_says_row_end(b, part) ((void) 0)
 #endif

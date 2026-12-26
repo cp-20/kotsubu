@@ -392,13 +392,15 @@ PROMISE(
 }
 
 /* The modes of the next row. All of them are read before its levels, because the code
- * for both doesn't fit into the processor's first cache for code. */
+ * for both doesn't fit into the processor's first cache for code.
+ * Meaning: no-tables */
 STEP void
 read_modes(Vp8Reader *d)
 PROMISE(
 	needs(HEADER(d) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	writes(READING(&d->modes), whole(d->above))
 	gives(PARTITION(&d->modes))
+	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
 )
 {
 	Bools b = d->modes;
@@ -408,6 +410,7 @@ PROMISE(
 	LOOP(
 		writes(x, READING(&b), bytes(side, 4), whole(d->above))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
+		VP8_MEANS(keeps(VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d))))
 		lessens(d->across - x)
 	)
 		next_modes(d, &b, d->above[x].modes, side, &d->above[x].next);
@@ -423,13 +426,15 @@ PROMISE(
 #define NEXT_MACROBLOCK(d, b, x) (VP8_READER(d) && VP8_ROW_FITS(d) && (x) >= 0 && (x) < (d)->across && \
 	object(b, sizeof(Bools)) && points((b)->data, (d)->modes.data) && PARTITION(b) && (b)->end <= (d)->size)
 
-/* Turn the levels of a macroblock into changes. Returns which parts get some. */
+/* Turn the levels of a macroblock into changes. Returns which parts get some.
+ * Meaning: no-tables */
 static int
 transform(Changes *c, const Steps steps[KINDS], int large, Found found)
 PROMISE(
 	needs(object(c, sizeof(Changes)) && object(steps, KINDS * sizeof(Steps)) && found >> 2 * BLOCKS == 0)
 	writes(bytes(c, sizeof(Changes)))
 	gives(returned >= 0 && returned <= 3)
+	VP8_MEANS(needs(VP8_CHANGED_BLOCKS(VP8_NO_CHANGE(c), found, 0ull)) gives(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), returned)))
 )
 {
 	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR, spread = 0;
@@ -445,13 +450,24 @@ PROMISE(
 }
 
 /* Read the levels of a macroblock, and turn them into changes. Returns which parts
- * get some. */
+ * get some. Meaning: no-tables */
 static int
 read_levels(Vp8Reader *d, int x, int large, int segment, Bools *b)
 PROMISE(
 	needs(NEXT_MACROBLOCK(d, b, x) && large >= 0 && large <= 1 && segment >= 0 && segment <= 3)
 	writes(READING(b), bytes(&d->changes, sizeof(d->changes)), d->left.full, whole(d->above))
 	gives(PARTITION(b) && returned >= 0 && returned <= 3)
+	VP8_MEANS(
+		needs(VP8_BOOLS(b) && VP8_AT_START && VP8_CAN_BEGIN(b) && said_bools.missing == 0 && VP8_OUTSIDE(d->above[x].full + d->left.full))
+		needs(VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&d->changes))
+		writes(VP8_SAID_BLOCKS)
+		gives(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && (said_bools.missing || !b->missing))
+		gives(said_blocks.next == BLOCKS && said_blocks.large == large && said_blocks.outside == before(d->above[x].full) + before(d->left.full))
+		gives(d->above[x].full == VP8_ABOVE(VP8_KEEP(large, before(d->above[x].full), VP8_FULL)))
+		gives(d->left.full == VP8_LEFT(VP8_KEEP(large, before(d->left.full), VP8_FULL)))
+		gives((VP8_HAS_COLUMN(d) && x == any_column) || VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)) || (!VP8_HAS_COLUMN(d) && x == 0))
+		gives(VP8_CHANGED_PARTS(VP8_NO_CHANGE(&d->changes), returned))
+	)
 )
 {
 	int16_t (*const levels)[16] = d->changes.second;
@@ -468,6 +484,7 @@ PROMISE(
 			b->value = start.value;
 			b->range = start.range;
 			memset(&d->changes, 0, sizeof(d->changes));
+			vp8_says_again(b);
 		}
 		found = read_slowly(d->chances, b, large, contexts, levels);
 		parts = transform(&d->changes, steps, large, found);
@@ -476,7 +493,7 @@ PROMISE(
 	return parts;
 }
 
-/* Draw a macroblock from its modes and changes. */
+/* Draw a macroblock from its modes and changes. Meaning: no-tables */
 static void
 draw(Vp8Reader *d, int x, const Modes *m, int parts)
 PROMISE(
@@ -484,6 +501,12 @@ PROMISE(
 	needs(x >= 0 && x < d->across && object(m, sizeof(*m)) && parts >= 0 && parts <= 3)
 	writes(bytes(&d->changes, sizeof(d->changes)), bytes(&d->blocks, sizeof(d->blocks)))
 	writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
+	VP8_MEANS(
+		needs(VP8_CHANGED_PARTS(VP8_NO_CHANGE(&d->changes), parts))
+		gives(VP8_NO_CHANGE(&d->changes))
+		gives(d->left.full == before(d->left.full))
+		gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+	)
 )
 {
 	Neighbour *const above = &d->above[x];
@@ -518,19 +541,27 @@ PROMISE(
 }
 
 /* Read macroblock x of the next row, and put it into the picture. Returns 0 if data
- * are missing. */
+ * are missing. Meaning: no-tables */
 static int
 next_macroblock(Vp8Reader *d, Bools *b, int x)
 PROMISE(
 	needs(NEXT_MACROBLOCK(d, b, x))
 	writes(READING(b), VP8_CHANGED_MACROBLOCK(d))
-	gives(PARTITION(b) && PARTITION(&d->modes))
+	gives(PARTITION(b))
+	VP8_MEANS(
+		needs(VP8_BOOLS(b) && VP8_CAN_BEGIN(b) && VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d) && x == said_rows.x)
+		writes(VP8_SAID_ROWS)
+		gives(!returned || (VP8_BOOLS(b) && VP8_CAN_BEGIN(b) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d)))
+		gives(said_rows.x == x + 1 && said_rows.y == before(said_rows.y) && (returned || said_bools.missing))
+	)
 )
 {
 	Neighbour *const above = &d->above[x];
 	const Modes m = above->next;
 	const int small = m.brightness == MODE_SMALL, segment = m.segment & 3;
 	int parts = 0;
+	vp8_says_begins(b);
+	vp8_says_macroblock(x, m.skipped, !small, above->full, d->left.full);
 	if (!m.skipped)
 		parts = read_levels(d, x, !small, segment, b);
 	else {
@@ -538,6 +569,7 @@ PROMISE(
 		above->full &= small;
 		d->left.full &= small;
 	}
+	vp8_says_macroblock_end(x, !small);
 	if (b->missing)
 		return 0;
 	draw(d, x, &m, parts);
@@ -552,7 +584,10 @@ PROMISE(
  * macroblock has nobody above it on the right, so the last sample goes on. */
 static void
 set_outside(Vp8Reader *d)
-PROMISE(needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above)))
+PROMISE(
+	needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
+	VP8_MEANS(gives(d->left.full == 0 && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
+)
 {
 	memset(&d->left, 0, sizeof(d->left));
 	memset(&d->left.samples, 129, sizeof(d->left.samples));
@@ -585,6 +620,7 @@ PROMISE(
 	d->rows.first = 16 * d->first;
 }
 
+/* Meaning: no-tables */
 int
 vp8_more(Vp8Reader *d)
 {
@@ -594,10 +630,15 @@ vp8_more(Vp8Reader *d)
 	move_rows(d);
 	set_outside(d);
 	read_modes(d);
+	vp8_says_new_row(&b, d->next & d->last_part, d->last_part + 1);
 	for (int x = 0; x < d->across; x++)
 	LOOP(
-		writes(x, READING(&b), VP8_CHANGED_MACROBLOCK(d))
-		keeps(x >= 0 && x <= d->across && PARTITION(&b) && PARTITION(&d->modes))
+		writes(x, READING(&b), VP8_CHANGED_MACROBLOCK(d) VP8_ALSO(VP8_SAID_ROWS))
+		keeps(x >= 0 && x <= d->across && PARTITION(&b))
+		VP8_MEANS(
+			keeps(VP8_BOOLS(&b) && VP8_CAN_BEGIN(&b) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d))
+			keeps(said_rows.x == x && said_rows.y == d->next)
+		)
 		lessens(d->across - x)
 	)
 		if (!next_macroblock(d, &b, x))
@@ -605,6 +646,7 @@ vp8_more(Vp8Reader *d)
 	if (d->modes.missing)
 		return 0;
 	*part = b;
+	vp8_says_row_end(&b, d->next & d->last_part);
 	d->next++;
 	d->rows.end = d->next == d->down ? d->h : 16 * d->next - 8;
 	return 1;
