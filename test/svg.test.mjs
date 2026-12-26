@@ -78,6 +78,22 @@ test("a prefix or an entity can stand for something in an SVG file", async () =>
     }
 });
 
+test("an SVG can grow when the original is ineligible and both alternatives are larger", async () => {
+    const word = "a".repeat(30);
+    const source = bytes(`<!DOCTYPE svg [<!ENTITY word "${word}">]><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200">` +
+        '<title>&word;&word;&word;&word;</title><circle r="50"/></svg>');
+    for (const entry of [{ convert, optimize }, lite]) {
+        const compact = await entry.optimize(source, { format: "svg" });
+        assert.equal(compact.action, "svg");
+        assert(compact.data.length > source.length);
+        assert(text(compact).includes(word.repeat(4)));
+        const jpeg = await entry.convert(source, { format: "jpeg" });
+        assert(jpeg.data.length > source.length);
+        assert.deepEqual(await entry.optimize(source, { format: "jpeg" }),
+            compact.data.length <= jpeg.data.length ? compact : jpeg);
+    }
+});
+
 test("SVG files that are too large differ from damaged ones", async () => {
     const large = file("<g/>", 'width="3000" height="2000"');
     await assert.rejects(convert(large), code("LIMIT_EXCEEDED"));
