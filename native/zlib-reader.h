@@ -23,10 +23,20 @@ enum {
 };
 enum { ZLIB_MORE, ZLIB_FULL, ZLIB_END, ZLIB_ERROR };
 
+#ifdef CBMC
+/* For the proofs of callers: how many bytes of the stream have arrived, and how many zlib_read() has written */
+typedef struct {
+	uint64_t arrived, written;
+} ZlibTold;
+#endif
+
 typedef struct {
 	/* The end of a part, followed by the start of the next one at the seam, and
 	 * zeros behind both */
 	uint8_t *kept;
+#ifdef CBMC
+	ZlibTold told;
+#endif
 	/* What to read next, in the latest part of the input or in `kept`. Some
 	 * bits of the byte there can be used already. */
 	size_t at, end;
@@ -65,6 +75,12 @@ anything(size_k);
 #endif
 /* Everything that changes, which is all but the address of `kept` */
 #define ZLIB_CHANGES(z) whole((z)->kept), bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)) ALSO(small_say)
+/* The same for a call of zlib_read() */
+#define ZLIB_CALL_CHANGES(z) (z)->told, ZLIB_CHANGES(z)
+/* What a caller has to do so that the output is right: give the same part again unless the reader waits
+ * for the next one, and keep the last bytes of the output in front of the new ones. */
+#define ZLIB_DUTY(z, size_, done_) (((z)->waits || (size_) == (z)->size) && (done_) <= (z)->told.written && \
+	((done_) == (z)->told.written || (done_) >= ZLIB_HISTORY))
 #if defined(CBMC) && defined(ZLIB_TABLES)
 #include "zlib-says.h"
 #endif
@@ -80,6 +96,9 @@ anything(size_k);
 #define ZLIB_FOLLOWED
 #define ZLIB_BEGINS(z) 1
 #define ZLIB_FOLLOWS(z, part, buffer, done, result) 1
+#ifdef CBMC
+static _Bool small_say;            /* see CLOSED in contracts.h */
+#endif
 #endif
 
 ZlibReader *zlib_new(void)
@@ -87,7 +106,7 @@ PROMISE(
 	writes(heap)
 	writes(ZLIB_POINTERS)
 	writes(ZLIB_FOLLOWED)
-	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits && ZLIB_BEGINS(returned)))
+	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits && !returned->told.arrived && !returned->told.written && ZLIB_BEGINS(returned)))
 	gives(heap_now == before(heap_now) + (returned ? sizeof(ZlibReader) + ZLIB_KEPT + ZLIB_STEP : 0))
 );
 void zlib_free(ZlibReader *z)
@@ -108,10 +127,10 @@ PROMISE(
 	needs(object(z, sizeof(ZlibReader)))
 	needs(ZLIB_TABLES_RIGHT && ZLIB_OWNS(z))
 	writes(ZLIB_POINTERS)
-	writes(bytes(&z->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)))
+	writes(z->told, bytes(&z->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)))
 	writes(ZLIB_TABLES)
 	writes(ZLIB_FOLLOWED)
-	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z) && z->waits)
+	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z) && z->waits && !z->told.arrived && !z->told.written)
 	gives(ZLIB_BEGINS(z))
 );
 
@@ -126,7 +145,7 @@ PROMISE(
 	needs(stop <= ZLIB_MOST && object(buffer, stop + ZLIB_SLACK) && object(done, sizeof(*done)) && *done <= stop + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_POINTERS)
-	writes(bytes_from(buffer + *done), *done, ZLIB_CHANGES(z))
+	writes(bytes_from(buffer + *done), *done, ZLIB_CALL_CHANGES(z))
 	writes(ZLIB_TABLES)
 	writes(ZLIB_FOLLOWED)
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z))
@@ -134,6 +153,8 @@ PROMISE(
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)
+	gives(z->told.arrived == before(z->told.arrived) + (before(z->waits) ? size : 0) && z->told.written == before(z->told.written) + (*done - before(*done)))
+	gives(returned == ZLIB_ERROR || (returned == ZLIB_MORE ? z->waits : !z->waits && z->size == size))
 );
 /* The number of input bytes behind the last block, after ZLIB_END. Four of
  * them should be a checksum. */

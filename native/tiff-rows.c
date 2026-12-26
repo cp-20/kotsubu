@@ -43,7 +43,7 @@ enum { TIFF_MOST_BYTES = 1 << 28 };
 	IS_TURNED(t): whole((r)->turned); \
 	(t)->compression != TIFF_LZW: whole((r)->rows); \
 	(t)->compression == TIFF_LZW: LZW_CHANGES((r)->lzw), whole((r)->lzw->out); \
-	IS_DEFLATE(t): ZLIB_CHANGES((r)->zlib); \
+	IS_DEFLATE(t): ZLIB_CALL_CHANGES((r)->zlib); \
 	IS_FAX(t): FAX_CHANGES((r)->fax); \
 	TIFF_IS_LOG(t): whole((r)->log); \
 	IS_JPEG(t): whole((r)->jpeg)
@@ -423,7 +423,7 @@ PROMISE(
 	needs(ZLIB_READER(r->zlib) && r->row <= r->out && r->out <= r->end + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(r->next, r->row, r->out, whole(r->rows), ZLIB_CHANGES(r->zlib))
+	writes(r->next, r->row, r->out, whole(r->rows), ZLIB_CALL_CHANGES(r->zlib))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(r->zlib))
 	gives(r->row <= r->out && r->out <= r->end + ZLIB_OVER)
 	gives(returned ? r->next <= r->row && r->row - r->next == n : r->next == before(r->next))
@@ -431,7 +431,7 @@ PROMISE(
 {
 	while (r->out - r->row < n)
 	LOOP(
-		writes(r->row, r->out, whole(r->rows), ZLIB_CHANGES(r->zlib))
+		writes(r->row, r->out, whole(r->rows), ZLIB_CALL_CHANGES(r->zlib))
 		keeps(ZLIB_TABLES_RIGHT && ZLIB_STATE(r->zlib))
 		keeps(r->row <= r->out && r->out <= r->end + ZLIB_OVER)
 		lessens(r->out - r->row < n ? n - (r->out - r->row) : 0)

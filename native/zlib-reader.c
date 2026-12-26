@@ -174,7 +174,7 @@ anything(distance_k);
 #define ZLIB_OWNS(z) (owner != (z) || (z)->litlen != ZLIB_LITLEN || built_fixed)
 /* The proofs follow one stream, and these are what they know about it. */
 #define ZLIB_FOLLOWED starts, said_start, said_base, SAID_ALL
-#define ZLIB_FOLLOWS(z, part, buffer, done, result) (((result) == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done))) && ENDS_LIKE(result))
+#define ZLIB_FOLLOWS(z, part, buffer, done, result) (((result) == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done) && (said.status == SAYS_WRONG || (followed == (z) && TOLD(z))))) && ENDS_LIKE(result))
 #define ZLIB_BEGINS(z) (starts != any_start || any_start < 0 || (followed == (z) && said.status == SAYS_RUNNING && said.to == 0 && said.size == 0 && FOLLOWED(z, (z)->kept)))
 enum { HEAD, BLOCK, STORED, CODES, DONE };     /* ZlibReader.state */
 /* How many bits come before this place */
@@ -247,6 +247,9 @@ zlib_restart(ZlibReader *z)
 	if (owner == z)
 		owner = z->litlen == ZLIB_LITLEN ? &owner : NULL;
 	memset(&z->at, 0, sizeof(ZlibReader) - offsetof(ZlibReader, at));
+#ifdef CBMC
+	z->told = (ZlibTold) { 0 };
+#endif
 	z->waits = 1;
 	zlib_says_restart_here(z);
 }
@@ -2372,6 +2375,7 @@ PROMISE(
 	gives(ZLIB_STATE(z) && !z->waits && z->size == size)
 	gives(said.to == before(said.to) && said.copied == before(said.copied) && said.source == before(said.source))
 	gives(FOLLOWED(z, part))
+	gives(said.size == before(said.size) + size)
 	gives(STAYS_WRONG)
 )
 {
@@ -2484,7 +2488,7 @@ PROMISE(
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= before(*done) + 258)
 	gives(before(z->state) == CODES || *done == before(*done))
 	gives(returned == GOES_ON ? OWNED(z) && CLOSER(z, done) : returned == ZLIB_ERROR || (returned == ZLIB_MORE && z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_HEAD))
-	gives(STAYS_WRONG)
+	gives(STAYS_WRONG && SAME_DATA)
 )
 {
 	if (z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_HEAD)
@@ -2516,7 +2520,7 @@ PROMISE(
 	gives(ZLIB_STATE(z) && *done >= before(*done) && *done <= stop && (z->state == STORED || z->state == DONE || z->state == BLOCK))
 	gives(returned == GOES_ON ? CLOSER(z, done) : returned == ZLIB_MORE && z->place != ZLIB_START_KEPT && z->at == z->end && *done == before(*done))
 	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
-	gives(STAYS_WRONG)
+	gives(STAYS_WRONG && SAME_DATA)
 )
 {
 	const uint8_t *const in = INPUT(z, part) + z->at;
@@ -2563,7 +2567,7 @@ PROMISE(
 	gives(returned != ZLIB_MORE || (z->place != ZLIB_START_KEPT && z->end - z->at < ZLIB_HEAD))
 	gives(*done >= stop || returned != ZLIB_FULL)
 	gives(returned >= GOES_ON && returned <= ZLIB_ERROR)
-	gives(STAYS_WRONG)
+	gives(STAYS_WRONG && SAME_DATA)
 )
 {
 	if (*done >= stop && (z->state == CODES || z->state == STORED))
@@ -2618,7 +2622,7 @@ PROMISE(
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)
 	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && ENDS_LIKE(returned))
-	gives(STAYS_WRONG)
+	gives(STAYS_WRONG && (returned == ZLIB_ERROR || (said.size == before(said.size) + (before(z->waits) ? size : 0) && (returned == ZLIB_MORE ? z->waits : !z->waits && z->size == size))))
 )
 {
 	if (z->waits)
@@ -2632,7 +2636,7 @@ PROMISE(
 	LOOP(
 		writes(pointer(owner), bytes_from(buffer + *done), *done, ZLIB_CHANGES(z), ZLIB_TABLES, SAID_ALL)
 		keeps(ZLIB_TABLES_RIGHT)
-		keeps(STAYED_WRONG && FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
+		keeps(STAYED_WRONG && said.size == entered(said.size) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 		keeps(ZLIB_STATE(z) && !z->waits && z->size == size && OWNED(z) && *done >= entered(*done) && *done <= stop + ZLIB_OVER)
 		lessens(stop + ZLIB_OVER - *done, BITS_LEFT(z), RANK(z->state))
 	)
@@ -2659,7 +2663,15 @@ int
 zlib_read(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size_t *done, size_t stop)
 {
 	zlib_says_enter(z, part, size, buffer, *done);
+#ifdef CBMC
+	const size_t start = *done;
+	const uint64_t arrived = z->waits ? size : 0;
+	const int result = read_stream(z, part, size, buffer, done, stop);
+	z->told = (ZlibTold) { z->told.arrived + arrived, z->told.written + (*done - start) };
+	return result;
+#else
 	return read_stream(z, part, size, buffer, done, stop);
+#endif
 }
 
 size_t

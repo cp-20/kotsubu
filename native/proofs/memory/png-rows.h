@@ -441,8 +441,8 @@ typedef struct {
 	__CPROVER_assert(r_ == r && r->out >= r->end, "only slide a full window"); \
 	keep_history(r_); \
 } while (0)
-#define PNG_INFLATE(stream, part, length, output, done, stop) ({ \
-	ZlibReader *const z_ = (stream); \
+#define PNG_INFLATE(decompressor, part, length, output, done, stop) ({ \
+	ZlibReader *const z_ = (decompressor); \
 	const uint8_t *const in_ = (part); \
 	uint8_t *const win_ = (output); \
 	size_t *const pos_ = (done); \
@@ -451,6 +451,9 @@ typedef struct {
 		first_fed < size && win_ == r->window && pos_ == &r->out && end_ == PNG_CLAMP(r->row + r->left, r->end), \
 		"offer precisely the unread part and append at the end of this window"); \
 	offered = 1; \
+	__CPROVER_assert(ZLIB_DUTY(z_, n_, *pos_), "the same part again, or the next one, behind the last bytes of the output"); \
+	__CPROVER_assert(z_->told.arrived == r->stream + first_fed + (z_->waits ? 0 : n_), "the part begins where the stream goes on"); \
+	__CPROVER_assert((uint32_t) z_->told.written == r->said.gone + r->out, "the window ends where the output goes on"); \
 	const size_t had_ = r->out; \
 	const int result_ = zlib_read(z_, in_, n_, win_, pos_, end_); \
 	/* These are the next bytes of the stream. The promise of zlib_read says that the others stay. */ \
@@ -476,7 +479,9 @@ typedef struct {
 		size_ == PNG_CLAMP(PNG_LENGTH(start_), len - at_chunk - 8) && r->fed == already, \
 		"offer the available prefix of this IDAT with its original cursor"); \
 	provided = 1; \
-	read_pixels(r_, p_, size_); \
+	const int read_ = read_pixels(r_, p_, size_); \
+	r->length = PNG_LENGTH(start_); \
+	read_; \
 })
 
 /* The outer loops, including a suspension to empty the ring, must keep

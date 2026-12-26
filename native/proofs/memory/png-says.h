@@ -26,6 +26,8 @@ typedef struct {
  * prove.mjs would choose the way for large tables. It is slower here, and CBMC fails with it in
  * png_reader_push(). */
 extern int any_png_byte, any_png_place;
+/* Whether the reader knows the chunk where it is, see CLOSED in contracts.h */
+static _Bool chunk_say;
 
 static PngPass
 png_says_pass(uint32_t pass)
@@ -75,6 +77,14 @@ png_says_receive(PngSteps now, uint32_t n)
 {
 	return (PngSteps) { .pass = now.pass, .left = now.left, .stride = now.stride, .row = now.row, .out = now.out + n,
 		.gone = now.gone, .y = now.y, .newest = now.newest, .waiting = now.waiting, .again = now.again };
+}
+
+/* The number that the first byte of the next chunk's data has in the stream, which consists of all
+ * chunks with image data. The decompressor has `fed` bytes of this one: none, if it has no image data. */
+static uint64_t
+png_says_stream(uint64_t stream, uint32_t length, int data, uint32_t fed)
+{
+	return stream + (data ? length : fed);
 }
 
 /* The window has this value at the place of any_png_byte, or doesn't have that. */

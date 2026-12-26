@@ -69,6 +69,8 @@ typedef struct PngReader {
 	 * value of byte number any_png_byte of the decompressed data */
 	PngSteps said;
 	uint8_t value;
+	uint64_t stream;               /* The first byte of this chunk's data has this number in the stream. */
+	uint32_t length;               /* what the chunk says, if a part of it was offered */
 #endif
 } PngReader;
 
@@ -100,7 +102,7 @@ typedef struct PngReader {
 /* Before the first image data there is nothing but what the chunks say. The
  * first one has the sides, the type (gray, RGB, palette, gray with alpha or
  * RGBA) and the depth. Only few grays and palettes need a table. */
-#define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && (r)->y == 0 && PNG_INFO(r))
+#define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && (r)->y == 0 && (r)->fed == 0 && PNG_INFO(r))
 #define NO_ROWS(r) (points((r)->levels, NULL) && points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL) && points((r)->canvas, NULL))
 #define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && PNG_PROFILE(r, (r)->pos) && \
 	((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
@@ -120,7 +122,7 @@ typedef struct PngReader {
 	needs(!(when) || PNG_ROW(r)) \
 	needs(!(when) || PNG_KEY(r)) \
 	needs(!(when) || PNG_LEVELS(r)) \
-	needs(!(when) || ZLIB_READER((r)->z)) \
+	needs(!(when) || (ZLIB_READER((r)->z) && PNG_WRITTEN(r))) \
 	needs(!(when) || ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK))) \
 	needs(!(when) || PNG_FILLED(r)) \
 	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
@@ -146,6 +148,23 @@ typedef struct PngReader {
  * any one, so all of them are there. See Window.Tracks in Spec/PngWindow.lean. */
 #define PNG_SOUGHT(r) ((uint32_t) any_png_byte - (r)->said.gone)
 #define PNG_STREAM(r) (PNG_SOUGHT(r) >= (r)->out || (r)->window[PNG_SOUGHT(r)] == (r)->value)
+/* The window ends where the decompressor has stopped, and has the history that this needs: ZLIB_DUTY. */
+#define PNG_WRITTEN(r) ((uint32_t) (r)->z->told.written == (r)->said.gone + (r)->out && (r)->out <= (r)->z->told.written && \
+	((r)->out == (r)->z->told.written || (r)->out >= ZLIB_HISTORY) && PNG_NEEDED(r))
+/* A pass has at most 2^30 bytes. So this number can't overflow: it has the bytes of the rows so far, and those that the
+ * decompressor has given in advance. */
+#define PNG_NEEDED(r) ((r)->z->told.written <= 8ull << 30 && (r)->z->told.written + (r)->left + ((uint64_t) (6u - (uint32_t) (r)->pass) << 30) <= (7ull << 30) + ((r)->out - (r)->row))
+/* The decompressor has all of the stream up to `fed`, */
+#define PNG_FED_UP_TO(r) ((r)->z->waits && (r)->z->told.arrived == (r)->stream + (r)->fed)
+/* or it is in the middle of a part, which begins there and ends with the bytes that are `there` of this chunk. */
+#define PNG_IN_PART(r, there) (PNG_FED_UP_TO(r) || (!(r)->z->waits && (r)->fed < (there) && (r)->z->size == (there) - (r)->fed && \
+	(r)->z->told.arrived == (r)->stream + (there)))
+/* Between two pieces of a file. When all rows are there, the rest of the stream doesn't matter. */
+#define PNG_ALL_FED(r) ((r)->left < (r)->stride || PNG_FED_UP_TO(r))
+/* While the ring is emptied, the reader can be in the middle of a part. */
+#define PNG_OFFERED(r, src, len) (PNG_FED_UP_TO(r) || (CLOSED(chunk_say, PNG_NAMED(r, src, len)) && PNG_IN_PART(r, PNG_THERE(r, len))))
+#define PNG_NAMED(r, src, len) ((r)->pos + 12 <= (len) && PNG_IS_DATA((src) + (r)->pos) && (r)->length == PNG_LENGTH((src) + (r)->pos))
+#define PNG_THERE(r, len) ((r)->length < (len) - (r)->pos - 8 ? (r)->length : (len) - (r)->pos - 8)
 /* The window has stayed where it was. */
 #define PNG_STAYS(r, old) ((r)->said.gone == old((r)->said.gone))
 /* There are zeros above the first row. The same line tells whether a filter adds anything. */
@@ -177,14 +196,14 @@ typedef struct PngReader {
 	((r)->direct ? (r)->lines == NULL : object((r)->lines, 2 * ((r)->full_stride + PNG_SLACK))))
 /* What each part of the image data changes, unless `lines` is NULL also that, and
  * what is true again behind it */
-#define PNG_CHANGES(r) bytes(&(r)->y, sizeof(PngReader) - offsetof(PngReader, y)), ZLIB_CHANGES((r)->z), whole((r)->window), whole((r)->pixels)
+#define PNG_CHANGES(r) bytes(&(r)->y, sizeof(PngReader) - offsetof(PngReader, y)), ZLIB_CALL_CHANGES((r)->z), whole((r)->window), whole((r)->pixels) ALSO(chunk_say)
 /* and what the next pass changes, unless there is no canvas also that */
 #define PNG_PASS_CHANGES(r) (r)->w, (r)->h, (r)->stride, (r)->pass, (r)->said
 #define PNG_STATE(needs, r, when) \
 	needs(!(when) || (PNG_ROW(r) && (r)->pass >= 0 && (r)->pass <= 6)) \
 	needs(!(when) || PNG_FILLED(r)) \
 	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
-	needs(!(when) || ZLIB_STATE((r)->z))
+	needs(!(when) || (ZLIB_STATE((r)->z) && PNG_WRITTEN(r)))
 
 /* What becomes of the rows: there are all of them, in `pixels` or on the canvas. If the
  * resizer takes them, the frame exists already. */
@@ -301,6 +320,7 @@ PROMISE(
 	needs(PNG_FIRST ? PNG_NOTHING(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
 	needs(!PNG_FIRST || PROFILE(img->profile))
 	PNG_STARTED(needs, r, !PNG_FIRST)
+	needs(PNG_FIRST || PNG_ALL_FED(r))
 	PNG_RESULT(needs, r, img, !PNG_FIRST)
 	writes(PNG_SHARED)
 	writes(r->pos, r->fed, heap;
@@ -315,6 +335,7 @@ PROMISE(
 	PNG_STARTED(gives, r, PNG_WAS_FIRST && r->z != NULL)
 	PNG_RESULT(gives, r, img, PNG_WAS_FIRST && r->z != NULL && r->pixels != NULL)
 	PNG_STATE(gives, r, !PNG_WAS_FIRST)
+	gives(returned != PNG_MORE || r->z == NULL || PNG_ALL_FED(r))
 	gives(PNG_WAS_FIRST || !r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !PNG_WAS_FIRST && !r->resizing)
 	gives(r->z == NULL || (r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE))

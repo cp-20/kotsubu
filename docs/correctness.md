@@ -503,10 +503,14 @@ and for each byte it notes the value or which earlier byte it is a copy of.
   versions](../native/proofs/memory/planted/deflate.mjs) of the reader.
 
 [A test](../native/test/readers/deflate.mjs) compares the program in Lean with
-the one in C after each step. The proofs rely on the caller for one thing: it
-has to keep the last 32,768 bytes of the output in front of the next ones. They
-don't say that the checksum at the end fits, because the reader doesn't look at
-it. [Another program](../native/test/enough.mjs) goes through all complete codes
+the one in C after each step. The proofs rely on the caller for two things: it
+has to keep the last 32,768 bytes of the output in front of the next ones, and
+to give the same part of the data again until the reader asks for the next one.
+For PNG files, [this is proven, too](#rows), and for TIFF files it isn't. The
+proofs follow one stream at a time. If two conversions take turns, and each of
+them has a stream that isn't finished, they say nothing about the bytes. They
+also don't say that the checksum at the end fits, because the reader doesn't
+look at it. [Another program](../native/test/enough.mjs) goes through all complete codes
 to show that the tables have enough room.
 
 ## Rows
@@ -544,13 +548,27 @@ The steps are small functions in C. [A script](../native/proofs/memory/lean.mjs)
 translates them to Lean, where [another proof](../native/proofs/Spec/PngSame.lean)
 says that whatever they do, the program can do too, with the same numbers. That
 the reader takes a step where it says so can only be seen by reading [the
-macros](../native/proofs/memory/png-rows.h) around its calls. Three things are not
-a part of this:
+macros](../native/proofs/memory/png-rows.h) around its calls.
 
-- **The decompressor.** [Its own proof](#deflate-data) says that it gives the right
-  bytes. That the rows are made of these can only be seen by reading the macro
-  around the call of `zlib_read()`: it checks that the reader gets the next part
-  of the file, and that its output is appended to the rows.
+The bytes come from [the decompressor](#deflate-data). Its data is cut into chunks,
+and a file can arrive in pieces:
+
+- [Lean proves](../native/proofs/Spec/PngOffered.lean) that a reader which goes from
+  chunk to chunk, and offers the new bytes of each one with image data, offers the
+  stream of the definition, however the file is cut. And [with such
+  calls](../native/proofs/Spec/PngInflated.lean), the bytes in its window are the first
+  ones of the decompressed data. If the file is valid, there is never a reason to
+  refuse the data, and nothing is missing for the rows when all of it has arrived.
+- CBMC proves for each call of `zlib_read()` that the next part begins where the
+  stream goes on, or that it's the same part again, and that the window has the last
+  32,768 bytes. This is also true if the reader has to stop in the middle of a part,
+  because somebody has to take the rows first. It has to refuse [wrong
+  versions](../native/proofs/memory/planted/png.mjs) that skip a byte, offer one twice,
+  or keep one too few.
+
+Between two pieces, the caller must not change what is there already of the file.
+Two things are not a part of this:
+
 - **The arithmetic of a row.** The proofs [above](#arithmetic) cover it, in
   selected sizes. This one says that it gets the right bytes, and that its result
   stays where it belongs.

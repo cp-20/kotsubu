@@ -1621,9 +1621,14 @@ PROMISE(
 /* How the reader ends */
 #define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
 
+/* The numbers for callers are those of the program. */
+#define TOLD(z) (said.size == (z)->told.arrived && said.to == (z)->told.written)
+/* No byte of the data arrives in this function. */
+#define SAME_DATA (said.size == before(said.size))
+
 /* The proofs follow one stream: that after start number any_start. The others count as damaged,
- * and so does this one if another reader has been used in between, or if a call doesn't have the
- * same part of the data again, or not the last bytes of the output. */
+ * and so does this one if another reader has been used in between, or if the caller doesn't do
+ * what ZLIB_DUTY says. The same part also has to have the same bytes. */
 anything(any_start);
 static int starts;
 static const ZlibReader *followed;
@@ -1643,12 +1648,13 @@ PROMISE(
 	needs(done <= ZLIB_MOST + ZLIB_OVER && object(buffer, done) && ZLIB_TABLES_RIGHT)
 	writes(said.status, said_start, said_base)
 	gives((said.status == SAYS_WRONG || (said.status == before(said.status) && said.size < ZLIB_LONGEST && (z->waits || size == z->size))) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, done))
+	gives(said.status == SAYS_WRONG || (followed == z && TOLD(z)))
 	gives(said_start == said.to && said_base == said.to - done)
 )
 {
 	said_start = said.to;
 	said_base = said.to - done;
-	if (followed != z || said.size >= ZLIB_LONGEST || said.to >= 1ull << 40 || !(z->waits || size == z->size) || said.to < done || (said.to > done && done < ZLIB_HISTORY) || !FOLLOWED(z, part))
+	if (followed != z || !TOLD(z) || said.size >= ZLIB_LONGEST || said.to >= 1ull << 40 || !ZLIB_DUTY(z, size, done) || !FOLLOWED(z, part))
 		said.status = SAYS_WRONG;
 }
 #define zlib_says_length_here(in) ((void) 0)

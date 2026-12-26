@@ -65,6 +65,10 @@ def pngSaysMayReceive (any : Any) (s : State) (now : PngSteps) (n : Nat) : Int :
 def pngSaysReceive (any : Any) (s : State) (now : PngSteps) (n : Nat) : PngSteps :=
   ({ pass := now.pass, left := now.left, stride := now.stride, row := now.row, out := ((now.out + n) % 2 ^ 32), gone := now.gone, y := now.y, newest := now.newest, waiting := now.waiting, again := now.again } : PngSteps)
 
+/-- png_says_stream() -/
+def pngSaysStream (any : Any) (s : State) (stream : Nat) (length : Nat) (data : Int) (fed : Nat) : Nat :=
+  ((stream + ((if (data != 0) then length else fed) : Nat)) % 2 ^ 64)
+
 /-- png_says_holds() -/
 def pngSaysHolds (any : Any) (s : State) (now : PngSteps) (window : Nat → Nat) (value : Nat) : Int :=
   let «at» : Nat := (((any.pngByte % 2 ^ 32).toNat + (2 ^ 32 - now.gone)) % 2 ^ 32)

@@ -657,8 +657,9 @@ theorem blocks_leads (f : File) (fuel i : Nat) (out all : ByteArray) (stop : Nat
       obtain ⟨u, rest, complete⟩ := ih j some h t (by rw [ended.status, ite_eq_right is]) ended.next ended.bit ended.shows
       exact ⟨u, more.trans rest, complete⟩
 
-theorem statement : Statement := by
-  intro f data stop h
+/-- If the definition has bytes, the program completes and knows the sources of exactly these. -/
+theorem shown (f : File) (data : ByteArray) (stop : Nat) (h : unchecked f 0 = .ok (data, stop)) :
+    ∃ m, (steps f m {}).status = .complete ∧ Shows data (steps f m {}) ∧ ((steps f m {}).bit + 7) / 8 = stop := by
   unfold unchecked at h
   obtain ⟨cmf, one, h⟩ := bind_ok h
   obtain ⟨flg, two, h⟩ := bind_ok h
@@ -678,7 +679,12 @@ theorem statement : Statement := by
   obtain ⟨t, more, complete, place, shows⟩ := blocks_leads f _ _ .empty data bit found { ({} : State) with bit := 16, next := .block }
     rfl rfl rfl ⟨rfl, fun p hp => absurd hp (Nat.not_lt_zero p)⟩
   obtain ⟨m, rfl⟩ := (Leads.step rfl go).trans more
-  refine ⟨m, complete, shows.1, by rw [place], ?_⟩
+  exact ⟨m, complete, shows, by rw [place]⟩
+
+theorem statement : Statement := by
+  intro f data stop h
+  obtain ⟨m, complete, shows, place⟩ := shown f data stop h
+  refine ⟨m, complete, shows.1, place, ?_⟩
   intro output follows p hp
   rw [follows.only shows.2 p (by rw [shows.1]; exact hp)]
   cases data with
