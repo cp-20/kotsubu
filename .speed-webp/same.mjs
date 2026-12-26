@@ -1,0 +1,3 @@
+// Do these modules write the same files? node same.mjs NAME...
+import { list, module } from "./load.mjs"; const all = []; for (const n of process.argv.slice(2)) all.push(await module(n)); let other = 0;
+for (const p of list) { const r = all.map(x => x.encode(p) + ":" + x.m._result()); if (new Set(r).size > 1) { other++; if (other < 4) console.log(p.id, r.join(" ")); } } console.log(`${list.length} pictures, ${other} differ`);

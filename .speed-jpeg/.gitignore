@@ -1,0 +1,14 @@
+v/*
+!v/head.src
+!v/e8.src
+!v/e8w11.src
+!v/base.src
+!v/top.src
+fit
+fit.tgz
+*.diff
+t
+edit*
+g1
+mine.h
+old-lanes.h

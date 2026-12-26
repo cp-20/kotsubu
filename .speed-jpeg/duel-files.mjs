@@ -1,0 +1,11 @@
+// The same as duel.mjs for files of a list: node duel-files.mjs OUT ROUNDS LIST LOW HIGH PACKAGE...   (bytes of a block from LOW to HIGH)
+import { spawnSync } from "node:child_process"; import { readFileSync, writeFileSync } from "node:fs"; import { resolve } from "node:path";
+const [out, rounds, from, low, high, ...packs] = process.argv.slice(2), list = JSON.parse(readFileSync(from)).filter(r => r.file && r.per >= +low && r.per < +high && r.blocks >= 4096);
+if (process.env.CHILD) { const engines = [], rows = {}, o = { format: "webp", quality: 80, width: +(process.env.WIDTH ?? 360) }; for (const p of packs) { const m = await import(resolve("build", p, "node.mjs")); await m.warmUp?.(); engines.push(m.convert); }
+    for (let n = 0; n < 3; n++) for (const r of list.slice(0, 12)) for (const e of engines) await e(readFileSync(r.file), o);
+    for (const r of list) { const d = readFileSync(r.file), t = engines.map(() => []); for (let n = 0; n < 14; n++) for (const [i, e] of engines.entries()) { const s = performance.now(); await e(d, o); if (n > 1) t[i].push(performance.now() - s); } rows[r.id] = t.map(v => v.sort((a, b) => a - b).slice(0, 4).reduce((a, b) => a + b) / 4); }
+    writeFileSync(out, JSON.stringify(rows)); process.exit(0); }
+const all = Object.fromEntries(list.map(r => [r.id, packs.map(() => [])])), med = v => { v = [...v].sort((a, b) => a - b); return (v[v.length >> 1] + v[(v.length - 1) >> 1]) / 2; };
+for (let r = 0; r < +rounds; r++) { const order = packs.map((_, i) => (i + r) % packs.length); if (r & 1) order.reverse(); const f = `${out}.${r}`, { status } = spawnSync("node", [import.meta.filename, f, "1", from, low, high, ...order.map(i => packs[i])], { env: { ...process.env, CHILD: 1 }, stdio: "inherit" }); if (status) process.exit(status); const got = JSON.parse(readFileSync(f)); for (const id in got) order.forEach((i, at) => all[id][i].push(got[id][at])); }
+const rows = list.map(r => ({ ...r, ms: all[r.id].map(med) })).sort((a, b) => a.per - b.per); writeFileSync(out, JSON.stringify({ packs, rows }));
+console.log(packs.join(" ")); for (const r of rows) console.log(`${r.id} ${r.per.toFixed(1)} bytes, ${r.blocks} blocks, ${r.w}x${r.h}/${r.each}: ${r.ms[0].toFixed(2)} ms ${r.ms.slice(1).map(x => (100 * x / r.ms[0] - 100).toFixed(1)).join(" ")}`);

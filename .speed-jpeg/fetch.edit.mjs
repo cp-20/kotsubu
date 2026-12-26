@@ -1,0 +1,14 @@
+import fs from "node:fs";
+const f = "native/jpeg-lanes.h"; let s = fs.readFileSync(f, "utf8");
+const cut = (from, to, text) => { const a = s.indexOf(from), b = s.indexOf(to, a); if (a < 0 || b < 0 || s.indexOf(from, a + 1) >= 0) throw new Error("not once: " + from); s = s.slice(0, a) + text + s.slice(b); };
+const swap = (a, b) => { if (s.split(a).length !== 2) throw new Error("not once: " + a); s = s.replace(a, () => b); };
+const mine = fs.readFileSync(process.argv[2], "utf8"), take = (from, to) => { const a = mine.indexOf(from), b = mine.indexOf(to, a); if (a < 0 || b < 0) throw new Error("mine: " + from); return mine.slice(a, b); };
+cut("/* Copy 16 bytes to the end of `out` in reverse order, without the zero", "/* Fetch more of the data, until there are this many bytes", take("/* Copy 64 bytes in reverse order", "/* Fetch more of the data, until"));
+cut("/* Fetch more of the data, until there are this many bytes", "/* ---- The kernel ---- */", take("/* Fetch more of the data, until", "/* ---- The kernel ---- */"));
+cut("	if (!lane_kept[0][0])\n", "	lanes.first = lanes.pos = pos;", "");
+swap("/* The bytes of a group that stay if some of them are removed, in reverse order */\nstatic uint8_t lane_kept[256][8];\n", "");
+swap(" whole(lane_kept),", "");
+swap("lanes.spans,\n		lanes.density, lanes.most, whole(lane_kept))", "lanes.spans,\n		lanes.density, lanes.most)");
+swap("	DATA_MARGIN = 512,             /* more than a turn reads */\n", "	DATA_MARGIN = 512,             /* more than a turn reads */\n	FETCHED = 64,                  /* bytes that are copied at once */\n");
+swap("LANE_OVERLAP - 32) / LANES", "LANE_OVERLAP - FETCHED) / LANES");
+fs.writeFileSync(f, s);

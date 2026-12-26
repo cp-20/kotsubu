@@ -1,0 +1,6 @@
+*
+!*.mjs
+!*.sh
+!.gitignore
+!v
+!v/*.src

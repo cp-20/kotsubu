@@ -1,0 +1,2 @@
+import { readFileSync } from "node:fs"; const G = process.argv[2], geo = v => Math.exp(v.reduce((s, x) => s + Math.log(x), 0) / v.length);
+for (const i of [5, 6, 7, 8]) { const { packs, rows } = JSON.parse(readFileSync(`${G}/out-${i}/l.json`)); const r = rows.find(r => r.id === "large/013"); console.log(readFileSync(`${G}/out-${i}/cpu.txt`, "utf8").replace(/Model name: */, "").trim(), "013", geo(r.ms[0]).toFixed(2), "ms", packs.map((p, k) => p + " " + (100 * geo(r.ms[k]) / geo(r.ms[0]) - 100).toFixed(1)).join(", ")); }

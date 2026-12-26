@@ -1,0 +1,13 @@
+*
+!*.mjs
+!*.sh
+!bench.c
+!.gitignore
+!src
+!src/**
+!tables.c
+!colors.c
+!halves.c
+!masks.c
+!sums.c
+!once.c
