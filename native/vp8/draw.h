@@ -105,11 +105,11 @@ PROMISE(
 	gives(returned >> 32 == 0)
 	VP8_MEANS(
 		gives(VP8_OTHERS(blocks) == before(VP8_OTHERS(blocks)) && (levels)[any_place & 15] == 0)
-		gives((blocks)[(any_block - 1) & 15][0] == 0 || (returned >> 2 * ((any_block - 1) & 15) & 3))
+		gives((blocks)[((unsigned) any_block - 1) & 15][0] == 0 || (returned >> 2 * (((unsigned) any_block - 1) & 15) & 3))
 		gives((returned & 0xaaaaaaaaull) == 0)
 		writes(said_second)
 		gives(said_second.calls == before(said_second.calls) + (before(said_second.calls) < 2) && said_second.level == before((levels)[any_place & 15]))
-		gives(said_second.step == steps[(any_place & 15) > 0] && said_second.first == (blocks)[(any_block - 1) & 15][0])
+		gives(said_second.step == steps[(any_place & 15) > 0] && said_second.first == (blocks)[((unsigned) any_block - 1) & 15][0])
 	)
 )
 {
