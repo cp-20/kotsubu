@@ -6,9 +6,15 @@
 #include "state.h"
 
 /* 15.2 to 15.4, for key frames. The simple filter does the same as the other one
- * for edges that are always rough, and has no limit on the same side. */
+ * for edges that are always rough, and has no limit on the same side.
+ * Meaning: values */
 static Smoothing
 smoothing_of(int level, int sharpness, int simple)
+PROMISE(
+	needs(level >= 0 && level <= 63 && sharpness >= 0 && sharpness <= 7)
+	writes()
+	VP8_FRAME_MEANS(gives(returned.level == level && every(k, 16, VP8_LANE(returned, level, sharpness, simple, k))))
+)
 {
 	int interior = level >> (sharpness > 4 ? 2 : sharpness > 0);
 	if (sharpness && interior > 9 - sharpness)

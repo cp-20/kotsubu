@@ -26,7 +26,10 @@ enum { MODE_SMALL = 10 };
 
 static int
 clamped(int v, int most)
-PROMISE(needs(most >= 0) writes() gives(returned >= 0 && returned <= most))
+PROMISE(
+	needs(most >= 0) writes() gives(returned >= 0 && returned <= most)
+	VP8_WORD_MEANS(gives(returned == VP8_CLAMP(v, most)))
+)
 {
 	return v < 0 ? 0 : v > most ? most : v;
 }

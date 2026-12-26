@@ -3,6 +3,9 @@
 #include "state.h"
 #ifdef VP8_MODES_SAYS
 #include "../proofs/memory/vp8-header.h"
+#define VP8_FRAME_MEANS(...) __VA_ARGS__
+#else
+#define VP8_FRAME_MEANS(...)
 #endif
 
 /* In promises: the sizes of a decoder. Its rows are 16 times as many samples. */
