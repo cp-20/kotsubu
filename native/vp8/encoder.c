@@ -239,7 +239,7 @@ vp8_tuning(Vp8Tuning *t, int quality)
 		.least = 0.55f, .least_slope = 0.08f,
 		.filter = -1,
 		.mode_weight = 75, .chroma_weight = 85,
-		.submode_weight = 0.025f, .split_penalty = 1000 / 256.f,
+		.submode_weight = 0.025f, .split_penalty = 800 / 256.f,
 		.symbols = 1 << 20,
 	};
 }
@@ -1096,28 +1096,38 @@ squares(vec s, vec p, vec most, vec ones)
 	return wasm_i32x4_dot_i16x8(wasm_i16x8_relaxed_dot_i8x16_i7x16(d, d), ones);
 }
 
-/* Score the ten predictions of a block. The low four bits hold the mode. */
+/* Make the ten predictions of a block, and score them. The low four bits hold the mode. */
 INLINE unsigned
-best_submode(vec e, vec source, const int32_t score[12])
-PROMISE(needs(object(score, 12 * sizeof(int32_t))) writes())
+best_submode(vec e, vec source, const int32_t score[12], vec p[16])
+PROMISE(needs(object(score, 12 * sizeof(int32_t)) && object(p, 16 * sizeof(vec))) writes(whole(p)))
 {
 	const Edge s = smooth_edge(e);
 	const vec most = SPLAT8(127), ones = SPLAT16(1);
 	const vec lower = low_halves(s.two, s.three);
 	const vec upper = wasm_v128_or(pick8(s.two, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1),
 		pick8(s.three, -1, -1, -1, -1, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12));
-	const vec dc = squares(source, predict_dc(e), most, ones);
-	const vec tm = squares(source, predict_tm(e), most, ones);
-	const vec ve = squares(source, pick8(s.three, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9), most, ones);
-	const vec he = squares(source, pick8(s.three, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1), most, ones);
-	const vec rd = squares(source, pick8(s.three, 5, 4, 3, 2, 6, 5, 4, 3, 7, 6, 5, 4, 8, 7, 6, 5), most, ones);
+	p[0] = predict_dc(e);
+	const vec dc = squares(source, p[0], most, ones);
+	p[1] = predict_tm(e);
+	const vec tm = squares(source, p[1], most, ones);
+	p[2] = pick8(s.three, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9);
+	const vec ve = squares(source, p[2], most, ones);
+	p[3] = pick8(s.three, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1);
+	const vec he = squares(source, p[3], most, ones);
+	p[4] = pick8(s.three, 5, 4, 3, 2, 6, 5, 4, 3, 7, 6, 5, 4, 8, 7, 6, 5);
+	const vec rd = squares(source, p[4], most, ones);
 	/* upper = two[5..9], three[3..12] */
-	const vec vr = squares(source, pick8(upper, 0, 7, 6, 5, 1, 8, 0, 7, 2, 9, 1, 8, 3, 10, 2, 9), most, ones);
-	const vec ld = squares(source, pick8(s.three, 7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13), most, ones);
-	const vec vl = squares(source, pick8(upper, 1, 9, 2, 10, 2, 10, 3, 11, 3, 11, 4, 12, 4, 12, 13, 14), most, ones);
+	p[5] = pick8(upper, 0, 7, 6, 5, 1, 8, 0, 7, 2, 9, 1, 8, 3, 10, 2, 9);
+	const vec vr = squares(source, p[5], most, ones);
+	p[6] = pick8(s.three, 7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13);
+	const vec ld = squares(source, p[6], most, ones);
+	p[7] = pick8(upper, 1, 9, 2, 10, 2, 10, 3, 11, 3, 11, 4, 12, 4, 12, 13, 14);
+	const vec vl = squares(source, p[7], most, ones);
 	/* lower = two[0..7], three[0..7] */
-	const vec hd = squares(source, pick8(lower, 4, 3, 2, 1, 13, 12, 11, 10, 14, 4, 3, 2, 15, 13, 12, 11), most, ones);
-	const vec hu = squares(source, pick8(lower, 3, 2, 1, 0, 11, 10, 9, 0, 2, 1, 0, 0, 10, 9, 0, 0), most, ones);
+	p[8] = pick8(lower, 4, 3, 2, 1, 13, 12, 11, 10, 14, 4, 3, 2, 15, 13, 12, 11);
+	const vec hd = squares(source, p[8], most, ones);
+	p[9] = pick8(lower, 3, 2, 1, 0, 11, 10, 9, 0, 2, 1, 0, 0, 10, 9, 0, 0);
+	const vec hu = squares(source, p[9], most, ones);
 	vec a = wasm_i32x4_shl(add_lanes4(dc, tm, ve, he), 4), b = wasm_i32x4_shl(add_lanes4(rd, vr, ld, vl), 4);
 	const vec last = wasm_i32x4_add(zip_low32(hd, hu), zip_high32(hd, hu));
 	vec c = wasm_i32x4_shl(wasm_i32x4_add(last, swap_halves(last)), 4);
@@ -1145,50 +1155,6 @@ load_modes(uint8_t out[4], const uint8_t in[4])
 	memcpy(&four, in, 4);
 	four &= 0x0f0f0f0f;
 	memcpy(out, &four, 4);
-}
-
-/* Choose the 4x4 modes from source pixels. At a high quality they are
- * close to the reconstruction, and the blocks do not wait for it. Returns
- * whether their score is below the limit. */
-STEP int
-choose_submodes(const Macroblock *m, uint8_t mode[16], unsigned limit)
-PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)))
-	needs(object(m->above_y, m->last_column ? 16 : 20) && object(m->above_modes, 4) && object(mode, 16))
-	writes(whole(mode))
-	gives(!returned || ALL_SMALL(mode))
-)
-{
-	const vec right = right_pixels(m);
-	vec above = wasm_v128_load(m->above_y);
-	unsigned total = 0;
-	uint8_t top[4], side[4];
-	load_modes(top, m->above_modes);
-	load_modes(side, m->left.modes);
-	const uint8_t *up = top;
-	const int32_t (*const score)[16][12] = m->settings->submode_score;
-	for (int y = 0; y < 4; y++) {
-		const vec *s = m->source.luma + 4 * y;
-		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
-		uint8_t *out = mode + 4 * y;
-		unsigned r = best_submode(EDGE_0(left, above), s[0], score[up[0]][side[y]]);
-		out[0] = r & 15;
-		total += r >> 4;
-		r = best_submode(EDGE_1(s[0], above), s[1], score[up[1]][out[0]]);
-		out[1] = r & 15;
-		total += r >> 4;
-		r = best_submode(EDGE_2(s[1], above), s[2], score[up[2]][out[1]]);
-		out[2] = r & 15;
-		total += r >> 4;
-		r = best_submode(EDGE_3(s[2], above, right), s[3], score[up[3]][out[2]]);
-		out[3] = r & 15;
-		total += r >> 4;
-		if (total >= limit)
-			return 0;
-		above = bottom_row(s);
-		up = out;
-	}
-	return 1;
 }
 
 INLINE unsigned
@@ -1374,41 +1340,96 @@ pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
 	return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);
 }
 
-/* The brightness with a mode for each block. What nobody sees is as the decoder expects it. */
-STEP void
-code_split(Macroblock *m, const uint8_t mode[16])
+/* Blocks that don't wait for each other: a block waits for those to its left and above, and for the one above to
+ * its right. The second one is the same if there is only one. */
+static const uint8_t pairs[10][2] = {
+	{ 0, 0 }, { 1, 1 }, { 2, 4 }, { 3, 5 }, { 6, 8 }, { 7, 9 }, { 10, 12 }, { 11, 13 }, { 14, 14 }, { 15, 15 },
+};
+
+/* What the blocks of a macroblock share */
+typedef struct {
+	/* The modes in five rows of five. The first row is above the macroblock, and each other one begins with the
+	 * mode to the left of it. */
+	uint8_t modes[25];
+	vec some;                    /* which levels aren't zero */
+	unsigned score;              /* of the modes until now */
+} Split;
+
+/* Choose the mode of a block from the pixels around it, as a decoder has them. Its prediction gets to where the
+ * pixels will be. */
+INLINE void
+choose_mode(Macroblock *m, Split *s, int i)
 PROMISE(
-	needs(BRIGHTNESS(m) && object(mode, 16) && ALL_SMALL(mode))
-	writes(m->work, m->left, bytes(m->above_y, 16))
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(s, sizeof(Split)))
+	needs(i >= 0 && i < 16)
+	writes(m->work, *s)
 )
 {
-	/* A block waits for those to its left and above. In this order, the next one can
-	 * usually begin before this one ends. */
-	static const uint8_t order[16] = { 0, 1, 2, 4, 3, 5, 6, 8, 7, 9, 10, 12, 11, 13, 14, 15 };
-	Work *const w = &m->work;
-	vec some = wasm_i8x16_const_splat(0);
-	surround(m);
-	for (int k = 0; k < 16; k++) {
-		const int i = order[k] & 15;
-		vec *const near = &NEAR(m, i & 3, i >> 2);
-		const vec e = edge_of(near);
-		const vec p = mode[i] == MODE_DC ? predict_dc(e) : mode[i] == MODE_TM ? predict_tm(e) : predict_mode(e, mode[i]);
-		if (m->unseen >> i & 1) {
-			w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
-			*near = p;
-			continue;
-		}
-		const vec wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
-		vec c[2];
-		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
-		some = wasm_v128_or(some, put_strong_levels(w->levels[i], c, &m->small));
-		*near = pixels_of(w->levels[i], &m->small, wide);
+	const int at = 5 * (i >> 2) + (i & 3) + 6;
+	vec *const near = &NEAR(m, i & 3, i >> 2);
+	const vec e = edge_of(near);
+	vec predictions[16];
+	const unsigned r = best_submode(e, m->source.luma[i], m->settings->submode_score[s->modes[at - 5] & 15][s->modes[at - 1] & 15], predictions);
+	*near = predictions[r & 15];
+	s->modes[at] = r & 15;
+	s->score += r >> 4;
+}
+
+/* Code what the prediction of a block misses, and make its pixels. */
+INLINE void
+code_block(Macroblock *m, Split *s, int i)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(s, sizeof(Split)) && i >= 0 && i < 16)
+	writes(m->work, *s)
+)
+{
+	vec *const near = &NEAR(m, i & 3, i >> 2), *const levels = m->work.levels[i];
+	if (m->unseen >> i & 1) {
+		levels[0] = levels[1] = wasm_i32x4_splat(0);
+		return;
 	}
-	w->some[0] = wasm_v128_any_true(some);
+	const vec wide[2] = { wasm_u16x8_extend_low_u8x16(*near), wasm_u16x8_extend_high_u8x16(*near) };
+	vec c[2];
+	residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
+	s->some = wasm_v128_or(s->some, put_strong_levels(levels, c, &m->small));
+	*near = pixels_of(levels, &m->small, wide);
+}
+
+/* Code the brightness with a mode for each block, as long as the score of these modes is below the limit.
+ * Returns whether it is. Otherwise, only m->work has changed. What nobody sees is as the decoder expects it. */
+STEP int
+code_split(Macroblock *m, uint8_t mode[16], unsigned limit)
+PROMISE(
+	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && object(m->above_modes, 4) && object(mode, 16))
+	writes(m->work, m->left, bytes(m->above_y, 16), whole(mode))
+	gives(!returned || ALL_SMALL(mode))
+)
+{
+	Work *const w = &m->work;
+	Split s = { .some = wasm_i32x4_splat(0) };
+	load_modes(s.modes + 1, m->above_modes);
+	for (int y = 0; y < 4; y++)
+		s.modes[5 * y + 5] = m->left.modes[y] & 15;
+	surround(m);
+	for (int k = 0; k < 10; k++) {
+		const int i = pairs[k][0] & 15, j = pairs[k][1] & 15;
+		choose_mode(m, &s, i);
+		if (j != i)
+			choose_mode(m, &s, j);
+		if (s.score >= limit)
+			return 0;
+		code_block(m, &s, i);
+		if (j != i)
+			code_block(m, &s, j);
+	}
+	for (int y = 0; y < 4; y++)
+		load_modes(mode + 4 * y, s.modes + 5 * y + 6);
+	w->some[0] = wasm_v128_any_true(s.some);
 	w->some[3] = 0;
 	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
 	m->left.y[16] = m->above_y[15];
 	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
+	return 1;
 }
 
 /* The Walsh-Hadamard transform of the 16 DC coefficients, which have two
@@ -1728,17 +1749,15 @@ PROMISE(
 		large_edges(&e[0], m->above_y, m->left.y, 4, has_above, has_left);
 		mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
 		const int limit = (int) ((unsigned) score - v->penalty);
-		divided = limit > 0 && choose_submodes(m, split, limit);
+		divided = limit > 0 && code_split(m, split, limit);
 		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
 	}
 	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
 	const int chroma = best_of_four(errors, v->chroma_score, &score), quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
 
-	if (divided)
-		code_split(m, split);
-	else if (light)
+	if (light && !divided)
 		code_large(m, mode, quiet);
-	else {
+	else if (!light) {
 		fill_light(m, has_above, has_left);
 		w->some[0] = w->some[3] = 0;
 		w->levels[24][0] = w->levels[24][1] = wasm_i32x4_splat(0);
