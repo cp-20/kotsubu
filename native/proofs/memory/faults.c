@@ -1431,6 +1431,16 @@ PNG_RESERVE(r)
 }
 
 int
+bad_png_last_four(const PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && r->ring && PNG_WAITING(r))
+	writes() gives(!returned || PNG_ROOM_FOR_FOUR(r))
+)
+{
+	return r->newest == 4 && r->waiting == 1 && r->direct && !r->again;
+}
+
+int
 bad_png_undelivered_copy(const PngReader *r)
 PNG_RESERVE(r)
 {

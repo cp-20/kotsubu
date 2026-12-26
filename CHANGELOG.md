@@ -26,6 +26,8 @@
 
 - Animated WebP and PNG files only resize the columns that a frame changes, and
   not only the rows.
+- PNG files with many colors take less time, because up to four of their rows are
+  restored together: photos 3 to 8 %, and some screenshots up to 18 %.
 
 ## 0.3.0
 

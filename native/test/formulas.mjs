@@ -203,19 +203,25 @@ function* pngCases() {
         }
     }
     for (const type of [RGB, RGBA]) {
-        // Two rows with the last filter are done at the same time.
+        // Two or four rows with one of the last filters are done at the same time.
         yield* [[PAETH, PAETH], [PAETH, PAETH, PAETH], [UP, PAETH], [PAETH, UP], [AVERAGE, AVERAGE], [AVERAGE, PAETH]].map(filters => [type, 8, 1, filters, ""]);
         yield* [PAETH, AVERAGE].map(filter => [type, 8, 0, [filter, filter], ""]);
+        yield* pairs([0, 1], [PAETH, AVERAGE]).map(([y, filter]) => [type, 8, y, Array(4).fill(filter), ""]);
+        // One before or behind them, and four that aren't the same
+        yield* [[UP, ...Array(4).fill(PAETH)], Array(5).fill(AVERAGE), [PAETH, PAETH, PAETH, AVERAGE]].map(filters => [type, 8, 1, filters, ""]);
     }
     // One or two spans of 16 and the pixel after them. Leave every difference and every byte above independent:
     // the proof must find out from the tests of the code when repeating a pixel or copying the upper row is right.
-    for (const filters of [[SUB], [PAETH], [AVERAGE], [PAETH, PAETH], [AVERAGE, AVERAGE]]) {
+    for (const filters of [[SUB], [PAETH], [AVERAGE], [PAETH, PAETH], [AVERAGE, AVERAGE], Array(4).fill(PAETH)]) {
         yield [RGBA, 8, 1, filters, "one span"];
         yield [RGBA, 8, 1, filters, "two spans"];
     }
+    // The last of these takes 15 minutes, and more with the average. For four rows, that and RGB only have one span.
+    yield [RGBA, 8, 1, Array(4).fill(AVERAGE), "one span"];
+    yield* [0, 1].map(y => [RGB, 8, y, Array(4).fill(PAETH), "one span"]);
     // If only one of them is there, it waits for the other one.
     yield [RGB, 8, 1, [PAETH], "waits"];
-    yield [RGB, 8, 1, [PAETH, PAETH], "hidden"];
+    yield* [2, 4].map(rows => [RGB, 8, 1, Array(rows).fill(PAETH), "hidden"]);
     // The samples of rows with even numbers are at another place.
     yield* [[GRAY, 8], [GRAY, 16], [RGB, 16]].map(([type, depth]) => [type, depth, 0, [NONE], "hidden"]);
     // The compiler has a loop for 16 and more pixels with one byte. Whether they are hidden leads to too many ways, so all
@@ -251,13 +257,15 @@ function pngWidths(type, depth, filters, special) {
     const count = filters.length, isPalette = type === PALETTE;
     if (special === "one span") return [16 + count - 1, 16 + count];
     if (special === "two spans") return [32 + count];
-    if (special === "hidden" && depth === 8 && type === RGB) return count > 1 ? [1, 5] : [1, 2, 4, 5, 17];
+    if (special === "hidden" && depth === 8 && type === RGB) return count > 2 ? [2] : count > 1 ? [1, 5] : [1, 2, 4, 5, 17];
     if (special === "wide") return [513];
     // The data of rows is compared in groups of 64 and of four bytes.
     if (special === "resized" && type === GRAY && depth === 8) return [2, 7, 66];
     // Each hidden pixel has several ways through the code.
     if (special || isPalette && depth === 8) return /^(resized|gamma|waits)/.test(special) ? [2] : special.startsWith("others") || isPalette && special ? [16, 17] : [1, 2];
     if (depth < 8) return [...range(1, 8 / depth + 2), 16 / depth + 1, ...[SUB, AVERAGE, PAETH].includes(filters[0]) ? range(4, 10).map(n => 8 * n / depth) : []];
+    // Each of four rows is a pixel ahead of the next one, and the first four of a row follow when all have begun.
+    if (count > 3) return [1, 2, 4, 7, 9];
     if (count > 1) return [1, 2, 5];
     if (depth === 8 && (type === RGB || type === RGBA)) return [1, 2, 3, 4, 5, 8, 9];
     if (depth === 16) return [1, 2, 3, 5, ...type === GRAY ? [9, 28] : []];

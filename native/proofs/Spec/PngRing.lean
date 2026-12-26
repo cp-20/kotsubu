@@ -5,7 +5,8 @@ import Spec.PngCalls
 `expected` may give a different value to every row. A repeated row needs
 equality of values. It still occupies a separate place in the output.
 The two-row kernels take the row above before writing the second result.
-The second store may reuse that place when there is nothing waiting. -/
+The second store may reuse that place when there is nothing waiting.
+Four rows at the same time count as two pairs, one after the other. -/
 
 namespace Kotsubu.Spec.Png.Places
 

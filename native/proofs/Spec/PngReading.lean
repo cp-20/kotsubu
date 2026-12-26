@@ -10,7 +10,7 @@ when it may. Its calls do that in the macros of memory/png-rows.h:
 
   receive   PNG_INFLATE   zlib_read() appends bytes to the window
   slide     PNG_HISTORY   keep_history() makes room, but keeps all bytes that are still needed
-  decode    PNG_DECODE    decode_rows() restores one row, or two at the same time
+  decode    PNG_DECODE    decode_rows() restores one row, or two at the same time (four are two of these steps)
   copy      PNG_REPEATS   the same row once more
   take      PNG_TAKE      take_rows() empties the ring
   next      PNG_ADVANCE   next_pass() goes on with the next pass that has pixels

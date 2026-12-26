@@ -785,6 +785,8 @@ png-reader.c
     sample_row copy: 2 pixels + 65536
     start_rows copy 1: 1024 frames + 65536
     start_rows copy 2: 65536
+    undo_four_rows 1: 2 pixels + 65536
+    undo_four_rows 2: 0.25 pixels + 65536
     undo_two_rows 1: 65536
     undo_two_rows 2: 2 pixels + 65536
     unfiltered_row: 1 pixels + 65536

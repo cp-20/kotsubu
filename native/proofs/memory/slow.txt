@@ -3,6 +3,7 @@
 357 deflate_push (deflate.c)
 351 add_picked_lossy (webp.c) part 1 of 2
 342 add_planes (webp.c) part 1 of 2
+301 undo_four_rows (png-reader.c)
 278 add_line (alpha-mask.c) COUNTING=0
 257 write_chosen (vp8l-any.c)
 235 deflate_few (deflate-blocks.c) SHORT_COUNT=3
@@ -34,6 +35,7 @@
 158 lane_row (jpeg-reader.c)
 154 read_headers (jpeg-reader.c)
 153 add_reversed (jpeg-writer.c)
+153 complete_rows (png-reader.c) PNG_IN_RING=1
 152 lanes_follow (jpeg-reader.c) FOR_PLANES=1 part 1 of 2
 152 picture_rows (jpeg-reader.c) FOR_PLANES=1
 152 read_row_part (tiff-reader.c)
@@ -105,6 +107,7 @@
 93 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
 92 lzw_join (gif-lzw.h)
 92 try_both (vp8l-any.c)
+92 complete_rows (png-reader.c) PNG_IN_RING=0
 90 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
 90 paint_area (svg/paint.c)
 90 predict_band (vp8l-any.c) part 2 of 2

@@ -438,9 +438,9 @@ to each prediction, and that it puts the blocks to the right places.
 Each one begins with the number of its filter, and most filters refer to the row
 above. The reader gets this data in pieces of any size, so a row can be split
 anywhere. It keeps only a part of it, which it moves in its memory from time to
-time. It restores one or two rows at once, recognizes rows that are the same as
-the one above, and hands them on eight at a time. An interlaced picture has up
-to seven smaller ones inside, one after the other.
+time. It restores one, two or four rows at once, recognizes rows that are the
+same as the one above, and hands them on eight at a time. An interlaced picture
+has up to seven smaller ones inside, one after the other.
 
 It is proven that none of this can lose, repeat or mix up anything. Take any
 data for which [the definition](../native/proofs/Spec/PngPixels.lean) gives a
@@ -455,7 +455,7 @@ Again there are two proofs with a program between them:
 - [Lean proves](../native/proofs/Spec/PngReading.lean) this for a program with
   six steps: get bytes, move them, restore one or two rows, repeat a row, hand
   rows on, and begin the next of the smaller pictures. They can come in any
-  order in which each one is allowed.
+  order in which each one is allowed. Four rows at once are two of these steps.
 - CBMC proves that [the reader](../native/png-reader.c) only takes [these
   steps](../native/proofs/memory/png-says.h), and only when they are allowed. It
   follows one byte of the data and one byte of the pixels, which can be any. It

@@ -118,6 +118,55 @@
 	wasm_v128_load32_lane(last_, (v), (lane)); \
 })
 
+/* The same for four rows, of which each one but the first can be the row above. So its pixels
+ * have to be read before anything is stored at their places, and each row gets all of its
+ * pixels in order. `next` is the row whose turn it is, if several stores follow each other. */
+typedef struct { int seen, stored[4], next; } PngStairs;
+#define PNG_CLAMPED(n, most) ((n) < 0 ? 0 : (n) > (most) ? (most) : (n))
+#define PNG_STAIRS(x, bytes) (stairs.seen == PNG_CLAMPED(x, bytes) && stairs.stored[0] == PNG_CLAMPED(x, bytes) && \
+	stairs.stored[1] == PNG_CLAMPED((x) - 4, bytes) && stairs.stored[2] == PNG_CLAMPED((x) - 8, bytes) && \
+	stairs.stored[3] == PNG_CLAMPED((x) - 12, bytes) && !stairs.next)
+#define PNG_STAIR(k) ((k) == 0 ? a : (k) == 1 ? b : (k) == 2 ? c : d)
+#define PNG_SEE(load, p, n) ({ \
+	const uint8_t *const p_ = (p); \
+	if (together(p_, above)) { \
+		__CPROVER_assert(p_ == above + stairs.seen && stairs.seen + (n) <= bytes, "the next unread pixels above"); \
+		stairs.seen += (n); \
+	} \
+	load(p_); \
+})
+#define PNG_SEE_AHEAD(l, corner_, up, k, two) ({ \
+	const uint8_t *const up_ = (up); \
+	__CPROVER_assert(up_ == above + stairs.seen && stairs.seen + 64 <= bytes, "the next unread pixels above"); \
+	predicts_above((l), (corner_), up_, (k), (two)); \
+})
+#define PNG_PUT_NEXT(k, dest, n) do { \
+	__CPROVER_assert((dest) == PNG_STAIR(k) + stairs.stored[k] && stairs.stored[k] + (n) <= stairs.seen, \
+		"the next pixels of this row, and nothing above is still needed there"); \
+	stairs.stored[k] += (n); \
+} while (0)
+#define PNG_PUT_PIXEL(dest, v, lane) do { \
+	uint8_t *const dest_ = (dest); \
+	PNG_PUT_NEXT(lane, dest_, 4); \
+	wasm_v128_store32_lane(dest_, (v), lane); \
+} while (0)
+/* Four pixels for each row, one row after the other */
+#define PNG_PUT_FOURS(dest, v) do { \
+	uint8_t *const dest_ = (dest); \
+	PNG_PUT_NEXT(stairs.next, dest_, 16); \
+	stairs.next = (stairs.next + 1) % 4; \
+	wasm_v128_store(dest_, (v)); \
+} while (0)
+#define PNG_UNDO_FOUR(expected_, reader, data, up, p, q, s, t, k) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const a_ = (p), *const b_ = (q), *const c_ = (s), *const d_ = (t); \
+	const int kind_ = (k); \
+	__CPROVER_assert(r_ == r && p_ == row && up_ == above && a_ == a && b_ == b && c_ == c && d_ == d && kind_ == (expected_), \
+		"keep the four outputs, predictor input, payload and filter in their roles"); \
+	undo_four_rows(r_, p_, up_, a_, b_, c_, d_, kind_); \
+} while (0)
+
 /* Arguments at the boundary of the row proofs. The value of each actual
  * argument is checked once and then passed on. The filter and payload
  * come from the same position as in Places.emit, once or twice. */
@@ -126,7 +175,8 @@
 #define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
 #define PNG_OFFSET(r, n) PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last)
 #define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
-/* Reserve both places before looking for the second filter. */
+/* Reserve both places before looking for the second filter. Four rows only go together if they
+ * are already there, so nothing waits for them. */
 #define PNG_BATCH_SIZE(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 2 * (r)->stride ? 2 : 1)
 #define PNG_PARTIAL(r) ((r)->out - (r)->row < (r)->stride || \
 	(PNG_BATCH_SIZE(r) == 2 && (r)->out - (r)->row < 2 * (r)->stride))
@@ -274,10 +324,54 @@ typedef struct {
 	batch->value = (component); \
 } while (0)
 
+/* Four rows at the same time. For the arbitrary byte png_held, only the last one that includes it
+ * counts, like for the others. Its value is taken as soon as this row is complete. If it isn't
+ * component png_component there, PNG_LAST_STORE says nothing about the value. */
+#define PNG_NOTE(k) do { if (PNG_TOUCHES(r, slot + (k))) PNG_REMEMBER(slot + (k), \
+	png_held < (int) (r)->last + 4 * (r)->full_w ? (r)->pixels[png_held] : 0); } while (0)
+/* The cases of the proof leave out the calls that they can't reach. */
+#define PNG_FOUR(call, paeth_, reader, data, up, first_, second_, third_, last_) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const a_ = (first_), *const b_ = (second_), *const c_ = (third_), *const d_ = (last_); \
+	__CPROVER_assert(r_ == r && r->direct && !restored && p_ == r->window + r->row + 1 && \
+		up_ == (r->y ? PNG_PIXEL_AT(r, r->newest) : r->zeros), "the next payload and its row above"); \
+	__CPROVER_assert(a_ == PNG_PIXEL_AT(r, slot) && b_ == PNG_PIXEL_AT(r, slot + 1) && c_ == PNG_PIXEL_AT(r, slot + 2) && \
+		d_ == PNG_PIXEL_AT(r, slot + 3), "the next four slots"); \
+	__CPROVER_assert(p_[-1] >= 3 && p_[r->stride - 1] == p_[-1] && p_[2 * r->stride - 1] == p_[-1] && p_[3 * r->stride - 1] == p_[-1] && \
+		(p_[-1] == 4) == (paeth_), "four successive rows with the same filter"); \
+	__CPROVER_assert(!!PNG_IS_PAETH == (paeth_), "the case for this filter"); \
+	if (!!PNG_IS_PAETH == (paeth_)) { \
+		call(r_, p_, up_, a_, b_, c_, d_); \
+		if (PNG_TOUCHES(r, slot + 3)) PNG_NOTE(3); \
+		else if (PNG_TOUCHES(r, slot + 2)) PNG_NOTE(2); \
+		else if (PNG_TOUCHES(r, slot + 1)) PNG_NOTE(1); \
+		else PNG_NOTE(0); \
+		restored = 4; \
+	} \
+} while (0)
+#define PNG_HIDE_NEXT(reader, dest) do { \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && hidden < restored && dst_ == PNG_PIXEL_AT(r, slot + hidden), "apply the key once in each slot"); \
+	__CPROVER_assert(PNG_HAS_KEY, "the case with a key"); \
+	if (PNG_HAS_KEY) { \
+		hide_key(r_, dst_); \
+		PNG_NOTE(hidden); \
+		hidden++; \
+	} \
+} while (0)
+#define PNG_FOUR_STORED(r, b, done, old) ( \
+	((done) && (b)->wrote && (b)->slot - NEXT_PLACE(r) < 4 && PNG_TOUCHES(r, (b)->slot) && \
+		whichever(png_held, (int) (r)->last + 4 * (r)->full_w, (uint32_t) png_component >= 4 * (r)->w || \
+			PNG_OFFSET(r, (b)->slot) + png_component != png_held || (r)->pixels[png_held] == (b)->value)) || \
+	((b)->wrote == old((b)->wrote) && (b)->slot == old((b)->slot) && (b)->value == old((b)->value) && \
+		PNG_KEEPS_BYTE((r)->pixels, (r)->last + 4 * (r)->full_w, 0, old)))
+
 /* A row consists of the bytes behind those of the last one, and the window has them. */
 #define PNG_READS(r) __CPROVER_assert(png_says_holds(r->said, r->window, r->value), "the next bytes of the stream")
 /* A copy consumes a filter and payload but takes no new slot. A pair consumes
- * two of each, and cannot wrap around in the ring. */
+ * two of each, and cannot wrap around in the ring. Four rows are two pairs. */
 #define PNG_REPEATS(reader) ({ \
 	const PngReader *const r_ = (reader); \
 	__CPROVER_assert(r_ == r && PNG_SAYS(r), "compare the next row"); \
@@ -303,6 +397,21 @@ typedef struct {
 	PNG_READS(r); \
 	r->said = png_says_decode(r->said, n_, r->direct); \
 	n_; \
+})
+
+#define PNG_DECODE_FOUR(reader) ({ \
+	const PngReader *const r_ = (reader); \
+	__CPROVER_assert(r_ == r && PNG_SAYS(r) && !r->again, "no new slot after a pending copy"); \
+	const int done_ = decode_four(r_, batch); \
+	if (done_) { \
+		__CPROVER_assert(png_says_may_decode(r->said, 2, r->direct, r->ring), "the bytes and the room for the first pair"); \
+		PNG_READS(r); \
+		r->said = png_says_decode(r->said, 2, r->direct); \
+		__CPROVER_assert(png_says_may_decode(r->said, 2, r->direct, r->ring), "the bytes and the room for the second pair"); \
+		PNG_READS(r); \
+		r->said = png_says_decode(r->said, 2, r->direct); \
+	} \
+	done_; \
 })
 
 /* Keep the entire pending payload as well as the history. The coordinates

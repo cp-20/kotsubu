@@ -150,11 +150,15 @@ typedef struct PngReader {
 #define PNG_STAYS(r, old) ((r)->said.gone == old((r)->said.gone))
 /* There are zeros above the first row. The same line tells whether a filter adds anything. */
 #define PNG_BLANK(r) ((uint32_t) any_png_place >= 4u * (r)->full_w || !(r)->zeros[any_png_place])
-#define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again : ((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
+/* On a canvas, no row leaves its place. The counter can't overflow: a row has more than one byte, so the sum with
+ * the bytes that are left never grows. */
+#define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again && (r)->waiting + (uint64_t) (r)->left <= 1u << 31 : \
+	((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
 /* Ring.roomFor in Spec/PngRing.lean. A copy must be delivered before
  * opening another slot. Only an empty ring can start again at the front. */
 #define PNG_ROOM_FOR(r, n) (!(r)->again && ((n) == 1 || ((n) == 2 && (r)->direct)) && \
 	(!(r)->ring || !(r)->waiting || (r)->newest < PNG_ROWS - (n)))
+#define PNG_ROOM_FOR_FOUR(r) (!(r)->again && (r)->direct && (!(r)->ring || !(r)->waiting || (r)->newest < PNG_ROWS - 4))
 /* Some rows are done since the start of a call or of a loop, or everything is as it was then.
  * If the ring is full from the start, somebody has to take its rows. */
 #define PNG_GOES_ON(r, old) ((r)->left < old((r)->left) || \

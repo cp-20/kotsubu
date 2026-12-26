@@ -142,14 +142,13 @@ guess_from(const int filter, vec left, vec up, vec corner)
  * alpha is garbage until the end. */
 #define WIDE KEPT8(2, -1, 1, -1, 0, -1, 3, -1, 6, -1, 5, -1, 4, -1, 7, -1)
 
-/* Which bits occur in the next 16 pixels of RGBA differences? */
+/* Which bits occur in the next 16 differences of RGB or RGBA pixels? */
 INLINE vec
-any_raw(const uint8_t *p)
-PROMISE(needs(object(p, 64)) writes())
+any_raw(const uint8_t *p, const int step)
+PROMISE(needs((step == 3 || step == 4) && object(p, 16 * step)) writes())
 {
-	const vec a = wasm_v128_or(wasm_v128_load(p), wasm_v128_load(p + 16));
-	const vec b = wasm_v128_or(wasm_v128_load(p + 32), wasm_v128_load(p + 48));
-	return wasm_v128_or(a, b);
+	const vec a = wasm_v128_or(wasm_v128_load(p), wasm_v128_load(p + 16)), b = wasm_v128_load(p + 32);
+	return wasm_v128_or(a, step == 4 ? wasm_v128_or(b, wasm_v128_load(p + 48)) : b);
 }
 
 /* Once left equals corner, Paeth predicts the pixel above, so a run of
@@ -214,7 +213,7 @@ TWO_ROWS(r, row, above, a, b)
 		remember(in, row);
 		remember(second, row);
 		if (step == 4 && x + 64 < bytes && predicts_above(left, corner, above + x + 4, filter, 1) &&
-			!wasm_v128_any_true(wasm_v128_or(any_raw(in + 4), any_raw(second)))) {
+			!wasm_v128_any_true(wasm_v128_or(any_raw(in + 4, 4), any_raw(second, 4)))) {
 			/* The ring can reuse the upper row for b. */
 			memmove(a + x, above + x, 64);
 			memmove(b + x, above + x, 64);
@@ -279,6 +278,167 @@ TWO_ROWS(r, row, above, a, b)
 #undef undo_two_rows
 #endif
 
+/* The last pixels of four rows, and what is above them. The first and the third row are in
+ * the low halves. Each row is a pixel ahead of the next one, so every pixel above is ready. */
+typedef struct { vec left, corner, lower_left, lower_corner; } Stairs;
+
+/* The next pixel of each row. That of the first one is below the low or the high half of `above`. */
+INLINE void
+step_down(Stairs *s, vec raw, vec lower_raw, vec above, const int high, const int filter)
+{
+	const vec up = high ? wasm_i64x2_shuffle(above, s->left, 1, 2) : low_halves(above, s->left);
+	const vec lower_up = wasm_i64x2_shuffle(s->left, s->lower_left, 1, 2);
+	s->left = wasm_i8x16_add(raw, guess_from(filter, s->left, up, s->corner));
+	s->lower_left = wasm_i8x16_add(lower_raw, guess_from(filter, s->lower_left, lower_up, s->lower_corner));
+	s->corner = up;
+	s->lower_corner = lower_up;
+}
+
+/* Store the pixels of two rows, the first of which are in the lanes 0 and 2. */
+#define STORE_FOURS(a, b, first, rest) \
+	wasm_v128_store(a, wasm_v128_or(wasm_i32x4_shuffle(first, rest, 0, 2, 4, 6), opaque)); \
+	wasm_v128_store(b, wasm_v128_or(wasm_i32x4_shuffle(first, rest, 1, 3, 5, 7), opaque))
+
+#define FOUR_ROWS(r, row, above, a, b, c, d) PROMISE( \
+	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d)) \
+	writes(bytes(a, 4 * r->w), bytes(b, 4 * r->w), bytes(c, 4 * r->w), bytes(d, 4 * r->w)) \
+)
+
+#ifdef CBMC
+#define load_pixel(...) PNG_SEE(load_pixel, __VA_ARGS__, 4)
+#define wasm_v128_load(...) PNG_SEE(wasm_v128_load, __VA_ARGS__, 16)
+#define wasm_v128_store(...) PNG_PUT_FOURS(__VA_ARGS__)
+#define wasm_v128_store32_lane(...) PNG_PUT_PIXEL(__VA_ARGS__)
+#define predicts_above(...) PNG_SEE_AHEAD(__VA_ARGS__)
+#endif
+/* Undo Paeth or the average in four rows at the same time. Here, x is the place in the first
+ * row. At the start and the end, some of the others have no pixel. */
+INLINE void
+undo_four_rows(const PngReader *r, const uint8_t *row, const uint8_t *above,
+	uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter)
+FOUR_ROWS(r, row, above, a, b, c, d)
+{
+	const int step = r->step, bytes = 4 * r->w;
+	/* From a pixel to the one that is next in the row below it */
+	const size_t down = r->stride - step;
+	const vec none = wasm_i32x4_splat(0), wide = WIDE, order = r->order, opaque = r->opaque;
+	const uint8_t *in = row;
+	Stairs s = { none, none, none, none };
+#ifdef CBMC
+	PngStairs stairs = { 0 };
+#endif
+#define STAIRS() LOOP( \
+	writes(x, in, whole(&s), whole(&stairs), bytes(a, bytes), bytes(b, bytes), bytes(c, bytes), bytes(d, bytes)) \
+	keeps(x >= entered(x) && x <= bytes + 12 && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	keeps(PNG_STAIRS(x, bytes)) \
+	lessens(bytes + 12 - x) \
+)
+	for (int x = 0; x < bytes + 12;)
+	STAIRS()
+	{
+		remember(in, row);
+		if (x < 12 || x + 16 > bytes) {
+#define PIXEL(k) (x >= 4 * (k) && x < bytes + 4 * (k) ? load_pixel(in + (k) * down) : none)
+			const vec raw = zip_low32(PIXEL(0), PIXEL(1)), lower_raw = zip_low32(PIXEL(2), PIXEL(3));
+#undef PIXEL
+			const vec up = x < bytes ? load_pixel(above + x) : none;
+			step_down(&s, pick(raw, wide), pick(lower_raw, wide), wasm_u16x8_extend_low_u8x16(up), 0, filter);
+			const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(s.left, s.lower_left), opaque);
+			if (x < bytes)
+				wasm_v128_store32_lane(a + x, done, 0);
+			if (x >= 4 && x < bytes + 4)
+				wasm_v128_store32_lane(b + x - 4, done, 1);
+			if (x >= 8 && x < bytes + 8)
+				wasm_v128_store32_lane(c + x - 8, done, 2);
+			if (x >= 12)
+				wasm_v128_store32_lane(d + x - 12, done, 3);
+			x += 4;
+			in += step;
+			continue;
+		}
+		if (x + 64 <= bytes && predicts_above(s.left, s.corner, above + x, filter, 1) &&
+			predicts_above(s.lower_left, s.lower_corner, above + x, filter, 1) &&
+			!wasm_v128_any_true(wasm_v128_or(wasm_v128_or(any_raw(in, step), any_raw(in + down, step)),
+				wasm_v128_or(any_raw(in + 2 * down, step), any_raw(in + 3 * down, step))))) {
+			/* The last pixel of each row, and that of the first row at the end. The first three
+			 * are the same as above them, so they are also the next ones of the rows below. */
+			const vec last = wasm_v128_or(wasm_u8x16_narrow_i16x8(s.left, s.lower_left), opaque);
+			const vec before = wasm_i32x4_shuffle(last, last, 3, 2, 1, 0);
+#define COPY_FOURS(i, from, to) \
+			const vec to = wasm_v128_or(wasm_v128_load(above + x + 16 * (i)), opaque); \
+			wasm_v128_store(a + x + 16 * (i), to); \
+			wasm_v128_store(b + x + 16 * (i) - 4, wasm_i32x4_shuffle(from, to, 3, 4, 5, 6)); \
+			wasm_v128_store(c + x + 16 * (i) - 8, wasm_i32x4_shuffle(from, to, 2, 3, 4, 5)); \
+			wasm_v128_store(d + x + 16 * (i) - 12, wasm_i32x4_shuffle(from, to, 1, 2, 3, 4))
+			COPY_FOURS(0, before, first);
+			COPY_FOURS(1, first, second);
+			COPY_FOURS(2, second, third);
+			COPY_FOURS(3, third, end);
+#undef COPY_FOURS
+			in += 16 * step;
+			x += 64;
+			s.left = s.corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 3, 2, 3, 2));
+			s.lower_left = s.lower_corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 1, 0, 1, 0));
+			continue;
+		}
+		const int end = x + 64 < bytes ? x + 64 : bytes;
+		for (; x + 16 <= end; x += 16, in += 4 * step)
+		STAIRS()
+		{
+			remember(in, row);
+			const vec first = pick(wasm_v128_load(in), order), second = pick(wasm_v128_load(in + down), order);
+			const vec third = pick(wasm_v128_load(in + 2 * down), order), last = pick(wasm_v128_load(in + 3 * down), order);
+			const vec raw = zip_low32(first, second), more = zip_high32(first, second);
+			const vec lower_raw = zip_low32(third, last), lower_more = zip_high32(third, last);
+			const vec up = wasm_v128_load(above + x), up_low = wasm_u16x8_extend_low_u8x16(up), up_high = wasm_u16x8_extend_high_u8x16(up);
+			step_down(&s, wasm_u16x8_extend_low_u8x16(raw), wasm_u16x8_extend_low_u8x16(lower_raw), up_low, 0, filter);
+			const Stairs one = s;
+			step_down(&s, wasm_u16x8_extend_high_u8x16(raw), wasm_u16x8_extend_high_u8x16(lower_raw), up_low, 1, filter);
+			const Stairs two = s;
+			step_down(&s, wasm_u16x8_extend_low_u8x16(more), wasm_u16x8_extend_low_u8x16(lower_more), up_high, 0, filter);
+			const Stairs three = s;
+			step_down(&s, wasm_u16x8_extend_high_u8x16(more), wasm_u16x8_extend_high_u8x16(lower_more), up_high, 1, filter);
+			STORE_FOURS(a + x, b + x - 4, wasm_u8x16_narrow_i16x8(one.left, two.left), wasm_u8x16_narrow_i16x8(three.left, s.left));
+			STORE_FOURS(c + x - 8, d + x - 12, wasm_u8x16_narrow_i16x8(one.lower_left, two.lower_left),
+				wasm_u8x16_narrow_i16x8(three.lower_left, s.lower_left));
+		}
+	}
+#undef STAIRS
+#ifdef CBMC
+	__CPROVER_assert(PNG_STAIRS(bytes + 12, bytes), "all four rows were written");
+#endif
+}
+#ifdef CBMC
+#undef load_pixel
+#undef wasm_v128_load
+#undef wasm_v128_store
+#undef wasm_v128_store32_lane
+#undef predicts_above
+#define undo_four_rows(...) PNG_UNDO_FOUR(4, __VA_ARGS__)
+#endif
+#undef STORE_FOURS
+
+STEP void
+four_paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+FOUR_ROWS(r, row, above, a, b, c, d)
+{
+	undo_four_rows(r, row, above, a, b, c, d, PAETH);
+}
+
+#ifdef CBMC
+#undef undo_four_rows
+#define undo_four_rows(...) PNG_UNDO_FOUR(3, __VA_ARGS__)
+#endif
+STEP void
+four_average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+FOUR_ROWS(r, row, above, a, b, c, d)
+{
+	undo_four_rows(r, row, above, a, b, c, d, AVERAGE);
+}
+#ifdef CBMC
+#undef undo_four_rows
+#endif
+
 STEP void
 chained_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
 PROMISE(
@@ -299,7 +459,7 @@ PROMISE(
 	ONE_PIXEL()
 	{
 		remember(in, row);
-		if (step == 4 && x + 64 <= bytes && predicts_above(left, corner, above + x, filter, 0) && !wasm_v128_any_true(any_raw(in))) {
+		if (step == 4 && x + 64 <= bytes && predicts_above(left, corner, above + x, filter, 0) && !wasm_v128_any_true(any_raw(in, 4))) {
 			memmove(out + x, above + x, 64);
 			in += 64;
 			x += 64;
@@ -408,7 +568,7 @@ PROMISE(
 		FOURS(left)
 		{
 			remember(in, row);
-			if (step == 16 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(in))) {
+			if (step == 16 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(in, 4))) {
 				wasm_v128_store(out + x, left);
 				wasm_v128_store(out + x + 16, left);
 				wasm_v128_store(out + x + 32, left);
@@ -1083,6 +1243,69 @@ PROMISE(
 #undef direct_row
 #endif
 
+#ifdef CBMC
+#define four_average_rows(...) PNG_FOUR(four_average_rows, 0, __VA_ARGS__)
+#define four_paeth_rows(...) PNG_FOUR(four_paeth_rows, 1, __VA_ARGS__)
+#define hide_key(...) PNG_HIDE_NEXT(__VA_ARGS__)
+#ifndef PNG_IS_PAETH
+#define PNG_IS_PAETH (r->window[r->row] == PAETH)
+#endif
+#ifndef PNG_HAS_KEY
+#define PNG_HAS_KEY (r->keyed)
+#endif
+#else
+#define PNG_BATCH
+#endif
+/* Decode the next four rows at the same time, if all of them are there and have the same filter.
+ * It has to be Paeth or the average, and they need places next to each other.
+ * Proof: cases PNG_IS_PAETH PNG_HAS_KEY; no-tables; separate */
+STEP int
+decode_four(const PngReader *r PNG_BATCH)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_WINDOW(r) && PNG_PIXELS(r) && PNG_PLACES(r))
+	needs(object(r->zeros, 4 * r->full_w + SLACK))
+	needs(r->direct && r->left >= r->stride && r->out - r->row >= r->stride && r->window[r->row] >= AVERAGE)
+	needs(!r->again && object(batch, sizeof(PngBatch)))
+	needs((r->window[r->row] == PAETH) == !!PNG_IS_PAETH && !r->keyed == !PNG_HAS_KEY)
+	writes(*batch, whole(r->pixels))
+	gives(!returned || (r->left >= 4 * r->stride && r->out - r->row >= 4 * r->stride && PNG_ROOM_FOR_FOUR(r) && r->window[r->row] >= AVERAGE))
+	gives(PNG_FOUR_STORED(r, batch, returned, before))
+)
+{
+	const uint8_t *const row = r->window + r->row, *const in = row + 1;
+	const size_t stride = r->stride;
+	const unsigned place = next_place(r);
+	if (r->left < 4 * stride || r->out - r->row < 4 * stride || (r->ring && place > PNG_ROWS - 4) ||
+		row[stride] != row[0] || row[2 * stride] != row[0] || row[3 * stride] != row[0])
+		return 0;
+	const uint8_t *const above = r->y ? pixel_row(r, r->newest) : r->zeros;
+	uint8_t *const a = pixel_row(r, place), *const b = pixel_row(r, place + 1);
+	uint8_t *const c = pixel_row(r, place + 2), *const d = pixel_row(r, place + 3);
+#ifdef CBMC
+	const unsigned slot = png_next_slot(r);
+	int restored = 0, hidden = 0;
+#endif
+	if (row[0] == PAETH)
+		four_paeth_rows(r, in, above, a, b, c, d);
+	else
+		four_average_rows(r, in, above, a, b, c, d);
+	if (r->keyed) {
+		hide_key(r, a);
+		hide_key(r, b);
+		hide_key(r, c);
+		hide_key(r, d);
+	}
+#ifdef CBMC
+	__CPROVER_assert(restored == 4 && hidden == (r->keyed ? 4 : 0), "each of the four rows received its pixels and the key");
+#endif
+	return 1;
+}
+#ifdef CBMC
+#undef four_average_rows
+#undef four_paeth_rows
+#undef hide_key
+#endif
+
 /* Are these 64 bytes different? Proof: values; bytewise */
 INLINE int
 differ(const uint8_t *a, const uint8_t *b)
@@ -1143,7 +1366,7 @@ PROMISE(
 }
 
 #ifdef CBMC
-/* Appending a row or pair to a batch consumes exactly that many
+/* Appending up to four rows to a batch consumes exactly that many
  * strides. For a large stride, even the batch just before crossing
  * 32768 rows would be larger than a window. As in lines.h, do the
  * multiplication in this proof only.
@@ -1153,8 +1376,9 @@ png_strides(size_t stride)
 PROMISE(
 	needs(stride <= 65537)
 	writes()
-	gives(!PRODUCT(0, stride) && PRODUCT(1, stride) == stride && PRODUCT(2, stride) == 2 * stride)
-	gives(stride < 8192 || (PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))
+	gives(!PRODUCT(0, stride) && PRODUCT(1, stride) == stride && PRODUCT(2, stride) == 2 * stride && PRODUCT(4, stride) == 4 * stride)
+	gives(stride < 8192 || (PRODUCT(32765, stride) > 1 << 19 && PRODUCT(32766, stride) > 1 << 19 &&
+		PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))
 )
 {
 	(void) stride;
@@ -1162,14 +1386,13 @@ PROMISE(
 
 #define repeats(...) PNG_REPEATS(__VA_ARGS__)
 #define decode_rows(...) PNG_DECODE(__VA_ARGS__)
+#define decode_four(...) PNG_DECODE_FOUR(__VA_ARGS__)
 #ifndef PNG_IN_RING
 #define PNG_IN_RING (r->ring)
 #endif
-#else
-#define PNG_BATCH
 #endif
 /* Finish the rows which are decompressed, until the ring is full. The resizer gets a row only
- * once if others follow that are the same. Proof: cases PNG_IN_RING */
+ * once if others follow that are the same. Proof: cases PNG_IN_RING; no-tables; separate */
 static int
 complete_rows(PngReader *r PNG_BATCH)
 PROMISE(
@@ -1215,11 +1438,11 @@ PROMISE(
 				return RING_FULL;
 			if (pairs && r->out - r->row < 2 * r->stride)
 				return 0;
-			rows = decode_rows(r);
+			rows = pairs && decode_four(r) ? 4 : decode_rows(r);
 			r->newest = next_place(r) + rows - 1;
 			r->waiting += rows;
 		}
-		const size_t bytes = rows > 1 ? 2 * r->stride : r->stride;
+		const size_t bytes = rows == 4 ? 4 * r->stride : rows == 2 ? 2 * r->stride : r->stride;
 #ifdef CBMC
 		png_strides(r->stride);
 		adds_up(r->y - initial_y, rows, r->y - initial_y + rows, r->stride);
@@ -1238,6 +1461,7 @@ PROMISE(
 #undef PNG_BATCH
 #ifdef CBMC
 #undef decode_rows
+#undef decode_four
 #undef repeats
 #endif
 
