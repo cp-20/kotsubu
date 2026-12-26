@@ -244,19 +244,19 @@ which need up to 0.05 ms each for their tables.
 For each loop it is proven that it ends: the code names a number that gets
 smaller in each round and never falls below 0. For most loops this is the number
 of rounds that are left. That the whole conversion takes a time in proportion to
-its size is not proven, but tested with 30 kinds of files that were made to be
-slow, and with thousands of other ones. A proof would need more: loops inside
-each other don't all reach their maximum together, so the product of their
-bounds allows far more than any file can cause.
+its size is not proven, but tested with about 30 kinds of files that were made
+to be slow, and with thousands of other ones. A proof would need more: loops
+inside each other don't all reach their maximum together, so the product of
+their bounds allows far more than any file can cause.
 
 [This test](../native/test/passes.mjs) counts the rounds of each loop in a
 version of the module that is made for that, so it doesn't depend on the
-computer. It also converts files of all kinds. [A
+computer. It also converts the files of all other tests. [A
 table](../native/test/passes.txt) has a bound for each loop, which is linear in
-the bytes of the file and in the pixels of the source and of the result. The
-test fails if a loop has more rounds in a whole conversion, or if it never runs
-and nobody has said why. Copying 16 bytes counts like a round. Loops with a
-fixed number of rounds don't count.
+the bytes of the file, in the pixels of the source and of the result, and in the
+number of frames. The test fails if a loop has more rounds in a whole
+conversion, or if it never runs and nobody has said why. Copying 16 bytes counts
+like a round. Loops with a fixed number of rounds don't count.
 
 Writing depends less on the content. Noise is the worst that we found: 75 ns for
 each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for
