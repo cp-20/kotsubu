@@ -4,13 +4,13 @@
 // which sharp uses. ffmpeg has its own decoders for lossless pictures and for alpha, but it reads no animations.
 //
 // Most files come from writers/webp.mjs, others from the encoders of libwebp and of our package. The colors of lossy
-// pictures have a test of their own (vp8.mjs). This one only looks at their alpha.
+// pictures have a test of their own (vp8.mjs). Here we check their alpha and how their colors mix in animations.
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
-import { bySharp, check, defined, each, ffmpegStills, finish, light, lights, near, ours, oursMoving, profileOf, reason, sure, turned, usable } from "./programs.mjs";
+import { bySharp, check, defined, each, ffmpegStills, finish, fromPlanes, levels, light, lights, near, ours, oursAsPng, oursMoving, profileOf, reason, sure, turned, usable } from "./programs.mjs";
 import { decoded } from "./libwebp.mjs";
-import { many, movie as randomMovie, pixels, pngFile } from "./sources.mjs";
+import { many, movie as randomMovie, pixels, pngFile, readPng } from "./sources.mjs";
 import { alphaWithGroups, anim, anmf, Bits, bundled, chunk, chunks, Code, distance, emptyCache, exif, flags, icc, normal, only, plain, random,
     randomPicture, riff, smallest, split, use, used, vp8x, withBits, withCodes, withGroups, writeStream } from "./writers/webp.mjs";
 
@@ -36,12 +36,18 @@ async function byFfmpeg(files) {
 
 const lossyIn = movie => movie.steps.some(step => step.video);
 
+function videoLight({ w, h, y, u, v, alpha }, black) {
+    if (black) return many(w * h, i => [0, 0, 0, alpha?.[i] ?? 255]);
+    const colors = fromPlanes([...y, ...u, ...v], w, h, { across: 2, down: 2, matrix: 6, smooth: true }, levels(8, false));
+    return alpha ? colors.map((pixel, i) => pixel.map(c => c * alpha[i] / 255)) : colors;
+}
+
 // What a movie shows after each step
-function screensOf(movie) {
-    const { w, h } = movie, black = lossyIn(movie), screens = [];
+function screensOf(movie, colors = false) {
+    const { w, h } = movie, black = !colors && lossyIn(movie), screens = [];
     let screen = many(w * h, () => [0, 0, 0, 0]);
     for (const { place: [left, top, across, down], front, after, pixels, video } of movie.steps) {
-        const picture = video ? many(video.w * video.h, i => [0, 0, 0, video.alpha?.[i] ?? 255]) : light({ pixels });
+        const picture = video ? videoLight(video, black) : light({ pixels });
         screen = [...screen];
         for (let i = 0; i < across * down; i++) {
             const at = w * (top + Math.floor(i / across)) + left + i % across, pixel = black ? [0, 0, 0, picture[i][3]] : picture[i];
@@ -154,6 +160,32 @@ function lengths() {
     return [riff(chunk("VP8L", bits.bytes())), still({ w, h, pixels: Buffer.from(pixels) })];
 }
 
+// Fill the first 2^20 pixels with runs of 4096. Copies at the greatest
+// distance then cross rows and wrap around the reader's buffer twice.
+async function testFar() {
+    const w = 521, h = 4096, limit = 1 << 20, back = distance(limit, w);
+    const values = [0, 97, 255], green = new Code([...values, 279].map(v => [v, 2])), zero = new Code([[0, 1]]), far = new Code([[1, 1], [39, 1]]);
+    const bits = withCodes(w, h, green, zero, zero, new Code([[255, 1]]), far), pixels = Buffer.alloc(4 * w * h);
+    for (let at = 0; at < w * h; at += 4096) {
+        if (at < limit) {
+            const value = values[at / 4096 % values.length];
+            green.put(bits, value);
+            pixels.fill(Buffer.of(0, value, 0, 255), 4 * at, 4 * (at + 4096));
+        } else {
+            pixels.copy(pixels, 4 * at, 4 * (at - back), 4 * (at - back + 4096));
+        }
+        const [length, more, count] = split(at < limit ? 4095 : 4096), [code, extra, n] = split(at < limit ? 2 : limit);
+        green.put(bits, 256 + length);
+        bits.put(more, count);
+        far.put(bits, code);
+        bits.put(extra, n);
+    }
+    const file = riff(chunk("VP8L", bits.bytes())), [picture] = await ours([file]);
+    check(decoded(file)?.pixels.equals(pixels), "libwebp shows other colors for the longest distance", file);
+    check(picture.pixels?.equals(pixels), "our package shows other colors for the longest distance", file);
+    console.log("The longest distance also works after two turns of the buffer.");
+}
+
 const nobody = { libwebp: "refused", sharp: "refused", ffmpeg: "refused" };
 const unknown = chunk("abcd", Buffer.from("odd")), noPadding = unknown.subarray(0, -1);
 const black = [...only(0), ...only(0), ...only(255), ...only(0)];          // codes for red, blue, alpha and distances
@@ -259,13 +291,50 @@ function animatedCases(add) {
 /* ---- Lossy pictures with alpha ---- */
 
 // The data of an ALPH chunk with random values
-function randomAlpha(w, h) {
-    const method = one([0, 1, 1]), filter = some(4), head = Buffer.of(method | filter << 2 | some(2) << 4);
+function randomAlpha(w, h, method = one([0, 1, 1]), filter = some(4)) {
+    const head = Buffer.of(method | filter << 2 | some(2) << 4);
     use(`alpha with method ${method} and filter ${filter}`);
     if (!method) return Buffer.concat([head, random.noise(w * h)]);
     const bits = new Bits();
     writeStream(bits, w, h, often(50));
     return Buffer.concat([head, bits.bytes()]);
+}
+
+// A rectangle that disappears cuts through the next two frames. Mix both
+// kinds of pictures across the ends of rows and groups of 16 rows of alpha.
+async function testMixed() {
+    const files = [];
+    for (let i = 0; i < 8; i++) {
+        const w = [31, 32, 33, 47, 48, 49, 63, 65][i], h = [15, 16, 17, 31, 32, 33, 47, 49][i];
+        const first = await lossy(w, h), second = await lossy(w, h);
+        files.push(riff(vp8x(animation | alpha | flags.exif, w + 4, h + 4), anim(i ? 65535 : 0),
+            anmf([0, 0, w + 4, h + 4], 17, 2, lossless(noise(w + 4, h + 4))),
+            anmf([2, 2, w, h], 0, 1, chunk("ALPH", randomAlpha(w, h, i >> 2, i & 3)), first, unknown),
+            anmf([0, 4, w, h], 1, 0, lossless(noise(w, h), 0)),
+            anmf([4, 0, w, h], 37, 0, chunk("ALPH", randomAlpha(w, h, 1 - (i >> 2), 3 - (i & 3))), second),
+            anmf([0, 0, w, h], 2 ** 24 - 1, 3, lossless(noise(w, h))), exif(i + 1)));
+    }
+    const [movies, demuxed, webp, png] = await Promise.all([defined(files), bySharp(files), oursMoving(files), oursAsPng(files)]);
+    for (const [i, file] of files.entries()) {
+        const movie = movies[i], { w, h, orientation } = movie, screens = screensOf(movie, true);
+        const frames = png[i].error ? [] : readPng(png[i]);
+        check(frames.length === screens.length, `missing pictures in APNG ${i}`, file);
+        const alphaOnly = screensOf(movie);
+        if (webp[i].file) webp[i].profile = await profileOf(webp[i].file);
+        for (const [name, found] of [["sharp", demuxed[i]], ["ours", webp[i]]])
+            check(judge(name, found, movie, alphaOnly) === "same", `${name} shows other alpha or timing for animation ${i}`, file);
+        if (!demuxed[i] || webp[i].error) continue;
+        let blends = 0;
+        for (const [n, screen] of screens.entries()) {
+            if (movie.steps[n].front) blends++;
+            const wanted = turned(screen, w, h, orientation);
+            // libwebp rounds chroma before RGB, and rounds mixtures down.
+            check(near(screen, lights(demuxed[i].screens[n]), 3 + 2 * blends), `sharp shows other colors for ${i}/${n}`, file);
+            for (const pixels of [webp[i].screens[n], frames[n]?.pixels])
+                check(pixels && near(wanted, lights(pixels), 0.54 + blends), `our package shows other colors for ${i}/${n}`, file);
+        }
+    }
+    console.log(`${files.length} animations mix lossy and lossless colors in WebP and APNG`);
 }
 
 async function lossyCases(add) {
@@ -576,7 +645,7 @@ async function testChanges(count) {
 }
 
 const start = performance.now(), passed = () => console.log(`  ${((performance.now() - start) / 1000).toFixed(1)} s`);
-for (const test of [() => testRandom(800), testValid, testGroups, testDamaged, () => testEncoders(200), () => testChanges(3200)]) {
+for (const test of [() => testRandom(800), testValid, testGroups, testDamaged, () => testEncoders(200), () => testChanges(3200), testMixed, testFar]) {
     await test();
     if (process.env.TIMES) passed();
 }
