@@ -18,7 +18,7 @@ import { folder, groups, pictures } from "./pictures.mjs";
 import { median, quantile } from "./report.mjs";
 import { scope, settings } from "./settings.mjs";
 
-const LIMIT = 10, SAFE = 7, HERE = 4, ROUNDS = 6, BATCH = 20, REQUESTS = 300;
+const LIMIT = 10, SAFE = 7, HERE = 4, ROUNDS = 5, BATCH = 20, REQUESTS = 300;
 const { root } = scope(), local = JSON.parse(readFileSync(join(root, "results.json"))), main = settings[0];
 const time = p => local.results[main.id][p.id]?.kotsubu?.[0];
 
@@ -59,13 +59,16 @@ try {
 
     let sent = 0;
     const send = async p => {
+        assert(sent < REQUESTS, "Too many requests.");
         const n = ++sent, path = `/${main.format}/${main.quality}/${main.width}/${main.width}?n=${n}`;
         const response = await fetch(url + path, { method: "POST", headers: { "x-token": token }, body: p ? readFileSync(join(folder, p.file)) : new Uint8Array(1) });
         await response.arrayBuffer();
         await pause(120);
+        // Some of Cloudflare's servers don't know a new Worker yet, although others do.
+        if (response.status === 404) { await pause(3000); return send(p); }
         return [n, response.status];
     };
-    // Until the Worker is everywhere, and its log arrives here
+    // Until its log arrives here
     for (let i = 0; !seen.size; i++) { assert(i < 30, "There is no log."); await send(); await pause(1000); }
 
     // Nearly the longest time there for a millisecond here. Cloudflare only tells whole milliseconds, so the fastest pictures don't count.
@@ -90,7 +93,7 @@ try {
     const result = { date: new Date().toISOString().slice(0, 10), factor: round(median(ratios)), low: round(quantile(ratios, .1)), high: round(quantile(ratios, .9)), start,
         times: Object.fromEntries(measured.map(p => [p.id, round(mean(cpu[p.id]))])) };
     writeFileSync(join(root, "cloud.json"), JSON.stringify(result, null, 2) + "\n");
-    console.log(`${sent} requests, ${requests.filter(r => r[1] > LIMIT).length} of them over ${LIMIT} ms. Cloudflare takes ${result.factor} times as long, mostly from ${result.low} to ${result.high} times.`);
+    console.log(`${sent} requests, and times for ${requests.length} of them, ${requests.filter(r => r[1] > LIMIT).length} over ${LIMIT} ms. Cloudflare takes ${result.factor} times as long, mostly from ${result.low} to ${result.high} times.`);
 } finally {
     log?.kill();
     run("delete", "--name", name, "--force");
