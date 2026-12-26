@@ -139,35 +139,5 @@ theorem decision (p : Nat) (hp : p < 256) (g : c.good) (h : Holds data c b)
   have low : c.bit ≤ next.bit := limits.1
   exact ⟨sz, inside, by dsimp; omega, rfl, same inside⟩
 
-theorem little_endian (xs : List Nat) (bound : ∀ x ∈ xs, x < 256) (i : Nat) (hi : i < xs.length) :
-    xs.foldr (fun byte w => byte + 256 * w) 0 / 256 ^ i % 256 = xs[i] := by
-  induction xs generalizing i with
-  | nil => simp at hi
-  | cons x xs ih =>
-    have lt := bound x (by simp)
-    simp only [List.foldr_cons]
-    cases i with
-    | zero => simp only [Nat.pow_zero, Nat.div_one, List.getElem_cons_zero]; omega
-    | succ i =>
-      rw [Nat.pow_succ, Nat.mul_comm (256 ^ i) 256, ← Nat.div_div_eq_div_mul]
-      rw [show (x + 256 * xs.foldr (fun byte w => byte + 256 * w) 0) / 256 =
-        xs.foldr (fun byte w => byte + 256 * w) 0 by omega]
-      exact ih (by intros v hv; exact bound v (by simp [hv])) i (by simpa using hi)
-
-theorem packed {p : Array Nat} (sz : p.size = 9) (hp : ∀ v ∈ p, v < 256) (i : Nat) (hi : i < 9) :
-    packedProbs p i = p[i]! := by
-  by_cases last : i = 8
-  · simp [packedProbs, last]
-  have low : i < 8 := by omega
-  have bound : ∀ v ∈ (p.extract 0 8).toList, v < 256 := by
-    intro v hv
-    simp at hv
-    exact hp v (Array.mem_toList_iff.mp (List.mem_of_mem_take hv))
-  have len : i < (p.extract 0 8).toList.length := by simpa [sz] using low
-  simp only [packedProbs, ite_eq_right last]
-  rw [← Array.foldr_toList, little_endian _ bound i len,
-    getElem!_pos p i (by omega)]
-  simp only [Array.getElem_toList, Array.getElem_extract, Nat.zero_add]
-
 end Fast
 end Kotsubu.Spec.Vp8.Places

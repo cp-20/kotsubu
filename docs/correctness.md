@@ -410,6 +410,9 @@ and the [modes](../native/proofs/Spec/Vp8ModePlaces.lean) give the same filter
 settings, steps, probabilities and modes. They also give the reader of levels
 the right partitions and tell it which macroblocks to skip. The proof covers
 both ways of reading the modes of the 16 small squares of a macroblock.
+With the [probabilities of the
+format](../native/proofs/Spec/Vp8FastSquare.lean), such a mode takes at most 17
+bits, so the fast way only looks once for each of them whether it needs more.
 
 [CBMC checks](../native/vp8/modes.c) the arguments of each read and the state
 it leaves for the next one, following any column from row to row. The check for

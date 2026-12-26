@@ -16,7 +16,7 @@ open Places (nextSmall readSmall modeProbs Squares Coder bool edgeFits nextModes
 /-- One bool, or one of the 16 squares, which come between the first modes and that of the colors -/
 def answer (any : Any) (data : File) (x : State × Coder) : State × Coder :=
   if x.1.saidModes.question = 8 ∧ x.1.saidModes.brightness = 10 ∧ x.1.saidSquares.count < 16 then
-    match ask any x.1 (bool data) id (vp8SmallChance any x.1) 7 0 x.2 with
+    match ask any x.1 (bool data) (vp8SmallChance any x.1) 7 0 x.2 with
     | some (v, c) => (vp8SaysSquare any x.1 v, c)
     | none => x
   else
@@ -96,7 +96,7 @@ theorem fits {xs : Array Nat} (h : edgeFits xs) {i : Nat} (hi : i < 4) : xs[i]! 
 
 /-- The step of `readSmall` -/
 def square1 (data : File) (x : Squares × Coder) (i : Nat) : Squares × Coder :=
-  let (v, c) := nextSmall (bool data) id ((modeProbs x.1.up[i % 4]! x.1.side[i / 4]!)[·]!) x.2
+  let (v, c) := nextSmall (bool data) ((modeProbs x.1.up[i % 4]! x.1.side[i / 4]!)[·]!) x.2
   (⟨x.1.up.set! (i % 4) v, x.1.side.set! (i / 4) v, x.1.small.push v⟩, c)
 
 theorem square_step {m : Squares} {n : Nat} {s : State} (c : Coder) (know : KnowSquares m n s) (hn : n < 16)
@@ -116,16 +116,16 @@ theorem square_step {m : Squares} {n : Nat} {s : State} (c : Coder) (know : Know
     unfold vp8SmallChance vp8SquareAbove vp8SquareLeft
     rw [ix, iy, know.up _ hx, know.side _ hy, Nat.mod_eq_of_lt (show m.up[n % 4]! < 16 by omega),
       Nat.mod_eq_of_lt (show m.side[n / 4]! < 16 by omega), same_table _ above _ left]
-  have valid : (nextSmall (bool data) id ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c).1 < 10 := by
+  have valid : (nextSmall (bool data) ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c).1 < 10 := by
     have h := Places.Fast.valid_mode (bool data) (fun _ => True) ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) (fun _ _ _ => trivial) c trivial
     revert h
-    rcases nextSmall (bool data) id ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c with ⟨v, d⟩
+    rcases nextSmall (bool data) ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c with ⟨v, d⟩
     exact fun h => h.1
-  have asks := ModeSame.square any s (bool data) id ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c
+  have asks := ModeSame.square any s (bool data) ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c
   unfold answer square1
   rw [ite_eq_left ⟨q, b, by rw [know.count]; omega⟩, chance, asks]
   simp only
-  generalize nextSmall (bool data) id ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c = found at valid ⊢
+  generalize nextSmall (bool data) ((modeProbs m.up[n % 4]! m.side[n / 4]!)[·]!) c = found at valid ⊢
   obtain ⟨v, d⟩ := found
   simp only at valid ⊢
   have byte : ((v : Int) % 2 ^ 8).toNat = v := in_byte (by omega)

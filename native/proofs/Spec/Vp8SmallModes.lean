@@ -77,10 +77,10 @@ theorem row {a l : Nat} (ha : a < 10) (hl : l < 10) : Sized 9 (· < 256) (modePr
 theorem one {data : File} {p : Array Nat} (hp : ∀ i : Nat, p[i]! < 256)
     {d e : Decoder} {m : BMode} (g : (coderOf d).good) (hd : d.data = data)
     (h : bmodeTree.read p d = .ok (m, e)) :
-    nextSmall (bool data) id (p[·]!) (coderOf d) = (smallNumber m, coderOf e) ∧
+    nextSmall (bool data) (p[·]!) (coderOf d) = (smallNumber m, coderOf e) ∧
     (coderOf e).good ∧ e.data = data := by
   simp only [bmodeTree, Tree.read] at h
-  simp only [nextSmall, id_eq]
+  simp only [nextSmall]
   repeat' first
     | (obtain ⟨b, n, h, eq, g, hd⟩ := step_ok (hp _) g hd h
        cases b <;> simp [eq] at h ⊢)
@@ -214,7 +214,7 @@ def read (a l : Option MbHeader) (ms : Array BMode) (n : Nat) : Reader (Array BM
 def step (data : File) (pair : Squares × Coder) (n : Nat) : Squares × Coder :=
   let (s, c) := pair
   let p := modeProbs s.up[n % 4]! s.side[n / 4]!
-  let (v, next) := nextSmall (bool data) id (p[·]!) c
+  let (v, next) := nextSmall (bool data) (p[·]!) c
   (put s n v, next)
 
 theorem each (a l : Option MbHeader) (data : File) (i : Nat) (hi : i < 16)

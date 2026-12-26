@@ -46,10 +46,9 @@ def upOf (above : Option MbHeader) : Array Nat := (above.map fun m => bottom m.b
 
 def sideOf (left : Option MbHeader) : Array Nat := (left.map fun m => rightEdge m.bModes).getD dcEdge
 
-/-- The mode of one small square. On the fast path `more` loads bits before the
-    first four decisions and before the remaining two or three. -/
-def nextSmall (read : Nat → σ → Bool × σ) (more : σ → σ) (p : Nat → Nat) (s : σ) : Nat × σ :=
-  let (b, s) := read (p 0) (more s)
+/-- The mode of one small square -/
+def nextSmall (read : Nat → σ → Bool × σ) (p : Nat → Nat) (s : σ) : Nat × σ :=
+  let (b, s) := read (p 0) s
   if !b then (0, s) else
   let (b, s) := read (p 1) s
   if !b then (1, s) else
@@ -57,12 +56,12 @@ def nextSmall (read : Nat → σ → Bool × σ) (more : σ → σ) (p : Nat →
   if !b then (2, s) else
   let (b, s) := read (p 3) s
   if !b then
-    let (b, s) := read (p 4) (more s)
+    let (b, s) := read (p 4) s
     if !b then (3, s) else
     let (b, s) := read (p 5) s
     (if b then 5 else 4, s)
   else
-    let (b, s) := read (p 6) (more s)
+    let (b, s) := read (p 6) s
     if !b then (6, s) else
     let (b, s) := read (p 7) s
     if !b then (7, s) else
@@ -81,7 +80,7 @@ def readSmall (data : File) (up side : Array Nat) (c : Coder) : Squares × Coder
     let x := i % 4
     let y := i / 4
     let p := modeProbs m.up[x]! m.side[y]!
-    let (v, c) := nextSmall (bool data) id (p[·]!) c
+    let (v, c) := nextSmall (bool data) (p[·]!) c
     (⟨m.up.set! x v, m.side.set! y v, m.small.push v⟩, c)
 
 def squaresOf (modes : Array BMode) : Squares :=
@@ -123,19 +122,15 @@ def bufferedBool (p : Nat) (b : Buffer) : Bool × Buffer :=
   let (one, range, value) := wordBool p b.range b.value
   (one, { b with range, value })
 
-/-- The first eight probabilities come from one little-endian load. -/
-def packedProbs (p : Array Nat) : Nat → Nat :=
-  let chances := (p.extract 0 8).foldr (fun byte w => byte + 256 * w) 0
-  fun i => if i = 8 then p[8]! else chances / 256 ^ i % 256
-
-/-- A single square, even with probabilities that take seven bits at each
-    decision. The fourth decision can move the word past its last loaded bit. -/
+/-- A single square. With the probabilities of the format, a mode takes at most
+    17 bits, so one load in front of it is enough. -/
 def FastSquare : Prop :=
-  ∀ (data : File) (p : Array Nat) (c : Coder) (b : Buffer),
-    p.size = 9 → (∀ v ∈ p, v < 256) → c.good → Holds data c b → b.pos + 8 ≤ data.size →
-    let (v, next) := nextSmall (bool data) id (p[·]!) c
-    let (m, last) := nextSmall bufferedBool (moreBits data) (packedProbs p) b
-    m = v ∧ Holds data next last ∧ b.pos ≤ last.pos ∧ last.pos ≤ b.pos + 8 ∧ next.bit ≤ c.bit + 7 * 7
+  ∀ (data : File) (up side : Nat) (c : Coder) (b : Buffer),
+    up < 10 → side < 10 → c.good → Holds data c b → b.pos + 4 ≤ data.size →
+    let p := modeProbs up side
+    let (v, next) := nextSmall (bool data) (p[·]!) c
+    let (m, last) := nextSmall bufferedBool (p[·]!) (moreBits data b)
+    m = v ∧ Holds data next last ∧ b.pos ≤ last.pos ∧ last.pos ≤ b.pos + 4 ∧ next.bit ≤ c.bit + 17
 
 /-- `small_modes_surely` keeps the mode on the left in a local variable until
     the end of the row. -/
@@ -143,7 +138,7 @@ def surely (data : File) (up side : Array Nat) (b : Buffer) : Squares × Buffer 
   (List.range 4).foldl (init := (Squares.mk up side #[], b)) fun (m, b) y =>
     let (m, mode, b) := (List.range 4).foldl (init := (m, m.side[y]! % 16, b)) fun (m, mode, b) x =>
       let p := modeProbs m.up[x]! mode
-      let (v, b) := nextSmall bufferedBool (moreBits data) (packedProbs p) b
+      let (v, b) := nextSmall bufferedBool (p[·]!) (moreBits data b)
       ({ m with up := m.up.set! x v, small := m.small.push v }, v, b)
     ({ m with side := m.side.set! y mode }, b)
 

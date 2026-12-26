@@ -1,14 +1,15 @@
-/* The two paths through nextSmall in Spec/Vp8ModePlaces.lean use the same tree.
+/* The two ways to read a mode have the same tree, that of nextSmall in Spec/Vp8ModePlaces.lean.
  * Only a decision and a load of bits can change the state in said_bools. */
 #pragma once
 
 enum { VP8_SQUARE = VP8_SIGNED + 1 };
 
 typedef struct {
-	int question;                /* the probability for the next bool, or 9 at a leaf */
+	int question;                /* the probability for the next bool, 9 at a leaf, or VP8_NEEDS_BITS */
 	int answer;
-	int loaded;                  /* the fast path has just asked for more bits */
 } Vp8Small;
+/* Before a mode, the fast path has to ask for more bits. */
+enum { VP8_NEEDS_BITS = -1 };
 
 /* The fourth bool chooses between questions 4 and 6. All other zeros are leaves.
  * A one at the end of either branch is a leaf, too. */
@@ -98,19 +99,13 @@ vp8_says_square(int mode)
 	(mode) == ((x) ? said_squares.side[y] : said_squares.side[y] % 16))
 #define VP8_FAST_WRITES said_bools.at, said_bools.range, said_bools.value, said_squares, said_word
 
-static int
-vp8_load_here(int q)
-{
-	return q == 0 || q == 4 || q == 6;
-}
-
 /* moreBits. The first byte of the next four comes first in the word. */
 static void
 vp8_says_more(Vp8Small *tree, const Bools *b, uint64_t value, uint32_t range)
 {
 	__CPROVER_assert(VP8_SOURCE(b) && VP8_AT(b, value, range), "only bools and loads have changed the decoder");
-	__CPROVER_assert(!tree->loaded && vp8_load_here(tree->question), "a load before the first or fifth decision");
-	tree->loaded = 1;
+	__CPROVER_assert(tree->question == VP8_NEEDS_BITS, "one load before the first decision");
+	tree->question = 0;
 	if (!(uint32_t) value) {
 		const uint8_t *const at = b->data + b->at;
 		const uint64_t next = (uint32_t) at[0] << 24 | at[1] << 16 | at[2] << 8 | at[3];
@@ -120,7 +115,7 @@ vp8_says_more(Vp8Small *tree, const Bools *b, uint64_t value, uint32_t range)
 }
 
 /* bufferedBool. The arithmetic of any_bool is the one checked by lossy_bool in
- * test/formulas.mjs. Here both the probability and the time of the last load matter. */
+ * test/formulas.mjs. */
 static void
 vp8_says_buffered(uint64_t value, uint32_t range, int chance)
 {
@@ -133,7 +128,6 @@ vp8_says_buffered(uint64_t value, uint32_t range, int chance)
 static void
 vp8_says_fast_step(Vp8Small *tree, const uint8_t p[9])
 {
-	__CPROVER_assert(tree->loaded == vp8_load_here(tree->question), "the word has been filled at the right time");
 	*tree = vp8_small_answer(tree->question, vp8_take_word(VP8_DECISION, p[tree->question]));
 }
 

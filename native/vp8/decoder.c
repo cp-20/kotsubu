@@ -426,9 +426,9 @@ PROMISE(
 INLINE int
 mode_zero(uint64_t *value, uint32_t *range, int chance)
 PROMISE(
-	needs(object(value, sizeof(*value)) && object(range, sizeof(*range)) && *value << 8 && *range >= 128 && *range <= 255 && CHANCE(chance))
+	needs(object(value, sizeof(*value)) && object(range, sizeof(*range)) && *range >= 128 && *range <= 255 && CHANCE(chance))
 	writes(*value, *range)
-	gives(*range >= 128 && *range <= 255 && ZEROS_BEHIND(*value) <= ZEROS_BEHIND(before(*value)) + 7)
+	gives(*range >= 128 && *range <= 255 && ZEROS_BEHIND(*value) <= ZEROS_BEHIND(before(*value)) + 8)
 	gives(returned == 0 || returned == 1)
 	VP8_WORD_MEANS(
 		needs(said_bools.value == *value && said_bools.range == *range && said_word.kind == VP8_TAKEN)
@@ -454,8 +454,8 @@ PROMISE(
 	return 0;
 }
 
-/* The same if enough bytes are left. There are 32 bits or more before the first four
- * bools of a mode, and also before the others. Each of them takes up to 7. */
+/* The same if enough bytes are left. There are 32 bits or more before each mode, and it takes up
+ * to 17, see FastSquare in Spec/Vp8ModePlaces.lean. */
 INLINE void
 small_modes_surely(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16])
 PROMISE(
@@ -489,15 +489,13 @@ PROMISE(
 			lessens(4 - x)
 		)
 		{
-			VP8_WORD_MEANS(Vp8Small tree = { 0 }; const uint8_t *const expected = vp8_says_next_square();)
-#define MORE() \
-			VP8_WORD_MEANS(vp8_says_more(&tree, b, value, range);) \
-			if (!(uint32_t) value) { \
-				b->value = value; \
-				add_bits(b); \
-				value = b->value; \
+			VP8_WORD_MEANS(Vp8Small tree = { .question = VP8_NEEDS_BITS }; const uint8_t *const expected = vp8_says_next_square();)
+			VP8_WORD_MEANS(vp8_says_more(&tree, b, value, range);)
+			if (!(uint32_t) value) {
+				b->value = value;
+				add_bits(b);
+				value = b->value;
 			}
-			MORE();
 			const uint8_t *const p = vp8_mode_probs[up[x] & 15][mode];
 			uint64_t chances;
 			memcpy(&chances, p, 8);
@@ -513,13 +511,11 @@ PROMISE(
 			ZERO(CHANCE_OF(1), DONE(1));
 			ZERO(CHANCE_OF(2), DONE(2));
 			ZERO(CHANCE_OF(3), goto left);
-			MORE();
 			ZERO(CHANCE_OF(6), DONE(6));
 			ZERO(CHANCE_OF(7), DONE(7));
 			ZERO(p[8], DONE(8));
 			DONE(9);
 left:
-			MORE();
 			ZERO(CHANCE_OF(4), DONE(3));
 			ZERO(CHANCE_OF(5), DONE(4));
 			mode = 5;
@@ -532,7 +528,6 @@ done:
 #undef DONE
 #undef CHANCE_OF
 #undef ZERO
-#undef MORE
 		}
 		side[y] = mode;
 	}

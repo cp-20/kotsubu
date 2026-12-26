@@ -11,7 +11,6 @@ def vp8ModeProbs : Array (Array (Array Nat)) := #[#[#[231, 120, 48, 89, 115, 113
 structure Vp8Small where
   question : Int
   answer : Int
-  loaded : Int
   deriving Inhabited
 
 structure SaidSquares where
@@ -87,12 +86,12 @@ structure Any where
 /-- vp8_small_answer() -/
 def vp8SmallAnswer (any : Any) (s : State) (q : Int) (one : Int) : Vp8Small :=
   if (q == 3) then
-    ({ question := ((if (one != 0) then 6 else 4) : Int), answer := 0, loaded := 0 } : Vp8Small)
+    ({ question := ((if (one != 0) then 6 else 4) : Int), answer := 0 } : Vp8Small)
   else
     if (((one != 0) && (q != 5)) && (q != 8)) then
-      ({ question := (q + 1), answer := 0, loaded := 0 } : Vp8Small)
+      ({ question := (q + 1), answer := 0 } : Vp8Small)
     else
-      ({ question := 9, answer := ((q - (((q == 4) || (q == 5)).toNat : Int)) + one), loaded := 0 } : Vp8Small)
+      ({ question := 9, answer := ((q - (((q == 4) || (q == 5)).toNat : Int)) + one) } : Vp8Small)
 
 /-- vp8_square_above() -/
 def vp8SquareAbove (any : Any) (s : State) : Nat :=
@@ -114,10 +113,6 @@ def vp8SaysSquare (any : Any) (s : State) (mode : Int) : State :=
   let s := { s with saidSquares.side := fun «array index» => if «array index» = (i.tdiv 4).toNat then (mode % 2 ^ 8).toNat else s.saidSquares.side «array index» }
   let s := { s with saidSquares.small := fun «array index» => if «array index» = i.toNat then (mode % 2 ^ 8).toNat else s.saidSquares.small «array index» }
   s
-
-/-- vp8_load_here() -/
-def vp8LoadHere (any : Any) (s : State) (q : Int) : Int :=
-  ((((q == 0) || (q == 4)) || (q == 6)).toNat : Int)
 
 /-- vp8_says_modes() -/
 def vp8SaysModes (any : Any) (s : State) : State :=

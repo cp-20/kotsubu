@@ -13,38 +13,32 @@ namespace Kotsubu.Spec.Vp8.Places.Examples
 
 private def good (d : Decoder) : Bool := 128 ≤ d.range && d.range ≤ 255 && d.value < d.range
 
-private def oneSquare (d : Decoder) (p : Array Nat) (pos : Nat) : Bool := Id.run do
+private def oneSquare (d : Decoder) (up side pos : Nat) : Bool := Id.run do
+  let p := modeProbs up side
   let .ok (m, e) := bmodeTree.read p d | return false
   let c := coderOf d
   let b := Buffer.mk pos c.range (word d.data c (8 * pos - c.bit))
-  let slow := nextSmall (bool d.data) id (p[·]!) c
-  let (v, last) := nextSmall bufferedBool (moreBits d.data) (packedProbs p) b
-  return decide (Holds d.data c b) && pos + 8 ≤ d.data.size && good d && good e &&
+  let slow := nextSmall (bool d.data) (p[·]!) c
+  let (v, last) := nextSmall bufferedBool (p[·]!) (moreBits d.data b)
+  return decide (Holds d.data c b) && pos + 4 ≤ d.data.size && good d && good e &&
     slow = (smallNumber m, coderOf e) && v = slow.1 && decide (Holds d.data slow.2 last) &&
-    pos ≤ last.pos && last.pos ≤ pos + 8 && e.used ≤ d.used + 49
+    pos ≤ last.pos && last.pos ≤ pos + 4 && e.used ≤ d.used + 17
 
--- All leaves. These bools take one bit each.
-#guard (List.range 128).all fun v =>
-  oneSquare ⟨noise 8 12, 8, 128, v⟩ (.replicate 9 128) 4
+-- Each pair of neighbours, with many values and ranges
+#guard (List.range 100).all fun i => (List.range 24).all fun k =>
+  let range := 128 + (37 * i + 11 * k) % 128
+  oneSquare ⟨noise (i + k) 8, 8, range, (range * k + i) / 24⟩ (i / 10) (i % 10) 1
 
--- All seven decisions take seven bits. The second load has to restore
--- four bits already missing from the value. Omitting the load must fail.
+-- One load is not enough for any probabilities. With these, all seven decisions take seven bits.
 private def shortWord : Bool :=
   let data : File := ⟨.replicate 12 255⟩
   let p : Array Nat := .replicate 9 255
-  let c := Coder.mk 8 128 127
-  let b := Buffer.mk 4 128 (word data c 24)
-  let (v, wrong) := nextSmall bufferedBool id (packedProbs p) b
-  let (m, last) := nextSmall bufferedBool (moreBits data) (packedProbs p) b
-  let expected := Coder.mk 57 128 127
-  oneSquare ⟨data, 8, 128, 127⟩ p 4 && m = 9 && last.pos = 8 && decide (Holds data expected last) &&
-    !(v = 9 && decide (Holds data expected wrong))
+  let b := Buffer.mk 4 128 (word data ⟨8, 128, 127⟩ 24)
+  let (v, wrong) := nextSmall bufferedBool (p[·]!) (moreBits data b)
+  let (m, expected) := nextSmall (bool data) (p[·]!) ⟨8, 128, 127⟩
+  m = 9 && expected.bit = 57 && !(v = 9 && decide (Holds data expected wrong))
 
 #guard shortWord
-
--- The other branch after four decisions of seven bits each. This time the
--- fourth decision is zero and its probability is zero.
-#guard oneSquare ⟨⟨#[0, 255, 252, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩, 8, 128, 127⟩ #[255, 255, 255, 0, 0, 0, 0, 0, 0] 4
 
 private def neighbour (seed : Nat) : Option MbHeader :=
   if seed % 7 = 0 then none else

@@ -11,9 +11,9 @@ namespace Fast
 
 theorem valid_mode (read : Nat → α → Bool × α) (ok : α → Prop) (p : Nat → Nat)
     (preserves : ∀ i s, ok s → ok (read (p i) s).2) (s : α) (good : ok s) :
-    let (v, next) := nextSmall read id p s
+    let (v, next) := nextSmall read p s
     v < 10 ∧ ok next := by
-  simp only [nextSmall, id_eq]
+  simp only [nextSmall]
   repeat' split
   all_goals
     simp
@@ -39,8 +39,8 @@ structure AtSquare (data : File) (pos bit n : Nat) (m : Squares) (c : Coder) (b 
   holds : Holds data c b
   room : pos + 140 ≤ data.size
   low : pos ≤ b.pos
-  high : b.pos ≤ pos + 8 * n
-  moved : c.bit ≤ bit + 49 * n
+  high : b.pos ≤ pos + 4 * n
+  moved : c.bit ≤ bit + 17 * n
 
 def writtenSlow (m : Squares) (x y : Nat) (pair : Nat × Coder) : Squares × Coder :=
   let (v, c) := pair
@@ -53,15 +53,15 @@ def writtenFast (m : Squares) (x : Nat) (pair : Nat × Buffer) : Squares × Nat 
 def slowStep (data : File) (y : Nat) (pair : Squares × Coder) (x : Nat) : Squares × Coder :=
   let (m, c) := pair
   let p := modeProbs m.up[x]! m.side[y]!
-  writtenSlow m x y (nextSmall (bool data) id (p[·]!) c)
+  writtenSlow m x y (nextSmall (bool data) (p[·]!) c)
 
 def inner (read : Nat → Buffer → Bool × Buffer) (more : Buffer → Buffer)
-    (packed : Array Nat → Nat → Nat) (triple : Squares × Nat × Buffer) (x : Nat) : Squares × Nat × Buffer :=
+    (triple : Squares × Nat × Buffer) (x : Nat) : Squares × Nat × Buffer :=
   let (m, mode, b) := triple
   let p := modeProbs m.up[x]! mode
-  writtenFast m x (nextSmall read more (packed p) b)
+  writtenFast m x (nextSmall read (p[·]!) (more b))
 
-def fastStep (data : File) := inner bufferedBool (moreBits data) packedProbs
+def fastStep (data : File) := inner bufferedBool (moreBits data)
 
 def save (y : Nat) (m : Squares) (v : Nat) : Squares := { m with side := m.side.set! y v }
 
@@ -77,7 +77,7 @@ theorem AtSquare.next (ok : AtSquare data pos bit n m c b) {x y : Nat}
     (hx : x < 4) (hy : y < 4) (slow : Nat × Coder) (fast : Nat × Buffer)
     (valid : let (v, next) := slow; v < 10 ∧ next.good)
     (same : let (v, next) := slow; let (u, last) := fast
-            u = v ∧ Holds data next last ∧ b.pos ≤ last.pos ∧ last.pos ≤ b.pos + 8 ∧ next.bit ≤ c.bit + 7 * 7) :
+            u = v ∧ Holds data next last ∧ b.pos ≤ last.pos ∧ last.pos ≤ b.pos + 4 ∧ next.bit ≤ c.bit + 17) :
     ∃ v next last, slow = (v, next) ∧ fast = (v, last) ∧
       AtSquare data pos bit (n + 1) ⟨m.up.set! x v, m.side.set! y v, m.small.push v⟩ next last := by
   obtain ⟨up, side, _, _, room, low, high, moved⟩ := ok
@@ -91,21 +91,23 @@ theorem AtSquare.read (ok : AtSquare data pos bit n m c b) (hn : n < 16)
     (x y : Nat) (hx : x < 4) (hy : y < 4) :
     let p := modeProbs m.up[x]! m.side[y]!
     ∃ v next last,
-      nextSmall (bool data) id (p[·]!) c = (v, next) ∧
-      nextSmall bufferedBool (moreBits data) (packedProbs p) b = (v, last) ∧
+      nextSmall (bool data) (p[·]!) c = (v, next) ∧
+      nextSmall bufferedBool (p[·]!) (moreBits data b) = (v, last) ∧
       AtSquare data pos bit (n + 1) ⟨m.up.set! x v, m.side.set! y v, m.small.push v⟩ next last := by
-  let p := modeProbs m.up[x]! m.side[y]!
-  have fit : Sized 9 (· < 256) p :=
-    Small.row (Updates.entry ok.up.2 (by decide) x) (Updates.entry ok.side.2 (by decide) y)
-  have enough : b.pos + 8 ≤ data.size := by
+  have up := Updates.entry ok.up.2 (by decide) x
+  have side := Updates.entry ok.side.2 (by decide) y
+  have fit := Small.row up side
+  have few := few up side
+  have enough : b.pos + 4 ≤ data.size := by
     have high := ok.high
     have room := ok.room
     omega
-  exact ok.next hx hy (nextSmall (bool data) id (p[·]!) c)
-    (nextSmall bufferedBool (moreBits data) (packedProbs p) b)
+  dsimp only
+  generalize modeProbs m.up[x]! m.side[y]! = p at fit few ⊢
+  exact ok.next hx hy (nextSmall (bool data) (p[·]!) c) (nextSmall bufferedBool (p[·]!) (moreBits data b))
     (valid_mode (bool data) Coder.good (p[·]!)
       (fun i s good => bool_good data _ s (Updates.entry fit.2 (by decide) i) good) c ok.good)
-    (fast_square data p c b fit.1 fit.2 ok.good ok.holds enough)
+    (square (Updates.entry fit.2 (by decide)) few ok.good ok.holds enough)
 
 def Together (data : File) (pos bit n : Nat) (slow : Squares × Coder) (fast : Squares × Buffer) : Prop :=
   fast.1 = slow.1 ∧ AtSquare data pos bit n slow.1 slow.2 fast.2
@@ -137,12 +139,12 @@ theorem start_row {slow : Squares × Coder} {fast : Squares × Buffer}
   simp only [endRow, startRow, eq, save, unchanged]
 
 theorem slow_eq {x y u : Nat} {next : Coder}
-    (ref : nextSmall (bool data) id ((modeProbs m.up[x]! m.side[y]!)[·]!) c = (u, next)) :
+    (ref : nextSmall (bool data) ((modeProbs m.up[x]! m.side[y]!)[·]!) c = (u, next)) :
     slowStep data y (m, c) x = (⟨m.up.set! x u, m.side.set! y u, m.small.push u⟩, next) :=
   congrArg (writtenSlow m x y) ref
 
 theorem fast_eq {x v u : Nat} {last : Buffer}
-    (act : nextSmall bufferedBool (moreBits data) (packedProbs (modeProbs m.up[x]! v)) b = (u, last)) :
+    (act : nextSmall bufferedBool ((modeProbs m.up[x]! v)[·]!) (moreBits data b) = (u, last)) :
     fastStep data (m, v, b) x = ({ m with up := m.up.set! x u, small := m.small.push u }, u, last) :=
   congrArg (writtenFast m x) act
 
@@ -182,10 +184,10 @@ def slowRow (data : File) (slow : Squares × Coder) (y : Nat) : Squares × Coder
   (List.range 4).foldl (slowStep data y) slow
 
 def outer (cols : List Nat) (read : Nat → Buffer → Bool × Buffer) (more : Buffer → Buffer)
-    (packed : Array Nat → Nat → Nat) (fast : Squares × Buffer) (y : Nat) : Squares × Buffer :=
-  endRow y (cols.foldl (inner read more packed) (startRow y fast))
+    (fast : Squares × Buffer) (y : Nat) : Squares × Buffer :=
+  endRow y (cols.foldl (inner read more) (startRow y fast))
 
-def fastRow (data : File) := outer (List.range 4) bufferedBool (moreBits data) packedProbs
+def fastRow (data : File) := outer (List.range 4) bufferedBool (moreBits data)
 
 theorem row {slow : Squares × Coder} {fast : Squares × Buffer}
     (ok : Together data pos bit (4 * y) slow fast) (hy : y < 4) :
@@ -210,7 +212,7 @@ theorem slow_rows (data : File) (up side : Array Nat) (c : Coder) :
 theorem fast_rows (data : File) (up side : Array Nat) (b : Buffer) :
     surely data up side b = (List.range 4).foldl (fastRow data) (⟨up, side, #[]⟩, b) := by
   delta surely fastRow
-  generalize List.range 4 = indices, bufferedBool = read, moreBits data = more, packedProbs = packed
+  generalize List.range 4 = indices, bufferedBool = read, moreBits data = more
   as_aux_lemma => rfl
 
 theorem run {up side : Array Nat} (u : edgeFits up) (l : edgeFits side)

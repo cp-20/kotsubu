@@ -52,6 +52,7 @@ const faults = [
     ["read_modes", "d->modes.range = b.range;", "d->modes.range = 255;", gives],
     ["next_modes", "NEXT(d->skip_chance)", "NEXT(d->skip_chance ^ 1)", number],
     ["small_modes_surely", "ZERO(p[8], DONE(8))", "ZERO(p[8], DONE(9))", keeps],
+    ["small_modes_surely", "add_bits(b);\n\t\t\t\tvalue = b->value;", "value = b->value;", needs("mode_zero")],
     ["next_modes", "NEXT(183) ? MODE_TM", "NEXT(182) ? MODE_TM", number],
     ["read_steps", "next_bits(b, 7);", "next_bits(b, 6);", number],
     ["mode_zero", "(*range - 1) * (uint32_t) chance >> 8", "(*range - 1) * (uint32_t) (chance ^ 1) >> 8", gives],
