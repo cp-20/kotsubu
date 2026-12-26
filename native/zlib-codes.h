@@ -5,6 +5,27 @@
  * first codeword with one more bit is twice the number behind the last one. */
 #pragma once
 
+/* Many steps don't look into the tables or the lists of the ghost program, they only pass on that
+ * these are right. With the option "closed-tables", their proofs just see whether that is true.
+ * Everything that changes the tables or lists can also change that. So all lists of changes with
+ * an array that such a fact is about have ALSO() for it. Such a proof is right for any facts. The
+ * arrays in HIDDEN() are not in the lists then, which are the most work for the solver. So these
+ * proofs can't read them. prove.mjs makes sure of both. */
+#ifdef CLOSED_TABLES
+static _Bool tokens_say, distance_say, codes_say, same_say, sizes_say, lists_say, said_codes_say, order_say;
+#ifdef NAME_FACTS
+#define CLOSED(says, ...) fact_about(says, __VA_ARGS__)
+#else
+#define CLOSED(says, ...) says
+#endif
+#define ALSO(says) , says
+#define HIDDEN(...)
+#else
+#define CLOSED(says, ...) (__VA_ARGS__)
+#define ALSO(says)
+#define HIDDEN(...) , __VA_ARGS__
+#endif
+
 #define ALL_SIZES(F, first, end) (F(first, end, 1) && F(first, end, 2) && F(first, end, 3) && F(first, end, 4) && F(first, end, 5) && \
 	F(first, end, 6) && F(first, end, 7) && F(first, end, 8) && F(first, end, 9) && F(first, end, 10) && F(first, end, 11) && \
 	F(first, end, 12) && F(first, end, 13) && F(first, end, 14) && F(first, end, 15))
@@ -179,6 +200,18 @@ PROMISE(
 {
 	rank_step(ranks, sizes, count, k);
 	ranks_rise(ranks, sizes, count, k + 1, count);
+}
+
+/* Each row ends before the next ones begin. */
+static void
+rows_apart(const uint16_t *end, int a, int b)
+PROMISE(
+	needs(object(end, sizeof(uint16_t) * (MAX_BITS + 1)) && ALL_SIZES(ROW_BEHIND, , end))
+	writes()
+	gives(!IS_ROW(a) || !IS_ROW(b) || (a < b ? end[a] <= end[b - 1] : a == b || end[b] <= end[a - 1]))
+	gives(!IS_ROW(a) || end[a] <= end[MAX_BITS])
+)
+{
 }
 
 /* ---- Two sorted lists for the same sizes ---- */

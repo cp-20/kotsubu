@@ -36,6 +36,7 @@
 // - "choose" is for functions that look something up in a large table (see contracts.h).
 // - "no-tables" is for functions in files with large tables which don't look into them, or only
 //   into small ones. They can need a small part of the time and memory then.
+// - "closed-tables" hides what the tables of zlib-reader.c contain (see zlib-codes.h).
 // - "cases X" proves the function twice, with the macro X as 1 and as 0, "cases X:3" also with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
@@ -73,7 +74,7 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "closed-tables"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -91,18 +92,25 @@ const { values: options, positionals: names } = parseArgs({ allowPositionals: tr
 
 class Stop extends Error {}
 
+/** Programs that run now. Each has a group of its own with the programs that it starts, as CBMC does with z3. They have to end together. */
+const running = new Set(), stop = child => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* It has ended. */ } };
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => { running.forEach(stop); process.exit(1); });
+
 /** Run a program: whether it ended well, everything it printed, and whether it took too long */
 function run(command, { folder, limit, memory } = {}) {
     if (memory) command = ["prlimit", `--as=${memory * 2 ** 30}`, ...command];
     return new Promise((done, fail) => {
-        const child = spawn(command[0], command.slice(1), { cwd: folder, stdio: ["ignore", "pipe", "pipe"] }), out = [], errors = [];
+        const child = spawn(command[0], command.slice(1), { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true }), out = [], errors = [];
         let late = false;
-        const timer = limit && setTimeout(() => { late = true; child.kill("SIGKILL"); }, limit * 1000);
+        const timer = limit && setTimeout(() => { late = true; stop(child); }, limit * 1000);
+        running.add(child);
         child.stdout.on("data", d => out.push(d));
         child.stderr.on("data", d => errors.push(d));
         child.on("error", fail);
         child.on("close", code => {
             clearTimeout(timer);
+            running.delete(child);
+            stop(child);
             done({ code: late ? 1 : code ?? 1, late, text: late ? "error: it takes too long" : Buffer.concat([...out, ...errors]).toString() });
         });
     });
@@ -284,6 +292,40 @@ async function prove(unit, name, title = name, limit = Number(options.limit)) {
         seconds: parts.reduce((sum, p) => sum + p.seconds, 0) };
 }
 
+/** The inside of each call of f in a text */
+function inside_calls(text, f) {
+    return text.split(new RegExp(`\\b${f} ?\\(`)).slice(1).map(rest => {
+        let depth = 1, end = 0;
+        while (depth && end < rest.length) depth += { "(": 1, ")": -1 }[rest[end++]] ?? 0;
+        return rest.slice(0, end - 1);
+    });
+}
+
+/** What is wrong with a proof with "closed-tables". It must not read an array that a called function
+ * changes and that is only in HIDDEN(). And such a function needs ALSO() for each closed fact about
+ * something that it changes. */
+async function badly_closed(unit, name, callees) {
+    const texts = {}, words = text => new Set(text.match(/\b[a-z_]\w*/gi));
+    for (const [kind, ...macros] of [["open"], ["closed", "-DCLOSED_TABLES"], ["facts", "-DCLOSED_TABLES", "-DNAME_FACTS"]])
+        texts[kind] = (await run([...compile, ...macros, "-E", "-P", unit.path])).text;
+    const promise = (kind, f) => {
+        const from = texts[kind].search(new RegExp(`^(?:.*[ *])?${f}\\(`, "m")), rest = texts[kind].slice(from);
+        return from < 0 ? "" : rest.slice(0, rest.search(/\n\{|;\n/));
+    };
+    const changes = (kind, f) => words(inside_calls(promise(kind, f), "__CPROVER_assigns").join(" "));
+    const facts = new Map(inside_calls(texts.facts, "fact_about").map(x => [x.slice(0, x.indexOf(",")), words(x.slice(x.indexOf(",")))])), found = [];
+    if (!facts.size) return "nothing is closed";
+    const source = texts.closed.slice(texts.closed.search(new RegExp(`^${name}\\(`, "m"))), read = [source.slice(0, source.indexOf("\n}")), ...callees.map(f => promise("closed", f))]
+        .map(text => inside_calls(text, "__CPROVER_assigns").reduce((left, x) => left.replace(x, ""), text)), seen = words(read.join(" "));
+    for (const f of callees) {
+        const all = changes("open", f), listed = changes("closed", f);
+        for (const x of all) if (!listed.has(x) && seen.has(x)) found.push(`${f}() changes ${x}, which is hidden`);
+        for (const [fact, about] of facts)
+            if (seen.has(fact) && !listed.has(fact) && [...all].some(x => about.has(x) && !["whole", "said"].includes(x) && !x.startsWith("__"))) found.push(`${f}() can change ${fact}`);
+    }
+    return found.join("\n");
+}
+
 /** Do this while no other run is in the folder. A run that was stopped can have left its number there. */
 async function alone(folder, action) {
     const busy = join(folder, "busy"), lives = pid => { try { return process.kill(pid, 0); } catch { return false; } };
@@ -323,6 +365,8 @@ async function proveIn(folder, unit, name, title, only, limit) {
     // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
     if (extra.unwind) steps.push(["goto-instrument", ...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions", "a.goto", "a.goto"]);
     const { used } = unit.reached(name, extra.inline), callees = [...used].filter(n => n !== name).sort(), pointers = [...used].filter(n => unit.pointers.has(n)).sort();
+    const open = "closed-tables" in extra ? await badly_closed(unit, name, callees) : "";
+    if (open) return result(false, open);
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
     // Only the promises of these functions count. Preparing their code too can take minutes.

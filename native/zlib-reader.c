@@ -130,9 +130,9 @@ enum { RUN = 1 << 6, AGAIN = 1 << 24 };
  *   `reach`. */
 #define LENGTH_RIGHT(base, mask) ((base) >= 3 && (base) + (mask) <= 258)
 #define LITLEN_RIGHT(e, most) (!((e) & SECOND) && ((e) & 63) <= ((e) & LITERAL ? 11 : most) && \
-	((e) & (LITERAL | STOP) || LENGTH_RIGHT((e) >> 18, (e) >> 13 & 31)))
+	((e) & (LITERAL | STOP) || (((e) >> 8 & 31) >= SCALE && LENGTH_RIGHT((e) >> 18, (e) >> 13 & 31))))
 #define DISTANCE_RIGHT(e, most) (!((e) & SECOND) && ((e) & 63) <= (most) && \
-	((e) & STOP || (((e) >> 13 & 0x7fff) >= 1 && ((e) >> 13 & 0x7fff) + (1u << ((e) >> 28)) - 1 <= reach)))
+	((e) & STOP || (((e) >> 8 & 31) >= SCALE && ((e) >> 13 & 0x7fff) >= 1 && ((e) >> 13 & 0x7fff) + (1u << ((e) >> 28)) - 1 <= reach)))
 #define SECOND_RIGHT(start, bits, most, size) ((bits) <= (most) && (start) + (1u << (bits)) <= (size))
 #define DISTANCE_FIRST(e) ((e) & SECOND ? ((e) & 63) == DISTANCE_BITS && SECOND_RIGHT((e) >> 16, (e) >> 8 & 31, 7, distance_size) : DISTANCE_RIGHT(e, 21))
 #define RARE_RIGHT(e) ((e) >> 48 ? ((e) & 63) <= 16 && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
@@ -153,19 +153,21 @@ anything(distance_k);
 #define DISTANCE_MORE(end) (distance_size <= DISTANCE_ROOM && whichever(distance_k, (int) (end), DISTANCE_RIGHT(distance_more[distance_k], 20)))
 #define SIZE_RIGHT(e) (!((e) & RUN) ? (e) >> 8 <= MAX_BITS : (((e) >> 20 & 15) >= 3 && ((e) >> 20 & 15) <= 11))
 #define SIZES_UP_TO(bits) SIZE_RIGHT(size_table[LOWEST(bits)])
-#define TOKENS_RIGHT (TOKENS_UP_TO(TOKEN_BITS) && LITLEN_MORE(litlen_size) && ALL_ENTERED(litlen, tokens, TOKEN_BITS))
-#define DISTANCE_TABLE_RIGHT (DISTANCE_UP_TO(DISTANCE_BITS) && DISTANCE_MORE(distance_size) && ALL_ENTERED(distance, distance_table, DISTANCE_BITS))
-#define ORDERED(end, n) every(end##_n, MAX_BITS, end[end##_n] <= end[end##_n + 1] && end[end##_n + 1] <= (n))
-#define CODES_RIGHT (ORDERED(litlen_end, SYMBOLS) && ORDERED(distance_end, DISTANCES) && BOTH_CODES)
 #define TOKEN_TABLES whole(tokens), whole(literal_end), whole(fits), whole(fit_count), whole(litlen_word)
+#define TOKENS_RIGHT CLOSED(tokens_say, TOKENS_UP_TO(TOKEN_BITS) && LITLEN_MORE(litlen_size) && ALL_ENTERED(litlen, tokens, TOKEN_BITS))
+#define DISTANCE_TABLE_RIGHT CLOSED(distance_say, DISTANCE_UP_TO(DISTANCE_BITS) && DISTANCE_MORE(distance_size) && ALL_ENTERED(distance, distance_table, DISTANCE_BITS))
+#define ORDERED(end, n) every(end##_n, MAX_BITS, end[end##_n] <= end[end##_n + 1] && end[end##_n + 1] <= (n))
+#define CODES_RIGHT CLOSED(codes_say, ORDERED(litlen_end, SYMBOLS) && ORDERED(distance_end, DISTANCES) && BOTH_CODES)
 /* What changes with the tables, and what is always true about them */
-#define ZLIB_TABLES pointer(owner), reach, litlen_size, whole(litlen_more), whole(litlen_end), whole(litlen_symbol), \
-	distance_size, whole(distance_table), whole(distance_more), whole(distance_end), whole(distance_symbol), whole(distance_word), \
-	whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), whole(litlen_firsts), whole(distance_firsts), whole(size_firsts), whole(ranks), no_room, TOKEN_TABLES
+#define ZLIB_TABLES pointer(owner), reach, no_room \
+	HIDDEN(litlen_size, whole(litlen_more), whole(litlen_end), whole(litlen_symbol), whole(litlen_firsts), TOKEN_TABLES) \
+	HIDDEN(distance_size, whole(distance_table), whole(distance_more), whole(distance_end), whole(distance_symbol), whole(distance_word), whole(distance_firsts)) \
+	HIDDEN(SIZE_TABLES, whole(ranks)) ALSO(tokens_say) ALSO(distance_say) ALSO(codes_say) ALSO(same_say) ALSO(sizes_say)
+#define SIZE_TABLES whole(size_table) HIDDEN(whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts)) ALSO(sizes_say)
 #define ZLIB_TABLES_RIGHT (!owner || (CODES_RIGHT && DISTANCE_TABLE_RIGHT && TOKENS_RIGHT))
 /* The proofs follow one stream, and these are what they know about it. */
 #define ZLIB_FOLLOWED pointer(followed), starts, said_start, said_base, SAID_ALL
-#define ZLIB_FOLLOWS(z, part, buffer, done, result) (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done) && ENDS_LIKE(result))
+#define ZLIB_FOLLOWS(z, part, buffer, done, result) (((result) == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done))) && ENDS_LIKE(result))
 #define ZLIB_BEGINS(z) (starts != any_start || any_start < 0 || (followed == (z) && said.status == SAYS_RUNNING && said.to == 0 && said.size == 0 && FOLLOWED(z, (z)->kept)))
 enum { HEAD, BLOCK, STORED, CODES, DONE };     /* ZlibReader.state */
 /* How many bits come before this place */
@@ -312,6 +314,25 @@ PROMISE(
 	}
 }
 
+/* Give symbol k the next place of its length. Proof: no-tables */
+INLINE void
+place_symbol(uint16_t *next, uint16_t *symbol, const uint8_t *sizes, int k FOR_PROOFS(int n) FOR_PROOFS(const uint16_t *end))
+PROMISE(
+	needs(object(next, sizeof(uint16_t) * (MAX_BITS + 1)) && object(symbol, sizeof(uint16_t) * SORTED) && object(end, sizeof(uint16_t) * (MAX_BITS + 1)))
+	needs(n >= 0 && n <= SYMBOLS && SIZES_THERE(sizes, n) && k >= 0 && k < (n + 31) / 32 * 32)
+	needs(!RANKED(sizes, n) || (k < n && sizes[k] != 0 && ROWS_RIGHT(next, end, symbol, sizes, n, k)))
+	writes(whole(next), whole(symbol))
+	gives(!RANKED(sizes, n) || ROWS_RIGHT(next, end, symbol, sizes, n, k + 1))
+)
+{
+	BECAUSE(if (RANKED(sizes, n)) {
+		rank_step(ranks, sizes, n, k);
+		row_has_room(next, end, sizes, n, k);
+		rows_apart(end, sizes[k], row_n);
+	});
+	symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k;
+}
+
 /* Give the used symbols from number i to i + 31 the next places of their
  * lengths. This reads the sizes at once.
  * Proof: values; no-tables; cases FEW_SYMBOLS */
@@ -339,20 +360,16 @@ PROMISE(
 	LOOP(
 		writes(used, whole(next), whole(symbol))
 		keeps(!RANKED(sizes, n) || USED_RIGHT(used, sizes, n, i, NEXT_USED(used)))
-		keeps(!RANKED(sizes, n) || ROW_FILLED(next, end, LEAST(i + NEXT_USED(used), n)))
-		keeps(!RANKED(sizes, n) || ROW_KNOWN(next, end, symbol, sizes, n))
-		keeps(!RANKED(sizes, n) || ROW_RISING(next, end, symbol, i + NEXT_USED(used)))
+		keeps(!RANKED(sizes, n) || ROWS_RIGHT(next, end, symbol, sizes, n, i + NEXT_USED(used)))
 		lessens(used)
 	)
 	{
 		const int k = i + __builtin_ctz(used);
 		BECAUSE(if (RANKED(sizes, n)) {
 			used_step(used, sizes, n, i, k - i, k - i);
-			rank_step(ranks, sizes, n, k);
-			row_has_room(next, end, sizes, n, k);
 			same_rank(used & (used - 1), sizes, n, i, k - i + 1);
 		});
-		symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k;
+		place_symbol(next, symbol, sizes, k FOR_PROOFS(n) FOR_PROOFS(end));
 	}
 }
 
@@ -1112,9 +1129,33 @@ PROMISE(
 	wasm_v128_store(sizes + at, wasm_i8x16_splat(size));
 }
 
+/* A run of equal numbers from number i on, and up to 15 more. Proof: no-tables */
+INLINE void
+put_run(uint8_t *sizes, int i, int run, uint8_t size)
+PROMISE(
+	needs(object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144) && i >= 0 && i < ZLIB_LITLEN + ZLIB_DISTANCES && run >= 1 && run <= 138)
+	writes(whole(sizes))
+	gives(size_k < 0 || size_k >= i + run || sizes[size_k] == (size_k < i ? before(sizes[size_k < 0 || size_k >= 320 ? 0 : size_k]) : size))
+)
+{
+	int k = 0;
+	_Pragma("clang loop unroll(disable)")
+	do
+	LOOP(
+		writes(k, whole(sizes))
+		keeps(k >= 0 && k < run && k % 16 == 0)
+		keeps(size_k < 0 || size_k >= i + k || sizes[size_k] == (size_k < i ? entered(sizes[size_k < 0 || size_k >= 320 ? 0 : size_k]) : size))
+		lessens(run - k)
+	)
+	{
+		put_same(sizes, i + k, size);
+		k += 16;
+	} while (k < run);
+}
+
 /* Read the number of bits of codeword i, or a run of them, which can write up to
  * 144 bytes more. Returns how many it was, or 0 for an error.
- * Proof: no-tables */
+ * Proof: closed-tables; no-tables */
 INLINE int
 read_size(uint64_t *next, unsigned *place, uint8_t *sizes, int i FOR_SAYS(const uint8_t *in) FOR_PROOFS(size_t at) FOR_PROOFS(int n))
 PROMISE(
@@ -1154,11 +1195,7 @@ PROMISE(
 		DROP(entry >> 16 & 7);
 		BECAUSE(if (i) small_size(sizes, i, i - 1));
 		const uint8_t same = entry & AGAIN ? sizes[i - 1] : 0;
-		put_same(sizes, i, same);
-		_Pragma("clang loop unroll(disable)")
-		for (int k = 16; k < run; k += 16)
-		LOOP(writes(k, whole(sizes)) keeps(k >= 16 && k <= 144 && k % 16 == 0 && SIZES_SMALL(sizes, i + k)) lessens(144 - k))
-			put_same(sizes, i + k, same);
+		put_run(sizes, i, run, same);
 	}
 	*next = bits;
 	*place = used;
@@ -1168,7 +1205,7 @@ PROMISE(
 /* Read the numbers of bits of n codewords. `place` is how many bits of the input
  * come before them. Returns how many come before the rest, or 0 for an error.
  * No block has more than `left` bytes.
- * Proof: no-tables */
+ * Proof: closed-tables; no-tables */
 STEP size_t
 read_sizes(const uint8_t *in, size_t left, size_t place, uint8_t *sizes, int n)
 PROMISE(
@@ -1242,7 +1279,7 @@ read_order(const uint8_t *in, size_t *byte, unsigned *bit, uint8_t *sizes, int l
 PROMISE(
 	needs(object(in, ZLIB_HEAD) && object(byte, sizeof(*byte)) && object(bit, sizeof(*bit)) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(*byte == 0 && *bit >= 17 && *bit <= 24 && listed >= 4 && listed <= SIZES && ORDER_FOLLOWS(in, *bit, listed))
-	writes(*byte, *bit, whole(sizes), whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts), whole(ranks))
+	writes(*byte, *bit, whole(sizes), SIZE_TABLES, whole(ranks))
 	gives(8 * *byte + *bit == before(*bit) + 3 * listed && *bit <= 24)
 	gives(!returned || SIZES_UP_TO(SIZE_BITS))
 	gives(!SAID_GOES_ON || (returned && SIZE_TABLE_FOLLOWS))
@@ -1277,7 +1314,7 @@ PROMISE(
 }
 
 /* Read how many lengths there are, and then those of all codes. Returns the
- * number of the bit behind them, or 0. */
+ * number of the bit behind them, or 0. Proof: closed-tables */
 INLINE size_t
 read_lengths(const uint8_t *in, size_t left, unsigned used, uint8_t *sizes, int *litlen, int *distant)
 PROMISE(
@@ -1285,7 +1322,7 @@ PROMISE(
 	needs(used >= 3 && used <= 10 && LISTS_FOLLOW(in, used))
 	needs(!SAID_GOES_ON || said.from + left >= said.size || left >= ZLIB_HEAD)
 	writes(whole(sizes), *litlen, *distant, LENGTH_CHANGES, said_previous, said_k, said_n, found_k, found_n)
-	writes(whole(size_table), whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts))
+	writes(SIZE_TABLES)
 	gives(returned == 0 || (returned > used && returned < 8 * ZLIB_HEAD && *litlen >= 257 && *litlen <= 286 && *distant >= 1 && *distant <= 32 && SIZES_SMALL(sizes, *litlen + *distant)))
 	gives(STAYS_WRONG)
 	gives(returned ? LENGTHS_FOLLOW(0, returned, sizes, *litlen + *distant, *litlen + *distant) : !SAID_GOES_ON)
@@ -1321,13 +1358,13 @@ PROMISE(
 }
 
 /* Read what a block starts with. It may reach past the end of the input,
- * where it finds zeros, or return 0 for an error there. */
+ * where it finds zeros, or return 0 for an error there. Proof: closed-tables */
 STEP int
 read_head(ZlibReader *z, const uint8_t *part)
 PROMISE(
 	needs(READS(z, part) && z->at <= z->end && z->end <= ZLIB_MOST && z->at + ZLIB_HEAD <= READABLE(z) && ZLIB_SIZES(z))
 	needs(ZLIB_TABLES_RIGHT)
-	needs(said.status == SAYS_WRONG || (SAID_GOES_ON && said.next == SAYS_BLOCK && SAID_PLACE(z) && said.gone < 1ull << 40 && said.size < 1ull << 41 && SAID_HAS(said.bit, 0) && \
+	needs(said.status == SAYS_WRONG || (SAID_GOES_ON && said.next == SAYS_BLOCK && SAID_PLACE(z) && SAID_SMALL && SAID_HAS(said.bit, 0) && \
 		(said.gone + z->end >= said.size || z->end - z->at >= ZLIB_HEAD)))
 	writes(ZLIB_TABLES)
 	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)))
@@ -1482,7 +1519,7 @@ PROMISE(
 	copy_16(from, distance, at + 48);
 }
 
-/* Longer matches are copied 64 bytes at a time. Proof: unwind copy_far.0:6 */
+/* Longer matches are copied 64 bytes at a time. */
 INLINE void
 copy_far(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
@@ -1494,8 +1531,15 @@ PROMISE(
 	unsigned at = 0;
 	_Pragma("clang loop unroll(disable)")
 	do
+	LOOP(
+		writes(at, whole(from), near_a, near_b)
+		keeps(at % 64 == 0 && at < length && COPIED(from, distance, at) && STAYED_BEFORE(from, distance))
+		lessens(length - at)
+	)
+	{
 		copy_64(from, distance, at);
-	while ((at += 64) < length);
+		at += 64;
+	} while (at < length);
 }
 
 /* The same vector at two places */
@@ -1514,17 +1558,14 @@ PROMISE(
 	store_16(from + at, step, pattern);
 }
 
-#ifdef LESS_THAN_16
-#define FOR_NEAR(distance) ((distance) == LESS_THAN_16 + 1)
-#else
-#define FOR_NEAR(distance) 1
-#endif
+/* All bytes up to here repeat the first ones. */
+#define REPEATS(from, distance, at, pattern, place) (place < 0 || place >= (int) (at) || (from)[place] == (pattern).b[place % (int) (distance)])
 /* Matches which overlap themselves within a vector repeat a pattern.
- * Proof: values; bytewise; cases LESS_THAN_16:15; unwind copy_near.0:16 */
+ * Proof: values; bytewise */
 INLINE void
 copy_near(uint8_t *from, unsigned distance, unsigned length)
 PROMISE(
-	needs(FOR_NEAR(distance) && distance >= 1 && distance < 16 && length >= 1 && length <= 258 && object(from, distance + length + 63) && SAME_PLACES(distance))
+	needs(distance >= 1 && distance < 16 && length >= 1 && length <= 258 && object(from, distance + length + 63) && SAME_PLACES(distance))
 	writes(whole(from), near_a, near_b)
 	gives(COPIED(from, distance, length) && STAYS_BEFORE(from, distance))
 )
@@ -1534,8 +1575,15 @@ PROMISE(
 	unsigned at = distance;
 	_Pragma("clang loop unroll(disable)")
 	do
+	LOOP(
+		writes(at, whole(from), near_a, near_b)
+		keeps(at >= distance && at < end && at % distance == 0 && REPEATS(from, distance, at, pattern, same_a) && REPEATS(from, distance, at, pattern, same_b) && STAYED_BEFORE(from, distance))
+		lessens(end - at)
+	)
+	{
 		store_twice(from, at, step, pattern);
-	while ((at += 2 * step) < end);
+		at += 2 * step;
+	} while (at < end);
 }
 
 /* Copy a match. This writes up to 63 bytes more. Most have up to 32 bytes. */
@@ -1839,6 +1887,55 @@ enum { FINE, AT_END, TOO_FAR };
 	have -= (n); \
 } while (0)
 
+/* The length that starts with a long codeword. `symbol` is its entry in the second table. */
+#define NEXT_BITS(bits) ((bits) >> TOKEN_SCALE)
+INLINE unsigned
+long_length(uint32_t symbol, uint64_t bits)
+PROMISE(
+	needs(IS_LONG(NEXT_BITS(bits)) && symbol == LITLEN_MORE_AT(LOW(NEXT_BITS(bits), MAX_BITS)) && LITLEN_RIGHT(symbol, 9) && !(symbol & (LITERAL | STOP)))
+	writes()
+	gives(returned == NEXT_LENGTH(NEXT_BITS(bits)) && returned >= 3 && returned <= 258)
+)
+{
+	return (symbol >> 18) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE + TOKEN_BITS)) >> (symbol >> 8 & 31) & (symbol >> 13 & 31));
+}
+
+/* The distance that comes next, or 0 if there is none, and how many bits it has */
+INLINE unsigned
+next_distance(uint64_t bits, unsigned *n)
+PROMISE(
+	needs(object(n, sizeof(*n)) && DISTANCE_TABLE_RIGHT)
+	writes(*n)
+	gives(FAR_LAST(NEXT_BITS(bits)) & STOP ? returned == 0 : *n == FAR_BITS(NEXT_BITS(bits)) && *n <= 28 && returned == NEXT_FAR(NEXT_BITS(bits)) && returned >= 1 && returned <= reach)
+)
+{
+	uint32_t symbol = distance_at(bits >> (TOKEN_SCALE - SCALE));
+	unsigned first = 0;
+	if (__builtin_expect(symbol & (SECOND | STOP), 0)) {
+		if (symbol & SECOND) {
+			first = DISTANCE_BITS;
+			symbol = more_distance(symbol, bits >> (TOKEN_SCALE - SCALE + DISTANCE_BITS));
+		}
+		if (symbol & STOP)
+			return 0;
+	}
+	*n = first + (symbol & 63);
+	return (symbol >> 13 & 0x7fff) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE + first)) >> (symbol >> 8 & 31) & ((1u << (symbol >> 28)) - 1));
+}
+
+#ifdef CBMC
+/* It doesn't matter which bits go first. */
+static void
+later_bits(uint64_t bits, unsigned n)
+PROMISE(
+	needs(n < 64)
+	writes()
+	gives(NEXT_BITS(bits >> n) == NEXT_BITS(bits) >> n)
+)
+{
+}
+#endif
+
 #ifdef RARE_KIND
 /* Another symbol, or a length with an entry in the first or second table, and a distance with one in either of them */
 #define FOR_RARE(w) (RARE_KIND == (IS_LONG(w) ? (LITLEN_MORE_AT(LOW(w, MAX_BITS)) & (LITERAL | STOP) ? 0 : FAR_KIND(w, 3)) : LITLEN_LINK_AT(w) >> 48 ? FAR_KIND(w, 1) : 0))
@@ -1873,7 +1970,7 @@ PROMISE(
 {
 	const uint64_t entry = *token;
 	uint64_t bits = *next, have = *left;
-	unsigned length = (entry >> 48) + EXTRA_OF(entry);
+	unsigned length = (entry >> 48) + EXTRA_OF(entry), used = entry & 63;
 	BECAUSE(FIND_FRONT());
 	*how = FINE;
 	if (__builtin_expect(!(entry >> 48), 0)) {
@@ -1890,39 +1987,23 @@ PROMISE(
 		if ((int32_t) symbol < 0) {
 			zlib_says_symbol_here(input, bits >> TOKEN_SCALE);
 			*out = symbol >> 8;
-			DROP(TOKEN_BITS);
-			DROP(symbol & 63);
+			DROP(TOKEN_BITS + (symbol & 63));
 			*next = bits;
 			*left = have;
 			return 1;
 		}
-		zlib_says_match_here(input, bits >> TOKEN_SCALE);
-		DROP(TOKEN_BITS);
-		length = (symbol >> 18) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE)) >> (symbol >> 8 & 31) & (symbol >> 13 & 31));
-		DROP(symbol & 63);
+		length = long_length(symbol, bits);
+		used = TOKEN_BITS + (symbol & 63);
 	}
-	else {
-		zlib_says_match_here(input, bits >> TOKEN_SCALE);
-		DROP(entry & 63);
-	}
-	uint32_t symbol = distance_at(bits >> (TOKEN_SCALE - SCALE));
-	if (__builtin_expect(symbol & (SECOND | STOP), 0)) {
-		if (symbol & SECOND) {
-			DROP(DISTANCE_BITS);
-			symbol = more_distance(symbol, bits >> (TOKEN_SCALE - SCALE));
-		}
-		if (symbol & STOP) {
-			*how = TOO_FAR;
-			return 0;
-		}
-	}
-	const unsigned distance = (symbol >> 13 & 0x7fff) +
-		((uint32_t) (bits >> (TOKEN_SCALE - SCALE)) >> (symbol >> 8 & 31) & ((1u << (symbol >> 28)) - 1));
-	if (checked && distance > (size_t) (out - buffer)) {
+	zlib_says_match_here(input, bits >> TOKEN_SCALE);
+	BECAUSE(later_bits(bits, used));
+	DROP(used);
+	const unsigned distance = next_distance(bits, &used);
+	if (!distance || (checked && distance > (size_t) (out - buffer))) {
 		*how = TOO_FAR;
 		return 0;
 	}
-	DROP(symbol & 63);
+	DROP(used);
 	BECAUSE(FIND_REST(to - distance));
 	copy(out - distance, distance, length);
 	*next = bits;
@@ -2063,7 +2144,7 @@ static void
 next_part(ZlibReader *z, const uint8_t *part, size_t size)
 PROMISE(
 	needs(ZLIB_READER(z) && z->waits && size <= ZLIB_MOST && object(part, size))
-	needs(FOLLOWED(z, part))
+	needs((said.status == SAYS_WRONG || said.size < ZLIB_LONGEST) && FOLLOWED(z, part))
 	writes(z->at, z->end, z->place, whole(z->kept), z->seam, z->size, z->waits, said)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == size)
 	gives(said.to == before(said.to) && said.copied == before(said.copied) && said.source == before(said.source))
@@ -2087,7 +2168,7 @@ PROMISE(
 	z->place = n < size ? ZLIB_START_KEPT : ZLIB_ALL_KEPT;
 }
 
-/* Continue in the kept bytes, with zeros behind them. Proof: cases FROM_PART */
+/* Continue in the kept bytes, with zeros behind them. Proof: closed-tables; cases FROM_PART */
 #ifdef FROM_PART
 #define FOR_REST(z) (((z)->place == ZLIB_IN_PART) == FROM_PART)
 #else
@@ -2132,7 +2213,7 @@ enum { GOES_ON = -1 };
 #define FOR_CAREFUL(z) 1
 #endif
 /* Read the head of a block or one symbol, where the input can end within them.
- * Then this has to start again with more input. Proof: cases IN_CODES */
+ * Then this has to start again with more input. Proof: closed-tables; cases IN_CODES */
 static int
 read_carefully(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done)
 PROMISE(
@@ -2142,7 +2223,7 @@ PROMISE(
 	needs(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(ZLIB_TABLES, SAID_ALL)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
-	gives(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= before(*done) + 258)
 	gives(before(z->state) == CODES || *done == before(*done))
@@ -2178,7 +2259,7 @@ PROMISE(
 	writes(z->at, z->stored, z->state, *done, bytes(buffer, stop), said, said_before)
 	gives(ZLIB_STATE(z) && *done >= before(*done) && *done <= stop && (z->state == STORED || z->state == DONE || z->state == BLOCK))
 	gives(returned == GOES_ON ? CLOSER(z, done) : returned == ZLIB_MORE && z->place != ZLIB_START_KEPT && z->at == z->end && *done == before(*done))
-	gives(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
 	gives(STAYS_WRONG)
 )
 {
@@ -2209,7 +2290,7 @@ PROMISE(
 #else
 #define FOR_STATE(z) 1
 #endif
-/* The next step. Proof: cases STATE_KIND:3 */
+/* The next step. Proof: closed-tables; cases STATE_KIND:3 */
 static int
 go_on(ZlibReader *z, const uint8_t *part, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
@@ -2219,7 +2300,7 @@ PROMISE(
 	needs(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(ZLIB_TABLES, SAID_ALL)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
-	gives(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != GOES_ON || (OWNED(z) && CLOSER(z, done)))
@@ -2266,21 +2347,21 @@ PROMISE(
 	}
 }
 
-/* Take steps until one of them says how this ends. Proof: z3 */
+/* Take steps until one of them says how this ends. Proof: closed-tables */
 static int
 read_stream(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size_t *done, size_t stop)
 PROMISE(
 	needs(ZLIB_READER(z) && size <= ZLIB_MOST && object(part, size))
 	needs(stop <= ZLIB_MOST && object(buffer, stop + ZLIB_SLACK) && object(done, sizeof(*done)) && *done <= stop + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
-	needs((said.status == SAYS_WRONG || (said.size < 1ull << 40 && (z->waits || size == z->size))) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
+	needs((said.status == SAYS_WRONG || (said.size < ZLIB_LONGEST && (z->waits || size == z->size))) && FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(ZLIB_TABLES, SAID_ALL)
 	writes(ZLIB_CHANGES(z), *done, whole(buffer))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z))
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)
-	gives(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done) && ENDS_LIKE(returned))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && ENDS_LIKE(returned))
 	gives(STAYS_WRONG)
 )
 {
@@ -2317,7 +2398,7 @@ PROMISE(
 	}
 }
 
-/* Proof: z3 */
+/* Proof: closed-tables */
 int
 zlib_read(ZlibReader *z, const uint8_t *part, size_t size, uint8_t *buffer, size_t *done, size_t stop)
 {
