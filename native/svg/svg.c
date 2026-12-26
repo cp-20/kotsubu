@@ -41,7 +41,7 @@ PROMISE(
 	const int width = limited(w * scale + 1e-8, MOST_SIDE + 1), height = limited(h * scale + 1e-8, MOST_SIDE + 1);
 	g->width = width > 0 ? width : 1;
 	g->height = height > 0 ? height : 1;
-	if (g->width <= MOST_SIDE && g->height <= MOST_SIDE && g->width * g->height <= MOST_PIXELS)
+	if (g->width <= MOST_SIDE && g->height <= MOST_SIDE)
 		return 1;
 	g->width = g->height = 0;
 	return 0;
@@ -77,6 +77,9 @@ PROMISE(
 	Canvas canvas = { 0 };
 	const uint32_t background = place->style->background;
 	g->status = 413;
+	/* The pixel budget limits painting. Measuring the same box needs no canvas. */
+	if (g->width * g->height > MOST_PIXELS)
+		return;
 	if (open_brush(&s->brush, g->width, g->height) && open_canvas(&canvas, (Area) { 0, 0, g->width, g->height })) {
 		Target t = { .canvas = &canvas };
 		if (background && visible) {

@@ -1229,6 +1229,22 @@ prices(void)
 	}
 }
 
+/* Measuring a box does not need a canvas. */
+static void
+large_box(void)
+{
+	length = 0;
+	add("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 40'><g/></svg>");
+	Drawing g = draw_file(4096, 0, 0);
+	if (g.status || g.pixels || g.width != 4096 || g.height != 2048 || g.original_width != 80 || g.original_height != 40)
+		fail("size of large box: %d, %d %d", g.status, g.width, g.height);
+	close_drawing(&g);
+	g = draw_file(4096, 0, DRAW_PIXELS);
+	if (g.status != 413 || g.pixels)
+		fail("large canvas: %d", g.status);
+	close_drawing(&g);
+}
+
 /* A filter needs pixels that are far outside of the picture. So the layer of
  * its element is wider than any picture. */
 static void
@@ -1818,6 +1834,7 @@ main(int argc, char **argv)
 	names();
 	files();
 	prices();
+	large_box();
 	wide_layers();
 	cleaned();
 	long_entities();

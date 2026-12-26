@@ -7,7 +7,7 @@
 #include "../lines.h"
 
 typedef struct {
-	int width, height;          /* of the pixels, or 0 if there are none */
+	int width, height;          /* fitted size, or 0 if it is unavailable */
 	uint32_t *pixels;           /* BGRA with straight alpha */
 	char *vector;               /* the cleaned file */
 	size_t length;

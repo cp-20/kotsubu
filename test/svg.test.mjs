@@ -94,6 +94,26 @@ test("an SVG can grow when the original is ineligible and both alternatives are 
     }
 });
 
+test("SVG metadata measures a box even when its pixels would exceed the canvas limit", async () => {
+    const scalable = file("<g/>", 'viewBox="0 0 80 40"');
+    const fixed = file("<g/>", 'width="3000" height="2000"');
+    for (const entry of [{ convert, metadata, optimize }, lite]) {
+        for (const [input, bounds, originalWidth, originalHeight, width, height] of [
+            [scalable, { width: 4096 }, 80, 40, 4096, 2048],
+            [fixed, {}, 3000, 2000, 3000, 2000],
+        ]) {
+            assert.deepEqual(await entry.metadata(input, bounds), {
+                format: "svg", contentType: "image/svg+xml", byteLength: input.length, frames: 1,
+                originalWidth, originalHeight, width, height,
+            });
+            await assert.rejects(entry.convert(input, bounds), code("LIMIT_EXCEEDED"));
+            assert.equal((await entry.optimize(input, bounds)).action, "original");
+        }
+    }
+    const { width, height } = await convert(scalable, { width: 2048 });
+    assert.deepEqual([width, height], [2048, 1024]);
+});
+
 test("SVG files that are too large differ from damaged ones", async () => {
     const large = file("<g/>", 'width="3000" height="2000"');
     await assert.rejects(convert(large), code("LIMIT_EXCEEDED"));
