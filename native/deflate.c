@@ -578,6 +578,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 	const uint8_t *const w = d->window;
 	const size_t row = d->row, oldest = d->oldest;
 	Tables *const t = d->tables;
+	const int anywhere = ANYWHERE(unit) && d->patient;
 	const Search all = search_in(d);
 	Results r = results_of(d);
 	size_t at = d->at, start = d->row_at;
@@ -590,7 +591,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		lessens(2 * WINDOW + 4 - at - r.done)
 	) {
 		Match best = look_at(d, t, at, end, up, unit);
-		if (ANYWHERE(unit) && best.gain > 0) {
+		if (anywhere && best.gain > 0) {
 			/* Is it better to start a bit later? */
 			for (int i = FURTHER; i && best.gain < ALONG && best.length < LONG_ENOUGH && at + 1 < end; i--)
 			LOOP(
@@ -610,13 +611,13 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		const uint8_t *const p = w + at;
 		if (best.gain > 0) {
 			size_t back = 0;
-			if (best.gain < ALONG || ANYWHERE(unit)) {
+			if (best.gain < ALONG || anywhere) {
 				back = same_before(p, best.distance);
 				back = back < at - r.done ? back : at - r.done;
 				back = back < at - best.distance - oldest ? back : at - best.distance - oldest;
 			}
 			const size_t length = limited(p, best.length < end - at ? best.length : end - at, best.distance, unit);
-			if (add_pixels(&r, &all, at - back, length + back, best.distance, unit, !ANYWHERE(unit))) {
+			if (add_pixels(&r, &all, at - back, length + back, best.distance, unit, !anywhere)) {
 				const size_t from = at;
 				if (r.done > at)
 					at = r.done;
@@ -633,7 +634,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 			}
 		}
 		/* It is a new pixel, or the filter of a row. */
-		at += at == start || ANYWHERE(unit) ? 1 : unit;
+		at += at == start || anywhere ? 1 : unit;
 		if (at >= start + row)
 			start += row;
 	}
@@ -877,7 +878,7 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.bits = d->block.bits.count = 0;
 	d->block.bits.crc = crc;
 	d->block.bits.measures = 0;
-	d->splits = 0;
+	d->patient = d->splits = 0;
 	d->block.bits.measured = 0;
 	d->block.bits.to = out;
 	/* The kind of compression, and a checksum for it */
@@ -893,9 +894,9 @@ static int
 end_block(Deflater *d, int last)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && (last == 0 || last == 1))
-	writes(d->block.literal_count, d->block.count, d->block.run, d->block.uses, d->block.sampled, d->block.counted, d->block.listed)
-	writes(d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
-	gives(!returned || (PLACED(d) && FLUSHED(&d->block.bits) && (last || (FITS(d) && d->block.count == 0 && d->block.literal_count == 0))))
+	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first, d->block.first_literal, whole(d->block.list))
+	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
+	gives(!returned || (FLUSHED(&d->block.bits) && (last || (PLACED(d) && FITS(d) && d->block.count == 0 && d->block.literal_count == 0))))
 )
 {
 	const int there = d->block_at >= d->oldest;
@@ -931,7 +932,7 @@ static int
 search_photo(Deflater *d, size_t end)
 PROMISE(
 	SEARCH_NEEDS(d, end)
-	needs(BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)))
+	needs(FROM_START(d) && BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)))
 	writes(d->at, d->row_at, NEW_BLOCK(d), whole(d->tables), whole(d->found))
 	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at)))
 )
@@ -1096,6 +1097,7 @@ deflate_small_room(Deflater *d)
 	return d->window + BEGIN;
 }
 
+/* Proof: any-loads */
 int
 deflate_small(Deflater *d, size_t n)
 {
@@ -1112,16 +1114,17 @@ deflate_small(Deflater *d, size_t n)
 	for (size_t i = 0; i < n && good;)
 	LOOP(
 		writes(i, good, d->at, d->filled, d->row_at, NEW_BLOCK(d))
+		keeps(d->at == BEGIN + (i < n ? i : n) && d->filled == d->at)
 		keeps(!good || (PLACED(d) && FITS(d) && b->count < SEQUENCES && b->literal_count < LITERAL_ROOM))
 		lessens(i < n ? n - i : 0)
 	) {
-		const Step s = p->steps[i];
+		const Step s = any_at(&p->steps[i]);
 		if (s.distance) {
 			b->count = add_match(b->list, b->count, b->run, s.length + SHORTEST, s.distance);
 			b->run = 0;
 		}
 		else {
-			b->literals[b->literal_count++] = data[i];
+			b->literals[b->literal_count++] = any_at(&data[i]);
 			b->run++;
 		}
 		i += step_length(&s);
@@ -1134,9 +1137,10 @@ deflate_small(Deflater *d, size_t n)
 }
 
 void
-deflate_split(Deflater *d)
+deflate_patiently(Deflater *d, int splits)
 {
-	d->splits = 1;
+	d->patient = 1;
+	d->splits = splits;
 }
 
 void

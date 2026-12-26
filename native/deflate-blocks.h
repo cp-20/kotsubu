@@ -129,5 +129,6 @@ PROMISE(
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
 	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
+	gives(b->counted == b->literal_count && b->listed == b->count)
 	gives(!returned || FLUSHED(&b->bits))
 );

@@ -60,7 +60,7 @@ PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && object(p, sizeof(Mark)) && MARKED(b, p) && object(u, sizeof(Uses)))
 	writes(*p, *u)
 	gives(MARKED(b, p) && p->sequence >= before(p->sequence) && p->literal >= before(p->literal))
-	gives(!returned || p->sequence > before(p->sequence) || p->literal > before(p->literal))
+	gives(returned == 0 || (returned == 1 && (p->sequence > before(p->sequence) || p->literal > before(p->literal))))
 )
 {
 	*u = (Uses) { 0 };
@@ -110,14 +110,14 @@ PROMISE(needs(object(to, sizeof(Uses)) && object(more, sizeof(Uses))) writes(*to
 		p[i] += q[i];
 }
 
-/* Write what is between two places. */
+/* Write what is between two places. `uses` has the numbers of all of that. */
 static int
-write_part(Block *b, const uint8_t *from, size_t n, const Mark *start, const Mark *end, int last)
+write_part(Block *b, const uint8_t *from, size_t n, const Mark *start, const Mark *end, const Uses *uses, int last)
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && (last == 0 || last == 1) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
-	needs(object(start, sizeof(Mark)) && object(end, sizeof(Mark)) && MARKED(b, start) && MARKED(b, end))
+	needs(object(start, sizeof(Mark)) && object(end, sizeof(Mark)) && object(uses, sizeof(Uses)) && MARKED(b, start) && MARKED(b, end))
 	needs(start->sequence <= end->sequence && start->literal <= end->literal)
 	writes(whole(b->list), b->first, b->first_literal, b->count, b->literal_count, b->run)
 	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
@@ -137,6 +137,7 @@ PROMISE(
 	const size_t taken = start->sequence == end->sequence ? start->taken : 0, literals = end->literal - start->literal;
 	const size_t rest = end->taken > taken ? end->taken - taken : 0;
 	b->run = rest < literals ? rest : literals;
+	b->uses = *uses;
 	b->sampled = 0;
 	const size_t at = start->bytes < n ? start->bytes : n, stop = end->bytes < n ? end->bytes : n;
 	const int good = write_block(b, from ? from + at : NULL, stop > at ? stop - at : 0, last);
@@ -158,33 +159,34 @@ write_parts(Block *b, const uint8_t *from, size_t n, int last)
 	if (b->literal_count + b->count < 2 * PIECE)
 		return write_block(b, from, n, last);
 	const Uses none = { 0 };
-	Uses next;
+	Uses here, next;
 	Mark start = { 0 }, further = start;
-	int more = next_piece(b, &further, &b->uses);
+	int more = next_piece(b, &further, &here);
 	Mark end = further;
-	float bits = bits_for(&b->uses, &none);
+	float bits = bits_for(&here, &none);
 	while (more)
 	LOOP(
-		writes(more, further, end, start, next, bits, whole(b->list), b->first, b->first_literal, b->count, b->literal_count, b->run)
-		writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
+		writes(more, further, end, start, here, next, bits, whole(b->list), b->first, b->first_literal, b->count, b->literal_count, b->run,
+			b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
+		keeps(more == 0 || more == 1)
 		keeps(BLOCK_AS(b, entered) && MARKED(b, &further) && MARKED(b, &end) && MARKED(b, &start) && FLUSHED(&b->bits))
 		keeps(start.sequence <= end.sequence && start.literal <= end.literal && end.sequence == further.sequence && end.literal == further.literal)
-		lessens(b->count - further.sequence + b->literal_count - further.literal)
+		lessens(b->count - further.sequence + b->literal_count - further.literal, more)
 	) {
 		more = next_piece(b, &further, &next);
-		const float alone = bits_for(&next, &none), joined = bits_for(&b->uses, &next);
+		const float alone = bits_for(&next, &none), joined = bits_for(&here, &next);
 		if (joined <= bits + alone) {
-			add_uses(&b->uses, &next);
+			add_uses(&here, &next);
 			bits = joined;
 		}
 		else {
-			if (!write_part(b, from, n, &start, &end, 0))
+			if (!write_part(b, from, n, &start, &end, &here, 0))
 				return 0;
 			start = end;
-			b->uses = next;
+			here = next;
 			bits = alone;
 		}
 		end = further;
 	}
-	return write_part(b, from, n, &start, &end, last);
+	return write_part(b, from, n, &start, &end, &here, last);
 }

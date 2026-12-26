@@ -78,12 +78,15 @@ PROMISE(needs(object(p, sizeof(Prices)) && object(u, sizeof(Uses))) writes(whole
 
 /* ---- Options ---- */
 
+/* Four bytes at any place */
+typedef struct {
+	uint32_t x;
+} __attribute__((packed, may_alias)) Any32;
+
 INLINE uint32_t
 load32(const uint8_t *p)
 {
-	uint32_t x;
-	memcpy(&x, p, 4);
-	return x;
+	return any_at((const Any32 *) p).x;
 }
 
 /* The place for the first three or all four of these bytes in a table */
@@ -139,19 +142,18 @@ PROMISE(
 	p->four[slot] = p->three[slot_of_3(x)] = i + 1;
 }
 
-/* Write the options for the place i behind `all` others, and return how many there are. Of two
+/* Write the options for the place i, and return how many there are. Of two
  * that are equally long, only the nearer one can be the best. The longest one is `longest`.
  * Proof: any-loads */
 INLINE unsigned
-options_at(Paths *p, const uint8_t *data, size_t i, unsigned most, unsigned unit, size_t row, size_t all, Step *longest)
+options_at(const Paths *p, const uint8_t *data, size_t i, unsigned most, unsigned unit, size_t row, Step *to, Step *longest)
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && object(longest, sizeof(Step)))
-	needs(i < PATH_ROOM && most >= 4 && most <= LONGEST && most <= PATH_ROOM - i && unit >= 1 && unit <= 4 && row >= 1 && all <= ALL_OPTIONS)
-	writes(bytes(p->options + all, PATH_OPTIONS * sizeof(Step)), *longest)
+	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && object(to, PATH_OPTIONS * sizeof(Step)) && object(longest, sizeof(Step)))
+	needs(i < PATH_ROOM && most >= 4 && most <= LONGEST && most <= PATH_ROOM - i && unit >= 1 && unit <= 4 && row >= 1)
+	writes(bytes(to, PATH_OPTIONS * sizeof(Step)), *longest)
 	gives(returned <= PATH_OPTIONS && (returned == 0 || longest->length + SHORTEST <= (int) most))
 )
 {
-	Step *const to = p->options + all;
 	const uint8_t *const at = data + i;
 	const vec here = wasm_v128_load(at);
 	const uint32_t x = load32(at);
@@ -179,7 +181,7 @@ PROMISE(
 	if (best >= ENOUGH)
 		return count;
 	const size_t reach = i < 1 << 15 ? i : 1 << 15;
-	const unsigned near = (i + 1 - p->three[slot_of_3(x)]) & 0xffff;
+	const unsigned near = (i + 1 - any_at(&p->three[slot_of_3(x)])) & 0xffff;
 	if (near - 1 < reach) {
 		const unsigned n = same_length(here, data, i, near, most);
 		if (n > length && (near < row || n > above)) {
@@ -187,18 +189,18 @@ PROMISE(
 			length = n;
 		}
 	}
-	unsigned place = p->four[slot_of_4(x)];
+	unsigned place = any_at(&p->four[slot_of_4(x)]);
 	for (int left = DEPTH; left && count < PATH_OPTIONS; left--)
 	LOOP(
-		writes(left, count, length, best, place, *longest, bytes(p->options + all, PATH_OPTIONS * sizeof(Step)))
+		writes(left, count, length, best, place, *longest, bytes(to, PATH_OPTIONS * sizeof(Step)))
 		keeps(left >= 0 && left <= DEPTH && count <= PATH_OPTIONS && length >= SHORTEST - 1 && length <= most && best <= most)
-		keeps(count == 0 || longest->length + SHORTEST <= (int) most)
+		keeps(count == 0 ? best == 0 : longest->length + SHORTEST <= (int) most)
 		lessens(left)
 	) {
 		const unsigned distance = (i + 1 - place) & 0xffff, least = distance > row && above > length ? above : length;
 		if (distance - 1 >= reach || least >= most)
 			break;
-		place = p->earlier[(place - 1) & 0xffff];
+		place = any_at(&p->earlier[(place - 1) & 0xffff]);
 		/* Only a longer match can be better. So look at the end of that first. */
 		const uint8_t *const last = at + (least > 3 ? least - 3 : 0);
 		if (load32(last) != load32(last - distance))
@@ -226,21 +228,23 @@ PROMISE(
 )
 {
 	size_t i = 0, all = 0;
+	Step found[PATH_OPTIONS], longest;
 	memset(p->three, 0, sizeof(p->three));
 	memset(p->four, 0, sizeof(p->four));
 	/* Nobody looks at the others. */
 	p->earlier[0xffff] = 0;
 	while (i + 4 <= n)
 	LOOP(
-		writes(i, all, whole(p))
+		writes(i, all, whole(p), whole(found), longest)
 		keeps(i <= n && all <= ALL_OPTIONS + PATH_OPTIONS)
 		lessens(n - i)
 	) {
 		const unsigned most = n - i < LONGEST ? n - i : LONGEST;
-		Step longest = { 0 };
-		const unsigned count = all <= ALL_OPTIONS ? options_at(p, data, i, most, unit, row, all, &longest) : 0;
+		const unsigned count = all <= ALL_OPTIONS ? options_at(p, data, i, most, unit, row, found, &longest) : 0;
 		remember_here(p, data, i);
 		if (!count || longest.length + SHORTEST < REACH) {
+			if (count)
+				memcpy(p->options + all, found, sizeof(found));
 			p->counts[i++] = count;
 			all += count;
 			continue;
@@ -267,7 +271,7 @@ PROMISE(
 /* ---- The way ---- */
 
 /* Choose the cheapest step for each place. A match can also be up to three bytes shorter, or
- * have only 3 to 6 bytes. */
+ * have only 3 to 6 bytes. Proof: any-loads */
 STEP void
 choose_steps(Paths *p, const uint8_t *data, size_t n, size_t options, const Prices *prices)
 PROMISE(
@@ -289,8 +293,8 @@ PROMISE(
 		keeps(i <= n && options <= entered(options))
 		lessens(i)
 	) {
-		const uint32_t literal = next + prices->literals[data[i]];
-		const unsigned count = p->counts[i];
+		const uint32_t literal = next + any_at(&prices->literals[any_at(&data[i])]);
+		const unsigned count = any_at(&p->counts[i]);
 		if (!count) {
 			best[i] = next = literal;
 			p->steps[i] = (Step) { 0 };
@@ -298,19 +302,19 @@ PROMISE(
 		}
 		if (count == JUMP) {
 			options -= options > 0;
-			const Step s = p->options[options];
+			const Step s = any_at(&p->options[options]);
 			const unsigned length = s.length + SHORTEST;
 			const size_t start = i + 1 > length ? i + 1 - length : 0;
-			const vec behind = wasm_i32x4_splat(next + prices->distances[s.symbol % (DISTANCES + 2)]);
+			const vec behind = wasm_i32x4_splat(next + any_at(&prices->distances[s.symbol % (DISTANCES + 2)]));
 			for (int k = 0; k < REACH; k += 4)
 			LOOP(writes(k, bytes(p->best, sizeof(p->best))) keeps(k >= 0 && k <= REACH && k % 4 == 0) lessens(REACH - k))
 				wasm_v128_store(best + start + k, wasm_i32x4_add(behind, wasm_v128_load(prices->down + LONGEST - length + k)));
 			/* The last two bytes are too short for a match. */
 			if (length < REACH + SHORTEST - 1 && i) {
 				best[i] = literal;
-				best[i - 1] = literal + prices->literals[data[i - 1]];
+				best[i - 1] = literal + any_at(&prices->literals[any_at(&data[i - 1])]);
 			}
-			next = best[start];
+			next = any_at(&best[start]);
 			i = start;
 			continue;
 		}
@@ -318,8 +322,9 @@ PROMISE(
 		const Step *const from = p->options + options;
 		vec least = wasm_i32x4_splat(literal + LITERAL);
 		for (unsigned k = 0; k < count; k++) COUNTS(k, count, least) {
-			const unsigned shorter = from[k].length;   /* by three bytes */
-			const vec distance = wasm_i32x4_splat(prices->distances[from[k].symbol % (DISTANCES + 2)] + 8 * k);
+			const Step s = any_at(&from[k]);
+			const unsigned shorter = s.length;   /* by three bytes */
+			const vec distance = wasm_i32x4_splat(any_at(&prices->distances[s.symbol % (DISTANCES + 2)]) + 8 * k);
 			const vec long_ones = wasm_i32x4_add(wasm_v128_load(prices->lengths + shorter), ends);
 			least = wasm_i32x4_min(least, wasm_i32x4_add(wasm_i32x4_add(distance, long_ones), wasm_v128_load(best + i + shorter)));
 			if (shorter > SHORTEST)
@@ -328,13 +333,14 @@ PROMISE(
 		least = wasm_i32x4_min(least, swap_halves(least));
 		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
 		const uint32_t price = wasm_i32x4_extract_lane(least, 0), choice = price % CHOICES, k = choice / 8, lane = choice % 8;
-		Step s = from[k < count ? k : 0];
+		Step s = any_at(&from[k < count ? k : 0]);
 		s.length = lane < 4 ? s.length + lane - SHORTEST : lane - 4;
 		p->steps[i] = choice == LITERAL ? (Step) { 0 } : s;
 		best[i] = next = price - choice;
 	}
 }
 
+/* Proof: any-loads */
 static void
 count_steps(const Paths *p, const uint8_t *data, size_t n, Uses *u)
 PROMISE(needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n <= PATH_ROOM && object(u, sizeof(Uses))) writes(*u))
@@ -342,13 +348,13 @@ PROMISE(needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n <= PATH_R
 	*u = (Uses) { 0 };
 	for (size_t i = 0; i < n;)
 	LOOP(writes(i, *u) lessens(i < n ? n - i : 0)) {
-		const Step s = p->steps[i];
+		const Step s = any_at(&p->steps[i]);
 		if (s.distance) {
 			u->lengths[s.length]++;
 			u->distances[s.symbol % (DISTANCES + 2)]++;
 		}
 		else
-			u->literals[data[i]]++;
+			u->literals[any_at(&data[i])]++;
 		i += step_length(&s);
 	}
 }

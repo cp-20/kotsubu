@@ -67,7 +67,8 @@ typedef struct {
 	int begun;
 	enum Rows kind;                /* of the last rows */
 	int copied;                    /* A good part of the last rows was a copy. */
-	int splits;                    /* Blocks end where that makes them shorter. */
+	int patient;                   /* Look a bit further for matches, */
+	int splits;                    /* and end blocks where that makes them shorter. */
 	int repeated;                  /* The last match is a whole row that was there before. */
 	uint32_t adler;
 	Uses before;                   /* what to expect in a new block */
@@ -84,12 +85,14 @@ typedef struct {
 	(d)->row > (size_t) (d)->unit && (d)->row <= DEFLATE_ROOM && (d)->unit >= 1 && (d)->unit <= 4 && \
 	(d)->row_at <= (d)->at && (d)->at - (d)->row_at < (d)->row && (d)->block_at <= (d)->at && (d)->up >= 1 && \
 	(d)->block.literal_count <= LITERAL_ROOM - ((d)->filled - (d)->at))
-#define WRITER(d) (BLOCK(&(d)->block) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+#define WRITER(d) (BLOCK(&(d)->block) && FROM_START(d) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+/* Only write_parts() begins to write somewhere else. */
+#define FROM_START(d) ((d)->block.first == 0 && (d)->block.first_literal == 0)
 #define NEW_RESULTS(d) (d)->block.literal_count, (d)->block.count, (d)->block.run, whole((d)->block.literals), whole((d)->block.list)
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
-	(d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
+	(d)->block.first, (d)->block.first_literal, (d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
-	(d)->begun, (d)->copied, (d)->splits, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->begun, (d)->copied, (d)->patient, (d)->splits, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
 	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, pointer((d)->block.bits.to)
@@ -110,7 +113,9 @@ typedef struct {
 #define READY(d) (PLACED(d) && (d)->at == (d)->filled)
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
 	(d)->block.run <= (d)->block.literal_count && (d)->block.counted <= (d)->block.literal_count && \
-	(d)->block.listed <= (d)->block.count && FLUSHED(&(d)->block.bits))
+	(d)->block.listed <= (d)->block.count && FROM_START(d) && FLUSHED(&(d)->block.bits))
+
+#define NOTHING_YET(d) ((d)->at == BEGIN && (d)->block.literal_count == 0 && (d)->block.count == 0 && (d)->block.run == 0)
 
 /* Returns NULL if there is no memory. */
 Deflater *deflate_new(void)
@@ -137,13 +142,13 @@ PROMISE(
 	needs(unit >= 1 && unit <= 4 && row > (size_t) unit && row <= DEFLATE_ROOM)
 	writes(NEW_START(d))
 	gives(points(d->block.bits.to, out))
-	gives(READY(d) && FITS(d) && d->at == BEGIN && d->row == row && d->unit == unit)
+	gives(READY(d) && FITS(d) && NOTHING_YET(d) && d->row == row && d->unit == unit)
 );
 
-/* Right after the start: end blocks where that makes the data shorter. This takes some
- * time, and does little for photos after a filter. */
-void deflate_split(Deflater *d)
-PROMISE(needs(object(d, sizeof(Deflater))) writes(d->splits));
+/* Right after the start: search longer for matches, and maybe also end blocks where that
+ * makes them shorter. This does little for photos after a filter. */
+void deflate_patiently(Deflater *d, int splits)
+PROMISE(needs(object(d, sizeof(Deflater))) writes(d->patient, d->splits));
 /* Right after the start: only measure (SIZE_MAX), or write a single block
  * if it has at most this many bytes. Zero always writes. */
 void deflate_measure(Deflater *d, size_t limit)
@@ -200,7 +205,7 @@ PROMISE(
 int deflate_small(Deflater *d, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM)
-	needs(d->at == BEGIN)
+	needs(NOTHING_YET(d))
 	writes(d->filled, d->at, d->row_at, d->splits, d->adler, NEW_BLOCK(d), whole(d->window))
 );
 

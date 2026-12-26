@@ -731,27 +731,27 @@ enum { FAST = 16384 };
 
 /* The compressor gets all rows of a small picture at once, and takes its time. */
 static int
-compress_well(Writer *w)
+compress_well(Writer *w, uint32_t crc)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w) && TARGET(w))
-	needs(READY(w->deflater) && FITS(w->deflater) && w->deflater->at == BEGIN && object(w->deflater->block.bits.to, sizeof(Output)))
 	writes(NEW_DATA(w))
 	writes(w->kind == PALETTE: whole(w->indices))
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
 	const size_t line = w->row + 1;
+	deflate_start(w->deflater, line, w->unit, crc, w->out);
 	uint8_t *const to = deflate_small_room(w->deflater);
-	w->filter = NONE;
 	size_t size = 0;
 	for (int y = 0; y < w->from.h; y++, size += line)
 	LOOP(
 		writes(y, size, w->filter, whole(w->deflater->window); w->kind == PALETTE: whole(w->indices))
-		keeps(y >= 0 && y <= w->from.h && size <= SMALL_ROOM && w->filter == NONE && (y == 0 || size > 0))
+		keeps(y >= 0 && y <= w->from.h && size <= SMALL_ROOM && (y == 0 || size > 0))
 		lessens(w->from.h - y)
 	) {
 		if (size + line > SMALL_ROOM)
 			return 0;
+		w->filter = NONE;
 		fill_rows(w, y, 1, to + size);
 	}
 	return deflate_small(w->deflater, size);
@@ -771,13 +771,21 @@ PROMISE(
 	Deflater *const d = w->deflater;
 	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
+#ifndef NO_PARSER
+	if (w->patient && !limit && (w->way == NO_FILTER || w->kind == PALETTE) && line * height <= SMALL_ROOM)
+		return compress_well(w, crc);
+#endif
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
-	else if (w->patient && (w->way == NO_FILTER || w->kind == PALETTE) && line * height <= SMALL_ROOM)
-		return compress_well(w);
-	if (w->way != IN_GROUPS || w->kind == PALETTE)
-		deflate_split(d);
+#ifndef FRAMES_CAREFUL
+	if (w->patient)
+#endif
+#ifdef FRAMES_WHOLE
+		deflate_patiently(d, w->patient && (w->way != IN_GROUPS || w->kind == PALETTE));
+#else
+		deflate_patiently(d, w->way != IN_GROUPS || w->kind == PALETTE);
+#endif
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -865,7 +873,12 @@ PROMISE(
 	uint32_t pairs[1 << PAIR_BITS] = { 0 };
 	Impression seen = { 0 };
 	const int width = w->from.w, height = w->from.h, rows = height - 1 < LOOKS ? height - 1 : LOOKS;
-	for (int i = 0; i < rows; i++) COUNTS(i, rows, seen, whole(pairs)) {
+	for (int i = 0; i < rows; i++)
+	LOOP(
+		writes(i, seen, whole(pairs))
+		keeps(i >= 0 && i <= rows && seen.plain <= (uint64_t) i << 32 && seen.filtered <= (uint64_t) i << 32)
+		lessens(rows - i)
+	) {
 		const int y = 1 + (2 * i + 1) * (height - 1) / (2 * rows);
 		const uint8_t *const above = row_above(w, y < height ? y : height - 1);
 		uint32_t cost;
@@ -875,7 +888,7 @@ PROMISE(
 		count_new(&seen, pairs, above, w->stride, width);
 	}
 	/* Gray has so few colors that this says nothing. */
-	const uint32_t known = w->kind == GRAY ? 0 : 1024ull * seen.known / (seen.new_ones + LEAST_SEEN);
+	const uint32_t known = w->kind == GRAY ? 0 : 1024 * (uint64_t) seen.known / ((uint64_t) seen.new_ones + LEAST_SEEN);
 	/* 1.05, and up to 0.48 more */
 	const uint32_t limit = 1075 + 614 * (known < 819 ? known : 819) / 1024;
 	const uint64_t rate = (seen.plain << 20) / (seen.filtered * limit + 1);
@@ -914,7 +927,7 @@ PROMISE(
 	return size_of(&band, way);
 }
 
-/* Try both ways with some bands of the picture. */
+/* Try both ways with some bands of the picture. Proof: unwind try_bands.0:5 */
 static enum Ways
 try_bands(const Writer *w)
 PROMISE(
@@ -928,12 +941,7 @@ PROMISE(
 	const int height = w->from.h, most = height / (8 * BANDS) > BAND ? height / (8 * BANDS) : BAND;
 	const int bands = height < (BANDS + 1) * BAND ? 1 : BANDS, rows = bands == 1 ? height : most;
 	size_t none = 0, some = 0;
-	for (int i = 0; i < bands; i++)
-	LOOP(
-		writes(i, none, some, *w->out, heap, ALL_OF(w->deflater))
-		keeps(i >= 0 && i <= bands && BUFFERS_STAY(w->deflater))
-		lessens(bands - i)
-	) {
+	for (int i = 0; i < bands; i++) {
 		const int first = (2 * i + 1) * (height - rows) / (2 * bands);
 		none += size_of_band(w, first, rows, NO_FILTER);
 		some += size_of_band(w, first, rows, IN_GROUPS);
@@ -965,7 +973,11 @@ PROMISE(
 	else if (narrow)
 		w->way = IN_GROUPS;
 	else
+#ifdef NO_TRIAL
+		w->way = rate < 1024 ? NO_FILTER : IN_GROUPS;
+#else
 		w->way = rate < 942 ? NO_FILTER : rate < 1045 ? try_bands(w) : IN_GROUPS;
+#endif
 	return 0;
 }
 
@@ -1016,6 +1028,7 @@ PROMISE(
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
 	deflate_start(d, DEFLATE_ROOM, 1, c.crc, w->out);
+	deflate_patiently(d, 1);
 	const size_t size = w->from.profile_size;
 	for (size_t i = 0, n; i < size; i += n)
 	LOOP(writes(i, n, *w->out, NEW_ROWS(d)) keeps(i <= size && READY(d) && FITS(d)) lessens(size - i)) {
@@ -1300,8 +1313,11 @@ PROMISE(
 	measure_rows(w);
 	/* write_data() tries both ways for small ones. */
 	const int small = r.w * r.h <= SMALL;
+	w->way = IN_GROUPS;
+#ifdef FRAMES_WAY
 	if (!small)
 		choose_way(w);
+#endif
 	Chunk c;
 	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
 		return 0;
