@@ -63,6 +63,12 @@ test("signs keep their meaning", () => {
     assert.notEqual(plain("\"a  b\""), plain("\"a b\""));
 });
 
+test("a long file takes a time that fits its length", () => {
+    const start = performance.now();
+    plain("a += 1;\n".repeat(100_000));
+    assert.ok(performance.now() - start < 5000);
+});
+
 test("only the code without promises is there for the list of calls", () => {
     const source = new Source(file), { functions, promised } = source.used(name => name === "a.c"), all = plain(source.code([...functions.keys()]));
     assert.deepEqual([...functions.keys()].sort(), ["first", "fourth", "second", "third"]);

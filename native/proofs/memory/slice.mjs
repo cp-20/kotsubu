@@ -119,11 +119,11 @@ function* parts(text) {
 /** The words of this text without anything else, so that they stay the same if only its layout or a comment changes */
 export function plain(text) {
     const sign = /^[-+*/%&|^!=<>.#]$/;
-    let out = "", end = 0;
+    let out = "", last = "", end = 0;
     for (const { word, at } of words(text)) {
-        // Signs that stand together stay together: "a - --b" isn't "a-- - b".
-        out += at === end && sign.test(word) && sign.test(out.at(-1)) ? word : ` ${word}`;
-        end = at + word.length;
+        // Signs that stand together stay together: "a - --b" isn't "a-- - b". out.at(-1) would copy the whole text each time.
+        out += at === end && sign.test(word) && sign.test(last.at(-1)) ? word : ` ${word}`;
+        [last, end] = [word, at + word.length];
     }
     return out;
 }
