@@ -6,6 +6,12 @@
 #include "smooth.h"
 #include "tables.h"
 #include "tokens.h"
+#ifdef VP8_MODES_SAYS
+#include "../proofs/memory/vp8-modes.h"
+#define VP8_SMALL_BIT(bit) vp8_says_small_bit(&tree, bit)
+#else
+#define VP8_SMALL_BIT(bit) (bit)
+#endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
  * saves. */
@@ -238,10 +244,18 @@ enum { ENOUGH_FOR_MODES = 140 };
  * tables. */
 static int
 next_small_mode(Bools *b, const uint8_t p[9])
-PROMISE(needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL))
+PROMISE(
+	needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL)
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && points(said_small_row, p))
+		writes(said_bools, said_word)
+		gives(VP8_RESULT(b, VP8_SQUARE, 0, returned))
+	)
+)
 {
 	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
-#define NEXT(i) next_bool(b, p[i])
+	VP8_WORD_MEANS(Vp8Small tree = { 0 };)
+#define NEXT(i) VP8_SMALL_BIT(next_bool(b, p[i]))
 	if (!NEXT(0))
 		return MODE_DC;
 	if (!NEXT(1))
@@ -262,18 +276,26 @@ PROMISE(
 	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16))
 	writes(READING(b), bytes(up, 4), bytes(side, 4), bytes(small, 16))
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_SQUARES(up, side, small, 0))
+		writes(said_bools, said_word, said_squares, pointer(said_small_row))
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_SQUARES(up, side, small, 16))
+	)
 )
 {
 	for (int i = 0; i < 16; i++)
 	LOOP(
-		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4) VP8_WORD_ALSO(said_bools, said_word, said_squares, pointer(said_small_row)))
 		keeps(i >= 0 && i <= 16 && PARTITION(b))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, entered) && VP8_SQUARES(up, side, small, i)))
 		lessens(16 - i)
 	)
 	{
 		/* They are always less than 10. */
 		const int x = i % 4, y = i / 4;
+		VP8_WORD_MEANS(said_small_row = vp8_says_next_square();)
 		small[i] = up[x] = side[y] = next_small_mode(b, vp8_mode_probs[up[x] & 15][side[y] & 15]);
+		VP8_WORD_MEANS(vp8_says_square(vp8_take_word(VP8_SQUARE, 0));)
 	}
 }
 

@@ -1,7 +1,7 @@
 /* Only the proofs of the numbers, modes and header of a key frame use this file. */
 #define VP8_SAYS
 #define VP8_MODES_SAYS
-#include "bools.h"
+#include "decoder.c"
 
 /* With the start of the data and both offsets of the partition. */
 static void
