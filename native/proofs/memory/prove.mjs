@@ -45,6 +45,8 @@
 //   these promises have to say themselves which kind they are for.
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
 //   several minutes, if no small part of them is to blame.
+// - "no-tables" is for functions that mention anything(), but have no large table. They can need a
+//   small part of the time and memory then.
 // - "conversions" also proves that numbers fit where the function converts them to integers. In
 //   svg/, only functions with this option may convert numbers with a fractional part.
 // - "trusted" takes the promise without a proof. It is for tiny functions with a fact that CBMC
@@ -53,6 +55,12 @@
 //   With a name like open_x, it tells what the last call has left behind in a structure that
 //   nobody else changes. That is true because each function with open_x() has to end with
 //   check_x(), which needs the same, or has to free the structure.
+//
+// A file that defines X_SAYS has a second program next to the code, which says what the results have
+// to be. There, promises have more in X_MEANS(...), and these functions are proven a second time. In
+// front of them, "Meaning: ..." has the options for that. "formula NAME..." is for functions with
+// vectors or products: test/formulas.mjs proves what they promise in X_MEANS(), and the usual proof
+// is about the rest. --missing names them.
 //
 // Some promises in headers need more in their own file, with a macro that only this one defines.
 // Its functions keep it true for a structure from one call to the next, but nobody proves it in
@@ -84,7 +92,8 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "conversions", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "conversions", "no-tables", "z3", "formula", ...switches];
+const formulas = readFileSync(join(native, "test/formulas.mjs"), "utf8");
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -178,7 +187,10 @@ const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
     functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map();
-    constructor(path) { this.path = path; this.title = relative(native, path); }
+    constructor(path) { this.path = path; this.title = relative(native, path); this.says = /^#define \w+_SAYS$/m.test(readFileSync(path, "utf8")); }
+
+    /** Whether this file has more promises for a function than others */
+    means(name) { return this.says && /\w_MEANS\(/.test(this.source(name)); }
 
     /** The file as the compiler sees it with these macros */
     preprocessed(macros = []) {
@@ -270,17 +282,20 @@ class Unit {
         return null;
     }
 
-    /** The comment with "Proof:" before a function or its promise */
+    /** The comment with "Proof:" or "Meaning:" before a function or its promise */
     options(name) {
-        const found = {};
+        const found = {}, kind = this.means(name) ? "Meaning:" : "Proof:";
         for (const place of [this.functions.get(name), this.promises.get(name)]) {
             if (!place) continue;
             const lines = readFileSync(place.file, "utf8").split("\n").slice(0, place.line), last = lines.pop(), begin = lines.findLastIndex(l => !l.trim()) + 1;
             // In a header, the next function can follow without an empty line. The comment isn't for that one.
-            const text = [...lines.slice(begin), last.slice(0, last.indexOf(name))].map(l => l.trim().replace(/^\*+/, "")).join(" ").match(/Proof:((?:(?!\*\/).)*)\*\/[^;}]*$/)?.[1];
-            for (const option of text?.split(";") ?? []) {
+            const text = [...lines.slice(begin), last.slice(0, last.indexOf(name))].map(l => l.trim().replace(/^\*+/, "")).join(" ").match(/((?:Proof|Meaning):(?:(?!\*\/).)*)\*\/[^;}]*$/)?.[1];
+            const own = text?.split(/(?=\b(?:Proof|Meaning):)/).find(t => t.startsWith(kind))?.slice(kind.length);
+            for (const option of own?.split(";") ?? []) {
                 const [key, ...values] = option.trim().split(/\s+/);
                 if (!known.includes(key)) throw new Stop(`${name}: unknown option for the proof: ${key}`);
+                const missing = key === "formula" && values.find(x => !formulas.includes(`function* ${x}(`));
+                if (missing) throw new Stop(`${name}: formulas.mjs has no ${missing}`);
                 found[key] = [...new Set([...found[key] ?? [], ...values])];
             }
         }
@@ -401,7 +416,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     // --arrays-uf-always is much faster for large tables, which have promises with anything(). CBMC then only adds the facts about tables that it finds
     // relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one. That happened for the first keeps() about the
     // table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
-    const z3 = "z3" in extra || "products" in extra, tables = !("z3" in extra) && (await unit.preprocessed()).anything.some(n => mentions.has(n));
+    const z3 = "z3" in extra || "products" in extra, tables = !("z3" in extra) && !("no-tables" in extra) && (await unit.preprocessed()).anything.some(n => mentions.has(n));
     const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
@@ -523,14 +538,14 @@ async function main() {
         for (const [name, place] of unit.functions) {
             if (!unit.promises.has(name)) continue;
             if (!("trusted" in unit.options(name))) for (const f of unit.reached(name).contained) if (unit.functions.has(f)) contained.add(unit.functions.get(f).id);
-            // A function of a header is proven once.
-            const id = `${name} ${place.id}`;
+            // A function of a header is proven once, and once more where its promise says what the results are.
+            const id = `${name} ${place.id} ${unit.means(name)}`;
             if (!all.has(id) || basename(unit.path, ".c") === basename(place.file).replace(/\.\w+$/, "")) all.set(id, { unit, name, place });
         }
     }
     // Several files can have a function with the same name.
-    const jobs = [...all.values()].map(job => ({ ...job, title: `${job.name} (${relative(native, job.place.file)})` }));
-    const trusted = jobs.filter(j => "trusted" in j.unit.options(j.name));
+    const jobs = [...all.values()].map(job => ({ ...job, file: relative(native, job.unit.means(job.name) ? job.unit.path : job.place.file) })).map(job => ({ ...job, title: `${job.name} (${job.file})` }));
+    const having = option => jobs.filter(j => option in j.unit.options(j.name)), trusted = having("trusted"), formula = having("formula");
     if (options.missing) {
         const seen = new Set([...contained, ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
         for (const unit of units) {
@@ -541,10 +556,11 @@ async function main() {
         const hidden = [], listed = list => list.map(j => jobs.some(other => other !== j && other.name === j.name) ? j.title : j.name).sort().join(" ");
         for (const job of jobs) {
             const { unit, name } = job;
-            const same = units.filter(u => u !== unit && u.promises.get(name)?.id === unit.promises.get(name).id), needs = await unit.needs(name);
+            if (unit.says) continue;
+            const same = units.filter(u => u !== unit && !u.says && u.promises.get(name)?.id === unit.promises.get(name).id), needs = await unit.needs(name);
             if ((await Promise.all(same.map(u => u.needs(name)))).some(n => n !== needs)) hidden.push(job);
         }
-        const now = [...lines, `trusted: ${listed(trusted)}`, `hidden: ${listed(hidden)}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
+        const now = [...lines, `trusted: ${listed(trusted)}`, `formulas.mjs: ${listed(formula)}`, `hidden: ${listed(hidden)}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
         console.log(`${jobs.length} functions with a promise, ${contained.size} inside of them, ${seen.size - promised} without a proof, ${trusted.length} promises are trusted, ${hidden.length} need more in their own file`);
         if (options.write) return writeFileSync(list, now);
         if (now === before) return;
@@ -556,10 +572,10 @@ async function main() {
         const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(readFileSync(p.known, "utf8").split("\n")[1]) }));
         return writeFileSync(slow, times.filter(t => t.seconds >= 30).sort((a, b) => b.seconds - a.seconds || (a.title < b.title ? -1 : 1)).map(t => `${t.seconds} ${t.title}\n`).join(""));
     }
-    let chosen = jobs.filter(j => wanted(j.name, relative(native, j.place.file)));
+    let chosen = jobs.filter(j => wanted(j.name, j.file));
     const unknown = names.filter(n => !chosen.some(j => j.name === n));
     if (unknown.length) throw new Stop(`No promise for ${unknown.join(", ")}`);
-    chosen = share(proofs(chosen.filter(j => !trusted.includes(j))), ...options.shard.split("/").map(Number));
+    chosen = share(proofs(chosen.filter(j => !trusted.includes(j) && !formula.includes(j))), ...options.shard.split("/").map(Number));
     if (!chosen.length) throw new Stop("Nothing to prove");
     if (!options.trace) {
         const own = [...test.functions.keys()].filter(n => test.promises.has(n) && !("trusted" in test.options(n)));

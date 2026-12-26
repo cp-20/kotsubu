@@ -322,14 +322,17 @@ export function provenInParts([path, result, formula], groups, known, limit = LI
         // Large parts are first, so that others inside of them don't matter.
         const replace = swap => [path, result] = [path, result].map(x => substitute(x, [swap]));
         [...replaced].sort(([a], [b]) => size(b) - size(a)).forEach(replace);
-        for (const { term, variable, low, high } of next.sort((a, b) => size(b.term) - size(a.term))) {
+        // A limit or an equal value can be made of other terms of this group.
+        const inTerms = (term, x) => next.reduce((x, y) => y.term === term ? x : substitute(x, [[y.term, y.variable]]), x);
+        for (const { term, variable, low, high: limit } of next.sort((a, b) => size(b.term) - size(a.term))) {
+            const high = inTerms(term, limit);
             swaps.push([term, variable]);
             ranges.push({ variable, low, high });
             conditions.push(ULE(BitVecVal(low, term.size), variable), ULE(variable, high));
             replace([term, variable]);
         }
         // The term itself can be the same as the other one, so it isn't replaced there.
-        for (const { term, variable, same } of next) if (same) conditions.push(variable.eq(next.filter(x => x.term !== term).reduce((x, y) => substitute(x, [[y.term, y.variable]]), same)));
+        for (const { term, variable, same } of next) if (same) conditions.push(variable.eq(inTerms(term, same)));
         formula = later(formula);
     }
     if (!provenInCases([And(path, ...conditions), result, formula], cases, known, limit)) return false;
@@ -595,9 +598,11 @@ function prove(module, name, f, values) {
     let worst = null; // of the results that are further away from a real number than the proof says
     function* execute(prepare) {
         const group = [];
+        let way = 0;
         groups.push(group);
         unfinished.add(group);
         for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+            if (values.part && way++ % values.part[1] !== values.part[0]) continue; // Another part of this case proves it.
             Object.assign(machine, { before: [], meanings: null, claims: [] });
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
             checkReads(machine);

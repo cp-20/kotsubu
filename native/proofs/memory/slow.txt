@@ -1,5 +1,6 @@
 477 read_headers (jpeg-reader.c)
 407 read_scan_row (jpeg-reader.c)
+365 next_block (vp8/levels.c)
 329 encode_lossy (webp.c)
 297 read_runs (bmp.c)
 287 paint_area (svg/paint.c)
@@ -115,6 +116,7 @@
 112 go_on (zlib-reader.c)
 111 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
 111 read_first_tokens (zlib-reader.c)
+110 next_block (vp8/tokens.h)
 109 choose_1 (deflate.c)
 108 next_row (tiff-rows.c)
 108 read_scans (jpeg-reader.c) FOR_PLANES=0
@@ -190,6 +192,7 @@
 80 read_fast (vp8l-picture.c)
 79 add_many_colors (webp.c)
 79 flow_drop (complete/codec.c)
+79 read_quickly (vp8/levels.c)
 78 choose_3 (deflate.c)
 78 list_groups (jpeg-writer.c)
 78 read_quickly (vp8/tokens.h)
@@ -270,6 +273,7 @@
 53 cover_cubic (svg/cover.c)
 53 finish_pixels (jpeg-reader.c)
 53 put_new_level (jpeg-writer.c)
+53 read_block (vp8/levels.c)
 53 run_filter (svg/filter.c)
 53 usual_samples (jpeg-wide.c)
 53 webp_start (webp-reader.c) FOR_KIND=2
@@ -286,6 +290,7 @@
 50 put_old_header (tiff-jpeg.c)
 50 start_arc (svg/path.c)
 49 convert_rows (tiff-reader.c)
+49 read_slowly (vp8/levels.c)
 49 read_tiff_picture (tiff-reader.c)
 48 find_matrix (svg/filter.c)
 48 read_single_codes (tiff-lzw.c)
@@ -300,7 +305,6 @@
 46 lanes_split (jpeg-lanes.h)
 46 large_blocks (jpeg-reader.c)
 46 light_pixels (svg/effects.c)
-46 next_block (vp8/tokens.h)
 46 undo_table (vp8l-reader.c)
 46 write_all (vp8l.c)
 45 next_planes (webp-reader.c)

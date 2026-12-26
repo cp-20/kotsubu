@@ -907,6 +907,12 @@ lossy_places(uint32_t (*to)[4])
 	}
 }
 
+PROVE void
+lossy_chances(Chances *to, const Chances *chances)
+{
+	keep_chances(to, chances);
+}
+
 /* Four answers for each of eight rows */
 PROVE void
 lossy_put(char *to, int distance, const vec *least, const vec *low)
@@ -925,6 +931,19 @@ PROVE void
 lossy_answers2(const vec *ranges, const uint8_t *chances, Large *answers)
 {
 	make_large(answers, *ranges, chances);
+}
+
+/* The next level, with tables that are there already. `state` has the word before and behind it, the next row and the end. */
+PROVE int
+lossy_token(uint64_t *state, const char *tables, uint32_t from, int place, int16_t *block)
+{
+	Bools b = { 0 };
+	Token t = { .value = state[0], .next = state[1] };
+	const int found = read_token(&t, &b, tables, from, place, block);
+	state[0] = t.value;
+	state[1] = t.next;
+	state[2] = t.end;
+	return found;
 }
 
 /* The pixels of row y in a picture with w × h of them. There is room for 16 rows,

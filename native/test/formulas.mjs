@@ -17,7 +17,7 @@
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { LANES, extended, lowest } from "./symbolic.mjs";
+import { LANES, extended, lowest, split } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
@@ -32,12 +32,18 @@ const inWords = x => Array.isArray(x) ? `(${x.map(inWords).join(", ")})` : typeo
     : typeof x === "object" ? `{${Object.entries(x).map(([key, value]) => `${key}: ${inWords(value)}`).join(", ")}}` : String(x);
 
 /** A proof for each case, whose values f gets. name: the function of the subject that it is about */
-export const casesOf = (subject, cases, f, name = f.name) => cases.map(values => ({ title: `${f.name}${values.length ? inWords(values) : ""}`, subject, name, f, values }));
+export const casesOf = (subject, cases, f, name = f.name) => cases.map(values => ({
+    title: `${f.name}${values.length ? inWords(values) : ""}${values.part ? ` part ${values.part[0] + 1} of ${values.part[1]}` : ""}`, subject, name, f, values,
+}));
 
 export const RELIES = [];
 
 /** Proofs that need to know how large the smaller one of two numbers can be, see keepLimits() in symbolic.mjs */
 export const KEEP_LIMITS = new Set(["lossy_submode"]);
+
+/** Cases in parts, because the memory of z3 is too small for all ways of one together. Each part goes through all ways, but
+ * proves only its own ones: the first part the ways 0, count, 2 * count and so on. */
+const inParts = (count, cases) => cases.flatMap(values => many(count, i => Object.assign([...values], { part: [i, count] })));
 
 /** Run a function for each case. It gets what it needs to execute a function of the subject. It yields pairs of results
  * and formulas, or conditions. There can be relies() in front of it. */
@@ -2166,12 +2172,22 @@ proof("DECODER", [[16], [32]], function* lossy_put(execute, distance) {
     }
 });
 
+// The probabilities stand next to the tables.
+proof("DECODER", [[]], function* lossy_chances(execute) {
+    const prepare = m => {
+        m.chances = samples(m, "p", IN, 512);
+        return [OUT, IN];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 512), m.chances);
+});
+
 // Section 13.3: the band of each place in a block, and which column and row it is
 const BANDS = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7], FOUR_ZIGZAG = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
 /** The rows of a block are in pairs. */
 const pairedPlace = place => { const [x, y] = [FOUR_ZIGZAG[place] % 4, FOUR_ZIGZAG[place] >> 2]; return (y & 2) * 4 + 2 * x + y % 2; };
 
-// Only these numbers are different from place to place. The first table has a place of its own.
+// Only these numbers are different from place to place, so lossy_token() has only some places. The first table has a place of
+// its own.
 proof("DECODER", [[]], function* lossy_places(execute) {
     for (const m of execute(() => [OUT])) {
         const [large, next] = [8 * 3 * 128 * 16, 256 * 32]; // sizes of the first table, and of those for two bands
@@ -2179,6 +2195,154 @@ proof("DECODER", [[]], function* lossy_places(execute) {
             yield* zip(m.read(OUT + 16 * place, 4, 32), [band, pairedPlace(place), place ? large + ((band - 1) >> 1) * next + (band - 1) % 2 * 16 : 0, band * 3 * 128 * 16].map(x => word(x)));
     }
 });
+
+/** The next 16 bits, and what the decoder has if the bits belong to this interval of them */
+const highest = bits => Extract(63, 48, bits);
+const bitsIn = (bits, { first, moves }) => bits.sub(ZeroExt(48, first).shl(48)).shl(ZeroExt(48, moves));
+const isBehind = (bits, x) => UGE(highest(bits), x.first);
+
+// A bool behind others, by the interval that these have led to. For any state behind up to 8 moves, the bool is a 1 if the bits
+// aren't less than the first value of its second part, and bitsIn() is what the decoder has then. So it doesn't matter if
+// somebody reads one bool after the other, or compares the first values of all these intervals and moves the bits once.
+// lossy_token() relies on this for each bool: it has the same intervals from nextBool().
+PROOFS.push(...casesOf("DECODER", range(0, 9).map(moves => [moves]), function* lossy_interval(execute, moves) {
+    const units = 256 >> moves, wide = x => ZeroExt(16, x), prepare = m => {
+        [m.bits, m.first, m.range, m.chance] = [m.unknown("bits", 64), m.unknown("first", 16), Concat(BitVecVal(1, 9), m.unknown("range", 7)), m.unknown("p", 8)];
+        // The bits belong to this interval, which ends in front of 65536 or there.
+        const inside = m.bits.sub(ZeroExt(48, m.first).shl(48));
+        m.assumed = [ULE(wide(m.first).add(wide(m.range).mul(units)), 65536), ULE(m.first, highest(m.bits)), ULT(ZeroExt(16, highest(inside)), wide(m.range).mul(units))];
+        writeBools(m, 0, 0, bitsIn(m.bits, { first: m.first, moves: number16(moves) }), wide(m.range));
+        return [IN, ZeroExt(24, m.chance)];
+    };
+    for (const m of execute(prepare)) {
+        const [zero, one] = nextBool({ first: m.first, range: m.range, moves: number16(moves), unit: number16(units) }, m.chance), is = UGE(highest(m.bits), one.first);
+        const [bits, size] = [m.read(IN + 16, 1, 64)[0], m.read(IN + 24, 1, 32)[0]], cuts = [[{ term: zero.size, low: 1, high: m.range.sub(1) }, { term: zero.size.sub(1) }]];
+        yield [m.returned, If(is, word(1), word(0)), cuts];
+        for (const [when, x] of [[Not(is), zero], [is, one]]) {
+            yield [Or(Not(when), bits.eq(bitsIn(m.bits, x))), BoolVal(true)];
+            yield [Or(Not(when), size.eq(wide(x.range))), BoolVal(true)];
+            yield [Or(Not(when), ULT(LShR(bits, 56), ZeroExt(32, size))), BoolVal(true)];
+            // The new interval is one of the same kind, as long as 16 bits are enough. Its range is never 255.
+            yield [And(UGE(x.range, 128), ULE(x.range, 254)), BoolVal(true), cuts];
+            yield [Or(Not(when), UGT(x.moves, 8), And(x.unit.eq(LShR(256, x.moves)), ULE(x.first, highest(m.bits)), ULE(wide(x.first).add(wide(x.range).mul(wide(x.unit))), 65536),
+                ULT(ZeroExt(16, highest(m.bits.sub(ZeroExt(48, x.first).shl(48)))), wide(x.range).mul(wide(x.unit))))), BoolVal(true), cuts];
+        }
+    }
+}, "lossy_bool"));
+
+/** Cuts for whoever only compares first values and moves the bits. These intervals are parts of a larger one, from the last
+ * to the first one. */
+const placesOf = (intervals, inOrder) => [...intervals.flatMap(({ size, before, exact, range, more }) => [
+    [{ term: size, low: 1, high: before.sub(1) }, { term: size.sub(1) }], [{ term: range, low: 128, high: 255, same: exact.shl(more) }, { term: more, low: 0, high: 7 }],
+]), inOrder.map(({ first }, i) => ({ term: first, low: 0, high: i ? inOrder[i - 1].first : 65535 }))];
+
+/** The halves of an interval for a sign, which is a bool with a chance of 128: the first one is the larger one, if they
+ * differ. The bits move by one place then. */
+function signsOf(x) {
+    const plus = LShR(x.range.add(1), 1), minus = x.range.sub(plus);
+    return [{ ...x, half: plus, moves: x.moves.add(1) }, { ...x, half: minus, first: x.first.add(plus.mul(x.unit)), moves: x.moves.add(1) }];
+}
+
+// One level, if the tables have what the proofs above say. It has to be the one that section 13.2 gives if it's read bool by
+// bool, with the same bits and range behind it: these bools are those of lossy_interval(). If 16 bits don't tell the level, or
+// if it's above 4, read_huge() has to get the state behind those bools that are known. The proofs of vp8/tokens.h are about
+// what it does then.
+proof("DECODER", inParts(3, [[1, 0, 0], [0, 0, 2], [1, 1, 5], [1, 2, 15]]), relies("vp8/state.h", "enum { AFTER_ONE = 128, AFTER_LARGE = 192, ROWS = 256 };"),
+    ...["Large large[8][3][128];", "Small next[4][ROWS][2];", "Small first[4][128];", "Chances chances[8];"].map(line => relies("vp8/state.h", line)),
+    function* lossy_token(execute, canEnd, context, place) {
+        const TABLES = LAST, ROW = 50000, CHANCES = 90112, next = 32 * 5;
+        const to = OUT + 2 * pairedPlace(place);
+        const prepare = m => {
+            m.bits = m.unknown("bits", 64);
+            const range = Concat(BitVecVal(1, 9), m.unknown("range", 7));
+            m.assumed = [ULT(Extract(63, 56, m.bits), low8(range))];
+            const chances = many(6, i => m.unknown(`p${i}`, 8)), all = allBits(range), start = canEnd ? nextBool(all, chances[0])[1] : all;
+            const first = firstLevels(start, chances.slice(1), context), larger = moreLevels(first.more.range, chances.slice(3));
+            Object.assign(m, { intervals: { start, first, larger }, rows: [], huge: null });
+            m.write(IN, [m.bits, next], 64);
+            m.write(TABLES + ROW + next, first.answers.map(([low, least]) => Concat(least, low)), 32);
+            // The row for larger levels depends on the range. This returns what is in it, and remembers which one it was.
+            m.lookUp = (address, count) => {
+                const offset = Number(simplify(address.parts.at(-1)).value ?? 0);
+                m.rows.push(Extract(31, 0, address).sub(offset));
+                m.isReal = false; // This row isn't in memory.
+                return split(Concat(larger.answers.map(([low, least]) => Concat(least, low)).slice(offset / 4, offset / 4 + 2).reverse()), count);
+            };
+            m.replaced.read_huge = (state, bits, range, chances, least, level) => {
+                m.huge = { bits, range: low16(range), chances, least, level, written: m.unknown("level", 16), after: m.unknown("after", 64), row: m.unknown("row", 32) };
+                m.put(level, split(m.huge.written, 2));
+                m.put(state + 16, split(m.huge.after, 8));
+                return m.huge.row;
+            };
+            return [IN, TABLES, ROW, place, OUT];
+        };
+        for (const m of execute(prepare)) {
+            const term32 = x => isTerm(x) ? x : word(x);
+            const { huge, intervals: { start, first, larger } } = m, { zero, some, one, more, exact } = first, { small, large, two, others, three, four } = larger;
+            // Later, the results are unknown, because prove.mjs looks for some without a formula.
+            const ends = m.ends ??= m.returned.value === 0n;
+            const own = canEnd ? [start] : [], [plus, minus] = signsOf(one);
+            const before = placesOf([...own, zero, some, one, more], [more, minus, some, ...own]), all = [...before, ...placesOf([small, large, two, others, three, four], [large, four, others])];
+            const [bitsNow, rowNow, end] = m.read(IN, 3, 64), looksTwice = m.rows.length > 0;
+            // The bools, by the first values of the intervals. Those for larger levels begin again behind the bools before them.
+            const inside = bitsIn(m.bits, more);
+            const goesOn = canEnd ? isBehind(m.bits, start) : BoolVal(true), [isSome, isNegative, isMore] = [some, minus, more].map(x => isBehind(m.bits, x));
+            const [isLarge, notTwo, isFour] = [large, others, four].map(x => isBehind(inside, x));
+            const when = (condition, statement, cuts) => [Or(Not(condition), statement), BoolVal(true), cuts];
+            // Which bools are known: the first row tells them up to 1, and the other one whether the level is above 4.
+            if (huge || looksTwice) yield [And(goesOn, isSome), BoolVal(true), before];
+            if (looksTwice) {
+                yield [And(exact, isMore), BoolVal(true), before];
+                yield [huge ? Or(Not(larger.exact), isLarge) : And(larger.exact, Not(isLarge)), BoolVal(true), all];
+            } else if (huge) yield [Not(exact), BoolVal(true), before];
+            else if (!ends) yield [And(goesOn, Or(Not(isSome), And(exact, Not(isMore)))), BoolVal(true), before];
+            if (huge) {
+                // Each state apart, by the last bool that is known
+                const states = [[Not(exact), m.bits, some, 1], ...looksTwice ? [[And(exact, Not(larger.exact)), m.bits, more, 2], [And(exact, larger.exact), inside, large, 5]] : []];
+                for (const [known, bits, x, least] of states) {
+                    yield when(known, term32(huge.least).eq(least), all);
+                    yield when(known, huge.bits.eq(bitsIn(bits, x)), all);
+                    yield when(known, huge.range.eq(x.range), all);
+                }
+                yield [term32(huge.chances), TABLES + CHANCES + 64 * BANDS[place] + 16 * context, before];
+                yield [term32(huge.level), to];
+                yield [m.read(to, 1, 16)[0], huge.written];
+                yield [bitsNow, huge.after];
+                yield [rowNow, ZeroExt(32, huge.row)];
+            } else {
+                // Each level apart: when it is there, the bits and the range behind it, and the first row for that
+                const upTo1 = ends ? [[Not(goesOn), m.bits, null, null]] : [
+                    [Not(isSome), bitsIn(m.bits, zero), zero.range.sub(128), 0],
+                    [And(isSome, Not(isMore), Not(isNegative)), bitsIn(m.bits, plus), plus.half.sub(64).add(128), 1], [And(isSome, Not(isMore), isNegative), bitsIn(m.bits, minus), minus.half.sub(64).add(128), -1],
+                ];
+                const above1 = (known, x, level) => {
+                    const bits = bitsIn(inside, x), [plus, minus] = signsOf(x), least = ZeroExt(48, plus.half).shl(56), isNegative = UGE(bits, least);
+                    return [[And(known, Not(isNegative)), bits.shl(1), plus.half.sub(64).add(192), level], [And(known, isNegative), bits.sub(least).shl(1), minus.half.sub(64).add(192), -level]];
+                };
+                const levels = [...upTo1, ...looksTwice ? [...above1(And(isMore, Not(notTwo)), two, 2), ...above1(And(isMore, notTwo, Not(isFour)), three, 3), ...above1(And(isMore, isFour), four, 4)] : []];
+                for (const [known, bits, row, level] of levels) {
+                    yield when(known, bitsNow.eq(bits), all);
+                    yield when(known, rowNow.eq(row === null ? next : ZeroExt(48, row.shl(5))), all);
+                    if (level !== null) yield when(known, m.read(to, 1, 16)[0].eq(BitVecVal(level, 16)), all);
+                }
+            }
+            // The sign of each level from this way as a bool: the range is always below 255 there.
+            for (const x of huge || ends ? [] : looksTwice ? [one, two, three, four] : [one]) {
+                const bools = nextBool(x, byte(128)), cuts = [...placesOf([...own, some, one, more, small, others, two, three, four], []), [{ term: x.moves }, { term: x.unit }]];
+                for (const [half, bool] of zip(signsOf(x), bools)) yield when(ULE(x.range, 254), And(bool.first.eq(half.first), bool.moves.eq(half.moves), bool.range.eq(half.half.shl(1))), cuts);
+            }
+            // At least 24 bits are loaded behind the first 8. Before a bool, the bits have moved by less than that. For its first
+            // interval, `short` says so: read_huge() loads more when it has to.
+            const steps = [...own, zero, some, one, more, small, large, two, others, three, four].map(x => [{ term: x.more, low: 0, high: 7 }]);
+            const short = (...moves) => And(...moves.map(x => ULT(x, 24)));
+            yield [And(short(some.moves), Or(Not(exact), short(more.moves))), BoolVal(true), steps];
+            if (looksTwice) yield [Or(Not(exact), Not(larger.exact), short(more.moves.add(others.moves), more.moves.add(large.moves))), BoolVal(true), steps];
+            yield [m.returned, If(goesOn, word(1), word(0)), before];
+            yield [end, ZeroExt(32, Concat(first.answers[0][1], first.answers[0][0])), before];
+            if (canEnd) yield [Extract(31, 16, end), Concat(low8(start.size), byte(0)), cutsAt(start)];
+            for (const at of m.rows) yield [Or(Not(goesOn), Not(isSome), Not(isMore), Not(exact), at.eq(ZeroExt(16, more.range).sub(128).shl(4).add(TABLES + 6144 * BANDS[place] + 2048 * context))), BoolVal(true), before];
+        }
+    });
 
 /** Blue, green and red of ITU-R BT.601 as sums of brightness and both colors, whose usual ranges are 16 to 235 and 16 to 240.
  * They are pairs of a factor and a term each. RFC 6386, section 9.2, has rounded factors for the same colors. */

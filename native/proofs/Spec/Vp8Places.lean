@@ -74,6 +74,12 @@ def Words : Prop :=
     let (one, range, w) := wordBool p c.range (word data c n)
     one = b ∧ range = next.range ∧ (next.bit ≤ c.bit + n → w = word data next (c.bit + n - next.bit))
 
+/-- As long as the definition can go on, all 8 bits of the value are in the data, and the 1 is behind
+    them. So something is left below the first byte of the word. Otherwise the reader in C says that
+    data is missing, and refuses the file. -/
+def Left : Prop :=
+  ∀ (data : File) (c : Coder) (n : Nat), n ≤ 55 → word data c n % 2 ^ 56 ≠ 0
+
 /-- `fill()` and `add_bits()` in C: k more bits behind those that are there -/
 def Filled : Prop :=
   ∀ (data : File) (c : Coder) (n k : Nat), n + k ≤ 55 →
@@ -442,6 +448,17 @@ theorem words : Words := by
     simp only [one, this, decide_false, ite_false] at good ⊢
     refine ⟨trivial, trivial, fun fits => ?_⟩
     rw [← key (split c.range p) c.value _ rfl good fits, eq]
+
+theorem left : Left := by
+  intro data c n h zero
+  have parts : 2 ^ 56 = 2 ^ (55 - n) * (2 * 2 ^ n) := by
+    rw [Nat.mul_comm 2, ← Nat.pow_succ, ← Nat.pow_add]
+    congr 1
+    omega
+  have all := Nat.dvd_of_mod_eq_zero zero
+  rw [word, parts, Nat.mul_comm _ (2 ^ (55 - n))] at all
+  have even := Nat.dvd_trans (Nat.dvd_mul_right 2 (2 ^ n)) (Nat.dvd_of_mul_dvd_mul_left (Nat.two_pow_pos _) all)
+  omega
 
 theorem filled_short : FilledShort := by
   intro data c d k w ⟨hd, low, eq⟩ h1 h2

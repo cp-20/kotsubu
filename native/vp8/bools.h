@@ -27,7 +27,11 @@ add_bits(Bools *b)
 /* If there are less than 32 bits, add 32, or all that are left. */
 INLINE void
 fill(Bools *b)
-PROMISE(needs(BOOLS(b)) writes(b->at, b->value) gives(PARTITION(b)))
+PROMISE(
+	needs(BOOLS(b)) writes(b->at, b->value) gives(PARTITION(b))
+	gives(b->value << 8 || NOTHING_LEFT(before(b->at), before(b->value), b->end))
+	VP8_MEANS(gives(b->value << 31 || b->end - b->at < 4))
+)
 {
 	if ((uint32_t) b->value)
 		return;
@@ -36,7 +40,12 @@ PROMISE(needs(BOOLS(b)) writes(b->at, b->value) gives(PARTITION(b)))
 		return;
 	}
 	while (b->at < b->end && !(uint32_t) b->value)
-	LOOP(writes(b->at, b->value) keeps(b->at <= b->end) lessens(b->end - b->at))
+	LOOP(
+		writes(b->at, b->value)
+		keeps(b->at >= entered(b->at) && b->at <= b->end)
+		keeps(b->at == entered(b->at) ? b->value == entered(b->value) : b->value << 8 || !entered(b->value))
+		lessens(b->end - b->at)
+	)
 		b->value += (2 * (uint64_t) b->data[b->at++] + 1 - (1 << 8)) << (ZEROS_BEHIND(b->value) - 8);
 }
 
@@ -60,7 +69,10 @@ any_bool(Bools *b, int chance)
 /* Get more bits before. */
 INLINE int
 bool_of(Bools *b, int chance)
-PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1))
+PROMISE(
+	needs(BOOLS(b) && CHANCE(chance)) writes(b->at, b->value, b->range) gives(PARTITION(b) && returned >= 0 && returned <= 1)
+	VP8_MEANS(gives(VP8_LOADED(b, b->value) && (chance != 128 || b->range % 2 == 0)))
+)
 {
 	fill(b);
 	return any_bool(b, chance);
@@ -76,7 +88,10 @@ PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) 
 /* It also notices when data are missing. */
 INLINE int
 checked_bool(Bools *b, int chance)
-PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1))
+PROMISE(
+	needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1)
+	gives(b->missing == before(b->missing) || NOTHING_LEFT(before(b->at), before(b->value), b->end))
+)
 {
 	fill(b);
 	b->missing |= !(b->value << 8);

@@ -58,6 +58,7 @@ PROMISE(
 	needs(object(levels, 32) && object(steps, sizeof(Steps)) && object(blocks, 512))
 	writes(bytes(levels, 32), bytes(blocks, 512))
 	gives(returned >> 32 == 0)
+	VP8_MEANS(gives(VP8_OTHERS(blocks) == before(VP8_OTHERS(blocks))))
 )
 {
 	int16_t in[16];
