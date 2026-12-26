@@ -5,11 +5,13 @@
 # z3-solver, which npm ci installs.
 #
 #   prove.sh           everything
+#   prove.sh ways      only whether all proofs together go everywhere
+#   prove.sh tools     only what checks our tools
 #   prove.sh twins     only the assembly
 #   prove.sh NAME...   only these functions of formulas.mjs
 #
 # It uses all CPUs that it may run on, see taskset, and up to 3 GB for each.
-# Everything takes about 40 minutes of CPU time. Proofs are repeated only if
+# Everything takes more than two hours of CPU time. Proofs are repeated only if
 # something has changed: the compiled code, the formulas or the tools. Delete
 # proven/ in the build directory to repeat all of them.
 export ANY_CPUS=1 BUILD_DIR=${BUILD_DIR:-$(cd "$(dirname "$0")/../.." && pwd)/build/native}
@@ -81,6 +83,10 @@ compile_proofs() { # NAME...
     read -ra subjects <<< "$(node test/prove.mjs --subjects "$@")"
     compile_all proofs FAULTS "${subjects[@]}"
 }
+ways() {
+    compile_proofs
+    node test/prove.mjs --ways "$tmp/proofs"
+}
 proofs() { # NAME...
     local failed=0
     rm -f "$tmp"/proofs/{runs.json,proven.json,refused.txt}
@@ -100,8 +106,8 @@ refusals() {
 
 failed=0
 if [[ $# != 0 ]]; then
-    if [[ $1 == twins ]]; then
-        twins
+    if [[ $1 == ways || $1 == tools || $1 == twins ]]; then
+        "$1"
         exit
     fi
     compile_proofs "$@"
@@ -110,8 +116,7 @@ if [[ $# != 0 ]]; then
     exit "$failed"
 fi
 # This takes a few minutes, and all the rest much longer.
-compile_proofs
-node test/prove.mjs --ways "$tmp/proofs"
+ways
 tools > "$tmp/tools.txt" 2>&1 & others=($!)
 twins > "$tmp/twins.txt" 2>&1 & others+=($!)
 proofs & last=$!

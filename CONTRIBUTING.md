@@ -156,8 +156,8 @@ samples miss a mistake that needs a rare combination of them.
   `formulas.mjs` what it has to compute, in the words of the specification. The
   formula should be plain. z3 has to do the rest. If it finds a wrong case,
   the message has the samples. `prove.sh` first tells which ways through the
-  code have no proof. Add cases that go there, or say in `never.mjs` why nothing
-  can.
+  code have no proof, and `prove.sh ways` only does that. Add cases that go
+  there, or say in `never.mjs` why nothing can.
 - For a function that reads untrusted data, write its `PROMISE` next to it and
   a `LOOP` at each loop. `proofs/memory/prove.mjs` finds it there, and
   `prove.mjs --missing` fails if there are more functions without a proof than
