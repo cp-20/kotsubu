@@ -43,7 +43,7 @@ typedef struct {
 	double size;                /* of the font */
 	double letter_spacing, word_spacing;
 	double shift;               /* how much lower its baseline is */
-	uint8_t kerning, anchor;
+	uint8_t kerning, anchor, faded, transparent;
 } Run;
 
 /* A textLength can cover several runs. The inner ones come first. */
@@ -65,7 +65,7 @@ typedef struct {
 	uint32_t lines[LINES];
 	double raised;              /* how much higher its baseline is */
 	int steps_up, steps_down;   /* the same, but depending on the size of letters */
-	int keeps_spaces;
+	uint8_t keeps_spaces, faded, transparent;
 	int runs;                   /* how many there were when its last one began, or 0 */
 } Level;
 
@@ -525,15 +525,15 @@ PROMISE(
 	const double low = style->all.vertical ? 0 : baseline_of(style);
 	if (style->all.visible) {
 		w->visible = 1;
-		if (style->all.decorated || has_paint(&style->all.fill, style->all.fill_opacity, style->all.color) ||
-			(style->all.width.value > 0 && has_paint(&style->all.stroke, style->all.stroke_opacity, style->all.color)))
+		if (!level->transparent && (style->all.decorated || has_paint(&style->all.fill, style->all.fill_opacity, style->all.color) ||
+			(style->all.width.value > 0 && has_paint(&style->all.stroke, style->all.stroke_opacity, style->all.color))))
 			w->painted = 1;
 	}
 	Run run = {
 		.node = level->node, .path = level->path, .first = (uint32_t) w->count, .size = style->all.size,
 		.letter_spacing = length_in(p, style->all.letter_spacing, ALONG), .word_spacing = length_in(p, style->all.word_spacing, ALONG),
 		.shift = (low + level->steps_down * (double) FONT_LOWERED - level->steps_up * (double) FONT_RAISED) * scale - level->raised,
-		.kerning = style->all.kerning, .anchor = style->all.anchor,
+		.kerning = style->all.kerning, .anchor = style->all.anchor, .faded = level->faded, .transparent = level->transparent,
 	};
 	for (int i = 0; i < LINES; i++)
 		run.lines[i] = level->lines[i];
@@ -668,6 +668,8 @@ PROMISE(
 	Place next = *place;
 	next.style = &inside;
 	Level inner = w->levels[depth];
+	inner.faded |= inside.opacity < 1;
+	inner.transparent |= inside.opacity == 0;
 	inner.node = number;
 	inner.size = inside.all.size;
 	inner.given = 0;
@@ -1382,6 +1384,103 @@ PROMISE(
 	draw_line(s, t, text, here, w, run, LINE_THROUGH_IT, style.all.visible);
 }
 
+/* Runs are in document order. The ones in a partially transparent span
+ * must be drawn together before applying its opacity. */
+static void
+draw_runs(Scene *s, Target *t, uint32_t text, const Place *here, const Words *w, uint32_t parent, int from, int to)
+PROMISE(
+	needs(SCENE(s) && PLACE(here) && WORDS(w) && from >= 0 && from < to && to <= w->runs_count)
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+);
+
+static APART void
+draw_span(Scene *s, Target *t, uint32_t text, const Place *here, const Words *w, uint32_t node, int from, int to)
+PROMISE(
+	needs(SCENE(s) && PLACE(here) && WORDS(w) && from >= 0 && from < to && to <= w->runs_count)
+	needs_target(s, t)
+	needs(t->canvas != NULL)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
+{
+	Style style;
+	letter_style(s, text, here, node, &style);
+	if (style.opacity >= 1) {
+		draw_runs(s, t, text, here, w, node, from, to);
+		return;
+	}
+	Target size = { .object = nowhere, .drawn = nowhere };
+	draw_runs(s, &size, text, here, w, node, from, to);
+	const Area area = common_area(area_of(&size.drawn), t->canvas->open);
+	if (no_area(area) || s->status)
+		return;
+	Canvas layer = { 0 };
+	if (open_layer(s, &layer, area)) {
+		Target inner = { .canvas = &layer };
+		draw_runs(s, &inner, text, here, w, node, from, to);
+		if (!s->status)
+			add_canvas(t->canvas, &layer, (uint32_t) limited(style.opacity * 255 + 0.5, 255), BLEND_NORMAL);
+	}
+	close_canvas(&layer);
+}
+
+/* Find the immediate child of parent and the end of its runs. */
+typedef struct {
+	uint32_t node;
+	int end;
+} Span;
+
+static Span
+span_of(const Document *d, const Run *runs, uint32_t parent, int from, int to)
+PROMISE(
+	needs(TREE(d) && from >= 0 && from < to && to <= MOST_LETTERS && object(runs, sizeof(Run) * to))
+	writes()
+	gives(returned.end > from && returned.end <= to)
+)
+{
+	uint32_t child = runs[from].node, above;
+	while ((above = outer_node(d, child)) > parent)
+	LOOP(writes(child, above) keeps(1) lessens(child))
+		child = above;
+	const uint32_t after = next_node(d, child);
+	int end = from + 1;
+	for (; end < to; end++)
+	LOOP(writes(end) keeps(end > from && end <= to) lessens(to - end))
+	{
+		const uint32_t next = runs[end].node;
+		if (next < child || (after && next >= after))
+			break;
+	}
+	return (Span) { child, end };
+}
+
+static void
+draw_runs(Scene *s, Target *t, uint32_t text, const Place *here, const Words *w, uint32_t parent, int from, int to)
+{
+	for (int i = from, end; i < to && !s->status; i = end)
+	LOOP(writes(i, end, DRAWS(s, t)) keeps(i >= from && i <= to && s->depth == entered(s->depth)) lessens(to - i))
+	{
+		end = i + 1;
+		const Run *run = &w->runs[i];
+		/* A clip uses the geometry alone. Even transparent letters
+		 * contribute to the position of the following text. */
+		if (!t->canvas || t->clip || !run->faded || run->node == parent) {
+			draw_run(s, t, text, here, w, run);
+			continue;
+		}
+		if (run->transparent)
+			continue;
+		const Span span = span_of(s->document, w->runs, parent, i, to);
+		end = span.end;
+		if (enter(s, span.node)) {
+			draw_span(s, t, text, here, w, span.node, i, end);
+			leave(s, span.node);
+		}
+	}
+}
+
 /* Read all letters of a text. */
 static APART void
 read_letters(Scene *s, uint32_t number, const Place *here, Words *w)
@@ -1441,9 +1540,7 @@ draw_text(Scene *s, Target *t, uint32_t number, const Place *here)
 		place_letters(s, here, &w);
 	if (!s->status && w.runs_count && !is_empty(&w.object)) {
 		const Box object = t->object;
-		for (int i = 0; i < w.runs_count; i++)
-		LOOP(writes(i, DRAWS(s, t)) keeps(i >= 0 && i <= w.runs_count && s->depth == entered(s->depth)) lessens(w.runs_count - i))
-			draw_run(s, t, number, here, &w, &w.runs[i]);
+		draw_runs(s, t, number, here, &w, number, 0, w.runs_count);
 		if (!t->canvas) {
 			/* This box comes from the font, and not from the outlines. */
 			const Box box = move_box(&here->matrix, &w.object);

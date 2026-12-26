@@ -171,6 +171,7 @@ test("letters without a shape in the built-in font keep the vector", async () =>
     for (const hidden of [
         '<text y="16" visibility="hidden">日本語</text>', '<g opacity="0"><text y="16">日本語</text></g>',
         '<text y="16" fill="none">日本語</text>', '<text y="16"><tspan visibility="hidden">日本語</tspan></text>',
+        '<text y="16"><tspan opacity="0"><tspan>日本語</tspan></tspan></text>',
     ]) {
         assert.deepEqual(await convert(file(rect + hidden)), red, hidden);
         assert.match(text(await vector(file(rect + hidden))), /日本語/);
@@ -178,6 +179,7 @@ test("letters without a shape in the built-in font keep the vector", async () =>
     // A stroke, a child with its own style or a clipping path can need the letters anyway.
     for (const visible of [
         '<text y="16" fill="none" stroke="red">日本語</text>',
+        '<text y="16"><tspan opacity="0.5">日本語</tspan></text>',
         '<text y="16" visibility="hidden"><tspan visibility="visible">日本語</tspan></text>',
         '<text y="16" fill="none"><tspan fill="red">日本語</tspan></text>',
         '<clipPath id="c"><text y="16" fill="none">日本語</text></clipPath><rect width="30" height="20" clip-path="url(#c)"/>',
