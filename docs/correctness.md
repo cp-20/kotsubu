@@ -474,9 +474,10 @@ each prediction, for any block of any macroblock:
   handed on.
 
 What the predictions do with these samples, and that a macroblock with its
-smoothed edges goes to its place among the others, is proven [on compiled
-code](#arithmetic). No proof connects these parts into one statement from the
-bytes of a file to the samples of its picture yet.
+smoothed edges is put where the reader says, is proven [on compiled
+code](#arithmetic). Only tests show that the reader says the right place, the
+right edges and the settings of the right segment. No proof connects these parts
+into one statement from the bytes of a file to the samples of its picture yet.
 
 ## Deflate data
 
