@@ -900,7 +900,7 @@ visible_alpha(uint8_t *out, const uint32_t *src, unsigned hidden)
 
 /* The alpha of a frame which covers the last one. Its transparent pixels keep what is there: all
  * of a hidden square, and those which are not opaque in others. Returns how many opaque pixels
- * are hidden, or -1 if a pixel has to become transparent. Proof: parts 2 */
+ * are hidden, or -1 if the mask could change the picture. Proof: parts 2 */
 STEP int
 find_visible(const uint32_t *frame, int w, int h, Rect r, const uint16_t *marks, const Unseen *hidden, uint8_t *alpha)
 PROMISE(
@@ -912,12 +912,13 @@ PROMISE(
 )
 {
 	const int columns = MARK_WORDS(r.w), rows = MARK_WORDS(r.h), words = MARK_WORDS(w);
+	uint16_t clear[MARK_WORDS(MOST_SAMPLES)];
 	int saved = 0;
 	(void) part_start(r, w, h);
 	(void) macroblocks(r.w, r.h);
 	for (int y = 0; y < r.h; y++)
 	LOOP(
-		writes(y, saved, whole(alpha))
+		writes(y, saved, whole(alpha), whole(clear))
 		keeps(y >= 0 && y <= r.h && saved >= 0 && saved <= y << 13)
 		lessens(r.h - y)
 	)
@@ -928,7 +929,7 @@ PROMISE(
 		uint8_t *const out = alpha + line_start(y, r.h, r.w);
 		for (int x = 0; x < r.w; x += 16)
 		LOOP(
-			writes(x, saved, whole(alpha))
+			writes(x, saved, whole(alpha), whole(clear))
 			keeps(x >= 0 && x % 16 == 0 && x < r.w + 16 && saved >= entered(saved) && saved <= entered(saved) + x)
 			lessens(r.w + 16 - x)
 		)
@@ -942,7 +943,15 @@ PROMISE(
 			const unsigned opaque = visible_alpha(n < 16 ? four : out + x, n < 16 ? last : src + x, squares);
 			if (n < 16)
 				memcpy(out + x, four, n & 15);
-			if (marks_from(row, r.x + x) & ((1u << n) - 1) & ~opaque)
+			const unsigned inside = (1u << n) - 1;
+			if (marks_from(row, r.x + x) & inside & ~opaque)
+				return -1;
+			/* A transparent group gets the mean color of the pixels it
+			 * touches. Hiding some of them could change that mean. */
+			const unsigned pairs = ~(opaque | opaque >> 1) & inside & 0x5555;
+			if (!(y & 1))
+				clear[x >> 4] = pairs;
+			if (((y & 1) || y + 1 == r.h) && (pairs & clear[x >> 4]))
 				return -1;
 			/* Four bits for each square */
 			const unsigned wide = (squares & 1) | (squares & 2) << 3 | (squares & 4) << 6 | (squares & 8) << 9;
@@ -1612,7 +1621,7 @@ PROMISE(
 
 /* What the first frame decides. Returns an HTTP status, or 0. */
 static int
-begin(Movie *m, const Image *img, int marked)
+begin(Movie *m, const Image *img)
 {
 	const int w = m->width, h = m->height;
 	const uint32_t size = picture_size(w, h);
@@ -1627,7 +1636,7 @@ begin(Movie *m, const Image *img, int marked)
 		if (!m->codes || (!m->brief && !m->remembers))
 			return 413;
 	}
-	else if (marked && !m->careful) {
+	else if (!m->careful) {
 		m->hidden = calloc(sizeof(Unseen) * macroblocks(w, h), 1);
 		m->hides = m->hidden != NULL;
 	}
@@ -1669,7 +1678,7 @@ movie_remember(Movie *m, const Image *img)
 
 /* Prepare for one more frame. */
 static int
-prepare_frame(Movie *m, const Image *img, int marked, unsigned left)
+prepare_frame(Movie *m, const Image *img, unsigned left)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && (img->frame == NULL || FRAME(img)))
 	writes(whole(m), heap)
@@ -1689,7 +1698,7 @@ PROMISE(
 	else if (m->frames == MOST_FRAMES)
 		status = 413;
 	else if (!m->begun)
-		status = begin(m, img, marked);
+		status = begin(m, img);
 	m->profile = img->profile.size ? chunk_size(img->profile.size) : 0;
 	check_movie(m);
 	return status;
@@ -1727,34 +1736,110 @@ PROMISE(
 	words_as_bytes(r.h, r.w);
 }
 
+/* WebP offsets are even. A frame with losses needs whole pairs at its
+ * other edges too. A group of 2 x 2 pixels lends its color to one more
+ * pixel on each side, so include the adjacent pairs when needed. */
+#define EVEN_PART(r, width_, height_) (PART_OF(r, width_, height_) && (r).x % 2 == 0 && (r).y % 2 == 0)
+static Rect
+whole_pairs(Rect r, int w, int h, int reach)
+PROMISE(
+	needs(VP8L_SIDES(w, h) && PART_OF(r, w, h) && reach >= 0 && reach <= 4)
+	writes()
+	gives(EVEN_PART(returned, w, h))
+)
+{
+	const int x = larger(0, r.x - reach) & ~1, y = larger(0, r.y - reach) & ~1;
+	const int right = (r.x + r.w + reach + 1) & ~1, bottom = (r.y + r.h + reach + 1) & ~1;
+	return (Rect) { x, y, between(1, right - x, w - x), between(1, bottom - y, h - y) };
+}
+
+/* At a cut, the decoder repeats the last color instead of taking the one
+ * across the cut. Is there a difference, even at a corner? Columns here
+ * are bytes: one per color in a plane, eight per pair of BGRA pixels. */
+static int
+cuts_color(const uint8_t *p, int stride, int w, int h, Rect r, int pixels)
+PROMISE(
+	needs(w >= 1 && w <= stride && stride <= 1 << 15 && h >= 1 && h <= MOST_SAMPLES && PART_OF(r, w, h))
+	needs(PRODUCT(h - 1, stride) <= 1 << 28 && object(p, PRODUCT(h - 1, stride) + w))
+	writes()
+)
+{
+	const int dx = pixels ? 8 : 1, dy = pixels ? 2 : 1, right = r.x + r.w, bottom = r.y + r.h;
+	if (!r.x && !r.y && right == w && bottom == h)
+		return 0;
+	/* There can be half a pair at the end of a side. */
+	if (r.w < dx || r.h < dy || (r.x && r.x < dx) || (r.y && r.y < dy) ||
+		(right < w && w - right < dx) || (bottom < h && h - bottom < dy))
+		return 1;
+	for (int i = 0; i < dy; i++)
+	COUNTS(i, dy)
+	{
+		if (r.y && memcmp(p + row_offset(r.y - dy + i, h, stride) + r.x, p + row_offset(r.y + i, h, stride) + r.x, r.w))
+			return 1;
+		if (bottom < h && memcmp(p + row_offset(bottom - dy + i, h, stride) + r.x, p + row_offset(bottom + i, h, stride) + r.x, r.w))
+			return 1;
+	}
+	if (r.x || right < w) {
+		const int end = bottom < h ? bottom + dy : h;
+		for (int y = r.y ? r.y - dy : 0; y < end; y++)
+		COUNTS(y, end)
+		{
+			const uint8_t *const row = p + row_offset(y, h, stride);
+			if ((r.x && memcmp(row + r.x - dx, row + r.x, dx)) || (right < w && memcmp(row + right - dx, row + right, dx)))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/* Give the decoder the real neighbors, but leave the outermost pixels
+ * on the screen. The mask paints whole 4 x 4 squares, starting at x,y. */
+static Rect
+with_border(Rect r, int w, int h)
+PROMISE(
+	needs(VP8L_SIDES(w, h) && EVEN_PART(r, w, h))
+	writes()
+	gives(EVEN_PART(returned, w, h))
+)
+{
+	const int x = larger(0, r.x - 4), y = larger(0, r.y - 4);
+	const int width = ((r.x + r.w - x + 3) & ~3) + 2, height = ((r.y + r.h - y + 3) & ~3) + 2;
+	return (Rect) { x, y, between(1, width, w - x), between(1, height, h - y) };
+}
+
 /* Find what a lossy frame can and should keep of the screen. m->hidden then
  * has the squares which didn't change. If some pixels are transparent,
  * m->visible has the alpha of the frame. */
 enum { KEEPS_NOTHING, KEEPS_HIDDEN, KEEPS_VISIBLE };
 static int
-keep_unchanged(Movie *m, const uint8_t *frame, Rect r, const uint16_t *marks)
+keep_unchanged(Movie *m, const Image *img, Rect r, Rect changed, const uint16_t *marks, int reach, int border)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && ONE_OR_NONE(m->shows) && object(m->hidden, MASK_SIZE(m)))
 	needs(growing(m->visible, m->shows, VISIBLE_SIZE(m)))
-	needs(CANVAS(frame, m->width, m->height) && PART_OF(r, m->width, m->height))
-	needs(MARKED(marks, m->width, m->height))
+	needs(object(img, sizeof(Image)) && CANVAS(img->frame, m->width, m->height) && PART_OF(r, m->width, m->height))
+	needs(CHANGE_MAP(marks, m->width, m->height, changed, reach))
 	writes(whole(m->hidden), pointer(m->visible), m->shows, heap; IF_ANY(m->visible))
 	gives(ONE_OR_NONE(m->shows) && returned >= KEEPS_NOTHING && returned <= KEEPS_VISIBLE && (returned != KEEPS_VISIBLE || m->shows))
 	gives(renewed(m->visible, m->shows, VISIBLE_SIZE(m)))
 )
 {
 	const int w = m->width, h = m->height, all = macroblocks(r.w, r.h);
+	const uint8_t *const frame = img->frame;
 	fewer_macroblocks(r.w, r.h, w, h);
 	smaller_part(r, w, h);
-	if (unseen_marks(marks, w, h, r, m->hidden) >= LEAST_HIDDEN / 16) {
+	if (unseen_marks(marks, w, h, r, changed, reach, m->hidden) >= LEAST_HIDDEN / 16 || border) {
 		if (is_opaque(frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h))
 			return KEEPS_HIDDEN;
-		if (!m->shows) {
-			m->visible = malloc(product(h, w));
-			m->shows = m->visible != NULL;
+		/* A smaller GIF may have partial alpha. A neighbor lending it a
+		 * different color needs a replacement, not a second coat of it. */
+		if (marks && !img->resized && !border) {
+			if (!m->shows) {
+				m->visible = malloc(product(h, w));
+				m->shows = m->visible != NULL;
+			}
+			if (m->shows && find_visible((const uint32_t *) frame, w, h, r, marks, m->hidden, m->visible) >= LEAST_HIDDEN)
+				return KEEPS_VISIBLE;
 		}
-		if (m->shows && find_visible((const uint32_t *) frame, w, h, r, marks, m->hidden, m->visible) >= LEAST_HIDDEN)
-			return KEEPS_VISIBLE;
 	}
 	memset(m->hidden, 0, sizeof(Unseen) * all);
 	return KEEPS_NOTHING;
@@ -1821,16 +1906,44 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)))
 	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
-	writes(whole(m), p->q.blend, p->q.same, p->from, p->hides, heap)
+	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, heap)
 	gives(STARTED(m, img) && PICKED(m, p))
 )
 {
 	const int w = img->width, h = img->height, first = !m->frames;
-	const Rect r = p->q.rect;
+	const Rect changed = p->q.rect;
+	Rect r = changed;
 	open_movie(m);
 	exchanged(w, h);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
+	if (m->config.lossless) {
+		/* WebP stores offsets in units of two pixels. */
+		r = (Rect) { r.x & ~1, r.y & ~1, r.w + (r.x & 1), r.h + (r.y & 1) };
+	}
+	else {
+		int reach = 2;
+		r = whole_pairs(changed, w, h, reach);
+		/* Groups without any visible pixel get their color from the
+		 * next groups, so a change can reach one pair farther. */
+		if ((r.w < w || r.h < h || marks) && !is_opaque(img->frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h)) {
+			reach = 4;
+			r = whole_pairs(changed, w, h, reach);
+		}
+		(void) part_start((Rect) { 0, 0, w, h }, w, h);
+		const Rect bytes = { 4 * r.x, r.y, 4 * r.w, r.h };
+		const int border = !first && cuts_color(img->frame, 4 * w, 4 * w, h, bytes, 1);
+		if (border)
+			r = with_border(r, w, h);
+		if (!first && m->hides && (marks || border)) {
+			const int kept = keep_unchanged(m, img, r, changed, marks, reach, border);
+			p->hides = kept != KEEPS_NOTHING;
+			p->from = kept == KEEPS_VISIBLE ? VISIBLE_ONLY : ALL_PIXELS;
+		}
+		if (border && !p->hides)
+			r = (Rect) { 0, 0, w, h };
+	}
+	p->q.rect = r;
 	/* The canvas is transparent around the first frame. Some programs only
 	 * see that if the file says so. */
 	if (first && (r.w < w || r.h < h))
@@ -1838,11 +1951,6 @@ PROMISE(
 	else if (!first && m->config.lossless) {
 		if (m->remembers && blend_delta((const uint32_t *) img->frame, m->before, w, h, r, img->resized))
 			p->from = DIFFERENCE;
-	}
-	else if (!first && marks && m->hides) {
-		const int kept = keep_unchanged(m, img->frame, r, marks);
-		p->hides = kept != KEEPS_NOTHING;
-		p->from = kept == KEEPS_VISIBLE ? VISIBLE_ONLY : ALL_PIXELS;
 	}
 	p->q.blend = p->hides || p->from != ALL_PIXELS;
 	int stride;
@@ -1993,14 +2101,13 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 {
 	if (m->is_png)
 		return add_png(m, img, duration, r);
-	int status = prepare_frame(m, img, marks != NULL, left);
+	int status = prepare_frame(m, img, left);
 	if (status)
 		return status;
 	Picked p = unchanged(duration);
 	const int changed = !rect_empty(r);
 	if (changed) {
-		/* WebP stores offsets in units of two pixels. */
-		p.q.rect = (Rect) { r.x & ~1, r.y & ~1, r.w + (r.x & 1), r.h + (r.y & 1) };
+		p.q.rect = r;
 		pick_pixels(m, img, marks, &p);
 	}
 	/* A careful attempt can do without the memory of the encoders. */
@@ -2012,9 +2119,6 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 		optional_requests(0);
 	return status;
 }
-
-/* In promises: a rectangle that starts at even columns and rows */
-#define EVEN_PART(r, width_, height_) (PART_OF(r, width_, height_) && (r).x % 2 == 0 && (r).y % 2 == 0)
 
 /* Where such a rectangle begins in the brightness and in the colors */
 typedef struct {
@@ -2058,21 +2162,30 @@ static void
 pick_planes(Movie *m, const Image *img, const Vp8Planes *planes, const uint16_t *marks, Picked *p)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && object(p, sizeof(Picked)))
-	needs(STARTED(m, img) && EVEN_PART(p->q.rect, img->width, img->height))
+	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
 	needs(CANVAS_PLANES(planes, img->width, img->height))
 	needs(CANVAS_MARKS(marks, img->width, img->height))
-	writes(whole(m), p->q.blend, p->q.same, p->from, p->hides, heap)
-	gives(STARTED(m, img) && PICKED(m, p))
+	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, heap)
+	gives(STARTED(m, img) && PICKED(m, p) && EVEN_PART(p->q.rect, img->width, img->height))
 )
 {
 	const int w = img->width, h = img->height;
-	const Rect r = p->q.rect;
+	const Rect changed = p->q.rect;
 	open_movie(m);
+	Rect r = whole_pairs(changed, w, h, 0);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
+	const Rect colors = { r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2 };
+	const int across = (w + 1) / 2, down = (h + 1) / 2;
+	planes_facts(planes->stride, w, h);
+	const int border = m->frames && (cuts_color(planes->u, planes->stride / 2, across, down, colors, 0) ||
+		cuts_color(planes->v, planes->stride / 2, across, down, colors, 0));
+	if (border)
+		r = m->hides ? with_border(r, w, h) : (Rect) { 0, 0, w, h };
+	p->q.rect = r;
 	fewer_macroblocks(r.w, r.h, w, h);
 	(void) macroblocks(r.w, r.h);
-	if (m->hides && m->frames && unseen_marks(marks, w, h, r, m->hidden) >= LEAST_HIDDEN / 16)
+	if (m->hides && m->frames && (unseen_marks(marks, w, h, r, changed, 0, m->hidden) >= LEAST_HIDDEN / 16 || border))
 		p->hides = 1;
 	else if (m->hides)
 		memset(m->hidden, 0, sizeof(Unseen) * macroblocks(r.w, r.h));
@@ -2128,15 +2241,12 @@ PROMISE(
 int
 movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp8Planes *planes, const uint16_t *marks, unsigned left)
 {
-	const int w = img->width, h = img->height;
-	int status = prepare_frame(m, img, 1, left);
+	int status = prepare_frame(m, img, left);
 	if (status)
 		return status;
 	Picked p = unchanged(duration);
 	if (!rect_empty(r)) {
-		/* Whole pairs, because they share their colors */
-		const int x = r.x & ~1, y = r.y & ~1;
-		p.q.rect = (Rect) { x, y, between(1, (r.x + r.w - x + 1) & ~1, w - x), between(1, (r.y + r.h - y + 1) & ~1, h - y) };
+		p.q.rect = r;
 		pick_planes(m, img, planes, marks, &p);
 	}
 	status = add_planes(m, img, planes, &p);
