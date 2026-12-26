@@ -1330,9 +1330,30 @@ badges(void)
 	same_picture(split, plain);
 }
 
+/* After the turn, the triangle covers x = 20 to 30. Turning the box
+ * around the original triangle would give x = 10 to 30 instead. */
+static void
+clipped_triangles(void)
+{
+	static const char *const effects[] = {
+		"", "opacity='.5'", "style='isolation:isolate'", "style='mix-blend-mode:multiply'",
+		"clip-path='url(#b)'", "mask='url(#m)'", "filter='url(#f)'",
+	};
+	for (size_t i = 0; i < sizeof(effects) / sizeof(effects[0]); i++) {
+		char group[420], relative[580], absolute[580];
+		snprintf(group, sizeof(group), "<clipPath id='b'><rect " EVERY "/></clipPath>"
+			"<mask id='m'><rect " EVERY " fill='white'/></mask><filter id='f'><feOffset/></filter>"
+			"<g clip-path='url(#a)'><g transform='matrix(1 1 -1 1 20 5)' %s><path d='M0 0H10V10Z'/></g></g>", effects[i]);
+		snprintf(relative, sizeof(relative), "<clipPath id='a' clipPathUnits='objectBoundingBox'><rect width='.5' height='1'/></clipPath>%s", group);
+		snprintf(absolute, sizeof(absolute), "<clipPath id='a'><rect x='20' y='5' width='5' height='20'/></clipPath>%s", group);
+		same_picture(relative, absolute);
+	}
+}
+
 static void
 files(void)
 {
+	clipped_triangles();
 	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
 		Drawing g = draw_content(known[i].content);
 		if (!g.pixels || differs(g.pixels[known[i].y * EDGE + known[i].x], known[i].color, known[i].most))

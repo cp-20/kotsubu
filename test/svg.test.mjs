@@ -138,6 +138,17 @@ test("SVG metadata measures a box even when its pixels would exceed the canvas l
     assert.deepEqual([width, height], [2048, 1024]);
 });
 
+test("the size of an SVG without a viewBox follows the turned shape through effects", async () => {
+    for (const effect of ["", 'opacity=".5"', 'filter="opacity(.7)"']) {
+        const input = file(`<g transform="matrix(1 -1 1 1 5 20)" ${effect}><path d="M0 0H10V10Z"/></g>`, "");
+        for (const source of [input, (await vector(input)).data]) {
+            const info = await metadata(source), picture = await convert(source, { format: "png" });
+            assert.deepEqual([info.originalWidth, info.originalHeight], [25, 20], effect);
+            assert.deepEqual([picture.width, picture.height], [25, 20], effect);
+        }
+    }
+});
+
 test("moving a shared fill to the root keeps attribute values intact", async () => {
     const shapes = '<rect aria-label="3 > 2" width="32" height="16" fill="#ff0000"/><circle cx="64" cy="16" r="12" fill="#ff0000"/>';
     for (const label of ["A > B", "A &gt; B", "A > B > C", "A"]) {

@@ -72,6 +72,7 @@ typedef struct {
 typedef struct {
 	Canvas *canvas;             /* or NULL */
 	int clip;                   /* Only the areas of its shapes matter. */
+	int object_only;            /* No need to measure filters or markers. */
 	/* Boxes in the space that the matrix of the place leads to: around the
 	 * shapes themselves, and around everything that is painted */
 	Box object, drawn;

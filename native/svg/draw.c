@@ -319,7 +319,7 @@ void
 draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32_t number, const Place *place)
 {
 	if (!t->canvas) {
-		Target inner = { .object = nowhere, .drawn = nowhere };
+		Target inner = { .object_only = t->object_only, .object = nowhere, .drawn = nowhere };
 		draw_viewport(s, &inner, number, place);
 		const Box limits = move_box(around, box);
 		add_box(&t->object, &inner.object);
@@ -669,7 +669,7 @@ PROMISE(
 		box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };
 	}
 	add_box(&t->drawn, &box);
-	if (has_markers(here->style, shape) && !t->clip)
+	if (has_markers(here->style, shape) && !t->clip && !t->object_only)
 		draw_markers(s, t, o, here, object, width);
 }
 
@@ -824,7 +824,7 @@ PROMISE(
 	const uint32_t link = find_link(s, use);
 	const Node *n = node_at(d, link);
 	const Style *own = here->style;
-	Target size = { .object = nowhere, .drawn = nowhere };
+	Target size = { .object_only = 1, .object = nowhere, .drawn = nowhere };
 	/* Gradients and patterns can depend on the box around all of it. */
 	if (t->canvas && !t->clip && (own->all.fill.kind == PAINT_LINK || own->all.stroke.kind == PAINT_LINK) && has_contexts(s)) {
 		Place alone = *here;
@@ -994,6 +994,12 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	const Node *n = node_at(s->document, number);
 	const uint32_t clip = node_at(s->document, style->clip)->kind == E_CLIP_PATH ? style->clip : 0;
 	const int filtered = !t->clip && style->filter.length;
+	/* Measure the shapes in the requested coordinates. Turning a box
+	 * around them can make it too large. Only filters need a local box. */
+	if (!t->canvas && (!filtered || t->object_only)) {
+		draw_content(s, t, number, here);
+		return;
+	}
 	Place place = *here;
 	double opacity = t->clip ? 1 : style->opacity;
 	if (t->canvas && opacity == 0)
@@ -1020,10 +1026,17 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	}
 	const Box *drawn = filter.count ? &filter.region : &size.drawn;
 	if (!t->canvas) {
-		const Box object = move_box(&here->matrix, &size.object), all = move_box(&here->matrix, drawn);
-		add_box(&t->object, &object);
+		const Box all = move_box(&here->matrix, drawn);
 		add_box(&t->drawn, &all);
 		close_filter(&filter);
+		if (here->matrix.b || here->matrix.c) {
+			/* This pass ignores filters, also inside other filters. */
+			size = (Target) { .object_only = 1, .object = nowhere, .drawn = nowhere };
+			draw_content(s, &size, number, here);
+		} else {
+			size.object = move_box(&here->matrix, &size.object);
+		}
+		add_box(&t->object, &size.object);
 		return;
 	}
 	const Box moved = move_box(&place.matrix, drawn);

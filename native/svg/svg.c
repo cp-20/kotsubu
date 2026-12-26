@@ -148,7 +148,7 @@ PROMISE(
 	const int opened = !(measured || needed & DRAW_PIXELS) || open_pictures(&s->pictures, d, &s->work);
 	g->status = 413;
 	if (opened && measured) {
-		Target size = { .object = nowhere, .drawn = nowhere };
+		Target size = { .object_only = 1, .object = nowhere, .drawn = nowhere };
 		draw_all(s, &size, root, &place);
 		if (size.object.right > 0 && size.object.bottom > 0) {
 			w = size.object.right;
