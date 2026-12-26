@@ -9,9 +9,11 @@ export EMCC_CORES=1 BINARYEN_CORES=1
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Encode single pictures with the settings for a single key frame, and free
-# the encoder before the file is written. Read the display matrix of sequences.
+# the encoder before the file is written. Read the display matrix of sequences
+# and resize alpha planes that have dimensions of their own.
 cp "$root"/avif/src/{codec_aom,read}.c "$tmp/"
 patch -s -f -F 0 "$tmp/codec_aom.c" < "$here/complete/avif-memory.patch"
+patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-alpha.patch"
 patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-track.patch"
 emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -L"$prefix/lib" \
     -I"$root/avif/include" -DAVIF_CODEC_AOM=1 -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 \

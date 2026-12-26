@@ -81,6 +81,33 @@ async function premultiplied(random, codec, bits) {
         kind: `${format} with premultiplied alpha, ${bits} bits, orientation ${orientation}` };
 }
 
+// The alpha image has its own dimensions (HEIF, 6.9.1). Constant regions
+// survive both enlargement and reduction. The two tiles have different levels.
+async function scaledAlpha(random, bits) {
+    const tiled = bits === 12, w = tiled ? 64 : 2 * random.between(16, 38), h = tiled ? 32 : 2 * random.between(12, 35);
+    const top = 2 ** bits - 1;
+    const info = { layout: bits === 8 ? "gray" : `gray${bits}le`, wide: true, matrix: 1, quality: 0 };
+    const picture = await item(random, "av01", w, h, info, random.noise(3 * w * h));
+    const items = [{ type: "av01", data: picture.data, properties: [size(w, h), depth(1, bits), picture.decoder, colors(1, 13, 1, true)] }];
+    const [width, height] = bits === 8 ? [w / 2, h / 2] : [2 * w, 2 * h], across = tiled ? width / 2 : width;
+    const opacity = [];
+    if (tiled) items.push({ type: "grid", data: grid(1, 2, width, height), properties: [size(width, height), depth(1, bits), alpha],
+        uses: { dimg: [3, 4], auxl: [1] }, hidden: true });
+    for (const value of tiled ? [43, 201] : [117]) {
+        const mask = await item(random, "av01", across, height, info, Buffer.alloc(3 * across * height, value));
+        const properties = [size(across, height), depth(1, bits), mask.decoder];
+        if (!tiled) properties.push(alpha);
+        items.push({ type: "av01", data: mask.data, properties, uses: tiled ? {} : { auxl: [1] }, hidden: true });
+        opacity.push(mask.planes[0] * 255 / top);
+    }
+    const known = many(w * h, i => {
+        const a = opacity[tiled && i % w >= w / 2 ? 1 : 0], c = a * picture.planes[i] / top;
+        return [c, c, c, a];
+    });
+    return { file: heif(items, "avif"), format: "avif", w, h, known, most: inexact,
+        kind: `AVIF with ${width} × ${height} alpha, ${bits} bits` };
+}
+
 // Cut the last pixel from each row of a 4:2:2 picture. A half turn then puts
 // the only pixel of the last pair at the start, by itself.
 async function oddWidth(random, bits) {
@@ -216,6 +243,7 @@ async function results(count) {
     console.log(`${count} AVIF results, ${moving.length} of them animations`);
 }
 
+await compare("AVIF files with resized alpha", await each([8, 10, 12], bits => scaledAlpha(ownChance(seed, bits), bits)), { libheif });
 await compare("rotated 4:2:2 pictures", await each([8, 10, 12], bits => oddWidth(ownChance(seed, bits), bits)));
 for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
     await compare(`${codec} files with premultiplied alpha`, await each([8, 10, 12], bits => premultiplied(ownChance(seed, bits), codec, bits)));
