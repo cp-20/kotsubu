@@ -305,6 +305,11 @@ like the reader:
   writer relies on that.
 - Only the steps of the programs can change their numbers. The prover refuses a
   function of the reader that does.
+- Each call of the reader takes exactly one image through all of these programs, and
+  gives its time. It only fails if the file is damaged, if there isn't enough
+  memory, or if a canvas has to be of another kind. A scan of the file goes on
+  until its end, and only refuses a file that is damaged, too large or without an
+  image.
 
 The programs exist in Lean and in C. That both are the same can be seen by
 reading them side by side, and tests compare everything that they know after

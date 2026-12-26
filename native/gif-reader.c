@@ -910,6 +910,7 @@ PROMISE(
 	gives(WALK_FILE(data, size))
 	gives(GIF_HEADER(g, g->header))
 	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST)))
+	gives(returned || WALK_LOST || WALK_EMPTY || g->header.pixels != 0)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
 	gives(WALK_LOST || (WALK_SAME && (returned ? REFUSED(g, data, size) : walk.status == WALK_IMAGE && walk.at == walk.image.data && WALK_USUAL(walk.control) &&
 		SAME_HEADER(g->header) && whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))))
@@ -984,23 +985,26 @@ PROMISE(
 	return 0;
 }
 
+/* What read_indices() promises. faults.c has a wrong one. */
+#define READS_INDICES PROMISE( \
+	needs(GIF(g) && GIF_STATE(g) && size >= 0 && size <= GIF_LARGEST && object(data, size)) \
+	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size)) \
+	gives(WALK_FILE(data, size)) \
+	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), LZW_VARIABLES, whole(&walk), SEEN_INDEX) \
+	gives(returned || ANY_ENTRY) \
+	gives(returned || !FOLLOWED(g) || (HAS_COLOR(g) && FEW_BITS(g))) \
+	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST))) \
+	gives(GIF_STATE(g)) \
+	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST) \
+	gives(WALK_LOST || (returned ? WALK_SAME && REFUSED(g, data, size) : g->written == g->header.pixels && walk.images == before(walk.images) + 1 && \
+		SAME_HEADER(g->header) && walk.table == before(walk.table) && walk.colors == before(walk.colors) && GIF_NEXT(g, data, size))) \
+	gives(returned || WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA))) \
+)
+
 /* Read the next frame without its place on the canvas. */
 static int
 read_indices(Gif *g, const uint8_t *data, int size)
-PROMISE(
-	needs(GIF(g) && GIF_STATE(g) && size >= 0 && size <= GIF_LARGEST && object(data, size))
-	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size))
-	gives(WALK_FILE(data, size))
-	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), LZW_VARIABLES, whole(&walk), seen.from, seen.color, seen.entry)
-	gives(returned || ANY_ENTRY)
-	gives(returned || !FOLLOWED(g) || (HAS_COLOR(g) && FEW_BITS(g)))
-	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST)))
-	gives(GIF_STATE(g))
-	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
-	gives(WALK_LOST || (returned ? WALK_SAME && REFUSED(g, data, size) : g->written == g->header.pixels && walk.images == before(walk.images) + 1 &&
-		SAME_HEADER(g->header) && walk.table == before(walk.table) && walk.colors == before(walk.colors) && GIF_NEXT(g, data, size)))
-	gives(returned || WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))
-)
+READS_INDICES
 {
 	const int status = read_header(g, data, size);
 	g->written = 0;
@@ -1424,6 +1428,7 @@ PROMISE(
 	GIF_NEEDS(g)
 	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && g->pixels == GIF_VIDEO)
 	writes(spot.here)
+	gives(returned == 0 || returned == 413 || returned == GIF_OTHER)
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap, whole(palette), spot.now, spot.kept)
 	GIF_GIVES(g)
@@ -1477,6 +1482,7 @@ PROMISE(
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette), spot.now, spot.kept, spot.here)
 	GIF_GIVES(g)
+	gives(returned == 0 || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO))
 	gives(returned || (NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && (!FOLLOWED(g) || CAN_DRAW(g, last))))
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
 	frees(g->canvas, g->saved)
@@ -1613,20 +1619,26 @@ PROMISE(
 		mark_all(g);
 }
 
+/* What draw_next_frame() promises. faults.c has a wrong one. */
+#define DRAWS_FRAME PROMISE( \
+	GIF_NEEDS(g) \
+	needs(g->canvas_room && GIF_RECT(last, g->width, g->height) && object(frame, sizeof(GifFrame)) && NO_COLOR(g->header.control.transparent)) \
+	needs(NEXT_TO_DRAW && (WALK_LOST || SAME_HEADER(g->header))) \
+	needs(!FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels)) \
+	writes(whole(&seen), whole(&spot)) \
+	GIF_GIVES(g) \
+	gives(returned == 0 || returned == 413) \
+	gives(returned || (ALL_DRAWN && seen.read == before(seen.read) && GIF_TIMED(frame))) \
+	gives(returned || !FOLLOWED(g) || (HAS_SCREEN(g, g->header.rect) && CHANGE_MARKED(g, frame->changed))) \
+	writes(g->disposal, g->empty, g->stale, g->saved_room, pointer(g->saved), heap, *frame) \
+	writes(whole(g->canvas), whole(g->line), whole(g->marks); g->saved != NULL: whole(g->saved)) \
+	gives(returned || IN_CANVAS(frame->changed, g->width, g->height)) \
+)
+
 /* Draw the frame whose indices are there, after the one with this rectangle. */
 static int
 draw_next_frame(Gif *g, Rect last, GifFrame *frame)
-PROMISE(
-	GIF_NEEDS(g)
-	needs(g->canvas_room && GIF_RECT(last, g->width, g->height) && object(frame, sizeof(GifFrame)) && NO_COLOR(g->header.control.transparent))
-	needs(!FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels && SAME_HEADER(g->header)))
-	writes(whole(&seen), whole(&spot))
-	GIF_GIVES(g)
-	gives(returned || !FOLLOWED(g) || (HAS_SCREEN(g, g->header.rect) && CHANGE_MARKED(g, frame->changed)))
-	writes(g->disposal, g->empty, g->stale, g->saved_room, pointer(g->saved), heap, *frame)
-	writes(whole(g->canvas), whole(g->line), whole(g->marks); g->saved != NULL: whole(g->saved))
-	gives(returned || IN_CANVAS(frame->changed, g->width, g->height))
-)
+DRAWS_FRAME
 {
 	const Rect r = g->header.rect, all = g->disposal > KEEP ? rect_join(r, last) : r;
 	const Control control = g->header.control;
@@ -1663,13 +1675,15 @@ read_next_frame(Gif *g, const uint8_t *data, int size, Rect last)
 PROMISE(
 	GIF_NEEDS(g)
 	needs(size >= 0 && size <= GIF_LARGEST && object(data, size) && IN_CANVAS(last, g->width, g->height))
-	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size) && HAS_WORDS(g) && (!FOLLOWED(g) || HAS_SCREEN(g, last)))
-	writes(whole(&walk), whole(&spot), seen.from, seen.color, seen.entry)
+	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size) && HAS_WORDS(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, last)))
+	writes(whole(&walk), whole(&spot), SEEN_INDEX)
 	gives(WALK_FILE(data, size))
 	GIF_GIVES(g)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
 	gives(returned || (GIF_NEXT(g, data, size) && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g)))
-	gives(returned || !FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels && SAME_HEADER(g->header)))
+	gives(!returned || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || GIF_FAILS(g, data, size))
+	gives(returned || (GIF_ONE_MORE && NEXT_TO_DRAW && (WALK_LOST || SAME_HEADER(g->header))))
+	gives(returned || !FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels))
 	writes(g->header, g->written, g->position, whole(g->indices), LZW_VARIABLES)
 	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette))
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
