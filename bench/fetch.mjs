@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
-import { folder, groups, pictures } from "./pictures.mjs";
+import { folder, pictures } from "./pictures.mjs";
 import { scope } from "./settings.mjs";
 
 const right = (p, data) => createHash("sha256").update(data).digest("hex") === p.sha256;
@@ -29,7 +29,7 @@ async function get(p) {
     writeFileSync(file, data);
 }
 
-const { takes } = scope(), chosen = groups.flatMap(g => pictures.filter(p => p.group === g.id).filter((_, i) => takes(i)));
+const { chosen } = scope();
 const downloads = pictures.filter(p => !p.from && chosen.some(c => c === p || c.from === p.file)), made = chosen.filter(p => p.from);
 for (const queue of [downloads, made])
     await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await get(queue.shift()); }));

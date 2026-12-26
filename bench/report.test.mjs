@@ -6,12 +6,20 @@ import { Window } from "happy-dom";
 import { overview } from "./overview.mjs";
 import { groups, pictures } from "./pictures.mjs";
 import { fit, median, prepare, quantile, render, sentences } from "./report.mjs";
-import { settings } from "./settings.mjs";
+import { scope, settings } from "./settings.mjs";
 import { stageOf } from "./stages.mjs";
 import { swarm, ticks } from "./swarm.mjs";
 
 const json = name => existsSync(new URL(name, import.meta.url)) ? JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8")) : undefined;
 const run = json("results/reference.json"), data = prepare(run, json("results/cloud.json"), json("results/stages.json"));
+
+test("a partial benchmark starts at the first picture of each group", () => {
+    assert.deepEqual(scope(["--smoke"]).chosen, groups.map(g => pictures.find(p => p.group === g.id)));
+    assert.deepEqual(scope(["--every=8"]).chosen, groups.flatMap(g =>
+        pictures.filter(p => p.group === g.id).filter((_, i) => i % 8 === 0)));
+    assert.deepEqual(scope([]).chosen, pictures);
+    assert.throws(() => scope(["--every=0"]), /positive/);
+});
 
 test("the reference has all pictures, and the published files show it", () => {
     assert(run.complete);

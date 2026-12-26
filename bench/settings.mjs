@@ -1,9 +1,12 @@
 import { resolve } from "node:path";
+import { groups, pictures } from "./pictures.mjs";
 
 /** Which pictures of each group a run takes, and where its results are */
 export function scope(args = process.argv) {
     const smoke = args.includes("--smoke"), every = Number(args.find(a => a.startsWith("--every="))?.slice(8) ?? 1);
-    return { complete: !smoke && every === 1, takes: i => smoke ? !i : i % every === 0, smoke,
+    if (!Number.isSafeInteger(every) || every < 1) throw new Error("--every needs a positive integer");
+    const chosen = groups.flatMap(g => pictures.filter(p => p.group === g.id).filter((_, i) => smoke ? i === 0 : i % every === 0));
+    return { complete: !smoke && every === 1, chosen, smoke,
         root: resolve("bench/local", smoke ? "smoke" : every > 1 ? "every" + every : "run") };
 }
 

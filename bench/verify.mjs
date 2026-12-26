@@ -12,10 +12,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
-import { folder, groups, pictures } from "./pictures.mjs";
+import { folder, groups } from "./pictures.mjs";
 import { scope, settings } from "./settings.mjs";
 
-const { root } = scope();
+const { root, chosen: pictures } = scope();
 const main = settings[0].id;
 
 /** The background that an SVG file asks for */
@@ -78,7 +78,10 @@ let checked = 0;
 for (const p of pictures) {
     const source = readFileSync(join(folder, p.file)), svg = p.file.endsWith(".svg"), least = svg && source.includes("<text") ? .3 : .8;
     let reference;
-    for (const row of rows.filter(r => r.id === p.id && r.setting === main && !r.error)) {
+    const measured = rows.filter(r => r.id === p.id && r.setting === main);
+    assert.deepEqual(measured.map(r => r.engine).sort(), Object.keys(run.engines).sort(), "Missing or repeated measurement for " + p.id);
+    for (const row of measured) {
+        if (row.error) continue;
         const data = readFileSync(join(root, "outputs", row.engine, main, p.id));
         assert.equal(createHash("sha256").update(data).digest("hex"), row.sha256);
         const result = await decode(data);

@@ -3,11 +3,11 @@
 // V8's profiler looks 10,000 times a second which function runs. The build writes their names into
 // raster.mjs.symbols, and a function belongs to the file in native/ that defines it. Writes
 // stages.json next to the other results, with the share of each stage.
-import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
+import { globSync, readFileSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector/promises";
 import { join } from "node:path";
 import { convert } from "kotsubu";
-import { folder, groups, pictures } from "./pictures.mjs";
+import { folder, groups } from "./pictures.mjs";
 import { scope, settings } from "./settings.mjs";
 
 const stages = [
@@ -33,14 +33,14 @@ export function stageOf(root = "native") {
 }
 
 if (import.meta.main) {
-    const { takes, root } = scope(), stage = stageOf(), result = {}, unknown = new Map(), { format, quality, width } = settings[0], session = new Session();
+    const { chosen, root } = scope(), stage = stageOf(), result = {}, unknown = new Map(), { format, quality, width } = settings[0], session = new Session();
     const names = readFileSync("build/wasm/raster.mjs.symbols", "utf8").trim().split("\n").map(line => line.replace(/^\d+:/, ""));
     let ours;
     session.connect();
     await session.post("Profiler.enable");
     await session.post("Profiler.setSamplingInterval", { interval: 100 });
     for (const { id, name } of groups) {
-        const files = pictures.filter(p => p.group === id).filter((_, i) => takes(i)).map(p => join(folder, p.file)).filter(existsSync).map(f => new Uint8Array(readFileSync(f)));
+        const files = chosen.filter(p => p.group === id).map(p => new Uint8Array(readFileSync(join(folder, p.file))));
         const run = data => convert(data, { format, quality, width, height: width }).catch(() => {}), time = { read: 0, reduce: 0, write: 0, rest: 0 };
         for (const data of files) {
             // The compiler of V8 only knows a loop after some time.

@@ -13,10 +13,10 @@ import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { bundle, compatibilityDate, worker } from "../scripts/workerd.mjs";
 import { memoryWorker } from "./heap.mjs";
-import { folder, groups, pictures } from "./pictures.mjs";
+import { folder, groups } from "./pictures.mjs";
 import { scope, settings } from "./settings.mjs";
 
-const { smoke, complete, takes, root } = scope();
+const { smoke, complete, chosen, root } = scope();
 const others = process.argv.slice(2).filter(a => !a.startsWith("--")).map(a => a.split(/=(.*)/));
 const read = file => readFileSync(file, "utf8"), json = file => JSON.parse(read(file));
 const version = name => json(`node_modules/${name}/package.json`).version;
@@ -68,7 +68,7 @@ async function send({ app, pid }, data, path) {
     return { cpu: (used(pid) - c) / 1e6, wall: performance.now() - t, body, response };
 }
 
-const heaps = [], chosen = groups.flatMap(g => pictures.filter(p => p.group === g.id).filter((_, i) => takes(i)));
+const heaps = [];
 const started = performance.now(), target = s => `${s.format}/${s.quality}/${s.width}/${s.width}`;
 for (const group of groups) {
     if (done.groups[group.id]) continue;
