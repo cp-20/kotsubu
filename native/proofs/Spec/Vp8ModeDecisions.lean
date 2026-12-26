@@ -123,4 +123,100 @@ theorem loaded (g : c.good) (h : Records data c b) (inside : c.bit ≤ 8 * data.
     have := t.1
     exact ⟨t, by omega⟩
 
+/-- With no bit behind the eight bits of the value, the decision
+    is still defined. Its normalization can consume up to seven zeroes. -/
+theorem no_more (p : Nat) (hp : p < 256) (g : c.good) :
+    let next := (bool data p c).2
+    Short data next (next.bit - c.bit) (wordBool p c.range (word data c 0)).2.2 := by
+  have key (v r : Nat) (good : (Coder.mk (c.bit + moves r) (r * 2 ^ moves r)
+      (v * 2 ^ moves r + bitsAt data c.bit (moves r))).good) :
+      Short data ⟨c.bit + moves r, r * 2 ^ moves r, v * 2 ^ moves r + bitsAt data c.bit (moves r)⟩
+        (moves r) ((2 * v + 1) * 2 ^ 55 * 2 ^ moves r % 2 ^ 64) := by
+    have lt := bitsAt_less data c.bit (moves r)
+    have eq : (v * 2 ^ moves r + bitsAt data c.bit (moves r)) / 2 ^ moves r = v := by
+      rw [Nat.add_comm, Nat.add_mul_div_right _ _ (Nat.two_pow_pos _), Nat.div_eq_of_lt lt, Nat.zero_add]
+    have sz : (2 * v + 1) * 2 ^ (55 + moves r) < 2 ^ 64 := by
+      have limit : v * 2 ^ moves r < r * 2 ^ moves r := Nat.lt_of_le_of_lt (Nat.le_add_right _ _) good.2.2
+      have high : r * 2 ^ moves r ≤ 255 := good.2.1
+      have bound := Nat.mul_le_mul_right (2 ^ moves r) (Nat.succ_le_of_lt (Nat.lt_of_mul_lt_mul_right limit))
+      rw [Nat.succ_mul] at bound
+      rw [Nat.add_comm 55, Nat.pow_add, ← Nat.mul_assoc, Nat.add_mul, Nat.one_mul, Nat.mul_assoc 2 v]
+      omega
+    refine ⟨Nat.le_add_left _ _, ?_, ?_⟩
+    · dsimp
+      rw [Nat.add_sub_cancel, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt lt]
+    · dsimp only
+      rw [eq, Nat.mul_assoc, ← Nat.pow_add, Nat.mod_eq_of_lt sz]
+  have good := bool_good data p c hp g
+  have marker : word data c 0 = (2 * c.value + 1) * 2 ^ 55 := by simp [word, bitsAt]
+  rw [marker]
+  by_cases one : split c.range p ≤ c.value
+  · have yes : split c.range p * 2 ^ 56 ≤ (2 * c.value + 1) * 2 ^ 55 := by omega
+    have sub : (2 * c.value + 1) * 2 ^ 55 - split c.range p * 2 ^ 56 =
+        (2 * (c.value - split c.range p) + 1) * 2 ^ 55 := by omega
+    simp only [bool, wordBool, one, yes, ite_true, sub, Nat.add_sub_cancel_left] at good ⊢
+    exact key _ _ good
+  · have no : ¬split c.range p * 2 ^ 56 ≤ (2 * c.value + 1) * 2 ^ 55 := by omega
+    simp only [bool, wordBool, one, no, ite_false, Nat.add_sub_cancel_left] at good ⊢
+    exact key _ _ good
+
+theorem normalized (p : Nat) (hp : p < 256) (g : c.good)
+    (full : Holds data c b) (enough : b.pos = data.size ∨ c.bit + 24 ≤ 8 * b.pos) :
+    let (one, next) := bool data p c
+    let (bit, last) := bufferedBool p b
+    bit = one ∧ Records data next last ∧
+      (last.pos < data.size ∨ next.bit ≤ 8 * data.size → Holds data next last) := by
+  obtain ⟨sz, lo, hi, r, w⟩ := full
+  have rn : 8 * b.pos - c.bit ≤ 55 := by omega
+  have endPos : c.bit + (8 * b.pos - c.bit) = 8 * b.pos := by omega
+  have ok := words data c p (8 * b.pos - c.bit) hp g rn
+  dsimp only at ok
+  rw [endPos] at ok
+  have over : 8 * b.pos < (bool data p c).2.bit →
+      Short data (bool data p c).2 ((bool data p c).2.bit - 8 * b.pos)
+        (wordBool p c.range (word data c (8 * b.pos - c.bit))).2.2 := by
+    intro far
+    by_cases zero : c.bit = 8 * b.pos
+    · rw [← zero, Nat.sub_self]
+      exact no_more p hp g
+    have last := last_bools data c p (8 * b.pos - c.bit) hp g (by omega) rn
+    dsimp only at last
+    rw [endPos] at last
+    exact (last (Nat.le_of_lt far)).1
+  have limits := Fast.advance data p c
+  simp only [bufferedBool, r, w]
+  generalize bool data p c = plain at ok limits over ⊢
+  generalize wordBool p c.range (word data c (8 * b.pos - c.bit)) = actual at ok over ⊢
+  obtain ⟨one, next⟩ := plain
+  obtain ⟨bit, range, value⟩ := actual
+  dsimp only at ok limits over ⊢
+  obtain ⟨rfl, rfl, same⟩ := ok
+  by_cases fits : next.bit ≤ 8 * b.pos
+  · have holds : Holds data next ⟨b.pos, next.range, value⟩ := ⟨sz, fits, by dsimp; omega, rfl, same fits⟩
+    exact ⟨rfl, Or.inl holds, fun _ => holds⟩
+  exact ⟨rfl, Or.inr ⟨sz, rfl, next.bit - 8 * b.pos, by omega, by omega, by dsimp; omega,
+    over (by omega)⟩, by omega⟩
+
+theorem checked_decision : CheckedDecision := by
+  intro d e p one b hp g recs read
+  have inside : (coderOf d).bit ≤ 8 * d.data.size := by
+    simp only [readBool, Decoder.complete, Plain.passed, decide_eq_true_eq] at read
+    exact read.1
+  obtain ⟨holds, enough⟩ := loaded g recs inside
+  have present := left d.data (coderOf d) (8 * (fill d.data b).pos - (coderOf d).bit)
+    (Nat.sub_le_iff_le_add.mpr (by rw [Nat.add_comm]; exact holds.2.2.1))
+  rw [← holds.2.2.2.2] at present
+  have notMissing : ((fill d.data b).value <<< 8) % 2 ^ 64 ≠ 0 := by rw [Nat.shiftLeft_eq]; omega
+  obtain ⟨same, good, bytes⟩ := bools d e p one hp g read
+  have result := normalized p hp g holds enough
+  rw [same] at result
+  simp only [checked, beq_eq_false_iff_ne.mpr notMissing]
+  generalize bufferedBool p (fill d.data b) = out at result ⊢
+  obtain ⟨bit, last⟩ := out
+  obtain ⟨rfl, recorded, follows⟩ := result
+  exact ⟨last, rfl, good, bytes, by rw [bytes]; exact recorded, by rw [bytes]; exact follows⟩
+
+/-- info: 'Kotsubu.Spec.Vp8.Places.Availability.checked_decision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms checked_decision
+
 end Kotsubu.Spec.Vp8.Places.Availability
