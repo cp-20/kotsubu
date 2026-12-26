@@ -35,7 +35,9 @@
 #define entered(...) __CPROVER_loop_entry(__VA_ARGS__)
 /* This many bytes, which don't overlap with those of another argument */
 #define object(p, size) __CPROVER_is_fresh(p, size)
-/* All bytes of the object that p points into, or this many from there on */
+/* All bytes of the object that p points into, or this many from there on. An array or a structure
+ * of the file itself can be in writes() with only its name. That is much less work for the solver,
+ * which would look for the object otherwise. */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
 /* In writes(): all bytes from p up to the end of its object. Those before p stay. */
@@ -89,7 +91,10 @@
  * function, and gives() can't say something about i, but about other numbers
  * from anything(). x can depend on these. */
 #ifdef CHOOSE
-#define choose(i, x) (i == (int) (x))
+/* Only for the numbers of this promise. prove.mjs defines CHOSEN_i as "~," for them. */
+#define choose(i, x) CHOICE(CHOSEN_##i (i == (int) (x)), 1, )
+#define CHOICE(...) CHOICE_(__VA_ARGS__)
+#define CHOICE_(a, b, ...) b
 #else
 /* prove.mjs reads here which number that is. */
 extern const int chosen_number;

@@ -49,6 +49,8 @@
 // - "choose" is for functions that look something up in a large table (see contracts.h).
 // - "known-bytes" is for facts about the bits of a file, which can be anything elsewhere (see jpeg-squares.h).
 // - "any-tables" is for functions that only pass on that the tables for codes are right (see jpeg-codes.h).
+// - "closed-tables" hides what the tables of zlib-reader.c contain: promises only have the names of such facts (see
+//   zlib-codes.h). "closed-input" hides the bytes that it reads (see zlib-says.h).
 // - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
 //   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
 //   apart. X stands for a condition that doesn't change during the function, and all parts of
@@ -91,7 +93,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Source, mentioned, plain, separated } from "./slice.mjs";
+import { Source, mentioned, places, plain, separated } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
@@ -114,7 +116,7 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables"];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input"];
 const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
@@ -312,7 +314,7 @@ class Unit {
             const found = (await unit.preprocessed()).functions.get(name);
             return found && `${resolve(found.file)} ${unit.means(name, found)}`;
         };
-        const extra = this.options(name), less = ["trusted", "formula", "choose", "any-tables"].some(x => x in extra), own = await place(this), key = `${own} ${name}`;
+        const extra = this.options(name), less = ["trusted", "formula", "choose", "any-tables", "closed-tables", "closed-input"].some(x => x in extra), own = await place(this), key = `${own} ${name}`;
         if (!views.has(key)) views.set(key, Promise.all([...new Set([this, ...units])].map(async unit => {
             const other = await place(unit);
             if (!other || own && other !== own) return [];
@@ -452,6 +454,31 @@ function failures(text) {
     return found.sort((a, b) => last(a) - last(b));
 }
 
+/** What is wrong with a proof with "closed-tables" or "closed-input". It must not read an array that a called function changes and that is only in
+ *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
+async function badlyClosed(unit, name, callees) {
+    const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
+    // A structure has its members: "said" and "said.bit" have something in common.
+    const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`)), found = [];
+    const changes = (source, f) => places(source.promise(f, "__CPROVER_assigns")), about = facts.facts();
+    if (!about.size) return "Nothing is closed in this file.";
+    if ("closed-input" in unit.options(name)) {
+        const changing = [name, ...callees].filter(f => [...changes(open, f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
+        if (changing.length) return `${changing.map(f => `${f}()`).join(", ")} can change the input`;
+    }
+    if (!("closed-tables" in unit.options(name))) return "";
+    const seen = places([closed.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => closed.promise(f, `__CPROVER_${c}`)).join(" "))].join(" "));
+    // The address of the reader says nothing about what it contains.
+    seen.delete("z");
+    for (const f of callees) {
+        const all = changes(open, f), listed = changes(closed, f);
+        for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
+        for (const [fact, what] of about)
+            if (seen.has(fact) && !listed.has(fact) && [...all].some(x => !["z", "said"].includes(x) && both(what, x))) found.push(`${f}() can change ${fact}`);
+    }
+    return found.join("\n");
+}
+
 /** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed,
  *  and "large" that it needs more memory. */
 async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
@@ -475,9 +502,13 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
+    const open = "closed-tables" in extra || "closed-input" in extra ? await badlyClosed(unit, name, callees) : "";
+    if (open) return result(false, open);
+
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
     // First harness() asks whether any result is of each kind that the promise tells apart, and then whether the function gets to such an end.
-    const macros = defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" "));
+    // choose() is only about the numbers in the own promise.
+    const macros = [...defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" ")), ..."choose" in extra ? unit.chosen.get(name).map(n => `-DCHOSEN_${n}=~,`) : []];
     const source = await unit.preprocessed(macros), ends = source.ends(name), call = `${name}(${given.map(p => p.name).join(", ")})`, reach = what => `__CPROVER_assert(0, "${what}")`;
     const lines = [...given.map(p => p.text), ...ends.length ? [`__typeof__(${call}) returned`, ...ends.map(e => `if (${e}) ${reach(some)}`), `returned = ${call}`, ...ends.map(e => `if (${e}) ${reach(end)}`)] : [call, reach(end)]];
     const harness = `void harness(void)\n{\n${lines.map(l => `\t${l};\n`).join("")}}\n`;
@@ -510,7 +541,10 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     // relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one. That happened for the first keeps() about the
     // table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
     const z3 = "z3" in extra || "products" in extra, flat = "flat-tables" in extra, tables = !("z3" in extra || "no-tables" in extra || flat) && ("tables" in extra || (await unit.preprocessed()).anything.some(n => mentions.has(n)));
-    const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : flat ? ["--arrays-uf-never"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    // The program that CBMC gets has the addresses of everything in a list of changes in an array. CBMC only follows the elements of arrays with up to 64.
+    // With more, each address could be any for it, and each change could hit every variable.
+    const long = [name, ...callees].some(f => source.written(f) > 60) ? ["--max-field-sensitivity-array-size", "256"] : [];
+    const command = ["cbmc", ...solver, ...long, ...tables ? ["--arrays-uf-always"] : flat ? ["--arrays-uf-never"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
     const lazy = z3 || tables || flat ? [] : ["--refine-arrays"];
