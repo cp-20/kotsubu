@@ -283,7 +283,7 @@ PROMISE(
 }
 
 /* Read rows behind the last one that is ready. Returns 0 if the data is damaged.
- * Proof: cases FOR_RAW */
+ * Proof: cases FOR_RAW; separate */
 static int
 more_ready(AlphaReader *a)
 PROMISE(

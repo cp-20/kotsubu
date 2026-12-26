@@ -63,7 +63,7 @@ typedef struct {
 
 /* Start with the data of a chunk. `again` is like for vp8l_open(). The status becomes 0, or 413 or 422 together with
  * NULL. The data has to stay until the end.
- * Proof: cases FOR_RAW */
+ * Proof: cases FOR_RAW; separate */
 AlphaReader *alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, uint32_t *again, int *status)
 PROMISE(
 	needs(size <= 1 << 28 && object(data, size) && object(again, sizeof(uint32_t)) && object(status, sizeof(int)))
