@@ -96,7 +96,7 @@ PROMISE(
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
-unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact)
+unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
 PROMISE(
 	needs(w >= 0 && w <= 1 << 26 && h >= 1 && h <= MOST_SAMPLES && stride >= 0 && stride <= 1 << 15)
 	needs(PRODUCT(h - 1, stride) <= 1 << 28 && object(bgra, PRODUCT(h - 1, stride) + 4 * w))
