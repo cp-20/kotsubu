@@ -4,11 +4,11 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-539 functions of Kotsubu use SIMD instructions.
+541 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 374 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 376 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 133 | The same |
 | [Only copies](#only-copies) | 17 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
@@ -24,7 +24,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | Functions | Formulas |
 | --- | --- |
 | [alpha-reader.c](../native/alpha-reader.c): `add_left`, `add_above`, `transpose`, `add_gradients` | `alpha_filter` |
-| [bmp.c](../native/bmp.c): `read_row` | `bmp_row` |
+| [bmp.c](../native/bmp.c): `paint_four`, `read_row` | `bmp_row` |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
@@ -39,7 +39,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
-| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `chained_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
+| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `chained_row`, `unfiltered_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `opaque_pixel`, `clear_pixel`, `narrow_pixels`, `clear_hidden`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `column_of_pairs`, `lanczos_pairs`, `lanczos_rows`, `note_changes`, `same_sixteen`, `add_source_rows` | `resize_finish`, `resize_areas`, `resize_half`, `resize_down`, `resize_add`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_widen`, `resize_reuse`, `resize_blocks`, `resize_columns`, `resize_place`, `resize_same` |
 | [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_add` |

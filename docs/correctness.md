@@ -16,6 +16,7 @@ could cause trouble, and tests cover the rest.
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
 | Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices. Tested for the other formats |
+| Does a reader put the right row in the right place? | [Proven for PNG](#rows), from the decompressed bytes to each pixel. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -299,11 +300,54 @@ side by side. [A test](../native/test/readers/lzw.mjs) compares everything that
 they know after each code. The proofs don't say that the reader finds the data
 of an image in its file, or that it puts rows and colors to the right places.
 
+## Rows
+
+**PNG.** The decompressed data of a PNG file has all rows one after the other.
+Each one begins with the number of its filter, and most filters refer to the row
+above. The reader gets this data in pieces of any size, so a row can be split
+anywhere. It keeps only a part of it, which it moves in its memory from time to
+time. It restores one or two rows at once, recognizes rows that are the same as
+the one above, and hands them on eight at a time. An interlaced picture has up
+to seven smaller ones inside, one after the other.
+
+It is proven that none of this can lose, repeat or mix up anything. Take any
+data for which [the definition](../native/proofs/Spec/PngPixels.lean) gives a
+picture, in any pieces. Once the reader says that it has all rows, exactly one
+of them has each pixel, and it was made from the filter, the bytes and the row
+above that the definition says. This is true for all sizes up to the limits, all
+kinds of pixels, with and without the resizer. The reader also never waits for
+data that it already has.
+
+Again there are two proofs with a program between them:
+
+- [Lean proves](../native/proofs/Spec/PngReading.lean) this for a program with
+  six steps: get bytes, move them, restore one or two rows, repeat a row, hand
+  rows on, and begin the next of the smaller pictures. They can come in any
+  order in which each one is allowed.
+- CBMC proves that [the reader](../native/png-reader.c) only takes [these
+  steps](../native/proofs/memory/png-rows.h), and only when they are allowed. It
+  follows one byte of the data and one byte of the pixels, which can be any. It
+  has to refuse [wrong versions](../native/proofs/memory/faults.c) that change
+  the first or the last byte they move, that lose one, or that move them one
+  place too far.
+
+That both mean the same steps can be seen by reading them side by side. Three
+things are not a part of this:
+
+- **The decompressor.** Only tests show that it gives the right bytes. The proof
+  just says that it leaves alone what it has given before.
+- **The arithmetic of a row.** The proofs [above](#arithmetic) cover it, in
+  selected sizes. This one says that it gets the right bytes, and that its result
+  stays where it belongs.
+- **The rest of the file**: its chunks, and what they say about colors, the
+  profile and the orientation. That is tested.
+
 ## Tests
 
-Except for the codes of GIF files, no proof says that the parsers and the
-entropy coders understand a file in the right way, and nothing here proves the
-libraries for AVIF and HEIC, the compilers and V8. These tests cover them:
+Except for the codes of GIF files and the rows of PNG files, no proof says that
+the parsers and the entropy coders understand a file in the right way, and
+nothing here proves the libraries for AVIF and HEIC, the compilers and V8. These
+tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other
