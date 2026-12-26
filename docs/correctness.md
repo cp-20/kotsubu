@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices, and for lossy WebP, from the bits to the levels of a macroblock. Tested for the other formats |
+| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices, and for lossy WebP, from the bytes of a frame to its modes and levels. Tested for the other formats |
 | Does a reader put the right row in the right place? | [Proven for PNG](#rows), from the decompressed bytes to each pixel. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -147,7 +147,7 @@ far away from them a result can be.
 | PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |
 | JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
 | Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors |
-| Lossy WebP, reading | The prediction of large blocks and of single small ones, the inverse transform of a block with some steps between levels, the filter for a single edge, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the second transform, all other steps, and the order of the blocks and edges in a macroblock |
+| Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the filter for a single edge, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the samples around small blocks, and the order of the edges in a macroblock |
 | Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
 | GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
 | Resizing | Averages of areas and of 2 × 2 pixels, sums with weights within the limits of the kernel, and each step of the sums of small blocks, with which a large reduction starts. With transparency, the mean color of what is visible. For opaque pixels, the averages that we looked at are at most 0.5001 away from the exact number, except that of 509 rows for 8 new ones, which is up to 1.85 away. Tests check the weights, how the blocks come together, and the last ones, which can have fewer pixels |
@@ -309,13 +309,21 @@ same places, and goes on with the same bit. It also knows the same about which
 blocks have levels, which is what the next macroblocks need. And it doesn't say
 that data is missing, which would make it refuse the file.
 
+That also holds for the way from one macroblock to the next, with or without
+levels, and from one row to the next: each row goes on in its partition where
+that stopped before, its first macroblock has no neighbour on the left, and
+nothing from the macroblock before is left in the changes of the next one. The
+first row has no neighbours above it, and begins where the header puts its
+partition.
+
 The reader looks at 16 bits at once, and tables tell it which level they stand
 for. Files with few data are read without tables. Again there is a small
 program in the middle, which reads one bool after the other:
 
 - [Lean proves](../native/proofs/Spec/Vp8Places.lean) that the program gives the
   levels of the definition, and that the 64 bits that the reader has at once
-  stand for the same state, however many of them are left.
+  stand for the same state, however many of them are left. [Another
+  proof](../native/proofs/Spec/Vp8LevelRows.lean) is about whole rows.
 - z3 proves on compiled code that a bool is that of the program, that the tables
   have the right answers for all probabilities, and that looking up a level
   gives the same as reading it bool by bool. These are the proofs from
@@ -325,12 +333,16 @@ program in the middle, which reads one bool after the other:
   program asks for, and the loops over levels and blocks do the same as [the
   program](../native/proofs/memory/vp8.h). These promises stand next to those
   about memory, in `VP8_MEANS()`.
+- This program is in C, and the one that Lean knows isn't. So [a
+  script](../native/proofs/memory/lean.mjs) translates it for Lean, from the
+  tree that CBMC makes of it, and Lean proves for [a
+  macroblock](../native/proofs/Spec/Vp8Same.lean) and [the way to the next
+  one](../native/proofs/Spec/Vp8SameRows.lean) that both do the same.
 
-[A test](../native/test/readers/vp8-levels.mjs) compares both versions of this
-program, too. These parts of a lossy file have no such proof: the header, where
-the partitions are, the order of the macroblocks and those without levels, and
-which predictions they have. What the levels become has [a proof for each
-step](#arithmetic), but not for the way from one step to the next.
+[Another script](../native/proofs/memory/planted.mjs) plants mistakes in the
+reader and in the program, and all of them have to be refused. [A
+test](../native/test/readers/vp8-levels.mjs) compares both versions of the
+program with random macroblocks, too.
 
 The first partition gives the frame header and the prediction modes.
 [Lean proves](../native/proofs/Spec/Vp8HeadersAndModes.lean) that whenever the
@@ -350,6 +362,15 @@ partition. The two proofs use separate versions of the program in Lean and C.
 frames, including the state after each row. It also compares all five compiled
 tables. [Deliberate mistakes](../native/test/vp8-mode-faults.mjs) in copies of
 the reader have to fail the corresponding checks.
+
+What the levels become has [a proof for each step](#arithmetic). CBMC also
+proves that every block is transformed at most once, from its own levels and
+with the steps of its segment. Lean proves two facts about the order: [smoothing
+each macroblock at once](../native/proofs/Spec/Vp8Smoothed.lean) gives the same
+picture as smoothing the whole frame at the end, and [the last row and
+column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the
+next predictions need. There is no proof yet that our code gives these samples
+to each prediction, and that it puts the blocks to the right places.
 
 ## Rows
 
@@ -395,10 +416,10 @@ things are not a part of this:
 
 ## Tests
 
-Except for the codes of GIF files, the levels of lossy WebP files and the rows of
-PNG files, no proof says that the parsers and the entropy coders understand a
-file in the right way, and nothing here proves the libraries for AVIF and HEIC,
-the compilers and V8. These tests cover them:
+Except for the codes of GIF files, the header, modes and levels of lossy WebP
+files, and the rows of PNG files, no proof says that the parsers and the entropy
+coders understand a file in the right way, and nothing here proves the libraries
+for AVIF and HEIC, the compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other
