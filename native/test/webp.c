@@ -296,10 +296,12 @@ check_planes(File f)
 	uint8_t *const planes = malloc(size), *const expected = malloc(size);
 	const int status = webp_read_planes(f.data, p, w, h, orientation, planes);
 	int found_w, found_h, y_stride, color_stride;
-	const File known = for_library(f, p);
-	uint8_t *u, *v, *const y = WebPDecodeYUV(known.data, known.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
+	/* Both readers get just the VP8 chunk. The library may refuse the chunks before it. */
+	uint8_t *u, *v, *const y = WebPDecodeYUV(f.data + p->data.at, p->data.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
 	if (status != (y ? 0 : 422))
 		fail("%d x %d: status %d for planes, but libwebp %s them", p->w, p->h, status, y ? "reads" : "refuses");
+	else if (y && (found_w != p->w || found_h != p->h))
+		fail("%d x %d: libwebp finds %d x %d", p->w, p->h, found_w, found_h);
 	else if (y) {
 		uint8_t *to = reduce(y, y_stride, 0, p, w, h, orientation, expected, stride);
 		to = reduce(u, color_stride, 1, p, w, h, orientation, to, stride / 2);
@@ -309,9 +311,27 @@ check_planes(File f)
 		planes_read++;
 	}
 	WebPFree(y);
-	free(known.data);
 	free(planes);
 	free(expected);
+}
+
+/* An unknown chunk can come before the picture. libwebp doesn't expect it there. */
+static void
+check_prefix(void)
+{
+	uint8_t *picture;
+	const size_t size = WebPEncodeRGB((const uint8_t[3]) { 0 }, 1, 1, 3, 80, &picture);
+	if (!size)
+		abort();
+	uint8_t *const data = malloc(size + 8);
+	memcpy(data + 12, "TEST\0\0\0\0", 8);
+	memcpy(data + 20, picture + 12, size - 12);
+	const long before = planes_read;
+	check_planes(finish_file(data, data + size + 8));
+	if (planes_read == before)
+		fail("no planes after an unknown chunk");
+	WebPFree(picture);
+	free(data);
 }
 
 /* ---- Animations ---- */
@@ -554,6 +574,7 @@ main(int argc, char **argv)
 		if (i % 2 == 0)
 			check_movie(1 + some(80), 1 + some(80), 1 + some(7));
 	}
+	check_prefix();
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
 	printf("webp: %ld files read, %ld refused, %ld unclear\n", accepted, refused, unclear);
 	printf("colors: at most %.3f from the exact ones\n", farthest);
