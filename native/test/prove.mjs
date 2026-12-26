@@ -37,7 +37,7 @@ import { receiveMessageOnPort } from "node:worker_threads";
 import { FAULTS, UNSEEN } from "./faults.mjs";
 import { ABOVE, IN, KEEP_LIMITS, LAST, MORE, OUT, PROOFS, RELIES } from "./formulas.mjs";
 import { KNOWN } from "./instructions.mjs";
-import { NEVER } from "./never.mjs";
+import { NEVER, TESTED } from "./never.mjs";
 import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
@@ -628,21 +628,25 @@ const patternOf = text => new RegExp(`^${text.replace(/[.+^${}()|[\]\\]/g, "\\$&
 
 /** Whether all proofs together go everywhere, and never.mjs names the other ways */
 function checkWays(ways) {
-    const used = new Set(), patterns = NEVER.map(([names, pattern]) => [names.split(" "), patternOf(pattern)]);
-    let fine = true;
-    for (const [name, way] of unseen(ways)) {
-        const known = patterns.keys().filter(i => patterns[i][0].includes(name) && patterns[i][1].test(way)).toArray();
-        known.forEach(i => used.add(i));
-        if (known.length) continue;
-        console.log(`${name}: no proof goes where this is ${way}`.slice(0, 300));
-        fine = false;
+    const open = [...unseen(ways)], named = new Set(), problems = [];
+    // Each of the functions has to need it, not only one of them.
+    for (const [names, pattern] of NEVER) {
+        for (const name of names.split(" ")) {
+            const found = open.filter(([other, way]) => other === name && patternOf(pattern).test(way));
+            found.forEach(item => named.add(item));
+            if (!found.length) problems.push(`never.mjs has ${pattern} for ${name}, but nothing like that is left.`);
+        }
     }
-    NEVER.forEach(([names, pattern], i) => {
-        if (used.has(i)) return;
-        console.log(`never.mjs has ${pattern} for ${names}, but nothing like that is left.`);
-        fine = false;
-    });
-    return fine;
+    for (const [name, , patterns] of TESTED) {
+        for (const [pattern, { length }] of Map.groupBy(patterns, x => x)) {
+            const found = open.filter(([other, way]) => other === name && patternOf(pattern).test(way.replace(/\$\d+/g, "$")));
+            found.forEach(item => named.add(item));
+            if (found.length !== length) problems.push(`never.mjs has ${pattern} for ${name} ${length} times, but the code has it ${found.length} times.`);
+        }
+    }
+    problems.push(...open.filter(item => !named.has(item)).map(([name, way]) => `${name}: no proof goes where this is ${way}`.slice(0, 300)));
+    problems.forEach(problem => console.log(problem));
+    return !problems.length;
 }
 
 function stop(reason) {
