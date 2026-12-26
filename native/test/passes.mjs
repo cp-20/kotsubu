@@ -40,12 +40,13 @@ const NEVER = new Map([
 
 // All loops together: passes for each byte, each pixel, the start and each further frame. Count pixels in whole
 // 16 × 16 squares because even short rows have a start.
-// gamma_levels fills the table for up to 2^16 samples again for each APNG frame.
+// gamma_levels writes at most 2^16 samples in 256 passes. Each memset may need one partial group of 16.
+const pngLevels = 65536 / 16 + 2 * 256;
 // For a small frame choose_way tries two filters before write_data. Each deflate_start clears 81,920 bytes of Tables,
 // and set_costs counts 256 literals and 544 entries of Uses per group of eight rows (two groups in a square).
 const pngFrame = 3 * (81920 / 16 + 2 * (256 + 544));
 const reading = {
-    jpeg: [500, 50, 1000000], png: [120, 8, 100000, 65536], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
+    jpeg: [500, 50, 1000000], png: [120, 8, 100000, pngLevels], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
 // The same for a result
 const writing = { webp: [0, 25, 100000], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };

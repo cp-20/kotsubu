@@ -654,13 +654,13 @@ PROMISE(
 	)
 	{
 		const double end = k <= 255 ? largest * pow((k - 0.5) / 255, 1 / power) : largest + 1;
-		for (; v <= largest && v < end; v++)
-		LOOP(
-			writes(v, whole(levels))
-			keeps(v >= 1 && v <= largest + 1)
-			lessens(largest + 1 - v)
-		)
-			levels[v] = k - 1;
+		/* A 16-bit table can have long runs, even for a tiny frame.
+		 * The first integer outside this level is the ceiling of end. */
+		if (v <= largest && v < end) {
+			const int next = end > largest ? largest + 1 : (int) ceil(end);
+			memset(levels + v, k - 1, next - v);
+			v = next;
+		}
 	}
 }
 
