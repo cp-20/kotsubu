@@ -237,7 +237,13 @@ usual_steps(int quality, uint16_t steps[2][64])
 	c.input_components = 3;
 	jpeg_set_defaults(&c);
 	for (int i = 0; i < 2; i++) {
-		jpeg_add_quant_table(&c, i, TABLES[quality >= 90][i], jpeg_quality_scaling(quality), TRUE);
+		/* Brightness goes over from one table to the other between 70 and 90. */
+		const double part = quality >= 90 ? 1 : i || quality <= 70 ? 0 : (quality - 70) / 20.;
+		const double coarser = 1 + rint(100 / 3. * part * part * (1 - part)) / 100;
+		unsigned table[64];
+		for (int k = 0; k < 64; k++)
+			table[k] = (unsigned) floor(((1 - part) * TABLES[0][i][k] + part * TABLES[1][i][k]) * coarser * jpeg_quality_scaling(quality) / 100 + 0.5 + 1e-9);
+		jpeg_add_quant_table(&c, i, table, 100, TRUE);
 		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
 	}
 	jpeg_destroy_compress(&c);

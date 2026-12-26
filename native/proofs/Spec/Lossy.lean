@@ -160,7 +160,7 @@ def webpPrecision : Precision :=
 /-! The steps of quality 50, in rows. The format leaves them to the encoder. Of all that we compared, these give the smallest
     files that look equally good. A color stands for 2 × 2 pixels below quality 90, and needs other steps there. -/
 
-/-- Brightness below quality 90 -/
+/-- Brightness up to quality 70 -/
 def brightnessTable : Array Nat := #[
   14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
   14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
@@ -188,12 +188,17 @@ def wholeColorTable : Array Nat := #[
   64, 75, 84, 94, 106, 125, 146, 176, 78, 81, 101, 110, 125, 142, 167, 198,
   96, 94, 123, 132, 146, 167, 193, 205, 118, 111, 149, 160, 176, 198, 205, 205]
 
-/-- The steps for a quality: these tables times 50 / quality, or
-    2 - quality / 50 from 50 on. This is libjpeg's rule. -/
+/-- The steps for a quality: these tables times 50 / quality, or 2 - quality / 50 from 50 on. This is
+    libjpeg's rule. The higher the quality, the better people see the short waves of brightness. So from
+    70 to 90 its table goes over to the finer one, in equal parts. Files would get larger by that, so
+    the steps are also up to 5 % coarser on the way there. -/
 def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
-  let table := if quality < 90 then (if color then colorTable else brightnessTable) else if color then wholeColorTable else fineBrightnessTable
-  table.map fun step => max 1 (min 255 ((step * percent + 50) / 100))
+  let (rough, fine) := if color then (colorTable, wholeColorTable) else (brightnessTable, fineBrightnessTable)
+  let part := if quality ≥ 90 then 20 else if color then 0 else quality - 70
+  let size := 100 + (part ^ 2 * (20 - part) + 120) / 240
+  (rough.zip fine).map fun (rough, fine) =>
+    max 1 (min 255 (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
 
 /-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
     hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is

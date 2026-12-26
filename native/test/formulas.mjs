@@ -1235,11 +1235,15 @@ proof("MAKE_JPEG", [[0], [1], [2]], function* jpeg_fourth(execute, n) {
 // the ones of the number before it.
 const bitsFor = (size, most) => range(0, most).reduceRight((bits, n) => If(size.lt(1 << n), word(n), bits), word(most));
 const plainBits = (x, size) => If(x.lt(0), x.sub(1), x).and(word(1).shl(size).sub(1));
+// The bits of a token below its kind have a value that fits into as many bits as the kind says: its lowest four bits, see
+// meaning_of(). Otherwise pack() would change the code in front of them.
+const fits = (token, plain) => ULT(token.and((1 << plain) - 1), word(1).shl(LShR(token, plain).and(15)));
+const MEANING = relies("jpeg-writer.c", "return (Meaning) { 2 + set, high << 4 | (type == LAST ? 1 : low), smaller(low, plain) };");
 
 // A token for each level of a scan with first bits: 16 times the zeros in front of it plus its size, and then its bits. An end of
 // blocks has the token 0. Tokens for more than 15 zeros or for levels from 124 on are odd, and other code makes them.
 const NO_FRONT = 255;
-proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], [2, 5]]).map(x => x.flat()), relies("jpeg-writer.c", "enum { NO_FRONT = 255 };"), function* jpeg_first(execute, n, low, front) {
+proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], [2, 5]]).map(x => x.flat()), relies("jpeg-writer.c", "enum { NO_FRONT = 255 };"), MEANING, function* jpeg_first(execute, n, low, front) {
     // Behind the last entry are others, whose tokens nobody uses.
     const all = n + upTo(n, 16);
     const prepare = m => {
@@ -1268,7 +1272,9 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
             const isOdd = And(Not(isEnd), Or(zeros.gt(15), magnitude(level).ge(124)));
             odds.push(isOdd);
             yield [Extract(i % 8, i % 8, bits[i >> 3]), If(isOdd, BitVecVal(1, 1), 0)];
-            if (i < n) yield Or(isOdd, whole(results[i]).eq(If(isEnd, word(0), zeros.shl(12).add(size.shl(8)).add(plainBits(value, size)))));
+            if (i >= n) continue;
+            yield Or(isOdd, whole(results[i]).eq(If(isEnd, word(0), zeros.shl(12).add(size.shl(8)).add(plainBits(value, size)))));
+            yield Or(isOdd, fits(whole(results[i]), 8));
         }
         yield [m.returned, oneIf(Or(odds))];
     }
@@ -1280,7 +1286,7 @@ proof("MAKE_JPEG", pairs([[0], [1], [16], [21]], [[0, NO_FRONT], [1, NO_FRONT], 
 //
 // A new level needs 16 times the zeros in front of it plus its number of last bits plus 1, then its sign and these last bits. An
 // end has 256 plus the number of last bits.
-proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), function* jpeg_last(execute, n) {
+proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MOST_LAST = 13,"), relies("jpeg-writer.c", "MORE_KIND = 23,"), MEANING, function* jpeg_last(execute, n) {
     const all = n + upTo(n, 8);
     const prepare = m => {
         m.own = samples(m, "own", IN, all + 1, 16);
@@ -1313,7 +1319,9 @@ proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MO
             const token = If(isEnd, last.add(256).shl(23).add(own), zeros.shl(4).add(numbers).shl(23).add(If(isNegative, 0, word(1).shl(last))).add(own));
             odds.push(isOdd);
             yield [Extract(i % 8, i % 8, odd[i >> 3]), If(isOdd, BitVecVal(1, 1), 0)];
-            if (i < n) yield Or(isOdd, tokens[i].eq(token));
+            if (i >= n) continue;
+            yield Or(isOdd, tokens[i].eq(token));
+            yield Or(isOdd, fits(tokens[i], 23));
         }
         yield [m.returned, oneIf(Or(odds))];
     }
@@ -1322,7 +1330,7 @@ proof("MAKE_JPEG", [[0], [1], [8], [11]], relies("jpeg-writer.c", "END = 256, MO
 // T.81, F.1.2.1: the mean of a block is written as the change since the block of the same component before it. An MCU has one or
 // four blocks of brightness, and one of each color. A token has the size of the change in front of its 11 bits, and the highest
 // bit for colors.
-proof("MAKE_JPEG", pairs([1, 2], [1, 4, 8, 9]), function* jpeg_means(execute, per, n) {
+proof("MAKE_JPEG", pairs([1, 2], [1, 4, 8, 9]), relies("jpeg-writer.c", "if (type == MEANS)\n\t\treturn (Meaning) { high & 1, low, low };"), function* jpeg_means(execute, per, n) {
     const mcus = 16, parts = per === 2 ? 6 : 3, all = Math.ceil(n / 8) * 8;
     // Where the means of a part are: rows of blocks, and how many of them follow each other in an MCU
     const placeOf = (part, i) => per === 1 ? part * mcus + i : part < 4 ? 2 * mcus * (part >> 1) + 2 * i + part % 2 : part * mcus + i;
@@ -1345,6 +1353,7 @@ proof("MAKE_JPEG", pairs([1, 2], [1, 4, 8, 9]), function* jpeg_means(execute, pe
                 const component = Math.max(part - parts + 3, 0), mean = signed(m.means[placeOf(part, i)]), change = mean.sub(before[component]), size = bitsFor(magnitude(change), 11);
                 before[component] = mean;
                 yield [whole(out[parts * i + part]), word(component ? 1 << 15 : 0).add(size.shl(11)).add(plainBits(change, size))];
+                yield fits(whole(out[parts * i + part]), 11);
             }
         }
         yield* zip(m.read(ABOVE, 3, 32), before);

@@ -2568,8 +2568,8 @@ PROMISE(
 	return ESCAPE_END(!w->count || ESCAPE_LAST(w->out, &last, 1));
 }
 
-/* The steps of quality 50, in rows: for brightness and for colors, first those below
- * WHOLE_COLORS and then those from there on. The format leaves them to the writer. */
+/* The steps of quality 50, in rows: for brightness and for colors, first the rough ones and
+ * then those from WHOLE_COLORS on. See find_steps(). The format leaves them to the writer. */
 static const uint8_t TABLES[2][2][SQUARE] = { {
 	{
 		14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
@@ -2596,20 +2596,29 @@ static const uint8_t TABLES[2][2][SQUARE] = { {
 	},
 } };
 
-/* libjpeg's meaning of a quality, which most programs share. Baseline files
- * have 8 bits for a step. */
+/* Between these two qualities, the table for brightness goes over to the finer one. */
+enum { ROUGH = 70, BETWEEN = WHOLE_COLORS - ROUGH };
+_Static_assert(BETWEEN == 20, "find_steps() divides by 100 * 100 * 20, and by 240 for 5 % at the most");
+
+/* libjpeg's meaning of a quality, which most programs share. Baseline files have 8 bits
+ * for a step. The higher the quality, the better people see the short waves of brightness,
+ * so their steps get finer. All steps of brightness are up to 5 % coarser on the way,
+ * because files would be larger otherwise. proofs/Spec/Lossy.lean has the same formula. */
 static void
-find_steps(uint8_t *steps, const uint8_t *table, int quality)
+find_steps(uint8_t *steps, int color, int quality)
 PROMISE(
-	needs(object(steps, SQUARE) && object(table, SQUARE) && quality >= 1 && quality <= 100)
+	needs(object(steps, SQUARE) && quality >= 1 && quality <= 100)
 	writes(bytes(steps, SQUARE))
 )
 {
+	const uint8_t *const rough = TABLES[0][!!color], *const fine = TABLES[1][!!color];
 	const int percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+	const int part = quality >= WHOLE_COLORS ? BETWEEN : color || quality <= ROUGH ? 0 : quality - ROUGH, rest = BETWEEN - part;
+	const int size = 100 + (part * part * rest + 120) / 240;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, bytes(steps, SQUARE))
 	{
-		const int step = (table[i] * percent + 50) / 100;
+		const int step = ((rough[i] * rest + fine[i] * part) * size * percent + 100000) / 200000;
 		steps[i] = step < 1 ? 1 : step > 255 ? 255 : step;
 	}
 }
@@ -3556,7 +3565,7 @@ PROMISE(
 	w->across = (s->width + SIDE - 1) / SIDE;
 	w->down = (s->height + SIDE - 1) / SIDE;
 	for (int i = 0; i < 2; i++) {
-		find_steps(w->steps[i], TABLES[s->quality >= WHOLE_COLORS][i], s->quality);
+		find_steps(w->steps[i], i, s->quality);
 		prepare_division(&w->division[i], w->steps[i]);
 	}
 	w->behind = are_coarse(w->steps[0]);

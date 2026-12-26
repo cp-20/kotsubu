@@ -637,8 +637,10 @@ writers, such as a code that is left out or two in the wrong order, and
 the proofs have to refuse each one. These things are open:
 
 - For JPEG it is proven that adding a number works if it has no bit above its
-  length, and that four at once are the same as one after the other. That each one
-  is like that is only tested, whenever one is added.
+  length, and that four at once are the same as one after the other. The SIMD
+  functions which make most numbers only make such ones, that is proven, too. For the
+  rare ones, and for the way of all of them through memory to the place where they
+  are added, it is only tested, whenever one is added.
 - Lossless WebP pictures with many colors have a fast writer of their own for the pixels. It
   is only proven that it stays inside its memory. That its numbers are like that is
   tested, whenever one is added.
@@ -654,7 +656,7 @@ the proofs have to refuse each one. These things are open:
   `code_at()`, which has "Proof: choose". Whoever fills the table promises the same.
 - To add several codes at once, promise the same bits as one after the other, like
   `deflate_four()`, and plant a mistake in `check-writers.mjs`.
-- JPEG values are only tested: `native/test/run.sh` stops at each wrong one.
+- JPEG values which SIMD code does not make are only tested: `native/test/run.sh` stops at each wrong one.
 - Then run `prove.mjs --file FILE.c` and `check-writers.mjs`. If a proof is slow, try "cases",
   "z3" or "no-tables".
 

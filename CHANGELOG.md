@@ -14,8 +14,8 @@
   photos 15 %, screenshots 4 to 5 % and drawings about 2 %. Smooth areas show fewer squares.
   At quality 80, files are 1 to 7 % smaller than before and look better.
 - JPEG files have better quality for their size: at the same quality by
-  SSIMULACRA2, photos, screenshots and drawings need 6 to 8 % fewer bytes at a
-  width of 360 pixels, and 6 to 10 % at 1000. At the default quality of 90, files
+  SSIMULACRA2, photos, screenshots and drawings need 8 to 9 % fewer bytes at a
+  width of 360 pixels, and 8 to 10 % at 1000. At the default quality of 90, files
   have about the same size as before and look better. Text and lines on white have
   less noise around them.
 - More animations convert. A frame that only changes a small rectangle no longer

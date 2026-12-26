@@ -12,7 +12,7 @@ block_behind(const uint8_t *samples, size_t stride, int quality, int8_t *behind)
 	static int16_t means[2][ROOM], large[2][SQUARE * ROOM];
 	uint8_t steps[SQUARE], both[SIDE * 2 * SIDE];
 	Division d;
-	find_steps(steps, TABLES[quality >= WHOLE_COLORS][0], quality);
+	find_steps(steps, 0, quality);
 	prepare_division(&d, steps);
 	/* find_edges() reads two blocks. */
 	for (int i = 0; i < SIDE * 2 * SIDE; i++)
