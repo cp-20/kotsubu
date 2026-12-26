@@ -62,18 +62,21 @@ def contiguous (f : File) (h : Header) (k : Nat) : Bool :=
   let ones := maskBits f h k
   ones = List.range' (ones.headD 0) ones.length
 
-/-- Enough for read_bitmap to succeed. There is no condition on the contents
-    of a damaged file, or on whether the reader refuses it. -/
-def accepts (f : File) (h : Header) : Bool :=
-  26 ≤ f.size && [12, 40, 52, 56, 108, 124].contains h.size && 14 + h.size ≤ f.size &&
-  0 < h.w && 0 < h.h && h.w ≤ 8192 && h.h ≤ 8192 && h.w * h.h ≤ 4194304 &&
-  h.depths.contains h.bits && (!h.down || h.compression ≠ 1 && h.compression ≠ 2) &&
+def colorsFit (f : File) (h : Header) : Bool :=
   if h.bits ≤ 8 then 0 < entries h && 14 + h.size + entries h * entry h ≤ f.size
   else if h.compression = 0 then true
   else
     54 + 4 * (if alphaMask h then 4 else 3) ≤ f.size &&
     [0, 1, 2].all (fun k => contiguous f h k && 0 < (field f h k).bits) &&
     (!alphaMask h || contiguous f h 3)
+
+/-- Enough for read_bitmap to succeed. There is no condition on the contents
+    of a damaged file, or on whether the reader refuses it. -/
+def accepts (f : File) (h : Header) : Bool :=
+  26 ≤ f.size && [12, 40, 52, 56, 108, 124].contains h.size && 14 + h.size ≤ f.size &&
+  0 < h.w && 0 < h.h && h.w ≤ 8192 && h.h ≤ 8192 && h.w * h.h ≤ 4194304 &&
+  h.depths.contains h.bits && (!h.down || h.compression ≠ 1 && h.compression ≠ 2) &&
+  colorsFit f h
 
 /-- An absent alpha field is opaque. For every other field, round to the
     nearest of 256 levels. The denominator before rounding is odd. -/
