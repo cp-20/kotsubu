@@ -4,7 +4,8 @@ import Spec.Bmp
 
 `read` gives the dimensions and one pixel. The rows in bmp.c write every pixel
 at once. For runs it suffices to follow the cursor and the last write to this
-one place. It starts out black, even if entry zero of the palette isn't black.
+one place. Kotsubu defines both unpainted places and indices past the palette
+as opaque black. These are our choices, even if entry zero isn't black.
 
 `Statement` asks for success as well as the color, for every file that readBmp
 accepts within the limits of the reader. Colors behind zero alpha don't count. -/
