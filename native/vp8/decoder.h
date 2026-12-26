@@ -14,6 +14,10 @@
 #define VP8_MODES_ACCEPTED(d) 1
 #define vp8_says_mode_row(d) ((void) 0)
 #endif
+#ifndef VP8_OPEN_LEVELS
+#define VP8_OPEN_LEVELS(d) ((void) 0)
+#define VP8_OPEN_LEVELS_MEANS(d)
+#endif
 
 /* In promises: the sizes of a decoder. Its rows are 16 times as many samples. */
 #define VP8_READER_SIZES(d) ((d)->across >= 1 && (d)->across <= 1 << 10 && (d)->down >= 1 && (d)->down <= 1 << 10 && \
@@ -81,6 +85,14 @@ PROMISE(
 	gives(returned || (VP8_READER_SIZES(d) && d->h == h && d->across == (w + 15) / 16 && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d)))
 	gives(returned || (VP8_READER_STATE(d) && d->next == 0 && 16 * d->kept >= (kept < h ? kept : h)))
 	gives(returned || (VP8_HEADER_DONE(d) && d->size == size && d->modes.end <= size && points(d->modes.data, data)))
+	VP8_FRAME_MEANS(
+		needs(VP8_FILE(data, size, w, h) && said_file.kept == kept)
+		writes(VP8_OPEN_WRITES)
+		gives(VP8_OPEN_STATUS(data, size, w, h, returned))
+		gives(returned || VP8_OPENED(d, data, size, w, h, kept))
+		gives(returned || (VP8_WORD_NEXT(&d->modes) && VP8_MODES_KNOWN(d) && saved_mode_bools.missing == said_bools.missing))
+		VP8_OPEN_LEVELS_MEANS(d)
+	)
 );
 
 /* Decode the next rows, and put them into d->rows, together with up to `kept` rows

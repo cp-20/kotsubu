@@ -345,3 +345,71 @@ vp8_says_allocation(int i, void *p)
 	said_memory.failed |= p == NULL;
 	return p;
 }
+
+/* vp8Open. Match the first partition to the file and both dimensions that
+ * the caller supplied. The decoder starts with a marker and no loaded bits. */
+static int said_first;
+
+static void
+vp8_says_file(void)
+{
+	said_first = VP8_FIRST_PART(said_file.data, said_file.size, said_file.width, said_file.height);
+	said_source.data = said_file.data;
+	said_source.end = said_first < 0 ? 0 : 10 + said_first;
+	said_bools.at = 10;
+	said_bools.value = 1ull << 63;
+	said_bools.range = 255;
+	said_bools.missing = said_first == 0;
+	said_word.kind = VP8_TAKEN;
+	said_phase = VP8_SEGMENTS;
+	said_memory.requests = said_memory.failed = said_memory.tables = 0;
+}
+
+/* The level table promises use any_chance and its value, any_probability.
+ * Set the latter to the program's answer. Only padding has no answer. */
+static void
+vp8_says_mode_start(const Vp8Reader *d)
+{
+	if (VP8_CHANCE_USED)
+		any_probability = said_chances.value;
+	else if (any_chance >= 0 && any_chance < 4 * 512)
+		any_probability = ((const uint8_t *) d->chances)[any_chance];
+	said_row.y = 0;
+	said_row.across = (said_file.width + 15) / 16;
+	memset(said_row.top, 0, 4);
+	vp8_save_modes();
+}
+
+/* The calls to level_tables, including the destination, row of probabilities
+ * and first band. The proof of the rows of each table belongs to levels.c. */
+static void
+vp8_says_table_input(const Vp8Reader *d, const Tables *t, const Chances *chances, int first)
+{
+	const int i = said_memory.tables++;
+	__CPROVER_assert(i >= 0 && i < KINDS && t == d->tables + i && chances == d->chances[i] &&
+		first == (i == 0), "one table for each kind, with its own chances and first band");
+	said.kind = i;
+}
+
+#define VP8_MADE_TABLES(d) ((d)->tables ? said_memory.tables == KINDS && VP8_ALL_TABLES((d)->tables) : !said_memory.tables)
+
+/* On entry to the first macroblock, the transforms have nothing left over. */
+#ifndef VP8_NO_CHANGE
+#define VP8_NO_CHANGE(c) (any_block < 0 || any_block >= 25 || any_place < 0 || any_place >= 16 || \
+	(any_block == 0 ? (c)->second[0][any_place] == 0 : any_block < 17 ? \
+	(!(c)->y[any_block - 1][any_place] && !(c)->y[any_block - 1][0]) : \
+	(c)->color[any_block - 17][any_place] == 0))
+#endif
+#define VP8_OPEN_WRITES said_first, pointer(said_source.data), said_source.end, VP8_SETTINGS_WRITES, said_memory, \
+	said_row.y, said_row.across, bytes(said_row.top, 4), saved_mode_bools, any_probability, said.kind, said_tables
+#define VP8_OPEN_STATUS(p, n, w, h, code) (said_first == VP8_FIRST_PART(p, n, w, h) && \
+	(said_first < 0 || said_phase == VP8_BAD_PARTS ? (code) == 422 : \
+	said_phase == VP8_HEADER_END && said_memory.requests >= 2 && (code) == (said_memory.failed ? 413 : 0)))
+#define VP8_LAYOUT(d, w, h, keep) ((d)->across == ((w) + 15) / 16 && (d)->down == ((h) + 15) / 16 && \
+	(d)->kept == (((keep) < (h) ? (keep) : (h)) + 15) / 16 && \
+	(d)->room == ((d)->down < 2 * ((d)->kept + 2) ? (d)->down : 2 * ((d)->kept + 2)) && \
+	(d)->rows.stride == ((w) + 63) / 64 * 64 + 64)
+#define VP8_OPENED(d, p, n, w, h, keep) (said_first >= 0 && said_source.data == (p) && said_source.end == 10 + said_first && \
+	(d)->size == (n) && (d)->h == (h) && VP8_LAYOUT(d, w, h, keep) && VP8_LEVEL_SETTINGS(d) && \
+	VP8_NO_MODE_ABOVE(d) && VP8_NO_CHANGE(&(d)->changes) && VP8_ALL_CHANCES((d)->chances) && \
+	((d)->tables != NULL) == VP8_TABLE_BYTES_ENOUGH(d) && VP8_MADE_TABLES(d))

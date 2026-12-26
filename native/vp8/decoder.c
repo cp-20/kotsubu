@@ -1,3 +1,9 @@
+/* If there are less bytes of levels, making the tables would take longer than it
+ * saves. */
+#if !defined(FEW_BYTES)
+#define FEW_BYTES 3000
+#endif
+
 #include "decoder.h"
 #include <stdlib.h>
 #include <string.h>
@@ -20,12 +26,6 @@
 #define VP8_UPDATE(bit) (bit)
 #define VP8_FILTER_ITEM(item) (item)
 #define VP8_ALLOC(i, p) (p)
-#endif
-
-/* If there are less bytes of levels, making the tables would take longer than it
- * saves. */
-#if !defined(FEW_BYTES)
-#define FEW_BYTES 3000
 #endif
 
 /* The prediction of a macroblock with one for each small block */
@@ -881,15 +881,18 @@ PROMISE(
 		start_border(d, x);
 }
 
+/* Meaning: no-tables */
 int
 vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 {
+	VP8_WORD_MEANS(vp8_says_file();)
 	const int first = first_part(data, size, w, h);
 	if (first < 0)
 		return 422;
 	memset(d, 0, sizeof(*d));
 	d->size = size;
 	d->modes = start_bools(data, 10, 10 + first);
+	VP8_WORD_MEANS(__CPROVER_assert(VP8_STARTED(d->modes, said_file.data, 10, said_source.end), "the first partition starts after the tag");)
 	d->h = h;
 	d->across = (w + 15) / 16;
 	d->down = (h + 15) / 16;
@@ -905,15 +908,21 @@ vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 		vp8_close(d);
 		return good ? 413 : 422;
 	}
+	VP8_WORD_MEANS(vp8_says_mode_start(d);)
 	const uint32_t all = planes_size(d->room, d->rows.stride), plane = (all - d->rows.stride) / 6 * 4;
 	d->rows.y = d->planes;
 	d->rows.u = plane;
 	d->rows.v = plane + plane / 4;
 	d->rows.room = 16 * d->room;
 	start_neighbours(d);
+#define MAKE(t, p, first) { VP8_WORD_MEANS(vp8_says_table_input(d, t, p, first);) level_tables(t, p, first); }
 	for (int i = 0; d->tables && i < KINDS; i++)
+#ifndef VP8_MODES_SAYS
 	LOOP(writes(i; d->tables != NULL: whole(d->tables)) keeps(i >= 0 && i <= KINDS) lessens(KINDS - i))
-		level_tables(&d->tables[i], d->chances[i], i == WITHOUT_FIRST);
+#endif
+		MAKE(&d->tables[i], d->chances[i], i == WITHOUT_FIRST)
+#undef MAKE
+	VP8_OPEN_LEVELS(d);
 	return 0;
 }
 
