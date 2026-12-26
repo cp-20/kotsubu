@@ -1006,6 +1006,9 @@ static const struct {
 	{ "<style>:root > rect { fill:red }</style><svg><rect " EVERY "/></svg>", 9, 9, 0xff000000, 0 },
 	{ "<style>[class=\"\"] { fill:red }</style><rect " EVERY " class=''/>", 9, 9, 0xffff0000, 0 },
 	{ "<style>[class=\"\"] { fill:red }</style><rect " EVERY "/>", 9, 9, 0xff000000, 0 },
+	{ "<style>[class=' '] { fill:red }</style><rect " EVERY " class=' '/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>[class^='a'] { fill:red }</style><rect " EVERY " class=' ab'/>", 9, 9, 0xff000000, 0 },
+	{ "<style>.ab { fill:red }</style><rect " EVERY " class=' ab '/>", 9, 9, 0xffff0000, 0 },
 	{ "<style>rect { fill: blue !important }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	{ "<style>rect { fill: rgb(0, 0, 255) !IMPORTANT }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	/* Filters. A color can stand in front of the lengths of a shadow.
@@ -1367,6 +1370,8 @@ cleaned(void)
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>b</style><text>/*a*/b</text></svg>" },
 		{ "<!DOCTYPE svg [<!ENTITY e \"<g fill='/*a*/red'/>\">]><svg xmlns='http://www.w3.org/2000/svg'>&e;&e;<g data-a='&e;'/></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><g fill=\"red\"/><g fill=\"red\"/><g data-a=\"&lt;g fill='/*a*/red'/>\"/></svg>" },
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><rect class=' a b '/></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect class=\" a b \"/></svg>" },
 		/* Text on both sides of a comment or CDATA section becomes one. */
 		{ "<svg xmlns='http://www.w3.org/2000/svg'><text>]]<!--x-->>x]]<![CDATA[>]]></text><title>A<!--x--> <!--x-->B</title></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><text>]]&gt;x]]&gt;</text><title>A B</title></svg>" },
@@ -1827,7 +1832,7 @@ selectors(void)
 	for (int i = 2; i < count; i++) {
 		for (; open && !some(3); open = e[open].parent)
 			add("</g>");
-		e[i] = (Element) { open, some(2) && i < count - 1 ? "g" : "rect", some(3) ? PICK("", "a", "b", "a b", "ab a") : NULL,
+		e[i] = (Element) { open, some(2) && i < count - 1 ? "g" : "rect", some(3) ? PICK("", "a", "b", "a b", "ab a", " a", "b ") : NULL,
 			some(3) ? PICK("a", "b", "c") : NULL, some(3) ? PICK("a", "a b", "a-b") : NULL };
 		add("%s<%s", PICK("", " ", "x", "<!-- -->"), e[i].kind);
 		if (e[i].class)

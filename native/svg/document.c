@@ -845,7 +845,8 @@ PROMISE(
 		return;
 	const int holds = attribute_holds(known);
 	value = decode(d, s, value, VALUE);
-	if (known != A_OTHER)
+	/* A selector like [class^="a"] sees the spaces around a class too. */
+	if (known != A_OTHER && known != A_CLASS)
 		value = trimmed(d, value);
 	if (holds & LINK && !is_inside(d, value, kind))
 		return;
