@@ -34,6 +34,8 @@
   restored together: photos 3 to 8 %, and some screenshots up to 18 %.
 - JPEG photos take 2 to 3 % less time on AMD servers, and some with many details
   10 to 15 %. Two of 180 public photos take 2 % longer. The results are the same.
+- Photos as lossy WebP files take 4 to 6 % less time on AMD servers, with the
+  same results. Reading them needs 52 more bytes for each pixel of width.
 
 ## 0.3.0
 
