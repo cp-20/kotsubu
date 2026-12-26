@@ -1,13 +1,14 @@
 // TIFF 6.0 files with combinations that the usual writers don't offer.
 import { many, parts } from "../sources.mjs";
-import { fixedFile, fixedPicture } from "./jpeg.mjs";
+import { bytes, fixedFile, fixedPicture, segment } from "./jpeg.mjs";
 
-// The strips or tiles start at byte 8. The directory follows them, then the long lists of values.
-export function tiff(chunks, tags, big) {
+// The directory follows the strips or tiles, then the long lists of values.
+export function tiff(chunks, tags, big, prefix = Buffer.alloc(0), suffix = Buffer.alloc(0)) {
     const order = big ? "BE" : "LE", short = (p, n, i) => p[`writeUInt16${order}`](n, i), long = (p, n, i) => p[`writeUInt32${order}`](n, i);
-    let next = 8;
+    let next = 8 + prefix.length;
     const places = chunks.map(data => { const at = next; next += data.length; return at; }), sizes = chunks.map(data => data.length);
     const grid = tags[322] ? { 324: places, 325: sizes } : { 273: places, 279: sizes };
+    next += suffix.length;
     const fields = Object.entries({ 282: [72, 1], 283: [72, 1], 296: 2, ...tags, ...grid });
     const head = Buffer.alloc(8), table = Buffer.alloc(6 + 12 * fields.length), more = [];
     head.write(big ? "MM" : "II");
@@ -19,7 +20,7 @@ export function tiff(chunks, tags, big) {
     short(table, fields.length, 0);
     fields.forEach(([key, value], i) => {
         const tag = +key, at = 2 + 12 * i, values = [value].flat();
-        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 292, 293, 324, 325].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
+        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 292, 293, 324, 325, 513, 514, 520].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
         const size = type === 3 ? 2 : 4, data = type === 1 ? Buffer.from(values) : Buffer.alloc(size * values.length);
         if (type !== 1) values.forEach((v, j) => (size === 2 ? short : long)(data, v, j * size));
         short(table, tag, at);
@@ -32,7 +33,39 @@ export function tiff(chunks, tags, big) {
             next += data.length;
         }
     });
-    return Buffer.concat([head, ...chunks, pad, table, ...more]);
+    return Buffer.concat([head, prefix, ...chunks, suffix, pad, table, ...more]);
+}
+
+// Section 22, JPEGProc 14. Each difference with k significant bits has k ones and a zero before it.
+// With the complete stream the strip starts after SOS. Without it, the tables are separate and
+// each strip begins a new restart interval (T.81 H.1.1).
+export function oldLossless({ some, between }, n, predictor, shift, complete) {
+    const w = between(6, 27), h = between(8, 23), big = some(2), orientation = between(1, 8), rows = between(1, 5);
+    const names = n === 1 ? [1] : [82, 71, 66], repeat = v => names.map(() => v);
+    const values = many(w * h * n, i => i ? some(256 >> shift) : 0); // With no shift the first byte needs stuffing.
+    const strips = many(Math.ceil(h / rows), r => {
+        const start = r * rows * w * n, end = Math.min(start + rows * w * n, values.length);
+        let bits = "";
+        for (let i = start; i < end; i++) {
+            const a = values[i - n], b = values[i - n * w], c = values[i - n * w - n], first = i % (w * n) < n;
+            const expected = i < start + w * n ? first ? 128 >> shift : a : first ? b :
+                [0, a, b, c, a + b - c, a + ((b - c) >> 1), b + ((a - c) >> 1), (a + b) >> 1][predictor];
+            const d = values[i] - expected, k = 32 - Math.clz32(Math.abs(d));
+            bits += "1".repeat(k) + "0" + (k ? (d < 0 ? d + (1 << k) - 1 : d).toString(2).padStart(k, "0") : "");
+        }
+        return Buffer.from(many(Math.ceil(bits.length / 8), i => parseInt(bits.slice(i * 8, i * 8 + 8).padEnd(8, "1"), 2))
+            .flatMap(v => v === 255 ? [v, 0] : [v]));
+    });
+    const table = bytes(many(16, i => +(i < 10)), many(10, i => i)), interval = rows * w;
+    const head = bytes(255, 216, segment(196, 0, table), segment(195, 8, 0, h, 0, w, n, names.flatMap(id => [id, 17, 0])),
+        segment(221, interval >> 8, interval & 255), segment(218, n, names.flatMap(id => [id, 0]), predictor, 0, shift));
+    const scan = bytes(strips.flatMap((s, i) => i ? [255, 208 + (i - 1) % 8, s] : [s])), tail = bytes(255, 217), jpeg = bytes(head, scan, tail);
+    const tags = { 256: w, 257: h, 258: repeat(8), 262: n === 1 ? 1 : 2, 274: orientation, 277: n, 278: h, 284: 1 };
+    const old = { ...tags, 259: 6, 512: 14, 515: interval, 517: repeat(predictor), ...shift && { 518: repeat(shift) }, 520: repeat(complete ? 15 : 8) };
+    const file = complete ? tiff([scan], { ...old, 513: 8, 514: jpeg.length }, big, head, tail) : tiff(strips, { ...old, 278: rows }, big, table);
+    const known = many(w * h, i => [...[0, 1, 2].map(j => values[n * i + (n === 1 ? 0 : j)] << shift), 255]);
+    return { file, modern: tiff([jpeg], { ...tags, 259: 7 }, big), w, h, known, orientation, format: "tiff",
+        kind: `old lossless JPEG, ${n} channels, predictor ${predictor}, shift ${shift}, complete ${complete}` };
 }
 
 // TIFF 6.0 section 11 and table 4 of T.4. Each strip has a pair of identical rows.

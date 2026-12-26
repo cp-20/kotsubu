@@ -194,11 +194,10 @@ enum { MOST_COMPONENTS = 4 };
 /* In promises: all of these segments are there. */
 #define HEADER(head, most, components) (HAS_FRAME(head, most, components) && (head)->scan.at <= (most) && \
 	(head)->scan.size == SCAN_SIZE(components) && (head)->scan.size <= (most) - (head)->scan.at && (head)->end <= (most) && \
-	(head)->interval >= 0 && (head)->interval <= 65535 && (head)->unit_w >= 8 && (head)->unit_h >= 8)
+	(head)->interval >= 0 && (head)->interval <= 65535 && (head)->unit_w >= 1 && (head)->unit_h >= 1)
 #define HAS_FRAME(head, most, components) ((head)->frame.at <= (most) && (head)->frame.size == FRAME_SIZE(components) && \
 	(head)->frame.size <= (most) - (head)->frame.at && SMALL_UNITS(head) && (head)->w >= 0 && (head)->w <= 65535 && (head)->h >= 0 && (head)->h <= 65535)
-#define SMALL_UNITS(head) ((head)->unit_w >= 0 && (head)->unit_w <= 120 && (head)->unit_w % 8 == 0 && \
-	(head)->unit_h >= 0 && (head)->unit_h <= 120 && (head)->unit_h % 8 == 0)
+#define SMALL_UNITS(head) ((head)->unit_w >= 0 && (head)->unit_w <= 120 && (head)->unit_h >= 0 && (head)->unit_h <= 120)
 #define COMPONENTS_FIT(n) ((n) >= 1 && (n) <= MOST_COMPONENTS)
 
 /* Read them, and copy the tables. Returns 415 for anything that is rare. */
@@ -239,6 +238,7 @@ PROMISE(
 			break;
 		case SOF0:
 		case SOF1:
+		case SOF3: {
 			if (h->frame.size || s.size != FRAME_SIZE(components) || data[4] != 8 || data[9] != components)
 				return 415;
 			h->frame = s;
@@ -256,10 +256,12 @@ PROMISE(
 				h->unit_w = across > h->unit_w ? across : h->unit_w;
 				h->unit_h = down > h->unit_h ? down : h->unit_h;
 			}
-			/* Without other components, its blocks are the units. */
-			h->unit_w = components == 1 ? 8 : 8 * h->unit_w;
-			h->unit_h = components == 1 ? 8 : 8 * h->unit_h;
+			/* With one component, each block (each sample for lossless) is a unit. */
+			const int block = s.marker == SOF3 ? 1 : 8;
+			h->unit_w = components == 1 ? block : block * h->unit_w;
+			h->unit_h = components == 1 ? block : block * h->unit_h;
 			break;
+		}
 		case SOS:
 			if (s.size != SCAN_SIZE(components) || data[4] != components || !h->frame.size || !h->unit_w || !h->unit_h)
 				return 415;
@@ -347,7 +349,7 @@ PROMISE(
 			first = h;
 			first_at = at;
 			if (t->rows > 1) {
-				const unsigned units = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+				const uint64_t units = (t->w + h.unit_w - 1) / h.unit_w * (uint64_t) (t->part_h / h.unit_h);
 				if (t->part_h % h.unit_h || units > 65535 || h.interval)
 					return 415;
 				put_restart_interval(w, units);
@@ -637,16 +639,17 @@ PROMISE(
 	gives(w->at <= w->room)
 )
 {
-	const int n = t->samples;
-	uint8_t quant[3], dc[3], ac[3];
-	int status = put_old_tables(w, t, 0, quant);
+	const int n = t->samples, predictor = t->old_predictor;
+	/* JPEGProc 14 has only Huffman tables for the prediction differences. */
+	uint8_t quant[3] = { 0 }, dc[3], ac[3] = { 0 };
+	int status = predictor ? 0 : put_old_tables(w, t, 0, quant);
 	if (!status)
 		status = put_old_tables(w, t, 1, dc);
-	if (!status)
+	if (!status && !predictor)
 		status = put_old_tables(w, t, 2, ac);
 	if (status)
 		return status;
-	put_marker(w, SOF0);
+	put_marker(w, predictor ? SOF3 : SOF0);
 	put16(w, 8 + 3 * n);
 	write_bytes(w, (const uint8_t[6]) { 8, t->h >> 8, t->h, t->w >> 8, t->w, n }, 6);
 	Writer s = { .out = scan, .room = SCAN_SIZE(MOST_COMPONENTS) };
@@ -659,7 +662,7 @@ PROMISE(
 		write_bytes(w, (const uint8_t[3]) { i, i || n == 1 ? 0x11 : t->old_across << 4 | t->old_down, quant[i] }, 3);
 		write_bytes(&s, (const uint8_t[2]) { i, dc[i] << 4 | ac[i] }, 2);
 	}
-	write_bytes(&s, (const uint8_t[3]) { 0, 63, 0 }, 3);
+	write_bytes(&s, (const uint8_t[3]) { predictor, predictor ? 0 : 63, t->old_shift }, 3);
 	return 0;
 }
 
@@ -709,10 +712,10 @@ PROMISE(
 	gives(w->at <= w->room && (returned || w->at >= 1))
 )
 {
-	put_jpeg_start(w, t, t->orientation, tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
+	put_jpeg_start(w, t, t->orientation, t->colors == TIFF_YCC && tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
 	uint8_t scan[SCAN_SIZE(MOST_COMPONENTS)];
 	Header h = { 0 };
-	if (p->size && data[0] == 0xff) {
+	if (p->size >= 2 && data[0] == 0xff && data[1] != 0) {
 		if (read_jpeg_header(&h, data, p->size, t->samples, w))
 			return 422;
 		/* Some have the size of the first strip. */
@@ -725,14 +728,15 @@ PROMISE(
 		const int status = put_old_header(w, t, scan);
 		if (status)
 			return status;
-		h.unit_w = t->samples == 1 ? 8 : 8 * t->old_across;
-		h.unit_h = t->samples == 1 ? 8 : 8 * t->old_down;
+		const int block = t->old_predictor ? 1 : 8;
+		h.unit_w = t->samples == 1 ? block : block * t->old_across;
+		h.unit_h = t->samples == 1 ? block : block * t->old_down;
 	}
 	int interval = h.interval;
-	if (!interval && t->part_h < t->h)
-		interval = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
 	if (!interval && t->restart.count)
 		interval = tiff_integer(t, t->restart, 0) & 65535;
+	if (!interval && t->part_h < t->h)
+		interval = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
 	if (interval)
 		put_restart_interval(w, interval);
 	write_bytes(w, scan, SCAN_SIZE(t->samples));

@@ -14,7 +14,8 @@ enum { BYTE = 1, ASCII, SHORT, LONG, RATIONAL, SBYTE, UNDEFINED, SSHORT, SLONG, 
 	X(STRIP_PLACES, 273) X(ORIENTATION, 274) X(SAMPLES, 277) X(STRIP_ROWS, 278) X(STRIP_SIZES, 279) X(PLANAR, 284) \
 	X(FAX3, 292) X(PREDICTOR, 317) X(WHITE, 318) X(PALETTE, 320) \
 	X(TILE_W, 322) X(TILE_H, 323) X(TILE_PLACES, 324) X(TILE_SIZES, 325) X(INKS, 332) X(DOT_RANGE, 336) X(EXTRA, 338) X(FORMAT, 339) \
-	X(JPEG_TABLES, 347) X(STREAM, 513) X(STREAM_SIZE, 514) X(RESTART, 515) X(OLD_Q, 519) X(OLD_DC, 520) X(OLD_AC, 521) \
+	X(JPEG_TABLES, 347) X(JPEG_PROC, 512) X(STREAM, 513) X(STREAM_SIZE, 514) X(RESTART, 515) \
+	X(OLD_PREDICTORS, 517) X(OLD_SHIFTS, 518) X(OLD_Q, 519) X(OLD_DC, 520) X(OLD_AC, 521) \
 	X(LUMA, 529) X(SHARING, 530) X(BLACK_WHITE, 532) X(MATTE, 32995) X(DATA_TYPE, 32996) X(PROFILE, 34675)
 
 enum {
@@ -258,8 +259,8 @@ read_colors(Tiff *t, const Tags *tags)
 	const uint32_t usual = t->compression == TIFF_OLD_JPEG && t->samples == 3 ? YCC : first >= 3 ? RGB :
 		is_fax(t) ? WHITE_IS_0 : BLACK_IS_0;
 	uint32_t colors = one(t, tag_values(t, tags, TAG_COLORS), usual);
-	/* Old JPEG files say RGB for YCbCr. */
-	if (t->compression == TIFF_OLD_JPEG && colors == RGB)
+	/* Old lossy JPEG files say RGB for YCbCr. */
+	if (t->compression == TIFF_OLD_JPEG && !t->old_predictor && colors == RGB)
 		colors = YCC;
 	if (colors == PALETTE && !tag_values(t, tags, TAG_PALETTE).count) {
 		if (t->bits < 8)
@@ -600,6 +601,16 @@ tiff_tags(Tiff *t, const uint8_t *file, size_t size)
 	t->reversed = one(t, tag_values(t, &tags, TAG_FILL_ORDER), 1) == 2;
 	t->predictor = one(t, tag_values(t, &tags, TAG_PREDICTOR), 1);
 	t->fax_options = one(t, tag_values(t, &tags, TAG_FAX3), 0);
+	/* TIFF 6.0 section 22. In an interleaved scan the components have the same
+	 * predictor and point transform. Only the latter has a default. */
+	if (compression == TIFF_OLD_JPEG && one(t, tag_values(t, &tags, TAG_JPEG_PROC), 1) == 14) {
+		const uint32_t predictor = same(t, tag_values(t, &tags, TAG_OLD_PREDICTORS), 0);
+		const uint32_t shift = same(t, tag_values(t, &tags, TAG_OLD_SHIFTS), 0);
+		if (!predictor || predictor > 7 || shift >= 8)
+			return 415;
+		t->old_predictor = predictor;
+		t->old_shift = shift;
+	}
 	if ((status = read_depth(t, &tags)) || (status = read_colors(t, &tags)) || (status = read_alpha(t, &tags)))
 		return status;
 	t->luma = tag_values(t, &tags, TAG_LUMA);

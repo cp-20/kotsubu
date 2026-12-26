@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, fax, lightness, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
+import { extra, fax, lightness, oldLossless, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -103,4 +103,8 @@ const mono = many(8, () => [[false, false, false], [false, false, true], [true, 
 await compare("monochrome CIELAB files", mono);
 const faxes = [1, 2, 4].flatMap(mode => [false, true].flatMap(reversed => many(8, i => fax(random, mode, reversed, i + 1))));
 await compare("fax images with uncompressed runs", faxes, { libtiff: () => programs.libtiff(faxes.map(({ plain }) => plain)) });
+// libtiff reads lossless JPEG in the newer format (Compression 7).
+const old = [1, 3].flatMap(n => [false, true].flatMap(complete => [0, between(1, 7)].flatMap(
+    shift => many(7, i => oldLossless(random, n, i + 1, shift, complete)))));
+await compare("lossless JPEG files in TIFF 6.0", old, { libtiff: () => programs.libtiff(old.map(({ modern }) => modern)) });
 finish();

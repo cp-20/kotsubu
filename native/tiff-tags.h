@@ -48,7 +48,8 @@ typedef struct {
 	int planar;                    /* each sample has strips or tiles of its own */
 	int across_y, down_y;          /* YCbCr: the pixels which share their colors, see TIFF_SHARED */
 	int jpeg_ycc;                  /* JPEG data with YCbCr, which is decoded to RGB */
-	int old_across, old_down;      /* old JPEG data: the same as above, without use for the rows */
+	uint8_t old_across, old_down;  /* old JPEG data: the same as above, without use for the rows */
+	uint8_t old_predictor, old_shift; /* old lossless JPEG: one predictor and point transform per scan */
 
 	/* The strips or tiles */
 	int tiled, part_w, part_h, columns, rows;
