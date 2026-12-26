@@ -53,6 +53,12 @@
 - In lossy animations, the rectangle of a frame now gets larger where its edges
   would cut colors, but only as far as needed. Before, such a frame stored the
   whole picture.
+- Animations made from lossy WebP files that keep their size need fewer bytes. Each
+  lossy frame now begins between the squares of 4 × 4 pixels of the source, so the
+  edges of these squares don't take space like details. This was measured with 18
+  animated emoji of Noto: at the same quality by SSIMULACRA2, they need 10 % fewer
+  bytes at quality 90 and 4 % at quality 80, in the median. Other WebP animations
+  hardly change.
 
 ### Faster
 

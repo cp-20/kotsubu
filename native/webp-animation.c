@@ -158,6 +158,7 @@ webp_next(Animation *a, int *duration)
 	a->last = r;
 	a->gone = f.gone;
 	a->webp.alone = alone;
+	a->webp.lossy = !f.picture.lossless;
 	return status;
 }
 

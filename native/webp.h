@@ -47,11 +47,14 @@ PROMISE(
 /* Add the canvas in img->frame. A lossy frame can need the colors around
  * the changed rectangle. marks tells which of its pixels changed, see
  * marks.h, or is NULL. A word follows the last one. left is the number
- * of frames from this one to the end, or zero if it is unknown. The result
- * is 204 once the file cannot become smaller than img->budget. */
-int movie_add(Movie *m, const Image *img, unsigned duration, Rect changed, const uint16_t *marks, unsigned left)
+ * of frames from this one to the end, or zero if it is unknown. If the pixels
+ * come from a lossy frame and still have their size, squares is its place on
+ * the canvas, and otherwise empty. The result is 204 once the file cannot
+ * become smaller than img->budget. */
+int movie_add(Movie *m, const Image *img, unsigned duration, Rect changed, const uint16_t *marks, unsigned left, Rect squares)
 PROMISE(
 	needs(MOVIE(m) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(changed, img->width, img->height))
+	needs(IN_CANVAS(squares, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
 );

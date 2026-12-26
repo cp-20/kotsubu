@@ -1,5 +1,5 @@
 // Mistakes in the writers, and in the programs that follow them, with the reason why a proof has to refuse each one: see ../planted.mjs
-import { calls, value } from "./reasons.mjs";
+import { calls, keeps, value } from "./reasons.mjs";
 
 export default [
     ["the codes of bytes come from the symbols instead of their lengths", "vp8l-writer.c", "make_byte_codes", "number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS", "number_codes(symbols, n, (const uint8_t *) symbols, WIDEST, counts, codes, LITERALS", "number the table of the caller"],
@@ -37,6 +37,12 @@ export default [
     ["the last byte has a zero behind its bits", "jpeg-writer.c", "end_bits", "w->bits >> 56 | 255 >> w->count", "w->bits >> 56 | 127 >> w->count", "fill the last byte with ones"],
     ["a mask ends with six zeros instead of seven", "alpha-mask.c", "write_mask", "FINISH_MASK(b, 0, 7, 0)", "FINISH_MASK(b, 0, 6, 0)", "seven zero bits end the mask"],
     ["the last block has ones behind its end", "deflate.c", "deflate_end", "FINISH_ALIGN(&d->block.bits, 0,", "FINISH_ALIGN(&d->block.bits, 1,", "align the final deflate block with zeros"],
+    ["a frame moves the wrong way from the squares of its source", "webp.c", "onto_squares", "return (Rect) { r.x - x, r.y - y, r.w + x, r.h + y };", "return (Rect) { r.x + x, r.y + y, r.w - x, r.h - y };", value],
+    ["a frame at the edge moves out of the canvas", "webp.c", "onto_squares", "const int x = r.x ? splits_squares(r, LEFT, squares) : 0", "const int x = splits_squares(r, LEFT, squares)", value],
+    ["the upper edge stays where it is", "webp.c", "onto_squares", "y = r.y ? splits_squares(r, TOP, squares) : 0", "y = 0", value],
+    ["a frame that gets larger leaves the squares again", "webp.c", "uncut", "!(splits_squares(r, side, squares) || side_cuts(", "!(side_cuts(", keeps],
+    ["only the first frame looks for the squares of its source", "webp.c", "pick_pixels", "r = onto_squares(r, w, h, squares);", "if (first)\n\t\t\tr = onto_squares(r, w, h, squares);", value],
+    ["the place of a frame counts in a picture of another size", "complete/codec.c", "sequence_add", "img->filter ? (Rect) { 0 } : lossy", "lossy", calls("movie_add")],
     // The programs watch one symbol, which can be any. What they promise in the end has to notice if they forget it.
     ["runs that don't have all literals are right", "deflate-blocks.c", "block_runs", "return r->bad == b->count && r->sum[b->count] + b->run == b->literal_count;", "return r->sum[b->count] + b->run <= b->literal_count;", value],
     ["a length without codes is always right", "vp8l-writer.c", "webp_lengths", "if (r->histogram[j] != counts[j])", "if (counts[j] && r->histogram[j] != counts[j])", value],

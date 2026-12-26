@@ -521,14 +521,14 @@ PROMISE(
 	else if (d->shrink) {
 		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
-		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, left);
+		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, left, (Rect) { 0 });
 	}
 	else {
 		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
 		const Rect changed = marked_rect(g->marks, words, frame->changed);
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
-		status = movie_add(d->movie, img, duration, changed, g->marks, left);
+		status = movie_add(d->movie, img, duration, changed, g->marks, left, (Rect) { 0 });
 	}
 	img->frame = NULL;
 	check_progress(img, d);

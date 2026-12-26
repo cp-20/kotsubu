@@ -363,13 +363,14 @@ PROMISE(
 	return s->movie ? 0 : 413;
 }
 
-/* Add the next canvas. Only pixels in this part can have changed. */
+/* Add the next canvas. Only pixels in this part can have changed. lossy is the place
+ * of a frame that had losses, or empty. */
 static int
-sequence_add(Sequence *s, const uint8_t *bgra, int duration, Rect part)
+sequence_add(Sequence *s, const uint8_t *bgra, int duration, Rect part, Rect lossy)
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE(needs, s, 1)
-	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h))
+	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h) && IN_CANVAS(lossy, s->w, s->h))
 	writes(SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
 )
@@ -386,7 +387,8 @@ PROMISE(
 	inside(part.y, part.h, s->h, s->w);
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
-	return movie_add(s->movie, img, duration, changed, NULL, 0);
+	/* Nothing is left of its squares if the pixels get resized or turned. */
+	return movie_add(s->movie, img, duration, changed, NULL, 0, img->filter ? (Rect) { 0 } : lossy);
 }
 
 static int
@@ -483,7 +485,7 @@ PROMISE(
 		const Rect old = a->gone ? a->last : (Rect) { 0 };
 		status = animation_next(a, &duration);
 		if (!status)
-			status = sequence_add(s, (const uint8_t *) a->canvas, duration, rect_join(old, a->last));
+			status = sequence_add(s, (const uint8_t *) a->canvas, duration, rect_join(old, a->last), a->webp.lossy ? a->last : (Rect) { 0 });
 	}
 	return status;
 }
@@ -1017,7 +1019,7 @@ PROMISE(
 	if (size != picture_size(s->w, s->h))
 		return 422;
 	swap_rb(data, size);
-	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h });
+	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h }, (Rect) { 0 });
 	check_sequence(s);
 	return status;
 }

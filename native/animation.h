@@ -38,6 +38,7 @@ typedef struct {
 	struct {
 		WebpFile file;
 		int alone;               /* There is nothing around the last frame. */
+		int lossy;               /* Its pixels come from squares of 4 x 4 pixels that begin at its corner. */
 		uint32_t again;          /* how many groups of codes the other frames may read again */
 	} webp;
 	struct {

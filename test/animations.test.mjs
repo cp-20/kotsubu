@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convert } from "kotsubu";
-import { apngOf } from "./inputs.mjs";
+import { apngOf, riff } from "./inputs.mjs";
 import { gifOf, gifScreens, pngScreens, random, randomGif } from "./screens.mjs";
 
 const screens = async (file, options) => pngScreens((await convert(file, { format: "png", ...options })).data);
@@ -141,6 +141,44 @@ test("each frame of a lossy animation is stored in the smaller way", async () =>
         const small = Buffer.from((await convert(source, { quality: 90 })).data);
         assert.deepEqual(storedFrames(small).map(f => f[4]), ["VP8 ", "VP8L", "VP8L", "VP8L", "VP8L"]);
         assert(small.length < 0.7 * sources[1].length, `${small.length} bytes, ${sources[1].length} without losses`);
+    }
+});
+
+// A lossy frame has squares of 4 × 4 pixels, and those of the result should be the same ones.
+test("a frame begins between the squares of a lossy source", async () => {
+    const some = random(10), w = 160, h = 120, side = 60, gray = [128, 128, 128, 255];
+    const rows = (a, b, color) => Buffer.concat(Array.from({ length: b }, (_, y) => Buffer.from([0, ...Array.from({ length: a }, (_, x) => color(x, y)).flat()])));
+    // One picture, and what a frame of an animation has of its file
+    const picture = async (a, b, color, quality) => {
+        const file = apngOf(a, b, { frames: [{ x: 0, y: 0, w: a, h: b, rows: rows(a, b, color), delay: 1, unit: 10, gone: 0, blend: 0 }] });
+        const { data } = await convert(file, { format: "webp", quality }), start = Buffer.from(data).toString("latin1", 12, 16) === "VP8X" ? 30 : 12;
+        return Buffer.from(data).subarray(start);
+    };
+    const u24 = n => Buffer.from([n, n >> 8, n >> 16]);
+    const frame = (x, y, a, b, data) => riff("ANMF", Buffer.concat([u24(x / 2), u24(y / 2), u24(a - 1), u24(b - 1), u24(50), Buffer.alloc(1), data]));
+    const noise = Array.from({ length: side * side }, () => [some(256), some(256), some(256), 255]);
+    // The same 40 × 40 pixels at 43, 31 of the canvas change, but the frames with them begin at different places.
+    const stored = async (left, top, exact, options) => {
+        const inside = (x, y) => x + left >= 43 && x + left < 83 && y + top >= 31 && y + top < 71;
+        const change = await picture(side, side, (x, y) => inside(x, y) ? noise[(y + top - 31) * side + x + left - 43] : [0, 0, 0, 0], exact ? 100 : 80);
+        const frames = [frame(0, 0, w, h, await picture(w, h, () => gray, 100)), frame(left, top, side, side, change)];
+        const file = riff("RIFF", Buffer.concat([Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([18, 0, 0, 0]), u24(w - 1), u24(h - 1)])), riff("ANIM", Buffer.alloc(6)), ...frames]));
+        const [, found] = storedFrames((await convert(file, { format: "webp", quality: 80, ...options })).data);
+        assert.equal(found[4], "VP8 ", `${left},${top}`);
+        return found;
+    };
+    const places = [[24, 12], [26, 12], [24, 14], [26, 14]];
+    for (const [left, top] of places) {
+        const [x, y, a, b] = await stored(left, top, false), text = `${a}x${b} at ${x},${y} for a frame at ${left},${top}`;
+        assert.deepEqual([(x - left) % 4, (y - top) % 4], [0, 0], text);
+        // It has all of the change, and no more than 2 pixels in addition to the usual ones around it.
+        assert(x <= 43 && y <= 31 && x + a >= 83 && y + b >= 71, text);
+        assert(x >= 37 && y >= 25 && x + a <= 87 && y + b <= 75, text);
+    }
+    // Without losses, or after a reduction, there are no squares. So it doesn't matter where the frame of the source begins.
+    for (const [exact, options] of [[true, {}], [false, { width: 120 }]]) {
+        const all = await Promise.all(places.map(([left, top]) => stored(left, top, exact, options)));
+        for (const found of all) assert.deepEqual(found, all[0]);
     }
 });
 

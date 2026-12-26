@@ -2124,26 +2124,56 @@ PROMISE(
 		: side == TOP ? (Rect) { r.x, r.y, r.w, between(1, 2, r.h) } : (Rect) { r.x, larger(r.y, bottom - 2), r.w, between(1, 2, r.h) }, step);
 }
 
-/* Move the edges of a rectangle outwards until they don't cut colors. It takes at most four looks along an edge to
- * add two rows or columns, so the work is in proportion to the result. */
+/* Does this edge go through the squares of a lossy source? Their corner is that of `squares`, if it isn't empty. Only the
+ * left and the upper edge matter, because the squares of the result begin there. */
+static inline int
+splits_squares(Rect r, int side, Rect squares)
+{
+	return rect_empty(squares) ? 0 : side == LEFT ? (r.x - squares.x) & 2 : side == TOP ? (r.y - squares.y) & 2 : 0;
+}
+/* In promises: the canvas ends at this edge, or it's between the squares. */
+#define LEFT_FITS(r, squares) ((r).x == 0 || (squares).w <= 0 || (squares).h <= 0 || (((r).x - (squares).x) & 2) == 0)
+#define TOP_FITS(r, squares) ((r).y == 0 || (squares).w <= 0 || (squares).h <= 0 || (((r).y - (squares).y) & 2) == 0)
+#define ON_SQUARES(r, squares) (LEFT_FITS(r, squares) && TOP_FITS(r, squares))
+
+/* Move the corner of a rectangle to the squares of a lossy source, where the canvas has room. A lossy frame has
+ * squares of the same size. If they lie elsewhere, the small steps between those of the source cost as much as details. */
 static Rect
-uncut(const uint8_t *p, int w, int h, Rect r, int step)
+onto_squares(Rect r, int w, int h, Rect squares)
 PROMISE(
-	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000)
+	needs(VP8L_SIDES(w, h) && EVEN_PART(r, w, h) && IN_CANVAS(squares, w, h))
 	writes()
-	gives(EVEN_PART(returned, w, h))
+	gives(EVEN_PART(returned, w, h) && ON_SQUARES(returned, squares))
+	gives(returned.x <= r.x && returned.x + returned.w == r.x + r.w && returned.y <= r.y && returned.y + returned.h == r.y + r.h)
+)
+{
+	const int x = r.x ? splits_squares(r, LEFT, squares) : 0, y = r.y ? splits_squares(r, TOP, squares) : 0;
+	return (Rect) { r.x - x, r.y - y, r.w + x, r.h + y };
+}
+
+/* Move the edges of a rectangle outwards until they don't cut colors, nor split the squares of a lossy source. It takes
+ * at most four looks along an edge to add two rows or columns, so the work is in proportion to the result. */
+static Rect
+uncut(const uint8_t *p, int w, int h, Rect r, int step, Rect squares)
+PROMISE(
+	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && IN_CANVAS(squares, w, h) && step >= 0 && step <= 1000)
+	writes()
+	gives(EVEN_PART(returned, w, h) && ON_SQUARES(returned, squares))
 )
 {
 	for (int clean = 0, side = LEFT; clean < 4; side = (side + 1) & 3)
 	LOOP(
 		writes(clean, side, r)
 		keeps(clean >= 0 && clean <= 4 && side >= LEFT && side <= BOTTOM && EVEN_PART(r, w, h))
+		/* The last `clean` sides stay where they are. */
+		keeps(((side + 3 - LEFT) & 3) >= clean || LEFT_FITS(r, squares))
+		keeps(((side + 3 - TOP) & 3) >= clean || TOP_FITS(r, squares))
 		lessens(5 * (w - r.w + h - r.h) + 4 - clean)
 	)
 	{
 		const int left = r.x, top = r.y, right = r.x + r.w, bottom = r.y + r.h;
 		const int ends = side == LEFT ? !left : side == RIGHT ? right == w : side == TOP ? !top : bottom == h;
-		if (ends || !side_cuts(p, w, h, r, side, step)) {
+		if (ends || !(splits_squares(r, side, squares) || side_cuts(p, w, h, r, side, step))) {
 			clean++;
 			continue;
 		}
@@ -2168,7 +2198,7 @@ with_border(Rect r, int w, int h)
 PROMISE(
 	needs(VP8L_SIDES(w, h) && EVEN_PART(r, w, h))
 	writes()
-	gives(EVEN_PART(returned, w, h))
+	gives(EVEN_PART(returned, w, h) && (returned.x == 0 || returned.x == r.x - 4) && (returned.y == 0 || returned.y == r.y - 4))
 )
 {
 	const int x = larger(0, r.x - 4), y = larger(0, r.y - 4);
@@ -2449,13 +2479,15 @@ even_corner(Rect r)
 
 /* Choose what the frame for a rectangle stores. */
 static void
-pick_pixels(Movie *m, const Image *img, const uint16_t *marks, Picked *p)
+pick_pixels(Movie *m, const Image *img, const uint16_t *marks, Rect squares, Picked *p)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)))
+	needs(IN_CANVAS(squares, img->width, img->height))
 	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, p->exact, p->clear, heap)
 	gives(STARTED(m, img) && PICKED(m, p))
+	gives(m->config.lossless || p->exact || ON_SQUARES(p->q.rect, squares))
 )
 {
 	const int w = img->width, h = img->height, first = !m->frames;
@@ -2480,6 +2512,7 @@ PROMISE(
 			reach += 2;
 			r = whole_pairs(changed, w, h, reach);
 		}
+		r = onto_squares(r, w, h, squares);
 		const int border = !first && cuts_pixels(img->frame, w, h, r, p->clear, step);
 		const Rect whole = r;
 		if (border)
@@ -2494,7 +2527,7 @@ PROMISE(
 			 * limits, a frame counts with what it changes and with 1 / 16 of the canvas, see frame-sum.h. If
 			 * all frames together would need twice what an animation can have, it's stored without losses
 			 * instead. */
-			r = uncut(img->frame, w, h, whole, step);
+			r = uncut(img->frame, w, h, whole, step, squares);
 			smaller_part(changed, w, h);
 			smaller_part(r, w, h);
 			const int area = product(r.h, r.w), counted = product(changed.h, changed.w) + product(h, w) / 16;
@@ -2728,10 +2761,10 @@ PROMISE(
 
 /* Add a picture whose changes have marks, or are in all of this rectangle. */
 static int
-add_picture(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks)
+add_picture(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, Rect squares)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img))
-	needs(IN_CANVAS(r, img->width, img->height))
+	needs(IN_CANVAS(r, img->width, img->height) && IN_CANVAS(squares, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
 )
@@ -2740,7 +2773,7 @@ PROMISE(
 	const int changed = !rect_empty(r);
 	if (changed) {
 		p.q.rect = r;
-		pick_pixels(m, img, marks, &p);
+		pick_pixels(m, img, marks, squares, &p);
 	}
 	/* A careful attempt can do without the memory of the encoders. */
 	if (img->careful)
@@ -2784,19 +2817,19 @@ PROMISE(
 }
 
 int
-movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, unsigned left)
+movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, unsigned left, Rect squares)
 {
 	if (m->is_png)
 		return add_png(m, img, duration, r);
 	const int status = prepare_frame(m, img, left);
 	exchanged(img->width, img->height);
 	if (status || !m->leaves)
-		return status ? status : add_picture(m, img, duration, r, marks);
+		return status ? status : add_picture(m, img, duration, r, marks, squares);
 	r = update_screen(m, img, r, marks);
 	exchanged(img->width, img->height);
 	Image shown = *img;
 	shown.frame = (uint8_t *) m->screen;
-	return add_picture(m, &shown, duration, r, m->seen);
+	return add_picture(m, &shown, duration, r, m->seen, squares);
 }
 
 /* Where such a rectangle begins in the brightness and in the colors */
