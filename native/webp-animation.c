@@ -160,3 +160,21 @@ webp_next(Animation *a, int *duration)
 	a->webp.alone = alone;
 	return status;
 }
+
+void
+webp_count(const Animation *a, FrameSum *sum)
+{
+	WebpFile file = a->webp.file;
+	WebpFrame f;
+	for (int i = 0; i < a->frames && i < MOST_FRAMES; i++)
+	LOOP(
+		writes(i, f, file.next, sum->pixels, sum->results, sum->gone, sum->last)
+		keeps(i >= 0 && i <= MOST_FRAMES && SUM_RIGHT(sum) && file.next <= file.end)
+		lessens(MOST_FRAMES - i)
+	)
+	{
+		if (webp_frame(&file, a->data, &f))
+			return;
+		count_frame(sum, f.place, f.gone);
+	}
+}

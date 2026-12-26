@@ -54,9 +54,15 @@ disposal_of(uint8_t flags)
 }
 
 int
-gif_restores(const uint8_t *p, size_t size)
+gif_disposal(const uint8_t *p, size_t size)
 {
-	return size > 2 && p[0] == 0xf9 && disposal_of(p[2]) == PREVIOUS;
+	/* A block with text is a graphic, too. The control was for it, and not for the next image. */
+	if (size && p[0] < 0x80)
+		return GIF_STAYS;
+	if (size < 3 || p[0] != 0xf9)
+		return GIF_SAYS_NOTHING;
+	const int disposal = disposal_of(p[2]);
+	return disposal == PREVIOUS ? GIF_RESTORES : disposal == BACKGROUND ? GIF_CLEARS : GIF_STAYS;
 }
 
 STEP void

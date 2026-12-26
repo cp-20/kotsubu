@@ -266,8 +266,9 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
   different groups in each row of tiles. No row can have more than 320, and all rows of all such
   pictures in the file together can have up to 4096, and one more for each 1024 pixels. For that,
   each frame has as many pixels as the whole canvas, even if it is smaller or packs several pixels
-  into one, and a still picture is a single frame. TIFF files with WebP data have the same limit for all
-  of their strips or tiles together. The encoder of libwebp stays far below that.
+  into one, but all together no more than 67,108,864. A still picture is a single frame. TIFF
+  files with WebP data have the same limit for all of their strips or tiles together. The encoder
+  of libwebp stays far below that.
 - The guarantee for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. If there is not enough, only
@@ -282,9 +283,18 @@ A result has limits too. Use `width` and `height` to stay below them.
 | WebP at Q100 | 2,400,000 |
 | AVIF | 1,200,000, with both sides rounded up to multiples of 64. An animation always converts up to 512 × 512. |
 
-An animation can have 1000 frames, with 67,108,864 pixels before and 16,777,216
-after resizing for all of them together. Its result can have 12 MiB. That is
-always enough for a WebP file with 3,000,000 pixels in all of its frames together.
+An animation can have 1000 frames. The first one counts with all pixels of the
+picture. Each later one counts with the rectangle that it changes, plus a
+sixteenth of the whole picture. All of them together can have 67,108,864 pixels
+before and 16,777,216 after resizing.
+
+If the last frame is taken away again before the next one is shown, the
+rectangle is the smallest one around both. No frame counts more than the whole
+picture. For an AVIF source or result, every frame counts as a whole picture.
+
+The result of an animation can have 12 MiB. That is always enough for a WebP
+file with 3,000,000 pixels in all of its frames together, if each of them counts
+as a whole picture.
 
 These limits protect individual processing paths. They are not a limit on
 RSS or a guarantee that several large conversions can run concurrently.

@@ -14,6 +14,8 @@ enum {
 	MOST_RESULT = 6000000,
 	MOST_LOSSLESS = 2400000,
 	MOST_FRAMES = 1000,
+	MOST_FRAME_PIXELS = 67108864,
+	MOST_FRAME_RESULTS = 16777216,
 	FRAME_HEADER = 24,
 	LEAST_FRAME = 14,
 	MOST_MOVIE = 12582912,
@@ -33,7 +35,19 @@ acceptable(int w, int h, int pixels)
 }
 
 static inline int
-acceptable_frames(int frames, int w, int h, int out_w, int out_h)
+count_pixels(int sum, int canvas, int part, int most)
+{
+	return most + 1 <= sum + (canvas <= part + canvas / 16 ? canvas : part + canvas / 16) ? most + 1 : sum + (canvas <= part + canvas / 16 ? canvas : part + canvas / 16);
+}
+
+static inline int
+acceptable_frames(int frames, int pixels, int results)
+{
+	return 1 <= frames && frames <= 1000 && pixels <= 67108864 && results <= 16777216;
+}
+
+static inline int
+acceptable_pictures(int frames, int w, int h, int out_w, int out_h)
 {
 	return 1 <= frames && frames <= 1000 && frames <= 67108864 / (w * h) &&
 		frames <= 16777216 / (out_w * out_h);

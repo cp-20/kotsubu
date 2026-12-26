@@ -538,3 +538,21 @@ apng_next(Animation *a, int *duration)
 	a->png.late -= ms * TICKS;
 	return status;
 }
+
+void
+apng_count(const Animation *a, FrameSum *sum)
+{
+	Animation file = *a;
+	Frame f;
+	for (int i = 0; i < a->frames && i < MOST_FRAMES; i++)
+	LOOP(
+		writes(i, f, file.png.at, sum->pixels, sum->results, sum->gone, sum->last)
+		keeps(i >= 0 && i <= MOST_FRAMES && SUM_RIGHT(sum) && file.png.at <= file.size)
+		lessens(MOST_FRAMES - i)
+	)
+	{
+		if (!read_frame(&file, &f))
+			return;
+		count_frame(sum, f.rect, f.gone);
+	}
+}

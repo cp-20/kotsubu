@@ -109,27 +109,65 @@ def Kind.most (k : Kind) (moving : Bool) : Nat :=
 /-- The bytes that a file can have -/
 def mostBytes (k : Option Kind) : Nat := if k = some .svg then 2 ^ 20 else 8 * 2 ^ 20
 
-/-- Can there be such a source, if pictures have at most so many pixels? -/
-def Request.within (r : Request) (kind : Kind) (w h frames pixels : Nat) : Bool :=
+/- ---- Animations ---- -/
+
+/-- The smallest rectangle around both -/
+def Rect.join (a b : Rect) : Rect :=
+  let x := min a.x b.x
+  let y := min a.y b.y
+  ⟨x, y, max (a.x + a.w) (b.x + b.w) - x, max (a.y + a.h) (b.y + b.h) - y⟩
+
+/-- Where each frame can change what is on the screen. The first one counts with all of it. Before
+    another one is drawn, the last one may have to go away, and then its place changes too. -/
+def Movie.parts (m : Movie) : List Rect :=
+  ⟨0, 0, m.w, m.h⟩ :: (m.steps.zip m.steps.tail).map fun (last, s) =>
+    if last.after = .keep then s.place else last.place.join s.place
+
+/-- The pixels that a frame counts with, if it changes this part of a screen. A program also needs a
+    little time for the rest of the screen. No frame counts more than all of it. -/
+def counted (w h : Nat) (part : Rect) : Nat := min (w * h) (part.w * part.h + w * h / 16)
+
+/-- The pixels of all frames together -/
+def Movie.pixels (m : Movie) : Nat := (m.parts.map (counted m.w m.h)).sum
+
+/-- And for its result of w × h pixels, before it's turned. Each part has all new pixels whose area
+    has something of the old part. -/
+def Movie.pixelsIn (m : Movie) (w h : Nat) : Nat :=
+  let reduced (start size old new : Nat) : Nat := ((start + size) * new + old - 1) / old - start * new / old
+  (m.parts.map fun p => counted w h { p with w := reduced p.x p.w m.w w, h := reduced p.y p.h m.h h }).sum
+
+/-- The least that so many frames can have together. Nothing else is known about a damaged file. -/
+def leastPixels (w h frames : Nat) : Nat := w * h + (frames - 1) * (w * h / 16)
+
+#guard
+  let step (x y w h : Nat) (after : After) : Step := { place := ⟨x, y, w, h⟩, image := .pixels (.make w h fun _ _ => default), after }
+  let m : Movie := { kind := .gif, w := 32, h := 10, steps := [step 4 2 2 2 .restore, step 8 1 3 2 .keep, step 31 9 1 1 .keep] }
+  m.pixels = 320 + (7 * 3 + 20) + (1 + 20) && m.pixelsIn 8 5 = 40 + (2 * 2 + 2) + (1 + 2)
+
+/-- Can there be such a source, if pictures have at most so many pixels, and all frames together
+    have `total`? -/
+def Request.within (r : Request) (kind : Kind) (w h frames total pixels : Nat) : Bool :=
   r.file.size ≤ mostBytes kind &&
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 && w * h ≤ pixels &&
-  (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 26))
+  (frames = 1 || (kind.moves && 2 ≤ frames && frames ≤ 1000 && total ≤ 2 ^ 26))
 
 /-- Can every program read a source of this size? -/
 def Request.sure (r : Request) (m : Movie) : Bool :=
-  r.within m.kind m.w m.h m.steps.length m.sure && !(m.kind = .webp && hasManyGroups r.file m.animated (m.w * m.h * m.steps.length))
+  r.within m.kind m.w m.h m.steps.length m.pixels m.sure &&
+  !(m.kind = .webp && hasManyGroups r.file m.animated (min (m.w * m.h * m.steps.length) (2 ^ 26)))
 
 /-- May any of them read it? -/
 def Request.allowed (r : Request) (m : Movie) : Bool :=
-  r.within m.kind m.w m.h m.steps.length (m.kind.most (m.steps.length > 1 || m.cover))
+  r.within m.kind m.w m.h m.steps.length m.pixels (m.kind.most (m.steps.length > 1 || m.cover))
 
 /- ---- Results ---- -/
 
-/-- Can a result have this size? An AVIF file has squares of 64 × 64 pixels. -/
+/-- Can a result have this size? An AVIF file has squares of 64 × 64 pixels, and its frames always
+    count as a whole. For others, `Job.together` says more if the source is known. -/
 def Job.holds (job : Job) (w h frames : Nat) : Bool :=
   let whole (n : Nat) := (n + 63) / 64 * 64
   1 ≤ w && w ≤ 8192 && 1 ≤ h && h ≤ 8192 &&
-  (frames = 1 || (frames ≤ 1000 && frames * (w * h) ≤ 2 ^ 24)) &&
+  (frames = 1 || (frames ≤ 1000 && (if job.format = .avif then frames * (w * h) else leastPixels w h frames) ≤ 2 ^ 24)) &&
   match job.format with
   | .webp => w * h ≤ if job.quality < 100 then 6000000 else 2400000
   | .avif => whole w * whole h ≤ 1200000
@@ -148,6 +186,14 @@ def Format.most (f : Format) (w h : Nat) : Nat :=
   | .avif => 8 * w * h + 4096
   | _ => (4 * w + 1) * h * 101 / 100 + 256
 
+/-- Do all frames of this animation together have few enough pixels, before and after they are reduced?
+    For AVIF, each one is a whole picture. -/
+def Job.together (job : Job) (source : Movie) : Bool :=
+  let (w, h) := job.size source
+  let frames := source.steps.length
+  if job.format = .avif then frames * (source.w * source.h) ≤ 2 ^ 26 && frames * (w * h) ≤ 2 ^ 24
+  else source.pixels ≤ 2 ^ 26 && (if source.orientation < 5 then source.pixelsIn w h else source.pixelsIn h w) ≤ 2 ^ 24
+
 /-- Does this source surely have a result? The file of an animation is always small enough
     if there is room for all frames and the color profile. -/
 def Job.sure (job : Job) (source : Movie) : Bool :=
@@ -155,7 +201,7 @@ def Job.sure (job : Job) (source : Movie) : Bool :=
   let frames := source.steps.length
   let profile := ((job.profile source).map (·.size)).getD 0
   job.toRequest.sure source && job.holds w h frames &&
-  (frames = 1 || ((job.format != .avif || (w ≤ 512 && h ≤ 512)) &&
+  (frames = 1 || (job.together source && (job.format != .avif || (w ≤ 512 && h ≤ 512)) &&
     frames * job.format.most w h + profile ≤ mostAnimation - 1024))
 
 end Kotsubu.Spec

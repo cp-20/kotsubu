@@ -14,6 +14,18 @@
   1000. Text and lines on white have less noise around them.
 - Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
   results.
+- More animations convert. A frame that only changes a small rectangle no longer
+  counts as a whole picture for the
+  [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64
+  convert to a width of 360 pixels, instead of 44. Everything that was converted
+  before still is.
+- In lossy animations with transparent pixels, a small change no longer stores
+  the whole picture again. Its rectangle is stored without losses instead.
+
+### Faster
+
+- Animated WebP and PNG files only resize the columns that a frame changes, and
+  not only the rows.
 
 ## 0.3.0
 

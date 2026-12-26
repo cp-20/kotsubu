@@ -305,10 +305,33 @@ typedef struct {
 	needs(RESULT_BLOCKS(&(s)->img)) \
 	needs((s)->movie == NULL || MOVIE((s)->movie))
 
+/* Do the frames have few enough pixels? Without an animation, all of them are whole pictures. */
 static int
-sequence_open(Sequence *s, const Settings *config, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
+few_frames(const Animation *a, int w, int h, int frames, const Image *img)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && object(img, sizeof(Image)) && SIDES(img))
+	needs(a == NULL || (ANIMATION(a) && a->w == w && a->h == h))
+	writes()
+	gives(!returned || (frames >= 1 && frames <= MOST_FRAMES))
+)
+{
+	const int out_w = img->transpose ? img->height : img->width, out_h = img->transpose ? img->width : img->height;
+	if (!a)
+		return acceptable_pictures(frames, w, h, out_w, out_h);
+	FrameSum sum = { .w = w, .h = h, .out_w = out_w, .out_h = out_h };
+	if (a->is_png)
+		apng_count(a, &sum);
+	else
+		webp_count(a, &sum);
+	return acceptable_frames(frames, sum.pixels, sum.results);
+}
+
+/* The frames are those of an animation, or whole pictures that sequence_add() gets. */
+static int
+sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
+	needs(from == NULL || (ANIMATION(from) && from->w == w && from->h == h))
 	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->index == 0)
 	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
@@ -325,7 +348,7 @@ PROMISE(
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	if (!acceptable_frames(frames, w, h, img->width, img->height))
+	if (!few_frames(from, w, h, frames, img))
 		return 413;
 	img->general = img->animated = 1;
 	img->frames = frames;
@@ -479,7 +502,7 @@ PROMISE(
 	Sequence s = { .img = *img };
 	/* It counts for the size of the result, but still belongs to the animation. */
 	s.img.profile = a->profile;
-	int status = sequence_open(&s, config, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
+	int status = sequence_open(&s, config, a, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
 	if (!status)
 		status = add_animation(&s, a);
 	if (!status)
@@ -975,7 +998,7 @@ PROMISE(writes(heap))
 	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = q == 100 && target == WEBP_OUT };
 	Settings config;
 	if (configuration(&config, q, s->img.lossless) ||
-		sequence_open(s, &config, w, h, n, loops, 0, orientation)) {
+		sequence_open(s, &config, NULL, w, h, n, loops, 0, orientation)) {
 		sequence_free(s);
 		return NULL;
 	}
@@ -1152,7 +1175,8 @@ PROMISE(
 	if (!status) {
 		img.transpose = a->orientation >= 5;
 		status = dimensions(&img, a->w, a->h);
-		if (!status && !acceptable_frames(a->frames, a->w, a->h, img.width, img.height))
+		/* Every frame of an AVIF file is a whole picture. */
+		if (!status && !acceptable_pictures(a->frames, a->w, a->h, img.width, img.height))
 			status = 413;
 		memcpy(meta, ((const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, a->orientation }), 7 * sizeof(*meta));
 	}

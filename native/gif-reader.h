@@ -151,10 +151,11 @@ PROMISE(
 	writes()
 	gives(returned == (size >= 17 && WALK_PLAYS(p, size, 0u) ? (int) WALK_TIMES(p, size, 0u) : -1) && returned >= -1 && returned <= 65536)
 );
-/* Whether the canvas from before the next frame is needed again after it,
- * according to this extension */
-int gif_restores(const uint8_t *p, size_t size)
-PROMISE(needs(object(p, size)) writes() gives(returned == 0 || returned == 1));
+/* What this extension says about the time after the next frame: the frame stays, its place becomes
+ * transparent, or what was there before comes back. Most extensions say nothing about it. */
+enum { GIF_STAYS, GIF_CLEARS, GIF_RESTORES, GIF_SAYS_NOTHING };
+int gif_disposal(const uint8_t *p, size_t size)
+PROMISE(needs(object(p, size)) writes() gives(returned >= GIF_STAYS && returned <= GIF_SAYS_NOTHING));
 
 /* The file starts with the complete header and global palette. The canvas has
  * w x h pixels. Returns NULL if memory runs out. */

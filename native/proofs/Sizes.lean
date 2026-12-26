@@ -26,8 +26,8 @@ theorem resizable_iff (w h outW outH orientation padX padY : Nat) :
     (1, orientation), (orientation, 8), (0, padX), (padX, 7), (0, padY), (padY, 7)] = 1 ↔ _
   simp [ordered_iff]
 
-theorem acceptable_frames_iff (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
-    acceptableFrames frames w h outW outH = 1 ↔
+theorem acceptable_pictures_iff (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
+    acceptablePictures frames w h outW outH = 1 ↔
     1 ≤ frames ∧ frames ≤ mostFrames ∧ frames * (w * h) ≤ mostFramePixels ∧
     frames * (outW * outH) ≤ mostFrameResults := by
   show ordered [(1, frames), (frames, mostFrames), (frames, mostFramePixels / (w * h)),
@@ -132,10 +132,53 @@ theorem blocks_most (w h side : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) (area :
 
 /- ---- The claims ---- -/
 
-theorem animations (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
-    acceptableFrames frames w h outW outH = 1 ↔
+theorem animations (frames pixels results : Nat) : acceptableFrames frames pixels results = 1 ↔
+    1 ≤ frames ∧ frames ≤ 1000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults := by
+  show ordered [(1, frames), (frames, 1000), (pixels, mostFramePixels), (results, mostFrameResults)] = 1 ↔ _
+  simp [ordered_iff]
+
+theorem add_frame (sum canvas part most : Nat) :
+    addFrame sum canvas part most = min (most + 1) (sum + min canvas (part + canvas / 16)) := by
+  show (if most + 1 ≤ sum + (if canvas ≤ part + canvas / 16 then canvas else part + canvas / 16) then most + 1
+    else sum + (if canvas ≤ part + canvas / 16 then canvas else part + canvas / 16)) = _
+  repeat' split
+  all_goals omega
+
+/-- Once the sum is above the limit, it stays there. -/
+theorem sums_from (canvas most : Nat) (parts : List Nat) : ∀ sum, sum ≤ most + 1 →
+    parts.foldl (addFrame · canvas · most) sum =
+      min (most + 1) (sum + (parts.map fun part => min canvas (part + canvas / 16)).sum) := by
+  induction parts with
+  | nil => intro sum small; simp; omega
+  | cons part rest ih =>
+    intro sum _
+    show List.foldl (addFrame · canvas · most) (addFrame sum canvas part most) rest = _
+    rw [add_frame, ih _ (Nat.min_le_left _ _), List.map_cons, List.sum_cons]
+    omega
+
+theorem sums (canvas most : Nat) (parts : List Nat) :
+    parts.foldl (addFrame · canvas · most) 0 =
+      min (most + 1) (parts.map fun part => min canvas (part + canvas / 16)).sum := by
+  simpa using sums_from canvas most parts 0 (Nat.zero_le _)
+
+theorem at_most_whole (canvas : Nat) (parts : List Nat) :
+    (parts.map fun part => min canvas (part + canvas / 16)).sum ≤ parts.length * canvas := by
+  induction parts with
+  | nil => simp
+  | cons part rest ih =>
+    simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.add_mul]
+    omega
+
+theorem whole (canvas most : Nat) (parts : List Nat) (few : parts.length * canvas ≤ most) :
+    parts.foldl (addFrame · canvas · most) 0 ≤ most := by
+  have := at_most_whole canvas parts
+  rw [sums]
+  omega
+
+theorem avif (frames w h outW outH : Nat) (hw : 1 ≤ w) (hh : 1 ≤ h) (hx : 1 ≤ outW) (hy : 1 ≤ outH) :
+    acceptablePictures frames w h outW outH = 1 ↔
     1 ≤ frames ∧ frames ≤ 1000 ∧ frames * (w * h) ≤ mostFramePixels ∧ frames * (outW * outH) ≤ mostFrameResults :=
-  acceptable_frames_iff frames w h outW outH hw hh hx hy
+  acceptable_pictures_iff frames w h outW outH hw hh hx hy
 
 theorem fits (r : Request) (hw : 1 ≤ r.w) (hh : 1 ≤ r.h) :
     1 ≤ r.outW ∧ r.outW ≤ r.w ∧ (1 ≤ r.x → r.outW ≤ r.x) ∧
@@ -210,6 +253,9 @@ theorem transform (least : Nat) (most : least ≤ 8) :
 theorem sizes : Sizes where
   pictures := acceptable_iff
   animations := animations
+  sums := sums
+  whole := whole
+  avif := avif
   fits := fits
   proportions r _ _ := proportions r
   turned := turned

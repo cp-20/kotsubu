@@ -22,6 +22,11 @@ to, or else the first rule that it breaks.
 
 prints true for a file that every program for our contract reads (`Request.sure`).
 
+    lake exe show --counts FILE...
+
+prints how many pixels all frames count with together, in the file and in a result with two
+thirds of its size (`Movie.pixels` and `Movie.pixelsIn`).
+
     lake exe show --lzw FILE...
 
 prints what a decoder knows after each LZW code, for native/test/readers/lzw.mjs.
@@ -233,6 +238,9 @@ def main (words : List String) : IO Unit := do
   let (say, names) : (File → Text) × List String := match words with
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
+    | "--counts" :: names =>
+      let reduced (side : Nat) := (2 * side + 2) / 3
+      (fun file => answer (fun m => list [number m.pixels, number (m.pixelsIn (reduced m.w) (reduced m.h))]) (read file), names)
     | names => (fun file => answer showMovie (read file), names)
   for name in names do
     IO.println (String.join (say (← IO.FS.readBinFile name)))

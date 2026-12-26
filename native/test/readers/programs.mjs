@@ -52,6 +52,8 @@ export async function defined(files, ...options) {
 }
 // Does every program for our contract read these files (`Request.sure`)?
 export const sure = files => defined(files, "--sure");
+// How many pixels do all frames count with, before and after a reduction to two thirds?
+export const counts = files => defined(files, "--counts");
 export const reason = movie => movie.damaged ?? movie.unsupported ?? movie.undefined;
 
 // Exact numbers can be texts like "255/2".

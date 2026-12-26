@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "frame-sum.h"
 #include "geometry.h"
 #include "lines.h"
 #include "profile.h"
@@ -95,6 +96,19 @@ PROMISE(
 	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
 	writes(a->index, a->last, a->gone, a->png.at, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
 	gives(ANIMATION_STATE(a))
+);
+/* Add all frames to a sum, as far as the file has headers for them. */
+void webp_count(const Animation *a, FrameSum *sum)
+PROMISE(
+	needs(ANIMATION(a) && !a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	writes(sum->pixels, sum->results, sum->gone, sum->last)
+	gives(SUM_RIGHT(sum))
+);
+void apng_count(const Animation *a, FrameSum *sum)
+PROMISE(
+	needs(ANIMATION(a) && a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	writes(sum->pixels, sum->results, sum->gone, sum->last)
+	gives(SUM_RIGHT(sum))
 );
 static inline void
 animation_close(Animation *a)

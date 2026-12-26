@@ -24,6 +24,7 @@
 #include "codec.h"
 #include <emscripten/emscripten.h>
 #include "complete/flow.h"
+#include "frame-sum.h"
 #include "gif-reader.h"
 #include "shrink.h"
 #include "webp.h"
@@ -33,15 +34,18 @@ typedef struct {
 	size_t pos, start;         /* of the current block */
 	unsigned count;            /* complete frames */
 	unsigned plays;
-	int restores;              /* see gif_restores() */
+	int restores;              /* Does the canvas from before a frame come back? */
 	int block, trailer;
+	int pictures;              /* Does every frame count as a whole, for an AVIF file? */
+	int gone;                  /* what happens to the next frame */
+	FrameSum sum;
 } GifScan;
 
 /* In promises: the file of a picture, and where a scan can be in it. The file
  * grows, so nothing is said about its end. */
 #define GIF_FILE(img) ((img)->len <= GIF_LARGEST && object((img)->src, (img)->len))
 #define SCAN(s) ((s)->pos <= GIF_LARGEST + 2048 && (s)->count <= MOST_FRAMES && (!(s)->block || (s)->start < (s)->pos) && \
-	((s)->block != 0x2c || (s)->count < MOST_FRAMES))
+	((s)->block != 0x2c || (s)->count < MOST_FRAMES) && (!(s)->pos || SUM_RIGHT(&(s)->sum)))
 /* The scan is where the walk through the file is, and knows the same, unless the file is damaged. */
 #define SCAN_LOST (walk.status == WALK_DAMAGED)
 #define SCAN_KNOWS(s) (SCAN_LOST || (walk.scans && walk.images == (s)->count && walk.plays == (s)->plays))
@@ -59,6 +63,8 @@ typedef struct {
 #define SCANNED(s) ((s)->pos == 0 ? !(s)->block && !(s)->count && !(s)->trailer : (s)->trailer ? SCAN_ENDED(s) : SCAN_STANDS(s))
 
 #define SOURCE(img) ((img)->source_w >= 1 && (img)->source_w <= MOST_SAMPLES && (img)->source_h >= 1 && (img)->source_h <= MOST_SAMPLES && SIDES(img))
+/* After its start, a scan counts for the canvas of this picture. */
+#define SCAN_OF(img, s) (SOURCE(img) && (s)->sum.w == (img)->source_w && (s)->sum.h == (img)->source_h)
 
 /* A complete extension can say how often the animation plays. */
 static void
@@ -89,6 +95,7 @@ PROMISE(
 	writes(*s SCAN_VARIABLES)
 	gives(WALK_FILE(img->src, img->len))
 	gives(SCAN(s) && s->pos > before(s->pos) && s->trailer == before(s->trailer) && SCAN_STANDS(s))
+	gives(s->sum.w == before(s->sum.w) && s->sum.h == before(s->sum.h))
 	gives(returned ? !s->block : s->pos >= img->len)
 )
 {
@@ -116,7 +123,10 @@ PROMISE(
 	}
 	else {
 		scan_plays(p, n, s);
-		s->restores |= gif_restores(p + s->start + 1, i - s->start - 1);
+		const int disposal = gif_disposal(p + s->start + 1, i - s->start - 1);
+		s->restores |= disposal == GIF_RESTORES;
+		if (disposal != GIF_SAYS_NOTHING)
+			s->gone = disposal != GIF_STAYS;
 	}
 	s->pos++;
 	s->block = 0;
@@ -129,10 +139,10 @@ static int
 scan_header(const Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(!s->block && !s->trailer && s->pos < img->len && SOURCE(img) && SCAN_STANDS(s) && WALK_FILE(img->src, img->len))
+	needs(!s->block && !s->trailer && s->pos >= 1 && s->pos < img->len && SCAN_OF(img, s) && SCAN_STANDS(s) && WALK_FILE(img->src, img->len))
 	writes(*s SCAN_VARIABLES)
 	gives(WALK_FILE(img->src, img->len))
-	gives(SCAN(s) && returned >= -1 && s->count == before(s->count) && s->pos >= before(s->pos))
+	gives(SCAN(s) && SCAN_OF(img, s) && returned >= -1 && s->count == before(s->count) && s->pos >= before(s->pos))
 	gives(s->trailer ? returned != -1 && SCAN_ENDED(s) : SCAN_STANDS(s))
 	gives(returned != -1 || (s->block && s->pos > before(s->pos)))
 	gives(returned != 0 || s->trailer || SCAN_SHORT(img, s))
@@ -141,7 +151,6 @@ PROMISE(
 {
 	const uint8_t *const p = img->src;
 	const size_t n = img->len;
-	const unsigned w = img->source_w, h = img->source_h;
 	size_t i = s->pos;
 	switch (p[i++]) {
 	case 0x21: /* extension */
@@ -152,9 +161,17 @@ PROMISE(
 	case 0x2c: { /* image descriptor */
 		if (n - i < 9)
 			return 0;
-		if (little16(p + i) + little16(p + i + 4) > w || little16(p + i + 2) + little16(p + i + 6) > h)
+		const Rect r = { little16(p + i), little16(p + i + 2), little16(p + i + 4), little16(p + i + 6) };
+		if (r.x + r.w > s->sum.w || r.y + r.h > s->sum.h)
 			return 422;
-		if (!acceptable_frames(s->count + 1, w, h, img->width, img->height))
+		/* An image without pixels only takes its time. It counts like one pixel. */
+		if (rect_empty(r))
+			count_frame(&s->sum, (Rect) { 0, 0, 1, 1 }, 0);
+		else
+			count_frame(&s->sum, r, s->gone);
+		s->gone = 0;
+		if (s->pictures ? !acceptable_pictures(s->count + 1, s->sum.w, s->sum.h, img->width, img->height) :
+				!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))
 			return 413;
 		if (p[i + 8] & 128)
 			i += 6u << (p[i + 8] & 7);
@@ -180,10 +197,10 @@ static int
 scan_gif(Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(SCANNED(s) && (s->pos == 0 || SOURCE(img)))
+	needs(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)))
 	writes(*s, img->source_w, img->source_h, img->width, img->height, img->resized SCAN_VARIABLES)
-	gives(SCAN(s) && (returned || (SOURCE(img) && s->pos != 0)))
-	gives(SCANNED(s) && (s->pos == 0 || SOURCE(img)) && WALK_FILE(img->src, img->len))
+	gives(SCAN(s) && (returned || (SCAN_OF(img, s) && s->pos != 0)))
+	gives(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)) && WALK_FILE(img->src, img->len))
 	gives(returned || before(s->pos) || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
 	gives(returned || s->trailer || SCAN_SHORT(img, s))
 	gives(returned == 0 || returned == 413 || img->len < 13 || SCAN_FAILS(img, s) ||
@@ -203,6 +220,7 @@ PROMISE(
 			return status;
 		s->pos = 13;
 		s->plays = 1;
+		s->sum = (FrameSum) { .w = img->source_w, .h = img->source_h, .out_w = img->width, .out_h = img->height };
 		walk_scan(p, n);
 		if (p[10] & 128)
 			s->pos += 6u << (p[10] & 7);
@@ -210,7 +228,7 @@ PROMISE(
 	while (s->pos < n && !s->trailer)
 	LOOP(
 		writes(*s SCAN_VARIABLES)
-		keeps(SCAN(s) && s->pos > 0 && SCANNED(s) && WALK_FILE(p, n))
+		keeps(SCAN(s) && s->pos > 0 && SCAN_OF(img, s) && SCANNED(s) && WALK_FILE(p, n))
 		lessens(2 * (GIF_LARGEST + 4096 - s->pos) + !s->block)
 	)
 	{
@@ -292,7 +310,7 @@ const size_t gif_decoder_bytes = sizeof(GifProgress);
 	say((d)->shrink != NULL ? SHRUNK((d)->frame, img) : missing((d)->frame)) \
 	say((d)->video ? PLANES_THEN((d)->planes, (img)->source_w, (img)->source_h, img) : missing((d)->planes)) PLANES_REST(say, (d)->planes) \
 	say((d)->begun ? MOVIE((d)->movie) : missing((d)->movie)) \
-	say(SCAN(&(d)->scan) && SCANNED(&(d)->scan) && ((d)->scan.pos == 0 ? (d)->gif == NULL : SOURCE(img))) \
+	say(SCAN(&(d)->scan) && SCANNED(&(d)->scan) && ((d)->scan.pos == 0 ? (d)->gif == NULL : SCAN_OF(img, &(d)->scan))) \
 	say((d)->gif != NULL || ((d)->index == 0 && (d)->shrink == NULL && !(d)->video && !(d)->begun)) \
 	say((d)->index == 0 || (d)->gif->canvas_room) \
 	say(!(d)->video || (d)->shrink == NULL) \
@@ -737,7 +755,7 @@ PROMISE(
 )
 {
 	Image img = { .src = src, .len = len, .bound_w = x, .bound_h = y };
-	GifScan scan = { 0 };
+	GifScan scan = { .pictures = 1 };
 	if ((meta[0] = open_gif(&img, &scan)))
 		return NULL;
 	meta[0] = 413;

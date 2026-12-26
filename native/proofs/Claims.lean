@@ -62,10 +62,19 @@ structure Sizes : Prop where
   /-- Pictures have 1 to 8192 pixels in both directions, and not too many. -/
   pictures : ∀ w h pixels : Nat, acceptable w h pixels = 1 ↔
     1 ≤ w ∧ w ≤ 8192 ∧ 1 ≤ h ∧ h ≤ 8192 ∧ w * h ≤ pixels
-  /-- Animations have up to 1000 frames, whose sums of pixels are limited. The
-      sizes are those that passed the checks before. -/
-  animations : ∀ frames w h outW outH : Nat, 1 ≤ w → 1 ≤ h → 1 ≤ outW → 1 ≤ outH →
-    (acceptableFrames frames w h outW outH = 1 ↔
+  /-- Animations have up to 1000 frames, whose sums of pixels are limited. -/
+  animations : ∀ frames pixels results : Nat, acceptableFrames frames pixels results = 1 ↔
+    1 ≤ frames ∧ frames ≤ 1000 ∧ pixels ≤ mostFramePixels ∧ results ≤ mostFrameResults
+  /-- The sum is right as far as the limit, whatever the number of frames and their parts. -/
+  sums : ∀ (canvas most : Nat) (parts : List Nat),
+    parts.foldl (addFrame · canvas · most) 0 =
+      min (most + 1) (parts.map fun part => min canvas (part + canvas / 16)).sum
+  /-- So nothing is refused that has few enough pixels if all frames count as a whole. -/
+  whole : ∀ (canvas most : Nat) (parts : List Nat), parts.length * canvas ≤ most →
+    parts.foldl (addFrame · canvas · most) 0 ≤ most
+  /-- In AVIF files, all frames count as a whole. The sizes are those that passed the checks before. -/
+  avif : ∀ frames w h outW outH : Nat, 1 ≤ w → 1 ≤ h → 1 ≤ outW → 1 ≤ outH →
+    (acceptablePictures frames w h outW outH = 1 ↔
       1 ≤ frames ∧ frames ≤ 1000 ∧ frames * (w * h) ≤ mostFramePixels ∧ frames * (outW * outH) ≤ mostFrameResults)
   /-- A result has at least one pixel, is never larger than the picture, and fits
       into the box. -/
@@ -141,10 +150,16 @@ structure Exact : Prop where
   acceptable : ∀ w h pixels, anyInt w → anyInt h → anyInt pixels →
     (Rules.acceptable (int w) (int h) (int pixels)).ok ∧
     (Rules.acceptable (int w) (int h) (int pixels)).value = Rules.acceptable w h pixels
-  acceptableFrames : ∀ frames w h outW outH, anyInt frames → aSide w → aSide h → aSide outW → aSide outH →
-    (Rules.acceptableFrames (int frames) (int w) (int h) (int outW) (int outH)).ok ∧
-    (Rules.acceptableFrames (int frames) (int w) (int h) (int outW) (int outH)).value =
-      Rules.acceptableFrames frames w h outW outH
+  addFrame : ∀ sum canvas part most, sum ≤ most + 1 → canvas ≤ 2 ^ 26 → part ≤ canvas → most ≤ 2 ^ 26 →
+    (Rules.addFrame (int sum) (int canvas) (int part) (int most)).ok ∧
+    (Rules.addFrame (int sum) (int canvas) (int part) (int most)).value = Rules.addFrame sum canvas part most
+  acceptableFrames : ∀ frames pixels results, anyInt frames → anyInt pixels → anyInt results →
+    (Rules.acceptableFrames (int frames) (int pixels) (int results)).ok ∧
+    (Rules.acceptableFrames (int frames) (int pixels) (int results)).value = Rules.acceptableFrames frames pixels results
+  acceptablePictures : ∀ frames w h outW outH, anyInt frames → aSide w → aSide h → aSide outW → aSide outH →
+    (Rules.acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).ok ∧
+    (Rules.acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).value =
+      Rules.acceptablePictures frames w h outW outH
   bounded : ∀ side bound, anyInt side → anyInt bound →
     (Rules.bounded (int side) (int bound)).ok ∧ (Rules.bounded (int side) (int bound)).value = Rules.bounded side bound
   fitWidth : ∀ w h x y, aSide w → aSide h → aSide x → aSide y →

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "geometry.h"
 #include "lines.h"
 #include "vp8l-codes.h"
 #include "vp8l-rows.h"
@@ -138,12 +139,14 @@ PROMISE(
 );
 
 /* How many groups may be read again for all pictures of a file together, with so many pixels in all
- * of its frames? This is the rule in native/proofs/Spec/Limits.lean. */
+ * of its frames? Small changes of a large canvas don't allow more than the largest animation of
+ * whole frames. This is the rule in native/proofs/Spec/Limits.lean. */
 INLINE uint32_t
 most_again(uint32_t pixels, int frames)
 PROMISE(needs(pixels <= 1 << 28 && frames >= 1 && frames <= 1000) writes() gives(returned <= 1 << 28))
 {
-	return 4096 + (uint32_t) ((uint64_t) pixels * frames / 1024);
+	const uint64_t all = (uint64_t) pixels * frames;
+	return 4096 + (uint32_t) ((all < MOST_FRAME_PIXELS ? all : MOST_FRAME_PIXELS) / 1024);
 }
 
 /* Read everything in front of the pixels of the large picture. With `colors`, the codes

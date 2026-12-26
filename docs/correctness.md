@@ -273,9 +273,11 @@ version of the module that is made for that, so it doesn't depend on the
 computer. It also converts the files of all other tests. [A
 table](../native/test/passes.txt) has a bound for each loop, which is linear in
 the bytes of the file, in the pixels of the source and of the result, and in the
-number of frames. The test fails if a loop has more rounds in a whole
-conversion, or if it never runs and nobody has said why. Copying 16 bytes counts
-like a round. Loops with a fixed number of rounds don't count.
+number of frames. Small changes of a large animation only count with the pixels
+that they have for the [limits](api.md#resource-bounds). The test fails if a
+loop has more rounds in a whole conversion, or if it never runs and nobody has
+said why. Copying 16 bytes counts like a round. Loops with a fixed number of
+rounds don't count.
 
 Writing depends less on the content. Noise is the worst that we found: 75 ns for
 each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for

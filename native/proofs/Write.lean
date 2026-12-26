@@ -56,12 +56,14 @@ def header : String :=
   s!"\tMOST_PIXELS = {mostPixels},\n\tMOST_JPEG_PIXELS = {mostJpegPixels},\n" ++
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
-  s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n" ++
+  s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n" ++
   s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
-  function "acceptable_frames" ["frames", "w", "h", "out_w", "out_h"] (acceptableFrames (name "frames") w h outW outH) ++
+  function "count_pixels" ["sum", "canvas", "part", "most"] (addFrame (name "sum") (name "canvas") (name "part") (name "most")) ++
+  function "acceptable_frames" ["frames", "pixels", "results"] (acceptableFrames (name "frames") (name "pixels") (name "results")) ++
+  function "acceptable_pictures" ["frames", "w", "h", "out_w", "out_h"] (acceptablePictures (name "frames") w h outW outH) ++
   function "bounded" ["side", "bound"] (bounded side (name "bound")) ++
   function "fit_width" ["w", "h", "x", "y"] (fitWidth w h x y) ++
   function "fit_height" ["w", "h", "x", "y"] (fitHeight w h x y) ++

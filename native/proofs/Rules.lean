@@ -86,8 +86,19 @@ instance (priority := low) (n : Nat) : OfNat α n := ⟨num n⟩
 def acceptable (w h pixels : α) : α :=
   all [(1, w), (w, 8192), (1, h), (h, 8192), (w * h, pixels)]
 
-/-- The products could be too large for C. -/
-def acceptableFrames (frames w h outW outH : α) : α :=
+/-- The pixels of the frames of an animation so far, with one more that can change `part` pixels of its
+    canvas. The rest of the canvas also takes a little time, but no frame counts more than all of it.
+    The sum could be too large for C, so it stops above the limit. -/
+def addFrame (sum canvas part most : α) : α :=
+  let smaller (a b : α) : α := pick a b a b
+  smaller (most + 1) (sum + smaller canvas (part + canvas / 16))
+
+/-- All frames together, before and after they are reduced -/
+def acceptableFrames (frames pixels results : α) : α :=
+  all [(1, frames), (frames, num mostFrames), (pixels, num mostFramePixels), (results, num mostFrameResults)]
+
+/-- The same for an AVIF file, whose frames always count as a whole. The products could be too large for C. -/
+def acceptablePictures (frames w h outW outH : α) : α :=
   all [(1, frames), (frames, num mostFrames), (frames, num mostFramePixels / (w * h)),
     (frames, num mostFrameResults / (outW * outH))]
 

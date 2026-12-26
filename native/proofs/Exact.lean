@@ -20,6 +20,7 @@ theorem value_div : (a / b).value = a.value / b.value := rfl
 theorem ok_div : (a / b).ok = (a.ok ∧ b.ok ∧ 1 ≤ b.value) := rfl
 theorem value_larger : (larger a b).value = max a.value b.value := rfl
 theorem ok_larger : (larger a b).ok = (a.ok ∧ b.ok) := rfl
+theorem value_pick : (pick a b x y).value = if a.value ≤ b.value then x.value else y.value := rfl
 theorem ok_pick : (pick a b x y).ok =
     (a.ok ∧ b.ok ∧ (a.value ≤ b.value → x.ok) ∧ (b.value < a.value → y.ok)) := rfl
 theorem ok_none : (all [] : Checked).ok = True := rfl
@@ -31,7 +32,7 @@ end Checked
 macro "steps" rule:ident : tactic => `(tactic| simp only [$rule:ident, Checked.value_num, Checked.ok_num,
   Checked.value_int, Checked.ok_int, Checked.value_add, Checked.ok_add, Checked.value_sub, Checked.ok_sub,
   Checked.value_mul, Checked.ok_mul, Checked.value_div, Checked.ok_div, Checked.value_larger, Checked.ok_larger,
-  Checked.ok_pick, Checked.ok_none, Checked.ok_all, implies_true, and_true])
+  Checked.value_pick, Checked.ok_pick, Checked.ok_none, Checked.ok_all, implies_true, and_true])
 
 theorem product (a b : Nat) (ha : a ≤ 8192) (hb : b ≤ 8192) : a * b ≤ 8192 * 8192 := Nat.mul_le_mul ha hb
 
@@ -42,14 +43,26 @@ theorem acceptable_ok (w h pixels : Nat) (hw : w < 2 ^ 31) (hh : h < 2 ^ 31) (hp
   steps acceptable
   omega
 
-theorem frames_ok (frames w h outW outH : Nat) (hf : frames < 2 ^ 31) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
+theorem add_ok (sum canvas part most : Nat) (hs : sum ≤ most + 1) (hc : canvas ≤ 2 ^ 26) (hp : part ≤ canvas) (hm : most ≤ 2 ^ 26) :
+    (addFrame (int sum) (int canvas) (int part) (int most)).ok := by
+  steps addFrame
+  by_cases h : canvas ≤ part + canvas / 16 <;>
+    simp only [h, ite_true, ite_false, true_implies, false_implies, true_and] <;> omega
+
+theorem frames_ok (frames pixels results : Nat) (hf : frames < 2 ^ 31) (hp : pixels < 2 ^ 31) (hr : results < 2 ^ 31) :
+    (acceptableFrames (int frames) (int pixels) (int results)).ok := by
+  steps acceptableFrames
+  simp only [num, mostFrames, mostFramePixels, mostFrameResults]
+  omega
+
+theorem pictures_ok (frames w h outW outH : Nat) (hf : frames < 2 ^ 31) (hw : 1 ≤ w ∧ w ≤ 8192) (hh : 1 ≤ h ∧ h ≤ 8192)
     (hx : 1 ≤ outW ∧ outW ≤ 8192) (hy : 1 ≤ outH ∧ outH ≤ 8192) :
-    (acceptableFrames (int frames) (int w) (int h) (int outW) (int outH)).ok := by
+    (acceptablePictures (int frames) (int w) (int h) (int outW) (int outH)).ok := by
   have a := product w h hw.2 hh.2
   have b := product outW outH hx.2 hy.2
   have c := Nat.mul_pos hw.1 hh.1
   have d := Nat.mul_pos hx.1 hy.1
-  steps acceptableFrames
+  steps acceptablePictures
   simp only [num, mostFrames, mostFramePixels, mostFrameResults]
   omega
 
@@ -112,7 +125,9 @@ theorem largest_ok (w h : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) : (largestFra
 /- The values are the same by definition. -/
 theorem exact : Exact where
   acceptable w h pixels hw hh hp := ⟨acceptable_ok w h pixels hw hh hp, rfl⟩
-  acceptableFrames f w h x y hf hw hh hx hy := ⟨frames_ok f w h x y hf hw hh hx hy, rfl⟩
+  addFrame s c p m hs hc hp hm := ⟨add_ok s c p m hs hc hp hm, rfl⟩
+  acceptableFrames f p r hf hp hr := ⟨frames_ok f p r hf hp hr, rfl⟩
+  acceptablePictures f w h x y hf hw hh hx hy := ⟨pictures_ok f w h x y hf hw hh hx hy, rfl⟩
   bounded side bound hs hb := ⟨bounded_ok side bound hs hb, rfl⟩
   fitWidth w h x y hw hh hx hy := ⟨(fit_ok w h x y hw hh hx.2 hy.2).1, rfl⟩
   fitHeight w h x y hw hh hx hy := ⟨(fit_ok w h x y hw hh hx.2 hy.2).2, rfl⟩

@@ -131,7 +131,8 @@ def RightFacts (t : Trusted) (request : Request) (outcome : Except Code Facts) :
     | .ok source => source.sound = true ∧ request.allowed source = true ∧ facts.describe request source
     | .error (.damaged _) =>
       ∃ kind, t.kind request.file = some kind ∧ facts.format = kind.name ∧ facts.contentType = kind.type ∧
-        request.within kind facts.originalWidth facts.originalHeight facts.frames (kind.most (facts.frames > 1)) = true ∧
+        request.within kind facts.originalWidth facts.originalHeight facts.frames
+          (leastPixels facts.originalWidth facts.originalHeight facts.frames) (kind.most (facts.frames > 1)) = true ∧
         (facts.width, facts.height) = fitted facts.originalWidth facts.originalHeight request.width request.height
     | .error _ => False
   | none, .error code =>

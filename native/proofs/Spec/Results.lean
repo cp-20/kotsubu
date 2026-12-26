@@ -440,6 +440,7 @@ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
   [("the description of the source is complete", source.sound),
    ("the source isn't too large", job.allowed source),
    ("the size is right", (r.w, r.h) = job.size source),
+   ("all frames together aren't too large", !moving || job.together source),
    ("the number of frames is right", r.frames = source.steps.length),
    ("each frame has its time", !moving || target.steps.map (·.time) = times.map fun (ms : Nat) => (ms : Rat)),
    ("it plays as often", !moving || target.plays = source.plays.map (min (job.format.mostPlays times.sum))),

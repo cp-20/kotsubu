@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
-import { flat } from "../../test/inputs.mjs";
+import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
@@ -44,7 +44,7 @@ const reading = {
 const writing = { webp: [0, 25, 100000], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
-const linear = ([each, pixel, start, again = 0], n, w, h, frames) => each * n + pixel * whole(w) * whole(h) * frames + start + again * (frames - 1);
+const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n + pixel * pixels + start + again * (frames - 1);
 
 const table = new URL("passes.txt", import.meta.url);
 
@@ -121,17 +121,19 @@ const complain = text => {
     wrong++;
     console.error(text);
 };
-// If a file is refused, its result has no size. Then `like` is the result of a file with the same one.
-function count(name, from, to, n, refused, work, like) {
+// If a file is refused, its result has no size. Then `like` is the result of a file with the same one. `parts` are the frames of an
+// animation with small changes. It counts like it does for the limits, and otherwise every frame counts as a whole.
+function count(name, from, to, n, refused, work, like, parts) {
     counted();
     const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0 } = r.status && like ? like : r, frames = r.frames || 1;
     const passes = found.values().reduce((sum, passes) => sum + passes, 0);
-    const bound = linear(reading[from], n, w, h, frames) + linear(writing[to], 0, width, height, frames), share = passes / bound;
-    const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}`;
+    const [before, after] = parts ? countFrames(w, h, width, height, parts) : [whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
+    const bound = linear(reading[from], n, before, frames) + linear(writing[to], 0, after, frames), share = passes / bound;
+    const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}${parts ? `, which count as ${before} and ${after}` : ""}`;
     conversions++;
     if (refused !== undefined && !!r.status !== refused) complain(`${about}: status ${r.status ?? 0}`);
     if (share > 1) complain(`${about}: ${passes} passes, but the bound is ${bound}.`);
-    const sizes = [n, whole(w) * whole(h) * frames, whole(width) * whole(height) * frames, frames];
+    const sizes = [n, before, after, frames];
     for (const [loop, passes] of found) {
         if (!runs.has(loop)) runs.set(loop, []);
         runs.get(loop).push([passes, ...sizes]);
@@ -208,6 +210,28 @@ if (wants("large GIF planes")) {
     const frames = many(160, i => ({ w, h, x: 0, y: 0, pixels: fills[i % 2], delay: 1, unit: 10, gone: 0 }));
     for (const data of [flat.movie(1024, 1024, 6), flat.movie(15, 2015, 160), gifFile({ w, h, frames, shared: true, plays: 1 })])
         count("large GIF planes", "gif", "webp", data.length, false, () => convert(v, data, "gif", { width: 0, height: 0, format: "webp", quality: 80 }));
+}
+
+// Small changes of a large picture. The work has to stay small, too, wherever they are.
+for (const [from, make] of Object.entries(flatMovie)) if (wants("small changes")) {
+    const w = 1024, h = 1024, all = { x: 0, y: 0, w, h }, places = {
+        pixels: i => ({ x: 2 * (i * 37 % 512), y: 2 * (i * 53 % 512), w: 1, h: 1 }), columns: i => ({ x: 2 * (i * 37 % 512), y: 0, w: 1, h }), rows: i => ({ x: 0, y: 2 * (i * 53 % 512), w, h: 1 }),
+        corners: i => ({ x: i % 2 * 1022, y: i % 2 * 1022, w: 2, h: 2, gone: 1 }),
+        "a pixel that goes away, after changes above and below it": i => i % 3 ? { x: 500, y: i % 3 * 1000 - 1000, w: 1, h: 1 } : { x: 500, y: 500, w: 1, h: 1, gone: 2 },
+    };
+    for (const [name, place] of Object.entries(places)) for (const width of [0, 512, 300]) for (const [format, quality] of [["webp", 80], ["webp", 100], ["png", 100]]) {
+        const frames = [all];
+        for (let i = 1; frames.length < 1000; i++) {
+            // Every other frame changes the same places back.
+            frames.push({ ...place(i >> 1), other: i % 2 });
+            const [before, after] = countFrames(w, h, width || w, width || h, frames);
+            if (before <= 2 ** 26 && after <= 2 ** 24) continue;
+            frames.pop();
+            break;
+        }
+        const data = make(w, h, frames);
+        count(`small changes: ${name}, width ${width}, quality ${quality}`, from, format, data.length, false, () => convert(v, data, from, { width, height: 0, format, quality }), undefined, frames);
+    }
 }
 
 // JPEG files that are large enough to read their data in several parts at once

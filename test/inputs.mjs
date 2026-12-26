@@ -267,11 +267,11 @@ export function growing(w, h, frames) {
 }
 
 // A code with only one symbol takes no bits.
-function flatWebp(w, h) {
+function flatWebp(w, h, red = 90) {
     let bits = 0n, count = 0n;
     const put = (value, width) => { bits |= BigInt(value) << count; count += BigInt(width); };
     for (const [value, width] of [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 1 + 3], [0, 3]]) put(value, width);
-    for (const symbol of [90, 200, 40, 255]) { put(5, 3); put(symbol, 8); }
+    for (const symbol of [red, 200, 40, 255]) { put(5, 3); put(symbol, 8); }
     put(1, 4);
     const data = Buffer.from(bits.toString(16).padStart(2 * Math.ceil(Number(count) / 8), "0"), "hex").reverse();
     return riff("RIFF", Buffer.concat([Buffer.from("WEBP"), riff("VP8L", data)]));
@@ -300,3 +300,37 @@ export const flat = {
 };
 export const svg = new TextEncoder().encode(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20">  <rect width="30" height="20" fill="#ff0000" />  </svg>');
+
+/* ---- Animations with small changes ---- */
+
+// Files with frames of a single color: { x, y, w, h, other, gone }. `other` chooses one of two colors. gone is 1 if the place of a frame becomes transparent,
+// and 2 if what was there comes back. WebP files don't have that, so it's 1 there.
+const short = n => [n & 255, n >> 8], three = n => Buffer.from([n, n >> 8, n >> 16]);
+export const flatMovie = {
+    gif: (w, h, frames) => Buffer.concat([Buffer.from("GIF89a"), Buffer.from([...short(w), ...short(h)]), flatGif(1, 1, 1).subarray(10, 19),
+        ...frames.map(f => {
+            const one = Buffer.from(flatGif(f.w, f.h, 1, 1 + (f.gone ?? 0)).subarray(19, -1));
+            one.set([...short(f.x), ...short(f.y)], 9);
+            // With a table of its own, the first color is another one.
+            one[17] = f.other ? 128 : 0;
+            return f.other ? Buffer.concat([one.subarray(0, 18), Buffer.from([200, 30, 90, 4, 5, 6]), one.subarray(18)]) : one;
+        }), Buffer.from([59])]),
+    png: (w, h, frames) => apngOf(w, h, { depth: 1, type: 0, frames: frames.map(f => ({ ...f, rows: Buffer.concat(Array(f.h).fill(Buffer.from([0, ...Array(Math.ceil(f.w / 8)).fill(f.other ? 255 : 0)]))), delay: 1, unit: 20, gone: f.gone ?? 0, blend: 0 })) }),
+    webp: (w, h, frames) => riff("RIFF", Buffer.concat([
+        Buffer.from("WEBP"), riff("VP8X", Buffer.concat([Buffer.from([2, 0, 0, 0]), three(w - 1), three(h - 1)])), riff("ANIM", Buffer.alloc(6)),
+        ...frames.map(f => riff("ANMF", Buffer.concat([three(f.x / 2), three(f.y / 2), three(f.w - 1), three(f.h - 1), three(50), Buffer.from([2 | !!f.gone]), flatWebp(f.w, f.h, f.other ? 20 : 90).subarray(12)]))),
+    ])),
+};
+
+// The pixels that such frames count with, before and after they are reduced to W × H, see docs/api.md
+export function countFrames(w, h, W, H, frames) {
+    // The new pixels which are at least partly above the old ones
+    const above = (start, end, from, to) => Math.ceil(end * to / from) - Math.floor(start * to / from);
+    return frames.reduce(([source, result], f, i) => {
+        const last = frames[i - 1];
+        let [left, top, right, bottom] = i ? [f.x, f.y, f.x + f.w, f.y + f.h] : [0, 0, w, h];
+        if (last?.gone) [left, top, right, bottom] = [Math.min(left, last.x), Math.min(top, last.y), Math.max(right, last.x + last.w), Math.max(bottom, last.y + last.h)];
+        const count = (w, h, part) => Math.min(w * h, part + Math.floor(w * h / 16));
+        return [source + count(w, h, (right - left) * (bottom - top)), result + count(W, H, above(left, right, w, W) * above(top, bottom, h, H))];
+    }, [0, 0]);
+}
