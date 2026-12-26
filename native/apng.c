@@ -7,6 +7,7 @@
 #include "codec.h"
 #include "over.h"
 #include "png-chunks.h"
+#include "png-reader.h"
 
 /* Chunks which every frame needs, unless there is a profile for all of them. That one
  * replaces the gamma value, too. */
@@ -295,8 +296,8 @@ PROMISE(
 	return f.data;
 }
 
-/* Find the color profile, by reading a file which has it and a transparent pixel. This
- * comes first because the profile stays, but everything for a frame is free again. */
+/* Read the profile once for all frames. Even when it cannot stay in the
+ * result, it can tell us to leave the gamma out of each frame. */
 static int
 read_profile(Animation *a)
 PROMISE(
@@ -305,30 +306,16 @@ PROMISE(
 	gives(PROFILE(a->profile) && a->png.front <= before(a->png.front))
 )
 {
-	static const uint8_t kind[5] = { 8, 6 }, pixel[] = { 0x78, 1, 1, 5, 0, 0xfa, 0xff, 0, 0, 0, 0, 0, 0, 5, 0, 1 };
 	const size_t size = kept_size(a, 0);
-	/* Without the second bit, the type is gray. Its profiles don't fit to the output. */
-	if (!size || !(a->data[25] & 2))
+	if (!size)
 		return 0;
-	File f = { .room = HEADER + size + EMPTY_CHUNK + sizeof(pixel) + EMPTY_CHUNK };
-	if (!(f.data = malloc(f.room)))
-		return 413;
-	put_header(&f, 1, 1, kind);
-	put(&f, a->data + a->png.kept[0], size);
-	begin_chunk(&f, IDAT, sizeof(pixel));
-	put(&f, pixel, sizeof(pixel));
-	end_chunk(&f);
-	begin_chunk(&f, IEND, 0);
-	end_chunk(&f);
-	Image still = { .src = f.data, .len = f.length, .frames = 1 };
-	const int status = read_png(&still);
-	free_source(&still);
-	free_frame(&still);
+	Image still = { 0 };
+	int gamma = kept_size(a, 1) != 0;
+	const int status = png_read_profile(&still, a->data[25], a->data + a->png.kept[0] + 8, size - EMPTY_CHUNK, &gamma);
 	a->profile = still.profile;
-	if (a->profile.size) {
-		leave_out(a, 0);
+	leave_out(a, 0);
+	if (!gamma)
 		leave_out(a, 1);
-	}
 	return status;
 }
 

@@ -21,8 +21,8 @@ typedef struct PngReader {
 	int w, h, depth, type;         /* the sides are those of the current pass later */
 	int interlaced;
 	int alpha;
-	size_t profile, profile_size;  /* where the compressed color profile is in the file, if there is one */
-	int gamma, known;              /* a gamma other than sRGB's, or 0, and a chunk that has precedence over it */
+	size_t profile, profile_size;  /* the data of the iCCP chunk in the file, if there is one */
+	int gamma, known;              /* a gamma other than sRGB's, or 0, and whether there is an sRGB chunk */
 	int moving, framed;            /* an animation with one frame, and a frame before the image data */
 	int keyed;                     /* pixels with these samples are transparent */
 	uint8_t key[8];                /* up to 6 bytes, and zeros */
@@ -220,6 +220,16 @@ typedef struct PngReader {
 	(f) != NULL && (f)->kept != NULL: whole((f)->kept)
 
 /* ---- Functions ---- */
+
+/* Read an iCCP chunk. A profile takes precedence over the gamma even if
+ * it is too large for the result or describes gray samples. */
+int png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *gamma)
+PROMISE(
+	needs(object(img, sizeof(Image)) && PROFILE(img->profile))
+	needs(n <= ZLIB_MOST && object(data, n) && object(gamma, sizeof(*gamma)))
+	writes(*gamma, img->profile, heap)
+	gives(PROFILE_THEN(img->profile) && (!*gamma || *gamma == before(*gamma)))
+);
 
 PngReader *png_reader_new(void)
 PROMISE(

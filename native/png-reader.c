@@ -1038,68 +1038,41 @@ useful_gamma(uint32_t gamma)
 	return (gamma >= 1000 && gamma < 43182) || (gamma > 47847 && gamma <= 10000000) ? gamma : 0;
 }
 
-/* The start of a profile says which samples it is for. A table follows, with
- * 12 bytes for each part of the profile. */
-static int
-profile_fits(const PngReader *r, const uint8_t *profile, size_t size)
+int
+png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *gamma)
 {
-	return size >= 132 && !memcmp(profile + 16, r->type & RGB ? "RGB " : "GRAY", 4) && !memcmp(profile + 36, "acsp", 4) &&
-		big32(profile + 128) <= (size - 132) / 12;
-}
-
-/* Remember where the color profile is. Only the first one counts, because several of them
- * could take a lot of time. */
-static void
-find_color_profile(PngReader *r, const uint8_t *data, uint32_t n)
-PROMISE(
-	needs(INFO(r) && r->pos <= 1 << 28 && PNG_PROFILE(r, r->pos) && n <= CHUNK_LIMIT && object(data, n))
-	writes(r->profile, r->profile_size)
-	gives(PNG_PROFILE(r, r->pos + 8 + n))
-)
-{
-	/* Its name comes first, and how it is compressed. */
-	uint32_t at = 0;
+	/* The name comes first, and how the profile is compressed. */
+	size_t at = 0;
 	while (at < n && at < 80 && data[at])
 	COUNTS(at, 80)
 		at++;
-	if (r->profile_size || at == 0 || at == 80 || at + 2 >= n || data[at + 1])
-		return;
-	r->profile = r->pos + 8 + at + 2;
-	r->profile_size = n - at - 2;
-}
-
-/* Decompress the color profile. Damaged ones are ignored, like in libpng. This waits until
- * the image data follows, because an animation keeps its profile in another place. */
-static int
-read_color_profile(PngReader *r, Image *img)
-PROMISE(
-	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && PROFILE(img->profile))
-	needs(img->len <= 1 << 28 && object(img->src, img->len) && PNG_PROFILE(r, img->len))
-	writes(r->known, img->profile, heap)
-	gives(PROFILE_THEN(img->profile))
-)
-{
-	if (!r->profile_size)
+	if (at == 0 || at == 80 || at + 2 >= n || data[at + 1] || (!(type & RGB) && !*gamma))
 		return 0;
-	uint8_t start[4 + ZLIB_SLACK], *profile = NULL;
+	const uint8_t *const part = data + at + 2;
+	n -= at + 2;
+	uint8_t start[132 + ZLIB_SLACK], *profile = NULL;
 	ZlibReader *const z = zlib_new();
 	if (!z)
 		return 413;
 	int status = 0;
-	const uint8_t *const part = img->src + r->profile;
 	size_t had = 0;
-	/* It starts with its size. */
-	if (zlib_read(z, part, r->profile_size, start, &had, 4) == ZLIB_FULL) {
+	/* The header says how large it is and which samples it is for. A table
+	 * follows, with 12 bytes for each part of the profile. */
+	const int result = zlib_read(z, part, n, start, &had, 132);
+	if ((result == ZLIB_FULL || result == ZLIB_END) && had >= 132) {
 		const size_t size = big32(start);
-		if (had <= size && size <= MOST_PROFILE) {
-			if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
+		if (had <= size && !memcmp(start + 16, type & RGB ? "RGB " : "GRAY", 4) &&
+			!memcmp(start + 36, "acsp", 4) && big32(start + 128) <= (size - 132) / 12) {
+			/* Even a profile we can't keep overrides gAMA. Its header is enough. */
+			if (!(type & RGB) || size > MOST_PROFILE)
+				*gamma = 0;
+			else if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
 				status = 413;
 			else {
 				memcpy(profile, start, had);
-				if (zlib_read(z, part, r->profile_size, profile, &had, size + 1) == ZLIB_END && had == size && profile_fits(r, profile, size)) {
-					r->known = 1;
-					/* The spaces for gray don't fit to the output. */
-					if (r->type & RGB && save_profile(img, profile, size))
+				if (zlib_read(z, part, n, profile, &had, size + 1) == ZLIB_END && had == size) {
+					*gamma = 0;
+					if (save_profile(img, profile, size))
 						status = 413;
 				}
 			}
@@ -1124,8 +1097,10 @@ PROMISE(
 		return read_palette(r, data, n);
 	if (type == TRNS)
 		read_transparency(r, data, n);
-	else if (type == ICCP)
-		find_color_profile(r, data, n);
+	else if (type == ICCP && !r->profile_size) {
+		r->profile = r->pos + 8;
+		r->profile_size = n;
+	}
 	else if (type == SRGB)
 		r->known |= n == 1 && data[0] <= 3;
 	else if (type == GAMA && n == 4)
@@ -1379,8 +1354,8 @@ PROMISE(
 {
 	/* Each part returns 0 if the next one can follow. */
 	int status = read_info(r, img->src, img->len, whole);
-	if (!status)
-		status = read_color_profile(r, img);
+	if (!status && r->profile_size)
+		status = png_read_profile(img, r->type, img->src + r->profile, r->profile_size, &r->gamma);
 	if (!status)
 		status = plan_image(r, img);
 	if (!status)

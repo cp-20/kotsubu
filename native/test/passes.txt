@@ -743,7 +743,6 @@ png-reader.c
     direct_row 1: 65536
     direct_row 2: 1 pixels + 65536
     direct_row 3: 65536
-    find_color_profile: 65536
     gamma_levels 1: 65536
     gamma_levels 2: 512 result + 262144
     hide_key 1: 65536
@@ -752,11 +751,12 @@ png-reader.c
     look_up_row: 65536
     look_up_row copy: 65536
     next_pass: 65536
+    png_read_profile: 65536
+    png_read_profile copy: 65536
     png_reader_new copy: 65536
     predict 1: 65536
     predict 2: 65536
     predict_pixels: 2 pixels + 65536
-    read_color_profile copy: 65536
     read_image_data: 65536
     read_image_header: 65536
     read_info: 65536

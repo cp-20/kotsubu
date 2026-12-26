@@ -451,6 +451,11 @@ async function testColors() {
         if (kind < 3) for (const [name, front, options] of [["gAMA", odd, linear], ["sRGB", standard, {}], ["iCCP", iccp(fits), profile]])
             add(`tRNS in front of ${name} for type ${kind}`, kind, 8, [front], { hidden: true, early: true, ...options });
     }
+    // Whether the result can keep the profile or not, it takes precedence over gAMA.
+    for (const size of [2 ** 18, 2 ** 18 + 4]) {
+        const profile = icc({ size });
+        add(`a profile of ${size} bytes and gAMA`, 2, 8, [odd, iccp(profile)], { profile });
+    }
     const kept = { profile: rgb }, last = change => ({ change: stream => change(Buffer.from(stream)) });
     add("a profile and sRGB", 2, 8, [iccp(rgb), standard], kept);
     add("sRGB and a profile", 2, 8, [standard, iccp(rgb)], kept);
@@ -543,6 +548,8 @@ function* unusualAnimations() {
     for (const change of [undefined, behindControl("iCCP")]) yield animation("a profile", 2, 8, { cover: false, extra: [iccp(rgb)], profile: rgb, change });
     yield animation("a profile and gAMA", 2, 8, { extra: [iccp(rgb), odd], profile: rgb });
     yield animation("a gray profile and gAMA", 0, 8, { extra: [iccp(gray), odd], profile: gray });
+    const large = icc({ space: "GRAY", size: 2 ** 19 + 4 });
+    yield animation("a large gray profile and gAMA", 0, 8, { cover: true, extra: [iccp(large), odd], profile: large });
     for (let orientation = 1; orientation < 9; orientation++) yield animation(`orientation ${orientation}`, 6, 8, { extra: [["eXIf", exif(orientation)]], orientation });
 }
 

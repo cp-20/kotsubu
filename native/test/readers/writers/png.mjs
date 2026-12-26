@@ -292,9 +292,9 @@ export const gamma = n => ["gAMA", u32(n)];
 // The exponent of a gAMA chunk (13.13), if it has one that decoders use
 export const decoding = n => n >= 1000 && n <= 1e7 && !(n >= 43182 && n <= 47847) ? 1 / (n * 2.2 / 100000) : 1;
 
-// A small color profile. `more` makes its first number wrong.
-export function icc({ space = "RGB ", mark = "acsp", more = 0, version = 2, kind = "mntr" } = {}) {
-    const text = Buffer.from(many(300, () => 65 + some(25))), latin = text => Buffer.from(text, "latin1");
+// Repeat the text so that even a large profile fits in a small file. `more` makes its first number wrong.
+export function icc({ space = "RGB ", mark = "acsp", more = 0, version = 2, kind = "mntr", size = 444 } = {}) {
+    const text = Buffer.alloc(size - 144, Buffer.from(many(300, () => 65 + some(25)))), latin = text => Buffer.from(text, "latin1");
     return Buffer.concat([u32(144 + text.length + more), latin("none"), Buffer.of(version, 0, 0, 0), latin(kind + space + "XYZ "), u16(2026, 12, 24, 0, 0, 0), latin(mark),
         Buffer.alloc(28), u32(0xf6d6, 0x10000, 0xd32d), Buffer.alloc(48), u32(1), latin("cprt"), u32(144, text.length), text]);
 }
