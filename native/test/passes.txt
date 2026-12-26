@@ -973,7 +973,6 @@ tiff-pixels.c
     start_palette 2: 65536
     start_palette 3: 65536
     start_palette 4: 65536
-    start_palette 5: 65536
     start_range: 65536
     start_ycc 1: 65536
     start_ycc 2: 65536

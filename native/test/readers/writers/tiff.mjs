@@ -78,6 +78,16 @@ export function privateTags({ between, noise }, big, count) {
     return { file: tiff([gray], tags, big), known, w, h, format: "tiff", kind: `${count} private tags` };
 }
 
+// Even a palette whose largest value fits in a byte has 16 bits per channel (section 8).
+export function palette({ some }, bits, big, high) {
+    const w = 16, h = 16, count = 1 << bits, values = many(w * h, i => i % count);
+    const colors = many(3 * count, i => i ? some(high + 1) : high);
+    const data = Buffer.from(bits === 8 ? values : parts(values, 2).map(([a, b]) => a << 4 | b));
+    const file = tiff([data], { 256: w, 257: h, 258: bits, 259: 1, 262: 3, 277: 1, 278: h, 320: colors }, big);
+    const known = values.map(v => [...many(3, i => colors[i * count + v] / 257), 255]);
+    return { file, known, w, h, format: "tiff", kind: `${count} colors up to ${high}` };
+}
+
 // Four constant 8 × 8 squares. With one DC level per square JPEG can reproduce every sample exactly.
 function squares(values, tags, jpeg, big, bits = 8, planar = false) {
     const w = 16, h = 16, channels = values[0].length;

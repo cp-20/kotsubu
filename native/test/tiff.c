@@ -616,9 +616,11 @@ write_color_tags(TIFF *t, const Kind *k)
 {
 	if (k->colors == PHOTOMETRIC_PALETTE) {
 		uint16_t map[3][256];
-		const int small = !some(4);
+		/* libtiff interprets a palette of only low values as eight bits. samples.c
+		 * and the reader tests compare those directly with their 16-bit intensities. */
+		const int exact = !some(4);
 		for (int i = 0; i < 3 * 256; i++)
-			map[i / 256][i % 256] = small ? some(256) : some(65536);
+			map[i / 256][i % 256] = exact ? some(256) * 257 : some(65536);
 		TIFFSetField(t, TIFFTAG_COLORMAP, map[0], map[1], map[2]);
 	}
 	if (k->colors == PHOTOMETRIC_YCBCR) {
@@ -808,7 +810,7 @@ tolerance(const Kind *k, const Picture *there, int alpha, int more)
 	if (there->exact)
 		return !more ? most : alpha ? most + 2 * more * 255 / alpha : 255;
 	/* The library drops the fractions of products, and the lower bytes of samples. */
-	if (k->colors == PHOTOMETRIC_SEPARATED || k->bits == 16)
+	if (k->colors == PHOTOMETRIC_SEPARATED || k->colors == PHOTOMETRIC_PALETTE || k->bits == 16)
 		most++;
 	/* It multiplied the colors by alpha, and this was undone. */
 	return alpha == 255 ? most : alpha ? most + 1 + (most + 1) * 255 / alpha : 255;

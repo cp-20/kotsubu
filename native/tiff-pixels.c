@@ -18,8 +18,7 @@ start_gray(TiffPixels *p, const Tiff *t)
 		p->palette[i] = 0xff000000 | (uint32_t) (t->inverted ? 255 - i : i) * 0x010101;
 }
 
-/* All red samples come first, then the green and the blue ones. They have 16 bits, but some
- * programs only use eight of them. */
+/* Red, green and blue, in that order. Even a very dark ColorMap has 16-bit intensities (section 8). */
 static int
 start_palette(TiffPixels *p, const Tiff *t)
 PROMISE(
@@ -30,14 +29,6 @@ PROMISE(
 	const uint32_t count = 1u << t->bits;
 	if (t->palette.count < 3 * count)
 		return 422;
-	uint32_t most = 0;
-	for (uint32_t i = 0; i < 3 * count; i++)
-	COUNTS(i, 3 * count, most)
-	{
-		const uint32_t v = tiff_integer(t, t->palette, i);
-		most = v > most ? v : most;
-	}
-	const int shift = most < 256 ? 0 : 8;
 	for (int i = 0; i < 256; i++)
 	COUNTS(i, 256, whole(p))
 		p->palette[i] = 0xff000000;
@@ -45,7 +36,10 @@ PROMISE(
 	COUNTS(i, count, whole(p))
 		for (int k = 0; k < 3; k++)
 		COUNTS(k, 3, whole(p))
-			p->palette[i] |= (tiff_integer(t, t->palette, k * count + i) >> shift & 255) << (16 - 8 * k);
+		{
+			const uint16_t v = tiff_integer(t, t->palette, k * count + i);
+			p->palette[i] |= ((v + 128) / 257) << (16 - 8 * k);
+		}
 	for (int i = 0; i < 48; i++)
 	COUNTS(i, 48, whole(p))
 		p->few[i] = p->palette[i % 16] >> i / 16 * 8;

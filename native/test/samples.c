@@ -104,16 +104,13 @@ static void
 exact_color(const Tiff *t, const uint8_t *s, int color[4])
 {
 	const int count = 1 << (t->bits < 8 ? t->bits : 8);
-	int large = 0;
-	for (int i = 0; i < 3 * count; i++)
-		large |= number(t, t->file + 2 * i, 2) > 255;
 	for (int k = 0; k < 3; k++)
 		switch (t->colors) {
 		case TIFF_GRAY:
 			color[k] = t->inverted ? 255 - s[0] : s[0];
 			break;
 		case TIFF_PALETTE:
-			color[k] = s[0] >= count ? 0 : number(t, t->file + 2 * (k * count + s[0]), 2) >> (large ? 8 : 0);
+			color[k] = s[0] >= count ? 0 : lround(number(t, t->file + 2 * (k * count + s[0]), 2) * 255. / 65535);
 			break;
 		case TIFF_CMYK:
 			color[k] = lround((255 - s[k]) * (255 - s[3]) / 255.);
@@ -210,7 +207,7 @@ main(int argc, char **argv)
 		for (int k = 0; k < COLORS; k++)
 			file[k] = some(256);
 		const Tiff t = random_kind(file, COLORS);
-		/* Some programs write colors with eight bits. */
+		/* A very dark palette */
 		for (int k = !t.big; small && k < COLORS; k += 2)
 			file[k] = 0;
 		check_row(&t);

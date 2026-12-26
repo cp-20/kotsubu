@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, predicted, privateTags, ranges, ycc } from "./writers/tiff.mjs";
+import { extra, palette, predicted, privateTags, ranges, ycc } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -86,4 +86,6 @@ const limits = [false, true].flatMap(ink => (ink ? [8] : [8, 16]).flatMap(bits =
     ...bits === 8 ? [ranges(random, ink, bits, separate, true, false)] : [],
 ])));
 await compare("files with ranges for RGB and CMYK", limits);
+const maps = [4, 8].flatMap(bits => [false, true].flatMap(big => [128, 255, 256, 65535].map(high => palette(random, bits, big, high))));
+await compare("palettes with 16-bit colors", maps);
 finish();
