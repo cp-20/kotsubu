@@ -389,7 +389,8 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed)]);
     }
     const change = (...what) => ["goto-instrument", ...what, "a.goto", "a.goto"], repair = (...what) => ["goto-instrument", ...what, "b.goto", "b.goto"];
-    const steps = [["goto-cc", "-std=gnu11", "--function", "harness", ...files.map(([f]) => f), "-o", "a.goto"],
+    // The compiler would only guess the type of a function that nobody has declared. With -Wall and -Werror it refuses that.
+    const steps = [["goto-cc", "-std=gnu11", "-Wall", "-Werror", "--function", "harness", ...files.map(([f]) => f), "-o", "a.goto"],
         // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
         ...extra.unwind ? [change(...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions")] : [],
         change("--drop-unused-functions"), change("--add-library"), change(...checks, ..."conversions" in extra ? ["--conversion-check"] : [])];
@@ -425,9 +426,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
 
     for (const [f, text] of files) writeFileSync(join(folder, f), text);
     for (const [i, step] of steps.entries()) {
-        // The compiler would only guess the type of a function that nobody has declared. With these options it refuses that. They can't change a result,
-        // so they aren't a part of the key.
-        const done = await run(i ? step : [...step, "-Wall", "-Werror"], { folder });
+        const done = await run(step, { folder });
         if (!i && done.code) return definite(false, done.text.replaceAll(`${dirname(native)}/`, "").split("\n").filter(l => l.includes(": error: ")).join("\n") || done.text.slice(-3000));
         if (done.code) return failed(done);
     }

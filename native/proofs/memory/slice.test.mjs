@@ -1,5 +1,9 @@
 // What a proof depends on, and what not. node --test runs this.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Source, plain } from "./slice.mjs";
 
@@ -81,4 +85,34 @@ test("only the code without promises is there for the list of calls", () => {
 
 test("lines with # that change everything behind them aren't allowed", () => {
     assert.throws(() => new Source(`${file}#pragma pack(1)\nstruct last { int a; };\n`), /a.c:\d+ has a line with #/);
+});
+
+test("a result of an earlier run doesn't count for a prover with stricter options", { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" }, t => {
+    // A tree with one function of its own. It calls one that nobody has declared, but CBMC has code for that.
+    const root = mkdtempSync(join(tmpdir(), "proofs-")), native = join(root, "native"), here = join(native, "proofs/memory"), file = join(here, "prove.mjs");
+    t.after(() => rmSync(root, { recursive: true }));
+    for (const folder of ["svg", "vp8", "complete"]) mkdirSync(join(native, folder), { recursive: true });
+    cpSync(import.meta.dirname, here, { recursive: true });
+    cpSync(join(import.meta.dirname, "../../contracts.h"), join(native, "contracts.h"));
+    writeFileSync(join(here, "faults.c"), `#include "contracts.h"
+int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }
+int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
+`);
+    writeFileSync(join(native, "digits.c"), `#include "contracts.h"
+int is_one(int c) PROMISE(needs(c == '1') writes() gives(returned != 0))
+{
+	return isdigit(c);
+}
+`);
+    const strict = readFileSync(file, "utf8"), easy = strict.replace('"-Wall", "-Werror", ', "");
+    assert.notEqual(easy, strict);
+    const prove = prover => {
+        writeFileSync(file, prover);
+        return spawnSync(process.execPath, [file, "is_one"], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
+    };
+    assert.match(prove(easy).stdout, /^proven is_one .* checks \(\d+ s\)$/m);
+    assert.match(prove(easy).stdout, /^proven is_one .* \(as before\)$/m);
+    const { status, stdout } = prove(strict);
+    assert.equal(status, 1);
+    assert.match(stdout, /^FAILED is_one .*\n +native\/digits\.c:4:1: error: function 'isdigit' is not declared$/m);
 });
