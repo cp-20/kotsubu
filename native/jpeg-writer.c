@@ -9,6 +9,7 @@
 #include "lines.h"
 #include "simd.h"
 #include "proofs/memory/writer.h"
+#include "proofs/memory/escape.h"
 
 enum { SIDE = 8, SQUARE = SIDE * SIDE, COMPONENTS = 3, MOST_SIDE = MOST_JPEG_SIDE };
 
@@ -2032,7 +2033,8 @@ typedef struct {
 /* Append the last ones of these bytes in reverse order, as many as fit. A zero
  * follows each byte with the value 255, because these begin markers. Returns
  * how many bytes it took, or 0 if memory runs out. A piece of the output ends
- * with less than 300 unused bytes, which the plan for the memory relies on. */
+ * with less than 300 unused bytes, which the plan for the memory relies on.
+ * Proof: values; bytewise */
 static int
 add_reversed(Output *out, const uint8_t *bytes, int all)
 PROMISE(
@@ -2041,15 +2043,30 @@ PROMISE(
 	gives(returned >= 0 && returned <= all)
 )
 {
+	ESCAPE_PROOF(
+		const uint8_t *const original = bytes;
+		Output *const target = out;
+		const int total = all;
+		EscapeWatch check = { 0 };
+	)
 	size_t room;
 	uint8_t *const p = output_space(out, 2 * smaller(all, 128) + 16, &room);
 	if (!p)
 		return 0;
 	const int n = room >= 2 * (size_t) all + 16 ? all : (int) (room / 2) - 8;
+	ESCAPE_PROOF(
+		const int take = (unsigned) total < room / 2 - 8 ? total : (int) (room / 2 - 8);
+		__CPROVER_assert(n == take, "read as many of the original bytes as fit");
+	)
 	int i = 0, to = 0;
 	bytes += all - n;
 	while (i + 16 <= n)
-	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	LOOP(
+		writes(i, to, whole(p), check)
+		keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i)
+		keeps(ESCAPE_PREFIX(check, p, i, to))
+		lessens(n - i)
+	)
 	{
 		const vec v = pick8(wasm_v128_load(bytes + n - i - 16), 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 		const uint32_t found = wasm_i8x16_bitmask(wasm_i8x16_eq(v, wasm_i8x16_const_splat(-1)));
@@ -2059,15 +2076,22 @@ PROMISE(
 		to += now;
 		if (found)
 			p[to++] = 0;
+		ESCAPE_PROOF(ESCAPE_STEP(check, original, total, i, take, 16);)
 	}
 	for (; i < n; i++)
-	LOOP(writes(i, to, whole(p)) keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i) lessens(n - i))
+	LOOP(
+		writes(i, to, whole(p), check)
+		keeps(i >= 0 && i <= n && to >= 0 && to <= 2 * i)
+		keeps(ESCAPE_PREFIX(check, p, i, to))
+		lessens(n - i)
+	)
 	{
 		p[to] = bytes[n - 1 - i];
 		if (p[to++] == 255)
 			p[to++] = 0;
+		ESCAPE_PROOF(ESCAPE_STEP(check, original, total, i + 1, take, 1);)
 	}
-	output_used(out, to);
+	ESCAPE_COMMIT(out, to);
 	return n;
 }
 
@@ -2078,10 +2102,19 @@ PROMISE(
 	writes(*out, heap)
 )
 {
+	ESCAPE_PROOF(
+		const uint8_t *const original = bytes;
+		Output *const target = out;
+		int left = n;
+	)
 	for (int now; n; n -= now)
-	LOOP(writes(n, now, *out, heap) keeps(n >= 0 && n <= entered(n)) lessens(n))
-		if (!(now = add_reversed(out, bytes, n)))
+	LOOP(writes(n, now, *out, heap, left) keeps(n >= 0 && n <= entered(n) && n == left) lessens(n))
+	{
+		if (!(now = ESCAPE_MORE(out, bytes, n)))
 			return 0;
+		ESCAPE_PROOF(left -= now;)
+	}
+	ESCAPE_PROOF(__CPROVER_assert(!left, "all original bytes consumed");)
 	return 1;
 }
 
@@ -2277,7 +2310,8 @@ PROMISE(
 )
 {
 	const uint8_t last = (uint8_t) (w->bits >> 56 | 255 >> w->count);
-	return !w->count || add_bytes(w->out, &last, 1);
+	ESCAPE_PROOF(int sent = 0;)
+	return ESCAPE_END(!w->count || ESCAPE_LAST(w->out, &last, 1));
 }
 
 /* T.81, tables K.1 and K.2, in rows */

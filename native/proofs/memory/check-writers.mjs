@@ -27,6 +27,16 @@ const tests = [
     ["webp_puts", "vp8l-writer.h", "b->bits |= x << b->used;",
         "b->bits |= x << ((b->used + 1) & 63);", wrongValue],
     ["webp_spills", "vp8l-writer.h", "b->out += b->used / 8;", "b->out += b->used / 16;", wrongValue],
+    ["add_reversed", "jpeg-writer.c", "if (found)\n\t\t\tp[to++] = 0;",
+        "if (found)\n\t\t\tp[to++] = 1;", wrongValue],
+    ["add_bytes", "jpeg-writer.c", "ESCAPE_MORE(out, bytes, n)", "ESCAPE_MORE(out, bytes, n - 1)",
+        /use the rest of the original bytes/],
+    ["end_bits", "jpeg-writer.c", "w->bits >> 56 | 255 >> w->count",
+        "w->bits >> 56 | 127 >> w->count", /fill the last byte with ones/],
+    ["write_mask", "alpha-mask.c", "FINISH_MASK(b, 0, 7, 0)", "FINISH_MASK(b, 0, 6, 0)",
+        /seven zero bits end the mask/],
+    ["deflate_end", "deflate.c", "FINISH_ALIGN(&d->block.bits, 0,", "FINISH_ALIGN(&d->block.bits, 1,",
+        /align the final deflate block with zeros/],
 ];
 const names = process.argv.slice(2);
 const chosen = tests.filter(([name]) => !names.length || names.includes(name));
