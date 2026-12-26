@@ -3,10 +3,10 @@
 //
 // The functions are in faults.c. Fault 0 is always the right code, which has to be accepted with the same formula. Some
 // formulas are wrong instead.
-import { ABOVE, CLOSE, IN, OUT, alphaOfFour, casesOf, chosen, colorsOfFour, low8, many, meanColor, samples, signed, whole, zip } from "./formulas.mjs";
+import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, low8, many, meanColor, sameExcept, samples, signed, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, cosine } from "./reals.mjs";
-import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, simplify } from "./z3.mjs";
+import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ZeroExt, simplify } from "./z3.mjs";
 
 export const FAULTS = [];
 const WRONG = "is wrong for", STRAY = "which is no input", SILENT = "nothing says what";
@@ -40,6 +40,20 @@ fault([[0, null], [1, WRONG], [2, WRONG], [3, WRONG]], function* scaled(execute,
         return [IN, ABOVE, OUT, wrong];
     };
     for (const m of execute(prepare)) yield* zip(m.pairs, m.read(OUT, 8)).map(([[x, k], result]) => [whole(result), UDiv(whole(x).mul(whole(k)).add(127), 255)]);
+});
+
+// The assumption of png_rows() about hidden pixels leaves enough to notice this.
+fault([true, false].flatMap(value => [[value, 0, null], [value, 1, WRONG]]), function* hidden_pixels(execute, value, wrong) {
+    const n = 17;
+    for (let free = 0; free < n; free++) {
+        const prepare = m => {
+            m.samples = samples(m, "x", IN, n);
+            [m.key] = samples(m, "key", ABOVE, 1);
+            m.assumed = [sameExcept(free, m.samples.map(x => x.eq(m.key)), value)];
+            return [IN, OUT, ZeroExt(24, m.key), n, wrong];
+        };
+        for (const m of execute(prepare)) yield* zip(m.read(OUT, n), m.samples).map(([result, x]) => [result, If(x.eq(m.key), byte(1), byte(0))]);
+    }
 });
 
 const average = (four, half) => low8(LShR(Sum(four.map(whole)).add(half), 2));

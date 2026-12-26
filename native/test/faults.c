@@ -198,6 +198,14 @@ larger(const int *in, int fault)
 	return in[0];
 }
 
+/* Which pixels have the hidden sample. 1: it looks at the first three again and again. */
+PROVE void
+hidden_pixels(const uint8_t *in, uint8_t *out, int key, int n, int fault)
+{
+	for (int x = 0; x < n; x++)
+		out[x] = in[fault ? x % 3 : x] == key;
+}
+
 static int calls;
 
 /* This depends on what other functions have left behind. */

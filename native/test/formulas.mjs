@@ -89,7 +89,7 @@ export const whole = x => isTerm(x) ? ZeroExt(32 - x.size, x) : x;
 export const signed = x => SignExt(32 - x.size, x);
 
 const word = x => BitVecVal(x, 32);
-const byte = x => BitVecVal(x, 8);
+export const byte = x => BitVecVal(x, 8);
 
 /** Results as the numbers that the code goes on with. So the solver sees that later results depend on nothing else. */
 const usedLater = results => results.map(x => extended(x, 32));
@@ -204,9 +204,10 @@ function* pngCases() {
     yield [RGB, 8, 1, [PAETH, PAETH], "hidden"];
     // The samples of rows with even numbers are at another place.
     yield* [[GRAY, 8], [GRAY, 16], [RGB, 16]].map(([type, depth]) => [type, depth, 0, [NONE], "hidden"]);
-    // The compiler has a loop for 16 and more hidden pixels with one byte. All of their ways are too many, so only three
-    // different samples are in these rows.
-    yield* [8, 16].map(depth => [GRAY, depth, 1, [NONE], "repeated"]);
+    // The compiler has a loop for 16 and more pixels with one byte. Whether they are hidden leads to too many ways, so all
+    // except for one are, or none of them. The one that can be different is each of them in turn, and all samples are
+    // independent. So the proof fails if the code looks at the sample of another pixel.
+    yield* pairs([8, 16], ["others hidden", "others shown"]).map(([depth, special]) => [GRAY, depth, 1, [NONE], special]);
     // A gamma. The filters need the samples as they were then.
     yield* pairs([RGB, RGBA], all).map(([type, filter]) => [type, 8, 1, [filter], "gamma"]);
     yield* pairs([GRAY, RGB, GRAY_ALPHA, RGBA], [...Object.keys(DEEP_LEVELS).entries()]).map(([type, [y, special]]) => [type, 16, y, [NONE], special]);
@@ -239,7 +240,7 @@ function pngWidths(type, depth, filters, special) {
     // The data of rows is compared in groups of 64 and of four bytes.
     if (special === "resized" && type === GRAY && depth === 8) return [2, 7, 66];
     // Each hidden pixel has several ways through the code.
-    if (special || isPalette && depth === 8) return /^(resized|gamma|waits)/.test(special) ? [2] : special === "repeated" || isPalette && special ? [16, 17] : [1, 2];
+    if (special || isPalette && depth === 8) return /^(resized|gamma|waits)/.test(special) ? [2] : special.startsWith("others") || isPalette && special ? [16, 17] : [1, 2];
     if (depth < 8) return [...range(1, 8 / depth + 2), 16 / depth + 1, ...[SUB, AVERAGE, PAETH].includes(filters[0]) ? range(4, 10).map(n => 8 * n / depth) : []];
     if (count > 1) return [1, 2, 5];
     if (depth === 8 && (type === RGB || type === RGBA)) return [1, 2, 3, 4, 5, 8, 9];
@@ -252,7 +253,7 @@ function pngColors(m, type, depth, special, level) {
     m.palette = [];
     m.hidden = [];
     if (type !== PALETTE) {
-        if (special === "hidden" || special === "repeated") {
+        if (special === "hidden" || special.startsWith("others")) {
             m.hidden = depth < 8 ? [0xff, 0xf0 | level] : samples(m, "hidden", PNG_ALPHAS, 2 * CHANNELS[type]);
             m.write(PNG_ALPHAS, m.hidden);
         }
@@ -266,6 +267,12 @@ function pngColors(m, type, depth, special, level) {
     return entries;
 }
 
+/** Whether a gray sample with one or two bytes is the transparent one, whose lowest bytes count */
+const isKey = (sample, hidden) => And(sample.map((x, k) => x.eq(hidden[2 - sample.length + k])));
+
+/** Whether all of these conditions are true, or all of them false. Nobody knows about number `free`. */
+export const sameExcept = (free, conditions, value) => And(conditions.toSpliced(free, 1).map(is => value ? is : Not(is)));
+
 /** The bytes that the file has for a row of finished pixels. They begin with red, pixels in memory with blue. */
 const stored = (pixels, size, step) => many(size, k => pixels[4 * Math.floor(k / step) + (6 - k % step) % 4]);
 
@@ -277,8 +284,9 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
         const stride = 4 * w + (ring ? PNG_SLACK : 0), size = Math.ceil(w * channels * depth / 8);
         // The samples of rows with even numbers, and those with odd ones
         const line = y => ABOVE + y % 2 * (size + 1 + PNG_SLACK);
-        // Hidden gray levels with few bits are numbers here, because the reader looks them up in the table.
-        for (const level of special === "hidden" && type === GRAY && depth < 8 ? range(0, 2 ** depth) : [0]) {
+        // Hidden gray levels with few bits are numbers here, because the reader looks them up in the table. For some rows,
+        // this is the pixel that can be different.
+        for (const level of special === "hidden" && type === GRAY && depth < 8 ? range(0, 2 ** depth) : special.startsWith("others") ? range(0, w) : [0]) {
             const prepare = m => {
                 m.write(PNG_HEADER, pngHeader(w, special === "resized" ? 513 : y + count + (special === "more" || special === "waits" ? 1 : 0), type, depth));
                 const entries = pngColors(m, type, depth, special, level);
@@ -287,13 +295,9 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
                 m.raw = filters.map((filter, i) => {
                     const at = MORE + i * (size + 1);
                     m.write(at, [filter]);
-                    let raw = samples(m, `raw${i}_`, at + 1, size);
-                    if (special === "repeated") {
-                        raw = raw.map((_, x) => raw[x % (3 * step)]);
-                        m.write(at + 1, raw);
-                    }
-                    return raw;
+                    return samples(m, `raw${i}_`, at + 1, size);
                 });
+                if (special.startsWith("others")) m.assumed = [sameExcept(level, many(w, x => isKey(m.raw[0].slice(x * step, (x + 1) * step), m.hidden)), special === "others hidden")];
                 m.margin(MORE + count * (size + 1), PNG_SLACK);
                 // What is above the first row
                 m.above = Array(size).fill(byte(0));
