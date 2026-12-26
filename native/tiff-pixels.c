@@ -18,6 +18,21 @@ start_gray(TiffPixels *p, const Tiff *t)
 		p->palette[i] = 0xff000000 | (uint32_t) (t->inverted ? 255 - i : i) * 0x010101;
 }
 
+/* L* alone (section 23): from lightness to relative luminance, then to a neutral sRGB gray. */
+static void
+start_lightness(TiffPixels *p)
+{
+	for (int i = 0; i < 256; i++)
+	COUNTS(i, 256, whole(p))
+	{
+		const double l = 100.0 * i / 255, root = (l + 16) / 116;
+		const double y = l <= 8 ? l / 903.3 : root * root * root;
+		const double v = y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055;
+		const uint32_t gray = v > 0 ? v < 1 ? 255 * v + 0.5 : 255 : 0;
+		p->palette[i] = 0xff000000 | gray * 0x010101;
+	}
+}
+
 /* Red, green and blue, in that order. Even a very dark ColorMap has 16-bit intensities (section 8). */
 static int
 start_palette(TiffPixels *p, const Tiff *t)
@@ -165,6 +180,8 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	int status = 0;
 	if (t->colors == TIFF_GRAY)
 		start_gray(p, t);
+	else if (t->colors == TIFF_LIGHTNESS)
+		start_lightness(p);
 	else if (t->colors == TIFF_PALETTE)
 		status = start_palette(p, t);
 	else if (t->colors == TIFF_YCC)
@@ -174,7 +191,7 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	if (TIFF_RANGED(t))
 		start_range(p, t);
 	p->ranged = TIFF_RANGED(t);
-	p->colors = t->colors;
+	p->colors = t->colors == TIFF_LIGHTNESS ? TIFF_PALETTE : t->colors;
 	p->inverted = t->inverted;
 	p->step = t->planar ? tiff_used(t) : t->samples;
 	const int alpha = t->channels + (t->planar ? 0 : t->skip);

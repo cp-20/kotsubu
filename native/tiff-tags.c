@@ -301,7 +301,9 @@ read_colors(Tiff *t, const Tags *tags)
 		t->colors = TIFF_YCC;
 		break;
 	case LAB:
-		t->colors = TIFF_LAB;
+		/* Section 23: one color component means L* alone. */
+		t->colors = first == 1 ? TIFF_LIGHTNESS : TIFF_LAB;
+		t->channels = first == 1 ? 1 : 3;
 		break;
 	default:
 		return 415;
@@ -389,6 +391,7 @@ check_depth(const Tiff *t)
 		return 0;
 	case TIFF_LAB:
 		return !t->real && t->bits >= 8 ? 0 : 415;
+	case TIFF_LIGHTNESS:
 	case TIFF_YCC:
 		return t->bits == 8 && !t->real ? 0 : 415;
 	default:

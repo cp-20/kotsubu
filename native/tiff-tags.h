@@ -17,7 +17,7 @@ enum TiffCompression {
 	TIFF_DEFLATE = 8, TIFF_NEXT = 32766, TIFF_FAX_WORDS = 32771, TIFF_PACKBITS = 32773, TIFF_THUNDER = 32809,
 	TIFF_PIXAR = 32909, TIFF_OLD_DEFLATE = 32946, TIFF_LOG = 34676, TIFF_LOG24 = 34677, TIFF_WEBP = 50001,
 };
-enum TiffColors { TIFF_GRAY, TIFF_RGB, TIFF_PALETTE, TIFF_CMYK, TIFF_YCC, TIFF_LAB };
+enum TiffColors { TIFF_GRAY, TIFF_RGB, TIFF_PALETTE, TIFF_CMYK, TIFF_YCC, TIFF_LAB, TIFF_LIGHTNESS };
 enum TiffAlpha { TIFF_OPAQUE, TIFF_ASSOCIATED, TIFF_STRAIGHT };
 
 enum {
@@ -80,8 +80,8 @@ typedef struct {
 #define TIFF_IS_LOG(t) ((t)->compression == TIFF_LOG || (t)->compression == TIFF_LOG24)
 #define TIFF_BITS(t) ((t)->bits == 1 || (t)->bits == 2 || (t)->bits == 4 || (t)->bits == 8 || (t)->bits == 16 || (t)->bits == 32)
 #define TIFF_SAMPLES(t) (TIFF_BITS(t) && (t)->samples >= (t)->channels && (t)->samples <= 65535 && (t)->alpha <= TIFF_STRAIGHT && \
-	((t)->alpha == TIFF_OPAQUE || (t)->samples > (t)->channels) && (t)->colors <= TIFF_LAB && \
-	(t)->channels == ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_PALETTE ? 1 : (t)->colors == TIFF_CMYK ? 4 : 3) && \
+	((t)->alpha == TIFF_OPAQUE || (t)->samples > (t)->channels) && (t)->colors <= TIFF_LIGHTNESS && \
+	(t)->channels == ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_PALETTE || (t)->colors == TIFF_LIGHTNESS ? 1 : (t)->colors == TIFF_CMYK ? 4 : 3) && \
 	((t)->colors != TIFF_PALETTE || (t)->bits <= 8) && ((t)->compression != TIFF_PIXAR || (t)->bits >= 8) && (!TIFF_IS_LOG(t) || (t)->bits == 8))
 #define TIFF_UNITS(t) (SHARES((t)->across_y) && SHARES((t)->down_y) && (!TIFF_SHARED(t) || ((t)->colors == TIFF_YCC && (t)->bits == 8 && \
 	!(t)->planar && (t)->samples == 3 && (t)->compression != TIFF_PIXAR && (t)->compression != TIFF_WEBP)))

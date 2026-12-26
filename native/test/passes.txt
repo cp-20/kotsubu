@@ -968,6 +968,7 @@ tiff-pixels.c
     separate_alpha 1: 4 pixels + 65536
     separate_alpha 2: 16 pixels + 262144
     start_gray: 65536
+    start_lightness: 65536
     start_lab: 65536
     start_palette 1: 65536
     start_palette 2: 65536

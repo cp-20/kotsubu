@@ -123,6 +123,19 @@ export function ycc({ between, some }, luma, video, jpeg) {
     return { ...picture, known, kind: `YCbCr with weights ${luma}, video ${video}, JPEG ${jpeg}` };
 }
 
+// Section 23 permits just L* for monochrome images. A neutral sRGB color has the same relative luminance in each channel.
+export function lightness({ some }, alpha, planar, jpeg) {
+    const values = [[0], [255], [some(21)], [32 + some(201)]];
+    if (alpha) for (const pixel of values) pixel.push(1 + some(255));
+    const { pixels, ...picture } = squares(values, { 262: 8, ...alpha ? { 338: 2 } : {} }, jpeg, some(2), 8, planar);
+    const known = pixels.map(([l, a = 255]) => {
+        const light = l * 100 / 255, y = light <= 8 ? light / 903.3 : ((light + 16) / 116) ** 3;
+        const v = y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055;
+        return [v * a, v * a, v * a, a];
+    });
+    return { ...picture, known, kind: `L* only, alpha ${alpha}, planar ${planar}, JPEG ${jpeg}` };
+}
+
 // Section 21: the two chrominance planes have fewer rows or columns, but as many strips or tiles as Y.
 export function yccPlanes({ between, some, noise }, across, down, tiled, compressed, orientation) {
     const w = across * between(9, 18), h = down * between(6, 19), width = tiled ? 16 : w, rows = tiled ? 16 : down * between(1, 5);
