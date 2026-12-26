@@ -41,7 +41,7 @@ PROMISE(
 void drop_gif(Flow *f)
 PROMISE(
 	needs(object(f, sizeof(Flow)) && GIF_DECODER(f))
-	writes(pointer(f->gif), whole(f->gif), heap)
+	writes(pointer(f->gif), whole(f->gif), heap PALETTE_VARIABLES)
 	frees(f->gif)
 	gives(missing(f->gif))
 );

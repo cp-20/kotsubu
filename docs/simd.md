@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-541 functions of Kotsubu use SIMD instructions.
+545 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 376 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 379 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 133 | The same |
-| [Only copies](#only-copies) | 17 | The same |
+| [Only copies](#only-copies) | 18 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
@@ -28,7 +28,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
 | [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
-| [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors`, `draw_group`, `restore_groups`, `draw_index_group`, `all_equal`, `draw_indices`, `draw_index_ends`, `restore_indices`, `clear_span`, `same_colors`, `gif_row` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
+| [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors_group`, `draw_colors`, `draw_group`, `restore_group`, `draw_index_group`, `all_equal`, `draw_four_groups`, `draw_indices`, `draw_index_ends`, `restore_index_group`, `clear_some`, `clear_span`, `same_colors`, `write_colors` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
 | [jpeg-bits.h](../native/jpeg-bits.h): `code_length`, `copy_group` | `jpeg_code_length`, `jpeg_changes`, `jpeg_bytes` |
 | [jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `few_entries`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |
 | [jpeg-lanes.h](../native/jpeg-lanes.h): `fetch_group`, `not_plain`, `odd_value`, `strange_changes`, `sum_changes` | `jpeg_unstuffed`, `jpeg_odd`, `jpeg_value`, `jpeg_changes` |
@@ -100,7 +100,7 @@ they write only where they may, but not what. The tests would see a wrong byte.
 
 | Functions | Test |
 | --- | --- |
-| [gif-lzw.h](../native/gif-lzw.h): `lzw_keep`, `lzw_add`, `lzw_load`, `lzw_store`, `lzw_copy_first`<br>[gif-reader.c](../native/gif-reader.c): `copy_span`, `clear_marks` | [gif.c](../native/test/gif.c) |
+| [gif-lzw.h](../native/gif-lzw.h): `lzw_keep`, `lzw_add`, `lzw_load`, `lzw_store`, `lzw_copy_first`<br>[gif-reader.c](../native/gif-reader.c): `copy_some`, `clear_marks`, `mark_all` | [gif.c](../native/test/gif.c) |
 | [jpeg-lanes.h](../native/jpeg-lanes.h): `clear_slots` | [jpeg.c](../native/test/jpeg.c) |
 | [vp8/coder.h](../native/vp8/coder.h): `begin_lane`, `end_lane`, `end_partition` | [lossy.c](../native/test/lossy.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |

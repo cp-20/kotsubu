@@ -3,11 +3,15 @@
 // Files come from a writer here, which also says what they show, and from the encoders of ffmpeg and sharp.
 // These programs and our package have to show the same as the definition. Other files break a single rule, or
 // have random changes.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { alike, bySharp, check, defined, each, encoded, ffmpeg, finish, oursMoving, reason, table } from "./programs.mjs";
 import { chance, many } from "./sources.mjs";
 import sharp from "sharp";
 
-const { some, one, between, often, noise } = chance(89);
+const { some, one, between, often, noise } = chance(89), build = new URL("../../../build/", import.meta.url).pathname;
 
 // What programs do in their own way. Their screens only count for files without any of this. Each habit has to
 // matter for some file, or it doesn't belong here.
@@ -28,6 +32,7 @@ const habits = {
         "size 1": "codes that start with 2 bits get longer one code later",
         "no end": "without an end code, the last indices are missing",
         "text": "a control extension for a text counts for the next image",
+        "no color": "an index without a color in any table removes what is behind it",
     },
     "our package": {},
 };
@@ -279,6 +284,16 @@ function chosen() {
     two([control(1, 0), pixels(0, 2), control(2), pixels(3, 3), ...last], [step([0, 2], now), step([3, 3], { after: "clear", time: 0 }), end], "background");
     two([pixels(1, 2), control(2, 0), image([0, 0, 0, 0], lzw([], 2)), ...last], [step([1, 2]), step([0], { ...now, w: 1 }), end], "empty");
     two([pixels(1, 2), control(1, 3), text, pixels(2, 3)], [step([1, 2]), step([2, 3])], "text");
+
+    // The canvas is saved twice. Between that, only one image changes its last row.
+    const place = (x, y, w, h, index) => image([x, y, w, h], lzw(Array(w * h).fill(index), 2)), at = (x, y, w, h, index, after) => ({ ...step(Array(w * h).fill(index), { w, h, after, time: 0 }), place: [x, y, w, h] });
+    const saves = [[0, 0, 4, 4, 1, 1], [0, 0, 1, 1, 2, 3], [0, 1, 4, 3, 3, 1], [1, 3, 2, 1, 2, 3], [0, 0, 1, 1, 1, 1]];
+    add(gif(4, 4, saves.flatMap(([x, y, w, h, index, method]) => [control(method), place(x, y, w, h, index)]), { colors }), 4, 4,
+        saves.map(([x, y, w, h, index, method]) => at(x, y, w, h, index, method === 3 ? "restore" : "keep")));
+    // The second image has no table, and only two of our own colors. The others are transparent, but the first image has them.
+    const local = [[9, 9, 9], [255, 255, 255], [255, 0, 0], [0, 0, 255]];
+    add(gif(2, 1, [image([0, 0, 2, 1], lzw([3, 3], 2), { colors: local }), control(1, 0), pixels(1, 2)]), 2, 1,
+        [{ ...step([3, 3]), pixels: shades([3, 3], local) }, { ...step([1, 2], { time: 0 }), pixels: Buffer.of(255, 255, 255, 255, 0, 0, 0, 0) }], "no table", "no color");
     return cases;
 }
 
@@ -413,8 +428,42 @@ async function compareChanged() {
     table(found.map(movie => typeof movie === "string" ? movie : "valid"), { "our package": own });
 }
 
+/* ---- Places ----
+ * The proofs of our reader have the programs of native/proofs/Spec/GifPlaces.lean. After each block of a file, the ones in
+ * Lean and in C have to know the same (native/proofs/memory/gif.h). The first ones have to show what the
+ * definition says, and our reader what the others say. */
+
+function comparePlaces() {
+    const files = [...many(800, randomCase), ...chosen().filter(({ w, h }) => w * h < 1000)].map(({ data }) => data);
+    files.push(...broken().map(([, file]) => file), ...many(800, () => changed(randomCase().data)));
+    const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), ends = { valid: 0, damaged: 0 };
+    let blocks = 0;
+    try {
+        for (let i = 0; i < files.length; i += 50) {
+            const names = files.slice(i, i + 50).map((file, k) => join(folder, String(k)));
+            names.forEach((name, k) => writeFileSync(name, files[i + k]));
+            const place = [some(9), some(9), some(200)].map(String);
+            const [ours, defined] = [["node", build + "readers/gif.cjs"], [build + "native/lake/bin/show", "--gif"]].map(([file, first]) =>
+                execFileSync(file, [first, ...place, ...names], { encoding: "utf8", maxBuffer: 1 << 28 }).trimEnd().split("\n\n"));
+            names.forEach((_, k) => {
+                const a = ours[k].split("\n"), b = defined[k].split("\n"), valid = b.at(-1).startsWith("valid");
+                if (valid) b.pop();
+                ends[valid ? "valid" : "damaged"]++;
+                blocks += a.length;
+                const at = b.findIndex((line, j) => line !== a[j]);
+                check(at < 0 && a.length === b.length, `the programs differ: ${a[at]} in C, ${b[at]} in Lean`, files[i + k]);
+            });
+        }
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+    check(ends.valid > 800 && ends.damaged > 300, "there aren't enough files of each kind");
+    console.log(`both programs know the same after ${blocks} steps in ${files.length} files. ${ends.valid} are valid.`);
+}
+
 await compareWritten();
 await compareEncoded();
 await compareBroken();
 await compareChanged();
+comparePlaces();
 finish();

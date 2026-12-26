@@ -269,10 +269,9 @@ gif-reader.c
     gif_new copy: 65536
     gif_row 1: 0.25 pixels + 65536
     gif_row 2: 1 result + 65536
-    mark_all: 65536
-    mark_all copy: 65536
+    mark_all 1: 65536
+    mark_all 2: 65536
     misses_colors: 4 pixels + 65536
-    prepare_video: 65536
     read_colors: 0.0078125 pixels + 65536
     read_colors copy: 65536
     read_header: 65536
@@ -283,6 +282,7 @@ gif-reader.c
     save_canvas: 65536
     set_colors: 65536
     skip_blocks: 65536
+    use_word_palette: 65536
     write_words: 0.5 pixels + 65536
 gif.c
     add_frames: 65536

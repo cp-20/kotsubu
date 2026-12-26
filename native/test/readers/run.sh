@@ -47,7 +47,7 @@ for name in "$@"; do
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
             -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
     fi
-    if [ "$name" = lzw ] || [ "$name" = vp8-levels ]; then
+    if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
         mkdir -p build/readers
         emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \
             -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o "build/readers/$name.cjs"
