@@ -1259,25 +1259,34 @@ PROMISE(
 	const size_t from = i;
 	(void) from;               /* It is only for the proof. */
 	Item *to = items;
-	Copy c = find_copy(values, above, left, places, i, n, w, 0);
 	while (i < end)
 	LOOP(
-		writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
-		keeps(i >= from && i <= n + LENGTH_MAX && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
+		writes(i, to, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+		keeps(i >= from && i <= n + LENGTH_MAX && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
-		remember(to, items);
-		if (c.gain > 0 && c.length < 16 && i + 1 < n) {
-			/* Is there a better one from the next pixel on? */
+		const size_t at = i;
+		(void) at;         /* It is only for the proof. */
+		Copy c = find_copy(values, above, left, places, i, n, w, 0);
+		/* Is there a better one from the next pixel on? */
+		while (c.gain > 0 && c.length < 16 && i + 1 < end)
+		LOOP(
+			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+			keeps(i >= at && i < end && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
+			keeps(moved(to, items) <= sizeof(Item) * 4 * (i - from))
+			lessens(end - i)
+		)
+		{
+			remember(to, items);
 			const Copy next = find_copy(values, above, left, places, i + 1, n, w, c.distance);
-			if (next.gain > c.gain + 4) {
-				to = add_pixel(to, values[i++], cache, shift, each);
-				c = next;
-				continue;
-			}
+			if (next.gain <= c.gain + 4)
+				break;
+			to = add_pixel(to, values[i++], cache, shift, each);
+			c = next;
 		}
+		remember(to, items);
 		if (c.gain <= 0)
 			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
@@ -1287,8 +1296,6 @@ PROMISE(
 				see_copy(cache, shift, values, left, i, stop < n ? stop : n);
 			i = stop;
 		}
-		if (i < n)
-			c = find_copy(values, above, left, places, i, n, w, 0);
 	}
 	*count = to - items;
 	return i;
