@@ -214,7 +214,7 @@ structure Slack where
     slow fade or an area with a new color change the mean, and people see that much sooner. -/
 def slackOf (quality : Nat) : Slack :=
   let step : Rat := (stepsOf quality).waves
-  { each := step / 4, mean := step / 32, color := step / 8, colorMean := step / 16 }
+  { each := step / 4, mean := step / 48, color := step / 8, colorMean := step / 48 }
 
 /-- Is each value close to the new one? -/
 def Grid.near (most : Rat) (now old : Grid UInt8) : Bool :=

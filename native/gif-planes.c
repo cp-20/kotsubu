@@ -299,9 +299,6 @@ scaled(vec sums, vec scale)
 	return wasm_v128_and(x, SPLAT32(255));
 }
 
-/* The blocks of a frame that don't look the same */
-static int planes_active;
-
 /* The distances of bytes */
 INLINE vec
 distances(vec a, vec b)
@@ -321,11 +318,12 @@ INLINE int
 looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
 {
 	const vec over = wasm_u8x16_sub_sat(distances(light, old), wasm_v128_load8_splat(&s->each));
-	const vec tint = wasm_u8x16_sub_sat(distances(colors, before), wasm_v128_load8_splat(&s->color));
+	const vec inside = wasm_v128_load(s->inside), now = wasm_v128_and(colors, inside), then = wasm_v128_and(before, inside);
+	const vec tint = wasm_u8x16_sub_sat(distances(now, then), wasm_v128_load8_splat(&s->color));
 	if (wasm_v128_any_true(wasm_v128_or(over, tint)))
 		return 0;
 	/* All differences fit into signed bytes now. */
-	const vec zero = SPLAT32(0), four = fours(wasm_i8x16_sub(light, old)), tints = fours(wasm_i8x16_sub(colors, before));
+	const vec zero = SPLAT32(0), four = fours(wasm_i8x16_sub(light, old)), tints = fours(wasm_i8x16_sub(now, then));
 	const vec two = wasm_i32x4_add(wasm_i32x4_shuffle(four, tints, 0, 1, 4, 5), wasm_i32x4_shuffle(four, zero, 2, 3, 4, 4));
 	const vec sums = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, zero, 1, 4, 4, 4));
 	return !wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_abs(sums), wasm_v128_load(s->sums)));
@@ -353,9 +351,7 @@ PROMISE(
 	const vec old = wasm_v128_load64_lane(y + stride, wasm_v128_load64_zero(y), 1);
 	const vec then = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
 	const Slack *const s = block == p->out_w / PLANES_BLOCK ? &p->partial : &p->slack;
-	if (!looks_same(s, both, old, wasm_i64x2_shuffle(uv, SPLAT32(0), 0, 2), then))
-		planes_active++;
-	else if (p->busy < 2)
+	if (looks_same(s, both, old, uv, then))
 		return 0;
 	const vec light = wasm_v128_xor(both, old);
 	const vec bias = wasm_i8x16_splat(8);
@@ -905,9 +901,8 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 void
 planes_slack(Planes *p, int step)
 {
-	p->slack = p->partial = slack_of(step);
-	/* The columns behind the picture would count for the mean of the colors. */
-	p->partial.color = step / 16;
+	p->slack = slack_of(step, 4);
+	p->partial = slack_of(step, (p->out_w % PLANES_BLOCK + 1) / 2);
 }
 
 void
@@ -1203,26 +1198,21 @@ PROMISE(
 }
 
 Rect
-planes_update(Planes *p, const uint8_t *canvas, const uint32_t *colors, Rect changed, const uint16_t *marks)
+planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *colors, Rect changed, const uint16_t *marks)
 {
-	if (rect_empty(changed)) {
-		p->busy = 0;
+	if (rect_empty(changed))
 		return (Rect) { 0 };
-	}
 	if (colors)
 		memcpy(planes_palette, colors, sizeof(planes_palette));
 	const Canvas source = { canvas, colors != NULL };
 	const Window rows = samples_above(changed.y, changed.y + changed.h, p->h, p->out_h);
 	const int first = rows.start / 2, end = (rows.end + 1) / 2, all = 2 * p->lines, words = MARK_WORDS(p->out_w);
-	planes_active = 0;
 	for (int line = first; line < end; line++)
 	COUNTS(line, end, whole(p->y), whole(p->marks), whole(planes_pairs); IF_ANY(p->sums))
 	{
 		memset(p->marks + lines_start(2 * line, 2, all, words), 0, 4 * words);
 		update_line(p, line, &source, changed, marks);
 	}
-	/* If everything moves, there is no noise to leave out, and single old blocks cost more than they save. */
-	p->busy = 10 * planes_active < 9 * p->blocks * p->lines ? 0 : p->busy < 2 ? p->busy + 1 : 2;
 	spread_colors(p, first, end);
 	/* The row and the columns behind an odd size don't count. */
 	const int top = larger(0, 2 * first - 1), bottom = between(0, 2 * end + 1, p->out_h), rest = p->out_w % 16;

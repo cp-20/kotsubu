@@ -372,7 +372,7 @@ PROMISE(
 	if (!s->movie)
 		return 413;
 	if (img->target == WEBP_OUT && !config->lossless && !img->careful) {
-		s->slack = slack_of(vp8_step(config->quality));
+		s->slack = slack_of(vp8_step(config->quality), 0);
 		remember_shown(s);
 	}
 	return 0;

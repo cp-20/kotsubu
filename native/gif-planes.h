@@ -57,7 +57,6 @@ typedef struct {
 	/* What the caller allows, nothing at first, and the same for the last block of a row if only a
 	 * part of it is in the picture */
 	Slack slack, partial;
-	int busy;                  /* so many frames changed nearly everywhere, up to two */
 	/* The brightness has four times so many bytes. Then follow U and V. */
 	uint32_t quarter;
 	uint8_t *y;
@@ -114,7 +113,8 @@ PROMISE(
 	gives(returned == NULL || (returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
 );
 /* Leave out changes that are too small for this step. */
-void planes_slack(Planes *p, int step);
+void planes_slack(Planes *p, int step)
+PROMISE(needs(PLANES_OF(p) && step >= 0 && step <= 1000) writes(p->slack, p->partial));
 void planes_free(Planes *p)
 PROMISE(
 	needs(p == NULL || (object(p, sizeof(Planes)) && OWNED(p->y) && OWNED(p->marks) && OWNED(p->below) && OWNED(p->rows) &&
@@ -136,7 +136,7 @@ extern RowPair planes_pairs[PLANES_FEW];
  * words, or no palette but the words themselves. 16 bytes behind it can be
  * read, or 32 behind words. Returns the rectangle to repaint. A pixel
  * takes color from four groups. Each pair of rows shares brightness marks. */
-Rect planes_update(Planes *p, const uint8_t *canvas, const uint32_t *palette, Rect changed, const uint16_t *marks)
+Rect planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *palette, Rect changed, const uint16_t *marks)
 PROMISE(
 	needs(PLANES_OF(p))
 	needs(PLANES_OUT(p))

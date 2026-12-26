@@ -59,7 +59,7 @@ looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step
 			if (c == 3 ? d != 0 : 4 * abs(d) > step || abs(d) > 31)
 				return 0;
 		}
-	return 2 * abs(sums[0]) <= step && 2 * abs(sums[1]) <= step && 2 * abs(sums[2]) <= step;
+	return 3 * abs(sums[0]) <= step && 3 * abs(sums[1]) <= step && 3 * abs(sums[2]) <= step;
 }
 
 static int
@@ -178,7 +178,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 		memcpy(last, kept, 4 * pixels);
 		for (int y = r.y; y < r.y + r.h; y++)
 			memcpy(screen + y * w + r.x, src + y * w + r.x, 4 * r.w);
-		const Rect seen = mark_update((uint8_t *) screen, w, h, r, slack_of(step), (uint8_t *) kept, noted);
+		const Rect seen = mark_update((uint8_t *) screen, w, h, r, slack_of(step, 0), (uint8_t *) kept, noted);
 		check_left_out(name, last, screen, src, w, h, step);
 		if (memcmp(screen, kept, 4 * pixels) || !marks_right(noted, kept, last, w, r) || !same_rect(seen, difference(kept, last, w, h)))
 			fail("%s: wrong marks without small changes", name);

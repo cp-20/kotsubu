@@ -234,13 +234,16 @@ mark_update(uint8_t *canvas, int w, int h, Rect r, Slack slack, uint8_t *copy, u
 {
 	const int words = MARK_WORDS(w), start = r.x & ~7, end = r.x + r.w;
 	for (int y = r.y & ~1; y < r.y + r.h; y += 2)
+	LOOP(writes(y, whole(canvas), whole(copy), whole(marks)) keeps(y >= 0 && y % 2 == 0 && y <= r.y + r.h + 1) lessens(r.y + r.h + 1 - y))
 	{
 		const int rows = y + 1 < h ? 2 : 1;
 		const uint32_t row = lines_start(y, rows, h, w);
 		uint32_t *const now = (uint32_t *) canvas + row, *const old = (uint32_t *) copy + row;
 		uint8_t *const line = (uint8_t *) (marks + lines_start(y, rows, h, words));
 		memset(line, 0, 2 * words * rows);
-		for (int x = start; x < end; x += 8) {
+		for (int x = start; x < end; x += 8)
+		LOOP(writes(x, whole(canvas), whole(copy), whole(marks)) keeps(x >= 0 && x % 8 == 0 && x <= end + 7) lessens(end + 7 - x))
+		{
 			const unsigned changed = rows == 2 && x + 8 <= w ? update_group(now + x, old + x, w, &slack)
 				: update_rest(now + x, old + x, w, w - x < 8 ? w - x : 8, rows, &slack);
 			line[x >> 3] = changed;

@@ -2985,22 +2985,32 @@ proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2
 // The first row has all changes in either row. The second marks only
 // the changes of rounded color for the neighboring squares.
 const roundedColor = value => Extract(7, 4, value.add(8));
-proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, block) {
+// How far bytes are above other ones, and whether none of these differences is larger than `most`, and their sum no larger than `sum`.
+// It is added in the order of the code.
+const offsets = (now, old) => zip(now, old).map(([a, b]) => whole(a).sub(whole(b)));
+const inFours = list => fours(list).map(([a, b, c, d]) => a.add(b).add(c.add(d)));
+const allWithin = (list, most) => And(list.map(x => within(x, -most, most)));
+// A block stays as it is if nobody sees a difference, see slackOf() in Results.lean. In the last one, only some colors are in the picture.
+proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1, 0, 4, 284], [1, 0, 1, 23], [2, 1, 3, 90]], function* planes_put(execute, blocks, block, colors, step) {
     const words = Math.ceil(blocks / 2), quarter = 8 * words, places = many(24, i => i < 16 ? (i >> 3) * 16 * words + 8 * block + i % 8 : (4 + (i - 16 >> 2)) * quarter + 4 * block + i % 4);
     const prepare = m => {
         m.values = samples(m, "x", IN, 24);
         m.old = samples(m, "old", OUT, 6 * quarter);
-        return [IN, OUT, blocks, block];
+        return [IN, OUT, blocks, block, colors, step];
     };
     for (const m of execute(prepare)) {
+        const old = places.map(i => m.old[i]), away = offsets(m.values, old), light = away.slice(0, 16), [f0, f1, f2, f3] = inFours(light);
+        const tints = [16, 20].map(at => many(4, i => i < colors ? away[at + i] : word(0)));
+        const same = And(allWithin(light, step >> 2), ...tints.map(list => allWithin(list, step >> 3)),
+            allWithin([f0.add(f2).add(f1.add(f3))], Math.floor(step / 3)), allWithin(tints.flatMap(inFours), Math.floor(colors * step / 48)));
         const now = [...m.old];
-        zip(places, m.values).forEach(([place, x]) => now[place] = x);
+        zip(places, m.values, old).forEach(([place, x, before]) => now[place] = If(same, before, x));
         yield* zip(m.read(OUT, 6 * quarter), now);
-        const changed = places.map(i => now[i].ne(m.old[i]));
-        const light = many(8, i => Or(changed[i], changed[i + 8], changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
-        const different = places.map(i => roundedColor(now[i]).ne(roundedColor(m.old[i])));
+        const changed = zip(m.values, old).map(([x, before]) => x.ne(before));
+        const marks = many(8, i => Or(changed[i], changed[i + 8], changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
+        const different = zip(m.values, old).map(([x, before]) => roundedColor(x).ne(roundedColor(before)));
         const color = many(8, i => Or(different[16 + (i >> 1)], different[20 + (i >> 1)]));
-        yield [whole(low16(m.returned)), whole(bitsOf([...light, ...color]))];
+        yield [whole(low16(m.returned)), If(same, word(0), whole(bitsOf([...marks, ...color])))];
     }
 });
 
@@ -3589,20 +3599,36 @@ proof("CANVAS", [[0, 0, 9, 1], [1, 0, 6, 2], [2, 1, 3, 2], [0, 1, 4, 1], [0, 0, 
 });
 
 // Only pixels of the rectangle can differ. Its rows get marks for those that do.
-proof("CANVAS", [[0, 0, 19, 1], [1, 0, 17, 2], [2, 1, 3, 2], [17, 1, 2, 1], [0, 0, 0, 0], [5, 1, 0, 2]], function* shrink_marks(execute, x, y, columns, rows) {
-    const w = 19, h = 3, words = 2;
+// Groups of 8 × 2 pixels stay as they are if nobody sees a difference. The last pixels go on behind the canvas.
+proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 284], [6, 0, 4, 1, 0], [0, 0, 0, 0, 0]], function* shrink_marks(execute, x, y, columns, rows, step) {
+    const w = 19, h = 3, words = 2, most = Math.min(31, step >> 2);
     const prepare = m => {
+        m.old = [];
         m.now = samples(m, "x", IN, w * h, 32);
         m.old = m.now.map((now, i) => i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows ? m.unknown(`old${i}`, 32) : now);
         m.write(OUT, m.old, 32);
         m.marks = samples(m, "mark", LAST, words * h, 16);
-        return [IN, OUT, w, h, x, y, columns, rows, LAST];
+        return [IN, OUT, w, h, x, y, columns, rows, step, LAST];
     };
     for (const m of execute(prepare)) {
-        yield* zip(m.read(OUT, w * h, 32), m.now);
+        const after = [...m.now], different = many(w * h, () => BoolVal(false));
+        for (const top of rows ? range(y & ~1, y + rows, 2) : []) for (const left of range(x & ~7, x + columns, 8)) {
+            const at = many(16, i => Math.min(top + (i >> 3), h - 1) * w + Math.min(left + i % 8, w - 1));
+            const seen = p => If(UGT(p, 0xffffff), p, word(0)), parts = c => p => Extract(8 * c + 7, 8 * c, p);
+            const same = And(range(0, 4).map(c => {
+                const away = offsets(at.map(i => parts(c)(seen(m.now[i]))), at.map(i => parts(c)(seen(m.old[i])))), across = many(4, i => many(4, k => away[4 * k + i]).reduce((a, b) => a.add(b)));
+                return And(allWithin(away, c === 3 ? 0 : most), allWithin([across[0].add(across[1]).add(across[2].add(across[3]))], Math.floor(step / 3)));
+            }));
+            for (const i of new Set(at)) {
+                after[i] = If(same, m.old[i], m.now[i]);
+                different[i] = And(Not(same), m.now[i].ne(m.old[i]));
+            }
+        }
+        yield* zip(m.read(IN, w * h, 32), after);
+        yield* zip(m.read(OUT, w * h, 32), after);
         for (const row of range(0, h)) {
-            const inside = row >= y && row < y + rows, some = a => a.slice(row * w, row * w + w), all = a => a.slice(row * words, row * words + words);
-            yield* zip(all(m.read(LAST, words * h, 16)), inside ? wordsOfMarks(zip(some(m.now), some(m.old))) : all(m.marks));
+            const inside = rows && row >= (y & ~1) && row < y + rows + (y + rows & 1) , all = a => a.slice(row * words, row * words + words);
+            yield* zip(all(m.read(LAST, words * h, 16)), inside ? many(words, i => bitsOf(many(16, k => 16 * i + k < w ? different[row * w + 16 * i + k] : BoolVal(false)))) : all(m.marks));
         }
     }
 });

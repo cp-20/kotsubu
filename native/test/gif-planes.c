@@ -128,7 +128,7 @@ looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step
 			if (8 * abs(d) > step)
 				return 0;
 		}
-	return 2 * abs(sums[0]) <= step && 16 * abs(sums[1]) <= columns * step && 16 * abs(sums[2]) <= columns * step;
+	return 3 * abs(sums[0]) <= step && 48 * abs(sums[1]) <= columns * step && 48 * abs(sums[2]) <= columns * step;
 }
 
 static int
@@ -138,10 +138,9 @@ same_block(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y)
 	return !memcmp(a + y * w + x, b + y * w + x, bytes) && (y + 1 == h || !memcmp(a + (y + 1) * w + x, b + (y + 1) * w + x, bytes));
 }
 
-/* A block has its old values if nobody sees the difference, and otherwise the exact ones. Only when
- * everything moves, it can also have these. */
+/* A block has its old values if nobody sees the difference, and otherwise the exact ones. */
 static void
-check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const uint32_t *exact, int w, int h, int step, int moves)
+check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const uint32_t *exact, int w, int h, int step)
 {
 	for (int y = 0; y < h; y += 2)
 		for (int x = 0; x < w; x += 8) {
@@ -150,7 +149,7 @@ check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const
 				fail("%s: the block at %d,%d is neither old nor new", name, x, y);
 			if (!fresh && !looks(now, exact, w, h, x, y, step))
 				fail("%s: the block at %d,%d stays, but it looks different (step %d)", name, x, y, step);
-			if (fresh && !moves && x + 8 <= w && !same_block(old, exact, w, h, x, y) && looks(old, exact, w, h, x, y, step))
+			if (fresh && !same_block(old, exact, w, h, x, y) && looks(old, exact, w, h, x, y, step))
 				fail("%s: the block at %d,%d changes, but nobody sees it (step %d)", name, x, y, step);
 		}
 }
@@ -240,11 +239,10 @@ check(const Sizes *s, int grid)
 			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
 		planes_free(other);
 		uint32_t *const old = pixels_of(planes_view(less), out_w, out_h);
-		const int moves = less->busy == 2;
 		const Rect seen = planes_update(less, indices ? canvas : (const uint8_t *) pixels, indices ? palette : NULL, r, marks);
 		uint32_t *const left = pixels_of(planes_view(less), out_w, out_h);
 		check_changes(name, seen, planes_marks(less), old, left, out_w, out_h);
-		check_left_out(name, old, left, whole, out_w, out_h, step, moves);
+		check_left_out(name, old, left, whole, out_w, out_h, step);
 		free(old);
 		free(left);
 		compare(name, v, canvas, colors, s);

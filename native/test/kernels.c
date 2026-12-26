@@ -778,11 +778,14 @@ planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8
 		reduce_far_columns(&p, 0, 0, blocks);
 }
 
-/* Both rows of the brightness of a block, then U and V. Returns their marks. */
+/* Both rows of the brightness of a block, then U and V. The last block has this many colors in a row. Returns
+ * their marks, or none if the block may stay as it is for this step. */
 PROVE unsigned
-planes_put(const uint8_t *values, uint8_t *y, int blocks, int block)
+planes_put(const uint8_t *values, uint8_t *y, int blocks, int block, int colors, int step)
 {
-	const Planes p = planes_of(y, NULL, 8, 2, blocks);
+	Planes p = planes_of(y, NULL, 8, 2, blocks);
+	p.out_w -= 8 - 2 * colors;
+	planes_slack(&p, step);
 	return put_values(&p, 0, block, wasm_v128_load(values), wasm_v128_load64_zero(values + 16));
 }
 
@@ -1070,9 +1073,9 @@ shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int column
 }
 
 PROVE void
-shrink_marks(const uint8_t *src, uint8_t *copy, int w, int h, int x, int y, int columns, int rows, uint16_t *marks)
+shrink_marks(uint8_t *canvas, uint8_t *copy, int w, int h, int x, int y, int columns, int rows, int step, uint16_t *marks)
 {
-	mark_update(src, w, h, (Rect) { x, y, columns, rows }, copy, marks);
+	mark_update(canvas, w, h, (Rect) { x, y, columns, rows }, slack_of(step, 0), copy, marks);
 }
 
 /* A part of a row, from two rows with w pixels */
