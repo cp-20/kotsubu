@@ -233,7 +233,10 @@ PROMISE(
 	Box view;
 	m->width = w;
 	m->height = h;
-	if (find_view_box(s, n, &view)) {
+	const int found = find_view_box(s, n, &view);
+	if (found < 0)
+		return 0;
+	if (found) {
 		m->fit = fit_view_box(s, n, &view, w, h);
 		m->width = view.right - view.left;
 		m->height = view.bottom - view.top;

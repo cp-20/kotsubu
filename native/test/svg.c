@@ -953,6 +953,12 @@ static const struct {
 	{ "<svg width='10' height='10'><rect " EVERY "/></svg>", 20, 20, 0, 0 },
 	{ "<svg width='10' height='10' overflow='visible'><rect " EVERY "/></svg>", 20, 20, 0xff000000, 0 },
 	{ "<svg viewBox='0 0 4 4'><rect x='1' width='1' height='4' fill='red'/></svg>", 15, 15, 0xffff0000, 0 },
+	/* A viewBox with a zero side turns off this element. */
+	{ "<svg viewBox='0 0 40 0'><rect " EVERY "/></svg>", 15, 15, 0, 0 },
+	{ "<symbol id='a' viewBox='0 0 0 40'><rect " EVERY "/></symbol><use href='#a'/>", 15, 15, 0, 0 },
+	{ "<marker id='a' viewBox='0 0 0 2'><rect " EVERY "/></marker><path d='M5 5H10' marker-end='url(#a)'/>", 11, 6, 0, 0 },
+	{ "<pattern id='a' width='1' height='1' viewBox='0 0 4 0'><rect " EVERY "/></pattern>"
+		"<pattern id='b' href='#a'/><rect " EVERY " fill='url(#b) red'/>", 15, 15, 0, 0 },
 	/* Lines. A dash without length still has caps. */
 	{ "<path d='M5 20H35' stroke='red' stroke-width='6' stroke-linecap='square' stroke-dasharray='0 10'/>", 5, 20, 0xffff0000, 0 },
 	{ "<path d='M5 20H35' stroke='red' stroke-width='6' stroke-linecap='square' stroke-dasharray='0 10'/>", 10, 20, 0, 0 },

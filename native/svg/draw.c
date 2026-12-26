@@ -90,8 +90,10 @@ find_view_box(const Scene *s, const Node *n, Box *box)
 		return 0;
 	Text t = text_of(s->document, a->value);
 	double x, y, w, h;
-	if (!read_item(&t, &x) || !read_item(&t, &y) || !read_item(&t, &w) || !read_item(&t, &h) || !(w > 0 && h > 0))
+	if (!read_item(&t, &x) || !read_item(&t, &y) || !read_item(&t, &w) || !read_item(&t, &h) || !(w >= 0 && h >= 0))
 		return 0;
+	if (!w || !h)
+		return -1;
 	*box = (Box) { x, y, x + w, y + h };
 	return box->right > x && box->bottom > y && box->right < 1e30 && box->bottom < 1e30;
 }
@@ -786,7 +788,10 @@ PROMISE(
 	inside.height = h;
 	move_by(&inside, x, y);
 	Box view;
-	if (find_view_box(s, n, &view)) {
+	const int found = find_view_box(s, n, &view);
+	if (found < 0)
+		return;
+	if (found) {
 		const Transform m = fit_view_box(s, n, &view, w, h);
 		inside.matrix = combine(&inside.matrix, &m);
 		inside.width = view.right - view.left;

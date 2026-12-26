@@ -111,9 +111,11 @@ static int
 take_view_box(Scene *s, uint32_t number, Box *view)
 PROMISE(needs(SOURCE(s) && TABLE(s->document) && object(view, sizeof(Box))) writes(*view, s->work, s->status))
 {
-	FOR_OWNERS(i, number, *view)
-		if (find_view_box(s, node_at(s->document, number), view))
-			return 1;
+	FOR_OWNERS(i, number, *view) {
+		const int found = find_view_box(s, node_at(s->document, number), view);
+		if (found)
+			return found;
+	}
 	return 0;
 }
 
@@ -356,6 +358,10 @@ PROMISE(
 	}
 	if (!(w > 0 && h > 0))
 		return FALLBACK;
+	Box view;
+	const int found = take_view_box(s, number, &view);
+	if (found < 0)
+		return 0;
 	Transform m = from->matrix;
 	take_transform(s, &place, number, A_PATTERN_TRANSFORM, &m);
 	/* The tile gets about as many pixels as it covers. */
@@ -373,9 +379,8 @@ PROMISE(
 		close_canvas(&tile);
 		return 0;
 	}
-	Box view;
 	place.matrix = (Transform) { all.right / w, 0, 0, all.bottom / h, 0, 0 };
-	if (take_view_box(s, number, &view)) {
+	if (found) {
 		const Transform fit = fit_view_box(s, node_at(s->document, owner_of(s, number, A_PRESERVE_ASPECT_RATIO)), &view, w, h);
 		place.matrix = combine(&place.matrix, &fit);
 		place.width = view.right - view.left;

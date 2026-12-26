@@ -137,6 +137,16 @@ test("joining text across markup never writes a CDATA end in character data", as
     }
 });
 
+test("a zero side of the viewBox hides the drawing and keeps the viewport size", async () => {
+    const size = 'width="80" height="32"', blank = await convert(file("", size), { format: "png" });
+    for (const box of ["0 0 80 0", "0 0 0 32", "5 3 0 0"]) {
+        const input = file('<rect width="80" height="32" fill="red"/>', `${size} viewBox="${box}"`);
+        assert.deepEqual(await convert(input, { format: "png" }), blank, box);
+        const { width, height } = await metadata(input);
+        assert.deepEqual([width, height], [80, 32], box);
+    }
+});
+
 test("SVG files that are too large differ from damaged ones", async () => {
     const large = file("<g/>", 'width="3000" height="2000"');
     await assert.rejects(convert(large), code("LIMIT_EXCEEDED"));

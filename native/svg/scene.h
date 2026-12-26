@@ -248,6 +248,7 @@ PROMISE(
 );
 #define take_word(s, number, name, words, missing) take_word_of(s, number, name, words, sizeof(words) - 1, missing)
 
+/* 1 for a box, 0 for no usable attribute, -1 for a zero side (don't draw). */
 int find_view_box(const Scene *s, const Node *n, Box *box)
 PROMISE(needs(GIVEN(s, n) && object(box, sizeof(Box))) writes(*box));
 /* How the content of a view box gets into an area with this size */

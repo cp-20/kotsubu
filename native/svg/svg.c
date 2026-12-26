@@ -118,7 +118,7 @@ PROMISE(
 	Style style;
 	style_inside(s, root, &initial_style, &style);
 	Box view;
-	const int has_view = find_view_box(s, n, &view);
+	const int found = find_view_box(s, n, &view), has_view = found > 0;
 	int wide, high;
 	double w = size_of(s, n, &style, A_WIDTH, has_view ? view.right - view.left : 100, &wide);
 	double h = size_of(s, n, &style, A_HEIGHT, has_view ? view.bottom - view.top : 100, &high);
@@ -131,7 +131,7 @@ PROMISE(
 		return;
 	if (!has_view)
 		view = (Box) { 0, 0, w, h };
-	const int visible = !style.hidden && !style.flat && applies(s, n);
+	const int visible = found >= 0 && !style.hidden && !style.flat && applies(s, n);
 	Place place = { .style = &style, .width = w, .height = h, .opacity = 1, .matrix = unchanged };
 	/* The root element turns around its middle. */
 	if (!style.has_origin) {
