@@ -4,6 +4,7 @@
 #include "areas.h"
 #include "geometry.h"
 #include "lanczos.h"
+#include "marks.h"
 #include "simd.h"
 
 /* Adding up rows takes few instructions, because it treats all channels of
@@ -1703,10 +1704,35 @@ resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 }
 
 Rect
-resize_update(Filter *f, const uint8_t *pixels, uint8_t *picture)
+resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 {
+	if (rect_empty(part))
+		return (Rect) { 0 };
 	f->update = 1;
-	resize_frame(f, pixels, picture);
+	if (f->way == WAY_LANCZOS || part.h == f->h)
+		resize_frame(f, pixels, picture);
+	else {
+		/* The new rows which can change, and all rows below them. An average also
+		 * needs the ones around the part. */
+		Window to = { part.y, part.y + part.h }, from = to;
+		if (f->way == WAY_HALF) {
+			to = (Window) { to.start / 2, (to.end + 1) / 2 };
+			from = (Window) { 2 * to.start, 2 * to.end };
+		}
+		else if (f->way == WAY_AREA) {
+			to = samples_above(from.start, from.end, f->h, f->out_h);
+			from = samples_above(to.start, to.end, f->out_h, f->h);
+		}
+		restart(f);
+		f->fed = f->next = from.start;
+		f->done = to.start;
+		const int n = from.end - from.start;
+		const uint32_t stride = 4 * f->w;
+		/* The last row ends before the picture does. */
+		(void) picture_size(f->w, f->h);
+		inside(from.start, n - 1, f->h - 1, stride);
+		resize_rows(f, pixels + product(from.start, stride), stride, n, picture);
+	}
 	f->update = 0;
 	return f->changed;
 }

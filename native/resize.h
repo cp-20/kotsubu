@@ -231,11 +231,12 @@ PROMISE(
 	writes(whole(out), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
 );
-/* The same for a picture that this replaces. Returns the smallest rectangle
- * with all differences. It is empty if there are none. */
-Rect resize_update(Filter *f, const uint8_t *pixels, uint8_t *picture)
+/* Replace a picture whose source changed only in `part`. Return the smallest
+ * rectangle with all differences. It is empty if there are none. */
+Rect resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 PROMISE(
 	needs(FILTER(f) && PRODUCT(f->w, f->h) <= 1 << 26 && object(pixels, 4 * PRODUCT(f->w, f->h)) && FILTER_RESULT(f, picture))
+	needs(IN_CANVAS(part, f->w, f->h))
 	writes(whole(picture), f->update, FILTER_CHANGES(f))
 	gives(FILTER_STATE(f) && IN_RESULT(f, returned))
 );
