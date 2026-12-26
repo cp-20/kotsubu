@@ -308,24 +308,78 @@ row_weights(const Sizes *s, int points)
 	}
 }
 
+/* Do the terms of these columns have the weights of areas.h? All reductions to 4/9 or more have the
+ * shared ones, which take less time. */
+static void
+check_terms(int w, int out_w, int grid)
+{
+	Planes *const p = planes_new(w, 1, out_w, 1, grid);
+	const Areas a = areas_axis(w, out_w, grid, 1 << 14);
+	const int shared = p->by_four, pixels = shared ? 4 : 2, lanes = 8 / pixels, terms = shared ? 2 : p->terms;
+	int *const found = calloc(w + 8, sizeof(int));
+	if (4 * w <= 9 * out_w && !shared)
+		fail("%d to %d columns%s: the terms aren't shared", w, out_w, grid ? ", grid" : "");
+	for (int i = 0; i < PLANES_BLOCK * p->blocks; i++) {
+		const Window span = p->spans[i / PLANES_BLOCK];
+		const int at = smaller(i, out_w - 1);
+		memset(found, 0, (w + 8) * sizeof(int));
+		for (int k = 0; k < terms * lanes; k++) {
+			const Term *const term = &p->units[i / pixels * terms + k / lanes];
+			const int lane = i % pixels * lanes + k % lanes, x = term->at + term->pick[2 * lane] / 2;
+			if (!term->weight[lane])
+				continue;
+			if (term->pick[2 * lane] % 2 || term->pick[2 * lane + 1] != term->pick[2 * lane] + 1 || x < span.start || x >= span.end)
+				fail("%d to %d columns: a wrong sample for column %d", w, out_w, i);
+			else
+				found[x] += term->weight[lane];
+		}
+		for (int x = 0, sum = 0; x < w + 8; x++) {
+			const int want = x < w ? areas_weight(&a, at, x, sum) : 0;
+			sum += want;
+			if (found[x] != want)
+				fail("%d to %d columns%s: column %d takes %d of column %d, not %d", w, out_w, grid ? ", grid" : "", i, found[x], x, want);
+		}
+	}
+	free(found);
+	planes_free(p);
+}
+
+/* An animation with these sizes */
+static void
+check_sizes(Sizes s, int grid)
+{
+	s.across = malloc((size_t) s.w * s.out_w * sizeof(double));
+	s.down = malloc((size_t) s.h * s.out_h * sizeof(double));
+	/* An average of very many rows is replaced. */
+	const int points = grid || s.h > 64 * s.out_h;
+	for (int k = 0; k < s.out_w; k++)
+		area_weights(s.across + k * s.w, s.w, s.out_w, points, k);
+	row_weights(&s, points);
+	check(&s, points);
+	free(s.across);
+	free(s.down);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 300);
+	for (int out_w = 1; out_w <= 40; out_w++)
+		for (int w = out_w + 1; w <= 3 * out_w + 1; w++)
+			for (int grid = 0; grid < 2; grid++)
+				check_terms(w, out_w, grid);
 	for (int i = 0; i < n; i++) {
-		Sizes s = some_sizes();
-		int grid = some(2);
-		s.across = malloc((size_t) s.w * s.out_w * sizeof(double));
-		s.down = malloc((size_t) s.h * s.out_h * sizeof(double));
-		/* An average of very many rows is replaced. */
-		const int points = grid || s.h > 64 * s.out_h;
-		for (int k = 0; k < s.out_w; k++)
-			area_weights(s.across + k * s.w, s.w, s.out_w, points, k);
-		row_weights(&s, points);
-		check(&s, points);
-		free(s.across);
-		free(s.down);
+		const int out_w = 1 + some(700);
+		check_terms(out_w + 1 + some(some(2) ? 5 * out_w / 4 : 3 * out_w), out_w, some(2));
 	}
+	for (int i = 0; i < n; i++) {
+		const Sizes s = some_sizes();
+		check_sizes(s, some(2));
+	}
+	/* Exactly half the width, with and without a complete last block, and with one alone */
+	check_sizes((Sizes) { .w = 720, .h = 405, .out_w = 360, .out_h = 203 }, 0);
+	check_sizes((Sizes) { .w = 750, .h = 422, .out_w = 375, .out_h = 211 }, 1);
+	check_sizes((Sizes) { .w = 16, .h = 9, .out_w = 8, .out_h = 5 }, 0);
 	/* A few animations can be unusual. */
 	if (n >= 50 && (root_mean_square(&light) > 0.34 || root_mean_square(&tint) > 0.3))
 		fail("too many small errors");

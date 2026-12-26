@@ -5,8 +5,8 @@
 // formulas are wrong instead.
 import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, inPairs, low8, many, meanColor, sameExcept, samples, signed, unfiltered, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
-import { Assumption, Near, Real, cosine } from "./reals.mjs";
-import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ULT, ZeroExt, simplify } from "./z3.mjs";
+import { Assumption, Near, Real, Weighted, cosine } from "./reals.mjs";
+import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ULT, ZeroExt, simplify, substitute } from "./z3.mjs";
 
 export const FAULTS = [];
 const word = x => BitVecVal(x, 32);
@@ -272,6 +272,30 @@ fault([[255, 128, 0, 1, null], [200, 128, 0, 1, "a value on the way can be outsi
             const [d, e] = i && other ? pairs.slice(2 * i).reverse() : pairs.slice(2 * i);
             yield [x, d.mul(e.add(1)), [[{ term: e.add(1), low: 1, high: 256 }]]];
         }
+    }
+});
+
+// A jump whose place depends on the data
+fault([[0, null], [1, WRONG]], function* many_ways(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 4);
+        return [IN, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const [way, a, b, c] = m.numbers.map(whole);
+        yield [m.returned, chosen(way, [a, b.mul(3), a.xor(b), a.add(b), c, c.sub(a)])];
+    }
+});
+
+// What a branch says about the inputs
+fault([[0, null], [1, FAR]], function* without_zero(execute, wrong) {
+    const prepare = m => {
+        m.numbers = samples(m, "x", IN, 4);
+        return [IN, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const fixed = m.fixed(m.numbers), here = x => substitute(x, fixed), [v, a, w, b] = m.numbers.map(x => whole(here(x)));
+        yield new Near(here(m.read(OUT, 1, 32)[0]), new Real([[1, new Weighted([[v, a], [w, b]], 2 * 255)]]), 0, { high: 2 * 255 * 255 });
     }
 });
 

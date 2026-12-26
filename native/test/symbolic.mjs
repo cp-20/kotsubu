@@ -957,6 +957,22 @@ export class Machine {
         return And(And(this.assumed), ...this.path);
     }
 
+    /** Which of these inputs are zero or the same as an earlier one, for all inputs that lead here: pairs for substitute().
+     * reals.mjs doesn't look at branches. So a formula puts these into both sides of what it says. */
+    fixed(terms) {
+        const inputs = terms.filter(x => x.isVariable), found = [], isSure = claim => {
+            using solver = new Solver("QF_BV", 100_000);
+            solver.add(...this.path, Not(claim));
+            return solver.check() === "unsat";
+        };
+        for (const [i, x] of this.path.length ? inputs.entries() : []) {
+            const others = inputs.slice(0, i).filter(y => y.size === x.size && !found.some(([z]) => z === y));
+            const same = [BitVecVal(0, x.size), ...others].find(y => isSure(x.eq(y)));
+            if (same) found.push([x, same]);
+        }
+        return found;
+    }
+
     /** Whether this contradicts what a proof assumes, if that is easy to see */
     excluded(condition) {
         if (!this.assumed.length) return false;
@@ -1086,9 +1102,11 @@ export class Machine {
             return value;
         }
         case "br_table": {
-            const labels = rest.filter(x => typeof x === "string"), index = this.value(rest.at(-1));
-            if (!isKnown(index)) throw new Stuck("the index of a jump depends on the data");
-            throw new Branch(this.went(item, labels[Math.min(index, labels.length - 1)]));
+            const labels = rest.filter(x => typeof x === "string"), index = this.value(rest.at(-1)), last = labels.length - 1;
+            let i = isKnown(index) ? Math.min(index, last) : 0;
+            // Go through all ways, one after the other, if this depends on the data.
+            while (!isKnown(index) && i < last && !this.holds(flag(index.eq(i), 32))) i++;
+            throw new Branch(this.went(item, labels[i]));
         }
         case "return":
             throw new Branch(null, rest.length ? this.value(rest[0]) : null);

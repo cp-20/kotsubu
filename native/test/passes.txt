@@ -222,8 +222,11 @@ gif-planes.c
     find_marks: 0.125 result + 65536
     find_rows: 0.25 result + 65536
     find_sample: 65536
+    four_terms: 65536
+    last_columns: 8 frames + 65536
     last_pixels: 65536
     limit_units: 65536
+    make_fours: 65536
     make_rows: 65536
     make_rows copy: 0.5 result + 65536
     make_units: 65536

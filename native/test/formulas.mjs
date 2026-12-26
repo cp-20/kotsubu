@@ -3294,11 +3294,12 @@ proof("GIF_PLANES", [[]], function* planes_words(execute) {
 // its number is a multiple of 1/4 level: without the other parts, it's never more than 1/2 from the nearest level.
 
 // The sums of two new rows and of their colors, for each column of the source. rows: those of the source, in pairs. used[i]
-// says which new rows need pair i. In a canvas with indices, all pixels have different ones here, because planes_words is
-// about all others.
+// has a number for both new rows: 1 if they need the first row of pair i, 2 for the second one, 3 for both. In a canvas
+// with indices, all pixels have different ones here, because planes_words is about all others.
 const LIGHTS = 254, TINTS = 64000;
-const ROWS_BELOW = [[[7], [[1, 1]]], [[3, 4, 5], [[1, 0], [0, 1]]], [[3, 9, 10, 11], [[0, 1], [1, 0]]], [[2, 3, 4, 5, 8, 31], [[1, 0], [0, 1], [0, 1]]], [[2, 3, 4, 5, 8], [[0, 1], [1, 0], [1, 0]]],
-    [[0, 1, 2, 3, 4, 5, 6], [[1, 0], [1, 0], [0, 1], [0, 1]]], [range(20, 30), [[1, 0], [1, 1], [1, 1], [1, 1], [0, 1]]]];
+const ROWS_BELOW = [[[7], [[3, 3]]], [[3, 4, 5], [[3, 0], [0, 3]]], [[3, 9, 10, 11], [[0, 3], [3, 0]]], [[2, 3, 4, 5, 8, 31], [[3, 0], [0, 3], [0, 3]]], [[2, 3, 4, 5, 8], [[0, 3], [3, 0], [3, 0]]],
+    [[0, 1, 2, 3, 4, 5, 6], [[3, 0], [3, 0], [0, 3], [0, 3]]], [range(20, 30), [[3, 0], [3, 3], [3, 3], [3, 3], [0, 3]]],
+    [[2, 3, 6, 7], [[3, 0], [0, 3]]], [[2, 3, 4, 5], [[3, 2], [1, 3]]], [[2, 3, 4, 5, 8], [[3, 0], [1, 3], [0, 1]]]];
 proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1]]),
 relies("gif-planes.c", ".any = { a.weight[0] | b.weight[0], a.weight[1] | b.weight[1] },"),
 relies("gif-planes.c", "ROWS_MOST = 254"), relies("gif-planes.c", "TINT_SUM = 64000"),
@@ -3306,13 +3307,13 @@ function* planes_rows(execute, rows, used, indexed) {
     const w = 12, start = 4, end = 10, distance = w + 8, count = used.length;
     const prepare = m => {
         const size = indexed ? 1 : 4;
-        m.lights = [0, 1].map(k => rows.map((_, i) => used[i >> 1][k] ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
+        m.lights = [0, 1].map(k => rows.map((_, i) => used[i >> 1][k] >> i % 2 & 1 ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
         m.tints = rows.map((_, i) => m.unknown(`tint${i}`, 15));
         for (let i = 0; i < count; i++) {
             const both = [2 * i, 2 * i + 1], at = ABOVE + 96 * i, weigh = (list, x) => x < rows.length ? whole(list[x]) : word(0);
             m.write(at, [0, 1].flatMap(k => both.flatMap(x => Array(4).fill(weigh(m.lights[k], x)).flatMap(x => [low16(x), low16(x.shl(6))]))), 16);
             m.write(at + 64, Array(4).fill(both.map(x => low16(weigh(m.tints, x)))).flat(), 16);
-            m.write(at + 80, [...both.map(x => rows[x] ?? rows[0]), ...used[i]].map(word), 32);
+            m.write(at + 80, [...both.map(x => rows[x] ?? rows[0]), ...used[i].map(x => +(x > 0))].map(word), 32);
         }
         m.write(MORE, [count, rows.length % 2, LIGHTS, LIGHTS, TINTS].map(word), 32);
         // The rows of four columns at a time. In a canvas with indices, each has its own one.
@@ -3324,65 +3325,73 @@ function* planes_rows(execute, rows, used, indexed) {
         return [IN, ABOVE, MORE, OUT, w, indexed, start, end];
     };
     for (const m of execute(prepare)) {
+        // The code leaves out rows without a weight, and adds rows before it multiplies them with the same one.
+        const fixed = m.fixed([...m.lights.flat(), ...m.tints]), here = x => substitute(x, fixed);
         for (let k = 0; k < 4; k++) {
             const weights = k < 2 ? m.lights[k] : m.tints, [most, bits] = k < 2 ? [LIGHTS, 5] : [TINTS, 11], part = [brightnessOf, brightnessOf, blueOf, redOf][k];
             for (const [x, result] of m.read(OUT + 2 * (k * distance + start), 8, 16).entries()) {
-                const sum = new Weighted(zip(weights, m.words[x]).map(([weight, color]) => [whole(weight), part(color)]), most);
-                yield new Near(result, new Real([[Fraction.of(1, 1 << bits), sum]], Fraction.of(k < 2 ? 16 * most : 4 * most, 1 << bits + (k < 2 ? 5 : 6))), 0.5, { high: 32767 });
+                const sum = new Weighted(zip(weights, m.words[x]).map(([weight, color]) => [whole(here(weight)), part(color)]), most);
+                yield new Near(here(result), new Real([[Fraction.of(1, 1 << bits), sum]], Fraction.of(k < 2 ? 16 * most : 4 * most, 1 << bits + (k < 2 ? 5 : 6))), 0.5, { high: 32767 });
             }
         }
     }
 });
 
-/** The bytes that a unit of two new pixels takes: up to four samples for each, among eight */
-const UNIT_SAMPLES = [[[0, 1, 2], [2, 3, 5, 7]], [[4], [4, 6]], [[1, 2, 3, 4], [6]], [[0], [7]]];
+/** The samples that a term takes for each of its two new pixels, among eight, or for each of four */
+const TERM_SAMPLES = { 2: [[[0, 1, 2], [2, 3, 5, 7]], [[4], [4, 6]], [[1, 2, 3, 4], [6]], [[0], [7]]], 4: [[[0, 1], [2, 3], [4], [6, 7]], [[0], [1, 2], [3, 5], [7]], [[1], [0, 3], [4, 5], [6]], [[2, 3], [2], [5, 6], [6, 7]]] };
 
-// The sums of columns, divided by all weights in both directions, are the new pixels. Both rows of two columns share a color.
+// The sums of columns, divided by all weights in both directions, are the new pixels. Both rows of two columns share a color. each: so
+// many new pixels share their terms. For four of them, there are always two, and the code counts them as two units with a single one.
+// 1: there are none, because each new pixel is the mean of two whole samples.
 //
 // planes_put is about blocks which stay as they are because they look the same. Here and in planes_copied, no block can stay.
 // Otherwise the solver would have to look for numbers whose results are the old values. The exceptions are pictures which
 // are completely `known`. A block of them stays if it has the new values already.
-proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2, 16384, 254, 64000], [1, 3, 16383, 127, 63999], [1, 4, 16384, 254, 64000], [1, 5, 16384, 254, 64000], [1, 1, 16384, 254, 64000, 1], [1, 2, 16384, 254, 64000, 1]], function* planes_columns(execute, blocks, terms, across, light, tint, known = 0) {
+proof("GIF_PLANES", [[1, 1, 16384, 254, 64000, 2], [2, 1, 15000, 253, 63990, 2], [2, 2, 16384, 254, 64000, 2], [1, 3, 16383, 127, 63999, 2], [1, 4, 16384, 254, 64000, 2], [1, 5, 16384, 254, 64000, 2], [1, 2, 16384, 254, 64000, 4], [2, 2, 15000, 253, 63990, 4], [1, 0, 16384, 254, 64000, 1], [2, 0, 16384, 253, 63990, 1], [1, 1, 16384, 254, 64000, 2, 1], [1, 2, 16384, 254, 64000, 2, 1], [1, 2, 16384, 254, 64000, 4, 1], [1, 0, 16384, 254, 64000, 1, 1]], function* planes_columns(execute, blocks, terms, across, light, tint, each, known = 0) {
     const largest = [light, light, tint, tint].map((all, k) => (k < 2 ? BRIGHTEST * all + 16 + all / 2 : BLUEST * all + 1024 + all / 16) / (k < 2 ? 32 : 2048) | 0); // see planes_rows
-    const w = 60, distance = w + 8, units = 4 * blocks, words = Math.ceil(8 * blocks / 16), quarter = 8 * words, n = 8 * blocks;
+    const halved = each === 1, w = halved ? 16 * blocks : 60, distance = w + 8, words = Math.ceil(8 * blocks / 16), quarter = 8 * words, n = 8 * blocks, units = halved ? 0 : n / each;
+    const samplesOf = (unit, term) => TERM_SAMPLES[each][(unit + term) % 4];
     const placeOf = (unit, term) => (unit * 11 + term * 13) % (w - 7);
+    const sampleOf = (x, term, k) => halved ? 2 * x + k : placeOf(Math.floor(x / each), term) + samplesOf(Math.floor(x / each), term)[x % each][k];
     const prepare = m => {
         m.sums = many(4, k => many(distance, x => known ? BitVecVal(largest[k], 15) : m.unknown(`s${k}_${x}`, 15)));
         m.sums.forEach((row, k) => m.write(IN + 2 * distance * k, row.map(x => ZeroExt(1, x)), 16));
         m.weights = many(n, i => {
-            const picks = many(terms, t => UNIT_SAMPLES[((i >> 1) + t) % 4][i % 2]), rest = across + 1 - picks.flat().length;
+            if (halved) return [Array(2).fill(BitVecVal(across / 2, 15))];
+            const picks = many(terms, t => samplesOf(Math.floor(i / each), t)[i % each]), rest = across + 1 - picks.flat().length;
             // Known ones are 1, except the first.
             return picks.map((list, t) => list.map((_, k) => known ? BitVecVal(t + k ? 1 : rest, 15) : m.unknown(`w${i}_${t}_${k}`, 15)));
         });
         for (let unit = 0; unit < units; unit++) {
             for (let t = 0; t < terms; t++) {
-                const at = ABOVE + 48 * (unit * terms + t), both = UNIT_SAMPLES[(unit + t) % 4];
-                m.write(at, both.flatMap(list => many(4, k => k < list.length ? [2 * list[k], 2 * list[k] + 1] : [128, 128]).flat()).map(byte));
-                m.write(at + 16, both.flatMap((list, i) => many(4, k => k < list.length ? ZeroExt(1, m.weights[2 * unit + i][t][k]) : BitVecVal(0, 16))), 16);
+                const at = ABOVE + 48 * (unit * terms + t), lists = samplesOf(unit, t), lanes = 8 / each;
+                m.write(at, lists.flatMap(list => many(lanes, k => k < list.length ? [2 * list[k], 2 * list[k] + 1] : [128, 128]).flat()).map(byte));
+                m.write(at + 16, lists.flatMap((list, i) => many(lanes, k => k < list.length ? ZeroExt(1, m.weights[each * unit + i][t][k]) : BitVecVal(0, 16))), 16);
                 m.write(at + 32, [placeOf(unit, t), 0, 0, 0].map(word), 32);
             }
         }
         m.write(MORE, [1, 0, light, light, tint].map(word), 32);
         m.old = samples(m, "old", OUT, 6 * quarter);
         m.scratch(LAST, 4 * words); // planes_put is about the marks.
-        if (known) return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across, 1];
+        const given = [IN, ABOVE, MORE, OUT, LAST, w, blocks, each === 2 ? terms : 1, across, known, { 2: 0, 4: 1, 1: 2 }[each]];
+        if (known) return given;
         const atMost = (list, most) => new Weighted(list.map(x => [whole(x), word(1)]), most).claims(), lists = m.weights.map(list => list.flat());
         // The second ones follow from the first ones, but the solver takes minutes to find that out.
-        m.assumed = [...lists.flatMap(list => atMost(list, across)), ...many(n / 2, x => atMost([...lists[2 * x], ...lists[2 * x + 1]], 2 * across)).flat()];
+        m.assumed = halved ? [] : [...lists.flatMap(list => atMost(list, across)), ...many(n / 2, x => atMost([...lists[2 * x], ...lists[2 * x + 1]], 2 * across)).flat()];
         m.assumptions = m.sums.flatMap((row, k) => row.map(x => new Limit(x, largest[k])));
         m.choose = () => {
             const chosen = {}, all = random.one([0, 1]); // Sometimes all sums are the largest ones.
             m.sums.forEach((row, k) => row.forEach(x => chosen[x.name] = all ? largest[k] : random.between(0, largest[k])));
-            for (const list of m.weights.map(list => list.flat())) {
+            for (const list of halved ? [] : lists) {
                 let left = across;
                 for (const [i, x] of list.entries()) left -= chosen[x.name] = i === list.length - 1 ? left : random.between(0, left);
             }
             return chosen;
         };
-        return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across, 0];
+        return given;
     };
     for (const m of execute(prepare)) {
-        const parts = (row, x) => m.weights[x].flatMap((list, t) => list.map((weight, k) => [whole(weight), whole(m.sums[row][placeOf(x >> 1, t) + UNIT_SAMPLES[((x >> 1) + t) % 4][x % 2][k]])]));
+        const parts = (row, x) => m.weights[x].flatMap((list, t) => list.map((weight, k) => [whole(weight), whole(m.sums[row][sampleOf(x, t, k)])]));
         const out = m.read(OUT, 6 * quarter), at = [y => x => 16 * words * y + x, k => x => (4 + k) * quarter + x];
         if (known) {
             // White, and next to it the colors that are the furthest away from gray
@@ -3435,6 +3444,30 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1
         const different = zip(m.values, old).map(([x, before]) => roundedColor(x).ne(roundedColor(before)));
         const color = many(8, i => Or(different[16 + (i >> 1)], different[20 + (i >> 1)]));
         yield [whole(low16(m.returned)), If(same, word(0), whole(bitsOf([...marks, ...color])))];
+    }
+});
+
+// The second row of a line begins with the marks of changed colors, one for each column of both rows. A decoder mixes each color
+// with those around it. So these marks count for one more pixel on every side, also in the rows above and below the line.
+proof("GIF_PLANES", [[1, 1, 0, 1], [16, 2, 0, 2], [37, 3, 1, 2], [128, 2, 0, 1], [129, 3, 1, 3], [250, 2, 1, 2], [360, 4, 1, 3]], function* planes_spread(execute, w, lines, first, end) {
+    const words = Math.ceil(w / 16), rows = 2 * lines;
+    const prepare = m => {
+        m.marks = many(rows, y => samples(m, `m${y}_`, OUT + 2 * words * y, words, 16));
+        m.behind = samples(m, "behind", OUT + 2 * words * rows, 7, 16);
+        return [OUT, w, lines, first, end];
+    };
+    for (const m of execute(prepare)) {
+        const around = line => many(words, i => bitsOf(many(16, k => Or([-1, 0, 1].map(d => 16 * i + k + d).filter(x => x >= 0 && x < w).map(x => Extract(x % 16, x % 16, m.marks[2 * line + 1][x >> 4]).eq(1))))));
+        const now = m.marks.map(row => [...row]), isAsked = line => line >= first && line < end;
+        for (let line = 0; line <= lines; line++) {
+            const [here, above] = [line, line - 1].map(at => isAsked(at) ? around(at) : null), upper = m.marks[2 * line];
+            // The last row of the line before has the colors of both. One that isn't asked for has only these ones.
+            if (here && line) now[2 * line - 1] = zip(here, above ? now[2 * line - 1] : here).map(([a, b]) => a.or(b));
+            if (here) now[2 * line] = zip(upper, here).map(([a, b], i) => above ? a.or(b).or(above[i]) : a.or(b));
+            else if (above && line < lines) now[2 * line] = above;
+            if (here) now[2 * line + 1] = zip(upper, here).map(([a, b]) => a.or(b));
+        }
+        yield* zip(m.read(OUT, words * rows + 7, 16), [...now.flat(), ...m.behind]);
     }
 });
 

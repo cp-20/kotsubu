@@ -278,6 +278,31 @@ chained(const uint8_t *in, unsigned *out)
 		out[i] = in[2 * i + 1] * (in[2 * i + 2] + 1);
 }
 
+/* The first number says what happens to the others. 1: one of the ways is wrong. */
+PROVE int
+many_ways(const uint8_t *in, int fault)
+{
+	switch (in[0]) {
+	case 0: return in[1];
+	case 1: return in[2] * 3;
+	case 2: return in[1] ^ in[2];
+	case 3: return fault ? in[1] : in[1] + in[2];
+	case 4: return in[3];
+	default: return in[3] - in[1];
+	}
+}
+
+/* The sum of two numbers times their weights, which leaves out the second one if that is zero. 1: also if it is one */
+PROVE void
+without_zero(const uint8_t *in, int *out, int fault)
+{
+	out[0] = in[0] * in[1];
+	if (in[2] <= fault)
+		return;
+	__asm__ volatile("");
+	out[0] += in[2] * in[3];
+}
+
 static int calls;
 
 /* This depends on what other functions have left behind. */

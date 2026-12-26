@@ -20,6 +20,8 @@ enum {
 	MOST_ROWS = 2 * (64 + 2) + 2,
 	MOST_TERMS = 1 << 12,      /* 4 of 8192 samples for each of two new pixels */
 	MOST_BLOCKS = MOST_SAMPLES / PLANES_BLOCK,
+	MARKS_BEHIND = 7,          /* words, because spread_colors() goes through eight at a time */
+	FOURS_APART = 2,           /* samples between the terms for the same four pixels */
 };
 
 /* The weights of up to four samples for each of two new pixels, all of which
@@ -68,6 +70,7 @@ typedef struct {
 	Term *units;
 	Window *spans;
 	int row_pairs, terms;
+	int by_four;               /* Two units after each other each have a part of the same four new pixels. */
 	float across;              /* the sum of the weights of columns */
 	int16_t *sums;             /* of columns: two rows of brightness, then U and V */
 } Planes;
@@ -80,7 +83,7 @@ typedef struct {
 	(p)->quarter == PRODUCT((p)->lines, (p)->stride / 2) && (p)->quarter >= 1 && (p)->quarter <= 1 << 25)
 #define PLANES_MARKS(p) PRODUCT(2 * (p)->lines, MARK_WORDS((p)->out_w))
 #define PLANES_OF(p) (object(p, sizeof(Planes)) && PLANES_SIZES(p))
-#define PLANES_OUT(p) (PLANES_MARKS(p) <= 1 << 23 && object((p)->y, 6 * (p)->quarter) && object((p)->marks, 2 * PLANES_MARKS(p) + 2))
+#define PLANES_OUT(p) (PLANES_MARKS(p) <= 1 << 23 && object((p)->y, 6 * (p)->quarter) && object((p)->marks, 2 * (PLANES_MARKS(p) + MARKS_BEHIND)))
 #define PLANES_ROWS(p) ((p)->row_pairs >= 1 && (p)->row_pairs <= MOST_ROWS / 2 && PRODUCT((p)->lines, (p)->row_pairs) <= 1 << 23 && \
 	object((p)->below, sizeof(Below) * (p)->lines) && object((p)->rows, sizeof(RowPair) * PRODUCT((p)->lines, (p)->row_pairs)))
 #define ALL_TERMS(blocks, terms) PRODUCT(BLOCK_UNITS * (blocks), terms)

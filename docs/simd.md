@@ -4,11 +4,11 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-577 functions of Kotsubu use SIMD instructions.
+585 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 402 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 410 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 136 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 20 | A larger file, or more time |
@@ -27,7 +27,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [bmp.c](../native/bmp.c): `paint_four`, `read_row` | `bmp_row` |
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [deflate.c](../native/deflate.c): `same_bytes`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
-| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_rows`, `sum_lines`, `unit_sums`, `add_pairs`, `scaled`, `distances`, `fours`, `looks_same`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of` |
+| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_even`, `add_rows`, `sum_lines`, `shape_of`, `unit_sums`, `add_pairs`, `block_sums`, `half_sums`, `scaled`, `distances`, `fours`, `looks_same`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks`, `last_columns`, `put_words`, `with_neighbors`, `spread_colors` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of`, `planes_spread` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors_group`, `draw_colors`, `draw_group`, `restore_group`, `draw_index_group`, `all_equal`, `draw_four_groups`, `draw_indices`, `draw_index_ends`, `restore_index_group`, `clear_some`, `clear_span`, `same_colors`, `write_colors` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
 | [jpeg-bits.h](../native/jpeg-bits.h): `code_length`, `copy_group` | `jpeg_code_length`, `jpeg_changes`, `jpeg_bytes` |
 | [jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `few_entries`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |

@@ -41,6 +41,8 @@
   same results. Reading them needs 52 more bytes for each pixel of width.
 - Larger lossless WebP pictures with few colors: 29% for gray photos, which are
   also faster, and 8% for drawings.
+- Animated GIF files take about 4 % less time as lossy WebP files, and those that
+  become exactly half as wide 7 to 10 %.
 
 ## 0.3.0
 

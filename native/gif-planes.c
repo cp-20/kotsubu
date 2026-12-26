@@ -119,9 +119,13 @@ typedef struct {
 	vec light[2], tint[2];
 } RowSums;
 
+/* Which source rows of a pair count for the first and the second new row: a bit for each of them.
+ * SOME_ROWS says that only the pair itself knows. */
+enum { SOME_ROWS = 0, UPPER_A = 1, UPPER_B = 2, LOWER_A = 4, LOWER_B = 8 };
+
 /* Add four pixels of two rows. */
 INLINE void
-add_pair(RowSums *to, const RowPair *k, vec p, vec q)
+add_pair(RowSums *to, const RowPair *k, vec p, vec q, const int counts)
 {
 	const vec tints = SPLAT32(0x03ff03ff), weight = k->tint;
 	const vec a = wasm_v128_and(p, tints), b = wasm_v128_and(q, tints);
@@ -131,77 +135,118 @@ add_pair(RowSums *to, const RowPair *k, vec p, vec q)
 	IN_ORDER(to->tint[1]);
 	p = wasm_u16x8_shr(p, 10);
 	q = wasm_u16x8_shr(q, 10);
-#define ADD_LIGHT(row) do { \
-	if (k->any[row]) \
-		to->light[row] = wasm_i32x4_add(to->light[row], \
-			wasm_i32x4_add(wasm_i32x4_dot_i16x8(p, k->light[row][0]), wasm_i32x4_dot_i16x8(q, k->light[row][1]))); \
+#define PART(row, i, v) wasm_i32x4_dot_i16x8(v, k->light[row][i])
+#define ADD_LIGHT(row, a, b) do { \
+	if (counts == SOME_ROWS ? k->any[row] : (counts & ((a) | (b))) == ((a) | (b))) \
+		to->light[row] = wasm_i32x4_add(to->light[row], wasm_i32x4_add(PART(row, 0, p), PART(row, 1, q))); \
+	else if (counts & (a)) \
+		to->light[row] = wasm_i32x4_add(to->light[row], PART(row, 0, p)); \
+	else if (counts & (b)) \
+		to->light[row] = wasm_i32x4_add(to->light[row], PART(row, 1, q)); \
 	IN_ORDER(to->light[row]); \
 } while (0)
-	ADD_LIGHT(0);
-	ADD_LIGHT(1);
+	ADD_LIGHT(0, UPPER_A, UPPER_B);
+	ADD_LIGHT(1, LOWER_A, LOWER_B);
 #undef ADD_LIGHT
+#undef PART
+}
+
+/* Add four pixels of four rows with the same weight: a and b for the first new row, c and d for the second one. */
+INLINE void
+add_even(RowSums *to, const RowPair k[2], vec a, vec b, vec c, vec d)
+{
+	const vec tints = SPLAT32(0x03ff03ff), zero = SPLAT32(0), weight = k->tint;
+	const vec all = wasm_i16x8_add(wasm_i16x8_add(wasm_v128_and(a, tints), wasm_v128_and(b, tints)),
+		wasm_i16x8_add(wasm_v128_and(c, tints), wasm_v128_and(d, tints)));
+	const vec upper = wasm_i16x8_add(wasm_u16x8_shr(a, 10), wasm_u16x8_shr(b, 10));
+	const vec lower = wasm_i16x8_add(wasm_u16x8_shr(c, 10), wasm_u16x8_shr(d, 10));
+	to->light[0] = wasm_i32x4_add(to->light[0], wasm_i32x4_dot_i16x8(upper, k[0].light[0][0]));
+	to->light[1] = wasm_i32x4_add(to->light[1], wasm_i32x4_dot_i16x8(lower, k[1].light[1][0]));
+	to->tint[0] = wasm_i32x4_add(to->tint[0], wasm_i32x4_dot_i16x8(zip_low16(all, zero), weight));
+	to->tint[1] = wasm_i32x4_add(to->tint[1], wasm_i32x4_dot_i16x8(zip_high16(all, zero), weight));
 }
 
 RowPair planes_pairs[PLANES_FEW];
 
+/* What is known about the source rows of a line, so that none is multiplied by zero. If a picture
+ * becomes about half as high, a line often has four or five: at most the first three count for the
+ * upper new row, and the last three for the lower one. EVEN_ROWS: two for each new row, all with the
+ * same weight, like the grid of areas.h */
+typedef enum { ANY_ROWS, TWO_PAIRS, THREE_PAIRS, EVEN_ROWS, FOUR_ROWS, FIVE_ROWS } Shape;
+#define SHAPE_PAIRS(shape) ((shape) == ANY_ROWS ? 0 : (shape) == THREE_PAIRS || (shape) == FIVE_ROWS ? 3 : 2)
+
 /* The proof goes through these kinds of lines one after the other. */
-#ifndef FOR_FEW
-#define FOR_FEW few
+#ifndef FOR_SHAPE
+#define FOR_SHAPE shape
 #endif
 /* Add the pixels of all rows below a line to these sums, for four columns from x on. The
- * rows begin at these places, two for each pair. few: the number of pairs, or 0 if it
- * isn't constant */
-/* Proof: any-loads; cases FOR_FEW:4 */
+ * rows begin at these places, two for each pair. */
+/* Proof: any-loads; cases FOR_SHAPE:6 */
 INLINE RowSums
 add_rows(const Canvas *canvas, int w, int h, int x, const uint32_t start[MOST_ROWS], const RowPair *pairs, int count, int odd, RowSums sums,
-	const int indexed, const int few)
+	const int indexed, const Shape shape)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && x >= 0 && x < w)
 	needs(CANVAS(canvas, w, h) && !indexed == !canvas->indexed && object(start, sizeof(*start) * MOST_ROWS))
-	needs(count >= 1 && count <= MOST_ROWS / 2 && few == FOR_FEW && few >= 0 && few <= PLANES_FEW && (few == 0 || few == count))
+	needs(count >= 1 && count <= MOST_ROWS / 2 && shape == FOR_SHAPE && (shape == ANY_ROWS || SHAPE_PAIRS(shape) == count))
 	needs(any_entry >= 2 * count || start[any_entry] <= PRODUCT(h, w) - w)
 	needs(object(pairs, sizeof(RowPair) * count))
 	writes()
 )
 {
 	const uint8_t *const source = canvas->p + PIXEL_BYTES(indexed) * x;
-	const int all = FOR_FEW ? FOR_FEW : count, last = odd ? all - 1 : all;
+	const int few = SHAPE_PAIRS(FOR_SHAPE), all = few ? few : count;
+	const int last = FOR_SHAPE == FIVE_ROWS || (FOR_SHAPE <= THREE_PAIRS && odd) ? all - 1 : all;
 	(void) w, (void) h;        /* only for the promise */
 #define ROW(i) any_of(&start[i], load_four(source + PIXEL_BYTES(indexed) * start[i], indexed))
-#define PAIR(i) add_pair(&sums, &pairs[i], ROW(2 * (i)), (i) == last ? wasm_i32x4_const_splat(0) : ROW(2 * (i) + 1))
-	if (FOR_FEW) {
-		PAIR(0);
-		if (FOR_FEW > 1)
-			PAIR(1);
-		if (FOR_FEW > 2)
-			PAIR(2);
+#define PAIR(i, counts) add_pair(&sums, &pairs[i], ROW(2 * (i)), (i) == last ? wasm_i32x4_const_splat(0) : ROW(2 * (i) + 1), counts)
+	if (FOR_SHAPE == EVEN_ROWS) {
+		add_even(&sums, pairs, ROW(0), ROW(1), ROW(2), ROW(3));
+		return sums;
+	}
+	if (FOR_SHAPE == FOUR_ROWS) {
+		PAIR(0, UPPER_A | UPPER_B | LOWER_B);
+		PAIR(1, UPPER_A | LOWER_A | LOWER_B);
+		return sums;
+	}
+	if (FOR_SHAPE == FIVE_ROWS) {
+		PAIR(0, UPPER_A | UPPER_B);
+		PAIR(1, UPPER_A | LOWER_A | LOWER_B);
+		PAIR(2, LOWER_A);
+		return sums;
+	}
+	if (few) {
+		PAIR(0, SOME_ROWS);
+		PAIR(1, SOME_ROWS);
+		if (few > 2)
+			PAIR(2, SOME_ROWS);
 		return sums;
 	}
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, sums)
-		PAIR(i);
+		PAIR(i, SOME_ROWS);
 #undef PAIR
 #undef ROW
 	return sums;
 }
 
 /* Weighted sums of pixels of all rows below a line. This goes through the rows
- * for the same four columns, so the sums stay in registers. few: the number of
- * pairs, which are in planes_pairs then, or 0 for any other number */
+ * for the same four columns, so the sums stay in registers. The pairs of lines with
+ * a certain shape are in planes_pairs. */
 INLINE void
-sum_lines(const Planes *planes, int line, const Canvas *canvas, Window columns, const int indexed, const int few)
+sum_lines(const Planes *planes, int line, const Canvas *canvas, Window columns, const int indexed, const Shape shape)
 PROMISE(
 	needs(PLANES_OF(planes) && line >= 0 && line < planes->lines)
 	needs(PLANES_ROWS(planes))
 	needs(PLANES_SUMS(planes))
 	needs(CANVAS(canvas, planes->w, planes->h) && !indexed == !canvas->indexed)
 	needs(columns.start >= 0 && columns.start <= columns.end && columns.end <= planes->w)
-	needs(few >= 0 && few <= PLANES_FEW && few <= planes->row_pairs)
+	needs(SHAPE_PAIRS(shape) <= planes->row_pairs)
 	writes(whole(planes->sums))
 )
 {
 	const Below below = below_line(planes, line);
-	const int count = few ? few : below.pairs, distance = planes->w + PLANES_BLOCK;
+	const int few = SHAPE_PAIRS(shape), count = few ? few : below.pairs, distance = planes->w + PLANES_BLOCK;
 	const RowPair *const pairs = few ? planes_pairs : planes->rows + line_start(line, planes->lines, planes->row_pairs);
 	uint32_t start[MOST_ROWS];
 	find_rows(planes, line, count, start);
@@ -216,7 +261,7 @@ PROMISE(
 		lessens(columns.end + 3 - x)
 	)
 	{
-		const RowSums sums = add_rows(canvas, planes->w, planes->h, x, start, pairs, count, below.odd, zero, indexed, few);
+		const RowSums sums = add_rows(canvas, planes->w, planes->h, x, start, pairs, count, below.odd, zero, indexed, shape);
 		const vec lights = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.light[0], LIGHT_SHIFT), wasm_i32x4_shr(sums.light[1], LIGHT_SHIFT));
 		/* V and U take turns. */
 		const vec tints = pick8(wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.tint[0], TINT_SHIFT), wasm_i32x4_shr(sums.tint[1], TINT_SHIFT)),
@@ -229,18 +274,48 @@ PROMISE(
 	}
 }
 
-#define SUMS(name, indexed, few) \
+#define SUMS(name, indexed, shape) \
 STEP void \
 name(const Planes *p, int line, const Canvas *canvas, Window columns) \
 { \
-	sum_lines(p, line, canvas, columns, indexed, few); \
+	sum_lines(p, line, canvas, columns, indexed, shape); \
 }
-SUMS(sum_two_words, 0, 2)
-SUMS(sum_three_words, 0, 3)
-SUMS(sum_words, 0, 0)
-SUMS(sum_two_indices, 1, 2)
-SUMS(sum_three_indices, 1, 3)
-SUMS(sum_indices, 1, 0)
+SUMS(sum_two_words, 0, TWO_PAIRS)
+SUMS(sum_three_words, 0, THREE_PAIRS)
+SUMS(sum_even_word_rows, 0, EVEN_ROWS)
+SUMS(sum_four_word_rows, 0, FOUR_ROWS)
+SUMS(sum_five_word_rows, 0, FIVE_ROWS)
+SUMS(sum_words, 0, ANY_ROWS)
+SUMS(sum_two_indices, 1, TWO_PAIRS)
+SUMS(sum_three_indices, 1, THREE_PAIRS)
+SUMS(sum_even_index_rows, 1, EVEN_ROWS)
+SUMS(sum_four_index_rows, 1, FOUR_ROWS)
+SUMS(sum_five_index_rows, 1, FIVE_ROWS)
+SUMS(sum_indices, 1, ANY_ROWS)
+
+/* The shape of a line with so many pairs, which are in planes_pairs if there are few. The second row of the last one doesn't
+ * count if this is odd. */
+static Shape
+shape_of(int pairs, int odd)
+PROMISE(
+	needs(pairs >= 1)
+	writes()
+	gives(SHAPE_PAIRS(returned) == 0 || SHAPE_PAIRS(returned) == pairs)
+)
+{
+	/* The weight of a source row for a new one, and for the colors */
+#define LIGHT(row, new) wasm_i16x8_extract_lane(planes_pairs[(row) / 2].light[new][(row) % 2], 0)
+#define TINT(row) wasm_i16x8_extract_lane(planes_pairs[(row) / 2].tint, (row) % 2)
+	if (pairs == 2 && !odd && !LIGHT(0, 1) && !LIGHT(3, 0)) {
+		const int apart = !LIGHT(1, 1) && !LIGHT(2, 0), even = LIGHT(0, 0) == LIGHT(1, 0) && LIGHT(2, 1) == LIGHT(3, 1);
+		return apart && even && TINT(0) == TINT(1) && TINT(0) == TINT(2) && TINT(0) == TINT(3) ? EVEN_ROWS : FOUR_ROWS;
+	}
+	if (pairs == 3 && odd && !LIGHT(0, 1) && !LIGHT(1, 1) && !LIGHT(3, 0) && !LIGHT(4, 0))
+		return FIVE_ROWS;
+	return pairs == 2 ? TWO_PAIRS : pairs == 3 ? THREE_PAIRS : ANY_ROWS;
+#undef LIGHT
+#undef TINT
+}
 
 /* ---- Sums of columns ---- */
 
@@ -275,9 +350,9 @@ add_pairs(vec a, vec b)
 	return wasm_i32x4_add(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
 }
 
-/* The same for the eight pixels of a block */
+/* The same for the eight pixels of a block. by_four: each unit has a part of four pixels, see Planes. */
 INLINE Eight
-block_sums(const int16_t *sums, int w, const Term *units, uint32_t all, uint32_t at, const int terms)
+block_sums(const int16_t *sums, int w, const Term *units, uint32_t all, uint32_t at, const int terms, const int by_four)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, sizeof(*sums) * (w + PLANES_BLOCK)) && terms >= 1 && terms <= MOST_TERMS)
 	needs(all <= 1 << 25 && 4 * terms <= all && at <= all - 4 * terms && object(units, sizeof(Term) * all))
@@ -286,8 +361,25 @@ PROMISE(
 )
 {
 #define UNIT(i) unit_sums(sums, w, units, all, at + (i) * terms, terms)
+	if (by_four)
+		return (Eight) { { wasm_i32x4_add(UNIT(0), UNIT(1)), wasm_i32x4_add(UNIT(2), UNIT(3)) } };
 	return (Eight) { { add_pairs(UNIT(0), UNIT(1)), add_pairs(UNIT(2), UNIT(3)) } };
 #undef UNIT
+}
+
+/* The same if each new pixel has two whole samples */
+INLINE Eight
+half_sums(const int16_t *sums, int w, int block)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, sizeof(*sums) * (w + PLANES_BLOCK)))
+	needs(block >= 0 && block < MOST_BLOCKS && 2 * PLANES_BLOCK * (block + 1) <= w)
+	writes()
+)
+{
+	const vec weight = SPLAT16(COLUMNS_MOST / 2);
+	const int16_t *const from = sums + 2 * PLANES_BLOCK * block;
+	(void) w;                  /* only for the promise */
+	return (Eight) { { wasm_i32x4_dot_i16x8(wasm_v128_load(from), weight), wasm_i32x4_dot_i16x8(wasm_v128_load(from + 8), weight) } };
 }
 
 /* The nearest whole numbers are in the lowest bytes, because no smaller bits
@@ -381,11 +473,14 @@ line_marks(const Planes *p, int line)
 	needs(PLANES_OUT(p)) \
 	writes(whole((p)->y), whole((p)->marks))
 
+/* How new pixels share the terms of columns, see Planes. HALVED needs none, but only complete blocks. */
+typedef enum { BY_TWO, BY_FOUR, HALVED } Columns;
+
 INLINE void
-reduce_columns(const Planes *p, int line, int from, int to, const int terms)
+reduce_columns(const Planes *p, int line, int from, int to, const int terms, const Columns kind)
 PROMISE(
 	WRITES_BLOCKS(p, line, from, to)
-	needs(PLANES_ROWS(p) && terms == p->terms)
+	needs(PLANES_ROWS(p) && terms == p->terms && (kind != HALVED || (p->w == 2 * p->out_w && to <= p->out_w / PLANES_BLOCK)))
 	needs(PLANES_UNITS(p))
 	needs(PLANES_SUMS(p))
 )
@@ -404,10 +499,12 @@ PROMISE(
 	COUNTS(block, to, whole(p->y), whole(p->marks))
 	{
 		const uint32_t t = lines_start(BLOCK_UNITS * block, BLOCK_UNITS, units, terms);
-		const Eight upper = block_sums(a, w, table, all, t, terms), lower = block_sums(b, w, table, all, t, terms);
+#define SUMS_OF(row) (kind == HALVED ? half_sums(row, w, block) : block_sums(row, w, table, all, t, terms, kind == BY_FOUR))
+		const Eight upper = SUMS_OF(a), lower = SUMS_OF(b);
 		const vec y0 = scaled(upper.v[0], light0), y1 = scaled(upper.v[1], light0);
 		const vec z0 = scaled(lower.v[0], light1), z1 = scaled(lower.v[1], light1);
-		const Eight us = block_sums(u, w, table, all, t, terms), vs = block_sums(v, w, table, all, t, terms);
+		const Eight us = SUMS_OF(u), vs = SUMS_OF(v);
+#undef SUMS_OF
 		const vec colors = wasm_i16x8_narrow_i32x4(scaled(add_pairs(us.v[0], us.v[1]), tint), scaled(add_pairs(vs.v[0], vs.v[1]), tint));
 		const vec both = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(y0, y1), wasm_i16x8_narrow_i32x4(z0, z1));
 		const unsigned changed = put_values(p, at, block, both, wasm_u8x16_narrow_i16x8(colors, colors));
@@ -419,13 +516,25 @@ PROMISE(
 STEP void
 reduce_near_columns(const Planes *p, int line, int from, int to)
 {
-	reduce_columns(p, line, from, to, 1);
+	reduce_columns(p, line, from, to, 1, BY_TWO);
+}
+
+STEP void
+reduce_fours(const Planes *p, int line, int from, int to)
+{
+	reduce_columns(p, line, from, to, 1, BY_FOUR);
+}
+
+STEP void
+reduce_halves(const Planes *p, int line, int from, int to)
+{
+	reduce_columns(p, line, from, to, 1, HALVED);
 }
 
 STEP void
 reduce_far_columns(const Planes *p, int line, int from, int to)
 {
-	reduce_columns(p, line, from, to, p->terms);
+	reduce_columns(p, line, from, to, p->terms, BY_TWO);
 }
 
 /* ---- Without a reduction ---- */
@@ -549,23 +658,23 @@ typedef struct {
 } Column;
 #define COLUMN(c, a) ((c)->next >= 0 && (c)->next <= (c)->end && (c)->end <= (a)->src && (c)->sum >= 0 && (c)->sum <= (a)->most)
 
-/* Move up to four samples of new pixel i to one half of a term. */
+/* Move samples of new pixel i to so many lanes of a term from `lane` on, if they are among its eight. */
 static void
-take_samples(const Areas *a, int i, Column *c, Term *t, int half)
+take_samples(const Areas *a, int i, Column *c, Term *t, int lane, int most)
 PROMISE(
 	needs(AXIS_OF(a) && i >= 0 && i < a->dst && object(c, sizeof(*c)) && COLUMN(c, a))
-	needs(object(t, sizeof(*t)) && t->at >= 0 && t->at <= MOST_SAMPLES && (half == 0 || half == 1))
+	needs(object(t, sizeof(*t)) && t->at >= 0 && t->at <= MOST_SAMPLES + FOURS_APART && lane >= 0 && most >= 1 && lane <= 8 - most)
 	writes(c->next, c->sum, bytes(t->pick, sizeof(t->pick)), bytes(t->weight, sizeof(t->weight)))
 	gives(COLUMN(c, a) && c->next >= before(c->next))
 	gives(before(c->next) >= c->end || before(c->next) >= t->at + 8 || c->next > before(c->next))
 )
 {
-	uint8_t *const pick = t->pick + 8 * half;
-	int16_t *const weight = t->weight + 4 * half;
-	for (int n = 0; c->next < c->end && c->next < t->at + 8 && n < 4; c->next++)
+	uint8_t *const pick = t->pick + 2 * lane;
+	int16_t *const weight = t->weight + lane;
+	for (int n = 0; c->next < c->end && c->next < t->at + 8 && n < most; c->next++)
 	LOOP(
 		writes(n, c->next, c->sum, bytes(t->pick, sizeof(t->pick)), bytes(t->weight, sizeof(t->weight)))
-		keeps(n >= 0 && n <= 4 && COLUMN(c, a) && c->next >= entered(c->next) && (n == 0 || c->next > entered(c->next)))
+		keeps(n >= 0 && n <= most && COLUMN(c, a) && c->next >= entered(c->next) && (n == 0 || c->next > entered(c->next)))
 		lessens(c->end - c->next)
 	)
 	{
@@ -632,12 +741,51 @@ PROMISE(
 			break;
 		Term t = { .at = !one ? d.next : !other || c.next < d.next ? c.next : d.next };
 		memset(t.pick, 0x80, sizeof(t.pick));
-		take_samples(a, first, &c, &t, 0);
-		take_samples(a, second, &d, &t, 1);
+		take_samples(a, first, &c, &t, 0, 4);
+		take_samples(a, second, &d, &t, 4, 4);
 		if (out && n < most)
 			out[n] = t;
 	}
 	return n;
+}
+
+/* Two terms for new pixels i to i + 3, with up to two samples of each pixel in each of them. Returns the place behind the
+ * last sample, or 0 if there isn't room for all of them. There is for reductions to at least 4/9. */
+static int
+four_terms(const Areas *a, int i, Term out[2])
+PROMISE(
+	needs(AXIS_OF(a) && i >= 0 && i <= MOST_SAMPLES && object(out, 2 * sizeof(Term)))
+	writes(bytes(out, 2 * sizeof(Term)))
+	gives(returned >= 0 && returned <= a->src)
+)
+{
+	int behind = 0;
+	memset(out, 0, 2 * sizeof(*out));
+	memset(out[0].pick, 0x80, sizeof(out[0].pick));
+	memset(out[1].pick, 0x80, sizeof(out[1].pick));
+	for (int k = 0; k < 4; k++)
+	LOOP(
+		writes(k, behind, bytes(out, 2 * sizeof(Term)))
+		keeps(k >= 0 && k <= 4 && behind >= 0 && behind <= a->src && (k == 0 || (out[0].at >= 0 && out[0].at <= MOST_SAMPLES && out[1].at == out[0].at + FOURS_APART)))
+		lessens(4 - k)
+	)
+	{
+		const int pixel = between(0, i + k, a->dst - 1);
+		Column c = column_of(a, pixel);
+		find_sample(a, pixel, &c);
+		if (k == 0) {
+			out[0].at = c.next;
+			out[1].at = c.next + FOURS_APART;
+		}
+		take_samples(a, pixel, &c, &out[0], 2 * k, 2);
+		if (find_sample(a, pixel, &c) && c.next < out[1].at)
+			return 0;
+		take_samples(a, pixel, &c, &out[1], 2 * k, 2);
+		behind = c.next;
+		if (find_sample(a, pixel, &c))
+			return 0;
+	}
+	return behind;
 }
 
 /* The most terms of a unit */
@@ -695,6 +843,37 @@ PROMISE(
 		span->end = larger(span->end, between(0, at[n - 1].at, a->src - 1) + 8);
 	}
 	limit_units(units, all, a->src);
+}
+
+/* The same with a pair of terms for each four pixels, if a unit has a single one. Returns 0 if that isn't possible. */
+static int
+make_fours(const Areas *a, int blocks, Term *units, Window *spans)
+PROMISE(
+	needs(AXIS_OF(a) && blocks >= 1 && blocks <= MOST_BLOCKS)
+	needs(ALL_TERMS(blocks, 1) <= 1 << 25 && object(units, sizeof(Term) * ALL_TERMS(blocks, 1)))
+	needs(object(spans, sizeof(Window) * blocks))
+	writes(whole(units), whole(spans))
+	gives(!returned || UNITS_PLACED(units, ALL_TERMS(blocks, 1), a->src))
+)
+{
+	const int count = BLOCK_UNITS * blocks;
+	const uint32_t all = product(count, 1);
+	for (int i = 0; i < 2 * blocks; i++)
+	COUNTS(i, 2 * blocks, whole(units), whole(spans))
+	{
+		Term pair[2];
+		const int behind = four_terms(a, 4 * i, pair);
+		if (!behind)
+			return 0;
+		Term *const at = units + lines_start(2 * i, 2, count, 1);
+		at[0] = pair[0];
+		at[1] = pair[1];
+		if (i % 2 == 0)
+			spans[i / 2].start = pair[0].at;
+		spans[i / 2].end = behind;
+	}
+	limit_units(units, all, a->src);
+	return 1;
 }
 
 /* The source rows of two new ones, and their weights. These are less than 256
@@ -871,7 +1050,7 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 	*p = (Planes) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .copies = w == out_w && h == out_h,
 		.blocks = blocks, .lines = lines, .stride = stride, .quarter = quarter };
 	p->y = calloc(quarter, 6);
-	p->marks = calloc(product(2 * lines, MARK_WORDS(out_w)) + 1, sizeof(*p->marks));
+	p->marks = calloc(product(2 * lines, MARK_WORDS(out_w)) + MARKS_BEHIND, sizeof(*p->marks));
 	if (!p->y || !p->marks) {
 		planes_free(p);
 		return NULL;
@@ -893,7 +1072,9 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 		return NULL;
 	}
 	make_rows(&y, p->row_pairs, p->below, p->rows);
-	make_units(&x, blocks, p->terms, p->units, p->spans);
+	p->by_four = p->terms == 1 && make_fours(&x, blocks, p->units, p->spans);
+	if (!p->by_four)
+		make_units(&x, blocks, p->terms, p->units, p->spans);
 	return p;
 }
 
@@ -1028,45 +1209,71 @@ PROMISE(
 	return (Window) { between(0, p->spans[run.start].start, end), end };
 }
 
-/* Prepare the weights of a line for sum_columns(). */
-static void
+/* Prepare the weights of a line for sum_columns(). Returns its shape. */
+static Shape
 take_pairs(const Planes *p, int line)
 PROMISE(
 	needs(PLANES_OF(p) && line >= 0 && line < p->lines && PLANES_ROWS(p))
 	writes(whole(planes_pairs))
+	gives(SHAPE_PAIRS(returned) <= p->row_pairs)
 )
 {
-	const int pairs = below_line(p, line).pairs;
-	if (pairs <= PLANES_FEW)
-		memcpy(planes_pairs, p->rows + line_start(line, p->lines, p->row_pairs), sizeof(RowPair) * pairs);
+	const Below below = below_line(p, line);
+	if (below.pairs <= PLANES_FEW)
+		memcpy(planes_pairs, p->rows + line_start(line, p->lines, p->row_pairs), sizeof(RowPair) * below.pairs);
+	return shape_of(below.pairs, below.odd);
 }
 
 static void
-sum_columns(const Planes *p, int line, const Canvas *canvas, Window columns)
+sum_columns(const Planes *p, int line, Shape shape, const Canvas *canvas, Window columns)
 PROMISE(
 	needs(PLANES_OF(p) && line >= 0 && line < p->lines)
 	needs(PLANES_ROWS(p))
 	needs(PLANES_SUMS(p))
-	needs(CANVAS(canvas, p->w, p->h))
+	needs(CANVAS(canvas, p->w, p->h) && SHAPE_PAIRS(shape) <= p->row_pairs)
 	needs(columns.start >= 0 && columns.start <= columns.end && columns.end <= p->w)
 	writes(whole(p->sums))
 )
 {
-	const int pairs = below_line(p, line).pairs;
-	if (canvas->indexed) {
-		if (pairs == 2)
-			sum_two_indices(p, line, canvas, columns);
-		else if (pairs == 3)
-			sum_three_indices(p, line, canvas, columns);
-		else
-			sum_indices(p, line, canvas, columns);
+#define ROWS_ARE(name, indices, words) \
+	case name: \
+		if (canvas->indexed) \
+			indices(p, line, canvas, columns); \
+		else \
+			words(p, line, canvas, columns); \
+		break
+	switch (shape) {
+	ROWS_ARE(EVEN_ROWS, sum_even_index_rows, sum_even_word_rows);
+	ROWS_ARE(FOUR_ROWS, sum_four_index_rows, sum_four_word_rows);
+	ROWS_ARE(FIVE_ROWS, sum_five_index_rows, sum_five_word_rows);
+	ROWS_ARE(TWO_PAIRS, sum_two_indices, sum_two_words);
+	ROWS_ARE(THREE_PAIRS, sum_three_indices, sum_three_words);
+	ROWS_ARE(ANY_ROWS, sum_indices, sum_words);
 	}
-	else if (pairs == 2)
-		sum_two_words(p, line, canvas, columns);
-	else if (pairs == 3)
-		sum_three_words(p, line, canvas, columns);
-	else
-		sum_words(p, line, canvas, columns);
+#undef ROWS_ARE
+}
+
+/* Compute these blocks from the sums of a line. */
+static void
+reduce_run(const Planes *p, int line, Window run)
+PROMISE(
+	WRITES_BLOCKS(p, line, run.start, run.end)
+	needs(PLANES_ROWS(p))
+	needs(PLANES_UNITS(p))
+	needs(PLANES_SUMS(p))
+)
+{
+	if (p->terms > 1)
+		reduce_far_columns(p, line, run.start, run.end);
+	else if (!p->by_four)
+		reduce_near_columns(p, line, run.start, run.end);
+	else {
+		const int halves = p->w == 2 * p->out_w ? between(run.start, p->out_w / PLANES_BLOCK, run.end) : run.start;
+		if (run.start < halves)
+			reduce_halves(p, line, run.start, halves);
+		if (halves < run.end)
+			reduce_fours(p, line, halves, run.end);
+	}
 }
 
 /* Compute the blocks of these runs. */
@@ -1083,23 +1290,17 @@ PROMISE(
 	writes(whole(p->sums), whole(p->y), whole(p->marks), whole(planes_pairs))
 )
 {
-	take_pairs(p, line);
+	const Shape shape = take_pairs(p, line);
 	/* Reading a sum takes long right after it was written. */
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->sums))
 	{
 		const Window columns = run_span(p, row_run(runs, i, p->blocks));
-		sum_columns(p, line, canvas, columns);
+		sum_columns(p, line, shape, canvas, columns);
 	}
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(p->y), whole(p->marks))
-	{
-		const Window run = row_run(runs, i, p->blocks);
-		if (p->terms == 1)
-			reduce_near_columns(p, line, run.start, run.end);
-		else
-			reduce_far_columns(p, line, run.start, run.end);
-	}
+		reduce_run(p, line, row_run(runs, i, p->blocks));
 }
 
 static void
@@ -1156,6 +1357,37 @@ PROMISE(
 		reduce_runs(p, line, canvas, runs, number);
 }
 
+/* The columns of the picture in the last eight words of a row: the bits of those that are there */
+static vec
+last_columns(int out_w)
+PROMISE(needs(out_w >= 1 && out_w <= MOST_SAMPLES) writes())
+{
+	uint16_t bits[8];
+	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, whole(bits))
+	{
+		const int left = (out_w - 1) % 128 + 1 - 16 * i;
+		bits[i] = left <= 0 ? 0 : left >= 16 ? 0xffff : (1 << left) - 1;
+	}
+	return wasm_v128_load(bits);
+}
+
+/* Replace the words of a row that are in the mask. The others belong to the next row. */
+INLINE void
+put_words(uint16_t *at, vec words, vec mask)
+{
+	wasm_v128_store(at, wasm_v128_bitselect(words, wasm_v128_load(at), mask));
+}
+
+/* The bits of these eight words and of both neighbors of each one */
+INLINE vec
+with_neighbors(vec before, vec here, vec next)
+{
+	const vec left = wasm_i16x8_shuffle(before, here, 7, 8, 9, 10, 11, 12, 13, 14), right = wasm_i16x8_shuffle(here, next, 1, 2, 3, 4, 5, 6, 7, 8);
+	const vec ends = wasm_v128_or(wasm_u16x8_shr(left, 15), wasm_i16x8_shl(right, 15));
+	return wasm_v128_or(wasm_v128_or(here, ends), wasm_v128_or(wasm_u16x8_shr(here, 1), wasm_i16x8_shl(here, 1)));
+}
+
 /* A changed rounded color reaches one more pixel on every side of its 2 x 2
  * group. Expand only those marks. `above` carries the colors of the
  * preceding pair of rows, before the marks become one per pixel. */
@@ -1168,7 +1400,9 @@ PROMISE(
 )
 {
 	const int all = 2 * p->lines, words = MARK_WORDS(p->out_w);
-	uint16_t above[MARK_WORDS(MOST_SAMPLES)] = { 0 };
+	/* No sample outside the picture can reach into it. */
+	const vec columns = last_columns(p->out_w), last = wasm_i16x8_ne(columns, SPLAT16(0)), complete = SPLAT16(-1);
+	uint16_t above[MARK_WORDS(MOST_SAMPLES) + 8] = { 0 };
 	if (first)
 		memset(p->marks + line_start(2 * first - 1, all, words), 0, 2 * words);
 	for (int line = first; line < end; line++)
@@ -1176,20 +1410,25 @@ PROMISE(
 	{
 		uint16_t *const upper = p->marks + lines_start(2 * line, 2, all, words), *const lower = upper + words;
 		uint16_t *const before = line ? p->marks + line_start(2 * line - 1, all, words) : NULL;
-		/* No sample outside the picture can reach into it. */
-		lower[words - 1] &= (2u << ((p->out_w - 1) & 15)) - 1;
-		unsigned left = 0;
-		for (int i = 0; i < words; i++)
-		COUNTS(i, words, left, whole(p->marks), whole(above))
+		vec left = SPLAT16(0), here = wasm_v128_and(wasm_v128_load(lower), words > 8 ? complete : columns);
+		for (int i = 0; i < words; i += 8)
+		LOOP(
+			writes(i, left, here, whole(p->marks), whole(above))
+			keeps(i >= 0 && i <= words + 7 && i % 8 == 0)
+			lessens(words + 7 - i)
+		)
 		{
-			const unsigned here = lower[i], right = i + 1 < words ? lower[i + 1] : 0;
-			const uint16_t across = here | here >> 1 | here << 1 | left >> 15 | right << 15;
-			left = here;
-			lower[i] = upper[i] | across;
-			upper[i] = lower[i] | above[i];
+			const int more = words - i - 8;
+			const vec next = more <= 0 ? SPLAT16(0) : wasm_v128_and(wasm_v128_load(lower + i + 8), more > 8 ? complete : columns);
+			const vec mask = more > 0 ? complete : last, across = with_neighbors(left, here, next);
+			const vec both = wasm_v128_or(wasm_v128_load(upper + i), across);
+			put_words(lower + i, both, mask);
+			put_words(upper + i, wasm_v128_or(both, wasm_v128_load(above + i)), mask);
 			if (before)
-				before[i] |= across;
-			above[i] = across;
+				put_words(before + i, wasm_v128_or(wasm_v128_load(before + i), across), mask);
+			wasm_v128_store(above + i, across);
+			left = here;
+			here = next;
 		}
 	}
 	if (end < p->lines)

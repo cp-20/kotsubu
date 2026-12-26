@@ -751,8 +751,7 @@ planes_rows(const uint8_t *canvas, const RowPair *rows, const Below *below, int1
 {
 	const Planes p = { .w = w, .h = 32, .lines = 1, .row_pairs = below->pairs, .below = (Below *) below, .rows = (RowPair *) rows, .sums = sums };
 	const Canvas source = { canvas, indexed };
-	take_pairs(&p, 0);
-	sum_columns(&p, 0, &source, (Window) { start, end });
+	sum_columns(&p, 0, take_pairs(&p, 0), &source, (Window) { start, end });
 }
 
 static Planes
@@ -767,7 +766,7 @@ static const Slack nothing_fits = { .sums = { -1, -1, -1, -1 }, .outside = { [0 
 
 /* The first line of a picture from these sums. All blocks get their new values, or some may stay if these are the same. */
 PROVE void
-planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across, int stay)
+planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across, int stay, Columns kind)
 {
 	Planes p = planes_of(y, marks, w, 2, blocks);
 	if (stay)
@@ -780,7 +779,11 @@ planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8
 	p.units = (Term *) units;
 	p.below = (Below *) below;
 	p.sums = (int16_t *) sums;
-	if (terms == 1)
+	if (kind == HALVED)
+		reduce_halves(&p, 0, 0, blocks);
+	else if (kind == BY_FOUR)
+		reduce_fours(&p, 0, 0, blocks);
+	else if (terms == 1)
 		reduce_near_columns(&p, 0, 0, blocks);
 	else
 		reduce_far_columns(&p, 0, 0, blocks);
@@ -795,6 +798,14 @@ planes_put(const uint8_t *values, uint8_t *y, int blocks, int block, int colors,
 	p.out_w -= 8 - 2 * colors;
 	planes_slack(&p, step);
 	return put_values(&p, 0, block, wasm_v128_load(values), wasm_v128_load64_zero(values + 16));
+}
+
+/* Spread the marks of the colors of these lines. */
+PROVE void
+planes_spread(uint16_t *marks, int out_w, int lines, int first, int end)
+{
+	const Planes p = { .w = out_w, .h = 2 * lines, .out_w = out_w, .out_h = 2 * lines, .lines = lines, .marks = marks };
+	spread_colors(&p, first, end);
 }
 
 /* A line of a picture which isn't reduced */
