@@ -30,6 +30,55 @@ running_sum(const uint8_t *in, uint8_t *out, int n, int fault)
 		*(volatile uint8_t *) (out + 4 * n) = out[4 * n];
 }
 
+/* The PNG average. Copy the row above after the first pixel if all
+ * differences are zero and its next 16 pixels equal the first one. */
+PROVE void
+flat_average(const uint8_t *raw, const uint8_t *above, uint8_t *out, int fault)
+{
+	for (int i = 0; i < 4; i++)
+		out[i] = raw[i] + above[i] / 2;
+	const vec first = wasm_v128_load32_splat(out);
+	vec changes = wasm_i32x4_splat(0);
+	for (int i = 4; i < 68; i += 16) {
+		/* 1: forget the last four pixels. 2: only check the differences. */
+		if (fault != 1 || i != 52)
+			changes = wasm_v128_or(changes, wasm_v128_load(raw + i));
+		if (fault != 2)
+			changes = wasm_v128_or(changes, wasm_v128_xor(first, wasm_v128_load(above + i)));
+	}
+	if (!wasm_v128_any_true(changes))
+		__builtin_memcpy(out + 4, above + 4, 64);
+	else
+		for (int i = 4; i < 68; i++)
+			out[i] = raw[i] + (out[i - 4] + above[i]) / 2;
+}
+
+/* Two short kernels, each with two pairs of adjacent pixels. Together
+ * they cover six pixels. Where all six agree, reuse both sums. */
+PROVE void
+short_columns(const int16_t *rows, const int16_t *weights, int32_t *out, int fault)
+{
+	vec changes = wasm_i32x4_splat(0);
+	/* 1: compare only the samples of the first column. */
+	for (int i = 0; i < (fault == 1 ? 16 : 24); i += 8)
+		changes = wasm_v128_or(changes, wasm_v128_xor(wasm_v128_load(rows + i), wasm_v128_load(rows + 24 + i)));
+	for (int y = 0; y < 2; y++) {
+		if (y && !wasm_v128_any_true(changes)) {
+			__builtin_memcpy(out + 8, out, 32);
+			continue;
+		}
+		for (int x = 0; x < 2; x++) {
+			const int16_t *p = rows + 24 * y + 8 * x, *w = weights + 4 * x;
+			/* 2: reuse the first pair of weights. 3: start the second kernel at the first sample. */
+			if (fault == 3)
+				p -= 8 * x;
+			const vec a = wasm_i32x4_dot_i16x8(wasm_v128_load(p), wasm_v128_load32_splat(w));
+			const vec b = wasm_i32x4_dot_i16x8(wasm_v128_load(p + 8), wasm_v128_load32_splat(w + (fault == 2 ? 0 : 2)));
+			wasm_v128_store(out + 8 * y + 4 * x, wasm_i32x4_add(a, b));
+		}
+	}
+}
+
 /* x * k / 255, to the nearest number */
 PROVE void
 scaled(const uint8_t *in, const uint8_t *factors, uint8_t *out, int fault)

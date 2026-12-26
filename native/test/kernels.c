@@ -998,6 +998,19 @@ resize_columns(const int16_t *wide, int blocks, Pair *pairs, int each, int16_t *
 	lanczos_columns(&f, wide, out);
 }
 
+/* A new row, with the sums of the previous one already in kept.
+ * A row of blocks may be on either side of the last one. */
+PROVE void
+resize_reuse(const uint8_t *rows, const uint8_t *row, int blocks, Pair *pairs, int each, int16_t *kept, int n, int alpha,
+	int blocked, int16_t *wide, int step, int previous)
+{
+	Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .row_pairs = 1,
+		.kept = kept, .block = { .w = blocked ? 2 : 1, .bits = blocked, .one = LANCZOS_ONE } };
+	if (!blocked)
+		widen(row, wide, blocks, alpha);
+	reduce_line(&f, blocked ? (const int16_t *) row : wide, previous, rows, step);
+}
+
 /* Pairs of blocks of n pixels in a row, or in two */
 PROVE void
 resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)

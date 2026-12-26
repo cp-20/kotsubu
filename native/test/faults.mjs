@@ -3,7 +3,7 @@
 //
 // The functions are in faults.c. Fault 0 is always the right code, which has to be accepted with the same formula. Some
 // formulas are wrong instead.
-import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, low8, many, meanColor, sameExcept, samples, signed, whole, zip } from "./formulas.mjs";
+import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, inPairs, low8, many, meanColor, sameExcept, samples, signed, unfiltered, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, cosine } from "./reals.mjs";
 import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ZeroExt, simplify } from "./z3.mjs";
@@ -29,6 +29,36 @@ fault([[3, 0, null], [9, 0, null], [5, 1, null], [6, 1, WRONG], [4, 2, SILENT], 
     for (const m of execute(prepare)) {
         const out = m.read(OUT, 4 * n);
         yield* out.map((x, i) => [x, i >= 4 ? m.samples[i].add(out[i - 4]) : m.samples[i]]);
+    }
+});
+
+fault([[0, null], [1, WRONG], [2, WRONG]], function* flat_average(execute, wrong) {
+    const prepare = m => {
+        m.raw = samples(m, "raw", IN, 68);
+        m.above = samples(m, "above", ABOVE, 68);
+        return [IN, ABOVE, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 68);
+        yield* zip(out, unfiltered(m.raw, m.above, out, 4, 3));
+    }
+});
+
+fault([[0, null], [1, WRONG], [2, WRONG], [3, WRONG]], function* short_columns(execute, wrong) {
+    const prepare = m => {
+        m.rows = samples(m, "sample", IN, 48, 16).map(signed);
+        m.weights = [-1, 7, 3, -1, -1, 3, 7, -1];
+        m.write(ABOVE, m.weights, 16);
+        return [IN, ABOVE, OUT, wrong];
+    };
+    for (const m of execute(prepare)) {
+        for (const y of [0, 1]) for (const x of [0, 1]) {
+            const out = m.read(OUT + 32 * y + 16 * x, 4, 32);
+            for (const [c, result] of out.entries()) {
+                const terms = many(4, i => m.rows[24 * y + inPairs(4 * (2 * x + i) + c)].mul(m.weights[4 * x + i]));
+                yield [result, Sum(terms)];
+            }
+        }
     }
 });
 

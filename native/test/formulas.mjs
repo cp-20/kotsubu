@@ -140,7 +140,7 @@ const FILTERS = [() => word(0), a => whole(a), (_, b) => whole(b), (a, b) => LSh
 
 /** Section 9: the bytes of a row without their filter. Each one depends on those before it. So line, which has the
  * results, is also what they need. Without line, this uses its own ones. */
-function unfiltered(raw, above, line, step, filter) {
+export function unfiltered(raw, above, line, step, filter) {
     const row = [];
     raw.forEach((x, i) => {
         const [left, corner] = i >= step ? [(line ?? row)[i - step], above[i - step]] : [byte(0), byte(0)];
@@ -199,6 +199,12 @@ function* pngCases() {
         yield* [[PAETH, PAETH], [PAETH, PAETH, PAETH], [UP, PAETH], [PAETH, UP], [AVERAGE, AVERAGE], [AVERAGE, PAETH]].map(filters => [type, 8, 1, filters, ""]);
         yield* [PAETH, AVERAGE].map(filter => [type, 8, 0, [filter, filter], ""]);
     }
+    // One or two spans of 16 and the pixel after them. Leave every difference and every byte above independent:
+    // the proof must find out from the tests of the code when repeating a pixel or copying the upper row is right.
+    for (const filters of [[SUB], [PAETH], [AVERAGE], [PAETH, PAETH], [AVERAGE, AVERAGE]]) {
+        yield [RGBA, 8, 1, filters, "one span"];
+        yield [RGBA, 8, 1, filters, "two spans"];
+    }
     // If only one of them is there, it waits for the other one.
     yield [RGB, 8, 1, [PAETH], "waits"];
     yield [RGB, 8, 1, [PAETH, PAETH], "hidden"];
@@ -235,6 +241,8 @@ function* pngCases() {
  * compiler repeats them for four bytes. */
 function pngWidths(type, depth, filters, special) {
     const count = filters.length, isPalette = type === PALETTE;
+    if (special === "one span") return [16 + count - 1, 16 + count];
+    if (special === "two spans") return [32 + count];
     if (special === "hidden" && depth === 8 && type === RGB) return count > 1 ? [1, 5] : [1, 2, 4, 5, 17];
     if (special === "wide") return [513];
     // The data of rows is compared in groups of 64 and of four bytes.
@@ -3171,7 +3179,7 @@ proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear_aga
 
 // Whether all pixels are opaque, some are zero, or others are neither
 proof("RESIZE", [[]], function* resize_kind(execute) {
-    for (const w of range(0, 10)) {
+    for (const w of [...range(0, 10), 17, 32]) {
         const prepare = m => {
             m.pixels = samples(m, "x", IN, w, 32);
             return [IN, w];
@@ -3185,7 +3193,7 @@ proof("RESIZE", [[]], function* resize_kind(execute) {
 
 // Whether all pixels of two rows are the same
 proof("RESIZE", [[]], function* resize_same(execute) {
-    for (const w of [1, 3, 16, 18]) {
+    for (const w of [0, 1, 3, 16, 18, 32, 33]) {
         const prepare = m => {
             m.last = samples(m, "last", IN, w, 32);
             m.row = samples(m, "x", IN + 4 * w + 8, w, 32);
@@ -3199,7 +3207,7 @@ proof("RESIZE", [[]], function* resize_same(execute) {
 const padded = n => Math.ceil(n / 4) * 4;
 
 /** Where channel i % 4 of pixel i / 4 is in a row that has the same channel of two pixels next to each other */
-const inPairs = i => i - i % 8 + i % 4 * 2 + Math.floor(i / 4) % 2;
+export const inPairs = i => i - i % 8 + i % 4 * 2 + Math.floor(i / 4) % 2;
 
 /** A table of weights at ABOVE. Each of n new pixels takes them in another order, for other pixels of the source, which have 8
  * bytes. Returns the weights and the numbers of these pixels for each new one. */
@@ -3228,11 +3236,11 @@ const namedValues = (name, values) => Object.fromEntries(values.map((value, i) =
 // Sums of columns, divided by all weights. These are not negative, and have the same sum for each new pixel. Each sum of rows
 // is at most 255 times their weights if all of them were opaque. If a new pixel only takes some points of the source, the code
 // gets the sum of weights in another way.
-proof("RESIZE", pairs([0, 1], [[1, 0], [2, 0], [5, 0], [1, 1]]).map(x => x.flat()),
+proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat()),
     relies("resize.c", "COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     function* resize_finish(execute, clear, each, points) {
-        for (const n of each === 1 && !points ? [0, 4, 7] : [4]) {
+        for (const n of points ? [4] : [0, 4, 7]) {
             const prepare = m => {
                 m.table = pairsOf(m, each, padded(n), false).slice(0, n);
                 m.scratch(OUT + 4 * n, 4 * upTo(n, 4));
@@ -3337,11 +3345,11 @@ RELIES.push(["lanczosWeights", ...relies("test/weights.c", "if (all > 1.6 * one 
 
 // Sums of columns, for rows of blocks with these sides, or of pixels. The results have 6 more bits than colors, or a quarter of
 // the products with alpha. All pairs of a new pixel follow the first one.
-proof("RESIZE", pairs([0, 1], [[1, 1, 1], [2, 1, 1], [5, 1, 1], [8, 1, 1], [1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7]]).map(x => x.flat()),
+proof("RESIZE", pairs([0, 1], [...range(1, 17).map(each => [each, 1, 1]), [1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7]]).map(x => x.flat()),
     function* resize_columns(execute, alpha, each, w, h) {
         const { bits, one } = blockOf(w, h), shift = alpha ? 16 : bits ? 15 : 8;
         const largest = alpha ? Math.floor(65025 * w * h / (1 << bits)) + h : bits ? 255 * w * h << 7 - bits : 255;
-        for (const n of each === 1 ? [0, 2, 3] : [2]) {
+        for (const n of w === 1 ? [0, 2, 3] : [2]) {
             const prepare = m => {
                 const blocks = 2 * each + 5, weights = many(2 * each, i => m.unknown(`w${i}`, 16));
                 m.weights = weights.map(signed);
@@ -3370,6 +3378,55 @@ proof("RESIZE", pairs([0, 1], [[1, 1, 1], [2, 1, 1], [5, 1, 1], [8, 1, 1], [1, 2
                         yield new Near(result, new Real([[Fraction.of(1, 1 << shift), total]]), 0.5, { low: -32768, high: 32767 });
                     }
                 }
+            }
+        }
+    });
+
+// resize_columns proves the dot products. Here a single coefficient in each kernel selects one sample. The
+// earlier results are independent of both rows, so a copy can only be right if it was meant for this column.
+// Test pixels, sums of blocks in either order, an unavailable earlier row and an incomplete pair at the edge.
+proof("RESIZE", [[8, 8, 1, 0, 0, "first"], [8, 8, 1, 1, 0, ""], [16, 16, 1, 0, 0, "lost"], [16, 16, 1, 0, 0, "short"],
+    [16, 17, 1, 1, 0, ""], [16, 16, 1, 0, 0, "descending"], [33, 34, 1, 0, 0, ""], [32, 34, 2, 1, 0, ""],
+    [16, 24, 5, 0, 1, ""], [32, 32, 1, 1, 1, "reverse"]],
+    relies("test/weights.c", "if (start < previous || start % 2 || start > from + from % 2 - 2 * pairs)"),
+    relies("test/weights.c", "if ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k)"),
+    function* resize_reuse(execute, n, blocks, each, alpha, blocked, how) {
+        const step = blocked ? 8 * blocks : 4 * blocks + 4, bits = blocked ? 16 : 8;
+        const previous = +(how !== "first"), available = previous && how !== "lost", out = OUT + previous * 8 * padded(n);
+        const last = how === "short" ? 1 : Math.ceil(blocks / 2) - each;
+        const starts = many(padded(n), x => 2 * Math.floor(Math.min(x, n - 1) * last / (n - 1)));
+        // Even for a backwards range the comparison has to fall back to computing the columns.
+        if (how === "descending") starts.reverse();
+        const selected = starts.map((first, x) => Math.min(blocks - 1, first + x % (2 * each)));
+        const prepare = m => {
+            const row = how === "reverse" ? IN : IN + step;
+            m.row = samples(m, "row", row, 4 * blocks, bits);
+            const above = samples(m, "above", how === "reverse" ? IN + step : IN, 4 * blocks, bits);
+            m.kept = samples(m, "kept", OUT, previous * 4 * n, 16);
+            if (!blocked) m.scratch(MORE, 8 * padded(blocks));
+            m.scratch(out + 8 * n, 8 * (n % 2));
+            for (const [x, first] of starts.entries()) {
+                for (let i = 0; i < each; i++) {
+                    const place = ABOVE + 8 * (x * each + i);
+                    m.write(place, [first + 2 * i], 32);
+                    m.write(place + 4, many(2, j => first + 2 * i + j === selected[x] ? LANCZOS_ONE : 0), 16);
+                }
+            }
+            m.copy = many(available ? Math.floor(n / 16) : 0, group => {
+                const kernels = starts.slice(16 * group, 16 * group + 16);
+                const begin = Math.min(...kernels), end = Math.max(...kernels) + 2 * each;
+                if (end > blocks || how === "descending") return;
+                return And(range(4 * begin, 4 * end).map(i => m.row[i].eq(above[i])));
+            });
+            return [available ? IN : row, row, blocks, ABOVE, each, OUT, n, alpha, blocked, MORE, available ? step : 0, previous];
+        };
+        for (const m of execute(prepare)) {
+            for (const [i, result] of m.read(out, 4 * n, 16).entries()) {
+                const x = Math.floor(i / 4), at = 4 * selected[x] + i % 4, copy = m.copy[Math.floor(x / 16)];
+                const channel = i % 4 === 3 ? word(255) : whole(m.row[at]);
+                const value = blocked ? signed(m.row[inPairs(at)]).add(alpha ? TOP : 0) : alpha ? channel.mul(whole(m.row[at | 3])) : channel;
+                const reduced = low16(alpha ? value.add(2).shr(2) : blocked ? value.add(1).shr(1) : value.shl(6));
+                yield [result, copy ? If(copy, m.kept[i], reduced) : reduced];
             }
         }
     });
