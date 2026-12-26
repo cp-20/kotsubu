@@ -214,6 +214,38 @@ vp8_says_limits(void)
 	said_phase = VP8_PARTITIONS;
 }
 
+/* readSteps. A segment, a kind of block and one of the two multipliers. */
+anything(any_vp8_step);
+#define VP8_STEP_INDEX ((unsigned) any_vp8_step % 32)
+#define VP8_STEPS(d) ((d)->steps[VP8_STEP_INDEX / 8][VP8_STEP_INDEX / 2 % 4][VP8_STEP_INDEX % 2] == said_quant.selected)
+static struct {
+	int base, count, changes[5], selected;
+} said_quant;
+
+static void
+vp8_says_steps(void)
+{
+	__CPROVER_assert(said_quant.count == 5, "all changes of the steps have been read");
+	const int index = said_segments.step[VP8_STEP_INDEX / 8] + (said_segments.absolute ? 0 : said_quant.base);
+	const int *const delta = said_quant.changes;
+	int v;
+	switch (VP8_STEP_INDEX % 8) {
+	case 0: v = 1; break;
+	case 2: v = 2 * vp8_dc_steps[VP8_CLAMP(index + delta[1], 127)]; break;
+	case 3:
+		v = vp8_ac_steps[VP8_CLAMP(index + delta[2], 127)] * 155 / 100;
+		if (v < 8)
+			v = 8;
+		break;
+	case 4: v = vp8_dc_steps[VP8_CLAMP(index + delta[3], 117)]; break;
+	case 5: v = vp8_ac_steps[VP8_CLAMP(index + delta[4], 127)]; break;
+	case 6: v = vp8_dc_steps[VP8_CLAMP(index + delta[0], 127)]; break;
+	default: v = vp8_ac_steps[VP8_CLAMP(index, 127)];
+	}
+	said_quant.selected = v;
+	said_phase = VP8_REFRESH;
+}
+
 /* openParts. All offsets are from the start of the same file. A slot beyond
  * the last partition holds an empty span and starts with missing set. */
 static struct {

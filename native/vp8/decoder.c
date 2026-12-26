@@ -116,20 +116,30 @@ PROMISE(
 	}
 }
 
-/* 9.6 and 14.1 */
+/* 9.6 and 14.1
+ * Meaning: no-tables */
 static void
 read_steps(Vp8Reader *d, const Segments *s)
 PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
 	writes(READING(&d->modes), bytes(d->steps, sizeof(d->steps)))
 	gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_QUANTIZER) && VP8_SEGMENT_VALUES(s))
+		writes(VP8_HEADER_WRITES, said_quant)
+		gives(VP8_HEADER_BEHIND(d, VP8_REFRESH) && VP8_STEPS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
 	const int base = next_bits(b, 7);
+	VP8_WORD_MEANS(said_quant.base = vp8_take_word(VP8_NUMBER, 7); said_quant.count = 0;)
 	int changes[5];
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < 5; i++) {
 		changes[i] = next_signed(b, 4);
+		VP8_WORD_MEANS(said_quant.changes[said_quant.count++] = vp8_take_word(VP8_SIGNED, 4);)
+	}
+	VP8_WORD_MEANS(vp8_says_steps();)
 	for (int i = 0; i < 4; i++) {
 		const int at = s->step[i] + (s->used && s->absolute ? 0 : base);
 		const int others = vp8_ac_steps[clamped(at, 127)];
