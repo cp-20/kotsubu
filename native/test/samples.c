@@ -120,7 +120,8 @@ exact_color(const Tiff *t, const uint8_t *s, int color[4])
 		default:
 			color[k] = s[k];
 		}
-	const int a = color[3] = t->alpha ? s[t->channels] : 255;
+	const int scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
+	const int a = color[3] = t->alpha ? s[t->channels] * scale : 255;
 	if (t->alpha == TIFF_ASSOCIATED && a)
 		for (int k = 0; k < 3; k++)
 			color[k] = fmin(lround(color[k] * 255. / a), 255);

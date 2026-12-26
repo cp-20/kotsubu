@@ -67,3 +67,23 @@ export function predicted({ some, between }, bits, tiled) {
     };
     return { file: file(true), plain: file(false), known, w, h, format: "tiff", kind: `${bits} bits with horizontal differences in ${tiled ? "tiles" : "strips"}` };
 }
+
+// Section 8: each extra sample has its own meaning. An opacity can follow an unused sample.
+export function extra({ some, between }, colors, planar, bits, orientation, skip) {
+    const w = between(1, 41), h = between(2, 22), rows = between(1, h - 1), count = 1 << bits, mask = count - 1;
+    const channels = colors === 2 ? 3 : 1, extras = [...Array(skip).fill(0), 2, ...Array(some(2)).fill(0)], samples = channels + extras.length;
+    const values = many(w * h, () => many(samples, () => some(count))), map = many(count * 3, () => some(256));
+    const scale = v => v * 255 / mask, known = values.map(v => {
+        const alpha = scale(v[channels + skip]);
+        const rgb = colors === 3 ? many(3, i => map[i * count + v[0]]) : colors === 2 ? v.slice(0, 3) : Array(3).fill(scale(v[0]));
+        return [...rgb.map(c => c * alpha / 255), alpha];
+    });
+    const tags = { 256: w, 257: h, 258: Array(samples).fill(bits), 259: 1, 262: colors, 274: orientation, 277: samples, 278: rows,
+        284: planar ? 2 : 1, ...colors === 3 ? { 320: map.map(v => v * 257) } : {}, 338: extras };
+    const strips = many(planar ? samples : 1, plane => parts(parts(values, w), rows).map(strip => Buffer.concat(strip.map(row => {
+        const data = row.flatMap(pixel => planar ? [pixel[plane]] : pixel), bytes = Buffer.alloc(Math.ceil(data.length * bits / 8));
+        data.forEach((v, i) => { bytes[i * bits >> 3] |= v << (8 - bits - i * bits % 8); });
+        return bytes;
+    })))).flat();
+    return { file: tiff(strips, tags, some(2)), known, w, h, orientation, format: "tiff", kind: `color ${colors}, ${bits} bits, extras ${extras}, separate ${planar}` };
+}

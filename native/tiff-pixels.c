@@ -162,7 +162,7 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	p->wide = t->colors == TIFF_LAB && t->bits == 16;
 	p->across = t->across_y;
 	p->down = t->down_y;
-	p->few_colors = t->colors == TIFF_PALETTE && t->bits <= 4;
+	p->palette_scale = t->colors == TIFF_PALETTE ? 255 / ((1 << t->bits) - 1) : 1;
 	return status;
 }
 
@@ -319,7 +319,7 @@ PROMISE(needs(ROW(p, in, out, count) && !p->wide) writes(whole(out)))
 		const uint8_t *const s = in + line_start(x, count, step);
 		memcpy(out + 4 * x, p->palette + s[0], 4);
 		if (p->alpha)
-			out[4 * x + 3] = s[1];
+			out[4 * x + 3] = s[1] * p->palette_scale;
 	}
 }
 
@@ -413,7 +413,7 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		rgb_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY && p->step <= 2)
 		gray_row(p, samples, out, count);
-	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->few_colors)
+	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->palette_scale > 1)
 		few_colors_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);

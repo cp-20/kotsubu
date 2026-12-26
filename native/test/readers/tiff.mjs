@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { predicted } from "./writers/tiff.mjs";
+import { extra, predicted } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -71,4 +71,6 @@ await compare("files from ffmpeg", await byFfmpeg(), programs);
 // libtiff only knows differences of whole bytes. Give it the same samples with plain LZW.
 const packed = [1, 2, 4].flatMap(bits => many(16, i => predicted(random, bits, i % 2)));
 await compare("files with differences of packed samples", packed, { libtiff: () => programs.libtiff(packed.map(({ plain }) => plain)) });
+const palettes = [4, 8].flatMap(bits => [false, true].flatMap(planar => many(8, i => extra(random, 3, planar, bits, i + 1, 0))));
+await compare("palettes with opacity", palettes);
 finish();

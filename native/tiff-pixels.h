@@ -13,7 +13,7 @@ struct TiffPixels {
 	int step, wide;                /* the samples of a pixel; wide: L*a*b* with 16 bits */
 	int across, down;              /* Y'CbCr: the pixels of a unit */
 	uint32_t palette[256];         /* TIFF_GRAY: with the samples of colors only */
-	int few_colors;                /* TIFF_PALETTE: up to 16 */
+	uint8_t palette_scale;         /* from a palette sample to 0..255 for opacity */
 	uint8_t few[48];               /* the first 16 colors: blue, green, red */
 	/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
 	 * colors are rounded down at the end. */
