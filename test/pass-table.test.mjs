@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readTable } from "../native/test/pass-table.mjs";
+import { boundFor, readTable } from "../native/test/pass-table.mjs";
 
 test("a new loop in a partly exempt function still needs its own bound", () => {
     const table = "reader.c\n    row 2: 0.5 bytes + 3 frames + 65536\n";
@@ -19,4 +19,16 @@ test("a new loop in a partly exempt function still needs its own bound", () => {
     assert.throws(() => readTable(table, loops, new Map([["reader.c row 1", " "]])), /Unexplained exception/);
     loops.delete("reader.c row 1");
     assert.throws(() => readTable(table, loops, never), /Obsolete exception/);
+});
+
+test("a new table only changes the bounds that don't fit any more", () => {
+    // Passes, bytes, pixels before and after, frames
+    const loop = "deflate.c find", still = [90_000, 5_000, 1_000_000, 1_000_000, 1], movie = [400_000, 5_000, 4_000_000, 4_000_000, 1000];
+    const old = [0, 0, 0.125, 1024, 65536];
+    assert.equal(boundFor(loop, [still, movie], old), old);
+    // Too little room, or none at all
+    for (const bound of [undefined, [0, 0, 0.125, 0, 65536], [0, 0, 0, 512, 65536]]) assert.deepEqual(boundFor(loop, [still, movie], bound), [0, 0, 0.5, 0, 65536]);
+    // A writer doesn't know the file that the picture came from.
+    assert.deepEqual(boundFor(loop, [still], [64, 0, 0, 0, 65536]), [0, 0, 0.5, 0, 65536]);
+    assert.deepEqual(boundFor("png-reader.c find", [still], [64, 0, 0, 0, 65536]), [64, 0, 0, 0, 65536]);
 });

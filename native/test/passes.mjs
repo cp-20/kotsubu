@@ -7,7 +7,7 @@
 //   node passes.mjs RASTER_MJS [--rounds N] [--seed N] [--files FOLDER] [--write] [KIND...]
 //
 // FOLDER has files that run.sh and readers/run.sh have made with KEEP=FOLDER. With them, each loop has to run, or be in NEVER. --write
-// makes passes.txt again, with at least four times as many passes as there were. It should see a few thousand rounds.
+// makes passes.txt again, but keeps the limits that still fit. It should see a few thousand rounds.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,8 +16,7 @@ import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
-import { stageOfFile } from "../stages.mjs";
-import { readTable, units } from "./pass-table.mjs";
+import { boundFor, mostPasses, parseTable, readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
@@ -48,25 +47,6 @@ const whole = side => Math.ceil(side / 16) * 16;
 const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n + pixel * pixels + start + again * (frames - 1);
 
 const table = new URL("passes.txt", import.meta.url);
-
-// The bound of a loop from what it did: a number for each byte, pixel or frame, and one for the start. The one that is closest to
-// all of the conversions wins. That is a guess, so it only gets to choose from what the loop can depend on: reading doesn't know
-// the result, and writing doesn't know the source, except for the color profile that it copies. Then it gets four times as large, and
-// a power of two. This finds work that grows faster than the file and its pictures. Small changes don't matter, nor do loops with
-// less than 65,536 passes, which take about 0.1 ms.
-const unknown = { read: ["result"], write: ["bytes", "pixels"] }, both = /^(checksums|output)\.c |_profile\b/;
-const depends = loop => units.slice(0, -1).map(unit => both.test(loop) || !unknown[stageOfFile(loop.split(" ")[0])]?.includes(unit));
-const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
-function fit(loop, runs) {
-    let best;
-    const most = Math.max(...runs.map(([passes]) => passes)), known = depends(loop);
-    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) if (known[unit]) {
-        const each = runs.reduce((each, [passes, ...sizes]) => passes > start ? Math.max(each, (passes - start) / sizes[unit]) : each, 0);
-        const far = each < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((start + each * sizes[unit]) / passes), 0) : Infinity;
-        if (!best || far < best.far) best = { far, bound: units.slice(0, -1).map((_, i) => i === unit ? up(each) : 0).concat(up(start)) };
-    }
-    return best.bound;
-}
 
 /* ---- Conversions ---- */
 
@@ -143,7 +123,7 @@ function count(name, from, to, n, refused, work, like, parts) {
         if (!runs.has(loop)) runs.set(loop, []);
         runs.get(loop).push([passes, ...sizes]);
         if (write) continue;
-        const bound = bounds.get(loop), most = bound ? sizes.reduce((sum, size, i) => sum + size * bound[i], bound.at(-1)) : 0;
+        const bound = bounds.get(loop), most = bound ? mostPasses(bound, sizes) : 0;
         if (passes > most) complain(`${about}: ${passes} passes of ${loop}, but the bound is ${most}.`);
     }
     for (const kind of [`read ${from}`, `write ${to}`]) if (share > (shares.get(kind)?.share ?? 0)) shares.set(kind, { share, name });
@@ -337,9 +317,9 @@ if (files && !wanted.length) {
     for (const name of NEVER.keys()) if (runs.has(name)) complain(`${name} runs, but it is in NEVER.`);
 }
 if (write && !wrong) {
-    const lines = new Map();
+    const lines = new Map(), old = parseTable(readFileSync(table, "utf8"));
     for (const [loop, list] of [...runs].sort(([a], [b]) => a < b ? -1 : 1)) {
-        const [file, ...name] = loop.split(" "), bound = fit(loop, list).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
+        const [file, ...name] = loop.split(" "), bound = boundFor(loop, list, old.get(loop)).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
         lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${bound.join(" + ")}`]);
     }
     const text = [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n";
