@@ -129,6 +129,10 @@ typedef struct PngReader {
 	(r)->left <= 1 << 30 && (r)->out - (r)->row <= (r)->left + ZLIB_OVER && \
 	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r))
 #define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again : ((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
+/* Ring.roomFor in Spec/PngRing.lean. A copy must be delivered before
+ * opening another slot. Only an empty ring can start again at the front. */
+#define PNG_ROOM_FOR(r, n) (!(r)->again && ((n) == 1 || ((n) == 2 && (r)->direct)) && \
+	(!(r)->ring || !(r)->waiting || (r)->newest < PNG_ROWS - (n)))
 /* Some rows are done since the start of a call or of a loop, or everything is as it was then.
  * If the ring is full from the start, somebody has to take its rows. */
 #define PNG_GOES_ON(r, old) ((r)->left < old((r)->left) || \
@@ -156,11 +160,13 @@ typedef struct PngReader {
 	PNG_FILTER(needs, (img)->filter, (when) && (r)->resizing) \
 	needs(!(when) || !(r)->resizing || ((r)->ring && (img)->filter->w == (r)->full_w && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img)))
 #define PNG_FILTER(needs, f, when) needs(!(when) || FILTER(f))
-#define PNG_PLACES(r) ((r)->full_h >= 1 && (r)->full_h <= 8192 && \
+/* Only ring slots include the padding. An interlaced picture has a
+ * separate canvas, with only the even rows when it goes to the resizer. */
+#define PNG_PLACES(r) ((r)->full_w >= 1 && (r)->full_w <= 8192 && (r)->full_h >= 1 && (r)->full_h <= 8192 && \
 	(r)->ring == ((r)->resizing || (r)->interlaced) && \
 	((r)->ring ? (r)->pixel_stride == 4 * (r)->full_w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride) : \
-		PNG_ALL_ROWS(r, (r)->last)) && \
-	(!(r)->interlaced || (r)->resizing || PNG_ALL_ROWS(r, (r)->canvas_last)))
+		(r)->pixel_stride == 4 * (r)->full_w && PNG_ALL_ROWS(r, (r)->last)) && \
+	(!(r)->interlaced || (r)->canvas_last == PRODUCT(((r)->resizing ? ((r)->full_h + 1) / 2 : (r)->full_h) - 1, 4 * (r)->full_w)))
 #define PNG_RING(r) ((r)->full_w >= 1 && (r)->full_w <= 8192 && (r)->full_h >= 1 && (r)->full_h <= 8192 && \
 	(r)->pass >= 0 && (r)->pass <= 6 && (r)->pixel_stride == 4 * (r)->full_w + PNG_SLACK && (r)->last == PRODUCT(PNG_ROWS - 1, (r)->pixel_stride))
 #define PNG_ALL_ROWS(r, last) ((last) == PRODUCT((r)->full_h - 1, 4 * (r)->full_w))
