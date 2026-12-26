@@ -3,10 +3,37 @@
 #include <wasm_simd128.h>
 #include "contracts.h"
 #include "lines.h"
+#include "simd.h"
 
 static const int table[4] = { 1, 2, 3, 4 };
 static int state;
 int unknown(int n);
+
+/* A loop contract can forget even the contents of a static const array
+ * used through a volatile load. Check the constant again on every pass. */
+void
+good_kept_bytes(int n)
+PROMISE(needs(n >= 1 && n <= 16) writes())
+{
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n)
+	{
+		const vec v = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+		__CPROVER_assert(v.b[i] == 15 - i, "constant bytes in a loop");
+	}
+}
+
+void
+bad_kept_bytes(int n)
+PROMISE(needs(n >= 1 && n <= 16) writes())
+{
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n)
+	{
+		const vec v = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 0, 1);
+		__CPROVER_assert(v.b[i] == 15 - i, "constant bytes in a loop");
+	}
+}
 
 void
 bad_index(int *p, int n)
