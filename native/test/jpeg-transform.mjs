@@ -66,7 +66,9 @@ const EIGHT = [0, 1, 2, 3, 4, 5, 6, 7]
 const wave = (k, i) => k ? Math.cos((2 * i + 1) * k * Math.PI / 16) / 2 : Math.sqrt(1 / 8)
 const none = new Array(ROUNDINGS).fill(0)
 const columns = EIGHT.map(x => transformDown(EIGHT.map(y => new Value(EIGHT.flatMap(i => EIGHT.map(j => i === y && j === x ? 1 : 0)), none, 0))))
-let worst = 0, place = ''
+// A block with an edge is the sum of two: push_behind() adds one with values from -120 to 120, eight times as large as they
+// should be, and divides its strengths by 8 with one more rounding. All others have only the first part.
+let worst = 0, place = '', worstPushed = 0
 for (const v of EIGHT) {
 	const row = transformAcross(columns.map(column => column[v]))
 	for (const u of EIGHT) {
@@ -79,9 +81,11 @@ for (const v of EIGHT) {
 			assert(factor < 32768 && more >= 1)
 			// Of the two roundings, the last one is that of the level.
 			const all = error + step / 2 ** more / 2 + most * Math.abs(factor * whole / 2 ** (15 + more) - 1)
+			const pushed = all + error / 8 + 1 / scale / 2 + most / 8 * Math.abs(factor * whole / 2 ** (15 + more) - 1)
+			worstPushed = Math.max(worstPushed, pushed)
 			if (all > worst) [worst, place] = [all, `step ${step} of wave ${u} across and ${v} down`]
 		}
 	}
 }
-assert(tables.length === 128 && worst < 0.3, `a strength is up to half a step + ${worst} from its level`)
-console.log(`Strengths in JPEG files are up to half a step + ${worst.toFixed(4)} from the level (${place}). The largest number is ${Math.ceil(largest)}.`)
+assert(tables.length === 256 && worst < 0.3 && worstPushed < 0.3, `a strength is up to half a step + ${worst} from its level, and at edges ${worstPushed}`)
+console.log(`Strengths in JPEG files are up to half a step + ${worst.toFixed(4)} from the level (${place}). At edges, it's ${worstPushed.toFixed(4)}. The largest number is ${Math.ceil(largest)}.`)

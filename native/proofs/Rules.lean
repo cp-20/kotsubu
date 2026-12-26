@@ -486,7 +486,7 @@ def rowOfBlocks (outW : α) : α := 3 * ((outW + 15) / 8)
     bytes, and the five segments of a profile don't share theirs, see add_reversed(). -/
 def writeJpeg (outW outH bytes : α) : Stage α :=
   ⟨[⟨1, larger (frame outW outH + 64) (planes outW outH)⟩, ⟨1, num mostProfile⟩],
-   [⟨[⟨1, 1000⟩, ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩, -- the Writer, and strip: new_writer()
+   [⟨[⟨1, 1700⟩, ⟨1, 16 * (outW + 15)⟩, ⟨2, 8 * (outW + 15)⟩, -- the Writer, and strip: new_writer()
       ⟨1, 64 * (rowOfBlocks outW + 32)⟩,                    -- levels
       ⟨1, 128 * (rowOfBlocks outW + 32)⟩,                   -- large
       ⟨3, 8 * (rowOfBlocks outW + 1)⟩,                      -- masks

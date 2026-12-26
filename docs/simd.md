@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-556 functions of Kotsubu use SIMD instructions.
+566 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 392 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 130 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 398 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 134 | The same |
 | [Only copies](#only-copies) | 18 | The same |
 | [Only a choice](#only-a-choice) | 16 | A larger file, or more time |
 
@@ -35,7 +35,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [jpeg-pixels.h](../native/jpeg-pixels.h): `too_strong`, `samples`, `store_rows`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `finish_half`, `half_8`, `half_low`, `pass_8`, `transpose_8`, `passes_low`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_reduce`, `jpeg_row`, `jpeg_block`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
 | [jpeg-reader.c](../native/jpeg-reader.c): `running_sums`, `color_sums`, `store_fours`, `strength_of`, `inverse_row` | `jpeg_averages`, `jpeg_row`, `jpeg_strength`, `jpeg_strong` |
 | [jpeg-steps.h](../native/jpeg-steps.h): `entry_of`, `fill_steps`, `copy_steps` | `jpeg_filled`, `jpeg_steps` |
-| [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `transform_across`, `transpose`, `levels_of`, `find_levels`, `mark_large`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
+| [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `divided`, `transform_across`, `transpose`, `columns_of`, `levels_of`, `strengths_of`, `quarter_of`, `to_bytes`, `store_levels`, `find_levels`, `mark_large`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
@@ -78,7 +78,7 @@ which sanitizers can check.
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_one`, `lzw_special`, `lzw_repeat` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `lanes_tables`<br>[jpeg-steps.h](../native/jpeg-steps.h): `wide_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
-| [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
+| [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_edges`, `waves_back`, `values_behind`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
 | [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `weights_of`, `pairs_of`, `add_products`, `mean_of`, `mean_colors`, `store_clear_light`, `store_clear_colors`, `color_at`, `fill_means`, `seen_in_row`, `fill_touching`, `import_clear`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch |

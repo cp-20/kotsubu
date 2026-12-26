@@ -190,6 +190,11 @@ of the source or hidden RGB beneath zero alpha.
 VP8, and JPEG below Q90, store one color for 2 × 2 pixels, next to the brightness of
 each one. Pixels in a WebP file count for it by their opacity.
 
+The quality of a JPEG file has the meaning that libjpeg gave it, but the tables for
+its steps are our own. Small details that need many bits and are hardly seen can be
+missing below Q100. Next to white and black, a file can stand for samples a bit
+beyond these. Decoders show them as white and black, so that text has no shadows.
+
 A WebP file can name a background color for its animation. Kotsubu passes it on, but
 this is no promise: animations start with a transparent canvas, as in browsers,
 which ignore this color.

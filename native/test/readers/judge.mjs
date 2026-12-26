@@ -86,7 +86,8 @@ function reductions([w, h], [outW, outH], moving) {
 
 const whole = (n, unit) => Math.ceil(n / unit) * unit;
 
-// The planes for which the levels of a frame stand, also where it only keeps what is on the screen. A JPEG file has a `quality`.
+// The planes for which the levels of a frame stand, also where it only keeps what is on the screen. A JPEG file has a `quality`,
+// and a fourth plane: how far white and black samples are behind these.
 async function targets({ place: [left, top, w, h], lossy, quality, file }, screen) {
     if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
     const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h), own = quality ? undefined : (await shown(file))[0].pixels;
@@ -101,6 +102,7 @@ async function targets({ place: [left, top, w, h], lossy, quality, file }, scree
     // Colors have half the size, except in JPEG files with a high quality. A side has whole squares.
     const per = quality >= 90 ? 1 : 2, side = quality ? 8 : 16;
     const sizes = [[whole(w, side), whole(h, side)], ...Array(2).fill([whole(w, 8 * per) / per, whole(h, 8 * per) / per])];
+    if (quality) sizes.push(sizes[0]);
     let at = first;
     const all = list(sizes.map(([w, h]) => plane(Buffer.from(parts.HEAPU8.slice(at, at += w * h)), w, h)));
     [first, bgra, alpha].forEach(block => parts._free(block));

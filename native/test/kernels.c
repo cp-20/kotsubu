@@ -1200,16 +1200,20 @@ jpeg_white(uint8_t *pixels, int n)
 	put_on_white(pixels, n);
 }
 
-/* The levels of n blocks, and in `exact` what their bytes are made from */
+/* The levels of n blocks. In `exact` is what their bytes are made from, and behind that the
+ * first quotients, which decide what is left out. */
 PROVE uint32_t
 jpeg_levels(const uint8_t *samples, int stride, int n, const Division *d, int8_t *levels, uint64_t *masks, int16_t *means, int16_t *exact)
 {
 	const Blocks b = { .levels = levels, .masks = { masks, masks + n }, .means = means, .count = n };
 	for (int i = 0; i < n; i++) {
 		vec x[SIDE];
-		levels_of(x, samples + SIDE * i, stride, d);
+		levels_of(x, samples + SIDE * i, stride, d, NULL);
 		for (int j = 0; j < SIDE; j++)
 			wasm_v128_store(exact + SQUARE * i + SIDE * j, x[j]);
+		strengths_of(x, samples + SIDE * i, stride);
+		for (int j = 0; j < SIDE; j++)
+			wasm_v128_store(exact + SQUARE * (n + i) + SIDE * j, times(x[j], load_now(d->factor + SIDE * j)));
 	}
 	return find_levels(&b, 0, n, samples, stride, d);
 }

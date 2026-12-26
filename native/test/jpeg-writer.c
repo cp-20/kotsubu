@@ -200,10 +200,35 @@ hear(j_common_ptr c, int level)
 		give_up(c);
 }
 
-/* libjpeg's steps for a quality */
+/* Our tables with libjpeg's meaning of a quality. proofs/Spec/Lossy.lean has the same ones. */
 static void
 usual_steps(int quality, uint16_t steps[2][64])
 {
+	static const unsigned TABLES[2][2][64] = { {
+		{
+			14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
+			14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
+			21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
+			49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181,
+		}, {
+			12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
+			14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
+			36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
+			54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114,
+		},
+	}, {
+		{
+			16, 14, 13, 15, 20, 29, 39, 53, 14, 14, 16, 20, 24, 32, 37, 44,
+			14, 15, 18, 22, 30, 41, 53, 63, 15, 20, 22, 27, 35, 48, 58, 66,
+			19, 23, 30, 36, 43, 57, 66, 74, 25, 28, 41, 45, 53, 64, 75, 83,
+			39, 38, 55, 59, 66, 76, 85, 80, 55, 50, 72, 74, 81, 85, 81, 70,
+		}, {
+			21, 21, 24, 36, 62, 76, 93, 115, 21, 24, 29, 53, 73, 79, 91, 108,
+			24, 29, 46, 69, 82, 98, 119, 145, 36, 53, 69, 79, 91, 107, 128, 155,
+			62, 73, 82, 91, 103, 121, 142, 171, 76, 79, 98, 107, 121, 138, 162, 192,
+			93, 91, 119, 128, 142, 162, 187, 199, 115, 108, 145, 155, 171, 192, 199, 199,
+		},
+	} };
 	struct jpeg_error_mgr errors;
 	struct jpeg_compress_struct c;
 	c.err = jpeg_std_error(&errors);
@@ -211,14 +236,45 @@ usual_steps(int quality, uint16_t steps[2][64])
 	c.in_color_space = JCS_RGB;
 	c.input_components = 3;
 	jpeg_set_defaults(&c);
-	jpeg_set_quality(&c, quality, TRUE);
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 2; i++) {
+		jpeg_add_quant_table(&c, i, TABLES[quality >= 90][i], jpeg_quality_scaling(quality), TRUE);
 		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
+	}
 	jpeg_destroy_compress(&c);
 }
 
+/* White and black samples can go behind these. Which values did the writer take? See jpeg-behind.h. */
+void jpeg_behind(const uint8_t *samples, int quality, int8_t *behind);
+static long pushed_blocks, dropped_levels;
+
+/* The strengths for which the levels of this block stand */
+static void
+wanted_strengths(const Plane *p, int left, int top, int bright, int quality, double *out)
+{
+	transform(p, left, top, out);
+	uint8_t samples[64];
+	int8_t behind[64];
+	int edges = 0;
+	for (int i = 0; i < 64; i++) {
+		samples[i] = p->samples[(top + i / 8) * p->w + left + i % 8];
+		edges += samples[i] == 0 || samples[i] == 255;
+	}
+	if (!bright || !edges)
+		return;
+	jpeg_behind(samples, quality, behind);
+	int other[64], any = 0;
+	for (int i = 0; i < 64; i++) {
+		any |= behind[i];
+		if (behind[i] && !(samples[i] == 255 ? behind[i] > 0 && behind[i] <= 15 : samples[i] == 0 && behind[i] < 0 && behind[i] >= -15))
+			fail("a sample behind white or black");
+		other[i] = samples[i] + behind[i];
+	}
+	pushed_blocks += any != 0;
+	transform(&(Plane) { 8, 8, other }, 0, 0, out);
+}
+
 static const char *
-check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, Error *e)
+check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, int quality, Error *e)
 {
 	const jpeg_component_info *const info = &c->comp_info[i];
 	if (memcmp(info->quant_table->quantval, steps, 64 * sizeof(*steps)))
@@ -227,14 +283,25 @@ check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i,
 		const JBLOCKROW row = c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0];
 		for (int x = 0; x < (int) info->width_in_blocks; x++) {
 			double exact[64];
-			transform(p, 8 * x, 8 * y, exact);
+			wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact);
 			for (int k = 0; k < 64; k++) {
 				const double off = fabs(exact[k] - row[x][k] * steps[k]) - steps[k] / 2.;
+				/* Weak levels can be left out, but not the mean, and nothing with steps of 1 and 2. */
+				if (k && !row[x][k] && steps[k] >= 3 && off > 0) {
+					dropped_levels++;
+					if (off > steps[k] / 4. + 0.3)
+						return "a level that is left out";
+					continue;
+				}
 				large_levels += abs(row[x][k]) > 127;
 				if (k ? abs(row[x][k]) > 1023 : row[x][k] < -1024 || row[x][k] > 1023)
 					return "a level";
-				if (off > 0 && add_error(e, off) > 0.3)
-					return "a level";
+				if (off > 0 && add_error(e, off) > 0.3) {
+					static char text[120];
+					snprintf(text, sizeof(text), "level %d of component %d, block %d|%d, place %d: the strength is %.4f, the step %d",
+						row[x][k], i, x, y, k, exact[k], steps[k]);
+					return text;
+				}
 			}
 		}
 	}
@@ -290,7 +357,7 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		usual_steps(s->quality, steps);
 		for (int i = 0; i < 3 && !wrong; i++) {
 			planes[i] = make_plane(s, source, i);
-			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], &strengths[s->quality >= 90]);
+			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);
 	}
@@ -398,6 +465,7 @@ main(int argc, char **argv)
 	printf("%ld pictures with %ld levels of more than 7 bits. Samples are up to %.3f from the exact ones, and colors with half the size %.3f.\n",
 		pictures, large_levels, samples[0].most, samples[1].most);
 	printf("Strengths are up to half a step + %.4f from the level, and + %.4f from quality 90 on.\n", strengths[0].most, strengths[1].most);
+	printf("%ld levels are left out, and %ld blocks have samples behind white or black.\n", dropped_levels, pushed_blocks);
 	if (samples[0].most > 0.52 || samples[1].most > 1.02)
 		fail("the samples aren't exact enough");
 	return finish();

@@ -1132,9 +1132,10 @@ proof("MAKE_JPEG", [1, 2, 3, 4, 5, 8, 9, 17].map(n => [n]), function* jpeg_white
 const ZIGZAG = range(0, 15).flatMap(sum => range(0, 8).map(i => sum % 2 ? [sum - i, i] : [i, sum - i]).filter(at => at.every(x => 0 <= x && x < 8)));
 const WAVE_STEPS = { finest: () => 1, coarsest: () => 255, mixed: (u, v) => 2 + 3 * u + 5 * v };
 
-// T.81, A.3.3 and A.3.4: the strengths of 64 waves, divided by their steps. A bit in a mask says whether a level is at least
-// 1 or 2, and another one that one is large. The division has two factors for each of them, whose product is the nearest one
-// that 16 bits allow. The code writes how large its waves are, times 32.
+// T.81, A.3.3 and A.3.4: the strengths of 64 waves, divided by their steps. The division has two factors for each of them,
+// whose product is the nearest one that 16 bits allow. The code writes how large its waves are, times 32. The first quotients
+// decide which levels are left out: small ones, and those that aren't much larger and have only such small ones near them. A bit
+// in a mask says whether a level stays or is at least 2, and another one that one is large.
 proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]], function* jpeg_levels(execute, n, steps) {
     const stride = 24, across = [32, 33.6683264, 24.4917396714, 33.6683264, 32, 33.6683264, 24.4917396714, 33.6683264];
     const down = [1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 1.0814397330, 0.7653668647, 1.0195911582];
@@ -1142,18 +1143,27 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]],
     const waves = many(8, k => many(8, i => wave(k, i)));
     const prepare = m => {
         m.samples = many(n, i => many(8, y => samples(m, `s${i}_${y}_`, IN + 8 * i + stride * y, 8)));
-        const sizes = places.map(([u, v]) => across[u] * down[v] * WAVE_STEPS[steps](u, v)), more = sizes.map(size => Math.min(Math.floor(Math.log2(Math.floor(32767.5 / 32768 * size))), 14));
-        m.write(ABOVE, [...sizes.map((size, i) => Math.round(32768 * 2 ** more[i] / size)), ...more.map(k => 32768 >> k)], 16);
+        const sizes = places.map(([u, v]) => across[u] * down[v] * WAVE_STEPS[steps](u, v));
+        m.more = sizes.map(size => Math.min(Math.floor(Math.log2(Math.floor(32767.5 / 32768 * size))), 14));
+        const smallest = more => places.map(([u, v], i) => Math.floor((WAVE_STEPS[steps](u, v) < 3 ? 0.5 : 0.5 + 0.1 * (u + v) / 14 + more) * 2 ** m.more[i]));
+        m.none = smallest(0);
+        m.weak = smallest(0.12);
+        m.write(ABOVE, [...sizes.map((size, i) => Math.round(32768 * 2 ** m.more[i] / size)), ...m.more.map(k => 32768 >> k), ...m.none, ...m.weak], 16);
         return [IN, stride, n, ABOVE, OUT, MORE, MORE + 0x100, LAST];
     };
     for (const m of execute(prepare)) {
         const large = [];
         for (let i = 0; i < n; i++) {
             const strengths = m.read(LAST + 128 * i, 64, 16), levels = m.read(OUT + 64 * i, 64), [mean] = m.read(MORE + 0x100 + 2 * i, 1, 16);
+            const first = m.read(LAST + 128 * (n + i), 64, 16), some = [], strong = [];
             for (const [k, [u, v]] of ZIGZAG.entries()) {
                 const step = WAVE_STEPS[steps](u, v), all = places.map(([x, y]) => [waves[u][x].mul(waves[v][y]).div(step), whole(m.samples[i][y][x])]);
                 const exact = new Real(all, k ? 0 : Fraction.of(-1024, step));
-                yield new Near(strengths[8 * u + v], exact, 0.7493, { low: -32768, high: 32767 });
+                const place = 8 * u + v, times = 2 ** m.more[place], size = magnitude(signed(first[place]));
+                yield new Near(strengths[place], exact, 0.7493, { low: -32768, high: 32767 });
+                yield new Near(first[place], new Real(all.map(([share, x]) => [share.mul(times), x]), k ? 0 : Fraction.of(-1024 * times, step)), Math.min(0.2493 * times, 10), { low: -32768, high: 32767 });
+                some.push(k ? size.gt(m.none[place]) : BoolVal(false));
+                strong.push(size.gt(m.weak[place]));
                 yield k ? new Near(levels[k], exact, 0.7493, { low: -128, high: 127 }) : new Near(mean, exact, 0.7493, { low: -32768, high: 32767 });
             }
             yield [levels[0], 0];
@@ -1162,10 +1172,14 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]],
                 yield [level, level]; // What follows is only about these.
                 sizes.push(If(level.lt(0), signed(level).neg(), signed(level)));
             }
-            for (const at of [0, 1]) {
+            const near = k => Or([-2, -1, 1, 2].filter(by => k + by in some).map(by => some[k + by]));
+            const stays = some.map((x, k) => And(x, Or(strong[k], near(k))));
+            for (const [at, all] of [stays, sizes.map(size => size.gt(1))].entries()) {
                 const [mask] = m.read(MORE + 8 * (n * at + i), 1, 64);
-                yield* sizes.map((size, k) => [Extract(k, k, mask), If(size.gt(at), BitVecVal(1, 1), 0)]);
+                yield* all.map((x, k) => [Extract(k, k, mask), If(x, BitVecVal(1, 1), 0)]);
             }
+            // A file has no code for a level of 0.
+            for (const [k, x] of stays.entries()) if (k) yield Implies(x, sizes[k].gt(0));
             large.push(Or(sizes.map(size => size.ge(124))));
         }
         yield [m.returned, Sum(large.map((x, i) => oneIf(x).shl(n - 1 - i)))];

@@ -131,6 +131,22 @@ put_axis(Evidence *b, Lanczos axis)
 	free(table);
 }
 
+/* From judge-jpeg.c */
+void plane_behind(const uint8_t *plane, int stride, int across, int down, int quality, uint8_t *behind);
+
+/* How far a JPEG file goes behind white and black, as one more plane */
+static void
+put_behind(Evidence *b, const uint8_t *planes, int w, int h, int quality)
+{
+	const int across = (w + 7) & ~7, down = (h + 7) & ~7;
+	uint8_t *const behind = malloc((size_t) across * down);
+	plane_behind(planes, (w + 15) & ~15, across, down, quality, behind);
+	put_number(b, across);
+	put_number(b, down);
+	put(b, behind, (size_t) across * down);
+	free(behind);
+}
+
 /* Everything between a file and a result of this size: how many samples there are, all of them, the pixels, the
  * weights, and the smaller picture. The first number says whether these are planes. Then the planes for which the
  * levels of the result stand follow, because they are the same, but not if it is `exact` and has none. Returns NULL
@@ -168,9 +184,11 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 		put_number(&b, 1);
 		put_planes(&b, img.planes, w, h, img.whole_colors, 1, 1);
 		put_number(&b, 1);
-		put_number(&b, exact ? 0 : 3);
+		put_number(&b, exact ? 0 : target == WEBP_OUT ? 3 : 4);
 		if (!exact)
 			put_planes(&b, img.planes, w, h, img.whole_colors, target == WEBP_OUT ? 16 : 8, 8);
+		if (!exact && target != WEBP_OUT)
+			put_behind(&b, img.planes, w, h, quality);
 	}
 	else {
 		put_number(&b, 1);

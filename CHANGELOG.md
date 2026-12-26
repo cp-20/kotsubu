@@ -9,6 +9,9 @@
 - Lossy animations no longer store changes that nobody sees at their quality,
   such as the noise of a recorded screen. Half of the recordings get 4 % smaller
   or more, those with noise up to 50 %.
+- JPEG files are smaller at the same quality by SSIMULACRA2: photos, screenshots
+  and drawings need 6 to 8 % fewer bytes at a width of 360 pixels, and 6 to 10 % at
+  1000. Text and lines on white have less noise around them.
 - Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
   results.
 

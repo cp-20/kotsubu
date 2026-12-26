@@ -35,7 +35,7 @@ const tested = {
     'jpeg-steps.h': 'wide_steps',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'keep_large find_groups list_groups list_low_levels list_own find_kinds add_reversed',
+    'jpeg-writer.c': 'keep_large find_edges waves_back values_behind push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',

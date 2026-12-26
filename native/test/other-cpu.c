@@ -45,3 +45,9 @@ other_dot(v128_t a, v128_t b)
 #define jpeg_write other_jpeg_write
 #define jpeg_write_planes other_jpeg_write_planes
 #include "../jpeg-writer.c"
+#include "jpeg-behind.h"
+void
+jpeg_behind(const uint8_t *samples, int quality, int8_t *behind)
+{
+	block_behind(samples, SIDE, quality, behind);
+}

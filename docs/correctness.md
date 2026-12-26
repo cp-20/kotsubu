@@ -53,8 +53,10 @@ times, and the color profile. For its pixels:
 - **Lossless formats** have exactly these pixels.
 - **Lossy formats** have levels, and each of them has to be the right one for
   the pixels, the quality and the place in the file. So the definition doesn't
-  only say how far a pixel may be off. It leaves no more freedom than the
-  rounding of a level needs.
+  only say how far a pixel may be off. It limits the error of each wave to a
+  part of its step. Encoders can use this freedom to leave out small levels. In
+  JPEG files, white and black samples can also be a bit whiter and blacker,
+  because decoders show no difference.
 - **Lossy animations** may keep what is on the screen where nobody sees the
   difference to the new picture. The limits are parts of the step that belongs to
   the quality, and they are much tighter for the mean of a few pixels than for

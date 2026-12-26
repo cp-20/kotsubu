@@ -315,9 +315,12 @@ static const double DOWN[8] = { 1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 
 #define ORDER_3 23, 31, 38, 45, 52, 59, 60, 53, 46, 39, 47, 54, 61, 62, 55, 63
 static const uint8_t PLACE[SQUARE] = { ORDER_0, ORDER_1, ORDER_2, ORDER_3 };
 
-/* Division by the steps: level = (strength * factor >> 15) * shift >> 15, both rounded */
+/* Division by the steps: level = (strength * factor >> 15) * shift >> 15, both rounded.
+ * The first quotient is 32768 / shift times as large as the level. Up to `none`, the
+ * level is left out, and up to `weak` if no other one is near it. */
 typedef struct {
-	int16_t factor[SQUARE], shift[SQUARE];
+	int16_t factor[SQUARE], shift[SQUARE], none[SQUARE], weak[SQUARE];
+	int16_t eight[SQUARE];         /* times the step */
 } Division;
 
 /* The steps are in rows, those of the division in the order of the transform. */
@@ -337,6 +340,14 @@ PROMISE(
 		const int more = smaller(bit_length((unsigned) (32767.5 / 32768 * whole) | 1) - 1, 14);
 		d->factor[i] = (int16_t) lrint(32768. * (1 << more) / whole);
 		d->shift[i] = (int16_t) (32768 >> more);
+		/* Fine waves need the most bits, and nobody sees them. Steps of 1 and 2 are for
+		 * pictures which should lose nothing. */
+		d->eight[i] = 8 * steps[i % 8 * 8 + i / 8];
+		const int fine = steps[i % 8 * 8 + i / 8] < 3;
+		const double least = fine ? 0.5 : 0.5 + 0.1 * (i / 8 + i % 8) / 14;
+		/* More than a half never becomes 0, so each level that isn't left out has a code. */
+		d->none[i] = (int16_t) (least * (1 << more));
+		d->weak[i] = (int16_t) ((fine ? least : least + 0.12) * (1 << more));
 	}
 }
 
@@ -386,12 +397,26 @@ transform_down(vec *x)
 	IN_ORDER(x[5]);
 }
 
-/* A strength divided by its step */
-#define DIVIDED(v, d, j) times(times(v, load_now((d)->factor + SIDE * (j))), load_now((d)->shift + SIDE * (j)))
+/* A strength divided by its step. In `kept`: 0 for a
+ * level that is left out, -1 for a weak one, and -2 for all others */
+INLINE vec
+divided(vec v, const Division *d, int j, vec *kept)
+{
+	v = times(v, load_now(d->factor + SIDE * j));
+	IN_ORDER(v);
+	if (kept) {
+		const vec size = wasm_i16x8_abs(v);
+		kept[j] = wasm_i16x8_add(wasm_i16x8_gt(size, load_now(d->none + SIDE * j)), wasm_i16x8_gt(size, load_now(d->weak + SIDE * j)));
+		IN_ORDER(kept[j]);
+	}
+	return times(v, load_now(d->shift + SIDE * j));
+}
+#define DIVIDED(v, d, j) (divides ? divided(v, d, j, kept) : (v))
 
-/* The same across, after a transposition, and the division by the steps */
+/* The same across, after a transposition, and the division by the steps. Without that,
+ * the results are strengths. */
 INLINE void
-transform_across(vec *x, const Division *d)
+transform_across(vec *x, int divides, const Division *d, vec *kept)
 {
 	const vec quarter = SAME16(8192);
 	const vec s0 = times(wasm_i16x8_add(x[0], x[7]), quarter), s1 = times(wasm_i16x8_add(x[1], x[6]), quarter);
@@ -475,16 +500,29 @@ transpose(vec *v)
 	}
 }
 
-/* The levels of a block with 16 bits: x[wave across][wave down] */
 INLINE void
-levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
+columns_of(vec *x, const uint8_t *samples, size_t stride)
 {
 #pragma clang loop unroll(full)
 	for (int j = 0; j < SIDE; j++)
 		x[j] = wasm_u16x8_load8x8(samples + stride * j);
 	transform_down(x);
 	transpose(x);
-	transform_across(x, d);
+}
+
+/* The levels of a block with 16 bits: x[wave across][wave down] */
+INLINE void
+levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d, vec *kept)
+{
+	columns_of(x, samples, stride);
+	transform_across(x, 1, d, kept);
+}
+
+INLINE void
+strengths_of(vec *x, const uint8_t *samples, size_t stride)
+{
+	columns_of(x, samples, stride);
+	transform_across(x, 0, NULL, NULL);
 }
 
 /* The levels which come from one of four vectors, with 16 places each. The first
@@ -495,22 +533,63 @@ levels_of(vec *x, const uint8_t *samples, size_t stride, const Division *d)
 	FROM(v, i), FROM(v, j), FROM(v, k), FROM(v, l), FROM(v, m), FROM(v, n), FROM(v, o), FROM(v, p))
 #define ALL_PLACES(v, ...) PLACES(v, __VA_ARGS__)
 #define PART(v, order) pick(by_place[v], ALL_PLACES(v, order))
+#define IN_ORDER_OF_FILE(j) ( \
+	(j) == 0 ? wasm_v128_or(wasm_v128_or(PART(0, ORDER_0), PART(1, ORDER_0)), PART(2, ORDER_0)) : \
+	(j) == 1 ? wasm_v128_or(wasm_v128_or(PART(0, ORDER_1), PART(1, ORDER_1)), wasm_v128_or(PART(2, ORDER_1), PART(3, ORDER_1))) : \
+	(j) == 2 ? wasm_v128_or(wasm_v128_or(PART(0, ORDER_2), PART(1, ORDER_2)), wasm_v128_or(PART(2, ORDER_2), PART(3, ORDER_2))) : \
+	wasm_v128_or(wasm_v128_or(PART(1, ORDER_3), PART(2, ORDER_3)), PART(3, ORDER_3)))
 
-/* Store a quarter of the levels, and note which ones are at least 1 and 2. */
-#define STORE_PART(j, sorted) do { \
-	vec part = sorted; \
-	IN_ORDER(part); \
-	wasm_v128_store(levels + 16 * (j), part); \
-	part = wasm_i8x16_abs(part); \
-	most = wasm_u8x16_max(most, part); \
-	IN_ORDER(most); \
-	one[(j) / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, to_one)) << 16 * ((j) & 1); \
-	two[(j) / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, to_two)) << 16 * ((j) & 1); \
-} while (0)
+/* A quarter of what is in four vectors by place */
+INLINE vec
+quarter_of(const vec *by_place, int j)
+{
+	return IN_ORDER_OF_FILE(j);
+}
+
+INLINE void
+to_bytes(vec *out, const vec *x)
+{
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 4; i++) {
+		out[i] = wasm_i8x16_narrow_i16x8(x[2 * i], x[2 * i + 1]);
+		IN_ORDER(out[i]);
+	}
+}
+
+/* Store the levels of a block, and note which ones are at least 1 and 2. Those that are
+ * left out stay among the levels, but nobody looks at them. Returns the largest ones. */
+INLINE vec
+store_levels(int8_t *levels, uint64_t *ones, uint64_t *twos, const vec *x, const vec *kept)
+{
+	vec most = wasm_i64x2_const_splat(0), by_place[4], kept_by_place[4];
+	uint32_t some[2] = { 0 }, strong[2] = { 0 }, two[2] = { 0 };
+	to_bytes(by_place, x);
+	to_bytes(kept_by_place, kept);
+	const vec to_two = SAME8(126), next = SAME8(1);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < 4; j++) {
+		vec part = quarter_of(by_place, j);
+		IN_ORDER(part);
+		wasm_v128_store(levels + 16 * j, part);
+		part = wasm_i8x16_abs(part);
+		most = wasm_u8x16_max(most, part);
+		IN_ORDER(most);
+		two[j / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, to_two)) << 16 * (j & 1);
+		part = quarter_of(kept_by_place, j);
+		IN_ORDER(part);
+		some[j / 2] |= (uint32_t) wasm_i8x16_bitmask(part) << 16 * (j & 1);
+		strong[j / 2] |= (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_add(part, next)) << 16 * (j & 1);
+	}
+	/* A weak level needs the most bits if it stands alone between zeros. */
+	const uint64_t all = some[0] | (uint64_t) some[1] << 32, fine = strong[0] | (uint64_t) strong[1] << 32;
+	*ones = all & (fine | all << 1 | all >> 1 | all << 2 | all >> 2);
+	*twos = two[0] | (uint64_t) two[1] << 32;
+	return most;
+}
 
 /* The levels of n blocks, at most 32. Returns a bit for each block with a large
  * one, that of the last block is the lowest. */
-/* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 */
+/* Proof: any-loads; unwind columns_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 to_bytes.0:5 store_levels.0:5 */
 STEP uint32_t
 find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
@@ -544,25 +623,10 @@ PROMISE(
 		AGAIN(ones);
 		AGAIN(twos);
 		AGAIN(means);
-		vec x[SIDE], most = wasm_i64x2_const_splat(0);
-		uint32_t one[2] = { 0 }, two[2] = { 0 };
-		levels_of(x, samples, stride, d);
+		vec x[SIDE], kept[SIDE];
+		levels_of(x, samples, stride, d, kept);
 		wasm_v128_store16_lane(means, x[0], 0);
-		vec by_place[4] = {
-			wasm_i8x16_narrow_i16x8(x[0], x[1]), wasm_i8x16_narrow_i16x8(x[2], x[3]),
-			wasm_i8x16_narrow_i16x8(x[4], x[5]), wasm_i8x16_narrow_i16x8(x[6], x[7]),
-		};
-		IN_ORDER(by_place[0]);
-		IN_ORDER(by_place[1]);
-		IN_ORDER(by_place[2]);
-		IN_ORDER(by_place[3]);
-		const vec to_one = SAME8(127), to_two = SAME8(126);
-		STORE_PART(0, wasm_v128_or(wasm_v128_or(PART(0, ORDER_0), PART(1, ORDER_0)), PART(2, ORDER_0)));
-		STORE_PART(1, wasm_v128_or(wasm_v128_or(PART(0, ORDER_1), PART(1, ORDER_1)), wasm_v128_or(PART(2, ORDER_1), PART(3, ORDER_1))));
-		STORE_PART(2, wasm_v128_or(wasm_v128_or(PART(0, ORDER_2), PART(1, ORDER_2)), wasm_v128_or(PART(2, ORDER_2), PART(3, ORDER_2))));
-		STORE_PART(3, wasm_v128_or(wasm_v128_or(PART(1, ORDER_3), PART(2, ORDER_3)), PART(3, ORDER_3)));
-		*ones = one[0] | (uint64_t) one[1] << 32;
-		*twos = two[0] | (uint64_t) two[1] << 32;
+		const vec most = store_levels(levels, ones, twos, x, kept);
 		const uint32_t found = wasm_i8x16_bitmask(wasm_i8x16_add(most, SAME8(128 - LARGE)));
 		large = 2 * large + ((found + 0xffff) >> 16);
 	}
@@ -589,7 +653,7 @@ PROMISE(
 
 /* Levels with more than 7 bits lost some of them on their way to bytes. Find
  * them again. */
-/* Proof: any-loads; unwind levels_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 keep_large.0:9 keep_large.1:5 */
+/* Proof: any-loads; unwind columns_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 keep_large.0:9 keep_large.1:5 */
 STEP void
 keep_large(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
@@ -601,11 +665,149 @@ PROMISE(
 	int8_t *const levels = b->levels + SQUARE * i;
 	int16_t *const exact = b->large + SQUARE * i;
 	vec x[SIDE];
-	levels_of(x, samples, stride, d);
+	levels_of(x, samples, stride, d, NULL);
 	for (int j = 0; j < SIDE; j++)
 		wasm_v128_store(exact + SIDE * j, x[j]);
 	for (int from = 0; from < SQUARE; from += 16)
 		mark_large(levels, exact, from);
+}
+
+/* ---- Whiter than white ----
+ *
+ * Decoders turn samples above 255 into 255, and those below 0 into 0. So where a
+ * picture is white or black, all values behind that are right, too. Text on white
+ * paper needs fewer and smaller levels with them: its waves don't have to end at the
+ * paper. The best values are what the levels stand for already. */
+enum { BEHIND = 15 };              /* the most that a sample goes behind white or black */
+
+/* Which of these blocks have white or black next to something else? The bit of the last
+ * one is the lowest. There are samples for an even number of them. */
+/* Proof: any-loads; unwind find_edges.0:9 */
+STEP uint32_t
+find_edges(const uint8_t *samples, size_t stride, int n)
+PROMISE(
+	needs(n >= 1 && n <= CHUNK && stride <= MOST_SIDE && object(samples, 7 * stride + SIDE * ((n + 1) & ~1)))
+	writes()
+	gives(returned >> (n - 1) <= 1)
+)
+{
+	const vec white = wasm_i8x16_const_splat(-1), black = wasm_i8x16_const_splat(0);
+	uint32_t edges = 0;
+	for (int i = 0; i < n; i += 2)
+	LOOP(writes(i, edges) keeps(i >= 0 && i % 2 == 0 && i <= n + 1 && (i < 32 ? edges >> i == 0 : 1)) lessens(n + 1 - i))
+	{
+		vec most = wasm_v128_load(samples + SIDE * i), least = most;
+#pragma clang loop unroll(full)
+		for (int j = 1; j < SIDE; j++) {
+			const vec row = wasm_v128_load(samples + SIDE * i + stride * j);
+			most = wasm_u8x16_max(most, row);
+			least = wasm_u8x16_min(least, row);
+		}
+		/* A half of it is all ones if each column has such a sample, and 0 if none has one. */
+		const vec some_white = wasm_i8x16_eq(most, white), all_white = wasm_i8x16_eq(least, white);
+		const vec some_black = wasm_i8x16_eq(least, black), all_black = wasm_i8x16_eq(most, black);
+		const vec none = wasm_i64x2_const_splat(0), all = wasm_i64x2_const_splat(-1);
+		const vec at_white = wasm_v128_or(wasm_i64x2_eq(some_white, none), wasm_i64x2_eq(all_white, all));
+		const vec at_black = wasm_v128_or(wasm_i64x2_eq(some_black, none), wasm_i64x2_eq(all_black, all));
+		edges |= (uint32_t) (~wasm_i64x2_bitmask(wasm_v128_and(at_white, at_black)) & 3) << i;
+	}
+	/* Reverse them. What is behind the last block goes away. */
+	edges = (edges >> 1 & 0x55555555) | (edges & 0x55555555) << 1;
+	edges = (edges >> 2 & 0x33333333) | (edges & 0x33333333) << 2;
+	edges = (edges >> 4 & 0x0f0f0f0f) | (edges & 0x0f0f0f0f) << 4;
+	return __builtin_bswap32(edges) >> (CHUNK - n);
+}
+
+/* Waves back to values, for all columns: cos(k * pi / 16) / 2, times 2^15. This doesn't
+ * have to be precise, and also not right for large values, see values_behind(). */
+INLINE void
+waves_back(vec *v)
+{
+	const vec c4 = SAME16(11585), c2 = SAME16(15137), c6 = SAME16(6270);
+	const vec c1 = SAME16(16069), c3 = SAME16(13623), c5 = SAME16(9102), c7 = SAME16(3196);
+	const vec a = times(wasm_i16x8_add(v[0], v[4]), c4), b = times(wasm_i16x8_sub(v[0], v[4]), c4);
+	const vec c = wasm_i16x8_add(times(v[2], c2), times(v[6], c6)), d = wasm_i16x8_sub(times(v[2], c6), times(v[6], c2));
+	const vec e[4] = { wasm_i16x8_add(a, c), wasm_i16x8_add(b, d), wasm_i16x8_sub(b, d), wasm_i16x8_sub(a, c) };
+	const vec o[4] = {
+		wasm_i16x8_add(wasm_i16x8_add(times(v[1], c1), times(v[3], c3)), wasm_i16x8_add(times(v[5], c5), times(v[7], c7))),
+		wasm_i16x8_sub(wasm_i16x8_sub(times(v[1], c3), times(v[3], c7)), wasm_i16x8_add(times(v[5], c1), times(v[7], c5))),
+		wasm_i16x8_add(wasm_i16x8_sub(times(v[1], c5), times(v[3], c1)), wasm_i16x8_add(times(v[5], c7), times(v[7], c3))),
+		wasm_i16x8_add(wasm_i16x8_sub(times(v[1], c7), times(v[3], c5)), wasm_i16x8_sub(times(v[5], c3), times(v[7], c1))),
+	};
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 4; i++) {
+		v[i] = wasm_i16x8_add(e[i], o[i]);
+		v[7 - i] = wasm_i16x8_sub(e[i], o[i]);
+	}
+}
+
+/* How far white and black samples go behind these if they become what the first levels stand
+ * for: 0 to BEHIND for white, 0 to -BEHIND for black, and 0 for all others. Each of these
+ * values is right, so it doesn't matter how precise they are. Returns whether there are others
+ * than 0. */
+INLINE int
+values_behind(vec *x, const vec *strengths, const uint8_t *samples, size_t stride, const Division *d)
+{
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_i16x8_mul(divided(strengths[j], d, j, NULL), load_now(d->eight + SIDE * j));
+	waves_back(x);
+	transpose(x);
+	waves_back(x);
+	vec any = wasm_i64x2_const_splat(0);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++) {
+		const vec now = wasm_u16x8_load8x8(samples + stride * j), value = wasm_i16x8_shr(x[j], 3), none = wasm_i64x2_const_splat(0);
+		const vec above = wasm_i16x8_min(wasm_i16x8_max(wasm_i16x8_sub(value, SAME16(127)), none), SAME16(BEHIND));
+		const vec below = wasm_i16x8_max(wasm_i16x8_min(wasm_i16x8_add(value, SAME16(128)), none), SAME16(-BEHIND));
+		x[j] = wasm_v128_or(wasm_v128_and(above, wasm_i16x8_eq(now, SAME16(255))), wasm_v128_and(below, wasm_i16x8_eq(now, none)));
+		any = wasm_v128_or(any, x[j]);
+	}
+	return wasm_v128_any_true(any);
+}
+
+/* Find new levels for a block with an edge. */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 push_behind.0:9 push_behind.1:9 values_behind.0:9 values_behind.1:9 waves_back.0:5 to_bytes.0:5 store_levels.0:5 columns_of.0:9 */
+STEP void
+push_behind(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && i >= 0 && i < b->count && stride <= MOST_SIDE)
+	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && object(samples, 7 * stride + SIDE) && object(d, sizeof(Division)))
+	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
+)
+{
+	/* Without any wave, there is nothing that could end at an edge. */
+	if (!b->masks[0][i])
+		return;
+	vec strengths[SIDE], x[SIDE], kept[SIDE];
+	strengths_of(strengths, samples, stride);
+	if (!values_behind(x, strengths, samples, stride, d))
+		return;
+	/* The strengths of a sum are the sums of the strengths. This part has no middle. Eight
+	 * times these values fit where samples do, so most of the rounding goes away. */
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_i16x8_shl(x[j], 3);
+	transform_down(x);
+	x[0] = wasm_i16x8_add(x[0], SAME16(16384));
+	transpose(x);
+	transform_across(x, 0, NULL, NULL);
+	vec most = wasm_i64x2_const_splat(0), lost = most;
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++) {
+		x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 3);
+		const vec sum = wasm_i16x8_add_sat(strengths[j], x[j]);
+		lost = wasm_v128_or(lost, wasm_v128_xor(sum, wasm_i16x8_add(strengths[j], x[j])));
+		x[j] = divided(sum, d, j, kept);
+		most = wasm_i16x8_max(most, wasm_i16x8_abs(j ? x[j] : wasm_i16x8_replace_lane(x[j], 0, 0)));
+	}
+	/* The first levels stay if a new one needs more bits, or if a strength doesn't fit any more.
+	 * That is so for the mean of a block that is nearly black. The mean has its own place, so it
+	 * may be large. */
+	if (wasm_v128_any_true(wasm_v128_or(lost, wasm_i16x8_gt(most, SAME16(LARGE - 1)))))
+		return;
+	wasm_v128_store16_lane(b->means + i, x[0], 0);
+	store_levels(b->levels + SQUARE * i, b->masks[0] + i, b->masks[1] + i, x, kept);
 }
 
 /* A bit for each of 64 bytes which is at least 128 after this addition */
@@ -2366,13 +2568,32 @@ PROMISE(
 	return ESCAPE_END(!w->count || ESCAPE_LAST(w->out, &last, 1));
 }
 
-/* T.81, tables K.1 and K.2, in rows */
-static const uint8_t TABLES[2][SQUARE] = { {
-	16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
-	18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+/* The steps of quality 50, in rows: for brightness and for colors, first those below
+ * WHOLE_COLORS and then those from there on. The format leaves them to the writer. */
+static const uint8_t TABLES[2][2][SQUARE] = { {
+	{
+		14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
+		14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
+		21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
+		49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181,
+	}, {
+		12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
+		14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
+		36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
+		54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114,
+	},
 }, {
-	17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
-	99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+	{
+		16, 14, 13, 15, 20, 29, 39, 53, 14, 14, 16, 20, 24, 32, 37, 44,
+		14, 15, 18, 22, 30, 41, 53, 63, 15, 20, 22, 27, 35, 48, 58, 66,
+		19, 23, 30, 36, 43, 57, 66, 74, 25, 28, 41, 45, 53, 64, 75, 83,
+		39, 38, 55, 59, 66, 76, 85, 80, 55, 50, 72, 74, 81, 85, 81, 70,
+	}, {
+		21, 21, 24, 36, 62, 76, 93, 115, 21, 24, 29, 53, 73, 79, 91, 108,
+		24, 29, 46, 69, 82, 98, 119, 145, 36, 53, 69, 79, 91, 107, 128, 155,
+		62, 73, 82, 91, 103, 121, 142, 171, 76, 79, 98, 107, 121, 138, 162, 192,
+		93, 91, 119, 128, 142, 162, 187, 199, 115, 108, 145, 155, 171, 192, 199, 199,
+	},
 } };
 
 /* libjpeg's meaning of a quality, which most programs share. Baseline files
@@ -2391,6 +2612,22 @@ PROMISE(
 		const int step = (table[i] * percent + 50) / 100;
 		steps[i] = step < 1 ? 1 : step > 255 ? 255 : step;
 	}
+}
+
+/* Can white and black samples go behind these? With steps of 1, levels could have more
+ * bits then than baseline files allow. */
+static int
+are_coarse(const uint8_t *steps)
+PROMISE(
+	needs(object(steps, SQUARE))
+	writes()
+)
+{
+	int coarse = 1;
+	for (int i = 0; i < SQUARE; i++)
+	COUNTS(i, SQUARE, coarse)
+		coarse &= steps[i] > 1;
+	return coarse;
 }
 
 /* What a segment has in front of its data */
@@ -2572,6 +2809,7 @@ typedef struct {
 	int across, down;              /* blocks of brightness with a part of the picture */
 	uint8_t steps[2][SQUARE];
 	Division division[2];
+	int behind;                    /* can samples go behind white and black? */
 	uint8_t *strip[COMPONENTS];    /* the samples of a row of MCUs, if they come from pixels */
 	size_t start[COMPONENTS];      /* the components in the planes */
 	size_t stride[COMPONENTS];     /* of samples */
@@ -2737,13 +2975,14 @@ PROMISE(
 	}
 }
 
-/* The levels of a row of n blocks */
+/* The levels of a row of n blocks. If some may go behind white and black, there are samples
+ * for an even number of them. */
 static void
-row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
+row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d, int behind)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && n >= 1 && n <= MOST_SIDE / SIDE && from >= 0 && from <= b->count - n && stride <= MOST_SIDE)
 	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && LARGE_ONES(b))
-	needs(object(samples, 7 * stride + SIDE * n) && object(d, sizeof(Division)))
+	needs(object(samples, 7 * stride + SIDE * (behind ? (n + 1) & ~1 : n)) && object(d, sizeof(Division)))
 	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means), whole(b->large))
 )
 {
@@ -2755,11 +2994,24 @@ PROMISE(
 	)
 	{
 		const int now = smaller(n - at, CHUNK);
-		for (uint32_t large = find_levels(b, from + at, now, samples + SIDE * at, stride, d); large; large &= large - 1)
+		const uint32_t all = find_levels(b, from + at, now, samples + SIDE * at, stride, d);
+		for (uint32_t large = all; large; large &= large - 1)
 		LOOP(writes(large, whole(b->levels), whole(b->large)) keeps(now >= 1 && now <= CHUNK && large >> (now - 1) <= 1) lessens(large))
 		{
 			const int i = at + now - 1 - __builtin_ctz(large);
 			keep_large(b, from + i, samples + SIDE * i, stride, d);
+		}
+		if (!behind)
+			continue;
+		for (uint32_t edges = find_edges(samples + SIDE * at, stride, now) & ~all; edges; edges &= edges - 1)
+		LOOP(
+			writes(edges, whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
+			keeps(now >= 1 && now <= CHUNK && edges >> (now - 1) <= 1)
+			lessens(edges)
+		)
+		{
+			const int i = at + now - 1 - __builtin_ctz(edges);
+			push_behind(b, from + i, samples + SIDE * i, stride, d);
 		}
 	}
 }
@@ -2786,9 +3038,9 @@ PROMISE(
 	if (!w->planes)
 		fill_strip(w, row);
 	for (int y = 0; y < rows_in(w, row); y++)
-		row_levels(b, y ? 2 * w->mcus : 0, w->across, samples_of(w, row, 0, y), w->stride[0], &w->division[0]);
+		row_levels(b, y ? 2 * w->mcus : 0, w->across, samples_of(w, row, 0, y), w->stride[0], &w->division[0], w->behind);
 	for (int c = 1; c < COMPONENTS; c++)
-		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c, 0), w->stride[c], &w->division[1]);
+		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c, 0), w->stride[c], &w->division[1], 0);
 	if (w->script == FINEST)
 		find_fourth(b);
 	fill_blocks(w, row);
@@ -3304,9 +3556,10 @@ PROMISE(
 	w->across = (s->width + SIDE - 1) / SIDE;
 	w->down = (s->height + SIDE - 1) / SIDE;
 	for (int i = 0; i < 2; i++) {
-		find_steps(w->steps[i], TABLES[i], s->quality);
+		find_steps(w->steps[i], TABLES[s->quality >= WHOLE_COLORS][i], s->quality);
 		prepare_division(&w->division[i], w->steps[i]);
 	}
+	w->behind = are_coarse(w->steps[0]);
 	place_samples(w);
 	const int blocks = first_block(w, 3);
 	Blocks *const b = &w->blocks;
