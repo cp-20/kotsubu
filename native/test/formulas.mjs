@@ -2974,7 +2974,8 @@ proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2
     }
 });
 
-// A mark says that one of the values of a pixel is another one than before.
+// The first row has the changes of brightness in either row, the second
+// has the changes of color at both columns of each pair.
 proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, block) {
     const words = Math.ceil(blocks / 2), quarter = 8 * words, places = many(24, i => i < 16 ? (i >> 3) * 16 * words + 8 * block + i % 8 : (4 + (i - 16 >> 2)) * quarter + 4 * block + i % 4);
     const prepare = m => {
@@ -2987,7 +2988,9 @@ proof("GIF_PLANES", [[3, 0], [3, 2]], function* planes_put(execute, blocks, bloc
         zip(places, m.values).forEach(([place, x]) => now[place] = x);
         yield* zip(m.read(OUT, 6 * quarter), now);
         const changed = places.map(i => now[i].ne(m.old[i]));
-        yield [whole(low16(m.returned)), whole(bitsOf(many(16, i => Or(changed[i], ...[16, 20].map(k => changed[k + (i % 8 >> 1)])))))];
+        const light = many(8, i => Or(changed[i], changed[i + 8]));
+        const color = many(8, i => Or(changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
+        yield [whole(low16(m.returned)), whole(bitsOf([...light, ...color]))];
     }
 });
 
@@ -3023,7 +3026,7 @@ proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [
         for (let y = 0; y < 2; y++) {
             const marks = m.read(LAST + 4 * words * line + 2 * words * y, blocks);
             for (let x = 0; x < 8 * blocks; x++) {
-                const places = [lightAt(y, x), colorAt(0, x), colorAt(1, x)];
+                const places = y ? [colorAt(0, x), colorAt(1, x)] : [lightAt(0, x), lightAt(1, x)];
                 yield [Extract(x % 8, x % 8, marks[x >> 3]), If(Or(places.map(i => now[i].ne(m.old[i]))), BitVecVal(1, 1), 0)];
             }
         }
