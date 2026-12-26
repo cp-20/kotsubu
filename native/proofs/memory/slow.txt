@@ -1,11 +1,13 @@
 1032 write_some (deflate-blocks.c)
 1013 code_lengths (deflate-blocks.c) FOR_DISTANCES=1
+926 write_parts (deflate-parts.c)
 711 read_prefix_code (vp8l-codes.c) part 8 of 9
 570 read_prefix_code (vp8l-codes.c) part 7 of 9
 456 read_lengths (vp8l-codes.c) part 7 of 12
 455 read_picture_rows (vp8l-picture.c)
 425 write_chosen (vp8l-any.c)
 406 read_fast (vp8l-picture.c) OPAQUE=0
+365 deflate_small (deflate.c)
 357 deflate_push (deflate.c)
 351 add_picked_lossy (webp.c) part 1 of 2
 343 enter_row (vp8l-picture.c)
