@@ -293,11 +293,11 @@ copy of.
   once. It looks at one pixel, one entry of the table and one byte of the data.
   These can be any, so it is true for all.
 
-The program exists in Lean and in C. That both are the same can be seen by
-reading them side by side, and [a test](../native/test/readers/lzw.mjs) compares
-everything that they know after each code. The proofs don't say that the reader
-finds the data of an image in its file, or that it puts rows and colors to the
-right places.
+The program exists in Lean and in C. That both are the same, and that the reader
+shows it all of its data up to the end of the file, can be seen by reading them
+side by side. [A test](../native/test/readers/lzw.mjs) compares everything that
+they know after each code. The proofs don't say that the reader finds the data
+of an image in its file, or that it puts rows and colors to the right places.
 
 ## Tests
 
