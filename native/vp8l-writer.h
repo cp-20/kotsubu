@@ -95,7 +95,6 @@ put_zeros(Bits *b)
  * in codes: the bits in the order of the output, and their number from bit 16.
  * Those of the other symbols stay the same. The result is the number of bits
  * for all uses. This one is for bytes. */
-/* Proof: z3 */
 size_t write_byte_code(Bits *b, const uint32_t *uses, uint32_t *codes)
 PROMISE(
 	needs(BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * LITERALS))
