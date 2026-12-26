@@ -465,18 +465,17 @@ check_gradients(int count)
 
 /* Drawings with a table of colors, and the most bytes that they may take:
  * rings and slanted bands with smooth edges, where each row is a bit beside
- * the ones above, and tiles that repeat. The larger ones are searched in the
- * quick way. In the last one, a ring with other colors in its right half is
- * below a band with a pattern. There the careful search compares many pixels,
- * but few for the whole picture. So it must not give up, neither in this band
- * nor behind it. */
+ * the ones above, and tiles that repeat. In the last one, a ring with other
+ * colors in its right half is below a band with a pattern. There the careful
+ * search compares many pixels, but few for the whole picture. So it must not
+ * give up, neither in this band nor behind it. */
 static void
 check_drawings(void)
 {
 	static const struct { char kind; int side, a, b, c, most; } examples[] = {
 		{ 'r', 360, 150, 150, 24, 2250 }, { 'r', 360, 170, 90, 12, 1470 },
-		{ 's', 360, 5, 2, 0, 600 }, { 's', 360, 9, 4, 0, 500 }, { 's', 1000, 7, 3, 0, 1900 },
-		{ 't', 360, 45, 45, 0, 1800 }, { 't', 360, 64, 48, 0, 2000 }, { 't', 1000, 90, 70, 0, 4800 },
+		{ 's', 360, 5, 2, 0, 600 }, { 's', 360, 9, 4, 0, 500 }, { 's', 1000, 7, 3, 0, 1550 },
+		{ 't', 360, 45, 45, 0, 1800 }, { 't', 360, 64, 48, 0, 2000 }, { 't', 1000, 90, 70, 0, 4250 },
 		{ 'b', 400, 150, 150, 24, 2900 },
 	};
 	static const char pattern[] = "110343111003122313511151";
@@ -501,6 +500,78 @@ check_drawings(void)
 		char name[60];
 		snprintf(name, sizeof(name), "drawing %zu", i);
 		const size_t size = check_colors(name, pixels, side, side, 1);
+		if (size > (size_t) examples[i].most)
+			fail("%s: %zu bytes, and %d are enough", name, size, examples[i].most);
+		free(pixels);
+	}
+}
+
+/* Nine rings with smooth edges in so many colors */
+static uint32_t *
+draw_rings(int side, int colors)
+{
+	uint32_t *const pixels = malloc((size_t) side * side * 4);
+	for (int y = 0; y < side; y++)
+		for (int x = 0; x < side; x++) {
+			double shade = 0;
+			for (int k = 0; k < 9; k++) {
+				const double across = x - side * (0.15 + 0.07 * (k * 7 % 10)), down = y - side * (0.15 + 0.07 * (k * 3 % 10));
+				shade = fmax(shade, fmin(4 - fabs(hypot(across, down * 1.2) - side * (0.05 + 0.03 * (k % 4))), 1));
+			}
+			pixels[y * side + x] = 0xff000000 | (1 + (uint32_t) (shade * (colors - 1) + 0.5)) * 0x9e3779b1u >> 8;
+		}
+	return pixels;
+}
+
+/* A larger drawing must not take many more bytes for each pixel. Its work has a
+ * limit, but that is no limit for its size: with one for 160,000 indices, these
+ * took 14 to 18 % more bytes with 4 % more pixels. Several indices share one
+ * place with up to 16 and with up to 4 colors. */
+static void
+check_steps(void)
+{
+	static const struct { int colors, side; } examples[] = { { 200, 396 }, { 60, 396 }, { 16, 560 }, { 4, 792 } };
+	for (size_t i = 0; i < sizeof(examples) / sizeof(*examples); i++) {
+		size_t sizes[2];
+		for (int k = 0; k < 2; k++) {
+			const int side = examples[i].side * (50 + k) / 50;
+			uint32_t *const pixels = draw_rings(side, examples[i].colors);
+			char name[60];
+			snprintf(name, sizeof(name), "%d colors, %dx%d", examples[i].colors, side, side);
+			sizes[k] = check_colors(name, pixels, side, side, 1);
+			free(pixels);
+		}
+		if (sizes[1] * 100 > sizes[0] * 105)
+			fail("%d colors: %zu bytes, and %zu for 4 %% more pixels", examples[i].colors, sizes[0], sizes[1]);
+	}
+	/* Here the work isn't enough for all blocks. If the first ones get all that
+	 * they can use, it takes 21032 bytes. */
+	uint32_t *const pixels = draw_rings(1500, 200);
+	const size_t size = check_colors("much work", pixels, 1500, 1500, 1);
+	if (size > 20300)
+		fail("much work: %zu bytes, and 20300 are enough", size);
+	free(pixels);
+}
+
+/* A tile of a few colors that repeats. The quick search is better there: with the
+ * careful one, the first takes 1268 bytes. */
+static void
+check_tiles(void)
+{
+	static const struct { int w, h, colors, most; } examples[] = { { 410, 287, 5, 760 }, { 410, 287, 12, 890 }, { 1000, 700, 5, 1290 }, { 1600, 1120, 5, 2010 } };
+	for (size_t i = 0; i < sizeof(examples) / sizeof(*examples); i++) {
+		const int w = examples[i].w, h = examples[i].h, count = examples[i].colors;
+		uint32_t *const pixels = malloc((size_t) w * h * 4), tile[23][37];
+		uint32_t seed = 1;
+		for (int k = 0; k < 23 * 37; k++) {
+			seed = seed * 1103515245 + 12345;
+			tile[k / 37][k % 37] = 0xff000000 | (1 + (seed >> 16) % 3 / 2 * (seed >> 20) % count) * 0x9e3779b1u >> 8;
+		}
+		for (int k = 0; k < w * h; k++)
+			pixels[k] = tile[k / w % 23][k % w % 37];
+		char name[60];
+		snprintf(name, sizeof(name), "tiles %zu", i);
+		const size_t size = check_colors(name, pixels, w, h, 1);
 		if (size > (size_t) examples[i].most)
 			fail("%s: %zu bytes, and %d are enough", name, size, examples[i].most);
 		free(pixels);
@@ -597,6 +668,8 @@ main(int argc, char **argv)
 	check_photos(n / 20 + 10);
 	check_large(n / 100 + 5);
 	check_drawings();
+	check_steps();
+	check_tiles();
 	check_patterns();
 	check_gradients(n / 20);
 	check_alpha_gradients(n / 100);

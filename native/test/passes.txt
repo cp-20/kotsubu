@@ -1363,7 +1363,8 @@ vp8l-any.c
     count_noisy copy: 65536
     count_tile 1: 0.5 result + 65536
     count_tile 2: 0.5 result + 65536
-    equal_pixels: 64 result + 65536
+    effort_for: 65536
+    equal_pixels: 128 result + 65536
     fill_costs 1: 65536
     fill_costs 2: 32768 frames + 65536
     fill_costs 3: 32768 frames + 65536
@@ -1393,6 +1394,7 @@ vp8l-any.c
     first_groups 1: 65536
     first_groups 2: 65536
     first_groups 3: 65536
+    fresh_from: 65536
     guess_costs 1: 65536
     guess_costs 2: 65536
     guess_costs 3: 65536

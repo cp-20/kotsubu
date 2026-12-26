@@ -292,8 +292,10 @@ Writing depends less on the content. Noise is the worst that we found: 75 ns for
 each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for
 JPEG at Q100. Usual pictures take 8 to 17 ns. Small pictures are searched more
 thoroughly. This takes up to 100 ns for each pixel of a lossless WebP file with
-at most 160,000 pixels. For a PNG file with at most 66,000 bytes before the
-compression, it can be 300 ns, but no more than 3 ms in all.
+at most 160,000 pixels. Larger ones with up to 256 colors are searched like that,
+too, but the work has a limit that doesn't depend on their size: it took up to about
+4 ms. For a PNG file with at most 66,000 bytes before the compression, it can be
+300 ns, but no more than 3 ms in all.
 A still WebP picture with few pixels or few colors can need both WebP files,
 which takes the sum of both times.
 

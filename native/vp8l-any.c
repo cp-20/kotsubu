@@ -1699,30 +1699,34 @@ typedef struct {
 
 static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Tokens *, Item *, size_t *, size_t, size_t, size_t);
 
-/* Add the items for the pixels from i on, as long as there surely is room.
- * The result is where the next ones begin. */
+enum { NEED = 4 * CHUNK + COPY_ITEMS + SLACK };    /* the room for a part of the pixels */
+
+/* Add the items for the pixels from i on until `stop`, as long as there surely
+ * is room. The result is where the next ones begin. */
 STEP size_t
 find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, Item *items, size_t room,
-	size_t *count, size_t i, size_t n, int w, int predicted)
+	size_t *count, size_t i, size_t stop, size_t n, int w, int predicted)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
+	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX && stop <= n)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
 	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
 	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
+	gives(returned > i || (returned == i && (i >= stop || room - before(*count) < NEED)))
 )
 {
-	enum { NEED = 4 * CHUNK + COPY_ITEMS + SLACK };
 	size_t all = *count;
-	while (i < n && room - all >= NEED)
+	const size_t from = i;
+	(void) from;               /* It is only for the proof. */
+	while (i < stop && room - all >= NEED)
 	LOOP(
 		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
-		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
+		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room && (i > from || (i == from && all == *count)))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		size_t more;
-		const size_t end = n - i < CHUNK ? n : i + CHUNK;
+		const size_t end = stop - i < CHUNK ? stop : i + CHUNK;
 		/* If most indices need an item, looking at more places is in vain. */
 		if (!predicted)
 			i = find_copies(values, above, left, &d->t, d->places, d->t.each == 1 && all <= i / 2 ? d->longs : NULL, items + all, &more, i, end, n, w, 0, &d->place, list, all);
@@ -1765,10 +1769,15 @@ PROMISE(
 
 /* find_copies() takes what looks best at each place. In a drawing or a table
  * of indices, a copy often ends inside of another one, and which one is better
- * depends on what comes behind. So for pictures that aren't large, this finds
- * the way with the fewest bits through a block of pixels: from each pixel, a
- * step is that pixel alone, or a whole copy. What each step costs is guessed
- * before, and seen in no second pass, since that hardly saves anything. */
+ * depends on what comes behind. So this finds the way with the fewest bits
+ * through a block of pixels: from each pixel, a step is that pixel alone, or a
+ * whole copy. What each step costs is guessed before, and seen in no second
+ * pass, since that hardly saves anything.
+ *
+ * This takes longer, so there is a limit for the work. For indices it's about
+ * the same for all large pictures: where it isn't enough for all blocks, each
+ * one looks at fewer places, or some are searched in the quick way. That saves
+ * much more than searching only the first blocks with all places. */
 enum {
 	WORD = 48,                 /* pixels whose bits in a mask are looked at together */
 	WORD_BITS = 56,            /* the same for only one mask */
@@ -1777,7 +1786,21 @@ enum {
 	NEVER = -1,
 	WHOLE_RUN = 5,             /* pixels: such a run is never left before its end */
 	NEAR_RUN = 8,              /* and no copy from near rows is tried where such a run begins */
-	COMPARED = 64,             /* pixels, for each one of the picture: comparing more to find the ends of copies isn't worth it */
+	/* Work is counted in pixels that are compared to find the end of a copy. More
+	 * than this for each pixel of the picture isn't worth it. */
+	COMPARED = 64,
+	/* The same for indices, where trying a copy and an index by itself count,
+	 * too. The most for a picture takes about 2.5 ms on an EPYC 9V74. */
+	TRY = 96,
+	INDEX_HALVES = 5,
+	WORK_EACH = 320,
+	WORK = 13000000,
+	/* Pixels that equal neither neighbor. With more of them, near places save
+	 * less than 1 % for a tenth of the time, */
+	FEW_FRESH = 10000,
+	/* and the whole search is worth less and less, until it isn't at all. */
+	MANY_FRESH = 30000,
+	TOO_MANY_FRESH = 40000,
 	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
 	BEGINS = 1 << 30,          /* a run begins at this pixel */
 	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
@@ -1796,9 +1819,26 @@ typedef struct {
 	uint32_t cost[WAYS];
 	uint32_t step[WAYS];       /* the last one of the cheapest way to a pixel */
 	uint32_t route[BLOCK + 2]; /* the ends of its steps, the last one first */
-	unsigned left_over;        /* pixels that may still be compared to find the ends of copies */
-	int gave_up;               /* The quick search does the rest. */
 } Ways;
+
+/* What the careful search has done, and may still do. This isn't a part of the
+ * tables, because a proof needs much more memory for that. */
+typedef struct {
+	unsigned left_over;        /* the work that may still be done */
+	int gave_up;               /* The quick search does the rest. */
+	/* For indices */
+	int most;                  /* the highest effort for this picture */
+	int quick;                 /* The quick search was prepared. */
+	size_t fresh;              /* about how many pixels that equal neither neighbor are to come */
+	size_t seen;               /* how many were in the blocks before, */
+	uint64_t spent;            /* and the work that those took, or would have taken with all places */
+} Work;
+
+/* How hard to search a block of indices: in the quick way, or with only the last
+ * place with the same four pixels, also with that of 16 pixels, or also with the
+ * near ones. The numbers tell which part of the work each one takes. */
+enum { QUICK, LAST_PLACES, LONG_PLACES, ALL_PLACES };
+static const uint8_t parts[4] = { 0, 7, 12, 16 };
 /* In promises: which pixels are in the cache of a decoder, a bit for each */
 #define KNOWN_BITS(known, n) object(known, (n) / 8 + 16)
 
@@ -2049,7 +2089,7 @@ PROMISE(
  * Proof: any-loads */
 STEP unsigned
 cheapest_way(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, int cached,
-	size_t base, size_t start, size_t end, size_t n, unsigned w, unsigned *may_compare)
+	size_t base, size_t start, size_t end, size_t n, unsigned w, int effort, unsigned *may_compare)
 PROMISE(
 	needs(object(may_compare, sizeof(unsigned)))
 	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
@@ -2073,12 +2113,13 @@ PROMISE(
 	 * If several distances take turns, their ends are forgotten, and pixels are
 	 * compared again and again. That is rare, so there only is a limit. */
 	uint32_t same = 0, longer = 0;
-	unsigned same_end = 0, longer_end = 0, near_end[7] = { 0 }, left_over = *may_compare;
+	unsigned same_end = 0, longer_end = 0, near_end[7] = { 0 }, left_over = *may_compare, tries = 0;
+	const int near_places = !cached && effort >= ALL_PLACES && w > SLANTED, long_places = !cached && effort >= LONG_PLACES;
 	int64_t least = INT64_MAX;
 	cost[0] = 0;
 	for (unsigned at = 0; at < m; at++)
 	LOOP(
-		writes(at, farthest, goal, least, left_over, same, same_end, longer, longer_end, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		writes(at, farthest, goal, least, left_over, tries, same, same_end, longer, longer_end, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
 		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
 		keeps(longer_end <= n - start && longer_end <= BLOCK + LENGTH_MAX)
@@ -2116,6 +2157,7 @@ PROMISE(
 			step_to(ways, at + 1, 1, price, 0);
 			continue;
 		}
+		tries++;
 		const unsigned a = run_of(above, i), l = run_of(left, i), run = a >= l ? a : l;
 		if (run < WHOLE_RUN)
 			step_to(ways, at + 1, 1, price, 0);
@@ -2135,7 +2177,8 @@ PROMISE(
 		if (run >= 2)
 			COPY_TO(run, any_at(&cost_of[a >= l ? FARS : FARS + 1]), a >= l ? w : 1);
 		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
-		if (!cached && run < NEAR_RUN && w > SLANTED && i > 2 * w + 2) {
+		if (near_places && run < NEAR_RUN && i > 2 * w + 2) {
+			tries++;
 			for (unsigned places = find_near(values, i, w); places; places &= places - 1)
 			LOOP(
 				writes(places, farthest, goal, least, left_over, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
@@ -2155,7 +2198,8 @@ PROMISE(
 					COPY_TO(near_end[k] - at, far_cost(ways, near_codes[k]), near);
 			}
 		}
-		if (!cached && run < LONG && i + LONG <= n) {
+		if (long_places && run < LONG && i + LONG <= n) {
+			tries++;
 			const uint32_t distance = look_up(values, ways->longs, long_number(values + i), i, n);
 			const int known_end = distance == longer && at + 4 <= longer_end;
 			if (distance && (!known_end || arrived)) {
@@ -2183,6 +2227,9 @@ PROMISE(
 #undef COPY_TO
 #undef COMPARE
 	}
+	/* With a cache, only the comparisons count. */
+	const unsigned work = cached ? 0 : tries * TRY;
+	left_over = left_over > work ? left_over - work : 0;
 	*may_compare = left_over;
 	if (!left_over)
 		return 0;
@@ -2274,38 +2321,100 @@ PROMISE(
 	memset(d->longs, 0, sizeof(d->longs));
 }
 
+/* How many pixels equal neither neighbor, up to 55 more or less */
+STEP size_t
+fresh_from(const uint8_t *above, const uint8_t *left, size_t from, size_t to)
+PROMISE(
+	needs(from < to && to <= VP8L_AREA && BOTH_MASKS(above, left, to))
+	writes()
+	gives(returned <= to - from + WORD_BITS)
+)
+{
+	size_t fresh = 0;
+	const size_t begin = from / 8 * 8;
+	for (size_t i = begin; i + WORD_BITS <= to; i += WORD_BITS)
+	LOOP(writes(i, fresh) keeps(i >= begin && i <= to && i % 8 == 0 && fresh <= i - begin) lessens(to - i))
+		fresh += __builtin_popcountll(~(word_at(above, i) | word_at(left, i)) & (((uint64_t) 1 << WORD_BITS) - 1));
+	return fresh;
+}
+
+/* The highest effort for which the work that is left is enough for all blocks to
+ * come, if they take as much for each new pixel as those before */
+INLINE int
+effort_for(const Work *work)
+PROMISE(
+	needs(object(work, sizeof(Work)))
+	writes()
+	gives(returned >= QUICK && returned <= ALL_PLACES)
+)
+{
+	int effort = work->most & ALL_PLACES;
+	while (effort > QUICK && (uint64_t) work->left_over * 16 * work->seen < work->spent * parts[effort] * (work->fresh + 1))
+	LOOP(writes(effort) keeps(effort >= QUICK && effort <= ALL_PLACES) lessens(effort))
+		effort--;
+	return effort;
+}
+
+/* Remember what a block took. */
+INLINE void
+note_work(Work *work, int effort, unsigned done, size_t fresh)
+PROMISE(
+	needs(object(work, sizeof(Work)) && effort > QUICK && effort <= ALL_PLACES)
+	writes(work->spent, work->seen)
+)
+{
+	work->spent += done * 16ull / parts[effort];
+	work->seen += fresh;
+}
+
 /* The same as find_some_copies() with the cheapest way for each block. It can
  * give up, and then it ends early. */
 #define ROUTE_ITEMS (COPY_ITEMS * (size_t) (BLOCK + 2) + SLACK)
 STEP size_t
-find_cheapest_copies(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
+find_cheapest_copies(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Item *items, size_t room, size_t *count, size_t i, size_t n, int w)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
+	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
-	writes(whole(ways), bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	writes(whole(ways), *work, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
 	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 )
 {
 	const int cached = d->t.each == 1 ? 0 : 32 - d->t.shift;
 	size_t all = *count;
-	unsigned left_over = ways->left_over;
 	while (i < n && room - all >= ROUTE_ITEMS)
 	LOOP(
-		writes(i, all, left_over, whole(ways), bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		writes(i, all, *work, whole(ways), bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
 		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		const size_t base = i / BLOCK * BLOCK, end = n - base < BLOCK ? n : base + BLOCK;
+		size_t fresh = 0;
+		int effort = ALL_PLACES;
+		if (!cached) {
+			effort = effort_for(work);
+			fresh = fresh_from(above, left, i, end);
+			work->fresh -= fresh < work->fresh ? fresh : work->fresh;
+			if (effort == QUICK) {
+				if (!work->quick)
+					search_quickly(d, values, left, i);
+				work->quick = 1;
+				i = find_some_copies(values, above, left, d, list, items, room, &all, i, end, n, w, 0);
+				continue;
+			}
+		}
+		const unsigned before = work->left_over;
 		find_candidates(values, above, left, ways->places, ways->candidate, base, end, n);
-		const unsigned goal = cheapest_way(ways, values, above, left, known, cached, base, i, end, n, w, &left_over);
+		const unsigned goal = cheapest_way(ways, values, above, left, known, cached, base, i, end, n, w, effort, &work->left_over);
 		if (!goal) {
 			search_quickly(d, values, left, i);
-			ways->gave_up = 1;
+			work->gave_up = 1;
 			break;
 		}
+		if (!cached)
+			note_work(work, effort, before - work->left_over, fresh);
 		const unsigned steps = find_route(ways, goal);
 		const size_t more = add_route(ways, steps, values, known, &d->t, &d->place, list, items + all, all, i, n, w);
 		count_items(items + all, more, d->t.uses);
@@ -2313,17 +2422,27 @@ PROMISE(
 		i = i + goal < n + LENGTH_MAX ? i + goal : n + LENGTH_MAX;
 	}
 	*count = all;
-	ways->left_over = left_over;
 	return i;
+}
+
+/* The most work for a picture of indices */
+INLINE unsigned
+work_for(size_t n, size_t fresh)
+{
+	const size_t most = n < WORK / WORK_EACH ? n * WORK_EACH : WORK, flat = n * INDEX_HALVES / 2;
+	if (most <= flat || fresh >= TOO_MANY_FRESH)
+		return 0;
+	const unsigned work = most - flat;
+	return fresh <= MANY_FRESH ? work : work / (TOO_MANY_FRESH - MANY_FRESH) * (TOO_MANY_FRESH - fresh);
 }
 
 /* Prepare the careful search. The result is whether it is worth its time. */
 STEP int
-search_carefully(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n)
+search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
-	writes(whole(ways), whole(known), bytes(d->t.cache, sizeof(d->t.cache)))
+	writes(whole(ways), *work, whole(known), bytes(d->t.cache, sizeof(d->t.cache)))
 )
 {
 	memset(ways->uses, 0, sizeof(ways->uses));
@@ -2336,23 +2455,29 @@ PROMISE(
 		return 0;
 	memset(ways->places, 0, sizeof(uint32_t) << bits_for(n));
 	memset(ways->longs, 0, sizeof(ways->longs));
-	ways->left_over = COMPARED * (n < CAREFUL ? n : CAREFUL);
-	ways->gave_up = 0;
-	return 1;
+	*work = (Work) {
+		/* With a cache, the picture isn't large. */
+		.left_over = d->t.each == 1 ? work_for(n, fresh) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
+		.most = fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
+		/* This is about what drawings take. The first blocks soon outweigh it. */
+		.seen = 1000, .spent = 650 * 1000,
+	};
+	return work->left_over > 0;
 }
 
 /* Find more tokens from pixel i on, with room for so many items in all. With
  * `ways` this is the careful search. The result is where the next ones begin. */
 STEP size_t
-find_more_tokens(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
+find_more_tokens(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Buffer *items, size_t most, size_t *count, size_t i, size_t n, int w, int predicted)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(missing(ways) || (object(ways, sizeof(Ways)) && KNOWN_BITS(known, n)))
+	needs(object(work, sizeof(Work)))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(object(items, sizeof(Buffer)) && BUFFER(items) && object(count, sizeof(size_t)) && *count <= items->room / sizeof(Item) && most >= 1 && most <= ALL_ITEMS((size_t) VP8L_AREA))
 	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)))
-	writes(PLACE_MOVES(&d->place), whole(list), *count, heap, BUFFER_ALL(items); ways != NULL: whole(ways))
+	writes(PLACE_MOVES(&d->place), whole(list), *count, heap, BUFFER_ALL(items); ways != NULL: whole(ways), *work)
 	frees(items->data)
 	gives(BUFFER_THEN(items) && *count <= items->room / sizeof(Item) && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 	gives(items->size % sizeof(Item) == 0 || (i >= n && items->size == before(items->size)))
@@ -2362,8 +2487,8 @@ PROMISE(
 		return i;
 	Item *const to = (Item *) items->data;
 	const size_t room = items->room / sizeof(Item);
-	return ways ? find_cheapest_copies(ways, values, above, left, known, d, list, to, room, count, i, n, w)
-		: find_some_copies(values, above, left, d, list, to, room, count, i, n, w, predicted);
+	return ways ? find_cheapest_copies(ways, work, values, above, left, known, d, list, to, room, count, i, n, w)
+		: find_some_copies(values, above, left, d, list, to, room, count, i, n, n, w, predicted);
 }
 
 /* Find all tokens of a drawing. Without a list, nobody asks for their tiles.
@@ -2384,15 +2509,16 @@ PROMISE(
 	size_t count = 0, i = 0;
 	Ways *ways = NULL;
 	uint8_t *known = NULL;
+	Work work;
 	/* What is left of a prediction has fewer copies that compete. */
 	if (!predicted && careful) {
 		ways = malloc(sizeof(Ways));
 		known = malloc(n / 8 + 16);
 	}
-	careful = ways && known && search_carefully(ways, values, above, left, known, d, n);
+	careful = ways && known && search_carefully(ways, &work, values, above, left, known, d, n);
 	if (!careful)
 		memset(d->places, 0, sizeof(d->places) + sizeof(d->longs));
-#define FIND(most) (i = find_more_tokens(careful ? ways : NULL, values, above, left, known, d, list, items, most, &count, i, n, w, predicted), careful = careful && !ways->gave_up)
+#define FIND(most) (i = find_more_tokens(careful ? ways : NULL, &work, values, above, left, known, d, list, items, most, &count, i, n, w, predicted), careful = careful && !work.gave_up)
 	FIND(FIRST_ITEMS(n));
 	FIND(SECOND_ITEMS(n));
 	FIND(ALL_ITEMS(n));
@@ -4057,11 +4183,10 @@ vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t
 	compare_pixels(v->tokens, n, 1, v->left);
 	/* In a pattern, the quick way finds the same copies as the careful one, but
 	 * that comes back to each of its pixels. */
-	int careful = n <= CAREFUL;
-	if (careful) {
-		const Look l = look_at(v->tokens, n, w, w, n / w < 8192 ? n / w : 8192);
-		careful = l.again * 10 <= l.fresh * 9;
-	}
+	const Look l = look_at(v->tokens, n, w, w, n / w < 8192 ? n / w : 8192);
+	const int pattern = l.again * 10 > l.fresh * (l.fresh * 10 > l.all ? 7 : 9);
+	/* Where there surely are too many new pixels, even counting them takes long. */
+	const int careful = !pattern && (uint64_t) l.fresh * n <= (uint64_t) 2 * TOO_MANY_FRESH * l.all;
 	/* There is no cache, and the tokens of all tiles have the same codes. */
 	Segment none[1];
 	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);

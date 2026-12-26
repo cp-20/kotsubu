@@ -37,8 +37,9 @@
   those from screenshots by 3 to 6 %. It depends on the picture whether its rows
   get filters, and small pictures get a more thorough search. This takes 0.1 to
   0.5 ms more in the mean. A few pictures get up to 14 % larger.
-- Larger lossless WebP pictures with few colors take 29% less space for gray
-  photos, which are also faster, and 4% for drawings.
+- Larger lossless WebP pictures with up to 256 colors. Gray photos take 29% less
+  space and less time. Drawings with a width of 700 to 1600 pixels take 16 to 19%
+  less space, which takes 1 to 2 ms longer.
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
   few bytes, at each quality and with any number of colors. Before, that needed
   at most 64 colors and quality 90, also if it took many more bytes.
