@@ -1,0 +1,10 @@
+// climb.mjs MODULE SEED SECONDS OUT: pictures that need more and more comparisons for each pixel
+import { resolve } from "node:path"; import { writeFileSync } from "node:fs";
+const [file, seed, seconds, out] = process.argv.slice(2), e = await (await import(resolve(file))).default(); let s = +seed * 7919 + 1; const R = n => { s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; const t = Math.imul(s ^ s >>> 12, 0x297a2d39); return (t ^ t >>> 15) >>> 0 % 4294967296; }, r = n => R() % n;
+let best = null, top = 0; const end = performance.now() + seconds * 1000, run = (p, w, h) => { const at = e._malloc(w * h * 4); e.HEAPU32.set(p.map(c => 0xff000000 + c * 0x010203), at >> 2); const k = e._rounds_of(at, w, h); e._free(at); return k / (w * h); };
+let tries = 0, since = 0, all = 0, keep;
+while (performance.now() < end) { tries++; let w, h, p;
+  if (!best || since > 4000) { if (best && top > all) all = top, keep = best; const k = 2 + r(6); w = r(2) ? 17 + r(60) : 1 + r(40); h = 1 + (r(6000) + 1500) / w | 0; const t = 1 + r(200), tile = Array.from({ length: t }, () => r(3) ? 0 : r(k)); p = new Uint32Array(w * h); const noise = 3 + r(300); for (let i = 0; i < p.length; i++) p[i] = r(noise) ? tile[i % t] : r(k); top = 0; since = 0; }
+  else { ({ w, h } = best); p = best.p.slice(); for (let n = 1 + r(3); n; n--) { const kind = r(4), at = r(p.length), len = 1 + r(r(2) ? 30 : 900); if (kind == 0) p[at] = r(8); else if (kind == 1) { const from = r(p.length); p.copyWithin(at, from, Math.min(p.length, from + len)); } else if (kind == 2) p.fill(r(4), at, Math.min(p.length, at + len)); else { const d = 1 + r(300); for (let i = Math.max(at, d); i < Math.min(p.length, at + len); i++) p[i] = p[i - d]; } } }
+  const k = run(p, w, h); since++; if (k > top) { if (k > top * 1.002) since = 0; top = k; best = { w, h, p }; } }
+if (top > all) all = top, keep = best; console.log(file.split("/").at(-1), "seed", seed, tries, "tries:", all.toFixed(2), "rounds for each pixel", keep.w + "x" + keep.h); writeFileSync(out, JSON.stringify({ w: keep.w, h: keep.h, rounds: all, p: [...keep.p] }));

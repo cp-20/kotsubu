@@ -1,0 +1,137 @@
+/* What the proofs assume about the C library. CBMC knows the other functions. */
+#include <stddef.h>
+#include "contracts.h"
+
+double nondet_double(void);
+float nondet_float(void);
+uint64_t heap_now, heap_most;
+
+/* Their results don't matter for memory, only that they are numbers. */
+double
+sin(double x)
+{
+	(void) x;
+	return nondet_double();
+}
+
+double
+cos(double x)
+{
+	(void) x;
+	return nondet_double();
+}
+
+/* Only these limits of a root matter. */
+double
+sqrt(double x)
+{
+	const double root = nondet_double();
+	__CPROVER_assume(!(x >= 0) || (root >= 0 && (root <= 1e3 || x > 1e6) && (root <= 1e6 || x > 1e12)));
+	return root;
+}
+
+double
+hypot(double x, double y)
+{
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+pow(double x, double y)
+{
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+exp(double x)
+{
+	(void) x;
+	return nondet_double();
+}
+
+double
+exp2(double x)
+{
+	(void) x;
+	return nondet_double();
+}
+
+float
+sqrtf(float x)
+{
+	(void) x;
+	return nondet_float();
+}
+
+float
+powf(float x, float y)
+{
+	(void) x, (void) y;
+	return nondet_float();
+}
+
+double
+fmod(double x, double y)
+{
+	(void) x, (void) y;
+	return nondet_double();
+}
+
+double
+atan2(double y, double x)
+{
+	(void) y, (void) x;
+	return nondet_double();
+}
+
+float
+cbrtf(float x)
+{
+	(void) x;
+	return nondet_float();
+}
+
+/* The headers of this computer declare it with 64 bits for the size. */
+int
+memcmp(const void *a, const void *b, __SIZE_TYPE__ n)
+{
+	const unsigned char *p = a, *q = b;
+	for (__SIZE_TYPE__ i = 0; i < n; i++)
+	COUNTS(i, n)
+		if (p[i] != q[i])
+			return p[i] - q[i];
+	return 0;
+}
+
+void *
+memchr(const void *start, int c, __SIZE_TYPE__ n)
+{
+	const unsigned char *p = start;
+	for (__SIZE_TYPE__ i = 0; i < n; i++)
+	COUNTS(i, n)
+		if (p[i] == (unsigned char) c)
+			return (void *) (p + i);
+	return NULL;
+}
+
+/* From here on: what memory.c uses of Emscripten. Neither of them reads or writes memory that
+ * our code can see. */
+int nondet_int(void);
+void *nondet_pointer(void);
+
+int
+__real_emscripten_resize_heap(size_t size)
+{
+	(void) size;
+	return nondet_int();
+}
+
+/* The end of the memory */
+void *
+sbrk(__INTPTR_TYPE__ more)
+{
+	(void) more;
+	return nondet_pointer();
+}

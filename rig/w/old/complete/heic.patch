@@ -1,0 +1,196 @@
+What Kotsubu changes in libde265 and libheif:
+
+- transform.cc: H.265, 8.6.1: without the table for 4:2:0, the quantizer of the
+  colors is at most 51. Pictures with 4:4:4 and a very low quality had wrong colors.
+- pixelimage.cc: before it turns some pictures with 4:2:2, libheif makes a color for
+  each pixel. This changed the range of the samples, and later it did so again.
+  A half turn also needs this step for odd widths. The unpaired pixel moves
+  to the left edge, so the old pairs no longer line up.
+- monochrome.cc: gray pictures can have the video range, too.
+- yuv2rgb.cc: exact factors for the video range (H.273, 8.3), also for RGB.
+- decoder_libde265.cc: keep the filters that H.265 demands, also for the auxiliary
+  alpha plane. Upstream disables them for JavaScript. Do not start threads.
+- heif.cc: this file registers the entire Embind API for JavaScript, even if
+  linked as a static library. Use its C API only.
+
+--- a/libde265-1.1.3/libde265/transform.cc
++++ b/libde265-1.1.3/libde265/transform.cc
+@@ -164,8 +164,8 @@
+     qPCr = table8_22(qPiCr);
+   }
+   else {
+-    qPCb = qPiCb;
+-    qPCr = qPiCr;
++    qPCb = std::min(qPiCb, 51);
++    qPCr = std::min(qPiCr, 51);
+   }
+ 
+   //printf("q: %d %d\n",qPiCb, qPCb);
+--- a/libheif-1.23.7/libheif/api/libheif/heif.cc
++++ b/libheif-1.23.7/libheif/api/libheif/heif.cc
+@@ -22,7 +22,6 @@
+ 
+ #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_STANDALONE_WASM__)
+ #include "api_structs.h"
+-#include "heif_emscripten.h"
+ #endif
+ 
+ 
+--- a/libheif-1.23.7/libheif/color-conversion/monochrome.cc
++++ b/libheif-1.23.7/libheif/color-conversion/monochrome.cc
+@@ -20,6 +20,7 @@
+ 
+ #include <cstring>
+ #include "monochrome.h"
++#include "common_utils.h"
+ 
+ 
+ std::vector<ColorStateWithCost>
+@@ -263,11 +264,18 @@
+ 
+   out_p = outimg->get_channel_memory(heif_channel_interleaved, &out_p_stride);
+ 
++  // The level of each sample, also if black is 16 and white is 235
++  const bool video = input->has_nclx_color_profile() && !input->get_color_profile_nclx().get_full_range_flag();
++  uint8_t levels[256];
++  for (int i = 0; i < 256; i++) {
++    levels[i] = video ? clip_f_u8((i - 16) * (255 / 219.0f)) : i;
++  }
++
+   uint32_t x, y;
+   for (y = 0; y < height; y++) {
+     if (!target_state.has_alpha()) {
+       for (x = 0; x < width; x++) {
+-        uint8_t v = in_y[x + y * in_y_stride];
++        uint8_t v = levels[in_y[x + y * in_y_stride]];
+         out_p[y * out_p_stride + 3 * x + 0] = v;
+         out_p[y * out_p_stride + 3 * x + 1] = v;
+         out_p[y * out_p_stride + 3 * x + 2] = v;
+@@ -275,7 +283,7 @@
+     }
+     else if (has_alpha) {
+       for (x = 0; x < width; x++) {
+-        uint8_t v = in_y[x + y * in_y_stride];
++        uint8_t v = levels[in_y[x + y * in_y_stride]];
+         out_p[y * out_p_stride + 4 * x + 0] = v;
+         out_p[y * out_p_stride + 4 * x + 1] = v;
+         out_p[y * out_p_stride + 4 * x + 2] = v;
+@@ -284,7 +292,7 @@
+     }
+     else {
+       for (x = 0; x < width; x++) {
+-        uint8_t v = in_y[x + y * in_y_stride];
++        uint8_t v = levels[in_y[x + y * in_y_stride]];
+         out_p[y * out_p_stride + 4 * x + 0] = v;
+         out_p[y * out_p_stride + 4 * x + 1] = v;
+         out_p[y * out_p_stride + 4 * x + 2] = v;
+--- a/libheif-1.23.7/libheif/color-conversion/yuv2rgb.cc
++++ b/libheif-1.23.7/libheif/color-conversion/yuv2rgb.cc
+@@ -184,6 +184,7 @@
+   int32_t fullRange = (1 << bpp_y) - 1;
+   int limited_range_offset_int = 16 << (bpp_y - 8);
+   float limited_range_offset = static_cast<float>(limited_range_offset_int);
++  const float brightness = fullRange / (limited_range_offset * 219 / 16), color = fullRange / (limited_range_offset * 14);
+ 
+   int shiftH = chroma_h_subsampling(chroma) - 1;
+   int shiftV = chroma_v_subsampling(chroma) - 1;
+@@ -227,9 +228,9 @@
+         }
+         else {
+           // Convert from limited range to full range.
+-          out_r[y * out_r_stride + x] = (Pixel) clip_f_u16((in_cr[cy * in_cr_stride + cx] - limited_range_offset) * 1.1429f, fullRange);
+-          out_g[y * out_g_stride + x] = (Pixel) clip_f_u16((in_y[y * in_y_stride + x] - limited_range_offset) * 1.1689f, fullRange);
+-          out_b[y * out_b_stride + x] = (Pixel) clip_f_u16((in_cb[cy * in_cb_stride + cx] - limited_range_offset) * 1.1429f, fullRange);
++          out_r[y * out_r_stride + x] = (Pixel) clip_f_u16((in_cr[cy * in_cr_stride + cx] - limited_range_offset) * brightness, fullRange);
++          out_g[y * out_g_stride + x] = (Pixel) clip_f_u16((in_y[y * in_y_stride + x] - limited_range_offset) * brightness, fullRange);
++          out_b[y * out_b_stride + x] = (Pixel) clip_f_u16((in_cb[cy * in_cb_stride + cx] - limited_range_offset) * brightness, fullRange);
+         }
+       }
+       else if (matrix_coeffs == 8) {
+@@ -270,9 +271,9 @@
+         cr = static_cast<float>(in_cr[cy * in_cr_stride + cx] - halfRange);
+ 
+         if (!full_range_flag) {
+-          yv = (yv - limited_range_offset) * 1.1689f;
+-          cb = cb * 1.1429f;
+-          cr = cr * 1.1429f;
++          yv = (yv - limited_range_offset) * brightness;
++          cb = cb * color;
++          cr = cr * color;
+         }
+ 
+         out_r[y * out_r_stride + x] = (Pixel) (clip_f_u16(yv + coeffs.r_cr * cr, fullRange));
+@@ -717,6 +718,7 @@
+   }
+ 
+   float limited_range_offset = static_cast<float>(16 << (bpp - 8));
++  const float brightness = maxval / (limited_range_offset * 219 / 16), color = maxval / (limited_range_offset * 14);
+ 
+   for (uint32_t y = 0; y < height; y++) {
+     for (uint32_t x = 0; x < width; x++) {
+@@ -726,9 +728,9 @@
+       float cr = static_cast<float>(in_cr[y / 2 * in_cr_stride / 2 + x / 2] - (1 << (bpp - 1)));
+ 
+       if (!full_range_flag) {
+-        y_ = (y_ - limited_range_offset) * 1.1689f;
+-        cb = cb * 1.1429f;
+-        cr = cr * 1.1429f;
++        y_ = (y_ - limited_range_offset) * brightness;
++        cb = cb * color;
++        cr = cr * color;
+       }
+ 
+       int r = clip_f_u16(y_ + coeffs.r_cr * cr, maxval);
+--- a/libheif-1.23.7/libheif/image/pixelimage.cc
++++ b/libheif-1.23.7/libheif/image/pixelimage.cc
+@@ -1647,7 +1647,7 @@
+     if (angle_degrees == 90 || angle_degrees == 270) {
+       need_conversion = true;
+     }
+-    else if (angle_degrees == 180 && has_odd_height()) {
++    else if (angle_degrees == 180 && (has_odd_width() || has_odd_height())) {
+       need_conversion = true;
+     }
+   }
+@@ -1668,7 +1668,7 @@
+     heif_color_conversion_options_set_defaults(&options);
+ 
+     auto converted_image_result = convert_colorspace(shared_from_this(), heif_colorspace_YCbCr, heif_chroma_444,
+-                                                     nclx_profile(), // default, undefined
++                                                     get_color_profile_nclx(),
+                                                      get_bits_per_pixel(heif_channel_Y), options, nullptr, limits);
+     if (!converted_image_result) {
+       return converted_image_result.error();
+@@ -1927,7 +1927,7 @@
+     heif_color_conversion_options_set_defaults(&options);
+ 
+     auto converted_image_result = convert_colorspace(shared_from_this(), heif_colorspace_YCbCr, heif_chroma_444,
+-                                                     nclx_profile(), // default, undefined
++                                                     get_color_profile_nclx(),
+                                                      get_bits_per_pixel(heif_channel_Y), options, nullptr, limits);
+     if (!converted_image_result) {
+       return converted_image_result.error();
+@@ -2022,7 +2022,7 @@
+     heif_color_conversion_options_set_defaults(&options);
+ 
+     auto converted_image_result = convert_colorspace(shared_from_this(), heif_colorspace_YCbCr, heif_chroma_444,
+-                                                     nclx_profile(), // default, undefined
++                                                     get_color_profile_nclx(),
+                                                      get_bits_per_pixel(heif_channel_Y), options, nullptr, limits);
+ 
+     if (!converted_image_result) {
+--- a/libheif-1.23.7/libheif/plugins/decoder_libde265.cc
++++ b/libheif-1.23.7/libheif/plugins/decoder_libde265.cc
+@@ -209,11 +209,7 @@
+   }
+ #endif
+ 
+-#if defined(__EMSCRIPTEN__)
+-  // Speed up decoding from JavaScript.
+-  de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_DEBLOCKING, 1);
+-  de265_set_parameter_bool(decoder->ctx, DE265_DECODER_PARAM_DISABLE_SAO, 1);
+-#else
++#if !defined(__EMSCRIPTEN__)
+   int nThreads = (options->num_threads ? options->num_threads : 1);
+ 
+   // Worker threads are not supported when running on Emscripten.

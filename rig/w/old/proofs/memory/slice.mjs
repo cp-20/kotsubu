@@ -1,0 +1,369 @@
+// The parts of a C file that a proof needs.
+//
+// A proof is about one function. It needs the code of the functions inside of it, the promises of
+// those that it calls, and the types and variables which any of these mention. The compiler only
+// gets these parts, so nothing else can make a difference: a change of another function or of a
+// comment doesn't change the proof. If a part was missing, there would be no proof: the compiler
+// refuses unknown names, goto-instrument a call without a promise, and CBMC one without any code.
+// bad_undeclared() and bad_call() in faults.c make sure of that.
+const keywords = new Set(`auto break case char const continue default do double else enum extern float for goto if inline int long register
+    restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex
+    _Generic _Noreturn _Static_assert _Thread_local __attribute__ __asm__ __const __extension__ __inline __inline__ __restrict __signed__
+    __typeof__ __volatile__ asm typeof`.split(/\s+/));
+const isName = word => /^[A-Za-z_]/.test(word) && !keywords.has(word), isType = word => word === "struct" || word === "union" || word === "enum";
+const opens = word => word === "(" || word === "[" || word === "{", closes = word => word === ")" || word === "]" || word === "}";
+
+/** The words of a preprocessed file, with their places in it. Each one also has the file and the line that it came from. */
+function* words(text) {
+    const token = /(\n)|[^\S\n]+|^# (\d+) "((?:\\.|[^"\\])*)".*|(^#.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|\.?\d(?:[eEpP][+-]|[\w.])*|[^\s])/gm;
+    let line = 1, file = "";
+    for (const m of text.matchAll(token)) {
+        if (m[1]) line++;
+        // The next line has this number.
+        else if (m[2]) [line, file] = [m[2] - 1, m[3]];
+        else if (m[4]) yield { word: m[4], at: m.index, line, file };
+    }
+}
+
+/** The names that a part declares: a function, variables, types with their tags, and the constants of an enum */
+function declared(item) {
+    const names = new Set(), rest = [];
+    // Leave out attributes, promises and initial values. Functions that CBMC knows nothing about have names like __CPROVER_uninterpreted_x.
+    for (let i = 0, depth = 0, skip = false; i < item.length; i++) {
+        const { word } = item[i];
+        if (!depth && word === "=") skip = true;
+        if (!depth && (word === "," || word === ";")) skip = false;
+        if (!depth && (/^__CPROVER_(?!uninterpreted_)\w+$/.test(word) || ["__attribute__", "__asm__", "asm", "_Alignas"].includes(word)) && item[i + 1]?.word === "(") {
+            for (i++; i < item.length; i++) {
+                if (opens(item[i].word)) depth++;
+                if (closes(item[i].word) && !--depth) break;
+            }
+            continue;
+        }
+        if (closes(word)) depth--;
+        if (!skip) rest.push({ word, depth });
+        if (opens(word)) depth++;
+    }
+    const at = i => rest[i]?.word ?? "";
+    for (let i = 0; i < rest.length; i++) {
+        if (!isType(at(i))) continue;
+        let j = i + 1;
+        // A tag with a body, or alone, is declared here. Others are only mentioned.
+        if (isName(at(j))) {
+            if (["{", ";"].includes(at(j + 1))) names.add(at(j));
+            j++;
+        }
+        if (at(i) === "enum" && at(j) === "{")
+            for (let k = j + 1; rest[k].depth > rest[j].depth; k++) if (rest[k].depth === rest[j].depth + 1 && isName(at(k)) && ["{", ","].includes(at(k - 1))) names.add(at(k));
+    }
+    // The name of each declarator is the last one in front of its first bracket, or it's in (*name).
+    let last = null, done = false;
+    for (let i = 0; i < rest.length; i++) {
+        const { word, depth } = rest[i];
+        if (depth) continue;
+        if (word === "(" && !done && at(i + 1) === "*") last = rest.slice(i + 1).find(r => isName(r.word))?.word ?? last;
+        if (word === "(" || word === "[") done = true;
+        else if (word === "," || word === ";") {
+            if (last) names.add(last);
+            [last, done] = [null, false];
+        } else if (!done && isName(word)) last = word;
+    }
+    if (last) names.add(last);
+    return names;
+}
+
+/** All names in this text, except for those of members: x.name and x->name */
+export function mentioned(text) {
+    const names = new Set(), list = [...words(text)];
+    for (const [i, { word }] of list.entries()) {
+        const [before, last] = [list[i - 2]?.word, list[i - 1]?.word];
+        // There is no member behind three dots.
+        if (isName(word) && !(last === "." && before !== "." || last === ">" && before === "-")) names.add(word);
+    }
+    return names;
+}
+
+/** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x. */
+export function places(text) {
+    const names = new Set(), list = [...words(text)];
+    for (let i = 0; i < list.length; i++) {
+        if (["sizeof", "__builtin_offsetof"].includes(list[i].word) && list[i + 1]?.word === "(") {
+            for (let depth = 0; ++i < list.length;) {
+                if (opens(list[i].word)) depth++;
+                if (closes(list[i].word) && !--depth) break;
+            }
+        } else if (isName(list[i].word) && list[i - 1]?.word !== "." && !(list[i - 1]?.word === ">" && list[i - 2]?.word === "-")) {
+            // (x)->name, too
+            const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
+            const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
+            names.add(member ? `${list[i].word}.${member.word}` : list[i].word);
+        }
+    }
+    return names;
+}
+
+/** Whether these words before a "{" say that it begins the body of a type: struct, union or enum, maybe with an attribute and a tag */
+function beginsType(list) {
+    for (let i = list.length - 1, level = 0; i >= 0; i--) {
+        const { word } = list[i];
+        if (closes(word)) level++;
+        else if (opens(word)) {
+            // The parameters of a function, or a promise
+            if (!--level && list[i - 1]?.word !== "__attribute__") return false;
+        } else if (!level && word !== "__attribute__" && !isName(word)) return isType(word);
+    }
+    return false;
+}
+
+/** The outermost parts of a preprocessed file, in their order. The code of a function begins at `head`. */
+function* parts(text) {
+    let item = [], depth = 0, body = -1, value = false;
+    for (const next of words(text)) {
+        const { word } = next;
+        // Such a #pragma could change everything behind it.
+        if (!depth && word.startsWith("#")) throw new Error(`${next.file}:${next.line} has a line with # that isn't in a function`);
+        item.push(next);
+        if (!depth && word === "=") value = true;
+        if (!depth && word === "{" && !value && body < 0 && !beginsType(item.slice(0, -1))) body = item.length - 1;
+        if (opens(word)) depth++;
+        else if (closes(word)) depth--;
+        if (depth || word !== ";" && !(word === "}" && body >= 0)) continue;
+        const end = next.at + word.length;
+        if (item.length > 1) yield { start: item[0].at, head: body < 0 ? end : item[body].at, end, line: item[0].line, file: item[0].file, names: declared(body < 0 ? item : item.slice(0, body)) };
+        [item, body, value] = [[], -1, false];
+    }
+    if (item.length) throw new Error(`the file ends inside of ${item.slice(0, 8).map(w => w.word).join(" ")}`);
+}
+
+/** The words of this text without anything else, so that they stay the same if only its layout or a comment changes */
+export const plain = text => joined(words(text));
+
+function joined(list) {
+    const sign = /^[-+*/%&|^!=<>.#]$/;
+    let out = "", last = "", end = 0;
+    for (const { word, at } of list) {
+        // Signs that stand together stay together: "a - --b" isn't "a-- - b". out.at(-1) would copy the whole text each time.
+        out += at === end && sign.test(word) && sign.test(last.at(-1)) ? word : ` ${word}`;
+        [last, end] = [word, at + word.length];
+    }
+    return out;
+}
+
+/** The clauses of promises and loops in this text: the word that each one begins with, its place, and the words in its brackets */
+function* clauses(text) {
+    let first = null, inside = 0;
+    for (const next of words(text)) {
+        const { word, at } = next;
+        if (first) {
+            if (closes(word) && !--inside) {
+                yield { ...first, end: at + word.length, last: next };
+                first = null;
+            } else if (inside) first.list.push(next);
+            if (opens(word)) inside++;
+        } else if (/^__CPROVER_(requires|ensures|assigns|frees|loop_invariant|decreases)$/.test(word)) first = { word, start: at, list: [] };
+    }
+}
+
+/** The conditions which all have to be true for this one: "x || (a && b)" says "x || a" and "x || b", and "x ? a : b" says "!x || a" and "x || b". Each one only says
+ *  something in the `cases` "!x" or "x". And "x ? object(p, n) : missing(p)" stays as it is: with two parts, CBMC wouldn't know in between where p goes, and
+ *  then it takes forever. */
+function conditions(list) {
+    const found = { "&&": [], "||": [], "?": [], ":": [] };
+    let depth = 0, closed = -1;
+    for (const [i, { word, at }] of list.entries()) {
+        const sign = list[i + 1]?.at === at + 1 ? word + list[i + 1].word : word;
+        if (opens(word)) depth++;
+        else if (closes(word)) {
+            if (!--depth && closed < 0) closed = i;
+        } else if (!depth) (found[sign] ?? found[word])?.push(i);
+    }
+    const range = (from, to) => conditions(list.slice(from, to)), text = (from, to) => joined(list.slice(from, to)).trim();
+    const behind = (before, only, more) => more.map(m => ({ ...m, cases: [only], text: `${before} || (${m.text})` }));
+    const whole = (...cases) => [{ text: text(), line: list[0].line, file: list[0].file, cases }], places = (from, to) => list.slice(from, to).some(({ word }) => /^__CPROVER_(is_fresh|pointer_\w+)$/.test(word));
+    if (list[0]?.word === "(" && closed === list.length - 1) return range(1, -1);
+    if (found["?"].length) {
+        // The first ":" that doesn't belong to another "?" in between
+        const [choice] = found["?"], between = (sign, end) => found[sign].filter(i => i > choice && i < end).length;
+        const other = found[":"].find(i => i > choice && between("?", i) === between(":", i)), yes = text(0, choice), no = `!(${yes})`;
+        return places() ? whole(yes, no) : [...behind(no, yes, range(choice + 1, other)), ...behind(yes, no, range(other + 1))];
+    }
+    const [or] = found["||"], before = text(0, or);
+    if (or) return places(0, or) ? whole(`!(${before})`) : behind(before, `!(${before})`, range(or + 2));
+    if (found["&&"].length) return [...found["&&"], list.length].flatMap((end, i, ends) => range(i ? ends[i - 1] + 2 : 0, end));
+    return whole();
+}
+
+const separate = new Map();
+/** This text with a clause of its own for each condition. CBMC repeats everything in front of a calculation when it checks that. With this, it doesn't get long. */
+export function separated(text) {
+    if (!separate.has(text)) separate.set(text, replaced(text, (word, clause, { list, last }) => !/requires|ensures|invariant/.test(word) ? clause :
+        `${conditions(list).map(c => `\n# ${c.line} "${c.file}"\n${word}(${c.text})`).join("")}\n# ${last.line} "${last.file}"\n`));
+    return separate.get(text);
+}
+
+/** This text with something else for each clause */
+function replaced(text, change) {
+    let out = "", from = 0;
+    for (const { word, start, end, ...more } of clauses(text)) {
+        out += text.slice(from, start) + change(word, text.slice(start, end), more);
+        from = end;
+    }
+    return out + text.slice(from);
+}
+
+/** What a function writes according to such a clause, without the conditions: __CPROVER_assigns(condition: a, b; c) */
+function targets(clause) {
+    const found = [];
+    let depth = 0, choices = 0, from = 0;
+    for (const { word, at } of words(clause)) {
+        if (closes(word)) depth--;
+        const ends = depth === 0 && word === ")" || depth === 1 && (word === "," || word === ";");
+        if (ends) found.push(clause.slice(from, at).trim());
+        if (ends || !depth && word === "(" || depth === 1 && word === ":" && !choices) from = at + 1;
+        if (depth === 1 && word === "?") choices++;
+        if (depth === 1 && word === ":" && choices) choices--;
+        if (opens(word)) depth++;
+    }
+    return found.filter(Boolean);
+}
+
+/** A preprocessed file */
+export class Source {
+    #text; #parts; #places = new Map(); #mentions = new Map();
+    /** The functions which have their code here, each with its place, and the numbers from anything(), see contracts.h */
+    functions = new Map(); anything = [];
+    constructor(text) {
+        this.#text = text;
+        this.#parts = [...parts(text)];
+        for (const [i, part] of this.#parts.entries()) for (const name of part.names) this.#places.set(name, [...this.#places.get(name) ?? [], i]);
+        for (const { names, head, end, line, file } of this.#parts) if (head < end) for (const name of names) this.functions.set(name, { line, file });
+        for (const name of this.#places.keys()) if (name.startsWith("anything_")) this.anything.push(name.slice("anything_".length));
+    }
+
+    /** The names between two places of the file */
+    #mentioned(start, end) {
+        const key = `${start} ${end}`;
+        if (!this.#mentions.has(key)) this.#mentions.set(key, mentioned(this.#text.slice(start, end)));
+        return this.#mentions.get(key);
+    }
+
+    /** The parts which these names need, and where each one ends. Functions in `promises` only count with their promise. */
+    #needed(names, promises) {
+        const chosen = new Map(), rest = [names];
+        while (rest.length) {
+            for (const name of rest.pop()) {
+                for (const i of this.#places.get(name) ?? []) {
+                    if (chosen.has(i)) continue;
+                    const { start, head, end } = this.#parts[i], last = promises.has(name) ? head : end;
+                    chosen.set(i, last);
+                    rest.push(this.#mentioned(start, last));
+                }
+            }
+        }
+        return chosen;
+    }
+
+    /** What this C code behind the file needs of it. Functions in `promises` have `body` instead of their code. Each part knows its place in the
+     *  original file, for messages, and `change` gets its text with the names in it. */
+    slice(code, promises = new Set(), { body = ";", change = text => text } = {}) {
+        return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
+            const { start, end, line, file, names } = this.#parts[i];
+            return change(`# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`, names);
+        }).join("");
+    }
+
+    /** The functions with code in these files and the names of their files, but not the static ones that nobody calls. Those of other files are only there
+     *  if they have a promise. `promised` are all with a promise that they use. */
+    used(ours) {
+        const head = p => this.#text.slice(p.start, p.head), promises = p => [...clauses(head(p))].length > 0, names = parts => parts.flatMap(p => [...p.names].map(name => [name, p.file]));
+        // The word can also stand in a parameter: int a[static 4].
+        const others = names(this.#parts.filter(p => ours(p.file) && !/\bstatic\b/.test(head(p).split("(")[0]))).map(([name]) => name);
+        const all = [...this.#needed(others, new Set()).keys()].map(i => this.#parts[i]);
+        return { functions: new Map(names(all.filter(p => p.head < p.end && (ours(p.file) || promises(p))))), promised: names(all.filter(promises)).map(([name]) => name) };
+    }
+
+    /** These functions without their code. Their promises only have the objects that they write by name. So the list of all symbols is short. */
+    outline(names) {
+        const list = [...names].join("; "), named = clause => targets(clause).filter(t => !t.startsWith("__CPROVER_object_")).join(", ");
+        const text = replaced(this.slice(list, this.functions, { body: "{}" }), (word, clause) => word === "__CPROVER_assigns" ? `__CPROVER_assigns(${named(clause)})` : "__CPROVER_requires(1)");
+        // One such clause is enough. The compiler leaves out static functions that nobody mentions.
+        return `${text.replace(/(__CPROVER_requires\(1\)(\s|# .*\n)*)+/g, "__CPROVER_requires(1)\n")}void mentions_all(void) { ${list}; }\n`;
+    }
+
+    /** The code of these functions and what it needs, without any promises. A static function can have nobody that calls it, but a list with its address. */
+    code(names) { return `${replaced(this.slice([...names].join(" ")), () => "")}void mentions_all(void) { ${[...names].join("; ")}; }\n`; }
+
+    /** The clauses of the promise of a function */
+    #promised(name) {
+        return (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => this.#text.slice(p.start, p.head)).flatMap(h => [...clauses(h)].map(c => ({ ...c, text: h.slice(c.start, c.end) })));
+    }
+
+    /** What this promise says, or only its clauses that begin with this word */
+    promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
+
+    /** How many places a function writes according to its promise */
+    written(name) { return this.#promised(name).filter(c => c.word === "__CPROVER_assigns").reduce((sum, c) => sum + targets(c.text).length, 0); }
+
+    /** The code of a function, without its promise and what its loops write */
+    body(name) {
+        return (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => replaced(this.#text.slice(p.head, p.end), (word, clause) => word === "__CPROVER_assigns" ? "" : clause)).join(" ");
+    }
+
+    /** What each closed fact is about, see fact_about() in zlib-codes.h */
+    facts() {
+        const found = new Map(), list = [...words(this.#text)];
+        for (const [i, { word }] of list.entries()) {
+            if (word !== "fact_about") continue;
+            let depth = 0, end = i + 1;
+            do depth += opens(list[end].word) - closes(list[end].word); while (depth && ++end < list.length);
+            found.set(list[i + 2].word, places(joined(list.slice(i + 4, end))));
+        }
+        return found;
+    }
+
+    /** Conditions about the returned value that have to be possible, so that each part of the promise says something: another value than 0 for "returned == 0 || a",
+     *  and both kinds for "returned ? a : b". The caller has to be able to calculate them, so they can't be about what is behind pointers. */
+    ends(name) {
+        const all = this.#promised(name).filter(c => c.word === "__CPROVER_ensures").flatMap(c => conditions(c.list)).flatMap(c => c.cases).map(c => c.replaceAll("__CPROVER_return_value", "returned"));
+        return [...new Set(all)].filter(c => /\breturned\b/.test(c) && !/__CPROVER_|\*|->|\[/.test(c.replace(/\( \( void \* \) 0 \)|\( & returned \) ->/g, "")));
+    }
+
+    /** The static variables of these files, but not the numbers from anything() */
+    variables(files) {
+        const parts = this.#parts.filter(p => p.head === p.end && files(p.file) && /^static\b/.test(this.#text.slice(p.start, p.end)) && !this.functions.has([...p.names].at(-1)));
+        return new Set(parts.flatMap(p => [...p.names]).filter(n => !this.anything.includes(n)));
+    }
+
+    /** Which of these variables a function can change with its own code: it writes to one or to a part of it, or takes its address. Promises only
+     *  speak about them. An array without an index is an address, too. */
+    changes(name, variables) {
+        const found = new Set();
+        for (const i of this.#places.get(name) ?? []) {
+            const { head, end } = this.#parts[i], list = [...words(replaced(this.#text.slice(head, end), () => ";"))], at = i => list[i]?.word ?? "";
+            for (const [i, { word }] of list.entries()) {
+                if (!variables.has(word) || at(i - 1) === "." || at(i - 1) === ">" && at(i - 2) === "-") continue;
+                let j = i + 1, depth = 0;
+                for (; depth || at(j) === "[" || at(j) === "."; j++) {
+                    if (opens(at(j))) depth++;
+                    else if (closes(at(j))) depth--;
+                    else if (at(j) === ".") j++;
+                }
+                // "a == b" compares, "a = b" and "a += b" write. "a < b" and "a <= b" compare, "a <<= b" writes.
+                const next = at(j) + at(j + 1) + at(j + 2), writes = /^(=[^=]|[-+*\/%&|^]=|<<=|>>=|\+\+|--)/.test(next);
+                let k = i - 1;
+                while (at(k) === "(") k--;
+                // "&a" is an address, "x & a" and "x && a" aren't.
+                const before = at(k) + at(k - 1), address = at(k) === "&" && at(k - 1) !== "&" && list[k].at + 1 === list[k + 1].at;
+                if (writes || address || before === "++" || before === "--" || this.#isArray(word) && j === i + 1) found.add(word);
+            }
+        }
+        return found;
+    }
+
+    #isArray(name) {
+        return (this.#places.get(name) ?? []).some(i => {
+            const list = [...words(this.#text.slice(this.#parts[i].start, this.#parts[i].end))].map(w => w.word);
+            return list[list.lastIndexOf(name) + 1] === "[";
+        });
+    }
+}

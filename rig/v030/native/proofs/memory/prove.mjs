@@ -1,0 +1,601 @@
+// Prove with CBMC that functions keep their promises about memory.
+//
+//   prove.mjs [NAME...]         all functions with a PROMISE, or only these. Several files can
+//                               have one with the same name.
+//   prove.mjs --file FILE       those of this file, e.g. svg/path.c (can be repeated)
+//   prove.mjs --shard 2/4       the second of four parts that take about the same time, for
+//                               several computers
+//   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
+//   prove.mjs --missing         compare the functions that no proof reaches with unproven.txt,
+//                               --write to change the list
+//   prove.mjs --trace PROPERTY NAME
+//                               how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
+//
+// --jobs N at the same time, --limit SECONDS (1800) and --memory GB for each proof (all that the
+// computer has, except for 2 GB), --again for what is proven already, --lines N (30) of what is
+// wrong. --also FOLDER (can be repeated) takes over what is proven in the build/native/memory of
+// another checkout, if it is still the same.
+//
+// Each function gets any arguments which it accepts according to its PROMISE in the source, and
+// static variables have any value. The proof covers every read and write of the code, integer
+// overflows, and that its loops end. Calls of functions with a PROMISE count as if they did
+// anything which that allows. Functions without one are part of the proofs of their callers. So
+// the promises are the only thing that the proofs share. The compiler gets nothing else of the
+// file than what a proof needs (slice.mjs). As long as that stays the same, it isn't repeated.
+//
+// A promise that nothing can satisfy would make everything true. So the end of each function also
+// has to be within reach. faults.c has faults that have to be found first.
+//
+// Loops need LOOP. CBMC unwinds loops with a constant number of passes by itself, but only if no
+// other loop in the same proof has LOOP. The option "unwind" is for the other ones.
+//
+// A comment right before a function, or before its PROMISE in a header, can have further options:
+// "Proof: inline f g; unwind f.0:9; object-bits 12; values".
+// - "inline" takes the code of f instead of its promise.
+// - Calculations with vectors give any result, except with "values", and loads do so with
+//   "any-loads" (see wasm_simd128.h).
+// - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
+// - "products" is for small facts about products (see lines.h), which z3 proves.
+// - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
+//   what tables contain, and much slower for most other functions.
+// - "choose" is for functions that look something up in a large table (see contracts.h).
+// - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
+//   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
+//   apart. X stands for a condition that doesn't change during the function, and all parts of
+//   these promises have to say themselves which kind they are for.
+// - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
+//   several minutes, if no small part of them is to blame.
+// - "conversions" also proves that numbers fit where the function converts them to integers. In
+//   svg/, only functions with this option may convert numbers with a fractional part.
+// - "trusted" takes the promise without a proof. It is for tiny functions with a fact that CBMC
+//   can't express, such as that all pointers in a list are valid, and as long as nobody has proven
+//   a promise that others need. --missing names them, and it also lists what only they contain.
+//   With a name like open_x, it tells what the last call has left behind in a structure that
+//   nobody else changes. That is true because each function with open_x() has to end with
+//   check_x(), which needs the same, or has to free the structure.
+//
+// Some promises in headers need more in their own file, with a macro that only this one defines.
+// Its functions keep it true for a structure from one call to the next, but nobody proves it in
+// other files. --missing names these promises as "hidden". What other files see of gives() has to
+// follow from what this file proves. jpeg-reader.c has a proof of that, but for the others only
+// people make sure of it.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, totalmem } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { Source, mentioned, plain } from "./slice.mjs";
+
+const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
+const end = "the end is within reach", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
+const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
+    ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
+// What has to be true about all code. goto-instrument adds this before the promises. What they read
+// and calculate themselves isn't checked: if something isn't there, its value is unknown, so nobody
+// can prove or learn anything from it. These checks would take most of the time.
+const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
+    "--pointer-primitive-check"];
+const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
+
+// The results of earlier runs count as long as the same program gets the same options. A higher number makes them worthless. That is necessary if this
+// file has believed something wrong, and if "parts" divides the checks in another way. The results for faults.c only count for exactly this prover, so
+// that it finds the faults itself after each change.
+const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
+
+// Options without a value, which the code can see as ANY_LOADS and so on
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "conversions", "z3", ...switches];
+
+// Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
+// of its own, and see alone().
+mkdirSync(work, { recursive: true });
+const compiled = mkdtempSync(join(work, "run-"));
+// The programs that run now. Each one has a group of its own: CBMC starts z3, which has to end with it.
+const running = new Set(), stop = child => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* All of the group has ended. */ } };
+process.on("exit", () => { running.forEach(stop); rmSync(compiled, { recursive: true, force: true }); });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, (_, number) => process.exit(128 + number));
+// What the proofs assume about libraries. A file with the name of the unit has no part in its own proofs.
+const libraries = [];
+
+const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
+    file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, slow: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
+    again: { type: "boolean" }, also: { type: "string", multiple: true, default: [] }, jobs: { type: "string", default: String(availableParallelism()) }, limit: { type: "string", default: "1800" },
+    memory: { type: "string" }, lines: { type: "string", default: "30" },
+} });
+
+// The solver is 10% faster with large pages of memory.
+const env = { ...process.env, GLIBC_TUNABLES: "glibc.malloc.hugetlb=1" };
+
+// How many GB there are for all proofs together, and for each one at most
+const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2), most = Number(options.memory ?? room);
+
+class Stop extends Error {}
+
+const versions = new Map();
+/** The version of a program, since another one could have another result */
+function version(program) {
+    if (!versions.has(program)) versions.set(program, run([program, "--version"]).then(r => r.text.trim()));
+    return versions.get(program);
+}
+
+/** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors. */
+function run(command, { folder, limit, memory } = {}) {
+    if (memory) command = ["prlimit", `--as=${Math.floor(memory * 2 ** 30)}`, ...command];
+    return new Promise((done, fail) => {
+        const child = spawn(command[0], command.slice(1), { cwd: folder, env, detached: true, stdio: ["ignore", "pipe", "pipe"] }), out = [], errors = [];
+        let late = false;
+        running.add(child);
+        const timer = limit && setTimeout(() => { late = true; stop(child); }, limit * 1000);
+        child.stdout.on("data", d => out.push(d));
+        child.stderr.on("data", d => errors.push(d));
+        child.on("error", fail);
+        child.on("exit", () => stop(child));
+        child.on("close", (code, signal) => {
+            clearTimeout(timer);
+            running.delete(child);
+            const output = Buffer.concat(out).toString(), text = output + Buffer.concat(errors);
+            // The system can also stop a program that needs too much.
+            done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory/i.test(text)), output, text });
+        });
+    });
+}
+
+/** The symbols of a compiled file, without their values: these can be larger than the longest string. */
+async function symbols(program) {
+    const child = spawn("cbmc", ["--show-symbol-table", "--json-ui", program], { stdio: ["ignore", "pipe", "inherit"] }), kept = [], begin = '\n        "value": {', close = "\n        }";
+    let rest = "", hidden = false;
+    for await (const chunk of child.stdout.setEncoding("latin1")) {
+        rest += chunk;
+        for (;;) {
+            const mark = hidden ? close : begin, at = rest.indexOf(mark), until = at < 0 ? Math.max(0, rest.length - mark.length) : at;
+            if (!hidden) kept.push(rest.slice(0, until));
+            rest = rest.slice(at < 0 ? until : at + mark.length);
+            if (at < 0) break;
+            if (!hidden) kept.push('\n        "value": null');
+            hidden = !hidden;
+        }
+    }
+    return JSON.parse(kept.join("") + rest).find(x => x.symbolTable).symbolTable;
+}
+
+/** Do the same with all items, a few at the same time. The results have the order of the items. */
+async function pool(items, action, jobs = Number(options.jobs)) {
+    const all = [...items], results = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(jobs, all.length) }, async () => {
+        while (next < all.length) {
+            const i = next++;
+            results[i] = await action(all[i]);
+        }
+    }));
+    return results;
+}
+
+/** The types of what a promise writes */
+const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t => t.sub[1])
+    .flatMap(t => t.id === "conditional_target_group" ? t.sub[1].sub : [t]).map(t => t.namedSub.type);
+
+/** A C file with everything that it includes: its functions, and which of them call which */
+class Unit {
+    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map();
+    constructor(path) { this.path = path; this.title = relative(native, path); }
+
+    /** The file as the compiler sees it with these macros */
+    preprocessed(macros = []) {
+        const key = macros.join(" ");
+        if (!this.#sources.has(key)) this.#sources.set(key, this.#compiled([...compile, ...macros, "-E", this.path]).then(({ output }) => new Source(output)));
+        return this.#sources.get(key);
+    }
+
+    async #compiled(command) {
+        const result = await run(command), { code, text } = result;
+        if (code) throw new Stop(`${this.title}: ${text.split("\n").filter(l => l.includes("error")).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile"}`);
+        return result;
+    }
+
+    /** Learn what is in the file, if it has any function that this test wants */
+    async read(wanted = () => true) {
+        const ours = file => inside(resolve(file), native) && (dirname(this.path) === here || !inside(resolve(file), here));
+        const source = await this.preprocessed(), { functions, promised } = source.used(ours), own = [...functions.keys()];
+        if (![...functions].some(([name, file]) => wanted(name, relative(native, resolve(file))))) return this;
+        const program = async (kind, text) => {
+            const out = join(compiled, `${slug(this.title)}-${kind}.goto`);
+            writeFileSync(`${out}.i`, text);
+            await this.#compiled(["goto-cc", "-std=gnu11", "-c", `${out}.i`, "-o", out]);
+            return out;
+        };
+        // A list of all symbols of the whole program could have a gigabyte.
+        const table = await symbols(await program("outline", source.outline([...own, ...promised]))), code = await program("code", source.code(own));
+        for (const [name, symbol] of Object.entries(table)) {
+            if (symbol.type.id !== "code" || symbol.isType) continue;
+            const file = symbol.location.file ? resolve(symbol.location.file) : "", line = Number(symbol.location.line ?? 0), place = { file, line, id: `${file}:${line}` };
+            if (name.startsWith("contract::")) {
+                const promised = name.slice(10), gives = new Set(source.promise(promised, "__CPROVER_ensures").split(/\W+/));
+                this.promises.set(promised, place);
+                this.about.set(promised, source.anything.filter(n => gives.has(n)));
+                if (written(symbol.type).some(type => type.id === "pointer")) this.pointers.add(promised);
+            } else if (functions.has(name)) {
+                // A parameter x of f which hides a variable has the name f$$x there.
+                this.functions.set(name, { ...place, type: symbol.prettyType.replaceAll(`${name}$$`, "") });
+            }
+        }
+        if (dirname(this.title) === "svg") {
+            const { text } = await run(["cbmc", "--no-standard-checks", "--conversion-check", "--show-properties", code]);
+            for (const [, name] of text.matchAll(/function (\w+)\n.* on float to \w+ integer type conversion/g)) {
+                if (this.functions.has(name) && !("conversions" in this.options(name)))
+                    throw new Stop(`${this.title}: ${name}() converts a number to an integer. Use limited() or limited_between(), or the option "conversions".`);
+            }
+        }
+        for (const [, caller, callee] of (await run(["goto-instrument", "--call-graph", code])).text.matchAll(/^(\w+) -> (\w+)$/gm))
+            this.calls.set(caller, (this.calls.get(caller) ?? new Set()).add(callee));
+        return this;
+    }
+
+    /** The promises that a proof uses, and the functions that it contains */
+    reached(name, inline = []) {
+        const used = new Set(), contained = new Set(), rest = [name];
+        while (rest.length) {
+            for (const callee of this.calls.get(rest.pop()) ?? []) {
+                if (callee === name || this.promises.has(callee) && !inline.includes(callee)) used.add(callee);
+                else if (!contained.has(callee)) {
+                    contained.add(callee);
+                    rest.push(callee);
+                }
+            }
+        }
+        return { used, contained };
+    }
+
+    /** What the promise of a function needs, as this file sees it */
+    async needs(name) { return (await this.preprocessed()).promise(name, "__CPROVER_requires"); }
+
+    /** The source of a function, without its last line */
+    source(name) {
+        const { file, line } = this.functions.get(name), lines = readFileSync(file, "utf8").split("\n").slice(line - 1);
+        return lines.slice(0, lines.indexOf("}")).join("\n");
+    }
+
+    /** Whether something is wrong with the trusted open_x() that a proof uses: check_x() has to be the end after it, and to need everything that it gives. */
+    unchecked(name) {
+        for (const user of [name, ...this.reached(name).contained]) {
+            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f) && "trusted" in this.options(f))) {
+                const check = open.replace("open", "check"), needed = this.functions.has(check) ? this.source(check) : "";
+                const left = this.source(open).split("\n").map(l => l.replace(/\bgives\b/, "needs")).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
+                if (left.length) return `${check}() doesn't need all that ${open}() gives:\n${left.join("\n")}`;
+                const [, given = "", rest = ""] = this.source(user).match(new RegExp(`\\n\\t${open}\\((.*)\\);\\n([^]*)`)) ?? [], body = "\n" + rest.replace(/\n\treturn [^()]*;$/, "");
+                if (/\breturn\b/.test(body) || ![`\n\t${check}(${given});`, `\n\tfree(${given.split(", ").pop()});`].some(last => body.endsWith(last)))
+                    return `${user}() has to end with ${check}(${given}), without a return in front of it`;
+            }
+        }
+        return null;
+    }
+
+    /** The comment with "Proof:" before a function or its promise */
+    options(name) {
+        const found = {};
+        for (const place of [this.functions.get(name), this.promises.get(name)]) {
+            if (!place) continue;
+            const lines = readFileSync(place.file, "utf8").split("\n").slice(0, place.line), last = lines.pop(), begin = lines.findLastIndex(l => !l.trim()) + 1;
+            // In a header, the next function can follow without an empty line. The comment isn't for that one.
+            const text = [...lines.slice(begin), last.slice(0, last.indexOf(name))].map(l => l.trim().replace(/^\*+/, "")).join(" ").match(/Proof:((?:(?!\*\/).)*)\*\/[^;}]*$/)?.[1];
+            for (const option of text?.split(";") ?? []) {
+                const [key, ...values] = option.trim().split(/\s+/);
+                if (!known.includes(key)) throw new Stop(`${name}: unknown option for the proof: ${key}`);
+                found[key] = [...new Set([...found[key] ?? [], ...values])];
+            }
+        }
+        return found;
+    }
+}
+
+/** Split "int (const char *text, int n)" into types and names */
+function parameters(type) {
+    const parts = [""];
+    let depth = 0;
+    for (const c of type.slice(type.indexOf("(") + 1, type.lastIndexOf(")"))) {
+        if ("([{".includes(c)) depth++;
+        if (")]}".includes(c)) depth--;
+        if (c === "," && !depth) parts.push("");
+        else parts[parts.length - 1] += c;
+    }
+    return parts.filter(p => !["", "void"].includes(p.trim())).map(p => p.replace(/\bconst\b/g, "").trim())
+        .map(p => ({ text: p, name: (p.match(/\(\*\s*(\w+)\)/) ?? p.match(/(\w+)$/))[1] }));
+}
+
+/** Do this while no other run is in the folder. A run that was stopped can have left its number there. */
+async function alone(folder, action) {
+    const busy = join(folder, "busy"), lives = pid => { try { return process.kill(pid, 0); } catch { return false; } };
+    mkdirSync(folder, { recursive: true });
+    for (;;) {
+        try {
+            writeFileSync(busy, String(process.pid), { flag: "wx" });
+            break;
+        } catch (error) {
+            if (error.code !== "EEXIST") throw error;
+            const pid = existsSync(busy) ? Number(readFileSync(busy, "utf8")) : 0;
+            if (pid && !lives(pid)) rmSync(busy, { force: true });
+            await new Promise(done => setTimeout(done, 200));
+        }
+    }
+    try {
+        return await action();
+    } finally {
+        rmSync(busy, { force: true });
+    }
+}
+
+// What CBMC writes about a check, and what it means in the words of contracts.h if that fails
+const meanings = [
+    [/^Check requires clause of contract contract::(\w+) .*/, "$1() is called, but this needs() isn't true then"],
+    [/^Check ensures clause of contract .*/, "this gives() isn't true at the end"],
+    [/^Check that the assigns clause of contract::(\w+) .*/, "$1() is called, but writes() doesn't have everything that it writes"],
+    [/^Check that the frees clause of contract::(\w+) .*/, "$1() is called, but frees() doesn't have everything that it frees"],
+    [/^Check that (.*) is (?:assignable|allowed by the assigns clause)$/, "$1 changes, but it isn't in writes()"],
+    [/^Check that (.*) is freeable$/, "$1 is freed, but it isn't in frees()"],
+    [/^Check invariant before entry for loop .*/, "keeps() isn't true when this loop begins, or lessens() is below 0"],
+    [/^Check invariant after step for loop .*/, "keeps() isn't true after a pass of this loop, or lessens() is below 0 then"],
+    [/^Check variant decreases after step for loop .*/, "lessens() doesn't get smaller in each pass of this loop"],
+    [/^Check assigns clause inclusion for loop .*/, "writes() of this loop has something that the function may not write"],
+    [/^(?:unwinding assertion loop|Check step was unwound for loop) .*/, "this loop has no LOOP, and more passes than CBMC tried"],
+    [/^undefined function should be unreachable$/, "a function is called that has no code and no promise"],
+    [/^ptr NULL or writable up to size$/, "writes() has something that isn't there, or that is smaller"],
+    [/^CAR size is less than .*|^no offset bits overflow on CAR .*/, "writes() has something that can have any size here"],
+    [/^__CPROVER_is_fresh (?:max allocation size|requires size) .*/, "object() has a size that can be too large"],
+    [/^__CPROVER_\w+ does not conflict with other pointer predicate .*/, "there are two of object(), points() and within() for the same pointer"],
+    [/^(?:lb|ub)(?: and ub)? pointers? must .*/, "within(low, p, high) needs low and high in the same object, in this order"],
+    [/^assuming __CPROVER_was_freed\(ptr\) requires .*/, "gone(p) needs p in frees()"],
+];
+
+/** The checks that failed according to the output of CBMC: their names, their places and what they mean */
+function failures(text) {
+    const found = [];
+    let file = "", own = "";
+    for (const row of text.split("\n")) {
+        const [, path, name] = row.match(/^(.+) function (\w+)$/) ?? [], [, check, line, what] = row.match(/^\[(\S+)\] (?:line (\d+) )?(.*): FAILURE$/) ?? [];
+        // Functions of the C library have no file, and nobody knows those that CBMC has for promises.
+        if (path) [file, own] = path.startsWith("<") ? ["", name.startsWith("__CPROVER") ? "" : `${name}(): `] : [relative(dirname(native), path), ""];
+        const meaning = check && meanings.reduce((t, [from, to]) => t.replace(from, to), what).replaceAll("(signed long int)", "");
+        if (check) found.push({ check, file, line, meaning, text: `${file ? `${file}:${line}: ` : own}${meaning}` });
+    }
+    // If something else is wrong, too, a gives() is often only a consequence.
+    const last = f => f.check.includes(".postcondition.") ? 2 : f.file ? 0 : 1;
+    return found.sort((a, b) => last(a) - last(b));
+}
+
+/** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed,
+ *  and "large" that it needs more memory. */
+async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
+    const wrong = proof.unit.unchecked(proof.name), folder = join(work, slug(proof.title));
+    return wrong ? { good: false, text: wrong, seconds: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
+}
+
+async function proveIn(folder, { unit, name, only, part, parts }, limits) {
+    const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
+    const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, ...more });
+    const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).` : large ? `It needs more than ${limits.memory} GB (--memory).` : text.slice(-3000), { broken: true, large });
+    if ("choose" in extra && unit.about.get(name).length)
+        return result(false, `gives() can't say something about ${unit.about.get(name).join(" ")}, which has only one value in this proof`);
+    const { used } = unit.reached(name, extra.inline), callees = [...used].filter(n => n !== name).sort(), pointers = [...used].filter(n => unit.pointers.has(n)).sort();
+    // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
+    if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
+
+    // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
+    const macros = [...only ? only.split(" ") : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
+    const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`;
+    const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
+    const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises)}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
+    for (const { path, source } of libraries) {
+        const needed = [...mentions].filter(f => source.functions.has(f)).join(" ");
+        if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed)]);
+    }
+    const change = (...what) => ["goto-instrument", ...what, "a.goto", "a.goto"], repair = (...what) => ["goto-instrument", ...what, "b.goto", "b.goto"];
+    const steps = [["goto-cc", "-std=gnu11", "--function", "harness", ...files.map(([f]) => f), "-o", "a.goto"],
+        // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
+        ...extra.unwind ? [change(...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions")] : [],
+        change("--drop-unused-functions"), change("--add-library"), change(...checks, ..."conversions" in extra ? ["--conversion-check"] : [])];
+    const contracts = ["goto-instrument", "--dfcc", "harness", used.has(name) ? "--enforce-contract-rec" : "--enforce-contract", name, ...callees.flatMap(p => ["--replace-call-with-contract", p])];
+    // stayed() needs __CPROVER_was_freed(). For the promise of a called function, goto-instrument checks that the block is in frees(). But it
+    // looks in the wrong list, which is always empty. So this check gets an empty body.
+    const check = "__CPROVER_contracts_check_replace_ensures_was_freed_preconditions";
+    const repairs = [repair("--remove-function-body", check), repair("--generate-function-body", check, "--generate-function-body-options", "nondet-return")];
+    // --arrays-uf-always is much faster for large tables, which have promises with anything(). CBMC then only adds the facts about tables that it finds
+    // relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one. That happened for the first keeps() about the
+    // table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
+    const z3 = "z3" in extra || "products" in extra, tables = !("z3" in extra) && (await unit.preprocessed()).anything.some(n => mentions.has(n));
+    const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
+    // tables take much longer. That is another way to the same result, so it isn't a part of the key.
+    const lazy = z3 || tables ? [] : ["--refine-arrays"];
+
+    // The same words have the same proof. Comments and the numbers of lines don't matter.
+    const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts] : []])).digest("hex"), kept = join(folder, "proven");
+    if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
+        const before = readFileSync(place, "utf8"), [old, seconds, verdict, ...lines] = before.split("\n");
+        if (old !== key || !["proven", "refused"].includes(verdict)) continue;
+        if (place !== kept) writeFileSync(kept, before);
+        return result(verdict === "proven", lines.join("\n"), { known: true, seconds: Number(seconds) });
+    }
+    // The messages about other functions have to name the right lines.
+    const definite = (good, text) => {
+        const done = result(good, text);
+        if (good || unit.path === faults) writeFileSync(kept, [key, done.seconds, good ? "proven" : "refused", text].join("\n"));
+        return done;
+    };
+
+    for (const [f, text] of files) writeFileSync(join(folder, f), text);
+    for (const [i, step] of steps.entries()) {
+        // The compiler would only guess the type of a function that nobody has declared. With these options it refuses that. They can't change a result,
+        // so they aren't a part of the key.
+        const done = await run(i ? step : [...step, "-Wall", "-Werror"], { folder });
+        if (!i && done.code) return definite(false, done.text.replaceAll(`${dirname(native)}/`, "").split("\n").filter(l => l.includes(": error: ")).join("\n") || done.text.slice(-3000));
+        if (done.code) return failed(done);
+    }
+    // The program itself knows whether any loop in it has LOOP. That has lessens(), and maybe keeps().
+    const program = readFileSync(join(folder, "a.goto")), loops = program.includes("#spec_decreases") || program.includes("#spec_loop_invariant") ? ["--apply-loop-contracts"] : [];
+    for (const [step, limit] of [[[...contracts, ...loops, "a.goto", "b.goto"], limits], ...repairs.map(r => [r, { folder }])]) {
+        const done = await run(step, limit);
+        if (done.code) return failed(done);
+    }
+    async function solve(...more) {
+        let last;
+        // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
+        for (const bits of extra["object-bits"] ?? ["8", "9", "10", "12"]) {
+            last = await run([...command, ...lazy, "--object-bits", bits, ...more], limits);
+            if (!last.text.includes("too many addressed objects")) break;
+        }
+        return last;
+    }
+    if (options.trace) {
+        const { text } = await solve("--property", options.trace, "--trace", "--trace-show-function-calls");
+        return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
+    }
+    // What the solver gets at the same time, usually all checks. Together, all promises about a large table can need more than 20 GB with z3. So it proves
+    // one after the other, and then everything else.
+    let groups = [[]];
+    if ("z3" in extra || parts > 1) {
+        const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
+        if (done.code || !all.includes(reach)) return failed(done);
+        const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = all.filter(check => !single(check));
+        // Neighbors have much in common. So each part has checks that follow each other.
+        groups = [...all.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
+        if (!("z3" in extra)) groups = [groups.flat()];
+    }
+    const found = [];
+    let right = 0;
+    for (const group of groups) {
+        const done = await solve(...group.flatMap(check => ["--property", check])), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
+        const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
+        // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
+        if (done.late || done.large || code !== (now.length ? 10 : 0) || now.length !== Number(count) || now.every(f => f.meaning === end) && now.length + good !== Number(all)) return failed(done);
+        found.push(...now);
+        right += good;
+    }
+    // One check has to fail: it says that nothing gets to the end.
+    const wrong = found.filter(f => f.meaning !== end);
+    if (!found.length && (parts === 1 || groups.flat().includes(reach))) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
+    if (!wrong.length) return definite(true, `${right} checks`);
+    const example = `How this can happen: node native/proofs/memory/prove.mjs --trace ${wrong[0].check} ${name}`;
+    return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };
+}
+
+/** The proofs of these functions. With "cases" and "parts", one has several of them. */
+const proofs = jobs => jobs.flatMap(job => {
+    const { cases = [], parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
+    const kinds = cases.reduce((before, c) => {
+        const [x, count = 2] = c.split(":");
+        return before.flatMap(b => Array.from({ length: Number(count) }, (_, i) => `${b} ${x}=${count - 1 - i}`.trim()));
+    }, [""]);
+    return kinds.flatMap(only => Array.from({ length: parts }, (_, i) =>
+        ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
+});
+
+/** The proofs of one part of --shard, the longest ones first. slow.txt has all that take more than half a minute, and shares them out by their time. The name of
+ *  each other one decides about its part. So a new function doesn't move others to a part that has no results of them yet. */
+function share(all, part, parts) {
+    const sums = Array(parts).fill(0), places = new Map();
+    for (const [, seconds, title] of readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm)) {
+        const least = sums.indexOf(Math.min(...sums));
+        sums[least] += Number(seconds);
+        places.set(title, { part: least, rank: places.size });
+    }
+    const place = ({ title }) => places.get(title) ?? { part: createHash("sha256").update(title).digest().readUInt32LE() % parts, rank: places.size };
+    return all.filter(p => place(p).part === part - 1).sort((a, b) => place(a).rank - place(b).rank);
+}
+
+async function main() {
+    const paths = [".", "svg", "vp8", "complete"].flatMap(folder => readdirSync(join(native, folder)).filter(f => f.endsWith(".c")).sort().map(f => join(native, folder, f)));
+    const wanted = (name, file) => options.missing || options.slow || !names.length && !options.file.length || names.includes(name) || options.file.includes(file);
+    const test = await new Unit(faults).read(), units = await pool(paths, path => new Unit(path).read(wanted)), all = new Map(), contained = new Set();
+    // Nobody would prove these, but other proofs would rely on them.
+    const lost = units.flatMap(u => [...u.promises].filter(([, p]) => dirname(p.file) === here).map(([name]) => name));
+    if (lost.length) throw new Stop(`Promises in this folder have no proof: ${[...new Set(lost)].join(", ")}`);
+    for (const f of readdirSync(join(here, "library")).filter(f => f.endsWith(".c")).sort()) {
+        const unit = await new Unit(join(here, "library", f)).read();
+        libraries.push({ path: unit.path, promises: unit.promises, source: await unit.preprocessed() });
+    }
+    // Each proof has the library next to it, and with that the promises of some headers. Another function with such a
+    // name can't be linked, so the proofs of its whole file would fail.
+    const twice = units.flatMap(u => libraries.flatMap(l => [...l.promises]).filter(([name, p]) => u.promises.has(name) && u.promises.get(name).id !== p.id)
+        .map(([name, p]) => `${name}() has a promise in ${relative(native, u.promises.get(name).file)} and in ${relative(native, p.file)}. Give one of them another name.`));
+    if (twice.length) throw new Stop([...new Set(twice)].join("\n"));
+    for (const unit of units) {
+        for (const [name, place] of unit.functions) {
+            if (!unit.promises.has(name)) continue;
+            if (!("trusted" in unit.options(name))) for (const f of unit.reached(name).contained) if (unit.functions.has(f)) contained.add(unit.functions.get(f).id);
+            // A function of a header is proven once.
+            const id = `${name} ${place.id}`;
+            if (!all.has(id) || basename(unit.path, ".c") === basename(place.file).replace(/\.\w+$/, "")) all.set(id, { unit, name, place });
+        }
+    }
+    // Several files can have a function with the same name.
+    const jobs = [...all.values()].map(job => ({ ...job, title: `${job.name} (${relative(native, job.place.file)})` }));
+    const trusted = jobs.filter(j => "trusted" in j.unit.options(j.name));
+    if (options.missing) {
+        const seen = new Set([...contained, ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
+        for (const unit of units) {
+            const without = [...unit.functions].filter(([, place]) => !seen.has(place.id));
+            for (const [, place] of without) seen.add(place.id);
+            if (without.length) lines.push(`${unit.title}: ${without.map(([n]) => n).sort().join(" ")}`);
+        }
+        const hidden = [], listed = list => list.map(j => jobs.some(other => other !== j && other.name === j.name) ? j.title : j.name).sort().join(" ");
+        for (const job of jobs) {
+            const { unit, name } = job;
+            const same = units.filter(u => u !== unit && u.promises.get(name)?.id === unit.promises.get(name).id), needs = await unit.needs(name);
+            if ((await Promise.all(same.map(u => u.needs(name)))).some(n => n !== needs)) hidden.push(job);
+        }
+        const now = [...lines, `trusted: ${listed(trusted)}`, `hidden: ${listed(hidden)}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
+        console.log(`${jobs.length} functions with a promise, ${contained.size} inside of them, ${seen.size - promised} without a proof, ${trusted.length} promises are trusted, ${hidden.length} need more in their own file`);
+        if (options.write) return writeFileSync(list, now);
+        if (now === before) return;
+        const entries = text => new Set(text.split("\n").flatMap(l => { const [file, functions = ""] = l.split(": "); return functions.split(/ (?!\()/).filter(Boolean).map(f => `${file}: ${f}`); }));
+        const [is, was] = [now, before].map(entries);
+        throw new Stop(["unproven.txt isn't up to date (prove.mjs --missing --write).", ...[...is.difference(was)].map(x => `now without a proof: ${x}`), ...[...was.difference(is)].map(x => `no longer: ${x}`)].join("\n"));
+    }
+    if (options.slow) {
+        const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(readFileSync(p.known, "utf8").split("\n")[1]) }));
+        return writeFileSync(slow, times.filter(t => t.seconds >= 30).sort((a, b) => b.seconds - a.seconds || (a.title < b.title ? -1 : 1)).map(t => `${t.seconds} ${t.title}\n`).join(""));
+    }
+    let chosen = jobs.filter(j => wanted(j.name, relative(native, j.place.file)));
+    const unknown = names.filter(n => !chosen.some(j => j.name === n));
+    if (unknown.length) throw new Stop(`No promise for ${unknown.join(", ")}`);
+    chosen = share(proofs(chosen.filter(j => !trusted.includes(j))), ...options.shard.split("/").map(Number));
+    if (!chosen.length) throw new Stop("Nothing to prove");
+    if (!options.trace) {
+        const own = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
+        if (!own.length) throw new Stop("faults.c: nothing is there");
+        const results = await pool(proofs(own.map(name => ({ unit: test, name, title: name }))), async proof => ({ ...proof, ...await prove(proof, { limit: 120 }) }));
+        for (const name of own) {
+            const cases = results.filter(r => r.name === name);
+            if (cases.some(r => r.broken) || cases.every(r => r.good) === name.startsWith("bad_")) throw new Stop(`The prover is wrong about ${name} in faults.c: ${cases.map(r => r.text).join("\n")}`);
+        }
+    }
+    const broken = [], tell = (proof, { good, text, seconds, known, wrong = [] }) => {
+        const time = known ? "as before" : `${seconds.toFixed()} s`;
+        console.log(good ? `proven ${proof.title}: ${text} (${time})` : `FAILED ${proof.title} (${time})\n${text.replace(/^/gm, "    ")}`);
+        if (good) return;
+        broken.push(proof.title);
+        // GitHub shows these next to the code.
+        if (process.env.GITHUB_ACTIONS) for (const { file, line, meaning } of wrong.filter(f => f.file).slice(0, 5)) console.log(`::error file=${file},line=${line},title=${proof.title}::${meaning.replaceAll("%", "%25")}`);
+    };
+    // Each proof has the same share of the memory. Those that need more run again at the end, with half as many at the same time, and so on.
+    for (let rest = chosen, jobs = Number(options.jobs); rest.length; jobs = Math.ceil(jobs / 2)) {
+        const memory = jobs > 1 ? Math.min(most, room / jobs) : most, large = [];
+        await pool(rest, async proof => {
+            const result = await prove(proof, { memory });
+            if (result.large && memory < most) large.push(proof);
+            else tell(proof, result);
+        }, jobs);
+        rest = large;
+    }
+    console.log(`${chosen.length - broken.length} of ${chosen.length} functions keep their promises${broken.length ? `. There is no proof for ${broken.join(", ")}` : ""}`);
+    if (broken.length) process.exitCode = 1;
+}
+
+try {
+    await main();
+} catch (error) {
+    if (!(error instanceof Stop)) throw error;
+    console.error(error.message);
+    process.exit(1);
+}

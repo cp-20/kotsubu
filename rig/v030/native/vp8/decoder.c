@@ -1,0 +1,694 @@
+#include "decoder.h"
+#include <stdlib.h>
+#include <string.h>
+#include "../bytes.h"
+#include "draw.h"
+#include "smooth.h"
+#include "tables.h"
+#include "tokens.h"
+
+/* If there are less bytes of levels, making the tables would take longer than it
+ * saves. */
+#if !defined(FEW_BYTES)
+#define FEW_BYTES 3000
+#endif
+
+/* The prediction of a macroblock with one for each small block */
+enum { MODE_SMALL = 10 };
+
+/* ---- The header ---- */
+
+static int
+clamped(int v, int most)
+PROMISE(needs(most >= 0) writes() gives(returned >= 0 && returned <= most))
+{
+	return v < 0 ? 0 : v > most ? most : v;
+}
+
+typedef struct {
+	int used, absolute;
+	int step[4], level[4];
+} Segments;
+#define SEGMENTS(s) (every(i, 4, (s)->step[i] > -128 && (s)->step[i] < 128) && every(i, 4, (s)->level[i] > -128 && (s)->level[i] < 128))
+
+/* In promises: the decoder and its first partition */
+#define HEADER(d) (object(d, sizeof(Vp8Reader)) && PARTITION(&(d)->modes) && (d)->modes.end <= (d)->size && (d)->size <= 1u << 28 && \
+	object((d)->modes.data, (d)->size))
+
+/* RFC 6386, 9.3 */
+static void
+read_segments(Vp8Reader *d, Segments *s)
+PROMISE(
+	needs(HEADER(d) && object(s, sizeof(*s)))
+	writes(READING(&d->modes), d->has_map, bytes(d->segment_chances, 3), *s)
+	gives(PARTITION(&d->modes) && SEGMENTS(s))
+)
+{
+	Bools *const b = &d->modes;
+	*s = (Segments) { .used = next_bits(b, 1) };
+	if (!s->used)
+		return;
+	d->has_map = next_bits(b, 1);
+	if (next_bits(b, 1)) {
+		s->absolute = next_bits(b, 1);
+		for (int i = 0; i < 4; i++)
+			s->step[i] = next_signed(b, 7);
+		for (int i = 0; i < 4; i++)
+			s->level[i] = next_signed(b, 6);
+	}
+	for (int i = 0; i < 3; i++)
+		d->segment_chances[i] = d->has_map && next_bits(b, 1) ? next_bits(b, 8) : 255;
+}
+
+/* 9.6 and 9.3: how much of its edges is smoothed depends on the segment of a
+ * macroblock, and on its prediction. */
+static void
+read_smoothing(Vp8Reader *d, const Segments *s)
+PROMISE(
+	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
+	writes(READING(&d->modes), d->simple, bytes(d->smoothing, sizeof(d->smoothing)))
+	gives(PARTITION(&d->modes))
+)
+{
+	Bools *const b = &d->modes;
+	d->simple = next_bits(b, 1);
+	const int level = next_bits(b, 6), sharpness = next_bits(b, 3);
+	int changes[8] = { 0 };
+	if (next_bits(b, 1) && next_bits(b, 1))
+		for (int i = 0; i < 8; i++)
+			changes[i] = next_signed(b, 6);
+	/* Without a level for the picture, those of its segments don't matter. */
+	const int most = level ? 63 : 0;
+	for (int i = 0; i < 4; i++) {
+		const int base = clamped(s->level[i] + (s->used && s->absolute ? 0 : level), 63) + changes[0];
+		d->smoothing[i][0] = smoothing_of(clamped(base, most), sharpness, d->simple);
+		d->smoothing[i][1] = smoothing_of(clamped(base + changes[4], most), sharpness, d->simple);
+	}
+}
+
+/* 9.6 and 14.1 */
+static void
+read_steps(Vp8Reader *d, const Segments *s)
+PROMISE(
+	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
+	writes(READING(&d->modes), bytes(d->steps, sizeof(d->steps)))
+	gives(PARTITION(&d->modes))
+)
+{
+	Bools *const b = &d->modes;
+	const int base = next_bits(b, 7);
+	int changes[5];
+	for (int i = 0; i < 5; i++)
+		changes[i] = next_signed(b, 4);
+	for (int i = 0; i < 4; i++) {
+		const int at = s->step[i] + (s->used && s->absolute ? 0 : base);
+		const int others = vp8_ac_steps[clamped(at, 127)];
+		const int second = vp8_ac_steps[clamped(at + changes[2], 127)] * 155 / 100;
+		const Steps steps[KINDS] = {
+			[WITHOUT_FIRST] = { 1, others },
+			[SECOND] = { 2 * vp8_dc_steps[clamped(at + changes[1], 127)], second < 8 ? 8 : second },
+			[COLOR] = { vp8_dc_steps[clamped(at + changes[3], 117)], vp8_ac_steps[clamped(at + changes[4], 127)] },
+			[COMPLETE] = { vp8_dc_steps[clamped(at + changes[0], 127)], others },
+		};
+		memcpy(d->steps[i], steps, sizeof(steps));
+	}
+}
+
+/* 9.5: the levels of the macroblocks in row y are in partition y modulo their
+ * number. All of them begin behind the first one. Returns 0 if there are no sizes, or
+ * nothing for the last one. */
+static int
+open_parts(Vp8Reader *d)
+PROMISE(
+	needs(HEADER(d))
+	writes(READING(&d->modes), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
+	gives(PARTITION(&d->modes) && (!returned || VP8_PARTS(d)))
+)
+{
+	const uint8_t *const data = d->modes.data;
+	const uint32_t sizes = d->modes.end;
+	d->last_part = (1 << next_bits(&d->modes, 2)) - 1;
+	if (d->size - sizes <= 3 * (uint32_t) d->last_part)
+		return 0;
+	uint32_t at = sizes + 3 * d->last_part;
+	d->bytes = d->size - at;
+	for (int i = 0; i < 8; i++)
+	LOOP(
+		writes(i, at, bytes(d->parts, sizeof(d->parts)))
+		keeps(i >= 0 && i <= 8 && at <= d->size && every(k, 8, k >= i || (PARTITION(&d->parts[k]) && d->parts[k].end <= d->size)))
+		lessens(8 - i)
+	)
+	{
+		uint32_t part = d->size - at;
+		if (i < d->last_part) {
+			const uint8_t *const s = data + sizes + 3 * i;
+			const uint32_t wanted = s[0] | s[1] << 8 | s[2] << 16;
+			part = wanted < part ? wanted : part;
+		}
+		else if (i == d->last_part && !part)
+			return 0;
+		/* Those behind the last one are never used. */
+		d->parts[i] = start_bools(data, at, at + part);
+		at += part;
+	}
+	return 1;
+}
+
+/* 9.1: the size of the first partition, or -1 if this isn't a key frame of this size */
+static int
+first_part(const uint8_t *data, size_t size, int w, int h)
+PROMISE(needs(size <= 1 << 28 && object(data, size)) writes() gives(returned >= -1 && (returned < 0 || (size >= 10 && returned <= size - 10))))
+{
+	if (size < 10)
+		return -1;
+	const uint32_t tag = data[0] | data[1] << 8 | data[2] << 16, first = tag >> 5;
+	const int key = !(tag & 1), version = tag >> 1 & 7, shown = tag >> 4 & 1;
+	if (!key || version > 3 || !shown || data[3] != 0x9d || data[4] != 1 || data[5] != 0x2a ||
+		(little16(data + 6) & 0x3fff) != w || (little16(data + 8) & 0x3fff) != h || first > size - 10)
+		return -1;
+	return first;
+}
+
+/* 13.4: read the chances for a place and a context. Those that don't change have
+ * their usual values. */
+static void
+read_changes(Bools *b, uint8_t chances[16], const uint8_t updates[11], const uint8_t usual[11])
+PROMISE(
+	needs(BOOLS(b) && object(chances, 16) && object(updates, 11) && object(usual, 11))
+	writes(READING(b), bytes(chances, 16))
+	gives(PARTITION(b))
+)
+{
+	for (int i = 0; i < 11; i++)
+	LOOP(writes(i, READING(b), bytes(chances, 16)) keeps(i >= 0 && i <= 11 && PARTITION(b)) lessens(11 - i))
+		chances[i] = next_bool(b, updates[i]) ? next_bits(b, 8) : usual[i];
+}
+
+static void
+read_chances(Vp8Reader *d)
+PROMISE(needs(HEADER(d)) writes(READING(&d->modes), bytes(d->chances, sizeof(d->chances))) gives(PARTITION(&d->modes)))
+{
+	for (int i = 0; i < KINDS * 8 * 3; i++)
+	LOOP(
+		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)))
+		keeps(i >= 0 && i <= KINDS * 8 * 3 && PARTITION(&d->modes))
+		lessens(KINDS * 8 * 3 - i)
+	)
+	{
+		const int kind = i / 24, band = i / 3 % 8, context = i % 3;
+		read_changes(&d->modes, d->chances[kind][band][context], vp8_update_probs[kind][band][context], vp8_token_probs[kind][band][context]);
+	}
+}
+
+/* 19.2. Returns 0 if something is wrong. */
+STEP int
+read_header(Vp8Reader *d)
+PROMISE(
+	needs(HEADER(d))
+	writes(READING(&d->modes), d->has_map, bytes(d->segment_chances, 3), d->simple, bytes(d->smoothing, sizeof(d->smoothing)))
+	writes(bytes(d->steps, sizeof(d->steps)), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
+	writes(bytes(d->chances, sizeof(d->chances)), d->has_skips, d->skip_chance)
+	gives(!returned || VP8_HEADER_DONE(d))
+)
+{
+	Bools *const b = &d->modes;
+	/* Two bits don't matter: the space of the colors, and whether samples can leave their range. */
+	next_bits(b, 2);
+	Segments segments;
+	read_segments(d, &segments);
+	read_smoothing(d, &segments);
+	if (!open_parts(d))
+		return 0;
+	read_steps(d, &segments);
+	next_bits(b, 1);
+	read_chances(d);
+	/* 13.5 */
+	d->has_skips = next_bits(b, 1);
+	d->skip_chance = d->has_skips ? next_bits(b, 8) : 0;
+	return 1;
+}
+
+/* ---- Modes ---- */
+
+/* If this many bytes are left, there are enough for the modes of all small blocks:
+ * they are up to 16 * 9 bools, which take up to 7 bits each. */
+enum { ENOUGH_FOR_MODES = 140 };
+
+/* 11.2 to 11.4: the prediction of a small block. Its number is the place in the
+ * tables. */
+static int
+next_small_mode(Bools *b, const uint8_t p[9])
+PROMISE(needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL))
+{
+	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
+#define NEXT(i) next_bool(b, p[i])
+	if (!NEXT(0))
+		return MODE_DC;
+	if (!NEXT(1))
+		return MODE_TM;
+	if (!NEXT(2))
+		return MODE_V;
+	if (!NEXT(3))
+		return !NEXT(4) ? MODE_H : !NEXT(5) ? RIGHT_DOWN : DOWN_RIGHT;
+	return !NEXT(6) ? LEFT_DOWN : !NEXT(7) ? DOWN_LEFT : !NEXT(8) ? ACROSS_DOWN : ACROSS_UP;
+#undef NEXT
+}
+
+/* The predictions of all small blocks, from those above and on the left. These get the
+ * last ones. */
+static void
+read_small_modes(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16])
+PROMISE(
+	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16))
+	writes(READING(b), bytes(up, 4), bytes(side, 4), bytes(small, 16))
+	gives(PARTITION(b))
+)
+{
+	for (int i = 0; i < 16; i++)
+	LOOP(
+		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		keeps(i >= 0 && i <= 16 && PARTITION(b))
+		lessens(16 - i)
+	)
+	{
+		/* They are always less than 10. */
+		const int x = i % 4, y = i / 4;
+		small[i] = up[x] = side[y] = next_small_mode(b, vp8_mode_probs[up[x] & 15][side[y] & 15]);
+	}
+}
+
+/* The same if enough bytes are left. There are 32 bits or more before the first four
+ * bools of a mode, and also before the others. Each of them takes up to 7. */
+INLINE void
+small_modes_surely(Bools *b, uint8_t up[4], uint8_t side[4], uint8_t small[16])
+PROMISE(
+	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16) && ENOUGH(b, 16 * 9))
+	writes(b->at, b->value, b->range, bytes(up, 4), bytes(side, 4), bytes(small, 16))
+	gives(PARTITION(b) && BITS_READ(b) <= BITS_BEFORE(b) + 16 * 9 * 7)
+)
+{
+	uint64_t value = b->value;
+	uint32_t range = b->range;
+#define STILL_ENOUGH(modes) (BITS_UP_TO(b->at, value) <= BITS_UP_TO(entered(b->at), entered(value)) + 9 * 7 * (modes))
+	for (int y = 0; y < 4; y++)
+	LOOP(
+		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		keeps(y >= 0 && y <= 4 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(4 * y))
+		lessens(4 - y)
+	)
+	{
+		uint32_t mode = side[y] & 15;
+		for (int x = 0; x < 4; x++)
+		LOOP(
+			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4))
+			keeps(x >= 0 && x <= 4 && mode < 16 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(x))
+			lessens(4 - x)
+		)
+		{
+#define MORE() \
+			if (!(uint32_t) value) { \
+				b->value = value; \
+				add_bits(b); \
+				value = b->value; \
+			}
+			MORE();
+			const uint8_t *const p = vp8_mode_probs[up[x] & 15][mode];
+			uint64_t chances;
+			memcpy(&chances, p, 8);
+			/* If the next bool is zero, go on with `then`. Otherwise go on behind this. */
+#define ZERO(chance, then) { \
+				const uint32_t split = 1 + ((range - 1) * (uint32_t) (chance) >> 8); \
+				const uint64_t least = (uint64_t) split << 56; \
+				const int zero = value < least; \
+				if (zero) { \
+					const int moves = __builtin_clz(split) - 24; \
+					range = split << moves; \
+					value <<= moves; \
+					then; \
+				} \
+				range -= split; \
+				const int moves = __builtin_clz(range) - 24; \
+				range <<= moves; \
+				value = (value - least) << moves; \
+			}
+#define CHANCE_OF(i) (chances >> 8 * (i) & 255)
+#define DONE(number) { mode = number; goto done; }
+			ZERO(CHANCE_OF(0), DONE(0));
+			ZERO(CHANCE_OF(1), DONE(1));
+			ZERO(CHANCE_OF(2), DONE(2));
+			ZERO(CHANCE_OF(3), goto left);
+			MORE();
+			ZERO(CHANCE_OF(6), DONE(6));
+			ZERO(CHANCE_OF(7), DONE(7));
+			ZERO(p[8], DONE(8));
+			DONE(9);
+left:
+			MORE();
+			ZERO(CHANCE_OF(4), DONE(3));
+			ZERO(CHANCE_OF(5), DONE(4));
+			mode = 5;
+done:
+			small[4 * y + x] = up[x] = mode;
+#undef DONE
+#undef CHANCE_OF
+#undef ZERO
+#undef MORE
+		}
+		side[y] = mode;
+	}
+#undef STILL_ENOUGH
+	b->value = value;
+	b->range = range;
+}
+
+/* 19.3: the modes of a macroblock, which are kept until its row is read */
+INLINE void
+next_modes(const Vp8Reader *d, Bools *b, uint8_t up[4], uint8_t side[4], Modes *m)
+PROMISE(
+	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(up, 4) && object(side, 4) && object(m, sizeof(*m)))
+	writes(READING(b), bytes(up, 4), bytes(side, 4), *m)
+	gives(PARTITION(b))
+)
+{
+#define NEXT(chance) checked_bool(b, chance)
+	m->segment = 0;
+	if (d->has_map)
+		m->segment = NEXT(d->segment_chances[0]) ? 2 + NEXT(d->segment_chances[2]) : NEXT(d->segment_chances[1]);
+	m->skipped = d->has_skips && NEXT(d->skip_chance);
+	if (NEXT(145)) {
+		m->brightness = NEXT(156) ? NEXT(128) ? MODE_TM : MODE_H : NEXT(163) ? MODE_V : MODE_DC;
+		memset(up, m->brightness, 4);
+		memset(side, m->brightness, 4);
+	}
+	else {
+		m->brightness = MODE_SMALL;
+		if (b->end - b->at >= ENOUGH_FOR_MODES)
+			small_modes_surely(b, up, side, m->small);
+		else
+			read_small_modes(b, up, side, m->small);
+	}
+	m->color = !NEXT(142) ? MODE_DC : !NEXT(114) ? MODE_V : NEXT(183) ? MODE_TM : MODE_H;
+#undef NEXT
+}
+
+/* The modes of the next row. All of them are read before its levels, because the code
+ * for both doesn't fit into the processor's first cache for code. */
+STEP void
+read_modes(Vp8Reader *d)
+PROMISE(
+	needs(HEADER(d) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(READING(&d->modes), whole(d->above))
+	gives(PARTITION(&d->modes))
+)
+{
+	Bools b = d->modes;
+	/* Outside of the picture, it's this one. */
+	uint8_t side[4] = { MODE_DC, MODE_DC, MODE_DC, MODE_DC };
+	for (int x = 0; x < d->across; x++)
+	LOOP(
+		writes(x, READING(&b), bytes(side, 4), whole(d->above))
+		keeps(x >= 0 && x <= d->across && PARTITION(&b))
+		lessens(d->across - x)
+	)
+		next_modes(d, &b, d->above[x].modes, side, &d->above[x].next);
+	d->modes.at = b.at;
+	d->modes.value = b.value;
+	d->modes.range = b.range;
+	d->modes.missing = b.missing;
+}
+
+/* ---- Macroblocks ---- */
+
+/* In promises: a macroblock in row d->next, and the partition with its levels */
+#define NEXT_MACROBLOCK(d, b, x) (VP8_READER(d) && VP8_ROW_FITS(d) && (x) >= 0 && (x) < (d)->across && \
+	object(b, sizeof(Bools)) && points((b)->data, (d)->modes.data) && PARTITION(b) && (b)->end <= (d)->size)
+
+/* Turn the levels of a macroblock into changes. Returns which parts get some. */
+static int
+transform(Changes *c, const Steps steps[KINDS], int large, Found found)
+PROMISE(
+	needs(object(c, sizeof(Changes)) && object(steps, KINDS * sizeof(Steps)) && found >> 2 * BLOCKS == 0)
+	writes(bytes(c, sizeof(Changes)))
+	gives(returned >= 0 && returned <= 3)
+)
+{
+	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR, spread = 0;
+	/* Without levels in their block, the first ones of all others are zero. */
+	if (found & 3)
+		spread = second_transform(c->second[0], steps[SECOND], c->y);
+	brightness |= spread & ~(brightness / MANY);
+	if (brightness)
+		transform_blocks(c->y, brightness, steps[large ? WITHOUT_FIRST : COMPLETE]);
+	if (colors)
+		transform_blocks(c->color, colors, steps[COLOR]);
+	return parts_of(found, spread);
+}
+
+/* Read the levels of a macroblock, and turn them into changes. Returns which parts
+ * get some. */
+static int
+read_levels(Vp8Reader *d, int x, int large, int segment, Bools *b)
+PROMISE(
+	needs(NEXT_MACROBLOCK(d, b, x) && large >= 0 && large <= 1 && segment >= 0 && segment <= 3)
+	writes(READING(b), bytes(&d->changes, sizeof(d->changes)), d->left.full, whole(d->above))
+	gives(PARTITION(b) && returned >= 0 && returned <= 3)
+)
+{
+	int16_t (*const levels)[16] = d->changes.second;
+	const Steps *const steps = d->steps[segment];
+	Neighbour *const above = &d->above[x];
+	const uint64_t contexts = above->full + d->left.full;
+	const Bools start = *b;
+	Found found;
+	int parts;
+	if (!d->tables || !read_quickly(d->tables, b, steps, large, contexts, levels, &found, &parts)) {
+		if (d->tables) {
+			/* It came near the end of the data, so read the macroblock again. */
+			b->at = start.at;
+			b->value = start.value;
+			b->range = start.range;
+			memset(&d->changes, 0, sizeof(d->changes));
+		}
+		found = read_slowly(d->chances, b, large, contexts, levels);
+		parts = transform(&d->changes, steps, large, found);
+	}
+	keep_full(&above->full, &d->left.full, found, large);
+	return parts;
+}
+
+/* Draw a macroblock from its modes and changes. */
+static void
+draw(Vp8Reader *d, int x, const Modes *m, int parts)
+PROMISE(
+	needs(object(d, sizeof(Vp8Reader)) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	needs(x >= 0 && x < d->across && object(m, sizeof(*m)) && parts >= 0 && parts <= 3)
+	writes(bytes(&d->changes, sizeof(d->changes)), bytes(&d->blocks, sizeof(d->blocks)))
+	writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
+)
+{
+	Neighbour *const above = &d->above[x];
+	const int up = d->next > 0, side = x > 0;
+	Blocks *const b = &d->blocks;
+	Changes *const c = &d->changes;
+	if (m->brightness != MODE_SMALL)
+		draw_large(b, c, parts & 1, m->brightness, &above->samples, &d->left.samples, &d->corner, up, side);
+	else
+		draw_small(b, c, m->small, &above->samples, above[1].samples.y, &d->left.samples, &d->corner);
+	draw_colors(b, c, parts >> 1, m->color, &above->samples, &d->left.samples, &d->corner, up, side);
+	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
+}
+
+/* Put macroblock x into the picture, and smooth its edges. Those between its blocks
+ * stay if nothing was added to a single prediction. */
+static void
+put_macroblock(Vp8Reader *d, int x, int segment, int small, int changed)
+PROMISE(
+	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across && segment >= 0 && segment <= 3 && small >= 0 && small <= 1)
+	writes(whole(d->planes))
+)
+{
+	const Smoothing *const s = &d->smoothing[segment][small];
+	const Seams seams = { s->level && x, s->level && d->next, s->level && (small || changed) }, none = { 0, 0, 0 };
+	const int stride = d->rows.stride, y = d->next - d->first;
+	/* Each plane of a color has a quarter of the samples. */
+	const uint32_t plane = product(d->room, stride), row = line_start(y, d->room, stride);
+	(void) product(y, stride);
+	put_brightness(d->blocks.y, d->planes, 16 * row + 16 * x, stride, s, seams);
+	put_colors(d->blocks.color, d->planes, 16 * plane + 4 * row + 8 * x, 4 * plane, stride / 2, s, d->simple ? none : seams);
+}
+
+/* Read macroblock x of the next row, and put it into the picture. Returns 0 if data
+ * are missing. */
+static int
+next_macroblock(Vp8Reader *d, Bools *b, int x)
+PROMISE(
+	needs(NEXT_MACROBLOCK(d, b, x))
+	writes(READING(b), VP8_CHANGED_MACROBLOCK(d))
+	gives(PARTITION(b) && PARTITION(&d->modes))
+)
+{
+	Neighbour *const above = &d->above[x];
+	const Modes m = above->next;
+	const int small = m.brightness == MODE_SMALL, segment = m.segment & 3;
+	int parts = 0;
+	if (!m.skipped)
+		parts = read_levels(d, x, !small, segment, b);
+	else {
+		/* Without a block for the first levels, the last one still counts. */
+		above->full &= small;
+		d->left.full &= small;
+	}
+	if (b->missing)
+		return 0;
+	draw(d, x, &m, parts);
+	put_macroblock(d, x, segment, small, parts != 0);
+	return 1;
+}
+
+/* ---- Rows ---- */
+
+/* The samples and blocks outside of the picture: those above are 127, and those on
+ * the left 129. The corner is one of the latter, except in the first row. The last
+ * macroblock has nobody above it on the right, so the last sample goes on. */
+static void
+set_outside(Vp8Reader *d)
+PROMISE(needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above)))
+{
+	memset(&d->left, 0, sizeof(d->left));
+	memset(&d->left.samples, 129, sizeof(d->left.samples));
+	memset(&d->corner, d->next ? 129 : 127, sizeof(d->corner));
+	if (d->next)
+		memset(d->above[d->across].samples.y, d->above[d->across - 1].samples.y[15], 4);
+}
+
+/* Make room for the next row of macroblocks. It changes the last eight rows before
+ * it, and the reader can still want to see some. */
+static void
+move_rows(Vp8Reader *d)
+PROMISE(
+	needs(VP8_READER(d) && d->next < d->down)
+	writes(d->first, d->rows.first, whole(d->planes))
+	gives(VP8_READER_STATE(d) && VP8_ROW_FITS(d) && VP8_STILL_THERE(d))
+)
+{
+	const int now = d->next - d->first;
+	if (now < d->room)
+		return;
+	const int left = d->kept + 1, gone = now - left, stride = d->rows.stride;
+	inside(gone, left, d->room, stride);
+	const uint32_t plane = product(d->room, stride), from = product(gone, stride), size = product(left, stride);
+	uint8_t *const y = d->planes, *const u = y + 16 * plane, *const v = u + 4 * plane;
+	memmove(y, y + 16 * from, 16 * size);
+	memmove(u, u + 4 * from, 4 * size);
+	memmove(v, v + 4 * from, 4 * size);
+	d->first += gone;
+	d->rows.first = 16 * d->first;
+}
+
+int
+vp8_more(Vp8Reader *d)
+{
+	/* All partitions are from the same data. */
+	Bools *const part = &d->parts[d->next & d->last_part], b = *part;
+	b.data = d->modes.data;
+	move_rows(d);
+	set_outside(d);
+	read_modes(d);
+	for (int x = 0; x < d->across; x++)
+	LOOP(
+		writes(x, READING(&b), VP8_CHANGED_MACROBLOCK(d))
+		keeps(x >= 0 && x <= d->across && PARTITION(&b) && PARTITION(&d->modes))
+		lessens(d->across - x)
+	)
+		if (!next_macroblock(d, &b, x))
+			return 0;
+	if (d->modes.missing)
+		return 0;
+	*part = b;
+	d->next++;
+	d->rows.end = d->next == d->down ? d->h : 16 * d->next - 8;
+	return 1;
+}
+
+/* ---- The beginning and the end ---- */
+
+/* The bytes of all planes with room for so many rows of macroblocks, and one row
+ * that a reader can see behind them */
+/* Proof: products */
+static uint32_t
+planes_size(int room, int stride)
+PROMISE(
+	needs(room >= 1 && room <= 1 << 10 && stride >= 1 && stride <= 1 << 15 && stride % 64 == 0)
+	writes()
+	gives(returned == VP8_PLANES_SIZE(room, stride) && PRODUCT(room, stride) <= 1 << 25 && PRODUCT(16 * room, stride) == 16 * PRODUCT(room, stride))
+	gives(PRODUCT(room, stride) % 64 == 0)
+)
+{
+	return 24 * (uint32_t) room * stride + stride;
+}
+
+/* Get the memory for the rows. Returns 0 if there isn't enough. */
+static int
+get_memory(Vp8Reader *d)
+PROMISE(
+	needs(object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && d->rows.stride <= 1 << 15 && d->tables == NULL)
+	writes(pointer(d->above), pointer(d->planes), pointer(d->tables), heap)
+	gives(returned ? VP8_READER_MEMORY(d) : OWNED(d->above) && OWNED(d->planes) && OWNED(d->tables))
+)
+{
+	const int stride = d->rows.stride;
+	d->above = calloc(d->across + 1, sizeof(*d->above));
+	d->planes = malloc(planes_size(d->room, stride));
+	if (!d->above || !d->planes)
+		return 0;
+	if (d->bytes < FEW_BYTES)
+		return 1;
+	d->tables = aligned_alloc(16, KINDS * sizeof(*d->tables));
+	return d->tables != NULL;
+}
+
+int
+vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
+{
+	const int first = first_part(data, size, w, h);
+	if (first < 0)
+		return 422;
+	memset(d, 0, sizeof(*d));
+	d->size = size;
+	d->modes = start_bools(data, 10, 10 + first);
+	d->h = h;
+	d->across = (w + 15) / 16;
+	d->down = (h + 15) / 16;
+	d->kept = ((kept < h ? kept : h) + 15) / 16;
+	const int some = 2 * (d->kept + 2);
+	d->room = d->down < some ? d->down : some;
+	/* Rows that take turns in the same place of a cache make it slow, so their
+	 * distance isn't a multiple of a large power of two. */
+	d->rows.stride = (16 * d->across + 63) / 64 * 64 + 64;
+	d->rows.color_stride = d->rows.stride / 2;
+	const int good = read_header(d);
+	if (!good || !get_memory(d)) {
+		vp8_close(d);
+		return good ? 413 : 422;
+	}
+	const uint32_t all = planes_size(d->room, d->rows.stride), plane = (all - d->rows.stride) / 6 * 4;
+	d->rows.y = d->planes;
+	d->rows.u = plane;
+	d->rows.v = plane + plane / 4;
+	d->rows.room = 16 * d->room;
+	for (int x = 0; x <= d->across; x++)
+	COUNTS(x, d->across + 1, whole(d->above))
+		memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
+	for (int i = 0; d->tables && i < KINDS; i++)
+	LOOP(writes(i; d->tables != NULL: whole(d->tables)) keeps(i >= 0 && i <= KINDS) lessens(KINDS - i))
+		level_tables(&d->tables[i], d->chances[i], i == WITHOUT_FIRST);
+	return 0;
+}
+
+void
+vp8_close(Vp8Reader *d)
+{
+	free(d->tables);
+	free(d->above);
+	free(d->planes);
+}
