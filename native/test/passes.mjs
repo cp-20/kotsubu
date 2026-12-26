@@ -49,8 +49,9 @@ const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n 
 const table = new URL("passes.txt", import.meta.url);
 
 // The bound of a loop from what it did: a number for each byte, pixel or frame, and one for the start. The one that is closest to
-// all of the conversions wins. Then it gets four times as large, and a power of two. This finds work that grows faster than the
-// file and its pictures. Small changes don't matter, nor do loops with less than 65,536 passes, which take about 0.1 ms.
+// all of the conversions wins. That is a guess: if the source always has as many pixels as the result, both fit. Then it gets four
+// times as large, and a power of two. This finds work that grows faster than the file and its pictures. Small changes don't
+// matter, nor do loops with less than 65,536 passes, which take about 0.1 ms.
 const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
 function fit(runs) {
     let best;

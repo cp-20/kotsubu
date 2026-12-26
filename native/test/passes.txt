@@ -422,7 +422,7 @@ jpeg-rare.h
     coded_byte: 65536
     decide_bits 1: 8 bytes + 65536
     decide_bits 2: 8 bytes + 65536
-    decide_number 1: 32 result + 65536
+    decide_number 1: 32 pixels + 65536
     decide_number 2: 512 bytes + 65536
     decide_others 1: 32 bytes + 65536
     decide_others 2: 16 bytes + 65536
