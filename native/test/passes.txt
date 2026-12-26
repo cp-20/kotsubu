@@ -744,8 +744,8 @@ png-reader.c
     direct_row 2: 1 pixels + 65536
     direct_row 3: 0.25 pixels + 65536
     direct_row 4: 65536
-    gamma_levels 1: 1024 frames + 65536
-    gamma_levels 2: 262144 frames + 262144
+    gamma_levels: 1024 frames + 65536
+    gamma_levels copy: 32768 frames + 65536
     hide_key 1: 65536
     hide_key 2: 65536
     keep_history copy: 1 pixels + 65536
