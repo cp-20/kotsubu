@@ -15,8 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices, and for lossy WebP, from the bytes of a frame to its modes and levels. Tested for the other formats |
-| Does a reader put the right row in the right place? | [Proven for PNG](#rows), from the decompressed bytes to each pixel. Tested for the other formats |
+| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel. Tested for everything else |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -273,34 +272,56 @@ takes until then: the slowest took 12 seconds on a busy server.
 module, and also nest elements of all kinds as deep as possible: at least a
 third of the stack is still free then.
 
-## Codes
+## GIF files
 
-**GIF.** Each LZW code stands for a string of color indices, and the table of
-strings grows while a decoder reads. For all data, all code sizes from 1 to 8
-bits and up to 67,108,864 pixels: if [the
-definition](../native/proofs/Spec/Lzw.lean) gives indices, [our
-reader](../native/gif-lzw.h) writes the same ones. If the definition finds that
-the data is damaged, the reader ends with fewer pixels.
+For every valid file, [our reader](../native/gif-reader.c) finds the size, the
+number of frames and plays, and the time and all pixels of each frame that [the
+definition](../native/proofs/Spec/Gif.lean) says. What is damaged gives an error
+or any picture.
 
-There are two proofs with a small program between them, which reads one code
-after the other. Its table doesn't have strings but their places in the output,
-like that of the reader, and for each pixel it notes which earlier one it is a
-copy of.
+The definition takes a file apart into lists, and has strings of color indices
+for the LZW codes. The reader goes from place to place, takes eight codes at
+once, and only changes some pixels of a canvas. So there are two proofs with
+small programs between them. These do one thing after the other, but with places
+like the reader:
 
-- [Lean proves](../native/proofs/Spec/LzwPlaces.lean) that every output with
-  these copies has the indices of the definition.
-- CBMC proves that the reader always has the same numbers as [this
-  program](../native/proofs/memory/lzw.h), although it takes eight codes at
-  once. It looks at one pixel, one entry of the table and one byte of the data.
-  These can be any, so it is true for all.
+| Program | What it does |
+| --- | --- |
+| `Walk.step` | Goes over one block of the file, and knows what it says about the next image |
+| `Join.step` | Goes over one sub-block with codes, and knows where in the file each byte of the joined data is |
+| `LzwPlaces.step` | Reads one LZW code, and knows where in the output its string was before |
+| `Pixel.draw` | Changes one pixel of the screen for one image |
 
-The program exists in Lean and in C. That both are the same, and that the reader
-shows it all of its data up to the end of the file, can be seen by reading them
-side by side. [A test](../native/test/readers/lzw.mjs) compares everything that
-they know after each code. The proofs don't say that the reader finds the data
-of an image in its file, or that it puts rows and colors to the right places.
+- Lean proves that these programs give what the definition says:
+  [GifPlaces.lean](../native/proofs/Spec/GifPlaces.lean) has the claims for files
+  and pixels, and [LzwPlaces.lean](../native/proofs/Spec/LzwPlaces.lean) the ones
+  for codes.
+- CBMC proves that the reader always has the same numbers as these programs, for
+  [blocks](../native/proofs/memory/gif.h), [codes](../native/proofs/memory/lzw.h)
+  and [pixels](../native/proofs/memory/gif-canvas.h), and that they read the file
+  which the reader got. It looks at one pixel, one color, one entry of the table
+  and one byte of the data. These can be any, so it is true for all. It also
+  proves that every pixel which differs from the frame before has a mark. The
+  writer relies on that.
+- Only the steps of the programs can change their numbers. The prover refuses a
+  function of the reader that does.
 
-**Lossy WebP.** A macroblock has up to 25 blocks with 16 levels each. They are
+The programs exist in Lean and in C. That both are the same can be seen by
+reading them side by side, and tests compare everything that they know after
+each [code](../native/test/readers/lzw.mjs) and each
+[block](../native/test/readers/gif.mjs). A few things have to be seen by reading, too:
+
+- A canvas for lossy animations has another number for each color. The proof
+  only takes for granted that `video_color()` always gives the same number for
+  the same color.
+- The proofs are about one call after the other. That the file still has the same
+  bytes in the next call, and maybe more of them, is up to the callers.
+- How often an animation plays is known in Lean where the extension begins. The
+  reader looks for that at its end, when all of it is there.
+
+## Lossy WebP files
+
+A macroblock has up to 25 blocks with 16 levels each. They are
 stored as answers to questions, whose probabilities depend on the place, the
 level before and the neighbours. For all data, all probabilities and all
 neighbours: if [the definition](../native/proofs/Spec/Vp8.lean) gives the levels
@@ -416,10 +437,10 @@ things are not a part of this:
 
 ## Tests
 
-Except for the codes of GIF files, the header, modes and levels of lossy WebP
-files, and the rows of PNG files, no proof says that the parsers and the entropy
-coders understand a file in the right way, and nothing here proves the libraries
-for AVIF and HEIC, the compilers and V8. These tests cover them:
+Except for GIF files, the header, modes and levels of lossy WebP files, and the
+rows of PNG files, no proof says that the parsers and the entropy coders
+understand a file in the right way, and nothing here proves the libraries for
+AVIF and HEIC, the compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other
