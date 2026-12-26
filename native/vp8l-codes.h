@@ -57,12 +57,28 @@ bits_at(const uint8_t *data, uint32_t at)
 	return any_at((const AnyLong *) (data + (at >> 3))).v >> (at & 7);
 }
 
+#if defined CBMC && defined KNOWS_CODES
+/* 64 bits of the copy. For a load from somewhere in a structure, CBMC makes a new array of all its bytes, and
+ * then z3 can take half an hour to see that two loads give the same. So proofs about the bits read each byte
+ * alone. same_last_bits() proves that it makes no difference. */
+#define LAST_BYTE(i) ((uint64_t) b->last[from + (i)] << 8 * (i))
+static inline uint64_t
+last_bits(const Vp8lBits *b, uint32_t from)
+{
+	return LAST_BYTE(0) | LAST_BYTE(1) | LAST_BYTE(2) | LAST_BYTE(3) | LAST_BYTE(4) | LAST_BYTE(5) | LAST_BYTE(6) | LAST_BYTE(7);
+}
+#undef LAST_BYTE
+#define COPIED_BITS(b, left, shift) (last_bits(b, b->kept - left) >> (shift))
+#else
+#define COPIED_BITS(b, left, shift) bits_at(b->last + b->kept - left, shift)
+#endif
+
 /* At least the 57 bits from there on */
 INLINE uint64_t
 bits_from(const Vp8lBits *b, uint32_t at)
 {
 	const uint32_t byte = at >> 3, left = b->size > byte ? b->size - byte : 0;
-	return left >= 8 ? bits_at(b->data, at) : bits_at(b->last + b->kept - left, at & 7);
+	return left >= 8 ? bits_at(b->data, at) : COPIED_BITS(b, left, at & 7);
 }
 
 INLINE uint64_t

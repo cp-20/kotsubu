@@ -9,6 +9,18 @@
 /* Codeword k is the first one that has these FIRST_BITS bits. */
 #define TABLE_PLACES (1 << (MOST_CODE_BITS - FIRST_BITS))
 #define FIRST_OF_TABLE(k, length) ((k) >= any_ends[(length) - 1] && (k) < any_ends[length] && PLACE(k, length) % TABLE_PLACES == 0)
+
+/* The compiled code has a load instead of last_bits(), which gives the same. Proof: z3 */
+int
+same_last_bits(const Vp8lBits *b, uint32_t from)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && from <= LAST_BYTES)
+	writes()
+	gives(returned == 1)
+)
+{
+	return last_bits(b, from) == bits_at(b->last + from, 0);
+}
 #endif
 
 /* The next codeword with as many bits. They start with the lowest one, and nothing
