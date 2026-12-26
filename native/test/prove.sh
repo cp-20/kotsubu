@@ -82,7 +82,7 @@ compile_proofs() { # NAME...
 }
 proofs() { # NAME...
     local failed=0
-    rm -f "$tmp"/proofs/{runs,proven}.json
+    rm -f "$tmp"/proofs/{runs.json,proven.json,refused.txt}
     node test/prove.mjs "$tmp/proofs" "$@" || failed=1
     node test/replay.mjs "$tmp/proofs"
     # What is right is only remembered after the engine has agreed.
@@ -90,9 +90,21 @@ proofs() { # NAME...
     return "$failed"
 }
 
+# These would be lost above everything else.
+refusals() {
+    [[ ! -e $tmp/proofs/refused.txt ]] || cat "$tmp/proofs/refused.txt"
+}
+
+failed=0
 if [[ $# != 0 ]]; then
-    if [[ $1 == twins ]]; then twins; else compile_proofs "$@"; proofs "$@"; fi
-    exit
+    if [[ $1 == twins ]]; then
+        twins
+        exit
+    fi
+    compile_proofs "$@"
+    proofs "$@" & wait "$!" || failed=1
+    refusals
+    exit "$failed"
 fi
 # This takes a few minutes, and all the rest much longer.
 compile_proofs
@@ -100,9 +112,9 @@ node test/prove.mjs --ways "$tmp/proofs"
 tools > "$tmp/tools.txt" 2>&1 & others=($!)
 twins > "$tmp/twins.txt" 2>&1 & others+=($!)
 proofs & last=$!
-failed=0
 for part in "${others[@]}" "$last"; do
     wait "$part" || failed=1
 done
 cat "$tmp"/{tools,twins}.txt
+refusals
 exit "$failed"

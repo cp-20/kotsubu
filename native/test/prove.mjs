@@ -736,7 +736,7 @@ async function main([folder, ...names]) {
     useDirectory(folder);
     checkSources();
     const before = new Proven(process.env.PROVEN), ways = [], runs = [], totals = new Map(), todo = [];
-    let failed = false;
+    const refused = [];
     for (const proof of proofs) {
         const found = before.get(proof.title, proof.subject);
         if (found) ways.push(...found.ways);
@@ -745,7 +745,7 @@ async function main([folder, ...names]) {
     if (todo.length < proofs.length) console.log(`${proofs.length - todo.length} cases are proven already for the same code and formulas.`);
     // Start with the slowest ones, so that no CPU has to wait for them at the end.
     todo.sort((a, b) => before.seconds(b.title) - before.seconds(a.title) || 0);
-    for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, results: 0, seconds: 0 });
+    for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, refused: 0, results: 0, seconds: 0 });
     if (onlyWays) {
         if (!checkWays([...ways, ...await waysOfAll(todo)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
         return console.log("The proofs together go each way of the code.");
@@ -760,7 +760,8 @@ async function main([folder, ...names]) {
         total.cases++;
         if (answer.refused) {
             console.log(answer.refused);
-            failed = true;
+            refused.push(answer.refused);
+            total.refused++;
         } else {
             before.add(title, subject, answer);
             total.results += answer.results;
@@ -768,12 +769,13 @@ async function main([folder, ...names]) {
             runs.push(...answer.runs);
             ways.push(...answer.ways);
         }
-        if (!total.left) console.log(`${name}: ${total.cases} cases, ${total.results} results, ${total.seconds.toFixed(1)} s`);
+        if (!total.left) console.log(total.refused ? `${name}: ${total.refused} of ${total.cases} cases REFUSED` : `${name}: ${total.cases} cases, ${total.results} results, ${total.seconds.toFixed(1)} s`);
     }
     before.write();
     writeFileSync(`${folder}/runs.json`, JSON.stringify(runs));
-    if (!names.length && !checkWays(ways)) failed = true;
-    process.exitCode = failed ? 1 : 0;
+    // prove.sh repeats this at its end. Nobody knows which ways the refused cases go, so there is nothing to say about that.
+    writeFileSync(`${folder}/refused.txt`, refused.length ? `REFUSED cases: ${refused.length}\n${refused.map(text => `${text.slice(0, 300)}\n`).join("")}` : "");
+    process.exitCode = refused.length || (!names.length && !checkWays(ways)) ? 1 : 0;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));
