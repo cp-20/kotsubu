@@ -222,16 +222,18 @@ static void
 check_alpha_gradients(int count)
 {
 	for (int i = 0; i < count; i++) {
-		const int w = i < 3 ? 256 : 1 + some(650), h = i < 3 ? 256 : 1 + some(650);
+		const int w = i < 3 ? 256 : i == 3 ? 321 : 1 + some(650);
+		const int h = i < 3 ? 256 : i == 3 ? 193 : 1 + some(650);
 		const int dx = some(8), dy = some(8), slope = 1 + some(24);
 		uint8_t *const plane = malloc(w * h);
 		for (int y = 0; y < h; y++)
 			for (int x = 0; x < w; x++)
-				plane[y * w + x] = !i ? x : i == 1 ? y : i == 2 ? (x + y) / 2 : (x * dx + y * dy) / slope;
+				plane[y * w + x] = !i ? x : i == 1 ? y : i == 2 ? (x + y) / 2 :
+					i == 3 ? 1 + (11 * x + 20 * y + 16) / 32 : (x * dx + y * dy) / slope;
 		char name[60];
 		snprintf(name, sizeof(name), "alpha gradient %d, %dx%d", i, w, h);
 		const size_t size = check_alpha(name, plane, w, h, 1);
-		if (i < 3 && size > 128)
+		if ((i < 3 && size > 128) || (i == 3 && size > 512))
 			fail("%s: %zu bytes for repeating errors", name, size);
 		free(plane);
 	}

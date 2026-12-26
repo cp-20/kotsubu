@@ -295,9 +295,10 @@ slot_of(const uint8_t *p)
 	return x * 0x9e3779b1u >> 20;
 }
 
-/* Compare with the last place that had the same four bytes. */
+/* In the differences of a smooth alpha plane there are often only zeros
+ * and ones. Four bytes hardly tell the patterns of the steps apart. */
 INLINE Match
-match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m)
+match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m, int smooth)
 PROMISE(
 	needs(object(recent, sizeof(int32_t) * VP8L_PLACES) && object(plane, i + most + 15))
 	needs(i < VP8L_AREA && most >= 4 && most <= LENGTH_MAX)
@@ -306,11 +307,19 @@ PROMISE(
 	gives(returned.length <= LENGTH_MAX && returned.code >= 1 && returned.code <= FARTHEST)
 )
 {
-	const uint32_t slot = slot_of(plane + i);
+	uint32_t slot;
+	if (smooth && most >= 16) {
+		uint64_t a, b;
+		memcpy(&a, plane + i, 8);
+		memcpy(&b, plane + i + 8, 8);
+		slot = (a * 0x9e3779b97f4a7c15u + b * 0xc2b2ae3d27d4eb4fu) >> 52;
+	}
+	else
+		slot = slot_of(plane + i);
 	const size_t last = recent[slot];
 	recent[slot] = i;
 	/* There is none if it is -1. */
-	if (last < i && m.length < 8) {
+	if (last < i && (smooth || m.length < 8)) {
 		const unsigned other = equal_bytes(plane, i, last, most);
 		/* A distance without a short code takes more bits. */
 		if (other > m.length + 2) {
@@ -346,8 +355,8 @@ PROMISE(
 
 /* Find the tokens for a plane with matches at any distance. The token of the
  * distance follows that of the length. */
-STEP void
-find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances)
+INLINE void
+find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances, int smooth)
 PROMISE(
 	READY(v, n, n + 1)
 	needs(object(plane, n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
@@ -383,7 +392,7 @@ PROMISE(
 			const unsigned most = rest < LENGTH_MAX ? rest : LENGTH_MAX;
 			if (w > 4 && i >= 2 * (size_t) w + 2)
 				m = match_near(plane, i, w, most, m);
-			m = match_far(recent, plane, i, w, most, m);
+			m = match_far(recent, plane, i, w, most, m, smooth);
 		}
 		if (m.length < 3) {
 			uses[plane[i]]++;
@@ -397,7 +406,8 @@ PROMISE(
 		distances[token[1] & 511]++;
 		more += (token[0] >> TOKEN_MORE & 15) + (token[1] >> TOKEN_MORE & 15);
 		token += 2;
-		skip_match(recent, plane, i, m.length, n);
+		if (!smooth)
+			skip_match(recent, plane, i, m.length, n);
 		i += m.length;
 	}
 	result->tokens = token - v->tokens;
@@ -830,7 +840,7 @@ PROMISE(
 	Parsed p = { 0 };
 	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
 	mark_runs(v, plane, w, n);
-	find_matches(v, plane, w, n, &p, distances);
+	find_matches(v, plane, w, n, &p, distances, 1);
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
 	put(&b, 1 | HORIZONTAL << 2, 8 + 3);
@@ -1181,7 +1191,7 @@ PROMISE(
 	const size_t size = pack_indices(plane, (uint8_t *) v->tokens, &row, h, *bits, n);
 	compare_bytes(plane, size, row, v->above);
 	compare_bytes(plane, size, 1, v->left);
-	find_matches(v, plane, row, size, p, distances);
+	find_matches(v, plane, row, size, p, distances, 0);
 	return 0;
 }
 
