@@ -3849,6 +3849,8 @@ vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
 	free(s.tiles);
 	/* An index takes about eight bits. */
 	return 8 * l.fresh * 1024ull / l.all > photo + photo / 8;
+}
+
 int
 vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edges, Buffer *out)
 {
