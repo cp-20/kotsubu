@@ -36,8 +36,8 @@ const levels = "vp8/levels.c", inReader = [
     ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!read_macroblock(d, &b, x))", "		if (x < d->across - 1 && !read_macroblock(d, &b, x))"],
     ["the first row begins with changes from somewhere else", "vp8/decoder.c", "clear_changes", "	memset(d->changes, 0, d->across * sizeof(*d->changes));\n", ""],
     ["a skipped macroblock has the parts of the row before", "vp8/decoder.c", "read_macroblock", "		d->changes[x].parts = 0;\n", ""],
-    ["all macroblocks are drawn from the changes of the first one", "vp8/decoder.c", "show_macroblock", "draw(d, x, &m, &d->changes[x]);", "draw(d, x, &m, &d->changes[0]);"],
-    ["the last macroblock of a row isn't drawn", "vp8/decoder.c", "vp8_more", "		show_macroblock(d, x);", "		if (x < d->across - 1)\n			show_macroblock(d, x);"],
+    ["all macroblocks are drawn from the changes of the first one", "vp8/decoder.c", "draw_macroblock", "draw(d, x, &m, &d->changes[x]);", "draw(d, x, &m, &d->changes[0]);"],
+    ["one of 17 macroblocks isn't drawn", "vp8/decoder.c", "vp8_more", "x += DRAWN_AT_ONCE)", "x += DRAWN_AT_ONCE + 1)"],
 ];
 // The same with the module of Lean that has to refuse it
 const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", inProgram = [

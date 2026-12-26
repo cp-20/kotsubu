@@ -92,7 +92,7 @@
 114 small_modes_surely (vp8/decoder.c)
 113 read_prefix_code (vp8l-codes.c) part 5 of 9
 112 add_picked_lossy (webp.c) part 2 of 2
-112 put_colors (vp8/smooth.h)
+112 put_smoothed (vp8/smooth.h)
 111 empty_again (jpeg-reader.c)
 111 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=1
 110 build_table (vp8l-codes.c) part 3 of 3
@@ -134,7 +134,6 @@
 90 store_fours (jpeg-reader.c)
 90 write_sequences (deflate-blocks.c)
 89 compress_rows (png-writer.c)
-89 put_brightness (vp8/smooth.h)
 88 find_segments (vp8l-picture.c)
 88 store_firsts (jpeg-reader.c) part 1 of 2
 87 fine_row (jpeg-reader.c)
@@ -197,7 +196,6 @@
 65 finish_picked (webp.c) part 1 of 2
 65 read_part (codecs.c) FOR_FILTER=1
 64 finish_until (jpeg-reader.c) FOR_PLANES=0
-63 add_columns_5 (planes.c)
 63 make_straight (svg/paint.c)
 62 decode_picture (complete/codec.c)
 62 sum_matrix (svg/effects.c)
@@ -206,7 +204,6 @@
 60 encode_lossless (webp.c)
 60 flow_push (complete/codec.c) part 3 of 4
 60 webp_start (webp-reader.c) FOR_KIND=2
-59 add_columns_6 (planes.c)
 59 choose_3 (deflate.c)
 59 jpeg_samples_start (jpeg-samples.h)
 59 sequential_row (jpeg-reader.c)
@@ -247,7 +244,6 @@
 50 find_visible (webp.c) part 1 of 2
 50 look_ahead (jpeg-reader.c)
 50 vp8l_close (vp8l-reader.c)
-49 add_columns_8 (planes.c)
 49 choose_2 (deflate.c)
 49 find_recent (webp.c)
 49 plane_new (planes.c)
@@ -282,7 +278,6 @@
 44 push_frames (complete/codec.c)
 44 take_place (vp8l-codes.c) THIS_LENGTH=5
 44 webp_read_planes (webp-reader.c)
-43 add_columns_11 (planes.c)
 43 build_table (vp8l-codes.c) part 1 of 3
 43 choose_4 (deflate.c)
 43 finish_png (webp.c)

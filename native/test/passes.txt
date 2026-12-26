@@ -1122,6 +1122,8 @@ vp8/decoder.c
     read_changes: 4 bytes + 65536
     read_modes: 65536
     read_small_modes: 65536
+    show_macroblocks 1: 65536
+    show_macroblocks 2: 65536
     small_modes_surely 1: 65536
     small_modes_surely 2: 0.25 bytes + 65536
     start_neighbours: 65536

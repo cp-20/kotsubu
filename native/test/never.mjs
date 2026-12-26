@@ -20,7 +20,6 @@ const GROUPS = "Rows with less than one whole group of pixels go another way.";
 const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have functions of their own.";
 const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least one. The compiler has ways for all other numbers.";
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
-const LEFT = "Without edges between its blocks, a macroblock only gets there if it has one on its left. The compiler asks for that one again.";
 export const NEVER = [
     ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
     ["paeth_rows average_rows chained_row direct_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
@@ -60,8 +59,6 @@ export const NEVER = [
     ["predict_tile whole_row halved_rows jpeg_levels put_row", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
     ["predict_tile less_green_all put_on_white pack_indexes", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["find_levels", "true: (i32.eqz (local.get $1))", "There is at least one block."],
-    ["put_brightness", "true: (i32.eqz (local.get *))", LEFT],
-    ["put_colors", "false: (local.get *)", LEFT],
     ["complete_large", "false: (local.tee * (i32.shr_u (i8x16.bitmask *", "Only blocks with a large level get here."],
     ["add_any_blocks", "false: (i32.ge_s (local.get *) (i32.const 5))", SIDES],
     ["add_any_clear_blocks", "true: (local.tee * (i32.lt_s (local.get *) (i32.const 3)))", SIDES],

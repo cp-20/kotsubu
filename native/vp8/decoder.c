@@ -743,7 +743,7 @@ draw(Vp8Reader *d, int x, const Modes *m, Changes *c)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	needs(x >= 0 && x < d->across && object(m, sizeof(*m)) && object(c, sizeof(*c)))
-	writes(VP8_ALL_OF(c), bytes(&d->blocks, sizeof(d->blocks)), bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
+	writes(VP8_ALL_OF(c), bytes(d->blocks, sizeof(d->blocks)), bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
 	VP8_MEANS(
 		needs(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), c->parts))
 		gives(VP8_NO_CHANGE(c))
@@ -755,7 +755,7 @@ PROMISE(
 {
 	Neighbour *const above = &d->above[x];
 	const int up = d->next > 0, side = x > 0;
-	Blocks *const b = &d->blocks;
+	Blocks *const b = &d->blocks[x % DRAWN_AT_ONCE];
 	const int parts = c->parts;
 	if (m->brightness != MODE_SMALL)
 		draw_large(b, c, parts & 1, m->brightness, &above->samples, &d->left.samples, &d->corner, up, side);
@@ -765,23 +765,78 @@ PROMISE(
 	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
 }
 
+/* Draw macroblock x of the next row. Meaning: no-tables; separate */
+static void
+draw_macroblock(Vp8Reader *d, int x)
+PROMISE(
+	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across)
+	writes(VP8_CHANGED_NUMBERS(d), whole(d->above), whole(d->changes))
+	VP8_MEANS(
+		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x))
+		gives(VP8_WAITING_FROM(d, x + 1) && VP8_DRAWN(d, x + 1))
+		gives(d->left.full == before(d->left.full) && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
+	)
+)
+{
+	const Modes m = d->above[x].next;
+	vp8_says_drawn(d, x);
+	draw(d, x, &m, &d->changes[x]);
+}
+
 /* Put macroblock x into the picture, and smooth its edges. Those between its blocks
  * stay if nothing was added to a single prediction. */
 static void
-put_macroblock(Vp8Reader *d, int x, int segment, int small, int changed)
+put_macroblock(Vp8Reader *d, int x)
 PROMISE(
-	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across && segment >= 0 && segment <= 3 && small >= 0 && small <= 1)
+	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across)
 	writes(whole(d->planes))
 )
 {
-	const Smoothing *const s = &d->smoothing[segment][small];
-	const Seams seams = { s->level && x, s->level && d->next, s->level && (small || changed) }, none = { 0, 0, 0 };
-	const int stride = d->rows.stride, y = d->next - d->first;
+	const Modes *const m = &d->above[x].next;
+	const int small = m->brightness == MODE_SMALL, stride = d->rows.stride, y = d->next - d->first;
+	const Smoothing *const s = &d->smoothing[m->segment & 3][small];
+	const Seams seams = { s->level && x, s->level && d->next, s->level && (small || d->changes[x].parts), !d->simple };
 	/* Each plane of a color has a quarter of the samples. */
 	const uint32_t plane = product(d->room, stride), row = line_start(y, d->room, stride);
 	(void) product(y, stride);
-	put_brightness(d->blocks.y, d->planes, 16 * row + 16 * x, stride, s, seams);
-	put_colors(d->blocks.color, d->planes, 16 * plane + 4 * row + 8 * x, 4 * plane, stride / 2, s, d->simple ? none : seams);
+	put_smoothed(&d->blocks[x % DRAWN_AT_ONCE], d->planes, 16 * row + 16 * x, 16 * plane + 4 * row + 8 * x, 4 * plane, stride, s, seams);
+}
+
+/* Draw the macroblocks from x on of the next row, then put them into the picture.
+ * Meaning: no-tables; separate */
+static void
+show_macroblocks(Vp8Reader *d, int x, int end)
+PROMISE(
+	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < end && end <= d->across && end - x <= DRAWN_AT_ONCE)
+	writes(VP8_CHANGED_MACROBLOCK(d))
+	VP8_MEANS(
+		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x))
+		gives(VP8_WAITING_FROM(d, end) && VP8_DRAWN(d, end))
+		gives(d->left.full == before(d->left.full) && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
+	)
+)
+{
+	for (int i = x; i < end; i++)
+	LOOP(
+		writes(i, VP8_CHANGED_NUMBERS(d), whole(d->above), whole(d->changes))
+		keeps(i >= x && i <= end)
+		VP8_MEANS(
+			keeps(VP8_WAITING_FROM(d, i) && VP8_DRAWN(d, i))
+			keeps(d->left.full == entered(d->left.full) && VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d)))
+			VP8_FRAME_MEANS(keeps(VP8_MODES_STAY(d, entered)))
+		)
+		lessens(end - i)
+	)
+		draw_macroblock(d, i);
+	for (int i = x; i < end; i++)
+	LOOP(
+		writes(i, whole(d->planes))
+		keeps(i >= x && i <= end)
+		lessens(end - i)
+	)
+		put_macroblock(d, i);
 }
 
 /* Read the levels of macroblock x of the next row. Returns 0 if data are missing.
@@ -819,27 +874,6 @@ PROMISE(
 	vp8_says_macroblock_end(x, !small);
 	vp8_says_waiting(d, x, skipped);
 	return !b->missing;
-}
-
-/* Draw macroblock x of the next row, and put it into the picture. Meaning: no-tables; separate */
-static void
-show_macroblock(Vp8Reader *d, int x)
-PROMISE(
-	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across)
-	writes(VP8_CHANGED_MACROBLOCK(d))
-	VP8_MEANS(
-		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x))
-		gives(VP8_WAITING_FROM(d, x + 1) && VP8_DRAWN(d, x + 1))
-		gives(d->left.full == before(d->left.full) && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
-		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
-	)
-)
-{
-	const Modes m = d->above[x].next;
-	const int changed = d->changes[x].parts != 0;
-	vp8_says_drawn(d, x);
-	draw(d, x, &m, &d->changes[x]);
-	put_macroblock(d, x, m.segment & 3, m.brightness == MODE_SMALL, changed);
 }
 
 /* ---- Rows ---- */
@@ -915,17 +949,17 @@ vp8_more(Vp8Reader *d)
 	)
 		if (!read_macroblock(d, &b, x))
 			return 0;
-	for (int x = 0; x < d->across; x++)
+	for (int x = 0; x < d->across; x += DRAWN_AT_ONCE)
 	LOOP(
 		writes(x, VP8_CHANGED_MACROBLOCK(d))
-		keeps(x >= 0 && x <= d->across)
+		keeps(x >= 0 && x <= d->across + DRAWN_AT_ONCE - 1)
 		VP8_MEANS(
 			keeps(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x) && VP8_SIDES(d))
 			VP8_FRAME_MEANS(keeps(VP8_AFTER_MODES(d)))
 		)
-		lessens(d->across - x)
+		lessens(d->across + DRAWN_AT_ONCE - x)
 	)
-		show_macroblock(d, x);
+		show_macroblocks(d, x, x + DRAWN_AT_ONCE < d->across ? x + DRAWN_AT_ONCE : d->across);
 	if (d->modes.missing)
 		return 0;
 	*part = b;
