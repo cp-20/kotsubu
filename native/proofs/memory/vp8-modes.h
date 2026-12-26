@@ -12,19 +12,15 @@ typedef struct {
 
 /* The fourth bool chooses between questions 4 and 6. All other zeros are leaves.
  * A one at the end of either branch is a leaf, too. */
-static void
-vp8_says_small_step(Vp8Small *tree, int one)
+static Vp8Small
+vp8_small_answer(int q, int one)
 {
-	const int q = tree->question;
 	__CPROVER_assert(q >= 0 && q < 9, "the tree needs another decision");
 	if (q == 3)
-		tree->question = one ? 6 : 4;
-	else if (one && q != 5 && q != 8)
-		tree->question++;
-	else {
-		tree->answer = q - (q == 4 || q == 5) + one;
-		tree->question = 9;
-	}
+		return (Vp8Small) { .question = one ? 6 : 4 };
+	if (one && q != 5 && q != 8)
+		return (Vp8Small) { .question = q + 1 };
+	return (Vp8Small) { .question = 9, .answer = q - (q == 4 || q == 5) + one };
 }
 
 /* The probability row chosen by the neighbours of the current square. */
@@ -34,7 +30,7 @@ static int
 vp8_says_small_bit(Vp8Small *tree, int bit)
 {
 	const int one = vp8_take_word(VP8_DECISION, said_small_row[tree->question]);
-	vp8_says_small_step(tree, one);
+	*tree = vp8_small_answer(tree->question, one);
 	if (tree->question == 9)
 		vp8_says_word(VP8_SQUARE, 0, tree->answer);
 	return bit;
@@ -53,11 +49,31 @@ static struct {
 	every(k, 16, k >= (n) || (said_squares.small[k] == (modes)[k] && (modes)[k] < 10)))
 #define VP8_SQUARES(top, left, modes, n) (VP8_EDGES(top, left) && VP8_ANSWERS(modes, n))
 
+static unsigned
+vp8_square_above(void)
+{
+	return (unsigned) said_squares.up[said_squares.count % 4] % 16;
+}
+
+static unsigned
+vp8_square_left(void)
+{
+	return (unsigned) said_squares.side[said_squares.count / 4] % 16;
+}
+
+/* The probabilities for the current square. Vp8SameModes.lean compares them with the definition. */
+#define VP8_SMALL_ROW vp8_mode_probs[vp8_square_above()][vp8_square_left()]
+
 static const uint8_t *
 vp8_says_next_square(void)
 {
-	const int i = said_squares.count;
-	return vp8_mode_probs[said_squares.up[i % 4] % 16][said_squares.side[i / 4] % 16];
+	return VP8_SMALL_ROW;
+}
+
+static unsigned
+vp8_small_chance(unsigned q)
+{
+	return VP8_SMALL_ROW[q];
 }
 
 static void
@@ -69,7 +85,8 @@ vp8_says_small_row(void)
 static void
 vp8_says_square(int mode)
 {
-	const int i = said_squares.count++;
+	const int i = said_squares.count;
+	said_squares.count++;
 	said_squares.up[i % 4] = mode;
 	said_squares.side[i / 4] = mode;
 	said_squares.small[i] = mode;
@@ -80,14 +97,19 @@ vp8_says_square(int mode)
 	every(k, 4, said_squares.up[k] == (top)[k] && ((k == (y) && (x)) || said_squares.side[k] == (left)[k])) && \
 	(mode) == ((x) ? said_squares.side[y] : said_squares.side[y] % 16))
 #define VP8_FAST_WRITES said_bools.at, said_bools.range, said_bools.value, said_squares, said_word
-#define VP8_LOAD_HERE(q) ((q) == 0 || (q) == 4 || (q) == 6)
+
+static int
+vp8_load_here(int q)
+{
+	return q == 0 || q == 4 || q == 6;
+}
 
 /* moreBits. The first byte of the next four comes first in the word. */
 static void
 vp8_says_more(Vp8Small *tree, const Bools *b, uint64_t value, uint32_t range)
 {
 	__CPROVER_assert(VP8_SOURCE(b) && VP8_AT(b, value, range), "only bools and loads have changed the decoder");
-	__CPROVER_assert(!tree->loaded && VP8_LOAD_HERE(tree->question), "a load before the first or fifth decision");
+	__CPROVER_assert(!tree->loaded && vp8_load_here(tree->question), "a load before the first or fifth decision");
 	tree->loaded = 1;
 	if (!(uint32_t) value) {
 		const uint8_t *const at = b->data + b->at;
@@ -111,9 +133,8 @@ vp8_says_buffered(uint64_t value, uint32_t range, int chance)
 static void
 vp8_says_fast_step(Vp8Small *tree, const uint8_t p[9])
 {
-	__CPROVER_assert(tree->loaded == VP8_LOAD_HERE(tree->question), "the word has been filled at the right time");
-	tree->loaded = 0;
-	vp8_says_small_step(tree, vp8_take_word(VP8_DECISION, p[tree->question]));
+	__CPROVER_assert(tree->loaded == vp8_load_here(tree->question), "the word has been filled at the right time");
+	*tree = vp8_small_answer(tree->question, vp8_take_word(VP8_DECISION, p[tree->question]));
 }
 
 /* The decisions of nextModes, apart from those of readSmall. The probabilities
@@ -144,22 +165,44 @@ vp8_says_modes(void)
 }
 
 static int
-vp8_says_mode_bit(int bit)
+vp8_mode_chance(void)
 {
 	const int q = said_modes.question;
-	const int chance = q <= VP8_HIGH ? said_probs.segment[q] : q == VP8_SKIP ? said_probs.skip :
+	return q <= VP8_HIGH ? said_probs.segment[q] : q == VP8_SKIP ? said_probs.skip :
 		q == VP8_LARGE ? 145 : q == VP8_BRANCH ? 156 : q == VP8_DC_OR_V ? 163 : q == VP8_H_OR_TM ? 128 :
 		q == VP8_COLOR ? 142 : q == VP8_OTHER ? 114 : 183;
-	const int one = vp8_take_word(VP8_DECISION, chance);
+}
+
+static void
+vp8_says_segment_number(int number)
+{
+	said_modes.segment = number;
+	said_modes.question = said_probs.skips ? VP8_SKIP : VP8_LARGE;
+}
+
+static void
+vp8_says_large_mode(int mode)
+{
+	said_modes.brightness = mode;
+	said_squares.up[0] = said_squares.up[1] = said_squares.up[2] = said_squares.up[3] = mode;
+	said_squares.side[0] = said_squares.side[1] = said_squares.side[2] = said_squares.side[3] = mode;
+	said_modes.question = VP8_COLOR;
+}
+
+static void
+vp8_mode_answer(int one)
+{
+	const int q = said_modes.question;
 	__CPROVER_assert(said_squares.count == (said_modes.brightness == 10 ? 16 : 0), "the small modes come before the color");
 	switch (q) {
 	case VP8_SEGMENT:
 		said_modes.question = one ? VP8_HIGH : VP8_LOW;
 		break;
 	case VP8_LOW:
+		vp8_says_segment_number(one);
+		break;
 	case VP8_HIGH:
-		said_modes.segment = 2 * (q == VP8_HIGH) + one;
-		said_modes.question = said_probs.skips ? VP8_SKIP : VP8_LARGE;
+		vp8_says_segment_number(2 + one);
 		break;
 	case VP8_SKIP:
 		said_modes.skipped = one;
@@ -174,11 +217,10 @@ vp8_says_mode_bit(int bit)
 		said_modes.question = one ? VP8_H_OR_TM : VP8_DC_OR_V;
 		break;
 	case VP8_DC_OR_V:
+		vp8_says_large_mode(2 * one);
+		break;
 	case VP8_H_OR_TM:
-		said_modes.brightness = q == VP8_DC_OR_V ? 2 * one : 3 - 2 * one;
-		memset(said_squares.up, said_modes.brightness, 4);
-		memset(said_squares.side, said_modes.brightness, 4);
-		said_modes.question = VP8_COLOR;
+		vp8_says_large_mode(3 - 2 * one);
 		break;
 	default:
 		__CPROVER_assert(q >= VP8_COLOR && q <= VP8_LAST_COLOR, "the tree needs a color decision");
@@ -189,6 +231,12 @@ vp8_says_mode_bit(int bit)
 			said_modes.question = VP8_ALL_MODES;
 		}
 	}
+}
+
+static int
+vp8_says_mode_bit(int bit)
+{
+	vp8_mode_answer(vp8_take_word(VP8_DECISION, vp8_mode_chance()));
 	return bit;
 }
 
@@ -262,14 +310,20 @@ vp8_says_modes_used(int x, int skipped, int large, int segment)
 }
 
 static void
-vp8_says_mode_row(const Vp8Reader *d)
+vp8_resume_modes(void)
 {
-	__CPROVER_assert(VP8_SAVED(d) && said_row.y == d->next, "the first partition after the preceding row");
 	said_bools.at = saved_mode_bools.at;
 	said_bools.value = saved_mode_bools.value;
 	said_bools.range = saved_mode_bools.range;
 	said_bools.missing = saved_mode_bools.missing;
 	said_word.kind = VP8_TAKEN;
+}
+
+static void
+vp8_says_mode_row(const Vp8Reader *d)
+{
+	__CPROVER_assert(VP8_SAVED(d) && said_row.y == d->next, "the first partition after the preceding row");
+	vp8_resume_modes();
 }
 
 static void
@@ -281,15 +335,17 @@ vp8_save_modes(void)
 	saved_mode_bools.missing = said_bools.missing;
 }
 
-/* Copy just these four entries, even when they are in a long row. */
 static void
-vp8_copy_edge(uint8_t to[4], const uint8_t from[4])
+vp8_begin_modes(int width)
 {
-	to[0] = from[0];
-	to[1] = from[1];
-	to[2] = from[2];
-	to[3] = from[3];
+	said_row.y = 0;
+	said_row.across = (width + 15) / 16;
+	said_row.top[0] = said_row.top[1] = said_row.top[2] = said_row.top[3] = 0;
+	vp8_save_modes();
 }
+
+/* Copy just these four entries, even when they are in a long row. */
+#define VP8_COPY_EDGE(to, from) { (to)[0] = (from)[0]; (to)[1] = (from)[1]; (to)[2] = (from)[2]; (to)[3] = (from)[3]; }
 
 static void
 vp8_says_mode_row_end(void)
@@ -310,19 +366,19 @@ vp8_says_column(const uint8_t up[4])
 {
 	const int x = said_row.at;
 	if (x == any_column)
-		vp8_copy_edge(said_squares.up, said_row.top);
+		VP8_COPY_EDGE(said_squares.up, said_row.top)
 	else
-		vp8_copy_edge(said_squares.up, up);
-	vp8_copy_edge(said_squares.side, said_row.side);
+		VP8_COPY_EDGE(said_squares.up, up)
+	VP8_COPY_EDGE(said_squares.side, said_row.side)
 	said_squares.count = 0;
 }
 
 static void
 vp8_says_column_end(void)
 {
-	vp8_copy_edge(said_row.side, said_squares.side);
+	VP8_COPY_EDGE(said_row.side, said_squares.side)
 	if (said_row.at == any_column) {
-		vp8_copy_edge(said_row.top, said_squares.up);
+		VP8_COPY_EDGE(said_row.top, said_squares.up)
 		said_row.segment = said_modes.segment;
 		said_row.skipped = said_modes.skipped;
 		said_row.brightness = said_modes.brightness;
@@ -332,3 +388,4 @@ vp8_says_column_end(void)
 	}
 	said_row.at++;
 }
+#undef VP8_COPY_EDGE

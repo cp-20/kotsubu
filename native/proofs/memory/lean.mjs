@@ -24,6 +24,10 @@ const { values: options } = parseArgs({ options: { write: { type: "boolean" } } 
 
 // Several C files can have the same header, and need other functions of it.
 const programs = [
+    { source: "vp8/modes.c", target: "Vp8ModeFollowed.lean", space: "Kotsubu.Spec.Vp8.ModeFollowed", what: "vp8-modes.h", memberArrays: true,
+        functions: /^vp8_(small_answer|small_chance|square_above|square_left|says_square|load_here|says_modes|mode_chance|mode_answer|begin_modes|resume_modes|says_mode_row_end|says_row_start|says_column|says_column_end)$/ },
+    { source: "vp8/modes.c", target: "Vp8HeaderFollowed.lean", space: "Kotsubu.Spec.Vp8.HeaderFollowed", what: "vp8-header.h", memberArrays: true,
+        functions: /^vp8_(first_part|begin_file|(segment|filter)_(bits|signed|answer)|says_(segments|smoothing|changes|chances|context_end)|filter_level|outer|inner|interior|rough|quant_(base|answer|step)|(update|usual)_chance|(change|parts?)_answer)$/ },
     { source: "vp8/levels.c", target: "Vp8Followed.lean", space: "Kotsubu.Spec.Vp8.Followed", what: "vp8.h", functions: /^vp8_says(_(chance|begin|level|range|size|blocks|block|block_end|sides|macroblock|macroblock_end))?$/ },
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn)|walk_(file|begin|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },

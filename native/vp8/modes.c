@@ -42,4 +42,5 @@ PROMISE(
 	return bit;
 }
 
-void *const vp8_mode_functions[] = { vp8_start_partition, vp8_checked_decision, next_bool, next_bits, next_signed };
+void *const vp8_mode_functions[] = { vp8_start_partition, vp8_checked_decision, next_bool, next_bits, next_signed, vp8_says_mode_row, vp8_small_chance,
+	vp8_update_chance, vp8_usual_chance, vp8_outer, vp8_inner, vp8_interior, vp8_rough };

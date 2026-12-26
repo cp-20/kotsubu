@@ -1,5 +1,9 @@
 /* The first partition and the spans behind it, as in Spec/Vp8HeaderPlaces.lean.
- * Keep the input file and the dimensions apart from what the reader stores. */
+ * Keep the input file and the dimensions apart from what the reader stores.
+ *
+ * vp8_take_word() gives the next number of the file. What this program does with it, and which
+ * number it wants next, is in functions of their own: lean.mjs translates them, and
+ * Spec/Vp8SameHeader.lean proves that they do the same as the program there. */
 #pragma once
 
 static struct {
@@ -15,15 +19,24 @@ static struct {
 #define VP8_FIRST_PART(p, n, w, h) ((n) < 10 || ((p)[0] & 25) != 16 || (p)[3] != 157 || (p)[4] != 1 || (p)[5] != 42 || \
 	VP8_DIMENSION(p, 6) != (w) || VP8_DIMENSION(p, 8) != (h) || VP8_HEADER_SIZE(p) > (n) - 10 ? -1 : VP8_HEADER_SIZE(p))
 
+static int
+vp8_first_part(const uint8_t *p, uint32_t n, int w, int h)
+{
+	return VP8_FIRST_PART(p, n, w, h);
+}
+
 /* The four limits of smoothing for every lane. */
 #define VP8_CLAMP(v, most) ((v) <= 0 ? 0 : (v) < (most) ? (v) : (most))
 #define VP8_RAW(level, sharp) ((level) / ((sharp) > 4 ? 4 : (sharp) ? 2 : 1))
 #define VP8_BOUND(level, sharp) ((sharp) && VP8_RAW(level, sharp) > 9 - (sharp) ? 9 - (sharp) : VP8_RAW(level, sharp))
 #define VP8_LIMIT(level, sharp) (VP8_BOUND(level, sharp) ? VP8_BOUND(level, sharp) : 1)
 #define VP8_ROUGH(level, simple) ((simple) ? 0 : (level) >= 40 ? 3 : (level) >= 15 ? 2 : 1)
-#define VP8_LANE(s, l, sharp, simple, k) (wasm_u8x16_extract_lane((s).outer, k) == 2 * (l) + VP8_LIMIT(l, sharp) + 4 && \
-	wasm_u8x16_extract_lane((s).inner, k) == 2 * (l) + VP8_LIMIT(l, sharp) && \
-	wasm_u8x16_extract_lane((s).interior, k) == ((simple) ? 255 : VP8_LIMIT(l, sharp)) && \
+#define VP8_INNER(level, sharp) (2 * (level) + VP8_LIMIT(level, sharp))
+#define VP8_OUTER(level, sharp) (VP8_INNER(level, sharp) + 4)
+#define VP8_INTERIOR(level, sharp, simple) ((simple) ? 255 : VP8_LIMIT(level, sharp))
+#define VP8_LANE(s, l, sharp, simple, k) (wasm_u8x16_extract_lane((s).outer, k) == VP8_OUTER(l, sharp) && \
+	wasm_u8x16_extract_lane((s).inner, k) == VP8_INNER(l, sharp) && \
+	wasm_u8x16_extract_lane((s).interior, k) == VP8_INTERIOR(l, sharp, simple) && \
 	wasm_u8x16_extract_lane((s).rough, k) == VP8_ROUGH(l, simple))
 
 /* readHeader. Every group of numbers is read exactly once, in this order. */
@@ -54,9 +67,11 @@ static struct {
 static void
 vp8_says_segments(void)
 {
-	memset(&said_segments, 0, sizeof(said_segments));
+	said_segments.question = said_segments.index = said_segments.used = said_segments.absolute = 0;
+	said_segments.step[0] = said_segments.step[1] = said_segments.step[2] = said_segments.step[3] = 0;
+	said_segments.level[0] = said_segments.level[1] = said_segments.level[2] = said_segments.level[3] = 0;
 	said_probs.map = 0;
-	memset(said_probs.segment, 0, 3);
+	said_probs.segment[0] = said_probs.segment[1] = said_probs.segment[2] = 0;
 }
 
 static void
@@ -66,18 +81,38 @@ vp8_says_map(void)
 	said_segments.question = said_probs.map ? SEG_NEW : SEG_END;
 }
 
+/* The bits of the next number, and whether it has a sign */
 static int
-vp8_says_segment(int value)
+vp8_segment_bits(void)
 {
-	const int q = said_segments.question, i = said_segments.index;
-	const int count = q == SEG_STEP ? 7 : q == SEG_LEVEL ? 6 : q == SEG_VALUE ? 8 : 1;
-	const int v = vp8_take_word(q == SEG_STEP || q == SEG_LEVEL ? VP8_SIGNED : VP8_NUMBER, count);
-	switch (q) {
+	const int q = said_segments.question;
+	return q == SEG_STEP ? 7 : q == SEG_LEVEL ? 6 : q == SEG_VALUE ? 8 : 1;
+}
+
+static int
+vp8_segment_signed(void)
+{
+	return said_segments.question == SEG_STEP || said_segments.question == SEG_LEVEL;
+}
+
+static void
+vp8_segment_next(void)
+{
+	said_segments.index++;
+	said_segments.question = said_segments.index == 3 ? SEG_END : SEG_NEW;
+}
+
+static void
+vp8_segment_answer(int v)
+{
+	const int i = said_segments.index;
+	__CPROVER_assert(said_segments.question >= SEG_USED && said_segments.question <= SEG_VALUE, "another number of the segments is needed");
+	switch (said_segments.question) {
 	case SEG_USED:
 		said_segments.used = v;
 		said_segments.question = v ? SEG_MAP : SEG_END;
 		if (v)
-			memset(said_probs.segment, 255, 3);
+			said_probs.segment[0] = said_probs.segment[1] = said_probs.segment[2] = 255;
 		break;
 	case SEG_MAP:
 		said_probs.map = v;
@@ -95,26 +130,31 @@ vp8_says_segment(int value)
 		break;
 	case SEG_STEP:
 		said_segments.step[i] = v;
-		if (++said_segments.index == 4) {
-			said_segments.index = 0;
-			said_segments.question = SEG_LEVEL;
-		}
+		said_segments.index = i == 3 ? 0 : i + 1;
+		said_segments.question = i == 3 ? SEG_LEVEL : SEG_STEP;
 		break;
 	case SEG_LEVEL:
 		said_segments.level[i] = v;
-		if (++said_segments.index == 4)
+		said_segments.index++;
+		if (said_segments.index == 4)
 			vp8_says_map();
 		break;
-	default:
-		__CPROVER_assert(q == SEG_NEW || q == SEG_VALUE, "another segment probability is needed");
-		if (q == SEG_NEW && v)
+	case SEG_NEW:
+		if (v)
 			said_segments.question = SEG_VALUE;
-		else {
-			if (q == SEG_VALUE)
-				said_probs.segment[i] = v;
-			said_segments.question = ++said_segments.index == 3 ? SEG_END : SEG_NEW;
-		}
+		else
+			vp8_segment_next();
+		break;
+	default:
+		said_probs.segment[i] = v;
+		vp8_segment_next();
 	}
+}
+
+static int
+vp8_says_segment(int value)
+{
+	vp8_segment_answer(vp8_take_word(vp8_segment_signed() ? VP8_SIGNED : VP8_NUMBER, vp8_segment_bits()));
 	if (said_segments.question == SEG_END)
 		said_phase = VP8_FILTER;
 	return value;
@@ -127,12 +167,38 @@ static struct {
 	int index, replace;
 	uint8_t values[11];
 } said_changes;
+static struct {
+	int row, value;
+} said_chances;
 #define VP8_CHANGES(p, n) (said_changes.index == (n) && every(j, 11, j >= (n) || (p)[j] == said_changes.values[j]))
 
 static void
 vp8_says_changes(void)
 {
 	said_changes.index = 0;
+}
+
+/* The probabilities of the current row. Vp8SameChances.lean compares them with the definition. */
+#define VP8_CHANCES_OF(table) (table)[said_chances.row / 24][said_chances.row / 3 % 8][said_chances.row % 3]
+
+static int
+vp8_update_chance(void)
+{
+	return VP8_CHANCES_OF(vp8_update_probs)[said_changes.index];
+}
+
+static int
+vp8_usual_chance(void)
+{
+	return VP8_CHANCES_OF(vp8_token_probs)[said_changes.index];
+}
+
+static void
+vp8_change_answer(int v)
+{
+	const int i = said_changes.index;
+	said_changes.values[i] = v;
+	said_changes.index++;
 }
 
 static int
@@ -145,15 +211,11 @@ vp8_says_update(int bit)
 static void
 vp8_says_change(void)
 {
-	const int i = said_changes.index++;
-	said_changes.values[i] = said_changes.replace ? vp8_take_word(VP8_NUMBER, 8) : said_usual[i];
+	vp8_change_answer(said_changes.replace ? vp8_take_word(VP8_NUMBER, 8) : said_usual[said_changes.index]);
 }
 
 /* byContext. Use the position from the proof of the levels. Each group of
  * three contexts has space for four. Each context has space for 16 bytes. */
-static struct {
-	int row, value;
-} said_chances;
 #define VP8_CHANCE_USED (any_chance >= 0 && any_chance < 4 * 512 && any_chance / 16 % 4 < 3 && any_chance % 16 < 11)
 #define VP8_CHANCE_ROW (any_chance / 64 * 3 + any_chance / 16 % 4)
 #define VP8_COEFFICIENTS(p, n) (said_chances.row == (n) && (!VP8_CHANCE_USED || VP8_CHANCE_ROW >= (n) || \
@@ -177,9 +239,8 @@ vp8_says_chances_end(void)
 static void
 vp8_says_context(void)
 {
-	const int r = said_chances.row;
-	said_updates = vp8_update_probs[r / 24][r / 3 % 8][r % 3];
-	said_usual = vp8_token_probs[r / 24][r / 3 % 8][r % 3];
+	said_updates = VP8_CHANCES_OF(vp8_update_probs);
+	said_usual = VP8_CHANCES_OF(vp8_token_probs);
 }
 
 static void
@@ -207,38 +268,69 @@ static void
 vp8_says_smoothing(void)
 {
 	__CPROVER_assert(said_phase == VP8_FILTER, "the filter follows the segments");
-	memset(&said_filter, 0, sizeof(said_filter));
+	said_filter.index = said_filter.simple = said_filter.level = said_filter.sharpness = said_filter.selected = 0;
+	said_filter.changes[0] = said_filter.changes[1] = said_filter.changes[2] = said_filter.changes[3] = 0;
+	said_filter.changes[4] = said_filter.changes[5] = said_filter.changes[6] = said_filter.changes[7] = 0;
+}
+
+static int
+vp8_filter_bits(void)
+{
+	const int i = said_filter.index;
+	return i == 1 ? 6 : i == 2 ? 3 : i < 5 ? 1 : 6;
+}
+
+static int
+vp8_filter_signed(void)
+{
+	return said_filter.index >= 5;
+}
+
+static void
+vp8_filter_answer(int v)
+{
+	const int i = said_filter.index;
+	said_filter.index++;
+	if (i == 0)
+		said_filter.simple = v;
+	else if (i == 1)
+		said_filter.level = v;
+	else if (i == 2)
+		said_filter.sharpness = v;
+	else if (i >= 5)
+		said_filter.changes[i - 5] = v;
+	else if (!v)
+		said_filter.index = 13;
 }
 
 static int
 vp8_says_filter(int value)
 {
-	const int i = said_filter.index++;
-	const int width = i == 1 ? 6 : i == 2 ? 3 : i < 5 ? 1 : 6;
-	const int v = vp8_take_word(i < 5 ? VP8_NUMBER : VP8_SIGNED, width);
-	switch (i) {
-	case 0: said_filter.simple = v; break;
-	case 1: said_filter.level = v; break;
-	case 2: said_filter.sharpness = v; break;
-	case 3:
-	case 4:
-		if (!v)
-			said_filter.index = 13;
-		break;
-	default: said_filter.changes[i - 5] = v;
-	}
+	vp8_filter_answer(vp8_take_word(vp8_filter_signed() ? VP8_SIGNED : VP8_NUMBER, vp8_filter_bits()));
 	return value;
 }
 
 static void
-vp8_says_limits(void)
+vp8_filter_level(void)
 {
-	__CPROVER_assert(said_filter.index == 13, "all changes of the filter have been read");
 	const int level = said_filter.level;
 	const int index = said_segments.level[VP8_FILTER_INDEX / 2] + (said_segments.absolute ? 0 : level);
 	const int base = VP8_CLAMP(index, 63) + said_filter.changes[0];
 	const int v = base + (VP8_FILTER_INDEX % 2 ? said_filter.changes[4] : 0);
 	said_filter.selected = VP8_CLAMP(v, level ? 63 : 0);
+}
+
+/* What VP8_LIMITS() wants to be in every lane, for Lean */
+static int vp8_outer(void) { return VP8_OUTER(said_filter.selected, said_filter.sharpness); }
+static int vp8_inner(void) { return VP8_INNER(said_filter.selected, said_filter.sharpness); }
+static int vp8_interior(void) { return VP8_INTERIOR(said_filter.selected, said_filter.sharpness, said_filter.simple); }
+static int vp8_rough(void) { return VP8_ROUGH(said_filter.selected, said_filter.simple); }
+
+static void
+vp8_says_limits(void)
+{
+	__CPROVER_assert(said_filter.index == 13, "all changes of the filter have been read");
+	vp8_filter_level();
 	said_phase = VP8_PARTITIONS;
 }
 
@@ -251,40 +343,57 @@ static struct {
 } said_quant;
 
 static void
+vp8_quant_base(int v)
+{
+	said_quant.base = v;
+	said_quant.count = 0;
+}
+
+static void
+vp8_quant_answer(int v)
+{
+	const int i = said_quant.count;
+	said_quant.changes[i] = v;
+	said_quant.count++;
+}
+
+static void
 vp8_says_base(void)
 {
 	__CPROVER_assert(said_phase == VP8_QUANTIZER, "the steps follow the partitions");
-	said_quant.base = vp8_take_word(VP8_NUMBER, 7);
-	said_quant.count = 0;
+	vp8_quant_base(vp8_take_word(VP8_NUMBER, 7));
 }
 
 static void
 vp8_says_step(void)
 {
-	said_quant.changes[said_quant.count++] = vp8_take_word(VP8_SIGNED, 4);
+	vp8_quant_answer(vp8_take_word(VP8_SIGNED, 4));
+}
+
+#define VP8_DC(v, most) (int) vp8_dc_steps[VP8_CLAMP(v, most)]
+#define VP8_AC(v) (int) vp8_ac_steps[VP8_CLAMP(v, 127)]
+
+static int
+vp8_step_of(int index)
+{
+	const int second = VP8_AC(index + said_quant.changes[2]) * 155 / 100;
+	const int k = VP8_STEP_INDEX % 8;
+	return k == 0 ? 1 : k == 2 ? 2 * VP8_DC(index + said_quant.changes[1], 127) : k == 3 ? (second < 8 ? 8 : second) :
+		k == 4 ? VP8_DC(index + said_quant.changes[3], 117) : k == 5 ? VP8_AC(index + said_quant.changes[4]) :
+		k == 6 ? VP8_DC(index + said_quant.changes[0], 127) : VP8_AC(index);
+}
+
+static void
+vp8_quant_step(void)
+{
+	said_quant.selected = vp8_step_of(said_segments.step[VP8_STEP_INDEX / 8] + (said_segments.absolute ? 0 : said_quant.base));
 }
 
 static void
 vp8_says_steps(void)
 {
 	__CPROVER_assert(said_quant.count == 5, "all changes of the steps have been read");
-	const int index = said_segments.step[VP8_STEP_INDEX / 8] + (said_segments.absolute ? 0 : said_quant.base);
-	const int *const delta = said_quant.changes;
-	int v;
-	switch (VP8_STEP_INDEX % 8) {
-	case 0: v = 1; break;
-	case 2: v = 2 * vp8_dc_steps[VP8_CLAMP(index + delta[1], 127)]; break;
-	case 3:
-		v = vp8_ac_steps[VP8_CLAMP(index + delta[2], 127)] * 155 / 100;
-		if (v < 8)
-			v = 8;
-		break;
-	case 4: v = vp8_dc_steps[VP8_CLAMP(index + delta[3], 117)]; break;
-	case 5: v = vp8_ac_steps[VP8_CLAMP(index + delta[4], 127)]; break;
-	case 6: v = vp8_dc_steps[VP8_CLAMP(index + delta[0], 127)]; break;
-	default: v = vp8_ac_steps[VP8_CLAMP(index, 127)];
-	}
-	said_quant.selected = v;
+	vp8_quant_step();
 	said_phase = VP8_REFRESH;
 }
 
@@ -304,9 +413,9 @@ static struct {
 	((d)->last_part == 0 || (d)->last_part == 1 || (d)->last_part == 3 || (d)->last_part == 7))
 
 static void
-vp8_says_parts(void)
+vp8_parts_answer(int v)
 {
-	said_parts.last = (1 << vp8_take_word(VP8_NUMBER, 2)) - 1;
+	said_parts.last = (1 << v) - 1;
 	said_parts.at = said_source.end + 3 * said_parts.last;
 	said_parts.count = 0;
 	if (said_parts.at >= said_file.size)
@@ -316,26 +425,41 @@ vp8_says_parts(void)
 }
 
 static void
+vp8_says_parts(void)
+{
+	vp8_parts_answer(vp8_take_word(VP8_NUMBER, 2));
+}
+
+/* The bytes that the file has for a partition with a size, or those that are left */
+static uint32_t
+vp8_part_bytes(const uint8_t *data, int i)
+{
+	const uint32_t at = said_source.end + 3 * i;
+	const uint32_t length = data[at] + 256 * data[at + 1] + 65536 * data[at + 2];
+	const uint32_t left = said_file.size - said_parts.at;
+	return length < left ? length : left;
+}
+
+static void
+vp8_part_answer(const uint8_t *data)
+{
+	const int i = said_parts.count;
+	const uint32_t n = i < said_parts.last ? vp8_part_bytes(data, i) : said_file.size - said_parts.at;
+	if (i == said_parts.last && !n)
+		said_phase = VP8_BAD_PARTS;
+	else {
+		said_parts.first[i] = said_parts.at;
+		said_parts.at += n;
+		said_parts.stop[i] = said_parts.at;
+		said_parts.count++;
+	}
+}
+
+static void
 vp8_says_part(const uint8_t *data)
 {
 	__CPROVER_assert(data == said_file.data, "the partition sizes are in the same file");
-	const int i = said_parts.count;
-	const uint32_t left = said_file.size - said_parts.at;
-	uint32_t n = left;
-	if (i < said_parts.last) {
-		const uint32_t size = said_source.end + 3 * i;
-		const uint32_t length = data[size] + 256 * data[size + 1] + 65536 * data[size + 2];
-		if (length < left)
-			n = length;
-	}
-	if (i == said_parts.last && !n) {
-		said_phase = VP8_BAD_PARTS;
-		return;
-	}
-	said_parts.first[i] = said_parts.at;
-	said_parts.at += n;
-	said_parts.stop[i] = said_parts.at;
-	said_parts.count++;
+	vp8_part_answer(data);
 }
 
 static void
@@ -407,15 +531,21 @@ vp8_says_allocation(int i, void *p)
 static int said_first;
 
 static void
-vp8_says_file(void)
+vp8_begin_file(int first)
 {
-	said_first = VP8_FIRST_PART(said_file.data, said_file.size, said_file.width, said_file.height);
-	said_source.data = said_file.data;
-	said_source.end = said_first < 0 ? 0 : 10 + said_first;
+	said_first = first;
+	said_source.end = first < 0 ? 0 : 10 + first;
 	said_bools.at = 10;
 	said_bools.value = 1ull << 63;
 	said_bools.range = 255;
-	said_bools.missing = said_first == 0;
+	said_bools.missing = first == 0;
+}
+
+static void
+vp8_says_file(void)
+{
+	said_source.data = said_file.data;
+	vp8_begin_file(vp8_first_part(said_file.data, said_file.size, said_file.width, said_file.height));
 	said_word.kind = VP8_TAKEN;
 	said_phase = VP8_SEGMENTS;
 	said_memory.requests = said_memory.failed = said_memory.tables = 0;
@@ -430,10 +560,7 @@ vp8_says_mode_start(const Vp8Reader *d)
 		any_probability = said_chances.value;
 	else if (any_chance >= 0 && any_chance < 4 * 512)
 		any_probability = ((const uint8_t *) d->chances)[any_chance];
-	said_row.y = 0;
-	said_row.across = (said_file.width + 15) / 16;
-	memset(said_row.top, 0, 4);
-	vp8_save_modes();
+	vp8_begin_modes(said_file.width);
 }
 
 /* The calls to level_tables, including the destination, row of probabilities
