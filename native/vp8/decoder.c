@@ -179,6 +179,20 @@ PROMISE(
 	gives(PARTITION(b))
 )
 {
+	/* Most groups keep all eleven probabilities. As long as the range stays
+	 * at least 128, zeros leave the value alone and only narrow the range.
+	 * See if it is in the last (and smallest) of these intervals. */
+	uint32_t last = b->range - 1;
+	for (int i = 0; i < 11; i++)
+	LOOP(writes(i, last) keeps(i >= 0 && i <= 11 && last <= 254) lessens(11 - i))
+		last = last * updates[i] >> 8;
+	fill(b);
+	if (last >= 127 && b->value >> 56 <= last) {
+		b->missing |= !(b->value << 8);
+		b->range = last + 1;
+		memcpy(chances, usual, 11);
+		return;
+	}
 	for (int i = 0; i < 11; i++)
 	LOOP(writes(i, READING(b), bytes(chances, 16)) keeps(i >= 0 && i <= 11 && PARTITION(b)) lessens(11 - i))
 		chances[i] = next_bool(b, updates[i]) ? next_bits(b, 8) : usual[i];
