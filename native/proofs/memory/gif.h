@@ -225,6 +225,8 @@ typedef struct {
 	uint32_t from;
 	int entry;
 	uint32_t color;
+	/* So many images have been read, and drawn. gif-canvas.h counts them. */
+	uint32_t read, drawn;
 } Seen;
 
 static int
