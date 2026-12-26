@@ -1100,6 +1100,14 @@ static const char *const same[][2] = {
 	{ "<path d='M5 20a.000001 .000001 0 1 1 30 0Z'/>", "<path d='M5 20a15 15 0 1 1 30 0Z'/>" },
 	{ "<path d='M5 20A2e-180 1e-180 0 0 0 35 20Z'/>", "<path d='M5 20A15 7.5 0 0 0 35 20Z'/>" },
 	{ "<path d='M5 20a0 1e-6 0 1 1 30 0Z'/>", "<path d='M5 20H35Z'/>" },
+	/* Only the children of the clip use the bounding box as their coordinate system. */
+	{ "<clipPath id='a' clipPathUnits='objectBoundingBox' transform='translate(20 0)'><rect width='.5' height='1'/></clipPath>"
+		"<g clip-path='url(#a)'><rect " EVERY "/></g>", "<rect x='20' width='20' height='40'/>" },
+	{ "<clipPath id='a' clipPathUnits='objectBoundingBox'><rect transform='translate(.5 0)' width='.5' height='1'/></clipPath>"
+		"<rect " EVERY " clip-path='url(#a)'/>", "<rect x='20' width='20' height='40'/>" },
+	{ "<clipPath id='a' clipPathUnits='objectBoundingBox' transform='scale(.5)' transform-origin='25% 75%'>"
+		"<rect width='1' height='1'/></clipPath><rect x='8' y='6' width='24' height='16' clip-path='url(#a)'/>",
+		"<rect x='9' y='18' width='12' height='4'/>" },
 	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke fill stroke'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
 	{ "<circle cx='20' cy='20' r='9' stroke='red' paint-order='stroke none'/>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
 	{ "<g paint-order='stroke'><circle cx='20' cy='20' r='9' stroke='red' paint-order='normal'/></g>", "<circle cx='20' cy='20' r='9' stroke='red'/>" },
