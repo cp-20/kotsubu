@@ -32,22 +32,22 @@ read_length(Text *t, double size, Length *l)
 	if (skip(t, '%')) {
 		v /= 100;
 		l->relative = 1;
-	} else if (SKIP_WORD(t, "em")) {
+	} else if (SKIP_LETTERS(t, "em")) {
 		v *= size;
-	} else if (SKIP_WORD(t, "ex")) {
+	} else if (SKIP_LETTERS(t, "ex")) {
 		v *= size / 2;
-	} else if (SKIP_WORD(t, "in")) {
+	} else if (SKIP_LETTERS(t, "in")) {
 		v *= 96;
-	} else if (SKIP_WORD(t, "cm")) {
+	} else if (SKIP_LETTERS(t, "cm")) {
 		v *= 96 / 2.54;
-	} else if (SKIP_WORD(t, "mm")) {
+	} else if (SKIP_LETTERS(t, "mm")) {
 		v *= 96 / 25.4;
-	} else if (SKIP_WORD(t, "pt")) {
+	} else if (SKIP_LETTERS(t, "pt")) {
 		v *= 96. / 72;
-	} else if (SKIP_WORD(t, "pc")) {
+	} else if (SKIP_LETTERS(t, "pc")) {
 		v *= 96. / 6;
 	} else {
-		SKIP_WORD(t, "px");
+		SKIP_LETTERS(t, "px");
 	}
 	l->value = v;
 	return is_finite(v);
@@ -94,7 +94,7 @@ PROMISE(needs(TREE(d) && object(number, sizeof(*number))) writes(*number))
 }
 
 int
-choose_from(const Document *d, Range value, const char *words, size_t n, uint8_t *which)
+choose_from(const Document *d, Range value, const char *words, size_t n, int css, uint8_t *which)
 {
 	const Text v = text_of(d, value);
 	const size_t length = v.length - v.at;
@@ -105,7 +105,8 @@ choose_from(const Document *d, Range value, const char *words, size_t n, uint8_t
 	{
 		if (i < n && words[i] != ' ')
 			continue;
-		if (i - from == length && !memcmp(words + from, v.data + v.at, length)) {
+		const char *name = words + from, *text = v.data + v.at;
+		if (i - from == length && (css ? same_letters(name, text, length) : !memcmp(name, text, length))) {
 			*which = count;
 			return 1;
 		}
@@ -114,6 +115,7 @@ choose_from(const Document *d, Range value, const char *words, size_t n, uint8_t
 	}
 	return 0;
 }
+#define choose(d, value, words, which) choose_from(d, value, words, sizeof(words) - 1, 1, which)
 
 /* The same for a list in which every second word means yes */
 static int
@@ -124,7 +126,7 @@ PROMISE(
 )
 {
 	uint8_t which;
-	if (!choose_from(d, value, words, n, &which))
+	if (!choose_from(d, value, words, n, 1, &which))
 		return 0;
 	*yes = which & 1;
 	return 1;
@@ -135,7 +137,7 @@ static int
 set_spacing(const Document *d, Range value, double size, Length *l)
 PROMISE(needs(TREE(d) && object(l, sizeof(*l))) writes(*l))
 {
-	if (range_is(d, value, "normal")) {
+	if (keyword_is(d, value, "normal")) {
 		*l = (Length) { 0, 0 };
 		return 1;
 	}
@@ -146,7 +148,7 @@ int
 read_link(Text *t, Range *name)
 {
 	skip_spaces(t);
-	if (!SKIP_WORD(t, "url("))
+	if (!SKIP_LETTERS(t, "url("))
 		return 0;
 	skip_spaces(t);
 	const int c = next_of(t), quote = c == '"' || c == '\'' ? c : ')';
@@ -183,7 +185,7 @@ PROMISE(needs(DOCUMENT(d) && object(node, sizeof(*node))) writes(*node))
 	}
 	/* Links to other files lead to nothing. */
 	t = text_of(d, value);
-	if (!range_is(d, value, "none") && !SKIP_WORD(&t, "url("))
+	if (!keyword_is(d, value, "none") && !SKIP_LETTERS(&t, "url("))
 		return 0;
 	*node = 0;
 	return 1;
@@ -193,7 +195,7 @@ static int
 set_color(const Document *d, Range value, uint32_t current, uint32_t *color)
 PROMISE(needs(TREE(d) && object(color, sizeof(*color))) writes(*color))
 {
-	if (range_is(d, value, "currentColor") || range_is(d, value, "currentcolor")) {
+	if (keyword_is(d, value, "currentColor")) {
 		*color = current;
 		return 1;
 	}
@@ -211,13 +213,13 @@ set_plain_paint(const Document *d, Range value, Paint *p)
 PROMISE(needs(TREE(d) && object(p, sizeof(*p))) writes(*p))
 {
 	Paint found = { PAINT_NONE, PAINT_NONE, 0, 0 };
-	if (range_is(d, value, "context-fill")) {
+	if (keyword_is(d, value, "context-fill")) {
 		found.kind = PAINT_CONTEXT_FILL;
-	} else if (range_is(d, value, "context-stroke")) {
+	} else if (keyword_is(d, value, "context-stroke")) {
 		found.kind = PAINT_CONTEXT_STROKE;
-	} else if (range_is(d, value, "currentColor") || range_is(d, value, "currentcolor")) {
+	} else if (keyword_is(d, value, "currentColor")) {
 		found.kind = PAINT_CURRENT;
-	} else if (!range_is(d, value, "none")) {
+	} else if (!keyword_is(d, value, "none")) {
 		found.kind = PAINT_COLOR;
 		if (!set_color(d, value, 0, &found.color))
 			return 0;
@@ -284,7 +286,7 @@ PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
 	Text t = text_of(d, value);
 	Transform m = unchanged;
-	if (!range_is(d, value, "none") && !read_transform(&t, &m))
+	if (!keyword_is(d, value, "none") && !read_transform(&t, &m))
 		return 0;
 	const double x = hypot(m.a, m.b), y = hypot(m.c, m.d);
 	s->flat = !(x > 1e-7 && y > 1e-7 && is_finite(x) && is_finite(y) && is_finite(m.e) && is_finite(m.f));
@@ -310,7 +312,7 @@ PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 	)
 	{
 		int i = 0;
-		while (i < 5 && !skip_word(&t, sides[i].text, sides[i].length))
+		while (i < 5 && !skip_letters(&t, sides[i].text, sides[i].length))
 		LOOP(writes(t.at, i) keeps(READING(&t) && i >= 0 && i <= 5) lessens(5 - i))
 			i++;
 		which[count] = i;
@@ -338,7 +340,7 @@ PROMISE(needs(TREE(d) && object(order, 3)) writes(bytes(order, 3)))
 {
 	Text t = text_of(d, value);
 	uint8_t found[3] = { ORDER_FILL, ORDER_STROKE, ORDER_MARKERS };
-	int count = range_is(d, value, "normal") && skip_word(&t, "normal", 6) ? 3 : 0;
+	int count = SKIP_LETTERS(&t, "normal") && at_end(&t) ? 3 : 0;
 	while (count < 3 && !at_end(&t))
 	LOOP(
 		writes(t.at, count, whole(found))
@@ -346,8 +348,8 @@ PROMISE(needs(TREE(d) && object(order, 3)) writes(bytes(order, 3)))
 		lessens(3 - count)
 	)
 	{
-		const int kind = SKIP_WORD(&t, "fill") ? ORDER_FILL : SKIP_WORD(&t, "stroke") ? ORDER_STROKE :
-			SKIP_WORD(&t, "markers") ? ORDER_MARKERS : 3;
+		const int kind = SKIP_LETTERS(&t, "fill") ? ORDER_FILL : SKIP_LETTERS(&t, "stroke") ? ORDER_STROKE :
+			SKIP_LETTERS(&t, "markers") ? ORDER_MARKERS : 3;
 		/* It is still among the rest, unless it is there twice. */
 		int i = count;
 		while (i < 3 && found[i] != kind)
@@ -386,7 +388,7 @@ PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
 	Text t = text_of(d, value);
 	Length l;
-	if (range_is(d, value, "none"))
+	if (keyword_is(d, value, "none"))
 		t.at = t.length;
 	while (!at_end(&t))
 	LOOP(writes(t.at, l) keeps(READING(&t)) lessens(REST(&t)))
@@ -465,7 +467,7 @@ PROMISE(
 	skip_spaces(t);
 	Text other = *t;
 	uint8_t c[4];
-	if (SKIP_WORD(t, "currentColor") || SKIP_WORD(t, "currentcolor")) {
+	if (SKIP_LETTERS(t, "currentColor")) {
 		*color = s->all.color;
 		return 1;
 	}
@@ -514,7 +516,7 @@ int
 read_effect(Text *t, const Style *s, Effect *e)
 {
 	int kind = 0;
-	while (kind < EFFECTS && !skip_word(t, effects[kind].text, effects[kind].length))
+	while (kind < EFFECTS && !skip_letters(t, effects[kind].text, effects[kind].length))
 	LOOP(writes(t->at, kind) keeps(READING(t) && kind >= 0 && kind <= EFFECTS) lessens(EFFECTS - kind))
 		kind++;
 	if (kind == EFFECTS)
@@ -544,7 +546,7 @@ PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
 	Text t = text_of(d, value);
 	Effect e;
-	if (range_is(d, value, "none")) {
+	if (keyword_is(d, value, "none")) {
 		s->filter = (Range) { 0, 0 };
 		return 1;
 	}
@@ -717,7 +719,7 @@ PROMISE(needs(TREE(d)) writes())
 		return GENERAL_INITIAL;
 	for (int i = 0; i < GENERAL_WORDS; i++)
 	COUNTS(i, GENERAL_WORDS)
-		if (general[i].length == value.length && range_has(d, value, general[i].text, general[i].length))
+		if (general[i].length == value.length && has_keyword(d, value, general[i].text, general[i].length))
 			return i;
 	return -1;
 }

@@ -568,9 +568,9 @@ static void
 add_shift(const Document *d, Range value, double size, Level *level)
 PROMISE(needs(TREE(d) && object(level, sizeof(Level))) writes(level->steps_down, level->steps_up, level->raised))
 {
-	if (range_is(d, value, "sub")) {
+	if (keyword_is(d, value, "sub")) {
 		level->steps_down += level->steps_down < MOST_DEPTH;
-	} else if (range_is(d, value, "super")) {
+	} else if (keyword_is(d, value, "super")) {
 		level->steps_up += level->steps_up < MOST_DEPTH;
 	} else {
 		Text t = text_of(d, value);

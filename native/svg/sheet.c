@@ -413,7 +413,7 @@ PROMISE(needs(TREE(d) && NODE(d, n)) writes())
 		if (!SKIP_LETTERS(&t, "text/css") || !at_end(&t))
 			return 0;
 	}
-	return !media || !media->value.length || range_is(d, media->value, "all") || range_is(d, media->value, "screen");
+	return !media || !media->value.length || keyword_is(d, media->value, "all") || keyword_is(d, media->value, "screen");
 }
 
 static void
@@ -722,7 +722,7 @@ PROMISE(needs(TREE(d)) writes() gives(returned >= 0 && returned < FONT_PARTS))
 	const size_t count = sizeof(font_words) / sizeof(font_words[0]);
 	for (size_t i = 0; i < count; i++)
 	COUNTS(i, count)
-		if (range_has(d, word, font_words[i].text, font_words[i].length))
+		if (has_keyword(d, word, font_words[i].text, font_words[i].length))
 			return font_words[i].part;
 	/* Weights are numbers without a unit. */
 	const Text t = text_of(d, word);
@@ -747,7 +747,7 @@ ADDS_TO(d, p)
 		const Range word = { at, t.at - at };
 		if (!word.length)
 			return;
-		if (!range_is(d, word, "normal"))
+		if (!keyword_is(d, word, "normal"))
 			found[font_part(d, word)] = word;
 	}
 	/* The height of the lines doesn't matter. */

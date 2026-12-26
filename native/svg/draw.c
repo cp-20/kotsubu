@@ -51,7 +51,7 @@ find_word_of(const Scene *s, const Node *n, int name, const char *words, size_t 
 	const Attribute *a = find_attribute(s->document, n, name);
 	uint8_t which = (uint8_t) missing;
 	if (a)
-		choose_from(s->document, a->value, words, length, &which);
+		choose_from(s->document, a->value, words, length, 0, &which);
 	return which;
 }
 
@@ -178,7 +178,7 @@ applies(Scene *s, const Node *n)
 			while (next_of(&t) >= 0 && !is_space(next_of(&t)))
 			LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
 				t.at++;
-			if (!choose(d, ((Range) { (uint32_t) from, (uint32_t) (t.at - from) }), known, &which))
+			if (!choose_from(d, (Range) { (uint32_t) from, (uint32_t) (t.at - from) }, known, sizeof(known) - 1, 0, &which))
 				return 0;
 		}
 	}

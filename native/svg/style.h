@@ -114,14 +114,12 @@ PROMISE(
 	gives(FINDS(t))
 );
 /* Set *which to the position of a value in such a list as "butt round square",
- * if it is there. Returns whether it is. The list has n characters. */
-int choose_from(const Document *d, Range value, const char *words, size_t n, uint8_t *which)
+ * if it is there. Only CSS keywords ignore case. */
+int choose_from(const Document *d, Range value, const char *words, size_t n, int css, uint8_t *which)
 PROMISE(
 	needs(TREE(d) && n <= 512 && object(words, n) && object(which, 1))
 	writes(*which)
 );
-/* The same for a list which is a string or an array */
-#define choose(d, value, words, which) choose_from(d, value, words, sizeof(words) - 1, which)
 /* A number or a percentage as a part of 1. Returns whether it is valid. */
 int read_part(const Document *d, Range value, double *part)
 PROMISE(

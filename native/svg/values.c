@@ -100,7 +100,8 @@ read_number(Text *t, double *value)
 	if (!any)
 		return 0;
 	/* An e can also be the start of a unit. */
-	if ((next_of(t) | 32) == 'e' && (t->at + 1 == t->length || (t->data[t->at + 1] != 'm' && t->data[t->at + 1] != 'x'))) {
+	if ((next_of(t) | 32) == 'e' && (t->at + 1 == t->length ||
+		((t->data[t->at + 1] | 32) != 'm' && (t->data[t->at + 1] | 32) != 'x'))) {
 		t->at++;
 		const int smaller = next_of(t) == '-';
 		if (smaller || next_of(t) == '+')
