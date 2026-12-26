@@ -998,6 +998,12 @@ static const struct {
 	/* Style sheets */
 	{ "<style type='TEXT/CSS'>/* a */rect/**/{fill/**/:/**/lime/**/}</style><rect " EVERY " fill='red'/>", 9, 9, 0xff00ff00, 0 },
 	{ "<style>g > .b:first-child, #none { fill: blue } rect { fill: red }</style><g><rect class='a b' " EVERY "/></g>", 9, 9, 0xff0000ff, 0 },
+	{ "<style>:root { color:red }</style><rect " EVERY " fill='currentColor'/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>:ROOT > .a:FIRST-child { fill:red }</style><g class='a'><rect " EVERY "/></g>", 9, 9, 0xff000000, 0 },
+	{ "<style>:ROOT > .a:LAST-child { fill:red }</style><rect " EVERY " class='a'/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>:root > rect { fill:red }</style><svg><rect " EVERY "/></svg>", 9, 9, 0xff000000, 0 },
+	{ "<style>[class=\"\"] { fill:red }</style><rect " EVERY " class=''/>", 9, 9, 0xffff0000, 0 },
+	{ "<style>[class=\"\"] { fill:red }</style><rect " EVERY "/>", 9, 9, 0xff000000, 0 },
 	{ "<style>rect { fill: blue !important }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	{ "<style>rect { fill: rgb(0, 0, 255) !IMPORTANT }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	/* Filters. A color can stand in front of the lengths of a shadow.
@@ -1096,6 +1102,10 @@ static const char *const same[][2] = {
 	/* An element can't be inside of itself. The rest of it is drawn. */
 	{ "<use href='#a'/><g id='a'><use href='#a'/><rect width='9' height='9'/></g>", "<rect width='9' height='9'/>" },
 	{ "<switch><g systemLanguage='xx'><rect " EVERY "/></g><g><rect width='9' height='9'/></g><rect " EVERY "/></switch>", "<rect width='9' height='9'/>" },
+	{ "<switch><g systemLanguage='ja, EN , fr'><rect " EVERY "/></g></switch>", "<rect " EVERY "/>" },
+	{ "<switch><g systemLanguage='en ,fr'><rect " EVERY "/></g></switch>", "<rect " EVERY "/>" },
+	{ "<switch><g systemLanguage='En-GB'><rect " EVERY "/></g></switch>", "<rect " EVERY "/>" },
+	{ "<switch><g systemLanguage='eng'><rect " EVERY "/></g></switch>", "<g/>" },
 	{ "<g visibility='hidden'><rect " EVERY "/><rect visibility='visible' width='9' height='9'/></g>", "<rect width='9' height='9'/>" },
 	{ "<text y='30'>A<![CDATA[B]]>&amp;</text>", "<text y='30'>AB&amp;</text>" },
 	{ "<image " EVERY " href='data:image/png;base64,iVBORw0KGgo='/>", "<g/>" },
@@ -1708,6 +1718,8 @@ holds(const Element *e, int count, int number, const Condition *c)
 	case '<':
 		return !strcmp(c->name, "*") || !strcmp(c->name, e[number].kind);
 	case ':':
+		if (!strcmp(c->name, "root"))
+			return e[number].parent < 0;
 		return beside(e, count, number, c->name[0] == 'f' ? -1 : 1) < 0;
 	case '?':
 		return value != NULL;
@@ -1763,7 +1775,7 @@ add_condition(Condition *c, int first)
 		add(".%s", c->value);
 		return 100;
 	case ':':
-		c->name = PICK("first-child", "last-child");
+		c->name = PICK("first-child", "last-child", "root");
 		add(":%s", c->name);
 		return 100;
 	case '?':
@@ -1772,7 +1784,9 @@ add_condition(Condition *c, int first)
 		return 100;
 	default:
 		c->name = PICK("class", "id", "data-a");
-		if (sign != '~')
+		if (sign == '=' && !some(3))
+			c->value = "";
+		else if (sign != '~')
 			c->value = PICK("a", "b", "a b", "a-b");
 		add("[%s%.*s='%s']", c->name, sign != '=', &sign, c->value);
 		return 100;
@@ -1806,7 +1820,7 @@ selectors(void)
 	for (int i = 2; i < count; i++) {
 		for (; open && !some(3); open = e[open].parent)
 			add("</g>");
-		e[i] = (Element) { open, some(2) && i < count - 1 ? "g" : "rect", some(3) ? PICK("a", "b", "a b", "ab a") : NULL,
+		e[i] = (Element) { open, some(2) && i < count - 1 ? "g" : "rect", some(3) ? PICK("", "a", "b", "a b", "ab a") : NULL,
 			some(3) ? PICK("a", "b", "c") : NULL, some(3) ? PICK("a", "a b", "a-b") : NULL };
 		add("%s<%s", PICK("", " ", "x", "<!-- -->"), e[i].kind);
 		if (e[i].class)

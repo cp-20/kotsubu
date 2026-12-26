@@ -171,6 +171,15 @@ PROMISE(needs(TREE(d) && n <= 64 && object(word, n)) writes())
 #define range_is(d, r, word) range_has(d, r, "" word, sizeof("" word) - 1)
 
 static inline int
+has_keyword(const Document *d, Range r, const char *word, size_t n)
+PROMISE(needs(TREE(d) && n <= 64 && object(word, n)) writes())
+{
+	const Text t = text_of(d, r);
+	return REST(&t) == n && same_letters(t.data + t.at, word, n);
+}
+#define keyword_is(d, r, word) has_keyword(d, r, "" word, sizeof("" word) - 1)
+
+static inline int
 same_range(const Document *d, Range a, Range b)
 PROMISE(needs(TREE(d)) writes())
 {

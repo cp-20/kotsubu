@@ -180,6 +180,24 @@ PROMISE(
 );
 #define SKIP_WORD(t, word) skip_word(t, word, sizeof(word) - 1)
 
+/* Ignore the case of ASCII letters in CSS keywords and language tags. */
+int same_letters(const char *a, const char *b, size_t n)
+PROMISE(needs(n <= 512 && object(a, n) && object(b, n)) writes());
+static inline int
+skip_letters(Text *t, const char *word, size_t n)
+PROMISE(
+	needs(TEXT(t) && n <= 64 && object(word, n))
+	writes(t->at)
+	gives(t->at == before(t->at) + (returned ? n : 0) && t->at <= t->length)
+)
+{
+	if (REST(t) < n || !same_letters(t->data + t->at, word, n))
+		return 0;
+	t->at += n;
+	return 1;
+}
+#define SKIP_LETTERS(t, word) skip_letters(t, word, sizeof(word) - 1)
+
 /* For tables of names */
 typedef struct {
 	char text[15];

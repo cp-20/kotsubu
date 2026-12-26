@@ -188,7 +188,7 @@ applies(Scene *s, const Node *n)
 	while (!at_end(&t) && next_of(&t) >= 0)
 	LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))
 	{
-		if (SKIP_WORD(&t, "en") && (next_of(&t) == '-' || next_of(&t) == ',' || at_end(&t)))
+		if (SKIP_LETTERS(&t, "en") && (next_of(&t) == '-' || at_end(&t) || next_of(&t) == ','))
 			return 1;
 		while (next_of(&t) >= 0 && !skip(&t, ','))
 		LOOP(writes(t.at) keeps(READING(&t)) lessens(REST(&t)))

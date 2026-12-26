@@ -206,6 +206,16 @@ at_end(Text *t)
 }
 
 int
+same_letters(const char *a, const char *b, size_t n)
+{
+	for (size_t i = 0; i < n; i++)
+	COUNTS(i, n)
+		if (a[i] != b[i] && (!is_letter(a[i]) || (a[i] | 32) != (b[i] | 32)))
+			return 0;
+	return 1;
+}
+
+int
 skip_word(Text *t, const char *word, size_t n)
 {
 	if (t->length - t->at < n)

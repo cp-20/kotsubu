@@ -3,7 +3,7 @@
 #include <string.h>
 
 /* What a part of a selector asks for, */
-enum { ANY, KIND, EXISTS, EQUALS, HAS_WORD, HAS_LANGUAGE, STARTS, ENDS, CONTAINS, FIRST_CHILD, LAST_CHILD, NEVER };
+enum { ANY, KIND, EXISTS, EQUALS, HAS_WORD, HAS_LANGUAGE, STARTS, ENDS, CONTAINS, ROOT, FIRST_CHILD, LAST_CHILD, NEVER };
 /* and of which element: the one of the part in front of it, one inside of it,
  * its child, or the next one */
 enum { SAME, FIRST, INSIDE, CHILD, NEXT };
@@ -71,19 +71,6 @@ next_term(Text *t)
 		t->at++;
 	return (Range) { at, t->at - at };
 }
-
-/* Skip these small letters if the text goes on with them, small or large. */
-static int
-skip_letters(Text *t, const char *word, size_t n)
-PROMISE(needs(TEXT(t) && n <= 16 && object(word, n)) writes(t->at) gives(MOVES_ON(t)))
-{
-	for (size_t i = 0; i < n; i++, t->at++)
-	LOOP(writes(i, t->at) keeps(i <= n && READING(t)) lessens(n - i))
-		if (next_of(t) < 0 || (next_of(t) | 32) != word[i])
-			return 0;
-	return 1;
-}
-#define SKIP_LETTERS(t, word) skip_letters(t, word, sizeof(word) - 1)
 
 uint32_t
 after_keyframes(Text t)
@@ -225,7 +212,7 @@ PROMISE(
 	const int c = next_of(t);
 	if (c != '"' && c != '\'') {
 		*value = read_word(t);
-		return 1;
+		return value->length != 0;
 	}
 	const size_t at = t->at;
 	skip_token(t);
@@ -267,11 +254,17 @@ PROMISE(
 	gives(MOVES_ON(t))
 )
 {
-	skip(t, ':');
+	const int pseudo_element = skip(t, ':');
 	const Range word = read_word(t);
-	if (next_of(t) == '(')
+	if (next_of(t) == '(') {
 		skip_token(t);
-	return range_is(d, word, "first-child") ? FIRST_CHILD : range_is(d, word, "last-child") ? LAST_CHILD : NEVER;
+		return NEVER;
+	}
+	if (pseudo_element)
+		return NEVER;
+	if (keyword_is(d, word, "root"))
+		return ROOT;
+	return keyword_is(d, word, "first-child") ? FIRST_CHILD : keyword_is(d, word, "last-child") ? LAST_CHILD : NEVER;
 }
 
 /* Read one condition of a selector. Returns its weight, or 0 if it isn't
@@ -307,6 +300,8 @@ PROMISE(
 	p->test = c == '#' ? EQUALS : HAS_WORD;
 	p->which = c == '#' ? A_ID : A_CLASS;
 	p->value = read_word(t);
+	if (!p->value.length)
+		return 0;
 	return c == '#' ? ONE_ID : ONE_CLASS;
 }
 
@@ -336,8 +331,6 @@ PROMISE(
 			if ((weight / one & 1023) < 1023)
 				weight += one;
 		}
-		if ((p.which == A_ID || p.which == A_CLASS) && (p.test == EQUALS || p.test == HAS_WORD) && !p.value.length)
-			return 0;
 		if (joint != SAME)
 			*hint = 0;
 		if ((p.test == EQUALS && p.which == A_ID) || (p.test == HAS_WORD && p.which == A_CLASS))
@@ -611,6 +604,8 @@ PROMISE(needs(TREE(d) && object(p, sizeof(Part)) && object(left, sizeof(Work))) 
 		return 1;
 	case KIND:
 		return n->kind == p->which;
+	case ROOT:
+		return !n->parent;
 	case FIRST_CHILD:
 		return !element_before(d, number, left);
 	case LAST_CHILD:
