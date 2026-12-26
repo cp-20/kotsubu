@@ -12,11 +12,13 @@ export async function verifyPublished({ version, file, request = fetch, pause = 
     async function read(url, method) {
         let res;
         try {
-            res = await request(url, { signal: AbortSignal.timeout(20000), cache: "no-store" });
+            // Even two slow reads on each attempt leave time for setup in the 90-minute job.
+            res = await request(url, { signal: AbortSignal.timeout(10000), cache: "no-store" });
+            // fetch resolves at the headers. The connection can still break during the body.
+            if (res.ok) return await res[method]();
         } catch {
             return;
         }
-        if (res.ok) return res[method]();
         await res.body?.cancel();
         if (![404, 408, 429].includes(res.status) && res.status < 500)
             throw new Error("Public registry returned HTTP " + res.status);

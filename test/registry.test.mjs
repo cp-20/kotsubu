@@ -40,6 +40,25 @@ test("wait for the version, latest tag and matching archive after npm accepts a 
     assert.equal(calls.filter(url => url === tarball).length, 2);
 });
 
+test("retry if the connection ends while reading metadata or the tarball", async () => {
+    const interrupted = () => new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("connection closed")); },
+    }));
+    const { check, calls } = attempt(interrupted(), Response.json(ready), interrupted(), Response.json(ready), new Response(file));
+    await check;
+    assert.equal(calls.length, 5);
+});
+
+test("leave time in the 90-minute job even if both reads take their full timeout", async t => {
+    let elapsed = 0;
+    t.mock.method(AbortSignal, "timeout", ms => { elapsed += ms; });
+    await assert.rejects(verifyPublished({
+        version, file, pause: async ms => { elapsed += ms; },
+        request: async url => url === tarball ? new Response(null, { status: 503 }) : Response.json(ready),
+    }), /unconfirmed/);
+    assert(elapsed < 90 * 60000, Math.ceil(elapsed / 60000) + " minutes before setup");
+});
+
 test("fail on a different published archive or on missing registry confirmation", async () => {
     const incorrect = { ...ready, versions: { [version]: { dist: { tarball, integrity: "different" } } } };
     await assert.rejects(attempt(Response.json(incorrect)).check, /integrity/);
