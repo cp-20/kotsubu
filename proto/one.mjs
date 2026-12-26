@@ -1,0 +1,5 @@
+import { resolve } from "node:path"; import sharp from "sharp"; const { convert } = await import(resolve(process.argv[2], "node.mjs"));
+const shade = (x, y, alpha) => { const k = (Math.floor(x / 40) * 7 + Math.floor(y / 40) * 13) % 11, far = Math.hypot(x % 40 - 20, y % 40 - 20), inside = Math.max(0, Math.min(1, 16 - far)); const disc = [20 * k, 230 - 17 * k, 60 + 9 * k];
+ return alpha ? [...disc, Math.round(255 * inside)] : [...disc.map(c => Math.round(c * inside + 245 * (1 - inside))), 255]; };
+for (const [w, h] of [[360, 240], [480, 500], [640, 480], [1000, 800]]) for (const alpha of [false, true]) { const d = Buffer.alloc(4 * w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d.set(shade(x, y, alpha), 4 * (y * w + x));
+ const f = await sharp(d, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer(), out = []; for (const q of [50, 75, 80, 90, 99, 100]) { const r = Buffer.from((await convert(f, { format: "webp", quality: q })).data); out.push(`Q${q} ${r.length}${r.includes("VP8L") ? "L" : ""}`); } console.log(w, h, alpha, out.join(" ")); }
