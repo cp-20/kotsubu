@@ -9,6 +9,10 @@
 #define VP8_FRAME_MEANS(...) __VA_ARGS__
 #else
 #define VP8_FRAME_MEANS(...)
+#define VP8_MODES_KNOWN(d) 1
+#define VP8_MODES_STORED(d, x) 1
+#define VP8_MODES_ACCEPTED(d) 1
+#define vp8_says_mode_row(d) ((void) 0)
 #endif
 
 /* In promises: the sizes of a decoder. Its rows are 16 times as many samples. */

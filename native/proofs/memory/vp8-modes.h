@@ -206,7 +206,7 @@ anything(any_column);
  * the reader leaves there for the levels and for the next row. */
 static struct {
 	int across, at, y;
-	uint8_t top[4], side[4], bottom[4];
+	uint8_t top[4], side[4];
 	int segment, skipped, brightness, color, small;
 } said_row;
 
@@ -215,20 +215,48 @@ static struct {
 #define VP8_ROW_RESULT(m) ((m).segment == said_row.segment && (m).skipped == said_row.skipped && \
 	(m).brightness == said_row.brightness && (m).color == said_row.color && \
 	((m).brightness != 10 || VP8_MODE_BYTE(&(m)) == said_row.small))
-#define VP8_ROW_AT(d, n) (said_row.at == (n) && whichever(any_column, (d)->across, \
-	every(k, 4, (d)->above[any_column].modes[k] == (any_column < (n) ? said_row.bottom[k] : said_row.top[k])) && \
-	(any_column >= (n) || VP8_ROW_RESULT((d)->above[any_column].next))))
-#define VP8_ROW_WRITES VP8_MODES_WRITES, said_row.at, bytes(said_row.side, 4), bytes(said_row.bottom, 4), \
+#define VP8_ROW_AT(d, n) (said_row.at == (n) && VP8_ROW_INPUT(d) && \
+	(!VP8_HAS_COLUMN(d) || any_column >= (n) || VP8_ROW_RESULT((d)->above[any_column].next)))
+#define VP8_ROW_WRITES VP8_MODES_WRITES, said_row.at, bytes(said_row.side, 4), bytes(said_row.top, 4), \
 	said_row.segment, said_row.skipped, said_row.brightness, said_row.color, said_row.small
-#define VP8_COLUMN_BEGIN(n, left) (said_row.at >= 0 && said_row.at < 1024 && \
-	every(j, 4, said_row.side[j] == (left)[j] && (said_row.at != any_column || said_row.top[j] == (n)->modes[j])))
-#define VP8_COLUMN_END(n, left) (said_row.at == before(said_row.at) + 1 && every(j, 4, said_row.side[j] == (left)[j]) && \
-	(before(said_row.at) == any_column ? (VP8_ROW_RESULT((n)->next) && every(l, 4, said_row.bottom[l] == (n)->modes[l])) : \
-	(said_row.segment == before(said_row.segment) && said_row.skipped == before(said_row.skipped) && \
-	said_row.brightness == before(said_row.brightness) && said_row.color == before(said_row.color) && \
-	said_row.small == before(said_row.small) && said_row.bottom[0] == before(said_row.bottom[0]) && \
-	said_row.bottom[1] == before(said_row.bottom[1]) && said_row.bottom[2] == before(said_row.bottom[2]) && \
-	said_row.bottom[3] == before(said_row.bottom[3]))))
+
+/* The same said_bools follows the levels between two calls of read_modes.
+ * Keep the state of the first partition, including whether the definition has
+ * run out of bits, for the beginning of the next row. */
+static struct {
+	uint32_t at, range;
+	uint64_t value;
+	int missing;
+} saved_mode_bools;
+
+#define VP8_MODES_ACCEPTED(d) (!(d)->modes.missing || saved_mode_bools.missing)
+#define VP8_SAVED(d) (VP8_SOURCE(&(d)->modes) && saved_mode_bools.at == (d)->modes.at && \
+	saved_mode_bools.value == (d)->modes.value && saved_mode_bools.range == (d)->modes.range && VP8_MODES_ACCEPTED(d))
+#define VP8_AFTER_MODES(d) (VP8_SAVED(d) && VP8_MODE_PROBS(d) && VP8_ROW_INPUT(d))
+#define VP8_MODES_KNOWN(d) (VP8_AFTER_MODES(d) && said_row.y == (d)->next)
+#define VP8_MODES_STORED(d, x) (VP8_AFTER_MODES(d) && said_row.y == (d)->next + 1 && \
+	(!VP8_HAS_COLUMN(d) || any_column < (x) || VP8_ROW_RESULT((d)->above[any_column].next)))
+#define VP8_MODES_WRITTEN VP8_ROW_WRITES, saved_mode_bools, said_row.y
+
+static void
+vp8_says_mode_row(const Vp8Reader *d)
+{
+	__CPROVER_assert(VP8_SAVED(d) && said_row.y == d->next, "the first partition after the preceding row");
+	said_bools.at = saved_mode_bools.at;
+	said_bools.value = saved_mode_bools.value;
+	said_bools.range = saved_mode_bools.range;
+	said_bools.missing = saved_mode_bools.missing;
+	said_word.kind = VP8_TAKEN;
+}
+
+static void
+vp8_save_modes(void)
+{
+	saved_mode_bools.at = said_bools.at;
+	saved_mode_bools.value = said_bools.value;
+	saved_mode_bools.range = said_bools.range;
+	saved_mode_bools.missing = said_bools.missing;
+}
 
 /* Copy just these four entries, even when they are in a long row. */
 static void
@@ -238,6 +266,20 @@ vp8_copy_edge(uint8_t to[4], const uint8_t from[4])
 	to[1] = from[1];
 	to[2] = from[2];
 	to[3] = from[3];
+}
+
+static void
+vp8_says_mode_row_end(void)
+{
+	vp8_save_modes();
+	said_row.y++;
+}
+
+static void
+vp8_says_row_start(void)
+{
+	said_row.at = 0;
+	said_row.side[0] = said_row.side[1] = said_row.side[2] = said_row.side[3] = 0;
 }
 
 static void
@@ -257,7 +299,7 @@ vp8_says_column_end(void)
 {
 	vp8_copy_edge(said_row.side, said_squares.side);
 	if (said_row.at == any_column) {
-		vp8_copy_edge(said_row.bottom, said_squares.up);
+		vp8_copy_edge(said_row.top, said_squares.up);
 		said_row.segment = said_modes.segment;
 		said_row.skipped = said_modes.skipped;
 		said_row.brightness = said_modes.brightness;

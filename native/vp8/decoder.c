@@ -544,51 +544,70 @@ PROMISE(
 #undef NEXT
 }
 
-/* The four modes above the macroblock are replaced by the four at its bottom.
- * The information about the levels is still that of the preceding row.
+/* Replace the four modes above this column by the four along its bottom.
+ * Keep the contexts from the levels above it for the second pass over the row.
  * Meaning: no-tables */
 INLINE void
-mode_column(const Vp8Reader *d, Bools *b, Neighbour *n, uint8_t side[4])
+mode_column(const Vp8Reader *d, Bools *b, int x, uint8_t side[4])
 PROMISE(
-	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(n, sizeof(*n)) && object(side, 4))
-	writes(READING(b), n->next, bytes(n->modes, 4), bytes(side, 4))
+	needs(object(d, sizeof(*d)) && BOOLS(b) && object(side, 4))
+	needs(d->across >= 1 && d->across <= 1024 && x >= 0 && x < d->across && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(READING(b), whole(d->above), bytes(side, 4))
 	gives(PARTITION(b))
+	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
 	VP8_WORD_MEANS(
-		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_COLUMN_BEGIN(n, side))
+		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_ROW_AT(d, x) && every(l, 4, side[l] == said_row.side[l]))
 		writes(VP8_ROW_WRITES)
-		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_COLUMN_END(n, side))
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_ROW_AT(d, x + 1) && every(l, 4, side[l] == said_row.side[l]))
 	)
 )
 {
+	Neighbour *const n = &d->above[x];
 	VP8_WORD_MEANS(vp8_says_column(n->modes);)
 	next_modes(d, b, n->modes, side, &n->next);
 	VP8_WORD_MEANS(vp8_says_column_end();)
 }
 
 /* The modes of the next row. All of them are read before its levels, because the code
- * for both doesn't fit into the processor's first cache for code. */
+ * for both doesn't fit into the processor's first cache for code.
+ * Meaning: no-tables */
 STEP void
 read_modes(Vp8Reader *d)
 PROMISE(
 	needs(HEADER(d) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	writes(READING(&d->modes), whole(d->above))
 	gives(PARTITION(&d->modes))
+	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(&d->modes) && VP8_MODES_KNOWN(d) && d->next >= 0 && d->next < 1024)
+		needs(saved_mode_bools.missing == said_bools.missing)
+		writes(VP8_MODES_WRITTEN)
+		gives(VP8_WORD_NEXT(&d->modes) && VP8_ACCEPTS(&d->modes, before) && said_row.at == d->across)
+		gives(VP8_MODES_STORED(d, 0) && saved_mode_bools.missing == said_bools.missing)
+	)
 )
 {
 	Bools b = d->modes;
 	/* Outside of the picture, it's this one. */
 	uint8_t side[4] = { MODE_DC, MODE_DC, MODE_DC, MODE_DC };
+	VP8_WORD_MEANS(vp8_says_row_start();)
 	for (int x = 0; x < d->across; x++)
 	LOOP(
-		writes(x, READING(&b), bytes(side, 4), whole(d->above))
+		writes(x, READING(&b), bytes(side, 4), whole(d->above) VP8_WORD_ALSO(VP8_ROW_WRITES))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
+		VP8_MEANS(keeps(VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d))))
+		VP8_WORD_MEANS(
+			keeps(VP8_WORD_NEXT(&b) && VP8_ACCEPTS(&b, entered) && VP8_ROW_AT(d, x))
+			keeps(every(k, 4, side[k] == said_row.side[k]))
+		)
 		lessens(d->across - x)
 	)
-		next_modes(d, &b, d->above[x].modes, side, &d->above[x].next);
+		mode_column(d, &b, x, side);
 	d->modes.at = b.at;
 	d->modes.value = b.value;
 	d->modes.range = b.range;
 	d->modes.missing = b.missing;
+	VP8_WORD_MEANS(vp8_says_mode_row_end();)
 }
 
 /* ---- Macroblocks ---- */
