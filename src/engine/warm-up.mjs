@@ -25,46 +25,61 @@ function photo(width, height, texture) {
 }
 
 const text = new TextEncoder();
-const emoji = text.encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><path fill="#FFCC4D" d="M36 18c0 9.941-8.059 18-18 18S0 27.941 0 18 8.059 0 18 0s18 8.059 18 18"/><ellipse fill="#664500" cx="12" cy="13.5" rx="2.5" ry="3.5"/><path fill="#664500" d="M18 22c-3.6 0-6-.4-9-1-.7-.1-2 0-2 2 0 4 4.6 9 11 9s11-5 11-9c0-2-1.3-2.1-2-2-3 .6-5.4 1-9 1z"/></svg>`);
+const logo = text.encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="#38d"/><path d="M14 27h10l5 9 11-18h11L29 51z" fill="#fff"/></svg>`);
 // Everything that is common in other drawings
 const shapes = (width, height, paper) => text.encode(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 48 48" width="${width}" height="${height}"><title>a</title><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#08f"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/></linearGradient><radialGradient id="b" cx="24" cy="24" r="20" gradientUnits="userSpaceOnUse"><stop offset=".2" stop-color="red"/><stop offset="1" style="stop-color:#ff0"/></radialGradient><clipPath id="c"><circle cx="24" cy="24" r="20"/></clipPath><path id="d" d="M4 40q8-8 16 0t16 0"/></defs>${paper}<g clip-path="url(#c)" transform="rotate(9 24 24)"><path fill="url(#a)" d="M0 0h48v48H0z"/><circle fill="url(#b)" cx="20" cy="18" r="12"/></g><g style="fill:none;stroke:#024;stroke-width:3" stroke-linecap="round" opacity=".8"><use xlink:href="#d"/><path d="M8 30 20 12C24 6 30 9 34 20A9 7 0 0 1 40 32" stroke-dasharray="6 3" stroke-linejoin="round"/></g><rect x="30" y="4" width="14" height="9" rx="3" fill="#0a5" fill-rule="evenodd"/><polygon points="4,4 12,4 8,11"/></svg>`);
 
-// A GIF animation of a circle that moves, over a picture or over nothing. Its
-// codes of 9 bits are only literals, and the table begins anew before it needs
-// longer ones.
-function animation(size, frames, clear) {
-    const file = [71, 73, 70, 56, 57, 97, size, 0, size, 0, 0xf7, 0, 0];
-    for (let i = 0; i < 256; i++) file.push(i, 255 - i, i >> 1);
-    file.push(33, 255, 11, ...text.encode("NETSCAPE2.0"), 3, 1, 0, 0, 0);
-    for (let frame = 0; frame < frames; frame++) {
-        file.push(33, 249, 4, clear ? 9 : 4, 5, 0, 255, 0, 44, 0, 0, 0, 0, size, 0, size, 0, 0, 8);
-        const data = [];
-        let bits = 0, count = 0;
-        const put = code => {
-            bits |= code << count;
-            for (count += 9; count > 7; count -= 8, bits >>= 8) data.push(bits & 255);
-        };
-        for (let i = 0; i < size * size; i++) {
-            if (i % 250 === 0) put(256);
-            const x = i % size, y = Math.floor(i / size), u = x - size / 3 - 4 * frame, v = y - size / 2;
-            put(9 * (u * u + v * v) < size * size ? 100 + (u >> 1) : clear ? 255 : x + y);
-        }
-        put(257);
-        data.push(bits);
-        for (let i = 0; i < data.length; i += 255) {
-            const block = data.slice(i, i + 255);
-            file.push(block.length, ...block);
-        }
-        file.push(0);
+// Each GIF row starts with a clear code and has 63 pixels. Its 64 codes
+// of 9 bits fill exactly 72 bytes, so the row is a block of its own.
+function gifRow(first) {
+    const block = new Uint8Array(73);
+    block[0] = 72;
+    for (let i = 0; i < 64; i++) {
+        const code = i === 0 ? 256 : first === 255 ? 255 : first + i;
+        const byte = 1 + (i * 9 >> 3), shift = i & 7;
+        block[byte] |= code << shift;
+        block[byte + 1] |= code >> (8 - shift);
     }
-    return Uint8Array.from([...file, 59]);
+    return block;
+}
+
+// Two stripes move over a gradient or over nothing. The gap between
+// them lets the WebP writer use a mask for the unchanged squares.
+function animation(clear) {
+    const height = 48, frames = 3, stripe = gifRow(128), background = gifRow(clear ? 255 : 0);
+    const file = new Uint8Array(1024 + frames * (32 + height * stripe.length));
+    let at = 0;
+    function add(bytes) {
+        file.set(bytes, at);
+        at += bytes.length;
+    }
+    add([71, 73, 70, 56, 57, 97, 63, 0, height, 0, 0xf7, 0, 0]);
+    for (let i = 0; i < 256; i++) {
+        file[at++] = i;
+        file[at++] = 255 - i;
+        file[at++] = i >> 1;
+    }
+    add([33, 255, 11, ...text.encode("NETSCAPE2.0"), 3, 1, 0, 0, 0]);
+    for (let frame = 0; frame < frames; frame++) {
+        add([33, 249, 4, clear ? 9 : 4, 5, 0, 255, 0, 44, 0, 0, 0, 0, 63, 0, height, 0, 0, 8]);
+        for (let y = 0; y < height; y++) {
+            const d = y - 2 * frame;
+            add(d >= 0 && d % 36 < 3 ? stripe : background);
+        }
+        add([2, 1, 1, 0]); // End code 257, then the end of the blocks
+    }
+    file[at++] = 59;
+    return file.subarray(0, at);
 }
 
 export async function warmUp(convert) {
     const make = async (input, options) => (await convert(input, options)).data;
-    const large = photo(528, 384, 0x0f0f0f), small = photo(256, 192, 0x070707);
+    const large = photo(528, 384, 0x0f0f0f), small = photo(224, 168, 0x070707);
     const baseline = await make(large, { format: "baseline-jpeg" });
-    const drawing = shapes(256, 256, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
+    const drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
+    // The logo has few enough colors for a PNG palette and, at the
+    // default quality, for a lossless WebP file with a palette too.
+    const icon = await make(logo, { width: 224, format: "png" });
     const files = [
         [await make(large, { format: "jpeg" }), 180], [baseline, 180], [baseline, 60],
         [await make(large, { quality: 80 }), 180],
@@ -73,8 +88,8 @@ export async function warmUp(convert) {
         [await make(drawing, { format: "png" }), 90],
         [await make(shapes(528, 264, paper), { format: "png" }), 180],
         [await make(shapes(128, 128, paper), { quality: 100 }), 90],
-        [emoji, 128], [drawing, 128],
-        [animation(40, 5, false), 32], [animation(40, 5, true), 32],
+        [await make(icon), 90], [drawing, 128],
+        [animation(false), 56], [animation(true), 56],
     ];
     for (const [file, width] of files) await convert(file, { width, quality: 80 });
 }

@@ -30,7 +30,13 @@ function photo(w, h) {
 test("after warmUp, common conversions find compiled code", async t => {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-"));
     t.after(() => rmSync(folder, { recursive: true }));
-    const large = photo(1000, 700), files = { "png": large, "gif": movie(), "svg": Buffer.from(svg) };
+    // At the default quality a small palette also takes the lossless WebP writer.
+    const logo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><path fill="#38c" d="M8 8h112v112H8z"/><path fill="#fff" d="M16 16v96l96-48z"/></svg>');
+    const icon = (await convert(logo, { width: 128, format: "png" })).data;
+    const large = photo(1000, 700), files = {
+        "icon-png": icon, "icon-webp": (await convert(icon)).data,
+        "png": large, "gif": movie(), "svg": Buffer.from(svg),
+    };
     for (const [name, options] of Object.entries({
         "progressive": { format: "jpeg" }, "baseline": { format: "baseline-jpeg" }, "lossy": { quality: 80 }, "lossless": { quality: 100 },
     })) files[name] = (await convert(large, options)).data;
@@ -42,7 +48,7 @@ test("after warmUp, common conversions find compiled code", async t => {
         await warmUp();
         for (const [name, file] of files) {
             console.log("=== " + name);
-            await convert(file, { width: 300, quality: 80 });
+            await convert(file, name.startsWith("icon-") ? {} : { width: 300, quality: 80 });
         }`;
     const output = execFileSync(process.execPath, ["--trace-wasm-compilation-times", "--input-type=module", "-e", code],
         { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 1 << 26 });
