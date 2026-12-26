@@ -16,10 +16,10 @@ function invalid(message) {
 function options(input = {}, operation) {
     if (!input || typeof input !== "object" || Array.isArray(input))
         invalid("Expected an options object.");
-    for (const key of Object.keys(input)) {
+    for (const key of Reflect.ownKeys(input)) {
         if (key !== "width" && key !== "height" &&
             (operation === "metadata" || (key !== "format" && key !== "quality")))
-            invalid("Unknown option: " + key);
+            invalid("Unknown option: " + String(key));
     }
     const { width, height, format = "webp", quality = 90 } = input;
     for (const n of [width, height]) {

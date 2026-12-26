@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as full from "kotsubu";
+import * as lite from "kotsubu/lite";
+import { movie, png, stream, svg } from "./inputs.mjs";
+
+const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
+
+test("both entries validate options before taking a stream", async () => {
+    for (const api of [full, lite]) {
+        const body = stream(movie());
+        for (const call of [api.metadata, api.convert, api.optimize]) {
+            for (const options of [null, false, [], "webp", 1, { crop: true }, { width: { value: 1 } }])
+                await assert.rejects(call(body, options), invalid);
+            for (const key of ["width", "height", "quality"]) {
+                const max = key === "quality" ? 100 : 8192;
+                for (const n of [0, -1, 1.5, max + 1, NaN, Infinity, -Infinity, "1", null, false, 1n])
+                    await assert.rejects(call(body, { [key]: n }), invalid);
+            }
+        }
+        for (const options of [{ format: "webp" }, { quality: 90 }])
+            await assert.rejects(api.metadata(body, options), invalid);
+        for (const format of ["svg", "jpg", "PNG", "", null, 1])
+            await assert.rejects(api.convert(body, { format }), invalid);
+        assert(!body.locked);
+        assert.deepEqual(await api.metadata(body), await api.metadata(movie()));
+        await assert.rejects(api.optimize(movie(), { format: "svg" }), { code: "UNSUPPORTED_CONVERSION" });
+    }
+});
+
+test("all own keys count, even on an object without a prototype", async () => {
+    const file = png();
+    for (const options of [{ [Symbol("crop")]: 1 }, Object.defineProperty({}, "widht", { value: 2 })])
+        await assert.rejects(full.convert(file, options), invalid);
+    const options = Object.create(null);
+    Object.defineProperty(options, "width", { value: 12 });
+    assert.equal((await full.convert(file, options)).width, 12);
+});
+
+test("valid bounds include both ends, either side on its own and very thin images", async () => {
+    for (const [w, h, bounds, expected] of [
+        [19, 13, { width: 8192, height: 8192 }, [19, 13]],
+        [19, 13, { height: 5 }, [7, 5]],
+        [13, 19, { width: 5 }, [5, 7]],
+        [8192, 1, { width: 1 }, [1, 1]],
+        [1, 8192, { height: 1 }, [1, 1]],
+        [19, 13, { width: 15, height: 6 }, [8, 6]],
+    ]) {
+        const file = png(w, h);
+        for (const call of [full.convert, lite.metadata]) {
+            const { width, height } = await call(file, Object.freeze(bounds));
+            assert.deepEqual([width, height], expected);
+        }
+    }
+    for (const call of [full.metadata, lite.convert]) {
+        const { width, height } = await call(svg, { width: 90, height: 120 });
+        assert.deepEqual([width, height], [90, 60]);
+    }
+});
+
+test("quality defaults to 90, changes lossy encodings and leaves PNG alone", async () => {
+    const file = png(73, 47, true);
+    for (const format of ["webp", "jpeg", "baseline-jpeg", "avif", "png"]) {
+        const encode = async quality => (await full.convert(file, { format, quality })).data;
+        assert.deepEqual(await encode(undefined), await encode(90), format);
+        const low = await encode(1), high = await encode(100);
+        if (format === "png") assert.deepEqual(low, high);
+        else assert.notDeepEqual(low, high, format);
+    }
+});
