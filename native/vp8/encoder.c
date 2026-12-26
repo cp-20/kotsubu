@@ -18,6 +18,9 @@ typedef struct {
 	int32_t submode_score[16][16][12] __attribute__((aligned(16)));
 	int32_t large_score[4] __attribute__((aligned(16)));
 	int32_t chroma_score[4] __attribute__((aligned(16)));
+	/* Costs of the bits for the modes, and for having one for each block */
+	unsigned large_bits[4], color_bits[4], small_bits;
+	unsigned second_share;       /* what a cost of averages counts, in 1/256 */
 	int penalty;                 /* of 4x4 modes */
 	int quiet, quiet_chroma;     /* with smaller squared errors, all levels are zero */
 } Settings;
@@ -53,6 +56,8 @@ typedef struct {
 	 * Does any block of these four planes have others than zero? */
 	vec levels[25][2];
 	unsigned some[4];
+	/* The coefficients of the brightness, with a mode for each block and with a single one */
+	vec small[16][2], large[16][2];
 } Work;
 
 typedef struct {
@@ -62,6 +67,7 @@ typedef struct {
 	uint16_t *above_set;
 	Left left;
 	int last_column;
+	int thorough;                /* look for the best modes, whatever time that takes */
 	Unseen unseen;               /* these squares have no levels */
 	Blocks source;
 	Matrix small, large, second, chroma;  /* the same as in the settings, but at a constant address */
@@ -158,6 +164,12 @@ const size_t vp8_bytes = sizeof(Vp8);
 #endif
 #define ENCODER(v) object(v, sizeof(Vp8))
 
+/* Estimated costs have this unit for a squared error of 1 in a sample. Coefficients have two fractional bits, and
+ * their squares have it, too. */
+enum { COST_UNIT = 64 };
+/* Pictures that don't move and have at most so many macroblocks take little time in any case. */
+enum { THOROUGH = 64 };
+
 /* ---- Quantizers ---- */
 
 static int
@@ -197,6 +209,13 @@ PROMISE(
 	m->dead[0] = dc_then_ac(whole_number(dead_dc * scale * dc + 0.5f), offset);
 	m->dead[1] = wasm_i16x8_splat(offset);
 	m->least[0] = m->least[1] = wasm_i32x4_splat(0);
+	/* With these limits and prices, public pictures had the smallest files at the same quality. */
+	const float step = scale * ac;
+	const int limit = whole_number(0.63f * step);
+	m->limit[0] = dc_then_ac(whole_number(0.5f * scale * dc), limit);
+	m->limit[1] = wasm_i16x8_splat(limit);
+	m->price = wasm_i32x4_splat(whole_number(0.25f / 8 * step * step));
+	m->slope = wasm_i32x4_splat(whole_number(0.15f * step + 0.5f));
 }
 
 /* Short waves are hard to see, and their levels cost the most bits. So a wave needs to be
@@ -266,6 +285,7 @@ PROMISE(
 )
 {
 	const float bit = t->submode_weight * ac * ac;
+	const int one = 145; /* the fixed probability of having a mode for each block, in 1/256 */
 	for (int above = 0; above < SUBMODES; above++)
 	COUNTS(above, SUBMODES, whole(s))
 		for (int left = 0; left < SUBMODES; left++)
@@ -276,7 +296,10 @@ PROMISE(
 	{
 		s->large_score[i] = whole_number(large_cost[i] * t->mode_weight / 256);
 		s->chroma_score[i] = whole_number(chroma_cost[i] * t->chroma_weight / 256);
+		s->large_bits[i] = whole_number((large_cost[i] + vp8_bit_cost[255 - one]) * bit * (COST_UNIT / 256.f));
+		s->color_bits[i] = whole_number(chroma_cost[i] * bit * (COST_UNIT / 256.f));
 	}
+	s->small_bits = whole_number(vp8_bit_cost[one] * bit * (COST_UNIT / 256.f));
 }
 
 /* A lower bound for the squared error of a square that has a level other than zero. With this error,
@@ -312,7 +335,9 @@ PROMISE(
 	s->large.inverse[0] = wasm_i16x8_replace_lane(s->large.inverse[0], 0, 0);
 	s->large.step[0] = wasm_i16x8_replace_lane(s->large.step[0], 0, 0);
 	const int place = clamp(t->step + t->second, 0, 127), second_ac = vp8_ac_steps[place] * 155 / 100;
-	set_matrix(&s->second, 2 * vp8_dc_steps[place], second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
+	const int wide = second_ac < 8 ? 8 : second_ac;
+	set_matrix(&s->second, 2 * vp8_dc_steps[place], wide, 1, t->dead_dc, t->dead_dc);
+	s->second_share = whole_number(256.f * (4 * ac) * (4 * ac) / (wide * wide)); /* A level costs the same in both. */
 	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)], ac, 4,
 		t->dead_chroma, t->dead_chroma);
 	s->penalty = whole_number(t->split_penalty * ac * ac);
@@ -798,6 +823,7 @@ typedef struct {
 	const Unseen *unseen;        /* for each macroblock, or NULL */
 	int complete;                /* the planes have all values of the last macroblock */
 	int moving;
+	int thorough;                /* this is about a small picture */
 	int stride, width, height;
 	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
 } Strip;
@@ -1088,10 +1114,13 @@ squares(vec s, vec p, vec most, vec ones)
 	return wasm_i32x4_dot_i16x8(wasm_i16x8_relaxed_dot_i8x16_i7x16(d, d), ones);
 }
 
-/* Make the ten predictions of a block, and score them. The low four bits hold the mode. */
-INLINE unsigned
-best_submode(vec e, vec source, const int32_t score[12], vec p[16])
-PROMISE(needs(object(score, 12 * sizeof(int32_t)) && object(p, 16 * sizeof(vec))) writes(whole(p)))
+/* Make the ten predictions of a block, and their scores. The low four bits of a score hold the mode. */
+INLINE void
+score_submodes(vec e, vec source, const int32_t score[12], vec p[16], vec scores[3])
+PROMISE(
+	needs(object(score, 12 * sizeof(int32_t)) && object(p, 16 * sizeof(vec)) && object(scores, 3 * sizeof(vec)))
+	writes(whole(p), whole(scores))
+)
 {
 	const Edge s = smooth_edge(e);
 	const vec most = SPLAT8(127), ones = SPLAT16(1);
@@ -1120,13 +1149,17 @@ PROMISE(needs(object(score, 12 * sizeof(int32_t)) && object(p, 16 * sizeof(vec))
 	const vec hd = squares(source, p[8], most, ones);
 	p[9] = pick8(lower, 3, 2, 1, 0, 11, 10, 9, 0, 2, 1, 0, 0, 10, 9, 0, 0);
 	const vec hu = squares(source, p[9], most, ones);
-	vec a = wasm_i32x4_shl(add_lanes4(dc, tm, ve, he), 4), b = wasm_i32x4_shl(add_lanes4(rd, vr, ld, vl), 4);
 	const vec last = wasm_i32x4_add(zip_low32(hd, hu), zip_high32(hd, hu));
-	vec c = wasm_i32x4_shl(wasm_i32x4_add(last, swap_halves(last)), 4);
-	a = wasm_i32x4_add(a, wasm_v128_load(score));
-	b = wasm_i32x4_add(b, wasm_v128_load(score + 4));
-	c = wasm_i32x4_add(c, wasm_v128_load(score + 8));
-	a = wasm_i32x4_min(wasm_i32x4_min(a, b), c);
+	const vec a = add_lanes4(dc, tm, ve, he), b = add_lanes4(rd, vr, ld, vl), c = wasm_i32x4_add(last, swap_halves(last));
+	scores[0] = wasm_i32x4_add(wasm_i32x4_shl(a, 4), wasm_v128_load(score));
+	scores[1] = wasm_i32x4_add(wasm_i32x4_shl(b, 4), wasm_v128_load(score + 4));
+	scores[2] = wasm_i32x4_add(wasm_i32x4_shl(c, 4), wasm_v128_load(score + 8));
+}
+
+INLINE unsigned
+least_score(const vec scores[3])
+{
+	vec a = wasm_i32x4_min(wasm_i32x4_min(scores[0], scores[1]), scores[2]);
 	a = wasm_i32x4_min(a, swap_halves(a));
 	a = wasm_i32x4_min(a, wasm_i32x4_shuffle(a, a, 1, 0, 3, 2));
 	return wasm_i32x4_extract_lane(a, 0);
@@ -1137,6 +1170,15 @@ right_pixels(const Macroblock *m)
 {
 	/* The last macroblock of a row repeats the pixel above it. */
 	return m->last_column ? wasm_i8x16_splat(m->above_y[15]) : wasm_v128_load32_zero(m->above_y + 16);
+}
+
+/* The least score after this one, which goes away */
+INLINE unsigned
+next_score(vec scores[3], unsigned last)
+{
+	for (int k = 0; k < 3; k++)
+		scores[k] = wasm_v128_or(scores[k], wasm_u32x4_shr(wasm_i32x4_eq(scores[k], wasm_i32x4_splat(last)), 1));
+	return least_score(scores);
 }
 
 /* Four modes, which are always valid indices of submode_score */
@@ -1332,6 +1374,23 @@ pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
 	return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);
 }
 
+/* About how much these coefficients cost: the squared errors of those without a level, and the bits of all others.
+ * Shorter waves have more zeros in front of them, which take bits, too. */
+INLINE unsigned
+cost_of(const vec c[2], const Matrix *q)
+{
+	const vec x = wasm_i16x8_abs(c[0]), y = wasm_i16x8_abs(c[1]);
+	const vec a = wasm_i16x8_gt(x, q->limit[0]), b = wasm_i16x8_gt(y, q->limit[1]);
+	const vec weak = wasm_v128_andnot(x, a), weak2 = wasm_v128_andnot(y, b);
+	const vec strong = wasm_i16x8_add(wasm_v128_and(x, a), wasm_v128_and(y, b));
+	const vec squares = wasm_i32x4_add(wasm_i32x4_dot_i16x8(weak, weak), wasm_i32x4_dot_i16x8(weak2, weak2));
+	const vec prices = wasm_i32x4_add(wasm_i32x4_dot_i16x8(a, wasm_i16x8_const(-5, -6, -6, -8, -8, -10, -10, -12)),
+		wasm_i32x4_dot_i16x8(b, wasm_i16x8_const(-8, -10, -10, -12, -12, -14, -14, -16)));
+	const vec bits = wasm_i32x4_add(wasm_i32x4_mul(prices, q->price),
+		wasm_i32x4_mul(wasm_i32x4_dot_i16x8(strong, SPLAT16(1)), q->slope));
+	return wasm_i32x4_extract_lane(sum_lanes(wasm_i32x4_add(squares, bits)), 0);
+}
+
 /* Blocks that don't wait for each other: a block waits for those to its left and above, and for the one above to
  * its right. The second one is the same if there is only one. */
 static const uint8_t pairs[10][2] = {
@@ -1345,10 +1404,33 @@ typedef struct {
 	uint8_t modes[25];
 	vec some;                    /* which levels aren't zero */
 	unsigned score;              /* of the modes until now */
+	unsigned bits;               /* what the bits of these modes cost */
 } Split;
 
-/* Choose the mode of a block from the pixels around it, as a decoder has them. Its prediction gets to where the
- * pixels will be. */
+/* What the bits of a mode cost, from its price in submode_score */
+#define BITS_OF(prices, mode) ((unsigned) (any_at(&(prices)[(mode) % SUBMODES]) >> 4) * COST_UNIT)
+
+/* How many modes to compare, if the best one by its error has this error. The estimated costs of others are only
+ * worth their time if a good part of the error could go away. That needs an error of several levels. */
+INLINE int
+modes_to_try(const Macroblock *m, const Matrix *q, unsigned error, int levels, int most)
+{
+	const unsigned level = 8 * (unsigned) wasm_i32x4_extract_lane(q->price, 0);
+	return error * COST_UNIT <= level * (m->thorough ? 2 : levels) ? 1 : m->thorough ? most : 2;
+}
+
+/* The coefficients of a block with this prediction */
+INLINE void
+forward_block(const Macroblock *m, int i, vec prediction, vec c[2])
+PROMISE(needs(object(m, sizeof(Macroblock)) && i >= 0 && i < 16 && object(c, 2 * sizeof(vec))) writes(whole(c)))
+{
+	const vec *const source = m->source.wide_luma + 2 * i;
+	residual(source[0], source[1], wasm_u16x8_extend_low_u8x16(prediction), wasm_u16x8_extend_high_u8x16(prediction), c);
+}
+
+/* Choose the mode of a block from the pixels around it, as a decoder has them: of a few with small errors, the one
+ * that costs the least. Its prediction gets to where the pixels will be, and the coefficients of the rest to
+ * m->work.small. Proof: any-loads */
 INLINE void
 choose_mode(Macroblock *m, Split *s, int i)
 PROMISE(
@@ -1358,13 +1440,34 @@ PROMISE(
 )
 {
 	const int at = 5 * (i >> 2) + (i & 3) + 6;
+	const int32_t *const bits = m->settings->submode_score[s->modes[at - 5] & 15][s->modes[at - 1] & 15];
 	vec *const near = &NEAR(m, i & 3, i >> 2);
 	const vec e = edge_of(near);
-	vec predictions[16];
-	const unsigned r = best_submode(e, m->source.luma[i], m->settings->submode_score[s->modes[at - 5] & 15][s->modes[at - 1] & 15], predictions);
-	*near = predictions[r & 15];
-	s->modes[at] = r & 15;
+	vec predictions[16], scores[3], best_waves[2] = { wasm_i32x4_splat(0), wasm_i32x4_splat(0) };
+	score_submodes(e, m->source.luma[i], bits, predictions, scores);
+	unsigned r = least_score(scores), best = r & 15, least = ~0u;
 	s->score += r >> 4;
+	const int tries = m->unseen >> i & 1 ? 1 : modes_to_try(m, &m->small, r >> 4, 8, 3);
+	if (tries == 1)
+		forward_block(m, i, predictions[best], best_waves);
+	for (int n = 0; n < 3 && n < tries && tries > 1; n++) {
+		if (n)
+			r = next_score(scores, r);
+		vec c[2];
+		forward_block(m, i, predictions[r & 15], c);
+		const unsigned cost = cost_of(c, &m->small) + BITS_OF(bits, r & 15);
+		if (cost < least) {
+			least = cost;
+			best = r & 15;
+			best_waves[0] = c[0];
+			best_waves[1] = c[1];
+		}
+	}
+	m->work.small[i][0] = best_waves[0];
+	m->work.small[i][1] = best_waves[1];
+	s->bits += BITS_OF(bits, best);
+	*near = predictions[best];
+	s->modes[at] = best;
 }
 
 /* Code what the prediction of a block misses, and make its pixels. */
@@ -1381,47 +1484,55 @@ PROMISE(
 		return;
 	}
 	const vec wide[2] = { wasm_u16x8_extend_low_u8x16(*near), wasm_u16x8_extend_high_u8x16(*near) };
-	vec c[2];
-	residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
-	s->some = wasm_v128_or(s->some, put_strong_levels(levels, c, &m->small));
+	s->some = wasm_v128_or(s->some, put_strong_levels(levels, m->work.small[i], &m->small));
 	*near = pixels_of(levels, &m->small, wide);
 }
 
 /* Code the brightness with a mode for each block, as long as the score of these modes is below the limit.
- * Returns whether it is. Otherwise, only m->work has changed. What nobody sees is as the decoder expects it. */
+ * Returns whether it is. What nobody sees is as the decoder expects it. */
 STEP int
-code_split(Macroblock *m, uint8_t mode[16], unsigned limit)
+code_split(Macroblock *m, Split *s, unsigned limit)
 PROMISE(
-	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && object(m->above_modes, 4) && object(mode, 16))
-	writes(m->work, m->left, bytes(m->above_y, 16), whole(mode))
-	gives(!returned || ALL_SMALL(mode))
+	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && object(m->above_modes, 4) && object(s, sizeof(Split)))
+	writes(m->work, *s)
 )
 {
-	Work *const w = &m->work;
-	Split s = { .some = wasm_i32x4_splat(0) };
-	load_modes(s.modes + 1, m->above_modes);
+	s->some = wasm_i32x4_splat(0);
+	s->score = s->bits = 0;
+	load_modes(s->modes + 1, m->above_modes);
 	for (int y = 0; y < 4; y++)
-		s.modes[5 * y + 5] = m->left.modes[y] & 15;
+		s->modes[5 * y + 5] = m->left.modes[y] & 15;
 	surround(m);
 	for (int k = 0; k < 10; k++) {
 		const int i = pairs[k][0] & 15, j = pairs[k][1] & 15;
-		choose_mode(m, &s, i);
+		choose_mode(m, s, i);
 		if (j != i)
-			choose_mode(m, &s, j);
-		if (s.score >= limit)
+			choose_mode(m, s, j);
+		if (s->score >= limit)
 			return 0;
-		code_block(m, &s, i);
+		code_block(m, s, i);
 		if (j != i)
-			code_block(m, &s, j);
+			code_block(m, s, j);
 	}
+	return 1;
+}
+
+/* The next macroblocks see the pixels of code_split(). */
+STEP void
+keep_split(Macroblock *m, const Split *s, uint8_t mode[16])
+PROMISE(
+	needs(BRIGHTNESS(m) && object(s, sizeof(Split)) && object(mode, 16))
+	writes(m->work, m->left, bytes(m->above_y, 16), whole(mode))
+	gives(ALL_SMALL(mode))
+)
+{
 	for (int y = 0; y < 4; y++)
-		load_modes(mode + 4 * y, s.modes + 5 * y + 6);
-	w->some[0] = wasm_v128_any_true(s.some);
-	w->some[3] = 0;
+		load_modes(mode + 4 * y, s->modes + 5 * y + 6);
+	m->work.some[0] = wasm_v128_any_true(s->some);
+	m->work.some[3] = 0;
 	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
 	m->left.y[16] = m->above_y[15];
 	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
-	return 1;
 }
 
 /* The Walsh-Hadamard transform of the 16 DC coefficients, which have two
@@ -1484,7 +1595,49 @@ code_averages(Macroblock *m, int16_t dc[16])
 	second_inverse(wide, dc);
 }
 
-/* The brightness with a single mode. If it is quiet, all levels are zero. */
+/* The coefficients of the brightness with a single mode */
+STEP void
+transform_large(Macroblock *m, int mode)
+PROMISE(needs(object(m, sizeof(Macroblock))) writes(m->work))
+{
+	Work *const w = &m->work;
+	large_prediction(&w->edges[0], mode, 4, w->predicted);
+	for (int i = 0; i < 16; i++)
+		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], w->large[i]);
+}
+
+/* About how much the brightness costs with a mode for each block, after code_split() */
+STEP unsigned
+cost_of_split(const Macroblock *m, const Split *s)
+PROMISE(needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(s, sizeof(Split))) writes())
+{
+	unsigned cost = s->bits + m->settings->small_bits;
+	for (int i = 0; i < 16; i++)
+		if (!(m->unseen >> i & 1))
+			cost += cost_of(m->work.small[i], &m->small);
+	return cost;
+}
+
+/* The same with a single mode, after transform_large() */
+STEP unsigned
+cost_of_large(const Macroblock *m, int mode)
+PROMISE(needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings))) writes())
+{
+	const Settings *const v = m->settings;
+	unsigned cost = v->large_bits[mode & 3];
+	int16_t dc[16], wide[16];
+	for (int i = 0; i < 16; i++) {
+		const vec c[2] = { wasm_i16x8_replace_lane(m->work.large[i][0], 0, 0), m->work.large[i][1] };
+		dc[i] = wasm_i16x8_extract_lane(m->work.large[i][0], 0);
+		if (!(m->unseen >> i & 1))
+			cost += cost_of(c, &m->small);
+	}
+	second_forward(dc, wide);
+	const vec averages[2] = { wasm_v128_load(wide), wasm_v128_load(wide + 8) };
+	return cost + (unsigned) ((uint64_t) cost_of(averages, &m->second) * v->second_share >> 8);
+}
+
+/* The brightness with a single mode, after transform_large(). If it is quiet, all levels are zero. */
 STEP void
 code_large(Macroblock *m, int mode, int quiet)
 PROMISE(
@@ -1495,13 +1648,13 @@ PROMISE(
 	int16_t dc[16] = { 0 };
 	Work *const w = &m->work;
 	vec some = wasm_i8x16_const_splat(0), r[16];
-	large_prediction(&w->edges[0], mode, 4, w->predicted);
+	if (quiet)
+		large_prediction(&w->edges[0], mode, 4, w->predicted);
 	w->some[0] = w->some[3] = 0;
 	w->levels[24][0] = w->levels[24][1] = some;
 	if (!quiet) {
 		for (int i = 0; i < 16; i++) {
-			vec c[2];
-			residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], c);
+			const vec *const c = w->large[i];
 			dc[i] = wasm_i16x8_extract_lane(c[0], 0);
 			if (m->unseen >> i & 1) {
 				w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
@@ -1530,28 +1683,73 @@ PROMISE(
 	wasm_v128_store(m->above_y, bottom_row(r + 12));
 }
 
-/* The colors. If they are quiet, all levels are zero. */
-STEP void
-code_chroma(Macroblock *m, int mode, int quiet)
+/* The coefficients of the colors with this mode, those of U first. Returns about how much they and the mode cost. If
+ * those of U already cost too much, those of V are missing. */
+STEP unsigned
+try_colors(Macroblock *m, int mode, vec c[8][2], unsigned most)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(c, 16 * sizeof(vec)))
+	writes(m->work, bytes(c, 16 * sizeof(vec)))
+)
+{
+	const vec *const p = m->work.predicted;
+	unsigned cost = m->settings->color_bits[mode & 3];
+	for (int plane = 0; plane < 2; plane++) {
+		large_prediction(&m->work.edges[1 + plane], mode, 2, m->work.predicted);
+		for (int i = 0; i < 4; i++) {
+			const vec *const source = m->source.wide_chroma + 8 * plane + 2 * i;
+			residual(source[0], source[1], p[2 * i], p[2 * i + 1], c[4 * plane + i]);
+			if (!(m->unseen & UNSEEN_COLOR << i))
+				cost += cost_of(c[4 * plane + i], &m->chroma);
+		}
+		if (cost >= most)
+			break;
+	}
+	return cost;
+}
+
+/* The colors, with this mode or another one that costs less. So many are tried, those with small scores first.
+ * Without a try, all levels are zero. Returns the mode. */
+STEP int
+code_chroma(Macroblock *m, int mode, vec scores, int tries)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(m->above_u, 8) && object(m->above_v, 8))
 	writes(m->work, m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
 )
 {
+	vec tried[2][8][2];
+	int32_t left[4];
+	wasm_v128_store(left, scores);
+	unsigned least = ~0u;
+	int now = 0, i = mode & 3;
+	for (int n = 0; n < 4 && n < tries; n++) {
+		if (n) {
+			i = 0;
+			for (int k = 1; k < 4; k++)
+				i = left[k] < left[i] ? k : i;
+		}
+		left[i] = INT32_MAX;
+		const unsigned cost = try_colors(m, i, tried[now], least);
+		if (cost < least) {
+			least = cost;
+			mode = i;
+			now = !now;
+		}
+	}
+	const vec (*const waves)[2] = (const vec (*)[2]) tried[!now];
+	const int quiet = !tries;
 	Work *const w = &m->work;
 	for (int plane = 0; plane < 2; plane++) {
 		vec some = wasm_i8x16_const_splat(0), r[4];
 		vec (*const levels)[2] = w->levels + 16 + 4 * plane;
-		const vec *const source = m->source.wide_chroma + 8 * plane, *const p = w->predicted;
+		const vec *const p = w->predicted;
 		large_prediction(&w->edges[1 + plane], mode, 2, w->predicted);
 		for (int i = 0; i < 4 && !quiet; i++) {
 			if (m->unseen & UNSEEN_COLOR << i) {
 				levels[i][0] = levels[i][1] = wasm_i32x4_splat(0);
 				continue;
 			}
-			vec c[2];
-			residual(source[2 * i], source[2 * i + 1], p[2 * i], p[2 * i + 1], c);
-			some = wasm_v128_or(some, put_levels(levels[i], c, &m->chroma));
+			some = wasm_v128_or(some, put_levels(levels[i], waves[4 * plane + i], &m->chroma));
 		}
 		w->some[1 + plane] = wasm_v128_any_true(some);
 		/* The first block predicts no others. */
@@ -1565,6 +1763,7 @@ PROMISE(
 		row = wasm_u8x16_narrow_i16x8(row, row);
 		wasm_v128_store64_lane(top, row, 0);
 	}
+	return mode;
 }
 
 /* Append the symbols of n * n blocks. above has a bit for each block above them, and left
@@ -1740,21 +1939,32 @@ PROMISE(
 	if (light) {
 		large_edges(&e[0], m->above_y, m->left.y, 4, has_above, has_left);
 		mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
-		const int limit = (int) ((unsigned) score - v->penalty);
-		divided = limit > 0 && code_split(m, split, limit);
 		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
+		const int limit = (int) ((unsigned) score - v->penalty);
+		Split s;
+		divided = limit > 0 && code_split(m, &s, 2u * limit);
+		/* Far from the limit, the errors are enough to decide. Near it, the costs do. */
+		const int certain = divided && s.score < (unsigned) (limit - limit / 4);
+		if (divided ? !certain : !quiet)
+			transform_large(m, mode);
+		if (divided && !certain)
+			divided = cost_of_split(m, &s) < cost_of_large(m, mode);
+		if (divided)
+			keep_split(m, &s, split);
+		else
+			code_large(m, mode, quiet);
 	}
-	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
-	const int chroma = best_of_four(errors, v->chroma_score, &score), quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
-
-	if (light && !divided)
-		code_large(m, mode, quiet);
-	else if (!light) {
+	else {
 		fill_light(m, has_above, has_left);
 		w->some[0] = w->some[3] = 0;
 		w->levels[24][0] = w->levels[24][1] = wasm_i32x4_splat(0);
 	}
-	code_chroma(m, chroma, quiet_chroma);
+	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
+	int chroma = best_of_four(errors, v->chroma_score, &score);
+	const vec scores = wasm_i32x4_add(errors, wasm_v128_load(v->chroma_score));
+	const int quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
+	const int tries = quiet_chroma ? 0 : modes_to_try(m, &m->chroma, (unsigned) score - v->chroma_score[chroma], 32, 4);
+	chroma = code_chroma(m, chroma, scores, tries) & 3;
 	const int skip = !(w->some[0] | w->some[1] | w->some[2] | w->some[3]);
 	if (skip) {
 		/* Without averages, those of the neighbours stay. */
@@ -2344,6 +2554,7 @@ PROMISE(
 	m->tokens = token;
 	m->modes = mode;
 	m->last_column = column == (s->width - 1) / 16;
+	m->thorough = s->thorough;
 	m->unseen = s->unseen ? s->unseen[column] : 0;
 	if (s->moving)
 		m->unseen |= unseen_outside(s->width - 16 * column, s->height);
@@ -2398,7 +2609,8 @@ begin_strip(const Picture *s, int row, Strip *out)
 {
 	const int rest = s->height - 16 * row;
 	const size_t columns = (s->width + 15) >> 4, at = columns * row;
-	*out = (Strip) { .complete = s->complete, .moving = s->moving, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
+	const int small = ((s->width + 15) >> 4) * ((s->height + 15) >> 4) <= THOROUGH;
+	*out = (Strip) { .complete = s->complete, .moving = s->moving, .thorough = !s->moving && small, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;
 	if (s->unseen)

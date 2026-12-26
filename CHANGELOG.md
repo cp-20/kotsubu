@@ -3,9 +3,9 @@
 ## Unreleased
 
 - Lossy WebP files have better quality for their size: at the same quality by
-  SSIMULACRA2, photos need about 13 % fewer bytes at a width of 360 pixels, large
-  photos 15 %, screenshots 4 to 5 % and drawings about 2 %. Smooth areas show fewer squares.
-  At quality 80, files are 1 to 7 % smaller than before and look better.
+  SSIMULACRA2, photos need about 16 % fewer bytes at a width of 360 pixels, large
+  photos 19 %, screenshots 8 % and drawings 5 %. Smooth areas show fewer squares.
+  At quality 80, files are 3 to 8 % smaller than before and look better.
 
 ## 0.3.0
 

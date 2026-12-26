@@ -49,7 +49,7 @@ const tested = {
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren\'t opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch', {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows weights_of pairs_of add_products mean_of mean_colors store_clear_light store_clear_colors color_at fill_means seen_in_row fill_touching import_clear choose_mode code_block code_split code_averages code_large code_chroma put_submodes put_blocks code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows weights_of pairs_of add_products mean_of mean_colors store_clear_light store_clear_colors color_at fill_means seen_in_row fill_touching import_clear forward_block choose_mode code_block code_split keep_split code_averages code_large try_colors code_chroma put_submodes put_blocks code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
@@ -108,6 +108,9 @@ const choices = [
   }],
   ['Where the same pixels may have been before. `find_copy` compares them.', {
     'vp8l-any.c': 'number_of',
+  }],
+  ['Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`.', {
+    'vp8/encoder.c': 'next_score cost_of modes_to_try cost_of_large',
   }],
 ];
 

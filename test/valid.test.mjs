@@ -540,8 +540,8 @@ for (const [name, options] of Object.entries(full)) test(`there is enough memory
 });
 
 test("an animation has room for all of its frames even if they are noise", async () => {
-    // Lossy pictures with a single row need more bytes than their pixels.
-    const width = 2968, frames = 1000;
+    // Lossy pictures with a single row need more bytes than their pixels. These don't fit into 12 MiB, so they are written again without loss.
+    const width = 3080, frames = 1000;
     let seed = 1;
     const some = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) >>> 21;
     const noise = Array.from({ length: 10 }, () => Buffer.from(Array.from({ length: width }, some).flatMap(x =>
