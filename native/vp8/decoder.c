@@ -283,7 +283,8 @@ PROMISE(
 	VP8_WORD_MEANS(said_phase = VP8_SKIPS;)
 }
 
-/* 19.2. Returns 0 if something is wrong. */
+/* 19.2. Returns 0 if something is wrong.
+ * Meaning: no-tables */
 STEP int
 read_header(Vp8Reader *d)
 PROMISE(
@@ -292,11 +293,17 @@ PROMISE(
 	writes(bytes(d->steps, sizeof(d->steps)), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
 	writes(bytes(d->chances, sizeof(d->chances)), d->has_skips, d->skip_chance)
 	gives(!returned || VP8_HEADER_DONE(d))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(&d->modes) && d->size == said_file.size && d->modes.data == said_file.data && VP8_ZERO_MAP(d))
+		writes(VP8_SETTINGS_WRITES)
+		gives(VP8_HEADER_BEHIND(d, returned ? VP8_HEADER_END : VP8_BAD_PARTS) && (!returned || VP8_SETTINGS(d)))
+	)
 )
 {
 	Bools *const b = &d->modes;
 	/* Two bits don't matter: the space of the colors, and whether samples can leave their range. */
 	next_bits(b, 2);
+	VP8_WORD_MEANS(vp8_take_word(VP8_NUMBER, 2); said_phase = VP8_SEGMENTS;)
 	Segments segments;
 	read_segments(d, &segments);
 	read_smoothing(d, &segments);
@@ -304,10 +311,13 @@ PROMISE(
 		return 0;
 	read_steps(d, &segments);
 	next_bits(b, 1);
+	VP8_WORD_MEANS(vp8_says_refresh();)
 	read_chances(d);
 	/* 13.5 */
 	d->has_skips = next_bits(b, 1);
+	VP8_WORD_MEANS(vp8_says_skips();)
 	d->skip_chance = d->has_skips ? next_bits(b, 8) : 0;
+	VP8_WORD_MEANS(vp8_says_header_end();)
 	return 1;
 }
 

@@ -117,7 +117,7 @@ static struct {
 	uint8_t segment[3], skip;
 } said_probs;
 #define VP8_MODE_PROBS(d) (said_probs.map == (d)->has_map && said_probs.skips == (d)->has_skips && \
-	every(i, 3, said_probs.segment[i] == (d)->segment_chances[i]) && said_probs.skip == (d)->skip_chance)
+	every(g, 3, said_probs.segment[g] == (d)->segment_chances[g]) && said_probs.skip == (d)->skip_chance)
 
 enum {
 	VP8_SEGMENT, VP8_LOW, VP8_HIGH, VP8_SKIP, VP8_LARGE, VP8_BRANCH, VP8_DC_OR_V, VP8_H_OR_TM,

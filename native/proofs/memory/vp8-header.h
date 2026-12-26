@@ -294,3 +294,32 @@ vp8_says_part(const uint8_t *data)
 	said_parts.stop[i] = said_parts.at;
 	said_parts.count++;
 }
+
+/* The whole header. The two ignored bits and the refresh bit still have to
+ * be read in their places. The skip flag and its probability come last. */
+#define VP8_LEVEL_SETTINGS(d) (VP8_LIMITS(d) && VP8_STEPS(d) && VP8_SPANS(d) && VP8_COEFFICIENTS((d)->chances, 96))
+#define VP8_SETTINGS(d) (VP8_MODE_PROBS(d) && VP8_LEVEL_SETTINGS(d))
+#define VP8_SETTINGS_WRITES VP8_HEADER_WRITES, VP8_SEGMENT_WRITES, said_filter, said_parts, said_quant, \
+	VP8_CHANGES_WRITES, said_probs.skips, said_probs.skip
+
+static void
+vp8_says_refresh(void)
+{
+	__CPROVER_assert(said_phase == VP8_REFRESH, "the refresh bit follows the steps");
+	vp8_take_word(VP8_NUMBER, 1);
+	said_phase = VP8_CHANCES_START;
+}
+
+static void
+vp8_says_skips(void)
+{
+	__CPROVER_assert(said_phase == VP8_SKIPS, "the flag for skips follows all coefficient probabilities");
+	said_probs.skips = vp8_take_word(VP8_NUMBER, 1);
+}
+
+static void
+vp8_says_header_end(void)
+{
+	said_probs.skip = said_probs.skips ? vp8_take_word(VP8_NUMBER, 8) : 0;
+	said_phase = VP8_HEADER_END;
+}
