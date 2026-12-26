@@ -9,6 +9,8 @@ bash native/test/references.sh
 for part in "$@"; do
     case $part in
     codecs)
+        node native/test/enough.mjs
+        node native/test/distances.mjs
         bash native/test/run.sh ;;
     simd)
         # Only the comparison needs a single CPU. The proofs use all of them.

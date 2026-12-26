@@ -10,6 +10,11 @@
 #include "vp8l-codes.h"
 #include "vp8l-rows.h"
 #include "vp8l-symbols.h"
+#ifdef CBMC
+#include "distances.h"
+/* Any of the first 128 distances */
+extern int any_near;
+#endif
 
 /* At most so many rows are read together. */
 enum { PICTURE_ROWS = 16 };
@@ -71,6 +76,55 @@ typedef struct {
 
 /* ---- In promises ---- */
 
+#if defined CBMC && defined KNOWS_TABLES
+/* Tables stay as they were built until a loop has read the pixels of all tiles that need them. The proofs look at any
+ * byte of any slot: which group it was built for (-1 before that), and what it was then. */
+extern int any_slot, its_group;
+extern uint32_t any_byte;
+extern uint8_t its_byte;
+/* A slot was taken from a group that this line of tiles needs, too, because all slots were like that. Or the codes of
+ * a group couldn't be read again. groups_fit() excludes the first one. The second one doesn't happen, because reading
+ * depends on the bits alone. No proof says these two things. */
+extern int tables_lost;
+/* The slot that find_group() has found. And for any tile of the line, its slot and its segment. */
+extern int found_slot, any_tile, its_slot, its_segment;
+/* The number of its group */
+extern int its_number;
+#define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_segment, its_number
+#define TABLE_NOTES_IF(when) ; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: its_segment
+#define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte < (p)->groups.slot_size)
+#define ANY_TABLE_BYTE(p) (p)->groups.tables[PRODUCT(any_slot, (p)->groups.slot_size) + any_byte]
+#define TABLE_STAYS(p) (!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte)))
+/* The segment of the tile leads to the tables of its group. */
+#define FIRST_TILE(g, line) ((uint32_t) (line) * (g).across <= (g).tiles - (g).across ? (uint32_t) (line) * (g).across : 0)
+#define GROUP_NUMBER(g, i) ((i) < (uint32_t) (g).count ? (int) (i) : 0)
+#define TILE_GROUP(g, line) GROUP_NUMBER(g, (g).index[FIRST_TILE(g, line) + any_tile])
+#define SLOT_HAS(k, number) (tables_lost || any_slot != (k) || any_byte >= p->groups.slot_size || its_group == (number))
+#define SEGMENT_AT(p, i, k) ((k) >= 0 && (k) < (p)->groups.slots && (p)->segments[i].group == PRODUCT(k, (p)->groups.slot_size))
+#define SEGMENTS_RIGHT(p) ((p)->groups.tiles == 0 ? SEGMENT_AT(p, 0, 0) && SLOT_HAS(0, 0) : \
+	(p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across || (its_segment >= 0 && its_segment < (p)->symbols.count && \
+		SEGMENT_AT(p, its_segment, its_slot) && SLOT_HAS(its_slot, its_number)))
+#ifdef OPAQUE
+/* With "cases OPAQUE:1", for functions that only pass this on. What is true for any such table is also true for the one that says for which lines
+ * and numbers it holds. They don't change the tiles. */
+static _Bool any_facts[__CPROVER_constant_infinity_uint];
+#define NUMBER_RIGHT(p) any_facts[(uint64_t) (uint32_t) (p)->line << 32 | (uint32_t) its_number]
+#else
+#define NUMBER_RIGHT(p) ((p)->groups.tiles == 0 || (p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across || \
+	its_number == TILE_GROUP((p)->groups, (p)->line))
+#endif
+#else
+#define TABLE_NOTES
+#define TABLE_NOTES_IF(when)
+#define TABLE_STAYS(p) 1
+#define SEGMENTS_RIGHT(p) 1
+#define NUMBER_RIGHT(p) 1
+#endif
+
+#define HAS_GREEN(p) ((p)->style == ONLY_GREEN || (p)->style == GREEN_AND_CACHE)
+/* The first distances are those of the picture, in bytes. */
+#define NEAR_RIGHT(p) ((p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && \
+	(any_near < 1 || any_near > 128 || (p)->symbols.near[any_near & 127] == (HAS_GREEN(p) ? 1u : 4u) * DISTANCE_OF(any_near, (p)->w)))
 #define CACHED_COLORS(p) ((p)->cache_bits ? 1 << (p)->cache_bits : 0)
 #define PICTURE_SIDES(p) ((p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && (p)->h >= 1 && (p)->h <= VP8L_MOST_SIDE && \
 	(p)->all == PRODUCT((p)->h, (p)->w) && (p)->all >= 1 && (p)->all <= 1 << 30)
@@ -83,7 +137,7 @@ typedef struct {
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
 		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up))))
 #define NEXT_RIGHT(p) ((p)->groups.next >= 0 && (p)->groups.next < (p)->groups.slots)
-#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && NEXT_RIGHT(p) && \
+#define SLOTS_RIGHT(p) (STYLE_RIGHT(p) && NEXT_RIGHT(p) && ((p)->style == SIMPLE || NEAR_RIGHT(p)) && \
 	(p)->cache_bits >= 0 && (p)->cache_bits <= MOST_CACHE_BITS && \
 	(p)->groups.count >= 1 && (p)->groups.count <= 1 << 16 && (p)->groups.slots >= 1 && (p)->groups.slots <= 1 << 12 && \
 	(p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
@@ -96,7 +150,8 @@ typedef struct {
 #define TABLES_THERE(needs, p, when) \
 	needs(!(when) || object((p)->groups.tables, PRODUCT((p)->groups.slots, (p)->groups.slot_size))) \
 	needs(!(when) || object((p)->groups.slot, sizeof(Slot) * (p)->groups.slots)) \
-	needs(!(when) || object((p)->groups.group, sizeof(Group) * (p)->groups.count))
+	needs(!(when) || object((p)->groups.group, sizeof(Group) * (p)->groups.count)) \
+	needs(!(when) || TABLE_STAYS(p))
 #define EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || ((p)->groups.tiles ? object((p)->groups.index, sizeof(uint16_t) * (p)->groups.tiles) : missing((p)->groups.index))) \
 	needs(!(when) || ((p)->cache_bits ? object((p)->cache, 4 * CACHE_ENTRIES) : missing((p)->cache)))
@@ -105,7 +160,7 @@ typedef struct {
 #define LOOP_NUMBERS(p) ((p)->symbols.last_group <= PRODUCT((p)->groups.slots, (p)->groups.slot_size) - (p)->groups.slot_size && \
 	(p)->groups.slot_size <= PRODUCT((p)->groups.slots, (p)->groups.slot_size) && \
 	(p)->symbols.count >= 1 && (p)->symbols.count <= (int) (p)->groups.across && (p)->symbols.next >= 0 && (p)->symbols.next < (p)->symbols.count && \
-	(p)->symbols.green_room == GREEN_ROOM + CACHED_COLORS(p) && (p)->symbols.cache_shift == 32 - (p)->cache_bits)
+	NEAR_RIGHT(p) && (p)->symbols.green_room == GREEN_ROOM + CACHED_COLORS(p) && (p)->symbols.cache_shift == 32 - (p)->cache_bits)
 /* All that is known about its numbers. Reading needs this and gives it back, so that more can be
  * read. That includes those which never change, because then nobody has to tell which ones do. */
 #define PICTURE_STATE(p) (PICTURE_SIDES(p) && PLACES_RIGHT(p) && TABLES_KNOWN(p) && PROGRESS_RIGHT(p) && \
@@ -116,11 +171,13 @@ typedef struct {
 	TABLES_THERE(needs, p, when) \
 	EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || object((p)->pixels, PIXEL_BYTES(p) + BYTES_BEHIND)) \
-	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across))
+	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across)) \
+	needs(!(when) || (p)->style == SIMPLE || SEGMENTS_RIGHT(p)) \
+	needs(!(when) || (p)->style == SIMPLE || NUMBER_RIGHT(p))
 /* What reading changes. In a loop, each condition can only have one place. */
 #define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: (p)->symbols; \
 	when: whole((p)->pixels); when: (p)->groups.next; when: whole((p)->groups.tables); when: whole((p)->groups.slot); when: whole((p)->groups.group); \
-	(when) && (p)->cache != NULL: whole((p)->cache); (when) && (p)->segments != NULL: whole((p)->segments)
+	(when) && (p)->cache != NULL: whole((p)->cache); (when) && (p)->segments != NULL: whole((p)->segments) TABLE_NOTES_IF(when)
 #define PICTURE_BLOCKS(what, p) what((p)->cache) && what((p)->colors) && what((p)->groups.index) && what((p)->groups.tables) && \
 	what((p)->groups.slot) && what((p)->groups.group) && what((p)->pixels) && what((p)->segments)
 
@@ -132,7 +189,7 @@ uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
-	writes(b->at, *status, heap)
+	writes(b->at, *status, heap TABLE_NOTES)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
@@ -158,7 +215,7 @@ PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
 	needs(object(again, sizeof(uint32_t)))
-	writes(b->at, *p, *again, heap)
+	writes(b->at, *p, *again, heap TABLE_NOTES)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
 	PICTURE_RIGHT(gives, p, !returned)
@@ -168,7 +225,6 @@ PROMISE(
 /* Read `count` rows from y on, which are the next ones. Returns the place of the first one
  * among the pixels, in bytes, or -1 if the data is damaged. The rows have no gaps. */
 #define ROWS_BEFORE(p, y) ((p)->done >= PRODUCT(y, (p)->w) && (p)->done - PRODUCT(y, (p)->w) <= (p)->at)
-#define HAS_GREEN(p) ((p)->style == ONLY_GREEN || (p)->style == GREEN_AND_CACHE)
 #define ROWS_AT(p, place, count) ((place) >= 0 && (HAS_GREEN(p) ? \
 	PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= (p)->room - PRODUCT(count, (p)->w) : \
 	(place) % 4 == 0 && PRODUCT(count, (p)->w) <= (p)->room && (uint32_t) (place) <= 4 * (p)->room - 4 * PRODUCT(count, (p)->w)))
@@ -181,6 +237,7 @@ PROMISE(
 	writes(b->at; PICTURE_CHANGES(p, 1))
 	gives(returned < 0 || (PICTURE_STATE(p) && ROWS_BEFORE(p, y + count)))
 	gives(returned < 0 || ROWS_AT(p, returned, count))
+	gives(returned < 0 || (TABLE_STAYS(p) && (p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))))
 );
 
 /* Free everything that belongs to it. */

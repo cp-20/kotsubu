@@ -1,3 +1,4 @@
+#define KNOWS_TABLES
 #include "vp8l-picture.h"
 #include <stdlib.h>
 #include <string.h>
@@ -68,8 +69,9 @@ static int
 build_group_tables(const Vp8lPicture *p, uint8_t *tables, const PrefixCode codes[CODES])
 PROMISE(
 	needs(CODES_OF(p) && LOOP_SIZE_RIGHT(p))
-	needs(object(tables, TABLES_SIZE(p)) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(whole(tables))
+	needs(p->groups.slot_size == TABLES_SIZE(p))
+	needs(object(tables, p->groups.slot_size) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(tables, p->groups.slot_size))
 )
 {
 	if (p->style != SIMPLE)
@@ -114,8 +116,14 @@ static const uint8_t nearby[120] = {
 #undef N
 
 /* The first distances stand for pixels nearby. */
+/* Proof: z3 */
 INLINE uint32_t
 real_distance(uint32_t distance, int w)
+PROMISE(
+	needs(w >= 1 && w <= VP8L_MOST_SIDE)
+	writes()
+	gives(distance < 1 || distance > 1 << 21 || returned == (uint32_t) DISTANCE_OF(distance, w))
+)
 {
 	if (distance - 1 >= 120)
 		return distance - 120;
@@ -125,6 +133,22 @@ real_distance(uint32_t distance, int w)
 
 /* ---- Groups ---- */
 
+#ifdef CBMC
+/* The slots don't overlap. */
+static void
+slots_apart(uint32_t a, uint32_t b, uint32_t size)
+PROMISE(
+	needs(a <= 1 << 12 && b <= 1 << 12 && size <= 1 << 16)
+	writes()
+	gives(a >= b || PRODUCT(a, size) + size <= PRODUCT(b, size))
+)
+{
+	(void) product(1, size);
+	if (a < b)
+		inside(a, 1, b, size);
+}
+#endif
+
 /* Build the tables of a group in this slot. */
 static int
 fill_slot(Vp8lPicture *p, int slot, int group, const PrefixCode codes[CODES])
@@ -133,13 +157,32 @@ PROMISE(
 	TABLES_RIGHT(needs, p, 1)
 	needs(slot >= 0 && slot < p->groups.slots && group >= 0 && group < p->groups.count)
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group))
+	writes(whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), its_group, its_byte)
+	gives(TABLE_STAYS(p))
+	/* Another slot doesn't change. */
+	gives(any_slot == slot && any_byte < p->groups.slot_size ? its_group == group : its_group == before(its_group))
+	gives(!SLOT_IS_ANY(p) || any_slot == slot || p->groups.slot[any_slot].line == before(p->groups.slot[any_slot].line))
+	gives(p->groups.slot[slot].group == group)
 )
 {
 	const Groups *const g = &p->groups;
 	g->slot[slot] = (Slot) { group, -1 };
 	g->group[group].slot = slot;
-	return build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes);
+#ifdef CBMC
+	if (SLOT_IS_ANY(p)) {
+		slots_apart(slot, any_slot, g->slot_size);
+		slots_apart(any_slot, slot, g->slot_size);
+		(void) line_start(any_slot, g->slots, g->slot_size);
+	}
+#endif
+	const int built = build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes);
+#ifdef CBMC
+	if (any_slot == slot && any_byte < g->slot_size) {
+		its_group = group;
+		its_byte = ANY_TABLE_BYTE(p);
+	}
+#endif
+	return built;
 }
 
 /* Find a slot for another group, which this line of tiles doesn't need. */
@@ -148,25 +191,37 @@ free_slot(Vp8lPicture *p, int line)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
-	writes(p->groups.next)
+	writes(p->groups.next, tables_lost)
 	gives(returned >= 0 && returned < p->groups.slots && NEXT_RIGHT(p))
+	gives(!before(tables_lost) || tables_lost)
+	gives(tables_lost || p->groups.slot[returned].line != line)
+	/* Only if all slots have this line */
+	gives(!tables_lost || before(tables_lost) || !SLOT_IS_ANY(p) || p->groups.slot[any_slot].line == line)
 )
 {
 	Groups *const g = &p->groups;
 	int slot = g->next;
-	for (int i = 0; i < g->slots && any_at(&g->slot[slot]).line == line; i++)
-	LOOP(writes(i, slot) keeps(i >= 0 && i <= g->slots && slot >= 0 && slot < g->slots) lessens(g->slots - i))
+	for (int i = 0; i < g->slots && g->slot[slot].line == line; i++)
+	LOOP(
+		writes(i, slot)
+		keeps(i >= 0 && i <= g->slots && slot >= 0 && slot < g->slots)
+		keeps(slot == (g->next + i < g->slots ? g->next + i : g->next + i - g->slots))
+		keeps(!SLOT_IS_ANY(p) || (any_slot >= g->next ? any_slot - g->next : any_slot - g->next + g->slots) >= i || g->slot[any_slot].line == line)
+		lessens(g->slots - i)
+	)
 		slot = slot + 1 < g->slots ? slot + 1 : 0;
+#ifdef CBMC
+	tables_lost |= g->slot[slot].line == line;
+#endif
 	g->next = slot + 1 < g->slots ? slot + 1 : 0;
 	return slot;
 }
 
 /* In promises: what finding the tables of a group changes */
-#define GROUP_CHANGES(b, p) (b)->at, (p)->groups.next, whole((p)->groups.tables), whole((p)->groups.slot), whole((p)->groups.group)
+#define GROUP_CHANGES(b, p) (b)->at, (p)->groups.next, whole((p)->groups.tables), whole((p)->groups.slot), whole((p)->groups.group) TABLE_NOTES
 
 /* The place of the tables of a group, for a tile in this line. Its codes were read before, so
  * there is no error. */
-/* Proof: any-loads */
 static uint32_t
 find_group(Vp8lBits *b, Vp8lPicture *p, uint32_t i, int line)
 PROMISE(
@@ -177,27 +232,59 @@ PROMISE(
 	gives(b->at == before(b->at) && NEXT_RIGHT(p))
 	gives(returned <= PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
 	gives(p->groups.slot_size <= PRODUCT(p->groups.slots, p->groups.slot_size))
+	gives(TABLE_STAYS(p) && (!before(tables_lost) || tables_lost))
+	/* The slot there has this group, and all others that this line needs stay. */
+	gives(found_slot >= 0 && found_slot < p->groups.slots && returned == PRODUCT(found_slot, p->groups.slot_size))
+	gives(!SLOT_IS_ANY(p) || any_slot != found_slot || (p->groups.slot[any_slot].line == line && (tables_lost || its_group == GROUP_NUMBER(p->groups, i))))
+	gives(!SLOT_IS_ANY(p) || tables_lost || before(p->groups.slot[any_slot].line) != line || (p->groups.slot[any_slot].line == line && its_group == before(its_group)))
+	gives(its_slot == before(its_slot) && its_segment == before(its_segment) && its_number == before(its_number))
 )
 {
 	const Groups *const g = &p->groups;
 	const int group = i < (uint32_t) g->count ? i : 0;
-	int slot = any_at(&g->group[group]).slot;
-	if (slot < 0 || slot >= g->slots || any_at(&g->slot[slot]).group != group) {
+	int slot = g->group[group].slot;
+	if (slot < 0 || slot >= g->slots || g->slot[slot].group != group) {
 		PrefixCode codes[CODES];
 		const uint32_t at = b->at;
 		slot = free_slot(p, line);
-		b->at = any_at(&g->group[group]).start;
+		b->at = g->group[group].start;
 		if (read_group_codes(b, p, codes))
 			fill_slot(p, slot, group, codes);
+#ifdef CBMC
+		else
+			tables_lost = 1;
+#endif
 		b->at = at;
 	}
 	g->slot[slot].line = line;
+#ifdef CBMC
+	found_slot = slot;
+#endif
 	return line_start(slot, g->slots, g->slot_size);
 }
 
+/* The first distances in bytes, for the loops */
+static void
+near_distances(Vp8lPicture *p)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)) && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
+	writes(bytes(p->symbols.near, sizeof(p->symbols.near)))
+	gives(NEAR_RIGHT(p))
+)
+{
+	for (int i = 1; i <= 128; i++)
+	LOOP(
+		writes(i, bytes(p->symbols.near, sizeof(p->symbols.near)))
+		keeps(i >= 1 && i <= 129 && (any_near >= i || NEAR_RIGHT(p)))
+		lessens(129 - i)
+	)
+		p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
+}
+
+#define EMPTY_BELOW(i) (any_slot < 0 || any_slot >= (i) || slot[any_slot].group == -1)
 /* Reserve the tables of all groups, or of as many as there is room for, and find the
  * distances that they need. Returns 0 if there is not enough memory. */
-/* Proof: products; unwind reserve_tables.1:129 */
+/* Proof: products */
 static int
 reserve_tables(Vp8lPicture *p, Style style)
 PROMISE(
@@ -205,11 +292,12 @@ PROMISE(
 	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next, pointer(p->groups.tables), pointer(p->groups.slot), heap,
-		bytes(p->symbols.near, sizeof(p->symbols.near)))
+		bytes(p->symbols.near, sizeof(p->symbols.near)) TABLE_NOTES)
 	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
 	gives(p->style == style)
 	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
 	gives(returned ? object(p->groups.slot, sizeof(Slot) * p->groups.slots) : missing(p->groups.slot))
+	gives(!returned || (TABLE_STAYS(p) && its_group == -1 && !tables_lost))
 )
 {
 	Groups *const g = &p->groups;
@@ -236,13 +324,16 @@ PROMISE(
 		return 0;
 	}
 	for (int i = 0; i < slots; i++)
-	COUNTS(i, slots, whole(slot))
+	LOOP(writes(i, whole(slot)) keeps(i >= 0 && i <= slots && EMPTY_BELOW(i)) lessens(slots - i))
 		slot[i] = (Slot) { -1, -1 };
+#ifdef CBMC
+	its_group = -1;
+	tables_lost = 0;
+#endif
 	g->slot = slot;
 	g->tables = tables;
 	if (style != SIMPLE)
-		for (int i = 1; i <= 128; i++)
-			p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
+		near_distances(p);
 	return 1;
 }
 
@@ -256,19 +347,25 @@ PROMISE(
 	needs(tiles <= 1 << 25 && (tiles ? object(index, sizeof(uint16_t) * tiles) : missing(index)))
 	writes(whole(numbers); tiles != 0: whole(index))
 	gives(returned >= 0 && returned <= count)
+	gives(tiles || numbers[0] == 0)
 )
 {
 	numbers[0] = !tiles;
 	for (uint32_t i = 0; i < tiles; i++)
-	COUNTS(i, tiles, whole(numbers))
+	LOOP(writes(i, whole(numbers)) keeps(i <= tiles && (tiles || numbers[0] == 1)) lessens(tiles - i))
 	{
 		const int group = any_at(&index[i]);
 		numbers[group < count ? group : 0] = 1;
 	}
 	int used = 0;
 	for (int i = 0; i < count; i++)
-	LOOP(writes(i, used, whole(numbers)) keeps(i >= 0 && i <= count && used >= 0 && used <= i) lessens(count - i))
-		numbers[i] = any_at(&numbers[i]) ? used++ : -1;
+	LOOP(
+		writes(i, used, whole(numbers))
+		keeps(i >= 0 && i <= count && used >= 0 && used <= i)
+		keeps(tiles || numbers[0] == (i == 0))
+		lessens(count - i)
+	)
+		numbers[i] = numbers[i] ? used++ : -1;
 	if (index)
 		for (uint32_t i = 0; i < tiles; i++)
 		COUNTS(i, tiles, whole(index))
@@ -356,16 +453,22 @@ PROMISE(
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)))
+	needs(its_group == -1)
+	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES)
 	gives(returned == 0 || returned == 422 || (returned == OTHER_STYLE && HAS_GREEN(p)))
+	/* The first groups have the first slots. */
+	gives(TABLE_STAYS(p) && tables_lost == before(tables_lost) && (its_group == -1 || its_group == any_slot))
+	gives(returned || numbers[i] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
 )
 {
 	/* libwebp looks at groups without tiles, too, if there are few. */
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
 	for (;;)
 	LOOP(
-		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)))
+		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES)
 		keeps(i >= 0 && i < count && CODES_RIGHT(codes))
+		keeps(TABLE_STAYS(p) && tables_lost == entered(tables_lost) && (its_group == -1 || its_group == any_slot))
+		keeps(i == entered(i) || numbers[entered(i)] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
 		lessens(count - i)
 	)
 	{
@@ -399,7 +502,7 @@ PROMISE(
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
 	writes(b->at, *again, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
-		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group); p->groups.index != NULL: whole(p->groups.index))
+		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group) TABLE_NOTES; p->groups.index != NULL: whole(p->groups.index))
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
 	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
@@ -409,6 +512,9 @@ PROMISE(
 	gives(returned || object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)))
 	gives(returned || object(p->groups.slot, sizeof(Slot) * p->groups.slots))
 	gives(returned || object(p->groups.group, sizeof(Group) * p->groups.count))
+	gives(returned || (TABLE_STAYS(p) && !tables_lost))
+	/* A picture without tiles has a single group, in slot 0. */
+	gives(returned || p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 )
 {
 	Groups *const g = &p->groups;
@@ -430,6 +536,7 @@ PROMISE(
 	LOOP(
 		writes(i, start, right, plain, b->at, bytes(codes, sizeof(codes)))
 		keeps(i >= 0 && i < count && (!right || CODES_RIGHT(codes)))
+		keeps(g->tiles || i == 0)
 		lessens(count - i)
 	)
 	{
@@ -528,7 +635,8 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
-	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
+	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES; p->cache != NULL: whole(p->cache))
+	gives(TABLE_STAYS(p))
 	gives(!returned || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
@@ -538,7 +646,8 @@ PROMISE(
 	uint32_t x = p->done % w, y = p->done / w;
 	while (p->done < until)
 	LOOP(
-		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group); p->cache != NULL: whole(p->cache))
+		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES; p->cache != NULL: whole(p->cache))
+		keeps(TABLE_STAYS(p))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
@@ -597,10 +706,13 @@ start_loop(Vp8lPicture *p)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 12)
+	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
-	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap; p->cache != NULL: whole(p->cache))
+	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES; p->cache != NULL: whole(p->cache))
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
 	gives(!returned || LOOP_NUMBERS(p))
+	gives(!returned || (p->line == -1 && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
+	gives(its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
 {
 	Symbols *const s = &p->symbols;
@@ -623,11 +735,14 @@ PROMISE(
 	s->green_room = GREEN_ROOM + count;
 	s->constant = p->constant;
 	s->cache_shift = 32 - p->cache_bits;
+	(void) product(0, g->slot_size);
 	p->segments[0] = (Segment) { 0 };
 	p->line = -1;
 	return 1;
 }
 
+/* This slot has the group with this number, and is kept for this line. */
+#define SLOT_IN_LINE(k, i) (!SLOT_IS_ANY(p) || tables_lost || any_slot != (k) || (its_group == GROUP_NUMBER(p->groups, i) && p->groups.slot[any_slot].line == (int) line))
 /* Find the segments of a line of tiles. All of its rows have the same ones. Returns how
  * many. */
 static int
@@ -640,6 +755,10 @@ PROMISE(
 	needs(object(p->segments, sizeof(Segment) * p->groups.across))
 	writes(whole(p->segments), GROUP_CHANGES(b, p))
 	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && NEXT_RIGHT(p))
+	gives(TABLE_STAYS(p) && (!before(tables_lost) || tables_lost))
+	/* None of the tables for this line went to another group meanwhile. */
+	gives(any_tile < 0 || any_tile >= (int) p->groups.across || (its_segment >= 0 && its_segment < returned &&
+		SEGMENT_AT(p, its_segment, its_slot) && SLOT_HAS(its_slot, its_number) && its_number == TILE_GROUP(p->groups, line)))
 )
 {
 	const Groups *const g = &p->groups;
@@ -652,6 +771,11 @@ PROMISE(
 	LOOP(
 		writes(i, count, whole(segments), GROUP_CHANGES(b, p))
 		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && NEXT_RIGHT(p))
+		keeps(TABLE_STAYS(p) && (!entered(tables_lost) || tables_lost))
+		keeps(any_tile < 0 || (uint32_t) any_tile >= i || (its_segment >= 0 && its_segment < count &&
+			SEGMENT_AT(p, its_segment, its_slot) && SLOT_IN_LINE(its_slot, tiles[any_tile]) && its_number == GROUP_NUMBER(*g, tiles[any_tile])))
+		/* The last segment */
+		keeps(!i || (SEGMENT_AT(p, count - 1, found_slot) && SLOT_IN_LINE(found_slot, tiles[i - 1])))
 		lessens(across - i)
 	)
 	{
@@ -659,6 +783,13 @@ PROMISE(
 		if (!i || tiles[i] != tiles[i - 1])
 			segments[count++] = (Segment) { 0, find_group(b, p, tiles[i], line) };
 		segments[count - 1].length += each * (end - start);
+#ifdef CBMC
+		if (i == (uint32_t) any_tile) {
+			its_segment = count - 1;
+			its_slot = found_slot;
+			its_number = GROUP_NUMBER(*g, tiles[i]);
+		}
+#endif
 	}
 	return count;
 }
@@ -674,7 +805,9 @@ PROMISE(
 	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
 	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments), GROUP_CHANGES(b, p))
 	gives(b->at == before(b->at) && NEXT_RIGHT(p))
+	needs(SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
 	gives(p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across && p->symbols.next >= 0 && p->symbols.next < p->symbols.count)
+	gives(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p) && (uint32_t) p->line == y >> p->groups.shift)
 )
 {
 	Symbols *const s = &p->symbols;
@@ -722,6 +855,27 @@ PROMISE(
 #define LOOP_STATE(p) (LOOP_NUMBERS(p) && (p)->symbols.out <= (p)->symbols.end && (p)->symbols.end <= PIXEL_BYTES(p) && \
 	PIXELS_ROOM(&(p)->symbols) <= PIXEL_BYTES(p) && (p)->symbols.lap <= 1 << 24 && (!(p)->symbols.lap || (p)->symbols.out))
 
+/* In promises: the segment of each tile leads to the tables that were built for its group, with all of their bytes. */
+#ifdef CBMC
+#define TILE_TABLES_RIGHT(p) (tables_lost || !SLOT_IS_ANY(p) || any_slot != ((p)->groups.tiles ? its_slot : 0) || \
+	((p)->groups.tiles && ((p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across)) || \
+	(its_group == ((p)->groups.tiles ? TILE_GROUP((p)->groups, (p)->line) : 0) && \
+		(p)->groups.tables[(p)->segments[(p)->groups.tiles ? its_segment : 0].group + any_byte] == its_byte))
+/* This follows from what each function passes on. read_with_loop() calls it, because the loop reads the tables there. */
+void
+tile_tables_right(const Vp8lPicture *p)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
+	PICTURE_RIGHT(needs, p, 1)
+	writes()
+	gives(TILE_TABLES_RIGHT(p))
+)
+{
+	(void) product(0, p->groups.slot_size);
+	if (SLOT_IS_ANY(p))
+		(void) line_start(any_slot, p->groups.slots, p->groups.slot_size);
+}
+#endif
 /* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
  * of the data continue in the copy with zeros behind them. */
 static int
@@ -736,9 +890,12 @@ PROMISE(
 	gives(returned != UNUSUAL || CACHED(p->style))
 	gives(returned == DAMAGED || (p->symbols.out >= BYTES_KEPT(p->style, before(p->symbols.out)) && p->symbols.out <= p->symbols.end))
 	gives(returned >= FINISHED && returned <= UNUSUAL && returned != OUT_OF_BITS)
-	gives(LOOP_NUMBERS(p) && p->symbols.end == before(p->symbols.end))
+	gives(LOOP_NUMBERS(p) && p->symbols.end == before(p->symbols.end) && p->symbols.count == before(p->symbols.count))
 )
 {
+#ifdef CBMC
+	tile_tables_right(p);
+#endif
 	Symbols *const s = &p->symbols;
 	const Buffers part = { b->data, p->groups.tables, p->segments, p->pixels, p->cache };
 	int status = OUT_OF_BITS;
@@ -762,6 +919,7 @@ PROMISE(
 }
 
 /* Let a loop read the picture until there are so many pixels. */
+/* Proof: cases OPAQUE:1 */
 static int
 read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
@@ -770,6 +928,8 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
 	writes(b->at; PICTURE_CHANGES(p, 1))
+	gives(TABLE_STAYS(p))
+	gives(!returned || p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(!returned || (PICTURE_STATE(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
@@ -779,6 +939,7 @@ PROMISE(
 	while (p->done < until)
 	LOOP(
 		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
+		keeps(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
@@ -888,7 +1049,7 @@ read_tiles(Vp8lBits *b, Vp8lPicture *p, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && object(status, sizeof(int)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE && p->h >= 1 && p->h <= VP8L_MOST_SIDE)
-	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap)
+	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES)
 	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
 	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
 	gives(*status || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))

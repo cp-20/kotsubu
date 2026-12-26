@@ -60,19 +60,131 @@ static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13
 #define TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
 #define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == LARGE_LOOK_UP(COLORS_AND_CACHE))
 
+/* What the entries mean. Only the proofs with LOOKS look at that, because it makes the others very large. */
+#ifdef LOOKS
+/* Any place in the tables of each part. The proofs say something if each one is where the bits behind the codeword
+ * of the part before lead. */
+anything(any_green);
+anything(any_red);
+anything(any_blue);
+anything(any_alpha);
+#define PLACE_IN(part) ((part) == GREEN ? any_green : (part) == RED ? any_red : (part) == BLUE ? any_blue : any_alpha)
+#define INSIDE(x) ((x) >= 0 && (x) < 1 << bits)
+/* before() reads its place in any case. */
+#define PLACE_BEFORE(x) (INSIDE(x) ? (x) : 0)
+/* The codeword and its symbol for these bits */
+#define SIZE_OF(x) (own[x] & 15)
+#define SYMBOL_OF(x) (own[x] >> 4)
+/* Whole colors: the pair of tables for a part */
+#define SIZES(part, x) tables[((part) << bits) + (x)]
+#define VALUES(part, x) (((const AnyWord *) (tables + (4u << bits) + (4 * (part) << bits) + 4 * (x)))->v)
+#define PART_RIGHT(part, x, next) (SIZE_OF(x) == TOO_LONG || SYMBOL_OF(x) >= LITERALS ? SIZES(part, x) == SPECIAL && VALUES(part, x) == own[x] : \
+	(SIZES(part, x) == (SIZE_OF(x) | ((part) + 1) << 5) && VALUES(part, x) == SYMBOL_OF(x)) || \
+	((part) < ALPHA && SIZES((part) + 1, next) >> 5 == 4 && SIZE_OF(x) + (SIZES((part) + 1, next) & 15) <= bits && \
+		SIZES(part, x) == (SIZE_OF(x) + (SIZES((part) + 1, next) & 15) | 4 << 5) && VALUES(part, x) == (SYMBOL_OF(x) | VALUES((part) + 1, next) << 8)))
+#define PART_MERGED(part) (!INSIDE(PLACE_IN(part)) || ((part) < ALPHA && PLACE_IN((part) + 1) != PLACE_IN(part) >> SIZE_OF(PLACE_IN(part))) || \
+	PART_RIGHT(part, PLACE_IN(part), PLACE_IN((part) + 1)))
+/* The tables of the parts behind this one don't change. */
+#define PART_KEPT(old, part, q, x) ((q) <= (part) || !INSIDE(x) || (SIZES(q, x) == old(SIZES(q, PLACE_BEFORE(x))) && VALUES(q, x) == old(VALUES(q, PLACE_BEFORE(x)))))
+#define PARTS_KEPT(old, part) (PART_KEPT(old, part, RED, any_red) && PART_KEPT(old, part, BLUE, any_blue) && PART_KEPT(old, part, ALPHA, any_alpha))
+/* COLORS_AND_CACHE: a word of the table, or a part of it */
+#define WORD(x) (((const AnyWord *) (table + 4 * (x)))->v)
+#define FIELD(word, from, count) ((word) >> (from) & ((1u << (count)) - 1))
+/* RFC 9649, 3.6.2.2: a number has a symbol for the smallest one with as many extra bits. */
+#define EXTRA_OF(symbol) ((symbol) < 4 ? 0 : ((symbol) - 2) >> 1)
+#define LEAST_OF(symbol) ((symbol) < 4 ? (symbol) + 1 : ((2 + ((symbol) & 1)) << EXTRA_OF(symbol)) + 1)
+#define IS_PLACE(x) (SIZE_OF(x) != TOO_LONG && SYMBOL_OF(x) >= LITERALS + LENGTHS)
+/* No code has other symbols. */
+#define KNOWN_SYMBOL(x) (SIZE_OF(x) == TOO_LONG || SYMBOL_OF(x) < MOST_SYMBOLS)
+#define CACHE_PLACE(x) (SYMBOL_OF(x) - LITERALS - LENGTHS)
+#define SECOND_IN(x) ((x) >> SIZE_OF(x))
+#define GREEN_RIGHT(x, w) (!KNOWN_SYMBOL(x) || !KNOWN_SYMBOL(SECOND_IN(x)) || (SIZE_OF(x) == TOO_LONG ? (w) == STOP : \
+	SYMBOL_OF(x) < LITERALS ? (w) == (SIZE_OF(x) | STOP | LITERAL | (uint32_t) SYMBOL_OF(x) << GREEN_PART) : \
+	SYMBOL_OF(x) < LITERALS + LENGTHS ? FIELD(w, 0, 6) == SIZE_OF(x) && ((w) & (STOP | LITERAL | COPY)) == (STOP | COPY) && \
+		FIELD(w, EXTRA_BITS, 5) == EXTRA_OF(SYMBOL_OF(x) - LITERALS) && (w) >> LEAST_LENGTH == LEAST_OF(SYMBOL_OF(x) - LITERALS) : \
+	((w) & STOP) == 0 && FIELD(w, FIRST_PLACE, 11) == CACHE_PLACE(x) && (!((w) & TWO_PLACES) ? FIELD(w, 0, 6) == SIZE_OF(x) : \
+		IS_PLACE(SECOND_IN(x)) && SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) <= bits && FIELD(w, 0, 6) == SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) && \
+		(w) >> SECOND_PLACE == CACHE_PLACE(SECOND_IN(x)))))
+/* A part of a color in front of the others: `rest` is what was there for the bits behind it. */
+#define PART_AT(shift) ((shift) == 24 ? ALPHA : (shift) == 0 ? BLUE : RED)
+#define NEXT_PART(shift) ((shift) == 16 ? any_blue : any_alpha)
+#define OTHER_RIGHT(x, w, rest) (SIZE_OF(x) == TOO_LONG || SIZE_OF(x) + FIELD(rest, 8, 8) > bits ? (w) == OTHERS_LONG : \
+	(w) == (((rest) & ~OTHERS_LONG) | (uint32_t) SYMBOL_OF(x) << shift | (SIZE_OF(x) + FIELD(rest, 8, 8)) << 8))
+#define OTHER_JOINED(old) (!INSIDE(PLACE_IN(PART_AT(shift))) || (!last && NEXT_PART(shift) != SECOND_IN(PLACE_IN(PART_AT(shift)))) || \
+	OTHER_RIGHT(PLACE_IN(PART_AT(shift)), WORD(PLACE_IN(PART_AT(shift))), (last ? 0 : old(WORD(PLACE_BEFORE(NEXT_PART(shift)))))))
+#define OTHER_KEPT(i) (last || !INSIDE(NEXT_PART(shift)) || (uint32_t) NEXT_PART(shift) >= (i) || WORD(NEXT_PART(shift)) == entered(WORD(PLACE_BEFORE(NEXT_PART(shift)))))
+/* Distances: the look-up knows the extra bits, or how many they are, or nothing. There are 22 bits for a distance.
+ * Near pixels are less than eight rows away, and no row has more than 16,384 pixels. */
+#define NUMBER_IN(x) (LEAST_OF(SYMBOL_OF(x)) + FIELD((x) >> SIZE_OF(x), 0, EXTRA_OF(SYMBOL_OF(x))))
+#define DISTANCE_RIGHT(x, w) (FIELD(w, 0, 5) == DISTANCE_LONG || SYMBOL_OF(x) >= DISTANCES || (SIZE_OF(x) != TOO_LONG && \
+	(FIELD(w, 0, 5) == SIZE_OF(x) + EXTRA_OF(SYMBOL_OF(x)) && FIELD(w, 0, 5) <= DISTANCE_BITS && FIELD(w, MORE_BITS, 5) == 0 ? \
+		(w) >> LEAST_DISTANCE == (NUMBER_IN(x) <= 120 ? (near[NUMBER_IN(x)] / 4 & (1 << 22) - 1) : NUMBER_IN(x) - 120) : \
+	FIELD(w, 0, 5) == SIZE_OF(x) && FIELD(w, MORE_BITS, 5) == EXTRA_OF(SYMBOL_OF(x)) && LEAST_OF(SYMBOL_OF(x)) > 120 && \
+		(w) >> LEAST_DISTANCE == LEAST_OF(SYMBOL_OF(x)) - 120)))
+#define DISTANCES_BELOW(i) (any_green < 0 || (uint32_t) any_green >= (i) || DISTANCE_RIGHT(any_green, WORD(any_green)))
+#define RIGHT_BELOW(i, x, right) (!INSIDE(x) || (uint32_t) (x) >= (i) || (right))
+#define RIGHT_FROM(i, x, right) (!INSIDE(x) || (uint32_t) (x) < (i) || (right))
+#define LOOK_BITS(large) (bits == (LOOKS ? (large) : 8))
+/* All tables together: `its` has what the tables of build_first_table() say at these places. */
+extern uint32_t its[4];
+#define ITS , whole(its) BUILT
+/* `own` is the table of this code. */
+#define IS_FROM(part) __CPROVER_assert(BUILT_FROM(&codes[part]), "the table belongs to this code")
+#define ITS_SIZE(part) (its[part] & 15)
+#define ITS_SYMBOL(part) (its[part] >> 4)
+#define IS_BYTE(part) (ITS_SIZE(part) != TOO_LONG && ITS_SYMBOL(part) < LITERALS)
+#define LINKED(part) (INSIDE(PLACE_IN(part)) && ((part) == ALPHA || PLACE_IN((part) + 1) == PLACE_IN(part) >> ITS_SIZE(part)))
+#define FROM(part, F) ((GREEN < (part) || F(GREEN)) && (RED < (part) || F(RED)) && (BLUE < (part) || F(BLUE)) && F(ALPHA))
+#define ADD_FROM(part, F) ((GREEN < (part) ? 0 : F(part, GREEN)) + (RED < (part) ? 0 : F(part, RED)) + (BLUE < (part) ? 0 : F(part, BLUE)) + F(part, ALPHA))
+#define ONE_SIZE(part, q) ITS_SIZE(q)
+#define ONE_BYTE_OF(part, q) (ITS_SYMBOL(q) << 8 * ((q) - (part) & 3))
+#define WHOLE_RIGHT(part) (!FROM(part, LINKED) || (!IS_BYTE(part) ? SIZES(part, PLACE_IN(part)) == SPECIAL && VALUES(part, PLACE_IN(part)) == its[part] : \
+	(SIZES(part, PLACE_IN(part)) == (ITS_SIZE(part) | ((part) + 1) << 5) && VALUES(part, PLACE_IN(part)) == ITS_SYMBOL(part)) || \
+	(FROM(part, IS_BYTE) && ADD_FROM(part, ONE_SIZE) <= (uint32_t) bits && SIZES(part, PLACE_IN(part)) == (ADD_FROM(part, ONE_SIZE) | 4 << 5) && \
+		VALUES(part, PLACE_IN(part)) == ADD_FROM(part, ONE_BYTE_OF))))
+#define OTHERS_RIGHT(w) (!FROM(RED, LINKED) || (w) == OTHERS_LONG || (ITS_SIZE(RED) != TOO_LONG && ITS_SIZE(BLUE) != TOO_LONG && ITS_SIZE(ALPHA) != TOO_LONG && \
+	ADD_FROM(RED, ONE_SIZE) <= (uint32_t) bits && (!FROM(RED, IS_BYTE) || \
+	(w) == (ITS_SYMBOL(ALPHA) << 24 | ITS_SYMBOL(RED) << 16 | ITS_SYMBOL(BLUE) | ADD_FROM(RED, ONE_SIZE) << 8))))
+#define NOTE(part) IS_FROM(part); its[part] = INSIDE(PLACE_IN(part)) ? own[PLACE_IN(part)] : 0
+#else
+#define DISTANCES_BELOW(i) 1
+#define NOTE(part) (void) 0
+#define IS_FROM(part) (void) 0
+#define ITS
+#define LOOK_BITS(large) 1
+#define WHOLE_RIGHT(part) 1
+#define OTHERS_RIGHT(w) 1
+#define PART_MERGED(part) 1
+#define PARTS_KEPT(old, part) 1
+#define OTHER_JOINED(old) 1
+#define OTHER_KEPT(i) 1
+#define RIGHT_BELOW(i, x, right) 1
+#define RIGHT_FROM(i, x, right) 1
+#endif
+
 /* The tables for a part of a color. The codes for it are in `own`. The next part comes
  * from the tables behind these, if all of the rest of the pixel fits. */
+/* Proof: z3; cases LOOKS */
 static void
 merge_parts(uint8_t *tables, const uint16_t *own, int part, uint32_t bits)
 PROMISE(
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(TABLE_BITS(bits) && part >= GREEN && part <= ALPHA && object(tables, 20 << bits) && object(own, 2 << bits))
 	writes(bytes(tables, 20 << bits))
+	gives(PART_MERGED(part))
+	gives(PARTS_KEPT(before, part))
 )
 {
 	const uint32_t count = 1u << bits;
 	uint8_t *const sizes = tables + part * count, *const values = tables + 4 * count + 4 * part * count;
 	for (uint32_t i = 0; i < count; i++)
-	LOOP(writes(i, bytes(tables, 20 << bits)) keeps(i <= count) lessens(count - i))
+	LOOP(
+		writes(i, bytes(tables, 20 << bits))
+		keeps(i <= count)
+		keeps(RIGHT_BELOW(i, PLACE_IN(part), PART_MERGED(part)))
+		keeps(PARTS_KEPT(entered, part))
+		lessens(count - i)
+	)
 	{
 		const uint32_t entry = own[i], size = entry & 15, symbol = entry >> 4;
 		const int special = size == TOO_LONG || symbol >= LITERALS;
@@ -89,19 +201,65 @@ PROMISE(
 	}
 }
 
+/* In proofs: 1 more for a large table, and 2 more for places in the cache. Only the proof of merge_pixels() itself
+ * has this number, and what the table contains. No caller needs that, and it would make their proofs very large. */
+#ifdef PIXEL_TABLE
+/* Any bits for a look-up, those behind their first codeword, and those behind the second one. The last two
+ * have names, because look-ups inside of look-ups would make the proof slow. */
+anything(any_look);
+anything(any_second);
+anything(any_third);
+#define SIZE_OF(x) (own[x] & 15)
+/* This codeword is a pixel with this number. */
+#define NUMBER_OF(x) ((own[x] >> 4) - first + least)
+#define IS_PIXEL(x) (SIZE_OF(x) != TOO_LONG && own[x] >> 4 >= first && NUMBER_OF(x) >> width == 0)
+/* What the pair of tables has there: the bits of so many pixels, and their numbers */
+#define VALUE_AT(x) (((const AnyWord *) (tables + (1u << bits) + 4 * (x)))->v)
+#define HAS(x, n, size, value) (((n) == 1 || (size) <= bits) && tables[x] == ((size) | (n) << 5) && VALUE_AT(x) == (value))
+#define HAS_ONE(x) HAS(x, 1, SIZE_OF(x), NUMBER_OF(x))
+#define HAS_TWO(x, y) (IS_PIXEL(y) && HAS(x, 2, SIZE_OF(x) + SIZE_OF(y), NUMBER_OF(x) | NUMBER_OF(y) << width))
+/* The third number has less than `width` bits if these are 11, so it has to be small enough. */
+#define HAS_THREE(x, y, z) (IS_PIXEL(y) && IS_PIXEL(z) && NUMBER_OF(z) >> (32 - 2 * width) == 0 && HAS(x, 3, SIZE_OF(x) + SIZE_OF(y) + SIZE_OF(z), \
+	NUMBER_OF(x) | NUMBER_OF(y) << width | NUMBER_OF(z) << width << width))
+#define NOT_SPECIAL(x, right) (IS_PIXEL(x) ? tables[x] >> 5 >= 1 && tables[x] >> 5 <= 3 && (right) : tables[x] == SPECIAL && VALUE_AT(x) == own[x])
+/* The same as with one look-up after the other */
+#define NO_LOOK (any_look < 0 || any_look >= 1 << bits || any_second != any_look >> SIZE_OF(any_look) || any_third != any_second >> SIZE_OF(any_second))
+#define LOOK_RIGHT (NO_LOOK || \
+	NOT_SPECIAL(any_look, HAS_ONE(any_look) || HAS_TWO(any_look, any_second) || HAS_THREE(any_look, any_second, any_third)))
+/* That needs only these from the other places. */
+#define REST_RIGHT (NO_LOOK || \
+	(NOT_SPECIAL(any_second, tables[any_second] >> 5 == 3 || HAS_ONE(any_second) || HAS_TWO(any_second, any_third)) && \
+	NOT_SPECIAL(any_third, tables[any_third] >> 5 > 1 || HAS_ONE(any_third))))
+#define DONE_BEFORE(i, x, right) (NO_LOOK || (uint32_t) (x) >= (i) || (right))
+#else
+#define PIXEL_TABLE ((bits == MOST_LOOP_BITS) + 2 * (width == PLACE_BITS))
+#define LOOK_RIGHT 1
+#define REST_RIGHT 1
+#define DONE_BEFORE(i, x, right) 1
+#endif
 /* Pixels with a single symbol, which are those from `first` on. This one becomes the
  * number `least`, and all of them have `width` bits. */
+/* Proof: z3; cases PIXEL_TABLE:4 */
 static void
 merge_pixels(uint8_t *tables, const uint16_t *own, uint32_t bits, uint32_t first, uint32_t least, uint32_t width)
 PROMISE(
-	needs(TABLE_BITS(bits) && width >= 1 && width <= 16 && object(tables, 5 << bits) && object(own, 2 << bits))
+	needs(bits == (PIXEL_TABLE & 1 ? MOST_LOOP_BITS : 8) && width == (PIXEL_TABLE >> 1 ? PLACE_BITS : 8))
+	needs(first == (PIXEL_TABLE >> 1 ? LITERALS + LENGTHS : 0) && least == PIXEL_TABLE >> 1 && object(tables, 5 << bits) && object(own, 2 << bits))
 	writes(bytes(tables, 5 << bits))
+	gives(LOOK_RIGHT)
 )
 {
 	const uint32_t count = 1u << bits;
 	uint8_t *const sizes = tables, *const values = tables + count;
 	for (uint32_t i = 0; i < count; i++)
-	LOOP(writes(i, bytes(tables, 5 << bits)) keeps(i <= count) lessens(count - i))
+	LOOP(
+		writes(i, bytes(tables, 5 << bits))
+		keeps(i <= count)
+		keeps(DONE_BEFORE(i, any_look, NOT_SPECIAL(any_look, HAS_ONE(any_look))))
+		keeps(DONE_BEFORE(i, any_second, NOT_SPECIAL(any_second, HAS_ONE(any_second))))
+		keeps(DONE_BEFORE(i, any_third, NOT_SPECIAL(any_third, HAS_ONE(any_third))))
+		lessens(count - i)
+	)
 	{
 		const uint32_t entry = own[i], size = entry & 15, symbol = entry >> 4, number = symbol - first + least;
 		const int special = size == TOO_LONG || symbol < first || number >> width;
@@ -111,9 +269,21 @@ PROMISE(
 	/* Put another one in front of those which have n already. These are in front of
 	 * the entry, so they are still the old ones. */
 	for (uint32_t n = 1; n < 3; n++)
-	LOOP(writes(n, bytes(tables, 5 << bits)) keeps(n >= 1 && n <= 3) lessens(3 - n))
+	LOOP(
+		writes(n, bytes(tables, 5 << bits))
+		keeps(n >= 1 && n <= 3)
+		keeps(LOOK_RIGHT)
+		keeps(REST_RIGHT)
+		lessens(3 - n)
+	)
 		for (uint32_t i = count; i--;)
-		LOOP(writes(i, bytes(tables, 5 << bits)) keeps(i <= count) lessens(i))
+		LOOP(
+			writes(i, bytes(tables, 5 << bits))
+			keeps(i <= count)
+			keeps(LOOK_RIGHT)
+			keeps(REST_RIGHT)
+			lessens(i)
+		)
 		{
 			const uint32_t entry = own[i], size = entry & 15, rest = i >> size, more = sizes[rest];
 			const uint32_t value = load32(values + 4 * rest), both = size + (more & 15);
@@ -125,15 +295,23 @@ PROMISE(
 }
 
 /* The first table for COLORS_AND_CACHE */
+/* Proof: z3; cases LOOKS */
 static void
-join_places(uint8_t *tables, const uint16_t *own, uint32_t bits)
+join_places(uint8_t *table, const uint16_t *own, uint32_t bits)
 PROMISE(
-	needs(COLOR_TABLE_BITS(bits) && object(tables, 4 << bits) && object(own, 2 << bits))
-	writes(bytes(tables, 4 << bits))
+	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << bits))
+	writes(bytes(table, 4 << bits))
+	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
 )
 {
 	for (uint32_t i = 0; i < 1u << bits; i++)
-	LOOP(writes(i, bytes(tables, 4 << bits)) keeps(i <= 1u << bits) lessens((1u << bits) - i))
+	LOOP(
+		writes(i, bytes(table, 4 << bits))
+		keeps(i <= 1u << bits)
+		keeps(RIGHT_BELOW(i, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
+		lessens((1u << bits) - i)
+	)
 	{
 		const uint32_t entry = own[i], size = entry & 15, symbol = entry >> 4, place = symbol - LITERALS - LENGTHS;
 		uint32_t all;
@@ -150,22 +328,31 @@ PROMISE(
 			if ((next & 15) != TOO_LONG && next >> 4 >= LITERALS + LENGTHS && both <= bits)
 				all = both | TWO_PLACES | (place & 2047) << FIRST_PLACE | second << SECOND_PLACE;
 		}
-		store32(tables + 4 * i, all);
+		store32(table + 4 * i, all);
 	}
 }
 
 /* Put a part of a color in front of those in the second table for COLORS_AND_CACHE, if
  * all of them fit. Nothing is there before the last one. */
+/* Proof: z3; cases LOOKS */
 static void
 join_others(uint8_t *table, const uint16_t *own, uint32_t bits, int shift, int last)
 PROMISE(
-	needs(COLOR_TABLE_BITS(bits) && shift >= 0 && shift <= 24 && object(table, 4 << bits) && object(own, 2 << bits))
+	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(COLOR_TABLE_BITS(bits) && (last ? shift == 24 : shift == 0 || shift == 16) && object(table, 4 << bits) && object(own, 2 << bits))
 	writes(bytes(table, 4 << bits))
+	gives(OTHER_JOINED(before))
 )
 {
 	/* The rest is in front of the entry, so it is still the old one. */
 	for (uint32_t i = 1u << bits; i--;)
-	LOOP(writes(i, bytes(table, 4 << bits)) keeps(i <= 1u << bits) lessens(i))
+	LOOP(
+		writes(i, bytes(table, 4 << bits))
+		keeps(i <= 1u << bits)
+		keeps(OTHER_KEPT(i))
+		keeps(RIGHT_FROM(i, PLACE_IN(PART_AT(shift)), OTHER_JOINED(entered)))
+		lessens(i)
+	)
 	{
 		const uint32_t entry = own[i], size = entry & 15, rest = last ? 0 : load32(table + 4 * (i >> size));
 		const uint32_t all = size + (rest >> 8 & 255);
@@ -175,15 +362,22 @@ PROMISE(
 }
 
 /* The third table for COLORS_AND_CACHE */
+/* Proof: z3; cases LOOKS:1 */
 static void
 join_distances(uint8_t *table, const uint16_t *own, const uint32_t *near)
 PROMISE(
 	needs(object(table, 4 << DISTANCE_BITS) && object(own, 2 << DISTANCE_BITS) && object(near, 512))
 	writes(bytes(table, 4 << DISTANCE_BITS))
+	gives(DISTANCES_BELOW(1u << DISTANCE_BITS))
 )
 {
 	for (uint32_t i = 0; i < 1 << DISTANCE_BITS; i++)
-	COUNTS(i, 1 << DISTANCE_BITS, bytes(table, 4 << DISTANCE_BITS))
+	LOOP(
+		writes(i, bytes(table, 4 << DISTANCE_BITS))
+		keeps(i <= 1 << DISTANCE_BITS)
+		keeps(DISTANCES_BELOW(i))
+		lessens((1 << DISTANCE_BITS) - i)
+	)
 	{
 		const uint32_t entry = own[i], size = entry & 15, base = distances[entry >> 4 & 63], more = base & 31;
 		uint32_t all = DISTANCE_LONG;
@@ -197,35 +391,128 @@ PROMISE(
 	}
 }
 
-/* Proof: unwind build_loop_tables.0:5 */
+/* All tables for WHOLE_COLORS. The entries say the same as one look-up after the other. */
+/* Proof: z3; cases LOOKS; unwind build_colors.0:5 */
+static void
+build_colors(uint8_t *tables, int bits, const PrefixCode codes[CODES])
+PROMISE(
+	needs(LOOK_BITS(MOST_LOOP_BITS))
+	needs(TABLE_BITS(bits) && object(tables, 20 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(tables, 20 << bits) ITS)
+	gives(WHOLE_RIGHT(GREEN))
+	gives(WHOLE_RIGHT(RED))
+	gives(WHOLE_RIGHT(BLUE))
+	gives(WHOLE_RIGHT(ALPHA))
+)
+{
+	uint16_t own[1 << MOST_LOOP_BITS];
+	for (int part = ALPHA; part >= GREEN; part--) {
+		build_first_table(own, bits, &codes[part]);
+		NOTE(part);
+		merge_parts(tables, own, part, bits);
+	}
+}
+
+/* The first table for COLORS_AND_CACHE. `own` has room for the table of a code. */
+/* Proof: z3; cases LOOKS */
+static void
+build_greens(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES])
+PROMISE(
+	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(table, 4 << bits), whole(own) ITS)
+	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
+)
+{
+	build_first_table(own, bits, &codes[GREEN]);
+	IS_FROM(GREEN);
+	join_places(table, own, bits);
+}
+
+/* The second one */
+/* Proof: z3; cases LOOKS */
+static void
+build_others(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES])
+PROMISE(
+	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(table, 4 << bits), whole(own) ITS)
+	gives(OTHERS_RIGHT(((const AnyWord *) (table + 4 * any_red))->v))
+)
+{
+	build_first_table(own, bits, &codes[ALPHA]);
+	NOTE(ALPHA);
+	join_others(table, own, bits, 24, 1);
+	build_first_table(own, bits, &codes[BLUE]);
+	NOTE(BLUE);
+	join_others(table, own, bits, 0, 0);
+	build_first_table(own, bits, &codes[RED]);
+	NOTE(RED);
+	join_others(table, own, bits, 16, 0);
+}
+
+/* The third one */
+/* Proof: z3; cases LOOKS:1 */
+static void
+build_distances(uint8_t *table, uint16_t *own, const PrefixCode codes[CODES], const uint32_t *near)
+PROMISE(
+	needs(object(table, 4 << DISTANCE_BITS) && object(own, 2 << MOST_LOOP_BITS) && object(near, 512))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(table, 4 << DISTANCE_BITS), whole(own) ITS)
+	gives(DISTANCES_BELOW(1u << DISTANCE_BITS))
+)
+{
+	build_first_table(own, DISTANCE_BITS, &codes[DISTANCE]);
+	IS_FROM(DISTANCE);
+	join_distances(table, own, near);
+}
+
+/* All tables for COLORS_AND_CACHE */
+/* Proof: z3 */
+static void
+build_places(uint8_t *tables, int bits, const PrefixCode codes[CODES], const uint32_t *near)
+PROMISE(
+	needs(COLOR_TABLE_BITS(bits) && object(tables, (8 << bits) + (4 << DISTANCE_BITS)))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && object(near, 512))
+	writes(bytes(tables, (8 << bits) + (4 << DISTANCE_BITS)))
+)
+{
+	uint16_t own[1 << MOST_LOOP_BITS];
+	build_greens(tables, own, bits, codes);
+	build_others(tables + (4u << bits), own, bits, codes);
+	build_distances(tables + (8u << bits), own, codes, near);
+}
+
+/* All tables if only the green part has a code for more than one symbol */
+/* Proof: z3; cases LOOKS */
+static void
+build_pixels(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES])
+PROMISE(
+	needs(LOOK_BITS(MOST_LOOP_BITS))
+	needs(TABLE_BITS(bits) && object(tables, 5 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	writes(bytes(tables, 5 << bits) ITS)
+)
+{
+	uint16_t own[1 << MOST_LOOP_BITS];
+	build_first_table(own, bits, &codes[GREEN]);
+	IS_FROM(GREEN);
+	if (style == ONLY_GREEN)
+		merge_pixels(tables, own, bits, 0, 0, 8);
+	else
+		merge_pixels(tables, own, bits, LITERALS + LENGTHS, 1, PLACE_BITS);
+}
+
 void
 build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near)
 {
-	uint16_t own[1 << MOST_LOOP_BITS];
-	if (style == WHOLE_COLORS) {
-		for (int part = ALPHA; part >= GREEN; part--) {
-			build_first_table(own, bits, &codes[part]);
-			merge_parts(tables, own, part, bits);
-		}
-		return;
-	}
-	build_first_table(own, bits, &codes[GREEN]);
-	if (style == ONLY_GREEN)
-		merge_pixels(tables, own, bits, 0, 0, 8);
-	else if (style == GREEN_AND_CACHE)
-		merge_pixels(tables, own, bits, LITERALS + LENGTHS, 1, PLACE_BITS);
-	else {
-		uint8_t *const others = tables + (4u << bits);
-		join_places(tables, own, bits);
-		build_first_table(own, bits, &codes[ALPHA]);
-		join_others(others, own, bits, 24, 1);
-		build_first_table(own, bits, &codes[BLUE]);
-		join_others(others, own, bits, 0, 0);
-		build_first_table(own, bits, &codes[RED]);
-		join_others(others, own, bits, 16, 0);
-		build_first_table(own, DISTANCE_BITS, &codes[DISTANCE]);
-		join_distances(tables + (8u << bits), own, near);
-	}
+	if (style == WHOLE_COLORS)
+		build_colors(tables, bits, codes);
+	else if (style == COLORS_AND_CACHE)
+		build_places(tables, bits, codes, near);
+	else
+		build_pixels(tables, style, bits, codes);
 }
 
 /* ---- Copies ---- */
