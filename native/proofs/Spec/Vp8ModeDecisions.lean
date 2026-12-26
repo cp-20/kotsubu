@@ -58,4 +58,69 @@ private def past : Buffer := ⟨1, 128, 2 ^ 62⟩
   let wrong := (2 * bitsAt data 0 (8 * pos) + 1) * 2 ^ (64 - 8 * pos)
   decide (fill data first = expected) && expected.value != wrong
 
+variable {data : File} {c : Coder} {b : Buffer}
+
+theorem load_byte {k y : Nat} (space : b.pos < data.size)
+    (shape : b.value = (2 * y + 1) * 2 ^ k)
+    (hk : k < 64) (lo : 32 ≤ k) (lt : b.value < 2 ^ 64) :
+    anotherByte data b = ⟨b.pos + 1, b.range,
+      b.value + (2 * bitsAt data (8 * b.pos) 8 + 1) * 2 ^ (k - 8) - 2 ^ k⟩ := by
+  obtain ⟨nz, zero, count⟩ := Fast.marker shape hk lt
+  simp [anotherByte, Nat.not_le.mpr space, zero.mpr lo, nz, count]
+
+theorem one_byte (g : c.good) (h : Records data c b) (inside : c.bit ≤ 8 * data.size) :
+    let next := anotherByte data b
+    Holds data c next ∧ b.pos ≤ next.pos ∧
+      (b.pos < next.pos ∨ next.pos = data.size ∨ c.bit + 24 ≤ 8 * next.pos) := by
+  rcases h with full | ⟨sz, r, d, pos, hd, atBit, short⟩
+  · obtain ⟨sz, lo, hi, r, w⟩ := full
+    by_cases space : b.pos < data.size
+    case neg =>
+      rw [show anotherByte data b = b by simp [anotherByte, Nat.le_of_not_lt space]]
+      exact ⟨⟨sz, lo, hi, r, w⟩, Nat.le_refl _, Or.inr (Or.inl (by omega))⟩
+    have lt : b.value < 2 ^ 64 := w ▸ Fast.word_lt data g (by omega)
+    have shape := w
+    unfold word at shape
+    by_cases many : c.bit + 24 ≤ 8 * b.pos
+    · have nz : b.value % 2 ^ 32 ≠ 0 := by
+        intro zero
+        have := (Fast.marker shape (by omega) lt).2.1.mp zero
+        omega
+      rw [show anotherByte data b = b by simp [anotherByte, nz]]
+      exact ⟨⟨sz, lo, hi, r, w⟩, Nat.le_refl _, Or.inr (Or.inr many)⟩
+    rw [load_byte space shape (by omega) (by omega) lt]
+    refine ⟨⟨space, by dsimp; omega, by dsimp; omega, r, ?_⟩, Nat.le_succ _, Or.inl (Nat.lt_succ_self _)⟩
+    have eq := filled data c (8 * b.pos - c.bit) 8 (by omega)
+    rw [show c.bit + (8 * b.pos - c.bit) = 8 * b.pos by omega,
+      show 8 * b.pos - c.bit + 8 = 8 * (b.pos + 1) - c.bit by omega, ← w] at eq
+    dsimp
+    rw [eq, Nat.add_sub_cancel]
+  · have space : b.pos < data.size := by omega
+    rw [load_byte space short.2.2 (by omega) (by omega) (Fast.short_lt g hd short.2.2)]
+    refine ⟨⟨space, by dsimp; omega, by dsimp; omega, r, ?_⟩, Nat.le_succ _, Or.inl (Nat.lt_succ_self _)⟩
+    have eq := filled_short data c d 8 b.value short hd (by decide)
+    rw [show c.bit - d = 8 * b.pos by omega, show 8 - d = 8 * (b.pos + 1) - c.bit by omega] at eq
+    dsimp
+    rw [eq, Nat.add_sub_cancel]
+
+/-- Starting with the marker is eight bits short. One byte already
+    restores it, and four bytes leave space for four decisions. -/
+theorem loaded (g : c.good) (h : Records data c b) (inside : c.bit ≤ 8 * data.size) :
+    let full := fill data b
+    Holds data c full ∧ (full.pos = data.size ∨ c.bit + 24 ≤ 8 * full.pos) := by
+  unfold fill
+  split
+  next space =>
+    rcases h with full | ⟨_, r, _, _, hd, atBit, short⟩
+    · obtain ⟨holds, left, _⟩ := Fast.more g full space
+      exact ⟨holds, Or.inr left⟩
+    · obtain ⟨holds, left, _⟩ := Fast.restore g r atBit hd short space
+      exact ⟨holds, Or.inr left⟩
+  next few =>
+    obtain ⟨a, _, first⟩ := one_byte g h inside
+    obtain ⟨s, l, second⟩ := one_byte g (Or.inl a) inside
+    obtain ⟨t, m, third⟩ := one_byte g (Or.inl s) inside
+    have := t.1
+    exact ⟨t, by omega⟩
+
 end Kotsubu.Spec.Vp8.Places.Availability

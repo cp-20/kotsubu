@@ -51,7 +51,7 @@ theorem word_lt {c : Coder} (data : File) {n : Nat} (g : c.good) (hn : n ≤ 55)
   obtain ⟨_, _, _⟩ := g
   omega
 
-theorem short_lt {c : Coder} {d w : Nat} (g : c.good) (hd : d ≤ 4)
+theorem short_lt {c : Coder} {d w : Nat} (g : c.good) (hd : d ≤ 8)
     (shape : w = (2 * (c.value / 2 ^ d) + 1) * 2 ^ (55 + d)) : w < 2 ^ 64 := by
   have vs : c.value / 2 ^ d < 2 ^ (8 - d) := by
     apply (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos d)).mpr
@@ -96,7 +96,7 @@ theorem more (g : c.good) (h : Holds data c b) (room : b.pos + 4 ≤ data.size) 
     rw [eq, Nat.add_sub_cancel]
 
 theorem restore {d : Nat} (g : c.good) (r : b.range = c.range) (atBit : c.bit = 8 * b.pos + d)
-    (hd : d ≤ 4) (short : Short data c d b.value) (room : b.pos + 4 ≤ data.size) :
+    (hd : d ≤ 8) (short : Short data c d b.value) (room : b.pos + 4 ≤ data.size) :
     Holds data c (moreBits data b) ∧ c.bit + 24 ≤ 8 * (moreBits data b).pos ∧
     b.pos ≤ (moreBits data b).pos ∧ (moreBits data b).pos ≤ b.pos + 4 := by
   rw [load data b short.2.2 (by omega) (by omega) (short_lt g hd short.2.2)]
