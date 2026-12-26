@@ -115,16 +115,18 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 		return;
 	}
 	/* The limits for memory in Rules.lean rely on this. */
-	if (f->column_pairs > 3 * (w / out_w) + 4 || f->row_pairs > 3 * (h / out_h) + 4)
-		fail("%s: %d pairs of columns and %d of rows", name, f->column_pairs, f->row_pairs);
-	/* Rows arrive in groups, with nothing behind the last one. The same row can arrive many
+	const int columns_most = f->strips ? f->strips->column_pairs : f->column_pairs, rows_most = f->strips ? f->strips->row_pairs : 0;
+	if (columns_most > 3 * (w / out_w) + 4 || rows_most > 3 * (h / out_h) + 4)
+		fail("%s: %d pairs of columns and %d of rows", name, columns_most, rows_most);
+	/* Rows arrive in groups of any size, with nothing behind the last one. The same row can arrive many
 	 * times at once. */
+	const int most = some(3) ? 9 : 60;
 	for (int y = 0, n; y < h; y += n) {
 		int same = 1;
 		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
 			same++;
 		const int again = same > 1 ? some(4) : !some(4);
-		n = again ? 1 + some(same) : smaller(1 + some(9), h - y);
+		n = again ? 1 + some(same) : smaller(1 + some(most), h - y);
 		const int stride = again ? 0 : w + (some(3) ? 0 : some(9));
 		uint32_t *const rows = malloc(4 * (stride * (n - 1) + w));
 		for (int i = 0; i < n; i++)

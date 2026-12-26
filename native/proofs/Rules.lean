@@ -237,20 +237,28 @@ def frame (outW outH : α) : α := 4 * (outW * outH)
 /-- resize_new() for a still picture. A new column or row has at most three pairs of
     weights for each old one that it covers, and four more. -/
 def resizer (w h outW outH : α) : List (Blocks α) :=
-  [⟨1, 300⟩,                                                -- the Filter
-   ⟨1, 4 * (outW + 3)⟩,                                     -- line
+  [⟨2, 300⟩,                                                -- the Filter and the Strips
+   ⟨1, 4 * (outW + 15)⟩,                                    -- line
    ⟨1, 8 * ((outW + 3) * (3 * (w / outW) + 4))⟩,            -- columns
    ⟨1, 8 * ((outH + 3) * (3 * (h / outH) + 4))⟩,            -- rows
-   ⟨1, 8 * (w + 5)⟩,                                        -- wide, or sums, or held
-   ⟨1, 40 * ((outW + 3) * (3 * (h / outH) + 4))⟩]           -- kept
+   ⟨1, 16 * ((outW + 15) * (3 * (h / outH) + 16))⟩,         -- values: up to 512 bytes for a group
+   ⟨1, (outW + 15) * (3 * (h / outH) + 16) / 4⟩,            -- begin
+   ⟨1, outW + 15⟩,                                          -- strip
+   ⟨1, 12 * (h / outH) + 18⟩,                               -- partial
+   ⟨1, 24 * (h / outH) + 128⟩,                              -- lanes
+   ⟨1, 4 * w⟩,                                              -- last
+   ⟨1, 16 * w⟩,                                             -- held
+   ⟨1, w + 15⟩,                                             -- differ
+   ⟨1, 12 * (w + 3)⟩,                                       -- packed
+   ⟨1, 32 * (w + 3)⟩]                                       -- wide, or sums
 
 /-- resize_new() and shrink_new() for animations. They take the average of areas. -/
 def areas (w h outW outH : α) : List (Blocks α) :=
   [⟨1, 300⟩,                                                -- the Filter or Shrink
-   ⟨1, 4 * (outW + 3)⟩,                                     -- line
+   ⟨1, 4 * (outW + 15)⟩,                                    -- line
    ⟨1, 8 * ((outW + 3) * (w / outW + 2))⟩,                  -- columns
    ⟨1, 8 * ((outH + 3) * (h / outH + 2))⟩,                  -- rows
-   ⟨1, 8 * (w + 8)⟩]                                        -- sums
+   ⟨1, 8 * (w + 2 * (w / outW) + 8)⟩]                       -- sums
 
 /- ---- Reading ---- -/
 

@@ -45,6 +45,9 @@ areas_weight(const Areas *a, int i, int j, int sum)
 {
 	/* A source sample has the length dst. */
 	const int start = j * a->dst - i * a->src, end = start + a->dst;
+	/* Nearly all samples are complete, and a division takes long. */
+	if (!a->points && start >= 0 && end <= a->src)
+		return between(0, a->whole, a->most - sum);
 	const int from = start > 0 ? start : 0, to = end < a->src ? end : a->src;
 	if (from >= to)
 		return 0;
@@ -109,6 +112,24 @@ PROMISE(
 	return pairs;
 }
 
+/* The number of pairs for new sample i. Of the samples below a whole area, only the first one and the last
+ * one can have no weight. */
+static int
+count_pairs(const Areas *a, int i)
+PROMISE(
+	needs(object(a, sizeof(*a)) && AREAS(*a) && i >= 0 && i < a->dst)
+	writes()
+	gives(returned >= 0 && returned <= MOST_PAIRS)
+)
+{
+	if (a->points)
+		return area_pairs(a, i, NULL, 0);
+	const Window window = areas_window(a, i);
+	const int first = window.start + !areas_weight(a, i, window.start, 0);
+	const int end = window.end - (window.end > first && !areas_weight(a, i, window.end - 1, 0));
+	return (end - first + 1) / 2;
+}
+
 int
 areas_table(const Areas *a, Pair **out)
 {
@@ -120,7 +141,7 @@ areas_table(const Areas *a, Pair **out)
 		lessens(a->dst - i)
 	)
 	{
-		const int n = area_pairs(a, i, NULL, 0);
+		const int n = count_pairs(a, i);
 		if (n > most)
 			most = n;
 	}

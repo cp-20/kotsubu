@@ -18,8 +18,7 @@ enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
 /* and what it changes in the resizer from then on */
 #define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
 	when && (f) != NULL && (f)->line != NULL: whole((f)->line); when && (f) != NULL && (f)->held != NULL: whole((f)->held); \
-	when && (f) != NULL && (f)->sums != NULL: whole((f)->sums); when && (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
-	when && (f) != NULL && (f)->kept != NULL: whole((f)->kept)
+	when && (f) != NULL && (f)->sums != NULL: whole((f)->sums); when && (f) != NULL && (f)->strips != NULL: STRIPS_NUMBERS((f)->strips)
 
 /* What the picture has from the first scan on: a frame, or planes instead of it */
 #define JPEG_RESULT(needs, img, when) \

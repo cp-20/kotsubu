@@ -1011,6 +1011,7 @@ lossy_placed(const vec *blocks, uint8_t *plane, int place, int apart, int stride
 #elif defined(RESIZE)
 #include "../areas.c"
 #include "../lanczos.c"
+#include "../strips.c"
 #include "../resize.c"
 
 PROVE void
@@ -1041,6 +1042,13 @@ resize_add_clear_again(const uint8_t *rows, const int16_t *weight, int16_t *sums
 	add_clear_again(rows, &at, weight, sums, w, start, again);
 }
 
+/* Add up to n rows with small weights. Returns whether all pixels are opaque. */
+PROVE int
+resize_dots(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int n, int16_t *sums, int w, int start)
+{
+	return (n > 6 ? dot_rows_8 : n > 4 ? dot_rows_6 : n > 2 ? dot_rows_4 : dot_rows_2)(rows, stride, count, weights, sums, w, start);
+}
+
 PROVE int
 resize_kind(const uint8_t *row, int w)
 {
@@ -1048,9 +1056,16 @@ resize_kind(const uint8_t *row, int w)
 }
 
 PROVE int
-resize_same(const uint8_t *last, size_t step, int w)
+resize_same(const uint8_t *last, size_t step, int w, int *where)
 {
-	return same_row(last, step, w);
+	return same_behind(last, step, w, where);
+}
+
+/* Which of n rows differ from the one above */
+PROVE void
+resize_differ(const uint8_t *above, const uint8_t *rows, size_t stride, int n, int w, uint64_t *differ)
+{
+	compare_rows(above, rows, stride, n, w, differ);
 }
 
 /* total and sum are those of the weights of rows and columns. points: a new pixel
@@ -1071,24 +1086,44 @@ resize_widen(const uint8_t *row, int16_t *out, int w, int alpha)
 	widen(row, out, w, alpha);
 }
 
-PROVE void
-resize_columns(const int16_t *wide, int blocks, Pair *pairs, int each, int16_t *out, int n, int alpha, int bits, int one)
+/* Pairs of pixels from four rows. look: also return whether all of them are opaque. */
+PROVE int
+resize_pack(const uint8_t *rows, const uint32_t *at, int pairs, int w, uint8_t *out, int look)
 {
-	const Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .block = { .bits = bits, .one = one } };
-	lanczos_columns(&f, wide, out);
+	if (look)
+		return pack_if_opaque(rows, at, pairs, w, out);
+	pack_opaque(rows, at, pairs, w, out);
+	return 1;
 }
 
-/* A new row, with the sums of the previous one already in kept.
- * A row of blocks may be on either side of the last one. */
+/* A strip of four packed rows, which begin with this sample */
 PROVE void
-resize_reuse(const uint8_t *rows, const uint8_t *row, int blocks, Pair *pairs, int each, int16_t *kept, int n, int alpha,
-	int blocked, int16_t *wide, int step, int previous)
+resize_packed(const uint8_t *packed, uint32_t size, const Pair *table, int first, int each, int n, int16_t *out, int alpha)
 {
-	Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .row_pairs = 1,
-		.kept = kept, .block = { .w = blocked ? 2 : 1, .bits = blocked, .one = LANCZOS_ONE } };
-	if (!blocked)
-		widen(row, wide, blocks, alpha);
-	reduce_line(&f, blocked ? (const int16_t *) row : wide, previous, rows, step);
+	(alpha ? packed_clear_strip : packed_strip)(packed, size, table, first, each, n, out);
+}
+
+/* A strip of four rows with 16 bits */
+PROVE void
+resize_wide(const int16_t *wide, const uint32_t *at, uint32_t size, const Pair *table, int first, int each, int n, int16_t *out, int alpha, int one)
+{
+	if (alpha)
+		wide_clear_strip(wide, at, size, table, first, each, n, out, one);
+	else
+		wide_strip(wide, at, size, table, first, each, n, out);
+}
+
+/* A strip of a new row from groups of four lines, or from one line of a group */
+PROVE void
+resize_sum(const int16_t *values, const int16_t *lanes, int groups, uint8_t *line, int alpha)
+{
+	(alpha ? sum_clear : sum_opaque)(values, lanes, groups, line);
+}
+
+PROVE void
+resize_copy(const int16_t *values, int lane, uint8_t *line, int alpha)
+{
+	(alpha ? copy_clear : copy_opaque)(values, lane, line);
 }
 
 /* Pairs of blocks of n pixels in a row, or in two */
@@ -1096,13 +1131,6 @@ PROVE void
 resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
 {
 	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits);
-}
-
-PROVE void
-resize_down(const int16_t *rows, const Pair *pairs, int each, uint8_t *line, int n, int alpha)
-{
-	const Filter f = { .line = line, .row_pairs = each, .out_w = n, .alpha = alpha };
-	lanczos_rows(&f, rows, pairs);
 }
 
 /* Put the pixels from `start` to `end` of row y of a new picture into their

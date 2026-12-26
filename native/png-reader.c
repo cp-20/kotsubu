@@ -2181,7 +2181,7 @@ PROMISE(
  * both cases one after the other. */
 #if !defined(RESIZES) || RESIZES
 #define RESIZER_CHANGES(f, frame) whole(frame), bytes(&(f)->fed, offsetof(Filter, update) - offsetof(Filter, fed)), (f)->changed; \
-	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); IF_ANY((f)->wide); IF_ANY((f)->kept)
+	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->strips != NULL: STRIPS_NUMBERS((f)->strips)
 #else
 #define RESIZER_CHANGES(f, frame)
 #endif

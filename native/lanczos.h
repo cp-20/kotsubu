@@ -30,6 +30,11 @@ typedef struct {
 #define PLACED(table, all, from, size) \
 	(any_entry >= (all) || (uint32_t) (table)[any_entry].offset <= ((from) - 1) * (size))
 
+/* Rows of a picture with nothing behind the last one */
+#define SOURCE_ROWS(rows, stride, count, w) ((count) >= 0 && (count) <= MOST_SAMPLES && (stride) <= 1 << 16 && \
+	((count) == 0 || (BEFORE_LAST(stride, count) <= 1 << 29 && object(rows, BEFORE_LAST(stride, count) + 4 * (w)))))
+#define BEFORE_LAST(stride, count) ((count) <= 1 ? 0 : PRODUCT((count) - 1, stride))
+
 typedef struct {
 	int from, to;              /* numbers of samples in the source and the result */
 	int one;                   /* the sum of the weights of a new sample */

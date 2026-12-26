@@ -104,6 +104,10 @@ theorem expand (a b k : Nat) : (a + 3) * (3 * b + k) = 3 * (a * b) + k * a + 9 *
   rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a k]
   omega
 
+theorem expand_strips (a b k : Nat) : (a + 15) * (3 * b + k) = 3 * (a * b) + k * a + 45 * b + 15 * k := by
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a k]
+  omega
+
 /-- New pixels times the source rows below each of them -/
 theorem rows_below (a : Accepted n w h outW outH pixels most) : outW * (h / outH) ≤ w + max w h / outH := by
   have pos := a.outHeight.1
@@ -118,7 +122,7 @@ theorem rows_below (a : Accepted n w h outW outH pixels most) : outW * (h / outH
 
 /-- What the tables need if there are at most k old samples for each new one -/
 theorem tables_most (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ k) (y : h / outH ≤ k)
-    (z : max w h / outH ≤ k) : cost (resizer w h outW outH) ≤ 3310832 + 624 * k := by
+    (z : max w h / outH ≤ k) : cost (resizer w h outW outH) ≤ 4025900 + 960 * k := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
@@ -126,13 +130,14 @@ theorem tables_most (a : Accepted n w h outW outH pixels most) (x : w / outW ≤
   have := Nat.mul_div_le w outW
   have := Nat.mul_div_le h outH
   have := rows_below a
-  simp only [resizer, cost_cons, cost_nil, literal, expand]
+  simp only [resizer, cost_cons, cost_nil, literal, expand_strips]
+  simp only [expand]
   omega
 
 /-- A strong reduction needs larger tables, but its result is small. -/
 theorem resizer_most (a : Accepted n w h outW outH pixels most) :
-    cost (resizer w h outW outH) ≤ 8422640 ∧
-    cost (resizer w h outW outH) + frame outW outH ≤ max (4 * most + 3949808) 8652016 := by
+    cost (resizer w h outW outH) ≤ 11890220 ∧
+    cost (resizer w h outW outH) + frame outW outH ≤ max (4 * most + 4271660) 12906036 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
@@ -142,19 +147,19 @@ theorem resizer_most (a : Accepted n w h outW outH pixels most) :
     (Nat.le_trans (Nat.div_le_self ..) (by omega)) (Nat.le_trans (Nat.div_le_self ..) (by omega))
   refine ⟨all, ?_⟩
   simp only [frame, literal]
-  by_cases large : 8 ≤ outW ∧ 8 ≤ outH
-  · have := tables_most (k := 1024) a (Nat.le_trans (Nat.div_le_div_left large.1 (by decide)) (by omega))
+  by_cases large : 32 ≤ outW ∧ 32 ≤ outH
+  · have := tables_most (k := 256) a (Nat.le_trans (Nat.div_le_div_left large.1 (by decide)) (by omega))
       (Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega))
       (Nat.le_trans (Nat.div_le_div_left large.2 (by decide)) (by omega))
     omega
-  · have small : outW * outH ≤ 7 * 8192 := by
-      rcases Nat.lt_or_ge outW 8 with less | _
+  · have small : outW * outH ≤ 31 * 8192 := by
+      rcases Nat.lt_or_ge outW 32 with less | _
       · exact Nat.mul_le_mul (by omega) (by omega)
       · rw [Nat.mul_comm]
         exact Nat.mul_le_mul (by omega) (by omega)
     omega
 
-theorem areas_most (a : Accepted n w h outW outH pixels most) : cost (areas w h outW outH) ≤ 885408 := by
+theorem areas_most (a : Accepted n w h outW outH pixels most) : cost (areas w h outW outH) ≤ 1016720 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
@@ -171,7 +176,7 @@ theorem areas_most (a : Accepted n w h outW outH pixels most) : cost (areas w h 
 
 /-- The tables are smaller if the result isn't. -/
 theorem areas_or_half (a : Accepted n w h outW outH pixels most) :
-    cost (areas w h outW outH) ≤ 492240 ∨ 2 * (outW * outH) ≤ w * h := by
+    cost (areas w h outW outH) ≤ 492368 ∨ 2 * (outW * outH) ≤ w * h := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have ⟨_, _⟩ := a.outWidth
@@ -354,8 +359,8 @@ theorem interlaced_png_good (a : Accepted n w h outW outH mostPixels mostResult)
 /-- The tables are only large for a small result. -/
 theorem jpeg_sizes (a : Accepted n w h outW outH pixels mostResult) :
     cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + cost (planeTables w h outW outH) ≤
-      34860000 ∧
-    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 52000000 := by
+      35620000 ∧
+    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 52150000 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
@@ -393,8 +398,8 @@ theorem jpeg_sizes (a : Accepted n w h outW outH pixels mostResult) :
 /-- The same if the source is small -/
 theorem small_jpeg_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
     cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + cost (planeTables w h outW outH) ≤
-      30100000 ∧
-    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 40000000 := by
+      33300000 ∧
+    cost (resizer w h outW outH) + max (frame outW outH) (planes outW outH) + frame outW outH ≤ 41300000 := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := a.outWidth
@@ -485,7 +490,8 @@ theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
   have down (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : h / outH ≤ h / k := Nat.div_le_div_left ‹_› ‹_›
   have most (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : max w h / outH ≤ max w h / k := Nat.div_le_div_left ‹_› ‹_›
   simp only [limits_are] at result
-  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand, rows, lower outH, wider outW, blocks]
+  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand_strips, rows, lower outH, wider outW, blocks]
+  simp only [expand]
   rcases Nat.lt_or_ge outW 8 with thin | wide <;> rcases Nat.lt_or_ge outH 8 with flat | high
   · have := Nat.mul_le_mul (show outW ≤ 7 by omega) (show outH ≤ 7 by omega)
     have := across 1 (by decide) (by omega)

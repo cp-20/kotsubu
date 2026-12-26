@@ -3550,6 +3550,23 @@ const firstSums = (m, count, start) => start ? Array(count).fill(BitVecVal(TOP, 
 /** Part of the sum for a channel, which gets multiplied by alpha */
 const weightedChannel = (row, i, weight) => new Real([[Fraction.of(weight, 255), whole(row[i | 3]).mul(i % 4 === 3 ? 255 : whole(row[i]))]]);
 
+// Up to eight rows times weights with seven bits, and whether all of their pixels are opaque. Some of the rows can be missing.
+proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]]), function* resize_dots(execute, n, count, start) {
+    for (const w of n === 2 ? [0, 4, 8] : [4]) {
+        const stride = 4 * w + 4, prepare = m => {
+            m.rows = many(count, k => samples(m, `x${k}_`, IN + stride * k, 4 * w));
+            m.weights = many(8, k => k < count ? ZeroExt(9, m.unknown(`w${k}`, 7)) : BitVecVal(0, 16));
+            m.write(ABOVE, m.weights, 16);
+            m.sums = firstSums(m, 4 * w, start);
+            return [IN, stride, count, ABOVE, n, OUT, w, start];
+        };
+        for (const m of execute(prepare)) {
+            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield [result, m.sums[i].add(Sum(m.rows.map((row, k) => m.weights[k].mul(ZeroExt(8, row[i])))))];
+            yield [m.returned, oneIf(And(m.rows.flatMap(row => every(row, 3, 4).map(a => a.eq(255)))))];
+        }
+    }
+});
+
 // A row with colors times alpha, and alpha itself times 255, all divided by 255. One weight at a time. The errors are why the
 // weights have a sum of 254 at most: with 254 rows, sums are up to 254 * 256.5 < 65536.
 proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear(execute, least, start) {
@@ -3604,13 +3621,42 @@ proof("RESIZE", [[]], function* resize_kind(execute) {
 
 // Whether all pixels of two rows are the same
 proof("RESIZE", [[]], function* resize_same(execute) {
-    for (const w of [0, 1, 3, 16, 18, 32, 33]) {
+    // It looks first where the last rows differed.
+    for (const [w, where] of [[1, 0], [3, 7], [16, 0], [18, 1], [18, -5], [32, 9999], [33, 4]]) {
         const prepare = m => {
+            m.write(LAST, [where], 32);
+            m.scratch(LAST, 4);
             m.last = samples(m, "last", IN, w, 32);
             m.row = samples(m, "x", IN + 4 * w + 8, w, 32);
-            return [IN, 4 * w + 8, w];
+            return [IN, 4 * w + 8, w, LAST];
         };
         for (const m of execute(prepare)) yield [m.returned, oneIf(And(zip(m.row, m.last).map(([a, b]) => a.eq(b))))];
+    }
+});
+
+// Which rows differ from the one above, for each 16 pixels. A row can count as different if it isn't, and what was known about
+// the rows before moves down.
+proof("RESIZE", [[1, 16, ""], [2, 7, ""], [3, 18, ""], [4, 16, "all"], [16, 16, ""], [16, 3, ""]], function* resize_differ(execute, n, w, last) {
+    const stride = 4 * w + 12, chunks = Math.ceil(w / 16);
+    const prepare = m => {
+        m.rows = [samples(m, "above", ABOVE, w, 32), ...many(n, k => samples(m, `row${k}_`, IN + stride * k, w, 32))];
+        // Each has two words, the lower one first. All bits of the higher one mean that the last rows were new.
+        m.before = many(2 * chunks, i => last && i % 2 ? word(-1) : m.unknown(`before${i}`, 32));
+        m.write(OUT, m.before, 32);
+        if (!last) m.assumed = every(m.before, 1, 2).map(x => x.ge(0));
+        return [ABOVE, IN, stride, n, w, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const words = m.read(OUT, 2 * chunks, 32);
+        for (let i = 0; i < chunks; i++) {
+            const [low, high] = words.slice(2 * i, 2 * i + 2), [lower, higher] = m.before.slice(2 * i, 2 * i + 2);
+            yield [low, Extract(31 + n, n, Concat(higher, lower))];
+            yield [Extract(31 - n, 0, high), Extract(31, n, higher)];
+            for (let k = 0; k < n; k++) {
+                const same = And(range(16 * i, Math.min(w, 16 * i + 16)).map(x => m.rows[k][x].eq(m.rows[k + 1][x])));
+                yield Or(same, Extract(32 - n + k, 32 - n + k, high).eq(1));
+            }
+        }
     }
 });
 
@@ -3621,13 +3667,13 @@ const padded = n => Math.ceil(n / 4) * 4;
 export const inPairs = i => i - i % 8 + i % 4 * 2 + Math.floor(i / 4) % 2;
 
 /** A table of weights at ABOVE. Each of n new pixels takes them in another order, for other pixels of the source, which have 8
- * bytes. Returns the weights and the numbers of these pixels for each new one. */
-function pairsOf(m, each, n, negative) {
+ * bytes. Or all pairs of a new pixel follow the first one, if they are ordered. Returns the weights and the numbers of these pixels for each new one. */
+function pairsOf(m, each, n, negative, ordered = false) {
     const weights = many(2 * each, i => m.unknown(`w${i}`, negative ? 16 : 15)), all = pairs(range(0, each), [0, 1]);
     const stored = negative ? weights : weights.map(x => ZeroExt(1, x));
     m.weights = weights.map(negative ? signed : whole);
     return many(n, x => {
-        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (3 * x + 2 * i) % (2 * each + 5) + k);
+        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (ordered ? 3 * x % 6 + 2 * i : (3 * x + 2 * i) % (2 * each + 5)) + k);
         for (let i = 0; i < each; i++) {
             const at = ABOVE + 8 * (x * each + i);
             m.write(at, [8 * places[2 * i]], 32);
@@ -3650,10 +3696,11 @@ const namedValues = (name, values) => Object.fromEntries(values.map((value, i) =
 proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat()),
     relies("resize.c", "COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
+    relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
     function* resize_finish(execute, clear, each, points) {
         for (const n of points ? [4] : [0, 4, 7]) {
             const prepare = m => {
-                m.table = pairsOf(m, each, padded(n), false).slice(0, n);
+                m.table = pairsOf(m, each, padded(n), false, !clear && !points).slice(0, n);
                 m.scratch(OUT + 4 * n, 4 * upTo(n, 4));
                 m.sums = many(4 * (2 * each + 6), i => m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
@@ -3754,115 +3801,133 @@ function lanczosWeights(m, count, one = LANCZOS_ONE) {
 }
 RELIES.push(["lanczosWeights", ...relies("test/weights.c", "if (all > 1.6 * one + pairs)")]);
 
-// Sums of columns, for rows of blocks with these sides, or of pixels. The results have 6 more bits than colors, or a quarter of
-// the products with alpha. All pairs of a new pixel follow the first one.
-proof("RESIZE", pairs([0, 1], [...range(1, 17).map(each => [each, 1, 1]), [1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7]]).map(x => x.flat()),
-    function* resize_columns(execute, alpha, each, w, h) {
-        const { bits, one } = blockOf(w, h), shift = alpha ? 16 : bits ? 15 : 8;
-        const largest = alpha ? Math.floor(65025 * w * h / (1 << bits)) + h : bits ? 255 * w * h << 7 - bits : 255;
-        for (const n of w === 1 ? [0, 2, 3] : [2]) {
-            const prepare = m => {
-                const blocks = 2 * each + 5, weights = many(2 * each, i => m.unknown(`w${i}`, 16));
-                m.weights = weights.map(signed);
-                m.table = many(padded(n), x => {
-                    const order = many(2 * each, k => (k + x) % (2 * each)), start = 2 * x % 6;
-                    for (let i = 0; i < each; i++) {
-                        const at = ABOVE + 8 * (x * each + i);
-                        m.write(at, [i ? 9999 : start], 32);
-                        m.write(at + 4, order.slice(2 * i, 2 * i + 2).map(k => weights[k]), 16);
-                    }
-                    return order.map((k, i) => [m.weights[k], start + i]);
-                }).slice(0, n);
-                m.scratch(OUT + 8 * n, 8 * (n % 2));
-                m.pixels = many(4 * (blocks + 1), i => alpha ? m.unknown(`x${i}`, 16) : ZeroExt(1, m.unknown(`x${i}`, 15)));
-                for (const [i, x] of m.pixels.entries()) m.write(IN + 2 * inPairs(i), [alpha ? x.xor(TOP) : x], 16);
-                m.most = lanczosWeights(m, 2 * each, one);
-                m.assumed.push(...m.pixels.map(x => ULE(x, largest)));
+/** Where the number for a channel of new pixel x is in a group with four lines: first all channels of a pixel for all lines */
+const inGroup = (alpha, x, c, line) => 4 * ((alpha ? 4 : 3) * x + c) + line;
+const GROUP = alpha => alpha ? 256 : 192;
+
+/** A table of weights at ABOVE. All pairs of a new pixel follow the first one, which begins with an even sample. */
+function pairsInOrder(m, each, n, one) {
+    const weights = many(2 * each, i => m.unknown(`w${i}`, 16));
+    m.weights = weights.map(signed);
+    m.table = many(n + n % 2, x => {
+        const order = many(2 * each, k => (k + x) % (2 * each)), start = 2 * x % 6;
+        for (let i = 0; i < each; i++) {
+            const at = ABOVE + 8 * (x * each + i);
+            m.write(at, [i ? 9999 : FIRST + start], 32);
+            m.write(at + 4, order.slice(2 * i, 2 * i + 2).map(k => weights[k]), 16);
+        }
+        return order.map((k, i) => [m.weights[k], start + i]);
+    }).slice(0, n);
+    m.most = lanczosWeights(m, 2 * each, one);
+}
+const FIRST = 100; // the first sample that a strip needs
+const ORDERED = [relies("test/weights.c", "if (start < previous || start % 2 || start > from + from % 2 - 2 * pairs)"),
+    relies("test/weights.c", "if ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k)")];
+
+/** The numbers of all lines for a strip in the group at OUT. Nobody looks at those behind the last column. */
+function* groupOf(m, n, alpha, value) {
+    for (let x = 0; x < n; x++) for (const c of range(0, alpha ? 4 : 3)) for (let line = 0; line < 4; line++) yield [m.read(OUT + 2 * inGroup(alpha, x, c, line), 1, 16)[0], value(x, c, line)];
+}
+const unusedColumn = (m, n, alpha) => { if (n % 2) m.scratch(OUT + 2 * inGroup(alpha, n, 0, 0), 8 * (alpha ? 4 : 3)); };
+
+// The colors of two pixels at a time from four rows, some of which can be the same: both blues of the first row, of the second
+// one and so on, then the greens, and then the reds. Behind the last pixel, this is something else.
+proof("RESIZE", pairs([0, 1], [[1, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 8]]).map(x => x.flat()), function* resize_pack(execute, look, count, w) {
+    const rows = [0, 1, 2, 2], prepare = m => {
+        m.rows = many(3, k => samples(m, `x${k}_`, IN + 64 * k, 4 * w));
+        m.write(ABOVE, rows.map(k => 64 * k), 32);
+        m.scratch(OUT, 48 * Math.ceil(count / 2));
+        return [IN, ABOVE, count, w, OUT, look];
+    };
+    for (const m of execute(prepare)) {
+        for (let x = 0; x < Math.min(w, 2 * count); x++) for (let c = 0; c < 3; c++) for (let line = 0; line < 4; line++)
+            yield [m.read(OUT + 24 * (x >> 1) + 8 * c + 2 * line + x % 2, 1)[0], m.rows[rows[line]][4 * x + c]];
+        const seen = Math.min(w, 4 * Math.ceil(count / 2));
+        yield [m.returned, look ? oneIf(And(m.rows.flatMap(row => range(0, seen).map(x => row[4 * x + 3].eq(255))))) : 1];
+    }
+});
+
+// Sums of the columns of a strip for four lines at once. The results have 6 more bits than colors. In a picture with alpha they
+// are a quarter of the products with that, which is 255 here.
+proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 7, 13, 14]).flatMap(([alpha, each]) => (each === 1 ? [1, 2, 4] : [2]).map(n => [alpha, each, n])), ...ORDERED,
+    function* resize_packed(execute, alpha, each, n) {
+        const samplesOf = 2 * each + 4, prepare = m => {
+            m.packed = samples(m, "x", IN, 12 * samplesOf);
+            pairsInOrder(m, each, n, LANCZOS_ONE);
+            unusedColumn(m, n, alpha);
+            return [IN, 12 * samplesOf, ABOVE, FIRST, each, n, OUT, alpha];
+        };
+        for (const m of execute(prepare)) {
+            // No sum is larger than this, so 255 times as much has 32 bits, too.
+            if (m.most * 255 * 256 >= 2 ** 31) throw new Error("sums of these weights can be too large");
+            for (const [result, [x, c, line]] of groupOf(m, n, alpha, (...place) => place)) {
+                const parts = c < 3 && m.table[x].map(([weight, at]) => [weight, whole(m.packed[24 * (at >> 1) + 8 * c + 2 * line + at % 2])]);
+                if (!parts) yield [result, 255 * 255 >> 2];
+                else if (alpha) yield [result, low16(limited(Sum(parts.map(([weight, sample]) => weight.mul(sample))).mul(255).add(1 << 15).shr(16), -32768, 32767))];
+                else yield new Near(result, new Real([[Fraction.of(1, 1 << 8), new Weighted(parts, m.most, 255)]]), 0.5, { low: -32768, high: 32767 });
+            }
+        }
+    });
+
+// The same for lines of blocks with these sides, and for colors times alpha. The four lines begin anywhere, and can be the same.
+proof("RESIZE", [...range(1, 15).map(each => [1, each, 1, 1]), ...pairs([0, 1], [[1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7], [13, 2, 2]]).map(x => x.flat())], ...ORDERED,
+    function* resize_wide(execute, alpha, each, w, h) {
+        const { bits, one } = blockOf(w, h), shift = alpha ? 16 : 15, largest = alpha ? Math.floor(65025 * w * h / (1 << bits)) + h : 255 * w * h << 7 - bits;
+        for (const n of each === 1 ? [1, 2, 3] : [2]) {
+            const width = 2 * each + 4, size = 8 * width, rows = [0, 1, 2, 2], prepare = m => {
+                pairsInOrder(m, each, n, one);
+                m.lines = many(3, k => many(4 * width, i => alpha ? m.unknown(`x${k}_${i}`, 16) : ZeroExt(1, m.unknown(`x${k}_${i}`, 15))));
+                for (const [k, line] of m.lines.entries()) for (const [i, x] of line.entries()) m.write(IN + size * k + 2 * inPairs(i), [alpha ? x.xor(TOP) : x], 16);
+                m.write(MORE, rows.map(k => size * k), 32);
+                m.assumed.push(...m.lines.flat().map(x => ULE(x, largest)));
                 const weigh = m.choose;
-                m.choose = () => ({ ...weigh(), ...namedValues("x", m.pixels.map(() => random.between(0, largest))) });
-                return [IN, blocks, ABOVE, each, OUT, n, alpha, bits, alpha ? Sum(m.weights) : one];
+                m.choose = () => ({ ...weigh(), ...Object.fromEntries(m.lines.flatMap((line, k) => line.map((_, i) => [`x${k}_${i}`, random.between(0, largest)]))) });
+                unusedColumn(m, n, alpha);
+                return [IN, MORE, size, ABOVE, FIRST, each, n, OUT, alpha, alpha ? Sum(m.weights) : one];
             };
             for (const m of execute(prepare)) {
-                for (const [x, places] of m.table.entries()) {
-                    for (const [c, result] of m.read(OUT + 8 * x, 4, 16).entries()) {
-                        const total = new Weighted(places.map(([weight, at]) => [weight, whole(m.pixels[4 * at + c])]), m.most, largest);
-                        yield new Near(result, new Real([[Fraction.of(1, 1 << shift), total]]), 0.5, { low: -32768, high: 32767 });
-                    }
-                }
+                yield* groupOf(m, n, alpha, (x, c, line) =>
+                    new Real([[Fraction.of(1, 1 << shift), new Weighted(m.table[x].map(([weight, at]) => [weight, whole(m.lines[rows[line]][4 * at + c])]), m.most, largest)]]))
+                    .map(([result, value]) => new Near(result, value, 0.5, { low: -32768, high: 32767 }));
             }
         }
     });
 
-// resize_columns proves the dot products. Here a single coefficient in each kernel selects one sample. The
-// earlier results are independent of both rows, so a copy can only be right if it was meant for this column.
-// Test pixels, sums of blocks in either order, an unavailable earlier row and an incomplete pair at the edge.
-proof("RESIZE", [[8, 8, 1, 0, 0, "first"], [8, 8, 1, 1, 0, ""], [16, 16, 1, 0, 0, "lost"], [16, 16, 1, 0, 0, "short"],
-    [16, 17, 1, 1, 0, ""], [16, 16, 1, 0, 0, "descending"], [33, 34, 1, 0, 0, ""], [32, 34, 2, 1, 0, ""],
-    [16, 24, 5, 0, 1, ""], [32, 32, 1, 1, 1, "reverse"]],
-    relies("test/weights.c", "if (start < previous || start % 2 || start > from + from % 2 - 2 * pairs)"),
-    relies("test/weights.c", "if ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k)"),
-    function* resize_reuse(execute, n, blocks, each, alpha, blocked, how) {
-        const step = blocked ? 8 * blocks : 4 * blocks + 4, bits = blocked ? 16 : 8;
-        const previous = +(how !== "first"), available = previous && how !== "lost", out = OUT + previous * 8 * padded(n);
-        const last = how === "short" ? 1 : Math.ceil(blocks / 2) - each;
-        const starts = many(padded(n), x => 2 * Math.floor(Math.min(x, n - 1) * last / (n - 1)));
-        // Even for a backwards range the comparison has to fall back to computing the columns.
-        if (how === "descending") starts.reverse();
-        const selected = starts.map((first, x) => Math.min(blocks - 1, first + x % (2 * each)));
-        const prepare = m => {
-            const row = how === "reverse" ? IN : IN + step;
-            m.row = samples(m, "row", row, 4 * blocks, bits);
-            const above = samples(m, "above", how === "reverse" ? IN + step : IN, 4 * blocks, bits);
-            m.kept = samples(m, "kept", OUT, previous * 4 * n, 16);
-            if (!blocked) m.scratch(MORE, 8 * padded(blocks));
-            m.scratch(out + 8 * n, 8 * (n % 2));
-            for (const [x, first] of starts.entries()) {
-                for (let i = 0; i < each; i++) {
-                    const place = ABOVE + 8 * (x * each + i);
-                    m.write(place, [first + 2 * i], 32);
-                    m.write(place + 4, many(2, j => first + 2 * i + j === selected[x] ? LANCZOS_ONE : 0), 16);
-                }
-            }
-            m.copy = many(available ? Math.floor(n / 16) : 0, group => {
-                const kernels = starts.slice(16 * group, 16 * group + 16);
-                const begin = Math.min(...kernels), end = Math.max(...kernels) + 2 * each;
-                if (end > blocks || how === "descending") return;
-                return And(range(4 * begin, 4 * end).map(i => m.row[i].eq(above[i])));
-            });
-            return [available ? IN : row, row, blocks, ABOVE, each, OUT, n, alpha, blocked, MORE, available ? step : 0, previous];
-        };
-        for (const m of execute(prepare)) {
-            for (const [i, result] of m.read(out, 4 * n, 16).entries()) {
-                const x = Math.floor(i / 4), at = 4 * selected[x] + i % 4, copy = m.copy[Math.floor(x / 16)];
-                const channel = i % 4 === 3 ? word(255) : whole(m.row[at]);
-                const value = blocked ? signed(m.row[inPairs(at)]).add(alpha ? TOP : 0) : alpha ? channel.mul(whole(m.row[at | 3])) : channel;
-                const reduced = low16(alpha ? value.add(2).shr(2) : blocked ? value.add(1).shr(1) : value.shl(6));
-                yield [result, copy ? If(copy, m.kept[i], reduced) : reduced];
-            }
+// Sums of lines from resize_packed() and resize_wide() for 16 new pixels
+proof("RESIZE", pairs([0, 1], [1, 2]), function* resize_sum(execute, alpha, groups) {
+    const prepare = m => {
+        const weights = many(4 * groups, i => m.unknown(`w${i}`, 16));
+        m.weights = weights.map(signed);
+        m.write(ABOVE, many(groups, g => [0, 1].flatMap(() => weights.slice(4 * g, 4 * g + 4))).flat(), 16);
+        m.values = samples(m, "x", IN, groups * GROUP(alpha), 16);
+        lanczosWeights(m, 4 * groups);
+        return [IN, ABOVE, groups, OUT, alpha];
+    };
+    for (const m of execute(prepare)) {
+        for (let x = 0; x < 16; x++) {
+            const sums = many(alpha ? 4 : 3, c => new Weighted(m.weights.map((weight, i) => [weight, signed(m.values[GROUP(alpha) * (i >> 2) + inGroup(alpha, x, c, i % 4)])]), 2 * LANCZOS_ONE));
+            yield* newPixel(m.read(OUT + 4 * x, 4), alpha, sums, LANCZOS_ONE);
         }
-    });
+    }
+});
 
-// Sums of rows from resize_columns(), for new pixels
-proof("RESIZE", pairs([0, 1], [1, 2, 3]), function* resize_down(execute, alpha, each) {
-    for (const n of each === 1 ? [0, 4, 7] : [4]) {
-        const prepare = m => {
-            pairsOf(m, each, 1, true);
-            m.rows = many(2 * each, j => samples(m, `row${j}_`, IN + 8 * j * padded(n), 4 * padded(n), 16));
-            m.scratch(OUT + 4 * n, 4 * upTo(n, 4));
-            lanczosWeights(m, 2 * each);
-            return [IN, ABOVE, each, OUT, n, alpha];
-        };
-        for (const m of execute(prepare)) {
-            for (let x = 0; x < n; x++) {
-                const out = m.read(OUT + 4 * x, 4), sums = many(4, c => new Weighted(zip(m.weights, m.rows).map(([weight, row]) => [weight, signed(row[4 * x + c])]), 2 * LANCZOS_ONE));
-                if (alpha) {
-                    yield* meanColor(out, new Near(out[3], new Real([[Fraction.of(1, 255 * 4096), sums[3]]]), 0.501), sums.slice(0, 3), sums[3]);
-                } else {
-                    yield* zip(out.slice(0, 3), sums).map(([result, total]) => new Near(result, new Real([[Fraction.of(1, 1 << 20), total]]), 0.5));
-                    yield [out[3], 255];
-                }
-            }
-        }
+/** A new pixel from the sums of lines, whose weights have the sum `one` */
+function* newPixel(out, alpha, sums, one) {
+    if (alpha) yield* meanColor(out, new Near(out[3], new Real([[Fraction.of(1, 255 * one / 4), sums[3]]]), 0.501), sums.slice(0, 3), sums[3]);
+    else {
+        yield* zip(out.slice(0, 3), sums).map(([result, total]) => new Near(result, new Real([[Fraction.of(1, 64 * one), total]]), 0.5));
+        yield [out[3], 255];
+    }
+}
+
+// If a new pixel only depends on one line, that has all of the weights.
+proof("RESIZE", pairs([0, 1], [0, 1, 2, 3]), function* resize_copy(execute, alpha, line) {
+    const prepare = m => {
+        m.values = samples(m, "x", IN, GROUP(alpha), 16);
+        return [IN, line, OUT, alpha];
+    };
+    for (const m of execute(prepare)) {
+        for (let x = 0; x < 16; x++) yield* newPixel(m.read(OUT + 4 * x, 4), alpha, many(alpha ? 4 : 3, c => new Weighted([[word(LANCZOS_ONE), signed(m.values[inGroup(alpha, x, c, line)])]], LANCZOS_ONE)), LANCZOS_ONE);
     }
 });
 
