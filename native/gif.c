@@ -333,6 +333,8 @@ PROMISE(
 			const int step = *vp8_step_of(config->quality);
 			planes_still[0] = step * STILL_LIGHT / 64;
 			planes_still[1] = step * STILL_COLOR / 64;
+			extern int planes_mean;
+			planes_mean = step * STILL_MEAN / 16;
 		}
 		status = d->video ? 0 : 413;
 	}

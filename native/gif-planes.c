@@ -307,6 +307,13 @@ scaled(vec sums, vec scale)
  * 16 to 240, so adding 8 keeps each of them in its byte. */
 /* Prototype: changes up to these are too small to see. */
 uint8_t planes_still[2];
+int planes_mean;
+INLINE int
+sum_of(vec v)
+{
+	const vec s = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(v));
+	return wasm_i32x4_extract_lane(s, 0) + wasm_i32x4_extract_lane(s, 1) + wasm_i32x4_extract_lane(s, 2) + wasm_i32x4_extract_lane(s, 3);
+}
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
 PROMISE(
@@ -324,7 +331,7 @@ PROMISE(
 		const vec before = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
 		const vec a = wasm_v128_or(wasm_u8x16_sub_sat(both, old), wasm_u8x16_sub_sat(old, both));
 		const vec b = wasm_v128_and(wasm_v128_or(wasm_u8x16_sub_sat(uv, before), wasm_u8x16_sub_sat(before, uv)), wasm_i64x2_const(-1, 0));
-		if (!wasm_v128_any_true(wasm_v128_or(wasm_u8x16_sub_sat(a, wasm_v128_load8_splat(planes_still)), wasm_u8x16_sub_sat(b, wasm_v128_load8_splat(planes_still + 1)))))
+		if (!wasm_v128_any_true(wasm_v128_or(wasm_u8x16_sub_sat(a, wasm_v128_load8_splat(planes_still)), wasm_u8x16_sub_sat(b, wasm_v128_load8_splat(planes_still + 1)))) && abs(sum_of(both) - sum_of(old)) <= planes_mean)
 			return 0;
 	}
 	const vec light = wasm_v128_xor(both, old);
