@@ -2547,6 +2547,38 @@ PROMISE(
 	return status;
 }
 
+/* A picture without losses behind those in the queue */
+static int
+add_behind_queue(Movie *m, Queued q, const uint8_t *pixels, int stride)
+PROMISE(
+	LOSSY_OPEN(m)
+	needs(QUEUED(q) && PIXELS(pixels, stride, q.rect.w, q.rect.h))
+	needs(BUFFER(&m->coded))
+	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->coded.data); m->coded)
+	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->coded.data)
+	LOSSLESS_GIVES(m, m->lossy.vp8l)
+	gives(LOSSY_COUNT(&m->lossy) && m->waiting >= 0 && m->waiting <= VP8_QUEUE)
+	gives(m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
+)
+{
+	const int status = flush(m);
+	return status ? status : add_lossless(m, m->lossy.vp8l, q, pixels, stride);
+}
+
+/* Store all pixels of a frame without losses, for which there is always enough memory. */
+static int
+add_in_full(Movie *m, const Picked *p, const uint8_t *pixels, int stride)
+PROMISE(
+	needs(WRITER(m) && object(p, sizeof(Picked)) && QUEUED(p->q) && PIXELS(pixels, stride, p->q.rect.w, p->q.rect.h))
+	writes(WRITES_FRAME(m))
+)
+{
+	/* With all of its pixels, the frame replaces the last one. */
+	Queued q = p->q;
+	q.blend &= p->from != VISIBLE_ONLY;
+	return q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
+}
+
 /* Proof: parts 2 */
 static int
 add_picked_lossy(Movie *m, const Image *img, const Picked *p)
@@ -2555,21 +2587,15 @@ PROMISE(ADDS_PICKED(m, img, p))
 	open_movie(m);
 	int stride, status = open_encoders(m);
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
-	if (!status && p->exact) {
-		status = flush(m);
-		if (!status)
-			status = add_lossless(m, m->lossy.vp8l, p->q, pixels, stride);
-	}
+	if (!status && p->exact)
+		status = add_behind_queue(m, p->q, pixels, stride);
 	else if (!status)
 		status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
 	else if (m->careful)
 		status = TOO_LARGE;
 	if (status == TOO_LARGE) {
 		close_encoders(m);
-		/* With all of its pixels, the frame replaces the last one. */
-		Queued q = p->q;
-		q.blend &= p->from != VISIBLE_ONLY;
-		status = q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
+		status = add_in_full(m, p, pixels, stride);
 	}
 	check_movie(m);
 	return status;
