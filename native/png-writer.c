@@ -727,9 +727,9 @@ PROMISE(
 /* A few rows at once are in the fastest memory. */
 enum { FAST = 16384 };
 
-/* Compress all rows, or only measure how large they get. */
+/* Compress all rows. With a limit, see deflate_measure(). */
 static int
-compress_rows(Writer *w, uint32_t crc, int measure)
+compress_rows(Writer *w, uint32_t crc, size_t limit)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(TARGET(w))
@@ -742,8 +742,8 @@ PROMISE(
 	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
 	deflate_start(d, line, w->unit, crc, w->out);
-	if (measure)
-		deflate_measure(d);
+	if (limit)
+		deflate_measure(d, limit);
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -790,7 +790,7 @@ PROMISE(
 )
 {
 	w->way = way;
-	return compress_rows(w, 0, 1) ? deflate_measured(w->deflater) : SIZE_MAX;
+	return compress_rows(w, 0, SIZE_MAX) ? deflate_measured(w->deflater) : SIZE_MAX;
 }
 
 /* Choose the filters for a picture without a palette, and return the bytes if they were
@@ -814,7 +814,7 @@ PROMISE(
 }
 
 static int
-write_data(Writer *w, Chunk c)
+write_data(Writer *w, Chunk c, int choose)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(TARGET(w) && object(c.start, 8))
@@ -823,7 +823,17 @@ PROMISE(
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
-	if (!compress_rows(w, c.crc, 0))
+	/* A small frame often wins without filters, also when both sizes are
+	 * equal. Give the second attempt the chance to write it at once. */
+	if (choose) {
+		const size_t each = size_of(w, EACH_ROW);
+		w->way = NO_FILTER;
+		if (!compress_rows(w, c.crc, each))
+			return 0;
+		if (deflate_measured(w->deflater) > each)
+			w->way = EACH_ROW;
+	}
+	if ((!choose || !deflate_written(w->deflater)) && !compress_rows(w, c.crc, 0))
 		return 0;
 	c.crc = deflate_crc(w->deflater);
 	return finish_chunk(&c, w->out);
@@ -959,7 +969,7 @@ PROMISE(
 	choose_layout(w);
 	Chunk c;
 	return write_header(w) && (w->kind != PALETTE || write_palette(w->palette, w->out)) &&
-		start_chunk(&c, IDAT, w->out) && write_data(w, c) && write_chunk(IEND, (const uint8_t *) "", 0, w->out);
+		start_chunk(&c, IDAT, w->out) && write_data(w, c, 0) && write_chunk(IEND, (const uint8_t *) "", 0, w->out);
 }
 
 int
@@ -1132,7 +1142,7 @@ PROMISE(
 	w->from.w = r.w;
 	w->from.h = r.h;
 	measure_rows(w);
-	choose_way(w);
+	w->way = IN_GROUPS;
 	Chunk c;
 	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
 		return 0;
@@ -1143,7 +1153,7 @@ PROMISE(
 			return 0;
 		c.crc = crc_of(c.crc, number, 4);
 	}
-	return write_data(w, c) && w->out->size <= w->most;
+	return write_data(w, c, r.w * r.h <= SMALL) && w->out->size <= w->most;
 }
 
 int

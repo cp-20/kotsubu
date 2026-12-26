@@ -138,9 +138,12 @@ PROMISE(
 	gives(READY(d) && FITS(d) && d->row == row && d->unit == unit)
 );
 
-/* Right after the start: only find out how large everything gets, and write nothing. */
-void deflate_measure(Deflater *d)
+/* Right after the start: only measure (SIZE_MAX), or write a single block
+ * if it has at most this many bytes. Zero always writes. */
+void deflate_measure(Deflater *d, size_t limit)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.measures));
+int deflate_written(const Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater))) writes());
 /* The bytes, without the few around them */
 size_t deflate_measured(const Deflater *d)
 PROMISE(needs(object(d, sizeof(Deflater))) writes());

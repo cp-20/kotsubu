@@ -1027,9 +1027,15 @@ deflate_end(Deflater *d)
 }
 
 void
-deflate_measure(Deflater *d)
+deflate_measure(Deflater *d, size_t limit)
 {
-	d->block.bits.measures = 1;
+	d->block.bits.measures = limit;
+}
+
+int
+deflate_written(const Deflater *d)
+{
+	return !d->block.bits.measures;
 }
 
 size_t
