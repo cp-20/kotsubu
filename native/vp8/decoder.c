@@ -101,7 +101,7 @@ PROMISE(
 )
 {
 	Bools *const b = &d->modes;
-	VP8_WORD_MEANS(memset(&said_filter, 0, sizeof(said_filter));)
+	VP8_WORD_MEANS(vp8_says_smoothing();)
 	d->simple = VP8_FILTER_ITEM(next_bits(b, 1));
 	const int level = VP8_FILTER_ITEM(next_bits(b, 6)), sharpness = VP8_FILTER_ITEM(next_bits(b, 3));
 	int changes[8] = { 0 };
@@ -135,11 +135,11 @@ PROMISE(
 {
 	Bools *const b = &d->modes;
 	const int base = next_bits(b, 7);
-	VP8_WORD_MEANS(said_quant.base = vp8_take_word(VP8_NUMBER, 7); said_quant.count = 0;)
+	VP8_WORD_MEANS(vp8_says_base();)
 	int changes[5];
 	for (int i = 0; i < 5; i++) {
 		changes[i] = next_signed(b, 4);
-		VP8_WORD_MEANS(said_quant.changes[said_quant.count++] = vp8_take_word(VP8_SIGNED, 4);)
+		VP8_WORD_MEANS(vp8_says_step();)
 	}
 	VP8_WORD_MEANS(vp8_says_steps();)
 	for (int i = 0; i < 4; i++) {
@@ -205,7 +205,7 @@ PROMISE(
 		d->parts[i] = start_bools(data, at, at + part);
 		at += part;
 	}
-	VP8_WORD_MEANS(said_phase = VP8_QUANTIZER;)
+	VP8_WORD_MEANS(vp8_says_parts_end();)
 	return 1;
 }
 
@@ -242,7 +242,7 @@ PROMISE(
 	)
 )
 {
-	VP8_WORD_MEANS(said_changes.index = 0;)
+	VP8_WORD_MEANS(vp8_says_changes();)
 	for (int i = 0; i < 11; i++)
 	LOOP(
 		writes(i, READING(b), bytes(chances, 16) VP8_WORD_ALSO(said_bools, said_word, said_changes))
@@ -268,7 +268,7 @@ PROMISE(
 	)
 )
 {
-	VP8_WORD_MEANS(said_chances.row = 0;)
+	VP8_WORD_MEANS(vp8_says_chances();)
 	for (int i = 0; i < KINDS * 8 * 3; i++)
 	LOOP(
 		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)) VP8_WORD_ALSO(said_bools, said_word, VP8_CHANGES_WRITES))
@@ -282,7 +282,7 @@ PROMISE(
 		read_changes(&d->modes, d->chances[kind][band][context], vp8_update_probs[kind][band][context], vp8_token_probs[kind][band][context]);
 		VP8_WORD_MEANS(vp8_says_context_end();)
 	}
-	VP8_WORD_MEANS(said_phase = VP8_SKIPS;)
+	VP8_WORD_MEANS(vp8_says_chances_end();)
 }
 
 /* 19.2. Returns 0 if something is wrong.
@@ -305,7 +305,7 @@ PROMISE(
 	Bools *const b = &d->modes;
 	/* Two bits don't matter: the space of the colors, and whether samples can leave their range. */
 	next_bits(b, 2);
-	VP8_WORD_MEANS(vp8_take_word(VP8_NUMBER, 2); said_phase = VP8_SEGMENTS;)
+	VP8_WORD_MEANS(vp8_says_header();)
 	Segments segments;
 	read_segments(d, &segments);
 	read_smoothing(d, &segments);
@@ -382,7 +382,7 @@ PROMISE(
 	{
 		/* They are always less than 10. */
 		const int x = i % 4, y = i / 4;
-		VP8_WORD_MEANS(said_small_row = vp8_says_next_square();)
+		VP8_WORD_MEANS(vp8_says_small_row();)
 		small[i] = up[x] = side[y] = next_small_mode(b, vp8_mode_probs[up[x] & 15][side[y] & 15]);
 		VP8_WORD_MEANS(vp8_says_square(vp8_take_word(VP8_SQUARE, 0));)
 	}
