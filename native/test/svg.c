@@ -968,6 +968,12 @@ static const struct {
 	{ "<symbol id='a' viewBox='0 0 2 2'><rect width='1' height='2' fill='red'/></symbol><use href='#a' x='20' width='20' height='20'/>", 25, 9, 0xffff0000, 0 },
 	{ "<symbol id='a' viewBox='0 0 2 2'><rect width='1' height='2' fill='red'/></symbol><use href='#a' x='20' width='20' height='20'/>", 35, 9, 0, 0 },
 	/* Gradients and patterns, which take what they don't have from others */
+	/* A link to another kind of element takes the fallback paint. A gradient
+	 * with no stops is a paint server in its own right and paints nothing. */
+	{ "<defs><rect id='a'/></defs><rect " EVERY " fill='url(#a) red'/>", 7, 7, 0xffff0000, 0 },
+	{ "<g id='a'/><path d='M1 9H39' color='red' stroke='url(#a) currentColor' stroke-width='4'/>", 7, 9, 0xffff0000, 0 },
+	{ "<linearGradient id='a'/><rect " EVERY " fill='url(#a) red'/>", 7, 7, 0, 0 },
+	{ "<radialGradient id='a' gradientUnits='userSpaceOnUse'/><path d='M1 9H39' stroke='url(#a) red' stroke-width='4'/>", 7, 9, 0, 0 },
 	{ "<linearGradient id='a'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>", 20, 9, 0xff7c0083, 1 },
 	{ "<linearGradient id='b'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='.5' spreadMethod='reflect'/><rect " EVERY " fill='url(#a)'/>", 39, 9, 0xfff90006, 2 },
 	{ "<radialGradient id='a' r='.5'>" STOPS "</radialGradient><rect " EVERY " fill='url(#a)'/>", 20, 20, 0xfff60009, 2 },

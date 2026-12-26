@@ -312,8 +312,9 @@ PROMISE(
 	static const char units[] = "objectBoundingBox userSpaceOnUse";
 	const Box *object = &from->object;
 	const uint32_t parent = parent_of(s, number, E_STOP);
+	/* A gradient without stops is the same as none. */
 	if (!parent)
-		return FALLBACK;
+		return 0;
 	const int box = !take_word(s, number, A_GRADIENT_UNITS, units, 0);
 	if (box && !(object->right > object->left && object->bottom > object->top))
 		return FALLBACK;
@@ -433,9 +434,7 @@ open_ink(Scene *s, const Place *here, const Box *object, int stroke, Ink *ink)
 	int found = FALLBACK;
 	if (paint->kind == PAINT_LINK && paint->link) {
 		const int kind = node_at(s->document, paint->link)->kind;
-		if (!is_gradient(kind) && kind != E_PATTERN)
-			return 0;
-		if (enter(s, paint->link)) {
+		if ((is_gradient(kind) || kind == E_PATTERN) && enter(s, paint->link)) {
 			found = is_gradient(kind) ? open_gradient(s, paint->link, &from, opacity, ink) : open_pattern(s, paint->link, &from, opacity, ink);
 			leave(s, paint->link);
 		}
