@@ -4,9 +4,9 @@ import Spec.PngRepeat
 /-! # The steps of png-reader.c, from the first decompressed byte to the last row
 
 The machine below has the numbers of the C reader, and one step for each
-thing that this does with them. CBMC proves the conditions of the steps
-where the C code takes them, for the macros of the same names in
-memory/png-rows.h:
+thing that this does with them. PngSame.lean proves the same about the steps
+in memory/png-says.h, and CBMC that the reader only takes those, and only
+when it may. Its calls do that in the macros of memory/png-rows.h:
 
   receive   PNG_INFLATE   zlib_read() appends bytes to the window
   slide     PNG_HISTORY   keep_history() makes room, but keeps all bytes that are still needed
@@ -20,43 +20,6 @@ what the reader does. Each of them is a move of `Reader` or none, so the
 rows that leave the machine are those of the definition. -/
 
 namespace Kotsubu.Spec.Png.Places
-
-/-! ## Bytes
-
-CBMC looks at one byte, which can be any. These three theorems make a
-statement about the whole window of it. -/
-
-/-- PNG_RETAINED: a window that keeps its last bytes has lost the first ones. -/
-theorem retained {old new : List UInt8} (shorter : new.length ≤ old.length)
-    (same : ∀ i, old.length - new.length ≤ i → i < old.length →
-      new[i - (old.length - new.length)]? = old[i]?) :
-    new = old.drop (old.length - new.length) := by
-  apply List.ext_getElem?
-  intro i
-  rw [List.getElem?_drop]
-  by_cases h : i < new.length
-  · have eq := same (old.length - new.length + i) (by omega) (by omega)
-    rwa [Nat.add_sub_cancel_left] at eq
-  · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
-
-/-- PNG_STREAM: byte number i of the stream is `gone` places further to the
-    front in the window. Then this is the end of what has arrived. -/
-theorem followed {stream data : List UInt8} {gone : Nat} (size : gone + data.length = stream.length)
-    (same : ∀ i, gone ≤ i → i < gone + data.length → data[i - gone]? = stream[i]?) :
-    data = stream.drop gone := by
-  apply List.ext_getElem?
-  intro i
-  rw [List.getElem?_drop]
-  by_cases h : i < data.length
-  · have eq := same (gone + i) (by omega) (by omega)
-    rwa [Nat.add_sub_cancel_left] at eq
-  · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
-
-/-- PNG_CHUNK_IS: with that, the next bytes behind the row cursor are the
-    next ones of the stream. -/
-theorem chunk_is {stream : List UInt8} {gone row used : Nat} (here : used = gone + row) (n : Nat) :
-    ((stream.drop gone).drop row).take n = (stream.drop used).take n := by
-  rw [List.drop_drop, here]
 
 /-! ## The machine -/
 
