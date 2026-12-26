@@ -3112,16 +3112,22 @@ function* resize_half(execute, clear, held, ...groups) {
 
 // Rows times weights, in sums of 16 bits from -32768 on. These don't overflow as long as all weights of rows together are at
 // most 257.
-proof("RESIZE", pairs([1, 2, 4], [0, 1]), function* resize_add(execute, n, start) {
+proof("RESIZE", pairs([-1, 1, 2, 4], [0, 1]), function* resize_add(execute, kind, start) {
+    const n = Math.abs(kind);
     for (const w of [0, 4, 8]) {
         const prepare = m => {
             m.rows = samples(m, "x", IN, n * 4 * w);
             m.weights = samples(m, "w", ABOVE, n, 16);
             m.sums = firstSums(m, 4 * w, start);
-            return [IN, 4 * w, ABOVE, n, OUT, w, start];
+            return [IN, 4 * w, ABOVE, kind, OUT, w, start];
         };
         for (const m of execute(prepare)) {
-            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield [result, m.sums[i].add(Sum(m.weights.map((weight, k) => weight.mul(ZeroExt(8, m.rows[4 * w * k + i])))))];
+            // The high bit gives the whole mask for binary alpha, by resize_kind.
+            const value = i => kind < 0 ? m.rows[i].and(SignExt(7, Extract(7, 7, m.rows[i | 3]))) : m.rows[i];
+            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) {
+                const terms = m.weights.map((weight, k) => weight.mul(ZeroExt(8, value(4 * w * k + i))));
+                yield [result, m.sums[i].add(Sum(terms))];
+            }
         }
     }
 });
@@ -3169,7 +3175,7 @@ proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear_aga
     }
 });
 
-// Whether all pixels are opaque, some are zero, or others are neither
+// Which rows of opaque and transparent pixels need to mask hidden colors
 proof("RESIZE", [[]], function* resize_kind(execute) {
     for (const w of range(0, 10)) {
         const prepare = m => {
@@ -3178,7 +3184,8 @@ proof("RESIZE", [[]], function* resize_kind(execute) {
         };
         for (const m of execute(prepare)) {
             const opaque = m.pixels.map(x => UGE(x, 0xff000000)), plain = m.pixels.map((x, i) => Or(opaque[i], x.eq(0)));
-            yield [m.returned, If(And(opaque), word(0), If(And(plain), word(1), word(2)))];
+            const binary = m.pixels.map((x, i) => Or(opaque[i], ULT(x, 1 << 24)));
+            yield [m.returned, If(And(opaque), word(0), If(And(plain), word(1), If(And(binary), word(-1), word(2))))];
         }
     }
 });

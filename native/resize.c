@@ -220,14 +220,15 @@ HALVES_ROWS(rows, held, stride, out, n)
 
 /* Add n rows. The sums start at -32768, for the signed products in column(). */
 INLINE void
-add_rows(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int16_t *sums, int w, int start)
+add_rows(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int16_t *sums, int w, int start, int mask)
 {
 	const uint8_t *a = rows + at[0], *b = rows + at[n > 1 ? 1 : 0], *c = rows + at[n > 2 ? 2 : 0], *d = rows + at[n > 2 ? 3 : 0];
 	const vec wa = wasm_i16x8_splat(weights[0]), wb = wasm_i16x8_splat(weights[n > 1 ? 1 : 0]);
 	const vec wc = wasm_i16x8_splat(weights[n > 2 ? 2 : 0]), wd = wasm_i16x8_splat(weights[n > 2 ? 3 : 0]);
 	const vec bias = SPLAT16(-32768);
 #define ADD(p, weight) do { \
-		const vec v = wasm_v128_load(p); \
+		const vec pixels = wasm_v128_load(p); \
+		const vec v = mask ? wasm_v128_and(pixels, wasm_i32x4_shr(pixels, 31)) : pixels; \
 		low = wasm_i16x8_add(low, wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(v), weight)); \
 		high = wasm_i16x8_add(high, wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(v), weight)); \
 	} while (0)
@@ -279,25 +280,33 @@ STEP void
 add_one_row(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
 ADDS_ROWS(rows, at, weights, sums, w)
 {
-	add_rows(rows, at, weights, 1, sums, w, start);
+	add_rows(rows, at, weights, 1, sums, w, start, 0);
+}
+
+/* The alpha bits are all zero or all one. Use the very same products
+ * as for transparent black. Rounding them can change the palette. */
+STEP void
+add_masked_row(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
+ADDS_ROWS(rows, at, weights, sums, w)
+{
+	add_rows(rows, at, weights, 1, sums, w, start, 1);
 }
 
 STEP void
 add_two_rows(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
 ADDS_ROWS(rows, at, weights, sums, w)
 {
-	add_rows(rows, at, weights, 2, sums, w, start);
+	add_rows(rows, at, weights, 2, sums, w, start, 0);
 }
 
 STEP void
 add_four_rows(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
 ADDS_ROWS(rows, at, weights, sums, w)
 {
-	add_rows(rows, at, weights, 4, sums, w, start);
+	add_rows(rows, at, weights, 4, sums, w, start, 0);
 }
 
-/* The same for a row in which some pixels are translucent, or transparent
- * with a hidden color. It adds color * alpha / 255, so many times. */
+/* A row with some translucent pixels. It adds color * alpha / 255, so many times. */
 INLINE void
 add_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start, const int again)
 {
@@ -355,11 +364,15 @@ PROMISE(
 	add_clear(rows, at, weights, sums, w, start, again);
 }
 
+enum { MASKED = -1, OPAQUE, HIDDEN, TRANSLUCENT };
+
 static void
 add_part(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int clear, int16_t *sums, int w, int start)
 {
 	if (clear > 1)
 		add_clear_again(rows, at, weights, sums, w, start, clear);
+	else if (clear == MASKED)
+		add_masked_row(rows, at, weights, sums, w, start);
 	else if (clear)
 		add_clear_row(rows, at, weights, sums, w, start);
 	else if (n == 1)
@@ -383,13 +396,14 @@ typedef struct {
 #define AREA_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_AREA && object((f)->sums, WIDE_ROW((f)->w)))
 
 /* Kernels read and write four pixels at a time. Copy the last ones, because
- * nothing may follow them. clear: how many times to add a row that isn't opaque, or 0 for others */
+ * nothing may follow them. clear: how many times to add a translucent
+ * row, MASKED for hidden colors, or 0 for the other rows. */
 static void
 add_group(Filter *f, const uint8_t *rows, size_t stride, int count, const Group *g, int clear)
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && count >= 1 && SOURCE_ROWS(rows, stride, count, f->w))
 	needs(object(g, sizeof(*g)) && GROUP(*g, count) && (g->n == 1 || g->n == 2 || g->n == 4) && g->sum <= f->y.most - f->total)
-	needs(clear >= 0 && clear <= MOST_SAMPLES)
+	needs(clear >= MASKED && clear <= MOST_SAMPLES)
 	writes(whole(f->sums), f->total)
 	gives(f->total == before(f->total) + before(g->sum))
 )
@@ -409,9 +423,8 @@ PROMISE(
 	f->total += g->sum;
 }
 
-enum { OPAQUE, HIDDEN, TRANSLUCENT };
-
-/* HIDDEN means that all pixels are opaque or zero. */
+/* HIDDEN means that all pixels are opaque or zero. MASKED rows also
+ * have only 0 and 255 for alpha, but need to discard hidden colors. */
 STEP int
 row_kind(const uint8_t *row, int w)
 PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w)) writes())
@@ -430,17 +443,23 @@ PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w)) writes())
 		clear |= rest[i] < 0xff000000;
 	if (!clear)
 		return OPAQUE;
-#define PLAIN(v) wasm_i32x4_all_true(wasm_v128_or(wasm_i32x4_eq(v, zero), wasm_u32x4_ge(v, opaque)))
+	vec hidden = zero;
+#define CHECK(v) do { \
+		const vec empty = wasm_i32x4_eq(wasm_v128_and(v, opaque), zero); \
+		if (!wasm_i32x4_all_true(wasm_v128_or(empty, wasm_u32x4_ge(v, opaque)))) \
+			return TRANSLUCENT; \
+		hidden = wasm_v128_or(hidden, wasm_v128_and(empty, v)); \
+	} while (0)
 	for (x = 0; x + 4 <= w; x += 4)
-	COUNTS(x, w)
+	COUNTS(x, w, hidden)
 	{
 		const vec v = wasm_v128_load(row + 4 * x);
-		if (!PLAIN(v))
-			return TRANSLUCENT;
+		CHECK(v);
 	}
 	const vec v = wasm_v128_load(rest);
-	return PLAIN(v) ? HIDDEN : TRANSLUCENT;
-#undef PLAIN
+	CHECK(v);
+#undef CHECK
+	return wasm_v128_any_true(hidden) ? MASKED : HIDDEN;
 }
 
 /* Add n rows from `first` on, all of which belong to the next new one. */
@@ -468,9 +487,9 @@ PROMISE(
 		if (f->alpha) {
 			const int kind = row_kind(rows + row_offset(row, count, stride), f->w);
 			f->clear |= kind != OPAQUE;
-			if (kind == TRANSLUCENT) {
+			if (kind == TRANSLUCENT || kind == MASKED) {
 				const Group one = { 1, { row, row, row, row }, { weight }, weight };
-				add_group(f, rows, stride, count, &one, 1);
+				add_group(f, rows, stride, count, &one, kind == MASKED ? MASKED : 1);
 				continue;
 			}
 		}
@@ -525,7 +544,7 @@ PROMISE(
 			continue;
 		f->clear |= kind != OPAQUE;
 		const Group group = { 1, { 0 }, { kind == TRANSLUCENT ? weight : sum }, sum };
-		add_group(f, row, 0, 1, &group, kind == TRANSLUCENT ? equal : 0);
+		add_group(f, row, 0, 1, &group, kind == TRANSLUCENT ? equal : kind == MASKED ? MASKED : 0);
 	}
 }
 
