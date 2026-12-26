@@ -1258,7 +1258,8 @@ vp8l-any.c
     fill_tables 4: 65536
     fill_tables 5: 65536
     fill_tables 6: 2 result + 65536
-    find_copies: 8 result + 65536
+    find_copies 1: 8 result + 65536
+    find_copies 2: 8 result + 65536
     find_drawing_tokens copy: 32 result + 65536
     find_photo_tokens copy: 65536
     find_runs 1: 65536
