@@ -440,7 +440,7 @@ jpeg-reader.c
     add_up 1: 65536
     add_up 2: 65536
     allocate_rows: 65536
-    average: 8 bytes + 65536
+    average: 8 pixels + 65536
     average_mcu 1: 0.0625 pixels + 65536
     average_mcu 2: 65536
     average_row 1: 0.0625 pixels + 65536
@@ -690,7 +690,6 @@ marks.c
     find_squares: 0.0625 result + 65536
     find_squares copy 1: 65536
     find_squares copy 2: 65536
-    find_squares copy 3: 65536
     join_marks 1: 65536
     join_marks 2: 0.25 result + 65536
     join_marks 3: 1 result + 65536

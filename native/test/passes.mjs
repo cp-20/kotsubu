@@ -18,7 +18,7 @@ import { flat } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
-import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
+import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
 /* ---- Loops that never run ---- */
 
@@ -26,6 +26,7 @@ import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, re
 const NEVER = new Map([
     ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
+    ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);
 
 /* ---- The bounds ---- */
@@ -255,6 +256,7 @@ if (kinds.length) {
     const large = [], raw = { raw: { width: 1500, height: 1500, channels: 4 } }, picture = sharp(smooth(1500, 1500, 0, 0), raw).removeAlpha();
     large.push(["in many bands", "jpeg", await picture.clone().jpeg({ progressive: true, chromaSubsampling: "4:4:4" }).toBuffer()], ["with more than a lap", "webp", await picture.clone().webp({ lossless: true, effort: 0 }).toBuffer()]);
     for (const every of [70, 200, 1000, 65535]) large.push([`with restarts after ${every} blocks`, "jpeg", randomBlocks(1024, every, every % 3)]);
+    large.push(["with coefficients behind many zeros", "jpeg", farCoefficients(1024)]);
     const groups = groupsOfCodes(1024, 64, (x, y) => x % 2 ? x : 256 + (128 * y + x / 2) % 400);
     large.push(["with parts that come back", "gif", restoredParts(256)], ["with a full table", "tiff", fullTable(1000, 400)], ["with samples that nobody knows", "tiff", extraSamples(100, 50)], ["with groups that stay in each line", "webp", groups]);
     for (const [name, from, data] of large) for (const width of [0, 1, 2, 4].map(part => part && Math.ceil((from === "webp" ? 1500 : 1024) / part / 2))) count(name, from, "webp", data.length, false, () => convert(v, data, from, { ...still, width }));

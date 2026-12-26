@@ -344,6 +344,15 @@ export function longCoefficients(side, bits) {
         segment(0xda, 1, 1, 0, 0, 63, 0), longNumbers(side * side, 10), Buffer.of(255, 0xd9)]);
 }
 
+// A gray picture with three coefficients behind 16 zeros each, and some more behind these. The code for 16 zeros has only four
+// bits. So a look-up for several codes finds more coefficients than it can pass at once.
+export function farCoefficients(side) {
+    const { some } = chance(9), sides = [side >> 8, side & 255, side >> 8, side & 255], one = () => [[2, 2], [some(2), 1]], codes = (kind, ...symbols) => segment(0xc4, kind, ...many(16, i => i < symbols.length ? 1 : 0), ...symbols);
+    const block = () => [...one(), ...many(3, () => [[14, 4], ...one()]).flat(), ...many(some(4), one).flat(), [0, 1]];
+    return Buffer.concat([Buffer.of(255, 0xd8), segment(0xdb, 0, ...Array(64).fill(1)), segment(0xc0, 8, ...sides, 1, 1, 0x11, 0), codes(0, 0, 1, 2), codes(0x10, 0, 1, 0x11, 0xf0),
+        segment(0xda, 1, 1, 0, 0, 63, 0), entropy(many((side / 8) ** 2, block).flat()), Buffer.of(255, 0xd9)]);
+}
+
 // A gray picture with random blocks, and a restart marker behind so many of them. A code of n bits stands for the number n - 1,
 // which is how many bits follow. For all but the first coefficient, 0 ends the block. Bytes of 255 may precede a marker.
 export function randomBlocks(side, every, fill = 0) {
