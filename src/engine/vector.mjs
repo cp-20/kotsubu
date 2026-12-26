@@ -14,11 +14,12 @@ export function shorterVector(bytes) {
         .replace(/ (fill|stroke)="#([0-9a-f])\2([0-9a-f])\3([0-9a-f])\4"/gi, ' $1="#$2$3$4"');
     // If all shapes have their own color, they can get the most frequent one
     // from the root element instead.
-    const end = compact.indexOf(">"), root = compact.slice(0, end), body = compact.slice(end + 1);
-    if (!/ fill=/.test(root) && !body.includes("<g")) {
+    // A value can contain ">", but never "<". Here the tags are adjacent.
+    const end = compact.indexOf("><"), root = compact.slice(0, end), body = compact.slice(end + 1);
+    if (end >= 0 && !/ fill=/.test(root) && !body.includes("<g")) {
         const colors = new Map();
         let best = "", saving = 0;
-        for (const [shape] of body.matchAll(/<\w[^>]*>/g)) {
+        for (const [shape] of body.matchAll(/<\w[^<]*/g)) {
             const fill = shape.match(/ fill="#[0-9a-f]{3,6}"/i)?.[0];
             if (!fill) {
                 best = "";

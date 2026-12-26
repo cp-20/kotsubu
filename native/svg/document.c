@@ -1008,11 +1008,10 @@ PROMISE(
 )
 {
 	r = decode(d, s, r, how);
-	const int blank = !trimmed(d, r).length;
-	if (!s->depth && !blank)
+	if (!s->depth && trimmed(d, r).length)
 		fail(s, DAMAGED);
-	const int kind = s->open[s->depth].kind;
-	if (s->open[s->depth].words && s->open[s->depth].node && r.length && (!blank || (kind != E_TITLE && kind != E_DESC)))
+	/* Even a space on its own can separate words on either side of a comment. */
+	if (s->open[s->depth].words && s->open[s->depth].node && r.length)
 		add_node(d, s, E_WORDS, r.at, r.length);
 }
 
@@ -1413,11 +1412,12 @@ close_document(Document *d)
 typedef struct {
 	char *data;
 	size_t length, room;
+	char last;                  /* Two adjacent texts can form "]]>" together. */
 } Output;
 
 /* What a proof has to know about it, and what changes */
 #define OUTPUT(o) (object(o, sizeof(Output)) && ((o)->room == 0 || object((o)->data, (o)->room)))
-#define WRITTEN(o) (o)->length; (o)->room != 0: whole((o)->data)
+#define WRITTEN(o) (o)->length, (o)->last; (o)->room != 0: whole((o)->data)
 
 static void
 write_text(Output *o, const char *text, size_t n)
@@ -1425,6 +1425,8 @@ PROMISE(needs(OUTPUT(o) && object(text, n)) writes(WRITTEN(o)))
 {
 	if (o->length < o->room && n <= o->room - o->length)
 		memcpy(o->data + o->length, text, n);
+	if (n)
+		o->last = text[n - 1];
 	o->length += n;
 }
 #define WRITE(o, text) write_text(o, text, sizeof(text) - 1)
@@ -1472,7 +1474,7 @@ PROMISE(
 )
 {
 	size_t from = t.at;
-	char last = 0;
+	char last = o->last;
 	for (size_t i = t.at; i < t.length; i++)
 	LOOP(
 		writes(i, from, last, WRITTEN(o))

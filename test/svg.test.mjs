@@ -114,6 +114,29 @@ test("SVG metadata measures a box even when its pixels would exceed the canvas l
     assert.deepEqual([width, height], [2048, 1024]);
 });
 
+test("moving a shared fill to the root keeps attribute values intact", async () => {
+    const shapes = '<rect aria-label="3 > 2" width="32" height="16" fill="#ff0000"/><circle cx="64" cy="16" r="12" fill="#ff0000"/>';
+    for (const label of ["A > B", "A &gt; B", "A > B > C", "A"]) {
+        const input = file(shapes, `viewBox="0 0 80 32" aria-label="${label}"`);
+        const result = await vector(input);
+        assert.equal(result.action, "svg");
+        assert.ok(text(result).includes(` aria-label="${label.replaceAll("&gt;", ">")}" fill="#f00">`), text(result));
+        assert.equal((await vector(result.data)).action, "original");
+        assert.deepEqual(await convert(result.data, { format: "png" }), await convert(input, { format: "png" }));
+    }
+});
+
+test("joining text across markup never writes a CDATA end in character data", async () => {
+    for (const tag of ["text", "title", "desc"]) {
+        const expected = file(`<${tag}>]]&gt;</${tag}>`);
+        for (const content of ["]]<!-- gap -->>", "]]<![CDATA[>]]>", "]<!-- gap -->]<!-- gap -->&gt;"]) {
+            const result = await vector(file(`<${tag}>${content}</${tag}>`));
+            assert.deepEqual(result.data, expected, content);
+            assert.equal((await vector(result.data)).action, "original");
+        }
+    }
+});
+
 test("SVG files that are too large differ from damaged ones", async () => {
     const large = file("<g/>", 'width="3000" height="2000"');
     await assert.rejects(convert(large), code("LIMIT_EXCEEDED"));

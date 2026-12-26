@@ -1330,6 +1330,9 @@ cleaned(void)
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>b</style><text>/*a*/b</text></svg>" },
 		{ "<!DOCTYPE svg [<!ENTITY e \"<g fill='/*a*/red'/>\">]><svg xmlns='http://www.w3.org/2000/svg'>&e;&e;<g data-a='&e;'/></svg>",
 			"<svg xmlns=\"http://www.w3.org/2000/svg\"><g fill=\"red\"/><g fill=\"red\"/><g data-a=\"&lt;g fill='/*a*/red'/>\"/></svg>" },
+		/* Text on both sides of a comment or CDATA section becomes one. */
+		{ "<svg xmlns='http://www.w3.org/2000/svg'><text>]]<!--x-->>x]]<![CDATA[>]]></text><title>A<!--x--> <!--x-->B</title></svg>",
+			"<svg xmlns=\"http://www.w3.org/2000/svg\"><text>]]&gt;x]]&gt;</text><title>A B</title></svg>" },
 	};
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		length = 0;
