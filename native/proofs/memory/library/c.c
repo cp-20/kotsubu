@@ -105,12 +105,18 @@ memcmp(const void *a, const void *b, __SIZE_TYPE__ n)
 	return 0;
 }
 
+/* If it finds nothing, the byte isn't at any_found, which can be any place. */
+extern int any_found;
 void *
 memchr(const void *start, int c, __SIZE_TYPE__ n)
 {
 	const unsigned char *p = start;
 	for (__SIZE_TYPE__ i = 0; i < n; i++)
-	COUNTS(i, n)
+	LOOP(
+		writes(i)
+		keeps(i <= n && (any_found < 0 || (__SIZE_TYPE__) any_found >= i || p[any_found] != (unsigned char) c))
+		lessens(n - i)
+	)
 		if (p[i] == (unsigned char) c)
 			return (void *) (p + i);
 	return NULL;

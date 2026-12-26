@@ -3081,7 +3081,7 @@ proof("GIF_ROWS", [[20, 0, 20, 60, 1, 0, 3, 0], [40, 3, 35, 105, 1, 0, 3, 0], [9
 
 // The canvas keeps its words if all colors are the same as before. A zero says that no pixel shows this color: its index is the
 // transparent one, or behind the end of the palette, which misses_colors() looks for. Here, all colors but 16 are the same.
-proof("GIF_ROWS", [[0, -1], ...range(0, 256, 16).map((first, i) => [first, i % 4 === 3 ? -1 : first + i])], relies("gif-reader.c", "if (same_colors(g) && !misses_colors(g))"), function* gif_same(execute, first, transparent) {
+proof("GIF_ROWS", [[0, -1], ...range(0, 256, 16).map((first, i) => [first, i % 4 === 3 ? -1 : first + i])], relies("gif-reader.c", "return same_colors(g) && !misses_colors(g);"), function* gif_same(execute, first, transparent) {
     const prepare = m => {
         const colorsOf = name => many(256, i => i >= first && i < first + 16 ? m.unknown(`${name}${i}`, 32) : word(0xff000000 + i));
         [m.palette, m.known] = ["now", "before"].map(colorsOf);

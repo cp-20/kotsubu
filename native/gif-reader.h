@@ -96,7 +96,13 @@ typedef struct {
 } Gif;
 
 /* What the proofs have to know about it. Its buffers belong to it. */
-#define GIF_PIXEL(g) ((g)->kind == GIF_INDICES ? 1 : 4)
+/* Its canvas has indices. Some proofs look at each case for itself. */
+#ifdef FOR_INDICES
+#define GIF_INDEXED(g) FOR_INDICES
+#else
+#define GIF_INDEXED(g) ((g)->kind == GIF_INDICES)
+#endif
+#define GIF_PIXEL(g) (GIF_INDEXED(g) ? 1 : 4)
 #define GIF_BYTES(g) (GIF_PIXEL(g) * (g)->count)
 #define GIF_WORDS_OF(g) PRODUCT((g)->height, MARK_WORDS((g)->width))
 #define GIF_SIZES(g) ((g)->width >= 1 && (g)->width <= MOST_SAMPLES && (g)->height >= 1 && (g)->height <= MOST_SAMPLES && \
@@ -105,7 +111,7 @@ typedef struct {
 #define GIF_RECT(r, width, height) (IN_CANVAS(r, width, height) && ((r).w == 0) == ((r).h == 0))
 #define GIF_HEADER(g, head) (GIF_RECT((head).rect, (g)->width, (g)->height) && (head).pixels == PRODUCT((head).rect.h, (head).rect.w) && \
 	(head).pixels <= (g)->count && (head).control.transparent >= -1 && (head).control.transparent <= 255 && (head).data >= 0)
-#define GIF_STATE(g) (GIF_HEADER(g, (g)->header) && (g)->written <= (g)->header.pixels && (g)->position >= 0 && \
+#define GIF_STATE(g) (GIF_HEADER(g, (g)->header) && ((g)->kind == GIF_COLORS || (g)->kind == GIF_INDICES || (g)->kind == GIF_WORDS) && (g)->written <= (g)->header.pixels && (g)->position >= 0 && \
 	(g)->position <= GIF_LARGEST + 256 && (g)->stale.start >= 0 && (g)->stale.start <= (g)->stale.end && (g)->stale.end <= (g)->height && \
 	((g)->reserved ? (g)->canvas_room == GIF_BYTES(g) + GIF_BEHIND : (g)->canvas_room == 0) && \
 	((g)->saved_room == 0 || ((g)->saved_room == GIF_BYTES(g) && (g)->canvas_room)))
@@ -124,12 +130,23 @@ typedef struct {
 /* Variables of gif-reader.c, for its own proofs */
 #ifndef GIF_VARIABLES
 #define GIF_VARIABLES
+#define GIF_FOLLOWS
+#define GIF_NEXT(g, data, size) 1
+#define GIF_WALKED(data, size) 1
+#define GIF_SEEN(g) 1
+#define GIF_CHANGED(g, changed) 1
+#define GIF_FIRST(g) 1
+#define GIF_DRAWN(g, y, row) 1
 #endif
 
 /* The number of plays in this application extension, 0 for ever, or -1 if
  * it holds something else. p points to its label. */
 int gif_plays(const uint8_t *p, size_t size)
-PROMISE(needs(object(p, size)) writes() gives(returned >= -1 && returned <= 65536));
+PROMISE(
+	needs(object(p, size))
+	writes()
+	gives(returned == (size >= 17 && WALK_PLAYS(p, size, 0u) ? (int) WALK_TIMES(p, size, 0u) : -1) && returned >= -1 && returned <= 65536)
+);
 /* Whether the canvas from before the next frame is needed again after it,
  * according to this extension */
 int gif_restores(const uint8_t *p, size_t size)
@@ -141,7 +158,8 @@ Gif *gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 PROMISE(
 	needs(object(data, size) && size <= GIF_LARGEST && w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
 	needs(PRODUCT(h, w) <= 1 << 26)
-	writes(heap)
+	writes(heap GIF_VARIABLES)
+	gives(returned == NULL || (GIF_NEXT(returned, data, size) && GIF_WALKED(data, size) && GIF_SEEN(returned)))
 	gives(returned == NULL || (GIF(returned) && GIF_STATE(returned) && returned->width == w && returned->height == h))
 	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
 	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
@@ -159,10 +177,11 @@ PROMISE(
 int gif_reserve(Gif *g, int restores)
 PROMISE(
 	GIF_NEEDS(g)
-	writes(GIF_BLOCKS(g))
+	needs(GIF_SEEN(g) && g->pixels != GIF_VIDEO)
+	writes(GIF_BLOCKS(g) GIF_FOLLOWS)
 	GIF_GIVES(g)
 	gives(returned == 0 || returned == 413)
-	gives(returned || g->canvas_room)
+	gives(returned || (g->canvas_room && GIF_SEEN(g)))
 );
 
 typedef struct {
@@ -180,11 +199,13 @@ int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 PROMISE(
 	GIF_NEEDS(g)
 	needs(object(data, size) && size <= GIF_LARGEST && object(frame, sizeof(GifFrame)))
+	needs(GIF_NEXT(g, data, size) && GIF_SEEN(g))
+	GIF_GIVES(g)
+	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_SEEN(g) && GIF_CHANGED(g, frame->changed))))
 	writes(g->pixels, g->kind, g->header, g->disposal, g->written, g->empty, g->replaced, g->position, GIF_BLOCKS(g) GIF_VARIABLES)
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)), whole(g->indices), *frame)
 	writes(g->line != NULL: whole(g->line); g->marks != NULL: whole(g->marks); g->canvas != NULL: whole(g->canvas); g->saved != NULL: whole(g->saved))
 	frees(g->canvas, g->saved)
-	GIF_GIVES(g)
 	gives(returned || (g->canvas_room && IN_CANVAS(frame->changed, g->width, g->height)))
 	gives(before(g->canvas_room) == 0 || g->canvas_room)
 	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
@@ -194,14 +215,17 @@ PROMISE(
 int gif_read_rows(Gif *g, const uint8_t *data, size_t size)
 PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && object(data, size) && size <= GIF_LARGEST)
+	needs(GIF_NEXT(g, data, size))
 	writes(g->header, g->written, g->position, whole(g->indices) GIF_VARIABLES)
 	gives(GIF_STATE(g))
+	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_FIRST(g))))
 );
 /* The most colors that the canvas can have */
 unsigned gif_colors(const Gif *g)
 PROMISE(needs(GIF(g) && GIF_STATE(g)) writes());
 void gif_row(const Gif *g, int y, uint8_t *row)
 PROMISE(
-	needs(GIF(g) && GIF_STATE(g) && y >= 0 && y < g->height && object(row, 4 * g->width))
-	writes(whole(row))
+	needs(GIF(g) && GIF_STATE(g) && y >= 0 && y < g->height && object(row, 4 * g->width) && GIF_FIRST(g))
+	writes(whole(row) GIF_VARIABLES)
+	gives(GIF_DRAWN(g, y, row))
 );

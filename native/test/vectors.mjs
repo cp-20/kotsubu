@@ -117,7 +117,7 @@ const choices = [
 // These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests
 // would see bytes that are missing. For each test, what it runs.
 const copies = {
-  gif: { 'gif-lzw.h': 'lzw_keep lzw_add lzw_load lzw_store lzw_copy_first', 'gif-reader.c': 'copy_span clear_marks' },
+  gif: { 'gif-lzw.h': 'lzw_keep lzw_add lzw_load lzw_store lzw_copy_first', 'gif-reader.c': 'copy_some clear_marks mark_all' },
   jpeg: { 'jpeg-lanes.h': 'clear_slots' },
   lossy: { 'vp8/coder.h': 'begin_lane end_lane end_partition' },
   svg: { 'svg/outline.c': 'pair_at', 'svg/path.c': 'put_point' },
