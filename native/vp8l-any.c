@@ -378,6 +378,7 @@ typedef struct {
 	int stride, w, h;
 	int across, down, all;     /* tiles */
 	Tile *tiles;
+	int single;                /* the first tile gives the prediction for all */
 	int opaque;                /* are the pixels opaque, as far as we know? */
 	int calm;                  /* is group 0 for calm tiles? */
 	int count;                 /* of groups */
@@ -1459,14 +1460,16 @@ PROMISE(
 )
 {
 	const size_t start = out->size, most = 4 * n + VP8L_MORE;
-	if (!buffer_reserve(out, HEAD_ROOM + ITEM_CODES + (predicted ? IMAGE_ROOM(s->all) : 0)))
+	const int tiles = s->single ? 1 : s->all;
+	if (!buffer_reserve(out, HEAD_ROOM + ITEM_CODES + (predicted ? IMAGE_ROOM(tiles) : 0)))
 		return 413;
 	uint8_t *const head = out->data + start;
 	Bits b = { head, 0, 0 };
 	write_size(&b, s->w, s->h, opaque);
 	if (predicted) {
 		put(&b, 1 | (TILE_BITS - 2) << 3, 6);
-		write_image(&b, s->tiles, s->all, 0);
+		/* With only one symbol, all its repetitions take zero bits. */
+		write_image(&b, s->tiles, tiles, 0);
 	}
 	/* Subtract green, no other transform, a cache, and no groups of codes. */
 	put(&b, 1 | 2 << 1, 4);
@@ -1615,7 +1618,7 @@ PROMISE(
 	)
 	{
 		const View v = view(s, tx, ty, copy);
-		const int cols = w - tx * TILE, mode = s->tiles[first + tx].mode;
+		const int cols = w - tx * TILE, mode = s->tiles[s->single ? 0 : first + tx].mode;
 		if (v.rows < 1)
 			break;
 		if (cols >= TILE)
@@ -2376,11 +2379,8 @@ PROMISE(
 	return status;
 }
 
-typedef struct {
-	int cache_bits, is_photo;
-	int is_clear;              /* or is it better to try both ways? */
-	int gradient;
-} Choice;
+enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT };
+typedef struct { int cache_bits, way; } Choice;
 
 /* What to do with a photo after the first part of its survey */
 static Choice
@@ -2392,15 +2392,24 @@ PROMISE(
 )
 {
 	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h);
-	const size_t photo = photo_bits(s), drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
+	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
+	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
+	/* Many new colors, yet very little left after prediction. Even when
+	 * rounding leaves a pattern instead of zeros, the errors repeat. On
+	 * a steady slope, the differences along whole rows repeat too. */
+	if (n > VP8L_COLORS && l.all) {
+		if (!l.fresh && photo <= 100)
+			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+		if (drawing > 4 * photo && l.fresh * 16 > l.all && l.known * 2 < l.fresh)
+			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT };
+	}
 	/* A small cache is enough for a few colors. */
 	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
-	/* Many new colors, yet very little left after prediction. Even when
-	 * rounding leaves a pattern instead of zeros, the errors repeat. */
-	const int gradient = drawing > 4 * photo && l.fresh * 16 > l.all && l.known * 8 < l.fresh;
+	const int cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
 	/* The estimate for a photo is too low if most tiles are calm. */
-	const int is_photo = photo > 800 && (drawing > 2 * photo || ((size_t) s->w * s->h > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3));
-	return (Choice) { top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3, is_photo, is_photo || drawing * 5 <= photo * 4, gradient };
+	if (photo > 800 && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
+		return (Choice) { cache_bits, PHOTOGRAPH };
+	return (Choice) { cache_bits, drawing * 5 <= photo * 4 ? DRAWING : TRY_BOTH };
 }
 
 static int
@@ -2410,25 +2419,31 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, s->opaque, s->calm, s->count, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, s->opaque, s->calm, s->count, s->single, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (c.gradient) {
-		survey(s, 0);
+	if (c.way == GRADIENT || c.way == ROW_GRADIENT) {
+		if (c.way == ROW_GRADIENT) {
+			s->single = 1;
+			s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
+		}
+		else
+			survey(s, 0);
 		return write_drawing(v, s, n, c.cache_bits, 1, out);
 	}
-	if (!c.is_clear && (s->h <= 2 * TRIAL || n <= SMALL))
-		return write_smaller(v, s, n, c.cache_bits, &c.is_photo, out);
-	if (!c.is_clear) {
-		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &c.is_photo, out);
+	int photo = c.way == PHOTOGRAPH;
+	if (c.way == TRY_BOTH) {
+		if (s->h <= 2 * TRIAL || n <= SMALL)
+			return write_smaller(v, s, n, c.cache_bits, &photo, out);
+		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &photo, out);
 		if (status == 413)
 			return status;
 	}
-	return c.is_photo ? write_photo(v, s, n, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
+	return photo ? write_photo(v, s, n, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
 int

@@ -1127,7 +1127,29 @@ PROMISE(
 	return size;
 }
 
-/* Find the tokens of a picture with a search, and the bits per index. */
+/* In a steady slope across the rows or columns even the first row or
+ * column has runs after prediction. A palette would spell out each color.
+ * The indices here are still in order of first use, starting at zero. */
+static int
+steady_slope(const Vp8l *v, const uint8_t *plane, int w, int h)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v))
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h))
+	writes()
+)
+{
+	const int last = v->count - 1;
+	if (last < 63 || w < 8 || h < 8)
+		return 0;
+	const size_t n = (size_t) w * h;
+	if (plane[n - 1] != last || !((!plane[w - 1] && plane[n - w] == last) || (!plane[n - w] && plane[w - 1] == last)))
+		return 0;
+	const uint32_t first = v->colors[0], step = v->colors[1] - first;
+	return v->colors[last / 2] == first + step * (last / 2) && v->colors[last] == first + step * last;
+}
+
+/* Find the tokens of a picture with a search, and the bits per index.
+ * Zero bits asks for prediction instead of indices. */
 static int
 search_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p, uint32_t *distances, int *bits)
 PROMISE(
@@ -1140,7 +1162,7 @@ PROMISE(
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(VP8L_COUNT(v) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || (p->tokens <= (size_t) w * h + 1 && (*bits == 1 || *bits == 2 || *bits == 4 || *bits == 8)))
+	gives(returned || !*bits || (p->tokens <= (size_t) w * h + 1 && (*bits == 1 || *bits == 2 || *bits == 4 || *bits == 8)))
 )
 {
 	const size_t n = (size_t) w * h;
@@ -1149,6 +1171,10 @@ PROMISE(
 		return 413;
 	if (!index_pixels(v, pixels, stride, w, h, plane))
 		return 415;
+	if (steady_slope(v, plane, w, h)) {
+		*bits = 0;
+		return 0;
+	}
 	*bits = v->count <= 2 ? 1 : v->count <= 4 ? 2 : v->count <= 16 ? 4 : 8;
 	int row = w;
 	/* There are no tokens yet, so their memory is free. */
@@ -1356,6 +1382,8 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 		: parse_colors(v, pixels, stride, w, h, &p);
 	if (status)
 		return status;
+	if (!bits)
+		return vp8l_any(v, pixels, stride, w, h, out);
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
 	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, search ? distances : NULL, codes, distance_codes);

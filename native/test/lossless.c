@@ -134,7 +134,7 @@ check_any(const char *name, const uint32_t *pixels, int w, int h)
 	return out.size - before;
 }
 
-static void
+static size_t
 check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 {
 	int stride;
@@ -156,11 +156,12 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 		fail("%s: status %d for %d colors", name, status, count);
 	if (status) {
 		refused++;
-		return;
+		return SIZE_MAX;
 	}
 	colors++;
 	check_size(name, out.size - before, w, h);
 	check_payload(name, out.data + before, out.size - before, pixels, w, h);
+	return out.size - before;
 }
 
 /* An opaque lossy picture to go with an alpha plane */
@@ -374,12 +375,15 @@ check_photos(int count)
 
 /* The colors can all be different even if the errors repeat. Only the edges
  * have errors in the first picture. Rounding leaves a pattern in the second.
- * In the third the estimate of bits for a drawing needs more than 32 bits. */
+ * In the third the estimate of bits for a drawing needs more than 32 bits.
+ * The last four vary in only one direction, with or without a palette. */
 static void
 check_gradients(int count)
 {
 	static const struct { int w, h, most; } examples[] = {
 		{ 256, 256, 128 }, { 321, 193, 1024 }, { 7800, 31, 4096 },
+		{ 513, 257, 384 }, { 257, 513, 512 },
+		{ 256, 256, 128 }, { 256, 256, 128 },
 	};
 	enum { SIDE = 400, EXAMPLES = sizeof(examples) / sizeof(*examples) };
 	for (int i = 0; i < count; i++) {
@@ -399,6 +403,14 @@ check_gradients(int count)
 				}
 				else if (i == 2)
 					r = x, g = y, b = 2 * (x >> 8) + ((x ^ y) & 1);
+				else if (i == 3 || i == 4) {
+					const int t = i == 3 ? x : y;
+					r = (255 * t + 256) / 512;
+					g = (123 * t + 256) / 512;
+					b = 17 + (128 * t + 256) / 512;
+				}
+				else if (i == 5 || i == 6)
+					r = i == 5 ? x : 80, g = i == 6 ? y : 80, b = 101;
 				else if (kind == 0)
 					b = 0;
 				else if (kind == 1)
@@ -413,7 +425,7 @@ check_gradients(int count)
 			}
 		char name[60];
 		snprintf(name, sizeof(name), "gradient %d, %dx%d", i, w, h);
-		const size_t size = check_any(name, pixels, w, h);
+		const size_t size = i == 5 || i == 6 ? check_colors(name, pixels, w, h, 1) : check_any(name, pixels, w, h);
 		if (i < EXAMPLES && size > (size_t) examples[i].most)
 			fail("%s: %zu bytes for repeating errors", name, size);
 		free(pixels);
