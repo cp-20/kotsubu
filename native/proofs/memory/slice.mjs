@@ -117,10 +117,12 @@ function* parts(text) {
 }
 
 /** The words of this text without anything else, so that they stay the same if only its layout or a comment changes */
-export function plain(text) {
+export const plain = text => joined(words(text));
+
+function joined(list) {
     const sign = /^[-+*/%&|^!=<>.#]$/;
     let out = "", last = "", end = 0;
-    for (const { word, at } of words(text)) {
+    for (const { word, at } of list) {
         // Signs that stand together stay together: "a - --b" isn't "a-- - b". out.at(-1) would copy the whole text each time.
         out += at === end && sign.test(word) && sign.test(last.at(-1)) ? word : ` ${word}`;
         [last, end] = [word, at + word.length];
@@ -128,25 +130,62 @@ export function plain(text) {
     return out;
 }
 
-/** The clauses of promises and loops in this text: the word that each one begins with, and its place */
+/** The clauses of promises and loops in this text: the word that each one begins with, its place, and the words in its brackets */
 function* clauses(text) {
     let first = null, inside = 0;
-    for (const { word, at } of words(text)) {
+    for (const next of words(text)) {
+        const { word, at } = next;
         if (first) {
-            if (opens(word)) inside++;
-            else if (closes(word) && !--inside) {
-                yield { ...first, end: at + word.length };
+            if (closes(word) && !--inside) {
+                yield { ...first, end: at + word.length, last: next };
                 first = null;
-            }
-        } else if (/^__CPROVER_(requires|ensures|assigns|frees|loop_invariant|decreases)$/.test(word)) first = { word, start: at };
+            } else if (inside) first.list.push(next);
+            if (opens(word)) inside++;
+        } else if (/^__CPROVER_(requires|ensures|assigns|frees|loop_invariant|decreases)$/.test(word)) first = { word, start: at, list: [] };
     }
+}
+
+/** The conditions which all have to be true for this one: "x || (a && b)" says "x || a" and "x || b", and "x ? a : b" says "!x || a" and "x || b".
+ *  "x ? object(p, n) : missing(p)" stays as it is: with two parts, CBMC wouldn't know in between where p goes, and then it takes forever. */
+function conditions(list) {
+    const found = { "&&": [], "||": [], "?": [], ":": [] };
+    let depth = 0, closed = -1;
+    for (const [i, { word, at }] of list.entries()) {
+        const sign = list[i + 1]?.at === at + 1 ? word + list[i + 1].word : word;
+        if (opens(word)) depth++;
+        else if (closes(word)) {
+            if (!--depth && closed < 0) closed = i;
+        } else if (!depth) (found[sign] ?? found[word])?.push(i);
+    }
+    const range = (from, to) => conditions(list.slice(from, to)), text = (from, to) => joined(list.slice(from, to)).trim();
+    const behind = (before, more) => more.map(m => ({ ...m, text: `${before} || (${m.text})` }));
+    const whole = () => [{ text: text(), line: list[0].line, file: list[0].file }], places = (from, to) => list.slice(from, to).some(({ word }) => /^__CPROVER_(is_fresh|pointer_\w+)$/.test(word));
+    if (list[0]?.word === "(" && closed === list.length - 1) return range(1, -1);
+    if (found["?"].length) {
+        // The first ":" that doesn't belong to another "?" in between
+        const [choice] = found["?"], between = (sign, end) => found[sign].filter(i => i > choice && i < end).length;
+        const other = found[":"].find(i => i > choice && between("?", i) === between(":", i)), condition = text(0, choice);
+        return places() ? whole() : [...behind(`!(${condition})`, range(choice + 1, other)), ...behind(condition, range(other + 1))];
+    }
+    const [or] = found["||"];
+    if (or) return places(0, or) ? whole() : behind(text(0, or), range(or + 2));
+    if (found["&&"].length) return [...found["&&"], list.length].flatMap((end, i, ends) => range(i ? ends[i - 1] + 2 : 0, end));
+    return whole();
+}
+
+const separate = new Map();
+/** This text with a clause of its own for each condition. CBMC repeats everything in front of a calculation when it checks that. With this, it doesn't get long. */
+export function separated(text) {
+    if (!separate.has(text)) separate.set(text, replaced(text, (word, clause, { list, last }) => !/requires|ensures|invariant/.test(word) ? clause :
+        `${conditions(list).map(c => `\n# ${c.line} "${c.file}"\n${word}(${c.text})`).join("")}\n# ${last.line} "${last.file}"\n`));
+    return separate.get(text);
 }
 
 /** This text with something else for each clause */
 function replaced(text, change) {
     let out = "", from = 0;
-    for (const { word, start, end } of clauses(text)) {
-        out += text.slice(from, start) + change(word, text.slice(start, end));
+    for (const { word, start, end, ...more } of clauses(text)) {
+        out += text.slice(from, start) + change(word, text.slice(start, end), more);
         from = end;
     }
     return out + text.slice(from);
@@ -205,11 +244,11 @@ export class Source {
     }
 
     /** What this C code behind the file needs of it. Functions in `promises` have `body` instead of their code. Each part knows its place in the
-     *  original file, for messages. */
-    slice(code, promises = new Set(), body = ";") {
+     *  original file, for messages, and `change` gets its text. */
+    slice(code, promises = new Set(), { body = ";", change = text => text } = {}) {
         return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
             const { start, end, line, file } = this.#parts[i];
-            return `# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`;
+            return change(`# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`);
         }).join("");
     }
 
@@ -226,7 +265,7 @@ export class Source {
     /** These functions without their code. Their promises only have the objects that they write by name. So the list of all symbols is short. */
     outline(names) {
         const list = [...names].join("; "), named = clause => targets(clause).filter(t => !t.startsWith("__CPROVER_object_")).join(", ");
-        const text = replaced(this.slice(list, this.functions, "{}"), (word, clause) => word === "__CPROVER_assigns" ? `__CPROVER_assigns(${named(clause)})` : "__CPROVER_requires(1)");
+        const text = replaced(this.slice(list, this.functions, { body: "{}" }), (word, clause) => word === "__CPROVER_assigns" ? `__CPROVER_assigns(${named(clause)})` : "__CPROVER_requires(1)");
         // One such clause is enough. The compiler leaves out static functions that nobody mentions.
         return `${text.replace(/(__CPROVER_requires\(1\)(\s|# .*\n)*)+/g, "__CPROVER_requires(1)\n")}void mentions_all(void) { ${list}; }\n`;
     }

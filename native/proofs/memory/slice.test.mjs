@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Source, plain } from "./slice.mjs";
+import { Source, plain, separated } from "./slice.mjs";
 
 const file = `# 1 "a.h" 1
 typedef unsigned int uint;
@@ -81,6 +81,25 @@ test("only the code without promises is there for the list of calls", () => {
     const outline = plain(source.outline(["first", "second"]));
     assert.ok(outline.includes("__CPROVER_assigns ( state )") && !outline.includes("table") && !outline.includes("9"));
     assert.equal(source.promise("first", "__CPROVER_requires"), " __CPROVER_requires ( n > LEFT )");
+});
+
+/** What the parser says about promises with these conditions */
+const promising = (...gives) => `# 7 "x.c"\nint f(int n)${gives.map(g => ` __CPROVER_ensures(${g})`).join("")};\n`;
+
+test("each condition of a promise gets a clause of its own", () => {
+    const list = text => [...separated(promising(text)).matchAll(/ensures\((.*)\)$/gm)].map(m => m[1].replace(/\s+/g, ""));
+    for (const [from, ...to] of [["a", "a"], ["a && b && c", "a", "b", "c"], ["a && (b && (c || d && e)) && f", "a", "b", "c||(d)", "c||(e)", "f"], ["!(w) || (x && y)", "!(w)||(x)", "!(w)||(y)"],
+        ["a || b || (c && d)", "a||(b||(c))", "a||(b||(d))"], ["(a && b) || c", "(a&&b)||(c)"], ["(a && b) == 1 && c", "(a&&b)==1", "c"], ["f(a && b, c ? d : e) && g", "f(a&&b,c?d:e)", "g"],
+        ["p ? q && r : s ? t : u && v", "!(p)||(q)", "!(p)||(r)", "p||(!(s)||(t))", "p||(s||(u))", "p||(s||(v))"], ["p ? q ? r : s : t", "!(p)||(!(q)||(r))", "!(p)||(q||(s))", "p||(t)"],
+        ["p || q ? r : s && t", "!(p||q)||(r)", "p||q||(s)", "p||q||(t)"],
+        ["__CPROVER_forall { int i; i < 4 ==> (p[i] && q) } && z", "__CPROVER_forall{inti;i<4==>(p[i]&&q)}", "z"], ["a & b && c", "a&b", "c"], ["a && b & c", "a", "b&c"],
+        // Where a pointer goes stays in one piece.
+        ["n ? __CPROVER_is_fresh(p, n) && n < 9 : __CPROVER_pointer_equals(p, 0)", "n?__CPROVER_is_fresh(p,n)&&n<9:__CPROVER_pointer_equals(p,0)"],
+        ["__CPROVER_is_fresh(p, 4) && *p && p[1]", "__CPROVER_is_fresh(p,4)", "*p", "p[1]"], ["!n || (__CPROVER_is_fresh(p, n) && *p)", "!n||(__CPROVER_is_fresh(p,n))", "!n||(*p)"],
+        ["__CPROVER_is_fresh(p, 4) || (a && b)", "__CPROVER_is_fresh(p,4)||(a&&b)"]]) assert.deepEqual(list(from), to, from);
+    // Everything keeps its line, and the other clauses stay as they are.
+    assert.equal(separated('# 7 "x.c"\nint f(int a) __CPROVER_requires(a &&\n b) __CPROVER_assigns(x && y: z)\n{ y; }').replace(/ +/g, " "),
+        '# 7 "x.c"\nint f(int a) \n# 7 "x.c"\n__CPROVER_requires(a)\n# 8 "x.c"\n__CPROVER_requires(b)\n# 8 "x.c"\n __CPROVER_assigns(x && y: z)\n{ y; }');
 });
 
 test("lines with # that change everything behind them aren't allowed", () => {

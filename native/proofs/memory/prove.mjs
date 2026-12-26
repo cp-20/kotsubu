@@ -45,6 +45,8 @@
 //   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
 //   apart. X stands for a condition that doesn't change during the function, and all parts of
 //   these promises have to say themselves which kind they are for.
+// - "separate" gives CBMC each condition of a promise on its own: "x || (a && b)" as "x || a" and
+//   "x || b". That is much faster for some functions with many conditions, and slower for others.
 // - "parts 3" makes three proofs, each for a third of the checks. That is for functions that take
 //   several minutes, if no small part of them is to blame.
 // - "conversions" also proves that numbers fit where the function converts them to integers. In
@@ -67,7 +69,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Source, mentioned, plain } from "./slice.mjs";
+import { Source, mentioned, plain, separated } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const spaced = text => (text.match(/\w+|==|\|\||\S/g) ?? []).join(" "), end = "the end is within reach", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
@@ -86,7 +88,7 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "conversions", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -375,7 +377,8 @@ async function prove(proof, { limit = Number(options.limit), memory = most } = {
 async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
     const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, ...more });
-    const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).` : large ? `It needs more than ${limits.memory} GB (--memory).` : text.slice(-3000), { broken: true, large });
+    const hint = "separate" in extra ? "" : ' The option "separate" often helps if promises have many conditions.';
+    const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).${hint}` : large ? `It needs more than ${limits.memory} GB (--memory).${hint}` : text.slice(-3000), { broken: true, large });
     if ("choose" in extra && unit.about.get(name).length)
         return result(false, `gives() can't say something about ${unit.about.get(name).join(" ")}, which has only one value in this proof`);
     const { used } = unit.reached(name, extra.inline), callees = [...used].filter(n => n !== name).sort(), pointers = [...used].filter(n => unit.pointers.has(n)).sort();
@@ -387,10 +390,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const call = `${name}(${given.map(p => p.name).join(", ")})`;
     const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${unit.fails.has(name) ? `if (${call})\n\t\t` : `${call};\n\t`}__CPROVER_assert(0, "${end}");\n}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
-    const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises)}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
+    const form = "separate" in extra ? separated : text => text;
+    const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises, { change: form })}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
     for (const { path, source } of libraries) {
         const needed = [...mentions].filter(f => source.functions.has(f)).join(" ");
-        if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed)]);
+        if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed, new Set(), { change: form })]);
     }
     const change = (...what) => ["goto-instrument", ...what, "a.goto", "a.goto"], repair = (...what) => ["goto-instrument", ...what, "b.goto", "b.goto"];
     // The compiler would only guess the type of a function that nobody has declared. With -Wall and -Werror it refuses that.
