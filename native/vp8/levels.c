@@ -2,6 +2,7 @@
  *
  * It has the functions of decoder.c with more promises: they read the right levels. */
 #define VP8_SAYS
+#define VP8_MODES_SAYS
 #include "decoder.c"
 
 /* The contexts for the next macroblocks. The blocks in the last row count for those below, and
