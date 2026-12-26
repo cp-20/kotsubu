@@ -119,3 +119,53 @@ vp8_says_segment(int value)
 		said_phase = VP8_FILTER;
 	return value;
 }
+
+/* readChanges. The arguments have to be the rows that readChances selected.
+ * The update decision either supplies a new byte or keeps the default. */
+static const uint8_t *said_updates, *said_usual;
+static struct {
+	int index, replace;
+	uint8_t values[11];
+} said_changes;
+#define VP8_CHANGES(p, n) (said_changes.index == (n) && every(j, 11, j >= (n) || (p)[j] == said_changes.values[j]))
+
+static int
+vp8_says_update(int bit)
+{
+	said_changes.replace = vp8_take_word(VP8_DECISION, said_updates[said_changes.index]);
+	return bit;
+}
+
+static void
+vp8_says_change(void)
+{
+	const int i = said_changes.index++;
+	said_changes.values[i] = said_changes.replace ? vp8_take_word(VP8_NUMBER, 8) : said_usual[i];
+}
+
+/* byContext. Use the position from the proof of the levels. Each group of
+ * three contexts has space for four. Each context has space for 16 bytes. */
+static struct {
+	int row, value;
+} said_chances;
+#define VP8_CHANCE_USED (any_chance >= 0 && any_chance < 4 * 512 && any_chance / 16 % 4 < 3 && any_chance % 16 < 11)
+#define VP8_CHANCE_ROW (any_chance / 64 * 3 + any_chance / 16 % 4)
+#define VP8_COEFFICIENTS(p, n) (said_chances.row == (n) && (!VP8_CHANCE_USED || VP8_CHANCE_ROW >= (n) || \
+	((const uint8_t *) (p))[any_chance] == said_chances.value))
+#define VP8_CHANGES_WRITES said_chances, said_changes, pointer(said_updates), pointer(said_usual)
+
+static void
+vp8_says_context(void)
+{
+	const int r = said_chances.row;
+	said_updates = vp8_update_probs[r / 24][r / 3 % 8][r % 3];
+	said_usual = vp8_token_probs[r / 24][r / 3 % 8][r % 3];
+}
+
+static void
+vp8_says_context_end(void)
+{
+	if (VP8_CHANCE_USED && VP8_CHANCE_ROW == said_chances.row)
+		said_chances.value = said_changes.values[any_chance % 16];
+	said_chances.row++;
+}

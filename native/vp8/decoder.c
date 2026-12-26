@@ -10,10 +10,12 @@
 #define VP8_SMALL_BIT(bit) vp8_says_small_bit(&tree, bit)
 #define VP8_MODE_BIT(bit) vp8_says_mode_bit(bit)
 #define VP8_SEG_ITEM(item) vp8_says_segment(item)
+#define VP8_UPDATE(bit) vp8_says_update(bit)
 #else
 #define VP8_SMALL_BIT(bit) (bit)
 #define VP8_MODE_BIT(bit) (bit)
 #define VP8_SEG_ITEM(item) (item)
+#define VP8_UPDATE(bit) (bit)
 #endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
@@ -198,27 +200,54 @@ PROMISE(
 	needs(BOOLS(b) && object(chances, 16) && object(updates, 11) && object(usual, 11))
 	writes(READING(b), bytes(chances, 16))
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && points(said_updates, updates) && points(said_usual, usual))
+		writes(said_bools, said_word, said_changes)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_CHANGES(chances, 11))
+	)
 )
 {
+	VP8_WORD_MEANS(said_changes.index = 0;)
 	for (int i = 0; i < 11; i++)
-	LOOP(writes(i, READING(b), bytes(chances, 16)) keeps(i >= 0 && i <= 11 && PARTITION(b)) lessens(11 - i))
-		chances[i] = next_bool(b, updates[i]) ? next_bits(b, 8) : usual[i];
+	LOOP(
+		writes(i, READING(b), bytes(chances, 16) VP8_WORD_ALSO(said_bools, said_word, said_changes))
+		keeps(i >= 0 && i <= 11 && PARTITION(b))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, entered) && VP8_CHANGES(chances, i)))
+		lessens(11 - i)
+	)
+	{
+		chances[i] = VP8_UPDATE(next_bool(b, updates[i])) ? next_bits(b, 8) : usual[i];
+		VP8_WORD_MEANS(vp8_says_change();)
+	}
 }
 
+/* Meaning: no-tables */
 static void
 read_chances(Vp8Reader *d)
-PROMISE(needs(HEADER(d)) writes(READING(&d->modes), bytes(d->chances, sizeof(d->chances))) gives(PARTITION(&d->modes)))
+PROMISE(
+	needs(HEADER(d)) writes(READING(&d->modes), bytes(d->chances, sizeof(d->chances))) gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_CHANCES_START))
+		writes(VP8_HEADER_WRITES, VP8_CHANGES_WRITES)
+		gives(VP8_HEADER_BEHIND(d, VP8_SKIPS) && VP8_COEFFICIENTS(d->chances, 96))
+	)
+)
 {
+	VP8_WORD_MEANS(said_chances.row = 0;)
 	for (int i = 0; i < KINDS * 8 * 3; i++)
 	LOOP(
-		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)))
+		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)) VP8_WORD_ALSO(said_bools, said_word, VP8_CHANGES_WRITES))
 		keeps(i >= 0 && i <= KINDS * 8 * 3 && PARTITION(&d->modes))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(&d->modes) && VP8_ACCEPTS(&d->modes, entered) && VP8_COEFFICIENTS(d->chances, i)))
 		lessens(KINDS * 8 * 3 - i)
 	)
 	{
 		const int kind = i / 24, band = i / 3 % 8, context = i % 3;
+		VP8_WORD_MEANS(vp8_says_context();)
 		read_changes(&d->modes, d->chances[kind][band][context], vp8_update_probs[kind][band][context], vp8_token_probs[kind][band][context]);
+		VP8_WORD_MEANS(vp8_says_context_end();)
 	}
+	VP8_WORD_MEANS(said_phase = VP8_SKIPS;)
 }
 
 /* 19.2. Returns 0 if something is wrong. */
