@@ -33,7 +33,9 @@
 #define entered(...) __CPROVER_loop_entry(__VA_ARGS__)
 /* This many bytes, which don't overlap with those of another argument */
 #define object(p, size) __CPROVER_is_fresh(p, size)
-/* All bytes of the object that p points into, or this many from there on */
+/* All bytes of the object that p points into, or this many from there on. An array or a structure
+ * of the file itself can be in writes() with only its name. That is much less work for the solver,
+ * which would look for the object otherwise. */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
 /* A pointer that changes. With only its name in writes(), it would have the

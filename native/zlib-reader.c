@@ -135,7 +135,7 @@ enum { RUN = 1 << 6, AGAIN = 1 << 24 };
 	((e) & STOP || (((e) >> 8 & 31) >= SCALE && ((e) >> 13 & 0x7fff) >= 1 && ((e) >> 13 & 0x7fff) + (1u << ((e) >> 28)) - 1 <= reach)))
 #define SECOND_RIGHT(start, bits, most, size) ((bits) <= (most) && (start) + (1u << (bits)) <= (size))
 #define DISTANCE_FIRST(e) ((e) & SECOND ? ((e) & 63) == DISTANCE_BITS && SECOND_RIGHT((e) >> 16, (e) >> 8 & 31, 7, distance_size) : DISTANCE_RIGHT(e, 21))
-#define RARE_RIGHT(e) ((e) >> 48 ? ((e) & 63) <= 16 && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
+#define RARE_RIGHT(e) ((e) >> 48 ? ((e) & 63) <= 16 && ((e) >> 32 & 31) > TOKEN_SCALE && ((e) >> 48) + ((e) >> 16 & 0xffff) <= 258 : \
 	((e) & KINDS) == LONG ? SECOND_RIGHT((uint32_t) (e) >> 16, (e) >> 32 & 31, 4, litlen_size) : ((e) & 63) <= TOKEN_BITS)
 #define TOKEN_RIGHT(e) ((e) & RARE ? RARE_RIGHT(e) : \
 	((e) & 63) <= 24 && ((e) >> 8 & 31) >= 1 && ((e) >> 8 & 31) <= TOKEN_BYTES && ((e) >> 32 & 31) > TOKEN_SCALE && \
@@ -153,17 +153,17 @@ anything(distance_k);
 #define DISTANCE_MORE(end) (distance_size <= DISTANCE_ROOM && whichever(distance_k, (int) (end), DISTANCE_RIGHT(distance_more[distance_k], 20)))
 #define SIZE_RIGHT(e) (!((e) & RUN) ? (e) >> 8 <= MAX_BITS : (((e) >> 20 & 15) >= 3 && ((e) >> 20 & 15) <= 11))
 #define SIZES_UP_TO(bits) SIZE_RIGHT(size_table[LOWEST(bits)])
-#define TOKEN_TABLES whole(tokens), whole(literal_end), whole(fits), whole(fit_count), whole(litlen_word)
+#define TOKEN_TABLES tokens, literal_end, fits, fit_count, litlen_word
 #define TOKENS_RIGHT CLOSED(tokens_say, TOKENS_UP_TO(TOKEN_BITS) && LITLEN_MORE(litlen_size) && ALL_ENTERED(litlen, tokens, TOKEN_BITS))
 #define DISTANCE_TABLE_RIGHT CLOSED(distance_say, DISTANCE_UP_TO(DISTANCE_BITS) && DISTANCE_MORE(distance_size) && ALL_ENTERED(distance, distance_table, DISTANCE_BITS))
 #define ORDERED(end, n) every(end##_n, MAX_BITS, end[end##_n] <= end[end##_n + 1] && end[end##_n + 1] <= (n))
 #define CODES_RIGHT CLOSED(codes_say, ORDERED(litlen_end, SYMBOLS) && ORDERED(distance_end, DISTANCES) && BOTH_CODES)
 /* What changes with the tables, and what is always true about them */
 #define ZLIB_TABLES pointer(owner), reach, no_room \
-	HIDDEN(litlen_size, whole(litlen_more), whole(litlen_end), whole(litlen_symbol), whole(litlen_firsts), TOKEN_TABLES) \
-	HIDDEN(distance_size, whole(distance_table), whole(distance_more), whole(distance_end), whole(distance_symbol), whole(distance_word), whole(distance_firsts)) \
-	HIDDEN(SIZE_TABLES, whole(ranks)) ALSO(tokens_say) ALSO(distance_say) ALSO(codes_say) ALSO(same_say) ALSO(sizes_say)
-#define SIZE_TABLES whole(size_table) HIDDEN(whole(size_end), whole(size_symbol), whole(size_word), whole(size_firsts)) ALSO(sizes_say)
+	HIDDEN(litlen_size, litlen_more, litlen_end, litlen_symbol, litlen_firsts, TOKEN_TABLES) \
+	HIDDEN(distance_size, distance_table, distance_more, distance_end, distance_symbol, distance_word, distance_firsts) \
+	HIDDEN(SIZE_TABLES, ranks) ALSO(tokens_say) ALSO(distance_say) ALSO(codes_say) ALSO(same_say) ALSO(sizes_say)
+#define SIZE_TABLES size_table HIDDEN(size_end, size_symbol, size_word, size_firsts) ALSO(sizes_say)
 #define ZLIB_TABLES_RIGHT (!owner || (CODES_RIGHT && DISTANCE_TABLE_RIGHT && TOKENS_RIGHT))
 /* The proofs follow one stream, and these are what they know about it. */
 #define ZLIB_FOLLOWED pointer(followed), starts, said_start, said_base, SAID_ALL
@@ -489,7 +489,7 @@ PROMISE( \
 	needs(bits >= 1 && bits <= BITS && CODE_RIGHT(name##_firsts, name##_end, MOST) && UP_TO(bits)) \
 	needs(IS_NEXT(name##_firsts, name##_end, code, name##_end[bits - 1], bits)) \
 	needs(ENTERED(name, bits, name##_end[bits - 1]) && WORDS_ENTERED(name, name##_end[bits - 1])) \
-	writes(whole(name##_table), whole(name##_word), ##__VA_ARGS__) \
+	writes(name##_table, name##_word, ##__VA_ARGS__) \
 	gives(UP_TO(bits)) \
 	gives(IS_NEXT(name##_firsts, name##_end, returned, name##_end[bits], bits)) \
 	gives(ENTERED(name, bits, name##_end[bits]) && WORDS_ENTERED(name, name##_end[bits])) \
@@ -497,7 +497,7 @@ PROMISE( \
 { \
 	for (int i = name##_end[bits - 1]; i < name##_end[bits]; i++) \
 	LOOP( \
-		writes(i, code, whole(name##_table), whole(name##_word), ##__VA_ARGS__) \
+		writes(i, code, name##_table, name##_word, ##__VA_ARGS__) \
 		keeps(i >= name##_end[bits - 1] && i <= name##_end[bits] && UP_TO(bits)) \
 		keeps(IS_NEXT(name##_firsts, name##_end, code, i, bits)) \
 		keeps(ENTERED(name, bits, i) && WORDS_ENTERED(name, i)) \
@@ -516,7 +516,7 @@ INLINE unsigned \
 name##_first(void) \
 PROMISE( \
 	needs(CODE_RIGHT(name##_firsts, name##_end, MOST) && KNOWN) \
-	writes(whole(name##_table), whole(name##_word), ##__VA_ARGS__) \
+	writes(name##_table, name##_word, ##__VA_ARGS__) \
 	gives(UP_TO(BITS)) \
 	gives(IS_NEXT(name##_firsts, name##_end, returned, name##_end[BITS], BITS + 1)) \
 	gives(ENTERED(name, BITS, name##_end[BITS]) && WORDS_ENTERED(name, name##_end[BITS])) \
@@ -526,7 +526,7 @@ PROMISE( \
 	name##_table[0] = STOP | 1; \
 	for (int bits = 0; bits < BITS; bits++) \
 	LOOP( \
-		writes(bits, code, whole(name##_table), whole(name##_word), ##__VA_ARGS__) \
+		writes(bits, code, name##_table, name##_word, ##__VA_ARGS__) \
 		keeps(bits >= 0 && bits <= BITS && UP_TO(bits)) \
 		keeps(IS_NEXT(name##_firsts, name##_end, code, name##_end[bits], bits + 1)) \
 		keeps(ENTERED(name, bits, name##_end[bits]) && WORDS_ENTERED(name, name##_end[bits])) \
@@ -627,7 +627,7 @@ PROMISE( \
 	needs(length > BITS && length <= MAX_BITS && IN_ROW(name##_end, i, length) && IS_WORD(name##_firsts, name##_end, code, i, length)) \
 	needs(UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, p) && PART_NEAR(name, BITS, p, i, length)) \
 	needs(PARTS_ENTERED(name, first, BITS, p, i) && name##_WORDS(i)) \
-	writes(whole(p), whole(first), whole(name##_more), name##_size, whole(name##_word), no_room, ##__VA_ARGS__) \
+	writes(whole(p), whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
 	gives(returned || no_room) \
 	gives(!returned || (UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, p))) \
 	gives(!returned || PART_NEAR(name, BITS, p, i + 1, length)) \
@@ -660,7 +660,7 @@ PROMISE( \
 	needs(CODE_RIGHT(name##_firsts, name##_end, MOST) && CODE_COMPLETE(name) && UP_TO(BITS) && MORE(name##_size)) \
 	needs(IS_NEXT(name##_firsts, name##_end, code, name##_end[BITS], BITS + 1)) \
 	needs(SHORT_ENTERED(name, BITS) && name##_WORDS(name##_end[BITS])) \
-	writes(whole(first), whole(name##_more), name##_size, whole(name##_word), no_room, ##__VA_ARGS__) \
+	writes(whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
 	gives(returned || no_room) \
 	gives(!returned || (UP_TO(BITS) && MORE(name##_size))) \
 	gives(!returned || ALL_ENTERED(name, first, BITS)) \
@@ -672,7 +672,7 @@ PROMISE( \
 	BECAUSE(LATER_ROW(name, BITS, its_n)); \
 	for (int i = name##_end[BITS]; i < name##_end[MAX_BITS]; i++) \
 	LOOP( \
-		writes(i, code, p, length, whole(first), whole(name##_more), name##_size, whole(name##_word), no_room, ##__VA_ARGS__) \
+		writes(i, code, p, length, whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
 		keeps(length > BITS && length <= MAX_BITS && i >= name##_end[length - 1] && i <= name##_end[length]) \
 		keeps(IS_NEXT(name##_firsts, name##_end, code, i, length)) \
 		keeps(UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, &p) && PART_NEAR(name, BITS, &p, i, length)) \
@@ -768,7 +768,7 @@ put_fits(unsigned code, int bits, int i)
 PROMISE(
 	needs(bits >= 1 && bits <= TOKEN_BITS && CODES_RIGHT && IN_ROW(litlen_end, i, bits) && litlen_symbol[i] >= LITERALS && litlen_symbol[i] < SYMBOLS && IS_WORD(LITLEN_CODE, code, i, bits))
 	needs(FITS_RIGHT)
-	writes(whole(fits), whole(fit_count))
+	writes(fits, fit_count)
 	gives(FITS_RIGHT)
 )
 {
@@ -779,7 +779,7 @@ PROMISE(
 	BECAUSE(ONE_BEGINS(code, i, bits));
 	for (unsigned k = 0; first < TOKEN_BITS && k < 1u << extra && least + k <= TOKEN_BYTES; k++)
 	LOOP(
-		writes(k, whole(fits), whole(fit_count))
+		writes(k, fits, fit_count)
 		keeps(k <= 32 && FITS_RIGHT)
 		lessens(32 - k)
 	)
@@ -810,7 +810,7 @@ PROMISE(
 	BECAUSE(ROWS_APART(litlen, word_n, bits));
 	for (; i < end && litlen_symbol[i] < LITERALS; i++)
 	LOOP(
-		writes(i, code, whole(tokens), whole(litlen_word))
+		writes(i, code, tokens, litlen_word)
 		keeps(i >= litlen_end[bits - 1] && i <= end && IS_NEXT(LITLEN_CODE, code, i, bits))
 		keeps(TOKENS_UP_TO(bits))
 		keeps(WORDS_RIGHT && (word_n != bits || word_k < litlen_end[bits - 1] || word_k >= i || LITERAL_RIGHT(word_k, bits)))
@@ -824,7 +824,7 @@ PROMISE(
 	literal_end[bits] = i;
 	for (; i < end; i++)
 	LOOP(
-		writes(i, code, whole(tokens), whole(fits), whole(fit_count))
+		writes(i, code, tokens, fits, fit_count)
 		keeps(i >= litlen_end[bits - 1] && i <= end && IS_NEXT(LITLEN_CODE, code, i, bits))
 		keeps(i == end || litlen_symbol[i] >= LITERALS)
 		keeps(TOKENS_UP_TO(bits))
@@ -885,7 +885,7 @@ put_pair(int a, int first, int b, int rest)
 PROMISE(
 	needs(first >= 1 && rest >= 1 && first + rest <= TOKEN_BITS && CODES_RIGHT && PARTS_RIGHT && LITERAL_AT(a, first) && LITERAL_AT(b, rest))
 	needs(TOKENS_UP_TO(first + rest))
-	writes(whole(tokens))
+	writes(tokens)
 	gives(TOKENS_UP_TO(first + rest))
 )
 {
@@ -902,7 +902,7 @@ put_pairs(int bits, int first)
 PROMISE(
 	needs(first >= 1 && first < bits && bits <= TOKEN_BITS && CODES_RIGHT && PARTS_RIGHT)
 	needs(TOKENS_UP_TO(bits))
-	writes(whole(tokens))
+	writes(tokens)
 	gives(TOKENS_UP_TO(bits))
 )
 {
@@ -911,13 +911,13 @@ PROMISE(
 		return;
 	for (int a = litlen_end[first - 1]; a < end; a++)
 	LOOP(
-		writes(a, whole(tokens))
+		writes(a, tokens)
 		keeps(a >= litlen_end[first - 1] && a <= SYMBOLS && TOKENS_UP_TO(bits))
 		lessens(SYMBOLS - a)
 	)
 		for (int b = from; b < to; b++)
 		LOOP(
-			writes(b, whole(tokens))
+			writes(b, tokens)
 			keeps(b >= from && b <= SYMBOLS && TOKENS_UP_TO(bits))
 			lessens(SYMBOLS - b)
 		)
@@ -930,7 +930,7 @@ put_matches(int bits, int first)
 PROMISE(
 	needs(first >= 1 && first < bits && bits <= TOKEN_BITS && CODES_RIGHT && PARTS_RIGHT && DISTANCE_WORDS_RIGHT)
 	needs(TOKENS_UP_TO(bits))
-	writes(whole(tokens))
+	writes(tokens)
 	gives(TOKENS_UP_TO(bits))
 )
 {
@@ -939,7 +939,7 @@ PROMISE(
 		return;
 	for (int b = distance_end[rest - 1]; b < end; b++)
 	LOOP(
-		writes(b, whole(tokens))
+		writes(b, tokens)
 		keeps(b >= distance_end[rest - 1] && b <= DISTANCES && TOKENS_UP_TO(bits))
 		lessens(DISTANCES - b)
 	)
@@ -950,7 +950,7 @@ PROMISE(
 			continue;
 		for (int a = 0; a < count; a++)
 		LOOP(
-			writes(a, whole(tokens))
+			writes(a, tokens)
 			keeps(a >= 0 && a <= count && TOKENS_UP_TO(bits))
 			lessens(count - a)
 		)
@@ -1004,7 +1004,7 @@ PROMISE(
 		BECAUSE(next_row(LITLEN_CODE, code, bits));
 		for (int first = least; first < bits; first++)
 		LOOP(
-			writes(first, whole(tokens))
+			writes(first, tokens)
 			keeps(first >= 1 && first <= TOKEN_BITS + 1 && TOKENS_UP_TO(bits))
 			lessens(TOKEN_BITS + 1 - first)
 		)
@@ -1030,7 +1030,7 @@ static int \
 sort_##name(const ZlibReader *z) \
 PROMISE( \
 	needs(object(z, sizeof(ZlibReader)) && ZLIB_SIZES(z) && (!said_follows || (SAID_LISTS && SAID_SIZES(z)))) \
-	writes(whole(name##_end), whole(name##_symbol), whole(name##_firsts), whole(ranks)) \
+	writes(name##_end, name##_symbol, name##_firsts, ranks) \
 	gives(!returned || (CODE_RIGHT(name##_firsts, name##_end, MOST) && ORDERED(name##_end, MOST) && ROW_RISES(name##_end, name##_symbol))) \
 	gives(!returned || CODE_COMPLETE(name) || name##_end[MAX_BITS] == name##_end[1]) \
 	gives(!said_follows || (returned && SAME_ROWS(name, said_code) && SAME_SYMBOL(name, said_code, same_k))) \
@@ -1103,8 +1103,19 @@ PROMISE(needs(object(p, 8)) writes() gives(returned == ((const Loose64 *) p)->v)
  * hold garbage. */
 #define DROP(n) (bits >>= (n) & 63, used += (n))
 
+INLINE uint64_t
+word_at(const uint8_t *in, size_t at, unsigned used)
+PROMISE(
+	needs(used < 8 && at < READABLE_MOST && object(in, at + 9))
+	writes()
+	gives(((returned ^ INPUT_WORD(in, 8 * (uint64_t) at + used)) << used) == 0)
+)
+{
+	return load64(in + at) >> used;
+}
+
 /* The next bits of a head, at least 57 of them, and n of those */
-#define REFILL() (at += used >> 3, used &= 7, bits = load64(in + at) >> used)
+#define REFILL() (at += used >> 3, used &= 7, bits = word_at(in, at, used))
 #define TAKE(n) ({ const unsigned t_ = bits & ((1u << (n)) - 1); DROP(n); t_; })
 
 /* Proof: choose */
@@ -1162,7 +1173,7 @@ PROMISE(
 #endif
 /* Read the number of bits of codeword i, or a run of them, which can write up to
  * 144 bytes more. Returns how many it was, or 0 for an error.
- * Proof: closed-tables; no-tables; cases SIZE_RUN */
+ * Proof: closed-tables; closed-input; no-tables; cases SIZE_RUN */
 INLINE int
 read_size(uint64_t *next, unsigned *place, uint8_t *sizes, int i FOR_SAYS(const uint8_t *in) FOR_PROOFS(size_t at) FOR_PROOFS(int n))
 PROMISE(
@@ -1207,7 +1218,7 @@ PROMISE(
 /* Read the numbers of bits of n codewords. `place` is how many bits of the input
  * come before them. Returns how many come before the rest, or 0 for an error.
  * No block has more than `left` bytes.
- * Proof: closed-tables; no-tables */
+ * Proof: closed-tables; closed-input; no-tables */
 STEP size_t
 read_sizes(const uint8_t *in, size_t left, size_t place, uint8_t *sizes, int n)
 PROMISE(
@@ -1236,7 +1247,7 @@ PROMISE(
 			return 0;
 		at += used >> 3;
 		used &= 7;
-		uint64_t bits = load64(in + at) >> used;
+		uint64_t bits = word_at(in, at, used);
 		/* At least 57 bits are there, and each step takes up to 14. */
 		do
 		LOOP(
@@ -1281,7 +1292,7 @@ read_order(const uint8_t *in, size_t *byte, unsigned *bit, uint8_t *sizes, int l
 PROMISE(
 	needs(object(in, ZLIB_HEAD) && object(byte, sizeof(*byte)) && object(bit, sizeof(*bit)) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(*byte == 0 && *bit >= 17 && *bit <= 24 && listed >= 4 && listed <= SIZES && ORDER_FOLLOWS(in, *bit, listed))
-	writes(*byte, *bit, whole(sizes), SIZE_TABLES HIDDEN(whole(ranks)))
+	writes(*byte, *bit, whole(sizes), SIZE_TABLES HIDDEN(ranks))
 	gives(8 * *byte + *bit == before(*bit) + 3 * listed && *bit <= 24)
 	gives(!returned || SIZES_UP_TO(SIZE_BITS))
 	gives(!SAID_GOES_ON || (returned && SIZE_TABLE_FOLLOWS))
@@ -1332,7 +1343,7 @@ PROMISE(
 )
 {
 	size_t at = 0;
-	uint64_t bits = load64(in) >> used;
+	uint64_t bits = word_at(in, 0, used);
 	*litlen = 257 + TAKE(5);
 	*distant = 1 + TAKE(5);
 	const int listed = 4 + TAKE(4);
@@ -1348,7 +1359,7 @@ PROMISE(
 	needs(object(z, sizeof(ZlibReader)) && object(sizes, ZLIB_LITLEN + ZLIB_DISTANCES + 144))
 	needs(litlen >= 0 && litlen <= ZLIB_LITLEN && distant >= 0 && distant <= ZLIB_DISTANCES && SIZES_SMALL(sizes, litlen + distant))
 	needs(!said_follows || (SAID_LISTS && litlen == said_literal_count && distant == said_distance_count && SAME_SIZES(sizes, said_lengths, litlen + distant)))
-	writes(ZLIB_TABLES, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)) ALSO(small_say))
+	writes(ZLIB_TABLES, z->litlen, z->distances HIDDEN(z->sizes) ALSO(small_say))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_SIZES(z) && (!returned || owner == z))
 	gives(!said_follows || (returned ? SAME_CODES : no_room))
 )
@@ -1360,7 +1371,7 @@ PROMISE(
 }
 
 /* Read what a block starts with. It may reach past the end of the input,
- * where it finds zeros, or return 0 for an error there. Proof: closed-tables */
+ * where it finds zeros, or return 0 for an error there. Proof: closed-tables; closed-input */
 STEP int
 read_head(ZlibReader *z, const uint8_t *part)
 PROMISE(
@@ -1369,7 +1380,7 @@ PROMISE(
 	needs(said.status == SAYS_WRONG || (SAID_GOES_ON && said.next == SAYS_BLOCK && SAID_PLACE(z) && SAID_SMALL && SAID_HAS(said.bit, 0) && \
 		(said.gone + z->end >= said.size || z->end - z->at >= ZLIB_HEAD)))
 	writes(ZLIB_TABLES)
-	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances, bytes(z->sizes, sizeof(z->sizes)) ALSO(small_say))
+	writes(z->at, z->used, z->state, z->last, z->stored, z->litlen, z->distances HIDDEN(z->sizes) ALSO(small_say))
 	writes(BLOCK_CHANGES, said.from, said_previous, said_k, said_n, found_k, found_n)
 	gives(ZLIB_TABLES_RIGHT)
 	gives(z->used < 8 && z->at >= before(z->at) && z->at - before(z->at) < ZLIB_HEAD)
@@ -1803,7 +1814,7 @@ PROMISE(
 	needs(checked || to >= reach)
 	needs(FOLLOWS_CODES)
 	needs(FOLLOWS(in, have, buffer, to) && (said.status == SAYS_WRONG || (SAID_NEAR(said.bit) && SAID_NEAR(said.bit + 15) && SAID_HAS(said.bit, 64))))
-	writes(bytes(buffer + to, TOKEN_BYTES), SAID_CHANGES, FOUND_TOKEN, copied_j, near_a, near_b)
+	writes(whole(buffer), SAID_CHANGES, FOUND_TOKEN, copied_j, near_a, near_b)
 	gives(returned ? FOLLOWS(in, have - (entry & 63), buffer, to + TOKEN_LENGTH(entry)) : said.status == SAYS_WRONG)
 	gives(STAYS_WRONG)
 )
@@ -1819,17 +1830,17 @@ PROMISE(
 /* Add bytes above the bits which are left. All 61 bits are right then, but
  * those of incomplete bytes are not counted. */
 INLINE void
-load_more(const uint8_t *input, size_t *in, uint64_t *bits, uint64_t *have)
+load_more(const uint8_t *input, size_t *next, uint64_t *bits, uint64_t *have)
 PROMISE(
-	needs(object(in, sizeof(*in)) && object(bits, sizeof(*bits)) && object(have, sizeof(*have)))
-	needs(*in >= 1 && *in < READABLE_MOST && (*have & 63) >= TOKEN_SCALE + 1 && object(input, *in + 8))
-	writes(*in, *bits, *have)
-	gives(*in >= before(*in) && *in <= before(*in) + 7 && (*have & 63) == ((before(*have) & 63) | 56) && NEXT_BIT(*in, *have) == NEXT_BIT(before(*in), before(*have)))
-	gives(!BITS_RIGHT(input, before(*in), before(*have), before(*bits), right) || BITS_RIGHT(input, *in, *have, *bits, ALL_RIGHT))
+	needs(object(next, sizeof(*next)) && object(bits, sizeof(*bits)) && object(have, sizeof(*have)))
+	needs(*next >= 1 && *next < READABLE_MOST && (*have & 63) >= TOKEN_SCALE + 1 && object(input, *next + 8))
+	writes(*next, *bits, *have)
+	gives(*next >= before(*next) && *next <= before(*next) + 7 && (*have & 63) == ((before(*have) & 63) | 56) && NEXT_BIT(*next, *have) == NEXT_BIT(before(*next), before(*have)))
+	gives(!BITS_RIGHT(input, before(*next), before(*have), before(*bits), right) || BITS_RIGHT(input, *next, *have, *bits, ALL_RIGHT))
 )
 {
-	*bits |= load64(input + *in) << (*have & 63);
-	*in += ((*have & 63) ^ 63) >> 3;
+	*bits |= load64(input + *next) << (*have & 63);
+	*next += ((*have & 63) ^ 63) >> 3;
 	*have |= 56;
 }
 
@@ -2118,14 +2129,14 @@ PROMISE( \
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER) \
 	gives(z->state == CODES || z->state == DONE || z->state == BLOCK) \
 )
-/* Proof: closed-tables */
+/* Proof: closed-tables; closed-input */
 STEP int
 read_tokens(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
 READS_TOKENS(&& *done >= reach)
 {
 	return read_with(z, part, limit, buffer, done, stop, 0);
 }
-/* Proof: closed-tables */
+/* Proof: closed-tables; closed-input */
 STEP int
 read_first_tokens(ZlibReader *z, const uint8_t *part, size_t limit, uint8_t *buffer, size_t *done, size_t stop)
 READS_TOKENS()

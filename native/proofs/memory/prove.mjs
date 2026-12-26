@@ -37,7 +37,7 @@
 // - "no-tables" is for functions in files with large tables which don't look into them, or only
 //   into small ones. They can need a small part of the time and memory then.
 // - "closed-tables" hides what the tables of zlib-reader.c contain, and "closed-lists" some more
-//   (see zlib-codes.h).
+//   (see zlib-codes.h). "closed-input" hides the bytes that it reads (see zlib-says.h).
 // - "cases X" proves the function twice, with the macro X as 1 and as 0, "cases X:3" also with 2.
 //   That is much faster if promises tell kinds of data apart. X stands for a condition that
 //   doesn't change during the function, and all parts of these promises have to say themselves
@@ -75,7 +75,7 @@ const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check",
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose", "closed-tables", "closed-lists"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "closed-tables", "closed-lists", "closed-input"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "conversions", "no-tables", "z3", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -307,7 +307,7 @@ function inside_calls(text, f) {
  * something that it changes. */
 async function badly_closed(unit, name, callees) {
     const lists = "closed-lists" in unit.options(name) ? ["-DCLOSED_LISTS"] : [];
-    const texts = {}, words = text => new Set([...text.replace(/\((\w+)\)(?=->|\.)/g, "$1").matchAll(/(?<![\w.>])[a-z_]\w*(?:(?:->|\.)[a-z_]\w*)?/gi)].map(([w]) => w.replace("->", ".")).filter(w => !/^([A-Z_]+|u?int\d*_t|int|unsigned|const|void|size_t|sizeof|__\w+)$/.test(w)));
+    const texts = {}, words = text => new Set([...text.replace(/(sizeof|__builtin_offsetof) ?\([^()]*\)/g, "").replace(/\((\w+)\)(?=->|\.)/g, "$1").matchAll(/(?<![\w.>])[a-z_]\w*(?:(?:->|\.)[a-z_]\w*)?/gi)].map(([w]) => w.replace("->", ".")).filter(w => !/^([A-Z_]+|u?int\d*_t|int|unsigned|const|void|size_t|sizeof|__\w+)$/.test(w)));
     // A whole structure has its members.
     const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`));
     for (const [kind, ...macros] of [["open"], ["closed", "-DCLOSED_TABLES", ...lists], ["facts", "-DCLOSED_TABLES", "-DNAME_FACTS"]])
@@ -319,8 +319,15 @@ async function badly_closed(unit, name, callees) {
     const changes = (kind, f) => words(inside_calls(promise(kind, f), "__CPROVER_assigns").join(" "));
     const facts = new Map(inside_calls(texts.facts, "fact_about").map(x => [x.slice(0, x.indexOf(",")), words(x.slice(x.indexOf(",")))])), found = [];
     if (!facts.size) return "nothing is closed";
+    if ("closed-input" in unit.options(name)) {
+        const changing = [name, ...callees].filter(f => [...changes("open", f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
+        if (changing.length) return `${changing.join(", ")} can change the input`;
+    }
+    if (!("closed-tables" in unit.options(name))) return "";
     const source = texts.closed.slice(texts.closed.search(new RegExp(`^${name}\\(`, "m"))), read = [source.slice(0, source.indexOf("\n}")), ...callees.map(f => promise("closed", f))]
         .map(text => inside_calls(text, "__CPROVER_assigns").reduce((left, x) => left.replace(x, ""), text)), seen = words(read.join(" "));
+    // The address of the reader says nothing about what it contains.
+    seen.delete("z");
     for (const f of callees) {
         const all = changes("open", f), listed = changes("closed", f);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
@@ -369,7 +376,7 @@ async function proveIn(folder, unit, name, title, only, limit) {
     // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
     if (extra.unwind) steps.push(["goto-instrument", ...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions", "a.goto", "a.goto"]);
     const { used } = unit.reached(name, extra.inline), callees = [...used].filter(n => n !== name).sort(), pointers = [...used].filter(n => unit.pointers.has(n)).sort();
-    const open = "closed-tables" in extra ? await badly_closed(unit, name, callees) : "";
+    const open = "closed-tables" in extra || "closed-input" in extra ? await badly_closed(unit, name, callees) : "";
     if (open) return result(false, open);
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);

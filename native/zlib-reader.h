@@ -65,7 +65,12 @@ anything(size_k);
 #define SIZES_SMALL(sizes, count) whichever(size_k, (int) (count), (sizes)[size_k] <= 15)
 #endif
 /* Everything that changes, which is all but the address of `kept` */
-#define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept) ALSO(small_say)
+#ifdef CLOSED_TABLES
+#define ZLIB_CHANGES(z) (z)->at, (z)->end, (z)->used, (z)->place, (z)->seam, (z)->size, (z)->waits, (z)->state, (z)->last, (z)->stored, (z)->litlen, (z)->distances, \
+	whole((z)->kept) HIDDEN((z)->sizes) ALSO(small_say)
+#else
+#define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept)
+#endif
 #if defined(CBMC) && defined(ZLIB_TABLES)
 #include "zlib-says.h"
 #endif

@@ -141,7 +141,7 @@ static int
 zlib_says_complete(const uint8_t *lengths, int count)
 PROMISE(
 	needs(count >= 0 && count <= SYMBOLS && object(lengths, count) && RANKED(lengths, count))
-	writes(whole(tally))
+	writes(tally)
 	gives(TALLIED(count) && returned == (TALLY_SPACE == 1u << MAX_BITS))
 )
 {
@@ -149,7 +149,7 @@ PROMISE(
 	BECAUSE(memset(tally, 0, sizeof(tally)));
 	for (int s = 0; s < count; s++)
 	LOOP(
-		writes(s, sum, whole(tally))
+		writes(s, sum, tally)
 		keeps(s >= 0 && s <= count && sum == TALLY_SPACE && TALLIED(s))
 		lessens(count - s)
 	)
@@ -165,7 +165,7 @@ static int
 zlib_says_at_most_one(const uint8_t *lengths, int count)
 PROMISE(
 	needs(count >= 0 && count <= SYMBOLS && object(lengths, count) && RANKED(lengths, count))
-	writes(whole(tally))
+	writes(tally)
 	gives(TALLIED(count) && (!returned || TALLY_SINGLE))
 )
 {
@@ -173,7 +173,7 @@ PROMISE(
 	BECAUSE(memset(tally, 0, sizeof(tally)));
 	for (int s = 0; s < count; s++)
 	LOOP(
-		writes(s, sum, whole(tally))
+		writes(s, sum, tally)
 		keeps(s >= 0 && s <= count && TALLIED(s) && sum <= 15 * (unsigned) s)
 		keeps(every(tally_n, MAX_BITS + 1, tally[tally_n] <= (unsigned) s && (tally_n == 0 || tally[tally_n] <= sum) && (tally_n < 2 || tally[tally_n] == 0 || sum >= 2)))
 		lessens(count - s)
@@ -238,10 +238,15 @@ static uint16_t said_literal_ranks[SYMBOLS + 1], said_distance_ranks[SYMBOLS + 1
 #define SAID_LISTS CLOSED(lists_say, said_literal_count >= 0 && said_literal_count <= ZLIB_LITLEN && said_distance_count >= 0 && said_distance_count <= ZLIB_DISTANCES && \
 	SAID_LIST(said_literal_ranks, said_literals, 0, said_literal_count) && SAID_LIST(said_distance_ranks, said_distances, said_literal_count, said_distance_count) && \
 	SPACE_RIGHT(said_literals.end) && SPACE_RIGHT(said_distances.end))
+#ifdef CLOSED_LISTS
+/* Only calls need this, and none of those proofs can show it. So such a call has to be for a stream that nobody follows. */
+#define SAID_SIZES(z) 0
+#else
 #define SAID_SIZES(z) ((z)->litlen == said_literal_count && (z)->distances == said_distance_count && SAME_SIZES((z)->sizes, said_lengths, (z)->litlen + (z)->distances))
+#endif
 
 #define KEEP_RANKS(to) memcpy(to, ranks, sizeof(ranks))
-#define CODE_CHANGES said_literal_count, said_distance_count HIDDEN(whole(&said_literals), whole(&said_distances), whole(ranks), whole(said_literal_ranks), whole(said_distance_ranks), whole(tally)) \
+#define CODE_CHANGES said_literal_count, said_distance_count HIDDEN(said_literals, said_distances, ranks, said_literal_ranks, said_distance_ranks, tally) \
 	ALSO(lists_say) ALSO(said_codes_say) ALSO(same_say)
 #endif
 
@@ -252,7 +257,7 @@ zlib_says_code(SaidCodes *c, const uint8_t *sizes, int start, int count FOR_PROO
 PROMISE(
 	needs(object(c, sizeof(*c)) && object(sizes, 320) && object(its_ranks, sizeof(ranks)) && start >= 0 && start <= 320 && count >= 0 && count <= SYMBOLS && start + count <= 320)
 	needs(SIZES_SMALL(sizes, start + count))
-	writes(whole(c), whole(its_ranks), whole(ranks), whole(tally))
+	writes(whole(c), whole(its_ranks), ranks, tally)
 	gives(LIST_RIGHT(its_ranks, c->end, c->symbol, sizes + start, count) && FIRSTS_FOLLOW(c->first, c->end))
 	gives(!returned || (SPACE_RIGHT(c->end) && CODE_RIGHT(c->first, c->end, SYMBOLS)))
 	gives(!returned || SPACE(c->end) == 1u << MAX_BITS || c->end[MAX_BITS] == c->end[1])
@@ -281,7 +286,17 @@ zlib_says_need(int holds)
 /* The 64 bits from bit number i of the data on. Nine bytes hold them. */
 #define WORD_AT(p, bit) (((const Loose64 *) (p))->v >> (bit) | (uint64_t) (p)[8] << 1 << (63 - (bit)))
 #define SAID_BYTE(i) ((size_t) ((i) / 8 - said.from))
+/* Many steps only pass on that some bits are those of the input. With the option "closed-input",
+ * their proofs don't read it: they leave open which word is at each place. So such a proof is right
+ * for any input that doesn't change. prove.mjs makes sure that nothing there changes it. */
+#ifdef CLOSED_INPUT
+extern const uint64_t any_words[__CPROVER_constant_infinity_uint];
+#define INPUT_WORD(input, i) any_words[((uint64_t) __CPROVER_POINTER_OBJECT(input) << 40) + 8 * (uint64_t) __CPROVER_POINTER_OFFSET(input) + (i)]
+#define SAID_WORD(in, i) INPUT_WORD(in, (i) - 8 * said.from)
+#else
+#define INPUT_WORD(input, i) WORD_AT((input) + (i) / 8, (i) % 8)
 #define SAID_WORD(in, i) WORD_AT((in) + SAID_BYTE(i), (i) % 8)
+#endif
 #define SAID_HAS(i, n) ((i) + (n) <= 8 * said.size)
 /* They can be read, and so many more bytes. */
 #define SAID_READABLE(in, i, more) (SAID_NEAR(i) && object(in, SAID_BYTE(i) + 9 + (more)))
@@ -459,13 +474,13 @@ PROMISE(
 #define HEAD_STORED(i) (((i) + 3 + 7) / 8 * 8)
 #define HEAD_LENGTH(in, i) (SAID_WORD(in, HEAD_STORED(i)) & 0xffff)
 #define HEAD_BITS(w, i) (HEAD_KIND(w) == 0 ? HEAD_STORED(i) - (i) + 32 : HEAD_KIND(w) == 2 ? 17 + 3 * HEAD_LISTED(w) : 3)
-#define ORDER_CODE_CHANGES said_at HIDDEN_LISTS(whole(&said_order)) HIDDEN(whole(said_order_ranks), whole(ranks), whole(tally)) ALSO(order_say) ALSO(sizes_say)
-#define ORDER_CHANGES ORDER_CODE_CHANGES HIDDEN_LISTS(whole(said_first))
+#define ORDER_CODE_CHANGES said_at HIDDEN_LISTS(said_order) HIDDEN(said_order_ranks, ranks, tally) ALSO(order_say) ALSO(sizes_say)
+#define ORDER_CHANGES ORDER_CODE_CHANGES HIDDEN_LISTS(said_first)
 #define ORDER_RIGHT CLOSED(order_say, SPACE(said_order.end) == 1u << MAX_BITS && CODE_RIGHT(said_order.first, said_order.end, SYMBOLS) && \
 	LIST_RIGHT(said_order_ranks, said_order.end, said_order.symbol, said_first, 19) && FIRSTS_FOLLOW(said_order.first, said_order.end) && SIZES_SMALL(said_first, 19) && \
 	whichever(size_k, 19, said_first[size_k] <= 7))
 #define BLOCK_CHANGES LENGTH_CHANGES, said.last, said.left, said.literals, said.count, ORDER_CHANGES
-#define LENGTH_CHANGES said.status, said.next, said.bit, said.done, said_word, said_at, CODE_CHANGES HIDDEN_LISTS(whole(said_lengths))
+#define LENGTH_CHANGES said.status, said.next, said.bit, said.done, said_word, said_at, CODE_CHANGES HIDDEN_LISTS(said_lengths)
 #define SAID_BLOCK(in, w, i) (said.last == (int) ((w) & 1) && said.bit == (i) + HEAD_BITS(w, i) && SAID_HAS(said.bit, 0) && ( \
 	HEAD_KIND(w) == 0 ? (HEAD_LENGTH(in, i) ^ (SAID_WORD(in, HEAD_STORED(i)) >> 16 & 0xffff)) == 0xffff && (HEAD_LENGTH(in, i) ? \
 		said.status == SAYS_RUNNING && said.next == SAYS_STORED && said.left == HEAD_LENGTH(in, i) : \
@@ -485,7 +500,7 @@ static int
 zlib_says_first(const uint8_t *in, uint64_t *i, uint32_t listed)
 PROMISE(
 	needs(object(i, sizeof(*i)) && said.status == SAYS_RUNNING && listed >= 4 && listed <= 19 && SAID_READABLE(in, *i, 8) && SAID_NEAR(*i + 57) && SAID_HAS(*i, 0))
-	writes(*i, said.status, said_word, said_at, whole(said_first) ALSO(order_say))
+	writes(*i, said.status, said_word, said_at, said_first ALSO(order_say))
 	gives(returned ? said.status == SAYS_RUNNING && *i == before(*i) + 3 * listed && SAID_HAS(*i, 0) : said.status == SAYS_SHORT && !SAID_HAS(before(*i), 3 * listed))
 	gives(!returned || whichever(size_k, 19, said_first[size_k] == FIRST_LENGTH(in, before(*i), listed, size_k)))
 )
@@ -493,7 +508,7 @@ PROMISE(
 	memset(said_first, 0, sizeof(said_first));
 	for (uint32_t k = 0; k < listed; k++)
 	LOOP(
-		writes(k, *i, whole(said_first), said.status, said_word, said_at)
+		writes(k, *i, said_first, said.status, said_word, said_at)
 		keeps(k <= listed && *i == entered(*i) + 3 * k && said.status == SAYS_RUNNING && SAID_HAS(*i, 0))
 		keeps(whichever(size_k, 19, said_first[size_k] == FIRST_LENGTH(in, entered(*i), k, size_k)))
 		lessens(listed - k)
@@ -530,6 +545,7 @@ PROMISE(
 #define HEAD_GIVES(in) (said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? !SAID_HAS(before(said.bit), HEAD_BITS(SAID_WORD(in, before(said.bit)), before(said.bit))) : \
 	SAID_BLOCK(in, SAID_WORD(in, before(said.bit)), before(said.bit))))
 
+/* Proof: closed-input */
 static void
 zlib_says_uncompressed(const uint8_t *in, uint32_t last)
 PROMISE(
@@ -555,14 +571,14 @@ static void
 zlib_says_fixed(uint32_t last)
 PROMISE(
 	needs(said.status == SAYS_RUNNING && last <= 1 && said.bit < 1ull << 45 && SAID_HAS(said.bit, 3))
-	writes(said.status, said.next, said.bit, said.last, whole(said_lengths), CODE_CHANGES)
+	writes(said.status, said.next, said.bit, said.last, said_lengths, CODE_CHANGES)
 	gives(said.status == SAYS_WRONG || (said.status == SAYS_RUNNING && said.next == SAYS_SYMBOLS && said.bit == before(said.bit) + 3 && said.last == (int) last && SAID_LISTS && SAID_CODES_RIGHT &&
 		said_literal_count == 288 && said_distance_count == 32 && whichever(size_k, 320, said_lengths[size_k] == FIXED_LENGTH(size_k))))
 )
 {
 	for (int s = 0; s < 320; s++)
 	LOOP(
-		writes(s, whole(said_lengths))
+		writes(s, said_lengths)
 		keeps(s >= 0 && s <= 320 && (size_k < 0 || size_k >= s || said_lengths[size_k] == FIXED_LENGTH(size_k)))
 		lessens(320 - s)
 	)
@@ -574,7 +590,7 @@ PROMISE(
 	said.next = SAYS_SYMBOLS;
 }
 
-/* How many lengths there are, and those of the third code. Proof: closed-tables */
+/* How many lengths there are, and those of the third code. Proof: closed-tables; closed-input */
 static void
 zlib_says_lists(const uint8_t *in, uint32_t last)
 PROMISE(
@@ -600,7 +616,7 @@ PROMISE(
 	said.done = 0;
 }
 
-/* The head of a block, with the lengths of the third code. Proof: closed-tables */
+/* The head of a block, with the lengths of the third code. Proof: closed-tables; closed-input */
 static void
 zlib_says_start(const uint8_t *in)
 PROMISE(
@@ -682,7 +698,7 @@ PROMISE(
 		return;
 	for (uint32_t k = 0; k < times; k++)
 	LOOP(
-		writes(k, whole(said_lengths))
+		writes(k, said_lengths)
 		keeps(k <= times)
 		keeps(size_k < 0 || size_k >= (int) (said.done + k) || said_lengths[size_k] == (size_k < (int) said.done ? entered(said_lengths[size_k < 0 || size_k >= 458 ? 0 : size_k]) : value))
 		keeps(said.done == 0 || said_lengths[said.done - 1] == entered(said_lengths[said.done - (said.done > 0)]))
@@ -1296,18 +1312,9 @@ static size_t front_a, front_b;
 static unsigned right;
 enum { ALL_RIGHT = 61, READABLE_MOST = ZLIB_MOST + 64 };
 #define NEXT_BIT(in, have) (8 * (size_t) (in) + TOKEN_SCALE - (uint32_t) ((have) & 63))
-#define INPUT_WORD(input, i) WORD_AT((input) + (i) / 8, (i) % 8)
 #define BITS_RIGHT(input, in, have, bits, right) (8 * (size_t) (in) + TOKEN_SCALE >= (uint32_t) ((have) & 63) && (right) >= 1 && (right) <= ALL_RIGHT && (right) + TOKEN_SCALE >= ((have) & 63) && \
-	((((bits) >> TOKEN_SCALE) ^ LOADED_WORD(input, NEXT_BIT(in, have))) << (64 - (right))) == 0 && \
+	((((bits) >> TOKEN_SCALE) ^ INPUT_WORD(input, NEXT_BIT(in, have))) << (64 - (right))) == 0 && \
 	((right) == ALL_RIGHT || (bits) >> ((right) + TOKEN_SCALE) == 0))
-/* The input doesn't change while it is read. So each place in it has one word. The closed form
- * leaves open which. */
-#ifdef CLOSED_TABLES
-extern const uint64_t any_words[__CPROVER_constant_infinity_uint];
-#define LOADED_WORD(input, i) any_words[i]
-#else
-#define LOADED_WORD(input, i) INPUT_WORD(input, i)
-#endif
 
 /* They stay right without the lowest n. */
 static void

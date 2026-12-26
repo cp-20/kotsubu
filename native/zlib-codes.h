@@ -118,13 +118,13 @@ static void
 rank_symbols(const uint8_t *sizes, int start, int count)
 PROMISE(
 	needs(start >= 0 && start <= 320 && count >= 0 && count <= SYMBOLS && start + count <= 512 && object(sizes, start + count) && SIZES_SMALL(sizes, start + count))
-	writes(whole(ranks))
+	writes(ranks)
 	gives(RANKED(sizes + start, count))
 )
 {
 	ranks[0] = 0;
 	for (int s = 0; s < count; s++)
-	LOOP(writes(s, whole(ranks)) keeps(s >= 0 && s <= count && ranks[s] <= s) keeps(RANKED(sizes + start, s)) lessens(count - s))
+	LOOP(writes(s, ranks) keeps(s >= 0 && s <= count && ranks[s] <= s) keeps(RANKED(sizes + start, s)) lessens(count - s))
 	{
 		small_size(sizes, start + count, start + s);
 		ranks[s + 1] = ranks[s] + (sizes[start + s] == row_n);
