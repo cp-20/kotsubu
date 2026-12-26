@@ -515,7 +515,7 @@ export class Meaning {
             if (z3.isFloatNumber(b)) return Meaning.rounded(this.number(a).mul(floatValue(b)));
             if (z3.isFloatNumber(a)) return Meaning.rounded(this.number(b).mul(floatValue(a)));
             const found = divided(x);
-            if (found) return this.quotient(...found);
+            return found ? this.quotient(...found) : Meaning.rounded(this.number(a).times(this.number(b)));
         }
         if (kind === Op.FPA_DIV && z3.isFloatNumber(parts[2])) return Meaning.rounded(this.number(parts[1]).mul(Fraction.of(1).div(floatValue(parts[2]))));
         if (kind === Op.ITE && parts[0].kind === Op.FPA_LT) return this.limitedFloat(...parts);

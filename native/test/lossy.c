@@ -110,6 +110,128 @@ color_of(const Source *p, int x, int y, const double factor[3])
 	return alpha >= FAINT ? 128 + sum / all : -1;
 }
 
+/* ---- Colors for 2 x 2 pixels, one pixel after the other ---- */
+
+/* Blue, green or red of an opaque picture. Behind an edge, the last pixel goes on. */
+static int
+channel_at(const Source *p, int x, int y, int c)
+{
+	return p->pixels[4 * ((y < 0 ? 0 : smaller(y, p->h - 1)) * p->w + (x < 0 ? 0 : smaller(x, p->w - 1))) + c];
+}
+
+/* What libwebp adds to its brightness for each color, and the parts of blue, green and red in the luminance */
+static const double SHOWN[3][2] = { { 2.0172, 0 }, { -0.3917, -0.8129 }, { 0, 1.5960 } }, PARTS[3] = { 9 / 128., 92 / 128., 27 / 128. };
+
+static double
+light_at(double value)
+{
+	return value * value;
+}
+
+/* Is some color in a macroblock very different from the one beside it? */
+static int
+has_uneven_colors(const Source *p, int left, int top, const uint8_t plain[2][8][8])
+{
+	for (int y = -1; y < 16; y++)
+		for (int x = -1; x < 16; x++)
+			for (int c = 0; c < 4; c++) {
+				const int down = c & 1, x2 = x + !down, y2 = y + down, channel = c & 2;
+				const int across = x < 0 || x2 > 15, along = y < 0 || y2 > 15;
+				/* The corners don't count. In a group, the lower two pixels aren't compared with each other. Across an
+				 * edge, there have to be 16 columns, or both rows of a group. */
+				if ((across && along) || (across ? down : along ? !down : down ? y & 1 : x & 1 || y & 1))
+					continue;
+				if (left + x < 0 || top + y < 0 || (across && left + x2 >= p->w) || (along && (top + y2 >= p->h || left + 16 > p->w)) || (across && top + (y | 1) >= p->h))
+					continue;
+				const int a = channel_at(p, left + x, top + y, channel) - channel_at(p, left + x, top + y, 1);
+				const int b = channel_at(p, left + x2, top + y2, channel) - channel_at(p, left + x2, top + y2, 1);
+				if (abs(a - b) > 48)
+					return 1;
+			}
+	for (int c = 0; c < 2; c++)
+		for (int i = 0; i < 64; i++)
+			if ((i % 8 < 7 && abs(plain[c][i / 8][i % 8] - plain[c][i / 8][i % 8 + 1]) > 21) || (i < 56 && abs(plain[c][i / 8][i % 8] - plain[c][i / 8 + 1][i % 8]) > 21))
+				return 1;
+	return 0;
+}
+
+/* Blue, green and red, times 2^15 */
+static const int TINTS[2][3] = { { 14392, -9535, -4857 }, { -2340, -12052, 14392 } };
+
+/* The color of a group from four times each of its channels */
+static int
+tint_of(const double four[3], int second)
+{
+	double sum = 4 * 255 * 16512;
+	for (int c = 0; c < 3; c++)
+		sum += four[c] * TINTS[second][c];
+	return floor(sum / (1 << 17));
+}
+
+/* The colors of an opaque picture, and the brightness of each pixel before it's rounded, for a macroblock.
+ * Returns whether these aren't the usual ones. */
+static int
+right_samples(const Source *p, int left, int top, double light[16][16], uint8_t color[2][8][8])
+{
+	const int columns = (p->w + 1) / 2, rows = (p->h + 1) / 2;
+	int tints[2][10][10];
+	for (int y = 0; y < 8; y++)
+		for (int x = 0; x < 8; x++) {
+			double four[3] = { 0 };
+			for (int c = 0; c < 3; c++)
+				for (int k = 0; k < 4; k++)
+					four[c] += channel_at(p, left + 2 * x + k % 2, top + 2 * y + k / 2, c);
+			color[0][y][x] = tint_of(four, 0);
+			color[1][y][x] = tint_of(four, 1);
+		}
+	const int uneven = has_uneven_colors(p, left, top, color);
+	for (int y = 0; y < 10; y++)
+		for (int x = 0; x < 10; x++) {
+			/* Behind an edge, the last group goes on. */
+			const int column = left / 2 + x - 1, row = top / 2 + y - 1;
+			const int px = 2 * (column < 0 ? 0 : smaller(column, columns - 1)), py = 2 * (row < 0 ? 0 : smaller(row, rows - 1));
+			double four[3] = { 0 };
+			for (int c = 0; c < 3; c++) {
+				for (int k = 0; k < 4; k++)
+					four[c] += pow(channel_at(p, px + k % 2, py + k / 2, c), 2);
+				four[c] = floor(2 * sqrt(four[c]) + 0.5);
+			}
+			for (int c = 0; c < 2; c++) {
+				tints[c][y][x] = tint_of(four, c) - 128;
+				if (uneven && x > 0 && x < 9 && y > 0 && y < 9)
+					color[c][y - 1][x - 1] = tints[c][y][x] + 128;
+			}
+		}
+	for (int y = 0; y < 16; y++)
+		for (int x = 0; x < 16; x++) {
+			double value[3], mixed[2], luminance = 0, m = 0, squares = 0;
+			for (int c = 0; c < 3; c++) {
+				value[c] = channel_at(p, left + x, top + y, c);
+				luminance += PARTS[c] * light_at(value[c]);
+			}
+			light[y][x] = 16 + 219 / 255. * (0.114 * value[0] + 0.587 * value[1] + 0.299 * value[2]);
+			const int i = x / 2 + 1, j = y / 2 + 1, beside = x & 1 ? i + 1 : i - 1, other = y & 1 ? j + 1 : j - 1;
+			int other_tint = 0;
+			for (int c = 0; c < 2; c++) {
+				mixed[c] = (9 * tints[c][j][i] + 3 * tints[c][j][beside] + 3 * tints[c][other][i] + tints[c][other][beside]) / 16.0;
+				const double own = (value[0] * TINTS[c][0] + value[1] * TINTS[c][1] + value[2] * TINTS[c][2]) / (1 << 15);
+				other_tint |= own - mixed[c] < -1 || own - mixed[c] >= 1;
+			}
+			if (!uneven || !other_tint)
+				continue;
+			double added[3];
+			for (int c = 0; c < 3; c++) {
+				added[c] = SHOWN[c][0] * mixed[0] + SHOWN[c][1] * mixed[1];
+				m += PARTS[c] * added[c];
+				squares += PARTS[c] * added[c] * added[c];
+			}
+			/* The mean of (gray + added)^2 is (gray + m)^2 + squares - m^2. */
+			const double gray = sqrt(fmax(0, luminance - squares + m * m)) - m;
+			light[y][x] = fmin(255, fmax(0, 16 + 219 / 255. * gray));
+		}
+	return uneven;
+}
+
 static void
 compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine)
 {
@@ -134,6 +256,11 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	static const double colors[2][3] = { { 112.439 / 256, -74.494 / 256, -37.945 / 256 }, { -18.285 / 256, -94.154 / 256, 112.439 / 256 } };
 	const WebPYUVABuffer *const got = &c.output.u.YUVA;
 	const int stride = vp8_stride(p->w), rows = vp8_rows(p->h);
+	const int exact = !p->planar && p->opaque;
+	double (*const light)[16][16] = malloc(exact ? sizeof(*light) * (stride / 16) * (rows / 16) : 1);
+	uint8_t (*const tints)[2][8][8] = malloc(exact ? sizeof(*tints) * (stride / 16) * (rows / 16) : 1);
+	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++)
+		right_samples(p, i % (stride / 16) * 16, i / (stride / 16) * 16, light[i], tints[i]);
 	double most = 0;
 	for (int y = 0; y < p->h; y++)
 		for (int x = 0; x < p->w; x++) {
@@ -142,6 +269,8 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 			double want = 16;
 			if (p->planar)
 				want = p->planes[y * stride + x];
+			else if (exact)
+				want = light[y / 16 * (stride / 16) + x / 16][y % 16][x % 16];
 			else
 				for (int c = 0; c < 3; c++)
 					want += p->pixels[4 * (y * p->w + x) + c] * luma[c];
@@ -150,7 +279,8 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	for (int i = 0; i < 2; i++)
 		for (int y = 0; y < (p->h + 1) / 2; y++)
 			for (int x = 0; x < (p->w + 1) / 2; x++) {
-				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] : color_of(p, x, y, colors[i]);
+				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] :
+					exact ? tints[y / 8 * (stride / 16) + x / 8][i][y % 8][x % 8] : color_of(p, x, y, colors[i]);
 				if (want < 0)
 					continue;
 				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
@@ -165,6 +295,8 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	}
 	WebPFreeDecBuffer(&c.output);
 	free(file);
+	free(light);
+	free(tints);
 }
 
 static uint8_t *
@@ -324,6 +456,101 @@ check_hidden(const uint8_t *samples, const uint8_t *is_hidden, int size)
 		const int mean = (2 * sums[part] + numbers[part]) / (2 * numbers[part]);
 		if (is_hidden[i] && samples[i] != mean)
 			fail("a hidden sample is %d instead of the mean %d", samples[i], mean);
+	}
+}
+
+/* Opaque pictures with uneven colors, against the plain code. Flat areas keep the usual samples, wherever they are. */
+static void
+check_sharp(int count)
+{
+	Error error = { 0 };
+	long sharp = 0, flat = 0, steps = 0;
+	for (int round = 0; round < count; round++) {
+		Source p = { .w = 1 + some(52), .h = 1 + some(52), .opaque = 1 };
+		const int size = 1 + some(6), colors = 2 + some(4), kind = some(6);
+		uint32_t list[6];
+		for (int i = 0; i < 6; i++)
+			list[i] = kind == 0 ? some(1 << 24) : kind == 1 ? some(2) * 255 | some(2) * 255 << 8 | some(2) * 255 << 16 :
+				kind == 2 ? some(40) | some(40) << 8 | some(40) << 16 : kind == 3 ? 0x808080 + (some(24) | some(24) << 8 | some(24) << 16) :
+				kind == 4 ? 0x808080 + some(49) - (some(49) << 16) : 0x808080 + 49 * some(2); /* Here, only the colors of groups can be different enough, or only pixels. */
+		p.pixels = malloc(4 * p.w * p.h);
+		const unsigned mix = some(1 << 20);
+		for (int i = 0; i < p.w * p.h; i++) {
+			const unsigned area = i % p.w / size * 7 + i / p.w / size * 13;
+			const uint32_t color = list[(area * area + mix) / 11 % colors] | 0xff000000;
+			memcpy(p.pixels + 4 * i, &color, 4);
+		}
+		const Picture picture = { .bgra = p.pixels, .stride = 4 * p.w, .width = p.w, .height = p.h, .bytes = 4 * p.w * p.h };
+		for (int row = 0; 16 * row < p.h; row++)
+			for (int column = 0; 16 * column < p.w; column++) {
+				Strip strip;
+				Blocks b;
+				double light[16][16];
+				uint8_t color[2][8][8];
+				strip_of(&picture, row, &strip);
+				load_pixels(&b, &strip, column, 0);
+				sharp += right_samples(&p, 16 * column, 16 * row, light, color);
+				for (int i = 0; i < 256; i++) {
+					const int y = i / 64 * 4 + i % 4, x = i / 16 % 4 * 4 + i / 4 % 4, got = ((uint8_t *) b.luma)[i];
+					if (add_error(&error, got - light[y][x]) > 0.52)
+						fail("%d x %d pixels: the brightness at %d, %d is %d instead of %.3f", p.w, p.h, 16 * column + x, 16 * row + y, got, light[y][x]);
+					steps += got < 16 || got > 235;
+				}
+				for (int i = 0; i < 128; i++) {
+					const int y = i / 32 % 2 * 4 + i % 4, x = i / 16 % 2 * 4 + i / 4 % 4, got = ((uint8_t *) b.chroma)[i];
+					if (got != color[i / 64][y][x])
+						fail("%d x %d pixels: the color at %d, %d is %d instead of %d", p.w, p.h, 8 * column + x, 8 * row + y, got, color[i / 64][y][x]);
+				}
+				/* A pixel with only its own color in all groups around its own */
+				for (int i = 0; i < 256; i++) {
+					const int x = 16 * column + i % 16, y = 16 * row + i / 16;
+					if (x >= p.w || y >= p.h)
+						continue;
+					const int px = x / 2 * 2, py = y / 2 * 2;
+					int same = 1;
+					for (int k = 0; k < 36 && same; k++)
+						for (int c = 0; c < 3; c++)
+							same &= channel_at(&p, px + k % 6 - 2, py + k / 6 - 2, c) == channel_at(&p, x, y, c);
+					if (!same)
+						continue;
+					double usual = 16;
+					for (int c = 0; c < 3; c++)
+						usual += channel_at(&p, x, y, c) * 219 / 255. * (double[3]) { 0.114, 0.587, 0.299 }[c];
+					flat++;
+					if (fabs(light[i / 16][i % 16] - usual) > 1e-9)
+						fail("a flat area changes");
+				}
+			}
+		free(p.pixels);
+	}
+	printf("lossy: errors of sharp colors up to %.4f, in %ld macroblocks, with %ld flat pixels and %ld beyond the usual range\n", error.most, sharp, flat, steps);
+	if (sharp < count / 4 || flat < count || steps < count / 4)
+		fail("too few colors are uneven");
+}
+
+/* Twice the roots of all sums of four squares, and each flat color */
+static void
+check_roots(void)
+{
+	for (int sum = 0; sum <= 4 * 255 * 255; sum++) {
+		const int got = wasm_i16x8_extract_lane(roots_of(wasm_i32x4_splat(sum), wasm_i32x4_splat(sum)), 0);
+		/* (got - 1/2)^2 <= 4 sum <= (got + 1/2)^2 */
+		if ((got && 4 * got * got - 4 * got + 1 > 16 * sum) || 4 * got * got + 4 * got + 1 < 16 * sum)
+			fail("twice the root of %d is not %d", sum, got);
+	}
+	for (int value = 0; value < 256; value++) {
+		const vec sum = wasm_i32x4_splat(4 * value * value);
+		if (wasm_i16x8_extract_lane(roots_of(sum, sum), 7) != 4 * value)
+			fail("four times %d aren't its sum", value);
+	}
+	/* Each color of a flat area is less than 1 from the one that a decoder has. */
+	for (int i = 0; i < 1 << 24; i += 4) {
+		const vec pixels = wasm_i32x4_add(wasm_i32x4_splat(i | 0xff000000), wasm_i32x4_const(0, 1, 2, 3));
+		const vec br = wasm_v128_and(pixels, wasm_i16x8_splat(255)), ga = wasm_u16x8_shr(pixels, 8);
+		const vec u = weigh_shades(wasm_i16x8_shl(br, 2), wasm_i16x8_shl(ga, 2), SHADES.first, 17), v = weigh_shades(wasm_i16x8_shl(br, 2), wasm_i16x8_shl(ga, 2), SHADES.second, 17);
+		const vec less = wasm_i32x4_splat(128), uv = wasm_v128_or(wasm_v128_and(wasm_i32x4_shl(wasm_i32x4_sub(u, less), 4), wasm_i32x4_splat(0xffff)), wasm_i32x4_shl(wasm_i32x4_sub(v, less), 20));
+		if (wasm_v128_any_true(wasm_v128_xor(right_light(pixels, uv, &SHADES), weigh_shades(br, ga, SHADES.bright, 15))))
+			fail("one of the four flat colors from %06x on changes", i);
 	}
 }
 
@@ -726,6 +953,8 @@ main(int argc, char **argv)
 		check(n + i);
 	if (!divided_queues)
 		fail("a queue of noise has a single table of probabilities");
+	check_sharp(10 * n);
+	check_roots();
 	check_colors();
 	check_shares(10 * n);
 	check_touching(10 * n);

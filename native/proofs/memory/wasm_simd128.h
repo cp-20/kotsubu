@@ -508,6 +508,12 @@ wasm_f32x4_abs(v128_t a)
 }
 
 static inline v128_t
+wasm_f32x4_sqrt(v128_t a)
+{
+	return EACH(4, f, sqrtf(a.f[i]));
+}
+
+static inline v128_t
 wasm_f32x4_mul(v128_t a, v128_t b)
 {
 	return WASM_EACH(4, f, a.f[i] * b.f[i]);

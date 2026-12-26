@@ -539,6 +539,56 @@ lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, c
 		import_pixels(out, pixels, stride);
 }
 
+/* The sums of the squares of blue and red, and of green, for two groups, from four pixels in each of two rows */
+PROVE void
+lossy_squares(const uint8_t *p, int stride, vec *out)
+{
+	const vec a = wasm_v128_load(p), b = wasm_v128_load(p + stride), low = SPLAT32(0xff);
+	out[0] = sum_squares(wasm_v128_and(a, SPLAT16(0xff)), wasm_v128_and(b, SPLAT16(0xff)));
+	out[1] = sum_squares(wasm_v128_and(wasm_u32x4_shr(a, 8), low), wasm_v128_and(wasm_u32x4_shr(b, 8), low));
+}
+
+/* Both colors of four groups */
+PROVE void
+lossy_tints(const vec *four, vec *out)
+{
+	const Tints t = tints_from(four[0], four[1], &SHADES);
+	out[0] = t.first;
+	out[1] = t.second;
+}
+
+/* 16 pixels from ten groups in each of two rows */
+PROVE void
+lossy_mixed(const int16_t *own, const int16_t *other, vec *out)
+{
+	const Neighbours a = neighbours_of(own), b = neighbours_of(other);
+	mix_tints(out, &a, &b);
+}
+
+PROVE void
+lossy_other_tint(const uint8_t *pixels, const vec *uv, vec *out)
+{
+	const vec x = wasm_v128_load(pixels);
+	*out = other_tint(wasm_v128_and(x, SPLAT16(0xff)), wasm_u16x8_shr(x, 8), *uv, &SHADES);
+}
+
+/* The rest times 32 and m times 256, without what is behind their points */
+PROVE void
+lossy_rest(const uint8_t *pixels, const vec *uv, vec *out)
+{
+	const vec x = wasm_v128_load(pixels);
+	const Shown shown = shown_with(luminance_of(wasm_v128_and(x, SPLAT16(0xff)), wasm_v128_and(wasm_u32x4_shr(x, 8), SPLAT32(0xff))), *uv, &SHADES);
+	out[0] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(shown.rest, SPLATF(32.f)));
+	out[1] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(shown.m, SPLATF(256.f)));
+}
+
+/* The brightness for a gray, which comes times 256 and from -16 on */
+PROVE void
+lossy_brightness(const vec *gray, vec *out)
+{
+	*out = brightness_of(wasm_f32x4_sub(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(*gray), SPLATF(1.f / 256)), SPLATF(16.f)), &SHADES);
+}
+
 PROVE void
 lossy_forward(const uint8_t *source, const uint8_t *prediction, vec *out)
 {

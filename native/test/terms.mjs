@@ -68,7 +68,7 @@ function anything(bits, depth) {
             () => bits > 8 ? If(whole.eq(0), 0, ZeroExt(bits - whole.size, whole)) : x,
             () => widened(whole, bits).mul(widened(random.one(VARIABLES), bits)),
             () => x.mul(x),
-            () => widened(clamp(x, bits / 2, random.often(50)), bits),
+            () => widened(clamp(x, bits >> 1, random.often(50)), bits),
             () => If(x.gt(20), 20, x),
             () => If(BitVecVal(-5, bits).lt(x), x, -5),
             () => If(x.lt(3), x, 3),
@@ -84,7 +84,7 @@ function anyFloat(depth) {
     const { mul, add, sub, pmin, pmax } = FLOATS, constant = FPVal(random.one([1 / 255, 255, 1.5, 0.1, -3, 1 / 1020, random.real(-9, 9)])), x = anyFloat(depth - 1);
     const sample = () => pmin(FPVal(255), pmax(FPVal(0), x));
     return random.one([
-        () => mul(x, constant), () => mul(constant, x), () => add(x, constant), () => add(x, anyFloat(depth - 1)), () => sub(x, anyFloat(depth - 1)),
+        () => mul(x, constant), () => mul(constant, x), () => mul(x, anyFloat(depth - 1)), () => add(x, constant), () => add(x, anyFloat(depth - 1)), () => sub(x, anyFloat(depth - 1)),
         () => pmin(constant, x), () => pmax(constant, x), () => pmin(x, constant), sample, () => add(sample(), FPVal(3 * 2 ** 22)),
     ])();
 }

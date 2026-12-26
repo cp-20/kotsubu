@@ -382,7 +382,7 @@ nothing can go, and ways that only tests look at.
 | --- | --- | --- |
 | PNG | Reading: all five filters for every kind of pixel, palettes, transparent colors, 8 bits from 16. Writing: the filters, joining indices, checksums. Most tables for gamma are only tested | None |
 | JPEG | Reading: the full transform with all coefficients and steps, the reduced ones, larger colors, and the conversion to RGB. Coefficients that are too strong for the reduced ones take another way, which is only tested. Writing: the conversion to planes, the transform, and the levels for three examples of tables | Reduced transforms: less than 1 level away from the sum of cosines |
-| Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, and the rounding of levels | To RGB: 0.54. From RGB: 0.51 |
+| Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, and the rounding of levels. Where neighbouring colors are very different: the colors of 2 × 2 pixels, and the numbers of which the brightness is made. A plain model tests the rest of that | To RGB: 0.54. From RGB: 0.51 |
 | Lossless WebP | Reading: all 14 predictions, indices that share a byte. Writing: the differences for predictions and between colors, and comparisons of pixels | None |
 | GIF | Drawing above a picture, and restoring what was there | None |
 | Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. The weights themselves are only tested | Opaque pixels, in the sizes that we looked at: 0.5001. One size, 509 rows for 8, has 1.85 |

@@ -48,9 +48,10 @@ const tested = {
     'marks.c': 'add_squares four_from all_of add_colors',
     'alpha-mask.c': 'find_changes',
   }],
-  lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren\'t opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch', {
+  lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren\'t opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch. For uneven colors, a plain model of `sharp-colors.h`, and there all sums of squares and all flat colors', {
+    'sharp-colors.h': 'tones_of_pixels roots_of tints_of right_light right_row',
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows weights_of pairs_of add_products mean_of mean_colors sums_of_alpha store_clear_light store_clear_colors color_at fill_means seen_in_row fill_touching import_clear forward_block compare_modes choose_mode code_block code_split keep_split code_averages code_large try_colors code_chroma put_submodes put_blocks code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows weights_of pairs_of add_products mean_of mean_colors sums_of_alpha store_clear_light store_clear_colors color_at fill_means seen_in_row fill_touching import_clear forward_block compare_modes choose_mode code_block code_split keep_split code_averages code_large try_colors code_chroma put_submodes put_blocks code_macroblock find_groups sharpen tones_at tones_beside far_across far_along uneven_edges',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',

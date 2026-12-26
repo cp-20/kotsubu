@@ -2893,7 +2893,8 @@ function video(channel) {
 proof("LOSSY", [[80, 0], [48, 1]],
     relies("vp8/encoder.c", `
     if (!(unseen & UNSEEN_CLEAR) || !s->alpha)
-    import_pixels(b, from, stride);`),
+    import_sharp(b, from, stride, s, 16 * column);`),
+    relies("vp8/encoder.c", "const int uneven = import_pixels(b, p, stride);"),
     relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;"),
     function* lossy_import(execute, stride, planar) {
         const prepare = m => {
@@ -2925,6 +2926,106 @@ proof("LOSSY", [[80, 0], [48, 1]],
             }
         }
     });
+
+/* Sharp colors, see sharp-colors.h. In short: with the square of a value as its light, each group has the mean of its light, and
+ * the brightness of a pixel is the one with which a decoder shows its luminance. lossy_squares() and lossy_tints() are about the first
+ * part, with the roots between them, which test/lossy.c goes through one by one. The others are about the second part: what a
+ * decoder has at a pixel, whether that's another color, and then gray = sqrt(rest) - m. test/lossy.c compares all of it with plain code.
+ * Any brightness gives a right file. */
+proof("LOSSY", [[]], function* lossy_squares(execute) {
+    for (const m of execute(m => (m.rows = many(2, y => samples(m, `p${y}_`, IN + 80 * y, 16)), [IN, 80, OUT]))) {
+        const sums = m.read(OUT, 8, 32);
+        for (const [i, group, c] of [[0, 0, 0], [1, 0, 2], [2, 1, 0], [3, 1, 2], [4, 0, 1], [6, 1, 1]]) {
+            yield [sums[i], Sum(pairs([0, 1], [0, 1]).map(([y, x]) => whole(m.rows[y][8 * group + 4 * x + c])).map(x => x.mul(x)))];
+        }
+        yield* [5, 7].map(i => [sums[i], 0]);
+    }
+});
+
+// Four times a channel is a whole number up to 1020 here. This proves it up to 1023.
+proof("LOSSY", [[]], relies("sharp-colors.h", "return tints_from(roots_of(br[0], br[1]), roots_of(g[0], g[1]), s);"), function* lossy_tints(execute) {
+    const prepare = m => {
+        [m.br, m.g] = [["br", 8], ["g", 4]].map(([name, count]) => many(count, i => ZeroExt(6, m.unknown(`${name}${i}`, 10))));
+        m.write(IN, m.br, 16);
+        m.write(IN + 16, m.g.flatMap(x => [x, BitVecVal(0, 16)]), 16);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 8, 32);
+        for (const [plane, i] of pairs([0, 1], four)) {
+            const [factors, start] = video(1 + plane), channels = [m.br[2 * i], m.g[i], m.br[2 * i + 1]];
+            yield new Near(out[4 * plane + i], new Real(channels.map((x, c) => [factors[c].div(4), whole(x)]), start), 0.5081);
+        }
+    }
+});
+
+proof("LOSSY", [[]], function* lossy_mixed(execute) {
+    const prepare = m => {
+        [m.own, m.other] = [IN, ABOVE].map((at, i) => samples(m, "ab"[i], at, 10, 16, { used: 9 }));
+        return [IN, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        for (const [x, got] of m.read(OUT, 16, 16).entries()) {
+            const i = 1 + (x >> 1), beside = x % 2 ? i + 1 : i - 1;
+            yield [got, m.own[i].mul(9).add(m.own[beside].mul(3)).add(m.other[i].mul(3)).add(m.other[beside])];
+        }
+    }
+});
+
+/** Four opaque pixels, and both colors that a decoder has there, less 128 and times 16 */
+function pixelsAndTints(m) {
+    m.pixels = many(4, i => many(3, c => m.unknown(`x${i}_${c}`, 8)));
+    m.write(IN, m.pixels.flatMap(x => [...x, byte(255)]));
+    m.uv = samples(m, "uv", ABOVE, 8, 16, { used: 13 });
+    m.assumed = m.uv.map(x => within(signed(x), -2048, 2047));
+    return [IN, ABOVE, OUT];
+}
+
+// The weights are those of the usual colors, times 2^15. A mixture has 4 fractional bits.
+proof("LOSSY", [[]], function* lossy_other_tint(execute) {
+    for (const m of execute(pixelsAndTints)) {
+        for (const [i, result] of m.read(OUT, 4, 32).entries()) {
+            const apart = [[14392, -9535, -4857], [-2340, -12052, 14392]].map((weights, plane) =>
+                Sum(weights.map((weight, c) => whole(m.pixels[i][c]).mul(weight))).sub(signed(m.uv[2 * i + plane]).mul(1 << 11)));
+            yield [result, If(And(...apart.map(x => within(x, -(1 << 15), (1 << 15) - 1))), word(0), word(-1))];
+        }
+    }
+});
+
+// A decoder shows a gray plus these numbers times u and v: for blue, green and red. The light of a color is its square, and the
+// parts of the luminance are 9, 92 and 27 of 128. So it's the mean of (gray + a)^2, which is (gray + m)^2 + the mean of a^2 - m^2. The
+// rest is what remains of the luminance of the source without the last two.
+const LIGHT_PARTS = [9, 92, 27].map(x => Fraction.of(x, 128)), NO_LIMITS = { low: -(2 ** 31), high: 2 ** 31 - 1 };
+const SHOWN = [[Fraction.of(1772, 1000), Fraction.of(0)], [Fraction.of(-114 * 1772, 587000), Fraction.of(-299 * 1402, 587000)], [Fraction.of(0), Fraction.of(1402, 1000)]]
+    .map(list => list.map(x => x.mul(Fraction.of(255, 224))));
+const partly = f => LIGHT_PARTS.reduce((sum, part, c) => sum.add(part.mul(f(SHOWN[c]))), Fraction.of(0));
+
+// The rest comes times 32 and m times 256, without what is behind their points. The rest is less than 1 from the exact one, and m less than 1 / 100.
+proof("LOSSY", [[]], relies("sharp-colors.h", "vec gray = wasm_f32x4_sub(wasm_f32x4_sqrt(wasm_f32x4_pmax(SPLATF(0.f), x.rest)), x.m);"), function* lossy_rest(execute) {
+    const mean = [0, 1].map(k => partly(x => x[k]));
+    const squares = [[0, 0], [0, 1], [1, 1]].map(([i, k]) => partly(x => x[i].mul(x[k])).sub(mean[i].mul(mean[k])).mul(i === k ? 1 : 2));
+    for (const m of execute(pixelsAndTints)) {
+        const out = m.read(OUT, 8, 32);
+        for (const i of four) {
+            const [u, v] = [0, 1].map(k => signed(m.uv[2 * i + k])), light = m.pixels[i].map((x, c) => [LIGHT_PARTS[c].mul(32), whole(x).mul(whole(x))]);
+            const exact = [...light, ...[u.mul(u), u.mul(v), v.mul(v)].map((x, k) => [squares[k].div(-8), x])];
+            yield new Near(out[i], new Real(exact), 32, NO_LIMITS);
+            yield new Near(out[4 + i], new Real([u, v].map((x, k) => [mean[k].mul(16), x])), 2.5, NO_LIMITS);
+        }
+    }
+});
+
+// Below -16, the brightness is less than 3, and also right as soon as it's cut off at 0.
+proof("LOSSY", [[]], function* lossy_brightness(execute) {
+    const prepare = m => {
+        m.gray = many(4, i => ZeroExt(13, m.unknown(`gray${i}`, 19)));
+        m.write(IN, m.gray, 32);
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, result] of m.read(OUT, 4, 32).entries()) yield new Near(result, new Real([[Fraction.of(219, 255 * 256), m.gray[i]]], Fraction.of(16 * 36, 255)), 1, NO_LIMITS);
+    }
+});
 
 // What is around each block of a macroblock, section 12.3, and what is around the next macroblocks
 proof("LOSSY", [[0], [1]],

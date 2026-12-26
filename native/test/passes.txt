@@ -1313,6 +1313,7 @@ vp8/encoder.c
     count_symbols 2: 8 result + 4096 frames + 65536
     count_vector: 0.25 result + 256 frames + 65536
     empty_queue: 256 frames + 65536
+    far_along: 0.25 result + 65536
     find_around 1: 65536
     find_around 2: 0.25 result + 65536
     hand_over: 65536
@@ -1323,10 +1324,14 @@ vp8/encoder.c
     number_parts: 65536
     parts_fit: 65536
     put_bits: 0.5 result + 65536
+    repeat_groups 1: 0.5 result + 65536
+    repeat_groups 2: 4 result + 65536
     set_least: 65536
     set_scores 1: 65536
     set_scores 2: 65536
     set_scores 3: 65536
+    sharpen_edge 1: 0.5 result + 65536
+    sharpen_edge 2: 8 result + 65536
     submode_scores: 65536
     vp8_flush 1: 65536 ?
     vp8_flush 2: 65536
