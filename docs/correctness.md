@@ -189,7 +189,9 @@ A mistake in the tool could hide one in the code. So there are checks for it:
 - It has to refuse [wrong code and wrong formulas](../native/test/faults.mjs).
 - [One test](../native/test/instructions.mjs) compares its idea of each
   instruction with plain definitions, and [another one](../native/test/terms.mjs)
-  does that for each way to simplify a term.
+  does that for each way to simplify a term. [A third one](../native/test/ranges.mjs)
+  tries all ranges of small numbers, to see whether it draws the right
+  conclusions from them.
 - [V8 repeats the runs](../native/test/replay.mjs) with random samples, and has
   to leave the same bytes in memory, except for the stack.
 

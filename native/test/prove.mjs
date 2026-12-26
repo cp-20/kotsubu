@@ -21,7 +21,8 @@
 // - In every proof, a formula which is wrong for a single input is refused, too.
 // - The numbers from the formulas for some inputs go to runs.json. replay.mjs then checks that a real engine gets the
 //   same, and changes nothing else in memory.
-// - terms.mjs and instructions.mjs check how symbolic.mjs treats each instruction.
+// - terms.mjs and instructions.mjs check how symbolic.mjs treats each instruction, and ranges.mjs what it knows about the
+//   range of numbers.
 //
 // Where a definition has real numbers, reals.mjs proves how far away from them a result can be, instead of z3. The
 // examples then have to be as near as it says.

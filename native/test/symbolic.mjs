@@ -7,7 +7,7 @@
 // it has up to 32 bits, and a BigInt if it has 64. A v128 is a list of 16 bytes. A byte is a number or a Part, the byte
 // i of a term, so that terms stay whole when shuffles move their bytes. What is known about terms are BigInts.
 //
-// terms.mjs and instructions.mjs check this file, prove.mjs uses it.
+// terms.mjs, ranges.mjs and instructions.mjs check this file, prove.mjs uses it.
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, FPVal, FreshConst, If, LShR, Not, Op, Or, RNE, RTZ, RotateLeft, RotateRight, SRem, SignExt, Solver, Sum,
     UDiv, UGE, UGT, ULT, URem, ZeroExt, BitVecSort, cache, fpAbs, fpAdd, fpBVToFP, fpDiv, fpEQ, fpGEQ, fpGT, fpIsNaN, fpLEQ, fpLT, fpMul, fpNEQ, fpNeg,
@@ -137,10 +137,11 @@ export function span(value) {
     return found;
 }
 
-/** Say what the general rules don't see: the ranges with a sign and without one */
-export function setRange(value, signed, unsigned) {
+/** Say what the general rules don't see: the range with a sign, and the limits without one */
+export function setRange(value, signed, highest, lowest) {
     SPANS.set(value, signed);
-    if (unsigned !== undefined) BOUNDS.set(value, unsigned);
+    if (highest !== undefined) BOUNDS.set(value, highest);
+    if (lowest !== undefined) FLOORS.set(value, lowest);
 }
 
 /** Whether a term certainly has the exact result of its last operation, as a number with a sign or without one */
@@ -336,8 +337,7 @@ export function clamp(value, bits, signed) {
     if (largest <= low || smallest >= high) return BitVecVal(largest <= low ? low : high, bits);
     const limited = If(value.lt(low), low, If(value.gt(high), high, value));
     // The general rules don't see that these conditions limit the value.
-    setRange(limited, [low, high], signed ? undefined : high);
-    if (!signed) FLOORS.set(limited, higher(smallest, 0n));
+    setRange(limited, [low, high], ...signed ? [] : [high, higher(smallest, 0n)]);
     return lowest(limited, bits);
 }
 

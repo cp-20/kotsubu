@@ -204,6 +204,19 @@ limited_bytes(const uint8_t *in, uint8_t *out, int wrong)
 	wasm_v128_store(out, wrong ? wasm_i8x16_min(v, most) : wasm_u8x16_min(v, most));
 }
 
+/* Which bytes are below 50? Those of hidden pixels are 0, because their numbers
+ * are below zero, and all others are 100. 1: it forgets the hidden pixels. */
+PROVE void
+hidden_zeros(const uint8_t *in, uint8_t *out, int fault)
+{
+	vec hidden = SPLAT16(-5), others = SPLAT16(100);
+	/* The compiler can't look behind this, so it calculates nothing itself. */
+	__asm__("" : "+r"(hidden), "+r"(others));
+	const vec numbers = wasm_v128_bitselect(hidden, others, wasm_i16x8_eq(wasm_u16x8_load8x8(in), SPLAT16(0)));
+	const vec below = wasm_u8x16_lt(wasm_u8x16_narrow_i16x8(numbers, numbers), wasm_u8x16_const_splat(50));
+	wasm_v128_store64_lane(out, fault ? SPLAT16(0) : below, 0);
+}
+
 /* Instructions whose results the specification leaves open for some operands.
  * Without a fault, there are no such operands. */
 PROVE void

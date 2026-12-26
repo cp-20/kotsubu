@@ -185,6 +185,18 @@ fault([[0, null], [1, LARGE]], function* limited_bytes(execute, wrong) {
     }
 });
 
+// A rule of symbolic.mjs once forgot the same as this code: -5 is above 100 without its sign, but it becomes 0 in a byte. So
+// it believed that no byte is below 50, as this formula says for 2.
+fault([[0, null], [1, WRONG], [2, WRONG]], function* hidden_zeros(execute, wrong) {
+    const prepare = m => {
+        m.samples = samples(m, "x", IN, 8);
+        return [IN, OUT, wrong === 1 ? 1 : 0];
+    };
+    for (const m of execute(prepare)) {
+        yield* zip(m.read(OUT, 8), m.samples).map(([result, x]) => [result, wrong === 2 ? byte(0) : If(x.eq(0), byte(255), byte(0))]);
+    }
+});
+
 // The formulas are what x86 does, also for operands with a fault.
 fault([0, 1, 2, 3].flatMap(kind => [[kind, 0, null], [kind, 1, WRONG]]), function* relaxed(execute, kind, wrong) {
     const bits = kind === 0 || kind === 3 ? 8 : 16;

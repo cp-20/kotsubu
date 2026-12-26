@@ -44,7 +44,7 @@ compile_all() { # DIRECTORY SUBJECT...
 
 # The programs and our tools, for all of which a result is right
 versions() {
-    cat test/{terms,instructions,symbolic,reals,fraction,random,z3,pool,worker,prove,formulas,faults,replay,definitions}.mjs test/definitions.txt
+    cat test/{terms,ranges,instructions,symbolic,reals,fraction,random,z3,pool,worker,prove,formulas,faults,replay,definitions}.mjs test/definitions.txt
     node -p 'process.version + require("z3-solver/package.json").version'
     emcc --version
 }
@@ -56,6 +56,7 @@ tools() {
         echo "The tools and what checks them are the same as the last time."
         return
     fi
+    node test/ranges.mjs
     node test/terms.mjs
     node test/instructions.mjs "$tmp/tools"
     "$binaryen/wasm-as" -all "$tmp/tools/PROGRAMS.wat" -o "$tmp/tools/PROGRAMS.wasm"
