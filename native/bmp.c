@@ -3,19 +3,27 @@
 #include "simd.h"
 #include "bmp.h"
 #include "bytes.h"
+#ifdef CBMC
+#include "proofs/memory/bitmap.h"
+#endif
 
 enum { RGB, RLE8, RLE4, MASKS, JPEG, PNG, ALPHA_MASKS };
 
 /* One bit after the other has to be set. */
 static int
 read_field(uint32_t mask, Field *f)
-PROMISE(needs(object(f, sizeof(Field))) writes(*f))
+PROMISE(
+	needs(object(f, sizeof(Field)))
+	writes(*f)
+	gives(returned == BMP_CONTIGUOUS(mask))
+	gives(!returned || BMP_FIELD(mask, *f))
+)
 {
 	int shift = 0, bits = 0;
 	for (; shift < 32 && !(mask >> shift & 1); shift++)
-	COUNTS(shift, 32);
+	LOOP(writes(shift) keeps(shift >= 0 && shift <= 32 && BMP_LOW_ZERO(mask, shift)) lessens(32 - shift));
 	for (; shift + bits < 32 && mask >> (shift + bits) & 1; bits++)
-	COUNTS(bits, 32 - shift);
+	LOOP(writes(bits) keeps(bits >= 0 && bits <= 32 - shift && BMP_LOW_ONES(mask, shift, bits)) lessens(32 - shift - bits));
 	if (!bits) {
 		/* Without alpha, it is always 255 of 255. */
 		*f = (Field) { .add = 255 * 255, .bits = 8 };
@@ -26,7 +34,7 @@ PROMISE(needs(object(f, sizeof(Field))) writes(*f))
 	uint32_t copies = 1;
 	int all = bits;
 	for (; all < 8; all *= 2)
-	LOOP(writes(all, copies) keeps(all >= 1 && all <= 32) lessens(32 - all))
+	LOOP(writes(all, copies) keeps(all >= 1 && all <= 32 && BMP_COPIES(bits, all, copies)) lessens(32 - all))
 		copies |= copies << all;
 	*f = (Field) { ~0u >> (32 - bits), ~0u >> (32 - all) >> 1, 255 * copies, shift, all };
 	return shift + bits == 32 || !(mask >> (shift + bits));
@@ -38,10 +46,11 @@ find_bytes(const Field *fields, int size, uint8_t *order)
 PROMISE(
 	needs(object(fields, 4 * sizeof(Field)) && object(order, 16) && size >= 2 && size <= 4)
 	writes(bytes(order, 16))
+	gives(!returned || BMP_ORDER(fields, size, order, 16))
 )
 {
 	for (int i = 0; i < 16; i++)
-	COUNTS(i, 16, bytes(order, 16))
+	LOOP(writes(i, bytes(order, 16)) keeps(i >= 0 && i <= 16 && BMP_ORDER(fields, size, order, i)) lessens(16 - i))
 	{
 		const int part = i & 3;
 		const Field f = fields[part == 3 ? 3 : 2 - part];
@@ -58,12 +67,18 @@ PROMISE(
 	needs(object(b, sizeof(Bitmap)) && object(data, length) && at <= length && (bytes == 3 || bytes == 4))
 	writes(bytes(b->table, sizeof(b->table)))
 	gives(returned == 0 || returned == 422)
+	gives(!returned == (count <= 256 && length - at >= count * bytes))
+	gives(returned || BMP_TABLE(b, data, at, count, bytes, 256))
 )
 {
 	if (count > 256 || length - at < count * bytes)
 		return 422;
 	for (uint32_t i = 0; i < 256; i++)
-	COUNTS(i, 256, bytes(b->table, sizeof(b->table)))
+	LOOP(
+		writes(i, bytes(b->table, sizeof(b->table)))
+		keeps(i <= 256 && BMP_TABLE(b, data, at, count, bytes, i))
+		lessens(256 - i)
+	)
 	{
 		b->table[i] = 0xff000000;
 		if (i < count) {
@@ -155,6 +170,31 @@ read_bitmap(Bitmap *b, const uint8_t *data, size_t length)
 	b->bytes = find_bytes(b->fields, depth >> 3, b->order);
 	return 0;
 }
+
+#ifdef CBMC
+/* Every nonempty mask of mask_shape in BmpHeader.lean is accepted and
+ * recovers the same starting bit and width. Zero is covered by BMP_FIELD. */
+void
+bitmap_mask(unsigned low, unsigned bits)
+PROMISE(needs(low < 32 && bits > 0 && bits <= 32 - low) writes())
+{
+	Field f;
+	const uint32_t mask = BMP_ONES(bits) << low;
+	const int ok = read_field(mask, &f);
+	__CPROVER_assert(ok && f.shift == low && f.most == BMP_ONES(bits), "the channel has the given bits");
+}
+
+/* All bytes are arbitrary. Look at the result only when the layout is valid.
+ * Proof: inline read_bitmap; unwind read_bitmap.0:5 read_bitmap.1:5 */
+void
+bitmap_header(const uint8_t *data, size_t length)
+PROMISE(needs(object(data, length) && length <= 8388608) writes())
+{
+	Bitmap b;
+	const int status = read_bitmap(&b, data, length);
+	bitmap_says_header(data, length, &b, status);
+}
+#endif
 
 /* The closest of 256 levels: n of `most` are n * 255 / most, plus a half. This divides
  * by 2^bits - 1, which is as good as adding a part of 2^bits and dividing by that. */
