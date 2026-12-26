@@ -852,6 +852,7 @@ PROMISE(
 	return append_tokens(v, &p, bits, codes, distance_codes, head, b, out) ? 0 : 413;
 }
 
+/* Proof: parts 2 */
 int
 vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 {
