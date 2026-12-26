@@ -31,10 +31,10 @@
 /* The rows that the reader can want to see again are still there. */
 #define VP8_STILL_THERE(d) ((d)->first >= before((d)->first) && ((d)->first == before((d)->first) || (d)->first + (d)->kept + 1 <= (d)->next))
 /* What a macroblock changes */
-#define VP8_CHANGED_NUMBERS(d) READING(&(d)->modes), (d)->left, (d)->corner, (d)->changes, (d)->blocks
+#define VP8_CHANGED_NUMBERS(d) (d)->left, (d)->corner, (d)->changes, (d)->blocks
 #define VP8_CHANGED_MACROBLOCK(d) VP8_CHANGED_NUMBERS(d), whole((d)->above), whole((d)->planes)
 /* and what a row changes, without the memory */
-#define VP8_CHANGED_PLACES(d) (d)->first, (d)->rows.first, (d)->rows.end, (d)->next, (d)->parts
+#define VP8_CHANGED_PLACES(d) READING(&(d)->modes), (d)->first, (d)->rows.first, (d)->rows.end, (d)->next, (d)->parts
 #define VP8_CHANGED_READER(d) VP8_CHANGED_MACROBLOCK(d), VP8_CHANGED_PLACES(d)
 
 /* For those who use the rows */
@@ -79,6 +79,14 @@ PROMISE(
 	writes(VP8_CHANGED_READER(d))
 	gives(!returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && d->first >= before(d->first)))
 	gives(!returned || d->first == before(d->first) || d->first + d->kept + 1 <= before(d->next))
+	VP8_MEANS(
+		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d))
+		writes(VP8_SAID_ROWS, said_part)
+		gives(returned || said_bools.missing || d->modes.missing)
+		gives(!returned || VP8_KNOWN_NUMBERS(d))
+		gives(!returned || VP8_KNOWN_ROW(d))
+		gives(!returned || VP8_KNOWN_PARTS(d))
+	)
 );
 
 /* Frees the memory of an open one. */

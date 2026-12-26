@@ -84,6 +84,8 @@ proofs() { # NAME...
     local failed=0
     rm -f "$tmp"/proofs/{runs.json,proven.json,refused.txt}
     node test/prove.mjs "$tmp/proofs" "$@" || failed=1
+    # Nothing was executed if a fault in faults.mjs was accepted.
+    [[ -e $tmp/proofs/runs.json ]] || return 1
     node test/replay.mjs "$tmp/proofs"
     # What is right is only remembered after the engine has agreed.
     mv "$tmp/proofs/proven.json" "$PROVEN"

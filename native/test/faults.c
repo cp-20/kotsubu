@@ -255,6 +255,16 @@ hidden_pixels(const uint8_t *in, uint8_t *out, int key, int n, int fault)
 		out[x] = in[fault ? x % 3 : x] == key;
 }
 
+/* A product with another one in it, and then the same calculation for two pairs */
+PROVE void
+chained(const uint8_t *in, unsigned *out)
+{
+	const unsigned first = (in[0] * in[1] >> 8) + 1;
+	out[0] = (first < 128 ? first << 1 : first) * in[2];
+	for (int i = 1; i < 3; i++)
+		out[i] = in[2 * i + 1] * (in[2 * i + 2] + 1);
+}
+
 static int calls;
 
 /* This depends on what other functions have left behind. */

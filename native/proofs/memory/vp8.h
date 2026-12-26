@@ -1,0 +1,606 @@
+/* What the levels of a macroblock have to be, for the proofs of ../../vp8/tokens.h.
+ *
+ * vp8_says() is step() in ../Spec/Vp8Places.lean, but one bool at a time, and
+ * vp8_says_begin() is begin(). The reader calls them where it starts with a block, and for
+ * each bool of a level. The compiler doesn't see that, and nothing else changes these
+ * variables. test/readers/vp8-levels.mjs compares both programs.
+ *
+ * What a bool is, and what a level is if it comes from a table, are the subject of
+ * test/formulas.mjs. */
+#pragma once
+
+/* VP8_WRONG: the block ends with a level of 0, which breaks a rule. */
+enum { VP8_RUNNING, VP8_COMPLETE, VP8_WRONG };
+
+/* What the next bool tells. Up to 10, this is also the number of its probability (13.2). */
+enum {
+	SAYS_MORE, SAYS_LEVEL, SAYS_LARGE, SAYS_ABOVE_4, SAYS_ABOVE_2, SAYS_4,
+	SAYS_ABOVE_10, SAYS_ABOVE_6, SAYS_ABOVE_34, SAYS_ABOVE_18, SAYS_ABOVE_66,
+	SAYS_REST,                   /* a bit of the rest of a level */
+	SAYS_SIGN,
+};
+
+static struct {
+	int status;
+	int question;                /* for the next bool */
+	/* The place of the next level, how large the one before was (up to 2), and whether it was
+	 * 0. For the first one, `context` is about the neighbours. */
+	int place, context, after_zero;
+	int found;                   /* the level at any_place */
+	int kind;                    /* of the block */
+	int watched;                 /* Is it any_block? Nobody looks at the levels of the others. */
+} said;
+
+/* A level above 4 */
+static struct {
+	int least, range;            /* 5, 7, 11, 19, 35 or 67, and the place of this number in this list */
+	int bits, number;            /* So many bits of the rest are known, with this number. */
+} said_size;
+
+/* The state behind the last bool. Only bools and more bits may change it. */
+static struct {
+	uint32_t at, range;
+	uint64_t value;
+	/* Was a bool read when nothing was left? The definition stops there (`Decoder.complete` in
+	 * ../Spec/Vp8Bits.lean, and `Left` in ../Spec/Vp8Places.lean). */
+	int missing;
+} said_bools;
+/* The same where the macroblock began, for a reader that reads it again */
+static struct {
+	uint32_t at, range;
+	uint64_t value;
+} said_start;
+
+/* The blocks of a macroblock. With 2 bits for each one: how many of the neighbours in other
+ * macroblocks have levels, and EMPTY, ONE or MANY */
+static struct {
+	int large, next;
+	Found outside, found;
+	int level;                   /* number any_block, any_place */
+	int wrong;                   /* A block has broken a rule. */
+} said_blocks;
+
+/* The tables for a kind of blocks while they are made: whether any byte of any row is right, and
+ * whether any probability is there. For the proofs, these numbers stand for the bytes themselves.
+ * Only functions that say so can change them, so nothing else can write to the tables. */
+static struct {
+	int row, chance;
+	int band, context;           /* of the next rows */
+} said_tables;
+
+/* Any place of any block, and any of all probabilities, with its value */
+anything(any_block);
+anything(any_place);
+anything(any_chance);
+anything(any_probability);
+/* Any byte of any row in the tables. It is right if it's a part of the answers that
+ * test/formulas.mjs has for the probabilities of the row. */
+anything(any_large);             /* Is it in the table for larger levels? */
+anything(any_band);
+anything(any_context);
+anything(any_range);
+anything(any_byte);
+/* All bytes of these tables are right. */
+_Bool __CPROVER_uninterpreted_vp8_right(const void *tables, int kind);
+/* Any column of macroblocks, and any partition with levels */
+anything(any_column);
+anything(any_part);
+
+/* Section 13.3. A level goes to the place that its number has in the zigzag order. The rows are in pairs. */
+static const uint8_t vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7 };
+static const uint8_t vp8_says_zigzag[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
+/* The number of any_place in this order */
+static const uint8_t vp8_says_order[16] = { 0, 2, 1, 4, 5, 7, 6, 12, 3, 9, 8, 10, 11, 14, 13, 15 };
+#define VP8_PAIRED(k) ((k) / 8 * 8 + 2 * ((k) % 4) + (k) / 4 % 2)
+
+/* The bits of the rest */
+static const uint8_t vp8_says_bits[6] = { 1, 2, 3, 4, 5, 11 }, vp8_says_least[6] = { 5, 7, 11, 19, 35, 67 };
+static const uint8_t vp8_says_rest[6 * 11] = {
+	159, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	165, 145, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	173, 148, 140, 0, 0, 0, 0, 0, 0, 0, 0,
+	176, 155, 140, 135, 0, 0, 0, 0, 0, 0, 0,
+	180, 157, 141, 134, 130, 0, 0, 0, 0, 0, 0,
+	254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129,
+};
+
+/* The place of a probability in the list for all kinds of blocks */
+#define VP8_CHANCE(kind, band, context, i) (((kind) * 8 + (band)) * 64 + (context) * 16 + (i))
+
+/* Before the first level of a block, whose place is 0 or 1 */
+static void
+vp8_says_begin(int kind, int first, int context)
+{
+	said.status = VP8_RUNNING;
+	said.question = SAYS_MORE;
+	said.place = first;
+	said.context = context;
+	said.after_zero = 0;
+	said.found = 0;
+	said.kind = kind;
+}
+
+/* Is this the probability of the next bool? */
+static int
+vp8_says_chance(int chance)
+{
+	if (said.question == SAYS_SIGN)
+		return chance == 128;
+	if (said.question == SAYS_REST)
+		return chance == vp8_says_rest[11 * said_size.range + said_size.bits];
+	return VP8_CHANCE(said.kind, vp8_says_bands[said.place], said.context, said.question) != any_chance || chance == any_probability;
+}
+
+/* A level was read, whose absolute value has this context for the next one. */
+static void
+vp8_says_level(int level, int context)
+{
+	if (VP8_PAIRED(vp8_says_zigzag[said.place]) == any_place)
+		said.found = level;
+	said.place++;
+	said.context = context;
+	said.after_zero = !context;
+	said.question = context ? SAYS_MORE : SAYS_LEVEL;
+	if (said.place == 16)
+		said.status = context ? VP8_COMPLETE : VP8_WRONG;
+}
+
+/* The rest of a level above 4 follows. */
+static void
+vp8_says_range(int range)
+{
+	said_size.range = range;
+	said_size.least = vp8_says_least[range];
+	said_size.bits = said_size.number = 0;
+	said.question = SAYS_REST;
+}
+
+static void
+vp8_says_size(int size)
+{
+	said_size.least = size;
+	said_size.number = 0;
+	said.question = SAYS_SIGN;
+}
+
+/* The next bool is this one. */
+static void
+vp8_says(int one)
+{
+	switch (said.question) {
+	case SAYS_MORE:
+		if (one)
+			said.question = SAYS_LEVEL;
+		else
+			said.status = VP8_COMPLETE;
+		break;
+	case SAYS_LEVEL:
+		if (one)
+			said.question = SAYS_LARGE;
+		else
+			vp8_says_level(0, 0);
+		break;
+	case SAYS_LARGE:
+		if (one)
+			said.question = SAYS_ABOVE_4;
+		else
+			vp8_says_size(1);
+		break;
+	case SAYS_ABOVE_4:
+		said.question = one ? SAYS_ABOVE_10 : SAYS_ABOVE_2;
+		break;
+	case SAYS_ABOVE_2:
+		if (one)
+			said.question = SAYS_4;
+		else
+			vp8_says_size(2);
+		break;
+	case SAYS_4:
+		vp8_says_size(3 + one);
+		break;
+	case SAYS_ABOVE_10:
+		said.question = one ? SAYS_ABOVE_34 : SAYS_ABOVE_6;
+		break;
+	case SAYS_ABOVE_6:
+		vp8_says_range(one);
+		break;
+	case SAYS_ABOVE_34:
+		said.question = one ? SAYS_ABOVE_66 : SAYS_ABOVE_18;
+		break;
+	case SAYS_ABOVE_18:
+		vp8_says_range(2 + one);
+		break;
+	case SAYS_ABOVE_66:
+		vp8_says_range(4 + one);
+		break;
+	case SAYS_REST:
+		said_size.number = 2 * said_size.number + one;
+		if (++said_size.bits == vp8_says_bits[said_size.range])
+			vp8_says_size(said_size.least + said_size.number);
+		break;
+	default:
+		vp8_says_level(one ? -said_size.least : said_size.least, said_size.least > 1 ? 2 : 1);
+	}
+}
+
+/* ---- The reader ---- */
+
+/* The reader is where the last bool has left it. */
+#define VP8_AT(b, bits, size) (said_bools.at == (b)->at && said_bools.value == (bits) && said_bools.range == (size))
+#define VP8_BOOLS(b) VP8_AT(b, (b)->value, (b)->range)
+/* The reader doesn't refuse a file that the definition can read: as long as that never had to stop,
+ * `missing` is as it was at first. `first` is before() or entered(). */
+#define VP8_ACCEPTS(b, first) (said_bools.missing || (!first(said_bools.missing) && (b)->missing == first((b)->missing)))
+
+static void
+vp8_says_before(const Bools *b, int chance)
+{
+	__CPROVER_assert(said.status == VP8_RUNNING && VP8_BOOLS(b), "nothing else has read bits");
+	__CPROVER_assert(vp8_says_chance(chance), "this bool has another probability");
+	said_bools.missing |= NOTHING_LEFT(b->at, b->value, b->end);
+}
+
+static void
+vp8_says_after(const Bools *b, int one)
+{
+	said_bools.at = b->at;
+	said_bools.value = b->value;
+	said_bools.range = b->range;
+	vp8_says(one);
+}
+
+/* More bits come behind those that are there. */
+static void
+vp8_says_filling(const Bools *b)
+{
+	__CPROVER_assert(said_bools.at == b->at && said_bools.value == b->value, "nothing else has read bits");
+}
+
+static void
+vp8_says_filled(const Bools *b)
+{
+	said_bools.at = b->at;
+	said_bools.value = b->value;
+}
+
+static void
+vp8_says_tables(void)
+{
+	said_tables.row = said_tables.chance = 0;
+}
+
+static void
+vp8_says_row(int band, int context)
+{
+	said_tables.band = band;
+	said_tables.context = context;
+}
+
+/* ---- Macroblocks ---- */
+
+/* The lowest bit of a block, and of the four blocks in a column of brightness */
+#define VP8_BIT(block) (1ull << 2 * (block))
+#define VP8_COLUMN(first) (VP8_BIT(first) | VP8_BIT((first) + 4) | VP8_BIT((first) + 8) | VP8_BIT((first) + 12))
+/* These have a neighbour above in the same macroblock, 4 or 2 blocks before, */
+#define VP8_LOWER (VP8_COLUMN(5) | VP8_COLUMN(6) | VP8_COLUMN(7) | VP8_COLUMN(8)) & ~(VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(19) | VP8_BIT(20))
+#define VP8_LOWER_COLORS (VP8_BIT(19) | VP8_BIT(20) | VP8_BIT(23) | VP8_BIT(24))
+/* and these have one on the left, which is the block before. */
+#define VP8_RIGHT (VP8_COLUMN(2) | VP8_COLUMN(3) | VP8_COLUMN(4) | VP8_BIT(18) | VP8_BIT(20) | VP8_BIT(22) | VP8_BIT(24))
+#define VP8_ONES 0x1555555555555ull
+#define VP8_FULL ((said_blocks.found | said_blocks.found >> 1) & VP8_ONES)
+#define VP8_CONTEXTS (said_blocks.outside + (VP8_FULL << 8 & (VP8_LOWER)) + (VP8_FULL << 4 & VP8_LOWER_COLORS) + (VP8_FULL << 2 & VP8_RIGHT))
+
+static void
+vp8_says_blocks(int large, Found outside)
+{
+	said_blocks.large = large;
+	said_blocks.next = !large;
+	said_blocks.outside = outside;
+	said_blocks.found = 0;
+	said_blocks.level = said_blocks.wrong = 0;
+}
+
+static void
+vp8_says_block(int i)
+{
+	__CPROVER_assert(i == said_blocks.next, "no block is missing");
+	const int kind = i == 0 ? SECOND : i >= 17 ? COLOR : said_blocks.large ? WITHOUT_FIRST : COMPLETE;
+	vp8_says_begin(kind, kind == WITHOUT_FIRST, VP8_CONTEXTS >> 2 * i & 3);
+	said.watched = i == any_block;
+}
+
+/* What is known about a block that began at place `first` */
+#define VP8_KEPT(first) (said.place == (first) ? EMPTY : said.place == 1 ? ONE : MANY)
+/* The first level of a block can come from another block. */
+#define VP8_HAS_PLACE(kind) (any_place >= 0 && any_place < 16 && (any_place > 0 || (kind) != WITHOUT_FIRST))
+#define VP8_LEVELS(levels) (!said.watched || !VP8_HAS_PLACE(said.kind) || (levels)[any_place] == said.found)
+
+/* The reader has these levels. */
+static void
+vp8_says_block_end(int i, const int16_t levels[16])
+{
+	__CPROVER_assert(said.status != VP8_RUNNING, "the block has ended");
+	__CPROVER_assert(VP8_LEVELS(levels), "a level is another one");
+	said_blocks.found |= (Found) VP8_KEPT(said.kind == WITHOUT_FIRST) << 2 * i;
+	said_blocks.next = i + 1;
+	said_blocks.wrong |= said.status == VP8_WRONG;
+	if (i == any_block)
+		said_blocks.level = said.found;
+}
+
+#define VP8_BLOCK_HAS_PLACE (any_block >= 0 && any_block < BLOCKS && VP8_HAS_PLACE(said_blocks.large && any_block > 0 && any_block < 17 ? WITHOUT_FIRST : COMPLETE))
+/* The blocks before the next one still have the levels that were read, */
+#define VP8_KEPT_LEVELS(levels) (!VP8_BLOCK_HAS_PLACE || any_block >= said_blocks.next || (levels)[any_block][any_place] == said_blocks.level)
+/* and the others have none. */
+#define VP8_EMPTY(levels, i, large) (any_block < (i) || any_block >= BLOCKS || any_place < 0 || any_place > 15 || \
+	((large) && any_place == 0 && any_block > 0 && any_block < 17) || (levels)[any_block][any_place] == 0)
+
+static void
+vp8_says_second(const int16_t levels[16])
+{
+	__CPROVER_assert(any_block != 0 || !VP8_BLOCK_HAS_PLACE || levels[any_place] == said_blocks.level, "a level is another one");
+}
+
+/* ---- For promises ---- */
+
+/* What vp8_says() changes */
+#define VP8_SAID said.status, said.question, said.place, said.context, said.after_zero, said.found, said_size, said_bools
+#define VP8_SAID_BLOCKS VP8_SAID, said.kind, said.watched, said_blocks
+#define VP8_START (said.kind == WITHOUT_FIRST)
+/* Levels are 0 until they are read. */
+#define VP8_UNREAD (any_place < 0 || any_place > 15 || said.found == 0 || vp8_says_order[any_place] < said.place)
+#define VP8_NUMBERS (VP8_UNREAD && said.kind >= 0 && said.kind < KINDS && said.context >= 0 && said.context <= 2 && said.after_zero >= 0 && said.after_zero <= 1)
+/* A block has another bool, */
+#define VP8_READING (VP8_NUMBERS && said.status == VP8_RUNNING && said.place >= VP8_START && said.place < 16)
+/* which is the first one of a level, */
+#define VP8_ASKS (VP8_READING && said.question == (said.after_zero ? SAYS_LEVEL : SAYS_MORE) && \
+	(said.place == VP8_START ? !said.after_zero : said.after_zero == !said.context))
+/* or of the block. */
+#define VP8_BEGINS (VP8_ASKS && said.place == VP8_START)
+/* A level was the last thing that was read. Its sign has made the range even. */
+#define VP8_AFTER_LEVEL (VP8_NUMBERS && said.place > VP8_START && said.place <= 16 && said.after_zero == !said.context && \
+	said.status == (said.place < 16 ? VP8_RUNNING : said.context ? VP8_COMPLETE : VP8_WRONG) && \
+	(said.place == 16 || said.question == (said.context ? SAYS_MORE : SAYS_LEVEL)) && \
+	said_bools.range >= 128 && said_bools.range <= 255 && (!said.context || said_bools.range % 2 == 0))
+#define VP8_ENDED (VP8_UNREAD && (said.status == VP8_COMPLETE || said.status == VP8_WRONG) && said.place >= VP8_START && said.place <= 16)
+#define VP8_PLACE(place) VP8_PAIRED(vp8_says_zigzag[place])
+
+/* A mark behind the bits is there, or there is no more data that it could be needed for. */
+#define VP8_LOADED(b, bits) ((bits) != 0 || (b)->end - (b)->at < 4)
+/* The reader can go on with or without the tables, and doesn't refuse what the definition can read. */
+#define VP8_GOES_ON(b, first) (VP8_LOADED(b, (b)->value) && VP8_ACCEPTS(b, first))
+/* At the end of a block, the lowest value for more levels is also the size of the interval below it. */
+#define VP8_BEHIND_END(t) ((t)->end >> 24 && !((t)->end & 0xff0000) && said_bools.range == ((t)->end >> 24) << __builtin_clz((t)->end) && \
+	said_bools.value == (t)->value << __builtin_clz((t)->end))
+
+/* The probabilities are right: those of all kinds, of one, */
+#define VP8_ALL_CHANCES(p) (any_chance < 0 || any_chance >= KINDS * 512 || ((const uint8_t *) (p))[any_chance] == any_probability)
+#define VP8_CHANCES(p, kind) (any_chance < (kind) * 512 || any_chance >= ((kind) + 1) * 512 || ((const uint8_t *) (p))[any_chance - (kind) * 512] == any_probability)
+/* and the first n for a band and a context */
+#define VP8_SOME_CHANCES(p, band, context, n) (any_chance < 0 || any_chance / 16 != VP8_CHANCE(said.kind, band, context, 0) / 16 || \
+	any_chance % 16 >= (n) || (p)[any_chance % 16] == any_probability)
+#define VP8_ROW_CHANCES(p, n) VP8_SOME_CHANCES(p, vp8_says_bands[said.place], said.context, n)
+#define VP8_BAND_CHANCES(p, context, n) VP8_SOME_CHANCES(p, said_tables.band, context, n)
+
+/* ---- Tables ---- */
+
+/* Where the rows for a range begin, in the table for larger levels, or in the one for the first
+ * place of a block or all others. Behind a level that isn't 0, only even ranges have a row. */
+#define VP8_LARGE_AT(band, context, range) (offsetof(Tables, large) + (384 * (band) + 128 * (context) + (range) - 128) * 16)
+#define VP8_FIRST_AT(context, range) (offsetof(Tables, first) + (128 * (context) + (range) - 128) * 16)
+#define VP8_NEXT_AT(band, context, range) (offsetof(Tables, next) + ((band) - 1) / 2 * 8192 + ((band) - 1) % 2 * 16 + VP8_NEXT(range, context))
+
+/* Eight rows have become right, which are so many bytes apart. All others stay. */
+#define VP8_MAKES(to, distance) (said_tables.row == (VP8_HAS_BYTE(said.kind) && VP8_BYTE(said.kind) >= __CPROVER_POINTER_OFFSET(to) && \
+	VP8_BYTE(said.kind) - __CPROVER_POINTER_OFFSET(to) < 8 * (distance) && \
+	(VP8_BYTE(said.kind) - __CPROVER_POINTER_OFFSET(to)) % (distance) < 16 ? 1 : before(said_tables.row)))
+/* What has been made so far */
+#define VP8_MADE(band, context, range) (said_tables.chance && (!VP8_BEFORE_ROW(said.kind, band, context, range) || said_tables.row))
+/* These are the right places for the rows of eight ranges. */
+#define EIGHT(F, ...) (F(0, __VA_ARGS__) && F(1, __VA_ARGS__) && F(2, __VA_ARGS__) && F(3, __VA_ARGS__) && F(4, __VA_ARGS__) && F(5, __VA_ARGS__) && \
+	F(6, __VA_ARGS__) && F(7, __VA_ARGS__))
+#define VP8_FIRST_PLACE(i, to, ranges, context) (__CPROVER_POINTER_OFFSET(to) + 16 * i == VP8_FIRST_AT(context, wasm_u16x8_extract_lane(ranges, i)))
+#define VP8_NEXT_PLACE(i, to, ranges, context) (__CPROVER_POINTER_OFFSET(to) + 32 * i == VP8_NEXT_AT(said_tables.band, context, wasm_u16x8_extract_lane(ranges, i)))
+#define VP8_LARGE_PLACE(i, to, ranges, context) (__CPROVER_POINTER_OFFSET(to) + 16 * i == VP8_LARGE_AT(said_tables.band, context, wasm_u16x8_extract_lane(ranges, i)))
+
+/* The row for this range in the second table. The first one has 128 ranges for each context. */
+#define VP8_NEXT(range, context) ((uint32_t) ((context) ? 64 * (context) + (range) / 2 : (range) - 128) * 32)
+#define VP8_ROW (said.place == VP8_START ? (said_bools.range - 128 + 128 * said.context) * 16 : VP8_NEXT(said_bools.range, said.context))
+#define VP8_FROM(place) ((place) == VP8_START ? offsetof(Tables, first) : \
+	offsetof(Tables, next[(vp8_says_bands[place] - 1) / 2]) + (vp8_says_bands[place] - 1) % 2 * sizeof(Small))
+/* Where the byte is in the tables for this kind */
+#define VP8_BYTE(kind) (any_byte + (any_large ? VP8_LARGE_AT(any_band, any_context, 128 + any_range) : \
+	any_band == ((kind) == WITHOUT_FIRST) ? VP8_FIRST_AT(any_context, 128 + any_range) : \
+	VP8_NEXT_AT(any_band, any_context, any_context ? 128 + 2 * any_range : 128 + any_range)))
+#define VP8_HAS_BYTE(kind) (any_band >= ((kind) == WITHOUT_FIRST) && any_band <= 7 && any_context >= 0 && any_context <= 2 && any_range >= 0 && \
+	any_range < (!any_large && any_context && any_band > ((kind) == WITHOUT_FIRST) ? 64 : 128) && any_byte >= 0 && any_byte < 16)
+/* It is in front of this row. */
+#define VP8_BEFORE_ROW(kind, band, context, range) (VP8_HAS_BYTE(kind) && (any_band < (band) || \
+	(any_band == (band) && (any_context < (context) || (any_context == (context) && any_range < (range))))))
+#define VP8_TABLES(t, kind) __CPROVER_uninterpreted_vp8_right(t, kind)
+#define VP8_ALL_TABLES(all) (VP8_TABLES(&(all)[0], 0) && VP8_TABLES(&(all)[1], 1) && VP8_TABLES(&(all)[2], 2) && VP8_TABLES(&(all)[3], 3))
+
+/* ---- Between two blocks ---- */
+
+/* The blocks with a neighbour in the macroblock above, and those with one in the macroblock on the left */
+#define VP8_HIGHEST (VP8_BIT(0) | VP8_BIT(1) | VP8_BIT(2) | VP8_BIT(3) | VP8_BIT(4) | VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(21) | VP8_BIT(22))
+#define VP8_FIRST (VP8_BIT(0) | VP8_COLUMN(1) | VP8_BIT(17) | VP8_BIT(19) | VP8_BIT(21) | VP8_BIT(23))
+/* So many neighbours in other macroblocks are possible: up to 2 for blocks with both, and up to 1 for the others. */
+#define VP8_OUTSIDE(contexts) (!((contexts) & ~(3 * (VP8_HIGHEST & VP8_FIRST) | VP8_HIGHEST | VP8_FIRST)) && \
+	!((contexts) & (contexts) >> 1 & VP8_HIGHEST & VP8_FIRST))
+/* The contexts of all other blocks, from bit 11 on, are in front of what is known about the blocks
+ * before. Contexts that have been used are below them. */
+#define VP8_STATE(state) (said_blocks.next >= !said_blocks.large && said_blocks.next <= BLOCKS && !(said_blocks.found >> 2 * said_blocks.next) && \
+	(said_blocks.large || !(said_blocks.found & 3)) && \
+	((state) & ~2047ull) == (VP8_CONTEXTS >> 2 * said_blocks.next) * 2048 + (said_blocks.next ? said_blocks.found << (64 - 2 * said_blocks.next) : 0))
+#define VP8_ROW_IS(row) (said_bools.range >= 128 && said_bools.range <= 255 && (row) == (said_bools.range - 128) * 16)
+/* A level of brightness that second_transform() doesn't change */
+#define VP8_OTHERS(blocks) (blocks)[(any_block - 1) & 15][any_place & 15 ? any_place & 15 : 1]
+
+/* ---- Macroblocks behind each other ---- */
+
+/* This is `next` of ../Spec/Vp8LevelRows.lean: which blocks have levels in the last macroblock of
+ * any_column, and in the last one of this row. Only the lower bit of each block is used. */
+static struct {
+	int x, y;                    /* the next macroblock */
+	Found above, left;
+	Found outside;               /* what the reader takes from both sides */
+} said_rows;
+/* The partition any_part between two of its rows */
+static struct {
+	uint32_t at, range, end;     /* The end never changes. */
+	uint64_t value;
+} said_part;
+
+/* What a macroblock with these blocks adds to the contexts of the one below, and of the one on the right */
+#define VP8_ABOVE(full) (((full) & 1) + ((full) >> 24 & 0x154) + ((full) >> 4 & (VP8_BIT(17) | VP8_BIT(18) | VP8_BIT(21) | VP8_BIT(22))))
+#define VP8_LEFT(full) (((full) & 1) + ((full) >> 6 & VP8_COLUMN(1)) + ((full) >> 2 & (VP8_BIT(17) | VP8_BIT(19) | VP8_BIT(21) | VP8_BIT(23))))
+/* Without a block for the first levels, the last one still counts. */
+#define VP8_KEEP(large, before, full) ((large) ? (full) : ((before) & 1) | ((full) & ~1ull))
+
+/* The contexts for a macroblock between these two */
+static uint64_t
+vp8_says_sides(Found above, Found left)
+{
+	return VP8_ABOVE(above) + VP8_LEFT(left);
+}
+
+static void
+vp8_says_macroblock(int x, int skipped, int large, uint64_t above, uint64_t left)
+{
+	__CPROVER_assert(x == said_rows.x, "no macroblock is missing");
+	__CPROVER_assert(x != any_column || above == VP8_ABOVE(said_rows.above), "this comes from the macroblock above");
+	__CPROVER_assert(left == VP8_LEFT(said_rows.left), "this comes from the macroblock on the left");
+	__CPROVER_assert(x != any_column || above + left == vp8_says_sides(said_rows.above, said_rows.left), "these are the contexts");
+#ifdef CBMC
+	/* The promises about any_column are true for each column, and so for this one. Here, it's enough which
+	 * bits can be set. */
+	__CPROVER_assume(!(above & ~VP8_HIGHEST));
+#endif
+	said_rows.outside = above + left;
+	if (skipped) {
+		vp8_says_blocks(large, said_rows.outside);
+		said_blocks.next = BLOCKS;
+	}
+}
+
+static void
+vp8_says_macroblock_end(int x, int large)
+{
+	__CPROVER_assert(said_blocks.next == BLOCKS && said_blocks.large == large, "all blocks are there");
+	__CPROVER_assert(said_blocks.outside == said_rows.outside, "the contexts are those from both sides");
+	if (x == any_column)
+		said_rows.above = VP8_KEEP(large, said_rows.above, VP8_FULL);
+	said_rows.left = VP8_KEEP(large, said_rows.left, VP8_FULL);
+	said_rows.x++;
+}
+
+/* The reader begins with a macroblock. The definition could go on until here. */
+#define VP8_AT_START (said_bools.at == said_start.at && said_bools.value == said_start.value && said_bools.range == said_start.range)
+static void
+vp8_says_begins(const Bools *b)
+{
+	__CPROVER_assert(VP8_BOOLS(b), "nothing else has read bits");
+	said_start.at = said_bools.at;
+	said_start.value = said_bools.value;
+	said_start.range = said_bools.range;
+	said_bools.missing = 0;
+}
+
+/* It goes back there. */
+static void
+vp8_says_again(const Bools *b)
+{
+	said_bools.at = said_start.at;
+	said_bools.value = said_start.value;
+	said_bools.range = said_start.range;
+	said_bools.missing = 0;
+	__CPROVER_assert(VP8_BOOLS(b), "the macroblock is read again from its start");
+}
+
+/* The partitions take turns. */
+static void
+vp8_says_new_row(const Bools *b, int part, int parts)
+{
+	__CPROVER_assert(part == said_rows.y % parts, "the row is in this partition");
+	__CPROVER_assert(part != any_part || (b->at == said_part.at && b->value == said_part.value && b->range == said_part.range && b->end == said_part.end), "it goes on where it was, up to the same end");
+	said_rows.x = 0;
+	said_rows.left = 0;
+	said_bools.at = b->at;
+	said_bools.value = b->value;
+	said_bools.range = b->range;
+	said_bools.missing = 0;
+}
+
+static void
+vp8_says_row_end(const Bools *b, int part)
+{
+	if (part == any_part) {
+		said_part.at = b->at;
+		said_part.value = b->value;
+		said_part.range = b->range;
+	}
+	said_rows.y++;
+}
+
+/* The picture begins: there is nothing above its first row, and all partitions are where they start. */
+static void
+vp8_says_opened(const Bools *parts, int last_part)
+{
+	said_rows.x = said_rows.y = 0;
+	said_rows.above = said_rows.left = said_rows.outside = 0;
+	if (any_part >= 0 && any_part <= last_part) {
+		const Bools *b = &parts[any_part];
+		said_part.at = b->at;
+		said_part.range = b->range;
+		said_part.end = b->end;
+		said_part.value = b->value;
+	}
+}
+
+/* In promises: nothing is left in the changes of the macroblock before. */
+#define VP8_IN(first, end) (any_block >= (first) && any_block < (end) && any_place >= 0 && any_place < 16)
+#define VP8_IN_SECOND(c) (c)->second[0][any_place & 15]
+#define VP8_IN_Y(c) (c)->y[(any_block - 1) & 15][any_place & 15]
+#define VP8_IN_COLOR(c) (c)->color[(any_block - 17) & 7][any_place & 15]
+/* The first number of a block of brightness can come from the block of first levels. If it isn't 0, all others change. So the
+ * proofs look at it, too. */
+#define VP8_FIRST_OF_Y(c) (c)->y[(any_block - 1) & 15][0]
+#define VP8_NO_CHANGE(c) ((!VP8_IN(1, 17) || VP8_FIRST_OF_Y(c) == 0) && (!VP8_IN(0, 1) || VP8_IN_SECOND(c) == 0) && (!VP8_IN(1, 17) || VP8_IN_Y(c) == 0) && (!VP8_IN(17, BLOCKS) || VP8_IN_COLOR(c) == 0))
+/* The same for levels in a loop. In a promise, CBMC would not follow this index behind the first member of Changes. */
+#define VP8_NO_LEVEL(levels) ((!VP8_IN(0, BLOCKS) || (levels)[any_block][any_place] == 0) && (!VP8_IN(1, 17) || (levels)[any_block][0] == 0))
+/* The followed block has none, or it is one of these blocks, or in one of these parts of a macroblock. */
+#define VP8_CHANGED_BLOCKS(none, found, spread) ((none) || ((found) >> 2 * any_block & 3) || \
+	(VP8_IN(1, 17) && ((spread) >> 2 * (any_block - 1) & 3)))
+#define VP8_CHANGED_PARTS(none, parts) ((none) || (VP8_IN(1, 17) && ((parts) & 1)) || (VP8_IN(17, BLOCKS) && ((parts) & 2)))
+/* The blocks that have levels above and on the left */
+#define VP8_HAS_COLUMN(d) (any_column >= 0 && any_column < (d)->across)
+#define VP8_FULL_ABOVE(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0].full
+#define VP8_SIDES(d) ((!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)) && (d)->left.full == VP8_LEFT(said_rows.left))
+/* The reader has the right probabilities. */
+#define VP8_RIGHT_CHANCES(d) (VP8_ALL_CHANCES((d)->chances) && ((d)->tables == NULL || VP8_ALL_TABLES((d)->tables)))
+/* A partition where the next macroblock can begin */
+#define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && !(b)->missing)
+/* All between two rows: the probabilities, the changes, which row is next, the blocks above it, and the partitions */
+#define VP8_KNOWN_NUMBERS(d) (VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&(d)->changes))
+#define VP8_KNOWN_ROW(d) (said_rows.y == (d)->next && (!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)))
+#define VP8_KNOWN_PARTS(d) (((d)->last_part & ((d)->last_part + 1)) == 0 && every(part, 8, part > (d)->last_part || VP8_CAN_BEGIN(&(d)->parts[part])) && \
+	(any_part < 0 || any_part > (d)->last_part || ((d)->parts[any_part].at == said_part.at && (d)->parts[any_part].value == said_part.value && \
+		(d)->parts[any_part].range == said_part.range && (d)->parts[any_part].end == said_part.end)))
+#define VP8_SAID_ROWS VP8_SAID_BLOCKS, said_rows, said_start
+/* What vp8_open() says at its end, and promises for the first row */
+#define VP8_OPEN_LEVELS(d) vp8_says_opened((d)->parts, (d)->last_part)
+#define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part) \
+	gives(returned || VP8_KNOWN_NUMBERS(d)) gives(returned || VP8_KNOWN_ROW(d)) gives(returned || VP8_KNOWN_PARTS(d))
+
+/* All tables are there. */
+static void
+vp8_says_tables_end(const Tables *t)
+{
+#ifdef CBMC
+	__CPROVER_assert(VP8_MADE(8, 0, 0), "a row is missing");
+	/* That is true for any byte, and this is what the word means. */
+	__CPROVER_assume(VP8_TABLES(t, said.kind));
+#endif
+	(void) t;
+}
