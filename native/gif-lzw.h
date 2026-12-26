@@ -68,12 +68,11 @@ PROMISE(
 #else
 #define lzw_says() ((void) 0)
 #define lzw_says_other(clear) ((void) 0)
-#define lzw_says_begin(bits, count) ((void) 0)
+#define lzw_says_begin(bits, count, data, file, at) ((void) 0)
 #define lzw_says_color(c) ((void) 0)
-#define lzw_says_data(at) ((void) 0)
-#define lzw_says_block(data, file) ((void) 0)
+#define lzw_says_block(data) ((void) 0)
 #define lzw_says_gone(n) ((void) 0)
-#define lzw_says_end(data, file) ((void) 0)
+#define lzw_says_end(data) ((void) 0)
 #endif
 /* What the functions here change, with the variables of the proofs */
 #define LZW_VARIABLES whole(lzw_table), whole(lzw_flat), whole(&said), whole(said_start), whole(said_length)
@@ -167,12 +166,12 @@ PROMISE(
 		if (n > (unsigned) (file - p))
 			n = file - p;
 		lzw_add(data, file, p, size, n);
-		lzw_says_block(data, file);
+		lzw_says_block(data);
 		size += n;
 		p += n;
 	}
 	*at = p;
-	lzw_says_end(data, file);
+	lzw_says_end(data);
 	memset(lzw_flat + size, 0, 16);
 	return size;
 }
@@ -203,9 +202,11 @@ PROMISE(
 #define LZW_BEGINS PROMISE( \
 	needs(object(z, sizeof(Lzw)) && bits >= 1 && bits <= LZW_INDEX && count >= 1 && count <= LZW_PIXELS) \
 	needs(object(out, LZW_FRONT + count + LZW_ROOM)) \
-	writes(*z, whole(lzw_table), whole(lzw_flat), whole(out), whole(&said), whole(said_start), whole(said_length)) \
+	needs(LZW_BEGAN(bits, count) && LZW_AT_START) \
+	writes(*z, whole(lzw_table), whole(lzw_flat), whole(out), whole(said_start), whole(said_length)) \
 	gives(LZW_STATE(z) && z->to == LZW_FRONT && z->end == LZW_FRONT + count && z->bit == 0 && z->size == 0) \
-	gives(LZW_BEGAN(bits, count) && LZW_SAME(z) && said.status == LZW_RUNNING && said.size == 0 && LZW_KNOWS_ALL && LZW_AHEAD(out) && LZW_OUTPUT(out)) \
+	gives(whichever(any_string, (int) said.clear, lzw_table[any_string] == LZW_ENTRY(any_string, 1)) && LZW_COLORS) \
+	gives(LZW_SAME(z) && LZW_KNOWS_ALL && LZW_AHEAD(out) && LZW_OUTPUT(out)) \
 )
 
 /* What the file can use, and the strings of the single colors. The other
@@ -216,7 +217,6 @@ LZW_BEGINS
 {
 	const unsigned clear = 1u << bits;
 	*z = (Lzw) { .clear = clear, .first = bits + 1, .n = clear + 1, .w = bits + 1, .to = LZW_FRONT, .end = LZW_FRONT + count };
-	lzw_says_begin(bits, count);
 	for (int c = 0; c < 256; c++)
 	LOOP(writes(c, whole(out)) keeps(c >= 0 && c <= 256 && (any_source < 0 || any_source >= c || out[any_source] == any_source)) lessens(256 - c))
 		out[c] = c;
@@ -226,7 +226,7 @@ LZW_BEGINS
 	LOOP(
 		writes(c, whole(lzw_table), whole(said_start), whole(said_length))
 		keeps(c <= clear && whichever(any_string, LZW_STRINGS, (uint32_t) lzw_table[any_string] <= 255 && lzw_table[any_string] >> 32 <= 1))
-		keeps(whichever(any_string, (int) c, lzw_table[any_string] == LZW_ENTRY(said_start[any_string], said_length[any_string]) && said_length[any_string] == 1))
+		keeps(whichever(any_string, (int) c, lzw_table[any_string] == LZW_ENTRY(any_string, 1) && said_start[any_string] == (uint32_t) any_string && said_length[any_string] == 1))
 		lessens(clear - c)
 	)
 	{
@@ -788,7 +788,7 @@ PROMISE(
 	needs(LZW_KNOWS_ALL && LZW_AHEAD(out) && LZW_OUTPUT(out) && LZW_BYTES && LZW_JOINED(data, file, *at))
 	needs(z->size == 0 || said.ended == (*at >= file || data[*at] == 0))
 	writes(*at, z->n, z->w, z->bit, z->size, z->to, whole(lzw_table), whole(lzw_flat), whole(out), LZW_SAID, LZW_SAID_BYTES)
-	gives(*at >= before(*at) && *at <= file && LZW_OUTPUT(out) && LZW_BYTES && LZW_FOUND(data, file))
+	gives(*at >= before(*at) && *at <= file && LZW_COLORS && LZW_OUTPUT(out) && LZW_BYTES && LZW_FOUND(data, file))
 	gives(any_byte < 0 || (uint32_t) any_byte >= before(said.size) || said.byte == before(said.byte))
 	gives(returned || (LZW_STATE(z) && LZW_SAME(z) && said.status == LZW_RUNNING && LZW_KNOWS_ALL && LZW_AHEAD(out) && LZW_JOINED(data, file, *at) && said.ended == (*at >= file || data[*at] == 0)))
 	gives(returned || 8ll * *at - 8ll * z->size + z->bit > 8ll * before(*at) - 8ll * before(z->size) + before(z->bit))
@@ -816,14 +816,15 @@ PROMISE(
 }
 
 /* What lzw_decode() promises, about lzw_says() for its arguments (proofs/memory/lzw.h):
- * the codes begin with bits + 1 bits, and they are in the bytes of the sub-blocks from
- * `at` on. Each pixel in front of said.to is a copy of its source. Those are all pixels,
+ * the codes begin with bits + 1 bits, and they are in the bytes of the sub-blocks of
+ * this file from `at` on. A code in front of the clear code is the color with its
+ * number. Each pixel in front of said.to is a copy of its source. Those are all pixels,
  * or the data is damaged and has no more. */
 #define LZW_DECODES PROMISE( \
 	needs(file >= 0 && file <= 1 << 30 && object(data, file) && at >= 0 && at <= file && bits >= 1 && bits <= LZW_INDEX) \
 	needs(count >= 1 && count <= LZW_PIXELS && object(out, LZW_FRONT + count + LZW_ROOM)) \
 	writes(whole(out), LZW_VARIABLES) \
-	gives(LZW_BEGAN(bits, count) && said.from == (uint32_t) at && LZW_FOUND(data, file) && LZW_OUTPUT(out)) \
+	gives(LZW_BEGAN(bits, count) && LZW_FILE(data, file) && said.from == (uint32_t) at && LZW_COLORS && LZW_FOUND(data, file) && LZW_OUTPUT(out)) \
 	gives(said.status == LZW_COMPLETE ? returned == (uint32_t) count && said.to >= said.end : \
 		said.status > LZW_COMPLETE && returned < (uint32_t) count && returned == said.to - LZW_FRONT) \
 )
@@ -836,8 +837,8 @@ lzw_decode(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, i
 LZW_DECODES
 {
 	Lzw z;
+	lzw_says_begin(bits, count, data, file, at);
 	lzw_begin(&z, out, bits, count);
-	lzw_says_data(at);
 	for (;;)
 	LOOP(
 		writes(at, z.n, z.w, z.bit, z.size, z.to, whole(lzw_table), whole(lzw_flat), whole(out), LZW_SAID, LZW_SAID_BYTES)
