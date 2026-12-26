@@ -44,5 +44,8 @@ runs:
         name: built
         path: build
     - if: ${{ inputs.built == 'true' }}
-      run: tar --zstd -xf build/built.tar.zst && rm build/built.tar.zst
+      run: |
+        tar --zstd -xf build/built.tar.zst
+        rm build/built.tar.zst
+        node scripts/assemble.mjs --check
       shell: bash
