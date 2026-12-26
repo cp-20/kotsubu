@@ -20,8 +20,9 @@ export function readTable(text, loops, never) {
     }
     // Check the entire compiled module before the first conversion. A test
     // that never visits a new loop cannot notice its missing bound by counting.
-    for (const name of loops) if (!bounds.has(name) && !never.has(name)) throw new Error("No bound for " + name);
-    for (const name of bounds.keys()) if (!loops.has(name)) throw new Error("Obsolete bound for " + name);
+    const missing = [...loops].filter(name => !bounds.has(name) && !never.has(name)), obsolete = [...bounds.keys()].filter(name => !loops.has(name));
+    if (missing.length || obsolete.length)
+        throw new Error([missing.length && "No bound for " + missing.join(", "), obsolete.length && "Obsolete bound for " + obsolete.join(", ")].filter(Boolean).join(". "));
     for (const [name, reason] of never) {
         if (!reason.trim()) throw new Error("Unexplained exception for " + name);
         if (!loops.has(name) || bounds.has(name)) throw new Error("Obsolete exception for " + name);
