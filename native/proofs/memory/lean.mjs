@@ -9,7 +9,8 @@
 // - A function gets a state and returns the next one, or a value if it changes nothing.
 // - A pointer to a structure stands for what is in it. Nothing may write there.
 // - A pointer to numbers is a function that gives the one at each place. Its address as a number is another one of `Any`.
-// - An array that the functions change is such a function, too.
+// - An array that the functions change is such a function, too. With memberArrays, so are
+//   arrays in structures. A structure with a function needn't have decidable equality.
 // - PRODUCT() is a multiplication, as in the proof of product() in ../../lines.h.
 // Assertions are left out: CBMC proves them. An operation that isn't in this file stops it.
 import { execFileSync } from "node:child_process";
@@ -43,7 +44,7 @@ const operations = { shl: (a, b) => a << b, lshr: (a, b) => a >> b, "+": (a, b) 
 const camel = name => name.replace(/_+(\w)/g, (_, c) => c.toUpperCase()).replace(/^(at|by|do|end|from|fun|if|in|let|then)$/, "«$1»"), title = name => camel(name).replace(/^./, c => c.toUpperCase());
 const indented = text => text.split("\n").map(l => "  " + l).join("\n");
 
-function translated({ source, target, space, what, functions }) {
+function translated({ source, target, space, what, functions, memberArrays = false }) {
     const symbols = Object.assign({}, ...source.split(" ").map(symbolsOf)), used = { State: new Map(), Any: new Map() }, tables = new Map(), constants = new Map(), records = new Map(), names = new Map(), done = new Map();
     const fail = (x, why) => { throw new Error(`${source}: ${why}: ${JSON.stringify(x).slice(0, 400)}`); };
     const follow = type => {
@@ -63,14 +64,18 @@ function translated({ source, target, space, what, functions }) {
         if (t.id === "pointer") return leanType(t.sub[0], name);
         if (t.id !== "struct") fail(t, "unknown type");
         const parts = members(t).map(([c]) => c);
-        const own = type.namedSub["#typedef"]?.id ?? title(name), text = `structure ${own} where\n` + parts.map(c => `  ${camel(c.namedSub.name.id)} : ${leanType(typeOf(c), names.has(tagOf(typeOf(c))) ? undefined : c.namedSub.name.id)}`).join("\n") + "\n  deriving Repr, DecidableEq, Inhabited";
+        const own = type.namedSub["#typedef"]?.id ?? title(name), text = `structure ${own} where\n` + parts.map(c => `  ${camel(c.namedSub.name.id)} : ${leanType(typeOf(c), names.has(tagOf(typeOf(c))) ? undefined : c.namedSub.name.id)}`).join("\n") +
+            (memberArrays ? "\n  deriving Inhabited" : "\n  deriving Repr, DecidableEq, Inhabited");
         if (records.has(own) && records.get(own) !== text) fail(t, "two structures with the same name");
         records.set(own, text);
         if (tag && !names.has(tag)) names.set(tag, own);
         return own;
     };
     /** The members of a structure that are in Lean, with their numbers in C */
-    const members = type => type.namedSub.components.sub.map((c, i) => [c, i]).filter(([c]) => !["pointer", "array"].includes(follow(typeOf(c)).id) && c.namedSub.name.id[0] !== "$");
+    const members = type => type.namedSub.components.sub.map((c, i) => [c, i]).filter(([c]) => {
+        const kind = follow(typeOf(c)).id;
+        return kind !== "pointer" && (memberArrays || kind !== "array") && c.namedSub.name.id[0] !== "$";
+    });
     const isMemory = type => follow(type).id === "pointer" && ["signedbv", "unsignedbv"].includes(follow(follow(type).sub[0]).id);
     /** Whether something other than an assertion looks at this parameter */
     const looks = (x, name) => !!x && typeof x === "object" && !(isEffect(x, "function_call") && /^__CPROVER_(assert|assume)$/.test(x.sub[0].namedSub?.identifier?.id)) &&
@@ -207,9 +212,11 @@ function translated({ source, target, space, what, functions }) {
         if (whole.id === "index") whole = whole.sub[0];
         for (; whole.id === "member"; whole = whole.sub[0]) path.unshift(camel(whole.namedSub.component_name.id));
         const first = whole.id === "symbol" ? variable(whole) : "";
-        if (!first.startsWith("s.") || place.id === "index" && path.length) return fail(place, "unknown place");
+        if (!first.startsWith("s.") || place.id === "index" && path.length && !memberArrays) return fail(place, "unknown place");
         const field = [first.slice(2), ...path].join(".");
-        return `let s := { s with ${field} := ${place.id === "index" ? `fun i => if i = ${natural(place.sub[1])} then ${text} else ${first} i` : text} }`;
+        // The index and the value can both use a C variable called i.
+        const next = place.id === "index" ? `fun «array index» => if «array index» = ${natural(place.sub[1])} then ${text} else s.${field} «array index»` : text;
+        return `let s := { s with ${field} := ${next} }`;
     };
 
     /** Effects come first, and then the rest of the expression sees the new values. */
