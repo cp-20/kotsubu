@@ -38,8 +38,8 @@ async function drawing(count, quality) {
 }
 for (const count of [1, 3]) for (const quality of [90, 99, 100]) await drawing(count, quality);
 
-// Transparency uses one of the 64 places. A pixel with alpha 1 still
-// needs its own place. A blank first frame cannot choose a palette.
+// Each frame has the smaller one of both ways, whatever the first one looks like. It can be blank, or have
+// a pixel with alpha 1, or so many colors that a table for them has no place for transparency.
 for (const colors of [0, 1, 63, 64]) for (const hidden of [false, true]) {
     const w = 24, h = 22;
     const frames = many(2, k => {
@@ -54,8 +54,9 @@ for (const colors of [0, 1, 63, 64]) for (const hidden of [false, true]) {
         }
         return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
     });
-    const { data } = await convert(pngFile({ w, h, frames, plays: 1 }), { quality: 90 });
-    assert.equal(webpFrames(Buffer.from(data), w, h)[1].lossy, colors === 0 || colors === 64);
+    const [some, exact] = await Promise.all([90, 100].map(async quality => webpFrames(Buffer.from((await convert(pngFile({ w, h, frames, plays: 1 }), { quality })).data), w, h)));
+    assert(exact.every(f => !f.lossy));
+    some.forEach((f, k) => assert(f.file.length <= exact[k].file.length, `${colors} colors, frame ${k}: ${f.file.length} bytes, but ${exact[k].file.length} without losses`));
 }
 
 // With more than 32 colors, runs of equal pixels can decide how to
@@ -108,6 +109,7 @@ function expected({ w, h, pixels }) {
 // entire squares there. A single change puts it just outside the rectangle.
 // A cut between stripes must not replace a neighbor with the color of the edge.
 const { some, one } = chance(9043);
+let mixed = 0;
 for (let trial = 0; trial < 16; trial++) {
     const w = 76 + some(7), h = 65 + some(7), quality = trial < 8 ? 89 : 95;
     const stripe = trial % 2 ? (trial & 4 ? 4 : 2) : 0;
@@ -137,18 +139,22 @@ for (let trial = 0; trial < 16; trial++) {
         const { data } = await convert(file, { quality });
         const [shown] = await bySharp([data]);
         assert.deepEqual([shown.w, shown.h, shown.screens.length], [w, h, frames.length]);
-        assert(webpFrames(Buffer.from(data), w, h)[0].lossy);
+        const kinds = webpFrames(Buffer.from(data), w, h).map(f => f.lossy);
+        assert(quality === 95 || kind !== "GIF" || kinds.every(Boolean));
+        mixed += kinds.includes(true) && kinds.includes(false);
         shown.screens.forEach((screen, k) => {
             let peak = 0, at;
             screen.forEach((v, i) => {
                 if (i % 4 === 3) return assert.equal(v, 255);
-                const error = Math.abs(v - want[k][i >> 2][i % 4]);
+                // A frame without losses has the colors of the source, which don't blur.
+                const error = Math.min(Math.abs(v - want[k][i >> 2][i % 4]), Math.abs(v - frames[k].pixels[i]));
                 if (error > peak) [peak, at] = [error, i];
             });
             assert(peak < (quality === 95 ? 14 : 26), `${kind} trial ${trial}, frame ${k}, byte ${at} is off by ${peak.toFixed(1)}`);
         });
     }
 }
+assert(mixed >= 8, `only ${mixed} files have both kinds of frames`);
 // Where a whole group is transparent, its neighbors lend it their colors.
 // On the third screen the same stripes must give it the same color again,
 // even if only some of the neighbors would be painted over the second.

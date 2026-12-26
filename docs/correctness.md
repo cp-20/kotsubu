@@ -61,7 +61,10 @@ times, and the color profile. For its pixels:
   difference to the new picture. The limits are parts of the step that belongs to
   the quality, and they are much tighter for the mean of a few pixels than for
   each one. It is always the new picture that counts, so small changes don't add
-  up.
+  up. A frame can also be stored without losses. The definition is about the
+  samples in the file. Programs smooth the colors of a frame only inside of it,
+  so there can be a small difference along its sides. The test `trails` checks
+  that no old colors stay around a change.
 
 Lean proves some consequences, which show that the definition means what it
 should. For a valid file up to the documented sizes, an error doesn't fulfil the

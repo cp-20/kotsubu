@@ -141,11 +141,17 @@ if (wants("less memory")) {
     heap.grow = () => { throw new RangeError("Memory limit"); };
     try {
         for (const [kind, from, format, quality] of [
-            ["pixels", "rgba", "jpeg", 90], ["jpeg", "jpeg", "webp", 75], ["pixelMovie", "rgba", "webp", 100],
+            ["pixels", "rgba", "jpeg", 90], ["jpeg", "jpeg", "webp", 75], ["pixelMovie", "rgba", "webp", 100], ["pixelMovie", "rgba", "webp", 80],
         ]) {
             const file = source(kind, 32, 24);
             count(kind + " with less memory", from, format, from === "rgba" ? 0 : file.length, false,
                 () => run(v, kind, file, 32, 24, { format, quality, careful: true }));
+        }
+        // Without the last picture, all bytes at the edges of a change have to be the same.
+        const frames = [{ x: 0, y: 0, w: 32, h: 24 }, { x: 8, y: 8, w: 16, h: 8, other: 1 }];
+        for (const [from, make] of Object.entries(flatMovie)) {
+            const file = make(32, 24, frames);
+            count("a small change with less memory", from, "webp", file.length, false, () => convert(v, file, from, { width: 0, height: 0, format: "webp", quality: 80, careful: true }), undefined, frames);
         }
     } finally {
         delete heap.grow;
@@ -273,6 +279,19 @@ if (kinds.length) {
     const second = first.map((x, i) => i % 4 < 3 && i < 4 * w * 32 && (i >> 2) % w < 32 ? 255 - x : x), raw = { raw: { width: w, height: 2 * h, channels: 4, pageHeight: h } };
     const data = await sharp(Buffer.concat([first, second]), raw).webp({ lossless: true, effort: 0 }).toBuffer();
     count("a frame with noise before a small one", "webp", "webp", data.length, false, () => convert(v, data, "webp", { ...still, quality: 97 }));
+}
+
+// Noise needs far fewer bytes with losses. The writer knows this before it stores a frame without them, however many frames there are.
+if (wants("a noisy movie")) {
+    const [w, h] = [64, 64], tried = async n => {
+        const pixels = chance(+seed).noise(4 * w * h * n).map((x, i) => i % 4 === 3 ? 255 : 96 + x % 64);
+        const data = await sharp(pixels, { raw: { width: w, height: h * n, channels: 4, pageHeight: h } }).webp({ lossless: true, effort: 0 }).toBuffer();
+        counted();
+        convert(v, data, "webp", { ...still, quality: 80 });
+        return [...counted()].reduce((sum, [loop, passes]) => loop.startsWith("vp8l-any.c") ? sum + passes : sum, 0);
+    };
+    const [few, all] = [await tried(20), await tried(100)];
+    if (all > few) complain(`a noisy movie: ${few} passes for 20 frames without losses, but ${all} for 100`);
 }
 
 // Kinds of data that only large files have, and some files with damage

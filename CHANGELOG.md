@@ -24,8 +24,6 @@
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64
   convert to a width of 360 pixels, instead of 44. Everything that was converted
   before still is.
-- In lossy animations with transparent pixels, a small change no longer stores
-  the whole picture again. Its rectangle is stored without losses instead.
 - Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
   take 13% less space, screenshots and photos 2%, and gray photos 26%. This takes
   0.2 to 0.5 ms longer.
@@ -38,6 +36,17 @@
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
   few bytes, at each quality and with any number of colors. Before, that needed
   at most 64 colors and quality 90, also if it took many more bytes.
+- Lossy animations store a frame without losses if it's smaller like that, which
+  is often so for drawings and texts, and they repaint less around a change. This
+  is for WebP and PNG sources, and from the quality 90 on for GIF files. With this
+  and the changes above, recordings of screens need 39 % fewer bytes than in 0.3.0
+  at the same quality by SSIMULACRA2, in the median of 30 at a width of 360 pixels.
+  Animated WebP files need 15 % fewer, PNG files 5 %, and emoji 3 %. At quality 90,
+  GIF recordings are 20 % smaller. They take 15 % longer in the median of 44, and
+  1 % longer in the sum.
+- In lossy animations, the rectangle of a frame now gets larger where its edges
+  would cut colors, but only as far as needed. Before, such a frame stored the
+  whole picture.
 
 ### Faster
 

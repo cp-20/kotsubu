@@ -290,7 +290,11 @@ def shownClaims (s : Slack) : (now shown : List Reduced) → (last : Reduced) �
     A lossy result may still store a picture without losses, because this often takes fewer
     bytes for drawings. If the writer has made both files of a still picture, it takes the
     lossless one if that is at most 1.05 times as large as the other one. If only planes were
-    reduced, a picture without losses has their colors. -/
+    reduced, a picture without losses has their colors.
+
+    This is about the samples in the file. A color belongs to 2 × 2 pixels, and most programs
+    smooth it, but only within a frame. So along its sides, they mix a pixel with a quarter
+    less of the color behind the side than in a frame that goes on there. -/
 def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let place := s.place
   let want := now.cut place

@@ -8,6 +8,7 @@
 // prove.mjs fails if a way without a proof isn't here, and also if a function doesn't have one that is here for it. No
 // proof depends on this file, so a new reason doesn't repeat any.
 const PIXEL = "A row has at least one pixel, and a pixel at least one byte.";
+const PART = "A part of the canvas has at least one row and 16 columns.";
 const SPAN = "The outer loop still has pixels. The inner loop ends at the next 16 pixels or the row end, both ahead of its start.";
 const PAIRS = "This is the number of pairs minus one. The loop for a variable number of pairs always has at least four.";
 const WEIGHT = "At least one source pixel is below a new one.";
@@ -25,6 +26,9 @@ export const NEVER = [
     ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
     ["paeth_rows average_rows chained_row direct_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
     ["direct_row", "false: (i32.lt_s (local.get *) (local.get *))", SPAN],
+    ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
+    ["mark_update", "true: (i32.le_s (local.get *) (i32.const 0))", "A canvas has at least one word of marks in each row."],
+    ["copy_changed", "false: (i32.gt_s (local.tee * (i32.shr_s (local.tee * (i32.load offset=8 *", PART],
     ["chained_row", "true: (i32.le_s (local.get *) (local.get *))", SPAN],
     ["paeth_rows average_rows", "true: (i32.le_s (local.tee * (block * (result i32) *) (local.get *))", SPAN],
     ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],

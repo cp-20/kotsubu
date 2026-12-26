@@ -927,7 +927,11 @@ shrink.c
     halve_canvas_row copy 2: 65536
     mark_update 1: 0.5 result + 65536
     mark_update 2: 0.5 result + 65536
-    mark_update copy: 1 result + 65536
+    mark_update copy 1: 65536
+    mark_update copy 2: 65536
+    mark_update copy 3: 65536
+    mark_update copy 4: 0.25 result + 65536
+    mark_update copy 5: 65536
     put_last copy 1: 65536
     put_last copy 2: 65536
     put_last copy 3: 65536
@@ -935,6 +939,7 @@ shrink.c
     shrink_new copy 2: 65536
     shrink_update: 0.25 result + 65536
     shrink_update copy: 8192 frames + 65536
+    spread_tints: 1 result + 65536
     sum_canvas_rows: 0.25 result + 65536
     update_rest 1: 8 result + 65536
     update_rest 2: 1 result + 65536
@@ -1677,12 +1682,17 @@ webp.c
     copy_alpha 3: 4 result + 65536
     copy_area: 65536
     copy_area copy: 1 result + 65536
+    copy_changed 1: 1 result + 65536
+    copy_changed 2: 1 result + 65536
+    copy_changed copy: 4 result + 65536
     copy_rect: 0.125 result + 65536
     copy_rect copy: 1 result + 65536
     cuts_color 1: 65536
     cuts_color 2: 0.03125 result + 65536
-    edge_change: 0.25 result + 65536
-    edge_change copy: 0.0625 result + 65536
+    edge_change 1: 8192 frames + 65536
+    edge_change 2: 0.125 result + 65536
+    edge_change copy 1: 0.0625 result + 65536
+    edge_change copy 2: 4096 frames + 65536
     find_recent: 65536
     find_visible 1: 65536
     find_visible 2: 0.125 result + 65536
@@ -1707,6 +1717,9 @@ webp.c
     same_area: 65536
     same_area copy: 65536
     same_copy copy: 65536
+    same_tint 1: 512 frames + 65536
+    same_tint 2: 0.25 result + 65536
+    uncut: 8192 frames + 65536
     visible_area: 65536
     write_copy copy: 65536
 zlib-reader.c
