@@ -1,7 +1,7 @@
 // What a proof depends on, and what not. node --test runs this.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -252,6 +252,17 @@ test("the parts of a proof share its checks, even if there are more parts than c
     const all = checks("no-tables", 1);
     assert.ok(all > 9);
     assert.deepEqual([checks("parts 4", 4), checks("z3", 1), checks("z3; parts 2", 2), checks("z3; parts 9", 9)], [all, all, all, all]);
+});
+
+test("z3 gets a question again if it doesn't answer", cbmc, t => {
+    const prove = tree(t, next("z3")), path = process.env.PATH, real = spawnSync("sh", ["-c", "command -v z3"], { encoding: "utf8" }).stdout.trim(), first = join(prove.root, "first");
+    // The first question to this z3 never has an answer.
+    writeFileSync(join(prove.root, "z3"), `#!/bin/sh\n[ "$1" = --version ] || ! mkdir "${first}" 2> /dev/null || exec sleep 600\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${prove.root}:${path}`;
+    t.after(() => { process.env.PATH = path; });
+    const { status, stdout } = prove("next", "", "", "--limit", "60", "--patience", "1");
+    assert.equal(status, 0, stdout);
+    assert.ok(existsSync(first));
 });
 
 test("a result of an earlier run doesn't count if a part has other checks now", cbmc, t => {

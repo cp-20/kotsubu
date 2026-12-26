@@ -13,10 +13,11 @@
 //                               how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
 //
 // --jobs N at the same time, --limit SECONDS (1800) and --memory GB for each proof (all that the
-// computer has, except for 2 GB), --again for what is proven already, --lines N (30) of what is
-// wrong. --also FOLDER (can be repeated) takes over what is proven in the build/native/memory of
-// another checkout, if it is still the same. planted.mjs uses --results FOLDER, which gets all new
-// results, even of what is wrong, so that they don't replace those of the right code.
+// computer has, except for 2 GB), --patience SECONDS (60) until z3 gets the same question in another
+// way, --again for what is proven already, --lines N (30) of what is wrong. --also FOLDER (can be
+// repeated) takes over what is proven in the build/native/memory of another checkout, if it is still
+// the same. planted.mjs uses --results FOLDER, which gets all new results, even of what is wrong, so
+// that they don't replace those of the right code.
 //
 // Each result comes with the seconds that it took, and with the memory if that was 1 GB or more. If
 // a proof needs almost as much as CI has, chance decides there. So the last line names those.
@@ -140,7 +141,7 @@ const views = new Map();
 const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
     file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, slow: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
     again: { type: "boolean" }, also: { type: "string", multiple: true, default: [] }, jobs: { type: "string", default: String(availableParallelism()) }, limit: { type: "string", default: "1800" },
-    memory: { type: "string" }, lines: { type: "string", default: "30" }, results: { type: "string" },
+    memory: { type: "string" }, patience: { type: "string", default: "60" }, lines: { type: "string", default: "30" }, results: { type: "string" },
 } });
 
 // The solver is 10% faster with large pages of memory.
@@ -164,21 +165,25 @@ function peakOf(pid) {
 }
 
 /** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors, and
- *  `peak` is how many GB it needed, if they are limited. */
-function run(command, { folder, limit, memory } = {}) {
+ *  `peak` is how many GB it needed, if they are limited. `patience` is the limit for z3 alone, from the line on that CBMC prints before it starts z3. */
+function run(command, { folder, limit, memory, patience = Infinity } = {}) {
     if (memory) command = ["prlimit", `--as=${Math.floor(memory * 2 ** 30)}`, ...command];
     return new Promise((done, fail) => {
         const child = spawn(command[0], command.slice(1), { cwd: folder, env, detached: true, stdio: ["ignore", "pipe", "pipe"] }), out = [], errors = [];
         let late = false, peak = 0;
         running.add(child);
         const look = memory && setInterval(() => { peak = Math.max(peak, peakOf(child.pid)); }, 500);
-        const timer = limit && setTimeout(() => { late = true; stop(child); }, limit * 1000);
-        child.stdout.on("data", d => out.push(d));
+        const timers = [], within = seconds => timers.push(setTimeout(() => { late = true; stop(child); }, seconds * 1000));
+        if (limit) within(limit);
+        child.stdout.on("data", d => {
+            out.push(d);
+            if (patience < Infinity && d.includes("Running SMT2 ")) within(patience);
+        });
         child.stderr.on("data", d => errors.push(d));
         child.on("error", fail);
         child.on("exit", () => stop(child));
         child.on("close", (code, signal) => {
-            clearTimeout(timer);
+            timers.forEach(clearTimeout);
             clearInterval(look);
             running.delete(child);
             const output = Buffer.concat(out).toString(), text = output + Buffer.concat(errors);
@@ -627,12 +632,16 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     }
     let plainly = false;
     async function solve(...more) {
-        let last;
+        const until = performance.now() + limits.limit * 1000, left = () => (until - performance.now()) / 1000;
+        let last, sizes = extra["object-bits"] ?? ["8", "9", "10", "12"], patience = z3 ? Number(options.patience) : Infinity;
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
-        for (const bits of extra["object-bits"] ?? ["8", "9", "10", "12"]) {
-            last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], limits);
+        // Chance decides how long z3 takes, and another size is another chance: for one check in read_lengths() (vp8l-codes.c), it needs 7 s with 10 bits, but
+        // more than half an hour with 8. In read_first_lengths(), it's the other way round. So each size gets a minute, then two, and so on.
+        ask: for (; sizes.length; patience *= 2) for (const bits of sizes) {
+            last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
             peak = Math.max(peak, last.peak);
-            if (!last.text.includes("too many addressed objects")) break;
+            if (last.text.includes("too many addressed objects")) sizes = sizes.filter(x => x !== bits);
+            else if (!last.late || left() <= 0) break ask;
         }
         if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(...more); }
         return last;
