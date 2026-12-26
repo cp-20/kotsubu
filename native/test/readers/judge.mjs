@@ -22,7 +22,7 @@
 // The definition also has to notice mistakes. So the result for another picture or for other options has
 // to be wrong for the first ones.
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -129,9 +129,6 @@ function cut({ w, data }, [left, top, across, down], side) {
 
 /* ---- What a lossy animation leaves out ---- */
 
-const table = readFileSync(new URL("../../vp8/tables.h", import.meta.url), "utf8").match(/vp8_ac_steps\[128\] = \{([^}]*)/)[1].split(",").map(Number);
-const stepOf = quality => table[Math.min(127, Math.max(0, Math.floor(127 * (1 - Math.cbrt(quality < 75 ? quality / 150 : quality / 50 - 1)))))];
-
 // Each frame is a list of planes { w, h, data, across, down, most, sum, ends }: groups with these sides, where a single value may
 // differ by so much, and all n of them together by sum(n). Behind the end of a row, the last value goes on, or the group `ends`. A block of 8 × 2 pixels keeps its last values if that is so for all of its groups.
 const copied = data => Object.getPrototypeOf(Uint8Array.prototype).slice.call(data);   // Buffer.slice() isn't a copy
@@ -155,14 +152,14 @@ function leaveOut(frames, w, h) {
 }
 // Of brightness and colors
 function leaveVideo(videos, [w, h], quality) {
-    const step = stepOf(quality);
+    const step = parts._step(quality);
     const rules = [{ across: 8, down: 2, most: step / 4, sum: () => step / 3 }, ...Array(2).fill({ across: 4, down: 1, most: step / 8, sum: n => n * step / 32, ends: true })];
     return leaveOut(videos.map(planes => planes.map((p, i) => ({ ...p, ...rules[i] }))), w, h).map((all, k) => all.map((data, i) => ({ ...videos[k][i], data })));
 }
 // Of pixels: their brightness and colors with the coefficients of the code, their alpha, and the pixels themselves
 const VIDEO = [[2104, 4130, 802], [-1214, -2384, 3598], [3598, -3013, -585]], ONE = 8192;
 function leavePixels(screens, quality) {
-    const { w, h } = screens[0], step = stepOf(quality), part = Math.floor, half = [w + 1 >> 1, h + 1 >> 1], free = { across: 8, down: 2, most: Infinity, sum: () => Infinity };
+    const { w, h } = screens[0], step = parts._step(quality), part = Math.floor, half = [w + 1 >> 1, h + 1 >> 1], free = { across: 8, down: 2, most: Infinity, sum: () => Infinity };
     const frames = screens.map(({ pixels }) => {
         const video = (k, x, y) => {
             const at = 4 * (Math.min(y, h - 1) * w + Math.min(x, w - 1));

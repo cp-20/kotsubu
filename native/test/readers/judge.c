@@ -39,6 +39,13 @@ weights(int kernel, int from, int to, int most, int side)
 	return finish_block(&b);
 }
 
+/* The step for waves of brightness at this quality. An animation leaves out changes that are small next to it. */
+EMSCRIPTEN_KEEPALIVE int
+step(int quality)
+{
+	return vp8_step(quality);
+}
+
 /* The planes of a picture in complete macroblocks: brightness, then both colors */
 EMSCRIPTEN_KEEPALIVE uint8_t *
 planes(const uint8_t *bgra, const uint8_t *alpha, int w, int h)
