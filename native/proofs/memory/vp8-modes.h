@@ -238,6 +238,23 @@ static struct {
 	(!VP8_HAS_COLUMN(d) || any_column < (x) || VP8_ROW_RESULT((d)->above[any_column].next)))
 #define VP8_MODES_WRITTEN VP8_ROW_WRITES, saved_mode_bools, said_row.y
 
+/* Reading levels and drawing leave the modes of all columns alone. `first` is before() or entered(). */
+#define VP8_COLUMN_OF(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0]
+#define VP8_STAYS(x, first) ((x) == first(x))
+#define VP8_MODES_STAY(d, first) (VP8_STAYS(VP8_COLUMN_OF(d).modes[0], first) && VP8_STAYS(VP8_COLUMN_OF(d).modes[1], first) && \
+	VP8_STAYS(VP8_COLUMN_OF(d).modes[2], first) && VP8_STAYS(VP8_COLUMN_OF(d).modes[3], first) && \
+	VP8_STAYS(VP8_COLUMN_OF(d).next.segment, first) && VP8_STAYS(VP8_COLUMN_OF(d).next.skipped, first) && \
+	VP8_STAYS(VP8_COLUMN_OF(d).next.brightness, first) && VP8_STAYS(VP8_COLUMN_OF(d).next.color, first) && \
+	VP8_STAYS(VP8_COLUMN_OF(d).next.small[any_mode_square & 15], first))
+
+/* The levels are read and drawn with the modes that the file has for this macroblock. */
+static void
+vp8_says_modes_used(int x, int skipped, int large, int segment)
+{
+	__CPROVER_assert(x != any_column || (skipped == said_row.skipped && large == (said_row.brightness != 10) && segment == (said_row.segment & 3)),
+		"these are the modes of this macroblock");
+}
+
 static void
 vp8_says_mode_row(const Vp8Reader *d)
 {
