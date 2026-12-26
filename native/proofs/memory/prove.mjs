@@ -24,9 +24,10 @@
 // file than what a proof needs (slice.mjs). As long as that stays the same, it isn't repeated.
 //
 // A promise that nothing can satisfy would make everything true. So the end of each function also
-// has to be within reach. A promise that begins with "!returned ||" or "returned == NULL ||" is only
-// about success, so a function that always fails would keep it. Then success has to be within
-// reach. faults.c has faults that have to be found first.
+// has to be within reach. A function that always fails would keep "!returned || ..." as well. So if
+// gives() begins with a condition about the returned value, both sides of it have to be within
+// reach, except for a side that no value at all is on, for example because of "cases". faults.c has
+// faults that have to be found first.
 //
 // Loops need LOOP. CBMC unwinds loops with a constant number of passes by itself, but only if no
 // other loop in the same proof has LOOP. The option "unwind" is for the other ones.
@@ -72,7 +73,7 @@ import { parseArgs } from "node:util";
 import { Source, mentioned, plain, separated } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
-const spaced = text => (text.match(/\w+|==|\|\||\S/g) ?? []).join(" "), end = "the end is within reach", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
+const end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
 const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
     ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
@@ -187,7 +188,7 @@ const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t 
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); fails = new Set(); #sources = new Map(); #options = new Map();
+    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map(); #options = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     /** The file as the compiler sees it with these macros */
@@ -220,10 +221,9 @@ class Unit {
             if (symbol.type.id !== "code" || symbol.isType) continue;
             const file = symbol.location.file ? resolve(symbol.location.file) : "", line = Number(symbol.location.line ?? 0), place = { file, line, id: `${file}:${line}` };
             if (name.startsWith("contract::")) {
-                const promised = name.slice(10), ensures = source.promise(promised, "__CPROVER_ensures"), gives = new Set(ensures.split(/\W+/));
+                const promised = name.slice(10), gives = new Set(source.promise(promised, "__CPROVER_ensures").split(/\W+/));
                 this.promises.set(promised, place);
                 this.about.set(promised, source.anything.filter(n => gives.has(n)));
-                if (/\( (! __CPROVER_return_value|__CPROVER_return_value == \( \( void \* \) 0 \)) \|\|/.test(spaced(ensures))) this.fails.add(promised);
                 if (written(symbol.type).some(type => type.id === "pointer")) this.pointers.add(promised);
             } else if (functions.has(name)) {
                 // A parameter x of f which hides a variable has the name f$$x there.
@@ -414,12 +414,14 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
+    // First harness() asks whether any result is of each kind that the promise tells apart, and then whether the function gets to such an end.
     const macros = defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" "));
-    const call = `${name}(${given.map(p => p.name).join(", ")})`;
-    const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${unit.fails.has(name) ? `if (${call})\n\t\t` : `${call};\n\t`}__CPROVER_assert(0, "${end}");\n}\n`;
+    const source = await unit.preprocessed(macros), ends = source.ends(name), call = `${name}(${given.map(p => p.name).join(", ")})`, reach = what => `__CPROVER_assert(0, "${what}")`;
+    const lines = [...given.map(p => p.text), ...ends.length ? [`__typeof__(${call}) returned`, ...ends.map(e => `if (${e}) ${reach(some)}`), `returned = ${call}`, ...ends.map(e => `if (${e}) ${reach(end)}`)] : [call, reach(end)]];
+    const harness = `void harness(void)\n{\n${lines.map(l => `\t${l};\n`).join("")}}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const form = "separate" in extra ? separated : text => text;
-    const source = await unit.preprocessed(macros), checked = new Set((await Promise.all(callees.map(async f => await unit.checks(f, source.promise(f)) ? [f] : []))).flat());
+    const checked = new Set((await Promise.all(callees.map(async f => await unit.checks(f, source.promise(f)) ? [f] : []))).flat());
     const needed = source.slice(harness, promises, { change: (text, names) => [...names].some(n => checked.has(n)) ? withoutThem(form(text)) : form(text) });
     const files = [["program.i", `${needed}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
     for (const { path, source } of libraries) {
@@ -493,10 +495,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     let groups = [[]];
     if ("z3" in extra || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
-        if (done.code || !all.includes(reach)) return failed(done);
-        const single = check => !("z3" in extra) || check === reach || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = all.filter(check => !single(check));
-        // Neighbors have much in common. So each part has checks that follow each other.
-        groups = [...all.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
+        if (done.code || !all.includes("harness.assertion.1")) return failed(done);
+        const own = all.filter(check => check.startsWith("harness.")), others = all.filter(check => !own.includes(check));
+        const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = others.filter(check => !single(check));
+        // Neighbors have much in common. So each part has checks that follow each other. Those in harness() belong together.
+        groups = [own, ...others.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
         if (!("z3" in extra)) groups = [groups.flat()];
     }
     const found = [];
@@ -505,13 +508,16 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         const done = await solve(...group.flatMap(check => ["--property", check])), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
         const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
         // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
-        if (done.late || done.large || code !== (now.length ? 10 : 0) || now.length !== Number(count) || now.every(f => f.meaning === end) && now.length + good !== Number(all)) return failed(done);
+        if (done.late || done.large || code !== (now.length ? 10 : 0) || now.length !== Number(count) || now.every(f => [end, some].includes(f.meaning)) && now.length + good !== Number(all)) return failed(done);
         found.push(...now);
         right += good;
     }
-    // One check has to fail: it says that nothing gets to the end.
-    const wrong = found.filter(f => f.meaning !== end);
-    if (!found.length && (parts === 1 || groups.flat().includes(reach))) return definite(false, unit.fails.has(name) ? "It never succeeds, so its promises about success are empty." : "Nothing gets to the end, so all of its promises are empty.");
+    // The checks in harness() have to fail. If one at the end doesn't, nothing gets there. That is fine if there are no such results, but not for all sides.
+    const wrong = found.filter(f => ![end, some].includes(f.meaning)), asked = groups.flat(), fails = i => found.some(f => f.check === `harness.assertion.${i}`);
+    const sides = ends.length ? ends : [""], exists = (_, i) => fails(i + 1), any = sides.some(exists);
+    const empty = !asked.length || asked.includes("harness.assertion.1") ? sides.filter((e, i) => !fails(i + ends.length + 1) && (exists(e, i) || !any)) : [];
+    if (!wrong.length && empty.length)
+        return definite(false, empty.map(e => e ? `Nothing gets to the end with ${e}, so a part of gives() is empty.` : "Nothing gets to the end, so all of its promises are empty.").join("\n"));
     if (!wrong.length) return definite(true, `${right} checks`);
     const example = `How this can happen: node native/proofs/memory/prove.mjs --trace ${wrong[0].check} ${name}`;
     return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };

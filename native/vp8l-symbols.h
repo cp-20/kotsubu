@@ -134,7 +134,7 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
 	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->fresh; CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
 	gives(returned >= FINISHED && returned <= UNUSUAL && (returned != FINISHED || (s)->out >= (until))) \
-	gives(returned != UNUSUAL || CACHED(style)) \
+	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
 	gives(returned != OUT_OF_BITS || (s)->at > (s)->limit) \
 	gives((s)->next >= 0 && (s)->next < (s)->count) \

@@ -84,7 +84,21 @@ test("only the code without promises is there for the list of calls", () => {
 });
 
 /** What the parser says about promises with these conditions */
-const promising = (...gives) => `# 7 "x.c"\nint f(int n)${gives.map(g => ` __CPROVER_ensures(${g})`).join("")};\n`;
+const promising = (...gives) => `# 7 "x.c"\nint f(int n)${gives.map(g => ` __CPROVER_ensures(${g.replaceAll("returned", "__CPROVER_return_value")})`).join("")};\n`;
+
+test("both sides of a promise about the returned value have to be possible", () => {
+    const ends = (...gives) => new Source(promising(...gives)).ends("f");
+    assert.deepEqual(ends("returned == 0 || n > 0"), ["!(returned == 0)"]);
+    assert.deepEqual(ends("returned ? n > 0 : n < 0"), ["returned", "!(returned)"]);
+    assert.deepEqual(ends("((returned) || n > 0)", "n == 4", "returned || n > 0 || n < 0"), ["!(( returned ))", "!(returned)"]);
+    assert.deepEqual(ends("returned >= 0 && (returned < 9 || n > 0) && (returned.x != 3 || n)"), ["!(returned < 9)", "!(returned . x != 3)"]);
+    // The whole condition stands in front of the "?".
+    assert.deepEqual(ends("returned == 1 || returned == 2 ? n > 0 : 1"), ["returned == 1 || returned == 2", "!(returned == 1 || returned == 2)"]);
+    assert.deepEqual(ends("returned ? __CPROVER_is_fresh(p, n) : p == 0"), ["returned", "!(returned)"]);
+    assert.deepEqual(ends("returned == ((void *) 0) || *returned", "(&returned)->x == n || n"), ["!(returned == ( ( void * ) 0 ))", "!(( & returned ) -> x == n)"]);
+    // These aren't about the returned value, or they don't tell cases apart, or the caller can't calculate them.
+    assert.deepEqual(ends("returned == n", "n == 0 || returned", "(returned || n) == 1", "returned == __CPROVER_old(state) || n", "returned && *p || n", "returned == p->x || n", "returned == p[1] || n"), []);
+});
 
 test("each condition of a promise gets a clause of its own", () => {
     const list = text => [...separated(promising(text)).matchAll(/ensures\((.*)\)$/gm)].map(m => m[1].replace(/\s+/g, ""));

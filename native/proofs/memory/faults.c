@@ -361,7 +361,7 @@ int
 good_promise(const int *p, int n)
 PROMISE(needs(object(p, 4 * sizeof(int)) && n >= 0) gives(returned || p[n] == table[n]))
 {
-	return 1;
+	return n > 3 || p[n] != table[n];
 }
 
 int
@@ -1003,9 +1003,33 @@ PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(returned == NULL || *retu
 	return *p != i && i >= 0 ? p : NULL;
 }
 
+/* This is never more than 0. */
+unsigned
+bad_number(int i)
+PROMISE(needs(1) writes() gives(returned <= 1 && (returned == 0 || i == 5)))
+{
+	return i > 5 && i < 6;
+}
+
+/* No value is on the other side of this, and nothing gets to the end. */
+unsigned
+bad_side(int i)
+PROMISE(needs(i > 5 && i < 6) writes() gives(returned >= 0 || i == 5))
+{
+	return i;
+}
+
+/* And here nothing fails. */
+int
+bad_failure(int i)
+PROMISE(needs(i > 0) writes() gives(returned ? i > 0 : i == 5))
+{
+	return i > 0;
+}
+
 int
 good_sometimes(int *p, int i)
-PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(!returned || *p == i))
+PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(!returned || *p == i) gives(returned ? i >= 0 : i < 0))
 {
 	*p = i + (i < 0);
 	return *p == i;

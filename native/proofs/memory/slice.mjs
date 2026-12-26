@@ -145,8 +145,9 @@ function* clauses(text) {
     }
 }
 
-/** The conditions which all have to be true for this one: "x || (a && b)" says "x || a" and "x || b", and "x ? a : b" says "!x || a" and "x || b".
- *  "x ? object(p, n) : missing(p)" stays as it is: with two parts, CBMC wouldn't know in between where p goes, and then it takes forever. */
+/** The conditions which all have to be true for this one: "x || (a && b)" says "x || a" and "x || b", and "x ? a : b" says "!x || a" and "x || b". Each one only says
+ *  something in the `cases` "!x" or "x". And "x ? object(p, n) : missing(p)" stays as it is: with two parts, CBMC wouldn't know in between where p goes, and
+ *  then it takes forever. */
 function conditions(list) {
     const found = { "&&": [], "||": [], "?": [], ":": [] };
     let depth = 0, closed = -1;
@@ -158,17 +159,17 @@ function conditions(list) {
         } else if (!depth) (found[sign] ?? found[word])?.push(i);
     }
     const range = (from, to) => conditions(list.slice(from, to)), text = (from, to) => joined(list.slice(from, to)).trim();
-    const behind = (before, more) => more.map(m => ({ ...m, text: `${before} || (${m.text})` }));
-    const whole = () => [{ text: text(), line: list[0].line, file: list[0].file }], places = (from, to) => list.slice(from, to).some(({ word }) => /^__CPROVER_(is_fresh|pointer_\w+)$/.test(word));
+    const behind = (before, only, more) => more.map(m => ({ ...m, cases: [only], text: `${before} || (${m.text})` }));
+    const whole = (...cases) => [{ text: text(), line: list[0].line, file: list[0].file, cases }], places = (from, to) => list.slice(from, to).some(({ word }) => /^__CPROVER_(is_fresh|pointer_\w+)$/.test(word));
     if (list[0]?.word === "(" && closed === list.length - 1) return range(1, -1);
     if (found["?"].length) {
         // The first ":" that doesn't belong to another "?" in between
         const [choice] = found["?"], between = (sign, end) => found[sign].filter(i => i > choice && i < end).length;
-        const other = found[":"].find(i => i > choice && between("?", i) === between(":", i)), condition = text(0, choice);
-        return places() ? whole() : [...behind(`!(${condition})`, range(choice + 1, other)), ...behind(condition, range(other + 1))];
+        const other = found[":"].find(i => i > choice && between("?", i) === between(":", i)), yes = text(0, choice), no = `!(${yes})`;
+        return places() ? whole(yes, no) : [...behind(no, yes, range(choice + 1, other)), ...behind(yes, no, range(other + 1))];
     }
-    const [or] = found["||"];
-    if (or) return places(0, or) ? whole() : behind(text(0, or), range(or + 2));
+    const [or] = found["||"], before = text(0, or);
+    if (or) return places(0, or) ? whole(`!(${before})`) : behind(before, `!(${before})`, range(or + 2));
     if (found["&&"].length) return [...found["&&"], list.length].flatMap((end, i, ends) => range(i ? ends[i - 1] + 2 : 0, end));
     return whole();
 }
@@ -280,4 +281,11 @@ export class Source {
 
     /** What this promise says, or only its clauses that begin with this word */
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
+
+    /** Conditions about the returned value that have to be possible, so that each part of the promise says something: another value than 0 for "returned == 0 || a",
+     *  and both kinds for "returned ? a : b". The caller has to be able to calculate them, so they can't be about what is behind pointers. */
+    ends(name) {
+        const all = this.#promised(name).filter(c => c.word === "__CPROVER_ensures").flatMap(c => conditions(c.list)).flatMap(c => c.cases).map(c => c.replaceAll("__CPROVER_return_value", "returned"));
+        return [...new Set(all)].filter(c => /\breturned\b/.test(c) && !/__CPROVER_|\*|->|\[/.test(c.replace(/\( \( void \* \) 0 \)|\( & returned \) ->/g, "")));
+    }
 }
