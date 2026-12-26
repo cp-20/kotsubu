@@ -2163,7 +2163,7 @@ use_code(Code *c, int number, const Used *used, int n, const uint32_t *counts, u
 PROMISE(
 	needs(object(c, sizeof(Code)) && CODE(*c) && object(used, sizeof(Used) * KINDS) && n >= 0 && n <= KINDS)
 	needs(object(counts, 4 * KINDS) && object(bits, 8 * KINDS))
-	writes(*c, whole(bits))
+	writes(*c, bytes(bits, 8 * KINDS))
 	gives(CODE(*c))
 )
 {
@@ -2193,31 +2193,71 @@ PROMISE(
 	make_code(c, list, symbols);
 	number_codes(c, of NUMBER_NOTE);
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(bits))
+	COUNTS(i, n, bytes(bits, 8 * KINDS))
 		if (used[i].meaning.code == number)
 			bits[used[i].kind % KINDS] = bits_of(of[used[i].meaning.symbol], used[i].meaning.plain);
 }
 
-/* Find the best codes for so many tokens of each kind, and then the bits for
- * each kind that occurs. */
-#define ALL_CODES(codes) (CODE((codes)[0]) && CODE((codes)[1]) && CODE((codes)[2]) && CODE((codes)[3]))
-/* Proof: unwind find_codes.0:5 */
-static void
-find_codes(Code *codes, uint64_t *bits, const uint32_t *counts, int type)
+/* The best codes for so many tokens of each kind, and then the bits for each kind
+ * that occurs */
+typedef struct {
+	Code codes[CODES];             /* without symbols if the scan needs none, or none that is new */
+	uint64_t bits[KINDS];
+} Table;
+#define ALL_CODES(t) (CODE((t)->codes[0]) && CODE((t)->codes[1]) && CODE((t)->codes[2]) && CODE((t)->codes[3]))
+#define TABLE(t) (object(t, sizeof(Table)) && ALL_CODES(t))
+
+/* The bits that these tokens take in the file, with the codes in front of them */
+/* Proof: unwind size_of.0:5 */
+static uint64_t
+size_of(const Table *t, const uint32_t *counts)
 PROMISE(
-	needs(object(codes, CODES * sizeof(Code)) && ALL_CODES(codes) && object(bits, 8 * KINDS) && object(counts, 4 * KINDS))
-	writes(whole(codes), whole(bits))
-	gives(ALL_CODES(codes))
+	needs(TABLE(t) && object(counts, 4 * KINDS))
+	writes()
+)
+{
+	uint64_t size = 0;
+	for (int c = 0; c < CODES; c++)
+		size += t->codes[c].symbols ? 8 * (1 + LONGEST + t->codes[c].symbols) : 0;
+	for (int i = 0; i < KINDS; i++)
+	COUNTS(i, KINDS, size)
+		size += counts[i] ? counts[i] * (t->bits[i] & 255) : 0;
+	return size;
+}
+
+/* If brightness and colors are in the same scan, they can have one code together. Its
+ * tokens get a bit longer then, but another code takes 17 bytes and one for each symbol. */
+/* Proof: unwind find_codes.0:5 find_codes.3:3 */
+static void
+find_codes(Table *t, const uint32_t *counts, int type)
+PROMISE(
+	needs(object(t, sizeof(Table)) && object(counts, 4 * KINDS))
+	writes(*t)
+	gives(ALL_CODES(t))
 )
 {
 	Used used[KINDS];
 	const int n = find_kinds(used, counts, type);
+	memset(t->codes, 0, sizeof(t->codes));
 	for (int c = 0; c < CODES; c++)
-		use_code(codes + c, c, used, n, counts, bits);
+		use_code(&t->codes[c], c, used, n, counts, t->bits);
 	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(bits))
+	COUNTS(i, n, bytes(t->bits, 8 * KINDS))
 		if (used[i].meaning.code == NO_CODE)
-			bits[used[i].kind % KINDS] = bits_of(0, used[i].meaning.plain);
+			t->bits[used[i].kind % KINDS] = bits_of(0, used[i].meaning.plain);
+	for (int c = 0; c < CODES; c += 2) {
+		if (!t->codes[c].symbols || !t->codes[c + 1].symbols)
+			continue;
+		for (int i = 0; i < n; i++)
+		COUNTS(i, n, ALL(used))
+			if (used[i].meaning.code == c + 1)
+				used[i].meaning.code = c;
+		Table together = *t;
+		memset(&together.codes[c], 0, 2 * sizeof(Code));
+		use_code(&together.codes[c], c, used, n, counts, together.bits);
+		if (size_of(&together, counts) < size_of(t, counts))
+			*t = together;
+	}
 }
 
 /* ---- The file ---- */
@@ -2724,22 +2764,23 @@ PROMISE(
 	return 1;
 }
 
-/* DHT and SOS. All components in a scan together have the codes 0 and 1 for
- * brightness and for colors. */
+/* DHT and SOS. Brightness has code 0 and colors have code 1, or 0 as well if there is only
+ * one for a scan with all components. */
 /* Proof: unwind write_scan_header.0:5 write_scan_header.1:5 write_scan_header.2:4 */
 static int
-write_scan_header(Output *out, const Plan *plan, const Code *codes)
+write_scan_header(Output *out, const Plan *plan, const Table *t)
 PROMISE(
-	needs(object(out, sizeof(Output)) && object(plan, sizeof(Plan)) && PLAN(plan) && object(codes, CODES * sizeof(Code)) && ALL_CODES(codes))
+	needs(object(out, sizeof(Output)) && object(plan, sizeof(Plan)) && PLAN(plan) && TABLE(t))
 	writes(*out, heap)
 )
 {
 	const int all = plan->type == MEANS || plan->type == EVERYTHING;
+	const Code *const codes = t->codes;
 	int size = 0;
 	for (int c = 0; c < CODES; c++)
 		size += codes[c].symbols ? 1 + LONGEST + codes[c].symbols : 0;
-	uint8_t *p = begin_segment(out, 0xc4, size);
-	if (!p)
+	uint8_t *p = NULL;
+	if (size && !(p = begin_segment(out, 0xc4, size)))
 		return 0;
 	for (int c = 0; c < CODES; c++) {
 		if (!codes[c].symbols)
@@ -2756,7 +2797,7 @@ PROMISE(
 	for (int i = 0; i < components; i++) {
 		const int component = all ? i : plan->component;
 		*p++ = component + 1;
-		*p++ = (component > 0) * (plan->type == MEANS ? 0x10 : plan->type == EVERYTHING ? 0x11 : 1);
+		*p++ = !component ? 0 : all ? (codes[1].symbols > 0) << 4 | (codes[3].symbols > 0) : 1;
 	}
 	*p++ = plan->from;
 	*p++ = plan->to;
@@ -3457,20 +3498,47 @@ PROMISE(
 }
 
 static int
-write_scan(const Writer *w, Scan *s, const Plan *p, int kept, Output *out)
+write_scan(const Writer *w, Scan *s, const Plan *p, int kept, const Table *t, Output *out)
 PROMISE(
-	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p) && object(out, sizeof(Output)))
+	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p) && TABLE(t) && object(out, sizeof(Output)))
 	needs(BUFFERS(w))
 	needs(SOURCE(w))
 	writes(ROW_STATE(w), SCAN_STATE(w, s), *out, PIXEL_STATE(w))
 )
 {
-	uint64_t bits[KINDS];
-	Code codes[CODES] = { 0 };
-	find_codes(codes, bits, s->counts, p->type);
 	BitWriter writer = { .out = out };
-	return write_scan_header(out, p, codes) &&
-		(kept ? write_kept(&s->tokens, p->type, &writer, bits) : write_again(w, s, p, &writer, bits)) && end_bits(&writer);
+	return write_scan_header(out, p, t) &&
+		(kept ? write_kept(&s->tokens, p->type, &writer, t->bits) : write_again(w, s, p, &writer, t->bits)) && end_bits(&writer);
+}
+
+/* If a scan of one color is followed by the same one of the other color, both can have one
+ * code: a decoder keeps it. Then this changes the table and returns 1. */
+static int
+share_code(const Writer *w, int scan, Table *t)
+PROMISE(
+	needs(WRITER(w) && SCAN_BUFFER(w) && scan >= 0 && scan < SCANS_OF[w->script] && TABLE(t))
+	writes(*t)
+	gives(ALL_CODES(t))
+)
+{
+	if (scan + 1 >= SCANS_OF[w->script])
+		return 0;
+	const Plan now = plan_of(w->script, scan), next = plan_of(w->script, scan + 1);
+	if (now.component != 1 || next.component != 2 || next.type != now.type || next.from != now.from || next.to != now.to || next.low != now.low)
+		return 0;
+	const uint32_t *const one = w->scan[scan].counts, *const other = w->scan[scan + 1].counts;
+	uint32_t both[KINDS];
+	for (int i = 0; i < KINDS; i++)
+	COUNTS(i, KINDS, ALL(both))
+		both[i] = one[i] + other[i];
+	Table own, together;
+	find_codes(&own, other, now.type);
+	find_codes(&together, both, now.type);
+	/* A segment begins with 4 bytes. */
+	if (size_of(&together, both) >= size_of(t, one) + size_of(&own, other) + 8 * 4)
+		return 0;
+	*t = together;
+	return 1;
 }
 
 static void
@@ -3609,15 +3677,24 @@ PROMISE(
 	}
 	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps))
 		return 0;
+	Table t = { 0 };
+	int shared = 0;
 	for (int i = 0; i < SCANS_OF[w->script]; i++)
 	LOOP(
-		writes(i, ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), *out, heap, PIXEL_STATE(w))
-		keeps(i >= 0 && i <= SCANS_OF[w->script])
+		writes(i, t, shared, ROW_STATE(w), whole(w->scan), *w->list, whole(w->tokens), *out, heap, PIXEL_STATE(w))
+		keeps(i >= 0 && i <= SCANS_OF[w->script] && ALL_CODES(&t))
 		lessens(SCANS_OF[w->script] - i)
 	)
 	{
 		const Plan plan = plan_of(w->script, i);
-		if (!write_scan(w, &w->scan[i], &plan, kept, out))
+		if (shared) {
+			memset(t.codes, 0, sizeof(t.codes));
+			shared = 0;
+		} else {
+			find_codes(&t, w->scan[i].counts, plan.type);
+			shared = share_code(w, i, &t);
+		}
+		if (!write_scan(w, &w->scan[i], &plan, kept, &t, out))
 			return 0;
 	}
 	uint8_t *const p = output_add(out, 2);

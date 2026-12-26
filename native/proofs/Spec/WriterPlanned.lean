@@ -40,9 +40,9 @@ def JpegPlan.file (p : JpegPlan) (scans : List Scan) : Read File := do
   rule "the settings of the planned frame" p.settings.valid
   rule "all bands are present" (scans.length = p.scans.length)
   let mut data := asFile ([255, 216] ++ p.headers.flatMap headerBytes)
-  for (s, band) in scans.zip p.scans do
+  for (s, headers) in scans.zip (p.scanHeaders scans) do
     let bits ← payload .jpeg s.tables s.tokens
-    data := data ++ asFile ((s.headers band p.gray).flatMap headerBytes) ++ pack .jpeg bits
+    data := data ++ asFile (headers.flatMap headerBytes) ++ pack .jpeg bits
   return data ++ ByteArray.mk #[255, 217]
 
 def Emission.planned : Emission → Read File

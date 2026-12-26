@@ -7,7 +7,7 @@
 #include <jpeglib.h>
 #include <setjmp.h>
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, KINDS, EACH_WAVE };
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, KINDS, EACH_WAVE };
 
 /* The writer in other-cpu.c */
 int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
@@ -25,6 +25,8 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
 	case BLACK_AND_WHITE: return 255 * some(2);
 	case SPARSE: return some(300) ? base >> 8 * channel : some(256);
+	/* Strong levels in one color and weak ones in the other, so one code for both is too long */
+	case RED: return channel == 2 ? some(256) : 128;
 	/* The largest strengths that are possible */
 	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
 	/* All of them, block by block */
@@ -373,6 +375,121 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 	return wrong;
 }
 
+/* ---- Codes ---- */
+
+/* The scans of a file, and how it saves codes: scans where colors have the code of brightness for their means and for the
+ * other levels, and scans with a code from an earlier one */
+typedef struct {
+	jpeg_scan_info scans[16];
+	int count;
+	long means, others, kept;
+	size_t zeros;                  /* behind bytes of 255 in the data. Their number is a coincidence. */
+	int limited;                   /* Does a code have 16 bits? */
+	int corrections;               /* scans of last bits */
+} Script;
+static long shared_means, shared_others, kept_codes;
+
+static Script
+script_of(const uint8_t *file)
+{
+	Script s = { 0 };
+	int fresh = 0;
+	for (size_t at = 2; file[at + 1] != 0xd9;) {
+		const uint8_t *const p = file + at + 4;
+		if (file[at + 1] == 0xc4) {
+			fresh = 1;
+			for (const uint8_t *table = p, *const end = p + (file[at + 2] << 8 | file[at + 3]) - 2; table < end;) {
+				int symbols = 0;
+				for (int i = 1; i <= 16; i++)
+					symbols += table[i];
+				s.limited |= table[16] > 0;
+				table += 17 + symbols;
+			}
+		}
+		const int is_scan = file[at + 1] == 0xda;
+		at += 2 + (file[at + 2] << 8 | file[at + 3]);
+		if (!is_scan)
+			continue;
+		jpeg_scan_info *const scan = &s.scans[s.count++];
+		*scan = (jpeg_scan_info) { .comps_in_scan = p[0] };
+		for (int i = 0; i < p[0]; i++)
+			scan->component_index[i] = p[1 + 2 * i] - 1;
+		const uint8_t *const end = p + 1 + 2 * p[0];
+		scan->Ss = end[0], scan->Se = end[1], scan->Ah = end[2] >> 4, scan->Al = end[2] & 15;
+		s.means += p[0] == 3 && !(p[4] >> 4);
+		s.others += p[0] == 3 && end[1] && !(p[4] & 15);
+		s.kept += !fresh;
+		s.corrections += scan->Ah > 0;
+		fresh = 0;
+		for (; file[at] != 255 || !file[at + 1]; at++)
+			s.zeros += file[at] == 255;
+	}
+	return s;
+}
+
+/* The size of the file that libjpeg makes from the same levels and scans, without these zeros. It finds the best
+ * codes, for colors either their own or the same as for brightness.
+ * Some bytes more are fine:
+ * - If a code has 16 bits. T.81 shortens longer ones in a way that isn't always the best, so what comes out depends on
+ *   the order of equal numbers.
+ * - In scans of last bits. There, a run of blocks without new levels ends with each row and after some blocks, and the
+ *   next one takes about 4 bits. In libjpeg, it goes on.
+ * - One for a code of two scans, since each of them ends with a whole byte. */
+static size_t
+usual_size(const uint8_t *file, size_t size, const Script *script, int one_for_means, int one_for_others)
+{
+	struct jpeg_error_mgr errors;
+	struct jpeg_decompress_struct from;
+	struct jpeg_compress_struct to;
+	uint8_t *made = NULL;
+	unsigned long length = 0;
+	from.err = to.err = jpeg_std_error(&errors);
+	jpeg_create_decompress(&from);
+	jpeg_create_compress(&to);
+	jpeg_mem_src(&from, file, size);
+	jpeg_read_header(&from, TRUE);
+	const int places = (from.image_height + 7) / 8 * ((from.image_width + 255) / 256);
+	jvirt_barray_ptr *const levels = jpeg_read_coefficients(&from);
+	jpeg_copy_critical_parameters(&from, &to);
+	to.optimize_coding = TRUE;
+	for (int i = 0; i < 3; i++) {
+		to.comp_info[i].dc_tbl_no = i && !one_for_means;
+		to.comp_info[i].ac_tbl_no = i && !one_for_others;
+	}
+	if (from.progressive_mode)
+		to.scan_info = script->scans, to.num_scans = script->count;
+	jpeg_mem_dest(&to, &made, &length);
+	jpeg_write_coefficients(&to, levels);
+	jpeg_finish_compress(&to);
+	jpeg_finish_decompress(&from);
+	jpeg_destroy_compress(&to);
+	jpeg_destroy_decompress(&from);
+	const Script theirs = script_of(made), ours = script_of(file);
+	free(made);
+	/* The writer looks at up to 32 blocks at once. */
+	const int cuts = ours.corrections * places;
+	return length - theirs.zeros + ours.kept + (cuts + 1) / 2 + (theirs.limited || ours.limited ? 1 + length / 1000 : 0);
+}
+
+static const char *
+check_codes(const uint8_t *file, size_t size, const JpegSettings *s)
+{
+	const Script script = script_of(file);
+	shared_means += script.means;
+	shared_others += script.others;
+	kept_codes += script.kept;
+	if (s->profile_size)
+		return NULL;
+	for (int i = 0; i < 4; i++)
+		if (size - script.zeros > usual_size(file, size, &script, i & 1, i >> 1)) {
+			static char text[120];
+			snprintf(text, sizeof(text), "%zu bytes, but libjpeg needs %zu with %s", size - script.zeros, usual_size(file, size, &script, i & 1, i >> 1),
+				i == 3 ? "one code for everything" : i == 2 ? "one code for other levels" : i ? "one code for means" : "codes for colors");
+			return text;
+		}
+	return NULL;
+}
+
 /* ---- */
 
 static uint8_t *
@@ -411,6 +528,8 @@ check(const JpegSettings *s, enum Kind kind, Source source)
 	size_t size = 0, other_size = 0;
 	uint8_t *const file = write_copy(s, &source, 0, &size);
 	const char *wrong = file ? check_file(file, size, s, &source) : "no file";
+	if (!wrong && (kind == RED || !some(4)))
+		wrong = check_codes(file, size, s);
 	/* With less memory, the file is the same. */
 	JpegSettings careful = *s;
 	careful.careful = !s->careful;
@@ -446,6 +565,8 @@ main(int argc, char **argv)
 		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .progressive = i & 1 };
 		check(&s, EACH_WAVE, i & 2 ? draw_planes(&s, EACH_WAVE) : draw(s.width, s.height, EACH_WAVE, 1));
 	}
+	for (int quality = 60; quality < 100; quality += 5)
+		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .progressive = 1 }, RED, draw(400, 300, RED, 1));
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
@@ -472,6 +593,10 @@ main(int argc, char **argv)
 		pictures, large_levels, samples[0].most, samples[1].most);
 	printf("Strengths are up to half a step + %.4f from the level, and + %.4f from quality 90 on.\n", strengths[0].most, strengths[1].most);
 	printf("%ld levels are left out, and %ld blocks have samples behind white or black.\n", dropped_levels, pushed_blocks);
+	printf("%ld scans have one code for the means of brightness and colors, %ld one for the other levels, and %ld one from an earlier scan.\n",
+		shared_means, shared_others, kept_codes);
+	if (count >= 1000 && (!shared_means || !shared_others || !kept_codes))
+		fail("some ways to save codes don't occur");
 	if (samples[0].most > 0.52 || samples[1].most > 1.02)
 		fail("the samples aren't exact enough");
 	return finish();

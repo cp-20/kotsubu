@@ -85,5 +85,8 @@ main(void)
 	pieces("jpeg_write", jpeg_write(&settings, bgra, &out), &out);
 	begin(&out);
 	pieces("jpeg_write_planes", jpeg_write_planes(&settings, planes, &out), &out);
+	const JpegSettings coarse = { .width = 1, .height = 1, .quality = 80, .progressive = 1 };
+	begin(&out);
+	pieces("jpeg_write_coarse", jpeg_write(&coarse, bgra, &out), &out);
 	return 0;
 }

@@ -636,7 +636,9 @@ jpeg-writer.c
     entry_with 2: 0.25 result + 65536
     fill_blocks: 65536
     fill_strip: 65536
-    find_codes: 65536
+    find_codes 1: 65536
+    find_codes 2: 65536
+    find_codes copy: 65536
     find_depths 1: 65536
     find_depths 2: 65536
     find_depths 3: 65536
@@ -695,9 +697,11 @@ jpeg-writer.c
     scan_all: 65536
     scan_blocks: 65536
     scan_together: 65536
+    share_code: 65536
     shorten_codes 1: 65536
     shorten_codes 2: 65536
     shorten_codes 3: 65536
+    size_of: 65536
     start_scans copy: 65536
     use_code 1: 65536
     use_code 2: 65536
@@ -706,6 +710,7 @@ jpeg-writer.c
     whole_row: 0.5 result + 65536
     write_again: 65536
     write_file: 65536
+    write_file copy: 65536
     write_kept: 65536
     write_packed: 65536
     write_profile: 65536

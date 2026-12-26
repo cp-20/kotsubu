@@ -50,7 +50,7 @@ private def cases : List (String × Emission) := [
   ("vp8l_colors", .vp8l_colors blackPixel false colors),
   ("vp8l_any", .vp8l_any blackPixel [cache]),
   ("vp8l_write_plain", .vp8l_write_plain blackPixel plain [predictions, residuals]),
-  ("jpeg_write", jpeg), ("jpeg_write_planes", photo)]
+  ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", coarseJpeg)]
 
 def main : IO Unit := do
   let input ← IO.getStdin

@@ -133,14 +133,24 @@ private def Scan.check (t : Scan) (state : Jpeg.State) (segment : Jpeg.Segment) 
   return pack .jpeg bits
 
 /-- The precise DHT and SOS of write_scan_header. In particular, a
-    scan of one chroma component uses table 1 even in slot 0 or 2. -/
-def Scan.headers (t : Scan) (p : ScanPlan) (gray : Bool) : List Header :=
-  let entries := [t.dc0, t.dc1, t.ac0, t.ac1].zipIdx.flatMap fun (table, i) =>
-    if table.isEmpty then [] else
+    scan of one chroma component uses table 1 even in slot 0 or 2.
+    Equal tables are in the file only once: brightness and colors have
+    table 0 together, and a scan of Cr has that of the same scan of Cb,
+    if it is the one before it. -/
+def Scan.headers (t : Scan) (p : ScanPlan) (gray : Bool) (before : Option (Scan × ScanPlan)) : List Header :=
+  let kept := before.any fun (s, q) => q.component = 1 && p = { q with component := 2 } && s.ac0 = t.ac0
+  let entries := [(t.dc0, false), (t.dc1, t.dc1 = t.dc0), (t.ac0, kept), (t.ac1, t.ac1 = t.ac0)].zipIdx.flatMap fun ((table, known), i) =>
+    if table.isEmpty || known then [] else
       let c := dht table
       let id := if p.all then i % 2 else min 1 p.component
       ((i / 2 * 16 + id) :: c.counts ++ c.values.toList).map Nat.toUInt8
-  [(0xc4, entries), (0xda, p.sos gray)]
+  let own (a b : Table) := if b = a then 0 else 1
+  (if entries.isEmpty then [] else [(0xc4, entries)]) ++ [(0xda, p.sos gray (16 * own t.dc0 t.dc1 + own t.ac0 t.ac1))]
+
+/-- Those of all scans, in their order -/
+def JpegPlan.scanHeaders (p : JpegPlan) (scans : List Scan) : List (List Header) :=
+  let all := scans.zip p.scans
+  all.zipIdx.map fun ((t, plan), i) => t.headers plan p.gray (if i = 0 then none else all[i - 1]?)
 
 /-- The actual file, from SOI to EOI. Reassemble each segment to check
     the original escaped bytes, as the segment reader removes FF stuffing.
@@ -151,7 +161,7 @@ def checkScans (plan : JpegPlan) (scans : List Scan) (file : File) : Read Unit :
   let photo ← Jpeg.photo segments true
   rule "the decoded levels and quantization steps match the plan" (plan.agrees photo)
   rule "one scan per planned band" (scans.length = plan.scans.length)
-  let headers := plan.headers ++ (scans.zip plan.scans).flatMap fun (t, p) => t.headers p plan.gray
+  let headers := plan.headers ++ (plan.scanHeaders scans).flatten
   rule "the exact picture and scan headers" (segments.map (fun s => (s.marker, s.data.data.toList)) = headers)
   let coded := (segments.flatMap fun s => s.coded.map (·.size)).sum
   let mut state : Jpeg.State := { strict := true, coded, lines := Jpeg.linesBehind segments }

@@ -1,4 +1,5 @@
 import Spec.Jpeg
+import Spec.Lossy
 
 /-! # The plan of the JPEG picture
 
@@ -24,9 +25,10 @@ structure ScanPlan where
 
 def ScanPlan.all (s : ScanPlan) : Bool := s.mode = .means || s.mode = .everything
 
-def ScanPlan.sos (s : ScanPlan) (gray : Bool) : List UInt8 :=
+/-- The selectors say which tables the colors have in a scan of all components: 16 * the one for means + the other one. -/
+def ScanPlan.sos (s : ScanPlan) (gray : Bool) (colors : Nat) : List UInt8 :=
   let ids := if s.all then (if gray then [0] else [0, 1, 2]) else [s.component]
-  let selector := if s.mode = .means then 16 else if s.mode = .everything then 17 else 1
+  let selector := if s.all then colors.toUInt8 else 1
   let high := if s.mode = .last then s.low + 1 else 0
   [ids.length.toUInt8] ++ (ids.flatMap fun i => [(i + 1).toUInt8, if i = 0 then 0 else selector]) ++
     [s.first.toUInt8, s.last.toUInt8, (16 * high + s.low).toUInt8]
@@ -59,21 +61,8 @@ def JpegSettings.script (a : JpegSettings) : List ScanPlan :=
     [means, first 0 1 8 2, first 1 1 63 1, first 2 1 63 1, first 0 9 63 2,
       last 0 1, last 1 0, last 2 0, last 0 0]
 
-/-- T.81, tables K.1 and K.2, in rows. -/
-private def brightness : List Nat := [
-  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
-  14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
-  18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
-  49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
-
-private def chroma : List Nat := [
-  17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
-  24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99] ++ List.replicate 32 99
-
-def JpegSettings.steps (a : JpegSettings) (table : Nat) : Array Nat :=
-  let percent := if a.quality < 50 then 5000 / a.quality else 200 - 2 * a.quality
-  ((if table = 0 then brightness else chroma).map fun n =>
-    max 1 (min 255 ((n * percent + 50) / 100))).toArray
+/-- Table 0 is for brightness, and 1 for colors. -/
+def JpegSettings.steps (a : JpegSettings) (table : Nat) : Array Nat := jpegSteps a.quality (table ≠ 0)
 
 /-- One array per component, each with the squares intersecting the
     picture in row order, each square with its 64 levels in rows. -/

@@ -63,15 +63,39 @@ def planes : File := ⟨Array.replicate (3 * 16 * 16) 128⟩
 def quantized (data : File) : Quantized := ⟨data, settings.steps 0, settings.steps 1, levels⟩
 def jpeg := Emission.jpeg_write settings bgra (quantized bgra) [gray]
 def photo := Emission.jpeg_write_planes settings planes (quantized planes) [gray]
-#guard grayBytes.size = 266
-#guard (call jpeg 266).accepts (reply 1 grayBytes)
-#guard (call photo 266).accepts (reply 1 grayBytes)
-#guard !(call photo 266).accepts (reply 0 .empty)
-#guard !(call jpeg 266).accepts (reply 1 ⟨grayBytes.data.set! 25 2⟩)
-#guard !(call (.jpeg_write { settings with quality := 50 } bgra (quantized bgra) [gray]) 266).accepts (reply 1 grayBytes)
-#guard !(call (.jpeg_write settings bgra { quantized bgra with levels := [] } [gray]) 266).accepts (reply 1 grayBytes)
-#guard !(call (.jpeg_write settings ⟨bgra.data.set! 1 0⟩ (quantized bgra) [gray]) 266).accepts (reply 1 grayBytes)
-#guard !(call (.jpeg_write_planes settings ⟨planes.data.set! 0 0⟩ (quantized planes) [gray]) 266).accepts (reply 1 grayBytes)
-#guard !(call (.jpeg_write_planes settings (planes.push 0) (quantized planes) [gray]) 266).accepts (reply 1 grayBytes)
+#guard grayBytes.size = 230
+-- All four tables are equal in pairs, so colors have those of brightness.
+#guard (gray.headers ⟨.everything, 0, 0, 63, 0⟩ false none).map Prod.fst = [0xc4, 0xda]
+#guard (gray.headers ⟨.everything, 0, 0, 63, 0⟩ false none).getLast? = some (0xda, [3, 1, 0, 2, 0, 3, 0, 0, 63, 0])
+#guard ({ gray with dc1 := [(1, 1)] }.headers ⟨.everything, 0, 0, 63, 0⟩ false none).getLast? = some (0xda, [3, 1, 0, 2, 16, 3, 16, 0, 63, 0])
+-- A scan of Cr has no table of its own if that of Cb is equal, right before it, and for the same waves.
+def blue : ScanPlan := ⟨.first, 1, 1, 63, 0⟩
+def red : ScanPlan := { blue with component := 2 }
+def only (symbol : Nat) : Scan := { ac0 := [(symbol, 1)], raw := [], tokens := [] }
+#guard (only 0).headers red false (some (only 0, blue)) = [(0xda, [1, 3, 1, 1, 63, 0])]
+#guard ((only 0).headers red false (some (only 1, blue))).length = 2
+#guard ((only 0).headers red false (some (only 0, { blue with last := 8 }))).length = 2
+#guard ((only 0).headers red false none).length = 2
+#guard ((only 0).headers blue false (some (only 0, red))).length = 2
+#guard (call jpeg 230).accepts (reply 1 grayBytes)
+#guard (call photo 230).accepts (reply 1 grayBytes)
+#guard !(call photo 230).accepts (reply 0 .empty)
+#guard !(call jpeg 230).accepts (reply 1 ⟨grayBytes.data.set! 25 2⟩)
+#guard !(call (.jpeg_write { settings with quality := 50 } bgra (quantized bgra) [gray]) 230).accepts (reply 1 grayBytes)
+#guard !(call (.jpeg_write settings bgra { quantized bgra with levels := [] } [gray]) 230).accepts (reply 1 grayBytes)
+#guard !(call (.jpeg_write settings ⟨bgra.data.set! 1 0⟩ (quantized bgra) [gray]) 230).accepts (reply 1 grayBytes)
+#guard !(call (.jpeg_write_planes settings ⟨planes.data.set! 0 0⟩ (quantized planes) [gray]) 230).accepts (reply 1 grayBytes)
+#guard !(call (.jpeg_write_planes settings (planes.push 0) (quantized planes) [gray]) 230).accepts (reply 1 grayBytes)
+
+-- With quality 80, steps aren't 1, and there are four squares of brightness for one of each color.
+def coarse : JpegSettings := { settings with quality := 80, progressive := true }
+def coarseScans : List Scan :=
+  { dc0 := zero, dc1 := zero, raw := List.replicate 4 0 ++ [32768, 32768], tokens := List.replicate 4 (code 0 0) ++ [code 1 0, code 1 0] } ::
+    List.replicate 3 { ac0 := zero, raw := [0], tokens := [code 2 0] }
+def coarseJpeg := Emission.jpeg_write coarse bgra ⟨bgra, coarse.steps 0, coarse.steps 1, levels⟩ coarseScans
+def coarseBytes := ((coarse.plan levels).file coarseScans).toOption.getD .empty
+#guard (call coarseJpeg coarseBytes.size).accepts (reply 1 coarseBytes)
+-- The first step, behind both markers, the JFIF header and the head of its segment
+#guard !(call coarseJpeg coarseBytes.size).accepts (reply 1 ⟨coarseBytes.data.set! 25 16⟩)
 
 end Kotsubu.Spec.Writer.CallExamples
