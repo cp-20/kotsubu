@@ -276,6 +276,7 @@ vp8_says_parts(void)
 static void
 vp8_says_part(const uint8_t *data)
 {
+	__CPROVER_assert(data == said_file.data, "the partition sizes are in the same file");
 	const int i = said_parts.count;
 	const uint32_t left = said_file.size - said_parts.at;
 	uint32_t n = left;
