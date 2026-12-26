@@ -50,6 +50,9 @@ structure Between where
       size stays the same, and one for each plane of a photo that is reduced directly. -/
   reductions : List Reduction := []
   reduced : List Reduced := []
+  /-- Of a lossy animation that leaves small changes out: the pictures for which its screens stand.
+      Without them, these are the reduced ones. -/
+  shown : List Reduced := []
   /-- For each frame of a lossy result, the planes for which its levels stand -/
   targets : List (List (Grid UInt8)) := []
 

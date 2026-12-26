@@ -6,7 +6,7 @@ import Spec.Strict
 
 A lossless result has exactly the reduced pictures. JPEG and lossy WebP files have levels
 instead, and each of them has to be right (Lossy.lean). A frame of an animation may leave
-out what stays the same. -/
+out what stays the same, and in a lossy file also changes that are too small to see. -/
 
 namespace Kotsubu.Spec
 
@@ -197,6 +197,54 @@ def Image.alpha : Image → (x y : Nat) → Rat
   | .video v, x, y => match v.alpha with | some alpha => (alpha.at x y).toNat | none => 255
   | .photo _, _, _ => 255
 
+/-- How far a value on the screen may be from the one in the new picture, so that a lossy animation
+    can leave it there -/
+structure Slack where
+  /-- For the brightness of each pixel, or each of its colors if there are no planes -/
+  each : Rat
+  /-- For their mean in 8 × 2 pixels -/
+  mean : Rat
+  /-- For a color of 2 × 2 pixels -/
+  color : Rat
+
+/-- All of it comes from the step for waves of brightness, so it's less than what this quality loses
+    anyway. Noise, and what an earlier encoder has left, are waves around the same mean. A shadow, a
+    slow fade or an area with a new color change the mean, and people see that much sooner. -/
+def slackOf (quality : Nat) : Slack :=
+  let step : Rat := (stepsOf quality).waves
+  { each := step / 4, mean := step / 32, color := step / 8 }
+
+/-- Is each value close to the new one? -/
+def Grid.near (most : Rat) (now old : Grid UInt8) : Bool :=
+  now.both (fun a b => ((a.toNat : Int) - b.toNat).natAbs ≤ most) old
+
+/-- Is the mean of each 8 × 2 values close to the new one? The last column and row go on. -/
+def Grid.level (most : Rat) (now old : Grid UInt8) : Bool :=
+  let sum (g : Grid UInt8) (i j : Nat) : Int := ((List.range 16).map fun k => (g.nearest (8 * i + k % 8) (2 * j + k / 8)).toNat).sum
+  everywhere ((now.w + 7) / 8) ((now.h + 1) / 2) fun i j => (sum now i j - sum old i j).natAbs ≤ 16 * most
+
+/-- Does the `old` picture look like the one of `now`? Its alpha is the same. -/
+def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
+  let close (a b : Grid UInt8) : Bool := a.near s.each b && a.level s.mean b
+  match now, old with
+  | .pixels p, .pixels q =>
+    let seen (p : Picture) (part : Color → UInt8) := p.map fun c => if c.a = 0 then 0 else part c
+    p.both (fun a b => a.a = b.a) q && [(·.r), (·.g), (·.b)].all fun part => close (seen p part) (seen q part)
+  | .planes y u v, .planes y' u' v' => close y y' && u.near s.color u' && v.near s.color v'
+  | _, _ => false
+
+/-- May the screens stand for the pictures `shown`? Each one looks like the new picture of its own time.
+    So it doesn't matter how long something stays, and small changes don't add up. A pixel only has its
+    new value, or the one that it had before. -/
+def shownClaims (s : Slack) : (now shown : List Reduced) → (last : Reduced) → Claims
+  | [], [], _ => []
+  | p :: now, q :: shown, last =>
+    let (w, h) := match p with | .pixels p => (p.w, p.h) | .planes y .. => (y.w, y.h)
+    [("what an animation leaves out is too small to see", p.looks s q),
+     ("a pixel is the new one or the one before", everywhere w h fun x y => q.same p x y || q.same last x y)] ++
+    shownClaims s now shown q
+  | _, _, _ => [("there is a screen for each picture", false)]
+
 /-- Does this step of a result change its screen so that it stands for the picture `now`? It
     `keeps` what is there with transparent pixels in front of it. This and all outside of its
     place stands for the `last` picture, which is the same there. Everything else is in the file,
@@ -362,15 +410,20 @@ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
 
 /-- All that has to be true for a result, and for the pictures between both files -/
 def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : Result) : Claims :=
+  let blank : Reduced := .pixels (.make r.w r.h fun _ _ => default)
+  let shown := if b.shown.isEmpty then b.reduced else b.shown
   formClaims t job target r ++ fileClaims job source target r ++
   (match source.steps with
     | [{ image := .photo p, .. }] => p.claims job.lossy b
     | _ => [("only photos have samples", b.parts.isEmpty)]) ++
   reductionClaims job source r.w r.h b ++
+  (if b.shown.isEmpty then [] else
+    ("only lossy WebP animations leave changes out", target.animated && job.format = .webp && job.lossy) ::
+    shownClaims (slackOf job.quality) b.reduced b.shown blank) ++
   -- Often, several colors have the same brightness and colors. If frames without losses had
   -- different ones of them, transparent pixels could give a texture to something flat.
   [("the same brightness and colors always become the same color",
-      alike ((target.steps.zip b.reduced).flatMap fun (s, now) => s.paints now))] ++
-  stepClaims t job target.animated target.steps b.reduced b.targets (.pixels (.make r.w r.h fun _ _ => default))
+      alike ((target.steps.zip shown).flatMap fun (s, now) => s.paints now))] ++
+  stepClaims t job target.animated target.steps shown b.targets blank
 
 end Kotsubu.Spec
