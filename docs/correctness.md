@@ -311,18 +311,23 @@ like the reader:
   until its end, and only refuses a file that is damaged, too large or without an
   image.
 
-The programs exist in Lean and in C. That both are the same can be seen by
-reading them side by side, and tests compare everything that they know after
-each [code](../native/test/readers/lzw.mjs) and each
-[block](../native/test/readers/gif.mjs). A few things have to be seen by reading, too:
+The programs exist in Lean and in C. [A script](../native/proofs/memory/lean.mjs)
+translates the C ones from the tree that CBMC makes of them, and Lean proves that
+each of their steps does the same as the program in Lean:
+[GifSame.lean](../native/proofs/Spec/GifSame.lean) for blocks and pixels, and
+[LzwSame.lean](../native/proofs/Spec/LzwSame.lean) for codes and sub-blocks. Tests
+also compare everything that both know after each
+[code](../native/test/readers/lzw.mjs) and each
+[block](../native/test/readers/gif.mjs). A few things have to be seen by reading:
 
 - A canvas for lossy animations has another number for each color. The proof
   only takes for granted that `video_color()` always gives the same number for
   the same color.
 - The proofs are about one call after the other. That the file still has the same
   bytes in the next call, and maybe more of them, is up to the callers.
-- How often an animation plays is known in Lean where the extension begins. The
-  reader looks for that at its end, when all of it is there.
+- Lean takes for granted that the buffer of the codes has the right bytes of the
+  file, and that the image fits on the canvas. CBMC proves both, as assertions in
+  the C programs and as promises of the reader.
 
 ## Lossy WebP files
 
