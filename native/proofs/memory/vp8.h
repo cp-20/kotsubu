@@ -707,20 +707,69 @@ vp8_says_opened(const Bools *parts, int last_part)
 #define VP8_SIDES(d) ((!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)) && (d)->left.full == VP8_LEFT(said_rows.left))
 /* The reader has the right probabilities. */
 #define VP8_RIGHT_CHANCES(d) (VP8_ALL_CHANCES((d)->chances) && ((d)->tables == NULL || VP8_ALL_TABLES((d)->tables)))
+
+/* ---- Between reading the levels of a row and drawing it ---- */
+
+/* What any_column of this row got from its levels: the number that is followed, and which parts get some */
+static struct {
+	int number, parts;
+} said_waiting;
+#define VP8_CHANGES_OF(d) (d)->changes[VP8_HAS_COLUMN(d) ? any_column : 0]
+/* It still has exactly that. */
+#define VP8_WAITS(d) (VP8_IN_CHANGES(&VP8_CHANGES_OF(d)) == said_waiting.number && VP8_CHANGES_OF(d).parts == said_waiting.parts && \
+	VP8_CHANGED_PARTS(VP8_NO_CHANGE(&VP8_CHANGES_OF(d)), said_waiting.parts))
+/* The first x columns have been read, and nothing is left in the others from the row before. */
+#define VP8_WAITING(d, x) (!VP8_HAS_COLUMN(d) || any_column >= (x) || VP8_WAITS(d))
+#define VP8_CLEAN(d, x) (!VP8_HAS_COLUMN(d) || any_column < (x) || VP8_NO_CHANGE(&VP8_CHANGES_OF(d)))
+/* The first x columns have been drawn, and all others still wait for it. */
+#define VP8_DRAWN(d, x) (!VP8_HAS_COLUMN(d) || any_column >= (x) || VP8_NO_CHANGE(&VP8_CHANGES_OF(d)))
+#define VP8_WAITING_FROM(d, x) (!VP8_HAS_COLUMN(d) || any_column < (x) || VP8_WAITS(d))
+/* Before column x is read. VP8_CLEAN is a promise about any column, so it's true for this one, too. */
+static void
+vp8_says_any_column(const Vp8Reader *d, int x)
+{
+	__CPROVER_assert(x != any_column || VP8_NO_CHANGE(&d->changes[x]), "nothing is left from the row before");
+#ifdef CBMC
+	__CPROVER_assume(VP8_NO_CHANGE(&d->changes[x]));
+#endif
+}
+
+/* It was read, */
+static void
+vp8_says_waiting(const Vp8Reader *d, int x, int skipped)
+{
+	__CPROVER_assert(!skipped || d->changes[x].parts == 0, "no part of a skipped macroblock changes");
+	if (x == any_column) {
+		said_waiting.number = VP8_IN_CHANGES(&d->changes[x]);
+		said_waiting.parts = d->changes[x].parts;
+	}
+}
+
+/* and is drawn now. Again, the promise is about any column. */
+static void
+vp8_says_drawn(const Vp8Reader *d, int x)
+{
+	__CPROVER_assert(x != any_column || (VP8_IN_CHANGES(&d->changes[x]) == said_waiting.number && d->changes[x].parts == said_waiting.parts),
+		"these are the changes from the levels of this macroblock");
+#ifdef CBMC
+	__CPROVER_assume(VP8_CHANGED_PARTS(VP8_NO_CHANGE(&d->changes[x]), d->changes[x].parts));
+#endif
+}
+
 /* A partition where the next macroblock can begin */
 #define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && (!(b)->missing || said_empty))
 /* All between two rows: the probabilities, the changes, which row is next, the blocks above it, and the partitions */
-#define VP8_KNOWN_NUMBERS(d) (VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&(d)->changes))
+#define VP8_KNOWN_NUMBERS(d) (VP8_RIGHT_CHANCES(d) && VP8_CLEAN(d, 0))
 #define VP8_KNOWN_ROW(d) (said_rows.y == (d)->next && (!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)))
 #define VP8_KNOWN_PARTS(d) (((d)->last_part & ((d)->last_part + 1)) == 0 && every(part, 8, part > (d)->last_part || VP8_LOADED(&(d)->parts[part], (d)->parts[part].value)) && \
 	(any_part < 0 || any_part > (d)->last_part || ((d)->parts[any_part].at == said_part.at && (d)->parts[any_part].value == said_part.value && \
 		(d)->parts[any_part].range == said_part.range && (d)->parts[any_part].end == said_part.end && \
 		(d)->parts[any_part].missing == said_part.missing)))
-#define VP8_SAID_ROWS VP8_SAID_BLOCKS, VP8_SAID_CHANGES, said_part_from, said_rows, said_start, said_empty
+#define VP8_SAID_ROWS VP8_SAID_BLOCKS, VP8_SAID_CHANGES, said_part_from, said_rows, said_start, said_empty, said_waiting
 /* What vp8_open() says at its end, and promises for the first row */
 #define VP8_OPEN_LEVELS(d) vp8_says_opened((d)->parts, (d)->last_part)
 #define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part) \
-	gives(returned || VP8_KNOWN_NUMBERS(d)) gives(returned || VP8_KNOWN_ROW(d)) gives(returned || VP8_KNOWN_PARTS(d))
+	gives(returned || VP8_RIGHT_CHANCES(d)) gives(returned || VP8_KNOWN_ROW(d)) gives(returned || VP8_KNOWN_PARTS(d))
 
 /* All tables are there. */
 static void

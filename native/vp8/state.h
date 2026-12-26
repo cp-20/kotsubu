@@ -42,6 +42,7 @@ enum { FIRST_BRIGHTNESS = 1, FIRST_COLOR = 17, BLOCKS = 25 };
 typedef struct {
 	_Alignas(32) int16_t second[1][16];
 	int16_t y[16][16], color[8][16];
+	int parts;                   /* which parts get some: brightness has bit 0, and colors have bit 1 */
 } Changes;
 
 /* What is known about blocks: 2 bits for each one, from the lowest bits on */
@@ -158,7 +159,7 @@ typedef struct {
 	/* ---- Macroblocks ---- */
 	Neighbour *above, left;      /* one more than there are columns */
 	Corner corner;
-	Changes changes;
+	Changes *changes;            /* of each macroblock in this row, between reading its levels and drawing it */
 	Blocks blocks;
 	/* ---- Finished rows, in macroblocks ---- */
 	uint8_t *planes;             /* brightness, u and v */
@@ -175,11 +176,15 @@ typedef struct {
 /* A number stands for the contents of a table. */
 #define VP8_TABLE_BYTES(p, size) said_tables.row
 #define VP8_CHANCE_BYTES(p, size) said_tables.chance
+/* This is always the size, but CBMC doesn't see that. So it takes these bytes as one piece, wherever they are in a row of them.
+ * Otherwise, each of them would be a change of its own. */
+#define VP8_ALL_OF(c) bytes(c, sizeof(*(c)) * ((any_place & 15) < 16))
 #else
 #define VP8_MEANS(...)
 #define VP8_ALSO(...)
 #define VP8_TABLE_BYTES(p, size) bytes(p, size)
 #define VP8_CHANCE_BYTES(p, size) bytes(p, size)
+#define VP8_ALL_OF(c) *(c)
 #define vp8_says_before(b, chance) ((void) 0)
 #define vp8_says_after(b, one) ((void) 0)
 #define vp8_says_filling(b) ((void) 0)
@@ -199,6 +204,9 @@ typedef struct {
 #define vp8_says_firsts(blocks) ((void) 0)
 #define vp8_says_macroblock(x, skipped, large, above, left) ((void) 0)
 #define vp8_says_macroblock_end(x, large) ((void) 0)
+#define vp8_says_any_column(d, x) ((void) 0)
+#define vp8_says_waiting(d, x, skipped) ((void) 0)
+#define vp8_says_drawn(d, x) ((void) 0)
 #define vp8_says_begins(b) ((void) 0)
 #define vp8_says_again(b) ((void) 0)
 #define vp8_says_new_row(b, part, parts) ((void) 0)

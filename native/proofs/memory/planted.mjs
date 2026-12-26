@@ -15,13 +15,13 @@ const { values: { shard, lean }, positionals: words } = parseArgs({ allowPositio
 // What is wrong, the file, the function, and the code before and after
 const levels = "vp8/levels.c", inReader = [
     ["no part of a macroblock gets changes", "vp8/tokens.h", "read_quickly", "*parts = parts_of(*found, spread);", "*parts = 0;"],
-    ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "	const Bools start = *b;\n", "	const Bools start = *b;\n	if (x >= 0)\n		return 0;\n"],
-    ["changes stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			memset(&d->changes, 0, sizeof(d->changes));\n", ""],
+    ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "	const Bools start = *b;\n", "	const Bools start = *b;\n	if (x >= 0)\n		return;\n"],
+    ["changes stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			memset(c, 0, sizeof(*c));\n", ""],
     ["the range stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->range = start.range;\n", ""],
     ["the bits stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->value = start.value;\n", ""],
     ["the place in the data stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->at = start.at;\n", ""],
-    ["a skipped macroblock forgets the last block of first levels", "vp8/decoder.c", "next_macroblock", "above->full &= small;", "above->full = 0;"],
-    ["a skipped macroblock keeps its neighbour on the left", "vp8/decoder.c", "next_macroblock", "		d->left.full &= small;\n", ""],
+    ["a skipped macroblock forgets the last block of first levels", "vp8/decoder.c", "read_macroblock", "above->full &= small;", "above->full = 0;"],
+    ["a skipped macroblock keeps its neighbour on the left", "vp8/decoder.c", "read_macroblock", "		d->left.full &= small;\n", ""],
     ["blocks of colors keep their changes", "vp8/decoder.c", "draw", "draw_colors(b, c, parts >> 1,", "draw_colors(b, c, parts & 1,"],
     ["the row begins with the neighbour of the last one", "vp8/decoder.c", "set_outside", "	memset(&d->left, 0, sizeof(d->left));\n", ""],
     ["no row can be read", "vp8/decoder.c", "vp8_more", "	*part = b;\n", "	return 0;\n	*part = b;\n"],
@@ -31,9 +31,13 @@ const levels = "vp8/levels.c", inReader = [
     ["a block stays if only its first level is there", "vp8/tokens.h", "read_quickly", "(kept || (first && *block))", "kept"],
     ["colors have the steps of brightness", "vp8/decoder.c", "transform", "colors, steps[COLOR]", "colors, steps[COMPLETE]"],
     ["all segments have the same steps", "vp8/decoder.c", "read_levels", "*const steps = d->steps[KNOWN_SEGMENT(segment)];", "*const steps = d->steps[0];"],
-    ["the modes are those of the first macroblock", "vp8/decoder.c", "next_macroblock", "const Modes m = above->next;", "const Modes m = d->above[0].next;"],
-    ["the segment is ignored", "vp8/decoder.c", "next_macroblock", "segment = m.segment & 3;", "segment = 0;"],
-    ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!next_macroblock(d, &b, x))", "		if (x < d->across - 1 && !next_macroblock(d, &b, x))"],
+    ["the modes are those of the first macroblock", "vp8/decoder.c", "read_macroblock", "skipped = above->next.skipped", "skipped = d->above[0].next.skipped"],
+    ["the segment is ignored", "vp8/decoder.c", "read_macroblock", "segment = above->next.segment & 3;", "segment = 0;"],
+    ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!read_macroblock(d, &b, x))", "		if (x < d->across - 1 && !read_macroblock(d, &b, x))"],
+    ["the first row begins with changes from somewhere else", "vp8/decoder.c", "clear_changes", "	memset(d->changes, 0, d->across * sizeof(*d->changes));\n", ""],
+    ["a skipped macroblock has the parts of the row before", "vp8/decoder.c", "read_macroblock", "		d->changes[x].parts = 0;\n", ""],
+    ["all macroblocks are drawn from the changes of the first one", "vp8/decoder.c", "show_macroblock", "draw(d, x, &m, &d->changes[x]);", "draw(d, x, &m, &d->changes[0]);"],
+    ["the last macroblock of a row isn't drawn", "vp8/decoder.c", "vp8_more", "		show_macroblock(d, x);", "		if (x < d->across - 1)\n			show_macroblock(d, x);"],
 ];
 // The same with the module of Lean that has to refuse it
 const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", inProgram = [

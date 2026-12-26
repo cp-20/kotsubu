@@ -31,7 +31,8 @@
 #define VP8_HEADER_DONE(d) (PARTITION(&(d)->modes) && VP8_PARTS(d))
 /* Its blocks of memory */
 #define VP8_PLANES_SIZE(room, stride) (24 * PRODUCT(room, stride) + (stride))
-#define VP8_READER_MEMORY(d) (object((d)->above, ((d)->across + 1) * sizeof(Neighbour)) && \
+#define VP8_READER_MEMORY(d) (VP8_OTHER_MEMORY(d) && object((d)->changes, (d)->across * sizeof(Changes)))
+#define VP8_OTHER_MEMORY(d) (object((d)->above, ((d)->across + 1) * sizeof(Neighbour)) && \
 	PRODUCT((d)->room, (d)->rows.stride) <= 1 << 25 && object((d)->planes, VP8_PLANES_SIZE((d)->room, (d)->rows.stride)) && \
 	((d)->tables == NULL || object((d)->tables, KINDS * sizeof(Tables))))
 #define VP8_READER_ROWS(d) (points((d)->rows.y, (d)->planes) && (d)->rows.room == 16 * (d)->room && \
@@ -41,7 +42,8 @@
 #define VP8_READER_STATE(d) ((d)->first >= 0 && (d)->first <= (d)->next && (d)->next <= (d)->down && (d)->next - (d)->first <= (d)->room && \
 	((d)->first == 0 || (d)->first + (d)->kept + 1 <= (d)->next) && (d)->rows.first == 16 * (d)->first && \
 	(d)->rows.end == ((d)->next == 0 ? 0 : (d)->next == (d)->down ? (d)->h : 16 * (d)->next - 8))
-#define VP8_READER(d) (object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d) && VP8_READER_STATE(d) && \
+#define VP8_READER(d) (VP8_READER_WITHOUT_CHANGES(d) && object((d)->changes, (d)->across * sizeof(Changes)))
+#define VP8_READER_WITHOUT_CHANGES(d) (object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && VP8_OTHER_MEMORY(d) && VP8_READER_ROWS(d) && VP8_READER_STATE(d) && \
 	VP8_HEADER_DONE(d) && VP8_READER_NUMBERS(d) && object((d)->modes.data, (d)->size))
 #define VP8_READER_NUMBERS(d) (PRODUCT((d)->room, (d)->rows.stride) <= 1 << 25 && (d)->size <= 1u << 28 && (d)->modes.end <= (d)->size)
 /* There is room for the next row. */
@@ -49,8 +51,8 @@
 /* The rows that the reader can want to see again are still there. */
 #define VP8_STILL_THERE(d) ((d)->first >= before((d)->first) && ((d)->first == before((d)->first) || (d)->first + (d)->kept + 1 <= (d)->next))
 /* What a macroblock changes */
-#define VP8_CHANGED_NUMBERS(d) (d)->left, (d)->corner, (d)->changes, (d)->blocks
-#define VP8_CHANGED_MACROBLOCK(d) VP8_CHANGED_NUMBERS(d), whole((d)->above), whole((d)->planes)
+#define VP8_CHANGED_NUMBERS(d) (d)->left, (d)->corner, (d)->blocks
+#define VP8_CHANGED_MACROBLOCK(d) VP8_CHANGED_NUMBERS(d), whole((d)->above), whole((d)->changes), whole((d)->planes)
 /* and what a row changes, without the memory */
 #define VP8_CHANGED_PLACES(d) READING(&(d)->modes), (d)->first, (d)->rows.first, (d)->rows.end, (d)->next, (d)->parts
 #define VP8_CHANGED_READER(d) VP8_CHANGED_MACROBLOCK(d), VP8_CHANGED_PLACES(d)
@@ -74,26 +76,31 @@ PROMISE(
 	(void) rows, (void) stride;
 }
 
+/* In promises: what opening a picture does */
+#define VP8_OPENS(d, data, size, w, h, kept) \
+	needs(object(d, sizeof(*(d))) && size <= 1 << 28 && object(data, size)) \
+	needs(w >= 1 && w <= 1 << 14 && h >= 1 && h <= 1 << 14 && kept >= 0) \
+	writes(*(d), heap) \
+	gives(returned == 0 || returned == 413 || returned == 422) \
+	gives(returned || (VP8_READER_SIZES(d) && (d)->h == h && (d)->across == (w + 15) / 16 && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d))) \
+	gives(returned || (VP8_READER_STATE(d) && (d)->next == 0 && 16 * (d)->kept >= (kept < h ? kept : h))) \
+	gives(returned || (VP8_HEADER_DONE(d) && (d)->size == size && (d)->modes.end <= size && points((d)->modes.data, data))) \
+	VP8_FRAME_MEANS( \
+		needs(VP8_FILE(data, size, w, h) && said_file.kept == kept) \
+		writes(VP8_OPEN_WRITES) \
+		gives(VP8_OPEN_STATUS(data, size, w, h, returned)) \
+		gives(returned || VP8_OPENED(d, data, size, w, h, kept)) \
+		gives(returned || (VP8_WORD_NEXT(&(d)->modes) && VP8_MODES_KNOWN(d) && saved_mode_bools.missing == said_bools.missing)) \
+		VP8_OPEN_LEVELS_MEANS(d) \
+	)
+
 /* Start with the data of a picture of w × h pixels, which have to stay until the end.
  * Returns 0, or 413 if there isn't enough memory, or 422 if the data are damaged.
  * Then there is nothing to close. */
 int vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 PROMISE(
-	needs(object(d, sizeof(*d)) && size <= 1 << 28 && object(data, size))
-	needs(w >= 1 && w <= 1 << 14 && h >= 1 && h <= 1 << 14 && kept >= 0)
-	writes(*d, heap)
-	gives(returned == 0 || returned == 413 || returned == 422)
-	gives(returned || (VP8_READER_SIZES(d) && d->h == h && d->across == (w + 15) / 16 && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d)))
-	gives(returned || (VP8_READER_STATE(d) && d->next == 0 && 16 * d->kept >= (kept < h ? kept : h)))
-	gives(returned || (VP8_HEADER_DONE(d) && d->size == size && d->modes.end <= size && points(d->modes.data, data)))
-	VP8_FRAME_MEANS(
-		needs(VP8_FILE(data, size, w, h) && said_file.kept == kept)
-		writes(VP8_OPEN_WRITES)
-		gives(VP8_OPEN_STATUS(data, size, w, h, returned))
-		gives(returned || VP8_OPENED(d, data, size, w, h, kept))
-		gives(returned || (VP8_WORD_NEXT(&d->modes) && VP8_MODES_KNOWN(d) && saved_mode_bools.missing == said_bools.missing))
-		VP8_OPEN_LEVELS_MEANS(d)
-	)
+	VP8_OPENS(d, data, size, w, h, kept)
+	VP8_MEANS(gives(returned || VP8_CLEAN(d, 0)))
 );
 
 /* Decode the next rows, and put them into d->rows, together with up to `kept` rows
@@ -124,7 +131,7 @@ PROMISE(
 /* Frees the memory of an open one. */
 void vp8_close(Vp8Reader *d)
 PROMISE(
-	needs(object(d, sizeof(*d)) && OWNED(d->tables) && OWNED(d->above) && OWNED(d->planes))
+	needs(object(d, sizeof(*d)) && OWNED(d->tables) && OWNED(d->above) && OWNED(d->changes) && OWNED(d->planes))
 	writes(heap)
-	frees(d->tables, d->above, d->planes)
+	frees(d->tables, d->above, d->changes, d->planes)
 );

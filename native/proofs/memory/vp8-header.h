@@ -541,14 +541,14 @@ static struct {
 #define VP8_NO_MODE_ABOVE(d) (VP8_FULL_ABOVE(d) == 0 && \
 	whichever(any_column, (d)->across, every(c, 4, (d)->above[any_column].modes[c] == 0)))
 #define VP8_TABLE_BYTES_ENOUGH(d) ((d)->bytes >= FEW_BYTES)
-#define VP8_ALLOCATION(d, ok) (said_memory.requests >= 2 && said_memory.requests <= 3 && (ok) == !said_memory.failed && \
-	(!(ok) || (said_memory.requests == 2 + VP8_TABLE_BYTES_ENOUGH(d) && ((d)->tables != NULL) == VP8_TABLE_BYTES_ENOUGH(d) && \
+#define VP8_ALLOCATION(d, ok) (said_memory.requests >= 3 && said_memory.requests <= 4 && (ok) == !said_memory.failed && \
+	(!(ok) || (said_memory.requests == 3 + VP8_TABLE_BYTES_ENOUGH(d) && ((d)->tables != NULL) == VP8_TABLE_BYTES_ENOUGH(d) && \
 	VP8_NO_MODE_ABOVE(d))))
 
 static void *
 vp8_says_allocation(int i, void *p)
 {
-	__CPROVER_assert(i == said_memory.requests, "the requests for neighbours, planes and tables are in order");
+	__CPROVER_assert(i == said_memory.requests, "the requests for neighbours, changes, planes and tables are in order");
 	said_memory.requests++;
 	said_memory.failed |= p == NULL;
 	return p;
@@ -604,23 +604,16 @@ vp8_says_table_input(const Vp8Reader *d, const Tables *t, const Chances *chances
 
 #define VP8_MADE_TABLES(d) ((d)->tables ? said_memory.tables == KINDS && VP8_ALL_TABLES((d)->tables) : !said_memory.tables)
 
-/* On entry to the first macroblock, the transforms have nothing left over. */
-#ifndef VP8_NO_CHANGE
-#define VP8_NO_CHANGE(c) (any_block < 0 || any_block >= 25 || any_place < 0 || any_place >= 16 || \
-	(any_block == 0 ? (c)->second[0][any_place] == 0 : any_block < 17 ? \
-	(!(c)->y[any_block - 1][any_place] && !(c)->y[any_block - 1][0]) : \
-	(c)->color[any_block - 17][any_place] == 0))
-#endif
 #define VP8_OPEN_WRITES said_first, pointer(said_source.data), said_source.end, VP8_SETTINGS_WRITES, said_memory, \
 	said_row.y, said_row.across, bytes(said_row.top, 4), saved_mode_bools, any_probability, said.kind, said_tables
 #define VP8_OPEN_STATUS(p, n, w, h, code) (said_first == VP8_FIRST_PART(p, n, w, h) && \
 	(said_first < 0 || said_phase == VP8_BAD_PARTS ? (code) == 422 : \
-	said_phase == VP8_HEADER_END && said_memory.requests >= 2 && (code) == (said_memory.failed ? 413 : 0)))
+	said_phase == VP8_HEADER_END && said_memory.requests >= 3 && (code) == (said_memory.failed ? 413 : 0)))
 #define VP8_LAYOUT(d, w, h, keep) ((d)->across == ((w) + 15) / 16 && (d)->down == ((h) + 15) / 16 && \
 	(d)->kept == (((keep) < (h) ? (keep) : (h)) + 15) / 16 && \
 	(d)->room == ((d)->down < 2 * ((d)->kept + 2) ? (d)->down : 2 * ((d)->kept + 2)) && \
 	(d)->rows.stride == ((w) + 63) / 64 * 64 + 64)
 #define VP8_OPENED(d, p, n, w, h, keep) (said_first >= 0 && said_source.data == (p) && said_source.end == 10 + said_first && \
 	(d)->size == (n) && (d)->h == (h) && VP8_LAYOUT(d, w, h, keep) && VP8_LEVEL_SETTINGS(d) && \
-	VP8_NO_MODE_ABOVE(d) && VP8_NO_CHANGE(&(d)->changes) && VP8_ALL_CHANCES((d)->chances) && \
+	VP8_NO_MODE_ABOVE(d) && VP8_ALL_CHANCES((d)->chances) && \
 	((d)->tables != NULL) == VP8_TABLE_BYTES_ENOUGH(d) && VP8_MADE_TABLES(d))
