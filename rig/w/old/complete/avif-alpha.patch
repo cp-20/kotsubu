@@ -1,0 +1,42 @@
+--- a/src/read.c
++++ b/src/read.c
+@@ -6858,3 +6858,29 @@
++// HEIF 6.9.1: an auxiliary alpha plane may have its own resolution. Decode
++// the whole plane (including all tiles) before resizing it to the color image.
++static avifResult avifDecoderDecodeAlpha(avifDecoder * decoder, uint32_t nextImageIndex, avifTileInfo * info)
++{
++    const avifTile * first = &decoder->data->tiles.tile[info->firstTileIndex];
++    const uint32_t width = info->grid.columns ? info->grid.outputWidth : first->width;
++    const uint32_t height = info->grid.rows ? info->grid.outputHeight : first->height;
++    avifImage * color = decoder->image;
++    if (width == color->width && height == color->height) {
++        return avifDecoderDecodeTiles(decoder, nextImageIndex, info);
++    }
++    avifImage * alpha = avifImageCreate(width, height, color->depth, AVIF_PIXEL_FORMAT_NONE);
++    AVIF_CHECKERR(alpha, AVIF_RESULT_OUT_OF_MEMORY);
++    decoder->image = alpha;
++    avifResult result = avifDecoderDecodeTiles(decoder, nextImageIndex, info);
++    decoder->image = color;
++    if (result == AVIF_RESULT_OK) {
++        result = avifImageScaleWithLimit(alpha, color->width, color->height, decoder->imageSizeLimit, decoder->imageDimensionLimit, &decoder->diag);
++    }
++    if (result == AVIF_RESULT_OK) {
++        avifImageStealPlanes(color, alpha, AVIF_PLANES_A);
++    }
++    avifImageDestroy(alpha);
++    return result;
++}
++
+ // Returns AVIF_FALSE if there is currently a partially decoded frame.
+ static avifBool avifDecoderDataFrameFullyDecoded(const avifDecoderData * data)
+ {
+@@ -7017,3 +7043,8 @@
+     for (int c = 0; c < AVIF_ITEM_CATEGORY_COUNT; ++c) {
+-        AVIF_CHECKRES(avifDecoderDecodeTiles(decoder, nextImageIndex, &decoder->data->tileInfos[c]));
++        avifTileInfo * info = &decoder->data->tileInfos[c];
++        if (c == AVIF_ITEM_ALPHA && info->tileCount && !decoder->allowIncremental) {
++            AVIF_CHECKRES(avifDecoderDecodeAlpha(decoder, nextImageIndex, info));
++        } else {
++            AVIF_CHECKRES(avifDecoderDecodeTiles(decoder, nextImageIndex, info));
++        }
+     }

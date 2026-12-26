@@ -1,0 +1,38 @@
+/* Report all requests for memory to JavaScript, for memory.mjs. The address
+ * sanitizer calls the first two functions. realloc() is a new block for it. */
+#include "../careful.h"
+#include <emscripten/em_js.h>
+#include <stddef.h>
+
+EM_JS(void, report_request, (void *block, size_t size), {
+	if (Module["onRequest"])
+		Module["onRequest"](block, size);
+});
+
+EM_JS(void, report_free, (void *block), {
+	if (Module["onFree"])
+		Module["onFree"](block);
+});
+
+EM_JS(void, report_optional, (int now), {
+	if (Module["onOptional"])
+		Module["onOptional"](now);
+});
+
+void
+__sanitizer_malloc_hook(void *block, size_t size)
+{
+	report_request(block, size);
+}
+
+void
+__sanitizer_free_hook(void *block)
+{
+	report_free(block);
+}
+
+void
+optional_requests(int now)
+{
+	report_optional(now);
+}

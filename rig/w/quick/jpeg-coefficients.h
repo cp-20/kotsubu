@@ -1,0 +1,518 @@
+/* Take the coefficients out of the blocks that the lanes have found, see
+ * jpeg-lanes.h. Rows and columns are exchanged, see jpeg-pixels.h. The first
+ * coefficients are written later. */
+#pragma once
+#include "jpeg-lanes.h"
+
+/* The last index that matters for each size of a block, by its binary
+ * logarithm */
+static const uint8_t last_index[4] = { 0, 4, 24, 63 };
+/* Where a coefficient is in such a block, in bytes, by how many follow it in
+ * the file. Others go to the place of the first one, which is written last.
+ * That includes those behind the end of a block, for all steps that a table can
+ * have. */
+enum { BEYOND = 256 };
+static const uint8_t places[4][BEYOND + 64] = {
+	{ 0 },
+	{ [BEYOND + 59] = 6, 0, 2, 4 },
+	{ [BEYOND + 39] = 30, 0, 0, 0, 0, 0, 22, 28, 0, 0, 0, 26, 20, 14, 0, 6, 12, 18, 24, 16, 10, 4, 2, 8 },
+	{ [BEYOND] = 126, 110, 124, 122, 108, 94, 78, 92, 106, 120, 118, 104, 90, 76, 62, 46, 60, 74, 88, 102, 116, 114,
+		100, 86, 72, 58, 44, 30, 14, 28, 42, 56, 70, 84, 98, 112, 96, 82, 68, 54, 40, 26, 12, 10, 24, 38, 52, 66, 80,
+		64, 50, 36, 22, 8, 6, 20, 34, 48, 32, 18, 4, 2, 16 },
+};
+#define PLACES_OF(scale) (places[scale] + BEYOND)
+#define BLOCK_BYTES(scale) (2u << 2 * (scale))
+
+/* Store a coefficient. left: how many follow it in the block. Proof: values */
+INLINE void
+store(int16_t *block, int scale, const uint8_t *to, int left, int value)
+PROMISE(
+	needs(scale >= 0 && scale <= 3 && left >= -BEYOND && left <= 63 && object(block, BLOCK_BYTES(scale)))
+	needs(within(PLACES_OF(scale), to, PLACES_OF(scale)))
+	writes(*(int16_t *) ((uint8_t *) block + to[left]))
+	tells(*(int16_t *) ((uint8_t *) block + to[left]) == (int16_t) value)
+)
+{
+	(void) scale;
+	*(int16_t *) ((uint8_t *) block + to[left]) = value;
+}
+
+/* The place where store() would write */
+INLINE int16_t *
+place_in(int16_t *block, int scale, const uint8_t *to, int left)
+PROMISE(
+	needs(scale >= 0 && scale <= 3 && left >= 0 && left <= 63 && object(block, BLOCK_BYTES(scale)))
+	needs(within(PLACES_OF(scale), to, PLACES_OF(scale)))
+	writes()
+	gives(within(block, returned, block + (BLOCK_BYTES(scale) / 2 - 1)))
+)
+{
+	(void) scale;
+	return (int16_t *) ((uint8_t *) block + to[left]);
+}
+
+/* In promises: n blocks in a row, `step` apart, and the numbers in the lists for
+ * the same part of n MCUs */
+enum { GROUP = 64 };                   /* the most at a time */
+#define BLOCKS_BYTES(n, step, scale) ((((n) - 1) * (step) + 1) * BLOCK_BYTES(scale))
+#define SOME_BLOCKS(out, n, step, scale) \
+	needs((n) >= 1 && (n) <= GROUP && (step) >= 1 && (step) <= 2 && object(out, BLOCKS_BYTES(n, step, scale)))
+#define SOME_NUMBERS(from, n) \
+	needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && LANE_LISTS && (from) <= lanes.room - (n) * lanes.parts)
+
+/* ---- For 2 x 2 samples ----
+ *
+ * These need only coefficients 1, 2 and 4, so it's enough to look at the start
+ * of each block. All entries for it are added up: they have the bits to drop,
+ * how much the index of the next coefficient grows, and in the upper quarters
+ * coefficients 2, 1 and 4. */
+enum {
+	FEW_BITS = 12, FEW_DC_BITS = 9,
+	FEW_TABLE = 1 << FEW_BITS,
+	AT_NEXT = 12,                  /* the index of the next coefficient, less one */
+	FEW_DONE = 63,                 /* instead of the bits to drop: nothing else matters */
+	NO_LENGTH = 255,
+};
+/* A word is for a first coefficient and three lookups, or for a code of any
+ * length in the table and two of them. */
+FITS(FEW_DC_BITS + MOST_DC + 3 * FEW_BITS, AHEAD + 1);
+FITS(FEW_BITS + MOST_AC + 2 * FEW_BITS, AHEAD + 1);
+typedef struct {
+	/* By the index of the next coefficient, less one */
+	uint64_t next[4 * FEW_TABLE];
+	/* The next code of another coefficient: its length from bit 8 and its symbol,
+	 * or zero if it's longer */
+	uint16_t code[FEW_TABLE];
+	/* How many bits belong to a first coefficient */
+	uint8_t dc[1 << FEW_DC_BITS];
+} Few;
+/* Where the coefficients are in a sum, by their index. The third one and those
+ * behind the fourth aren't needed. */
+static const uint8_t few_at[32] = { 0, 32, 16, 0, 48 };
+
+/* In promises: the tables for a state and for those behind it. Coefficients only
+ * lead to later ones. */
+#define NEXT_TABLES(t, n) object(t, (sizeof(*(t)) << FEW_BITS) * (n))
+#define STATE(state, left) (state >= 0 && state < 4 && left >= 1 && left <= FEW_BITS)
+
+/* Fill n entries, which are a power of two. */
+INLINE void
+fill_few(uint64_t *out, int n, uint64_t e)
+PROMISE(
+	needs(n >= 1 && n <= FEW_TABLE && !(n & (n - 1)) && object(out, sizeof(*out) * n))
+	writes(bytes(out, sizeof(*out) * n))
+)
+{
+	*out = e;
+	for (int i = 0; i < (n & ~1); i += 2)
+	LOOP(writes(i, bytes(out, sizeof(*out) * n)) keeps(i >= 0 && i <= n && !(i & 1)) lessens(n - i))
+		wasm_v128_store(out + i, wasm_i64x2_splat(e));
+}
+
+/* The entries for the lowest `left` bits of a window if they start with a code
+ * of n bits, and `state` is the index of the next coefficient, less one. See
+ * few_codes(). */
+INLINE void
+few_entries(uint64_t *out, const uint64_t *tails, int symbol, int state, int n, int left)
+PROMISE(
+	needs(STATE(state, left) && n >= 1 && n <= left && symbol >= 0 && symbol < 256)
+	needs(object(out, sizeof(*out) << (left - n)) && NEXT_TABLES(tails, 3 - state))
+	writes(bytes(out, sizeof(*out) << (left - n)))
+)
+{
+	/* With the bits in front of these, that is FEW_DONE. */
+	const uint64_t done = FEW_DONE - FEW_BITS + left;
+	const int run = symbol >> 4, size = symbol & 15, rest = left - n, at = state + 1 + run, tail = rest - size;
+	if (!size || at > 4 || tail < 0) {
+		fill_few(out, 1 << rest, size && at <= 4 ? 0 : done);
+		return;
+	}
+	for (int j = 0; j < 1 << size; j++)
+	COUNTS(j, 1 << size, bytes(out, sizeof(*out) << (left - n)))
+	{
+		const uint64_t value = at == 3 ? 0 : (uint64_t) (uint16_t) extend(~j & ((1 << size) - 1), size) << few_at[at];
+		uint64_t *const to = out + (j << tail);
+		if (at == 4 || !tail)
+			fill_few(to, 1 << tail, value + (at == 4 ? done : ((uint64_t) (at - state) << AT_NEXT) + n + size));
+		else {
+			const uint64_t *const from = tails + (run << FEW_BITS) + (1 << tail);
+			const vec add = wasm_i64x2_splat(value + ((uint64_t) (at - state) << AT_NEXT) + n + size);
+			for (int m = 0; m < 1 << tail; m += 2)
+			LOOP(writes(m, bytes(out, sizeof(*out) << (left - n))) keeps(m >= 0 && m <= 1 << tail && !(m & 1)) lessens((1 << tail) - m))
+				wasm_v128_store(to + m, wasm_i64x2_add(wasm_v128_load(from + m), add));
+		}
+	}
+}
+
+/* What to do for the lowest `left` bits of a window. tails has the same for less
+ * bits, from entry 1 << bits on, for each state behind this one. An entry is zero
+ * if its code isn't complete. */
+INLINE void
+few_codes(uint64_t *out, const uint64_t *tails, const Codes *c, int state, int left)
+PROMISE(
+	needs(STATE(state, left) && object(c, sizeof(*c)))
+	needs(object(out, sizeof(*out) << left) && NEXT_TABLES(tails, 3 - state))
+	writes(bytes(out, sizeof(*out) << left))
+)
+{
+	int at = 1 << left;
+	uint8_t k = 0;
+	for (int n = 1; n <= left; n++)
+	CODES_LOOP(n, k, at, left, bytes(out, sizeof(*out) << left))
+		for (int i = 0; i < c->counts[n] && at >= 1 << (left - n); i++, k++)
+		CODES_LOOP_INSIDE(i, k, at, c->counts[n], left, bytes(out, sizeof(*out) << left))
+		{
+			at -= 1 << (left - n);
+			few_entries(out + at, tails, c->symbols[k], state, n, left);
+		}
+	memset(out, 0, sizeof(*out) * at);
+}
+
+/* The table next[] for a state, after those behind it. tails: room for as much as
+ * there is for all of them, which is not needed later */
+INLINE void
+few_state(uint64_t *next, const Codes *ac, uint64_t *tails, int state)
+PROMISE(
+	needs(state >= 0 && state < 4 && NEXT_TABLES(next, 4) && NEXT_TABLES(tails, 4) && object(ac, sizeof(*ac)))
+	writes(whole(next), whole(tails))
+)
+{
+	uint64_t *const here = tails + (state << FEW_BITS), *const behind = here + FEW_TABLE;
+	for (int left = 1; left < FEW_BITS; left++)
+	COUNTS(left, FEW_BITS, whole(tails))
+		few_codes(here + (1 << left), behind, ac, state, left);
+	few_codes(next + (state << FEW_BITS), behind, ac, state, FEW_BITS);
+}
+
+STEP void
+few_table(Few *t, const Codes *dc, const Codes *ac, uint64_t *tails)
+PROMISE(
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && NEXT_TABLES(tails, 4))
+	writes(whole(t), whole(tails))
+)
+{
+	for (int state = 3; state >= 0; state--)
+	LOOP(writes(state, whole(t), whole(tails)) keeps(state >= -1 && state <= 3) lessens(state + 1))
+		few_state(t->next, ac, tails, state);
+	int at = FEW_TABLE;
+	uint8_t k = 0;
+	for (int n = 1; n <= FEW_BITS; n++)
+	CODES_LOOP(n, k, at, FEW_BITS, bytes(t->code, sizeof(t->code)))
+		for (int i = 0; i < ac->counts[n] && at >= 1 << (FEW_BITS - n); i++, k++)
+		CODES_LOOP_INSIDE(i, k, at, ac->counts[n], FEW_BITS, bytes(t->code, sizeof(t->code)))
+		{
+			const int stop = at - (1 << (FEW_BITS - n));
+			while (at > stop)
+			LOOP(writes(at, bytes(t->code, sizeof(t->code))) keeps(at >= stop && at <= entered(at)) lessens(at - stop))
+				t->code[--at] = n << 8 | ac->symbols[k];
+		}
+	memset(t->code, 0, sizeof(*t->code) * at);
+	at = 1 << FEW_DC_BITS;
+	k = 0;
+	for (int n = 1; n <= FEW_DC_BITS; n++)
+	CODES_LOOP(n, k, at, FEW_DC_BITS, bytes(t->dc, sizeof(t->dc)))
+		for (int i = 0; i < dc->counts[n] && at >= 1 << (FEW_DC_BITS - n); i++, k++)
+		CODES_LOOP_INSIDE(i, k, at, dc->counts[n], FEW_DC_BITS, bytes(t->dc, sizeof(t->dc)))
+		{
+			at -= 1 << (FEW_DC_BITS - n);
+			memset(t->dc + at, dc->symbols[k] <= MOST_DC ? n + dc->symbols[k] : NO_LENGTH, 1 << (FEW_DC_BITS - n));
+		}
+	memset(t->dc, NO_LENGTH, at);
+}
+
+/* What the tables have for the next bits. It can be anything. */
+INLINE uint64_t
+few_entry(const Few *t, uint32_t state, uint64_t word)
+PROMISE(needs(object(t, sizeof(*t)) && state < 4) writes())
+{
+	return t->next[state << FEW_BITS | (word >> (AHEAD + 1 - FEW_BITS) & (FEW_TABLE - 1))];
+}
+
+INLINE uint32_t
+few_code(const Few *t, uint64_t word)
+PROMISE(needs(object(t, sizeof(*t))) writes())
+{
+	return t->code[word >> (AHEAD + 1 - FEW_BITS) & (FEW_TABLE - 1)];
+}
+
+/* The bits of the first coefficient of a block, whose number in a list has the bits
+ * that follow */
+INLINE uint32_t
+few_first(const Few *t, uint64_t number)
+PROMISE(needs(object(t, sizeof(*t))) writes())
+{
+	return t->dc[number >> (AT_SEEN + WINDOW - FEW_DC_BITS) & ((1 << FEW_DC_BITS) - 1)];
+}
+
+/* Take the bits of an entry from the word, and add it to the sum. The tests with
+ * sanitizers and the proofs see what the C code does instead of the assembly. */
+#if __has_feature(address_sanitizer)
+#define FEW_DROP(word, bits) ((word) <<= (bits) & 63)
+#define FEW_LOOK(word, all, table, state) do { \
+	const uint64_t e_ = few_entry(table, state(all), word); \
+	(all) += e_; \
+	FEW_DROP(word, e_); \
+} while (0)
+#define FEW_FIRST(sum) 0
+#define FEW_NEXT(sum) ((sum) >> AT_NEXT & 3)
+#else
+#define FEW_DROP(word, bits) __asm__(GET "%[w]\n" GET "%[e]\ni64.shl\n" SET "%[w]\n" : [w] "+r"(word) : [e] "r"((uint64_t) (bits)))
+#define FEW_ENTRY(state) GET "%[w]\ni64.const %[down]\ni64.shr_u\ni64.const %[window]\ni64.and\ni32.wrap_i64\n" GET "%[t]\ni32.add\n" state \
+	"i64.load 0\n" SET "%[e]\n" GET "%[sum]\n" GET "%[e]\ni64.add\n" SET "%[sum]\n" GET "%[w]\n" GET "%[e]\ni64.shl\n" SET "%[w]\n"
+#define FEW_LOOK(word, all, table, state) ({ uint64_t e_; __asm__(FEW_ENTRY(state) : [w] "+r"(word), [sum] "+r"(all), [e] "=&r"(e_) : [t] "r"((table)->next), \
+	[down] "i"(AHEAD + 1 - FEW_BITS - 3), [window] "i"((FEW_TABLE - 1) << 3), [states] "i"(3 << AT_NEXT), [up] "i"(FEW_BITS + 3 - AT_NEXT)); })
+#define FEW_FIRST ""
+#define FEW_NEXT GET "%[sum]\ni32.wrap_i64\ni32.const %[states]\ni32.and\ni32.const %[up]\ni32.shl\ni32.add\n"
+#endif
+
+/* Whether the coefficients of a block aren't complete, as one bit */
+INLINE uint32_t
+few_open(uint64_t sum)
+{
+	return ((uint32_t) sum - FEW_DONE) >> 7 & 1;
+}
+
+/* Go on with single codes of any length. place: where the last word was */
+static uint64_t
+few_slowly(uint64_t sum, uint32_t place, const Codes *dc, const Codes *ac)
+PROMISE(needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac))) writes())
+{
+#define NEXT_BITS(place) ~(lane_word((place) & PLACE_MASK) << (63 - AHEAD))
+	int at = (sum >> AT_NEXT & 3) + 1;
+	if ((sum & 255) == NO_LENGTH) {
+		place -= long_dc(dc, NEXT_BITS(place)) & 63;
+		at = 1;
+		sum = 0;
+	}
+	else
+		place -= sum & 255;
+	sum &= ~(uint64_t) 0xffff;
+	while (at <= 4)
+	LOOP(writes(at, sum, place) keeps(at >= 1 && at <= 4 + BEYOND) lessens(5 + BEYOND - at))
+	{
+		const uint32_t e = slow_code(ac, NEXT_BITS(place), 0);
+		if (!e || STEP_OF(e) == STEP_END)
+			break;
+		place -= e & 63;
+		at -= STEP_OF(e);
+		if (at <= 5 && at != 4)
+			sum += (uint64_t) (uint16_t) VALUE_OF(e) << few_at[at - 1];
+	}
+	return sum;
+#undef NEXT_BITS
+}
+
+/* Go on with a block: one code of any size, then as many as fit in. place: where
+ * its last word was. Returns whether there are more. */
+INLINE uint32_t
+few_again(uint64_t *out, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac)
+PROMISE(
+	needs(object(out, sizeof(*out)) && object(place, sizeof(*place)))
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
+	writes(*out, *place)
+	gives(returned <= 1)
+)
+{
+	uint64_t sum = *out;
+	const uint32_t last = *place, here = (last - (uint32_t) (sum & 255)) & PLACE_MASK;
+	uint64_t w = lane_word(here);
+	const uint32_t c = few_code(t, w);
+	if (__builtin_expect(!c | ((sum & 255) == NO_LENGTH), 0)) {
+		*out = few_slowly(sum, last, dc, ac);
+		return 0;
+	}
+	const int size = c & 15, at = (sum >> AT_NEXT & 3) + 1 + (c >> 4 & 15), n = c >> 8 & 15;
+	const uint64_t u = w << (63 - AHEAD) << n;
+	const int value = (~(int) ((int64_t) u >> 63) & ((1 << size) - 1)) - (int) (u >> 1 >> (63 - size));
+	const uint64_t bits = (!size | (at > 3)) ? FEW_DONE : n + size;
+	sum = (((sum & ~(uint64_t) 0xffff) + ((uint64_t) (uint16_t) value << few_at[at])) & ~(uint64_t) 0xffff) | (uint64_t) (at & 3) << AT_NEXT | bits;
+	FEW_DROP(w, bits);
+	FEW_LOOK(w, sum, t, FEW_NEXT);
+	FEW_LOOK(w, sum, t, FEW_NEXT);
+	*out = sum;
+	*place = here;
+	return few_open(sum);
+}
+
+/* Finish the blocks in `open`, which are `step` apart. place: where the last
+ * word of each one was */
+STEP void
+few_more(uint64_t *out, int step, uint64_t open, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac)
+PROMISE(
+	needs(step >= 1 && step <= 2 && open && object(out, sizeof(*out) * (step * (63 - __builtin_clzll(open)) + 1)) && object(place, sizeof(*place) * GROUP))
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
+	writes(whole(out), whole(place))
+)
+{
+	/* The index of the next coefficient grows each time. */
+	for (int pass = 0; open && pass < 4; pass++)
+	LOOP(writes(pass, open, whole(out), whole(place)) keeps(pass >= 0 && pass <= 4 && open <= entered(open)) lessens(4 - pass))
+		for (uint64_t left = open; left; left &= left - 1)
+		LOOP(writes(left, open, whole(out), whole(place)) keeps(left <= entered(left) && open <= entered(open)) lessens(left))
+		{
+			const int i = __builtin_ctzll(left);
+			open &= ~((uint64_t) (few_again(out + i * step, place + i, t, dc, ac) ^ 1) << i);
+		}
+}
+
+/* The coefficients of n blocks. from: the number of the first one in the lists.
+ * They are `step` apart in the row. */
+STEP void
+read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, uint64_t *out, int step)
+PROMISE(
+	SOME_BLOCKS(out, n, step, 1)
+	SOME_NUMBERS(from, n)
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
+	writes(whole(out))
+)
+{
+	uint32_t place[GROUP];
+	uint64_t open = 0;
+	const uint32_t parts = lanes.parts;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, open, whole(place), whole(out))
+		keeps(i >= 0 && i <= n && !(open >> 1 >> (i ? i - 1 : 0)) && (i || !open))
+		lessens(n - i)
+	)
+	{
+		const uint64_t x = lane_lists[from + i * parts];
+		place[i] = place_of(x);
+		uint64_t w = lane_word(place[i]), sum = few_first(t, x);
+		FEW_DROP(w, sum);
+		FEW_LOOK(w, sum, t, FEW_FIRST);
+		FEW_LOOK(w, sum, t, FEW_NEXT);
+		FEW_LOOK(w, sum, t, FEW_NEXT);
+		out[i * step] = sum;
+		open |= (uint64_t) few_open(sum) << i;
+	}
+	if (open)
+		few_more(out, step, open, place, t, dc, ac);
+}
+
+/* ---- From the slots ---- */
+
+/* Add the coefficients of a block that have more bits than their place in the
+ * slot. */
+static void
+large_values(uint32_t number, int part, int16_t *block, int scale)
+PROMISE(
+	needs(scale >= 1 && scale <= 3 && object(block, BLOCK_BYTES(scale)) && lanes.values && LANE_LISTS && LANE_SLOTS && LANE_CODES)
+	writes(bytes(block, BLOCK_BYTES(scale)))
+)
+{
+	const uint8_t *const slot = slot_at(number), *const to = PLACES_OF(scale);
+	const int large = *slot;
+	if (large <= MOST_LARGE) {
+		for (int i = 1; i <= large; i++)
+		COUNTS(i, large + 1, bytes(block, BLOCK_BYTES(scale)))
+			store(block, scale, to, FOLLOWING(slot[i]), slot[MOST_LARGE + i] << 8 | slot[SLOT - 1 - slot[i]]);
+		return;
+	}
+	/* These are too many, so read the block again. */
+	const Codes *const ac = ac_of(part);
+	uint32_t bit = bit_of(*number_at(number));
+	bit += long_dc(dc_of(part), lane_bits(bit)) & 63;
+	int left = 63;
+	while (left > FOLLOWING(last_index[scale]))
+	LOOP(writes(left, bit, bytes(block, BLOCK_BYTES(scale))) keeps(left <= 63 && left >= -BEYOND) lessens(left + BEYOND))
+	{
+		const uint32_t e = slow_code(ac, lane_bits(bit), 0);
+		if (!e)
+			break;
+		left += STEP_OF(e);
+		store(block, scale, to, left, VALUE_OF(e));
+		bit += e & 63;
+	}
+}
+
+/* Bytes of a slot in the order of the block. The index of a coefficient is 127
+ * less its place in the slot. */
+#define SLOT_BYTE(from, k) ((k) >= 16 * (from) && (k) < 16 * (from) + 16 ? 15 - ((k) & 15) : -1)
+#define SLOT_ORDER(from, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) \
+	KEPT8(SLOT_BYTE(from, a), SLOT_BYTE(from, b), SLOT_BYTE(from, c), SLOT_BYTE(from, d), SLOT_BYTE(from, e), SLOT_BYTE(from, f), \
+	SLOT_BYTE(from, g), SLOT_BYTE(from, h), SLOT_BYTE(from, i), SLOT_BYTE(from, j), SLOT_BYTE(from, k), SLOT_BYTE(from, l), \
+	SLOT_BYTE(from, m), SLOT_BYTE(from, n), SLOT_BYTE(from, o), SLOT_BYTE(from, p))
+/* 16 coefficients, of which those from 16 * i on are in v[i] */
+#define SLOT_PART(i, ...) pick(v[i], SLOT_ORDER(i, __VA_ARGS__))
+#define SLOT_STORE(out, bytes) ({ const vec b_ = bytes; wasm_v128_store(out, wasm_i16x8_extend_low_i8x16(b_)); \
+	wasm_v128_store((out) + 8, wasm_i16x8_extend_high_i8x16(b_)); })
+
+/* One block. v: its slot, with the first coefficients at the end of v[0] */
+INLINE void
+read_slot(const vec *v, int16_t *out, int scale)
+PROMISE(
+	needs(scale >= 1 && scale <= 3 && object(v, 4 * sizeof(*v)) && object(out, BLOCK_BYTES(scale)))
+	writes(bytes(out, BLOCK_BYTES(scale)))
+)
+{
+	if (scale == 1)
+		wasm_v128_store64_lane(out, wasm_i16x8_extend_low_i8x16(pick(v[0], KEPT8(15, 13, 14, 11, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1))), 0);
+	else if (scale == 2) {
+#define ALL(f, i) f(i, 0, 2, 3, 9, 1, 4, 8, 11, 5, 7, 12, 18, 6, 13, 17, 24)
+		SLOT_STORE(out, wasm_v128_or(ALL(SLOT_PART, 0), ALL(SLOT_PART, 1)));
+#undef ALL
+	}
+	else {
+#define ALL(f, i) f(i, 0, 2, 3, 9, 10, 20, 21, 35, 1, 4, 8, 11, 19, 22, 34, 36)
+		SLOT_STORE(out, wasm_v128_or(wasm_v128_or(ALL(SLOT_PART, 0), ALL(SLOT_PART, 1)), ALL(SLOT_PART, 2)));
+#undef ALL
+#define ALL(f, i) f(i, 5, 7, 12, 18, 23, 33, 37, 48, 6, 13, 17, 24, 32, 38, 47, 49)
+		SLOT_STORE(out + 16, wasm_v128_or(wasm_v128_or(ALL(SLOT_PART, 0), ALL(SLOT_PART, 1)), wasm_v128_or(ALL(SLOT_PART, 2), ALL(SLOT_PART, 3))));
+#undef ALL
+#define ALL(f, i) f(i, 14, 16, 25, 31, 39, 46, 50, 57, 15, 26, 30, 40, 45, 51, 56, 58)
+		SLOT_STORE(out + 32, wasm_v128_or(wasm_v128_or(ALL(SLOT_PART, 0), ALL(SLOT_PART, 1)), wasm_v128_or(ALL(SLOT_PART, 2), ALL(SLOT_PART, 3))));
+#undef ALL
+#define ALL(f, i) f(i, 27, 29, 41, 44, 52, 55, 59, 62, 28, 42, 43, 53, 54, 60, 61, 63)
+		SLOT_STORE(out + 48, wasm_v128_or(wasm_v128_or(ALL(SLOT_PART, 1), ALL(SLOT_PART, 2)), ALL(SLOT_PART, 3)));
+#undef ALL
+	}
+}
+
+/* The coefficients of n blocks of a part that matter at a scale. from: the
+ * number of the first one in the lists. They are `step` apart in the row.
+ * large_blocks() adds the values that have more bits than their place. Without
+ * them, this loop has few enough variables to keep them all in registers. */
+INLINE void
+read_slots(uint32_t from, int n, int scale, int16_t *out, int step)
+PROMISE(
+	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
+	SOME_BLOCKS(out, n, step, scale)
+	SOME_NUMBERS(from, n)
+	writes(whole(out))
+)
+{
+	const uint8_t *const slots = lane_slots;
+	const uint32_t parts = lanes.parts;
+	uint32_t slot = (from + 1) * SLOT, at = 0;
+	for (int left = n; left; left--, slot += parts * SLOT, at += step << (2 * scale))
+	LOOP(
+		writes(left, slot, at, whole(out))
+		keeps(left >= 0 && left <= n && slot == (from + 1 + (n - left) * parts) * SLOT && at == (uint32_t) ((n - left) * step) << (2 * scale))
+		lessens(left)
+	)
+	{
+		vec v[4];
+		for (int i = 0; i < 1 << scale >> 1; i++)
+		COUNTS(i, 1 << scale >> 1, whole(v))
+			v[i] = wasm_v128_load(slots + slot + SLOT - 16 - 16 * i);
+		read_slot(v, out + at, scale);
+	}
+}
+
+STEP void
+slots_to_row(uint32_t from, int n, int scale, int16_t *out, int step)
+PROMISE(
+	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
+	SOME_BLOCKS(out, n, step, scale)
+	SOME_NUMBERS(from, n)
+	writes(whole(out))
+)
+{
+	if (scale == 1)
+		read_slots(from, n, 1, out, step);
+	else if (scale == 2)
+		read_slots(from, n, 2, out, step);
+	else
+		read_slots(from, n, 3, out, step);
+}

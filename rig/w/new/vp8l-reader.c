@@ -1,0 +1,407 @@
+/* The data starts with a list of transforms. Some of them have a small picture,
+ * with a pixel for each tile of the large one. Then the large picture follows. The
+ * transforms turn its pixels into those of the result. */
+#include "vp8l-reader.h"
+#include <stdlib.h>
+#include <string.h>
+#include "simd.h"
+#include "vp8l-predict.h"
+
+_Static_assert((int) VP8L_MOST_ROWS == (int) MOST_ROWS_TOGETHER, "the transforms get all rows at once");
+_Static_assert((int) VP8L_MOST_ROWS % (int) PREDICTED_ROWS == 0, "all calls but the last one need complete groups of rows");
+
+/* ---- The transforms of a file ---- */
+
+INLINE uint32_t
+add(uint32_t a, uint32_t b)
+{
+	return (((a & 0xff00ff00) + (b & 0xff00ff00)) & 0xff00ff00) | (((a & 0x00ff00ff) + (b & 0x00ff00ff)) & 0x00ff00ff);
+}
+
+/* Make what a transform needs from the pixels of its small picture, which belong to it
+ * then. NULL if there is not enough memory. */
+/* Proof: any-loads */
+static void *
+keep_modes(uint32_t *pixels, uint32_t count)
+PROMISE(
+	needs(count >= 1 && count <= 1 << 25 && object(pixels, 4 * count))
+	writes(whole(pixels))
+	gives(points(returned, (void *) pixels))
+)
+{
+	/* They take the place of the pixels. */
+	uint8_t *const modes = (uint8_t *) pixels;
+	for (uint32_t i = 0; i < count; i++)
+	COUNTS(i, count, whole(modes))
+	{
+		const int mode = any_at(&pixels[i]) >> 8 & 15;
+		modes[i] = mode < 14 ? mode : 0;
+	}
+	return modes;
+}
+
+/* Proof: any-loads */
+static void *
+keep_factors(uint32_t *pixels, uint32_t count)
+PROMISE(
+	needs(count >= 1 && count <= 1 << 25 && object(pixels, 4 * count))
+	writes(heap)
+	frees(pixels)
+	gives(returned == NULL || object(returned, sizeof(CrossColor) * count))
+)
+{
+	CrossColor *const factors = malloc(count * sizeof(*factors));
+	if (factors)
+		for (uint32_t i = 0; i < count; i++)
+		COUNTS(i, count, whole(factors))
+			factors[i] = cross_color(any_at(&pixels[i]));
+	free(pixels);
+	return factors;
+}
+
+/* Proof: any-loads */
+static void *
+keep_table(uint32_t *pixels, uint32_t count)
+PROMISE(
+	needs(count >= 1 && count <= 256 && object(pixels, 4 * count))
+	writes(heap)
+	frees(pixels)
+	gives(returned == NULL || object(returned, 1024))
+)
+{
+	/* Each color is the difference to the one before. */
+	uint32_t *const colors = calloc(256, sizeof(*colors));
+	uint32_t last = 0;
+	if (colors)
+		for (uint32_t i = 0; i < count; i++)
+		COUNTS(i, count, last, whole(colors))
+			colors[i] = last = add(any_at(&pixels[i]), last);
+	free(pixels);
+	return colors;
+}
+
+/* Read what belongs to a transform. The rows get shorter if it joins pixels. Returns 0,
+ * 413 or 422. */
+static int
+open_transform(Vp8lBits *b, Transform *t, int *w, int h)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(t, sizeof(Transform)) && (int) t->kind >= PREDICTOR && t->kind < TRANSFORMS)
+	needs(object(w, sizeof(int)) && *w >= 1 && *w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE)
+	writes(b->at, *w, t->w, t->shift, t->across, pointer(t->data), heap)
+	gives(returned == 0 || returned == 413 || returned == 422)
+	gives(t->w == before(*w) && *w == (!returned && t->kind == COLOR_TABLE ? NUMBERS_SIZE(t->w, t->shift) : *w) && *w >= 1 && *w <= before(*w))
+	gives(returned || t->kind == COLOR_TABLE || *w == before(*w))
+	gives(returned || TRANSFORM_NUMBERS(t, VP8L_MOST_SIDE, h))
+	gives(returned ? missing(t->data) : TRANSFORM_DATA(t, h))
+)
+{
+	t->w = *w;
+	t->shift = t->across = 0;
+	t->data = NULL;
+	if (t->kind == SUBTRACT_GREEN)
+		return 0;
+	int across, down = 1;
+	if (t->kind == COLOR_TABLE) {
+		across = 1 + take_bits(b, 8);
+		t->shift = across > 16 ? 0 : across > 4 ? 1 : across > 2 ? 2 : 3;
+		*w = NUMBERS_SIZE(*w, t->shift);
+	}
+	else {
+		t->shift = 2 + take_bits(b, 3);
+		across = (*w + (1 << t->shift) - 1) >> t->shift;
+		down = (h + (1 << t->shift) - 1) >> t->shift;
+	}
+	t->across = across;
+	int status;
+	uint32_t *const pixels = read_small_picture(b, across, down, &status);
+	if (status)
+		return status;
+	const uint32_t count = product(down, across);
+	t->data = t->kind == PREDICTOR ? keep_modes(pixels, count) : t->kind == CROSS_COLOR ? keep_factors(pixels, count) : keep_table(pixels, count);
+	return t->data ? 0 : 413;
+}
+
+/* ---- Rows ---- */
+
+/* The rows from y on have tiles, because those of the whole picture have some. This does
+ * nothing. */
+static inline void
+tile_facts(const Transform *t, int y, int count, int h)
+PROMISE(
+	needs(object(t, sizeof(Transform)) && t->shift >= 2 && t->shift <= 9 && t->across >= 1 && t->across <= 1 << 12)
+	needs(y >= 0 && count >= 1 && h <= VP8L_MOST_SIDE && count <= h && y <= h - count)
+	writes()
+	gives(PRODUCT(TILE_LINES(y, count, t->shift), t->across) <= TRANSFORM_TILES(t, h))
+)
+{
+	inside(0, TILE_LINES(y, count, t->shift), TILE_LINES(0, h, t->shift), t->across);
+}
+
+/* The tiles of a transform for these rows */
+INLINE CrossTiles
+cross_tiles(const Transform *t, int y, int count, int h)
+{
+	tile_facts(t, y, count, h);
+	return (CrossTiles) { t->data, t->across, t->shift };
+}
+
+/* In promises: the next rows of the result have their places. */
+#define NEXT_ROWS(r, count) \
+	needs(object(r, sizeof(Vp8lReader)) && VP8L_ROWS_RIGHT(r) && (count) >= 1 && (count) <= VP8L_MOST_ROWS && (r)->y <= (r)->h - (count) && \
+		(r)->y % VP8L_MOST_ROWS == 0) \
+	needs(object((r)->rows, (1 + VP8L_MOST_ROWS) * (r)->stride))
+
+/* What rows without gaps mean for the transforms, which count to the last one. This does
+ * nothing. */
+/* Proof: products */
+static inline void
+row_facts(uint32_t count, uint32_t w)
+PROMISE(
+	needs(count >= 1 && count <= VP8L_MOST_ROWS && w >= 1 && w <= VP8L_MOST_SIDE)
+	writes()
+	gives(PRODUCT(count - 1, w) + w == PRODUCT(count, w) && PRODUCT(count - 1, w) <= 1 << 26 && PRODUCT(count, w) <= 1 << 26)
+	gives(PRODUCT(count - 1, 4 * w) + 4 * w == 4 * PRODUCT(count, w) && PRODUCT(count - 1, 4 * w) <= 1 << 28)
+)
+{
+	(void) count, (void) w;
+}
+
+/* Take the next rows of the large picture, and undo the last transforms if this can happen
+ * in the same loop. Returns how many are left. The bytes can be negated then. */
+static int
+take_picture(const Vp8lReader *r, int place, int count, int *negated)
+PROMISE(
+	NEXT_ROWS(r, count)
+	needs(object(r->main, sizeof(Vp8lPicture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
+	needs(r->main->room <= 1 << 26 && !!r->main->narrow == (r->main->style == ONLY_GREEN) && ROWS_AT(r->main, place, count))
+	needs(object(r->main->pixels, PIXEL_BYTES(r->main) + BYTES_BEHIND) && object(negated, sizeof(int)))
+	TRANSFORM_RIGHT(needs, r, 0, 1)
+	TRANSFORM_RIGHT(needs, r, 1, 1)
+	TRANSFORM_RIGHT(needs, r, 2, 1)
+	TRANSFORM_RIGHT(needs, r, 3, 1)
+	writes(*negated, whole(r->rows))
+	gives(returned >= 0 && returned <= r->count)
+)
+{
+	const Vp8lPicture *const p = r->main;
+	const uint8_t *const pixels = p->pixels + place;
+	const Transform *const all = r->transforms;
+	uint8_t *const rows = r->rows + r->stride;
+	int k = r->count;
+	*negated = 0;
+	row_facts(count, p->w);
+	if (has_green(p)) {
+		if (k && all[k - 1].kind == COLOR_TABLE) {
+			k--;
+			look_up_colors(rows, r->stride, pixels, p->w, all[k].w, count, all[k].data, all[k].shift);
+		}
+		else
+			take_green(rows, r->stride, pixels, p->w, p->w, count, p->constant);
+		return k;
+	}
+	CrossTiles cross;
+	const int crossed = k && all[k - 1].kind == CROSS_COLOR;
+	if (crossed)
+		cross = cross_tiles(&all[--k], r->y, count, r->h);
+	Last last = NO_CHANGE;
+	if (k && all[k - 1].kind == PREDICTOR) {
+		last = NEGATE;
+		*negated = 1;
+	}
+	else if (k && all[k - 1].kind == SUBTRACT_GREEN) {
+		last = ADD_GREEN;
+		k--;
+	}
+	take_colors(rows, r->stride, pixels, 4 * (size_t) p->w, p->w, r->y, count, crossed ? &cross : NULL, p->style == WHOLE_COLORS, last);
+	return k;
+}
+
+/* The rows have numbers of colors. These move to the end of each row, and the colors don't
+ * overtake them. */
+static void
+undo_table(const Vp8lReader *r, int k, int count)
+PROMISE(
+	NEXT_ROWS(r, count)
+	needs(k >= 0 && k < TRANSFORMS && r->transforms[k].kind == COLOR_TABLE && TRANSFORM_NUMBERS(&r->transforms[k], r->w, r->h))
+	needs(object(r->transforms[k].data, 1024))
+	writes(whole(r->rows))
+)
+{
+	const Transform *const t = &r->transforms[k];
+	const int w = NUMBERS_SIZE(t->w, t->shift);
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, whole(r->rows))
+	{
+		uint8_t *const row = r->rows + r->stride + start_of_row(i, r->stride), *const numbers = row + r->stride - 16 - w;
+		keep_green(row, w);
+		memmove(numbers, row, w);
+		look_up_colors(row, r->stride, numbers, 0, t->w, 1, t->data, t->shift);
+	}
+}
+
+/* Undo the transform k. The bytes can be `negated` before. Those behind a predictor are
+ * inverted, and there is only one. Returns if the bytes are inverted then. */
+static int
+undo_transform(const Vp8lReader *r, int k, int count, int negated, int inverted)
+PROMISE(
+	NEXT_ROWS(r, count)
+	needs(k >= 0 && k < TRANSFORMS && TRANSFORM_NUMBERS(&r->transforms[k], r->w, r->h))
+	needs(TRANSFORM_DATA(&r->transforms[k], r->h))
+	writes(whole(r->rows))
+)
+{
+	const Transform *const t = &r->transforms[k];
+	uint8_t *const rows = r->rows + r->stride;
+	if (t->kind == PREDICTOR) {
+		if (!negated)
+			subtract_colors(rows, r->stride, t->w, count, 0);
+		tile_facts(t, r->y, count, r->h);
+		undo_predictions(r->rows, r->stride, t->w, r->y, count, t->data, t->across, t->shift);
+		if (count > PREDICTED_ROWS)
+			undo_predictions(r->rows + PREDICTED_ROWS * r->stride, r->stride, t->w, r->y + PREDICTED_ROWS, count - PREDICTED_ROWS, t->data, t->across, t->shift);
+		memcpy(r->rows, r->rows + start_of_row(count - 1, r->stride) + r->stride, 4 * (size_t) t->w);
+		return 1;
+	}
+	if (t->kind == SUBTRACT_GREEN) {
+		add_green(rows, r->stride, t->w, count, inverted);
+		return 0;
+	}
+	if (inverted)
+		subtract_colors(rows, r->stride, t->w, count, 255);
+	if (t->kind == CROSS_COLOR) {
+		const CrossTiles cross = cross_tiles(t, r->y, count, r->h);
+		take_colors(rows, r->stride, rows, r->stride, t->w, r->y, count, &cross, 0, NO_CHANGE);
+	}
+	else
+		undo_table(r, k, count);
+	return 0;
+}
+
+/* Make the next rows of the result from those of the large picture. */
+/* Proof: unwind undo_transforms.0:5 */
+static void
+undo_transforms(const Vp8lReader *r, int place, int count)
+PROMISE(
+	NEXT_ROWS(r, count)
+	needs(object(r->main, sizeof(Vp8lPicture)) && PICTURE_SIDES(r->main) && r->main->h == r->h && r->main->w <= r->w)
+	needs(r->main->room <= 1 << 26 && !!r->main->narrow == (r->main->style == ONLY_GREEN) && ROWS_AT(r->main, place, count))
+	needs(object(r->main->pixels, PIXEL_BYTES(r->main) + BYTES_BEHIND))
+	TRANSFORM_RIGHT(needs, r, 0, 1)
+	TRANSFORM_RIGHT(needs, r, 1, 1)
+	TRANSFORM_RIGHT(needs, r, 2, 1)
+	TRANSFORM_RIGHT(needs, r, 3, 1)
+	writes(whole(r->rows))
+)
+{
+	/* The predictions want negated differences, and return inverted colors. Each
+	 * loop can do this together with the transform next to it. */
+	int negated, inverted = 0;
+	for (int k = take_picture(r, place, count, &negated); k > 0; k--)
+		inverted = undo_transform(r, k - 1, count, negated, inverted);
+	uint8_t *const rows = r->rows + r->stride;
+	if (inverted)
+		subtract_colors(rows, r->stride, r->w, count, 255);
+	for (int i = 0; r->kind == VP8L_GREEN && i < count; i++)
+	COUNTS(i, count, whole(r->rows))
+		keep_green(rows + start_of_row(i, r->stride), r->w);
+}
+
+/* ---- The whole ---- */
+
+/* Proof: unwind vp8l_open.0:6 */
+Vp8lReader *
+vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
+{
+	Vp8lReader *const r = calloc(1, sizeof(*r));
+	Vp8lPicture *const main = calloc(1, sizeof(*main));
+	*status = 413;
+	if (!r || !main) {
+		free(r);
+		free(main);
+		return NULL;
+	}
+	r->main = main;
+	start_bits(&r->bits, data, size);
+	r->kind = kind;
+	r->w = w;
+	r->h = h;
+	r->stride = 4 * ((size_t) (w + ROW_SLACK / 4 + 3) & ~(size_t) 3);
+	int narrow = w, known = 0;
+	/* The size and a hint about transparency are 37 bits. A version of 0 follows. */
+	if (kind == VP8L_BGRA)
+		r->bits.at = 37;
+	*status = kind == VP8L_BGRA && take_bits(&r->bits, 3) ? 422 : 0;
+	while (!*status && take_bits(&r->bits, 1)) {
+		Transform t = { .kind = take_bits(&r->bits, 2) };
+		/* Each one can only be there once. */
+		*status = too_far(&r->bits) || known >> t.kind & 1 ? 422 : open_transform(&r->bits, &t, &narrow, h);
+		known |= 1 << t.kind;
+		if (!*status)
+			r->transforms[r->count++] = t;
+	}
+	const int table = known == 1 << COLOR_TABLE;
+	/* If there is nothing but a table, and only green matters, the codes can have the
+	 * colors instead of their numbers. */
+	uint32_t *const colors = kind == VP8L_GREEN && table && !*status && !r->transforms[0].shift ? r->transforms[0].data : NULL;
+	if (!*status)
+		*status = open_main_picture(&r->bits, main, narrow, h, colors, again);
+	if (!*status && main->colors) {
+		r->transforms[0].data = NULL;
+		r->count = 0;
+	}
+	if (!*status && !(r->rows = malloc((1 + VP8L_MOST_ROWS) * r->stride)))
+		*status = 413;
+	/* libwebp has another loop for this case, which doesn't notice when only the
+	 * last symbol ends behind the data. */
+	r->lenient = main->plain && kind == VP8L_GREEN && table && !main->cache_bits;
+	if (*status) {
+		vp8l_close(r);
+		return NULL;
+	}
+	adds_up(0, 0, 0, main->w);       /* 0 rows have 0 pixels. */
+	return r;
+}
+
+const uint8_t *
+vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
+{
+	Vp8lPicture *const p = r->main;
+	const int n = r->h - r->y < VP8L_MOST_ROWS ? r->h - r->y : VP8L_MOST_ROWS;
+	*count = n;
+	*stride = r->stride;
+	const int place = read_picture_rows(&r->bits, p, r->y, n);
+	if (place < 0 || (r->y + n == r->h && too_far(&r->bits) && !r->lenient))
+		return NULL;
+	const uint8_t *const pixels = p->pixels + place;
+	const uint8_t *rows = r->rows;
+	/* The large picture can have the levels already, or the numbers of them. */
+	const int few = r->kind == VP8L_GREEN && has_green(p) ? r->count : TRANSFORMS;
+	if (few == 0) {
+		*stride = p->w;
+		rows = pixels;
+	}
+	else if (few == 1 && r->transforms[0].kind == COLOR_TABLE) {
+		row_facts(n, p->w);
+		look_up_levels(r->rows, r->stride, pixels, p->w, r->w, n, r->transforms[0].data, r->transforms[0].shift);
+	}
+	else {
+		undo_transforms(r, place, n);
+		rows += r->stride;
+	}
+	r->y += n;
+	return rows;
+}
+
+/* Proof: unwind vp8l_close.0:5 */
+void
+vp8l_close(Vp8lReader *r)
+{
+	if (!r)
+		return;
+	for (int i = 0; i < TRANSFORMS; i++)
+		free(r->transforms[i].data);
+	free_picture(r->main);
+	free(r->main);
+	free(r->rows);
+	free(r);
+}

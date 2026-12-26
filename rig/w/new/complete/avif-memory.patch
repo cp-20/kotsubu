@@ -1,0 +1,60 @@
+--- a/src/codec_aom.c
++++ b/src/codec_aom.c
+@@ -706,22 +706,11 @@
+     // Speed 10: RealTime    CpuUsed 9
+     unsigned int aomUsage = AOM_USAGE_GOOD_QUALITY;
+     // Use AOM_USAGE_ALL_INTRA (added in https://crbug.com/aomedia/2959) if available.
+-#if defined(AOM_USAGE_ALL_INTRA)
+-    if (useAllIntra) {
+-        aomUsage = AOM_USAGE_ALL_INTRA;
+-    }
+-#endif
+     int aomCpuUsed = -1;
+     if (encoder->speed != AVIF_SPEED_DEFAULT) {
+         aomCpuUsed = AVIF_CLAMP(encoder->speed, 0, 9);
+         if (aomCpuUsed >= 7) {
+-#if defined(AOM_USAGE_ALL_INTRA) && defined(ALL_INTRA_HAS_SPEEDS_7_TO_9)
+-            if (!useAllIntra) {
+-                aomUsage = AOM_USAGE_REALTIME;
+-            }
+-#else
+             aomUsage = AOM_USAGE_REALTIME;
+-#endif
+         }
+     }
+ 
+@@ -898,7 +887,6 @@
+             cfg->g_limit = 1;
+         }
+         if (useAllIntra) {
+-#if !defined(AOM_USAGE_ALL_INTRA)
+             // Use the default settings of the new AOM_USAGE_ALL_INTRA (added in
+             // https://crbug.com/aomedia/2959).
+             //
+@@ -910,7 +898,6 @@
+             cfg->kf_mode = AOM_KF_DISABLED;
+             // Tell libaom that all frames will be key frames.
+             cfg->kf_max_dist = 0;
+-#endif
+         } else {
+             if (encoder->keyframeInterval > 0) {
+                 cfg->kf_max_dist = encoder->keyframeInterval;
+@@ -1338,8 +1325,6 @@
+         if (!aomCodecEncodeFinish(codec, output)) {
+             return AVIF_RESULT_UNKNOWN_ERROR;
+         }
+-        aom_codec_destroy(&codec->internal->encoder);
+-        codec->internal->encoderInitialized = AVIF_FALSE;
+     }
+     if (encoder->extraLayerCount > 0) {
+         ++codec->internal->currentLayer;
+@@ -1383,6 +1368,9 @@
+             break;
+         }
+     }
++    // Make room for the file.
++    aom_codec_destroy(&codec->internal->encoder);
++    codec->internal->encoderInitialized = AVIF_FALSE;
+     return AVIF_TRUE;
+ }
+ 
