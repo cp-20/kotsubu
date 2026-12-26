@@ -1303,20 +1303,21 @@ vp8l-any.c
     write_photo_rows 2: 65536
     write_smaller copy: 65536
 vp8l-codes.c
+    add_lengths: 16 bytes + 65536
+    append_run: 256 bytes + 65536
     build_table 1: 0.25 pixels + 65536
     build_table 2: 512 bytes + 65536
-    build_table 3: 512 bytes + 65536
     complete: 256 bytes + 65536
+    double_entries: 32 bytes + 65536
+    enter_long_code: 512 bytes + 65536
     enter_short_codes 1: 2 pixels + 65536
-    enter_short_codes 2: 32 bytes + 65536
-    enter_short_codes 3: 8 pixels + 65536
+    enter_short_codes 2: 8 pixels + 65536
     fill_entries: 256 bytes + 65536
+    list_first: 4 pixels + 65536
     more_bits: 0.0009765625 pixels + 65536
+    read_each_length: 256 bytes + 65536
     read_first_lengths 1: 4 pixels + 65536
     read_first_lengths 2: 4 pixels + 65536
-    read_lengths 1: 256 bytes + 65536
-    read_lengths 2: 0.5 bytes + 65536
-    same_lengths: 4 pixels + 65536
 vp8l-codes.h
     start_bits: 65536
 vp8l-colors.c
@@ -1349,6 +1350,7 @@ vp8l-picture.c
     groups_fit 3: 65536
     leave_loop 1: 65536
     leave_loop 2: 65536
+    near_distances: 64 bytes + 65536
     number_groups 1: 0.5 bytes + 65536
     number_groups 2: 1 bytes + 65536
     number_groups 3: 0.5 bytes + 65536

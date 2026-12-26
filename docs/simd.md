@@ -9,8 +9,8 @@
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all inputs](#proven-for-all-inputs) | 402 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 136 | The same |
-| [Only copies](#only-copies) | 18 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 135 | The same |
+| [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
@@ -88,7 +88,7 @@ which sanitizers can check.
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/draw.h](../native/vp8/draw.h): `draw_block`, `draw_small`<br>[vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
-| [vp8l-codes.c](../native/vp8l-codes.c): `enter_short_codes`, `same_lengths`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
+| [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [webp-animation.c](../native/webp-animation.c): `draw_row` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
@@ -106,7 +106,7 @@ they write only where they may, but not what. The tests would see a wrong byte.
 | [vp8/coder.h](../native/vp8/coder.h): `begin_lane`, `end_lane`, `end_partition` | [lossy.c](../native/test/lossy.c) |
 | [svg/outline.c](../native/svg/outline.c): `pair_at`<br>[svg/path.c](../native/svg/path.c): `put_point` | [svg.c](../native/test/svg.c) |
 | [tiff-lzw.c](../native/tiff-lzw.c): `copy_rest` | [tiff.c](../native/test/tiff.c) |
-| [vp8l-codes.c](../native/vp8l-codes.c): `fill_entries` | [vp8l-reader.c](../native/test/vp8l-reader.c) |
+| [vp8l-codes.c](../native/vp8l-codes.c): `double_entries`, `fill_entries` | [vp8l-reader.c](../native/test/vp8l-reader.c) |
 | [jpeg-wide.c](../native/jpeg-wide.c): `load` | [wide.c](../native/test/wide.c) |
 | [zlib-reader.c](../native/zlib-reader.c): `copy_behind` | [zlib.c](../native/test/zlib.c) |
 
