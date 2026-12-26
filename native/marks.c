@@ -102,34 +102,44 @@ typedef struct {
 } Squares;
 #define SQUARES(s) object(s, sizeof(Squares))
 
-/* There are no marks behind the last column of a rectangle. */
+/* No marks count outside the changes. The line has a spare word at each end. */
 static void
-end_line(uint16_t line[WORDS + 16], int end)
-PROMISE(needs(object(line, 2 * (WORDS + 16)) && end >= 1 && end <= MOST_SAMPLES) writes(bytes(line, 2 * (WORDS + 16))))
+end_line(uint16_t line[WORDS + 16], int start, int end)
+PROMISE(needs(object(line, 2 * (WORDS + 16)) && start >= 0 && start < end && end <= MOST_SAMPLES) writes(bytes(line, 2 * (WORDS + 16))))
 {
-	const int word = (end - 1) >> 4;
-	line[word] &= (2u << ((end - 1) & 15)) - 1;
-	line[word + 1] = 0;
+	const int first = start >> 4, last = MARK_WORDS(end);
+	line[first + 1] &= 0xffffu << (start & 15);
+	line[last] &= (2u << ((end - 1) & 15)) - 1;
 }
 
 /* A row of squares: those without marks in this line, which begins with column x. They are in the
  * bits from `shift` on. */
 static void
-add_squares(const uint16_t line[WORDS + 16], int x, int columns, int shift, Squares *out)
+add_squares(const uint16_t line[WORDS + 16], int x, int columns, int shift, int reach, Squares *out)
 PROMISE(
 	needs(object(line, 2 * (WORDS + 16)) && x >= 0 && columns >= 1 && columns <= WORDS && (x >> 4) + columns <= WORDS + 1)
-	needs(shift >= 0 && shift <= 12 && SQUARES(out))
+	needs(shift >= 0 && shift <= 12 && reach >= 0 && reach <= 4 && SQUARES(out))
 	writes(*out)
 )
 {
-	const uint16_t *const from = line + (x >> 4);
-	const int skipped = x & 15;
+	/* The four marks of each square and, for changes of pixels, the
+	 * adjacent pairs whose colors can reach the square. */
+	const uint16_t *const from = line + ((x + 16 - reach) >> 4);
+	const int skipped = (x + 16 - reach) & 15;
 	for (int i = 0; i < columns; i += 8)
 	LOOP(writes(i, *out) keeps(i >= 0 && i % 8 == 0 && i <= columns + 7) lessens(columns + 8 - i))
 	{
-		/* 16 marks for each macroblock */
+		const vec next = wasm_v128_load(from + i + 1);
 		vec v = wasm_v128_or(wasm_u16x8_shr(wasm_v128_load(from + i), skipped),
-			wasm_i16x8_shl(wasm_i16x8_shl(wasm_v128_load(from + i + 1), 15 - skipped), 1));
+			wasm_i16x8_shl(wasm_i16x8_shl(next, 15 - skipped), 1));
+		if (reach) {
+			const vec more = wasm_v128_or(wasm_u16x8_shr(next, skipped),
+				wasm_i16x8_shl(wasm_i16x8_shl(wasm_v128_load(from + i + 2), 15 - skipped), 1));
+			const vec four = wasm_v128_or(wasm_u16x8_shr(v, 4), wasm_i16x8_shl(more, 12));
+			if (reach == 4)
+				v = wasm_v128_or(v, wasm_v128_or(wasm_u16x8_shr(v, 8), wasm_i16x8_shl(more, 8)));
+			v = wasm_v128_or(v, four);
+		}
 		v = wasm_v128_or(v, wasm_u16x8_shr(v, 1));
 		v = wasm_v128_andnot(SPLAT16(0x1111), wasm_v128_or(v, wasm_u16x8_shr(v, 2)));
 		/* Now each square has a bit, with three others between them. */
@@ -203,52 +213,56 @@ PROMISE(
 
 /* The squares of brightness of a row of macroblocks. Around the rectangle, there is nothing to see. */
 static void
-find_squares(const uint16_t *marks, int w, int h, Rect r, int row, Squares *out)
+find_squares(const uint16_t *marks, int w, int h, Rect r, Rect changed, int reach, int row, Squares *out)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
 	needs(r.w >= 1 && r.h >= 1 && r.x >= 0 && r.y >= 0 && r.x <= w - r.w && r.y <= h - r.h && r.w <= w && r.h <= h)
-	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w)) + 2))
+	needs(CHANGE_MAP(marks, w, h, changed, reach))
 	needs(row >= 0 && row < MARK_WORDS(r.h) && SQUARES(out))
 	writes(*out)
 )
 {
 	const int stride = MARK_WORDS(w), columns = MARK_WORDS(r.w);
-	const Words words = words_of(r.x, r.x + r.w);
-	uint16_t line[WORDS + 16];
+	const Words words = words_of(changed.x, changed.x + changed.w);
+	uint16_t line[WORDS + 16] = { 0 };
 	memset(out->light + 1, 0, 2 * columns);
 	for (int k = 0; k < 4; k++)
 	COUNTS(k, 4, whole(line), *out)
 	{
-		const int y = 16 * row + 4 * k, count = r.h - y < 4 ? r.h - y : 4;
-		if (count <= 0) {
-			memset(line, 0, sizeof(line));
-			add_squares(line, r.x, columns, 4 * k, out);
-			continue;
+		const int y = r.y + 16 * row + 4 * k;
+		const int top = y - reach > changed.y ? y - reach : changed.y;
+		const int end = between(0, y + 4 + reach, changed.y + changed.h);
+		if (y >= r.y + r.h || end <= top)
+			memset(line + 1 + words.start, 0, 2 * (words.end - words.start));
+		else if (!marks)
+			memset(line + 1 + words.start, 0xff, 2 * (words.end - words.start));
+		else {
+			const uint32_t first = lines_start(top, end - top, h, stride);
+			adds_up(end - top - 1, 1, end - top, stride);
+			(void) product(1, stride);
+			join_marks(marks + first, stride, end - top, words, line + 1);
 		}
-		const uint32_t first = lines_start(r.y + y, count, h, stride);
-		adds_up(count - 1, 1, count, stride);
-		(void) product(1, stride);
-		join_marks(marks + first, stride, count, words, line);
-		end_line(line, r.x + r.w);
-		add_squares(line, r.x, columns, 4 * k, out);
+		end_line(line, changed.x, changed.x + changed.w);
+		add_squares(line, r.x, columns, 4 * k, reach, out);
 	}
 	out->light[0] = out->light[columns + 1] = 0xffff;
+	out->light[columns] |= unseen_outside(r.w - 16 * (columns - 1), r.h - 16 * row);
 }
 
 int
-unseen_marks(const uint16_t *marks, int w, int h, Rect r, Unseen *out)
+unseen_marks(const uint16_t *marks, int w, int h, Rect r, Rect changed, int reach, Unseen *out)
 {
 	const int columns = MARK_WORDS(r.w), rows = MARK_WORDS(r.h);
 	Squares three[3];
 	int number = 0;
 	memset(&three[0], 0xff, sizeof(Squares));
-	find_squares(marks, w, h, r, 0, &three[1]);
+	find_squares(marks, w, h, r, changed, reach, 0, &three[1]);
 	for (int row = 0; row < rows; row++)
 	LOOP(writes(row, number, whole(three), whole(out)) keeps(row >= 0 && row <= rows && number >= 0 && number <= row << 13) lessens(rows - row))
 	{
 		Squares *const above = &three[row % 3], *const here = &three[(row + 1) % 3], *const below = &three[(row + 2) % 3];
 		if (row + 1 < rows)
-			find_squares(marks, w, h, r, row + 1, below);
+			find_squares(marks, w, h, r, changed, reach, row + 1, below);
 		else
 			memset(below, 0xff, sizeof(Squares));
 		Unseen *const line = out + line_start(row, rows, columns);

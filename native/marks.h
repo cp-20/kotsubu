@@ -77,14 +77,19 @@ PROMISE(
 	return (Window) { between(0, start * to / from, last - 1), last };
 }
 
-/* The squares of a rectangle without any marks. Returns how many there are for brightness, without
- * those behind its edges. */
+/* The squares of a frame which can keep the old screen. Only marks in
+ * changed count. Without a map, the whole of changed has marks. Each mark
+ * reaches this many more rows and columns in every direction. Returns the
+ * number of hidden squares of brightness inside the frame. */
 #define UNSEEN_OF(unseen, w, h) object(unseen, sizeof(Unseen) * PRODUCT(MARK_WORDS(h), MARK_WORDS(w)))
-int unseen_marks(const uint16_t *marks, int w, int h, Rect r, Unseen *out)
+#define CHANGE_MAP(marks, width, height, changed, reach) (IN_CANVAS(changed, width, height) && (changed).w >= 1 && (changed).h >= 1 && \
+	((reach) == 0 || (reach) == 2 || (reach) == 4) && (missing(marks) || (PRODUCT(height, MARK_WORDS(width)) <= 1 << 23 && \
+	object(marks, 2 * PRODUCT(height, MARK_WORDS(width)) + 2))))
+int unseen_marks(const uint16_t *marks, int w, int h, Rect r, Rect changed, int reach, Unseen *out)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
 	needs(r.w >= 1 && r.h >= 1 && r.x >= 0 && r.y >= 0 && r.x <= w - r.w && r.y <= h - r.h && r.w <= w && r.h <= h)
-	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w)) + 2))
+	needs(CHANGE_MAP(marks, w, h, changed, reach))
 	needs(PRODUCT(MARK_WORDS(r.h), MARK_WORDS(r.w)) <= 1 << 18 && UNSEEN_OF(out, r.w, r.h))
 	writes(whole(out))
 );

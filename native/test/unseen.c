@@ -121,20 +121,29 @@ check_marks(void)
 		marks[i / w * stride + i % w / 16] |= seen[i] << i % w % 16;
 	const int x = some(w), y = some(h);
 	const Rect r = some(3) ? (Rect) { x, y, 1 + some(w - x), 1 + some(h - y) } : (Rect) { 0, 0, w, h };
-	/* A square is seen as a whole. */
+	const int left = some(r.w), top = some(r.h), reach = 2 * some(3), all_changed = !some(4);
+	const Rect changed = some(2) ? r : (Rect) { r.x + left, r.y + top, 1 + some(r.w - left), 1 + some(r.h - top) };
+	/* Spread the changes to the pixels which use their colors, then
+	 * paint whole squares. Marks outside the changes are from older frames. */
 	int hidden = 0;
+	memset(whole, 0, r.w * r.h);
+	for (int v = changed.y; v < changed.y + changed.h; v++)
+		for (int u = changed.x; u < changed.x + changed.w; u++) {
+			if (!all_changed && !seen[v * w + u])
+				continue;
+			for (int b = v - r.y - reach; b <= v - r.y + reach; b++)
+				for (int a = u - r.x - reach; a <= u - r.x + reach; a++)
+					if (a >= 0 && a < r.w && b >= 0 && b < r.h)
+						whole[(b & ~3) * r.w + (a & ~3)] = 1;
+		}
 	for (int v = 0; v < r.h; v++)
 		for (int u = 0; u < r.w; u++) {
-			int any = 0;
-			for (int b = v & ~3; b < smaller((v & ~3) + 4, r.h); b++)
-				for (int a = u & ~3; a < smaller((u & ~3) + 4, r.w); a++)
-					any |= seen[(r.y + b) * w + r.x + a];
-			whole[v * r.w + u] = any;
-			hidden += !any && u % 4 == 0 && v % 4 == 0;
+			whole[v * r.w + u] = whole[(v & ~3) * r.w + (u & ~3)];
+			hidden += !whole[v * r.w + u] && u % 4 == 0 && v % 4 == 0;
 		}
 	const int columns = MARK_WORDS(r.w), all = columns * MARK_WORDS(r.h);
 	Unseen *const got = malloc(sizeof(Unseen) * all);
-	const int found = unseen_marks(marks, w, h, r, got);
+	const int found = unseen_marks(all_changed ? NULL : marks, w, h, r, changed, reach, got);
 	if (found != hidden)
 		fail("%d hidden squares instead of %d", found, hidden);
 	for (int i = 0; i < all; i++) {

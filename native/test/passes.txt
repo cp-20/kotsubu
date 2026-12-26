@@ -686,6 +686,7 @@ marks.c
     find_squares: 65536
     find_squares copy 1: 65536
     find_squares copy 2: 65536
+    find_squares copy 3: 65536
     join_marks 1: 65536
     join_marks 2: 0.25 result + 65536
     join_marks 3: 1 result + 65536
@@ -1487,15 +1488,20 @@ webp.c
     copy_area copy: 0.25 pixels + 65536
     copy_rect: 65536
     copy_rect copy: 1 result + 65536
+    cuts_color 1: 65536
+    cuts_color 2: 65536
+    cuts_color copy 1: 65536
+    cuts_color copy 2: 65536
+    cuts_color copy 3: 65536
     find_recent: 65536
     find_visible 1: 65536
     find_visible 2: 0.125 result + 65536
-    find_visible copy 1: 65536
+    find_visible copy 1: 0.015625 result + 65536
     find_visible copy 2: 65536
     flush: 65536
     is_opaque 1: 65536
     is_opaque 2: 0.25 result + 65536
-    is_opaque 3: 1 result + 65536
+    is_opaque 3: 2 result + 65536
     keep_unchanged copy: 65536
     leave_frame copy: 65536
     movie_new copy: 65536
