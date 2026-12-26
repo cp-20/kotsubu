@@ -897,7 +897,7 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
 -- At quality 80, the step is 23. So a pixel can be off by 5, 16 of them by 11 together, and a color by 2.
 #guard
   let screen (light : Nat → Nat → Nat) (color : UInt8 := 128) : Reduced :=
-    .planes (.make 24 5 fun x y => (light x y).toUInt8) (plain 12 3 color) (plain 12 3 128)
+    .planes (.make 24 5 fun x y => (light x y).toUInt8) (.make 12 3 fun x _ => if x % 4 = 1 then color else 128) (plain 12 3 128)
   let looks (light : Nat → Nat → Nat) (color : UInt8 := 128) : Bool := (screen fun _ _ => 100).looks (slackOf 80) (screen light color)
   -- One pixel, two of the same block, and noise
   looks (fun x y => if x = 9 && y = 2 then 105 else 100) && !looks (fun x y => if x = 9 && y = 2 then 106 else 100) &&
@@ -906,6 +906,13 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
   -- One level more everywhere, and a pale line in a column or a row
   !looks (fun _ _ => 101) && !looks (fun x _ => if x = 9 then 106 else 100) && !looks (fun _ y => if y = 2 then 102 else 100) &&
   looks (fun _ _ => 100) 130 && !looks (fun _ _ => 100) 131
+-- Four colors in a row can be off by 5 together, and fewer at the end of a row by less.
+#guard
+  let looks (color : Nat → UInt8) : Bool := (Reduced.planes (plain 20 2 100) (plain 10 1 128) (plain 10 1 128)).looks (slackOf 80)
+    (.planes (plain 20 2 100) (.make 10 1 fun x _ => color x) (plain 10 1 128))
+  looks (fun x => if x % 4 < 2 && x < 8 then 130 else 128) && !looks (fun x => if x % 4 < 3 && x < 8 then 130 else 128) &&
+  looks (fun _ => 129) && looks (fun x => if x % 2 = 0 then 130 else 126) &&
+  looks (fun x => if x = 9 then 130 else 128) && !looks (fun x => if 8 ≤ x then 130 else 128)
 -- Alpha never changes, and nobody sees the color of a transparent pixel.
 #guard
   let looks (now old : Color) : Bool := (Reduced.pixels (plain 8 2 now)).looks (slackOf 80) (.pixels (plain 8 2 old))

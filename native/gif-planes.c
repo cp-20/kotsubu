@@ -299,27 +299,45 @@ scaled(vec sums, vec scale)
 	return wasm_v128_and(x, SPLAT32(255));
 }
 
+/* The blocks of a frame that don't look the same */
+static int planes_active;
+
+/* The distances of bytes */
+INLINE vec
+distances(vec a, vec b)
+{
+	return wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a));
+}
+
+/* The sums of four signed bytes each */
+INLINE vec
+fours(vec v)
+{
+	return wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_extadd_pairwise_i8x16(v));
+}
+
+/* Are the values of a block so close to the old ones that nobody sees a difference? */
+INLINE int
+looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
+{
+	const vec over = wasm_u8x16_sub_sat(distances(light, old), wasm_v128_load8_splat(&s->each));
+	const vec tint = wasm_u8x16_sub_sat(distances(colors, before), wasm_v128_load8_splat(&s->color));
+	if (wasm_v128_any_true(wasm_v128_or(over, tint)))
+		return 0;
+	/* All differences fit into signed bytes now. */
+	const vec zero = SPLAT32(0), four = fours(wasm_i8x16_sub(light, old)), tints = fours(wasm_i8x16_sub(colors, before));
+	const vec two = wasm_i32x4_add(wasm_i32x4_shuffle(four, tints, 0, 1, 4, 5), wasm_i32x4_shuffle(four, zero, 2, 3, 4, 4));
+	const vec sums = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, zero, 1, 4, 4, 4));
+	return !wasm_v128_any_true(wasm_i32x4_gt(wasm_i32x4_abs(sums), wasm_v128_load(s->sums)));
+}
+
 /* Store the values of a block: two rows of brightness, and four values of U
  * and of V. `at` is where its line begins in a quarter of the brightness.
  * Both rows go into the same square of the mask. Save their common
  * marks in the first byte. For the neighboring squares, use only the
  * changes of color rounded to the nearest 16. Video colors are from
- * 16 to 240, so adding 8 keeps each of them in its byte. */
-/* Prototype: changes up to these are too small to see. */
-uint8_t planes_still[2];
-int planes_mean, planes_tint;
-INLINE int
-tint_far(vec a, vec b)
-{
-	const vec s = wasm_i32x4_sub(wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(a)), wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(b)));
-	return abs(wasm_i32x4_extract_lane(s, 0)) > planes_tint || abs(wasm_i32x4_extract_lane(s, 1)) > planes_tint;
-}
-INLINE int
-sum_of(vec v)
-{
-	const vec s = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(v));
-	return wasm_i32x4_extract_lane(s, 0) + wasm_i32x4_extract_lane(s, 1) + wasm_i32x4_extract_lane(s, 2) + wasm_i32x4_extract_lane(s, 3);
-}
+ * 16 to 240, so adding 8 keeps each of them in its byte. A block that looks the same keeps its old
+ * values, and has no marks. */
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
 PROMISE(
@@ -333,15 +351,13 @@ PROMISE(
 	uint8_t *const y = p->y + 4 * at + PLANES_BLOCK * block;
 	uint8_t *const u = p->y + 4 * quarter + at + PLANES_BLOCK / 2 * block, *const v = u + quarter;
 	const vec old = wasm_v128_load64_lane(y + stride, wasm_v128_load64_zero(y), 1);
-	{
-		const vec before = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
-		const vec a = wasm_v128_or(wasm_u8x16_sub_sat(both, old), wasm_u8x16_sub_sat(old, both));
-		const vec b = wasm_v128_and(wasm_v128_or(wasm_u8x16_sub_sat(uv, before), wasm_u8x16_sub_sat(before, uv)), wasm_i64x2_const(-1, 0));
-		if (!wasm_v128_any_true(wasm_v128_or(wasm_u8x16_sub_sat(a, wasm_v128_load8_splat(planes_still)), wasm_u8x16_sub_sat(b, wasm_v128_load8_splat(planes_still + 1)))) && abs(sum_of(both) - sum_of(old)) <= planes_mean && !tint_far(uv, before))
-			return 0;
-	}
-	const vec light = wasm_v128_xor(both, old);
 	const vec then = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
+	const Slack *const s = block == p->out_w / PLANES_BLOCK ? &p->partial : &p->slack;
+	if (!looks_same(s, both, old, wasm_i64x2_shuffle(uv, SPLAT32(0), 0, 2), then))
+		planes_active++;
+	else if (p->busy < 2)
+		return 0;
+	const vec light = wasm_v128_xor(both, old);
 	const vec bias = wasm_i8x16_splat(8);
 	const vec color = wasm_v128_xor(wasm_i8x16_add(uv, bias), wasm_i8x16_add(then, bias));
 	const vec rows = wasm_v128_or(light, wasm_i64x2_shuffle(light, light, 1, 0));
@@ -887,6 +903,14 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 }
 
 void
+planes_slack(Planes *p, int step)
+{
+	p->slack = p->partial = slack_of(step);
+	/* The columns behind the picture would count for the mean of the colors. */
+	p->partial.color = step / 16;
+}
+
+void
 planes_free(Planes *p)
 {
 	if (!p)
@@ -1179,21 +1203,26 @@ PROMISE(
 }
 
 Rect
-planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *colors, Rect changed, const uint16_t *marks)
+planes_update(Planes *p, const uint8_t *canvas, const uint32_t *colors, Rect changed, const uint16_t *marks)
 {
-	if (rect_empty(changed))
+	if (rect_empty(changed)) {
+		p->busy = 0;
 		return (Rect) { 0 };
+	}
 	if (colors)
 		memcpy(planes_palette, colors, sizeof(planes_palette));
 	const Canvas source = { canvas, colors != NULL };
 	const Window rows = samples_above(changed.y, changed.y + changed.h, p->h, p->out_h);
 	const int first = rows.start / 2, end = (rows.end + 1) / 2, all = 2 * p->lines, words = MARK_WORDS(p->out_w);
+	planes_active = 0;
 	for (int line = first; line < end; line++)
 	COUNTS(line, end, whole(p->y), whole(p->marks), whole(planes_pairs); IF_ANY(p->sums))
 	{
 		memset(p->marks + lines_start(2 * line, 2, all, words), 0, 4 * words);
 		update_line(p, line, &source, changed, marks);
 	}
+	/* If everything moves, there is no noise to leave out, and single old blocks cost more than they save. */
+	p->busy = 10 * planes_active < 9 * p->blocks * p->lines ? 0 : p->busy < 2 ? p->busy + 1 : 2;
 	spread_colors(p, first, end);
 	/* The row and the columns behind an odd size don't count. */
 	const int top = larger(0, 2 * first - 1), bottom = between(0, 2 * end + 1, p->out_h), rest = p->out_w % 16;

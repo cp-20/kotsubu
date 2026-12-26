@@ -6,6 +6,7 @@
 #include "lines.h"
 #include "marks.h"
 #include "rect.h"
+#include "slack.h"
 
 typedef struct {
 	int w, h, out_w, out_h;
@@ -81,13 +82,13 @@ PROMISE(
 	gives(IN_CANVAS(returned, w, changed.y + changed.h))
 );
 /* Update a copy of a canvas with h rows, which differs only in this rectangle, and mark in the rows
- * of the rectangle what changed. Returns the smallest rectangle with all marks. */
-extern int pixels_still, pixels_mean;
-Rect mark_update(uint8_t *src, int w, int h, Rect changed, uint8_t *copy, uint16_t *marks)
+ * of the rectangle what changed. Where nobody sees a change, the canvas gets the old pixels again.
+ * Returns the smallest rectangle with all marks. */
+Rect mark_update(uint8_t *canvas, int w, int h, Rect changed, Slack slack, uint8_t *copy, uint16_t *marks)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26)
-	needs(object(src, 4 * PRODUCT(h, w)) && object(copy, 4 * PRODUCT(h, w)))
+	needs(object(canvas, 4 * PRODUCT(h, w)) && object(copy, 4 * PRODUCT(h, w)))
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
-	writes(whole(src), whole(copy), whole(marks))
+	writes(whole(canvas), whole(copy), whole(marks))
 	gives(IN_CANVAS(returned, w, h))
 );

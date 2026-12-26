@@ -110,6 +110,51 @@ check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *b
 		fail("%s: wrong rectangle for the changes", name);
 }
 
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean. */
+static int
+looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
+{
+	int sums[3] = { 0 }, columns = 0;
+	for (int i = 0; i < 16; i++) {
+		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1), d = (int) (a[at] & 255) - (int) (b[at] & 255);
+		sums[0] += d;
+		if (4 * abs(d) > step)
+			return 0;
+	}
+	for (int i = x; i < x + 8 && i < w; i += 2, columns++)
+		for (int c = 1; c < 3; c++) {
+			const int at = y * w + i, d = (int) (a[at] >> 8 * c & 255) - (int) (b[at] >> 8 * c & 255);
+			sums[c] += d;
+			if (8 * abs(d) > step)
+				return 0;
+		}
+	return 2 * abs(sums[0]) <= step && 16 * abs(sums[1]) <= columns * step && 16 * abs(sums[2]) <= columns * step;
+}
+
+static int
+same_block(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y)
+{
+	const size_t bytes = 4 * smaller(8, w - x);
+	return !memcmp(a + y * w + x, b + y * w + x, bytes) && (y + 1 == h || !memcmp(a + (y + 1) * w + x, b + (y + 1) * w + x, bytes));
+}
+
+/* A block has its old values if nobody sees the difference, and otherwise the exact ones. Only when
+ * everything moves, it can also have these. */
+static void
+check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const uint32_t *exact, int w, int h, int step, int moves)
+{
+	for (int y = 0; y < h; y += 2)
+		for (int x = 0; x < w; x += 8) {
+			const int fresh = same_block(now, exact, w, h, x, y);
+			if (!fresh && !same_block(now, old, w, h, x, y))
+				fail("%s: the block at %d,%d is neither old nor new", name, x, y);
+			if (!fresh && !looks(now, exact, w, h, x, y, step))
+				fail("%s: the block at %d,%d stays, but it looks different (step %d)", name, x, y, step);
+			if (fresh && !moves && x + 8 <= w && !same_block(old, exact, w, h, x, y) && looks(old, exact, w, h, x, y, step))
+				fail("%s: the block at %d,%d changes, but nobody sees it (step %d)", name, x, y, step);
+		}
+}
+
 /* Areas with one color have the same values everywhere. */
 static void
 check_flat(const char *name, Vp8Planes v, int w, int h)
@@ -153,14 +198,19 @@ check(const Sizes *s, int grid)
 	uint16_t *const marks = malloc(2 * words * h), *const all = malloc(2 * words * h);
 	memset(all, 0xff, 2 * words * h);
 	uint32_t colors[PALETTE], palette[PALETTE];
+	/* Similar colors, whose changes can be too small to see */
+	const int noise = some(3) ? 0 : 1 + some(30), step = 4 + some(some(2) ? 30 : 281);
 	for (int i = 0; i < PALETTE; i++) {
 		colors[i] = 0xff000000 | (i < 8 ? (i & 1) * 255 | (i >> 1 & 1) * 0xff00 | (i >> 2) * 0xff0000 : some(1 << 24));
+		if (noise)
+			colors[i] = 0xff000000 | (100 + some(noise)) | (120 + some(noise)) << 8 | (140 + some(noise)) << 16;
 		palette[i] = video_color(colors[i]);
 	}
 	/* These weights of rows are the worst ones to round, see some_sizes(). */
 	const int worst = h == 507 && out_h == 8;
 	const unsigned count = worst || some(2) ? PALETTE : 1 + some(12);
-	Planes *const p = planes_new(w, h, out_w, out_h, grid);
+	Planes *const p = planes_new(w, h, out_w, out_h, grid), *const less = planes_new(w, h, out_w, out_h, grid);
+	planes_slack(less, step);
 	for (int frame = 0; frame < 5; frame++) {
 		const Rect r = frame ? some_rect(w, h) : (Rect) { 0, 0, w, h };
 		const int few = worst ? 0 : some(3), more = some(3), kind = worst ? 4 : some(5), flat = some(count), one = !worst && !some(4);
@@ -189,12 +239,21 @@ check(const Sizes *s, int grid)
 		if (memcmp(now, whole, 4 * (size_t) out_w * out_h))
 			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
 		planes_free(other);
+		uint32_t *const old = pixels_of(planes_view(less), out_w, out_h);
+		const int moves = less->busy == 2;
+		const Rect seen = planes_update(less, indices ? canvas : (const uint8_t *) pixels, indices ? palette : NULL, r, marks);
+		uint32_t *const left = pixels_of(planes_view(less), out_w, out_h);
+		check_changes(name, seen, planes_marks(less), old, left, out_w, out_h);
+		check_left_out(name, old, left, whole, out_w, out_h, step, moves);
+		free(old);
+		free(left);
 		compare(name, v, canvas, colors, s);
 		free(before);
 		free(now);
 		free(whole);
 	}
 	planes_free(p);
+	planes_free(less);
 	free(canvas);
 	free(marks);
 	free(all);

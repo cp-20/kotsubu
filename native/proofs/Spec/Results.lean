@@ -206,13 +206,15 @@ structure Slack where
   mean : Rat
   /-- For a color of 2 × 2 pixels -/
   color : Rat
+  /-- For the mean of four of them in a row -/
+  colorMean : Rat
 
 /-- All of it comes from the step for waves of brightness, so it's less than what this quality loses
     anyway. Noise, and what an earlier encoder has left, are waves around the same mean. A shadow, a
     slow fade or an area with a new color change the mean, and people see that much sooner. -/
 def slackOf (quality : Nat) : Slack :=
   let step : Rat := (stepsOf quality).waves
-  { each := step / 4, mean := step / 32, color := step / 8 }
+  { each := step / 4, mean := step / 32, color := step / 8, colorMean := step / 16 }
 
 /-- Is each value close to the new one? -/
 def Grid.near (most : Rat) (now old : Grid UInt8) : Bool :=
@@ -223,14 +225,22 @@ def Grid.level (most : Rat) (now old : Grid UInt8) : Bool :=
   let sum (g : Grid UInt8) (i j : Nat) : Int := ((List.range 16).map fun k => (g.nearest (8 * i + k % 8) (2 * j + k / 8)).toNat).sum
   everywhere ((now.w + 7) / 8) ((now.h + 1) / 2) fun i j => (sum now i j - sum old i j).natAbs ≤ 16 * most
 
+/-- Is the mean of four values in a row close to the new one? At the end of a row, there can be fewer. -/
+def Grid.levelInRows (most : Rat) (now old : Grid UInt8) : Bool :=
+  everywhere ((now.w + 3) / 4) now.h fun i y =>
+    let places := (List.range' (4 * i) 4).filter (· < now.w)
+    let sum (g : Grid UInt8) : Int := (places.map fun x => (g.at x y).toNat).sum
+    (sum now - sum old).natAbs ≤ places.length * most
+
 /-- Does the `old` picture look like the one of `now`? Its alpha is the same. -/
 def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
   let close (a b : Grid UInt8) : Bool := a.near s.each b && a.level s.mean b
+  let tint (a b : Grid UInt8) : Bool := a.near s.color b && a.levelInRows s.colorMean b
   match now, old with
   | .pixels p, .pixels q =>
     let seen (p : Picture) (part : Color → UInt8) := p.map fun c => if c.a = 0 then 0 else part c
     p.both (fun a b => a.a = b.a) q && [(·.r), (·.g), (·.b)].all fun part => close (seen p part) (seen q part)
-  | .planes y u v, .planes y' u' v' => close y y' && u.near s.color u' && v.near s.color v'
+  | .planes y u v, .planes y' u' v' => close y y' && tint u u' && tint v v'
   | _, _ => false
 
 /-- May the screens stand for the pictures `shown`? Each one looks like the new picture of its own time.

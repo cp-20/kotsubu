@@ -25,7 +25,6 @@ enum { NO_READER, IN_HEADER, IN_PIXELS };
 #include "../png-reader.h"
 #include "../png-writer.h"
 #include "../shrink.h"
-#include "../still.h"
 #include "../svg/picture.h"
 #include "../svg/svg.h"
 #include "../webp.h"
@@ -293,6 +292,7 @@ typedef struct {
 	 * a lossy frame codes all of the changed rectangle again. */
 	uint8_t *shown;
 	uint16_t *marks;
+	Slack slack;                 /* what may stay as it is */
 } Sequence;
 
 /* In promises: what it has from sequence_open() on. Only the numbers of a filter change. */
@@ -371,12 +371,10 @@ PROMISE(
 	s->movie = movie_new(img, config, background);
 	if (!s->movie)
 		return 413;
-	if (img->target == WEBP_OUT && !config->lossless && !img->careful)
+	if (img->target == WEBP_OUT && !config->lossless && !img->careful) {
+		s->slack = slack_of(vp8_step(config->quality));
 		remember_shown(s);
-	extern const uint8_t *vp8_step_of(int quality);
-	const int step = *vp8_step_of(config->quality);
-	pixels_still = step * STILL_PIXEL / 64 < 31 ? step * STILL_PIXEL / 64 : 31;
-	pixels_mean = step * STILL_MEAN / 16;
+	}
 	return 0;
 }
 
@@ -404,7 +402,7 @@ PROMISE(
 	Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
 	if (s->shown)
-		changed = mark_update(img->frame, img->width, img->height, changed, s->shown, s->marks);
+		changed = mark_update(img->frame, img->width, img->height, changed, s->slack, s->shown, s->marks);
 	return movie_add(s->movie, img, duration, changed, s->marks, 0);
 }
 

@@ -233,6 +233,14 @@ PROMISE(
 	score[10] = score[11] = 1 << 30;
 }
 
+int
+vp8_step(int quality)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, quality);
+	return vp8_ac_steps[t.step];
+}
+
 static void
 set_scores(Settings *s, const Vp8Tuning *t)
 PROMISE(
@@ -2656,16 +2664,4 @@ vp8_write(Vp8 *v, int index, Output *out)
 	COUNTS(k, parts, done, whole(v), *out, heap)
 		done = write_part_of(&v->list[token_part(v, index, k)], out);
 	return done;
-}
-
-/* Prototype */
-const uint8_t *vp8_step_of(int quality);
-const uint8_t *
-vp8_step_of(int quality)
-{
-	Vp8Tuning t;
-	static uint8_t step;
-	vp8_tuning(&t, quality);
-	step = vp8_ac_steps[t.step] > 255 ? 255 : vp8_ac_steps[t.step];
-	return &step;
 }
