@@ -16,11 +16,12 @@ let state = 1;
 const random = n => (state = state * 48271 % 2147483647) % n;
 
 const [W, H] = [150, 110];
-// Waves with a little noise, or areas of a few colors. The seed changes all colors.
+// Waves with a little noise, or areas of a few colors with specks, since most of a file for areas alone is its head.
+// The seed changes all colors.
 function picture(seed, colors = 0) {
     const pixels = Buffer.alloc(4 * W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const at = 4 * (W * y + x), area = seed + (x >> 4) + 3 * (y >> 4);
+        const at = 4 * (W * y + x), area = seed + (x >> 4) + 3 * (y >> 4) + (colors && !random(12));
         const wave = i => 128 + 100 * Math.sin((x * (i + 1) + y * (3 - i)) / 17 + seed * (i + 2)) + random(20);
         for (let i = 0; i < 3; i++) pixels[at + i] = colors ? (area % colors) * (37 + 50 * i + 11 * seed) : wave(i);
         pixels[at + 3] = 255;

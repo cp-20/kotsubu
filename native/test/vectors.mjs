@@ -109,8 +109,8 @@ const choices = [
   }],
   ['Predictions of pixels. There are proofs for each of them, `lossless_tile`.', {
   }],
-  ['Where the same pixels may have been before. `find_copy` and `look_up` compare them.', {
-    'vp8l-any.c': 'number_of',
+  ['Where the same pixels may have been before. `look_up` and `equal_pixels` compare them.', {
+    'vp8l-any.c': 'number_of long_number find_near find_candidates',
   }],
   ['What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`.', {
     'vp8l-any.c': 'cheapest_way sum4 fill_costs guessed_size relate_colors',
