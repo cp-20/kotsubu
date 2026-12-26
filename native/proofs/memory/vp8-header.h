@@ -176,7 +176,8 @@ anything(any_vp8_limit);
 #define VP8_FILTER_INDEX ((unsigned) any_vp8_limit % 8)
 #define VP8_FILTER_LANE ((unsigned) any_vp8_limit / 8 % 16)
 #define VP8_FILTER_ENTRY(d) (d)->smoothing[VP8_FILTER_INDEX / 2][VP8_FILTER_INDEX % 2]
-#define VP8_LIMITS(d) ((d)->simple == said_filter.simple && VP8_FILTER_ENTRY(d).level == said_filter.selected && \
+#define VP8_LIMITS(d) (said_filter.selected >= 0 && said_filter.selected <= 63 && said_filter.sharpness >= 0 && said_filter.sharpness <= 7 && \
+	(d)->simple == said_filter.simple && VP8_FILTER_ENTRY(d).level == said_filter.selected && \
 	VP8_LANE(VP8_FILTER_ENTRY(d), said_filter.selected, said_filter.sharpness, said_filter.simple, VP8_FILTER_LANE))
 static struct {
 	int index, simple, level, sharpness, changes[8], selected;
