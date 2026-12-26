@@ -84,6 +84,10 @@ PROMISE(
 	gives(b->size == 0)
 );
 
+/* A stream with one unfiltered row of four bytes, behind a zero. */
+void deflate_pixel(uint8_t *out, const uint8_t *row)
+PROMISE(needs(object(out, 13) && object(row, 5)) writes(bytes(out, 13)));
+
 void clear_block(Block *b)
 PROMISE(
 	needs(object(b, sizeof(Block)))
