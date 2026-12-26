@@ -141,6 +141,13 @@ samples miss a mistake that needs a rare combination of them.
 - If such a proof fails, the message has the line, and tells in the words of
   `contracts.h` what isn't always true there. It also has the command that shows
   how this can happen.
+- Before each merge, run `npm run test:memory` on the merged state, and not only
+  the proofs of the files that have changed: a change in one file can take away
+  the proof of a function in another. It remembers what it has proven. With 8
+  CPUs it takes less than 2 minutes if nothing has changed, a few more after
+  most changes, up to an hour if a type has changed that many files use, and an
+  hour and a half without earlier results. Those of another checkout also count
+  with `npm run test:memory -- --also FOLDER`, for its `build/native/memory`.
 - No proof should take more than five minutes. If one does, the reason often is
   a product of two variables. [lines.h](native/lines.h) has facts about these.
   Otherwise, move a part of the function to a `static inline` function with a
