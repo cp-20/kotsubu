@@ -48,6 +48,8 @@
   also faster, and 8% for drawings.
 - Animated GIF files take about 4 % less time as lossy WebP files, and those that
   become exactly half as wide 7 to 10 %.
+- Screenshots as PNG and lossless WebP: reducing them takes less time, with the
+  same results. Most of their rows repeat the one above, at least in large parts.
 
 ### Fixed
 

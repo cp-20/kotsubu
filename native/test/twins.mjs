@@ -32,6 +32,8 @@ const VERSIONS = {
     "jpeg-lanes.h": ["BEGINS", "lane_word", "narrow_rounds", "wide_rounds"],
     // The first one has no instruction in it. The others stop tests at operands that nobody may use.
     "simd.h": ["FINE_FACTOR", "FINE_MASK", "FINE_PLACES", "IN_ORDER"],
+    // This only stops tests, if something happens that never should.
+    "strips.c": ["NEVER_IF"],
     "vp8l-symbols.c": ["start_of", "value_for"],
     "zlib-reader.c": ["COPY_ENTRIES", "FILL", "LOOK_AT_TOKEN", "PUT_TOKEN", "START"],
 };

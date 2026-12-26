@@ -45,14 +45,14 @@ check_lanczos(Lanczos usual, int samples, int side, double before, int even)
 	const Lanczos axis = even ? even_pairs(usual) : usual;
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
-	/* reduce_line() checks the whole span using its first and last kernels.
+	/* span_of() only looks at the first and the last kernel of a strip.
 	 * Check all the starts, including those between the samples below. */
 	for (int i = 0, previous = 0; even && i < to; i++) {
 		const int start = table[i * pairs].offset;
 		if (start < previous || start % 2 || start > from + from % 2 - 2 * pairs)
 			fail("%s: kernel %d begins at %d after %d", name, i, start, previous);
 		previous = start;
-		/* column_of_pairs() only looks at the first offset. */
+		/* The kernels in strips.c only look at the first offset. */
 		for (int k = 0; k < pairs; k++) {
 			const Pair *const p = &table[i * pairs + k];
 			if ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k)
@@ -100,6 +100,12 @@ check_areas(int from, int to, int grid, int most)
 		/* How much the mean of black and white samples can be wrong */
 		double wrong = 0;
 		area_weights(want, from, to, grid, i);
+		/* column_in_order() only looks at the first offset. */
+		for (int k = 1; !grid && k < pairs; k++) {
+			const Pair *const p = table + i * pairs;
+			if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)
+				fail("%s: pair %d for %d begins at %d, and the first one at %d", name, k, i, p[k].offset, p->offset);
+		}
 		for (int j = 0; j < from; j++)
 			sum += got[j];
 		for (int j = 0; j < from; j++)

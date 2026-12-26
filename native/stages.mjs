@@ -1,7 +1,7 @@
 // Which part of a conversion each file in native/ is for
 const stages = [
     ["read", /^(svg\/|vp8\/(decoder|pixels|bools|draw|smooth|state|tokens)|vp8l-(codes|colors|picture|predict|reader|rows|symbols)|alpha-reader|webp-(reader|file|animation)|png-(reader|chunks|pixels)|apng|tiff-|zlib-|jpeg-(?!writer)|gif(?!-planes)|frame-sum|lzw|bmp|exif|complete\/)/],
-    ["reduce", /^(resize|areas|lanczos|shrink|planes|gif-planes|marks|lines|slack)/],
+    ["reduce", /^(resize|areas|lanczos|strips|finish|shrink|planes|gif-planes|marks|lines|slack)/],
     ["write", /^(vp8|webp|alpha-mask|png-writer|jpeg-writer|deflate|checksums|output|over|unseen)/],
     ["rest", /^(animation|bytes|careful|codecs?|contracts|geometry|lines|memory|profile|rect|simd)\./],
 ];

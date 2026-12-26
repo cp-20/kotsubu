@@ -3859,7 +3859,6 @@ PROMISE(
 
 /* In promises: the result at any time, */
 #define RESULT_OWNED(img) (OWNED((img)->frame) && OWNED((img)->planes) && ANY_FILTER((img)->filter))
-#define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->rows, (f)->line, (f)->held, (f)->sums, (f)->wide, (f)->kept
 
 /* Allocate what the first scan needs.
  * Proof: unwind start_picture.0:5 */

@@ -67,7 +67,7 @@ apng.c
     save copy: 1 pixels + 65536
     still_file: 65536
 areas.c
-    area_pairs 1: 0.5 result + 65536
+    area_pairs 1: 0.0625 result + 65536
     area_pairs 2: 65536
     areas_table 1: 65536
     areas_table 2: 65536
@@ -872,32 +872,27 @@ png-writer.c
     write_profile: 65536
     write_profile copy: 0.0001220703125 bytes + 65536
 resize.c
-    add_blocks: 1 pixels + 65536
+    add_any_rows: 1 result + 65536
     add_clear: 2 pixels + 65536
-    add_few_blocks: 32 result + 65536
-    add_few_blocks copy 1: 16 result + 65536
-    add_few_blocks copy 2: 65536
+    add_dots: 0.5 result + 65536
+    add_dots copy: 0.5 result + 65536
     add_group: 2 result + 65536
     add_group copy: 2 result + 65536
+    add_opaque_rows 1: 0.5 result + 65536
+    add_opaque_rows 2: 65536
     add_rows: 2 pixels + 65536
     add_same_rows 1: 65536
     add_same_rows 2: 65536
-    add_short_block 1: 128 result + 65536
-    add_short_block 2: 16 pixels + 65536
-    add_source_rows 1: 16 result + 65536
-    add_source_rows 2: 65536
-    add_window: 1 result + 65536
-    all_opaque: 1 pixels + 65536
+    add_window: 0.03125 pixels + 65536
     allocate_areas copy: 65536
-    allocate_lanczos copy: 65536
-    area_rows: 0.03125 pixels + 0.015625 result + 65536
+    area_rows: 0.03125 pixels + 65536
     area_same_rows: 65536
     column: 16 result + 65536
-    column_of_pairs: 8 pixels + 65536
+    column_in_order: 16 result + 65536
     copy_rows: 65536
-    fill_blocks: 8 result + 65536
+    dot_rows 1: 0.5 pixels + 65536
+    dot_rows 2: 1 pixels + 65536
     finish_columns: 1 result + 65536
-    finish_rows: 65536
     half_clear 1: 0.25 pixels + 65536
     half_clear 2: 0.25 pixels + 65536
     half_opaque: 0.0078125 pixels + 65536
@@ -905,28 +900,17 @@ resize.c
     half_row copy 2: 65536
     half_rows: 0.03125 pixels + 65536
     half_rows copy: 65536
-    lanczos_block_rows: 65536
-    lanczos_pairs: 8 result + 65536
-    lanczos_picture_rows: 65536
-    lanczos_rows 1: 2 result + 65536
-    lanczos_rows 2: 8 pixels + 65536
-    make_room copy: 4 pixels + 65536
+    lanczos_rows 1: 65536
+    lanczos_rows 2: 65536
     note_changes 1: 1 result + 65536
     note_changes 2: 0.5 result + 65536
-    note_changes 3: 1 pixels + 65536
+    note_changes 3: 4 result + 65536
     place_row: 4 result + 65536
     place_row copy: 2 result + 65536
-    reduce_line: 0.25 pixels + 65536
-    repeat_line copy: 4 pixels + 65536
     row_kind 1: 8 pixels + 65536
     row_kind 2: 2 pixels + 65536
-    row_kind 3: 2 pixels + 65536
-    same_row: 0.5 pixels + 65536
-    same_row copy: 2 result + 65536
-    widen: 1 pixels + 65536
-    widen copy: 65536
-resize.h
-    resize_block: 65536
+    row_kind 3: 2 result + 65536
+    take_back copy: 65536
 shrink.c
     add_canvas_rows: 1 result + 65536
     average_canvas_row 1: 0.25 result + 65536
@@ -958,6 +942,66 @@ shrink.c
     update_row: 0.125 result + 65536
 slack.h
     slack_of: 65536
+strips.c
+    add_blocks: 0.5 pixels + 65536
+    add_blocks_of: 65536
+    add_few_blocks: 8 result + 65536
+    add_few_blocks copy 1: 65536
+    add_few_blocks copy 2: 65536
+    add_groups: 65536
+    add_packed_strips: 0.00390625 pixels + 65536
+    add_pixels: 65536
+    add_pixels copy: 1 pixels + 65536
+    add_rows_of_blocks: 65536
+    add_rows_of_blocks copy: 1 pixels + 65536
+    add_short_block 1: 64 result + 65536
+    add_short_block 2: 16 pixels + 65536
+    add_wide_strips: 65536
+    all_opaque: 1 pixels + 65536
+    clear_strip 1: 1 result + 65536
+    clear_strip 2: 2 result + 65536
+    clear_strip 3: 16 result + 65536
+    compare_pixels: 0.25 pixels + 65536
+    compare_pixels copy: 65536
+    compare_rows 1: 65536
+    compare_rows 2: 0.5 pixels + 65536
+    compare_rows 3: 65536
+    compare_rows copy: 2 result + 65536
+    count_equal: 65536
+    fill_blocks: 8 result + 65536
+    first_group: 0.015625 result + 65536
+    groups_of: 0.5 result + 65536
+    make_room copy 1: 2 pixels + 65536
+    make_room copy 2: 65536
+    new_lines: 0.0625 result + 65536
+    new_rows: 0.03125 pixels + 65536
+    opaque_strip 1: 1 result + 65536
+    opaque_strip 2: 4 result + 65536
+    pack_rows: 0.25 pixels + 65536
+    pack_rows copy 1: 65536
+    pack_rows copy 2: 65536
+    pack_rows copy 3: 65536
+    pack_rows copy 4: 65536
+    packed_colors: 4 pixels + 65536
+    packed_columns: 0.25 pixels + 65536
+    spread_weights: 4 result + 65536
+    start_sums: 16 result + 65536
+    strips_restart copy 1: 65536
+    strips_restart copy 2: 65536
+    strips_row: 0.5 result + 65536
+    strips_row copy: 0.5 result + 65536
+    sum_weights: 4 result + 65536
+    take_lines: 65536
+    take_lines copy: 2 result + 65536
+    take_rows: 65536
+    take_rows copy 1: 65536
+    take_rows copy 2: 0.25 pixels + 65536
+    wide_columns: 4 result + 65536
+    wide_sums: 4 pixels + 65536
+    widen: 1 pixels + 65536
+    widen copy: 65536
+strips.h
+    resize_block: 65536
 tiff-fax.c
     change_behind: 1 pixels + 65536
     paint_black copy: 65536

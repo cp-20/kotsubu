@@ -461,7 +461,7 @@ first_frame(Animation *a, Image *img)
 	return from_pixels(img, a->w, a->h, a->orientation, 1);
 }
 
-/* Draw all frames, and append them to the movie. */
+/* Draw all frames, and append them to the movie. Proof: separate */
 static int
 add_animation(Sequence *s, Animation *a)
 PROMISE(

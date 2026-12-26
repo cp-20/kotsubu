@@ -64,7 +64,7 @@ instructions() {
     node test/replay.mjs "$tmp/tools"
 }
 # Some quick proofs. Two share their compiled module, and two others also a formula.
-FEW="resize_half(1, 1, 'hidden');resize_columns(1, 1, 2, 2);png_rows(2, 8, 1, (4), 'waits');jpeg_reduce(2, 0.5001);lossy_prediction('DC');lossy_submode"
+FEW="resize_half(1, 1, 'hidden');resize_add(1, 1);png_rows(2, 8, 1, (4), 'waits');jpeg_reduce(2, 0.5001);lossy_prediction('DC');lossy_submode"
 export FEW
 slices() {
     local titles subjects

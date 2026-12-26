@@ -125,6 +125,22 @@ PROMISE(
 	return product(i, stride);
 }
 
+/* The same for n rows from row i on, which end where the last one of them does */
+static inline uint32_t
+rows_offset(uint32_t i, uint32_t n, uint32_t count, uint32_t stride)
+PROMISE(
+	needs(n >= 1 && n <= count && i <= count - n && count <= 1 << 14 && stride <= 1 << 16)
+	writes()
+	gives(returned == PRODUCT(i, stride) && (i > 0 || returned == 0))
+	gives(PRODUCT(n - 1, stride) <= PRODUCT(count - 1, stride) && returned <= PRODUCT(count - 1, stride) - PRODUCT(n - 1, stride))
+)
+{
+	(void) row_offset(i + n - 1, count, stride);
+	adds_up(i, n - 1, i + n - 1, stride);
+	(void) product(n - 1, stride);
+	return product(i, stride);
+}
+
 /* The bytes of a picture with four for each pixel */
 /* Proof: products */
 static inline uint32_t

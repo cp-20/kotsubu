@@ -74,12 +74,7 @@ typedef struct {
 	so((r)->whole || FILTER_RESULT((r)->filter, (r)->frame))
 /* What changes with each row, and with rows for the resizer */
 #define READER_CHANGES(r) whole((r)->planes), whole((r)->out); IF_ANY((r)->joined); IF_ANY((r)->tile_row)
-#define RESULT_CHANGES(r) FILTER_PARTS((r)->filter); (r)->filter != NULL: whole((r)->frame)
-/* (A loop accepts only one place behind each condition. So this has all numbers of the filter that can change.) */
-#define FILTER_PARTS(f) (f) != NULL: bytes(&(f)->fed, sizeof(Filter) - offsetof(Filter, fed)); \
-	(f) != NULL && (f)->line != NULL: whole((f)->line); (f) != NULL && (f)->held != NULL: whole((f)->held); \
-	(f) != NULL && (f)->sums != NULL: whole((f)->sums); (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
-	(f) != NULL && (f)->kept != NULL: whole((f)->kept)
+#define RESULT_CHANGES(r) FILTER_PARTS(1, (r)->filter); (r)->filter != NULL: whole((r)->frame)
 /* The same as with_filter(), but only unless `none` */
 #define with_new_filter(so, r, t, none) \
 	so((none) || (object((r)->filter, sizeof(Filter)) && FILTER_SIZES((r)->filter))) \
