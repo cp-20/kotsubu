@@ -192,8 +192,7 @@ deflate.c
     scan: 1 result + 65536
     search 1: 8 result + 1048576
     search 2: 8 result + 65536
-    set_costs 1: 16 result + 65536
-    set_costs 2: 64 result + 65536
+    set_costs: 64 result + 65536
 exif.c
     exif_orientation: 0.25 bytes + 65536
 gif-lzw.h

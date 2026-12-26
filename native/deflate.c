@@ -109,14 +109,25 @@ PROMISE(
 	return names[top] % LITERALS;
 }
 
+/* Scale many counts by the same fraction. Rounding the multiplier up adds
+ * less than DEFLATE_ROOM / 2^31 to each result, less than a step of 1 / sum.
+ * It therefore keeps the integer part, also when the division is exact. */
+_Static_assert((uint64_t) DEFLATE_ROOM * (DEFLATE_ROOM + 1) < 1u << 31, "keep enough bits for each count");
+static uint64_t
+multiplier(uint32_t total, uint32_t sum)
+{
+	return (((uint64_t) total << 31) + sum - 1) / (sum + !sum);
+}
+
 /* What to expect of literals and matches in rows that are not like those before, from the
  * numbers of their bytes */
 static void
 expect_rows(Uses *u, const uint32_t *new, uint32_t sum)
 PROMISE(needs(object(u, sizeof(Uses)) && object(new, 4 * LITERALS)) writes(*u))
 {
+	const uint64_t scale = multiplier(16 * EXPECTED, sum);
 	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, *u) {
-		u->literals[i] = (uint64_t) new[i] * (16 * EXPECTED) / (sum + !sum) + 1;
+		u->literals[i] = (new[i] * scale >> 31) + 1;
 		u->lengths[i] = i < 14 ? 9 : 1;
 	}
 	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, *u)
@@ -128,11 +139,14 @@ static void
 expect_new(uint32_t *literals, const uint32_t *new, uint32_t sum)
 PROMISE(needs(object(literals, 4 * LITERALS) && object(new, 4 * LITERALS)) writes(bytes(literals, 4 * LITERALS)))
 {
-	uint64_t usual = 0;
+	/* At most 16 times LITERAL_ROOM plus 16 times EXPECTED and one
+	 * for each literal. The scaled count still fits in 64 bits. */
+	uint32_t usual = 0;
 	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, usual)
 		usual += literals[i];
+	const uint64_t scale = multiplier(usual, sum);
 	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, bytes(literals, 4 * LITERALS))
-		literals[i] = (literals[i] + new[i] * usual / (sum + !sum)) / 2;
+		literals[i] = (literals[i] + (new[i] * scale >> 31)) / 2;
 }
 
 /* Estimate how many bits everything takes if there is so much of it. */
@@ -179,13 +193,12 @@ PROMISE(
 )
 {
 	Uses assumed;
-	uint32_t new[LITERALS] = { 0 }, sum = 1;
+	/* A sample stands for the whole group and the tail counts byte by byte. */
+	uint32_t new[LITERALS] = { 0 };
+	const uint32_t sum = n + 1;
 	const int filtered = d->kind == FILTERED;
-	if (filtered || other) {
+	if (filtered || other)
 		count_bytes(new, rows, n, 8);
-		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, sum)
-			sum += new[i];
-	}
 	/* What was in the last block says little about other rows. After a filter,
 	 * it can even mislead: matches look cheap as long as there are many. */
 	if (other || (filtered && !d->block.literal_count))
