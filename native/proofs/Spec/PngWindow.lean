@@ -1,0 +1,80 @@
+import Spec.PngStream
+
+/-! # The sliding window between inflate and the PNG row reader
+
+The processed bytes are for the proof. Only a suffix of them and all
+pending data remain in memory. Neither a slide nor a pass change inserts
+a gap between the history and the bytes still to be used. -/
+
+namespace Kotsubu.Spec.Png.Places
+
+structure Window where
+  data : List UInt8
+  row : Nat
+
+namespace Window
+
+abbrev Bytes := List UInt8
+
+def view (done pending : Bytes) (gone : Nat) : Window :=
+  ⟨done.drop gone ++ pending, done.length - gone⟩
+
+def feed (b : Window) (part : Bytes) : Window := { b with data := b.data ++ part }
+
+def consume (b : Window) (n : Nat) : Window := { b with row := b.row + n }
+
+def slide (b : Window) (n : Nat) : Window := ⟨b.data.drop n, b.row - n⟩
+
+def skip (b : Window) : Nat := min (b.data.length - 32768) b.row
+
+theorem input (done pending part : Bytes) (gone : Nat) :
+    (view done pending gone).feed part = view done (pending ++ part) gone := by
+  simp [view, feed, List.append_assoc]
+
+theorem available (done pending : Bytes) (gone : Nat) :
+    let b := view done pending gone
+    b.data.drop b.row = pending := by
+  simp only [view]
+  rw [← List.length_drop, List.drop_left]
+
+theorem advance (done payload rest : Bytes) {gone : Nat} (before : gone ≤ done.length) :
+    (view done (payload ++ rest) gone).consume payload.length = view (done ++ payload) rest gone := by
+  simp only [view, consume, List.drop_append_of_le_length before, List.length_append,
+    List.append_assoc, mk.injEq, true_and]
+  omega
+
+theorem move (done pending : Bytes) (gone n : Nat) (ok : n ≤ (view done pending gone).row) :
+    (view done pending gone).slide n = view done pending (gone + n) := by
+  have h : n ≤ (done.drop gone).length := by simpa [view] using ok
+  simp only [slide, view, List.drop_append_of_le_length h, List.drop_drop, Nat.sub_sub]
+
+/-- The last 32768 bytes (or everything, if less) and all the bytes of
+    the pending row stay. Their offsets relative to the row do not change. -/
+theorem history (done pending : Bytes) (gone : Nat) :
+    let b := view done pending gone
+    b.slide b.skip = view done pending (gone + b.skip) ∧
+      (b.slide b.skip).data.length ≥ min 32768 b.data.length ∧
+      (b.slide b.skip).data.length ≥ pending.length := by
+  dsimp only
+  refine ⟨move done pending gone _ (Nat.min_le_right _ _), ?_⟩
+  simp only [slide, skip, view, List.length_drop, List.length_append]
+  omega
+
+/-- Even after a slide, the bytes compared by repeats with a None or
+    Sub row are the actual previous filter and payload. If any of them
+    have been discarded, the comparison is disabled. -/
+theorem preceding (done frame pending : Bytes) (gone : Nat)
+    (kept : frame.length ≤ (view (done ++ frame) pending gone).row) (nonempty : 0 < frame.length) :
+    let b := view (done ++ frame) pending gone
+    (b.data.drop (b.row - frame.length)).take frame.length = frame := by
+  simp only [view, List.length_append] at kept ⊢
+  have h : gone ≤ done.length := by omega
+  rw [List.drop_append_of_le_length h, List.append_assoc,
+    show done.length + frame.length - gone - frame.length = (done.drop gone).length by
+      rw [List.length_drop]; omega, List.drop_left, List.take_left]
+
+/-- info: 'Kotsubu.Spec.Png.Places.Window.history' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms history
+
+end Window
+end Kotsubu.Spec.Png.Places
