@@ -120,10 +120,18 @@ extern int found_slot, any_tile, its_slot, its_segment;
 /* The number of its group */
 extern int its_number;
 #define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_segment, its_number
-#define TABLE_NOTES_IF(when) ; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: its_segment
+#define TABLE_NOTES_IF(when) ; when: its_color; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: its_segment
 #define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte < (p)->groups.slot_size)
 #define ANY_TABLE_BYTE(p) (p)->groups.tables[PRODUCT(any_slot, (p)->groups.slot_size) + any_byte]
 #define TABLE_STAYS(p) (!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte)))
+/* An old pixel is still in memory, at its place and behind the lap, see vp8l-symbols.h. */
+#define PIXEL_NOTE , its_color
+#define GONE(p) ((p)->done - (p)->at)
+#define LAP_NOW(p) ((p)->done > (p)->at ? PIXEL_SIZE((p)->style) * (p)->lap : 0)
+#define PIXELS_STAY(p) OLD_STAYS((p)->style, (p)->pixels, GONE(p), LAP_NOW(p), PIXEL_SIZE((p)->style) * (p)->at, PIXEL_SIZE((p)->style) * (p)->at)
+/* Its color doesn't change, but has all parts as soon as the loop for green ones is left. */
+#define WAS_GREEN(p) (before((p)->style) == GREEN_AND_CACHE && (p)->style == SIMPLE)
+#define COLOR_SAME(p) (any_old < 0 || (uint32_t) any_old >= before((p)->done) || its_color == (WAS_GREEN(p) ? (p)->constant | (before(its_color) & 255) << 8 : before(its_color)))
 /* The segment of the tile leads to the tables of its group. */
 #define FIRST_TILE(g, line) ((uint32_t) (line) * (g).across <= (g).tiles - (g).across ? (uint32_t) (line) * (g).across : 0)
 #define GROUP_NUMBER(g, i) ((i) < (uint32_t) (g).count ? (int) (i) : 0)
@@ -145,6 +153,9 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 #else
 #define TABLE_NOTES
 #define TABLE_NOTES_IF(when)
+#define PIXEL_NOTE
+#define PIXELS_STAY(p) 1
+#define COLOR_SAME(p) 1
 #define TABLE_STAYS(p) 1
 #define SEGMENTS_RIGHT(p) 1
 #define NUMBER_RIGHT(p) 1
@@ -159,8 +170,8 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 	(p)->all == PRODUCT((p)->h, (p)->w) && (p)->all >= 1 && (p)->all <= 1 << 30)
 #define PIXEL_BYTES(p) ((p)->narrow ? (p)->room : 4 * (p)->room)
 /* All pixels stay in memory, or there is room for a lap and the longest copy. */
-#define PLACES_RIGHT(p) ((p)->lap ? (p)->lap <= 1 << 20 && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
-#define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= 1 && (p)->at < (p)->done)))
+#define PLACES_RIGHT(p) ((p)->lap ? (p)->lap == WHOLE_LAP && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
+#define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= LONGEST_COPY && (p)->at < (p)->done)))
 #define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
 #define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && LOOK_UP_RIGHT(p) && \
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
@@ -200,6 +211,7 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 	TABLES_THERE(needs, p, when) \
 	EXTRAS_RIGHT(needs, p, when) \
 	needs(!(when) || object((p)->pixels, PIXEL_BYTES(p) + BYTES_BEHIND)) \
+	needs(!(when) || PIXELS_STAY(p)) \
 	needs(!(when) || ((p)->style == SIMPLE && (p)->segments == NULL) || object((p)->segments, sizeof(Segment) * (p)->groups.across)) \
 	needs(!(when) || (p)->style == SIMPLE || SEGMENTS_RIGHT(p)) \
 	needs(!(when) || (p)->style == SIMPLE || NUMBER_RIGHT(p))
@@ -218,7 +230,7 @@ uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
-	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE)
+	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
@@ -245,7 +257,7 @@ PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
 	needs(object(again, sizeof(uint32_t)) && (opaque == NULL || OPAQUE_LITERALS(opaque)))
-	writes(b->at, *p, *again, heap TABLE_NOTES LITERAL_NOTE)
+	writes(b->at, *p, *again, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
 	PICTURE_RIGHT(gives, p, !returned)
@@ -268,6 +280,7 @@ PROMISE(
 	writes(b->at; PICTURE_CHANGES(p, 1))
 	gives(returned < 0 || (PICTURE_STATE(p) && ROWS_BEFORE(p, y + count)))
 	gives(returned < 0 || ROWS_AT(p, returned, count))
+	gives(returned < 0 || (PIXELS_STAY(p) && COLOR_SAME(p)))
 	gives(returned < 0 || (TABLE_STAYS(p) && (p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))))
 );
 

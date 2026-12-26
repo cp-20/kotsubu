@@ -452,10 +452,11 @@ alpha_filter(int filter, uint8_t *above, int w, int count, int first)
 PROVE void
 lossless_repeated(uint8_t *pixels, int out, int count, int distance)
 {
+	const uint32_t room = out + count + 31;
 	if (distance < 16)
-		repeat_part(pixels, out, out - distance, count, distance);
+		repeat_part(pixels, out, out - distance, count, distance, room);
 	else
-		copy_part(pixels, out, out - distance, count);
+		copy_part(pixels, out, out - distance, count, room);
 }
 
 PROVE uint32_t

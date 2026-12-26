@@ -669,6 +669,11 @@ from the bits of a file to these tables, for the C code in [vp8l-codes.c](../nat
   These are the same values, and as many bits, as one look-up after the other gives.
 - **Near pixels.** The first 120 distances stand for pixels nearby. The table for them has
   the distances of RFC 9649 for pictures of every width.
+- **Copies.** For a large picture, memory only has the last rows: from time to time, the
+  pixels move back to its beginning. Take any pixel. From when it is read until no copy can
+  reach it any more, it stays as it is, in its place or where it was before the last
+  move. And each copy gets the pixels that its distance leads to. The proofs have to refuse
+  [mistakes in this code](../native/proofs/memory/planted/vp8l-pixels.mjs).
 - **Until they are read.** A large picture can have more tables than there is memory for. Then
   a table gives its place to another one, and is built again later. When a loop starts to
   read, each tile of the line leads to the tables of its own group, and all of their bytes

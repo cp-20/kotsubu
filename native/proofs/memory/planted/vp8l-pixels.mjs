@@ -1,0 +1,30 @@
+// Mistakes in the loops for lossless WebP pictures, see ../planted.mjs
+import { calls, gives, value } from "./reasons.mjs";
+
+const symbols = "vp8l-symbols.c", picture = "vp8l-picture.c";
+export default [
+    // Copies
+    ["a copy loads all vectors before it stores one", symbols, "copy_part",
+        "store_vector(pixels, to, i, 0, load_vector(pixels, source, i, 0, room), room THESE_PLACES);\n\t\tstore_vector(pixels, to, i, 16, load_vector(pixels, source, i, 16, room), room THESE_PLACES);",
+        "const vec a = load_vector(pixels, source, i, 0, room), c = load_vector(pixels, source, i, 16, room);\n\t\tstore_vector(pixels, to, i, 0, a, room THESE_PLACES);\n\t\tstore_vector(pixels, to, i, 16, c, room THESE_PLACES);", value],
+    ["the last byte of a copy is missing", symbols, "copy_part", "\t} while (i < count);\n", "\t} while (i + 1 < count);\n", value],
+    ["the second vector of a copy comes from one byte before", symbols, "copy_part", "load_vector(pixels, source, i, 16, room)", "load_vector(pixels, source, i, 15, room)", value],
+    ["a short distance goes on after whole vectors", symbols, "repeat_part", "i < count; i += period)", "i < count; i += 16)", value],
+    ["a short distance repeats the bytes of another one", symbols, "repeat_part", "wasm_v128_load(repeats[distance])", "wasm_v128_load(repeats[distance ^ 1])", value],
+    ["the source behind the lap is one byte too far", symbols, "put_copy", "out + s->lap - distance : out - distance,", "out + s->lap - distance + 1 : out - distance,", gives],
+    ["short distances are copied by vectors", symbols, "put_copy", "\tif (distance >= 16)\n\t\tcopy_part(b->pixels", "\tif (distance >= 8)\n\t\tcopy_part(b->pixels", gives],
+    ["the first pixel in memory is looked for behind the lap", symbols, "put_copy", "const uint32_t from = distance > out ?", "const uint32_t from = distance >= out ?", gives],
+    // Their numbers
+    ["far distances are one pixel too large", symbols, "read_copy", "any_at(&s->near[number & 127]) : (number - 120) * each", "any_at(&s->near[number & 127]) : (number - 119) * each", gives],
+    ["the extra bits of the length aren't skipped", symbols, "read_copy", "\tbits >>= more;\n\tconst uint32_t far = find_entry(codes_of(b, l, style, wide)", "\tconst uint32_t far = find_entry(codes_of(b, l, style, wide)", gives],
+    ["the last distances have the bits of others", symbols, "read_copy", "TWO(16), TWO(17), TWO(18) };", "TWO(16), TWO(17), TWO(17) };", gives],
+    // Laps
+    ["a lap keeps no pixels for copies", picture, "read_picture_rows", "p->at >= p->lap + LONGEST_COPY + (p->done - start)", "p->at >= p->lap + (p->done - start)", calls("start_lap")],
+    ["the pixels move back by one byte too much", picture, "move_to_front", "memmove(pixels, pixels + by, n);", "memmove(pixels, pixels + by - 1, n);"],
+    ["only as many bytes move back as there are pixels", picture, "start_lap", "(size_t) each * p->at,", "(size_t) p->at,"],
+    ["a lap is shorter than the largest distance", picture, "open_main_picture", "const uint32_t lap = 1 << 20,", "const uint32_t lap = 1 << 19,"],
+    ["the loop gets the lap in pixels", picture, "read_fast", "s->lap = p->done > p->at ? each * p->lap : 0;", "s->lap = p->done > p->at ? p->lap : 0;"],
+    ["the last lap is lost when the loop ends", picture, "leave_loop", "uint32_t i = p->at == p->done ? p->at : p->room;", "uint32_t i = p->at;"],
+    ["the simple function takes sources from the place of the copy", picture, "read_simple", "at < distance ? at + (p->lap - distance)", "at < distance ? at + (p->lap - distance) + 1"],
+    ["look-ups write too far behind the next pixel", symbols, "look_up_symbols", "\t\t\tstore32(to, value_); \\\n", "\t\t\tstore32(to + 256, value_); \\\n"],
+];

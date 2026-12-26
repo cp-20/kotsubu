@@ -1516,6 +1516,7 @@ vp8l-picture.c
     leave_loop 1: 65536
     leave_loop 2: 65536
     look_at_literals: 256 bytes + 65536
+    move_to_front copy: 65536
     near_distances: 64 bytes + 65536
     number_groups 1: 0.5 bytes + 65536
     number_groups 2: 1 bytes + 65536
@@ -1525,7 +1526,6 @@ vp8l-picture.c
     read_group_codes: 65536
     read_groups: 1 bytes + 65536
     read_groups copy: 0.25 pixels + 65536
-    read_picture_rows copy: 65536
     read_simple: 32 bytes + 65536
     read_tiles: 0.5 bytes + 65536
     remember_pixels: 4 pixels + 65536

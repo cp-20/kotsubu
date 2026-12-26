@@ -96,25 +96,84 @@ typedef struct {
 	uint32_t fresh;
 	/* The first 128 distances, in bytes */
 	uint32_t near[128];
+#ifdef CBMC
+	uint32_t gone;               /* so many pixels came before those in memory */
+#endif
 } Symbols;
+
+#define CACHED(style) ((style) == COLORS_AND_CACHE || (style) == GREEN_AND_CACHE)
+#define ONE_BYTE(style) ((style) == ONLY_GREEN || (style) == GREEN_AND_CACHE)
+#define PIXEL_SIZE(style) (ONE_BYTE(style) ? 1u : 4u)
+
+/* ---- Pixels that a copy can still need, in promises ---- */
+
+/* The largest number of a distance is 1 << 20, and the first 120 numbers have another meaning. So no distance is larger
+ * than this, and the pixels move back by a little more. What is written behind the next pixel never reaches this far. */
+enum { WHOLE_LAP = 1 << 20, FARTHEST = WHOLE_LAP - 120, PIXELS_SPOILED = 64 };
+#ifdef CBMC
+/* Any pixel of the picture, by its number, and any of its four bytes. As soon as somebody has written it, its_color is
+ * what the memory had there. */
+anything(any_old);
+anything(any_channel);
+extern uint32_t its_color;
+#define COLOR_NOTE , its_color
+#define ITS_BYTE(style) ((uint8_t) (ONE_BYTE(style) ? its_color : its_color >> 8 * (any_channel & 3)))
+/* It is one of the first `count` pixels, and has this place in memory after `gone` others. */
+#define IS_OLD(gone, count) (any_old >= 0 && any_channel >= 0 && any_channel < 4 && (uint32_t) any_old < (gone) + (count))
+#define OLD_PLACE(style, gone) (PIXEL_SIZE(style) * ((uint32_t) any_old - (gone)) + (ONE_BYTE(style) ? 0 : any_channel & 3))
+/* If it was in front of the lap or is one of the first pixels behind it, it's also at its old place, as long as that is far
+ * enough behind the next pixel. */
+#define IS_BEHIND(style, gone, lap, out) ((lap) && (gone) <= (uint32_t) any_old + WHOLE_LAP && (uint32_t) any_old < (gone) + LONGEST_COPY && \
+	OLD_PLACE(style, gone) + (lap) >= ((out) / PIXEL_SIZE(style) + PIXELS_SPOILED) * PIXEL_SIZE(style))
+/* The memory still has its color. The first `known` bytes of the pixels are complete, and somebody has written up to `out`. */
+#define OLD_STAYS(style, pixels, gone, lap, known, out) (!IS_OLD(gone, (known) / PIXEL_SIZE(style)) || \
+	(((uint32_t) any_old < (gone) || (pixels)[OLD_PLACE(style, gone)] == ITS_BYTE(style)) && \
+	(!IS_BEHIND(style, gone, lap, out) || (pixels)[OLD_PLACE(style, gone) + (lap)] == ITS_BYTE(style))))
+/* Pixels are only gone after a lap. Then the memory has more pixels than the longest copy. All but the lap are pixels. */
+#define GONE_RIGHT(style, gone, lap, out) ((gone) <= 1 << 30 && ((gone) ? (lap) == WHOLE_LAP * PIXEL_SIZE(style) && (out) >= LONGEST_COPY * PIXEL_SIZE(style) : !(lap)))
+/* A byte of a copy gets the value of the old one, if that was `distance` bytes in front of it. any_source is the place where the
+ * copy finds it. Only a damaged file has larger distances or longer copies. */
+#define COPIES_OLD(style, pixels, gone, lap, known, out, count, distance) (!IS_OLD(gone, (known) / PIXEL_SIZE(style)) || (gone) > (uint32_t) any_old + WHOLE_LAP || \
+	(distance) < 1 || (distance) > PIXEL_SIZE(style) * FARTHEST || (count) > PIXEL_SIZE(style) * LONGEST_COPY || any_pixel < 0 || (uint32_t) any_pixel < (out) || (uint32_t) any_pixel - (out) >= (count) || \
+	(uint32_t) any_pixel - (distance) != OLD_PLACE(style, gone) || (uint32_t) any_source != OLD_PLACE(style, gone) + ((distance) > (out) ? (lap) : 0) || \
+	(pixels)[any_pixel] == ITS_BYTE(style))
+/* Any byte of the pixels in memory, and the one that it's a copy of */
+anything(any_pixel);
+anything(any_source);
+#else
+#define COLOR_NOTE
+#endif
+/* The first bytes of a copy equal their sources, which can be a part of the same copy. But if they come from behind the last
+ * lap, they stand behind the copy, and it can overwrite them. Then they are what was there before. */
+#define IS_COPIED(out, from, size) (any_pixel >= 0 && any_source >= 0 && (uint32_t) any_pixel >= (out) && (uint32_t) any_pixel - (out) < (size) && \
+	(uint32_t) any_source == (from) + ((uint32_t) any_pixel - (out)))
+#define COPIED(old, pixels, out, from, size) (!IS_COPIED(out, from, size) || \
+	(pixels)[any_pixel] == ((from) < (out) ? (pixels)[any_source] : old((pixels)[any_source])))
+/* The byte at this place stays, too, if the copy doesn't write from `out` up to there. There are `room` bytes. */
+#define STAYS_AT(old, pixels, place, out, end, room) ((place) >= (room) || ((place) >= (out) && (place) < (end)) || (pixels)[place] == old((pixels)[place]))
+/* Two such places are arguments of these functions, but only in proofs. */
+#define PLACES only_proof(, uint32_t here, uint32_t behind)
+#define THESE_PLACES only_proof(, here, behind)
+#define BOTH_STAY(old, pixels, out, end, room) (STAYS_AT(old, pixels, here, out, end, room) && STAYS_AT(old, pixels, behind, out, end, room))
 
 /* In promises: pixels which don't all fit into the memory can have been moved. Then
  * the longest copy can still come from behind them. */
 #define PIXELS_ROOM(s) ((s)->lap && (s)->end < (s)->lap + 4 * LONGEST_COPY ? (s)->lap + 4 * LONGEST_COPY : (s)->end)
 #define GROUP_SIZE(style, bits, green_room) (LOOP_TABLES_SIZE(style, bits) + 2 * (CODES_ROOM - GREEN_ROOM + (green_room)))
-#define SYMBOLS_RIGHT(s) ((s)->limit <= 1u << 31 && (s)->at <= (s)->limit && (s)->last_group <= 1 << 23 && \
+#define SYMBOLS_RIGHT(s, style) (GONE_RIGHT(style, (s)->gone, (s)->lap, (s)->out) && (s)->limit <= 1u << 31 && (s)->at <= (s)->limit && (s)->last_group <= 1 << 23 && \
 	(s)->count >= 1 && (s)->count <= 1 << 12 && (s)->next >= 0 && (s)->next < (s)->count && \
 	(s)->end <= 1 << 28 && (s)->out <= (s)->end && (s)->lap <= 1 << 24 && \
 	(s)->green_room >= GREEN_ROOM && (s)->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS))
-#define CACHED(style) ((style) == COLORS_AND_CACHE || (style) == GREEN_AND_CACHE)
+/* The old pixel stays in memory. So many of the first bytes are known. */
+#define STAYS_KNOWN(s, pixels, style, known, out) OLD_STAYS(style, pixels, (s)->gone, (s)->lap, known, out)
 #define READS(needs, s, b, until, style, bits) \
-	needs(LOOP_RIGHT(style, bits) && object(s, sizeof(Symbols)) && SYMBOLS_RIGHT(s) && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0)) \
+	needs(LOOP_RIGHT(style, bits) && object(s, sizeof(Symbols)) && SYMBOLS_RIGHT(s, style) && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0)) \
 	needs((until) <= (s)->end && object(b, sizeof(Buffers))) \
 	needs(object((b)->data, ((s)->limit >> 3) + SPARE_BYTES)) \
 	needs(object((b)->tables, (s)->last_group + GROUP_SIZE(style, bits, (s)->green_room))) \
 	needs(object((b)->segments, sizeof(Segment) * (s)->count)) \
 	needs(object((b)->pixels, PIXELS_ROOM(s) + BYTES_BEHIND)) \
-	needs(!CACHED(style) || ((s)->cache_shift >= 32 - MOST_CACHE_BITS && (s)->cache_shift < 32 && (!(s)->lap || (s)->out)))
+	needs(!CACHED(style) || ((s)->cache_shift >= 32 - MOST_CACHE_BITS && (s)->cache_shift < 32))
 
 /* A place of the cache that nobody has written. This stands for the color 0. If this is
  * a possible color, the first place has it from the start, because it belongs there. So
@@ -132,12 +191,16 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 #define LOOP_PROMISE(s, b, until, style, bits) PROMISE( \
 	READS(needs, s, b, until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
-	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->fresh; CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
+	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
+	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->fresh COLOR_NOTE; CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
 	gives(returned >= FINISHED && returned <= UNUSUAL && (returned != FINISHED || (s)->out >= (until))) \
 	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
 	gives(returned != OUT_OF_BITS || (s)->at > (s)->limit) \
 	gives((s)->next >= 0 && (s)->next < (s)->count) \
+	/* No old pixel changes, and the new ones stay, too. */ \
+	gives(returned == DAMAGED || STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
+	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \
 )
 int read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 LOOP_PROMISE(s, b, until, style, bits);

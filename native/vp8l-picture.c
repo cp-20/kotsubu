@@ -122,7 +122,7 @@ real_distance(uint32_t distance, int w)
 PROMISE(
 	needs(w >= 1 && w <= VP8L_MOST_SIDE)
 	writes()
-	gives(distance < 1 || distance > 1 << 21 || returned == (uint32_t) DISTANCE_OF(distance, w))
+	gives(returned >= 1 && (distance < 1 || distance > 1 << 21 || returned == (uint32_t) DISTANCE_OF(distance, w)))
 )
 {
 	if (distance - 1 >= 120)
@@ -630,16 +630,31 @@ read_prefixed(Vp8lBits *b, uint32_t prefix)
 	return ((2 + (prefix & 1)) << extra) + take_bits(b, extra) + 1;
 }
 
-/* Copy pixels that came before, one after the other, because they can overlap. */
+/* Copy pixels that came before to p->at, one after the other, because they can overlap. The proofs also know the picture and the
+ * distance. */
 static void
-copy_pixels(uint32_t *pixels, uint32_t to, uint32_t from, uint32_t count)
+copy_pixels(uint32_t *pixels, uint32_t to, uint32_t from, uint32_t count only_proof(, const Vp8lPicture *p, uint32_t distance))
 PROMISE(
-	needs(to <= 1 << 26 && from <= 1 << 26 && count <= 1 << 26 && object(pixels, 4 * (size_t) ((to > from ? to : from) + count)))
-	writes(whole(pixels))
+	needs(object(p, sizeof(Vp8lPicture)) && p->style == SIMPLE && !p->narrow && PLACES_RIGHT(p) && PROGRESS_RIGHT(p) && p->done <= 1 << 30 && p->room <= 1 << 26)
+	needs(object(p->pixels, PIXEL_BYTES(p) + BYTES_BEHIND) && points(pixels, (uint32_t *) p->pixels) && to == p->at && PIXELS_STAY(p))
+	needs(count <= p->room - p->at && count <= p->room && from <= p->room - count)
+	needs(distance >= 1 && distance <= p->done && from == (p->at < distance ? p->at + (p->lap - distance) : p->at - distance))
+	writes(whole(p->pixels))
+	gives(OLD_STAYS(SIMPLE, p->pixels, GONE(p), LAP_NOW(p), 4 * p->at, 4 * (p->at + count)))
+	gives(COPIES_OLD(SIMPLE, p->pixels, GONE(p), LAP_NOW(p), 4 * p->at, 4 * p->at, 4 * count, 4 * distance))
 )
 {
+#ifdef CBMC
+	const uint32_t here = OLD_PLACE(SIMPLE, GONE(p)), behind = here + LAP_NOW(p), room = PIXEL_BYTES(p);
+#endif
 	for (uint32_t i = 0; i < count; i++)
-	COUNTS(i, count, whole(pixels))
+	LOOP(
+		writes(i, whole(pixels))
+		keeps(i <= count && COPIED(entered, p->pixels, 4 * to, 4 * from, 4 * i))
+		keeps(from < to || any_source < 0 || (uint32_t) any_source < 4 * (from + i) || (uint32_t) any_source >= 4 * (from + count) || p->pixels[any_source] == entered(p->pixels[any_source]))
+		keeps(BOTH_STAY(entered, p->pixels, 4 * to, 4 * (to + count), room))
+		lessens(count - i)
+	)
 		pixels[to + i] = pixels[from + i];
 }
 
@@ -672,6 +687,7 @@ group_of(const Groups *g, uint32_t x, uint32_t y)
 
 /* Read symbols until there are so many pixels. A copy can add more. This knows all
  * pictures, but it isn't fast. */
+/* Proof: separate */
 static int
 read_simple(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
@@ -679,8 +695,8 @@ PROMISE(
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
-	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES; p->cache != NULL: whole(p->cache))
-	gives(TABLE_STAYS(p))
+	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p))))
 	gives(!returned || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
@@ -690,9 +706,9 @@ PROMISE(
 	uint32_t x = p->done % w, y = p->done / w;
 	while (p->done < until)
 	LOOP(
-		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES; p->cache != NULL: whole(p->cache))
-		keeps(TABLE_STAYS(p))
-		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+		keeps(TABLE_STAYS(p) && PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
+		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
@@ -724,13 +740,17 @@ PROMISE(
 			const uint32_t from = at < distance ? at + (p->lap - distance) : at - distance;
 			if (distance > p->done || !count || count > left || count > room || from > p->room - count)
 				return 0;
-			copy_pixels(pixels, at, from, count);
+			copy_pixels(pixels, at, from, count only_proof(, p, distance));
 		}
 		else if (p->cache)
 			pixels[at] = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)];
 #undef READ
 		if (p->cache)
 			remember_pixels(p, at, count);
+#ifdef CBMC
+		if (any_old >= 0 && (uint32_t) any_old >= p->done && (uint32_t) any_old < p->done + count)
+			its_color = pixels[(uint32_t) any_old - GONE(p)];
+#endif
 		p->at += count;
 		p->done += count;
 		x += count;
@@ -884,8 +904,9 @@ leave_loop(Vp8lPicture *p)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
-	writes(p->style, whole(p->pixels), whole(p->cache))
-	gives(p->style == SIMPLE)
+	needs(PROGRESS_RIGHT(p) && PLACES_RIGHT(p) && PIXELS_STAY(p))
+	writes(p->style, whole(p->pixels), whole(p->cache) PIXEL_NOTE)
+	gives(p->style == SIMPLE && PIXELS_STAY(p) && COLOR_SAME(p))
 )
 {
 	uint32_t *const cache = p->cache;
@@ -896,16 +917,28 @@ PROMISE(
 		/* From the end on, so that no byte is lost. The last lap can still be needed. */
 		uint8_t *const green = p->pixels;
 		uint32_t *const colors = (uint32_t *) p->pixels;
+#ifdef CBMC
+		const uint32_t here = OLD_PLACE(GREEN_AND_CACHE, GONE(p)), behind = here + LAP_NOW(p), known = IS_OLD(GONE(p), p->at);
+		const int is_here = known && (uint32_t) any_old >= GONE(p), is_behind = known && IS_BEHIND(GREEN_AND_CACHE, GONE(p), LAP_NOW(p), p->at);
+		const uint32_t whole_color = p->constant | (its_color & 255) << 8;
+#define MADE(is, place) (!(is) || (i > (place) ? green[place] == (uint8_t) its_color : green[4 * (place) + (any_channel & 3)] == (uint8_t) (whole_color >> 8 * (any_channel & 3))))
+#endif
 		for (uint32_t i = p->at == p->done ? p->at : p->room; i > 0; i--)
-		LOOP(writes(i, whole(green)) keeps(i <= p->room) lessens(i))
+		LOOP(writes(i, whole(green)) keeps(i <= p->room && MADE(is_here, here) && MADE(is_behind, behind)) lessens(i))
 			colors[i - 1] = p->constant | (uint32_t) green[i - 1] << 8;
+#ifdef CBMC
+		its_color = whole_color;
+#undef MADE
+#endif
 	}
 	p->style = SIMPLE;
 }
 
 /* In promises: what a loop knows about places, in bytes */
 #define LOOP_STATE(p) (LOOP_NUMBERS(p) && (p)->symbols.out <= (p)->symbols.end && (p)->symbols.end <= PIXEL_BYTES(p) && \
-	PIXELS_ROOM(&(p)->symbols) <= PIXEL_BYTES(p) && (p)->symbols.lap <= 1 << 24 && (!(p)->symbols.lap || (p)->symbols.out))
+	PIXELS_ROOM(&(p)->symbols) <= PIXEL_BYTES(p) && (p)->symbols.lap <= 1 << 24 && \
+	GONE_RIGHT((p)->style, (p)->symbols.gone, (p)->symbols.lap, (p)->symbols.out))
+#define LOOP_KNOWN(p) STAYS_KNOWN(&(p)->symbols, (p)->pixels, (p)->style, (p)->symbols.out, (p)->symbols.out)
 
 /* In promises: the segment of each tile leads to the tables that were built for its group, with all of their bytes. */
 #ifdef CBMC
@@ -936,8 +969,10 @@ PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
-	needs(LOOP_STATE(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
-	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels); p->cache != NULL: whole(p->cache))
+	needs(LOOP_STATE(p) && LOOP_KNOWN(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
+	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels) PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	gives(p->symbols.gone == before(p->symbols.gone) && p->symbols.lap == before(p->symbols.lap) && (returned == DAMAGED || LOOP_KNOWN(p)))
+	gives(any_old < 0 || (uint32_t) any_old >= p->symbols.gone + before(p->symbols.out) / PIXEL_SIZE(p->style) || its_color == before(its_color))
 	gives(returned != FINISHED || p->symbols.out >= goal)
 	gives(returned != UNUSUAL || CACHED(p->style))
 	gives(returned == DAMAGED || (p->symbols.out >= BYTES_KEPT(p->style, before(p->symbols.out)) && p->symbols.out <= p->symbols.end))
@@ -971,7 +1006,7 @@ PROMISE(
 }
 
 /* Let a loop read the picture until there are so many pixels. */
-/* Proof: cases OPAQUE:1 */
+/* Proof: cases OPAQUE:1; separate */
 static int
 read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
@@ -980,7 +1015,7 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
 	writes(b->at; PICTURE_CHANGES(p, 1))
-	gives(TABLE_STAYS(p))
+	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p))))
 	gives(!returned || p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(!returned || (PICTURE_STATE(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
@@ -990,9 +1025,10 @@ PROMISE(
 	const uint32_t each = has_green(p) ? 1 : 4, w = p->w;
 	while (p->done < until)
 	LOOP(
-		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments); p->cache != NULL: whole(p->cache))
+		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments) PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+		keeps(PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
 		keeps(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
-		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done - p->at == entered(p->done) - entered(p->at))
+		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
@@ -1001,6 +1037,9 @@ PROMISE(
 		s->out = start;
 		s->end = start + each * (left < room ? left : room);
 		s->lap = p->done > p->at ? each * p->lap : 0;
+#ifdef CBMC
+		s->gone = GONE(p);
+#endif
 		if (g->tiles) {
 			const uint32_t y = p->done / w, more = (((y >> g->shift) + 1) << g->shift) * w - p->done;
 			count = more - 1 < count ? more : count;
@@ -1026,18 +1065,47 @@ PROMISE(
 	return 1;
 }
 
+/* Move n bytes to the front of the pixels. All bytes behind them stay. */
+/* Proof: z3 */
+INLINE void
+move_to_front(uint8_t *pixels, size_t n, size_t by PLACES only_proof(, uint32_t room))
+PROMISE(
+	needs(room <= 1 << 25 && by >= 1 && by <= room && n <= room - by && object(pixels, room))
+	writes(whole(pixels))
+	gives(here >= n || pixels[here] == before(pixels[here + by]))
+	gives(behind < n || behind >= room || pixels[behind] == before(pixels[behind]))
+)
+{
+	memmove(pixels, pixels + by, n);
+}
+
+/* Everything in front of the first pixel that nobody has taken is only there for copies. So make room for the next ones.
+ * The old places stay as they are until somebody writes there. */
+INLINE void
+start_lap(Vp8lPicture *p, uint32_t each)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)) && PLACES_RIGHT(p) && PROGRESS_RIGHT(p) && p->style >= SIMPLE && p->style <= GREEN_AND_CACHE)
+	needs(!!p->narrow == (p->style == ONLY_GREEN) && object(p->pixels, PIXEL_BYTES(p) + BYTES_BEHIND) && PIXELS_STAY(p))
+	needs(p->lap && p->at >= p->lap + LONGEST_COPY && each == PIXEL_SIZE(p->style))
+	writes(p->at, p->symbols.fresh, whole(p->pixels))
+	gives(p->at == before(p->at) - p->lap && PIXELS_STAY(p))
+)
+{
+	p->at -= p->lap;
+	p->symbols.fresh -= each * p->lap;
+#ifdef CBMC
+	const uint32_t here = OLD_PLACE(p->style, GONE(p)), behind = here + LAP_NOW(p);
+#endif
+	move_to_front(p->pixels, (size_t) each * p->at, (size_t) each * p->lap THESE_PLACES only_proof(, PIXEL_BYTES(p) + BYTES_BEHIND));
+}
+
 int
 read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 {
 	const uint32_t w = p->w, start = product(y, w), each = has_green(p) ? 1 : 4;
 	inside(y, count, p->h, w);
-	/* Everything in front of the first pixel that nobody has taken is only there for
-	 * copies. */
-	if (p->lap && p->at >= p->lap + LONGEST_COPY + (p->done - start)) {
-		p->at -= p->lap;
-		p->symbols.fresh -= each * p->lap;
-		memmove(p->pixels, p->pixels + (size_t) each * p->lap, (size_t) each * p->at);
-	}
+	if (p->lap && p->at >= p->lap + LONGEST_COPY + (p->done - start))
+		start_lap(p, each);
 	const uint32_t until = start + product(count, w);
 	if (!(p->style == SIMPLE ? read_simple(b, p, until) : read_fast(b, p, until)))
 		return -1;
@@ -1101,7 +1169,7 @@ read_tiles(Vp8lBits *b, Vp8lPicture *p, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && object(status, sizeof(int)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE && p->h >= 1 && p->h <= VP8L_MOST_SIDE)
-	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES LITERAL_NOTE)
+	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE)
 	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
 	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
 	gives(*status || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
