@@ -21,6 +21,7 @@ typedef struct {
 	const uint8_t *file;
 	size_t size;
 	int w, h, y;                 /* the next row */
+	int opaque;                  /* Are all rows before y opaque? 0 if only a look at them can tell. */
 	int open;                    /* Could there be more rows? Not if something was damaged. */
 	int stride;                  /* from one row to the next, in bytes */
 	int room;                    /* how many rows have a place in memory: */
@@ -42,7 +43,7 @@ typedef struct {
 #define WEBP_ROOM(r) (((r)->room == WEBP_LOSSLESS_ROOM ? (int) WEBP_LOSSLESS_ROOM : (int) WEBP_MOST_ROWS) * (r)->stride)
 /* The rows that come together begin at the first or the second one in memory. */
 #define WEBP_FIRST_ROWS(r) ((r)->room == WEBP_LOSSLESS_ROOM ? (r)->stride : 0)
-#define WEBP_CHANGES(r) (r)->y, (r)->open, whole((r)->rows)
+#define WEBP_CHANGES(r) (r)->y, (r)->opaque, (r)->open, whole((r)->rows)
 #ifndef INSIDE_WEBP_READER
 #define WEBP_PARTS(so, r, when) so(!(when) || object((r)->rows, WEBP_ROOM(r)))
 #define WEBP_PARTS_CHANGE(r) WEBP_CHANGES(r)

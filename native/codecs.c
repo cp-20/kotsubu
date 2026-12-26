@@ -264,9 +264,6 @@ PROMISE(
 )
 {
 	const Image *const img = t->img;
-	for (int i = 0; t->look && i < count; i++)
-	COUNTS(i, count, t->all)
-		t->all &= common_bits((const uint32_t *) (rows + line_start(i, count, stride)), t->part.w);
 	if (HAS_FILTER(img)) {
 		adds_up(count - 1, 1, count, stride);
 		(void) product(count, stride);
@@ -357,6 +354,9 @@ PROMISE(
 	{
 		int count;
 		const uint8_t *const rows = webp_rows(&r, &count);
+		for (int i = 0; rows && t->look && !r.opaque && i < count; i++)
+		COUNTS(i, count, t->all)
+			t->all &= common_bits((const uint32_t *) (rows + line_start(i, count, r.stride)), t->part.w);
 		if (rows && t->row)
 			take_part(t, rows, r.stride, count);
 		else if (rows)

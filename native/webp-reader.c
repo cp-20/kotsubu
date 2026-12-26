@@ -56,7 +56,7 @@
 	WEBP_LOSSY(so, r, (when) && !IS_LOSSLESS(r))
 
 /* What reading rows changes, and what is true again behind it */
-#define WEBP_PARTS_CHANGE(r) (r)->y, (r)->open LOSSY_CHANGES(r) LOSSLESS_CHANGES(r) TRANSPARENCY_CHANGES(r)
+#define WEBP_PARTS_CHANGE(r) (r)->y, (r)->opaque, (r)->open LOSSY_CHANGES(r) LOSSLESS_CHANGES(r) TRANSPARENCY_CHANGES(r)
 #define LOSSLESS_CHANGES(r) ; VP8L_CHANGES((r)->lossless, IS_LOSSLESS(r))
 #define LOSSY_CHANGES(r) , VP8_CHANGED_NUMBERS(&(r)->lossy), VP8_CHANGED_PLACES(&(r)->lossy); \
 	!IS_LOSSLESS(r): whole((r)->lossy.above); !IS_LOSSLESS(r): whole((r)->lossy.changes); !IS_LOSSLESS(r): whole((r)->lossy.planes); !IS_LOSSLESS(r): whole((r)->rows)
@@ -136,6 +136,7 @@ webp_rows(WebpReader *r, int *count)
 	if (IS_LOSSLESS(r)) {
 		size_t stride;
 		const uint8_t *const rows = vp8l_rows(r->lossless, count, &stride);
+		r->opaque = vp8l_opaque(r->lossless);
 		if (rows)
 			r->y += *count;
 		else
@@ -196,7 +197,7 @@ webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p
 	r->size = size;
 	r->w = p->w;
 	r->h = p->h;
-	r->y = 0;
+	r->y = r->opaque = 0;
 	r->rows = NULL;
 	r->lossless = NULL;
 	const int status = LOSSLESS_PICTURE(p) ? start_lossless(r, file + p->data.at, p->data.size, again) : start_lossy(r, p, again);

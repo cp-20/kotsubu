@@ -105,12 +105,12 @@ codecs.c
     palette_count 3: 0.5 result + 65536
     read_part copy 1: 65536
     read_part copy 2: 65536
-    read_webp_rows: 65536
+    read_webp_rows 1: 65536
+    read_webp_rows 2: 65536
     take_canvas_row: 65536
     take_part: 65536
     take_part copy: 65536
-    take_webp 1: 65536
-    take_webp 2: 65536
+    take_webp: 65536
 complete/codec.c
     add_animation: 65536
     save_profile copy: 65536
@@ -1423,6 +1423,7 @@ vp8l-picture.c
     groups_fit 3: 65536
     leave_loop 1: 65536
     leave_loop 2: 65536
+    look_at_literals: 256 bytes + 65536
     near_distances: 64 bytes + 65536
     number_groups 1: 0.5 bytes + 65536
     number_groups 2: 1 bytes + 65536
@@ -1449,6 +1450,7 @@ vp8l-predict.c
     undo_tiles 5: 65536
     wave: 0.25 pixels + 65536
 vp8l-reader.c
+    find_opaque: 65536
     keep_factors: 65536
     keep_modes: 65536
     keep_table: 65536

@@ -581,13 +581,24 @@ from the bits of a file to these tables, for the C code in [vp8l-codes.c](../nat
   a table gives its place to another one, and is built again later. When a loop starts to
   read, each tile of the line leads to the tables of its own group, and all of their bytes
   are as they were built.
+- **Opaque pictures.** A file only gives a hint whether it has transparent parts. We don't trust it,
+  but if the codes have no literal that can make a pixel transparent, we don't look at the
+  pixels either. [Lean proves](../native/proofs/Spec/Vp8lOpaque.lean) that they are all opaque
+  then. With predictions the alpha of each literal has to be 0, and without them 255. With a
+  color table, every color has to be opaque that a literal can reach, and numbers behind the end
+  of the table mean a transparent one. CBMC proves that the reader accepts only such literals,
+  and that it looks at all of them in each group of codes that it keeps. One case is left:
+  a place in the color cache that nobody has written also gives transparent black. The fast loops
+  stop at such a place, and from there on we look at the pixels.
 
-These proofs take three things as given:
+These proofs take four things as given:
 
 - A line of tiles never needs more tables than there are places. The reader checks this when
   it opens a file, but no proof is about the check. If it were wrong, some colors would be
   wrong, too, but the reader would still stay inside of its memory.
 - A code that was read once can be read again from the same bits.
+- The fast loops stop at each place in the color cache that nobody has written. CBMC proves that
+  all places are marked like that at the start, and tests with such files compare the pixels.
 - In Lean, the symbols of the first code are already there. That the C program finds the
   same ones follows from the statement about its tables and from Codewords.lean below, but
   only people have put these together.

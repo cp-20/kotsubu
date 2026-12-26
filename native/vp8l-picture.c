@@ -292,7 +292,8 @@ PROMISE(
 	needs(style >= SIMPLE && style <= GREEN_AND_CACHE && (style == SIMPLE || CACHED(style) == (p->cache_bits > 0)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	writes(p->style, p->look_up, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next, pointer(p->groups.tables), pointer(p->groups.slot), heap,
-		bytes(p->symbols.near, sizeof(p->symbols.near)) TABLE_NOTES)
+		bytes(p->symbols.near, sizeof(p->symbols.near)) TABLE_NOTES LITERAL_NOTE)
+	gives(!returned || its_literal == UNSEEN)
 	gives(!returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
 	gives(p->style == style)
 	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
@@ -328,6 +329,7 @@ PROMISE(
 		slot[i] = (Slot) { -1, -1 };
 #ifdef CBMC
 	its_group = -1;
+	its_literal = UNSEEN;
 	tables_lost = 0;
 #endif
 	g->slot = slot;
@@ -440,21 +442,57 @@ worth_loop(const Vp8lPicture *p, uint32_t again)
 	return p->all / WORTH_TABLES >= (count <= FEW_GROUPS ? count : count + again);
 }
 
+/* The group with number n has these codes. Are its literals opaque, too? */
+static void
+look_at_literals(Vp8lPicture *p, const PrefixCode codes[CODES], const OpaqueLiterals *opaque, int n)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
+	needs(OPAQUE_SO_FAR(p, opaque))
+	writes(p->opaque LITERAL_NOTE)
+	gives(OPAQUE_SO_FAR(p, opaque) && (before(p->opaque) || !p->opaque))
+	gives(n == any_number && opaque != NULL ? its_literal == LITERAL_OF(codes, opaque) : its_literal == before(its_literal))
+)
+{
+#ifdef CBMC
+	if (n == any_number && opaque)
+		its_literal = LITERAL_OF(codes, opaque);
+#endif
+	(void) n;
+	const PrefixCode *const c = opaque && opaque->code == GREEN ? &codes[GREEN] : &codes[ALPHA];
+	for (int k = 0; p->opaque && k < c->count; k++)
+	LOOP(
+		writes(k, p->opaque)
+		keeps(k >= 0 && k <= c->count && (entered(p->opaque) || !p->opaque))
+		keeps(!p->opaque || LITERAL_OPAQUE(its_literal, opaque) || (n == any_number && any_listed >= k))
+		lessens(c->count - k)
+	)
+	{
+		const uint32_t symbol = c->entries[k] >> 4;
+		p->opaque = symbol >= LITERALS || opaque->there[symbol % LITERALS];
+	}
+}
+
 /* A group has other colors than the style allows. */
 enum { OTHER_STYLE = 1 };
 
+anything(any_group);
 /* Read the groups from i on, whose codes are there already, and build the tables of the first
  * ones that have a number. Returns 0, 422 or OTHER_STYLE. */
 static int
-build_groups(Vp8lBits *b, Vp8lPicture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES])
+build_groups(Vp8lBits *b, Vp8lPicture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES], const OpaqueLiterals *opaque)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	needs(its_group == -1)
-	writes(b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES)
+	needs(its_group == -1 && its_literal == UNSEEN)
+	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
+	writes(b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
+	/* It has looked at the group with any number, if there is one. */
+	gives(OPAQUE_SO_FAR(p, opaque))
+	gives(returned || opaque == NULL || any_group < i || any_group >= count || any_number < 0 || numbers[any_group] != any_number || its_literal != UNSEEN)
 	gives(returned == 0 || returned == 422 || (returned == OTHER_STYLE && HAS_GREEN(p)))
 	/* The first groups have the first slots. */
 	gives(TABLE_STAYS(p) && tables_lost == before(tables_lost) && (its_group == -1 || its_group == any_slot))
@@ -465,7 +503,9 @@ PROMISE(
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
 	for (;;)
 	LOOP(
-		writes(i, start, b->at, p->plain, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES)
+		writes(i, start, b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
+		keeps(OPAQUE_SO_FAR(p, opaque) && (opaque != NULL || !p->opaque))
+		keeps(opaque == NULL || any_group < entered(i) || any_group >= i || any_number < 0 || numbers[any_group] != any_number || its_literal != UNSEEN)
 		keeps(i >= 0 && i < count && CODES_RIGHT(codes))
 		keeps(TABLE_STAYS(p) && tables_lost == entered(tables_lost) && (its_group == -1 || its_group == any_slot))
 		keeps(i == entered(i) || numbers[entered(i)] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
@@ -474,6 +514,8 @@ PROMISE(
 	{
 		const int n = numbers[i], green = only_green(codes);
 		p->plain &= green || (n < 0 && !all_count);
+		if (n >= 0)
+			look_at_literals(p, codes, opaque, n);
 		if (n >= 0 && n < p->groups.count) {
 			if (has_green(p) && (!green || constant_of(codes) != p->constant))
 				return OTHER_STYLE;
@@ -492,7 +534,7 @@ PROMISE(
 /* Read all groups. The first one that a tile has tells which loop is likely the right one,
  * if there may be one. `again` is like for open_main_picture(). */
 static int
-read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops, uint32_t *again)
+read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops, const OpaqueLiterals *opaque, uint32_t *again)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	needs(object(again, sizeof(uint32_t)))
@@ -500,11 +542,13 @@ PROMISE(
 	needs(p->groups.tables == NULL && p->groups.slot == NULL && p->groups.group == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(b->at, *again, p->plain, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
+	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
+	writes(b->at, *again, p->plain, p->opaque, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
-		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group) TABLE_NOTES; p->groups.index != NULL: whole(p->groups.index))
+		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group) TABLE_NOTES LITERAL_NOTE; p->groups.index != NULL: whole(p->groups.index))
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
+	gives(returned || OPAQUE_SO_FAR(p, opaque))
 	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
 	gives(!returned || p->groups.tables == NULL || object(p->groups.tables, 1))
 	gives(!returned || p->groups.slot == NULL || object(p->groups.slot, 1))
@@ -555,7 +599,7 @@ PROMISE(
 	status = 413;
 	if (!reserve_tables(p, !loops ? SIMPLE : only_green(codes) ? green : style))
 		goto done;
-	status = build_groups(b, p, numbers, i, count, start, codes);
+	status = build_groups(b, p, numbers, i, count, start, codes, opaque);
 	if (status == OTHER_STYLE) {
 		free(g->tables);
 		free(g->slot);
@@ -563,7 +607,7 @@ PROMISE(
 		if (!reserve_tables(p, style))
 			goto done;
 		b->at = start;
-		status = read_group_codes(b, p, codes) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes) : 422;
+		status = read_group_codes(b, p, codes) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes, opaque) : 422;
 		if (status == OTHER_STYLE)
 			status = 422;
 	}
@@ -700,6 +744,7 @@ PROMISE(
 
 /* ---- Loops ---- */
 
+anything(any_place);
 /* Prepare the loop that reads the picture. Returns 0 if there is not enough memory. */
 static int
 start_loop(Vp8lPicture *p)
@@ -711,6 +756,9 @@ PROMISE(
 	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES; p->cache != NULL: whole(p->cache))
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
 	gives(!returned || LOOP_NUMBERS(p))
+	/* Nobody has written to the cache. The color 0 belongs to the first place, unless no pixel can have it. */
+	gives(!returned || !p->cache || any_place < 1 || any_place > CACHED_COLORS(p) || \
+		p->cache[any_place] == (any_place == 1 && !p->never_zero && !(HAS_GREEN(p) && p->constant) ? 0 : UNWRITTEN))
 	gives(!returned || (p->line == -1 && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
@@ -722,9 +770,13 @@ PROMISE(
 	const int count = cached_colors(p);
 	if (cache) {
 		for (int i = 1; i <= count; i++)
-		COUNTS(i, count + 1, whole(cache))
+		LOOP(
+			writes(i, whole(cache))
+			keeps(i >= 1 && i <= count + 1 && (any_place < 1 || any_place >= i || cache[any_place] == UNWRITTEN))
+			lessens(count + 1 - i)
+		)
 			cache[i] = UNWRITTEN;
-		if (!has_green(p) || !p->constant)
+		if ((!has_green(p) || !p->constant) && !p->never_zero)
 			cache[1] = 0;
 	}
 	const Groups *const g = &p->groups;
@@ -1029,7 +1081,7 @@ read_small_picture(Vp8lBits *b, int w, int h, int *status)
 	p.room = p.all;
 	*status = open_cache(b, &p);
 	if (!*status)
-		*status = read_groups(b, &p, 1, 0, &none);
+		*status = read_groups(b, &p, 1, 0, NULL, &none);
 	if (!*status && !(p.pixels = malloc(4 * (size_t) p.room + BYTES_BEHIND)))
 		*status = 413;
 	if (!*status && !read_simple(b, &p, p.all))
@@ -1049,7 +1101,7 @@ read_tiles(Vp8lBits *b, Vp8lPicture *p, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && object(status, sizeof(int)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE && p->h >= 1 && p->h <= VP8L_MOST_SIDE)
-	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES)
+	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES LITERAL_NOTE)
 	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
 	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
 	gives(*status || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
@@ -1079,9 +1131,9 @@ PROMISE(
 }
 
 int
-open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, uint32_t *again)
+open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, const OpaqueLiterals *opaque, uint32_t *again)
 {
-	*p = (Vp8lPicture) { .w = w, .h = h, .all = product(h, w), .look_up = 8 };
+	*p = (Vp8lPicture) { .w = w, .h = h, .all = product(h, w), .look_up = 8, .opaque = opaque != NULL };
 	p->groups.across = 1;
 	int status = open_cache(b, p), count = 1;
 	/* The numbers of colors are also places in the cache, so this needs a picture
@@ -1091,7 +1143,8 @@ open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, u
 	if (!status && take_bits(b, 1))
 		count = read_tiles(b, p, &status);
 	if (!status)
-		status = read_groups(b, p, count, 1, again);
+		status = read_groups(b, p, count, 1, opaque, again);
+	p->never_zero = !status && p->opaque && !opaque->there[0];
 	/* No distance is larger than a lap. Behind it, there is always room for the
 	 * next rows and for a copy, which the next lap may copy again. */
 	const uint32_t lap = 1 << 20, room = lap + 4 * LONGEST_COPY + PICTURE_ROWS * w;

@@ -38,6 +38,7 @@
 174 read_scan_row (jpeg-reader.c)
 172 lane_rows (jpeg-reader.c) FOR_PLANES=1
 171 png_reader_push (png-reader.c) PNG_FIRST=1
+170 read_groups (vp8l-picture.c)
 169 lossy_alpha (webp.c) part 1 of 2
 169 push_png (complete/codec.c) PNG_STAGE=2 part 1 of 2
 168 read_simple (vp8l-picture.c)
@@ -54,9 +55,11 @@
 154 read_headers (jpeg-reader.c)
 153 add_reversed (jpeg-writer.c)
 153 complete_rows (png-reader.c) PNG_IN_RING=1
+153 read_webp_rows (codecs.c) FOR_FILTER=1
 152 lanes_follow (jpeg-reader.c) FOR_PLANES=1 part 1 of 2
 152 picture_rows (jpeg-reader.c) FOR_PLANES=1
 152 read_row_part (tiff-reader.c)
+152 look_at_literals (vp8l-picture.c)
 151 read_parts (jpeg-reader.c) FOR_PLANES=0
 151 predict_band (vp8l-any.c) part 1 of 2
 150 flow_push (complete/codec.c) part 4 of 4
@@ -94,15 +97,16 @@
 125 vp8l_any (vp8l-any.c)
 124 add_video (webp.c)
 123 code_split (vp8/encoder.c)
-123 read_webp_rows (codecs.c) FOR_FILTER=1
 123 relate_all (vp8l-any.c)
 122 add_chunk (webp.c)
 117 add_lines (alpha-mask.c)
 117 take_webp_rows (tiff-reader.c)
+117 start_loop (vp8l-picture.c)
 116 read_scan_or_segment (jpeg-reader.c) FOR_PLANES=1
 114 read_scan_data (jpeg-reader.c) FOR_PLANES=1
 114 small_modes_surely (vp8/decoder.c)
 113 read_prefix_code (vp8l-codes.c) part 5 of 9
+113 build_groups (vp8l-picture.c)
 112 add_picked_lossy (webp.c) part 2 of 2
 112 put_smoothed (vp8/smooth.h)
 111 empty_again (jpeg-reader.c)
@@ -117,7 +121,6 @@
 109 smooth_alpha (vp8l.c)
 108 flow_finish (complete/codec.c)
 108 lzw_repeat (gif-lzw.h)
-108 read_groups (vp8l-picture.c)
 108 tiff_tags (tiff-tags.c)
 106 read_next (gif.c)
 105 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=3
@@ -135,7 +138,6 @@
 96 palette_count (codecs.c)
 96 read_bands (jpeg-reader.c) FOR_PLANES=0
 94 add_filter (svg/filter.c)
-93 build_groups (vp8l-picture.c)
 93 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=0
 93 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
 92 lzw_join (gif-lzw.h)
@@ -208,6 +210,7 @@
 65 read_part (codecs.c) FOR_FILTER=1
 64 finish_until (jpeg-reader.c) FOR_PLANES=0
 64 survey_tile (vp8l-any.c)
+64 open_main_picture (vp8l-picture.c)
 63 add_columns_5 (planes.c)
 63 make_straight (svg/paint.c)
 62 decode_picture (complete/codec.c)
@@ -272,7 +275,6 @@
 48 color_samples (jpeg-reader.c)
 48 lzw_add (gif-lzw.h)
 48 many_colors (vp8l-colors.c)
-48 open_main_picture (vp8l-picture.c)
 48 start_plane (jpeg-reader.c)
 48 tiff_fax_row (tiff-fax.c)
 47 encode_still (complete/codec.c)

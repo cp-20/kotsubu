@@ -306,6 +306,89 @@ PROMISE(
 		keep_green(rows + start_of_row(i, r->stride), r->w);
 }
 
+/* ---- Opaque pictures ---- */
+
+/* In promises: any literal, as two groups of four bits, and any number of a color in one of them */
+anything(any_low);
+anything(any_high);
+anything(any_part);
+#define ANY_LITERAL (any_high << 4 | any_low)
+#define IS_LITERAL (any_low >= 0 && any_low < 16 && any_high >= 0 && any_high < 16)
+#define PARTS_IN_HALF(t) (1 << (t)->shift >> 1)
+#define ALPHA_OF(t, number) (((const uint32_t *) (t)->data)[(number) & ((1 << (8 >> (t)->shift)) - 1)] >> 24)
+#define HALF_OPAQUE(t, half) (any_part < 0 || any_part >= PARTS_IN_HALF(t) || ALPHA_OF(t, (half) >> any_part * (8 >> (t)->shift)) == 255)
+
+/* The numbers of up to 16 colors share a byte. Which groups of four bits have only those of opaque colors? There is a bit
+ * for each group. */
+/* Proof: unwind opaque_halves.0:5 opaque_halves.1:17 */
+static uint32_t
+opaque_halves(const Transform *t)
+PROMISE(
+	needs(object(t, sizeof(Transform)) && t->shift >= 1 && t->shift <= 3 && object(t->data, 1024))
+	writes()
+	gives(any_low < 0 || any_low >= 16 || !(returned >> any_low & 1) || HALF_OPAQUE(t, any_low))
+	gives(any_high < 0 || any_high >= 16 || !(returned >> any_high & 1) || HALF_OPAQUE(t, any_high))
+)
+{
+	const uint32_t *const colors = t->data;
+	const int bits = 8 >> t->shift;
+	uint32_t halves = 0;
+	for (int i = 0; i < 16; i++) {
+		int all = 1;
+		for (int k = 0; k < 4; k += bits)
+			all &= colors[i >> k & ((1 << bits) - 1)] >> 24 == 255;
+		halves |= (uint32_t) all << i;
+	}
+	return halves;
+}
+
+/* In promises: the kinds of transforms, and whether any literal always makes opaque pixels */
+#define KIND_KNOWN(r, i) ((i) >= (r)->count || ((int) (r)->transforms[i].kind >= PREDICTOR && (r)->transforms[i].kind < TRANSFORMS))
+#define IS_KIND(r, i, k) ((i) < (r)->count && (r)->transforms[i].kind == (k))
+#define HAS_KIND(r, k) (IS_KIND(r, 0, k) || IS_KIND(r, 1, k) || IS_KIND(r, 2, k) || IS_KIND(r, 3, k))
+#define ONLY_TABLE(r) ((r)->count == 1 && IS_KIND(r, 0, COLOR_TABLE))
+#define ALWAYS_OPAQUE(r) (!HAS_KIND(r, COLOR_TABLE) ? ANY_LITERAL == (HAS_KIND(r, PREDICTOR) ? 0 : 255) : ONLY_TABLE(r) && \
+	((r)->transforms[0].shift ? HALF_OPAQUE(&(r)->transforms[0], any_low) && HALF_OPAQUE(&(r)->transforms[0], any_high) : \
+		ALPHA_OF(&(r)->transforms[0], ANY_LITERAL) == 255))
+
+/* Find the literals that make opaque pixels, whatever the others are. A prediction from opaque pixels is opaque, and so is
+ * the one of the first pixel. So nothing may be added to its alpha then. The other transforms for colors don't
+ * change it. If there is a table, only its colors matter. Behind its end they are transparent.
+ *
+ * Spec/Vp8lOpaque.lean proves that this is enough. */
+/* Proof: unwind find_opaque.0:5 */
+static void
+find_opaque(const Vp8lReader *r, OpaqueLiterals *opaque)
+PROMISE(
+	needs(object(r, sizeof(Vp8lReader)) && r->count >= 0 && r->count <= TRANSFORMS && object(opaque, sizeof(*opaque)))
+	needs(KIND_KNOWN(r, 0) && KIND_KNOWN(r, 1) && KIND_KNOWN(r, 2) && KIND_KNOWN(r, 3))
+	needs(!ONLY_TABLE(r) || (r->transforms[0].shift >= 0 && r->transforms[0].shift <= 3 && object(r->transforms[0].data, 1024)))
+	writes(*opaque)
+	gives(OPAQUE_CODE(opaque) && opaque->code == (HAS_KIND(r, COLOR_TABLE) ? GREEN : ALPHA))
+	gives(!IS_LITERAL || !opaque->there[ANY_LITERAL] || ALWAYS_OPAQUE(r))
+)
+{
+	int known = 0;
+	for (int i = 0; i < r->count; i++)
+		known |= 1 << r->transforms[i].kind;
+	const int indexed = known >> COLOR_TABLE & 1;
+	*opaque = (OpaqueLiterals) { .code = indexed ? GREEN : ALPHA };
+	if (!indexed)
+		opaque->there[known >> PREDICTOR & 1 ? 0 : 255] = 1;
+	if (!indexed || r->count > 1)
+		return;
+	const Transform *const t = &r->transforms[0];
+	const uint32_t *const colors = t->data, halves = t->shift ? opaque_halves(t) : 0;
+	for (int i = 0; i < LITERALS; i++)
+	LOOP(
+		writes(i, bytes(opaque->there, LITERALS))
+		keeps(i >= 0 && i <= LITERALS)
+		keeps(!IS_LITERAL || ANY_LITERAL >= i || !opaque->there[ANY_LITERAL] || ALWAYS_OPAQUE(r))
+		lessens(LITERALS - i)
+	)
+		opaque->there[i] = t->shift ? halves >> (i & 15) & halves >> (i >> 4) & 1 : colors[i] >> 24 == 255;
+}
+
 /* ---- The whole ---- */
 
 /* Proof: unwind vp8l_open.0:6 */
@@ -343,8 +426,11 @@ vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_
 	/* If there is nothing but a table, and only green matters, the codes can have the
 	 * colors instead of their numbers. */
 	uint32_t *const colors = kind == VP8L_GREEN && table && !*status && !r->transforms[0].shift ? r->transforms[0].data : NULL;
+	OpaqueLiterals opaque;
+	if (!*status && kind == VP8L_BGRA)
+		find_opaque(r, &opaque);
 	if (!*status)
-		*status = open_main_picture(&r->bits, main, narrow, h, colors, again);
+		*status = open_main_picture(&r->bits, main, narrow, h, colors, kind == VP8L_BGRA ? &opaque : NULL, again);
 	if (!*status && main->colors) {
 		r->transforms[0].data = NULL;
 		r->count = 0;
