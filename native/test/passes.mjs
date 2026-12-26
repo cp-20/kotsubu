@@ -1,6 +1,6 @@
 // Count the passes through each loop while the common module converts files, in the version that compact.sh makes with COUNT=1.
 // CBMC proves how many passes one run of a loop can have. This is about all of its runs in a conversion: passes.txt has a bound
-// for each loop, which is linear in the bytes of the file and in the pixels of the source and of the result. That isn't proven,
+// for each loop, linear in file bytes, source and result pixels and the number of frames. That isn't proven,
 // but this looks at files of all kinds, and at those that make as much work as possible. Copying 16 bytes counts like a pass.
 // Loops that always have the same number of passes don't count, because the compiler unrolls most of them.
 //
@@ -16,7 +16,7 @@ import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { readTable, units } from "./pass-table.mjs";
-import { chance, many, pixels } from "./readers/sources.mjs";
+import { chance, many, ownChance, pixels } from "./readers/sources.mjs";
 import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
 /* ---- Loops that never run ---- */
@@ -38,30 +38,34 @@ const NEVER = new Map([
 
 /* ---- The bounds ---- */
 
-// All loops together: passes for each byte of a file, for each pixel of all frames, and for the start. Pixels are those of
-// whole squares with 16 × 16 of them, because short rows also have a start.
+// All loops together: passes for each byte, each pixel, the start and each further frame. Count pixels in whole
+// 16 × 16 squares because even short rows have a start.
+// gamma_levels fills the table for up to 2^16 samples again for each APNG frame.
+// For a small frame choose_way tries two filters before write_data. Each deflate_start clears 81,920 bytes of Tables,
+// and set_costs counts 256 literals and 544 entries of Uses per group of eight rows (two groups in a square).
+const pngFrame = 3 * (81920 / 16 + 2 * (256 + 544));
 const reading = {
-    jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
+    jpeg: [500, 50, 1000000], png: [120, 8, 100000, 65536], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
 // The same for a result
-const writing = { webp: [0, 25, 100000], png: [0, 50, 100000], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+const writing = { webp: [0, 25, 100000], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
-const linear = ([each, pixel, start], n, w, h, frames) => each * n + pixel * whole(w) * whole(h) * frames + start;
+const linear = ([each, pixel, start, again = 0], n, w, h, frames) => each * n + pixel * whole(w) * whole(h) * frames + start + again * (frames - 1);
 
 const table = new URL("passes.txt", import.meta.url);
 
-// The bound of a loop from what it did: a number for each byte or pixel, and one for the start. The one that is closest to
+// The bound of a loop from what it did: a number for each byte, pixel or frame, and one for the start. The one that is closest to
 // all of the conversions wins. Then it gets four times as large, and a power of two. This finds work that grows faster than the
 // file and its pictures. Small changes don't matter, nor do loops with less than 65,536 passes, which take about 0.1 ms.
 const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
 function fit(runs) {
     let best;
     const most = Math.max(...runs.map(([passes]) => passes));
-    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < 3; unit++) {
+    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) {
         const each = runs.reduce((each, [passes, ...sizes]) => passes > start ? Math.max(each, (passes - start) / sizes[unit]) : each, 0);
         const far = each < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((start + each * sizes[unit]) / passes), 0) : Infinity;
-        if (!best || far < best.far) best = { far, bound: [0, 1, 2].map(i => i === unit ? up(each) : 0).concat(up(start)) };
+        if (!best || far < best.far) best = { far, bound: units.slice(0, -1).map((_, i) => i === unit ? up(each) : 0).concat(up(start)) };
     }
     return best.bound;
 }
@@ -131,12 +135,12 @@ function count(name, from, to, n, refused, work, like) {
     conversions++;
     if (refused !== undefined && !!r.status !== refused) complain(`${about}: status ${r.status ?? 0}`);
     if (share > 1) complain(`${about}: ${passes} passes, but the bound is ${bound}.`);
-    const sizes = [n, whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
+    const sizes = [n, whole(w) * whole(h) * frames, whole(width) * whole(height) * frames, frames];
     for (const [loop, passes] of found) {
         if (!runs.has(loop)) runs.set(loop, []);
         runs.get(loop).push([passes, ...sizes]);
         if (write) continue;
-        const [bytes, pixels, result, start] = bounds.get(loop) ?? [0, 0, 0, 0], most = bytes * sizes[0] + pixels * sizes[1] + result * sizes[2] + start;
+        const bound = bounds.get(loop), most = bound ? sizes.reduce((sum, size, i) => sum + size * bound[i], bound.at(-1)) : 0;
         if (passes > most) complain(`${about}: ${passes} passes of ${loop}, but the bound is ${most}.`);
     }
     for (const kind of [`read ${from}`, `write ${to}`]) if (share > (shares.get(kind)?.share ?? 0)) shares.set(kind, { share, name });
@@ -185,6 +189,15 @@ for (const size of kinds.length ? [1, 2, 3, 4, 6, 8] : []) for (const quality of
     const [w, h] = [600 + some(100), 520 + some(100)];
     const data = await sharp(pixels(random, w, h), { raw: { width: w, height: h, channels: 4 } }).removeAlpha().toColorspace(size === 3 ? "b-w" : "srgb").jpeg({ quality, chromaSubsampling, progressive, optimizeCoding: false }).toBuffer();
     count(`large JPEG, ${w} × ${h}, quality ${quality}, ${chromaSubsampling}`, "jpeg", "webp", data.length, false, () => convert(v, data, "jpeg", { width: Math.ceil(w / size), height: 0, format: "webp", quality: 60 }));
+}
+
+// At quality 100, blocks of black and white noise have more large coefficients
+// than fit in a lane's slot. Keep the other blocks plain so the scan is short
+// enough for the decoder to use lanes in the first place.
+if (wants("many large coefficients")) {
+    const width = 512, height = 512, data = chance(1).noise(width * height).map((x, i) => i % 64 < 8 ? (x & 1) * 255 : 128);
+    const jpeg = await sharp(data, { raw: { width, height, channels: 1 } }).toColorspace("b-w").jpeg({ quality: 100, optimizeCoding: false }).toBuffer();
+    count("many large coefficients", "jpeg", "rgba", jpeg.length, false, () => convert(v, jpeg, "jpeg", { width: 0, height: 0, format: "rgba", quality: 90 }));
 }
 
 // Smooth pictures, which lossy formats are for, with parts that change, and with a few levels of alpha
@@ -243,6 +256,8 @@ for (const h of kinds.length ? [2, 1034] : []) {
 
 // Files of the tests for readers. They may be refused. Some results have exactly half of the size.
 for (const name of inputs) {
+    // Adding a file to a shard must not change the sizes and formats tried on the other files.
+    const { some, one } = ownChance(seed, name);
     const data = readFileSync(join(files, name)), from = formatOf(data), to = one(["png", "webp", "jpeg"]), options = { width: some(3) ? 0 : 1 + some(40), height: 0, format: to, quality: one([60, 90, 100]) };
     let w;
     count(name, from, to, data.length, undefined, () => {

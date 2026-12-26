@@ -114,32 +114,32 @@ complete/codec.c
     save_profile copy: 65536
     swap_rb: 8 result + 65536
 deflate-blocks.c
-    block_size 1: 0.25 pixels + 65536
-    block_size 2: 0.001953125 pixels + 65536
-    code_lengths 1: 0.0625 pixels + 65536
+    block_size 1: 32 result + 65536
+    block_size 2: 1024 frames + 65536
+    code_lengths 1: 16 result + 65536
     code_lengths 2: 0.0625 result + 65536
     code_lengths 3: 0.0625 result + 65536
     code_lengths 4: 0.125 result + 65536
-    code_lengths 5: 65536
+    code_lengths 5: 512 frames + 65536
     code_lengths 6: 65536
     code_lengths 7: 65536
     code_lengths 8: 0.0625 result + 65536
-    code_lengths 9: 65536
-    code_lengths copy: 65536
-    codes_from 1: 0.0625 pixels + 65536
+    code_lengths 9: 512 frames + 65536
+    code_lengths copy: 256 frames + 65536
+    codes_from 1: 8 result + 65536
     codes_from 2: 65536
-    codes_from 3: 0.0625 pixels + 65536
+    codes_from 3: 8 result + 65536
     count_bytes 1: 8 result + 65536
     count_bytes 2: 0.0625 result + 65536
     count_uses: 1 result + 65536
-    make_entries 1: 0.03125 pixels + 65536
-    make_entries 2: 0.03125 pixels + 65536
+    make_entries 1: 4 result + 65536
+    make_entries 2: 4 result + 65536
     make_entries 3: 65536
-    make_header 1: 65536
-    make_header 2: 65536
-    make_header 3: 0.0625 pixels + 65536
+    make_header 1: 512 frames + 65536
+    make_header 2: 512 frames + 65536
+    make_header 3: 16 result + 65536
     make_header 4: 65536
-    make_header 5: 1 pixels + 65536
+    make_header 5: 32 result + 65536
     make_header 6: 65536
     make_header 7: 65536
     make_pairs 1: 65536
@@ -153,11 +153,11 @@ deflate-blocks.c
     sort_few 2: 0.0009765625 result + 65536
     sort_uses 1: 0.03125 result + 65536
     sort_uses 2: 65536
-    write_block 1: 0.0625 pixels + 65536
-    write_block 2: 0.0625 pixels + 65536
-    write_block 3: 0.0625 pixels + 65536
+    write_block 1: 16 result + 65536
+    write_block 2: 16 result + 65536
+    write_block 3: 16 result + 65536
     write_pairs: 2 result + 65536
-    write_sequences 1: 0.03125 pixels + 65536
+    write_sequences 1: 4 result + 65536
     write_sequences 2: 65536
     write_some 1: 1 result + 65536
     write_some 2: 4 result + 65536
@@ -178,14 +178,14 @@ deflate.c
     deflate_push: 0.03125 result + 65536
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 0.5 result + 65536
-    deflate_start copy: 128 pixels + 262144
+    deflate_start copy: 131072 frames + 65536
     end_results: 0.5 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.25 result + 65536
     expect_new 1: 16 result + 65536
     expect_new 2: 16 result + 65536
-    expect_rows 1: 0.125 pixels + 65536
-    expect_rows 2: 65536
+    expect_rows 1: 16 result + 65536
+    expect_rows 2: 512 frames + 65536
     extend_match: 2 result + 262144
     most_common 1: 16 result + 65536
     most_common 2: 0.125 result + 65536
@@ -742,8 +742,8 @@ png-reader.c
     direct_row 1: 65536
     direct_row 2: 1 pixels + 65536
     direct_row 3: 65536
-    gamma_levels 1: 65536
-    gamma_levels 2: 512 result + 262144
+    gamma_levels 1: 1024 frames + 65536
+    gamma_levels 2: 262144 frames + 262144
     hide_key 1: 65536
     hide_key 2: 65536
     keep_history copy: 1 pixels + 65536
@@ -752,7 +752,7 @@ png-reader.c
     next_pass: 65536
     png_read_profile: 65536
     png_read_profile copy: 65536
-    png_reader_new copy: 65536
+    png_reader_new copy: 256 frames + 65536
     predict 1: 65536
     predict 2: 65536
     predict_pixels: 2 pixels + 65536
@@ -907,7 +907,7 @@ tiff-fax.c
     row_of_steps: 8 bytes + 65536
     skip_separator: 65536
     tiff_fax_new copy: 65536
-    tiff_fax_row 1: 1 result + 65536
+    tiff_fax_row 1: 1 pixels + 65536
     tiff_fax_row 2: 4 bytes + 65536
     tiff_fax_row copy: 0.00390625 result + 65536
 tiff-jpeg.c
@@ -1340,7 +1340,7 @@ vp8l-picture.c
     reserve_tables: 65536
     start_loop: 65536
 vp8l-predict.c
-    add_left_pixels: 2 result + 65536
+    add_left_pixels: 2 pixels + 65536
     add_row_above: 0.125 pixels + 65536
     pixels: 65536
     undo_tiles 1: 65536

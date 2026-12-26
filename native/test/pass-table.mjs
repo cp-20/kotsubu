@@ -1,6 +1,6 @@
 // A line such as "    read_runs 2: 4 bytes + 1 pixels + 100" belongs to
 // the file above it. The number of the loop distinguishes it from its siblings.
-export const units = ["bytes", "pixels", "result", ""];
+export const units = ["bytes", "pixels", "result", "frames", ""];
 
 export function readTable(text, loops, never) {
     const bounds = new Map();

@@ -1,6 +1,7 @@
 // Valid files that take as long as possible to read, compared with their size and their pixels
 import { readFileSync } from "node:fs";
 import sharp from "sharp";
+import { apngOf } from "../../../../test/inputs.mjs";
 import * as png from "./png.mjs";
 import { anim, anmf, Bits, chunk, Code, flags, normal, only, riff, vp8x, withGroups } from "./webp.mjs";
 import { chance, many } from "../sources.mjs";
@@ -371,6 +372,10 @@ export function worstFiles(largest = false) {
         "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
         "png: a block for each byte": [() => blocksForBytes(size(100, 700))],
         "png: a large color profile": [largeProfile],
+        "png: tiny frames with gamma correction": [() => apngOf(1, 1, {
+            type: 0, depth: 16, chunks: [png.chunk(...png.gamma(100000))],
+            frames: many(1000, i => ({ x: 0, y: 0, w: 1, h: 1, rows: Buffer.of(0, i % 2 * 255, 0), delay: 1, unit: 10, gone: 0, blend: 0 })),
+        })],
         "png: noise": [() => noise(size(512, 1600)).png({ compressionLevel: 1 }).toBuffer()],
         "png: interlaced noise with 16 bits": [() => noise(size(512, 1100)).toColourspace("rgb16").png({ compressionLevel: 1, progressive: true }).toBuffer()],
         "gif: a new table for each pixel": [() => clearedPixels(size(1000, 3300))],
