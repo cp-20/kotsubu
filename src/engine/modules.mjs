@@ -51,16 +51,31 @@ export function modules(factories) {
         has: name => name in factories,
         // Call `work` with instances of these modules. It may not wait for
         // anything, nor keep them.
-        async use(names, work) {
+        async use(names, work, refused) {
             const found = {};
-            // Other requests can run while a module is loaded. But nobody
-            // waits for an instance from another request. That one would
-            // never be finished if its request reaches the limit before.
+            // Worker requests never wait for another request that might
+            // hit its CPU limit. In Node.js one caller installs an instance
+            // for all who waited. Check again after each round of loads.
             do {
                 if (running) reset();
-                for (const name of names) found[name] = active[name] ??= await factories[name]();
-            } while (running || names.some(name => active[name] !== found[name]));
-            return run(() => work(found));
+                for (const name of names) {
+                    if (!active[name]) {
+                        const loaded = await factories[name]();
+                        if (loaded) active[name] ??= loaded;
+                    }
+                    found[name] = active[name];
+                }
+            } while (running || names.some(name => !found[name] || active[name] !== found[name]));
+            try {
+                return run(() => work(found));
+            } finally {
+                // A later request can run before the caller resumes. Record
+                // memory failures here, even when the codec threw an error.
+                for (const name in found) if (exhausted(found[name])) {
+                    refused?.add(name);
+                    delete active[name];
+                }
+            }
         },
         // The system provides linear memory page by page, when something first
         // writes there. A conversion loses 1 ms for 3 MiB of new pages. So
@@ -71,9 +86,6 @@ export function modules(factories) {
             core.HEAPU8.fill(0, start, start + size);
             core._free(start);
         }),
-        // The modules which ran out of memory. Decoders report that in many
-        // ways, like a damaged file or a trap. Ask for it before done().
-        exhausted: () => Object.keys(active).filter(name => exhausted(active[name])),
         trim,
         done() {
             if (running) reset();
@@ -89,7 +101,7 @@ export function modules(factories) {
             const taken = stream = { core: active.core, used: Date.now() };
             delete active.core;
             try {
-                taken.core ??= await factories.core();
+                taken.core ??= await factories.core(true);
                 return taken;
             } catch {
                 if (stream === taken) stream = undefined;

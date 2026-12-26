@@ -8,9 +8,9 @@ import { nativeMovie } from "./sequence.mjs";
 
 export function createOptimizer(m) {
     // `needed` says what an SVG file becomes.
-    async function candidate(bytes, kind, p, budget, needed) {
+    async function candidate(run, bytes, kind, p, budget, needed) {
         const common = p.format === "avif" ? ["core", "avif"] : ["core"];
-        const use = (more, work) => m.use([...common, ...more], work);
+        const use = (more, work) => run([...common, ...more], work);
         let output;
         if (kind === "svg") {
             output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
@@ -29,7 +29,7 @@ export function createOptimizer(m) {
         if (output.kind === "rgba") {
             // The encoder can need a lot of memory, and this module had enough.
             m.trim("core");
-            const encoded = await m.use(["avif"], ({ avif }) => writeAvif(avif, output, p.quality));
+            const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p.quality));
             output = { ...encoded, vector: output.vector, safe: output.safe };
         }
         return output;
@@ -37,9 +37,9 @@ export function createOptimizer(m) {
 
     // The size of a result follows from that of the source. Convert to a tiny
     // one only to check the file and to count its frames.
-    async function measure(bytes, kind, p) {
-        if (kind === "svg") return m.use(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
-        const result = await candidate(bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 }, 0);
+    async function measure(run, bytes, kind, p) {
+        if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
+        const result = await candidate(run, bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 }, 0);
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
         const x = bounded(w, p.width), y = bounded(h, p.height);
@@ -47,27 +47,28 @@ export function createOptimizer(m) {
     }
 
     async function attempt(work, p) {
+        const refused = new Set();
+        const use = (names, work) => m.use(names, work, refused);
         let result;
         try {
-            result = await work(p);
+            result = await work(use, p);
         } catch (cause) {
             result = { status: 500, cause };
         }
-        const exhausted = m.exhausted();
         m.done();
-        if (!exhausted.length || ![413, 422, 500].includes(result.status)) return result;
+        if (!refused.size || ![413, 422, 500].includes(result.status)) return result;
         // The common module can work with less memory. This is slower.
-        if (exhausted.includes("core") && !p.careful) return attempt(work, { ...p, careful: true });
+        if (refused.has("core") && !p.careful) return attempt(work, { ...p, careful: true });
         return { ...result, status: 413 };
     }
 
     return async function run(bytes, kind, p, operation) {
-        if (operation === "metadata") return attempt(p => measure(bytes, kind, p), p);
+        if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
         const minimize = operation === "optimize";
         // Only the WebP animation writer may stop when the original wins.
         const budget = minimize && kind === "gif" && p.format === "webp" ? bytes.length : 0;
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
-        let result = await attempt(p => candidate(bytes, kind, p, budget, needed), p);
+        let result = await attempt((use, p) => candidate(use, bytes, kind, p, budget, needed), p);
         if (!minimize) return result;
 
         const original = { data: bytes, kind, path: "source" };
@@ -77,7 +78,8 @@ export function createOptimizer(m) {
             return result.status ? result : choose(original, result);
         }
         // A drawing that needs too much memory can still become a shorter one.
-        if (result.status === 413 && !result.vector) result = await attempt(p => candidate(bytes, kind, p, 0, CLEAN), p);
+        if (result.status === 413 && !result.vector)
+            result = await attempt((use, p) => candidate(use, bytes, kind, p, 0, CLEAN), p);
         const files = result.vector ? [{ data: result.vector, kind: "svg", path: "vector" }] : [];
         if (result.data?.length) files.push(result);
         // The source may hold scripts or links to other files.
