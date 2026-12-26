@@ -379,7 +379,8 @@ check_photos(int count)
  * have errors in the first picture. Rounding leaves a pattern in the second.
  * In the third the estimate of bits for a drawing needs more than 32 bits.
  * Four vary in only one direction, with or without a palette. Then a
- * slope with random dither, and a radial one whose colors often repeat. */
+ * slope with random dither, a radial one whose colors often repeat,
+ * and a strip above a pattern of gray marks. */
 static void
 check_gradients(int count)
 {
@@ -387,7 +388,7 @@ check_gradients(int count)
 		{ 256, 256, 128 }, { 321, 193, 700 }, { 7800, 31, 4096 },
 		{ 513, 257, 384 }, { 257, 513, 512 },
 		{ 256, 256, 128 }, { 256, 256, 128 },
-		{ 256, 256, 16384 }, { 320, 240, 20000 },
+		{ 256, 256, 16384 }, { 320, 240, 20000 }, { 256, 256, 512 },
 	};
 	enum { SIDE = 400, EXAMPLES = sizeof(examples) / sizeof(*examples) };
 	for (int i = 0; i < count; i++) {
@@ -422,6 +423,12 @@ check_gradients(int count)
 					r = t + 0.5;
 					g = 230.5 - 0.8 * t;
 					b = 0.5 * t + 0.5;
+				}
+				else if (i == 9) {
+					if (y < 32)
+						r = x, g = y, b = 101;
+					else
+						r = g = b = x > 16 && x < 210 && y > 42 && y < 220 && x % 6 < 3 && y % 6 < 5 ? 85 : 255;
 				}
 				else if (kind == 0)
 					b = 0;

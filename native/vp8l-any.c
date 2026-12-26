@@ -2412,6 +2412,7 @@ PROMISE(
 	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h);
 	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
 	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
+	const int noisy = photo > 800;
 	/* Many new colors, yet very little left after prediction. Even when
 	 * rounding leaves a pattern instead of zeros, the errors repeat. On
 	 * a steady slope, the differences along whole rows repeat too. */
@@ -2422,14 +2423,16 @@ PROMISE(
 		 * already in the cache from another part of the same ring. */
 		if (l.fresh * 2 > l.all && l.known * 4 > l.fresh * 3 && drawing > 2 * photo)
 			return (Choice) { CACHE_BITS, ROW_GRADIENT };
-		if (drawing > 4 * photo && l.fresh * 16 > l.all && l.known * 2 < l.fresh)
+		/* A strip of new colors on an otherwise quiet background
+		 * can take most of the file even when it covers little area. */
+		if ((!noisy || drawing > 4 * photo) && l.fresh * 16 > l.all && l.known * 3 < l.fresh)
 			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT };
 	}
 	/* A small cache is enough for a few colors. */
 	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
 	const int cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
 	/* The estimate for a photo is too low if most tiles are calm. */
-	if (photo > 800 && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
+	if (noisy && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
 		return (Choice) { cache_bits, PHOTOGRAPH };
 	return (Choice) { cache_bits, drawing * 5 <= photo * 4 ? DRAWING : TRY_BOTH };
 }
