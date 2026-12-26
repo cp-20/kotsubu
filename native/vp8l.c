@@ -41,9 +41,12 @@ buffer_reserve(Buffer *b, size_t more)
 }
 
 Vp8l *
-vp8l_new(void)
+vp8l_new(int ignore_hidden)
 {
-	return calloc(1, sizeof(Vp8l));
+	Vp8l *const v = calloc(1, sizeof(Vp8l));
+	if (v && ignore_hidden)
+		v->clear_below = 1u << 24;
+	return v;
 }
 
 void
@@ -109,6 +112,8 @@ PROMISE(
 	gives(VP8L_COUNT(v) && returned >= -1 && returned < LITERALS)
 )
 {
+	if (color < v->clear_below)
+		color = 0;
 	const uint64_t key = (uint64_t) v->picture << 32 | color;
 	int again = 0;             /* did it go on with the first slot? */
 	for (uint32_t i = color * 0x9e3779b1u >> 22;;)

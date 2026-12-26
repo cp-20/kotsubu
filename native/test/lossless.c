@@ -370,7 +370,7 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
-	encoder = vp8l_new();
+	encoder = vp8l_new(0);
 	for (int i = 0; i < n; i++) {
 		const int large = !some(20), w = 1 + some(large ? 700 : 40), h = 1 + some(large ? 90 : 40);
 		const int alpha = some(2), search = some(2);
