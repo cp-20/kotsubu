@@ -214,6 +214,34 @@ vp8_says_change(void)
 	vp8_change_answer(said_changes.replace ? vp8_take_word(VP8_NUMBER, 8) : said_usual[said_changes.index]);
 }
 
+/* At least one decision comes next. If there are no bits for it, the definition stops here,
+ * before the reader looks for more. */
+static void
+vp8_says_flags(const Bools *b)
+{
+	vp8_says_filling(b);
+	said_bools.missing |= NOTHING_LEFT(b->at, b->value, b->end);
+}
+
+/* The next eleven decisions are zeros, and `last` is the reader behind them. If the definition
+ * has stopped, they can be anything. */
+static void
+vp8_says_usual(Bools b, const Bools *last)
+{
+	for (int i = 0; i < 11; i++) {
+		if (said_bools.missing)
+			vp8_says_word(VP8_DECISION, said_updates[i], 0);
+		else
+			__CPROVER_assert(!vp8_checked(&b, said_updates[i]), "this probability stays");
+		vp8_says_update(0);
+		vp8_says_change();
+	}
+	__CPROVER_assert(said_bools.missing || (VP8_BOOLS(last) && b.missing == last->missing),
+		"the reader is behind all of these decisions");
+	vp8_says_filled(last);
+	said_bools.range = last->range;
+}
+
 /* byContext. Use the position from the proof of the levels. Each group of
  * three contexts has space for four. Each context has space for 16 bytes. */
 #define VP8_CHANCE_USED (any_chance >= 0 && any_chance < 4 * 512 && any_chance / 16 % 4 < 3 && any_chance % 16 < 11)

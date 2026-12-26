@@ -227,6 +227,38 @@ PROMISE(
 	return first;
 }
 
+/* Most groups keep all eleven probabilities. As long as the range stays at least 128, zeros
+ * leave the value alone and only narrow the range. So see if it is in the last (and smallest)
+ * of these intervals, and go on behind them then.
+ * Meaning: inline checked_bool fill; unwind keep_usual.0:12 vp8_says_usual.0:12 fill.0:4 */
+INLINE int
+keep_usual(Bools *b, uint8_t chances[16], const uint8_t updates[11], const uint8_t usual[11])
+PROMISE(
+	needs(BOOLS(b) && object(chances, 16) && object(updates, 11) && object(usual, 11))
+	writes(READING(b), bytes(chances, 16))
+	gives(PARTITION(b) && (returned == 0 || returned == 1))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && points(said_updates, updates) && points(said_usual, usual) && said_changes.index == 0)
+		writes(said_bools, said_word, said_changes)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_CHANGES(chances, returned ? 11 : 0))
+	)
+)
+{
+	uint32_t last = b->range - 1;
+	for (int i = 0; i < 11; i++)
+		last = last * updates[i] >> 8;
+	VP8_WORD_MEANS(vp8_says_flags(b);)
+	fill(b);
+	VP8_WORD_MEANS(vp8_says_filled(b); const Bools first = *b;)
+	if (last < 127 || b->value >> 56 > last)
+		return 0;
+	b->missing |= !(b->value << 8);
+	b->range = last + 1;
+	memcpy(chances, usual, 11);
+	VP8_WORD_MEANS(vp8_says_usual(first, b);)
+	return 1;
+}
+
 /* 13.4: read the chances for a place and a context. Those that don't change have
  * their usual values. */
 static void
@@ -243,6 +275,8 @@ PROMISE(
 )
 {
 	VP8_WORD_MEANS(vp8_says_changes();)
+	if (keep_usual(b, chances, updates, usual))
+		return;
 	for (int i = 0; i < 11; i++)
 	LOOP(
 		writes(i, READING(b), bytes(chances, 16) VP8_WORD_ALSO(said_bools, said_word, said_changes))

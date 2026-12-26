@@ -376,11 +376,37 @@ check_tables(void)
 	}
 }
 
+/* Try every range and leading byte of each set of update flags, also
+ * where more bits would take the reader past the end of the partition. */
+static void
+check_updates(void)
+{
+	uint8_t data[4] = { 0, 0x76, 0xff, 0xa1 };
+	for (int i = 0; i < KINDS * 8 * 3; i++) {
+		const int kind = i / 24, band = i / 3 % 8, context = i % 3;
+		const uint8_t *const changes = vp8_update_probs[kind][band][context], *const usual = vp8_token_probs[kind][band][context];
+		for (unsigned range = 128; range <= 255; range++)
+			for (unsigned byte = 0; byte < range; byte++) {
+				data[0] = byte;
+				Bools a = start_bools(data, 0, 1 + range % 4);
+				a.range = range;
+				Bools b = a;
+				uint8_t found[16], want[11];
+				read_changes(&a, found, changes, usual);
+				for (int k = 0; k < 11; k++)
+					want[k] = next_bool(&b, changes[k]) ? next_bits(&b, 8) : usual[k];
+				if (memcmp(found, want, 11) || a.at != b.at || a.range != b.range || a.value != b.value || a.missing != b.missing)
+					fail("different update flags for table %d, range %u, first byte %u", i, range, byte);
+			}
+	}
+}
+
 int
 main(int argc, char **argv)
 {
 	const int count = rounds(argc, argv, 400);
 	use_exact_transforms();
+	check_updates();
 	for (int i = 0; i < count; i++) {
 		const int large = some(8) == 0, w = 1 + some(large ? 300 : 70), h = 1 + some(large ? 300 : 70);
 		File f = usual(w, h);
