@@ -170,6 +170,14 @@ for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512,
         count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, 0, { width: w, height: h }));
     }
 
+// Short patterns, where the same four pixels come at several distances, in pictures that are small enough for the search of the cheapest
+// way. Each digit is a color. There are others at the beginning: some so that no pixels are packed, or too many for a palette.
+if (wants("patterns")) for (const others of [20, 300]) for (const [digits, w, h] of [["01012101112101", 400, 400], ["01230123120", 400, 400], ["10110111110131131", 14, 7796], ["110343111003122313511151", 45, 272]]) {
+    const data = Buffer.alloc(4 * w * h);
+    for (let i = 0; i < w * h; i++) data.writeUInt32LE((0xff000000 | Math.imul(1 + (i < others ? 100 + i : +digits[i % digits.length]), 0x9e3779b1) >>> 8) >>> 0, 4 * i);
+    count(`patterns, ${digits}, ${w} × ${h}, ${others} other colors`, "rgba", "webp", 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: "webp", quality: 100 }, 0, { width: w, height: h }));
+}
+
 const [stills, movies] = await addNoise(() => v, []), kinds = [...stills, ...movies].filter(kind => kind !== "pixels" && kind !== "pixelMovie" && wants(kind)), cases = [];
 // Each frame needs a new row and column, and colors with half the resolution need two pixels.
 const least = { growing: [15, 6], tiffOld: [2, 2] };
