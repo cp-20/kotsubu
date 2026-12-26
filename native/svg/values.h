@@ -62,6 +62,13 @@ PROMISE(
 	writes(t->at, *value)
 	gives(FINDS(t))
 );
+/* An angle in degrees. Zero can always stand without a unit. */
+int read_angle(Text *t, double *degrees, int unitless)
+PROMISE(
+	needs(TEXT(t) && object(degrees, sizeof(double)))
+	writes(t->at, *degrees)
+	gives(FINDS(t))
+);
 /* The bytes of a pixel. All pixels here are BGRA, as encoders and decoders have
  * them. */
 int read_color(Text *t, uint8_t bgra[4])

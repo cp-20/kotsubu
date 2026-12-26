@@ -190,8 +190,10 @@ colors_of_css(void)
 	default:
 		{
 			const double h = real(-720, 720), s = real(0, 1), l = real(0, 1), hue = fmod(fmod(h, 360) + 360, 360);
+			const char *unit = PICK("", "deg", "DEG", "rad", "grad", "turn");
+			const double angle = h * (*unit == 'r' ? M_PI / 180 : *unit == 'g' ? 10. / 9 : *unit == 't' ? 1. / 360 : 1);
 			off = 0.5;
-			add("%s(%.9f%s%s%.9f%%%s%.9f%%", PICK("hsl", "hsla", "Hsl"), h, PICK("", "deg"), comma, s * 100, comma, l * 100);
+			add("%s(%.12f%s%s%.9f%%%s%.9f%%", PICK("hsl", "hsla", "Hsl"), angle, unit, comma, s * 100, comma, l * 100);
 			c[0] = 255 * hue_part(hue, s, l, 0);
 			c[1] = 255 * hue_part(hue, s, l, 8);
 			c[2] = 255 * hue_part(hue, s, l, 4);
@@ -1050,6 +1052,10 @@ static const struct {
 /* Both have to look the same. */
 static const char *const same[][2] = {
 	{ "<rect width='20' height='10' rx='15'/>", "<rect width='20' height='10' rx='10' ry='5'/>" },
+	{ "<rect " EVERY " fill='hsl(-.5turn 100% 50%)'/>", "<rect " EVERY " fill='cyan'/>" },
+	{ "<rect " EVERY " fill='hsl(200grad,100%,50%)'/>", "<rect " EVERY " fill='cyan'/>" },
+	{ "<rect " EVERY " fill='hsl(3.14159265359RAD 100% 50%)'/>", "<rect " EVERY " fill='cyan'/>" },
+	{ "<rect " EVERY " fill='red' filter='hue-rotate(0.5TURN)'/>", "<rect " EVERY " fill='red' filter='hue-rotate(180deg)'/>" },
 	/* Even very small positive radii grow to reach the end of an arc. */
 	{ "<path d='M5 20a.000001 .000001 0 1 1 30 0Z'/>", "<path d='M5 20a15 15 0 1 1 30 0Z'/>" },
 	{ "<path d='M5 20A2e-180 1e-180 0 0 0 35 20Z'/>", "<path d='M5 20A15 7.5 0 0 0 35 20Z'/>" },
@@ -1083,6 +1089,7 @@ static const char *const same[][2] = {
 	{ "<path d='m5,5l5,15h9.5.5v-5-5t3 3 6 6s1-2 3-4M1 1'/>", "<path d='M5 5L10 20H19.5H20V15V10Q20 10 23 13Q26 16 29 19C29 19 30 17 32 15'/>" },
 	/* The direction of a marker is in the middle between those of both lines. */
 	{ MARKED("auto", "M5 5H25V30"), PLACED("5", "5", "0") PLACED("25", "5", "45") PLACED("25", "30", "90") },
+	{ MARKED(".25TURN", "M10 10H30"), PLACED("10", "10", "90") PLACED("30", "10", "90") },
 	{ MARKED("auto-start-reverse", "M15 5H25V30"), PLACED("15", "5", "180") PLACED("25", "5", "45") PLACED("25", "30", "90") },
 	/* A closed line has the same one at its start and its end. */
 	{ MARKED("auto", "M10 10H30V30z"), PLACED("10", "10", "-67.5") PLACED("30", "10", "45") PLACED("30", "30", "157.5") PLACED("10", "10", "-67.5") },

@@ -369,6 +369,24 @@ level(double part)
 }
 
 int
+read_angle(Text *t, double *degrees, int unitless)
+{
+	if (!read_number(t, degrees))
+		return 0;
+	if (SKIP_LETTERS(t, "deg"))
+		return 1;
+	if (SKIP_LETTERS(t, "grad"))
+		*degrees *= 0.9;
+	else if (SKIP_LETTERS(t, "rad"))
+		*degrees *= 180 / M_PI;
+	else if (SKIP_LETTERS(t, "turn"))
+		*degrees *= 360;
+	else
+		return unitless || *degrees == 0;
+	return 1;
+}
+
+int
 read_color(Text *t, uint8_t bgra[4])
 {
 	skip_spaces(t);
@@ -404,13 +422,11 @@ read_color(Text *t, uint8_t bgra[4])
 		lessens(4 - i)
 	)
 	{
-		if (!read_number(t, &v[i]))
+		if (hsl && !i ? !read_angle(t, &v[i], 1) : !read_number(t, &v[i]))
 			return 0;
 		const int part = skip(t, '%');
 		v[i] /= part ? 100 : most[i];
 		parts += part && i < 3;
-		if (hsl && !i)
-			SKIP_WORD(t, "deg");
 		skip_spaces(t);
 		const int comma = skip(t, ',');
 		if (!comma && i == 2)

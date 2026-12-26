@@ -251,14 +251,8 @@ PROMISE(
 		Text t = text_of(s->document, a->value);
 		m->follows = word > 0;
 		m->reversed = word == 2;
-		if (!word && read_number(&t, &m->angle)) {
-			if (SKIP_WORD(&t, "rad"))
-				m->angle *= 180 / M_PI;
-			else if (SKIP_WORD(&t, "grad"))
-				m->angle *= 0.9;
-			else if (SKIP_WORD(&t, "turn"))
-				m->angle *= 360;
-		}
+		if (!word)
+			read_angle(&t, &m->angle, 1);
 	}
 	return 1;
 }

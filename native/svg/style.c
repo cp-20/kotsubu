@@ -502,29 +502,6 @@ PROMISE(
 	return 1;
 }
 
-static int
-read_angle(Text *t, double *degrees)
-PROMISE(
-	needs(TEXT(t) && object(degrees, sizeof(double)))
-	writes(t->at, *degrees)
-	gives(FINDS(t))
-)
-{
-	if (!read_number(t, degrees))
-		return 0;
-	if (SKIP_WORD(t, "deg"))
-		return 1;
-	if (SKIP_WORD(t, "grad"))
-		*degrees *= 0.9;
-	else if (SKIP_WORD(t, "rad"))
-		*degrees *= 180 / 3.14159265358979323846;
-	else if (SKIP_WORD(t, "turn"))
-		*degrees *= 360;
-	else
-		return *degrees == 0;
-	return 1;
-}
-
 enum { EFFECTS = EFFECT_SEPIA + 1 };
 static const Word effects[EFFECTS] = {
 	[EFFECT_BLUR] = WORD("blur("), [EFFECT_SHADOW] = WORD("drop-shadow("), [EFFECT_TURN] = WORD("hue-rotate("),
@@ -549,7 +526,7 @@ read_effect(Text *t, const Style *s, Effect *e)
 		if (!read_shadow(t, s, v, &e->color))
 			return 0;
 	} else if (next_of(t) != ')') {
-		if (kind == EFFECT_BLUR ? !read_distance(t, s, v) : kind == EFFECT_TURN ? !read_angle(t, v) : !read_number(t, v))
+		if (kind == EFFECT_BLUR ? !read_distance(t, s, v) : kind == EFFECT_TURN ? !read_angle(t, v, 0) : !read_number(t, v))
 			return 0;
 		if (kind > EFFECT_TURN && skip(t, '%'))
 			v[0] /= 100;
