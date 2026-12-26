@@ -98,7 +98,7 @@ PROMISE(
 	return any_bool(b, chance);
 }
 
-/* Only modes.c follows the numbers made of these bools. */
+/* Only modes.c and levels.c follow the numbers made of these bools. */
 #ifdef VP8_MODES_SAYS
 #include "../proofs/memory/vp8-words.h"
 #define VP8_WORD_MEANS(...) __VA_ARGS__

@@ -675,6 +675,7 @@ PROMISE(
 		gives(d->left.full == VP8_LEFT(VP8_KEEP(large, before(d->left.full), VP8_FULL)))
 		gives((VP8_HAS_COLUMN(d) && x == any_column) || VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)) || (!VP8_HAS_COLUMN(d) && x == 0))
 		gives(VP8_CHANGED_PARTS(VP8_NO_CHANGE(&d->changes), returned))
+		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
 	)
 )
 {
@@ -714,6 +715,7 @@ PROMISE(
 		gives(VP8_NO_CHANGE(&d->changes))
 		gives(d->left.full == before(d->left.full))
 		gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
 	)
 )
 {
@@ -762,6 +764,7 @@ PROMISE(
 		gives(!returned || (VP8_BOOLS(b) && VP8_LOADED(b, b->value) && !b->missing && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d)))
 		gives(said_rows.x == x + 1 && said_rows.y == before(said_rows.y) && (returned || said_bools.missing || said_empty))
 		gives(said_empty == before(said_empty))
+		VP8_FRAME_MEANS(needs(VP8_MODES_STORED(d, x)) gives(VP8_MODES_STAY(d, before)))
 	)
 )
 {
@@ -771,6 +774,7 @@ PROMISE(
 	int parts = 0;
 	vp8_says_begins(b);
 	vp8_says_macroblock(x, m.skipped, !small, above->full, d->left.full);
+	vp8_says_modes_used(x, m.skipped, !small, segment);
 	if (!m.skipped)
 		parts = read_levels(d, x, !small, segment, b);
 	else {
@@ -795,7 +799,10 @@ static void
 set_outside(Vp8Reader *d)
 PROMISE(
 	needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
-	VP8_MEANS(gives(d->left.full == 0 && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
+	VP8_MEANS(
+		gives(d->left.full == 0 && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
+	)
 )
 {
 	memset(&d->left, 0, sizeof(d->left));
@@ -838,6 +845,7 @@ vp8_more(Vp8Reader *d)
 	b.data = d->modes.data;
 	move_rows(d);
 	set_outside(d);
+	vp8_says_mode_row(d);
 	read_modes(d);
 	vp8_says_new_row(&b, d->next & d->last_part, d->last_part + 1);
 	for (int x = 0; x < d->across; x++)
@@ -847,6 +855,7 @@ vp8_more(Vp8Reader *d)
 		VP8_MEANS(
 			keeps(VP8_BOOLS(&b) && VP8_CAN_BEGIN(&b) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d))
 			keeps(said_rows.x == x && said_rows.y == d->next && (x == 0 || !b.missing))
+			VP8_FRAME_MEANS(keeps(VP8_MODES_STORED(d, x)))
 		)
 		lessens(d->across - x)
 	)

@@ -13,6 +13,7 @@
 #define VP8_MODES_STORED(d, x) 1
 #define VP8_MODES_ACCEPTED(d) 1
 #define vp8_says_mode_row(d) ((void) 0)
+#define vp8_says_modes_used(x, skipped, large, segment) ((void) 0)
 #endif
 #ifndef VP8_OPEN_LEVELS
 #define VP8_OPEN_LEVELS(d) ((void) 0)
@@ -106,6 +107,12 @@ PROMISE(
 	gives(!returned || d->first == before(d->first) || d->first + d->kept + 1 <= before(d->next))
 	VP8_MEANS(
 		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d))
+		VP8_FRAME_MEANS(
+			needs(VP8_MODES_KNOWN(d))
+			writes(VP8_MODES_WRITTEN)
+			gives(!returned || VP8_MODES_KNOWN(d))
+			gives(returned || said_bools.missing || said_empty || saved_mode_bools.missing)
+		)
 		writes(VP8_SAID_ROWS, said_part)
 		gives(returned || said_bools.missing || said_empty || d->modes.missing)
 		gives(!returned || VP8_KNOWN_NUMBERS(d))
