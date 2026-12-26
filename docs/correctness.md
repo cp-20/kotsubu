@@ -14,7 +14,7 @@ could cause trouble, and tests cover the rest.
 | Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the whole common module, from the functions that JavaScript calls on, as far as the compiler and a few models are right. Tested for AVIF and HEIC |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
-| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for about 70% of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
+| Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
 | Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -135,21 +135,21 @@ approximations and change the order of steps where that is faster.
 [formulas.mjs](../native/test/formulas.mjs) has the plain formulas from the PNG
 specification, libjpeg, RFC 6386 and the definition of an average.
 [prove.mjs](../native/test/prove.mjs) executes the compiled functions with
-unknown samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that
-every result equals its formula, or is as close to it as the formula says,
-whatever the samples are. Where a definition has real numbers,
-[reals.mjs](../native/test/reals.mjs) proves how far away from them a result can
-be.
+unknown samples in selected sizes and settings, and the solver
+[z3](https://github.com/Z3Prover/z3) shows that every result equals its formula,
+or is as close to it as the formula says, whatever the samples are. Where a
+definition has real numbers, [reals.mjs](../native/test/reals.mjs) proves how
+far away from them a result can be.
 
 | Format | What is proven |
 | --- | --- |
-| PNG | Whole rows of every kind of pixel: the five filters in both directions, palettes, hidden colors, and the conversion to 8 bits. The checksums |
-| JPEG | The inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. In the other direction, the conversion to planes, the transform, and the levels for three quantization tables |
-| Lossy WebP, writing | The conversion to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone |
+| PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |
+| JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
+| Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors |
 | Lossy WebP, reading | The prediction of large blocks and of single small ones, the inverse transform of a block with some steps between levels, the filter for a single edge, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the second transform, all other steps, and the order of the blocks and edges in a macroblock |
-| Lossless WebP | All transforms for writing a file, the search for equal pixels, and indices that share a byte |
-| GIF | Frames above other ones, whether they have transparent pixels or palettes, and the return to what was there before |
-| Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. The sums of small blocks of pixels, with which a large reduction starts, are exact, except that products with alpha are rounded once for each row of a block. Tests check the first and the last block, which can have fewer pixels. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
+| Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
+| GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
+| Resizing | Averages of areas and of 2 × 2 pixels, sums with weights within the limits of the kernel, and each step of the sums of small blocks, with which a large reduction starts. With transparency, the mean color of what is visible. For opaque pixels, the averages that we looked at are at most 0.5001 away from the exact number, except that of 509 rows for 8 new ones, which is up to 1.85 away. Tests check the weights, how the blocks come together, and the last ones, which can have fewer pixels |
 
 These runs have a few pixels each, since more of them only repeat the same
 steps. The proofs of a function together have to go each way at each branch, and
