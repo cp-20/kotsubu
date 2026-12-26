@@ -40,24 +40,27 @@ for (const count of [1, 3]) for (const quality of [90, 99, 100]) await drawing(c
 
 // With more than 32 colors, runs of equal pixels can decide how to
 // shrink a drawing. A different filter can then change the palette.
-async function shrinkDrawing() {
-    const w = 128, h = 128, { noise } = chance(3634);
+async function shrinkDrawing(w, width, colors, step, top) {
+    const h = w, { noise } = chance(3634);
     const pixels = Buffer.alloc(4 * w * h);
-    for (let y = 40; y < 88; y++)
-        for (let x = 32; x < 96; x++) {
-            const c = (x + 8 * y) % 40;
+    for (let y = top; y < h - top; y++)
+        for (let x = w / 4; x < 3 * w / 4; x++) {
+            const c = (x + step * y) % colors;
             pixels.set([c & 1 ? 255 : 0, c * 7 % 256, c & 1 ? 0 : 255, 255], 4 * (y * w + x));
         }
     const draw = async () => {
         const file = pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 }], plays: 1 });
-        return (await convert(file, { width: 64, quality: 90 })).data;
+        return (await convert(file, { width, quality: 90 })).data;
     };
     const clean = await draw();
     for (let i = 0; i < pixels.length; i += 4)
         if (!pixels[i + 3]) pixels.set(noise(3), i);
     const noisy = await draw();
-    assert.equal(webpFrames(Buffer.from(noisy), 64, 64)[0].lossy, false);
+    assert.equal(webpFrames(Buffer.from(noisy), width, width)[0].lossy, false);
     assert.deepEqual(noisy, clean);
 }
-await shrinkDrawing();
+await shrinkDrawing(128, 64, 40, 8, 40);
+// When the filter is the same, rounding the sums of opaque colors in
+// a partly transparent row can also push the palette over the limit.
+await shrinkDrawing(64, 62, 3, 0, 16);
 console.log("WebP drawings keep their visible colors");

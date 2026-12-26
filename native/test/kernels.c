@@ -939,12 +939,12 @@ resize_half(const uint8_t *rows, const uint8_t *held, size_t stride, uint8_t *ou
 	(clear ? half_clear : half_opaque)(rows, held, stride, out, n);
 }
 
-/* Add 1, 2 or 4 rows. */
+/* Add one masked row, or 1, 2 or 4 plain ones. */
 PROVE void
 resize_add(const uint8_t *rows, uint32_t stride, const int16_t *weights, int n, int16_t *sums, int w, int start)
 {
 	const uint32_t at[] = { 0, stride, 2 * stride, 3 * stride };
-	(n == 1 ? add_one_row : n == 2 ? add_two_rows : add_four_rows)(rows, at, weights, sums, w, start);
+	(n == MASKED ? add_masked_row : n == 1 ? add_one_row : n == 2 ? add_two_rows : add_four_rows)(rows, at, weights, sums, w, start);
 }
 
 PROVE void
