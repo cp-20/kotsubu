@@ -100,13 +100,13 @@ check_tile(void)
 static void
 check_survey(void)
 {
-	const int stride = VIEW + some(40), rows = 1 + some(TILE);
+	const int stride = VIEW + some(40), rows = 1 + some(TILE), step = some(2) ? 2 : 5;
 	const size_t n = rows * (size_t) stride + VIEW;
 	uint32_t *const block = malloc(sizeof(uint32_t) * n);
 	draw(block, n, stride);
 	unsigned sums[6] = { 0 }, equal = 0, seen = 0;
 	uint32_t all = 0xffffffff;
-	for (int y = 0; y < rows; y += SURVEY_STEP, seen++)
+	for (int y = 0; y < rows; y += step, seen++)
 		for (int x = 0; x < TILE; x++) {
 			const uint32_t *const p = block + stride + y * (size_t) stride + 4 + x, left = p[-1], above = p[-stride], between = p[-stride - 1];
 			all &= *p;
@@ -123,13 +123,38 @@ check_survey(void)
 			best = mode;
 	Tile tile;
 	vec found = wasm_i32x4_splat(-1);
-	survey_tile(block, stride, rows, &tile, &found);
+	survey_tile(block, stride, rows, step, &tile, &found);
 	if (tile.mode != best || tile.energy != sums[best] * 4 / seen || tile.flat != equal * 4 / seen)
 		fail("survey of %d rows: prediction %d, energy %d, flat %d instead of %d, %d, %d", rows, tile.mode, tile.energy, tile.flat, best,
 			sums[best] * 4 / seen, equal * 4 / seen);
 	if (is_opaque(found) != (all >> 24 == 255))
 		fail("survey of %d rows: opaque is %d", rows, is_opaque(found));
 	free(block);
+}
+
+/* A decoder adds parts of green and red, as the format defines it. */
+static void
+check_related(void)
+{
+	const int rows = 1 + some(TILE), cols = 1 + some(TILE), distance = cols + some(20);
+	const size_t n = (rows - 1) * (size_t) distance + cols;
+	uint32_t *const pixels = malloc(sizeof(uint32_t) * n), *const to = malloc(sizeof(uint32_t) * n);
+	draw(pixels, n, distance);
+	memcpy(to, pixels, sizeof(uint32_t) * n);
+	const Tile tile = { .green_red = some(256) - 128, .green_blue = some(256) - 128, .red_blue = some(256) - 128 };
+	relate_tile(to, rows, cols, distance, tile);
+	for (size_t i = 0; i < n; i++) {
+		uint32_t x = to[i];
+		if (i % distance < (size_t) cols) {
+			const int green = (int8_t) part(x, 1), red = (uint8_t) (part(x, 2) + (tile.green_red * green >> 5));
+			const int blue = (uint8_t) (part(x, 0) + (tile.green_blue * green >> 5) + (tile.red_blue * (int8_t) red >> 5));
+			x = (x & 0xff00ff00) | (uint32_t) red << 16 | blue;
+		}
+		if (x != pixels[i])
+			fail("related colors: %08x instead of %08x", x, pixels[i]);
+	}
+	free(to);
+	free(pixels);
 }
 
 static void
@@ -179,6 +204,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		check_tile();
 		check_survey();
+		check_related();
 		check_green();
 		check_equal();
 	}

@@ -1232,6 +1232,20 @@ vp8/tokens.h
     read_quickly 2: 0.5 pixels + 65536
     read_slowly: 0.5 pixels + 65536
 vp8l-any.c
+    add_route: 4 result + 65536
+    cheapest_way 1: 4 result + 65536
+    cheapest_way 2: 0.0625 pixels + 65536
+    cheapest_way 3: 0.25 result + 65536
+    cheapest_way 4: 65536
+    cheapest_way copy 1: 1 result + 65536
+    cheapest_way copy 2: 1 result + 65536
+    choose_groups 1: 65536 frames + 65536
+    choose_groups 2: 65536
+    choose_groups 3: 65536
+    choose_groups copy 1: 65536
+    choose_groups copy 2: 32768 frames + 65536
+    choose_groups copy 3: 65536 frames + 65536
+    choose_groups copy 4: 65536
     classify 1: 65536
     classify 2: 65536
     classify 3: 65536
@@ -1241,6 +1255,13 @@ vp8l-any.c
     copy_line copy: 0.0625 bytes + 65536
     copy_view 1: 0.25 result + 65536
     copy_view 2: 16 result + 65536
+    costs_of 1: 65536
+    costs_of 2: 65536
+    count_fresh 1: 65536
+    count_fresh 2: 4 result + 65536
+    count_groups 1: 0.5 result + 65536
+    count_groups 2: 32 result + 65536
+    count_groups copy: 131072 frames + 65536
     count_items 1: 8 result + 65536
     count_items 2: 65536
     count_noisy 1: 65536
@@ -1249,7 +1270,10 @@ vp8l-any.c
     count_noisy copy: 65536
     count_tile 1: 0.5 result + 65536
     count_tile 2: 0.5 result + 65536
-    equal_pixels: 1 result + 65536
+    equal_pixels: 8 result + 65536
+    fill_costs 1: 65536
+    fill_costs 2: 32768 frames + 65536
+    fill_costs 3: 32768 frames + 65536
     fill_entries: 8 result + 65536
     fill_raw: 65536
     fill_tables 1: 65536
@@ -1258,47 +1282,86 @@ vp8l-any.c
     fill_tables 4: 65536
     fill_tables 5: 65536
     fill_tables 6: 2 result + 65536
+    find_candidates 1: 65536
+    find_candidates 2: 1 result + 65536
+    find_candidates 3: 4 result + 65536
+    find_candidates copy: 1 result + 65536
+    find_cheapest_copies: 65536
     find_copies 1: 8 result + 65536
     find_copies 2: 8 result + 65536
-    find_drawing_tokens copy: 32 result + 65536
+    find_drawing_tokens copy 1: 65536
+    find_drawing_tokens copy 2: 0.5 pixels + 65536
+    find_drawing_tokens copy 3: 16384 frames + 65536
     find_photo_tokens copy: 65536
+    find_route: 4 result + 65536
     find_runs 1: 65536
-    find_runs 2: 1 result + 65536
+    find_runs 2: 4 result + 65536
     find_some_copies: 65536
     find_some_runs 1: 65536
     find_some_runs 2: 65536
+    first_groups 1: 65536
+    first_groups 2: 65536
+    first_groups 3: 65536
+    guess_costs 1: 65536
+    guess_costs 2: 65536
+    guess_costs 3: 65536
+    guessed_size 1: 65536
+    guessed_size 2: 1 pixels + 65536
     is_small 1: 65536
     is_small 2: 65536
     is_small 3: 65536
+    join_groups 1: 65536
+    join_groups 2: 65536
+    join_groups 3: 65536
+    join_groups 4: 65536
+    join_groups 5: 2 pixels + 65536
+    join_groups 6: 65536
+    join_groups 7: 65536
     less_green_all: 65536
     less_green_row 1: 2 result + 65536
     less_green_row 2: 65536
     look_at 1: 65536
     look_at 2: 2 result + 65536
+    move_tiles 1: 65536
+    move_tiles 2: 65536
     photo_bits 1: 65536
     photo_bits 2: 65536
     predict_above: 65536
     predict_all: 65536
     predict_average: 65536
-    predict_band: 65536
+    predict_band 1: 65536
+    predict_band 2: 65536
     predict_edge 1: 65536
     predict_edge 2: 65536
-    predict_gradient: 0.25 result + 65536
+    predict_gradient: 0.5 result + 65536
     predict_half: 65536
     predict_left: 65536
     predict_nearer: 65536
+    relate_all 1: 65536
+    relate_all 2: 65536
+    relate_colors: 0.5 result + 65536
+    relate_tile 1: 0.25 result + 65536
+    relate_tile 2: 2 result + 65536
+    relate_tile 3: 65536
     see_copy 1: 0.25 result + 65536
     see_copy 2: 1 result + 65536
     see_pixels: 4 result + 65536
     span_end: 0.25 result + 65536
+    start_drawing copy: 0.015625 pixels + 65536
+    sum_costs 1: 0.5 result + 65536
+    sum_costs 2: 32 result + 65536
     survey: 65536
     survey_row: 65536
-    survey_tile: 65536
+    survey_tile: 0.015625 result + 65536
     try_both: 65536
     write_any_values: 0.0625 result + 65536
-    write_drawing copy: 65536
+    write_drawing_tokens: 65536
+    write_factors 1: 65536
+    write_factors 2: 65536
     write_image 1: 65536
     write_image 2: 65536
+    write_index_codes 1: 65536
+    write_index_codes 2: 65536
     write_items: 8 result + 65536
     write_joined: 1 result + 65536
     write_noisy 1: 0.5 result + 65536
@@ -1306,6 +1369,8 @@ vp8l-any.c
     write_photo_head: 65536
     write_photo_rows 1: 65536
     write_photo_rows 2: 65536
+    write_segments 1: 0.0625 result + 65536
+    write_segments 2: 0.5 result + 65536
     write_smaller copy: 65536
 vp8l-codes.c
     add_lengths: 16 bytes + 65536
@@ -1462,12 +1527,12 @@ vp8l.c
     pack_indices: 65536
     parse: 8 result + 65536
     parse_groups: 65536
-    skip_match: 4 result + 65536
     sort 1: 65536
     sort 2: 65536
     sort_colors 1: 65536
     sort_colors 2: 65536
     sorted_symbol: 65536
+    spread_indices: 0.25 result + 65536
     vp8l_new copy: 65536
     vp8l_plan_plain copy 1: 65536
     vp8l_plan_plain copy 2: 65536
@@ -1478,6 +1543,7 @@ vp8l.c
     write_colors 2: 0.00390625 pixels + 65536
     write_flat_code: 65536
     write_groups: 65536
+    write_indices: 65536
     write_pixels: 4 result + 65536
     write_row: 65536
     write_rows: 65536

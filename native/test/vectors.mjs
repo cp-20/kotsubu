@@ -40,7 +40,7 @@ const tested = {
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
     'vp8l-writer.c': 'find_symbols',
-    'vp8l-any.c': 'survey_row none write_joined find_copy',
+    'vp8l-any.c': 'survey_row none write_joined find_copy look_up',
   }],
   unseen: ['Plain code for each square, and the alpha that the decoder of libwebp reads', {
     'unseen.c': 'values_from seen_bits unseen_row',
@@ -109,8 +109,11 @@ const choices = [
   }],
   ['Predictions of pixels. There are proofs for each of them, `lossless_tile`.', {
   }],
-  ['Where the same pixels may have been before. `find_copy` compares them.', {
+  ['Where the same pixels may have been before. `find_copy` and `look_up` compare them.', {
     'vp8l-any.c': 'number_of',
+  }],
+  ['What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`.', {
+    'vp8l-any.c': 'cheapest_way sum4 fill_costs guessed_size relate_colors',
   }],
 ];
 

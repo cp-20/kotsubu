@@ -319,20 +319,11 @@ PROMISE(
 	return m;
 }
 
-/* The entry of v->recent for four bytes */
-INLINE uint32_t
-slot_of(const uint8_t *p)
-{
-	uint32_t x;
-	memcpy(&x, p, 4);
-	return x * 0x9e3779b1u >> 20;
-}
-
-/* Compare with the last place that had the same four bytes. The differences
- * in a smooth alpha plane are often only zeros and ones, so it takes sixteen
+/* Compare with the last place that had the same sixteen bytes. The differences
+ * in a smooth alpha plane are often only zeros and ones, so it takes so many
  * of them to tell the patterns of its steps apart. */
 INLINE Match
-match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m, int smooth)
+match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m)
 PROMISE(
 	needs(object(recent, sizeof(int32_t) * VP8L_PLACES) && object(plane, i + most + 15))
 	needs(i < VP8L_AREA && most >= 4 && most <= LENGTH_MAX)
@@ -341,19 +332,14 @@ PROMISE(
 	gives(returned.length <= LENGTH_MAX && returned.code >= 1 && returned.code <= FARTHEST)
 )
 {
-	uint32_t slot;
-	if (smooth && most >= 16) {
-		uint64_t a, b;
-		memcpy(&a, plane + i, 8);
-		memcpy(&b, plane + i + 8, 8);
-		slot = (a * 0x9e3779b97f4a7c15u + b * 0xc2b2ae3d27d4eb4fu) >> 52;
-	}
-	else
-		slot = slot_of(plane + i);
+	uint64_t a, b;
+	memcpy(&a, plane + i, 8);
+	memcpy(&b, plane + i + 8, 8);
+	const uint32_t slot = (a * 0x9e3779b97f4a7c15u + b * 0xc2b2ae3d27d4eb4fu) >> 52;
 	const size_t last = recent[slot];
 	recent[slot] = i;
 	/* There is none if it is -1. */
-	if (last < i && (smooth || m.length < 8)) {
+	if (last < i) {
 		const unsigned other = equal_bytes(plane, i, last, most);
 		/* A distance without a short code takes more bits. */
 		if (other > m.length + 2) {
@@ -367,41 +353,21 @@ PROMISE(
 	return m;
 }
 
-/* The first places inside of a match. Those of a long one hardly ever begin
- * another match. */
-INLINE void
-skip_match(int32_t *recent, const uint8_t *plane, size_t i, unsigned length, size_t n)
-PROMISE(
-	needs(object(recent, sizeof(int32_t) * VP8L_PLACES) && object(plane, n) && i < n && n <= VP8L_AREA && length <= LENGTH_MAX)
-	writes(bytes(recent, sizeof(int32_t) * VP8L_PLACES))
-)
-{
-	enum { SOME = 40 };
-	const size_t end = i + (length < SOME ? length : SOME);
-	for (size_t k = i + 1; k < end && k + 4 <= n; k++)
-	LOOP(
-		writes(k, bytes(recent, sizeof(int32_t) * VP8L_PLACES))
-		keeps(k > i && k <= i + SOME + 1)
-		lessens(i + SOME + 1 - k)
-	)
-		recent[slot_of(plane + k)] = k;
-}
+/* The most tokens for an alpha plane: it has room for those of a group, but
+ * they can cover many more pixels. */
+#define MATCH_ROOM(n) ((n) > GROUP ? (size_t) GROUP : (n))
 
-/* The most tokens for n indices, or for an alpha plane: it has room for those
- * of a group, but they can cover many more pixels. */
-#define MATCH_ROOM(n, smooth) ((smooth) && (n) > GROUP ? (size_t) GROUP : (n))
-
-/* Find the tokens for a plane with matches at any distance: for indices, or the
- * differences in a smooth alpha plane. The token of the distance follows that
- * of the length. There are no tokens if those of an alpha plane don't fit. */
+/* Find the tokens for the differences in a smooth alpha plane, with matches at
+ * any distance. The token of the distance follows that of the length. There
+ * are no tokens if they don't fit. */
 STEP void
-find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances, int smooth)
+find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances)
 PROMISE(
-	READY(v, n, MATCH_ROOM(n, smooth) + 1)
-	needs(object(plane, smooth ? n : n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
+	READY(v, n, MATCH_ROOM(n) + 1)
+	needs(object(plane, n) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
 	needs(w >= 1 && w <= 8192 && n >= 1 && n <= VP8L_AREA)
 	writes(whole(v->tokens), bytes(v->recent, sizeof(v->recent)), *result, whole(distances))
-	gives(result->tokens <= MATCH_ROOM(n, smooth) + 1 && TOKENS_RIGHT(v->tokens, result->tokens) && NO_LENGTH_LAST(v->tokens, result->tokens))
+	gives(result->tokens <= MATCH_ROOM(n) + 1 && TOKENS_RIGHT(v->tokens, result->tokens) && NO_LENGTH_LAST(v->tokens, result->tokens))
 )
 {
 	const uint8_t *const above = v->above, *const left = v->left;
@@ -416,12 +382,12 @@ PROMISE(
 		keeps(i <= n + LENGTH_MAX && together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * (i <= n ? i : n + 1))
 		keeps(moved(token, v->tokens) % sizeof(*token) == 0 && TOKENS_RIGHT(v->tokens, moved(token, v->tokens) / sizeof(*token)))
 		keeps(token == v->tokens || SYMBOL_OF(token[-1]) < LITERALS)
-		keeps(!smooth || moved(token, v->tokens) <= sizeof(uint32_t) * (GROUP + 1))
+		keeps(moved(token, v->tokens) <= sizeof(uint32_t) * (GROUP + 1))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		remember(token, v->tokens);
-		if (smooth && token - v->tokens >= GROUP) {
+		if (token - v->tokens >= GROUP) {
 			result->tokens = 0;
 			return;
 		}
@@ -433,14 +399,15 @@ PROMISE(
 			other = long_run(left, i);
 		if (other > m.length)
 			m = (Match) { other, 2 };
-		/* There is more memory behind indices, but none behind an alpha
-		 * plane, so its last bytes only have runs. */
-		const size_t rest = n - i, pad = smooth ? 15 : 0;
-		if (m.length < 32 && rest >= 4 + pad) {
-			const unsigned most = rest - pad < LENGTH_MAX ? rest - pad : LENGTH_MAX;
+		/* There is no memory behind the plane, so its last bytes only
+		 * have runs. */
+		enum { BEHIND = 15 };
+		const size_t rest = n - i;
+		if (m.length < 32 && rest >= 4 + BEHIND) {
+			const unsigned most = rest - BEHIND < LENGTH_MAX ? rest - BEHIND : LENGTH_MAX;
 			if (w > 4 && i >= 2 * (size_t) w + 2)
 				m = match_near(plane, i, w, most, m);
-			m = match_far(recent, plane, i, w, most, m, smooth);
+			m = match_far(recent, plane, i, w, most, m);
 		}
 		if (m.length < 3) {
 			uses[plane[i]]++;
@@ -454,8 +421,6 @@ PROMISE(
 		distances[token[1] & 511]++;
 		more += (token[0] >> TOKEN_MORE & 15) + (token[1] >> TOKEN_MORE & 15);
 		token += 2;
-		if (!smooth)
-			skip_match(recent, plane, i, m.length, n);
 		i += m.length;
 	}
 	result->tokens = token - v->tokens;
@@ -942,7 +907,7 @@ PROMISE(
 	Parsed p = { 0 };
 	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
 	mark_runs(v, plane, w, n);
-	find_matches(v, plane, w, n, &p, distances, 1);
+	find_matches(v, plane, w, n, &p, distances);
 	if (!p.tokens)
 		return add_plane(v, plane, w, n, HORIZONTAL, most, out);
 	uint8_t head[HEAD];
@@ -1262,22 +1227,44 @@ PROMISE(
 	return v->colors[last / 2] == first + step * (last / 2) && v->colors[last] == first + step * last;
 }
 
-/* Find the tokens of a picture with a search, and the bits per index.
- * Zero bits asks for prediction instead of indices. */
+/* Make green values of indices. */
+STEP void
+spread_indices(const uint8_t *plane, size_t n, uint32_t *to)
+PROMISE(
+	needs(n >= 1 && n <= VP8L_AREA && object(plane, n + SLACK) && object(to, sizeof(uint32_t) * (n + 8)))
+	writes(whole(to))
+)
+{
+	for (size_t i = 0; i < n; i += 8)
+	LOOP(
+		writes(i, whole(to))
+		keeps(i % 8 == 0 && i <= n + 7)
+		lessens(n + 7 - i)
+	)
+	{
+		/* Each in the upper half of 16 bits, and these in the lower half of 32 */
+		const vec x = wasm_u16x8_extend_low_u8x16(wasm_v128_load64_zero(plane + i)), y = wasm_i16x8_shl(x, 8);
+		wasm_v128_store(to + i, wasm_u32x4_extend_low_u16x8(y));
+		wasm_v128_store(to + i + 4, wasm_u32x4_extend_high_u16x8(y));
+	}
+}
+
+/* Find the indices of all pixels, and put them into v->tokens as green values.
+ * There can be several in one, so `row` becomes the length of a row. The
+ * result is an HTTP status, or 0. Zero `bits` per index ask for predictions. */
 static int
-search_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p, uint32_t *distances, int *bits)
+index_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int *bits, int *row, size_t *size)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
 	needs(COLORS_KNOWN(v) && VP8L_SCRATCH(v))
 	needs(ROWS(pixels, stride, w, h))
-	needs(object(p, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES) && object(bits, sizeof(int)))
-	writes(FOUND(v), bytes(v->recent, sizeof(v->recent)), whole(v->tokens), whole(v->above), whole(v->left))
-	writes(*p, whole(distances), *bits, heap, SCRATCH(v))
+	needs(object(bits, sizeof(int)) && object(row, sizeof(int)) && object(size, sizeof(size_t)))
+	writes(FOUND(v), whole(v->tokens), *bits, *row, *size, heap, SCRATCH(v))
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(VP8L_COUNT(v) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || !*bits || (v->count >= 1 && TOKENS_RIGHT(v->tokens, p->tokens) && NO_LENGTH_LAST(v->tokens, p->tokens)))
-	gives(returned || !*bits || (p->tokens <= (size_t) w * h + 1 && (*bits == 1 || *bits == 2 || *bits == 4 || *bits == 8)))
+	gives(returned || !*bits || *bits == 1 || *bits == 2 || *bits == 4 || *bits == 8)
+	gives(returned || !*bits || (*row >= 1 && *row <= 8192 && (size_t) *row <= *size && *size <= (size_t) w * h))
 )
 {
 	const size_t n = (size_t) w * h;
@@ -1286,17 +1273,16 @@ PROMISE(
 		return 413;
 	if (!index_pixels(v, pixels, stride, w, h, plane))
 		return 415;
-	if (steady_slope(v, plane, w, h)) {
+	/* A small photo with few colors is smaller with a table of them. */
+	if (steady_slope(v, plane, w, h) || (v->count > 64 && n > 1024 && vp8l_is_photo(pixels, stride, w, h))) {
 		*bits = 0;
 		return 0;
 	}
 	*bits = v->count <= 2 ? 1 : v->count <= 4 ? 2 : v->count <= 16 ? 4 : 8;
-	int row = w;
+	*row = w;
 	/* There are no tokens yet, so their memory is free. */
-	const size_t size = pack_indices(plane, (uint8_t *) v->tokens, &row, h, *bits, n);
-	compare_bytes(plane, size, row, v->above);
-	compare_bytes(plane, size, 1, v->left);
-	find_matches(v, plane, row, size, p, distances, 0);
+	*size = pack_indices(plane, (uint8_t *) v->tokens, row, h, *bits, n);
+	spread_indices(plane, *size, v->tokens);
 	return 0;
 }
 
@@ -1413,20 +1399,37 @@ PROMISE(
 	return x % LITERALS;
 }
 
-/* Write everything before the tokens, and find the codes for these. There are
- * distances after a search. The result is the bits of all codes. */
-static size_t
-write_start(Bits *b, const Vp8l *v, int w, int h, int bits, const uint32_t *uses, const uint32_t *distances,
-	uint32_t *codes, uint32_t *distance_codes)
+/* A file begins with its size and a table of colors. */
+static void
+write_table_head(Bits *b, int w, int h, int opaque, const uint32_t *colors, int count)
 PROMISE(
-	needs(BITS(b, HEAD) && b->used <= 7)
+	needs(BITS(b, COLORS_ROOM + 64) && PENDING(b, 7) && VP8L_SIDES(w, h) && object(colors, sizeof(*colors) * count) && count >= 1 && count <= LITERALS)
+	writes(*b, whole(b->out))
+	gives(WROTE(b, COLORS_ROOM + 56))
+)
+{
+	put(b, 0x2f, 8);
+	put(b, w - 1, 14);
+	put(b, h - 1, 14);
+	put(b, !opaque, 4);
+	spill(b);
+	/* A color table, and no color cache in it. */
+	put(b, 1 | 3 << 1 | (count - 1u) << 3, 12);
+	spill(b);
+	write_colors(b, colors, count);
+}
+
+/* Write everything before the tokens, and find the codes for these. The result
+ * is the bits of all codes. */
+static size_t
+write_start(Bits *b, const Vp8l *v, int w, int h, int bits, const uint32_t *uses, uint32_t *codes)
+PROMISE(
+	needs(BITS(b, HEAD) && PENDING(b, 7))
 	needs(object(v, sizeof(Vp8l)) && object(uses, sizeof(*uses) * GREENS) && VP8L_COUNT(v))
-	needs(missing(distances) || (object(distances, sizeof(*distances) * DISTANCES) && v->count >= 1))
 	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
-	needs(object(distance_codes, sizeof(*distance_codes) * SYMBOLS) && CODES_RIGHT(distance_codes, SYMBOLS, 15))
 	needs(VP8L_SIDES(w, h) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
-	writes(*b, whole(b->out), whole(codes), whole(distance_codes))
-	gives(WROTE(b, HEAD - 8) && CODES_RIGHT(codes, SYMBOLS, 15) && CODES_RIGHT(distance_codes, SYMBOLS, 15))
+	writes(*b, whole(b->out), whole(codes))
+	gives(WROTE(b, HEAD - 8) && CODES_RIGHT(codes, SYMBOLS, 15))
 )
 {
 	/* Colors in order have small differences. The tokens keep the indices
@@ -1435,7 +1438,7 @@ PROMISE(
 	uint8_t ranks[LITERALS];
 	const uint32_t opaque = sort_colors(v, colors, ranks);
 	int count = v->count;
-	for (const uint32_t last = colors[count ? count - 1 : 0]; !distances && count < COLORS_MIN; count++)
+	for (const uint32_t last = colors[count ? count - 1 : 0]; count < COLORS_MIN; count++)
 	LOOP(
 		writes(count, whole(colors))
 		keeps(count >= 0 && (count <= COLORS_MIN || count == v->count))
@@ -1447,24 +1450,11 @@ PROMISE(
 		if (uses[i])
 			sorted_uses[sorted_symbol(i, ranks, bits)] = uses[i];
 
-	put(b, 0x2f, 8);
-	put(b, w - 1, 14);
-	put(b, h - 1, 14);
-	put(b, opaque != 255, 4);
-	spill(b);
-	/* A color table, and no color cache in it. */
-	put(b, 1 | 3 << 1 | (count - 1u) << 3, 12);
-	spill(b);
-	write_colors(b, colors, count);
+	write_table_head(b, w, h, opaque == 255, colors, count);
 	/* No other transform, no color cache and no groups of codes. */
 	put(b, 0, 3);
-	size_t size = write_token_code(b, sorted_uses, GREENS, sorted_codes);
-	if (distances) {
-		put_zeros(b);
-		size += write_token_code(b, distances, DISTANCES, distance_codes);
-	}
-	else
-		put_near_codes(b);
+	const size_t size = write_token_code(b, sorted_uses, GREENS, sorted_codes);
+	put_near_codes(b);
 	for (int i = 0; i < GREENS; i++)
 	LOOP(
 		writes(i, whole(codes))
@@ -1476,13 +1466,55 @@ PROMISE(
 	return size;
 }
 
+/* Write the indices in v->tokens. The result is an HTTP status, or 0. It is
+ * 415 if they and their table take more space than the simple way may. */
+static int
+write_indices(Vp8l *v, int w, int h, int bits, int row, size_t size, Buffer *out)
+PROMISE(
+	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
+	needs(VP8L_SIDES(w, h) && (size_t) w * h <= VP8L_AREA && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
+	needs(row >= 1 && row <= 8192 && (size_t) row <= size && size <= (size_t) w * h && object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
+	frees(out->data)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned ? out->size == before(out->size) : VP8L_FITS(out, w, h))
+)
+{
+	const size_t start = out->size, most = 4 * ((size_t) w * h) + VP8L_MORE;
+	/* A picture has colors, but a proof can't know this. */
+	if (!v->count)
+		return 415;
+	if (!buffer_reserve(out, COLORS_ROOM + 64))
+		return 413;
+	/* Colors in order have small differences, and so do the symbols of their indices. */
+	uint32_t colors[LITERALS];
+	uint8_t ranks[LITERALS] = { 0 }, symbols[LITERALS];
+	const uint32_t opaque = sort_colors(v, colors, ranks);
+	Bits b = { out->data + start, 0, 0 };
+	write_table_head(&b, w, h, opaque == 255, colors, v->count);
+	for (int i = 0; i < LITERALS; i++)
+	COUNTS(i, LITERALS, whole(symbols))
+		symbols[i] = sorted_symbol(i, ranks, bits);
+	/* No other transform, no color cache and no groups of codes */
+	put(&b, 0, 3);
+	spill(&b);
+	const size_t head = b.out - (out->data + start);
+	if (head > most)
+		return 415;
+	out->size = start + head;
+	const int status = vp8l_indices(v, size, row, symbols, b, most - head, out);
+	if (status)
+		out->size = start;
+	return status;
+}
+
 int
 vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int search, Buffer *out)
 {
 	const size_t n = (size_t) w * h;
 	Parsed p = { 0 };
-	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
-	int bits = 8;                /* per index */
+	uint32_t codes[SYMBOLS] = { 0 };
+	const int bits = 8;          /* per index */
 	/* The numbers in the slots have 24 bits. */
 	if (++v->picture >> 24) {
 		memset(v->slots, 0, sizeof(v->slots));
@@ -1493,20 +1525,25 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 	 * everything behind it is free afterwards. */
 	if (!make_tables(v, n, n + SLACK / 4) || !buffer_reserve(out, COLORS_ROOM))
 		return 413;
-	const int status = VP8L_SEARCH ? search_colors(v, pixels, stride, w, h, &p, distances, &bits)
-		: parse_colors(v, pixels, stride, w, h, &p);
+	if (VP8L_SEARCH) {
+		int per_index = 0, row = w;
+		size_t size = 0;
+		const int status = index_colors(v, pixels, stride, w, h, &per_index, &row, &size);
+		if (status)
+			return status;
+		return per_index ? write_indices(v, w, h, per_index, row, size, out) : vp8l_any(v, pixels, stride, w, h, out);
+	}
+	const int status = parse_colors(v, pixels, stride, w, h, &p);
 	if (status)
 		return status;
-	if (!bits)
-		return vp8l_any(v, pixels, stride, w, h, out);
 	uint8_t head[HEAD];
 	Bits b = { head, 0, 0 };
-	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, VP8L_SEARCH ? distances : NULL, codes, distance_codes);
+	const size_t size = p.more + write_start(&b, v, w, h, bits, p.uses, codes);
 	/* The table and the codes of a small picture can take more than they save. */
 	if ((b.out - head) + (b.used + size + 7) / 8 > 4 * n + VP8L_MORE)
 		return 415;
 	const size_t start = out->size;
-	if (!append_tokens(v, &p, size, codes, VP8L_SEARCH ? distance_codes : NULL, head, b, out))
+	if (!append_tokens(v, &p, size, codes, NULL, head, b, out))
 		return 413;
 	/* It is as large as planned, but a proof can't know this. */
 	if (out->size - start <= 4 * n + VP8L_MORE)

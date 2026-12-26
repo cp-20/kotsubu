@@ -215,3 +215,28 @@ PROMISE(
 	gives(VP8L_MASK_THEN(v, left))
 	gives(!returned || (v->tokens_room >= tokens && v->mask_size >= MASK(n)))
 );
+
+/* ---- Tables of colors ---- */
+
+/* Append the pixels of a picture with a table of colors, whose head is begun.
+ * The indices are the green values in v->tokens, perhaps several in one, and
+ * v->above and v->left have enough room. `symbols` are their numbers in the
+ * file, and `head` has the last bits in front of them. The result is an HTTP
+ * status, or 0. It is 415 if all of this takes more than `most` bytes. */
+int vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, Buffer *out)
+PROMISE(
+	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
+	needs(object(v, sizeof(Vp8l)) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
+	needs(object(symbols, LITERALS) && object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
+	frees(out->data)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
+);
+
+/* Does a picture with a table of colors take less space with predictions? */
+int vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
+PROMISE(
+	needs(VP8L_PICTURE(pixels, stride, w, h))
+	writes(heap)
+);

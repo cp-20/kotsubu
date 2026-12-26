@@ -480,6 +480,22 @@ check_far_matches(void)
 	free(pixels);
 }
 
+/* Above a number of pixels, copies and codes are found in a quicker way. */
+static void
+check_large(int n)
+{
+	for (int i = 0; i < n; i++) {
+		const int w = 420 + some(400), h = 160000 / w + 1 + some(60);
+		uint32_t *const pixels = malloc((size_t) w * h * 4);
+		char name[100];
+		snprintf(name, sizeof(name), "large picture %d, %dx%d", i, w, h);
+		draw(pixels, w, h, 0);
+		check_colors(name, pixels, w, h, 1);
+		check_any(name, pixels, w, h);
+		free(pixels);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -510,6 +526,7 @@ main(int argc, char **argv)
 	check_few_pixels();
 	check_far_matches();
 	check_photos(n / 20 + 10);
+	check_large(n / 100 + 5);
 	check_gradients(n / 20);
 	check_alpha_gradients(n / 100);
 	vp8l_free(encoder);

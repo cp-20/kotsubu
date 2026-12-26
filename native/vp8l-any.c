@@ -1,11 +1,15 @@
 /* Lossless WebP pictures with any number of colors. There are two ways:
  *
  * - Drawings use copies of what came before, and a cache of the last colors.
- *   For gradients the copies are of the errors of a prediction.
+ *   For gradients the copies are of the errors of a prediction. Tiles with
+ *   other things in them, such as text and pictures, get their own codes.
  * - Photos are predicted from the pixels on the left and above, in a way that
  *   fits to each tile. What is left has small numbers, for which there are
  *   several groups of prefix codes: by how much is left of a tile. Calm tiles
- *   also have runs of zeros and the cache. */
+ *   also have runs of zeros and the cache.
+ *
+ * A table of colors comes from vp8l.c, but its indices are written here, in the
+ * same way as a drawing. */
 #include "vp8l.h"
 #include <stdlib.h>
 #include <string.h>
@@ -21,11 +25,15 @@ enum {
 	MODES = 6,                 /* ways to predict */
 	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones, */
 	GROUP = 150,               /* and how many tiles are worth the codes of another one */
-	/* Every 5th row of a tile tells how to write it, and every 8th one which
-	 * values to expect. */
-	SURVEY_STEP = 5,
+	/* Every 2nd row of a tile tells how to write it, or every 5th one of a large
+	 * picture, and every 8th one which values to expect. */
 	SAMPLE = 4,                /* a part of the rows of tiles tells which way is better */
 	COUNT_STEP = 8,
+	/* In a result with up to so many pixels, everything is tried that makes
+	 * the file smaller. In larger ones this would take too long. */
+	CAREFUL = 400 * 400,
+	SAMPLED_ROWS = 2,          /* one of so many rows tells the best codes for the tiles of a drawing */
+	NEARLY_ALL = 31,           /* 32nds: if so many of the new pixels are in the cache, there are few colors */
 	/* A copy has at least this many pixels: in a drawing, or of zeros */
 	LEAST_COPY = 2,
 	LEAST_RUN = 8,
@@ -149,14 +157,14 @@ typedef uint16_t Item;
 #define ITEM(number) ((number) * 8)
 
 typedef struct {
-	int each;                  /* items of a pixel, without alpha if that is always the same */
+	int each;                  /* items of a pixel: 3 if alpha is always the same, and 1 for an index, without a cache */
 	int shift;                 /* 32 - the bits of the cache */
 	uint32_t cache[1 << CACHE_BITS];
 	uint32_t uses[COUNTS_ALL]; /* of each number */
 } Tokens;
 
 /* In promises */
-#define TOKENS(t) (object(t, sizeof(Tokens)) && ((t)->each == 3 || (t)->each == 4) && (t)->shift >= 32 - CACHE_BITS && (t)->shift <= 25)
+#define TOKENS(t) (object(t, sizeof(Tokens)) && ((t)->each == 1 || (t)->each == 3 || (t)->each == 4) && (t)->shift >= 32 - CACHE_BITS && (t)->shift <= 25)
 /* n values with a few more behind them, and their masks */
 #define VALUES(values, n) (object(values, sizeof(uint32_t) * ((n) + 8)) && (n) >= 1 && (n) <= VP8L_AREA)
 #define BOTH_MASKS(above, left, n) (object(above, MASK(n)) && object(left, MASK(n)))
@@ -181,7 +189,7 @@ INLINE Item *
 add_pixel(Item *to, uint32_t value, uint32_t *cache, int shift, int each)
 {
 	const uint32_t place = cache_entry(value, shift);
-	const int known = cache[place] == value;
+	const int known = (cache[place] == value) & (each != 1);
 	const uint64_t items = known ? ITEM(GREENS + place) : spread(value);
 	cache[place] = value;
 	memcpy(to, &items, 8);
@@ -379,6 +387,7 @@ typedef struct {
 	uint16_t energy;           /* what is left of 64 pixels */
 	uint8_t flat;              /* how many of 64 pixels equal the left one or the one above */
 	uint8_t mode, group;
+	int8_t green_red, green_blue, red_blue;    /* factors, see less_related() */
 } Tile;
 
 typedef struct {
@@ -387,6 +396,9 @@ typedef struct {
 	int stride, w, h;
 	int across, down, all;     /* tiles */
 	Tile *tiles;
+	int careful;               /* the whole picture has not more than CAREFUL pixels */
+	int few;                   /* small, and with few new colors: don't write it as a photo */
+	int related;               /* does each tile have factors between its colors? */
 	int single;                /* the first tile gives the prediction for all */
 	int opaque;                /* are the pixels opaque, as far as we know? */
 	int calm;                  /* is group 0 for calm tiles? */
@@ -554,6 +566,91 @@ PROMISE(
 	}
 }
 
+/* What is left of red also depends on what is left of green, and blue on both.
+ * Such a part is a 32nd of the product with a factor. */
+INLINE vec
+less_related(vec v, Tile t)
+{
+	const vec by_green = wasm_i32x4_splat((uint32_t) (uint16_t) t.green_red << 16 | (uint16_t) t.green_blue), by_red = wasm_i32x4_splat((uint16_t) t.red_blue);
+	const vec green = wasm_i16x8_shr(wasm_i8x16_shuffle(v, v, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13), 8);
+	const vec red = wasm_i16x8_shr(wasm_i8x16_shuffle(v, v, 1, 2, 0, 0, 5, 6, 0, 0, 9, 10, 0, 0, 13, 14, 0, 0), 8);
+	const vec parts = wasm_i16x8_add(wasm_i16x8_shr(wasm_i16x8_mul(green, by_green), 5), wasm_i16x8_shr(wasm_i16x8_mul(red, by_red), 5));
+	return wasm_i8x16_sub(v, wasm_v128_and(parts, SPLAT16(255)));
+}
+
+/* The same for a tile. The rows have this distance. */
+static void
+relate_tile(uint32_t *to, int rows, int cols, int distance, Tile t)
+PROMISE(
+	needs(rows >= 1 && rows <= TILE && cols >= 1 && cols <= TILE && distance >= cols && distance <= 8192)
+	needs(object(to, sizeof(uint32_t) * ((rows - 1) * (size_t) distance + cols)))
+	writes(whole(to))
+)
+{
+	size_t at = 0;
+	for (int y = 0; y < rows; y++, at += distance)
+	LOOP(
+		writes(y, at, whole(to))
+		keeps(y >= 0 && y <= rows && at == (size_t) y * distance)
+		lessens(rows - y)
+	)
+	{
+		int x = 0;
+		for (; x + 4 <= cols; x += 4)
+		COUNTS(x, cols, whole(to))
+			store(to + at + x, less_related(load(to + at + x), t));
+		for (; x < cols; x++)
+		COUNTS(x, cols, whole(to))
+			to[at + x] = wasm_i32x4_extract_lane(less_related(wasm_v128_load32_splat(to + at + x), t), 0);
+	}
+}
+
+/* A factor in steps of 8, so that there are few of them. It isn't a number if
+ * its divisor is 0, which never happens. */
+INLINE int8_t
+factor_of(double x)
+{
+	const double steps = x * 4;
+	return 8 * ((int) ((steps > -12 ? steps < 12 ? steps : 12 : -12) + 12.5) - 12);
+}
+
+/* Choose the factors that leave the least of red and blue, by least squares
+ * over the pixels without large differences. If hardly anything is left of
+ * green or red, their factors stay small. */
+STEP void
+relate_colors(const uint32_t *p, int rows, Tile *t)
+PROMISE(
+	needs(rows >= 1 && rows <= TILE && object(p, sizeof(uint32_t) * (TILE * TILE)) && object(t, sizeof(Tile)))
+	writes(t->green_red, t->green_blue, t->red_blue)
+)
+{
+	enum { LARGE = 32, LITTLE = 400 };
+	vec green2 = wasm_i32x4_splat(0), red2 = green2, green_red = green2, green_blue = green2, red_blue = green2;
+	const int n = rows * TILE;
+	for (int i = 0; i < n; i += 4)
+	LOOP(
+		writes(i, green2, red2, green_red, green_blue, red_blue)
+		keeps(i >= 0 && i <= n && i % 4 == 0)
+		lessens(n - i)
+	)
+	{
+		const vec all = load(p + i), large = wasm_u8x16_gt(wasm_i8x16_abs(all), SPLAT8(LARGE));
+		const vec v = wasm_v128_and(all, wasm_i32x4_eq(wasm_v128_and(large, SPLAT32(0xffffff)), wasm_i32x4_splat(0)));
+		const vec green = wasm_i32x4_shr(wasm_i32x4_shl(v, 16), 24), red = wasm_i32x4_shr(wasm_i32x4_shl(v, 8), 24), blue = wasm_i32x4_shr(wasm_i32x4_shl(v, 24), 24);
+		green2 = wasm_i32x4_add(green2, wasm_i32x4_mul(green, green));
+		red2 = wasm_i32x4_add(red2, wasm_i32x4_mul(red, red));
+		green_red = wasm_i32x4_add(green_red, wasm_i32x4_mul(green, red));
+		green_blue = wasm_i32x4_add(green_blue, wasm_i32x4_mul(green, blue));
+		red_blue = wasm_i32x4_add(red_blue, wasm_i32x4_mul(red, blue));
+	}
+#define SUM(x) ({ const vec y_ = wasm_i32x4_add(x, swap_halves(x)); (double) wasm_i32x4_extract_lane(y_, 0) + wasm_i32x4_extract_lane(y_, 1); })
+	const double gg = SUM(green2) + LITTLE, rr = SUM(red2) + LITTLE, gr = SUM(green_red), gb = SUM(green_blue), rb = SUM(red_blue), divisor = gg * rr - gr * gr;
+#undef SUM
+	t->green_red = factor_of(gr / gg);
+	t->green_blue = factor_of((gb * rr - rb * gr) / divisor);
+	t->red_blue = factor_of((rb * gg - gb * gr) / divisor);
+}
+
 /* Large differences cost about the same, so they are limited. */
 INLINE vec
 limited(vec x)
@@ -572,21 +669,21 @@ sum16(vec x)
 /* Choose the prediction for a tile from some rows of its pixels, which also
  * go into `all`. */
 INLINE void
-survey_tile(const uint32_t *block, int stride, int rows, Tile *tile, vec *all)
+survey_tile(const uint32_t *block, int stride, int rows, int step, Tile *tile, vec *all)
 PROMISE(
 	needs(rows < 1 || BLOCK(block, stride, stride, rows))
-	needs(rows <= TILE && stride >= 1 && stride <= 8192 && object(tile, sizeof(Tile)) && object(all, sizeof(vec)))
+	needs(rows <= TILE && step >= 1 && step <= 5 && stride >= 1 && stride <= 8192 && object(tile, sizeof(Tile)) && object(all, sizeof(vec)))
 	writes(*tile, *all)
 )
 {
 	vec a = wasm_i32x4_splat(0), b = a, c = a, d = a, e = a, f = a, equal = a, seen = *all;
 	unsigned n = 0;
 	size_t at = stride;
-	for (int y = 0; y < rows; y += SURVEY_STEP, at += SURVEY_STEP * stride, n++)
+	for (int y = 0; y < rows; y += step, at += (size_t) step * stride, n++)
 	LOOP(
 		writes(y, at, n, a, b, c, d, e, f, equal, seen)
-		keeps(y >= 0 && y < TILE + SURVEY_STEP && n <= TILE && y == SURVEY_STEP * (int) n && at == stride + (size_t) y * stride)
-		lessens(TILE + SURVEY_STEP - y)
+		keeps(y >= 0 && y < TILE + 5 && n <= (unsigned) y && at == stride + (size_t) y * stride)
+		lessens(TILE + 5 - y)
 	)
 	{
 		const uint32_t *const p = block + at, *const up = p - stride;
@@ -633,7 +730,7 @@ PROMISE(
 	COUNTS(tx, s->across, all, whole(copy), whole(s->tiles))
 	{
 		const View v = view(s, tx, ty, copy);
-		survey_tile(v.block, v.stride, v.rows, s->tiles + first + tx, &all);
+		survey_tile(v.block, v.stride, v.rows, s->careful ? 2 : 5, s->tiles + first + tx, &all);
 	}
 	s->opaque &= is_opaque(all);
 }
@@ -1005,6 +1102,52 @@ PROMISE(
 	*b = t;
 }
 
+#define FACTORS_ROOM(n) (3 * CODE_ROOM + 32 + 6 * (size_t) (n))
+
+/* An image with the factors between the colors of each tile */
+static void
+write_factors(Bits *b, const Tile *tiles, int n)
+PROMISE(
+	needs(n >= 1 && n <= MOST_TILES && BITS(b, FACTORS_ROOM(n)) && object(tiles, sizeof(Tile) * n))
+	writes(*b, whole(b->out))
+	gives(WROTE(b, FACTORS_ROOM(n) - 8))
+)
+{
+	uint32_t uses[3][GREENS] = { { 0 } }, codes[3][SYMBOLS] = { { 0 } };
+	put(b, 0, 1);              /* no cache */
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, whole(uses))
+	{
+		uses[0][(uint8_t) tiles[i].green_blue]++;
+		uses[1][(uint8_t) tiles[i].red_blue]++;
+		uses[2][(uint8_t) tiles[i].green_red]++;
+	}
+	spill(b);
+	write_token_code(b, uses[0], GREENS, codes[0]);
+	write_byte_code(b, uses[1], codes[1]);
+	write_byte_code(b, uses[2], codes[2]);
+	PUT_ZERO(b);
+	PUT_ZERO(b);
+	spill(b);
+	Bits t = *b;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, t, whole(b->out))
+		keeps(i >= 0 && i <= n && t.used <= 7 && GOT(t, b->out, 7 + 45 * (unsigned) i))
+		lessens(n - i)
+	)
+	{
+		const uint32_t blue = code_at(codes[0], (uint8_t) tiles[i].green_blue, SYMBOLS, 15);
+		const uint32_t red = code_at(codes[1], (uint8_t) tiles[i].red_blue, LITERALS, 15), green = code_at(codes[2], (uint8_t) tiles[i].green_red, LITERALS, 15);
+		remember(t.out, b->out);
+		put(&t, blue & 0xffff, blue >> 16 & 15);
+		put(&t, red & 0xffff, red >> 16 & 15);
+		put(&t, green & 0xffff, green >> 16 & 15);
+		spill(&t);
+	}
+	*b = t;
+}
+
 /* The entries for the first codes of a table */
 INLINE void
 fill_entries(const uint32_t *codes, int n, uint64_t *entries)
@@ -1089,6 +1232,9 @@ PROMISE(
 }
 
 #define ITEM_CODES (WIDE_CODE_ROOM + 4 * CODE_ROOM)
+/* In front of the items of a drawing with this many tiles, and of indices */
+#define DRAWING_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + SEVERAL * ITEM_CODES)
+#define INDEX_HEAD (HEAD_ROOM + 2 * CODE_ROOM)
 
 /* The entries for bits without a code. The result is how many there are. */
 INLINE size_t
@@ -1200,9 +1346,9 @@ gain_of(unsigned length, int distance_bits)
 
 /* A number for four pixels */
 INLINE unsigned
-number_of(vec x)
+number_of(vec x, int bits)
 {
-	return ((uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu) >> (64 - PLACE_BITS);
+	return ((uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu) >> (64 - bits);
 }
 
 INLINE unsigned
@@ -1210,6 +1356,70 @@ run_of(const uint8_t *mask, size_t i)
 {
 	const unsigned n = run_at(mask, i);
 	return __builtin_expect(n > 56, 0) ? long_run(mask, i) : n;
+}
+
+/* ---- Tiles of tokens ---- */
+
+/* The items of tokens that begin in one row of a tile. All tokens of a tile
+ * get the same codes, so this tells which ones the items have. */
+typedef struct {
+	uint32_t end;              /* behind the last one */
+	uint32_t tile;             /* and perhaps SAMPLED */
+} Segment;
+enum { SAMPLED = 1 << 30 };    /* This row helps to choose the codes. */
+
+/* The row of a tile where the last token began */
+typedef struct {
+	uint32_t count, room;      /* of the list with the segments before */
+	uint32_t w, across;        /* pixels and tiles in a row */
+	uint32_t y, tile;
+	size_t row, border;        /* its first pixel, and the first one behind the tile */
+	int lost;                  /* are there tokens whose tile nobody knows? */
+} Spot;
+
+/* In promises */
+#define LIST(p, list) ((p)->room >= 1 && (p)->room <= MOST_SEGMENTS && (p)->count <= (p)->room && (p)->w >= 1 && object(list, sizeof(Segment) * (p)->room))
+#define PLACE(p, list) (object(p, sizeof(Spot)) && LIST(p, list))
+#define PLACE_MOVES(p) (p)->count, (p)->y, (p)->tile, (p)->row, (p)->border, (p)->lost
+enum { MOST_SEGMENTS = 8192 * (8192 / TILE) + 2 };
+
+/* A segment ends before this item. There is room for all of them, but a proof
+ * can't know this. */
+INLINE void
+end_segment(Spot *p, Segment *list, size_t count)
+PROMISE(
+	needs(PLACE(p, list))
+	writes(PLACE_MOVES(p), whole(list))
+	gives(p->count <= p->room)
+)
+{
+	if (p->count < p->room)
+		list[p->count++] = (Segment) { count, p->tile };
+	else
+		p->lost = 1;
+}
+
+/* The next token begins at pixel `begin`, and has `count` items before it. */
+INLINE void
+note_token(Spot *p, Segment *list, size_t begin, size_t count)
+PROMISE(
+	needs(PLACE(p, list))
+	writes(PLACE_MOVES(p), whole(list))
+	gives(p->count <= p->room)
+)
+{
+	if (__builtin_expect(begin < p->border, 1))
+		return;
+	if (p->border)
+		end_segment(p, list, count);
+	if (begin - p->row >= p->w) {
+		const size_t rows = (begin - p->row) / p->w;
+		p->row += rows * p->w;
+		p->y += rows;
+	}
+	const unsigned x = (begin - p->row) / TILE;
+	p->tile = (p->y / TILE * p->across + x) | (p->y % SAMPLED_ROWS == 0 ? SAMPLED : 0);
+	p->border = p->row + ((x + 1) * TILE < p->w ? (x + 1) * TILE : p->w);
 }
 
 /* The best copy for the pixels from i on: from the row above, the left pixel,
@@ -1232,7 +1442,7 @@ PROMISE(
 	if (best.length >= 8 || i + 8 > n)
 		return best;
 	const vec now = load(p + i);
-	unsigned key = number_of(now);
+	unsigned key = number_of(now, PLACE_BITS);
 	if (predicted) {
 		/* Four zeros are common. Include where the next 48 pixels
 		 * change, skipping the comparison with the pixel before i. */
@@ -1261,13 +1471,13 @@ PROMISE(
  * a loop of its own for what is left of a prediction. */
 INLINE size_t
 find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places,
-	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted)
+	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted, Spot *place, Segment *list, size_t before_items)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS))
-	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)))
-	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items), *count)
-	gives(*count <= MOST_ITEMS(end - i) && returned >= end && returned <= n + LENGTH_MAX)
+	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)) && PLACE(place, list))
+	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items), *count)
+	gives(*count <= MOST_ITEMS(end - i) && returned >= end && returned <= n + LENGTH_MAX && place->count <= place->room)
 )
 {
 	uint32_t *const cache = t->cache;
@@ -1278,7 +1488,8 @@ PROMISE(
 	unsigned previous = 0;
 	while (i < end)
 	LOOP(
-		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items))
+		keeps(place->count <= place->room)
 		keeps(i >= from && i <= n + LENGTH_MAX && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
 		lessens(n + LENGTH_MAX - i)
@@ -1290,7 +1501,8 @@ PROMISE(
 		/* Is there a better one from the next pixel on? */
 		while (!predicted && c.gain > 0 && c.length < 16 && i + 1 < end)
 		LOOP(
-			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items))
+			keeps(place->count <= place->room)
 			keeps(i >= at && i < end && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 			keeps(moved(to, items) <= sizeof(Item) * 4 * (i - from))
 			lessens(end - i)
@@ -1300,10 +1512,12 @@ PROMISE(
 			const Copy next = find_copy(values, above, left, places, i + 1, n, w, c.distance, 0);
 			if (next.gain <= c.gain + 4)
 				break;
+			note_token(place, list, i, before_items + (to - items));
 			to = add_pixel(to, values[i++], cache, shift, each);
 			c = next;
 		}
 		remember(to, items);
+		note_token(place, list, i, before_items + (to - items));
 		if (c.gain <= 0)
 			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
@@ -1374,45 +1588,48 @@ typedef struct {
 	Tokens t;
 	uint64_t table[TABLE];
 	uint32_t places[1 << PLACE_BITS];    /* the last ones with this number */
+	Spot place;
 } Drawing;
 
 /* In promises: of the tokens in a larger structure */
-#define EACH_AND_SHIFT(t) (((t).each == 3 || (t).each == 4) && (t).shift >= 32 - CACHE_BITS && (t).shift <= 25)
+#define EACH_AND_SHIFT(t) (((t).each == 1 || (t).each == 3 || (t).each == 4) && (t).shift >= 32 - CACHE_BITS && (t).shift <= 25)
 
 static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Tokens *, Item *, size_t *, size_t, size_t, size_t);
 
 /* Add the items for the pixels from i on, as long as there surely is room.
  * The result is where the next ones begin. */
 STEP size_t
-find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Item *items, size_t room,
+find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, Item *items, size_t room,
 	size_t *count, size_t i, size_t n, int w, int predicted)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
-	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
+	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
-	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), whole(items), *count)
-	gives(*count <= room && returned <= n + LENGTH_MAX)
+	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 )
 {
 	enum { NEED = 4 * CHUNK + COPY_ITEMS + SLACK };
 	size_t all = *count;
 	while (i < n && room - all >= NEED)
 	LOOP(
-		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), whole(items))
-		keeps(i <= n + LENGTH_MAX && all <= room)
+		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		size_t more;
 		const size_t end = n - i < CHUNK ? n : i + CHUNK;
 		if (!predicted)
-			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 0);
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 0, &d->place, list, all);
 		/* With random dither nearly every pixel still needs an item.
 		 * Keep the cache and the two near runs, and skip the search. */
-		else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)
+		else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8) {
 			i = find_runs(values, above, left, &d->t, items + all, &more, i, end, n);
+			d->place.lost = 1;
+		}
 		else
-			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 1);
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 1, &d->place, list, all);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 	}
@@ -1440,31 +1657,562 @@ PROMISE(
 	return room <= items->room / sizeof(Item) || buffer_reserve(items, room * sizeof(Item) - items->size);
 }
 
-/* Find all tokens of a drawing. Returns 0 if memory runs out. */
+/* ---- The cheapest way through a drawing ---- */
+
+/* find_copies() takes what looks best at each place. In a drawing or a table
+ * of indices, a copy often ends inside of another one, and which one is better
+ * depends on what comes behind. So for pictures that aren't large, this finds
+ * the way with the fewest bits through a block of pixels: from each pixel, a
+ * step is that pixel alone, or a whole copy. What each step costs is guessed
+ * before, and seen in no second pass, since that hardly saves anything. */
+enum {
+	WORD = 48,                 /* pixels whose bits in a mask are looked at together */
+	WORD_BITS = 56,            /* the same for only one mask */
+	BLOCK = 170 * WORD,
+	WAYS = 1 << 14,            /* more than the pixels of a block and a copy behind it */
+	NEVER = -1,
+	WHOLE_RUN = 5,             /* pixels: such a run is never left before its end */
+	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
+	BEGINS = 1 << 30,          /* a run begins at this pixel */
+	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
+	LAST_BITS = 16,            /* of the numbers for four pixels, at most: here all pixels have a place */
+	/* Indices of slanted lines repeat one pixel farther or nearer than in the row
+	 * above. In rows longer than this, both distances have short codes. */
+	SLANTED = 16,
+	GUESSES = RAW,
+};
+_Static_assert(BLOCK + LENGTH_MAX + 8 <= WAYS && FAR < 1 << STEP_BITS, "");
+
+/* Costs are in sixteenths of a bit. */
+typedef struct {
+	uint16_t length[NEAR_LENGTHS], cost_of[GUESSES];
+	uint32_t uses[GUESSES];
+	uint32_t places[1 << LAST_BITS];  /* the last ones with this number */
+	uint32_t candidate[BLOCK + 4];    /* a distance, and perhaps BEGINS */
+	uint32_t cost[WAYS];
+	uint32_t step[WAYS];       /* the last one of the cheapest way to a pixel */
+	uint32_t route[BLOCK + 2]; /* the ends of its steps, the last one first */
+} Ways;
+/* In promises: which pixels are in the cache of a decoder, a bit for each */
+#define KNOWN_BITS(known, n) object(known, (n) / 8 + 16)
+
+INLINE uint64_t
+word_at(const uint8_t *mask, size_t i)
+{
+	uint64_t x;
+	memcpy(&x, mask + i / 8, 8);
+	return x;
+}
+
+/* Find the pixels that are in the cache when a decoder comes to them, however
+ * the picture is written. And count the symbols of all that equal neither the
+ * left one nor the one above. Without a cache, only green counts. The result
+ * is how many they are. */
+STEP size_t
+count_fresh(const uint32_t *values, const uint8_t *above, const uint8_t *left, size_t n, int cached, uint32_t *cache, uint8_t *known, uint32_t *uses)
+PROMISE(
+	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(object(cache, sizeof(uint32_t) << CACHE_BITS) && object(uses, sizeof(uint32_t) * GUESSES))
+	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
+	writes(bytes(cache, sizeof(uint32_t) << CACHE_BITS), whole(known), bytes(uses, sizeof(uint32_t) * GUESSES))
+	gives(returned <= n)
+)
+{
+	size_t fresh = 0;
+	for (size_t i = 0; i < n; i += WORD_BITS)
+	LOOP(
+		writes(i, fresh, bytes(cache, sizeof(uint32_t) << CACHE_BITS), whole(known), bytes(uses, sizeof(uint32_t) * GUESSES))
+		keeps(i % WORD_BITS == 0 && i <= n + WORD_BITS)
+		lessens(i < n ? n - i : 0)
+	)
+	{
+		const unsigned most = n - i < WORD_BITS ? n - i : WORD_BITS;
+		const uint64_t valid = ((uint64_t) 1 << most) - 1, a = word_at(above, i), l = word_at(left, i);
+		uint64_t hits = l & valid, others = valid & ~l & (cached ? ~(uint64_t) 0 : ~a);
+		for (; others; others &= others - 1)
+		LOOP(
+			writes(others, hits, fresh, bytes(cache, sizeof(uint32_t) << CACHE_BITS), bytes(uses, sizeof(uint32_t) * GUESSES))
+			keeps(others >> most == 0)
+			lessens(others)
+		)
+		{
+			/* Nothing here is easy to predict, so there are no branches. */
+			const unsigned k = __builtin_ctzll(others), new = ~(a >> k) & 1;
+			const uint32_t v = values[i + k];
+			fresh += new;
+			if (!cached) {
+				uses[v >> 8 & 255] += new;
+				continue;
+			}
+			const uint32_t place = cache_entry(v, 32 - cached);
+			const unsigned hit = cache[place] == v, pixel = new & ~hit;
+			cache[place] = v;
+			hits |= (uint64_t) hit << k;
+			uses[GREENS + place] += new & hit;
+			uses[v >> 8 & 255] += pixel;
+			uses[REDS + (v >> 16 & 255)] += pixel;
+			uses[BLUES + (v & 255)] += pixel;
+			uses[ALPHAS + (v >> 24)] += pixel;
+		}
+		memcpy(known + i / 8, &hits, 8);
+	}
+	return fresh < n ? fresh : n;    /* always the first one, but a proof can't know this */
+}
+
+/* About 16 log2(x), linear between powers of two, and 0 for 0 */
+INLINE unsigned
+bits_of(uint32_t x)
+{
+	const unsigned top = 31 - __builtin_clz(x | 1);
+	return top * 16 + (unsigned) ((uint64_t) (x | 1) * 16 >> top) - 16;
+}
+
+/* What the symbols of a code cost, if they are used so often */
+STEP void
+costs_of(const uint32_t *uses, int n, uint16_t *costs)
+PROMISE(
+	needs(n >= 1 && n <= ALPHABET && object(uses, sizeof(*uses) * n) && object(costs, sizeof(*costs) * n))
+	writes(bytes(costs, sizeof(*costs) * n))
+)
+{
+	uint32_t all = 1;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, all)
+		all += uses[i];
+	const unsigned top = bits_of(4 * all);
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, bytes(costs, sizeof(*costs) * n))
+		costs[i] = top - bits_of(4 * uses[i] + 1);
+}
+
+/* A length or the code of a distance begins with a prefix, and has `more` bits
+ * behind it. */
+INLINE unsigned
+prefix_of(unsigned x, unsigned *more)
+{
+	x -= 1;
+	const unsigned bits = x < 2 ? 0 : 30 - __builtin_clz(x);
+	*more = bits;
+	return x < 2 ? x : 2 * bits + (x >> bits);
+}
+
+/* Guess the costs of all symbols. The pixels that equal neither neighbor tell
+ * how often values are written. Most of the others are copies, and the numbers
+ * of their lengths and distances are what drawings have on average. */
+STEP void
+guess_costs(Ways *ways, size_t fresh)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && fresh <= VP8L_AREA)
+	writes(bytes(ways->length, sizeof(ways->length)), bytes(ways->cost_of, sizeof(ways->cost_of)), bytes(ways->uses, sizeof(ways->uses)))
+)
+{
+	static const uint8_t lengths[GREENS - LITERALS] = { 5, 26, 28, 26, 26, 20, 26, 20, 18, 13, 13, 10, 8, 5, 5, 3, 3, 1, 1, 1, 1, 1, 1, 5 };
+	static const uint8_t distances[6] = { 115, 51, 8, 8, 8, 8 };
+	const uint64_t copies = (uint64_t) fresh * 7 / 10 + 8;
+	uint32_t *const uses = ways->uses;
+	uint16_t *const costs = ways->cost_of;
+	for (int i = LITERALS; i < GREENS; i++)
+	COUNTS(i, GREENS, bytes(ways->uses, sizeof(ways->uses)))
+		uses[i] = copies * lengths[i - LITERALS] / 256 + 1;
+	for (int i = 0; i < DISTANCES; i++)
+	COUNTS(i, DISTANCES, bytes(ways->uses, sizeof(ways->uses)))
+		uses[FARS + i] = copies * (i < 6 ? distances[i] : 3) / 256 + 1;
+	costs_of(uses, ALPHABET, costs);
+	costs_of(uses + REDS, LITERALS, costs + REDS);
+	costs_of(uses + BLUES, LITERALS, costs + BLUES);
+	costs_of(uses + ALPHAS, LITERALS, costs + ALPHAS);
+	costs_of(uses + FARS, DISTANCES, costs + FARS);
+	for (unsigned i = 1; i < NEAR_LENGTHS; i++)
+	COUNTS(i, NEAR_LENGTHS, bytes(ways->length, sizeof(ways->length)))
+	{
+		unsigned more;
+		const unsigned symbol = prefix_of(i, &more);
+		ways->length[i] = costs[LITERALS + symbol] + 16 * more;
+	}
+}
+
+INLINE unsigned
+length_cost(const Ways *ways, unsigned length)
+{
+	if (__builtin_expect(length < NEAR_LENGTHS, 1))
+		return any_at(&ways->length[length]);
+	unsigned more;
+	const unsigned symbol = prefix_of(length, &more);
+	return any_at(&ways->cost_of[LITERALS + symbol % (GREENS - LITERALS)]) + 16 * more;
+}
+
+/* A small picture doesn't need the whole table of places. */
+INLINE int
+bits_for(size_t n)
+{
+	const int bits = 32 - __builtin_clz(n | 1);
+	return bits < LAST_BITS ? bits : LAST_BITS;
+}
+
+/* How far away is the last place that began with the same four pixels? 0 if
+ * there is none. Proof: any-loads */
+INLINE uint32_t
+look_up(const uint32_t *values, uint32_t *places, size_t at, size_t n)
+PROMISE(
+	needs(VALUES(values, n) && at < n && object(places, sizeof(uint32_t) << LAST_BITS))
+	writes(bytes(places, sizeof(uint32_t) << LAST_BITS))
+	gives(returned <= FAR)
+)
+{
+	const vec now = load(values + at);
+	const unsigned key = number_of(now, bits_for(n));
+	/* The first pixel is also what a place says that never had one. */
+	const uint32_t last = any_at(&places[key]), place = last < at ? last : at, distance = at - place;
+	places[key] = at;
+	const unsigned same = wasm_i32x4_all_true(wasm_i32x4_eq(now, load(values + place))) & (distance - 1 < FAR) & (at + 4 <= n);
+	return same ? distance : 0;
+}
+
+/* For the pixels of a block: where do runs begin, and which is the last place
+ * that began with the same four pixels? Nobody asks inside of longer runs. */
+STEP void
+find_candidates(const uint32_t *values, const uint8_t *above, const uint8_t *left, uint32_t *places, uint32_t *candidate, size_t from, size_t to, size_t n)
+PROMISE(
+	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && from % WORD == 0 && from < to && to <= n && to - from <= BLOCK)
+	needs(object(places, sizeof(uint32_t) << LAST_BITS) && object(candidate, sizeof(uint32_t) * (BLOCK + 4)))
+	writes(bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
+)
+{
+	memset(candidate, 0, sizeof(uint32_t) * (to - from + 4));
+	/* The bits for the pixels before the first ones */
+	uint64_t last_a = from ? above[(from - 1) / 8] >> 7 : 0, last_l = from ? left[(from - 1) / 8] >> 7 : 0;
+	for (size_t i = from; i < to; i += WORD)
+	LOOP(
+		writes(i, last_a, last_l, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
+		keeps(i >= from && i <= to + WORD && i % WORD == 0 && last_a <= 1 && last_l <= 1)
+		lessens(i < to ? to - i : 0)
+	)
+	{
+		const unsigned most = to - i < WORD ? to - i : WORD;
+		const uint64_t valid = ((uint64_t) 1 << most) - 1, a = word_at(above, i), l = word_at(left, i);
+		const uint64_t first_a = a & ~(a << 1 | last_a), first_l = l & ~(l << 1 | last_l);
+		const uint64_t long_a = a & a >> 1 & a >> 2 & a >> 3, long_l = l & l >> 1 & l >> 2 & l >> 3;
+		last_a = a >> (WORD - 1) & 1, last_l = l >> (WORD - 1) & 1;
+		uint64_t begins = ((first_a & a >> 1) | (first_l & l >> 1)) & valid;
+		for (; begins; begins &= begins - 1)
+		LOOP(writes(begins, whole(candidate)) keeps(begins >> most == 0) lessens(begins))
+			candidate[i - from + __builtin_ctzll(begins)] = BEGINS;
+		uint64_t others = (~(long_a | long_l) | (long_a & first_a) | (long_l & first_l)) & valid;
+		for (; others; others &= others - 1)
+		LOOP(writes(others, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate)) keeps(others >> most == 0) lessens(others))
+		{
+			const size_t at = i + __builtin_ctzll(others);
+			candidate[at - from] |= look_up(values, places, at, n);
+		}
+	}
+}
+
+/* What a new pixel costs: its entry in the cache, or all of its values
+ * Proof: any-loads */
+INLINE unsigned
+pixel_cost(const Ways *ways, uint32_t v, int cached, unsigned known)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && (cached == 0 || (cached >= 7 && cached <= CACHE_BITS)))
+	writes()
+)
+{
+	const uint16_t *const cost_of = ways->cost_of;
+	unsigned price = any_at(&cost_of[v >> 8 & 255]);
+	if (cached) {
+		const unsigned entry = any_at(&cost_of[GREENS + cache_entry(v, 32 - cached)]), hit = -(known & 1);
+		price += any_at(&cost_of[REDS + (v >> 16 & 255)]) + any_at(&cost_of[BLUES + (v & 255)]) + any_at(&cost_of[ALPHAS + (v >> 24)]);
+		price ^= (price ^ entry) & hit;
+	}
+	return price;
+}
+
+/* A step of this length to a pixel, if that is cheaper than what is known */
+INLINE int
+step_to(Ways *ways, unsigned to, unsigned length, unsigned price, uint32_t distance)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && to < WAYS)
+	writes(ways->cost[to], ways->step[to])
+)
+{
+	const unsigned old = ways->cost[to];
+	const int less = price < old;
+	ways->cost[to] = less ? price : old;
+	ways->step[to] = less ? (length - 1) << STEP_BITS | distance : ways->step[to];
+	return less;
+}
+
+/* Find the cheapest way through the pixels from `start` to `end`, which are in
+ * the block that begins at `base`. The result is how far it goes. The last
+ * copy can end behind them, and then each pixel there counts as one bit.
+ * Proof: any-loads */
+STEP unsigned
+cheapest_way(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, int cached,
+	size_t base, size_t start, size_t end, size_t n, unsigned w)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
+	needs(base <= start && start < end && end <= n && end - base <= BLOCK && w >= 1 && w <= 8192)
+	writes(bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+	gives(returned >= end - start && returned <= BLOCK + LENGTH_MAX)
+)
+{
+	const unsigned m = end - start;
+	const uint32_t *const candidate = ways->candidate + (start - base);
+	const uint16_t *const cost_of = ways->cost_of;
+	uint32_t *const cost = ways->cost, *const step = ways->step;
+	const size_t behind_block = n - end < LENGTH_MAX ? n - end : LENGTH_MAX;
+	memset(cost, 255, sizeof(*cost) * (m + behind_block + 4));
+	memset(step, 0, sizeof(*step) * (m + 1));
+	unsigned farthest = 0, goal = m;    /* the end of any copy so far, and of the best way */
+	/* In a pattern, all pixels have the same distance. So where a copy with it
+	 * ends is known: for the last candidate, and for the two near distances.
+	 * And a later one with the same end is only of interest behind a copy. */
+	uint32_t same = 0;
+	unsigned same_end = 0, near_end[2] = { 0 };
+	int64_t least = INT64_MAX;
+	cost[0] = 0;
+	for (unsigned at = 0; at < m; at++)
+	LOOP(
+		writes(at, farthest, goal, least, same, same_end, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
+		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
+		keeps(near_end[0] <= n - start && near_end[0] <= BLOCK + LENGTH_MAX && near_end[1] <= n - start && near_end[1] <= BLOCK + LENGTH_MAX)
+		lessens(m - at)
+	)
+	{
+		const uint32_t now = any_at(&cost[at]);
+		if (now == (uint32_t) NEVER) {
+			while (at + 5 < m && wasm_i32x4_all_true(wasm_i32x4_eq(load(cost + at + 1), wasm_i32x4_splat(NEVER))))
+			LOOP(writes(at) keeps(at >= entered(at) && at < m) lessens(m - at))
+				at += 4;
+			continue;
+		}
+		/* Runs are only of interest where they begin, or behind a copy. */
+		const int arrived = !at || any_at(&step[at]);
+		const uint32_t mark = any_at(&candidate[at]) | (arrived ? BEGINS : 0);
+		if (!mark && at >= farthest) {
+			/* All ways come here, so what the next pixels cost doesn't matter. */
+			unsigned next = at + 1;
+			while (next + 4 <= m && !wasm_v128_any_true(load(candidate + next)))
+			LOOP(writes(next) keeps(next > at && next <= m) lessens(m - next))
+				next += 4;
+			while (next < m && !any_at(&candidate[next]))
+			LOOP(writes(next) keeps(next > at && next <= m) lessens(m - next))
+				next++;
+			cost[next] = now;
+			at = next - 1;
+			continue;
+		}
+		const size_t i = start + at;
+		const uint32_t v = any_at(&values[i]);
+		const unsigned price = now + pixel_cost(ways, v, cached, any_at(&known[i / 8]) >> i % 8);
+		if (!mark) {
+			step_to(ways, at + 1, 1, price, 0);
+			continue;
+		}
+		const unsigned a = run_of(above, i), l = run_of(left, i), run = a >= l ? a : l;
+		if (run < WHOLE_RUN)
+			step_to(ways, at + 1, 1, price, 0);
+#define COPY_TO(pixels, price, distance) ({ \
+		const unsigned pixels_ = (pixels), to = at + pixels_; \
+		const unsigned sum = now + (price) + length_cost(ways, pixels_); \
+		const int less = step_to(ways, to, pixels_, sum, distance); \
+		farthest = to > farthest ? to : farthest; \
+		if (__builtin_expect(to >= m, 0) && less && (int64_t) sum - 16 * (int64_t) (to - m) < least) \
+			least = (int64_t) sum - 16 * (int64_t) (to - m), goal = to; \
+	})
+		if (run >= 2)
+			COPY_TO(run, any_at(&cost_of[a >= l ? FARS : FARS + 1]), a >= l ? w : 1);
+#define COPY_NEAR(distance, code) ({ \
+		const uint32_t near = (distance); \
+		unsigned *const last = &near_end[(code) - 3]; \
+		if (at + 2 <= *last ? arrived : (any_at(&values[i - near]) == v && any_at(&values[i + 1 - near]) == any_at(&values[i + 1]))) { \
+			if (at + 2 > *last) \
+				*last = at + equal_pixels(values, i, i - near, most); \
+			if (*last > at + run) \
+				COPY_TO(*last - at, any_at(&cost_of[FARS + (code) - 1]), near); \
+		} \
+	})
+		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
+		if (!cached && w > SLANTED && i > w && i + 4 <= n) {
+			COPY_NEAR(w + 1, 3);
+			COPY_NEAR(w - 1, 4);
+		}
+		const uint32_t distance = mark & (BEGINS - 1);
+		if (!distance || distance > i || i + 4 > n)
+			continue;
+		const int known_end = distance == same && at + 4 <= same_end;
+		if (known_end && !arrived)
+			continue;
+		/* A copy that isn't longer than another one hardly ever helps, unless a third one ends here. */
+		const size_t behind = start + farthest;
+		if (at < farthest && !arrived && (behind >= n || distance > behind || any_at(&values[behind]) != any_at(&values[behind - distance])))
+			continue;
+		if (!known_end)
+			same = distance, same_end = at + (most > 4 ? 4 + equal_pixels(values, i + 4, i + 4 - distance, most - 4) : 4);
+		const unsigned length = same_end - at;
+		if (length > run) {
+			unsigned more;
+			const unsigned symbol = prefix_of(distance_code(distance, w), &more);
+			COPY_TO(length, any_at(&cost_of[FARS + symbol % DISTANCES]) + 16 * more, distance);
+		}
+#undef COPY_NEAR
+#undef COPY_TO
+	}
+	/* A way of pixels ends there, too. */
+	const uint32_t last = any_at(&cost[m]);
+	return last != (uint32_t) NEVER && last <= least ? m : goal;
+}
+
+/* Find the ends of the steps to this pixel. The result is their number. */
+STEP unsigned
+find_route(Ways *ways, unsigned goal)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && goal >= 1 && goal < WAYS)
+	writes(bytes(ways->route, sizeof(ways->route)))
+	gives(returned >= 1 && returned <= BLOCK + 2)
+)
+{
+	unsigned steps = 0, at = goal;
+	/* A block has room for all of them, but a proof can't know this. */
+	do
+	LOOP(
+		writes(steps, at, bytes(ways->route, sizeof(ways->route)))
+		keeps(steps < BLOCK + 2 && at >= 1 && at < WAYS)
+		lessens(BLOCK + 2 - steps)
+	)
+	{
+		ways->route[steps++] = at;
+		const unsigned length = (ways->step[at] >> STEP_BITS) + 1;
+		at = length < at ? at - length : 0;
+	} while (at && steps < BLOCK + 2);
+	return steps;
+}
+
+/* Add the items for these steps from pixel `start` on. The result is how many
+ * they are: up to seven for each. */
+STEP size_t
+add_route(const Ways *ways, unsigned steps, const uint32_t *values, const uint8_t *known, const Tokens *t, Spot *place, Segment *list,
+	Item *items, size_t count, size_t start, size_t n, unsigned w)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && steps >= 1 && steps <= BLOCK + 2 && VALUES(values, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192)
+	needs(TOKENS(t) && PLACE(place, list) && start < n)
+	needs(object(items, sizeof(Item) * (COPY_ITEMS * (size_t) steps + SLACK)))
+	writes(PLACE_MOVES(place), whole(list), whole(items))
+	gives(returned <= COPY_ITEMS * (size_t) steps && place->count <= place->room)
+)
+{
+	const int each = t->each, shift = t->shift;
+	Item *to = items;
+	unsigned last = 0, left = steps;
+	while (left)
+	LOOP(
+		writes(left, last, to, PLACE_MOVES(place), whole(list), whole(items))
+		keeps(left <= steps && last < WAYS && place->count <= place->room)
+		keeps(together(to, items) && moved(to, items) % sizeof(Item) == 0 && moved(to, items) <= sizeof(Item) * COPY_ITEMS * (size_t) (steps - left))
+		lessens(left)
+	)
+	{
+		remember(to, items);
+		left--;
+		const unsigned end = ways->route[left] % WAYS;
+		const uint32_t distance = ways->step[end] & ((1 << STEP_BITS) - 1);
+		const size_t i = start + last;
+		note_token(place, list, i, count + (to - items));
+		if (distance)
+			to = add_copy(to, 1 + (end - last - 1) % LENGTH_MAX, distance == w ? 1 : distance == 1 ? 2 : distance_code(distance, w));
+		else if (i < n) {
+			const uint32_t v = values[i];
+			const uint64_t hit = each == 1 ? 0 : -(uint64_t) (known[i / 8] >> i % 8 & 1), pixel = spread(v);
+			const uint64_t some = pixel ^ ((pixel ^ ITEM(GREENS + cache_entry(v, shift))) & hit);
+			memcpy(to, &some, 8);
+			to += hit ? 1 : each;
+		}
+		last = end;
+	}
+	return to - items;
+}
+
+/* The same as find_some_copies() with the cheapest way for each block */
+#define ROUTE_ITEMS (COPY_ITEMS * (size_t) (BLOCK + 2) + SLACK)
+STEP size_t
+find_cheapest_copies(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
+	Item *items, size_t room, size_t *count, size_t i, size_t n, int w)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
+	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
+	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
+	writes(whole(ways), bytes(d->t.uses, sizeof(d->t.uses)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
+)
+{
+	const int cached = d->t.each == 1 ? 0 : 32 - d->t.shift;
+	size_t all = *count;
+	while (i < n && room - all >= ROUTE_ITEMS)
+	LOOP(
+		writes(i, all, whole(ways), bytes(d->t.uses, sizeof(d->t.uses)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
+		lessens(n + LENGTH_MAX - i)
+	)
+	{
+		const size_t base = i / BLOCK * BLOCK, end = n - base < BLOCK ? n : base + BLOCK;
+		find_candidates(values, above, left, ways->places, ways->candidate, base, end, n);
+		const unsigned goal = cheapest_way(ways, values, above, left, known, cached, base, i, end, n, w), steps = find_route(ways, goal);
+		const size_t more = add_route(ways, steps, values, known, &d->t, &d->place, list, items + all, all, i, n, w);
+		count_items(items + all, more, d->t.uses);
+		all += more;
+		i = i + goal < n + LENGTH_MAX ? i + goal : n + LENGTH_MAX;
+	}
+	*count = all;
+	return i;
+}
+
+/* Find all tokens of a drawing. Without a list, nobody asks for their tiles.
+ * With `careful`, it takes the time for the cheapest way. Returns 0 if memory
+ * runs out. */
 static int
-find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, size_t n, int w, int predicted, Buffer *items)
+find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, Buffer *items)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
-	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
+	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(object(items, sizeof(Buffer)) && BUFFER(items))
-	writes(whole(d), heap, BUFFER_ALL(items))
+	writes(whole(d), whole(list), heap, BUFFER_ALL(items))
 	frees(items->data)
 	gives(BUFFER_THEN(items) && items->size % sizeof(Item) == 0 && (!returned || items->room - items->size >= SLACK * sizeof(Item)))
+	gives(d->place.room == before(d->place.room) && d->place.count <= d->place.room)
 )
 {
 	size_t count = 0, i = 0;
-	/* These are too far away from every pixel. */
-	memset(d->places, 128, sizeof(d->places));
+	Ways *ways = NULL;
+	uint8_t *known = NULL;
+	/* What is left of a prediction has fewer copies that compete. */
+	if (!predicted && careful) {
+		ways = malloc(sizeof(Ways));
+		known = malloc(n / 8 + 16);
+	}
+	careful = ways && known;
+	if (careful) {
+		memset(ways->uses, 0, sizeof(ways->uses));
+		guess_costs(ways, count_fresh(values, above, left, n, d->t.each == 1 ? 0 : 32 - d->t.shift, d->t.cache, known, ways->uses));
+	}
+	if (careful)
+		memset(ways->places, 0, sizeof(uint32_t) << bits_for(n));
+	else
+		memset(d->places, 0, sizeof(d->places));
 #define FIND(most) \
-	if (i < n) { \
-		if (!reserve_items(items, count, most)) \
-			return 0; \
-		i = find_some_copies(values, above, left, d, (Item *) items->data, items->room / sizeof(Item), &count, i, n, w, predicted); \
+	if (i < n && reserve_items(items, count, (most) + (careful ? ROUTE_ITEMS : 0))) { \
+		Item *const to = (Item *) items->data; \
+		const size_t room = items->room / sizeof(Item); \
+		i = careful ? find_cheapest_copies(ways, values, above, left, known, d, list, to, room, &count, i, n, w) \
+			: find_some_copies(values, above, left, d, list, to, room, &count, i, n, w, predicted); \
 	}
 	FIND(FIRST_ITEMS(n));
 	FIND(SECOND_ITEMS(n));
 	FIND(ALL_ITEMS(n));
 #undef FIND
+	free(known);
+	free(ways);
+	end_segment(&d->place, list, count);
 	/* A few can be read behind the end. */
 	return i >= n && reserve_items(items, count, count + SLACK);
 }
@@ -1480,24 +2228,380 @@ PROMISE(
 /* What is too large isn't better than the simple way. */
 #define AT_MOST(out, n) ((out)->size - before((out)->size) <= 4 * (n) + VP8L_MORE)
 
+/* ---- Groups of codes for a drawing ---- */
+
+/* Text, icons and smooth areas use other colors and lengths. So the tiles of a
+ * drawing can have up to SEVERAL groups of codes. */
+enum {
+	SEVERAL = 4,
+	SEVERAL_TILES = 12,        /* as many are worth another group */
+	ROUNDS = 2,                /* how often each tile moves to its best group */
+	LEVELS = 128,
+	MOST_COST = 224,           /* sixteenths of a bit, for symbols that a group doesn't have yet */
+	/* About how much the lengths of the codes take, in the same unit */
+	CODE_COST = 16 * 50,
+	SYMBOL_COST = 112,
+};
+typedef struct {
+	uint32_t uses[SEVERAL][COUNTS_ALL];
+	uint64_t costs[TABLE];     /* of each number: 16 bits for each group */
+	uint64_t table[SEVERAL][TABLE];
+} Groups;
+/* What a tile costs with each group */
+typedef struct {
+	uint32_t cost[SEVERAL];
+} Sum;
+
+/* The first symbols of the five codes, and the end */
+static const uint16_t code_starts[6] = { 0, REDS, BLUES, ALPHAS, FARS, RAW };
+_Static_assert(REDS % 4 == 0 && BLUES % 4 == 0 && ALPHAS % 4 == 0 && FARS % 4 == 0 && RAW % 4 == 0, "");
+
+/* In promises: the items of a drawing, and their segments */
+#define SEGMENTS(items, count, list, segments) (object(items, sizeof(Item) * ((count) + 4)) && (count) <= MOST_BUFFER / sizeof(Item) && \
+	object(list, sizeof(Segment) * (segments)) && (segments) <= MOST_SEGMENTS)
+#define TILES(tiles, n) (object(tiles, sizeof(Tile) * (n)) && (n) >= 1 && (n) <= MOST_TILES)
+
+/* The number of a tile is right, and the end of a segment not behind that of
+ * the items, but a proof can't know this. */
+INLINE unsigned tile_of(Segment s, int n) { return (s.tile & (SAMPLED - 1)) % (unsigned) n; }
+INLINE size_t end_of(Segment s, size_t count) { return s.end < count ? s.end : count; }
+
+INLINE uint32_t
+sum4(vec x)
+{
+	x = wasm_i32x4_add(x, swap_halves(x));
+	return (uint32_t) wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
+}
+
+/* Fill the costs of all symbols in one group. */
+STEP void
+fill_costs(const uint32_t *uses, int group, uint64_t *costs)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * COUNTS_ALL) && object(costs, sizeof(uint64_t) * TABLE) && group >= 0 && group < SEVERAL)
+	writes(bytes(costs, sizeof(uint64_t) * TABLE))
+)
+{
+	const vec none = wasm_i32x4_splat(0);
+	for (int k = 0; k < 5; k++)
+	COUNTS(k, 5, bytes(costs, sizeof(uint64_t) * TABLE))
+	{
+		const int from = code_starts[k], to = code_starts[k + 1];
+		vec all = wasm_i32x4_splat(0);
+		for (int i = from; i < to; i += 4)
+		LOOP(writes(i, all) keeps(i >= from && i <= to && i % 4 == 0) lessens(to - i))
+			all = wasm_i32x4_add(all, load(uses + i));
+		const vec top = wasm_i32x4_splat(bits_of(4 * sum4(all) + 4) + 127 * 16);
+		for (int i = from; i < to; i += 4)
+		LOOP(writes(i, bytes(costs, sizeof(uint64_t) * TABLE)) keeps(i >= from && i <= to && i % 4 == 0) lessens(to - i))
+		{
+			/* The bits of a float are its logarithm, linear between powers of two. */
+			const vec x = wasm_f32x4_convert_i32x4(wasm_i32x4_add(wasm_i32x4_shl(load(uses + i), 2), wasm_i32x4_splat(1)));
+			const vec cost = wasm_i32x4_min(wasm_i32x4_sub(top, wasm_u32x4_shr(x, 19)), wasm_i32x4_splat(MOST_COST));
+			store(costs + i, wasm_v128_or(load(costs + i), wasm_i64x2_shl(wasm_i32x4_shuffle(cost, none, 0, 4, 1, 5), 16 * group)));
+			store(costs + i + 2, wasm_v128_or(load(costs + i + 2), wasm_i64x2_shl(wasm_i32x4_shuffle(cost, none, 2, 6, 3, 7), 16 * group)));
+		}
+	}
+}
+
+/* Add the costs of the items in some rows of each tile. */
+STEP void
+sum_costs(const uint64_t *costs, const Item *items, size_t count, const Segment *list, size_t segments, Sum *sums, int n)
+PROMISE(
+	needs(object(costs, sizeof(uint64_t) * TABLE) && SEGMENTS(items, count, list, segments))
+	needs(n >= 1 && n <= MOST_TILES && object(sums, sizeof(Sum) * n))
+	writes(whole(sums))
+)
+{
+	size_t i = 0;
+	for (size_t k = 0; k < segments; k++)
+	LOOP(writes(k, i, whole(sums)) keeps(k <= segments && i <= count) lessens(segments - k))
+	{
+		const size_t end = end_of(list[k], count);
+		if (!(list[k].tile & SAMPLED)) {
+			i = end;
+			continue;
+		}
+		/* A row of a tile has at most 16 tokens with up to seven items, so no part of the sum gets too large. */
+		uint64_t sum = 0;
+		for (; i < end; i++)
+		COUNTS(i, count, sum)
+			sum += at_offset(costs, items[i]);
+		uint32_t *const to = sums[tile_of(list[k], n)].cost;
+		to[0] += sum & 0xffff, to[1] += sum >> 16 & 0xffff, to[2] += sum >> 32 & 0xffff, to[3] += sum >> 48;
+	}
+}
+
+/* Count the symbols of each group, in all rows or in some of them. */
+STEP void
+count_groups(uint32_t (*uses)[COUNTS_ALL], const Item *items, size_t count, const Segment *list, size_t segments, const Tile *tiles, int n, int all)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL) && SEGMENTS(items, count, list, segments) && TILES(tiles, n))
+	writes(bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL))
+)
+{
+	memset(uses, 0, sizeof(uint32_t) * SEVERAL * COUNTS_ALL);
+	size_t i = 0;
+	for (size_t k = 0; k < segments; k++)
+	LOOP(writes(k, i, bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL)) keeps(k <= segments && i <= count) lessens(segments - k))
+	{
+		const size_t end = end_of(list[k], count);
+		if (!all && !(list[k].tile & SAMPLED)) {
+			i = end;
+			continue;
+		}
+		uint32_t *const to = uses[tiles[tile_of(list[k], n)].group % SEVERAL];
+		for (; i < end; i++)
+		COUNTS(i, count, bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL))
+			to[items[i] >> 3 & (COUNTS_ALL - 1)]++;
+	}
+}
+
+/* Begin with groups of the same size, by what a token costs with the same
+ * codes for all. In `sums`, that is the first number, and the second one tells
+ * how many items there are. */
+STEP void
+first_groups(const Sum *sums, Tile *tiles, int n, int groups)
+PROMISE(
+	needs(TILES(tiles, n) && object(sums, sizeof(Sum) * n) && groups >= 2 && groups <= SEVERAL)
+	writes(whole(tiles))
+)
+{
+	uint32_t uses[LEVELS] = { 0 }, some = 0;
+	uint8_t group[LEVELS];
+#define LEVEL(sum) ({ const unsigned level_ = (sum)[0] / (sum)[1] / 2; level_ < LEVELS ? level_ : LEVELS - 1; })
+	for (int k = 0; k < n; k++)
+	COUNTS(k, n, some, whole(uses))
+		if (sums[k].cost[1])
+			uses[LEVEL(sums[k].cost)]++, some++;
+	uint32_t before = 0;
+	for (int k = 0; k < LEVELS; k++)
+	COUNTS(k, LEVELS, before, whole(group))
+	{
+		const unsigned g = (uint64_t) before * groups / (some | 1);
+		group[k] = g < (unsigned) groups ? g : groups - 1;
+		before += uses[k];
+	}
+	unsigned last = 0;
+	for (int k = 0; k < n; k++)
+	COUNTS(k, n, last, whole(tiles))
+		tiles[k].group = last = sums[k].cost[1] ? group[LEVEL(sums[k].cost)] : last;
+#undef LEVEL
+}
+
+/* Move each tile to the group where it costs least. That of the last tile is
+ * a bit cheaper, since this makes the picture with the groups smaller. */
+STEP void
+move_tiles(const Sum *sums, Tile *tiles, int n, int groups)
+PROMISE(
+	needs(TILES(tiles, n) && object(sums, sizeof(Sum) * n) && groups >= 2 && groups <= SEVERAL)
+	writes(whole(tiles))
+)
+{
+	unsigned last = SEVERAL;
+	for (int k = 0; k < n; k++)
+	COUNTS(k, n, last, whole(tiles))
+	{
+		unsigned best = tiles[k].group % SEVERAL;
+#define PRICE(j) ((int64_t) sums[k].cost[(j) % SEVERAL] - (last == (unsigned) (j) ? 24 : 0))
+		for (int j = 0; j < groups; j++)
+		COUNTS(j, groups, best)
+			best = PRICE(j) < PRICE(best) ? j : best;
+#undef PRICE
+		tiles[k].group = last = best % SEVERAL;
+	}
+}
+
+INLINE int64_t whole_part(double x) { return x > 0 && x < 1e12 ? (int64_t) x : 0; }
+
+/* About how many sixteenths of a bit the symbols of a group take, or those of
+ * two together, with the lengths of their codes */
+STEP uint64_t
+guessed_size(const uint32_t *uses, const uint32_t *more)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * COUNTS_ALL))
+	needs(missing(more) || object(more, sizeof(uint32_t) * COUNTS_ALL))
+	writes()
+)
+{
+	uint64_t size = 0;
+	for (int k = 0; k < 5; k++)
+	COUNTS(k, 5, size)
+	{
+		const int from = code_starts[k], to = code_starts[k + 1];
+		vec all = wasm_i32x4_splat(0), unused = all, bits = all;
+		for (int i = from; i < to; i += 4)
+		LOOP(writes(i, all, unused, bits) keeps(i >= from && i <= to && i % 4 == 0) lessens(to - i))
+		{
+			const vec x = more ? wasm_i32x4_add(load(uses + i), load(more + i)) : load(uses + i), f = wasm_f32x4_convert_i32x4(x);
+			all = wasm_i32x4_add(all, x);
+			unused = wasm_i32x4_sub(unused, wasm_i32x4_eq(x, wasm_i32x4_splat(0)));
+			/* x times its logarithm, as in fill_costs() */
+			bits = wasm_f32x4_add(bits, wasm_f32x4_mul(f, wasm_f32x4_convert_i32x4(wasm_i32x4_sub(f, wasm_i32x4_splat(127 << 23)))));
+		}
+		const uint32_t uses_all = sum4(all), used = (uint32_t) (to - from) - sum4(unused);
+		const double logs = (double) wasm_f32x4_extract_lane(bits, 0) + wasm_f32x4_extract_lane(bits, 1) + wasm_f32x4_extract_lane(bits, 2) + wasm_f32x4_extract_lane(bits, 3);
+		size += whole_part((double) uses_all * bits_of(uses_all) - logs / (1 << 19)) + (used > 2 ? CODE_COST + (int64_t) used * SYMBOL_COST : used ? 16 * 4 : 0);
+	}
+	return size;
+}
+
+/* Join two groups while this saves something. The result is how many are left,
+ * all with symbols. */
+static int
+join_groups(uint32_t (*uses)[COUNTS_ALL], Tile *tiles, int n, int groups)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL) && TILES(tiles, n) && groups >= 2 && groups <= SEVERAL)
+	writes(bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL), whole(tiles))
+	gives(returned >= 1 && returned <= groups)
+)
+{
+	uint8_t now[SEVERAL] = { 0, 1, 2, 3 };
+	while (groups > 1)
+	LOOP(
+		writes(groups, whole(now), bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL))
+		keeps(groups >= 1 && groups <= entered(groups))
+		lessens(groups)
+	)
+	{
+		uint64_t own[SEVERAL];
+		int64_t least = INT64_MAX;
+		int a = 0, b = 1;
+		for (int x = 0; x < groups; x++)
+		COUNTS(x, groups, whole(own))
+			own[x] = guessed_size(uses[x], NULL);
+		for (int x = 0; x < groups; x++)
+		LOOP(writes(x, a, b, least) keeps(x >= 0 && x <= groups && a >= 0 && a < b && b < groups) lessens(groups - x))
+			for (int y = x + 1; y < groups; y++)
+			LOOP(writes(y, a, b, least) keeps(y > x && y <= groups && a >= 0 && a < b && b < groups) lessens(groups - y))
+			{
+				const int64_t loss = (int64_t) (guessed_size(uses[x], uses[y]) - own[x] - own[y]);
+				if (loss < least)
+					least = loss, a = x, b = y;
+			}
+		/* The picture with the groups takes about a bit for each tile. */
+		if (least > (groups == 2 ? 16 * (int64_t) n : 0))
+			break;
+		groups--;
+		for (int k = 0; k < COUNTS_ALL; k++)
+		COUNTS(k, COUNTS_ALL, bytes(uses, sizeof(uint32_t) * SEVERAL * COUNTS_ALL))
+		{
+			uses[a][k] += uses[b][k];
+			uses[b][k] = uses[groups][k];
+		}
+		for (int k = 0; k < SEVERAL; k++)
+		COUNTS(k, SEVERAL, whole(now))
+			now[k] = now[k] == b ? a : now[k] == groups ? b : now[k];
+	}
+	for (int k = 0; k < n; k++)
+	COUNTS(k, n, whole(tiles))
+		tiles[k].group = now[tiles[k].group % SEVERAL];
+	return groups;
+}
+
+/* Give each tile a group, and count the symbols of each group. The result is
+ * how many there are. */
+static int
+choose_groups(Groups *g, const uint32_t *uses, const Item *items, size_t count, const Segment *list, size_t segments, Tile *tiles, int n)
+PROMISE(
+	needs(object(g, sizeof(Groups)) && object(uses, sizeof(uint32_t) * COUNTS_ALL) && SEGMENTS(items, count, list, segments) && TILES(tiles, n) && n >= SEVERAL_TILES)
+	writes(bytes(g->uses, sizeof(g->uses)), bytes(g->costs, sizeof(g->costs)), whole(tiles), heap)
+	gives(returned >= 1 && returned <= SEVERAL)
+)
+{
+	const int most = n / SEVERAL_TILES + 1, groups = most < SEVERAL ? most : SEVERAL;
+	Sum *const sums = calloc(n, sizeof(Sum));
+	if (!sums)
+		return 1;
+	memset(g->costs, 0, sizeof(g->costs));
+	fill_costs(uses, 0, g->costs);
+	for (int i = 0; i < TABLE; i++)
+	COUNTS(i, TABLE, bytes(g->costs, sizeof(g->costs)))
+		g->costs[i] += 1 << 16;
+	sum_costs(g->costs, items, count, list, segments, sums, n);
+	first_groups(sums, tiles, n, groups);
+	for (int round = 0; round < ROUNDS; round++)
+	COUNTS(round, ROUNDS, bytes(g->uses, sizeof(g->uses)), bytes(g->costs, sizeof(g->costs)), whole(sums), whole(tiles))
+	{
+		count_groups(g->uses, items, count, list, segments, tiles, n, 0);
+		memset(g->costs, 0, sizeof(g->costs));
+		for (int j = 0; j < SEVERAL; j++)
+		COUNTS(j, SEVERAL, bytes(g->costs, sizeof(g->costs)))
+			fill_costs(g->uses[j], j, g->costs);
+		memset(sums, 0, sizeof(Sum) * n);
+		sum_costs(g->costs, items, count, list, segments, sums, n);
+		move_tiles(sums, tiles, n, groups);
+	}
+	free(sums);
+	count_groups(g->uses, items, count, list, segments, tiles, n, 1);
+	return join_groups(g->uses, tiles, n, groups);
+}
+
+/* The same as write_items() with the codes of the groups */
+STEP int
+write_segments(Top *to, size_t room, const uint64_t (*tables)[TABLE], const Item *items, size_t count, const Segment *list, size_t segments, const Tile *tiles, int n)
+PROMISE(
+	needs(room >= WRITE_ROOM && room <= MOST_BUFFER && TOP(to, room))
+	needs(object(tables, sizeof(uint64_t) * SEVERAL * TABLE) && SEGMENTS(items, count, list, segments) && TILES(tiles, n))
+	writes(*to, whole(to->out))
+	gives(MOVED(to, room - 8))
+)
+{
+	uint8_t *out = to->out;
+	const uint8_t *const last = out + (room - WRITE_ROOM);
+	uint64_t bits = to->bits, used = to->used, four;
+	size_t i = 0;
+	for (size_t k = 0; k < segments && out <= last; k++)
+	LOOP(
+		writes(k, i, out, bits, used, four, whole(to->out))
+		keeps(k <= segments && i <= count && used <= 7 && together(out, to->out) && moved(out, to->out) <= room - 8)
+		lessens(segments - k)
+	)
+	{
+		const uint64_t *const table = tables[tiles[tile_of(list[k], n)].group % SEVERAL];
+		const size_t end = end_of(list[k], count);
+		for (; i < end && out <= last; i += 4)
+		LOOP(
+			writes(i, out, bits, used, four, whole(to->out))
+			keeps(i <= count + 3 && used <= 7 && together(out, to->out) && moved(out, to->out) <= room - 8)
+			lessens(count + 3 - i)
+		)
+		{
+			remember(out, to->out);
+			memcpy(&four, items + i, 8);
+			/* Those behind the end become items without any bits. */
+			const uint64_t some = end - i < 4 ? ((uint64_t) 1 << 16 * (end - i)) - 1 : ~(uint64_t) 0, nothing = ITEM(RAW + 1) * (uint64_t) 0x0001000100010001;
+			four = (four & some) | (nothing & ~some);
+			FOUR(table, four);
+		}
+		i = i < end ? i : end;
+	}
+	*to = (Top) { out, bits, used };
+	return i >= count;
+}
+
 /* Write a drawing whose tokens are known. The result is an HTTP status, or 0. */
 static int
-write_drawing_tokens(Drawing *d, const Item *items, size_t count, const Photo *s, int predicted, int opaque, int cache_bits, size_t n, Buffer *out)
+write_drawing_tokens(Drawing *d, const Segment *list, const Item *items, size_t count, const Photo *s, int predicted, int opaque, int cache_bits, size_t n, Buffer *out)
 PROMISE(
 	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && object(s->tiles, sizeof(Tile) * s->all))
 	needs(object(d, sizeof(Drawing)) && cache_bits >= 7 && cache_bits <= CACHE_BITS && n >= 1 && n <= VP8L_AREA)
+	needs(d->place.room >= 1 && d->place.room <= MOST_SEGMENTS && d->place.count <= d->place.room && object(list, sizeof(Segment) * d->place.room))
 	needs(count <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * (count + 4)))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(whole(d), heap, BUFFER_ALL(out))
+	writes(whole(d), whole(s->tiles), heap, BUFFER_ALL(out))
 	frees(out->data)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
 	gives((returned && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	const size_t start = out->size, most = 4 * n + VP8L_MORE;
+	const size_t start = out->size, most = 4 * n + VP8L_MORE, segments = d->place.count;
 	const int tiles = s->single ? 1 : s->all;
-	if (!buffer_reserve(out, HEAD_ROOM + ITEM_CODES + (predicted ? IMAGE_ROOM(tiles) : 0)))
-		return 413;
+	/* One group is always possible, and doesn't need this memory. */
+	Groups *const g = d->place.lost || s->all < SEVERAL_TILES ? NULL : malloc(sizeof(Groups));
+	const int groups = g ? choose_groups(g, d->t.uses, items, count, list, segments, s->tiles, s->all) : 1;
+	int status = 413;
+	if (!buffer_reserve(out, DRAWING_HEAD(s->all)))
+		goto end;
 	uint8_t *const head = out->data + start;
 	Bits b = { head, 0, 0 };
 	write_size(&b, s->w, s->h, opaque);
@@ -1506,29 +2610,81 @@ PROMISE(
 		/* With only one symbol, all its repetitions take zero bits. */
 		write_image(&b, s->tiles, tiles, 0);
 	}
-	/* Subtract green, no other transform, a cache, and no groups of codes. */
-	put(&b, 1 | 2 << 1, 4);
-	put(&b, 1 | cache_bits << 1, 6);
+	/* Subtract green. */
+	put(&b, 1 | 2 << 1, 3);
+	if (predicted && s->related) {
+		put(&b, 1 | 1 << 1 | (TILE_BITS - 2) << 3, 6);
+		write_factors(&b, s->tiles, s->all);
+	}
+	put(&b, 0, 1);
+	put(&b, 1 | cache_bits << 1, 5);
+	put(&b, groups > 1, 1);
+	if (groups > 1) {
+		put(&b, TILE_BITS - 2, 3);
+		spill(&b);
+		write_image(&b, s->tiles, s->all, 1);
+	}
 	spill(&b);
-	const size_t bits = write_item_codes(&b, d->t.uses, cache_bits, d->table), size = b.out - head;
+	size_t bits = 0;
+	if (groups == 1)
+		bits = write_item_codes(&b, d->t.uses, cache_bits, d->table);
+	for (int k = 0; groups > 1 && k < groups; k++)
+	LOOP(
+		writes(k, bits, b, whole(head); g != NULL: whole(g))
+		keeps(k >= 0 && k <= groups && PENDING(&b, 7) && together(b.out, head))
+		keeps(moved(b.out, head) <= DRAWING_HEAD(s->all) - ITEM_CODES * (size_t) (SEVERAL - k) - 8)
+		lessens(groups - k)
+	)
+	{
+		remember(b.out, head);
+		if (opaque)
+			g->uses[k][ALPHAS + (predicted ? 0 : 255)] = 1;
+		bits += write_item_codes(&b, g->uses[k], cache_bits, g->table[k]);
+	}
+	const size_t size = b.out - head;
+	status = 415;
 	if (bits > 8 * most || size + (b.used + bits + 7) / 8 > most)
-		return 415;
+		goto end;
+	status = 413;
 	if (!buffer_reserve(out, size + bits / 8 + WRITE_ROOM + 8))
-		return 413;
+		goto end;
 	uint8_t *const to = out->data + start + size;
+	const size_t room = out->room - start - size;
 	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	if (!write_items(&t, out->room - start - size, d->table, items, count))
-		return 413;
+	if (!(groups == 1 ? write_items(&t, room, d->table, items, count) : write_segments(&t, room, g->table, items, count, list, segments, s->tiles, s->all)))
+		goto end;
 	const size_t complete = t.out - to;
 	to[complete] &= (1 << t.used) - 1;
 	const size_t all = size + complete + (t.used > 0);
+	status = 415;
 	if (all > most)
-		return 415;
+		goto end;
 	out->size = start + all;
-	return 0;
+	status = 0;
+end:
+	free(g);
+	return status;
 }
 
 static int predict_all(const Photo *s, uint32_t *to, size_t n);
+
+/* Begin with the tokens of a drawing. */
+INLINE void
+start_drawing(Drawing *d, int each, int shift, uint32_t room, int w)
+{
+	memset(&d->t, 0, sizeof(d->t));
+	d->t.each = each;
+	d->t.shift = shift;
+	d->place = (Spot) { .room = room, .w = w, .across = (w + TILE - 1) / TILE };
+}
+
+/* Don't look at the tiles of its n pixels. */
+INLINE void
+one_group(Drawing *d, size_t n)
+{
+	d->place.border = n;
+	d->place.lost = 1;
+}
 
 static int
 write_drawing(Vp8l *v, const Photo *s, size_t n, int cache_bits, int predicted, Buffer *out)
@@ -1537,27 +2693,32 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(s->tiles))
 	APPENDS(v, out)
 	gives((returned == 413 || returned == 415) && out->size == before(out->size) || returned == 0 && AT_MOST(out, n))
 )
 {
 	if (!make_tables(v, n, n + 8))
 		return 413;
+	/* One group of codes needs no list. */
+	const uint32_t room = s->careful ? (uint32_t) s->h * s->across + 2 : 1;
 	Drawing *const d = malloc(sizeof(Drawing));
-	if (!d)
-		return 413;
-	const int opaque = predicted ? predict_all(s, v->tokens, n) : less_green_all(s->pixels, s->reach, s->stride, s->w, v->tokens, n);
-	compare_pixels(v->tokens, n, s->w, v->above);
-	compare_pixels(v->tokens, n, 1, v->left);
-	memset(&d->t, 0, sizeof(d->t));
-	d->t.each = 4 - opaque;
-	d->t.shift = 32 - cache_bits;
-	d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
+	Segment *const list = malloc(sizeof(Segment) * room);
 	Buffer items = { 0 };
 	int status = 413;
-	if (find_drawing_tokens(v->tokens, v->above, v->left, d, n, s->w, predicted, &items))
-		status = write_drawing_tokens(d, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
+	if (d && list) {
+		const int opaque = predicted ? predict_all(s, v->tokens, n) : less_green_all(s->pixels, s->reach, s->stride, s->w, v->tokens, n);
+		compare_pixels(v->tokens, n, s->w, v->above);
+		compare_pixels(v->tokens, n, 1, v->left);
+		start_drawing(d, 4 - opaque, 32 - cache_bits, room, s->w);
+		d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
+		if (!s->careful)
+			one_group(d, n);
+		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, s->careful, &items))
+			status = write_drawing_tokens(d, list, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
+	}
 	free(items.data);
+	free(list);
 	free(d);
 	return status;
 }
@@ -1663,7 +2824,11 @@ PROMISE(
 			copy_columns(tile, v.rows, cols, place + tx * TILE, w);
 		}
 	}
-	return predict_edge(s, ty, rows, to) & opaque;
+	opaque &= predict_edge(s, ty, rows, to);
+	for (int tx = 0; s->related && tx < s->across; tx++)
+	COUNTS(tx, s->across, whole(to))
+		relate_tile(to + tx * TILE, rows, w - tx * TILE < TILE ? w - tx * TILE : TILE, w, s->tiles[first + tx]);
+	return opaque;
 }
 
 /* How many pixels there are from i to a run of at least LEAST_RUN equal ones,
@@ -1958,6 +3123,8 @@ PROMISE(
 				continue;
 			const int rows = (v.rows + COUNT_STEP - 1) / COUNT_STEP;
 			predict_tile(now.mode, v.block, v.stride, COUNT_STEP * v.stride, rows, tile, TILE);
+			if (s->related)
+				relate_tile(tile, rows, TILE, TILE, now);
 			count_tile(tile, rows * TILE, transparent, tables[group].uses);
 			all += v.rows;
 			counted += rows;
@@ -1986,7 +3153,7 @@ PROMISE(
 	return all > 1024 && (all - green) + (all - red) + (all - blue) < all / 4;
 }
 
-#define PHOTO_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + ITEM_CODES + NOISY * NOISY_CODES)
+#define PHOTO_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + ITEM_CODES + NOISY * NOISY_CODES)
 
 /* Write everything before the pixels of a photo, and fill the tables. Each use
  * in a noisy group stands for `weight` / 256 pixels. The result is about how
@@ -2008,8 +3175,13 @@ PROMISE(
 	write_size(b, s->w, s->h, opaque);
 	put(b, 1 | 0 << 1 | (TILE_BITS - 2) << 3, 6);
 	write_image(b, s->tiles, s->all, 0);
-	/* Subtract green, no other transform. */
-	put(b, 1 | 2 << 1, 4);
+	/* Subtract green. */
+	put(b, 1 | 2 << 1, 3);
+	if (s->related) {
+		put(b, 1 | 1 << 1 | (TILE_BITS - 2) << 3, 6);
+		write_factors(b, s->tiles, s->all);
+	}
+	put(b, 0, 1);
 	if (s->calm)
 		put(b, 1 | CACHE_BITS << 1, 5);
 	else
@@ -2026,7 +3198,7 @@ PROMISE(
 	LOOP(
 		writes(k, bits, *b, whole(start), whole(tables))
 		keeps(k >= 0 && k <= noisy && PENDING(b, 7) && together(b->out, start))
-		keeps(moved(b->out, start) <= HEAD_ROOM + 2 * IMAGE_ROOM(s->all) + ITEM_CODES + (size_t) k * NOISY_CODES - 8)
+		keeps(moved(b->out, start) <= HEAD_ROOM + 2 * IMAGE_ROOM(s->all) + FACTORS_ROOM(s->all) + ITEM_CODES + (size_t) k * NOISY_CODES - 8)
 		lessens(noisy - k)
 	)
 	{
@@ -2218,6 +3390,39 @@ PROMISE(
 	return status;
 }
 
+/* Choose the factors of all tiles, by every 2nd row. */
+static void
+relate_all(Photo *s)
+PROMISE(
+	PHOTO(s)
+	needs(s->calm == 0 || s->calm == 1)
+	writes(s->related, whole(s->tiles))
+	gives(s->related == 1)
+)
+{
+	enum { STEP_OF_ROWS = 2 };
+	uint32_t copy[VIEW_SIZE], tile[TILE * TILE];
+	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
+	LOOP(
+		writes(ty, first, whole(copy), whole(tile), whole(s->tiles))
+		keeps(ty >= 0 && ty <= s->down && first >= 0 && first <= s->all)
+		lessens(s->down - ty)
+	)
+		for (int tx = 0; tx < s->across; tx++)
+		COUNTS(tx, s->across, whole(copy), whole(tile), whole(s->tiles))
+		{
+			Tile *const t = s->tiles + first + tx;
+			const View v = view(s, tx, ty, copy);
+			/* Where most pixels are zeros, they should stay so. */
+			if (v.rows < 1 || (s->calm && !t->group && t->flat > 40))
+				continue;
+			const int rows = (v.rows + STEP_OF_ROWS - 1) / STEP_OF_ROWS;
+			predict_tile(t->mode, v.block, v.stride, STEP_OF_ROWS * v.stride, rows, tile, TILE);
+			relate_colors(tile, rows, t);
+		}
+	s->related = 1;
+}
+
 /* The sampled rows can lack the only pixels which are not opaque. */
 static int
 write_photo(Vp8l *v, Photo *s, size_t n, Buffer *out)
@@ -2226,7 +3431,7 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, s->opaque, s->calm, s->count, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, s->opaque, s->calm, s->count, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
@@ -2235,6 +3440,8 @@ PROMISE(
 {
 	survey(s, 0);
 	classify(s);
+	if (s->careful)
+		relate_all(s);
 	const int status = write_photo_as(v, s, s->opaque == 1, n, out);
 	if (status != NOT_OPAQUE)
 		return status;
@@ -2245,12 +3452,13 @@ PROMISE(
 
 /* ---- The choice ---- */
 
-/* Pixels of some rows which differ from the left one and the one above, and
- * how many of them would be in a cache */
+/* Pixels of some rows which differ from the left one and the one above, how
+ * many of them would be in a cache, and how many end eight pixels that were
+ * there before */
 typedef struct {
-	size_t all, fresh, known;
+	size_t all, fresh, known, again;
 } Look;
-enum { LOOKS = 32 };           /* rows, or a few more */
+enum { LOOKS = 32, SEEN_BITS = 12 };    /* rows, or a few more */
 
 STEP Look
 look_at(const uint32_t *pixels, size_t reach, int stride, int w, int h)
@@ -2259,13 +3467,13 @@ PROMISE(
 	writes()
 )
 {
-	uint32_t cache[1 << CACHE_BITS] = { 0 };
+	uint32_t cache[1 << CACHE_BITS] = { 0 }, seen[1 << SEEN_BITS] = { 0 }, last = 0;
 	Look l = { 0 };
 	const int step = h / LOOKS + 1;
 	size_t at = stride;
 	for (int y = 1; y < h && at <= reach - w; y += step, at += (size_t) step * stride)
 	LOOP(
-		writes(y, at, l, whole(cache))
+		writes(y, at, l, last, whole(cache), whole(seen))
 		keeps(y >= 1 && y <= h + step && at >= (size_t) stride && at <= reach + (size_t) step * stride)
 		lessens(h + step - y)
 	)
@@ -2273,12 +3481,16 @@ PROMISE(
 		const uint32_t *const p = pixels + at, *const up = p - stride;
 		uint32_t left = p[0];
 		for (int x = 1; x < w; x++)
-		LOOP(writes(x, left, l.fresh, l.known, whole(cache)) keeps(x >= 1 && x <= w) lessens(w - x))
+		LOOP(writes(x, left, last, l.fresh, l.known, l.again, whole(cache), whole(seen)) keeps(x >= 1 && x <= w) lessens(w - x))
 		{
 			const uint32_t now = p[x], place = cache_entry(now, 32 - CACHE_BITS);
 			const unsigned fresh = (now != left) & (now != up[x]);
 			l.fresh += fresh;
 			l.known += fresh & (cache[place] == now);
+			/* A number for the last eight pixels: each step shifts it by four bits. */
+			last = last * (0x9e3779b1u << 4) + now * 0x1e35a7bdu;
+			l.again += fresh & (seen[last >> (32 - SEEN_BITS)] == last);
+			seen[last >> (32 - SEEN_BITS)] = last;
 			cache[place] = now;
 			left = now;
 		}
@@ -2323,9 +3535,9 @@ PROMISE(
 /* Begin with a photo, and survey some of its tiles. Returns 0 if memory runs
  * out. */
 INLINE int
-photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h)
+photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole)
 {
-	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE };
+	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .careful = whole <= CAREFUL };
 	s->all = s->across * s->down;
 	s->tiles = malloc(sizeof(Tile) * s->all);
 	if (!s->tiles)
@@ -2333,6 +3545,35 @@ photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int
 	s->opaque = pixels[0] >> 24 == 255;
 	survey(s, 1);
 	return 1;
+}
+
+/* Predict all pixels, and write copies of what is left. */
+static int
+write_gradient(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(heap, s->opaque, s->calm, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size))
+	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
+)
+{
+	survey(s, 0);
+	s->calm = 0;
+	if (s->careful && !s->few)
+		relate_all(s);
+	return write_drawing(v, s, n, cache_bits, 1, out);
+}
+
+/* The other way, if a picture isn't a drawing */
+INLINE int
+write_predicted(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
+{
+	return s->few ? write_gradient(v, s, n, cache_bits, out) : write_photo(v, s, n, out);
 }
 
 /* Write a picture in both ways, and keep the smaller one. */
@@ -2343,7 +3584,7 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS && object(is_photo, sizeof(int)))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, *is_photo, s->opaque, s->calm, s->count, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, *is_photo, s->opaque, s->calm, s->count, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
@@ -2353,7 +3594,7 @@ PROMISE(
 	const size_t start = out->size;
 	const int first = write_drawing(v, s, n, cache_bits, 0, out);
 	const size_t drawing = out->size - start;
-	const int second = write_photo(v, s, n, out);
+	const int second = write_predicted(v, s, n, cache_bits, out);
 	const size_t photo = out->size - start - drawing;
 	*is_photo = !second && (first || photo < drawing);
 	if (*is_photo && drawing)
@@ -2374,12 +3615,15 @@ PROMISE(
 	memcpy(to, from, sizeof(uint32_t) * w);
 }
 
+enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT };
+typedef struct { int cache_bits, way, few; } Choice;
+
 /* The same for some of the rows, to find out which way is better */
 static int
-try_both(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, int cache_bits, int *is_photo, Buffer *out)
+try_both(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, Choice c, int *is_photo, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
-	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w) && h >= TILE && cache_bits >= 7 && cache_bits <= CACHE_BITS)
+	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w) && h >= TILE && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
 	needs(object(is_photo, sizeof(int)) && object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(heap, *is_photo, VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
@@ -2405,17 +3649,16 @@ PROMISE(
 			if (from <= reach - w)
 				copy_line(some + to, pixels + from, w);
 		}
-		if (photo_new(&s, some, n, w, w, TRIAL))
-			status = write_smaller(v, &s, n, cache_bits, is_photo, out);
+		if (photo_new(&s, some, n, w, w, TRIAL, (size_t) w * h)) {
+			s.few = c.few;
+			status = write_smaller(v, &s, n, c.cache_bits, is_photo, out);
+		}
 	}
 	free(s.tiles);
 	free(some);
 	out->size = start;
 	return status;
 }
-
-enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT };
-typedef struct { int cache_bits, way; } Choice;
 
 /* What to do with a photo after the first part of its survey */
 static Choice
@@ -2430,28 +3673,36 @@ PROMISE(
 	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
 	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
 	const int noisy = photo > 800;
+	/* In a small picture, the codes of a photo take much space. With few colors
+	 * or few new pixels, what is left of a prediction repeats often, unless
+	 * factors between the colors change it. */
+	const int few = n <= SMALL && (l.known * 10 >= l.fresh * 3 || l.fresh * 4 < l.all);
 	/* Many new colors, yet very little left after prediction. Even when
 	 * rounding leaves a pattern instead of zeros, the errors repeat. On
 	 * a steady slope, the differences along whole rows repeat too. */
 	if (n > VP8L_COLORS && l.all) {
 		if (!l.fresh && photo <= 100)
-			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+			return (Choice) { CACHE_BITS, ROW_GRADIENT, few };
 		/* Along a circle the color changes often, but is usually
 		 * already in the cache from another part of the same ring. */
 		if (l.fresh * 2 > l.all && l.known * 4 > l.fresh * 3 && drawing > 2 * photo)
-			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+			return (Choice) { CACHE_BITS, ROW_GRADIENT, few };
 		/* A strip of new colors on an otherwise quiet background
 		 * can take most of the file even when it covers little area. */
 		if ((!noisy || drawing > 4 * photo) && l.fresh * 16 > l.all && l.known * 3 < l.fresh)
-			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT };
+			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT, few };
 	}
-	/* A small cache is enough for a few colors. */
+	/* A small cache is enough for a few colors, and its codes are short. */
 	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
-	const int cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
+	const int cache_bits = top < 9 ? 7 : top > 11 ? CACHE_BITS : top - 2;
+	/* There are few colors, so rounding makes many of the differences equal.
+	 * But copies of the pixels themselves are better for a pattern. */
+	if (noisy && l.known * 32 > l.fresh * NEARLY_ALL && l.fresh * 8 > l.all && l.again * 2 < l.fresh)
+		return (Choice) { cache_bits, GRADIENT, few };
 	/* The estimate for a photo is too low if most tiles are calm. */
 	if (noisy && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
-		return (Choice) { cache_bits, PHOTOGRAPH };
-	return (Choice) { cache_bits, drawing * 5 <= photo * 4 ? DRAWING : TRY_BOTH };
+		return (Choice) { cache_bits, PHOTOGRAPH, few };
+	return (Choice) { cache_bits, drawing * 5 <= photo * 4 ? DRAWING : TRY_BOTH, few };
 }
 
 static int
@@ -2461,40 +3712,128 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, s->opaque, s->calm, s->count, s->single, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, s->opaque, s->calm, s->count, s->single, s->related, s->few, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (c.way == GRADIENT || c.way == ROW_GRADIENT) {
-		if (c.way == ROW_GRADIENT) {
-			s->single = 1;
-			s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
-		}
-		else
-			survey(s, 0);
+	s->few = c.few;
+	if (c.way == GRADIENT)
+		return write_gradient(v, s, n, c.cache_bits, out);
+	if (c.way == ROW_GRADIENT) {
+		s->single = 1;
+		s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
 		return write_drawing(v, s, n, c.cache_bits, 1, out);
 	}
 	int photo = c.way == PHOTOGRAPH;
 	if (c.way == TRY_BOTH) {
 		if (s->h <= 2 * TRIAL || n <= SMALL)
 			return write_smaller(v, s, n, c.cache_bits, &photo, out);
-		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &photo, out);
+		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c, &photo, out);
 		if (status == 413)
 			return status;
 	}
-	return photo ? write_photo(v, s, n, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
+	return photo ? write_predicted(v, s, n, c.cache_bits, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
 int
 vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 {
 	Photo s;
-	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h))
+	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
 		return 413;
 	const int status = write_chosen(v, &s, (size_t) w * h, choose_way(&s), out);
 	free(s.tiles);
 	return status;
+}
+
+/* ---- Tables of colors ---- */
+
+/* Write the codes for indices, whose symbols have another order in the file,
+ * and fill the table for their items. The result is the number of all bits. */
+static size_t
+write_index_codes(Bits *b, const uint32_t *uses, const uint8_t *symbols, uint64_t *table)
+PROMISE(
+	needs(BITS(b, INDEX_HEAD) && object(uses, sizeof(uint32_t) * COUNTS_ALL) && object(symbols, LITERALS) && object(table, sizeof(uint64_t) * TABLE))
+	writes(*b, whole(b->out), whole(table))
+	gives(WROTE(b, INDEX_HEAD - 8))
+)
+{
+	uint32_t sorted[GREENS] = { 0 }, codes[SYMBOLS] = { 0 };
+	for (int i = 0; i < LITERALS; i++)
+	COUNTS(i, LITERALS, whole(sorted))
+		sorted[symbols[i]] += uses[i];
+	memcpy(sorted + LITERALS, uses + LITERALS, sizeof(uint32_t) * (GREENS - LITERALS));
+	size_t bits = write_token_code(b, sorted, GREENS, codes);
+	for (int i = 0; i < LITERALS; i++)
+	COUNTS(i, LITERALS, whole(table))
+		table[i] = entry(codes[symbols[i]]);
+	fill_entries(codes + LITERALS, GREENS - LITERALS, table + LITERALS);
+	/* Red, blue and alpha are always 0. */
+	put_zeros(b);
+	spill(b);
+	bits += write_distances(b, uses + FARS, table + FARS);
+	return bits + fill_raw(uses, table);
+}
+
+int
+vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, Buffer *out)
+{
+	const size_t start = out->size;
+	Drawing *const d = malloc(sizeof(Drawing));
+	Buffer items = { 0 };
+	int status = 413;
+	if (!d)
+		return 413;
+	compare_pixels(v->tokens, n, w, v->above);
+	compare_pixels(v->tokens, n, 1, v->left);
+	/* There is no cache, and the tokens of all tiles have the same codes. */
+	Segment none[1];
+	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);
+	one_group(d, n);
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, n <= CAREFUL, &items) || !buffer_reserve(out, INDEX_HEAD))
+		goto end;
+	Bits b = { out->data + start, head.bits, head.used };
+	const size_t bits = write_index_codes(&b, d->t.uses, symbols, d->table), size = b.out - (out->data + start);
+	status = 415;
+	if (bits > 8 * most || size + (b.used + bits + 7) / 8 > most)
+		goto end;
+	status = 413;
+	if (!buffer_reserve(out, size + bits / 8 + WRITE_ROOM + 8))
+		goto end;
+	uint8_t *const to = out->data + start + size;
+	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
+	if (!write_items(&t, out->room - start - size, d->table, (const Item *) items.data, items.size / sizeof(Item)))
+		goto end;
+	const size_t complete = t.out - to;
+	to[complete] &= (1 << t.used) - 1;
+	const size_t all = size + complete + (t.used > 0);
+	status = 415;
+	if (all > most)
+		goto end;
+	out->size = start + all;
+	status = 0;
+end:
+	free(items.data);
+	free(d);
+	return status;
+}
+
+/* Does a picture with a table of colors take less space with predictions? */
+int
+vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
+{
+	const size_t reach = VP8L_REACH(stride, w, h);
+	const Look l = look_at(pixels, reach, stride, w, h);
+	if (!l.all || l.fresh * 8 < l.all || l.again * 2 >= l.fresh)
+		return 0;
+	Photo s;
+	if (!photo_new(&s, pixels, reach, stride, w, h, (size_t) w * h))
+		return 0;
+	const size_t photo = photo_bits(&s);
+	free(s.tiles);
+	/* An index takes about eight bits. */
+	return 8 * l.fresh * 1024ull / l.all > photo + photo / 8;
 }

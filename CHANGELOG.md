@@ -25,6 +25,9 @@
   before still is.
 - In lossy animations with transparent pixels, a small change no longer stores
   the whole picture again. Its rectangle is stored without losses instead.
+- Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
+  take 5% less space, screenshots and photos 2%, and gray photos 24%. This takes
+  0.2 to 0.5 ms longer.
 
 ### Faster
 
@@ -36,6 +39,8 @@
   10 to 15 %. Two of 180 public photos take 2 % longer. The results are the same.
 - Photos as lossy WebP files take 4 to 6 % less time on AMD servers, with the
   same results. Reading them needs 52 more bytes for each pixel of width.
+- Larger lossless WebP pictures with few colors: 29% for gray photos, which are
+  also faster, and 8% for drawings.
 
 ## 0.3.0
 
