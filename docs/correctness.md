@@ -388,11 +388,19 @@ it leaves for the next one, following any column from row to row. The check for
 [missing data](../native/proofs/Spec/Vp8ModeAvailability.lean) comes [after
 loading the bits](../native/proofs/Spec/Vp8ModeDecisions.lean) and before
 the decision. The last decision can move the reader past the end of the
-partition. The two proofs use separate versions of the program in Lean and C.
-[A test](../native/test/readers/vp8-modes.mjs) compares them on the same
-frames, including the state after each row. It also compares all five compiled
-tables. [Deliberate mistakes](../native/test/vp8-mode-faults.mjs) in copies of
-the reader have to fail the corresponding checks.
+partition.
+
+The same script translates the program in C, and Lean proves that it does the
+same as the one that the other proofs are about, for [the
+header](../native/proofs/Spec/Vp8SameHeader.lean), [the modes of a
+macroblock](../native/proofs/Spec/Vp8SameModes.lean) and [those of a
+row](../native/proofs/Spec/Vp8SameModeRows.lean). That includes the
+probabilities of the format. How a number is made of its bits, and the order of
+the parts of the header, are written in both languages. [A
+test](../native/test/readers/vp8-modes.mjs) compares these, too: it runs both
+programs on the same frames. [Deliberate
+mistakes](../native/test/vp8-mode-faults.mjs) in copies of the reader have to
+fail the corresponding checks.
 
 What the levels become has [a proof for each step](#arithmetic). CBMC also
 proves that every block is transformed at most once, from its own levels and
