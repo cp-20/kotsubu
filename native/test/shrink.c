@@ -92,7 +92,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
 	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
 	uint32_t *const last = malloc(4 * pixels);
-	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h);
 	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
 	/* The limits for memory in Rules.lean rely on this. */
@@ -134,6 +134,10 @@ check(int w, int h, int out_w, int out_h, int grid)
 		const Rect other = copy_update((const uint8_t *) src, w, r, (uint8_t *) copy);
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
+		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
+		const Rect marked = mark_update((const uint8_t *) src, w, h, r, (uint8_t *) copied, noted);
+		if (memcmp(copied, src, 4 * pixels) || !marks_right(noted, src, last, w, r) || !same_rect(marked, other))
+			fail("%s: wrong marks for a copy", name);
 	}
 	shrink_free(s);
 	free(src);
@@ -142,6 +146,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(last);
 	free(marks);
 	free(all);
+	free(noted);
 	free(canvas);
 	free(before);
 	free(whole);

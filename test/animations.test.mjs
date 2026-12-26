@@ -42,8 +42,29 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
         assert(lossless.every((x, k) => x.equals(exact[k])), `${name}: a lossless screen is wrong`);
         // At a high quality, but not without losses
         compare(await screens((await convert(file, { quality: 89 })).data), exact, w, name);
+        // The same screens in other files, of which only the rectangles say what changes
+        const copy = Buffer.from((await convert(file, { quality: seed % 2 ? 100 : 89, format: seed % 2 ? "webp" : "png" })).data);
+        compare(await screens((await convert(copy, { quality: 89 })).data), exact, w, `${name}, from another format`);
         const width = 1 + some(w), reduced = await screens(file, { width });
+        // Pixels of other files can be partly transparent, so they are reduced in another way.
+        compare(await screens((await convert(copy, { quality: 89, width })).data), await screens(copy, { width }), width, `${name}, from another format, ${width} pixels wide`);
         compare(await screens((await convert(file, { quality: 89, width })).data), reduced, width, `${name}, ${width} pixels wide`);
     }
 });
 for (let i = 0; i < 6; i++) part(1 + 50 * i, 51 + 50 * i);
+
+// Two small changes in opposite corners, once as a GIF file and once as the same frames in others
+test("a lossy animation only codes what changed", async () => {
+    const some = random(7), w = 240, h = 160, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]);
+    const first = Uint8Array.from({ length: w * h }, () => some(64)), frames = [{ x: 0, y: 0, w, h, indices: first, gone: 1, delay: 10 }];
+    for (let k = 0; k < 8; k++) {
+        const indices = Uint8Array.from(frames.at(-1).indices);
+        for (const at of [0, w * h - 4]) indices.fill(k, at, at + 4);
+        frames.push({ x: 0, y: 0, w, h, indices, gone: 1, delay: 10 });
+    }
+    const file = gifOf(w, h, colors, frames), sizes = {};
+    for (const [name, source] of [["gif", file], ["webp", (await convert(file, { quality: 100 })).data], ["png", (await convert(file, { format: "png" })).data]])
+        for (const width of [w, 100]) sizes[`${name} ${width}`] = (await convert(Buffer.from(source), { quality: 80, width })).data.length;
+    for (const width of [w, 100]) for (const name of ["webp", "png"])
+        assert(sizes[`${name} ${width}`] < 1.2 * sizes[`gif ${width}`], JSON.stringify(sizes));
+});
