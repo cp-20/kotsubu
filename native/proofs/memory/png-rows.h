@@ -1,28 +1,10 @@
 /* Checks on the calls made by png-reader.c. The macros take their actual
  * arguments once and pass the checked values to the original function.
- * PngStream and PngWindow describe the cursor. PngRing and PngRepeat
+ * png-says.h has the steps of the reader. PngRing and PngRepeat in Spec/
  * describe the lifetime of a slot. PngPut and PngStore give its eventual
- * place. The fields below have the order of Spec/PngPixels.lean. */
+ * place. */
 #pragma once
 #include "png-progress.h"
-
-typedef struct {
-	unsigned row, column, down, right;
-} PngPass;
-
-static PngPass
-png_pass(int number)
-{
-	switch (number) {
-	case 0: return (PngPass) { 0, 0, 8, 8 };
-	case 1: return (PngPass) { 0, 4, 8, 8 };
-	case 2: return (PngPass) { 4, 0, 8, 4 };
-	case 3: return (PngPass) { 0, 2, 4, 4 };
-	case 4: return (PngPass) { 2, 0, 4, 2 };
-	case 5: return (PngPass) { 0, 1, 2, 2 };
-	default: return (PngPass) { 1, 0, 2, 1 };
-	}
-}
 
 /* The first and last passes need not both have pixels. */
 #define PNG_COUNT(total, first, step) (((total) + (step) - 1 - (first)) / (step))
@@ -31,7 +13,7 @@ png_pass(int number)
 #define PNG_PASS_FITS(r, p, w_, h_) ((w_) == PNG_ACROSS(r, p) && (h_) == PNG_DOWN(r, p))
 #define PNG_BEGIN(reader, width, height) do { \
 	PngReader *const r_ = (reader); \
-	const PngPass p_ = png_pass(r->pass); \
+	const PngPass p_ = png_says_pass(r->pass); \
 	const int w_ = (width), h_ = (height); \
 	__CPROVER_assert(r_ == r && PNG_PASS_FITS(r, p_, w_, h_), "the new pass has the right width and height"); \
 	begin_rows(r_, w_, h_); \
@@ -40,10 +22,9 @@ png_pass(int number)
 
 /* The two lines of samples use the current stride. It can change between
  * passes, so the reader clears the line at its new address. */
-anything(png_byte);
 #define PNG_LINE(r, n) ((r)->lines + ((n) % 2) * ((r)->stride + SLACK))
-#define PNG_CLEAR(r) (!(r)->lines || whichever(png_byte, (int) (r)->stride - 1, PNG_LINE(r, (r)->newest)[png_byte] == 0))
-#define PNG_SAME(a, b, n) whichever(png_byte, (int) (n), (a)[png_byte] == (b)[png_byte])
+#define PNG_CLEAR(r) (!(r)->lines || whichever(any_png_place, (int) (r)->stride - 1, PNG_LINE(r, (r)->newest)[any_png_place] == 0))
+#define PNG_SAME(a, b, n) whichever(any_png_place, (int) (n), (a)[any_png_place] == (b)[any_png_place])
 #define PNG_REPEAT(r, p) ((r)->y && (r)->depth != 16 && (r)->again < PNG_AGAIN && \
 	((p)[0] == 2 ? PNG_SAME((p) + 1, (r)->zeros, (r)->stride - 1) : \
 	(p)[0] <= 1 && (r)->row >= (r)->stride && PNG_SAME(p, (p) - (r)->stride, (r)->stride)))
@@ -140,13 +121,7 @@ anything(png_byte);
 /* Arguments at the boundary of the row proofs. The value of each actual
  * argument is checked once and then passed on. The filter and payload
  * come from the same position as in Places.emit, once or twice. */
-static unsigned
-png_next_slot(const PngReader *r)
-{
-	if (r->waiting)
-		return r->newest + 1;
-	return r->direct ? (r->newest == 0) : 1 - r->newest % 2;
-}
+#define png_next_slot(r) png_says_slot((r)->said, (r)->direct)
 
 #define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
 #define PNG_OFFSET(r, n) PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last)
@@ -269,13 +244,6 @@ typedef struct {
 	made.keyed++; \
 } while (0)
 
-/* Count bytes and slots from the calls that actually ran. A copy
- * consumes a filter and payload but takes no new slot. A pair consumes
- * two of each, and cannot wrap around in the ring. */
-typedef struct {
-	unsigned y, row, left, newest, waiting, again;
-} PngPosition;
-
 /* The last kernel whose destination includes png_held. At the end
  * of a batch any change is accounted for by one of the new slots.
  * When this is our pixel component we also have its exact value,
@@ -306,44 +274,34 @@ typedef struct {
 	batch->value = (component); \
 } while (0)
 
-#define PNG_HERE(r, p) ((p).y == (r)->y && (p).row == (r)->row && (p).left == (r)->left && \
-	(p).newest == (r)->newest && (p).waiting == (r)->waiting && (p).again == (r)->again)
-/* Move.row in Spec/PngStream.lean takes the bytes of the next rows out
- * of the stream. They are exactly those which the decoder looks at. */
-#define PNG_CHUNK_IS(r, n) (r->used == r->gone + r->row && \
-	((uint32_t) png_sought - r->used >= (n) || r->window[r->row + ((uint32_t) png_sought - r->used)] == r->value))
-#define PNG_CONSUME(n) do { \
-	__CPROVER_assert(PNG_CHUNK_IS(r, (n) == 2 ? 2 * r->stride : r->stride), "a filter and a payload for each row, from where the last one ended"); \
-	r->used += (n) * r->stride; \
-	expected.row += (n) * r->stride; \
-	expected.left -= (n) * r->stride; \
-	expected.y += (n); \
-} while (0)
+/* A row consists of the bytes behind those of the last one, and the window has them. */
+#define PNG_READS(r) __CPROVER_assert(png_says_holds(r->said, r->window, r->value), "the next bytes of the stream")
+/* A copy consumes a filter and payload but takes no new slot. A pair consumes
+ * two of each, and cannot wrap around in the ring. */
 #define PNG_REPEATS(reader) ({ \
 	const PngReader *const r_ = (reader); \
-	__CPROVER_assert(r_ == r && PNG_HERE(r, expected), "compare the next row"); \
+	__CPROVER_assert(r_ == r && PNG_SAYS(r), "compare the next row"); \
 	const int same_ = repeats(r_); \
 	if (same_) { \
 		__CPROVER_assert(r->ring && !r->interlaced && r->y, "copies only in a plain ring after its first row"); \
-		expected.again++; \
-		PNG_CONSUME(1); \
+		__CPROVER_assert(png_says_may_copy(r->said, r->ring) && png_says_same(r->said, r->window), "this row is the same"); \
+		PNG_READS(r); \
+		r->said = png_says_copy(r->said); \
 	} \
 	same_; \
 })
 #define PNG_DECODE(reader) ({ \
 	const PngReader *const r_ = (reader); \
-	__CPROVER_assert(r_ == r && PNG_HERE(r, expected) && !r->again, "no new slot after a pending copy"); \
+	__CPROVER_assert(r_ == r && PNG_SAYS(r) && !r->again, "no new slot after a pending copy"); \
 	PngRestored record_ = { 0 }; \
 	const int n_ = decode_rows(r_, &record_); \
-	__CPROVER_assert((n_ == 1 || (n_ == 2 && r->direct)) && \
-		(!r->ring || !r->waiting || r->newest + n_ < 8), "room for the whole batch"); \
+	__CPROVER_assert(png_says_may_decode(r->said, n_, r->direct, r->ring), "the bytes and the room for the whole batch"); \
 	if (n_ == 2 && PNG_TOUCHES(r, record_.slot + 1)) \
 		PNG_REMEMBER(record_.slot + 1, record_.second); \
 	else if (PNG_TOUCHES(r, record_.slot)) \
 		PNG_REMEMBER(record_.slot, record_.first); \
-	expected.newest = png_next_slot(r) + n_ - 1; \
-	expected.waiting += n_; \
-	PNG_CONSUME(n_); \
+	PNG_READS(r); \
+	r->said = png_says_decode(r->said, n_, r->direct); \
 	n_; \
 })
 
@@ -386,9 +344,11 @@ typedef struct {
 	offered = 1; \
 	const size_t had_ = r->out; \
 	const int result_ = zlib_read(z_, in_, n_, win_, pos_, end_); \
-	/* These are the next bytes of the stream, Move.receive. The promise of zlib_read says that the others stay. */ \
+	/* These are the next bytes of the stream. The promise of zlib_read says that the others stay. */ \
 	if (PNG_SOUGHT(r) >= had_ && PNG_SOUGHT(r) < r->out) \
 		r->value = r->window[PNG_SOUGHT(r)]; \
+	__CPROVER_assert(png_says_may_receive(r->said, r->out - had_), "no more than the rows need, and a few bytes"); \
+	r->said = png_says_receive(r->said, r->out - had_); \
 	result_; \
 })
 
