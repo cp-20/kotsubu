@@ -1,0 +1,270 @@
+/* Shared scanline decoder / encoder interface. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "contracts.h"
+#include "exif.h"
+#include "geometry.h"
+#include "lines.h"
+#include "output.h"
+#include "profile.h"
+#include "resize.h"
+
+typedef struct {
+	uint8_t *src;                /* the file, which belongs to the picture */
+	size_t len;
+	int type;                    /* its first byte, or 0 for pixels */
+	int lossless;
+	int animated;
+	int bound_w, bound_h;
+	int source_w, source_h, frames;
+	int transpose, target, general;
+	uint32_t again;              /* how many groups of codes in a WebP file were read again */
+	/* After a lack of memory: use the ways for which Claims.lean promises
+	 * that there is enough. They are slower, or lead to larger files. */
+	int careful;
+	size_t budget;
+	int resized;
+	int width;
+	int height;
+	unsigned pad_x;
+	unsigned pad_y;
+	enum Kernel kernel;
+	uint8_t *frame;
+	/* Instead of the frame: brightness, then both colors. Each plane has complete
+	 * blocks of 16 × 16 pixels, as vp8_add_planes() and jpeg_write_planes() take
+	 * them. Colors have half the size, except for JPEG files of high quality. */
+	uint8_t *planes;
+	int whole_colors;
+	uint8_t *scratch;
+	Filter *filter;
+	Profile profile;
+} Image;
+
+/* In promises: the sides of the result, and the memory for it. The planes consist
+ * of complete macroblocks. */
+#define SIDES(img) ((img)->width >= 1 && (img)->width <= MOST_SAMPLES && (img)->height >= 1 && (img)->height <= MOST_SAMPLES)
+#define FRAME(img) (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && object((img)->frame, 4 * RESULT_PIXELS(img)))
+#define RESULT_PIXELS(img) PRODUCT((img)->width, (img)->height)
+#define PLANES(img) (SIDES(img) && PLANES_BYTES(img) >= 1 && PLANES_BYTES(img) <= 3 << 26 && object((img)->planes, PLANES_BYTES(img)))
+#define PLANES_BYTES(img) (PRODUCT(((img)->height + 15) & ~15, ((img)->width + 15) & ~15) / 2 * ((img)->whole_colors ? 6 : 3))
+static inline uint32_t
+planes_bytes(const Image *img)
+PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned == PLANES_BYTES(img) && returned >= 1 && returned <= 3 << 26))
+{
+	return product((img->height + 15) & ~15, (img->width + 15) & ~15) / 2 * (img->whole_colors ? 6 : 3);
+}
+
+/* In promises: a filter whose result is this picture */
+#define FILTER_OF(img) (FILTER((img)->filter) && PRODUCT((img)->filter->out_w, (img)->filter->out_h) == RESULT_PIXELS(img))
+#define FILTER_SIDES_OF(img) (RESULT_W((img)->filter) == (img)->width && RESULT_H((img)->filter) == (img)->height)
+#define ANY_FILTER(f) ((f) == NULL || (object(f, sizeof(Filter)) && FILTER_OWNED(f)))
+
+/* In promises: every block that a picture can have at any time, except for its profile. None
+ * of them has to be there. */
+#define SOURCE_BLOCKS(img) (ANY_BLOCK((img)->src) && ANY_BLOCK((img)->scratch) && ANY_FILTER((img)->filter))
+#define RESULT_BLOCKS(img) (ANY_BLOCK((img)->frame) && ANY_BLOCK((img)->planes))
+/* What becomes a file: the frame, or the planes instead of it */
+#define RESULT(img) ((img)->planes == NULL ? FRAME(img) : PLANES(img) && (img)->frame == NULL)
+#define ANY_RESULT(img) ((img)->planes != NULL ? PLANES(img) && (img)->frame == NULL : (img)->frame == NULL || FRAME(img))
+/* Nobody has read the file yet. */
+#define RESULT_NONE(img) (missing((img)->frame) && missing((img)->filter) && missing((img)->planes) && missing((img)->scratch))
+/* In gives(): a writer can have freed it, or replaced planes by a frame. */
+#define RESULT_USED(img) (used_up((img)->planes) && (before((img)->frame) == NULL ? ANY_BLOCK((img)->frame) : used_up((img)->frame)))
+
+/* How to write a result. prepare_encoding() can choose the lossless way as well
+ * if that is likely to take fewer bytes. */
+typedef struct {
+	int quality;                 /* 1 to 100 */
+	int lossless;                /* only for WebP: exactly the same pixels */
+} Settings;
+
+/* Check the size of the source, and choose that of the result. */
+int dimensions_limit(Image *img, int w, int h, int pixels)
+PROMISE(
+	needs(object(img, sizeof(Image)))
+	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
+	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
+	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
+);
+int dimensions(Image *img, int w, int h)
+PROMISE(
+	needs(object(img, sizeof(Image)))
+	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
+	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
+	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
+	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
+);
+/* The pixels up to the last one of a picture whose rows are so many bytes apart */
+unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
+PROMISE(
+	needs(w >= 0 && w <= 1 << 26 && h >= 1 && h <= MOST_SAMPLES && stride >= 0 && stride <= 1 << 15)
+	needs(PRODUCT(h - 1, stride) <= 1 << 28 && object(bgra, PRODUCT(h - 1, stride) + 4 * w))
+	writes()
+);
+/* The places which has_runs() compares with the pixel behind them */
+enum { RUN_PLACES = 256 };
+static inline size_t
+run_place(size_t count, unsigned i)
+{
+	/* A fixed stride samples just the row boundaries on 256x256 icons.
+	 * Jitter within each of 256 strata using a permutation of [0, 255]. */
+	const size_t span = (count - 1) >> 8, rest = (count - 1) & 255;
+	/* (count - 1) * i >> 8, but these products fit for all pictures. */
+	return span * i + (rest * i >> 8) + (span * ((i * 159 + 73) & 255) >> 8);
+}
+int palette_art(const uint8_t *bgra, size_t pixels)
+PROMISE(needs(pixels <= 1 << 26 && object(bgra, 4 * pixels)) writes());
+int has_runs(const uint8_t *pixels, size_t count, unsigned percent)
+PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
+/* Get the frame, and a filter if a picture with w x h pixels has to be reduced
+ * or turned. */
+int prepare(Image *img, int w, int h, int orientation, int alpha)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	writes(img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
+	gives(returned ? img->frame == NULL && ANY_FILTER(img->filter) :
+		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
+	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
+	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
+);
+/* Allocate the frame for the result. Its content is undefined for a still. */
+int new_frame(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img))
+	writes(pointer(img->frame), heap)
+	gives(returned ? img->frame == NULL : FRAME(img))
+);
+/* The frame, or the planes instead of it */
+void free_frame(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && RESULT_BLOCKS(img))
+	writes(pointer(img->frame), pointer(img->planes), heap)
+	frees(img->frame, img->planes)
+	gives(gone(before(img->frame)) && gone(before(img->planes)) && missing(img->frame) && missing(img->planes))
+);
+/* Everything else, once that is complete */
+void free_source(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SOURCE_BLOCKS(img))
+	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), heap)
+	frees(img->src, img->scratch; FILTER_MEMORY(img->filter))
+	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
+);
+int prepare_planes(Image *img, int orientation)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img))
+	writes(img->width, img->height, pointer(img->planes), heap)
+	gives(img->width == (orientation >= 5 ? before(img->height) : before(img->width)))
+	gives(img->height == (orientation >= 5 ? before(img->width) : before(img->height)))
+	gives(returned ? img->planes == NULL : PLANES(img))
+);
+/* Make the frame from the pixels in img->scratch. If nothing has to change,
+ * they become the frame. */
+int from_pixels(Image *img, int w, int h, int orientation, int alpha)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	needs(PRODUCT(w, h) <= 1 << 26 && object(img->scratch, 4 * PRODUCT(w, h)))
+	writes(img->width, img->height, img->kernel, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	gives(orientation == 1 && w == before(img->width) && h == before(img->height) ?
+		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
+		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
+);
+/* The palette for the planes of a GIF file, for the proofs of gif.c */
+#ifndef PALETTE_VARIABLES
+#define PALETTE_VARIABLES
+#endif
+/* In promises: a file which nobody has read yet, and what reading it changes */
+#define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 28 && object((img)->src, (img)->len)) \
+	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
+#define READS_FILE(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->kernel, \
+	pointer((img)->frame), pointer((img)->filter), pointer((img)->scratch)
+/* Write a WebP file. The frame or the planes are free then, unless it fails. */
+int encode_webp(const Settings *config, Image *img, Output *out)
+PROMISE(
+	needs(object(config, sizeof(Settings)) && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(RESULT(img))
+	writes(pointer(img->frame), pointer(img->planes), *out, heap)
+	frees(img->frame, img->planes)
+	gives(RESULT_USED(img))
+);
+/* Without a frame, the lossy encoder stays. */
+void prepare_encoding(const Image *img, Settings *config)
+PROMISE(
+	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && (img->frame == NULL || FRAME(img)))
+	writes(*config)
+);
+/* Convert an animation, or read the only frame like a still picture. */
+int convert_gif(Image *img, const Settings *config, Output *out)
+PROMISE(
+	NEW_FILE(img)
+	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
+	writes(READS_FILE(img), img->frames, img->animated, *out, heap PALETTE_VARIABLES)
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+	gives(returned || img->animated ? ANY_BLOCK(img->frame) : FRAME(img))
+);
+/* Read a GIF file like a still picture, even if there are more frames. */
+int read_first_frame(Image *img)
+PROMISE(
+	NEW_FILE(img)
+	writes(READS_FILE(img), heap PALETTE_VARIABLES)
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
+);
+/* What codec.c writes. Its status can also be 204, if the original is already at least as
+ * small, and 409 for an animation which needs a different writer. */
+enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
+/* In promises: what reading a whole picture changes, and what it has then. There is a frame, or
+ * planes instead of it. After a failure, there can be any part of them. For some readers, all
+ * numbers about the size are one thing. */
+#define STILL_CHANGES(img) READS_FILE(img), bytes(&(img)->resized, offsetof(Image, kernel) - offsetof(Image, resized)), \
+	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
+#define STILL_READ(img) \
+	gives(ANY_FILTER((img)->filter)) \
+	gives(returned ? ANY_BLOCK((img)->planes) : (img)->planes == NULL || PLANES(img)) \
+	gives(returned ? ANY_BLOCK((img)->frame) : (img)->planes != NULL ? missing((img)->frame) : FRAME(img)) \
+	gives(PROFILE_THEN((img)->profile))
+#define READS_STILL(img) \
+	NEW_FILE(img) \
+	needs((img)->planes == NULL && ((img)->target != WEBP_OUT || !(img)->whole_colors)) \
+	needs(PROFILE((img)->profile)) \
+	writes(STILL_CHANGES(img), heap) \
+	STILL_READ(img) \
+	gives(ANY_BLOCK((img)->scratch))
+/* Read a file of any other kind. 416 means that it is an animation. */
+int decode_still(Image *img) PROMISE(READS_STILL(img));
+int decode_tiff(Image *img) PROMISE(READS_STILL(img));
+/* The same for a JPEG file */
+int read_jpeg(Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && object(img->src, img->len) && RESULT_NONE(img))
+	needs(PROFILE(img->profile))
+	writes(STILL_CHANGES(img), heap)
+	STILL_READ(img)
+	gives(missing(img->scratch))
+);
+/* and for a PNG file, which never becomes planes */
+int read_png(Image *img)
+PROMISE(
+	NEW_FILE(img)
+	needs(PROFILE(img->profile))
+	writes(READS_FILE(img), img->transpose, img->profile, heap)
+	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
+	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
+);
+/* Insert a profile into a WebP file. */
+int add_rgb_profile(const Profile *profile, int w, int h, Output *file)
+PROMISE(
+	needs(object(profile, sizeof(Profile)) && profile->size > 0 && PROFILE(*profile) && object(file, sizeof(Output)))
+	writes(*file, heap)
+);
+/* Keep a copy of the profile, if it is of use and there is none yet. */
+int save_profile(Image *img, const uint8_t *profile, size_t length)
+PROMISE(
+	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
+	writes(img->profile, heap)
+	gives(PROFILE_THEN(img->profile))
+);

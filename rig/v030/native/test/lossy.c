@@ -1,0 +1,654 @@
+/* vp8/encoder.c against the decoder of libwebp. Each block is predicted from
+ * the ones before it, so any difference between both goes on to the lowest row.
+ * There, the pixels have to be the same. The others have to be near the source
+ * with fine quantizers. */
+#include <webp/decode.h>
+#include "../vp8/encoder.c"
+#include "check.h"
+
+enum Kind { FLAT, AREAS, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, KINDS };
+
+typedef struct {
+	int w, h, planar, opaque;
+	uint8_t *pixels, *alpha, *planes;
+	Above *lowest;                 /* what the encoder would predict a next row from */
+} Source;
+
+static Error errors[2][2];         /* brightness and colors, with fine quantizers and all others */
+static long pictures;
+
+static uint8_t
+value_at(enum Kind kind, int x, int y, int channel, unsigned base)
+{
+	switch (kind) {
+	case FLAT: return base >> 8 * channel;
+	/* Some macroblocks in there are the same as those above or to the left. */
+	case AREAS: return (base >> 5 * (x >> 6 & 3) & 31) * (2 * (y >> 5) + channel + 3) * 11;
+	case SMOOTH: return 128 + 100 * sin((x + (channel + 1) * 0.3 * y) * (1 + (base & 7)) / 40 + channel);
+	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
+	case BLACK_AND_WHITE: return 255 * some(2);
+	default: return some(256);
+	}
+}
+
+static Source
+draw(void)
+{
+	Source p = { .planar = some(2), .opaque = some(2) };
+	const enum Kind kind = some(KINDS);
+	const unsigned base = some(1 << 24);
+	/* Enough rows for several runs, or enough columns for a full block of memory */
+	const int shape = some(20);
+	p.w = 1 + some(shape < 2 ? 700 : 80);
+	p.h = 1 + some(shape == 2 ? 400 : 80);
+	if (some(2))
+		p.h = (p.h + 15) & ~15;
+	const int stride = vp8_stride(p.w), rows = vp8_rows(p.h);
+	if (p.planar) {
+		p.planes = malloc((size_t) stride * rows * 3 / 2);
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < stride; x++)
+				p.planes[y * stride + x] = 16 + value_at(kind, x, y, 0, base) * 219 / 255;
+		for (int i = 0; i < 2; i++)
+			for (int y = 0; y < rows / 2; y++)
+				for (int x = 0; x < stride / 2; x++)
+					p.planes[(stride * rows) + (i * rows / 2 + y) * stride / 2 + x] = 16 + value_at(kind, x, y, 1 + i, base) * 224 / 255;
+		return p;
+	}
+	p.pixels = malloc(4 * (size_t) p.w * p.h);
+	p.alpha = malloc((size_t) p.w * p.h);
+	for (int i = 0; i < p.w * p.h; i++) {
+		for (int c = 0; c < 3; c++)
+			p.pixels[4 * i + c] = value_at(kind, i % p.w, i / p.w, c, base);
+		p.alpha[i] = p.pixels[4 * i + 3] = p.opaque || i / p.w / 9 % 3 ? 255 : some(3) ? 0 : some(256);
+	}
+	return p;
+}
+
+static void
+drop(Source *p)
+{
+	free(p->pixels);
+	free(p->alpha);
+	free(p->planes);
+	free(p->lowest);
+}
+
+/* How much a pixel counts for the color that it shares with others. Nobody sees
+ * one that is zero. */
+static int
+share_of(int alpha)
+{
+	return (alpha + 7) / 8;
+}
+
+/* The mean of up to four pixels, which share a color, or a negative number if
+ * none of them is visible */
+static double
+color_of(const Source *p, int x, int y, const double factor[3])
+{
+	double sum = 0;
+	int all = 0;
+	for (int v = 0; v < 2; v++)
+		for (int u = 0; u < 2; u++) {
+			const int at = smaller(2 * y + v, p->h - 1) * p->w + smaller(2 * x + u, p->w - 1);
+			const int share = p->opaque ? 32 : share_of(p->alpha[at]);
+			for (int c = 0; c < 3; c++)
+				sum += share * p->pixels[4 * at + c] * factor[c];
+			all += share;
+		}
+	return all ? 128 + sum / all : -1;
+}
+
+static void
+compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine)
+{
+	uint8_t *const file = calloc(1, size + 21);
+	memcpy(file, "RIFF\0\0\0\0WEBPVP8 ", 16);
+	const uint32_t whole = 12 + size + (size & 1), part = size;
+	memcpy(file + 4, &whole, 4);
+	memcpy(file + 16, &part, 4);
+	memcpy(file + 20, payload, size);
+	WebPDecoderConfig c;
+	WebPInitDecoderConfig(&c);
+	c.options.bypass_filtering = 1;    /* so that these are the pixels which predict others */
+	c.output.colorspace = MODE_YUV;
+	pictures++;
+	if (WebPDecode(file, whole + 8, &c) != VP8_STATUS_OK || c.output.width != p->w || c.output.height != p->h) {
+		fail("%s: not decodable", name);
+		free(file);
+		return;
+	}
+	/* Blue, green and red */
+	static const double luma[3] = { 25.064 / 256, 129.057 / 256, 65.738 / 256 };
+	static const double colors[2][3] = { { 112.439 / 256, -74.494 / 256, -37.945 / 256 }, { -18.285 / 256, -94.154 / 256, 112.439 / 256 } };
+	const WebPYUVABuffer *const got = &c.output.u.YUVA;
+	const int stride = vp8_stride(p->w), rows = vp8_rows(p->h);
+	double most = 0;
+	for (int y = 0; y < p->h; y++)
+		for (int x = 0; x < p->w; x++) {
+			if (!p->planar && !p->opaque && !p->alpha[y * p->w + x])
+				continue;
+			double want = 16;
+			if (p->planar)
+				want = p->planes[y * stride + x];
+			else
+				for (int c = 0; c < 3; c++)
+					want += p->pixels[4 * (y * p->w + x) + c] * luma[c];
+			most = fmax(most, add_error(&errors[0][!fine], got->y[y * got->y_stride + x] - want));
+		}
+	for (int i = 0; i < 2; i++)
+		for (int y = 0; y < (p->h + 1) / 2; y++)
+			for (int x = 0; x < (p->w + 1) / 2; x++) {
+				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] : color_of(p, x, y, colors[i]);
+				if (want < 0)
+					continue;
+				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
+			}
+	if (fine && most > 9)
+		fail("%s: a sample is wrong by %.1f", name, most);
+	if (p->h % 16 == 0) {
+		const int half = (p->w + 1) / 2, last = p->h / 2 - 1;
+		if (memcmp(got->y + (p->h - 1) * got->y_stride, p->lowest->y, p->w) || memcmp(got->u + last * got->u_stride, p->lowest->u, half) ||
+			memcmp(got->v + last * got->v_stride, p->lowest->v, half))
+			fail("%s: the encoder predicts from other pixels", name);
+	}
+	WebPFreeDecBuffer(&c.output);
+	free(file);
+}
+
+static uint8_t *
+copy_plane(const uint8_t *p, int stride, int w, int h, int distance)
+{
+	uint8_t *const out = malloc((size_t) distance * (h - 1) + w);
+	for (int y = 0; y < h; y++)
+		memcpy(out + (size_t) y * distance, p + (size_t) y * stride, w);
+	return out;
+}
+
+/* Nothing is there behind the last column and row of these planes. */
+static int
+add_exact_planes(Vp8 *v, const Source *p)
+{
+	const int from = vp8_stride(p->w), stride = from + 16 * some(3), w = (p->w + 1) / 2, h = (p->h + 1) / 2;
+	const uint8_t *const colors = p->planes + from * vp8_rows(p->h);
+	uint8_t *const y = copy_plane(p->planes, from, p->w, p->h, stride), *const a = copy_plane(colors, from / 2, w, h, stride / 2);
+	uint8_t *const b = copy_plane(colors + from * vp8_rows(p->h) / 4, from / 2, w, h, stride / 2);
+	const int added = vp8_add_visible_planes(v, &(Vp8Planes) { y, a, b, stride }, p->w, p->h, NULL);
+	free(y);
+	free(a);
+	free(b);
+	return added;
+}
+
+static int
+add(Vp8 *v, const Source *p)
+{
+	/* Nothing may depend on what is behind the rows. */
+	const int stride = p->w + some(9);
+	if (p->planar && some(2))
+		return vp8_add_planes(v, p->planes, p->w, p->h);
+	if (p->planar)
+		return add_exact_planes(v, p);
+	uint8_t *const pixels = malloc(4 * ((size_t) stride * (p->h - 1) + p->w));
+	for (int y = 0; y < p->h; y++)
+		memcpy(pixels + 4 * (size_t) y * stride, p->pixels + 4 * (size_t) y * p->w, 4 * p->w);
+	const int added = vp8_add(v, pixels, 4 * stride, p->w, p->h, p->opaque ? NULL : p->alpha, 0);
+	free(pixels);
+	return added;
+}
+
+/* Many macroblocks have 16 modes, also some without any levels. But next to a few
+ * modes, these cost too much. */
+static void
+change_choices(Settings *s)
+{
+	s->penalty = -(1 << 16);
+	for (int above = 0; above < SUBMODES; above++)
+		for (int left = 0; left < SUBMODES; left++)
+			if (!some(8))
+				for (int mode = 0; mode < SUBMODES; mode++)
+					s->submode_score[above][left][mode] = 1 << 24 | mode;
+}
+
+/* Pictures of the same queue share their probabilities, and nothing else. */
+static void
+check(int round)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, some(101));
+	const int fine = some(4);
+	if (fine)
+		t.step = some(6);
+	t.parts = some(3) ? 0 : 1 << some(4);
+	/* Large pictures are coded in several runs. */
+	if (some(2))
+		t.symbols = 3000;
+	Vp8 *const v = vp8_new(&t);
+	if (!some(4))
+		change_choices(&v->settings);
+	const int count = 1 + some(some(4) ? 3 : VP8_QUEUE);
+	for (int again = 0; again < 2; again++) {
+		Source list[VP8_QUEUE];
+		for (int i = 0; i < count; i++) {
+			list[i] = draw();
+			if (!add(v, &list[i]))
+				fail("round %d: out of memory", round);
+			list[i].lowest = malloc(sizeof(Above));
+			*list[i].lowest = v->above;
+		}
+		if (vp8_count(v) != count || !vp8_flush(v))
+			fail("round %d: cannot code %d pictures", round, count);
+		for (int i = 0; i < count; i++) {
+			const size_t size = vp8_size(v, i);
+			uint8_t *const payload = malloc(size);
+			Output out = { 0 };
+			vp8_write(v, i, &out);
+			uint8_t *to = payload;
+			for (const Piece *p = out.first; p; to += p->size, p = p->next)
+				memcpy(to, p->data, p->size);
+			output_clear(&out);
+			char name[100];
+			snprintf(name, sizeof(name), "round %d, picture %d of %d, %dx%d%s, step %d", round, i, count, list[i].w, list[i].h,
+				list[i].planar ? ", planes" : list[i].opaque ? "" : ", alpha", t.step);
+			compare(name, &list[i], payload, size, fine);
+			free(payload);
+			drop(&list[i]);
+		}
+	}
+	vp8_free(v);
+}
+
+/* Brightness and both colors of a macroblock with a single color are the nearest
+ * numbers to the exact ones, but for a tiny part of a level. */
+static void
+check_colors(void)
+{
+	static const double exact[3][4] = {        /* for blue, green and red */
+		{ 0.114 * 219 / 255, 0.587 * 219 / 255, 0.299 * 219 / 255, 16 },
+		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255, 128 },
+		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255, 128 },
+	};
+	Error error[3] = { 0 };
+	Blocks b;
+	for (int i = 0; i < 52 * 52 * 52; i++) {
+		uint8_t pixels[1024];
+		const int color[3] = { i % 52 * 5, i / 52 % 52 * 5, i / 52 / 52 * 5 };
+		for (int k = 0; k < 1024; k++)
+			pixels[k] = k % 4 == 3 ? 255 : color[k % 4];
+		import_pixels(&b, pixels, 64);
+		uint8_t got[3];
+		memcpy(got, (uint8_t *) b.luma + some(256), 1);
+		for (int c = 0; c < 2; c++)
+			memcpy(got + 1 + c, (uint8_t *) (b.chroma + 4 * c) + some(64), 1);
+		for (int c = 0; c < 3; c++) {
+			double want = exact[c][3];
+			for (int k = 0; k < 3; k++)
+				want += color[k] * exact[c][k];
+			if (add_error(&error[c], got[c] - want) > 0.51)
+				fail("channel %d of the color %d %d %d is %d instead of %.3f", c, color[2], color[1], color[0], got[c], want);
+		}
+	}
+	printf("lossy: errors of single colors up to %.3f, %.3f and %.3f\n", error[0].most, error[1].most, error[2].most);
+}
+
+/* Samples that nobody sees have the mean of those in the same quarter that somebody
+ * sees, or of all if there are none. There are size x size samples. */
+static void
+check_hidden(const uint8_t *samples, const uint8_t *is_hidden, int size)
+{
+	int sums[5] = { 0 }, numbers[5] = { 0 };
+	for (int i = 0; i < size * size; i++)
+		if (!is_hidden[i])
+			for (int k = 0; k < 2; k++) {
+				const int part = k ? 4 : i / size / (size / 2) * 2 + i % size / (size / 2);
+				sums[part] += samples[i];
+				numbers[part]++;
+			}
+	for (int i = 0; i < size * size; i++) {
+		const int quarter = i / size / (size / 2) * 2 + i % size / (size / 2), part = numbers[quarter] ? quarter : 4;
+		const int mean = (2 * sums[part] + numbers[part]) / (2 * numbers[part]);
+		if (is_hidden[i] && samples[i] != mean)
+			fail("a hidden sample is %d instead of the mean %d", samples[i], mean);
+	}
+}
+
+/* All means of up to 256 samples */
+static void
+check_means(void)
+{
+	for (int number = 1; number <= 256; number++)
+		for (int sum = 0; sum <= 255 * number; sum++) {
+			const int mean = wasm_i32x4_extract_lane(quarter_means(wasm_i32x4_splat(sum), wasm_i32x4_splat(number)), 0);
+			if (mean != (2 * sum + number) / (2 * number))
+				fail("the mean of %d samples with a sum of %d is not %d", number, sum, mean);
+		}
+}
+
+/* The same for macroblocks with transparent parts. Wherever four pixels are
+ * opaque, their color has to be the same as in an opaque macroblock. */
+static void
+check_shares(int count)
+{
+	static const double luma[4] = { 0.114 * 219 / 255, 0.587 * 219 / 255, 0.299 * 219 / 255, 16 };
+	static const double color[2][3] = {        /* for blue, green and red */
+		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255 },
+		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255 },
+	};
+	Error error[2] = { 0 };
+	for (int round = 0; round < count; round++) {
+		uint8_t alpha[256];
+		uint32_t all[256];
+		const int kind = some(4), mask = kind == 3 ? 7 : 255, base = some(1 << 24), flat = some(3) ? 0 : 1;
+		for (int i = 0; i < 256; i++) {
+			alpha[i] = some(1 + kind) == 0 ? some(3) ? 255 : 0 : some(256) & mask;
+			if (kind == 0 && i % 16 / 8 + i / 128 * 2 == round % 4)
+				alpha[i] = 0;
+			all[i] = (uint32_t) alpha[i] << 24 | (flat ? base : some(1 << 24));
+		}
+		alpha[some(256)] |= 1;
+		for (int i = 0; i < 256; i++)
+			all[i] = (all[i] & 0xffffff) | (uint32_t) alpha[i] << 24;
+		Blocks b, plain;
+		import_clear(&b, (const uint8_t *) all, 64, &(Strip) { .bgra = (const uint8_t *) all, .alpha = alpha, .stride = 64,
+			.width = 16, .height = 16 }, 0, 0);
+		uint32_t opaque[256];
+		for (int i = 0; i < 256; i++)
+			opaque[i] = all[i] | 0xff000000;
+		import_pixels(&plain, (const uint8_t *) opaque, 64);
+		uint8_t samples[256], is_hidden[256];
+		for (int y = 0; y < 16; y++)
+			for (int x = 0; x < 16; x++) {
+				const uint8_t *const p = (const uint8_t *) (all + 16 * y + x);
+				const int at = 16 * (y / 4 * 4 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.luma)[at];
+				samples[16 * y + x] = got;
+				is_hidden[16 * y + x] = !p[3];
+				if (got < 16 || got > 235)
+					fail("brightness of %d", got);
+				if (((uint16_t *) b.wide_luma)[at] != got)
+					fail("a sample is %d, and also %d", got, ((uint16_t *) b.wide_luma)[at]);
+				if (p[3] && got != ((uint8_t *) plain.luma)[at])
+					fail("a transparent pixel has a brightness of %d instead of %d", got, ((uint8_t *) plain.luma)[at]);
+				if (p[3] && add_error(&error[0], got - luma[3] - p[0] * luma[0] - p[1] * luma[1] - p[2] * luma[2]) > 0.51)
+					fail("wrong brightness");
+			}
+		check_hidden(samples, is_hidden, 16);
+		for (int c = 0; c < 2; c++) {
+			for (int y = 0; y < 8; y++)
+				for (int x = 0; x < 8; x++) {
+					const int at = 64 * c + 16 * (y / 4 * 2 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.chroma)[at];
+					double sum = 0;
+					int shares = 0, visible = 0;
+					for (int k = 0; k < 4; k++) {
+						const uint8_t *const p = (const uint8_t *) (all + 16 * (2 * y + k / 2) + 2 * x + k % 2);
+						for (int i = 0; i < 3; i++)
+							sum += share_of(p[3]) * p[i] * color[c][i];
+						shares += share_of(p[3]);
+						visible += p[3] == 255;
+					}
+					if (got < 16 || got > 240 || ((uint16_t *) b.wide_chroma)[at] != got)
+						fail("a color of %d, and also %d", got, ((uint16_t *) b.wide_chroma)[at]);
+					if (visible == 4 && got != ((uint8_t *) plain.chroma)[at])
+						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
+					if (shares && add_error(&error[1], got - 128 - sum / shares) > 0.51)
+						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
+				}
+		}
+	}
+	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
+}
+
+/* A transparent sample of the colors is the mean of the seen pixels that it touches, weighted by their alpha. This
+ * is also so at the edges of macroblocks and of the picture. */
+static void
+check_touching(int count)
+{
+	enum { MOST = 56 };
+	static uint32_t pixels[MOST * MOST];
+	static uint8_t alpha[MOST * MOST], color[2][MOST / 2 + 8][MOST / 2 + 8];
+	long touching = 0;
+	for (int round = 0; round < count; round++) {
+		const int w = 1 + some(MOST), h = 1 + some(MOST), much = 2 + some(some(2) ? 200 : 6);
+		for (int i = 0; i < w * h; i++) {
+			const int block = i % w / 5 + i / w / 5;
+			pixels[i] = some(much) || (round & 1 && block % 3) ? some(1 << 24) : some(1 << 24) | (1 + some(255)) << 24;
+			/* A frame can also keep pixels that aren't transparent. */
+			alpha[i] = round % 3 || some(4) ? pixels[i] >> 24 : 0;
+		}
+		const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = 4 * w * h, .alpha_bytes = w * h };
+		for (int row = 0; 16 * row < h; row++)
+			for (int column = 0; 16 * column < w; column++) {
+				Strip strip;
+				Blocks b;
+				strip_of(&p, row, &strip);
+				unsigned any = 0;
+				for (int y = 16 * row; y < smaller(h, 16 * row + 16); y++)
+					for (int x = 16 * column; x < smaller(w, 16 * column + 16); x++)
+						any |= pixels[y * w + x] >> 24;
+				load_pixels(&b, &strip, column, UNSEEN_CLEAR | (any ? 0 : UNSEEN_LIGHT));
+				for (int i = 0; i < 128; i++)
+					color[i / 64][8 * row + i / 32 % 2 * 4 + i % 4][8 * column + i / 16 % 2 * 4 + i / 4 % 4] = ((uint8_t *) b.chroma)[i];
+			}
+		for (int y = 0; y < (h + 1) / 2; y++)
+			for (int x = 0; x < (w + 1) / 2; x++) {
+				int any = 0, sums[2] = { 0 }, all = 0;
+				for (int k = 0; k < 4; k++)
+					any |= pixels[smaller(2 * y + k / 2, h - 1) * w + smaller(2 * x + k % 2, w - 1)] >> 24;
+				for (int k = 0; k < 16 && !any; k++) {
+					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
+					if (px < 0 || py < 0 || px >= w || py >= h)
+						continue;
+					const int weight = alpha[py * w + px];
+					all += weight;
+					for (int c = 0; c < 2; c++)
+						sums[c] += weight * color[c][py / 2][px / 2];
+				}
+				for (int c = 0; c < 2 && all; c++)
+					if (2 * abs(color[c][y][x] * all - sums[c]) > all)
+						fail("%d x %d pixels: the hidden color at %d, %d is %d instead of %.3f", w, h, x, y, color[c][y][x], (double) sums[c] / all);
+				touching += all > 0;
+			}
+	}
+	if (touching < 10 * count)
+		fail("nothing touches");
+}
+
+/* The format has 19 bits for the size of the modes. Even with the least likely
+ * ones, this is enough for 16231 macroblocks. Then the encoder has to notice. */
+static void
+check_modes(void)
+{
+	enum { W = 8192 };
+	Vp8Tuning t;
+	vp8_tuning(&t, 90);
+	Vp8 *const v = vp8_new(&t);
+	for (int i = 0; i < 4; i++)
+		v->settings.large_score[i] = 1 << 28;
+	for (int above = 0; above < SUBMODES; above++)
+		for (int left = 0; left < SUBMODES; left++)
+			for (int mode = 0; mode < SUBMODES; mode++)
+				v->settings.submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
+	for (int rows = 31; rows <= 45; rows += 14) {
+		const int h = 16 * rows, large = W / 16 * rows > 16231;
+		uint8_t *const pixels = malloc(4 * W * h);
+		for (int i = 0; i < 4 * W * h; i++)
+			pixels[i] = i % 4 == 3 ? 255 : 128;
+		if (!vp8_add(v, pixels, 4 * W, W, h, NULL, 0))
+			fail("%d rows of macroblocks: out of memory", rows);
+		if (vp8_flush(v) == large)
+			fail("%d rows of macroblocks: %s", rows, large ? "their modes should need too many bits" : "they should fit");
+		printf("lossy: %zu bytes for the modes of %d macroblocks\n", part_size(&v->list[mode_part(v, 0)]), W / 16 * rows);
+		free(pixels);
+	}
+	vp8_free(v);
+}
+
+/* The first picture of a queue can be so large that its first rows are coded before the others are there.
+ * It has other numbers of partitions, and others behind it. */
+static void
+check_early(void)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, 95);
+	for (int kind = 0; kind < 8; kind++) {
+		t.symbols = kind & 1 ? 3000 : 1 << 30;
+		t.parts = kind & 2 ? 0 : 4;
+		Vp8 *const v = vp8_new(&t);
+		Source list[3];
+		const int count = kind & 4 ? 3 : 1;
+		for (int i = 0; i < count; i++) {
+			const int w = 40 + 30 * i, h = i ? 48 : 300, stride = vp8_stride(w), rows = vp8_rows(h);
+			list[i] = (Source) { .w = w, .h = h, .planar = 1, .planes = malloc((size_t) stride * rows * 3 / 2), .lowest = malloc(sizeof(Above)) };
+			for (int k = 0; k < stride * rows * 3 / 2; k++)
+				list[i].planes[k] = 60 + some(100);
+			if (!add(v, &list[i]))
+				fail("out of memory");
+			if (!i && (v->begun != 0) != (kind & 1))
+				fail("a picture with %d rows of macroblocks is coded in %s", rows / 16, v->begun ? "several runs" : "one run");
+			*list[i].lowest = v->above;
+		}
+		if (!vp8_flush(v))
+			fail("cannot code several runs");
+		for (int i = 0; i < count; i++) {
+			Output out = { 0 };
+			const size_t size = vp8_size(v, i);
+			uint8_t *const payload = malloc(size), *to = payload;
+			vp8_write(v, i, &out);
+			for (const Piece *p = out.first; p; to += p->size, p = p->next)
+				memcpy(to, p->data, p->size);
+			output_clear(&out);
+			char name[60];
+			snprintf(name, sizeof(name), "picture %d of %d, %s", i, count, kind & 1 ? "several runs" : "one run");
+			compare(name, &list[i], payload, size, 0);
+			free(payload);
+			drop(&list[i]);
+		}
+		vp8_free(v);
+	}
+}
+
+/* Units of a lane are products and sums of a large number, whose first bytes are written
+ * soon. Many sums here are as large as possible. Then they add one to bytes that are written
+ * already, and to some before these. Some units also add more bits than a code value has. */
+static void
+check_bytes(int count)
+{
+	enum { BYTES = 1 << 14 };
+	uint8_t *const want = malloc(BYTES), *const got = malloc(BYTES);
+	for (int round = 0; round < count; round++) {
+		memset(want, 0, BYTES);
+		memset(got, 0, BYTES);
+		Coder c = coder_start();
+		size_t size = 1, bits = 24;      /* a byte for carries, and 16 bits that are never written */
+		const int k = some(LANES), most = 2 + some(some(4) ? 24 : 56), kind = some(4);
+		while (size < BYTES - 2 * LANE_BYTES) {
+			const int from = some(3) ? 0 : some(UNITS + 1), to = some(3) ? UNITS : from + some(UNITS + 1 - from);
+			for (int i = 1 + 2 * from; i < 1 + 2 * to; i++) {
+				const int grown = some(most);
+				const uint64_t all = (uint64_t) 1 << grown, odd = (uint64_t) some(1 << 28) << 28 ^ some(1 << 28);
+				const uint64_t sum = kind == 0 || !some(8) ? odd & (all - 1) : kind == 1 && !some(16) ? all : all - 1;
+				lanes.halves[i].factor[k] = all;
+				lanes.halves[i].sum[k] = sum;
+				/* Shift the number, and add the sum behind its last bit. */
+				bits += grown;
+				for (int at = 0; at < 64; at++)
+					if (sum >> at & 1)
+						for (size_t b = bits - 1 - at; (want[b / 8] ^= 128 >> b % 8, !(want[b / 8] & 128 >> b % 8)); b--)
+							;
+			}
+			size = write_units(&c, got, size, k, from, to);
+		}
+		uint8_t last[3];
+		const int more = coder_finish(&c, last);
+		memcpy(got + size, last, more);
+		if (memcmp(got, want, size + more))
+			fail("round %d: other bytes with up to %d bits for half a unit", round, most - 1);
+	}
+	free(want);
+	free(got);
+}
+
+/* The payload of a square picture of planes, maybe without shortcuts for quiet macroblocks */
+static size_t
+payload_of(const Vp8Tuning *t, int quiet, const uint8_t *planes, int side, uint8_t *out, size_t most)
+{
+	Vp8 *const v = vp8_new(t);
+	if (!quiet)
+		v->settings.quiet = v->settings.quiet_chroma = 0;
+	Output o = { 0 };
+	if (!vp8_add_planes(v, planes, side, side) || !vp8_flush(v) || !vp8_write(v, 0, &o))
+		fail("out of memory");
+	size_t size = 0;
+	for (const Piece *p = o.first; p; size += p->size, p = p->next)
+		if (size + p->size <= most)
+			memcpy(out + size, p->data, p->size);
+	output_clear(&o);
+	vp8_free(v);
+	return size;
+}
+
+/* A macroblock with a small error skips the transforms. The file has to be the same without this.
+ * Each macroblock differs from a flat one by one pattern, which is about as strong as its
+ * first level needs. */
+static void
+check_quiet(int count)
+{
+	enum { SIDE = 96, MOST = 1 << 18 };
+	uint8_t *const planes = malloc(SIDE * SIDE * 3 / 2), *const a = malloc(MOST), *const b = malloc(MOST);
+	long quiet = 0, all = 0;
+	for (int round = 0; round < count; round++) {
+		Vp8Tuning t;
+		vp8_tuning(&t, 80);
+		t.step = round % 128;
+		const int ac = vp8_ac_steps[t.step];
+		for (int plane = 0; plane < 3; plane++) {
+			const int side = plane ? SIDE / 2 : SIDE, size = plane ? 8 : 16;
+			uint8_t *const p = planes + (plane ? SIDE * SIDE + (plane - 1) * side * side : 0);
+			for (int my = 0; my < side; my += size)
+				for (int mx = 0; mx < side; mx += size) {
+					/* Whole macroblocks, blocks in turn, or some pixels of a block */
+					const int kind = some(4), strong = 1 + some(4 + ac / (kind == 0 ? 6 : kind == 1 ? 4 : 1)), at = some(16);
+					for (int y = 0; y < size; y++)
+						for (int x = 0; x < size; x++) {
+							const int block = y / 4 * 4 + x / 4, in = y % 4 * 4 + x % 4;
+							const int more = kind == 0 ? strong : kind == 1 ? (block + block / 4) % 2 * strong
+								: kind == 2 ? (block == at && in < 8 ? strong : 0) : some(1 + strong / 8);
+							p[(my + y) * side + mx + x] = 80 + (more < 100 ? more : 100);
+						}
+				}
+		}
+		const size_t size = payload_of(&t, 1, planes, SIDE, a, MOST), other = payload_of(&t, 0, planes, SIDE, b, MOST);
+		if (size != other || memcmp(a, b, size))
+			fail("step %d: other levels without the transforms", t.step);
+		Vp8 *const v = vp8_new(&t);
+		quiet += v->settings.quiet > 0;
+		all++;
+		vp8_free(v);
+	}
+	if (2 * quiet < all)
+		fail("nothing is quiet");
+	free(planes);
+	free(a);
+	free(b);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 300);
+	for (int i = 0; i < n; i++)
+		check(i);
+	check_colors();
+	check_shares(10 * n);
+	check_touching(10 * n);
+	check_means();
+	check_modes();
+	check_early();
+	check_bytes(n);
+	check_quiet(4 * n);
+	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
+		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
+	printf("with coarse quantizers %.1f (%.2f) and %.1f (%.2f)\n",
+		errors[0][1].most, root_mean_square(&errors[0][1]), errors[1][1].most, root_mean_square(&errors[1][1]));
+	return finish();
+}

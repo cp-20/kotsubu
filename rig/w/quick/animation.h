@@ -1,0 +1,125 @@
+/* An animated WebP or PNG file, whose frames are drawn on the same canvas */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "contracts.h"
+#include "frame-sum.h"
+#include "geometry.h"
+#include "lines.h"
+#include "profile.h"
+#include "rect.h"
+#include "webp-file.h"
+
+enum {
+	KEPT = 5,
+	/* A millisecond has this many ticks. Even if each time is rounded to a tick, a
+	 * million of them add up to an error of no more than 1/32 ms. */
+	TICKS = 1 << 24,
+	/* The signature and the first chunk of a PNG file */
+	APNG_START = 8 + 12 + 13,
+};
+
+typedef struct {
+	const uint8_t *data;         /* the file, which has to stay where it is */
+	size_t size;
+	int is_png;
+	int w, h, frames;
+	unsigned plays;              /* 0 is for ever. */
+	uint32_t background;
+	int orientation;
+	Profile profile;
+	uint32_t *canvas;            /* after the last frame, in BGRA or RGBA */
+	uint32_t *below;             /* what was below a frame of a PNG file that goes away, or NULL */
+	int index;                   /* of the next frame */
+	/* The private state: is the canvas RGBA, the area of the last frame, and
+	 * what happens to it before the next one */
+	int rgba, gone;
+	Rect last;
+	struct {
+		WebpFile file;
+		int alone;               /* There is nothing around the last frame. */
+		uint32_t again;          /* how many groups of codes the other frames may read again */
+	} webp;
+	struct {
+		size_t kept[KEPT];       /* where some other chunks are, in front of all data */
+		size_t front;            /* the size of these chunks */
+		size_t at;               /* the next chunk */
+		int64_t late;            /* the time shown so far is this much too short */
+	} png;
+} Animation;
+
+/* In promises: an open animation. Its pointers stay the same until it is closed. */
+#define ANIMATION(a) (object(a, sizeof(Animation)) && (a)->size <= 1 << 28 && object((a)->data, (a)->size) && \
+	ANIMATION_CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_STATE(a))
+#define ANIMATION_CANVAS(a) ((a)->w >= 1 && (a)->w <= 8192 && (a)->h >= 1 && (a)->h <= 8192 && PRODUCT((a)->h, (a)->w) <= 1 << 26 && \
+	object((a)->canvas, 4 * PRODUCT((a)->h, (a)->w)))
+#define ANIMATION_BELOW(a) ((a)->below == NULL || object((a)->below, 4 * PRODUCT((a)->h, (a)->w)))
+/* What is true between two frames, and what each of them changes */
+#define ANIMATION_STATE(a) (IN_CANVAS((a)->last, (a)->w, (a)->h) && (a)->index >= 0 && (a)->index <= (a)->frames && \
+	((a)->is_png ? APNG_STATE(a) : WEBP_STATE(a)))
+#define APNG_STATE(a) ((a)->size >= APNG_START && (a)->size <= MOST_FILE && (a)->png.at <= (a)->size && (a)->png.front <= (a)->size && \
+	(a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
+#define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
+#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
+/* What opening one gives, and what closing it needs */
+#define ANIMATION_OPENED(a, file, length) \
+	gives(points((a)->data, file) && (a)->size == (length)) \
+	gives(returned ? missing((a)->canvas) : ANIMATION_CANVAS(a)) \
+	gives(ANIMATION_BELOW(a)) \
+	gives(returned || ANIMATION_STATE(a)) \
+	gives(PROFILE((a)->profile))
+#define ANIMATION_BLOCKS(a) (ANY_BLOCK((a)->canvas) && ANY_BLOCK((a)->below) && PROFILE((a)->profile))
+
+/* These return 0 or a status. Call animation_close() in any case. The profile is a copy
+ * that belongs to the animation. */
+int webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
+PROMISE(
+	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
+	writes(*a, heap)
+	ANIMATION_OPENED(a, data, size)
+);
+int apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
+PROMISE(
+	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
+	writes(*a, heap)
+	ANIMATION_OPENED(a, data, size)
+);
+/* Draw the next frame. duration is in ms. */
+int webp_next(Animation *a, int *duration)
+PROMISE(
+	needs(ANIMATION(a) && !a->is_png && object(duration, sizeof(int)))
+	writes(a->index, a->last, a->gone, a->webp, *duration, whole(a->canvas), heap)
+	gives(ANIMATION_STATE(a))
+);
+int apng_next(Animation *a, int *duration)
+PROMISE(
+	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
+	writes(a->index, a->last, a->gone, a->png.at, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
+	gives(ANIMATION_STATE(a))
+);
+/* Add all frames to a sum, as far as the file has headers for them. */
+void webp_count(const Animation *a, FrameSum *sum)
+PROMISE(
+	needs(ANIMATION(a) && !a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	writes(sum->pixels, sum->results, sum->gone, sum->last)
+	gives(SUM_RIGHT(sum))
+);
+void apng_count(const Animation *a, FrameSum *sum)
+PROMISE(
+	needs(ANIMATION(a) && a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	writes(sum->pixels, sum->results, sum->gone, sum->last)
+	gives(SUM_RIGHT(sum))
+);
+static inline void
+animation_close(Animation *a)
+PROMISE(
+	needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a))
+	writes(*a, heap)
+	frees(a->canvas, a->below, a->profile.bytes)
+)
+{
+	profile_free(&a->profile);
+	free(a->canvas);
+	free(a->below);
+	*a = (Animation) { 0 };
+}

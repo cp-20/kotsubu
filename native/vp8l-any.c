@@ -1597,7 +1597,10 @@ PROMISE(
 		const size_t at = i;
 		(void) at;         /* It is only for the proof. */
 		Copy c = find_copy(values, above, left, places, longs, i, n, w, previous, predicted);
-		/* Is there a better one from the next pixel on? */
+		/* Is there a better one from the next pixel on? Comparing takes time in
+		 * proportion to the pixels in all. No copy that is tried here saves
+		 * much more than the one that is taken, so it is only a few pixels
+		 * longer. And that one is passed over, or it has less than 16 pixels. */
 		while (!predicted && c.gain > 0 && c.length < 16 && i + 1 < end)
 		LOOP(
 			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
@@ -1774,6 +1777,8 @@ enum {
 	NEVER = -1,
 	WHOLE_RUN = 5,             /* pixels: such a run is never left before its end */
 	NEAR_RUN = 8,              /* and no copy from near rows is tried where such a run begins */
+	COMPARED = 16,             /* pixels of copies that are compared for each one of a block, on average at most */
+	ENDS = 8,                  /* distances whose copies have a known end */
 	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
 	BEGINS = 1 << 30,          /* a run begins at this pixel */
 	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
@@ -2036,6 +2041,9 @@ PROMISE(
 	return less;
 }
 
+/* Where the end of a copy with this distance is remembered */
+INLINE unsigned end_place(uint32_t distance) { return distance * 0x9e3779b1u >> 29; }
+
 /* Find the cheapest way through the pixels from `start` to `end`, which are in
  * the block that begins at `base`. The result is how far it goes. The last
  * copy can end behind them, and then each pixel there counts as one bit.
@@ -2060,18 +2068,20 @@ PROMISE(
 	memset(step, 0, sizeof(*step) * (m + 1));
 	unsigned farthest = 0, goal = m;    /* the end of any copy so far, and of the best way */
 	/* In a pattern, all pixels have the same distance. So where a copy with it
-	 * ends is known: for the last candidates, and for the near distances.
-	 * And a later one with the same end is only of interest behind a copy. */
-	uint32_t same = 0, longer = 0;
-	unsigned same_end = 0, longer_end = 0, near_end[7] = { 0 };
+	 * ends is known: for the last few distances, and for the near ones. And a
+	 * later one with the same end is only of interest behind a copy. */
+	uint32_t seen[ENDS] = { 0 };
+	unsigned seen_end[ENDS] = { 0 }, near_end[7] = { 0 };
+	/* If many distances take turns, some ends are forgotten. So there is a
+	 * limit for all comparisons. Behind it, copies are as short as is known. */
+	unsigned left_over = COMPARED * m;
 	int64_t least = INT64_MAX;
 	cost[0] = 0;
 	for (unsigned at = 0; at < m; at++)
 	LOOP(
-		writes(at, farthest, goal, least, same, same_end, longer, longer_end, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		writes(at, farthest, goal, least, left_over, whole(seen), whole(seen_end), whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
 		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
-		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
-		keeps(longer_end <= n - start && longer_end <= BLOCK + LENGTH_MAX)
+		keeps(every(k_, ENDS, seen_end[k_] <= n - start && seen_end[k_] <= BLOCK + LENGTH_MAX))
 		keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
 		lessens(m - at)
 	)
@@ -2109,6 +2119,11 @@ PROMISE(
 		const unsigned a = run_of(above, i), l = run_of(left, i), run = a >= l ? a : l;
 		if (run < WHOLE_RUN)
 			step_to(ways, at + 1, 1, price, 0);
+#define COMPARE(from, distance, most) ({ \
+		const unsigned most_ = (most) < left_over ? (most) : left_over, equal_ = most_ ? equal_pixels(values, from, (from) - (distance), most_) : 0; \
+		left_over -= equal_; \
+		equal_; \
+	})
 #define COPY_TO(pixels, price, distance) ({ \
 		const unsigned pixels_ = (pixels), to = at + pixels_; \
 		const unsigned sum = now + (price) + length_cost(ways, pixels_); \
@@ -2123,7 +2138,7 @@ PROMISE(
 		if (!cached && run < NEAR_RUN && w > SLANTED && i > 2 * w + 2) {
 			for (unsigned places = find_near(values, i, w); places; places &= places - 1)
 			LOOP(
-				writes(places, farthest, goal, least, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+				writes(places, farthest, goal, least, left_over, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
 				keeps(places >> 7 == 0 && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 				keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
 				lessens(places)
@@ -2135,25 +2150,27 @@ PROMISE(
 				if (known_end && !arrived)
 					continue;
 				if (!known_end)
-					near_end[k] = at + equal_pixels(values, i, i - near, most);
+					near_end[k] = at + COMPARE(i, near, most);
 				if (near_end[k] > at + run)
 					COPY_TO(near_end[k] - at, far_cost(ways, near_codes[k]), near);
 			}
 		}
 		if (!cached && run < LONG && i + LONG <= n) {
 			const uint32_t distance = look_up(values, ways->longs, long_number(values + i), i, n);
-			const int known_end = distance == longer && at + 4 <= longer_end;
+			const unsigned k = end_place(distance);
+			const int known_end = distance == seen[k] && at + 4 <= seen_end[k];
 			if (distance && (!known_end || arrived)) {
 				if (!known_end)
-					longer = distance, longer_end = at + equal_pixels(values, i, i - distance, most);
-				if (longer_end > at + run)
-					COPY_TO(longer_end - at, far_cost(ways, distance_code(distance, w)), distance);
+					seen[k] = distance, seen_end[k] = at + COMPARE(i, distance, most);
+				if (seen_end[k] > at + run)
+					COPY_TO(seen_end[k] - at, far_cost(ways, distance_code(distance, w)), distance);
 			}
 		}
 		const uint32_t distance = mark & (BEGINS - 1);
 		if (!distance || distance > i || i + 4 > n)
 			continue;
-		const int known_end = distance == same && at + 4 <= same_end;
+		const unsigned k = end_place(distance);
+		const int known_end = distance == seen[k] && at + 4 <= seen_end[k];
 		if (known_end && !arrived)
 			continue;
 		/* A copy that isn't longer than another one hardly ever helps, unless a third one ends here. */
@@ -2161,11 +2178,12 @@ PROMISE(
 		if (at < farthest && !arrived && (behind >= n || distance > behind || any_at(&values[behind]) != any_at(&values[behind - distance])))
 			continue;
 		if (!known_end)
-			same = distance, same_end = at + (most > 4 ? 4 + equal_pixels(values, i + 4, i + 4 - distance, most - 4) : 4);
-		const unsigned length = same_end - at;
+			seen[k] = distance, seen_end[k] = at + 4 + COMPARE(i + 4, distance, most - 4);
+		const unsigned length = seen_end[k] - at;
 		if (length > run)
 			COPY_TO(length, far_cost(ways, distance_code(distance, w)), distance);
 #undef COPY_TO
+#undef COMPARE
 	}
 	/* A way of pixels ends there, too. */
 	const uint32_t last = any_at(&cost[m]);
@@ -3837,7 +3855,7 @@ PROMISE(
 }
 
 /* Write a picture in one way. */
-static int
+INLINE int
 write_as(Vp8l *v, Photo *s, size_t n, Choice c, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
@@ -3855,12 +3873,13 @@ PROMISE(
 		return write_gradient(v, s, n, c.cache_bits, out);
 	if (c.way == PHOTOGRAPH)
 		return write_predicted(v, s, n, c.cache_bits, out);
-	const int predicted = c.way == ROW_GRADIENT;
-	if (predicted) {
+	/* The compiler makes a faster version for each constant here. */
+	if (c.way == ROW_GRADIENT) {
 		s->single = 1;
 		s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
+		return write_drawing(v, s, n, c.cache_bits, 1, out);
 	}
-	return write_drawing(v, s, n, c.cache_bits, predicted, out);
+	return write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
 static int

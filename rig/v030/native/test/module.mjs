@@ -1,0 +1,208 @@
+// Convert small pictures of all sizes, with a version of the common module
+// that stops at a wrong access or at undefined behavior. See compact.sh.
+//
+//   node module.mjs RASTER_MJS [LARGEST_SIDE]
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { animation, convert } from "../../src/engine/core.mjs";
+import { animated, apngOf, chunk, flat, png } from "../../test/inputs.mjs";
+
+const [file, most = 20] = process.argv.slice(2);
+const { default: create } = await import(pathToFileURL(file));
+const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
+let report = [];
+const v = await create({
+    instantiateWasm(imports, receive) {
+        const instance = new WebAssembly.Instance(wasm, imports);
+        receive(instance, wasm);
+        return instance.exports;
+    },
+    print: line => report.push(line),
+    printErr: line => report.push(line),
+});
+
+let count = 0;
+function run(name, work) {
+    count++;
+    try {
+        report = [];
+        const result = work();
+        assert.equal(result.status ?? 0, 0);
+        assert.deepEqual(report, []);
+        return result;
+    } catch (error) {
+        console.error([name, ...report.slice(0, 40), error.stack].join("\n"));
+        process.exit(1);
+    }
+}
+
+/* ---- Stills ---- */
+
+const all = { width: 0, height: 0 };
+// The third one says whether to use as little memory as possible.
+const targets = [["webp", 60], ["webp", 90], ["webp", 100], ["webp", 90, true], ["webp", 100, true],
+    ["jpeg", 60], ["jpeg", 95], ["baseline-jpeg", 75], ["png", 90]];
+const readers = { interlaced: "png", jpeg: "jpeg", progressive: "jpeg", rare: "jpeg", gif: "gif", webp: "webp",
+    tiff: "tiff", tiffJpeg: "tiff", tiffWebp: "tiff" };
+for (let w = 1; w <= most; w++) for (let h = 1; h <= most; h++) {
+    for (const noise of [false, true]) for (const [format, quality, careful] of targets) {
+        const name = `${w} × ${h}, noise: ${noise}, to ${format} ${quality}, careful: ${!!careful}`;
+        const out = run(name, () => convert(v, png(w, h, noise), "png", { ...all, format, quality, careful }));
+        const again = run(name + ", read it", () => convert(v, out.data, out.kind, { ...all, format: "png", quality: 90 }));
+        assert.deepEqual([out.width, out.height, again.width, again.height], [w, h, w, h], name);
+    }
+    for (const [name, kind] of Object.entries(readers)) {
+        const p = { width: 1 + h % w, height: 0, format: "webp", quality: 90 };
+        run(`${name}, ${w} × ${h} to ${p.width}`, () => convert(v, flat[name](w, h), kind, p));
+    }
+}
+
+/* ---- Animations ---- */
+
+// Smooth in one direction, except for a square with other pixels
+function picture(w, h, direction, square = 0) {
+    const data = new Uint8Array(4 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const value = direction ? 255 * y / h : 255 * x / w, other = x < square && y < square;
+        data.set(other ? [x * 199, y * 121, x * y * 57, 255] : [value, 255 - value, 128, 255], 4 * (y * w + x));
+    }
+    return data;
+}
+
+function read(data, w, h, frames) {
+    const at = v._malloc(32 + data.length), result = [];
+    v.HEAPU8.set(data, at + 32);
+    const handle = v._movie_open(at + 32, data.length, 0, 0, at);
+    assert(handle);
+    assert.deepEqual([...v.HEAPU32.subarray(at >>> 2, (at >>> 2) + 3)], [w, h, frames]);
+    for (let i = 0; i < frames; i++) {
+        const start = v._movie_next(handle, i, at + 16);
+        assert(start);
+        result.push({ data: v.HEAPU8.slice(start, start + 4 * w * h), ms: v.HEAPU32[(at >>> 2) + 4] });
+    }
+    v._movie_close(handle);
+    v._free(at);
+    return result;
+}
+
+// The largest ones are not queued. One of them needs all the memory for symbols.
+for (const [w, h] of [[1, 1], [2, 3], [7, 5], [16, 16], [17, 33], [64, 48], [200, 150], [900, 600]]) {
+    const [a, b] = [0, 1].map(direction => picture(w, h, direction));
+    // With pauses, repeated pictures and small changes
+    const pictures = [a, a, b, a, picture(w, h, 0, 9), b, b, picture(w, h, 1, 40), a, ...Array(12).fill([b, a]).flat()];
+    const frames = w * h > 1e5 ? pictures.slice(0, 9) : pictures;
+    for (const quality of [60, 90, 100]) for (const careful of [false, true]) {
+        const name = `${frames.length} frames of ${w} × ${h}, quality ${quality}, careful: ${careful}`;
+        let next = 0;
+        const reader = { width: w, height: h, frames: frames.length, loops: 3, next: () => ({ data: frames[next], ms: 20 + next++ }) };
+        const out = run(name, () => animation(v, reader, { ...all, format: "webp", quality, careful }));
+        // Lossy frames have less resolution for colors.
+        const difference = quality === 100 ? 0 : w * h < 1000 ? 255 : 30;
+        read(out.data, w, h, frames.length).forEach(({ data, ms }, i) => {
+            assert.equal(ms, 20 + i, name);
+            const wrong = data.reduce((sum, value, k) => sum + Math.abs(value - frames[i][k]), 0) / data.length;
+            assert(wrong <= difference, `${name}: frame ${i} differs by ${wrong}`);
+        });
+    }
+}
+
+let seed = 1;
+function some(n) {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return Math.floor(seed / 2 ** 32 * n);
+}
+
+// WebP animations with one frame, which can be smaller than the canvas
+for (let i = 0; i < 100; i++) {
+    const part = some(3), w = 1 + some(40), h = 1 + some(40), [x, y] = [part * some(9), part * some(9)].map(n => 2 * n);
+    const width = x + w + part * some(20), height = y + h + part * some(20);
+    const colors = picture(w, h, some(2), some(30)), expected = new Uint8Array(4 * width * height);
+    for (let row = 0; row < h; row++) expected.set(colors.subarray(4 * row * w, 4 * (row + 1) * w), 4 * ((row + y) * width + x));
+    const name = `WebP with one frame of ${w} × ${h} on ${width} × ${height}`;
+    const still = run(name, () => convert(v, colors, "rgba", { ...all, format: "webp", quality: 100 }, 0, { width: w, height: h }));
+    const file = animated(w, h, [Buffer.from(still.data)], 50, [width, height], [x, y]);
+    const out = run(name, () => convert(v, file, "webp", { ...all, format: "rgba", quality: 90 }));
+    assert.deepEqual([out.width, out.height], [width, height], name);
+    assert.deepEqual(new Uint8Array(out.data), expected, name);
+    run(name + ", smaller", () => convert(v, file, "webp", { ...all, width: 1 + some(width), format: "png", quality: 90 }));
+}
+
+// Animated PNG files with all kinds of pixels, drawn as the specification says
+const kinds = [[0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]]];
+
+// The first column, the first row and the steps of each pass
+const passes = [[[0, 0, 1, 1]], [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]];
+
+// Rows with a filter and the samples of each pixel, and the RGBA values which these are
+function pixels(w, h, { type, depth, table, interlaced }) {
+    const samples = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], most = 2 ** depth - 1;
+    const level = value => Math.round(value * 255 / most);
+    const colors = new Uint8Array(4 * w * h), rows = [];
+    for (const [left, top, right, down] of passes[interlaced]) for (let y = top; y < h; y += down) {
+        const across = Math.ceil((w - left) / right);
+        if (across <= 0) break;
+        const row = Buffer.alloc(1 + Math.ceil(across * samples * depth / 8));
+        for (let k = 0; k < across; k++) {
+            const v = Array.from({ length: samples }, () => some(4) ? some(type === 3 ? table.length : most + 1) : some(2) * (type === 3 ? 0 : most));
+            v.forEach((value, i) => {
+                const bit = (k * samples + i) * depth;
+                if (depth === 16) row.writeUInt16BE(value, 1 + bit / 8);
+                else row[1 + (bit >> 3)] |= value << 8 - depth - bit % 8;
+            });
+            const color = type === 3 ? table[v[0]] : type & 2 ? v.slice(0, 3).map(level) : Array(3).fill(level(v[0]));
+            colors.set(type === 3 ? color : [...color, type & 4 ? level(v.at(-1)) : 255], 4 * (y * w + left + k * right));
+        }
+        rows.push(row);
+    }
+    return { rows: Buffer.concat(rows), colors };
+}
+
+function over(top, below) {
+    const [a, b] = [top[3], below[3]], rest = b * (255 - a), sum = a * 255 + rest;
+    if (!a) return below;
+    return [0, 1, 2].map(i => Math.floor((2 * (top[i] * a * 255 + below[i] * rest) + sum) / (2 * sum))).concat(Math.floor(sum / 255 + 0.5));
+}
+
+for (let i = 0; i < 600; i++) {
+    const [type, depths] = kinds[some(5)], depth = depths[some(depths.length)];
+    const w = 1 + some(some(9) ? 40 : 300), h = 1 + some(40);
+    const table = Array.from({ length: 1 + some(Math.min(2 ** depth, 256)) }, () => [some(256), some(256), some(256), some(2) ? 255 : some(256)]);
+    const chunks = type === 3 ? [chunk("PLTE", Buffer.from(table.flatMap(c => c.slice(0, 3)))), chunk("tRNS", Buffer.from(table.map(c => c[3])))] : [];
+    const how = { type, depth, table, interlaced: Number(!some(4)) };
+    const canvas = new Uint8Array(4 * w * h), expected = [], frames = [];
+    let elapsed = 0;
+    for (let k = 1 + some(6); k; k--) {
+        const first = !frames.length, f = { w: first ? w : 1 + some(w), h: first ? h : 1 + some(h), delay: some(300), unit: some(3) && some(1500), gone: some(3), blend: some(2) };
+        f.x = some(w - f.w + 1);
+        f.y = some(h - f.h + 1);
+        const { rows, colors } = pixels(f.w, f.h, how);
+        frames.push({ ...f, rows });
+        const before = canvas.slice(), shown = Math.round(elapsed);
+        const each = work => {
+            for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) work(4 * (y * f.w + x), 4 * ((y + f.y) * w + x + f.x));
+        };
+        each((from, to) => {
+            const top = [...colors.subarray(from, from + 4)];
+            canvas.set(f.blend ? over(top, [...canvas.subarray(to, to + 4)]) : top, to);
+        });
+        elapsed += f.delay * 1000 / (f.unit || 100);
+        expected.push({ data: canvas.slice(), ms: Math.round(elapsed) - shown });
+        if (f.gone === 2) canvas.set(before);
+        if (f.gone === 1) each((from, to) => canvas.fill(0, to, to + 4));
+    }
+    const poster = some(4) ? undefined : pixels(w, h, how).rows;
+    const file = apngOf(w, h, { ...how, frames, poster, chunks, plays: some(3), size: some(2) ? Infinity : 1 + some(200) });
+    const name = `APNG ${i}: ${frames.length} frames of ${w} × ${h}, type ${type}, depth ${depth}`;
+    run(name, () => ({ frames: read(file, w, h, frames.length) })).frames.forEach(({ data, ms }, k) => {
+        assert.equal(ms, expected[k].ms, name);
+        assert.deepEqual(data, expected[k].data, `${name}: frame ${k}`);
+    });
+    if (i % 10 === 0) run(name + " to WebP", () => convert(v, file, "png", { ...all, format: "webp", quality: 90 }));
+    // Damage must not lead to a wrong access.
+    const damaged = Buffer.from(file);
+    for (let k = 1 + some(3); k; k--) damaged[8 + some(damaged.length - 8)] = some(256);
+    run(name + ", damaged", () => ({ ...convert(v, damaged.subarray(0, some(3) ? damaged.length : 1 + some(damaged.length)), "png",
+        { ...all, format: "webp", quality: 90 }), status: 0 }));
+}
+console.log(`module: ${count} conversions without a wrong access`);

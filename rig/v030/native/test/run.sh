@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Compare the native code with exact models and with the usual libraries, for
+# random input. Each check is built with Emscripten's sanitizers and runs in
+# Node, so it uses the same SIMD instructions as the package. They can't see
+# what assembly does. There is C code for them which does the same, and these
+# checks run again with the assembly.
+#
+#   run.sh [NAME [ROUNDS [SEED]]]
+#   COVERAGE='jpeg-reader.c jpeg-lanes.h' run.sh jpeg    the lines that it never reaches
+source "$(dirname "$0")/../complete/env.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+
+# The files that each one needs. effects.c, jpeg.c, lossy.c, vp8.c, vp8l-reader.c and zlib.c include
+# their subject.
+declare -A sources=(
+    [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
+        svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
+    [effects]='svg/cover svg/effects svg/outline svg/values' [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos' [planes]='planes lanczos'
+    [shrink]='shrink areas lanczos marks'
+    [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
+    [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
+    [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
+    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]='output unseen' [vp8]=''
+    [unseen]='unseen marks alpha-mask vp8/encoder vp8l vp8l-any vp8l-writer output'
+    [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
+    [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
+    [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
+    [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
+)
+declare -A assembly=([zlib]=1 [jpeg]=1)
+names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy unseen vp8 webp vp8l-reader)
+for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
+    files=()
+    for file in ${sources[$name]}; do
+        files+=("$file.c")
+    done
+    sanitizers='-O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
+    for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${assembly[$name]:+-O3}; do
+        # shellcheck disable=SC2086
+        emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
+            -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
+            -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H \
+            "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
+            -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
+            -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"
+        LLVM_PROFILE_FILE="$tmp/$name.raw" node "$tmp/$name.cjs" "${@:2:2}"
+        [[ ! ${COVERAGE:-} ]] || break
+    done
+    if [[ ${COVERAGE:-} ]]; then
+        llvm=$(dirname "$(command -v emcc)")/../bin
+        "$llvm/llvm-profdata" merge -o "$tmp/$name.data" "$tmp/$name.raw"
+        # shellcheck disable=SC2086
+        "$llvm/llvm-cov" show "$tmp/$name.wasm" -instr-profile="$tmp/$name.data" --use-color=0 $COVERAGE | grep -E '^(/.*:$|  +[0-9]+\|  +0\|)'
+    fi
+done

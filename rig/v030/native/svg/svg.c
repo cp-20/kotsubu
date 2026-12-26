@@ -1,0 +1,218 @@
+#include <stdlib.h>
+#include "scene.h"
+#define DRAWING_VARIABLES , CURVES
+#include "svg.h"
+
+enum { MOST_PIXELS = 2 << 20 };
+
+/* A length of the root element, or `missing`. Percentages are of `whole`. */
+static double
+size_of(const Scene *s, const Node *root, const Style *style, int name, double whole, int *given)
+PROMISE(needs(GIVEN(s, root) && object(style, sizeof(Style)) && object(given, sizeof(int))) writes(*given))
+{
+	const Attribute *a = find_attribute(s->document, root, name);
+	Length l;
+	*given = 0;
+	if (a) {
+		Text t = text_of(s->document, a->value);
+		*given = read_length(&t, style->all.size, &l) && at_end(&t);
+	}
+	if (!*given)
+		return whole;
+	/* 2 means a percentage. */
+	*given += l.relative != 0;
+	return l.relative ? l.value * whole : l.value;
+}
+
+/* Scale a picture to a box. Returns whether its size is allowed. */
+static int
+fit_size(Drawing *g, double w, double h, int x, int y, int scalable)
+PROMISE(
+	needs(object(g, sizeof(Drawing)))
+	writes(g->width, g->height)
+	gives(!returned || (g->width >= 1 && g->width <= MOST_SIDE && g->height >= 1 && g->height <= MOST_SIDE))
+)
+{
+	double scale = scalable && (x || y) ? HUGE_VAL : 1;
+	if (x)
+		scale = fmin(scale, x / w);
+	if (y)
+		scale = fmin(scale, y / h);
+	const int width = limited(w * scale + 1e-8, MOST_SIDE + 1), height = limited(h * scale + 1e-8, MOST_SIDE + 1);
+	g->width = width > 0 ? width : 1;
+	g->height = height > 0 ? height : 1;
+	if (g->width <= MOST_SIDE && g->height <= MOST_SIDE)
+		return 1;
+	g->width = g->height = 0;
+	return 0;
+}
+
+/* Draw everything, or measure it, if nothing went wrong before. */
+static void
+draw_all(Scene *s, Target *t, uint32_t root, const Place *place)
+PROMISE(
+	needs(SCENE(s) && PLACE(place))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
+{
+	if (enter(s, root)) {
+		draw_group(s, t, root, place);
+		leave(s, root);
+	}
+}
+
+/* Get the pixels of the picture. The place leads to them, and `view` is what
+ * the picture shows. */
+static void
+paint_root(Scene *s, Drawing *g, uint32_t root, const Place *place, const Box *view, int visible)
+PROMISE(
+	needs(SCENE(s) && object(g, sizeof(Drawing)) && g->width >= 1 && g->width <= MOST_SIDE && g->height >= 1 && g->height <= MOST_SIDE)
+	needs(PLACE(place) && object(view, sizeof(Box)) && g->pixels == NULL)
+	writes(pointer(g->pixels), g->status, s->brush, whole(s->busy), CHANGES(s), CURVES, heap, whole(s->pictures.last))
+	gives(DRAWN(g))
+)
+{
+	Canvas canvas = { 0 };
+	const uint32_t background = place->style->background;
+	g->status = 413;
+	/* The pixel budget limits painting. Measuring the same box needs no canvas. */
+	if (g->width * g->height > MOST_PIXELS)
+		return;
+	if (open_brush(&s->brush, g->width, g->height) && open_canvas(&canvas, (Area) { 0, 0, g->width, g->height })) {
+		Target t = { .canvas = &canvas };
+		if (background && visible) {
+			Outline edge = { 0 };
+			outline_box(&edge, view->left, view->top, view->right - view->left, view->bottom - view->top, 0, 0);
+			paint_shape(s, &canvas, &(Shape) { .outline = &edge, .place = place->matrix },
+				&(Ink) { .kind = INK_COLOR, .color = with_opacity(background, 1) });
+			close_outline(&edge);
+		}
+		if (visible)
+			draw_all(s, &t, root, place);
+		g->status = s->status;
+	}
+	/* A canvas always has these sides, but its proofs only know the number of pixels. */
+	if (g->status || (uint32_t) canvas.count != product(g->width, g->height)) {
+		close_canvas(&canvas);
+	} else {
+		make_straight(canvas.pixels, (size_t) canvas.count);
+		g->pixels = canvas.pixels;
+	}
+	close_brush(&s->brush);
+}
+
+static void
+draw_root(Scene *s, Drawing *g, int x, int y, int needed)
+PROMISE(
+	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && BUSY(s) && object(g, sizeof(Drawing)) && g->pixels == NULL)
+	needs(!s->pictures.all && !s->pictures.files && !s->pictures.last)
+	writes(pointer(g->pixels), g->status, g->width, g->height, g->original_width, g->original_height, s->brush, s->pictures, whole(s->busy), CHANGES(s), CURVES, heap)
+	gives(DRAWN(g))
+)
+{
+	const Document *d = s->document;
+	const uint32_t root = node_at(d, 0)->child;
+	const Node *n = node_at(d, root);
+	Style style;
+	style_inside(s, root, &initial_style, &style);
+	Box view;
+	const int found = find_view_box(s, n, &view), has_view = found > 0;
+	int wide, high;
+	double w = size_of(s, n, &style, A_WIDTH, has_view ? view.right - view.left : 100, &wide);
+	double h = size_of(s, n, &style, A_HEIGHT, has_view ? view.bottom - view.top : 100, &high);
+	if (has_view && wide && !high)
+		h = (view.bottom - view.top) * w / (view.right - view.left);
+	if (has_view && high && !wide)
+		w = (view.right - view.left) * h / (view.bottom - view.top);
+	g->status = 415;
+	if (!(w > 0 && h > 0 && w < 1e30 && h < 1e30))
+		return;
+	if (!has_view)
+		view = (Box) { 0, 0, w, h };
+	const int visible = found >= 0 && !style.hidden && !style.flat && applies(s, n);
+	Place place = { .style = &style, .width = w, .height = h, .opacity = 1, .matrix = unchanged };
+	/* The root element turns around its middle. */
+	if (!style.has_origin) {
+		style.origin[0] = style.origin[1] = (Length) { 0.5, 1 };
+		style.has_origin = 1;
+	}
+	move_place(&place);
+	const Transform fit = fit_view_box(s, n, &view, w, h);
+	place.matrix = combine(&place.matrix, &fit);
+	place.width = view.right - view.left;
+	place.height = view.bottom - view.top;
+	/* The size can be the one of the content. */
+	const int measured = !has_view && (wide != 1 || high != 1) && visible;
+	const int opened = !(measured || needed & DRAW_PIXELS) || open_pictures(&s->pictures, d, &s->work);
+	g->status = 413;
+	if (opened && measured) {
+		Target size = { .object = nowhere, .drawn = nowhere };
+		draw_all(s, &size, root, &place);
+		if (size.object.right > 0 && size.object.bottom > 0) {
+			w = size.object.right;
+			h = size.object.bottom;
+		}
+	}
+	w = (float) w;
+	h = (float) h;
+	const int scalable = has_view && !find_attribute(d, n, A_WIDTH) && !find_attribute(d, n, A_HEIGHT);
+	if (opened) {
+		g->original_width = limited(w + 0.5, 1 << 30);
+		g->original_height = limited(h + 0.5, 1 << 30);
+		g->original_width += !g->original_width;
+		g->original_height += !g->original_height;
+		if (fit_size(g, w, h, x, y, scalable)) {
+			g->status = 0;
+			if (needed & DRAW_PIXELS) {
+				const Transform scale = { g->width / w, 0, 0, g->height / h, 0, 0 };
+				place.matrix = combine(&scale, &place.matrix);
+				paint_root(s, g, root, &place, &view, visible);
+				if (!g->pixels)
+					g->width = g->height = 0;
+			}
+		}
+	}
+	close_pictures(&s->pictures);
+}
+
+int
+open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
+{
+	*g = (Drawing) { 0 };
+	/* The document changes the text. */
+	char *source = needed & DRAW_VECTOR ? malloc(length ? length : 1) : NULL;
+	if (source)
+		memcpy(source, text, length);
+	Document d;
+	int status = open_document(&d, text, length);
+	if (!status && needed & DRAW_VECTOR) {
+		g->vector = source ? write_document(&d, &g->length) : NULL;
+		if (g->vector)
+			g->safe = g->length == length && !memcmp(g->vector, source, length);
+		else
+			status = 413;
+	}
+	free(source);
+	if (!status && needed != DRAW_VECTOR) {
+		Sheet sheet = { 0 };
+		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .work = MOST_WORK, .contexts = -1 };
+		g->status = 413;
+		if (open_sheet(&sheet, &d) && s.busy)
+			draw_root(&s, g, x, y, needed);
+		g->work = MOST_WORK - s.work;
+		free(s.busy);
+		close_sheet(&sheet);
+	}
+	close_document(&d);
+	return status;
+}
+
+void
+close_drawing(Drawing *g)
+{
+	free(g->pixels);
+	free(g->vector);
+	*g = (Drawing) { 0 };
+}
