@@ -291,6 +291,8 @@ JPEG at Q100. Usual pictures take 8 to 17 ns. Small pictures are searched more
 thoroughly. This takes up to 100 ns for each pixel of a lossless WebP file with
 at most 160,000 pixels. For a PNG file with at most 66,000 bytes before the
 compression, it can be 300 ns, but no more than 3 ms in all.
+A still WebP picture with few pixels or few colors can need both WebP files,
+which takes the sum of both times.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is

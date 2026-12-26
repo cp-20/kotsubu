@@ -120,6 +120,10 @@ const choices = [
   ['Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`.', {
     'vp8/encoder.c': 'next_score cost_of modes_to_try cost_of_large',
   }],
+  ['Whether a lossless or a lossy file is smaller. `encode_webp` writes one of them.', {
+    'webp-choice.c': 'weights sum_of_four code_bits is_like_left survey_row level_bits square_bits fill_square square_seen part light red_or_blue '
+      + 'green light_bits place_bits places_bits guess_lossy',
+  }],
 ];
 
 // These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests

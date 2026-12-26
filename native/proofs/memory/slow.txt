@@ -18,6 +18,7 @@
 299 complete (vp8l-codes.c)
 290 read_lengths (vp8l-codes.c) part 6 of 12
 278 add_line (alpha-mask.c) COUNTING=0
+278 encode_lossy (webp.c) part 3 of 3
 240 table_says (vp8l-codes.c)
 235 deflate_few (deflate-blocks.c) SHORT_COUNT=3
 232 start_picture (jpeg-reader.c)
@@ -47,10 +48,10 @@
 165 find_matches (vp8l.c)
 164 flow_push (complete/codec.c) part 1 of 4
 164 read_picture (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
-161 encode_lossy (webp.c)
+162 encode_lossy (webp.c) part 2 of 3
 160 cuts_color (webp.c)
+160 encode_lossy (webp.c) part 1 of 3
 160 read_all_parts (tiff-reader.c)
-160 write_still (webp.c)
 159 sum_rows (planes.c)
 158 lane_row (jpeg-reader.c)
 156 predict_band (vp8l-any.c) part 2 of 2
@@ -137,6 +138,7 @@
 96 draw_group (svg/draw.c)
 96 palette_count (codecs.c)
 96 read_bands (jpeg-reader.c) FOR_PLANES=0
+95 encode_webp (webp.c)
 94 add_filter (svg/filter.c)
 93 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=0
 93 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
@@ -249,6 +251,7 @@
 54 finish_added_planes (webp.c)
 54 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=0
 53 add_lossless (webp.c)
+53 make_lossless (webp.c)
 53 write_gradient (vp8l-any.c)
 53 write_mask (alpha-mask.c)
 52 add_letters (svg/text.c)
@@ -282,7 +285,6 @@
 48 many_colors (vp8l-colors.c)
 48 start_plane (jpeg-reader.c)
 48 tiff_fax_row (tiff-fax.c)
-47 encode_still (complete/codec.c)
 47 enter_codeword (vp8l-codes.c) part 2 of 5
 47 finish_scans (jpeg-reader.c) FOR_PLANES=0
 47 linear_row (svg/paint.c)
@@ -327,7 +329,6 @@
 41 usual_samples (jpeg-wide.c)
 41 vp8l_plan_plain (vp8l.c)
 41 write_joined (vp8l-any.c)
-40 encode_webp (webp.c)
 40 finish_picture (jpeg-reader.c)
 40 resize_until (tiff-reader.c)
 40 start_canvas (tiff-reader.c)

@@ -1,0 +1,394 @@
+/* Guess how many bytes a picture takes, without losses and with them. This takes a few percent of the
+ * time for one of these files. */
+#include "webp-choice.h"
+#include <string.h>
+#include <wasm_simd128.h>
+
+/* All numbers here fit our two writers for public pictures. If one of the writers changes, they may
+ * have to change as well. */
+enum {
+	LOOK = 4096,                 /* A first look at so many pixels is enough for most photos, */
+	LEAST = 8192, ROWS = 32,     /* and at so many pixels and rows for all others. */
+	LARGE = 250000,              /* For more pixels, only one file is written. */
+	SOME_BYTES = 100,            /* in each lossless file, for its codes */
+	LOSSY_BYTES = 150,           /* in each lossy file */
+};
+/* What the levels of a lossy file take, compared with level_bits() */
+#define LOSSY_SCALE 1.6f
+/* A photo takes so many bits for each pixel, or so many times the bytes of a lossy file. */
+#define PHOTO_BITS 6
+#define PHOTO 3
+/* The guess for a lossless file doesn't know that patterns can repeat. So it can be so many times too
+ * large if at most one of a hundred pixels has a new color. */
+#define PATTERN 4
+
+/* A shape with a single color, for example. Then a lossy file is little more than the alpha, which
+ * has no losses there either. So a lossless one has about the same size, or less. */
+static int
+only_alpha(const Guess *g)
+PROMISE(needs(object(g, sizeof(Guess))) writes())
+{
+	return g->transparent && g->repeats && g->lossy < 2 * LOSSY_BYTES;
+}
+
+int
+lossless_first(const Guess *g)
+{
+	if (g->few || only_alpha(g))
+		return 1;
+	/* The guess for a lossy file leaves out its alpha. */
+	const int repeats = g->repeats && (g->large ? g->transparent || g->lossless < 2 * g->lossy : g->lossless < PATTERN * g->lossy);
+	return repeats || g->lossless < 0.6f * g->lossy;
+}
+
+int
+lossless_enough(const Guess *g, size_t lossless)
+{
+	/* The guess for a lossy file is about right without photos in the picture. */
+	const int sure = g->few || g->repeats || g->transparent;
+	return (g->large && !g->few) || only_alpha(g) || lossless < (sure ? 0.9f : 0.5f) * g->lossy;
+}
+
+int
+lossless_pays(const Guess *g, size_t lossy)
+{
+	return !g->large && (g->lossless < 1.1f * lossy || (g->repeats && g->lossless < (float) PATTERN * lossy));
+}
+
+/* ---- The lossless file ---- */
+
+/* What a pixel is like: the one to its left, the one above, one in the cache, or nothing yet */
+enum { LEFT, ABOVE, KNOWN, NEW, KINDS };
+
+typedef struct {
+	uint32_t pixels, opaque;     /* how many, and all of them together */
+	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
+	uint32_t places[256];        /* in the cache */
+	uint32_t differences[4][256], colors[4][256]; /* new ones, with a prediction and without */
+	uint32_t cache[256];
+} Survey;
+
+/* x * log2(x), nearly, up to 1 << 26 */
+static inline v128_t
+weights(v128_t x)
+{
+	const v128_t f = wasm_f32x4_convert_i32x4(x);
+	const v128_t m = wasm_v128_or(wasm_v128_and(f, wasm_i32x4_splat(0x7fffff)), wasm_i32x4_splat(0x3f800000));
+	const v128_t curve = wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_add(wasm_f32x4_mul(m, wasm_f32x4_splat(-1.0f / 3)), wasm_f32x4_splat(2)), m), wasm_f32x4_splat(-5.0f / 3 - 127));
+	const v128_t log = wasm_f32x4_add(wasm_f32x4_convert_i32x4(wasm_u32x4_shr(f, 23)), curve);
+	return wasm_f32x4_mul(f, log);
+}
+
+static inline float
+sum_of_four(v128_t v)
+{
+	const v128_t two = wasm_f32x4_add(v, wasm_i32x4_shuffle(v, v, 2, 3, 0, 1));
+	return wasm_f32x4_extract_lane(two, 0) + wasm_f32x4_extract_lane(two, 1);
+}
+
+/* How many bits the best code takes for things that come so often. There are n of them, 4 or 256. */
+static float
+code_bits(const uint32_t *counts, int n)
+PROMISE(needs((n == 4 || n == 256) && object(counts, 4 * n)) writes())
+{
+	v128_t all = wasm_i32x4_splat(0), sum = all;
+	for (int i = 0; i < n; i += 4)
+	LOOP(writes(i, all, sum) keeps(i >= 0 && i <= n && i % 4 == 0) lessens(n - i))
+	{
+		const v128_t v = wasm_v128_load(counts + i);
+		if (!wasm_v128_any_true(v))
+			continue;
+		all = wasm_i32x4_add(all, v);
+		sum = wasm_f32x4_add(sum, weights(v));
+	}
+	all = wasm_i32x4_add(all, wasm_i32x4_shuffle(all, all, 2, 3, 0, 1));
+	all = wasm_i32x4_add(all, wasm_i32x4_shuffle(all, all, 1, 0, 3, 2));
+	return wasm_f32x4_extract_lane(weights(all), 0) - sum_of_four(sum);
+}
+
+/* Whether the pixel above differs less from the one to its left than that from the one below. Then this
+ * one is probably more like the one to its left. */
+static inline int
+is_like_left(uint32_t left, uint32_t above, uint32_t corner)
+{
+	const v128_t both = wasm_i32x4_make(left, above, 0, 0), old = wasm_i32x4_make(corner, corner, 0, 0);
+	const v128_t apart = wasm_v128_or(wasm_u8x16_sub_sat(both, old), wasm_u8x16_sub_sat(old, both));
+	const v128_t sums = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(apart));
+	return wasm_i32x4_extract_lane(sums, 1) < wasm_i32x4_extract_lane(sums, 0);
+}
+
+/* Count the parts of a color, or of a difference. Red and blue are relative to green. */
+static inline void
+count_parts(uint32_t counts[4][256], uint32_t color, uint32_t from)
+PROMISE(needs(object(counts, 4 * 256 * sizeof(uint32_t))) writes(whole(counts)))
+{
+	const uint32_t green = (color >> 8) - (from >> 8);
+	counts[0][green & 255]++;
+	counts[1][((color >> 16) - (from >> 16) - green) & 255]++;
+	counts[2][(color - from - green) & 255]++;
+	counts[3][((color >> 24) - (from >> 24)) & 255]++;
+}
+
+/* Returns its kind. */
+static inline unsigned
+survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner)
+PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(returned < KINDS))
+{
+	const uint32_t place = now * 0x1e35a7bdu >> 24;
+	unsigned kind = LEFT;
+	if (now != left)
+		kind = now == above ? ABOVE : s->cache[place] == now ? KNOWN : NEW;
+	if (kind == KNOWN)
+		s->places[place]++;
+	if (kind == NEW) {
+		count_parts(s->differences, now, is_like_left(left, above, corner) ? left : above);
+		count_parts(s->colors, now, 0);
+		s->cache[place] = now;
+	}
+	s->opaque &= now;
+	s->next[before][kind]++;
+	return kind;
+}
+
+/* The pixels from `at` on, of w ones in each row. The first row has none above. */
+static void
+survey_row(Survey *s, const uint32_t *pixels, uint32_t size, uint32_t at, int w)
+PROMISE(
+	needs(object(s, sizeof(Survey)) && w >= 1 && w <= 8192 && size <= 1 << 26 && object(pixels, 4 * size))
+	needs((uint32_t) w <= size && at <= size - w && (at == 0 || at >= (uint32_t) w))
+	writes(*s)
+)
+{
+	const uint32_t *const row = pixels + at, *const up = at ? row - w : row;
+	uint32_t left = at ? up[0] : 0, corner = left;
+	unsigned kind = LEFT;
+	for (int x = 0; x < w;)
+	LOOP(writes(x, left, corner, kind, whole(s)) keeps(x >= 0 && x <= w && kind < KINDS) lessens(w - x))
+	{
+		/* Most drawings have long runs of a color. */
+		if (kind == LEFT && x >= 1 && x <= w - 4 && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(row + x), wasm_v128_load(row + x - 1)))) {
+			s->next[LEFT][LEFT] += 4;
+			corner = at ? up[x + 3] : left;
+			x += 4;
+			continue;
+		}
+		const uint32_t above = at ? up[x] : left;
+		kind = survey_pixel(s, kind, row[x], left, above, corner);
+		left = row[x];
+		corner = above;
+		x++;
+	}
+	s->pixels += w;
+}
+
+/* One of so many rows */
+static void
+survey_rows(Survey *s, const uint32_t *pixels, int w, int h, int every)
+PROMISE(
+	needs(object(s, sizeof(Survey)) && w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && every >= 1 && every <= 1 << 16)
+	needs(PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	writes(*s)
+)
+{
+	for (int y = every / 2; y < h; y += every)
+	LOOP(writes(y, whole(s)) keeps(y >= 0 && y <= h + every) lessens(h + every - y))
+	{
+		(void) product(y, w);
+		if (y)
+			inside(y - 1, 1, h, w);
+		survey_row(s, pixels, product(h, w), line_start(y, h, w), w);
+	}
+}
+
+/* What the survey says about all of these pixels: the bits for each one, too */
+static float
+guess_lossless(Guess *g, const Survey *s, int area, uint32_t *new)
+PROMISE(
+	needs(object(g, sizeof(Guess)) && object(s, sizeof(Survey)) && object(new, 4))
+	writes(*g, *new)
+)
+{
+	const uint32_t (*const next)[KINDS] = s->next;
+	*new = next[LEFT][NEW] + next[ABOVE][NEW] + next[KNOWN][NEW] + next[NEW][NEW];
+	const float kinds = code_bits(next[LEFT], KINDS) + code_bits(next[ABOVE], KINDS) + code_bits(next[KNOWN], KINDS) + code_bits(next[NEW], KINDS);
+	const float differences = code_bits(s->differences[0], 256) + code_bits(s->differences[1], 256) + code_bits(s->differences[2], 256) + code_bits(s->differences[3], 256);
+	const float colors = code_bits(s->colors[0], 256) + code_bits(s->colors[1], 256) + code_bits(s->colors[2], 256) + code_bits(s->colors[3], 256);
+	const float bits = (kinds + code_bits(s->places, 256) + (differences < colors ? differences : colors)) / s->pixels;
+	g->lossless = bits / 8 * area + SOME_BYTES;
+	g->repeats = *new < s->pixels / 100;
+	g->transparent = s->opaque >> 24 != 255;
+	return bits;
+}
+
+/* ---- The lossy file ---- */
+
+/* The bits for the quantized levels of these four numbers, nearly: 1.5 + 2 log2(1 + x) for those above 1/2 */
+static inline v128_t
+level_bits(v128_t v, v128_t per_step)
+{
+	const v128_t x = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_abs(v)), per_step);
+	const v128_t exponents = wasm_i32x4_sub(wasm_f32x4_add(x, wasm_f32x4_splat(1)), wasm_i32x4_splat(127 << 23));
+	const v128_t bits = wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(exponents), wasm_f32x4_splat(2.0f / (1 << 23))), wasm_f32x4_splat(1.5f));
+	return wasm_v128_and(bits, wasm_f32x4_gt(x, wasm_f32x4_splat(0.5f)));
+}
+
+/* Sums and differences of four rows */
+#define SUMS(a, b, c, d) do { \
+	const v128_t e = wasm_i32x4_add(a, b), f = wasm_i32x4_sub(a, b), g = wasm_i32x4_add(c, d), i = wasm_i32x4_sub(c, d); \
+	a = wasm_i32x4_add(e, g), b = wasm_i32x4_add(f, i), c = wasm_i32x4_sub(e, g), d = wasm_i32x4_sub(f, i); \
+} while (0)
+/* Columns become rows. */
+#define TURN(a, b, c, d) do { \
+	const v128_t e = wasm_i32x4_shuffle(a, b, 0, 4, 1, 5), f = wasm_i32x4_shuffle(c, d, 0, 4, 1, 5); \
+	const v128_t g = wasm_i32x4_shuffle(a, b, 2, 6, 3, 7), i = wasm_i32x4_shuffle(c, d, 2, 6, 3, 7); \
+	a = wasm_i64x2_shuffle(e, f, 0, 2), b = wasm_i64x2_shuffle(e, f, 1, 3); \
+	c = wasm_i64x2_shuffle(g, i, 0, 2), d = wasm_i64x2_shuffle(g, i, 1, 3); \
+} while (0)
+
+/* The same for 4 x 4 numbers, after a transform and without their mean */
+static inline v128_t
+square_bits(v128_t a, v128_t b, v128_t c, v128_t d, v128_t per_step)
+{
+	SUMS(a, b, c, d);
+	TURN(a, b, c, d);
+	SUMS(a, b, c, d);
+	a = wasm_v128_and(a, wasm_i32x4_make(0, -1, -1, -1));
+	return wasm_f32x4_add(wasm_f32x4_add(level_bits(a, per_step), level_bits(b, per_step)), wasm_f32x4_add(level_bits(c, per_step), level_bits(d, per_step)));
+}
+
+/* Nobody sees the color of transparent pixels, so they take one of the others. Returns 0 if there is none. */
+static int
+fill_square(v128_t p[4])
+PROMISE(needs(object(p, 64)) writes(whole(p)))
+{
+	uint32_t v[16], seen = 0;
+	memcpy(v, p, 64);
+	for (int i = 0; i < 16; i++)
+		seen = v[i] >> 24 ? v[i] : seen;
+	for (int i = 0; i < 16; i++)
+		v[i] = v[i] >> 24 ? v[i] : seen;
+	memcpy(p, v, 64);
+	return seen != 0;
+}
+
+static inline int
+square_seen(v128_t p[4])
+{
+	const v128_t all = wasm_v128_and(wasm_v128_and(p[0], p[1]), wasm_v128_and(p[2], p[3]));
+	return wasm_i32x4_all_true(wasm_u32x4_shr(all, 24)) || fill_square(p);
+}
+
+static inline v128_t
+part(v128_t p, int shift)
+{
+	return wasm_v128_and(wasm_u32x4_shr(p, shift), wasm_i32x4_splat(255));
+}
+
+static inline v128_t
+light(v128_t p)
+{
+	return wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_add(part(p, 16), part(p, 0)), wasm_i32x4_shl(part(p, 8), 1)), 2);
+}
+
+static inline v128_t
+red_or_blue(v128_t p)
+{
+	return wasm_i32x4_shr(wasm_i32x4_sub(part(p, 16), part(p, 0)), 1);
+}
+
+static inline v128_t
+green(v128_t p)
+{
+	return wasm_i32x4_shr(wasm_i32x4_sub(wasm_i32x4_add(part(p, 16), part(p, 0)), wasm_i32x4_shl(part(p, 8), 1)), 2);
+}
+
+static inline v128_t
+light_bits(v128_t p[4], v128_t per_step)
+{
+	return square_seen(p) ? square_bits(light(p[0]), light(p[1]), light(p[2]), light(p[3]), per_step) : wasm_i32x4_splat(0);
+}
+
+/* Bits for a square of 8 x 8 pixels: the upper half of its brightness counts twice, and its colors have half
+ * the size. The pixels are the first ones in a picture with rows of this width. */
+static v128_t
+place_bits(const uint32_t *pixels, int w, v128_t per_step)
+PROMISE(needs(w >= 8 && w <= 8192 && object(pixels, 4 * (7 * w + 8))) writes())
+{
+#define ROW(r) wasm_v128_load(pixels + (r) * w)
+#define REST(r) wasm_v128_load(pixels + (r) * w + 4)
+#define HALF(r) wasm_i32x4_shuffle(ROW(r), REST(r), 0, 2, 4, 6)
+	v128_t one[4] = { ROW(0), ROW(1), ROW(2), ROW(3) }, two[4] = { REST(0), REST(1), REST(2), REST(3) };
+	v128_t both[4] = { HALF(0), HALF(2), HALF(4), HALF(6) };
+	const v128_t lights = wasm_f32x4_add(light_bits(one, per_step), light_bits(two, per_step));
+	v128_t colors = wasm_i32x4_splat(0);
+	if (square_seen(both))
+		colors = wasm_f32x4_add(square_bits(red_or_blue(both[0]), red_or_blue(both[1]), red_or_blue(both[2]), red_or_blue(both[3]), per_step),
+			square_bits(green(both[0]), green(both[1]), green(both[2]), green(both[3]), per_step));
+	return wasm_f32x4_add(wasm_f32x4_add(lights, lights), colors);
+}
+
+/* All of them side by side */
+static v128_t
+places_bits(const uint32_t *pixels, uint32_t size, uint32_t at, int w, v128_t per_step)
+PROMISE(
+	needs(w >= 8 && w <= 8192 && size <= 1 << 26 && object(pixels, 4 * size) && 8 * (uint32_t) w <= size && at <= size - 8 * w)
+	writes()
+)
+{
+	v128_t sum = wasm_i32x4_splat(0);
+	for (int x = 0; x <= w - 8; x += 8)
+	LOOP(writes(x, sum) keeps(x >= 0 && x <= w && x % 8 == 0) lessens(w - x))
+		sum = wasm_f32x4_add(sum, place_bits(pixels + at + x, w, per_step));
+	return sum;
+}
+
+/* A lossy file with this quantizer, without its alpha, from one of so many rows of squares */
+static float
+guess_lossy(const uint32_t *pixels, int w, int h, int step, int every)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && step >= 0 && step <= 127 && every >= 8 && every <= 64)
+	needs(PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	writes()
+)
+{
+	const v128_t per_step = wasm_f32x4_splat(1 / (3.08f * (step + 4)));
+	v128_t sum = wasm_i32x4_splat(0);
+	int rows = 0;
+	for (int y = every / 2; w >= 8 && y <= h - 8; y += every)
+	LOOP(writes(y, sum, rows) keeps(y >= 0 && y <= h + every && rows >= 0 && rows <= y) lessens(h + every - y))
+	{
+		sum = wasm_f32x4_add(sum, places_bits(pixels, product(h, w), lines_start(y, 8, h, w), w, per_step));
+		rows++;
+	}
+	if (!rows)
+		return LOSSY_BYTES;
+	return LOSSY_BYTES + sum_of_four(sum) * LOSSY_SCALE / 8 * ((float) w * h / (64.0f * (w / 8) * rows));
+}
+
+/* ---- Both ---- */
+
+void
+guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
+{
+	Survey s;
+	memset(&s, 0, sizeof(s));
+	s.opaque = ~0u;
+	const int area = product(h, w), wide = area / LEAST, all = wide <= 1 ? 1 : wide < h / ROWS ? wide : h / ROWS + 1;
+	const int few = area / LOOK > 8 * all ? area / LOOK : 8 * all, squares = area < 2 * LEAST ? 8 : area < 32 * LEAST ? 32 : 64;
+	uint32_t new;
+	*g = (Guess) { .large = area >= LARGE };
+	/* First a few rows, which are enough for photos. */
+	if (few <= h / 2) {
+		survey_rows(&s, pixels, w, h, few);
+		const float bits = guess_lossless(g, &s, area, &new);
+		const int colorful = new > s.pixels / 4;
+		if (colorful && bits > PHOTO_BITS)
+			return;
+		g->lossy = guess_lossy(pixels, w, h, step, squares);
+		if (colorful && g->lossless > PHOTO * g->lossy)
+			return;
+	} else
+		g->lossy = guess_lossy(pixels, w, h, step, squares);
+	survey_rows(&s, pixels, w, h, all);
+	(void) guess_lossless(g, &s, area, &new);
+}

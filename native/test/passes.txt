@@ -1652,6 +1652,13 @@ webp-animation.c
     draw_webp: 256 frames + 65536
     webp_count: 65536
     webp_open copy: 0.5 pixels + 65536
+webp-choice.c
+    code_bits: 65536
+    guess_lossy: 65536
+    guess_sizes copy: 65536
+    places_bits: 65536
+    survey_row: 4 result + 65536
+    survey_rows: 65536
 webp-file.c
     webp_file 1: 65536
     webp_file 2: 1 bytes + 65536
