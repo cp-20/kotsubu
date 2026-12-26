@@ -41,6 +41,9 @@ counted_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CO
 
 static long accepted, refused, limited, read_again, styles[GREEN_AND_CACHE + 1];
 static long large_tables[GREEN_AND_CACHE + 1]; /* How many of those had them? */
+/* Pictures that the reader knows to be opaque, those with opaque literals only that left a loop, and opaque ones that
+ * it has to look at */
+static long known_opaque, left_opaque, unknown_opaque;
 static int careful;                  /* The data never uses unwritten places of the cache. */
 
 /* A copy without a single byte behind it, for the sanitizer */
@@ -161,6 +164,7 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 	if (tables_built - tables > 2 * (long) w * h / (long) WORTH_TABLES)
 		fail("%s, %d x %d: %ld tables are too many for so few pixels", name, w, h, tables_built - tables);
 	const int looped = r && r->main->style != SIMPLE;
+	int known = 0, all = 1;
 	const long codes = codes_read;
 	for (int y = 0, count; !status && y < h; y += count) {
 		const uint8_t *const rows = vp8l_rows(r, &count, &stride);
@@ -169,8 +173,24 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 			break;
 		}
 		status = rows ? 0 : 422;
-		for (int i = 0; rows && i < count; i++)
+		const int opaque = rows && vp8l_opaque(r);
+		if (opaque && y && !known)
+			fail("%s, %d x %d: suddenly opaque in row %d", name, w, h, y);
+		for (int i = 0; rows && i < count; i++) {
 			memcpy(got + (y + i) * row, rows + i * stride, row);
+			for (int x = 0; x < w; x++)
+				if (rows[i * stride + 4 * x + 3] != 255) {
+					if (opaque)
+						fail("%s, %d x %d: row %d isn't opaque", name, w, h, y + i);
+					all = 0;
+				}
+		}
+		known = y ? known + opaque : opaque;
+		if (rows && y + count == h) {
+			known_opaque += opaque;
+			left_opaque += !opaque && looped && r->main->opaque;
+			unknown_opaque += all && !opaque;
+		}
 	}
 	if (r) {
 		styles[r->main->style]++;
@@ -397,7 +417,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < count; i++) {
 		const int big = some(4) == 0, w = 1 + some(big ? 500 : 70), h = 1 + some(big ? 300 : 70);
 		const Habits a = { .plain = some(3) == 0, .groups = 1 + some(some(4) ? 12 : 100), .reach = some(2) ? 40 : 1 + some(40),
-			.calm = some(2), .careful = some(3), .green = some(3) == 0 };
+			.calm = some(2), .careful = some(3), .green = some(3) == 0, .opaque = some(3) == 0 };
 		groups_room = 22000 * (1 + some(6));
 		/* Most loops also have to read small pictures. */
 		worth_tables = some(4) ? 1 : 256;
@@ -406,13 +426,16 @@ main(int argc, char **argv)
 		check_encoder(w, h, some(7));
 		/* Many things only happen at the start of a picture. */
 		for (int k = 0; k < 20; k++)
-			check_stream(1 + some(12), 1 + some(12), &(Habits) { .groups = 1 + some(3), .reach = 1 + some(40), .calm = some(2), .green = some(2) });
+			check_stream(1 + some(12), 1 + some(12), &(Habits) { .groups = 1 + some(3), .reach = 1 + some(40), .calm = some(2), .green = some(2), .opaque = some(2) });
 	}
 	printf("vp8l-reader: %ld pictures read, %ld refused, %ld copies (%ld far), %ld ended behind the data\n",
 		accepted, refused, copies, far_copies, behind);
 	printf("groups: %ld read again, %ld pictures with too many, %ld codes with a single length\n", read_again, limited, flat_codes);
 	printf("pictures without a loop: %ld, with colors: %ld, only green: %ld, with a cache: %ld, and only green: %ld\n",
 		styles[SIMPLE], styles[WHOLE_COLORS], styles[ONLY_GREEN], styles[COLORS_AND_CACHE], styles[GREEN_AND_CACHE]);
+	printf("opaque pictures: %ld known, %ld unknown, and %ld had to leave a loop\n", known_opaque, unknown_opaque, left_opaque);
+	if (count >= 60 && (!known_opaque || !left_opaque))
+		fail("no picture is known to be opaque, or all of them");
 	/* All loops have two sizes of tables, and both have to be tested. */
 	for (int i = WHOLE_COLORS; i <= GREEN_AND_CACHE; i++)
 		if (count >= 300 && (!large_tables[i] || large_tables[i] == styles[i]))

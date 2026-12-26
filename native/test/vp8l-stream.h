@@ -27,6 +27,7 @@ typedef struct {
 	int reach;                   /* the number of prefixes for distances, at most 40 */
 	int calm;                    /* mostly copies, and few different colors */
 	int careful;                 /* Only written places of the cache are used. */
+	int opaque;                  /* No literal makes a transparent pixel. In put_picture(): the only alpha, plus 1. */
 } Habits;
 
 /* ---- Codes ---- */
@@ -339,6 +340,8 @@ put_picture(int w, int h, int main, const Habits *a)
 		for (int k = 4; k >= 0; k--) {
 			const int constant = k < 4 && (a->plain || a->green ? k > 0 : single >> k & 1);
 			choose(&g[i].code[k], alphabet[k], constant ? 1 : most, &g[i].code[1], k ? 0 : cache);
+			if (k == 3 && a->opaque)
+				g[i].code[k] = (Code) { .count = 1, .symbol = { a->opaque - 1 }, .length = { 1 } };
 			/* Often all groups agree. */
 			if (constant && i && k && (a->calm || a->green))
 				g[i].code[k] = g[0].code[k];
@@ -412,6 +415,9 @@ put_stream(int w, int h, const Habits *a)
 {
 	int left = 15;
 	const Habits usual = { .groups = 1, .reach = 40 };
+	Habits own = *a;
+	if (a->opaque)
+		own.opaque = 256;
 	for (int transforms = a->plain ? 1 : some(5); transforms--;) {
 		const int kind = a->plain ? 3 : some(4);
 		if (!(left >> kind & 1))
@@ -422,15 +428,18 @@ put_stream(int w, int h, const Habits *a)
 			const int shift = 2 + some(8);
 			put(shift - 2, 3);
 			put_picture(tiles(w, shift), tiles(h, shift), 0, &usual);
+			if (a->opaque && kind == 0)
+				own.opaque = 1;
 		}
 		else if (kind == 3) {
-			const int colors = 1 + some(some(2) ? 256 : 17);
+			/* All numbers but the first one are behind the end of a table with one color. */
+			const int single = a->opaque && some(2), colors = single ? 1 : 1 + some(some(2) ? 256 : 17);
 			put(colors - 1, 8);
-			put_picture(colors, 1, 0, &usual);
+			put_picture(colors, 1, 0, single ? &(Habits) { .groups = 1, .reach = 40, .opaque = 256 } : &usual);
 			w = tiles(w, colors > 16 ? 0 : colors > 4 ? 1 : colors > 2 ? 2 : 3);
 		}
 	}
 	put(0, 1);
-	put_picture(w, h, 1, a);
+	put_picture(w, h, 1, &own);
 	bits = (bits + 7) / 8 * 8;
 }

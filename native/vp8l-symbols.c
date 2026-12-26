@@ -17,9 +17,10 @@ enum { SPECIAL = 16, PLACE_BITS = 11 };
 /* COLORS_AND_CACHE has three tables with 32 bits for each entry instead, one after the
  * other. In all of them, the lowest bits are the number of bits that belong to it.
  *
- * Green: one place in the cache at FIRST_PLACE, or with TWO_PLACES another one at
- *   SECOND_PLACE. With STOP it is something else: LITERAL with the green part at GREEN_PART, COPY with the number of extra
- *   bits at EXTRA_BITS and the smallest length at LEAST_LENGTH, or a longer codeword.
+ * Green: one place in the cache at FIRST_PLACE, and with TWO_PLACES another one at
+ *   SECOND_PLACE, where the same one is otherwise. With STOP it is something else:
+ *   LITERAL with the green part at GREEN_PART, COPY with the number of extra bits at
+ *   EXTRA_BITS and the smallest length at LEAST_LENGTH, or a longer codeword.
  * Other parts of a color: all three where they belong, and the number of bits in the byte
  *   for the green part. This is OTHERS_LONG if a single look-up doesn't know them.
  * Distances: the number of extra bits at MORE_BITS, and the smallest distance in pixels at
@@ -102,7 +103,7 @@ anything(any_alpha);
 	SYMBOL_OF(x) < LITERALS ? (w) == (SIZE_OF(x) | STOP | LITERAL | (uint32_t) SYMBOL_OF(x) << GREEN_PART) : \
 	SYMBOL_OF(x) < LITERALS + LENGTHS ? FIELD(w, 0, 6) == SIZE_OF(x) && ((w) & (STOP | LITERAL | COPY)) == (STOP | COPY) && \
 		FIELD(w, EXTRA_BITS, 5) == EXTRA_OF(SYMBOL_OF(x) - LITERALS) && (w) >> LEAST_LENGTH == LEAST_OF(SYMBOL_OF(x) - LITERALS) : \
-	((w) & STOP) == 0 && FIELD(w, FIRST_PLACE, 11) == CACHE_PLACE(x) && (!((w) & TWO_PLACES) ? FIELD(w, 0, 6) == SIZE_OF(x) : \
+	((w) & STOP) == 0 && FIELD(w, FIRST_PLACE, 11) == CACHE_PLACE(x) && (!((w) & TWO_PLACES) ? FIELD(w, 0, 6) == SIZE_OF(x) && (w) >> SECOND_PLACE == CACHE_PLACE(x) : \
 		IS_PLACE(SECOND_IN(x)) && SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) <= bits && FIELD(w, 0, 6) == SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) && \
 		(w) >> SECOND_PLACE == CACHE_PLACE(SECOND_IN(x)))))
 /* A part of a color in front of the others: `rest` is what was there for the bits behind it. */
@@ -324,7 +325,7 @@ PROMISE(
 		else {
 			/* The bits behind the first place can be enough for another one. */
 			const uint32_t next = own[i >> size], both = size + (next & 15), second = (next >> 4) - LITERALS - LENGTHS;
-			all = size | (place & 2047) << FIRST_PLACE;
+			all = size | (place & 2047) << FIRST_PLACE | place << SECOND_PLACE;
 			if ((next & 15) != TOO_LONG && next >> 4 >= LITERALS + LENGTHS && both <= bits)
 				all = both | TWO_PLACES | (place & 2047) << FIRST_PLACE | second << SECOND_PLACE;
 		}
@@ -1010,8 +1011,9 @@ PROMISE(
 	uint64_t bits = bits_at(data, at);
 	/* Look-ups go on with colors that nobody has written, and this tells it later. */
 	vec unknown = SPLAT32(0);
-	/* There are always two colors, but the second one doesn't count without TWO_PLACES. All
-	 * look-ups together use less than 64 bits, so their number is in the lowest bits of `used`. */
+	/* There are always two colors. Without TWO_PLACES the second one is the first one again,
+	 * and doesn't count. Any other place could be unwritten. All look-ups together use less
+	 * than 64 bits, so their number is in the lowest bits of `used`. */
 #define LOOK_UP() { \
 		entry = load32(tables + 4 * (next & ((1u << wide) - 1))); \
 		if (entry & STOP) \

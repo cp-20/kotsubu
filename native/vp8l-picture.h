@@ -48,6 +48,13 @@ typedef struct {
 	Slot *slot;
 } Groups;
 
+/* The literals with which a pixel of the result is always opaque. The code that decides it is ALPHA, or GREEN if
+ * colors have numbers. A copy and a color from the cache come from literals, too. */
+typedef struct {
+	int code;
+	uint8_t there[LITERALS];
+} OpaqueLiterals;
+
 typedef struct {
 	int w, h;
 	uint32_t all;                /* the number of pixels */
@@ -55,6 +62,8 @@ typedef struct {
 	int look_up;                 /* how many bits a loop looks up */
 	int plain;                   /* Red, blue and alpha never change inside of a group. */
 	uint32_t constant;           /* what green parts are added to if they are alone */
+	int opaque;                  /* The codes of all tiles have only such literals. */
+	int never_zero;              /* And the color 0 isn't one of them. */
 	int cache_bits;
 	uint32_t *cache;
 	uint32_t *colors;            /* These replace their numbers in the codes, or NULL. */
@@ -75,6 +84,26 @@ typedef struct {
 } Vp8lPicture;
 
 /* ---- In promises ---- */
+
+/* A list of opaque literals, and whether a literal belongs to it. A symbol for something else does, too. */
+#define OPAQUE_CODE(o) ((o)->code == GREEN || (o)->code == ALPHA)
+#define OPAQUE_LITERALS(o) (object(o, sizeof(OpaqueLiterals)) && OPAQUE_CODE(o))
+#define LITERAL_OPAQUE(l, o) ((l) < 0 || (l) >= LITERALS || (o)->there[(l) & 255])
+#if defined CBMC && defined KNOWS_TABLES
+/* Any symbol of the code that decides it, in the group with any number: -1 if it has fewer, and UNSEEN until somebody
+ * has looked at this group */
+enum { UNSEEN = -2 };
+extern int any_number, any_listed, its_literal;
+#define LITERAL_IN(c) (any_listed >= 0 && any_listed < (c)->count ? (c)->entries[any_listed] >> 4 : -1)
+#define LITERAL_OF(codes, o) ((o)->code == GREEN ? LITERAL_IN(&(codes)[GREEN]) : LITERAL_IN(&(codes)[ALPHA]))
+#define OPAQUE_SO_FAR(p, o) (!(p)->opaque || ((o) != NULL && LITERAL_OPAQUE(its_literal, o)))
+#define ONLY_OPAQUE(p, o) ((o) == NULL ? !(p)->opaque && !(p)->never_zero : \
+	(!(p)->opaque || LITERAL_OPAQUE(its_literal, o)) && !(p)->never_zero == (!(p)->opaque || (o)->there[0]))
+#define LITERAL_NOTE , its_literal
+#else
+#define ONLY_OPAQUE(p, o) 1
+#define LITERAL_NOTE
+#endif
 
 #if defined CBMC && defined KNOWS_TABLES
 /* Tables stay as they were built until a loop has read the pixels of all tiles that need them. The proofs look at any
@@ -189,7 +218,7 @@ uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
-	writes(b->at, *status, heap TABLE_NOTES)
+	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE)
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
@@ -207,19 +236,21 @@ PROMISE(needs(pixels <= 1 << 28 && frames >= 1 && frames <= 1000) writes() gives
 }
 
 /* Read everything in front of the pixels of the large picture. With `colors`, the codes
- * can get these instead of their numbers. Then they belong to the picture. `again` is how
+ * can get these instead of their numbers. Then they belong to the picture. `opaque` can be
+ * NULL, and then p->opaque becomes 0. `again` is how
  * many groups may be read again, and becomes what is left of it. Returns 0, or 413 or 422,
  * and the picture has no memory then. */
-int open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, uint32_t *again)
+int open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, const OpaqueLiterals *opaque, uint32_t *again)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
-	needs(object(again, sizeof(uint32_t)))
-	writes(b->at, *p, *again, heap TABLE_NOTES)
+	needs(object(again, sizeof(uint32_t)) && (opaque == NULL || OPAQUE_LITERALS(opaque)))
+	writes(b->at, *p, *again, heap TABLE_NOTES LITERAL_NOTE)
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
 	PICTURE_RIGHT(gives, p, !returned)
 	gives(returned || (colors != NULL && !p->cache_bits ? points(p->colors, colors) : missing(p->colors)))
+	gives(returned || ONLY_OPAQUE(p, opaque))
 );
 
 /* Read `count` rows from y on, which are the next ones. Returns the place of the first one

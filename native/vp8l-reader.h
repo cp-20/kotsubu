@@ -134,6 +134,22 @@ PROMISE(
 	gives(returned == NULL || VP8L_STATE(r))
 );
 
+/* Are all pixels opaque that have come so far? 0 if only a look at them can tell.
+ *
+ * Copies and most colors from the cache come from literals. But a place of the cache that nobody has written stands for
+ * the color 0. No loop reads that, so the simple function goes on from there. */
+INLINE int
+vp8l_opaque(const Vp8lReader *r)
+PROMISE(
+	needs(object(r, sizeof(Vp8lReader)) && object(r->main, sizeof(Vp8lPicture)))
+	writes()
+	gives(!returned || (r->main->opaque && (!r->main->never_zero || !r->main->cache_bits || r->main->style != SIMPLE)))
+)
+{
+	const Vp8lPicture *const p = r->main;
+	return p->opaque && !(p->never_zero && p->cache_bits && p->style == SIMPLE);
+}
+
 void vp8l_close(Vp8lReader *r)
 PROMISE(
 	VP8L_OWNED(needs, r, r != NULL)

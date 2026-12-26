@@ -225,6 +225,19 @@ function simpleCases(add) {
     const table = [[0b111, 3], [2, 8], [0, 1], ...only(8), ...black];
     add("a number behind the color table", withBits(4, 1, ...table, [0, 3], ...only(0b11100100), ...black),
         still(row([0, 8, 0, 255], [0, 16, 0, 254], [0, 24, 0, 253], [0, 0, 0, 0])));
+    // All literals are opaque, but the first pixel comes from a place of the cache that nobody has written, or from behind the end of a table
+    // with one opaque color. The rest is (0, 5, 0, 255), or that color. There is no hint, and a loop reads so many pixels.
+    const withoutHint = file => Buffer.from(file.map((byte, i) => i === 24 ? byte & ~16 : byte)), count = 20 * 20 - 1;
+    const first = (color, rest) => still({ w: 20, h: 20, pixels: Uint8Array.from([color, ...many(count, () => rest)].flat()) });
+    for (const place of [0, 1]) {
+        const codes = [...normal(many(282, i => i === 5 ? 1 : i >= 280 ? 2 : 0)), ...black], pixels = [[place ? 0b11 : 0b01, 2], ...many(count, () => [0, 1])];
+        add(`an empty place of the cache, ${place}`, withoutHint(withBits(20, 20, [0, 1], [1, 1], [1, 4], [0, 1], ...codes, ...pixels)), first([0, 0, 0, 0], [0, 5, 0, 255]), { sharp: "other" });
+        add(`an empty place of the cache, ${place}, with predictions`, withoutHint(withBits(20, 20, [0b001, 3], [7, 3], [0, 1], ...only(1), ...black, [0, 1], [1, 1], [1, 4], [0, 1],
+            ...codes.slice(0, -16), ...only(0), ...only(0), ...only(0), ...only(0), ...pixels)), still({ w: 20, h: 20, pixels: Uint8Array.from(many(400, i => [0, 5 * (i % 20 + Math.floor(i / 20)), 0, 255]).flat()) }));
+    }
+    const one = [[0b111, 3], [0, 8], [0, 1], ...only(8), ...black], two = [...only(0, 1), ...black];
+    add("only the color of a table with one", withoutHint(withBits(20, 20, ...one, [0, 3], ...only(0), ...black)), first([0, 8, 0, 255], [0, 8, 0, 255]));
+    add("a number behind a table with one color", withoutHint(withBits(20, 20, ...one, [0, 3], ...two, [1, 1], ...many(59, () => [0, 1]))), first([0, 0, 0, 0], [0, 8, 0, 255]), { sharp: "other" });
     add("each distance nearby", ...nearby());
     add("each length", ...lengths());
 }
