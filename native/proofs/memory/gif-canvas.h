@@ -7,7 +7,6 @@
 
 /* The place of the pixel, which nobody ever sets */
 static int any_column, any_row;
-static Seen seen;
 
 /* Nothing is on the canvas. */
 static void
@@ -16,7 +15,7 @@ seen_begin(void)
 	seen = (Seen) { 0 };
 }
 
-#define SEEN_INSIDE walk_has(&walk, (uint32_t) any_column, (uint32_t) any_row)
+#define SEEN_INSIDE walk_has((uint32_t) any_column, (uint32_t) any_row)
 
 /* These indices are the output of all codes of the last image: lzw_decode() has read them from its
  * first sub-block on, with its number of bits, and for all of its pixels. */
@@ -50,7 +49,7 @@ seen_image(void)
 {
 	seen.drawn++;
 	__CPROVER_assert(seen.drawn == seen.read && seen.read == walk.images, "each image is drawn once");
-	gif_says_drawn(&seen, &walk, SEEN_INSIDE, seen.color);
+	gif_says_drawn(SEEN_INSIDE, seen.color);
 }
 
 /* The codes of the image are read. If the program in lzw.h had the numbers of this image and found

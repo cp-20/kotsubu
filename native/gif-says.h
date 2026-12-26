@@ -10,8 +10,9 @@
 #else
 #define walk_file(data, size) ((void) 0)
 #define walk_begin(data, size) ((void) 0)
-#define walk_step(data, size) ((void) 0)
+#define walk_block(data, size) ((void) 0)
 #define walk_part(data, size) ((void) 0)
+#define walk_end(data, size) ((void) 0)
 #endif
 #ifdef CBMC
 #include "proofs/memory/gif-canvas.h"
@@ -28,7 +29,7 @@ anything(any_color);
  * where the reader goes on. It has read all images in front of that. */
 #define WALK_LOST (walk.status == WALK_DAMAGED)
 #define WALK_USUAL(c) ((c).transparent == -1 && (c).after == AFTER_KEEP && (c).delay == 10)
-#define GIF_NEXT(g, data, size) (WALK_LOST || (walk.status == WALK_BLOCK && walk.at == (uint32_t) (g)->position && WALK_USUAL(walk.control) && seen.read == walk.images && \
+#define GIF_NEXT(g, data, size) (WALK_LOST || (walk.status == WALK_BLOCK && !walk.scans && walk.at == (uint32_t) (g)->position && WALK_USUAL(walk.control) && seen.read == walk.images && \
 	WALK_TABLE(walk) && (g)->colors == walk.colors && \
 	whichever(any_color, COLORS, (g)->global[any_color] == WALK_ENTRY(data, (uint32_t) (size), walk.table, walk.colors, any_color, (g)->pixels == GIF_RGBA))))
 /* A new reader begins with the first image, and each call reads the next one, with its time. */
