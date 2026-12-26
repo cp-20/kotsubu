@@ -388,6 +388,11 @@ PROMISE(
 	{
 		if (from > count - r.w)
 			break;
+		if (!blend && !a->rgba) {
+			memcpy(a->canvas + at, in + from, 4 * r.w);
+			from += r.w;
+			continue;
+		}
 		for (int x = 0; x < r.w; x++)
 		COUNTS(x, r.w, whole(a->canvas))
 		{

@@ -52,6 +52,7 @@ apng.c
     data_size: 65536
     draw_frame 1: 0.125 pixels + 65536
     draw_frame 2: 4 pixels + 65536
+    draw_frame copy: 1 pixels + 65536
     has_temporary_frame: 65536
     put copy: 1 bytes + 65536
     put_data: 65536
@@ -1465,6 +1466,7 @@ webp-animation.c
     clear_place copy: 65536
     draw_row 1: 4 pixels + 262144
     draw_row 2: 4 pixels + 262144
+    draw_row copy: 1 pixels + 65536
     draw_rows: 0.125 result + 65536
     draw_webp: 65536
     webp_open copy: 0.5 pixels + 65536
