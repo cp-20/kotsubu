@@ -563,12 +563,12 @@ lossy_categories(uint32_t *symbols, const vec *levels, int paired, int first)
 	return complete_large(symbols, first, bytes, levels[0], levels[1], paired);
 }
 
-/* What remains of the coefficients of a block. Returns whether it is anything. */
+/* What remains of the coefficients of a block, of brightness or others. Returns whether it is anything. */
 PROVE int
-lossy_quantize(vec *c, const Matrix *m)
+lossy_quantize(vec *c, const Matrix *m, int brightness)
 {
 	vec levels[2];
-	const vec some = put_levels(levels, c, m);
+	const vec some = brightness ? put_strong_levels(levels, c, m) : put_levels(levels, c, m);
 	c[0] = wasm_i16x8_mul(levels[0], m->step[0]);
 	c[1] = wasm_i16x8_mul(levels[1], m->step[1]);
 	return wasm_v128_any_true(some);

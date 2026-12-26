@@ -13,7 +13,11 @@ Rounding strengths to whole steps is what saves bytes. So this is what makes a
 lossy result right: **no strength in the file is further from the exact one than a
 part of a step.** A JPEG level has to be the nearest one, up to the precision of a
 transform: some strength within 0.3 of the exact one has it as its nearest level. In
-WebP files, 2 / 3 of a step are allowed, because our encoder prefers smaller levels.
+WebP files, a level is right if it's not further away than 0.55 steps, and never further from
+zero than the nearest one. Short waves of brightness are hard to see and cost many bits. So the
+level of such a wave can also be 0 if it's a little stronger, but always weaker than a whole step.
+Waves of colors keep 0.55: they stand for twice as many pixels in each direction, so they are twice as
+long and easy to see, and the errors of colors cost more quality than their bits would save.
 
 So these rules say how much a square of samples can lose at most. If two levels are both near
 enough, they don't say which one is better. A picture also loses something before that,
@@ -28,6 +32,9 @@ structure Term where
   pattern : Array Rat
   step : Nat
   level : Int
+  /-- How short the waves of a pattern for the brightness of 4 × 4 samples are: the number of half waves
+      from left to right, and from top to bottom. 0 for all other patterns -/
+  waves : Nat := 0
 
 /-- A square of samples as its file has it: a prediction, and what to add -/
 structure Piece where
@@ -52,17 +59,26 @@ def Piece.samples (p : Piece) : Array Rat :=
   p.terms.foldl (init := p.prediction) fun sum t =>
     if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))
 
-/-- How far from the exact strength a level may be, above or below, in units of
-    strength, for this step and level. The nearest level would be up to step / 2
-    away. -/
-abbrev Precision := (step : Nat) → (level : Int) → Rat
+/-- How far a level may be from the exact strength, in units of strength. The nearest level would
+    be up to step / 2 away. -/
+structure Precision where
+  /-- if the level is nearer to zero than the exact strength -/
+  below : Term → Rat
+  /-- if it's further away from zero -/
+  above : Term → Rat
+
+/-- Is a level right if the exact strength is this much larger than what the level stands for? -/
+def Precision.allows (precision : Precision) (t : Term) (apart : Rat) : Bool :=
+  if t.level = 0 then -precision.below t ≤ apart && apart ≤ precision.below t
+  else if 0 < t.level then -precision.above t ≤ apart && apart ≤ precision.below t
+  else -precision.below t ≤ apart && apart ≤ precision.above t
 
 /-- Are all levels of this square right for these samples of the source? -/
 def Piece.right (p : Piece) (precision : Precision) (source : Nat → Nat → Rat) : Bool :=
   let square := Array.ofFn fun i : Fin (p.side * p.side) =>
     source (p.x + i % p.side) (p.y + i / p.side) - p.prediction[i.val]?.getD 0
   p.terms.all fun t =>
-    distance (strength t.pattern square) (t.level * t.step) ≤ precision t.step t.level
+    precision.allows t (strength t.pattern square - t.level * t.step)
 
 /- ---- WebP ---- -/
 
@@ -100,25 +116,44 @@ def placeOf (quality : Nat) : Nat :=
   let x : Rat := if quality < 75 then quality / 150 else 2 * quality / 100 - 1
   ((List.range 128).filter fun n => x * 127 ^ 3 ≤ (127 - n : Nat) ^ 3).getLastD 0
 
-/-- RFC 6386, 14.1 and 9.6: the format derives the steps from the place. The one
-    for the mean of a color is that of two places before. -/
+/-- RFC 6386, 14.1 and 9.6: the format derives the steps from places in its tables. Errors of a
+    mean are easy to see, because they make edges between squares. So means have much finer steps
+    than in libwebp: those of 15 places before, the most that the format allows, and 8 places for
+    the averages of a whole macroblock. This pays for waves with steps that are up to two places
+    coarser, except for the best qualities. -/
 def stepsOf (quality : Nat) : Steps :=
   let place := placeOf quality
-  let mean := meanSteps[place]!
+  let place := min 127 (place + min 2 ((place - 5) / 4))
   let waves := waveSteps[place]!
-  { mean, waves, secondMean := 2 * mean, secondWaves := max 8 (waves * 155 / 100)
-    colorMean := meanSteps[min 117 (place - 2)]!, colorWaves := waves }
+  { mean := meanSteps[place - 15]!, waves
+    secondMean := 2 * meanSteps[place - 8]!, secondWaves := max 8 (waveSteps[place - 8]! * 155 / 100)
+    colorMean := meanSteps[min 117 (place - 15)]!, colorWaves := waves }
+
+-- No step for a mean is coarser than libwebp's, and no wave has one that is more than a tenth and a unit coarser.
+#guard (List.range 100).all fun quality =>
+  let (ours, place) := (stepsOf quality, placeOf quality)
+  ours.mean ≤ meanSteps[place]! && ours.secondMean ≤ 2 * meanSteps[place]! && ours.colorMean ≤ meanSteps[place - 2]! &&
+  ours.secondWaves ≤ max 8 (waveSteps[place]! * 155 / 100) && 10 * ours.waves ≤ 11 * waveSteps[place]! + 10
 
 /-- The strength of the filter that smoothes the edges of all squares after
-    decoding (RFC 6386, 15): about 1.2 · waves / 4 -/
+    decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. -/
 def filterOf (quality : Nat) : Nat :=
-  let level := (stepsOf quality).waves / 4 * 300 / 256
+  let level := (stepsOf quality).waves / 4 * 200 / 256
   if level < 2 then 0 else min 63 level
 
-/-- Our encoder often takes the smaller one of two levels, which needs fewer bits, if it's not
-    further away than 2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
-    That makes a difference for large levels. Its transforms are precise to 0.6. -/
-def webpPrecision : Precision := fun step level => 2 / 3 * step + level.natAbs * step ^ 2 / 2 ^ 14 + 0.6
+/-- Our encoder takes the nearest level, or the smaller one of two if that is hardly further away: up
+    to 0.55 steps. For brightness, a wave of length 1 also has this limit for level 0, and each shorter one
+    has 0.08 more, up to 0.95 for the shortest. The encoder multiplies with a rounded 1 / (4 · step)
+    instead of dividing. That makes a difference for large levels. Its transforms are precise to 0.6. -/
+def webpPrecision : Precision :=
+  let rest (t : Term) : Rat := t.level.natAbs * t.step ^ 2 / 2 ^ 14 + 0.6
+  let limit (t : Term) : Rat := if t.level = 0 then 0.55 + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
+  { below := fun t => limit t * t.step + rest t
+    above := fun t => t.step / 2 + rest t }
+
+-- A strength may be left out up to this limit, but never a whole step of 40.
+#guard (List.range 7).map (fun waves => webpPrecision.below { pattern := #[], step := 40, level := 0, waves } - 0.6) =
+  [22, 22, 25.2, 28.4, 31.6, 34.8, 38]
 
 /- ---- JPEG ---- -/
 
@@ -141,7 +176,7 @@ def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
 
 /-- The nearest level is at most half of a step away. libjpeg's transform is precise to
     0.3. -/
-def jpegPrecision : Precision := fun step _ => step / 2 + 0.3
+def jpegPrecision : Precision := { below := fun t => t.step / 2 + 0.3, above := fun t => t.step / 2 + 0.3 }
 
 /-- cos (k · π / 16). All but one of these are rounded to 64 bits. The one for 7 is
     calculated from them, so that the waves below are exactly at right angles to each

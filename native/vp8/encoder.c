@@ -196,6 +196,26 @@ PROMISE(
 	const int offset = whole_number(dead_ac * scale * ac + 0.5f);
 	m->dead[0] = dc_then_ac(whole_number(dead_dc * scale * dc + 0.5f), offset);
 	m->dead[1] = wasm_i16x8_splat(offset);
+	m->least[0] = m->least[1] = wasm_i32x4_splat(0);
+}
+
+/* Short waves are hard to see, and their levels cost the most bits. So a wave needs to be
+ * stronger for a level if it is shorter. A mean always gets the nearest level. */
+static void
+set_least(Matrix *m, int ac, int scale, float least, float slope)
+PROMISE(
+	needs(object(m, sizeof(Matrix)) && ac >= 4 && ac <= 1000 && scale >= 1 && scale <= 4)
+	writes(*m)
+)
+{
+	/* The number of half waves from left to right plus from top to bottom, in the order of forward() */
+	static const uint8_t WAVES[16] = { 0, 1, 1, 2, 2, 3, 3, 4, 2, 3, 3, 4, 4, 5, 5, 6 };
+	int16_t strength[16];
+	for (int i = 0; i < 16; i++)
+	COUNTS(i, 16, whole(strength))
+		strength[i] = WAVES[i] ? whole_number(scale * ac * (least + slope * (WAVES[i] - 1))) & 0x7fff : 0;
+	m->least[0] = wasm_v128_load(strength);
+	m->least[1] = wasm_v128_load(strength + 8);
 }
 
 static float
@@ -208,13 +228,18 @@ quantizer_scale(int quality)
 void
 vp8_tuning(Vp8Tuning *t, int quality)
 {
+	/* Errors of means make edges between blocks, which are easy to see. So their steps are much finer than
+	 * usual. This pays for slightly coarser waves, except for the best qualities. */
+	const int place = clamp((int) (127 * (1 - quantizer_scale(quality))), 0, 127);
+	const int coarser = place < 9 ? 0 : place < 13 ? 1 : 2;
 	*t = (Vp8Tuning) {
-		.step = clamp((int) (127 * (1 - quantizer_scale(quality))), 0, 127),
-		.chroma_dc = -2,
-		.dead_dc = 0.125f, .dead_ac = 0.05f, .dead_chroma = 0.06f,
+		.step = clamp(place + coarser, 0, 127),
+		.mean = -15, .second = -8, .chroma_mean = -15,
+		.dead_dc = 0, .dead_ac = 0.05f, .dead_chroma = 0.03f,
+		.least = 0.55f, .least_slope = 0.08f,
 		.filter = -1,
-		.submode_weight = 11, .mode_weight = 106, .chroma_weight = 120,
-		.split_penalty = 1000 / 256.f,
+		.mode_weight = 75, .chroma_weight = 85,
+		.submode_weight = 0.025f, .split_penalty = 1000 / 256.f,
 		.symbols = 1 << 20,
 	};
 }
@@ -234,17 +259,18 @@ PROMISE(
 }
 
 static void
-set_scores(Settings *s, const Vp8Tuning *t)
+set_scores(Settings *s, const Vp8Tuning *t, int ac)
 PROMISE(
-	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)))
+	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)) && ac >= 4 && ac <= 284)
 	writes(*s)
 )
 {
+	const float bit = t->submode_weight * ac * ac;
 	for (int above = 0; above < SUBMODES; above++)
 	COUNTS(above, SUBMODES, whole(s))
 		for (int left = 0; left < SUBMODES; left++)
 		COUNTS(left, SUBMODES, whole(s))
-			submode_scores(s->submode_score[above][left], submode_cost[above][left], t->submode_weight);
+			submode_scores(s->submode_score[above][left], submode_cost[above][left], bit);
 	for (int i = 0; i < 4; i++)
 	COUNTS(i, 4, whole(s))
 	{
@@ -274,24 +300,27 @@ PROMISE(
 {
 	Vp8Tuning *const t = &v->tuning;
 	Settings *const s = &v->settings;
-	set_scores(s, t);
 	t->step = clamp(t->step, 0, 127);
-	t->chroma_dc = clamp(t->chroma_dc, -15, 15);
-	const int dc = vp8_dc_steps[t->step], ac = vp8_ac_steps[t->step];
+	t->mean = clamp(t->mean, -15, 15);
+	t->second = clamp(t->second, -15, 15);
+	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
+	const int dc = vp8_dc_steps[clamp(t->step + t->mean, 0, 127)], ac = vp8_ac_steps[t->step];
+	set_scores(s, t, ac);
 	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac);
+	set_least(&s->small, ac, 4, t->least, t->least_slope);
 	s->large = s->small;
 	s->large.inverse[0] = wasm_i16x8_replace_lane(s->large.inverse[0], 0, 0);
 	s->large.step[0] = wasm_i16x8_replace_lane(s->large.step[0], 0, 0);
-	const int second_ac = ac * 155 / 100;
-	set_matrix(&s->second, 2 * dc, second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
-	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_dc, 0, 117)], ac, 4,
+	const int place = clamp(t->step + t->second, 0, 127), second_ac = vp8_ac_steps[place] * 155 / 100;
+	set_matrix(&s->second, 2 * vp8_dc_steps[place], second_ac < 8 ? 8 : second_ac, 1, t->dead_dc, t->dead_dc);
+	set_matrix(&s->chroma, vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)], ac, 4,
 		t->dead_chroma, t->dead_chroma);
 	s->penalty = whole_number(t->split_penalty * ac * ac);
 	const float waves = least_error(&s->small, 8), means = least_error(&s->second, 4);
 	s->quiet = whole_number(waves < means ? waves : means);
 	s->quiet_chroma = whole_number(least_error(&s->chroma, 8));
-	/* Level 60 of libwebp, for a single segment. */
-	const int level = (ac >> 2) * 300 / 256;
+	/* Level 40 of libwebp, for a single segment */
+	const int level = (ac >> 2) * 200 / 256;
 	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
 }
 
@@ -1321,6 +1350,15 @@ put_levels(vec out[2], const vec c[2], const Matrix *q)
 	return wasm_v128_or(out[0], out[1]);
 }
 
+/* The same for brightness: weak waves have no level. */
+INLINE vec
+put_strong_levels(vec out[2], const vec c[2], const Matrix *q)
+{
+	out[0] = wasm_v128_and(levels_of(c[0], q->dead[0], q->inverse[0]), wasm_i16x8_gt(wasm_i16x8_abs(c[0]), q->least[0]));
+	out[1] = wasm_v128_and(levels_of(c[1], q->dead[1], q->inverse[1]), wasm_i16x8_gt(wasm_i16x8_abs(c[1]), q->least[1]));
+	return wasm_v128_or(out[0], out[1]);
+}
+
 /* The pixels of a block with these levels */
 INLINE vec
 pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
@@ -1355,7 +1393,7 @@ PROMISE(
 		const vec wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
 		vec c[2];
 		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
-		some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->small));
+		some = wasm_v128_or(some, put_strong_levels(w->levels[i], c, &m->small));
 		*near = pixels_of(w->levels[i], &m->small, wide);
 	}
 	w->some[0] = wasm_v128_any_true(some);
@@ -1448,7 +1486,7 @@ PROMISE(
 				w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
 				continue;
 			}
-			some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
+			some = wasm_v128_or(some, put_strong_levels(w->levels[i], c, &m->large));
 		}
 		w->some[0] = wasm_v128_any_true(some);
 		code_averages(m, dc);
@@ -1925,10 +1963,10 @@ PROMISE(
 	h->parts = h->n;
 	put_bits(h, 0, 2);
 	put_bits(h, t->step, 7);
-	put_signed(h, 0, 4);
-	put_signed(h, 0, 4);
-	put_signed(h, 0, 4);
-	put_signed(h, t->chroma_dc, 4);
+	put_signed(h, t->mean, 4);
+	put_signed(h, t->second, 4);
+	put_signed(h, t->second, 4);
+	put_signed(h, t->chroma_mean, 4);
 	put_signed(h, 0, 4);
 	put_bits(h, 0, 1);                    /* do not keep probabilities */
 }

@@ -125,8 +125,8 @@ async function testEncoders() {
 // The steps and the filter that Contract.lean wants at this quality (stepsOf and filterOf in Lossy.lean)
 function ownSettings(quality) {
     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
-    const mean = meanSteps[place], waves = waveSteps[place], level = Math.floor((waves >> 2) * 300 / 256);
-    return { steps: [mean, waves, 2 * mean, Math.max(8, Math.floor(waves * 155 / 100)), meanSteps[Math.min(117, Math.max(0, place - 2))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
+    const wave = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), before = n => Math.max(0, wave - n), waves = waveSteps[wave], level = Math.floor((waves >> 2) * 200 / 256);
+    return { steps: [meanSteps[before(15)], waves, 2 * meanSteps[before(8)], Math.max(8, Math.floor(waveSteps[before(8)] * 155 / 100)), meanSteps[Math.min(117, before(15))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
 }
 
 // The lossy results of our package are valid files with the right steps.

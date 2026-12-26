@@ -610,14 +610,38 @@ def planes (y u v : UInt8) (blocks : Nat := 1) : List (Grid UInt8) :=
   [plain (16 * blocks) 16 y, plain (8 * blocks) 8 u, plain (8 * blocks) 8 v]
 
 -- The brightness of this color is 127.45, so the levels have to stand for 127. That is one
--- less than the prediction, or a strength of 64 in the second transform, whose step is 40.
+-- less than the prediction, or a strength of 64 in the second transform, whose step is 32.
 def olive : Picture := plain 1 1 ⟨130, 130, 128, 255⟩
-def darker (level : Int) : Macroblock := { flat 80 128 128 128 with second := some ((Array.replicate 16 0).set! 0 level) }
-#guard coded 80 olive [darker (-1)] (planes 127 127 128) (planes 127 128 128) = []
-#guard coded 80 olive [darker (-2)] (planes 127 127 128) (planes 127 128 128) = []
-#guard coded 80 olive [darker 0] (planes 127 127 128) (planes 128 128 128) = ["each level is right"]
-#guard coded 80 olive [darker 0] (planes 128 127 128) (planes 128 128 128) = ["its planes stand for the pixels"]
-#guard coded 80 olive [{ darker (-1) with steps := stepsOf 81 }] (planes 127 127 128) = ["the steps are those of the quality"]
+def darker (level : Int) (u : Nat := 127) : Macroblock :=
+  { flat 80 128 u 128 with second := some ((Array.replicate 16 0).set! 0 level) }
+#guard coded 80 olive [darker (-2)] (planes 127 127 128) = []
+#guard coded 80 olive [darker (-1)] (planes 127 127 128) = ["each level is right"]
+#guard coded 80 olive [darker (-3)] (planes 127 127 128) = ["each level is right"]
+#guard coded 80 olive [darker 0] (planes 127 127 128) (planes 128 127 128) = ["each level is right"]
+#guard coded 80 olive [darker 0] (planes 128 127 128) = ["its planes stand for the pixels"]
+#guard coded 80 olive [{ darker (-2) with steps := stepsOf 81 }] (planes 127 127 128) = ["the steps are those of the quality"]
+-- The colors differ by 1 from their prediction, a strength of 8. Their means have a step of 10, so they need a level.
+#guard coded 80 olive [darker (-2) 128] (planes 127 127 128) (planes 127 128 128) = ["each level is right"]
+
+/- A square of 4 × 4 samples with a single wave: the one with this place among the patterns is as strong as these
+   parts of a step of 40, and its level is `level`. A wave of a color or an average has no length. -/
+def waved (k : Nat) (parts : Rat) (level : Int) (brightness : Bool := true) : Bool :=
+  let pattern := Vp8.dctPatterns[k]!
+  let term (j : Nat) : Term :=
+    { pattern := Vp8.dctPatterns[j]!, step := 40, level := if j = k then level else 0, waves := if brightness then j % 4 + j / 4 else 0 }
+  Piece.right { plane := 0, x := 0, y := 0, side := 4, prediction := .replicate 16 100, terms := (List.range 16).map term } webpPrecision
+    fun x y => 100 + parts * 40 * pattern[4 * y + x]!
+
+-- The shortest wave may be left out up to 0.95 of a step, and 0.6 for the precision of the transforms. The longest ones and all of
+-- the colors and averages only up to 0.55. (0.6 is 0.015 of this step.)
+#guard waved 15 0.94 0 && waved 15 (-0.94) 0 && waved 15 0.96 0 && !waved 15 0.97 0 && !waved 15 (-0.97) 0
+#guard waved 1 0.55 0 && waved 4 0.55 0 && !waved 1 0.57 0 && !waved 4 0.57 0 && !waved 0 0.57 0
+#guard waved 15 0.55 0 false && !waved 15 0.57 0 false
+-- The limit for other levels is the same for all waves.
+#guard waved 15 0.94 1 && waved 15 1.54 1 && !waved 15 1.6 1 && waved 15 (-1.54) (-1) && !waved 15 (-1.6) (-1)
+-- A level is never further from zero than the nearest one.
+#guard waved 15 0.5 1 && waved 15 1.5 2 && !waved 15 0.46 1 && !waved 15 (-0.46) (-1) && !waved 1 1.46 2 && !waved 15 0.94 (-1)
+
 #guard coded 100 olive [flat 100 127 127 128] (planes 127 127 128) = ["only lower qualities have losses"]
 
 -- 2 × 2 pixels share their color. One that nobody notices hardly counts for it, here one part of 33.
