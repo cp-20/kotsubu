@@ -32,7 +32,9 @@ kept(const void *p)
 {
 	return *(const volatile vec *) p;
 }
+#ifndef CBMC
 #define KEPT8(...) ({ static const int8_t t_[16] __attribute__((aligned(16))) = { __VA_ARGS__ }; kept(t_); })
+#endif
 #define KEPT16(...) ({ static const int16_t t_[8] __attribute__((aligned(16))) = { __VA_ARGS__ }; kept(t_); })
 #define SPLAT16(x) KEPT16(x, x, x, x, x, x, x, x)
 #define SPLATF(x) ({ static const float t_[4] __attribute__((aligned(16))) = { x, x, x, x }; kept(t_); })

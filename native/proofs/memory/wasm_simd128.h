@@ -667,6 +667,12 @@ wasm_u64x2_make(uint64_t a, uint64_t b)
 #define wasm_i64x2_const_splat(x) wasm_i64x2_splat(x)
 #define wasm_i32x4_const(a, b, c, d) wasm_i32x4_make(a, b, c, d)
 #define wasm_i8x16_const(...) ({ const int8_t c_[16] = { __VA_ARGS__ }; EXACT(16, b, (uint8_t) c_[i]); })
+#ifdef CBMC
+/* The volatile load in simd.h is for code generation. A loop contract
+ * can forget a static array declared inside the loop, even a constant.
+ * Give every pass the very same bytes, including negative ones. */
+#define KEPT8(...) ((v128_t) { .b = { __VA_ARGS__ } })
+#endif
 
 static inline v128_t
 wasm_f64x2_make(double a, double b)
