@@ -63,6 +63,7 @@
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:native": "bash scripts/one-cpu.sh bash scripts/test-native.sh && npm run test:memory",
     "test:memory": "bash scripts/test-memory.sh",
+    "test:planted": "bash scripts/test-planted.sh",
     "test:formats": "bash native/test/readers/run.sh",
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
