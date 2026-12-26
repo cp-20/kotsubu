@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, lightness, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
+import { extra, fax, lightness, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -101,4 +101,6 @@ await compare("files with separate subsampled planes", planar);
 const mono = many(8, () => [[false, false, false], [false, false, true], [true, false, false], [true, true, false]]
     .map(options => lightness(random, ...options))).flat();
 await compare("monochrome CIELAB files", mono);
+const faxes = [1, 2, 4].flatMap(mode => [false, true].flatMap(reversed => many(8, i => fax(random, mode, reversed, i + 1))));
+await compare("fax images with uncompressed runs", faxes, { libtiff: () => programs.libtiff(faxes.map(({ plain }) => plain)) });
 finish();

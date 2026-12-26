@@ -19,7 +19,7 @@ export function tiff(chunks, tags, big) {
     short(table, fields.length, 0);
     fields.forEach(([key, value], i) => {
         const tag = +key, at = 2 + 12 * i, values = [value].flat();
-        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 324, 325].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
+        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 292, 293, 324, 325].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
         const size = type === 3 ? 2 : 4, data = type === 1 ? Buffer.from(values) : Buffer.alloc(size * values.length);
         if (type !== 1) values.forEach((v, j) => (size === 2 ? short : long)(data, v, j * size));
         short(table, tag, at);
@@ -33,6 +33,41 @@ export function tiff(chunks, tags, big) {
         }
     });
     return Buffer.concat([head, ...chunks, pad, table, ...more]);
+}
+
+// TIFF 6.0 section 11 and table 4 of T.4. Each strip has a pair of identical rows.
+// The first changes coding within a row. The second can copy the previous one with vertical steps.
+export function fax({ between, some }, mode, reversed, orientation) {
+    const group4 = mode === 4, mixed = mode === 2, w = between(36, 109), h = 12, big = some(2), gray = some(2);
+    const eol = "000000000001", start = group4 ? "" : eol + (mixed ? "1" : ""), again = group4 ? "" : eol + (mixed ? "0" : "");
+    const pack = (s, reverse) => Buffer.from(many(Math.ceil(s.length / 8), i => {
+        const word = s.slice(8 * i, 8 * i + 8).padEnd(8, "0");
+        return parseInt(reverse ? [...word].reverse().join("") : word, 2);
+    }));
+    const raw = (s, tag, two) => (two ? "0000001111" : "000000001111") + s.replaceAll("00000", "000001") + "0000001" + tag;
+    const strips = [], plain = [], known = [];
+    for (let i = 0; i < h / 2; i++) {
+        const before = i % 2 ? "00011" : "", after = i % 3 === 0 ? "" : i % 3 === 1 ? "000011111" : "111110000";
+        const length = w - before.length - after.length, end = "1" + "0".repeat(i + 4);
+        const middle = many(length - end.length, () => some(2)).join("") + end, row = before + middle + after;
+        const horizontal = group4 ? "001" : "";
+        let data = start + (before ? horizontal + "100011" : "") + raw(middle, after[0] ?? "1", group4);
+        if (after) data += horizontal + (after[0] === "0" ? "10110011" : "00111011");
+        data += again;
+        if (group4 || mixed) {
+            const at = i % 2 ? between(1, w - 2) : 0;
+            if (at) data += raw(row.slice(0, at), row[at], true);
+            const transitions = [...row].filter((v, j) => j >= at + (at ? 1 : 0) && v !== (row[j - 1] ?? "0")).length;
+            data += "1".repeat(transitions + 1);
+        } else data += raw(row, row.endsWith("1") ? "0" : "1", false);
+        strips.push(pack(data + (group4 ? eol + eol : ""), reversed));
+        plain.push(Buffer.concat([pack(row), pack(row)]));
+        for (const v of row + row) known.push([...Array(3).fill(+v === gray ? 255 : 0), 255]);
+    }
+    const tags = { 256: w, 257: h, 258: 1, 262: gray, 274: orientation, 277: 1, 278: 2 };
+    const file = tiff(strips, { ...tags, 259: group4 ? 4 : 3, 266: reversed ? 2 : 1, [group4 ? 293 : 292]: mixed ? 3 : 2 }, big);
+    return { file, plain: tiff(plain, { ...tags, 259: 1 }, big), w, h, known, orientation, format: "tiff",
+        kind: `fax with uncompressed runs, mode ${mode}, reversed ${reversed}` };
 }
 
 // Single bytes as nine-bit LZW codes. Clear the table before the codes get longer.

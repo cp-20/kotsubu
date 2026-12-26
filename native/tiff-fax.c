@@ -27,6 +27,7 @@ static const uint16_t long_codes[13] = {
 /* The steps in two dimensions. Those up to 6 change the color near the place where it changes above, from 3 pixels to the left
  * to 3 to the right. */
 enum { RUNS = 7, PASS };
+enum { RAW_CODE = 15, RAW_RUN = 12, RAW_STEP = 10 };  /* table 4 of T.4 */
 
 static unsigned
 two_dimensional(unsigned bits)
@@ -79,6 +80,8 @@ PROMISE(needs(object(c, sizeof(FaxCodes))) writes(*c))
 		for (int i = 0; i < 13; i++)
 		COUNTS(i, 13, whole(c))
 			put_code(c->runs[color], long_codes[i], 1792 + 64 * i);
+		/* Both possible next bits after a one-dimensional escape. */
+		c->runs[color][RAW_CODE << 1] = c->runs[color][RAW_CODE << 1 | 1] = 0;
 	}
 }
 
@@ -237,6 +240,54 @@ PROMISE(
 	}
 }
 
+/* Optional uncompressed mode (TIFF 6.0 section 11). A one after five zeros is
+ * padding. Six zeros and a one end the sequence, followed by the next run's color. */
+static int
+uncompressed(TiffFax *z, const uint8_t *in, size_t size, int at, int bits)
+PROMISE(
+	needs(FAX(z, in, size) && at >= 0 && at < z->w && z->changes >= 0 && z->changes <= z->w + 1)
+	needs(bits == RAW_RUN || bits == RAW_STEP)
+	writes(z->bit, z->changes, whole(z->places))
+	gives(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1 && returned >= -1 && returned <= z->w)
+	gives(returned < 0 || LEFT(z, size) < LEFT_FROM(before(z->bit), size))
+)
+{
+	if (LEFT(z, size) < (unsigned) bits || peek(z, in, size, bits) != RAW_CODE)
+		return -1;
+	z->bit += bits;
+	for (;;)
+	LOOP(
+		writes(at, z->bit, z->changes, whole(z->places))
+		keeps(at >= 0 && at <= z->w && LEFT(z, size) <= LEFT_FROM(entered(z->bit), size))
+		keeps(FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+		lessens(LEFT(z, size))
+	)
+	{
+		/* At most four white pixels before the eight-bit exit. */
+		const unsigned word = peek(z, in, size, 12);
+		const int zeros = __builtin_clz(word << (32 - 12) | 1), end = zeros >= 6;
+		const int white = end ? zeros - 6 : zeros, used = zeros + 1 + end;
+		if (used > 12 || LEFT(z, size) < (unsigned) used || white > z->w - at)
+			return -1;
+		z->bit += used;
+		if (white && (z->changes & 1))
+			add_change(z, at);
+		at += white;
+		if (end) {
+			if (at < z->w && ((word >> (12 - used) ^ z->changes) & 1))
+				add_change(z, at);
+			return at;
+		}
+		if (zeros < 5) {
+			if (at == z->w)
+				return -1;
+			if (!(z->changes & 1))
+				add_change(z, at);
+			at++;
+		}
+	}
+}
+
 /* Each row returns how far it got, or -1 - that if there was something else than a code. */
 
 static int
@@ -248,17 +299,22 @@ PROMISE(
 )
 {
 	int at = 0;
-	for (int color = 0; at < z->w; color ^= 1)
+	while (at < z->w)
 	LOOP(
-		writes(at, color, z->bit, z->changes, whole(z->places))
-		keeps(at >= 0 && at <= 2 * z->w && (color == 0 || color == 1) && FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
+		writes(at, z->bit, z->changes, whole(z->places))
+		keeps(at >= 0 && at <= 2 * z->w && FAX_STATE(z) && z->changes >= 0 && z->changes <= z->w + 1)
 		lessens(LEFT(z, size))
 	)
 	{
-		const int run = read_run(z, in, size, color);
-		if (run < 0)
-			return -1 - at;
-		add_change(z, at += run);
+		const int run = read_run(z, in, size, z->changes & 1);
+		if (run >= 0)
+			add_change(z, at += run);
+		else {
+			const int end = uncompressed(z, in, size, at, RAW_RUN);
+			if (end < 0)
+				return -1 - at;
+			at = end;
+		}
 	}
 	return at;
 }
@@ -312,8 +368,18 @@ PROMISE(
 )
 {
 	const unsigned entry = z->codes->steps[peek(z, in, size, FAX_STEP_BITS)], step = entry >> 4;
-	if (!(entry & 15) || !LEFT(z, size))
+	if (!LEFT(z, size))
 		return -1;
+	if (!(entry & 15)) {
+		const int at = uncompressed(z, in, size, from, RAW_STEP);
+		if (at < 0)
+			return -1;
+		/* Find the next change to the opposite color in the reference row. */
+		if ((*next ^ z->changes) & 1)
+			*next += *next ? -1 : 1;
+		*next = change_behind(z, *next, at);
+		return at;
+	}
 	z->bit += entry & 15;
 	if (step == PASS) {
 		*next += 2;
