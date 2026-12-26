@@ -649,7 +649,8 @@ PROMISE(
 	VP8_MEANS(
 		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_CHANCES(chances) && VP8_NO_CHANGE((const Changes *) levels))
 		writes(VP8_SAID_BLOCKS)
-		gives(VP8_BOOLS(b) && returned == said_blocks.found && VP8_KEPT_LEVELS(levels) && VP8_GOES_ON(b, before))
+		gives(VP8_BOOLS(b) && returned == said_blocks.found && VP8_ONLY_LEVELS((const Changes *) levels) && VP8_GOES_ON(b, before))
+		gives(VP8_BITS_FIT(BLOCKS) && (large || !(returned & 3)))
 		gives(said_blocks.next == BLOCKS && said_blocks.large == large && said_blocks.outside == contexts && VP8_CHANGED_BLOCKS(VP8_NO_CHANGE((const Changes *) levels), returned, 0ull))
 	)
 )
@@ -665,6 +666,7 @@ PROMISE(
 			keeps(said_blocks.next == i && said_blocks.large == large && found == said_blocks.found && contexts == VP8_CONTEXTS >> 2 * i)
 			keeps(VP8_BOOLS(b) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && VP8_GOES_ON(b, entered))
 			keeps(VP8_EMPTY(levels, i, large) && VP8_KEPT_LEVELS(levels) && VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), found, 0ull))
+			keeps(i >= !large && VP8_BITS_FIT(i) && VP8_FIRSTS_ARE(levels, 0) && (large || !(found & 3)))
 		)
 		lessens(BLOCKS - i)
 	)
@@ -703,8 +705,10 @@ PROMISE(
 	writes(b->at, b->value, b->range, *found, *parts, bytes(levels, LEVELS_SIZE))
 	gives(PARTITION(b) && (!returned || (*found >> 2 * BLOCKS == 0 && *parts >= 0 && *parts <= 3)))
 	VP8_MEANS(
-		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_TABLES(all) && VP8_NO_CHANGE((const Changes *) levels))
-		writes(VP8_SAID_BLOCKS)
+		needs(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && VP8_OUTSIDE(contexts) && VP8_ALL_TABLES(all) && VP8_NO_CHANGE((const Changes *) levels) && VP8_UNCHANGED)
+		writes(VP8_SAID_BLOCKS, VP8_SAID_CHANGES)
+		gives(!returned || (VP8_SECOND_IS(1, before(VP8_SECOND_STEP(steps))) &&
+			VP8_CHANGE_IS(VP8_IN_CHANGES((const Changes *) levels), before(VP8_ANY_STEP(steps, large)))))
 		gives(!returned || (VP8_BOOLS(b) && VP8_LOADED(b, b->value) && *found == said_blocks.found && said_blocks.next == BLOCKS))
 		gives(!returned || (said_blocks.large == large && said_blocks.outside == contexts && VP8_CHANGED_PARTS(VP8_NO_CHANGE((const Changes *) levels), *parts)))
 	)
@@ -720,7 +724,7 @@ PROMISE(
 	Found spread = 0;
 	for (int part = !large; part < 3; part++)
 	LOOP(
-		writes(part, block, state, t, row, spread, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS))
+		writes(part, block, state, t, row, spread, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS, VP8_SAID_CHANGES))
 		keeps(part >= !large && part <= 3 && IS_BLOCK(block, levels, part == 0 ? 0 : vp8_stops[part - 1]))
 		keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
 		VP8_MEANS(
@@ -728,6 +732,7 @@ PROMISE(
 			keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && said_blocks.large == large)
 			keeps(VP8_EMPTY(levels, said_blocks.next, large) && (part != 1 || VP8_KEPT_LEVELS(levels)))
 			keeps(VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), said_blocks.found, spread) && (part <= 1 || any_block != 0 || VP8_NO_LEVEL(levels)))
+			keeps(VP8_CHANGES_UP_TO(levels, steps, part > 1))
 		)
 		lessens(3 - part)
 	)
@@ -744,7 +749,7 @@ PROMISE(
 		const vec others = wasm_i16x8_splat(steps[kind][1]), start = wasm_i16x8_replace_lane(others, 0, steps[kind][0]);
 		for (;;)
 		LOOP(
-			writes(block, state, t, row, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS))
+			writes(block, state, t, row, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS, VP8_SAID_CHANGES))
 			keeps(together(block, levels) && moved(block, levels) >= (part ? 32 * vp8_stops[part - 1] : 0))
 			keeps(moved(block, levels) < 32 * vp8_stops[part] && moved(block, levels) % 32 == 0)
 			keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
@@ -753,6 +758,7 @@ PROMISE(
 				keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && said_blocks.large == large)
 				keeps(VP8_EMPTY(levels, said_blocks.next, large) && (part || VP8_KEPT_LEVELS(levels)))
 				keeps(VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), said_blocks.found, spread) && (!part || any_block != 0 || VP8_NO_LEVEL(levels)))
+				keeps(VP8_CHANGES_UP_TO(levels, steps, part > 0))
 			)
 			lessens(32 * vp8_stops[part] - moved(block, levels))
 		)
@@ -773,6 +779,7 @@ PROMISE(
 			state = state >> 2 | (uint64_t) (kept & 3) << 62;
 			if (part && (kept || (first && *block)))
 				transform_block(block, start, others);
+			vp8_says_changed((block - levels[0]) / 16);
 			block += 16;
 			if (block == stop)
 				break;
