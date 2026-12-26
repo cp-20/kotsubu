@@ -269,7 +269,8 @@ export const TESTED = [
     ]],
     ["add_part", SIZES, [
         "true: (i32.ge_s (local.get $) (i32.const 2))",
-        "true: (local.get $)",
+        "$block: (i32.add (local.get $) (i32.const 1))",
+        "$block2: (i32.add (local.get $) (i32.const 1))",
     ]],
     ["shrink_new", SIZES, [
         "true: (i32.le_s (local.get $) (i32.const 0))",
