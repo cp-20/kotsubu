@@ -17,23 +17,30 @@ const stages = [
     ["rest", /^(animation|bytes|careful|codecs?|contracts|geometry|lines|memory|profile|rect|simd)\./],
 ];
 
-/** The stage of every function: a definition has its name at the start of a line. */
+/**
+ * The stage of every function, or nothing if it isn't known. A definition has its name at the start of a line, or it comes
+ * from a macro like LOOPS(whole_colors, WHOLE_COLORS), which can add something to the name.
+ */
 export function stageOf(root = "native") {
-    const found = new Map();
+    const found = new Map(), words = new Map(), add = (map, name, stage) => map.set(name, (map.get(name) ?? new Set()).add(stage));
     for (const file of globSync("**/*.{c,h}", { cwd: root, exclude: ["test/**", "proofs/**"] })) {
         const stage = stages.find(([, files]) => files.test(file))?.[0];
         if (!stage) throw new Error(`bench/stages.mjs doesn't know which stage native/${file} belongs to.`);
-        for (const [, name] of readFileSync(join(root, file), "utf8").matchAll(/^(\w+)\(/gm)) found.set(name, [...found.get(name) ?? [], stage]);
+        const text = readFileSync(join(root, file), "utf8");
+        for (const [, name] of text.matchAll(/^(?:[A-Z]\w*\()?([a-z]\w*)[(,]/gm)) add(found, name, stage);
+        for (const [word] of text.matchAll(/\b[a-z]\w*/g)) add(words, word, stage);
     }
     // The compiler adds a number to a name that several files use. Those only count if all of them are for the same.
+    const only = all => all?.size === 1 ? [...all][0] : undefined;
     return name => {
-        const all = new Set(found.get(name.replace(/[.\d]+$/, "")) ?? found.get(name));
-        return all.size === 1 ? [...all][0] : "rest";
+        const parts = name.replace(/\.\d+$/, "").split("_"), starts = parts.map((_, i) => parts.slice(0, parts.length - i).join("_"));
+        for (const start of [...starts, name.replace(/[.\d]+$/, "")]) if (found.has(start)) return only(found.get(start));
+        return only(words.get(starts.find(start => words.has(start))));
     };
 }
 
 if (import.meta.main) {
-    const { chosen, root } = scope(), stage = stageOf(), result = {}, unknown = new Map(), { format, quality, width } = settings[0], session = new Session();
+    const { chosen, root } = scope(), stage = stageOf(), result = {}, unknown = new Map(), missed = [], { format, quality, width } = settings[0], session = new Session();
     const names = readFileSync("build/wasm/raster.mjs.symbols", "utf8").trim().split("\n").map(line => line.replace(/^\d+:/, ""));
     let ours;
     session.connect();
@@ -42,6 +49,7 @@ if (import.meta.main) {
     for (const { id, name } of groups) {
         const files = chosen.filter(p => p.group === id).map(p => new Uint8Array(readFileSync(join(folder, p.file))));
         const run = data => convert(data, { format, quality, width, height: width }).catch(() => {}), time = { read: 0, reduce: 0, write: 0, rest: 0 };
+        let lost = 0;
         for (const data of files) {
             // The compiler of V8 only knows a loop after some time.
             const start = performance.now();
@@ -50,22 +58,30 @@ if (import.meta.main) {
             const from = performance.now();
             let rounds = 0;
             do { await run(data); rounds++; } while (performance.now() - from < 60);
-            const { profile } = await session.post("Profiler.stop"), nodes = new Map(profile.nodes.map(n => [n.id, n.callFrame]));
+            const { profile } = await session.post("Profiler.stop"), nodes = new Map(profile.nodes.map(n => [n.id, { ...n.callFrame }]));
+            for (const { id, children = [] } of profile.nodes) for (const child of children) nodes.get(child).caller = nodes.get(id);
+            // The names are those of the main module, which is the only one for the first pictures. The others read AVIF and HEIC files.
+            const nameOf = ({ functionName: f }) => names[f.match(/^wasm-function\[(\d+)\]$/)?.[1]] ?? f, inWasm = node => node?.url.startsWith("wasm:");
+            ours ??= [...nodes.values()].find(inWasm)?.url;
+            // Some names belong to several stages, like malloc. Then the caller says which one it is.
+            const stageAt = node => node.stage ??= !inWasm(node) ? "rest" : node.url !== ours ? "read" : stage(nameOf(node)) ?? (inWasm(node.caller) ? stageAt(node.caller) : "unknown");
             // Every picture counts as much as it takes.
             profile.samples.forEach((id, i) => {
-                const { functionName: f, url } = nodes.get(id), wasm = url.startsWith("wasm:"), micros = Math.max(0, profile.timeDeltas[i]) / rounds;
-                if (url === "node:inspector" || f === "(idle)") return;
-                // The names are those of the main module, which is the only one for the first pictures. The others read AVIF and HEIC files.
-                if (wasm) ours ??= url;
-                const own = names[f.match(/^wasm-function\[(\d+)\]$/)?.[1]] ?? f, s = !wasm ? "rest" : url === ours ? stage(own) : "read";
-                time[s] += micros;
-                if (wasm && s === "rest") unknown.set(own, (unknown.get(own) ?? 0) + micros);
+                const node = nodes.get(id), micros = Math.max(0, profile.timeDeltas[i]) / rounds;
+                if (node.url === "node:inspector" || node.functionName === "(idle)") return;
+                const s = stageAt(node);
+                time[s === "unknown" ? "rest" : s] += micros;
+                if (s !== "unknown") return;
+                lost += micros;
+                unknown.set(nameOf(node), (unknown.get(nameOf(node)) ?? 0) + micros);
             });
         }
         const all = Object.values(time).reduce((a, b) => a + b, 0);
+        if (lost > all * 0.05) missed.push(name);
         result[id] = Object.fromEntries(Object.entries(time).map(([s, t]) => [s, +(t / all).toFixed(3)]));
         console.log(name.padEnd(22), Object.entries(result[id]).map(([s, share]) => `${s} ${(100 * share).toFixed(0)}%`).join("  "));
     }
     writeFileSync(join(root, "stages.json"), JSON.stringify(result, null, 1) + "\n");
-    console.log("Most time without a stage:", [...unknown].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([f, t]) => `${f} ${(t / 1000).toFixed(1)} ms`).join(", "));
+    console.log("Functions whose stage isn't known:", [...unknown].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([f, t]) => `${f} ${(t / 1000).toFixed(1)} ms`).join(", "));
+    if (missed.length) throw new Error(`Such functions take more than 5% of the time: ${missed.join(", ")}`);
 }
