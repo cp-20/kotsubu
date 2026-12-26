@@ -434,6 +434,34 @@ column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the
 next predictions need. There is no proof yet that our code gives these samples
 to each prediction, and that it puts the blocks to the right places.
 
+## Deflate data
+
+PNG files, and some TIFF files, have deflate data. A block of it tells
+with codewords of 1 to 15 bits which bytes come next, or how far back and how
+many bytes to copy. For all data of up to 512 GB, in parts of up to 256 MB: if [the
+definition](../native/proofs/Spec/Deflate.lean) gives bytes, [our
+reader](../native/zlib-reader.c) writes the same ones, and it doesn't stop
+early or ask for more data than there is. Other data is damaged. Then the
+reader ends too, with any bytes or with an error.
+
+Again there is a small program in between. It reads one bit after the other,
+and for each byte it notes the value or which earlier byte it is a copy of.
+
+- [Lean proves](../native/proofs/Spec/DeflatePlaces.lean) that every output with
+  these values and copies has the bytes of the definition.
+- CBMC proves that the reader is always at the same bit and the same byte as
+  [this program](../native/zlib-says.h). The reader looks up to 15 bits at once,
+  takes two bytes or a whole copy from one entry of its tables, and copies up to
+  64 bytes at a time. The proof looks at one byte of the data, one byte of the
+  output and one entry of each table. These can be any, so it is true for all.
+
+[A test](../native/test/readers/deflate.mjs) compares the program in Lean with
+the one in C after each step. The proofs rely on the caller for one thing: it
+has to keep the last 32,768 bytes of the output in front of the next ones. They
+don't say that the checksum at the end fits, because the reader doesn't look at
+it. [Another program](../native/test/enough.mjs) goes through all complete codes
+to show that the tables have enough room.
+
 ## Rows
 
 **PNG.** The decompressed data of a PNG file has all rows one after the other.

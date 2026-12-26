@@ -51,29 +51,56 @@ typedef struct {
 #define ZLIB_STATE(z) ((z)->used < 8 && (z)->end <= ZLIB_MOST && (z)->at <= (z)->end && ((z)->used == 0 || (z)->at < (z)->end) && \
 	((z)->place == ZLIB_IN_PART ? (z)->end == (z)->size : (z)->end <= ZLIB_KEPT) && \
 	((z)->place != ZLIB_START_KEPT || ((z)->end == ZLIB_KEPT && (z)->seam < ZLIB_HEAD && (z)->size <= ZLIB_MOST && (z)->size > ZLIB_KEPT - (z)->seam)) && \
-	(!(z)->waits || ((z)->place == ZLIB_ALL_KEPT && (z)->at == 0 && (z)->end < ZLIB_HEAD)) && ZLIB_SIZES(z))
-#define ZLIB_SIZES(z) ((z)->litlen >= 0 && (z)->litlen <= ZLIB_LITLEN && (z)->distances >= 0 && (z)->distances <= ZLIB_DISTANCES)
+	(!(z)->waits || ((z)->place == ZLIB_ALL_KEPT && (z)->at == 0 && (z)->end < ZLIB_HEAD)) && ZLIB_SIZES(z) && ZLIB_OWNS(z))
+/* zlib-reader.c hides some facts from its own proofs (see zlib-codes.h). */
+#ifndef CLOSED
+#define CLOSED(says, ...) (__VA_ARGS__)
+#define ALSO(says)
+#endif
+#define ZLIB_SIZES(z) ((z)->litlen >= 0 && (z)->litlen <= ZLIB_LITLEN && (z)->distances >= 0 && (z)->distances <= ZLIB_DISTANCES && \
+	CLOSED(small_say, SIZES_SMALL((z)->sizes, (z)->litlen + (z)->distances) && \
+		((z)->litlen != ZLIB_LITLEN || ((z)->distances == ZLIB_DISTANCES && FIXED_SIZES((z)->sizes)))))
+/* Only the fixed code has all symbols. These are its numbers of bits, for literals and lengths, and then for distances. */
+#define FIXED_LENGTH(s) ((s) < 144 ? 8 : (s) < 256 ? 9 : (s) < 280 ? 7 : (s) < 288 ? 8 : 5)
+#define FIXED_SIZES(sizes) whichever(size_k, ZLIB_LITLEN + ZLIB_DISTANCES, (sizes)[size_k] == FIXED_LENGTH(size_k))
+#ifndef SIZES_SMALL
+/* No codeword has more than 15 bits. The proofs look at any one. */
+anything(size_k);
+#define SIZES_SMALL(sizes, count) whichever(size_k, (int) (count), (sizes)[size_k] <= 15)
+#endif
 /* Everything that changes, which is all but the address of `kept` */
-#define ZLIB_CHANGES(z) bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)), whole((z)->kept)
+#define ZLIB_CHANGES(z) whole((z)->kept), bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)) ALSO(small_say)
+#if defined(CBMC) && defined(ZLIB_TABLES)
+#include "zlib-says.h"
+#endif
 /* All readers share some tables. Only zlib-reader.c can see and change them.
  * So only its own proofs need to know that they change, and what is always
  * true about them between two calls. */
 #ifndef ZLIB_TABLES
+#define ZLIB_POINTERS
 #define ZLIB_TABLES
 #define ZLIB_TABLES_RIGHT 1
+#define ZLIB_OWNS(z) 1
+/* The same for what these proofs know about the stream: all output is what it says. */
+#define ZLIB_FOLLOWED
+#define ZLIB_BEGINS(z) 1
+#define ZLIB_FOLLOWS(z, part, buffer, done, result) 1
 #endif
 
 ZlibReader *zlib_new(void)
 PROMISE(
 	writes(heap)
-	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits))
+	writes(ZLIB_POINTERS)
+	writes(ZLIB_FOLLOWED)
+	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits && ZLIB_BEGINS(returned)))
 	gives(heap_now == before(heap_now) + (returned ? sizeof(ZlibReader) + ZLIB_KEPT + ZLIB_STEP : 0))
 );
 void zlib_free(ZlibReader *z)
 PROMISE(
 	needs(object(z, sizeof(ZlibReader)) && object(z->kept, ZLIB_KEPT + ZLIB_STEP))
-	needs(ZLIB_TABLES_RIGHT)
+	needs(ZLIB_TABLES_RIGHT && ZLIB_OWNS(z))
 	writes(heap)
+	writes(ZLIB_POINTERS)
 	writes(ZLIB_TABLES)
 	frees(z, z->kept)
 	gives(ZLIB_TABLES_RIGHT)
@@ -84,10 +111,13 @@ PROMISE(
 void zlib_restart(ZlibReader *z)
 PROMISE(
 	needs(object(z, sizeof(ZlibReader)))
-	needs(ZLIB_TABLES_RIGHT)
-	writes(ZLIB_TABLES)
+	needs(ZLIB_TABLES_RIGHT && ZLIB_OWNS(z))
+	writes(ZLIB_POINTERS)
 	writes(bytes(&z->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)))
+	writes(ZLIB_TABLES)
+	writes(ZLIB_FOLLOWED)
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z) && z->waits)
+	gives(ZLIB_BEGINS(z))
 );
 
 /* Read a part of the stream, and append to the first *done bytes of the
@@ -100,9 +130,12 @@ PROMISE(
 	needs(ZLIB_READER(z) && size <= ZLIB_MOST && object(part, size))
 	needs(stop <= ZLIB_MOST && object(buffer, stop + ZLIB_SLACK) && object(done, sizeof(*done)) && *done <= stop + ZLIB_OVER)
 	needs(ZLIB_TABLES_RIGHT)
+	writes(ZLIB_POINTERS)
+	writes(bytes_from(buffer + *done), *done, ZLIB_CHANGES(z))
 	writes(ZLIB_TABLES)
-	writes(ZLIB_CHANGES(z), *done, bytes_from(buffer + *done))
+	writes(ZLIB_FOLLOWED)
 	gives(ZLIB_TABLES_RIGHT && ZLIB_STATE(z))
+	gives(ZLIB_FOLLOWS(z, part, buffer, *done, returned))
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)

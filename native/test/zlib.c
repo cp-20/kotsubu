@@ -390,7 +390,7 @@ check_copies(void)
 				from[i] = want[i] = some(256);
 			for (int i = distance; i < distance + length; i++)
 				want[i] = want[i - distance];
-			copy(from, distance, length);
+			copy(from + distance, distance, length);
 			if (memcmp(from, want, distance + length))
 				fail("copy: distance %d, length %d", distance, length);
 			free(from);
