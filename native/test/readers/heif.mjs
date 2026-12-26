@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { convert, metadata } from "../../../dist/node.mjs";
 import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving, turned } from "./programs.mjs";
 import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
-import { alpha, colors, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
+import { alpha, colors, cropped, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
 
 const seed = Number(process.env.SEED ?? 1), random = chance(60 + seed), { one, often, between } = random;
 // libavif calculates with floating-point numbers.
@@ -81,12 +81,29 @@ async function premultiplied(random, codec, bits) {
         kind: `${format} with premultiplied alpha, ${bits} bits, orientation ${orientation}` };
 }
 
+// Cut the last pixel from each row of a 4:2:2 picture. A half turn then puts
+// the only pixel of the last pair at the start, by itself.
+async function oddWidth(random, bits) {
+    const w = 2 * random.between(17, 32), h = 2 * random.between(16, 24);
+    const layout = bits === 8 ? "yuv422p" : `yuv422p${bits}le`, wide = random.often(50), matrix = random.one([1, 6, 9]);
+    const { data, decoder, planes } = await item(random, "hvc1", w, h, { layout, wide, matrix, quality: 0 }, random.noise(3 * w * h));
+    const properties = [size(w, h), depth(3, bits), decoder, colors(1, 13, matrix, wide), cropped(w, h, 0, 0, w - 1, h), rotated(2)];
+    const light = fromPlanes(planes, w, h, { across: 2, down: 1, matrix, smooth: true }, levels(bits, wide));
+    return { file: heif([{ type: "hvc1", data, properties }], "heic"), format: "heic", w: w - 1, h, known: light.filter((_, i) => i % w !== w - 1),
+        orientation: 3, most: 3.2, kind: `rotated ${layout} cropped to ${w - 1} × ${h}` };
+}
+
 // A file of its own random numbers, or null if nobody knows what it shows
 async function file(random, codec) {
     const { some, one, often, between } = random, { format, least } = codecs[codec], layout = one(codecs[codec].layouts), [across, down, bits] = layouts[layout], wide = often(50), matrix = layout === "gbrp" ? 0 : one([1, 6, 9]);
     const info = { layout, wide, matrix, quality: often(60) ? 0 : between(1, 50), speed: between(6, 8) }, orientation = often(50) ? between(2, 8) : 1, tiled = often(20), clear = often(25), items = [];
-    // The sides of a picture are multiples of a group with the same color.
+    // x265 needs whole groups of pixels with the same color. AV1 permits a part at the edge.
     let [w, h] = [across, down].map(n => (n || 1) * between(Math.ceil(least / (n || 1)), 45)), samples;
+    const heic = format === "heic";
+    if (!heic && !tiled) {
+        if (across === 2 && often(50)) w--;
+        if (down === 2 && often(50)) h--;
+    }
     const shared = [depth(across ? 3 : 1, bits), colors(1, 13, matrix, wide)];
     if (tiled) {
         const [rows, columns] = [between(1, 3), between(1, 3)], tiles = [];
@@ -94,25 +111,33 @@ async function file(random, codec) {
         for (let i = 0; i < rows * columns; i++) tiles.push(await item(random, codec, 64, 64, info));
         if (tiles.includes(null)) return null;
         samples = joined(tiles, columns, 64, 64, w, h, info);
-        items.push({ type: "grid", data: grid(rows, columns, w, h), properties: [size(w, h), ...shared, ...turns[orientation]], uses: { dimg: tiles.map((_, i) => i + 2) } },
+        items.push({ type: "grid", data: grid(rows, columns, w, h), properties: [size(w, h), ...shared], uses: { dimg: tiles.map((_, i) => i + 2) } },
             ...tiles.map(({ data, decoder }) => ({ type: codec, data, properties: [size(64, 64), ...shared, decoder], hidden: true })));
     } else {
         const picture = await item(random, codec, w, h, info);
         if (!picture) return null;
         samples = picture.planes;
-        items.push({ type: codec, data: picture.data, properties: [size(w, h), ...shared, picture.decoder, ...turns[orientation]] });
+        items.push({ type: codec, data: picture.data, properties: [size(w, h), ...shared, picture.decoder] });
     }
-    // libheif repeats shared colors, but not if it has to turn a picture where only the pixels of a row share them. It rounds several times.
-    const heic = format === "heic", smooth = !heic || across > down && (orientation > 4 || orientation === 3 && h % 2);
-    const known = fromPlanes(samples, w, h, { across, down, matrix, smooth }, levels(bits, wide));
+    // AVIF 2.2.3 allows offsets if the whole picture is also visible as a second item.
+    const crop = often(40) && w > 2 && h > 2, offset = crop && (heic || !tiled && !clear && often(50));
+    const x = offset ? (heic && across === 2 ? 2 * some(w >> 2) + 1 : some(w >> 1)) : 0, y = offset ? some(h >> 1) : 0;
+    const width = crop ? between(1, w - x) : w, height = crop ? between(1, h - y) : h;
+    const transforms = [...crop ? [cropped(w, h, x, y, width, height)] : [], ...turns[orientation]];
+    if (!heic && (x || y)) items.push({ ...items[0], properties: [...items[0].properties] });
+    items[0].properties.push(...transforms);
+    // A crop across a shared color makes libheif interpolate it before cropping, as does turning a 4:2:2 picture.
+    const smooth = !heic || x % 2 || across > down && (orientation > 4 || orientation === 3 && h % 2);
+    const light = fromPlanes(samples, w, h, { across, down, matrix, smooth }, levels(bits, wide));
     if (clear) {
         // It needs as many bits as the colors.
         const { data, decoder, planes } = await item(random, codec, w, h, { layout: `gray${layout.match(/\d\dle$/) ?? ""}`, wide: true, matrix: 1, quality: 0 }), most = 2 ** bits - 1;
-        items.push({ type: codec, data, properties: [size(w, h), depth(1, bits), decoder, alpha, ...turns[orientation]], uses: { auxl: [1] }, hidden: true });
-        known.forEach((p, i) => p.forEach((v, j) => { p[j] = v * planes[i] / most; }));
+        items.push({ type: codec, data, properties: [size(w, h), depth(1, bits), decoder, alpha, ...transforms], uses: { auxl: [1] }, hidden: true });
+        light.forEach((p, i) => p.forEach((v, j) => { p[j] = v * planes[i] / most; }));
     }
-    return { file: heif(items, format), format, w, h, known, orientation, most: heic ? 3.2 : inexact,
-        kind: `${format}: ${JSON.stringify(info)}${tiled ? ", tiles" : ""}${clear ? ", alpha" : ""}, orientation ${orientation}`, without: ["libheif"] };
+    const known = crop ? many(width * height, i => light[(y + Math.floor(i / width)) * w + x + i % width]) : light;
+    return { file: heif(items, format), format, w: width, h: height, known, orientation, most: heic ? 3.2 : inexact,
+        kind: `${format}: ${JSON.stringify(info)}${tiled ? ", tiles" : ""}${clear ? ", alpha" : ""}${crop ? `, crop ${[x, y, width, height]}` : ""}, orientation ${orientation}`, without: ["libheif"] };
 }
 
 /* ---- AVIF files from libvips ---- */
@@ -188,6 +213,7 @@ async function results(count) {
     console.log(`${count} AVIF results, ${moving.length} of them animations`);
 }
 
+await compare("rotated 4:2:2 pictures", await each([8, 10, 12], bits => oddWidth(ownChance(seed, bits), bits)));
 for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
     await compare(`${codec} files with premultiplied alpha`, await each([8, 10, 12], bits => premultiplied(ownChance(seed, bits), codec, bits)));
     const files = (await each(many(count, i => i), i => file(ownChance(seed, i), codec))).filter(Boolean);

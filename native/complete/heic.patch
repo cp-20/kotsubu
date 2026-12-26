@@ -4,6 +4,8 @@ What Kotsubu changes in libde265 and libheif:
   colors is at most 51. Pictures with 4:4:4 and a very low quality had wrong colors.
 - pixelimage.cc: before it turns some pictures with 4:2:2, libheif makes a color for
   each pixel. This changed the range of the samples, and later it did so again.
+  A half turn also needs this step for odd widths. The unpaired pixel moves
+  to the left edge, so the old pairs no longer line up.
 - monochrome.cc: gray pictures can have the video range, too.
 - yuv2rgb.cc: exact factors for the video range (H.273, 8.3), also for RGB.
 - decoder_libde265.cc: keep the filters that H.265 demands, also for the auxiliary
@@ -141,6 +143,15 @@ What Kotsubu changes in libde265 and libheif:
        int r = clip_f_u16(y_ + coeffs.r_cr * cr, maxval);
 --- a/libheif-1.23.7/libheif/image/pixelimage.cc
 +++ b/libheif-1.23.7/libheif/image/pixelimage.cc
+@@ -1647,7 +1647,7 @@
+     if (angle_degrees == 90 || angle_degrees == 270) {
+       need_conversion = true;
+     }
+-    else if (angle_degrees == 180 && has_odd_height()) {
++    else if (angle_degrees == 180 && (has_odd_width() || has_odd_height())) {
+       need_conversion = true;
+     }
+   }
 @@ -1668,7 +1668,7 @@
      heif_color_conversion_options_set_defaults(&options);
  

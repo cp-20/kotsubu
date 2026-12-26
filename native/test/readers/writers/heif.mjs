@@ -13,6 +13,10 @@ const full = (type, version, flags, ...parts) => box(type, u8(version), bytes(3,
 
 // Properties of pictures. irot counts quarter turns counterclockwise. imir exchanges top and bottom (0), or left and right (1).
 export const size = (w, h) => full("ispe", 0, 0, u32(w, h)), rotated = turns => box("irot", u8(turns)), mirrored = axis => box("imir", u8(axis));
+// The clean aperture has offsets from the centre, in pixels.
+export function cropped(w, h, x, y, width, height) {
+    return box("clap", u32(width, 1, height, 1, (2 * x + width - w) >>> 0, 2, (2 * y + height - h) >>> 0, 2));
+}
 export const depth = (channels, bits) => full("pixi", 0, 0, u8(channels, ...Array(channels).fill(bits)));
 export const colors = (primaries, transfer, matrix, wide) => box("colr", Buffer.from("nclx"), u16(primaries, transfer, matrix), u8(wide ? 128 : 0));
 export const profile = data => box("colr", Buffer.from("prof"), data);
@@ -23,9 +27,11 @@ export const alpha = full("auxC", 0, 0, Buffer.from("urn:mpeg:mpegB:cicp:systems
 export function fromStream(stream, chroma, bits) {
     const units = stream.toString("latin1").split(/\0\0\x01/).slice(1).map(unit => Buffer.from(unit.replace(/\0+$/, ""), "latin1")), kind = unit => unit[0] >> 1 & 63;
     const sets = [32, 33, 34].map(k => units.filter(unit => kind(unit) === k).slice(0, 1)), slices = units.filter(unit => kind(unit) < 32);
+    // The profile, constraints and level in hvcC have no emulation prevention bytes.
+    const sps = sets[1][0], raw = sps.filter((v, i) => v !== 3 || sps[i - 1] !== 0 || sps[i - 2] !== 0);
     return {
         data: Buffer.concat(slices.flatMap(slice => [u32(slice.length), slice])),
-        decoder: box("hvcC", u8(1), sets[1][0].subarray(3, 15), u16(0xf000), u8(0xfc, 0xfc | chroma, 0xf8 | bits - 8, 0xf8 | bits - 8), u16(0), u8(0x0f, sets.length),
+        decoder: box("hvcC", u8(1), raw.subarray(3, 15), u16(0xf000), u8(0xfc, 0xfc | chroma, 0xf8 | bits - 8, 0xf8 | bits - 8), u16(0), u8(0x0f, sets.length),
             ...sets.flatMap(([set], i) => [u8(128 | 32 + i), u16(1, set.length), set])),
     };
 }
@@ -85,6 +91,8 @@ export function heif(items, brand) {
             ...uses.length ? [full("iref", 0, 0, ...uses)] : [],
             box("iprp", box("ipco", ...known), full("ipma", 0, 1, u32(items.length), ...chosen.map((list, i) => Buffer.concat([u16(i + 1), u8(list.length), u16(...list)])))));
     };
-    const head = box("ftyp", Buffer.from(`${brand}\0\0\0\0mif1${brand}`));
+    // Main 10 and the range extensions need the heix brand.
+    if (known.some(p => p.toString("latin1", 4, 8) === "hvcC" && [2, 4].includes(p[9] & 31))) brand = "heix";
+    const head = box("ftyp", Buffer.from(`${brand}\0\0\0\0mif1${brand}${brand === "avif" ? "miaf" : ""}`));
     return Buffer.concat([head, meta(head.length + meta(0).length + 8), box("mdat", ...items.map(({ data }) => data))]);
 }
