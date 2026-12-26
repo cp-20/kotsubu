@@ -235,11 +235,13 @@ PROMISE(needs(object(t, sizeof(*t))) writes())
 	return t->code[word >> (AHEAD + 1 - FEW_BITS) & (FEW_TABLE - 1)];
 }
 
+/* The bits of the first coefficient of a block, whose number in a list has the bits
+ * that follow */
 INLINE uint32_t
-few_first(const Few *t, uint64_t word)
+few_first(const Few *t, uint64_t number)
 PROMISE(needs(object(t, sizeof(*t))) writes())
 {
-	return t->dc[word >> (AHEAD + 1 - FEW_DC_BITS) & ((1 << FEW_DC_BITS) - 1)];
+	return t->dc[number >> (AT_SEEN + WINDOW - FEW_DC_BITS) & ((1 << FEW_DC_BITS) - 1)];
 }
 
 /* Take the bits of an entry from the word, and add it to the sum. The tests with
@@ -374,8 +376,9 @@ PROMISE(
 		lessens(n - i)
 	)
 	{
-		place[i] = place_of(lane_lists[from + i * parts]);
-		uint64_t w = lane_word(place[i]), sum = few_first(t, w);
+		const uint64_t x = lane_lists[from + i * parts];
+		place[i] = place_of(x);
+		uint64_t w = lane_word(place[i]), sum = few_first(t, x);
 		FEW_DROP(w, sum);
 		FEW_LOOK(w, sum, t, FEW_FIRST);
 		FEW_LOOK(w, sum, t, FEW_NEXT);
