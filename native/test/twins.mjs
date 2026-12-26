@@ -629,12 +629,14 @@ function versions(text) {
     return [...found].sort();
 }
 
-/** All places with two versions have to be in VERSIONS. twins.c repeats a macro. And turn() relies on what is in the tables of
+/** All places with two versions have to be in VERSIONS. twins.c repeats two macros. And turn() relies on what is in the tables of
  * the lanes. */
 function checkSources() {
     const root = path(import.meta.dirname, ".."), text = name => readFileSync(path(root, name), "utf8");
-    const [macro] = /^#define DROP.*$/m.exec(text("test/twins.c"));
-    if (!text("zlib-reader.c").split("\n").includes(macro)) stop("zlib-reader.c has another DROP than twins.c");
+    for (const name of ["DROP", "SKIP"]) {
+        const [macro] = new RegExp(`^#define ${name}\\(.*$`, "m").exec(text("test/twins.c"));
+        if (!text("zlib-reader.c").split("\n").includes(macro)) stop(`zlib-reader.c has another ${name} than twins.c`);
+    }
     for (const line of ["return lane_steps + ENTRIES(((lanes.tables[part & 15] & 1) * 4 + kind) * TABLE);",
         "lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };",
         "const int part = lane_part[n] = n % lanes.parts;", "if (round < ROUNDS)\n\t\t\tlanes_full(round++);",

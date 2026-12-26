@@ -45,7 +45,8 @@ twice(int table, int bits)
 }
 
 /* As in read_with() */
-#define DROP(n) (STAY_RIGHT(n), bits >>= (n) & 63, have -= (n))
+#define DROP(n) (STAY_RIGHT(n), SKIP(n))
+#define SKIP(n) (bits >>= (n) & 63, have -= (n))
 #define STAY_RIGHT(n) ((void) 0)       /* for the proofs about memory */
 
 typedef struct { uint64_t bits, have, entry; const uint8_t *in; uint8_t *out; uint32_t at; } State;

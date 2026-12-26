@@ -135,6 +135,20 @@ static uint32_t tally[MAX_BITS + 1];
 #define TALLIED(count) (!IS_ROW(row_n) || tally[row_n] == ranks[count])
 /* Only one codeword, with one bit, or none */
 #define TALLY_SINGLE (tally[1] <= 1 && every(tally_n, MAX_BITS + 1, tally_n < 2 || tally[tally_n] == 0))
+
+/* One more codeword with n bits takes its share of the space. Proof: z3 */
+static void
+tally_one(int n, uint32_t space)
+PROMISE(
+	needs(n >= 0 && n <= MAX_BITS && space == TALLY_SPACE)
+	writes(tally)
+	gives(TALLY_SPACE == space + (n ? 1u << (MAX_BITS - n) : 0))
+	gives(!IS_ROW(row_n) || tally[row_n] == before(tally[IS_ROW(row_n) ? row_n : 0]) + (n == row_n))
+)
+{
+	for (int k = 0; k <= MAX_BITS; k++)
+		tally[k] += k == n;
+}
 #endif
 
 static int
@@ -154,7 +168,7 @@ PROMISE(
 		lessens(count - s)
 	)
 	{
-		BECAUSE(rank_step(ranks, lengths, count, s); tally[lengths[s]]++);
+		BECAUSE(rank_step(ranks, lengths, count, s); tally_one(lengths[s], sum));
 		if (lengths[s])
 			sum += 1u << (15 - lengths[s]);
 	}

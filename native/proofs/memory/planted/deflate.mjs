@@ -2,9 +2,9 @@
 export default [
     ["one extra bit of a long length less", "zlib-reader.c", "long_length", "& (symbol >> 13 & 31));\n}", "& (symbol >> 13 & 15));\n}"],
     ["a wrong smallest length", "zlib-reader.c", "long_length", "\treturn (symbol >> 18) + (", "\treturn (symbol >> 18) + 1 + ("],
-    ["one extra bit of a distance less", "zlib-reader.c", "next_distance", "& ((1u << (symbol >> 28)) - 1));\n\treturn 1;", "& ((1u << (symbol >> 28)) - 1) >> 1);\n\treturn 1;"],
+    ["one extra bit of a distance less", "zlib-reader.c", "next_distance", "& ((1u << (symbol >> 28)) - 1));\n\t*n =", "& ((1u << (symbol >> 28)) - 1) >> 1);\n\t*n ="],
     ["a match from one byte further back", "zlib-reader.c", "read_rare", "\tcopy(out, distance, length FOR_PROOFS(buffer) FOR_PROOFS(to));\n\t*next", "\tcopy(out, distance - (distance > 1), length FOR_PROOFS(buffer) FOR_PROOFS(to));\n\t*next"],
-    ["a distance with one bit too many", "zlib-reader.c", "next_distance", "*n = DISTANCE_BITS + (symbol & 63);", "*n = DISTANCE_BITS + (symbol & 63) + 1;"],
+    ["a distance with one bit too many", "zlib-reader.c", "next_distance", "*n = symbol & 63;", "*n = (symbol & 63) + 1;"],
     ["a token's match from one byte further back", "zlib-reader.c", "use_token", "(unsigned) (entry >> 48) + EXTRA_OF(entry);\n\tput_token", "(unsigned) (entry >> 48) + 1 + EXTRA_OF(entry);\n\tput_token"],
     ["a check that lets matches start in front of the buffer", "zlib-reader.c", "use_token", "> (size_t) (out - buffer)))\n#if", "> (size_t) (out - buffer) + 1))\n#if"],
     ["the last literal of a row is missing", "zlib-reader.c", "put_symbols", "i < end && litlen_symbol[i] < LITERALS; i++)", "i < end - 1 && litlen_symbol[i] < LITERALS; i++)"],

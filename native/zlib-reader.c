@@ -1602,14 +1602,14 @@ COPIES_PART(64)
 
 /* Longer matches are copied 64 bytes at a time. */
 INLINE void
-copy_far(uint8_t *start, unsigned distance, unsigned length FOR_PROOFS(uint8_t *buffer) FOR_PROOFS(size_t to))
+copy_far(uint8_t *start, const uint8_t *end, unsigned distance FOR_PROOFS(unsigned length) FOR_PROOFS(uint8_t *buffer) FOR_PROOFS(size_t to))
 PROMISE(
-	needs(COPIES_TO(start, distance, length, buffer, to) && distance >= 16 && SAME_PLACES(to, distance))
+	needs(COPIES_TO(start, distance, length, buffer, to) && points(end, buffer + to + length) && distance >= 16 && SAME_PLACES(to, distance))
 	writes(bytes_from(buffer + to), near_a, near_b)
 	gives(COPIED(MATCH(buffer, to, distance), distance, length) && FRONT_STAYS(buffer, to))
 )
 {
-	const uint8_t *in = start - distance, *const end = start + length;
+	const uint8_t *in = start - distance;
 	uint8_t *out = start;
 	_Pragma("clang loop unroll(disable)")
 	do
@@ -1645,28 +1645,42 @@ PROMISE(
 	store_16(out, step, pattern);
 }
 
-/* All bytes from the first one that is copied up to here repeat the first ones. */
-#define REPEATS(buffer, start, distance, behind, pattern, place) (place < (start) || place >= (behind) || (buffer)[place] == (pattern).b[(place - (start)) % (distance)])
+/* In front of each step are the bytes of the pattern in their order, because it goes on by a multiple of the distance. */
+#define LAST_ONES(buffer, at, distance, pattern, place) (place >= (at) || (at) - place > (distance) || (buffer)[place] == (pattern).b[(distance) - ((at) - place)])
+/* So a byte that is there repeats the one a distance before it. */
+#define REPEATS(buffer, at, distance, pattern) (copied_j < 0 || copied_j >= 1024 || \
+	(LAST_ONES(buffer, at, distance, pattern, same_b) && (same_a >= (at) || (buffer)[same_a] == (buffer)[same_b])))
+/* The bytes in front of a match, again and again. Proof: values */
+INLINE vec
+near_pattern(const uint8_t *from, unsigned distance)
+PROMISE(
+	needs(distance >= 1 && distance < 16 && object(from, 16))
+	writes()
+	gives(every(near_i, 16, returned.b[near_i] == returned.b[near_i % distance] && ((unsigned) near_i >= distance || returned.b[near_i] == from[near_i])))
+)
+{
+	return pick(wasm_v128_load(from), wasm_v128_load(repeated + 32 * distance));
+}
+
 /* Matches which overlap themselves within a vector repeat a pattern.
  * Proof: values; bytewise */
 INLINE void
-copy_near(uint8_t *start, unsigned distance, unsigned length FOR_PROOFS(uint8_t *buffer) FOR_PROOFS(size_t to))
+copy_near(uint8_t *start, const uint8_t *end, unsigned distance FOR_PROOFS(unsigned length) FOR_PROOFS(uint8_t *buffer) FOR_PROOFS(size_t to))
 PROMISE(
-	needs(COPIES_TO(start, distance, length, buffer, to) && distance < 16 && SAME_PLACES(to, distance))
+	needs(COPIES_TO(start, distance, length, buffer, to) && points(end, buffer + to + length) && distance < 16 && SAME_PLACES(to, distance))
 	writes(bytes_from(buffer + to), near_a, near_b)
 	gives(COPIED(MATCH(buffer, to, distance), distance, length) && FRONT_STAYS(buffer, to))
 )
 {
-	const vec pattern = pick(wasm_v128_load(start - distance), wasm_v128_load(repeated + 32 * distance));
+	const vec pattern = near_pattern(start - distance, distance);
 	const unsigned step = steps[distance];
-	const uint8_t *const end = start + length;
 	uint8_t *out = start;
 	_Pragma("clang loop unroll(disable)")
 	do
 	LOOP(
 		writes(bytes_from(buffer + to), out, near_a, near_b)
-		keeps(together(out, buffer) && moved(out, buffer) >= to && moved(out, buffer) < to + length && (moved(out, buffer) - to) % distance == 0)
-		keeps(REPEATS(buffer, to - distance, distance, moved(out, buffer), pattern, same_a) && REPEATS(buffer, to - distance, distance, moved(out, buffer), pattern, same_b))
+		keeps(together(out, buffer) && moved(out, buffer) >= to && moved(out, buffer) < to + length)
+		keeps(REPEATS(buffer, moved(out, buffer), distance, pattern))
 		keeps(FRONT_STAYED(buffer, to))
 		lessens(to + length - moved(out, buffer))
 	)
@@ -1686,12 +1700,14 @@ PROMISE(
 )
 {
 	BECAUSE(same_a = to + (copied_j < 0 || copied_j >= 1024 ? 0 : copied_j); same_b = same_a - distance);
+	/* If each of the others found it itself, the compiler would arrange the loop below in a slower way. */
+	const uint8_t *const end = out + length;
 	if (__builtin_expect(length <= 32, 1))
 		copy_short(out - distance, distance);
 	else if (distance >= 16)
-		copy_far(out, distance, length FOR_PROOFS(buffer) FOR_PROOFS(to));
+		copy_far(out, end, distance FOR_PROOFS(length) FOR_PROOFS(buffer) FOR_PROOFS(to));
 	else
-		copy_near(out, distance, length FOR_PROOFS(buffer) FOR_PROOFS(to));
+		copy_near(out, end, distance FOR_PROOFS(length) FOR_PROOFS(buffer) FOR_PROOFS(to));
 }
 
 /* Look-ups for the next bits, which are above two others. Proof: choose */
@@ -1842,7 +1858,10 @@ PROMISE(
 /* The bits that come next, without the garbage below them */
 #define NEXT_BITS(bits) ((bits) >> TOKEN_SCALE)
 #undef DROP
-#define DROP(n) (STAY_RIGHT(n), bits >>= (n) & 63, have -= (n))
+#define DROP(n) (STAY_RIGHT(n), SKIP(n))
+#define SKIP(n) (bits >>= (n) & 63, have -= (n))
+/* What is left after some SKIP() is right, compared with the bits before the first one. */
+#define SKIPPED(before_have, before_bits) BECAUSE(drop_bits(input, in, before_have, before_bits, right, (before_have) - have); right -= (before_have) - have)
 #define STAY_RIGHT(n) ({ BECAUSE(drop_bits(input, in, have, bits, right, (n) & 63); right -= (n) & 63); })
 
 /* How the loop below ends */
@@ -2060,51 +2079,57 @@ PROMISE(
 } while (0)
 #endif
 
-/* The length that starts with a long codeword. `symbol` is its entry in the second table. */
+/* The length that starts with a long codeword. `symbol` is its entry in the second table, and the
+ * bits of the first one are gone. */
 INLINE unsigned
-long_length(uint32_t symbol, uint64_t bits)
+long_length(uint32_t symbol, uint64_t bits FOR_PROOFS(uint64_t all))
 PROMISE(
-	needs(IS_LONG(NEXT_BITS(bits)) && symbol == LITLEN_MORE_AT(LOW(NEXT_BITS(bits), MAX_BITS)) && LITLEN_RIGHT(symbol, 9) && !(symbol & (LITERAL | STOP)))
+	needs(bits == all >> TOKEN_BITS && IS_LONG(NEXT_BITS(all)) && symbol == LITLEN_MORE_AT(LOW(NEXT_BITS(all), MAX_BITS)) && LITLEN_RIGHT(symbol, 9) && !(symbol & (LITERAL | STOP)))
 	writes()
-	gives(returned == NEXT_LENGTH(NEXT_BITS(bits)) && returned >= 3 && returned <= 258)
+	gives(returned == NEXT_LENGTH(NEXT_BITS(all)) && returned >= 3 && returned <= 258)
 )
 {
-	return (symbol >> 18) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE + TOKEN_BITS)) >> (symbol >> 8 & 31) & (symbol >> 13 & 31));
+	return (symbol >> 18) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE)) >> (symbol >> 8 & 31) & (symbol >> 13 & 31));
 }
 
-/* The distance that comes next, and how many bits it has. Returns 0 if there is none. */
+/* The distance that comes next, and how many bits it still has: those of the first table are gone
+ * if it has an entry in the second one. Returns 0 if there is none. */
 INLINE int
-next_distance(uint64_t bits, unsigned *distance, unsigned *n)
+next_distance(uint64_t *next, uint64_t *left, unsigned *distance, unsigned *n)
 PROMISE(
-	needs(object(distance, sizeof(*distance)) && object(n, sizeof(*n)) && DISTANCE_TABLE_RIGHT)
-	writes(*distance, *n)
-	gives(FAR_LAST(NEXT_BITS(bits)) & STOP ? returned == 0 : returned == 1 && *n == FAR_BITS(NEXT_BITS(bits)) && *n <= 28 &&
-		*distance == NEXT_FAR(NEXT_BITS(bits)) && *distance >= 1 && *distance <= reach)
+	needs(object(next, sizeof(*next)) && object(left, sizeof(*left)) && object(distance, sizeof(*distance)) && object(n, sizeof(*n)) && DISTANCE_TABLE_RIGHT)
+	writes(*next, *left, *distance, *n)
+	gives(FAR_LAST(NEXT_BITS(before(*next))) & STOP ? returned == 0 : returned == 1 && *distance == NEXT_FAR(NEXT_BITS(before(*next))) && *distance >= 1 && *distance <= reach)
+	gives(!returned || (*n <= 21 && *n + FAR_FIRST(NEXT_BITS(before(*next))) == FAR_BITS(NEXT_BITS(before(*next))) && FAR_BITS(NEXT_BITS(before(*next))) <= 28))
+	gives(!returned || (*next == before(*next) >> FAR_FIRST(NEXT_BITS(before(*next))) && *left == before(*left) - FAR_FIRST(NEXT_BITS(before(*next)))))
 )
 {
+	uint64_t bits = *next, have = *left;
 	uint32_t symbol = distance_at(bits >> (TOKEN_SCALE - SCALE));
-	*n = symbol & 63;
 	if (__builtin_expect(symbol & (SECOND | STOP), 0)) {
 		if (symbol & SECOND) {
 			bits >>= DISTANCE_BITS;
+			have -= DISTANCE_BITS;
 			symbol = more_distance(symbol, bits >> (TOKEN_SCALE - SCALE));
-			*n = DISTANCE_BITS + (symbol & 63);
 		}
 		if (symbol & STOP)
 			return 0;
 	}
 	*distance = (symbol >> 13 & 0x7fff) + ((uint32_t) (bits >> (TOKEN_SCALE - SCALE)) >> (symbol >> 8 & 31) & ((1u << (symbol >> 28)) - 1));
+	*n = symbol & 63;
+	*next = bits;
+	*left = have;
 	return 1;
 }
 
 #ifdef CBMC
-/* It doesn't matter which bits go first. */
+/* Bits that go away in two steps, instead of all at once */
 static void
-later_bits(uint64_t bits, unsigned n)
+two_steps(uint64_t bits, unsigned first, unsigned n)
 PROMISE(
-	needs(n < 64)
+	needs(first < 32 && n < 32)
 	writes()
-	gives(NEXT_BITS(bits >> n) == NEXT_BITS(bits) >> n)
+	gives(bits >> first >> n == bits >> (first + n) && NEXT_BITS(bits >> first >> n) == NEXT_BITS(bits) >> (first + n))
 )
 {
 }
@@ -2118,33 +2143,36 @@ PROMISE(
 #define FOR_RARE(w) 1
 #endif
 /* Decode a symbol that has no token of its own, and the distance behind a
- * length. Returns how many bytes that gives. For 0, the loop ends like `how`:
+ * length. Returns 0 if there is nothing more, and the loop ends like `how`:
  * at the end of a block, `token` has the bits of its codeword. If there is no
  * codeword, read_symbol() finds that again. Proof: cases RARE_KIND:5 */
-INLINE unsigned
-read_rare(uint64_t *token, uint64_t *next, uint64_t *left, uint8_t *buffer, uint8_t *out, int checked, int *how
+INLINE int
+read_rare(uint64_t *token, uint64_t *next, uint64_t *left, uint8_t *buffer, uint8_t **place, int checked, int *how
 	FOR_SAYS(const uint8_t *input) FOR_PROOFS(size_t in) FOR_PROOFS(size_t to))
 PROMISE(
 	needs(object(token, sizeof(*token)) && object(next, sizeof(*next)) && object(left, sizeof(*left)) && object(how, sizeof(*how)))
-	needs(to <= ZLIB_MOST + ZLIB_OVER && object(buffer, to + 258 + 63) && points(out, buffer + to))
+	needs(to <= ZLIB_MOST + ZLIB_OVER && object(buffer, to + 258 + 63) && object(place, sizeof(*place)) && points(*place, buffer + to))
 	needs(in >= 1 && in < READABLE_MOST && (*left & 63) >= 56 && object(input, NEXT_BIT(in, *left) / 8 + 16) && right == ALL_RIGHT && BITS_RIGHT(input, in, *left, *next, right))
 	needs(TOKENS_RIGHT && DISTANCE_TABLE_RIGHT && *token == LITLEN_LINK_AT(*next >> TOKEN_SCALE) && TOKEN_RIGHT(*token) && *token & RARE)
 	needs(FOR_RARE(*next >> TOKEN_SCALE))
 	needs(checked || to >= reach)
 	needs(FOLLOWS_CODES)
 	needs(FOLLOWS(in, *left, buffer, to) && (said.status == SAYS_WRONG || (SAID_NEAR(said.bit) && SAID_HAS(said.bit, 48))))
-	writes(*token, *next, *left, *how, bytes_from(buffer + to), right, SAID_CHANGES, COPY_CHANGES, front_a, front_b)
-	gives(returned <= 258 && (*how == FINE || (!returned && (*how == AT_END || *how == TOO_FAR))))
+	writes(pointer(*place), *token, *next, *left, *how, bytes_from(buffer + to), right, SAID_CHANGES, COPY_CHANGES, front_a, front_b)
+	gives(*how == FINE || (!returned && (*how == AT_END || *how == TOO_FAR)))
+	gives(returned ? together(*place, buffer) && moved(*place, buffer) > to && moved(*place, buffer) <= to + 258 : *place == before(*place))
 	gives(returned ? right >= ENOUGH_RIGHT && (*left & 63) >= TOKEN_SCALE + 5 && (*left & 63) <= (before(*left) & 63) : *left == before(*left) && *next == before(*next))
 	gives(*how == TOO_FAR || BITS_RIGHT(input, in, *left, *next, right))
-	gives(*how == TOO_FAR ? said.status == SAYS_WRONG : FOLLOWS(in, *left, buffer, to + returned))
+	gives(*how == TOO_FAR ? said.status == SAYS_WRONG : FOLLOWS(in, *left, buffer, returned ? moved(*place, buffer) : to))
 	gives(*how != AT_END || (right == ALL_RIGHT && IS_END(*next >> TOKEN_SCALE) && (*token & 63) == LENGTH_BITS(*next >> TOKEN_SCALE) && (*token & 63) <= 20))
 	gives(STAYS_WRONG)
 )
 {
 	const uint64_t entry = *token;
 	uint64_t bits = *next, have = *left;
-	unsigned length = (entry >> 48) + EXTRA_OF(entry), used = entry & 63;
+	uint8_t *out = *place;
+	unsigned length = (entry >> 48) + EXTRA_OF(entry), distance, used;
+	remember(out, buffer);
 	BECAUSE(FIND_FRONT());
 	*how = FINE;
 	if (__builtin_expect(!(entry >> 48), 0)) {
@@ -2158,30 +2186,39 @@ PROMISE(
 			*token = TOKEN_BITS + (symbol & 63);
 			return 0;
 		}
+		SKIP(TOKEN_BITS);
 		if ((int32_t) symbol < 0) {
-			zlib_says_symbol_here(input, bits >> TOKEN_SCALE);
-			*out = symbol >> 8;
-			DROP(TOKEN_BITS + (symbol & 63));
+			zlib_says_symbol_here(input, *next >> TOKEN_SCALE);
+			*out++ = symbol >> 8;
+			*place = out;
+			SKIP(symbol & 63);
+			BECAUSE(two_steps(*next, TOKEN_BITS, symbol & 63));
+			SKIPPED(*left, *next);
 			*next = bits;
 			*left = have;
 			return 1;
 		}
-		length = long_length(symbol, bits);
-		used = TOKEN_BITS + (symbol & 63);
+		length = long_length(symbol, bits FOR_PROOFS(*next));
+		BECAUSE(two_steps(*next, TOKEN_BITS, symbol & 63));
+		SKIP(symbol & 63);
+	} else {
+		BECAUSE(two_steps(*next, 0, entry & 63));
+		SKIP(entry & 63);
 	}
-	zlib_says_match_here(input, bits >> TOKEN_SCALE);
-	BECAUSE(later_bits(bits, used));
-	DROP(used);
-	unsigned distance;
-	if (!next_distance(bits, &distance, &used) || (checked && distance > (size_t) (out - buffer))) {
+	zlib_says_match_here(input, *next >> TOKEN_SCALE);
+	only_proof(const uint64_t earlier = bits; const unsigned first = *left - have;)
+	if (!next_distance(&bits, &have, &distance, &used) || (checked && distance > (size_t) (out - buffer))) {
 		*how = TOO_FAR;
 		return 0;
 	}
-	DROP(used);
+	BECAUSE(two_steps(earlier, *left - have - first, used); two_steps(*next, first, *left - have - first + used));
+	SKIP(used);
+	SKIPPED(*left, *next);
 	copy(out, distance, length FOR_PROOFS(buffer) FOR_PROOFS(to));
 	*next = bits;
 	*left = have;
-	return length;
+	*place = out + length;
+	return 1;
 }
 
 /* The rest of a byte, above three bits of garbage */
@@ -2266,11 +2303,9 @@ READS_TOKENS(&& (checked || *done >= reach))
 		continue;
 	rare:
 		FILL();
-		const unsigned length = read_rare(&entry, &bits, &have, buffer, out, checked, &how
-			FOR_SAYS(input) FOR_PROOFS(in) FOR_PROOFS(out - buffer));
-		if (!length)
+		if (!read_rare(&entry, &bits, &have, buffer, &out, checked, &how
+			FOR_SAYS(input) FOR_PROOFS(in) FOR_PROOFS(moved(out, buffer))))
 			break;
-		out += length;
 	}
 	remember(out, buffer);
 	/* What comes behind the stop has to wait, like the end of the block. */
