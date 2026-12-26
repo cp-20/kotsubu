@@ -91,6 +91,10 @@ typedef struct Filter {
 	(r).x <= RESULT_W(f) - (r).w && (r).y <= RESULT_H(f) - (r).h)
 #define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->wait, (f)->longer, (f)->changed; \
 	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->way == WAY_LANCZOS: STRIPS_CHANGES((f)->strips)
+/* The same for functions that can have none. A loop accepts only one place behind each condition. */
+#define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
+	when && (f) != NULL && (f)->line != NULL: whole((f)->line); when && (f) != NULL && (f)->held != NULL: whole((f)->held); \
+	when && (f) != NULL && (f)->sums != NULL: whole((f)->sums); when && (f) != NULL && (f)->strips != NULL: STRIPS_NUMBERS((f)->strips)
 
 #define FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_BUFFERS(f) && FILTER_STATE(f))
 /* The picture for the result */

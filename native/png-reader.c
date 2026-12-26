@@ -2076,7 +2076,7 @@ PROMISE(
 	PNG_FILTER(needs, f, r->resizing)
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
 	needs(!r->interlaced || (PNG_LARGE(r) && PNG_ON_CANVAS(r)))
-	writes(PNG_PASS_CHANGES(r), r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); PNG_FILTER_CHANGES(f))
+	writes(PNG_PASS_CHANGES(r), r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(PNG_FILLED(r) && PNG_STAYS(r, before))
 	gives(PNG_ROW(r) && r->pass >= before(r->pass) && r->pass <= LAST_PASS)
 	gives(r->pass > before(r->pass) || r->left == before(r->left))
@@ -2151,7 +2151,7 @@ static int
 feed_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len, int whole)
 PROMISE(
 	PNG_FEEDS(r, f, frame, src, len)
-	writes(PNG_FED(r); IF_ANY(frame); PNG_FILTER_CHANGES(f))
+	writes(PNG_FED(r); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(r->pos <= 1 << 28)
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(f))
@@ -2180,7 +2180,7 @@ PROMISE(
 /* A list of what a loop writes can't ask whether there is a resizer. So the proof looks at
  * both cases one after the other. */
 #if !defined(RESIZES) || RESIZES
-#define RESIZER_CHANGES(f, frame) whole(frame), bytes(&(f)->fed, offsetof(Filter, update) - offsetof(Filter, fed)), (f)->changed; \
+#define RESIZER_CHANGES(f, frame) whole(frame), FIELDS(f, fed, changed); \
 	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->strips != NULL: STRIPS_NUMBERS((f)->strips)
 #else
 #define RESIZER_CHANGES(f, frame)
@@ -2197,7 +2197,7 @@ read_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t le
 PROMISE(
 	PNG_FEEDS(r, f, frame, src, len)
 	needs(!r->resizing == !RESIZES)
-	writes(PNG_FED(r); IF_ANY(frame); PNG_FILTER_CHANGES(f))
+	writes(PNG_FED(r); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(r->pos <= 1 << 28 && returned != RING_FULL)
 	gives(returned || r->left < r->stride)
 	PNG_STATE(gives, r, 1)
@@ -2290,7 +2290,7 @@ PROMISE(
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
 	writes(r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
-		PNG_FILTER_CHANGES(img->filter); !r->resizing: PNG_ENDS(r, img))
+		FILTER_PARTS(1, img->filter); !r->resizing: PNG_ENDS(r, img))
 	gives(r->pos <= 1 << 28)
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(img->filter))

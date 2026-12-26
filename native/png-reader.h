@@ -245,15 +245,9 @@ typedef struct PngReader {
 	(img)->transpose, (img)->source_w, (img)->source_h, (img)->resized, (img)->width, (img)->height
 /* the memory for them, */
 #define PNG_BEGINS(r) bytes(&(r)->levels, sizeof(PngReader) - offsetof(PngReader, levels)), bytes((r)->table, sizeof((r)->table))
-/* the frame from a complete canvas, */
+/* and the frame from a complete canvas */
 #define PNG_ENDS(r, img) pointer((r)->pixels), pointer((r)->canvas), (r)->last, pointer((img)->scratch), pointer((img)->frame), pointer((img)->filter), \
 	(img)->width, (img)->height, (img)->kernel
-/* and the resizer, if there is one. A list with more than 64 places, which
- * includes all from macros, would make the proofs very slow. */
-#define PNG_FILTER_CHANGES(f) (f) != NULL: bytes(&(f)->fed, offsetof(Filter, update) - offsetof(Filter, fed)), (f)->changed; \
-	(f) != NULL && (f)->line != NULL: whole((f)->line); (f) != NULL && (f)->held != NULL: whole((f)->held); \
-	(f) != NULL && (f)->sums != NULL: whole((f)->sums); (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
-	(f) != NULL && (f)->kept != NULL: whole((f)->kept)
 
 /* All readers share the table for a gamma. Only png-reader.c can see and change it, so
  * only its own proofs need to know that. */
@@ -308,7 +302,7 @@ PROMISE(
 	writes(r->pos, r->fed, heap;
 		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r);
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
-		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); PNG_FILTER_CHANGES(img->filter))
+		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); FILTER_PARTS(1, img->filter))
 	gives(r->pos <= 1 << 28)
 	gives(returned || r->left < r->stride)
 	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))

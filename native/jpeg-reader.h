@@ -12,13 +12,9 @@
 /* Instead of a status: more of the file is necessary, or all of it at once */
 enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
 
-/* In promises: what a reader changes in the picture when the first scan begins, */
+/* In promises: what a reader changes in the picture when the first scan begins */
 #define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, FIELDS(img, resized, pad_y), (img)->profile, RESULT_START(img)
 #define RESULT_START(img) pointer((img)->frame), pointer((img)->planes), pointer((img)->filter)
-/* and what it changes in the resizer from then on */
-#define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
-	when && (f) != NULL && (f)->line != NULL: whole((f)->line); when && (f) != NULL && (f)->held != NULL: whole((f)->held); \
-	when && (f) != NULL && (f)->sums != NULL: whole((f)->sums); when && (f) != NULL && (f)->strips != NULL: STRIPS_NUMBERS((f)->strips)
 
 /* What the picture has from the first scan on: a frame, or planes instead of it */
 #define JPEG_RESULT(needs, img, when) \
