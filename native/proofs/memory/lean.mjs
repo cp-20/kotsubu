@@ -149,7 +149,11 @@ function translated({ source, target, space, what, functions, memberArrays = fal
         case "and": return all("&&");
         case "or": return all("||");
         case "not": return `(!${value(a)})`;
-        case "+": case "*": return rest(all(x.id));
+        case "+": case "*": {
+            if (!isMemory(typeOf(x))) return rest(all(x.id));
+            const [start, places] = place(x);
+            return `(fun «array index» => ${start} (${[...places, "«array index»"].join(" + ")}))`;
+        }
         case "-": return signed ? all("-") : `((${value(a)} + (${size} - ${value(b)})) % ${size})`;
         case "unary-": return signed ? `(-${value(a)})` : fail(x, "the negative of an unsigned number");
         case "/": return signed ? `(${value(a)}.tdiv ${value(b)})` : all("/");
