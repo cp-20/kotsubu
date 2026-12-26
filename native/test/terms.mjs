@@ -114,13 +114,18 @@ function* ranges(name, result, plain) {
     yield [name, plain.and(number(settable(result)).not()).eq(0), BoolVal(true)];
 }
 
-/** The limits of numbers that are far away from each other. Random terms rarely have them. */
+/** The limits of numbers that are far away from each other, and of those that are always at one of them, or almost. Random
+ * terms rarely have these. */
 function checkLimits() {
-    const value = If(VARIABLES[2].eq(0), BitVecVal(-5, 16), BitVecVal(100, 16));
     for (const signed of [false, true]) {
-        const found = clamp(value, 8, signed), plain = limited(value, 8, signed);
-        for (const [, result, expected] of [["", found, plain], ...ranges("", found, plain)]) {
-            if (answerTo(result.ne(expected)) !== "unsat") stop(`The rules are wrong about ${value} within its limits: ${result}`);
+        const x = VARIABLES[2], byte = (signed ? SignExt : ZeroExt)(8, x);
+        for (const [value, isNumber] of [[If(x.eq(0), BitVecVal(-5, 16), BitVecVal(100, 16)), false],
+            [byte.add(-255), true], [byte.add(-254), false], [byte.add(254), false], [byte.add(255), true]]) {
+            const found = clamp(value, 8, signed), plain = limited(value, 8, signed);
+            for (const [, result, expected] of [["", found, plain], ...ranges("", found, plain)]) {
+                if (answerTo(result.ne(expected)) !== "unsat") stop(`The rules are wrong about ${value} within its limits: ${result}`);
+            }
+            if (found.value === null === isNumber) stop(`${value} is ${isNumber ? "always" : "not always"} at one of its limits, but the rules say ${found}`);
         }
     }
 }

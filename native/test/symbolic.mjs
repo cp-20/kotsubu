@@ -329,13 +329,15 @@ export function join(parts) {
 /** Saturate a signed value to a narrower one. */
 export function clamp(value, bits, signed) {
     const size = BigInt(bits), [low, high] = signed ? [-1n << size - 1n, (1n << size - 1n) - 1n] : [0n, (1n << size) - 1n];
-    const [smallest, largest] = span(value);
+    let [smallest, largest] = span(value);
+    // This is about numbers without a sign. A negative one would be above all others.
+    if (smallest >= 0n) smallest = higher(smallest, least(value));
     if (low <= smallest && largest <= high) return lowest(value, bits);
+    if (largest <= low || smallest >= high) return BitVecVal(largest <= low ? low : high, bits);
     const limited = If(value.lt(low), low, If(value.gt(high), high, value));
     // The general rules don't see that these conditions limit the value.
     setRange(limited, [low, high], signed ? undefined : high);
-    // A negative value becomes 0, and without its sign it's above all others.
-    if (!signed) FLOORS.set(limited, smallest < 0n ? 0n : lower(higher(smallest, least(value)), high));
+    if (!signed) FLOORS.set(limited, higher(smallest, 0n));
     return lowest(limited, bits);
 }
 
