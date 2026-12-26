@@ -301,7 +301,7 @@ enum { MOST_DOTS = 8, SMALL_WEIGHT = 127 };
 INLINE vec
 dot_rows(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int n, int16_t *sums, int w, int start)
 {
-#define PLACE(i) (rows + ((i) < count ? (i) : count - 1) * stride)
+#define PLACE(i) (rows + row_offset((i) < count ? (i) : count - 1, count, stride))
 	const uint8_t *a = PLACE(0), *b = PLACE(1), *c = PLACE(n > 2 ? 2 : 0), *d = PLACE(n > 2 ? 3 : 0);
 	const uint8_t *e = PLACE(n > 4 ? 4 : 0), *f = PLACE(n > 4 ? 5 : 0), *g = PLACE(n > 6 ? 6 : 0), *h = PLACE(n > 6 ? 7 : 0);
 #undef PLACE
@@ -375,8 +375,8 @@ dot_rows(const uint8_t *rows, size_t stride, int count, const int16_t *weights, 
 #define DOT_ROWS(n) STEP int \
 dot_rows_##n(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int16_t *sums, int w, int start) \
 PROMISE( \
-	needs(w >= 0 && w <= MOST_SAMPLES && w % 4 == 0 && count >= 1 && count <= n && stride <= 1 << 16) \
-	needs(object(rows, (count - 1) * stride + 4 * w) && object(weights, MOST_DOTS * sizeof(*weights)) && object(sums, 8 * w)) \
+	needs(w >= 0 && w <= MOST_SAMPLES && w % 4 == 0 && count >= 1 && count <= n) \
+	needs(SOURCE_ROWS(rows, stride, count, w) && object(weights, MOST_DOTS * sizeof(*weights)) && object(sums, 8 * w)) \
 	needs(every(i, MOST_DOTS, weights[i] >= 0 && weights[i] <= SMALL_WEIGHT)) \
 	writes(whole(sums)) \
 ) \
@@ -551,11 +551,23 @@ PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w)) writes())
 	return !clear ? OPAQUE : wasm_v128_any_true(hidden) ? MASKED : HIDDEN;
 }
 
+static int
+add_dot_rows(const uint8_t *rows, size_t stride, int n, const int16_t *weights, int16_t *sums, int w, int start)
+{
+	if (n > 6)
+		return dot_rows_8(rows, stride, n, weights, sums, w, start);
+	if (n > 4)
+		return dot_rows_6(rows, stride, n, weights, sums, w, start);
+	if (n > 2)
+		return dot_rows_4(rows, stride, n, weights, sums, w, start);
+	return dot_rows_2(rows, stride, n, weights, sums, w, start);
+}
+
 /* Add up to eight rows with small weights, whose sum is `sum`. Returns whether all pixels are opaque. */
 static int
 add_dots(Filter *f, const uint8_t *rows, size_t stride, int n, const int16_t *weights, int sum)
 PROMISE(
-	needs(AREA_FILTER(f) && AREA_TOTAL(f) && n >= 1 && n <= MOST_DOTS && stride <= 1 << 16 && object(rows, (n - 1) * stride + 4 * f->w))
+	needs(AREA_FILTER(f) && AREA_TOTAL(f) && n >= 1 && n <= MOST_DOTS && SOURCE_ROWS(rows, stride, n, f->w))
 	needs(object(weights, MOST_DOTS * sizeof(*weights)) && sum >= 0 && sum <= f->y.most - f->total)
 	needs(every(i, MOST_DOTS, weights[i] >= 0 && weights[i] <= SMALL_WEIGHT))
 	writes(whole(f->sums), f->total)
@@ -564,19 +576,18 @@ PROMISE(
 {
 	const int whole = f->w & ~3, rest = f->w & 3, start = !f->total;
 	int opaque = 1;
-#define ADD(rows, stride, sums, w) (n > 6 ? dot_rows_8 : n > 4 ? dot_rows_6 : n > 2 ? dot_rows_4 : dot_rows_2)(rows, stride, n, weights, sums, w, start)
 	if (whole)
-		opaque = ADD(rows, stride, f->sums, whole);
+		opaque = add_dot_rows(rows, stride, n, weights, f->sums, whole, start);
 	if (rest) {
 		/* Nothing may follow the last pixels, so add copies. What isn't there counts as opaque. */
 		uint8_t tails[MOST_DOTS][16];
 		memset(tails, 0xff, sizeof(tails));
 		for (int i = 0; i < n; i++)
 		COUNTS(i, n, whole(tails))
-			memcpy(tails[i], rows + i * stride + 4 * whole, 4 * rest);
-		opaque &= ADD(tails[0], sizeof(tails[0]), f->sums + 4 * whole, 4);
+			memcpy(tails[i], rows + row_offset(i, n, stride) + 4 * whole, 4 * rest);
+		(void) row_offset(n - 1, n, sizeof(tails[0]));
+		opaque &= add_dot_rows(tails[0], sizeof(tails[0]), n, weights, f->sums + 4 * whole, 4, start);
 	}
-#undef ADD
 	f->total += sum;
 	return opaque;
 }
@@ -606,7 +617,7 @@ static int
 add_opaque_rows(Filter *f, const uint8_t *rows, size_t stride, int n, int next)
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && f->done >= 0 && f->done < f->out_h && f->y.whole <= SMALL_WEIGHT)
-	needs(n >= 1 && n <= MOST_DOTS && next >= 0 && next <= f->h - n && stride <= 1 << 16 && object(rows, (n - 1) * stride + 4 * f->w))
+	needs(n >= 1 && n <= MOST_DOTS && next >= 0 && next <= f->h - n && SOURCE_ROWS(rows, stride, n, f->w))
 	needs(WAITING(f))
 	writes(whole(f->sums), f->total, f->wait, f->longer)
 	gives(AREA_TOTAL(f) && WAITING(f))
@@ -635,7 +646,7 @@ PROMISE(
 	/* The next row overwrites the sums if they were empty. */
 	for (int i = 0; f->total && i < n; i++)
 	LOOP(writes(i, whole(f->sums)) keeps(i >= 0 && i <= n) lessens(n - i))
-		take_back(f, rows + i * stride, weights[i]);
+		take_back(f, rows + row_offset(i, n, stride), weights[i]);
 	return 0;
 }
 

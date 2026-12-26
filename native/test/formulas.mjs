@@ -3552,6 +3552,9 @@ const weightedChannel = (row, i, weight) => new Real([[Fraction.of(weight, 255),
 
 // Up to eight rows times weights with seven bits, and whether all of their pixels are opaque. Some of the rows can be missing.
 proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]]), function* resize_dots(execute, n, count, start) {
+    // The code has products with a sign, of samples that are 128 less.
+    const less = (x, weight) => SignExt(8, x.xor(0x80)).mul(weight), sample = BitVec("sample", 8), factor = ZeroExt(9, BitVec("factor", 7));
+    yield [less(sample, factor).add(factor.mul(128)), factor.mul(ZeroExt(8, sample))];
     for (const w of n === 2 ? [0, 4, 8] : [4]) {
         const stride = 4 * w + 4, prepare = m => {
             m.rows = many(count, k => samples(m, `x${k}_`, IN + stride * k, 4 * w));
@@ -3561,7 +3564,7 @@ proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]])
             return [IN, stride, count, ABOVE, n, OUT, w, start];
         };
         for (const m of execute(prepare)) {
-            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield [result, m.sums[i].add(Sum(m.rows.map((row, k) => m.weights[k].mul(ZeroExt(8, row[i])))))];
+            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield [result, m.sums[i].add(Sum(m.rows.map((row, k) => less(row[i], m.weights[k])))).add(Sum(m.weights.slice(0, count)).mul(128))];
             yield [m.returned, oneIf(And(m.rows.flatMap(row => every(row, 3, 4).map(a => a.eq(255)))))];
         }
     }
@@ -3641,15 +3644,15 @@ proof("RESIZE", [[1, 16, ""], [2, 7, ""], [3, 18, ""], [4, 16, "all"], [16, 16, 
     const prepare = m => {
         m.rows = [samples(m, "above", ABOVE, w, 32), ...many(n, k => samples(m, `row${k}_`, IN + stride * k, w, 32))];
         // Each has two words, the lower one first. All bits of the higher one mean that the last rows were new.
-        m.before = many(2 * chunks, i => last && i % 2 ? word(-1) : m.unknown(`before${i}`, 32));
-        m.write(OUT, m.before, 32);
-        if (!last) m.assumed = every(m.before, 1, 2).map(x => x.ge(0));
+        m.known = many(2 * chunks, i => last && i % 2 ? word(-1) : m.unknown(`before${i}`, 32));
+        m.write(OUT, m.known, 32);
+        if (!last) m.assumed = every(m.known, 1, 2).map(x => x.ge(0));
         return [ABOVE, IN, stride, n, w, OUT];
     };
     for (const m of execute(prepare)) {
         const words = m.read(OUT, 2 * chunks, 32);
         for (let i = 0; i < chunks; i++) {
-            const [low, high] = words.slice(2 * i, 2 * i + 2), [lower, higher] = m.before.slice(2 * i, 2 * i + 2);
+            const [low, high] = words.slice(2 * i, 2 * i + 2), [lower, higher] = m.known.slice(2 * i, 2 * i + 2);
             yield [low, Extract(31 + n, n, Concat(higher, lower))];
             yield [Extract(31 - n, 0, high), Extract(31, n, higher)];
             for (let k = 0; k < n; k++) {
@@ -3673,7 +3676,7 @@ function pairsOf(m, each, n, negative, ordered = false) {
     const stored = negative ? weights : weights.map(x => ZeroExt(1, x));
     m.weights = weights.map(negative ? signed : whole);
     return many(n, x => {
-        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (ordered ? 3 * x % 6 + 2 * i : (3 * x + 2 * i) % (2 * each + 5)) + k);
+        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (ordered ? x + 2 * i : (3 * x + 2 * i) % (2 * each + 5)) + k);
         for (let i = 0; i < each; i++) {
             const at = ABOVE + 8 * (x * each + i);
             m.write(at, [8 * places[2 * i]], 32);
@@ -3920,6 +3923,13 @@ function* newPixel(out, alpha, sums, one) {
     }
 }
 
+/** A number times the sum of all weights, in the form that the code has */
+function timesOne(x) {
+    const all = new Weighted([[word(LANCZOS_ONE), signed(x)]], LANCZOS_ONE);
+    all.term = signed(x).shl(14);
+    return all;
+}
+
 // If a new pixel only depends on one line, that has all of the weights.
 proof("RESIZE", pairs([0, 1], [0, 1, 2, 3]), function* resize_copy(execute, alpha, line) {
     const prepare = m => {
@@ -3927,7 +3937,7 @@ proof("RESIZE", pairs([0, 1], [0, 1, 2, 3]), function* resize_copy(execute, alph
         return [IN, line, OUT, alpha];
     };
     for (const m of execute(prepare)) {
-        for (let x = 0; x < 16; x++) yield* newPixel(m.read(OUT + 4 * x, 4), alpha, many(alpha ? 4 : 3, c => new Weighted([[word(LANCZOS_ONE), signed(m.values[inGroup(alpha, x, c, line)])]], LANCZOS_ONE)), LANCZOS_ONE);
+        for (let x = 0; x < 16; x++) yield* newPixel(m.read(OUT + 4 * x, 4), alpha, many(alpha ? 4 : 3, c => timesOne(m.values[inGroup(alpha, x, c, line)])), LANCZOS_ONE);
     }
 });
 

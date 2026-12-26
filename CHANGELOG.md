@@ -26,6 +26,8 @@
 
 - Animated WebP and PNG files only resize the columns that a frame changes, and
   not only the rows.
+- Screenshots as PNG and lossless WebP: reducing them takes less time, with the
+  same results. Most of their rows repeat the one above, at least in large parts.
 
 ## 0.3.0
 

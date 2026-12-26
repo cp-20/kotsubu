@@ -156,11 +156,14 @@ enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
 	(s)->window.start >= 0 && (s)->window.start < (s)->window.end && (s)->window.end <= (s)->down.from + 1 && \
 	(s)->waiting >= 0 && (s)->waiting <= 3 && (s)->wait >= 0 && (s)->wait <= 256 && (s)->longer >= 0 && (s)->longer <= 256 && \
 	((s)->block.w > 1 || ((s)->lines >= 0 && (s)->lines + (s)->waiting == (s)->fed)) && \
-	(s)->pending >= 0 && (s)->pending <= 3 && (s)->seen >= 0 && (s)->seen <= (s)->down.from && (s)->added >= 0 && (s)->added < (s)->block.h)
+	(s)->pending >= 0 && (s)->pending <= 3 && (s)->seen >= 0 && (s)->seen <= (s)->down.from && (s)->added >= 0 && (s)->added < (s)->block.h && STRIPS_FIT(s))
 #define STRIPS_NUMBERS(s) FIELDS(s, fed, where)
 
 /* The blocks of memory: only strips.c has to know them. */
 #ifdef KNOWS_STRIPS
+anything(any_strip);
+/* No strip ever has more groups than there is room for. */
+#define STRIPS_FIT(s) whichever(any_strip, (s)->count, (s)->strip[any_strip].groups >= 0 && (s)->strip[any_strip].groups <= (s)->room)
 #define STRIPS(s) (STRIPS_SELF(s) && STRIPS_BUFFERS(s))
 #define STRIPS_BUFFERS(s) (STRIPS_COLUMNS(s) && STRIPS_ROWS(s) && STRIPS_GROUPS(s) && object((s)->lanes, 16 * (s)->room) && object((s)->last, 4 * (s)->w) && \
 	((s)->block.w > 1 ? (s)->held == NULL && (s)->differ == NULL && (s)->packed == NULL && object((s)->wide, 5 * BLOCK_ROW(s)) : \
@@ -181,12 +184,13 @@ enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
 #define STRIPS_MEMORY(s) (s), (s)->columns, (s)->rows, (s)->strip, (s)->values, (s)->begin, (s)->partial, (s)->lanes, (s)->last, (s)->held, (s)->differ, (s)->packed, (s)->wide
 #else
 #define STRIPS(s) STRIPS_SELF(s)
+#define STRIPS_FIT(s) 1
 #define STRIPS_CHANGES(s) STRIPS_NUMBERS(s)
 #define STRIPS_OWNED(s) object(s, sizeof(Strips))
 #define STRIPS_MEMORY(s) (s)
 #endif
 /* How many bytes all of them have */
-#define STRIPS_BYTES(s) (sizeof(Strips) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + TABLE_BYTES((s)->out_h, (s)->row_pairs) + sizeof(Strip) * (s)->count + \
+#define STRIPS_BYTES(s) ((uint64_t) sizeof(Strips) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + TABLE_BYTES((s)->out_h, (s)->row_pairs) + sizeof(Strip) * (s)->count + \
 	(2 * GROUP_NUMBERS((s)->alpha) + 8) * PRODUCT((s)->count, (s)->room) + 2 * (2 * (s)->row_pairs + 1) + 16 * (s)->room + 4 * (s)->w + \
 	((s)->block.w > 1 ? 5 * BLOCK_ROW(s) : 16 * (s)->w + 8 * CHUNKS((s)->w) + PACKED_ROOM((s)->w) + ((s)->alpha ? WIDE_BYTES((s)->w) : 0)))
 

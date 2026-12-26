@@ -601,6 +601,37 @@ PACKED_COLUMNS(packed, size, table, pairs, n, out, 1)
 	needs(WIDE_LINES(wide, at, size, pairs) && STRIP_TABLE(table, pairs, n) && NEW_GROUP(out, alpha)) \
 	writes(whole(out))
 
+/* The channels of a new pixel for four lines */
+typedef struct {
+	vec a, b, c, d;
+} Lines;
+
+/* Its first sample is in these places. */
+INLINE Lines
+wide_sums(const int16_t *wide, uint32_t at0, uint32_t at1, uint32_t at2, uint32_t at3, const Pair *weights, int pairs, vec start)
+PROMISE(
+	needs(pairs >= 1 && pairs <= MOST_PAIRS && object(weights, sizeof(Pair) * pairs))
+	needs(at0 <= 1u << 31 && at1 <= 1u << 31 && at2 <= 1u << 31 && at3 <= 1u << 31 && object(wide, LARGER(LARGER(at0, at1), LARGER(at2, at3)) + 16 * pairs))
+	writes()
+)
+{
+	const char *const p0 = (const char *) wide + at0, *const p1 = (const char *) wide + at1;
+	const char *const p2 = (const char *) wide + at2, *const p3 = (const char *) wide + at3;
+	vec a = start, b = start, c = start, d = start;
+	for (int k = 0; k < pairs; k++)
+	COUNTS(k, pairs, a, b, c, d)
+	{
+		const vec weight = wasm_v128_load32_splat(weights[k].weight);
+		a = wasm_i32x4_add(a, wasm_i32x4_dot_i16x8(wasm_v128_load(p0 + 16 * k), weight));
+		b = wasm_i32x4_add(b, wasm_i32x4_dot_i16x8(wasm_v128_load(p1 + 16 * k), weight));
+		c = wasm_i32x4_add(c, wasm_i32x4_dot_i16x8(wasm_v128_load(p2 + 16 * k), weight));
+		d = wasm_i32x4_add(d, wasm_i32x4_dot_i16x8(wasm_v128_load(p3 + 16 * k), weight));
+		SUMS_IN_ORDER(a, b, c);
+		IN_ORDER(d);
+	}
+	return (Lines) { a, b, c, d };
+}
+
 /* The same for four lines with 16 bits for each number, and all four channels of two samples next to each other. They begin at
  * these offsets. Here each product is for a single line, and the sums change places: that is less than moving everything before. */
 INLINE void
@@ -608,8 +639,7 @@ wide_columns(const int16_t *wide, const uint32_t *at, uint32_t size, const Pair 
 	const int alpha, vec start, const int shift)
 PROMISE(WIDE_COLUMNS(wide, at, size, table, pairs, n, out, alpha))
 {
-	const char *const l0 = (const char *) wide + at[0], *const l1 = (const char *) wide + at[1];
-	const char *const l2 = (const char *) wide + at[2], *const l3 = (const char *) wide + at[3];
+	const uint32_t at0 = at[0], at1 = at[1], at2 = at[2], at3 = at[3];
 	const uint32_t last = size - 16 * pairs;
 	vec behind = start;
 	(void) product(0, pairs);
@@ -626,21 +656,9 @@ PROMISE(WIDE_COLUMNS(wide, at, size, table, pairs, n, out, alpha))
 		AGAIN(table);
 		AGAIN(out);
 		const uint32_t from = 8 * ((uint32_t) table->offset - (uint32_t) first), place = from < last ? from : last;
-		const char *const p0 = l0 + place, *const p1 = l1 + place, *const p2 = l2 + place, *const p3 = l3 + place;
-		vec a = start, b = start, c = start, d = start;
-		for (int k = 0; k < pairs; k++)
-		COUNTS(k, pairs, a, b, c, d)
-		{
-			const vec weight = wasm_v128_load32_splat(table[k].weight);
-			a = wasm_i32x4_add(a, wasm_i32x4_dot_i16x8(wasm_v128_load(p0 + 16 * k), weight));
-			b = wasm_i32x4_add(b, wasm_i32x4_dot_i16x8(wasm_v128_load(p1 + 16 * k), weight));
-			c = wasm_i32x4_add(c, wasm_i32x4_dot_i16x8(wasm_v128_load(p2 + 16 * k), weight));
-			d = wasm_i32x4_add(d, wasm_i32x4_dot_i16x8(wasm_v128_load(p3 + 16 * k), weight));
-			SUMS_IN_ORDER(a, b, c);
-			IN_ORDER(d);
-		}
-		const vec ab = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(a, shift), wasm_i32x4_shr(b, shift));
-		const vec cd = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(c, shift), wasm_i32x4_shr(d, shift));
+		const Lines v = wide_sums(wide, at0 + place, at1 + place, at2 + place, at3 + place, table, pairs, start);
+		const vec ab = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(v.a, shift), wasm_i32x4_shr(v.b, shift));
+		const vec cd = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(v.c, shift), wasm_i32x4_shr(v.d, shift));
 		const vec even = zip_low16(ab, cd), odd = zip_high16(ab, cd);
 		/* Blue and green, then red and alpha */
 		const vec low = zip_low16(even, odd), high = zip_high16(even, odd);
@@ -703,6 +721,9 @@ PROMISE(
 	return head;
 }
 
+/* Strip i has room for n more groups. */
+#define HAS_ROOM(s, i, n) (any_strip != (i) || ((s)->strip[any_strip].groups >= 0 && (s)->strip[any_strip].groups <= (s)->room - (n)))
+
 /* The builds for tests stop if this happens. */
 #if __has_feature(address_sanitizer) && !defined(CBMC)
 #define NEVER_IF(wrong) do if (wrong) __builtin_trap(); while (0)
@@ -710,38 +731,45 @@ PROMISE(
 #define NEVER_IF(wrong) ((void) 0)
 #endif
 
-/* Move the groups of a strip which are still necessary to its start, if that is where there is room for `more` ones. */
+/* Move the groups of a strip which are still necessary to its start, if that is where there is room for `more` ones.
+ * Proof: choose */
 static void
 make_room(Strips *s, int i, int more)
 PROMISE(
 	needs(STRIPS_SELF(s) && STRIPS_GROUPS(s) && i >= 0 && i < s->count && more >= 1 && more <= MOST_LINES / 4)
-	writes(whole(s->strip), whole(s->values), whole(s->begin))
+	needs(choose(any_strip, i) && HAS_ROOM(s, i, 0))
+	writes(s->strip[i].head, s->strip[i].groups, whole(s->values), whole(s->begin))
+	gives(s->strip[i].groups >= 0 && s->strip[i].groups <= s->room - more)
 )
 {
 	Strip *const t = s->strip + i;
-	const int groups = between(0, t->groups, s->room);
+	const int groups = t->groups;
 	if (groups + more <= s->room)
 		return;
 	const uint32_t place = line_start(i, s->count, s->room), size = GROUP_NUMBERS(s->alpha);
-	const int head = first_group(s, place, between(0, t->head, groups - 1), groups), n = groups - head;
+	const int first = first_group(s, place, between(0, t->head, groups - 1), groups), last = groups + more - s->room;
+	/* What ROOM says makes sure that the ones from `first` on have room. */
+	NEVER_IF(first < last);
+	const int head = first < last ? last : first, n = groups - head;
 	memmove(s->values + size * place, s->values + size * (place + head), 2 * size * n);
 	memmove(s->begin + 4 * place, s->begin + 4 * (place + head), 8 * n);
-	NEVER_IF(n + more > s->room);
 	t->head = 0;
 	t->groups = n;
 }
 
-/* Get the place for the next group of a strip. Its lines count from these ones on. */
+/* Get the place for the next group of a strip. Its lines count from these ones on.
+ * Proof: choose */
 static uint32_t
 next_group(Strips *s, int i, const int16_t *begin)
 PROMISE(
 	needs(STRIPS_SELF(s) && object(s->strip, sizeof(Strip) * s->count) && STRIPS_BEGIN(s) && i >= 0 && i < s->count && object(begin, 4 * sizeof(*begin)))
-	writes(whole(s->strip), whole(s->begin))
-	gives(returned < STRIPS_PLACES(s))
+	needs(choose(any_strip, i) && HAS_ROOM(s, i, 1))
+	writes(s->strip[i].groups, whole(s->begin))
+	gives(returned < STRIPS_PLACES(s) && s->strip[i].groups == before(s->strip[i].groups) + 1)
 )
 {
 	Strip *const t = s->strip + i;
-	const int groups = between(0, t->groups, s->room - 1);
+	const int groups = t->groups;
 	const uint32_t place = line_start(i, s->count, s->room) + groups;
 	int16_t *const all = s->begin + 4 * place;
 	memcpy(all, begin, 4 * sizeof(*begin));
@@ -924,7 +952,7 @@ static Groups
 groups_of(Strips *s, int i)
 PROMISE(
 	needs(STRIPS_SELF(s) && object(s->strip, sizeof(Strip) * s->count) && STRIPS_BEGIN(s) && i >= 0 && i < s->count)
-	writes(whole(s->strip))
+	writes(s->strip[i].head)
 	gives(GROUPS_THERE(s, returned))
 )
 {
@@ -1014,7 +1042,7 @@ strips_row(Strips *s, uint8_t *line)
 	for (int i = 0; i < s->count; i++)
 	LOOP(
 		writes(i, last, whole(s->strip), whole(s->lanes), whole(line))
-		keeps(i >= 0 && i <= s->count && (last.count == 0 || GROUPS_THERE(s, last)))
+		keeps(i >= 0 && i <= s->count && (last.count == 0 || GROUPS_THERE(s, last)) && STRIPS_FIT(s))
 		lessens(s->count - i)
 	)
 	{
@@ -1150,14 +1178,17 @@ PROMISE(
 	return s->lines ? mask : mask | 1;
 }
 
+/* Groups in so many rows */
+#define GROUPS(mask) ((__builtin_popcount(mask) + 3) / 4)
+
 /* Take the next four of the rows in a mask, or the last one of them again. Returns the others. `begin` gets their lines. */
 static uint32_t
 next_four(uint32_t mask, int line, int *row, int16_t *begin)
 PROMISE(
-	needs(mask && line >= 0 && line <= MOST_SAMPLES && object(row, 4 * sizeof(*row)) && object(begin, 4 * sizeof(*begin)))
+	needs(mask && mask >> MOST_LINES == 0 && line >= 0 && line <= MOST_SAMPLES && object(row, 4 * sizeof(*row)) && object(begin, 4 * sizeof(*begin)))
 	writes(whole(row), whole(begin))
 	gives(HAS(mask, row[0]) && HAS(mask, row[1]) && HAS(mask, row[2]) && HAS(mask, row[3]))
-	gives(returned < mask && (returned & ~mask) == 0)
+	gives(returned < mask && (returned & ~mask) == 0 && GROUPS(returned) == GROUPS(mask) - 1)
 )
 {
 	int last = 0;
@@ -1179,14 +1210,19 @@ PROMISE(
 /* and those which make groups of all strips from rows of pixels */
 #define TAKING_ROWS(s) (PIXEL_STRIPS(s) && object((s)->packed, PACKED_ROOM((s)->w)) && (!(s)->alpha || object((s)->wide, WIDE_BYTES((s)->w))))
 
-/* Make a strip of a group from rows of colors times alpha, which are at these places and begin with sample `first`. */
+/* What making a group for strip i changes */
+#define STRIP_CHANGES(s, i) (s)->strip[i].groups, whole((s)->values), whole((s)->begin)
+
+/* Make a strip of a group from rows of colors times alpha, which are at these places and begin with sample `first`.
+ * Proof: choose */
 static void
 add_wide_strip(Strips *s, int i, int first, const uint32_t *rows, const int16_t *begin)
 PROMISE(
 	needs(PIXEL_STRIPS(s) && s->alpha && object(s->wide, WIDE_BYTES(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SAMPLES)
 	needs(object(rows, 4 * sizeof(*rows)) && rows[0] <= 24 * PADDED(s->w) && rows[1] <= 24 * PADDED(s->w) && rows[2] <= 24 * PADDED(s->w) && rows[3] <= 24 * PADDED(s->w))
-	needs(object(begin, 4 * sizeof(*begin)))
-	writes(GROUP_CHANGES(s))
+	needs(object(begin, 4 * sizeof(*begin)) && choose(any_strip, i) && HAS_ROOM(s, i, 1))
+	writes(STRIP_CHANGES(s, i))
+	gives(s->strip[i].groups == before(s->strip[i].groups) + 1)
 )
 {
 	const Span span = span_of(s, i);
@@ -1198,12 +1234,14 @@ PROMISE(
 	wide_clear_strip(s->wide, at, 16 * span.pairs, strip_table(s, i), span.first, s->column_pairs, n, out, LANCZOS_ONE);
 }
 
-/* The same for packed rows */
+/* The same for packed rows. Proof: choose */
 static void
 add_packed_strip(Strips *s, int i, int first, const int16_t *begin)
 PROMISE(
 	needs(PIXEL_STRIPS(s) && object(s->packed, PACKED_ROOM(s->w)) && i >= 0 && i < s->count && first >= 0 && first <= MOST_SAMPLES && object(begin, 4 * sizeof(*begin)))
-	writes(GROUP_CHANGES(s))
+	needs(choose(any_strip, i) && HAS_ROOM(s, i, 1))
+	writes(STRIP_CHANGES(s, i))
+	gives(s->strip[i].groups == before(s->strip[i].groups) + 1)
 )
 {
 	const Span span = span_of(s, i);
@@ -1236,29 +1274,37 @@ PROMISE(
 	}
 }
 
+/* All strips from `from` to `end` have room for n more groups. */
+#define ROOM_FROM(s, from, end, n) (any_strip < (from) || any_strip >= (end) || HAS_ROOM(s, any_strip, n))
+
 /* Make groups of the new rows for strips from `from` to `end`, all of which have the same ones. */
 static void
 add_groups(Strips *s, const uint8_t *rows, size_t stride, int n, uint32_t mask, int from, int end)
 PROMISE(
 	needs(TAKING_ROWS(s) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, s->w) && mask >> n == 0)
 	needs(s->lines >= 0 && s->lines <= MOST_SAMPLES && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
-	needs(from >= 0 && from < end && end <= s->count)
+	needs(from >= 0 && from < end && end <= s->count && STRIPS_FIT(s) && ROOM_FROM(s, from, end, GROUPS(mask)))
 	writes(s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed); s->alpha: whole(s->wide))
-	gives(s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+	gives(s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256 && STRIPS_FIT(s))
 )
 {
 	const Span span = span_of(s, from), last = span_of(s, end - 1);
 	const int first = span.first, pairs = between(1, (last.first - first) / 2 + last.pairs, (s->blocks + 1) / 2 - first / 2);
+	int row[4];
+	int16_t begin[4];
+	uint32_t to[4];
+	int left = GROUPS(mask);
+	(void) left; /* only for the proof */
 	while (mask)
 	LOOP(
-		writes(mask, s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed); s->alpha: whole(s->wide))
+		writes(mask, left, s->wait, s->longer, whole(row), whole(begin), whole(to), GROUP_CHANGES(s), whole(s->packed); s->alpha: whole(s->wide))
 		keeps(mask >> n == 0 && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+		keeps(left == GROUPS(mask) && left <= MOST_LINES / 4 && STRIPS_FIT(s) && ROOM_FROM(s, from, end, left))
 		lessens(mask)
 	)
 	{
-		int row[4];
-		int16_t begin[4];
 		mask = next_four(mask, s->lines, row, begin);
+		left--;
 		const uint32_t at[4] = { row_offset(row[0], n, stride) + 4 * first, row_offset(row[1], n, stride) + 4 * first,
 			row_offset(row[2], n, stride) + 4 * first, row_offset(row[3], n, stride) + 4 * first };
 		int packed = 1;
@@ -1275,20 +1321,24 @@ PROMISE(
 		}
 		if (packed)
 			for (int i = from; i < end; i++)
-			COUNTS(i, end, GROUP_CHANGES(s))
+			LOOP(
+				writes(i, GROUP_CHANGES(s))
+				keeps(i >= from && i <= end && STRIPS_FIT(s) && ROOM_FROM(s, from, i, left) && ROOM_FROM(s, i, end, left + 1))
+				lessens(end - i)
+			)
 				add_packed_strip(s, i, first, begin);
 		else {
-			uint32_t to[4];
 			widen_rows(s, rows, at, between(1, 2 * pairs, s->w - first), to);
 			for (int i = from; i < end; i++)
-			COUNTS(i, end, GROUP_CHANGES(s))
+			LOOP(
+				writes(i, GROUP_CHANGES(s))
+				keeps(i >= from && i <= end && STRIPS_FIT(s) && ROOM_FROM(s, from, i, left) && ROOM_FROM(s, i, end, left + 1))
+				lessens(end - i)
+			)
 				add_wide_strip(s, i, first, to, begin);
 		}
 	}
 }
-
-/* Groups in so many rows */
-#define GROUPS(mask) ((__builtin_popcount(mask) + 3) / 4)
 
 /* Can both have the same rows? Taking one that isn't new for a strip is fine if it doesn't need another group. */
 static int
@@ -1303,9 +1353,9 @@ static void
 take_rows(Strips *s, const uint8_t *rows, size_t stride, int n)
 PROMISE(
 	needs(TAKING_ROWS(s) && object(s->last, 4 * s->w) && object(s->differ, 8 * CHUNKS(s->w)) && n >= 1 && n <= MOST_LINES && SOURCE_ROWS(rows, stride, n, s->w))
-	needs(s->lines >= 0 && s->lines <= MOST_SAMPLES - n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+	needs(STRIPS_FIT(s) && s->lines >= 0 && s->lines <= MOST_SAMPLES - n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 	writes(s->lines, s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed), whole(s->last), whole(s->differ); s->alpha: whole(s->wide))
-	gives(s->lines == before(s->lines) + n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
+	gives(STRIPS_FIT(s) && s->lines == before(s->lines) + n && s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 )
 {
 	uint32_t mask = 0;
@@ -1318,17 +1368,18 @@ PROMISE(
 	LOOP(
 		writes(i, mask, from, s->wait, s->longer, GROUP_CHANGES(s), whole(s->packed); s->alpha: whole(s->wide))
 		keeps(i >= 0 && i <= s->count && from >= 0 && (i == 0 ? from == 0 : from < i) && mask >> n == 0)
+		keeps(STRIPS_FIT(s) && ROOM_FROM(s, from, i, MOST_LINES / 4))
 		keeps(s->wait >= 0 && s->wait <= 256 && s->longer >= 0 && s->longer <= 256)
 		lessens(s->count - i)
 	)
 	{
 		const uint32_t next = new_rows(s, i, n);
-		make_room(s, i, MOST_LINES / 4);
 		if (i && !join_strips(mask, next)) {
 			add_groups(s, rows, stride, n, mask, from, i);
 			from = i;
 			mask = 0;
 		}
+		make_room(s, i, MOST_LINES / 4);
 		mask |= next;
 	}
 	add_groups(s, rows, stride, n, mask, from, s->count);
@@ -1381,7 +1432,7 @@ static uint32_t
 new_lines(Strips *s, int i)
 PROMISE(
 	needs(BLOCK_STRIPS(s) && i >= 0 && i < s->count)
-	writes(whole(s->strip))
+	writes(s->strip[i].where)
 	gives(returned >> s->pending == 0)
 )
 {
@@ -1389,7 +1440,7 @@ PROMISE(
 	const Span span = span_of(s, i);
 	uint32_t mask = 0;
 	for (int k = 0; k < s->pending; k++)
-	LOOP(writes(k, mask, whole(s->strip)) keeps(k >= 0 && k <= s->pending && mask >> k == 0) lessens(s->pending - k))
+	LOOP(writes(k, mask, s->strip[i].where) keeps(k >= 0 && k <= s->pending && mask >> k == 0) lessens(s->pending - k))
 	{
 		const uint8_t *const line = (const uint8_t *) s->wide + size * k + 8 * span.first;
 		mask |= (uint32_t) ((!k && !s->number[0]) || !same_behind(line, size, 4 * span.pairs, &s->strip[i].where)) << k;
@@ -1397,12 +1448,14 @@ PROMISE(
 	return mask;
 }
 
-/* Turn these lines into a group for a strip. */
+/* Turn these lines into a group for a strip. Proof: choose */
 static void
 add_lines(Strips *s, int i, uint32_t mask)
 PROMISE(
 	needs(BLOCK_STRIPS(s) && i >= 0 && i < s->count && mask && mask >> 4 == 0)
-	writes(GROUP_CHANGES(s))
+	needs(choose(any_strip, i) && HAS_ROOM(s, i, 0))
+	writes(s->strip[i].head, STRIP_CHANGES(s, i))
+	gives(s->strip[i].groups >= 0 && s->strip[i].groups <= s->room)
 )
 {
 	const uint32_t size = BLOCK_ROW(s);
@@ -1428,14 +1481,14 @@ PROMISE(
 static void
 take_lines(Strips *s)
 PROMISE(
-	needs(BLOCK_STRIPS(s))
+	needs(BLOCK_STRIPS(s) && STRIPS_FIT(s))
 	writes(s->pending, GROUP_CHANGES(s), whole(s->wide))
-	gives(s->pending == 0)
+	gives(s->pending == 0 && STRIPS_FIT(s))
 )
 {
 	const uint32_t size = BLOCK_ROW(s);
 	for (int i = 0; i < s->count; i++)
-	COUNTS(i, s->count, GROUP_CHANGES(s))
+	LOOP(writes(i, GROUP_CHANGES(s)) keeps(i >= 0 && i <= s->count && STRIPS_FIT(s)) lessens(s->count - i))
 	{
 		const uint32_t mask = new_lines(s, i);
 		if (mask)
@@ -1470,7 +1523,7 @@ PROMISE(needs(n >= 8 && n % 8 == 0 && n <= 4 * MOST_SAMPLES && object(sums, 2 * 
 
 /* What changes with source rows for blocks */
 #define BLOCK_CHANGES(s) (s)->pending, bytes((s)->number, sizeof((s)->number)), (s)->seen, (s)->added, GROUP_CHANGES(s), whole((s)->wide)
-#define BLOCK_STATE(s) ((s)->pending >= 0 && (s)->pending <= 3 && (s)->seen >= 0 && (s)->seen <= (s)->down.from && (s)->added >= 0 && (s)->added < (s)->block.h)
+#define BLOCK_STATE(s) ((s)->pending >= 0 && (s)->pending <= 3 && (s)->seen >= 0 && (s)->seen <= (s)->down.from && (s)->added >= 0 && (s)->added < (s)->block.h && STRIPS_FIT(s))
 
 /* Add source rows to the next line, all of which there are, or those that it lacks. Returns how many. */
 static int
@@ -1600,6 +1653,19 @@ strips_restart(Strips *s)
 	(s)->columns == NULL && (s)->rows == NULL && (s)->strip == NULL && (s)->values == NULL && (s)->begin == NULL && (s)->partial == NULL && \
 	(s)->lanes == NULL && (s)->last == NULL && (s)->held == NULL && (s)->differ == NULL && (s)->packed == NULL && (s)->wide == NULL)
 
+/* Room for the groups of all strips
+ * Proof: products */
+static uint32_t
+places(uint32_t count, uint32_t room)
+PROMISE(
+	needs(count >= 1 && count <= MOST_SAMPLES / STRIP && room >= 1 && room <= MOST_GROUPS)
+	writes()
+	gives(returned == PRODUCT(count, room) && returned >= 1 && returned <= 1 << 21)
+)
+{
+	return count * room;
+}
+
 static int
 allocate_strips(Strips *s, int pad_x, int pad_y)
 PROMISE(
@@ -1624,7 +1690,7 @@ PROMISE(
 		return 0;
 	s->count = (out_w + STRIP - 1) / STRIP;
 	s->room = ROOM(s->row_pairs);
-	const uint32_t groups = product(s->count, s->room);
+	const uint32_t groups = places(s->count, s->room);
 	s->strip = malloc(sizeof(*s->strip) * s->count);
 	s->values = malloc(sizeof(*s->values) * GROUP_NUMBERS(alpha) * groups);
 	s->begin = malloc(sizeof(*s->begin) * 4 * groups);

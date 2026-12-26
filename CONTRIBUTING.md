@@ -108,8 +108,9 @@ unset KEEP
   [animated PNG](native/apng.c) and [WebP](native/webp-reader.c) files are drawn
   on [a canvas](native/animation.h), where [over.h](native/over.h) mixes their
   colors.
-- Resizers: [stills](native/resize.c), [changed parts of animations](native/shrink.c)
-  and [JPEG without a detour to RGB](native/planes.c). Their weights come from
+- Resizers: [stills](native/resize.c) with [their Lanczos kernel](native/strips.c),
+  [changed parts of animations](native/shrink.c) and
+  [JPEG without a detour to RGB](native/planes.c). Their weights come from
   [lanczos.c](native/lanczos.c) and [areas.c](native/areas.c).
 - Encoders: [JPEG](native/jpeg-writer.c), [PNG](native/png-writer.c) with
   [its compression](native/deflate.c), [lossy WebP](native/vp8/encoder.c), and
