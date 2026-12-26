@@ -350,22 +350,38 @@ function reducedSample({ levels, steps, squares }, x, y, n, bits) {
     return clamp(sample * 255 / (2 ** bits - 1));
 }
 
-// The same levels in a sequential file and a progressive stream. Use whole blocks and no subsampling so that no other resize is needed.
+// A component with fewer samples can use more frequencies before it needs interpolation.
+function reducedPlanes(photo, w, h, n, bits) {
+    const [across, down] = largest(photo);
+    const components = photo.components.map(c => {
+        let scale = 1;
+        while (n * scale < 8 && across % (2 * scale * c.across) === 0 && down % (2 * scale * c.down) === 0) scale *= 2;
+        const width = Math.ceil(w * c.across * scale / across), height = Math.ceil(h * c.down * scale / down);
+        const samples = many(width * height, i => reducedSample(c, i % width, Math.floor(i / width), n * scale, bits));
+        return { across: scale * c.across, down: scale * c.down, plane: { w: width, h: height, samples } };
+    });
+    return components.map((c, i) => enlarge({ w, h, components }, i, c.plane, across <= 2 * c.across && down <= 2 * c.down));
+}
+
+// The same levels in a sequential file and a progressive stream. Use whole blocks so that no other resize is needed.
 async function testReductions() {
-    let farthest = 0;
-    for (const bits of [8, 12]) for (const count of [1, 3, 4]) for (let orientation = 1; orientation <= 8; orientation++) {
+    let farthest = 0, pairs = 0;
+    const layouts = [1, 3, 4].map(count => Array(count).fill([1, 1]));
+    layouts.push([[2, 2], [1, 1], [1, 1]], [[1, 2], [3, 1], [1, 1]], [[1, 1], [4, 4], [2, 2]]);
+    for (const bits of [8, 12]) for (const factors of layouts) for (let orientation = 1; orientation <= 8; orientation++) {
+        const count = factors.length, separate = factors.reduce((sum, [x, y]) => sum + x * y, 0) > 10;
         const kind = count === 1 ? "gray" : count === 3 ? "rgb" : "cmyk", inverted = count === 4 && often(50);
-        const picture = fixedPicture(Array(count).fill([1, 1]), { bits, names: count === 4 ? [67, 77, 89, 75] : [82, 71, 66] });
+        const picture = fixedPicture(factors, { bits, names: count === 4 ? [67, 77, 89, 75] : [82, 71, 66] });
         const scans = progressiveScans(picture.picture, { most: 3 }).scans.map(({ parts, first, last, high, low }) => [parts, first, last, high, low]);
         const header = bytes(exif(orientation, { big: often(50) }), inverted ? adobe(0) : []);
         const make = (process, scans) => behind(fixedFile(picture, process, scans, between(1, 5)), 0xd8, header);
-        const plain = make(bits === 8 ? 0 : 1, [[[...picture.picture.parts.keys()], 0, 63, 0, 0]]), progressive = make(2, scans);
+        const plain = make(bits === 8 ? 0 : 1, separate ? apart(count) : [[[...picture.picture.parts.keys()], 0, 63, 0, 0]]), progressive = make(2, scans);
         const photo = libjpeg.levels(plain);
         check(isDeepStrictEqual(photo.components, libjpeg.levels(progressive).components), "the levels differ before reduction", progressive);
         for (const n of [4, 2, 1]) {
             const w = photo.w * n / 8, h = photo.h * n / 8, width = orientation > 4 ? h : w, height = orientation > 4 ? w : h;
-            const want = turned(many(w * h, i => colorOf({ kind, inverted },
-                photo.components.map(c => reducedSample(c, i % w, Math.floor(i / w), n, bits)))), w, h, orientation);
+            const planes = reducedPlanes(photo, w, h, n, bits);
+            const want = turned(many(w * h, i => colorOf({ kind, inverted }, planes.map(p => p[i]))), w, h, orientation);
             const [whole] = await ours([plain], { width, height });
             const stream = new ReadableStream({ start(to) {
                 for (let i = 0; i < progressive.length; i += 101) to.enqueue(progressive.subarray(i, i + 101));
@@ -374,11 +390,13 @@ async function testReductions() {
             const [read] = readPng(Buffer.from((await convert(stream, { format: "png", width, height })).data));
             check(isDeepStrictEqual(whole, read), `the scans change a reduction to ${n}/8`, progressive);
             const far = want.reduce((most, rgb, i) => Math.max(most, ...rgb.map((v, j) => Math.abs(v - read.pixels[4 * i + j]))), 0);
-            check(read.w === width && read.h === height && far < (count === 4 ? 2 : 1), `${kind}, ${bits} bits, ${n}/8: ${far} away`, plain);
+            const limit = count === 4 ? 2 : factors.some(([x, y]) => x > 1 || y > 1) ? 1.5 : 1;
+            check(read.w === width && read.h === height && far < limit, `${kind}, ${bits} bits, ${n}/8: ${far} away`, plain);
             farthest = Math.max(farthest, far);
+            pairs++;
         }
     }
-    return `144 pairs of reductions to 1/2, 1/4 and 1/8. The farthest colors: ${farthest.toFixed(2)}`;
+    return `${pairs} pairs of reductions to 1/2, 1/4 and 1/8. The farthest colors: ${farthest.toFixed(2)}`;
 }
 
 /* ---- Files of encoders ---- */
