@@ -1584,3 +1584,29 @@ PROMISE(needs(i >= 0 && i < 64 && held[0] == 1) writes(half HIDDEN(held)) gives(
 	good_spoiling(i);
 	return held[0];
 }
+
+/* ---- Facts about any table ---- */
+
+#ifdef ANY_TABLES
+_Bool __CPROVER_uninterpreted_list_right(const int *list);
+#define LIST_RIGHT __CPROVER_uninterpreted_list_right
+#else
+#define LIST_RIGHT(list) whichever(k, 64, (list)[k] < 4)
+#endif
+
+/* Proof: any-tables */
+int
+good_any_list(const int *list, int i)
+PROMISE(needs(object(list, 64 * sizeof(int)) && i >= 0 && i < 64 && LIST_RIGHT(list)) writes() gives(LIST_RIGHT(list)))
+{
+	return list[i];
+}
+
+/* The fact would only depend on the address, which is still the same.
+ * Proof: any-tables */
+void
+bad_any_list(int *list)
+PROMISE(needs(object(list, 64 * sizeof(int)) && LIST_RIGHT(list)) writes(whole(list)) gives(LIST_RIGHT(list)))
+{
+	list[0] = 4;
+}

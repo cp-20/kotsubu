@@ -102,6 +102,16 @@ export function places(text) {
     return names;
 }
 
+/** What each call of such a function is given */
+function given(list, is) {
+    return list.flatMap(({ word }, i) => {
+        if (!is(word)) return [];
+        let depth = 0, end = i + 1;
+        do depth += opens(list[end].word) - closes(list[end].word); while (depth && ++end < list.length);
+        return [list.slice(i + 2, end)];
+    });
+}
+
 /** Whether these words before a "{" say that it begins the body of a type: struct, union or enum, maybe with an attribute and a tag */
 function beginsType(list) {
     for (let i = list.length - 1, level = 0; i >= 0; i--) {
@@ -310,15 +320,12 @@ export class Source {
     }
 
     /** What each closed fact is about, see fact_about() in zlib-codes.h */
-    facts() {
-        const found = new Map(), list = [...words(this.#text)];
-        for (const [i, { word }] of list.entries()) {
-            if (word !== "fact_about") continue;
-            let depth = 0, end = i + 1;
-            do depth += opens(list[end].word) - closes(list[end].word); while (depth && ++end < list.length);
-            found.set(list[i + 2].word, places(joined(list.slice(i + 4, end))));
-        }
-        return found;
+    facts() { return new Map(given([...words(this.#text)], word => word === "fact_about").map(list => [list[0].word, places(joined(list.slice(2)))])); }
+
+    /** What the facts in a promise are about that only have a name here, and not in the same file with other options */
+    unknown(name, other) {
+        const known = other.promise(name);
+        return places(given([...words(this.promise(name))], word => word.startsWith("__CPROVER_uninterpreted_") && !known.includes(word)).map(joined).join(" ; "));
     }
 
     /** Conditions about the returned value that have to be possible, so that each part of the promise says something: another value than 0 for "returned == 0 || a",

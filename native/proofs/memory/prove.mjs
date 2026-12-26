@@ -51,7 +51,7 @@
 //   parts of a table, which are slow otherwise.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
 // - "known-bytes" is for facts about the bits of a file, which can be anything elsewhere (see jpeg-squares.h).
-// - "any-tables" is for functions that only pass on that the tables for codes are right (see jpeg-codes.h).
+// - "any-tables" is for functions that only pass on that the tables for codes are right (see jpeg-codes.h), and change none of them.
 // - "closed-tables" hides what the tables of zlib-reader.c contain: promises only have the names of such facts (see
 //   zlib-codes.h). "closed-input" hides the bytes that it reads (see zlib-says.h).
 // - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
@@ -465,13 +465,21 @@ function failures(text) {
     return found.sort((a, b) => last(a) - last(b));
 }
 
+// A structure has its members: "said" and "said.bit" have something in common.
+const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`));
+
+/** What is wrong with a proof with "any-tables". Its facts about tables only depend on addresses, so they would stay true after a change. */
+async function badlyKnown(unit, name, callees) {
+    const [open, any] = await Promise.all([[], ["-DANY_TABLES"]].map(m => unit.preprocessed(m)));
+    const wrong = [name, ...callees].filter(f => [...places(any.promise(f, "__CPROVER_assigns"))].some(x => both(any.unknown(f, open), x)));
+    return wrong.map(f => `${f}() changes something that a fact about any table is about`).join("\n");
+}
+
 /** What is wrong with a proof with "closed-tables" or "closed-input". It must not read an array that a called function changes and that is only in
  *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
 async function badlyClosed(unit, name, callees) {
     const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
-    // A structure has its members: "said" and "said.bit" have something in common.
-    const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`)), found = [];
-    const changes = (source, f) => places(source.promise(f, "__CPROVER_assigns")), about = facts.facts();
+    const found = [], changes = (source, f) => places(source.promise(f, "__CPROVER_assigns")), about = facts.facts();
     if (!about.size) return "Nothing is closed in this file.";
     if ("closed-input" in unit.options(name)) {
         const changing = [name, ...callees].filter(f => [...changes(open, f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
@@ -514,8 +522,8 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
-    const open = "closed-tables" in extra || "closed-input" in extra ? await badlyClosed(unit, name, callees) : "";
-    if (open) return result(false, open);
+    const changed = "any-tables" in extra && await badlyKnown(unit, name, callees), open = ("closed-tables" in extra || "closed-input" in extra) && await badlyClosed(unit, name, callees);
+    if (changed || open) return result(false, changed || open);
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
     // First harness() asks whether any result is of each kind that the promise tells apart, and then whether the function gets to such an end.
