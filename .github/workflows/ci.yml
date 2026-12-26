@@ -144,13 +144,8 @@ jobs:
           path: build/native/memory/*/proven
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: memory-${{ matrix.part }}-
-      - run: |
-          node --test native/proofs/memory/slice.test.mjs native/proofs/memory/lean.test.mjs
-          node native/proofs/memory/prove.mjs --missing
-          node native/proofs/memory/lean.mjs
-        if: ${{ matrix.part == 1 }}
       # Without any results from before, this takes up to an hour. If a proof fails or the time is over, the next run doesn't repeat the other ones.
-      - run: node native/proofs/memory/prove.mjs --shard ${{ matrix.part }}/8
+      - run: bash scripts/test-memory.sh --shard ${{ matrix.part }}/8
         timeout-minutes: 100
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ always() }}

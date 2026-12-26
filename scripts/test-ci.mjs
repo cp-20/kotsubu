@@ -27,9 +27,7 @@ const jobs = {
 };
 for (const part of parts) jobs[fileJob(part)] = [part === "codecs" ? "emscripten" : "emscripten lean", "bash scripts/ci-files.sh " + part];
 jobs.module = ["emscripten lean", "bash scripts/ci-files.sh module"];
-for (let i = 1; i <= 8; i++) jobs["memory-" + i] = ["cbmc z3",
-    ...i === 1 ? ["node --test native/proofs/memory/slice.test.mjs", "node native/proofs/memory/prove.mjs --missing"] : [],
-    "node native/proofs/memory/prove.mjs --shard " + i + "/8"];
+for (let i = 1; i <= 8; i++) jobs["memory-" + i] = ["cbmc z3", "bash scripts/test-memory.sh --shard " + i + "/8"];
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { archive: { type: "string" } } });
 const names = new Set(!positionals.length ? ["package"] : positionals.length === 1 && positionals[0] === "all" ? Object.keys(jobs) : positionals);
