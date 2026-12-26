@@ -126,6 +126,26 @@ test("lines with # that change everything behind them aren't allowed", () => {
     assert.throws(() => new Source(`${file}#pragma pack(1)\nstruct last { int a; };\n`), /a.c:\d+ has a line with #/);
 });
 
+test("a function changes a variable if it writes to it or takes its address", () => {
+    const changed = code => [...new Source(`# 1 "p.h"
+static struct { int n; struct { int x; } inner; } said;
+static int table[4];
+extern const int anything_any; extern int any;
+static int step(void) { said.n = 1; return 0; }
+# 1 "a.c"
+static int other;
+int f(int said_too) __CPROVER_assigns(said.n) { ${code} }`).changes("f", new Set(["said", "table"]))].join(" ");
+    for (const code of ["said.n = 1;", "said.inner.x += 2;", "said.n <<= 1;", "said.n++;", "--said.n;", "int *p = &said.n;", "g((char *)&said);", "g(1, &(said.n));"]) assert.equal(changed(code), "said", code);
+    for (const code of ["table[said.n] = 1;", "g(table);", "int *p = table + 1;", "table[other]++;"]) assert.equal(changed(code), "table", code);
+    for (const code of ["return said.n == 1;", "return other & said.n;", "return other && said.n;", "if (said.n <= 2 && said.inner.x < 3 || said.n >= 4) return 1;", "step();", "other = table[said.n];", "q.said = 1; r->said = 2;",
+        "while (other) __CPROVER_assigns(said.n) __CPROVER_loop_invariant(said.n = 1) { other--; }"]) assert.equal(changed(code), "", code);
+});
+
+test("the variables of a header, without numbers from anything() and functions", () => {
+    const source = new Source(`# 1 "p.h"\nextern int any; extern const int anything_any;\nstatic struct s { int n; } said;\nstatic unsigned table[4], more;\nstatic int step(void) { return 0; }\ntypedef int number;\n# 1 "a.c"\nstatic int other;\n`);
+    assert.deepEqual([...source.variables(f => f.endsWith(".h"))].filter(n => n !== "s"), ["said", "table", "more"]);
+});
+
 const cbmc = { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" };
 /** A tree with only these files in native/. The result runs its prover for one function, after a change of the prover itself. */
 function tree(t, files) {

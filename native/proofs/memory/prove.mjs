@@ -67,6 +67,11 @@
 // vectors or products: test/formulas.mjs proves what they promise in X_MEANS(), and the usual proof
 // is about the rest. --missing names them.
 //
+// A proof can compare a function with a small program, whose variables stand in a header of this folder,
+// like lzw.h. The promises only speak about the last values of these variables. So they have to come
+// from the steps of the program: no function of another file may write them. bad_lzw_numbers() in
+// faults.c does. The option "meddles" allows it there, for faults that a promise has to refuse.
+//
 // Some promises in headers need more in their own file, with a macro that only this one defines.
 // Its functions keep it true for a structure from one call to the next, but nobody proves it in
 // other files. --missing names these promises as "hidden". What other files see of gives() has to
@@ -101,7 +106,7 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "no-tables", "z3", "formula", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "no-tables", "z3", "formula", "meddles", ...switches];
 const formulas = readFileSync(join(native, "test/formulas.mjs"), "utf8");
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
@@ -298,6 +303,16 @@ class Unit {
 
     source(name) { return sourceAt(this.functions.get(name)); }
 
+    /** Whether this function, or one inside of its proof, changes a variable of a program in this folder. Only the functions there may do that. */
+    async meddles(name) {
+        if (this.path === faults && "meddles" in this.options(name)) return;
+        const program = file => dirname(resolve(file)) === here && file.endsWith(".h"), source = await this.preprocessed(), variables = source.variables(program);
+        for (const user of [name, ...this.reached(name).contained]) {
+            const place = this.functions.get(user), found = place && !program(place.file) ? [...source.changes(user, variables)] : [];
+            if (found.length) return `${user}() may not change ${found.join(", ")}, or take the address`;
+        }
+    }
+
     /** Whether something is wrong with the trusted open_x() that a proof uses: check_x() has to be the end after it, and to need everything that it gives. */
     unchecked(name) {
         for (const user of [name, ...this.reached(name).contained]) {
@@ -419,7 +434,7 @@ function failures(text) {
 /** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed,
  *  and "large" that it needs more memory. */
 async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
-    const wrong = proof.unit.unchecked(proof.name), folder = join(work, slug(proof.title));
+    const wrong = proof.unit.unchecked(proof.name) ?? await proof.unit.meddles(proof.name), folder = join(work, slug(proof.title));
     return wrong ? { good: false, text: wrong, seconds: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
 }
 
