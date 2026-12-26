@@ -100,7 +100,8 @@ try {
     const both = worker(bundle(cwd, "entries.mjs"));
     try {
         const url = "http://localhost/";
-        for (const body of [png(60, 40), movie(), svg]) {
+        const photo = png(60, 40), avif = await convert(photo, { format: "avif" });
+        for (const body of [photo, movie(), svg, avif.data, Uint8Array.of(1, 2, 3)]) {
             const init = { method: "POST", body };
             const expected = await node.fetch(new Request(url, init));
             const actual = await both.dispatchFetch(url, init);
