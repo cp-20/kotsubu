@@ -143,17 +143,25 @@ def filterOf (quality : Nat) : Nat :=
 
 /-- Our encoder takes the nearest level, or the smaller one of two if that is hardly further away: up
     to 0.55 steps. For brightness, a wave of length 1 also has this limit for level 0, and each shorter one
-    has 0.08 more, up to 0.95 for the shortest. The encoder multiplies with a rounded 1 / (4 · step)
-    instead of dividing. That makes a difference for large levels. Its transforms are precise to 0.6. -/
+    has 0.08 more, up to 0.95 for the shortest.
+
+    Instead of dividing by 4 · step, the encoder multiplies with 2^15 / (4 · step), rounded to a whole number.
+    So quotients can be wrong by step / 2^14 of them. That makes a difference for large steps, also for the
+    strength at which the next level begins: (level + 0.55) · step. The transform is precise to 0.52, and the
+    encoder rounds its numbers for 0.05 steps, too. The proof of lossy_steps() in formulas.mjs shows for all
+    steps and strengths that 0.62 is enough for these. -/
 def webpPrecision : Precision :=
-  let rest (t : Term) : Rat := t.level.natAbs * t.step ^ 2 / 2 ^ 14 + 0.6
   let limit (t : Term) : Rat := if t.level = 0 then 0.55 + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
-  { below := fun t => limit t * t.step + rest t
-    above := fun t => t.step / 2 + rest t }
+  let rest (t : Term) (part : Rat) : Rat := (t.level.natAbs + part) * t.step ^ 2 / 2 ^ 14 + 0.62
+  { below := fun t => limit t * t.step + rest t 0.55
+    above := fun t => t.step / 2 + rest t 0 }
 
 -- A strength may be left out up to this limit, but never a whole step of 40.
-#guard (List.range 7).map (fun waves => webpPrecision.below { pattern := #[], step := 40, level := 0, waves } - 0.6) =
+#guard (List.range 7).map (fun waves => webpPrecision.below { pattern := #[], step := 40, level := 0, waves } - 0.62 - 0.55 * 40 ^ 2 / 2 ^ 14) =
   [22, 22, 25.2, 28.4, 31.6, 34.8, 38]
+-- The encoder really leaves this strength out. It multiplies with 44 instead of 44.28 there.
+#guard webpPrecision.allows { pattern := #[], step := 185, level := 0, waves := 1 } 102.38
+#guard !webpPrecision.allows { pattern := #[], step := 185, level := 0, waves := 1 } 103.6
 
 /- ---- JPEG ---- -/
 
