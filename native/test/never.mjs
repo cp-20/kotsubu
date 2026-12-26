@@ -69,7 +69,6 @@ export const NEVER = [
     ["put_row", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 8))) *", "There are at most 15 samples behind the end of a row, so there is one vector."],
     ["gif_row", "true: (i32.ne (i32.and (local.get *) *", "Each row belongs to one of the four passes."],
     ["gif_row", "false: (local.tee * (select *", "A row that begins in front of the end of the data has a pixel."],
-    ["lanes_start", "false: (i32.eqz (i32.load8_u *", "The table is made only once, and there is none before these proofs."],
     ["inverse_row jpeg_steps", "true: (i32.le_s * (i32.const 0))", "A row has at least one block, and a table at least one entry."],
     ["jpeg_filled", "true: (i32.le_s * (i32.const 0))", "There is at least one entry."],
     ["jpeg_filled", "true: (i32.ge_u (local.get *) (i32.const 4))", "This is behind a question for fewer than four entries."],
