@@ -8,7 +8,7 @@ export default [
     ["the place in the data stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "\t\t\tb->at = start.at;\n", ""],
     ["a skipped macroblock forgets the last block of first levels", "vp8/decoder.c", "read_macroblock", "above->full &= small;", "above->full = 0;"],
     ["a skipped macroblock keeps its neighbour on the left", "vp8/decoder.c", "read_macroblock", "\t\td->left.full &= small;\n", ""],
-    ["blocks of colors keep their changes", "vp8/decoder.c", "draw", "draw_colors(b, c, parts >> 1,", "draw_colors(b, c, parts & 1,"],
+    ["blocks of colors keep their changes", "vp8/decoder.c", "draw_between", "draw_colors(to, c, parts >> 1,", "draw_colors(to, c, parts & 1,"],
     ["the row begins with the neighbour of the last one", "vp8/decoder.c", "set_outside", "\tmemset(&d->left, 0, sizeof(d->left));\n", ""],
     ["no row can be read", "vp8/decoder.c", "vp8_more", "\t*part = b;\n", "\treturn 0;\n\t*part = b;\n"],
     ["a partition begins again in each row", "vp8/decoder.c", "vp8_more", "\t*part = b;\n", ""],

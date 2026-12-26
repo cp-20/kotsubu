@@ -1,0 +1,21 @@
+// Mistakes in drawing the rows of lossy WebP files, see ../planted.mjs
+export default [
+    ["a small block has the mode of the one on its left", "vp8/draw.h", "draw_small", "m[1], c->y[4 * y + 1]", "m[0], c->y[4 * y + 1]"],
+    ["a small block gets the changes of the one on its left", "vp8/draw.h", "draw_small", "m[2], c->y[4 * y + 2]", "m[2], c->y[4 * y + 1]"],
+    ["the last small block of a row doesn't see the next macroblock", "vp8/draw.h", "draw_small", "EDGE_3(r[2], top, behind)", "EDGE_3(r[2], top, top)"],
+    ["all small blocks see the row above the macroblock", "vp8/draw.h", "draw_small", "\t\ttop = bottom_row(r);\n", ""],
+    ["the samples on the left are one row too high", "vp8/draw.h", "draw_small", "shuffle(next, last, 4, 5, 6,", "shuffle(next, last, 3, 5, 6,"],
+    ["the colors are drawn like the brightness", "vp8/decoder.c", "draw_between", "parts >> 1, m->color,", "parts >> 1, m->brightness,"],
+    ["the next macroblocks see the samples from before", "vp8/decoder.c", "draw_between", "\tkeep_sides(to, above, left, corner);\n", ""],
+    ["the corner is one column too far on the left", "vp8/draw.h", "keep_sides", "{ above->y[15], above->color[7],", "{ above->y[14], above->color[7],"],
+    ["the macroblock on the right sees another column", "vp8/draw.h", "keep_sides", "last_column(y[3], y[7],", "last_column(y[2], y[7],"],
+    ["there are samples on the left of the first column", "vp8/decoder.c", "draw", "d->next > 0, x > 0);", "d->next > 0, x >= 0);"],
+    ["the last small blocks see their own row above", "vp8/decoder.c", "draw", "above[1].samples.y, &d->left", "above[0].samples.y, &d->left"],
+    ["the picture has 127 on its left", "vp8/decoder.c", "set_outside", "memset(&d->left.samples, 129,", "memset(&d->left.samples, 127,"],
+    ["a row has another sample behind its end", "vp8/decoder.c", "set_outside", "d->above[d->across - 1].samples.y[15], 4", "d->above[d->across - 1].samples.y[14], 4"],
+    ["the picture has 129 above it", "vp8/decoder.c", "start_border", "samples, 127, sizeof", "samples, 129, sizeof"],
+    ["a macroblock is drawn into another one's blocks", "vp8/decoder.c", "draw", "&d->blocks[x % DRAWN_AT_ONCE], c, m,", "&d->blocks[0], c, m,"],
+    ["the rows of one color move to the wrong place", "vp8/decoder.c", "move_planes", "20 * plane, 4 * from,", "16 * plane, 4 * from,"],
+    ["one row less stays than the reader wants", "vp8/decoder.c", "move_rows", "\td->first += gone;\n", "\td->first += gone + 1;\n"],
+    ["a macroblock is put into the first row", "vp8/decoder.c", "put_macroblock", "16 * row + 16 * x, 16 * plane", "16 * x, 16 * plane"],
+];

@@ -89,6 +89,14 @@ PROMISE(needs(mode >= 0 && mode < 16) writes())
 	return wasm_v128_or(two, three);
 }
 
+/* The same for all modes */
+INLINE vec
+predict_small(vec edge, int mode)
+PROMISE(needs(mode >= 0 && mode < 16) writes())
+{
+	return mode == MODE_DC ? predict_dc(edge) : mode == MODE_TM ? predict_tm(edge) : predict_mode(edge, mode);
+}
+
 /* Assemble the neighbours of the four blocks in a row. left holds five
  * pixels from the bottom up to the corner, above 16 pixels and right the
  * four which follow them. */

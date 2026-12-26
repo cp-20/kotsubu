@@ -260,7 +260,7 @@ INLINE void
 store_columns(const vec in[4], uint8_t *plane, uint32_t place, uint32_t apart, int stride)
 PROMISE(
 	needs(COLUMNS(plane, place, apart, stride) && object(in, 4 * sizeof(vec)))
-	writes(bytes(plane, COLUMNS_SIZE(place, apart, stride)))
+	writes(bytes(plane + place, 7 * stride + 4), bytes(plane + place + apart, 7 * stride + 4))
 )
 {
 	uint8_t *const a = plane + place, *const b = a + apart;
@@ -280,15 +280,20 @@ PROMISE(
 #define PLACE_OF(place, stride, at) ((stride) >= 16 && (stride) <= 1 << 15 && (place) <= 1u << 30 && \
 	(!(at).left || (place) >= 4) && (!(at).above || (place) >= 4 * (uint32_t) (stride)))
 
+/* What can change if n rows of n samples begin there: the three rows above them, or the four samples on their left, and
+ * all rows up to the last one. Finished rows are in front of that, and stay. */
+#define REACH(at, stride) (3 * (stride) * !!(at).above + 4 * (!(at).above && (at).left))
+#define CHANGED_ROWS(plane, place, n, stride, at) bytes((plane) + ((place) - REACH(at, stride)), REACH(at, stride) + ((n) - 1) * (stride) + (n))
+
 /* Smooth the edges of a macroblock, and those next to it in the picture. Then put it there. Its brightness
  * begins at `place`, u at `color`, and v `apart` behind that. Colors have half the stride.
- * Proof: any-loads */
+ * Proof: any-loads; parts 3 */
 STEP void
 put_smoothed(const Blocks *blocks, uint8_t *planes, uint32_t place, uint32_t color, uint32_t apart, int stride, const Smoothing *s, Seams at)
 PROMISE(
 	needs(PLACE_OF(place, stride, at) && stride >= 32 && stride % 2 == 0 && PLACE_OF(color, stride / 2, at) && apart <= 1u << 30)
 	needs(place + 15 * stride + 16 <= color && object(blocks, sizeof(Blocks)) && object(s, sizeof(*s)) && object(planes, color + apart + 7 * (stride / 2) + 8))
-	writes(whole(planes))
+	writes(CHANGED_ROWS(planes, place, 16, stride, at), CHANGED_ROWS(planes, color, 8, stride / 2, at), CHANGED_ROWS(planes, color + apart, 8, stride / 2, at))
 )
 {
 	Lines lines;

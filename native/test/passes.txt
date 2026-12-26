@@ -1204,9 +1204,7 @@ vp8/coder.h
 vp8/decoder.c
     clear_changes copy: 2 bytes + 65536
     get_memory copy: 65536
-    move_rows copy 1: 0.03125 bytes + 65536
-    move_rows copy 2: 65536
-    move_rows copy 3: 65536
+    move_plane copy: 0.0625 bytes + 65536
     open_parts: 65536
     open_picture: 65536
     open_picture copy: 8 bytes + 65536

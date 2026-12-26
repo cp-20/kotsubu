@@ -166,7 +166,7 @@ definition yet.
 | --- | --- |
 | PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |
 | JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
-| Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the loop filter for all edges of a macroblock in their order, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the samples around small blocks |
+| Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the loop filter for all edges of a macroblock in their order, and the conversion to RGB, at most 0.54 away from the exact number. Which samples each prediction gets is proven [separately](#lossy-webp-files) |
 | Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and their errors. The encoder decides between the modes by these errors and by estimated costs, and any choice gives a right file. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors. Only weak waves of brightness can miss more: they are left out up to 0.55 to 0.95 of a step, more for shorter waves |
 | Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses and between the colors of a pixel, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
 | GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
@@ -454,8 +454,29 @@ with the steps of its segment. Lean proves two facts about the order: [smoothing
 each macroblock at once](../native/proofs/Spec/Vp8Smoothed.lean) gives the same
 picture as smoothing the whole frame at the end, and [the last row and
 column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the
-next predictions need. There is no proof yet that our code gives these samples
-to each prediction, and that it puts the blocks to the right places.
+next predictions need.
+
+CBMC proves that [our code](../native/vp8/draw.h) gives exactly these samples to
+each prediction, for any block of any macroblock:
+
+- A prediction for 16 × 16 samples, or for a color, gets the mode of its
+  macroblock, the samples that are kept above and on the left, the corner between
+  them, and whether there is anything on each side.
+- Each of the 16 small blocks is predicted once, with its own mode. The 13
+  samples around it are those of the blocks that were drawn before it, or kept
+  ones. All four rows of blocks see the same samples above on the right.
+- Each block then gets its own changes once.
+- What is kept behind a macroblock, and at the start of a row, is what `keep` and
+  `begin` in Vp8Sides.lean say. The samples above stay as they are until the next
+  row, whatever else happens in between.
+- The reader has only some rows in memory. If it moves them, each sample that it
+  still needs goes to its new place. No later macroblock changes a row that was
+  handed on.
+
+What the predictions do with these samples, and that a macroblock with its
+smoothed edges goes to its place among the others, is proven [on compiled
+code](#arithmetic). No proof connects these parts into one statement from the
+bytes of a file to the samples of its picture yet.
 
 ## Deflate data
 

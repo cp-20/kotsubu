@@ -471,8 +471,7 @@ lossless_changes(const uint8_t *p, int green)
 PROVE void
 lossy_prediction(const uint8_t *edge, uint8_t *out, int mode)
 {
-	const vec e = wasm_v128_load(edge);
-	wasm_v128_store(out, mode == MODE_DC ? predict_dc(e) : mode == MODE_TM ? predict_tm(e) : predict_mode(e, mode));
+	wasm_v128_store(out, predict_small(wasm_v128_load(edge), mode));
 }
 
 PROVE void

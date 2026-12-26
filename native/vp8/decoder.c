@@ -583,6 +583,7 @@ PROMISE(
 	needs(d->across >= 1 && d->across <= 1024 && x >= 0 && x < d->across && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	writes(READING(b), whole(d->above), bytes(side, 4))
 	gives(PARTITION(b))
+	VP8_MEANS(needs(VP8_CANVAS(d)) gives(VP8_CANVAS(d)))
 	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
 	VP8_WORD_MEANS(
 		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_ROW_AT(d, x) && every(l, 4, side[l] == said_row.side[l]))
@@ -606,6 +607,7 @@ PROMISE(
 	needs(HEADER(d) && d->across >= 1 && d->across <= 1 << 10 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	writes(READING(&d->modes), whole(d->above))
 	gives(PARTITION(&d->modes))
+	VP8_MEANS(needs(VP8_CANVAS(d)) gives(VP8_CANVAS(d)))
 	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
 	VP8_WORD_MEANS(
 		needs(VP8_WORD_NEXT(&d->modes) && VP8_MODES_KNOWN(d) && d->next >= 0 && d->next < 1024)
@@ -624,7 +626,7 @@ PROMISE(
 	LOOP(
 		writes(x, READING(&b), bytes(side, 4), whole(d->above) VP8_WORD_ALSO(VP8_ROW_WRITES))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
-		VP8_MEANS(keeps(VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d))))
+		VP8_MEANS(keeps(VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d)) && VP8_CANVAS(d)))
 		VP8_WORD_MEANS(
 			keeps(VP8_WORD_NEXT(&b) && VP8_ACCEPTS(&b, entered) && VP8_ROW_AT(d, x))
 			keeps(every(k, 4, side[k] == said_row.side[k]))
@@ -693,6 +695,7 @@ PROMISE(
 	needs(large >= 0 && large <= 1 && segment >= 0 && segment <= 3 && segment == KNOWN_SEGMENT(segment))
 	writes(READING(b), VP8_ALL_OF(c), d->left.full, whole(d->above))
 	gives(PARTITION(b))
+	VP8_MEANS(needs(VP8_CANVAS(d)) gives(VP8_CANVAS(d)))
 	VP8_MEANS(
 		needs(VP8_BOOLS(b) && VP8_AT_START && VP8_CAN_BEGIN(b) && said_bools.missing == 0 && VP8_OUTSIDE(d->above[x].full + d->left.full))
 		needs(VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(c) && VP8_UNCHANGED)
@@ -732,7 +735,39 @@ PROMISE(
 	keep_full(&above->full, &d->left.full, found, large);
 }
 
-/* Draw a macroblock from its modes and changes. Meaning: no-tables */
+/* Draw a macroblock from its modes and changes between those above and on the left,
+ * and keep there what the next ones need of it. Meaning: no-tables; separate */
+INLINE void
+draw_between(Blocks *to, Changes *c, const Modes *m, Border *above, const uint8_t right[4], Border *left, Corner *corner, int up, int side)
+PROMISE(
+	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(m, sizeof(Modes)) && object(above, sizeof(Border)))
+	needs(object(right, 4) && object(left, sizeof(Border)) && object(corner, sizeof(Corner)) && up >= 0 && up <= 1 && side >= 0 && side <= 1)
+	writes(VP8_ALL_OF(c), *to, *above, *left, *corner)
+	VP8_MEANS(
+		needs(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), c->parts))
+		writes(VP8_SAID_PARTS)
+		gives(m->brightness == MODE_SMALL || VP8_LARGE_IS(said_large, m->brightness, up, side, before(c->parts) & 1, before(above->y[any_place & 15]),
+			before(left->y[any_place & 15]), before(corner->y), before(VP8_IN_Y(c)), VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place)))
+		gives(m->brightness != MODE_SMALL || !VP8_IN(1, 17) || (said_small.calls == 1 && said_small.mode == (m->small[VP8_SMALL_BLOCK] & 15) &&
+			said_small.change == before(VP8_IN_Y(c)) && said_small.sample == VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place)))
+		gives(m->brightness != MODE_SMALL || !VP8_IN(1, 17) || said_small.edge == VP8_SMALL_EDGE(before, to, above, right, left, corner))
+		gives(VP8_LARGE_IS(said_colors, m->color, up, side, before(c->parts) >> 1 != 0, before(above->color[any_place & 15]), before(left->color[any_place & 15]),
+			VP8_PLACE_IN < 8 ? before(corner->u) : before(corner->v), before(VP8_IN_COLOR(c)), VP8_LANE_AT(to->color[VP8_COLOR_BLOCK], any_place)))
+		gives(VP8_KEEPS_SIDES(before, to, above, left, corner))
+		gives(VP8_NO_CHANGE(c))
+	)
+)
+{
+	const int parts = c->parts;
+	if (m->brightness != MODE_SMALL)
+		draw_large(to, c, parts & 1, m->brightness, above, left, corner, up, side);
+	else
+		draw_small(to, c, m->small, above, right, left, corner);
+	draw_colors(to, c, parts >> 1, m->color, above, left, corner, up, side);
+	keep_sides(to, above, left, corner);
+}
+
+/* Draw macroblock x of the next row from its modes and changes. Meaning: no-tables; separate; parts 8 */
 static void
 draw(Vp8Reader *d, int x, const Modes *m, Changes *c)
 PROMISE(
@@ -741,6 +776,16 @@ PROMISE(
 	writes(VP8_ALL_OF(c), bytes(d->blocks, sizeof(d->blocks)), bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
 	VP8_MEANS(
 		needs(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), c->parts))
+		writes(VP8_SAID_PARTS)
+		gives(m->brightness == MODE_SMALL || VP8_LARGE_IS(said_large, m->brightness, d->next > 0, x > 0, before(c->parts) & 1, before(d->above[x].samples.y[any_place & 15]),
+			before(d->left.samples.y[any_place & 15]), before(d->corner.y), before(VP8_IN_Y(c)), VP8_LANE_AT(VP8_DRAWN_AT(d, x)->y[VP8_SMALL_BLOCK], any_place)))
+		gives(m->brightness != MODE_SMALL || !VP8_IN(1, 17) || (said_small.calls == 1 && said_small.mode == (m->small[VP8_SMALL_BLOCK] & 15) &&
+			said_small.change == before(VP8_IN_Y(c)) && said_small.sample == VP8_LANE_AT(VP8_DRAWN_AT(d, x)->y[VP8_SMALL_BLOCK], any_place) &&
+			said_small.edge == VP8_SMALL_EDGE(before, VP8_DRAWN_AT(d, x), &d->above[x].samples, d->above[x + 1].samples.y, &d->left.samples, &d->corner)))
+		gives(VP8_LARGE_IS(said_colors, m->color, d->next > 0, x > 0, before(c->parts) >> 1 != 0, before(d->above[x].samples.color[any_place & 15]), before(d->left.samples.color[any_place & 15]),
+			VP8_PLACE_IN < 8 ? before(d->corner.u) : before(d->corner.v), before(VP8_IN_COLOR(c)), VP8_LANE_AT(VP8_DRAWN_AT(d, x)->color[VP8_COLOR_BLOCK], any_place)))
+		gives(VP8_KEEPS_SIDES(before, VP8_DRAWN_AT(d, x), &d->above[x].samples, &d->left.samples, &d->corner))
+		gives(!VP8_OTHER_COLUMN(d, x) || (VP8_COLUMN_SAMPLES(d, y) == before(VP8_COLUMN_SAMPLES(d, y)) && VP8_COLUMN_SAMPLES(d, color) == before(VP8_COLUMN_SAMPLES(d, color))))
 		gives(VP8_NO_CHANGE(c))
 		gives(d->left.full == before(d->left.full))
 		gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
@@ -749,15 +794,7 @@ PROMISE(
 )
 {
 	Neighbour *const above = &d->above[x];
-	const int up = d->next > 0, side = x > 0;
-	Blocks *const b = &d->blocks[x % DRAWN_AT_ONCE];
-	const int parts = c->parts;
-	if (m->brightness != MODE_SMALL)
-		draw_large(b, c, parts & 1, m->brightness, &above->samples, &d->left.samples, &d->corner, up, side);
-	else
-		draw_small(b, c, m->small, &above->samples, above[1].samples.y, &d->left.samples, &d->corner);
-	draw_colors(b, c, parts >> 1, m->color, &above->samples, &d->left.samples, &d->corner, up, side);
-	keep_sides(b, &above->samples, &d->left.samples, &d->corner);
+	draw_between(&d->blocks[x % DRAWN_AT_ONCE], c, m, &above->samples, above[1].samples.y, &d->left.samples, &d->corner, d->next > 0, x > 0);
 }
 
 /* Draw macroblock x of the next row. Meaning: no-tables; separate */
@@ -767,8 +804,9 @@ PROMISE(
 	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across)
 	writes(VP8_CHANGED_NUMBERS(d), whole(d->above), whole(d->changes))
 	VP8_MEANS(
-		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x))
-		gives(VP8_WAITING_FROM(d, x + 1) && VP8_DRAWN(d, x + 1))
+		writes(VP8_SAID_DRAWN)
+		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x) && VP8_CANVAS(d))
+		gives(VP8_WAITING_FROM(d, x + 1) && VP8_DRAWN(d, x + 1) && VP8_CANVAS(d))
 		gives(d->left.full == before(d->left.full) && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
 		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
 	)
@@ -777,6 +815,7 @@ PROMISE(
 	const Modes m = d->above[x].next;
 	vp8_says_drawn(d, x);
 	draw(d, x, &m, &d->changes[x]);
+	vp8_says_canvas(x, &d->blocks[x % DRAWN_AT_ONCE]);
 }
 
 /* Put macroblock x into the picture, and smooth its edges. Those between its blocks
@@ -786,6 +825,7 @@ put_macroblock(Vp8Reader *d, int x)
 PROMISE(
 	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < d->across)
 	writes(whole(d->planes))
+	VP8_MEANS(gives(!VP8_FINISHED(d, d->next) || VP8_SAMPLE_IN(d) == before(VP8_SAMPLE_IN(d))))
 )
 {
 	const Modes *const m = &d->above[x].next;
@@ -806,8 +846,10 @@ PROMISE(
 	needs(VP8_READER(d) && VP8_ROW_FITS(d) && x >= 0 && x < end && end <= d->across && end - x <= DRAWN_AT_ONCE)
 	writes(VP8_CHANGED_MACROBLOCK(d))
 	VP8_MEANS(
-		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x))
-		gives(VP8_WAITING_FROM(d, end) && VP8_DRAWN(d, end))
+		writes(VP8_SAID_DRAWN)
+		needs(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x) && VP8_CANVAS(d))
+		gives(VP8_WAITING_FROM(d, end) && VP8_DRAWN(d, end) && VP8_CANVAS(d))
+		gives(!VP8_FINISHED(d, d->next) || VP8_SAMPLE_IN(d) == before(VP8_SAMPLE_IN(d)))
 		gives(d->left.full == before(d->left.full) && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
 		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
 	)
@@ -815,10 +857,10 @@ PROMISE(
 {
 	for (int i = x; i < end; i++)
 	LOOP(
-		writes(i, VP8_CHANGED_NUMBERS(d), whole(d->above), whole(d->changes))
+		writes(i, VP8_CHANGED_NUMBERS(d), whole(d->above), whole(d->changes) VP8_ALSO(VP8_SAID_DRAWN))
 		keeps(i >= x && i <= end)
 		VP8_MEANS(
-			keeps(VP8_WAITING_FROM(d, i) && VP8_DRAWN(d, i))
+			keeps(VP8_WAITING_FROM(d, i) && VP8_DRAWN(d, i) && VP8_CANVAS(d))
 			keeps(d->left.full == entered(d->left.full) && VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d)))
 			VP8_FRAME_MEANS(keeps(VP8_MODES_STAY(d, entered)))
 		)
@@ -829,6 +871,7 @@ PROMISE(
 	LOOP(
 		writes(i, whole(d->planes))
 		keeps(i >= x && i <= end)
+		VP8_MEANS(keeps(!VP8_FINISHED(d, d->next) || VP8_SAMPLE_IN(d) == entered(VP8_SAMPLE_IN(d))))
 		lessens(end - i)
 	)
 		put_macroblock(d, i);
@@ -842,6 +885,7 @@ PROMISE(
 	needs(NEXT_MACROBLOCK(d, b, x))
 	writes(READING(b), d->left.full, whole(d->above), whole(d->changes))
 	gives(PARTITION(b))
+	VP8_MEANS(needs(VP8_CANVAS(d)) gives(VP8_CANVAS(d)))
 	VP8_MEANS(
 		needs(VP8_BOOLS(b) && VP8_CAN_BEGIN(b) && VP8_RIGHT_CHANCES(d) && VP8_WAITING(d, x) && VP8_CLEAN(d, x) && VP8_SIDES(d) && x == said_rows.x)
 		writes(VP8_SAID_ROWS)
@@ -882,6 +926,10 @@ PROMISE(
 	needs(VP8_READER(d)) writes(bytes(&d->left, sizeof(d->left)), d->corner, whole(d->above))
 	VP8_MEANS(
 		gives(d->left.full == 0 && VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d)))
+		gives(d->left.samples.y[any_place & 15] == 129 && d->left.samples.color[any_place & 15] == 129)
+		gives(d->corner.y == (d->next ? 129 : 127) && d->corner.u == d->corner.y && d->corner.v == d->corner.y)
+		gives(VP8_COLUMN_SAMPLES(d, color) == before(VP8_COLUMN_SAMPLES(d, color)))
+		gives(VP8_COLUMN_SAMPLES(d, y) == (d->next && any_column == d->across && VP8_PLACE_IN < 4 ? before(d->above[d->across - 1].samples.y[15]) : before(VP8_COLUMN_SAMPLES(d, y))))
 		VP8_FRAME_MEANS(gives(VP8_MODES_STAY(d, before)))
 	)
 )
@@ -893,14 +941,43 @@ PROMISE(
 		memset(d->above[d->across].samples.y, d->above[d->across - 1].samples.y[15], 4);
 }
 
+/* Move some bytes to the start of a plane, which begins at `first`. Meaning: z3 */
+INLINE void
+move_plane(uint8_t *planes, uint32_t first, uint32_t from, uint32_t size)
+PROMISE(
+	needs(first <= 1u << 30 && from <= 1u << 30 && size <= 1u << 30 && object(planes, first + from + size)) writes(bytes(planes + first, size))
+	VP8_MEANS(gives(!VP8_IN_PLANE(first, size) || planes[VP8_SAMPLE] == before(planes[VP8_IN_PLANE(first, size) ? VP8_SAMPLE + from : 0])))
+)
+{
+	memmove(planes + first, planes + first + from, size);
+}
+
+/* Move rows to the start of each plane. The numbers are those of a color with 4 rows of brightness: `plane` bytes
+ * for all rows, and the first `size` of those from `from` on. Meaning: no-tables */
+static void
+move_planes(uint8_t *planes, uint32_t plane, uint32_t from, uint32_t size)
+PROMISE(
+	needs(plane <= 1 << 25 && from <= plane && size <= plane - from && object(planes, 24 * plane)) writes(bytes(planes, 24 * plane))
+	VP8_MEANS(gives(!VP8_MOVES(plane, size) || planes[VP8_SAMPLE] == before(planes[VP8_MOVES(plane, size) ? VP8_SAMPLE + VP8_MOVE_SIZE(size, from) : 0])))
+)
+{
+	move_plane(planes, 0, 16 * from, 16 * size);
+	move_plane(planes, 16 * plane, 4 * from, 4 * size);
+	move_plane(planes, 20 * plane, 4 * from, 4 * size);
+}
+
 /* Make room for the next row of macroblocks. It changes the last eight rows before
- * it, and the reader can still want to see some. */
+ * it, and the reader can still want to see some. Meaning: no-tables */
 static void
 move_rows(Vp8Reader *d)
 PROMISE(
 	needs(VP8_READER(d) && d->next < d->down)
 	writes(d->first, d->rows.first, whole(d->planes))
 	gives(VP8_READER_STATE(d) && VP8_ROW_FITS(d) && VP8_STILL_THERE(d))
+	VP8_MEANS(
+		gives(d->first == (d->next - before(d->first) < d->room ? before(d->first) : d->next - d->kept - 1))
+		gives(!VP8_IN_ROWS(d, d->next) || VP8_SAMPLE_IN(d) == before(VP8_MOVED_SAMPLE(d)))
+	)
 )
 {
 	const int now = d->next - d->first;
@@ -909,10 +986,7 @@ PROMISE(
 	const int left = d->kept + 1, gone = now - left, stride = d->rows.stride;
 	inside(gone, left, d->room, stride);
 	const uint32_t plane = product(d->room, stride), from = product(gone, stride), size = product(left, stride);
-	uint8_t *const y = d->planes, *const u = y + 16 * plane, *const v = u + 4 * plane;
-	memmove(y, y + 16 * from, 16 * size);
-	memmove(u, u + 4 * from, 4 * size);
-	memmove(v, v + 4 * from, 4 * size);
+	move_planes(d->planes, plane, from, size);
 	d->first += gone;
 	d->rows.first = 16 * d->first;
 }
@@ -924,6 +998,7 @@ vp8_more(Vp8Reader *d)
 	/* All partitions are from the same data. */
 	Bools *const part = &d->parts[d->next & d->last_part], b = *part;
 	b.data = d->modes.data;
+	vp8_says_moved(d);
 	move_rows(d);
 	set_outside(d);
 	vp8_says_mode_row(d);
@@ -936,7 +1011,7 @@ vp8_more(Vp8Reader *d)
 		writes(x, READING(&b), d->left.full, whole(d->above), whole(d->changes) VP8_ALSO(VP8_SAID_ROWS))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
 		VP8_MEANS(
-			keeps(VP8_BOOLS(&b) && VP8_CAN_BEGIN(&b) && VP8_WAITING(d, x) && VP8_CLEAN(d, x) && VP8_SIDES(d))
+			keeps(VP8_BOOLS(&b) && VP8_CAN_BEGIN(&b) && VP8_WAITING(d, x) && VP8_CLEAN(d, x) && VP8_SIDES(d) && VP8_CANVAS(d))
 			keeps(said_rows.x == x && said_rows.y == d->next && (x == 0 || !b.missing))
 			VP8_FRAME_MEANS(keeps(VP8_MODES_STORED(d, x)))
 		)
@@ -946,10 +1021,11 @@ vp8_more(Vp8Reader *d)
 			return 0;
 	for (int x = 0; x < d->across; x += DRAWN_AT_ONCE)
 	LOOP(
-		writes(x, VP8_CHANGED_MACROBLOCK(d))
+		writes(x, VP8_CHANGED_MACROBLOCK(d) VP8_ALSO(VP8_SAID_DRAWN))
 		keeps(x >= 0 && x <= d->across + DRAWN_AT_ONCE - 1)
 		VP8_MEANS(
-			keeps(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x) && VP8_SIDES(d))
+			keeps(VP8_WAITING_FROM(d, x) && VP8_DRAWN(d, x) && VP8_SIDES(d) && VP8_CANVAS(d))
+			keeps(!VP8_FINISHED(d, d->next) || VP8_SAMPLE_IN(d) == entered(VP8_SAMPLE_IN(d)))
 			VP8_FRAME_MEANS(keeps(VP8_AFTER_MODES(d)))
 		)
 		lessens(d->across + DRAWN_AT_ONCE - x)
@@ -1017,6 +1093,7 @@ PROMISE(
 	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	needs(x >= 0 && x <= d->across)
 	writes(whole(d->above))
+	VP8_MEANS(gives(VP8_STARTED_COLUMN(d, y, x, before) && VP8_STARTED_COLUMN(d, color, x, before)))
 	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
 )
 {
@@ -1030,6 +1107,7 @@ start_neighbours(Vp8Reader *d)
 PROMISE(
 	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
 	writes(whole(d->above))
+	VP8_MEANS(gives(VP8_COLUMN_SAMPLES(d, y) == 127 && VP8_COLUMN_SAMPLES(d, color) == 127))
 	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
 )
 {
@@ -1037,6 +1115,7 @@ PROMISE(
 	LOOP(
 		writes(x, whole(d->above))
 		keeps(x >= 0 && x <= d->across + 1)
+		VP8_MEANS(keeps(x <= VP8_ANY_COLUMN(d) || (VP8_COLUMN_SAMPLES(d, y) == 127 && VP8_COLUMN_SAMPLES(d, color) == 127)))
 		VP8_WORD_MEANS(keeps(VP8_NO_MODE_ABOVE(d)))
 		lessens(d->across + 1 - x)
 	)

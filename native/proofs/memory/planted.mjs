@@ -17,6 +17,7 @@ import { parseArgs } from "node:util";
 import copies from "./planted/copies.mjs";
 import deflate from "./planted/deflate.mjs";
 import { some } from "./planted/reasons.mjs";
+import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
 import modes from "./planted/vp8-modes.mjs";
 import programs from "./planted/vp8-programs.mjs";
@@ -27,7 +28,7 @@ const { values: { lean, places, shard, jobs, also }, positionals: words } = pars
     lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...copies, ...deflate, ...modes, ...levels], known = join(build, "planted");
+const inCode = [...writers, ...copies, ...deflate, ...modes, ...levels, ...drawing], known = join(build, "planted");
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 

@@ -215,13 +215,16 @@ draw_large(Blocks *to, Changes *c, int changed, int mode, const Border *above, c
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
-	writes(*to, *c)
+	writes(bytes(to->y, sizeof(to->y)), bytes(c->y, sizeof(c->y)))
 	VP8_MEANS(
 		gives(VP8_IN_Y(c) == (changed ? 0 : before(VP8_IN_Y(c))) && VP8_FIRST_OF_Y(c) == (changed ? 0 : before(VP8_FIRST_OF_Y(c))))
-		gives(VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+		writes(said_large)
+		gives(VP8_LARGE_IS(said_large, mode, has_above, has_left, changed != 0, above->y[any_place & 15], left->y[any_place & 15], corner->y,
+			before(VP8_IN_Y(c)), VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place)))
 	)
 )
 {
+	vp8_says_large(c, changed, mode, above, left, corner, has_above, has_left);
 	const vec a = wasm_v128_load(above->y), b = wasm_v128_load(left->y);
 	vec sum = sum_sides(a, b, has_above, has_left);
 	sum = wasm_i32x4_add(sum, swap_halves(sum));
@@ -232,6 +235,7 @@ PROMISE(
 		const vec v = predicted(&p, i & 3, i >> 2);
 		to->y[i] = changed ? change_block(v, c->y[i]) : v;
 	}
+	vp8_says_large_end(to);
 }
 
 /* Draw both colors. */
@@ -240,13 +244,16 @@ draw_colors(Blocks *to, Changes *c, int changed, int mode, const Border *above, 
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
-	writes(*to, *c)
+	writes(bytes(to->color, sizeof(to->color)), bytes(c->color, sizeof(c->color)))
 	VP8_MEANS(
 		gives(VP8_IN_COLOR(c) == (changed ? 0 : before(VP8_IN_COLOR(c))))
-		gives(VP8_IN_Y(c) == before(VP8_IN_Y(c)) && VP8_FIRST_OF_Y(c) == before(VP8_FIRST_OF_Y(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+		writes(said_colors)
+		gives(VP8_LARGE_IS(said_colors, mode, has_above, has_left, changed != 0, above->color[any_place & 15], left->color[any_place & 15], VP8_COLOR_CORNER(corner),
+			before(VP8_IN_COLOR(c)), VP8_LANE_AT(to->color[VP8_COLOR_BLOCK], any_place)))
 	)
 )
 {
+	vp8_says_colors(c, changed, mode, above, left, corner, has_above, has_left);
 	const vec a = wasm_v128_load(above->color), b = wasm_v128_load(left->color);
 	const vec half = sum_sides(a, b, has_above, has_left), sum = wasm_i32x4_add(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2));
 	const int sides = has_above + has_left;
@@ -260,6 +267,7 @@ PROMISE(
 		const vec block = predicted(&p, first + (i & 1), first + (i >> 1 & 1));
 		to->color[i] = changed ? change_block(block, c->color[i]) : block;
 	}
+	vp8_says_colors_end(to);
 }
 
 /* ---- Small predictions ---- */
@@ -268,23 +276,31 @@ INLINE vec
 draw_block(vec edge, int number, int16_t change[16])
 {
 	const int mode = number & 15;
-	const vec p = mode == MODE_DC ? predict_dc(edge) : mode == MODE_TM ? predict_tm(edge) : predict_mode(edge, mode);
-	return change_block(p, change);
+	vp8_says_draw(edge, mode, change);
+	const vec samples = change_block(predict_small(edge, mode), change);
+	vp8_says_sample(samples);
+	return samples;
 }
 
 #define SMALL_MODES(modes) every(i, 16, (modes)[i] < 16)
 
 /* Draw the brightness with a prediction for each block. right has the next four
- * samples of the row above. All rows of blocks use these. */
+ * samples of the row above. All rows of blocks use these. Meaning: values no-tables */
 STEP void
 draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Border *above, const uint8_t right[4], const Border *left, const Corner *corner)
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && object(modes, 16) && object(right, 4))
-	writes(*to, *c)
-	VP8_MEANS(gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0 && VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c))))
+	writes(bytes(to->y, sizeof(to->y)), bytes(c->y, sizeof(c->y)))
+	VP8_MEANS(
+		gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0)
+		writes(VP8_SAID_SMALL)
+		gives(!VP8_IN(1, 17) || (said_small.calls == 1 && said_small.mode == (modes[VP8_SMALL_BLOCK] & 15) && said_small.change == before(VP8_IN_Y(c))))
+		gives(!VP8_IN(1, 17) || (said_small.sample == VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place) && said_small.edge == VP8_SMALL_EDGE(VP8_NOW, to, above, right, left, corner)))
+	)
 )
 {
+	vp8_says_undrawn();
 	const vec behind = wasm_v128_load32_zero(right), side = wasm_v128_load(left->y);
 	const vec last = pick8(side, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
 	vec top = wasm_v128_load(above->y);
@@ -292,13 +308,16 @@ PROMISE(
 	vec next = wasm_i8x16_shuffle(wasm_u8x16_splat(corner->y), side, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30);
 	for (int y = 0; y < 4; y++) {
 		vec *const r = to->y + 4 * y;
-		int16_t (*const change)[16] = c->y + 4 * y;
 		const uint8_t *const m = modes + 4 * y;
 		const vec up = pick8(next, 4, 3, 2, 1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
-		r[0] = draw_block(EDGE_0(up, top), m[0], change[0]);
-		r[1] = draw_block(EDGE_1(r[0], top), m[1], change[1]);
-		r[2] = draw_block(EDGE_2(r[1], top), m[2], change[2]);
-		r[3] = draw_block(EDGE_3(r[2], top, behind), m[3], change[3]);
+		r[0] = draw_block(EDGE_0(up, top), m[0], c->y[4 * y + 0]);
+		vp8_says_drew(4 * y + 1);
+		r[1] = draw_block(EDGE_1(r[0], top), m[1], c->y[4 * y + 1]);
+		vp8_says_drew(4 * y + 2);
+		r[2] = draw_block(EDGE_2(r[1], top), m[2], c->y[4 * y + 2]);
+		vp8_says_drew(4 * y + 3);
+		r[3] = draw_block(EDGE_3(r[2], top, behind), m[3], c->y[4 * y + 3]);
+		vp8_says_drew(4 * y + 4);
 		top = bottom_row(r);
 		next = wasm_i8x16_shuffle(next, last, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19);
 	}
@@ -313,12 +332,14 @@ last_column(vec a, vec b, vec c, vec d)
 	return high_halves(zip_high32(a, b), zip_high32(c, d));
 }
 
-/* Keep the last rows and columns for the macroblocks below and on the right. */
+/* Keep the last rows and columns for the macroblocks below and on the right.
+ * Meaning: values no-tables */
 INLINE void
 keep_sides(const Blocks *b, Border *above, Border *left, Corner *corner)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && object(above, sizeof(Border)) && object(left, sizeof(Border)) && object(corner, sizeof(Corner)))
 	writes(*above, *left, *corner)
+	VP8_MEANS(gives(VP8_KEEPS_SIDES(before, b, above, left, corner)))
 )
 {
 	const vec *const y = b->y, *const c = b->color;

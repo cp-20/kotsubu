@@ -113,17 +113,19 @@ PROMISE(
 	gives(!returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && d->first >= before(d->first)))
 	gives(!returned || d->first == before(d->first) || d->first + d->kept + 1 <= before(d->next))
 	VP8_MEANS(
-		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d))
+		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d) && VP8_CANVAS(d))
 		VP8_FRAME_MEANS(
 			needs(VP8_MODES_KNOWN(d))
 			writes(VP8_MODES_WRITTEN)
 			gives(!returned || VP8_MODES_KNOWN(d))
 			gives(returned || said_bools.missing || said_empty || saved_mode_bools.missing)
 		)
-		writes(VP8_SAID_ROWS, said_part)
+		writes(VP8_SAID_ROWS, VP8_SAID_DRAWN, said_part)
 		gives(returned || said_bools.missing || said_empty || d->modes.missing)
+		gives(!returned || !VP8_FINISHED(d, d->next - 1) || VP8_SAMPLE_IN(d) == before(VP8_MOVED_SAMPLE(d)))
 		gives(!returned || VP8_KNOWN_NUMBERS(d))
 		gives(!returned || VP8_KNOWN_ROW(d))
+		gives(!returned || VP8_CANVAS(d))
 		gives(!returned || VP8_KNOWN_PARTS(d))
 	)
 );
