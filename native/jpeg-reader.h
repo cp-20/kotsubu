@@ -79,7 +79,7 @@ typedef struct {
 typedef struct {
 	uint32_t code, range;
 	int spare;
-	uint8_t change[4];             /* of each component: how much its last average changed */
+	uint8_t change[4];             /* category of the last difference in each component */
 	uint8_t least[4], most[4], low[4];  /* L, U and Kx from the file (F.1.4.4), by table */
 	uint8_t averages[4][64], others[4][256];
 } Arithmetic;

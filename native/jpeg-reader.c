@@ -2145,7 +2145,7 @@ PROMISE(
 )
 {
 	if (s->coding == ARITHMETIC_CODES)
-		return arithmetic_row(s, img, stop);
+		return arithmetic_row(r, s, img, stop);
 	if (s->coding == LOSSLESS_CODES && r->depth >= 1 && r->depth <= 16)
 		return lossless_row(r, s, stop);
 	return plain_row(r, s, stop);
@@ -2826,8 +2826,8 @@ PROMISE(
 		return 422;
 	if ((count == 2 && !r->plain) || count > 4)
 		return 415;
-	r->lossless = marker == 0xc3;
-	r->arithmetic = marker == 0xc9 || marker == 0xca;
+	r->lossless = marker == 0xc3 || marker == 0xcb;
+	r->arithmetic = marker == 0xc9 || marker == 0xca || marker == 0xcb;
 	r->progressive = marker == 0xc2 || marker == 0xca;
 	r->depth = data[0];
 	if (n != 6 + 3 * count || (r->lossless ? r->depth < 2 || r->depth > 16 : r->depth != 8 && r->depth != 12))
@@ -2956,16 +2956,15 @@ PROMISE(
 	case 0xc0:
 	case 0xc1:
 	case 0xc2:
-	/* Lossless files, and sequential and progressive ones with arithmetic coding */
 	case 0xc3:
 	case 0xc9:
 	case 0xca:
+	case 0xcb:
 		return read_frame_header(r, marker, data, n);
-	/* Hierarchical files, and what nobody uses */
+	/* Hierarchical files */
 	case 0xc5:
 	case 0xc6:
 	case 0xc7:
-	case 0xcb:
 	case 0xcd:
 	case 0xce:
 	case 0xcf:
@@ -3502,6 +3501,10 @@ PROMISE(
 	c->vertical = SAMPLE_SPAN * v * samples / (r->most_v * size);
 	c->stride = (r->across * h + 7) & ~7;
 	c->row_bytes = ROW_BYTES(c->stride, c->scale) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
+	/* The arithmetic model in H.1.2.3 needs the categories of the differences
+	 * of the row above. Keep them behind its samples. */
+	if (r->arithmetic && r->lossless)
+		c->row_bytes += UP((size_t) c->stride, 16);
 	c->room = v * samples;
 	if (v * samples < r->most_v * size)
 		r->behind = 1;

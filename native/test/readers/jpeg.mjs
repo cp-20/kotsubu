@@ -293,6 +293,19 @@ async function testSpaces() {
     return checkValid("files with JFIF and Adobe segments", files, { ask: () => false });
 }
 
+// H.1.2.3: the first decision is zero for all 1024 × 512 samples of
+// each scan. Table D.3 and D.1.8 give the same two bytes four times.
+async function testLosslessArithmetic() {
+    const ids = [67, 77, 89, 75];
+    const frame = segment(0xcb, 16, 2, 0, 4, 0, 4, ids.flatMap(id => [id, 0x11, 0]));
+    const scans = ids.map(id => bytes(segment(0xda, 1, id, 0, 1, 0, 0), 0x4b, 0xc6));
+    const file = bytes(255, 216, frame, scans, 255, 217), [result] = await ours([file]);
+    // Each ink has level 128. The color and black each leave 127/255 of the light.
+    check(result.w === 1024 && result.h === 512 && result.pixels.every((x, i) => x === (i % 4 === 3 ? 255 : 63)),
+        "lossless arithmetic CMYK", file);
+    return "Four scans of lossless arithmetic CMYK at 16 bits.";
+}
+
 async function testMetadata() {
     const plain = Array(3).fill([1, 1]), file = fixedFile(fixedPicture(plain), 0, together), scans = fixedFile(fixedPicture(plain), 0, apart(3));
     const { icc: profile } = await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).withIccProfile("srgb").png().toBuffer().then(png => sharp(png).metadata());
@@ -605,7 +618,7 @@ async function testChanges(count) {
 }
 
 const start = performance.now();
-for (const test of [() => testRandom(200, false), () => testRandom(200, true), () => testEncoders(48), testSpaces, testMetadata, testOdd, testBroken, () => testChanges(600), testReductions]) {
+for (const test of [() => testRandom(200, false), () => testRandom(200, true), () => testEncoders(48), testSpaces, testMetadata, testOdd, testBroken, () => testChanges(600), testReductions, testLosslessArithmetic]) {
     console.log(await test());
     if (process.env.TIMES) console.log(`  ${((performance.now() - start) / 1000).toFixed(1)} s`);
 }

@@ -1337,10 +1337,14 @@ expected(const Channel *c, int x, int y, int start, int predictor, int middle)
 	}
 }
 
-/* A scan with n channels. rows: rows of MCUs between restart markers, or 0 */
+#include "jpeg-arithmetic.h"
+
+/* A scan with n channels. rows: rows of MCUs between restart markers, or 0.
+ * If requested, also write the same scan with arithmetic coding. */
 static void
-write_lossless_scan(Writer *w, const Channel *c, int n, int across, int down, int predictor, int middle, int rows, const JHUFF_TBL *t)
+write_lossless_scan(Writer *w, const Channel *c, int n, int across, int down, int predictor, int middle, int rows, const JHUFF_TBL *t, File *other, int bounds)
 {
+	Interval a = { .range = 65536 };
 	uint16_t code[17];
 	uint8_t bits[17];
 	for (int length = 1, next = 0, i = 0; length <= 16; length++, next <<= 1)
@@ -1351,7 +1355,12 @@ write_lossless_scan(Writer *w, const Channel *c, int n, int across, int down, in
 	for (int row = 0; row < down; row++) {
 		if (rows && row && row % rows == 0) {
 			end_bits(w);
-			append(&w->file, (const uint8_t[]) { 0xff, 0xd0 + (row / rows - 1) % 8 }, 2);
+			const uint8_t marker[2] = { 0xff, 0xd0 + (row / rows - 1) % 8 };
+			append(&w->file, marker, 2);
+			if (other) {
+				end_interval(&a, other);
+				append(other, marker, 2);
+			}
 		}
 		const int first = rows ? row % rows == 0 : !row;
 		for (int x = 0; x < across; x++)
@@ -1364,14 +1373,22 @@ write_lossless_scan(Writer *w, const Channel *c, int n, int across, int down, in
 					write_bits(w, code[size], bits[size]);
 					if (size && size < 16)
 						write_bits(w, change - (change < 0), size);
+					if (other) {
+						const int start = rows ? row / rows * rows * v : 0;
+						const int left = category(c + i, u - 1, y, start, predictor, middle, bounds);
+						const int above = category(c + i, u, y - 1, start, predictor, middle, bounds);
+						write_change(&a, change, left, above);
+					}
 				}
 			}
 	}
 	end_bits(w);
+	if (other)
+		end_interval(&a, other);
 }
 
 static File
-make_lossless(void)
+make_lossless(File *other)
 {
 	Writer w = { .file = { .w = 1 + some(80), .h = 1 + some(60) } };
 	File *const f = &w.file;
@@ -1395,10 +1412,16 @@ make_lossless(void)
 		append(f, "\377\340\0\020JFIF\0\1\1\0\0\1\0\1\0\0", 18);
 	else if (space == 1)
 		append(f, (const uint8_t[]) { 0xff, 0xee, 0, 14, 'A', 'd', 'o', 'b', 'e', 0, 0, 0, 0, 0, 0, n == 1 ? 0 : some(2) * (n - 2) }, 16);
+	const size_t frame = f->size;
 	append(f, (const uint8_t[]) { 0xff, 0xc3, 0, 8 + 3 * n, depth, 0, f->h, 0, f->w, n }, 10);
 	const uint8_t *const ids = (const uint8_t *) (some(4) ? "\1\2\3\4" : "RGBK");
 	for (int i = 0; i < n; i++)
 		append(f, (const uint8_t[]) { ids[i], h[i] << 4 | v[i], 0 }, 3);
+	if (other) {
+		*other = (File) { .w = f->w, .h = f->h };
+		append(other, f->data, f->size);
+		other->data[frame + 1] = 0xcb;
+	}
 	uint8_t symbols[17];
 	for (int i = 0; i < 17; i++)
 		symbols[i] = i;
@@ -1423,15 +1446,25 @@ make_lossless(void)
 		/* libjpeg forgets restart markers inside of a row of whole MCUs. */
 		const int restart = rows * (parts > 1 ? 1 : v[first]);
 		const int wide = parts > 1 ? across : (f->w * h[first] + most_h - 1) / most_h, tall = parts > 1 ? down : (f->h * v[first] + most_v - 1) / most_v;
+		const size_t header = f->size;
 		append(f, (const uint8_t[]) { 0xff, 0xdd, 0, 4, restart * wide >> 8, restart * wide }, 6);
 		append(f, (const uint8_t[]) { 0xff, 0xda, 0, 6 + 2 * parts, parts }, 5);
 		for (int i = first; i < first + parts; i++)
 			append(f, (const uint8_t[]) { ids[i], codes.bits[0] << 4 }, 2);
 		append(f, (const uint8_t[]) { predictor, 0, shift }, 3);
-		write_lossless_scan(&w, c + first, parts, wide, tall, predictor, top / 2, restart, &codes);
+		int bounds = 0x10;
+		if (other) {
+			const int high = some(16);
+			bounds = high << 4 | some(high + 1);
+			append(other, (const uint8_t[]) { 0xff, 0xcc, 0, 4, codes.bits[0], bounds }, 6);
+			append(other, f->data + header, f->size - header);
+		}
+		write_lossless_scan(&w, c + first, parts, wide, tall, predictor, top / 2, restart, &codes, other, bounds);
 		first += parts;
 	}
 	append(f, "\377\331", 2);
+	if (other)
+		append(other, "\377\331", 2);
 	for (int i = 0; i < n; i++)
 		free(c[i].samples);
 	return w.file;
@@ -1799,7 +1832,7 @@ check_transforms(int count)
 static void
 check_missing_scan(void)
 {
-	File f = make_lossless();
+	File f = make_lossless(NULL);
 	size_t at = f.size - 5;
 	while (at && memcmp(f.data + at, "\377\332\0\10\1", 5))
 		at--;
@@ -2198,7 +2231,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < 50; i++)
 		check_missing_scan();
 	for (int i = 0; i < n; i++) {
-		File f = i % 16 == 14 || i % 16 == 15 ? make_lossless() : make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
+		File f = i % 16 == 14 || i % 16 == 15 ? make_lossless(NULL) : make(i % 1000 == 500 ? NEARLY_EMPTY : i % 1000 == 900 ? EMPTY_BELOW : 0);
 		if (!some(3))
 			move_quantization(&f);
 		if (!some(3))
@@ -2210,6 +2243,12 @@ main(int argc, char **argv)
 		snprintf(name, sizeof(name), "round %d, %dx%d to %dx%d%s", i, f.w, f.h, w, h, f.damaged ? ", damaged" : "");
 		check(name, &f, w, h);
 		free(f.data);
+	}
+	for (int i = 0; i <= n / 16; i++) {
+		File other;
+		const File f = make_lossless(&other);
+		check("lossless with Huffman coding", &f, f.w, f.h);
+		expect_same("lossless with arithmetic coding", other, f, 1);
 	}
 	/* It's 0.29 if all fractions are as frequent. */
 	if (root_mean_square(&file_errors) > 0.33)

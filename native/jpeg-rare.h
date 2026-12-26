@@ -167,6 +167,15 @@ row_above(const JpegReader *r, const Scan *s, const Part *p)
 	return (const uint16_t *) (s->coefficients + (at <= s->room - p->row_bytes ? at : 0));
 }
 
+/* The first sample in a restart interval has no neighbors. */
+INLINE int
+predicted_sample(int predictor, const uint16_t *row, const uint16_t *above, int x, int middle)
+{
+	if (above)
+		return x ? predict(predictor, row[x - 1], above[x], above[x - 1]) : above[0];
+	return x ? row[x - 1] : middle;
+}
+
 /* Read a sample of part k, which has the place x in its row. above: the row in front of
  * it, or NULL if there is none since the last restart marker */
 INLINE int
@@ -187,12 +196,7 @@ PROMISE(
 	refill(in);
 	if (!any_difference(&s->codes[p->dc], in, 16, &change))
 		return 0;
-	int near = middle;
-	if (above)
-		near = x ? predict(s->predictor, row[x - 1], above[x], above[x - 1]) : above[0];
-	else if (x)
-		near = row[x - 1];
-	row[x] = near + change;
+	row[x] = predicted_sample(s->predictor, row, above, x, middle) + change;
 	return 1;
 }
 
@@ -383,33 +387,60 @@ PROMISE(
 	return value + 1;
 }
 
-/* The difference of the first coefficient to that of the last block (F.1.4.4.1). Large and
- * small ones often follow each other, so the places depend on the last difference. Returns 0
- * if something is wrong. */
-static int
-decide_average(Scan *s, Decisions *in, int k)
+enum { BAD_CHANGE = 32769 };
+/* Prove each choice of the statistics separately. */
+#ifndef CHANGE_GROUP
+#define CHANGE_GROUP (above < 0 ? 0 : above < 3 ? 1 : 2)
+#endif
+
+/* The first coefficient (F.1.4.4.1) and lossless samples (H.1.2.3) both
+ * send a signed difference. The last difference to the left and, in a
+ * lossless scan, above, select the statistics. The five categories in
+ * change[] are zero, small positive, small negative, large positive and
+ * large negative.
+ * Proof: cases CHANGE_GROUP:3 */
+STEP int
+decide_change(Scan *s, Decisions *in, int k, int left, int above)
 PROMISE(
-	DECIDES(in)
-	RARE_PART(s, k)
-	writes(ALL_ARITHMETIC(s), bytes(s->last_dc, sizeof(s->last_dc)))
+	DECIDES(in) RARE_PART(s, k)
+	needs(left >= 0 && left <= 4 && above >= -1 && above <= 4)
+	needs(CHANGE_GROUP == (above < 0 ? 0 : above < 3 ? 1 : 2))
+	writes(ALL_ARITHMETIC(s))
+	gives(returned >= -32768 && returned <= BAD_CHANGE)
 )
 {
 	Arithmetic *const a = &s->arithmetic;
 	const Part *const p = &s->part[k];
-	uint8_t *const places = a->averages[p->dc], *const last = &a->change[p->component];
-	const int at = *last & 28 & (*last & 16 ? 16 : 28);
+	uint8_t *const places = CHANGE_GROUP == 0 ? a->averages[p->dc] : a->others[p->dc];
+	uint8_t *const last = &a->change[p->component];
+	const int at = 4 * left + (CHANGE_GROUP == 0 ? 0 : 20 * above);
 	*last = 0;
 	if (!decide(in, places + at))
-		return 1;
-	const int negative = decide(in, places + at + 1);
-	const int change = decide_number(in, places, at + 2 + negative, 20, 0);
-	if (!change)
 		return 0;
-	s->last_dc[p->component] += negative ? -change : change;
+	const int negative = decide(in, places + at + 1);
+	const int more = CHANGE_GROUP == 0 ? 20 : CHANGE_GROUP == 1 ? 100 : 129;
+	const int change = decide_number(in, places, at + 2 + negative, more, 0);
+	if (!change)
+		return BAD_CHANGE;
 	if (change > 1 << (a->most[p->dc] & 15))
-		*last = 12 + 4 * negative;
+		*last = 3 + negative;
 	else if (change > 1 << (a->least[p->dc] & 15) >> 1)
-		*last = 4 + 4 * negative;
+		*last = 1 + negative;
+	return negative ? -change : change;
+}
+
+static int
+decide_average(Scan *s, Decisions *in, int k)
+PROMISE(
+	DECIDES(in) RARE_PART(s, k)
+	writes(ALL_ARITHMETIC(s), bytes(s->last_dc, sizeof(s->last_dc)))
+)
+{
+	const int i = s->part[k].component, last = s->arithmetic.change[i];
+	const int change = decide_change(s, in, k, last <= 4 ? last : 0, -1);
+	if (change == BAD_CHANGE)
+		return 0;
+	s->last_dc[i] += change;
 	return 1;
 }
 
@@ -559,11 +590,41 @@ PROMISE(
 	in->spare = 0;
 }
 
+/* H.1.2.3: the two previous differences, to the left and above, choose one of
+ * 25 places for a lossless sample. Its size uses one of two further sets. */
+static int
+decide_sample(const JpegReader *r, Scan *s, Decisions *in, int k, int fresh)
+PROMISE(
+	DECIDES(in) RARE_PART(s, k) SCAN_OUTPUT(s)
+	needs(object(r, sizeof(*r)) && s->x >= 0 && s->x < s->across)
+	writes(ALL_ARITHMETIC(s), whole(s->coefficients))
+)
+{
+	const Part *const p = &s->part[k];
+	if (p->row_bytes < 3u * p->stride || r->depth < 1 || r->depth > 16)
+		return 0;
+	const int x = s->x * p->step + p->x;
+	const uint16_t *const above = fresh && !p->y ? NULL : row_above(r, s, p);
+	uint16_t *const row = (uint16_t *) row_of(s, p);
+	uint8_t *const kinds = (uint8_t *) (row + p->stride);
+	const int left = x ? kinds[x - 1] : 0, up = above ? ((const uint8_t *) (above + p->stride))[x] : 0;
+	if (left > 4 || up > 4)
+		return 0;
+	const int change = decide_change(s, in, k, left, up);
+	if (change == BAD_CHANGE)
+		return 0;
+	kinds[x] = s->arithmetic.change[p->component];
+	const int middle = 1 << r->depth >> 1 >> (s->shift & 15);
+	row[x] = predicted_sample(s->predictor, row, above, x, middle) + change;
+	return 1;
+}
+
 /* The next MCUs of a row in a scan with arithmetic coding. All of the file has to be
  * there. */
 static int
-arithmetic_row(Scan *s, const Image *img, int stop)
+arithmetic_row(const JpegReader *r, Scan *s, const Image *img, int stop)
 PROMISE(
+	needs(object(r, sizeof(*r)))
 	RARE_ROW(s, stop)
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
 	writes(s->x, s->fresh, s->pos, ALL_ARITHMETIC(s), bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
@@ -572,7 +633,8 @@ PROMISE(
 {
 	Arithmetic *const a = &s->arithmetic;
 	Decisions in = { .code = a->code, .range = a->range, .spare = a->spare, .data = img->src, .pos = s->pos, .size = img->len };
-	if (s->fresh)
+	const int fresh = s->fresh;
+	if (fresh)
 		start_decisions(a, &in);
 	s->fresh = 0;
 	/* This is always true. */
@@ -590,7 +652,7 @@ PROMISE(
 			keeps(k >= 0 && k <= s->parts && DECISIONS_FIT(&in))
 			lessens(s->parts - k)
 		)
-			if (!decide_block(s, &in, k, s->x))
+			if (!(r->lossless ? decide_sample(r, s, &in, k, fresh) : decide_block(s, &in, k, s->x)))
 				return 422;
 	a->code = in.code;
 	a->range = in.range;
