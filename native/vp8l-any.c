@@ -42,6 +42,7 @@ enum {
 	HEAD_ROOM = 64,
 	TRIAL = 4 * TILE,          /* rows to compare both ways */
 	SMALL = 1 << 16,           /* pixels: such a picture is written in both ways if none is clearly better */
+	TINY = 1 << 14,            /* and such a one also as a photo if that isn't likely */
 	CHUNK = 4096,              /* pixels, before there has to be more room for items */
 	MOST_TILES = (8192 / TILE) * (8192 / TILE),
 };
@@ -1351,6 +1352,63 @@ number_of(vec x, int bits)
 	return ((uint64_t) wasm_i64x2_extract_lane(x, 0) * 0x9e3779b97f4a7c15u + (uint64_t) wasm_i64x2_extract_lane(x, 1) * 0xc2b2ae3d27d4eb4fu) >> (64 - bits);
 }
 
+/* The same for LONG values, which belong together: in a drawing, the last
+ * place with the same four is often not the one that goes on for long. */
+enum { LONG = 16, LONG_BITS = 12 };
+INLINE unsigned
+long_number(const uint32_t *p)
+PROMISE(
+	needs(object(p, sizeof(uint32_t) * LONG))
+	writes()
+	gives(returned >> LONG_BITS == 0)
+)
+{
+	const vec odd = wasm_i32x4_splat(0x01000193);
+	const vec a = wasm_i32x4_add(wasm_i32x4_mul(load(p), odd), load(p + 4)), b = wasm_i32x4_add(wasm_i32x4_mul(a, odd), load(p + 8));
+	return number_of(wasm_i32x4_add(wasm_i32x4_mul(b, odd), load(p + 12)), LONG_BITS);
+}
+
+/* How far away is the last place with this number, if it began with the same
+ * four pixels? 0 if there is none. Proof: any-loads */
+INLINE uint32_t
+look_up(const uint32_t *values, uint32_t *places, unsigned key, size_t at, size_t n)
+PROMISE(
+	needs(VALUES(values, n) && at < n && key < 1 << 16 && object(places, sizeof(uint32_t) * (key + 1)))
+	writes(places[key])
+	gives(returned <= FAR && returned <= at)
+)
+{
+	/* The first pixel is also what a place says that never had one. */
+	const uint32_t last = any_at(&places[key]), place = last < at ? last : at, distance = at - place;
+	places[key] = at;
+	const unsigned same = wasm_i32x4_all_true(wasm_i32x4_eq(load(values + at), load(values + place))) & (distance - 1 < FAR) & (at + 4 <= n);
+	return same ? distance : 0;
+}
+
+/* Several indices share a value, so slanted lines and curves repeat a bit
+ * farther or nearer than in the rows above. These distances have short codes.
+ * In shorter rows, the pixels there are the same ones. */
+enum { SLANTED = 16 };
+static const int8_t near_moves[7] = { 2, 1, -1, -2, 1, 0, -1 };
+static const uint8_t near_codes[7] = { 9, 3, 4, 10, 7, 5, 8 };
+INLINE unsigned near_distance(int k, unsigned w) { return (k < 4 ? w : 2 * w) + near_moves[k]; }
+
+/* Which of these places have the same two values? A bit for each */
+INLINE unsigned
+find_near(const uint32_t *values, size_t i, unsigned w)
+PROMISE(
+	needs(w > SLANTED && w <= 8192 && i > 2 * w + 2 && i < VP8L_AREA && object(values, sizeof(uint32_t) * (i + 4)))
+	writes()
+	gives(returned >> 7 == 0)
+)
+{
+	const uint32_t *const p = values + i, *const above = p - w, *const second = above - w;
+	const vec a = wasm_v128_load32_splat(p), b = wasm_v128_load32_splat(p + 1);
+	const unsigned one = wasm_i32x4_bitmask(wasm_v128_and(wasm_i32x4_eq(a, load(above - 2)), wasm_i32x4_eq(b, load(above - 1))));
+	const unsigned two = wasm_i32x4_bitmask(wasm_v128_and(wasm_i32x4_eq(a, load(second - 1)), wasm_i32x4_eq(b, load(second))));
+	return (one & 3) | (one >> 1 & 4) | (unsigned) ((above[2] == p[0]) & (above[3] == p[1])) << 3 | (two & 7) << 4;
+}
+
 INLINE unsigned
 run_of(const uint8_t *mask, size_t i)
 {
@@ -1422,16 +1480,50 @@ PROMISE(
 	p->border = p->row + ((x + 1) * TILE < p->w ? (x + 1) * TILE : p->w);
 }
 
+/* Is a copy from this distance better? */
+INLINE Copy
+longer_copy(const uint32_t *p, size_t i, size_t n, unsigned distance, int distance_bits, Copy best)
+PROMISE(
+	needs(VALUES(p, n) && i < n && distance >= 1 && distance <= i && distance <= FAR && distance_bits >= 3 && distance_bits <= 32)
+	needs(best.length <= LENGTH_MAX && best.gain <= 6 * LENGTH_MAX && best.gain >= 0)
+	writes()
+	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) || \
+		(returned.length >= LEAST_COPY && returned.length <= LENGTH_MAX && returned.distance == distance && returned.gain > 0 && returned.gain <= 6 * LENGTH_MAX))
+)
+{
+	const unsigned length = equal_pixels(p, i, i - distance, n - i < LENGTH_MAX ? n - i : LENGTH_MAX);
+	/* Its first pixels were compared before, but a proof can't know this. */
+	if (length < LEAST_COPY)
+		return best;
+	const int gain = gain_of(length, distance_bits);
+	return gain > best.gain ? (Copy) { length, distance, gain } : best;
+}
+
+INLINE Copy
+try_near(const uint32_t *p, size_t i, size_t n, unsigned w, Copy best)
+PROMISE(
+	needs(VALUES(p, n) && i < n && w > SLANTED && w <= 8192 && i > 2 * w + 2 && COPY(best, w) && best.gain >= 0)
+	writes()
+	gives(COPY(returned, w) && returned.gain >= 0)
+)
+{
+	for (unsigned places = find_near(p, i, w); places; places &= places - 1)
+	LOOP(writes(places, best) keeps(places >> 7 == 0 && COPY(best, w) && best.gain >= 0) lessens(places))
+		best = longer_copy(p, i, n, near_distance(__builtin_ctz(places), w), 5, best);
+	return best;
+}
+
 /* The best copy for the pixels from i on: from the row above, the left pixel,
  * or an earlier place that began with the same four pixels. In a gradient
  * the rounding often repeats at the same distance. In a drawing the next
- * pixel at distance `known` was already tried. */
+ * pixel at distance `known` was already tried. With places for `longs`, the
+ * values are indices. */
 INLINE Copy
-find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, size_t i, size_t n, unsigned w, unsigned known, int predicted)
+find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, uint32_t *longs, size_t i, size_t n, unsigned w, unsigned known, int predicted)
 PROMISE(
 	needs(VALUES(p, n) && BOTH_MASKS(above, left, n) && i < n && w >= 1 && w <= 8192)
-	needs(object(places, sizeof(uint32_t) << PLACE_BITS))
-	writes(bytes(places, sizeof(uint32_t) << PLACE_BITS))
+	needs(object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
+	writes(bytes(places, sizeof(uint32_t) << PLACE_BITS); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 	gives(COPY(returned, w))
 )
 {
@@ -1441,6 +1533,13 @@ PROMISE(
 	best.gain = best.length >= least ? gain_of(best.length, 3) : 0;
 	if (best.length >= 8 || i + 8 > n)
 		return best;
+	if (longs != NULL && w > SLANTED && i > 2 * w + 2)
+		best = try_near(p, i, n, w, best);
+	if (longs != NULL && i + LONG <= n) {
+		const unsigned distance = look_up(p, longs, long_number(p + i), i, n);
+		if (distance)
+			best = longer_copy(p, i, n, distance, 5 + 31 - __builtin_clz(distance + NEAR_CODES), best);
+	}
 	const vec now = load(p + i);
 	unsigned key = number_of(now, PLACE_BITS);
 	if (predicted) {
@@ -1470,13 +1569,13 @@ PROMISE(
  * end of a copy behind it. The result is where the next ones begin. There is
  * a loop of its own for what is left of a prediction. */
 INLINE size_t
-find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places,
+find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places, uint32_t *longs,
 	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted, Spot *place, Segment *list, size_t before_items)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
-	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS))
+	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
 	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)) && PLACE(place, list))
-	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items), *count)
+	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items), *count; longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 	gives(*count <= MOST_ITEMS(end - i) && returned >= end && returned <= n + LENGTH_MAX && place->count <= place->room)
 )
 {
@@ -1488,7 +1587,7 @@ PROMISE(
 	unsigned previous = 0;
 	while (i < end)
 	LOOP(
-		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items))
+		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 		keeps(place->count <= place->room)
 		keeps(i >= from && i <= n + LENGTH_MAX && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
@@ -1497,11 +1596,11 @@ PROMISE(
 	{
 		const size_t at = i;
 		(void) at;         /* It is only for the proof. */
-		Copy c = find_copy(values, above, left, places, i, n, w, previous, predicted);
+		Copy c = find_copy(values, above, left, places, longs, i, n, w, previous, predicted);
 		/* Is there a better one from the next pixel on? */
 		while (!predicted && c.gain > 0 && c.length < 16 && i + 1 < end)
 		LOOP(
-			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items))
+			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 			keeps(place->count <= place->room)
 			keeps(i >= at && i < end && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 			keeps(moved(to, items) <= sizeof(Item) * 4 * (i - from))
@@ -1509,7 +1608,7 @@ PROMISE(
 		)
 		{
 			remember(to, items);
-			const Copy next = find_copy(values, above, left, places, i + 1, n, w, c.distance, 0);
+			const Copy next = find_copy(values, above, left, places, longs, i + 1, n, w, c.distance, 0);
 			if (next.gain <= c.gain + 4)
 				break;
 			note_token(place, list, i, before_items + (to - items));
@@ -1588,6 +1687,7 @@ typedef struct {
 	Tokens t;
 	uint64_t table[TABLE];
 	uint32_t places[1 << PLACE_BITS];    /* the last ones with this number */
+	uint32_t longs[1 << LONG_BITS];      /* and with that of more pixels */
 	Spot place;
 } Drawing;
 
@@ -1605,7 +1705,7 @@ PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
-	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
+	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
 	gives(*count <= room && returned <= n + LENGTH_MAX && d->place.count <= d->place.room)
 )
 {
@@ -1613,15 +1713,16 @@ PROMISE(
 	size_t all = *count;
 	while (i < n && room - all >= NEED)
 	LOOP(
-		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), PLACE_MOVES(&d->place), whole(list), whole(items))
+		writes(i, all, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items))
 		keeps(i <= n + LENGTH_MAX && all <= room && d->place.count <= d->place.room)
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		size_t more;
 		const size_t end = n - i < CHUNK ? n : i + CHUNK;
+		/* If most indices need an item, looking at more places is in vain. */
 		if (!predicted)
-			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 0, &d->place, list, all);
+			i = find_copies(values, above, left, &d->t, d->places, d->t.each == 1 && all <= i / 2 ? d->longs : NULL, items + all, &more, i, end, n, w, 0, &d->place, list, all);
 		/* With random dither nearly every pixel still needs an item.
 		 * Keep the cache and the two near runs, and skip the search. */
 		else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8) {
@@ -1629,7 +1730,7 @@ PROMISE(
 			d->place.lost = 1;
 		}
 		else
-			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 1, &d->place, list, all);
+			i = find_copies(values, above, left, &d->t, d->places, NULL, items + all, &more, i, end, n, w, 1, &d->place, list, all);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 	}
@@ -1672,13 +1773,11 @@ enum {
 	WAYS = 1 << 14,            /* more than the pixels of a block and a copy behind it */
 	NEVER = -1,
 	WHOLE_RUN = 5,             /* pixels: such a run is never left before its end */
+	NEAR_RUN = 8,              /* and no copy from near rows is tried where such a run begins */
 	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
 	BEGINS = 1 << 30,          /* a run begins at this pixel */
 	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
 	LAST_BITS = 16,            /* of the numbers for four pixels, at most: here all pixels have a place */
-	/* Indices of slanted lines repeat one pixel farther or nearer than in the row
-	 * above. In rows longer than this, both distances have short codes. */
-	SLANTED = 16,
 	GUESSES = RAW,
 };
 _Static_assert(BLOCK + LENGTH_MAX + 8 <= WAYS && FAR < 1 << STEP_BITS, "");
@@ -1688,6 +1787,7 @@ typedef struct {
 	uint16_t length[NEAR_LENGTHS], cost_of[GUESSES];
 	uint32_t uses[GUESSES];
 	uint32_t places[1 << LAST_BITS];  /* the last ones with this number */
+	uint32_t longs[1 << LONG_BITS];   /* and with that of more pixels */
 	uint32_t candidate[BLOCK + 4];    /* a distance, and perhaps BEGINS */
 	uint32_t cost[WAYS];
 	uint32_t step[WAYS];       /* the last one of the cheapest way to a pixel */
@@ -1849,25 +1949,6 @@ bits_for(size_t n)
 	return bits < LAST_BITS ? bits : LAST_BITS;
 }
 
-/* How far away is the last place that began with the same four pixels? 0 if
- * there is none. Proof: any-loads */
-INLINE uint32_t
-look_up(const uint32_t *values, uint32_t *places, size_t at, size_t n)
-PROMISE(
-	needs(VALUES(values, n) && at < n && object(places, sizeof(uint32_t) << LAST_BITS))
-	writes(bytes(places, sizeof(uint32_t) << LAST_BITS))
-	gives(returned <= FAR)
-)
-{
-	const vec now = load(values + at);
-	const unsigned key = number_of(now, bits_for(n));
-	/* The first pixel is also what a place says that never had one. */
-	const uint32_t last = any_at(&places[key]), place = last < at ? last : at, distance = at - place;
-	places[key] = at;
-	const unsigned same = wasm_i32x4_all_true(wasm_i32x4_eq(now, load(values + place))) & (distance - 1 < FAR) & (at + 4 <= n);
-	return same ? distance : 0;
-}
-
 /* For the pixels of a block: where do runs begin, and which is the last place
  * that began with the same four pixels? Nobody asks inside of longer runs. */
 STEP void
@@ -1902,7 +1983,7 @@ PROMISE(
 		LOOP(writes(others, bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate)) keeps(others >> most == 0) lessens(others))
 		{
 			const size_t at = i + __builtin_ctzll(others);
-			candidate[at - from] |= look_up(values, places, at, n);
+			candidate[at - from] |= look_up(values, places, number_of(load(values + at), bits_for(n)), at, n);
 		}
 	}
 }
@@ -1924,6 +2005,20 @@ PROMISE(
 		price ^= (price ^ entry) & hit;
 	}
 	return price;
+}
+
+/* What a distance costs, from its code. Proof: any-loads */
+INLINE unsigned
+far_cost(const Ways *ways, unsigned code)
+PROMISE(
+	needs(object(ways, sizeof(Ways)) && code >= 1 && code <= VP8L_AREA + NEAR_CODES)
+	writes()
+	gives(returned <= 65535 + 16 * 32)
+)
+{
+	unsigned more;
+	const unsigned symbol = prefix_of(code, &more);
+	return any_at(&ways->cost_of[FARS + symbol % DISTANCES]) + 16 * more;
 }
 
 /* A step of this length to a pixel, if that is cheaper than what is known */
@@ -1952,7 +2047,7 @@ PROMISE(
 	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
 	needs(base <= start && start < end && end <= n && end - base <= BLOCK && w >= 1 && w <= 8192)
-	writes(bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+	writes(bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)), bytes(ways->longs, sizeof(ways->longs)))
 	gives(returned >= end - start && returned <= BLOCK + LENGTH_MAX)
 )
 {
@@ -1965,18 +2060,19 @@ PROMISE(
 	memset(step, 0, sizeof(*step) * (m + 1));
 	unsigned farthest = 0, goal = m;    /* the end of any copy so far, and of the best way */
 	/* In a pattern, all pixels have the same distance. So where a copy with it
-	 * ends is known: for the last candidate, and for the two near distances.
+	 * ends is known: for the last candidates, and for the near distances.
 	 * And a later one with the same end is only of interest behind a copy. */
-	uint32_t same = 0;
-	unsigned same_end = 0, near_end[2] = { 0 };
+	uint32_t same = 0, longer = 0;
+	unsigned same_end = 0, longer_end = 0, near_end[7] = { 0 };
 	int64_t least = INT64_MAX;
 	cost[0] = 0;
 	for (unsigned at = 0; at < m; at++)
 	LOOP(
-		writes(at, farthest, goal, least, same, same_end, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		writes(at, farthest, goal, least, same, same_end, longer, longer_end, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
 		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
-		keeps(near_end[0] <= n - start && near_end[0] <= BLOCK + LENGTH_MAX && near_end[1] <= n - start && near_end[1] <= BLOCK + LENGTH_MAX)
+		keeps(longer_end <= n - start && longer_end <= BLOCK + LENGTH_MAX)
+		keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
 		lessens(m - at)
 	)
 	{
@@ -2023,20 +2119,36 @@ PROMISE(
 	})
 		if (run >= 2)
 			COPY_TO(run, any_at(&cost_of[a >= l ? FARS : FARS + 1]), a >= l ? w : 1);
-#define COPY_NEAR(distance, code) ({ \
-		const uint32_t near = (distance); \
-		unsigned *const last = &near_end[(code) - 3]; \
-		if (at + 2 <= *last ? arrived : (any_at(&values[i - near]) == v && any_at(&values[i + 1 - near]) == any_at(&values[i + 1]))) { \
-			if (at + 2 > *last) \
-				*last = at + equal_pixels(values, i, i - near, most); \
-			if (*last > at + run) \
-				COPY_TO(*last - at, any_at(&cost_of[FARS + (code) - 1]), near); \
-		} \
-	})
 		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
-		if (!cached && w > SLANTED && i > w && i + 4 <= n) {
-			COPY_NEAR(w + 1, 3);
-			COPY_NEAR(w - 1, 4);
+		if (!cached && run < NEAR_RUN && w > SLANTED && i > 2 * w + 2) {
+			for (unsigned places = find_near(values, i, w); places; places &= places - 1)
+			LOOP(
+				writes(places, farthest, goal, least, whole(near_end), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+				keeps(places >> 7 == 0 && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
+				keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
+				lessens(places)
+			)
+			{
+				const int k = __builtin_ctz(places);
+				const uint32_t near = near_distance(k, w);
+				const int known_end = at + 2 <= near_end[k];
+				if (known_end && !arrived)
+					continue;
+				if (!known_end)
+					near_end[k] = at + equal_pixels(values, i, i - near, most);
+				if (near_end[k] > at + run)
+					COPY_TO(near_end[k] - at, far_cost(ways, near_codes[k]), near);
+			}
+		}
+		if (!cached && run < LONG && i + LONG <= n) {
+			const uint32_t distance = look_up(values, ways->longs, long_number(values + i), i, n);
+			const int known_end = distance == longer && at + 4 <= longer_end;
+			if (distance && (!known_end || arrived)) {
+				if (!known_end)
+					longer = distance, longer_end = at + equal_pixels(values, i, i - distance, most);
+				if (longer_end > at + run)
+					COPY_TO(longer_end - at, far_cost(ways, distance_code(distance, w)), distance);
+			}
 		}
 		const uint32_t distance = mark & (BEGINS - 1);
 		if (!distance || distance > i || i + 4 > n)
@@ -2051,12 +2163,8 @@ PROMISE(
 		if (!known_end)
 			same = distance, same_end = at + (most > 4 ? 4 + equal_pixels(values, i + 4, i + 4 - distance, most - 4) : 4);
 		const unsigned length = same_end - at;
-		if (length > run) {
-			unsigned more;
-			const unsigned symbol = prefix_of(distance_code(distance, w), &more);
-			COPY_TO(length, any_at(&cost_of[FARS + symbol % DISTANCES]) + 16 * more, distance);
-		}
-#undef COPY_NEAR
+		if (length > run)
+			COPY_TO(length, far_cost(ways, distance_code(distance, w)), distance);
 #undef COPY_TO
 	}
 	/* A way of pixels ends there, too. */
@@ -2193,12 +2301,19 @@ PROMISE(
 	careful = ways && known;
 	if (careful) {
 		memset(ways->uses, 0, sizeof(ways->uses));
-		guess_costs(ways, count_fresh(values, above, left, n, d->t.each == 1 ? 0 : 32 - d->t.shift, d->t.cache, known, ways->uses));
+		const size_t fresh = count_fresh(values, above, left, n, d->t.each == 1 ? 0 : 32 - d->t.shift, d->t.cache, known, ways->uses);
+		guess_costs(ways, fresh);
+		memset(d->t.cache, 0, sizeof(d->t.cache));
+		/* Between many new pixels there are few copies to choose from. But indices
+		 * take few bits, so there the short ones matter as well. */
+		careful = fresh * 3 <= (d->t.each == 1 ? 2 * n : n);
 	}
-	if (careful)
+	if (careful) {
 		memset(ways->places, 0, sizeof(uint32_t) << bits_for(n));
+		memset(ways->longs, 0, sizeof(ways->longs));
+	}
 	else
-		memset(d->places, 0, sizeof(d->places));
+		memset(d->places, 0, sizeof(d->places) + sizeof(d->longs));
 #define FIND(most) \
 	if (i < n && reserve_items(items, count, (most) + (careful ? ROUTE_ITEMS : 0))) { \
 		Item *const to = (Item *) items->data; \
@@ -3576,6 +3691,26 @@ write_predicted(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
 	return s->few ? write_gradient(v, s, n, cache_bits, out) : write_photo(v, s, n, out);
 }
 
+/* Behind `start` there is a file with this size and then another one, unless
+ * writing them failed. Keep the smaller one. The result is whether that's the
+ * second one. */
+static int
+keep_smaller(Buffer *out, size_t start, size_t one, int first, int second)
+PROMISE(
+	needs(object(out, sizeof(Buffer)) && BUFFER(out) && start <= out->size && one <= out->size - start)
+	writes(out->size; out->data != NULL: whole(out->data))
+	gives((returned == 0 && out->size == start + one) || (returned == 1 && !second && out->size == before(out->size) - one))
+	gives(!returned || first || out->size - start < one)
+)
+{
+	const size_t two = out->size - start - one;
+	const int better = !second && (first || two < one);
+	if (better && one)
+		memmove(out->data + start, out->data + start + one, two);
+	out->size = start + (better ? two : one);
+	return better;
+}
+
 /* Write a picture in both ways, and keep the smaller one. */
 static int
 write_smaller(Vp8l *v, Photo *s, size_t n, int cache_bits, int *is_photo, Buffer *out)
@@ -3595,11 +3730,7 @@ PROMISE(
 	const int first = write_drawing(v, s, n, cache_bits, 0, out);
 	const size_t drawing = out->size - start;
 	const int second = write_predicted(v, s, n, cache_bits, out);
-	const size_t photo = out->size - start - drawing;
-	*is_photo = !second && (first || photo < drawing);
-	if (*is_photo && drawing)
-		memmove(out->data + start, out->data + start + drawing, photo);
-	out->size = start + (*is_photo ? photo : drawing);
+	*is_photo = keep_smaller(out, start, drawing, first, second);
 	return first && second ? second : 0;
 }
 
@@ -3738,13 +3869,40 @@ PROMISE(
 	return photo ? write_predicted(v, s, n, c.cache_bits, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
+/* A tiny picture has few pixels to look at, so the signs for these ways are
+ * less sure. Then try the usual way for a photo, too. */
+static int
+write_checked(Vp8l *v, Photo *s, size_t n, Choice c, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(heap, s->opaque, s->calm, s->count, s->single, s->related, s->few, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size))
+	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
+)
+{
+	const size_t start = out->size;
+	const int first = write_chosen(v, s, n, c, out);
+	if (n > TINY || first == 413 || !(c.few || c.way == GRADIENT || c.way == ROW_GRADIENT))
+		return first;
+	const size_t one = out->size - start;
+	s->single = 0;
+	const int second = write_photo(v, s, n, out);
+	keep_smaller(out, start, one, first, second);
+	return first && second ? second : 0;
+}
+
 int
 vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
 {
 	Photo s;
 	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
 		return 413;
-	const int status = write_chosen(v, &s, (size_t) w * h, choose_way(&s), out);
+	const int status = write_checked(v, &s, (size_t) w * h, choose_way(&s), out);
 	free(s.tiles);
 	return status;
 }
@@ -3789,11 +3947,18 @@ vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t
 		return 413;
 	compare_pixels(v->tokens, n, w, v->above);
 	compare_pixels(v->tokens, n, 1, v->left);
+	/* In a pattern, the quick way finds the same copies as the careful one, but
+	 * that comes back to each of its pixels. */
+	int careful = n <= CAREFUL;
+	if (careful) {
+		const Look l = look_at(v->tokens, n, w, w, n / w < 8192 ? n / w : 8192);
+		careful = l.again * 10 <= l.fresh * 9;
+	}
 	/* There is no cache, and the tokens of all tiles have the same codes. */
 	Segment none[1];
 	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);
 	one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, n <= CAREFUL, &items) || !buffer_reserve(out, INDEX_HEAD))
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD))
 		goto end;
 	Bits b = { out->data + start, head.bits, head.used };
 	const size_t bits = write_index_codes(&b, d->t.uses, symbols, d->table), size = b.out - (out->data + start);
