@@ -563,7 +563,7 @@ add_dot_rows(const uint8_t *rows, size_t stride, int n, const int16_t *weights, 
 	return dot_rows_2(rows, stride, n, weights, sums, w, start);
 }
 
-/* Add up to eight rows with small weights, whose sum is `sum`. Returns whether all pixels are opaque. */
+/* Add up to eight rows with small weights, whose sum is `sum`. Returns whether all pixels in the chosen columns are opaque. */
 static int
 add_dots(Filter *f, const uint8_t *rows, size_t stride, int n, const int16_t *weights, int sum)
 PROMISE(
@@ -574,10 +574,10 @@ PROMISE(
 	gives(f->total == before(f->total) + sum)
 )
 {
-	const int whole = f->w & ~3, rest = f->w & 3, start = !f->total;
+	const int from = f->above.start, whole = f->above.end & ~3, rest = f->above.end & 3, start = !f->total;
 	int opaque = 1;
-	if (whole)
-		opaque = add_dot_rows(rows, stride, n, weights, f->sums, whole, start);
+	if (from < whole)
+		opaque = add_dot_rows(rows + 4 * from, stride, n, weights, f->sums + 4 * from, whole - from, start);
 	if (rest) {
 		/* Nothing may follow the last pixels, so add copies. What isn't there counts as opaque. */
 		uint8_t tails[MOST_DOTS][16];
@@ -719,7 +719,8 @@ PROMISE(
 		int done = 0;
 		if (f->wait)
 			f->wait--;
-		else if (f->y.whole <= SMALL_WEIGHT)
+		/* Rows with alpha have to be opaque in all columns, because the way to finish a new row depends on it. */
+		else if (f->y.whole <= SMALL_WEIGHT && (!f->alpha || f->above.end - f->above.start == f->w))
 			done = add_opaque_rows(f, rows + rows_offset(first + i, some, count, stride), stride, some, f->next + i);
 		if (!done)
 			add_any_rows(f, rows, stride, count, first + i, some, f->next + i);
