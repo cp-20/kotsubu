@@ -1102,9 +1102,9 @@ vp8/decoder.c
     read_small_modes: 65536
     small_modes_surely 1: 65536
     small_modes_surely 2: 0.25 bytes + 65536
+    start_neighbours: 65536
     vp8_more: 65536
-    vp8_open 1: 65536
-    vp8_open 2: 65536
+    vp8_open: 65536
     vp8_open copy: 8 bytes + 65536
 vp8/draw.h
     transform_blocks 1: 65536
