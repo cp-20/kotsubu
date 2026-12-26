@@ -116,32 +116,32 @@ complete/codec.c
     save_profile copy: 65536
     swap_rb: 8 result + 65536
 deflate-blocks.c
-    block_size 1: 0.125 result + 65536
-    block_size 2: 65536
-    block_size 3: 65536
-    code_lengths 1: 0.0625 result + 65536
-    code_lengths 2: 0.0625 result + 65536
-    code_lengths 3: 0.0625 result + 65536
-    code_lengths 4: 0.125 result + 65536
+    block_size 1: 0.125 result + 4096 frames + 65536
+    block_size 2: 512 frames + 65536
+    block_size 3: 512 frames + 65536
+    code_lengths 1: 0.0625 result + 2048 frames + 65536
+    code_lengths 2: 0.0625 result + 2048 frames + 65536
+    code_lengths 3: 0.0625 result + 2048 frames + 65536
+    code_lengths 4: 0.125 result + 4096 frames + 65536
     code_lengths 5: 65536
     code_lengths 6: 65536
     code_lengths 7: 65536
-    code_lengths 8: 0.0625 result + 65536
+    code_lengths 8: 0.0625 result + 2048 frames + 65536
     code_lengths 9: 65536
     code_lengths copy: 65536
-    codes_from 1: 0.0625 result + 65536
+    codes_from 1: 0.0625 result + 2048 frames + 65536
     codes_from 2: 65536
-    codes_from 3: 0.0625 result + 65536
+    codes_from 3: 0.0625 result + 2048 frames + 65536
     count_bytes 1: 1 result + 262144
     count_bytes 2: 1 result + 65536
     count_uses: 1 result + 65536
     deflate_pixel: 65536
-    make_entries 1: 0.03125 result + 65536
-    make_entries 2: 0.03125 result + 65536
+    make_entries 1: 0.03125 result + 2048 frames + 65536
+    make_entries 2: 0.03125 result + 2048 frames + 65536
     make_entries 3: 65536
     make_header 1: 65536
     make_header 2: 65536
-    make_header 3: 0.0625 result + 65536
+    make_header 3: 0.0625 result + 2048 frames + 65536
     make_header 4: 65536
     make_header 5: 65536
     make_header 6: 256 result + 65536
@@ -200,8 +200,8 @@ deflate-paths.c
     options_at: 64 result + 65536
     same_length: 0.5 result + 65536
 deflate.c
-    add_match: 65536
-    add_pixels: 65536
+    add_match: 0.0625 result + 65536
+    add_pixels: 0.125 result + 65536
     best_known: 8 result + 65536
     choose_matches: 4 result + 65536
     copy_literals: 2 result + 65536
@@ -220,7 +220,7 @@ deflate.c
     expect 2: 0.125 result + 65536
     expect_new 1: 16 result + 65536
     expect_new 2: 16 result + 65536
-    expect_rows 1: 0.03125 result + 65536
+    expect_rows 1: 0.03125 result + 2048 frames + 65536
     expect_rows 2: 65536
     extend_match: 8 result + 65536
     most_common 1: 16 result + 65536
@@ -842,7 +842,7 @@ png-writer.c
     choose_filter: 32 result + 65536
     choose_filter copy 1: 65536
     choose_filter copy 2: 65536
-    compress_rows 1: 0.03125 result + 65536
+    compress_rows 1: 0.25 result + 65536
     compress_rows 2: 0.25 result + 65536
     compress_well: 65536
     count_new: 2 result + 65536
