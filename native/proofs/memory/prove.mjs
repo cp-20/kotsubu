@@ -16,6 +16,9 @@
 // wrong. --also FOLDER (can be repeated) takes over what is proven in the build/native/memory of
 // another checkout, if it is still the same.
 //
+// Each result comes with the seconds that it took, and with the memory if that was 1 GB or more. If
+// a proof needs almost as much as CI has, chance decides there. So the last line names those.
+//
 // Each function gets any arguments which it accepts according to its PROMISE in the source, and
 // static variables have any value. The proof covers every read and write of the code, integer
 // overflows, and that its loops end. Calls of functions with a PROMISE count as if they did
@@ -139,8 +142,8 @@ const { values: options, positionals: names } = parseArgs({ allowPositionals: tr
 // The solver is 10% faster with large pages of memory.
 const env = { ...process.env, GLIBC_TUNABLES: "glibc.malloc.hugetlb=1" };
 
-// How many GB there are for all proofs together, and for each one at most
-const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2), most = Number(options.memory ?? room);
+// How many GB there are for all proofs together, and for each one at most. On GitHub's machines that is CI_MEMORY.
+const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2), most = Number(options.memory ?? room), CI_MEMORY = 13;
 
 class Stop extends Error {}
 
@@ -151,13 +154,20 @@ function version(program) {
     return versions.get(program);
 }
 
-/** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors. */
+/** The largest address space that a program has had so far, in GB, since prlimit limits that. Only Linux tells. */
+function peakOf(pid) {
+    try { return Number(readFileSync(`/proc/${pid}/status`, "utf8").match(/^VmPeak:\s+(\d+) kB$/m)?.[1] ?? 0) / 2 ** 20; } catch { return 0; }
+}
+
+/** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors, and
+ *  `peak` is how many GB it needed, if they are limited. */
 function run(command, { folder, limit, memory } = {}) {
     if (memory) command = ["prlimit", `--as=${Math.floor(memory * 2 ** 30)}`, ...command];
     return new Promise((done, fail) => {
         const child = spawn(command[0], command.slice(1), { cwd: folder, env, detached: true, stdio: ["ignore", "pipe", "pipe"] }), out = [], errors = [];
-        let late = false;
+        let late = false, peak = 0;
         running.add(child);
+        const look = memory && setInterval(() => { peak = Math.max(peak, peakOf(child.pid)); }, 500);
         const timer = limit && setTimeout(() => { late = true; stop(child); }, limit * 1000);
         child.stdout.on("data", d => out.push(d));
         child.stderr.on("data", d => errors.push(d));
@@ -165,10 +175,11 @@ function run(command, { folder, limit, memory } = {}) {
         child.on("exit", () => stop(child));
         child.on("close", (code, signal) => {
             clearTimeout(timer);
+            clearInterval(look);
             running.delete(child);
             const output = Buffer.concat(out).toString(), text = output + Buffer.concat(errors);
             // The system can also stop a program that needs too much.
-            done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory|Solver ran out/i.test(text)), output, text });
+            done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory|Solver ran out/i.test(text)), output, text, peak });
         });
     });
 }
@@ -452,16 +463,17 @@ function failures(text) {
     return found.sort((a, b) => last(a) - last(b));
 }
 
-/** Whether a function keeps its promise, what is wrong or how much was checked, and the time. "broken" means that nobody knows, because a program failed,
- *  and "large" that it needs more memory. */
+/** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
+ *  program failed, and "large" that it needs more memory. */
 async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
     const wrong = proof.unit.unchecked(proof.name) ?? await proof.unit.meddles(proof.name), folder = join(work, slug(proof.title));
-    return wrong ? { good: false, text: wrong, seconds: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
+    return wrong ? { good: false, text: wrong, seconds: 0, peak: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
 }
 
 async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
-    const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, ...more });
+    let peak = 0;
+    const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, peak, ...more });
     const hint = "separate" in extra ? "" : ' The option "separate" often helps if promises have many conditions.';
     const failed = ({ late, large, text }) => result(false, late ? `It takes more than ${limits.limit} s (--limit).${hint}` : large ? `It needs more than ${limits.memory} GB (--memory).${hint}` : text.slice(-3000), { broken: true, large });
     if ("choose" in extra && unit.about.get(name).length)
@@ -519,15 +531,15 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
         files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
-        const before = readFileSync(place, "utf8"), [old, seconds, verdict, ...lines] = before.split("\n");
+        const before = readFileSync(place, "utf8"), [old, spent, verdict, ...lines] = before.split("\n"), [seconds, memory = 0] = spent.split(" ").map(Number);
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
         if (place !== kept) writeFileSync(kept, before);
-        return result(verdict === "proven", lines.join("\n"), { known: true, seconds: Number(seconds) });
+        return result(verdict === "proven", lines.join("\n"), { known: true, seconds, peak: memory });
     }
     // The messages about other functions have to name the right lines.
     const definite = (good, text) => {
         const done = result(good, text);
-        if (good || unit.path === faults) writeFileSync(kept, [key, done.seconds, good ? "proven" : "refused", text].join("\n"));
+        if (good || unit.path === faults) writeFileSync(kept, [key, `${done.seconds} ${peak.toFixed(1)}`, good ? "proven" : "refused", text].join("\n"));
         return done;
     };
 
@@ -541,6 +553,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     const program = readFileSync(join(folder, "a.goto")), loops = program.includes("#spec_decreases") || program.includes("#spec_loop_invariant") ? ["--apply-loop-contracts"] : [];
     for (const [step, limit] of [[[...contracts, ...loops, "a.goto", "b.goto"], limits], ...repairs.map(r => [r, { folder }])]) {
         const done = await run(step, limit);
+        peak = Math.max(peak, done.peak);
         if (done.code) return failed(done);
     }
     let plainly = false;
@@ -549,6 +562,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
         for (const bits of extra["object-bits"] ?? ["8", "9", "10", "12"]) {
             last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], limits);
+            peak = Math.max(peak, last.peak);
             if (!last.text.includes("too many addressed objects")) break;
         }
         if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(...more); }
@@ -673,7 +687,7 @@ async function main() {
         throw new Stop(["unproven.txt isn't up to date (prove.mjs --missing --write).", ...[...is.difference(was)].map(x => `now without a proof: ${x}`), ...[...was.difference(is)].map(x => `no longer: ${x}`)].join("\n"));
     }
     if (options.slow) {
-        const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(readFileSync(p.known, "utf8").split("\n")[1]) }));
+        const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(parseFloat(readFileSync(p.known, "utf8").split("\n")[1])) }));
         return writeFileSync(slow, times.filter(t => t.seconds >= 30).sort((a, b) => b.seconds - a.seconds || (a.title < b.title ? -1 : 1)).map(t => `${t.seconds} ${t.title}\n`).join(""));
     }
     let chosen = jobs.filter(j => wanted(j.name, j.file));
@@ -690,8 +704,9 @@ async function main() {
             if (cases.some(r => r.broken) || cases.every(r => r.good) === name.startsWith("bad_")) throw new Stop(`The prover is wrong about ${name} in faults.c: ${cases.map(r => r.text).join("\n")}`);
         }
     }
-    const broken = [], tell = (proof, { good, text, seconds, known, wrong = [] }) => {
-        const time = known ? "as before" : `${seconds.toFixed()} s`;
+    const broken = [], close = [], tell = (proof, { good, text, seconds, peak, known, wrong = [] }) => {
+        const time = (known ? "as before" : `${seconds.toFixed()} s`) + (peak >= 1 ? `, ${peak.toFixed(1)} GB` : "");
+        if (peak > 0.9 * CI_MEMORY) close.push(proof.title);
         console.log(good ? `proven ${proof.title}: ${text} (${time})` : `FAILED ${proof.title} (${time})\n${text.replace(/^/gm, "    ")}`);
         if (good) return;
         broken.push(proof.title);
@@ -709,6 +724,7 @@ async function main() {
         rest = large;
     }
     console.log(`${chosen.length - broken.length} of ${chosen.length} functions keep their promises${broken.length ? `. There is no proof for ${broken.join(", ")}` : ""}`);
+    if (close.length) console.log(`CI has ${CI_MEMORY} GB for a proof. That is not enough for these, or only just: ${close.join(", ")}`);
     if (broken.length) process.exitCode = 1;
 }
 
