@@ -218,7 +218,7 @@ class Unit {
 
     async #compiled(command) {
         const result = await run(command), { code, text } = result;
-        if (code) throw new Stop(`${this.title}: ${text.split("\n").filter(l => l.includes("error")).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile"}`);
+        if (code) throw new Stop(`${this.title}: ${text.split("\n").filter(l => /\berror\b/.test(l)).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile"}`);
         return result;
     }
 

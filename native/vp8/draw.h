@@ -14,44 +14,89 @@
  * the rest. */
 INLINE void
 transform_block(int16_t b[16], vec first, vec others)
-PROMISE(needs(object(b, 32)) writes(bytes(b, 32)))
+PROMISE(
+	needs(object(b, 32)) writes(bytes(b, 32))
+	VP8_MEANS(
+		writes(said_transform)
+		gives(said_transform.calls == before(said_transform.calls) + (before(said_transform.calls) < 2) && !said_transform.alone)
+		gives(said_transform.level == before(b[any_place & 15]) && said_transform.result == b[any_place & 15] && said_transform.step == VP8_STEP(first, others))
+	)
+)
 {
+	vp8_says_transform(b, VP8_STEP(first, others), 0);
 	const vec low = wasm_i16x8_mul(wasm_v128_load(b), first), high = wasm_i16x8_mul(wasm_v128_load(b + 8), others);
 	vec v[2];
 	differences(low, high, v);
 	wasm_v128_store(b, v[0]);
 	wasm_v128_store(b + 8, v[1]);
+	vp8_says_transformed(b);
 }
 
 /* The same if only the first one isn't zero */
 INLINE void
 spread_first(int16_t b[16], int step)
 {
+	vp8_says_transform(b, step, 1);
 	const vec v = wasm_i16x8_splat(((int16_t) (b[0] * step) + 4) >> 3);
 	wasm_v128_store(b, v);
 	wasm_v128_store(b + 8, v);
+	vp8_says_transformed(b);
 }
 
-/* The same for all blocks */
+/* There are 16 blocks of brightness and 8 of colors. Each has a proof of its own, see "cases" in prove.mjs. */
+#ifdef FOR_BRIGHTNESS
+#define SIXTEEN(found) FOR_BRIGHTNESS
+#else
+#define SIXTEEN(found) ((found) >> 16 != 0)
+#endif
+
+/* The same for all blocks. Proof: cases FOR_BRIGHTNESS
+ * Meaning: cases FOR_BRIGHTNESS; no-tables */
 STEP void
 transform_blocks(int16_t (*blocks)[16], Found found, const Steps steps)
 PROMISE(
-	needs(found >> 32 == 0 && object(blocks, found >> 16 ? 512 : 256) && object(steps, sizeof(Steps)))
-	writes(found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256))
+	needs(found >> 32 == 0 && (found >> 16 != 0) == SIXTEEN(found) && object(blocks, SIXTEEN(found) ? 512 : 256) && object(steps, sizeof(Steps)))
+	writes(SIXTEEN(found): bytes(blocks, 512); !SIXTEEN(found): bytes(blocks, 256))
+	VP8_MEANS(
+		needs((said_part_from == FIRST_BRIGHTNESS || said_part_from == FIRST_COLOR) && said_transform.calls == 0 && (VP8_OTHER_PART(found) || said_change.calls == 0) && VP8_FOUND_IN(found) != 3)
+		writes(said_transform, said_change)
+		gives(said_transform.calls == 0 && (VP8_OTHER_PART(found) ? VP8_CHANGE_STAYS(before) :
+			VP8_BLOCK_CHANGED(VP8_BLOCK_IN(blocks, found), steps, VP8_FOUND_IN(found), before(VP8_BLOCK_IN(blocks, found)))))
+	)
 )
 {
 	const vec others = wasm_i16x8_splat(steps[1]), first = wasm_i16x8_replace_lane(others, 0, steps[0]);
 	const Found ones = found & (~0ull / 3 * ONE), many = found & (~0ull / 3 * MANY);
 	for (Found left = many; left; left &= left - 1)
-	LOOP(writes(left; found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256)) keeps((left & ~many) == 0) lessens(left))
+	LOOP(
+		writes(left VP8_ALSO(said_transform, said_change); SIXTEEN(found): bytes(blocks, 512); !SIXTEEN(found): bytes(blocks, 256))
+		keeps((left & ~many) == 0)
+		VP8_MEANS(keeps(said_transform.calls == 0 && (VP8_OTHER_PART(found) ? VP8_CHANGE_STAYS(entered) :
+			VP8_BLOCK_CHANGED(VP8_BLOCK_IN(blocks, found), steps, VP8_FOUND_IN(many & ~left), entered(VP8_BLOCK_IN(blocks, found))))))
+		lessens(left)
+	)
+	{
 		transform_block(blocks[__builtin_ctzll(left) / 2], first, others);
+		vp8_says_changed(said_part_from + __builtin_ctzll(left) / 2);
+	}
 	for (Found left = ones; left; left &= left - 1)
-	LOOP(writes(left; found >> 16: bytes(blocks, 512); !(found >> 16): bytes(blocks, 256)) keeps((left & ~ones) == 0) lessens(left))
+	LOOP(
+		writes(left VP8_ALSO(said_transform, said_change); SIXTEEN(found): bytes(blocks, 512); !SIXTEEN(found): bytes(blocks, 256))
+		keeps((left & ~ones) == 0)
+		VP8_MEANS(keeps(said_transform.calls == 0 && (VP8_OTHER_PART(found) ? VP8_CHANGE_STAYS(entered) :
+			VP8_FOUND_IN(many) ? VP8_BLOCK_IN(blocks, found) == entered(VP8_BLOCK_IN(blocks, found)) && VP8_CHANGE_STAYS(entered) :
+			VP8_BLOCK_CHANGED(VP8_BLOCK_IN(blocks, found), steps, VP8_FOUND_IN(ones & ~left), entered(VP8_BLOCK_IN(blocks, found))))))
+		lessens(left)
+	)
+	{
 		spread_first(blocks[__builtin_ctzll(left) / 2], steps[0]);
+		vp8_says_changed(said_part_from + __builtin_ctzll(left) / 2);
+	}
 }
 
 /* The inverse of the transform for the first level of each block of brightness
- * (14.3). The levels are zero afterwards. Returns ONE for each block that gets something. */
+ * (14.3). The levels are zero afterwards. Returns ONE for each block that gets something.
+ * Meaning: no-tables */
 STEP Found
 second_transform(int16_t levels[16], const Steps steps, int16_t (*blocks)[16])
 PROMISE(
@@ -61,12 +106,17 @@ PROMISE(
 	VP8_MEANS(
 		gives(VP8_OTHERS(blocks) == before(VP8_OTHERS(blocks)) && (levels)[any_place & 15] == 0)
 		gives((blocks)[(any_block - 1) & 15][0] == 0 || (returned >> 2 * ((any_block - 1) & 15) & 3))
+		gives((returned & 0xaaaaaaaaull) == 0)
+		writes(said_second)
+		gives(said_second.calls == before(said_second.calls) + (before(said_second.calls) < 2) && said_second.level == before((levels)[any_place & 15]))
+		gives(said_second.step == steps[(any_place & 15) > 0] && said_second.first == (blocks)[(any_block - 1) & 15][0])
 	)
 )
 {
 	int16_t in[16];
 	int t[16];
 	Found used = 0;
+	vp8_says_second_transform(levels, steps);
 	/* The rows are in pairs. */
 	for (int i = 0; i < 16; i++)
 		in[i] = levels[i / 8 * 8 + 2 * (i % 4) + i / 4 % 2] * steps[i > 0];
@@ -87,6 +137,7 @@ PROMISE(
 	}
 	for (int i = 0; i < 16; i++)
 		used |= (Found) (blocks[i][0] != 0) << 2 * i;
+	vp8_says_firsts(blocks);
 	return used;
 }
 

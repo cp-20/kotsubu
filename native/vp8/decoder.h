@@ -107,7 +107,7 @@ PROMISE(
 	VP8_MEANS(
 		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d))
 		writes(VP8_SAID_ROWS, said_part)
-		gives(returned || said_bools.missing || d->modes.missing)
+		gives(returned || said_bools.missing || said_empty || d->modes.missing)
 		gives(!returned || VP8_KNOWN_NUMBERS(d))
 		gives(!returned || VP8_KNOWN_ROW(d))
 		gives(!returned || VP8_KNOWN_PARTS(d))
