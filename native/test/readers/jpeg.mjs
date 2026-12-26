@@ -11,7 +11,7 @@ import sharp from "sharp";
 import { convert } from "../../../dist/lite-node.mjs";
 import * as libjpeg from "./libjpeg.mjs";
 import { check, defined, each, encoded, exact, ffmpegPlanes, finish, ours, reason, reasons, turned } from "./programs.mjs";
-import { many, pngFile } from "./sources.mjs";
+import { many, pngFile, readPng } from "./sources.mjs";
 import { adobe, apart, behind, byHand, bytes, changed, exif, fixedFile, fixedPicture, icc, jfif, progression, progressiveScans, put, random, randomFile,
     replaced, samplesOf, segment, sequentialScans, split, stepsSegment, together } from "./writers/jpeg.mjs";
 
@@ -340,6 +340,47 @@ async function testMetadata() {
     return checkValid("files with orientations and profiles", files, { movies });
 }
 
+// A block of n × n samples uses the first n waves in each direction, with the weights of the 8 × 8 transform.
+function reducedSample({ levels, steps, squares }, x, y, n, bits) {
+    const block = levels[Math.floor(y / n) * squares[0] + Math.floor(x / n)];
+    const wave = (at, k) => Math.cos((2 * (at % n) + 1) * k * Math.PI / (2 * n)) * (k ? 1 : Math.SQRT1_2) / 2;
+    let sample = 2 ** (bits - 1);
+    for (let v = 0; v < n; v++) for (let u = 0; u < n; u++)
+        sample += block[8 * v + u] * steps[8 * v + u] * wave(x, u) * wave(y, v);
+    return clamp(sample * 255 / (2 ** bits - 1));
+}
+
+// The same levels in a sequential file and a progressive stream. Use whole blocks and no subsampling so that no other resize is needed.
+async function testReductions() {
+    let farthest = 0;
+    for (const bits of [8, 12]) for (const count of [1, 3, 4]) for (let orientation = 1; orientation <= 8; orientation++) {
+        const kind = count === 1 ? "gray" : count === 3 ? "rgb" : "cmyk", inverted = count === 4 && often(50);
+        const picture = fixedPicture(Array(count).fill([1, 1]), { bits, names: count === 4 ? [67, 77, 89, 75] : [82, 71, 66] });
+        const scans = progressiveScans(picture.picture, { most: 3 }).scans.map(({ parts, first, last, high, low }) => [parts, first, last, high, low]);
+        const header = bytes(exif(orientation, { big: often(50) }), inverted ? adobe(0) : []);
+        const make = (process, scans) => behind(fixedFile(picture, process, scans, between(1, 5)), 0xd8, header);
+        const plain = make(bits === 8 ? 0 : 1, [[[...picture.picture.parts.keys()], 0, 63, 0, 0]]), progressive = make(2, scans);
+        const photo = libjpeg.levels(plain);
+        check(isDeepStrictEqual(photo.components, libjpeg.levels(progressive).components), "the levels differ before reduction", progressive);
+        for (const n of [4, 2, 1]) {
+            const w = photo.w * n / 8, h = photo.h * n / 8, width = orientation > 4 ? h : w, height = orientation > 4 ? w : h;
+            const want = turned(many(w * h, i => colorOf({ kind, inverted },
+                photo.components.map(c => reducedSample(c, i % w, Math.floor(i / w), n, bits)))), w, h, orientation);
+            const [whole] = await ours([plain], { width, height });
+            const stream = new ReadableStream({ start(to) {
+                for (let i = 0; i < progressive.length; i += 101) to.enqueue(progressive.subarray(i, i + 101));
+                to.close();
+            } });
+            const [read] = readPng(Buffer.from((await convert(stream, { format: "png", width, height })).data));
+            check(isDeepStrictEqual(whole, read), `the scans change a reduction to ${n}/8`, progressive);
+            const far = want.reduce((most, rgb, i) => Math.max(most, ...rgb.map((v, j) => Math.abs(v - read.pixels[4 * i + j]))), 0);
+            check(read.w === width && read.h === height && far < (count === 4 ? 2 : 1), `${kind}, ${bits} bits, ${n}/8: ${far} away`, plain);
+            farthest = Math.max(farthest, far);
+        }
+    }
+    return `144 pairs of reductions to 1/2, 1/4 and 1/8. The farthest colors: ${farthest.toFixed(2)}`;
+}
+
 /* ---- Files of encoders ---- */
 
 // libjpeg with all of its settings
@@ -542,7 +583,7 @@ async function testChanges(count) {
 }
 
 const start = performance.now();
-for (const test of [() => testRandom(200, false), () => testRandom(200, true), () => testEncoders(48), testSpaces, testMetadata, testOdd, testBroken, () => testChanges(600)]) {
+for (const test of [() => testRandom(200, false), () => testRandom(200, true), () => testEncoders(48), testSpaces, testMetadata, testOdd, testBroken, () => testChanges(600), testReductions]) {
     console.log(await test());
     if (process.env.TIMES) console.log(`  ${((performance.now() - start) / 1000).toFixed(1)} s`);
 }
