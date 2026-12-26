@@ -127,7 +127,7 @@ outline_path(Outline *o, Text d)
 	/* Nearly every path fits into this. An arc can have twice as many points as
 	 * characters, and nothing has more. Since most of them get the same size, the
 	 * next one uses memory that is still in the cache. */
-	const int most = ((int) d.length / 4 + 16 + 1023) & ~1023;
+	const int most = ((int) REST(&d) / 4 + 16 + 1023) & ~1023;
 	if (fill_outline(o, &s, most) && fill_outline(o, &s, 2 * most) && fill_outline(o, &s, 4 * most) && fill_outline(o, &s, 8 * most))
 		o->failed = 1;
 }
@@ -137,7 +137,7 @@ outline_points(Outline *o, Text list, int closed)
 {
 	Point at;
 	/* A number takes a character, and another one separates it from the next. */
-	open_outline(o, (int) list.length / 4 + 2);
+	open_outline(o, (int) REST(&list) / 4 + 2);
 	while (read_item(&list, &at.x) && read_item(&list, &at.y))
 	LOOP(
 		writes(at, list.at, OUTLINE_STATE(o))

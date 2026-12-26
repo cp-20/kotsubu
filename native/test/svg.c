@@ -1483,6 +1483,34 @@ styles_of_files(void)
 	close_document(&d);
 }
 
+/* The same outline at the start and near the end of a file needs the same
+ * amount of memory. A long list of large arcs needs several passes to grow. */
+static void
+outline_room(void)
+{
+	const size_t at = sizeof(text) / 2;
+	for (int kind = 0; kind < 3; kind++) {
+		length = at;
+		add("%s", kind == 0 ? "1,2 3,4 5,6" : kind == 1 ? "M1 2H3V4Z" : "M0 0a");
+		if (kind == 2)
+			for (int i = 0; i < 1024; i++)
+				add("1 1 0 110 1 ");
+		const Text value = { text + at, 0, length - at }, later = { text, at, length };
+		Outline a = { 0 }, b = { 0 };
+		if (kind) {
+			outline_path(&a, value);
+			outline_path(&b, later);
+		} else {
+			outline_points(&a, value, 1);
+			outline_points(&b, later, 1);
+		}
+		if (a.failed || b.failed || !a.used || (kind == 2 && a.used != 1 + 24 * 1024) || a.used != b.used || a.most != b.most)
+			fail("outline %d: %d and %d points in room for %d and %d", kind, a.used, b.used, a.most, b.most);
+		close_outline(&a);
+		close_outline(&b);
+	}
+}
+
 /* The box around a random outline that is moved, from many places on it. They
  * are at most this much away from the farthest ones. */
 static void
@@ -1836,6 +1864,7 @@ main(int argc, char **argv)
 	const int count = rounds(argc, argv, 1000);
 	names();
 	files();
+	outline_room();
 	prices();
 	large_box();
 	wide_layers();
