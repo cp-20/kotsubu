@@ -341,13 +341,13 @@ PROMISE(
 	return s->movie ? 0 : 413;
 }
 
-/* Add the next canvas. */
+/* Add the next canvas. Only pixels in this part can have changed. */
 static int
-sequence_add(Sequence *s, const uint8_t *bgra, int duration)
+sequence_add(Sequence *s, const uint8_t *bgra, int duration, Rect part)
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE(needs, s, 1)
-	needs(object(bgra, 4 * PRODUCT(s->w, s->h)))
+	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h))
 	writes(SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
 )
@@ -359,9 +359,11 @@ PROMISE(
 	if (!movie_remember(s->movie, img))
 		return 413;
 	exchanged(img->width, img->height);
-	const Rect all = { 0, 0, img->width, img->height };
-	const Rect changed = img->filter ? resize_update(img->filter, bgra, img->frame)
-		: copy_update(bgra, img->width, all, img->frame);
+	if (s->index == 1)
+		part = (Rect) { 0, 0, s->w, s->h };
+	inside(part.y, part.h, s->h, s->w);
+	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
+		: copy_update(bgra, img->width, part, img->frame);
 	return movie_add(s->movie, img, duration, changed, NULL, 0);
 }
 
@@ -455,9 +457,11 @@ PROMISE(
 		lessens(s->img.frames - i)
 	)
 	{
+		/* The old rectangle can be cleared or restored before the new one is drawn. */
+		const Rect old = a->gone ? a->last : (Rect) { 0 };
 		status = animation_next(a, &duration);
 		if (!status)
-			status = sequence_add(s, (const uint8_t *) a->canvas, duration);
+			status = sequence_add(s, (const uint8_t *) a->canvas, duration, rect_join(old, a->last));
 	}
 	return status;
 }
@@ -991,7 +995,7 @@ PROMISE(
 	if (size != picture_size(s->w, s->h))
 		return 422;
 	swap_rb(data, size);
-	const int status = sequence_add(s, data, duration);
+	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h });
 	check_sequence(s);
 	return status;
 }

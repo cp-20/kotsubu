@@ -150,13 +150,23 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 		right = larger(right, x);
 		bottom = larger(bottom, y);
 	}
-	const Rect changed = resize_update(f, (const uint8_t *) src, (uint8_t *) again);
+	const Rect changed = resize_update(f, (const uint8_t *) src, (Rect) { 0, 0, w, h }, (uint8_t *) again);
 	if (memcmp(again, out, size))
 		fail("%s: an update differs", name);
 	if (right < 0 ? !rect_empty(changed) : changed.x != left || changed.y != top ||
 			changed.x + changed.w != right + 1 || changed.y + changed.h != bottom + 1)
 		fail("%s: %d,%d %dx%d changed, not %d,%d to %d,%d", name, changed.x, changed.y, changed.w, changed.h,
 			left, top, right, bottom);
+	/* Restore a single source row. The new averages can need its neighbours. */
+	const int row = some(h);
+	for (int x = 0; x < w; x++)
+		src[row * w + x] ^= 0xffffff;
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
+	for (int x = 0; x < w; x++)
+		src[row * w + x] ^= 0xffffff;
+	resize_update(f, (const uint8_t *) src, (Rect) { 0, row, w, 1 }, (uint8_t *) again);
+	if (memcmp(again, out, size))
+		fail("%s: replacing source row %d changed the result", name, row);
 	resize_free(f);
 
 	/* An average of very many rows is replaced. */
