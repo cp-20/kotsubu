@@ -846,6 +846,41 @@ PROMISE(
 	return d->tables != NULL;
 }
 
+/* Starting the samples of one neighbour leaves its modes and the indication
+ * of nonzero levels alone.
+ * Meaning: no-tables */
+INLINE void
+start_border(Vp8Reader *d, int x)
+PROMISE(
+	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	needs(x >= 0 && x <= d->across)
+	writes(whole(d->above))
+	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
+)
+{
+	memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
+}
+
+/* The samples above the picture, before the first row.
+ * Meaning: no-tables */
+INLINE void
+start_neighbours(Vp8Reader *d)
+PROMISE(
+	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(whole(d->above))
+	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
+)
+{
+	for (int x = 0; x <= d->across; x++)
+	LOOP(
+		writes(x, whole(d->above))
+		keeps(x >= 0 && x <= d->across + 1)
+		VP8_WORD_MEANS(keeps(VP8_NO_MODE_ABOVE(d)))
+		lessens(d->across + 1 - x)
+	)
+		start_border(d, x);
+}
+
 int
 vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 {
@@ -875,9 +910,7 @@ vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 	d->rows.u = plane;
 	d->rows.v = plane + plane / 4;
 	d->rows.room = 16 * d->room;
-	for (int x = 0; x <= d->across; x++)
-	COUNTS(x, d->across + 1, whole(d->above))
-		memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
+	start_neighbours(d);
 	for (int i = 0; d->tables && i < KINDS; i++)
 	LOOP(writes(i; d->tables != NULL: whole(d->tables)) keeps(i >= 0 && i <= KINDS) lessens(KINDS - i))
 		level_tables(&d->tables[i], d->chances[i], i == WITHOUT_FIRST);
