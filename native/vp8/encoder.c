@@ -2657,3 +2657,15 @@ vp8_write(Vp8 *v, int index, Output *out)
 		done = write_part_of(&v->list[token_part(v, index, k)], out);
 	return done;
 }
+
+/* Prototype */
+const uint8_t *vp8_step_of(int quality);
+const uint8_t *
+vp8_step_of(int quality)
+{
+	Vp8Tuning t;
+	static uint8_t step;
+	vp8_tuning(&t, quality);
+	step = vp8_ac_steps[t.step] > 255 ? 255 : vp8_ac_steps[t.step];
+	return &step;
+}

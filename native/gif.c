@@ -7,6 +7,7 @@
 #define PALETTE_VARIABLES , PLANES_VARIABLES
 #include "bytes.h"
 #include "codec.h"
+#include "still.h"
 #include <emscripten/emscripten.h>
 #include "complete/flow.h"
 #include "gif-reader.h"
@@ -326,6 +327,13 @@ PROMISE(
 		d->planes = planes_new(w, h, img->width, img->height,
 			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		d->video = d->planes != NULL;
+		{
+			extern uint8_t planes_still[2];
+			extern const uint8_t *vp8_step_of(int quality);
+			const int step = *vp8_step_of(config->quality);
+			planes_still[0] = step * STILL_LIGHT / 64;
+			planes_still[1] = step * STILL_COLOR / 64;
+		}
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
