@@ -10,6 +10,8 @@ case $1 in
     codecs) bash scripts/one-cpu.sh bash scripts/test-native.sh codecs ;;
     1|2|3)
         (cd native/proofs && lake build)
+        # Those that native/test/definitions.mjs compares with the formulas for z3
+        (cd native/proofs && lake exe terms) | cmp - native/test/definitions.txt
         npm run test:formats -- --shard "$1/3" ;;
     module)
         for part in codecs 1 2 3; do

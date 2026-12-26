@@ -141,6 +141,13 @@ or is as close to it as the formula says, whatever the samples are. Where a
 definition has real numbers, [reals.mjs](../native/test/reals.mjs) proves how
 far away from them a result can be.
 
+For reading lossy WebP, the formulas are also compared with [our definition of the
+format](../native/proofs/Spec/). [Lean turns](../native/proofs/Spec/Terms.lean) the
+predictions, both inverse transforms and the loop filter into terms that consist
+only of sums, products, shifts, comparisons and the like, and proves each step.
+[z3 then shows](../native/test/definitions.mjs) for all inputs that the formulas
+yield the same numbers. The colors have no such definition yet.
+
 | Format | What is proven |
 | --- | --- |
 | PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |

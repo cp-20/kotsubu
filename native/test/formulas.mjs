@@ -13,6 +13,8 @@
 // Some formulas are only right for inputs that a file can lead to. relies() says which code makes sure of that, and the
 // proof fails when it changes.
 //
+// definitions.mjs proves that some of the formulas for lossy WebP are what the definition of the format in Lean says.
+//
 // Terms have methods instead of operators, see z3.mjs: a.add(b) for a + b.
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
@@ -61,7 +63,7 @@ const relies = (file, text) => [file, text];
 /** f(0), f(1) and so on */
 export const many = (count, f) => Array.from({ length: Math.max(count, 0) }, (_, i) => f(i));
 /** The numbers from a first one up to an end */
-const range = (start, end, step = 1) => many(Math.ceil((end - start) / step), i => start + i * step);
+export const range = (start, end, step = 1) => many(Math.ceil((end - start) / step), i => start + i * step);
 /** The first ones of all lists, then the second ones and so on, as long as all lists have one */
 export const zip = (...lists) => many(Math.min(...lists.map(list => list.length)), i => lists.map(list => list[i]));
 /** Each i-th member from a first one on */
@@ -109,7 +111,7 @@ const limited = (x, low, high) => If(x.lt(low), low, If(x.gt(high), high, x));
 const within = (x, low, high) => And(x.ge(low), x.le(high));
 
 /** The nearest value of a sample */
-const pixel = x => low8(limited(x, 0, 255));
+export const pixel = x => low8(limited(x, 0, 255));
 
 const magnitude = x => If(x.lt(0), x.neg(), x);
 
@@ -371,6 +373,7 @@ const oneIf = condition => If(condition, word(1), word(0));
 const fileSamples = (kind, pixel) => [...kind & RGB ? pixel.slice(0, 3).reverse() : pixel.slice(0, 1), ...kind & GRAY_ALPHA ? pixel.slice(3) : []];
 
 const fours = list => many(list.length / 4, i => list.slice(4 * i, 4 * i + 4));
+const sixteens = list => many(list.length / 16, i => list.slice(16 * i, 16 * i + 16));
 
 // Section 9: a byte minus its prediction from the same byte of the pixel on the left, above, and above that one. There are
 // zeros around the picture.
@@ -1784,7 +1787,7 @@ proof("LOSSLESS_SYMBOLS", [[0], [1]], function* lossless_changes(execute, green)
 });
 
 /** B[row][column] of RFC 6386, section 12.3 */
-function subblock(mode, left, corner, above) {
+export function subblock(mode, left, corner, above) {
     const A = above, L = left, E = [...left.toReversed(), corner, ...above];
     const two = (x, i) => LShR(x[i].add(x[i + 1]).add(1), 1), three = (x, i) => LShR(x[i].add(x[i + 1].mul(2)).add(x[i + 2]).add(2), 2);
     const B = many(4, () => []);
@@ -1824,7 +1827,7 @@ function subblock(mode, left, corner, above) {
     return B;
 }
 
-const MODES = ["DC", "TM", "VE", "HE", "RD", "VR", "LD", "VL", "HD", "HU"];
+export const MODES = ["DC", "TM", "VE", "HE", "RD", "VR", "LD", "VL", "HD", "HU"];
 
 /** One pass of the inverse transform, section 14.4. There, one factor is 35468 / 65536, which is too large for 16 bits and a
  * sign. */
@@ -1835,12 +1838,15 @@ function inverse(x) {
     return [a.add(d), b.add(c), b.sub(c), a.sub(d)];
 }
 
-/** What the coefficients of a block add to its pixels, times 8, and 4 for rounding. The numbers between the passes are
- * stored with 16 bits, and those of all valid files fit there. */
-function eighths(rows) {
-    const columns = turned(rows).map(column => inverse(column.map(signed)).map(short));
-    return turned(columns).map(row => inverse(row.with(0, row[0].add(4))));
-}
+/** The first pass of the inverse transform, which returns columns. The numbers between the passes are stored with 16 bits, and
+ * those of all valid files fit there. */
+export const columnsOf = rows => turned(rows).map(column => inverse(column.map(signed)).map(short));
+
+/** The second pass: rows of numbers that are times 8, and 4 for rounding */
+export const rowsOf = columns => turned(columns).map(row => inverse(row.with(0, row[0].add(4))));
+
+/** What the coefficients of a block add to its pixels, times 8, and 4 for rounding */
+const eighths = rows => rowsOf(columnsOf(rows));
 
 const differences = rows => eighths(rows).map(row => row.map(x => x.shr(3)));
 
@@ -1867,24 +1873,33 @@ function averagePass(x) {
     return [a.add(b), c.add(d), a.sub(b), d.sub(c)];
 }
 
+/** Both passes, for numbers with 32 bits: from rows to columns, and from these to rows */
+export const averageColumns = rows => turned(rows).map(averagePass);
+export const averageRows = columns => turned(columns).map(row => averagePass(row).map(x => x.add(3).shr(3)));
+
 proof("LOSSY", [[]], function* lossy_second(execute) {
     const prepare = m => {
         m.values = samples(m, "c", IN, 16, 16);
         return [IN, OUT];
     };
     for (const m of execute(prepare)) {
-        const columns = four.map(i => averagePass(every(m.values, i, 4).map(signed))), out = m.read(OUT, 16, 16);
-        for (const y of four) yield* averagePass(columns.map(column => column[y])).map((v, x) => [out[4 * y + x], low16(v.add(3).shr(3))]);
+        yield* zip(m.read(OUT, 16, 16), averageRows(averageColumns(fours(m.values.map(signed)))).flat().map(low16));
     }
 });
 
 /** The mean of what is at the edges of a block, or the middle without any */
 const meanOf = edges => edges.length ? LShR(Sum(edges).add(edges.length / 2), Math.log2(edges.length)) : word(128);
 
+/** Rows of a whole macroblock, section 12.2. mode: the average, TrueMotion, or a copy of what is above or to the left. At the
+ * edges of a picture there are other numbers, which only the average ignores. */
+export function predicted(mode, above, left, corner, hasAbove, hasLeft) {
+    const average = meanOf([...hasAbove ? above : [], ...hasLeft ? left : []]);
+    return left.map(x => above.map(y => [average, whole(pixel(x.add(y).sub(corner))), y, x][mode]));
+}
+
 const flags = (...counts) => counts.reduce((all, count) => all.flatMap(x => range(0, count).map(i => [...x, i])), [[]]);
 
-// Whole macroblocks, section 12.2: the average, TrueMotion, or a copy of what is above or to the left. At the edges of a
-// picture, the encoder has 127 or 129 there. Only the average ignores them, so the flags matter only for it.
+// Whole macroblocks. At the edges of a picture, the encoder has 127 or 129 there.
 proof("LOSSY", flags(2, 4, 2, 2), function* lossy_large(execute, color, mode, hasAbove, hasLeft) {
     const size = color ? 8 : 16;
     const prepare = m => {
@@ -1894,10 +1909,10 @@ proof("LOSSY", flags(2, 4, 2, 2), function* lossy_large(execute, color, mode, ha
     };
     for (const m of execute(prepare)) {
         const above = m.above.map(whole), [corner, ...left] = m.left.toReversed().map(whole);
-        const average = meanOf([...hasAbove ? above : [], ...hasLeft ? left : []]), out = m.read(OUT, size * size, 16);
+        const rows = predicted(mode, above, left, corner, hasAbove, hasLeft), out = m.read(OUT, size * size, 16);
         for (const [y, x] of pairs(range(0, size), range(0, size))) {
             const block = (y >> 2) * (size / 4) + (x >> 2), place = 4 * (x % 4) + y % 4;
-            yield [whole(out[16 * block + place]), [average, whole(pixel(left[y].add(above[x]).sub(corner))), above[x], left[y]][mode]];
+            yield [whole(out[16 * block + place]), rows[y][x]];
         }
     }
 });
@@ -1920,7 +1935,7 @@ proof("DECODER", [[0], [1]], function* lossy_decoded(execute, one) {
     }
 });
 
-// Section 12.2 again. Here, colors are 16 bytes behind brightness in each structure, where v follows u. Its blocks are behind
+// The same in the decoder. Here, colors are 16 bytes behind brightness in each structure, where v follows u. Its blocks are behind
 // those of u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
 proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) => above && left || mode === 0 && !changed),
     function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
@@ -1935,13 +1950,12 @@ proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) =>
         for (const m of execute(prepare)) {
             for (const plane of colors ? [1, 2] : [0]) {
                 const first = plane ? 8 + 8 * plane : 0, [above, left] = [m.above, m.left].map(x => x.slice(first, first + size).map(whole));
-                const corner = whole(m.corner[plane]), average = meanOf([...hasAbove ? above : [], ...hasLeft ? left : []]);
+                const rows = predicted(mode, above, left, whole(m.corner[plane]), hasAbove, hasLeft);
                 const out = m.read(OUT + (plane ? 64 * plane + 192 : 0), size * size);
                 for (const [y, x] of pairs(range(0, size), range(0, size))) {
                     const block = (y >> 2) * n + (x >> 2), place = 4 * (x % 4) + y % 4;
-                    const predicted = [average, whole(pixel(left[y].add(above[x]).sub(corner))), above[x], left[y]][mode];
                     const change = m.changes[16 * ([1, 17, 21][plane] + block) + place];
-                    yield [out[16 * block + place], changed ? pixel(predicted.add(signed(change))) : low8(predicted)];
+                    yield [out[16 * block + place], changed ? pixel(rows[y][x].add(signed(change))) : low8(rows[y][x])];
                 }
             }
             if (changed) {
@@ -1991,8 +2005,7 @@ proof("DECODER", [[]], function* lossy_firsts(execute) {
     };
     for (const m of execute(prepare)) {
         const rows = unpaired(m.levels.map((x, k) => signed(x.mul(m.steps[k ? 1 : 0]))));
-        const columns = four.map(x => averagePass(rows.map(row => row[x]))), out = m.read(OUT, 256, 16);
-        const firsts = four.flatMap(y => averagePass(columns.map(column => column[y])).map(v => low16(v.add(3).shr(3))));
+        const firsts = averageRows(averageColumns(rows)).flat().map(low16), out = m.read(OUT, 256, 16);
         yield* out.map((x, i) => [x, i % 16 ? m.blocks[i] : firsts[i / 16]]);
         yield* m.read(IN, 32).map(x => [x, 0]);
         const [used] = m.read(MORE, 1, 32);
@@ -2042,21 +2055,25 @@ proof("DECODER", [[3, 160], [0, 9]], function* lossy_columns(execute, place, apa
     }
 });
 
-// Section 15.2, 15.3 and 9.6. The code asks whether differences are at least as large as the last one, and the format whether
-// they are larger than a number that is less by one. The simple filter only has the first two limits.
+/** The limits of the loop filter, sections 15.2, 15.3 and 9.6: for the edges of a macroblock and those inside of it, and for
+ * differences between neighbours. The code asks whether differences are at least as large as the last one, and the format
+ * whether they are larger than a number that is less by one. The simple filter only has the first two limits. */
+export function limitsFor(level, sharpness, simple) {
+    level = ZeroExt(2, level);
+    let interior = LShR(level, sharpness > 4 ? 2 : sharpness ? 1 : 0);
+    if (sharpness) interior = If(UGT(interior, 9 - sharpness), 9 - sharpness, interior);
+    interior = If(interior.eq(0), 1, interior);
+    const rough = If(UGE(level, 40), byte(2), If(UGE(level, 15), byte(1), byte(0)));
+    return [level.add(2).mul(2).add(interior), level.mul(2).add(interior), ...simple ? [byte(255), byte(0)] : [interior, rough.add(1)]];
+}
+
 proof("DECODER", [...range(0, 8).map(sharpness => [sharpness, 0]), [0, 1], [5, 1]], function* lossy_limits(execute, sharpness, simple) {
     const prepare = m => {
         m.level = m.unknown("level", 6);
         return [ZeroExt(26, m.level), sharpness, simple, OUT];
     };
     for (const m of execute(prepare)) {
-        const level = ZeroExt(2, m.level);
-        let interior = LShR(level, sharpness > 4 ? 2 : sharpness ? 1 : 0);
-        if (sharpness) interior = If(UGT(interior, 9 - sharpness), 9 - sharpness, interior);
-        interior = If(interior.eq(0), 1, interior);
-        const rough = If(UGE(level, 40), byte(2), If(UGE(level, 15), byte(1), byte(0)));
-        const limits = [level.add(2).mul(2).add(interior), level.mul(2).add(interior), ...simple ? [byte(255), byte(0)] : [interior, rough.add(1)]];
-        yield* zip(m.read(OUT, 64), limits.flatMap(limit => Array(16).fill(limit)));
+        yield* zip(m.read(OUT, 64), limitsFor(m.level, sharpness, simple).flatMap(limit => Array(16).fill(limit)));
     }
 });
 
@@ -2416,36 +2433,49 @@ function* lossy_pixels(execute, w, h, y, first, hasAlpha) {
     }
 });
 
-// The loop filter, section 15. In 15.2, `rough` is hev(), with a threshold that is less by one. The largest limit for the
-// difference at the edge is 2 * 63 + 63 + 4.
+/** What the loop filter does at one place of an edge, section 15. old: four samples on each side, less 128, with any size
+ * that has room for calculations. seen: bytes that the code finds out first, and that make the proof simpler. limits: bytes
+ * for the edge and for differences between neighbours, and the last one is hev_threshold, plus one. Yields pairs for `seen`,
+ * and for the samples behind the filter. */
+export function* smoothed(old, [used, rough, change], out, limits, outer) {
+    const wide = x => SignExt(old[0].size - 8, x), c = x => limited(x, -128, 127), [edge, interior, threshold] = limits.map(x => ZeroExt(old[0].size - 8, x));
+    const [p3, p2, p1, p0, q0, q1, q2, q3] = old, distance = (a, b) => magnitude(a.sub(b));
+    const near = [distance(p1, p0), distance(q1, q0)], others = [distance(p3, p2), distance(p2, p1), distance(q3, q2), distance(q2, q1)];
+    const fine = And(distance(p0, q0).mul(2).add(distance(p1, q1).shr(1)).le(edge), ...[...near, ...others].map(x => x.le(interior)));
+    const hev = Or(near.map(x => x.ge(threshold)));
+    yield* [[used, fine], [rough, hev]].map(([x, y]) => [x, If(y, byte(255), byte(0))]);
+    yield [change, low8(c(c(p1.sub(q1)).and(outer ? -1 : wide(rough)).add(q0.sub(p0).mul(3)))).and(used)];
+    // The numbers for rough edges, and for the others. If one of them isn't 0, the other one is.
+    const here = wide(change.and(rough)), there = wide(change.and(rough.not())), a = outer ? here : wide(change), none = BitVecVal(0, old[0].size);
+    const down = c(a.add(4)).shr(3), up = c(a.add(3)).shr(3);
+    const [x, y, z] = outer ? [27, 18, 9].map(factor => there.mul(factor).add(63).shr(7)) : [none, down.add(1).shr(1).and(wide(rough).not()), none];
+    const by = [none, z, y, up.add(x), down.neg().sub(x), y.neg(), z.neg(), none];
+    yield* old.map((before, k) => [out[k], low8(c(before.add(by[k]))).xor(128)]);
+}
+
+/** The same for 16 places, with lists of bytes for each line and for each part of `seen` */
+const smoothedLines = (lines, seen, out, limits, outer) => range(0, 16).flatMap(lane => {
+    const at = lists => lists.map(list => list[lane]);
+    return [...smoothed(at(lines).map(x => SignExt(8, x.xor(128))), at(seen), at(out), limits, outer)];
+});
+
+// The largest limit for the difference at the edge is 2 * 63 + 63 + 4.
+const atMost193 = x => If(ULT(x, 193), x, 193);
+
+// One edge: what the compiled code does, step by step
 proof("DECODER", [[0], [1]], function* lossy_seam(execute, outer) {
     const prepare = m => {
         m.lines = samples(m, "line", IN, 12 * 16);
         const [edge, ...others] = samples(m, "limit", MORE, 3);
-        m.limits = [If(ULT(edge, 193), edge, 193), ...others];
+        m.limits = [atMost193(edge), ...others];
         m.write(MORE, m.limits);
         return [IN, MORE, ABOVE, outer];
     };
-    const c = x => limited(x, -128, 127), first = outer ? 0 : 4;
+    const first = outer ? 0 : 4;
     for (const m of execute(prepare)) {
-        const [edge, interior, threshold] = m.limits.map(x => ZeroExt(8, x)), out = m.read(IN, 12 * 16), seen = m.read(ABOVE, 3 * 16);
+        const out = m.read(IN, 12 * 16), eight = lines => sixteens(lines.slice(16 * first, 16 * (first + 8)));
         yield* zip(out, m.lines).filter((_, i) => i >> 4 < first || i >> 4 >= first + 8);
-        for (let lane = 0; lane < 16; lane++) {
-            const old = many(8, k => SignExt(8, m.lines[16 * (first + k) + lane].xor(128))), [p3, p2, p1, p0, q0, q1, q2, q3] = old;
-            const distance = (a, b) => magnitude(a.sub(b)), near = [distance(p1, p0), distance(q1, q0)];
-            const others = [distance(p3, p2), distance(p2, p1), distance(q3, q2), distance(q2, q1)];
-            const [used, rough, change] = [0, 1, 2].map(i => seen[16 * i + lane]);
-            const fine = And(distance(p0, q0).mul(2).add(distance(p1, q1).shr(1)).le(edge), ...[...near, ...others].map(x => x.le(interior)));
-            const hev = Or(near.map(x => x.ge(threshold)));
-            yield* [[used, fine], [rough, hev]].map(([x, y]) => [x, If(y, byte(255), byte(0))]);
-            yield [change, low8(c(c(p1.sub(q1)).and(outer ? -1 : SignExt(8, rough)).add(q0.sub(p0).mul(3)))).and(used)];
-            // The numbers for rough edges, and for the others. If one of them isn't 0, the other one is.
-            const here = SignExt(8, change.and(rough)), there = SignExt(8, change.and(rough.not())), a = outer ? here : SignExt(8, change), none = BitVecVal(0, 16);
-            const down = c(a.add(4)).shr(3), up = c(a.add(3)).shr(3);
-            const [x, y, z] = outer ? [27, 18, 9].map(factor => there.mul(factor).add(63).shr(7)) : [none, down.add(1).shr(1).and(SignExt(8, rough).not()), none];
-            const by = [none, z, y, up.add(x), down.neg().sub(x), y.neg(), z.neg(), none];
-            yield* old.map((before, k) => [out[16 * (first + k) + lane], low8(c(before.add(by[k]))).xor(128)]);
-        }
+        yield* smoothedLines(eight(m.lines), sixteens(m.read(ABOVE, 3 * 16)), eight(out), m.limits, outer);
     }
 });
 

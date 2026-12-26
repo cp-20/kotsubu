@@ -16,3 +16,8 @@ root = "Show"
 [[lean_exe]]
 name = "judge"
 root = "Judge"
+
+# A program that prints definitions for z3
+[[lean_exe]]
+name = "terms"
+root = "Terms"
