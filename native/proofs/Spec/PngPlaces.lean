@@ -3,14 +3,14 @@ import Spec.PngPixels
 /-! # The rows between deflate and the pixels of a PNG file
 
 `scan` follows the decompressed bytes, a row at a time, across arbitrary
-boundaries between calls. The list of rows is a record of the calls to the row
-kernels. It doesn't have to stay in memory. `sends` says which of their pixels
+boundaries between calls. The list groups the logical rows by pass, including
+empty groups. It doesn't have to stay in memory. `sends` says which of their pixels
 goes to one place of the picture. When resizing, that is the input of the
 resizer, before it changes the size of the picture.
 
-The three claims at the end concern the bytes, the places, and their consequence
-for the image. The header and color information are given. The only condition
-on how the data arrives is that it spells the result of inflate. -/
+The claims at the end concern the bytes, the places, and their consequence
+for the image. The header and color information are given. The reader can
+stop before the end of inflate once all the rows are there. -/
 
 namespace Kotsubu.Spec.Png.Places
 
@@ -127,6 +127,16 @@ def Bytes : Prop :=
     ∃ rest, scan w h bits (passes interlaced) parts = some (all, rest) ∧
       rest.flatten = data.data.toList.drop (used w h bits (passes interlaced))
 
+/-- The reader also works when deflate stops after the last required byte,
+    or anywhere in an unused suffix. `rest` contains only bytes received. -/
+def PrefixBytes : Prop :=
+  ∀ (data : File) (w h bits : Nat) (interlaced : Bool) (parts : Parts) (all : Record),
+    parts.flatten <+: data.data.toList →
+    used w h bits (passes interlaced) ≤ parts.flatten.length →
+    allRows data w h bits (passes interlaced) 0 = .ok all →
+    ∃ rest, scan w h bits (passes interlaced) parts = some (all, rest) ∧
+      rest.flatten = parts.flatten.drop (used w h bits (passes interlaced))
+
 /-- Exactly one pass writes each place. Its only write there is the pixel
     selected by the definition. Both directions matter, also for a zero color. -/
 def Places : Prop :=
@@ -138,6 +148,12 @@ def Places : Prop :=
 def Statement : Prop :=
   ∀ (l : Look) (w h : Nat) (resizing : Bool) (compressed data : File) (stop : Nat) (parts : Parts) (image : Image),
     inflate compressed 0 = .ok (data, stop) → parts.flatten = data.data.toList →
+    l.image w h compressed = .ok image → read l w h resizing parts = some image
+
+def PrefixStatement : Prop :=
+  ∀ (l : Look) (w h : Nat) (resizing : Bool) (compressed data : File) (stop : Nat) (parts : Parts) (image : Image),
+    inflate compressed 0 = .ok (data, stop) → parts.flatten <+: data.data.toList →
+    used w h (l.header.type.samples * l.header.depth) (passes l.header.interlaced) ≤ parts.flatten.length →
     l.image w h compressed = .ok image → read l w h resizing parts = some image
 
 end Kotsubu.Spec.Png.Places
