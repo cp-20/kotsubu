@@ -537,6 +537,84 @@ also over restart markers. The same goes for progressive files, and for the loop
 that read several places of a scan at once, with [tables of their
 own](../native/jpeg-steps.h).
 
+**Lossless WebP.** Compressed files write frequent symbols with fewer bits. Such a
+*prefix code* follows from the number of bits for each symbol alone. To read quickly, a
+decoder makes a table with an entry for each value of the next bits, and longer
+codewords have a second table. A wrong entry gives wrong pixels only for some files, so
+tests with many pictures can miss it.
+
+[CBMC](https://www.cprover.org/cbmc/) with CaDiCaL and z3 proves the way
+from the bits of a file to these tables, for the C code in [vp8l-codes.c](../native/vp8l-codes.c):
+
+- **Bits.** The next bits are those of the file in their order, with zeros behind its
+  end.
+- **Header.** A file writes a code in a short or in a long form. The short one has one or
+  two symbols: the code has exactly these, without those that are too large for its
+  alphabet. For the long one, the first code gets its 19 lengths in the order of RFC 9649,
+  and the limit for the numbers that follow is the one in the file.
+- **Lengths.** Next to our loop, the proof runs [a program](../native/proofs/memory/vp8l-lengths.h) that
+  follows RFC 9649 line by line: 0 to 15 is a length, 16 repeats the last one that isn't
+  zero 3 to 6 times (8 at the beginning), and 17 and 18 skip 3 to 10 or 11 to 138
+  symbols. After each step both are at the same bit, with the same last length and as many
+  symbols left. The reader only stops where the program does, too: no symbol is left, or as
+  many numbers as the limit allows are read. In the end, each symbol of the alphabet is in
+  the code with the length that this program gives it, and with no other one. It isn't there
+  if it has none. [Lean proves](../native/proofs/Spec/Vp8lSame.lean) that the steps of this
+  program give the lengths of the definition, for all files in which the definition finds
+  some.
+- **Order.** The symbols are sorted by their lengths, and those with the same length
+  keep their order. No symbol is there twice, all are in the alphabet, and the code is
+  complete.
+- **Valid codes.** The reader refuses a code only if its lengths are no complete code, if
+  they or their limit go beyond the alphabet, if a short form has no symbol of the
+  alphabet, or if the data ends too early.
+- **Tables.** Take any complete code that is sorted like this, and any 15 bits. Then the
+  entry which these bits lead to has the symbol whose codeword they begin with, and
+  its length. And all 15 bits begin with exactly one codeword, so nothing is left out.
+- **Several symbols at once.** Some tables give up to three pixels, a whole color, two
+  places in the color cache, or a distance with its extra bits for a single look-up.
+  These are the same values, and as many bits, as one look-up after the other gives.
+- **Near pixels.** The first 120 distances stand for pixels nearby. The table for them has
+  the distances of RFC 9649 for pictures of every width.
+- **Until they are read.** A large picture can have more tables than there is memory for. Then
+  a table gives its place to another one, and is built again later. When a loop starts to
+  read, each tile of the line leads to the tables of its own group, and all of their bytes
+  are as they were built.
+
+These proofs take three things as given:
+
+- A line of tiles never needs more tables than there are places. The reader checks this when
+  it opens a file, but no proof is about the check. If it were wrong, some colors would be
+  wrong, too, but the reader would still stay inside of its memory.
+- A code that was read once can be read again from the same bits.
+- In Lean, the symbols of the first code are already there. That the C program finds the
+  same ones follows from the statement about its tables and from Codewords.lean below, but
+  only people have put these together.
+
+People still have to read how these statements fit together, because each proof is about a
+single function. The proof about valid codes counts the symbols with the same length. This
+number is defined step by step along the list, and Lean proves that each list has such
+numbers. No proof says yet that the loops put the pixels that these tables give to the
+right places. Tests compare all of this with libwebp.
+
+The definition of a codeword is in [vp8l-codes.h](../native/vp8l-codes.h). It says at
+which number each codeword begins, if all sequences of 15 bits are numbers from 0
+to 32767. Two comparisons show that this is the usual definition:
+
+- [Codewords.lean](../native/proofs/Spec/Codewords.lean) has the same calculation. Lean proves for
+  all lengths that it says the same as the trees which define a lossless WebP file: when a
+  code is complete, and which codeword each symbol has.
+- [codes.c](../native/test/codes.c) compares it, and the tables themselves, with the
+  procedure in RFC 1951, for all codes with up to 6 symbols and for random ones with up
+  to 2328.
+
+The reader always finishes the table of a complete code whose codewords have up to 8 bits:
+that is proven. Longer ones have second tables, and the reader refuses a code that has too
+little room for them. The room is always enough, but that is no proof about the code:
+[enough.mjs](../native/test/enough.mjs) calculates the largest size over all complete
+codes, for each number of symbols that a file can have, and codes.c shows for each
+of its codes that the tables take exactly the size of this calculation.
+
 ## Files that we write
 
 A writer collects codes and other
