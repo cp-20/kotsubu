@@ -110,10 +110,10 @@ function squares(values, tags, jpeg, big, bits = 8, planar = false) {
 }
 
 // Section 21: the coefficients and coding range in the directory apply equally to JPEG and plain samples.
-export function ycc({ between, some }, luma, video, jpeg) {
-    const [kr, kg, kb] = luma.map(v => v / 1000), low = video ? 16 : 0, high = video ? 235 : 255, top = video ? 240 : 255;
-    const tags = { 262: 6, 529: luma.flatMap(v => [v, 1000]), 530: [1, 1], 532: [low, high, 128, top, 128, top].flatMap(v => [v, 1]) };
-    const values = many(4, () => [between(55, 200), between(100, 157), between(100, 157)]);
+export function ycc({ between, some }, luma, video, jpeg, values = many(4, () => [between(55, 200), between(100, 157), between(100, 157)])) {
+    const sum = luma.reduce((a, b) => a + b);
+    const [kr, kg, kb] = luma.map(v => v / sum), low = video ? 16 : 0, high = video ? 235 : 255, top = video ? 240 : 255;
+    const tags = { 262: 6, 529: luma.flatMap(v => [v, sum]), 530: [1, 1], 532: [low, high, 128, top, 128, top].flatMap(v => [v, 1]) };
     const { pixels, ...picture } = squares(values, tags, jpeg, some(2));
     const known = pixels.map(([y, cb, cr]) => {
         const light = (y - low) * 255 / (high - low);

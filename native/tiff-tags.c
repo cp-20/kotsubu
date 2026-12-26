@@ -1,7 +1,6 @@
 /* The directory of a TIFF file. Where files break the rules in ways that other
  * programs accept, this does the same as libtiff. */
 #include "tiff-tags.h"
-#include <math.h>
 #include <string.h>
 
 /* In a classic TIFF directory the count has two bytes (section 2). Only known tags take space here. */
@@ -480,7 +479,7 @@ tiff_usual_ycc(const Tiff *t)
 	static const float luma[3] = { 0.299f, 0.587f, 0.114f }, limits[6] = { 0, 255, 128, 255, 128, 255 };
 	int same = 1;
 	for (int i = 0; i < 3 && t->luma.count >= 3; i++)
-		same &= fabsf(tiff_real(t, t->luma, i) - luma[i]) < 1e-3f;
+		same &= tiff_real(t, t->luma, i) == luma[i];
 	for (int i = 0; i < 6 && t->black_white.count >= 6; i++)
 		same &= tiff_real(t, t->black_white, i) == limits[i];
 	return same;

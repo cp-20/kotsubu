@@ -81,6 +81,10 @@ await compare("files with many private tags", directories, { ffmpeg: programs.ff
 const colors = [[299, 587, 114], [212, 716, 72], [450, 100, 450]].flatMap(luma =>
     [false, true].flatMap(video => [false, true].map(jpeg => ycc(random, luma, video, jpeg))));
 await compare("files with YCbCr coefficients and reference levels", colors);
+// Even a difference of less than 0.001 in a coefficient can change the nearest RGB value.
+const shades = [[110, 75, 182], [155, 183, 71], [133, 73, 186], [124, 186, 65]];
+const close = [[2999, 5861, 1140], [2990, 5879, 1131]].flatMap(luma => [false, true].map(jpeg => ycc(random, luma, false, jpeg, shades)));
+await compare("files with YCbCr coefficients close to the defaults", close);
 const limits = [false, true].flatMap(ink => (ink ? [8] : [8, 16]).flatMap(bits => [false, true].flatMap(separate => [
     ...[false, true].map(planar => ranges(random, ink, bits, separate, false, planar)),
     ...bits === 8 ? [ranges(random, ink, bits, separate, true, false)] : [],
