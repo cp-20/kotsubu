@@ -1,3 +1,9 @@
+/* If there are less bytes of levels, making the tables would take longer than it
+ * saves. */
+#if !defined(FEW_BYTES)
+#define FEW_BYTES 3000
+#endif
+
 #include "decoder.h"
 #include <stdlib.h>
 #include <string.h>
@@ -6,11 +12,20 @@
 #include "smooth.h"
 #include "tables.h"
 #include "tokens.h"
-
-/* If there are less bytes of levels, making the tables would take longer than it
- * saves. */
-#if !defined(FEW_BYTES)
-#define FEW_BYTES 3000
+#ifdef VP8_MODES_SAYS
+#define VP8_SMALL_BIT(bit) vp8_says_small_bit(&tree, bit)
+#define VP8_MODE_BIT(bit) vp8_says_mode_bit(bit)
+#define VP8_SEG_ITEM(item) vp8_says_segment(item)
+#define VP8_UPDATE(bit) vp8_says_update(bit)
+#define VP8_FILTER_ITEM(item) vp8_says_filter(item)
+#define VP8_ALLOC(i, p) vp8_says_allocation(i, p)
+#else
+#define VP8_SMALL_BIT(bit) (bit)
+#define VP8_MODE_BIT(bit) (bit)
+#define VP8_SEG_ITEM(item) (item)
+#define VP8_UPDATE(bit) (bit)
+#define VP8_FILTER_ITEM(item) (item)
+#define VP8_ALLOC(i, p) (p)
 #endif
 
 /* The prediction of a macroblock with one for each small block */
@@ -20,7 +35,10 @@ enum { MODE_SMALL = 10 };
 
 static int
 clamped(int v, int most)
-PROMISE(needs(most >= 0) writes() gives(returned >= 0 && returned <= most))
+PROMISE(
+	needs(most >= 0) writes() gives(returned >= 0 && returned <= most)
+	VP8_WORD_MEANS(gives(returned == VP8_CLAMP(v, most)))
+)
 {
 	return v < 0 ? 0 : v > most ? most : v;
 }
@@ -42,41 +60,55 @@ PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)))
 	writes(READING(&d->modes), d->has_map, bytes(d->segment_chances, 3), *s)
 	gives(PARTITION(&d->modes) && SEGMENTS(s))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_SEGMENTS) && VP8_ZERO_MAP(d))
+		writes(VP8_HEADER_WRITES, VP8_SEGMENT_WRITES)
+		gives(VP8_HEADER_BEHIND(d, VP8_FILTER) && VP8_SEGMENT_VALUES(s) && VP8_SEGMENT_PROBS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
-	*s = (Segments) { .used = next_bits(b, 1) };
+	VP8_WORD_MEANS(vp8_says_segments();)
+	*s = (Segments) { .used = VP8_SEG_ITEM(next_bits(b, 1)) };
 	if (!s->used)
 		return;
-	d->has_map = next_bits(b, 1);
-	if (next_bits(b, 1)) {
-		s->absolute = next_bits(b, 1);
+	d->has_map = VP8_SEG_ITEM(next_bits(b, 1));
+	if (VP8_SEG_ITEM(next_bits(b, 1))) {
+		s->absolute = VP8_SEG_ITEM(next_bits(b, 1));
 		for (int i = 0; i < 4; i++)
-			s->step[i] = next_signed(b, 7);
+			s->step[i] = VP8_SEG_ITEM(next_signed(b, 7));
 		for (int i = 0; i < 4; i++)
-			s->level[i] = next_signed(b, 6);
+			s->level[i] = VP8_SEG_ITEM(next_signed(b, 6));
 	}
 	for (int i = 0; i < 3; i++)
-		d->segment_chances[i] = d->has_map && next_bits(b, 1) ? next_bits(b, 8) : 255;
+		d->segment_chances[i] = d->has_map && VP8_SEG_ITEM(next_bits(b, 1)) ? VP8_SEG_ITEM(next_bits(b, 8)) : 255;
 }
 
 /* 9.6 and 9.3: how much of its edges is smoothed depends on the segment of a
- * macroblock, and on its prediction. */
+ * macroblock, and on its prediction.
+ * Meaning: no-tables */
 static void
 read_smoothing(Vp8Reader *d, const Segments *s)
 PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
 	writes(READING(&d->modes), d->simple, bytes(d->smoothing, sizeof(d->smoothing)))
 	gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_FILTER) && VP8_SEGMENT_VALUES(s))
+		writes(VP8_HEADER_WRITES, said_filter)
+		gives(VP8_HEADER_BEHIND(d, VP8_PARTITIONS) && VP8_LIMITS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
-	d->simple = next_bits(b, 1);
-	const int level = next_bits(b, 6), sharpness = next_bits(b, 3);
+	VP8_WORD_MEANS(memset(&said_filter, 0, sizeof(said_filter));)
+	d->simple = VP8_FILTER_ITEM(next_bits(b, 1));
+	const int level = VP8_FILTER_ITEM(next_bits(b, 6)), sharpness = VP8_FILTER_ITEM(next_bits(b, 3));
 	int changes[8] = { 0 };
-	if (next_bits(b, 1) && next_bits(b, 1))
+	if (VP8_FILTER_ITEM(next_bits(b, 1)) && VP8_FILTER_ITEM(next_bits(b, 1)))
 		for (int i = 0; i < 8; i++)
-			changes[i] = next_signed(b, 6);
+			changes[i] = VP8_FILTER_ITEM(next_signed(b, 6));
+	VP8_WORD_MEANS(vp8_says_limits();)
 	/* Without a level for the picture, those of its segments don't matter. */
 	const int most = level ? 63 : 0;
 	for (int i = 0; i < 4; i++) {
@@ -86,20 +118,30 @@ PROMISE(
 	}
 }
 
-/* 9.6 and 14.1 */
+/* 9.6 and 14.1
+ * Meaning: no-tables */
 static void
 read_steps(Vp8Reader *d, const Segments *s)
 PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
 	writes(READING(&d->modes), bytes(d->steps, sizeof(d->steps)))
 	gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_QUANTIZER) && VP8_SEGMENT_VALUES(s))
+		writes(VP8_HEADER_WRITES, said_quant)
+		gives(VP8_HEADER_BEHIND(d, VP8_REFRESH) && VP8_STEPS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
 	const int base = next_bits(b, 7);
+	VP8_WORD_MEANS(said_quant.base = vp8_take_word(VP8_NUMBER, 7); said_quant.count = 0;)
 	int changes[5];
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < 5; i++) {
 		changes[i] = next_signed(b, 4);
+		VP8_WORD_MEANS(said_quant.changes[said_quant.count++] = vp8_take_word(VP8_SIGNED, 4);)
+	}
+	VP8_WORD_MEANS(vp8_says_steps();)
 	for (int i = 0; i < 4; i++) {
 		const int at = s->step[i] + (s->used && s->absolute ? 0 : base);
 		const int others = vp8_ac_steps[clamped(at, 127)];
@@ -123,22 +165,34 @@ PROMISE(
 	needs(HEADER(d))
 	writes(READING(&d->modes), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
 	gives(PARTITION(&d->modes) && (!returned || VP8_PARTS(d)))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_PARTITIONS))
+		writes(VP8_HEADER_WRITES, said_parts)
+		gives(VP8_HEADER_BEHIND(d, returned ? VP8_QUANTIZER : VP8_BAD_PARTS) && (!returned || VP8_SPANS(d)))
+	)
 )
 {
 	const uint8_t *const data = d->modes.data;
 	const uint32_t sizes = d->modes.end;
 	d->last_part = (1 << next_bits(&d->modes, 2)) - 1;
+	VP8_WORD_MEANS(vp8_says_parts();)
 	if (d->size - sizes <= 3 * (uint32_t) d->last_part)
 		return 0;
 	uint32_t at = sizes + 3 * d->last_part;
 	d->bytes = d->size - at;
 	for (int i = 0; i < 8; i++)
 	LOOP(
-		writes(i, at, bytes(d->parts, sizeof(d->parts)))
+		writes(i, at, bytes(d->parts, sizeof(d->parts)) VP8_WORD_ALSO(said_phase, said_parts.at, said_parts.count,
+			bytes(said_parts.first, sizeof(said_parts.first)), bytes(said_parts.stop, sizeof(said_parts.stop))))
 		keeps(i >= 0 && i <= 8 && at <= d->size && every(k, 8, k >= i || (PARTITION(&d->parts[k]) && d->parts[k].end <= d->size)))
+		VP8_WORD_MEANS(
+			keeps(said_phase == VP8_PARTITIONS && VP8_PART_LIST(d, i) && said_parts.at == at)
+			keeps(i <= d->last_part || at == d->size)
+		)
 		lessens(8 - i)
 	)
 	{
+		VP8_WORD_MEANS(vp8_says_part(data);)
 		uint32_t part = d->size - at;
 		if (i < d->last_part) {
 			const uint8_t *const s = data + sizes + 3 * i;
@@ -151,13 +205,17 @@ PROMISE(
 		d->parts[i] = start_bools(data, at, at + part);
 		at += part;
 	}
+	VP8_WORD_MEANS(said_phase = VP8_QUANTIZER;)
 	return 1;
 }
 
 /* 9.1: the size of the first partition, or -1 if this isn't a key frame of this size */
 static int
 first_part(const uint8_t *data, size_t size, int w, int h)
-PROMISE(needs(size <= 1 << 28 && object(data, size)) writes() gives(returned >= -1 && (returned < 0 || (size >= 10 && returned <= size - 10))))
+PROMISE(
+	needs(size <= 1 << 28 && object(data, size)) writes() gives(returned >= -1 && (returned < 0 || (size >= 10 && returned <= size - 10)))
+	VP8_WORD_MEANS(needs(VP8_FILE(data, size, w, h)) gives(returned == VP8_FIRST_PART(data, size, w, h)))
+)
 {
 	if (size < 10)
 		return -1;
@@ -177,30 +235,58 @@ PROMISE(
 	needs(BOOLS(b) && object(chances, 16) && object(updates, 11) && object(usual, 11))
 	writes(READING(b), bytes(chances, 16))
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && points(said_updates, updates) && points(said_usual, usual))
+		writes(said_bools, said_word, said_changes)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_CHANGES(chances, 11))
+	)
 )
 {
+	VP8_WORD_MEANS(said_changes.index = 0;)
 	for (int i = 0; i < 11; i++)
-	LOOP(writes(i, READING(b), bytes(chances, 16)) keeps(i >= 0 && i <= 11 && PARTITION(b)) lessens(11 - i))
-		chances[i] = next_bool(b, updates[i]) ? next_bits(b, 8) : usual[i];
+	LOOP(
+		writes(i, READING(b), bytes(chances, 16) VP8_WORD_ALSO(said_bools, said_word, said_changes))
+		keeps(i >= 0 && i <= 11 && PARTITION(b))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, entered) && VP8_CHANGES(chances, i)))
+		lessens(11 - i)
+	)
+	{
+		chances[i] = VP8_UPDATE(next_bool(b, updates[i])) ? next_bits(b, 8) : usual[i];
+		VP8_WORD_MEANS(vp8_says_change();)
+	}
 }
 
+/* Meaning: no-tables */
 static void
 read_chances(Vp8Reader *d)
-PROMISE(needs(HEADER(d)) writes(READING(&d->modes), bytes(d->chances, sizeof(d->chances))) gives(PARTITION(&d->modes)))
+PROMISE(
+	needs(HEADER(d)) writes(READING(&d->modes), bytes(d->chances, sizeof(d->chances))) gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_CHANCES_START))
+		writes(VP8_HEADER_WRITES, VP8_CHANGES_WRITES)
+		gives(VP8_HEADER_BEHIND(d, VP8_SKIPS) && VP8_COEFFICIENTS(d->chances, 96))
+	)
+)
 {
+	VP8_WORD_MEANS(said_chances.row = 0;)
 	for (int i = 0; i < KINDS * 8 * 3; i++)
 	LOOP(
-		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)))
+		writes(i, READING(&d->modes), bytes(d->chances, sizeof(d->chances)) VP8_WORD_ALSO(said_bools, said_word, VP8_CHANGES_WRITES))
 		keeps(i >= 0 && i <= KINDS * 8 * 3 && PARTITION(&d->modes))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(&d->modes) && VP8_ACCEPTS(&d->modes, entered) && VP8_COEFFICIENTS(d->chances, i)))
 		lessens(KINDS * 8 * 3 - i)
 	)
 	{
 		const int kind = i / 24, band = i / 3 % 8, context = i % 3;
+		VP8_WORD_MEANS(vp8_says_context();)
 		read_changes(&d->modes, d->chances[kind][band][context], vp8_update_probs[kind][band][context], vp8_token_probs[kind][band][context]);
+		VP8_WORD_MEANS(vp8_says_context_end();)
 	}
+	VP8_WORD_MEANS(said_phase = VP8_SKIPS;)
 }
 
-/* 19.2. Returns 0 if something is wrong. */
+/* 19.2. Returns 0 if something is wrong.
+ * Meaning: no-tables */
 STEP int
 read_header(Vp8Reader *d)
 PROMISE(
@@ -209,11 +295,17 @@ PROMISE(
 	writes(bytes(d->steps, sizeof(d->steps)), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
 	writes(bytes(d->chances, sizeof(d->chances)), d->has_skips, d->skip_chance)
 	gives(!returned || VP8_HEADER_DONE(d))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(&d->modes) && d->size == said_file.size && d->modes.data == said_file.data && VP8_ZERO_MAP(d))
+		writes(VP8_SETTINGS_WRITES)
+		gives(VP8_HEADER_BEHIND(d, returned ? VP8_HEADER_END : VP8_BAD_PARTS) && (!returned || VP8_SETTINGS(d)))
+	)
 )
 {
 	Bools *const b = &d->modes;
 	/* Two bits don't matter: the space of the colors, and whether samples can leave their range. */
 	next_bits(b, 2);
+	VP8_WORD_MEANS(vp8_take_word(VP8_NUMBER, 2); said_phase = VP8_SEGMENTS;)
 	Segments segments;
 	read_segments(d, &segments);
 	read_smoothing(d, &segments);
@@ -221,10 +313,13 @@ PROMISE(
 		return 0;
 	read_steps(d, &segments);
 	next_bits(b, 1);
+	VP8_WORD_MEANS(vp8_says_refresh();)
 	read_chances(d);
 	/* 13.5 */
 	d->has_skips = next_bits(b, 1);
+	VP8_WORD_MEANS(vp8_says_skips();)
 	d->skip_chance = d->has_skips ? next_bits(b, 8) : 0;
+	VP8_WORD_MEANS(vp8_says_header_end();)
 	return 1;
 }
 
@@ -238,10 +333,18 @@ enum { ENOUGH_FOR_MODES = 140 };
  * tables. */
 static int
 next_small_mode(Bools *b, const uint8_t p[9])
-PROMISE(needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL))
+PROMISE(
+	needs(BOOLS(b) && object(p, 9)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned < MODE_SMALL)
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && points(said_small_row, p))
+		writes(said_bools, said_word)
+		gives(VP8_RESULT(b, VP8_SQUARE, 0, returned))
+	)
+)
 {
 	enum { RIGHT_DOWN = 4, DOWN_RIGHT, LEFT_DOWN, DOWN_LEFT, ACROSS_DOWN, ACROSS_UP };
-#define NEXT(i) next_bool(b, p[i])
+	VP8_WORD_MEANS(Vp8Small tree = { 0 };)
+#define NEXT(i) VP8_SMALL_BIT(next_bool(b, p[i]))
 	if (!NEXT(0))
 		return MODE_DC;
 	if (!NEXT(1))
@@ -262,19 +365,59 @@ PROMISE(
 	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16))
 	writes(READING(b), bytes(up, 4), bytes(side, 4), bytes(small, 16))
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_SQUARES(up, side, small, 0))
+		writes(said_bools, said_word, said_squares, pointer(said_small_row))
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_SQUARES(up, side, small, 16))
+	)
 )
 {
 	for (int i = 0; i < 16; i++)
 	LOOP(
-		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		writes(i, READING(b), bytes(small, 16), bytes(up, 4), bytes(side, 4) VP8_WORD_ALSO(said_bools, said_word, said_squares, pointer(said_small_row)))
 		keeps(i >= 0 && i <= 16 && PARTITION(b))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, entered) && VP8_SQUARES(up, side, small, i)))
 		lessens(16 - i)
 	)
 	{
 		/* They are always less than 10. */
 		const int x = i % 4, y = i / 4;
+		VP8_WORD_MEANS(said_small_row = vp8_says_next_square();)
 		small[i] = up[x] = side[y] = next_small_mode(b, vp8_mode_probs[up[x] & 15][side[y] & 15]);
+		VP8_WORD_MEANS(vp8_says_square(vp8_take_word(VP8_SQUARE, 0));)
 	}
+}
+
+/* One decision from the word, without a load. */
+INLINE int
+mode_zero(uint64_t *value, uint32_t *range, int chance)
+PROMISE(
+	needs(object(value, sizeof(*value)) && object(range, sizeof(*range)) && *value << 8 && *range >= 128 && *range <= 255 && CHANCE(chance))
+	writes(*value, *range)
+	gives(*range >= 128 && *range <= 255 && ZEROS_BEHIND(*value) <= ZEROS_BEHIND(before(*value)) + 7)
+	gives(returned == 0 || returned == 1)
+	VP8_WORD_MEANS(
+		needs(said_bools.value == *value && said_bools.range == *range && said_word.kind == VP8_TAKEN)
+		writes(said_bools.value, said_bools.range, said_word)
+		gives(said_bools.value == *value && said_bools.range == *range)
+		gives(said_word.kind == VP8_DECISION && said_word.count == chance && said_word.value == !returned)
+	)
+)
+{
+	VP8_WORD_MEANS(vp8_says_buffered(*value, *range, chance);)
+	const uint32_t split = 1 + ((*range - 1) * (uint32_t) chance >> 8);
+	const uint64_t least = (uint64_t) split << 56;
+	if (*value < least) {
+		const int moves = __builtin_clz(split) - 24;
+		*range = split << moves;
+		*value <<= moves;
+		return 1;
+	}
+	*range -= split;
+	const int moves = __builtin_clz(*range) - 24;
+	*range <<= moves;
+	*value = (*value - least) << moves;
+	return 0;
 }
 
 /* The same if enough bytes are left. There are 32 bits or more before the first four
@@ -285,6 +428,11 @@ PROMISE(
 	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16) && ENOUGH(b, 16 * 9))
 	writes(b->at, b->value, b->range, bytes(up, 4), bytes(side, 4), bytes(small, 16))
 	gives(PARTITION(b) && BITS_READ(b) <= BITS_BEFORE(b) + 16 * 9 * 7)
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_SQUARES(up, side, small, 0) && b->end - b->at >= 140)
+		writes(VP8_FAST_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_SQUARES(up, side, small, 16))
+	)
 )
 {
 	uint64_t value = b->value;
@@ -292,20 +440,24 @@ PROMISE(
 #define STILL_ENOUGH(modes) (BITS_UP_TO(b->at, value) <= BITS_UP_TO(entered(b->at), entered(value)) + 9 * 7 * (modes))
 	for (int y = 0; y < 4; y++)
 	LOOP(
-		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4) VP8_WORD_ALSO(VP8_FAST_WRITES))
 		keeps(y >= 0 && y <= 4 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(4 * y))
+		VP8_WORD_MEANS(keeps(VP8_AT(b, value, range) && said_word.kind == VP8_TAKEN && VP8_SQUARES(up, side, small, 4 * y)))
 		lessens(4 - y)
 	)
 	{
 		uint32_t mode = side[y] & 15;
 		for (int x = 0; x < 4; x++)
 		LOOP(
-			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4))
+			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4) VP8_WORD_ALSO(VP8_FAST_WRITES))
 			keeps(x >= 0 && x <= 4 && mode < 16 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(x))
+			VP8_WORD_MEANS(keeps(VP8_AT(b, value, range) && said_word.kind == VP8_TAKEN && VP8_MOVING(up, side, small, x, y, mode)))
 			lessens(4 - x)
 		)
 		{
+			VP8_WORD_MEANS(Vp8Small tree = { 0 }; const uint8_t *const expected = vp8_says_next_square();)
 #define MORE() \
+			VP8_WORD_MEANS(vp8_says_more(&tree, b, value, range);) \
 			if (!(uint32_t) value) { \
 				b->value = value; \
 				add_bits(b); \
@@ -317,19 +469,9 @@ PROMISE(
 			memcpy(&chances, p, 8);
 			/* If the next bool is zero, go on with `then`. Otherwise go on behind this. */
 #define ZERO(chance, then) { \
-				const uint32_t split = 1 + ((range - 1) * (uint32_t) (chance) >> 8); \
-				const uint64_t least = (uint64_t) split << 56; \
-				const int zero = value < least; \
-				if (zero) { \
-					const int moves = __builtin_clz(split) - 24; \
-					range = split << moves; \
-					value <<= moves; \
-					then; \
-				} \
-				range -= split; \
-				const int moves = __builtin_clz(range) - 24; \
-				range <<= moves; \
-				value = (value - least) << moves; \
+				const int zero = mode_zero(&value, &range, chance); \
+				VP8_WORD_MEANS(vp8_says_fast_step(&tree, expected);) \
+				if (zero) { then; } \
 			}
 #define CHANCE_OF(i) (chances >> 8 * (i) & 255)
 #define DONE(number) { mode = number; goto done; }
@@ -348,6 +490,10 @@ left:
 			ZERO(CHANCE_OF(5), DONE(4));
 			mode = 5;
 done:
+			VP8_WORD_MEANS(
+				__CPROVER_assert(tree.question == 9 && VP8_AT(b, value, range), "the last decision of the square");
+				vp8_says_square(tree.answer);
+			)
 			small[4 * y + x] = up[x] = mode;
 #undef DONE
 #undef CHANCE_OF
@@ -361,16 +507,23 @@ done:
 	b->range = range;
 }
 
-/* 19.3: the modes of a macroblock, which are kept until its row is read */
+/* 19.3: the modes of a macroblock, which are kept until its row is read.
+ * Meaning: no-tables */
 INLINE void
 next_modes(const Vp8Reader *d, Bools *b, uint8_t up[4], uint8_t side[4], Modes *m)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(up, 4) && object(side, 4) && object(m, sizeof(*m)))
 	writes(READING(b), bytes(up, 4), bytes(side, 4), *m)
 	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_SQUARES(up, side, m->small, 0))
+		writes(VP8_MODES_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_ONE_MODE(up, side, m))
+	)
 )
 {
-#define NEXT(chance) checked_bool(b, chance)
+#define NEXT(chance) VP8_MODE_BIT(VP8_CHECKED(b, chance))
+	VP8_WORD_MEANS(vp8_says_modes();)
 	m->segment = 0;
 	if (d->has_map)
 		m->segment = NEXT(d->segment_chances[0]) ? 2 + NEXT(d->segment_chances[2]) : NEXT(d->segment_chances[1]);
@@ -391,6 +544,30 @@ PROMISE(
 #undef NEXT
 }
 
+/* Replace the four modes above this column by the four along its bottom.
+ * Keep the contexts from the levels above it for the second pass over the row.
+ * Meaning: no-tables */
+INLINE void
+mode_column(const Vp8Reader *d, Bools *b, int x, uint8_t side[4])
+PROMISE(
+	needs(object(d, sizeof(*d)) && BOOLS(b) && object(side, 4))
+	needs(d->across >= 1 && d->across <= 1024 && x >= 0 && x < d->across && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(READING(b), whole(d->above), bytes(side, 4))
+	gives(PARTITION(b))
+	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_ROW_AT(d, x) && every(l, 4, side[l] == said_row.side[l]))
+		writes(VP8_ROW_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_ROW_AT(d, x + 1) && every(l, 4, side[l] == said_row.side[l]))
+	)
+)
+{
+	Neighbour *const n = &d->above[x];
+	VP8_WORD_MEANS(vp8_says_column(n->modes);)
+	next_modes(d, b, n->modes, side, &n->next);
+	VP8_WORD_MEANS(vp8_says_column_end();)
+}
+
 /* The modes of the next row. All of them are read before its levels, because the code
  * for both doesn't fit into the processor's first cache for code.
  * Meaning: no-tables */
@@ -401,23 +578,36 @@ PROMISE(
 	writes(READING(&d->modes), whole(d->above))
 	gives(PARTITION(&d->modes))
 	VP8_MEANS(gives(VP8_FULL_ABOVE(d) == before(VP8_FULL_ABOVE(d))))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(&d->modes) && VP8_MODES_KNOWN(d) && d->next >= 0 && d->next < 1024)
+		needs(saved_mode_bools.missing == said_bools.missing)
+		writes(VP8_MODES_WRITTEN)
+		gives(VP8_WORD_NEXT(&d->modes) && VP8_ACCEPTS(&d->modes, before) && said_row.at == d->across)
+		gives(VP8_MODES_STORED(d, 0) && saved_mode_bools.missing == said_bools.missing)
+	)
 )
 {
 	Bools b = d->modes;
 	/* Outside of the picture, it's this one. */
 	uint8_t side[4] = { MODE_DC, MODE_DC, MODE_DC, MODE_DC };
+	VP8_WORD_MEANS(vp8_says_row_start();)
 	for (int x = 0; x < d->across; x++)
 	LOOP(
-		writes(x, READING(&b), bytes(side, 4), whole(d->above))
+		writes(x, READING(&b), bytes(side, 4), whole(d->above) VP8_WORD_ALSO(VP8_ROW_WRITES))
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
 		VP8_MEANS(keeps(VP8_FULL_ABOVE(d) == entered(VP8_FULL_ABOVE(d))))
+		VP8_WORD_MEANS(
+			keeps(VP8_WORD_NEXT(&b) && VP8_ACCEPTS(&b, entered) && VP8_ROW_AT(d, x))
+			keeps(every(k, 4, side[k] == said_row.side[k]))
+		)
 		lessens(d->across - x)
 	)
-		next_modes(d, &b, d->above[x].modes, side, &d->above[x].next);
+		mode_column(d, &b, x, side);
 	d->modes.at = b.at;
 	d->modes.value = b.value;
 	d->modes.range = b.range;
 	d->modes.missing = b.missing;
+	VP8_WORD_MEANS(vp8_says_mode_row_end();)
 }
 
 /* ---- Macroblocks ---- */
@@ -669,35 +859,79 @@ PROMISE(
 	return 24 * (uint32_t) room * stride + stride;
 }
 
-/* Get the memory for the rows. Returns 0 if there isn't enough. */
+/* Get the memory for the rows. Returns 0 if there isn't enough.
+ * Meaning: no-tables */
 static int
 get_memory(Vp8Reader *d)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && d->rows.stride <= 1 << 15 && d->tables == NULL)
 	writes(pointer(d->above), pointer(d->planes), pointer(d->tables), heap)
 	gives(returned ? VP8_READER_MEMORY(d) : OWNED(d->above) && OWNED(d->planes) && OWNED(d->tables))
+	VP8_WORD_MEANS(
+		needs(!said_memory.requests && !said_memory.failed)
+		writes(said_memory.requests, said_memory.failed)
+		gives(VP8_ALLOCATION(d, returned))
+	)
 )
 {
 	const int stride = d->rows.stride;
-	d->above = calloc(d->across + 1, sizeof(*d->above));
-	d->planes = malloc(planes_size(d->room, stride));
+	d->above = VP8_ALLOC(0, calloc(d->across + 1, sizeof(*d->above)));
+	d->planes = VP8_ALLOC(1, malloc(planes_size(d->room, stride)));
 	if (!d->above || !d->planes)
 		return 0;
 	if (d->bytes < FEW_BYTES)
 		return 1;
-	d->tables = aligned_alloc(16, KINDS * sizeof(*d->tables));
+	d->tables = VP8_ALLOC(2, aligned_alloc(16, KINDS * sizeof(*d->tables)));
 	return d->tables != NULL;
 }
 
+/* Starting the samples of one neighbour leaves its modes and the indication
+ * of nonzero levels alone.
+ * Meaning: no-tables */
+INLINE void
+start_border(Vp8Reader *d, int x)
+PROMISE(
+	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	needs(x >= 0 && x <= d->across)
+	writes(whole(d->above))
+	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
+)
+{
+	memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
+}
+
+/* The samples above the picture, before the first row.
+ * Meaning: no-tables */
+INLINE void
+start_neighbours(Vp8Reader *d)
+PROMISE(
+	needs(object(d, sizeof(*d)) && d->across >= 1 && d->across <= 1024 && object(d->above, (d->across + 1) * sizeof(Neighbour)))
+	writes(whole(d->above))
+	VP8_WORD_MEANS(needs(VP8_NO_MODE_ABOVE(d)) gives(VP8_NO_MODE_ABOVE(d)))
+)
+{
+	for (int x = 0; x <= d->across; x++)
+	LOOP(
+		writes(x, whole(d->above))
+		keeps(x >= 0 && x <= d->across + 1)
+		VP8_WORD_MEANS(keeps(VP8_NO_MODE_ABOVE(d)))
+		lessens(d->across + 1 - x)
+	)
+		start_border(d, x);
+}
+
+/* Meaning: no-tables */
 int
 vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 {
+	VP8_WORD_MEANS(vp8_says_file();)
 	const int first = first_part(data, size, w, h);
 	if (first < 0)
 		return 422;
 	memset(d, 0, sizeof(*d));
 	d->size = size;
 	d->modes = start_bools(data, 10, 10 + first);
+	VP8_WORD_MEANS(__CPROVER_assert(VP8_STARTED(d->modes, said_file.data, 10, said_source.end), "the first partition starts after the tag");)
 	d->h = h;
 	d->across = (w + 15) / 16;
 	d->down = (h + 15) / 16;
@@ -713,17 +947,21 @@ vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 		vp8_close(d);
 		return good ? 413 : 422;
 	}
+	VP8_WORD_MEANS(vp8_says_mode_start(d);)
 	const uint32_t all = planes_size(d->room, d->rows.stride), plane = (all - d->rows.stride) / 6 * 4;
 	d->rows.y = d->planes;
 	d->rows.u = plane;
 	d->rows.v = plane + plane / 4;
 	d->rows.room = 16 * d->room;
-	for (int x = 0; x <= d->across; x++)
-	COUNTS(x, d->across + 1, whole(d->above))
-		memset(&d->above[x].samples, 127, sizeof(d->above[x].samples));
+	start_neighbours(d);
+#define MAKE(t, p, first) { VP8_WORD_MEANS(vp8_says_table_input(d, t, p, first);) level_tables(t, p, first); }
 	for (int i = 0; d->tables && i < KINDS; i++)
+#ifndef VP8_MODES_SAYS
 	LOOP(writes(i; d->tables != NULL: whole(d->tables)) keeps(i >= 0 && i <= KINDS) lessens(KINDS - i))
-		level_tables(&d->tables[i], d->chances[i], i == WITHOUT_FIRST);
+#endif
+		MAKE(&d->tables[i], d->chances[i], i == WITHOUT_FIRST)
+#undef MAKE
+	VP8_OPEN_LEVELS(d);
 	return 0;
 }
 

@@ -10,7 +10,7 @@ typedef struct {
 	unsigned long long passes;
 } LoopCount;
 
-enum { ONE_LOOP, ONE_COPY, FEW_BYTES };
+enum { ONE_LOOP, ONE_COPY, SMALL_COPY };
 
 /* The linker puts all of them behind each other, also those of loops that never run. */
 #define NEW_COUNT(kind) ({ \
@@ -33,7 +33,7 @@ count_passes(LoopCount *here, unsigned long long passes)
 
 /* ---- Bytes ---- */
 
-#define COUNT_COPY(n) NEW_COUNT(__builtin_choose_expr(__builtin_constant_p(n), (n), 1 << 20) <= 1024 ? FEW_BYTES : ONE_COPY)
+#define COUNT_COPY(n) NEW_COUNT(__builtin_choose_expr(__builtin_constant_p(n), (n), 1 << 20) <= 1024 ? SMALL_COPY : ONE_COPY)
 
 static inline void
 count_copied(LoopCount *here, size_t n)

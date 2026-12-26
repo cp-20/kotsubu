@@ -85,13 +85,13 @@ const v = await create({
 });
 
 // The counts in memory have the file, the function, the line, the kind and the passes.
-const LOOP = 0, FEW_BYTES = 2, SIZE = 24;
+const LOOP = 0, SMALL_COPY = 2, SIZE = 24;
 function names() {
     const memory = new DataView(v.HEAPU8.buffer), text = at => Buffer.from(v.HEAPU8.subarray(at, v.HEAPU8.indexOf(0, at))).toString(), list = [], places = new Map();
     for (let at = v._loop_counts(); at < v._loop_counts_end(); at += SIZE) {
         const [from, where, line, kind] = [0, 4, 8, 12].map(i => memory.getUint32(at + i, true)), file = text(from).replace(/.*\/native\//, "").replace(/^native\//, "");
         // An SVG file pays for its work, see svg/work.h.
-        if (kind === FEW_BYTES || file.startsWith("svg/")) continue;
+        if (kind === SMALL_COPY || file.startsWith("svg/")) continue;
         const group = `${file} ${text(where)}${kind === LOOP ? "" : " copy"}`;
         list.push({ at, group, line });
         places.set(group, (places.get(group) ?? new Set()).add(line));
