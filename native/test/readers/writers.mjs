@@ -1,5 +1,5 @@
 // Compare number in Lean, the observers in memory/writer.h and the C writers.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -14,6 +14,12 @@ for (let family = 1; family <= 4; family++) {
     const binary = `build/readers/writers-${family}.cjs`;
     run("emcc", ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-msimd128", "-mrelaxed-simd", "-Inative",
         `-DFAMILY=${family}`, "native/test/readers/writers.c", "native/output.c", "-sEXIT_RUNTIME=1", "-o", binary]);
+    if (family === 4 || family === 2) {
+        const bad = spawnSync(process.execPath, [binary], { cwd: root, encoding: "utf8", input: "-1 0\n" });
+        const why = family === 4 ? "clean WebP word" : "mask has room";
+        if (bad.error || bad.status === 0 || !bad.stderr.includes(why))
+            throw new Error("missed " + why + "\n" + bad.stderr.slice(0, 500));
+    }
     const tables = cases.filter(s => s.startsWith(family + " ")).map(s => s.slice(2));
     const streams = cases.filter(s => s.startsWith("B" + family + " ")).map(s => s.slice(3));
     if (!tables.length || !streams.length) throw new Error("missing cases for writer " + family);

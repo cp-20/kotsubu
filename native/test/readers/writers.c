@@ -191,6 +191,26 @@ main(void)
 	while (scanf("%d%d", &size, &n) == 2) {
 		if (!size && !n)
 			break;
+#if FAMILY == 4
+		if (size == -1) {
+			uint8_t bytes[8] = { 0 };
+			Bits b = { .out = bytes };
+			put(&b, 2, 1);
+			put(&b, 0, 7);
+			spill(&b);
+			fprintf(stderr, "dirty input accepted, first byte %02x\n", bytes[0]);
+			return 1;
+		}
+#elif FAMILY == 2
+		if (size == -1) {
+			uint8_t byte;
+			Writer b = { .out = &byte, .most = 1 };
+			append_bits(&b, 0, 8);
+			append_bits(&b, 1, 8);
+			fprintf(stderr, "accepted two bytes in one byte of room\n");
+			return 1;
+		}
+#endif
 		uint16_t ids[1304];
 #if FAMILY != 3
 		uint8_t widths[1304] = { 0 };

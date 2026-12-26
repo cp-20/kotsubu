@@ -592,22 +592,42 @@ enum { NEAR = 32, PAIRS = 4 * NEAR * NEAR, LONG_RUN = 32 };
 /* So many bits can follow after up to seven others. See CODE. */
 enum { MOST_BITS = 58 - 7 };
 
+#ifdef CBMC
+#include "proofs/memory/fast.h"
+#endif
+
 STEP void
 make_pairs(uint64_t *pairs, const uint64_t *literals)
 PROMISE(
 	needs(object(pairs, 8 * PAIRS) && object(literals, 8 * LITERALS))
 	writes(whole(pairs))
+	gives(PAIR_DONE(PAIRS))
 )
 {
 	uint64_t codes[2 * NEAR], lengths[2 * NEAR];
-	for (int i = 0; i < 2 * NEAR; i++) COUNTS(i, 2 * NEAR, whole(codes), whole(lengths)) {
+	for (int i = 0; i < 2 * NEAR; i++)
+	LOOP(
+		writes(i, whole(codes), whole(lengths))
+		keeps(i >= 0 && i <= 2 * NEAR && PAIR_READY(i))
+		lessens(2 * NEAR - i)
+	) {
 		const uint64_t code = literals[(i - NEAR) & 255];
 		codes[i] = code & ~(uint64_t) 63;
 		lengths[i] = code & 63;
 	}
-	for (int second = 0; second < 2 * NEAR; second++) COUNTS(second, 2 * NEAR, whole(pairs)) {
+	for (int second = 0; second < 2 * NEAR; second++)
+	LOOP(
+		writes(second, whole(pairs))
+		keeps(second >= 0 && second <= 2 * NEAR && PAIR_DONE(2 * NEAR * second))
+		lessens(2 * NEAR - second)
+	) {
 		const uint64_t code = codes[second] | lengths[second];
-		for (int first = 0; first < 2 * NEAR; first++) COUNTS(first, 2 * NEAR, whole(pairs))
+		for (int first = 0; first < 2 * NEAR; first++)
+		LOOP(
+			writes(first, whole(pairs))
+			keeps(first >= 0 && first <= 2 * NEAR && PAIR_DONE(2 * NEAR * second + first))
+			lessens(2 * NEAR - first)
+		)
 			pairs[2 * NEAR * second + first] = (codes[first] >> (code & 63) | code) + lengths[first];
 	}
 }
@@ -707,8 +727,73 @@ PROMISE(
 	return append_code(to, distance, bits, count);
 }
 
+#ifdef CBMC
+
+/* In all four proofs read the original input symbols and table entries,
+ * independently of the lookups, grouping or branches in the writer.
+ * Proof: inline append_four append_code */
+uint8_t *
+deflate_four(uint8_t *to, const uint8_t *from, const uint64_t *literals, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 32) && object(from, 4) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(bytes(to, 32), *bits, *count)
+	gives(!FOUR_CLEAN(LITERAL_AT(0), LITERAL_AT(1), LITERAL_AT(2), LITERAL_AT(3), LIMIT) ||
+		FOUR_BITS_IN_ORDER(LITERAL_AT(0), LITERAL_AT(1), LITERAL_AT(2), LITERAL_AT(3)))
+)
+{
+	return append_four(to, from, literals, bits, count);
+}
+
+#ifndef SHORT_COUNT
+#define SHORT_COUNT n
+#endif
+/* Proof: inline append_few append_code; cases SHORT_COUNT:4 */
+uint8_t *
+deflate_few(uint8_t *to, const uint8_t *from, size_t n, const uint64_t *literals, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(n == SHORT_COUNT && n <= 3 && object(to, 24) && object(from, n) && object(literals, 8 * LITERALS))
+	needs(object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(bytes(to, 24), *bits, *count)
+	gives(!FOUR_CLEAN(SHORT_AT(0), SHORT_AT(1), SHORT_AT(2), 0ull, LIMIT) ||
+		FOUR_BITS_IN_ORDER(SHORT_AT(0), SHORT_AT(1), SHORT_AT(2), 0ull))
+)
+{
+	return append_few(to, from, SHORT_COUNT, literals, bits, count);
+}
+
+/* Proof: inline append_pairs pair_at */
+uint8_t *
+deflate_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 8) && object(pairs, 8 * PAIRS) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(bytes(to, 8), *bits, *count)
+	gives(!FOUR_CLEAN(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3), 2 * LIMIT) ||
+		(FOURTH_END(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3)) - HELD_BITS > MOST_BITS ?
+			returned == NULL && *count == HELD_BITS && *bits == before(*bits) :
+			FOUR_BITS_IN_ORDER(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3))))
+	gives(returned != NULL || (to[0] == before(to[0]) && to[1] == before(to[1]) && to[2] == before(to[2]) && to[3] == before(to[3]) &&
+		to[4] == before(to[4]) && to[5] == before(to[5]) && to[6] == before(to[6]) && to[7] == before(to[7])))
+)
+{
+	return append_pairs(to, at, pairs, bits, count);
+}
+
+/* Proof: inline append_match append_code */
+uint8_t *
+deflate_match(uint8_t *to, const Sequence *s, const Codes *c, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 8) && object(s, sizeof(Sequence)) && object(c, sizeof(Codes)) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(bytes(to, 8), *bits, *count)
+	gives(!MATCH_CLEAN || MATCH_BITS_IN_ORDER)
+)
+{
+	return append_match(to, s, c, bits, count);
+}
+#endif
+
 /* Write groups of eight literals until fewer are left or the buffer is full. Returns how
- * many it wrote. */
+ * many it wrote.
+ * Proof: values; bytewise */
 STEP size_t
 write_pairs(const uint8_t *from, size_t n, const Codes *c, const uint64_t *pairs, Bits *o)
 PROMISE(
@@ -737,6 +822,13 @@ PROMISE(
 		if (!wasm_i64x2_extract_lane(wasm_v128_and(v, outside), 0)) {
 			/* The second one of a pair selects 64 entries, and the first one an entry of 8 bytes. */
 			const uint64_t at = wasm_i64x2_extract_lane(wasm_v128_or(wasm_i16x8_shl(wasm_v128_and(v, low), 3), wasm_i16x8_shl(wasm_v128_andnot(v, low), 1)), 0);
+#ifdef CBMC
+			__CPROVER_assert(every(j, 8, (uint8_t) (from[j] + NEAR) < 2 * NEAR),
+				"all eight inputs have entries in the pair table");
+			__CPROVER_assert(every(j, 4, (uint16_t) (at >> (16 * j)) ==
+				8 * ((uint8_t) (from[2 * j] + NEAR) + 2 * NEAR * (uint8_t) (from[2 * j + 1] + NEAR))),
+				"use the four pairs of the original eight literals in order");
+#endif
 			uint8_t *const behind = append_pairs(to, at, pairs, &bits, &count);
 			if (behind) {
 				to = behind;

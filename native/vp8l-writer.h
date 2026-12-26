@@ -7,6 +7,9 @@
 #include "contracts.h"
 #include "simd.h"
 #include "vp8l.h"
+#ifdef WRITER_SAYS
+#include <assert.h>
+#endif
 
 enum {
 	LITERALS = 256,
@@ -46,6 +49,11 @@ typedef struct {
 INLINE void
 put(Bits *b, uint64_t x, unsigned n)
 {
+#ifdef WRITER_SAYS
+	assert(b->used < 64 && n < 64 - b->used);
+	assert(!(x >> n) && "clean WebP word");
+	assert(!(b->bits >> b->used) && "clean WebP residue");
+#endif
 	b->bits |= x << b->used;
 	b->used += n;
 }
@@ -54,6 +62,9 @@ put(Bits *b, uint64_t x, unsigned n)
 INLINE void
 spill(Bits *b)
 {
+#ifdef WRITER_SAYS
+	assert(b->used < 64 && !(b->bits >> b->used) && "clean WebP spill");
+#endif
 	memcpy(b->out, &b->bits, 8);
 	b->out += b->used / 8;
 	b->bits >>= b->used & 56;

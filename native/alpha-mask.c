@@ -5,6 +5,7 @@
 #include "simd.h"
 #include "proofs/memory/writer.h"
 #include "proofs/memory/finish.h"
+#include "proofs/memory/mask.h"
 
 enum {
 	LITERALS = 256, LENGTHS = 24, CODES = LITERALS + LENGTHS,
@@ -22,24 +23,34 @@ typedef struct {
 	uint32_t size, most;
 	uint64_t bits;
 	int count;
+	MASK_STORAGE
 } Writer;
 /* What proofs have to know about it, and what changes */
-#define WRITER(b) ((b)->most >= 1 && (b)->most <= 1 << 24 && (b)->size <= (b)->most && (b)->count >= 0 && (b)->count < 8)
+#define WRITER(b) ((b)->most >= 1 && (b)->most <= 1 << 24 && (b)->size <= (b)->most && (b)->count >= 0 && (b)->count < 8 && MASK_COUNT(b))
 #define ALL_WRITER(b) (object(b, sizeof(Writer)) && object((b)->out, (b)->most) && WRITER(b))
-#define WRITES(b) (b)->size, (b)->bits, (b)->count, whole((b)->out)
+#define WRITES(b) (b)->size, (b)->bits, (b)->count, whole((b)->out) MASK_SKIPS(b)
 
 static void
 append_bits(Writer *b, unsigned value, int bits)
-PROMISE(needs(ALL_WRITER(b) && bits >= 0 && bits <= 32) writes(WRITES(b)) gives(WRITER(b)))
+PROMISE(needs(ALL_WRITER(b) && bits >= 0 && bits <= 32) writes(WRITES(b)) gives(WRITER(b) && MASK_ADDED(b, bits)))
 {
+#ifdef WRITER_SAYS
+	assert(bits >= 0 && bits <= 32 && !((uint64_t) value >> bits) && "clean mask word");
+	assert(b->count >= 0 && b->count < 8 && !(b->bits >> b->count) && "clean mask residue");
+	assert(b->size + (b->count + bits) / 8 <= b->most && "mask has room");
+#endif
 	b->bits |= (uint64_t) value << b->count;
 	for (b->count += bits; b->count >= 8; b->count -= 8)
-	LOOP(writes(WRITES(b)) keeps(b->count >= 0 && b->count <= 40 && b->size <= b->most) lessens(b->count))
+	LOOP(
+		writes(WRITES(b))
+		keeps(b->count >= 0 && b->count <= 40 && b->size <= b->most && MASK_COUNT(b) && MASK_SPENT(b, 0))
+		lessens(b->count)
+	)
 	{
-		/* MASK_BYTES() is enough for all of it. But that is hard to prove, and
-		 * the safety of memory relies on it. */
+		/* Keep the local memory bound even when called with a shorter buffer. */
 		if (b->size < b->most)
 			b->out[b->size++] = b->bits;
+		MASK_LOST(b)
 		b->bits >>= 8;
 	}
 }
@@ -56,7 +67,7 @@ mask_appends(Writer *b, unsigned value, int bits)
 #define WANTED (before(b->size) + ALL_BITS / 8)
 PROMISE(
 	needs(ALL_WRITER(b) && bits >= 0 && bits <= 32)
-	writes(b->size, b->count, b->bits, bytes(b->out + b->size, b->most - b->size))
+	writes(b->size, b->count, b->bits, b->skipped, bytes(b->out + b->size, b->most - b->size))
 	gives(b->size == (WANTED < b->most ? WANTED : b->most) && b->count == ALL_BITS % 8)
 	gives(COMPLETE(b->out + before(b->size), 8 * (b->size - before(b->size)), MERGED))
 	gives(b->bits == REMAIN(MERGED, ALL_BITS))
@@ -85,6 +96,7 @@ PROMISE(
 	needs(symbols >= 1 && symbols <= CODES && object(uses, sizeof(*uses) * CODES) && object(length, CODES))
 	needs(most >= 1 && most <= LONGEST)
 	writes(whole(length))
+	gives(MASK_CHOSEN(symbols))
 )
 {
 	uint32_t all = 0, sum = 0;
@@ -100,7 +112,11 @@ PROMISE(
 	/* So many of the longest codes are left. */
 	int left = 1 << most;
 	for (int i = 0; i < symbols; i++)
-	COUNTS(i, symbols, left, whole(length))
+	LOOP(
+		writes(i, left, whole(length))
+		keeps(i >= 0 && i <= symbols && MASK_CHOSEN(i))
+		lessens(symbols - i)
+	)
 	{
 		const uint64_t n = uses[i] > least ? uses[i] : least;
 		int bits = 1;
@@ -112,9 +128,17 @@ PROMISE(
 	}
 	/* Each round makes at least one code shorter, until there are no others. */
 	for (int round = 0; left > 0 && round < CODES; round++)
-	COUNTS(round, CODES, left, whole(length))
+	LOOP(
+		writes(round, left, whole(length))
+		keeps(round >= 0 && round <= CODES && MASK_CHOSEN(symbols))
+		lessens(CODES - round)
+	)
 		for (int i = 0; i < symbols; i++)
-		COUNTS(i, symbols, left, whole(length))
+		LOOP(
+			writes(i, left, whole(length))
+			keeps(i >= 0 && i <= symbols && MASK_CHOSEN(symbols))
+			lessens(symbols - i)
+		)
 			if (length[i] > 1 && 1 << ((most - length[i]) & 15) <= left) {
 				left -= 1 << ((most - length[i]) & 15);
 				length[i]--;
@@ -186,7 +210,7 @@ PROMISE(
 /* A code for one symbol, which is 0 and takes no bits */
 static void
 put_single(Writer *b)
-PROMISE(needs(ALL_WRITER(b)) writes(WRITES(b)) gives(WRITER(b)))
+PROMISE(needs(ALL_WRITER(b)) writes(WRITES(b)) gives(WRITER(b) && MASK_ADDED(b, 4)))
 {
 	append_bits(b, 1, 4);
 }
@@ -194,13 +218,22 @@ PROMISE(needs(ALL_WRITER(b)) writes(WRITES(b)) gives(WRITER(b)))
 /* Write the lengths of the codes: each of them, or a number of zeros. */
 static void
 put_lengths(Writer *b, const uint8_t *length)
-PROMISE(needs(ALL_WRITER(b) && object(length, CODES)) writes(WRITES(b)) gives(WRITER(b)))
+PROMISE(
+	needs(ALL_WRITER(b) && object(length, CODES) && MASK_SMALL(length, CODES, LONGEST) && MASK_GAP(length))
+	writes(WRITES(b))
+	gives(WRITER(b) && MASK_ADDED(b, 63 + 14 * MASK_RUNS(CODES)))
+)
 {
 	static const uint8_t order[LENGTH_CODES] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 	uint8_t symbol[CODES], extra[CODES];
 	int n = 0;
 	for (int i = 0; i < CODES;)
-	LOOP(writes(i, n, whole(symbol), whole(extra)) keeps(n >= 0 && n <= i && i <= CODES) lessens(CODES - i))
+	LOOP(
+		writes(i, n, whole(symbol), whole(extra))
+		keeps(n >= 0 && n <= i && i <= CODES && n <= MASK_RUNS(i))
+		keeps(every(k, CODES, k >= n || (symbol[k] <= LONGEST || (symbol[k] == ZEROS && extra[k] < 128))))
+		lessens(CODES - i)
+	)
 	{
 		int zeros = 0;
 		while (i + zeros < CODES && zeros < 138 && !length[i + zeros])
@@ -229,11 +262,11 @@ PROMISE(needs(ALL_WRITER(b) && object(length, CODES)) writes(WRITES(b)) gives(WR
 	append_bits(b, 0, 1);              /* not a simple code */
 	append_bits(b, last - 3, 4);
 	for (int i = 0; i <= last; i++)
-	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= last + 1 && WRITER(b)) lessens(last + 1 - i))
+	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= last + 1 && WRITER(b) && MASK_SPENT(b, 3u * i)) lessens(last + 1 - i))
 		append_bits(b, bits[order[i]], 3);
 	append_bits(b, 0, 1);              /* a length for each symbol */
 	for (int i = 0; i < n; i++)
-	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= n && WRITER(b)) lessens(n - i))
+	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= n && WRITER(b) && MASK_SPENT(b, 14u * i)) lessens(n - i))
 	{
 		const int s = symbol[i];
 		append_bits(b, code[s], bits[s] % 16);
