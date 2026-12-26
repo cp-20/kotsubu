@@ -129,6 +129,12 @@ static struct {
 } said_changes;
 #define VP8_CHANGES(p, n) (said_changes.index == (n) && every(j, 11, j >= (n) || (p)[j] == said_changes.values[j]))
 
+static void
+vp8_says_changes(void)
+{
+	said_changes.index = 0;
+}
+
 static int
 vp8_says_update(int bit)
 {
@@ -153,6 +159,20 @@ static struct {
 #define VP8_COEFFICIENTS(p, n) (said_chances.row == (n) && (!VP8_CHANCE_USED || VP8_CHANCE_ROW >= (n) || \
 	((const uint8_t *) (p))[any_chance] == said_chances.value))
 #define VP8_CHANGES_WRITES said_chances, said_changes, pointer(said_updates), pointer(said_usual)
+
+static void
+vp8_says_chances(void)
+{
+	__CPROVER_assert(said_phase == VP8_CHANCES_START, "the coefficient probabilities follow the refresh bit");
+	said_chances.row = 0;
+}
+
+static void
+vp8_says_chances_end(void)
+{
+	__CPROVER_assert(said_chances.row == 96, "all contexts have been read");
+	said_phase = VP8_SKIPS;
+}
 
 static void
 vp8_says_context(void)
@@ -182,6 +202,13 @@ anything(any_vp8_limit);
 static struct {
 	int index, simple, level, sharpness, changes[8], selected;
 } said_filter;
+
+static void
+vp8_says_smoothing(void)
+{
+	__CPROVER_assert(said_phase == VP8_FILTER, "the filter follows the segments");
+	memset(&said_filter, 0, sizeof(said_filter));
+}
 
 static int
 vp8_says_filter(int value)
@@ -222,6 +249,20 @@ anything(any_vp8_step);
 static struct {
 	int base, count, changes[5], selected;
 } said_quant;
+
+static void
+vp8_says_base(void)
+{
+	__CPROVER_assert(said_phase == VP8_QUANTIZER, "the steps follow the partitions");
+	said_quant.base = vp8_take_word(VP8_NUMBER, 7);
+	said_quant.count = 0;
+}
+
+static void
+vp8_says_step(void)
+{
+	said_quant.changes[said_quant.count++] = vp8_take_word(VP8_SIGNED, 4);
+}
 
 static void
 vp8_says_steps(void)
@@ -297,12 +338,26 @@ vp8_says_part(const uint8_t *data)
 	said_parts.count++;
 }
 
+static void
+vp8_says_parts_end(void)
+{
+	__CPROVER_assert(said_phase == VP8_PARTITIONS && said_parts.count == 8, "all partitions have a place");
+	said_phase = VP8_QUANTIZER;
+}
+
 /* The whole header. The two ignored bits and the refresh bit still have to
  * be read in their places. The skip flag and its probability come last. */
 #define VP8_LEVEL_SETTINGS(d) (VP8_LIMITS(d) && VP8_STEPS(d) && VP8_SPANS(d) && VP8_COEFFICIENTS((d)->chances, 96))
 #define VP8_SETTINGS(d) (VP8_MODE_PROBS(d) && VP8_LEVEL_SETTINGS(d))
 #define VP8_SETTINGS_WRITES VP8_HEADER_WRITES, VP8_SEGMENT_WRITES, said_filter, said_parts, said_quant, \
 	VP8_CHANGES_WRITES, said_probs.skips, said_probs.skip
+
+static void
+vp8_says_header(void)
+{
+	vp8_take_word(VP8_NUMBER, 2);
+	said_phase = VP8_SEGMENTS;
+}
 
 static void
 vp8_says_refresh(void)

@@ -467,7 +467,13 @@ vp8_says_transform(const int16_t b[16], int step, int alone)
 	said_transform.step = (uint16_t) step;
 	said_transform.alone = alone;
 }
-#define vp8_says_transformed(b) ((void) (said_transform.result = (b)[VP8_PLACE_IN]))
+
+static void
+vp8_says_transformed(const int16_t b[16])
+{
+	said_transform.result = b[VP8_PLACE_IN];
+}
+
 /* The step of any_place in both vectors of transform_block() */
 /* The prover has its own vectors. The test in ../../test/readers/vp8-levels.c uses those of the compiler. */
 #ifdef CBMC
@@ -498,10 +504,20 @@ vp8_says_second_transform(const int16_t levels[16], const uint16_t steps[2])
 	said_second.level = levels[VP8_PLACE_IN];
 	said_second.step = steps[VP8_PLACE_IN > 0];
 }
-#define vp8_says_firsts(blocks) ((void) (said_second.first = (blocks)[((unsigned) any_block - 1) & 15][0]))
+
+static void
+vp8_says_firsts(int16_t (*blocks)[16])
+{
+	said_second.first = blocks[((unsigned) any_block - 1) & 15][0];
+}
 
 /* In transform_blocks(): what is known about any_block, and its number at any_place */
-#define vp8_says_part_from(from) ((void) (said_part_from = (from)))
+static void
+vp8_says_part_from(int from)
+{
+	said_part_from = from;
+}
+
 #define VP8_IN_PART ((unsigned) any_block - said_part_from)
 #define VP8_OTHER_PART(found) (VP8_IN_PART >= 8 + 8 * SIXTEEN(found))
 #define VP8_FOUND_IN(found) (VP8_IN_PART < 16 ? (int) ((found) >> 2 * VP8_IN_PART & 3) : 0)

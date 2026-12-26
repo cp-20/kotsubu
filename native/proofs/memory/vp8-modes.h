@@ -61,6 +61,12 @@ vp8_says_next_square(void)
 }
 
 static void
+vp8_says_small_row(void)
+{
+	said_small_row = vp8_says_next_square();
+}
+
+static void
 vp8_says_square(int mode)
 {
 	const int i = said_squares.count++;
