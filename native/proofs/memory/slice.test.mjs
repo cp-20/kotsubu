@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Source, plain, separated } from "./slice.mjs";
+import { Source, places, plain, separated } from "./slice.mjs";
 
 const file = `# 1 "a.h" 1
 typedef unsigned int uint;
@@ -152,6 +152,10 @@ int f(int said_too) __CPROVER_assigns(said.n) { ${code} }`).changes("f", new Set
     for (const code of ["table[said.n] = 1;", "g(table);", "int *p = table + 1;", "table[other]++;"]) assert.equal(changed(code), "table", code);
     for (const code of ["return said.n == 1;", "return other & said.n;", "return other && said.n;", "if (said.n <= 2 && said.inner.x < 3 || said.n >= 4) return 1;", "step();", "other = table[said.n];", "q.said = 1; r->said = 2;",
         "while (other) __CPROVER_assigns(said.n) __CPROVER_loop_invariant(said.n = 1) { other--; }"]) assert.equal(changed(code), "", code);
+});
+
+test("places are variables and their members, without types and sizes", () => {
+    for (const [text, found] of [["said.n + (p)->x + *q", "said.n p.x q"], ["__CPROVER_object_upto((uint8_t *)(uint32_t)(*place), sizeof(said))", "__CPROVER_object_upto place"], ["(size_t)said", "said"]]) assert.equal([...places(text)].join(" "), found);
 });
 
 test("the variables of a header, without numbers from anything() and functions", () => {

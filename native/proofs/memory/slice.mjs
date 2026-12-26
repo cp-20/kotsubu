@@ -83,7 +83,7 @@ export function mentioned(text) {
     return names;
 }
 
-/** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x. */
+/** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x, and types like uint32_t aren't places. */
 export function places(text) {
     const names = new Set(), list = [...words(text)];
     for (let i = 0; i < list.length; i++) {
@@ -92,7 +92,7 @@ export function places(text) {
                 if (opens(list[i].word)) depth++;
                 if (closes(list[i].word) && !--depth) break;
             }
-        } else if (isName(list[i].word) && list[i - 1]?.word !== "." && !(list[i - 1]?.word === ">" && list[i - 2]?.word === "-")) {
+        } else if (isName(list[i].word) && !/_t$/.test(list[i].word) && list[i - 1]?.word !== "." && !(list[i - 1]?.word === ">" && list[i - 2]?.word === "-")) {
             // (x)->name, too
             const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
             const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
