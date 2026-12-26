@@ -62,8 +62,10 @@ def Right (t : Trusted) (job : Job) (outcome : Except Code Result) : Prop :=
   | none, .ok r => Correct t job r
   | none, .error code => job.Reason t code
 
-/-- So every valid file has a right result, if the options are allowed, all sizes are below
-    the lower limits, and the entry and the format can do it. -/
+/-- So an error keeps the promise for no valid file, if the options are allowed, all sizes are
+    below the lower limits, and the entry and the format can do it: only a right result does.
+    This is about what the promise means. It doesn't say that there is such a result, or that
+    the program finds it. -/
 theorem always {t job outcome source} (right : Right t job outcome) (fine : job.early t = none)
     (valid : job.source t = .ok source) (small : job.sure source = true) (possible : job.possible source = true) :
     ∃ r, outcome = .ok r ∧ Correct t job r := by

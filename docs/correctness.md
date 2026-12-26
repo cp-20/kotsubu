@@ -11,10 +11,10 @@ could cause trouble, and tests cover the rest.
 | Question | Answer |
 | --- | --- |
 | What is a correct result? | [Defined precisely](#a-correct-result), for lossy formats too. Tests judge results of the package by this definition. Nobody has proven for the code as a whole that it always fulfils it |
-| Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the whole common module, from the functions that JavaScript calls on. Tested for AVIF and HEIC |
+| Can a file make the code read or write outside of its data, or run forever? | [Proven to be impossible](#memory-safety) for the whole common module, from the functions that JavaScript calls on, as far as the compiler and a few models are right. Tested for AVIF and HEIC |
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
-| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for almost three quarters of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
+| Does the SIMD code compute what the formats prescribe? | [Proven for all samples](#arithmetic) for about 70% of it, on the compiled code, and tested for the rest. [A list](simd.md) has every function |
 | Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -55,9 +55,10 @@ times, and the color profile. For its pixels:
   only say how far a pixel may be off. It leaves no more freedom than the
   rounding of a level needs.
 
-Lean proves that this holds together: a valid file always has a right result up
-to the documented sizes, every description has possible values, and the limits
-for levels imply a limit for the pixels.
+Lean proves some consequences, which show that the definition means what it
+should. For a valid file up to the documented sizes, an error doesn't fulfil the
+contract. And the limits for the levels of lossy formats imply a limit for the
+samples that they stand for. This says nothing yet about our code.
 [Examples](../native/proofs/Spec/Examples.lean) show wrong results that the
 definition refuses.
 
@@ -86,9 +87,8 @@ The common module can have 64 MiB of memory. These 67,108,864 bytes are for the
 data of the program, its stack, and every block that the code gets from malloc,
 with a copy of the file and the result. If a conversion can't have a block that
 it needs, it ends with `LIMIT_EXCEEDED`. A proof in three steps says that this
-never happens for sources up to the first column of
-[the table](api.md#resource-bounds), whatever the size and the format of the
-result:
+never happens for sources up to the first column of [the
+table](api.md#resource-bounds), whatever the size and the format of the result:
 
 1. **The allocator.** [Allocator.lean](../native/proofs/Allocator.lean) has
    malloc, free and realloc as a program. In any order of calls, the heap only
@@ -134,11 +134,12 @@ The decoders and encoders work on up to 16 samples at once. They use
 approximations and change the order of steps where that is faster.
 [formulas.mjs](../native/test/formulas.mjs) has the plain formulas from the PNG
 specification, libjpeg, RFC 6386 and the definition of an average.
-[prove.mjs](../native/test/prove.mjs) executes the compiled functions with unknown
-samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that every
-result equals its formula, whatever the samples are. Where a definition has real
-numbers, [reals.mjs](../native/test/reals.mjs) proves how far away from them a
-result can be.
+[prove.mjs](../native/test/prove.mjs) executes the compiled functions with
+unknown samples, and the solver [z3](https://github.com/Z3Prover/z3) shows that
+every result equals its formula, or is as close to it as the formula says,
+whatever the samples are. Where a definition has real numbers,
+[reals.mjs](../native/test/reals.mjs) proves how far away from them a result can
+be.
 
 | Format | What is proven |
 | --- | --- |
@@ -150,17 +151,19 @@ result can be.
 | Resizing | Averages of areas and of 2 × 2 pixels, and sums with the weights of any kernel. The sums of small blocks of pixels, with which a large reduction starts, are exact, except that products with alpha are rounded once for each row of a block. Tests check the first and the last block, which can have fewer pixels. With transparency, the mean color of what is visible. Results are at most 0.501 away from the exact number, except averages of many rows, which round the weight or the product of each row. With 509 rows for 8 new ones, they are up to 1.85 away |
 
 These runs have a few pixels each, since more of them only repeat the same
-steps. A proof has to go each way at each branch, and it has to account for
-every byte that the code reads or writes. The functions are compiled with the
-options of the package, but in modules of their own. The tables with the weights
-of the resizers come from floating point numbers, so [a
+steps. The proofs of a function together have to go each way at each branch, and
+they have to account for every byte that the code reads or writes. Exceptions
+are in [never.mjs](../native/test/never.mjs): ways to which nothing leads, and
+code that only prepares numbers and is tested with whole pictures. The functions
+are compiled with the options of the package, but in modules of their own. The
+tables with the weights of the resizers come from floating point numbers, so [a
 test](../native/test/weights.c) compares them with the kernels.
 
 The results of a few instructions depend on the processor for some operands.
 [simd.h](../native/simd.h) has all uses of them. The proofs allow any result for
 such an operand, and tests stop at it. [A check](../native/test/relaxed.mjs)
 looks through the finished module for other uses. So the same version of the
-package makes the same file on every computer.
+package should make the same file on every computer.
 
 A mistake in the tool could hide one in the code. So there are checks for it:
 
@@ -168,8 +171,8 @@ A mistake in the tool could hide one in the code. So there are checks for it:
 - [One test](../native/test/instructions.mjs) compares its idea of each
   instruction with plain definitions, and [another one](../native/test/terms.mjs)
   does that for each way to simplify a term.
-- [V8 repeats the runs](../native/test/replay.mjs) with random samples, and
-  every byte has to be the same.
+- [V8 repeats the runs](../native/test/replay.mjs) with random samples, and has
+  to leave the same bytes in memory, except for the stack.
 
 Parts of the loops that read the codes of PNG and JPEG files are in assembly.
 The sanitizers and the proofs about memory only see the C code next to it, and
@@ -183,7 +186,7 @@ which ones are only tested, and how. It has to be complete.
 A C function that isn't tiny has a `PROMISE` in the source: which arguments it
 accepts, what it writes to, and what is true afterwards. The model checker
 [CBMC](https://github.com/diffblue/cbmc) proves for all such arguments, so for
-files of any content, that
+files of any content, if the promises say what they should, that
 
 - every read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
@@ -216,10 +219,11 @@ not about the compiled module.
 ## Time
 
 The proofs limit each loop, and a test limits the work of a whole conversion, as
-explained below the table. The times are only measurements. [worst.mjs](../native/test/readers/worst.mjs) makes
-files that take as long as possible, one kind for each idea that we had. The time
-of those that aren't refused grows at most as fast as their bytes and pixels
-together. All numbers are CPU time on one core of a server. A Worker can be slower.
+explained below the table. The times are only measurements.
+[worst.mjs](../native/test/readers/worst.mjs) makes files that take as long as
+possible, one kind for each idea that we had. The time of those that aren't
+refused grows at most as fast as their bytes and pixels together. All numbers
+are CPU time on one core of a server. A Worker can be slower.
 
 | Source | Usual, for each pixel | Worst, for each pixel | Worst, for each byte | Largest file that we tried |
 | --- | --- | --- | --- | --- |
@@ -231,44 +235,50 @@ together. All numbers are CPU time on one core of a server. A Worker can be slow
 | TIFF | 13 ns | 170 ns, tiles of 16 × 16 pixels with JPEG data | 40 ns, strips that share data | 0.3 s |
 | BMP | | 15 ns | 8 ns | 0.06 s |
 
-Reading a file always takes a little time for its start and for each strip or tile, which
-matters for tiny ones. Some files can take longer than those that we tried: a JPEG file
-with three components in full size has three times as many scans, a WebP file can have 1000
-frames, and a TIFF file can have 65,536 tiles, which need up to 0.05 ms each for their tables.
+Reading a file always takes a little time for its start and for each strip or
+tile, which matters for tiny ones. Some files can take longer than those that we
+tried: a JPEG file with three components in full size has three times as many
+scans, a WebP file can have 1000 frames, and a TIFF file can have 65,536 tiles,
+which need up to 0.05 ms each for their tables.
 
-For each loop it is proven how many rounds one run of it can take at most. That the whole
-conversion takes a time in proportion to its size is not proven, but tested with 30 files
-that were made to be slow, and 29,000 conversions of other ones. A proof would need more:
-loops inside each other don't all reach their maximum together, so the product of their
+For each loop it is proven that it ends: the code names a number that gets
+smaller in each round and never falls below 0. For most loops this is the number
+of rounds that are left. That the whole conversion takes a time in proportion to
+its size is not proven, but tested with 30 kinds of files that were made to be
+slow, and with thousands of other ones. A proof would need more: loops inside
+each other don't all reach their maximum together, so the product of their
 bounds allows far more than any file can cause.
 
-[This test](../native/test/passes.mjs) counts the rounds of each loop in a version of the
-module that is made for that, so it doesn't depend on the computer. It also converts files
-of all kinds. [A table](../native/test/passes.txt) has a bound for each loop, which is
-linear in the bytes of the file and in the pixels of the source and of the result. The test
-fails if a loop has more rounds in a whole conversion, or if it never runs and nobody has
-said why. Copying 16 bytes counts like a round. Loops with a fixed number of rounds don't
-count.
+[This test](../native/test/passes.mjs) counts the rounds of each loop in a
+version of the module that is made for that, so it doesn't depend on the
+computer. It also converts files of all kinds. [A
+table](../native/test/passes.txt) has a bound for each loop, which is linear in
+the bytes of the file and in the pixels of the source and of the result. The
+test fails if a loop has more rounds in a whole conversion, or if it never runs
+and nobody has said why. Copying 16 bytes counts like a round. Loops with a
+fixed number of rounds don't count.
 
-Writing depends less on the content. Noise is the worst that we found: 75 ns for each
-pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for JPEG at Q100.
-Usual pictures take 8 to 17 ns.
+Writing depends less on the content. Noise is the worst that we found: 75 ns for
+each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for
+JPEG at Q100. Usual pictures take 8 to 17 ns.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
-refused after a few seconds. [svg-prices.mjs](../test/svg-prices.mjs) has about 200 things
-that a file can use again and again, and measures how long each one takes until then: the
-slowest took 12 seconds on a busy server. [Tests](../test/svg-limits.test.mjs) do that for some
-of them with the released module, and also nest elements of all kinds as deep as possible:
-at least a third of the stack is still free then.
+refused after a few seconds. [svg-prices.mjs](../test/svg-prices.mjs) has about
+200 things that a file can use again and again, and measures how long each one
+takes until then: the slowest took 12 seconds on a busy server.
+[Tests](../test/svg-limits.test.mjs) do that for some of them with the released
+module, and also nest elements of all kinds as deep as possible: at least a
+third of the stack is still free then.
 
 ## Codes
 
 **GIF.** Each LZW code stands for a string of color indices, and the table of
-strings grows while a decoder reads. For all data, all code sizes and up to
-67,108,864 pixels: if [the definition](../native/proofs/Spec/Lzw.lean) gives
-indices, [our reader](../native/gif-lzw.h) writes the same ones. If the
-definition finds that the data is damaged, the reader ends with fewer pixels.
+strings grows while a decoder reads. For all data, all code sizes from 1 to 8
+bits and up to 67,108,864 pixels: if [the
+definition](../native/proofs/Spec/Lzw.lean) gives indices, [our
+reader](../native/gif-lzw.h) writes the same ones. If the definition finds that
+the data is damaged, the reader ends with fewer pixels.
 
 There are two proofs with a small program between them, which reads one code
 after the other. Its table doesn't have strings but their places in the output,
@@ -291,8 +301,8 @@ right places.
 ## Tests
 
 Except for the codes of GIF files, no proof says that the parsers and the
-entropy coders understand a file in the right way, and nothing here proves the libraries for AVIF and HEIC, the
-compilers and V8. These tests cover them:
+entropy coders understand a file in the right way, and nothing here proves the
+libraries for AVIF and HEIC, the compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other

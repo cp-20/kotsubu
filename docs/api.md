@@ -113,9 +113,9 @@ The original also comes back if it is [too large to
 convert](#resource-bounds), or if the requested format cannot hold its
 animation. A GIF encoder may stop early once the remaining frame headers
 alone make a smaller output impossible. So a returned original need not have
-been fully decoded. Other unsupported files raise errors, and so do damaged ones that
-cannot be read. But such a file also comes back if Kotsubu first sees that it is too large, or that it looks like an
-animation.
+been fully decoded. Other unsupported files raise errors, and so do damaged ones
+that cannot be read. But such a file also comes back if Kotsubu first sees that it
+is too large, or that it looks like an animation.
 
 ## metadata(input, bounds?)
 
@@ -305,6 +305,12 @@ Network and stream failures can throw the original transport error.
 
 A decoder may reject a variant before it can diagnose a specific resource
 limit. Do not retry unknown input indefinitely.
+
+If a file is damaged, you get an error or a picture that can look wrong. Nothing
+of another picture is ever in it. Kotsubu does not look for damage that it can
+read past, such as a wrong checksum in a PNG file, because this would make all
+other files slower. If files can break on their way to you, compare a checksum
+of the whole file first.
 
 ## Execution model
 
