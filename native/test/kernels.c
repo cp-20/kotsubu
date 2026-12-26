@@ -538,15 +538,20 @@ lossy_averages(const int16_t *in, int16_t *out)
 /* The numbers for the four kinds of blocks: brightness, the same when the
  * averages are elsewhere, those averages, and colors */
 PROVE void
-lossy_steps(Vp8 *v, int step, Matrix *out)
+lossy_steps(Vp8 *v, int step, vec (*out)[8])
 {
 	vp8_tuning(&v->tuning, 0);
 	v->tuning.step = step;
 	set_quantizers(v);
-	out[0] = v->settings.small;
-	out[1] = v->settings.large;
-	out[2] = v->settings.second;
-	out[3] = v->settings.chroma;
+	const Settings *const s = &v->settings;
+	/* Only what makes levels. The numbers behind that are for estimates, which choose modes. */
+	_Static_assert(offsetof(Matrix, limit) == sizeof(*out), "those for levels come first");
+	for (int k = 0; k < 8; k++) {
+		out[0][k] = ((const vec *) &s->small)[k];
+		out[1][k] = ((const vec *) &s->large)[k];
+		out[2][k] = ((const vec *) &s->second)[k];
+		out[3][k] = ((const vec *) &s->chroma)[k];
+	}
 }
 
 /* The symbols of a block. Returns whether it has any levels, and how many symbols there are. */
@@ -582,7 +587,9 @@ lossy_quantize(vec *c, const Matrix *m, int brightness)
 PROVE unsigned
 lossy_submode(const uint8_t *edge, const uint8_t *source, const int32_t *score, vec *predictions)
 {
-	return best_submode(wasm_v128_load(edge), wasm_v128_load(source), score, predictions);
+	vec scores[3];
+	score_submodes(wasm_v128_load(edge), wasm_v128_load(source), score, predictions, scores);
+	return least_score(scores);
 }
 
 /* The errors of the modes for whole macroblocks, whose source has 16 bits. The

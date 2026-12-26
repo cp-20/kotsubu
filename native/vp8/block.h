@@ -35,6 +35,10 @@ forward(vec d0, vec d1, vec out[2])
 typedef struct {
 	vec step[2], inverse[2], dead[2];
 	vec least[2];                /* coefficients of brightness have no level up to these */
+	/* For estimates: a coefficient up to this limit costs its square, and a stronger one the bits of its level.
+	 * These are an eighth of the price of a usual level, and what each unit of the coefficient adds to it, in
+	 * all lanes. */
+	vec limit[2], price, slope;
 } Matrix;
 
 static const uint8_t scans[2][16] = { { ZIGZAG_ROWS }, { ZIGZAG_PAIRED } };
