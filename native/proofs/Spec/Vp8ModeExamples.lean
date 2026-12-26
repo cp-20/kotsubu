@@ -7,29 +7,7 @@ read of the definition fails the example as well. -/
 
 namespace Kotsubu.Spec.Vp8.Places.Examples
 
-/- ---- The tables of the C reader ---- -/
-
-private def braces (xs : Array String) : String :=
-  "{" ++ String.intercalate "," xs.toList ++ "}"
-
-private def numbers (xs : Array Nat) := braces (xs.map toString)
-
-private def coefficients (p : CoeffProbs) :=
-  braces (p.map fun kind => braces (kind.map fun band => braces (band.map numbers)))
-
--- Compare the dimensions and the nested lists, including both permutations
--- of the mode numbers. The last comma of an initializer is optional.
-private def inTables (name values : String) : Bool :=
-  let source := include_str "../../vp8/tables.h"
-  let compact := String.ofList (source.toList.filter fun c => !c.isWhitespace)
-  (compact.replace ",}" "}").contains (name ++ "=" ++ values ++ ";")
-
-#guard inTables "vp8_dc_steps[128]" (numbers meanSteps)
-#guard inTables "vp8_ac_steps[128]" (numbers waveSteps)
-#guard inTables "vp8_token_probs[4][8][3][11]" (coefficients defaultCoeffProbs)
-#guard inTables "vp8_update_probs[4][8][3][11]" (coefficients coeffUpdateProbs)
-#guard inTables "vp8_mode_probs[16][16][9]" (braces ((Array.range 10).map fun a =>
-  braces ((Array.range 10).map fun l => numbers (modeProbs a l))))
+-- test/readers/vp8-modes.mjs compares the compiled tables with the ones here.
 
 /- ---- The two paths for small squares ---- -/
 
