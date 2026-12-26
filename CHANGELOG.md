@@ -66,6 +66,9 @@
   become exactly half as wide 7 to 10 %.
 - Screenshots as PNG and lossless WebP: reducing them takes less time, with the
   same results. Most of their rows repeat the one above, at least in large parts.
+- Animations and very large pictures that need more than 16 MiB take 6 to 10 ms
+  less, except for the first one. Kotsubu now keeps up to 32 MiB for the next
+  picture. A small picture after them takes up to 2 ms less.
 
 ### Fixed
 

@@ -9,7 +9,16 @@ import rasterFactory from "../dist/wasm/raster.mjs";
 import { animated, apng, png, tiff } from "./inputs.mjs";
 
 const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
-const fresh = () => createAPI({ core: () => instantiate(rasterFactory, module) }).convert;
+// `loads` counts the instances. Don't keep the old ones: a large one has many megabytes.
+function fresh() {
+    const { convert } = createAPI({ core: async () => {
+        convert.loads++;
+        return convert.instance = await instantiate(rasterFactory, module);
+    } });
+    return Object.assign(convert, { loads: 0 });
+}
+const run = (convert, file, options) => convert(file, options).then(({ data }) => Buffer.from(data), ({ code }) => code);
+const settings = [{ format: "png" }, { format: "png", width: 75 }, { quality: 80 }, { width: 31, quality: 60 }, { format: "baseline-jpeg", width: 100 }];
 
 // The same numbers in each run
 let state = 1;
@@ -94,8 +103,6 @@ function damaged(file) {
 test("damaged files show nothing of other pictures", async t => {
     const both = [fresh(), fresh()], own = await filesOf(1, both[0]), names = Object.keys(own);
     const others = await Promise.all([await filesOf(2, both[0]), await filesOf(3, both[1])]);
-    const settings = [{ format: "png" }, { format: "png", width: 75 }, { quality: 80 }, { width: 31, quality: 60 }, { format: "baseline-jpeg", width: 100 }];
-    const run = (convert, file, options) => convert(file, options).then(({ data }) => Buffer.from(data), ({ code }) => code);
     assert(own["WebP photo"].includes("VP8 ") && own["WebP drawing"].includes("VP8L"));
     for (const name of names) {
         let shown = 0, i = 0;
@@ -110,5 +117,33 @@ test("damaged files show nothing of other pictures", async t => {
         }
         t.diagnostic(`${name}: ${shown} of ${i} damaged files gave a picture`);
         assert(shown >= 8, `${name}: nearly all damaged files are refused, so this says nothing`);
+    }
+});
+
+// The instance keeps up to 32 MiB. Most of that comes from the large picture, and a small one doesn't write to it.
+test("damaged files show nothing of a large picture before them", async t => {
+    const both = [fresh(), fresh()], own = await filesOf(1, fresh()), large = [1, 2].map(() => {
+        const noise = Buffer.alloc(4 * 1000 * 1000);
+        for (let i = 0; i < noise.length; i += 4) noise.writeUInt32LE(random(2 ** 31 - 1), i);
+        return apng(1000, 1000, [noise], [[0, 1]], 0);
+    });
+    const before = async () => {
+        for (const [k, convert] of both.entries()) {
+            assert(Buffer.isBuffer(await run(convert, large[k], { quality: 100 })));
+            assert(convert.instance.HEAPU8.length > 20 * 2 ** 20, "The picture isn't large.");
+        }
+    };
+    for (const [name, file] of Object.entries(own)) {
+        let shown = 0, i = 0;
+        for (; shown < 3 && i < 200; i++) {
+            const copy = damaged(file), options = settings[random(settings.length)];
+            await before();
+            const results = await Promise.all(both.map(convert => run(convert, copy, options)));
+            for (const { loads } of both) assert.equal(loads, 1, "The instance of the large picture was dropped, so this says nothing.");
+            assert.deepEqual(results[0], results[1], `${name}, file ${i} with ${JSON.stringify(options)}`);
+            shown += Buffer.isBuffer(results[0]);
+        }
+        t.diagnostic(`${name}: ${shown} of ${i} damaged files gave a picture`);
+        assert(shown, `${name}: all damaged files are refused, so this says nothing`);
     }
 });

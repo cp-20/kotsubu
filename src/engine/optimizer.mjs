@@ -27,8 +27,6 @@ export function createOptimizer(m) {
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
         if (output.kind === "rgba") {
-            // The encoder can need a lot of memory, and this module had enough.
-            m.trim("core");
             const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p.quality));
             output = { ...encoded, vector: output.vector, safe: output.safe };
         }

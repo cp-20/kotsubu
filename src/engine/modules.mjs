@@ -11,8 +11,14 @@ export function instantiate(create, wasm) {
 }
 
 // Keep the common module warm, and let go of a large memory after use. Wasm
-// linear memory never shrinks while its instance is live.
-const limits = { core: 16 << 20 };
+// linear memory never shrinks while its instance is live. A new instance costs
+// more than what it needs itself: 20 MiB of new pages take 9 ms.
+const limits = { core: 32 << 20 };
+
+// The modules for AVIF and HEIC can take 64 MiB and 48 MiB while they work, and
+// an isolate has 128 MB for everything. So less of the common module stays
+// next to them.
+const besides = 16 << 20;
 
 // A stream without new data for this many milliseconds. Its request may
 // have ended without closing it, like when a client disconnects.
@@ -34,12 +40,12 @@ export function modules(factories) {
     function exhausted(instance) {
         return !!instance._exhausted();
     }
-    function small(name, instance) {
-        return instance.HEAPU8.byteLength <= (limits[name] ?? 0) && !exhausted(instance);
+    function small(name, instance, most = limits[name] ?? 0) {
+        return instance.HEAPU8.byteLength <= most && !exhausted(instance);
     }
     // Keep an instance unless its memory has become large.
-    function trim(name) {
-        if (active[name] && !small(name, active[name])) delete active[name];
+    function trim(name, most) {
+        if (active[name] && !small(name, active[name], most)) delete active[name];
     }
     function run(work) {
         running = true;
@@ -65,6 +71,8 @@ export function modules(factories) {
                     }
                     found[name] = active[name];
                 }
+                // This can take the instance that was just found. Then get another one.
+                if (names.some(name => name !== "core")) trim("core", besides);
             } while (running || names.some(name => !found[name] || active[name] !== found[name]));
             try {
                 return run(() => work(found));
@@ -86,10 +94,9 @@ export function modules(factories) {
             core.HEAPU8.fill(0, start, start + size);
             core._free(start);
         }),
-        trim,
         done() {
             if (running) reset();
-            Object.keys(active).forEach(trim);
+            for (const name in active) trim(name);
         },
 
         // A stream takes an instance of the common module out of the pool, so
