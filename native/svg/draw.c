@@ -805,7 +805,7 @@ PROMISE(needs(SOURCE(s)) writes(s->contexts))
 		s->contexts = 0;
 		for (size_t i = 0; i + n <= d->length && !s->contexts; i++)
 		COUNTS(i, d->length, s->contexts)
-			s->contexts = d->text[i] == name[0] && !memcmp(d->text + i, name, n);
+			s->contexts = (d->text[i] | 32) == name[0] && same_letters(d->text + i, name, n);
 	}
 	return s->contexts;
 }

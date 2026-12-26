@@ -1024,6 +1024,9 @@ static const struct {
 	{ "<style>[class=' '] { fill:red }</style><rect " EVERY " class=' '/>", 9, 9, 0xffff0000, 0 },
 	{ "<style>[class^='a'] { fill:red }</style><rect " EVERY " class=' ab'/>", 9, 9, 0xff000000, 0 },
 	{ "<style>.ab { fill:red }</style><rect " EVERY " class=' ab '/>", 9, 9, 0xffff0000, 0 },
+	/* The CSS names ignore case. The class, id, element and attribute names do not. */
+	{ "<style>.Logo{FiLl:ReD}.logo,#mark,RECT,[ID]{fill:blue!important}</style>"
+		"<rect class='Logo' id='Mark' " EVERY "/>", 9, 9, 0xffff0000, 0 },
 	{ "<style>rect { fill: blue !important }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	{ "<style>rect { fill: rgb(0, 0, 255) !IMPORTANT }</style><rect " EVERY " style='fill: red'/>", 9, 9, 0xff0000ff, 0 },
 	/* Filters. A color can stand in front of the lengths of a shadow.
@@ -1040,6 +1043,9 @@ static const struct {
 	{ FILTER("<feConvolveMatrix order='3' targetX='0' kernelMatrix='1 0 0 0 0 0 0 0 0'/>") "<rect x='10' y='10' width='10' height='10' fill='red' filter='url(#a)'/>", 18, 9, 0, 0 },
 	/* The sum of these numbers is 0, so the divisor is 1. */
 	{ FILTER("<feConvolveMatrix order='3 1' kernelMatrix='.1 .2 -.3' preserveAlpha='true'/>") "<rect " EVERY " fill='white' filter='url(#a)'/>", 9, 9, 0xff000000, 1 },
+	/* A filter result named sourcealpha is distinct from SourceAlpha. */
+	{ FILTER("<feFlood flood-color='red' result='sourcealpha'/><feFlood flood-color='blue'/><feOffset in='sourcealpha'/>")
+		"<rect " EVERY " filter='URL(#a)'/>", 9, 9, 0xffff0000, 0 },
 	{ "<filter id='b' filterUnits='userSpaceOnUse' x='10' y='0' width='9' height='40'><feFlood flood-color='red'/></filter><filter id='a' href='#b'/>"
 		"<rect " EVERY " filter='url(#a)'/>", 15, 9, 0xffff0000, 0 },
 	{ "<filter id='b' filterUnits='userSpaceOnUse' x='10' y='0' width='9' height='40'><feFlood flood-color='red'/></filter><filter id='a' href='#b'/>"
@@ -1079,6 +1085,12 @@ static const char *const same[][2] = {
 		"<rect " EVERY " fill='red'/>" },
 	{ "<linearGradient id='Ab'><stop stop-color='red'/></linearGradient><rect " EVERY " fill='Url(#ab) blue'/>",
 		"<rect " EVERY " fill='blue'/>" },
+	{ "<linearGradient id='a'><stop stop-color='red'/></linearGradient><defs><rect id='b' " EVERY " fill='CONTEXT-FILL'/></defs>"
+		"<use href='#b' fill='url(#a)'/>", "<rect " EVERY " fill='red'/>" },
+	{ "<linearGradient id='a'><stop stop-color='red'/></linearGradient><defs><rect id='b' " EVERY " style='fill:cOnTeXt-StRoKe' stroke='none'/></defs>"
+		"<use href='#b' stroke='url(#a)'/>", "<rect " EVERY " fill='red'/>" },
+	{ "<style>.Face{FiLl:CoNTeXt-FiLL}</style><linearGradient id='Grad'><stop stop-color='red'/></linearGradient>"
+		"<defs><rect class='Face' id='Mark' " EVERY "/></defs><use href='#Mark' fill='URL(#Grad)'/>", "<rect " EVERY " fill='red'/>" },
 	{ "<rect width='25PX' height='10pX'/>", "<rect width='25' height='10'/>" },
 	{ "<rect font-size='10' width='2EM' height='3eX'/>", "<rect width='20' height='15'/>" },
 	{ "<rect " EVERY " fill='red' filter='OPACITY(0)'/>", "<g/>" },
