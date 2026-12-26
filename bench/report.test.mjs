@@ -6,12 +6,26 @@ import { Window } from "happy-dom";
 import { overview } from "./overview.mjs";
 import { groups, pictures } from "./pictures.mjs";
 import { fit, median, prepare, quantile, render, sentences } from "./report.mjs";
-import { scope, settings } from "./settings.mjs";
+import { mainResults, scope, settings } from "./settings.mjs";
 import { stageOf } from "./stages.mjs";
 import { swarm, ticks } from "./swarm.mjs";
 
 const json = name => existsSync(new URL(name, import.meta.url)) ? JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8")) : undefined;
 const run = json("results/reference.json"), data = prepare(run, json("results/cloud.json"), json("results/stages.json"));
+
+test("smoke needs one successful Kotsubu conversion of each selected picture", () => {
+    const id = "photos/000", setting = settings[0].id, ours = { id, setting, engine: "kotsubu" };
+    const other = { id, setting, engine: "other", error: "UNSUPPORTED_FORMAT" };
+    const rows = [ours, other], measured = { rows, engines: { kotsubu: {}, other: {} } };
+    assert.deepEqual(mainResults(measured, id, true), rows);
+    ours.error = "LIMIT_EXCEEDED";
+    assert.throws(() => mainResults(measured, id, true), /photos\/000: LIMIT_EXCEEDED/);
+    assert.deepEqual(mainResults(measured, id, false), rows);
+    rows.pop();
+    assert.throws(() => mainResults(measured, id, false), /Missing or repeated/);
+    rows.push(other, other);
+    assert.throws(() => mainResults(measured, id, false), /Missing or repeated/);
+});
 
 test("a partial benchmark starts at the first picture of each group", () => {
     assert.deepEqual(scope(["--smoke"]).chosen, groups.map(g => pictures.find(p => p.group === g.id)));
