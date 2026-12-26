@@ -1,6 +1,6 @@
 // Would the proofs notice a wrong reader, or a wrong program that follows it? Each mistake here is planted in a copy of the
 // sources. In a reader, prove.mjs has to refuse this function because a promise isn't kept. In the program that says what is
-// right (vp8.h), Lean has to refuse that it is the one of the definition.
+// right (vp8.h, vp8-modes.h and vp8-header.h), Lean has to refuse that it is the one of the definition.
 //     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [WORDS...]
 // --lean takes the mistakes in the program, and WORDS only those with any of these words in their description.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -35,7 +35,7 @@ const levels = "vp8/levels.c", inReader = [
     ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!next_macroblock(d, &b, x))", "		if (x < d->across - 1 && !next_macroblock(d, &b, x))"],
 ];
 // The same with the module of Lean that has to refuse it
-const program = "proofs/memory/vp8.h", inProgram = [
+const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", inProgram = [
     ["two places have each other's probabilities", program, "Spec.Vp8Same", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5,", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 5, 4,"],
     ["a level of 2 counts like 1 for the next one", program, "Spec.Vp8Same", "said_size.least > 1 ? 2 : 1", "said_size.least > 2 ? 2 : 1"],
     ["a block can end behind a zero", program, "Spec.Vp8Same", "said.status = context ? VP8_COMPLETE : VP8_WRONG;", "said.status = VP8_COMPLETE;"],
@@ -46,6 +46,20 @@ const program = "proofs/memory/vp8.h", inProgram = [
     ["the last block of first levels is forgotten", program, "Spec.Vp8SameRows", "((large) ? (full) : ((before) & 1) | ((full) & ~1ull))", "(full)"],
     ["the levels above are those of the column before", program, "Spec.Vp8SameRows", "	if (x == any_column)\n		said_rows.above", "	if (x == any_column + 1)\n		said_rows.above"],
     ["the contexts ignore the left side", program, "Spec.Vp8SameRows", "	said_rows.outside = above + left;", "	said_rows.outside = above;"],
+    ["the fourth bool of a small mode is the wrong way around", modes, "Spec.Vp8SameSmall", ".question = one ? 6 : 4", ".question = one ? 4 : 6"],
+    ["the modes above and on the left are exchanged", modes, "Spec.Vp8SameModes", "[vp8_square_above()][vp8_square_left()]", "[vp8_square_left()][vp8_square_above()]"],
+    ["a large mode has the wrong next bool", modes, "Spec.Vp8SameModes", "one ? VP8_H_OR_TM : VP8_DC_OR_V", "one ? VP8_DC_OR_V : VP8_H_OR_TM"],
+    ["the modes below a macroblock are those on its right", modes, "Spec.Vp8SameModeRows", "VP8_COPY_EDGE(said_row.top, said_squares.up)", "VP8_COPY_EDGE(said_row.top, said_squares.side)"],
+    ["a macroblock begins with the modes of the one before", modes, "Spec.Vp8SameModeRows", "	said_squares.count = 0;\n", "	said_squares.count = 1;\n"],
+    ["a map without a number has the probability 0", header, "Spec.Vp8SameSegments", "said_probs.segment[2] = 255;", "said_probs.segment[2] = 0;"],
+    ["the levels of segments have 7 bits", header, "Spec.Vp8SameSegments", "q == SEG_LEVEL ? 6 :", "q == SEG_LEVEL ? 7 :"],
+    ["the level of a segment is always added to that of the picture", header, "Spec.Vp8SameSettings", "said_segments.level[VP8_FILTER_INDEX / 2] + (said_segments.absolute ? 0 : level)", "said_segments.level[VP8_FILTER_INDEX / 2] + level"],
+    ["an edge is rough from 16", header, "Spec.Vp8SameSettings", "(level) >= 15 ? 2", "(level) >= 16 ? 2"],
+    ["the mean color has steps up to 127", header, "Spec.Vp8SameSettings", "said_quant.changes[3], 117)", "said_quant.changes[3], 127)"],
+    ["the usual probabilities are those of the next context", header, "Spec.Vp8SameChances", "said_chances.row / 3 % 8][said_chances.row % 3]", "said_chances.row / 3 % 8][(said_chances.row + 1) % 3]"],
+    ["the size of a partition begins with its highest byte", header, "Spec.Vp8SameHeader", "data[at] + 256 * data[at + 1] + 65536 * data[at + 2]", "data[at + 2] + 256 * data[at + 1] + 65536 * data[at]"],
+    ["the last partition can be empty", header, "Spec.Vp8SameHeader", "if (i == said_parts.last && !n)", "if (i == said_parts.last + 1 && !n)"],
+    ["a hidden frame is accepted", header, "Spec.Vp8SameHeader", "((p)[0] & 25) != 16", "((p)[0] & 9) != 0"],
 ];
 const mistakes = (lean ? inProgram : inReader).filter(([what]) => !words.length || words.some(w => what.includes(w)));
 
