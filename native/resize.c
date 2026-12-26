@@ -986,15 +986,12 @@ PROMISE(
 
 /* Reduce the columns. The results have 6 more bits than colors, or a quarter
  * of the products with alpha. */
-STEP void
-lanczos_columns(const Filter *f, const int16_t *wide, int16_t *out)
-PROMISE(
-	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && object(wide, BLOCK_ROW(f)) && object(out, 8 * PADDED(f->out_w)))
-	writes(whole(out))
-)
+INLINE void
+lanczos_pairs(const Filter *f, const int16_t *wide, int16_t *out, int pairs, int from, int n)
 {
-	const Pair *const table = f->columns, *at = table;
-	const int n = f->out_w, pairs = f->column_pairs, shift = f->alpha ? 16 : f->block.bits ? 15 : 8;
+	const Pair *at = f->columns + pairs * from;
+	const int shift = f->alpha ? 16 : f->block.bits ? 15 : 8;
+	out += 4 * from;
 	const uint32_t size = BLOCK_ROW(f);
 	const vec start = wasm_i32x4_splat((f->alpha ? 32768 * f->block.one : 0) + (1 << (shift - 1)));
 	(void) product(PADDED(n), pairs);
@@ -1015,6 +1012,32 @@ PROMISE(
 		const vec b = column_of_pairs(wide, size, &at, pairs, start);
 		wasm_v128_store(out, wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(a, shift), wasm_i32x4_shr(b, shift)));
 	}
+}
+
+/* The usual kernels are short enough to unroll. Both ends of a span
+ * fall between pairs of output pixels, except at the right edge. */
+STEP void
+lanczos_span(const Filter *f, const int16_t *wide, int16_t *out, int from, int end)
+PROMISE(
+	needs(LANCZOS_FILTER(f) && FILTER_COLUMNS(f) && object(wide, BLOCK_ROW(f)) && object(out, 8 * PADDED(f->out_w)))
+	needs(from >= 0 && from % 2 == 0 && from < end && end <= f->out_w)
+	writes(whole(out))
+)
+{
+	const int n = end - from;
+	switch (f->column_pairs) {
+#define PAIRS(count) case count: lanczos_pairs(f, wide, out, count, from, n); break
+	PAIRS(4); PAIRS(5); PAIRS(6); PAIRS(7); PAIRS(8);
+	PAIRS(9); PAIRS(10); PAIRS(11); PAIRS(12); PAIRS(13);
+#undef PAIRS
+	default: lanczos_pairs(f, wide, out, f->column_pairs, from, n);
+	}
+}
+
+INLINE void
+lanczos_columns(const Filter *f, const int16_t *wide, int16_t *out)
+{
+	lanczos_span(f, wide, out, 0, f->out_w);
 }
 
 /* Make a new row from the first of these rows on, with these weights. */
@@ -1325,6 +1348,16 @@ PROMISE(
 	f->fed = all;
 }
 
+INLINE int
+same_sixteen(const uint8_t *p, const uint8_t *q)
+{
+	const vec a = wasm_v128_xor(wasm_v128_load(p), wasm_v128_load(q));
+	const vec b = wasm_v128_xor(wasm_v128_load(p + 16), wasm_v128_load(q + 16));
+	const vec c = wasm_v128_xor(wasm_v128_load(p + 32), wasm_v128_load(q + 32));
+	const vec d = wasm_v128_xor(wasm_v128_load(p + 48), wasm_v128_load(q + 48));
+	return !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)));
+}
+
 /* Is a row the same as the next one, `step` bytes behind it? Photos differ in the first pixels.
  * Proof: any-loads */
 static int
@@ -1335,19 +1368,13 @@ PROMISE(
 )
 {
 	const uint8_t *const row = last + step;
-	int x = 0;
-	for (; x + 16 <= w; x += 16)
+	if (w < 16)
+		return !memcmp(row, last, 4 * w);
+	for (int x = 0; x + 16 < w; x += 16)
 	LOOP(writes(x) keeps(x >= 0 && x <= w) lessens(w - x))
-	{
-		const uint8_t *const p = row + 4 * x, *const q = last + 4 * x;
-		const vec a = wasm_v128_xor(wasm_v128_load(p), wasm_v128_load(q));
-		const vec b = wasm_v128_xor(wasm_v128_load(p + 16), wasm_v128_load(q + 16));
-		const vec c = wasm_v128_xor(wasm_v128_load(p + 32), wasm_v128_load(q + 32));
-		const vec d = wasm_v128_xor(wasm_v128_load(p + 48), wasm_v128_load(q + 48));
-		if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d))))
+		if (!same_sixteen(row + 4 * x, last + 4 * x))
 			return 0;
-	}
-	return !memcmp(row + 4 * x, last + 4 * x, 4 * (w - x));
+	return same_sixteen(row + 4 * (w - 16), last + 4 * (w - 16));
 }
 
 /* Make room for the next row with reduced columns. Returns how many are in front of it. */
@@ -1386,16 +1413,43 @@ PROMISE(needs(NEXT_LINE(f, n) && n >= 1) writes(f->lines, whole(f->kept)) gives(
 	f->lines++;
 }
 
-/* Reduce the columns of the next row. */
+/* A group of 16 new pixels can use the results from the last row if
+ * every source sample under all 16 kernels is the same. Their starting
+ * offsets never decrease and all have the same length. */
 static void
-reduce_line(Filter *f, const int16_t *wide, int n)
+reduce_line(Filter *f, const int16_t *wide, int n, const uint8_t *last, size_t step)
 PROMISE(
 	needs(NEXT_LINE(f, n) && FILTER_COLUMNS(f) && object(wide, BLOCK_ROW(f)))
+	needs(step <= 1 << 16 && object(last, step + (f->block.w == 1 ? 4 * f->w : BLOCK_ROW(f))))
 	writes(f->lines, whole(f->kept))
 	gives(f->lines == before(f->lines) + 1)
 )
 {
-	lanczos_columns(f, wide, f->kept + 4 * line_start(n, 5 * f->row_pairs, PADDED(f->out_w)));
+	const int width = f->out_w, pairs = f->column_pairs, size = PADDED(width);
+	int16_t *const out = f->kept + 4 * line_start(n, 5 * f->row_pairs, size);
+	int from = 0;
+	if (n && step) {
+		/* same_row counts 4-byte pixels. A block has four 16-bit sums. */
+		const uint32_t scale = f->block.w == 1 ? 1 : 2;
+		const uint32_t limit = scale * f->blocks;
+		const int16_t *const prev = out - 4 * size;
+		for (int x = 0; x + 16 <= width; x += 16)
+		COUNTS(x, width, from, whole(f->kept))
+		{
+			const uint32_t first = scale * (uint32_t) f->columns[x * pairs].offset;
+			const uint32_t end = scale * ((uint32_t) f->columns[(x + 15) * pairs].offset + 2 * pairs);
+			if (first < end && end <= limit && same_row(last + 4 * first, step, end - first)) {
+				if (from < x)
+					lanczos_span(f, wide, out, from, x);
+				memcpy(out + 4 * x, prev + 4 * x, 8 * 16);
+				from = x + 16;
+			}
+		}
+	}
+	if (!from)
+		lanczos_columns(f, wide, out);
+	else if (from < width)
+		lanczos_span(f, wide, out, from, width);
 	f->lines++;
 }
 
@@ -1421,7 +1475,7 @@ PROMISE(
 		repeat_line(f, n);
 	else {
 		widen(last + step, f->wide, f->w, f->alpha);
-		reduce_line(f, f->wide, n);
+		reduce_line(f, f->wide, n, last, step);
 	}
 	f->fed++;
 }
@@ -1472,7 +1526,7 @@ PROMISE(
 	if (line && same_row((const uint8_t *) f->wide, size, size / 4))
 		repeat_line(f, line);
 	else {
-		reduce_line(f, sums, line);
+		reduce_line(f, sums, line, (const uint8_t *) f->wide, size);
 		f->side = !f->side;
 	}
 	return n;

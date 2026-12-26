@@ -5,7 +5,7 @@
 
 /* How transparent the pixels are. ENDS: only the rows at the ends of new ones have holes. */
 enum Holes { OPAQUE, OPAQUE_AS_ALPHA, HOLES, ANY_ALPHA, ROWS_DIFFER, ENDS, HOLES_COUNT };
-enum Colors { FLAT, SMOOTH, NOISE, STRIPES, COLORS_COUNT };
+enum Colors { FLAT, SMOOTH, NOISE, STRIPES, SPARSE, COLORS_COUNT };
 
 static uint32_t *
 picture(int w, int h, int out_h, enum Holes holes, enum Colors colors)
@@ -15,8 +15,11 @@ picture(int w, int h, int out_h, enum Holes holes, enum Colors colors)
 	/* Of so many rows, one differs from the row above it. */
 	const int wide = 1 + some(3), rows = some(2), new = some(2) ? 1 : 2 + some(20);
 	for (int y = 0; y < h; y++) {
-		if (y && some(new)) {
+		if (y && (colors == SPARSE || some(new))) {
 			memcpy(p + y * w, p + (y - 1) * w, 4 * w);
+			/* One changed sample can affect several groups of columns. */
+			if (colors == SPARSE)
+				p[y * w + some(w)] ^= holes == ANY_ALPHA ? 0xffffffff : 0xffffff;
 			continue;
 		}
 		for (int x = 0; x < w; x++) {
@@ -97,11 +100,10 @@ exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pa
 static Error errors[2];            /* opaque, or with alpha */
 
 static void
-check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y, enum Kernel kernel)
+check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y, enum Kernel kernel, enum Colors colors)
 {
 	char name[200];
 	const enum Holes holes = some(HOLES_COUNT);
-	const enum Colors colors = some(COLORS_COUNT);
 	snprintf(name, sizeof(name), "%dx%d to %dx%d, orientation %d, padding %d %d, kernel %d, holes %d, colors %d",
 		w, h, out_w, out_h, orientation, pad_x, pad_y, kernel, holes, colors);
 	uint32_t *const src = picture(w, h, out_h, holes, colors);
@@ -239,6 +241,8 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
+	check(211, 35, 81, 15, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
+	check(421, 70, 65, 9, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
 	for (int i = 0; i < n / 4; i++)
 		check_blocks(1 + some(20), 1 + some(20));
 	for (int i = 0; i < n; i++) {
@@ -271,7 +275,7 @@ main(int argc, char **argv)
 			pad_x = some(8);
 			pad_y = some(8);
 		}
-		check(w, h, out_w, out_h, some(2) ? 1 : 1 + some(8), pad_x, pad_y, kernel);
+		check(w, h, out_w, out_h, some(2) ? 1 : 1 + some(8), pad_x, pad_y, kernel, some(COLORS_COUNT));
 	}
 	printf("resize: %d pictures, errors up to %.2f (%.3f on average), and %.2f (%.3f) with alpha\n", n,
 		errors[0].most, root_mean_square(&errors[0]), errors[1].most, root_mean_square(&errors[1]));
