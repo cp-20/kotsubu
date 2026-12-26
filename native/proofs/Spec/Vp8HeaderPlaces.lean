@@ -273,6 +273,9 @@ def layoutOf (t : Tag) (keep : Nat) : Layout :=
 /-- What `vp8_open` gives the readers of modes and levels. The layout is in
     bytes and rows, independent of the addresses returned by the allocator. -/
 structure Opened where
+  /-- The width checked by first_part and the height kept for the last row. -/
+  width : Nat
+  height : Nat
   layout : Layout
   first : Span
   coder : Coder
@@ -286,11 +289,11 @@ def vp8Open (f : File) (w h keep : Nat) : Option Opened := do
   let data := first.data f
   let (settings, coder) := readHeader data (start data)
   let parts ← openParts f first.stop settings.lastPart
-  return { layout := layout w h keep, first, coder, settings, parts }
+  return { width := w, height := h, layout := layout w h keep, first, coder, settings, parts }
 
 def openedOf (t : Tag) (keep : Nat) (h : Header) (d : Decoder) (files : List File) : Opened :=
   let stop := tagSize + t.firstPartSize
-  ⟨layoutOf t keep, ⟨tagSize, stop⟩, coderOf d, settingsOf h, partsOf stop files⟩
+  ⟨t.width, t.height, layoutOf t keep, ⟨tagSize, stop⟩, coderOf d, settingsOf h, partsOf stop files⟩
 
 /-- The arguments to `level_tables`, if the token partitions have at least
     FEW_BYTES bytes. Only WITHOUT_FIRST skips band zero. -/
@@ -318,10 +321,21 @@ def OpenFrames : Prop :=
 def Opened.rows (o : Opened) (f : File) : Rows × Coder :=
   readRows o.settings.modes (o.first.data f) o.layout.across o.layout.down o.coder
 
-/-- Together, on every frame for which the definition also gets the levels. -/
+/-- The entire state after opening, and what all rows give. In particular
+    equal numbers of macroblocks need not mean equal sizes in pixels. -/
+abbrev FrameResult (f : File) (t : Tag) (keep : Nat) (frame : Frame) (d e : Decoder)
+    (files : List File) (o : Opened) : Prop :=
+  o = openedOf t keep frame.header d files ∧ o.layout.across = frame.w ∧ o.layout.down = frame.h ∧
+  o.rows f = (rowsOf frame.w frame.mbs, coderOf e)
+
+/-- Together, on every frame for which the definition also gets the levels.
+    The witnesses are the intermediate results of that very read. -/
 def HeadersAndModes : Prop :=
   ∀ (f : File) (t : Tag) (keep : Nat) (frame : Frame), readTag f = .ok t → readFrame f t = .ok frame →
-    ∃ o, vp8Open f t.width t.height keep = some o ∧ o.layout.across = frame.w ∧ o.layout.down = frame.h ∧
-      o.settings = settingsOf frame.header ∧ (o.rows f).1 = rowsOf frame.w frame.mbs
+    ∃ data first d e files o, part f tagSize t.firstPartSize = .ok data ∧ Decoder.start data = .ok first ∧
+      frameHeader first = .ok (frame.header, d) ∧
+      macroblockHeaders frame.header frame.w frame.h d = .ok (frame.mbs, e) ∧
+      tokenPartitions f (tagSize + t.firstPartSize) frame.header.partitions = .ok files ∧
+      vp8Open f t.width t.height keep = some o ∧ FrameResult f t keep frame d e files o
 
 end Kotsubu.Spec.Vp8.Places

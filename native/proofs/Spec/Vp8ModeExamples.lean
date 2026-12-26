@@ -139,13 +139,12 @@ private def checkFrame (f : File) (keep : Nat) : Read Bool := do
   let blocks ← checkBlocks h frame.w ms d e
   return start data = coderOf first && good first && good d && good e && d.data == data && e.data == data &&
     segments = Segments.mk s.probs s.absolute s.quantizer s.filterLevel && after = coderOf b &&
-    o = openedOf t keep h d files && o.settings = settingsOf frame.header &&
-    o.layout.across = frame.w && o.layout.down = frame.h && files.length = h.partitions &&
+    decide (FrameResult f t keep frame d e files o) && files.length = h.partitions &&
     (o.parts.spans.toList.take h.partitions).map (·.data f) == files && files.map start = ds.map coderOf &&
     byContext o.settings.chances = h.coeffProbs &&
     [3000, o.parts.bytes, o.parts.bytes + 1].all (fun n => o.tableInputs n = tableInputsOf h files n) &&
     (List.range 17).all (fun y => y &&& o.settings.lastPart = y % h.partitions) &&
-    blocks && ms.size = frame.w * frame.h && o.rows f = (rowsOf frame.w frame.mbs, coderOf e)
+    blocks && ms.size = frame.w * frame.h
 
 #guard (checkFrame tiny 0).toOption == some true
 #guard (checkFrame four 17).toOption == some true
@@ -235,5 +234,25 @@ private def faults : Read Bool := do
   return header && one && all
 
 #guard faults.toOption == some true
+
+-- Looking only at the settings, modes and number of macroblocks misses
+-- each of these mistakes, even on a valid frame with one pixel.
+private def wrongOpening : Read Bool := do
+  let t ← readTag tiny
+  let frame ← readFrame tiny t
+  let data ← part tiny tagSize t.firstPartSize
+  let (h, d) ← frameHeader.run (← Decoder.start data)
+  let (_, e) ← (macroblockHeaders h 1 1).run d
+  let files ← tokenPartitions tiny (tagSize + t.firstPartSize) h.partitions
+  let some o := vp8Open tiny 1 1 0 | return false
+  let incomplete (v : Opened) :=
+    v.layout.across = frame.w && v.layout.down = frame.h && v.settings = settingsOf frame.header &&
+    (v.rows tiny).1 = rowsOf frame.w frame.mbs
+  let right (v : Opened) := decide (FrameResult tiny t 0 frame d e files v)
+  let wrong := [{ o with width := 16 }, { o with height := 16 },
+    { o with parts := ⟨0, #[]⟩ }, { o with layout := { o.layout with u := 0, v := 0 } }]
+  return right o && wrong.all fun v => incomplete v && !right v
+
+#guard wrongOpening.toOption == some true
 
 end Kotsubu.Spec.Vp8.Places.Examples
