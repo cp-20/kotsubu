@@ -1,6 +1,7 @@
 // Would the proofs notice a wrong reader, or a wrong program that follows it? Each mistake here is planted in a copy of the
 // sources. In a reader, prove.mjs has to refuse this function because a promise isn't kept. In the program that says what is
 // right (vp8.h, vp8-modes.h and vp8-header.h), Lean has to refuse that it is the one of the definition.
+// That only means something if the same check accepts everything without a mistake. So each run begins with that.
 //     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [WORDS...]
 // --lean takes the mistakes in the program, and WORDS only those with any of these words in their description.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -63,40 +64,49 @@ const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", head
 ];
 const mistakes = (lean ? inProgram : inReader).filter(([what]) => !words.length || words.some(w => what.includes(w)));
 
-/** What refuses this function, and why, or everything that prove.mjs says. A program that doesn't compile, a crash or too little time say
-    nothing about the promise. */
-function promises(folder, name) {
-    const { stdout, stderr, status } = spawnSync("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", "--limit", "900", name],
+/** Whether prove.mjs accepts all of these functions, or refuses the first one and why, or else everything that it says. A program that doesn't
+    compile, a crash or too little time say nothing about the promise. */
+function promises(folder, names, ...more) {
+    const [name] = names;
+    const { stdout, stderr, status } = spawnSync("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", "--limit", "900", ...more, ...names],
         { encoding: "utf8", env: { ...process.env, BUILD_DIR: build } }), all = stdout + stderr;
     const [, reasons] = all.match(new RegExp(`FAILED ${name} \\(${levels}\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
-    return { refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
+    return { accepted: !status && names.every(n => all.includes(`proven ${n} (${levels})`)), refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
 }
 
 /** The same with Lean. The mistake has to be in a proof, and not in the translation. */
-function definitions(folder, name) {
+function definitions(folder, names) {
+    const [name] = names;
     execFileSync("node", [join(folder, "native/proofs/memory/lean.mjs"), "--write"]);
-    const { stdout, stderr, status } = spawnSync("lake", ["build", name], { cwd: join(folder, "native/proofs"), encoding: "utf8" }), all = stdout + stderr;
+    const { stdout, stderr, status } = spawnSync("lake", ["build", ...names], { cwd: join(folder, "native/proofs"), encoding: "utf8" }), all = stdout + stderr;
     const errors = all.split("\n").filter(l => l.startsWith("error: Spec/"));
-    return { refused: status && errors.length && errors.every(l => l.startsWith(`error: ${name.replace(".", "/")}.lean`)), reasons: errors.length ? errors.slice(0, 3).join("\n") : all.slice(-1500) };
+    return { accepted: !status, refused: status && errors.length && errors.every(l => l.startsWith(`error: ${name.replace(".", "/")}.lean`)), reasons: errors.length ? errors.slice(0, 3).join("\n") : all.slice(-1500) };
 }
 
-const [part, parts] = shard.split("/").map(Number);
-let failures = 0;
-mkdirSync(build, { recursive: true });
-for (const [what, file, name, from, to] of mistakes.filter((_, i) => i % parts === part - 1)) {
-    const folder = mkdtempSync(join(build, "planted-")), code = readFileSync(join(native, file), "utf8"), begin = Date.now();
+/** What the check says about a copy of the sources, maybe with a mistake */
+function checked(names, [what, file, , from, to] = ["no mistake"]) {
+    const folder = mkdtempSync(join(build, "planted-")), begin = Date.now();
     try {
-        if (code.split(from).length !== 2) throw new Error(`${file} has to have this once: ${from}`);
         cpSync(native, join(folder, "native"), { recursive: true, filter: f => !f.includes("node_modules") });
-        writeFileSync(join(folder, "native", file), code.replace(from, () => to));
+        if (file) {
+            const code = readFileSync(join(native, file), "utf8");
+            if (code.split(from).length !== 2) throw new Error(`${file} has to have this once: ${from}`);
+            writeFileSync(join(folder, "native", file), code.replace(from, () => to));
+        }
         // What Lean has proven already stays valid in the copy.
         const lake = join(build, "lake");
         if (lean && existsSync(lake)) cpSync(lake, join(folder, "build/native/lake"), { recursive: true, preserveTimestamps: true });
-        const { refused, reasons } = (lean ? definitions : promises)(folder, name);
-        failures += !refused;
-        console.log(`${refused ? "refused" : "NOT REFUSED"}: ${what} (${name}, ${Math.round((Date.now() - begin) / 1000)} s)\n${reasons.trimEnd()}`);
+        const { accepted, refused, reasons } = lean ? definitions(folder, names) : promises(folder, names, ...file ? [] : ["--again"]);
+        const right = file ? refused : accepted, answer = file ? "refused" : "accepted";
+        console.log(`${right ? answer : `NOT ${answer.toUpperCase()}`}: ${what} (${names.join(", ")}, ${Math.round((Date.now() - begin) / 1000)} s)${accepted && right ? "" : `\n${reasons.trimEnd()}`}`);
+        return right;
     } finally {
         rmSync(folder, { recursive: true, force: true });
     }
 }
-process.exitCode = failures ? 1 : 0;
+
+const [part, parts] = shard.split("/").map(Number), chosen = mistakes.filter((_, i) => i % parts === part - 1);
+if (!chosen.length) throw new Error("There is no such mistake.");
+mkdirSync(build, { recursive: true });
+const right = checked([...new Set(chosen.map(([, , name]) => name))]);
+process.exitCode = right && chosen.map(mistake => checked([mistake[2]], mistake)).every(Boolean) ? 0 : 1;

@@ -70,9 +70,9 @@ const native = resolve(import.meta.dirname, ".."), build = resolve(process.env.B
 const temp = mkdtempSync(join(tmpdir(), "kotsubu-")), copy = join(temp, "native"), work = join(temp, "build");
 const args = ["jobs", "memory", "limit"].flatMap(k => values[k] ? ["--" + k, values[k]] : []);
 
-function prove(names, status) {
+function prove(names, status, ...more) {
     const script = join(copy, "proofs/memory/prove.mjs");
-    const result = spawnSync(process.execPath, [script, ...args, "--also", join(build, "memory"), ...names], {
+    const result = spawnSync(process.execPath, [script, ...args, "--also", join(build, "memory"), ...more, ...names], {
         cwd: temp, env: { ...process.env, BUILD_DIR: work }, encoding: "utf8", maxBuffer: 1 << 24,
     });
     if (result.error) throw result.error;
@@ -85,7 +85,8 @@ try {
     mkdirSync(work);
     for (const name of ["avif", "font"]) symlinkSync(join(build, name), join(work, name), "dir");
     const names = [...new Set(selected.map(f => f.name))];
-    const clean = prove(names, 0);
+    // Without a mistake, the same run has to prove them. Otherwise it could refuse everything.
+    const clean = prove(names, 0, "--again");
     const titles = new Map();
     for (const name of names) {
         // The memory prover checks a shared promise once, in the first proof unit with that promise.

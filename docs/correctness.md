@@ -371,7 +371,8 @@ program in the middle, which reads one bool after the other:
   one](../native/proofs/Spec/Vp8SameRows.lean) that both do the same.
 
 [Another script](../native/proofs/memory/planted.mjs) plants mistakes in the
-reader and in the program, and all of them have to be refused. [A
+reader and in the program. All of them have to be refused, and in the same run
+everything has to be accepted without them. [A
 test](../native/test/readers/vp8-levels.mjs) compares both versions of the
 program with random macroblocks, too.
 
@@ -400,7 +401,7 @@ the parts of the header, are written in both languages. [A
 test](../native/test/readers/vp8-modes.mjs) compares these, too: it runs both
 programs on the same frames. [Deliberate
 mistakes](../native/test/vp8-mode-faults.mjs) in copies of the reader have to
-fail the corresponding checks.
+fail the corresponding checks, which the reader itself passes in the same run.
 
 What the levels become has [a proof for each step](#arithmetic). CBMC also
 proves that every block is transformed at most once, from its own levels and

@@ -171,6 +171,10 @@ samples miss a mistake that needs a rare combination of them.
   say how large the numbers are before you use them, for example
   `n <= MOST && size >= 16 * n`. If `gives()` begins with a condition about the
   returned value, both sides of it have to be possible.
+- To see that a proof notices mistakes, plant some, as
+  [planted.mjs](native/proofs/memory/planted.mjs) does. A refusal only counts if
+  the same run accepts the code without the mistake, with the same options:
+  something else could be wrong, too.
 - Before each merge, run `npm run test:memory` on the merged state, and not only
   the proofs of the files that have changed: a change in one file can take away
   the proof of a function in another. It remembers what it has proven. With 8
