@@ -28,7 +28,8 @@ declare -A sources=(
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
-declare -A assembly=([zlib]=1 [jpeg]=1)
+# These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
+declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
 names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy unseen vp8 webp vp8l-reader)
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
@@ -37,7 +38,7 @@ for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     done
     # With WRITER_SAYS, writers also check each value that they add to their bits (see proofs/memory/clean.h).
     sanitizers='-O1 -g -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
-    for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${assembly[$name]:+-O3}; do
+    for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${optimized[$name]:+-O3}; do
         # shellcheck disable=SC2086
         emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
             -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \

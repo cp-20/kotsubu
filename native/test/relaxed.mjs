@@ -3,7 +3,7 @@
 // Relaxed SIMD instructions are fast because their results depend on the CPU for
 // some operands. simd.h uses a few of them, and says how it avoids such operands.
 // LLVM would also choose others by itself, for example one that joins a product and
-// a sum of floats, and rounds only once if the CPU can. compact.sh forbids that for
+// a sum of floats, and rounds only once if the CPU can. contracts.h forbids that for
 // our files. This fails if there is still one.
 //
 // WAT comes from wasm-dis, and SYMBOLS from emcc.

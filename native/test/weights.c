@@ -118,6 +118,10 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 5000);
+	/* For some sizes, such as 27 to 23, a kernel ends exactly at a sample. All calculations have to agree about that. */
+	for (int from = 1; from <= 64; from++)
+		for (int to = 1; to <= from; to++)
+			check_lanczos(lanczos_axis(from, to, from, to, 0, ONE), from, 1, 0, 1);
 	for (int i = 0; i < n; i++) {
 		const int from = 1 + some(i % 100 ? 60 : MOST_SAMPLES), to = 1 + some(some(4) ? from : (from + 9) / 10);
 		check_areas(from, to, some(2), (int[]) { ONE, 257, 254 }[some(3)]);

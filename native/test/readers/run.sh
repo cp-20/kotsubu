@@ -45,7 +45,10 @@ for name in "$@"; do
             native/test/readers/judge{,-gif,-jpeg,-photo,-video}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,unseen,webp-file}.c \
             native/vp8l-{codes,colors,picture,predict,reader,symbols}.c native/vp8/{decoder,pixels}.c \
             -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
-            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 -o build/readers/judge/parts.mjs
+            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 --emit-symbol-map -o build/readers/judge/parts.mjs
+        # Our code has to calculate the same here as in the package.
+        "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" build/readers/judge/parts.wasm -o build/readers/judge/parts.wat
+        node native/test/relaxed.mjs build/readers/judge/parts.wat build/readers/judge/parts.mjs.symbols
     fi
     if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
         mkdir -p build/readers

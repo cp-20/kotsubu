@@ -69,13 +69,14 @@ export function recording({ some }, side) {
 }
 
 // An animation with noise, like a film, in which much looks the same. A square moves, or everything gets brighter, slowly or at
-// once. Some columns can be transparent. One frame has fewer than 256 colors.
-export function film({ some, one }, side, opaque) {
+// once. Some columns can be transparent. If it has to have `few` colors, a frame has fewer than 256, as a GIF file needs.
+export function film({ some, one }, side, opaque, few) {
     const w = 1 + some(side), h = 1 + some(side), noise = 1 + some(6), slope = one([0, 0, 1, 2, 9]), square = 1 + some(12), clear = opaque || some(2) ? 0 : some(w), frames = [];
     for (let k = 0; k < 3 + some(5); k++) {
         const data = Buffer.alloc(4 * w * h, 255), still = k && some(3) ? frames[k - 1].pixels : undefined;
         for (let y = 0, at = 0; y < h; y++) for (let x = 0; x < w; x++, at += 4) {
-            const light = 60 + 16 * ((x >> 3) + (y >> 3) & 7) + slope * k + some(2 * noise + 1) - noise;
+            const all = 60 + 16 * ((x >> 3) + (y >> 3) & 7) + slope * k + some(2 * noise + 1) - noise;
+            const light = few && (slope > 1 || noise > 3) ? all & ~1 : all;
             data.set(x < clear ? [0, 0, 0, 0] : x >= 3 * k && x < 3 * k + square && y < square ? [200, 40, 40, 255] : still && some(3) ? still.subarray(at, at + 4) : [light, light, light + 8 * (y & 1), 255], at);
         }
         frames.push({ x: 0, y: 0, w, h, pixels: data, delay: some(300), unit: 100, gone: 0, blend: 0 });

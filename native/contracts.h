@@ -107,6 +107,10 @@ extern const int chosen_number;
 /* Declarations and statements which only the proofs have */
 #define only_proof(...) __VA_ARGS__
 #else
+/* Each product and each sum of floats is rounded, as in the proofs. With relaxed SIMD, the compiler
+ * could round only once for both, but not everywhere: then two functions that calculate the same
+ * place in a picture can get different ones, and the result depends on the CPU. */
+#pragma STDC FP_CONTRACT OFF
 #define PROMISE(...)
 #ifdef COUNT_PASSES
 #include "test/passes.h"

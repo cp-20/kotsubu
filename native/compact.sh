@@ -44,8 +44,7 @@ else
         -sSTACK_SIZE=524288 -sINITIAL_MEMORY=3145728 -sMAXIMUM_MEMORY=67108864 --emit-symbol-map
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
-# Without the last option, LLVM could join a product and a sum of floats, see relaxed.mjs.
-simd=(-msimd128 -mrelaxed-simd -ffp-contract=off)
+simd=(-msimd128 -mrelaxed-simd)
 # Most of the work for an SVG file is in the others.
 cold=()
 for name in sheet style draw ink filter marker text picture svg; do
