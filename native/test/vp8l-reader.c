@@ -37,6 +37,7 @@ counted_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CO
 #undef build_loop_tables
 #include "../vp8l-reader.c"
 #include "../alpha-reader.c"
+#include "alpha.h"
 
 static long accepted, refused, limited, read_again, styles[GREEN_AND_CACHE + 1];
 static long large_tables[GREEN_AND_CACHE + 1]; /* How many of those had them? */
@@ -228,9 +229,7 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 		if (rows)
 			memcpy(got + (size_t) y * w, rows, (size_t) count * w);
 	}
-	/* If only the last symbol ends behind the data, libwebp can read something. It
-	 * finds old bits there, but for us they are zeros. */
-	const int cut = r && r->packed && r->packed->lenient && too_far(&r->packed->bits);
+	const int cut = cut_alpha(r);
 	behind += cut;
 	if (r && r->packed)
 		styles[r->packed->main->style]++;
@@ -239,7 +238,7 @@ check_alpha(const char *name, const uint8_t *data, size_t size, int w, int h, in
 	Need need = { 0, 0 };
 	if (size > 1 && (*copy & 3) == 1)
 		need = needed(copy + 1, size - 1, w, h, VP8L_GREEN, most);
-	if (!too_large(name, &need, status, twice, most - again) && !cut)
+	if (!too_large(name, &need, status, twice, most - again) && (whole || !cut))
 		compare(name, w, h, good, status, expected, got, 1, whole);
 	free(expected);
 	free(got);
