@@ -253,9 +253,14 @@ static int
 set_transform(const Document *d, Range value, Style *s)
 PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
+	if (keyword_is(d, value, "none")) {
+		s->transform = initial_style.transform;
+		s->flat = 0;
+		return 1;
+	}
 	Text t = text_of(d, value);
-	TransformList list = { .matrix = unchanged };
-	if (!keyword_is(d, value, "none") && !read_transform(&t, s->all.size, &list))
+	TransformList list;
+	if (!read_transform(&t, s->all.size, &list))
 		return 0;
 	const Transform m = list.matrix;
 	const double x = hypot(m.a, m.b), y = hypot(m.c, m.d);
