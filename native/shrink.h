@@ -80,3 +80,12 @@ PROMISE(
 	writes(whole(canvas))
 	gives(IN_CANVAS(returned, w, changed.y + changed.h))
 );
+/* Update a copy of a canvas with h rows, which differs only in this rectangle, and mark in the rows
+ * of the rectangle what changed. */
+void mark_update(const uint8_t *src, int w, int h, Rect changed, uint8_t *copy, uint16_t *marks)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26)
+	needs(object(src, 4 * PRODUCT(h, w)) && object(copy, 4 * PRODUCT(h, w)))
+	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
+	writes(whole(copy), whole(marks))
+);

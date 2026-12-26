@@ -288,33 +288,63 @@ typedef struct {
 	int w, h;                    /* of each canvas */
 	int index;                   /* of the next one */
 	unsigned loops;
+	/* A copy of the last picture, and marks for what the new one changes, see marks.h. Without them,
+	 * a lossy frame codes all of the changed rectangle again. */
+	uint8_t *shown;
+	uint16_t *marks;
 } Sequence;
 
 /* In promises: what it has from sequence_open() on. Only the numbers of a filter change. */
+#define SEQUENCE_WORDS(s) PRODUCT((s)->img.height, MARK_WORDS((s)->img.width))
 #define SEQUENCE(needs, s, when) \
 	needs(!(when) || (FRAME(&(s)->img) && (s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && PRODUCT((s)->w, (s)->h) <= 1 << 26)) \
 	needs(!(when) || ((s)->img.filter == NULL ? (s)->w == (s)->img.width && (s)->h == (s)->img.height : \
 		FILTER_OF(&(s)->img) && FILTER_SIDES_OF(&(s)->img) && (s)->img.filter->w == (s)->w && (s)->img.filter->h == (s)->h)) \
 	needs(!(when) || MOVIE((s)->movie)) \
+	needs(!(when) || ((s)->shown == NULL ? (s)->marks == NULL : PRODUCT((s)->img.height, (s)->img.width) <= 1 << 26 && object((s)->shown, 4 * PRODUCT((s)->img.height, (s)->img.width)) && \
+		SEQUENCE_WORDS(s) <= 1 << 23 && object((s)->marks, 2 * SEQUENCE_WORDS(s) + 2))) \
 	needs(!(when) || ((s)->index >= 0 && (s)->index <= (s)->img.frames && (s)->img.frames <= MOST_FRAMES))
-#define SEQUENCE_CHANGES(s) (s)->index, whole((s)->movie), whole((s)->img.frame), heap; FILTER_PARTS(1, (s)->img.filter)
+#define SEQUENCE_CHANGES(s) (s)->index, whole((s)->movie), whole((s)->img.frame), heap; FILTER_PARTS(1, (s)->img.filter); IF_ANY((s)->shown); IF_ANY((s)->marks)
 #define SEQUENCE_STATE(s) ((s)->index >= 0 && (s)->index <= (s)->img.frames && ((s)->img.filter == NULL || FILTER_STATE((s)->img.filter)))
 /* and what it can have at any time */
 #define SEQUENCE_BLOCKS(needs, s) \
 	needs(ANY_FILTER((s)->img.filter)) \
 	needs(RESULT_BLOCKS(&(s)->img)) \
-	needs((s)->movie == NULL || MOVIE((s)->movie))
+	needs((s)->movie == NULL || MOVIE((s)->movie)) \
+	needs(ANY_BLOCK((s)->shown) && ANY_BLOCK((s)->marks))
+
+/* Without the memory for this, frames only get larger. */
+static void
+remember_shown(Sequence *s)
+PROMISE(
+	needs(object(s, sizeof(Sequence)) && SIDES(&s->img) && s->shown == NULL && s->marks == NULL)
+	writes(pointer(s->shown), pointer(s->marks), heap)
+	gives(PRODUCT(s->img.height, s->img.width) <= 1 << 26 && SEQUENCE_WORDS(s) <= 1 << 23)
+	gives(s->shown == NULL ? missing(s->marks) : object(s->shown, 4 * PRODUCT(s->img.height, s->img.width)) && object(s->marks, 2 * SEQUENCE_WORDS(s) + 2))
+)
+{
+	const int w = s->img.width, h = s->img.height;
+	exchanged(w, h);
+	s->shown = calloc(product(h, w), 4);
+	s->marks = calloc(product(h, MARK_WORDS(w)) + 1, sizeof(*s->marks));
+	if (s->shown && s->marks)
+		return;
+	free(s->shown);
+	free(s->marks);
+	s->shown = NULL;
+	s->marks = NULL;
+}
 
 static int
 sequence_open(Sequence *s, const Settings *config, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
-	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->index == 0)
-	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
+	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->index == 0 && s->shown == NULL && s->marks == NULL)
+	writes(s->w, s->h, s->loops, pointer(s->movie), pointer(s->shown), pointer(s->marks), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
 	gives(!returned || ANY_FILTER(s->img.filter))
 	gives(!returned || ANY_BLOCK(s->img.frame))
-	gives(!returned || missing(s->movie))
+	gives(!returned || (missing(s->movie) && missing(s->shown) && missing(s->marks)))
 	SEQUENCE(gives, s, !returned)
 )
 {
@@ -338,7 +368,11 @@ PROMISE(
 	s->h = h;
 	s->loops = loops;
 	s->movie = movie_new(img, config, background);
-	return s->movie ? 0 : 413;
+	if (!s->movie)
+		return 413;
+	if (img->target == WEBP_OUT && !config->lossless && !img->careful)
+		remember_shown(s);
+	return 0;
 }
 
 /* Add the next canvas. Only pixels in this part can have changed. */
@@ -364,7 +398,9 @@ PROMISE(
 	inside(part.y, part.h, s->h, s->w);
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
-	return movie_add(s->movie, img, duration, changed, NULL, 0);
+	if (s->shown)
+		mark_update(img->frame, img->width, img->height, changed, s->shown, s->marks);
+	return movie_add(s->movie, img, duration, changed, s->marks, 0);
 }
 
 static int
@@ -385,8 +421,10 @@ PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE_BLOCKS(needs, s)
 	writes(pointer(s->img.filter), pointer(s->img.frame), pointer(s->img.planes), pointer(s->movie), heap; s->movie != NULL: whole(s->movie))
-	frees(s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter))
+	writes(pointer(s->shown), pointer(s->marks))
+	frees(s->img.frame, s->img.planes, s->movie, s->shown, s->marks; FILTER_MEMORY(s->img.filter))
 	gives(missing(s->img.filter) && missing(s->img.frame) && missing(s->img.planes) && missing(s->movie))
+	gives(missing(s->shown) && missing(s->marks))
 )
 {
 	resize_free(s->img.filter);
@@ -394,6 +432,10 @@ PROMISE(
 	free_frame(&s->img);
 	movie_free(s->movie);
 	s->movie = NULL;
+	free(s->shown);
+	free(s->marks);
+	s->shown = NULL;
+	s->marks = NULL;
 }
 
 static int
@@ -955,7 +997,7 @@ PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE_BLOCKS(needs, s)
 	writes(whole(s), heap; s->movie != NULL: whole(s->movie))
-	frees(s, s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter))
+	frees(s, s->img.frame, s->img.planes, s->movie, s->shown, s->marks; FILTER_MEMORY(s->img.filter))
 )
 {
 	sequence_close(s);
