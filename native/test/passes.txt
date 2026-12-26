@@ -656,6 +656,7 @@ jpeg-writer.c
     use_code 3: 65536
     use_code 4: 65536
     whole_row: 0.5 result + 65536
+    write_again: 65536
     write_file: 65536
     write_kept: 65536
     write_packed: 65536
@@ -1308,6 +1309,8 @@ vp8l-colors.c
     first_step 2: 0.5 pixels + 65536
     first_step 3: 1 pixels + 65536
     keep_green: 0.25 pixels + 65536
+    look_up_levels 1: 0.0625 pixels + 65536
+    look_up_levels 2: 1 pixels + 65536
     many_colors 1: 65536
     many_colors 2: 65536
     subtract_colors 1: 65536
@@ -1495,7 +1498,11 @@ webp.c
     keep_unchanged copy: 65536
     leave_frame copy: 65536
     movie_new copy: 65536
+    movie_remember copy: 0.25 result + 65536
     pick_planes copy: 65536
+    place_output: 65536
+    planes_to_frame 1: 65536
+    planes_to_frame 2: 1 result + 65536
     same_area: 65536
     same_area copy: 65536
     same_copy copy: 65536

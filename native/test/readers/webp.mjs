@@ -104,9 +104,21 @@ const noise = (w, h) => ({ w, h, pixels: random.noise(4 * w * h) });
 const lossless = (picture, hint = 1, more = "") => chunk("VP8L", Buffer.concat([plain(picture, hint), Buffer.from(more)]));
 
 // The VP8 chunk of a picture without alpha
-async function lossy(w, h) {
-    const file = await sharp(random.noise(3 * w * h), { raw: { width: w, height: h, channels: 3 } }).webp({ quality: 50 }).toBuffer();
+async function lossy(w, h, samples = random.noise(3 * w * h)) {
+    const file = await sharp(samples, { raw: { width: w, height: h, channels: 3 } }).webp({ quality: 50 }).toBuffer();
     return chunk("VP8 ", chunks(file.subarray(12)).find(([name]) => name === "VP8 ")[1]);
+}
+
+// The palette goes from 15 to 255 in steps of 15. Seventeen levels need one
+// byte per index. With a color cache the reader has to keep the indices until
+// after decoding, even when only green is used.
+function cachedAlpha(w, h) {
+    const bits = new Bits(), other = many(4, () => only(0)).flat();
+    const palette = [[7, 3], [16, 8], [0, 1], ...only(15), ...other];
+    const main = [[0, 1], [1, 1], [1, 4], [0, 1], ...only(0, 16), ...other];
+    for (const [value, length] of [...palette, ...main]) bits.put(value, length);
+    for (let i = 0; i < w * h; i++) bits.put(i & 1, 1);
+    return chunk("ALPH", Buffer.concat([Buffer.of(1), bits.bytes()]));
 }
 
 // Pixels as the program prints them: the colors are multiplied with alpha.
@@ -340,6 +352,7 @@ async function testMixed() {
 async function lossyCases(add) {
     const picture = await lossy(5, 3), raw = random.noise(15), head = vp8x(alpha, 5, 3), plane = (first, more = "") => chunk("ALPH", Buffer.concat([Buffer.of(first), raw, Buffer.from(more)]));
     add("no alpha", riff(picture));
+    add("alpha with a palette and a cache", riff(vp8x(alpha, 16, 16), cachedAlpha(16, 16), await lossy(16, 16, Buffer.alloc(3 * 16 * 16))));
     add("no alpha, but its flag", riff(head, picture));
     add("alpha without its flag", riff(vp8x(0, 5, 3), plane(4), picture), { sharp: "other" });
     add("unknown chunk behind alpha", riff(head, plane(4), unknown, picture), { sharp: "refused" });

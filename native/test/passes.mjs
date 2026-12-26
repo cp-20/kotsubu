@@ -22,17 +22,8 @@ import { extraSamples, fullTable, groupsOfCodes, manyDecisions, randomBlocks, re
 /* ---- Loops that never run ---- */
 
 // Individual counters, and why nothing here reaches them
-const MEMORY = "Only a second attempt gets here, after there wasn't enough memory.";
-const levels = "The picture itself replaces numbers with a whole byte.";
 const NEVER = new Map([
-    ["jpeg-writer.c write_again", MEMORY],
-    ["webp.c place_output", MEMORY],
-    ["webp.c planes_to_frame 1", MEMORY],
-    ["webp.c planes_to_frame 2", MEMORY],
-    ["webp.c movie_remember copy", "Only the complete module gets pixels from somewhere else for a movie."],
-    ["vp8l-colors.c look_up_levels 1", levels],
-    ["vp8l-colors.c look_up_levels 2", levels],
-    ["vp8l.c vp8l_colors copy", "This is for 2^24 pictures."],
+    ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
 ]);
 
@@ -81,9 +72,11 @@ const inputs = files ? readdirSync(files).sort() : [];
 if (files && !inputs.length) throw new Error("No files from the reader tests in " + files);
 const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
+let heap;
 const v = await create({
     instantiateWasm(imports, receive) {
         const instance = new WebAssembly.Instance(wasm, imports);
+        heap = Object.values(instance.exports).find(x => x instanceof WebAssembly.Memory);
         receive(instance, wasm);
         return instance.exports;
     },
@@ -149,6 +142,26 @@ function count(name, from, to, n, refused, work, like) {
 
 const { some, one } = chance(+seed), wants = name => !wanted.length || wanted.some(some => name.includes(some));
 const formatOf = data => ({ 0x89: "png", 0xff: "jpeg", 0x47: "gif", 0x42: "bmp", 0x52: "webp" })[data[0]] ?? "tiff";
+
+// Repeat the encodings that use less memory on a second attempt. Leave 8 MiB
+// free so place_output has to halve its first request of 12 MiB for a movie.
+if (wants("less memory")) {
+    const reserve = v._malloc(v.HEAPU8.length - v._heap_end() - (8 << 20));
+    if (!reserve) throw new Error("Could not reserve the memory for this test.");
+    heap.grow = () => { throw new RangeError("Memory limit"); };
+    try {
+        for (const [kind, from, format, quality] of [
+            ["pixels", "rgba", "jpeg", 90], ["jpeg", "jpeg", "webp", 75], ["pixelMovie", "rgba", "webp", 100],
+        ]) {
+            const file = source(kind, 32, 24);
+            count(kind + " with less memory", from, format, from === "rgba" ? 0 : file.length, false,
+                () => run(v, kind, file, 32, 24, { format, quality, careful: true }));
+        }
+    } finally {
+        delete heap.grow;
+        v._free(reserve);
+    }
+}
 
 for (const [name, [make, code = "read", options = { width: 16 }]] of Object.entries(worstFiles())) {
     if (!wants(name)) continue;
