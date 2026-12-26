@@ -587,6 +587,24 @@ check_pairs(void)
 	free(from);
 }
 
+/* A one-pixel update must give the same stream as the usual search. */
+static void
+check_pixel(Deflater *d)
+{
+	for (int i = 0; i < 256; i++) {
+		const uint8_t row[5] = { 0, i, 255 - i, (i + 143) & 255, (i + 144) & 255 };
+		uint8_t data[13];
+		deflate_pixel(data, row);
+		Output out = { 0 };
+		deflate_start(d, sizeof(row), 4, 0, &out);
+		memcpy(deflate_room(d, sizeof(row)), row, sizeof(row));
+		if (!deflate_push(d, sizeof(row), PLAIN) || !deflate_end(d) || !out.first || out.size != sizeof(data) ||
+				out.first->size != sizeof(data) || memcmp(out.first->data, data, sizeof(data)))
+			fail("another stream for the pixel with red %d", i);
+		output_clear(&out);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -594,6 +612,7 @@ main(int argc, char **argv)
 	Deflater *const d = deflate_new();
 	Tables *const tables = malloc(sizeof(Tables));
 	uint32_t *const marks = malloc(4 << MARK_BITS);
+	check_pixel(d);
 	d->oldest = VECTOR;
 	for (int i = 0; i < n; i++) {
 		draw_bytes(d->window, WINDOW + BEHIND);

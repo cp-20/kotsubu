@@ -132,6 +132,7 @@ deflate-blocks.c
     count_bytes 1: 8 result + 65536
     count_bytes 2: 0.0625 result + 65536
     count_uses: 1 result + 65536
+    deflate_pixel: 65536
     make_entries 1: 4 result + 65536
     make_entries 2: 4 result + 65536
     make_entries 3: 65536

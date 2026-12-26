@@ -241,6 +241,16 @@ PROMISE(
 	}
 }
 
+/* Reverse 16 bits to put a code in the order of the output. */
+INLINE uint16_t
+reversed(uint32_t x)
+{
+	x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
+	x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
+	x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
+	return x << 8 | x >> 8;
+}
+
 /* The bits of each code, in the order of the output */
 static void
 codes_from(const uint8_t *lengths, int count, uint16_t *codes)
@@ -257,12 +267,32 @@ PROMISE(
 		next[i] = (next[i] + next[i - 1]) << 1;
 	for (int i = 0; i < count; i++) COUNTS(i, count, whole(next), whole(codes)) {
 		const unsigned length = lengths[i] % (LIMIT + 1);
-		uint32_t x = length ? next[length]++ << (16 - length) : 0;
-		x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
-		x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
-		x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
-		codes[i] = x << 8 | x >> 8;
+		codes[i] = reversed(length ? next[length]++ << (16 - length) : 0);
 	}
+}
+
+/* A row of one pixel has no matches. With the fixed code, five literals,
+ * the end and the block header take 50 to 55 bits. A dynamic header alone
+ * takes at least 65 bits (among at most six symbols one has length 1 or 2,
+ * so the header must give at least 16 lengths for its own code). */
+void
+deflate_pixel(uint8_t *out, const uint8_t *row)
+{
+	uint64_t bits = 3;  /* A last block with the fixed code */
+	int used = 3;
+	for (int i = 0; i < 5; i++)
+	LOOP(writes(i, used, bits) keeps(i >= 0 && i <= 5 && used >= 3 && used <= 3 + 9 * i) lessens(5 - i))
+	{
+		const unsigned b = row[i], code = b < 144 ? (48 + b) << 8 : (256 + b) << 7;
+		bits |= (uint64_t) reversed(code) << used;
+		used += b < 144 ? 8 : 9;
+	}
+	/* The end and padding are zeros. The block always takes seven bytes. */
+	out[0] = 0x78;
+	out[1] = 0x5e;
+	memcpy(out + 2, &bits, 7);
+	const uint32_t check = __builtin_bswap32(adler_of(1, row, 5));
+	memcpy(out + 9, &check, 4);
 }
 
 /* Prepare what write_sequences() adds to the output for each literal, length and

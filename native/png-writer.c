@@ -1153,6 +1153,16 @@ PROMISE(
 			return 0;
 		c.crc = crc_of(c.crc, number, 4);
 	}
+	if (r.w == 1 && r.h == 1) {
+		/* All filters tie on the first pixel. This also covers a frame
+		 * which only extends the duration of the one before. */
+		const uint8_t *const p = w->from.pixels;
+		const uint8_t row[5] = { NONE, p[2], p[1], p[0], p[3] };
+		uint8_t data[13];
+		deflate_pixel(data, row);
+		c.crc = crc_of(c.crc, data, sizeof(data));
+		return output_write(w->out, data, sizeof(data)) && finish_chunk(&c, w->out) && w->out->size <= w->most;
+	}
 	return write_data(w, c, r.w * r.h <= SMALL) && w->out->size <= w->most;
 }
 
