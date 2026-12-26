@@ -192,3 +192,10 @@ anything(any_mode_square);
 	said_modes.skipped == (m)->skipped && said_modes.brightness == (m)->brightness && said_modes.color == (m)->color && \
 	VP8_EDGES(top, left) && ((m)->brightness != 10 || said_squares.small[any_mode_square & 15] == (m)->small[any_mode_square & 15]) && \
 	every(i, 4, (top)[i] < 10 && (left)[i] < 10))
+
+/* The same column as for the levels. */
+#ifndef VP8_FULL_ABOVE
+anything(any_column);
+#define VP8_HAS_COLUMN(d) (any_column >= 0 && any_column < (d)->across)
+#define VP8_FULL_ABOVE(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0].full
+#endif

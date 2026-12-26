@@ -323,3 +323,24 @@ vp8_says_header_end(void)
 	said_probs.skip = said_probs.skips ? vp8_take_word(VP8_NUMBER, 8) : 0;
 	said_phase = VP8_HEADER_END;
 }
+
+/* get_memory. Observe the results of the allocations, including failures. */
+static struct {
+	int requests, failed, tables;
+} said_memory;
+
+#define VP8_NO_MODE_ABOVE(d) (VP8_FULL_ABOVE(d) == 0 && \
+	whichever(any_column, (d)->across, every(c, 4, (d)->above[any_column].modes[c] == 0)))
+#define VP8_TABLE_BYTES_ENOUGH(d) ((d)->bytes >= FEW_BYTES)
+#define VP8_ALLOCATION(d, ok) (said_memory.requests >= 2 && said_memory.requests <= 3 && (ok) == !said_memory.failed && \
+	(!(ok) || (said_memory.requests == 2 + VP8_TABLE_BYTES_ENOUGH(d) && ((d)->tables != NULL) == VP8_TABLE_BYTES_ENOUGH(d) && \
+	VP8_NO_MODE_ABOVE(d))))
+
+static void *
+vp8_says_allocation(int i, void *p)
+{
+	__CPROVER_assert(i == said_memory.requests, "the requests for neighbours, planes and tables are in order");
+	said_memory.requests++;
+	said_memory.failed |= p == NULL;
+	return p;
+}

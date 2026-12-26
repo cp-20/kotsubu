@@ -12,12 +12,14 @@
 #define VP8_SEG_ITEM(item) vp8_says_segment(item)
 #define VP8_UPDATE(bit) vp8_says_update(bit)
 #define VP8_FILTER_ITEM(item) vp8_says_filter(item)
+#define VP8_ALLOC(i, p) vp8_says_allocation(i, p)
 #else
 #define VP8_SMALL_BIT(bit) (bit)
 #define VP8_MODE_BIT(bit) (bit)
 #define VP8_SEG_ITEM(item) (item)
 #define VP8_UPDATE(bit) (bit)
 #define VP8_FILTER_ITEM(item) (item)
+#define VP8_ALLOC(i, p) (p)
 #endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
@@ -778,23 +780,29 @@ PROMISE(
 	return 24 * (uint32_t) room * stride + stride;
 }
 
-/* Get the memory for the rows. Returns 0 if there isn't enough. */
+/* Get the memory for the rows. Returns 0 if there isn't enough.
+ * Meaning: no-tables */
 static int
 get_memory(Vp8Reader *d)
 PROMISE(
 	needs(object(d, sizeof(Vp8Reader)) && VP8_READER_SIZES(d) && d->rows.stride <= 1 << 15 && d->tables == NULL)
 	writes(pointer(d->above), pointer(d->planes), pointer(d->tables), heap)
 	gives(returned ? VP8_READER_MEMORY(d) : OWNED(d->above) && OWNED(d->planes) && OWNED(d->tables))
+	VP8_WORD_MEANS(
+		needs(!said_memory.requests && !said_memory.failed)
+		writes(said_memory.requests, said_memory.failed)
+		gives(VP8_ALLOCATION(d, returned))
+	)
 )
 {
 	const int stride = d->rows.stride;
-	d->above = calloc(d->across + 1, sizeof(*d->above));
-	d->planes = malloc(planes_size(d->room, stride));
+	d->above = VP8_ALLOC(0, calloc(d->across + 1, sizeof(*d->above)));
+	d->planes = VP8_ALLOC(1, malloc(planes_size(d->room, stride)));
 	if (!d->above || !d->planes)
 		return 0;
 	if (d->bytes < FEW_BYTES)
 		return 1;
-	d->tables = aligned_alloc(16, KINDS * sizeof(*d->tables));
+	d->tables = VP8_ALLOC(2, aligned_alloc(16, KINDS * sizeof(*d->tables)));
 	return d->tables != NULL;
 }
 
