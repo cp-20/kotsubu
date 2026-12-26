@@ -10,6 +10,7 @@
 #include "../webp-reader.c"
 #include "../webp-animation.c"
 #include "vp8.h"
+#include "alpha.h"
 
 /* ---- What the reader needs from the other files ---- */
 
@@ -120,7 +121,7 @@ lossy(int w, int h, int most_groups)
 
 typedef struct {
 	uint8_t *pixels;
-	int w, h, y;
+	int w, h, y, cut;
 } Taken;
 
 static void
@@ -149,6 +150,8 @@ read_all(File f, const WebpPicture *p, Taken *t)
 		else
 			status = 422;
 	}
+	if (HAS_ALPHA(&r))
+		t->cut = cut_alpha(r.alpha);
 	webp_finish(&r);
 	return status;
 }
@@ -170,7 +173,7 @@ color_at(const uint8_t *plane, int stride, int w, int h, int x, int y)
  * lossy pictures are compared with fractions. They may only be rounded at the end,
  * where a level can be off by a few hundredths. Returns the first other pixel. */
 static size_t
-other_color(File f, const uint8_t *expected, const uint8_t *found)
+other_color(File f, const uint8_t *expected, const uint8_t *found, int alpha)
 {
 	int w, h, stride, color_stride;
 	uint8_t *u, *v, *const light = WebPDecodeYUV(f.data, f.size, &w, &h, &u, &v, &stride, &color_stride);
@@ -186,7 +189,7 @@ other_color(File f, const uint8_t *expected, const uint8_t *found)
 			most = off > most ? off : most;
 		}
 		farthest = most > farthest ? most : farthest;
-		if (most > 0.55 || expected[4 * i + 3] != found[4 * i + 3])
+		if (most > 0.55 || (alpha && expected[4 * i + 3] != found[4 * i + 3]))
 			break;
 	}
 	WebPFree(light);
@@ -229,7 +232,7 @@ check(File f, const char *name, int whole)
 	if (WebPGetInfo(f.data, f.size, &w, &h) && w <= 2048 && h <= 2048) {
 		const size_t size = (size_t) 4 * w * h;
 		uint8_t *const expected = malloc(size);
-		Taken t = { malloc(size), w, h, 0 };
+		Taken t = { malloc(size), w, h, 0, 0 };
 		WebpFile about;
 		const int found = !webp_file(&about, f.data, f.size), status = found ? read_all(f, &about.still, &t) : 422;
 		const File known = found ? for_library(f, &about.still) : f;
@@ -241,7 +244,7 @@ check(File f, const char *name, int whole)
 		else if (good) {
 			size_t at = 0;
 			if (!about.still.lossless)
-				at = other_color(known, expected, t.pixels);
+				at = other_color(known, expected, t.pixels, whole || !t.cut);
 			else
 				while (at < size / 4 && !memcmp(expected + 4 * at, t.pixels + 4 * at, 4))
 					at++;
@@ -334,6 +337,40 @@ check_prefix(void)
 	free(data);
 }
 
+/* With these codes the last pixel needs the first bit of the last byte.
+ * Check the complete alpha and the same stream a bit short. */
+static void
+check_alpha_end(void)
+{
+	bits = 0;
+	put(1, 8);              /* Compressed, without a filter */
+	put(7, 3);              /* A table of 33 colors, green 1 to 33 */
+	put(32, 8);
+	put(0, 1);
+	put(9, 4);
+	put(0x1111, 16);
+	put(0, 3);              /* No more transforms, no cache, one group */
+	put(3, 4);              /* Green takes one bit per pixel */
+	put(1, 8);
+	put(0x1111, 16);
+	put(1023, 10);
+	const uint8_t head[10] = { 16, [4] = 9 };
+	uint8_t *picture;
+	const size_t size = WebPEncodeRGB((const uint8_t[30]) { 0 }, 10, 1, 30, 80, &picture);
+	if (!size)
+		abort();
+	uint8_t *const data = malloc(size + 64);
+	for (int cut = 0; cut <= 1; cut++) {
+		uint8_t *to = data + 12;
+		put_chunk(&to, "VP8X", head, 10);
+		put_chunk(&to, "ALPH", file, (bits + 7) / 8 - cut);
+		memcpy(to, picture + 12, size - 12);
+		check(finish_file(data, to + size - 12), "last alpha bit", !cut);
+	}
+	WebPFree(picture);
+	free(data);
+}
+
 /* ---- Animations ---- */
 
 static long movies, blended;
@@ -390,7 +427,7 @@ pixels_of(File f, int rgba, int *lossy)
 		return (uint32_t *) (rgba ? WebPDecodeRGBA : WebPDecodeBGRA)(f.data, f.size, &ignored, &ignored);
 	check(f, "a frame", 1);
 	uint32_t *const pixels = WebPMalloc((size_t) 4 * w * h);
-	Taken t = { (uint8_t *) pixels, w, h, 0 };
+	Taken t = { (uint8_t *) pixels, w, h, 0, 0 };
 	read_all(f, &about.still, &t);
 	for (int i = 0; rgba && i < w * h; i++)
 		pixels[i] = (pixels[i] & 0xff00ff00) | (pixels[i] >> 16 & 255) | (pixels[i] & 255) << 16;
@@ -575,6 +612,7 @@ main(int argc, char **argv)
 			check_movie(1 + some(80), 1 + some(80), 1 + some(7));
 	}
 	check_prefix();
+	check_alpha_end();
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
 	printf("webp: %ld files read, %ld refused, %ld unclear\n", accepted, refused, unclear);
 	printf("colors: at most %.3f from the exact ones\n", farthest);
