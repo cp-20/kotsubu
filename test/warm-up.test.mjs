@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { convert } from "kotsubu";
+import { bundle, compatibilityDate } from "../scripts/workerd.mjs";
 import { chunk, movie, svg } from "./inputs.mjs";
 
 // Rows of an opaque PNG file, with another filter in each one
@@ -58,4 +61,43 @@ test("after warmUp, common conversions find compiled code", async t => {
     const rest = Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf("\n")), compiled(part)]));
     assert.equal(parts.length, Object.keys(files).length);
     for (const [name, count] of Object.entries(rest)) assert.ok(count <= 4, `${name}: V8 compiles ${count} more functions`);
+});
+
+// V8 collects garbage when about 1 MB of it is there. If warmUp() leaves nearly
+// as much, one of the first requests has to wait for that, and which one is
+// chance. Only workerd shows this: V8 stores numbers in another way in Node.js.
+test("warmUp leaves little garbage in workerd", { skip: process.platform !== "linux" && "needs stdbuf" }, async t => {
+    const folder = mkdtempSync(join(tmpdir(), "kotsubu-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    writeFileSync(join(folder, "index.mjs"), `import { warmUp } from ${JSON.stringify(fileURLToPath(new URL("../dist/worker.mjs", import.meta.url)))};
+await warmUp();
+export default { fetch: () => new Response("a") };`);
+    const { root, parts } = bundle(folder);
+    const modules = parts.map(({ name }) => `(name = "${name}", ${name.endsWith(".wasm") ? "wasm" : "esModule"} = embed "${name}")`);
+    writeFileSync(join(root, "config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (v8Flags = ["--trace-gc"],
+    services = [(name = "main", worker = (modules = [${modules}], compatibilityDate = "${compatibilityDate}"))],
+    sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]);`);
+    // V8 writes to a buffer, which stdbuf takes away.
+    const program = createRequire(import.meta.url)("workerd").default;
+    const child = spawn("stdbuf", ["-o0", program, "serve", "--control-fd=3", "config.capnp"], { cwd: root, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+    t.after(() => child.kill("SIGKILL"));
+    let output = "", control = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", data => output += data);
+    const port = await new Promise((resolve, reject) => {
+        child.on("error", reject).on("exit", () => reject(new Error(output)));
+        child.stdio[3].on("data", data => {
+            const found = /"port":\s*(\d+)/.exec(control += data);
+            if (found) resolve(found[1]);
+        });
+    });
+    const collections = () => output.match(/(Scavenge|Mark-Compact).*/g) ?? [];
+    const send = async count => {
+        for (let i = 0; i < count; i++) await (await fetch(`http://127.0.0.1:${port}/`)).text();
+        await new Promise(resolve => setTimeout(resolve, 20));
+    };
+    await send(60);
+    assert.deepEqual(collections(), [], "V8 collected garbage in warmUp() or in the first 60 requests");
+    for (let i = 0; i < 50 && !collections().length; i++) await send(100);
+    assert.ok(collections().length, "V8 has to tell when it collects garbage, or this test sees nothing");
 });

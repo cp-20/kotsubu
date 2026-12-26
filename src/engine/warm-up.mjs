@@ -2,25 +2,42 @@
 // has run for a while. So these pictures have to reach the code of common
 // conversions, and they have to be large enough for the inner loops. All of
 // them are made here. Our own encoders write the files that are read again.
+//
+// They should leave little garbage. V8 collects it after about 1 MB, and the
+// request in which that happens has to wait. In Workers, whole numbers from 2^30
+// on and fractions need memory of their own while V8 hasn't optimized a loop.
 
-// A BMP file like a photo: smooth areas, edges and texture. Each pixel is one
-// number with 8 bits for each color, and no sum exceeds them.
-function photo(width, height, texture) {
+// 264 × 64 pixels like a photo: smooth areas, edges and texture. Each pixel is
+// one number with 8 bits for each color, and no sum exceeds them.
+function photoPixels() {
+    const pixels = new Uint32Array(264 * 64), across = new Uint32Array(264);
+    const wave = (n, colors) => Math.round(50 + 50 * Math.sin(n / 40)) * colors;
+    for (let x = 0; x < 264; x++) across[x] = wave(x, 0x10100) + wave(x + 90, 1);
+    for (let y = 0, i = 0, random = 1; y < 64; y++) {
+        const down = wave(y, 0x101) + wave(y + 60, 0x10000);
+        for (let x = 0; x < 264; x++) {
+            // A shift register, whose numbers stay below 2^30
+            random = random >> 1 ^ -(random & 1) & 0x20000029;
+            const shape = (x & 96) === 96 && y & 32 ? 0x203040 : 0;
+            pixels[i++] = across[x] + down + (random >>> 8 & 0x0f0f0f) ^ shape;
+        }
+    }
+    return pixels;
+}
+
+// A BMP file that repeats these pixels, which takes less time than making more
+function photo(width, height, pixels) {
     const file = new Uint8Array(56 + 4 * width * height), header = new DataView(file.buffer);
     header.setUint16(0, 0x424d);
     for (const [at, value] of [[2, file.length], [10, 56], [14, 40], [18, width], [22, height], [26, 0x200001]])
         header.setUint32(at, value, true);
-    const pixels = new Uint32Array(file.buffer, 56);
-    const wave = (n, colors) => Math.round(50 + 50 * Math.sin(n / 40)) * colors;
-    const across = Uint32Array.from({ length: width }, (_, x) => wave(x, 0x10100) + wave(x + 90, 1));
-    for (let y = 0, i = 0, random = 1; y < height; y++) {
-        const down = wave(y, 0x101) + wave(y + 60, 0x10000);
-        for (let x = 0; x < width; x++) {
-            random = Math.imul(random, 69069) + 1;
-            const shape = (x & 96) === 96 && y & 64 ? 0x203040 : 0;
-            pixels[i++] = across[x] + down + (random >>> 8 & texture) ^ shape;
-        }
+    const target = new Uint32Array(file.buffer, 56);
+    for (let y = 0; y < 64; y++) {
+        const row = pixels.subarray(264 * y, 264 * y + Math.min(264, width));
+        for (let x = 0; x < width; x += 264) target.set(row, width * y + x);
     }
+    for (let y = 64; y < height; y += 64)
+        target.copyWithin(width * y, 0, width * Math.min(64, height - y));
     return file;
 }
 
@@ -74,7 +91,7 @@ function animation(clear) {
 
 export async function warmUp(convert) {
     const make = async (input, options) => (await convert(input, options)).data;
-    const large = photo(528, 384, 0x0f0f0f), small = photo(224, 168, 0x070707);
+    const pixels = photoPixels(), large = photo(528, 352, pixels), small = photo(224, 168, pixels);
     const baseline = await make(large, { format: "baseline-jpeg" });
     const drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
     const screen = await make(shapes(528, 264, paper), { format: "png" });
