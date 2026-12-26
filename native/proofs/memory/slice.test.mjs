@@ -238,11 +238,28 @@ int two(int n) PROMISE(needs(1) writes() gives(returned == 2)) { return one(n); 
     assert.match(tree(t, files(" Proof: values"))("one").stdout, /^FAILED one /m);
 });
 
-test("a proof can have more parts than checks", cbmc, t => {
-    const prove = tree(t, { "next.c": "/* Proof: z3; parts 9 */\nint next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }\n" });
-    const { status, stdout } = prove("next");
-    assert.equal(status, 0, stdout);
-    assert.match(stdout, /^9 of 9 functions keep their promises/m);
+const next = option => ({ "next.c": `/* Proof: ${option} */
+int next(int *n) PROMISE(needs(object(n, 4) && *n == 0) writes(*n) gives(returned == 1)) { return ++*n; }
+` });
+
+test("the parts of a proof share its checks, even if there are more parts than checks", cbmc, t => {
+    const checks = (option, parts) => {
+        const { status, stdout } = tree(t, next(option))("next");
+        assert.equal(status, 0, stdout);
+        assert.match(stdout, new RegExp(`^${parts} of ${parts} functions keep their promises`, "m"));
+        return [...stdout.matchAll(/^proven next .*: (\d+) checks /gm)].reduce((sum, [, n]) => sum + Number(n), 0);
+    };
+    const all = checks("no-tables", 1);
+    assert.ok(all > 9);
+    assert.deepEqual([checks("parts 4", 4), checks("z3", 1), checks("z3; parts 2", 2), checks("z3; parts 9", 9)], [all, all, all, all]);
+});
+
+test("a result of an earlier run doesn't count if a part has other checks now", cbmc, t => {
+    const prove = tree(t, next("z3; parts 2")), known = ({ status, stdout }) => {
+        assert.equal(status, 0, stdout);
+        return stdout.match(/ \(as before\)$/gm)?.length ?? 0;
+    };
+    assert.deepEqual([known(prove("next")), known(prove("next")), known(prove("next", "=== part - 1", "=== parts - part"))], [0, 2, 0]);
 });
 
 test("what other files have to know about a proof stands next to the promise", cbmc, t => {

@@ -113,9 +113,9 @@ const calculations = ["signed-overflow", "div-by-zero", "undefined-shift"];
 const withoutThem = text => `#pragma CPROVER check push\n${calculations.map(c => `#pragma CPROVER check disable "${c}"\n`).join("")}${text}#pragma CPROVER check pop\n`;
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
-// The results of earlier runs count as long as the same program gets the same options. A higher number makes them worthless. That is necessary if this
-// file has believed something wrong, and if "parts" divides the checks in another way. The results for faults.c only count for exactly this prover, so
-// that it finds the faults itself after each change.
+// The results of earlier runs count as long as the same program gets the same options, and groups() divides it in the same way. A higher number makes them
+// worthless. That is necessary if this file has believed something wrong. The results for faults.c only count for exactly this prover, so that it finds the
+// faults itself after each change.
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
@@ -498,6 +498,19 @@ async function badlyClosed(unit, name, callees) {
     return found.join("\n");
 }
 
+/** What the solver gets at the same time for this part of a proof. Without "parts" and "z3", that is everything. Neighbors have much in common, so each part has
+ *  checks that follow each other. Those in harness() belong together. All promises about a large table can need more than 20 GB with z3. So it proves one after
+ *  the other, then what is about pointers, and then the rest. For write_some() (deflate-blocks.c), these two take a minute, but more than 25 minutes together.
+ *  Whether the end is within reach is a question of its own, too, because the answer is an example and not a proof: z3 can give up if it has to find both. */
+function groups(checks, z3, part, parts) {
+    const own = checks.filter(check => check.startsWith("harness.")), others = checks.filter(check => !own.includes(check));
+    const alone = check => !z3 || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), pointer = check => /\.pointer_(dereference|arithmetic)\.\d+$/.test(check);
+    const rest = others.filter(check => !alone(check));
+    const all = [own, ...others.filter(alone).map(check => [check]), rest.filter(pointer), rest.filter(check => !pointer(check))].filter(group => group.length);
+    const mine = all.filter((_, i) => Math.floor(i * parts / all.length) === part - 1);
+    return z3 || !mine.length ? mine : [mine.flat()];
+}
+
 /** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
  *  program failed, and "large" that it needs more memory. */
 async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
@@ -571,7 +584,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
-        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts] : []])).digest("hex"), kept = join(folder, "proven");
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts, String(groups)] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
         const before = readFileSync(place, "utf8"), [old, spent, verdict, ...lines] = before.split("\n"), [seconds, memory = 0] = spent.split(" ").map(Number);
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
@@ -614,23 +627,16 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         const { text } = await solve("--property", options.trace, "--trace", "--trace-show-function-calls");
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
-    // What the solver gets at the same time, usually all checks. Together, all promises about a large table can need more than 20 GB with z3. So it proves
-    // one after the other, and then everything else. Whether the end is within reach is a question of its own, too, because the answer is an example
-    // and not a proof: z3 can give up if it has to find both at once.
-    let groups = [[]];
+    let asked = [[]];
     if ("z3" in extra || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
-        const own = all.filter(check => check.startsWith("harness.")), others = all.filter(check => !own.includes(check));
-        const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = others.filter(check => !single(check));
-        // Neighbors have much in common. So each part has checks that follow each other. Those in harness() belong together.
-        groups = [own, ...others.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
-        if (!groups.length) return definite(true, "no checks");
-        if (!("z3" in extra)) groups = [groups.flat()];
+        asked = groups(all, "z3" in extra, part, parts);
+        if (!asked.length) return definite(true, "no checks");
     }
     const found = [];
     let right = 0;
-    for (const group of groups) {
+    for (const group of asked) {
         const done = await solve(...group.flatMap(check => ["--property", check])), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
         const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
         // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
@@ -639,9 +645,9 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         right += good;
     }
     // The checks in harness() have to fail. If one at the end doesn't, nothing gets there. That is fine if there are no such results, but not for all sides.
-    const wrong = found.filter(f => ![end, some].includes(f.meaning)), asked = groups.flat(), fails = i => found.some(f => f.check === `harness.assertion.${i}`);
+    const wrong = found.filter(f => ![end, some].includes(f.meaning)), tried = asked.flat(), fails = i => found.some(f => f.check === `harness.assertion.${i}`);
     const sides = ends.length ? ends : [""], exists = (_, i) => fails(i + 1), any = sides.some(exists);
-    const empty = !asked.length || asked.includes("harness.assertion.1") ? sides.filter((e, i) => !fails(i + ends.length + 1) && (exists(e, i) || !any)) : [];
+    const empty = !tried.length || tried.includes("harness.assertion.1") ? sides.filter((e, i) => !fails(i + ends.length + 1) && (exists(e, i) || !any)) : [];
     if (!wrong.length && empty.length)
         return definite(false, empty.map(e => e ? `Nothing gets to the end with ${e}, so a part of gives() is empty.` : "Nothing gets to the end, so all of its promises are empty.").join("\n"));
     if (!wrong.length) return definite(true, `${right} checks`);
