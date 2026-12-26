@@ -61,7 +61,7 @@ def showMacroblock (v : Video) (i : Nat) : Text :=
   let m := v.macroblocks.values[i]!
   let s := m.steps
   object [("steps", list ([s.mean, s.waves, s.secondMean, s.secondWaves, s.colorMean, s.colorWaves].map number)),
-    ("smoothing", number m.smoothing), ("plain", number m.plain),
+    ("smoothing", number m.smoothing),
     ("pieces", list ((m.pieces (i % v.macroblocks.w) (i / v.macroblocks.w)).map fun p => object [
       ("plane", number p.plane), ("x", number p.x), ("y", number p.y), ("side", number p.side),
       ("terms", list (p.terms.map fun t => list [number t.step, number t.level])),

@@ -199,8 +199,8 @@ async function testRandom() {
     videos.forEach((video, i) => {
         const f = frames[i], { data } = files[i];
         check(video.simple === !!f.simple && video.sharpness === f.sharpness, "a frame has the filter that was written", data);
-        check(isDeepStrictEqual(video.macroblocks.map(({ steps, smoothing, plain, pieces }) => ({ steps, smoothing, plain, terms: pieces.map(({ terms }) => terms) })),
-            f.macroblocks.map(m => ({ steps: stepsOf(f, m.segment).flat(), smoothing: smoothingOf(f, m), plain: m.mode === "dc" && m.color === "dc", terms: termsOf(f, m) }))),
+        check(isDeepStrictEqual(video.macroblocks.map(({ steps, smoothing, pieces }) => ({ steps, smoothing, terms: pieces.map(({ terms }) => terms) })),
+            f.macroblocks.map(m => ({ steps: stepsOf(f, m.segment).flat(), smoothing: smoothingOf(f, m), terms: termsOf(f, m) }))),
         "each macroblock has the steps, levels and smoothing that were written", data);
         // Level 0 turns the filter off for the same macroblocks.
         const bare = libwebp.planes(webp(write({ ...f, w: 16 * columns(f), h: 16 * rows(f), level: 0 })));

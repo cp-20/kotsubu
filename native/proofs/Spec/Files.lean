@@ -140,9 +140,6 @@ structure Macroblock where
   steps : Steps
   /-- How strong the filter for its edges is (RFC 6386, 9.6 and 15) -/
   smoothing : Nat
-  /-- Are brightness and colors predicted as the mean of their neighbours (DC_PRED,
-      12.2)? -/
-  plain : Bool
   /-- What the decoder expects for the samples of each square -/
   predictions : Array (Array Nat)
   /-- The 16 levels of each square -/

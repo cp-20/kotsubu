@@ -53,31 +53,21 @@ def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light �
     group.isEmpty || distance value.toNat mean ≤ 0.52) groups &&
   plane.calm (groups.map fun group => if group.isEmpty then none else some group)
 
-/-- Can this pair be the rounded result of a single mixture of the others?
-    The convex hull of the others must meet the closed square of radius 1/2 around the pair.
-    A line separating them would face one of four ways, according to the signs of its normal.
-    In each case reflect the axes, move the corresponding corner to zero and double the units.
-    The hull has to reach the lower left quadrant. Either a point is there, or a segment from
-    (a,b) on the left to (c,d) below crosses the vertical axis at or below zero. -/
-def together (others : List (Int × Int)) (pair : Int × Int) : Bool :=
-  let reaches (s t : Int) : Bool :=
-    let points := others.map fun (u,v) => (2 * s * (u - pair.1) - 1, 2 * t * (v - pair.2) - 1)
-    points.any fun (a,b) => a < 0 && (b < 0 || points.any fun (c,d) => d < 0 && b * c ≤ a * d)
-  reaches 1 1 && reaches 1 (-1) && reaches (-1) 1 && reaches (-1) (-1)
-
-/-- Smooth decoding mixes a hidden group's chroma into its neighbours. Choose both components
-    together from groups that count in the same 8 × 8 pixels, or else the same macroblock. -/
-def blends (cb cr : Grid UInt8) (groups : Grid (List Wanted)) : Bool :=
-  let count : Grid Bool := groups.map (!·.isEmpty)
-  let pair (x y : Nat) : Int × Int := ((cb.at x y).toNat, (cr.at x y).toNat)
-  let near (side x y : Nat) := (List.range (side * side)).filterMap fun i =>
-    let (x, y) := (x / side * side + i % side, y / side * side + i / side)
-    if count.at x y then some (pair x y) else none
-  everywhere cb.w cb.h fun x y =>
-    if count.at x y then true else
-    let close := near 4 x y
-    let others := if close.isEmpty then near 8 x y else close
-    others.isEmpty || together others (pair x y)
+/-- Where no pixel counts, a sample of the colors is free. But when a decoder changes colors smoothly, each sample
+    gets into the 4 × 4 pixels around it. If somebody sees any of these, it is the mean of their colors, up to
+    rounding, and each pixel counts by its alpha. So a pixel that nobody notices can't bring its color to others.
+    `painted` has all pixels that somebody sees, and nothing else. Samples behind the picture don't matter. -/
+def blends (cb cr : Grid UInt8) (groups : Grid (List Wanted)) (painted : Picture) : Bool :=
+  everywhere ((painted.w + 1) / 2) ((painted.h + 1) / 2) fun x y =>
+    let around : List (Nat × Nat × Int) := (List.range 16).filterMap fun i =>
+      -- The square begins one pixel above the 2 × 2 pixels of the sample, and to the left of them.
+      let (column, row) := (2 * x + i % 4, 2 * y + i / 4)
+      if column = 0 || row = 0 then none else some (column - 1, row - 1, (painted.at (column - 1) (row - 1)).a.toNat)
+    let isMean (plane : Grid UInt8) : Bool :=
+      let own : Int := (plane.at x y).toNat
+      let apart := around.map fun (column, row, alpha) => alpha * ((plane.at (column / 2) (row / 2)).toNat - own)
+      2 * apart.sum.natAbs ≤ (around.map (·.2.2)).sum
+    !(groups.at x y).isEmpty || (isMean cb && isMean cr)
 
 /-- Are all levels of a square right for this plane of the source, which has all of its values? -/
 def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
@@ -96,30 +86,60 @@ def areWhole (targets planes : List (Grid UInt8)) (sides : List Nat) : Bool :=
 
 /- ---- WebP ---- -/
 
-/-- A macroblock without anything to keep: its colors are the mean of its neighbours, and it
-    has no patterns. -/
-def Macroblock.empty (m : Macroblock) : Bool :=
-  m.plain && m.levels.all (·.all (· = 0)) && m.second.all (·.all (· = 0))
+/-- Does nobody see what this pattern does? A pattern belongs to the samples where it isn't zero.
+    For most of them, that is a square of 4 × 4 samples. Only the patterns of the second transform
+    belong to all 16 × 16 pixels of a macroblock. -/
+def Piece.unseen (p : Piece) (hides : Nat → Nat → Bool) (t : Term) : Bool :=
+  (List.range (p.side * p.side)).all fun i => t.pattern[i]?.getD 0 = 0 || hides (p.x + i % p.side) (p.y + i / p.side)
 
-/-- Lossy WebP: are planes and levels right for this picture? What a frame only `keeps` counts
-    like a transparent pixel. -/
-def Video.claims (v : Video) (want : Reduced) (keeps : Nat → Nat → Bool) (targets : List (Grid UInt8)) : Claims :=
+/-- Are the levels of a square right, if they are left out for what nobody sees? A
+    pattern that nobody sees has level 0. All others have the same precision as if everything was
+    seen, also if only one of their samples is.
+
+    This is about the samples before a decoder smooths the edges between squares. There, it mixes
+    samples from both sides, so those that nobody sees can change up to three seen ones next to
+    them. It only does this where the two sides hardly differ. One application across one edge changes
+    each 8-bit sample by at most 1 / 4 of the inner edge limit plus 1 / 2, or 27 / 64 of the
+    macroblock edge limit plus 1 (`subblockFilter_bounded` and `mbFilter_bounded` in Vp8Filter.lean).
+    These bounds exclude subsequent passes and color enlargement. They depend on the quality and not on
+    what is on the other side, so they are the same between two seen squares. -/
+def levelsSeen (planes : List (Grid UInt8)) (hides : (plane x y : Nat) → Bool) (piece : Piece) : Bool :=
+  let (unseen, others) := piece.terms.partition (piece.unseen (hides piece.plane))
+  unseen.all (·.level = 0) && levelsRight webpPrecision planes { piece with terms := others }
+
+/-- Lossy WebP: are planes and levels right for this picture? Nobody sees transparent pixels, and those
+    which a frame only `keeps`. But the colors stand for the pixels that it keeps as well, because the
+    seen pixels next to them have to be right. The brightness of kept pixels gets nowhere else, so it
+    is free. All that nobody sees is left out in the frames of a `moving` picture. In a still one, that
+    is so for macroblocks without any seen pixel, and in all others each level is right. -/
+def Video.claims (v : Video) (moving : Bool) (want : Reduced) (keeps : Nat → Nat → Bool) (targets : List (Grid UInt8)) : Claims :=
   let hides (x y : Nat) : Bool := keeps x y || match want with | .pixels p => (p.at x y).a = 0 | .planes .. => false
-  let nothing (column row : Nat) : Bool := (List.range 256).all fun i =>
-    hides (min (16 * column + i % 16) (v.w - 1)) (min (16 * row + i / 16) (v.h - 1))
+  -- Behind the edges, the last row and column go on. A sample of a color stands for 2 × 2 pixels, and
+  -- those around these get a part of it if colors change smoothly (`enlarged` in Colors.lean).
+  let hidden (x y : Nat) : Bool := hides (min x (v.w - 1)) (min y (v.h - 1))
+  let nothing (column row : Nat) : Bool := (List.range 256).all fun i => hidden (16 * column + i % 16) (16 * row + i / 16)
+  let hidesSample (plane x y : Nat) : Bool :=
+    -- Nothing gets a part of what is behind the edges.
+    if plane = 0 then x ≥ v.w || y ≥ v.h || hidden x y else
+      x ≥ v.u.w || y ≥ v.u.h || (List.range 16).all fun i => hidden (2 * x + i % 4 - 1) (2 * y + i / 4 - 1)
   [match want with
    | .pixels p =>
-     let pixels := seen (.make p.w p.h fun x y => if keeps x y then default else p.at x y)
+     let painted : Picture := .make p.w p.h fun x y => if keeps x y then default else p.at x y
      ("its planes stand for the pixels", match targets with
        | [y, cb, cr] =>
-         let colors := groups pixels 2
-         stands y (groups pixels 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
-         blends cb cr colors
+         let colors := groups (seen p) 2
+         stands y (groups (seen painted) 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
+         blends cb cr colors painted
        | _ => false)
-   | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [16, 8, 8]),
+   | .planes y cb cr => ("its planes are the reduced ones", match targets with
+     | [light, u, v] =>
+       let light := Grid.make light.w light.h fun i j => if hidden i j then y.nearest i j else light.at i j
+       areWhole [light, u, v] [y, cb, cr] [16, 8, 8]
+     | _ => false),
    ("each level is right", (List.range v.macroblocks.h).all fun row => (List.range v.macroblocks.w).all fun column =>
       let m := v.macroblocks.at column row
-      if nothing column row then m.empty else (m.pieces column row).all (levelsRight webpPrecision targets))]
+      (m.pieces column row).all (if moving || nothing column row then levelsSeen targets hidesSample
+        else levelsRight webpPrecision targets))]
 
 /- ---- JPEG ---- -/
 
@@ -184,7 +204,7 @@ def Image.alpha : Image → (x y : Nat) → Rat
 
     A lossy result may still store a picture without losses, because this often takes fewer
     bytes for drawings. If only planes were reduced, it has their colors. -/
-def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
+def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let place := s.place
   let want := now.cut place
   let keeps (x y : Nat) : Bool := s.front && s.image.alpha x y = 0
@@ -206,7 +226,7 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Reduced) (targe
     let shown : Grid UInt8 := .make place.w place.h fun x y => if keeps x y then 0 else 255
     [none, ("a lossless result has the colors of the planes",
       p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) shown videoShade)]
-  | .video v, want => alpha :: v.claims want keeps targets
+  | .video v, want => alpha :: v.claims moving want keeps targets
   | .photo p, want => p.holds want targets
 
 /-- The brightness and colors of all pixels that a frame without losses paints, and what it
@@ -227,9 +247,10 @@ def alike [BEq α] [Hashable α] [BEq β] (pairs : List (α × β)) : Bool :=
 #guard alike [(1, 'a'), (2, 'a'), (1, 'a')] && !alike [(1, 'a'), (2, 'a'), (1, 'b')]
 
 /-- The same for all steps -/
-def stepClaims (t : Trusted) (job : Job) : List Step → List Reduced → List (List (Grid UInt8)) → (last : Reduced) → Claims
+def stepClaims (t : Trusted) (job : Job) (moving : Bool) : List Step → List Reduced → List (List (Grid UInt8)) → (last : Reduced) → Claims
   | [], [], targets, _ => [("there are planes for the frames only", targets.isEmpty)]
-  | s :: steps, now :: others, targets, last => s.claims t job last now (targets.headD []) ++ stepClaims t job steps others targets.tail now
+  | s :: steps, now :: others, targets, last =>
+    s.claims t job moving last now (targets.headD []) ++ stepClaims t job moving steps others targets.tail now
   | _, _, _, _ => [("the result has all frames", false)]
 
 /- ---- Everything else in a result ---- -/
@@ -350,6 +371,6 @@ def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : 
   -- different ones of them, transparent pixels could give a texture to something flat.
   [("the same brightness and colors always become the same color",
       alike ((target.steps.zip b.reduced).flatMap fun (s, now) => s.paints now))] ++
-  stepClaims t job target.steps b.reduced b.targets (.pixels (.make r.w r.h fun _ _ => default))
+  stepClaims t job target.animated target.steps b.reduced b.targets (.pixels (.make r.w r.h fun _ _ => default))
 
 end Kotsubu.Spec

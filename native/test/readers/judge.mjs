@@ -84,17 +84,16 @@ function reductions([w, h], [outW, outH], moving) {
 
 const whole = (n, unit) => Math.ceil(n / unit) * unit;
 
-// The planes for which the levels of a frame stand. A JPEG file has a `quality`. A pixel that a WebP file
-// doesn't show can still keep what is on the screen there.
+// The planes for which the levels of a frame stand, also where it only keeps what is on the screen. A JPEG file has a `quality`.
 async function targets({ place: [left, top, w, h], lossy, quality, file }, screen) {
     if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
     const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h), own = quality ? undefined : (await shown(file))[0].pixels;
     for (let y = 0; y < h; y++)
         for (let x = 0; x < w; x++) {
-            const i = w * y + x, hidden = own?.[4 * i + 3] === 0;
-            const [r, g, b, a] = hidden ? [0, 0, 0, 0] : screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
+            const i = w * y + x, [r, g, b, a] = screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
             parts.HEAPU8.set([b, g, r, a], bgra + 4 * i);
-            parts.HEAPU8[alpha + i] = a;
+            // What a frame only keeps is there, but nobody sees it.
+            parts.HEAPU8[alpha + i] = own?.[4 * i + 3] === 0 ? 0 : a;
         }
     const first = quality ? parts._jpeg_planes(bgra, w, h, quality) : parts._planes(bgra, alpha, w, h);
     // Colors have half the size, except in JPEG files with a high quality. A side has whole squares.

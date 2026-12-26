@@ -524,7 +524,7 @@ def withoutBit (step : Nat) (refined : Bool) : List String :=
   let video : Video := {
     w := 2, h := 2, y := plain 2 2 126, u := plain 1 1 128, v := plain 1 1 128, alpha := none, simple := false, sharpness := 0
     macroblocks := plain 1 1 {
-      steps := stepsOf 80, smoothing := filterOf 80, plain := true, second := some (.replicate 16 0)
+      steps := stepsOf 80, smoothing := filterOf 80, second := some (.replicate 16 0)
       predictions := .replicate 16 (.replicate 16 126) ++ .replicate 8 (.replicate 16 128), levels := .replicate 24 (.replicate 16 0) } }
   faults { webp 80 with width := some 2 } (still (.photo (grayPhoto c)) .jpeg) (still (.video video))
     { frames [q] [q] with n := 2, parts := [{ n := 2, coarse := true, samples := plain 2 2 128 }], targets := [[y, plain 8 8 128, plain 8 8 128]] }
@@ -591,7 +591,7 @@ def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (so
 /-- A macroblock whose samples are what these numbers say, without any pattern -/
 def flat (quality : Nat) (y u v : Nat) : Macroblock :=
   let square (n : Nat) : Array Nat := .replicate 16 n
-  { steps := stepsOf quality, smoothing := filterOf quality, plain := true, second := some (.replicate 16 0)
+  { steps := stepsOf quality, smoothing := filterOf quality, second := some (.replicate 16 0)
     predictions := .replicate 16 (square y) ++ .replicate 4 (square u) ++ .replicate 4 (square v)
     levels := .replicate 24 (.replicate 16 0) }
 
@@ -635,18 +635,62 @@ def corner (hidden : UInt8) : List String :=
   coded 99 p [{ block with predictions }] [plain 16 16 128, u, plain 8 8 128]
 #guard corner 128 = [] && corner 240 = ["its planes stand for the pixels"]
 
-/-- 2 × 2 pixels share a color. The first two groups here are red and blue, and nobody sees the others. -/
-def mixed (near far : UInt8 × UInt8) : Bool :=
+/-- 2 × 2 pixels share a color. The first two groups here are red and blue, and nobody sees the others. The two samples to
+    the `right` touch only blue. `first` and `second` are below, and touch both. All others touch nothing. -/
+def mixed (right first second : UInt8 × UInt8) (far : UInt8 × UInt8 := (0,255)) : Bool :=
   let p : Picture := .make 16 16 fun x y =>
     if y < 2 && x < 4 then (if x < 2 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩) else default
   let uv : Grid (UInt8 × UInt8) := .make 8 8 fun x y =>
-    if y = 0 && x < 2 then (if x = 0 then (90,240) else (240,110)) else if x < 4 && y < 4 then near else far
+    if y = 0 && x < 2 then (if x = 0 then (90,240) else (240,110))
+    else if y < 2 && x = 2 then right else if y = 1 && x < 2 then (if x = 0 then first else second) else far
   let (cb, cr) := (uv.map Prod.fst, uv.map Prod.snd)
   let colors := groups (seen p) 2
-  stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) && blends cb cr colors
-#guard mixed (90,240) (240,110) && mixed (165,175) (165,175)
-#guard !mixed (89,240) (165,175) && !mixed (165,175) (241,110)
-#guard !mixed (240,240) (165,175) && !mixed (165,175) (90,110)
+  stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) && blends cb cr colors p
+-- Two of three pixels are red for the first one, and two are blue for the second one.
+#guard mixed (240,110) (140,197) (190,153) && mixed (240,110) (140,197) (190,153) (128,128)
+#guard !mixed (165,175) (140,197) (190,153) && !mixed (239,110) (140,197) (190,153)
+#guard !mixed (240,110) (139,197) (190,153) && !mixed (240,110) (140,197) (190,154) && !mixed (240,110) (190,153) (140,197)
+
+/-- A macroblock with a mode for each small square. Their predictions say what the samples are:
+    brightness by the number of the square, and the first color in its first square. -/
+def small (y : Nat → Nat) (u : Nat := 128) : Macroblock :=
+  let block := flat 99 0 128 128
+  { block with
+    second := none
+    predictions := block.predictions.mapIdx fun i square => if i < 16 then .replicate 16 (y i) else if i = 16 then .replicate 16 u else square }
+
+/-- The same with another level for a pattern of one square -/
+def leveled (m : Macroblock) (square pattern : Nat) (level : Int) : Macroblock :=
+  { m with levels := m.levels.modify square (·.set! pattern level) }
+
+/-- A still picture in one macroblock without any levels: the decoder expects these samples. -/
+def expected (p : Picture) (y : Grid UInt8) (uv : Grid (UInt8 × UInt8)) : List String :=
+  let planes := [y, uv.map Prod.fst, uv.map Prod.snd]
+  let square (plane : Grid UInt8) (across i : Nat) : Array Nat :=
+    (List.range 16).toArray.map fun k => (plane.at (4 * (i % across) + k % 4) (4 * (i / across) + k / 4)).toNat
+  let predictions := (List.range 24).toArray.map fun i =>
+    if i < 16 then square y 4 i else square planes[(i - 12) / 4]! 2 (i % 4)
+  coded 99 p [{ flat 99 128 128 128 with second := none, predictions }] planes
+
+/-- The lower right quarter is blue. The first six rows and columns are yellow, and everything between them is transparent.
+    Three hidden samples touch the corner of the blue quarter, and get 7 of 16 parts of its color. The one in the
+    corner is `corner`, and those beside it are `edge`. -/
+def blueCorner (yellow : UInt8) (corner edge : UInt8 × UInt8) : List String :=
+  let p : Picture := .make 16 16 fun x y =>
+    if x < 6 || y < 6 then ⟨255, 255, 0, yellow⟩ else if x ≥ 8 && y ≥ 8 then ⟨0, 0, 255, 255⟩ else default
+  expected p (.make 16 16 fun x y => if x ≥ 8 && y ≥ 8 then 41 else 210) <| .make 8 8 fun x y =>
+    if x ≥ 4 && y ≥ 4 then (240,110) else if x = 3 && y = 3 then corner else if (x = 3 && y > 3) || (y = 3 && x > 3) then edge else (16,146)
+-- All of the hidden samples can't have the color of the yellow side, whether somebody notices it or not.
+#guard blueCorner 1 (16,146) (16,146) = ["its planes stand for the pixels"]
+#guard blueCorner 255 (16,146) (16,146) = ["its planes stand for the pixels"]
+#guard blueCorner 1 (234,111) (239,110) = []
+
+/-- A square of 4 × 4 pixels, whose lower half is transparent. Samples behind the picture are free. -/
+def small4 (inside : UInt8) : List String :=
+  let p : Picture := .make 4 4 fun _ y => if y < 2 then ⟨41, 0, 251, 255⟩ else default
+  expected p (.make 16 16 fun _ y => if y < 2 then 51 else 128) (.make 8 8 fun x y =>
+    if y = 0 then (232,128) else if x < 2 && y = 1 then (inside,128) else (128,128))
+#guard small4 232 = [] && small4 128 = ["its planes stand for the pixels"]
 
 /-- Two macroblocks. The left one is transparent, or not. Its neighbour uses its colors for
     pixels at the edge, so they matter in any case. -/
@@ -670,7 +714,7 @@ def far : List String :=
   let p : Picture := .make 4 4 fun x j => gray (.ofNat ((y[4 * j + x]! - 16) * 255 / 219))
   let whole (values : Array Nat) : Grid UInt8 := .make 16 16 fun i j => .ofNat values[4 * min j 3 + min i 3]!
   let block := flat 99 128 128 128
-  coded 99 p [{ block with plain := false, second := none, levels := block.levels.set! 0 square }]
+  coded 99 p [{ block with second := none, levels := block.levels.set! 0 square }]
     [whole y, plain 8 8 128, plain 8 8 128] [whole shown, plain 8 8 128, plain 8 8 128]
 #guard far.contains "each level is right"
 
@@ -699,23 +743,140 @@ def brightness (left right : UInt8) : List (Grid UInt8) :=
 def moved (second : Step) (left : UInt8 := 130) : List String :=
   let all := [halves 130 130, halves left 140]
   faults (webp 99) (movie (all.map frame)) (movie [lossyFrame 128 128, second])
-    { frames all all with targets := [brightness 128 128, brightness 128 136] }
+    { frames all all with targets := [brightness 128 128, brightness (if left = 130 then 128 else 136) 136] }
 
 -- A frame can keep what stays the same with transparent pixels, or have it once more.
 #guard moved (lossyFrame 128 136 0) = [] && moved (lossyFrame 128 136) = []
 -- It can't keep what changes, and nothing may shine through.
 #guard moved (lossyFrame 128 136 0) (left := 140) = ["what stays on the screen doesn't change in the source"]
 #guard moved (lossyFrame 128 136 1) = ["a frame hides what it changes", "a lossy result keeps alpha"]
--- Nobody sees a macroblock that only keeps pixels, so it has no patterns.
+-- Nobody sees the brightness of a macroblock that only keeps pixels, so it has no patterns. Its colors reach others.
 #guard moved (lossyFrame 128 136 0 tinted) = ["each level is right"]
-#guard moved (lossyFrame 128 136 0 { flat 99 128 128 128 with plain := false }) = ["each level is right"]
+#guard moved (lossyFrame 128 136 0 { flat 99 128 128 128 with second := some ((Array.replicate 16 0).set! 0 16) }) = ["each level is right"]
+
+/-- A frame that shows this macroblock without the first columns, so many of them are transparent.
+    Before it, everything has brightness 128. Then its columns from 8 on have 136. Its levels stand for
+    brightness `left` in the others. -/
+def beside (columns : Nat) (block : Macroblock) (left : UInt8 := 128) : List String :=
+  let screen (right : UInt8) : Picture := .make 16 16 fun x _ => gray (if x < 8 then 130 else right)
+  let light (right : UInt8) : Grid UInt8 := .make 16 16 fun x _ => if x < 8 then 128 else right
+  let all := [screen 130, screen 140]
+  let step (right alpha : UInt8) (m : Macroblock) : Step :=
+    { frame (screen 130) with
+      front := alpha ≠ 255
+      image := .video {
+        w := 16, h := 16, y := light right, u := plain 8 8 128, v := plain 8 8 128
+        alpha := if alpha = 255 then none else some (.make 16 16 fun x _ => if x < columns then alpha else 255)
+        macroblocks := .make 1 1 fun _ _ => m, simple := false, sharpness := 0 } }
+  let colors := [plain 8 8 128, plain 8 8 128]
+  faults (webp 99) (movie (all.map frame)) (movie [step 128 255 (flat 99 128 128 128), step 136 0 block])
+    { frames := all, reduced := [128, 136].map fun right => .planes (light right) (plain 8 8 128) (plain 8 8 128)
+      targets := [light 128 :: colors, (.make 16 16 fun x _ => if x < 8 then left else 136) :: colors] }
+
+-- All squares are right, and all of them are seen. The first two of each row are what was there before.
+#guard beside 0 (small fun i => if i % 4 < 2 then 128 else 136) = []
+-- If nobody sees them, they can be anything, but without levels.
+#guard beside 8 (small fun _ => 136) = [] && beside 4 (small fun i => if i % 4 = 0 then 136 else if i % 4 = 1 then 128 else 136) = []
+#guard beside 0 (small fun _ => 136) = ["each level is right"] && beside 4 (small fun _ => 136) = ["each level is right"]
+#guard beside 8 (leveled (small fun _ => 136) 0 0 (-16)) = ["each level is right"]
+#guard beside 8 (leveled (small fun _ => 136) 4 5 1) = ["each level is right"]
+-- With one seen column, a square is seen. It could have the level that is missing here.
+#guard beside 3 (small fun _ => 136) = ["each level is right"] && beside 7 (small fun _ => 136) = ["each level is right"]
+#guard beside 3 ((List.range 4).foldl (init := small fun i => if i % 4 = 1 then 128 else 136) fun m row => leveled m (4 * row) 0 (-16)) = []
+-- The squares next to them need their levels as before.
+#guard beside 8 (small fun _ => 128) = ["each level is right"]
+#guard beside 8 (small fun i => if i = 15 then 128 else 136) = ["each level is right"]
+#guard beside 8 (leveled (small fun i => if i = 15 then 128 else 136) 15 0 16) = []
+-- A square of a color stands for 8 × 8 pixels, and those around these get a part of it. If somebody sees
+-- any of them, it needs its levels. With one more column, only the change that this hides is wrong.
+#guard beside 8 (small (u := 140) fun _ => 136) = ["each level is right"]
+#guard beside 8 (leveled (small (u := 140) fun _ => 136) 16 0 (-24)) = []
+#guard beside 9 (small (u := 140) fun _ => 136) = ["what stays on the screen doesn't change in the source"]
+#guard beside 4 (small (u := 140) fun i => if i % 4 = 1 then 128 else 136) = ["each level is right"]
+#guard beside 4 (leveled (small (u := 140) fun i => if i % 4 = 1 then 128 else 136) 16 0 (-24)) = []
+-- With the second transform, all 16 means of brightness count, also those that nobody sees.
+#guard beside 8 (flat 99 136 128 128) = ["each level is right"]
+#guard beside 8 { small fun i => if i % 4 < 2 then 128 else 136 with second := some (.replicate 16 0) } = []
+#guard beside 8 (leveled { small fun i => if i % 4 < 2 then 128 else 136 with second := some (.replicate 16 0) } 0 1 1) = ["each level is right"]
+-- Nobody sees the brightness that a frame keeps, so these means can also stand for something else.
+#guard beside 8 (flat 99 136 128 128) (left := 136) = [] && beside 0 (flat 99 136 128 128) (left := 136) = ["its planes are the reduced ones"]
+-- If nobody sees any of it, it can be anything without levels. But what changes can't be hidden.
+#guard beside 16 (small fun _ => 128) = ["what stays on the screen doesn't change in the source"]
+#guard beside 9 (small fun _ => 136) = ["what stays on the screen doesn't change in the source"]
+
+/-- The right half of a gray screen becomes blue, and a frame keeps the left one. A decoder expects gray everywhere,
+    and these squares of colors have the levels for blue. What a frame keeps still has its own color there, so blue
+    begins in the same way as if the frame had all pixels. -/
+def blueHalf (squares : List Nat) : List String :=
+  let half (side : Nat) (left right : UInt8) : Grid UInt8 := .make side side fun x _ => if 2 * x < side then left else right
+  let screen (right : Color) : Picture := .make 16 16 fun x _ => if x < 8 then gray 130 else right
+  let all := [screen (gray 130), screen ⟨0, 0, 255, 255⟩]
+  let light (y u v : UInt8) := [half 16 128 y, half 8 128 u, half 8 128 v]
+  let step (m : Macroblock) (p : List (Grid UInt8)) (keeps : Bool) : Step :=
+    { frame (screen (gray 130)) with
+      front := keeps
+      image := .video {
+        w := 16, h := 16, y := p[0]!, u := p[1]!, v := p[2]!
+        alpha := if keeps then some (half 16 0 255) else none
+        macroblocks := .make 1 1 fun _ _ => m, simple := false, sharpness := 0 } }
+  let second := squares.foldl (init := small fun i => if i % 4 < 2 then 128 else 41) fun m i => leveled m i 0 (if i < 20 then 224 else -36)
+  faults (webp 99) (movie (all.map frame)) (movie [step (flat 99 128 128 128) (light 128 128 128) false, step second (light 41 240 110) true])
+    { frames all all with targets := [light 128 128 128, light 41 240 110] }
+#guard blueHalf [17, 19, 21, 23] = []
+#guard blueHalf (List.range' 16 8) = ["each level is right"] && blueHalf [] = ["each level is right"]
+
+/-- One of two macroblocks becomes blue, and a frame keeps the other one, to the right or below. A decoder expects
+    blue there, too, but only these squares of colors have the levels for gray. The picture can be narrower. -/
+def besideBlue (below : Bool) (squares : List Nat) (wide : Nat := 16) : List String :=
+  let blue : Color := ⟨0, 0, 255, 255⟩
+  let (w, h) := if below then (1, 2) else (2, 1)
+  let two {α : Type} (side : Nat) (first second : α) : Grid α :=
+    .make (side * w) (side * h) fun x y => if (if below then y else x) < side then first else second
+  let shown {α : Type} [Inhabited α] (side : Nat) (g : Grid α) : Grid α := .make (if below then wide * side / 16 else side * w) (side * h) g.at
+  let screen (first : Color) : Picture := shown 16 (two 16 first (gray 130))
+  let light (y u v : UInt8) : List (Grid UInt8) := [two 16 y 128, two 8 u 128, two 8 v 128]
+  let all := [screen (gray 130), screen blue]
+  let step (first second : Macroblock) (p : List (Grid UInt8)) (keeps : Bool) : Step :=
+    { frame (screen blue) with
+      front := keeps
+      image := .video {
+        w := if below then wide else 16 * w, h := 16 * h, y := shown 16 p[0]!, u := shown 8 p[1]!, v := shown 8 p[2]!
+        alpha := if keeps then some (shown 16 (two 16 255 0)) else none
+        macroblocks := two 1 first second, simple := false, sharpness := 0 } }
+  let still := flat 99 128 128 128
+  let kept := squares.foldl (init := flat 99 41 240 110) fun m i => leveled m i 0 (if i < 20 then -224 else 36)
+  faults (webp 99) (movie (all.map frame)) (movie [step still still (light 128 128 128) false, step (flat 99 41 240 110) kept (light 41 240 110) true])
+    { frames all all with targets := [light 128 128 128, light 41 240 110] }
+#guard besideBlue false [16, 18, 20, 22] = [] && besideBlue true [16, 17, 20, 21] = []
+#guard besideBlue false [] = ["each level is right"] && besideBlue true [] = ["each level is right"]
+#guard besideBlue false [16, 17, 20, 21] = ["each level is right"] && besideBlue true [16, 18, 20, 22] = ["each level is right"]
+#guard besideBlue false (List.range' 16 8) = ["each level is right"]
+-- Squares behind the last sample of a plane have no levels.
+#guard besideBlue true [16, 20] (wide := 8) = [] && besideBlue true [16, 17, 20, 21] (wide := 8) = ["each level is right"]
+
+/-- A still picture with a transparent macroblock to the left of a blue one. Its colors are `u` and `v` for those
+    squares that are next to blue, and a middle gray for the others. -/
+def clearBeside (u v : UInt8) (squares : List Nat) : List String :=
+  let p : Picture := .make 32 16 fun x _ => if x < 16 then default else ⟨0, 0, 255, 255⟩
+  let plane (gray blue near : UInt8) : Grid UInt8 := .make 16 8 fun x _ => if x < 4 then gray else if x < 8 then near else blue
+  let clear := squares.foldl (init := flat 99 128 128 128) fun m i => leveled m i 0 (if i < 20 then 224 else -36)
+  coded 99 p [clear, flat 99 41 240 110] [.make 32 16 fun x _ => if x < 16 then 128 else 41, plane 128 240 u, plane 128 110 v]
+#guard clearBeside 240 110 [17, 19, 21, 23] = []
+#guard clearBeside 240 110 [] = ["each level is right"]
+#guard clearBeside 128 128 [] = ["its planes stand for the pixels"]
+
+-- In a still picture, a square that nobody sees can have levels, if they are right.
+#guard
+  let p : Picture := .make 16 16 fun x y => if x < 4 && y < 4 then default else gray 130
+  let y : Grid UInt8 := .make 16 16 fun x j => if x < 4 && j < 4 then (if x % 3 = 0 then 129 else 127) else 128
+  coded 99 p [leveled (flat 99 128 128 128) 0 2 2] [y, plain 8 8 128, plain 8 8 128] = []
 
 /-- The planes for which the levels of an example stand -/
 def Step.targets (s : Step) : List (Grid UInt8) := match s.image with | .video v => [v.y, v.u, v.v] | _ => []
 
 /-- What is wrong with a frame that stands for planes -/
 def fromPlanes (planes : List (Grid UInt8)) (s : Step) : List String :=
-  names (stepClaims other (webp 99) [s] [.planes planes[0]! planes[1]! planes[2]!] [Step.targets s] (.pixels (halves 0 0)))
+  names (stepClaims other (webp 99) false [s] [.planes planes[0]! planes[1]! planes[2]!] [Step.targets s] (.pixels (halves 0 0)))
 #guard fromPlanes (brightness 128 136) (lossyFrame 128 136) = []
 #guard fromPlanes (brightness 128 137) (lossyFrame 128 136) = ["its planes are the reduced ones"]
 -- A frame without losses has the colors of the planes, so it can only be used for few of them.
@@ -730,7 +891,7 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
   faults job (movie (all.map frame)) (movie [lossyFrame 128 128, second])
     { frames := all, reduced := [reduced (brightness 128 128), reduced now], targets := [brightness 128 128, Step.targets second] }
 #guard filmed (lossyFrame 128 136 0) = [] && filmed (lossyFrame 128 136) = []
-#guard filmed (lossyFrame 128 136 0) (brightness 129 136) = ["the result has weighted means of the pixels",
+#guard filmed (lossyFrame 128 136 0) (brightness 129 137) = ["the result has weighted means of the pixels",
   "what stays on the screen doesn't change in the source", "its planes are the reduced ones"]
 -- Every screen has to be opaque.
 #guard filmed (lossyFrame 128 136) (source := .make 32 16 fun x _ => if x = 0 then gray 130 254 else gray (if x < 16 then 130 else 140)) =

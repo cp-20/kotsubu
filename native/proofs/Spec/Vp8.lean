@@ -109,7 +109,6 @@ def Frame.macroblock (frame : Frame) (y u v : Array (Array Nat)) (i : Nat) : Mac
   let hasY2 := mb.yMode.isSome
   { steps := frame.header.steps mb.segment
     smoothing := (frame.filtered i).level
-    plain := mb.yMode = some .dc && mb.uvMode = .dc
     predictions := y.extract (16 * i) (16 * i + 16) ++ u.extract (4 * i) (4 * i + 4) ++ v.extract (4 * i) (4 * i + 4)
     levels := residue.y.map (levels (if hasY2 then 1 else 0)) ++ (residue.u ++ residue.v).map (levels 0)
     second := if hasY2 then some (levels 0 (residue.y2.getD [])) else none }
